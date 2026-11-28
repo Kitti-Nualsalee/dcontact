@@ -736,3 +736,21 @@
 .j5-root form > button[type='submit'] {
   margin-top: var(--dc-space-6);
 }
+
+/* #1071: a long team name wraps inside the picker instead of being cut mid-word */
+.j5-picker button > span:first-child {
+  white-space: normal;
+  overflow-wrap: break-word;
+  padding-block: var(--dc-space-1);
+}
+
+.j5-picker-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-2) var(--dc-space-4);
+}
+
+.j5-picker-notice > .j5-help {
+  margin: 0;
+}

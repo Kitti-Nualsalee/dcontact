@@ -17,6 +17,7 @@ import { useTranslation } from '@d-contact/i18n/react';
 import { Button, Select } from '@d-contact/ui-react';
 import { JourneyAuthoringApiError, type JourneyAuthoringApi, type JourneySnapshot } from './api.js';
 import { errorMessage } from './model.js';
+import { OwnerTeamField } from './pickers.js';
 
 const BLOCKING = new Set(['PARAMETER_REQUIRED_UNBOUND', 'UNKNOWN_NODE_OR_CAPABILITY']);
 
@@ -101,7 +102,6 @@ export function TemplateCatalog({
   readOnly: boolean;
   onInstantiated: (journeyId: string) => void;
 }) {
-  const teamId = useId();
   const nameId = useId();
   const [templates, setTemplates] = useState<JourneyTemplateVersionViewV1[] | null>(null);
   const [selected, setSelected] = useState<JourneyTemplateVersionViewV1 | null>(null);
@@ -216,15 +216,7 @@ export function TemplateCatalog({
               onChange={(event) => setName(event.target.value)}
             />
           </div>
-          <div className="j5-field">
-            <label htmlFor={teamId}>{t('templates.team')}</label>
-            <input
-              id={teamId}
-              value={team}
-              required
-              onChange={(event) => setTeam(event.target.value)}
-            />
-          </div>
+          <OwnerTeamField value={team} onChange={setTeam} />
           {selected.content.parameterSchema.map((parameter) => (
             <ParameterInput
               key={parameter.parameterKey}

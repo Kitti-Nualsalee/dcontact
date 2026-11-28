@@ -17,6 +17,7 @@ import {
   type JourneyAuthoringCapability,
   type JourneyAuthoringStateV1,
   type JourneyPendingReviewV1,
+  type JourneyAuthoringOptionsV1,
   type JourneyDiagnosticV1,
   type JourneyLifecycle,
   type PublishJourneyDraftRequestV1,
@@ -177,6 +178,19 @@ export interface JourneyDraftResult {
   readonly draftDigest: string;
   readonly diagnostics: readonly JourneyDiagnosticV1[];
 }
+
+/**
+ * #1071: an upper bound per picker list — a tenant with more needs search, not a longer dropdown. It also bounds
+ * the per-team authorization checks of one request.
+ */
+const AUTHORING_OPTIONS_LIMIT = 200;
+
+const NO_AUTHORING_OPTIONS: JourneyAuthoringOptionsV1 = {
+  ownerTeams: [],
+  targetTeams: [],
+  caseTypes: [],
+  routingPolicies: [],
+};
 
 export class JourneyAuthoringRepository {
   protected readonly definitions: JourneyDefinitionRepository;
@@ -1202,6 +1216,59 @@ export class JourneyAuthoringRepository {
         }
         if (rows.length < LIST_SCAN_BATCH) return { items, nextCursor: null };
       }
+    });
+  }
+
+  /**
+   * #1071: choices for the authoring pickers — owner teams the caller may edit in, plus active target teams and
+   * case/routing policies of the tenant. A caller who cannot edit in any team gets nothing back, so the list does not
+   * disclose team or policy names to non-authors. UX only: references are still verified at instantiate/publish.
+   */
+  async authoringOptions(
+    tenantId: string,
+    actor: JourneyAuthoringActor,
+  ): Promise<JourneyAuthoringOptionsV1> {
+    return withTenantDatabaseTransaction(this.database, tenantId, async (tx) => {
+      const teams = await tx.team.findMany({
+        where: { tenantId, isActive: true },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+        // one extra row tells a cut list from a complete one
+        take: AUTHORING_OPTIONS_LIMIT + 1,
+      });
+      // a cut list would hide owner teams sorted past the cut and offer an incomplete target list, so a
+      // tenant this large gets no lists and keeps typing ids
+      if (teams.length > AUTHORING_OPTIONS_LIMIT) return NO_AUTHORING_OPTIONS;
+      const ownerTeams: Array<{ id: string; name: string }> = [];
+      for (const team of teams) {
+        const decision = await this.options.authorization.authorize(tx, {
+          tenantId,
+          subjectId: actor.subjectId,
+          capability: 'journey.edit',
+          scope: { teamId: team.id },
+        });
+        if (decision.allowed) ownerTeams.push({ id: team.id, name: team.name });
+      }
+      if (ownerTeams.length === 0) return NO_AUTHORING_OPTIONS;
+      // sequential: one interactive transaction runs one query at a time
+      const caseTypes = await tx.csCaseTypePolicy.findMany({
+        where: { tenantId },
+        select: { policyRef: true, caseTypeKey: true },
+        orderBy: { policyRef: 'asc' },
+        take: AUTHORING_OPTIONS_LIMIT,
+      });
+      const routingPolicies = await tx.csRoutingPolicy.findMany({
+        where: { tenantId },
+        select: { policyRef: true, queueRef: true },
+        orderBy: { policyRef: 'asc' },
+        take: AUTHORING_OPTIONS_LIMIT,
+      });
+      return {
+        ownerTeams,
+        targetTeams: teams.map((team) => ({ id: team.id, name: team.name })),
+        caseTypes,
+        routingPolicies,
+      };
     });
   }
 

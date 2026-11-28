@@ -48,7 +48,6 @@
   "blank": {
     "heading": "Create a blank journey",
     "name": "Journey name",
-    "team": "Owner team (team ID)",
     "triggerKind": "Start the journey on",
     "event": "Event that starts the journey",
     "goalEvent": "Goal event",
@@ -365,7 +364,6 @@
     "deprecated": " · deprecated",
     "formLabel": "Create a journey from {{name}}",
     "name": "Journey name",
-    "team": "Owner team (team ID)",
     "submit": "Create journey from template",
     "boolean": {
       "true": "Yes",
@@ -464,7 +462,7 @@
     "timezone": "Timezone",
     "timezoneHint": "e.g. Asia/Bangkok",
     "outcomeType": "Contact outcome type",
-    "outcomeCode": "Outcome code (optional)",
+    "outcomeCode": "Outcome code",
     "coalescingPolicy": "Event coalescing",
     "segmentId": "Segment ID",
     "channel": "Channel",
@@ -531,6 +529,27 @@
       "INTERACTION_ABANDONED": "Abandoned before answer",
       "INTERACTION_DISPOSITION_RECORDED": "Outcome recorded by the agent",
       "FEEDBACK_DETRACTOR_RECORDED": "Detractor feedback"
+    },
+    "outcomeCode": {
+      "ABANDONED": "Customer hung up before answer",
+      "CALLBACK_REQUESTED": "Customer asked for a callback",
+      "CUSTOMER_ASSISTED": "Customer assisted",
+      "FOLLOW_UP_REQUIRED": "Follow-up required",
+      "DETRACTOR": "Customer dissatisfied"
     }
+  },
+  "picker": {
+    "ownerTeam": "Owner team",
+    "ownerTeamId": "Owner team (team ID)",
+    "chooseTeam": "Choose a team",
+    "choose": "Choose",
+    "anyCode": "Any outcome code",
+    "notFound": "{{id}} (not in the list)",
+    "caseType": "{{key}} · {{ref}}",
+    "routing": "{{ref}} → {{queue}}",
+    "unavailable": "Could not load the team list. Enter a team ID instead.",
+    "loading": "Loading the list…",
+    "retry": "Load the list again",
+    "referencesUnavailable": "Could not load the teams, case types and routing. Enter the codes instead."
   }
 }

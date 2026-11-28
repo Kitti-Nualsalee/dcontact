@@ -46,6 +46,12 @@ import {
 } from './model.js';
 import { Outline } from './outline.js';
 import { JourneySettings, NodeProperties } from './properties.js';
+import {
+  ANY_OUTCOME_CODE,
+  AuthoringOptionsProvider,
+  OwnerTeamField,
+  usePickerChoices,
+} from './pickers.js';
 import { Dialog, PublishPanel, reasonField } from './publish.js';
 import { ReviewPanel } from './review.js';
 import { RunResults } from './runs.js';
@@ -562,7 +568,6 @@ function BlankJourneyForm({
   const ids = {
     name: useId(),
     team: useId(),
-    outcomeCode: useId(),
     event: useId(),
     sender: useId(),
     purpose: useId(),
@@ -576,7 +581,8 @@ function BlankJourneyForm({
   });
   const [triggerKind, setTriggerKind] = useState<BlankTrigger['kind']>('EVENT');
   const [outcomeType, setOutcomeType] = useState('INTERACTION_DISPOSITION_RECORDED');
-  const [outcomeCode, setOutcomeCode] = useState('');
+  const [outcomeCode, setOutcomeCode] = useState(ANY_OUTCOME_CODE);
+  const { outcomeCodeChoices } = usePickerChoices();
   const { t } = useTranslation('journeys');
   const [error, setError] = useState<{ code?: string } | null>(null);
   const [key, setKey] = useState<string | null>(null);
@@ -615,7 +621,7 @@ function BlankJourneyForm({
                       ? {
                           kind: 'INTERACTION_OUTCOME',
                           outcomeType,
-                          outcomeCode: outcomeCode.trim() || undefined,
+                          outcomeCode: outcomeCode === ANY_OUTCOME_CODE ? undefined : outcomeCode,
                         }
                       : { kind: 'EVENT' },
                 }),
@@ -630,7 +636,10 @@ function BlankJourneyForm({
         }}
       >
         {field('name', t('blank.name'))}
-        {field('team', t('blank.team'))}
+        <OwnerTeamField
+          value={values.team}
+          onChange={(team) => setValues((current) => ({ ...current, team }))}
+        />
         <Select
           className="j5-field"
           label={t('blank.triggerKind')}
@@ -654,17 +663,21 @@ function BlankJourneyForm({
               }))}
               selectedKey={outcomeType}
               onSelectionChange={(key) => {
-                if (key !== null) setOutcomeType(String(key));
+                if (key === null) return;
+                setOutcomeType(String(key));
+                // a code belongs to one outcome type — reset to "any code" with the type change
+                setOutcomeCode(ANY_OUTCOME_CODE);
               }}
             />
-            <div className="j5-field">
-              <label htmlFor={ids.outcomeCode}>{t('field.outcomeCode')}</label>
-              <input
-                id={ids.outcomeCode}
-                value={outcomeCode}
-                onChange={(event) => setOutcomeCode(event.target.value)}
-              />
-            </div>
+            <Select
+              className="j5-field"
+              label={t('field.outcomeCode')}
+              options={outcomeCodeChoices(outcomeType)}
+              selectedKey={outcomeCode}
+              onSelectionChange={(key) => {
+                if (key !== null) setOutcomeCode(String(key));
+              }}
+            />
           </>
         ) : null}
         {field('event', triggerKind === 'EVENT' ? t('blank.event') : t('blank.goalEvent'))}
@@ -1001,33 +1014,35 @@ export function JourneyAuthoringConsole({
   if (!tokensReady) return null;
   const { journeyId } = route;
   const content = (
-    <UatProvider api={uatApi}>
-      <UatRunPanel
-        readOnly={!desktop}
-        defaults={uatDefaults}
-        onOpenJourney={open}
-        onSignInAgain={onSignInAgain}
-      />
-      {journeyId ? (
-        <JourneyEditor
-          key={journeyId}
-          api={api}
-          journeyId={journeyId}
-          scope={scope}
-          storage={storage}
+    <AuthoringOptionsProvider api={api}>
+      <UatProvider api={uatApi}>
+        <UatRunPanel
           readOnly={!desktop}
-          focusHeading={route.focus}
-          onBack={() => open(null)}
+          defaults={uatDefaults}
+          onOpenJourney={open}
+          onSignInAgain={onSignInAgain}
         />
-      ) : (
-        <JourneyList
-          api={api}
-          readOnly={!desktop}
-          focusHeading={route.focus}
-          onOpen={(next) => open(next)}
-        />
-      )}
-    </UatProvider>
+        {journeyId ? (
+          <JourneyEditor
+            key={journeyId}
+            api={api}
+            journeyId={journeyId}
+            scope={scope}
+            storage={storage}
+            readOnly={!desktop}
+            focusHeading={route.focus}
+            onBack={() => open(null)}
+          />
+        ) : (
+          <JourneyList
+            api={api}
+            readOnly={!desktop}
+            focusHeading={route.focus}
+            onOpen={(next) => open(next)}
+          />
+        )}
+      </UatProvider>
+    </AuthoringOptionsProvider>
   );
   // inside AppShell: the shell owns the skip link/header/main — the content does not draw landmarks again
   if (inShell) {

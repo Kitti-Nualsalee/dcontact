@@ -12,6 +12,7 @@ import type {
   JourneyLifecycle,
   JourneyReviewState,
   JourneyTemplateConflictResolution,
+  JourneyAuthoringOptionsV1,
   JourneyTemplateNoticeV1,
   JourneyTemplateParameterValue,
   JourneyTemplateUpgradeProposalV1,
@@ -167,7 +168,11 @@ export type PublishOutcome =
   | { kind: 'PUBLISHED'; result: PublishJourneyResultV1 }
   | { kind: 'UNKNOWN'; originalIdempotencyKey: string };
 
+/** #1071: choices for the authoring pickers — the contract type */
+export type AuthoringOptions = JourneyAuthoringOptionsV1;
+
 export interface JourneyAuthoringApi {
+  authoringOptions(): Promise<AuthoringOptions>;
   listJourneys(query?: { cursor?: string; lifecycle?: JourneyLifecycle }): Promise<{
     items: JourneySummary[];
     nextCursor: string | null;
@@ -321,6 +326,7 @@ export function createJourneyAuthoringApi(input: {
   const id = encodeURIComponent;
 
   return {
+    authoringOptions: () => call('GET', '/options'),
     listJourneys: (query = {}) => {
       const params = new URLSearchParams();
       if (query.cursor) params.set('cursor', query.cursor);

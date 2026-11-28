@@ -80,6 +80,16 @@ export class AuthoringMock {
   publishUnknown = false;
   publishCommitted = false;
   persona: keyof typeof PERMISSIONS = 'author';
+  /** #1071: picker choices; `null` makes GET /options fail so the forms fall back to typed ids */
+  options: Json | null = {
+    ownerTeams: [{ id: 'team-synthetic', name: 'Synthetic service team' }],
+    targetTeams: [
+      { id: 'team-follow-up', name: 'Follow-up team' },
+      { id: 'team-synthetic', name: 'Synthetic service team' },
+    ],
+    caseTypes: [{ policyRef: 'case-follow-up', caseTypeKey: 'FOLLOW_UP' }],
+    routingPolicies: [{ policyRef: 'routing-follow-up', queueRef: 'follow-up-queue' }],
+  };
 
   constructor() {
     this.journeys.set(JOURNEY_ID, {
@@ -139,6 +149,11 @@ export class AuthoringMock {
       const journey = journeyId ? this.journeys.get(journeyId) : undefined;
       const tail = journeyMatch?.[2] ?? '';
 
+      if (method === 'GET' && path === '/options') {
+        return this.options
+          ? reply(200, this.options)
+          : reply(503, { code: 'DEPENDENCY_UNAVAILABLE' });
+      }
       if (method === 'GET' && path === '/journeys') {
         return reply(200, {
           items: [...this.journeys.entries()].map(([id, state]) => ({

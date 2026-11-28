@@ -199,6 +199,8 @@ async function harness(
     await owner.iamAuthoringCapabilityGrant.deleteMany({ where });
     await owner.iamAuthoringSubject.deleteMany({ where });
     await owner.jrAuthoringRolloutState.deleteMany({ where });
+    await owner.csCaseTypePolicy.deleteMany({ where });
+    await owner.csRoutingPolicy.deleteMany({ where });
     await owner.team.deleteMany({ where });
     await owner.tenant.deleteMany({ where: { id: { in: [tenantId, otherTenantId] } } });
     await Promise.all([owner.$disconnect(), application.$disconnect()]);
@@ -673,4 +675,74 @@ test('U1.3 a reviewer finds candidates awaiting review themselves, a maker does 
     ['JOURNEY_PUBLISHED', 'REVIEW_APPROVED', 'REVIEW_SUBMITTED', 'DRAFT_CREATED'],
   );
   assert.doesNotMatch(JSON.stringify(audit.body), /Bearer|@|eyJ/);
+});
+
+test('#1071 authoring options: owner teams by journey.edit, tenant-scoped targets and policies, nothing for non-editors', async (t) => {
+  const f = await harness(t);
+  const policyRef = `case-type-${randomUUID().slice(0, 8)}`;
+  const routingRef = `routing-${randomUUID().slice(0, 8)}`;
+  await f.owner.csCaseTypePolicy.create({
+    data: { tenantId: f.tenantId, policyRef, caseTypeKey: 'FOLLOW_UP' },
+  });
+  await f.owner.csRoutingPolicy.create({
+    data: { tenantId: f.tenantId, policyRef: routingRef, queueRef: 'follow-up-queue' },
+  });
+  const inactiveTeamId = randomUUID();
+  await f.owner.team.create({
+    data: { id: inactiveTeamId, tenantId: f.tenantId, name: 'j5-5-z-inactive', isActive: false },
+  });
+
+  const author = await f.call('GET', 'options', 'author');
+  assert.equal(author.status, 200, JSON.stringify(author.body));
+  assert.deepEqual(
+    author.body.ownerTeams.map((team: { id: string }) => team.id),
+    [f.teamId],
+  );
+  assert.deepEqual(
+    author.body.targetTeams.map((team: { id: string }) => team.id).sort(),
+    [f.teamId, f.otherTeamId].sort(),
+  );
+  assert.deepEqual(author.body.caseTypes, [{ policyRef, caseTypeKey: 'FOLLOW_UP' }]);
+  assert.deepEqual(author.body.routingPolicies, [
+    { policyRef: routingRef, queueRef: 'follow-up-queue' },
+  ]);
+
+  // a reviewer without journey.edit learns no team or policy names
+  const reviewer = await f.call('GET', 'options', 'reviewer');
+  assert.equal(reviewer.status, 200);
+  assert.deepEqual(reviewer.body, {
+    ownerTeams: [],
+    targetTeams: [],
+    caseTypes: [],
+    routingPolicies: [],
+  });
+
+  // another tenant's editor sees only their own team and none of this tenant's policies
+  const foreign = await f.call('GET', 'options', 'foreign');
+  assert.equal(foreign.status, 200);
+  assert.deepEqual(
+    foreign.body.targetTeams.map((team: { name: string }) => team.name),
+    ['Foreign own team'],
+  );
+  assert.deepEqual(foreign.body.caseTypes, []);
+  assert.deepEqual(foreign.body.routingPolicies, []);
+});
+
+test('#1071 a tenant with more active teams than one list holds gets no lists, so a cut list never hides an owner team', async (t) => {
+  const f = await harness(t);
+  await f.owner.team.createMany({
+    data: Array.from({ length: 200 }, (_, index) => ({
+      tenantId: f.tenantId,
+      // sorted before the author's team, so a cut list would miss it
+      name: `j5-0-${String(index).padStart(3, '0')}`,
+    })),
+  });
+  const author = await f.call('GET', 'options', 'author');
+  assert.equal(author.status, 200, JSON.stringify(author.body));
+  assert.deepEqual(author.body, {
+    ownerTeams: [],
+    targetTeams: [],
+    caseTypes: [],
+    routingPolicies: [],
+  });
 });

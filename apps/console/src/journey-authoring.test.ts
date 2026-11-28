@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   JOURNEY_INTERACTION_OUTCOME_TYPES,
+  INTERACTION_OUTCOME_CODES as CONTRACT_OUTCOME_CODES,
   JOURNEY_NODE_PORTS,
   JOURNEY_RESTRICTED_NODE_TYPES,
   JOURNEY_RUNTIME_NODE_TYPES,
@@ -12,6 +13,7 @@ import type { JourneySnapshot } from './journey-authoring/api.js';
 import {
   AuthoringCommandRejected,
   INTERACTION_OUTCOME_TYPES,
+  INTERACTION_OUTCOME_CODES,
   NODE_OUTPUT_PORTS,
   RESTRICTED_NODE_TYPES,
   RUNTIME_NODE_TYPES,
@@ -97,6 +99,12 @@ test('J5.6 every Console node/port constant matches the contracts', () => {
   assert.deepEqual([...RUNTIME_NODE_TYPES], [...JOURNEY_RUNTIME_NODE_TYPES]);
   assert.deepEqual([...RESTRICTED_NODE_TYPES], [...JOURNEY_RESTRICTED_NODE_TYPES]);
   assert.deepEqual(INTERACTION_OUTCOME_TYPES, [...JOURNEY_INTERACTION_OUTCOME_TYPES]);
+  assert.deepEqual(
+    INTERACTION_OUTCOME_CODES,
+    Object.fromEntries(
+      Object.entries(CONTRACT_OUTCOME_CODES).map(([type, codes]) => [type, [...codes]]),
+    ),
+  );
   for (const [type, ports] of Object.entries(JOURNEY_NODE_PORTS)) {
     assert.deepEqual(
       [...NODE_OUTPUT_PORTS[type as keyof typeof NODE_OUTPUT_PORTS]],
@@ -282,4 +290,38 @@ test('D1.14 server time that cannot be parsed shows the raw value instead of thr
   assert.equal(serverTime(formatters, '2026-09-22T01:00:00.000Z'), '22 ก.ย. 2569 08:00'); // allow-thai: Thai Buddhist-calendar formatter output
   assert.equal(serverTime(formatters, 'not-a-date'), 'not-a-date');
   assert.equal(serverTime(formatters, ''), '');
+});
+
+test('#1071 changing the outcome type drops a code of the previous type in the same command', () => {
+  const outcome = (config: Record<string, unknown>) =>
+    ({
+      ...base(),
+      trigger: { nodeId: 'trigger', type: 'INTERACTION_OUTCOME_TRIGGER', config },
+    }) as unknown as AuthoringDocumentV1;
+  const setType = (config: Record<string, unknown>, value: string) =>
+    applyCommand(outcome(config), {
+      kind: 'SET_CONFIG',
+      nodeId: 'trigger',
+      key: 'outcomeType',
+      value,
+    }).trigger.config;
+  assert.deepEqual(
+    setType(
+      {
+        outcomeType: 'INTERACTION_DISPOSITION_RECORDED',
+        outcomeCode: 'CALLBACK_REQUESTED',
+        coalescingPolicy: 'PER_LOGICAL_OUTCOME',
+      },
+      'INTERACTION_ABANDONED',
+    ),
+    { outcomeType: 'INTERACTION_ABANDONED', coalescingPolicy: 'PER_LOGICAL_OUTCOME' },
+  );
+  // a code that still belongs to the type is kept
+  assert.deepEqual(
+    setType(
+      { outcomeType: 'INTERACTION_ABANDONED', outcomeCode: 'ABANDONED' },
+      'INTERACTION_ABANDONED',
+    ),
+    { outcomeType: 'INTERACTION_ABANDONED', outcomeCode: 'ABANDONED' },
+  );
 });
