@@ -424,6 +424,25 @@ test('#1075 a Supervisor (realm roles are composite: supervisor includes agent) 
     page.getByRole('heading', { level: 1, name: th('cases:detail.notFound') }),
   ).toBeVisible();
   await expect(page.getByText(th('cases:oversight.notFoundCopy'))).toBeVisible();
+  await expect(
+    page.getByRole('heading', { level: 1, name: th('cases:detail.notFound') }),
+  ).toBeFocused();
+
+  // a Supervisor without a team is told why and whom to ask
+  await page.route('**/api/v1/team-cases/**', (route) =>
+    route.fulfill({ status: 403, json: { code: 'TEAM_REQUIRED' } }),
+  );
+  await page.goto(`/?view=team-cases&tenant=demo&e2e-roles=supervisor,agent&case=${caseId}`);
+  await expect(
+    page.getByRole('heading', { level: 1, name: th('cases:oversight.noTeamTitle') }),
+  ).toBeVisible();
+
+  // without a case id the page points to where the links are
+  await page.goto('/?view=team-cases&tenant=demo&e2e-roles=supervisor,agent');
+  await expect(page.getByRole('link', { name: th('cases:oversight.toJourneys') })).toHaveAttribute(
+    'href',
+    '/?view=journeys&tenant=demo',
+  );
 });
 
 test('#1075 an Agent with only the agent role still gets the team cases page and the Agent API', async ({

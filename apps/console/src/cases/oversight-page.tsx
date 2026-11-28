@@ -10,6 +10,16 @@ import { CaseDetailView } from './case-detail.js';
 import { parseCasesRoute } from './model.js';
 import './cases.css';
 
+/** the Journeys page of the same tenant — where the case links come from */
+function journeysHref(): string {
+  const current = new URL(window.location.href);
+  const journeys = new URL(current.pathname, current.origin);
+  journeys.searchParams.set('view', 'journeys');
+  const tenant = current.searchParams.get('tenant');
+  if (tenant) journeys.searchParams.set('tenant', tenant);
+  return journeys.pathname + journeys.search;
+}
+
 export function OversightCasePage({
   api,
   viewerUserId,
@@ -25,16 +35,11 @@ export function OversightCasePage({
   if (!ready) return null;
   const back = () => {
     // back only when the case was reached inside this Console; a pasted link or a new tab goes to Journeys instead
-    const current = new URL(window.location.href);
     if (hasConsoleHistory()) {
       window.history.back();
       return;
     }
-    const journeys = new URL(current.pathname, current.origin);
-    journeys.searchParams.set('view', 'journeys');
-    const tenant = current.searchParams.get('tenant');
-    if (tenant) journeys.searchParams.set('tenant', tenant);
-    window.location.assign(journeys);
+    window.location.assign(journeysHref());
   };
   return (
     <main className="cs-root">
@@ -52,6 +57,9 @@ export function OversightCasePage({
         <section className="cs-card cs-state" role="status">
           <h1>{t('oversight.noCaseTitle')}</h1>
           <p className="cs-muted">{t('oversight.noCaseCopy')}</p>
+          <p>
+            <a href={journeysHref()}>{t('oversight.toJourneys')}</a>
+          </p>
         </section>
       )}
     </main>
