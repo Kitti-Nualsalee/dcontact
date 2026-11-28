@@ -45,6 +45,8 @@ const e2eApi: AgentWorkspaceApi = {
   webchat: e2eHttpApi.webchat,
   // #1061 agent callbacks — only specs whose snapshot answers `agentCallbacksV1` use it
   callbacks: e2eHttpApi.callbacks,
+  // #1073 my shifts — only specs whose snapshot answers `wfmMyShiftsV1` use it
+  shifts: e2eHttpApi.shifts,
   sipCredentials: async (workSessionLeaseId) => ({
     leaseId: workSessionLeaseId,
     extension: '1000',

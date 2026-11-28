@@ -213,7 +213,8 @@
       "closedEmpty": "No work closed in this session yet",
       "closedMeta": "Wrap-up saved · {{time}}",
       "callbacksTab": "Callbacks",
-      "callbacksDue": "{{count}} due"
+      "callbacksDue": "{{count}} due",
+      "shiftsTab": "My shifts"
     },
     "main": {
       "label": "Work view",
@@ -766,5 +767,35 @@
     "cancelLabel": "Cancel the callback to {{name}}",
     "rescheduleTitleFor": "Move the callback to {{name}}",
     "stale": "The list could not be updated; it may be out of date"
+  },
+  "shifts": {
+    "loading": "Loading your shifts",
+    "loadFailed": "Couldn't load your shifts",
+    "stale": "Showing shifts from the last load. The latest update failed.",
+    "retry": "Try again",
+    "empty": "No published shifts in the next 4 weeks",
+    "emptyHint": "Your shifts appear here once an admin publishes the schedule.",
+    "zoneNote": "Times in your time zone ({{zone}})",
+    "week": "Week of {{from}} – {{to}}",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "now": "On shift now",
+    "next": "Next shift",
+    "ended": "Ended",
+    "range": "{{start}}–{{end}}",
+    "lengthHours": "{{count}} h",
+    "lengthHoursMinutes": "{{hours}} h {{minutes}} min",
+    "meta": "Shift {{code}} · {{site}}",
+    "segmentsLabel": "Parts of the shift",
+    "segment": "{{activity}} {{start}}–{{end}}",
+    "siteClock": "Site time at {{site}}: {{start}}–{{end}} ({{zone}})",
+    "activity": {
+      "WORK": "Work",
+      "BREAK": "Break",
+      "LUNCH": "Lunch",
+      "TRAINING": "Training",
+      "MEETING": "Meeting",
+      "OFFLINE": "Offline work"
+    }
   }
 }

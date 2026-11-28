@@ -182,6 +182,7 @@ import {
   AGENT_WORKSPACE_CUSTOMER_AVAILABLE,
   AGENT_WORKSPACE_WEBCHAT,
   AGENT_WORKSPACE_CALLBACKS,
+  AGENT_WORKSPACE_MY_SHIFTS,
   AGENT_WORKSPACE_OUTCOME_EVENTS,
 } from './agent-workspace-api.js';
 import { AgentCasesController, AGENT_CASES_DATABASE } from './agent-cases-api.js';
@@ -741,6 +742,7 @@ class WorkspaceSessionController {
     { provide: AGENT_CALLBACKS_GOVERNANCE, useValue: contactGovernance },
     { provide: AGENT_WORKSPACE_WEBCHAT, useValue: chatChannels },
     { provide: AGENT_WORKSPACE_CALLBACKS, useValue: agentCallbacksEnabled },
+    { provide: AGENT_WORKSPACE_MY_SHIFTS, useValue: wfmSchedulingEnabled },
     {
       provide: AGENT_WORKSPACE_OUTCOME_EVENTS,
       useValue: resolveInteractionOutcomeEvents(process.env),
