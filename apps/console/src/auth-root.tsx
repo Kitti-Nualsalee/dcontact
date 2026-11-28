@@ -512,11 +512,11 @@ export function CasesSurface({
   const accessToken = auth.user?.access_token;
   const latestToken = useRef(accessToken);
   latestToken.current = auth.isAuthenticated ? accessToken : undefined;
-  // #1075: an Agent works in the team's cases; Admin/Supervisor (without the agent role) only read one case from a link.
-  // This picks the page only — the API decides what each role may see.
+  // #1075: an Agent works in the team's cases; Admin/Supervisor only read one case from a link. Realm roles are
+  // composite (admin ⊃ supervisor ⊃ agent), so admin/supervisor wins over agent. This picks the page only — the API
+  // decides what each role may see.
   const roles = accessTokenRealmRoles(accessToken);
-  const oversight =
-    !roles.includes('agent') && (roles.includes('admin') || roles.includes('supervisor'));
+  const oversight = roles.includes('admin') || roles.includes('supervisor');
   const api = useMemo(
     () =>
       (oversight ? createTeamCasesApi : createCasesApi)({

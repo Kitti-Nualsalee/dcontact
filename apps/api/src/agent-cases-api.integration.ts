@@ -115,6 +115,7 @@ async function setup(t: TestContext) {
   const controller = (access?: CaseCustomerAccess) => new AgentCasesController(application, access);
   const oversight = () => new TeamCasesController(application);
   return {
+    owner,
     tenantId,
     agentId,
     teammateId,
@@ -312,6 +313,42 @@ test('#1075 oversight: Admin opens a case of any team, a Supervisor only of thei
     oversight.detail(f.request(f.closedAdminId), opened.caseId),
     403,
     'OVERSIGHT_REQUIRED',
+  );
+  // an Admin of another tenant cannot see it either, and cannot tell it exists
+  const foreignTenantId = randomUUID();
+  const foreignAdminId = randomUUID();
+  await f.owner.tenant.create({
+    data: {
+      id: foreignTenantId,
+      name: `#1075 foreign ${foreignTenantId.slice(0, 8)}`,
+      slug: `cases-1075-${foreignTenantId.slice(0, 8)}`,
+      sipDomain: `${foreignTenantId.slice(0, 8)}.cases-1075.test`,
+    },
+  });
+  t.after(async () => {
+    await f.owner.user.deleteMany({ where: { tenantId: foreignTenantId } });
+    await f.owner.tenant.deleteMany({ where: { id: foreignTenantId } });
+  });
+  await f.owner.user.create({
+    data: {
+      id: foreignAdminId,
+      tenantId: foreignTenantId,
+      email: `${foreignAdminId.slice(0, 8)}@cases-1075.test`,
+      passwordHash: 'not-used',
+      displayName: 'Foreign admin',
+      role: 'ADMIN',
+    },
+  });
+  await httpError(
+    oversight.detail(
+      {
+        gatewayIdentity: { tenantId: foreignTenantId, userId: foreignAdminId, roles: ['admin'] },
+        correlationId: 'corr-956',
+      } as unknown as AuthenticatedGatewayRequest,
+      opened.caseId,
+    ),
+    404,
+    'CASE_NOT_FOUND',
   );
   // an Agent is not an oversight viewer, even in the case's team
   await httpError(oversight.detail(f.request(f.agentId), opened.caseId), 403, 'OVERSIGHT_REQUIRED');

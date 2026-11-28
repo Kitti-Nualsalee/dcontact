@@ -364,7 +364,7 @@ test('#1067 a case opened by a Journey shows a fallback subject and the automati
   await expect(page.getByRole('button', { name: th('cases:openItem', { subject }) })).toBeVisible();
 });
 
-test('#1075 a Supervisor opens a case from a Journey link read-only: no actions or note form, no customer data', async ({
+test('#1075 a Supervisor (realm roles are composite: supervisor includes agent) opens a case from a Journey link read-only: no actions or note form, no customer data', async ({
   page,
 }) => {
   const fixture = newFixture();
@@ -405,7 +405,7 @@ test('#1075 a Supervisor opens a case from a Journey link read-only: no actions 
       },
     });
   });
-  await page.goto(`/?view=team-cases&tenant=demo&e2e-roles=supervisor&case=${caseId}`);
+  await page.goto(`/?view=team-cases&tenant=demo&e2e-roles=supervisor,agent&case=${caseId}`);
   await expect(page.getByRole('heading', { level: 1, name: SUBJECT })).toBeVisible();
   await expect(page.getByText(th('cases:oversight.notice'))).toBeVisible();
   await expect(page.getByText(th('cases:oversight.customerHidden'))).toBeVisible();
@@ -418,10 +418,27 @@ test('#1075 a Supervisor opens a case from a Journey link read-only: no actions 
 
   // outside the Supervisor's team looks the same as a missing case
   await page.goto(
-    `/?view=team-cases&tenant=demo&e2e-roles=supervisor&case=9d2f0000-0000-4000-8000-000000000000`,
+    `/?view=team-cases&tenant=demo&e2e-roles=admin,supervisor,agent&case=9d2f0000-0000-4000-8000-000000000000`,
   );
   await expect(
     page.getByRole('heading', { level: 1, name: th('cases:detail.notFound') }),
   ).toBeVisible();
   await expect(page.getByText(th('cases:oversight.notFoundCopy'))).toBeVisible();
+});
+
+test('#1075 an Agent with only the agent role still gets the team cases page and the Agent API', async ({
+  page,
+}) => {
+  const fixture = newFixture();
+  await mockCases(page, fixture);
+  let oversight = false;
+  await page.route('**/api/v1/team-cases/**', (route) => {
+    oversight = true;
+    return route.fulfill({ status: 403 });
+  });
+  await page.goto(`/?view=team-cases&tenant=demo&e2e-roles=agent&case=${caseId}`);
+  await expect(page.getByRole('heading', { level: 1, name: SUBJECT })).toBeVisible();
+  await expect(page.getByLabel(th('cases:note.label'))).toBeVisible();
+  await expect(page.getByText(th('cases:oversight.notice'))).toHaveCount(0);
+  expect(oversight).toBe(false);
 });

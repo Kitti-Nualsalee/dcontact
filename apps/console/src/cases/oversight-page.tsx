@@ -3,6 +3,7 @@
  * here; Back returns to where the link was opened.
  */
 import { useTranslation } from '@d-contact/i18n/react';
+import { hasConsoleHistory } from '../shell/console-navigation.js';
 import { useShellTokens } from '../shell/tokens.js';
 import type { CasesApi } from './api.js';
 import { CaseDetailView } from './case-detail.js';
@@ -23,12 +24,12 @@ export function OversightCasePage({
   const caseId = parseCasesRoute(new URL(window.location.href)).caseId;
   if (!ready) return null;
   const back = () => {
-    if (window.history.length > 1) {
+    // back only when the case was reached inside this Console; a pasted link or a new tab goes to Journeys instead
+    const current = new URL(window.location.href);
+    if (hasConsoleHistory()) {
       window.history.back();
       return;
     }
-    // opened in a new tab: there is no page to go back to, so go to the Journeys page of the same tenant
-    const current = new URL(window.location.href);
     const journeys = new URL(current.pathname, current.origin);
     journeys.searchParams.set('view', 'journeys');
     const tenant = current.searchParams.get('tenant');
