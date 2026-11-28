@@ -6,9 +6,18 @@
  * - a value already saved but missing from the list (team closed, policy removed) stays visible as its own option
  * - when the list cannot be loaded (or is empty) the field falls back to the free-text input it replaced
  */
-import { createContext, useContext, useEffect, useId, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
-import { Select } from '@d-contact/ui-react';
+import { Button, Select } from '@d-contact/ui-react';
 import type { AuthoringOptions, JourneyAuthoringApi } from './api.js';
 import { INTERACTION_OUTCOME_CODES } from './model.js';
 
@@ -17,7 +26,16 @@ export type AuthoringOptionsState =
   | { readonly status: 'ready'; readonly options: AuthoringOptions }
   | { readonly status: 'failed' };
 
-const AuthoringOptionsContext = createContext<AuthoringOptionsState>({ status: 'loading' });
+interface AuthoringOptionsValue {
+  readonly state: AuthoringOptionsState;
+  /** loads the lists again after a failure */
+  readonly retry: () => void;
+}
+
+const AuthoringOptionsContext = createContext<AuthoringOptionsValue>({
+  state: { status: 'loading' },
+  retry: () => undefined,
+});
 
 export function AuthoringOptionsProvider({
   api,
@@ -27,8 +45,10 @@ export function AuthoringOptionsProvider({
   children: ReactNode;
 }) {
   const [state, setState] = useState<AuthoringOptionsState>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
+    setState({ status: 'loading' });
     api.authoringOptions().then(
       (options) => {
         if (live) setState({ status: 'ready', options });
@@ -40,14 +60,65 @@ export function AuthoringOptionsProvider({
     return () => {
       live = false;
     };
-  }, [api]);
+  }, [api, attempt]);
+  const retry = useCallback(() => setAttempt((current) => current + 1), []);
+  const value = useMemo(() => ({ state, retry }), [state, retry]);
   return (
-    <AuthoringOptionsContext.Provider value={state}>{children}</AuthoringOptionsContext.Provider>
+    <AuthoringOptionsContext.Provider value={value}>{children}</AuthoringOptionsContext.Provider>
   );
 }
 
-export function useAuthoringOptions(): AuthoringOptionsState {
+export function useAuthoringOptions(): AuthoringOptionsValue {
   return useContext(AuthoringOptionsContext);
+}
+
+/** config keys whose value is a reference the options can list */
+export const REFERENCE_KEYS: ReadonlySet<string> = new Set([
+  'targetOwnerTeamId',
+  'caseTypeId',
+  'routingIntentRef',
+]);
+
+/** a required field label — the marker is visual only, `isRequired` carries the semantics */
+export function requiredLabel(label: string, required: boolean): ReactNode {
+  return required ? (
+    <>
+      {label}
+      <span aria-hidden="true"> *</span>
+    </>
+  ) : (
+    label
+  );
+}
+
+/** stands in for a picker while its list loads — same size and label, so nothing jumps or loses focus */
+export function LoadingPicker({ label, required }: { label: string; required: boolean }) {
+  const { t } = useTranslation('journeys');
+  return (
+    <Select
+      className="j5-field j5-picker"
+      label={requiredLabel(label, required)}
+      placeholder={t('picker.loading')}
+      isDisabled
+      options={[]}
+    />
+  );
+}
+
+/** the lists could not load: say so once and offer to load them again */
+export function OptionsUnavailableNotice({ id, message }: { id?: string; message: string }) {
+  const { t } = useTranslation('journeys');
+  const { retry } = useAuthoringOptions();
+  return (
+    <div className="j5-picker-notice" role="status">
+      <p id={id} className="j5-help">
+        {message}
+      </p>
+      <Button variant="secondary" onPress={retry}>
+        {t('picker.retry')}
+      </Button>
+    </div>
+  );
 }
 
 export interface Choice {
@@ -66,7 +137,7 @@ export function choiceLabel(choices: readonly Choice[], current: string): string
 /** choice builders bound to the current language and the loaded options */
 export function usePickerChoices() {
   const { t } = useTranslation('journeys');
-  const state = useAuthoringOptions();
+  const { state } = useAuthoringOptions();
   /** keeps a saved value that is no longer offered, so opening an old journey never drops it silently */
   const withCurrent = (choices: readonly Choice[], current: string): Choice[] =>
     !current || choices.some((choice) => choice.id === current)
@@ -121,11 +192,19 @@ export function OwnerTeamField({
   const inputId = useId();
   const hintId = useId();
   const teams = state.status === 'ready' ? state.options.ownerTeams : [];
+  // a single team leaves nothing to choose — take it, the user can still see and change it
+  const only = teams.length === 1 ? teams[0]!.id : null;
+  useEffect(() => {
+    if (only && !value) onChange(only);
+  }, [only, value, onChange]);
+  if (state.status === 'loading') {
+    return <LoadingPicker label={t('picker.ownerTeam')} required />;
+  }
   if (teams.length > 0) {
     return (
       <Select
-        className="j5-field"
-        label={t('picker.ownerTeam')}
+        className="j5-field j5-picker"
+        label={requiredLabel(t('picker.ownerTeam'), true)}
         placeholder={t('picker.chooseTeam')}
         isRequired
         options={withCurrent(
@@ -141,7 +220,7 @@ export function OwnerTeamField({
   }
   return (
     <div className="j5-field">
-      <label htmlFor={inputId}>{t('picker.ownerTeamId')}</label>
+      <label htmlFor={inputId}>{requiredLabel(t('picker.ownerTeamId'), true)}</label>
       <input
         id={inputId}
         value={value}
@@ -150,9 +229,7 @@ export function OwnerTeamField({
         onChange={(event) => onChange(event.target.value)}
       />
       {state.status === 'failed' ? (
-        <p id={hintId} className="j5-help">
-          {t('picker.unavailable')}
-        </p>
+        <OptionsUnavailableNotice id={hintId} message={t('picker.unavailable')} />
       ) : null}
     </div>
   );

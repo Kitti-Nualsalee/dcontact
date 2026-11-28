@@ -1311,4 +1311,59 @@ test('#1071 when the options cannot load, the create form falls back to typing a
   await expect(team).toBeVisible();
   await expect(team).toHaveAccessibleDescription(th('journeys:picker.unavailable'));
   await expect(selectTrigger(form, th('journeys:picker.ownerTeam'))).toHaveCount(0);
+
+  // the lists come back once the server recovers and the user loads them again
+  mock.options = {
+    ownerTeams: [{ id: 'team-synthetic', name: 'Synthetic service team' }],
+    targetTeams: [],
+    caseTypes: [],
+    routingPolicies: [],
+  };
+  await form.getByRole('button', { name: th('journeys:picker.retry') }).click();
+  // a single owner team is taken for the user
+  await expect(selectTrigger(form, th('journeys:picker.ownerTeam'))).toContainText(
+    'Synthetic service team',
+  );
+  await expect(form.getByLabel(th('journeys:picker.ownerTeamId'))).toHaveCount(0);
+});
+
+test('#1071 the properties panel says when the reference lists could not load', async ({
+  page,
+}) => {
+  const mock = new AuthoringMock();
+  mock.options = null;
+  const journey = mock.journeys.get(JOURNEY_ID)!;
+  journey.document = {
+    ...journey.document,
+    nodes: [
+      {
+        nodeId: 'case-1',
+        type: 'ENSURE_CASE',
+        config: {
+          caseTypeId: 'case-x',
+          routingIntentRef: 'routing-x',
+          targetOwnerTeamId: 'team-x',
+        },
+      },
+      { nodeId: 'done', type: 'EXIT', config: { reason: 'COMPLETED' } },
+    ],
+    edges: [
+      {
+        edgeId: 'e1',
+        source: { nodeId: 'trigger', portId: 'start' },
+        target: { nodeId: 'case-1' },
+      },
+      {
+        edgeId: 'e2',
+        source: { nodeId: 'case-1', portId: 'accepted' },
+        target: { nodeId: 'done' },
+      },
+    ],
+  };
+  await openEditor(page, mock);
+  const canvas = page.getByRole('group', { name: th('journeys:canvas.label') });
+  await canvas.getByRole('button', { name: th('journeys:node.ENSURE_CASE') }).click();
+  await expect(page.getByText(th('journeys:picker.referencesUnavailable'))).toBeVisible();
+  await expect(page.getByLabel(th('journeys:field.caseTypeId'))).toHaveValue('case-x');
+  await expectNoSeriousA11yViolations(page);
 });

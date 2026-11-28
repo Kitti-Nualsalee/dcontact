@@ -17,7 +17,16 @@ import {
   type ConfigFieldSpec,
   type SettingKey,
 } from './model.js';
-import { ANY_OUTCOME_CODE, choiceLabel, usePickerChoices, type Choice } from './pickers.js';
+import {
+  ANY_OUTCOME_CODE,
+  LoadingPicker,
+  OptionsUnavailableNotice,
+  REFERENCE_KEYS,
+  choiceLabel,
+  requiredLabel,
+  usePickerChoices,
+  type Choice,
+} from './pickers.js';
 
 /**
  * a value the user cannot change here (read-only mode, or a fixed config value): shown as a read-only text field
@@ -137,8 +146,8 @@ function PickerField({
   }
   return (
     <Select
-      className="j5-field"
-      label={label}
+      className="j5-field j5-picker"
+      label={requiredLabel(label, required)}
       placeholder={t('picker.choose')}
       isRequired={required}
       options={[...choices]}
@@ -180,7 +189,11 @@ function ConfigField({
       />
     );
   }
-  const references = spec.kind === 'opaque' ? pickers.referenceChoices(spec.key) : null;
+  const reference = spec.kind === 'opaque' && REFERENCE_KEYS.has(spec.key);
+  if (reference && !readOnly && pickers.state.status === 'loading') {
+    return <LoadingPicker label={spec.label} required={spec.required} />;
+  }
+  const references = reference ? pickers.referenceChoices(spec.key) : null;
   if (references) {
     return (
       <PickerField
@@ -287,6 +300,7 @@ export function NodeProperties({
   onCommand: (command: AuthoringCommand) => void;
 }) {
   const { t } = useTranslation('journeys');
+  const { state: optionsState } = usePickerChoices();
   const type = nodeTypeOf(document, nodeId);
   if (!type) return null;
   const node =
@@ -301,9 +315,13 @@ export function NodeProperties({
     );
   }
   const config = (node as { config: Record<string, unknown> }).config;
+  const hasReference = CONFIG_FIELDS[type].some((spec) => REFERENCE_KEYS.has(spec.key));
   return (
     <div className="j5-properties">
       <p className="j5-eyebrow">{NODE_LABELS[type]}</p>
+      {hasReference && !readOnly && optionsState.status === 'failed' ? (
+        <OptionsUnavailableNotice message={t('picker.referencesUnavailable')} />
+      ) : null}
       <CommitField
         label={t('properties.displayName')}
         kind="text"

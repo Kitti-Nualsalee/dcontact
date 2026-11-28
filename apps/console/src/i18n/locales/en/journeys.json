@@ -547,6 +547,9 @@
     "notFound": "{{id}} (not in the list)",
     "caseType": "{{key}} · {{ref}}",
     "routing": "{{ref}} → {{queue}}",
-    "unavailable": "Could not load the team list. Enter a team ID instead."
+    "unavailable": "Could not load the team list. Enter a team ID instead.",
+    "loading": "Loading the list…",
+    "retry": "Load the list again",
+    "referencesUnavailable": "Could not load the teams, case types and routing. Enter the codes instead."
   }
 }

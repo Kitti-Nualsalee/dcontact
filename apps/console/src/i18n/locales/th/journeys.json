@@ -540,6 +540,9 @@
     "notFound": "{{id}} (ไม่พบในรายการ)",
     "caseType": "{{key}} · {{ref}}",
     "routing": "{{ref}} → {{queue}}",
-    "unavailable": "โหลดรายการทีมไม่สำเร็จ พิมพ์ team ID แทนได้"
+    "unavailable": "โหลดรายการทีมไม่สำเร็จ พิมพ์ team ID แทนได้",
+    "loading": "กำลังโหลดรายการ…",
+    "retry": "โหลดรายการอีกครั้ง",
+    "referencesUnavailable": "โหลดรายการทีม ประเภทเคส และ routing ไม่สำเร็จ พิมพ์รหัสแทนได้"
   }
 }
