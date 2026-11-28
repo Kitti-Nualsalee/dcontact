@@ -14,11 +14,14 @@ import type {
   JourneyTemplateVersionViewV1,
 } from '@d-contact/cxa-contracts';
 import { useTranslation } from '@d-contact/i18n/react';
-import { Button } from '@d-contact/ui-react';
+import { Button, Select } from '@d-contact/ui-react';
 import { JourneyAuthoringApiError, type JourneyAuthoringApi, type JourneySnapshot } from './api.js';
 import { errorMessage } from './model.js';
 
 const BLOCKING = new Set(['PARAMETER_REQUIRED_UNBOUND', 'UNKNOWN_NODE_OR_CAPABILITY']);
+
+/** option id that clears an optional ENUM/BOOLEAN parameter — never a real value (they are codes) */
+const NO_VALUE = '__no-value__';
 
 function parameterValue(
   parameter: JourneyTemplateParameterV1,
@@ -49,28 +52,41 @@ function ParameterInput({
       : parameter.type === 'INTEGER' || parameter.type === 'DURATION_SECONDS'
         ? t('templates.hintRange', { min: parameter.min, max: parameter.max })
         : parameter.type;
+  if (parameter.type === 'ENUM' || parameter.type === 'BOOLEAN') {
+    return (
+      <Select
+        className="j5-field"
+        label={label}
+        placeholder={t('templates.choose')}
+        description={hint}
+        isRequired={parameter.required}
+        options={[
+          // an optional parameter can be cleared again, as the old empty option allowed
+          ...(parameter.required ? [] : [{ id: NO_VALUE, label: t('templates.choose') }]),
+          ...(parameter.type === 'ENUM' ? parameter.values : ['true', 'false']).map((option) => ({
+            id: option,
+            label:
+              parameter.type === 'BOOLEAN'
+                ? t(option === 'true' ? 'templates.boolean.true' : 'templates.boolean.false')
+                : option,
+          })),
+        ]}
+        selectedKey={value === '' ? null : value}
+        onSelectionChange={(key) => onChange(key === null || key === NO_VALUE ? '' : String(key))}
+      />
+    );
+  }
   return (
     <div className="j5-field">
       <label htmlFor={inputId}>{label}</label>
-      {parameter.type === 'ENUM' || parameter.type === 'BOOLEAN' ? (
-        <select id={inputId} value={value} onChange={(event) => onChange(event.target.value)}>
-          <option value="">{t('templates.choose')}</option>
-          {(parameter.type === 'ENUM' ? parameter.values : ['true', 'false']).map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <input
-          id={inputId}
-          type="text"
-          autoComplete="off"
-          value={value}
-          aria-required={parameter.required}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      )}
+      <input
+        id={inputId}
+        type="text"
+        autoComplete="off"
+        value={value}
+        aria-required={parameter.required}
+        onChange={(event) => onChange(event.target.value)}
+      />
       <small className="j5-help">{hint}</small>
     </div>
   );

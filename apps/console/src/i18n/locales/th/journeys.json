@@ -363,7 +363,11 @@
     "formLabel": "สร้าง Journey จาก {{name}}",
     "name": "ชื่อ Journey",
     "team": "ทีมเจ้าของ (team ID)",
-    "submit": "สร้าง Journey จาก template"
+    "submit": "สร้าง Journey จาก template",
+    "boolean": {
+      "true": "ใช่",
+      "false": "ไม่ใช่"
+    }
   },
   "upgrade": {
     "applied": "ปรับเป็น template version {{version}} ในฉบับร่างแล้ว ยังไม่ publish",
@@ -502,5 +506,24 @@
     "INTERACTION_ABANDONED": "สายที่ลูกค้าวางก่อนรับ",
     "INTERACTION_DISPOSITION_RECORDED": "ผลที่ Agent บันทึก",
     "FEEDBACK_DETRACTOR_RECORDED": "ความเห็นไม่พอใจจากลูกค้า"
+  },
+  "option": {
+    "channel": {
+      "VOICE": "โทรศัพท์",
+      "WEBCHAT": "Web Chat",
+      "LINE": "LINE",
+      "FACEBOOK": "Facebook",
+      "WHATSAPP": "WhatsApp",
+      "EMAIL": "อีเมล"
+    },
+    "coalescingPolicy": {
+      "PER_LOGICAL_OUTCOME": "หนึ่งครั้งต่อผลการติดต่อ",
+      "PER_SEGMENT_ENTRY": "หนึ่งครั้งต่อการเข้า segment"
+    },
+    "outcomeType": {
+      "INTERACTION_ABANDONED": "สายที่ลูกค้าวางก่อนรับ",
+      "INTERACTION_DISPOSITION_RECORDED": "ผลที่ Agent บันทึก",
+      "FEEDBACK_DETRACTOR_RECORDED": "ความเห็นไม่พอใจจากลูกค้า"
+    }
   }
 }
