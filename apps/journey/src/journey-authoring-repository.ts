@@ -178,6 +178,24 @@ export interface JourneyDraftResult {
   readonly diagnostics: readonly JourneyDiagnosticV1[];
 }
 
+/** #1071: an upper bound per picker list — a tenant with more needs search, not a longer dropdown */
+const AUTHORING_OPTIONS_LIMIT = 200;
+
+export interface JourneyAuthoringTeamOption {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface JourneyAuthoringOptions {
+  readonly ownerTeams: readonly JourneyAuthoringTeamOption[];
+  readonly targetTeams: readonly JourneyAuthoringTeamOption[];
+  readonly caseTypes: ReadonlyArray<{ readonly policyRef: string; readonly caseTypeKey: string }>;
+  readonly routingPolicies: ReadonlyArray<{
+    readonly policyRef: string;
+    readonly queueRef: string;
+  }>;
+}
+
 export class JourneyAuthoringRepository {
   protected readonly definitions: JourneyDefinitionRepository;
   protected readonly capabilities: readonly JourneyRuntimeCapability[];
@@ -1202,6 +1220,57 @@ export class JourneyAuthoringRepository {
         }
         if (rows.length < LIST_SCAN_BATCH) return { items, nextCursor: null };
       }
+    });
+  }
+
+  /**
+   * #1071: choices for the authoring pickers — owner teams the caller may edit in, plus active target teams and
+   * case/routing policies of the tenant. A caller who cannot edit in any team gets nothing back, so the list does not
+   * disclose team or policy names to non-authors. UX only: references are still verified at instantiate/publish.
+   */
+  async authoringOptions(
+    tenantId: string,
+    actor: JourneyAuthoringActor,
+  ): Promise<JourneyAuthoringOptions> {
+    return withTenantDatabaseTransaction(this.database, tenantId, async (tx) => {
+      const teams = await tx.team.findMany({
+        where: { tenantId, isActive: true },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+        take: AUTHORING_OPTIONS_LIMIT,
+      });
+      const ownerTeams: JourneyAuthoringTeamOption[] = [];
+      for (const team of teams) {
+        const decision = await this.options.authorization.authorize(tx, {
+          tenantId,
+          subjectId: actor.subjectId,
+          capability: 'journey.edit',
+          scope: { teamId: team.id },
+        });
+        if (decision.allowed) ownerTeams.push({ id: team.id, name: team.name });
+      }
+      if (ownerTeams.length === 0) {
+        return { ownerTeams: [], targetTeams: [], caseTypes: [], routingPolicies: [] };
+      }
+      // sequential: one interactive transaction runs one query at a time
+      const caseTypes = await tx.csCaseTypePolicy.findMany({
+        where: { tenantId },
+        select: { policyRef: true, caseTypeKey: true },
+        orderBy: { policyRef: 'asc' },
+        take: AUTHORING_OPTIONS_LIMIT,
+      });
+      const routingPolicies = await tx.csRoutingPolicy.findMany({
+        where: { tenantId },
+        select: { policyRef: true, queueRef: true },
+        orderBy: { policyRef: 'asc' },
+        take: AUTHORING_OPTIONS_LIMIT,
+      });
+      return {
+        ownerTeams,
+        targetTeams: teams.map((team) => ({ id: team.id, name: team.name })),
+        caseTypes,
+        routingPolicies,
+      };
     });
   }
 

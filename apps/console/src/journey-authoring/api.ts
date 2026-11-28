@@ -167,7 +167,16 @@ export type PublishOutcome =
   | { kind: 'PUBLISHED'; result: PublishJourneyResultV1 }
   | { kind: 'UNKNOWN'; originalIdempotencyKey: string };
 
+/** #1071: choices for the authoring pickers — empty lists when the caller cannot edit in any team */
+export interface AuthoringOptions {
+  ownerTeams: Array<{ id: string; name: string }>;
+  targetTeams: Array<{ id: string; name: string }>;
+  caseTypes: Array<{ policyRef: string; caseTypeKey: string }>;
+  routingPolicies: Array<{ policyRef: string; queueRef: string }>;
+}
+
 export interface JourneyAuthoringApi {
+  authoringOptions(): Promise<AuthoringOptions>;
   listJourneys(query?: { cursor?: string; lifecycle?: JourneyLifecycle }): Promise<{
     items: JourneySummary[];
     nextCursor: string | null;
@@ -321,6 +330,7 @@ export function createJourneyAuthoringApi(input: {
   const id = encodeURIComponent;
 
   return {
+    authoringOptions: () => call('GET', '/options'),
     listJourneys: (query = {}) => {
       const params = new URLSearchParams();
       if (query.cursor) params.set('cursor', query.cursor);

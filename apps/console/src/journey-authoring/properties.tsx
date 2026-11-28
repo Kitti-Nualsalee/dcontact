@@ -10,6 +10,7 @@ import { useTranslation } from '@d-contact/i18n/react';
 import { Select } from '@d-contact/ui-react';
 import {
   CONFIG_FIELDS,
+  INTERACTION_OUTCOME_CODES,
   NODE_LABELS,
   nodeTitle,
   nodeTypeOf,
@@ -17,6 +18,7 @@ import {
   type ConfigFieldSpec,
   type SettingKey,
 } from './model.js';
+import { ANY_OUTCOME_CODE, choiceLabel, usePickerChoices, type Choice } from './pickers.js';
 
 /**
  * a value the user cannot change here (read-only mode, or a fixed config value): shown as a read-only text field
@@ -109,18 +111,89 @@ function CommitField({
   );
 }
 
+/** #1071: a picker over a known list of references; the saved value stays visible even when no longer offered */
+function PickerField({
+  label,
+  choices,
+  value,
+  required,
+  readOnly,
+  onChange,
+}: {
+  label: string;
+  choices: readonly Choice[];
+  value: string;
+  required: boolean;
+  readOnly: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation('journeys');
+  if (readOnly) {
+    return (
+      <ReadOnlyValue
+        label={label}
+        value={value ? (choiceLabel(choices, value) ?? value) : t('common.none')}
+      />
+    );
+  }
+  return (
+    <Select
+      className="j5-field"
+      label={label}
+      placeholder={t('picker.choose')}
+      isRequired={required}
+      options={[...choices]}
+      selectedKey={value || null}
+      onSelectionChange={(key) => {
+        if (key !== null) onChange(String(key));
+      }}
+    />
+  );
+}
+
 function ConfigField({
   spec,
   value,
+  config,
   readOnly,
   onChange,
 }: {
   spec: ConfigFieldSpec;
   value: unknown;
+  /** the whole node config — a picker may depend on a sibling field (outcome code on outcome type) */
+  config: Record<string, unknown>;
   readOnly: boolean;
   onChange: (value: unknown) => void;
 }) {
   const { t } = useTranslation('journeys');
+  const pickers = usePickerChoices();
+  const current = typeof value === 'string' ? value : '';
+  if (spec.key === 'outcomeCode') {
+    const choices = pickers.outcomeCodeChoices(String(config.outcomeType ?? ''));
+    return (
+      <PickerField
+        label={spec.label}
+        choices={pickers.withCurrent(choices, current)}
+        value={current || ANY_OUTCOME_CODE}
+        required={false}
+        readOnly={readOnly}
+        onChange={(next) => onChange(next === ANY_OUTCOME_CODE ? undefined : next)}
+      />
+    );
+  }
+  const references = spec.kind === 'opaque' ? pickers.referenceChoices(spec.key) : null;
+  if (references) {
+    return (
+      <PickerField
+        label={spec.label}
+        choices={pickers.withCurrent(references, current)}
+        value={current}
+        required={spec.required}
+        readOnly={readOnly}
+        onChange={onChange}
+      />
+    );
+  }
   if (spec.kind === 'select' || spec.kind === 'fixed') {
     // the code stays the fallback so an option without a catalog entry is still shown
     const optionLabel = (option: string) =>
@@ -248,8 +321,19 @@ export function NodeProperties({
           key={`${nodeId}-${spec.key}`}
           spec={spec}
           value={config[spec.key]}
+          config={config}
           readOnly={readOnly}
-          onChange={(value) => onCommand({ kind: 'SET_CONFIG', nodeId, key: spec.key, value })}
+          onChange={(value) => {
+            onCommand({ kind: 'SET_CONFIG', nodeId, key: spec.key, value });
+            // a code of the previous outcome type would never match — drop it with the type change
+            const code = config.outcomeCode;
+            if (
+              spec.key === 'outcomeType' &&
+              typeof code === 'string' &&
+              !(INTERACTION_OUTCOME_CODES[String(value)] ?? []).includes(code)
+            )
+              onCommand({ kind: 'SET_CONFIG', nodeId, key: 'outcomeCode', value: undefined });
+          }}
         />
       ))}
       <p className="j5-help">{t('properties.nodeId', { id: nodeId })}</p>

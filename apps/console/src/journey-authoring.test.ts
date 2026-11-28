@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   JOURNEY_INTERACTION_OUTCOME_TYPES,
+  INTERACTION_OUTCOME_CODES as CONTRACT_OUTCOME_CODES,
   JOURNEY_NODE_PORTS,
   JOURNEY_RESTRICTED_NODE_TYPES,
   JOURNEY_RUNTIME_NODE_TYPES,
@@ -12,6 +13,7 @@ import type { JourneySnapshot } from './journey-authoring/api.js';
 import {
   AuthoringCommandRejected,
   INTERACTION_OUTCOME_TYPES,
+  INTERACTION_OUTCOME_CODES,
   NODE_OUTPUT_PORTS,
   RESTRICTED_NODE_TYPES,
   RUNTIME_NODE_TYPES,
@@ -97,6 +99,12 @@ test('J5.6 every Console node/port constant matches the contracts', () => {
   assert.deepEqual([...RUNTIME_NODE_TYPES], [...JOURNEY_RUNTIME_NODE_TYPES]);
   assert.deepEqual([...RESTRICTED_NODE_TYPES], [...JOURNEY_RESTRICTED_NODE_TYPES]);
   assert.deepEqual(INTERACTION_OUTCOME_TYPES, [...JOURNEY_INTERACTION_OUTCOME_TYPES]);
+  assert.deepEqual(
+    INTERACTION_OUTCOME_CODES,
+    Object.fromEntries(
+      Object.entries(CONTRACT_OUTCOME_CODES).map(([type, codes]) => [type, [...codes]]),
+    ),
+  );
   for (const [type, ports] of Object.entries(JOURNEY_NODE_PORTS)) {
     assert.deepEqual(
       [...NODE_OUTPUT_PORTS[type as keyof typeof NODE_OUTPUT_PORTS]],

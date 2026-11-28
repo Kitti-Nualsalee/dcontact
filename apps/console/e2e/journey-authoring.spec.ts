@@ -288,7 +288,11 @@ test('templates: instantiate with the version+digest being viewed, then upgrade 
     name: th('journeys:templates.formLabel', { name: 'payment-reminder' }),
   });
   await form.getByLabel(th('journeys:templates.name')).fill('Q4 payment reminder');
-  await form.getByLabel(th('journeys:templates.team')).fill('team-synthetic');
+  await choose(
+    page,
+    selectTrigger(form, th('journeys:picker.ownerTeam')),
+    'Synthetic service team',
+  );
   await form.getByLabel('reminderContent *').fill('content-q4');
   await form.getByRole('button', { name: th('journeys:templates.submit') }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Q4 payment reminder' })).toBeVisible();
@@ -1168,14 +1172,22 @@ test('#1067 a blank journey can start from a contact outcome: the trigger is cho
   await page.goto('/?view=journeys');
   const form = page.getByRole('region', { name: th('journeys:blank.heading') });
   await form.getByLabel(th('journeys:blank.name')).fill('Follow-up case after a call');
-  await form.getByLabel(th('journeys:blank.team')).fill('team-synthetic');
+  await choose(
+    page,
+    selectTrigger(form, th('journeys:picker.ownerTeam')),
+    'Synthetic service team',
+  );
   await choose(
     page,
     selectTrigger(form, th('journeys:blank.triggerKind')),
     th('journeys:node.INTERACTION_OUTCOME_TRIGGER'),
   );
   await expect(form.getByLabel(th('journeys:blank.event'))).toHaveCount(0);
-  await form.getByLabel(th('journeys:field.outcomeCode')).fill('FOLLOW_UP_REQUIRED');
+  await choose(
+    page,
+    selectTrigger(form, th('journeys:field.outcomeCode')),
+    th('journeys:option.outcomeCode.FOLLOW_UP_REQUIRED'),
+  );
   await form.getByLabel(th('journeys:blank.goalEvent')).fill('case.resolved');
   // checked while submit is still disabled: right after it enables, its colour is mid-transition
   await expectNoSeriousA11yViolations(page);
@@ -1196,4 +1208,107 @@ test('#1067 a blank journey can start from a contact outcome: the trigger is cho
     },
   });
   expect(document.settings.goal).toEqual({ kind: 'EVENT', eventType: 'case.resolved' });
+});
+
+test('#1071 reference fields are pickers: case type, routing, target team and outcome code save their ids', async ({
+  page,
+}) => {
+  const mock = new AuthoringMock();
+  const journey = mock.journeys.get(JOURNEY_ID)!;
+  journey.document = {
+    ...journey.document,
+    trigger: {
+      nodeId: 'trigger',
+      type: 'INTERACTION_OUTCOME_TRIGGER',
+      config: {
+        outcomeType: 'INTERACTION_DISPOSITION_RECORDED',
+        coalescingPolicy: 'PER_LOGICAL_OUTCOME',
+      },
+    },
+    nodes: [
+      {
+        nodeId: 'case-1',
+        type: 'ENSURE_CASE',
+        // a team that was closed after the journey was written stays visible instead of being dropped
+        config: { caseTypeId: '', routingIntentRef: '', targetOwnerTeamId: 'team-closed' },
+      },
+      { nodeId: 'done', type: 'EXIT', config: { reason: 'COMPLETED' } },
+    ],
+    edges: [
+      {
+        edgeId: 'e1',
+        source: { nodeId: 'trigger', portId: 'start' },
+        target: { nodeId: 'case-1' },
+      },
+      {
+        edgeId: 'e2',
+        source: { nodeId: 'case-1', portId: 'accepted' },
+        target: { nodeId: 'done' },
+      },
+    ],
+  };
+  await openEditor(page, mock);
+  const canvas = page.getByRole('group', { name: th('journeys:canvas.label') });
+
+  await canvas.getByRole('button', { name: th('journeys:node.ENSURE_CASE') }).click();
+  const team = selectTrigger(page, th('journeys:field.targetOwnerTeamId'));
+  await expect(team).toContainText(th('journeys:picker.notFound', { id: 'team-closed' }));
+  await choose(
+    page,
+    selectTrigger(page, th('journeys:field.caseTypeId')),
+    'FOLLOW_UP · case-follow-up',
+  );
+  await choose(
+    page,
+    selectTrigger(page, th('journeys:field.routingIntentRef')),
+    'routing-follow-up → follow-up-queue',
+  );
+  await choose(page, team, 'Follow-up team');
+  await expectNoSeriousA11yViolations(page);
+
+  await canvas
+    .getByRole('button', { name: th('journeys:node.INTERACTION_OUTCOME_TRIGGER') })
+    .click();
+  const code = selectTrigger(page, th('journeys:field.outcomeCode'));
+  await expect(code).toContainText(th('journeys:picker.anyCode'));
+  await choose(page, code, th('journeys:option.outcomeCode.CUSTOMER_ASSISTED'));
+  // a code belongs to one outcome type: switching the type drops it back to "any code"
+  await choose(
+    page,
+    selectTrigger(page, th('journeys:field.outcomeType')),
+    th('journeys:option.outcomeType.INTERACTION_ABANDONED'),
+  );
+  await expect(code).toContainText(th('journeys:picker.anyCode'));
+  await choose(page, code, th('journeys:option.outcomeCode.ABANDONED'));
+
+  await page.getByRole('button', { name: th('journeys:editor.save') }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: th('journeys:editor.saved', { revision: 2 }) }),
+  ).toBeVisible();
+  const put = mock.requests.find((request) => request.method() === 'PUT')!;
+  const document = (put.postDataJSON() as { document: { trigger: Json; nodes: Json[] } }).document;
+  expect(document.trigger.config).toEqual({
+    outcomeType: 'INTERACTION_ABANDONED',
+    outcomeCode: 'ABANDONED',
+    coalescingPolicy: 'PER_LOGICAL_OUTCOME',
+  });
+  expect(document.nodes[0]!.config).toEqual({
+    caseTypeId: 'case-follow-up',
+    routingIntentRef: 'routing-follow-up',
+    targetOwnerTeamId: 'team-follow-up',
+  });
+});
+
+test('#1071 when the options cannot load, the create form falls back to typing a team id', async ({
+  page,
+}) => {
+  const mock = new AuthoringMock();
+  mock.options = null;
+  await mock.install(page);
+  await page.goto('/?view=journeys');
+  const form = page.getByRole('region', { name: th('journeys:blank.heading') });
+  const team = form.getByLabel(th('journeys:picker.ownerTeamId'));
+  await expect(team).toBeVisible();
+  await expect(team).toHaveAccessibleDescription(th('journeys:picker.unavailable'));
+  await expect(selectTrigger(form, th('journeys:picker.ownerTeam'))).toHaveCount(0);
 });
