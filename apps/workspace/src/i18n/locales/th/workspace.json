@@ -213,7 +213,8 @@
       "closedEmpty": "ยังไม่มีงานที่ปิดในรอบนี้",
       "closedMeta": "บันทึกผลแล้ว · {{time}}",
       "callbacksTab": "โทรกลับ",
-      "callbacksDue": "ถึงเวลา {{count}} นัด"
+      "callbacksDue": "ถึงเวลา {{count}} นัด",
+      "shiftsTab": "กะของฉัน"
     },
     "main": {
       "label": "มุมมองงาน",
@@ -766,5 +767,35 @@
     "cancelLabel": "ยกเลิกนัดของ {{name}}",
     "rescheduleTitleFor": "เลื่อนนัดโทรกลับ {{name}}",
     "stale": "อัปเดตรายการไม่ได้ ข้อมูลที่เห็นอาจไม่ใช่ล่าสุด"
+  },
+  "shifts": {
+    "loading": "กำลังโหลดกะของคุณ",
+    "loadFailed": "โหลดกะไม่สำเร็จ",
+    "stale": "แสดงกะจากการโหลดครั้งก่อน อัปเดตล่าสุดไม่สำเร็จ",
+    "retry": "ลองอีกครั้ง",
+    "empty": "ยังไม่มีกะที่ประกาศใน 4 สัปดาห์ข้างหน้า",
+    "emptyHint": "กะจะแสดงที่นี่เมื่อผู้ดูแลประกาศตารางกะ",
+    "zoneNote": "เวลาตามเขตเวลาของคุณ ({{zone}})",
+    "week": "สัปดาห์ {{from}} – {{to}}",
+    "today": "วันนี้",
+    "tomorrow": "พรุ่งนี้",
+    "now": "กำลังอยู่ในกะ",
+    "next": "กะถัดไป",
+    "ended": "จบกะแล้ว",
+    "range": "{{start}}–{{end}}",
+    "lengthHours": "{{count}} ชม.",
+    "lengthHoursMinutes": "{{hours}} ชม. {{minutes}} นาที",
+    "meta": "กะ {{code}} · {{site}}",
+    "segmentsLabel": "ช่วงย่อยในกะ",
+    "segment": "{{activity}} {{start}}–{{end}}",
+    "siteClock": "เวลาที่ไซต์ {{site}}: {{start}}–{{end}} ({{zone}})",
+    "activity": {
+      "WORK": "ทำงาน",
+      "BREAK": "พัก",
+      "LUNCH": "พักเที่ยง",
+      "TRAINING": "อบรม",
+      "MEETING": "ประชุม",
+      "OFFLINE": "งานนอกระบบ"
+    }
   }
 }

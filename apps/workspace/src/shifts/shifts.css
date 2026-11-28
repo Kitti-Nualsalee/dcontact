@@ -1,0 +1,80 @@
+/* #1073 the Agent's own shifts in the Workspace — tokens only (`var(--dc-*)`), classes start with `aw-shift` */
+.aw-shift-zone {
+  margin: 0 0 var(--dc-space-4);
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.aw-shift-week {
+  display: grid;
+  gap: var(--dc-space-2);
+  margin-block-end: var(--dc-space-5);
+}
+
+.aw-shift-week-title {
+  margin: 0;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.aw-shift-item {
+  display: grid;
+  gap: var(--dc-space-2);
+  padding: var(--dc-space-4) var(--dc-space-5);
+  border-bottom: 1px solid var(--dc-border-subtle);
+}
+
+.aw-shift-item[data-phase='now'] {
+  background: var(--dc-info-bg-subtle);
+}
+
+.aw-shift-item[data-phase='ended'] {
+  color: var(--dc-text-secondary);
+}
+
+.aw-shift-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-shift-segments {
+  display: grid;
+  gap: var(--dc-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-shift-site-clock {
+  overflow-wrap: anywhere;
+}
+
+.aw-shift-stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dc-space-3);
+  margin: 0 0 var(--dc-space-4);
+  padding: var(--dc-space-3) var(--dc-space-4);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-attention-bg-subtle);
+  color: var(--dc-attention-fg-strong);
+  font-size: var(--dc-text-sm);
+}
+
+.aw-shift-skeleton {
+  display: grid;
+  gap: var(--dc-space-3);
+  padding: var(--dc-space-4) var(--dc-space-5);
+}
+
+.aw-shift-skeleton-row {
+  display: block;
+  block-size: 4.5rem;
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-sunken);
+}

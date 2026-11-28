@@ -1,5 +1,6 @@
 import { AgentApiError } from './agent-api-error.js';
 import { createCallbackApi, type CallbackApi } from './callbacks/callback-api.js';
+import { createShiftApi, type ShiftApi } from './shifts/shift-api.js';
 import { createWorkCustomerApi, type WorkCustomerApi } from './work-customer-api.js';
 import { createWebchatApi, type WebchatApi } from './webchat/webchat-api.js';
 import type { SipCredentialLease } from './dphone/dphone.js';
@@ -13,6 +14,8 @@ export interface AgentWorkspaceSnapshot {
     webchatV1?: number;
     /** #1061 the deployment has agent callbacks on */
     agentCallbacksV1?: number;
+    /** #1073 the deployment has WFM scheduling on */
+    wfmMyShiftsV1?: number;
   };
   agent: {
     id: string;
@@ -98,6 +101,8 @@ export interface AgentWorkspaceApi {
   webchat?: WebchatApi;
   /** #1061 agent-scheduled callbacks */
   callbacks?: CallbackApi;
+  /** #1073 the Agent's own published shifts */
+  shifts?: ShiftApi;
   snapshot(): Promise<AgentWorkspaceSnapshot>;
   becomeAvailable(workSessionLeaseId: string): Promise<void>;
   /** #937 the Agent sets Not Ready + reason, or Offline, themselves */
@@ -239,6 +244,7 @@ export function createAgentWorkspaceApi(options: AgentWorkspaceApiOptions): Agen
     customer: createWorkCustomerApi(send),
     webchat: createWebchatApi(send),
     callbacks: createCallbackApi(send),
+    shifts: createShiftApi(send),
     async openCase(input) {
       const body = await caseRequest('', {
         method: 'POST',
