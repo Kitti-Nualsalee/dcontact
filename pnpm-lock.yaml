@@ -77,6 +77,9 @@ importers:
       '@d-contact/webchat-widget':
         specifier: workspace:*
         version: link:../../packages/webchat-widget
+      '@d-contact/wfm':
+        specifier: workspace:*
+        version: link:../wfm
       '@d-contact/workspace-session':
         specifier: workspace:*
         version: link:../../packages/workspace-session
@@ -649,6 +652,22 @@ importers:
       '@d-contact/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+    devDependencies:
+      '@types/node':
+        specifier: ^20.14.0
+        version: 20.19.43
+      tsx:
+        specifier: ^4.23.1
+        version: 4.23.1
+      typescript:
+        specifier: ^5.5.4
+        version: 5.9.3
+
+  apps/wfm:
+    dependencies:
+      '@d-contact/db':
+        specifier: workspace:*
+        version: link:../../packages/db
     devDependencies:
       '@types/node':
         specifier: ^20.14.0

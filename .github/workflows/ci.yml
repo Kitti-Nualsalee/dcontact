@@ -220,6 +220,11 @@ jobs:
       - name: Check agent callbacks (#1061) scheduling, team hand-over and expiry under real RLS
         run: pnpm --filter @d-contact/api exec tsx --test src/agent-callbacks.integration.ts
 
+      - name: Check WFM scheduling (#1073) planning, publish, own shifts and tenant isolation under real RLS
+        run: |
+          pnpm --filter @d-contact/wfm exec tsx --test --test-concurrency=1 src/wfm-scheduling.integration.ts
+          pnpm --filter @d-contact/api exec tsx --test src/wfm-api.integration.ts
+
       - name: Check B1 catalog, command, quota and cross-tenant/team permissions over HTTP with real RLS
         run: pnpm --filter @d-contact/api exec tsx --test src/tenant-voice-catalog.integration.ts
       - name: Check B2 reservation, fenced worker, mapping and pending activation over HTTP with real RLS

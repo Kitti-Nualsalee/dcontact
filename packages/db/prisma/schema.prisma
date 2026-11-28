@@ -7439,3 +7439,139 @@ model IntServiceCommandEvidence {
   @@unique([tenantId, contactId])
   @@map("int_service_command_evidence")
 }
+
+// ─────────────────────── WFM W1 (#1073): sites, shift templates, schedules ───────────────────────
+// Templates and draft assignments are site wall clock only (ADR-008 item 4); UTC exists only in the
+// published tables. No relations on purpose: the composite tenant foreign keys live in the migration.
+
+model WfmLaborRuleSet {
+  id        String   @id @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  rules     Json
+  version   Int      @default(1)
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@unique([tenantId, id], map: "wfm_labor_rule_sets_tenant_id_id_key")
+  @@unique([tenantId, name], map: "wfm_labor_rule_sets_tenant_id_name_key")
+  @@map("wfm_labor_rule_sets")
+}
+
+/// Kernel entity: IANA timezone id, never an offset
+model Site {
+  id             String   @id @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  name           String
+  timezone       String
+  laborRuleSetId String?  @map("labor_rule_set_id") @db.Uuid
+  isActive       Boolean  @default(true) @map("is_active")
+  version        Int      @default(1)
+  createdAt      DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@unique([tenantId, id], map: "sites_tenant_id_id_key")
+  @@unique([tenantId, name], map: "sites_tenant_id_name_key")
+  @@map("sites")
+}
+
+model WfmActivityType {
+  id           String   @id @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  code         String
+  name         String
+  isPaid       Boolean  @map("is_paid")
+  isProductive Boolean  @map("is_productive")
+  createdAt    DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+
+  @@unique([tenantId, code], map: "wfm_activity_types_tenant_id_code_key")
+  @@map("wfm_activity_types")
+}
+
+model WfmShiftTemplate {
+  id          String   @id @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  siteId      String   @map("site_id") @db.Uuid
+  code        String
+  name        String
+  startLocal  String   @map("start_local")
+  durationMin Int      @map("duration_min")
+  segments    Json     @default("[]")
+  isActive    Boolean  @default(true) @map("is_active")
+  version     Int      @default(1)
+  createdAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@unique([tenantId, id], map: "wfm_shift_templates_tenant_id_id_key")
+  @@unique([tenantId, siteId, code], map: "wfm_shift_templates_tenant_site_code_key")
+  @@map("wfm_shift_templates")
+}
+
+model WfmSchedule {
+  id                String    @id @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  siteId            String    @map("site_id") @db.Uuid
+  name              String
+  periodStart       DateTime  @map("period_start") @db.Date
+  periodEnd         DateTime  @map("period_end") @db.Date
+  status            String    @default("DRAFT")
+  version           Int       @default(1)
+  publishedVersion  Int?      @map("published_version")
+  publishedAt       DateTime? @map("published_at") @db.Timestamptz
+  publishedByUserId String?   @map("published_by_user_id") @db.Uuid
+  createdByUserId   String    @map("created_by_user_id") @db.Uuid
+  createdAt         DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime  @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@unique([tenantId, id], map: "wfm_schedules_tenant_id_id_key")
+  @@index([tenantId, siteId, periodStart], map: "wfm_schedules_site_period_idx")
+  @@map("wfm_schedules")
+}
+
+model WfmShiftAssignment {
+  id           String   @id @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  scheduleId   String   @map("schedule_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  dateLocal    DateTime @map("date_local") @db.Date
+  templateId   String?  @map("template_id") @db.Uuid
+  templateCode String   @map("template_code")
+  startLocal   String   @map("start_local")
+  durationMin  Int      @map("duration_min")
+  segments     Json     @default("[]")
+  createdAt    DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+
+  @@unique([tenantId, scheduleId, userId, dateLocal], map: "wfm_shift_assignments_one_per_day")
+  @@index([tenantId, userId, dateLocal], map: "wfm_shift_assignments_user_idx")
+  @@map("wfm_shift_assignments")
+}
+
+model WfmShiftInstance {
+  id           String   @id @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  scheduleId   String   @map("schedule_id") @db.Uuid
+  siteId       String   @map("site_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  dateLocal    DateTime @map("date_local") @db.Date
+  startUtc     DateTime @map("start_utc") @db.Timestamptz
+  endUtc       DateTime @map("end_utc") @db.Timestamptz
+  templateId   String?  @map("template_id") @db.Uuid
+  templateCode String   @map("template_code")
+
+  @@unique([tenantId, id], map: "wfm_shift_instances_tenant_id_id_key")
+  @@index([tenantId, userId, startUtc], map: "wfm_shift_instances_user_idx")
+  @@index([tenantId, scheduleId], map: "wfm_shift_instances_schedule_idx")
+  @@map("wfm_shift_instances")
+}
+
+model WfmShiftSegment {
+  id           String   @id @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  instanceId   String   @map("instance_id") @db.Uuid
+  activityCode String   @map("activity_code")
+  startUtc     DateTime @map("start_utc") @db.Timestamptz
+  endUtc       DateTime @map("end_utc") @db.Timestamptz
+
+  @@index([tenantId, instanceId, startUtc], map: "wfm_shift_segments_instance_idx")
+  @@map("wfm_shift_segments")
+}
