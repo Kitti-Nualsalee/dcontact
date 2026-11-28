@@ -44,7 +44,9 @@
     "MAX_CONSECUTIVE_WORK_DAYS": "{{actual}} days in a row; more than {{limit}}",
     "MIN_DAYS_OFF_PER_WEEK": "{{actual}} days off in the week; at least {{limit}} required",
     "BREAK_REQUIRED": "A break is required in the shift (rule {{limit}}, planned {{actual}})",
-    "SHIFT_IN_CLOCK_GAP": "The whole shift falls in the hour the clocks skip (daylight saving). Use another template on this day."
+    "SHIFT_IN_CLOCK_GAP": "The whole shift falls in the hour the clocks skip (daylight saving). Use another template on this day.",
+    "BREAK_REQUIRED_STRETCH": "{{actual}} h of work without a break; a break is required after {{limit}} h",
+    "BREAK_REQUIRED_SHORT": "{{actual}} min of breaks in the shift; at least {{limit}} min required"
   },
   "setup": {
     "title": "Shift setup",

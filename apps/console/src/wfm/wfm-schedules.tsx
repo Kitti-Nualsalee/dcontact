@@ -137,6 +137,28 @@ function ScheduleList({
       timeZone: 'UTC',
     });
   const items = schedules.data?.items ?? [];
+  // one banner for whatever failed; without permission there is nothing else to show
+  const failure =
+    sites.status === 'failed'
+      ? sites.error
+      : schedules.status === 'failed'
+        ? schedules.error
+        : undefined;
+  const retry = () => {
+    if (sites.status === 'failed') reloadSites();
+    if (schedules.status === 'failed') reload();
+  };
+  if (failure instanceof WfmApiError && failure.status === 403)
+    return (
+      <main className="wfm-root">
+        <header className="wfm-head">
+          <h1 ref={headingRef} tabIndex={-1}>
+            {t('schedules.title')}
+          </h1>
+        </header>
+        <LoadAlert error={failure} onRetry={retry} onSignIn={onSignIn} />
+      </main>
+    );
   return (
     <main className="wfm-root">
       <header className="wfm-head">
@@ -164,14 +186,9 @@ function ScheduleList({
           {t('schedules.create')}
         </Button>
       </div>
-      {sites.status === 'failed' ? (
-        <LoadAlert error={sites.error} onRetry={reloadSites} onSignIn={onSignIn} />
-      ) : null}
+      {failure ? <LoadAlert error={failure} onRetry={retry} onSignIn={onSignIn} /> : null}
       {sites.status === 'ready' && !siteList.some((site) => site.isActive) ? (
         <p className="wfm-empty">{t('schedules.noSites')}</p>
-      ) : null}
-      {schedules.status === 'failed' ? (
-        <LoadAlert error={schedules.error} onRetry={reload} onSignIn={onSignIn} />
       ) : null}
       {schedules.status === 'loading' && !schedules.data ? (
         <ListSkeleton label={t('loading')} />
@@ -599,12 +616,17 @@ function ScheduleEditor({
       timeZone: 'UTC',
     }),
   });
-  const violationText = (violation: Violation) =>
-    t(`violation.${violation.code}`, {
-      limit: violation.limit ?? '',
-      actual: violation.actual ?? '',
-    });
+  const violationText = (violation: Violation) => {
+    const values = { limit: violation.limit ?? '', actual: violation.actual ?? '' };
+    if (violation.code !== 'BREAK_REQUIRED') return t(`violation.${violation.code}`, values);
+    // hours worked without a break are over the limit; a break that is too short is under it (minutes)
+    return (violation.actual ?? 0) > (violation.limit ?? 0)
+      ? t('violation.BREAK_REQUIRED_STRETCH', values)
+      : t('violation.BREAK_REQUIRED_SHORT', values);
+  };
   const pendingCount = pending.size;
+  // a filter can drop the focused row: the grid keeps exactly one tab stop
+  const focusRow = Math.max(0, Math.min(focus.row, rows.length - 1));
   const canPublish = !busy && pendingCount === 0 && detail.violations.length === 0;
   const publishHint =
     pendingCount > 0
@@ -729,7 +751,7 @@ function ScheduleEditor({
       ) : null}
 
       <div className="wfm-editor-body">
-        <div className="wfm-grid-scroll">
+        <div className="wfm-grid-scroll" tabIndex={-1}>
           {rows.length === 0 ? (
             <p className="wfm-empty">
               {filter || onlyProblems ? t('schedules.noAgentMatch') : t('schedules.noAgents')}
@@ -798,7 +820,7 @@ function ScheduleEditor({
                             data-pending={isPending || undefined}
                             data-band={start ? shiftBand(start) : undefined}
                             data-problem={list.length > 0 || undefined}
-                            tabIndex={focus.row === row && focus.col === col ? 0 : -1}
+                            tabIndex={focusRow === row && focus.col === col ? 0 : -1}
                             aria-label={description}
                             title={list.map(violationText).join('\n') || undefined}
                             onFocus={() => setFocus({ row, col })}
@@ -874,6 +896,7 @@ function ScheduleEditor({
       <Dialog
         isOpen={leaving}
         role="alertdialog"
+        describedBy="wfm-leave-what"
         onOpenChange={setLeaving}
         title={t('schedules.leaveTitle')}
         footer={(close) => (
@@ -882,7 +905,7 @@ function ScheduleEditor({
               {t('schedules.leaveStay')}
             </Button>
             <Button
-              variant="primary"
+              variant="danger"
               onPress={() => {
                 setLeaving(false);
                 onBack();
@@ -893,7 +916,7 @@ function ScheduleEditor({
           </>
         )}
       >
-        <p>{t('schedules.leaveBody', { count: pendingCount })}</p>
+        <p id="wfm-leave-what">{t('schedules.leaveBody', { count: pendingCount })}</p>
       </Dialog>
       <Dialog
         isOpen={confirming}

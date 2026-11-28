@@ -178,6 +178,7 @@ div.wfm-dialog-wide {
 }
 
 .wfm-grid-scroll {
+  outline: none;
   overflow: auto;
   max-block-size: 70vh;
   border: 1px solid var(--dc-border-subtle);
@@ -212,7 +213,8 @@ div.wfm-dialog-wide {
 }
 
 .wfm-grid-weekday {
-  color: var(--dc-text-muted);
+  /* muted text fails AA on the sunken weekend background */
+  color: var(--dc-text-secondary);
   font-weight: var(--dc-weight-regular);
 }
 

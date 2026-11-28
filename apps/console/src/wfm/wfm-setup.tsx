@@ -93,6 +93,8 @@ export function WfmSetupPage({ api, onSignIn }: Props) {
         <TabPanel id="templates" className="wfm-panel">
           <TemplatesTab
             api={api}
+            sitesState={sites}
+            onRetrySites={reloadSites}
             sites={sites.data?.items ?? []}
             activities={activities.data?.items ?? []}
             onSignIn={onSignIn}
@@ -609,11 +611,15 @@ function RulesDialog({
 
 function TemplatesTab({
   api,
+  sitesState,
+  onRetrySites,
   sites,
   activities,
   onSignIn,
 }: {
   api: WfmApi;
+  sitesState: Loaded<Site>;
+  onRetrySites(): void;
   sites: Site[];
   activities: ActivityType[];
   onSignIn?: () => void;
@@ -628,7 +634,13 @@ function TemplatesTab({
   const [editing, setEditing] = useState<ShiftTemplate | 'new' | null>(null);
   const activityName = (code: string) =>
     activities.find((item) => item.code === code)?.name ?? code;
-  if (!sites.length) return <p className="wfm-empty">{t('setup.templates.noSites')}</p>;
+  if (!sites.length) {
+    // the site list decides what this tab can show: say why it is empty only once it is known
+    if (sitesState.status === 'failed')
+      return <LoadAlert error={sitesState.error} onRetry={onRetrySites} onSignIn={onSignIn} />;
+    if (sitesState.status === 'loading') return <ListSkeleton label={t('loading')} />;
+    return <p className="wfm-empty">{t('setup.templates.noSites')}</p>;
+  }
   return (
     <>
       <div className="wfm-toolbar">
