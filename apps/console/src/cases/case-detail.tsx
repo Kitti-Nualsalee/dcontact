@@ -30,6 +30,11 @@ interface Props {
   viewerUserId: string;
   onBack: () => void;
   onSignIn?: () => void;
+  /**
+   * #1075: Admin/Supervisor oversight — the case can be read but not changed (no actions, no note form) and the
+   * customer card says customer data is not shown here, since Customer 360 permission belongs to the Agent's team
+   */
+  readOnly?: boolean;
 }
 
 type Load =
@@ -59,7 +64,14 @@ const TOAST_MS = 5000;
 
 const failureStatus = (error: unknown) => (error instanceof CaseApiError ? error.status : 500);
 
-export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: Props) {
+export function CaseDetailView({
+  api,
+  caseId,
+  viewerUserId,
+  onBack,
+  onSignIn,
+  readOnly = false,
+}: Props) {
   const { t } = useTranslation('cases');
   const { locale } = useLocale();
   const format = useDateFormat();
@@ -123,12 +135,14 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
     return (
       <div className="cs-detail">
         <Button variant="ghost" className="cs-back" onPress={onBack}>
-          ← {t('detail.back')}
+          ← {readOnly ? t('oversight.back') : t('detail.back')}
         </Button>
         {status === 403 || status === 404 ? (
           <section className="cs-card cs-state" role="status">
             <h1>{t('detail.notFound')}</h1>
-            <p className="cs-muted">{t('detail.notFoundCopy')}</p>
+            <p className="cs-muted">
+              {readOnly ? t('oversight.notFoundCopy') : t('detail.notFoundCopy')}
+            </p>
           </section>
         ) : (
           <section className="cs-bar cs-bar-critical" role="alert">
@@ -276,7 +290,7 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
   };
 
   const unknownFor = (kind: Kind) => unknown?.kind === kind;
-  const actions = actionsFor(item.status);
+  const actions = readOnly ? [] : actionsFor(item.status);
   const primary: CaseAction | undefined =
     item.status === 'OPEN' ? 'resolve' : item.status === 'RESOLVED' ? 'close' : undefined;
   const buttonText: Record<CaseAction, string> = {
@@ -314,7 +328,7 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
   return (
     <div className="cs-detail" aria-busy={reloading}>
       <Button variant="ghost" onPress={onBack} className="cs-back">
-        ← {t('detail.back')}
+        ← {readOnly ? t('oversight.back') : t('detail.back')}
       </Button>
       <header className="cs-detail-head">
         <div className="cs-detail-title">
@@ -353,6 +367,11 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
         ) : null}
       </header>
 
+      {readOnly ? (
+        <div className="cs-bar cs-bar-brand" role="status">
+          <p>{t('oversight.notice')}</p>
+        </div>
+      ) : null}
       {stale ? (
         <div className="cs-bar cs-bar-attention" role="alert" tabIndex={-1} ref={alertRef}>
           <p>{t('conflict')}</p>
@@ -383,8 +402,8 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
       <div className="cs-grid">
         <section className="cs-card cs-main">
           <CaseTimeline activities={item.activities} people={people} />
-          <div className="cs-note-form" ref={noteRef}>
-            {closed ? (
+          <div className="cs-note-form" ref={noteRef} hidden={readOnly}>
+            {readOnly ? null : closed ? (
               draft ? (
                 <>
                   <TextField
@@ -483,7 +502,9 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
           </section>
           <section className="cs-card">
             <h2>{t('customer.title')}</h2>
-            {customer ? (
+            {readOnly ? (
+              <p className="cs-muted">{t('oversight.customerHidden')}</p>
+            ) : customer ? (
               <>
                 <p>
                   <strong>{customer.displayName ?? t('unnamed')}</strong>

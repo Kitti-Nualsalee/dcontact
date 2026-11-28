@@ -25,6 +25,7 @@ import { createEmbedOriginApi } from './dphone-embedding/api.js';
 import { AgentHistory } from './agent-history/agent-history.js';
 import { createAgentHistoryApi } from './agent-history/api.js';
 import { CasesPage } from './cases/cases-page.js';
+import { OversightCasePage } from './cases/oversight-page.js';
 import { createTeamRecordingsApi } from './team-recordings/api.js';
 import { TeamRecordings } from './team-recordings/team-recordings.js';
 import { createTeamHistoryApi } from './team-history/api.js';
@@ -33,7 +34,7 @@ import { createQualityApi } from './quality/api.js';
 import { MyQuality } from './quality/my-quality.js';
 import { QmForms } from './quality/qm-forms.js';
 import { TeamEvaluations } from './quality/team-evaluations.js';
-import { createCasesApi } from './cases/api.js';
+import { createCasesApi, createTeamCasesApi } from './cases/api.js';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createWebchatApi } from './webchat/api.js';
 import { WebchatSettingsPage } from './webchat/webchat-settings.js';
@@ -511,9 +512,18 @@ export function CasesSurface({
   const accessToken = auth.user?.access_token;
   const latestToken = useRef(accessToken);
   latestToken.current = auth.isAuthenticated ? accessToken : undefined;
+  // #1075: an Agent works in the team's cases; Admin/Supervisor (without the agent role) only read one case from a link.
+  // This picks the page only — the API decides what each role may see.
+  const roles = accessTokenRealmRoles(accessToken);
+  const oversight =
+    !roles.includes('agent') && (roles.includes('admin') || roles.includes('supervisor'));
   const api = useMemo(
-    () => createCasesApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
-    [apiBaseUrl],
+    () =>
+      (oversight ? createTeamCasesApi : createCasesApi)({
+        baseUrl: apiBaseUrl,
+        accessToken: () => latestToken.current,
+      }),
+    [apiBaseUrl, oversight],
   );
   if (auth.isLoading)
     return (
@@ -551,12 +561,21 @@ export function CasesSurface({
       tenantAlias={tenantAlias}
       appId="team-cases"
     >
-      <CasesPage
-        api={api}
-        identityKey={identityKey}
-        viewerUserId={profile.dc_user_id as string}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
+      {oversight ? (
+        <OversightCasePage
+          key={identityKey}
+          api={api}
+          viewerUserId={profile.dc_user_id as string}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      ) : (
+        <CasesPage
+          api={api}
+          identityKey={identityKey}
+          viewerUserId={profile.dc_user_id as string}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      )}
     </ConsoleShell>
   );
 }
