@@ -16,6 +16,7 @@ import { resolveQmHumanEvaluation } from './qm-evaluation-config.js';
 import { resolveRecordingSupervisorPlayback } from './recording-playback-config.js';
 import { resolveLineChat } from './line-chat-config.js';
 import { resolveWebchat } from './webchat-config.js';
+import { resolveWfmScheduling } from './wfm-config.js';
 
 export const MAX_PINS = 15;
 
@@ -168,6 +169,33 @@ export const QM_HUMAN_EVALUATION_APPS: readonly NavigationAppDefinition[] = Obje
     labelKey: 'navigation.apps.qmForms',
     hostApp: 'console',
     path: '/?view=qm-forms',
+    roles: ['admin'],
+  },
+]);
+
+/**
+ * #1073 WFM scheduling — in the menu only for deployments that set `WFM_SCHEDULING=on`
+ * planning is for admins (docs/workforce-management.md §13); agents see their shifts in the Workspace
+ */
+export const WFM_SCHEDULING_APPS: readonly NavigationAppDefinition[] = Object.freeze([
+  {
+    id: 'wfm-schedules',
+    area: 'wfm',
+    section: 'work',
+    group: 'operations',
+    labelKey: 'navigation.apps.wfmSchedules',
+    hostApp: 'console',
+    path: '/?view=wfm-schedules',
+    roles: ['admin'],
+  },
+  {
+    id: 'wfm-setup',
+    area: 'wfm',
+    section: 'configuration',
+    group: 'settings',
+    labelKey: 'navigation.apps.wfmSetup',
+    hostApp: 'console',
+    path: '/?view=wfm-setup',
     roles: ['admin'],
   },
 ]);
@@ -457,6 +485,7 @@ export function navigationApps(
   qmHumanEvaluation = false,
   webchat = false,
   lineChat = false,
+  wfmScheduling = false,
 ): readonly NavigationAppDefinition[] {
   const apps = [...BASE_NAVIGATION_APPS];
   if (recordingPlayback) {
@@ -473,6 +502,7 @@ export function navigationApps(
       apps.findIndex((app) => app.id === (webchat ? 'webchat-settings' : 'dphone-embedding')) + 1;
     apps.splice(after, 0, LINE_SETTINGS_APP);
   }
+  if (wfmScheduling) apps.push(...WFM_SCHEDULING_APPS);
   return Object.freeze(apps);
 }
 
@@ -481,6 +511,7 @@ export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = navigationApp
   resolveQmHumanEvaluation(process.env),
   resolveWebchat(process.env),
   resolveLineChat(process.env),
+  resolveWfmScheduling(process.env),
 );
 
 export interface NavigationAreaItemView {

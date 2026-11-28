@@ -116,8 +116,24 @@ export function wallClockToUtc(timeZone: string, localDate: string, minutes: num
     .map((offset) => ({ offset, instant: wall - offset }))
     .filter((candidate) => offsetMs(timeZone, candidate.instant) === candidate.offset)
     .map((candidate) => candidate.instant);
-  // no candidate: the reading falls in a gap, so keep the offset that held before the clocks moved
-  return new Date(valid.length ? Math.min(...valid) : wall - before);
+  if (valid.length) return new Date(Math.min(...valid));
+  // no candidate: the reading falls in a gap (clocks jump forward). Every reading in the gap maps to the instant
+  // the clocks moved, so the conversion never runs backwards: 02:30 and 03:00 on a spring-forward night in New
+  // York are both 07:00Z, never 07:30Z then 07:00Z.
+  return new Date(transitionBetween(timeZone, wall - after, wall - before));
+}
+
+/** The first instant in (from, to] whose offset differs from the offset at `from`, to the minute. */
+function transitionBetween(timeZone: string, from: number, to: number): number {
+  const start = offsetMs(timeZone, from);
+  let low = from;
+  let high = to;
+  while (high - low > 60_000) {
+    const middle = low + Math.floor((high - low) / 120_000) * 60_000;
+    if (offsetMs(timeZone, middle) === start) low = middle;
+    else high = middle;
+  }
+  return high;
 }
 
 /** The calendar date a zone shows at an instant. */

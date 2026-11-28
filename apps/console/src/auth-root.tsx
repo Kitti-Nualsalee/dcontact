@@ -34,6 +34,9 @@ import { createQualityApi } from './quality/api.js';
 import { MyQuality } from './quality/my-quality.js';
 import { QmForms } from './quality/qm-forms.js';
 import { TeamEvaluations } from './quality/team-evaluations.js';
+import { createWfmApi } from './wfm/api.js';
+import { WfmSchedulesPage } from './wfm/wfm-schedules.js';
+import { WfmSetupPage } from './wfm/wfm-setup.js';
 import { createCasesApi, createTeamCasesApi } from './cases/api.js';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createWebchatApi } from './webchat/api.js';
@@ -254,6 +257,8 @@ export function ConsoleAuthRoot() {
   const teamHistoryView = view === 'team-history';
   // #971: quality evaluation (Supervisor), my scores (Agent), evaluation forms (Admin)
   const qualityApp = QUALITY_APPS.find((app) => app === view);
+  // #1073: WFM schedules and setup (Admin)
+  const wfmApp = WFM_APPS.find((app) => app === view);
   const preferenceView = view === 'preferences';
   const governanceView = view === 'governance';
   const journeyView = view === 'journeys';
@@ -373,6 +378,8 @@ export function ConsoleAuthRoot() {
               <TeamHistorySurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : qualityApp ? (
               <QualitySurface app={qualityApp} apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
+            ) : wfmApp ? (
+              <WfmSurface app={wfmApp} apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : accountView ? (
               <AccountSurface
                 apiBaseUrl={apiBaseUrl}
@@ -642,6 +649,71 @@ export function QualitySurface({
       appId={app}
     >
       <Page api={api} identityKey={identityKey} onSignIn={onSignIn} />
+    </ConsoleShell>
+  );
+}
+
+export const WFM_APPS = ['wfm-schedules', 'wfm-setup'] as const;
+export type WfmApp = (typeof WFM_APPS)[number];
+
+/** #1073: the two WFM pages share one client and the same identity check; real permission is checked at the API */
+export function WfmSurface({
+  app,
+  apiBaseUrl,
+  tenantAlias,
+}: {
+  app: WfmApp;
+  apiBaseUrl: string;
+  tenantAlias: string;
+}) {
+  const auth = useAuth();
+  const { t } = useTranslation('wfm');
+  const accessToken = auth.user?.access_token;
+  const latestToken = useRef(accessToken);
+  latestToken.current = auth.isAuthenticated ? accessToken : undefined;
+  const api = useMemo(
+    () => createWfmApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
+    [apiBaseUrl],
+  );
+  if (auth.isLoading)
+    return (
+      <main className="empty" aria-busy="true">
+        {t('loading')}
+      </main>
+    );
+  if (auth.error || !auth.isAuthenticated || !accessToken)
+    return (
+      <main className="empty">
+        <p>{t('unauthorized')}</p>
+        <Button onPress={() => void signInFromCurrentPage(auth)}>{t('signIn')}</Button>
+      </main>
+    );
+  const profile = auth.user?.profile;
+  const identity = [profile?.iss, profile?.tenant_id, profile?.dc_user_id, profile?.sub];
+  if (
+    profile?.iss !== auth.settings.authority ||
+    profile?.tenant_slug !== tenantAlias ||
+    !identity.every((field) => typeof field === 'string' && field.length > 0)
+  ) {
+    return (
+      <main className="empty" role="alert">
+        {t('forbidden')}
+      </main>
+    );
+  }
+  const identityKey = JSON.stringify(identity);
+  const onSignIn = () => void signInFromCurrentPage(auth);
+  const Page = app === 'wfm-schedules' ? WfmSchedulesPage : WfmSetupPage;
+  return (
+    <ConsoleShell
+      key={identityKey}
+      {...shellUserProps(auth, tenantAlias)}
+      apiBaseUrl={apiBaseUrl}
+      accessToken={() => accessToken}
+      tenantAlias={tenantAlias}
+      appId={app}
+    >
+      <Page key={identityKey} api={api} onSignIn={onSignIn} />
     </ConsoleShell>
   );
 }

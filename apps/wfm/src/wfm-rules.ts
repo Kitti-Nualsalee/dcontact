@@ -118,6 +118,9 @@ export function parseLaborRules(value: unknown): LaborRules {
       throw new WfmRuleError('INVALID_LABOR_RULES', key);
     }
   }
+  // a minimum break with no length of work it applies after would never be checked
+  if (rules.minBreakMinutes !== undefined && rules.breakAfterHours === undefined)
+    throw new WfmRuleError('INVALID_LABOR_RULES', 'breakAfterHours');
   return rules;
 }
 
@@ -184,12 +187,18 @@ export function planShift(input: {
   paidActivities: ReadonlySet<string>;
 }): PlannedShift {
   const startMin = minutesOfLocalTime(input.startLocal);
-  let unpaid = 0;
+  const at = (offsetMin: number) =>
+    wallClockToUtc(input.timeZone, input.dateLocal, startMin + offsetMin).getTime();
+  const startMs = at(0);
+  const endMs = at(input.durationMin);
+  // hours are elapsed time, the same as for a published shift: a night across a clock change counts 8 or 10 h
+  let unpaidMs = 0;
   let rest = 0;
   let longest = 0;
   let cursor = 0;
   for (const segment of input.segments) {
-    if (!input.paidActivities.has(segment.activity)) unpaid += segment.durationMin;
+    if (!input.paidActivities.has(segment.activity))
+      unpaidMs += at(segment.offsetMin + segment.durationMin) - at(segment.offsetMin);
     if (REST_ACTIVITIES.has(segment.activity)) {
       rest += segment.durationMin;
       longest = Math.max(longest, segment.offsetMin - cursor);
@@ -200,9 +209,9 @@ export function planShift(input: {
   return {
     userId: input.userId,
     dateLocal: input.dateLocal,
-    startMs: wallClockToUtc(input.timeZone, input.dateLocal, startMin).getTime(),
-    endMs: wallClockToUtc(input.timeZone, input.dateLocal, startMin + input.durationMin).getTime(),
-    paidMin: input.durationMin - unpaid,
+    startMs,
+    endMs,
+    paidMin: Math.round((endMs - startMs - unpaidMs) / 60_000),
     longestStretchMin: longest,
     restMin: rest,
     external: false,
@@ -216,7 +225,9 @@ export type ViolationCode =
   | 'MAX_HOURS_PER_WEEK'
   | 'MAX_CONSECUTIVE_WORK_DAYS'
   | 'MIN_DAYS_OFF_PER_WEEK'
-  | 'BREAK_REQUIRED';
+  | 'BREAK_REQUIRED'
+  /** the whole shift falls in the hour the clocks skip: it would have no length */
+  | 'SHIFT_IN_CLOCK_GAP';
 
 export interface Violation {
   code: ViolationCode;
@@ -272,18 +283,8 @@ export function findViolations(shifts: readonly PlannedShift[], rules: LaborRule
         }
       }
       if (shift.external) continue;
-      if (
-        !overtime &&
-        rules.maxHoursPerDay !== undefined &&
-        shift.paidMin > rules.maxHoursPerDay * 60
-      )
-        violations.push({
-          code: 'MAX_HOURS_PER_DAY',
-          userId,
-          dateLocal: shift.dateLocal,
-          limit: rules.maxHoursPerDay,
-          actual: round(shift.paidMin / 60),
-        });
+      if (shift.endMs <= shift.startMs)
+        violations.push({ code: 'SHIFT_IN_CLOCK_GAP', userId, dateLocal: shift.dateLocal });
       if (rules.breakAfterHours !== undefined) {
         const needsBreak = shift.longestStretchMin > rules.breakAfterHours * 60;
         const shortBreak =
@@ -299,6 +300,26 @@ export function findViolations(shifts: readonly PlannedShift[], rules: LaborRule
               : { limit: rules.minBreakMinutes ?? 0, actual: shift.restMin }),
           });
       }
+    }
+
+    // daily hours add up every shift of the agent on that site date, wherever it was published
+    if (!overtime && rules.maxHoursPerDay !== undefined) {
+      const days = new Map<string, { paidMin: number; own: boolean }>();
+      for (const shift of list) {
+        const day = days.get(shift.dateLocal) ?? { paidMin: 0, own: false };
+        day.paidMin += shift.paidMin;
+        day.own ||= !shift.external;
+        days.set(shift.dateLocal, day);
+      }
+      for (const [dateLocal, day] of days)
+        if (day.own && day.paidMin > rules.maxHoursPerDay * 60)
+          violations.push({
+            code: 'MAX_HOURS_PER_DAY',
+            userId,
+            dateLocal,
+            limit: rules.maxHoursPerDay,
+            actual: round(day.paidMin / 60),
+          });
     }
 
     // weekly rules: only weeks that hold at least one shift of this schedule are reported

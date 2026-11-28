@@ -186,6 +186,8 @@ export interface MyShift {
 export const WFM_NAME_MAX = 80;
 export const WFM_ASSIGNMENT_BATCH_MAX = 500;
 export const WFM_MY_SHIFTS_DAYS = 28;
+/** checking and publishing a full schedule (hundreds of agents × 28 days) takes longer than the default 5 s */
+const HEAVY = { timeout: 30_000 };
 
 type Tx = Prisma.TransactionClient;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -304,8 +306,12 @@ export class WfmScheduling {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  private run<T>(actor: WfmActor, work: (tx: Tx) => Promise<T>): Promise<T> {
-    return withTenantDatabaseTransaction(this.database, actor.tenantId, work);
+  private run<T>(
+    actor: WfmActor,
+    work: (tx: Tx) => Promise<T>,
+    options?: { timeout?: number },
+  ): Promise<T> {
+    return withTenantDatabaseTransaction(this.database, actor.tenantId, work, options);
   }
 
   // ───────────────────────────── labor rule sets ─────────────────────────────
@@ -438,6 +444,8 @@ export class WfmScheduling {
     const isActive = body.isActive as boolean | undefined;
     try {
       return await this.run(actor, async (tx) => {
+        // the same row lock as createSchedule, so a schedule cannot appear between the check and the change
+        await tx.$queryRaw`SELECT id FROM sites WHERE id = ${siteId}::uuid FOR UPDATE`;
         const current = await tx.site.findUnique({ where: { id: siteId } });
         if (!current) throw new WfmError('SITE_NOT_FOUND');
         if (laborRuleSetId) await this.requireLaborRuleSet(tx, laborRuleSetId);
@@ -733,66 +741,70 @@ export class WfmScheduling {
       seen.add(key);
       return parsed;
     });
-    return this.run(actor, async (tx) => {
-      const schedule = await this.lockSchedule(tx, scheduleId);
-      const start = fromDate(schedule.periodStart);
-      const end = fromDate(schedule.periodEnd);
-      for (const [index, change] of changes.entries()) {
-        if (change.dateLocal < start || change.dateLocal > end)
-          throw new WfmError('DATE_OUTSIDE_PERIOD', `changes.${index}.dateLocal`);
-      }
-      const templateIds = [...new Set(changes.flatMap((change) => change.templateId ?? []))];
-      const templates = new Map(
-        (
-          await tx.wfmShiftTemplate.findMany({
-            where: { id: { in: templateIds }, siteId: schedule.siteId },
-          })
-        ).map((row) => [row.id, row]),
-      );
-      const userIds = [
-        ...new Set(changes.filter((change) => change.templateId).map((change) => change.userId)),
-      ];
-      const agents = new Set(
-        (
-          await tx.user.findMany({
-            where: { id: { in: userIds }, isActive: true, role: { in: ['AGENT', 'SUPERVISOR'] } },
-            select: { id: true },
-          })
-        ).map((row) => row.id),
-      );
-      for (const [index, change] of changes.entries()) {
-        const where = { scheduleId, userId: change.userId, dateLocal: toDate(change.dateLocal) };
-        if (!change.templateId) {
-          await tx.wfmShiftAssignment.deleteMany({ where });
-          continue;
+    return this.run(
+      actor,
+      async (tx) => {
+        const schedule = await this.lockSchedule(tx, scheduleId);
+        const start = fromDate(schedule.periodStart);
+        const end = fromDate(schedule.periodEnd);
+        for (const [index, change] of changes.entries()) {
+          if (change.dateLocal < start || change.dateLocal > end)
+            throw new WfmError('DATE_OUTSIDE_PERIOD', `changes.${index}.dateLocal`);
         }
-        const template = templates.get(change.templateId);
-        if (!template) throw new WfmError('TEMPLATE_NOT_FOUND', `changes.${index}.templateId`);
-        if (!template.isActive)
-          throw new WfmError('TEMPLATE_INACTIVE', `changes.${index}.templateId`);
-        if (!agents.has(change.userId))
-          throw new WfmError('AGENT_NOT_FOUND', `changes.${index}.userId`);
-        const shape = {
-          templateId: template.id,
-          templateCode: template.code,
-          startLocal: template.startLocal,
-          durationMin: template.durationMin,
-          segments: template.segments as Prisma.InputJsonValue,
-        };
-        await tx.wfmShiftAssignment.upsert({
-          where: {
-            tenantId_scheduleId_userId_dateLocal: { tenantId: actor.tenantId, ...where },
-          },
-          create: { id: randomUUID(), tenantId: actor.tenantId, ...where, ...shape },
-          update: shape,
+        const templateIds = [...new Set(changes.flatMap((change) => change.templateId ?? []))];
+        const templates = new Map(
+          (
+            await tx.wfmShiftTemplate.findMany({
+              where: { id: { in: templateIds }, siteId: schedule.siteId },
+            })
+          ).map((row) => [row.id, row]),
+        );
+        const userIds = [
+          ...new Set(changes.filter((change) => change.templateId).map((change) => change.userId)),
+        ];
+        const agents = new Set(
+          (
+            await tx.user.findMany({
+              where: { id: { in: userIds }, isActive: true, role: { in: ['AGENT', 'SUPERVISOR'] } },
+              select: { id: true },
+            })
+          ).map((row) => row.id),
+        );
+        for (const [index, change] of changes.entries()) {
+          const where = { scheduleId, userId: change.userId, dateLocal: toDate(change.dateLocal) };
+          if (!change.templateId) {
+            await tx.wfmShiftAssignment.deleteMany({ where });
+            continue;
+          }
+          const template = templates.get(change.templateId);
+          if (!template) throw new WfmError('TEMPLATE_NOT_FOUND', `changes.${index}.templateId`);
+          if (!template.isActive)
+            throw new WfmError('TEMPLATE_INACTIVE', `changes.${index}.templateId`);
+          if (!agents.has(change.userId))
+            throw new WfmError('AGENT_NOT_FOUND', `changes.${index}.userId`);
+          const shape = {
+            templateId: template.id,
+            templateCode: template.code,
+            startLocal: template.startLocal,
+            durationMin: template.durationMin,
+            segments: template.segments as Prisma.InputJsonValue,
+          };
+          await tx.wfmShiftAssignment.upsert({
+            where: {
+              tenantId_scheduleId_userId_dateLocal: { tenantId: actor.tenantId, ...where },
+            },
+            create: { id: randomUUID(), tenantId: actor.tenantId, ...where, ...shape },
+            update: shape,
+          });
+        }
+        await tx.wfmSchedule.update({
+          where: { id: scheduleId },
+          data: { version: { increment: 1 }, updatedAt: this.now() },
         });
-      }
-      await tx.wfmSchedule.update({
-        where: { id: scheduleId },
-        data: { version: { increment: 1 }, updatedAt: this.now() },
-      });
-      return this.detail(tx, scheduleId);
-    });
+        return this.detail(tx, scheduleId);
+      },
+      HEAVY,
+    );
   }
 
   /**
@@ -802,65 +814,69 @@ export class WfmScheduling {
   async publish(actor: WfmActor, id: string, input: unknown): Promise<ScheduleDetail> {
     const scheduleId = uuid(id, 'scheduleId');
     const expected = version(record(input).expectedVersion);
-    return this.run(actor, async (tx) => {
-      // one publish per tenant at a time: two schedules that share an agent must see each other's shifts
-      await tx.$executeRaw`
+    return this.run(
+      actor,
+      async (tx) => {
+        // one publish per tenant at a time: two schedules that share an agent must see each other's shifts
+        await tx.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtextextended('wfm-publish:' || ${actor.tenantId}, 0))`;
-      const schedule = await this.lockSchedule(tx, scheduleId);
-      if (schedule.version !== expected) throw new WfmError('VERSION_CONFLICT');
-      const detail = await this.detail(tx, scheduleId);
-      if (detail.violations.length)
-        throw new WfmError('SCHEDULE_HAS_VIOLATIONS', undefined, detail.violations);
+        const schedule = await this.lockSchedule(tx, scheduleId);
+        if (schedule.version !== expected) throw new WfmError('VERSION_CONFLICT');
+        const detail = await this.detail(tx, scheduleId);
+        if (detail.violations.length)
+          throw new WfmError('SCHEDULE_HAS_VIOLATIONS', undefined, detail.violations);
 
-      await tx.wfmShiftInstance.deleteMany({ where: { scheduleId } });
-      const instances: Prisma.WfmShiftInstanceCreateManyInput[] = [];
-      const segments: Prisma.WfmShiftSegmentCreateManyInput[] = [];
-      for (const assignment of detail.assignments) {
-        const startMin = minutesOfLocalTime(assignment.startLocal);
-        const at = (offsetMin: number) =>
-          wallClockToUtc(detail.timezone, assignment.dateLocal, startMin + offsetMin);
-        const instanceId = randomUUID();
-        instances.push({
-          id: instanceId,
-          tenantId: actor.tenantId,
-          scheduleId,
-          siteId: detail.siteId,
-          userId: assignment.userId,
-          dateLocal: toDate(assignment.dateLocal),
-          startUtc: at(0),
-          endUtc: at(assignment.durationMin),
-          templateId: assignment.templateId,
-          templateCode: assignment.templateCode,
-        });
-        for (const segment of assignment.segments) {
-          const startUtc = at(segment.offsetMin);
-          const endUtc = at(segment.offsetMin + segment.durationMin);
-          // a segment that falls wholly inside a clock gap has no duration on that night
-          if (endUtc > startUtc)
-            segments.push({
-              id: randomUUID(),
-              tenantId: actor.tenantId,
-              instanceId,
-              activityCode: segment.activity,
-              startUtc,
-              endUtc,
-            });
+        await tx.wfmShiftInstance.deleteMany({ where: { scheduleId } });
+        const instances: Prisma.WfmShiftInstanceCreateManyInput[] = [];
+        const segments: Prisma.WfmShiftSegmentCreateManyInput[] = [];
+        for (const assignment of detail.assignments) {
+          const startMin = minutesOfLocalTime(assignment.startLocal);
+          const at = (offsetMin: number) =>
+            wallClockToUtc(detail.timezone, assignment.dateLocal, startMin + offsetMin);
+          const instanceId = randomUUID();
+          instances.push({
+            id: instanceId,
+            tenantId: actor.tenantId,
+            scheduleId,
+            siteId: detail.siteId,
+            userId: assignment.userId,
+            dateLocal: toDate(assignment.dateLocal),
+            startUtc: at(0),
+            endUtc: at(assignment.durationMin),
+            templateId: assignment.templateId,
+            templateCode: assignment.templateCode,
+          });
+          for (const segment of assignment.segments) {
+            const startUtc = at(segment.offsetMin);
+            const endUtc = at(segment.offsetMin + segment.durationMin);
+            // a segment that falls wholly inside a clock gap has no duration on that night
+            if (endUtc > startUtc)
+              segments.push({
+                id: randomUUID(),
+                tenantId: actor.tenantId,
+                instanceId,
+                activityCode: segment.activity,
+                startUtc,
+                endUtc,
+              });
+          }
         }
-      }
-      if (instances.length) await tx.wfmShiftInstance.createMany({ data: instances });
-      if (segments.length) await tx.wfmShiftSegment.createMany({ data: segments });
-      await tx.wfmSchedule.update({
-        where: { id: scheduleId },
-        data: {
-          status: 'PUBLISHED',
-          publishedVersion: schedule.version,
-          publishedAt: this.now(),
-          publishedByUserId: actor.userId,
-          updatedAt: this.now(),
-        },
-      });
-      return this.detail(tx, scheduleId);
-    });
+        if (instances.length) await tx.wfmShiftInstance.createMany({ data: instances });
+        if (segments.length) await tx.wfmShiftSegment.createMany({ data: segments });
+        await tx.wfmSchedule.update({
+          where: { id: scheduleId },
+          data: {
+            status: 'PUBLISHED',
+            publishedVersion: schedule.version,
+            publishedAt: this.now(),
+            publishedByUserId: actor.userId,
+            updatedAt: this.now(),
+          },
+        });
+        return this.detail(tx, scheduleId);
+      },
+      HEAVY,
+    );
   }
 
   private async lockSchedule(tx: Tx, scheduleId: string) {

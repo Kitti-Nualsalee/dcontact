@@ -1,0 +1,351 @@
+/* #1073 WFM pages in the Console — tokens only (`var(--dc-*)`), classes start with `wfm-` */
+.wfm-root {
+  padding: var(--dc-space-8);
+  color: var(--dc-text-primary);
+  font-size: var(--dc-text-base);
+}
+
+.wfm-root h1 {
+  margin: 0;
+  font-size: var(--dc-text-xl);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.wfm-root h1:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+  border-radius: var(--dc-radius-sm);
+}
+
+.wfm-root h2 {
+  margin: 0;
+  font-size: var(--dc-text-base);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.wfm-root p {
+  margin: 0;
+}
+
+.wfm-head {
+  display: grid;
+  gap: var(--dc-space-3);
+  margin-block: var(--dc-space-4) var(--dc-space-6);
+}
+
+.wfm-muted {
+  color: var(--dc-text-muted);
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-wrap {
+  overflow-wrap: anywhere;
+}
+
+.wfm-nowrap {
+  white-space: nowrap;
+}
+
+.wfm-code {
+  font-family: var(--dc-font-numeric);
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-panel {
+  padding-block: var(--dc-space-6);
+}
+
+.wfm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--dc-space-6);
+  margin-block-end: var(--dc-space-6);
+}
+
+.wfm-filter-select {
+  min-inline-size: 14rem;
+}
+
+.wfm-scroll {
+  overflow-x: auto;
+  margin-block: var(--dc-space-4) var(--dc-space-6);
+}
+
+/* keep the existing list while reloading so the page does not jump */
+.wfm-scroll[data-stale] {
+  opacity: 0.6;
+}
+
+.wfm-empty {
+  margin-block: var(--dc-space-6);
+  color: var(--dc-text-secondary);
+}
+
+.wfm-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-4);
+  margin-block: var(--dc-space-4);
+  color: var(--dc-critical-fg);
+}
+
+.wfm-error {
+  color: var(--dc-critical-fg);
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-skeleton {
+  display: grid;
+  gap: var(--dc-space-2);
+  margin-block: var(--dc-space-4);
+}
+
+.wfm-skeleton-row {
+  display: block;
+  block-size: var(--dc-row-table);
+  border-radius: var(--dc-radius-sm);
+  background: var(--dc-surface-sunken);
+}
+
+.wfm-form {
+  display: grid;
+  gap: var(--dc-space-5);
+}
+
+.wfm-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--dc-space-5);
+}
+
+/* the template form has a row of four fields per part: wider than the default 480px dialog */
+div.wfm-dialog-wide {
+  width: min(52rem, 100%);
+}
+
+.wfm-fieldset {
+  display: grid;
+  gap: var(--dc-space-4);
+  margin: 0;
+  padding: var(--dc-space-4);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+}
+
+.wfm-fieldset legend {
+  padding-inline: var(--dc-space-2);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.wfm-segment-row {
+  display: grid;
+  grid-template-columns: minmax(10rem, 2fr) minmax(6rem, 1fr) minmax(6rem, 1fr) auto;
+  align-items: end;
+  gap: var(--dc-space-4);
+}
+
+.wfm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-3);
+}
+
+/* ───── schedule editor ───── */
+.wfm-editor-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--dc-space-6);
+}
+
+.wfm-editor-actions {
+  display: grid;
+  justify-items: end;
+  gap: var(--dc-space-3);
+  margin-block-end: var(--dc-space-6);
+}
+
+.wfm-editor-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  align-items: start;
+  gap: var(--dc-space-6);
+}
+
+.wfm-grid-scroll {
+  outline: none;
+  overflow: auto;
+  max-block-size: 70vh;
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+}
+
+.wfm-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-grid th,
+.wfm-grid td {
+  padding: 0;
+  border-block-end: 1px solid var(--dc-border-subtle);
+  background: var(--dc-surface-raised);
+}
+
+.wfm-grid thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  min-inline-size: 3.5rem;
+  padding: var(--dc-space-2);
+  font-weight: var(--dc-weight-semibold);
+  text-align: center;
+}
+
+.wfm-grid thead th span {
+  display: block;
+}
+
+.wfm-grid-weekday {
+  /* muted text fails AA on the sunken weekend background */
+  color: var(--dc-text-secondary);
+  font-weight: var(--dc-weight-regular);
+}
+
+.wfm-grid .wfm-grid-agent {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  min-inline-size: 12rem;
+  max-inline-size: 16rem;
+  padding: var(--dc-space-2) var(--dc-space-4);
+  border-inline-end: 1px solid var(--dc-border-subtle);
+  font-weight: var(--dc-weight-regular);
+  text-align: start;
+}
+
+.wfm-grid thead .wfm-grid-agent {
+  z-index: 3;
+}
+
+.wfm-grid [data-weekend] {
+  background: var(--dc-surface-sunken);
+}
+
+.wfm-grid [data-week-start] {
+  border-inline-start: 1px solid var(--dc-border-strong);
+}
+
+.wfm-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  min-inline-size: 3.5rem;
+  block-size: var(--dc-row-table);
+  padding: 0 var(--dc-space-2);
+  border: 0;
+  background: transparent;
+  color: var(--dc-text-primary);
+  font: inherit;
+  font-family: var(--dc-font-numeric);
+  cursor: pointer;
+}
+
+.wfm-cell[data-band='day'],
+.wfm-chip[data-band='day'] {
+  background: var(--dc-shift-day-bg);
+  color: var(--dc-shift-day-fg);
+}
+
+.wfm-cell[data-band='mid'],
+.wfm-chip[data-band='mid'] {
+  background: var(--dc-shift-mid-bg);
+  color: var(--dc-shift-mid-fg);
+}
+
+.wfm-cell[data-band='eve'],
+.wfm-chip[data-band='eve'] {
+  background: var(--dc-shift-eve-bg);
+  color: var(--dc-shift-eve-fg);
+}
+
+.wfm-cell[data-band='night'],
+.wfm-chip[data-band='night'] {
+  background: var(--dc-shift-night-bg);
+  color: var(--dc-shift-night-fg);
+}
+
+.wfm-chip {
+  justify-self: start;
+  padding: 0 var(--dc-space-2);
+  border-radius: var(--dc-radius-sm);
+}
+
+.wfm-cell:hover {
+  background: var(--dc-surface-hover);
+}
+
+.wfm-cell:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring-inset);
+}
+
+/* edited but not saved: a dashed frame plus the word in the accessible name */
+.wfm-cell[data-pending] {
+  outline: 1px dashed var(--dc-info-fg);
+  outline-offset: -3px;
+}
+
+.wfm-cell[data-problem] {
+  background: var(--dc-critical-bg-subtle);
+  color: var(--dc-critical-fg);
+}
+
+.wfm-cell-flag {
+  position: absolute;
+  inset-block-start: var(--dc-space-1);
+  inset-inline-end: var(--dc-space-1);
+  font-family: var(--dc-font-sans);
+  font-size: var(--dc-text-xs);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.wfm-side {
+  display: grid;
+  gap: var(--dc-space-4);
+}
+
+.wfm-problems,
+.wfm-legend {
+  display: grid;
+  gap: var(--dc-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-problems li {
+  display: grid;
+  gap: var(--dc-space-1);
+  padding: var(--dc-space-3);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-critical-bg-subtle);
+}
+
+.wfm-legend li {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
+  gap: var(--dc-space-3);
+}
+
+.wfm-fieldset > button {
+  justify-self: start;
+}

@@ -214,7 +214,7 @@
       "closedMeta": "Wrap-up saved · {{time}}",
       "callbacksTab": "Callbacks",
       "callbacksDue": "{{count}} due",
-      "shiftsTab": "My shifts"
+      "shiftsTab": "Shifts"
     },
     "main": {
       "label": "Work view",

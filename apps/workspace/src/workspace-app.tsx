@@ -2213,7 +2213,12 @@ function AgentWorkspace({
               </span>
             </Tab>
           ) : null}
-          {shiftsApi ? <Tab id="shifts">{t('layout.list.shiftsTab')}</Tab> : null}
+          {shiftsApi ? (
+            <Tab id="shifts">
+              {/* one line, like the callbacks tab: the list pane is narrow */}
+              <span className="aw-callback-tab">{t('layout.list.shiftsTab')}</span>
+            </Tab>
+          ) : null}
         </TabList>
         <TabPanel id="open" className="aw-v3-list-panel">
           {chatState && chatRooms >= chatState.maxChats ? (
