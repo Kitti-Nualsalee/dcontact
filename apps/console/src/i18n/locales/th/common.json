@@ -42,7 +42,9 @@
       "myQuality": "คะแนนคุณภาพของฉัน",
       "qmForms": "ฟอร์มประเมินคุณภาพ",
       "webchatSettings": "Web Chat",
-      "lineSettings": "LINE"
+      "lineSettings": "LINE",
+      "wfmSchedules": "ตารางกะ",
+      "wfmSetup": "ตั้งค่ากะ"
     },
     "areas": {
       "home": "หน้าแรก",

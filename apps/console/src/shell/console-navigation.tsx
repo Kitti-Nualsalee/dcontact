@@ -21,6 +21,8 @@ const VIEWS = new Set([
   'team-evaluations',
   'my-quality',
   'qm-forms',
+  'wfm-schedules',
+  'wfm-setup',
   'governance',
   'journeys',
   'dphone-embedding',

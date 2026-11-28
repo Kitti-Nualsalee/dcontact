@@ -51,6 +51,8 @@ export type ConsoleShellApp =
   | 'team-evaluations'
   | 'my-quality'
   | 'qm-forms'
+  | 'wfm-schedules'
+  | 'wfm-setup'
   | 'journeys'
   | 'contact-governance'
   | 'dphone-embedding'

@@ -395,3 +395,18 @@ test('#971 the quality evaluation app is in the menu by role only for deployment
   const both = navigationApps(true, true).map((app) => app.id);
   assert.equal(both.indexOf('team-recordings'), both.indexOf('supervisor-workspace') + 1);
 });
+
+test('#1073 the WFM apps are in the menu for admins only and only for deployments that enable them', () => {
+  const wfmIds = ['wfm-schedules', 'wfm-setup'];
+  assert.equal(
+    navigationApps(true, true, true, true).some((app) => wfmIds.includes(app.id)),
+    false,
+  );
+  const enabled = navigationApps(false, false, false, false, true);
+  const visibleTo = (roles: string[]) =>
+    ids(visibleApps({ roles, entitlements: FULL }, enabled)).filter((id) => wfmIds.includes(id));
+  assert.deepEqual(visibleTo(['admin']), wfmIds);
+  assert.deepEqual(visibleTo(['supervisor']), []);
+  assert.deepEqual(visibleTo(['agent']), []);
+  assert.ok(enabled.filter((app) => wfmIds.includes(app.id)).every((app) => app.area === 'wfm'));
+});
