@@ -239,16 +239,8 @@ export class AgentCasesController {
     }
   }
 
-  /** the names of people appearing in the list or timeline, including those who moved team or whose account is closed (in the same tenant) */
-  private async people(actor: AgentCaseActor, ids: string[]): Promise<Record<string, string>> {
-    if (ids.length === 0) return {};
-    const rows = await withTenantDatabaseTransaction(this.database, actor.tenantId, (transaction) =>
-      transaction.user.findMany({
-        where: { tenantId: actor.tenantId, id: { in: [...new Set(ids)] } },
-        select: { id: true, displayName: true },
-      }),
-    );
-    return Object.fromEntries(rows.map((row) => [row.id, row.displayName]));
+  private people(actor: AgentCaseActor, ids: string[]): Promise<Record<string, string>> {
+    return peopleNames(this.database, actor, ids);
   }
 
   private async teamName(actor: AgentCaseActor): Promise<string> {
@@ -310,6 +302,60 @@ export class AgentCasesController {
       }
     });
   }
+}
+
+/**
+ * #1075: read-only case view for Admin (any team) and Supervisor (own current team), opened from a Journey run result.
+ * No customer name or company: Customer 360 permission belongs to the Agent's team, so the page shows the contact id only.
+ */
+@Controller('api/v1/team-cases')
+export class TeamCasesController {
+  private readonly cases: AgentCases;
+
+  constructor(@Inject(AGENT_CASES_DATABASE) private readonly database: PrismaClient) {
+    this.cases = new AgentCases(database);
+  }
+
+  @Get(':caseId')
+  @GatewayRoles('admin', 'supervisor')
+  @Header('Cache-Control', 'no-store')
+  async detail(@Req() request: AuthenticatedGatewayRequest, @Param('caseId') caseId: string) {
+    try {
+      const actor = actorOf(request);
+      const { detail, teamName } = await this.cases.oversightDetail(actor, caseId);
+      const ids = new Set<string>();
+      if (detail.createdByUserId) ids.add(detail.createdByUserId);
+      if (detail.assigneeUserId) ids.add(detail.assigneeUserId);
+      for (const activity of detail.activities) {
+        if (activity.actorUserId) ids.add(activity.actorUserId);
+        if (activity.assigneeUserId) ids.add(activity.assigneeUserId);
+      }
+      return {
+        case: detail,
+        people: await peopleNames(this.database, actor, [...ids]),
+        teamName,
+        customer: null,
+      };
+    } catch (error) {
+      throw caseHttpError(error, request.correlationId);
+    }
+  }
+}
+
+/** the names of people appearing in a list or timeline, including those who moved team or whose account is closed (same tenant) */
+async function peopleNames(
+  database: PrismaClient,
+  actor: AgentCaseActor,
+  ids: string[],
+): Promise<Record<string, string>> {
+  if (ids.length === 0) return {};
+  const rows = await withTenantDatabaseTransaction(database, actor.tenantId, (transaction) =>
+    transaction.user.findMany({
+      where: { tenantId: actor.tenantId, id: { in: [...new Set(ids)] } },
+      select: { id: true, displayName: true },
+    }),
+  );
+  return Object.fromEntries(rows.map((row) => [row.id, row.displayName]));
 }
 
 /** the default: uses the same Customer 360 WORK/VIEW rules as the customer panel in the Workspace */

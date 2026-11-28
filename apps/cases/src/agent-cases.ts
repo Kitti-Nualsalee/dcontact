@@ -21,6 +21,7 @@ export type AgentCaseStatus = 'OPEN' | 'RESOLVED' | 'CLOSED';
 
 export type AgentCaseErrorCode =
   | 'AGENT_REQUIRED'
+  | 'OVERSIGHT_REQUIRED'
   | 'TEAM_REQUIRED'
   | 'INVALID_INPUT'
   | 'WORK_NOT_FOUND'
@@ -40,6 +41,7 @@ export type AgentCaseErrorKind = 'FORBIDDEN' | 'INVALID' | 'NOT_FOUND' | 'CONFLI
 
 const ERROR_KIND: Record<AgentCaseErrorCode, AgentCaseErrorKind> = {
   AGENT_REQUIRED: 'FORBIDDEN',
+  OVERSIGHT_REQUIRED: 'FORBIDDEN',
   TEAM_REQUIRED: 'FORBIDDEN',
   INVALID_INPUT: 'INVALID',
   WORK_NOT_FOUND: 'NOT_FOUND',
@@ -342,6 +344,46 @@ export class AgentCases {
     return this.read(actor, (transaction, teamActor) =>
       this.loadDetail(transaction, teamActor, caseId),
     );
+  }
+
+  /**
+   * #1075: read-only view of one case for oversight — an Admin sees any team of the tenant, a Supervisor only their
+   * current team (the #859 rule). A case outside that scope answers CASE_NOT_FOUND, the same as a missing one, so its
+   * existence does not leak. Returns the case's team name for the heading.
+   */
+  async oversightDetail(
+    actor: AgentCaseActor,
+    caseIdValue: unknown,
+  ): Promise<{ detail: AgentCaseDetail; teamName: string }> {
+    const caseId = uuidInput(caseIdValue, 'caseId');
+    return withTenantDatabaseTransaction(this.database, actor.tenantId, async (transaction) => {
+      const viewer = await transaction.user.findFirst({
+        where: {
+          id: actor.userId,
+          tenantId: actor.tenantId,
+          role: { in: ['ADMIN', 'SUPERVISOR'] },
+          isActive: true,
+        },
+        select: { role: true, teamId: true },
+      });
+      if (!viewer) throw new AgentCaseError('OVERSIGHT_REQUIRED');
+      if (viewer.role === 'SUPERVISOR' && !viewer.teamId) throw new AgentCaseError('TEAM_REQUIRED');
+      const found = await transaction.csCase.findFirst({
+        where: {
+          id: caseId,
+          tenantId: actor.tenantId,
+          ...(viewer.role === 'SUPERVISOR' ? { teamId: viewer.teamId } : {}),
+        },
+        select: { teamId: true },
+      });
+      if (!found?.teamId) throw new AgentCaseError('CASE_NOT_FOUND');
+      const team = await transaction.team.findFirst({
+        where: { tenantId: actor.tenantId, id: found.teamId },
+        select: { name: true },
+      });
+      const detail = await this.loadDetail(transaction, { ...actor, teamId: found.teamId }, caseId);
+      return { detail, teamName: team?.name ?? '' };
+    });
   }
 
   async open(actor: AgentCaseActor, body: Record<string, unknown>): Promise<AgentCaseRef> {

@@ -59,6 +59,16 @@ export const INTERACTION_OUTCOME_TYPES = [
   'INTERACTION_DISPOSITION_RECORDED',
   'FEEDBACK_DETRACTOR_RECORDED',
 ];
+/** #1071: mirrors `INTERACTION_OUTCOME_CODES` of the contracts — the codes an outcome trigger can narrow to */
+export const INTERACTION_OUTCOME_CODES: Readonly<Record<string, readonly string[]>> = {
+  INTERACTION_ABANDONED: ['ABANDONED'],
+  INTERACTION_DISPOSITION_RECORDED: [
+    'CALLBACK_REQUESTED',
+    'CUSTOMER_ASSISTED',
+    'FOLLOW_UP_REQUIRED',
+  ],
+  FEEDBACK_DETRACTOR_RECORDED: ['DETRACTOR'],
+};
 
 /**
  * D1.14 (#453): model text comes from the `journeys` catalog — read through a getter every time, so the current language is used
@@ -410,7 +420,18 @@ export function applyCommand(
       if (!spec || spec.kind === 'fixed') throw new AuthoringCommandRejected('FIELD_INVALID');
       const update = (config: Record<string, unknown>) => {
         const { [command.key]: _old, ...rest } = config;
-        return command.value === undefined ? rest : { ...rest, [command.key]: command.value };
+        const next = command.value === undefined ? rest : { ...rest, [command.key]: command.value };
+        // #1071: a code belongs to one outcome type — one command (one undo step) changes the type and drops
+        // a code that could never match the new type
+        if (
+          command.key === 'outcomeType' &&
+          typeof next.outcomeCode === 'string' &&
+          !(INTERACTION_OUTCOME_CODES[String(command.value)] ?? []).includes(next.outcomeCode)
+        ) {
+          const { outcomeCode: _code, ...withoutCode } = next;
+          return withoutCode;
+        }
+        return next;
       };
       if (document.trigger.nodeId === command.nodeId) {
         return {

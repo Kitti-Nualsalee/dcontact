@@ -48,7 +48,6 @@
   "blank": {
     "heading": "สร้าง Journey เปล่า",
     "name": "ชื่อ Journey",
-    "team": "ทีมเจ้าของ (team ID)",
     "triggerKind": "เริ่ม Journey เมื่อ",
     "event": "Event ที่เริ่ม Journey",
     "goalEvent": "Event ที่ถือว่าบรรลุเป้าหมาย",
@@ -362,7 +361,6 @@
     "deprecated": " · เลิกใช้แล้ว",
     "formLabel": "สร้าง Journey จาก {{name}}",
     "name": "ชื่อ Journey",
-    "team": "ทีมเจ้าของ (team ID)",
     "submit": "สร้าง Journey จาก template",
     "boolean": {
       "true": "ใช่",
@@ -457,7 +455,7 @@
     "timezone": "Timezone",
     "timezoneHint": "เช่น Asia/Bangkok",
     "outcomeType": "ชนิดผลการติดต่อ",
-    "outcomeCode": "รหัสผล (ไม่บังคับ)",
+    "outcomeCode": "รหัสผล",
     "coalescingPolicy": "การรวม event",
     "segmentId": "Segment ID",
     "channel": "ช่องทาง",
@@ -466,7 +464,7 @@
     "expression": "เงื่อนไข (DC_EXPR JSON)",
     "expressionHint": "server ตรวจ expression ตอน validate/compile",
     "reason": "เหตุผลที่จบ",
-    "caseTypeId": "Case type",
+    "caseTypeId": "ประเภทเคส",
     "routingIntentRef": "Routing intent",
     "targetOwnerTeamId": "ทีมที่รับผิดชอบ",
     "campaignId": "Campaign ID",
@@ -524,6 +522,27 @@
       "INTERACTION_ABANDONED": "สายที่ลูกค้าวางก่อนรับ",
       "INTERACTION_DISPOSITION_RECORDED": "ผลที่ Agent บันทึก",
       "FEEDBACK_DETRACTOR_RECORDED": "ความเห็นไม่พอใจจากลูกค้า"
+    },
+    "outcomeCode": {
+      "ABANDONED": "ลูกค้าวางสายก่อนรับ",
+      "CALLBACK_REQUESTED": "ลูกค้าขอให้โทรกลับ",
+      "CUSTOMER_ASSISTED": "ลูกค้าได้รับความช่วยเหลือ",
+      "FOLLOW_UP_REQUIRED": "ต้องติดตามต่อ",
+      "DETRACTOR": "ลูกค้าไม่พอใจ"
     }
+  },
+  "picker": {
+    "ownerTeam": "ทีมเจ้าของ",
+    "ownerTeamId": "ทีมเจ้าของ (team ID)",
+    "chooseTeam": "เลือกทีม",
+    "choose": "เลือก",
+    "anyCode": "ทุกรหัสผล",
+    "notFound": "{{id}} (ไม่พบในรายการ)",
+    "caseType": "{{key}} · {{ref}}",
+    "routing": "{{ref}} → {{queue}}",
+    "unavailable": "โหลดรายการทีมไม่สำเร็จ พิมพ์ team ID แทนได้",
+    "loading": "กำลังโหลดรายการ…",
+    "retry": "โหลดรายการอีกครั้ง",
+    "referencesUnavailable": "โหลดรายการทีม ประเภทเคส และ routing ไม่สำเร็จ พิมพ์รหัสแทนได้"
   }
 }

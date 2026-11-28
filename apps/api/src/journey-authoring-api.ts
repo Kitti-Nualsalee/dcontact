@@ -15,6 +15,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpException,
   Inject,
@@ -309,6 +310,14 @@ export class JourneyAuthoringController {
       limit: queryLimit(limit),
     };
     return handle(() => this.repository.listVisibleJourneys(tenantId, actor, filters));
+  }
+
+  /** #1071: choices for the authoring pickers (owner/target teams, case types, routing policies) */
+  @Get('options')
+  @Header('Cache-Control', 'no-store')
+  options(@Req() request: AuthenticatedGatewayRequest) {
+    const { tenantId, actor } = authoringActor(request);
+    return handle(() => this.repository.authoringOptions(tenantId, actor));
   }
 
   /** U1.3 (#431): a pending review that the caller can decide — the reviewer finds candidates themselves without knowing the id */

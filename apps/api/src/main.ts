@@ -185,7 +185,11 @@ import {
   AGENT_WORKSPACE_MY_SHIFTS,
   AGENT_WORKSPACE_OUTCOME_EVENTS,
 } from './agent-workspace-api.js';
-import { AgentCasesController, AGENT_CASES_DATABASE } from './agent-cases-api.js';
+import {
+  AgentCasesController,
+  AGENT_CASES_DATABASE,
+  TeamCasesController,
+} from './agent-cases-api.js';
 import {
   AGENT_CALLBACKS,
   AGENT_CALLBACKS_DATABASE,
@@ -639,6 +643,7 @@ class WorkspaceSessionController {
     QmEvaluationController,
     AgentWorkspaceController,
     AgentCasesController,
+    TeamCasesController,
     TeamHistoryController,
     TeamSegmentScopeController,
     FreeSwitchDirectoryController,

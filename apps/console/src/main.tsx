@@ -122,8 +122,12 @@ function HistoryE2eRoot({
     [],
   );
   useEffect(() => {
+    // #1075: `e2e-roles=supervisor` gives the synthetic token realm roles, so a page that picks a view by role can be tested
+    const roles = url.searchParams.get('e2e-roles');
     const user = new User({
-      access_token: `e2e-${identity}`,
+      access_token: roles
+        ? `e30.${btoa(JSON.stringify({ realm_access: { roles: roles.split(',') } }))}.e2e-${identity}`
+        : `e2e-${identity}`,
       token_type: 'Bearer',
       profile: {
         iss: 'https://synthetic-idp.example',

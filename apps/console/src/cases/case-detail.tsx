@@ -30,12 +30,17 @@ interface Props {
   viewerUserId: string;
   onBack: () => void;
   onSignIn?: () => void;
+  /**
+   * #1075: Admin/Supervisor oversight — the case can be read but not changed (no actions, no note form) and the
+   * customer card says customer data is not shown here, since Customer 360 permission belongs to the Agent's team
+   */
+  readOnly?: boolean;
 }
 
 type Load =
   | { phase: 'loading' }
   | { phase: 'ready'; data: CaseDetailResponse }
-  | { phase: 'error'; status: number };
+  | { phase: 'error'; status: number; code?: string };
 
 type Kind = CaseAction | 'note';
 type Focus = 'actions' | 'closed' | 'note';
@@ -58,8 +63,16 @@ const TOAST_KEY = {
 const TOAST_MS = 5000;
 
 const failureStatus = (error: unknown) => (error instanceof CaseApiError ? error.status : 500);
+const failureCode = (error: unknown) => (error instanceof CaseApiError ? error.code : undefined);
 
-export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: Props) {
+export function CaseDetailView({
+  api,
+  caseId,
+  viewerUserId,
+  onBack,
+  onSignIn,
+  readOnly = false,
+}: Props) {
   const { t } = useTranslation('cases');
   const { locale } = useLocale();
   const format = useDateFormat();
@@ -86,7 +99,8 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
     setLoad({ phase: 'loading' });
     api.detail(caseId).then(
       (data) => setLoad({ phase: 'ready', data }),
-      (error: unknown) => setLoad({ phase: 'error', status: failureStatus(error) }),
+      (error: unknown) =>
+        setLoad({ phase: 'error', status: failureStatus(error), code: failureCode(error) }),
     );
   }, [api, caseId]);
 
@@ -94,7 +108,9 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
     let active = true;
     api.detail(caseId).then(
       (data) => active && setLoad({ phase: 'ready', data }),
-      (error: unknown) => active && setLoad({ phase: 'error', status: failureStatus(error) }),
+      (error: unknown) =>
+        active &&
+        setLoad({ phase: 'error', status: failureStatus(error), code: failureCode(error) }),
     );
     return () => {
       active = false;
@@ -102,9 +118,11 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
   }, [api, caseId]);
 
   const ready = load.phase === 'ready';
+  const failed = load.phase === 'error';
   useEffect(() => {
-    if (ready) headingRef.current?.focus();
-  }, [ready]);
+    // the heading moves focus on the case and on a not-found answer alike, so keyboard users land on the result
+    if (ready || failed) headingRef.current?.focus();
+  }, [ready, failed]);
 
   const data = load.phase === 'ready' ? load.data : undefined;
   // the original set of buttons is replaced after a reload, so place focus explicitly rather than letting it fall to body
@@ -123,12 +141,23 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
     return (
       <div className="cs-detail">
         <Button variant="ghost" className="cs-back" onPress={onBack}>
-          ← {t('detail.back')}
+          ← {readOnly ? t('oversight.back') : t('detail.back')}
         </Button>
-        {status === 403 || status === 404 ? (
+        {readOnly && load.phase === 'error' && load.code === 'TEAM_REQUIRED' ? (
           <section className="cs-card cs-state" role="status">
-            <h1>{t('detail.notFound')}</h1>
-            <p className="cs-muted">{t('detail.notFoundCopy')}</p>
+            <h1 ref={headingRef} tabIndex={-1}>
+              {t('oversight.noTeamTitle')}
+            </h1>
+            <p className="cs-muted">{t('oversight.noTeamCopy')}</p>
+          </section>
+        ) : status === 403 || status === 404 ? (
+          <section className="cs-card cs-state" role="status">
+            <h1 ref={headingRef} tabIndex={-1}>
+              {t('detail.notFound')}
+            </h1>
+            <p className="cs-muted">
+              {readOnly ? t('oversight.notFoundCopy') : t('detail.notFoundCopy')}
+            </p>
           </section>
         ) : (
           <section className="cs-bar cs-bar-critical" role="alert">
@@ -146,11 +175,13 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
   const subject = item.subject ?? t('automationSubject');
   const name = (userId: string | null | undefined) =>
     userId ? (people[userId] ?? t('actor.unknown')) : t('unassigned');
-  const customerName = customer
-    ? (customer.displayName ?? t('unnamed'))
-    : item.contactDisplayName === undefined
-      ? t('customerUnavailable')
-      : (item.contactDisplayName ?? t('unnamed'));
+  const customerName = readOnly
+    ? t('oversight.customerNotShown')
+    : customer
+      ? (customer.displayName ?? t('unnamed'))
+      : item.contactDisplayName === undefined
+        ? t('customerUnavailable')
+        : (item.contactDisplayName ?? t('unnamed'));
   const locked = stale || busy !== undefined;
 
   async function reload(focus?: Focus) {
@@ -276,7 +307,7 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
   };
 
   const unknownFor = (kind: Kind) => unknown?.kind === kind;
-  const actions = actionsFor(item.status);
+  const actions = readOnly ? [] : actionsFor(item.status);
   const primary: CaseAction | undefined =
     item.status === 'OPEN' ? 'resolve' : item.status === 'RESOLVED' ? 'close' : undefined;
   const buttonText: Record<CaseAction, string> = {
@@ -314,7 +345,7 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
   return (
     <div className="cs-detail" aria-busy={reloading}>
       <Button variant="ghost" onPress={onBack} className="cs-back">
-        ← {t('detail.back')}
+        ← {readOnly ? t('oversight.back') : t('detail.back')}
       </Button>
       <header className="cs-detail-head">
         <div className="cs-detail-title">
@@ -353,6 +384,11 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
         ) : null}
       </header>
 
+      {readOnly ? (
+        <div className="cs-bar cs-bar-brand" role="status">
+          <p>{t('oversight.notice')}</p>
+        </div>
+      ) : null}
       {stale ? (
         <div className="cs-bar cs-bar-attention" role="alert" tabIndex={-1} ref={alertRef}>
           <p>{t('conflict')}</p>
@@ -361,7 +397,7 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
           </Button>
         </div>
       ) : null}
-      {closed ? (
+      {closed && !readOnly ? (
         <div className="cs-bar cs-bar-brand" role="status" tabIndex={-1} ref={closedRef}>
           <p>{t('closedNotice', { time: format(item.closedAt ?? item.updatedAt) })}</p>
         </div>
@@ -383,66 +419,71 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
       <div className="cs-grid">
         <section className="cs-card cs-main">
           <CaseTimeline activities={item.activities} people={people} />
-          <div className="cs-note-form" ref={noteRef}>
-            {closed ? (
-              draft ? (
+          {readOnly ? null : (
+            <div className="cs-note-form" ref={noteRef}>
+              {closed ? (
+                draft ? (
+                  <>
+                    <TextField
+                      multiline
+                      isReadOnly
+                      label={t('note.draftClosed')}
+                      value={draft}
+                      maxLength={NOTE_MAX}
+                    />
+                    <Button
+                      onPress={() => {
+                        void navigator.clipboard?.writeText(draft);
+                        toastQueue.add(
+                          { title: t('note.copied'), tone: 'info' },
+                          { timeout: 3000 },
+                        );
+                      }}
+                    >
+                      {t('note.copyDraft')}
+                    </Button>
+                  </>
+                ) : null
+              ) : (
                 <>
                   <TextField
                     multiline
-                    isReadOnly
-                    label={t('note.draftClosed')}
+                    label={t('note.label')}
+                    placeholder={t('note.placeholder')}
                     value={draft}
-                    maxLength={NOTE_MAX}
-                  />
-                  <Button
-                    onPress={() => {
-                      void navigator.clipboard?.writeText(draft);
-                      toastQueue.add({ title: t('note.copied'), tone: 'info' }, { timeout: 3000 });
+                    onChange={(value) => {
+                      setDraft(value);
+                      setNoteInvalid(false);
                     }}
-                  >
-                    {t('note.copyDraft')}
+                    isReadOnly={noteLocked}
+                    isInvalid={noteInvalid}
+                    errorMessage={t('note.required')}
+                    description={
+                      <span className="cs-hint">
+                        <span>{t('note.help')}</span>
+                        <span>
+                          {t('note.count', { count: draft.length.toLocaleString('en-US') })}
+                        </span>
+                      </span>
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                        event.preventDefault();
+                        if (!locked) saveNote();
+                      }
+                    }}
+                  />
+                  <Button isDisabled={locked} onPress={saveNote}>
+                    {busy === 'note'
+                      ? t('action.pending')
+                      : unknownFor('note')
+                        ? t('action.unknown')
+                        : t('note.submit')}
                   </Button>
                 </>
-              ) : null
-            ) : (
-              <>
-                <TextField
-                  multiline
-                  label={t('note.label')}
-                  placeholder={t('note.placeholder')}
-                  value={draft}
-                  onChange={(value) => {
-                    setDraft(value);
-                    setNoteInvalid(false);
-                  }}
-                  isReadOnly={noteLocked}
-                  isInvalid={noteInvalid}
-                  errorMessage={t('note.required')}
-                  description={
-                    <span className="cs-hint">
-                      <span>{t('note.help')}</span>
-                      <span>
-                        {t('note.count', { count: draft.length.toLocaleString('en-US') })}
-                      </span>
-                    </span>
-                  }
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                      event.preventDefault();
-                      if (!locked) saveNote();
-                    }
-                  }}
-                />
-                <Button isDisabled={locked} onPress={saveNote}>
-                  {busy === 'note'
-                    ? t('action.pending')
-                    : unknownFor('note')
-                      ? t('action.unknown')
-                      : t('note.submit')}
-                </Button>
-              </>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </section>
 
         <aside className="cs-side">
@@ -483,7 +524,9 @@ export function CaseDetailView({ api, caseId, viewerUserId, onBack, onSignIn }: 
           </section>
           <section className="cs-card">
             <h2>{t('customer.title')}</h2>
-            {customer ? (
+            {readOnly ? (
+              <p className="cs-muted">{t('oversight.customerHidden')}</p>
+            ) : customer ? (
               <>
                 <p>
                   <strong>{customer.displayName ?? t('unnamed')}</strong>

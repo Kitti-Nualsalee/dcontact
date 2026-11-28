@@ -6,6 +6,12 @@ const NavigationContext = createContext<Navigate | undefined>(undefined);
 export const ConsoleNavigationProvider = NavigationContext.Provider;
 export const useConsoleNavigation = () => useContext(NavigationContext);
 const INDEX = 'dcontact.console.navigationIndex';
+
+/** #1075: true when this history entry was reached by a Console navigation, so Back stays inside the Console */
+export function hasConsoleHistory(): boolean {
+  const index = (window.history.state as Record<string, unknown> | null)?.[INDEX];
+  return typeof index === 'number' && index > 0;
+}
 const VIEWS = new Set([
   'home',
   'agent-history',

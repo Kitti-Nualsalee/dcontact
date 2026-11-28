@@ -17,6 +17,16 @@ import {
   type ConfigFieldSpec,
   type SettingKey,
 } from './model.js';
+import {
+  ANY_OUTCOME_CODE,
+  LoadingPicker,
+  OptionsUnavailableNotice,
+  REFERENCE_KEYS,
+  choiceLabel,
+  requiredLabel,
+  usePickerChoices,
+  type Choice,
+} from './pickers.js';
 
 /**
  * a value the user cannot change here (read-only mode, or a fixed config value): shown as a read-only text field
@@ -109,18 +119,93 @@ function CommitField({
   );
 }
 
+/** #1071: a picker over a known list of references; the saved value stays visible even when no longer offered */
+function PickerField({
+  label,
+  choices,
+  value,
+  required,
+  readOnly,
+  onChange,
+}: {
+  label: string;
+  choices: readonly Choice[];
+  value: string;
+  required: boolean;
+  readOnly: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation('journeys');
+  if (readOnly) {
+    return (
+      <ReadOnlyValue
+        label={label}
+        value={value ? (choiceLabel(choices, value) ?? value) : t('common.none')}
+      />
+    );
+  }
+  return (
+    <Select
+      className="j5-field j5-picker"
+      label={requiredLabel(label, required)}
+      placeholder={t('picker.choose')}
+      isRequired={required}
+      options={[...choices]}
+      selectedKey={value || null}
+      onSelectionChange={(key) => {
+        if (key !== null) onChange(String(key));
+      }}
+    />
+  );
+}
+
 function ConfigField({
   spec,
   value,
+  config,
   readOnly,
   onChange,
 }: {
   spec: ConfigFieldSpec;
   value: unknown;
+  /** the whole node config — a picker may depend on a sibling field (outcome code on outcome type) */
+  config: Record<string, unknown>;
   readOnly: boolean;
   onChange: (value: unknown) => void;
 }) {
   const { t } = useTranslation('journeys');
+  const pickers = usePickerChoices();
+  const current = typeof value === 'string' ? value : '';
+  if (spec.key === 'outcomeCode') {
+    const choices = pickers.outcomeCodeChoices(String(config.outcomeType ?? ''));
+    return (
+      <PickerField
+        label={spec.label}
+        choices={pickers.withCurrent(choices, current)}
+        value={current || ANY_OUTCOME_CODE}
+        required={false}
+        readOnly={readOnly}
+        onChange={(next) => onChange(next === ANY_OUTCOME_CODE ? undefined : next)}
+      />
+    );
+  }
+  const reference = spec.kind === 'opaque' && REFERENCE_KEYS.has(spec.key);
+  if (reference && !readOnly && pickers.state.status === 'loading') {
+    return <LoadingPicker label={spec.label} required={spec.required} />;
+  }
+  const references = reference ? pickers.referenceChoices(spec.key) : null;
+  if (references) {
+    return (
+      <PickerField
+        label={spec.label}
+        choices={pickers.withCurrent(references, current)}
+        value={current}
+        required={spec.required}
+        readOnly={readOnly}
+        onChange={onChange}
+      />
+    );
+  }
   if (spec.kind === 'select' || spec.kind === 'fixed') {
     // the code stays the fallback so an option without a catalog entry is still shown
     const optionLabel = (option: string) =>
@@ -215,6 +300,7 @@ export function NodeProperties({
   onCommand: (command: AuthoringCommand) => void;
 }) {
   const { t } = useTranslation('journeys');
+  const { state: optionsState } = usePickerChoices();
   const type = nodeTypeOf(document, nodeId);
   if (!type) return null;
   const node =
@@ -229,9 +315,13 @@ export function NodeProperties({
     );
   }
   const config = (node as { config: Record<string, unknown> }).config;
+  const hasReference = CONFIG_FIELDS[type].some((spec) => REFERENCE_KEYS.has(spec.key));
   return (
     <div className="j5-properties">
       <p className="j5-eyebrow">{NODE_LABELS[type]}</p>
+      {hasReference && !readOnly && optionsState.status === 'failed' ? (
+        <OptionsUnavailableNotice message={t('picker.referencesUnavailable')} />
+      ) : null}
       <CommitField
         label={t('properties.displayName')}
         kind="text"
@@ -248,6 +338,7 @@ export function NodeProperties({
           key={`${nodeId}-${spec.key}`}
           spec={spec}
           value={config[spec.key]}
+          config={config}
           readOnly={readOnly}
           onChange={(value) => onCommand({ kind: 'SET_CONFIG', nodeId, key: spec.key, value })}
         />
