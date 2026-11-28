@@ -57,11 +57,29 @@ test('a night shift keeps its wall clock end across both clock changes', () => {
   assert.equal((autumnEnd.getTime() - autumnStart.getTime()) / 3_600_000, 9);
 });
 
-test('a reading inside the gap moves past it and a repeated reading takes its first occurrence', () => {
-  // 01:30 does not exist on 28 Mar 2027 in London
-  assert.equal(iso(wallClockToUtc('Europe/London', '2027-03-28', 90)), '2027-03-28T01:30:00.000Z');
+test('a reading inside the gap maps to the moment the clocks moved and a repeated reading takes its first occurrence', () => {
+  // 01:00–02:00 does not exist on 28 Mar 2027 in London: the clocks move at 01:00Z
+  assert.equal(iso(wallClockToUtc('Europe/London', '2027-03-28', 60)), '2027-03-28T01:00:00.000Z');
+  assert.equal(iso(wallClockToUtc('Europe/London', '2027-03-28', 90)), '2027-03-28T01:00:00.000Z');
+  assert.equal(iso(wallClockToUtc('Europe/London', '2027-03-28', 120)), '2027-03-28T01:00:00.000Z');
   // 01:30 happens twice on 31 Oct 2027; the first one is still summer time
   assert.equal(iso(wallClockToUtc('Europe/London', '2027-10-31', 90)), '2027-10-31T00:30:00.000Z');
+});
+
+test('the conversion never runs backwards through a whole clock-change night', () => {
+  for (const [zone, date] of [
+    ['America/New_York', '2026-03-08'],
+    ['America/New_York', '2026-11-01'],
+    ['Europe/London', '2027-03-28'],
+    ['Australia/Lord_Howe', '2026-10-04'],
+  ] as const) {
+    let previous = -Infinity;
+    for (let minute = -120; minute <= 1560; minute += 15) {
+      const at = wallClockToUtc(zone, date, minute).getTime();
+      assert.ok(at >= previous, `${zone} ${date} minute ${minute}`);
+      previous = at;
+    }
+  }
 });
 
 test('calendar helpers do not depend on the host timezone', () => {

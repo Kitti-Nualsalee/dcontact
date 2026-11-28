@@ -59,10 +59,16 @@ export function wfmHttpError(error: unknown, correlationId?: string): HttpExcept
         return new ConflictException(body);
     }
   }
+  const code =
+    error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : undefined;
+  // the name and the database/driver code only (e.g. P2028 timeout): never the message, which may hold data
   logger.error({
     event: 'wfm_request_failed',
     correlationId,
     name: error instanceof Error ? error.name : typeof error,
+    ...(code ? { code } : {}),
   });
   return new InternalServerErrorException({
     code: 'WFM_REQUEST_FAILED',

@@ -113,6 +113,8 @@ export type WfmErrorKey =
   | 'invalidSegments'
   | 'periodOverlap'
   | 'periodTooLong'
+  | 'periodBackwards'
+  | 'dateOutside'
   | 'hasViolations'
   | 'changed'
   | 'notFound'
@@ -138,6 +140,8 @@ export function wfmErrorKey(error: unknown): { key: WfmErrorKey; field?: string 
       return { key: 'invalidSegments', field };
     case 'SCHEDULE_PERIOD_OVERLAP':
       return { key: 'periodOverlap', field };
+    case 'DATE_OUTSIDE_PERIOD':
+      return { key: 'dateOutside', field };
     case 'SCHEDULE_HAS_VIOLATIONS':
       return { key: 'hasViolations' };
     case 'VERSION_CONFLICT':

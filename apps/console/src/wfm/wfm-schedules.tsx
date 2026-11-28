@@ -268,6 +268,7 @@ function CreateScheduleDialog({
   const on = (field: string) => (error?.field === field ? t(`errors.${error.key}`) : undefined);
   const save = () => {
     setError(undefined);
+    if (periodEnd < periodStart) return setError({ key: 'periodBackwards', field: 'periodEnd' });
     setSaving(true);
     api.createSchedule({ siteId, name, periodStart, periodEnd }).then(
       (created) => {
@@ -499,13 +500,14 @@ function ScheduleEditor({
     const changes = pendingList(pending);
     if (!changes.length) return;
     setBusy('saving');
+    let sent = 0;
     try {
       let latest = detail;
-      for (let index = 0; index < changes.length; index += ASSIGNMENT_BATCH_MAX)
-        latest = await api.setAssignments(
-          detail.id,
-          changes.slice(index, index + ASSIGNMENT_BATCH_MAX),
-        );
+      for (let index = 0; index < changes.length; index += ASSIGNMENT_BATCH_MAX) {
+        const batch = changes.slice(index, index + ASSIGNMENT_BATCH_MAX);
+        latest = await api.setAssignments(detail.id, batch);
+        sent += batch.length;
+      }
       setDetail(latest);
       setPending(new Map());
       toastQueue.add(
@@ -520,7 +522,11 @@ function ScheduleEditor({
     } catch (failure) {
       const { key } = wfmErrorKey(failure);
       toastQueue.add({ title: t(`errors.${key}`), tone: 'critical' }, { timeout: TOAST_MS });
-      // what was saved before the failure is on the server: read it again, keep the edits not yet sent
+      // what was saved before the failure is on the server: read it again, keep only the edits not yet sent
+      const saved = new Set(
+        changes.slice(0, sent).map((item) => cellKey(item.userId, item.dateLocal)),
+      );
+      setPending((current) => new Map([...current].filter(([key]) => !saved.has(key))));
       setRound((value) => value + 1);
     } finally {
       setBusy(null);

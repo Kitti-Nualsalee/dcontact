@@ -86,7 +86,8 @@ export type ViolationCode =
   | 'MAX_HOURS_PER_WEEK'
   | 'MAX_CONSECUTIVE_WORK_DAYS'
   | 'MIN_DAYS_OFF_PER_WEEK'
-  | 'BREAK_REQUIRED';
+  | 'BREAK_REQUIRED'
+  | 'SHIFT_IN_CLOCK_GAP';
 
 export interface Violation {
   code: ViolationCode;

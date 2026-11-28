@@ -225,3 +225,42 @@ test('shifts published by another schedule are context: they cause violations bu
   ]);
   assert.deepEqual(codes(before, { maxConsecutiveWorkDays: 3, maxHoursPerWeek: 10 }), []);
 });
+
+test('a minimum break needs the hours it applies after', () => {
+  assert.equal(
+    field(() => parseLaborRules({ minBreakMinutes: 60 })),
+    'breakAfterHours',
+  );
+  assert.deepEqual(parseLaborRules({ breakAfterHours: 5, minBreakMinutes: 60 }), {
+    breakAfterHours: 5,
+    minBreakMinutes: 60,
+  });
+});
+
+test('daily hours add up shifts of the same date, including ones published elsewhere', () => {
+  const morning = shift('a', '2027-01-04', '06:00', 360, []);
+  const evening = { ...shift('a', '2027-01-04', '13:00', 360, []), external: true };
+  assert.deepEqual(findViolations([morning, evening], { maxHoursPerDay: 8 }), [
+    { code: 'MAX_HOURS_PER_DAY', userId: 'a', dateLocal: '2027-01-04', limit: 8, actual: 12 },
+  ]);
+  // two shifts published elsewhere are not this schedule's problem
+  assert.deepEqual(codes([{ ...morning, external: true }, evening], { maxHoursPerDay: 8 }), []);
+});
+
+test('hours are elapsed time across a clock change, and a shift lost in the gap is reported', () => {
+  const london = (dateLocal: string, startLocal: string, durationMin: number) =>
+    planShift({
+      userId: 'a',
+      dateLocal,
+      timeZone: 'Europe/London',
+      startLocal,
+      durationMin,
+      segments: [],
+      paidActivities: paid,
+    });
+  assert.equal(london('2027-10-30', '22:00', 540).paidMin, 600);
+  assert.equal(london('2027-03-27', '22:00', 540).paidMin, 480);
+  assert.deepEqual(codes([london('2027-03-28', '01:00', 30)], {}), [
+    'SHIFT_IN_CLOCK_GAP@2027-03-28',
+  ]);
+});
