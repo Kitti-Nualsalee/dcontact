@@ -218,3 +218,36 @@ export function createCasesApi(options: {
     },
   };
 }
+
+/**
+ * #1075: Admin/Supervisor read-only client (`/api/v1/team-cases`) — only the detail exists; the command methods are
+ * never called by the read-only detail view and reject without a request if they ever are
+ */
+export function createTeamCasesApi(options: {
+  baseUrl: string;
+  accessToken(): string | undefined;
+}): CasesApi {
+  const readOnly = () => Promise.reject(new CaseApiError(403, 'OVERSIGHT_READ_ONLY'));
+  return {
+    list: readOnly,
+    teamAgents: readOnly,
+    addNote: readOnly,
+    assign: readOnly,
+    changeStatus: readOnly,
+    async detail(caseId) {
+      if (!UUID.test(caseId)) throw new CaseApiError(404, 'CASE_NOT_FOUND');
+      const token = options.accessToken();
+      if (!token) throw new CaseApiError(401);
+      const response = await fetch(
+        `${options.baseUrl.replace(/\/$/, '')}/api/v1/team-cases/${encodeURIComponent(caseId)}`,
+        { cache: 'no-store', headers: { authorization: `Bearer ${token}` } },
+      );
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => undefined)) as
+          { code?: string } | undefined;
+        throw new CaseApiError(response.status, payload?.code);
+      }
+      return (await response.json()) as CaseDetailResponse;
+    },
+  };
+}

@@ -150,5 +150,17 @@
     "body": "Once closed, you can't add notes, reassign or reopen it. The timeline stays readable.",
     "confirm": "Close case"
   },
-  "cancel": "Cancel"
+  "cancel": "Cancel",
+  "oversight": {
+    "back": "Back",
+    "notice": "Read only. Notes, assignment and status changes are done by Agents in the case’s team.",
+    "customerHidden": "Customer data is not shown in this view. Customer access belongs to the team that handles the case.",
+    "notFoundCopy": "Admins can open cases of any team; Supervisors only cases of their own team.",
+    "noCaseTitle": "No case selected",
+    "noCaseCopy": "Open a case from the \"Open case\" link in a Journey’s run results.",
+    "customerNotShown": "Customer not shown",
+    "toJourneys": "Go to Journeys",
+    "noTeamTitle": "Your account has no team yet",
+    "noTeamCopy": "Supervisors can open cases of their own team only. Ask a tenant admin to add you to a team."
+  }
 }

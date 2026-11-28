@@ -10,7 +10,11 @@ import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import { HttpException } from '@nestjs/common';
 import { PrismaClient } from '@d-contact/db';
-import { AgentCasesController, type CaseCustomerAccess } from './agent-cases-api.js';
+import {
+  AgentCasesController,
+  TeamCasesController,
+  type CaseCustomerAccess,
+} from './agent-cases-api.js';
 import type { AuthenticatedGatewayRequest } from './gateway-auth.js';
 
 const APPLICATION_DATABASE_URL =
@@ -43,20 +47,38 @@ async function setup(t: TestContext) {
       { id: otherTeamId, tenantId, name: 'Sales' },
     ],
   });
-  const user = (id: string, name: string, team: string) => ({
+  const user = (
+    id: string,
+    name: string,
+    team: string | null,
+    role: 'AGENT' | 'SUPERVISOR' | 'ADMIN' = 'AGENT',
+    isActive = true,
+  ) => ({
     id,
     tenantId,
     email: `${id.slice(0, 8)}@cases-api-956.test`,
     passwordHash: 'not-used',
     displayName: name,
-    role: 'AGENT' as const,
+    role,
     teamId: team,
+    isActive,
   });
+  // #1075: oversight viewers
+  const adminId = randomUUID();
+  const supervisorId = randomUUID();
+  const otherSupervisorId = randomUUID();
+  const teamlessSupervisorId = randomUUID();
+  const closedAdminId = randomUUID();
   await owner.user.createMany({
     data: [
       user(agentId, 'Somying Jaidee', teamId),
       user(teammateId, 'Pakorn Srisuk', teamId),
       user(outsiderId, 'Other team member', otherTeamId),
+      user(adminId, 'Tenant admin', null, 'ADMIN'),
+      user(supervisorId, 'Retail supervisor', teamId, 'SUPERVISOR'),
+      user(otherSupervisorId, 'Sales supervisor', otherTeamId, 'SUPERVISOR'),
+      user(teamlessSupervisorId, 'Teamless supervisor', null, 'SUPERVISOR'),
+      user(closedAdminId, 'Closed admin', null, 'ADMIN', false),
     ],
   });
   await owner.contact.create({
@@ -91,7 +113,24 @@ async function setup(t: TestContext) {
       correlationId: 'corr-956',
     }) as unknown as AuthenticatedGatewayRequest;
   const controller = (access?: CaseCustomerAccess) => new AgentCasesController(application, access);
-  return { tenantId, agentId, teammateId, outsiderId, contactId, workId, request, controller };
+  const oversight = () => new TeamCasesController(application);
+  return {
+    owner,
+    tenantId,
+    agentId,
+    teammateId,
+    outsiderId,
+    contactId,
+    workId,
+    request,
+    controller,
+    oversight,
+    adminId,
+    supervisorId,
+    otherSupervisorId,
+    teamlessSupervisorId,
+    closedAdminId,
+  };
 }
 
 const allowAll: CaseCustomerAccess = async () => true;
@@ -234,4 +273,83 @@ test('the customer permission check fails (e.g. a DB error): the case still open
   const page = await api.list(f.request(f.agentId), undefined, undefined, undefined, undefined);
   assert.equal(page.items.length, 1);
   assert.equal('contactDisplayName' in page.items[0]!, false);
+});
+
+test('#1075 oversight: Admin opens a case of any team, a Supervisor only of their own team, read-only and without customer data', async (t) => {
+  const f = await setup(t);
+  const opened = await f.controller(allowAll).open(f.request(f.agentId), {
+    commandId: randomUUID(),
+    interactionId: f.workId,
+    subject: 'Machine X200 is broken',
+    note: 'Waiting for warehouse confirmation',
+  });
+  const oversight = f.oversight();
+
+  const forAdmin = await oversight.detail(f.request(f.adminId), opened.caseId);
+  assert.equal(forAdmin.case.id, opened.caseId);
+  assert.equal(forAdmin.case.subject, 'Machine X200 is broken');
+  assert.equal(forAdmin.teamName, 'Retail Support');
+  assert.equal(forAdmin.customer, null);
+  assert.equal('contactDisplayName' in forAdmin.case, false);
+  assert.equal(forAdmin.people[f.agentId], 'Somying Jaidee');
+  assert.ok(forAdmin.case.activities.some((activity) => activity.kind === 'NOTE'));
+
+  const forSupervisor = await oversight.detail(f.request(f.supervisorId), opened.caseId);
+  assert.equal(forSupervisor.case.id, opened.caseId);
+
+  // outside the scope looks the same as a case that does not exist
+  await httpError(
+    oversight.detail(f.request(f.otherSupervisorId), opened.caseId),
+    404,
+    'CASE_NOT_FOUND',
+  );
+  await httpError(oversight.detail(f.request(f.adminId), randomUUID()), 404, 'CASE_NOT_FOUND');
+  await httpError(
+    oversight.detail(f.request(f.teamlessSupervisorId), opened.caseId),
+    403,
+    'TEAM_REQUIRED',
+  );
+  await httpError(
+    oversight.detail(f.request(f.closedAdminId), opened.caseId),
+    403,
+    'OVERSIGHT_REQUIRED',
+  );
+  // an Admin of another tenant cannot see it either, and cannot tell it exists
+  const foreignTenantId = randomUUID();
+  const foreignAdminId = randomUUID();
+  await f.owner.tenant.create({
+    data: {
+      id: foreignTenantId,
+      name: `#1075 foreign ${foreignTenantId.slice(0, 8)}`,
+      slug: `cases-1075-${foreignTenantId.slice(0, 8)}`,
+      sipDomain: `${foreignTenantId.slice(0, 8)}.cases-1075.test`,
+    },
+  });
+  t.after(async () => {
+    await f.owner.user.deleteMany({ where: { tenantId: foreignTenantId } });
+    await f.owner.tenant.deleteMany({ where: { id: foreignTenantId } });
+  });
+  await f.owner.user.create({
+    data: {
+      id: foreignAdminId,
+      tenantId: foreignTenantId,
+      email: `${foreignAdminId.slice(0, 8)}@cases-1075.test`,
+      passwordHash: 'not-used',
+      displayName: 'Foreign admin',
+      role: 'ADMIN',
+    },
+  });
+  await httpError(
+    oversight.detail(
+      {
+        gatewayIdentity: { tenantId: foreignTenantId, userId: foreignAdminId, roles: ['admin'] },
+        correlationId: 'corr-956',
+      } as unknown as AuthenticatedGatewayRequest,
+      opened.caseId,
+    ),
+    404,
+    'CASE_NOT_FOUND',
+  );
+  // an Agent is not an oversight viewer, even in the case's team
+  await httpError(oversight.detail(f.request(f.agentId), opened.caseId), 403, 'OVERSIGHT_REQUIRED');
 });
