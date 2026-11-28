@@ -420,7 +420,18 @@ export function applyCommand(
       if (!spec || spec.kind === 'fixed') throw new AuthoringCommandRejected('FIELD_INVALID');
       const update = (config: Record<string, unknown>) => {
         const { [command.key]: _old, ...rest } = config;
-        return command.value === undefined ? rest : { ...rest, [command.key]: command.value };
+        const next = command.value === undefined ? rest : { ...rest, [command.key]: command.value };
+        // #1071: a code belongs to one outcome type — one command (one undo step) changes the type and drops
+        // a code that could never match the new type
+        if (
+          command.key === 'outcomeType' &&
+          typeof next.outcomeCode === 'string' &&
+          !(INTERACTION_OUTCOME_CODES[String(command.value)] ?? []).includes(next.outcomeCode)
+        ) {
+          const { outcomeCode: _code, ...withoutCode } = next;
+          return withoutCode;
+        }
+        return next;
       };
       if (document.trigger.nodeId === command.nodeId) {
         return {

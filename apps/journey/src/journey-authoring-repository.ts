@@ -17,6 +17,7 @@ import {
   type JourneyAuthoringCapability,
   type JourneyAuthoringStateV1,
   type JourneyPendingReviewV1,
+  type JourneyAuthoringOptionsV1,
   type JourneyDiagnosticV1,
   type JourneyLifecycle,
   type PublishJourneyDraftRequestV1,
@@ -178,23 +179,18 @@ export interface JourneyDraftResult {
   readonly diagnostics: readonly JourneyDiagnosticV1[];
 }
 
-/** #1071: an upper bound per picker list — a tenant with more needs search, not a longer dropdown */
+/**
+ * #1071: an upper bound per picker list — a tenant with more needs search, not a longer dropdown. It also bounds
+ * the per-team authorization checks of one request.
+ */
 const AUTHORING_OPTIONS_LIMIT = 200;
 
-export interface JourneyAuthoringTeamOption {
-  readonly id: string;
-  readonly name: string;
-}
-
-export interface JourneyAuthoringOptions {
-  readonly ownerTeams: readonly JourneyAuthoringTeamOption[];
-  readonly targetTeams: readonly JourneyAuthoringTeamOption[];
-  readonly caseTypes: ReadonlyArray<{ readonly policyRef: string; readonly caseTypeKey: string }>;
-  readonly routingPolicies: ReadonlyArray<{
-    readonly policyRef: string;
-    readonly queueRef: string;
-  }>;
-}
+const NO_AUTHORING_OPTIONS: JourneyAuthoringOptionsV1 = {
+  ownerTeams: [],
+  targetTeams: [],
+  caseTypes: [],
+  routingPolicies: [],
+};
 
 export class JourneyAuthoringRepository {
   protected readonly definitions: JourneyDefinitionRepository;
@@ -1231,15 +1227,19 @@ export class JourneyAuthoringRepository {
   async authoringOptions(
     tenantId: string,
     actor: JourneyAuthoringActor,
-  ): Promise<JourneyAuthoringOptions> {
+  ): Promise<JourneyAuthoringOptionsV1> {
     return withTenantDatabaseTransaction(this.database, tenantId, async (tx) => {
       const teams = await tx.team.findMany({
         where: { tenantId, isActive: true },
         select: { id: true, name: true },
         orderBy: { name: 'asc' },
-        take: AUTHORING_OPTIONS_LIMIT,
+        // one extra row tells a cut list from a complete one
+        take: AUTHORING_OPTIONS_LIMIT + 1,
       });
-      const ownerTeams: JourneyAuthoringTeamOption[] = [];
+      // a cut list would hide owner teams sorted past the cut and offer an incomplete target list, so a
+      // tenant this large gets no lists and keeps typing ids
+      if (teams.length > AUTHORING_OPTIONS_LIMIT) return NO_AUTHORING_OPTIONS;
+      const ownerTeams: Array<{ id: string; name: string }> = [];
       for (const team of teams) {
         const decision = await this.options.authorization.authorize(tx, {
           tenantId,
@@ -1249,9 +1249,7 @@ export class JourneyAuthoringRepository {
         });
         if (decision.allowed) ownerTeams.push({ id: team.id, name: team.name });
       }
-      if (ownerTeams.length === 0) {
-        return { ownerTeams: [], targetTeams: [], caseTypes: [], routingPolicies: [] };
-      }
+      if (ownerTeams.length === 0) return NO_AUTHORING_OPTIONS;
       // sequential: one interactive transaction runs one query at a time
       const caseTypes = await tx.csCaseTypePolicy.findMany({
         where: { tenantId },

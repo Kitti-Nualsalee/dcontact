@@ -727,3 +727,22 @@ test('#1071 authoring options: owner teams by journey.edit, tenant-scoped target
   assert.deepEqual(foreign.body.caseTypes, []);
   assert.deepEqual(foreign.body.routingPolicies, []);
 });
+
+test('#1071 a tenant with more active teams than one list holds gets no lists, so a cut list never hides an owner team', async (t) => {
+  const f = await harness(t);
+  await f.owner.team.createMany({
+    data: Array.from({ length: 200 }, (_, index) => ({
+      tenantId: f.tenantId,
+      // sorted before the author's team, so a cut list would miss it
+      name: `j5-0-${String(index).padStart(3, '0')}`,
+    })),
+  });
+  const author = await f.call('GET', 'options', 'author');
+  assert.equal(author.status, 200, JSON.stringify(author.body));
+  assert.deepEqual(author.body, {
+    ownerTeams: [],
+    targetTeams: [],
+    caseTypes: [],
+    routingPolicies: [],
+  });
+});

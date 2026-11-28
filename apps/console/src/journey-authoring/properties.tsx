@@ -10,7 +10,6 @@ import { useTranslation } from '@d-contact/i18n/react';
 import { Select } from '@d-contact/ui-react';
 import {
   CONFIG_FIELDS,
-  INTERACTION_OUTCOME_CODES,
   NODE_LABELS,
   nodeTitle,
   nodeTypeOf,
@@ -323,17 +322,7 @@ export function NodeProperties({
           value={config[spec.key]}
           config={config}
           readOnly={readOnly}
-          onChange={(value) => {
-            onCommand({ kind: 'SET_CONFIG', nodeId, key: spec.key, value });
-            // a code of the previous outcome type would never match — drop it with the type change
-            const code = config.outcomeCode;
-            if (
-              spec.key === 'outcomeType' &&
-              typeof code === 'string' &&
-              !(INTERACTION_OUTCOME_CODES[String(value)] ?? []).includes(code)
-            )
-              onCommand({ kind: 'SET_CONFIG', nodeId, key: 'outcomeCode', value: undefined });
-          }}
+          onChange={(value) => onCommand({ kind: 'SET_CONFIG', nodeId, key: spec.key, value })}
         />
       ))}
       <p className="j5-help">{t('properties.nodeId', { id: nodeId })}</p>

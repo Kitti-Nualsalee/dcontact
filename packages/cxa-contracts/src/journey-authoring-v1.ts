@@ -576,6 +576,20 @@ export interface JourneyAuthoringStateV1 {
 }
 
 /** U1.3 (#431): reviews the caller can decide: excludes candidates the caller submitted */
+/**
+ * #1071: choices for the authoring pickers. All lists are empty when the caller cannot edit in any team, or when
+ * the tenant has more active teams than one list holds (the Console then falls back to typed ids).
+ */
+export interface JourneyAuthoringOptionsV1 {
+  readonly ownerTeams: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  readonly targetTeams: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  readonly caseTypes: ReadonlyArray<{ readonly policyRef: string; readonly caseTypeKey: string }>;
+  readonly routingPolicies: ReadonlyArray<{
+    readonly policyRef: string;
+    readonly queueRef: string;
+  }>;
+}
+
 export interface JourneyPendingReviewV1 {
   readonly reviewId: string;
   readonly journeyId: string;

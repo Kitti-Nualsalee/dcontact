@@ -291,3 +291,37 @@ test('D1.14 server time that cannot be parsed shows the raw value instead of thr
   assert.equal(serverTime(formatters, 'not-a-date'), 'not-a-date');
   assert.equal(serverTime(formatters, ''), '');
 });
+
+test('#1071 changing the outcome type drops a code of the previous type in the same command', () => {
+  const outcome = (config: Record<string, unknown>) =>
+    ({
+      ...base(),
+      trigger: { nodeId: 'trigger', type: 'INTERACTION_OUTCOME_TRIGGER', config },
+    }) as unknown as AuthoringDocumentV1;
+  const setType = (config: Record<string, unknown>, value: string) =>
+    applyCommand(outcome(config), {
+      kind: 'SET_CONFIG',
+      nodeId: 'trigger',
+      key: 'outcomeType',
+      value,
+    }).trigger.config;
+  assert.deepEqual(
+    setType(
+      {
+        outcomeType: 'INTERACTION_DISPOSITION_RECORDED',
+        outcomeCode: 'CALLBACK_REQUESTED',
+        coalescingPolicy: 'PER_LOGICAL_OUTCOME',
+      },
+      'INTERACTION_ABANDONED',
+    ),
+    { outcomeType: 'INTERACTION_ABANDONED', coalescingPolicy: 'PER_LOGICAL_OUTCOME' },
+  );
+  // a code that still belongs to the type is kept
+  assert.deepEqual(
+    setType(
+      { outcomeType: 'INTERACTION_ABANDONED', outcomeCode: 'ABANDONED' },
+      'INTERACTION_ABANDONED',
+    ),
+    { outcomeType: 'INTERACTION_ABANDONED', outcomeCode: 'ABANDONED' },
+  );
+});

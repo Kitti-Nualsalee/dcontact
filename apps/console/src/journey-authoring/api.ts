@@ -12,6 +12,7 @@ import type {
   JourneyLifecycle,
   JourneyReviewState,
   JourneyTemplateConflictResolution,
+  JourneyAuthoringOptionsV1,
   JourneyTemplateNoticeV1,
   JourneyTemplateParameterValue,
   JourneyTemplateUpgradeProposalV1,
@@ -167,13 +168,8 @@ export type PublishOutcome =
   | { kind: 'PUBLISHED'; result: PublishJourneyResultV1 }
   | { kind: 'UNKNOWN'; originalIdempotencyKey: string };
 
-/** #1071: choices for the authoring pickers — empty lists when the caller cannot edit in any team */
-export interface AuthoringOptions {
-  ownerTeams: Array<{ id: string; name: string }>;
-  targetTeams: Array<{ id: string; name: string }>;
-  caseTypes: Array<{ policyRef: string; caseTypeKey: string }>;
-  routingPolicies: Array<{ policyRef: string; queueRef: string }>;
-}
+/** #1071: choices for the authoring pickers — the contract type */
+export type AuthoringOptions = JourneyAuthoringOptionsV1;
 
 export interface JourneyAuthoringApi {
   authoringOptions(): Promise<AuthoringOptions>;
