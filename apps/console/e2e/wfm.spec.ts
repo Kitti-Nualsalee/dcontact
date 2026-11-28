@@ -1,0 +1,384 @@
+/**
+ * #1073 WFM setup and schedules in the Console with a simulated API: the Admin adds a site, a rule set and a
+ * shift template, then plans a week by hand, sees the rule problem the server reports, fixes it and publishes.
+ * Rules, RLS and the agent's view are covered by the API integration tests. `WFM_EVIDENCE_DIR=<dir>` saves
+ * screenshots for the PR.
+ */
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { th } from './support/catalog';
+
+test.use({ locale: 'th-TH', viewport: { width: 1440, height: 900 } });
+
+type Json = Record<string, any>;
+
+const SITE = '11111111-1111-4111-8111-111111111111';
+const RULES = '22222222-2222-4222-8222-222222222222';
+const DAY = '33333333-3333-4333-8333-333333333333';
+const NIGHT = '44444444-4444-4444-8444-444444444444';
+const SCHEDULE = '55555555-5555-4555-8555-555555555555';
+const MALEE = '66666666-6666-4666-8666-666666666666';
+const ANAN = '77777777-7777-4777-8777-777777777777';
+
+interface Server {
+  sites: Json[];
+  ruleSets: Json[];
+  templates: Json[];
+  schedules: Json[];
+  assignments: Json[];
+  writes: { method: string; path: string; body: Json }[];
+}
+
+function seeded(): Server {
+  return {
+    sites: [],
+    ruleSets: [],
+    templates: [],
+    schedules: [],
+    assignments: [],
+    writes: [],
+  };
+}
+
+const activityTypes = [
+  { code: 'WORK', name: 'Work', isPaid: true, isProductive: true, builtIn: true },
+  { code: 'BREAK', name: 'Break', isPaid: true, isProductive: false, builtIn: true },
+  { code: 'LUNCH', name: 'Lunch', isPaid: false, isProductive: false, builtIn: true },
+];
+
+const addDays = (date: string, days: number) =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+/** the rule the simulated server checks: a night shift followed by a day shift leaves too little rest */
+function violations(server: Server): Json[] {
+  return server.assignments
+    .filter((item) => item.templateCode === 'N')
+    .flatMap((night) =>
+      server.assignments.some(
+        (item) =>
+          item.userId === night.userId &&
+          item.dateLocal === addDays(night.dateLocal, 1) &&
+          item.templateCode === 'D1',
+      )
+        ? [
+            {
+              code: 'MIN_REST_BETWEEN_SHIFTS',
+              userId: night.userId,
+              dateLocal: addDays(night.dateLocal, 1),
+              limit: 11,
+              actual: 2,
+            },
+          ]
+        : [],
+    );
+}
+
+function detail(server: Server) {
+  const schedule = server.schedules[0]!;
+  return {
+    ...schedule,
+    timezone: 'Asia/Bangkok',
+    assignments: server.assignments,
+    violations: violations(server),
+  };
+}
+
+async function mock(page: Page, server: Server) {
+  await page.route('**/api/v1/wfm/**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.replace('/api/v1/wfm', '');
+    const method = request.method();
+    const body = (method === 'GET' ? {} : request.postDataJSON()) as Json;
+    if (method !== 'GET') server.writes.push({ method, path, body });
+
+    if (path === '/sites' && method === 'GET')
+      return route.fulfill({ json: { items: server.sites } });
+    if (path === '/sites' && method === 'POST') {
+      if (server.sites.some((site) => site.name === body.name))
+        return route.fulfill({ status: 409, json: { code: 'NAME_TAKEN', field: 'name' } });
+      const site = { id: SITE, version: 1, isActive: true, ...body };
+      server.sites.push(site);
+      return route.fulfill({ status: 201, json: site });
+    }
+    if (path === '/labor-rule-sets' && method === 'GET')
+      return route.fulfill({ json: { items: server.ruleSets } });
+    if (path === '/labor-rule-sets' && method === 'POST') {
+      const ruleSet = { id: RULES, version: 1, ...body };
+      server.ruleSets.push(ruleSet);
+      return route.fulfill({ status: 201, json: ruleSet });
+    }
+    if (path === '/activity-types') return route.fulfill({ json: { items: activityTypes } });
+    if (path === `/sites/${SITE}/shift-templates`)
+      return route.fulfill({ json: { items: server.templates } });
+    if (path === '/shift-templates' && method === 'POST') {
+      const template = {
+        id: body.code === 'N' ? NIGHT : DAY,
+        version: 1,
+        isActive: true,
+        ...body,
+      };
+      server.templates.push(template);
+      return route.fulfill({ status: 201, json: template });
+    }
+    if (path === '/agents')
+      return route.fulfill({
+        json: {
+          items: [
+            { userId: ANAN, displayName: 'Anan Thongdee', teamId: null },
+            { userId: MALEE, displayName: 'Malee Jaidee', teamId: null },
+          ],
+        },
+      });
+    if (path === '/schedules' && method === 'GET')
+      return route.fulfill({ json: { items: server.schedules } });
+    if (path === '/schedules' && method === 'POST') {
+      const schedule = {
+        id: SCHEDULE,
+        status: 'DRAFT',
+        version: 1,
+        publishedVersion: null,
+        publishedAt: null,
+        hasUnpublishedChanges: false,
+        ...body,
+      };
+      server.schedules.push(schedule);
+      return route.fulfill({ status: 201, json: schedule });
+    }
+    if (path === `/schedules/${SCHEDULE}`) return route.fulfill({ json: detail(server) });
+    if (path === `/schedules/${SCHEDULE}/assignments`) {
+      for (const change of body.changes as Json[]) {
+        server.assignments = server.assignments.filter(
+          (item) => !(item.userId === change.userId && item.dateLocal === change.dateLocal),
+        );
+        const template = server.templates.find((item) => item.id === change.templateId);
+        if (template)
+          server.assignments.push({
+            userId: change.userId,
+            dateLocal: change.dateLocal,
+            templateId: template.id,
+            templateCode: template.code,
+            startLocal: template.startLocal,
+            durationMin: template.durationMin,
+            segments: template.segments,
+          });
+      }
+      const schedule = server.schedules[0]!;
+      schedule.version += 1;
+      if (schedule.status === 'PUBLISHED') schedule.hasUnpublishedChanges = true;
+      return route.fulfill({ json: detail(server) });
+    }
+    if (path === `/schedules/${SCHEDULE}/publish`) {
+      const schedule = server.schedules[0]!;
+      if (body.expectedVersion !== schedule.version)
+        return route.fulfill({ status: 409, json: { code: 'VERSION_CONFLICT' } });
+      if (violations(server).length)
+        return route.fulfill({
+          status: 409,
+          json: { code: 'SCHEDULE_HAS_VIOLATIONS', violations: violations(server) },
+        });
+      Object.assign(schedule, {
+        status: 'PUBLISHED',
+        publishedVersion: schedule.version,
+        publishedAt: new Date().toISOString(),
+        hasUnpublishedChanges: false,
+      });
+      return route.fulfill({ json: detail(server) });
+    }
+    return route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } });
+  });
+}
+
+async function evidence(page: Page, name: string) {
+  const dir = process.env.WFM_EVIDENCE_DIR;
+  if (dir) await page.screenshot({ path: `${dir}/${name}.png`, fullPage: true });
+}
+
+test('the Admin sets up a site, its labor rules and shift templates', async ({ page }) => {
+  const server = seeded();
+  await mock(page, server);
+  await page.goto('/?view=wfm-setup&tenant=demo');
+  await expect(page.getByRole('heading', { level: 1, name: th('wfm:setup.title') })).toBeVisible();
+  await expect(page.getByText(th('wfm:setup.sites.empty'))).toBeVisible();
+
+  // labor rules first, so the site can use them
+  await page.getByRole('tab', { name: th('wfm:setup.rules.tab') }).click();
+  await page.getByRole('button', { name: th('wfm:setup.rules.add') }).click();
+  const rulesDialog = page.getByRole('dialog', { name: th('wfm:setup.rules.addTitle') });
+  await rulesDialog.getByLabel(th('wfm:setup.rules.name')).fill('Thailand');
+  await rulesDialog.getByLabel(th('wfm:setup.rules.field.maxHoursPerDay')).fill('8');
+  await rulesDialog.getByLabel(th('wfm:setup.rules.field.minRestBetweenShiftsHours')).fill('11');
+  await rulesDialog.getByRole('button', { name: th('wfm:save') }).click();
+  await expect(rulesDialog).toBeHidden();
+  expect(server.writes.at(-1)?.body).toEqual({
+    name: 'Thailand',
+    rules: { maxHoursPerDay: 8, minRestBetweenShiftsHours: 11 },
+  });
+  await expect(page.getByRole('row', { name: /Thailand/ })).toContainText(
+    th('wfm:setup.rules.short.maxHoursPerDay', { value: 8 }),
+  );
+
+  await page.getByRole('tab', { name: th('wfm:setup.sites.tab') }).click();
+  await page.getByRole('button', { name: th('wfm:setup.sites.add') }).click();
+  const siteDialog = page.getByRole('dialog', { name: th('wfm:setup.sites.addTitle') });
+  await siteDialog.getByLabel(th('wfm:setup.sites.name')).fill('HQ');
+  await siteDialog.getByRole('button', { name: new RegExp(th('wfm:setup.sites.rules')) }).click();
+  await page.getByRole('option', { name: 'Thailand' }).click();
+  await siteDialog.getByRole('button', { name: th('wfm:save') }).click();
+  await expect(siteDialog).toBeHidden();
+  expect(server.writes.at(-1)?.body).toEqual({
+    name: 'HQ',
+    timezone: 'Asia/Bangkok',
+    laborRuleSetId: RULES,
+  });
+  await expect(page.getByRole('row', { name: /HQ/ })).toContainText('Asia/Bangkok');
+
+  // a name the server already has is shown under the name field and keeps what was typed
+  await page.getByRole('button', { name: th('wfm:setup.sites.add') }).click();
+  const again = page.getByRole('dialog', { name: th('wfm:setup.sites.addTitle') });
+  await again.getByLabel(th('wfm:setup.sites.name')).fill('HQ');
+  await again.getByRole('button', { name: th('wfm:save') }).click();
+  await expect(again.getByText(th('wfm:errors.nameTaken'))).toBeVisible();
+  await expect(again.getByLabel(th('wfm:setup.sites.name'))).toHaveValue('HQ');
+  await again.getByRole('button', { name: th('wfm:cancel') }).click();
+
+  await page.getByRole('tab', { name: th('wfm:setup.templates.tab') }).click();
+  await page.getByRole('button', { name: th('wfm:setup.templates.add') }).click();
+  const templateDialog = page.getByRole('dialog', { name: th('wfm:setup.templates.addTitle') });
+  await templateDialog.getByLabel(th('wfm:setup.templates.code')).fill('N');
+  await templateDialog.getByLabel(th('wfm:setup.templates.name'), { exact: true }).fill('Night');
+  await templateDialog.getByLabel(th('wfm:setup.templates.start')).fill('22:00');
+  await templateDialog.getByRole('button', { name: th('wfm:setup.templates.addSegment') }).click();
+  await templateDialog.getByLabel(th('wfm:setup.templates.segmentStart')).fill('02:00');
+  await templateDialog.getByLabel(th('wfm:setup.templates.segmentMinutes')).fill('60');
+  await evidence(page, 'wfm-template-dialog');
+  await templateDialog.getByRole('button', { name: th('wfm:save') }).click();
+  await expect(templateDialog).toBeHidden();
+  // a part after midnight is four hours into a 22:00 shift
+  expect(server.writes.at(-1)?.body).toEqual({
+    siteId: SITE,
+    code: 'N',
+    name: 'Night',
+    startLocal: '22:00',
+    durationMin: 540,
+    segments: [{ activity: 'BREAK', offsetMin: 240, durationMin: 60 }],
+  });
+  await expect(page.getByRole('row').filter({ hasText: 'Night' })).toContainText('22:00–07:00 +1');
+  await evidence(page, 'wfm-setup');
+  const axe = await new AxeBuilder({ page }).include('main').analyze();
+  expect(axe.violations).toEqual([]);
+});
+
+test('the Admin plans a week by hand, fixes the rule problem and publishes', async ({ page }) => {
+  const server = seeded();
+  server.ruleSets.push({
+    id: RULES,
+    version: 1,
+    name: 'Thailand',
+    rules: { minRestBetweenShiftsHours: 11 },
+  });
+  server.sites.push({
+    id: SITE,
+    version: 1,
+    name: 'HQ',
+    timezone: 'Asia/Bangkok',
+    laborRuleSetId: RULES,
+    isActive: true,
+  });
+  server.templates.push(
+    {
+      id: DAY,
+      siteId: SITE,
+      code: 'D1',
+      name: 'Day',
+      startLocal: '09:00',
+      durationMin: 540,
+      segments: [{ activity: 'LUNCH', offsetMin: 240, durationMin: 60 }],
+      isActive: true,
+      version: 1,
+    },
+    {
+      id: NIGHT,
+      siteId: SITE,
+      code: 'N',
+      name: 'Night',
+      startLocal: '22:00',
+      durationMin: 540,
+      segments: [],
+      isActive: true,
+      version: 1,
+    },
+  );
+  await mock(page, server);
+  await page.goto('/?view=wfm-schedules&tenant=demo');
+  await expect(page.getByText(th('wfm:schedules.empty'))).toBeVisible();
+
+  await page.getByRole('button', { name: th('wfm:schedules.create') }).click();
+  const dialog = page.getByRole('dialog', { name: th('wfm:schedules.createTitle') });
+  await dialog.getByLabel(th('wfm:schedules.name')).fill('Week 1');
+  await dialog.getByLabel(th('wfm:schedules.start')).fill('2027-01-04');
+  await dialog.getByLabel(th('wfm:schedules.end')).fill('2027-01-10');
+  await dialog.getByRole('button', { name: th('wfm:schedules.createSubmit') }).click();
+
+  // the new schedule opens as a grid of people by days
+  await expect(page.getByRole('heading', { level: 1, name: 'Week 1' })).toBeVisible();
+  const grid = page.getByRole('grid');
+  await expect(grid.getByRole('row')).toHaveCount(3);
+  await expect(grid.getByRole('columnheader')).toHaveCount(8);
+  const cell = (row: number, col: number) => grid.locator(`[data-cell="${row}:${col}"]`);
+
+  // Malee: night on Monday by mouse, then day on Tuesday by keyboard
+  await page.getByRole('button', { name: new RegExp(th('wfm:schedules.brush')) }).click();
+  await page.getByRole('option', { name: /^N · / }).click();
+  await cell(1, 0).click();
+  await page.getByRole('button', { name: new RegExp(th('wfm:schedules.brush')) }).click();
+  await page.getByRole('option', { name: /^D1 · / }).click();
+  await cell(1, 0).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(cell(1, 1)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await cell(0, 1).click();
+  await expect(cell(1, 1)).toHaveText('D1');
+  await expect(cell(1, 1)).toHaveAccessibleName(new RegExp(th('wfm:schedules.cellPending')));
+
+  // publishing waits for the edits to be saved
+  const publish = page.getByRole('button', { name: th('wfm:schedules.publish') });
+  await expect(publish).toBeDisabled();
+  await expect(page.getByText(th('wfm:schedules.publishBlockedPending'))).toBeVisible();
+  await page.getByRole('button', { name: th('wfm:schedules.saveChanges', { count: 3 }) }).click();
+  await expect(
+    page.getByText(th('wfm:schedules.publishBlockedProblems', { count: 1 })),
+  ).toBeVisible();
+  await expect(publish).toBeDisabled();
+  const problem = th('wfm:violation.MIN_REST_BETWEEN_SHIFTS', { actual: 2, limit: 11 });
+  await expect(page.getByRole('complementary')).toContainText(problem);
+  await expect(cell(1, 1)).toHaveAccessibleName(new RegExp(problem));
+  await evidence(page, 'wfm-schedule-problem');
+
+  // the problem list leads to the cell; Delete clears it
+  await page.getByRole('button', { name: th('wfm:schedules.showCell') }).click();
+  await expect(cell(1, 1)).toBeFocused();
+  await page.keyboard.press('Delete');
+  await page.getByRole('button', { name: th('wfm:schedules.saveChanges', { count: 1 }) }).click();
+  await expect(page.getByText(th('wfm:schedules.noProblems'))).toBeVisible();
+  await expect(page.getByText(th('wfm:schedules.publishReady'))).toBeVisible();
+
+  await publish.click();
+  const confirm = page.getByRole('alertdialog', {
+    name: th('wfm:schedules.confirmTitle', { name: 'Week 1' }),
+  });
+  await expect(confirm).toContainText(
+    th('wfm:schedules.confirmBody', { agents: 2, shifts: 2, version: 3 }),
+  );
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations).toEqual([]);
+  await confirm.getByRole('button', { name: th('wfm:schedules.publishNow') }).click();
+  await expect(page.getByText(th('wfm:schedules.status.published'))).toBeVisible();
+  await expect(page.getByText(th('wfm:schedules.publishUpToDate'))).toBeVisible();
+  expect(server.writes.at(-1)).toEqual({
+    method: 'POST',
+    path: `/schedules/${SCHEDULE}/publish`,
+    body: { expectedVersion: 3 },
+  });
+  await evidence(page, 'wfm-schedule-published');
+});

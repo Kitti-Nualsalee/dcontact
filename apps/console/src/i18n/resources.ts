@@ -52,6 +52,8 @@ import recordingsTh from './locales/th/recordings.json' with { type: 'json' };
 import recordingsEn from './locales/en/recordings.json' with { type: 'json' };
 import qualityTh from './locales/th/quality.json' with { type: 'json' };
 import qualityEn from './locales/en/quality.json' with { type: 'json' };
+import wfmTh from './locales/th/wfm.json' with { type: 'json' };
+import wfmEn from './locales/en/wfm.json' with { type: 'json' };
 import teamHistoryTh from './locales/th/team-history.json' with { type: 'json' };
 import teamHistoryEn from './locales/en/team-history.json' with { type: 'json' };
 import webchatTh from './locales/th/webchat.json' with { type: 'json' };
@@ -79,6 +81,7 @@ export const resources = {
     cases: casesTh,
     recordings: recordingsTh,
     quality: qualityTh,
+    wfm: wfmTh,
     teamHistory: teamHistoryTh,
     journeys: journeysTh,
     integrations: integrationsTh,
@@ -104,6 +107,7 @@ export const resources = {
     cases: casesEn,
     recordings: recordingsEn,
     quality: qualityEn,
+    wfm: wfmEn,
     teamHistory: teamHistoryEn,
     journeys: journeysEn,
     integrations: integrationsEn,

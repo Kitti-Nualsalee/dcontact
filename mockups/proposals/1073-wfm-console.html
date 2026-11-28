@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D-Contact — #1073 WFM ใน Console (ข้อเสนอ)</title>
+<link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.24.0/dist/tabler-icons.min.css" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/app.css">
+<style>
+/* ข้อเสนอ #1073 WFM Console — ตัวแปรตั้งชื่อตาม token ของ packages/ui ค่าเป็นของ mockup ไม่ใช่ค่าที่ให้คัดลอก */
+:root{
+  --dc-surface-page:#f8fafc;--dc-surface-raised:#fff;--dc-surface-sunken:#f1f5f9;--dc-surface-selected:#f0fdfa;--dc-surface-brand:#0f766e;
+  --dc-border-subtle:#e2e8f0;--dc-border-default:#cbd5e1;--dc-border-brand:#0f766e;
+  --dc-text-primary:#1e293b;--dc-text-secondary:#475569;--dc-text-muted:#64748b;--dc-text-disabled:#94a3b8;--dc-text-brand:#0f766e;
+  --dc-success-bg:#dcfce7;--dc-success-fg:#15803d;--dc-neutral-bg:#f1f5f9;--dc-neutral-fg:#475569;
+  --dc-attention-bg-subtle:#fffbeb;--dc-attention-border:#fde68a;--dc-attention-fg:#b45309;--dc-attention-fg-strong:#92400e;
+  --dc-critical-bg-subtle:#fff1f2;--dc-critical-border:#fecaca;--dc-critical-fg:#b91c1c;--dc-critical-fg-strong:#9f1239;
+  --dc-channel-webchat-bg:#ccfbf1;--dc-channel-webchat-fg:#0f766e;--dc-channel-voice-bg:#e0e7ff;--dc-channel-voice-fg:#4338ca;
+  --dc-focus-ring:0 0 0 2px #fff,0 0 0 4px #0f766e;--dc-focus-ring-inset:inset 0 0 0 2px #0f766e,inset 0 0 0 4px #fff;
+}
+/* utility shim (ชื่อแบบ Tailwind) — ไฟล์นี้เปิดได้โดยไม่ต้องโหลด Tailwind CDN */
+*,::before,::after{box-sizing:border-box;border:0 solid var(--dc-border-subtle)}
+body{margin:0;font-family:'Inter','Noto Sans Thai',system-ui,sans-serif;line-height:1.5}
+h1,h2,h3,h4,p,dl,dd,ul,ol,fieldset,figure{margin:0;padding:0}ul,ol{list-style:none}fieldset{border:0}
+button,input,select,textarea{font:inherit;color:inherit;margin:0}button{background:none;cursor:pointer;padding:0}
+pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.block{display:block}.hidden{display:none}
+.flex-col{flex-direction:column}.flex-1{flex:1 1 0%}.flex-wrap{flex-wrap:wrap}.shrink-0{flex-shrink:0}
+.items-center{align-items:center}.items-end{align-items:flex-end}.items-start{align-items:flex-start}
+.justify-between{justify-content:space-between}.justify-center{justify-content:center}.justify-end{justify-content:flex-end}
+.gap-1{gap:4px}.gap-2{gap:8px}.gap-3{gap:12px}.gap-4{gap:16px}.gap-5{gap:20px}.gap-6{gap:24px}.gap-y-2{row-gap:8px}.gap-x-3{column-gap:12px}
+.space-y-2>*+*{margin-top:8px}.space-y-3>*+*{margin-top:12px}.space-y-4>*+*{margin-top:16px}.space-y-5>*+*{margin-top:20px}
+.min-h-0{min-height:0}.min-w-0{min-width:0}.w-full{width:100%}
+.relative{position:relative}.absolute{position:absolute}.inset-0{top:0;right:0;bottom:0;left:0}.sticky{position:sticky}.top-0{top:0}
+.overflow-auto{overflow:auto}.overflow-hidden{overflow:hidden}
+.p-2{padding:8px}.p-3{padding:12px}.p-4{padding:16px}.p-5{padding:20px}.p-6{padding:24px}
+.px-2{padding-left:8px;padding-right:8px}.px-3{padding-left:12px;padding-right:12px}.px-4{padding-left:16px;padding-right:16px}.px-5{padding-left:20px;padding-right:20px}.px-6{padding-left:24px;padding-right:24px}
+.py-2{padding-top:8px;padding-bottom:8px}.py-3{padding-top:12px;padding-bottom:12px}.py-4{padding-top:16px;padding-bottom:16px}.pt-3{padding-top:12px}.pb-1{padding-bottom:4px}.pb-2{padding-bottom:8px}
+.m-2{margin:8px}.mx-3{margin-left:12px;margin-right:12px}.mx-5{margin-left:20px;margin-right:20px}.ml-auto{margin-left:auto}
+.mt-1{margin-top:4px}.mt-2{margin-top:8px}.mt-3{margin-top:12px}.mt-4{margin-top:16px}.mt-5{margin-top:20px}
+.mb-1{margin-bottom:4px}.mb-2{margin-bottom:8px}.mb-3{margin-bottom:12px}.mb-4{margin-bottom:16px}.mb-5{margin-bottom:20px}
+.bg-white{background:#fff}.bg-slate-50{background:var(--dc-surface-page)}.bg-slate-100{background:var(--dc-surface-sunken)}.bg-slate-200{background:var(--dc-border-subtle)}.bg-teal-700{background:var(--dc-surface-brand)}
+.border{border-width:1px}.border-b{border-bottom-width:1px}.border-t{border-top-width:1px}.border-l{border-left-width:1px}.border-r{border-right-width:1px}
+.border-slate-100{border-color:var(--dc-surface-sunken)}.border-slate-200{border-color:var(--dc-border-subtle)}
+.rounded{border-radius:3px}.rounded-md{border-radius:5px}.rounded-lg{border-radius:7px}.rounded-full{border-radius:999px}
+.text-center{text-align:center}.text-right{text-align:right}.whitespace-nowrap{white-space:nowrap}
+.text-xs{font-size:12px}.text-sm{font-size:13px}.text-lg{font-size:18px}.text-xl{font-size:20px}.text-2xl{font-size:24px}.text-3xl{font-size:30px}
+.text-\[11px\]{font-size:11px}.text-\[12px\]{font-size:12px}.text-\[13px\]{font-size:13px}.text-\[14px\]{font-size:14px}.text-\[15px\]{font-size:15px}.text-\[16px\]{font-size:16px}.text-\[20px\]{font-size:20px}
+.font-medium{font-weight:500}.font-semibold{font-weight:600}
+.text-white{color:#fff}.text-slate-400{color:var(--dc-text-disabled,#94a3b8)}.text-slate-500{color:var(--dc-text-muted)}.text-slate-600{color:var(--dc-text-secondary)}.text-slate-700{color:#334155}.text-slate-800{color:var(--dc-text-primary)}
+.text-teal-700{color:var(--dc-text-brand)}.text-teal-900{color:#134e4a}.text-amber-700{color:var(--dc-attention-fg)}.text-amber-800{color:var(--dc-attention-fg-strong)}.text-emerald-600{color:#16a34a}
+.opacity-80{opacity:.8}
+.h-2{height:8px}.w-2{width:8px}.h-7{height:28px}.w-7{width:28px}.h-11{height:44px}.w-11{width:44px}.h-12{height:48px}.h-14{height:56px}.w-14{width:56px}
+.max-w-\[640px\]{max-width:640px}
+.accent-teal-700{accent-color:var(--dc-surface-brand)}
+
+html{font-size:16px}
+body{font-size:14px;color:var(--dc-text-primary);background:var(--dc-surface-page)}
+.mk-bar{position:sticky;top:0;z-index:90;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 12px;background:#0f172a;color:#e2e8f0;font-size:12px}
+.mk-bar button{border:1px solid #334155;border-radius:6px;padding:3px 9px;background:#1e293b;color:#e2e8f0}
+.mk-bar button.on{background:#0f766e;border-color:#0f766e}
+.mk-bar select{background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:3px 6px}
+body.shot .mk-bar{display:none}
+:where(a,button,input,select,textarea,[tabindex]):focus-visible{outline:none;box-shadow:var(--dc-focus-ring)}
+a{color:inherit;text-decoration:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:5px;font-size:13px;font-weight:500;border:1px solid var(--dc-border-default);background:#fff;color:var(--dc-text-primary);white-space:nowrap}
+.btn-sm{height:26px;padding:0 8px;font-size:12px}
+.btn-primary{background:var(--dc-surface-brand);border-color:var(--dc-surface-brand);color:#fff}
+.btn-ghost{border-color:transparent;background:none;color:var(--dc-text-brand)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.card{background:#fff;border:1px solid var(--dc-border-subtle);border-radius:5px;padding:20px}
+.card>h2{font-size:14px;font-weight:600;color:#334155}
+.card>.sub{font-size:12px;color:var(--dc-text-muted);margin-top:2px;margin-bottom:16px;line-height:1.5}
+.fld2{display:block;font-size:13px;font-weight:500;margin-bottom:4px}
+.req{font-weight:400;color:var(--dc-text-muted);font-size:12px;margin-left:4px}
+.ctl{width:100%;height:32px;padding:0 10px;border:1px solid var(--dc-border-default);border-radius:4px;font-size:13px;background:#fff}
+textarea.ctl{height:auto;padding:6px 10px;line-height:1.5;resize:vertical}
+.ctl.bad{border-color:var(--dc-critical-fg)}
+.help{font-size:12px;color:var(--dc-text-muted);margin-top:4px;display:flex;justify-content:space-between;gap:8px;line-height:1.45}
+.err{font-size:12px;color:var(--dc-critical-fg);margin-top:4px;display:flex;gap:4px;align-items:center}
+.note2{display:flex;gap:8px;border-radius:5px;padding:8px 12px;font-size:13px;line-height:1.5;align-items:flex-start}
+.note2>i{font-size:17px;margin-top:1px}
+.n-warn{background:var(--dc-attention-bg-subtle);border:1px solid var(--dc-attention-border);color:var(--dc-attention-fg-strong)}
+.n-info{background:var(--dc-surface-selected);border:1px solid #99f6e4;color:#115e59}
+.n-bad{background:var(--dc-critical-bg-subtle);border:1px solid var(--dc-critical-border);color:var(--dc-critical-fg-strong)}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;border-radius:999px;padding:1px 9px;white-space:nowrap}
+.chip::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.chip-on{background:var(--dc-success-bg);color:var(--dc-success-fg)}
+.chip-off{background:var(--dc-neutral-bg);color:var(--dc-neutral-fg)}
+.ch{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;border-radius:3px;padding:0 6px;height:18px;white-space:nowrap}
+.ch-webchat{background:var(--dc-channel-webchat-bg);color:var(--dc-channel-webchat-fg)}
+.ch-voice{background:var(--dc-channel-voice-bg);color:var(--dc-channel-voice-fg)}
+.sw{display:flex;align-items:center;gap:10px;font-size:13px}
+.sw-t{width:36px;height:20px;border-radius:999px;background:var(--dc-border-default);position:relative;flex-shrink:0}
+.sw-t::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.sw-t.on{background:var(--dc-surface-brand)}.sw-t.on::after{left:18px}
+.sw[aria-disabled=true]{opacity:.55}
+.chk li{display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0}
+.chk .ok{color:var(--dc-success-fg)}.chk .no{color:var(--dc-attention-fg)}
+.orow{display:flex;align-items:center;gap:8px;height:36px;padding:0 4px 0 12px;border-bottom:1px solid var(--dc-surface-sunken);font-size:13px}
+.code{display:flex;gap:8px;align-items:stretch}
+.code pre{flex:1;min-width:0;margin:0;background:#0f172a;color:#e2e8f0;border-radius:5px;padding:8px 12px;font-size:12px;line-height:1.5;overflow:auto;white-space:pre}
+.tbl{width:100%;border-collapse:collapse}
+.tbl th{font-weight:500;color:var(--dc-text-muted);font-size:12px;text-align:left;padding:0 12px;height:36px;background:var(--dc-surface-page);border-bottom:1px solid var(--dc-border-subtle);white-space:nowrap}
+.tbl td{padding:0 12px;height:36px;border-bottom:1px solid var(--dc-surface-sunken);font-size:13px;white-space:nowrap}
+.seg{display:inline-flex;border:1px solid var(--dc-border-default);border-radius:5px;overflow:hidden}
+.seg button{height:30px;padding:0 12px;font-size:13px;border-right:1px solid var(--dc-border-default);background:#fff}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--dc-surface-selected);color:var(--dc-text-brand);font-weight:600}
+.subnav a{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:4px;font-size:13px;color:#334155}
+.subnav a.on{background:var(--dc-surface-selected);color:var(--dc-text-brand);font-weight:600}
+.subnav .sh{font-size:12px;color:var(--dc-text-muted);padding:10px 12px 4px}
+.tlog{display:flex;flex-direction:column;gap:6px}
+.tm{max-width:72%;width:max-content}
+.tm .who{font-size:11px;color:var(--dc-text-muted);margin-bottom:2px}
+.tm .tb2{padding:7px 11px;border-radius:7px;line-height:1.55;white-space:pre-wrap;overflow-wrap:break-word}
+.tm.c{align-self:flex-start}.tm.c .tb2{background:var(--dc-surface-sunken)}
+.tm.a{align-self:flex-end;text-align:right}.tm.a .tb2{background:var(--dc-surface-selected);border:1px solid #99f6e4;text-align:left}
+.tsys{align-self:center;font-size:12px;color:var(--dc-text-secondary);background:var(--dc-surface-page);border:1px solid var(--dc-border-subtle);border-radius:999px;padding:2px 10px}
+.toast{position:fixed;right:16px;bottom:16px;z-index:85;display:flex;gap:8px;align-items:center;background:#fff;border:1px solid var(--dc-border-subtle);border-left:4px solid #16a34a;border-radius:5px;padding:10px 14px;font-size:13px;box-shadow:0 10px 30px rgba(15,23,42,.18)}
+.sk{display:block;border-radius:3px;background:linear-gradient(90deg,#f1f5f9,#e2e8f0,#f1f5f9);background-size:200% 100%;animation:sk 1.4s infinite}
+@keyframes sk{0%{background-position:100% 0}100%{background-position:-100% 0}}
+@media(prefers-reduced-motion:reduce){.sk{animation:none}}
+.mono{font-variant-numeric:tabular-nums}
+.trunc{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.g3{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:20px;max-width:1120px;align-items:start}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+/* ---- #1073 เพิ่มเติม ---- */
+:root{
+  --dc-shift-day-bg:#e0e7ff;--dc-shift-day-fg:#3730a3;--dc-shift-mid-bg:#ccfbf1;--dc-shift-mid-fg:#0f766e;
+  --dc-shift-eve-bg:#fef3c7;--dc-shift-eve-fg:#b45309;--dc-shift-night-bg:#ede9fe;--dc-shift-night-fg:#6d28d9;
+  --dc-shift-train-bg:#f3e8ff;--dc-shift-train-fg:#7e22ce;
+  --dc-activity-work:#14b8a6;--dc-activity-break:#f59e0b;--dc-activity-lunch:#fb923c;--dc-activity-training:#a855f7;--dc-activity-meeting:#6366f1;--dc-activity-off:#cbd5e1;
+  --dc-surface-hover:#f8fafc;--dc-border-strong:#94a3b8;--dc-critical-solid:#dc2626;--dc-attention-bg:#fef3c7;
+}
+.chip-warn{background:var(--dc-attention-bg);color:var(--dc-attention-fg-strong)}
+.chip-bad{background:var(--dc-critical-bg-subtle);color:var(--dc-critical-fg)}
+.tag{display:inline-flex;align-items:center;font-size:11px;font-weight:600;border-radius:3px;padding:0 6px;height:18px;background:var(--dc-neutral-bg);color:var(--dc-neutral-fg);white-space:nowrap}
+.sc{display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:20px;padding:0 6px;border-radius:4px;font-size:11px;font-weight:600;white-space:nowrap}
+.s-day{background:var(--dc-shift-day-bg);color:var(--dc-shift-day-fg)}
+.s-mid{background:var(--dc-shift-mid-bg);color:var(--dc-shift-mid-fg)}
+.s-eve{background:var(--dc-shift-eve-bg);color:var(--dc-shift-eve-fg)}
+.s-night{background:var(--dc-shift-night-bg);color:var(--dc-shift-night-fg)}
+.tbl tr.off td{color:var(--dc-text-muted)}
+.tbl td.act{text-align:right}
+.tbl tbody tr:hover{background:var(--dc-surface-hover)}
+.tlbar{position:relative;height:10px;border-radius:3px;background:var(--dc-activity-work);overflow:hidden}
+.tlbar span{position:absolute;top:0;bottom:0}
+.a-BREAK{background:var(--dc-activity-break)}.a-LUNCH{background:var(--dc-activity-lunch)}.a-TRAINING{background:var(--dc-activity-training)}.a-MEETING{background:var(--dc-activity-meeting)}.a-OFFLINE{background:var(--dc-activity-off)}.a-COACH{background:var(--dc-activity-meeting)}
+.lg{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--dc-text-secondary)}.lg i{width:10px;height:10px;border-radius:2px;display:inline-block}
+.dlg-back{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:80;display:flex;align-items:flex-start;justify-content:center;padding-top:10vh}
+.dlg{background:#fff;border-radius:7px;box-shadow:0 20px 50px rgba(15,23,42,.3);width:480px;max-width:calc(100vw - 32px)}
+.dlg header{padding:16px 20px 0}.dlg header h2{font-size:16px;font-weight:600}
+.dlg .body{padding:12px 20px 4px}.dlg footer{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px}
+.segrow{display:grid;grid-template-columns:minmax(0,1.4fr) 104px 104px 80px 32px;gap:8px;align-items:start;padding:6px 0;border-bottom:1px solid var(--dc-surface-sunken)}
+.pcount{font-size:12px;color:var(--dc-text-muted)}
+/* grid กะ */
+.pal{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.pal .pb{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 8px 0 4px;border:1px solid var(--dc-border-default);border-radius:5px;background:#fff;font-size:12px;color:var(--dc-text-secondary);white-space:nowrap}
+.pal .pb kbd{font:600 11px/1 'Inter',sans-serif;color:var(--dc-text-muted);border:1px solid var(--dc-border-subtle);border-radius:3px;padding:2px 4px;background:var(--dc-surface-page)}
+.pal .pb:hover{border-color:var(--dc-border-brand)}
+.gwrap{position:relative;border:1px solid var(--dc-border-subtle);border-radius:5px;background:#fff;overflow:auto}
+.sg{display:grid;font-size:12px;min-width:max-content}
+.sg .h,.sg .rh,.sg .c{height:32px;display:flex;align-items:center;border-bottom:1px solid var(--dc-surface-sunken);border-right:1px solid var(--dc-surface-sunken)}
+.sg .h{position:sticky;top:0;z-index:3;background:var(--dc-surface-page);flex-direction:column;justify-content:center;height:40px;color:var(--dc-text-muted);font-size:11px;line-height:1.2;border-bottom-color:var(--dc-border-subtle)}
+.sg .h b{font-size:12px;color:var(--dc-text-primary);font-weight:600}
+.sg .h.we{background:#f1f5f9}
+.sg .corner{position:sticky;left:0;top:0;z-index:5;align-items:flex-start;padding:0 12px;flex-direction:column}
+.sg .rh{position:sticky;left:0;z-index:2;background:#fff;padding:0 8px 0 12px;gap:6px;border-right:1px solid var(--dc-border-subtle)}
+.sg .rh .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.sg .c{justify-content:center;position:relative;cursor:default}
+.sg .c.we{background:#fafbfc}
+.sg .wk{border-left:2px solid var(--dc-border-subtle)}
+.sg .c .sc{min-width:30px;max-width:36px;overflow:hidden;text-overflow:ellipsis;padding:0 3px}
+.sg .c.sel{background:var(--dc-surface-selected);box-shadow:inset 0 0 0 1px var(--dc-border-brand)}
+.sg .c.focus{box-shadow:var(--dc-focus-ring-inset);z-index:1}
+.sg .c.bad::after{content:'';position:absolute;inset:2px;border:2px solid var(--dc-critical-solid);border-radius:4px;pointer-events:none}
+.sg .c .vi{position:absolute;top:1px;right:1px;font-size:10px;color:var(--dc-critical-fg);line-height:1}
+.sg .c.wbad{box-shadow:inset 0 -3px 0 var(--dc-critical-solid)}
+.sg .c.pend .sc{outline:1px dashed var(--dc-border-strong);outline-offset:1px}
+.sg .c.fail .sc{outline:1px dashed var(--dc-critical-solid);outline-offset:1px}
+.sg .c.inactive .sc{text-decoration:line-through}
+.sg .c.target{animation:pulse 1.2s 2}
+@keyframes pulse{50%{background:var(--dc-critical-bg-subtle)}}
+@media(prefers-reduced-motion:reduce){.sg .c.target{animation:none}}
+.vb{border:1px solid var(--dc-critical-border);background:var(--dc-critical-bg-subtle);border-radius:5px}
+.vb summary{list-style:none;display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:13px;color:var(--dc-critical-fg-strong);cursor:pointer}
+.vb summary::-webkit-details-marker{display:none}
+.vlist{max-height:164px;overflow:auto;background:#fff;border-top:1px solid var(--dc-critical-border);border-radius:0 0 5px 5px}
+.vlist li{display:grid;grid-template-columns:180px 132px minmax(0,1fr) auto;gap:12px;align-items:center;height:32px;padding:0 8px 0 12px;font-size:13px;border-bottom:1px solid var(--dc-surface-sunken)}
+.vok{display:flex;align-items:center;gap:8px;border:1px solid #bbf7d0;background:#f0fdf4;color:var(--dc-success-fg);border-radius:5px;padding:8px 12px;font-size:13px}
+.menu{position:absolute;z-index:6;background:#fff;border:1px solid var(--dc-border-subtle);border-radius:5px;box-shadow:0 10px 30px rgba(15,23,42,.18);padding:4px;width:240px}
+.menu li{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:4px;font-size:13px}
+.menu li.on{background:var(--dc-surface-selected)}
+.menu li .t{color:var(--dc-text-muted);margin-left:auto;font-size:12px}
+.savest{font-size:12px;color:var(--dc-text-muted);display:inline-flex;align-items:center;gap:4px}
+</style>
+</head>
+<body>
+<div class="mk-bar" id="mk-bar">
+  <b>#1073 WFM Console</b>
+  <button data-v="setup">1 ตั้งค่ากะ</button>
+  <button data-v="schedules">2 รายการตารางกะ</button>
+  <button data-v="grid">3 หน้าตารางกะ</button>
+  <label>state <select id="mk-state"></select></label>
+</div>
+
+<div class="flex" style="min-height:calc(100vh - var(--mk,0px))">
+  <aside class="rail" id="rail"></aside>
+  <nav class="subnav bg-white border-r border-slate-200 p-2 shrink-0" style="width:220px" id="subnav"></nav>
+  <div class="flex-1 min-w-0 flex flex-col">
+    <header class="h-11 shrink-0 bg-white border-b border-slate-200 flex items-center gap-3 px-6 text-[13px]" id="crumb"></header>
+    <main class="p-6 min-w-0" id="c-main"></main>
+  </div>
+</div>
+<div id="layer"></div>
+
+<script>
+const STATES = {
+  setup: ['sites','sites-empty','sites-loading','sites-error','site-dialog','site-dialog-new','rules','rule-form','rule-form-validation','templates','template-form','template-form-error','activities','activity-dialog','forbidden','long'],
+  schedules: ['default','empty','no-site','loading','error','create','create-overlap','forbidden'],
+  grid: ['default','selection','menu','saving','partial-save','only-violations','clean','publish-confirm','republish-confirm','version-conflict','published','loading','load-error','large','long'],
+};
+const P = new URLSearchParams(location.search);
+let view = P.get('view') || 'setup';
+let state = P.get('state') || STATES[view][0];
+if (P.get('shot')) document.body.classList.add('shot');
+document.documentElement.style.setProperty('--mk', P.get('shot') ? '0px' : document.getElementById('mk-bar').offsetHeight + 'px');
+const $ = id => document.getElementById(id);
+const LONG80 = 'ศูนย์บริการลูกค้าภาคตะวันออกเฉียงเหนือ สาขาขอนแก่น อาคารสำนักงานใหญ่แห่งใหม่ ชั้นสิบสอง';
+
+// ---------- ข้อมูลตัวอย่าง ----------
+const T = { // รูปแบบกะของไซต์ Bangkok HQ
+  D:{code:'D',name:'กะเช้า',start:'08:00',dur:540,cls:'s-day',segs:[['BREAK',120,15],['LUNCH',240,60],['BREAK',420,15]]},
+  M:{code:'M',name:'กะสาย',start:'10:00',dur:540,cls:'s-mid',segs:[['LUNCH',210,60],['BREAK',390,15]]},
+  E:{code:'E',name:'กะบ่าย',start:'13:00',dur:540,cls:'s-eve',segs:[['BREAK',150,15],['LUNCH',270,60]]},
+  N:{code:'N',name:'กะดึก',start:'22:00',dur:540,cls:'s-night',segs:[['LUNCH',240,60],['BREAK',420,15]]},
+  H6:{code:'H6',name:'ครึ่งวันเช้า',start:'08:00',dur:360,cls:'s-day',segs:[['BREAK',180,15]]},
+  TRN:{code:'TRN',name:'อบรมพนักงานใหม่',start:'09:00',dur:480,cls:'s-day',segs:[['TRAINING',0,180],['LUNCH',180,60],['TRAINING',240,240]]},
+  D10:{code:'D10',name:'กะยาวช่วงโปรโมชัน',start:'08:00',dur:600,cls:'s-day',segs:[],inactive:true},
+};
+const PAL = ['D','M','E','N','H6','TRN'];
+const end = (s,d) => { const m=(+s.slice(0,2))*60+(+s.slice(3))+d; return String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0')+(m>=1440?' (+1)':''); };
+const hrs = d => (d%60 ? `${Math.floor(d/60)} ชม. ${d%60} นาที` : `${d/60} ชม.`);
+const sc = (k, extra='') => `<span class="sc ${T[k].cls}" ${extra}>${k}</span>`;
+const AGENTS = ['สมชาย วงศ์ประเสริฐ','สมหญิง ใจดี','John Anderson','อรทัย พูลสวัสดิ์','ปกรณ์ ศรีสุข','Maria Garcia','กิตติ เจริญพร','นภา จันทร์เพ็ญ','วีระ ตันติกุล','พรทิพย์ สายบัว','ธนพล รุ่งเรืองศรี','ศิริพร แก้วมณี','Daniel Kim','ชุติมา บุญมาก'];
+const WD = ['จ','อ','พ','พฤ','ศ','ส','อา'];
+const DAYS = Array.from({length:28},(_,i)=>{ const dt=new Date(Date.UTC(2026,10,30+i)); return {n:dt.getUTCDate(), m:dt.getUTCMonth(), wd:WD[i%7], we:i%7>=5}; });
+function plan(i, nRows) { // 5 วันทำ 2 วันหยุด หมุนตามคน
+  const base = PAL[i%4];
+  return DAYS.map((_,d) => ((d + i) % 7) < 5 ? base : null);
+}
+const VIOL = [ // ตรงกับ grid
+  {r:1,d:12,code:'MAX_CONSECUTIVE_WORK_DAYS',t:'ทำงานติดกัน 7 วัน (สูงสุด 6)'},
+  {r:3,d:8,code:'MIN_REST_BETWEEN_SHIFTS',t:'พักระหว่างกะ 1 ชม. (ขั้นต่ำ 11)'},
+  {r:5,d:7,code:'MIN_DAYS_OFF_PER_WEEK',t:'วันหยุด 0 วันในสัปดาห์ (ขั้นต่ำ 1)',week:true},
+  {r:5,d:7,code:'MAX_HOURS_PER_WEEK',t:'56 ชม. ในสัปดาห์ (สูงสุด 48)',week:true},
+  {r:8,d:2,code:'MAX_HOURS_PER_DAY',t:'10 ชม. ในวัน (สูงสุด 8)'},
+  {r:8,d:2,code:'BREAK_REQUIRED',t:'ทำงานต่อเนื่อง 10 ชม. (ต้องพักหลัง 5)'},
+];
+const RULE_LABEL = {MAX_CONSECUTIVE_WORK_DAYS:'วันทำงานติดกัน',MIN_REST_BETWEEN_SHIFTS:'พักระหว่างกะ',MIN_DAYS_OFF_PER_WEEK:'วันหยุดต่อสัปดาห์',MAX_HOURS_PER_WEEK:'ชั่วโมงต่อสัปดาห์',MAX_HOURS_PER_DAY:'ชั่วโมงต่อวัน',BREAK_REQUIRED:'ต้องมีพักในกะ',SHIFT_OVERLAP:'กะซ้อนกัน'};
+const dLabel = d => `${WD[d%7]}. ${DAYS[d].n} ${DAYS[d].m===10?'พ.ย.':'ธ.ค.'}`;
+
+// ---------- shell ----------
+function shell() {
+  $('rail').innerHTML = [['ti-home','หน้าแรก'],['ti-route','การกระจายงาน'],['ti-users','บุคลากร'],['ti-calendar-time','กำลังคน',true],['ti-plug-connected','การเชื่อมต่อ']]
+    .map(([i,l,on]) => `<button class="rail-btn ${on?'active':''}" ${on?'aria-current="page"':''} title="${l}"><i class="ti ${i}"></i><span class="rail-label">${l}</span></button>`).join('');
+  const sec = view==='setup' ? (state.startsWith('rule')?'rules':state.startsWith('template')?'templates':state.startsWith('activit')?'activities':'sites') : '';
+  const a = (on,icon,l) => `<a href="#" class="${on?'on':''}" ${on?'aria-current="page"':''}><i class="ti ${icon}"></i>${l}</a>`;
+  $('subnav').setAttribute('aria-label','กำลังคน');
+  $('subnav').innerHTML = `<div class="h-9 flex items-center px-3 text-[13px] font-semibold">กำลังคน</div>
+    <p class="sh">วางแผน</p>${a(view!=='setup','ti-calendar-week','ตารางกะ')}
+    <p class="sh">ตั้งค่ากะ</p>${a(sec==='sites','ti-building','ไซต์')}${a(sec==='rules','ti-scale','ชุดกฎแรงงาน')}${a(sec==='templates','ti-clock-hour-8','รูปแบบกะ')}${a(sec==='activities','ti-tags','ประเภทกิจกรรม')}`;
+  const page = view==='setup' ? {sites:'ไซต์',rules:'ชุดกฎแรงงาน',templates:'รูปแบบกะ',activities:'ประเภทกิจกรรม'}[sec] : 'ตารางกะ';
+  $('crumb').innerHTML = `<span class="text-slate-500">demo-retail</span><span class="text-slate-400">/</span><span>กำลังคน</span><span class="text-slate-400">/</span><span>${page}</span>
+    <div class="flex-1"></div><span class="text-slate-600">วิไล ศักดิ์สิทธิ์ (Admin)</span><span class="w-7 h-7 rounded-full bg-slate-200 flex items-center justify-center text-xs">วศ</span>`;
+}
+const head = (title, sub, actions='') => `<div class="flex items-end justify-between gap-4 mb-4"><div class="min-w-0"><h1 class="text-xl font-semibold">${title}</h1><p class="text-[13px] text-slate-600 mt-1">${sub}</p></div><div class="flex gap-2 shrink-0">${actions}</div></div>`;
+const forbidden = what => `<h1 class="text-xl font-semibold mb-2">${what}</h1><div class="card" style="max-width:560px"><div class="flex gap-3"><i class="ti ti-lock text-2xl text-slate-500"></i><div>
+  <h2 class="text-[15px] font-semibold">บัญชีนี้ไม่มีสิทธิ์จัดการกะ</h2><p class="text-[13px] text-slate-600 mt-1">การตั้งค่ากะและตารางกะสำหรับ Admin ของ tenant ติดต่อ Admin ขององค์กรถ้าต้องการเปลี่ยนตาราง Agent ดูกะของตัวเองได้ที่แท็บ "กะของฉัน" ใน Workspace</p></div></div></div>`;
+const errCard = (what) => `<div class="note2 n-bad" role="alert" style="max-width:720px"><i class="ti ti-alert-triangle"></i><div class="flex-1">โหลด${what}ไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองอีกครั้ง</div><button class="btn btn-sm">ลองอีกครั้ง</button></div>`;
+const skRows = (n, cols) => `<div class="card" style="padding:0" aria-busy="true"><span class="sr-only" role="status">กำลังโหลด</span>${Array.from({length:n},()=>`<div class="flex gap-4 items-center px-3" style="height:36px;border-bottom:1px solid var(--dc-surface-sunken)">${cols.map(w=>`<span class="sk" style="width:${w}px;height:12px"></span>`).join('')}</div>`).join('')}</div>`;
+
+// ---------- 1) ตั้งค่ากะ ----------
+const SITES = [
+  {n:'Bangkok HQ',tz:'Asia/Bangkok',off:'UTC+07:00',rs:'แรงงานไทย มาตรฐาน',tpl:6,sch:3,on:true},
+  {n:'Chiang Mai',tz:'Asia/Bangkok',off:'UTC+07:00',rs:'แรงงานไทย มาตรฐาน',tpl:4,sch:1,on:true},
+  {n:'Manila',tz:'Asia/Manila',off:'UTC+08:00',rs:'PH Labor Code',tpl:3,sch:0,on:true},
+  {n:'Sydney',tz:'Australia/Sydney',off:'UTC+11:00 (DST)',rs:null,tpl:0,sch:0,on:false},
+];
+function sites() {
+  const add = `<button class="btn btn-primary"><i class="ti ti-plus"></i>เพิ่มไซต์</button>`;
+  const h = head('ไซต์','ไซต์กำหนดเขตเวลาและชุดกฎแรงงานที่ใช้ตรวจตารางกะ เวลาทุกช่องในตารางเป็นเวลาท้องถิ่นของไซต์', state==='sites-loading'?'':add);
+  if (state==='sites-loading') return h + skRows(4,[160,120,140,40,40,70]);
+  if (state==='sites-error') return h + errCard('รายการไซต์');
+  if (state==='sites-empty') return h + `<div class="card text-center" style="max-width:720px;padding:40px 24px"><i class="ti ti-building text-3xl text-slate-400"></i>
+    <h2 class="text-[15px] font-semibold mt-2">ยังไม่มีไซต์</h2><p class="text-[13px] text-slate-600 mt-1 mb-4">เริ่มจากเพิ่มไซต์และเลือกเขตเวลา แล้วจึงเพิ่มรูปแบบกะและสร้างตารางกะของไซต์นั้น<br>ถ้าจะตรวจกฎแรงงาน ให้สร้างชุดกฎแรงงานก่อนหรือเลือกทีหลังก็ได้</p>${add}</div>`;
+  const rows = (state==='long' ? [{...SITES[0], n:LONG80, rs:'ชุดกฎแรงงานสำหรับพนักงานสัญญาจ้างรายชั่วโมงที่ทำงานกะดึกต่อเนื่อง'}, ...SITES.slice(1)] : SITES);
+  return h + `<div class="card" style="padding:0"><table class="tbl"><thead><tr><th>ชื่อไซต์</th><th>เขตเวลา</th><th>ชุดกฎแรงงาน</th><th class="text-right">รูปแบบกะ</th><th class="text-right">ตารางกะ</th><th>สถานะ</th><th><span class="sr-only">การทำงาน</span></th></tr></thead><tbody>
+  ${rows.map(s=>`<tr class="${s.on?'':'off'}"><td style="max-width:320px"><span class="trunc font-medium" title="${s.n}">${s.n}</span></td><td>${s.tz} <span class="text-slate-500 text-[12px]">${s.off}</span></td>
+   <td style="max-width:260px">${s.rs?`<span class="trunc" title="${s.rs}">${s.rs}</span>`:'<span class="text-slate-500">ไม่ตรวจกฎแรงงาน</span>'}</td><td class="text-right mono">${s.tpl}</td><td class="text-right mono">${s.sch}</td>
+   <td>${s.on?'<span class="chip chip-on">ใช้งาน</span>':'<span class="chip chip-off">ปิดใช้งาน</span>'}</td><td class="act"><button class="btn btn-sm btn-ghost" aria-label="แก้ไข ${s.n}">แก้ไข</button></td></tr>`).join('')}
+  </tbody></table><p class="pcount px-3 py-2">${rows.length} ไซต์</p></div>`;
+}
+function siteDialog(isNew) {
+  return `<div class="dlg-back"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-h"><header><h2 id="dlg-h">${isNew?'เพิ่มไซต์':'แก้ไขไซต์ Bangkok HQ'}</h2></header><div class="body space-y-4">
+   <div><label class="fld2" for="s-n">ชื่อไซต์</label><input id="s-n" class="ctl" value="${isNew?'':'Bangkok HQ'}" placeholder="เช่น Bangkok HQ"><p class="help"><span></span><span>${isNew?0:10} / 80</span></p></div>
+   <div><label class="fld2" for="s-tz">เขตเวลา</label><select id="s-tz" class="ctl" ${isNew?'':'disabled'}><option>${isNew?'Asia/Bangkok (UTC+07:00)':'Asia/Bangkok (UTC+07:00)'}</option></select>
+    <p class="help">${isNew?'<span>เลือกได้ครั้งเดียวก่อนสร้างตารางกะแรก หลังจากนั้นเปลี่ยนไม่ได้</span>':'<span><i class="ti ti-lock"></i> เปลี่ยนไม่ได้เพราะไซต์นี้มีตารางกะแล้ว 3 ตาราง ถ้าย้ายเขตเวลาให้สร้างไซต์ใหม่</span>'}</p></div>
+   <div><label class="fld2" for="s-rs">ชุดกฎแรงงาน<span class="req">ไม่บังคับ</span></label><select id="s-rs" class="ctl"><option>${isNew?'ไม่ตรวจกฎแรงงาน':'แรงงานไทย มาตรฐาน'}</option></select>
+    <p class="help"><span>ใช้ตรวจตารางกะก่อนประกาศ เปลี่ยนชุดแล้วตารางร่างจะถูกตรวจใหม่ตามชุดใหม่ ตารางที่ประกาศแล้วไม่เปลี่ยน</span></p></div>
+   <div class="sw" role="switch" aria-checked="true" tabindex="0"><span class="sw-t on"></span><div><p class="font-medium">ใช้งานไซต์นี้</p><p class="text-[12px] text-slate-500">ไซต์ที่ปิดใช้งานสร้างตารางกะใหม่ไม่ได้ ตารางเดิมและกะที่ประกาศแล้วยังอยู่</p></div></div>
+  </div><footer><button class="btn">ยกเลิก</button><button class="btn btn-primary">${isNew?'เพิ่มไซต์':'บันทึก'}</button></footer></div></div>`;
+}
+const RS = [
+  {n:'แรงงานไทย มาตรฐาน',s:'8 ชม./วัน · 48 ชม./สัปดาห์ · พักระหว่างกะ 11 ชม. · ติดกันไม่เกิน 6 วัน · หยุด 1 วัน/สัปดาห์ · พัก 60 นาทีหลัง 5 ชม.',sites:'Bangkok HQ, Chiang Mai'},
+  {n:'PH Labor Code',s:'8 ชม./วัน · 48 ชม./สัปดาห์ · ล่วงเวลาได้ 12 ชม./สัปดาห์',sites:'Manila'},
+];
+function rules() {
+  return head('ชุดกฎแรงงาน','กฎที่ใช้ตรวจตารางกะก่อนประกาศ กฎที่เว้นว่างจะไม่ถูกตรวจ หนึ่งชุดใช้ได้หลายไซต์', `<button class="btn btn-primary"><i class="ti ti-plus"></i>เพิ่มชุดกฎ</button>`)
+  + `<div class="card" style="padding:0"><table class="tbl"><thead><tr><th>ชื่อชุดกฎ</th><th>กฎที่ตรวจ</th><th>ไซต์ที่ใช้</th><th><span class="sr-only">การทำงาน</span></th></tr></thead><tbody>
+  ${RS.map(r=>`<tr><td class="font-medium">${r.n}</td><td style="max-width:520px"><span class="trunc" title="${r.s}">${r.s}</span></td><td>${r.sites}</td><td class="act"><button class="btn btn-sm btn-ghost">แก้ไข</button></td></tr>`).join('')}
+  </tbody></table><p class="pcount px-3 py-2">2 ชุด</p></div>`;
+}
+function num(id,label,unit,val,help,bad) {
+  return `<div><label class="fld2" for="${id}">${label}</label><div class="flex items-center gap-2"><input id="${id}" class="ctl mono ${bad?'bad':''}" style="width:112px" inputmode="decimal" value="${val}" placeholder="ไม่ตรวจ" ${bad?`aria-invalid="true" aria-describedby="${id}-e"`:''}><span class="text-[13px] text-slate-600">${unit}</span></div>
+   ${bad?`<p class="err" id="${id}-e"><i class="ti ti-alert-circle"></i>${bad}</p>`:`<p class="help"><span>${help}</span></p>`}</div>`;
+}
+function ruleForm(val) {
+  return `<a href="#" class="inline-flex items-center gap-1 text-[13px] text-slate-500 mb-3"><i class="ti ti-arrow-left"></i>ชุดกฎแรงงาน</a>
+  ${head('แก้ไขชุดกฎ แรงงานไทย มาตรฐาน','เว้นช่องว่างเพื่อไม่ตรวจกฎนั้น ตัวเลขทศนิยมได้เฉพาะชั่วโมง')}
+  ${val?`<div class="note2 n-bad mb-4" role="alert" style="max-width:1120px"><i class="ti ti-alert-triangle"></i><div>บันทึกไม่ได้ แก้ 2 ช่องที่ทำเครื่องหมายไว้ <a href="#" class="underline">ไปที่ช่องแรก</a></div></div>`:''}
+  <div class="g3"><div class="space-y-5">
+   <section class="card"><h2>ชั่วโมงทำงาน</h2><p class="sub">นับเฉพาะเวลาที่จ่ายเงิน (ไม่รวมกิจกรรมที่ไม่จ่าย เช่น พักเที่ยง)</p><div class="g2">
+    ${num('r1','สูงสุดต่อวัน','ชม.','8','1–24 · ไม่ตรวจเมื่ออนุญาตล่วงเวลา', val?'ต้องอยู่ระหว่าง 1 ถึง 24 ชั่วโมง':'')}${num('r2','สูงสุดต่อสัปดาห์','ชม.','48','1–168 · สัปดาห์คือจันทร์ถึงอาทิตย์ของไซต์')}</div></section>
+   <section class="card"><h2>การพัก</h2><p class="sub">พักในกะคือช่วงย่อยประเภทพักหรือพักเที่ยง</p><div class="g2">
+    ${num('r3','พักระหว่างกะขั้นต่ำ','ชม.','11','0–48 · จากปลายกะถึงต้นกะถัดไป')}<div></div>
+    ${num('r4','ต้องมีพักเมื่อทำงานต่อเนื่องเกิน','ชม.','5','1–24')}${num('r5','พักรวมในกะขั้นต่ำ','นาที','60','0–480 จำนวนเต็ม')}</div></section>
+   <section class="card"><h2>วันทำงานและวันหยุด</h2><p class="sub">นับตามปฏิทินของไซต์ รวมกะที่ประกาศแล้วของตารางอื่น</p><div class="g2">
+    ${num('r6','วันทำงานติดกันสูงสุด','วัน','6','1–28 จำนวนเต็ม')}${num('r7','วันหยุดขั้นต่ำต่อสัปดาห์','วัน',val?'7':'1','0–6 จำนวนเต็ม', val?'ต้องอยู่ระหว่าง 0 ถึง 6 วัน':'')}</div></section>
+   <section class="card"><h2>ล่วงเวลา</h2><p class="sub">เมื่ออนุญาต ระบบไม่ตรวจชั่วโมงต่อวัน และเพิ่มเพดานชั่วโมงต่อสัปดาห์ตามค่าด้านล่าง</p>
+    <div class="sw mb-4" role="switch" aria-checked="false" tabindex="0"><span class="sw-t"></span><span>อนุญาตล่วงเวลา</span></div>
+    ${num('r8','ล่วงเวลาสูงสุดต่อสัปดาห์','ชม.','','ใช้เมื่ออนุญาตล่วงเวลา · 0–168').replace('<input','<input disabled')}</section>
+  </div><div class="space-y-5">
+   <section class="card"><label class="fld2" for="rn">ชื่อชุดกฎ</label><input id="rn" class="ctl" value="แรงงานไทย มาตรฐาน"><p class="help"><span></span><span>17 / 80</span></p>
+    <h3 class="text-[12px] text-slate-500 mt-4 mb-1">ไซต์ที่ใช้ชุดนี้</h3><p class="text-[13px]">Bangkok HQ, Chiang Mai</p>
+    <div class="note2 n-info mt-4"><i class="ti ti-info-circle"></i><span>บันทึกแล้วตารางร่างของสองไซต์นี้จะถูกตรวจตามค่าใหม่ ตารางที่ประกาศแล้วไม่เปลี่ยน</span></div>
+    <div class="flex gap-2 mt-4"><button class="btn btn-primary flex-1">บันทึกชุดกฎ</button><button class="btn">ยกเลิก</button></div></section>
+  </div></div>`;
+}
+function tbar(k) { const t=T[k]; return `<div class="tlbar" role="img" aria-label="${t.segs.length?t.segs.map(s=>s[0]).join(', '):'งานตลอดกะ'}">${t.segs.map(s=>`<span class="a-${s[0]}" style="left:${s[1]/t.dur*100}%;width:${s[2]/t.dur*100}%"></span>`).join('')}</div>`; }
+const legend = `<div class="flex gap-3 flex-wrap"><span class="lg"><i style="background:var(--dc-activity-work)"></i>งาน</span><span class="lg"><i style="background:var(--dc-activity-break)"></i>พัก</span><span class="lg"><i style="background:var(--dc-activity-lunch)"></i>พักเที่ยง</span><span class="lg"><i style="background:var(--dc-activity-training)"></i>อบรม</span></div>`;
+function templates() {
+  const rows = Object.keys(T);
+  return head('รูปแบบกะ','รูปแบบกะเป็นของแต่ละไซต์ เวลาเป็นเวลาท้องถิ่นของไซต์ รูปแบบที่ปิดใช้งานไม่อยู่ในแถบเลือกของตารางกะ แต่กะเดิมยังอยู่', `<button class="btn btn-primary"><i class="ti ti-plus"></i>เพิ่มรูปแบบกะ</button>`)
+  + `<div class="flex items-end gap-3 mb-3"><div><label class="fld2" for="tsite">ไซต์</label><select id="tsite" class="ctl" style="width:220px"><option>Bangkok HQ (Asia/Bangkok)</option></select></div><div class="flex-1"></div>${legend}</div>
+  <div class="card" style="padding:0"><table class="tbl"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>เวลา</th><th>ความยาว</th><th style="width:220px">ช่วงย่อยในกะ</th><th>สถานะ</th><th><span class="sr-only">การทำงาน</span></th></tr></thead><tbody>
+  ${rows.map(k=>{const t=T[k]; return `<tr class="${t.inactive?'off':''}"><td>${sc(k)}</td><td>${t.name}</td><td class="mono">${t.start}–${end(t.start,t.dur)}</td><td>${hrs(t.dur)}</td><td>${tbar(k)}</td>
+   <td>${t.inactive?'<span class="chip chip-off">ปิดใช้งาน</span>':'<span class="chip chip-on">ใช้งาน</span>'}</td><td class="act"><button class="btn btn-sm btn-ghost">แก้ไข</button></td></tr>`;}).join('')}
+  </tbody></table><p class="pcount px-3 py-2">${rows.length} รูปแบบ · Bangkok HQ</p></div>`;
+}
+function templateForm(err) {
+  const t = T.D;
+  const segs = err ? [['BREAK','10:00',15],['LUNCH','12:00',60],['BREAK','12:30',15]] : [['BREAK','10:00',15],['LUNCH','12:00',60],['BREAK','15:00',15]];
+  const ACT = {BREAK:'พัก',LUNCH:'พักเที่ยง'};
+  return `<a href="#" class="inline-flex items-center gap-1 text-[13px] text-slate-500 mb-3"><i class="ti ti-arrow-left"></i>รูปแบบกะ</a>
+  ${head('แก้ไขรูปแบบกะ D · กะเช้า','Bangkok HQ · Asia/Bangkok · เวลาเป็นเวลาท้องถิ่นของไซต์')}
+  <div class="g3"><div class="space-y-5">
+   <section class="card"><h2>ข้อมูลกะ</h2><p class="sub">รหัสแสดงในช่องของตารางกะ ใช้สั้น ๆ 1–4 ตัวจะอ่านง่ายที่สุด</p><div class="g2">
+    <div><label class="fld2" for="t-c">รหัส</label><input id="t-c" class="ctl mono" value="D"><p class="help"><span>A–Z, 0–9, - หรือ _ ไม่เกิน 16 ตัว</span><span>1 / 16</span></p></div>
+    <div><label class="fld2" for="t-n">ชื่อ</label><input id="t-n" class="ctl" value="กะเช้า"><p class="help"><span></span><span>6 / 80</span></p></div>
+    <div><label class="fld2" for="t-s">เวลาเริ่ม</label><input id="t-s" class="ctl mono" style="width:112px" value="08:00"><p class="help"><span>HH:MM แบบ 24 ชั่วโมง</span></p></div>
+    <div><label class="fld2" for="t-d">ความยาว</label><div class="flex items-center gap-2"><input id="t-d" class="ctl mono" style="width:112px" value="540"><span class="text-[13px] text-slate-600">นาที</span></div><p class="help"><span>15–1440 · = 9 ชม. จบ 17:00</span></p></div>
+   </div></section>
+   <section class="card"><h2>ช่วงย่อยในกะ</h2><p class="sub">เวลาที่ไม่ได้ใส่ช่วงย่อยนับเป็นงาน ช่วงย่อยต้องอยู่ในกะและไม่ซ้อนกัน สูงสุด 12 ช่วง</p>
+    ${err?`<p class="err mb-2" role="alert"><i class="ti ti-alert-circle"></i>ช่วงที่ 3 ซ้อนกับช่วงที่ 2 (พักเที่ยง 12:00–13:00)</p>`:''}
+    <div class="segrow text-[12px] text-slate-500" style="border-bottom:1px solid var(--dc-border-subtle)"><span>กิจกรรม</span><span>เริ่ม</span><span>ความยาว (นาที)</span><span>จบ</span><span></span></div>
+    ${segs.map((s,i)=>{const bad = err && i===2; return `<div class="segrow"><select class="ctl" aria-label="กิจกรรม ช่วงที่ ${i+1}"><option>${ACT[s[0]]}</option></select>
+     <input class="ctl mono ${bad?'bad':''}" value="${s[1]}" aria-label="เวลาเริ่ม ช่วงที่ ${i+1}" ${bad?'aria-invalid="true"':''}><input class="ctl mono" value="${s[2]}" aria-label="ความยาว ช่วงที่ ${i+1}">
+     <span class="text-[13px] mono" style="line-height:32px">${end(s[1],s[2])}</span><button class="btn btn-sm" style="height:32px;width:32px;padding:0" aria-label="ลบช่วงที่ ${i+1}"><i class="ti ti-x"></i></button></div>`;}).join('')}
+    <button class="btn btn-sm btn-ghost mt-2"><i class="ti ti-plus"></i>เพิ่มช่วงย่อย</button>
+    <h3 class="text-[12px] text-slate-500 mt-4 mb-2">ภาพรวมกะ 08:00–17:00</h3>${tbar('D')}
+    <div class="flex justify-between text-[11px] text-slate-500 mono mt-1"><span>08:00</span><span>10:00</span><span>12:00</span><span>14:00</span><span>17:00</span></div><div class="mt-2">${legend}</div>
+   </section>
+  </div><div class="space-y-5"><section class="card">
+    <div class="sw mb-4" role="switch" aria-checked="true" tabindex="0"><span class="sw-t on"></span><div><p class="font-medium">ใช้งานรูปแบบนี้</p><p class="text-[12px] text-slate-500">ปิดแล้วเลือกใส่ช่องใหม่ไม่ได้ กะเดิมในตารางยังอยู่</p></div></div>
+    <dl class="text-[13px] grid gap-y-2" style="grid-template-columns:112px 1fr"><dt class="text-slate-500">เวลาที่จ่ายเงิน</dt><dd>8 ชม.</dd><dt class="text-slate-500">พักรวม</dt><dd>90 นาที</dd><dt class="text-slate-500">ใช้ในตาราง</dt><dd>3 ตาราง</dd></dl>
+    <div class="note2 n-info mt-4"><i class="ti ti-info-circle"></i><span>แก้แล้วกะในตารางร่างเปลี่ยนตาม ตารางที่ประกาศแล้ว Agent ยังเห็นค่าเดิมจนกว่าจะประกาศซ้ำ</span></div>
+    <div class="flex gap-2 mt-4"><button class="btn btn-primary flex-1">บันทึกรูปแบบกะ</button><button class="btn">ยกเลิก</button></div></section></div></div>`;
+}
+const ACTS = [['WORK','งาน',1,1,1],['BREAK','พัก',1,0,1],['LUNCH','พักเที่ยง',0,0,1],['TRAINING','อบรม',1,0,1],['MEETING','ประชุม',1,0,1],['OFFLINE','งานนอกระบบ',1,0,1],['COACHING','โค้ชรายบุคคล',1,0,0],['QA_REVIEW','ทบทวนคุณภาพ',1,1,0]];
+function activities() {
+  return head('ประเภทกิจกรรม','กิจกรรมใช้เป็นช่วงย่อยในรูปแบบกะ ชุดมาตรฐาน 6 ประเภทแก้ไม่ได้ เพิ่มของ tenant ได้ แต่แก้หรือลบภายหลังไม่ได้ในรอบนี้', `<button class="btn btn-primary"><i class="ti ti-plus"></i>เพิ่มประเภทกิจกรรม</button>`)
+  + `<div class="card" style="padding:0;max-width:880px"><table class="tbl"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>จ่ายเงิน</th><th>นับเป็นเวลาทำงาน</th><th>ที่มา</th></tr></thead><tbody>
+  ${ACTS.map(a=>`<tr><td class="mono">${a[0]}</td><td>${a[1]}</td><td>${a[2]?'<i class="ti ti-check text-emerald-600"></i> จ่าย':'<span class="text-slate-500">ไม่จ่าย</span>'}</td><td>${a[3]?'<i class="ti ti-check text-emerald-600"></i> นับ':'<span class="text-slate-500">ไม่นับ</span>'}</td><td>${a[4]?'<span class="tag">มาตรฐาน</span>':'<span class="text-[13px]">เพิ่มโดย tenant</span>'}</td></tr>`).join('')}
+  </tbody></table><p class="pcount px-3 py-2">8 ประเภท · มาตรฐาน 6 · ของ tenant 2</p></div>`;
+}
+function activityDialog() {
+  return `<div class="dlg-back"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-h"><header><h2 id="dlg-h">เพิ่มประเภทกิจกรรม</h2><p class="text-[13px] text-slate-600 mt-1">เพิ่มแล้วแก้หรือลบไม่ได้ในรอบนี้ ตรวจรหัสให้ถูกก่อนบันทึก</p></header><div class="body space-y-4">
+   <div><label class="fld2" for="a-c">รหัส</label><input id="a-c" class="ctl mono bad" value="COACHING" aria-invalid="true" aria-describedby="a-c-e"><p class="err" id="a-c-e"><i class="ti ti-alert-circle"></i>มีรหัส COACHING แล้ว ใช้รหัสอื่น</p></div>
+   <div><label class="fld2" for="a-n">ชื่อ</label><input id="a-n" class="ctl" value="โค้ชกลุ่ม"></div>
+   <div class="sw" role="switch" aria-checked="true" tabindex="0"><span class="sw-t on"></span><div><p class="font-medium">จ่ายเงิน</p><p class="text-[12px] text-slate-500">นับในชั่วโมงทำงานตามกฎแรงงาน</p></div></div>
+   <div class="sw" role="switch" aria-checked="false" tabindex="0"><span class="sw-t"></span><div><p class="font-medium">นับเป็นเวลาทำงาน (รับงานได้)</p><p class="text-[12px] text-slate-500">ใช้กับรายงานและ adherence ในเฟสถัดไป</p></div></div>
+   <p class="help"><span>รหัสใช้ตัว A–Z, 0–9 และ _ ขึ้นต้นด้วยตัวอักษร 2–32 ตัว</span></p>
+  </div><footer><button class="btn">ยกเลิก</button><button class="btn btn-primary">เพิ่มประเภทกิจกรรม</button></footer></div></div>`;
+}
+function setup() {
+  if (state==='forbidden') return forbidden('ไซต์');
+  if (state.startsWith('sites')||state==='long'||state.startsWith('site-')) return sites();
+  if (state==='rules') return rules();
+  if (state.startsWith('rule-form')) return ruleForm(state==='rule-form-validation');
+  if (state==='templates') return templates();
+  if (state.startsWith('template-form')) return templateForm(state==='template-form-error');
+  return activities();
+}
+
+// ---------- 2) รายการตารางกะ ----------
+const SCH = [
+  ['ธ.ค. 2569 รอบ 1','Bangkok HQ','30 พ.ย.–27 ธ.ค. 2569',28,'draft','—'],
+  ['พ.ย. 2569 รอบ 2','Bangkok HQ','2–29 พ.ย. 2569',28,'changed','1 พ.ย. 2569 16:20'],
+  ['ต.ค. 2569 รอบ 2','Bangkok HQ','5 ต.ค.–1 พ.ย. 2569',28,'pub','2 ต.ค. 2569 11:05'],
+  ['พ.ย. 2569','Chiang Mai','2–22 พ.ย. 2569',21,'pub','30 ต.ค. 2569 09:40'],
+];
+const stChip = s => s==='draft'?'<span class="chip chip-off">ร่าง</span>':s==='changed'?'<span class="chip chip-warn">มีการแก้ที่ยังไม่ประกาศ</span>':'<span class="chip chip-on">ประกาศแล้ว</span>';
+function schedules() {
+  if (state==='forbidden') return forbidden('ตารางกะ');
+  const create = `<button class="btn btn-primary" ${state==='no-site'?'disabled aria-describedby="nosite"':''}><i class="ti ti-plus"></i>สร้างตาราง</button>`;
+  const h = head('ตารางกะ','จัดกะให้ Agent ทีละไซต์ ช่วงละไม่เกิน 28 วัน Agent เห็นกะใน Workspace เมื่อประกาศตาราง', state==='loading'?'':create);
+  const filter = `<div class="flex items-end gap-3 mb-3"><div><label class="fld2" for="fsite">ไซต์</label><select id="fsite" class="ctl" style="width:220px"><option>ทุกไซต์</option></select></div></div>`;
+  if (state==='loading') return h + filter + skRows(4,[180,110,170,60,120,120,40]);
+  if (state==='error') return h + filter + errCard('รายการตารางกะ');
+  if (state==='no-site') return h + `<div class="card text-center" style="max-width:720px;padding:40px 24px"><i class="ti ti-building text-3xl text-slate-400"></i><h2 class="text-[15px] font-semibold mt-2">ต้องมีไซต์และรูปแบบกะก่อนสร้างตาราง</h2>
+    <p class="text-[13px] text-slate-600 mt-1 mb-4" id="nosite">ตารางกะผูกกับไซต์หนึ่งไซต์ และแต่ละช่องเลือกจากรูปแบบกะของไซต์นั้น</p><a href="#" class="btn btn-primary">ไปตั้งค่าไซต์</a></div>`;
+  if (state==='empty') return h + filter + `<div class="card text-center" style="padding:40px 24px"><i class="ti ti-calendar-plus text-3xl text-slate-400"></i><h2 class="text-[15px] font-semibold mt-2">ยังไม่มีตารางกะ</h2>
+    <p class="text-[13px] text-slate-600 mt-1 mb-4">สร้างตารางของไซต์ แล้วจัดกะให้ Agent ทีละช่องหรือหลายช่องพร้อมกัน</p>${create}</div>`;
+  return h + filter + `<div class="card" style="padding:0"><table class="tbl"><thead><tr><th>ชื่อตาราง</th><th>ไซต์</th><th>ช่วง</th><th class="text-right">วัน</th><th>สถานะ</th><th>ประกาศล่าสุด</th><th><span class="sr-only">การทำงาน</span></th></tr></thead><tbody>
+   ${SCH.map(s=>`<tr><td class="font-medium">${s[0]}</td><td>${s[1]}</td><td>${s[2]}</td><td class="text-right mono">${s[3]}</td><td>${stChip(s[4])}</td><td class="mono">${s[5]}</td><td class="act"><button class="btn btn-sm btn-ghost" aria-label="เปิด ${s[0]}">เปิด</button></td></tr>`).join('')}
+   </tbody></table><p class="pcount px-3 py-2">4 ตาราง · เรียงตามวันเริ่มล่าสุดก่อน</p></div>`;
+}
+function createDialog(overlap) {
+  return `<div class="dlg-back"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-h"><header><h2 id="dlg-h">สร้างตารางกะ</h2></header><div class="body space-y-4">
+   <div><label class="fld2" for="c-s">ไซต์</label><select id="c-s" class="ctl"><option>Bangkok HQ (Asia/Bangkok)</option></select><p class="help"><span>แสดงเฉพาะไซต์ที่ใช้งาน</span></p></div>
+   <div><label class="fld2" for="c-n">ชื่อตาราง</label><input id="c-n" class="ctl" value="ธ.ค. 2569 รอบ 2"></div>
+   <fieldset><legend class="fld2">ช่วงของตาราง</legend><div class="flex items-center gap-2">
+    <input class="ctl mono ${overlap?'bad':''}" style="width:150px" value="${overlap?'21-12-2569':'28-12-2569'}" aria-label="วันเริ่ม"><span class="text-slate-500">ถึง</span><input class="ctl mono ${overlap?'bad':''}" style="width:150px" value="${overlap?'17-01-2570':'24-01-2570'}" aria-label="วันสิ้นสุด"><span class="text-[13px] text-slate-600">28 วัน</span></div>
+    ${overlap?`<p class="err" role="alert"><i class="ti ti-alert-circle"></i>ช่วงนี้ซ้อนกับตาราง "ธ.ค. 2569 รอบ 1" (30 พ.ย.–27 ธ.ค. 2569) ของไซต์เดียวกัน เริ่มได้ตั้งแต่ 28 ธ.ค. 2569</p>`:`<p class="help"><span>ไม่เกิน 28 วัน และห้ามซ้อนกับตารางอื่นของไซต์ แนะนำเริ่มวันจันทร์ เพราะกฎรายสัปดาห์นับจันทร์ถึงอาทิตย์</span></p>`}</fieldset>
+  </div><footer><button class="btn">ยกเลิก</button><button class="btn btn-primary">สร้างและเปิดตาราง</button></footer></div></div>`;
+}
+
+// ---------- 3) หน้าตารางกะ ----------
+function grid() {
+  const S = state;
+  const clean = ['clean','published','publish-confirm','republish-confirm','version-conflict'].includes(S);
+  const viol = clean ? [] : VIOL;
+  const status = S==='published' ? '<span class="chip chip-on">ประกาศแล้ว</span>' : S==='clean'||S==='republish-confirm' ? '<span class="chip chip-warn">มีการแก้ที่ยังไม่ประกาศ</span>' : '<span class="chip chip-off">ร่าง</span>';
+  const back = `<a href="#" class="inline-flex items-center gap-1 text-[13px] text-slate-500 mb-2"><i class="ti ti-arrow-left"></i>ตารางกะ</a>`;
+  if (S==='loading') return back + `<div aria-busy="true"><span class="sr-only" role="status">กำลังโหลดตารางกะ</span><span class="sk mb-2" style="width:260px;height:24px"></span><span class="sk mb-4" style="width:480px;height:14px"></span><span class="sk mb-3" style="height:32px;max-width:900px"></span>
+    <div class="gwrap">${Array.from({length:12},()=>`<div class="flex gap-2 items-center px-3" style="height:32px;border-bottom:1px solid var(--dc-surface-sunken)"><span class="sk" style="width:160px;height:12px"></span>${Array.from({length:20},()=>'<span class="sk" style="width:30px;height:16px"></span>').join('')}</div>`).join('')}</div></div>`;
+  if (S==='load-error') return back + `<h1 class="text-xl font-semibold mb-3">ธ.ค. 2569 รอบ 1</h1>` + errCard('ตารางกะ') + `<p class="text-[13px] text-slate-600 mt-3">ถ้าตารางถูกลบหรือไม่มีอยู่ ระบบจะแสดง "ไม่พบตารางนี้" และปุ่มกลับรายการแทน</p>`;
+  const blocked = viol.length>0;
+  const pubBtn = S==='published' ? `<button class="btn" disabled>ประกาศตาราง</button>` : `<button class="btn btn-primary" ${blocked||S==='saving'||S==='partial-save'?'disabled':''} aria-describedby="pubwhy">${S==='clean'?'ประกาศการแก้ไข':'ประกาศตาราง'}</button>`;
+  const why = S==='published' ? 'Agent เห็นตารางนี้แล้ว · ประกาศ 28 พ.ย. 2569 14:05 โดย วิไล ศักดิ์สิทธิ์'
+    : blocked ? `แก้รายการผิดกฎ ${viol.length} รายการก่อนประกาศ` : S==='saving' ? 'รอบันทึกให้เสร็จก่อนประกาศ' : S==='partial-save' ? 'บันทึกช่องที่ค้างให้ครบก่อนประกาศ'
+    : S==='clean' ? 'ตารางนี้ประกาศแล้ว มีการแก้ที่ Agent ยังไม่เห็น' : 'ไม่มีรายการผิดกฎ พร้อมประกาศ';
+  const name = S==='long' ? LONG80 : 'ธ.ค. 2569 รอบ 1';
+  let html = back + `<div class="flex items-start justify-between gap-4 mb-3"><div class="min-w-0"><div class="flex items-center gap-3"><h1 class="text-xl font-semibold trunc" title="${name}">${name}</h1>${status}</div>
+    <p class="text-[13px] text-slate-600 mt-1">${S==='long'?LONG80.slice(0,40)+'…':'Bangkok HQ'} · Asia/Bangkok · 30 พ.ย.–27 ธ.ค. 2569 (28 วัน) · เวลาในตารางเป็นเวลาท้องถิ่นของไซต์</p></div>
+    <div class="text-right shrink-0">${pubBtn}<p id="pubwhy" class="text-[12px] ${blocked?'text-amber-800':'text-slate-500'} mt-1" style="max-width:300px">${why}</p></div></div>`;
+  // แถบผิดกฎ
+  if (S==='version-conflict') html += `<div class="note2 n-warn mb-3" role="alert"><i class="ti ti-refresh-alert"></i><div class="flex-1"><b>ยังไม่ได้ประกาศ</b> มีคนแก้ตารางนี้หลังจากที่คุณเปิดดู โหลดตารางล่าสุดเพื่อตรวจการเปลี่ยนแปลงและรายการผิดกฎก่อนประกาศอีกครั้ง</div><button class="btn btn-sm btn-primary">โหลดตารางล่าสุด</button></div>`;
+  if (S==='partial-save') html += `<div class="note2 n-bad mb-3" role="alert"><i class="ti ti-alert-triangle"></i><div class="flex-1">บันทึกแล้ว 500 จาก 840 ช่อง อีก 340 ช่องยังไม่ได้บันทึก (ขอบเส้นประสีแดง) การแก้ของคุณยังอยู่ในหน้านี้ ถ้าออกจากหน้าจะหายไป</div><button class="btn btn-sm">บันทึกส่วนที่เหลือ</button></div>`;
+  if (viol.length) {
+    const people = new Set(viol.map(v=>v.r)).size;
+    html += `<details class="vb mb-3" ${S==='selection'||S==='menu'||S==='saving'?'':'open'}><summary><i class="ti ti-alert-triangle"></i><b>ผิดกฎแรงงาน ${viol.length} รายการ ใน ${people} คน</b><span class="text-[12px]">· ประกาศไม่ได้จนกว่าจะแก้ครบ</span><span class="ml-auto text-[12px] underline">ซ่อนรายการ</span></summary>
+     <ul class="vlist" aria-label="รายการผิดกฎ">${viol.map((v,i)=>`<li><span class="trunc font-medium">${AGENTS[v.r]}</span><span>${v.week?'สัปดาห์ '+dLabel(v.d):dLabel(v.d)}</span><span class="trunc"><b class="font-medium">${RULE_LABEL[v.code]}</b> · ${v.t}</span><button class="btn btn-sm btn-ghost">ไปที่ช่อง</button></li>`).join('')}</ul></details>`;
+  } else if (S==='clean') html += `<div class="vok mb-3" role="status"><i class="ti ti-circle-check"></i>ไม่มีรายการผิดกฎแรงงาน ตรวจล่าสุดหลังบันทึก 14:32</div>`;
+  // toolbar
+  const saveSt = S==='saving' ? '<span class="savest" role="status"><i class="ti ti-loader-2"></i>กำลังบันทึก 14 ช่อง…</span>' : S==='partial-save' ? '<span class="savest" style="color:var(--dc-critical-fg)"><i class="ti ti-alert-circle"></i>ยังไม่ได้บันทึก 340 ช่อง</span>' : '<span class="savest"><i class="ti ti-cloud-check"></i>บันทึกแล้ว 14:32</span>';
+  html += `<div class="flex items-center gap-3 mb-2 flex-wrap"><div class="pal" role="toolbar" aria-label="ใส่รูปแบบกะในช่องที่เลือก"><span class="text-[12px] text-slate-500">ใส่ในช่องที่เลือก</span>
+     ${PAL.map((k,i)=>`<button class="pb" title="${T[k].name} ${T[k].start}–${end(T[k].start,T[k].dur)}"><kbd>${i+1}</kbd>${sc(k)}<span class="mono">${T[k].start}</span></button>`).join('')}
+     <button class="pb" title="ล้างช่อง"><kbd>Del</kbd><i class="ti ti-eraser"></i>ว่าง</button></div>
+     <div class="flex-1"></div>${saveSt}</div>
+   <div class="flex items-center gap-3 mb-2"><input class="ctl" style="width:220px" placeholder="ค้นหา Agent" aria-label="ค้นหา Agent">
+     <div class="sw" role="switch" aria-checked="${S==='only-violations'}" tabindex="0"><span class="sw-t ${S==='only-violations'?'on':''}"></span><span>เฉพาะคนที่ผิดกฎ</span></div>
+     <span class="text-[12px] text-slate-500">${S==='selection'?'เลือก 3 คน × 5 วัน = 15 ช่อง · ':''}ลูกศรเลื่อน · Shift+ลูกศรเลือกหลายช่อง · 1–6 ใส่กะ · Enter เลือกจากรายการ · Delete ล้าง</span></div>`;
+  // grid
+  let rows = AGENTS.map((n,i)=>({n,i}));
+  if (S==='large') rows = Array.from({length:200},(_,i)=>({n:AGENTS[i%14]+(i>=14?' '+(Math.floor(i/14)+1):''),i}));
+  if (S==='long') rows[0] = {n:'นางสาวกาญจนาภรณ์ ศรีสุวรรณวงศ์ไพบูลย์ (ทีมลูกค้าองค์กรภาคตะวันออกเฉียงเหนือ)',i:0};
+  if (S==='only-violations') rows = rows.filter(r=>VIOL.some(v=>v.r===r.i));
+  const sel = (r,d) => (S==='selection'||S==='menu'||S==='saving') && r>=10 && r<=12 && d>=8 && d<=12;
+  const focusAt = S==='selection'||S==='menu'||S==='saving' ? [12,12] : S==='default'?[3,8]:[-1,-1];
+  const cols = `grid-template-columns:220px repeat(28,40px)`;
+  let g = `<div class="sg" role="grid" aria-label="ตารางกะ ${rows.length} คน × 28 วัน" aria-multiselectable="true" aria-rowcount="${rows.length+1}" style="${cols}">
+   <div class="h corner" role="columnheader"><b>Agent</b><span>${rows.length} คน</span></div>`;
+  DAYS.forEach((d,i)=> g += `<div class="h ${d.we?'we':''} ${i%7===0?'wk':''}" role="columnheader" aria-label="${dLabel(i)}"><span>${d.wd}</span><b>${d.n}</b></div>`);
+  rows.forEach(({n,i:r},ri)=>{
+    const p = plan(r);
+    if (r===1) { p[11]='D'; p[12]='D'; }            // ติดกัน 7 วัน
+    if (r===3) { p[7]='N'; p[8]='D'; }              // พักไม่พอ
+    if (r===5) for (let d=7; d<14; d++) p[d]='D';   // ทั้งสัปดาห์
+    if (r===8) p[2]='D10';
+    if (S==='saving' || S==='partial-save') for (let x=10;x<=12;x++) for (let d=8;d<=12;d++) if (r===x) p[d]='E';
+    const rv = viol.filter(v=>v.r===r);
+    g += `<div class="rh" role="rowheader"><span class="nm" title="${n}">${n}</span>${rv.length?`<span class="chip chip-bad" style="padding:0 6px" aria-label="ผิดกฎ ${rv.length} รายการ">${rv.length}</span>`:''}</div>`;
+    p.forEach((k,d)=>{
+      const cv = rv.filter(v=>!v.week && v.d===d);
+      const wv = rv.some(v=>v.week && d>=v.d && d<v.d+7);
+      const cls = [DAYS[d].we?'we':'', d%7===0?'wk':'', sel(r,d)?'sel':'', focusAt[0]===r&&focusAt[1]===d?'focus':'', cv.length?'bad':'', wv?'wbad':'', (S==='saving'&&sel(r,d))?'pend':'', (S==='partial-save'&&r>=10&&r<=12&&d>=8&&d<=12)?'fail':'', k&&T[k].inactive&&S==='long'?'inactive':''].join(' ');
+      const label = `${n} ${dLabel(d)} ${k?k+' '+T[k].start+'–'+end(T[k].start,T[k].dur):'ว่าง'}${cv.length?' ผิดกฎ '+cv.length+' ข้อ':''}`;
+      g += `<div class="c ${cls}" role="gridcell" aria-label="${label}" ${sel(r,d)?'aria-selected="true"':''} tabindex="${focusAt[0]===r&&focusAt[1]===d?0:-1}">${k?sc(k,`title="${T[k].name}"`):''}${cv.length?'<i class="ti ti-alert-triangle-filled vi" aria-hidden="true"></i>':''}</div>`;
+    });
+  });
+  g += `</div>`;
+  const menu = S==='menu' ? `<ul class="menu" role="listbox" aria-label="เลือกรูปแบบกะสำหรับ 15 ช่อง" style="left:${220+5*40}px;top:${40+4*32}px">${PAL.map((k,i)=>`<li role="option" class="${i===2?'on':''}" ${i===2?'aria-selected="true"':''}>${sc(k)}${T[k].name}<span class="t mono">${T[k].start}–${end(T[k].start,T[k].dur)}</span></li>`).join('')}<li role="option" style="border-top:1px solid var(--dc-surface-sunken)"><i class="ti ti-eraser"></i>ว่าง (ล้างช่อง)</li></ul>` : '';
+  html += `<div class="gwrap" style="max-height:${S==='large'?'560px':'none'}">${g}${menu}</div>
+   <div class="flex items-center gap-4 mt-2 text-[12px] text-slate-500 flex-wrap"><span class="inline-flex items-center gap-1"><span style="width:14px;height:14px;border:2px solid var(--dc-critical-solid);border-radius:3px;display:inline-block"></span>ผิดกฎรายวัน</span><span class="inline-flex items-center gap-1"><span style="width:14px;height:3px;background:var(--dc-critical-solid);display:inline-block"></span>ผิดกฎรายสัปดาห์</span>${S==='long'?'<span><s>D10</s> รูปแบบที่ปิดใช้งานแล้ว</span>':''}<span>${rows.length} คน · 28 วัน</span></div>`;
+  return html;
+}
+function publishDialog(re) {
+  return `<div class="dlg-back"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-h"><header><h2 id="dlg-h">${re?'ประกาศการแก้ไข "ธ.ค. 2569 รอบ 1"?':'ประกาศตาราง "ธ.ค. 2569 รอบ 1"?'}</h2></header><div class="body space-y-3 text-[13px]">
+   <dl class="grid gap-y-1" style="grid-template-columns:120px 1fr"><dt class="text-slate-500">ไซต์</dt><dd>Bangkok HQ (Asia/Bangkok)</dd><dt class="text-slate-500">ช่วง</dt><dd>30 พ.ย.–27 ธ.ค. 2569</dd><dt class="text-slate-500">Agent ที่มีกะ</dt><dd>14 คน · 280 กะ</dd></dl>
+   <p>${re?'Agent จะเห็นกะใหม่แทนกะเดิมทันทีในแท็บ "กะของฉัน" ใน Workspace กะที่เปลี่ยนแล้วเปลี่ยนกลับได้ด้วยการแก้และประกาศอีกครั้ง':'Agent ทั้ง 14 คนจะเห็นกะของตัวเองในแท็บ "กะของฉัน" ใน Workspace ทันที แก้ภายหลังได้ แต่ Agent จะเห็นการแก้เมื่อประกาศอีกครั้ง'}</p>
+  </div><footer><button class="btn">ยกเลิก</button><button class="btn btn-primary">${re?'ประกาศการแก้ไข':'ประกาศตาราง'}</button></footer></div></div>`;
+}
+
+function render() {
+  shell();
+  $('c-main').innerHTML = view==='setup' ? setup() : view==='schedules' ? schedules() : grid();
+  let layer = '';
+  if (view==='setup' && state==='site-dialog') layer = siteDialog(false);
+  if (view==='setup' && state==='site-dialog-new') layer = siteDialog(true);
+  if (view==='setup' && state==='activity-dialog') layer = activityDialog();
+  if (view==='schedules' && state.startsWith('create')) layer = createDialog(state==='create-overlap');
+  if (view==='grid' && state==='publish-confirm') layer = publishDialog(false);
+  if (view==='grid' && state==='republish-confirm') layer = publishDialog(true);
+  if (view==='grid' && state==='published') layer = `<div class="toast" role="status"><i class="ti ti-circle-check text-emerald-600 text-lg"></i>ประกาศตาราง "ธ.ค. 2569 รอบ 1" แล้ว Agent 14 คนเห็นกะใน Workspace</div>`;
+  $('layer').innerHTML = layer;
+  if (view==='grid' && (state==='publish-confirm')) { /* ตัวอย่างใช้ข้อมูลที่ไม่มีผิดกฎ */ }
+  document.querySelectorAll('.mk-bar [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === view));
+  $('mk-state').innerHTML = STATES[view].map(s => `<option ${s === state ? 'selected' : ''}>${s}</option>`).join('');
+}
+document.querySelectorAll('.mk-bar [data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; state = STATES[view][0]; sync(); });
+$('mk-state').onchange = e => { state = e.target.value; sync(); };
+function sync() { const u = new URL(location.href); u.searchParams.set('view', view); u.searchParams.set('state', state); history.replaceState(null, '', u); render(); }
+render();
+</script>
+</body>
+</html>

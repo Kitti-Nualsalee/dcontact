@@ -1,0 +1,243 @@
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { PrismaClient } from '@d-contact/db';
+import { WfmScheduling } from '@d-contact/wfm';
+import {
+  GATEWAY_DIAGNOSTICS,
+  OIDC_ACCESS_TOKEN_VERIFIER,
+  OidcGlobalGuard,
+  TENANT_LIFECYCLE,
+} from './gateway-auth.js';
+import { WFM_SCHEDULING, WfmController } from './wfm-api.js';
+
+/** #1073 WFM W1 over HTTP: the real gateway guard decides the role, the real database enforces RLS. */
+
+test('admins plan and publish; agents read only their own shifts; another tenant reaches nothing', async (context) => {
+  const owner = new PrismaClient();
+  const application = new PrismaClient({
+    datasources: {
+      db: {
+        url:
+          process.env.APPLICATION_DATABASE_URL ??
+          'postgresql://dcontact_app:dcontact_app@localhost:5433/dcontact?schema=public',
+      },
+    },
+  });
+  const tenantId = randomUUID();
+  const foreignTenantId = randomUUID();
+  const people = {
+    admin: { tenantId, userId: randomUUID(), role: 'ADMIN' as const, realm: 'admin' },
+    supervisor: {
+      tenantId,
+      userId: randomUUID(),
+      role: 'SUPERVISOR' as const,
+      realm: 'supervisor',
+    },
+    agent: { tenantId, userId: randomUUID(), role: 'AGENT' as const, realm: 'agent' },
+    mate: { tenantId, userId: randomUUID(), role: 'AGENT' as const, realm: 'agent' },
+    foreign: {
+      tenantId: foreignTenantId,
+      userId: randomUUID(),
+      role: 'ADMIN' as const,
+      realm: 'admin',
+    },
+  };
+  await owner.tenant.createMany({
+    data: [tenantId, foreignTenantId].map((id) => ({
+      id,
+      name: `WFM ${id}`,
+      slug: `wfm-${id}`,
+      sipDomain: `${id}.wfm.test`,
+    })),
+  });
+  await owner.user.createMany({
+    data: Object.values(people).map((person) => ({
+      id: person.userId,
+      tenantId: person.tenantId,
+      email: `${person.userId}@example.invalid`,
+      displayName: `WFM ${person.realm}`,
+      passwordHash: '!TEST_ONLY',
+      role: person.role,
+    })),
+  });
+
+  @Module({
+    controllers: [WfmController],
+    providers: [
+      // the agent's view is "from now": pin the clock inside the planned week
+      {
+        provide: WFM_SCHEDULING,
+        useValue: new WfmScheduling(application, () => new Date('2027-01-03T00:00:00Z')),
+      },
+      {
+        provide: OIDC_ACCESS_TOKEN_VERIFIER,
+        useValue: {
+          verifyAccessToken: async (token: string) => {
+            const person = people[token as keyof typeof people];
+            if (!person) throw new Error('invalid token');
+            return {
+              sub: person.userId,
+              tenant_id: person.tenantId,
+              tenant_slug: `wfm-${person.tenantId}`,
+              organization: { [`wfm-${person.tenantId}`]: { tenant_id: [person.tenantId] } },
+              dc_user_id: person.userId,
+              sid: `session-${person.userId}`,
+              exp: 2_000_000_000,
+              realm_access: { roles: [person.realm] },
+            };
+          },
+        },
+      },
+      { provide: TENANT_LIFECYCLE, useValue: { isActive: async () => true } },
+      { provide: GATEWAY_DIAGNOSTICS, useValue: { write() {} } },
+      OidcGlobalGuard,
+    ],
+  })
+  class WfmModule {}
+  const app = await NestFactory.create(WfmModule, { logger: false });
+  app.useGlobalGuards(app.get(OidcGlobalGuard));
+  await app.listen(0, '127.0.0.1');
+  const baseUrl = await app.getUrl();
+  context.after(async () => {
+    await app.close();
+    await Promise.all([owner.$disconnect(), application.$disconnect()]);
+  });
+
+  const call = async (token: string | null, method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${baseUrl}/api/v1/wfm/${path}`, {
+      method,
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return { status: response.status, body: (await response.json().catch(() => null)) as any };
+  };
+
+  // planning is for admins only; nobody gets in without a token
+  assert.equal((await call(null, 'GET', 'my-shifts')).status, 401);
+  for (const token of ['agent', 'supervisor']) {
+    assert.equal((await call(token, 'GET', 'sites')).status, 403, token);
+    assert.equal((await call(token, 'POST', 'sites', { name: 'X', timezone: 'UTC' })).status, 403);
+    assert.equal((await call(token, 'GET', 'schedules')).status, 403, token);
+    assert.equal((await call(token, 'GET', 'agents')).status, 403, token);
+  }
+
+  const rules = await call('admin', 'POST', 'labor-rule-sets', {
+    name: 'Thailand',
+    rules: { maxHoursPerDay: 8, minRestBetweenShiftsHours: 11 },
+  });
+  assert.equal(rules.status, 201);
+  const badZone = await call('admin', 'POST', 'sites', { name: 'HQ', timezone: '+07:00' });
+  assert.deepEqual(
+    [badZone.status, badZone.body.code, badZone.body.field],
+    [400, 'INVALID_INPUT', 'timezone'],
+  );
+  const site = await call('admin', 'POST', 'sites', {
+    name: 'HQ',
+    timezone: 'Asia/Bangkok',
+    laborRuleSetId: rules.body.id,
+  });
+  assert.equal(site.status, 201);
+  const template = (startLocal: string, code: string) =>
+    call('admin', 'POST', 'shift-templates', {
+      siteId: site.body.id,
+      code,
+      name: code,
+      startLocal,
+      durationMin: 540,
+      segments: [{ activity: 'LUNCH', offsetMin: 240, durationMin: 60 }],
+    });
+  const day = await template('09:00', 'D1');
+  const night = await template('22:00', 'N');
+  assert.deepEqual([day.status, night.status], [201, 201]);
+  const listed = await call('admin', 'GET', `sites/${site.body.id}/shift-templates`);
+  assert.deepEqual(
+    listed.body.items.map((item: { code: string }) => item.code),
+    ['D1', 'N'],
+  );
+  const agents = await call('admin', 'GET', 'agents');
+  assert.deepEqual(
+    agents.body.items.map((item: { userId: string }) => item.userId).sort(),
+    [people.agent.userId, people.mate.userId, people.supervisor.userId].sort(),
+  );
+
+  const schedule = await call('admin', 'POST', 'schedules', {
+    siteId: site.body.id,
+    name: 'Week 1',
+    periodStart: '2027-01-04',
+    periodEnd: '2027-01-10',
+  });
+  assert.equal(schedule.status, 201);
+  const path = `schedules/${schedule.body.id}`;
+  const draft = await call('admin', 'PUT', `${path}/assignments`, {
+    changes: [
+      { userId: people.agent.userId, dateLocal: '2027-01-04', templateId: night.body.id },
+      { userId: people.agent.userId, dateLocal: '2027-01-05', templateId: day.body.id },
+      { userId: people.mate.userId, dateLocal: '2027-01-05', templateId: day.body.id },
+    ],
+  });
+  assert.equal(draft.status, 200);
+  assert.equal(draft.body.violations.length, 1);
+
+  // a broken rule stops the publish and says which
+  const refused = await call('admin', 'POST', `${path}/publish`, {
+    expectedVersion: draft.body.version,
+  });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.code, 'SCHEDULE_HAS_VIOLATIONS');
+  assert.deepEqual(refused.body.violations[0], {
+    code: 'MIN_REST_BETWEEN_SHIFTS',
+    userId: people.agent.userId,
+    dateLocal: '2027-01-05',
+    limit: 11,
+    actual: 2,
+  });
+  assert.deepEqual((await call('agent', 'GET', 'my-shifts')).body.items, []);
+
+  const fixed = await call('admin', 'PUT', `${path}/assignments`, {
+    changes: [{ userId: people.agent.userId, dateLocal: '2027-01-04', templateId: null }],
+  });
+  const stale = await call('admin', 'POST', `${path}/publish`, {
+    expectedVersion: draft.body.version,
+  });
+  assert.deepEqual([stale.status, stale.body.code], [409, 'VERSION_CONFLICT']);
+  const published = await call('admin', 'POST', `${path}/publish`, {
+    expectedVersion: fixed.body.version,
+  });
+  assert.deepEqual([published.status, published.body.status], [200, 'PUBLISHED']);
+
+  // each person sees their own shifts and nothing else
+  const mine = await call('agent', 'GET', 'my-shifts');
+  assert.equal(mine.status, 200);
+  assert.deepEqual(
+    mine.body.items.map((item: { dateLocal: string; startUtc: string; siteName: string }) => [
+      item.dateLocal,
+      item.startUtc,
+      item.siteName,
+    ]),
+    [['2027-01-05', '2027-01-05T02:00:00.000Z', 'HQ']],
+  );
+  assert.equal((await call('mate', 'GET', 'my-shifts')).body.items.length, 1);
+  assert.deepEqual((await call('supervisor', 'GET', 'my-shifts')).body.items, []);
+
+  // an admin of another tenant sees none of it and cannot touch it
+  assert.deepEqual((await call('foreign', 'GET', 'sites')).body.items, []);
+  assert.deepEqual((await call('foreign', 'GET', 'schedules')).body.items, []);
+  assert.equal((await call('foreign', 'GET', path)).status, 404);
+  assert.equal(
+    (await call('foreign', 'POST', `${path}/publish`, { expectedVersion: 3 })).status,
+    404,
+  );
+  const foreignWrite = await call('foreign', 'PUT', `${path}/assignments`, {
+    changes: [{ userId: people.agent.userId, dateLocal: '2027-01-06', templateId: day.body.id }],
+  });
+  assert.equal(foreignWrite.status, 404);
+  assert.equal((await call('admin', 'GET', path)).body.assignments.length, 2);
+});

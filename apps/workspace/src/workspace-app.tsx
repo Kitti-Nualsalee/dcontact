@@ -9,6 +9,8 @@ import { CasePanel, useCaseDrafts } from './case-panel.js';
 import type { AgentCallback } from './callbacks/callback-api.js';
 import { CallbackList, useCallbackWhen } from './callbacks/callback-list.js';
 import { CallbackSchedulePanel } from './callbacks/callback-schedule-panel.js';
+import type { MyShift } from './shifts/shift-api.js';
+import { MyShifts } from './shifts/my-shifts.js';
 import {
   callbackErrorKey,
   dueCount,
@@ -103,7 +105,7 @@ import './dphone/dphone.css';
 /** V3: right panel tabs · main view · work list and the work selected in the list */
 type InspectorTab = 'wrapup' | 'case' | 'callback' | 'details' | 'events' | 'readiness';
 type MainTab = 'customer' | 'voice';
-type ListTab = 'open' | 'closed' | 'callbacks';
+type ListTab = 'open' | 'closed' | 'callbacks' | 'shifts';
 type Selection = 'current' | 'recent';
 type MediaReadiness = 'UNCHECKED' | 'CHECKING' | 'READY' | 'BLOCKED';
 type Availability = 'OFFLINE' | 'AVAILABLE';
@@ -387,6 +389,29 @@ function AgentWorkspace({
   const callbackNoticed = useRef(new Set<string>());
   // set when the Agent dials a callback: the D-Phone call that rings next is that callback and is answered for them
   const callbackAutoAnswerUntil = useRef(0);
+  // #1073 the Agent's own published shifts: read when the tab opens and every 10 minutes while it stays open
+  const shiftsApi =
+    !embedded && snapshot?.capabilities?.wfmMyShiftsV1 === 1 ? api?.shifts : undefined;
+  const [shifts, setShifts] = useState<{
+    status: 'loading' | 'ready' | 'failed';
+    items: MyShift[];
+  }>({ status: 'loading', items: [] });
+  const refreshShifts = useCallback(async () => {
+    if (!shiftsApi) return;
+    try {
+      const list = await shiftsApi.myShifts();
+      setShifts({ status: 'ready', items: list.items });
+    } catch {
+      setShifts((current) => ({ ...current, status: 'failed' }));
+    }
+  }, [shiftsApi]);
+  const shiftsOpen = Boolean(shiftsApi) && listTab === 'shifts';
+  useEffect(() => {
+    if (!shiftsOpen) return;
+    void refreshShifts();
+    const timer = window.setInterval(() => void refreshShifts(), 10 * 60_000);
+    return () => window.clearInterval(timer);
+  }, [shiftsOpen, refreshShifts]);
   const refreshCallbacks = useCallback(async () => {
     if (!callbacksApi) return;
     try {
@@ -554,13 +579,15 @@ function AgentWorkspace({
     return () => window.clearInterval(timer);
   }, [clockRunning]);
   // #1061 a callback becomes due without any other change: keep a slow clock while callbacks are listed
+  // #1073 and while the Agent looks at their shifts, so "on shift now" moves with the time
   const callbacksListed = callbacks.items.length > 0;
+  const slowClock = callbacksListed || (shiftsOpen && shifts.items.length > 0);
   useEffect(() => {
-    if (clockRunning || !callbacksListed) return;
+    if (clockRunning || !slowClock) return;
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 15_000);
     return () => window.clearInterval(timer);
-  }, [clockRunning, callbacksListed]);
+  }, [clockRunning, slowClock]);
   // #1044 the Agent's state follows the chats in hand; read it again when they change
   const chatSignature = chatState
     ? `${chatState.offers.length}|${chatState.rooms.map((room) => `${room.chat.interactionId}:${room.chat.state}`).join(',')}`
@@ -2186,6 +2213,12 @@ function AgentWorkspace({
               </span>
             </Tab>
           ) : null}
+          {shiftsApi ? (
+            <Tab id="shifts">
+              {/* one line, like the callbacks tab: the list pane is narrow */}
+              <span className="aw-callback-tab">{t('layout.list.shiftsTab')}</span>
+            </Tab>
+          ) : null}
         </TabList>
         <TabPanel id="open" className="aw-v3-list-panel">
           {chatState && chatRooms >= chatState.maxChats ? (
@@ -2319,6 +2352,17 @@ function AgentWorkspace({
               onDial={(item) => void dialCallback(item)}
               onReschedule={rescheduleCallback}
               onCancel={cancelCallback}
+            />
+          </TabPanel>
+        ) : null}
+        {shiftsApi ? (
+          <TabPanel id="shifts" className="aw-v3-list-panel">
+            <MyShifts
+              items={shifts.items}
+              status={shifts.status}
+              now={now}
+              locale={locale}
+              onRetry={() => void refreshShifts()}
             />
           </TabPanel>
         ) : null}
