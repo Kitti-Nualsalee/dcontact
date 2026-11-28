@@ -194,6 +194,9 @@ import {
   managedCallbackCalls,
 } from './agent-callbacks-api.js';
 import { resolveAgentCallbacks } from './agent-callbacks-config.js';
+import { WFM_SCHEDULING, WfmController } from './wfm-api.js';
+import { resolveWfmScheduling } from './wfm-config.js';
+import { WfmScheduling } from '@d-contact/wfm';
 import { AgentCallbacks } from '@d-contact/dialer';
 import {
   AGENT_SIP_CREDENTIALS,
@@ -551,6 +554,15 @@ if (agentCallbacksEnabled) {
     work: () => maintainAgentCallbacks(prisma, agentCallbacks, contactGovernance),
   });
 }
+// #1073: off by default; when on, admins plan shifts by hand and everyone reads their own published shifts
+const wfmSchedulingEnabled = resolveWfmScheduling(process.env);
+console.log(
+  JSON.stringify({
+    event: 'wfm_scheduling.readiness',
+    status: wfmSchedulingEnabled ? 'ENABLED' : 'DISABLED',
+  }),
+);
+const wfmScheduling = new WfmScheduling(prisma);
 const lineChatClient = new LineChatClient(resolveLineApiBaseUrl(process.env));
 const lineChat = new LineChatService(prisma, lineChatBox, lineChatClient, webchat, webchatHub);
 if (lineChatEnabled) {
@@ -659,6 +671,7 @@ class WorkspaceSessionController {
     ...(chatChannels.length ? [WebchatAgentController] : []),
     ...(lineChatEnabled ? [LineChatWebhookController, LineChannelController] : []),
     ...(agentCallbacksEnabled ? [AgentCallbacksController] : []),
+    ...(wfmSchedulingEnabled ? [WfmController] : []),
   ],
   providers: [
     { provide: CUSTOMER_360_WORK_AUTH, useValue: c360WorkAuth ?? null },
@@ -723,6 +736,7 @@ class WorkspaceSessionController {
     { provide: AGENT_WORKSPACE_DATABASE, useValue: prisma },
     { provide: AGENT_CASES_DATABASE, useValue: prisma },
     { provide: AGENT_CALLBACKS, useValue: agentCallbacks },
+    { provide: WFM_SCHEDULING, useValue: wfmScheduling },
     { provide: AGENT_CALLBACKS_DATABASE, useValue: prisma },
     { provide: AGENT_CALLBACKS_GOVERNANCE, useValue: contactGovernance },
     { provide: AGENT_WORKSPACE_WEBCHAT, useValue: chatChannels },
