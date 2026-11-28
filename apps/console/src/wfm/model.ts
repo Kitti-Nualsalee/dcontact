@@ -184,3 +184,17 @@ export function timezoneOptions(): string[] {
     ? list
     : ['Asia/Bangkok', 'Asia/Singapore', 'Asia/Jakarta', 'Asia/Manila', 'Asia/Tokyo', 'UTC'];
 }
+
+export type ShiftBand = 'day' | 'mid' | 'eve' | 'night';
+
+/**
+ * the colour family of a shift from its start on the wall clock (docs/plans/1073-ux.md): 05:00–09:59 day,
+ * 10:00–12:59 mid, 13:00–17:59 eve, otherwise night. Identity only; the code is always written too.
+ */
+export function shiftBand(startLocal: string): ShiftBand {
+  const hour = Number(startLocal.slice(0, 2));
+  if (hour >= 5 && hour < 10) return 'day';
+  if (hour >= 10 && hour < 13) return 'mid';
+  if (hour >= 13 && hour < 18) return 'eve';
+  return 'night';
+}

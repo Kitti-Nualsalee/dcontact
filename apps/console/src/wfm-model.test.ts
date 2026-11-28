@@ -8,6 +8,7 @@ import {
   isIanaTimezone,
   pendingList,
   periodDays,
+  shiftBand,
   shiftWindow,
   violationsByCell,
   weekday,
@@ -102,4 +103,11 @@ test('time zones: IANA ids only', () => {
   assert.equal(isIanaTimezone('UTC'), true);
   assert.equal(isIanaTimezone('+07:00'), false);
   assert.equal(isIanaTimezone('Asia/Nowhere'), false);
+});
+
+test('the colour family follows the start time', () => {
+  assert.deepEqual(
+    ['05:00', '09:59', '10:00', '13:00', '17:59', '18:00', '22:00', '04:59'].map(shiftBand),
+    ['day', 'day', 'mid', 'eve', 'eve', 'night', 'night', 'night'],
+  );
 });

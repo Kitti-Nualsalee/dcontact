@@ -215,6 +215,11 @@
     "problemsAfterSave": "ตรวจกฎอีกครั้งเมื่อบันทึกการแก้",
     "showCell": "ไปที่ช่อง",
     "legendTitle": "รูปแบบกะของไซต์",
-    "legendItem": "{{name}} · {{window}} · {{hours}} ชม."
+    "legendItem": "{{name}} · {{window}} · {{hours}} ชม.",
+    "onlyProblems": "เฉพาะคนที่ผิดกฎ",
+    "leaveTitle": "ออกโดยไม่บันทึก?",
+    "leaveBody": "มี {{count}} ช่องที่แก้แล้วยังไม่บันทึก ถ้าออกตอนนี้การแก้จะหาย",
+    "leaveStay": "อยู่ต่อ",
+    "leaveDiscard": "ทิ้ง {{count}} ช่องแล้วออก"
   }
 }

@@ -16,6 +16,7 @@ import {
   Row,
   SearchField,
   Select,
+  Switch,
   Table,
   TableBody,
   TableHeader,
@@ -43,6 +44,7 @@ import {
   hoursText,
   pendingList,
   periodDays,
+  shiftBand,
   shiftWindow,
   violationsByCell,
   weekday,
@@ -376,6 +378,8 @@ function ScheduleEditor({
   const [busy, setBusy] = useState<'saving' | 'publishing' | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [filter, setFilter] = useState('');
+  const [onlyProblems, setOnlyProblems] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [focus, setFocus] = useState<{ row: number; col: number }>({ row: 0, col: 0 });
   const gridRef = useRef<HTMLTableElement>(null);
 
@@ -427,12 +431,23 @@ function ScheduleEditor({
     const orphans = [...new Set((detail?.assignments ?? []).map((item) => item.userId))]
       .filter((userId) => !known.has(userId))
       .map((userId) => ({ userId, displayName: t('schedules.unknownAgent'), teamId: null }));
-    const all = [...agents, ...orphans];
+    const flagged = new Set((detail?.violations ?? []).map((item) => item.userId));
+    const all = [...agents, ...orphans].filter(
+      (agent) => !onlyProblems || flagged.has(agent.userId),
+    );
     const query = filter.trim().toLocaleLowerCase(locale);
     return query
       ? all.filter((agent) => agent.displayName.toLocaleLowerCase(locale).includes(query))
       : all;
-  }, [agents, detail, filter, locale, t]);
+  }, [agents, detail, filter, onlyProblems, locale, t]);
+  // edits not yet saved would be lost by closing the tab
+  const unsaved = pending.size > 0;
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [unsaved]);
 
   if (loadError && !detail)
     return (
@@ -609,9 +624,18 @@ function ScheduleEditor({
   const brushLabel =
     brush === CLEAR ? t('schedules.brushClear') : (templateById.get(brush)?.code ?? '');
 
+  const cellStart = (userId: string, date: string): string | null => {
+    const key = cellKey(userId, date);
+    if (pending.has(key)) {
+      const id = pending.get(key);
+      return id ? (templateById.get(id)?.startLocal ?? null) : null;
+    }
+    return saved.get(key)?.startLocal ?? null;
+  };
+
   return (
     <main className="wfm-root wfm-editor">
-      <Button variant="ghost" onPress={onBack}>
+      <Button variant="ghost" onPress={() => (pendingCount > 0 ? setLeaving(true) : onBack())}>
         {t('schedules.back')}
       </Button>
       <header className="wfm-editor-head">
@@ -683,6 +707,9 @@ function ScheduleEditor({
           value={filter}
           onChange={setFilter}
         />
+        <Switch isSelected={onlyProblems} onChange={setOnlyProblems}>
+          {t('schedules.onlyProblems')}
+        </Switch>
       </div>
       {templates.filter((item) => item.isActive).length === 0 ? (
         <p className="wfm-empty">{t('schedules.noTemplates')}</p>
@@ -699,7 +726,7 @@ function ScheduleEditor({
         <div className="wfm-grid-scroll">
           {rows.length === 0 ? (
             <p className="wfm-empty">
-              {filter ? t('schedules.noAgentMatch') : t('schedules.noAgents')}
+              {filter || onlyProblems ? t('schedules.noAgentMatch') : t('schedules.noAgents')}
             </p>
           ) : (
             <table
@@ -743,6 +770,7 @@ function ScheduleEditor({
                       const code = cellCode(agent.userId, date);
                       const list = pending.has(key) ? [] : (problems.get(key) ?? []);
                       const isPending = pending.has(key);
+                      const start = cellStart(agent.userId, date);
                       const description = [
                         agent.displayName,
                         dayLabel(date).day,
@@ -762,6 +790,7 @@ function ScheduleEditor({
                             className="wfm-cell"
                             data-cell={`${row}:${col}`}
                             data-pending={isPending || undefined}
+                            data-band={start ? shiftBand(start) : undefined}
                             data-problem={list.length > 0 || undefined}
                             tabIndex={focus.row === row && focus.col === col ? 0 : -1}
                             aria-label={description}
@@ -819,7 +848,9 @@ function ScheduleEditor({
           <ul className="wfm-legend">
             {templates.map((item) => (
               <li key={item.id}>
-                <span className="wfm-code">{item.code}</span>
+                <span className="wfm-code wfm-chip" data-band={shiftBand(item.startLocal)}>
+                  {item.code}
+                </span>
                 <span>
                   {t('schedules.legendItem', {
                     name: item.name,
@@ -834,6 +865,30 @@ function ScheduleEditor({
         </aside>
       </div>
 
+      <Dialog
+        isOpen={leaving}
+        role="alertdialog"
+        onOpenChange={setLeaving}
+        title={t('schedules.leaveTitle')}
+        footer={(close) => (
+          <>
+            <Button variant="secondary" onPress={close}>
+              {t('schedules.leaveStay')}
+            </Button>
+            <Button
+              variant="primary"
+              onPress={() => {
+                setLeaving(false);
+                onBack();
+              }}
+            >
+              {t('schedules.leaveDiscard', { count: pendingCount })}
+            </Button>
+          </>
+        )}
+      >
+        <p>{t('schedules.leaveBody', { count: pendingCount })}</p>
+      </Dialog>
       <Dialog
         isOpen={confirming}
         role="alertdialog"

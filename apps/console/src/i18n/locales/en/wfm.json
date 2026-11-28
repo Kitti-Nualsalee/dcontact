@@ -215,6 +215,11 @@
     "problemsAfterSave": "Rules are checked again when you save",
     "showCell": "Go to cell",
     "legendTitle": "Shift templates of the site",
-    "legendItem": "{{name}} · {{window}} · {{hours}} h"
+    "legendItem": "{{name}} · {{window}} · {{hours}} h",
+    "onlyProblems": "Only people with rule problems",
+    "leaveTitle": "Leave without saving?",
+    "leaveBody": "{{count}} changed cells are not saved. Leaving now drops them.",
+    "leaveStay": "Stay",
+    "leaveDiscard": "Drop {{count}} cells and leave"
   }
 }

@@ -256,6 +256,36 @@ div.wfm-dialog-wide {
   cursor: pointer;
 }
 
+.wfm-cell[data-band='day'],
+.wfm-chip[data-band='day'] {
+  background: var(--dc-shift-day-bg);
+  color: var(--dc-shift-day-fg);
+}
+
+.wfm-cell[data-band='mid'],
+.wfm-chip[data-band='mid'] {
+  background: var(--dc-shift-mid-bg);
+  color: var(--dc-shift-mid-fg);
+}
+
+.wfm-cell[data-band='eve'],
+.wfm-chip[data-band='eve'] {
+  background: var(--dc-shift-eve-bg);
+  color: var(--dc-shift-eve-fg);
+}
+
+.wfm-cell[data-band='night'],
+.wfm-chip[data-band='night'] {
+  background: var(--dc-shift-night-bg);
+  color: var(--dc-shift-night-fg);
+}
+
+.wfm-chip {
+  justify-self: start;
+  padding: 0 var(--dc-space-2);
+  border-radius: var(--dc-radius-sm);
+}
+
 .wfm-cell:hover {
   background: var(--dc-surface-hover);
 }
@@ -267,8 +297,8 @@ div.wfm-dialog-wide {
 
 /* edited but not saved: a dashed frame plus the word in the accessible name */
 .wfm-cell[data-pending] {
-  background: var(--dc-info-bg-subtle);
-  box-shadow: inset 0 0 0 1px var(--dc-info-fg);
+  outline: 1px dashed var(--dc-info-fg);
+  outline-offset: -3px;
 }
 
 .wfm-cell[data-problem] {

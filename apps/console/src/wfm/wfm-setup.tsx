@@ -3,7 +3,7 @@
  * Nothing is deleted in round one: a site or template is switched off instead. Every rule is checked again
  * by the API; this page only shows what it answers.
  */
-import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import {
   Badge,
@@ -276,6 +276,21 @@ function SiteDialog({
   const [ruleSetId, setRuleSetId] = useState(site?.laborRuleSetId ?? NONE);
   const [isActive, setIsActive] = useState(site?.isActive ?? true);
   const [saving, setSaving] = useState(false);
+  // the API refuses a new time zone once the site has a schedule: say so before the Admin tries
+  const [zoneLocked, setZoneLocked] = useState(false);
+  useEffect(() => {
+    if (!site) return;
+    let active = true;
+    api.schedules(site.id).then(
+      (list) => {
+        if (active) setZoneLocked(list.items.length > 0);
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, site]);
   const form = useFormError();
   const save = () => {
     form.clear();
@@ -332,9 +347,10 @@ function SiteDialog({
         />
         <Select
           label={t('setup.sites.timezone')}
-          description={t('setup.sites.timezoneHint')}
+          description={zoneLocked ? t('errors.timezoneLocked') : t('setup.sites.timezoneHint')}
           options={zones}
           selectedKey={timezone}
+          isDisabled={zoneLocked}
           isInvalid={!!zoneError}
           errorMessage={zoneError && site ? t('errors.timezoneLocked') : zoneError}
           onSelectionChange={(key) => setTimezone(String(key))}
