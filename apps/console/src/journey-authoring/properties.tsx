@@ -18,6 +18,20 @@ import {
   type SettingKey,
 } from './model.js';
 
+/**
+ * a value the user cannot change here (read-only mode, or a fixed config value): shown as a read-only text field
+ * so it keeps readable contrast and stays focusable, unlike a disabled Select
+ */
+export function ReadOnlyValue({ label, value }: { label: string; value: string }) {
+  const inputId = useId();
+  return (
+    <div className="j5-field">
+      <label htmlFor={inputId}>{label}</label>
+      <input id={inputId} type="text" value={value} readOnly />
+    </div>
+  );
+}
+
 function CommitField({
   label,
   value,
@@ -108,16 +122,23 @@ function ConfigField({
 }) {
   const { t } = useTranslation('journeys');
   if (spec.kind === 'select' || spec.kind === 'fixed') {
+    // the code stays the fallback so an option without a catalog entry is still shown
+    const optionLabel = (option: string) =>
+      t(`option.${spec.key}.${option}`, { defaultValue: option });
+    if (readOnly || spec.kind === 'fixed') {
+      const current = value === undefined || value === null ? '' : String(value);
+      return (
+        <ReadOnlyValue
+          label={spec.label}
+          value={current ? optionLabel(current) : t('common.none')}
+        />
+      );
+    }
     return (
       <Select
         className="j5-field"
         label={spec.label}
-        isDisabled={readOnly || spec.kind === 'fixed'}
-        options={(spec.options ?? []).map((option) => ({
-          id: option,
-          // the code stays the fallback so an option without a catalog entry is still shown
-          label: t(`option.${spec.key}.${option}`, { defaultValue: option }),
-        }))}
+        options={(spec.options ?? []).map((option) => ({ id: option, label: optionLabel(option) }))}
         selectedKey={value === undefined || value === null || value === '' ? null : String(value)}
         onSelectionChange={(key) => {
           if (key !== null) onChange(String(key));

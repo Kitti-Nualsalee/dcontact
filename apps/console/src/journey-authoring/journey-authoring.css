@@ -326,7 +326,7 @@
 /* ── forms ── */
 .j5-root :where(input:not([type='radio'], [type='checkbox']), textarea) {
   min-height: var(--dc-control-md);
-  padding: var(--dc-space-3) var(--dc-space-4);
+  padding: var(--dc-space-2) var(--dc-space-4);
   border: 1px solid var(--dc-border-default);
   border-radius: var(--dc-radius-md);
   background: var(--dc-surface-raised);
@@ -373,9 +373,25 @@
   max-width: 100%;
 }
 
-.j5-runs time,
 .j5-runs .j5-link {
   white-space: nowrap;
+}
+
+/* a journey name can be long: the ui-react Button does not wrap, so the name button in a table cell must */
+.j5-table button.j5-link {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--dc-control-md);
+  padding: var(--dc-space-2) 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+@media (min-width: 1280px) {
+  .j5-runs time {
+    white-space: nowrap;
+  }
 }
 
 .j5-field label,
@@ -680,6 +696,23 @@
   }
 
   .j5-workspace > .j5-pane-properties {
+    grid-column: 1 / -1;
+  }
+
+  /* the outline column is narrow here: the type list gets the full width and "Add" goes under it */
+  .j5-add-step {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+
+  .j5-add-step > :first-child {
+    justify-self: stretch;
+  }
+}
+
+/* under 1440px the lower panels fall to two columns: publish takes its own row so none is left alone */
+@media (max-width: 1439.98px) {
+  .j5-lower > .j5-pane-publish {
     grid-column: 1 / -1;
   }
 }

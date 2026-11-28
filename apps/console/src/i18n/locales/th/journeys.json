@@ -363,7 +363,11 @@
     "formLabel": "สร้าง Journey จาก {{name}}",
     "name": "ชื่อ Journey",
     "team": "ทีมเจ้าของ (team ID)",
-    "submit": "สร้าง Journey จาก template"
+    "submit": "สร้าง Journey จาก template",
+    "boolean": {
+      "true": "ใช่",
+      "false": "ไม่ใช่"
+    }
   },
   "upgrade": {
     "applied": "ปรับเป็น template version {{version}} ในฉบับร่างแล้ว ยังไม่ publish",

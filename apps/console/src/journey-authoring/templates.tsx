@@ -20,6 +20,9 @@ import { errorMessage } from './model.js';
 
 const BLOCKING = new Set(['PARAMETER_REQUIRED_UNBOUND', 'UNKNOWN_NODE_OR_CAPABILITY']);
 
+/** option id that clears an optional ENUM/BOOLEAN parameter — never a real value (they are codes) */
+const NO_VALUE = '__no-value__';
+
 function parameterValue(
   parameter: JourneyTemplateParameterV1,
   raw: string,
@@ -56,11 +59,20 @@ function ParameterInput({
         label={label}
         placeholder={t('templates.choose')}
         description={hint}
-        options={(parameter.type === 'ENUM' ? parameter.values : ['true', 'false']).map(
-          (option) => ({ id: option, label: option }),
-        )}
+        isRequired={parameter.required}
+        options={[
+          // an optional parameter can be cleared again, as the old empty option allowed
+          ...(parameter.required ? [] : [{ id: NO_VALUE, label: t('templates.choose') }]),
+          ...(parameter.type === 'ENUM' ? parameter.values : ['true', 'false']).map((option) => ({
+            id: option,
+            label:
+              parameter.type === 'BOOLEAN'
+                ? t(option === 'true' ? 'templates.boolean.true' : 'templates.boolean.false')
+                : option,
+          })),
+        ]}
         selectedKey={value === '' ? null : value}
-        onSelectionChange={(key) => onChange(key === null ? '' : String(key))}
+        onSelectionChange={(key) => onChange(key === null || key === NO_VALUE ? '' : String(key))}
       />
     );
   }

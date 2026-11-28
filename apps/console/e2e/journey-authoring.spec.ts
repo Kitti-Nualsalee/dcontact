@@ -407,7 +407,11 @@ test('U1.3 a reviewer finds the candidate awaiting review from the list, opens t
     page.getByRole('heading', { level: 2, name: th('journeys:list.headingPending') }),
   ).toBeVisible();
   await expectNoSeriousA11yViolations(page);
-  await page.getByRole('button', { name: 'Payment follow-up' }).click();
+  // keyboard: Tab from the filter lands on the row, and Enter on the row opens the candidate (row action)
+  await page.keyboard.press('Tab');
+  const row = page.getByRole('row', { name: /Payment follow-up/ });
+  await expect(row).toBeFocused();
+  await page.keyboard.press('Enter');
 
   // the reviewer sees the exact candidate and the decide buttons, but no submit-for-review button (no journey.edit)
   const candidate = page.getByRole('definition').filter({ hasText: DIGEST('a').slice(0, 12) });

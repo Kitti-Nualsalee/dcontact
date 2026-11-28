@@ -7,6 +7,7 @@ import type { AuthoringDocumentV1, JourneyPortId } from '@d-contact/cxa-contract
 import { useTranslation } from '@d-contact/i18n/react';
 import { Button, Select } from '@d-contact/ui-react';
 import { nodeDomId } from './canvas.js';
+import { ReadOnlyValue } from './properties.js';
 import {
   NODE_LABELS,
   PORT_LABELS,
@@ -120,42 +121,51 @@ export function Outline({
                 const selectId = `${nodeDomId('outline', nodeId)}-${portId}`;
                 return (
                   <div key={portId} className="j5-port-row">
-                    <Select
-                      id={selectId}
-                      label={t('outline.portTarget', {
-                        port: PORT_LABELS[portId],
-                        node: nodeTitle(document, nodeId),
-                      })}
-                      isDisabled={!editable}
-                      options={[
-                        { id: NOT_CONNECTED, label: t('outline.notConnected') },
-                        ...order
-                          .filter(
-                            (candidate) =>
-                              candidate !== nodeId &&
-                              candidate !== document.trigger.nodeId &&
-                              nodeTypeOf(document, candidate) !== 'UNSUPPORTED',
-                          )
-                          .map((candidate) => ({
-                            id: candidate,
-                            label: nodeTitle(document, candidate),
-                          })),
-                      ]}
-                      selectedKey={target || NOT_CONNECTED}
-                      onSelectionChange={(key) => {
-                        if (key === null || key === (target || NOT_CONNECTED)) return;
-                        onCommand(
-                          key === NOT_CONNECTED
-                            ? { kind: 'DISCONNECT', nodeId, portId }
-                            : {
-                                kind: 'CONNECT',
-                                edgeId: newId('edge'),
-                                source: { nodeId, portId },
-                                targetNodeId: String(key),
-                              },
-                        );
-                      }}
-                    />
+                    {editable ? (
+                      <Select
+                        id={selectId}
+                        label={t('outline.portTarget', {
+                          port: PORT_LABELS[portId],
+                          node: nodeTitle(document, nodeId),
+                        })}
+                        options={[
+                          { id: NOT_CONNECTED, label: t('outline.notConnected') },
+                          ...order
+                            .filter(
+                              (candidate) =>
+                                candidate !== nodeId &&
+                                candidate !== document.trigger.nodeId &&
+                                nodeTypeOf(document, candidate) !== 'UNSUPPORTED',
+                            )
+                            .map((candidate) => ({
+                              id: candidate,
+                              label: nodeTitle(document, candidate),
+                            })),
+                        ]}
+                        selectedKey={target || NOT_CONNECTED}
+                        onSelectionChange={(key) => {
+                          if (key === null || key === (target || NOT_CONNECTED)) return;
+                          onCommand(
+                            key === NOT_CONNECTED
+                              ? { kind: 'DISCONNECT', nodeId, portId }
+                              : {
+                                  kind: 'CONNECT',
+                                  edgeId: newId('edge'),
+                                  source: { nodeId, portId },
+                                  targetNodeId: String(key),
+                                },
+                          );
+                        }}
+                      />
+                    ) : (
+                      <ReadOnlyValue
+                        label={t('outline.portTarget', {
+                          port: PORT_LABELS[portId],
+                          node: nodeTitle(document, nodeId),
+                        })}
+                        value={target ? nodeTitle(document, target) : t('outline.notConnected')}
+                      />
+                    )}
                     {editable ? (
                       <AddStep
                         label={t('outline.insertAfter', { port: PORT_LABELS[portId] })}

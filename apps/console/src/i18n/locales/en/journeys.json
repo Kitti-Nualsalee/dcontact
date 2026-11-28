@@ -366,7 +366,11 @@
     "formLabel": "Create a journey from {{name}}",
     "name": "Journey name",
     "team": "Owner team (team ID)",
-    "submit": "Create journey from template"
+    "submit": "Create journey from template",
+    "boolean": {
+      "true": "Yes",
+      "false": "No"
+    }
   },
   "upgrade": {
     "applied": "Updated the draft to template version {{version}}; not published yet",

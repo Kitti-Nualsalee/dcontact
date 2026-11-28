@@ -511,7 +511,7 @@ function JourneyEditor({
             />
           )}
         </section>
-        <section className="j5-panel" aria-labelledby="j5-publish-heading">
+        <section className="j5-panel j5-pane-publish" aria-labelledby="j5-publish-heading">
           <h2 id="j5-publish-heading">{t('editor.publish')}</h2>
           <PublishPanel
             api={api}
@@ -728,7 +728,14 @@ function PendingReviewList({
       {items?.length === 0 ? <p>{t('pending.empty')}</p> : null}
       {items && items.length > 0 ? (
         <div className="j5-table-scroll">
-          <Table aria-label={t('pending.caption')} className="j5-table">
+          <Table
+            aria-label={t('pending.caption')}
+            className="j5-table"
+            onRowAction={(key) => {
+              const item = items.find((entry) => entry.reviewId === key);
+              if (item) onOpen(item.journeyId);
+            }}
+          >
             <TableHeader>
               <Column isRowHeader>{t('pending.col.journey')}</Column>
               <Column>{t('pending.col.draft')}</Column>
@@ -837,7 +844,11 @@ function JourneyList({
             {items?.length === 0 ? <p>{t('list.empty')}</p> : null}
             {items && items.length > 0 ? (
               <div className="j5-table-scroll">
-                <Table aria-label={t('list.headingAll')} className="j5-table">
+                <Table
+                  aria-label={t('list.headingAll')}
+                  className="j5-table"
+                  onRowAction={(key) => onOpen(String(key))}
+                >
                   <TableHeader>
                     <Column isRowHeader>{t('list.col.name')}</Column>
                     <Column>{t('list.col.status')}</Column>
