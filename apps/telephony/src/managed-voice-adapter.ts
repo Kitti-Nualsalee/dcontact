@@ -78,16 +78,21 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       typeof this.sipDomain !== 'string' &&
       (await this.variable(callUuid, 'domain_name')) !==
         (await this.tenantSipDomain(tenantId, 'bind'))
-    )
+    ) {
+      // A caller that hung up between the probes is simply gone, like the uuid_exists check above
+      if (!(await this.exists(callUuid))) return;
       throw new Error('MANAGED_VOICE_CHANNEL_SCOPE_MISMATCH');
+    }
     for (const [name, value] of Object.entries({
       dcontact_tenant_id: tenantId,
       dcontact_node_id: this.nodeId,
       dcontact_call_uuid: callUuid,
     })) {
       const current = await this.variable(callUuid, name);
-      if (current !== '_undef_' && current !== value)
+      if (current !== '_undef_' && current !== value) {
+        if (!(await this.exists(callUuid))) return;
         throw new Error('MANAGED_VOICE_CHANNEL_SCOPE_MISMATCH');
+      }
       await this.accepted(`api uuid_setvar ${callUuid} ${name} ${value}`);
     }
   }
@@ -215,8 +220,10 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
         if (
           (await this.variable(command.blegUuid, 'dcontact_command_fingerprint')) !==
           this.fingerprint(command)
-        )
+        ) {
+          if (!(await this.exists(command.blegUuid))) return { confirmed: false };
           throw new Error('MANAGED_VOICE_COMMAND_PAYLOAD_MISMATCH');
+        }
         return {
           confirmed:
             (await this.variable(command.blegUuid, 'dcontact_command_id')) === command.commandId,
@@ -336,8 +343,10 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       if (
         (await this.variable(command.blegUuid, 'dcontact_command_fingerprint')) !==
         this.fingerprint(command)
-      )
+      ) {
+        if (!(await this.exists(command.blegUuid))) return { confirmed: false };
         throw new Error('MANAGED_VOICE_COMMAND_PAYLOAD_MISMATCH');
+      }
       return {
         confirmed:
           (await this.variable(command.blegUuid, 'dcontact_command_id')) === command.commandId,
