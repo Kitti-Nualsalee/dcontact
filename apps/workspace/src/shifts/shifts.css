@@ -78,3 +78,43 @@
   border-radius: var(--dc-radius-md);
   background: var(--dc-surface-sunken);
 }
+
+/* #1080 time off under the shifts */
+.aw-time-off {
+  display: grid;
+  gap: var(--dc-space-3);
+  margin-block-start: var(--dc-space-6);
+}
+
+.aw-time-off-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dc-space-3);
+}
+
+.aw-time-off-form {
+  display: grid;
+  gap: var(--dc-space-4);
+  padding: var(--dc-space-4);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+}
+
+.aw-time-off-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: var(--dc-space-3);
+}
+
+.aw-time-off-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--dc-space-2);
+}
+
+.aw-time-off-error {
+  margin: 0;
+  color: var(--dc-critical-fg);
+  font-size: var(--dc-text-sm);
+}

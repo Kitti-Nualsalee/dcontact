@@ -796,6 +796,53 @@
       "TRAINING": "Training",
       "MEETING": "Meeting",
       "OFFLINE": "Offline work"
+    },
+    "onTimeOff": "Time off"
+  },
+  "timeOff": {
+    "title": "My time off",
+    "ask": "Ask for time off",
+    "formLabel": "Ask for time off",
+    "type": "Type",
+    "partOfDay": "Part of a day",
+    "date": "Date",
+    "from": "From",
+    "to": "To",
+    "startTime": "Start",
+    "endTime": "End",
+    "note": "Note (optional)",
+    "send": "Send request",
+    "close": "Close",
+    "sent": "Request sent. Waiting for your team lead.",
+    "cancelled": "Request cancelled",
+    "cancel": "Cancel request",
+    "cancelLabel": "Cancel time off {{when}}",
+    "loadFailed": "Couldn't load your time off",
+    "empty": "No time-off requests yet",
+    "listLabel": "My time-off requests",
+    "whenPart": "{{day}} {{from}}–{{to}}",
+    "whenRange": "{{from}} – {{to}}",
+    "decidedBy": "Decided by {{name}}",
+    "status": {
+      "PENDING": "Pending",
+      "APPROVED": "Approved",
+      "REJECTED": "Rejected",
+      "CANCELLED": "Cancelled"
+    },
+    "types": {
+      "ANNUAL": "Annual leave",
+      "SICK": "Sick leave",
+      "PERSONAL": "Personal leave",
+      "UNPAID": "Unpaid leave"
+    },
+    "error": {
+      "overlap": "This overlaps one of your open requests",
+      "typeInactive": "This type is switched off. Choose another.",
+      "invalid": "Check the dates and times",
+      "changed": "This request changed. It has been reloaded.",
+      "notOpen": "This request was already decided or cancelled",
+      "forbidden": "This account can't ask for time off here. Contact your team lead.",
+      "failed": "Couldn't complete this. Try again."
     }
   }
 }

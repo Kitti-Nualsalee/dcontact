@@ -29,6 +29,7 @@ import { useShellTokens } from '../shell/tokens.js';
 import {
   WfmApiError,
   type ActivityType,
+  type TimeOffType,
   type LaborRules,
   type LaborRuleSet,
   type ShiftSegment,
@@ -51,7 +52,7 @@ interface Props {
   onSignIn?: () => void;
 }
 
-type SetupTab = 'sites' | 'rules' | 'templates' | 'activities';
+type SetupTab = 'sites' | 'rules' | 'templates' | 'activities' | 'timeOffTypes';
 const TOAST_MS = 5000;
 const NONE = '__none__';
 
@@ -64,6 +65,7 @@ export function WfmSetupPage({ api, onSignIn }: Props) {
   const [sites, reloadSites] = useLoad(() => api.sites(), 'sites');
   const [rules, reloadRules] = useLoad(() => api.laborRuleSets(), 'rules');
   const [activities, reloadActivities] = useLoad(() => api.activityTypes(), 'activities');
+  const [timeOffTypes, reloadTimeOffTypes] = useLoad(() => api.timeOffTypes(), 'time-off-types');
   if (!ready) return null;
   return (
     <main className="wfm-root">
@@ -77,6 +79,7 @@ export function WfmSetupPage({ api, onSignIn }: Props) {
           <Tab id="rules">{t('setup.rules.tab')}</Tab>
           <Tab id="templates">{t('setup.templates.tab')}</Tab>
           <Tab id="activities">{t('setup.activities.tab')}</Tab>
+          <Tab id="timeOffTypes">{t('setup.timeOffTypes.tab')}</Tab>
         </TabList>
         <TabPanel id="sites" className="wfm-panel">
           <SitesTab
@@ -105,6 +108,14 @@ export function WfmSetupPage({ api, onSignIn }: Props) {
             api={api}
             state={activities}
             onChanged={reloadActivities}
+            onSignIn={onSignIn}
+          />
+        </TabPanel>
+        <TabPanel id="timeOffTypes" className="wfm-panel">
+          <TimeOffTypesTab
+            api={api}
+            state={timeOffTypes}
+            onChanged={reloadTimeOffTypes}
             onSignIn={onSignIn}
           />
         </TabPanel>
@@ -1173,6 +1184,197 @@ function ActivityDialog({ api, onClose }: { api: WfmApi; onClose(changed: boolea
         </Checkbox>
         <Checkbox isSelected={isProductive} onChange={setIsProductive}>
           {t('setup.activities.productive')}
+        </Checkbox>
+        {form.banner(['code', 'name']) ? (
+          <p role="alert" className="wfm-error">
+            {form.banner(['code', 'name'])}
+          </p>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}
+
+// ───────────────────────────── time-off types (#1080) ─────────────────────────────
+
+const BUILT_IN_TIME_OFF = ['ANNUAL', 'SICK', 'PERSONAL', 'UNPAID'] as const;
+
+function TimeOffTypesTab({
+  api,
+  state,
+  onChanged,
+  onSignIn,
+}: {
+  api: WfmApi;
+  state: Loaded<TimeOffType>;
+  onChanged(): void;
+  onSignIn?: () => void;
+}) {
+  const { t } = useTranslation('wfm');
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const label = (item: TimeOffType) =>
+    item.builtIn && (BUILT_IN_TIME_OFF as readonly string[]).includes(item.code)
+      ? t(`timeOff.types.${item.code as (typeof BUILT_IN_TIME_OFF)[number]}`)
+      : item.name;
+  const toggle = (item: TimeOffType) => {
+    setBusy(item.code);
+    api.setTimeOffTypeActive(item.code, !item.isActive).then(
+      () => {
+        saved(t('setup.timeOffTypes.saved', { code: item.code }));
+        setBusy(null);
+        onChanged();
+      },
+      (failure: unknown) => {
+        setBusy(null);
+        toastQueue.add(
+          { title: t(`errors.${wfmErrorKey(failure).key}`), tone: 'critical' },
+          { timeout: TOAST_MS },
+        );
+      },
+    );
+  };
+  return (
+    <>
+      <div className="wfm-toolbar">
+        <p className="wfm-muted">{t('setup.timeOffTypes.hint')}</p>
+        <Button variant="primary" onPress={() => setAdding(true)}>
+          {t('setup.timeOffTypes.add')}
+        </Button>
+      </div>
+      <ListFrame
+        state={state}
+        label={t('setup.timeOffTypes.list')}
+        empty={t('setup.timeOffTypes.empty')}
+        onRetry={onChanged}
+        onSignIn={onSignIn}
+      >
+        {(items) => (
+          <Table aria-label={t('setup.timeOffTypes.list')}>
+            <TableHeader>
+              <Column isRowHeader>{t('setup.activities.code')}</Column>
+              <Column>{t('setup.activities.name')}</Column>
+              <Column>{t('setup.timeOffTypes.paid')}</Column>
+              <Column>{t('setup.status')}</Column>
+              <Column>{t('setup.action')}</Column>
+            </TableHeader>
+            <TableBody>
+              {items.map((item) => (
+                <Row key={item.code} id={item.code}>
+                  <Cell>
+                    <span className="wfm-code">{item.code}</span>
+                  </Cell>
+                  <Cell>
+                    <span className="wfm-wrap">{label(item)}</span>
+                  </Cell>
+                  <Cell>{item.isPaid ? t('setup.yes') : t('setup.no')}</Cell>
+                  <Cell>
+                    <Badge tone={item.isActive ? 'success' : 'neutral'}>
+                      {item.isActive ? t('setup.active') : t('setup.inactive')}
+                    </Badge>
+                  </Cell>
+                  <Cell>
+                    {item.builtIn ? (
+                      <span className="wfm-muted">{t('setup.activities.builtIn')}</span>
+                    ) : (
+                      <Button
+                        size="sm"
+                        isDisabled={busy === item.code}
+                        aria-label={
+                          item.isActive
+                            ? t('setup.timeOffTypes.switchOffItem', { code: item.code })
+                            : t('setup.timeOffTypes.switchOnItem', { code: item.code })
+                        }
+                        onPress={() => toggle(item)}
+                      >
+                        {item.isActive
+                          ? t('setup.timeOffTypes.switchOff')
+                          : t('setup.timeOffTypes.switchOn')}
+                      </Button>
+                    )}
+                  </Cell>
+                </Row>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </ListFrame>
+      {adding ? (
+        <TimeOffTypeDialog
+          api={api}
+          onClose={(changed) => {
+            setAdding(false);
+            if (changed) onChanged();
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function TimeOffTypeDialog({ api, onClose }: { api: WfmApi; onClose(changed: boolean): void }) {
+  const { t } = useTranslation('wfm');
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [isPaid, setIsPaid] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const form = useFormError();
+  const save = () => {
+    form.clear();
+    setSaving(true);
+    api.createTimeOffType({ code: code.trim().toUpperCase(), name, isPaid }).then(
+      (result) => {
+        saved(t('setup.timeOffTypes.saved', { code: result.code }));
+        onClose(true);
+      },
+      (failure: unknown) => {
+        setSaving(false);
+        form.fail(failure);
+      },
+    );
+  };
+  return (
+    <Dialog
+      isOpen
+      onOpenChange={(open) => (open ? undefined : onClose(false))}
+      title={t('setup.timeOffTypes.addTitle')}
+      footer={(close) => (
+        <>
+          <Button variant="secondary" onPress={close}>
+            {t('cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            isDisabled={saving || !code.trim() || !name.trim()}
+            onPress={save}
+          >
+            {t('save')}
+          </Button>
+        </>
+      )}
+    >
+      <div className="wfm-form">
+        <TextField
+          label={t('setup.activities.code')}
+          description={t('setup.timeOffTypes.codeHint')}
+          value={code}
+          maxLength={32}
+          isRequired
+          isInvalid={!!form.on('code')}
+          errorMessage={form.on('code')}
+          onChange={setCode}
+        />
+        <TextField
+          label={t('setup.activities.name')}
+          value={name}
+          maxLength={80}
+          isRequired
+          isInvalid={!!form.on('name')}
+          errorMessage={form.on('name')}
+          onChange={setName}
+        />
+        <Checkbox isSelected={isPaid} onChange={setIsPaid}>
+          {t('setup.timeOffTypes.paid')}
         </Checkbox>
         {form.banner(['code', 'name']) ? (
           <p role="alert" className="wfm-error">

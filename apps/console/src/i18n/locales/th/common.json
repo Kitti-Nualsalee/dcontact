@@ -44,7 +44,8 @@
       "webchatSettings": "Web Chat",
       "lineSettings": "LINE",
       "wfmSchedules": "ตารางกะ",
-      "wfmSetup": "ตั้งค่ากะ"
+      "wfmSetup": "ตั้งค่ากะ",
+      "wfmTimeOff": "คำขอลา"
     },
     "areas": {
       "home": "หน้าแรก",

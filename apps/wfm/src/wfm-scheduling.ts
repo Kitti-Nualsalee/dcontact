@@ -24,13 +24,16 @@ import {
   parseLaborRules,
   parseSegments,
   planShift,
+  timeOffViolations,
   type ActivityType,
   type LaborRules,
   type PlannedShift,
   type ShiftSegment,
   type Violation,
 } from './wfm-rules.js';
+import { spanInstants, type TimeOffSpan } from './wfm-time-off-rules.js';
 import {
+  addDays,
   dayNumber,
   isIanaTimezone,
   isLocalDate,
@@ -55,9 +58,17 @@ export type WfmErrorCode =
   | 'DATE_OUTSIDE_PERIOD'
   | 'SCHEDULE_PERIOD_OVERLAP'
   | 'SCHEDULE_HAS_VIOLATIONS'
-  | 'VERSION_CONFLICT';
+  | 'VERSION_CONFLICT'
+  // #1080 time off
+  | 'FORBIDDEN'
+  | 'TIME_OFF_NOT_FOUND'
+  | 'TIME_OFF_TYPE_NOT_FOUND'
+  | 'TIME_OFF_TYPE_INACTIVE'
+  | 'TIME_OFF_OVERLAP'
+  | 'TIME_OFF_NOT_OPEN'
+  | 'SELF_DECISION';
 
-export type WfmErrorKind = 'INVALID' | 'NOT_FOUND' | 'CONFLICT';
+export type WfmErrorKind = 'INVALID' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT';
 
 const ERROR_KIND: Record<WfmErrorCode, WfmErrorKind> = {
   INVALID_INPUT: 'INVALID',
@@ -76,6 +87,13 @@ const ERROR_KIND: Record<WfmErrorCode, WfmErrorKind> = {
   SCHEDULE_PERIOD_OVERLAP: 'CONFLICT',
   SCHEDULE_HAS_VIOLATIONS: 'CONFLICT',
   VERSION_CONFLICT: 'CONFLICT',
+  FORBIDDEN: 'FORBIDDEN',
+  TIME_OFF_NOT_FOUND: 'NOT_FOUND',
+  TIME_OFF_TYPE_NOT_FOUND: 'INVALID',
+  TIME_OFF_TYPE_INACTIVE: 'INVALID',
+  TIME_OFF_OVERLAP: 'CONFLICT',
+  TIME_OFF_NOT_OPEN: 'CONFLICT',
+  SELF_DECISION: 'FORBIDDEN',
 };
 
 export class WfmError extends Error {
@@ -152,9 +170,16 @@ export interface AssignmentView {
   segments: ShiftSegment[];
 }
 
+/** #1080 approved time off inside the period, so the grid can show it */
+export interface ScheduleTimeOff extends TimeOffSpan {
+  userId: string;
+  typeCode: string;
+}
+
 export interface ScheduleDetail extends ScheduleView {
   timezone: string;
   assignments: AssignmentView[];
+  timeOff: ScheduleTimeOff[];
   violations: Violation[];
 }
 
@@ -181,6 +206,8 @@ export interface MyShift {
   endUtc: string;
   templateCode: string;
   segments: { activity: string; startUtc: string; endUtc: string }[];
+  /** #1080 approved time off of the agent covers this shift: the planner still has to change it */
+  onTimeOff: boolean;
 }
 
 export const WFM_NAME_MAX = 80;
@@ -192,44 +219,44 @@ const HEAVY = { timeout: 30_000 };
 type Tx = Prisma.TransactionClient;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function record(value: unknown): Record<string, unknown> {
+export function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new WfmError('INVALID_INPUT', 'body');
   return value as Record<string, unknown>;
 }
 
-function name(value: unknown, field = 'name'): string {
+export function name(value: unknown, field = 'name'): string {
   if (typeof value !== 'string') throw new WfmError('INVALID_INPUT', field);
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > WFM_NAME_MAX) throw new WfmError('INVALID_INPUT', field);
   return trimmed;
 }
 
-function uuid(value: unknown, field: string): string {
+export function uuid(value: unknown, field: string): string {
   if (typeof value !== 'string' || !UUID.test(value)) throw new WfmError('INVALID_INPUT', field);
   return value.toLowerCase();
 }
 
-function version(value: unknown): number {
+export function version(value: unknown): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1)
     throw new WfmError('INVALID_INPUT', 'expectedVersion');
   return value;
 }
 
-function localDate(value: unknown, field: string): string {
+export function localDate(value: unknown, field: string): string {
   if (!isLocalDate(value)) throw new WfmError('INVALID_INPUT', field);
   return value;
 }
 
-const toDate = (local: string) => new Date(`${local}T00:00:00.000Z`);
-const fromDate = (date: Date) => date.toISOString().slice(0, 10);
+export const toDate = (local: string) => new Date(`${local}T00:00:00.000Z`);
+export const fromDate = (date: Date) => date.toISOString().slice(0, 10);
 
 function rethrowRule(error: unknown): never {
   if (error instanceof WfmRuleError) throw new WfmError(error.code, error.field);
   throw error;
 }
 
-function uniqueViolation(error: unknown): boolean {
+export function uniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 }
 
@@ -916,11 +943,41 @@ export class WfmScheduling {
     const userIds = [...new Set(assignments.map((assignment) => assignment.userId))];
     if (userIds.length)
       shifts.push(...(await this.publishedElsewhere(tx, schedule, userIds, paid)));
+    // #1080 approved time off of anyone in the period (a day either side for night shifts)
+    const leave = await tx.wfmTimeOffRequest.findMany({
+      where: {
+        status: 'APPROVED',
+        startDate: { lte: toDate(addDays(fromDate(schedule.periodEnd), 1)) },
+        endDate: { gte: toDate(addDays(fromDate(schedule.periodStart), -1)) },
+      },
+      orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
+    });
+    const timeOff: ScheduleTimeOff[] = leave.map((row) => ({
+      userId: row.userId,
+      typeCode: row.typeCode,
+      startDate: fromDate(row.startDate),
+      endDate: fromDate(row.endDate),
+      startLocal: row.startLocal,
+      endLocal: row.endLocal,
+    }));
+    const offInstants = timeOff.map((item) => ({
+      userId: item.userId,
+      ...spanInstants(item, site.timezone),
+    }));
     return {
       ...scheduleView(schedule),
       timezone: site.timezone,
       assignments,
-      violations: findViolations(shifts, rules),
+      timeOff,
+      violations: [
+        ...findViolations(shifts, rules),
+        ...timeOffViolations(shifts, offInstants),
+      ].sort(
+        (left, right) =>
+          left.dateLocal.localeCompare(right.dateLocal) ||
+          left.userId.localeCompare(right.userId) ||
+          left.code.localeCompare(right.code),
+      ),
     };
   }
 
@@ -991,9 +1048,32 @@ export class WfmScheduling {
         where: { instanceId: { in: instances.map((instance) => instance.id) } },
         orderBy: [{ startUtc: 'asc' }, { id: 'asc' }],
       });
+      const leave = await tx.wfmTimeOffRequest.findMany({
+        where: {
+          userId: actor.userId,
+          status: 'APPROVED',
+          endDate: { gte: toDate(addDays(fromDate(from), -1)) },
+          startDate: { lte: toDate(addDays(fromDate(to), 1)) },
+        },
+      });
       return instances.map((instance) => {
         const site = sites.get(instance.siteId)!;
+        const onTimeOff = leave.some((row) => {
+          const span = spanInstants(
+            {
+              startDate: fromDate(row.startDate),
+              endDate: fromDate(row.endDate),
+              startLocal: row.startLocal,
+              endLocal: row.endLocal,
+            },
+            site.timezone,
+          );
+          return (
+            span.startMs < instance.endUtc.getTime() && instance.startUtc.getTime() < span.endMs
+          );
+        });
         return {
+          onTimeOff,
           id: instance.id,
           siteId: site.id,
           siteName: site.name,
