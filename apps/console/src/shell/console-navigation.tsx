@@ -23,6 +23,7 @@ const VIEWS = new Set([
   'qm-forms',
   'wfm-schedules',
   'wfm-time-off',
+  'wfm-adherence',
   'wfm-setup',
   'governance',
   'journeys',

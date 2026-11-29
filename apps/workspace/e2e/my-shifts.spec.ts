@@ -128,6 +128,21 @@ async function open(page: Page, options: { enabled?: boolean; failFirst?: boolea
     );
     return route.fulfill({ json: { items, serverTime: new Date().toISOString() } });
   });
+  await page.route('**/api/v1/wfm/my-adherence', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            siteName: 'HQ',
+            dateLocal: '2027-01-04',
+            adherencePct: 81.5,
+            conformancePct: 98,
+            exceptions: [{ startUtc: '2027-01-04T02:00:00Z', endUtc: '2027-01-04T02:20:00Z' }],
+          },
+        ],
+      },
+    }),
+  );
   await page.route('**/api/v1/wfm/time-off-types', (route) =>
     route.fulfill({
       json: {
@@ -231,6 +246,15 @@ test('the Agent sees the shift under way, the next one with its parts, and the t
       start: '10:00',
       end: '19:00',
       zone: 'Asia/Singapore',
+    }),
+  );
+  // #1080 the last days of adherence sit under the shifts
+  const adherence = page.getByRole('region', { name: th('workspace:adherence.title') });
+  await expect(adherence).toContainText(th('workspace:adherence.pct', { value: 81.5 }));
+  await expect(adherence).toContainText(
+    th('workspace:adherence.meta', {
+      conformance: th('workspace:adherence.pct', { value: 98 }),
+      count: 1,
     }),
   );
   await evidence(page, 'my-shifts');

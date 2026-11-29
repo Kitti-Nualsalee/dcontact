@@ -227,6 +227,52 @@ async function mock(page: Page, server: Server) {
       });
       return route.fulfill({ json: item });
     }
+    if (path === '/adherence')
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              userId: MALEE,
+              userName: 'Malee Jaidee',
+              siteId: SITE,
+              siteName: 'HQ',
+              dateLocal: '2027-01-05',
+              scheduledSec: 32400,
+              adherentSec: 26244,
+              workedSec: 32400,
+              adherencePct: 81,
+              conformancePct: 100,
+              exceptions: [
+                {
+                  startUtc: '2027-01-05T02:00:00Z',
+                  endUtc: '2027-01-05T02:20:00Z',
+                  expectedActivity: 'WORK',
+                  actualState: null,
+                },
+              ],
+            },
+            {
+              userId: ANAN,
+              userName: 'Anan Thongdee',
+              siteId: SITE,
+              siteName: 'HQ',
+              dateLocal: '2027-01-05',
+              scheduledSec: 32400,
+              adherentSec: 32400,
+              workedSec: 32400,
+              adherencePct: 100,
+              conformancePct: 100,
+              exceptions: [],
+            },
+          ],
+        },
+      });
+    if (path === '/adherence-settings' && method === 'GET')
+      return route.fulfill({
+        json: { graceSec: 180, exceptionMinSec: 300, version: null, reasonMap: [] },
+      });
+    if (path === '/adherence-settings' && method === 'PUT')
+      return route.fulfill({ json: { ...body, version: 1 } });
     return route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } });
   });
 }
@@ -539,4 +585,58 @@ test('a Supervisor approves time off after seeing the published shift it covers;
     new RegExp(th('wfm:schedules.cellTimeOff').replace(/[()]/g, '\\$&')),
   );
   await evidence(page, 'wfm-grid-time-off');
+});
+
+test('adherence lists the person furthest off first and shows their stretches; settings save the reason map', async ({
+  page,
+}) => {
+  const server = seeded();
+  await mock(page, server);
+  await page.goto('/?view=wfm-adherence&tenant=demo');
+  await expect(
+    page.getByRole('heading', { level: 1, name: th('wfm:adherence.title') }),
+  ).toBeVisible();
+  const people = page.getByRole('grid', { name: th('wfm:adherence.peopleTitle') });
+  await expect(people.getByRole('row').nth(1)).toContainText('Malee Jaidee');
+  await expect(people.getByRole('row').nth(1)).toContainText(
+    th('wfm:adherence.pct', { value: 81 }),
+  );
+  await page
+    .getByRole('button', {
+      // the date is formatted by the browser: match the start of the name
+      name: new RegExp(
+        `^${th('wfm:adherence.openExceptions', { name: 'Malee Jaidee', date: '' }).trim()}`,
+      ),
+    })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(
+    th('wfm:adherence.expectedActual', {
+      expected: th('wfm:activity.WORK'),
+      actual: th('wfm:adherence.state.NONE'),
+    }),
+  );
+  await evidence(page, 'wfm-adherence');
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations).toEqual([]);
+  await page.keyboard.press('Escape');
+
+  await page.goto('/?view=wfm-setup&tenant=demo');
+  await page.getByRole('tab', { name: th('wfm:adherence.settings.tab') }).click();
+  await page.getByLabel(th('wfm:adherence.settings.grace')).fill('2');
+  await page.getByRole('button', { name: th('wfm:adherence.settings.addRow') }).click();
+  await page.getByLabel(th('wfm:adherence.settings.reasonCode')).fill('coffee');
+  await page.getByRole('button', { name: th('wfm:adherence.settings.save') }).click();
+  // this harness has no toast region: wait for the request instead
+  await expect.poll(() => server.writes.at(-1)?.path).toBe('/adherence-settings');
+  expect(server.writes.at(-1)).toEqual({
+    method: 'PUT',
+    path: '/adherence-settings',
+    body: {
+      expectedVersion: null,
+      graceSec: 120,
+      exceptionMinSec: 300,
+      reasonMap: [{ reasonCode: 'COFFEE', activityCode: 'BREAK' }],
+    },
+  });
 });

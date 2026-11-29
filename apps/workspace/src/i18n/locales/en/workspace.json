@@ -844,5 +844,10 @@
       "forbidden": "This account can't ask for time off here. Contact your team lead.",
       "failed": "Couldn't complete this. Try again."
     }
+  },
+  "adherence": {
+    "title": "Adherence, last 7 days",
+    "pct": "{{value}}%",
+    "meta": "Conformance {{conformance}} · {{count}} stretches out"
   }
 }

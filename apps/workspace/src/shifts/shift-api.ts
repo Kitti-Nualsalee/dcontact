@@ -75,8 +75,18 @@ export class ShiftApiError extends AgentApiError {
   }
 }
 
+/** #1080 one day of the Agent's own adherence, computed by the WFM service */
+export interface MyAdherenceDay {
+  siteName: string;
+  dateLocal: string;
+  adherencePct: number | null;
+  conformancePct: number | null;
+  exceptions: { startUtc: string; endUtc: string }[];
+}
+
 export interface ShiftApi {
   myShifts(): Promise<MyShiftList>;
+  myAdherence(): Promise<{ items: MyAdherenceDay[] }>;
   timeOffTypes(): Promise<{ items: TimeOffType[] }>;
   myTimeOff(): Promise<{ items: TimeOffRequest[] }>;
   requestTimeOff(input: TimeOffInput): Promise<TimeOffRequest>;
@@ -112,6 +122,7 @@ export function createShiftApi(send: Send): ShiftApi {
       if (!Array.isArray(list.items)) throw new Error('Invalid shift response');
       return list;
     },
+    myAdherence: () => call('/my-adherence'),
     timeOffTypes: () => call('/time-off-types'),
     myTimeOff: () => call('/my-time-off'),
     requestTimeOff: (input) => post('/my-time-off', input),
