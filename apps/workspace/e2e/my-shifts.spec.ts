@@ -95,7 +95,11 @@ function shifts() {
 }
 
 async function open(page: Page, options: { enabled?: boolean; failFirst?: boolean } = {}) {
-  const server = { requests: 0 };
+  const server = {
+    requests: 0,
+    timeOff: [] as Record<string, unknown>[],
+    sent: [] as Record<string, unknown>[],
+  };
   await page.route('**/api/v1/me/navigation', (route) => route.fulfill({ json: navigation }));
   await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
     route.fulfill({
@@ -118,7 +122,65 @@ async function open(page: Page, options: { enabled?: boolean; failFirst?: boolea
     server.requests += 1;
     if (options.failFirst && server.requests === 1)
       return route.fulfill({ status: 503, json: { code: 'WFM_REQUEST_FAILED' } });
-    return route.fulfill({ json: { items: shifts(), serverTime: new Date().toISOString() } });
+    const approved = server.timeOff.some((item) => item.status === 'APPROVED');
+    const items = shifts().map((shift) =>
+      shift.id === 'shift-tomorrow' ? { ...shift, onTimeOff: approved } : shift,
+    );
+    return route.fulfill({ json: { items, serverTime: new Date().toISOString() } });
+  });
+  await page.route('**/api/v1/wfm/my-adherence', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            siteName: 'HQ',
+            dateLocal: '2027-01-04',
+            adherencePct: 81.5,
+            conformancePct: 98,
+            exceptions: [{ startUtc: '2027-01-04T02:00:00Z', endUtc: '2027-01-04T02:20:00Z' }],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/v1/wfm/time-off-types', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { code: 'ANNUAL', name: 'Annual leave', isPaid: true, isActive: true, builtIn: true },
+          { code: 'SICK', name: 'Sick leave', isPaid: true, isActive: true, builtIn: true },
+          { code: 'STUDY', name: 'Study leave', isPaid: false, isActive: true, builtIn: false },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/v1/wfm/my-time-off', (route) => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      server.sent.push(body);
+      const created = {
+        id: `off-${server.timeOff.length + 1}`,
+        startLocal: null,
+        endLocal: null,
+        note: null,
+        ...body,
+        status: 'PENDING',
+        version: 1,
+        createdAt: new Date().toISOString(),
+        decidedAt: null,
+        decidedByName: null,
+        decisionNote: null,
+      };
+      server.timeOff.push(created);
+      return route.fulfill({ status: 201, json: created });
+    }
+    return route.fulfill({ json: { items: server.timeOff } });
+  });
+  await page.route('**/api/v1/wfm/my-time-off/*/cancel', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2);
+    const item = server.timeOff.find((entry) => entry.id === id)!;
+    Object.assign(item, { status: 'CANCELLED', version: Number(item.version) + 1 });
+    return route.fulfill({ json: item });
   });
   await page.goto('/?tenant=demo');
   await expect(page.getByText('Somying Jaidee')).toBeVisible();
@@ -186,6 +248,16 @@ test('the Agent sees the shift under way, the next one with its parts, and the t
       zone: 'Asia/Singapore',
     }),
   );
+  // #1080 the last days of adherence sit under the shifts
+  const adherence = page.getByRole('region', { name: th('workspace:adherence.title') });
+  await expect(adherence).toContainText(th('workspace:adherence.pct', { value: 81.5 }));
+  await expect(adherence).toContainText(th('workspace:adherence.low'));
+  await expect(adherence).toContainText(
+    th('workspace:adherence.meta', {
+      conformance: th('workspace:adherence.pct', { value: 98 }),
+      count: 1,
+    }),
+  );
   await evidence(page, 'my-shifts');
   const axe = await new AxeBuilder({ page }).include('.aw-v3-list').analyze();
   expect(axe.violations).toEqual([]);
@@ -208,4 +280,75 @@ test('a failed load says so and loads again on request', async ({ page }) => {
   await expect(page.getByText(th('workspace:shifts.loadFailed'))).toBeVisible();
   await page.getByRole('button', { name: th('workspace:shifts.retry') }).click();
   await expect(page.locator('.aw-shift-item')).toHaveCount(3);
+});
+
+test('the Agent asks for part of a day off, sees the decision, and can take an approved request back', async ({
+  page,
+}) => {
+  const server = await open(page);
+  await shiftsTab(page).click();
+  await expect(page.getByText(th('workspace:timeOff.empty'))).toBeVisible();
+  await page.getByRole('button', { name: th('workspace:timeOff.ask') }).click();
+  const form = page.getByRole('form', { name: th('workspace:timeOff.formLabel') });
+  // the first field takes focus when the form opens
+  await expect(form.getByRole('button').first()).toBeFocused();
+  // the checkbox input is visually hidden by React Aria: press its label
+  await form.getByText(th('workspace:timeOff.partOfDay')).click();
+  await form.getByLabel(th('workspace:timeOff.date')).fill('2027-01-05');
+  await form.getByLabel(th('workspace:timeOff.startTime')).fill('17:00');
+  await form.getByLabel(th('workspace:timeOff.endTime')).fill('13:00');
+  await form.getByRole('button', { name: th('workspace:timeOff.send') }).click();
+  // the end before the start is caught here; nothing is sent
+  await expect(form.getByText(th('workspace:timeOff.error.invalid'))).toBeVisible();
+  expect(server.sent).toEqual([]);
+  await form.getByLabel(th('workspace:timeOff.endTime')).fill('18:00');
+  await form.getByLabel(th('workspace:timeOff.note')).fill('Doctor');
+  await form.getByRole('button', { name: th('workspace:timeOff.send') }).click();
+  await expect(form).toBeHidden();
+  expect(server.sent).toEqual([
+    {
+      typeCode: 'ANNUAL',
+      startDate: '2027-01-05',
+      endDate: '2027-01-05',
+      startLocal: '17:00',
+      endLocal: '18:00',
+      note: 'Doctor',
+    },
+  ]);
+  const requests = page.getByRole('list', { name: th('workspace:timeOff.listLabel') });
+  await expect(requests.getByRole('listitem')).toHaveCount(1);
+  await expect(requests).toContainText(th('workspace:timeOff.status.PENDING'));
+  await expect(requests).toContainText(th('workspace:timeOff.types.ANNUAL'));
+
+  // the team lead approves it elsewhere; the next read shows the decision and the shift it covers
+  Object.assign(server.timeOff[0]!, {
+    status: 'APPROVED',
+    version: 2,
+    decidedByName: 'Somchai Lead',
+    decidedAt: new Date().toISOString(),
+  });
+  await page.getByRole('tab', { name: th('workspace:layout.list.open', { count: 0 }) }).click();
+  await shiftsTab(page).click();
+  await expect(requests).toContainText(th('workspace:timeOff.status.APPROVED'));
+  await expect(requests).toContainText(th('workspace:timeOff.decidedBy', { name: 'Somchai Lead' }));
+  await expect(
+    page
+      .locator('.aw-shift-item')
+      .filter({ has: page.getByText(th('workspace:shifts.onTimeOff'), { exact: true }) }),
+  ).toHaveCount(1);
+  await evidence(page, 'my-time-off');
+  const axe = await new AxeBuilder({ page }).include('.aw-v3-list').analyze();
+  expect(axe.violations).toEqual([]);
+
+  // by keyboard: the floating device-test chip sits over the bottom of the list at this size
+  const cancel = requests.getByRole('button', { name: new RegExp(th('workspace:timeOff.cancel')) });
+  await cancel.focus();
+  await page.keyboard.press('Enter');
+  // cancelling is confirmed in place; focus moves to "keep it"
+  await expect(requests.getByRole('button', { name: th('workspace:timeOff.keep') })).toBeFocused();
+  const confirm = requests.getByRole('button', { name: th('workspace:timeOff.confirmCancel') });
+  await confirm.focus();
+  await page.keyboard.press('Enter');
+  await expect(requests).toContainText(th('workspace:timeOff.status.CANCELLED'));
+  await expect(page.getByRole('heading', { name: th('workspace:timeOff.title') })).toBeFocused();
 });

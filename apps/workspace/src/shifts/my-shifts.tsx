@@ -1,6 +1,6 @@
 /**
  * #1073 the "My shifts" tab of the work list: the Agent's published shifts for the next four weeks, by week,
- * in the Agent's own time zone. Read-only in round one (no swap, no time-off). The parent (WorkspaceApp)
+ * in the Agent's own time zone. Read-only (no swap); time off is asked for in `time-off-panel.tsx`. The parent (WorkspaceApp)
  * owns the data; this file only shows it.
  */
 import { Button, StatusChip } from '@d-contact/ui-react';
@@ -81,6 +81,9 @@ export function MyShifts({ items, status, now, locale, onRetry, timeZone = viewe
             <StatusChip status="accent">{t('shifts.next')}</StatusChip>
           ) : phase === 'ended' ? (
             <StatusChip status="neutral">{t('shifts.ended')}</StatusChip>
+          ) : null}
+          {shift.onTimeOff ? (
+            <StatusChip status="attention">{t('shifts.onTimeOff')}</StatusChip>
           ) : null}
         </div>
         <span className="aw-shift-time">

@@ -27,10 +27,18 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
-import { WfmError, type WfmActor, type WfmScheduling } from '@d-contact/wfm';
+import {
+  WfmError,
+  type WfmActor,
+  type WfmAdherence,
+  type WfmScheduling,
+  type WfmTimeOff,
+} from '@d-contact/wfm';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 
 export const WFM_SCHEDULING = Symbol('WFM_SCHEDULING');
+export const WFM_TIME_OFF = Symbol('WFM_TIME_OFF');
+export const WFM_ADHERENCE = Symbol('WFM_ADHERENCE');
 
 const logger = new Logger('WfmScheduling');
 
@@ -53,6 +61,8 @@ export function wfmHttpError(error: unknown, correlationId?: string): HttpExcept
     switch (error.kind) {
       case 'INVALID':
         return new BadRequestException(body);
+      case 'FORBIDDEN':
+        return new ForbiddenException(body);
       case 'NOT_FOUND':
         return new NotFoundException(body);
       case 'CONFLICT':
@@ -78,7 +88,133 @@ export function wfmHttpError(error: unknown, correlationId?: string): HttpExcept
 
 @Controller('api/v1/wfm')
 export class WfmController {
-  constructor(@Inject(WFM_SCHEDULING) private readonly wfm: WfmScheduling) {}
+  constructor(
+    @Inject(WFM_SCHEDULING) private readonly wfm: WfmScheduling,
+    @Inject(WFM_TIME_OFF) private readonly timeOff: WfmTimeOff,
+    @Inject(WFM_ADHERENCE) private readonly adherence: WfmAdherence,
+  ) {}
+
+  // ───────── #1080 adherence: computed by the WFM service, read here ─────────
+
+  @Get('my-adherence')
+  @GatewayRoles('agent', 'supervisor', 'admin')
+  @Header('Cache-Control', 'no-store')
+  async myAdherence(@Req() request: AuthenticatedGatewayRequest) {
+    return this.run(request, async (actor) => ({ items: await this.adherence.myDays(actor) }));
+  }
+
+  @Get('adherence')
+  @GatewayRoles('supervisor', 'admin')
+  @Header('Cache-Control', 'no-store')
+  async teamAdherence(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.run(request, async (actor) => ({
+      items: await this.adherence.teamDays(actor, { from, to }),
+    }));
+  }
+
+  @Get('adherence-settings')
+  @GatewayRoles('admin')
+  @Header('Cache-Control', 'no-store')
+  async adherenceSettings(@Req() request: AuthenticatedGatewayRequest) {
+    return this.run(request, (actor) => this.adherence.settings(actor));
+  }
+
+  @Put('adherence-settings')
+  @GatewayRoles('admin')
+  async saveAdherenceSettings(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
+    return this.run(request, (actor) => this.adherence.saveSettings(actor, body));
+  }
+
+  // ───────── #1080 time off: own requests (agents and supervisors ask; admins only read) ─────────
+
+  @Get('time-off-types')
+  @GatewayRoles('agent', 'supervisor', 'admin')
+  @Header('Cache-Control', 'no-store')
+  async timeOffTypes(@Req() request: AuthenticatedGatewayRequest) {
+    return this.run(request, async (actor) => ({ items: await this.timeOff.listTypes(actor) }));
+  }
+
+  @Post('time-off-types')
+  @HttpCode(201)
+  @GatewayRoles('admin')
+  async createTimeOffType(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
+    return this.run(request, (actor) => this.timeOff.createType(actor, body));
+  }
+
+  @Patch('time-off-types/:code')
+  @GatewayRoles('admin')
+  async setTimeOffTypeActive(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('code') code: string,
+    @Body() body: unknown,
+  ) {
+    return this.run(request, (actor) => this.timeOff.setTypeActive(actor, code, body));
+  }
+
+  @Get('my-time-off')
+  @GatewayRoles('agent', 'supervisor', 'admin')
+  @Header('Cache-Control', 'no-store')
+  async myTimeOff(@Req() request: AuthenticatedGatewayRequest) {
+    return this.run(request, async (actor) => ({ items: await this.timeOff.myRequests(actor) }));
+  }
+
+  @Post('my-time-off')
+  @HttpCode(201)
+  @GatewayRoles('agent', 'supervisor')
+  async requestTimeOff(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
+    return this.run(request, (actor) => this.timeOff.request(actor, body));
+  }
+
+  @Post('my-time-off/:timeOffId/cancel')
+  @HttpCode(200)
+  @GatewayRoles('agent', 'supervisor')
+  async cancelTimeOff(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('timeOffId') timeOffId: string,
+    @Body() body: unknown,
+  ) {
+    return this.run(request, (actor) => this.timeOff.cancel(actor, timeOffId, body));
+  }
+
+  // ───────── #1080 time off: deciding (the team's Supervisor or an Admin, checked in the database) ─────────
+
+  @Get('time-off-requests')
+  @GatewayRoles('supervisor', 'admin')
+  @Header('Cache-Control', 'no-store')
+  async timeOffRequests(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Query('status') status?: string,
+  ) {
+    return this.run(request, async (actor) => ({
+      items: await this.timeOff.listForDecision(actor, status),
+    }));
+  }
+
+  @Post('time-off-requests/:timeOffId/approve')
+  @HttpCode(200)
+  @GatewayRoles('supervisor', 'admin')
+  async approveTimeOff(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('timeOffId') timeOffId: string,
+    @Body() body: unknown,
+  ) {
+    return this.run(request, (actor) => this.timeOff.decide(actor, timeOffId, 'APPROVED', body));
+  }
+
+  @Post('time-off-requests/:timeOffId/reject')
+  @HttpCode(200)
+  @GatewayRoles('supervisor', 'admin')
+  async rejectTimeOff(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('timeOffId') timeOffId: string,
+    @Body() body: unknown,
+  ) {
+    return this.run(request, (actor) => this.timeOff.decide(actor, timeOffId, 'REJECTED', body));
+  }
 
   /** the caller's own published shifts, now to four weeks ahead */
   @Get('my-shifts')

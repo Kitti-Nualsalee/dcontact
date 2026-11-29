@@ -7575,3 +7575,97 @@ model WfmShiftSegment {
   @@index([tenantId, instanceId, startUtc], map: "wfm_shift_segments_instance_idx")
   @@map("wfm_shift_segments")
 }
+
+// ─────────────────────── WFM W2 (#1080): time off ───────────────────────
+
+model WfmTimeOffType {
+  id        String   @id @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  code      String
+  name      String
+  isPaid    Boolean  @map("is_paid")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+
+  @@unique([tenantId, code], map: "wfm_time_off_types_tenant_id_code_key")
+  @@map("wfm_time_off_types")
+}
+
+/// Wall clock dates/times of the agent; read in each site's time zone when a schedule is checked
+model WfmTimeOffRequest {
+  id              String    @id @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  typeCode        String    @map("type_code")
+  startDate       DateTime  @map("start_date") @db.Date
+  endDate         DateTime  @map("end_date") @db.Date
+  startLocal      String?   @map("start_local")
+  endLocal        String?   @map("end_local")
+  note            String?
+  status          String    @default("PENDING")
+  version         Int       @default(1)
+  decidedByUserId String?   @map("decided_by_user_id") @db.Uuid
+  decidedAt       DateTime? @map("decided_at") @db.Timestamptz
+  decisionNote    String?   @map("decision_note")
+  cancelledAt     DateTime? @map("cancelled_at") @db.Timestamptz
+  createdAt       DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@unique([tenantId, id], map: "wfm_time_off_requests_tenant_id_id_key")
+  @@index([tenantId, userId, startDate], map: "wfm_time_off_requests_user_idx")
+  @@index([tenantId, status, startDate], map: "wfm_time_off_requests_status_idx")
+  @@map("wfm_time_off_requests")
+}
+
+// ─────────────────────── WFM W2 (#1080): daily adherence ───────────────────────
+
+model WfmAdherenceSettings {
+  tenantId        String   @id @map("tenant_id") @db.Uuid
+  graceSec        Int      @map("grace_sec")
+  exceptionMinSec Int      @map("exception_min_sec")
+  version         Int      @default(1)
+  updatedAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@map("wfm_adherence_settings")
+}
+
+model WfmStateActivityMap {
+  id           String @id @db.Uuid
+  tenantId     String @map("tenant_id") @db.Uuid
+  reasonCode   String @map("reason_code")
+  activityCode String @map("activity_code")
+
+  @@unique([tenantId, reasonCode], map: "wfm_state_activity_map_reason_key")
+  @@map("wfm_state_activity_map")
+}
+
+model WfmAdherenceDaily {
+  tenantId       String   @map("tenant_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  siteId         String   @map("site_id") @db.Uuid
+  dateLocal      DateTime @map("date_local") @db.Date
+  scheduledSec   Int      @map("scheduled_sec")
+  adherentSec    Int      @map("adherent_sec")
+  workedSec      Int      @map("worked_sec")
+  exceptionCount Int      @default(0) @map("exception_count")
+  computedAt     DateTime @default(dbgenerated("clock_timestamp()")) @map("computed_at") @db.Timestamptz
+
+  @@id([tenantId, userId, siteId, dateLocal])
+  @@index([tenantId, dateLocal], map: "wfm_adherence_daily_date_idx")
+  @@map("wfm_adherence_daily")
+}
+
+model WfmAdherenceException {
+  id               String   @id @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  siteId           String   @map("site_id") @db.Uuid
+  dateLocal        DateTime @map("date_local") @db.Date
+  startUtc         DateTime @map("start_utc") @db.Timestamptz
+  endUtc           DateTime @map("end_utc") @db.Timestamptz
+  expectedActivity String   @map("expected_activity")
+  actualState      String?  @map("actual_state")
+
+  @@index([tenantId, userId, dateLocal, startUtc], map: "wfm_adherence_exceptions_day_idx")
+  @@map("wfm_adherence_exceptions")
+}

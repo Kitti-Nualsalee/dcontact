@@ -26,6 +26,7 @@ interface Server {
   templates: Json[];
   schedules: Json[];
   assignments: Json[];
+  timeOff: Json[];
   writes: { method: string; path: string; body: Json }[];
 }
 
@@ -36,6 +37,7 @@ function seeded(): Server {
     templates: [],
     schedules: [],
     assignments: [],
+    timeOff: [],
     writes: [],
   };
 }
@@ -79,6 +81,16 @@ function detail(server: Server) {
     ...schedule,
     timezone: 'Asia/Bangkok',
     assignments: server.assignments,
+    timeOff: server.timeOff
+      .filter((item) => item.status === 'APPROVED')
+      .map(({ userId, typeCode, startDate, endDate, startLocal, endLocal }) => ({
+        userId,
+        typeCode,
+        startDate,
+        endDate,
+        startLocal,
+        endLocal,
+      })),
     violations: violations(server),
   };
 }
@@ -185,6 +197,82 @@ async function mock(page: Page, server: Server) {
       });
       return route.fulfill({ json: detail(server) });
     }
+    if (path === '/time-off-types')
+      return route.fulfill({
+        json: {
+          items: [
+            { code: 'ANNUAL', name: 'Annual leave', isPaid: true, isActive: true, builtIn: true },
+            { code: 'SICK', name: 'Sick leave', isPaid: true, isActive: true, builtIn: true },
+          ],
+        },
+      });
+    if (path === '/time-off-requests' && method === 'GET') {
+      const status = url.searchParams.get('status') ?? 'PENDING';
+      return route.fulfill({
+        json: {
+          items: server.timeOff.filter((item) => status === 'ALL' || item.status === status),
+        },
+      });
+    }
+    const decision = /^\/time-off-requests\/([^/]+)\/(approve|reject)$/.exec(path);
+    if (decision) {
+      const item = server.timeOff.find((entry) => entry.id === decision[1])!;
+      if (body.expectedVersion !== item.version)
+        return route.fulfill({ status: 409, json: { code: 'VERSION_CONFLICT' } });
+      Object.assign(item, {
+        status: decision[2] === 'approve' ? 'APPROVED' : 'REJECTED',
+        version: item.version + 1,
+        decidedByName: 'Admin',
+        decisionNote: body.note ?? null,
+      });
+      return route.fulfill({ json: item });
+    }
+    if (path === '/adherence')
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              userId: MALEE,
+              userName: 'Malee Jaidee',
+              siteId: SITE,
+              siteName: 'HQ',
+              dateLocal: '2027-01-05',
+              scheduledSec: 32400,
+              adherentSec: 26244,
+              workedSec: 32400,
+              adherencePct: 81,
+              conformancePct: 100,
+              exceptions: [
+                {
+                  startUtc: '2027-01-05T02:00:00Z',
+                  endUtc: '2027-01-05T02:20:00Z',
+                  expectedActivity: 'WORK',
+                  actualState: null,
+                },
+              ],
+            },
+            {
+              userId: ANAN,
+              userName: 'Anan Thongdee',
+              siteId: SITE,
+              siteName: 'HQ',
+              dateLocal: '2027-01-05',
+              scheduledSec: 32400,
+              adherentSec: 32400,
+              workedSec: 32400,
+              adherencePct: 100,
+              conformancePct: 100,
+              exceptions: [],
+            },
+          ],
+        },
+      });
+    if (path === '/adherence-settings' && method === 'GET')
+      return route.fulfill({
+        json: { graceSec: 180, exceptionMinSec: 300, version: null, reasonMap: [] },
+      });
+    if (path === '/adherence-settings' && method === 'PUT')
+      return route.fulfill({ json: { ...body, version: 1 } });
     return route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } });
   });
 }
@@ -381,4 +469,186 @@ test('the Admin plans a week by hand, fixes the rule problem and publishes', asy
     body: { expectedVersion: 3 },
   });
   await evidence(page, 'wfm-schedule-published');
+});
+
+test('a Supervisor approves time off after seeing the published shift it covers; the grid shows it', async ({
+  page,
+}) => {
+  const server = seeded();
+  server.sites.push({
+    id: SITE,
+    version: 1,
+    name: 'HQ',
+    timezone: 'Asia/Bangkok',
+    laborRuleSetId: null,
+    isActive: true,
+  });
+  server.schedules.push({
+    id: SCHEDULE,
+    siteId: SITE,
+    name: 'Week 1',
+    periodStart: '2027-01-04',
+    periodEnd: '2027-01-10',
+    status: 'PUBLISHED',
+    version: 2,
+    publishedVersion: 2,
+    publishedAt: '2027-01-01T00:00:00.000Z',
+    hasUnpublishedChanges: false,
+  });
+  server.timeOff.push(
+    {
+      id: 'off-1',
+      userId: MALEE,
+      userName: 'Malee Jaidee',
+      teamId: 'team-1',
+      typeCode: 'ANNUAL',
+      startDate: '2027-01-05',
+      endDate: '2027-01-06',
+      startLocal: null,
+      endLocal: null,
+      note: 'Family trip',
+      status: 'PENDING',
+      version: 1,
+      createdAt: '2027-01-01T00:00:00.000Z',
+      decidedAt: null,
+      decidedByName: null,
+      decisionNote: null,
+      impact: {
+        publishedShifts: [{ dateLocal: '2027-01-05', siteName: 'HQ', templateCode: 'D1' }],
+        teamAlsoOff: 1,
+      },
+    },
+    {
+      id: 'off-2',
+      userId: ANAN,
+      userName: 'Anan Thongdee',
+      teamId: 'team-1',
+      typeCode: 'SICK',
+      startDate: '2027-01-07',
+      endDate: '2027-01-07',
+      startLocal: '13:00',
+      endLocal: '17:00',
+      note: null,
+      status: 'PENDING',
+      version: 1,
+      createdAt: '2027-01-01T00:00:00.000Z',
+      decidedAt: null,
+      decidedByName: null,
+      decisionNote: null,
+      impact: { publishedShifts: [], teamAlsoOff: 0 },
+    },
+  );
+  await mock(page, server);
+  await page.goto('/?view=wfm-time-off&tenant=demo');
+  await expect(
+    page.getByRole('heading', { level: 1, name: th('wfm:timeOff.title') }),
+  ).toBeVisible();
+  const malee = page.getByRole('row', { name: /Malee Jaidee/ });
+  await expect(malee).toContainText(th('wfm:timeOff.impactShifts', { count: 1 }));
+  await expect(malee).toContainText(th('wfm:timeOff.impactTeam', { count: 1 }));
+  await expect(page.getByRole('row', { name: /Anan Thongdee/ })).toContainText(
+    th('wfm:timeOff.impactNoShifts'),
+  );
+
+  await page
+    .getByRole('button', {
+      name: th('wfm:timeOff.approveItem', { name: 'Malee Jaidee' }),
+      exact: true,
+    })
+    .click();
+  const dialog = page.getByRole('dialog', {
+    name: th('wfm:timeOff.approveTitle', { name: 'Malee Jaidee' }),
+  });
+  await expect(dialog).toContainText(th('wfm:timeOff.impactWarning', { count: 1 }));
+  await dialog.getByLabel(th('wfm:timeOff.decisionNote')).fill('Enjoy');
+  await evidence(page, 'wfm-time-off-approve');
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations).toEqual([]);
+  await dialog.getByRole('button', { name: th('wfm:timeOff.approve'), exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(server.writes.at(-1)).toEqual({
+    method: 'POST',
+    path: '/time-off-requests/off-1/approve',
+    body: { expectedVersion: 1, note: 'Enjoy' },
+  });
+  // the pending list no longer has it
+  await expect(page.getByRole('row', { name: /Malee Jaidee/ })).toHaveCount(0);
+
+  // the planner opens the schedule: the two days show as off, and the shift left on one of them says so too
+  server.assignments.push({
+    userId: MALEE,
+    dateLocal: '2027-01-05',
+    templateId: DAY,
+    templateCode: 'D1',
+    startLocal: '09:00',
+    durationMin: 540,
+    segments: [],
+  });
+  await page.goto('/?view=wfm-schedules&tenant=demo');
+  await page
+    .getByRole('button', { name: th('wfm:schedules.openItem', { name: 'Week 1' }) })
+    .click();
+  const grid = page.getByRole('grid');
+  await expect(grid.locator('[data-time-off]')).toHaveCount(2);
+  await expect(grid.locator('[data-time-off]').first()).toHaveAccessibleName(
+    new RegExp(th('wfm:schedules.cellTimeOff').replace(/[()]/g, '\\$&')),
+  );
+  await expect(grid.locator('[data-time-off]').first()).toHaveText(
+    `D1${th('wfm:schedules.offMark')}`,
+  );
+  await evidence(page, 'wfm-grid-time-off');
+});
+
+test('adherence lists the person furthest off first and shows their stretches; settings save the reason map', async ({
+  page,
+}) => {
+  const server = seeded();
+  await mock(page, server);
+  await page.goto('/?view=wfm-adherence&tenant=demo');
+  await expect(
+    page.getByRole('heading', { level: 1, name: th('wfm:adherence.title') }),
+  ).toBeVisible();
+  const people = page.getByRole('grid', { name: th('wfm:adherence.peopleTitle') });
+  await expect(people.getByRole('row').nth(1)).toContainText('Malee Jaidee');
+  await expect(people.getByRole('row').nth(1)).toContainText(
+    th('wfm:adherence.pct', { value: 81 }),
+  );
+  await page
+    .getByRole('button', {
+      // the date is formatted by the browser: match the start of the name
+      name: new RegExp(
+        `^${th('wfm:adherence.openExceptions', { name: 'Malee Jaidee', date: '' }).trim()}`,
+      ),
+    })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(
+    th('wfm:adherence.expectedActual', {
+      expected: th('wfm:activity.WORK'),
+      actual: th('wfm:adherence.state.NONE'),
+    }),
+  );
+  await evidence(page, 'wfm-adherence');
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations).toEqual([]);
+  await page.keyboard.press('Escape');
+
+  await page.goto('/?view=wfm-setup&tenant=demo');
+  await page.getByRole('tab', { name: th('wfm:adherence.settings.tab') }).click();
+  await page.getByLabel(th('wfm:adherence.settings.grace')).fill('2');
+  await page.getByRole('button', { name: th('wfm:adherence.settings.addRow') }).click();
+  await page.getByLabel(th('wfm:adherence.settings.reasonCode')).fill('coffee');
+  await page.getByRole('button', { name: th('wfm:adherence.settings.save') }).click();
+  // this harness has no toast region: wait for the request instead
+  await expect.poll(() => server.writes.at(-1)?.path).toBe('/adherence-settings');
+  expect(server.writes.at(-1)).toEqual({
+    method: 'PUT',
+    path: '/adherence-settings',
+    body: {
+      expectedVersion: null,
+      graceSec: 120,
+      exceptionMinSec: 300,
+      reasonMap: [{ reasonCode: 'COFFEE', activityCode: 'BREAK' }],
+    },
+  });
 });

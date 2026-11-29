@@ -227,7 +227,9 @@ export type ViolationCode =
   | 'MIN_DAYS_OFF_PER_WEEK'
   | 'BREAK_REQUIRED'
   /** the whole shift falls in the hour the clocks skip: it would have no length */
-  | 'SHIFT_IN_CLOCK_GAP';
+  | 'SHIFT_IN_CLOCK_GAP'
+  /** #1080 the shift covers approved time off of the same person */
+  | 'ON_TIME_OFF';
 
 export interface Violation {
   code: ViolationCode;
@@ -395,4 +397,31 @@ export function contextRange(periodStart: string, periodEnd: string): { from: st
     from: addDays(weekStart(periodStart), -SCHEDULE_MAX_DAYS),
     to: addDays(periodEnd, SCHEDULE_MAX_DAYS),
   };
+}
+
+/**
+ * #1080 approved time off is a hard rule (docs/workforce-management.md §10): every own shift that covers part of
+ * an approved request of the same person is reported on its date.
+ */
+export function timeOffViolations(
+  shifts: readonly PlannedShift[],
+  timeOff: readonly { userId: string; startMs: number; endMs: number }[],
+): Violation[] {
+  const reported = new Set<string>();
+  const violations: Violation[] = [];
+  for (const shift of shifts) {
+    if (shift.external) continue;
+    const key = `${shift.userId}|${shift.dateLocal}`;
+    if (reported.has(key)) continue;
+    if (
+      timeOff.some(
+        (span) =>
+          span.userId === shift.userId && span.startMs < shift.endMs && shift.startMs < span.endMs,
+      )
+    ) {
+      reported.add(key);
+      violations.push({ code: 'ON_TIME_OFF', userId: shift.userId, dateLocal: shift.dateLocal });
+    }
+  }
+  return violations;
 }

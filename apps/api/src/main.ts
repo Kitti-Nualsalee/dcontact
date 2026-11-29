@@ -199,9 +199,9 @@ import {
   managedCallbackCalls,
 } from './agent-callbacks-api.js';
 import { resolveAgentCallbacks } from './agent-callbacks-config.js';
-import { WFM_SCHEDULING, WfmController } from './wfm-api.js';
+import { WFM_ADHERENCE, WFM_SCHEDULING, WFM_TIME_OFF, WfmController } from './wfm-api.js';
 import { resolveWfmScheduling } from './wfm-config.js';
-import { WfmScheduling } from '@d-contact/wfm';
+import { WfmAdherence, WfmScheduling, WfmTimeOff } from '@d-contact/wfm';
 import { AgentCallbacks } from '@d-contact/dialer';
 import {
   AGENT_SIP_CREDENTIALS,
@@ -568,6 +568,9 @@ console.log(
   }),
 );
 const wfmScheduling = new WfmScheduling(prisma);
+const wfmTimeOff = new WfmTimeOff(prisma);
+// #1080 reads only: the WFM service process (`apps/wfm` main) computes the days
+const wfmAdherence = new WfmAdherence(prisma);
 const lineChatClient = new LineChatClient(resolveLineApiBaseUrl(process.env));
 const lineChat = new LineChatService(prisma, lineChatBox, lineChatClient, webchat, webchatHub);
 if (lineChatEnabled) {
@@ -743,6 +746,8 @@ class WorkspaceSessionController {
     { provide: AGENT_CASES_DATABASE, useValue: prisma },
     { provide: AGENT_CALLBACKS, useValue: agentCallbacks },
     { provide: WFM_SCHEDULING, useValue: wfmScheduling },
+    { provide: WFM_TIME_OFF, useValue: wfmTimeOff },
+    { provide: WFM_ADHERENCE, useValue: wfmAdherence },
     { provide: AGENT_CALLBACKS_DATABASE, useValue: prisma },
     { provide: AGENT_CALLBACKS_GOVERNANCE, useValue: contactGovernance },
     { provide: AGENT_WORKSPACE_WEBCHAT, useValue: chatChannels },

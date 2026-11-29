@@ -11,6 +11,8 @@ import { CallbackList, useCallbackWhen } from './callbacks/callback-list.js';
 import { CallbackSchedulePanel } from './callbacks/callback-schedule-panel.js';
 import type { MyShift } from './shifts/shift-api.js';
 import { MyShifts } from './shifts/my-shifts.js';
+import { TimeOffPanel } from './shifts/time-off-panel.js';
+import { MyAdherence } from './shifts/my-adherence.js';
 import {
   callbackErrorKey,
   dueCount,
@@ -2364,6 +2366,9 @@ function AgentWorkspace({
               locale={locale}
               onRetry={() => void refreshShifts()}
             />
+            {/* #1080 time off under the shifts: an approval marks the shifts it covers */}
+            <TimeOffPanel api={shiftsApi} locale={locale} onChanged={() => void refreshShifts()} />
+            <MyAdherence api={shiftsApi} locale={locale} />
           </TabPanel>
         ) : null}
       </Tabs>

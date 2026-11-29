@@ -5,14 +5,14 @@ import test from 'node:test';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { PrismaClient } from '@d-contact/db';
-import { WfmScheduling } from '@d-contact/wfm';
+import { WfmAdherence, WfmScheduling, WfmTimeOff } from '@d-contact/wfm';
 import {
   GATEWAY_DIAGNOSTICS,
   OIDC_ACCESS_TOKEN_VERIFIER,
   OidcGlobalGuard,
   TENANT_LIFECYCLE,
 } from './gateway-auth.js';
-import { WFM_SCHEDULING, WfmController } from './wfm-api.js';
+import { WFM_ADHERENCE, WFM_SCHEDULING, WFM_TIME_OFF, WfmController } from './wfm-api.js';
 
 /** #1073 WFM W1 over HTTP: the real gateway guard decides the role, the real database enforces RLS. */
 
@@ -72,6 +72,14 @@ test('admins plan and publish; agents read only their own shifts; another tenant
       {
         provide: WFM_SCHEDULING,
         useValue: new WfmScheduling(application, () => new Date('2027-01-03T00:00:00Z')),
+      },
+      {
+        provide: WFM_TIME_OFF,
+        useValue: new WfmTimeOff(application, () => new Date('2027-01-03T00:00:00Z')),
+      },
+      {
+        provide: WFM_ADHERENCE,
+        useValue: new WfmAdherence(application, () => new Date('2027-01-05T06:00:00Z')),
       },
       {
         provide: OIDC_ACCESS_TOKEN_VERIFIER,
@@ -240,4 +248,65 @@ test('admins plan and publish; agents read only their own shifts; another tenant
   });
   assert.equal(foreignWrite.status, 404);
   assert.equal((await call('admin', 'GET', path)).body.assignments.length, 2);
+
+  // #1080 time off over HTTP: agents ask, deciding is for supervisors (of a team) and admins
+  const asked = await call('agent', 'POST', 'my-time-off', {
+    typeCode: 'ANNUAL',
+    startDate: '2027-01-06',
+    endDate: '2027-01-06',
+  });
+  assert.equal(asked.status, 201);
+  const badSpan = await call('agent', 'POST', 'my-time-off', {
+    typeCode: 'ANNUAL',
+    startDate: '2027-01-08',
+    endDate: '2027-01-07',
+  });
+  assert.deepEqual(
+    [badSpan.status, badSpan.body.code, badSpan.body.field],
+    [400, 'INVALID_INPUT', 'endDate'],
+  );
+  assert.equal((await call('admin', 'POST', 'my-time-off', { typeCode: 'ANNUAL' })).status, 403);
+  assert.equal((await call('agent', 'GET', 'time-off-requests')).status, 403);
+  // a Supervisor without a team decides nothing: the database says so, not the token
+  const teamless = await call('supervisor', 'GET', 'time-off-requests');
+  assert.deepEqual([teamless.status, teamless.body.code], [403, 'FORBIDDEN']);
+  assert.equal((await call('foreign', 'GET', 'time-off-requests')).body.items.length, 0);
+  const decisions = await call('admin', 'GET', 'time-off-requests');
+  assert.deepEqual(
+    decisions.body.items.map((item: { id: string }) => item.id),
+    [asked.body.id],
+  );
+  const approved = await call('admin', 'POST', `time-off-requests/${asked.body.id}/approve`, {
+    expectedVersion: 1,
+  });
+  assert.deepEqual([approved.status, approved.body.status], [200, 'APPROVED']);
+  assert.equal(
+    (
+      await call('foreign', 'POST', `time-off-requests/${asked.body.id}/reject`, {
+        expectedVersion: 2,
+      })
+    ).status,
+    404,
+  );
+  const ownRequests = await call('agent', 'GET', 'my-time-off');
+  assert.deepEqual(
+    ownRequests.body.items.map((item: { status: string }) => item.status),
+    ['APPROVED'],
+  );
+  // #1080 adherence: everyone reads their own, settings are for admins
+  const ownDays = await call('agent', 'GET', 'my-adherence');
+  assert.deepEqual([ownDays.status, Array.isArray(ownDays.body.items)], [200, true]);
+  assert.equal((await call('agent', 'GET', 'adherence')).status, 403);
+  assert.equal((await call('supervisor', 'GET', 'adherence')).status, 403);
+  assert.equal((await call('admin', 'GET', 'adherence?from=2027-01-01&to=2027-01-07')).status, 200);
+  assert.equal((await call('supervisor', 'GET', 'adherence-settings')).status, 403);
+  const settings = await call('admin', 'PUT', 'adherence-settings', {
+    expectedVersion: null,
+    graceSec: 120,
+    exceptionMinSec: 600,
+    reasonMap: [],
+  });
+  assert.deepEqual([settings.status, settings.body.graceSec], [200, 120]);
+  // the agent's 6 January shift is not in this schedule, so publishing still works; the 5th stays clear
+  assert.equal((await call('admin', 'GET', path)).body.timeOff.length, 1);
 });

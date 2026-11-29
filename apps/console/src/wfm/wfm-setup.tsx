@@ -29,6 +29,8 @@ import { useShellTokens } from '../shell/tokens.js';
 import {
   WfmApiError,
   type ActivityType,
+  type AdherenceSettings,
+  type TimeOffType,
   type LaborRules,
   type LaborRuleSet,
   type ShiftSegment,
@@ -51,9 +53,10 @@ interface Props {
   onSignIn?: () => void;
 }
 
-type SetupTab = 'sites' | 'rules' | 'templates' | 'activities';
+type SetupTab = 'sites' | 'rules' | 'templates' | 'activities' | 'timeOffTypes' | 'adherence';
 const TOAST_MS = 5000;
 const NONE = '__none__';
+const BUILT_IN_ACTIVITIES = ['WORK', 'BREAK', 'LUNCH', 'TRAINING', 'MEETING', 'OFFLINE'] as const;
 
 const saved = (title: string) => toastQueue.add({ title, tone: 'success' }, { timeout: TOAST_MS });
 
@@ -64,6 +67,7 @@ export function WfmSetupPage({ api, onSignIn }: Props) {
   const [sites, reloadSites] = useLoad(() => api.sites(), 'sites');
   const [rules, reloadRules] = useLoad(() => api.laborRuleSets(), 'rules');
   const [activities, reloadActivities] = useLoad(() => api.activityTypes(), 'activities');
+  const [timeOffTypes, reloadTimeOffTypes] = useLoad(() => api.timeOffTypes(), 'time-off-types');
   if (!ready) return null;
   return (
     <main className="wfm-root">
@@ -77,6 +81,8 @@ export function WfmSetupPage({ api, onSignIn }: Props) {
           <Tab id="rules">{t('setup.rules.tab')}</Tab>
           <Tab id="templates">{t('setup.templates.tab')}</Tab>
           <Tab id="activities">{t('setup.activities.tab')}</Tab>
+          <Tab id="timeOffTypes">{t('setup.timeOffTypes.tab')}</Tab>
+          <Tab id="adherence">{t('adherence.settings.tab')}</Tab>
         </TabList>
         <TabPanel id="sites" className="wfm-panel">
           <SitesTab
@@ -105,6 +111,21 @@ export function WfmSetupPage({ api, onSignIn }: Props) {
             api={api}
             state={activities}
             onChanged={reloadActivities}
+            onSignIn={onSignIn}
+          />
+        </TabPanel>
+        <TabPanel id="timeOffTypes" className="wfm-panel">
+          <TimeOffTypesTab
+            api={api}
+            state={timeOffTypes}
+            onChanged={reloadTimeOffTypes}
+            onSignIn={onSignIn}
+          />
+        </TabPanel>
+        <TabPanel id="adherence" className="wfm-panel">
+          <AdherenceSettingsTab
+            api={api}
+            activities={activities.data?.items ?? []}
             onSignIn={onSignIn}
           />
         </TabPanel>
@@ -607,6 +628,15 @@ function RulesDialog({
   );
 }
 
+/** a built-in activity in the reader's language, a tenant's own by its name */
+function useActivityLabel() {
+  const { t } = useTranslation('wfm');
+  return (item: ActivityType) =>
+    item.builtIn && (BUILT_IN_ACTIVITIES as readonly string[]).includes(item.code)
+      ? t(`activity.${item.code as (typeof BUILT_IN_ACTIVITIES)[number]}`)
+      : item.name;
+}
+
 // ───────────────────────────── shift templates ─────────────────────────────
 
 function TemplatesTab({
@@ -776,6 +806,7 @@ function TemplateDialog({
   onClose(changed: boolean): void;
 }) {
   const { t } = useTranslation('wfm');
+  const activityLabel = useActivityLabel();
   const ids = useId();
   const counter = useRef(0);
   const nextKey = () => `${ids}-${(counter.current += 1)}`;
@@ -798,7 +829,7 @@ function TemplateDialog({
   const form = useFormError();
   const activityOptions = activities
     .filter((item) => item.code !== 'WORK')
-    .map((item) => ({ id: item.code, label: item.name }));
+    .map((item) => ({ id: item.code, label: activityLabel(item) }));
   const save = () => {
     form.clear();
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start))
@@ -1181,5 +1212,375 @@ function ActivityDialog({ api, onClose }: { api: WfmApi; onClose(changed: boolea
         ) : null}
       </div>
     </Dialog>
+  );
+}
+
+// ───────────────────────────── time-off types (#1080) ─────────────────────────────
+
+const BUILT_IN_TIME_OFF = ['ANNUAL', 'SICK', 'PERSONAL', 'UNPAID'] as const;
+
+function TimeOffTypesTab({
+  api,
+  state,
+  onChanged,
+  onSignIn,
+}: {
+  api: WfmApi;
+  state: Loaded<TimeOffType>;
+  onChanged(): void;
+  onSignIn?: () => void;
+}) {
+  const { t } = useTranslation('wfm');
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const label = (item: TimeOffType) =>
+    item.builtIn && (BUILT_IN_TIME_OFF as readonly string[]).includes(item.code)
+      ? t(`timeOff.types.${item.code as (typeof BUILT_IN_TIME_OFF)[number]}`)
+      : item.name;
+  const toggle = (item: TimeOffType) => {
+    setBusy(item.code);
+    api.setTimeOffTypeActive(item.code, !item.isActive).then(
+      () => {
+        saved(t('setup.timeOffTypes.saved', { code: item.code }));
+        setBusy(null);
+        onChanged();
+      },
+      (failure: unknown) => {
+        setBusy(null);
+        toastQueue.add(
+          { title: t(`errors.${wfmErrorKey(failure).key}`), tone: 'critical' },
+          { timeout: TOAST_MS },
+        );
+      },
+    );
+  };
+  return (
+    <>
+      <div className="wfm-toolbar">
+        <p className="wfm-muted">{t('setup.timeOffTypes.hint')}</p>
+        <Button variant="primary" onPress={() => setAdding(true)}>
+          {t('setup.timeOffTypes.add')}
+        </Button>
+      </div>
+      <ListFrame
+        state={state}
+        label={t('setup.timeOffTypes.list')}
+        empty={t('setup.timeOffTypes.empty')}
+        onRetry={onChanged}
+        onSignIn={onSignIn}
+      >
+        {(items) => (
+          <Table aria-label={t('setup.timeOffTypes.list')}>
+            <TableHeader>
+              <Column isRowHeader>{t('setup.activities.code')}</Column>
+              <Column>{t('setup.activities.name')}</Column>
+              <Column>{t('setup.timeOffTypes.paid')}</Column>
+              <Column>{t('setup.status')}</Column>
+              <Column>{t('setup.action')}</Column>
+            </TableHeader>
+            <TableBody>
+              {items.map((item) => (
+                <Row key={item.code} id={item.code}>
+                  <Cell>
+                    <span className="wfm-code">{item.code}</span>
+                  </Cell>
+                  <Cell>
+                    <span className="wfm-wrap">{label(item)}</span>
+                  </Cell>
+                  <Cell>{item.isPaid ? t('setup.yes') : t('setup.no')}</Cell>
+                  <Cell>
+                    <Badge tone={item.isActive ? 'success' : 'neutral'}>
+                      {item.isActive ? t('setup.active') : t('setup.inactive')}
+                    </Badge>
+                  </Cell>
+                  <Cell>
+                    {item.builtIn ? (
+                      <span className="wfm-muted">{t('setup.activities.builtIn')}</span>
+                    ) : (
+                      <Button
+                        size="sm"
+                        isDisabled={busy === item.code}
+                        aria-label={
+                          item.isActive
+                            ? t('setup.timeOffTypes.switchOffItem', { code: item.code })
+                            : t('setup.timeOffTypes.switchOnItem', { code: item.code })
+                        }
+                        onPress={() => toggle(item)}
+                      >
+                        {item.isActive
+                          ? t('setup.timeOffTypes.switchOff')
+                          : t('setup.timeOffTypes.switchOn')}
+                      </Button>
+                    )}
+                  </Cell>
+                </Row>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </ListFrame>
+      {adding ? (
+        <TimeOffTypeDialog
+          api={api}
+          onClose={(changed) => {
+            setAdding(false);
+            if (changed) onChanged();
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function TimeOffTypeDialog({ api, onClose }: { api: WfmApi; onClose(changed: boolean): void }) {
+  const { t } = useTranslation('wfm');
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [isPaid, setIsPaid] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const form = useFormError();
+  const save = () => {
+    form.clear();
+    setSaving(true);
+    api.createTimeOffType({ code: code.trim().toUpperCase(), name, isPaid }).then(
+      (result) => {
+        saved(t('setup.timeOffTypes.saved', { code: result.code }));
+        onClose(true);
+      },
+      (failure: unknown) => {
+        setSaving(false);
+        form.fail(failure);
+      },
+    );
+  };
+  return (
+    <Dialog
+      isOpen
+      onOpenChange={(open) => (open ? undefined : onClose(false))}
+      title={t('setup.timeOffTypes.addTitle')}
+      footer={(close) => (
+        <>
+          <Button variant="secondary" onPress={close}>
+            {t('cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            isDisabled={saving || !code.trim() || !name.trim()}
+            onPress={save}
+          >
+            {t('save')}
+          </Button>
+        </>
+      )}
+    >
+      <div className="wfm-form">
+        <TextField
+          label={t('setup.activities.code')}
+          description={t('setup.timeOffTypes.codeHint')}
+          value={code}
+          maxLength={32}
+          isRequired
+          isInvalid={!!form.on('code')}
+          errorMessage={form.on('code')}
+          onChange={setCode}
+        />
+        <TextField
+          label={t('setup.activities.name')}
+          value={name}
+          maxLength={80}
+          isRequired
+          isInvalid={!!form.on('name')}
+          errorMessage={form.on('name')}
+          onChange={setName}
+        />
+        <Checkbox isSelected={isPaid} onChange={setIsPaid}>
+          {t('setup.timeOffTypes.paid')}
+        </Checkbox>
+        {form.banner(['code', 'name']) ? (
+          <p role="alert" className="wfm-error">
+            {form.banner(['code', 'name'])}
+          </p>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}
+
+// ───────────────────────────── adherence settings (#1080) ─────────────────────────────
+
+interface MapRow {
+  key: string;
+  reasonCode: string;
+  activityCode: string;
+}
+
+function AdherenceSettingsTab({
+  api,
+  activities,
+  onSignIn,
+}: {
+  api: WfmApi;
+  activities: ActivityType[];
+  onSignIn?: () => void;
+}) {
+  const { t } = useTranslation('wfm');
+  const activityLabel = useActivityLabel();
+  const ids = useId();
+  const counter = useRef(0);
+  const nextKey = () => `${ids}-${(counter.current += 1)}`;
+  const [state, reload] = useLoad(() => api.adherenceSettings(), 'adherence-settings');
+  const [form, setForm] = useState<{ grace: string; exception: string; rows: MapRow[] } | null>(
+    null,
+  );
+  const [saving, setSaving] = useState(false);
+  const errors = useFormError();
+  const current: AdherenceSettings | undefined = state.data;
+  // the form starts from what is saved, once it has loaded
+  const values =
+    form ??
+    (current
+      ? {
+          grace: String(Math.round(current.graceSec / 60)),
+          exception: String(Math.round(current.exceptionMinSec / 60)),
+          rows: current.reasonMap.map((item) => ({ key: nextKey(), ...item })),
+        }
+      : null);
+  if (state.status === 'failed' && !current)
+    return <LoadAlert error={state.error} onRetry={reload} onSignIn={onSignIn} />;
+  if (!values || !current) return <ListSkeleton label={t('loading')} />;
+  const set = (patch: Partial<typeof values>) => setForm({ ...values, ...patch });
+  const options = activities
+    .filter((item) => item.code !== 'WORK')
+    .map((item) => ({ id: item.code, label: activityLabel(item) }));
+  const save = () => {
+    errors.clear();
+    const grace = numberOf(values.grace);
+    const exception = numberOf(values.exception);
+    if (grace === undefined || Number.isNaN(grace))
+      return errors.fail(new WfmApiError(400, 'INVALID_INPUT', 'graceSec'));
+    if (exception === undefined || Number.isNaN(exception))
+      return errors.fail(new WfmApiError(400, 'INVALID_INPUT', 'exceptionMinSec'));
+    setSaving(true);
+    api
+      .saveAdherenceSettings({
+        expectedVersion: current.version,
+        graceSec: Math.round(grace * 60),
+        exceptionMinSec: Math.round(exception * 60),
+        reasonMap: values.rows
+          .filter((row) => row.reasonCode.trim())
+          .map((row) => ({
+            reasonCode: row.reasonCode.trim().toUpperCase(),
+            activityCode: row.activityCode,
+          })),
+      })
+      .then(
+        () => {
+          saved(t('adherence.settings.saved'));
+          setSaving(false);
+          setForm(null);
+          reload();
+        },
+        (failure: unknown) => {
+          setSaving(false);
+          errors.fail(failure);
+        },
+      );
+  };
+  return (
+    <form
+      className="wfm-form wfm-settings"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        save();
+      }}
+    >
+      <p className="wfm-muted">{t('adherence.settings.hint')}</p>
+      <div className="wfm-form-grid">
+        <TextField
+          label={t('adherence.settings.grace')}
+          description={t('adherence.settings.graceHint')}
+          inputMode="numeric"
+          value={values.grace}
+          isInvalid={!!errors.on('graceSec')}
+          errorMessage={errors.on('graceSec')}
+          onChange={(grace) => set({ grace })}
+        />
+        <TextField
+          label={t('adherence.settings.exception')}
+          inputMode="numeric"
+          value={values.exception}
+          isInvalid={!!errors.on('exceptionMinSec')}
+          errorMessage={errors.on('exceptionMinSec')}
+          onChange={(exception) => set({ exception })}
+        />
+      </div>
+      <fieldset className="wfm-fieldset">
+        <legend>{t('adherence.settings.mapTitle')}</legend>
+        <p className="wfm-muted">{t('adherence.settings.mapHint')}</p>
+        {values.rows.map((row, index) => (
+          <div key={row.key} className="wfm-segment-row wfm-map-row">
+            <TextField
+              label={t('adherence.settings.reasonCode')}
+              value={row.reasonCode}
+              maxLength={64}
+              isInvalid={!!errors.on(`reasonMap.${index}.reasonCode`)}
+              errorMessage={errors.on(`reasonMap.${index}.reasonCode`)}
+              onChange={(reasonCode) =>
+                set({
+                  rows: values.rows.map((item) =>
+                    item.key === row.key ? { ...item, reasonCode } : item,
+                  ),
+                })
+              }
+            />
+            <Select
+              label={t('adherence.settings.activity')}
+              options={options}
+              selectedKey={row.activityCode}
+              isInvalid={!!errors.on(`reasonMap.${index}.activityCode`)}
+              errorMessage={errors.on(`reasonMap.${index}.activityCode`)}
+              onSelectionChange={(key) =>
+                set({
+                  rows: values.rows.map((item) =>
+                    item.key === row.key ? { ...item, activityCode: String(key) } : item,
+                  ),
+                })
+              }
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={t('adherence.settings.removeRow', { index: index + 1 })}
+              onPress={() => set({ rows: values.rows.filter((item) => item.key !== row.key) })}
+            >
+              {t('setup.templates.remove')}
+            </Button>
+          </div>
+        ))}
+        <Button
+          variant="secondary"
+          size="sm"
+          isDisabled={values.rows.length >= 100}
+          onPress={() =>
+            set({
+              rows: [...values.rows, { key: nextKey(), reasonCode: '', activityCode: 'BREAK' }],
+            })
+          }
+        >
+          {t('adherence.settings.addRow')}
+        </Button>
+      </fieldset>
+      {errors.banner(['graceSec', 'exceptionMinSec', 'reasonMap']) ? (
+        <p role="alert" className="wfm-error">
+          {errors.banner(['graceSec', 'exceptionMinSec', 'reasonMap'])}
+        </p>
+      ) : null}
+      <div>
+        <Button type="submit" variant="primary" isDisabled={saving}>
+          {t('adherence.settings.save')}
+        </Button>
+      </div>
+    </form>
   );
 }

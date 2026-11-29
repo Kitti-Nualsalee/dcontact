@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WfmApiError, type Assignment } from './wfm/api.js';
 import {
+  adherenceByPerson,
   assignmentGrid,
   cellKey,
   hoursText,
@@ -9,6 +10,7 @@ import {
   pendingList,
   periodDays,
   shiftBand,
+  timeOffOn,
   shiftWindow,
   violationsByCell,
   weekday,
@@ -109,5 +111,34 @@ test('the colour family follows the start time', () => {
   assert.deepEqual(
     ['05:00', '09:59', '10:00', '13:00', '17:59', '18:00', '22:00', '04:59'].map(shiftBand),
     ['day', 'day', 'mid', 'eve', 'eve', 'night', 'night', 'night'],
+  );
+});
+
+test('approved time off is found by person and date', () => {
+  const off = [{ userId: 'a', startDate: '2027-01-05', endDate: '2027-01-06', typeCode: 'ANNUAL' }];
+  assert.equal(timeOffOn(off, 'a', '2027-01-04'), undefined);
+  assert.equal(timeOffOn(off, 'a', '2027-01-06')?.typeCode, 'ANNUAL');
+  assert.equal(timeOffOn(off, 'b', '2027-01-05'), undefined);
+});
+
+test('adherence per person is weighted by planned time and lists the lowest first', () => {
+  const day = (userId: string, scheduledSec: number, adherentSec: number) => ({
+    userId,
+    userName: userId,
+    scheduledSec,
+    adherentSec,
+    workedSec: scheduledSec,
+  });
+  const people = adherenceByPerson([
+    day('a', 3600, 3600),
+    day('a', 32400, 16200),
+    day('b', 32400, 32400),
+  ]);
+  assert.deepEqual(
+    people.map((person) => [person.userId, person.adherencePct, person.days]),
+    [
+      ['a', 55, 2],
+      ['b', 100, 1],
+    ],
   );
 });

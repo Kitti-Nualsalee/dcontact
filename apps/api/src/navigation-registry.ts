@@ -188,6 +188,28 @@ export const WFM_SCHEDULING_APPS: readonly NavigationAppDefinition[] = Object.fr
     path: '/?view=wfm-schedules',
     roles: ['admin'],
   },
+  // #1080 time off: the team's Supervisor or an Admin decides (the API checks the team on every request)
+  {
+    id: 'wfm-time-off',
+    area: 'wfm',
+    section: 'work',
+    group: 'operations',
+    labelKey: 'navigation.apps.wfmTimeOff',
+    hostApp: 'console',
+    path: '/?view=wfm-time-off',
+    roles: ['supervisor', 'admin'],
+  },
+  // #1080 daily adherence of the team (Supervisor) or everyone (Admin)
+  {
+    id: 'wfm-adherence',
+    area: 'wfm',
+    section: 'work',
+    group: 'operations',
+    labelKey: 'navigation.apps.wfmAdherence',
+    hostApp: 'console',
+    path: '/?view=wfm-adherence',
+    roles: ['supervisor', 'admin'],
+  },
   {
     id: 'wfm-setup',
     area: 'wfm',

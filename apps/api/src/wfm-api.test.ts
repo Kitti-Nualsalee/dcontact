@@ -40,7 +40,7 @@ test('the actor is the verified identity of the request, never the body', async 
       {}
     ),
   } as unknown as WfmScheduling;
-  const controller = new WfmController(wfm);
+  const controller = new WfmController(wfm, {} as never, {} as never);
   const request = {
     gatewayIdentity: { tenantId: 't-1', userId: 'u-1' },
   } as AuthenticatedGatewayRequest;

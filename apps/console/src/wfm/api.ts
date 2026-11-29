@@ -87,7 +87,8 @@ export type ViolationCode =
   | 'MAX_CONSECUTIVE_WORK_DAYS'
   | 'MIN_DAYS_OFF_PER_WEEK'
   | 'BREAK_REQUIRED'
-  | 'SHIFT_IN_CLOCK_GAP';
+  | 'SHIFT_IN_CLOCK_GAP'
+  | 'ON_TIME_OFF';
 
 export interface Violation {
   code: ViolationCode;
@@ -97,9 +98,20 @@ export interface Violation {
   actual?: number;
 }
 
+/** #1080 approved time off inside the period, wall clock of the agent */
+export interface ScheduleTimeOff {
+  userId: string;
+  typeCode: string;
+  startDate: string;
+  endDate: string;
+  startLocal: string | null;
+  endLocal: string | null;
+}
+
 export interface ScheduleDetail extends Schedule {
   timezone: string;
   assignments: Assignment[];
+  timeOff: ScheduleTimeOff[];
   violations: Violation[];
 }
 
@@ -113,6 +125,66 @@ export interface AssignmentChange {
   userId: string;
   dateLocal: string;
   templateId: string | null;
+}
+
+export interface TimeOffType {
+  code: string;
+  name: string;
+  isPaid: boolean;
+  isActive: boolean;
+  builtIn: boolean;
+}
+
+export type TimeOffStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+
+export interface TimeOffDecisionItem {
+  id: string;
+  userId: string;
+  userName: string;
+  teamId: string | null;
+  typeCode: string;
+  startDate: string;
+  endDate: string;
+  startLocal: string | null;
+  endLocal: string | null;
+  note: string | null;
+  status: TimeOffStatus;
+  version: number;
+  createdAt: string;
+  decidedAt: string | null;
+  decidedByName: string | null;
+  decisionNote: string | null;
+  impact: {
+    publishedShifts: { dateLocal: string; siteName: string; templateCode: string }[];
+    teamAlsoOff: number;
+  };
+}
+
+/** #1080 one agent's adherence on one site-local date, computed by the WFM service */
+export interface AdherenceDay {
+  userId: string;
+  userName: string;
+  siteId: string;
+  siteName: string;
+  dateLocal: string;
+  scheduledSec: number;
+  adherentSec: number;
+  workedSec: number;
+  adherencePct: number | null;
+  conformancePct: number | null;
+  exceptions: {
+    startUtc: string;
+    endUtc: string;
+    expectedActivity: string;
+    actualState: string | null;
+  }[];
+}
+
+export interface AdherenceSettings {
+  graceSec: number;
+  exceptionMinSec: number;
+  version: number | null;
+  reasonMap: { reasonCode: string; activityCode: string }[];
 }
 
 export class WfmApiError extends Error {
@@ -172,6 +244,20 @@ export interface WfmApi {
   schedule(id: string): Promise<ScheduleDetail>;
   setAssignments(id: string, changes: AssignmentChange[]): Promise<ScheduleDetail>;
   publish(id: string, expectedVersion: number): Promise<ScheduleDetail>;
+  timeOffTypes(): Promise<{ items: TimeOffType[] }>;
+  createTimeOffType(input: { code: string; name: string; isPaid: boolean }): Promise<TimeOffType>;
+  setTimeOffTypeActive(code: string, isActive: boolean): Promise<TimeOffType>;
+  timeOffRequests(status: TimeOffStatus | 'ALL'): Promise<{ items: TimeOffDecisionItem[] }>;
+  decideTimeOff(
+    id: string,
+    decision: 'approve' | 'reject',
+    input: { expectedVersion: number; note?: string },
+  ): Promise<TimeOffDecisionItem>;
+  adherence(from: string, to: string): Promise<{ items: AdherenceDay[] }>;
+  adherenceSettings(): Promise<AdherenceSettings>;
+  saveAdherenceSettings(
+    input: Omit<AdherenceSettings, 'version'> & { expectedVersion: number | null },
+  ): Promise<AdherenceSettings>;
 }
 
 export function createWfmApi(options: {
@@ -230,5 +316,15 @@ export function createWfmApi(options: {
       call('PUT', `/schedules/${id(scheduleId)}/assignments`, { changes }),
     publish: (scheduleId, expectedVersion) =>
       call('POST', `/schedules/${id(scheduleId)}/publish`, { expectedVersion }),
+    timeOffTypes: () => call('GET', '/time-off-types'),
+    createTimeOffType: (input) => call('POST', '/time-off-types', input),
+    setTimeOffTypeActive: (code, isActive) =>
+      call('PATCH', `/time-off-types/${id(code)}`, { isActive }),
+    timeOffRequests: (status) => call('GET', `/time-off-requests?status=${id(status)}`),
+    decideTimeOff: (requestId, decision, input) =>
+      call('POST', `/time-off-requests/${id(requestId)}/${decision}`, input),
+    adherence: (from, to) => call('GET', `/adherence?from=${id(from)}&to=${id(to)}`),
+    adherenceSettings: () => call('GET', '/adherence-settings'),
+    saveAdherenceSettings: (input) => call('PUT', '/adherence-settings', input),
   };
 }

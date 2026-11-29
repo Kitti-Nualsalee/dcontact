@@ -44,7 +44,9 @@
       "webchatSettings": "Web Chat",
       "lineSettings": "LINE",
       "wfmSchedules": "Shift schedules",
-      "wfmSetup": "Shift setup"
+      "wfmSetup": "Shift setup",
+      "wfmTimeOff": "Time-off requests",
+      "wfmAdherence": "Adherence"
     },
     "areas": {
       "home": "Home",

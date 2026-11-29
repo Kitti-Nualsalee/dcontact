@@ -115,6 +115,8 @@ export type WfmErrorKey =
   | 'periodTooLong'
   | 'periodBackwards'
   | 'dateOutside'
+  | 'timeOffNotOpen'
+  | 'selfDecision'
   | 'hasViolations'
   | 'changed'
   | 'notFound'
@@ -140,6 +142,13 @@ export function wfmErrorKey(error: unknown): { key: WfmErrorKey; field?: string 
       return { key: 'invalidSegments', field };
     case 'SCHEDULE_PERIOD_OVERLAP':
       return { key: 'periodOverlap', field };
+    case 'TIME_OFF_NOT_OPEN':
+    case 'TIME_OFF_NOT_FOUND':
+      return { key: 'timeOffNotOpen' };
+    case 'SELF_DECISION':
+      return { key: 'selfDecision' };
+    case 'FORBIDDEN':
+      return { key: 'forbidden' };
     case 'DATE_OUTSIDE_PERIOD':
       return { key: 'dateOutside', field };
     case 'SCHEDULE_HAS_VIOLATIONS':
@@ -201,4 +210,66 @@ export function shiftBand(startLocal: string): ShiftBand {
   if (hour >= 10 && hour < 13) return 'mid';
   if (hour >= 13 && hour < 18) return 'eve';
   return 'night';
+}
+
+/** #1080 the approved time off of a person that covers a calendar date, if any */
+export function timeOffOn<T extends { userId: string; startDate: string; endDate: string }>(
+  timeOff: readonly T[],
+  userId: string,
+  date: string,
+): T | undefined {
+  return timeOff.find(
+    (item) => item.userId === userId && item.startDate <= date && date <= item.endDate,
+  );
+}
+
+/** #1080 adherence summed per person over a range: weighted by planned time, not an average of days */
+export function adherenceByPerson<
+  T extends {
+    userId: string;
+    userName: string;
+    scheduledSec: number;
+    adherentSec: number;
+    workedSec: number;
+  },
+>(days: readonly T[]) {
+  const people = new Map<
+    string,
+    {
+      userId: string;
+      userName: string;
+      scheduledSec: number;
+      adherentSec: number;
+      workedSec: number;
+      days: number;
+    }
+  >();
+  for (const day of days) {
+    const person = people.get(day.userId) ?? {
+      userId: day.userId,
+      userName: day.userName,
+      scheduledSec: 0,
+      adherentSec: 0,
+      workedSec: 0,
+      days: 0,
+    };
+    person.scheduledSec += day.scheduledSec;
+    person.adherentSec += day.adherentSec;
+    person.workedSec += day.workedSec;
+    person.days += 1;
+    people.set(day.userId, person);
+  }
+  const pct = (part: number, whole: number) =>
+    whole > 0 ? Math.round((part / whole) * 1000) / 10 : null;
+  return [...people.values()]
+    .map((person) => ({
+      ...person,
+      adherencePct: pct(person.adherentSec, person.scheduledSec),
+      conformancePct: pct(person.workedSec, person.scheduledSec),
+    }))
+    .sort(
+      (left, right) =>
+        (left.adherencePct ?? 101) - (right.adherencePct ?? 101) ||
+        left.userName.localeCompare(right.userName),
+    );
 }
