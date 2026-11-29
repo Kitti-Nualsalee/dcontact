@@ -9,7 +9,7 @@
     "i18n:check": "dc-i18n-check src/i18n/locales",
     "i18n:literals": "dc-i18n-literals src",
     "lint:css": "stylelint --config ../../packages/ui-react/.stylelintrc.json \"src/agent-workspace.css\" \"src/supervisor-workspace.css\" \"src/dphone/*.css\" \"src/webchat/*.css\" \"src/callbacks/*.css\" \"src/shifts/*.css\"",
-    "test": "tsx --test src/*.test.ts src/dphone/*.test.ts src/embed/*.test.ts src/webchat/*.test.ts src/callbacks/*.test.ts src/shifts/*.test.ts",
+    "test": "tsx --test src/*.test.ts src/dphone/*.test.ts src/embed/*.test.ts src/webchat/*.test.ts src/callbacks/*.test.ts src/shifts/*.test.ts src/preview/*.test.ts",
     "test:boundary": "tsx --test --test-concurrency=1 src/embed/*.boundary.ts",
     "test:e2e": "playwright test",
     "test:embed": "tsx --test src/embed/*.test.ts",

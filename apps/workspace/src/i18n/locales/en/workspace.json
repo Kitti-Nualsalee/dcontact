@@ -214,7 +214,8 @@
       "closedMeta": "Wrap-up saved · {{time}}",
       "callbacksTab": "Callbacks",
       "callbacksDue": "{{count}} due",
-      "shiftsTab": "Shifts"
+      "shiftsTab": "Shifts",
+      "previewTab": "Campaign"
     },
     "main": {
       "label": "Work view",
@@ -857,5 +858,70 @@
     "loadFailed": "Couldn't load your adherence",
     "loading": "Loading your adherence",
     "low": "below target"
+  },
+  "preview": {
+    "loading": "Loading your calling list",
+    "loadFailed": "Couldn't load your calling list. Try again.",
+    "retry": "Try again",
+    "idle": "No customer taken yet",
+    "idleHint": "Take the next customer to see who it is before you call. You hold one at a time.",
+    "nothing": "Nobody to call right now",
+    "nothingHint": "Your team's campaigns may be paused, outside calling hours or finished. Try again later.",
+    "take": "Take next customer",
+    "taking": "Finding the next customer…",
+    "customerHidden": "Customer (your team can't view details)",
+    "customerNoName": "Customer without a name",
+    "purpose": {
+      "SERVICE": "Service",
+      "COLLECTION": "Collection",
+      "MARKETING": "Marketing"
+    },
+    "attempt": "Attempt {{count}} of {{max}}",
+    "last": {
+      "skipped": "This customer was skipped before",
+      "notConnected": "The last call didn't connect",
+      "other": "The last attempt couldn't go ahead, so it came back"
+    },
+    "number": "Number to call",
+    "numberHidden": "Customer's number (hidden)",
+    "numberHiddenN": "Number {{n}} (hidden)",
+    "noDialable": "This customer has no internal number that can be called. Skip them for now.",
+    "heldUntil": "You hold this customer until {{when}}, then it goes back to the team",
+    "dial": "Call",
+    "dialLabel": "Call {{name}}",
+    "skip": "Skip",
+    "release": "Give back",
+    "skipTitle": "Skip this customer",
+    "skipReason": "Reason",
+    "skipReasonMissing": "Choose why you're skipping",
+    "skipHelp": "The customer comes back to the team after the campaign's gap. It doesn't count as a call.",
+    "skipConfirm": "Skip customer",
+    "skipBack": "Back",
+    "reason": {
+      "NOT_NOW": "Can't call right now",
+      "WRONG_TIME": "Not a good time for the customer",
+      "NEEDS_INFO": "Need more information first",
+      "OTHER": "Other"
+    },
+    "dialing": "Calling",
+    "dialingHint": "D-Phone will ring and answer for you, then the customer is called",
+    "connected": "On the call",
+    "connectedHint": "Record the outcome when the call ends. The customer is closed or called again based on it.",
+    "dialingToast": "Calling. D-Phone will ring and answer for you.",
+    "deferredToast": "Can't call now. This customer comes back {{when}}.",
+    "blockedToast": "Can't call this customer ({{reason}}). They've been removed from the campaign.",
+    "reviewToast": "An admin needs to review before this call. The customer comes back later.",
+    "skippedToast": "Skipped {{name}}",
+    "error": {
+      "notDialable": "This number can't be called yet. Choose an internal number.",
+      "changed": "This customer changed. Check the latest details and try again.",
+      "gone": "You no longer hold this customer. Take the next one.",
+      "noSession": "No Work Session yet. Get Workspace ready to take work first.",
+      "notReady": "Be Ready with no other work in hand before calling.",
+      "voiceDown": "The phone system isn't ready. Try again.",
+      "campaignStopped": "The campaign is paused or outside calling hours. Give this customer back and try later.",
+      "noTeam": "Your account isn't in a team yet. Ask your supervisor.",
+      "failed": "That didn't work. Try again."
+    }
   }
 }

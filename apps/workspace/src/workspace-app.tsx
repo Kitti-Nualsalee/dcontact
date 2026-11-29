@@ -11,6 +11,7 @@ import { CallbackList, useCallbackWhen } from './callbacks/callback-list.js';
 import { CallbackSchedulePanel } from './callbacks/callback-schedule-panel.js';
 import type { MyShift } from './shifts/shift-api.js';
 import { MyShifts } from './shifts/my-shifts.js';
+import { PreviewPanel } from './preview/preview-panel.js';
 import { TimeOffPanel } from './shifts/time-off-panel.js';
 import { MyAdherence } from './shifts/my-adherence.js';
 import {
@@ -107,7 +108,7 @@ import './dphone/dphone.css';
 /** V3: right panel tabs · main view · work list and the work selected in the list */
 type InspectorTab = 'wrapup' | 'case' | 'callback' | 'details' | 'events' | 'readiness';
 type MainTab = 'customer' | 'voice';
-type ListTab = 'open' | 'closed' | 'callbacks' | 'shifts';
+type ListTab = 'open' | 'closed' | 'callbacks' | 'preview' | 'shifts';
 type Selection = 'current' | 'recent';
 type MediaReadiness = 'UNCHECKED' | 'CHECKING' | 'READY' | 'BLOCKED';
 type Availability = 'OFFLINE' | 'AVAILABLE';
@@ -391,6 +392,9 @@ function AgentWorkspace({
   const callbackNoticed = useRef(new Set<string>());
   // set when the Agent dials a callback: the D-Phone call that rings next is that callback and is answered for them
   const callbackAutoAnswerUntil = useRef(0);
+  // #1086 preview campaigns of the Agent's team: the panel reads its own data while the tab is open
+  const previewApi =
+    !embedded && snapshot?.capabilities?.outboundPreviewV1 === 1 ? api?.preview : undefined;
   // #1073 the Agent's own published shifts: read when the tab opens and every 10 minutes while it stays open
   const shiftsApi =
     !embedded && snapshot?.capabilities?.wfmMyShiftsV1 === 1 ? api?.shifts : undefined;
@@ -2215,6 +2219,11 @@ function AgentWorkspace({
               </span>
             </Tab>
           ) : null}
+          {previewApi ? (
+            <Tab id="preview">
+              <span className="aw-callback-tab">{t('layout.list.previewTab')}</span>
+            </Tab>
+          ) : null}
           {shiftsApi ? (
             <Tab id="shifts">
               {/* one line, like the callbacks tab: the list pane is narrow */}
@@ -2354,6 +2363,21 @@ function AgentWorkspace({
               onDial={(item) => void dialCallback(item)}
               onReschedule={rescheduleCallback}
               onCancel={cancelCallback}
+            />
+          </TabPanel>
+        ) : null}
+        {previewApi ? (
+          <TabPanel id="preview" className="aw-v3-list-panel">
+            <PreviewPanel
+              api={previewApi}
+              locale={locale}
+              canDial={canDialCallback}
+              dialHint={canDialCallback ? undefined : t('preview.error.notReady')}
+              onDialing={() => {
+                // the D-Phone call that rings next is this record's call and is answered for the Agent
+                callbackAutoAnswerUntil.current = Date.now() + 25_000;
+                void refreshSnapshot();
+              }}
             />
           </TabPanel>
         ) : null}
