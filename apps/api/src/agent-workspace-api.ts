@@ -47,6 +47,8 @@ export const AGENT_WORKSPACE_WEBCHAT = Symbol('AGENT_WORKSPACE_WEBCHAT');
 export const AGENT_WORKSPACE_CALLBACKS = Symbol('AGENT_WORKSPACE_CALLBACKS');
 /** #1073 the deployment has WFM scheduling on: agents read their own published shifts */
 export const AGENT_WORKSPACE_MY_SHIFTS = Symbol('AGENT_WORKSPACE_MY_SHIFTS');
+/** #1086: the deployment has outbound preview dialing on */
+export const AGENT_WORKSPACE_OUTBOUND_PREVIEW = Symbol('AGENT_WORKSPACE_OUTBOUND_PREVIEW');
 /** #1067: the deployment emits `interaction.outcome_recorded` when a disposition is recorded */
 export const AGENT_WORKSPACE_OUTCOME_EVENTS = Symbol('AGENT_WORKSPACE_OUTCOME_EVENTS');
 
@@ -139,6 +141,9 @@ export class AgentWorkspaceController {
     @Optional()
     @Inject(AGENT_WORKSPACE_MY_SHIFTS)
     private readonly myShiftsAvailable = false,
+    @Optional()
+    @Inject(AGENT_WORKSPACE_OUTBOUND_PREVIEW)
+    private readonly outboundPreviewAvailable = false,
   ) {}
 
   @Get('history')
@@ -278,6 +283,8 @@ export class AgentWorkspaceController {
           ...(this.callbacksAvailable ? { agentCallbacksV1: 1 } : {}),
           // #1073 the deployment has WFM scheduling on — the Workspace shows the Agent's own shifts
           ...(this.myShiftsAvailable ? { wfmMyShiftsV1: 1 } : {}),
+          // #1086 the deployment has preview dialing on — the Workspace takes and calls campaign records
+          ...(this.outboundPreviewAvailable ? { outboundPreviewV1: 1 } : {}),
         },
         agent: {
           id: agent.id,

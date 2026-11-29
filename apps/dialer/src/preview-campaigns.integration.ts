@@ -265,7 +265,7 @@ test('Agents of the team take records one at a time, never the same one, and onl
   // a hold that runs out goes back
   now = new Date('2027-01-04T03:20:00Z');
   await preview.maintain(people.tenantId, settle);
-  const records = await preview.listRecords(people.supervisor, first.campaignId);
+  const records = (await preview.listRecords(people.supervisor, first.campaignId)).records;
   assert.ok(records.every((row) => row.status === 'READY'));
 });
 
@@ -376,7 +376,7 @@ test('after the call: unanswered retries then runs out, answered closes on the r
   const interactionId = (first as { interactionId: string }).interactionId;
   await owner.interaction.update({ where: { id: interactionId }, data: { state: 'ABANDONED' } });
   await preview.maintain(people.tenantId, settle);
-  let rows = await preview.listRecords(people.supervisor, campaign.id);
+  let rows = (await preview.listRecords(people.supervisor, campaign.id)).records;
   let row = rows.find((item) => item.id === held.id)!;
   assert.deepEqual([row.status, row.attempts, row.lastReasonCode], ['READY', 1, 'NOT_CONNECTED']);
   assert.equal(settled.at(-1)![1], false);
@@ -399,7 +399,7 @@ test('after the call: unanswered retries then runs out, answered closes on the r
   });
   await preview.maintain(people.tenantId, settle);
   assert.equal(settled.at(-1)![1], true);
-  row = (await preview.listRecords(people.supervisor, campaign.id)).find(
+  row = (await preview.listRecords(people.supervisor, campaign.id)).records.find(
     (item) => item.id === held.id,
   )!;
   assert.equal(row.status, 'CONNECTED');
@@ -423,7 +423,7 @@ test('after the call: unanswered retries then runs out, answered closes on the r
     }),
   ]);
   await preview.maintain(people.tenantId, settle);
-  rows = await preview.listRecords(people.supervisor, campaign.id);
+  rows = (await preview.listRecords(people.supervisor, campaign.id)).records;
   row = rows.find((item) => item.id === held.id)!;
   assert.deepEqual([row.status, row.lastDisposition], ['EXHAUSTED', 'FOLLOW_UP_REQUIRED']);
   const counts = (await preview.listCampaigns(people.supervisor))[0]!.counts;

@@ -183,6 +183,7 @@ import {
   AGENT_WORKSPACE_WEBCHAT,
   AGENT_WORKSPACE_CALLBACKS,
   AGENT_WORKSPACE_MY_SHIFTS,
+  AGENT_WORKSPACE_OUTBOUND_PREVIEW,
   AGENT_WORKSPACE_OUTCOME_EVENTS,
 } from './agent-workspace-api.js';
 import {
@@ -202,7 +203,17 @@ import { resolveAgentCallbacks } from './agent-callbacks-config.js';
 import { WFM_ADHERENCE, WFM_SCHEDULING, WFM_TIME_OFF, WfmController } from './wfm-api.js';
 import { resolveWfmScheduling } from './wfm-config.js';
 import { WfmAdherence, WfmScheduling, WfmTimeOff } from '@d-contact/wfm';
-import { AgentCallbacks } from '@d-contact/dialer';
+import { AgentCallbacks, PreviewCampaigns } from '@d-contact/dialer';
+import {
+  AgentPreviewController,
+  OUTBOUND_PREVIEW,
+  OUTBOUND_PREVIEW_DATABASE,
+  OUTBOUND_PREVIEW_GOVERNANCE,
+  OutboundPreviewCampaignsController,
+  maintainOutboundPreview,
+  managedPreviewCalls,
+} from './outbound-preview-api.js';
+import { resolveOutboundPreview } from './outbound-preview-config.js';
 import {
   AGENT_SIP_CREDENTIALS,
   configuredAgentSipCredentialService,
@@ -559,6 +570,23 @@ if (agentCallbacksEnabled) {
     work: () => maintainAgentCallbacks(prisma, agentCallbacks, contactGovernance),
   });
 }
+// #1086: off by default; when on, Supervisors/Admins run preview campaigns and Agents call them from Workspace.
+// The background round gives back expired holds, settles ended calls and closes or reschedules records.
+const outboundPreviewEnabled = resolveOutboundPreview(process.env);
+console.log(
+  JSON.stringify({
+    event: 'outbound_preview.readiness',
+    status: outboundPreviewEnabled ? 'ENABLED' : 'DISABLED',
+  }),
+);
+const outboundPreview = new PreviewCampaigns(prisma, { calls: managedPreviewCalls });
+if (outboundPreviewEnabled) {
+  startBackgroundLoop({
+    name: 'outbound_preview.maintain',
+    intervalMs: 5_000,
+    work: () => maintainOutboundPreview(prisma, outboundPreview, contactGovernance),
+  });
+}
 // #1073: off by default; when on, admins plan shifts by hand and everyone reads their own published shifts
 const wfmSchedulingEnabled = resolveWfmScheduling(process.env);
 console.log(
@@ -681,6 +709,7 @@ class WorkspaceSessionController {
     ...(lineChatEnabled ? [LineChatWebhookController, LineChannelController] : []),
     ...(agentCallbacksEnabled ? [AgentCallbacksController] : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
+    ...(outboundPreviewEnabled ? [OutboundPreviewCampaignsController, AgentPreviewController] : []),
   ],
   providers: [
     { provide: CUSTOMER_360_WORK_AUTH, useValue: c360WorkAuth ?? null },
@@ -753,6 +782,10 @@ class WorkspaceSessionController {
     { provide: AGENT_WORKSPACE_WEBCHAT, useValue: chatChannels },
     { provide: AGENT_WORKSPACE_CALLBACKS, useValue: agentCallbacksEnabled },
     { provide: AGENT_WORKSPACE_MY_SHIFTS, useValue: wfmSchedulingEnabled },
+    { provide: AGENT_WORKSPACE_OUTBOUND_PREVIEW, useValue: outboundPreviewEnabled },
+    { provide: OUTBOUND_PREVIEW, useValue: outboundPreview },
+    { provide: OUTBOUND_PREVIEW_DATABASE, useValue: prisma },
+    { provide: OUTBOUND_PREVIEW_GOVERNANCE, useValue: contactGovernance },
     {
       provide: AGENT_WORKSPACE_OUTCOME_EVENTS,
       useValue: resolveInteractionOutcomeEvents(process.env),

@@ -15,6 +15,8 @@ import { dialableNumber } from './agent-callbacks.js';
 import {
   PREVIEW_ADD_MAX,
   PREVIEW_HOLD_MS,
+  PREVIEW_NAME_MAX,
+  PREVIEW_PURPOSES,
   SKIP_REASONS,
   PreviewRuleError,
   afterAttempt,
@@ -151,6 +153,14 @@ export interface HeldRecordView extends RecordView {
   numbers: { identityId: string; value: string; dialable: boolean }[];
   heldUntil: string | null;
   interactionId: string | null;
+}
+
+export interface PreviewOptions {
+  /** an Admin picks any team; a Supervisor only has their own */
+  role: 'ADMIN' | 'SUPERVISOR';
+  teams: { id: string; name: string; queues: { id: string; name: string }[] }[];
+  purposes: string[];
+  limits: { addMax: number; nameMax: number };
 }
 
 export type PreviewDialResult =
@@ -340,6 +350,38 @@ export class PreviewCampaigns {
 
   // ───────────────────────────── campaigns (Supervisor / Admin) ─────────────────────────────
 
+  /** the teams the manager may run campaigns for, each with its managed voice queues */
+  options(actor: PreviewActor): Promise<PreviewOptions> {
+    return this.run(actor, async (tx) => {
+      const manager = await this.manager(tx, actor);
+      const teams = await tx.team.findMany({
+        where: { isActive: true, ...(manager.teamId ? { id: manager.teamId } : {}) },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        select: { id: true, name: true },
+      });
+      const queues = teams.length
+        ? await tx.$queryRaw<{ id: string; name: string; team_id: string }[]>(Prisma.sql`
+            SELECT q.id, q.name, q.team_id FROM queues q
+              JOIN voice_managed_queue_policies p ON p.tenant_id = q.tenant_id AND p.queue_id = q.id
+             WHERE q.is_active
+               AND q.team_id IN (${Prisma.join(teams.map((team) => Prisma.sql`${team.id}::uuid`))})
+             ORDER BY q.name, q.id`)
+        : [];
+      return {
+        role: manager.teamId ? 'SUPERVISOR' : 'ADMIN',
+        teams: teams.map((team) => ({
+          id: team.id,
+          name: team.name,
+          queues: queues
+            .filter((queue) => queue.team_id === team.id)
+            .map((queue) => ({ id: queue.id, name: queue.name })),
+        })),
+        purposes: [...PREVIEW_PURPOSES],
+        limits: { addMax: PREVIEW_ADD_MAX, nameMax: PREVIEW_NAME_MAX },
+      };
+    });
+  }
+
   listCampaigns(actor: PreviewActor): Promise<CampaignView[]> {
     return this.run(actor, async (tx) => {
       const manager = await this.manager(tx, actor);
@@ -469,19 +511,26 @@ export class PreviewCampaigns {
     });
   }
 
-  async listRecords(actor: PreviewActor, id: string, statusFilter?: string): Promise<RecordView[]> {
+  async listRecords(
+    actor: PreviewActor,
+    id: string,
+    statusFilter?: string,
+  ): Promise<{ campaign: { id: string; ownerTeamId: string }; records: RecordView[] }> {
     const campaignId = uuid(id, 'campaignId');
     if (statusFilter !== undefined && !STATUSES.includes(statusFilter as PreviewRecordStatus))
       throw new PreviewError('INVALID_INPUT', 'status');
     return this.run(actor, async (tx) => {
       const manager = await this.manager(tx, actor);
-      await this.managed(tx, manager, campaignId);
+      const campaign = await this.managed(tx, manager, campaignId);
       const rows = await tx.obPreviewRecord.findMany({
         where: { campaignId, ...(statusFilter ? { status: statusFilter } : {}) },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         take: 500,
       });
-      return rows.map(recordView);
+      return {
+        campaign: { id: campaign.id, ownerTeamId: campaign.ownerTeamId },
+        records: rows.map(recordView),
+      };
     });
   }
 
