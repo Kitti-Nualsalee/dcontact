@@ -19,8 +19,9 @@
 }
 
 .aw-preview-name:focus-visible {
-  outline: 2px solid var(--dc-focus-ring);
-  outline-offset: 2px;
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+  border-radius: var(--dc-radius-sm);
 }
 
 .aw-preview-chips {
@@ -83,6 +84,6 @@
 }
 
 .aw-preview-take:focus-visible {
-  outline: 2px solid var(--dc-focus-ring);
-  outline-offset: -2px;
+  outline: none;
+  box-shadow: var(--dc-focus-ring-inset);
 }

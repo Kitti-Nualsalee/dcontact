@@ -18,6 +18,7 @@ import {
   CasesSurface,
   ConsoleAuthRoot,
   HistorySurface,
+  OutboundSurface,
   QUALITY_APPS,
   QualitySurface,
   WFM_APPS,
@@ -108,7 +109,8 @@ const HARNESS_MISSING_CONTEXT = 'missing context';
 function HistoryE2eRoot({
   surface = 'history',
 }: {
-  surface?: 'history' | 'cases' | 'recordings' | 'team-history' | QualityApp | WfmApp;
+  surface?:
+    'history' | 'cases' | 'recordings' | 'team-history' | 'outbound-preview' | QualityApp | WfmApp;
 }) {
   const url = new URL(window.location.href);
   const [identity, setIdentity] = useState('first');
@@ -160,6 +162,11 @@ function HistoryE2eRoot({
         ) : QUALITY_APPS.includes(surface as QualityApp) ? (
           <QualitySurface
             app={surface as QualityApp}
+            apiBaseUrl={window.location.origin}
+            tenantAlias={url.searchParams.get('tenant') ?? 'demo'}
+          />
+        ) : surface === 'outbound-preview' ? (
+          <OutboundSurface
             apiBaseUrl={window.location.origin}
             tenantAlias={url.searchParams.get('tenant') ?? 'demo'}
           />
@@ -242,6 +249,7 @@ function ConsoleE2eRoot() {
   if (qualityApp) return <HistoryE2eRoot surface={qualityApp} />;
   const wfmApp = WFM_APPS.find((app) => app === view);
   if (wfmApp) return <HistoryE2eRoot surface={wfmApp} />;
+  if (view === 'outbound-preview') return <HistoryE2eRoot surface="outbound-preview" />;
   if (view === 'tenant-people')
     return (
       <TenantPeoplePage

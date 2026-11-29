@@ -55,6 +55,7 @@ export type ConsoleShellApp =
   | 'wfm-time-off'
   | 'wfm-adherence'
   | 'wfm-setup'
+  | 'outbound-preview'
   | 'journeys'
   | 'contact-governance'
   | 'dphone-embedding'
