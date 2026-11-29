@@ -78,16 +78,21 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       typeof this.sipDomain !== 'string' &&
       (await this.variable(callUuid, 'domain_name')) !==
         (await this.tenantSipDomain(tenantId, 'bind'))
-    )
+    ) {
+      // A caller that hung up between the probes is simply gone, like the uuid_exists check above
+      if (!(await this.exists(callUuid))) return;
       throw new Error('MANAGED_VOICE_CHANNEL_SCOPE_MISMATCH');
+    }
     for (const [name, value] of Object.entries({
       dcontact_tenant_id: tenantId,
       dcontact_node_id: this.nodeId,
       dcontact_call_uuid: callUuid,
     })) {
       const current = await this.variable(callUuid, name);
-      if (current !== '_undef_' && current !== value)
+      if (current !== '_undef_' && current !== value) {
+        if (!(await this.exists(callUuid))) return;
         throw new Error('MANAGED_VOICE_CHANNEL_SCOPE_MISMATCH');
+      }
       await this.accepted(`api uuid_setvar ${callUuid} ${name} ${value}`);
     }
   }
@@ -122,7 +127,16 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     return value;
   }
 
-  private async owned(command: ManagedVoiceDirectCommand, channel: string, offer: boolean) {
+  /**
+   * Checks the channel carries this managed call's scope. Returns false when the channel disappeared while it was
+   * being read: uuid_exists can report a leg that FreeSWITCH destroys before the next uuid_getvar (a hangup racing
+   * the probe), and that is absence, not a foreign channel. A mismatch on a channel that still exists throws
+   */
+  private async owned(
+    command: ManagedVoiceDirectCommand,
+    channel: string,
+    offer: boolean,
+  ): Promise<boolean> {
     const expected: Record<string, string> = {
       dcontact_tenant_id: command.tenantId,
       dcontact_node_id: command.telephonyNodeId,
@@ -132,17 +146,19 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       ...(offer ? { dcontact_bleg_uuid: command.blegUuid } : {}),
     };
     for (const [name, value] of Object.entries(expected)) {
-      if ((await this.variable(channel, name)) !== value)
-        throw new Error('MANAGED_VOICE_CHANNEL_SCOPE_MISMATCH');
+      if ((await this.variable(channel, name)) === value) continue;
+      if (!(await this.exists(channel))) return false;
+      throw new Error('MANAGED_VOICE_CHANNEL_SCOPE_MISMATCH');
     }
+    return true;
   }
 
   async readback(command: ManagedVoiceDirectCommand) {
     this.validate(command);
-    const callerExists = await this.exists(command.callUuid);
-    const blegExists = command.blegUuid ? await this.exists(command.blegUuid) : false;
-    if (callerExists) await this.owned(command, command.callUuid, false);
-    if (blegExists) await this.owned(command, command.blegUuid!, true);
+    let callerExists = await this.exists(command.callUuid);
+    let blegExists = command.blegUuid ? await this.exists(command.blegUuid) : false;
+    if (callerExists) callerExists = await this.owned(command, command.callUuid, false);
+    if (blegExists) blegExists = await this.owned(command, command.blegUuid!, true);
     return { callerExists, blegExists };
   }
 
@@ -198,14 +214,16 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       )
         throw new Error('MANAGED_VOICE_INVALID_OFFER');
       if (!(await this.exists(command.callUuid))) return { confirmed: false };
-      await this.owned(command, command.callUuid, false);
+      if (!(await this.owned(command, command.callUuid, false))) return { confirmed: false };
       if (await this.exists(command.blegUuid)) {
-        await this.owned(command, command.blegUuid, true);
+        if (!(await this.owned(command, command.blegUuid, true))) return { confirmed: false };
         if (
           (await this.variable(command.blegUuid, 'dcontact_command_fingerprint')) !==
           this.fingerprint(command)
-        )
+        ) {
+          if (!(await this.exists(command.blegUuid))) return { confirmed: false };
           throw new Error('MANAGED_VOICE_COMMAND_PAYLOAD_MISMATCH');
+        }
         return {
           confirmed:
             (await this.variable(command.blegUuid, 'dcontact_command_id')) === command.commandId,
@@ -250,7 +268,7 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       await this.accepted(`api global_setvar dcontact_job_${jobUuid}=${command.blegUuid}`);
       if (this.completedJobs.has(jobUuid)) await this.backgroundJob(jobUuid);
       if (!(await this.exists(command.blegUuid))) return { confirmed: false };
-      await this.owned(command, command.blegUuid, true);
+      if (!(await this.owned(command, command.blegUuid, true))) return { confirmed: false };
       return {
         confirmed:
           (await this.variable(command.blegUuid, 'dcontact_command_id')) === command.commandId,
@@ -321,12 +339,14 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     )
       throw new Error('MANAGED_VOICE_INVALID_OFFER');
     if (await this.exists(command.blegUuid)) {
-      await this.owned(command, command.blegUuid, true);
+      if (!(await this.owned(command, command.blegUuid, true))) return { confirmed: false };
       if (
         (await this.variable(command.blegUuid, 'dcontact_command_fingerprint')) !==
         this.fingerprint(command)
-      )
+      ) {
+        if (!(await this.exists(command.blegUuid))) return { confirmed: false };
         throw new Error('MANAGED_VOICE_COMMAND_PAYLOAD_MISMATCH');
+      }
       return {
         confirmed:
           (await this.variable(command.blegUuid, 'dcontact_command_id')) === command.commandId,
@@ -382,7 +402,7 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     await this.accepted(`api global_setvar dcontact_job_${jobUuid}=${command.blegUuid}`);
     if (this.completedJobs.has(jobUuid)) await this.backgroundJob(jobUuid);
     if (!(await this.exists(command.blegUuid))) return { confirmed: false };
-    await this.owned(command, command.blegUuid, true);
+    if (!(await this.owned(command, command.blegUuid, true))) return { confirmed: false };
     return {
       confirmed:
         (await this.variable(command.blegUuid, 'dcontact_command_id')) === command.commandId,

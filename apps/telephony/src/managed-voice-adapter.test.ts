@@ -258,6 +258,125 @@ test('an ACTIVE readback after a listener restart checks real absence without te
   );
 });
 
+/**
+ * A switch that destroys a channel in the middle of the scope read, like a hangup racing the probe: `vanish` maps a
+ * channel to the number of uuid_getvar replies it still answers before it disappears. `stale` channels answer
+ * uuid_getvar with an error while uuid_exists still reports them, which must stay a mismatch
+ */
+class VanishingSwitch extends Switch {
+  vanish = new Map<string, number>();
+  stale = new Set<string>();
+  override async request(value: string) {
+    const [, action, channel] = value.split(' ');
+    if (action === 'uuid_getvar' && this.stale.has(channel)) {
+      this.commands.push(value);
+      return '-ERR No such channel!';
+    }
+    const remaining = this.vanish.get(channel);
+    if (action === 'uuid_getvar' && remaining !== undefined) {
+      if (remaining > 0) this.vanish.set(channel, remaining - 1);
+      else {
+        this.vanish.delete(channel);
+        this.commands.push(value);
+        this.channels.delete(channel);
+        return '-ERR No such channel!';
+      }
+    }
+    return super.request(value);
+  }
+}
+
+const settledMarker = `dcontact_offer_${command.blegUuid}`;
+
+test('a readback reports a leg destroyed between the existence probe and the scope read as absent', async () => {
+  const transport = new VanishingSwitch();
+  await new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local').execute(command);
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  const active = { ...command, type: 'call.bridge' as const };
+  transport.vanish.set(command.blegUuid, 0);
+  assert.deepEqual(await adapter.readback(active), { callerExists: true, blegExists: false });
+  // The caller disappears after two of its scope variables already matched
+  transport.vanish.set(command.callUuid, 2);
+  assert.deepEqual(await adapter.readback(active), { callerExists: false, blegExists: false });
+});
+
+test('a readback still rejects a scope read that fails while the channel exists', async () => {
+  const transport = new VanishingSwitch();
+  await new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local').execute(command);
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  transport.stale.add(command.blegUuid);
+  await assert.rejects(
+    adapter.readback({ ...command, type: 'call.bridge' }),
+    /MANAGED_VOICE_CHANNEL_SCOPE_MISMATCH/,
+  );
+  assert.equal(
+    transport.commands.some((value) => value.includes('uuid_kill')),
+    false,
+  );
+});
+
+test('a call.hangup whose Agent leg is destroyed during the readback confirms once the offer is settled', async () => {
+  const transport = new VanishingSwitch();
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  await adapter.execute(command);
+  transport.globals.set(settledMarker, 'SETTLED');
+  transport.vanish.set(command.blegUuid, 0);
+  assert.deepEqual(await adapter.execute({ ...command, type: 'call.hangup' }), {
+    confirmed: true,
+  });
+  assert.equal(transport.channels.has(command.callUuid), false);
+  assert.equal(transport.globals.get(settledMarker), 'SETTLED');
+});
+
+test('a call.hangup whose Agent leg is destroyed before the offer settles asks for reconciliation, not a scope error', async () => {
+  const transport = new VanishingSwitch();
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  await adapter.execute(command);
+  transport.vanish.set(command.blegUuid, 0);
+  await assert.rejects(
+    adapter.execute({ ...command, type: 'call.hangup' }),
+    ManagedVoiceReconciliationRequiredError,
+  );
+});
+
+test('an offer replay whose Agent leg is destroyed mid-read is unconfirmed and never originates again', async () => {
+  for (const answered of [0, 6]) {
+    // 0: gone at the first scope variable; 6: gone after the scope matched, at the fingerprint read
+    const transport = new VanishingSwitch();
+    const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+    await adapter.execute(command);
+    transport.vanish.set(command.blegUuid, answered);
+    assert.deepEqual(await adapter.execute(command), { confirmed: false });
+    assert.deepEqual(await adapter.execute(command), { confirmed: false });
+    assert.equal(
+      transport.commands.filter((value) => value.startsWith('bgapi originate')).length,
+      1,
+    );
+  }
+});
+
+test('bindCaller leaves a caller that hangs up mid-bind instead of reporting a scope mismatch', async () => {
+  const resolver = async () => 'alpha.tenants.test';
+  const multi = new VanishingSwitch();
+  multi.channels.set(command.callUuid, { domain_name: 'alpha.tenants.test' });
+  multi.vanish.set(command.callUuid, 0);
+  await new FreeSwitchManagedVoiceAdapter(multi, 'fs-test', resolver).bindCaller(
+    command.tenantId,
+    command.callUuid,
+  );
+  const legacy = new VanishingSwitch();
+  legacy.vanish.set(command.callUuid, 0);
+  await new FreeSwitchManagedVoiceAdapter(legacy, 'fs-test', 'test.local').bindCaller(
+    command.tenantId,
+    command.callUuid,
+  );
+  for (const transport of [multi, legacy])
+    assert.equal(
+      transport.commands.some((value) => value.includes('uuid_setvar')),
+      false,
+    );
+});
+
 test('an ACTIVE readback rejects an unknown probe and a foreign scope instead of reporting absence', async () => {
   const unavailable = new FreeSwitchManagedVoiceAdapter(
     { request: async () => '-ERR unavailable' },
