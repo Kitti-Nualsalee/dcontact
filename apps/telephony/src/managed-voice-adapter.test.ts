@@ -258,6 +258,42 @@ test('an ACTIVE readback after a listener restart checks real absence without te
   );
 });
 
+/** A switch that destroys a channel between uuid_exists and the following uuid_getvar, like a hangup racing the probe */
+class VanishingSwitch extends Switch {
+  vanish = new Set<string>();
+  override async request(value: string) {
+    const [, action, channel] = value.split(' ');
+    if (action === 'uuid_getvar' && this.vanish.delete(channel)) {
+      this.commands.push(value);
+      this.channels.delete(channel);
+      return '-ERR No such channel!';
+    }
+    return super.request(value);
+  }
+}
+
+test('a readback reports a leg destroyed between the existence probe and the scope read as absent', async () => {
+  const transport = new VanishingSwitch();
+  await new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local').execute(command);
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  const active = { ...command, type: 'call.bridge' as const };
+  transport.vanish.add(command.blegUuid!);
+  assert.deepEqual(await adapter.readback(active), { callerExists: true, blegExists: false });
+  transport.vanish.add(command.callUuid);
+  assert.deepEqual(await adapter.readback(active), { callerExists: false, blegExists: false });
+});
+
+test('a hangup whose leg disappears during the readback still settles instead of failing on scope', async () => {
+  const transport = new VanishingSwitch();
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  await adapter.execute(command);
+  transport.vanish.add(command.callUuid);
+  assert.deepEqual(await adapter.execute({ ...command, type: 'offer.cancel' }), {
+    confirmed: true,
+  });
+  assert.equal(transport.channels.has(command.blegUuid!), false);
+});
+
 test('an ACTIVE readback rejects an unknown probe and a foreign scope instead of reporting absence', async () => {
   const unavailable = new FreeSwitchManagedVoiceAdapter(
     { request: async () => '-ERR unavailable' },
