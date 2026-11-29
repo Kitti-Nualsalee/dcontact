@@ -46,6 +46,7 @@ import {
   periodDays,
   shiftBand,
   shiftWindow,
+  timeOffOn,
   violationsByCell,
   weekday,
   wfmErrorKey,
@@ -799,11 +800,22 @@ function ScheduleEditor({
                       const list = pending.has(key) ? [] : (problems.get(key) ?? []);
                       const isPending = pending.has(key);
                       const start = cellStart(agent.userId, date);
+                      const off = timeOffOn(detail.timeOff ?? [], agent.userId, date);
                       const description = [
                         agent.displayName,
                         dayLabel(date).day,
                         code ?? t('schedules.cellEmpty'),
                         ...(isPending ? [t('schedules.cellPending')] : []),
+                        ...(off
+                          ? [
+                              off.startLocal && off.endLocal
+                                ? t('schedules.cellTimeOffPart', {
+                                    from: off.startLocal,
+                                    to: off.endLocal,
+                                  })
+                                : t('schedules.cellTimeOff'),
+                            ]
+                          : []),
                         ...list.map(violationText),
                       ].join(', ');
                       return (
@@ -819,6 +831,7 @@ function ScheduleEditor({
                             data-cell={`${row}:${col}`}
                             data-pending={isPending || undefined}
                             data-band={start ? shiftBand(start) : undefined}
+                            data-time-off={off ? true : undefined}
                             data-problem={list.length > 0 || undefined}
                             tabIndex={focusRow === row && focus.col === col ? 0 : -1}
                             aria-label={description}
@@ -827,7 +840,12 @@ function ScheduleEditor({
                             onKeyDown={(event) => onCellKey(event, row, col)}
                             onClick={() => paint(agent.userId, date)}
                           >
-                            {code ?? ''}
+                            {code ??
+                              (off ? (
+                                <span className="wfm-cell-off">{t('schedules.offMark')}</span>
+                              ) : (
+                                ''
+                              ))}
                             {list.length > 0 ? (
                               <span className="wfm-cell-flag" aria-hidden="true">
                                 !

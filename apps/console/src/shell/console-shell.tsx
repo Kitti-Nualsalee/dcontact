@@ -52,6 +52,7 @@ export type ConsoleShellApp =
   | 'my-quality'
   | 'qm-forms'
   | 'wfm-schedules'
+  | 'wfm-time-off'
   | 'wfm-setup'
   | 'journeys'
   | 'contact-governance'

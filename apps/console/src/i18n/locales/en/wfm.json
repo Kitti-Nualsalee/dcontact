@@ -34,7 +34,9 @@
     "signedOut": "Your session expired. Sign in again.",
     "failed": "Couldn't complete this. Try again.",
     "periodBackwards": "The end date must not be before the start date.",
-    "dateOutside": "Some cells are outside the schedule's dates. Reload the schedule and try again."
+    "dateOutside": "Some cells are outside the schedule's dates. Reload the schedule and try again.",
+    "timeOffNotOpen": "This request was already decided or cancelled. The list has been reloaded.",
+    "selfDecision": "You can't decide your own time-off request."
   },
   "violation": {
     "SHIFT_OVERLAP": "Overlaps another shift of the same person",
@@ -46,7 +48,8 @@
     "BREAK_REQUIRED": "A break is required in the shift (rule {{limit}}, planned {{actual}})",
     "SHIFT_IN_CLOCK_GAP": "The whole shift falls in the hour the clocks skip (daylight saving). Use another template on this day.",
     "BREAK_REQUIRED_STRETCH": "{{actual}} h of work without a break; a break is required after {{limit}} h",
-    "BREAK_REQUIRED_SHORT": "{{actual}} min of breaks in the shift; at least {{limit}} min required"
+    "BREAK_REQUIRED_SHORT": "{{actual}} min of breaks in the shift; at least {{limit}} min required",
+    "ON_TIME_OFF": "This shift is on approved time off"
   },
   "setup": {
     "title": "Shift setup",
@@ -158,6 +161,21 @@
       "builtIn": "Standard",
       "custom": "Organization",
       "saved": "Activity type {{code}} added"
+    },
+    "timeOffTypes": {
+      "tab": "Time-off types",
+      "list": "Time-off types",
+      "add": "Add time-off type",
+      "addTitle": "Add time-off type",
+      "hint": "Standard types can't be changed. Your own types can be switched off. No quota yet.",
+      "empty": "No time-off types yet",
+      "paid": "Paid",
+      "codeHint": "Capitals, digits and _, e.g. STUDY",
+      "switchOff": "Switch off",
+      "switchOn": "Switch on",
+      "switchOffItem": "Switch off time-off type {{code}}",
+      "switchOnItem": "Switch on time-off type {{code}}",
+      "saved": "Time-off type {{code}} saved"
     }
   },
   "schedules": {
@@ -225,6 +243,54 @@
     "leaveTitle": "Leave without saving?",
     "leaveBody": "{{count}} changed cells are not saved. Leaving now drops them.",
     "leaveStay": "Stay",
-    "leaveDiscard": "Drop {{count}} cells and leave"
+    "leaveDiscard": "Drop {{count}} cells and leave",
+    "cellTimeOff": "off all day (approved)",
+    "cellTimeOffPart": "off {{from}}–{{to}} (approved)",
+    "offMark": "Off"
+  },
+  "timeOff": {
+    "title": "Time-off requests",
+    "scope": "Requests from the team you lead (Admins see every team). Approved time off becomes a rule in shift schedules; nothing is re-planned automatically.",
+    "filter": "Status",
+    "list": "Time-off requests",
+    "person": "Person",
+    "when": "When",
+    "type": "Type",
+    "impact": "Impact",
+    "statusLabel": "Status",
+    "empty": "No requests with this status",
+    "emptyPending": "No requests waiting for a decision",
+    "count": "{{count}} requests",
+    "status": {
+      "PENDING": "Pending",
+      "APPROVED": "Approved",
+      "REJECTED": "Rejected",
+      "CANCELLED": "Cancelled",
+      "ALL": "All"
+    },
+    "types": {
+      "ANNUAL": "Annual leave",
+      "SICK": "Sick leave",
+      "PERSONAL": "Personal leave",
+      "UNPAID": "Unpaid leave"
+    },
+    "whenPart": "{{day}} {{from}}–{{to}}",
+    "whenRange": "{{from}} – {{to}}",
+    "decidedBy": "by {{name}}",
+    "impactShifts": "Covers {{count}} published shifts",
+    "impactNoShifts": "No published shifts affected",
+    "impactTeam": "{{count}} teammates already off then",
+    "approve": "Approve",
+    "reject": "Reject",
+    "approveItem": "Approve time off for {{name}}",
+    "rejectItem": "Reject time off for {{name}}",
+    "approveTitle": "Approve time off for {{name}}",
+    "rejectTitle": "Reject time off for {{name}}",
+    "what": "{{name}} asks for {{type}}, {{when}}",
+    "impactWarning": "Approving makes {{count}} published shifts break a rule. The planner has to change the schedule:",
+    "impactShift": "{{date}} · {{site}} · shift {{code}}",
+    "decisionNote": "Note to the person (optional)",
+    "approvedToast": "Time off for {{name}} approved",
+    "rejectedToast": "Time off for {{name}} rejected"
   }
 }

@@ -9,6 +9,7 @@ import {
   pendingList,
   periodDays,
   shiftBand,
+  timeOffOn,
   shiftWindow,
   violationsByCell,
   weekday,
@@ -110,4 +111,11 @@ test('the colour family follows the start time', () => {
     ['05:00', '09:59', '10:00', '13:00', '17:59', '18:00', '22:00', '04:59'].map(shiftBand),
     ['day', 'day', 'mid', 'eve', 'eve', 'night', 'night', 'night'],
   );
+});
+
+test('approved time off is found by person and date', () => {
+  const off = [{ userId: 'a', startDate: '2027-01-05', endDate: '2027-01-06', typeCode: 'ANNUAL' }];
+  assert.equal(timeOffOn(off, 'a', '2027-01-04'), undefined);
+  assert.equal(timeOffOn(off, 'a', '2027-01-06')?.typeCode, 'ANNUAL');
+  assert.equal(timeOffOn(off, 'b', '2027-01-05'), undefined);
 });

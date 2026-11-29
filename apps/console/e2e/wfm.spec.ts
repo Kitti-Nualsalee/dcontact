@@ -26,6 +26,7 @@ interface Server {
   templates: Json[];
   schedules: Json[];
   assignments: Json[];
+  timeOff: Json[];
   writes: { method: string; path: string; body: Json }[];
 }
 
@@ -36,6 +37,7 @@ function seeded(): Server {
     templates: [],
     schedules: [],
     assignments: [],
+    timeOff: [],
     writes: [],
   };
 }
@@ -79,6 +81,16 @@ function detail(server: Server) {
     ...schedule,
     timezone: 'Asia/Bangkok',
     assignments: server.assignments,
+    timeOff: server.timeOff
+      .filter((item) => item.status === 'APPROVED')
+      .map(({ userId, typeCode, startDate, endDate, startLocal, endLocal }) => ({
+        userId,
+        typeCode,
+        startDate,
+        endDate,
+        startLocal,
+        endLocal,
+      })),
     violations: violations(server),
   };
 }
@@ -184,6 +196,36 @@ async function mock(page: Page, server: Server) {
         hasUnpublishedChanges: false,
       });
       return route.fulfill({ json: detail(server) });
+    }
+    if (path === '/time-off-types')
+      return route.fulfill({
+        json: {
+          items: [
+            { code: 'ANNUAL', name: 'Annual leave', isPaid: true, isActive: true, builtIn: true },
+            { code: 'SICK', name: 'Sick leave', isPaid: true, isActive: true, builtIn: true },
+          ],
+        },
+      });
+    if (path === '/time-off-requests' && method === 'GET') {
+      const status = url.searchParams.get('status') ?? 'PENDING';
+      return route.fulfill({
+        json: {
+          items: server.timeOff.filter((item) => status === 'ALL' || item.status === status),
+        },
+      });
+    }
+    const decision = /^\/time-off-requests\/([^/]+)\/(approve|reject)$/.exec(path);
+    if (decision) {
+      const item = server.timeOff.find((entry) => entry.id === decision[1])!;
+      if (body.expectedVersion !== item.version)
+        return route.fulfill({ status: 409, json: { code: 'VERSION_CONFLICT' } });
+      Object.assign(item, {
+        status: decision[2] === 'approve' ? 'APPROVED' : 'REJECTED',
+        version: item.version + 1,
+        decidedByName: 'Admin',
+        decisionNote: body.note ?? null,
+      });
+      return route.fulfill({ json: item });
     }
     return route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } });
   });
@@ -381,4 +423,120 @@ test('the Admin plans a week by hand, fixes the rule problem and publishes', asy
     body: { expectedVersion: 3 },
   });
   await evidence(page, 'wfm-schedule-published');
+});
+
+test('a Supervisor approves time off after seeing the published shift it covers; the grid shows it', async ({
+  page,
+}) => {
+  const server = seeded();
+  server.sites.push({
+    id: SITE,
+    version: 1,
+    name: 'HQ',
+    timezone: 'Asia/Bangkok',
+    laborRuleSetId: null,
+    isActive: true,
+  });
+  server.schedules.push({
+    id: SCHEDULE,
+    siteId: SITE,
+    name: 'Week 1',
+    periodStart: '2027-01-04',
+    periodEnd: '2027-01-10',
+    status: 'PUBLISHED',
+    version: 2,
+    publishedVersion: 2,
+    publishedAt: '2027-01-01T00:00:00.000Z',
+    hasUnpublishedChanges: false,
+  });
+  server.timeOff.push(
+    {
+      id: 'off-1',
+      userId: MALEE,
+      userName: 'Malee Jaidee',
+      teamId: 'team-1',
+      typeCode: 'ANNUAL',
+      startDate: '2027-01-05',
+      endDate: '2027-01-06',
+      startLocal: null,
+      endLocal: null,
+      note: 'Family trip',
+      status: 'PENDING',
+      version: 1,
+      createdAt: '2027-01-01T00:00:00.000Z',
+      decidedAt: null,
+      decidedByName: null,
+      decisionNote: null,
+      impact: {
+        publishedShifts: [{ dateLocal: '2027-01-05', siteName: 'HQ', templateCode: 'D1' }],
+        teamAlsoOff: 1,
+      },
+    },
+    {
+      id: 'off-2',
+      userId: ANAN,
+      userName: 'Anan Thongdee',
+      teamId: 'team-1',
+      typeCode: 'SICK',
+      startDate: '2027-01-07',
+      endDate: '2027-01-07',
+      startLocal: '13:00',
+      endLocal: '17:00',
+      note: null,
+      status: 'PENDING',
+      version: 1,
+      createdAt: '2027-01-01T00:00:00.000Z',
+      decidedAt: null,
+      decidedByName: null,
+      decisionNote: null,
+      impact: { publishedShifts: [], teamAlsoOff: 0 },
+    },
+  );
+  await mock(page, server);
+  await page.goto('/?view=wfm-time-off&tenant=demo');
+  await expect(
+    page.getByRole('heading', { level: 1, name: th('wfm:timeOff.title') }),
+  ).toBeVisible();
+  const malee = page.getByRole('row', { name: /Malee Jaidee/ });
+  await expect(malee).toContainText(th('wfm:timeOff.impactShifts', { count: 1 }));
+  await expect(malee).toContainText(th('wfm:timeOff.impactTeam', { count: 1 }));
+  await expect(page.getByRole('row', { name: /Anan Thongdee/ })).toContainText(
+    th('wfm:timeOff.impactNoShifts'),
+  );
+
+  await page
+    .getByRole('button', {
+      name: th('wfm:timeOff.approveItem', { name: 'Malee Jaidee' }),
+      exact: true,
+    })
+    .click();
+  const dialog = page.getByRole('dialog', {
+    name: th('wfm:timeOff.approveTitle', { name: 'Malee Jaidee' }),
+  });
+  await expect(dialog).toContainText(th('wfm:timeOff.impactWarning', { count: 1 }));
+  await dialog.getByLabel(th('wfm:timeOff.decisionNote')).fill('Enjoy');
+  await evidence(page, 'wfm-time-off-approve');
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations).toEqual([]);
+  await dialog.getByRole('button', { name: th('wfm:timeOff.approve'), exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(server.writes.at(-1)).toEqual({
+    method: 'POST',
+    path: '/time-off-requests/off-1/approve',
+    body: { expectedVersion: 1, note: 'Enjoy' },
+  });
+  // the pending list no longer has it
+  await expect(page.getByRole('row', { name: /Malee Jaidee/ })).toHaveCount(0);
+
+  // the planner opens the schedule: the two days show as off
+  await page.goto('/?view=wfm-schedules&tenant=demo');
+  await page
+    .getByRole('button', { name: th('wfm:schedules.openItem', { name: 'Week 1' }) })
+    .click();
+  const grid = page.getByRole('grid');
+  await expect(grid.locator('[data-time-off]')).toHaveCount(2);
+  await expect(grid.locator('[data-time-off]').first()).toHaveAccessibleName(
+    new RegExp(th('wfm:schedules.cellTimeOff').replace(/[()]/g, '\\$&')),
+  );
+  await evidence(page, 'wfm-grid-time-off');
 });

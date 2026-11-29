@@ -349,3 +349,42 @@ div.wfm-dialog-wide {
 .wfm-fieldset > button {
   justify-self: start;
 }
+
+/* #1080 time off */
+.wfm-block {
+  display: block;
+}
+
+.wfm-impact {
+  display: grid;
+  gap: var(--dc-space-2);
+  padding: var(--dc-space-3) var(--dc-space-4);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-attention-bg-subtle);
+  color: var(--dc-attention-fg-strong);
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-impact ul {
+  margin: 0;
+  padding-inline-start: var(--dc-space-5);
+}
+
+[data-impact] {
+  color: var(--dc-attention-fg-strong);
+}
+
+/* approved time off in the schedule grid */
+.wfm-cell[data-time-off] {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 6px,
+    var(--dc-border-subtle) 6px 7px
+  );
+}
+
+.wfm-cell-off {
+  color: var(--dc-text-secondary);
+  font-family: var(--dc-font-sans);
+  font-size: var(--dc-text-xs);
+}
