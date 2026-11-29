@@ -82,8 +82,11 @@ function identity(request: AuthenticatedGatewayRequest) {
 function callerFrom(metadata: unknown): string | null {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
   const record = metadata as Record<string, unknown>;
-  // #1061 a callback shows the number being called back
-  const caller = record.source === 'AGENT_CALLBACK' ? record.destination : record.caller;
+  // #1061 a callback and #1086 a preview call show the number being called
+  const caller =
+    record.source === 'AGENT_CALLBACK' || record.source === 'OUTBOUND_PREVIEW'
+      ? record.destination
+      : record.caller;
   return typeof caller === 'string' ? caller : null;
 }
 
