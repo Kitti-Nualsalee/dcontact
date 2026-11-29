@@ -199,6 +199,17 @@ export const WFM_SCHEDULING_APPS: readonly NavigationAppDefinition[] = Object.fr
     path: '/?view=wfm-time-off',
     roles: ['supervisor', 'admin'],
   },
+  // #1080 daily adherence of the team (Supervisor) or everyone (Admin)
+  {
+    id: 'wfm-adherence',
+    area: 'wfm',
+    section: 'work',
+    group: 'operations',
+    labelKey: 'navigation.apps.wfmAdherence',
+    hostApp: 'console',
+    path: '/?view=wfm-adherence',
+    roles: ['supervisor', 'admin'],
+  },
   {
     id: 'wfm-setup',
     area: 'wfm',

@@ -27,11 +27,18 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
-import { WfmError, type WfmActor, type WfmScheduling, type WfmTimeOff } from '@d-contact/wfm';
+import {
+  WfmError,
+  type WfmActor,
+  type WfmAdherence,
+  type WfmScheduling,
+  type WfmTimeOff,
+} from '@d-contact/wfm';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 
 export const WFM_SCHEDULING = Symbol('WFM_SCHEDULING');
 export const WFM_TIME_OFF = Symbol('WFM_TIME_OFF');
+export const WFM_ADHERENCE = Symbol('WFM_ADHERENCE');
 
 const logger = new Logger('WfmScheduling');
 
@@ -84,7 +91,43 @@ export class WfmController {
   constructor(
     @Inject(WFM_SCHEDULING) private readonly wfm: WfmScheduling,
     @Inject(WFM_TIME_OFF) private readonly timeOff: WfmTimeOff,
+    @Inject(WFM_ADHERENCE) private readonly adherence: WfmAdherence,
   ) {}
+
+  // ───────── #1080 adherence: computed by the WFM service, read here ─────────
+
+  @Get('my-adherence')
+  @GatewayRoles('agent', 'supervisor', 'admin')
+  @Header('Cache-Control', 'no-store')
+  async myAdherence(@Req() request: AuthenticatedGatewayRequest) {
+    return this.run(request, async (actor) => ({ items: await this.adherence.myDays(actor) }));
+  }
+
+  @Get('adherence')
+  @GatewayRoles('supervisor', 'admin')
+  @Header('Cache-Control', 'no-store')
+  async teamAdherence(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.run(request, async (actor) => ({
+      items: await this.adherence.teamDays(actor, { from, to }),
+    }));
+  }
+
+  @Get('adherence-settings')
+  @GatewayRoles('admin')
+  @Header('Cache-Control', 'no-store')
+  async adherenceSettings(@Req() request: AuthenticatedGatewayRequest) {
+    return this.run(request, (actor) => this.adherence.settings(actor));
+  }
+
+  @Put('adherence-settings')
+  @GatewayRoles('admin')
+  async saveAdherenceSettings(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
+    return this.run(request, (actor) => this.adherence.saveSettings(actor, body));
+  }
 
   // ───────── #1080 time off: own requests (agents and supervisors ask; admins only read) ─────────
 

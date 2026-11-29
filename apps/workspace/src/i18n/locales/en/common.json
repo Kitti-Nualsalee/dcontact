@@ -43,7 +43,8 @@
       "lineSettings": "LINE",
       "wfmSchedules": "Shift schedules",
       "wfmSetup": "Shift setup",
-      "wfmTimeOff": "Time-off requests"
+      "wfmTimeOff": "Time-off requests",
+      "wfmAdherence": "Adherence"
     },
     "areas": {
       "home": "Home",

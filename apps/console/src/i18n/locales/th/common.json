@@ -45,7 +45,8 @@
       "lineSettings": "LINE",
       "wfmSchedules": "ตารางกะ",
       "wfmSetup": "ตั้งค่ากะ",
-      "wfmTimeOff": "คำขอลา"
+      "wfmTimeOff": "คำขอลา",
+      "wfmAdherence": "การทำงานตามตาราง"
     },
     "areas": {
       "home": "หน้าแรก",
