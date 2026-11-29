@@ -162,3 +162,6 @@ export function afterAttempt(
   if (record.attempts >= campaign.maxAttempts) return { status: 'EXHAUSTED', nextAttemptAt: null };
   return { status: 'READY', nextAttemptAt: new Date(now.getTime() + gapMs) };
 }
+
+/** a dial the voice runtime has not confirmed after this long is given back (as for callbacks) */
+export const PREVIEW_DIAL_STALE_MS = 5 * 60_000;

@@ -10,6 +10,7 @@ export type PreviewErrorKey =
   | 'voiceDown'
   | 'campaignStopped'
   | 'noTeam'
+  | 'notAllowed'
   | 'failed';
 
 /** maps an API error to the message the Agent sees */
@@ -34,6 +35,8 @@ export function previewErrorKey(error: unknown): PreviewErrorKey {
       return 'campaignStopped';
     case 'TEAM_REQUIRED':
       return 'noTeam';
+    case 'CUSTOMER_NOT_ALLOWED':
+      return 'notAllowed';
     default:
       return 'failed';
   }

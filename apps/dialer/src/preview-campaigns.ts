@@ -14,6 +14,7 @@ import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-con
 import { dialableNumber } from './agent-callbacks.js';
 import {
   PREVIEW_ADD_MAX,
+  PREVIEW_DIAL_STALE_MS,
   PREVIEW_HOLD_MS,
   PREVIEW_NAME_MAX,
   PREVIEW_PURPOSES,
@@ -47,7 +48,8 @@ export type PreviewErrorCode =
   | 'NO_WORK_SESSION'
   | 'AGENT_NOT_AVAILABLE'
   | 'VOICE_NOT_READY'
-  | 'VERSION_CONFLICT';
+  | 'VERSION_CONFLICT'
+  | 'CUSTOMER_NOT_ALLOWED';
 
 const KIND: Record<PreviewErrorCode, 'INVALID' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT'> = {
   INVALID_INPUT: 'INVALID',
@@ -66,6 +68,7 @@ const KIND: Record<PreviewErrorCode, 'INVALID' | 'FORBIDDEN' | 'NOT_FOUND' | 'CO
   AGENT_NOT_AVAILABLE: 'CONFLICT',
   VOICE_NOT_READY: 'CONFLICT',
   VERSION_CONFLICT: 'CONFLICT',
+  CUSTOMER_NOT_ALLOWED: 'FORBIDDEN',
 };
 
 export class PreviewError extends Error {
@@ -120,6 +123,16 @@ export interface PreviewCallPort {
     },
   ): Promise<{ interactionId: string }>;
 }
+
+/**
+ * whether a team may work with a customer (Customer 360 WORK/VIEW scope), checked inside the caller's transaction;
+ * apps/api wires Customer 360. Without it (tests, a deployment without Customer 360) every tenant customer is allowed
+ */
+export type PreviewCustomerAccess = (
+  transaction: Tx,
+  team: { tenantId: string; teamId: string },
+  contactId: string,
+) => Promise<boolean>;
 
 /** confirms (placed) or gives back a Governance reservation once an attempt settles */
 export type SettleReservation = (reservationId: string, placed: boolean) => Promise<void>;
@@ -235,7 +248,11 @@ interface Manager {
 export class PreviewCampaigns {
   constructor(
     private readonly database: PrismaClient,
-    private readonly deps: { calls?: PreviewCallPort; now?: () => Date } = {},
+    private readonly deps: {
+      calls?: PreviewCallPort;
+      now?: () => Date;
+      customerAccess?: PreviewCustomerAccess;
+    } = {},
   ) {}
 
   private now(): Date {
@@ -327,7 +344,8 @@ export class PreviewCampaigns {
     const [row] = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
       SELECT q.id FROM queues q
         JOIN voice_managed_queue_policies p ON p.tenant_id = q.tenant_id AND p.queue_id = q.id
-       WHERE q.id = ${queueId}::uuid AND q.is_active AND q.team_id = ${teamId}::uuid`);
+       WHERE q.id = ${queueId}::uuid AND q.is_active AND q.team_id = ${teamId}::uuid
+         AND q.voice_wrapup_policy = 'VOICE_NOTE_V1'`);
     if (!row) throw new PreviewError('QUEUE_NOT_VOICE', 'queueId');
   }
 
@@ -363,7 +381,7 @@ export class PreviewCampaigns {
         ? await tx.$queryRaw<{ id: string; name: string; team_id: string }[]>(Prisma.sql`
             SELECT q.id, q.name, q.team_id FROM queues q
               JOIN voice_managed_queue_policies p ON p.tenant_id = q.tenant_id AND p.queue_id = q.id
-             WHERE q.is_active
+             WHERE q.is_active AND q.voice_wrapup_policy = 'VOICE_NOTE_V1'
                AND q.team_id IN (${Prisma.join(teams.map((team) => Prisma.sql`${team.id}::uuid`))})
              ORDER BY q.name, q.id`)
         : [];
@@ -492,6 +510,8 @@ export class PreviewCampaigns {
       });
       if (found.length !== contactIds.length)
         throw new PreviewError('CONTACT_NOT_FOUND', 'contactIds');
+      // only customers the campaign's team may work with (the same scope its Agents see in Customer 360)
+      await this.requireCustomers(tx, actor.tenantId, campaign.ownerTeamId, contactIds);
       const existing = new Set(
         (
           await tx.obPreviewRecord.findMany({
@@ -555,6 +575,8 @@ export class PreviewCampaigns {
   next(actor: PreviewActor): Promise<HeldRecordView | null> {
     return this.run(actor, async (tx) => {
       const teamId = await this.agentTeam(tx, actor);
+      // two requests of the same Agent (double click, two tabs) take turns instead of colliding on the hold index
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`ob-preview-next:${actor.userId}`}))`;
       const holding = await tx.obPreviewRecord.findFirst({
         where: { heldByUserId: actor.userId, status: { in: ['HELD', 'DIALING', 'CONNECTED'] } },
       });
@@ -629,6 +651,9 @@ export class PreviewCampaigns {
     if (!row || row.heldByUserId !== actor.userId) throw new PreviewError('RECORD_NOT_FOUND');
     if (row.version !== expected) throw new PreviewError('VERSION_CONFLICT');
     if (!status.includes(row.status)) throw new PreviewError('NOT_HELD');
+    // a hold that ran out belongs to the team again, even before the background round gives it back
+    if (row.status === 'HELD' && row.heldUntil && row.heldUntil <= this.now())
+      throw new PreviewError('NOT_HELD');
     return row;
   }
 
@@ -708,18 +733,23 @@ export class PreviewCampaigns {
     const calls = this.deps.calls;
     if (!calls) throw new PreviewError('VOICE_NOT_READY');
 
-    const target = await this.run(actor, async (tx) => {
-      await this.agentTeam(tx, actor);
+    /** everything that must still hold where the call is placed, read again in each transaction */
+    const check = async (tx: Tx) => {
+      const teamId = await this.agentTeam(tx, actor);
       const row = await this.mine(tx, actor, recordId, expected, ['HELD']);
       await this.requireWorkSession(tx, actor);
-      await this.destination(tx, row.contactId, identityId);
+      const destination = await this.destination(tx, row.contactId, identityId);
       const campaign = await tx.obPreviewCampaign.findUniqueOrThrow({
         where: { id: row.campaignId },
       });
+      // an Agent moved to another team, or a campaign paused or out of hours, does not call
+      if (campaign.ownerTeamId !== teamId) throw new PreviewError('RECORD_NOT_FOUND');
       if (campaign.status !== 'RUNNING' || !windowOpen(campaign, this.now()))
         throw new PreviewError('STATUS_NOT_ALLOWED', 'campaign');
-      return { row, campaign };
-    });
+      await this.requireCustomers(tx, actor.tenantId, campaign.ownerTeamId, [row.contactId]);
+      return { row, campaign, destination };
+    };
+    const target = await this.run(actor, check);
 
     const outcome = await decide({
       recordId,
@@ -796,13 +826,11 @@ export class PreviewCampaigns {
 
     try {
       return await this.run(actor, async (tx) => {
-        const row = await this.mine(tx, actor, recordId, expected, ['HELD']);
-        // checked again where the call is placed: the Work Session may have ended meanwhile
-        await this.requireWorkSession(tx, actor);
-        const destination = await this.destination(tx, row.contactId, identityId);
+        // checked again where the call is placed: anything may have changed while Governance decided
+        const { row, campaign, destination } = await check(tx);
         const call = await calls.start(tx, {
           tenantId: actor.tenantId,
-          queueId: target.campaign.queueId,
+          queueId: campaign.queueId,
           agentId: actor.userId,
           contactId: row.contactId,
           destination,
@@ -849,6 +877,14 @@ export class PreviewCampaigns {
     if (!session) throw new PreviewError('NO_WORK_SESSION');
   }
 
+  private async requireCustomers(tx: Tx, tenantId: string, teamId: string, contactIds: string[]) {
+    const access = this.deps.customerAccess;
+    if (!access) return;
+    for (const contactId of contactIds)
+      if (!(await access(tx, { tenantId, teamId }, contactId)))
+        throw new PreviewError('CUSTOMER_NOT_ALLOWED', 'contactIds');
+  }
+
   private async destination(tx: Tx, contactId: string, identityId: string): Promise<string> {
     const identity = await tx.contactIdentity.findFirst({
       where: { id: identityId, contactId, type: 'PHONE' },
@@ -863,49 +899,54 @@ export class PreviewCampaigns {
   // ───────────────────────────── the background round (apps/api) ─────────────────────────────
 
   /**
-   * One tenant's round: gives back holds that ran out, settles calls that ended before or after being answered,
-   * and closes or reschedules answered calls once the Agent recorded the result.
+   * One tenant's round: gives back holds that ran out, settles calls that ended before or after the Agent answered,
+   * gives back calls the runtime never confirmed, and closes or reschedules answered calls once the Agent recorded
+   * the result. Rows are taken with `SKIP LOCKED` so a command or another API instance working on a record is never
+   * overwritten; Governance reservations are settled after the round commits.
    */
-  maintain(tenantId: string, settle: SettleReservation): Promise<{ changed: number }> {
+  async maintain(tenantId: string, settle: SettleReservation): Promise<{ changed: number }> {
     const actor = { tenantId, userId: '' };
-    return this.run(actor, async (tx) => {
+    const settlements: { reservationId: string; placed: boolean }[] = [];
+    const result = await this.run(actor, async (tx) => {
       const now = this.now();
       let changed = 0;
-      const expired = await tx.obPreviewRecord.findMany({
-        where: { status: 'HELD', heldUntil: { lte: now } },
-        select: { id: true },
-      });
+      // one statement: a record a command just moved on (dialed, suppressed) is no longer HELD and is left alone
+      const expired = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+        UPDATE ob_preview_records
+           SET status = 'READY', held_by_user_id = NULL, held_until = NULL,
+               version = version + 1, updated_at = ${now}
+         WHERE id IN (SELECT id FROM ob_preview_records
+                       WHERE status = 'HELD' AND held_until <= ${now}
+                       FOR UPDATE SKIP LOCKED)
+        RETURNING id`);
       for (const row of expired) {
-        await tx.obPreviewRecord.update({
-          where: { id: row.id },
-          data: {
-            status: 'READY',
-            heldByUserId: null,
-            heldUntil: null,
-            version: { increment: 1 },
-            updatedAt: now,
-          },
-        });
         await this.event(tx, tenantId, row.id, 'HOLD_EXPIRED');
         changed += 1;
       }
 
+      const locked = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+        SELECT id FROM ob_preview_records
+         WHERE status IN ('DIALING', 'CONNECTED') AND attempt_interaction_id IS NOT NULL
+         ORDER BY updated_at, id
+         LIMIT 500
+         FOR UPDATE SKIP LOCKED`);
+      if (!locked.length) return { changed };
       const open = await tx.obPreviewRecord.findMany({
-        where: { status: { in: ['DIALING', 'CONNECTED'] }, attemptInteractionId: { not: null } },
+        where: { id: { in: locked.map((row) => row.id) } },
       });
-      if (!open.length) return { changed };
+      const callIds = open.map((row) => row.attemptInteractionId!);
       const interactions = new Map(
         (
           await tx.interaction.findMany({
-            where: { id: { in: open.map((row) => row.attemptInteractionId!) } },
-            select: { id: true, state: true, answeredAt: true },
+            where: { id: { in: callIds } },
+            select: { id: true, state: true, answeredAt: true, wrapUpCode: true },
           })
         ).map((row) => [row.id, row]),
       );
       const results = new Map(
         (
           await tx.interactionWrapupResult.findMany({
-            where: { interactionId: { in: open.map((row) => row.attemptInteractionId!) } },
+            where: { interactionId: { in: callIds } },
             select: { interactionId: true, disposition: true },
           })
         ).map((row) => [row.interactionId, row.disposition]),
@@ -917,46 +958,12 @@ export class PreviewCampaigns {
           })
         ).map((row) => [row.id, row]),
       );
-      for (const row of open) {
-        const call = interactions.get(row.attemptInteractionId!);
-        if (!call) continue;
-        const campaign = campaigns.get(row.campaignId)!;
-        if (row.status === 'DIALING') {
-          if (['QUEUED', 'ASSIGNED'].includes(call.state)) continue;
-          if (call.answeredAt) {
-            if (row.attemptReservationId) await settle(row.attemptReservationId, true);
-            await tx.obPreviewRecord.update({
-              where: { id: row.id },
-              data: { status: 'CONNECTED', version: { increment: 1 }, updatedAt: now },
-            });
-            await this.event(tx, tenantId, row.id, 'CONNECTED', { interactionId: call.id });
-            changed += 1;
-            continue;
-          }
-          if (row.attemptReservationId) await settle(row.attemptReservationId, false);
-          const next = afterAttempt({ kind: 'NOT_CONNECTED' }, row, campaign, now);
-          await tx.obPreviewRecord.update({
-            where: { id: row.id },
-            data: {
-              status: next.status,
-              nextAttemptAt: next.nextAttemptAt,
-              heldByUserId: null,
-              heldUntil: null,
-              attemptReservationId: null,
-              lastReasonCode: 'NOT_CONNECTED',
-              version: { increment: 1 },
-              updatedAt: now,
-            },
-          });
-          await this.event(tx, tenantId, row.id, 'NOT_CONNECTED', { interactionId: call.id });
-          if (next.status === 'EXHAUSTED') await this.event(tx, tenantId, row.id, 'EXHAUSTED');
-          changed += 1;
-          continue;
-        }
-        const disposition = results.get(call.id);
-        if (!disposition) continue;
-        const next = afterAttempt({ kind: 'CONNECTED_WRAPPED', disposition }, row, campaign, now);
-        await tx.obPreviewRecord.update({
+      const close = async (
+        row: RecordRow,
+        next: ReturnType<typeof afterAttempt>,
+        data: { lastReasonCode?: string; lastDisposition?: string; attempts?: number },
+      ) =>
+        tx.obPreviewRecord.update({
           where: { id: row.id },
           data: {
             status: next.status,
@@ -964,11 +971,73 @@ export class PreviewCampaigns {
             heldByUserId: null,
             heldUntil: null,
             attemptReservationId: null,
-            lastDisposition: disposition,
+            ...data,
             version: { increment: 1 },
             updatedAt: now,
           },
         });
+      for (const row of open) {
+        const call = interactions.get(row.attemptInteractionId!);
+        const campaign = campaigns.get(row.campaignId)!;
+        if (row.status === 'DIALING') {
+          const waiting = !call || ['QUEUED', 'ASSIGNED'].includes(call.state);
+          if (waiting) {
+            // the runtime never confirmed the call: give the record and the permission back, no attempt used
+            if (now.getTime() - row.updatedAt.getTime() < PREVIEW_DIAL_STALE_MS) continue;
+            if (row.attemptReservationId)
+              settlements.push({ reservationId: row.attemptReservationId, placed: false });
+            await close(
+              row,
+              { status: 'READY', nextAttemptAt: now },
+              { lastReasonCode: 'DIAL_UNCONFIRMED', attempts: Math.max(0, row.attempts - 1) },
+            );
+            await this.event(tx, tenantId, row.id, 'NOT_CONNECTED', {
+              interactionId: row.attemptInteractionId!,
+              reasonCode: 'DIAL_UNCONFIRMED',
+            });
+            changed += 1;
+            continue;
+          }
+          if (call.answeredAt) {
+            if (row.attemptReservationId)
+              settlements.push({ reservationId: row.attemptReservationId, placed: true });
+            await tx.obPreviewRecord.update({
+              where: { id: row.id },
+              data: { status: 'CONNECTED', version: { increment: 1 }, updatedAt: now },
+            });
+            await this.event(tx, tenantId, row.id, 'CONNECTED', { interactionId: call.id });
+            changed += 1;
+            // the result may already be recorded: handled on the next round
+            continue;
+          }
+          if (row.attemptReservationId)
+            settlements.push({ reservationId: row.attemptReservationId, placed: false });
+          const next = afterAttempt({ kind: 'NOT_CONNECTED' }, row, campaign, now);
+          await close(row, next, { lastReasonCode: 'NOT_CONNECTED' });
+          await this.event(tx, tenantId, row.id, 'NOT_CONNECTED', { interactionId: call.id });
+          if (next.status === 'EXHAUSTED') await this.event(tx, tenantId, row.id, 'EXHAUSTED');
+          changed += 1;
+          continue;
+        }
+        if (!call) continue;
+        // the voice result of the call; a queue without it (legacy wrap-up) gives the code saved on the call
+        const disposition =
+          results.get(call.id) ??
+          (call.state === 'COMPLETED'
+            ? (call.wrapUpCode ?? 'COMPLETED_WITHOUT_RESULT')
+            : undefined);
+        if (!disposition && call.state === 'ABANDONED') {
+          // answered by the Agent but dropped before any result: try the customer again
+          const next = afterAttempt({ kind: 'NOT_CONNECTED' }, row, campaign, now);
+          await close(row, next, { lastReasonCode: 'NOT_CONNECTED' });
+          await this.event(tx, tenantId, row.id, 'NOT_CONNECTED', { interactionId: call.id });
+          if (next.status === 'EXHAUSTED') await this.event(tx, tenantId, row.id, 'EXHAUSTED');
+          changed += 1;
+          continue;
+        }
+        if (!disposition) continue;
+        const next = afterAttempt({ kind: 'CONNECTED_WRAPPED', disposition }, row, campaign, now);
+        await close(row, next, { lastDisposition: disposition });
         await this.event(
           tx,
           tenantId,
@@ -984,5 +1053,9 @@ export class PreviewCampaigns {
       }
       return { changed };
     });
+    // after commit: a settle that fails leaves the reservation to expire on its own
+    for (const { reservationId, placed } of settlements)
+      await settle(reservationId, placed).catch(() => undefined);
+    return result;
   }
 }

@@ -921,7 +921,9 @@
       "voiceDown": "The phone system isn't ready. Try again.",
       "campaignStopped": "The campaign is paused or outside calling hours. Give this customer back and try later.",
       "noTeam": "Your account isn't in a team yet. Ask your supervisor.",
-      "failed": "That didn't work. Try again."
-    }
+      "failed": "That didn't work. Try again.",
+      "notAllowed": "Your team can no longer contact this customer. Skip them."
+    },
+    "notAllowedHint": "Your team no longer has access to this customer in Customer 360, so you can't call. Skip them for now."
   }
 }

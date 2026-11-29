@@ -430,6 +430,129 @@ test('after the call: unanswered retries then runs out, answered closes on the r
   assert.equal(counts.EXHAUSTED, 1);
 });
 
+test('an expired hold cannot be dialed and the round gives it back; a dial never confirmed is given back', async () => {
+  now = new Date('2027-01-04T03:00:00Z');
+  decision = 'ALLOW';
+  const people = await tenant();
+  await running(people);
+  const held = (await preview.next(people.agent))!;
+  now = new Date(now.getTime() + 16 * 60_000);
+  // the hold ran out: dialing is refused even before the round runs
+  assert.equal(
+    await code(
+      preview.dial(
+        people.agent,
+        held.id,
+        { expectedVersion: held.version, identityId: held.numbers[0]!.identityId },
+        decide,
+        settle,
+      ),
+    ),
+    'NOT_HELD',
+  );
+  await preview.maintain(people.tenantId, settle);
+  let row = await owner.obPreviewRecord.findUniqueOrThrow({ where: { id: held.id } });
+  assert.deepEqual([row.status, row.heldByUserId], ['READY', null]);
+
+  // the runtime never confirms a dial: after five minutes it comes back with no attempt used
+  const again = (await preview.next(people.agent))!;
+  const dialed = await preview.dial(
+    people.agent,
+    again.id,
+    { expectedVersion: again.version, identityId: again.numbers[0]!.identityId },
+    decide,
+    settle,
+  );
+  assert.equal(dialed.status, 'DIALING');
+  await preview.maintain(people.tenantId, settle);
+  row = await owner.obPreviewRecord.findUniqueOrThrow({ where: { id: again.id } });
+  assert.equal(row.status, 'DIALING');
+  now = new Date(now.getTime() + 6 * 60_000);
+  const before = settled.length;
+  await preview.maintain(people.tenantId, settle);
+  row = await owner.obPreviewRecord.findUniqueOrThrow({ where: { id: again.id } });
+  assert.deepEqual(
+    [row.status, row.attempts, row.lastReasonCode, row.heldByUserId],
+    ['READY', 0, 'DIAL_UNCONFIRMED', null],
+  );
+  assert.deepEqual(
+    settled.slice(before).map((item) => item[1]),
+    [false],
+  );
+});
+
+test('only a managed voice queue that records voice results can carry a campaign', async () => {
+  now = new Date('2027-01-04T03:00:00Z');
+  const people = await tenant();
+  // a queue whose calls end without a voice result would leave answered records waiting forever
+  const legacy = randomUUID();
+  await owner.queue.create({
+    data: {
+      id: legacy,
+      tenantId: people.tenantId,
+      teamId: people.care,
+      name: 'Old',
+      channels: ['VOICE'],
+    },
+  });
+  await owner.$executeRaw`INSERT INTO voice_managed_queue_policies(tenant_id,queue_id) VALUES(${people.tenantId}::uuid,${legacy}::uuid)`.catch(
+    () => undefined,
+  );
+  assert.equal(
+    await code(preview.createCampaign(people.supervisor, { ...settings, queueId: legacy })),
+    'QUEUE_NOT_VOICE:queueId',
+  );
+  const options = await preview.options(people.supervisor);
+  assert.deepEqual(
+    options.teams.flatMap((team) => team.queues.map((queue) => queue.id)),
+    [people.queueId],
+  );
+});
+
+test('with Customer 360 wired, only customers the team may work with are added and called', async () => {
+  now = new Date('2027-01-04T03:00:00Z');
+  decision = 'ALLOW';
+  const people = await tenant();
+  const allowed = new Set([people.contacts[0]!.id]);
+  const scoped = new PreviewCampaigns(application, {
+    calls,
+    now: () => now,
+    customerAccess: async (_tx, team, contactId) =>
+      team.teamId === people.care && allowed.has(contactId),
+  });
+  const campaign = await scoped.createCampaign(people.supervisor, {
+    ...settings,
+    queueId: people.queueId,
+  });
+  assert.equal(
+    await code(
+      scoped.addContacts(people.supervisor, campaign.id, {
+        contactIds: people.contacts.map((contact) => contact.id),
+      }),
+    ),
+    'CUSTOMER_NOT_ALLOWED:contactIds',
+  );
+  await scoped.addContacts(people.supervisor, campaign.id, {
+    contactIds: [people.contacts[0]!.id],
+  });
+  await scoped.setStatus(people.supervisor, campaign.id, { status: 'RUNNING', expectedVersion: 1 });
+  const held = (await scoped.next(people.agent))!;
+  // the team loses the customer after it was added: the call is refused
+  allowed.clear();
+  assert.equal(
+    await code(
+      scoped.dial(
+        people.agent,
+        held.id,
+        { expectedVersion: held.version, identityId: held.numbers[0]!.identityId },
+        decide,
+        settle,
+      ),
+    ),
+    'CUSTOMER_NOT_ALLOWED:contactIds',
+  );
+});
+
 test('tenant isolation: another tenant sees nothing and the timeline cannot be rewritten', async () => {
   now = new Date('2027-01-04T03:00:00Z');
   const mine = await tenant();

@@ -190,7 +190,9 @@ test('a Ready Agent calls the chosen number; nothing left says so', async ({ pag
   await expect(page.getByText(th('workspace:preview.nothing'))).toBeVisible();
 });
 
-test('a customer the team may not see is shown without name or number', async ({ page }) => {
+test('a customer the team may no longer see is shown without name or number and cannot be called', async ({
+  page,
+}) => {
   await open(page, {
     queue: [
       record({
@@ -207,4 +209,11 @@ test('a customer the team may not see is shown without name or number', async ({
     panel.getByRole('heading', { name: th('workspace:preview.customerHidden') }),
   ).toBeVisible();
   await expect(panel).toContainText(th('workspace:preview.numberHidden'));
+  // the team lost the customer: calling is refused before it reaches the server
+  await expect(panel.getByText(th('workspace:preview.notAllowedHint'))).toBeVisible();
+  await expect(
+    panel.getByRole('button', {
+      name: th('workspace:preview.dialLabel', { name: th('workspace:preview.customerHidden') }),
+    }),
+  ).toBeDisabled();
 });

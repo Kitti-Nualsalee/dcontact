@@ -260,7 +260,11 @@ export function PreviewPanel({ api, locale, canDial, dialHint, onDialing }: Prop
               {t('preview.heldUntil', { when: when(record.heldUntil) })}
             </p>
           ) : null}
-          {!canDial && dialHint ? <p className="aw-copy aw-preview-hint">{dialHint}</p> : null}
+          {!record.customerVisible ? (
+            <p className="aw-copy aw-preview-warning">{t('preview.notAllowedHint')}</p>
+          ) : !canDial && dialHint ? (
+            <p className="aw-copy aw-preview-hint">{dialHint}</p>
+          ) : null}
 
           {skipping ? (
             <div className="aw-preview-skip" role="group" aria-labelledby="aw-preview-skip-title">
@@ -300,7 +304,7 @@ export function PreviewPanel({ api, locale, canDial, dialHint, onDialing }: Prop
             <div className="aw-preview-actions">
               <Button
                 variant="primary"
-                isDisabled={busy || !canDial || !chosen}
+                isDisabled={busy || !canDial || !chosen || !record.customerVisible}
                 aria-label={t('preview.dialLabel', { name: name(record) })}
                 onPress={() => void dial()}
               >

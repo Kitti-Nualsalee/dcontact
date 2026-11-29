@@ -107,6 +107,7 @@ export type OutboundErrorKey =
   | 'notFound'
   | 'queue'
   | 'contact'
+  | 'customerNotAllowed'
   | 'notEditable'
   | 'statusNotAllowed'
   | 'changed'
@@ -127,6 +128,8 @@ export function outboundErrorKey(error: unknown): OutboundErrorKey {
       return 'queue';
     case 'CONTACT_NOT_FOUND':
       return 'contact';
+    case 'CUSTOMER_NOT_ALLOWED':
+      return 'customerNotAllowed';
     case 'CAMPAIGN_NOT_EDITABLE':
       return 'notEditable';
     case 'STATUS_NOT_ALLOWED':

@@ -139,6 +139,7 @@
     "statusNotAllowed": "This status change isn't allowed",
     "changed": "This campaign just changed. Check the latest and try again.",
     "invalid": "Some fields can't be used. Check them and try again.",
-    "failed": "That didn't work. Try again."
+    "failed": "That didn't work. Try again.",
+    "customerNotAllowed": "Some customers are outside this team's Customer 360 access. Choose only customers the team can work with."
   }
 }

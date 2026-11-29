@@ -141,8 +141,17 @@ async function fixture(visible = false) {
   });
 
   const governance = new FakeGovernance();
-  const preview = new PreviewCampaigns(application, { calls: managedPreviewCalls });
-  const access: CaseCustomerAccess = async (_tx, actor) => visible && actor.teamId === teamId;
+  const scope = { visible };
+  const access: CaseCustomerAccess = async (_tx, actor) => scope.visible && actor.teamId === teamId;
+  const preview = new PreviewCampaigns(application, {
+    calls: managedPreviewCalls,
+    customerAccess: (tx, team, contactId) =>
+      access(
+        tx,
+        { tenantId: team.tenantId, userId: '', role: 'AGENT', teamId: team.teamId },
+        contactId,
+      ),
+  });
   const consoleApi = new OutboundPreviewCampaignsController(preview, application, access);
   const agentApi = new AgentPreviewController(preview, application, governance, access);
   return {
@@ -159,6 +168,7 @@ async function fixture(visible = false) {
     consoleApi,
     agentApi,
     as: (userId: string) => request(tenantId, userId),
+    scope,
   };
 }
 
@@ -252,16 +262,49 @@ test('an Agent calls the next record through managed voice after Governance allo
   assert.equal(f.governance.confirmed.length, 0);
 });
 
-test('without Customer 360 access the record is still callable but shows no name or number', async () => {
+test('customers outside the Customer 360 scope of the team cannot be added, shown or called', async () => {
   const f = await fixture(false);
-  const campaign = await running(f);
+  const campaign = await f.consoleApi.create(f.as(f.supervisor), {
+    name: 'Overdue',
+    queueId: f.queueId,
+    purpose: 'SERVICE',
+    windowDays: [1, 2, 3, 4, 5, 6, 7],
+    windowFrom: '00:00',
+    windowTo: '23:59',
+    timezone: 'UTC',
+    maxAttempts: 2,
+    minGapMinutes: 30,
+  });
+  assert.deepEqual(
+    await status(
+      f.consoleApi.addContacts(f.as(f.supervisor), campaign.id, { contactIds: [f.contactId] }),
+    ),
+    { status: 403, code: 'CUSTOMER_NOT_ALLOWED' },
+  );
+  // the team had the customer when it was added, then lost it
+  f.scope.visible = true;
+  await f.consoleApi.addContacts(f.as(f.supervisor), campaign.id, { contactIds: [f.contactId] });
+  await f.consoleApi.status(f.as(f.supervisor), campaign.id, {
+    status: 'RUNNING',
+    expectedVersion: campaign.version,
+  });
+  f.scope.visible = false;
   const { record } = await f.agentApi.next(f.as(f.agent));
   assert.ok(record);
   assert.equal(record.customerVisible, false);
   assert.equal(record.contactName, null);
   assert.deepEqual(record.numbers, [{ identityId: f.phone.id, value: null, dialable: true }]);
+  assert.deepEqual(
+    await status(
+      f.agentApi.dial(f.as(f.agent), record.id, {
+        expectedVersion: record.version,
+        identityId: f.phone.id,
+      }),
+    ),
+    { status: 403, code: 'CUSTOMER_NOT_ALLOWED' },
+  );
+  assert.equal(f.governance.asked.length, 0);
   const { items } = await f.consoleApi.records(f.as(f.supervisor), campaign.id, undefined);
-  assert.equal(items.length, 1);
   assert.equal(items[0]!.contactName, null);
   assert.equal(items[0]!.customerVisible, false);
 });

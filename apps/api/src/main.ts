@@ -212,6 +212,7 @@ import {
   OutboundPreviewCampaignsController,
   maintainOutboundPreview,
   managedPreviewCalls,
+  previewCustomerAccess,
 } from './outbound-preview-api.js';
 import { resolveOutboundPreview } from './outbound-preview-config.js';
 import {
@@ -579,7 +580,10 @@ console.log(
     status: outboundPreviewEnabled ? 'ENABLED' : 'DISABLED',
   }),
 );
-const outboundPreview = new PreviewCampaigns(prisma, { calls: managedPreviewCalls });
+const outboundPreview = new PreviewCampaigns(prisma, {
+  calls: managedPreviewCalls,
+  customerAccess: previewCustomerAccess,
+});
 if (outboundPreviewEnabled) {
   startBackgroundLoop({
     name: 'outbound_preview.maintain',

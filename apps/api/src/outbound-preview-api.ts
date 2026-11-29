@@ -40,6 +40,7 @@ import {
   type HeldRecordView,
   type PreviewActor,
   type PreviewCallPort,
+  type PreviewCustomerAccess,
   type PreviewDecider,
   type RecordView,
   type SettleReservation,
@@ -186,18 +187,24 @@ abstract class PreviewHttp {
     const unique = [...new Set(contactIds)];
     if (!unique.length) return visible;
     try {
-      await withTenantDatabaseTransaction(this.database, tenantId, async (transaction) => {
-        const actor = { tenantId, userId: '', role: 'AGENT' as const, teamId };
-        const allowed: string[] = [];
-        for (const contactId of unique)
-          if (await this.customerAccess(transaction, actor, contactId)) allowed.push(contactId);
-        if (!allowed.length) return;
-        const contacts = await transaction.contact.findMany({
-          where: { id: { in: allowed } },
-          select: { id: true, displayName: true },
-        });
-        for (const contact of contacts) visible.set(contact.id, contact.displayName);
-      });
+      await withTenantDatabaseTransaction(
+        this.database,
+        tenantId,
+        async (transaction) => {
+          const actor = { tenantId, userId: '', role: 'AGENT' as const, teamId };
+          const allowed: string[] = [];
+          for (const contactId of unique)
+            if (await this.customerAccess(transaction, actor, contactId)) allowed.push(contactId);
+          if (!allowed.length) return;
+          const contacts = await transaction.contact.findMany({
+            where: { id: { in: allowed } },
+            select: { id: true, displayName: true },
+          });
+          for (const contact of contacts) visible.set(contact.id, contact.displayName);
+        },
+        // up to 500 customers are checked one by one
+        { timeout: 20_000 },
+      );
     } catch (error) {
       logger.warn({
         event: 'outbound_preview.customer_unavailable',
@@ -455,6 +462,17 @@ export async function maintainOutboundPreview(
     }
   }
 }
+
+/**
+ * the campaign's team may work with the customer in Customer 360 (WORK or VIEW, as cases and callbacks); a database
+ * error is rethrown so the command fails closed
+ */
+export const previewCustomerAccess: PreviewCustomerAccess = (transaction, team, contactId) =>
+  customer360Access(
+    transaction,
+    { tenantId: team.tenantId, userId: '', role: 'AGENT', teamId: team.teamId },
+    contactId,
+  );
 
 /** the preview call runs on the managed voice runtime of apps/router; its refusals become Dialer errors */
 export const managedPreviewCalls: PreviewCallPort = {

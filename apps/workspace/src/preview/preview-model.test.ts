@@ -33,6 +33,7 @@ test('API refusals map to the message the Agent sees', () => {
   assert.equal(previewErrorKey(new PreviewApiError(409, 'STATUS_NOT_ALLOWED')), 'campaignStopped');
   assert.equal(previewErrorKey(new PreviewApiError(400, 'NUMBER_NOT_DIALABLE')), 'notDialable');
   assert.equal(previewErrorKey(new PreviewApiError(500, 'PREVIEW_REQUEST_FAILED')), 'failed');
+  assert.equal(previewErrorKey(new PreviewApiError(403, 'CUSTOMER_NOT_ALLOWED')), 'notAllowed');
   assert.equal(previewErrorKey(new Error('network')), 'failed');
 });
 
