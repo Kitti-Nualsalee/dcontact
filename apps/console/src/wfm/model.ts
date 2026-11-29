@@ -222,3 +222,54 @@ export function timeOffOn<T extends { userId: string; startDate: string; endDate
     (item) => item.userId === userId && item.startDate <= date && date <= item.endDate,
   );
 }
+
+/** #1080 adherence summed per person over a range: weighted by planned time, not an average of days */
+export function adherenceByPerson<
+  T extends {
+    userId: string;
+    userName: string;
+    scheduledSec: number;
+    adherentSec: number;
+    workedSec: number;
+  },
+>(days: readonly T[]) {
+  const people = new Map<
+    string,
+    {
+      userId: string;
+      userName: string;
+      scheduledSec: number;
+      adherentSec: number;
+      workedSec: number;
+      days: number;
+    }
+  >();
+  for (const day of days) {
+    const person = people.get(day.userId) ?? {
+      userId: day.userId,
+      userName: day.userName,
+      scheduledSec: 0,
+      adherentSec: 0,
+      workedSec: 0,
+      days: 0,
+    };
+    person.scheduledSec += day.scheduledSec;
+    person.adherentSec += day.adherentSec;
+    person.workedSec += day.workedSec;
+    person.days += 1;
+    people.set(day.userId, person);
+  }
+  const pct = (part: number, whole: number) =>
+    whole > 0 ? Math.round((part / whole) * 1000) / 10 : null;
+  return [...people.values()]
+    .map((person) => ({
+      ...person,
+      adherencePct: pct(person.adherentSec, person.scheduledSec),
+      conformancePct: pct(person.workedSec, person.scheduledSec),
+    }))
+    .sort(
+      (left, right) =>
+        (left.adherencePct ?? 101) - (right.adherencePct ?? 101) ||
+        left.userName.localeCompare(right.userName),
+    );
+}

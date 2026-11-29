@@ -38,6 +38,7 @@ import { createWfmApi } from './wfm/api.js';
 import { WfmSchedulesPage } from './wfm/wfm-schedules.js';
 import { WfmSetupPage } from './wfm/wfm-setup.js';
 import { WfmTimeOffPage } from './wfm/wfm-time-off.js';
+import { WfmAdherencePage } from './wfm/wfm-adherence.js';
 import { createCasesApi, createTeamCasesApi } from './cases/api.js';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createWebchatApi } from './webchat/api.js';
@@ -654,7 +655,7 @@ export function QualitySurface({
   );
 }
 
-export const WFM_APPS = ['wfm-schedules', 'wfm-time-off', 'wfm-setup'] as const;
+export const WFM_APPS = ['wfm-schedules', 'wfm-time-off', 'wfm-adherence', 'wfm-setup'] as const;
 export type WfmApp = (typeof WFM_APPS)[number];
 
 /** #1073: the two WFM pages share one client and the same identity check; real permission is checked at the API */
@@ -709,7 +710,9 @@ export function WfmSurface({
       ? WfmSchedulesPage
       : app === 'wfm-time-off'
         ? WfmTimeOffPage
-        : WfmSetupPage;
+        : app === 'wfm-adherence'
+          ? WfmAdherencePage
+          : WfmSetupPage;
   return (
     <ConsoleShell
       key={identityKey}

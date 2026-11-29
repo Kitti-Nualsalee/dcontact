@@ -18,7 +18,8 @@
   font-weight: var(--dc-weight-semibold);
 }
 
-.aw-shift-item {
+.aw-shift-item,
+.aw-adherence-item {
   display: grid;
   gap: var(--dc-space-2);
   padding: var(--dc-space-4) var(--dc-space-5);
@@ -117,4 +118,21 @@
   margin: 0;
   color: var(--dc-critical-fg);
   font-size: var(--dc-text-sm);
+}
+
+.aw-shift-time[data-low] {
+  color: var(--dc-critical-fg);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.aw-time-off-confirm {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.aw-time-off h3:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+  border-radius: var(--dc-radius-sm);
 }

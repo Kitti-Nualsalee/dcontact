@@ -198,6 +198,9 @@ test('the team Supervisor or an Admin decides; nobody else, and never their own'
   assert.deepEqual(all.map((item) => item.id).sort(), [pending.id, own.id].sort());
   const rejected = await timeOff.decide(people.admin, own.id, 'REJECTED', { expectedVersion: 1 });
   assert.equal(rejected.status, 'REJECTED');
+  // the requester can take back an approved request; who approved it stays on record
+  const taken = await timeOff.cancel(people.agent, pending.id, { expectedVersion: 2 });
+  assert.deepEqual([taken.status, taken.decidedAt !== null], ['CANCELLED', true]);
   // a Supervisor moved out of the team loses the team at once
   await owner.user.update({ where: { id: people.supervisor.userId }, data: { teamId: null } });
   assert.equal(await code(timeOff.listForDecision(people.supervisor)), 'FORBIDDEN');

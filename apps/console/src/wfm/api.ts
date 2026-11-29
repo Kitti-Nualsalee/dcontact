@@ -160,6 +160,33 @@ export interface TimeOffDecisionItem {
   };
 }
 
+/** #1080 one agent's adherence on one site-local date, computed by the WFM service */
+export interface AdherenceDay {
+  userId: string;
+  userName: string;
+  siteId: string;
+  siteName: string;
+  dateLocal: string;
+  scheduledSec: number;
+  adherentSec: number;
+  workedSec: number;
+  adherencePct: number | null;
+  conformancePct: number | null;
+  exceptions: {
+    startUtc: string;
+    endUtc: string;
+    expectedActivity: string;
+    actualState: string | null;
+  }[];
+}
+
+export interface AdherenceSettings {
+  graceSec: number;
+  exceptionMinSec: number;
+  version: number | null;
+  reasonMap: { reasonCode: string; activityCode: string }[];
+}
+
 export class WfmApiError extends Error {
   constructor(
     readonly status: number,
@@ -226,6 +253,11 @@ export interface WfmApi {
     decision: 'approve' | 'reject',
     input: { expectedVersion: number; note?: string },
   ): Promise<TimeOffDecisionItem>;
+  adherence(from: string, to: string): Promise<{ items: AdherenceDay[] }>;
+  adherenceSettings(): Promise<AdherenceSettings>;
+  saveAdherenceSettings(
+    input: Omit<AdherenceSettings, 'version'> & { expectedVersion: number | null },
+  ): Promise<AdherenceSettings>;
 }
 
 export function createWfmApi(options: {
@@ -291,5 +323,8 @@ export function createWfmApi(options: {
     timeOffRequests: (status) => call('GET', `/time-off-requests?status=${id(status)}`),
     decideTimeOff: (requestId, decision, input) =>
       call('POST', `/time-off-requests/${id(requestId)}/${decision}`, input),
+    adherence: (from, to) => call('GET', `/adherence?from=${id(from)}&to=${id(to)}`),
+    adherenceSettings: () => call('GET', '/adherence-settings'),
+    saveAdherenceSettings: (input) => call('PUT', '/adherence-settings', input),
   };
 }

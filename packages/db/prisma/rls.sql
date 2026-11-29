@@ -105,7 +105,9 @@ BEGIN
     'wfm_labor_rule_sets', 'sites', 'wfm_activity_types', 'wfm_shift_templates', 'wfm_schedules',
     'wfm_shift_assignments', 'wfm_shift_instances', 'wfm_shift_segments',
     -- #1080: WFM time off
-    'wfm_time_off_types', 'wfm_time_off_requests'
+    'wfm_time_off_types', 'wfm_time_off_requests',
+    -- #1080: WFM daily adherence
+    'wfm_adherence_settings', 'wfm_state_activity_map', 'wfm_adherence_daily', 'wfm_adherence_exceptions'
   ]
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
@@ -149,6 +151,7 @@ REVOKE UPDATE, DELETE ON ob_callback_events FROM dcontact_app;
 REVOKE DELETE ON wfm_labor_rule_sets, sites, wfm_activity_types, wfm_shift_templates, wfm_schedules FROM dcontact_app;
 -- #1080: a time-off request is cancelled or decided, never deleted
 REVOKE DELETE ON wfm_time_off_types, wfm_time_off_requests FROM dcontact_app;
+REVOKE DELETE ON wfm_adherence_settings FROM dcontact_app;
 -- #1067: the relay marks rows SENT but never deletes an outcome fact
 REVOKE DELETE ON interaction_outcome_outbox FROM dcontact_app;
 -- E1.9 (#483): a lease is released only by UPDATE, never deleted; audit is append-only

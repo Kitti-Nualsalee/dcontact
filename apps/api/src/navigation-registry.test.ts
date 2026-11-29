@@ -397,7 +397,7 @@ test('#971 the quality evaluation app is in the menu by role only for deployment
 });
 
 test('#1073 the WFM apps are in the menu by role (time off also for supervisors) and only when enabled', () => {
-  const wfmIds = ['wfm-schedules', 'wfm-time-off', 'wfm-setup'];
+  const wfmIds = ['wfm-schedules', 'wfm-time-off', 'wfm-adherence', 'wfm-setup'];
   assert.equal(
     navigationApps(true, true, true, true).some((app) => wfmIds.includes(app.id)),
     false,
@@ -406,7 +406,7 @@ test('#1073 the WFM apps are in the menu by role (time off also for supervisors)
   const visibleTo = (roles: string[]) =>
     ids(visibleApps({ roles, entitlements: FULL }, enabled)).filter((id) => wfmIds.includes(id));
   assert.deepEqual(visibleTo(['admin']), wfmIds);
-  assert.deepEqual(visibleTo(['supervisor']), ['wfm-time-off']);
+  assert.deepEqual(visibleTo(['supervisor']), ['wfm-time-off', 'wfm-adherence']);
   assert.deepEqual(visibleTo(['agent']), []);
   assert.ok(enabled.filter((app) => wfmIds.includes(app.id)).every((app) => app.area === 'wfm'));
 });

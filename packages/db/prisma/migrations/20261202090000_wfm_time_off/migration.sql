@@ -40,8 +40,12 @@ CREATE TABLE wfm_time_off_requests (
     (start_local IS NULL AND end_local IS NULL)
     OR (start_local IS NOT NULL AND end_local IS NOT NULL AND start_date = end_date AND end_local > start_local)
   ),
+  -- a decision keeps who decided even after the requester cancels an approved request
   CONSTRAINT wfm_time_off_requests_decided CHECK (
-    (status IN ('APPROVED', 'REJECTED')) = (decided_at IS NOT NULL AND decided_by_user_id IS NOT NULL)
+    status NOT IN ('APPROVED', 'REJECTED') OR (decided_at IS NOT NULL AND decided_by_user_id IS NOT NULL)
+  ),
+  CONSTRAINT wfm_time_off_requests_pending CHECK (
+    status <> 'PENDING' OR (decided_at IS NULL AND decided_by_user_id IS NULL)
   ),
   CONSTRAINT wfm_time_off_requests_cancelled CHECK ((status = 'CANCELLED') = (cancelled_at IS NOT NULL)),
   CONSTRAINT wfm_time_off_requests_user_fk FOREIGN KEY (tenant_id, user_id) REFERENCES users(tenant_id, id),
