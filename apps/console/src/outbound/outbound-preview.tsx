@@ -3,7 +3,7 @@
  * creating and editing one, adding customers from Customer 360, starting and pausing it, and where each customer
  * stands. Who may do what is checked by the API on every request; this page shows what it answers.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
   Badge,
@@ -85,6 +85,23 @@ export function OutboundPreviewPage({ api, customers, onSignIn }: Props) {
   const [options] = useLoad(() => api.options(), 'options');
   const [openId, setOpenId] = useState<string | null>(null);
   const [form, setForm] = useState<{ campaign?: Campaign } | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // where focus goes after the view changes: the page heading, or the open button of the campaign just left
+  const [focusNext, setFocusNext] = useState<{ heading: true } | { openButton: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!focusNext) return;
+    const target = focusNext;
+    setFocusNext(null);
+    requestAnimationFrame(() => {
+      if ('heading' in target) headingRef.current?.focus();
+      else
+        document
+          .querySelector<HTMLElement>(`[data-ob-open="${CSS.escape(target.openButton)}"]`)
+          ?.focus();
+    });
+  }, [focusNext, list.data]);
   if (!ready) return null;
 
   const items = list.data?.items ?? [];
@@ -106,7 +123,9 @@ export function OutboundPreviewPage({ api, customers, onSignIn }: Props) {
     <main className="ob-root">
       <header className="ob-head">
         <div className="ob-head-row">
-          <h1 tabIndex={-1}>{open ? open.name : t('title')}</h1>
+          <h1 tabIndex={-1} ref={headingRef}>
+            {open ? open.name : t('title')}
+          </h1>
           {open ? null : (
             <Button variant="primary" isDisabled={!options.data} onPress={() => setForm({})}>
               {t('create')}
@@ -122,9 +141,15 @@ export function OutboundPreviewPage({ api, customers, onSignIn }: Props) {
           customers={customers}
           campaign={open}
           options={options.data}
-          onBack={() => setOpenId(null)}
+          onBack={() => {
+            setFocusNext({ openButton: open.id });
+            setOpenId(null);
+          }}
           onEdit={() => setForm({ campaign: open })}
-          onChanged={reload}
+          onChanged={(moved) => {
+            reload();
+            if (moved) setFocusNext({ heading: true });
+          }}
         />
       ) : (
         <>
@@ -168,7 +193,11 @@ export function OutboundPreviewPage({ api, customers, onSignIn }: Props) {
                           size="sm"
                           variant="secondary"
                           aria-label={t('openItem', { name: item.name })}
-                          onPress={() => setOpenId(item.id)}
+                          data-ob-open={item.id}
+                          onPress={() => {
+                            setOpenId(item.id);
+                            setFocusNext({ heading: true });
+                          }}
                         >
                           {t('open')}
                         </Button>
@@ -191,7 +220,10 @@ export function OutboundPreviewPage({ api, customers, onSignIn }: Props) {
             setForm(null);
             if (saved) {
               reload();
-              if (!form.campaign) setOpenId(saved.id);
+              if (!form.campaign) {
+                setOpenId(saved.id);
+                setFocusNext({ heading: true });
+              }
             }
           }}
         />
@@ -252,7 +284,8 @@ function CampaignDetail({
   options?: CampaignOptions;
   onBack(): void;
   onEdit(): void;
-  onChanged(): void;
+  /** `moved`: the status changed (or failed to), so the buttons that had focus are replaced */
+  onChanged(moved?: boolean): void;
 }) {
   const { t } = useTranslation('outbound');
   const { locale } = useLocale();
@@ -263,6 +296,7 @@ function CampaignDetail({
   );
   const [adding, setAdding] = useState(false);
   const [moving, setMoving] = useState<CampaignStatus | null>(null);
+  const [finishing, setFinishing] = useState(false);
   const queueName =
     options?.teams.flatMap((team) => team.queues).find((queue) => queue.id === campaign.queueId)
       ?.name ?? '—';
@@ -283,11 +317,12 @@ function CampaignDetail({
       toastQueue.add({ title: t(`errors.${outboundErrorKey(error)}`), tone: 'critical' });
     } finally {
       setMoving(null);
-      onChanged();
+      onChanged(true);
     }
   };
 
   const items = records.data?.items ?? [];
+  const shownTotal = filter === 'ALL' ? total(campaign) : campaign.counts[filter];
   return (
     <>
       <div className="ob-toolbar">
@@ -301,7 +336,7 @@ function CampaignDetail({
             key={status}
             variant={status === 'RUNNING' ? 'primary' : 'secondary'}
             isDisabled={moving !== null}
-            onPress={() => void move(status)}
+            onPress={() => (status === 'COMPLETED' ? setFinishing(true) : void move(status))}
           >
             {t(`move.${status}`)}
           </Button>
@@ -430,9 +465,46 @@ function CampaignDetail({
                 ))}
               </TableBody>
             </Table>
+            {items.length < shownTotal ? (
+              <p className="ob-muted" role="note">
+                {t('records.partial', { shown: items.length, total: shownTotal })}
+              </p>
+            ) : null}
           </div>
         ) : null}
       </section>
+      {finishing ? (
+        <Dialog
+          isOpen
+          role="alertdialog"
+          describedBy="ob-finish-what"
+          onOpenChange={(isOpen) => (isOpen ? undefined : setFinishing(false))}
+          title={t('finish.title', { name: campaign.name })}
+          footer={(close) => (
+            <>
+              <Button variant="secondary" onPress={close}>
+                {t('finish.keep')}
+              </Button>
+              <Button
+                variant="danger"
+                isDisabled={moving !== null}
+                onPress={() => {
+                  setFinishing(false);
+                  void move('COMPLETED');
+                }}
+              >
+                {t('finish.confirm')}
+              </Button>
+            </>
+          )}
+        >
+          <p id="ob-finish-what">
+            {t('finish.what', {
+              waiting: campaign.counts.READY + campaign.counts.HELD,
+            })}
+          </p>
+        </Dialog>
+      ) : null}
 
       {adding ? (
         <AddCustomersDialog
@@ -468,7 +540,10 @@ function LastReason({ code }: { code: string | null }) {
   if (!code) return <>—</>;
   if (isSkip(code)) return <>{t('records.skipped', { reason: t(`skip.${code}`) })}</>;
   if (code === 'NOT_CONNECTED') return <>{t('records.notConnected')}</>;
-  return <>{t('records.governance', { code })}</>;
+  if (code === 'DIAL_UNCONFIRMED') return <>{t('records.dialUnconfirmed')}</>;
+  if (code.startsWith('CONSENT_')) return <>{t('records.governanceConsent')}</>;
+  if (code.startsWith('IDENTITY_')) return <>{t('records.governanceIdentity')}</>;
+  return <>{t('records.governanceOther')}</>;
 }
 
 function CampaignFormDialog({
@@ -517,6 +592,14 @@ function CampaignFormDialog({
     const read = readForm(form, options.limits.nameMax);
     if (!read.ok) {
       setInvalid(read.fields);
+      // the first field to fix gets focus (inputs, select buttons and day boxes mark themselves invalid)
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>(
+            '.ob-form input[aria-invalid="true"], .ob-form [data-invalid] button, .ob-days[data-invalid] input',
+          )
+          ?.focus(),
+      );
       return;
     }
     setInvalid([]);
@@ -573,7 +656,7 @@ function CampaignFormDialog({
           maxLength={options.limits.nameMax}
           isRequired
           isInvalid={bad('name')}
-          errorMessage={t('form.nameError')}
+          errorMessage={t('form.nameError', { max: options.limits.nameMax })}
           onChange={(value) => set('name', value)}
         />
         <Select
@@ -605,7 +688,11 @@ function CampaignFormDialog({
           selectedKey={form.purpose}
           onSelectionChange={(key) => set('purpose', key as Purpose)}
         />
-        <fieldset className="ob-days" aria-invalid={bad('windowDays') || undefined}>
+        <fieldset
+          className="ob-days"
+          data-invalid={bad('windowDays') || undefined}
+          aria-describedby={bad('windowDays') ? 'ob-days-error' : undefined}
+        >
           <legend>{t('form.days')}</legend>
           <div className="ob-days-row">
             {DAYS.map((day) => (
@@ -625,7 +712,11 @@ function CampaignFormDialog({
               </Checkbox>
             ))}
           </div>
-          {bad('windowDays') ? <p className="ob-error">{t('form.daysError')}</p> : null}
+          {bad('windowDays') ? (
+            <p id="ob-days-error" className="ob-error">
+              {t('form.daysError')}
+            </p>
+          ) : null}
         </fieldset>
         <div className="ob-pair">
           <TextField
@@ -690,20 +781,38 @@ function AddCustomersDialog({
   const { t } = useTranslation('outbound');
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<CustomerListItem[] | null>(null);
+  const [more, setMore] = useState<{
+    cursor: string;
+    type: 'NAME' | 'DIRECTORY';
+    query?: string;
+  } | null>(null);
   const [searching, setSearching] = useState(false);
   const [picked, setPicked] = useState<Map<string, string>>(new Map());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
-  const search = async () => {
+  const search = async (next?: typeof more) => {
     const text = query.trim();
+    const input =
+      next ?? (text ? { type: 'NAME' as const, query: text } : { type: 'DIRECTORY' as const });
     setSearching(true);
     setError(undefined);
     try {
-      const page = text
-        ? await customers.search({ type: 'NAME', query: text })
-        : await customers.search({ type: 'DIRECTORY' });
-      setFound(page.items);
+      const page = await customers.search({
+        type: input.type,
+        ...(input.query ? { query: input.query } : {}),
+        ...(next ? { cursor: next.cursor } : {}),
+      });
+      setFound((current) => (next ? [...(current ?? []), ...page.items] : page.items));
+      setMore(
+        page.nextCursor
+          ? {
+              cursor: page.nextCursor,
+              type: input.type,
+              ...(input.query ? { query: input.query } : {}),
+            }
+          : null,
+      );
     } catch {
       setError(t('add.searchFailed'));
     } finally {
@@ -767,14 +876,14 @@ function AddCustomersDialog({
           role="search"
           onSubmit={(event) => {
             event.preventDefault();
-            void search();
+            void search(null);
           }}
         >
           <SearchField
             label={t('add.search')}
             value={query}
             onChange={setQuery}
-            onSubmit={() => void search()}
+            onSubmit={() => void search(null)}
           />
           <Button type="submit" isDisabled={searching}>
             {t('add.searchButton')}
@@ -800,6 +909,11 @@ function AddCustomersDialog({
             ))}
           </ul>
         )}
+        {more ? (
+          <Button variant="secondary" isDisabled={searching} onPress={() => void search(more)}>
+            {t('add.more')}
+          </Button>
+        ) : null}
         <p className="ob-muted" role="status">
           {t('add.picked', { count: picked.size })}
         </p>

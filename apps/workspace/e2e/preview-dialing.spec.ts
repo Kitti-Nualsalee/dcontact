@@ -138,10 +138,19 @@ test('the Agent takes the next customer, sees who it is and skips with a reason'
   const axe = await new AxeBuilder({ page }).include('.aw-v3-list').analyze();
   expect(axe.violations).toEqual([]);
 
-  await panel.getByRole('button', { name: th('workspace:preview.skip'), exact: true }).click();
-  // a reason is required, asked in place
+  const skipButton = panel.getByRole('button', { name: th('workspace:preview.skip'), exact: true });
+  await skipButton.click();
+  const reasonPicker = panel.getByRole('button', {
+    name: new RegExp(th('workspace:preview.skipReason')),
+  });
+  // the reason is asked in place, with focus on it
+  await expect(reasonPicker).toBeFocused();
+  await panel.getByRole('button', { name: th('workspace:preview.skipBack') }).click();
+  await expect(skipButton).toBeFocused();
+  await skipButton.click();
   await panel.getByRole('button', { name: th('workspace:preview.skipConfirm') }).click();
   await expect(panel.getByText(th('workspace:preview.skipReasonMissing'))).toBeVisible();
+  await expect(reasonPicker).toBeFocused();
   expect(server.commands).toHaveLength(0);
   await panel.getByRole('button', { name: th('workspace:preview.skipReason') }).click();
   await page.getByRole('option', { name: th('workspace:preview.reason.NEEDS_INFO') }).click();

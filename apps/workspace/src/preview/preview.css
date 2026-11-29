@@ -87,3 +87,31 @@
   outline: none;
   box-shadow: var(--dc-focus-ring-inset);
 }
+
+.aw-preview-calling:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+}
+
+/* loading: blocks the size of a held customer */
+.aw-preview-bone {
+  display: block;
+  border-radius: var(--dc-radius-sm);
+  background: var(--dc-surface-sunken);
+  block-size: 1rem;
+  inline-size: 60%;
+}
+
+.aw-preview-bone[data-size='lg'] {
+  block-size: 1.5rem;
+  inline-size: 80%;
+}
+
+.aw-preview-bone[data-size='md'] {
+  inline-size: 100%;
+}
+
+.aw-preview-bone[data-size='button'] {
+  block-size: 2.25rem;
+  inline-size: 40%;
+}

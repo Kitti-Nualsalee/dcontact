@@ -44,6 +44,14 @@ export function PreviewPanel({ api, locale, canDial, dialHint, onDialing }: Prop
   const [reasonMissing, setReasonMissing] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const takeRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  /** focus inside the panel once it has re-rendered (`selector` is looked up under the panel) */
+  const focusSoon = (selector: string, scroll = false) =>
+    requestAnimationFrame(() => {
+      const target = panelRef.current?.querySelector<HTMLElement>(selector);
+      target?.focus();
+      if (scroll) target?.closest('.aw-preview-skip')?.scrollIntoView({ block: 'nearest' });
+    });
 
   const refresh = useCallback(async () => {
     try {
@@ -128,6 +136,8 @@ export function PreviewPanel({ api, locale, canDial, dialHint, onDialing }: Prop
         onDialing();
         toastQueue.add({ title: t('preview.dialingToast'), tone: 'info' }, { timeout: 6000 });
         await refresh();
+        // the buttons are gone while the call runs: focus the call's status
+        focusSoon('.aw-preview-calling');
         return;
       }
       const message =
@@ -146,12 +156,13 @@ export function PreviewPanel({ api, locale, canDial, dialHint, onDialing }: Prop
       afterDone('take');
     });
 
-  const skip = () =>
-    command(async (current) => {
-      if (!reason) {
-        setReasonMissing(true);
-        return;
-      }
+  const skip = () => {
+    if (!reason) {
+      setReasonMissing(true);
+      focusSoon('.aw-preview-skip button', true);
+      return;
+    }
+    return command(async (current) => {
       await api.skip(current.id, { expectedVersion: current.version, reasonCode: reason });
       toastQueue.add(
         { title: t('preview.skippedToast', { name: name(current) }), tone: 'success' },
@@ -161,10 +172,15 @@ export function PreviewPanel({ api, locale, canDial, dialHint, onDialing }: Prop
       setNothing(false);
       afterDone('take');
     });
+  };
 
   const release = () =>
     command(async (current) => {
       await api.release(current.id, { expectedVersion: current.version });
+      toastQueue.add(
+        { title: t('preview.releasedToast', { name: name(current) }), tone: 'success' },
+        { timeout: 6000 },
+      );
       setRecord(null);
       setNothing(false);
       afterDone('take');
@@ -181,9 +197,18 @@ export function PreviewPanel({ api, locale, canDial, dialHint, onDialing }: Prop
     );
   }
   if (load === 'loading') {
+    // the size of a held customer, so the panel does not jump when it arrives
     return (
-      <div className="aw-empty" role="status">
-        <span>{t('preview.loading')}</span>
+      <div
+        className="aw-preview aw-preview-skeleton"
+        role="status"
+        aria-label={t('preview.loading')}
+      >
+        <span className="aw-preview-bone" data-size="sm" />
+        <span className="aw-preview-bone" data-size="lg" />
+        <span className="aw-preview-bone" data-size="md" />
+        <span className="aw-preview-bone" data-size="md" />
+        <span className="aw-preview-bone" data-size="button" />
       </div>
     );
   }
@@ -201,7 +226,7 @@ export function PreviewPanel({ api, locale, canDial, dialHint, onDialing }: Prop
   }
 
   return (
-    <section className="aw-preview" aria-labelledby="aw-preview-name">
+    <section className="aw-preview" aria-labelledby="aw-preview-name" ref={panelRef}>
       <div className="aw-preview-head">
         <span className="aw-work-meta">{record.campaign.name}</span>
         <h3 id="aw-preview-name" className="aw-preview-name" ref={headingRef} tabIndex={-1}>
@@ -227,7 +252,7 @@ export function PreviewPanel({ api, locale, canDial, dialHint, onDialing }: Prop
       ) : null}
 
       {calling ? (
-        <div className="aw-preview-calling" role="status">
+        <div className="aw-preview-calling" role="status" tabIndex={-1}>
           <strong>
             {record.status === 'DIALING' ? t('preview.dialing') : t('preview.connected')}
           </strong>
@@ -294,6 +319,7 @@ export function PreviewPanel({ api, locale, canDial, dialHint, onDialing }: Prop
                   onPress={() => {
                     setSkipping(false);
                     setReasonMissing(false);
+                    focusSoon('[data-preview-skip]');
                   }}
                 >
                   {t('preview.skipBack')}
@@ -310,7 +336,15 @@ export function PreviewPanel({ api, locale, canDial, dialHint, onDialing }: Prop
               >
                 {t('preview.dial')}
               </Button>
-              <Button variant="secondary" isDisabled={busy} onPress={() => setSkipping(true)}>
+              <Button
+                variant="secondary"
+                isDisabled={busy}
+                data-preview-skip
+                onPress={() => {
+                  setSkipping(true);
+                  focusSoon('.aw-preview-skip button', true);
+                }}
+              >
                 {t('preview.skip')}
               </Button>
               <Button variant="ghost" isDisabled={busy} onPress={() => void release()}>

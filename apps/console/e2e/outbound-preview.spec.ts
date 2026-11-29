@@ -153,13 +153,14 @@ test('a Supervisor creates a campaign, adds customers from Customer 360 and star
   await expect(form.getByRole('button', { name: new RegExp(th('outbound:team')) })).toBeDisabled();
   // nothing filled yet: the form says what to fix and sends nothing
   await form.getByRole('button', { name: th('outbound:form.create') }).click();
-  await expect(form.getByText(th('outbound:form.nameError'))).toBeVisible();
+  await expect(form.getByText(th('outbound:form.nameError', { max: 80 }))).toBeVisible();
   await expect(form.getByText(th('outbound:form.queueError'))).toBeVisible();
   expect(server.writes).toHaveLength(0);
+  await expect(form.getByLabel(th('outbound:form.name'))).toBeFocused();
 
   await form.getByLabel(th('outbound:form.name')).fill('Overdue December');
   // fixing a field clears its message at once
-  await expect(form.getByText(th('outbound:form.nameError'))).toHaveCount(0);
+  await expect(form.getByText(th('outbound:form.nameError', { max: 80 }))).toHaveCount(0);
   await form.getByRole('button', { name: new RegExp(th('outbound:queue')) }).click();
   await page.getByRole('option', { name: 'Care voice' }).click();
   await form.getByRole('button', { name: new RegExp(th('outbound:purposeLabel')) }).click();
@@ -216,6 +217,8 @@ test('a Supervisor creates a campaign, adds customers from Customer 360 and star
 
   await page.getByRole('button', { name: th('outbound:move.RUNNING') }).click();
   await expect.poll(() => server.campaigns[0]!.status).toBe('RUNNING');
+  // the status buttons are replaced: focus goes to the campaign heading, not the page
+  await expect(page.getByRole('heading', { level: 1, name: 'Overdue December' })).toBeFocused();
   await expect(page.getByRole('button', { name: th('outbound:move.PAUSED') })).toBeVisible();
   // a running campaign can no longer be edited
   await expect(page.getByRole('button', { name: th('outbound:edit') })).toHaveCount(0);
@@ -228,4 +231,23 @@ test('a Supervisor creates a campaign, adds customers from Customer 360 and star
   await expect(list).toContainText('Overdue December');
   await expect(list).toContainText(th('outbound:status.RUNNING'));
   await expect(list).toContainText(th('outbound:progressValue', { finished: 0, total: 2 }));
+  // back on the list, focus returns to the campaign just left
+  const openButton = page.getByRole('button', {
+    name: th('outbound:openItem', { name: 'Overdue December' }),
+  });
+  await expect(openButton).toBeFocused();
+
+  // finishing cannot be undone: it asks first, and keeping the campaign sends nothing
+  await openButton.click();
+  await page.getByRole('button', { name: th('outbound:move.COMPLETED') }).click();
+  const finish = page.getByRole('alertdialog', {
+    name: th('outbound:finish.title', { name: 'Overdue December' }),
+  });
+  await expect(finish).toContainText(th('outbound:finish.what', { waiting: 2 }));
+  await finish.getByRole('button', { name: th('outbound:finish.keep') }).click();
+  expect(server.campaigns[0]!.status).toBe('RUNNING');
+  await page.getByRole('button', { name: th('outbound:move.COMPLETED') }).click();
+  await finish.getByRole('button', { name: th('outbound:finish.confirm') }).click();
+  await expect.poll(() => server.campaigns[0]!.status).toBe('COMPLETED');
+  await expect(page.getByRole('button', { name: th('outbound:add.open') })).toHaveCount(0);
 });

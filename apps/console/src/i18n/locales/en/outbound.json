@@ -34,7 +34,7 @@
   },
   "status": {
     "DRAFT": "Draft",
-    "RUNNING": "Calling",
+    "RUNNING": "Running",
     "PAUSED": "Paused",
     "COMPLETED": "Finished"
   },
@@ -85,13 +85,17 @@
     "hidden": "Customer (your team can't view details)",
     "skipped": "Skipped by Agent: {{reason}}",
     "notConnected": "Didn't connect",
-    "governance": "Contact Governance: {{code}}"
+    "partial": "Showing the first {{shown}} of {{total}}. Choose a status to see a smaller group.",
+    "dialUnconfirmed": "The phone system didn't confirm the call; back to call again",
+    "governanceConsent": "The customer hasn't given consent",
+    "governanceIdentity": "The customer's number couldn't be verified",
+    "governanceOther": "Contact Governance doesn't allow the call yet"
   },
   "form": {
     "createTitle": "Create preview campaign",
     "editTitle": "Edit {{name}}",
     "name": "Campaign name",
-    "nameError": "Enter a campaign name, up to 80 characters",
+    "nameError": "Enter a campaign name, up to {{max}} characters",
     "teamError": "Choose the calling team",
     "queueHelp": "The campaign's calls count as work of this queue and use its wrap-up policy",
     "noQueue": "This team has no managed voice queue yet. Ask an administrator.",
@@ -126,12 +130,13 @@
     "picked": "{{count}} selected",
     "confirm": "Add {{count}}",
     "addedToast": "Added {{count}} customers",
-    "addedSomeToast": "Added {{added}} customers; {{already}} were already in the campaign"
+    "addedSomeToast": "Added {{added}} customers; {{already}} were already in the campaign",
+    "more": "Load more results"
   },
   "errors": {
     "signIn": "Your session expired. Sign in again.",
-    "forbidden": "This account can't manage campaigns",
-    "noTeam": "This supervisor account isn't in a team yet",
+    "forbidden": "This account can't manage campaigns. Ask your organization's Admin to make you a team supervisor.",
+    "noTeam": "This supervisor account isn't in a team yet. Ask your organization's Admin to add you to a team.",
     "notFound": "This campaign no longer exists",
     "queue": "This queue isn't a managed voice queue of the team",
     "contact": "Some customers no longer exist. Search again.",
@@ -141,5 +146,11 @@
     "invalid": "Some fields can't be used. Check them and try again.",
     "failed": "That didn't work. Try again.",
     "customerNotAllowed": "Some customers are outside this team's Customer 360 access. Choose only customers the team can work with."
+  },
+  "finish": {
+    "title": "Finish {{name}}?",
+    "what": "{{waiting}} customers still waiting won't be called, and this campaign can't be reopened.",
+    "keep": "Keep campaign",
+    "confirm": "Finish campaign"
   }
 }

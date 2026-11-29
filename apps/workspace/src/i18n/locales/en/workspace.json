@@ -885,7 +885,7 @@
     "number": "Number to call",
     "numberHidden": "Customer's number (hidden)",
     "numberHiddenN": "Number {{n}} (hidden)",
-    "noDialable": "This customer has no internal number that can be called. Skip them for now.",
+    "noDialable": "This customer has no number that can be called now (only extensions inside the organization can be called, not mobile or landline numbers yet). Skip them for now.",
     "heldUntil": "You hold this customer until {{when}}, then it goes back to the team",
     "dial": "Call",
     "dialLabel": "Call {{name}}",
@@ -913,7 +913,7 @@
     "reviewToast": "An admin needs to review before this call. The customer comes back later.",
     "skippedToast": "Skipped {{name}}",
     "error": {
-      "notDialable": "This number can't be called yet. Choose an internal number.",
+      "notDialable": "This number can't be called yet. Only extensions inside the organization can be called for now.",
       "changed": "This customer changed. Check the latest details and try again.",
       "gone": "You no longer hold this customer. Take the next one.",
       "noSession": "No Work Session yet. Get Workspace ready to take work first.",
@@ -924,6 +924,7 @@
       "failed": "That didn't work. Try again.",
       "notAllowed": "Your team can no longer contact this customer. Skip them."
     },
-    "notAllowedHint": "Your team no longer has access to this customer in Customer 360, so you can't call. Skip them for now."
+    "notAllowedHint": "Your team no longer has access to this customer in Customer 360, so you can't call. Skip them for now.",
+    "releasedToast": "Gave {{name}} back to the team"
   }
 }
