@@ -44,7 +44,8 @@
       "wfmSchedules": "Shift schedules",
       "wfmSetup": "Shift setup",
       "wfmTimeOff": "Time-off requests",
-      "wfmAdherence": "Adherence"
+      "wfmAdherence": "Adherence",
+      "outboundPreview": "Preview campaigns"
     },
     "areas": {
       "home": "Home",

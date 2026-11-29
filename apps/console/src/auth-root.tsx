@@ -39,6 +39,8 @@ import { WfmSchedulesPage } from './wfm/wfm-schedules.js';
 import { WfmSetupPage } from './wfm/wfm-setup.js';
 import { WfmTimeOffPage } from './wfm/wfm-time-off.js';
 import { WfmAdherencePage } from './wfm/wfm-adherence.js';
+import { createOutboundApi } from './outbound/api.js';
+import { OutboundPreviewPage } from './outbound/outbound-preview.js';
 import { createCasesApi, createTeamCasesApi } from './cases/api.js';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createWebchatApi } from './webchat/api.js';
@@ -261,6 +263,8 @@ export function ConsoleAuthRoot() {
   const qualityApp = QUALITY_APPS.find((app) => app === view);
   // #1073: WFM schedules and setup (Admin)
   const wfmApp = WFM_APPS.find((app) => app === view);
+  // #1086: preview campaigns (Supervisor of the team, Admin)
+  const outboundView = view === 'outbound-preview';
   const preferenceView = view === 'preferences';
   const governanceView = view === 'governance';
   const journeyView = view === 'journeys';
@@ -382,6 +386,8 @@ export function ConsoleAuthRoot() {
               <QualitySurface app={qualityApp} apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : wfmApp ? (
               <WfmSurface app={wfmApp} apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
+            ) : outboundView ? (
+              <OutboundSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : accountView ? (
               <AccountSurface
                 apiBaseUrl={apiBaseUrl}
@@ -723,6 +729,73 @@ export function WfmSurface({
       appId={app}
     >
       <Page key={identityKey} api={api} onSignIn={onSignIn} />
+    </ConsoleShell>
+  );
+}
+
+/** #1086: preview campaigns; customers are picked through Customer 360 with the same token */
+export function OutboundSurface({
+  apiBaseUrl,
+  tenantAlias,
+}: {
+  apiBaseUrl: string;
+  tenantAlias: string;
+}) {
+  const auth = useAuth();
+  const { t } = useTranslation('outbound');
+  const accessToken = auth.user?.access_token;
+  const latestToken = useRef(accessToken);
+  latestToken.current = auth.isAuthenticated ? accessToken : undefined;
+  const api = useMemo(
+    () => createOutboundApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
+    [apiBaseUrl],
+  );
+  const customers = useMemo(
+    () => createCustomersApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
+    [apiBaseUrl],
+  );
+  if (auth.isLoading)
+    return (
+      <main className="empty" aria-busy="true">
+        {t('loading')}
+      </main>
+    );
+  if (auth.error || !auth.isAuthenticated || !accessToken)
+    return (
+      <main className="empty">
+        <p>{t('errors.signIn')}</p>
+        <Button onPress={() => void signInFromCurrentPage(auth)}>{t('signIn')}</Button>
+      </main>
+    );
+  const profile = auth.user?.profile;
+  const identity = [profile?.iss, profile?.tenant_id, profile?.dc_user_id, profile?.sub];
+  if (
+    profile?.iss !== auth.settings.authority ||
+    profile?.tenant_slug !== tenantAlias ||
+    !identity.every((field) => typeof field === 'string' && field.length > 0)
+  ) {
+    return (
+      <main className="empty" role="alert">
+        {t('errors.forbidden')}
+      </main>
+    );
+  }
+  const identityKey = JSON.stringify(identity);
+  return (
+    <ConsoleShell
+      key={identityKey}
+      {...shellUserProps(auth, tenantAlias)}
+      apiBaseUrl={apiBaseUrl}
+      accessToken={() => accessToken}
+      tenantAlias={tenantAlias}
+      appId="outbound-preview"
+    >
+      <OutboundPreviewPage
+        key={identityKey}
+        api={api}
+        customers={customers}
+        onSignIn={() => void signInFromCurrentPage(auth)}
+      />
     </ConsoleShell>
   );
 }

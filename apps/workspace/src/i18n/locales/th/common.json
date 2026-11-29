@@ -44,7 +44,8 @@
       "wfmSchedules": "ตารางกะ",
       "wfmSetup": "ตั้งค่ากะ",
       "wfmTimeOff": "คำขอลา",
-      "wfmAdherence": "การทำงานตามตาราง"
+      "wfmAdherence": "การทำงานตามตาราง",
+      "outboundPreview": "โทรตามรายชื่อ"
     },
     "areas": {
       "home": "หน้าแรก",

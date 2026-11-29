@@ -253,6 +253,36 @@ restriction/consent/preference → กฎเฉพาะโมดูล → เ�
 | **O4** | callback (ผูก flow node) + WFM outbound requirement | O2, [ADR-008](adr/008-workforce-management.md) |
 | **O5** | proactive messaging (LINE/SMS/WhatsApp) + opt-out อัตโนมัติ | O1 + `apps/channels` ครบ |
 
+### สถานะ O1 รอบแรก: preview dialing (#1086)
+
+ข้อยุติ owner 29 พฤศจิกายน 2569 (ก ทุกข้อ): เลือกลูกค้าจาก Customer 360 แทนการ import ไฟล์,
+Agent ในทีมดึงรายถัดไปเองทีละราย, เลือก Contact Governance purpose ต่อแคมเปญ, โทรเบอร์ภายใน `1xxx`
+แบบเดียวกับนัดโทรกลับจนกว่าจะมี PSTN, Admin และหัวหน้าทีม (ทีมตัวเอง) สร้างแคมเปญ, Agent ข้ามพร้อมเหตุผลได้
+
+สิ่งที่มีแล้ว (เปิดด้วย `OUTBOUND_PREVIEW=on` ค่าเริ่มต้นปิด):
+
+- ตาราง `ob_preview_campaigns` / `ob_preview_records` / `ob_preview_events` แยกจาก `ob_campaigns` ของ Journey;
+  RLS, ห้าม DELETE, timeline append-only และไม่เก็บชื่อหรือเบอร์ลูกค้า
+- `PreviewCampaigns` ใน `apps/dialer`: สถานะแคมเปญ DRAFT → RUNNING ⇄ PAUSED → COMPLETED; record READY → HELD
+  (ถือ 15 นาที, `SKIP LOCKED`) → DIALING → CONNECTED → DONE / EXHAUSTED / SUPPRESSED
+- ทุกสายถาม Contact Governance ด้วย purpose ของแคมเปญ (channel VOICE, source `OUTBOUND_PREVIEW`):
+  BLOCK → SUPPRESSED, DEFER → กลับมาเมื่อ `nextEligibleAt`, REVIEW → กลับมาอีก 1 ชั่วโมง
+- สายใช้ managed voice ของนัดโทรกลับ (#1061): D-Phone ของ Agent ดังก่อนแล้วต่อไปหาลูกค้า บันทึกผลด้วยนโยบายของคิว
+- รอบเบื้องหลังทุก 5 วินาที: คืนรายที่ถือเกินเวลา, ยืนยันการจองเมื่อ Agent รับสายใน D-Phone (เช่นเดียวกับนัดโทรกลับ
+  นับโควตาแม้ลูกค้าไม่รับ)/คืนเมื่อไม่ติด, คืนสายที่ระบบเสียงไม่ยืนยันใน 5 นาทีโดยไม่นับครั้ง,
+  ผล `FOLLOW_UP_REQUIRED` หรือ `CALLBACK_REQUESTED` → โทรอีกหลังช่วงห่าง ผลอื่น → DONE, ไม่ติดจนครบจำนวนครั้ง → EXHAUSTED
+- ข้าม: กลับมาหลัง max(ช่วงห่างของแคมเปญ, 5 นาที) ไม่นับเป็นครั้งที่โทร
+- ใส่ลูกค้าและโทรได้เฉพาะลูกค้าที่ทีมเจ้าของแคมเปญมีสิทธิ์ WORK/VIEW ใน Customer 360; ถ้าทีมเสียสิทธิ์หลังใส่แล้ว
+  Agent เห็นรายนั้นแบบซ่อนชื่อและเบอร์ และโทรไม่ได้ ต้องข้าม
+- คิวของแคมเปญต้องเป็นคิวเสียงแบบ managed ที่ใช้นโยบายบันทึกผล `VOICE_NOTE_V1`
+- Console เมนู "โทรตามรายชื่อ" และ Workspace แท็บ "แคมเปญ"
+
+ข้อจำกัดรอบนี้: BLOCK จาก Governance ทุกเหตุผล (รวมยังไม่ได้ความยินยอม) ทำให้รายนั้นเป็น SUPPRESSED ถาวร
+ยังไม่มีคำสั่งเปิดกลับ; การถาม Governance ยังไม่ส่ง `teamId` (เหมือนนัดโทรกลับ) policy ที่ผูกทีมจึงไม่ match
+
+ยังไม่ทำในรอบนี้: import ไฟล์, DNC list ของแคมเปญ, caller ID, progressive/predictive, จอ monitor, รายงาน `ob.*`
+และการขึ้น UAT Solo
+
 ## 11. ความเสี่ยง
 
 | ความเสี่ยง | ทางรับมือ |
