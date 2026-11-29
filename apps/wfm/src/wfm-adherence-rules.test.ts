@@ -132,3 +132,30 @@ test('a day with no sign-in at all is 0%: grace only covers being a little early
   });
   assert.deepEqual([result.adherentSec, result.workedSec], [0, 0]);
 });
+
+test('approved time off inside a shift is neither planned nor missed', () => {
+  // off from 14:00 to the end of the shift, signed in the morning only
+  const result = shiftAdherence({
+    ...shift,
+    states: [state(0, 240, 'AVAILABLE'), state(240, 300, 'BREAK')],
+    reasonMap: none,
+    settings: DEFAULT_ADHERENCE_SETTINGS,
+    excluded: [{ startMs: min(300), endMs: min(540) }],
+  });
+  assert.deepEqual(
+    [result.scheduledSec, result.adherentSec, result.exceptions.length],
+    [300 * 60, 300 * 60, 0],
+  );
+  // a whole day off leaves nothing planned
+  const off = shiftAdherence({
+    ...shift,
+    states: [],
+    reasonMap: none,
+    settings: DEFAULT_ADHERENCE_SETTINGS,
+    excluded: [{ startMs: min(-60), endMs: min(600) }],
+  });
+  assert.deepEqual(
+    [off.scheduledSec, off.adherentSec, percent(off.adherentSec, off.scheduledSec)],
+    [0, 0, null],
+  );
+});

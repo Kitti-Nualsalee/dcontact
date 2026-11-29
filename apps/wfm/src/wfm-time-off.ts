@@ -141,7 +141,8 @@ export class WfmTimeOff {
   ) {}
 
   private run<T>(actor: WfmActor, work: (tx: Tx) => Promise<T>): Promise<T> {
-    return withTenantDatabaseTransaction(this.database, actor.tenantId, work);
+    // a decision list reads the impact of up to 200 requests: more than the default 5 s on a slow host
+    return withTenantDatabaseTransaction(this.database, actor.tenantId, work, { timeout: 30_000 });
   }
 
   // ───────────────────────────── types ─────────────────────────────

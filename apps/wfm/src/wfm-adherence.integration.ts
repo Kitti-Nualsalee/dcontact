@@ -248,3 +248,63 @@ test('tenant isolation: rows and settings of one tenant are invisible to another
     2,
   );
 });
+
+test('approved time off is a gap, and a shift taken away later drops its day', async () => {
+  const people = await planned();
+  // the agent was off sick the whole of 4 January, approved after the schedule was published
+  const asked = await owner.wfmTimeOffRequest.create({
+    data: {
+      id: randomUUID(),
+      tenantId: people.tenantId,
+      userId: people.agent.userId,
+      typeCode: 'SICK',
+      startDate: new Date('2027-01-04T00:00:00Z'),
+      endDate: new Date('2027-01-04T00:00:00Z'),
+      status: 'APPROVED',
+      decidedAt: new Date('2027-01-03T00:00:00Z'),
+      decidedByUserId: people.supervisor.userId,
+    },
+  });
+  await adherence.computeTenant(people.tenantId);
+  const [sick] = await adherence.myDays(people.agent);
+  assert.deepEqual([sick!.scheduledSec, sick!.adherencePct, sick!.exceptions.length], [0, null, 0]);
+  await owner.wfmTimeOffRequest.update({
+    where: { id: asked.id },
+    data: { status: 'CANCELLED', cancelledAt: new Date() },
+  });
+
+  // the planner removes the shift and publishes again: the computed day goes away
+  await adherence.computeTenant(people.tenantId);
+  assert.equal((await adherence.myDays(people.agent)).length, 1);
+  const [schedule] = await wfm.listSchedules(people.admin);
+  const cleared = await wfm.setAssignments(people.admin, schedule!.id, {
+    changes: [{ userId: people.agent.userId, dateLocal: '2027-01-04', templateId: null }],
+  });
+  await wfm.publish(people.admin, schedule!.id, { expectedVersion: cleared.version });
+  await adherence.computeTenant(people.tenantId);
+  assert.deepEqual(await adherence.myDays(people.agent), []);
+});
+
+test('one tenant failing does not stop the others', async () => {
+  const people = await planned();
+  const broken = new WfmAdherence(application, () => now);
+  const events: Record<string, unknown>[] = [];
+  const original = broken.computeTenant.bind(broken);
+  broken.computeTenant = async (tenantId: string) => {
+    if (tenantId === people.tenantId)
+      throw Object.assign(new Error('simulated'), { code: 'P2028' });
+    return original(tenantId);
+  };
+  const result = await broken.computeAll((event) => events.push(event));
+  assert.ok(result.failed >= 1);
+  assert.ok(result.tenants > result.failed);
+  assert.deepEqual(
+    events.find((event) => event.tenantId === people.tenantId),
+    {
+      event: 'wfm.adherence.tenant_failed',
+      tenantId: people.tenantId,
+      error: 'Error',
+      code: 'P2028',
+    },
+  );
+});

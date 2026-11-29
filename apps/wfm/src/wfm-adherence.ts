@@ -19,6 +19,7 @@ import {
 } from './wfm-adherence-rules.js';
 import { BUILT_IN_ACTIVITY_TYPES } from './wfm-rules.js';
 import { addDays, isLocalDate } from './wfm-time.js';
+import { spanInstants } from './wfm-time-off-rules.js';
 import { WfmError, fromDate, record, toDate, version, type WfmActor } from './wfm-scheduling.js';
 
 type Tx = Prisma.TransactionClient;
@@ -64,12 +65,29 @@ export class WfmAdherence {
   // ───────────────────────────── computing (WFM service) ─────────────────────────────
 
   /** Every active tenant, one transaction each; returns how many day rows were written. */
-  async computeAll(): Promise<{ tenants: number; days: number }> {
+  async computeAll(
+    log: (event: Record<string, unknown>) => void = () => undefined,
+  ): Promise<{ tenants: number; days: number; failed: number }> {
     const tenants = await this.database.$queryRaw<{ id: string }[]>`
       SELECT id FROM tenants WHERE lifecycle_status = 'ACTIVE' ORDER BY id`;
     let days = 0;
-    for (const tenant of tenants) days += await this.computeTenant(tenant.id);
-    return { tenants: tenants.length, days };
+    let failed = 0;
+    // one tenant failing (timeout, deadlock) must not stop the others
+    for (const tenant of tenants) {
+      try {
+        days += await this.computeTenant(tenant.id);
+      } catch (error) {
+        failed += 1;
+        const code = (error as { code?: unknown } | null)?.code;
+        log({
+          event: 'wfm.adherence.tenant_failed',
+          tenantId: tenant.id,
+          error: error instanceof Error ? error.name : 'Unknown',
+          ...(typeof code === 'string' ? { code } : {}),
+        });
+      }
+    }
+    return { tenants: tenants.length, days, failed };
   }
 
   /** Recomputes the days of every shift that ended in the look-back window. */
@@ -81,7 +99,6 @@ export class WfmAdherence {
         where: { endUtc: { gt: since, lte: now } },
         orderBy: [{ userId: 'asc' }, { startUtc: 'asc' }],
       });
-      if (!instances.length) return 0;
       const settings = await this.settingsOf(tx);
       const reasonMap = new Map(
         (await tx.wfmStateActivityMap.findMany()).map((row) => [row.reasonCode, row.activityCode]),
@@ -90,8 +107,12 @@ export class WfmAdherence {
         where: { instanceId: { in: instances.map((instance) => instance.id) } },
       });
       const userIds = [...new Set(instances.map((instance) => instance.userId))];
+      // the earliest a state could matter: three hours before the first shift (none: the window start)
       const earliest =
-        Math.min(...instances.map((item) => item.startUtc.getTime())) - 3 * 60 * 60_000;
+        (instances.length
+          ? Math.min(...instances.map((item) => item.startUtc.getTime()))
+          : since.getTime()) -
+        3 * 60 * 60_000;
       const logs = await tx.agentStateLog.findMany({
         where: {
           userId: { in: userIds },
@@ -111,6 +132,24 @@ export class WfmAdherence {
         });
         statesOf.set(log.userId, list);
       }
+
+      // #1080 approved time off is a gap, not an absence (§10)
+      const leave = await tx.wfmTimeOffRequest.findMany({
+        where: {
+          userId: { in: userIds },
+          status: 'APPROVED',
+          endDate: { gte: toDate(addDays(fromDate(since), -1)) },
+          startDate: { lte: toDate(addDays(fromDate(now), 1)) },
+        },
+      });
+      const siteZones = new Map(
+        (
+          await tx.site.findMany({
+            where: { id: { in: [...new Set(instances.map((item) => item.siteId))] } },
+            select: { id: true, timezone: true },
+          })
+        ).map((site) => [site.id, site.timezone]),
+      );
 
       const days = new Map<
         string,
@@ -143,6 +182,19 @@ export class WfmAdherence {
           states: statesOf.get(instance.userId) ?? [],
           reasonMap,
           settings,
+          excluded: leave
+            .filter((row) => row.userId === instance.userId)
+            .map((row) =>
+              spanInstants(
+                {
+                  startDate: fromDate(row.startDate),
+                  endDate: fromDate(row.endDate),
+                  startLocal: row.startLocal,
+                  endLocal: row.endLocal,
+                },
+                siteZones.get(instance.siteId) ?? 'UTC',
+              ),
+            ),
         });
         const dateLocal = fromDate(instance.dateLocal);
         const key = `${instance.userId}|${instance.siteId}|${dateLocal}`;
@@ -200,6 +252,18 @@ export class WfmAdherence {
             })),
           });
       }
+      // days fully inside the window whose shifts were taken away or moved by a later publish
+      const cutoff = toDate(addDays(fromDate(since), 2));
+      const stale = (
+        await tx.wfmAdherenceDaily.findMany({
+          where: { dateLocal: { gte: cutoff } },
+          select: { userId: true, siteId: true, dateLocal: true },
+        })
+      ).filter((row) => !days.has(`${row.userId}|${row.siteId}|${fromDate(row.dateLocal)}`));
+      for (const row of stale)
+        await tx.wfmAdherenceDaily.deleteMany({
+          where: { userId: row.userId, siteId: row.siteId, dateLocal: row.dateLocal },
+        });
       return days.size;
     });
   }

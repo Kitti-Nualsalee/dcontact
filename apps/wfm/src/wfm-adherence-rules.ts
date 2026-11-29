@@ -81,8 +81,11 @@ export function shiftAdherence(input: {
   states: readonly StateSpan[];
   reasonMap: ReadonlyMap<string, string>;
   settings: AdherenceSettings;
+  /** approved time off: neither planned nor missed (docs/workforce-management.md §10 — a gap, not an absence) */
+  excluded?: readonly { startMs: number; endMs: number }[];
 }): ShiftAdherence {
   const { startMs, endMs, segments, states, reasonMap, settings } = input;
+  const excluded = input.excluded ?? [];
   const graceMs = settings.graceSec * 1000;
   const boundaries = [
     startMs,
@@ -94,7 +97,7 @@ export function shiftAdherence(input: {
   for (const boundary of boundaries)
     for (const point of [boundary - graceMs, boundary, boundary + graceMs])
       if (inside(point)) points.add(point);
-  for (const span of [...segments, ...states])
+  for (const span of [...segments, ...states, ...excluded])
     for (const point of [span.startMs, span.endMs]) if (inside(point)) points.add(point);
   const sorted = [...points].sort((left, right) => left - right);
 
@@ -103,6 +106,7 @@ export function shiftAdherence(input: {
     (span) => span.state !== 'OFFLINE' && span.startMs < endMs && startMs < span.endMs,
   );
   let missedMs = 0;
+  let excludedMs = 0;
   const exceptions: AdherenceException[] = [];
   let run: AdherenceException | null = null;
   const closeRun = () => {
@@ -113,6 +117,11 @@ export function shiftAdherence(input: {
     const from = sorted[index]!;
     const to = sorted[index + 1]!;
     const middle = from + (to - from) / 2;
+    if (at(excluded, middle)) {
+      closeRun();
+      excludedMs += to - from;
+      continue;
+    }
     const expected = at(segments, middle)?.activity ?? 'WORK';
     const state = at(states, middle);
     const forgiven =
@@ -142,7 +151,7 @@ export function shiftAdherence(input: {
     if (span.state === 'OFFLINE') continue;
     workedMs += Math.max(0, Math.min(span.endMs, windowEnd) - Math.max(span.startMs, windowStart));
   }
-  const scheduledMs = Math.max(0, endMs - startMs);
+  const scheduledMs = Math.max(0, endMs - startMs - excludedMs);
   return {
     scheduledSec: Math.round(scheduledMs / 1000),
     adherentSec: Math.round((scheduledMs - Math.min(missedMs, scheduledMs)) / 1000),
