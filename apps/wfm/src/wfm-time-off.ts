@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import {
   BUILT_IN_TIME_OFF_TYPES,
+  TIME_OFF_BACKDATE_DAYS,
   TIME_OFF_NOTE_MAX,
   TIME_OFF_TYPE_CODE,
   TimeOffInputError,
@@ -224,6 +225,9 @@ export class WfmTimeOff {
   async request(actor: WfmActor, input: unknown): Promise<TimeOffRequestView> {
     const body = record(input);
     const wanted = span(body);
+    // time off may start at most 30 days back (a day of slack: "today" here is the UTC date)
+    if (wanted.startDate < addDays(fromDate(this.now()), -TIME_OFF_BACKDATE_DAYS - 1))
+      throw new WfmError('TIME_OFF_TOO_FAR_BACK', 'startDate');
     if (typeof body.typeCode !== 'string') throw new WfmError('INVALID_INPUT', 'typeCode');
     const typeCode = body.typeCode;
     const text = note(body.note, 'note');

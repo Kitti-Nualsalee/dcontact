@@ -842,7 +842,8 @@
       "changed": "This request changed. It has been reloaded.",
       "notOpen": "This request was already decided or cancelled",
       "forbidden": "This account can't ask for time off here. Contact your team lead.",
-      "failed": "Couldn't complete this. Try again."
+      "failed": "Couldn't complete this. Try again.",
+      "tooFarBack": "Time off can start at most 30 days back"
     },
     "confirmLabel": "Confirm cancelling time off {{when}}",
     "confirmText": "After cancelling you need to ask again and wait for a new decision",

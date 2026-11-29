@@ -116,6 +116,18 @@ test('an agent asks, overlapping requests are refused, and the request can be ta
     ),
     'FORBIDDEN',
   );
+  // the clock reads 1 January 2027: 30 days back is fine, earlier is refused
+  await timeOff.request(agent, {
+    typeCode: 'SICK',
+    startDate: '2026-12-02',
+    endDate: '2026-12-02',
+  });
+  assert.equal(
+    await code(
+      timeOff.request(agent, { typeCode: 'SICK', startDate: '2026-11-25', endDate: '2026-11-25' }),
+    ),
+    'TIME_OFF_TOO_FAR_BACK:startDate',
+  );
   assert.equal(
     await code(timeOff.cancel(agent, first.id, { expectedVersion: 2 })),
     'VERSION_CONFLICT',
@@ -133,6 +145,7 @@ test('an agent asks, overlapping requests are refused, and the request can be ta
     [
       ['2027-01-06', 'PENDING'],
       ['2027-01-05', 'CANCELLED'],
+      ['2026-12-02', 'PENDING'],
     ],
   );
 });
