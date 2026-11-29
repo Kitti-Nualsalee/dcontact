@@ -124,3 +124,15 @@
   color: var(--dc-critical-fg);
   font-weight: var(--dc-weight-semibold);
 }
+
+.aw-time-off-confirm {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.aw-time-off h3:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+  border-radius: var(--dc-radius-sm);
+}

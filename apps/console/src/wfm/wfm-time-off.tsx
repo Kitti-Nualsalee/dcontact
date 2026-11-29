@@ -154,7 +154,9 @@ export function WfmTimeOffPage({ api, onSignIn }: Props) {
                           <span className="wfm-muted wfm-wrap wfm-block">{item.note}</span>
                         ) : null}
                       </Cell>
-                      <Cell>{typeName(item.typeCode)}</Cell>
+                      <Cell>
+                        <span className="wfm-nowrap">{typeName(item.typeCode)}</span>
+                      </Cell>
                       <Cell>
                         <span
                           className="wfm-wrap"
@@ -215,6 +217,7 @@ export function WfmTimeOffPage({ api, onSignIn }: Props) {
             setDeciding(null);
             if (changed) reload();
           }}
+          onStale={reload}
         />
       ) : null}
     </main>
@@ -228,6 +231,7 @@ function DecisionDialog({
   when,
   typeName,
   onClose,
+  onStale,
 }: {
   api: WfmApi;
   item: TimeOffDecisionItem;
@@ -235,12 +239,14 @@ function DecisionDialog({
   when: string;
   typeName: string;
   onClose(changed: boolean): void;
+  onStale(): void;
 }) {
   const { t } = useTranslation('wfm');
   const { locale } = useLocale();
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const [stale, setStale] = useState(false);
   const day = (date: string) =>
     new Date(`${date}T00:00:00Z`).toLocaleDateString(locale, {
       weekday: 'short',
@@ -274,7 +280,11 @@ function DecisionDialog({
           setSaving(false);
           const { key } = wfmErrorKey(failure);
           setError(t(`errors.${key}`));
-          if (key === 'timeOffNotOpen' || key === 'changed') onClose(true);
+          // the request changed under us: keep the reason on screen, refresh the list behind, allow only closing
+          if (key === 'timeOffNotOpen' || key === 'changed') {
+            setStale(true);
+            onStale();
+          }
         },
       );
   };
@@ -293,7 +303,7 @@ function DecisionDialog({
           <Button variant="secondary" onPress={close}>
             {t('cancel')}
           </Button>
-          <Button variant="primary" isDisabled={saving} onPress={save}>
+          <Button variant="primary" isDisabled={saving || stale} onPress={save}>
             {decision === 'approve' ? t('timeOff.approve') : t('timeOff.reject')}
           </Button>
         </>

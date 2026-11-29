@@ -840,12 +840,15 @@ function ScheduleEditor({
                             onKeyDown={(event) => onCellKey(event, row, col)}
                             onClick={() => paint(agent.userId, date)}
                           >
-                            {code ??
-                              (off ? (
-                                <span className="wfm-cell-off">{t('schedules.offMark')}</span>
-                              ) : (
-                                ''
-                              ))}
+                            {code ?? ''}
+                            {off ? (
+                              // text, not only the stripes: a shift left on approved time off must be seen
+                              <span className="wfm-cell-off" aria-hidden="true">
+                                {off.startLocal
+                                  ? t('schedules.offMarkPart')
+                                  : t('schedules.offMark')}
+                              </span>
+                            ) : null}
                             {list.length > 0 ? (
                               <span className="wfm-cell-flag" aria-hidden="true">
                                 !

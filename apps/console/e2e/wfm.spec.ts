@@ -574,7 +574,16 @@ test('a Supervisor approves time off after seeing the published shift it covers;
   // the pending list no longer has it
   await expect(page.getByRole('row', { name: /Malee Jaidee/ })).toHaveCount(0);
 
-  // the planner opens the schedule: the two days show as off
+  // the planner opens the schedule: the two days show as off, and the shift left on one of them says so too
+  server.assignments.push({
+    userId: MALEE,
+    dateLocal: '2027-01-05',
+    templateId: DAY,
+    templateCode: 'D1',
+    startLocal: '09:00',
+    durationMin: 540,
+    segments: [],
+  });
   await page.goto('/?view=wfm-schedules&tenant=demo');
   await page
     .getByRole('button', { name: th('wfm:schedules.openItem', { name: 'Week 1' }) })
@@ -583,6 +592,9 @@ test('a Supervisor approves time off after seeing the published shift it covers;
   await expect(grid.locator('[data-time-off]')).toHaveCount(2);
   await expect(grid.locator('[data-time-off]').first()).toHaveAccessibleName(
     new RegExp(th('wfm:schedules.cellTimeOff').replace(/[()]/g, '\\$&')),
+  );
+  await expect(grid.locator('[data-time-off]').first()).toHaveText(
+    `D1${th('wfm:schedules.offMark')}`,
   );
   await evidence(page, 'wfm-grid-time-off');
 });

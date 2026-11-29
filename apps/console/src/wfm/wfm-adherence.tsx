@@ -129,6 +129,9 @@ export function WfmAdherencePage({ api, onSignIn }: Props) {
                             data-low={(person.adherencePct ?? 100) < 90 || undefined}
                           >
                             {pct(person.adherencePct)}
+                            {(person.adherencePct ?? 100) < 90 ? (
+                              <span className="wfm-low"> · {t('adherence.low')}</span>
+                            ) : null}
                           </span>
                         </Cell>
                         <Cell>
@@ -176,6 +179,9 @@ export function WfmAdherencePage({ api, onSignIn }: Props) {
                             data-low={(item.adherencePct ?? 100) < 90 || undefined}
                           >
                             {pct(item.adherencePct)}
+                            {(item.adherencePct ?? 100) < 90 ? (
+                              <span className="wfm-low"> · {t('adherence.low')}</span>
+                            ) : null}
                           </span>
                         </Cell>
                         <Cell>

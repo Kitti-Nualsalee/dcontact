@@ -244,8 +244,9 @@ div.wfm-dialog-wide {
 
 .wfm-cell {
   position: relative;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   inline-size: 100%;
   min-inline-size: 3.5rem;
   block-size: var(--dc-row-table);
@@ -384,6 +385,7 @@ div.wfm-dialog-wide {
 }
 
 .wfm-cell-off {
+  margin-inline-start: var(--dc-space-1);
   color: var(--dc-text-secondary);
   font-family: var(--dc-font-sans);
   font-size: var(--dc-text-xs);
@@ -419,4 +421,16 @@ div.wfm-dialog-wide {
 
 .wfm-map-row {
   grid-template-columns: minmax(10rem, 1fr) minmax(10rem, 1fr) auto;
+}
+
+.wfm-low {
+  font-weight: var(--dc-weight-regular);
+}
+
+.wfm-impact p {
+  margin: 0;
+}
+
+.wfm-exceptions {
+  padding-block-end: var(--dc-space-4);
 }

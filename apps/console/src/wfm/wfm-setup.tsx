@@ -56,6 +56,7 @@ interface Props {
 type SetupTab = 'sites' | 'rules' | 'templates' | 'activities' | 'timeOffTypes' | 'adherence';
 const TOAST_MS = 5000;
 const NONE = '__none__';
+const BUILT_IN_ACTIVITIES = ['WORK', 'BREAK', 'LUNCH', 'TRAINING', 'MEETING', 'OFFLINE'] as const;
 
 const saved = (title: string) => toastQueue.add({ title, tone: 'success' }, { timeout: TOAST_MS });
 
@@ -627,6 +628,15 @@ function RulesDialog({
   );
 }
 
+/** a built-in activity in the reader's language, a tenant's own by its name */
+function useActivityLabel() {
+  const { t } = useTranslation('wfm');
+  return (item: ActivityType) =>
+    item.builtIn && (BUILT_IN_ACTIVITIES as readonly string[]).includes(item.code)
+      ? t(`activity.${item.code as (typeof BUILT_IN_ACTIVITIES)[number]}`)
+      : item.name;
+}
+
 // ───────────────────────────── shift templates ─────────────────────────────
 
 function TemplatesTab({
@@ -796,6 +806,7 @@ function TemplateDialog({
   onClose(changed: boolean): void;
 }) {
   const { t } = useTranslation('wfm');
+  const activityLabel = useActivityLabel();
   const ids = useId();
   const counter = useRef(0);
   const nextKey = () => `${ids}-${(counter.current += 1)}`;
@@ -818,7 +829,7 @@ function TemplateDialog({
   const form = useFormError();
   const activityOptions = activities
     .filter((item) => item.code !== 'WORK')
-    .map((item) => ({ id: item.code, label: item.name }));
+    .map((item) => ({ id: item.code, label: activityLabel(item) }));
   const save = () => {
     form.clear();
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start))
@@ -1413,6 +1424,7 @@ function AdherenceSettingsTab({
   onSignIn?: () => void;
 }) {
   const { t } = useTranslation('wfm');
+  const activityLabel = useActivityLabel();
   const ids = useId();
   const counter = useRef(0);
   const nextKey = () => `${ids}-${(counter.current += 1)}`;
@@ -1439,7 +1451,7 @@ function AdherenceSettingsTab({
   const set = (patch: Partial<typeof values>) => setForm({ ...values, ...patch });
   const options = activities
     .filter((item) => item.code !== 'WORK')
-    .map((item) => ({ id: item.code, label: item.name }));
+    .map((item) => ({ id: item.code, label: activityLabel(item) }));
   const save = () => {
     errors.clear();
     const grace = numberOf(values.grace);

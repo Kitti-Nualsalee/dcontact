@@ -251,6 +251,7 @@ test('the Agent sees the shift under way, the next one with its parts, and the t
   // #1080 the last days of adherence sit under the shifts
   const adherence = page.getByRole('region', { name: th('workspace:adherence.title') });
   await expect(adherence).toContainText(th('workspace:adherence.pct', { value: 81.5 }));
+  await expect(adherence).toContainText(th('workspace:adherence.low'));
   await expect(adherence).toContainText(
     th('workspace:adherence.meta', {
       conformance: th('workspace:adherence.pct', { value: 98 }),
@@ -289,6 +290,8 @@ test('the Agent asks for part of a day off, sees the decision, and can take an a
   await expect(page.getByText(th('workspace:timeOff.empty'))).toBeVisible();
   await page.getByRole('button', { name: th('workspace:timeOff.ask') }).click();
   const form = page.getByRole('form', { name: th('workspace:timeOff.formLabel') });
+  // the first field takes focus when the form opens
+  await expect(form.getByRole('button').first()).toBeFocused();
   // the checkbox input is visually hidden by React Aria: press its label
   await form.getByText(th('workspace:timeOff.partOfDay')).click();
   await form.getByLabel(th('workspace:timeOff.date')).fill('2027-01-05');
@@ -341,5 +344,11 @@ test('the Agent asks for part of a day off, sees the decision, and can take an a
   const cancel = requests.getByRole('button', { name: new RegExp(th('workspace:timeOff.cancel')) });
   await cancel.focus();
   await page.keyboard.press('Enter');
+  // cancelling is confirmed in place; focus moves to "keep it"
+  await expect(requests.getByRole('button', { name: th('workspace:timeOff.keep') })).toBeFocused();
+  const confirm = requests.getByRole('button', { name: th('workspace:timeOff.confirmCancel') });
+  await confirm.focus();
+  await page.keyboard.press('Enter');
   await expect(requests).toContainText(th('workspace:timeOff.status.CANCELLED'));
+  await expect(page.getByRole('heading', { name: th('workspace:timeOff.title') })).toBeFocused();
 });

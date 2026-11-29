@@ -135,7 +135,12 @@ export function TimeOffPanel({ api, locale, onChanged }: Props) {
     }
   };
 
+  // cancelling cannot be undone (a new request waits for a new decision): confirm in place, no modal over a call
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const focusHeading = () =>
+    requestAnimationFrame(() => section.current?.querySelector<HTMLElement>('h3')?.focus());
   const cancel = async (item: TimeOffRequest) => {
+    setConfirming(null);
     setBusy(item.id);
     try {
       await api.cancelTimeOff(item.id, item.version);
@@ -147,6 +152,8 @@ export function TimeOffPanel({ api, locale, onChanged }: Props) {
     } finally {
       setBusy(null);
       await load();
+      // the row's buttons are gone: keep focus in the section
+      focusHeading();
     }
   };
 
@@ -157,7 +164,7 @@ export function TimeOffPanel({ api, locale, onChanged }: Props) {
   return (
     <section ref={section} className="aw-time-off" aria-labelledby={headingId}>
       <div className="aw-time-off-head">
-        <h3 id={headingId} className="aw-shift-week-title">
+        <h3 id={headingId} className="aw-shift-week-title" tabIndex={-1}>
           {t('timeOff.title')}
         </h3>
         {!formOpen ? (
@@ -169,6 +176,12 @@ export function TimeOffPanel({ api, locale, onChanged }: Props) {
             onPress={() => {
               setError(undefined);
               setFormOpen(true);
+              // the button goes away with the form open: start at the form's first field
+              requestAnimationFrame(() =>
+                section.current
+                  ?.querySelector<HTMLElement>('.aw-time-off-form button, .aw-time-off-form input')
+                  ?.focus(),
+              );
             }}
           >
             {t('timeOff.ask')}
@@ -311,14 +324,53 @@ export function TimeOffPanel({ api, locale, onChanged }: Props) {
                 </span>
               ) : null}
               {item.decisionNote ? <span className="aw-work-meta">{item.decisionNote}</span> : null}
-              {canCancel(item) ? (
+              {canCancel(item) && confirming === item.id ? (
+                <div
+                  className="aw-time-off-actions aw-time-off-confirm"
+                  role="group"
+                  aria-label={t('timeOff.confirmLabel', { when: when(item) })}
+                >
+                  <span className="aw-work-meta">{t('timeOff.confirmText')}</span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    data-time-off-keep={item.id}
+                    onPress={() => {
+                      setConfirming(null);
+                      requestAnimationFrame(() =>
+                        section.current
+                          ?.querySelector<HTMLElement>(`[data-time-off-cancel="${item.id}"]`)
+                          ?.focus(),
+                      );
+                    }}
+                  >
+                    {t('timeOff.keep')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    isDisabled={busy === item.id}
+                    onPress={() => void cancel(item)}
+                  >
+                    {t('timeOff.confirmCancel')}
+                  </Button>
+                </div>
+              ) : canCancel(item) ? (
                 <div>
                   <Button
                     size="sm"
                     variant="ghost"
+                    data-time-off-cancel={item.id}
                     isDisabled={busy === item.id}
                     aria-label={t('timeOff.cancelLabel', { when: when(item) })}
-                    onPress={() => void cancel(item)}
+                    onPress={() => {
+                      setConfirming(item.id);
+                      requestAnimationFrame(() =>
+                        section.current
+                          ?.querySelector<HTMLElement>(`[data-time-off-keep="${item.id}"]`)
+                          ?.focus(),
+                      );
+                    }}
                   >
                     {t('timeOff.cancel')}
                   </Button>

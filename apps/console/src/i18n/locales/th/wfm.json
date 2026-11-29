@@ -245,8 +245,9 @@
     "leaveStay": "อยู่ต่อ",
     "leaveDiscard": "ทิ้ง {{count}} ช่องแล้วออก",
     "cellTimeOff": "ลาทั้งวัน (อนุมัติแล้ว)",
-    "cellTimeOffPart": "ลา {{from}}–{{to}} (อนุมัติแล้ว)",
-    "offMark": "ลา"
+    "cellTimeOffPart": "ลาบางช่วง {{from}}–{{to}} (อนุมัติแล้ว)",
+    "offMark": "ลา",
+    "offMarkPart": "ลา*"
   },
   "timeOff": {
     "title": "คำขอลา",
@@ -340,6 +341,7 @@
       "removeRow": "ลบแถวที่ {{index}}",
       "save": "บันทึกการตั้งค่า",
       "saved": "บันทึกการตั้งค่าแล้ว"
-    }
+    },
+    "low": "ต่ำกว่าเป้า"
   }
 }
