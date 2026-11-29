@@ -51,6 +51,10 @@ test('API refusals read as message keys', () => {
     key: 'overlap',
     field: 'startDate',
   });
+  assert.deepEqual(timeOffErrorKey(new ShiftApiError(400, 'TIME_OFF_TOO_FAR_BACK', 'startDate')), {
+    key: 'tooFarBack',
+    field: 'startDate',
+  });
   assert.deepEqual(timeOffErrorKey(new ShiftApiError(409, 'VERSION_CONFLICT')), { key: 'changed' });
   assert.deepEqual(timeOffErrorKey(new Error('offline')), { key: 'failed' });
 });

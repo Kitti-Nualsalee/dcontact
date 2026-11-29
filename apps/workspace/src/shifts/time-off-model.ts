@@ -43,7 +43,14 @@ export function timeOffInput(
 }
 
 export type TimeOffErrorKey =
-  'overlap' | 'typeInactive' | 'invalid' | 'changed' | 'notOpen' | 'forbidden' | 'failed';
+  | 'overlap'
+  | 'tooFarBack'
+  | 'typeInactive'
+  | 'invalid'
+  | 'changed'
+  | 'notOpen'
+  | 'forbidden'
+  | 'failed';
 
 export function timeOffErrorKey(error: unknown): { key: TimeOffErrorKey; field?: string } {
   if (!(error instanceof AgentApiError)) return { key: 'failed' };
@@ -51,6 +58,8 @@ export function timeOffErrorKey(error: unknown): { key: TimeOffErrorKey; field?:
   switch (error.code) {
     case 'TIME_OFF_OVERLAP':
       return { key: 'overlap', field };
+    case 'TIME_OFF_TOO_FAR_BACK':
+      return { key: 'tooFarBack', field };
     case 'TIME_OFF_TYPE_INACTIVE':
     case 'TIME_OFF_TYPE_NOT_FOUND':
       return { key: 'typeInactive', field };

@@ -33,6 +33,8 @@ export const BUILT_IN_TIME_OFF_TYPES: readonly TimeOffType[] = [
 export const TIME_OFF_TYPE_CODE = /^[A-Z][A-Z0-9_]{1,31}$/;
 export const TIME_OFF_MAX_DAYS = 61;
 export const TIME_OFF_NOTE_MAX = 500;
+/** owner 29 Nov 2026: time off may start at most this many days back */
+export const TIME_OFF_BACKDATE_DAYS = 30;
 
 export interface TimeOffSpan {
   startDate: string;
