@@ -55,7 +55,9 @@ export async function startManagedCallback(
   if (!/^1[0-9]{3}$/.test(input.destination)) throw new ManagedCallbackError('INVALID_DESTINATION');
   const source =
     input.source ??
-    (input.callbackId ? { kind: 'AGENT_CALLBACK' as const, callbackId: input.callbackId } : undefined);
+    (input.callbackId
+      ? { kind: 'AGENT_CALLBACK' as const, callbackId: input.callbackId }
+      : undefined);
   if (!source) throw new Error('managed callback needs a source');
   const sourceFields =
     source.kind === 'AGENT_CALLBACK'
