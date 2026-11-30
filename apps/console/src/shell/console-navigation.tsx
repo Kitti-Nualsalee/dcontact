@@ -25,6 +25,7 @@ const VIEWS = new Set([
   'wfm-time-off',
   'wfm-adherence',
   'wfm-setup',
+  'outbound-preview',
   'governance',
   'journeys',
   'dphone-embedding',

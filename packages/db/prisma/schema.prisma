@@ -7669,3 +7669,70 @@ model WfmAdherenceException {
   @@index([tenantId, userId, dateLocal, startUtc], map: "wfm_adherence_exceptions_day_idx")
   @@map("wfm_adherence_exceptions")
 }
+
+// ─────────────────────── Outbound preview dialing (#1086) ───────────────────────
+
+model ObPreviewCampaign {
+  id              String   @id @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  name            String
+  ownerTeamId     String   @map("owner_team_id") @db.Uuid
+  queueId         String   @map("queue_id") @db.Uuid
+  purpose         String
+  windowDays      Int[]    @map("window_days") @db.SmallInt
+  windowFrom      String   @map("window_from")
+  windowTo        String   @map("window_to")
+  timezone        String
+  maxAttempts     Int      @map("max_attempts") @db.SmallInt
+  minGapMinutes   Int      @map("min_gap_minutes")
+  status          String   @default("DRAFT")
+  version         Int      @default(1)
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@unique([tenantId, id], map: "ob_preview_campaigns_tenant_id_id_key")
+  @@index([tenantId, ownerTeamId, status], map: "ob_preview_campaigns_team_idx")
+  @@map("ob_preview_campaigns")
+}
+
+model ObPreviewRecord {
+  id                   String    @id @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  campaignId           String    @map("campaign_id") @db.Uuid
+  contactId            String    @map("contact_id") @db.Uuid
+  status               String    @default("READY")
+  attempts             Int       @default(0) @db.SmallInt
+  nextAttemptAt        DateTime? @map("next_attempt_at") @db.Timestamptz
+  heldByUserId         String?   @map("held_by_user_id") @db.Uuid
+  heldUntil            DateTime? @map("held_until") @db.Timestamptz
+  identityId           String?   @map("identity_id") @db.Uuid
+  attemptInteractionId String?   @map("attempt_interaction_id") @db.Uuid
+  attemptReservationId String?   @map("attempt_reservation_id") @db.Uuid
+  lastReasonCode       String?   @map("last_reason_code")
+  lastDisposition      String?   @map("last_disposition")
+  version              Int       @default(1)
+  createdAt            DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime  @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@unique([tenantId, id], map: "ob_preview_records_tenant_id_id_key")
+  @@unique([tenantId, campaignId, contactId], map: "ob_preview_records_one_per_contact")
+  @@index([tenantId, campaignId, status, nextAttemptAt], map: "ob_preview_records_next_idx")
+  @@map("ob_preview_records")
+}
+
+/// #1086 timeline of a preview record (no phone number, no customer name); append-only
+model ObPreviewEvent {
+  id            String   @id @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  recordId      String   @map("record_id") @db.Uuid
+  kind          String
+  actorUserId   String?  @map("actor_user_id") @db.Uuid
+  reasonCode    String?  @map("reason_code")
+  interactionId String?  @map("interaction_id") @db.Uuid
+  decisionId    String?  @map("decision_id")
+  occurredAt    DateTime @default(dbgenerated("clock_timestamp()")) @map("occurred_at") @db.Timestamptz
+
+  @@index([tenantId, recordId, occurredAt, id], map: "ob_preview_events_record_idx")
+  @@map("ob_preview_events")
+}

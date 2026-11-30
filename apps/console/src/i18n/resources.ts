@@ -60,6 +60,8 @@ import webchatTh from './locales/th/webchat.json' with { type: 'json' };
 import webchatEn from './locales/en/webchat.json' with { type: 'json' };
 import lineChannelTh from './locales/th/line-channel.json' with { type: 'json' };
 import lineChannelEn from './locales/en/line-channel.json' with { type: 'json' };
+import outboundTh from './locales/th/outbound.json' with { type: 'json' };
+import outboundEn from './locales/en/outbound.json' with { type: 'json' };
 
 export const DEFAULT_NAMESPACE = 'common';
 
@@ -89,6 +91,7 @@ export const resources = {
     governance: governanceTh,
     webchat: webchatTh,
     lineChannel: lineChannelTh,
+    outbound: outboundTh,
     ...uiResources.th,
   },
   en: {
@@ -115,6 +118,7 @@ export const resources = {
     governance: governanceEn,
     webchat: webchatEn,
     lineChannel: lineChannelEn,
+    outbound: outboundEn,
     ...uiResources.en,
   },
 } as const;

@@ -1,0 +1,117 @@
+/* #1086 preview dialing in the Agent Workspace — tokens only (`var(--dc-*)`), classes start with `aw-preview` */
+.aw-preview {
+  display: grid;
+  gap: var(--dc-space-4);
+  padding: var(--dc-space-5);
+}
+
+.aw-preview-head {
+  display: grid;
+  gap: var(--dc-space-2);
+  min-width: 0;
+}
+
+.aw-preview-name {
+  margin: 0;
+  font-size: var(--dc-text-lg);
+  font-weight: var(--dc-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.aw-preview-name:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+  border-radius: var(--dc-radius-sm);
+}
+
+.aw-preview-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-2);
+}
+
+.aw-preview-last,
+.aw-preview-held,
+.aw-preview-hint {
+  margin: 0;
+}
+
+.aw-preview-warning {
+  margin: 0;
+  color: var(--dc-critical-fg);
+}
+
+.aw-preview-number {
+  display: grid;
+  gap: var(--dc-space-1);
+  margin: 0;
+}
+
+.aw-preview-number dt {
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.aw-preview-number dd {
+  margin: 0;
+}
+
+.aw-preview-calling {
+  display: grid;
+  gap: var(--dc-space-2);
+  padding: var(--dc-space-4);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-info-bg-subtle);
+}
+
+.aw-preview-skip {
+  display: grid;
+  gap: var(--dc-space-3);
+  padding: var(--dc-space-4);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+}
+
+.aw-preview-help {
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.aw-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-2);
+}
+
+.aw-preview-take:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring-inset);
+}
+
+.aw-preview-calling:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+}
+
+/* loading: blocks the size of a held customer */
+.aw-preview-bone {
+  display: block;
+  border-radius: var(--dc-radius-sm);
+  background: var(--dc-surface-sunken);
+  block-size: 1rem;
+  inline-size: 60%;
+}
+
+.aw-preview-bone[data-size='lg'] {
+  block-size: 1.5rem;
+  inline-size: 80%;
+}
+
+.aw-preview-bone[data-size='md'] {
+  inline-size: 100%;
+}
+
+.aw-preview-bone[data-size='button'] {
+  block-size: 2.25rem;
+  inline-size: 40%;
+}

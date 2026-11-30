@@ -1,5 +1,6 @@
 /**
- * #1061 — the call of an agent-scheduled callback on the managed voice runtime
+ * #1061 — the call of an agent-scheduled callback on the managed voice runtime; #1086 places preview campaign
+ * calls the same way (the Agent picked the customer, the Agent's D-Phone rings first)
  *
  * The legs are the inbound ones reversed: the offer leg (B) rings the Agent's D-Phone first, and the
  * `callback.originate` command bridges it to the customer's internal number (the call's A-leg, `callUuid`)
@@ -30,7 +31,12 @@ export interface ManagedCallbackInput {
   contactId: string;
   /** the customer's internal number (`1xxx`) */
   destination: string;
-  callbackId: string;
+  /** #1061 agent callback, or #1086 a record of a preview campaign; recorded on the interaction */
+  source?:
+    | { kind: 'AGENT_CALLBACK'; callbackId: string }
+    | { kind: 'OUTBOUND_PREVIEW'; campaignId: string; recordId: string };
+  /** @deprecated kept for #1061 callers: the same as `source: { kind: 'AGENT_CALLBACK', callbackId }` */
+  callbackId?: string;
 }
 
 export interface ManagedCallbackStarted {
@@ -47,6 +53,16 @@ export async function startManagedCallback(
   input: ManagedCallbackInput,
 ): Promise<ManagedCallbackStarted> {
   if (!/^1[0-9]{3}$/.test(input.destination)) throw new ManagedCallbackError('INVALID_DESTINATION');
+  const source =
+    input.source ??
+    (input.callbackId
+      ? { kind: 'AGENT_CALLBACK' as const, callbackId: input.callbackId }
+      : undefined);
+  if (!source) throw new Error('managed callback needs a source');
+  const sourceFields =
+    source.kind === 'AGENT_CALLBACK'
+      ? { source: 'AGENT_CALLBACK', callbackId: source.callbackId }
+      : { source: 'OUTBOUND_PREVIEW', campaignId: source.campaignId, recordId: source.recordId };
   const { tenantId } = input;
   await transaction.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended('dc:v1:voice-config:'||${tenantId},0))`;
   await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('dc:v1:managed-runtime:'||${tenantId},0))`;
@@ -100,8 +116,7 @@ export async function startManagedCallback(
       metadata: {
         vendor: 'freeswitch',
         telephonyNodeId: node.nodeId,
-        source: 'AGENT_CALLBACK',
-        callbackId: input.callbackId,
+        ...sourceFields,
         destination: input.destination,
       },
     },
@@ -119,7 +134,7 @@ export async function startManagedCallback(
   for (const [type, payload] of [
     [
       'interaction.created',
-      { channel: 'VOICE', state: 'ASSIGNED', direction: 'OUTBOUND', source: 'AGENT_CALLBACK' },
+      { channel: 'VOICE', state: 'ASSIGNED', direction: 'OUTBOUND', source: sourceFields.source },
     ],
     [
       'interaction.assigned',

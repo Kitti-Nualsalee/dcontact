@@ -17,6 +17,7 @@ import { resolveRecordingSupervisorPlayback } from './recording-playback-config.
 import { resolveLineChat } from './line-chat-config.js';
 import { resolveWebchat } from './webchat-config.js';
 import { resolveWfmScheduling } from './wfm-config.js';
+import { resolveOutboundPreview } from './outbound-preview-config.js';
 
 export const MAX_PINS = 15;
 
@@ -219,6 +220,23 @@ export const WFM_SCHEDULING_APPS: readonly NavigationAppDefinition[] = Object.fr
     hostApp: 'console',
     path: '/?view=wfm-setup',
     roles: ['admin'],
+  },
+]);
+
+/**
+ * #1086 preview campaigns — in the menu only for deployments that set `OUTBOUND_PREVIEW=on`;
+ * a Supervisor manages their team's campaigns, an Admin every team's (the API checks the team on every request)
+ */
+export const OUTBOUND_PREVIEW_APPS: readonly NavigationAppDefinition[] = Object.freeze([
+  {
+    id: 'outbound-preview',
+    area: 'outbound',
+    section: 'work',
+    group: 'operations',
+    labelKey: 'navigation.apps.outboundPreview',
+    hostApp: 'console',
+    path: '/?view=outbound-preview',
+    roles: ['supervisor', 'admin'],
   },
 ]);
 
@@ -508,6 +526,7 @@ export function navigationApps(
   webchat = false,
   lineChat = false,
   wfmScheduling = false,
+  outboundPreview = false,
 ): readonly NavigationAppDefinition[] {
   const apps = [...BASE_NAVIGATION_APPS];
   if (recordingPlayback) {
@@ -525,6 +544,7 @@ export function navigationApps(
     apps.splice(after, 0, LINE_SETTINGS_APP);
   }
   if (wfmScheduling) apps.push(...WFM_SCHEDULING_APPS);
+  if (outboundPreview) apps.push(...OUTBOUND_PREVIEW_APPS);
   return Object.freeze(apps);
 }
 
@@ -534,6 +554,7 @@ export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = navigationApp
   resolveWebchat(process.env),
   resolveLineChat(process.env),
   resolveWfmScheduling(process.env),
+  resolveOutboundPreview(process.env),
 );
 
 export interface NavigationAreaItemView {
