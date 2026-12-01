@@ -12,7 +12,7 @@ export function hasConsoleHistory(): boolean {
   const index = (window.history.state as Record<string, unknown> | null)?.[INDEX];
   return typeof index === 'number' && index > 0;
 }
-const VIEWS = new Set([
+export const CONSOLE_NAVIGATION_VIEWS: ReadonlySet<string> = new Set([
   'home',
   'agent-history',
   'team-cases',
@@ -53,7 +53,7 @@ export function isConsoleNavigation(current: URL, target: URL): boolean {
       target.origin === current.origin &&
       target.pathname === current.pathname &&
       resolveTenantAlias(target) === resolveTenantAlias(current) &&
-      VIEWS.has(resolveConsoleView(target) ?? '') &&
+      CONSOLE_NAVIGATION_VIEWS.has(resolveConsoleView(target) ?? '') &&
       !['code', 'state', 'error', 'token', 'verify', 'verifyToken', 'context'].some((key) =>
         target.searchParams.has(key),
       )

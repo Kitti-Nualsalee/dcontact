@@ -75,6 +75,7 @@ import {
   shouldRestoreConsoleSession,
   rememberConsoleReturnUrl,
   rememberConsoleSignOut,
+  consoleViewNeedsContext,
   resolveConsoleContextId,
   resolveConsoleLocation,
   resolveConsoleView,
@@ -291,32 +292,7 @@ export function ConsoleAuthRoot() {
   try {
     tenantAlias = resolveTenantAlias(url);
     contextId =
-      signedOut ||
-      homeView ||
-      historyView ||
-      casesView ||
-      recordingsView ||
-      teamHistoryView ||
-      !!qualityApp ||
-      preferenceView ||
-      governanceView ||
-      journeyView ||
-      embeddingView ||
-      webchatView ||
-      lineView ||
-      routingView ||
-      peopleView ||
-      customersView ||
-      customerTagsView ||
-      customerImportView ||
-      customerAccessView ||
-      customerOverviewView ||
-      customerActivityView ||
-      coreSettingsView ||
-      lineInboundView ||
-      accountView
-        ? undefined
-        : resolveConsoleContextId(url);
+      signedOut || !consoleViewNeedsContext(view) ? undefined : resolveConsoleContextId(url);
   } catch {
     return (
       <Status title={t('auth.contextMissing.title')} detail={t('auth.contextMissing.detail')} />

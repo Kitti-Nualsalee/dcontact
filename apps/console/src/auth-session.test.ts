@@ -4,6 +4,7 @@ import {
   accessTokenRealmRoles,
   cleanConsoleCallbackUrl,
   clearConsoleSignOut,
+  consoleViewNeedsContext,
   consumeConsoleReturnLocation,
   consumeConsoleReturnUrl,
   createConsoleOidcSettings,
@@ -17,6 +18,7 @@ import {
   resolveConsoleView,
   resolveTenantAlias,
 } from './auth-session.js';
+import { CONSOLE_NAVIGATION_VIEWS } from './shell/console-navigation.js';
 
 function tokenWithClaims(claims: unknown): string {
   return `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`;
@@ -302,4 +304,14 @@ test('#733 restore SSO only on a normal boot; do not hijack a callback or sign b
   assert.equal(shouldRestoreConsoleSession(account, storage), false);
   clearConsoleSignOut(storage);
   assert.equal(shouldRestoreConsoleSession(account, storage), true);
+});
+
+test('#1086 every page the Console navigates to opens without an Interaction context', () => {
+  for (const view of CONSOLE_NAVIGATION_VIEWS)
+    assert.equal(consoleViewNeedsContext(view), false, view);
+  assert.equal(consoleViewNeedsContext('outbound-preview'), false);
+  assert.equal(consoleViewNeedsContext('wfm-schedules'), false);
+  assert.equal(consoleViewNeedsContext('preferences'), false);
+  assert.equal(consoleViewNeedsContext(null), true);
+  assert.equal(consoleViewNeedsContext('unknown-view'), true);
 });
