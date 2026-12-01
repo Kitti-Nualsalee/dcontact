@@ -526,7 +526,11 @@ test('#1061 a callback rings the Agent first and bridges the customer internal n
         channels.set(
           callback.blegUuid,
           Object.fromEntries(
-            agentLeg.split(',').map((pair) => pair.split('=') as [string, string]),
+            // FreeSWITCH splits the variable list on unescaped commas only
+            agentLeg.split(/(?<!\\),/).map((pair) => {
+              const separator = pair.indexOf('=');
+              return [pair.slice(0, separator), pair.slice(separator + 1)];
+            }),
           ),
         );
         return '+OK Job-UUID: a0000000-0000-4000-8000-000000000008';
@@ -546,6 +550,12 @@ test('#1061 a callback rings the Agent first and bridges the customer internal n
     ),
   );
   assert.ok(originate[0]!.includes(`dcontact_offer_id=${callback.offerId}`));
+  // the Agent hears ringback, not silence, while the customer rings; the tone's commas do not split the variable list
+  const agentLeg = channels.get(callback.blegUuid)!;
+  assert.equal(agentLeg.ringback, '%(2000\\,4000\\,440\\,480)');
+  assert.equal(agentLeg.instant_ringback, 'true');
+  assert.equal(agentLeg.hangup_after_bridge, 'true');
+  assert.doesNotMatch(/\[([^\]]*)\]/.exec(originate[0]!)![1]!, /ringback/);
   // a replay finds the Agent leg and does not ring again
   assert.deepEqual(await adapter.execute({ ...callback }), { confirmed: true });
   assert.equal(sent.filter((value) => value.startsWith('bgapi originate')).length, 1);

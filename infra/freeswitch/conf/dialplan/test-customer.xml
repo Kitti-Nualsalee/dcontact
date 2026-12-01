@@ -1,0 +1,39 @@
+<include>
+  <!-- #1061/#1086 UAT test customer numbers. For a number listed in SIP_TEST_CUSTOMERS the API directory answers
+       user/<number> with the dial-string {dcontact_test_customer=<behavior>}loopback/<number>/dcontact-test-customer,
+       so a callback or Outbound Preview can make a real call to a 1xxx number that is not an Agent's D-Phone.
+       Nothing else routes here: no SIP profile or other context uses this context.
+       Telephony ignores the loopback B leg (isLoopbackHelperLeg); the A leg is the customer leg of the call -->
+  <context name="dcontact-test-customer">
+
+    <!-- answers after 3 seconds of ringing (the Agent hears ringback), beeps twice at 1 kHz, then echoes the Agent's
+         own voice so both media directions can be checked; ends itself after 10 minutes -->
+    <extension name="test-customer-answer">
+      <condition field="${dcontact_test_customer}" expression="^answer$">
+        <action application="ring_ready"/>
+        <action application="sleep" data="3000"/>
+        <action application="answer"/>
+        <action application="sched_hangup" data="+600 NORMAL_CLEARING"/>
+        <action application="playback" data="tone_stream://%(400,200,1000);loops=2"/>
+        <action application="echo"/>
+      </condition>
+    </extension>
+
+    <!-- rings until the caller gives up (call_timeout of the bridge) -->
+    <extension name="test-customer-noanswer">
+      <condition field="${dcontact_test_customer}" expression="^noanswer$">
+        <action application="ring_ready"/>
+        <action application="sleep" data="120000"/>
+        <action application="hangup" data="NO_ANSWER"/>
+      </condition>
+    </extension>
+
+    <!-- busy at once -->
+    <extension name="test-customer-busy">
+      <condition field="${dcontact_test_customer}" expression="^busy$">
+        <action application="hangup" data="USER_BUSY"/>
+      </condition>
+    </extension>
+
+  </context>
+</include>

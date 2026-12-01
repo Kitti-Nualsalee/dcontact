@@ -42,6 +42,47 @@ export interface AgentSipCredentialService {
     displayName: string;
     workSessionLeaseId: string;
   } | null>;
+  /**
+   * UAT test customer number (SIP_TEST_CUSTOMERS) for a tenant SIP domain, or null. Only for a call lookup
+   * (`action=user_call`); never a registration, so nobody can sign in as a test customer
+   */
+  testCustomer?(input: {
+    extension: string;
+    sipDomain: string;
+  }): Promise<TestCustomerBehavior | null>;
+}
+
+/**
+ * #1061/#1086: what a UAT test customer number does when called. `answer` rings 3 seconds, answers, beeps and echoes;
+ * `noanswer` rings until the caller gives up; `busy` rejects at once. See infra/freeswitch/conf/dialplan/test-customer.xml
+ */
+export type TestCustomerBehavior = 'answer' | 'noanswer' | 'busy';
+const TEST_CUSTOMER_BEHAVIORS: readonly TestCustomerBehavior[] = ['answer', 'noanswer', 'busy'];
+
+/**
+ * Parses `SIP_TEST_CUSTOMERS`, e.g. `1990:answer,1991:noanswer,1992:busy`. Numbers use the customer number format
+ * of callbacks and Outbound Preview (`1xxx`)
+ */
+export function parseSipTestCustomers(
+  value: string | undefined,
+): ReadonlyMap<string, TestCustomerBehavior> {
+  const customers = new Map<string, TestCustomerBehavior>();
+  for (const entry of (value ?? '').split(',').map((item) => item.trim())) {
+    if (!entry) continue;
+    const match = /^(1[0-9]{3}):(answer|noanswer|busy)$/.exec(entry);
+    if (!match)
+      throw new Error(`SIP_TEST_CUSTOMERS entry must be 1xxx:answer|noanswer|busy: ${entry}`);
+    if (customers.has(match[1]!)) throw new Error(`SIP_TEST_CUSTOMERS repeats ${match[1]}`);
+    customers.set(match[1]!, match[2] as TestCustomerBehavior);
+  }
+  return customers;
+}
+
+/** The dial-string FreeSWITCH uses for `user/<number>`: a loopback into the test customer dialplan context */
+export function testCustomerDialString(extension: string, behavior: TestCustomerBehavior): string {
+  if (!/^1[0-9]{3}$/.test(extension) || !TEST_CUSTOMER_BEHAVIORS.includes(behavior))
+    throw new Error('invalid test customer');
+  return `{dcontact_test_customer=${behavior}}loopback/${extension}/dcontact-test-customer`;
 }
 
 interface BrowserTelephonyNode {
@@ -59,7 +100,21 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
     private readonly iceServers: AgentSipCredentialLease['iceServers'],
     private readonly now: () => Date = () => new Date(),
     private readonly password: () => string = () => randomBytes(32).toString('base64url'),
+    private readonly testCustomers: ReadonlyMap<string, TestCustomerBehavior> = new Map(),
   ) {}
+
+  async testCustomer(input: {
+    extension: string;
+    sipDomain: string;
+  }): Promise<TestCustomerBehavior | null> {
+    const behavior = this.testCustomers.get(input.extension);
+    if (!behavior) return null;
+    const tenant = await this.database.tenant.findUnique({
+      where: { sipDomain: input.sipDomain },
+      select: { id: true },
+    });
+    return tenant ? behavior : null;
+  }
 
   async issue(input: {
     tenantId: string;
@@ -270,12 +325,17 @@ export function configuredAgentSipCredentialService(
     );
   }
   const fixedPassword = environment.SIP_BROWSER_FIXED_PASSWORD;
+  const testCustomers = parseSipTestCustomers(environment.SIP_TEST_CUSTOMERS);
+  if (environment.NODE_ENV === 'production' && testCustomers.size > 0) {
+    throw new Error('SIP_TEST_CUSTOMERS is forbidden in production');
+  }
   return new DatabaseAgentSipCredentialService(
     database,
     nodes,
     iceServers,
     () => new Date(),
     fixedPassword ? () => fixedPassword : undefined,
+    testCustomers,
   );
 }
 
@@ -301,11 +361,26 @@ export class FreeSwitchDirectoryController {
       body.section === 'directory' && extension && sipDomain
         ? await this.credentials.directory({ telephonyNodeId, extension, sipDomain })
         : null;
+    // a signed-in Agent always wins over a test customer number; registration lookups never see test customers
+    const testCustomer =
+      !found &&
+      body.section === 'directory' &&
+      body.action === 'user_call' &&
+      extension &&
+      sipDomain
+        ? await this.credentials.testCustomer?.({ extension, sipDomain })
+        : null;
     response.writeHead(200, {
       'content-type': 'text/xml; charset=utf-8',
       'cache-control': 'no-store',
     });
-    response.end(found ? directoryXml(found) : DIRECTORY_NOT_FOUND_XML);
+    response.end(
+      found
+        ? directoryXml(found)
+        : testCustomer && extension && sipDomain
+          ? testCustomerXml({ extension, sipDomain, behavior: testCustomer })
+          : DIRECTORY_NOT_FOUND_XML,
+    );
   }
 }
 
@@ -321,6 +396,20 @@ function directoryXml(input: {
 }): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <document type="freeswitch/xml"><section name="directory"><domain name="${xml(input.sipDomain)}"><params><param name="dial-string" value="{^^:sip_invite_domain=\${dialed_domain}:presence_id=\${dialed_user}@\${dialed_domain}}\${sofia_contact(*/\${dialed_user}@\${dialed_domain})}"/></params><groups><group name="default"><users><user id="${xml(input.extension)}"><params><param name="a1-hash" value="${input.a1Hash}"/></params><variables><variable name="user_context" value="default"/><variable name="effective_caller_id_name" value="${xml(input.displayName)}"/><variable name="effective_caller_id_number" value="${xml(input.extension)}"/><variable name="dcontact_work_session_lease_id" value="${xml(input.workSessionLeaseId)}"/></variables></user></users></group></groups></domain></section></document>`;
+}
+
+/**
+ * A test customer is a call target only: its a1-hash is from a random password nobody holds, and the entry is never
+ * returned for a registration lookup anyway
+ */
+function testCustomerXml(input: {
+  extension: string;
+  sipDomain: string;
+  behavior: TestCustomerBehavior;
+}): string {
+  const a1Hash = digestA1(input.extension, input.sipDomain, randomBytes(32).toString('base64url'));
+  return `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<document type="freeswitch/xml"><section name="directory"><domain name="${xml(input.sipDomain)}"><groups><group name="default"><users><user id="${xml(input.extension)}"><params><param name="a1-hash" value="${a1Hash}"/><param name="dial-string" value="${xml(testCustomerDialString(input.extension, input.behavior))}"/></params></user></users></group></groups></domain></section></document>`;
 }
 
 function digestA1(username: string, realm: string, password: string): string {
