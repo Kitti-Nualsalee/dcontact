@@ -41,6 +41,47 @@ export function resolveConsoleView(location: URL, _legacyDefaultView?: string): 
   return 'home';
 }
 
+/** Console pages that open on their own; any other view is an Interaction opened from Workspace with `context` */
+export const CONSOLE_PAGE_VIEWS: ReadonlySet<string> = new Set([
+  'home',
+  'agent-history',
+  'team-cases',
+  'team-recordings',
+  'team-history',
+  'team-evaluations',
+  'my-quality',
+  'qm-forms',
+  'wfm-schedules',
+  'wfm-time-off',
+  'wfm-adherence',
+  'wfm-setup',
+  'outbound-preview',
+  'preferences',
+  'governance',
+  'journeys',
+  'dphone-embedding',
+  'webchat-settings',
+  'line-settings',
+  'voice-routing',
+  'tenant-people',
+  'core-settings',
+  'customers',
+  'customer-tags',
+  'customer-import',
+  'customer-access',
+  'customer-overview',
+  'customer-rules',
+  'customer-activity',
+  'line-inbound',
+  'account',
+  'account-policy',
+]);
+
+/** #1086: a page view needs no Interaction context; a view missing here showed "Interaction context not found" */
+export function consoleViewNeedsContext(view: string | null): boolean {
+  return view === null || !CONSOLE_PAGE_VIEWS.has(view);
+}
+
 export function accessTokenRealmRoles(accessToken: string | undefined): string[] {
   if (!accessToken) return [];
   try {
