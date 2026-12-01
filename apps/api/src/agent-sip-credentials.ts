@@ -113,7 +113,16 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
       where: { sipDomain: input.sipDomain },
       select: { id: true },
     });
-    return tenant ? behavior : null;
+    if (!tenant) return null;
+    // a number any user of the tenant holds is never a test customer, signed in or not: an offer to an Agent whose
+    // lease lapsed must fail as unregistered, not be answered by the test customer
+    const holder = await withTenantDatabaseTransaction(this.database, tenant.id, (tx) =>
+      tx.user.findFirst({
+        where: { tenantId: tenant.id, extension: input.extension },
+        select: { id: true },
+      }),
+    );
+    return holder ? null : behavior;
   }
 
   async issue(input: {

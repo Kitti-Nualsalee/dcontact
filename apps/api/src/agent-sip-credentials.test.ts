@@ -216,6 +216,16 @@ test('the callback acceptance fixture dials test customers with the same dial-st
 
 test('the service answers a test customer only for a configured number on an existing tenant SIP domain', async () => {
   const domains: unknown[] = [];
+  const held = new Set<string>();
+  const tx = {
+    $executeRaw: async () => 0,
+    $executeRawUnsafe: async () => 0,
+    $queryRaw: async () => [],
+    user: {
+      findFirst: async (query: { where: { tenantId: string; extension: string } }) =>
+        held.has(query.where.extension) ? { id: 'user' } : null,
+    },
+  };
   const database = {
     tenant: {
       findUnique: async (query: { where: { sipDomain: string } }) => {
@@ -223,6 +233,7 @@ test('the service answers a test customer only for a configured number on an exi
         return query.where.sipDomain === 'tenant.voice.test' ? { id: 'tenant' } : null;
       },
     },
+    $transaction: async (work: (client: typeof tx) => Promise<unknown>) => work(tx),
   };
   const service = new DatabaseAgentSipCredentialService(
     database as never,
@@ -250,4 +261,14 @@ test('the service answers a test customer only for a configured number on an exi
   );
   // an unconfigured number does not even look up the tenant
   assert.deepEqual(domains, ['tenant.voice.test', 'tenant.voice.test', 'nobody.voice.test']);
+  // a number a user of the tenant holds (even one not signed in) is never answered as a test customer
+  held.add('1990');
+  assert.equal(
+    await service.testCustomer({ extension: '1990', sipDomain: 'tenant.voice.test' }),
+    null,
+  );
+  assert.equal(
+    await service.testCustomer({ extension: '1992', sipDomain: 'tenant.voice.test' }),
+    'busy',
+  );
 });

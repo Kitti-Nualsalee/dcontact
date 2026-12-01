@@ -159,6 +159,8 @@ socket.on('data', (chunk: Buffer) => {
       loopbackHelperEvents++;
       continue;
     }
+    // the filter must catch every B leg, including its CHANNEL_CREATE
+    assert.doesNotMatch(String(event['Channel-Name'] ?? ''), /^loopback\/.*-b$/);
     enqueue(async () => {
       const normalized: ManagedVoiceEvent | undefined = normalizeManagedVoiceEvent(
         event,

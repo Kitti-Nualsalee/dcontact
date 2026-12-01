@@ -88,7 +88,7 @@ SIP_TEST_CUSTOMERS=1990:answer,1991:noanswer,1992:busy
 
 - ใส่เบอร์นี้เป็นเบอร์ของลูกค้า (Customer 360) แล้วนัดโทรกลับหรือใส่ในรายชื่อ Outbound Preview ตามปกติ
 - API ตอบ directory ของเบอร์นี้เฉพาะตอน FreeSWITCH หาปลายทางของสาย (`action=user_call`) เป็น `loopback` เข้า context `dcontact-test-customer`
-  ([test-customer.xml](../infra/freeswitch/conf/dialplan/test-customer.xml)) ไม่มีใคร register เป็นเบอร์นี้ได้ ถ้า Agent ที่ sign in อยู่ใช้เบอร์เดียวกัน สายไปที่ Agent
+  ([test-customer.xml](../infra/freeswitch/conf/dialplan/test-customer.xml)) ไม่มีใคร register เป็นเบอร์นี้ได้ ถ้าผู้ใช้คนใดของ tenant ถือเบอร์เดียวกัน (sign in หรือไม่ก็ตาม) เบอร์นั้นไม่ใช่เบอร์ทดสอบของ tenant นั้น
 - API ไม่ยอมเริ่มถ้าตั้งค่านี้กับ `NODE_ENV=production`
 - ทุก tenant บน Solo ใช้เบอร์ชุดเดียวกัน เบอร์เหล่านี้ไม่มีข้อมูลลูกค้าและไม่ต่อออกนอก FreeSWITCH
 - `solo.env` ที่สร้างก่อน #1061/#1086 ต้องเพิ่มบรรทัดนี้เอง แล้วรัน `app` (API) และ `voice` (FreeSWITCH โหลด `mod_loopback` และ dialplan ใหม่)
