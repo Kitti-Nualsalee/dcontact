@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   isDeniedAgentDirectOutbound,
+  isLoopbackHelperLeg,
   normalizeFreeSwitchEvent,
   parkedCallAsCreated,
 } from './freeswitch-normalizer.js';
@@ -29,6 +30,19 @@ test('filters agent direct outbound denied by the FreeSWITCH dialplan', () => {
     }),
     false,
   );
+});
+
+test('the B leg of a loopback (a UAT test customer) is not a call of its own; the A leg is', () => {
+  const copied = {
+    'Event-Name': 'CHANNEL_CREATE',
+    'Caller-Caller-ID-Number': '1001',
+    'Caller-Destination-Number': '1990',
+    variable_dcontact_call_uuid: 'call-1',
+    variable_dcontact_tenant_id: 'tenant-1',
+  };
+  assert.equal(isLoopbackHelperLeg({ ...copied, variable_loopback_leg: 'B' }), true);
+  assert.equal(isLoopbackHelperLeg({ ...copied, variable_loopback_leg: 'A' }), false);
+  assert.equal(isLoopbackHelperLeg(copied), false);
 });
 
 test('CHANNEL_CREATE becomes a tenant-bound vendor-neutral call.created envelope', () => {

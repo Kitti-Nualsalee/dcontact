@@ -14,6 +14,7 @@ import { FreeSwitchCommandAdapter } from './freeswitch-command-adapter.js';
 import { DatabaseFreeSwitchVoiceTargetResolver } from './freeswitch-voice-target-resolver.js';
 import {
   isDeniedAgentDirectOutbound,
+  isLoopbackHelperLeg,
   normalizeFreeSwitchEvent,
   type FreeSwitchEvent,
   parkedCallAsCreated,
@@ -209,7 +210,7 @@ async function main() {
       });
       return;
     }
-    if (isDeniedAgentDirectOutbound(source)) return;
+    if (isDeniedAgentDirectOutbound(source) || isLoopbackHelperLeg(source)) return;
     if (
       process.env.E1_18_VERBOSE &&
       (source.variable_dcontact_delivery_id || source.variable_dcontact_tenant_id)

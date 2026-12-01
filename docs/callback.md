@@ -43,7 +43,7 @@ Workspace บอกเหตุผลแยกกัน: ยังไม่ไ�
 1. กดโทร: API สร้าง Interaction `VOICE`/`OUTBOUND` สถานะ `ASSIGNED` ให้ Agent พร้อม offer และคำสั่ง `callback.originate` ใน transaction เดียวกับการเปลี่ยนนัดเป็น `ORIGINATING`
 2. telephony สั่ง `originate {ตัวแปรของ offer}user/<เบอร์ Agent> &bridge({ตัวแปรของสาย}user/<เบอร์ลูกค้า>)` ขาของ Agent คือขา offer (`blegUuid`) ขาลูกค้าคือ `callUuid` ที่สร้างไว้ก่อน
 3. Workspace เห็นงานใน snapshot และรับ D-Phone ให้เอง (Agent กดโทรเองแล้ว) → `call.answered` → Interaction `ACTIVE` บันทึก attribution ของทีม และ Agent เป็น BUSY
-4. FreeSWITCH โทรเบอร์ลูกค้าและต่อสายเมื่อรับ วางสายฝั่งใดก็ได้ → `WRAPUP` → บันทึกผลแบบ `VOICE_NOTE_V1`
+4. FreeSWITCH โทรเบอร์ลูกค้าและต่อสายเมื่อรับ ระหว่างลูกค้ายังไม่รับ Agent ได้ยิน ringback (`ringback` + `instant_ringback` บนขา Agent) วางสายฝั่งใดก็ได้ → `WRAPUP` → บันทึกผลแบบ `VOICE_NOTE_V1`
 
 offer ของสายโทรกลับไม่ย้ายไป Agent คนอื่น หมดเวลาแล้วสายจบเป็น `ABANDONED` และนัดกลับเป็น `SCHEDULED`
 
@@ -57,7 +57,8 @@ offer ของสายโทรกลับไม่ย้ายไป Agent �
 ## ทดลอง
 
 - integration: `pnpm --filter @d-contact/api exec tsx --test src/agent-callbacks.integration.ts` และ `pnpm --filter @d-contact/router exec tsx --test src/managed-callback.integration.ts`
-- FreeSWITCH และ SIPp จริง: `pnpm voice:callback:acceptance` (Agent รับแล้วลูกค้ารับและวางสาย, ลูกค้าสายไม่ว่าง, Agent ไม่รับ 20 วินาที) ใช้ images เดียวกับ `pnpm voice:managed-routing:acceptance`
+- FreeSWITCH และ SIPp จริง: `pnpm voice:callback:acceptance` (Agent รับแล้วลูกค้ารับและวางสาย, ลูกค้าสายไม่ว่าง, Agent ไม่รับ 20 วินาที, Agent ได้ยิน ringback ก่อนเบอร์ลูกค้าทดสอบ 1990 รับ, เบอร์ทดสอบ 1992 สายไม่ว่าง) ใช้ images เดียวกับ `pnpm voice:managed-routing:acceptance`
+- บน Solo ใช้เบอร์ลูกค้าทดสอบ `1990`–`1992` ([solo-uat.md](solo-uat.md#เบอร์ลูกค้าทดสอบ-โทรกลับและ-outbound-preview))
 - หน้าจอ: `apps/workspace/e2e/callbacks.spec.ts`
 
 ## เปิดใช้

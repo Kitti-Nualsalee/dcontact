@@ -22,6 +22,7 @@ export interface FreeSwitchEvent {
   variable_dcontact_offer_id?: unknown;
   variable_dcontact_agent_id?: unknown;
   variable_dcontact_bleg_uuid?: unknown;
+  variable_loopback_leg?: unknown;
   'Hangup-Cause'?: unknown;
   variable_sip_hangup_disposition?: unknown;
 }
@@ -52,6 +53,16 @@ export function isDeniedAgentDirectOutbound(event: FreeSwitchEvent): boolean {
     !/^(?:1[0-9]{3}|200[01]|9196)$/.test(destination) &&
     event.variable_dcontact_delivery_id === undefined
   );
+}
+
+/**
+ * A loopback channel pair has an A leg (the leg the bridge sees: the customer leg of the call) and a B leg that runs
+ * the dialplan behind it. FreeSWITCH copies every channel variable to the B leg, including `dcontact_*`, so its
+ * events would look like a second leg of the same call. Only UAT test customer numbers use loopback today
+ * (infra/freeswitch/conf/dialplan/test-customer.xml); the B leg is never a call of its own
+ */
+export function isLoopbackHelperLeg(event: FreeSwitchEvent): boolean {
+  return event.variable_loopback_leg === 'B';
 }
 
 const eventTypes: Record<string, TelephonyCallEventType> = {

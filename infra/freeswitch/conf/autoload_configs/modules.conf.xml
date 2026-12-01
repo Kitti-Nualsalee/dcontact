@@ -6,6 +6,8 @@
     <load module="mod_sofia"/>
     <load module="mod_commands"/>
     <load module="mod_dptools"/>
+    <!-- #1061/#1086: UAT test customer numbers dial loopback/<number>/dcontact-test-customer (dialplan/test-customer.xml) -->
+    <load module="mod_loopback"/>
     <load module="mod_flite"/>
     <load module="mod_pocketsphinx"/>
     <load module="mod_dialplan_xml"/>

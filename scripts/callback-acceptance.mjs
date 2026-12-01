@@ -24,6 +24,8 @@ const proofSources = [
   'apps/router/src/managed-voice-contracts.ts',
   'apps/telephony/src/managed-voice-adapter.ts',
   'apps/telephony/src/managed-voice-events.ts',
+  'apps/telephony/src/freeswitch-normalizer.ts',
+  'infra/freeswitch/conf/dialplan/test-customer.xml',
   'apps/router/scripts/callback-runner.mts',
   'scripts/callback-acceptance.mjs',
   'scripts/fixtures/callback-freeswitch.xml',
@@ -183,6 +185,11 @@ try {
     '127.0.0.1::8021',
     '-v',
     `${config}:/etc/freeswitch/freeswitch.xml:ro`,
+    '-v',
+    `${resolve(root, 'infra/freeswitch/conf/dialplan/test-customer.xml')}:/etc/freeswitch/dialplan/test-customer.xml:ro`,
+    // the listening Agent (1004) records what it hears here
+    '-v',
+    `${evidence}:/evidence`,
     images[1],
   ]);
   await ready(
@@ -193,7 +200,8 @@ try {
     'FreeSWITCH',
   );
   // agent1 and agent3 answer at once (Workspace answers D-Phone for the Agent), agent2 only rings;
-  // customer1 answers and hangs up after 3 seconds, customer2 is busy
+  // customer1 answers and hangs up after 3 seconds, customer2 is busy. Agent 1004 and the UAT test customer
+  // numbers 1990 (answers) and 1992 (busy) are FreeSWITCH loopbacks, not SIPp
   for (const [alias, scenario] of [
     ['agent1', 'managed-answer.xml'],
     ['agent2', 'managed-ringing.xml'],
@@ -260,6 +268,8 @@ try {
     'agent-answers-customer-answers-and-hangs-up',
     'agent-answers-customer-busy-wrapup',
     'agent-no-answer-abandoned-not-reoffered',
+    'agent-hears-ringback-then-test-customer-answers',
+    'test-customer-busy-wrapup',
   ];
   if (
     result.status !== 'PASS' ||

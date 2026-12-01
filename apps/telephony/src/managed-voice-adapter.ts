@@ -24,6 +24,8 @@ export type ManagedVoiceSipDomainResolver = (
 ) => Promise<string | undefined>;
 
 const sipDomainPattern = /^[A-Za-z0-9.-]{1,253}$/;
+/** US ringback (`us-ring` in vars.xml) with the commas escaped for an originate `{}` variable list */
+export const AGENT_RINGBACK = '%(2000\\,4000\\,440\\,480)';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
@@ -378,6 +380,10 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       domain_name: sipDomain,
       originate_timeout: String(remaining),
       hangup_after_bridge: 'true',
+      // the Agent has answered D-Phone and waits while the customer rings: play US ringback (as dialplan/default.xml
+      // does for extension calls) from the start instead of silence. Commas are escaped inside the {} variable list
+      ringback: AGENT_RINGBACK,
+      instant_ringback: 'true',
     };
     const customerLeg = {
       origination_uuid: command.callUuid,

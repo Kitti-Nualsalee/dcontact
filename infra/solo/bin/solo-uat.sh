@@ -112,6 +112,8 @@ TELEPHONY_NODE_ID=fs-solo
 SIP_BROWSER_NODES_JSON=[{"telephonyNodeId":"fs-solo","wssUrl":"wss://$workspace/sip-ws"}]
 SIP_ICE_SERVERS_JSON=[]
 FREESWITCH_DIRECTORY_PASSWORD=$directory
+# UAT test customer numbers inside FreeSWITCH (docs/solo-uat.md, test customer section); refused in production
+SIP_TEST_CUSTOMERS=1990:answer,1991:noanswer,1992:busy
 FREESWITCH_ESL_HOST=$voice
 FREESWITCH_ESL_PORT=8021
 FREESWITCH_ESL_PASSWORD=$esl

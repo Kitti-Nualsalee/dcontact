@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import { startManagedCallback } from '../src/managed-callback.js';
@@ -23,6 +23,7 @@ const source = (name: string) => new URL(`../../telephony/src/${name}.ts`, impor
 const { E1EslCommandClient } = await import(source('e1-esl-command-client'));
 const { FreeSwitchManagedVoiceAdapter } = await import(source('managed-voice-adapter'));
 const { normalizeManagedVoiceEvent } = await import(source('managed-voice-events'));
+const { isLoopbackHelperLeg } = await import(source('freeswitch-normalizer'));
 const eslPort = Number(process.env.CALLBACK_ESL_PORT);
 const esl = new E1EslCommandClient({
   host: '127.0.0.1',
@@ -68,7 +69,7 @@ const destination = await owner.voiceDestination.create({
 await owner.$executeRaw`INSERT INTO tenant_voice_provisioning_policies(tenant_id,revision,source_kind,accounts_limit,agents_limit,voice_queues_limit,skills_limit,approved_by_operator_subject,approved_at,approval_ref,reason,destination_pool)
   VALUES(${tenantId}::uuid,1,'UAT_EXPLICIT',10,10,10,10,'acceptance',clock_timestamp(),'acceptance','acceptance',${JSON.stringify([{ destinationId: destination.id, telephonyNodeId: nodeId }])}::jsonb)`;
 const agents: Record<string, string> = {};
-for (const extension of ['1001', '1002', '1003']) {
+for (const extension of ['1001', '1002', '1003', '1004', '1005']) {
   const user = await owner.user.create({
     data: {
       tenantId,
@@ -119,6 +120,8 @@ const enqueue = (action: () => Promise<unknown>) => {
 };
 const socket = net.createConnection({ host: '127.0.0.1', port: eslPort });
 let buffer = Buffer.alloc(0);
+let loopbackHelperEvents = 0;
+const answeredLegs = new Set<string>();
 let stage = 0;
 socket.on('data', (chunk: Buffer) => {
   buffer = Buffer.concat([buffer, chunk]);
@@ -150,6 +153,14 @@ socket.on('data', (chunk: Buffer) => {
       continue;
     }
     if (event.variable_dcontact_tenant_id !== tenantId) continue;
+    if (event['Event-Name'] === 'CHANNEL_ANSWER') answeredLegs.add(event['Unique-ID']);
+    // as apps/telephony/src/main.ts: a loopback B leg carries copies of the dcontact_* variables but is not a leg of the call
+    if (isLoopbackHelperLeg(event)) {
+      loopbackHelperEvents++;
+      continue;
+    }
+    // the filter must catch every B leg, including its CHANNEL_CREATE
+    assert.doesNotMatch(String(event['Channel-Name'] ?? ''), /^loopback\/.*-b$/);
     enqueue(async () => {
       const normalized: ManagedVoiceEvent | undefined = normalizeManagedVoiceEvent(
         event,
@@ -283,6 +294,115 @@ const cases: { name: string; detail: unknown }[] = [];
   assert.equal(offers, 1);
   cases.push({ name: 'agent-no-answer-abandoned-not-reoffered', detail: { ended, legs, offers } });
 }
+
+/**
+ * Tone power per 250 ms window of an 8 kHz 16-bit PCM WAV (Goertzel). Ringback is 440+480 Hz; the test customer beeps
+ * at 1 kHz after it answers
+ */
+function heardTones(path: string) {
+  const wav = readFileSync(path);
+  let offset = 12;
+  let rate = 0;
+  let data: Buffer | undefined;
+  while (offset + 8 <= wav.length) {
+    const id = wav.toString('ascii', offset, offset + 4);
+    const size = wav.readUInt32LE(offset + 4);
+    if (id === 'fmt ') rate = wav.readUInt32LE(offset + 12);
+    if (id === 'data') {
+      data = wav.subarray(offset + 8, offset + 8 + size);
+      break;
+    }
+    offset += 8 + size;
+  }
+  assert.ok(data && rate > 0, 'recording is not a PCM WAV');
+  const samples = new Int16Array(data.buffer, data.byteOffset, Math.floor(data.length / 2));
+  const power = (window: Int16Array, frequency: number) => {
+    const k = 2 * Math.cos((2 * Math.PI * frequency) / rate);
+    let previous = 0;
+    let before = 0;
+    for (const sample of window) {
+      const next = sample / 32768 + k * previous - before;
+      before = previous;
+      previous = next;
+    }
+    return (previous * previous + before * before - k * previous * before) / window.length;
+  };
+  const size = rate / 4;
+  const windows: { at: number; ring440: number; ring480: number; beep1000: number }[] = [];
+  for (let start = 0; start + size <= samples.length; start += size) {
+    const window = samples.subarray(start, start + size);
+    windows.push({
+      at: start / rate,
+      ring440: power(window, 440),
+      ring480: power(window, 480),
+      beep1000: power(window, 1000),
+    });
+  }
+  return windows;
+}
+
+// 4. UAT test customer 1990: the Agent (a listening loopback) hears ringback while the customer rings, then the
+//    customer's 1 kHz beeps after it answers; the customer hangs up and the call goes to wrap-up
+{
+  const started = await start('1004', '1990');
+  const active = await until(
+    () => call(started.interactionId),
+    (row) => row.state === 'ACTIVE' && row.answered,
+    25000,
+  );
+  assert.equal(active.attribution, 1);
+  // ACTIVE means the Agent answered; the test customer answers about 3 seconds later
+  await until(async () => answeredLegs.has(started.callUuid), Boolean, 10000);
+  await wait(2000);
+  assert.match(await esl.request(`api uuid_kill ${started.callUuid} NORMAL_CLEARING`), /^\+OK/);
+  const ended = await until(
+    () => call(started.interactionId),
+    (row) => row.state === 'WRAPUP',
+    25000,
+  );
+  const legs = await legsGone(started);
+  const recording = resolve(evidence, `agent-heard-${started.callUuid}.wav`);
+  await until(async () => existsSync(recording), Boolean, 5000);
+  const windows = heardTones(recording);
+  const firstBeep = windows.findIndex((window) => window.beep1000 > 1 && window.ring440 < 0.01);
+  assert.ok(firstBeep > 0, `the Agent never heard the test customer: ${JSON.stringify(windows)}`);
+  const ringing = windows
+    .slice(0, firstBeep)
+    .filter((window) => window.ring440 > 1 && window.ring480 > 1);
+  // US ringback is 2 s on, 4 s off; the customer rings 3 s, so at least 1.5 s of the first 2 s is ringback
+  assert.ok(
+    ringing.length >= 6,
+    `no ringback before the customer answered: ${JSON.stringify(windows)}`,
+  );
+  cases.push({
+    name: 'agent-hears-ringback-then-test-customer-answers',
+    detail: {
+      ended,
+      legs,
+      ringbackSeconds: ringing.length / 4,
+      customerAnsweredAtSecond: windows[firstBeep]!.at,
+    },
+  });
+}
+
+// 5. UAT test customer 1992 is busy: the attempt ends in wrap-up like a busy SIP customer
+{
+  const started = await start('1005', '1992');
+  await until(
+    () => call(started.interactionId),
+    (row) => row.answered,
+    25000,
+  );
+  const ended = await until(
+    () => call(started.interactionId),
+    (row) => row.state === 'WRAPUP',
+    25000,
+  );
+  const legs = await legsGone(started);
+  cases.push({ name: 'test-customer-busy-wrapup', detail: { ended, legs } });
+}
+// the test customer loopbacks produced B leg events with copied variables, and they were ignored
+assert.ok(loopbackHelperEvents > 0);
 
 writeFileSync(resolve(evidence, 'result.json'), JSON.stringify({ status: 'PASS', cases }, null, 2));
 clearInterval(pump);

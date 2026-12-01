@@ -70,6 +70,30 @@ owner อนุมัติเมื่อ 19 พฤศจิกายน 2569 �
 
 trunk จำลอง `lan-sim` รับสายจาก `SOLO_SIM_TRUNK_IP` เท่านั้น เบอร์ `021000001` เข้าคิวตรง (2000), `021000002` เข้า IVR (2001) และ `021000004` เข้าเบอร์ 2002 ซึ่ง operator จองให้คิว managed ที่ Admin สร้างใน Console ([new-tenant-onboarding.md](new-tenant-onboarding.md), managed routing เปิดด้วย `TELEPHONY_MANAGED_VOICE_ENABLED=true` ใน `solo.env`) โทรเข้าด้วย SIPp หรือ softphone จากเครื่องนั้นไปที่ `sip:021000001@192.168.31.206:5060`
 
+### เบอร์ลูกค้าทดสอบ (โทรกลับและ Outbound Preview)
+
+เบอร์ลูกค้าของสายโทรกลับ (#1061) และ Outbound Preview (#1086) เป็นเบอร์ภายใน `1xxx` เท่านั้น แต่บน Solo ไม่มีเครื่องอื่นนอกจาก D-Phone ของ Agent ที่รับเบอร์ `1xxx` ได้
+(directory ของ FreeSWITCH ให้เฉพาะ Agent ที่มี work-session lease และ D-Phone รับเฉพาะสายของงานที่มอบให้ Agent คนนั้น)
+จึงมีเบอร์ลูกค้าทดสอบที่ FreeSWITCH รับเอง กำหนดใน `solo.env`:
+
+```bash
+SIP_TEST_CUSTOMERS=1990:answer,1991:noanswer,1992:busy
+```
+
+| เบอร์ | พฤติกรรม | ใช้ทดสอบ |
+| --- | --- | --- |
+| `1990` | ดัง 3 วินาที รับสาย ส่งเสียงบี๊บ 1 kHz สองครั้ง แล้วส่งเสียงของ Agent กลับ (echo) วางเองหลัง 10 นาที | ลูกค้ารับสาย, เสียงสองทาง, Agent วางสาย |
+| `1991` | ดังไปเรื่อย ๆ ไม่รับ | ลูกค้าไม่รับ (หมด `call_timeout` 30 วินาที) |
+| `1992` | สายไม่ว่างทันที | ลูกค้าสายไม่ว่าง |
+
+- ใส่เบอร์นี้เป็นเบอร์ของลูกค้า (Customer 360) แล้วนัดโทรกลับหรือใส่ในรายชื่อ Outbound Preview ตามปกติ
+- API ตอบ directory ของเบอร์นี้เฉพาะตอน FreeSWITCH หาปลายทางของสาย (`action=user_call`) เป็น `loopback` เข้า context `dcontact-test-customer`
+  ([test-customer.xml](../infra/freeswitch/conf/dialplan/test-customer.xml)) ไม่มีใคร register เป็นเบอร์นี้ได้ ถ้าผู้ใช้คนใดของ tenant ถือเบอร์เดียวกัน (sign in หรือไม่ก็ตาม) เบอร์นั้นไม่ใช่เบอร์ทดสอบของ tenant นั้น
+- API ไม่ยอมเริ่มถ้าตั้งค่านี้กับ `NODE_ENV=production`
+- ทุก tenant บน Solo ใช้เบอร์ชุดเดียวกัน เบอร์เหล่านี้ไม่มีข้อมูลลูกค้าและไม่ต่อออกนอก FreeSWITCH
+- `solo.env` ที่สร้างก่อน #1061/#1086 ต้องเพิ่มบรรทัดนี้เอง แล้วรัน `app` (API) และ `voice` (FreeSWITCH โหลด `mod_loopback` และ dialplan ใหม่)
+- ระหว่างรอลูกค้ารับ Agent ได้ยินเสียง ringback (US 440+480 Hz) แทนความเงียบ ทั้งเบอร์ทดสอบและเบอร์ `1xxx` อื่น
+
 ## ข้อจำกัด
 
 - VM เล็กกว่าสเปก Solo ราวครึ่ง ใช้ทดสอบหลายสายพร้อมกันได้ ไม่ได้ load test
