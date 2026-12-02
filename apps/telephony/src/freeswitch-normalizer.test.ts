@@ -32,6 +32,20 @@ test('filters agent direct outbound denied by the FreeSWITCH dialplan', () => {
   );
 });
 
+test('#1086 the Agent leg of a managed offer is not a denied direct outbound, even with a 1xxx customer caller ID', () => {
+  // as captured on Solo: callback/Outbound Preview to test customer 1990, answered by a WebRTC D-Phone
+  const agentLeg = {
+    'Event-Name': 'CHANNEL_ANSWER',
+    'Caller-Caller-ID-Number': '1990',
+    'Caller-Destination-Number': '9vs65ali',
+  };
+  assert.equal(isDeniedAgentDirectOutbound(agentLeg), true);
+  assert.equal(
+    isDeniedAgentDirectOutbound({ ...agentLeg, variable_dcontact_offer_id: 'offer-1' }),
+    false,
+  );
+});
+
 test('the B leg of a loopback (a UAT test customer) is not a call of its own; the A leg is', () => {
   const copied = {
     'Event-Name': 'CHANNEL_CREATE',

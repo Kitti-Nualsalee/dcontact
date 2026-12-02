@@ -43,6 +43,12 @@ export class FreeSwitchNormalizationError extends Error {
   }
 }
 
+/**
+ * An Agent dialling an outside number from D-Phone, which the dialplan denies. A leg the switch originated for a
+ * managed offer (`dcontact_offer_id`) is never one: on a callback or Outbound Preview call the Agent leg shows the
+ * customer number as caller ID (a 1xxx test customer looks like an Agent) and a WebRTC D-Phone's destination is
+ * its random contact user, so without this its CHANNEL_ANSWER was dropped and the bridge became LATE_ANSWER (#1086)
+ */
 export function isDeniedAgentDirectOutbound(event: FreeSwitchEvent): boolean {
   const caller = event['Caller-Caller-ID-Number'];
   const destination = event['Caller-Destination-Number'];
@@ -51,7 +57,8 @@ export function isDeniedAgentDirectOutbound(event: FreeSwitchEvent): boolean {
     /^1[0-9]{3}$/.test(caller) &&
     typeof destination === 'string' &&
     !/^(?:1[0-9]{3}|200[01]|9196)$/.test(destination) &&
-    event.variable_dcontact_delivery_id === undefined
+    event.variable_dcontact_delivery_id === undefined &&
+    event.variable_dcontact_offer_id === undefined
   );
 }
 
