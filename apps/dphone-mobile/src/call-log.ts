@@ -25,12 +25,18 @@ export const CALL_LOG_LIMIT = 25;
 /** SIP display values come from the caller: keep them short and printable */
 export function cleanPeerText(value: string | undefined, max = 40): string | undefined {
   if (!value) return undefined;
-  const cleaned = Array.from(value)
-    .filter((char) => !/\p{C}/u.test(char))
-    .join('')
-    .trim()
-    .slice(0, max);
-  return cleaned || undefined;
+  const kept: string[] = [];
+  let marks = 0;
+  for (const char of Array.from(value)) {
+    if (/\p{C}/u.test(char)) continue;
+    // at most two combining marks per letter (Thai needs two; a pile of them draws over other lines)
+    marks = /\p{M}/u.test(char) ? marks + 1 : 0;
+    if (marks > 2) continue;
+    kept.push(char);
+  }
+  // cut by code point, never inside a surrogate pair
+  const cleaned = kept.join('').trim();
+  return Array.from(cleaned).slice(0, max).join('') || undefined;
 }
 
 export class CallTracker {

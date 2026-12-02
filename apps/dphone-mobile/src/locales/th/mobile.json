@@ -92,9 +92,9 @@
       "SIP_FAILED": "ทำรายการกับสายไม่สำเร็จ"
     },
     "incoming": "สายเรียกเข้า",
-    "talking": "กำลังคุย · {{time}}",
     "answerAnywhere": "รับที่นี่ หรือกดรับจากหน้ากากใน Workspace ก็ได้",
-    "wrapupInWorkspace": "บันทึกผลหลังสายใน Workspace"
+    "wrapupInWorkspace": "บันทึกผลหลังสายใน Workspace",
+    "elapsed": "เวลาในสาย {{time}}"
   },
   "settings": {
     "language": "ภาษา",

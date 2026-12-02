@@ -3,7 +3,7 @@
  * kept on the phone, changing the setup and signing out. The call screen covers this tab during a call.
  */
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { ThemeName } from '../palette';
 import type { Preferences } from '../preferences';
@@ -105,6 +105,7 @@ export function SettingsTab(props: {
               ? () => {
                   props.onClearHistory();
                   setCleared(true);
+                  AccessibilityInfo.announceForAccessibility(t('settings.cleared'));
                 }
               : undefined
           }

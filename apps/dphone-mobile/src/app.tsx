@@ -399,6 +399,11 @@ function Phone(props: {
   const [generation, setGeneration] = useState(0);
   const [peer, setPeer] = useState<CallPeer>();
   const [log, setLog] = useState<CallRecord[]>([]);
+  // the log lives in refs too: device callbacks and the stored-log load must not race a clear
+  const logRef = useRef<CallRecord[]>([]);
+  const logLoaded = useRef(false);
+  const logCleared = useRef(false);
+  const leaving = useRef(false);
   const [tab, setTab] = useState<Tab>('home');
   const [seenAt, setSeenAt] = useState(() => Date.now());
 
@@ -406,8 +411,14 @@ function Phone(props: {
     let cancelled = false;
     void storage.callLog(setup.apiUrl, user.username).then((stored) => {
       if (cancelled) return;
-      // a call that ended before the stored log arrived stays on top
-      setLog((current) => [...current, ...stored].slice(0, CALL_LOG_LIMIT));
+      logLoaded.current = true;
+      // a call that ended before the stored log arrived stays on top; a clear in the meantime wins
+      const merged = logCleared.current
+        ? logRef.current
+        : [...logRef.current, ...stored].slice(0, CALL_LOG_LIMIT);
+      logRef.current = merged;
+      setLog(merged);
+      if (merged.length > 0) storage.saveCallLog(setup.apiUrl, user.username, merged);
     });
     return () => {
       cancelled = true;
@@ -418,6 +429,14 @@ function Phone(props: {
     let device: DeviceClient | undefined;
     let cancelled = false;
     const tracker = new CallTracker();
+    // after unmount (the session ended) a call closed by stop() is not written back
+    const record = (finished: CallRecord) => {
+      if (cancelled) return;
+      const updated = addRecord(logRef.current, finished);
+      logRef.current = updated;
+      setLog(updated);
+      if (logLoaded.current) storage.saveCallLog(setup.apiUrl, user.username, updated);
+    };
     const sip = new MobileSipTransport({
       ringing: (caller) => {
         peerRef.current = caller;
@@ -450,11 +469,7 @@ function Phone(props: {
           const finished = tracker.observe(next.call, Date.now(), peerRef.current);
           if (finished) {
             peerRef.current = undefined;
-            setLog((current) => {
-              const updated = addRecord(current, finished);
-              storage.saveCallLog(setup.apiUrl, user.username, updated);
-              return updated;
-            });
+            record(finished);
           }
           if (next.call === 'RINGING' && vibrateRef.current)
             Vibration.vibrate([0, 800, 1200], true);
@@ -521,16 +536,23 @@ function Phone(props: {
   };
 
   const forgetHistory = () => {
+    logCleared.current = true;
+    logRef.current = [];
     setLog([]);
     storage.saveCallLog(setup.apiUrl, user.username, null);
   };
 
-  const signOut = async () => {
-    await client.current?.stop();
+  /** stops the line, then forgets the history; a second press while stop() runs is ignored */
+  const leave = async (then: () => Promise<void> | void) => {
+    if (leaving.current) return;
+    leaving.current = true;
+    await (client.current?.stop() ?? Promise.resolve()).catch(() => undefined);
     // call history on the phone names customers: it does not outlive the session
     forgetHistory();
-    await session.logout();
+    await then();
   };
+
+  const signOut = () => leave(() => session.logout());
 
   const retry = () => {
     if (snapshot?.stopReason === 'REVOKED') {
@@ -649,12 +671,7 @@ function Phone(props: {
             version={APP_VERSION}
             hasHistory={log.length > 0}
             onClearHistory={forgetHistory}
-            onChangeSetup={() => {
-              void client.current?.stop().finally(() => {
-                forgetHistory();
-                props.onChangeSetup();
-              });
-            }}
+            onChangeSetup={() => void leave(props.onChangeSetup)}
             onSignOut={() => void signOut()}
           />
         ) : null}
@@ -702,12 +719,18 @@ function Root() {
       setSession(undefined);
       return;
     }
+    let signedInAs: string | undefined;
     const created = new MobileSession({
       issuer: next.oidcIssuer,
       clientId: next.oidcClientId,
       fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }),
       store: storage.tokens(next),
-      onSession: (signedIn) => setUser(signedIn),
+      onSession: (signedIn) => {
+        // however the session ends (sign-out, refused refresh, account closed), its call history goes with it
+        if (!signedIn && signedInAs) storage.saveCallLog(next.apiUrl, signedInAs, null);
+        signedInAs = signedIn?.username;
+        setUser(signedIn);
+      },
       onAccessToken: (token) => tokenListeners.forEach((listener) => listener(token)),
     });
     setSession(created);
@@ -730,7 +753,9 @@ function Root() {
     if (next.locale !== i18n.language) void i18n.changeLanguage(next.locale);
   };
 
-  const forgetSetup = (current: MobileSession) => {
+  const forgetSetup = (current: MobileSession, currentSetup: MobileSetup) => {
+    // the history of the account the QR named goes too, also when nobody is signed in right now
+    storage.saveCallLog(currentSetup.apiUrl, currentSetup.username, null);
     // revoke and forget this server's session before another server can be set up
     void current.logout().finally(() => {
       storage.saveSetup(undefined);
@@ -759,7 +784,7 @@ function Root() {
           </Shell>
         ) : !user ? (
           <Shell>
-            <SignIn setup={setup} session={session} onChange={() => forgetSetup(session)} />
+            <SignIn setup={setup} session={session} onChange={() => forgetSetup(session, setup)} />
           </Shell>
         ) : (
           <Phone
@@ -769,7 +794,7 @@ function Root() {
             user={user}
             preferences={preferences}
             onPreferences={changePreferences}
-            onChangeSetup={() => forgetSetup(session)}
+            onChangeSetup={() => forgetSetup(session, setup)}
           />
         )}
       </SafeAreaView>

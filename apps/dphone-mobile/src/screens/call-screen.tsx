@@ -84,19 +84,28 @@ export function CallScreen(props: {
   const { t } = useTranslation();
   const c = usePalette();
   const elapsed = useElapsed(props.call === 'ACTIVE');
-  const name = props.peer?.name ?? props.peer?.number ?? t('phone.unknownCaller');
+  const name = props.peer?.name || props.peer?.number || t('phone.unknownCaller');
   const number = props.peer?.name ? props.peer.number : undefined;
 
   const header = (
     <View style={{ alignItems: 'center', gap: 10 }}>
-      <Text
-        accessibilityLiveRegion="polite"
-        style={{ fontSize: font.md - 1, fontWeight: '600', color: c.accent }}
-      >
-        {props.call === 'RINGING'
-          ? t('call.incoming')
-          : t('call.talking', { time: formatDuration(elapsed) })}
-      </Text>
+      {/* only the call state is a live region: a timer in it would be read out every second */}
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <Text
+          accessibilityLiveRegion="polite"
+          style={{ fontSize: font.md - 1, fontWeight: '600', color: c.accent }}
+        >
+          {props.call === 'RINGING' ? t('call.incoming') : t('call.ACTIVE')}
+        </Text>
+        {props.call === 'ACTIVE' ? (
+          <Text
+            accessibilityLabel={t('call.elapsed', { time: formatDuration(elapsed) })}
+            style={{ fontSize: font.md - 1, fontWeight: '600', color: c.accent }}
+          >
+            {` · ${formatDuration(elapsed)}`}
+          </Text>
+        ) : null}
+      </View>
       {props.call === 'RINGING' ? (
         <Avatar
           text={props.peer?.name ? initials(props.peer.name) : undefined}

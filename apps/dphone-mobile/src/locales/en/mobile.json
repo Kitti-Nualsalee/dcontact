@@ -92,9 +92,9 @@
       "SIP_FAILED": "The call action did not go through"
     },
     "incoming": "Incoming call",
-    "talking": "On call · {{time}}",
     "answerAnywhere": "Answer here, or from the call bar in Workspace",
-    "wrapupInWorkspace": "Wrap up the call in Workspace"
+    "wrapupInWorkspace": "Wrap up the call in Workspace",
+    "elapsed": "Call time {{time}}"
   },
   "settings": {
     "language": "Language",

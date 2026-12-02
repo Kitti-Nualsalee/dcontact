@@ -326,6 +326,6 @@ export function initials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
   const letters = words
     .slice(0, 2)
-    .map((word) => Array.from(word).find((char) => !/[เ-ไ]|\p{M}/u.test(char)) ?? '');
+    .map((word) => Array.from(word).find((char) => !/[\u0e40-\u0e44]|\p{M}/u.test(char)) ?? '');
   return letters.join('').toUpperCase() || '?';
 }

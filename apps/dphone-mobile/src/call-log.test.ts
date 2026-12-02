@@ -104,3 +104,10 @@ test('caller text from SIP loses control characters and is cut short', () => {
   assert.equal(cleanPeerText('\u0007'), undefined);
   assert.equal(cleanPeerText(undefined), undefined);
 });
+
+test('caller text keeps Thai marks, drops piles of marks and never splits an emoji', () => {
+  assert.equal(cleanPeerText('น้ำ'), 'น้ำ'); // allow-thai: two marks on one letter
+  assert.equal(cleanPeerText('á́́́b'), 'á́b');
+  const emoji = '\u{1F600}';
+  assert.equal(cleanPeerText(`${'x'.repeat(39)}${emoji}${emoji}`), `${'x'.repeat(39)}${emoji}`);
+});
