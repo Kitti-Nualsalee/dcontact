@@ -143,6 +143,10 @@ test('starting only reads the holder; taking work asks for a dphone lease and bi
     tabId: 'tab-1',
     leaseId: LEASE,
   });
+  // no heartbeat before the server bound the socket
+  timers.tickIntervals();
+  assert.equal(sockets[0]!.sent.length, 1);
+  sockets[0]!.receive({ type: 'workspace.session', session: {} });
   timers.tickIntervals();
   assert.deepEqual(sockets[0]!.sent.at(-1), { type: 'lease:heartbeat', leaseId: LEASE });
 });
@@ -188,7 +192,12 @@ test('a refreshed token goes to the open socket', async () => {
   sockets[0]!.open();
   await flush();
   link.tokenRefreshed('token-2');
-  assert.deepEqual(sockets[0]!.sent.at(-1), { type: 'auth:refresh', accessToken: 'token-2' });
+  assert.deepEqual(sockets[0]!.sent.at(-1), {
+    type: 'auth:refresh',
+    accessToken: 'token-2',
+    tabId: 'tab-1',
+    leaseId: LEASE,
+  });
 });
 
 test('moving work here needs the holder lease and releasing gives it back', async () => {
@@ -215,4 +224,26 @@ test('moving work here needs the holder lease and releasing gives it back', asyn
   assert.equal(link.leaseId(), undefined);
   assert.equal(sockets[0]!.closed, 1000);
   link.stop();
+});
+
+test('the server saying the lease changed stops work here', async () => {
+  const { link, states } = setup();
+  link.start();
+  await flush();
+  await link.acquire();
+  link.lost();
+  await flush();
+  assert.ok(states.some((state) => state.phase === 'standby' && state.loss === 'expired'));
+  assert.equal(link.leaseId(), undefined);
+});
+
+test('giving the lease back waits for a lease request still on its way', async () => {
+  const { link, requests } = setup();
+  link.start();
+  await flush();
+  const acquiring = link.acquire();
+  const released = link.release();
+  await acquiring;
+  assert.equal(await released, true);
+  assert.deepEqual(requests.map((r) => r.method).slice(1, 3), ['POST', 'DELETE']);
 });

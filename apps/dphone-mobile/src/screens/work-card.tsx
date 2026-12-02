@@ -43,6 +43,8 @@ const ERROR_CODES = [
   'NOT_READY_REASON_INACTIVE',
   'VOICE_DEVICE_BUSY',
   'DEVICE_OFFLINE',
+  'VOICE_DEVICE_CHANGED',
+  'STOP_FAILED',
 ] as const;
 
 /** the message key of a server code; codes without their own text share one */

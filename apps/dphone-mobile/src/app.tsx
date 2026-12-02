@@ -621,12 +621,12 @@ function Phone(props: {
     );
 
   const waiting = work.snapshot?.interaction;
-  if (work.lease.phase === 'held' && waiting?.state === 'WRAPUP')
+  if (work.wrapupDue && waiting)
     return (
       <WrapupScreen
         key={waiting.id}
         caller={waiting.caller}
-        supported={work.snapshot?.wrapupV1 === true}
+        policy={waiting.wrapupPolicy}
         pending={work.pending}
         onSave={work.wrapup}
       />

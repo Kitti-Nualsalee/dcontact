@@ -23,25 +23,42 @@ function fakeApi(respond: (url: string, init: RequestInit) => { status: number; 
   return { api, calls };
 }
 
-test('a snapshot keeps the state, the call in hand and whether wrap-up v1 is on', () => {
+test('a snapshot keeps the state and the call in hand with its wrap-up policy', () => {
   assert.deepEqual(
     parseSnapshot({
       capabilities: { voiceWrapupV1: 1 },
       agent: { state: 'BREAK', reasonCode: 'LUNCH' },
-      interaction: { id: 'i-1', state: 'WRAPUP', caller: '0895550111' },
+      interaction: {
+        id: 'i-1',
+        state: 'WRAPUP',
+        caller: '0895550111',
+        voiceWrapupPolicy: 'VOICE_NOTE_V1',
+      },
     }),
     {
       state: 'BREAK',
       reasonCode: 'LUNCH',
-      interaction: { id: 'i-1', state: 'WRAPUP', caller: '0895550111' },
-      wrapupV1: true,
+      interaction: {
+        id: 'i-1',
+        state: 'WRAPUP',
+        caller: '0895550111',
+        wrapupPolicy: 'VOICE_NOTE_V1',
+      },
     },
+  );
+  // the capability flag says nothing about this call: its queue default is LEGACY
+  assert.equal(
+    parseSnapshot({
+      capabilities: { voiceWrapupV1: 1 },
+      agent: { state: 'ACW' },
+      interaction: { id: 'i-2', state: 'WRAPUP', caller: null },
+    }).interaction?.wrapupPolicy,
+    'LEGACY',
   );
   assert.deepEqual(parseSnapshot({ agent: { state: 'AVAILABLE' }, interaction: null }), {
     state: 'AVAILABLE',
     reasonCode: null,
     interaction: null,
-    wrapupV1: false,
   });
   assert.equal(
     parseSnapshot({ agent: { state: 'AVAILABLE' }, interaction: { id: 1 } }).interaction,
@@ -100,6 +117,7 @@ test('a wrap-up goes to wrapup-v1 with a trimmed note and no lease header', asyn
   const { api, calls } = fakeApi(() => ({ status: 200, body: { status: 'APPLIED' } }));
   await api.wrapup({
     interactionId: 'i/1',
+    policy: 'VOICE_NOTE_V1',
     disposition: 'FOLLOW_UP_REQUIRED',
     note: ' call back tomorrow ',
     commandId: '0c0d0e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f',
@@ -118,8 +136,33 @@ test('a wrap-up goes to wrapup-v1 with a trimmed note and no lease header', asyn
     commandId: '0c0d0e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f',
   });
   await assert.rejects(
-    api.wrapup({ interactionId: 'i', disposition: 'CUSTOMER_ASSISTED', note: ' ', commandId: 'c' }),
+    api.wrapup({
+      interactionId: 'i',
+      policy: 'VOICE_NOTE_V1',
+      disposition: 'CUSTOMER_ASSISTED',
+      note: ' ',
+      commandId: 'c',
+    }),
     { code: 'VALIDATION_FAILED' },
   );
   assert.equal(calls.length, 1);
+});
+
+test('a LEGACY wrap-up sends the outcome only, to wrapup', async () => {
+  const { api, calls } = fakeApi(() => ({ status: 200, body: {} }));
+  await api.wrapup({
+    interactionId: 'i-9',
+    policy: 'LEGACY',
+    disposition: 'CUSTOMER_ASSISTED',
+    note: 'ignored for this policy',
+    commandId: '0c0d0e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f',
+  });
+  assert.equal(
+    calls[0]!.url,
+    'https://api.example.test/api/v1/workspace/agent/interactions/i-9/wrapup',
+  );
+  assert.deepEqual(JSON.parse(String(calls[0]!.init.body)), {
+    disposition: 'CUSTOMER_ASSISTED',
+    commandId: '0c0d0e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f',
+  });
 });

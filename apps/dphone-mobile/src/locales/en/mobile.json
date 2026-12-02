@@ -242,7 +242,9 @@
       "NOT_READY_REASON_INACTIVE": "This reason was turned off. Choose another one.",
       "VOICE_DEVICE_BUSY": "This phone cannot be used during a call",
       "DEVICE_OFFLINE": "This phone is not connected to D-Contact yet",
-      "default": "That did not work. Try again."
+      "default": "That did not work. Try again.",
+      "STOP_FAILED": "Could not stop work. Try again.",
+      "VOICE_DEVICE_CHANGED": "The voice device changed meanwhile. Try again."
     }
   },
   "wrapup": {
@@ -258,7 +260,6 @@
     "save": "Save",
     "saving": "Saving",
     "failed": "Could not save. Try again.",
-    "notice": "No new call comes until you save",
-    "inWorkspace": "Wrap up this call in Workspace on a computer: this system still uses the earlier wrap-up."
+    "notice": "No new call comes until you save"
   }
 }

@@ -18,6 +18,7 @@ import { LeaseLink, type WorkSessionState } from './lease-link';
 import type { MobileSession } from './session';
 
 const POLL_MS = 5_000;
+const ATTACH_RETRY_MS = 5_000;
 
 export type StateChange =
   { state: 'AVAILABLE' } | { state: 'OFFLINE' } | { state: 'BREAK'; reasonCode: string };
@@ -29,6 +30,11 @@ export interface Work {
   /** the last failed action, as a server code */
   error: string | undefined;
   pending: boolean;
+  /**
+   * a call of this Agent waits for its wrap-up here: while this phone holds the lease, or when a D-Phone lease is kept
+   * busy by it (the app was closed during the call or wrap-up; `wrapup` needs no lease)
+   */
+  wrapupDue: boolean;
   start(): void;
   moveHere(): void;
   stop(): Promise<boolean>;
@@ -55,6 +61,9 @@ export function useWork(props: {
   const api = useRef<AgentApi | undefined>(undefined);
   const busy = useRef(false);
   const attachedFor = useRef<string | undefined>(undefined);
+  const [attachTry, setAttachTry] = useState(0);
+  /** answers to older reads are dropped, so a slow read cannot bring back a state that has moved on */
+  const readSeq = useRef(0);
   const wrapupCommand = useRef<{ interactionId: string; commandId: string } | undefined>(undefined);
 
   busy.current =
@@ -64,8 +73,10 @@ export function useWork(props: {
   const read = useCallback(async () => {
     const current = api.current;
     if (!current) return;
+    const seq = ++readSeq.current;
     try {
-      setSnapshot(await current.snapshot());
+      const next = await current.snapshot();
+      if (seq === readSeq.current) setSnapshot(next);
     } catch {
       // the next round tries again; the screen keeps the last known state
     }
@@ -103,36 +114,51 @@ export function useWork(props: {
   }, [apiUrl, session, read]);
 
   const held = lease.phase === 'held' ? lease.lease.leaseId : undefined;
+  // a D-Phone lease kept by a call or wrap-up that this app may have left behind when it was closed
+  const leftBusy =
+    lease.phase === 'standby' && lease.holder?.surface === 'dphone' && lease.holder.busy;
+  const watch = held ?? (leftBusy ? 'left-busy' : undefined);
 
-  // while working here: this phone is the voice device of the lease, and the state is read regularly
+  // while working here (or finishing what was left): the state is read regularly
   useEffect(() => {
-    if (!held) {
-      attachedFor.current = undefined;
+    if (!held) attachedFor.current = undefined;
+    if (!watch) {
+      readSeq.current += 1;
       setSnapshot(undefined);
       return;
     }
+    readSeq.current += 1;
     void read();
-    void api.current
-      ?.notReadyReasons()
-      .then(setReasons)
-      .catch(() => undefined);
+    if (held)
+      void api.current
+        ?.notReadyReasons()
+        .then(setReasons)
+        .catch(() => undefined);
     const timer = setInterval(() => void read(), POLL_MS);
     return () => clearInterval(timer);
-  }, [held, read]);
+  }, [held, watch, read]);
 
   const deviceId = device?.deviceId;
   const online = device?.connection === 'ONLINE';
   useEffect(() => {
     if (!held || !deviceId || !online || attachedFor.current === held) return;
     attachedFor.current = held;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     api.current?.attachDevice(held, deviceId).then(
       () => setError(undefined),
       (failure: unknown) => {
         attachedFor.current = undefined;
-        setError(failure instanceof AgentApiError ? failure.code : 'REQUEST_FAILED');
+        const code = failure instanceof AgentApiError ? failure.code : 'REQUEST_FAILED';
+        setError(code);
+        if (code === 'WORK_SESSION_CHANGED') link.current?.lost();
+        // a timeout or a device that is still connecting: try again shortly
+        else retry = setTimeout(() => setAttachTry((value) => value + 1), ATTACH_RETRY_MS);
       },
     );
-  }, [held, deviceId, online]);
+    return () => {
+      if (retry) clearTimeout(retry);
+    };
+  }, [held, deviceId, online, attachTry]);
 
   // a call that just ended moves to wrap-up: read it now instead of waiting for the next round
   const call = device?.call;
@@ -147,7 +173,10 @@ export function useWork(props: {
       await work();
       await read();
     } catch (failure) {
-      setError(failure instanceof AgentApiError ? failure.code : 'REQUEST_FAILED');
+      const code = failure instanceof AgentApiError ? failure.code : 'REQUEST_FAILED';
+      setError(code);
+      // the server no longer knows this lease: stop work here instead of failing every action
+      if (code === 'WORK_SESSION_CHANGED') link.current?.lost();
       throw failure;
     } finally {
       setPending(false);
@@ -160,9 +189,15 @@ export function useWork(props: {
     reasons,
     error,
     pending,
+    wrapupDue: watch !== undefined && snapshot?.interaction?.state === 'WRAPUP',
     start: () => void link.current?.acquire(),
     moveHere: () => void link.current?.takeover(),
-    stop: async () => (await link.current?.release()) ?? false,
+    stop: async () => {
+      const released = (await link.current?.release()) ?? false;
+      if (!released && link.current?.leaseId())
+        setError(busy.current ? 'WORK_SESSION_BUSY' : 'STOP_FAILED');
+      return released;
+    },
     setState: (next) =>
       act(async () => {
         if (!held || !api.current) throw new AgentApiError(409, 'WORK_SESSION_CHANGED');
@@ -179,7 +214,13 @@ export function useWork(props: {
         wrapupCommand.current = { interactionId: interaction.id, commandId: Crypto.randomUUID() };
       const { commandId } = wrapupCommand.current;
       return act(() =>
-        api.current!.wrapup({ interactionId: interaction.id, disposition, note, commandId }),
+        api.current!.wrapup({
+          interactionId: interaction.id,
+          policy: interaction.wrapupPolicy,
+          disposition,
+          note,
+          commandId,
+        }),
       ).then(
         () => true,
         () => false,

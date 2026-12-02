@@ -44,7 +44,11 @@ export function sessionSocketUrl(apiUrl: string): string {
 export class LeaseLink {
   readonly client: WorkSessionClient;
   private socket: SocketLike | undefined;
+  /** the `tabId` and lease this socket authenticated with: `auth:refresh` must repeat both */
+  private binding: { tabId: string; leaseId: string } | undefined;
   private detach: (() => void) | undefined;
+  /** a lease request on its way: giving the lease back waits for it, so no lease is left behind */
+  private inflight: Promise<void> | undefined;
   private reconnect: unknown;
   private stopped = false;
   private readonly timers: WorkSessionTimers;
@@ -79,21 +83,31 @@ export class LeaseLink {
   }
 
   acquire(): Promise<void> {
-    return this.client.acquire();
+    return this.track(this.client.acquire());
   }
 
   /** "move work to this phone" after the user confirmed */
   takeover(): Promise<void> {
-    return this.client.takeover();
+    return this.track(this.client.takeover());
   }
 
   refresh(): Promise<void> {
     return this.client.refresh();
   }
 
-  /** gives the lease back when idle; false when a call or wrap-up keeps it */
-  release(): Promise<boolean> {
-    return this.client.releaseIdle();
+  /** gives the lease back when idle; false when a call or wrap-up keeps it or the server could not be reached */
+  async release(): Promise<boolean> {
+    await this.inflight?.catch(() => undefined);
+    const released = await this.client.releaseIdle();
+    // a failed release drops the client's socket: keep beating on the bound one so the lease does not run out
+    if (!released && this.client.current().phase === 'held' && this.binding && this.socket)
+      this.detach = this.client.attachSocket({ send: (message) => this.send(message) });
+    return released;
+  }
+
+  /** the server says this lease is gone (e.g. WORK_SESSION_CHANGED): stop work here now */
+  lost(): void {
+    if (this.client.current().phase === 'held') this.client.handleSocketClosed(4409);
   }
 
   leaseId(): string | undefined {
@@ -102,7 +116,8 @@ export class LeaseLink {
 
   /** the session socket checks the token too: hand it each refreshed one */
   tokenRefreshed(accessToken: string): void {
-    this.send({ type: 'auth:refresh', accessToken });
+    // without the same tabId and the lease the server closes the socket (4401, or 4409 = lease lost)
+    if (this.binding) this.send({ type: 'auth:refresh', accessToken, ...this.binding });
   }
 
   stop(): void {
@@ -128,16 +143,9 @@ export class LeaseLink {
           socket.close(1000);
           return;
         }
-        socket.send(
-          JSON.stringify({
-            type: 'auth:connect',
-            accessToken,
-            tabId: this.options.randomId(),
-            leaseId,
-          }),
-        );
-        // heartbeats only after auth:connect: the server closes a socket that beats before it is bound
-        this.detach = this.client.attachSocket({ send: (message) => this.send(message) });
+        const tabId = this.options.randomId();
+        socket.send(JSON.stringify({ type: 'auth:connect', accessToken, tabId, leaseId }));
+        this.binding = { tabId, leaseId };
       });
     };
     socket.onmessage = (event) => {
@@ -148,11 +156,15 @@ export class LeaseLink {
       } catch {
         return;
       }
+      // heartbeats only once the server has bound this socket to the lease: an early beat closes it (4400)
+      if ((parsed as { type?: unknown } | null)?.type === 'workspace.session' && !this.detach)
+        this.detach = this.client.attachSocket({ send: (message) => this.send(message) });
       if (!this.client.handleSocketEvent(parsed)) this.options.onEvent?.(parsed);
     };
     socket.onclose = (event) => {
       if (this.socket !== socket) return;
       this.socket = undefined;
+      this.binding = undefined;
       this.detach?.();
       this.detach = undefined;
       this.client.handleSocketClosed(event.code);
@@ -180,10 +192,19 @@ export class LeaseLink {
     this.detach = undefined;
     const socket = this.socket;
     this.socket = undefined;
+    this.binding = undefined;
     if (socket) {
       socket.onclose = null;
       socket.close(1000);
     }
+  }
+
+  private track(work: Promise<void>): Promise<void> {
+    const done = work.finally(() => {
+      if (this.inflight === done) this.inflight = undefined;
+    });
+    this.inflight = done;
+    return done;
   }
 
   private clearReconnect(): void {

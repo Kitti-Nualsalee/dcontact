@@ -5,14 +5,22 @@
  */
 export type AgentState = 'OFFLINE' | 'AVAILABLE' | 'RESERVED' | 'BUSY' | 'ACW' | 'BREAK';
 export type InteractionState = 'ASSIGNED' | 'ACTIVE' | 'WRAPUP';
+/**
+ * how the queue of the call takes its wrap-up: `VOICE_NOTE_V1` = outcome + note (`wrapup-v1`), `LEGACY` = outcome only
+ * (`wrapup`). It is per call, not per deployment, so the phone follows it like Workspace does
+ */
+export type WrapupPolicy = 'LEGACY' | 'VOICE_NOTE_V1';
 
 export interface AgentSnapshot {
   state: AgentState;
   reasonCode: string | null;
   /** the voice call this Agent has in hand, if any */
-  interaction: { id: string; state: InteractionState; caller: string | null } | null;
-  /** the deployment takes the wrap-up with a note (`wrapup-v1`); otherwise wrap up in Workspace */
-  wrapupV1: boolean;
+  interaction: {
+    id: string;
+    state: InteractionState;
+    caller: string | null;
+    wrapupPolicy: WrapupPolicy;
+  } | null;
 }
 
 export interface NotReadyReason {
@@ -41,8 +49,12 @@ const CODE = /^[A-Z][A-Z0-9_]{1,31}$/;
 export function parseSnapshot(value: unknown): AgentSnapshot {
   const body = (value ?? {}) as {
     agent?: { state?: unknown; reasonCode?: unknown };
-    interaction?: { id?: unknown; state?: unknown; caller?: unknown } | null;
-    capabilities?: { voiceWrapupV1?: unknown };
+    interaction?: {
+      id?: unknown;
+      state?: unknown;
+      caller?: unknown;
+      voiceWrapupPolicy?: unknown;
+    } | null;
   };
   const state = body.agent?.state;
   if (!STATES.includes(state as AgentState)) throw new AgentApiError(502, 'MALFORMED_SNAPSHOT');
@@ -53,13 +65,16 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
           id: raw.id,
           state: raw.state as InteractionState,
           caller: typeof raw.caller === 'string' ? raw.caller.slice(0, 64) : null,
+          // the server's default is LEGACY too: anything else is not a note wrap-up
+          wrapupPolicy: (raw.voiceWrapupPolicy === 'VOICE_NOTE_V1'
+            ? 'VOICE_NOTE_V1'
+            : 'LEGACY') as WrapupPolicy,
         }
       : null;
   return {
     state: state as AgentState,
     reasonCode: typeof body.agent?.reasonCode === 'string' ? body.agent.reasonCode : null,
     interaction,
-    wrapupV1: typeof body.capabilities?.voiceWrapupV1 === 'number',
   };
 }
 
@@ -137,17 +152,28 @@ export function createAgentApi(options: AgentApiOptions) {
         json('PUT', leaseId, { deviceId, expectedDeviceId: null }),
       );
     },
+    /** outcome + note (`wrapup-v1`) or outcome only (`wrapup`), as the call's queue asks */
     async wrapup(input: {
       interactionId: string;
+      policy: WrapupPolicy;
       disposition: Disposition;
       note: string;
       commandId: string;
     }): Promise<void> {
-      const note = wrapupNote(input.note);
-      if (!note || !DISPOSITIONS.includes(input.disposition))
+      if (!DISPOSITIONS.includes(input.disposition))
         throw new AgentApiError(400, 'VALIDATION_FAILED');
+      const path = `/api/v1/workspace/agent/interactions/${encodeURIComponent(input.interactionId)}`;
+      if (input.policy === 'LEGACY') {
+        await call(
+          `${path}/wrapup`,
+          json('POST', undefined, { disposition: input.disposition, commandId: input.commandId }),
+        );
+        return;
+      }
+      const note = wrapupNote(input.note);
+      if (!note) throw new AgentApiError(400, 'VALIDATION_FAILED');
       await call(
-        `/api/v1/workspace/agent/interactions/${encodeURIComponent(input.interactionId)}/wrapup-v1`,
+        `${path}/wrapup-v1`,
         json('POST', undefined, {
           disposition: input.disposition,
           note,
