@@ -150,7 +150,9 @@ export function HomeTab(props: {
             <Text style={{ fontSize: font.xl, fontWeight: '700', color: item.color }}>
               {item.value}
             </Text>
-            <Text style={{ fontSize: font.sm, color: c.muted }}>{item.label}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={{ fontSize: font.sm, color: c.muted }}>
+              {item.label}
+            </Text>
           </View>
         ))}
       </View>

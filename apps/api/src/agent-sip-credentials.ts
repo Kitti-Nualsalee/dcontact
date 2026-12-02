@@ -47,6 +47,8 @@ export interface AgentSipCredentialService {
     a1Hash: string;
     displayName: string;
     workSessionLeaseId: string;
+    /** the attached voice device sends keypad tones as SIP INFO only (`dtmf-info`, #1113) */
+    dtmfInfo?: boolean;
   } | null>;
   /**
    * UAT test customer number (SIP_TEST_CUSTOMERS) for a tenant SIP domain, or null. Only for a call lookup
@@ -264,6 +266,7 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
     a1Hash: string;
     displayName: string;
     workSessionLeaseId: string;
+    dtmfInfo: boolean;
   } | null> {
     const tenant = await this.database.tenant.findUnique({
       where: { sipDomain: input.sipDomain },
@@ -284,7 +287,7 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
         select: {
           a1Hash: true,
           workSessionLeaseId: true,
-          workSessionLease: { select: { expiresAt: true, userId: true } },
+          workSessionLease: { select: { expiresAt: true, userId: true, voiceDeviceId: true } },
           user: { select: { displayName: true } },
         },
       });
@@ -298,12 +301,26 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
           },
         })) > 0;
       if (credential.workSessionLease.expiresAt <= this.now() && !busy) return null;
+      // #1113 a phone that can only send SIP INFO tones needs the call leg created with INFO DTMF
+      const voiceDeviceId = credential.workSessionLease.voiceDeviceId;
+      const device = voiceDeviceId
+        ? await tx.agentVoiceDevice.findFirst({
+            where: {
+              tenantId: tenant.id,
+              id: voiceDeviceId,
+              userId: credential.workSessionLease.userId,
+              revokedAt: null,
+            },
+            select: { capabilities: true },
+          })
+        : null;
       return {
         extension: input.extension,
         sipDomain: input.sipDomain,
         a1Hash: credential.a1Hash,
         displayName: credential.user.displayName,
         workSessionLeaseId: credential.workSessionLeaseId,
+        dtmfInfo: device?.capabilities.includes('dtmf-info') === true,
       };
     });
   }
@@ -413,9 +430,12 @@ function directoryXml(input: {
   a1Hash: string;
   displayName: string;
   workSessionLeaseId: string;
+  dtmfInfo?: boolean;
 }): string {
+  // dtmf_type must be set when FreeSWITCH creates the leg: the profile's liberal-dtmf broke WebRTC answer (#1113)
+  const dtmf = input.dtmfInfo ? ':dtmf_type=info' : '';
   return `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<document type="freeswitch/xml"><section name="directory"><domain name="${xml(input.sipDomain)}"><params><param name="dial-string" value="{^^:sip_invite_domain=\${dialed_domain}:presence_id=\${dialed_user}@\${dialed_domain}}\${sofia_contact(*/\${dialed_user}@\${dialed_domain})}"/></params><groups><group name="default"><users><user id="${xml(input.extension)}"><params><param name="a1-hash" value="${input.a1Hash}"/></params><variables><variable name="user_context" value="default"/><variable name="effective_caller_id_name" value="${xml(input.displayName)}"/><variable name="effective_caller_id_number" value="${xml(input.extension)}"/><variable name="dcontact_work_session_lease_id" value="${xml(input.workSessionLeaseId)}"/></variables></user></users></group></groups></domain></section></document>`;
+<document type="freeswitch/xml"><section name="directory"><domain name="${xml(input.sipDomain)}"><params><param name="dial-string" value="{^^:sip_invite_domain=\${dialed_domain}:presence_id=\${dialed_user}@\${dialed_domain}${dtmf}}\${sofia_contact(*/\${dialed_user}@\${dialed_domain})}"/></params><groups><group name="default"><users><user id="${xml(input.extension)}"><params><param name="a1-hash" value="${input.a1Hash}"/></params><variables><variable name="user_context" value="default"/><variable name="effective_caller_id_name" value="${xml(input.displayName)}"/><variable name="effective_caller_id_number" value="${xml(input.extension)}"/><variable name="dcontact_work_session_lease_id" value="${xml(input.workSessionLeaseId)}"/></variables></user></users></group></groups></domain></section></document>`;
 }
 
 /**

@@ -7,7 +7,8 @@
  */
 
 export const DEVICE_PROTOCOL_MAJOR = 1;
-export const DEVICE_PROTOCOL_MINOR = 0;
+/** 1.1 (#1113): the `dtmf-info` capability */
+export const DEVICE_PROTOCOL_MINOR = 1;
 export const DEVICE_SOCKET_PATH = '/api/v1/voice-devices/socket';
 
 /** A device that sends nothing for this long is treated as lost (the Hub closes with HEARTBEAT_TIMEOUT). */
@@ -33,7 +34,11 @@ export type DeviceCallState = (typeof DEVICE_CALL_STATES)[number];
 export const DEVICE_COMMAND_ACTIONS = ['accept', 'reject', 'hangup', 'mute', 'unmute'] as const;
 export type DeviceCommandAction = (typeof DEVICE_COMMAND_ACTIONS)[number];
 
-export const DEVICE_CAPABILITIES = ['sip', 'mute', 'audio-devices', 'push'] as const;
+/**
+ * `dtmf-info` (#1113): the device sends keypad tones as SIP INFO only (no RTP DTMF sender, e.g. react-native-webrtc),
+ * so the call leg to it must be created with INFO DTMF
+ */
+export const DEVICE_CAPABILITIES = ['sip', 'mute', 'audio-devices', 'push', 'dtmf-info'] as const;
 export type DeviceCapability = (typeof DEVICE_CAPABILITIES)[number];
 
 /** WebSocket close codes the Hub uses. A device must not reconnect after INVALID_AUTH, FORBIDDEN, UNSUPPORTED or REVOKED without user action. */
@@ -178,11 +183,14 @@ export function parseDeviceMessage(raw: unknown): DeviceToHub | undefined {
         !text(appVersion, 32) ||
         !/^[0-9A-Za-z.+-]+$/.test(appVersion) ||
         !Array.isArray(capabilities) ||
-        capabilities.length > DEVICE_CAPABILITIES.length ||
-        !capabilities.every((item) => oneOf(DEVICE_CAPABILITIES, item)) ||
-        new Set(capabilities).size !== capabilities.length
+        capabilities.length > 16 ||
+        !capabilities.every((item) => text(item, 32))
       )
         return;
+      // 1.1: capabilities this Hub does not know are ignored, so a newer device still connects (minor stays additive)
+      const known = [...new Set(capabilities)].filter((item): item is DeviceCapability =>
+        oneOf(DEVICE_CAPABILITIES, item),
+      );
       return {
         type: 'hello',
         protocol,
@@ -191,7 +199,7 @@ export function parseDeviceMessage(raw: unknown): DeviceToHub | undefined {
         kind,
         label,
         appVersion,
-        capabilities: capabilities as DeviceCapability[],
+        capabilities: known,
       };
     }
     case 'auth.refresh':

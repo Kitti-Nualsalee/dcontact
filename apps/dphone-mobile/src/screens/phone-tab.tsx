@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Modal, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { formatDuration, isMissed, isToday, isYesterday, type CallRecord } from '../call-log';
+import { signal } from '../palette';
 import { Icon } from '../ui/icons';
 import { Avatar, Button, Card, font, initials, Segmented, usePalette } from '../ui/kit';
 
@@ -92,7 +93,7 @@ export function PhoneTab(props: { log: readonly CallRecord[] }) {
                 <Avatar
                   text={nameOf(record) ? initials(nameOf(record)!) : undefined}
                   icon="phone"
-                  background={missed ? '#7f1d1d' : '#334155'}
+                  background={missed ? signal.callMissed : signal.callDone}
                 />
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text

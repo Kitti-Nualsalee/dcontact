@@ -128,6 +128,25 @@ export class MobileSipTransport implements SipPort {
     }
   }
 
+  /**
+   * one keypad tone during a call, as SIP INFO (application/dtmf-relay): react-native-webrtc has no RTP DTMF sender.
+   * The device declares `dtmf-info`, so the API has FreeSWITCH create the leg to it with `dtmf_type=info` (#1113)
+   */
+  async sendDtmf(tone: string): Promise<void> {
+    if (!/^[0-9*#]$/.test(tone)) throw new Error('not a DTMF tone');
+    const session = this.required();
+    if (session.state !== SessionState.Established) throw new Error('no call in progress');
+    await session.info({
+      requestOptions: {
+        body: {
+          contentDisposition: 'render',
+          contentType: 'application/dtmf-relay',
+          content: `Signal=${tone}\r\nDuration=160`,
+        },
+      },
+    });
+  }
+
   setMuted(muted: boolean): void {
     const handler = this.session?.sessionDescriptionHandler as
       Web.SessionDescriptionHandler | undefined;

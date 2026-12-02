@@ -10,6 +10,7 @@ export type IconName =
   | 'settings'
   | 'mic'
   | 'micOff'
+  | 'keypad'
   | 'theme'
   | 'chevron'
   | 'check'
@@ -77,6 +78,14 @@ export function Icon(props: {
           {props.name === 'micOff' ? <Path d="M3 3l18 18" {...stroke} /> : null}
         </>
       ) : null}
+      {props.name === 'keypad'
+        ? [6, 12, 18]
+            .flatMap((cx) => [5, 11, 17].map((cy) => [cx, cy]))
+            .concat([[12, 22]])
+            .map(([cx, cy]) => (
+              <Circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={1.6} fill={props.color} />
+            ))
+        : null}
       {props.name === 'theme' ? (
         <>
           <Circle cx={12} cy={12} r={9} {...stroke} />

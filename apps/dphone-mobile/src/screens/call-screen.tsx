@@ -1,15 +1,16 @@
 /**
  * Full-screen incoming call and call in progress (#1113). Answering, declining, muting and hanging up go through the
- * device client like before. There is no keypad yet: react-native-webrtc has no RTP DTMF sender and the telephony
- * profile does not accept SIP INFO DTMF (#1113).
+ * device client like before; the keypad sends DTMF on the SIP session (SIP INFO, see `sip-transport.ts`).
  */
-import { useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { AccessibilityInfo, findNodeHandle, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { formatDuration, type CallPeer } from '../call-log';
 import { signal } from '../palette';
 import { Icon, type IconName } from '../ui/icons';
 import { Avatar, font, initials, usePalette } from '../ui/kit';
+
+const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'] as const;
 
 function RoundButton(props: {
   label: string;
@@ -47,6 +48,7 @@ function RoundButton(props: {
       {props.caption ? (
         <Text
           importantForAccessibility="no"
+          maxFontSizeMultiplier={1.5}
           style={{ fontSize: font.base, color: c.text, textAlign: 'center' }}
         >
           {props.caption}
@@ -80,12 +82,35 @@ export function CallScreen(props: {
   onDecline(): void;
   onHangUp(): void;
   onMute(): void;
+  /** resolves false when the tone was not sent */
+  onDtmf(tone: string): Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const c = usePalette();
   const elapsed = useElapsed(props.call === 'ACTIVE');
+  const [keypad, setKeypad] = useState(false);
+  const [tones, setTones] = useState('');
+  const [dtmfFailed, setDtmfFailed] = useState(false);
+
+  useEffect(() => {
+    if (props.call !== 'ACTIVE') {
+      setKeypad(false);
+      setTones('');
+      setDtmfFailed(false);
+    }
+  }, [props.call]);
   const name = props.peer?.name || props.peer?.number || t('phone.unknownCaller');
   const number = props.peer?.name ? props.peer.number : undefined;
+  const nameRef = useRef<ComponentRef<typeof Text>>(null);
+
+  // the call screen replaces the whole app: TalkBack does not read a live region that just appeared, so say who is
+  // calling and move focus to the caller (only when ringing starts)
+  useEffect(() => {
+    if (props.call !== 'RINGING') return;
+    AccessibilityInfo.announceForAccessibility(t('call.incomingFrom', { name }));
+    const node = nameRef.current ? findNodeHandle(nameRef.current) : null;
+    if (node) AccessibilityInfo.setAccessibilityFocus(node);
+  }, [props.call]);
 
   const header = (
     <View style={{ alignItems: 'center', gap: 10 }}>
@@ -111,11 +136,14 @@ export function CallScreen(props: {
           text={props.peer?.name ? initials(props.peer.name) : undefined}
           icon="phone"
           size={108}
-          background="#7c3aed"
+          background={signal.caller}
         />
       ) : null}
       <Text
+        ref={nameRef}
         accessibilityRole="header"
+        numberOfLines={2}
+        maxFontSizeMultiplier={1.5}
         style={{ fontSize: font.display, fontWeight: '600', color: c.text, textAlign: 'center' }}
       >
         {name}
@@ -126,20 +154,18 @@ export function CallScreen(props: {
     </View>
   );
 
-  const notice = props.notice;
+  const notice = props.notice ?? (dtmfFailed ? t('call.dtmfFailed') : undefined);
 
   if (props.call === 'RINGING') {
     return (
-      <View
-        style={{
-          flex: 1,
-          justifyContent: 'space-between',
-          paddingTop: 72,
-          paddingBottom: 56,
-          paddingHorizontal: 24,
-        }}
-      >
-        {header}
+      <View style={{ flex: 1, paddingBottom: 56, paddingHorizontal: 24 }}>
+        {/* the caller scrolls with large text; the answer buttons always stay on screen */}
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingTop: 72, paddingBottom: 16 }}
+        >
+          {header}
+        </ScrollView>
         <View style={{ gap: 24 }}>
           <Text style={{ fontSize: font.base, color: c.muted, textAlign: 'center' }}>
             {t('call.answerAnywhere')}
@@ -178,28 +204,83 @@ export function CallScreen(props: {
   }
 
   return (
-    <View
-      style={{
-        flex: 1,
-        justifyContent: 'space-between',
-        paddingTop: 64,
-        paddingBottom: 40,
-        paddingHorizontal: 20,
-      }}
-    >
-      {header}
-      <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
-        <RoundButton
-          label={t('call.mute')}
-          caption={t('call.mute')}
-          icon={props.muted ? 'micOff' : 'mic'}
-          switchState={props.muted}
-          background={props.muted ? c.onBg : c.surface2}
-          color={props.muted ? c.onFg : c.text}
-          onPress={props.onMute}
-        />
-      </View>
-      <View style={{ alignItems: 'center', gap: 14 }}>
+    <View style={{ flex: 1, paddingBottom: 40, paddingHorizontal: 20 }}>
+      {/* the caller and the controls scroll with large text; hang up always stays on screen */}
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: 'space-between',
+          paddingTop: 64,
+          gap: 24,
+        }}
+      >
+        {header}
+        {keypad ? (
+          <View style={{ gap: 12 }}>
+            {/* the digits typed so far; read on demand, not announced on every press */}
+            <Text
+              accessibilityLabel={t('call.tonesSent', { tones: tones || '-' })}
+              style={{
+                minHeight: 30,
+                fontSize: font.xl,
+                letterSpacing: 4,
+                color: c.text,
+                textAlign: 'center',
+              }}
+            >
+              {tones}
+            </Text>
+            <View
+              style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 12 }}
+            >
+              {KEYS.map((key) => (
+                <Pressable
+                  key={key}
+                  accessibilityRole="button"
+                  accessibilityLabel={key}
+                  onPress={async () => {
+                    const ok = await props.onDtmf(key);
+                    setDtmfFailed(!ok);
+                    if (ok) setTones((value) => (value + key).slice(-16));
+                  }}
+                  style={({ pressed }) => ({
+                    width: '29%',
+                    height: 56,
+                    borderRadius: 28,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: pressed ? c.tabPill : c.surface2,
+                  })}
+                >
+                  <Text style={{ fontSize: 24, fontWeight: '500', color: c.text }}>{key}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ) : (
+          <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
+            <RoundButton
+              label={t('call.muteSwitch')}
+              caption={t('call.mute')}
+              icon={props.muted ? 'micOff' : 'mic'}
+              switchState={props.muted}
+              background={props.muted ? c.onBg : c.surface2}
+              color={props.muted ? c.onFg : c.text}
+              onPress={props.onMute}
+            />
+            <RoundButton
+              label={t('call.keypad')}
+              caption={t('call.keypad')}
+              icon="keypad"
+              background={c.surface2}
+              color={c.text}
+              onPress={() => setKeypad(true)}
+            />
+          </View>
+        )}
+      </ScrollView>
+      <View style={{ alignItems: 'center', gap: 14, paddingTop: 12 }}>
         {props.muted ? (
           <Text
             accessibilityLiveRegion="polite"
@@ -224,14 +305,32 @@ export function CallScreen(props: {
         <View
           style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28 }}
         >
+          {keypad ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setKeypad(false)}
+              style={{
+                minHeight: 48,
+                minWidth: 72,
+                justifyContent: 'center',
+                alignItems: 'center',
+              }}
+            >
+              <Text style={{ fontSize: font.md, fontWeight: '600', color: c.accent }}>
+                {t('call.hideKeypad')}
+              </Text>
+            </Pressable>
+          ) : null}
           <RoundButton
             label={t('call.hangup')}
+            caption={t('call.hangup')}
             icon="hangup"
             background={signal.decline}
             color={signal.onSignal}
             size={80}
             onPress={props.onHangUp}
           />
+          {keypad ? <View style={{ minWidth: 72 }} /> : null}
         </View>
         <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>
           {t('call.wrapupInWorkspace')}

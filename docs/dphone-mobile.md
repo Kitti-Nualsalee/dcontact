@@ -27,13 +27,14 @@
 - แท็บโทรศัพท์แสดงสายที่เครื่องนี้ดัง (`src/call-log.ts`) ได้แก่ เบอร์และชื่อจาก SIP เวลา ผล และระยะเวลา เก็บล่าสุด 25 สายใน `expo-secure-store` แยกต่อเซิร์ฟเวอร์และผู้ใช้ ประวัตินี้ลบเมื่อออกจากระบบ เปลี่ยนการตั้งค่า หรือกดล้างประวัติในหน้าตั้งค่า เพราะมีเบอร์ลูกค้าอยู่ ตัวเลขบนแท็บคือจำนวนสายที่ไม่ได้รับนับจากครั้งล่าสุดที่เปิดแท็บ
 - หน้าสายเข้าและหน้าระหว่างคุยเป็นแบบเต็มจอ มีปุ่มปฏิเสธ/รับสาย ปิดไมค์ และวางสาย
 - แชตและงานแสดงหน้าว่างที่บอกว่ายังใช้ใน Workspace
+- แป้นตัวเลขระหว่างคุย (DTMF): `react-native-webrtc` ไม่มี DTMF ทาง RTP แอปจึงส่งเป็น SIP INFO และแจ้ง capability `dtmf-info` ใน `hello` ([Device protocol](dphone-device-protocol.md) 1.1) API เห็น capability นี้ของเครื่องที่แนบกับ lease แล้วใส่ `dtmf_type=info` ใน `dial-string` ของ SIP directory FreeSWITCH จึงรับ INFO DTMF ที่ขานั้น ผลที่ลองบน dev 3 ธันวาคม 2569:
+  - เปิด `liberal-dtmf` ทั้ง profile `internal`: สายรับไม่ได้ ขา Agent ล้มด้วย `INCOMPATIBLE_DESTINATION` จึงไม่ใช้
+  - ตั้ง `rtp_liberal_dtmf` ที่ขา Agent ระหว่างสาย (`uuid_setvar`): FreeSWITCH ยังทิ้ง INFO เพราะตัดสินตอนสร้างขา
+  - ทางที่ใช้ (`dtmf_type=info` ใน dial-string): emulator กับ dev stack รับสายได้ปกติ ขา Agent มี `dtmf_type=info` และกด 1, 2, # แล้ว FreeSWITCH log `RECV DTMF` ครบทั้งสามตัว
 
 ยังไม่มีในรอบนี้:
 
-- แป้นตัวเลข (DTMF): `react-native-webrtc` ไม่มี DTMF ทาง RTP (`RTCDTMFSender`) แอปจึงส่งได้แค่ SIP INFO แต่ profile `internal` ของ FreeSWITCH ไม่รับ (`IGNORE INFO DTMF`) ผลที่ลองบน dev 3 ธันวาคม 2569:
-  - เปิด `liberal-dtmf` ทั้ง profile: สายรับไม่ได้ ขา Agent ล้มด้วย `INCOMPATIBLE_DESTINATION` ทุกครั้ง ปิดแล้วกลับมารับได้ จึงไม่ใช้
-  - ตั้ง `rtp_liberal_dtmf` ที่ขา Agent ระหว่างสาย (`uuid_setvar`): FreeSWITCH ยังทิ้ง INFO เพราะตัดสินตอนสร้างขา
-  - ทางที่เหลือ: กำหนด `dtmf_type=info` (หรือตัวแปรที่เปิด INFO DTMF) ตอนสร้างขาไปเครื่องมือถือ ผ่าน SIP directory ที่ API สร้าง หรือเพิ่ม DTMF sender ฝั่ง native ในแอป
+
 - เปลี่ยนสถานะ Agent, งาน (นัดโทรกลับ, โทรออก), ประวัติจาก server, ข้อมูลลูกค้า และสรุปผลหลังสายจากมือถือ: API ของ Workspace ต้องใช้ work session lease ซึ่งมือถือไม่มี ต้องตกลงสัญญา API สำหรับเครื่องก่อน
 - แชตภายใน ([#1111](https://github.com/Kitti-Nualsalee/dcontact/issues/1111))
 

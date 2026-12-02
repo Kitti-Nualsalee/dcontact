@@ -361,8 +361,10 @@ function BottomNav(props: {
                 </View>
               ) : null}
             </View>
+            {/* TalkBack reads the full name from the tab; the label stops growing before it cuts words */}
             <Text
               numberOfLines={1}
+              maxFontSizeMultiplier={1.3}
               style={{
                 fontSize: 12,
                 fontWeight: selected ? '600' : '500',
@@ -459,6 +461,8 @@ function Phone(props: {
         label: DEVICE_LABEL,
         appVersion: APP_VERSION,
         kind: 'mobile',
+        // keypad tones go out as SIP INFO: the Hub then has FreeSWITCH accept INFO DTMF on the leg to this phone
+        capabilities: ['sip', 'mute', 'dtmf-info'],
         // Hermes has no crypto.randomUUID
         randomId: () => Crypto.randomUUID(),
         sip,
@@ -588,6 +592,14 @@ function Phone(props: {
         onDecline={() => void run('decline')}
         onHangUp={() => void run('hangup')}
         onMute={() => void run('mute')}
+        onDtmf={async (tone) => {
+          const sip = sipRef.current;
+          if (!sip) return false;
+          return sip.sendDtmf(tone).then(
+            () => true,
+            () => false,
+          );
+        }}
       />
     );
 
@@ -640,7 +652,10 @@ function Phone(props: {
           <Icon name="theme" color={c.accent} />
         </Pressable>
       </View>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 14 }}>
+      <ScrollView
+        key={tab}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 14 }}
+      >
         {tab === 'home' ? (
           <HomeTab
             snapshot={snapshot}
@@ -670,7 +685,7 @@ function Phone(props: {
             server={setupHosts(setup).api}
             signInHost={setupHosts(setup).signIn}
             version={APP_VERSION}
-            hasHistory={log.length > 0}
+            historyCount={log.length}
             onClearHistory={forgetHistory}
             onChangeSetup={() => void leave(props.onChangeSetup)}
             onSignOut={() => void signOut()}

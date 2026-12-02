@@ -94,7 +94,13 @@
     "incoming": "Incoming call",
     "answerAnywhere": "Answer here, or from the call bar in Workspace",
     "wrapupInWorkspace": "Wrap up the call in Workspace",
-    "elapsed": "Call time {{time}}"
+    "elapsed": "Call time {{time}}",
+    "keypad": "Keypad",
+    "hideKeypad": "Hide keypad",
+    "tonesSent": "Digits sent {{tones}}",
+    "dtmfFailed": "The digit was not sent. Press it again.",
+    "incomingFrom": "Incoming call from {{name}}",
+    "muteSwitch": "Mute"
   },
   "settings": {
     "language": "Language",
@@ -118,7 +124,13 @@
     "cleared": "Cleared",
     "changeSetup": "Change setup",
     "changeSetupHint": "Signs out and scans a new QR from Workspace",
-    "version": "D-Phone version {{version}}"
+    "version": "D-Phone version {{version}}",
+    "confirmCancel": "Cancel",
+    "clearHistoryConfirm": "Delete {{count}} calls from this phone. This cannot be undone.",
+    "clearHistoryAction": "Delete history",
+    "changeSetupConfirm": "Signs out {{username}}, deletes the call history on this phone, and this phone stops taking calls until it is set up again.",
+    "changeSetupAction": "Change setup",
+    "signOutConfirm": "Signs out {{username}}, deletes the call history on this phone, and this phone stops taking calls."
   },
   "languages": {
     "th": "ไทย",
@@ -136,7 +148,7 @@
     "switchTheme": "Switch theme to {{theme}}"
   },
   "home": {
-    "ready": "Ready for calls on this phone",
+    "ready": "This phone is set up",
     "readyHint": "Your ready or not-ready status is changed in Workspace",
     "notReady": "This phone cannot take calls yet",
     "today": "Today on this phone",

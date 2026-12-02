@@ -3,7 +3,7 @@
  * kept on the phone, changing the setup and signing out. The call screen covers this tab during a call.
  */
 import { useState } from 'react';
-import { AccessibilityInfo, Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { ThemeName } from '../palette';
 import type { Preferences } from '../preferences';
@@ -27,7 +27,7 @@ export function SettingsTab(props: {
   server: string;
   signInHost: string;
   version: string;
-  hasHistory: boolean;
+  historyCount: number;
   onClearHistory(): void;
   onChangeSetup(): void;
   onSignOut(): void;
@@ -37,6 +37,12 @@ export function SettingsTab(props: {
   const [cleared, setCleared] = useState(false);
   const prefs = props.preferences;
   const set = (patch: Partial<Preferences>) => props.onPreferences({ ...prefs, ...patch });
+  /** what cannot be undone is confirmed, naming what it affects */
+  const confirm = (title: string, body: string, action: string, run: () => void) =>
+    Alert.alert(title, body, [
+      { text: t('settings.confirmCancel'), style: 'cancel' },
+      { text: action, style: 'destructive', onPress: run },
+    ]);
 
   return (
     <>
@@ -58,6 +64,7 @@ export function SettingsTab(props: {
           right={
             <Toggle
               label={t('settings.vibrate')}
+              hint={t('settings.vibrateHint')}
               value={prefs.vibrate}
               onChange={(vibrate) => set({ vibrate })}
             />
@@ -100,21 +107,31 @@ export function SettingsTab(props: {
         <Row
           label={t('settings.clearHistory')}
           hint={cleared ? t('settings.cleared') : t('settings.clearHistoryHint')}
-          onPress={
-            props.hasHistory
-              ? () => {
-                  props.onClearHistory();
-                  setCleared(true);
-                  AccessibilityInfo.announceForAccessibility(t('settings.cleared'));
-                }
-              : undefined
+          disabled={props.historyCount === 0}
+          onPress={() =>
+            confirm(
+              t('settings.clearHistory'),
+              t('settings.clearHistoryConfirm', { count: props.historyCount }),
+              t('settings.clearHistoryAction'),
+              () => {
+                props.onClearHistory();
+                setCleared(true);
+                AccessibilityInfo.announceForAccessibility(t('settings.cleared'));
+              },
+            )
           }
-          accessibilityLabel={t('settings.clearHistory')}
         />
         <Row
           label={t('settings.changeSetup')}
           hint={t('settings.changeSetupHint')}
-          onPress={props.onChangeSetup}
+          onPress={() =>
+            confirm(
+              t('settings.changeSetup'),
+              t('settings.changeSetupConfirm', { username: props.user.username }),
+              t('settings.changeSetupAction'),
+              props.onChangeSetup,
+            )
+          }
           last
         />
       </Card>
@@ -122,7 +139,14 @@ export function SettingsTab(props: {
       <Card padded={false}>
         <Pressable
           accessibilityRole="button"
-          onPress={props.onSignOut}
+          onPress={() =>
+            confirm(
+              t('account.signOut'),
+              t('settings.signOutConfirm', { username: props.user.username }),
+              t('account.signOut'),
+              props.onSignOut,
+            )
+          }
           style={({ pressed }) => ({
             minHeight: 56,
             alignItems: 'center',

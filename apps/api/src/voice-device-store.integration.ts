@@ -561,3 +561,59 @@ test('the real credential service gives the SIP credential only to the device at
   assert.ok(revoked.revokedAt, 'the switch revoked the desk credential and nothing reissued it');
   await rejects(store.issueCredentials(f.me, desk.deviceId), 'DEVICE_NOT_ATTACHED');
 });
+
+test('the directory asks FreeSWITCH for INFO DTMF only while a dtmf-info device is attached', async (t) => {
+  const f = await setup(t);
+  await owner.user.update({ where: { id: f.agentA }, data: { extension: '7301' } });
+  const credentials = configuredAgentSipCredentialService(application, {
+    SIP_BROWSER_NODES_JSON: JSON.stringify([
+      {
+        telephonyNodeId: 'fs-local',
+        wssUrl: 'ws://localhost:5066',
+        directoryPassword: 'directory-test-secret',
+      },
+    ]),
+  });
+  const store = new VoiceDeviceStore(application, { sipCredentials: credentials });
+  const desk = await f.register();
+  const phone = await f.register(f.me, {
+    kind: 'mobile',
+    label: 'Phone',
+    capabilities: ['sip', 'mute', 'dtmf-info'],
+  });
+  const leaseId = await f.lease();
+  const lookup = () =>
+    credentials.directory({
+      telephonyNodeId: 'fs-local',
+      extension: '7301',
+      sipDomain: `${f.tenantA}.device.test`,
+    });
+
+  await store.attach(f.me, {
+    leaseId,
+    deviceId: desk.deviceId,
+    expectedDeviceId: null,
+    correlationId: 'c',
+  });
+  await store.issueCredentials(f.me, desk.deviceId);
+  assert.equal((await lookup())?.dtmfInfo, false);
+
+  await store.attach(f.me, {
+    leaseId,
+    deviceId: phone.deviceId,
+    expectedDeviceId: desk.deviceId,
+    correlationId: 'c',
+  });
+  await store.issueCredentials(f.me, phone.deviceId);
+  assert.equal((await lookup())?.dtmfInfo, true);
+
+  // back to the desk: the next call to this Agent is created without INFO DTMF again
+  await store.attach(f.me, {
+    leaseId,
+    deviceId: desk.deviceId,
+    expectedDeviceId: phone.deviceId,
+    correlationId: 'c',
+  });
+  await store.issueCredentials(f.me, desk.deviceId);
+  assert.equal((await lookup())?.dtmfInfo, false);
+});

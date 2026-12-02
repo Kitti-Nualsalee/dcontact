@@ -36,18 +36,24 @@ export interface Palette {
   /** a toggled call control (mute on) */
   onBg: string;
   onFg: string;
+  /** status dots: 3:1 against the surface they sit on */
+  dotOk: string;
+  dotWarn: string;
+  dotBad: string;
+  dotIdle: string;
   /** status bar icons */
   statusBar: 'light' | 'dark';
 }
 
 /** colours that mean the same in both themes */
 export const signal = {
+  /** avatar fills; white text on each reaches 4.5:1 */
+  avatar: '#b45309',
+  caller: '#7c3aed',
+  callMissed: '#7f1d1d',
+  callDone: '#334155',
   accept: '#16a34a',
   decline: '#dc2626',
-  ok: '#22c55e',
-  warn: '#f59e0b',
-  bad: '#ef4444',
-  idle: '#9ca3af',
   badge: '#dc2626',
   onSignal: '#ffffff',
 } as const;
@@ -74,6 +80,10 @@ export const palettes: Record<ThemeName, Palette> = {
     readyFg: '#dcfce7',
     onBg: '#f1f5f9',
     onFg: '#0a0f1a',
+    dotOk: '#22c55e',
+    dotWarn: '#f59e0b',
+    dotBad: '#ef4444',
+    dotIdle: '#9ca3af',
     statusBar: 'light',
   },
   light: {
@@ -97,6 +107,10 @@ export const palettes: Record<ThemeName, Palette> = {
     readyFg: '#14532d',
     onBg: '#1d4ed8',
     onFg: '#ffffff',
+    dotOk: '#15803d',
+    dotWarn: '#b45309',
+    dotBad: '#dc2626',
+    dotIdle: '#64748b',
     statusBar: 'dark',
   },
 };

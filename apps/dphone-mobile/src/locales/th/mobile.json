@@ -94,7 +94,13 @@
     "incoming": "สายเรียกเข้า",
     "answerAnywhere": "รับที่นี่ หรือกดรับจากหน้ากากใน Workspace ก็ได้",
     "wrapupInWorkspace": "บันทึกผลหลังสายใน Workspace",
-    "elapsed": "เวลาในสาย {{time}}"
+    "elapsed": "เวลาในสาย {{time}}",
+    "keypad": "แป้นตัวเลข",
+    "hideKeypad": "ซ่อนแป้น",
+    "tonesSent": "ตัวเลขที่ส่งแล้ว {{tones}}",
+    "dtmfFailed": "ส่งตัวเลขไม่สำเร็จ ลองกดอีกครั้ง",
+    "incomingFrom": "สายเรียกเข้าจาก {{name}}",
+    "muteSwitch": "ปิดเสียงไมค์"
   },
   "settings": {
     "language": "ภาษา",
@@ -118,7 +124,13 @@
     "cleared": "ล้างแล้ว",
     "changeSetup": "เปลี่ยนการตั้งค่า",
     "changeSetupHint": "ออกจากระบบและสแกน QR ใหม่จาก Workspace",
-    "version": "D-Phone เวอร์ชัน {{version}}"
+    "version": "D-Phone เวอร์ชัน {{version}}",
+    "confirmCancel": "ยกเลิก",
+    "clearHistoryConfirm": "ลบประวัติ {{count}} สายในเครื่องนี้ ย้อนกลับไม่ได้",
+    "clearHistoryAction": "ลบประวัติ",
+    "changeSetupConfirm": "ออกจากระบบ {{username}} ลบประวัติสายในเครื่อง และเครื่องนี้จะหยุดรับสายจนกว่าจะตั้งค่าใหม่",
+    "changeSetupAction": "เปลี่ยนการตั้งค่า",
+    "signOutConfirm": "ออกจากระบบ {{username}} ลบประวัติสายในเครื่อง และเครื่องนี้จะหยุดรับสาย"
   },
   "languages": {
     "th": "ไทย",
@@ -136,7 +148,7 @@
     "switchTheme": "เปลี่ยนเป็นธีม{{theme}}"
   },
   "home": {
-    "ready": "พร้อมรับสายที่เครื่องนี้",
+    "ready": "เครื่องนี้พร้อมใช้งาน",
     "readyHint": "สถานะพร้อมหรือไม่พร้อมของคุณเปลี่ยนใน Workspace",
     "notReady": "เครื่องนี้ยังรับสายไม่ได้",
     "today": "วันนี้ที่เครื่องนี้",

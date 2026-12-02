@@ -28,12 +28,23 @@ for (const [name, palette] of Object.entries(palettes)) {
       assert.ok(contrast(fg, bg) >= 4.5, `${label} is ${contrast(fg, bg).toFixed(2)}:1`);
   });
 
+  test(`${name} theme: status dots reach 3:1 on cards and on the ready card`, () => {
+    for (const dot of [palette.dotOk, palette.dotWarn, palette.dotBad, palette.dotIdle])
+      assert.ok(contrast(dot, palette.surface) >= 3, `${dot} on surface`);
+    assert.ok(contrast(palette.dotOk, palette.readyBg) >= 3, 'ok dot on the ready card');
+  });
+
   test(`${name} theme: controls without text reach 3:1`, () => {
     assert.ok(contrast(palette.trackOn, palette.surface) >= 3);
     assert.ok(contrast(palette.track, palette.surface) >= 3);
     assert.ok(contrast(palette.accent, palette.tabPill) >= 3);
   });
 }
+
+test('white text on every avatar fill reaches 4.5:1', () => {
+  for (const fill of [signal.avatar, signal.caller, signal.callMissed, signal.callDone])
+    assert.ok(contrast(signal.onSignal, fill) >= 4.5, fill);
+});
 
 test('the white icon on the accept and decline buttons reaches 3:1', () => {
   assert.ok(contrast(signal.onSignal, signal.accept) >= 3);

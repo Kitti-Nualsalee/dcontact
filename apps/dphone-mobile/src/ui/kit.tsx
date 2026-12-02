@@ -3,7 +3,14 @@
  * and each control tells TalkBack its role and state.
  */
 import { createContext, useContext, type ReactNode } from 'react';
-import { Pressable, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import {
+  Pressable,
+  Text,
+  useWindowDimensions,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { palettes, signal, type Palette } from '../palette';
 import { Icon, type IconName } from './icons';
 
@@ -105,19 +112,29 @@ export function Row(props: {
   right?: ReactNode;
   last?: boolean;
   onPress?(): void;
-  accessibilityLabel?: string;
+  /** a pressable row that cannot act right now (shown dimmed, read as disabled) */
+  disabled?: boolean;
 }) {
   const c = usePalette();
+  // with large system text the value moves under the label instead of wrapping inside a host name
+  const stacked = useWindowDimensions().fontScale >= 1.5 && props.value !== undefined;
   const body = (
     <>
-      <View style={{ flex: 1, gap: 2 }}>
+      <View style={{ flex: stacked ? 0 : 1, gap: 2 }}>
         <Text style={{ fontSize: font.md, color: c.text }}>{props.label}</Text>
         {props.hint ? (
           <Text style={{ fontSize: font.sm, color: c.muted }}>{props.hint}</Text>
         ) : null}
       </View>
       {props.value ? (
-        <Text style={{ fontSize: font.base, color: c.muted, textAlign: 'right', maxWidth: '50%' }}>
+        <Text
+          style={{
+            fontSize: font.base,
+            color: c.muted,
+            textAlign: stacked ? 'left' : 'right',
+            maxWidth: stacked ? '100%' : '50%',
+          }}
+        >
           {props.value}
         </Text>
       ) : null}
@@ -126,50 +143,67 @@ export function Row(props: {
   );
   const style: ViewStyle = {
     minHeight: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: stacked ? 'column' : 'row',
+    alignItems: stacked ? 'flex-start' : 'center',
     gap: 12,
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderBottomWidth: props.last ? 0 : 1,
     borderBottomColor: c.line,
   };
-  return props.onPress ? (
+  return props.onPress || props.disabled ? (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={{ disabled: props.disabled === true }}
+      disabled={props.disabled}
       onPress={props.onPress}
-      style={({ pressed }) => [style, pressed ? { backgroundColor: c.surface2 } : null]}
+      style={({ pressed }) => [
+        style,
+        pressed ? { backgroundColor: c.surface2 } : null,
+        props.disabled ? { opacity: 0.5 } : null,
+      ]}
     >
       {body}
     </Pressable>
   ) : (
-    <View style={style} accessible={!props.right} accessibilityLabel={props.accessibilityLabel}>
+    <View style={style} accessible={!props.right}>
       {body}
     </View>
   );
 }
 
-export function Toggle(props: { label: string; value: boolean; onChange(next: boolean): void }) {
+/** an on/off switch; the pressable area is 48dp high around the 32dp track */
+export function Toggle(props: {
+  label: string;
+  hint?: string;
+  value: boolean;
+  onChange(next: boolean): void;
+}) {
   const c = usePalette();
   return (
     <Pressable
       accessibilityRole="switch"
       accessibilityLabel={props.label}
+      accessibilityHint={props.hint}
       accessibilityState={{ checked: props.value }}
       onPress={() => props.onChange(!props.value)}
-      hitSlop={8}
-      style={{
-        width: 52,
-        height: 32,
-        borderRadius: 16,
-        padding: 3,
-        justifyContent: 'center',
-        alignItems: props.value ? 'flex-end' : 'flex-start',
-        backgroundColor: props.value ? c.trackOn : c.track,
-      }}
+      style={{ minWidth: 56, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' }}
     >
-      <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: '#ffffff' }} />
+      <View
+        style={{
+          width: 52,
+          height: 32,
+          borderRadius: 16,
+          padding: 3,
+          justifyContent: 'center',
+          alignItems: props.value ? 'flex-end' : 'flex-start',
+          backgroundColor: props.value ? c.trackOn : c.track,
+        }}
+      >
+        <View
+          style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: signal.onSignal }}
+        />
+      </View>
     </Pressable>
   );
 }
@@ -204,7 +238,7 @@ export function Segmented<T extends string>(props: {
             onPress={() => props.onChange(option.value)}
             style={{
               flex: 1,
-              minHeight: 44,
+              minHeight: TOUCH,
               borderRadius: 10,
               alignItems: 'center',
               justifyContent: 'center',
@@ -230,16 +264,11 @@ export function Segmented<T extends string>(props: {
 export type Tone = 'ok' | 'warn' | 'bad' | 'idle';
 
 export function Dot(props: { tone: Tone; size?: number }) {
+  const c = usePalette();
   const size = props.size ?? 10;
+  const color = { ok: c.dotOk, warn: c.dotWarn, bad: c.dotBad, idle: c.dotIdle }[props.tone];
   return (
-    <View
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        backgroundColor: signal[props.tone],
-      }}
-    />
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color }} />
   );
 }
 
@@ -254,22 +283,25 @@ export function Avatar(props: {
   const c = usePalette();
   const size = props.size ?? 44;
   return (
+    // decorative: the name next to it is what TalkBack reads
     <View
+      accessible={false}
+      importantForAccessibility="no-hide-descendants"
       style={{
         width: size,
         height: size,
         borderRadius: size / 2,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: props.background ?? '#b45309',
+        backgroundColor: props.background ?? signal.avatar,
       }}
     >
       {props.text ? (
-        <Text style={{ color: '#ffffff', fontSize: size * 0.36, fontWeight: '600' }}>
+        <Text style={{ color: signal.onSignal, fontSize: size * 0.36, fontWeight: '600' }}>
           {props.text}
         </Text>
       ) : (
-        <Icon name={props.icon ?? 'phone'} size={size * 0.42} color="#ffffff" />
+        <Icon name={props.icon ?? 'phone'} size={size * 0.42} color={signal.onSignal} />
       )}
       {props.dot ? (
         <View

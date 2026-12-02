@@ -78,6 +78,8 @@ export interface DeviceClientOptions {
   appVersion: string;
   /** the device kind the Hub records; real devices only (the simulator has its own client) */
   kind?: 'desktop' | 'mobile';
+  /** what the device can do; defaults to `sip` and `mute` */
+  capabilities?: DeviceCapability[];
   sip: SipPort;
   microphone(): Promise<DeviceMicrophoneState>;
   openSocket(url: string): SocketLike;
@@ -312,7 +314,7 @@ export class DeviceClient {
       kind: this.options.kind ?? 'desktop',
       label: this.options.label,
       appVersion: this.options.appVersion,
-      capabilities: CAPABILITIES,
+      capabilities: this.options.capabilities ?? CAPABILITIES,
     });
   }
 
