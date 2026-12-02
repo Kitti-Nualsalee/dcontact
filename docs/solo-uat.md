@@ -205,3 +205,28 @@ LINE จริงต้องเรียก webhook ผ่าน HTTPS จา�
 - ตัวจำลองเก็บข้อความในหน่วยความจำ รัน `app` ใหม่แล้วประวัติในหน้าตัวจำลองหาย (ข้อมูลใน D-Contact ยังอยู่)
 - เปลี่ยนไปใช้ LINE จริง: ลบ `LINE_API_BASE_URL` และ `LINE_API_SIMULATOR` เอา `line-sim` ออกจาก `COMPOSE_PROFILES` รัน `app` แล้วบันทึก secret และ token จริงใหม่ในหน้าตั้งค่า (token ของตัวจำลองจะถูก LINE จริงปฏิเสธ)
 - ปิดได้ด้วย `LINE_CHAT=off` แล้วรัน `app` ข้อจำกัดเหมือน Web Chat ([line-chat.md](line-chat.md#ข้อจำกัดของรอบแรก))
+
+### LINE จริงผ่าน Cloudflare Tunnel
+
+ให้ LINE เรียก webhook จากอินเทอร์เน็ตได้โดยไม่เปิดพอร์ตหรือใช้ IP สาธารณะ: service `line-tunnel` (`cloudflared`) บน VM app ต่อออกไปหา Cloudflare เอง (TCP 443 แบบ http2) แล้วส่งคำขอของ hostname สาธารณะ เช่น `line.secodev.app` เข้า Caddy ที่ `web:8091` ช่องนี้ไม่ publish บน host และรับเฉพาะ `POST /api/v1/line/webhook/<tenant id>/<channel id>` ทุกอย่างอื่นตอบ 404 Console, API และ Keycloak จึงเข้าจากอินเทอร์เน็ตไม่ได้ แม้ตั้งกฎใน dashboard ของ Cloudflare ผิด
+
+ก่อนเริ่มต้องมี:
+
+- LINE OA ทดสอบที่เปิด Messaging API แล้ว (Channel ID, Channel secret, Channel access token แบบ long-lived)
+- โดเมนที่ใช้ nameserver ของ Cloudflare (plan free พอ)
+- VM app ออก internet ได้ทาง TCP 443 ไปยัง Cloudflare (`region1.v2.argotunnel.com`, `region2.v2.argotunnel.com`) และ API ต้องเรียก `https://api.line.me` ได้ (ส่งข้อความ Agent, ตอบอัตโนมัติ, ดึง profile)
+
+ขั้นตอน:
+
+1. Cloudflare Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared ตั้งชื่อ เช่น `dcontact-solo-line` แล้วคัด token จากคำสั่งติดตั้ง (ส่วนที่ต่อจาก `--token`) ไม่ต้องติดตั้ง connector ตามหน้าจอ เพราะเรารันเป็น container
+2. ในแท็บ Public Hostname ของ tunnel เพิ่ม subdomain `line` บนโดเมน, path `^/api/v1/line/webhook/.*`, service `HTTP` → `web:8091` Cloudflare สร้าง CNAME แบบ proxied ให้เอง (ไม่กระทบระเบียนอื่นของโดเมน)
+3. ใน `solo.env` เพิ่ม `CLOUDFLARE_TUNNEL_TOKEN=<token>` (ไม่ครอบ quote) และเพิ่ม `line-tunnel` ใน `COMPOSE_PROFILES` จากนั้นปิดตัวจำลอง: ลบ `LINE_API_BASE_URL` และ `LINE_API_SIMULATOR` แล้วเอา `line-sim` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app`
+4. ตรวจว่า tunnel ขึ้นแล้ว: `docker compose logs line-tunnel` ต้องมี `Registered tunnel connection` และหน้า Tunnels แสดงสถานะ Healthy จากเครื่องใดก็ได้ `curl -i https://line.<โดเมน>/` ต้องได้ 404
+5. Admin บันทึก Channel ID, secret และ token จริงที่ Console **การเชื่อมต่อ → ช่องทางลูกค้า → LINE** (ค่าของตัวจำลองใช้กับ LINE จริงไม่ได้) เลือกคิวและเปิดใช้งาน
+6. คัด Webhook URL จากหน้าตั้งค่า แล้ว**เปลี่ยน host เป็น `https://line.<โดเมน>`** (หน้านี้แสดง URL ตาม console host ซึ่งเข้าจากภายนอกไม่ได้) ใส่ใน LINE Developers → Messaging API → Webhook URL เปิด Use webhook แล้วกด Verify ต้องได้ Success
+7. ใน LINE Official Account Manager ปิดข้อความตอบกลับอัตโนมัติและข้อความทักทายของ OA แล้วแอด OA จากมือถือและทักแชททดสอบ
+
+- token ของ tunnel เป็นความลับระดับเดียวกับ secret อื่นใน `solo.env` ใครถือ token รัน connector ของ tunnel นี้ได้ ถ้ารั่วให้ refresh token ในหน้า tunnel แล้วรัน `app` ใหม่
+- container `line-tunnel` ได้แค่ token ไม่ได้ `solo.env` ทั้งไฟล์ และไม่มี host port
+- ทุกคำขอจาก LINE มาถึง API จาก IP ของ container เดียวกัน เพดานต่อ IP ของ webhook (1200 ครั้งต่อนาที) จึงเป็นเพดานรวมของทุก channel บน Solo ซึ่งเกินการทดสอบมาก
+- ปิด: เอา `line-tunnel` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app` LINE จะ Verify ไม่ผ่านและส่งข้อความไม่เข้า (LINE ไม่ส่ง webhook ซ้ำย้อนหลังให้ ข้อความระหว่างปิดหาย)
