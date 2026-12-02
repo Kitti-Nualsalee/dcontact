@@ -1,0 +1,196 @@
+/**
+ * #1100 (ADR-039): REST of the Device Hub for Softphone control in the Workspace.
+ *
+ * - `GET    /api/v1/workspace/agent/voice-devices`          the Agent's devices and the active voice device
+ * - `PUT    /api/v1/workspace/agent/voice-devices/active`   attach or switch (`{ deviceId, expectedDeviceId }`)
+ * - `DELETE /api/v1/workspace/agent/voice-devices/active`   detach (`{ expectedDeviceId }`)
+ * - `POST   /api/v1/workspace/agent/voice-devices/commands` accept | reject | hangup | mute | unmute
+ * - `POST   /api/v1/workspace/agent/voice-devices/:deviceId/revoke`
+ *
+ * Every route needs `x-work-session-lease-id` except the list and revoke. Off unless DEVICE_HUB=on (404).
+ * Errors use `{ code }`: 400 VALIDATION_FAILED, 404 AGENT_NOT_FOUND/DEVICE_UNKNOWN/INTERACTION_NOT_FOUND, 409 others.
+ */
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Header,
+  Headers,
+  HttpCode,
+  Inject,
+  NotFoundException,
+  Optional,
+  Param,
+  Post,
+  Put,
+  Req,
+} from '@nestjs/common';
+import { DEVICE_COMMAND_ACTIONS, type DeviceCommandAction } from '@d-contact/device-protocol';
+import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
+import { VOICE_DEVICE_HUB, type VoiceDeviceHub } from './voice-device-hub.js';
+import { VoiceDeviceError, type VoiceDeviceStore } from './voice-device-store.js';
+
+export const VOICE_DEVICE_STORE = Symbol('VOICE_DEVICE_STORE');
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function uuid(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !UUID.test(value))
+    throw new BadRequestException({ code: 'VALIDATION_FAILED', field });
+  return value.toLowerCase();
+}
+
+function optionalUuid(value: unknown, field: string): string | null {
+  return value === null || value === undefined ? null : uuid(value, field);
+}
+
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new BadRequestException({ code: 'VALIDATION_FAILED' });
+  return value as Record<string, unknown>;
+}
+
+async function mapped<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (!(error instanceof VoiceDeviceError)) throw error;
+    const body = { code: error.code, ...(error.detail ?? {}) };
+    if (error.code === 'VALIDATION_FAILED' || error.code === 'COMMAND_ID_REUSED')
+      throw new BadRequestException(body);
+    if (
+      error.code === 'AGENT_NOT_FOUND' ||
+      error.code === 'DEVICE_UNKNOWN' ||
+      error.code === 'INTERACTION_NOT_FOUND'
+    )
+      throw new NotFoundException(body);
+    throw new ConflictException(body);
+  }
+}
+
+@Controller('api/v1/workspace/agent/voice-devices')
+export class VoiceDeviceController {
+  constructor(
+    @Optional() @Inject(VOICE_DEVICE_STORE) private readonly store?: VoiceDeviceStore,
+    @Optional() @Inject(VOICE_DEVICE_HUB) private readonly hub?: VoiceDeviceHub,
+  ) {}
+
+  private enabled(): { store: VoiceDeviceStore; hub: VoiceDeviceHub } {
+    if (!this.store || !this.hub) throw new NotFoundException();
+    return { store: this.store, hub: this.hub };
+  }
+
+  private actor(request: AuthenticatedGatewayRequest) {
+    if (!request.gatewayIdentity) throw new ForbiddenException();
+    return { tenantId: request.gatewayIdentity.tenantId, userId: request.gatewayIdentity.userId };
+  }
+
+  @Get()
+  @GatewayRoles('agent')
+  @Header('Cache-Control', 'no-store')
+  async list(@Req() request: AuthenticatedGatewayRequest) {
+    const { store, hub } = this.enabled();
+    const result = await mapped(() => store.list(this.actor(request)));
+    return { ...result, simulatorEnabled: hub.simulatorEnabled };
+  }
+
+  @Put('active')
+  @HttpCode(200)
+  @GatewayRoles('agent')
+  async attach(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Headers('x-work-session-lease-id') leaseHeader: string | undefined,
+    @Body() body: unknown,
+  ) {
+    const { store, hub } = this.enabled();
+    const actor = this.actor(request);
+    const input = record(body);
+    const leaseId = uuid(leaseHeader, 'x-work-session-lease-id');
+    const deviceId = uuid(input.deviceId, 'deviceId');
+    const expectedDeviceId = optionalUuid(input.expectedDeviceId, 'expectedDeviceId');
+    const result = await mapped(() =>
+      store.attach(actor, {
+        leaseId,
+        deviceId,
+        expectedDeviceId,
+        correlationId: request.correlationId ?? leaseId,
+      }),
+    );
+    await hub.attachmentChanged(actor, { ...result, leaseId, reason: 'switched' });
+    return { attachedDeviceId: result.attachedDeviceId };
+  }
+
+  @Delete('active')
+  @HttpCode(200)
+  @GatewayRoles('agent')
+  async detach(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Headers('x-work-session-lease-id') leaseHeader: string | undefined,
+    @Body() body: unknown,
+  ) {
+    const { store, hub } = this.enabled();
+    const actor = this.actor(request);
+    const leaseId = uuid(leaseHeader, 'x-work-session-lease-id');
+    const expectedDeviceId = uuid(record(body ?? {}).expectedDeviceId, 'expectedDeviceId');
+    const result = await mapped(() =>
+      store.attach(actor, {
+        leaseId,
+        deviceId: null,
+        expectedDeviceId,
+        correlationId: request.correlationId ?? leaseId,
+      }),
+    );
+    await hub.attachmentChanged(actor, { ...result, leaseId, reason: 'released' });
+    return { attachedDeviceId: null };
+  }
+
+  @Post('commands')
+  @HttpCode(200)
+  @GatewayRoles('agent')
+  @Header('Cache-Control', 'no-store')
+  async command(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Headers('x-work-session-lease-id') leaseHeader: string | undefined,
+    @Body() body: unknown,
+  ) {
+    const { hub } = this.enabled();
+    const input = record(body);
+    const leaseId = uuid(leaseHeader, 'x-work-session-lease-id');
+    if (!(DEVICE_COMMAND_ACTIONS as readonly unknown[]).includes(input.action))
+      throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'action' });
+    return mapped(() =>
+      hub.command(this.actor(request), {
+        leaseId,
+        commandId: uuid(input.commandId, 'commandId'),
+        action: input.action as DeviceCommandAction,
+        interactionId: uuid(input.interactionId, 'interactionId'),
+        correlationId: request.correlationId ?? leaseId,
+      }),
+    );
+  }
+
+  @Post(':deviceId/revoke')
+  @HttpCode(200)
+  @GatewayRoles('agent')
+  async revoke(@Req() request: AuthenticatedGatewayRequest, @Param('deviceId') param: string) {
+    const { store, hub } = this.enabled();
+    const actor = this.actor(request);
+    const deviceId = uuid(param, 'deviceId');
+    const result = await mapped(() =>
+      store.revoke(actor, deviceId, request.correlationId ?? deviceId),
+    );
+    if (result.detachedLeaseId)
+      await hub.attachmentChanged(actor, {
+        attachedDeviceId: null,
+        previousDeviceId: deviceId,
+        leaseId: result.detachedLeaseId,
+        reason: 'revoked',
+      });
+    await hub.revoked(actor, deviceId);
+    return { revoked: true };
+  }
+}

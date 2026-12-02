@@ -247,6 +247,59 @@ test('the terminal reason of a bridged call follows the hangup initiator from ei
   }
 });
 
+test('#1100 the Agent ends an active managed call from Softphone control; others and non-managed calls are refused', async (testContext) => {
+  const context = await fixture();
+  testContext.after(context.close);
+  const { runtime, event, commands, owner, tenantId } = context;
+  const created = await handleAndFlush(runtime, event);
+  const offer = commands.find((command) => command.type === 'offer.create')!;
+  const interactionId = created!.interactionId;
+  // ringing is not active yet
+  assert.equal(
+    await runtime.requestAgentHangup({ tenantId, interactionId, agentId: offer.agentId! }),
+    'NOT_ACTIVE',
+  );
+  const answer: ManagedVoiceEvent = {
+    ...event,
+    type: 'call.answered',
+    agentId: offer.agentId,
+    offerId: offer.offerId!,
+    blegUuid: offer.blegUuid,
+  };
+  assert.equal((await handleAndFlush(runtime, answer))?.status, 'ACTIVE');
+  assert.equal(
+    await runtime.requestAgentHangup({ tenantId, interactionId, agentId: randomUUID() }),
+    'NOT_ACTIVE',
+  );
+  assert.equal(
+    await runtime.requestAgentHangup({
+      tenantId,
+      interactionId: randomUUID(),
+      agentId: offer.agentId!,
+    }),
+    'NOT_MANAGED',
+  );
+  assert.equal(
+    await runtime.requestAgentHangup({ tenantId, interactionId, agentId: offer.agentId! }),
+    'ENDED',
+  );
+  assert.equal(
+    await runtime.requestAgentHangup({ tenantId, interactionId, agentId: offer.agentId! }),
+    'NOT_ACTIVE',
+  );
+  assert.equal(
+    (await owner.interaction.findUniqueOrThrow({ where: { id: interactionId } })).state,
+    'WRAPUP',
+  );
+  const [terminal] = await owner.$queryRaw<{ reason: string }[]>`
+    SELECT terminal_reason AS reason FROM voice_managed_calls
+    WHERE tenant_id=${tenantId}::uuid AND interaction_id=${interactionId}::uuid`;
+  assert.equal(terminal.reason, 'AGENT_HANGUP');
+  // the telephony node dispatches the hangup on its next flush
+  await runtime.flushCommands(tenantId, event.telephonyNodeId);
+  assert.equal(commands.filter((command) => command.type === 'call.hangup').length, 1);
+});
+
 test('restart preserves capped deadline; terminal and all teardown intents survive response loss', async (testContext) => {
   const context = await fixture(59);
   testContext.after(context.close);

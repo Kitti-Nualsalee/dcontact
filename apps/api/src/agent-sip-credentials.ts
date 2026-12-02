@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   Body,
+  ConflictException,
   Controller,
   ForbiddenException,
   Inject,
@@ -33,6 +34,11 @@ export interface AgentSipCredentialService {
     tenantId: string;
     userId: string;
     workSessionLeaseId: string;
+    /**
+     * #1100 who may hold the audio of this lease: `null` = the browser (refused while a voice device is attached),
+     * a device id = only while that device is the attached one. Checked under the lease lock
+     */
+    voiceDeviceId?: string | null;
   }): Promise<AgentSipCredentialLease>;
   authenticateDirectoryRequest(authorization: string | undefined): string;
   directory(input: { telephonyNodeId: string; extension: string; sipDomain: string }): Promise<{
@@ -129,6 +135,7 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
     tenantId: string;
     userId: string;
     workSessionLeaseId: string;
+    voiceDeviceId?: string | null;
   }): Promise<AgentSipCredentialLease> {
     if (this.nodes.length === 0) {
       throw new ServiceUnavailableException('browser telephony nodes are not configured');
@@ -154,9 +161,13 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
             userId: input.userId,
             releasedAt: null,
           },
-          select: { id: true, expiresAt: true },
+          select: { id: true, expiresAt: true, voiceDeviceId: true },
         });
         if (!lease) throw new ForbiddenException('work-session lease is not active');
+        if (input.voiceDeviceId !== undefined && lease.voiceDeviceId !== input.voiceDeviceId)
+          throw new ConflictException({
+            code: input.voiceDeviceId === null ? 'VOICE_DEVICE_ATTACHED' : 'DEVICE_NOT_ATTACHED',
+          });
         const busy =
           (await tx.interaction.count({
             where: {

@@ -1,7 +1,11 @@
-export type WorkspacePhoneControlMode = 'browser' | 'external-simulator' | 'chrome-extension';
+/** `device-hub` (#1100, ADR-039): the Agent's D-Phone app holds the audio and the Workspace controls it through the server */
+export type WorkspacePhoneControlMode =
+  'browser' | 'external-simulator' | 'chrome-extension' | 'device-hub';
 
 export function resolvePhoneControlMode(value: unknown): WorkspacePhoneControlMode {
-  return value === 'external-simulator' || value === 'chrome-extension' ? value : 'browser';
+  return value === 'external-simulator' || value === 'chrome-extension' || value === 'device-hub'
+    ? value
+    : 'browser';
 }
 
 /** Local control simulator only: never produces Interaction, SIP or routing events. */

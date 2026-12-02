@@ -77,6 +77,8 @@ BEGIN
     'tenant_ui_flags', 'tenant_ui_flag_audit_events',
     -- E1.9 (#483): agent work-session lease
     'agent_work_session_leases', 'agent_work_session_events', 'agent_sip_credentials',
+    -- #1100 (ADR-039): voice devices and their audit
+    'agent_voice_devices', 'agent_voice_device_events',
     -- E1.11 (#485): allowlist for dphone embedding
     'tenant_embed_origins', 'tenant_embed_origin_audit_events',
     'dphone_click_to_call_audit_events',
@@ -167,6 +169,9 @@ REVOKE DELETE ON interaction_outcome_outbox FROM dcontact_app;
 REVOKE DELETE ON agent_work_session_leases FROM dcontact_app;
 REVOKE DELETE ON agent_sip_credentials FROM dcontact_app;
 REVOKE UPDATE, DELETE ON agent_work_session_events FROM dcontact_app;
+-- #1100: a voice device is revoked by UPDATE, never deleted; its audit is append-only
+REVOKE DELETE ON agent_voice_devices FROM dcontact_app;
+REVOKE UPDATE, DELETE ON agent_voice_device_events FROM dcontact_app;
 -- E1.11 (#485): the embed origin audit is append-only
 REVOKE UPDATE, DELETE ON tenant_embed_origin_audit_events FROM dcontact_app;
 REVOKE UPDATE, DELETE ON dphone_click_to_call_audit_events FROM dcontact_app;

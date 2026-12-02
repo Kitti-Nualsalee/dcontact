@@ -31,6 +31,7 @@
     "@d-contact/cxa-contracts": "workspace:*",
     "@d-contact/db": "workspace:*",
     "@d-contact/delivery": "workspace:*",
+    "@d-contact/device-protocol": "workspace:*",
     "@d-contact/dialer": "workspace:*",
     "@d-contact/dphone-embed": "workspace:*",
     "@d-contact/expression": "workspace:*",

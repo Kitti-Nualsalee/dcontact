@@ -1,4 +1,6 @@
 import { ExternalPhoneControlPanel } from './external-phone-control-panel.js';
+import { DeviceHubPanel } from './devices/device-hub-panel.js';
+import type { DeviceReadiness } from './devices/device-api.js';
 import type { WorkspacePhoneControlMode } from './external-phone-control.js';
 import {
   WORK_CUSTOMER_QUERY_ID,
@@ -251,7 +253,10 @@ function AgentWorkspace({
 }: WorkspaceAppProps) {
   const embedded = variant === 'embedded';
   const extensionControl = !embedded && phoneControlMode === 'chrome-extension';
-  const externalControl = !embedded && phoneControlMode === 'external-simulator';
+  // #1100 the D-Phone app holds the audio: the Workspace never registers SIP, like the control simulator
+  const deviceHubControl = !embedded && phoneControlMode === 'device-hub';
+  const externalControl =
+    !embedded && (phoneControlMode === 'external-simulator' || deviceHubControl);
   const { t, i18n } = useTranslation('workspace');
   const { t: td } = useTranslation('dphone');
   const { locale } = useLocale();
@@ -357,6 +362,8 @@ function AgentWorkspace({
     workSession ? { phase: 'idle' } : { phase: 'disabled' },
   );
   const [socketLeaseId, setSocketLeaseId] = useState<string>();
+  const [deviceRevision, setDeviceRevision] = useState(0);
+  const [deviceReadiness, setDeviceReadiness] = useState<DeviceReadiness>('NONE');
   const [disconnectedPhoneLease, setDisconnectedPhoneLease] = useState<string>();
   const [customerInvalidation, setCustomerInvalidation] = useState(0);
   const customerLease = useRef<string | undefined>(undefined);
@@ -752,6 +759,16 @@ function AgentWorkspace({
           ) {
             // #1044 the event carries no chat data: read the chats again
             void webchatRef.current?.store.refresh();
+            return;
+          }
+          if (
+            event &&
+            typeof event === 'object' &&
+            'type' in event &&
+            event.type === 'voice_device.changed'
+          ) {
+            // #1100 the event carries no device data: the panel reads the devices again
+            setDeviceRevision((value) => value + 1);
             return;
           }
           if (leaseClient.current?.handleSocketEvent(event)) return;
@@ -1632,7 +1649,11 @@ function AgentWorkspace({
     }
   }
 
-  const readinessLabel = externalControl ? td('external.badge') : t(`readiness.${mediaReadiness}`);
+  const readinessLabel = deviceHubControl
+    ? td(`deviceHub.readiness.${deviceReadiness}`)
+    : externalControl
+      ? td('external.badge')
+      : t(`readiness.${mediaReadiness}`);
 
   const statusStrip = (
     <div className="aw-status-strip" aria-label={t('status.label')}>
@@ -1655,7 +1676,10 @@ function AgentWorkspace({
       </span>
       <span
         className={
-          'aw-chip ' + (mediaReadiness === 'READY' ? 'aw-chip-success' : 'aw-chip-warning')
+          'aw-chip ' +
+          ((deviceHubControl ? deviceReadiness : mediaReadiness) === 'READY'
+            ? 'aw-chip-success'
+            : 'aw-chip-warning')
         }
       >
         {readinessLabel}
@@ -1906,7 +1930,16 @@ function AgentWorkspace({
     </>
   );
 
-  const externalPhonePanel = (
+  const externalPhonePanel = deviceHubControl ? (
+    <DeviceHubPanel
+      api={api?.voiceDevices}
+      leaseId={lease.phase === 'held' ? lease.lease.leaseId : undefined}
+      enabled={Boolean(sessionReady && ownsWork)}
+      interaction={snapshot?.interaction}
+      revision={deviceRevision}
+      onReadiness={setDeviceReadiness}
+    />
+  ) : (
     <ExternalPhoneControlPanel enabled={Boolean(sessionReady && ownsWork && !signOutLosesWork)} />
   );
 
@@ -2174,7 +2207,11 @@ function AgentWorkspace({
     setInspectorTab(tab);
     setInspectorOpen(true);
   };
-  const controlHint = externalControl ? td('external.serverWork') : t('layout.inDphone');
+  const controlHint = deviceHubControl
+    ? td('deviceHub.callControls')
+    : externalControl
+      ? td('external.serverWork')
+      : t('layout.inDphone');
 
   // #1061 dialing needs a Ready Agent who holds the work session and has nothing else in hand
   const canDialCallback = Boolean(
@@ -2619,19 +2656,21 @@ function AgentWorkspace({
           </span>
           <strong>{t('layout.noCurrent')}</strong>
           <span>
-            {externalControl
-              ? td('external.emptyHint')
-              : extensionControl
-                ? td('chrome.description')
-                : statusV1
-                  ? t(
-                      snapshot?.agent.state === 'AVAILABLE'
-                        ? webchatEnabled
-                          ? 'chat.idle.hint'
-                          : 'agentStatus.idleReadyHint'
-                        : 'agentStatus.idleHint',
-                    )
-                  : t('layout.noCurrentHint')}
+            {deviceHubControl
+              ? td('deviceHub.description')
+              : externalControl
+                ? td('external.emptyHint')
+                : extensionControl
+                  ? td('chrome.description')
+                  : statusV1
+                    ? t(
+                        snapshot?.agent.state === 'AVAILABLE'
+                          ? webchatEnabled
+                            ? 'chat.idle.hint'
+                            : 'agentStatus.idleReadyHint'
+                          : 'agentStatus.idleHint',
+                      )
+                    : t('layout.noCurrentHint')}
           </span>
           {!statusV1 && (!inspectorOpen || inspectorTab !== 'readiness') ? (
             <Button onPress={() => showInspector('readiness')}>
