@@ -274,6 +274,31 @@ services:
       LINE_SIMULATOR_WEBHOOK_ORIGIN: http://api:3000
     mem_limit: 128m
 
+  line-tunnel:
+    <<: *service
+    # Cloudflare Tunnel that lets the real LINE platform reach the webhook while Solo stays on 192.168.31.x
+    # cloudflared dials out to Cloudflare (TCP 443 with http2); nothing is published on the host
+    # The tunnel's public hostname must point at http://web:8091, the Caddy listener that serves only
+    # POST /api/v1/line/webhook/*. cloudflared sits alone on the line-edge network with web, so even a wrong
+    # service URL in the Cloudflare dashboard (api:3000, keycloak:8080, redis) cannot reach anything but Caddy,
+    # and web:8080 answers 403 to anything that is not the voice VM
+    # Behind the `line-tunnel` profile: add it to COMPOSE_PROFILES in solo.env. How to: docs/solo-uat.md, section LINE
+    profiles: ['line-tunnel']
+    image: cloudflare/cloudflared:2026.11.2
+    # Not the whole solo.env: cloudflared only gets its token
+    env_file: []
+    command: ['tunnel', '--no-autoupdate', '--protocol', 'http2', 'run']
+    environment:
+      # Use :- not :? because compose checks variables of services whose profile is off too; empty stops cloudflared
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    cap_drop:
+      - ALL
+    mem_limit: 128m
+    networks:
+      - line-edge
+    depends_on:
+      - web
+
   web:
     <<: *service
     image: dcontact-solo/web:${SOLO_IMAGE_TAG}
@@ -292,6 +317,9 @@ services:
       - '${SOLO_APP_IP:?SOLO_APP_IP is required}:8080:8080'
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      - default
+      - line-edge
     depends_on:
       - api
       - keycloak
@@ -300,3 +328,8 @@ volumes:
   redis-data:
   redpanda-data:
   object-storage-data:
+
+networks:
+  default:
+  # Only web and line-tunnel. Not internal: cloudflared must dial out to Cloudflare on 443
+  line-edge:

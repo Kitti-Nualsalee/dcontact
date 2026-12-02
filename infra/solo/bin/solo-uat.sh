@@ -311,8 +311,15 @@ mount_recordings() { # The app VM mounts the voice VM export as a systemd automo
   log "Mounted recordings from $VOICE_IP at $RECORDINGS_MOUNT"
 }
 
+line_tunnel_enabled() {
+  grep -E '^COMPOSE_PROFILES=' "$SOLO_ENV" | tail -n 1 | cut -d= -f2- | tr ',' '\n' | grep -qx 'line-tunnel'
+}
+
 cmd_app() {
   load_hosts
+  if line_tunnel_enabled; then
+    grep -qE '^CLOUDFLARE_TUNNEL_TOKEN=.+' "$SOLO_ENV" || fail "COMPOSE_PROFILES has line-tunnel but CLOUDFLARE_TUNNEL_TOKEN is empty"
+  fi
   [[ "$IMAGE_TAG" != dev ]] || log "SOLO_IMAGE_TAG=dev (not built with this script yet)"
   prepare_remote_dir "$APP_IP" app
   local work
@@ -332,6 +339,12 @@ cmd_app() {
   log "Object storage buckets, migrate, rls, app database seed and Keycloak user linking"
   ops 'node scripts/object-storage-init.mjs && pnpm db:migrate && pnpm db:rls && pnpm db:seed && node scripts/link-keycloak-dev-identity.mjs'
   remote "$APP_IP" "$compose up -d"
+  # The Caddyfile is extracted as a new file (new inode): recreate web so it loads it even when the image tag is unchanged
+  remote "$APP_IP" "$compose up -d --force-recreate --no-deps web"
+  # up -d never stops a service whose profile was removed; the LINE tunnel is an internet entry, so stop it explicitly
+  if ! line_tunnel_enabled; then
+    remote "$APP_IP" "$compose --profile line-tunnel rm -sf line-tunnel"
+  fi
   for _ in $(seq 1 60); do
     if remote "$APP_IP" "docker exec dcontact-solo-api-1 node -e \"fetch('http://127.0.0.1:3000/api/v1/me/navigation').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))\"" 2>/dev/null; then
       break

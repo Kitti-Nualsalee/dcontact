@@ -10,6 +10,34 @@
 	}
 }
 
+# Public entry for the real LINE platform through the Cloudflare Tunnel (line-tunnel profile). Not published on the host:
+# only the line-tunnel container reaches it inside the compose network. Everything except the webhook answers 404
+:8091 {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	@lineWebhook {
+		method POST
+		path_regexp ^/api/v1/line/webhook/[0-9a-fA-F-]{36}/[0-9a-fA-F-]{36}$
+	}
+	handle @lineWebhook {
+		request_body {
+			max_size 1MB
+		}
+		# Every request comes from the cloudflared container: key the API rate limiter on the real client.
+		# Safe only because cloudflared is the sole peer (line-edge network) and the Cloudflare edge overwrites this header
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+
 :8080 {
 	header {
 		X-Content-Type-Options nosniff
