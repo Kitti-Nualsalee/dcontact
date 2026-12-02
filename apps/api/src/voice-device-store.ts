@@ -8,6 +8,7 @@
  * - a device lost while the Agent is AVAILABLE and idle makes the Agent not ready (BREAK `voice_device_lost`)
  */
 import { randomUUID } from 'node:crypto';
+import { ConflictException } from '@nestjs/common';
 import { Prisma, withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
 import {
   DEVICE_HEARTBEAT_TIMEOUT_MS,
@@ -43,7 +44,8 @@ export type VoiceDeviceErrorCode =
   | 'INTERACTION_NOT_FOUND'
   | 'INTERACTION_NOT_RINGING'
   | 'INTERACTION_NOT_ACTIVE'
-  | 'COMMAND_ID_REUSED';
+  | 'COMMAND_ID_REUSED'
+  | 'COMMAND_IN_PROGRESS';
 
 export class VoiceDeviceError extends Error {
   constructor(
@@ -97,6 +99,15 @@ const DEVICE_COMMAND_RECEIPT: Record<DeviceCommandAction, string> = {
 };
 
 const VOICE_WORK = ['ASSIGNED', 'ACTIVE', 'WRAPUP'] as const;
+
+/** a reserved command whose instance stopped before writing the result stops blocking after this */
+export const PENDING_STALE_MS = 10_000;
+
+function outcomeOf(result: Prisma.JsonValue): string | undefined {
+  return result && typeof result === 'object' && !Array.isArray(result)
+    ? (result as Record<string, unknown>).outcome?.toString()
+    : undefined;
+}
 
 /** a device counts as online while a socket holds it and it was seen within the heartbeat timeout */
 function online(device: { connectionId: string | null; lastSeenAt: Date }, now: Date): boolean {
@@ -234,6 +245,7 @@ export class VoiceDeviceStore {
     correlationId: string,
   ): Promise<boolean> {
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
+      await this.lockAgent(tx, actor);
       const updated = await tx.agentVoiceDevice.updateMany({
         where: { tenantId: actor.tenantId, id: deviceId, connectionId },
         data: { connectionId: null, connectedAt: null },
@@ -328,7 +340,8 @@ export class VoiceDeviceStore {
         const [lease] = await tx.$queryRaw<{ id: string; voice_device_id: string | null }[]>(
           Prisma.sql`SELECT id, voice_device_id FROM agent_work_session_leases
           WHERE tenant_id = ${actor.tenantId}::uuid AND user_id = ${actor.userId}::uuid
-            AND id = ${input.leaseId}::uuid AND released_at IS NULL FOR UPDATE`,
+            AND id = ${input.leaseId}::uuid AND released_at IS NULL
+            AND expires_at > ${this.now()} FOR UPDATE`,
         );
         if (!lease) throw new VoiceDeviceError('WORK_SESSION_CHANGED');
         const previous = lease.voice_device_id;
@@ -443,16 +456,25 @@ export class VoiceDeviceStore {
       });
     });
     if (!lease) throw new VoiceDeviceError('DEVICE_NOT_ATTACHED');
-    return this.options.sipCredentials.issue({
-      tenantId: actor.tenantId,
-      userId: actor.userId,
-      workSessionLeaseId: lease.id,
-    });
+    try {
+      return await this.options.sipCredentials.issue({
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        workSessionLeaseId: lease.id,
+        // checked again under the lease lock: a device switched out or revoked meanwhile gets nothing
+        voiceDeviceId: deviceId,
+      });
+    } catch (error) {
+      if (error instanceof ConflictException) throw new VoiceDeviceError('DEVICE_NOT_ATTACHED');
+      throw error;
+    }
   }
 
   /**
-   * validates a command from Softphone control and finds the device to send it to. Accept and reject are taken once per
-   * interaction: a later one replays the first result
+   * validates a command from Softphone control, reserves its receipt (PENDING) under the interaction lock and finds
+   * the device to send it to. Accept and reject are taken once per interaction: while one is in flight another is
+   * refused, and once one has a result a later one replays it. An unknown result (NO_ACK, or PENDING older than
+   * PENDING_STALE_MS) does not count, so the Agent can try again
    */
   async planCommand(
     actor: VoiceDeviceActor,
@@ -461,6 +483,7 @@ export class VoiceDeviceStore {
       commandId: string;
       action: DeviceCommandAction;
       interactionId: string;
+      correlationId: string;
     },
   ): Promise<CommandPlan> {
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
@@ -484,7 +507,7 @@ export class VoiceDeviceStore {
       );
       if (!interaction) throw new VoiceDeviceError('INTERACTION_NOT_FOUND');
       if (input.action === 'accept' || input.action === 'reject') {
-        const first = await tx.commandReceipt.findFirst({
+        const earlier = await tx.commandReceipt.findMany({
           where: {
             tenantId: actor.tenantId,
             actorUserId: actor.userId,
@@ -492,13 +515,22 @@ export class VoiceDeviceStore {
             action: { in: [DEVICE_COMMAND_RECEIPT.accept, DEVICE_COMMAND_RECEIPT.reject] },
           },
           orderBy: { createdAt: 'asc' },
-          select: { commandId: true, result: true },
+          select: { commandId: true, result: true, createdAt: true },
         });
-        if (first)
+        const now = this.now().getTime();
+        for (const row of earlier) {
+          const outcome = outcomeOf(row.result);
+          if (outcome === 'NO_ACK') continue;
+          if (outcome === 'PENDING') {
+            if (now - row.createdAt.getTime() < PENDING_STALE_MS)
+              throw new VoiceDeviceError('COMMAND_IN_PROGRESS');
+            continue;
+          }
           return {
             deviceId: lease.voiceDeviceId,
-            replay: { commandId: first.commandId, result: first.result },
+            replay: { commandId: row.commandId, result: row.result },
           };
+        }
         if (interaction.state !== 'ASSIGNED') throw new VoiceDeviceError('INTERACTION_NOT_RINGING');
       } else if (interaction.state !== 'ACTIVE') {
         throw new VoiceDeviceError('INTERACTION_NOT_ACTIVE');
@@ -510,26 +542,6 @@ export class VoiceDeviceStore {
         });
         if (!device || !online(device, this.now())) throw new VoiceDeviceError('DEVICE_OFFLINE');
       }
-      return { deviceId: lease.voiceDeviceId };
-    });
-  }
-
-  /** stores the result of a command once and audits it */
-  async recordCommand(
-    actor: VoiceDeviceActor,
-    input: {
-      leaseId: string;
-      deviceId: string;
-      commandId: string;
-      action: DeviceCommandAction;
-      interactionId: string;
-      correlationId: string;
-    },
-    result: Prisma.InputJsonObject,
-  ): Promise<Prisma.JsonValue> {
-    return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
-      const existing = await this.receipt(tx, actor, input);
-      if (existing?.replay) return existing.replay.result;
       await tx.commandReceipt.create({
         data: {
           tenantId: actor.tenantId,
@@ -537,7 +549,8 @@ export class VoiceDeviceStore {
           actorUserId: actor.userId,
           action: DEVICE_COMMAND_RECEIPT[input.action],
           resourceId: input.interactionId,
-          result,
+          result: { commandId: input.commandId, outcome: 'PENDING' },
+          createdAt: this.now(),
         },
       });
       await tx.agentVoiceDeviceEvent.create({
@@ -545,14 +558,32 @@ export class VoiceDeviceStore {
           id: this.id(),
           tenantId: actor.tenantId,
           userId: actor.userId,
-          deviceId: input.deviceId,
+          deviceId: lease.voiceDeviceId,
           leaseId: input.leaseId,
           action: 'COMMAND_SENT',
           command: input.action,
           interactionId: input.interactionId,
-          correlationId: input.correlationId,
+          correlationId: input.correlationId.slice(0, 128),
         },
       });
+      return { deviceId: lease.voiceDeviceId };
+    });
+  }
+
+  /** stores the result of a reserved command; a result is written once */
+  async recordCommand(
+    actor: VoiceDeviceActor,
+    commandId: string,
+    result: Prisma.InputJsonObject,
+  ): Promise<Prisma.JsonValue> {
+    return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
+      const [row] = await tx.$queryRaw<{ id: string; result: Prisma.JsonValue }[]>(
+        Prisma.sql`SELECT id, result FROM command_receipts WHERE tenant_id = ${actor.tenantId}::uuid
+          AND command_id = ${commandId}::uuid AND actor_user_id = ${actor.userId}::uuid FOR UPDATE`,
+      );
+      if (!row) throw new VoiceDeviceError('COMMAND_ID_REUSED');
+      if (outcomeOf(row.result) !== 'PENDING') return row.result;
+      await tx.commandReceipt.update({ where: { id: row.id }, data: { result } });
       return result as Prisma.JsonValue;
     });
   }
@@ -575,6 +606,8 @@ export class VoiceDeviceStore {
       receipt.resourceId !== input.interactionId
     )
       throw new VoiceDeviceError('COMMAND_ID_REUSED');
+    // the same command is still waiting for its device: a retry must not send it twice
+    if (outcomeOf(receipt.result) === 'PENDING') throw new VoiceDeviceError('COMMAND_IN_PROGRESS');
     return { deviceId: '', replay: { commandId: input.commandId, result: receipt.result } };
   }
 
@@ -666,7 +699,6 @@ export class VoiceDeviceStore {
     deviceId: string,
     correlationId: string,
   ) {
-    await this.lockAgent(tx, actor);
     const leaseId = await this.attachedLease(tx, actor, deviceId);
     if (!leaseId) return;
     if (await this.busy(tx, actor)) return;

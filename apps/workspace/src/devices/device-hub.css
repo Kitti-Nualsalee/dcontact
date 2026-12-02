@@ -1,5 +1,5 @@
-/* #1100 Softphone control over the Device Hub — tokens only (`var(--dc-*)`), classes start with `aw-device` */
-.aw-device-list {
+/* #1100 Softphone control over the Device Hub — tokens only (`var(--dc-*)`), classes start with `aw-hub-device` (`aw-device` belongs to the Workspace stylesheet) */
+.aw-hub-device-list {
   display: grid;
   gap: var(--dc-space-2);
   margin: 0;
@@ -7,7 +7,7 @@
   list-style: none;
 }
 
-.aw-device {
+.aw-hub-device {
   display: grid;
   gap: var(--dc-space-2);
   padding: var(--dc-space-3);
@@ -16,11 +16,11 @@
   min-width: 0;
 }
 
-.aw-device-attached {
+.aw-hub-device-attached {
   background: var(--dc-surface-sunken);
 }
 
-.aw-device-head {
+.aw-hub-device-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -28,20 +28,34 @@
   min-width: 0;
 }
 
-.aw-device-name {
+.aw-hub-device-name {
   margin: 0;
   font-weight: var(--dc-weight-semibold);
   overflow-wrap: anywhere;
 }
 
-.aw-device-meta {
+.aw-hub-device-meta {
   margin: 0;
   font-size: var(--dc-text-sm);
   color: var(--dc-text-secondary);
 }
 
-.aw-device-actions {
+.aw-hub-device-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--dc-space-2);
+}
+
+.aw-hub-device-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-2);
+}
+
+/* the size of one device card, so the panel does not jump when the list arrives */
+.aw-hub-device-skeleton {
+  min-height: calc(var(--dc-space-8) * 2);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-sunken);
 }

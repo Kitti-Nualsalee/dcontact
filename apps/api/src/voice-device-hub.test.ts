@@ -26,7 +26,7 @@ class FakeStore {
   seenStatus: unknown[] = [];
   disconnects: string[] = [];
   attachedDeviceId: string | null = null;
-  recorded: Array<{ action: string; outcome: string }> = [];
+  recorded: Array<{ commandId: string; outcome: string }> = [];
   replay: unknown;
 
   async register(
@@ -79,8 +79,8 @@ class FakeStore {
     if (!this.attachedDeviceId) throw new VoiceDeviceError('DEVICE_NOT_ATTACHED');
     return { deviceId: this.attachedDeviceId };
   }
-  async recordCommand(_actor: unknown, input: { action: string }, result: { outcome: string }) {
-    this.recorded.push({ action: input.action, outcome: result.outcome });
+  async recordCommand(_actor: unknown, commandId: string, result: { outcome: string }) {
+    this.recorded.push({ commandId, outcome: result.outcome });
     return result;
   }
 }
@@ -222,10 +222,10 @@ test('a command sent on one instance reaches the device on another and the ack c
   const accepted = await b.hub.command(actor, { ...input, commandId: randomUUID() });
   assert.equal(accepted.outcome, 'APPLIED');
   assert.equal(sim.current().call, 'ACTIVE');
-  assert.deepEqual(store.recorded, [
-    { action: 'accept', outcome: 'REFUSED' },
-    { action: 'accept', outcome: 'APPLIED' },
-  ]);
+  assert.deepEqual(
+    store.recorded.map((row) => row.outcome),
+    ['REFUSED', 'APPLIED'],
+  );
   await sim.close();
 });
 

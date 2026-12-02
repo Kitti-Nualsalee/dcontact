@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import test, { type TestContext } from 'node:test';
-import { Module } from '@nestjs/common';
+import { ConflictException, Module } from '@nestjs/common';
 import { APP_GUARD, NestFactory } from '@nestjs/core';
 import { PrismaClient } from '@d-contact/db';
 import type { VerifiedOidcClaims } from '@d-contact/workspace-session';
@@ -70,8 +70,19 @@ async function setup(t: TestContext, enabled = true) {
       role: 'AGENT' as const,
     })),
   });
+  // the real service checks the attached device under the lease lock; this stand-in does the same check
   const credentials = {
-    issue: async (input: { workSessionLeaseId: string }) => ({ leaseId: input.workSessionLeaseId }),
+    issue: async (input: { workSessionLeaseId: string; voiceDeviceId?: string | null }) => {
+      const lease = await owner.agentWorkSessionLease.findUniqueOrThrow({
+        where: { id: input.workSessionLeaseId },
+        select: { voiceDeviceId: true },
+      });
+      if (input.voiceDeviceId !== undefined && lease.voiceDeviceId !== input.voiceDeviceId)
+        throw new ConflictException({
+          code: input.voiceDeviceId === null ? 'VOICE_DEVICE_ATTACHED' : 'DEVICE_NOT_ATTACHED',
+        });
+      return { leaseId: input.workSessionLeaseId };
+    },
   } as unknown as AgentSipCredentialService;
   const store = new VoiceDeviceStore(application, { sipCredentials: credentials });
   const hub = new VoiceDeviceHub(

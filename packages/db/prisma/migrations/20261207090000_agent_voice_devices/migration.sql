@@ -4,7 +4,7 @@
 CREATE TABLE agent_voice_devices (
   tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
   id uuid NOT NULL,
-  user_id uuid NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  user_id uuid NOT NULL,
   kind text NOT NULL,
   label text NOT NULL,
   app_version text NOT NULL,
@@ -18,6 +18,9 @@ CREATE TABLE agent_voice_devices (
   created_at timestamptz(3) NOT NULL DEFAULT clock_timestamp(),
   revoked_at timestamptz(3),
   CONSTRAINT agent_voice_devices_pkey PRIMARY KEY (tenant_id, id),
+  -- the owner must be a user of the same tenant
+  CONSTRAINT agent_voice_devices_user_fkey
+    FOREIGN KEY (tenant_id, user_id) REFERENCES users(tenant_id, id) ON DELETE RESTRICT,
   CONSTRAINT agent_voice_devices_values_check CHECK (
     kind IN ('desktop', 'mobile', 'chrome-extension', 'simulator')
     AND char_length(label) BETWEEN 1 AND 80
@@ -50,6 +53,8 @@ CREATE TABLE agent_voice_device_events (
   occurred_at timestamptz(3) NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT agent_voice_device_events_device_fkey
     FOREIGN KEY (tenant_id, device_id) REFERENCES agent_voice_devices(tenant_id, id) ON DELETE RESTRICT,
+  CONSTRAINT agent_voice_device_events_user_fkey
+    FOREIGN KEY (tenant_id, user_id) REFERENCES users(tenant_id, id) ON DELETE RESTRICT,
   CONSTRAINT agent_voice_device_events_values_check CHECK (
     action IN ('REGISTERED', 'ATTACHED', 'SWITCHED', 'DETACHED', 'LOST', 'REVOKED', 'COMMAND_SENT')
     AND (command IS NULL) = (action <> 'COMMAND_SENT')

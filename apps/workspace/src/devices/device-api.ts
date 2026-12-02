@@ -115,9 +115,16 @@ export function deviceCallActions(
   };
 }
 
-/** the device can carry calls: online, SIP registered and a ready microphone */
-export function deviceReady(device: VoiceDevice | undefined): boolean {
-  return Boolean(
-    device?.online && device.status?.sip === 'REGISTERED' && device.status.microphone === 'READY',
-  );
+export type DeviceReadiness = 'NONE' | 'READY' | 'NOT_READY';
+
+/** whether the attached device can carry calls, and the first thing to fix when it cannot */
+export function deviceReadiness(device: VoiceDevice | undefined): {
+  state: DeviceReadiness;
+  reason?: 'OFFLINE' | 'SIP' | 'MICROPHONE';
+} {
+  if (!device) return { state: 'NONE' };
+  if (!device.online || !device.status) return { state: 'NOT_READY', reason: 'OFFLINE' };
+  if (device.status.sip !== 'REGISTERED') return { state: 'NOT_READY', reason: 'SIP' };
+  if (device.status.microphone !== 'READY') return { state: 'NOT_READY', reason: 'MICROPHONE' };
+  return { state: 'READY' };
 }

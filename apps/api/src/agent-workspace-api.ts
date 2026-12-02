@@ -624,24 +624,12 @@ export class AgentWorkspaceController {
   ) {
     const actor = identity(request);
     const leaseId = requiredUuid(workSessionLeaseId ?? '', 'x-work-session-lease-id');
-    // #1100: the attached voice device holds the audio of this lease and gets the credential through the Device Hub
-    const attached = await withTenantDatabaseTransaction(this.database, actor.tenantId, (tx) =>
-      tx.agentWorkSessionLease.findFirst({
-        where: {
-          id: leaseId,
-          tenantId: actor.tenantId,
-          userId: actor.userId,
-          releasedAt: null,
-          voiceDeviceId: { not: null },
-        },
-        select: { id: true },
-      }),
-    );
-    if (attached) throw new ConflictException({ code: 'VOICE_DEVICE_ATTACHED' });
+    // #1100: while a voice device is attached it holds the audio and gets the credential through the Device Hub
     return this.sipCredentialsService.issue({
       tenantId: actor.tenantId,
       userId: actor.userId,
       workSessionLeaseId: leaseId,
+      voiceDeviceId: null,
     });
   }
 }
