@@ -35,3 +35,55 @@ test('an allowed origin is one exact https host, so it can never widen or break 
   ])
     assert.throws(() => normalizeWebchatOrigin(origin), WebchatError, origin);
 });
+
+test('polling chat state is limited per address, so made-up session ids cannot each reach the database', async () => {
+  const { WebchatPublicController } = await import('./webchat-public-api.js');
+  let reached = 0;
+  const service = {
+    sessionState: async () => {
+      reached += 1;
+      return { messages: [] };
+    },
+  };
+  const controller = new WebchatPublicController(service as never, '/nonexistent');
+  const tenantId = '2da57d31-e7fd-44c2-81bb-c364fab9abcb';
+  const request = (address: string) =>
+    ({ headers: { 'x-forwarded-for': address }, socket: {}, once: () => undefined }) as never;
+  const response = { setHeader: () => undefined } as never;
+  const sessionId = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+
+  for (let index = 0; index < 600; index += 1)
+    await controller.state(
+      request('203.0.113.7'),
+      response,
+      tenantId,
+      sessionId(index),
+      undefined,
+      undefined,
+      undefined,
+    );
+  await assert.rejects(
+    controller.state(
+      request('203.0.113.7'),
+      response,
+      tenantId,
+      sessionId(600),
+      undefined,
+      undefined,
+      undefined,
+    ),
+    (error: unknown) => (error as { getStatus?: () => number }).getStatus?.() === 429,
+  );
+  assert.equal(reached, 600);
+
+  await controller.state(
+    request('203.0.113.8'),
+    response,
+    tenantId,
+    sessionId(601),
+    undefined,
+    undefined,
+    undefined,
+  );
+  assert.equal(reached, 601);
+});

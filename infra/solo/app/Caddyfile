@@ -10,13 +10,20 @@
 	}
 }
 
-# Public entry for the real LINE platform through the Cloudflare Tunnel (line-tunnel profile). Not published on the host:
-# only the line-tunnel container reaches it inside the compose network. Everything except the webhook answers 404
+# Public entry through the Cloudflare Tunnel (line-tunnel profile): the real LINE webhook and the public Web Chat paths.
+# Not published on the host: only the line-tunnel container reaches it inside the compose network. Everything else answers 404
 :8091 {
 	header {
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
 		-Server
+	}
+
+	# The matchers below see the cleaned path but reverse_proxy forwards the raw one, so refuse any raw path
+	# that cleaning would change (encoded bytes, dot segments, doubled or back slashes) before matching
+	@rawPathUnsafe vars_regexp {http.request.orig_uri} ^[^?]*(%|/\.|//|\\)
+	handle @rawPathUnsafe {
+		respond 404
 	}
 
 	@lineWebhook {
@@ -32,6 +39,62 @@
 		reverse_proxy api:3000 {
 			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
 		}
+	}
+	# Web Chat for visitors (#1044): only what the loader and the chat frame call, never the Admin or Agent API
+	@webchatAsset {
+		method GET HEAD
+		path /api/v1/webchat/widget.js /api/v1/webchat/frame.js /api/v1/webchat/frame.css /api/v1/webchat/demo.js /api/v1/webchat/frame /api/v1/webchat/demo
+	}
+	@webchatPublicRead {
+		method GET HEAD
+		path_regexp ^/api/v1/webchat/public/[0-9a-fA-F-]{36}/(?:[0-9a-fA-F-]{36}/(?:embed|bootstrap)|sessions/[0-9a-fA-F-]{36})$
+	}
+	@webchatPublicWrite {
+		method POST
+		path_regexp ^/api/v1/webchat/public/[0-9a-fA-F-]{36}/(?:[0-9a-fA-F-]{36}/sessions|sessions/[0-9a-fA-F-]{36}/(?:messages|end))$
+	}
+	handle @webchatAsset {
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
+	}
+	handle @webchatPublicRead {
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
+	}
+	handle @webchatPublicWrite {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+
+# Demo website for Web Chat through the same tunnel: a page of a made-up company on its own host that embeds the widget
+# from SOLO_DEMO_CHAT_ORIGIN, the way a tenant's site would. Static, no API behind it. Not published on the host
+:8092 {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Content-Security-Policy "default-src 'none'; script-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; connect-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; frame-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		-Server
+	}
+
+	@index {
+		method GET HEAD
+		path /
+	}
+	handle @index {
+		root * /srv/demo-site
+		rewrite * /index.html
+		templates
+		file_server
 	}
 	handle {
 		respond 404

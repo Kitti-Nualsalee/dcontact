@@ -278,8 +278,8 @@ services:
     <<: *service
     # Cloudflare Tunnel that lets the real LINE platform reach the webhook while Solo stays on 192.168.31.x
     # cloudflared dials out to Cloudflare (TCP 443 with http2); nothing is published on the host
-    # The tunnel's public hostname must point at http://web:8091, the Caddy listener that serves only
-    # POST /api/v1/line/webhook/*. cloudflared sits alone on the line-edge network with web, so even a wrong
+    # The tunnel's public hostnames point at http://web:8091, the Caddy listener that serves only the LINE webhook
+    # and the public Web Chat paths, and at http://web:8092, the static Web Chat demo site. cloudflared sits alone on the line-edge network with web, so even a wrong
     # service URL in the Cloudflare dashboard (api:3000, keycloak:8080, redis) cannot reach anything but Caddy,
     # and web:8080 answers 403 to anything that is not the voice VM
     # Behind the `line-tunnel` profile: add it to COMPOSE_PROFILES in solo.env. How to: docs/solo-uat.md, section LINE
@@ -310,6 +310,10 @@ services:
       # QM hosts: when unset, use .invalid names that no request matches
       SOLO_MEDIA_HOST: ${SOLO_MEDIA_HOST:-media.invalid}
       SOLO_ASR_HOST: ${SOLO_ASR_HOST:-asr.invalid}
+      # Web Chat demo site (:8092, line-tunnel): the public chat origin and the widget it embeds; empty draws no widget
+      SOLO_DEMO_CHAT_ORIGIN: ${SOLO_DEMO_CHAT_ORIGIN:-}
+      SOLO_DEMO_WEBCHAT_TENANT: ${SOLO_DEMO_WEBCHAT_TENANT:-}
+      SOLO_DEMO_WEBCHAT_WIDGET: ${SOLO_DEMO_WEBCHAT_WIDGET:-}
     cap_drop:
       - ALL
     mem_limit: 128m
@@ -317,6 +321,7 @@ services:
       - '${SOLO_APP_IP:?SOLO_APP_IP is required}:8080:8080'
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./demo-site:/srv/demo-site:ro
     networks:
       - default
       - line-edge

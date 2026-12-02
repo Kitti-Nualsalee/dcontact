@@ -1,0 +1,183 @@
+<!doctype html>
+<!--
+  Demo website for D-Contact Web Chat on UAT Solo (served by Caddy :8092 with the templates directive).
+  A made-up company, so the widget can be shown embedded on a site other than D-Contact's own origin.
+  The widget values come from solo.env: SOLO_DEMO_CHAT_ORIGIN, SOLO_DEMO_WEBCHAT_TENANT, SOLO_DEMO_WEBCHAT_WIDGET.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex,nofollow" />
+    <title>Lumen Home Services (demo)</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --ink: #1d2433;
+        --muted: #5b6577;
+        --line: #e3e7ee;
+        --surface: #ffffff;
+        --tint: #f4f6fa;
+        --accent: #2457d6;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --ink: #e9edf5;
+          --muted: #a3adbf;
+          --line: #2c3444;
+          --surface: #151a24;
+          --tint: #1b2130;
+          --accent: #7ea2ff;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          16px/1.6 system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif;
+        color: var(--ink);
+        background: var(--surface);
+      }
+      .banner {
+        padding: 8px 24px;
+        font-size: 13px;
+        color: var(--muted);
+        background: var(--tint);
+        border-bottom: 1px solid var(--line);
+        text-align: center;
+      }
+      header,
+      main,
+      footer {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 0 24px;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 72px;
+      }
+      .brand {
+        font-weight: 700;
+        font-size: 20px;
+        letter-spacing: -0.01em;
+      }
+      nav {
+        display: flex;
+        gap: 24px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+      .hero {
+        padding: 72px 0 56px;
+        max-width: 640px;
+      }
+      h1 {
+        font-size: clamp(32px, 5vw, 48px);
+        line-height: 1.15;
+        letter-spacing: -0.02em;
+        margin: 0 0 16px;
+      }
+      .lead {
+        font-size: 18px;
+        color: var(--muted);
+        margin: 0 0 28px;
+      }
+      .hint {
+        display: inline-block;
+        padding: 10px 16px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+      .hint strong {
+        color: var(--accent);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 16px;
+        padding-bottom: 72px;
+      }
+      .card {
+        padding: 20px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--tint);
+      }
+      .card h2 {
+        font-size: 17px;
+        margin: 0 0 6px;
+      }
+      .card p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 15px;
+      }
+      footer {
+        padding-top: 24px;
+        padding-bottom: 48px;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="banner">Demo site for D-Contact Web Chat. The company below is fictional.</div>
+    <header>
+      <div class="brand">Lumen Home Services</div>
+      <nav aria-label="Main">
+        <span>Plans</span>
+        <span>Repairs</span>
+        <span>Support</span>
+      </nav>
+    </header>
+    <main>
+      <section class="hero">
+        <h1>Home repairs, booked in minutes</h1>
+        <p class="lead">
+          Plumbing, electrical and air-conditioning visits from vetted technicians, with a fixed
+          price before anyone arrives.
+        </p>
+        <p class="hint">
+          Questions? Use the <strong>chat button</strong> at the bottom right to talk to our team.
+        </p>
+      </section>
+      <section class="grid" aria-label="Services">
+        <div class="card">
+          <h2>Same-day visits</h2>
+          <p>Book before noon and a technician comes the same day in most areas.</p>
+        </div>
+        <div class="card">
+          <h2>Fixed prices</h2>
+          <p>See the price for common jobs up front. No surprise call-out fees.</p>
+        </div>
+        <div class="card">
+          <h2>90-day guarantee</h2>
+          <p>If the same problem comes back within 90 days, the return visit is free.</p>
+        </div>
+      </section>
+    </main>
+    <footer>
+      Lumen Home Services is a made-up company used to demonstrate an embedded chat widget.
+    </footer>
+    {{- $origin := env "SOLO_DEMO_CHAT_ORIGIN" }} {{- $tenant := env "SOLO_DEMO_WEBCHAT_TENANT" }}
+    {{- $widget := env "SOLO_DEMO_WEBCHAT_WIDGET" }} {{- if and $origin $tenant $widget }}
+    <script
+      src="{{ $origin }}/api/v1/webchat/widget.js"
+      data-tenant="{{ $tenant }}"
+      data-widget="{{ $widget }}"
+      async
+    ></script>
+    {{- end }}
+  </body>
+</html>

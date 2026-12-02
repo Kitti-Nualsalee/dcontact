@@ -360,6 +360,9 @@ export class WebchatPublicController {
   ) {
     return webchatMapped(response, async () => {
       ids(tenantId, sessionId, 'SESSION_INVALID');
+      // per address first: the session key is chosen by the caller, so a flood of made-up ids would
+      // otherwise pass and open a tenant transaction each. A long poll per open chat is far below this
+      this.limit(`state-address:${clientAddress(request)}`, 600);
       this.limit(`state:${tenantId}:${sessionId}`, 120);
       const abort = new AbortController();
       request.once('close', () => abort.abort());

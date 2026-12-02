@@ -320,6 +320,16 @@ cmd_app() {
   if line_tunnel_enabled; then
     grep -qE '^CLOUDFLARE_TUNNEL_TOKEN=.+' "$SOLO_ENV" || fail "COMPOSE_PROFILES has line-tunnel but CLOUDFLARE_TUNNEL_TOKEN is empty"
   fi
+  # The demo site writes these into HTML through Caddy templates: accept only the exact shapes
+  local demo_origin demo_tenant demo_widget uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+  demo_origin="$(env_value SOLO_DEMO_CHAT_ORIGIN)"
+  demo_tenant="$(env_value SOLO_DEMO_WEBCHAT_TENANT)"
+  demo_widget="$(env_value SOLO_DEMO_WEBCHAT_WIDGET)"
+  [[ -z "$demo_origin" || "$demo_origin" =~ ^https://[a-z0-9.-]+$ ]] || fail "SOLO_DEMO_CHAT_ORIGIN must be https://<host> without a path"
+  [[ -z "$demo_tenant" || "$demo_tenant" =~ $uuid ]] || fail "SOLO_DEMO_WEBCHAT_TENANT must be a lowercase UUID"
+  [[ -z "$demo_widget" || "$demo_widget" =~ $uuid ]] || fail "SOLO_DEMO_WEBCHAT_WIDGET must be a lowercase UUID"
+  [[ -z "$demo_origin$demo_tenant$demo_widget" || ( -n "$demo_origin" && -n "$demo_tenant" && -n "$demo_widget" ) ]] ||
+    fail "set SOLO_DEMO_CHAT_ORIGIN, SOLO_DEMO_WEBCHAT_TENANT and SOLO_DEMO_WEBCHAT_WIDGET together, or none of them"
   [[ "$IMAGE_TAG" != dev ]] || log "SOLO_IMAGE_TAG=dev (not built with this script yet)"
   prepare_remote_dir "$APP_IP" app
   local work
@@ -327,8 +337,9 @@ cmd_app() {
   mkdir -p "$work/keycloak-import"
   node "$ROOT/infra/solo/bin/render-realm.mjs" "$CONSOLE_HOST" "$WORKSPACE_HOST" >"$work/keycloak-import/realm-dcontact.json"
   cp "$ROOT/infra/solo/app/docker-compose.yml" "$ROOT/infra/solo/app/Caddyfile" "$work/"
+  cp -R "$ROOT/infra/solo/app/demo-site" "$work/"
   cp "$SOLO_ENV" "$work/solo.env"
-  ( cd "$work" && COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -cf - . ) | remote "$APP_IP" "tar -xf - -C $REMOTE_ROOT/app && chmod 600 $REMOTE_ROOT/app/solo.env && chmod 755 $REMOTE_ROOT/app/keycloak-import && chmod 644 $REMOTE_ROOT/app/keycloak-import/realm-dcontact.json $REMOTE_ROOT/app/Caddyfile"
+  ( cd "$work" && COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -cf - . ) | remote "$APP_IP" "tar -xf - -C $REMOTE_ROOT/app && chmod 600 $REMOTE_ROOT/app/solo.env && chmod 755 $REMOTE_ROOT/app/keycloak-import && chmod 644 $REMOTE_ROOT/app/keycloak-import/realm-dcontact.json $REMOTE_ROOT/app/Caddyfile && chmod -R a+rX $REMOTE_ROOT/app/demo-site"
   rm -rf "$work"
   # Telephony reads recordings from the voice VM over NFS
   export_recordings
