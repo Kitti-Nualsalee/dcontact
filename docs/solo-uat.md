@@ -179,6 +179,25 @@ service `qm` ใน `infra/solo/app/docker-compose.yml` รัน `apps/qm` (`/a
 - ชุดทดลองทั้งเส้น `apps/workspace/e2e-real/webchat-trial.spec.ts` รันกับ Solo ได้โดยตั้ง `WEBCHAT_TRIAL_WORKSPACE`, `WEBCHAT_TRIAL_CONSOLE`, `WEBCHAT_TRIAL_ADMIN_PASSWORD`, `WEBCHAT_TRIAL_AGENT_PASSWORD` (อ่านจาก `solo.env` ห้ามพิมพ์ออกจอ) และ `WEBCHAT_TRIAL_HOST_RULES="MAP dcontact-solo-uat.osd.co.th 192.168.31.206, MAP dcontact-solo-workspace-uat.osd.co.th 192.168.31.206"` แล้วรัน `pnpm exec playwright test -c playwright.webchat-trial.config.ts` ใน `apps/workspace` ชุดนี้เพิ่ม `http://127.0.0.1:8899` ในโดเมนที่อนุญาตของ tenant demo
 - ปิดได้ด้วย `WEBCHAT=off` แล้วรัน `app` ให้ Agent ปิดและบันทึกผลแชทที่ค้างก่อน มิฉะนั้น Agent ที่ถือห้องจะติดสถานะของแชทและไม่ได้รับสายจนเปิดกลับ ([webchat.md](webchat.md#ข้อจำกัดของรอบแรก))
 
+### Web Chat และเว็บ demo จากอินเทอร์เน็ตผ่าน Cloudflare Tunnel
+
+ใช้ tunnel ตัวเดียวกับ LINE จริง ([LINE จริงผ่าน Cloudflare Tunnel](#line-จริงผ่าน-cloudflare-tunnel)) ต้องเปิด profile `line-tunnel` อยู่แล้ว เพิ่ม Published application ใน tunnel อีกสองชื่อ:
+
+| hostname ตัวอย่าง | service | สิ่งที่เปิด |
+| --- | --- | --- |
+| `chat.secodev.app` | `HTTP` → `web:8091` | เฉพาะ path ที่ widget เรียก: `widget.js`, `frame.js`, `frame.css`, `demo.js`, `frame`, `demo` (GET) และ `public/<tenant>/<widget>/embed\|bootstrap\|sessions`, `public/<tenant>/sessions/<session>[/messages\|/end]` (GET/POST, body ไม่เกิน 64KB) |
+| `demo.secodev.app` | `HTTP` → `web:8092` | หน้าเว็บของบริษัทสมมุติ (`infra/solo/app/demo-site/index.html`) ที่ฝัง widget จาก `chat.secodev.app` ไม่มี API ข้างหลัง |
+
+API ของ Admin (`/api/v1/webchat/widget`), ของ Agent และ path อื่นทั้งหมดตอบ 404 จาก Caddy ส่วน `X-Forwarded-For` ตั้งจาก `Cf-Connecting-Ip` ให้ rate limit ของ widget นับตาม IP ผู้เยี่ยมชมจริง
+
+1. ใน tunnel → Routes → Add route → Published application เพิ่มสองชื่อตามตาราง เว้น path ว่าง
+2. ใน `solo.env` ตั้ง `SOLO_DEMO_CHAT_ORIGIN=https://chat.secodev.app`, `SOLO_DEMO_WEBCHAT_TENANT=<tenant id>` และ `SOLO_DEMO_WEBCHAT_WIDGET=<widget id>` (ดูได้จากโค้ดฝังในหน้าตั้งค่า Web Chat ของ Console) ขั้น `app` ตรวจรูปแบบค่าเหล่านี้ก่อน เพราะ Caddy เขียนลง HTML ถ้าว่าง หน้า demo ไม่วาด widget
+3. Admin ของ tenant เพิ่ม `https://demo.secodev.app` ในโดเมนที่อนุญาตของ widget (Console **การเชื่อมต่อ → ช่องทางลูกค้า → Web Chat**) ไม่เช่นนั้นตัวโหลดไม่วาดปุ่ม และหน้าต่างแชทถูก `frame-ancestors` บล็อก
+4. รัน `app` แล้วเปิด `https://demo.secodev.app/` จากเครื่องใดก็ได้ ปุ่มแชทอยู่มุมขวาล่าง หน้าทดลองในตัว `https://chat.secodev.app/api/v1/webchat/demo?tenant=<tenant id>&widget=<widget id>` ก็ใช้ได้โดยไม่ต้องเพิ่มโดเมน
+
+- เว็บจริงของลูกค้าฝังด้วย `<script src="https://chat.secodev.app/api/v1/webchat/widget.js" ...>` และเพิ่ม origin ของเว็บนั้นในโดเมนที่อนุญาต
+- ปิดเฉพาะ Web Chat ภายนอก: ลบสอง route ใน Cloudflare (LINE ยังทำงาน) ปิดทั้งหมด: เอา `line-tunnel` ออกจาก `COMPOSE_PROFILES`
+
 ## Journey (#1067)
 
 service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` อยู่หลัง compose profile `journey` (image `services` เดียวกับ API) รายละเอียดการทำงานอยู่ใน [journey-round-one.md](journey-round-one.md)
