@@ -328,6 +328,8 @@ cmd_app() {
   [[ -z "$demo_origin" || "$demo_origin" =~ ^https://[a-z0-9.-]+$ ]] || fail "SOLO_DEMO_CHAT_ORIGIN must be https://<host> without a path"
   [[ -z "$demo_tenant" || "$demo_tenant" =~ $uuid ]] || fail "SOLO_DEMO_WEBCHAT_TENANT must be a lowercase UUID"
   [[ -z "$demo_widget" || "$demo_widget" =~ $uuid ]] || fail "SOLO_DEMO_WEBCHAT_WIDGET must be a lowercase UUID"
+  [[ -z "$demo_origin$demo_tenant$demo_widget" || ( -n "$demo_origin" && -n "$demo_tenant" && -n "$demo_widget" ) ]] ||
+    fail "set SOLO_DEMO_CHAT_ORIGIN, SOLO_DEMO_WEBCHAT_TENANT and SOLO_DEMO_WEBCHAT_WIDGET together, or none of them"
   [[ "$IMAGE_TAG" != dev ]] || log "SOLO_IMAGE_TAG=dev (not built with this script yet)"
   prepare_remote_dir "$APP_IP" app
   local work

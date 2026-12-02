@@ -19,6 +19,13 @@
 		-Server
 	}
 
+	# The matchers below see the cleaned path but reverse_proxy forwards the raw one, so refuse any raw path
+	# that cleaning would change (encoded bytes, dot segments, doubled or back slashes) before matching
+	@rawPathUnsafe vars_regexp {http.request.orig_uri} ^[^?]*(%|/\.|//|\\)
+	handle @rawPathUnsafe {
+		respond 404
+	}
+
 	@lineWebhook {
 		method POST
 		path_regexp ^/api/v1/line/webhook/[0-9a-fA-F-]{36}/[0-9a-fA-F-]{36}$
@@ -38,16 +45,25 @@
 		method GET HEAD
 		path /api/v1/webchat/widget.js /api/v1/webchat/frame.js /api/v1/webchat/frame.css /api/v1/webchat/demo.js /api/v1/webchat/frame /api/v1/webchat/demo
 	}
-	@webchatPublic {
-		method GET POST
-		path_regexp ^/api/v1/webchat/public/[0-9a-fA-F-]{36}/(?:[0-9a-fA-F-]{36}/(?:embed|bootstrap|sessions)|sessions/[0-9a-fA-F-]{36}(?:/messages|/end)?)$
+	@webchatPublicRead {
+		method GET HEAD
+		path_regexp ^/api/v1/webchat/public/[0-9a-fA-F-]{36}/(?:[0-9a-fA-F-]{36}/(?:embed|bootstrap)|sessions/[0-9a-fA-F-]{36})$
+	}
+	@webchatPublicWrite {
+		method POST
+		path_regexp ^/api/v1/webchat/public/[0-9a-fA-F-]{36}/(?:[0-9a-fA-F-]{36}/sessions|sessions/[0-9a-fA-F-]{36}/(?:messages|end))$
 	}
 	handle @webchatAsset {
 		reverse_proxy api:3000 {
 			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
 		}
 	}
-	handle @webchatPublic {
+	handle @webchatPublicRead {
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
+	}
+	handle @webchatPublicWrite {
 		request_body {
 			max_size 64KB
 		}

@@ -188,13 +188,16 @@ service `qm` ใน `infra/solo/app/docker-compose.yml` รัน `apps/qm` (`/a
 | `chat.secodev.app` | `HTTP` → `web:8091` | เฉพาะ path ที่ widget เรียก: `widget.js`, `frame.js`, `frame.css`, `demo.js`, `frame`, `demo` (GET) และ `public/<tenant>/<widget>/embed\|bootstrap\|sessions`, `public/<tenant>/sessions/<session>[/messages\|/end]` (GET/POST, body ไม่เกิน 64KB) |
 | `demo.secodev.app` | `HTTP` → `web:8092` | หน้าเว็บของบริษัทสมมุติ (`infra/solo/app/demo-site/index.html`) ที่ฝัง widget จาก `chat.secodev.app` ไม่มี API ข้างหลัง |
 
-API ของ Admin (`/api/v1/webchat/widget`), ของ Agent และ path อื่นทั้งหมดตอบ 404 จาก Caddy ส่วน `X-Forwarded-For` ตั้งจาก `Cf-Connecting-Ip` ให้ rate limit ของ widget นับตาม IP ผู้เยี่ยมชมจริง
+API ของ Admin (`/api/v1/webchat/widget`), ของ Agent, path อื่น และ path ดิบที่มี `%`, `/.`, `//` หรือ `\` ตอบ 404 จาก Caddy ส่วน `X-Forwarded-For` ตั้งจาก `Cf-Connecting-Ip` ให้ rate limit ของ widget นับตาม IP ผู้เยี่ยมชมจริง
 
 1. ใน tunnel → Routes → Add route → Published application เพิ่มสองชื่อตามตาราง เว้น path ว่าง
 2. ใน `solo.env` ตั้ง `SOLO_DEMO_CHAT_ORIGIN=https://chat.secodev.app`, `SOLO_DEMO_WEBCHAT_TENANT=<tenant id>` และ `SOLO_DEMO_WEBCHAT_WIDGET=<widget id>` (ดูได้จากโค้ดฝังในหน้าตั้งค่า Web Chat ของ Console) ขั้น `app` ตรวจรูปแบบค่าเหล่านี้ก่อน เพราะ Caddy เขียนลง HTML ถ้าว่าง หน้า demo ไม่วาด widget
 3. Admin ของ tenant เพิ่ม `https://demo.secodev.app` ในโดเมนที่อนุญาตของ widget (Console **การเชื่อมต่อ → ช่องทางลูกค้า → Web Chat**) ไม่เช่นนั้นตัวโหลดไม่วาดปุ่ม และหน้าต่างแชทถูก `frame-ancestors` บล็อก
 4. รัน `app` แล้วเปิด `https://demo.secodev.app/` จากเครื่องใดก็ได้ ปุ่มแชทอยู่มุมขวาล่าง หน้าทดลองในตัว `https://chat.secodev.app/api/v1/webchat/demo?tenant=<tenant id>&widget=<widget id>` ก็ใช้ได้โดยไม่ต้องเพิ่มโดเมน
 
+- ใน zone `secodev.app` ให้ปิด Rocket Loader และ Email Obfuscation ของ `demo.` และไม่ตั้ง challenge (Bot Fight Mode, กฎ WAF แบบ challenge) กับ `chat.` เพราะ CSP ของหน้า demo บล็อก script ที่ Cloudflare แทรก และตัวโหลดเรียก `embed` ข้าม origin จึงอ่านหน้า challenge ไม่ได้ ปุ่มแชทจะไม่ขึ้นโดยไม่มีข้อความ
+- rate limit ของ API นับตาม IP ทั้งค่า ผู้ที่หมุน IPv6 ใน /64 เดียวกันข้ามได้ ถ้าเปิด demo นาน ให้ตั้ง rate limiting rule ของ Cloudflare บน `chat.` เพิ่ม
+- `Access-Control-Allow-Origin` ของคำตอบส่วนใหญ่ยังเป็น workspace host (ค่า CORS ของ API ทั้งตัว) จึงเห็นชื่อ host ภายในได้ ไม่กระทบการทำงานของ widget
 - เว็บจริงของลูกค้าฝังด้วย `<script src="https://chat.secodev.app/api/v1/webchat/widget.js" ...>` และเพิ่ม origin ของเว็บนั้นในโดเมนที่อนุญาต
 - ปิดเฉพาะ Web Chat ภายนอก: ลบสอง route ใน Cloudflare (LINE ยังทำงาน) ปิดทั้งหมด: เอา `line-tunnel` ออกจาก `COMPOSE_PROFILES`
 
