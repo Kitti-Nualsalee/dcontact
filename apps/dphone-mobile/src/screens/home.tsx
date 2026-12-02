@@ -66,6 +66,8 @@ function StatusLine(props: {
 }
 
 export function HomeTab(props: {
+  /** this phone holds the work session: the Agent's state is on the work card above */
+  workingHere?: boolean;
   snapshot: DeviceSnapshot;
   deviceLabel: string;
   log: readonly CallRecord[];
@@ -117,7 +119,9 @@ export function HomeTab(props: {
           </Text>
           <Text style={{ fontSize: font.base, color: state.ready ? c.readyFg : c.muted }}>
             {state.ready
-              ? t('home.readyHint')
+              ? props.workingHere
+                ? t('home.readyHintHere')
+                : t('home.readyHint')
               : t(state.reason as 'attach.notAttached', { label: props.deviceLabel })}
           </Text>
         </View>

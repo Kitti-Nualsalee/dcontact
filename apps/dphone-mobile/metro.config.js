@@ -1,6 +1,6 @@
 /**
  * Metro for D-Phone mobile (#1108). The app is outside the pnpm workspace (own lockfile, Node 22) and reads two
- * shared sources directly: the device client/protocol and the design tokens.
+ * shared sources directly: the device client/protocol, the design tokens and Workspace's work session client.
  */
 const path = require('node:path');
 const { getDefaultConfig } = require('expo/metro-config');
@@ -9,6 +9,8 @@ const root = path.resolve(__dirname, '../..');
 const shared = [
   path.join(root, 'packages/device-protocol/src'),
   path.join(root, 'packages/ui/src'),
+  // the work session lease client of Workspace (#1115); it imports nothing
+  path.join(root, 'apps/workspace/src'),
 ];
 
 const config = getDefaultConfig(__dirname);

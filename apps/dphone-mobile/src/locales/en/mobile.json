@@ -100,7 +100,8 @@
     "tonesSent": "Digits sent {{tones}}",
     "dtmfFailed": "The digit was not sent. Press it again.",
     "incomingFrom": "Incoming call from {{name}}",
-    "muteSwitch": "Mute"
+    "muteSwitch": "Mute",
+    "wrapupHere": "After the call, wrap up on this phone"
   },
   "settings": {
     "language": "Language",
@@ -155,7 +156,8 @@
     "answered": "Answered",
     "average": "Average talk",
     "missed": "Missed",
-    "device": "Device status"
+    "device": "Device status",
+    "readyHintHere": "The phone line of this phone is registered"
   },
   "chat": {
     "title": "Internal chat is not on the phone yet",
@@ -188,5 +190,75 @@
       "declined": "Declined"
     },
     "declined": "Declined"
+  },
+  "shift": {
+    "notStarted": "Not taking work on this phone",
+    "notStartedBody": "Start to take calls with this phone, without Workspace on a computer",
+    "start": "Start work on this phone",
+    "heldElsewhere": "Working in {{place}}",
+    "places": {
+      "workspace": "Workspace on a computer",
+      "dphone": "another D-Phone",
+      "embedded": "a system that embeds Workspace"
+    },
+    "moveHere": "Move work to this phone",
+    "moveBody": "You can take calls on this phone instead. {{place}} stops taking new calls.",
+    "moveConfirm": "Work moves from {{place}} to this phone. It stops taking new calls at once.",
+    "moveBusy": "You can move work when the call or wrap-up there ends",
+    "checking": "Checking",
+    "error": "Cannot reach the server. Trying again by itself.",
+    "loss": {
+      "takeover": "Work moved to another place",
+      "expired": "Work stopped because the connection dropped. You can start again.",
+      "auth_revoked": "Your sign-in expired",
+      "released": "Stopped work on this phone"
+    },
+    "rejection": {
+      "busy": "Cannot move: a call or wrap-up is still open there",
+      "changed": "Work moved meanwhile. Check again before moving.",
+      "failed": "Could not move work. Try again."
+    },
+    "working": "Working on this phone",
+    "states": {
+      "AVAILABLE": "Ready for calls",
+      "BREAK": "Not ready",
+      "OFFLINE": "Offline",
+      "RESERVED": "Call coming in",
+      "BUSY": "On a call",
+      "ACW": "After call"
+    },
+    "stateWithReason": "Not ready · {{reason}}",
+    "changeState": "Change",
+    "stateSheet": "My status",
+    "done": "Close",
+    "stopWork": "Stop work on this phone",
+    "stopConfirm": "This phone stops taking new calls. You can start again later.",
+    "stopBusy": "You can stop when no call or wrap-up is open",
+    "errors": {
+      "VOICE_DEVICE_NOT_READY": "This phone is not ready yet. Wait until the phone line is registered and the microphone is ready.",
+      "AGENT_SIP_NOT_READY": "The phone line of this phone is not registered yet. Wait a moment and try again.",
+      "WORK_SESSION_BUSY": "You can change your status after the call and wrap-up",
+      "WORK_SESSION_CHANGED": "Work moved to another place",
+      "NOT_READY_REASON_INACTIVE": "This reason was turned off. Choose another one.",
+      "VOICE_DEVICE_BUSY": "This phone cannot be used during a call",
+      "DEVICE_OFFLINE": "This phone is not connected to D-Contact yet",
+      "default": "That did not work. Try again."
+    }
+  },
+  "wrapup": {
+    "title": "Wrap-up",
+    "ended": "Call ended",
+    "outcome": "Outcome",
+    "CUSTOMER_ASSISTED": "Customer helped",
+    "FOLLOW_UP_REQUIRED": "Follow-up needed",
+    "note": "Summary note",
+    "notePlaceholder": "A short summary of the call",
+    "noteCount": "{{count}} / 2,000 characters",
+    "noteRule": "Required, 1–2,000 characters",
+    "save": "Save",
+    "saving": "Saving",
+    "failed": "Could not save. Try again.",
+    "notice": "No new call comes until you save",
+    "inWorkspace": "Wrap up this call in Workspace on a computer: this system still uses the earlier wrap-up."
   }
 }

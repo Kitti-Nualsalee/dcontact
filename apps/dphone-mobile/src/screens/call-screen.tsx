@@ -82,6 +82,8 @@ export function CallScreen(props: {
   onDecline(): void;
   onHangUp(): void;
   onMute(): void;
+  /** this phone holds the work session: the wrap-up follows here, not in Workspace */
+  wrapupHere?: boolean;
   /** resolves false when the tone was not sent */
   onDtmf(tone: string): Promise<boolean>;
 }) {
@@ -333,7 +335,7 @@ export function CallScreen(props: {
           {keypad ? <View style={{ minWidth: 72 }} /> : null}
         </View>
         <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>
-          {t('call.wrapupInWorkspace')}
+          {props.wrapupHere ? t('call.wrapupHere') : t('call.wrapupInWorkspace')}
         </Text>
       </View>
     </View>

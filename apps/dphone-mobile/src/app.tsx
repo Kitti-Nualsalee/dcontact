@@ -41,6 +41,8 @@ import { CallScreen } from './screens/call-screen';
 import { HomeTab } from './screens/home';
 import { PhoneTab } from './screens/phone-tab';
 import { SettingsTab } from './screens/settings';
+import { stateTone, WorkCard } from './screens/work-card';
+import { WrapupScreen } from './screens/wrapup-screen';
 import { MobileSession, type SessionUser } from './session';
 import {
   hubUrl,
@@ -51,6 +53,7 @@ import {
 } from './setup-code';
 import { MobileSipTransport } from './sip-transport';
 import { MobileStorage } from './storage';
+import { useWork } from './use-work';
 import { Icon, type IconName } from './ui/icons';
 import {
   Avatar,
@@ -408,6 +411,17 @@ function Phone(props: {
   const leaving = useRef(false);
   const [tab, setTab] = useState<Tab>('home');
   const [seenAt, setSeenAt] = useState(() => Date.now());
+  // taking work on this phone (#1115): the lease, this phone as its voice device, state and wrap-up
+  const work = useWork({ apiUrl: setup.apiUrl, session, device: snapshot });
+  const workRef = useRef(work);
+  workRef.current = work;
+  useEffect(() => {
+    const onToken = (token: string) => workRef.current.tokenRefreshed(token);
+    tokenListeners.add(onToken);
+    return () => {
+      tokenListeners.delete(onToken);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -551,6 +565,8 @@ function Phone(props: {
   const leave = async (then: () => Promise<void> | void) => {
     if (leaving.current) return;
     leaving.current = true;
+    // give the work session back first (when idle) so Workspace or another phone can take it at once
+    await work.close().catch(() => undefined);
     await (client.current?.stop() ?? Promise.resolve()).catch(() => undefined);
     // call history on the phone names customers: it does not outlive the session
     forgetHistory();
@@ -592,6 +608,7 @@ function Phone(props: {
         onDecline={() => void run('decline')}
         onHangUp={() => void run('hangup')}
         onMute={() => void run('mute')}
+        wrapupHere={work.lease.phase === 'held'}
         onDtmf={async (tone) => {
           const sip = sipRef.current;
           if (!sip) return false;
@@ -600,6 +617,18 @@ function Phone(props: {
             () => false,
           );
         }}
+      />
+    );
+
+  const waiting = work.snapshot?.interaction;
+  if (work.lease.phase === 'held' && waiting?.state === 'WRAPUP')
+    return (
+      <WrapupScreen
+        key={waiting.id}
+        caller={waiting.caller}
+        supported={work.snapshot?.wrapupV1 === true}
+        pending={work.pending}
+        onSave={work.wrapup}
       />
     );
 
@@ -622,7 +651,10 @@ function Phone(props: {
           paddingBottom: 10,
         }}
       >
-        <Avatar text={initials(user.name)} />
+        <Avatar
+          text={initials(user.name)}
+          dot={work.lease.phase === 'held' ? stateTone(work.snapshot?.state) : undefined}
+        />
         <View style={{ flex: 1 }}>
           <Text
             accessibilityRole="header"
@@ -656,8 +688,10 @@ function Phone(props: {
         key={tab}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 14 }}
       >
+        {tab === 'home' ? <WorkCard work={work} /> : null}
         {tab === 'home' ? (
           <HomeTab
+            workingHere={work.lease.phase === 'held'}
             snapshot={snapshot}
             deviceLabel={DEVICE_LABEL}
             log={log}
