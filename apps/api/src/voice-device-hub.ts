@@ -38,6 +38,7 @@ export const VOICE_DEVICE_HUB = Symbol('VOICE_DEVICE_HUB');
 export const DEVICE_ACK_WAIT_MS = 3_000;
 /** a heartbeat writes last_seen_at at most this often; a status change always writes */
 const SEEN_WRITE_MS = 10_000;
+const CREDENTIALS_MIN_INTERVAL_MS = 5_000;
 
 export interface DeviceIdentityVerifier {
   verifyHandshake(accessToken: string): Promise<{
@@ -52,7 +53,14 @@ export type DeviceAck = { ok: boolean; reason?: string };
 
 export type DeviceBusMessage =
   | { kind: 'deliver'; tenantId: string; userId: string; deviceId: string; message: HubToDevice }
-  | { kind: 'ack'; commandId: string; ok: boolean; reason?: string }
+  | {
+      kind: 'ack';
+      tenantId: string;
+      deviceId: string;
+      commandId: string;
+      ok: boolean;
+      reason?: string;
+    }
   | { kind: 'close'; tenantId: string; deviceId: string; code: number; except?: string };
 
 /** fan-out between API instances; every instance receives every message, including its own */
@@ -88,16 +96,19 @@ export class RedisDeviceHubBus implements DeviceHubBus {
   async subscribe(handler: (message: DeviceBusMessage) => void): Promise<void> {
     this.subscriber.on('message', (channel, raw) => {
       if (channel !== BUS_CHANNEL) return;
+      let message: DeviceBusMessage;
       try {
-        handler(JSON.parse(raw) as DeviceBusMessage);
+        message = JSON.parse(raw) as DeviceBusMessage;
       } catch {
-        // a malformed bus message is dropped; the sender logs its own failures
+        return; // a malformed bus message is dropped; the sender logs its own failures
       }
+      handler(message);
     });
     await this.subscriber.subscribe(BUS_CHANNEL);
   }
   async close(): Promise<void> {
     await this.subscriber.quit().catch(() => undefined);
+    await this.publisher.quit().catch(() => undefined);
   }
 }
 
@@ -111,6 +122,7 @@ interface Connection {
   lastSeenWriteAt: number;
   attachedLeaseId: string | null;
   correlationId: string;
+  lastCredentialsAt: number;
 }
 
 export interface VoiceDeviceHubDiagnostic {
@@ -237,32 +249,39 @@ export class VoiceDeviceHub {
   ): Promise<CommandResult> {
     const plan = await this.store.planCommand(actor, input);
     if (plan.replay) return plan.replay.result as unknown as CommandResult;
-    if (input.action === 'hangup' && this.options.managedHangup) {
-      const ended = await this.options.managedHangup({
-        tenantId: actor.tenantId,
-        interactionId: input.interactionId,
-        agentId: actor.userId,
-      });
-      if (ended === 'NOT_ACTIVE') throw new VoiceDeviceError('INTERACTION_NOT_ACTIVE');
-      if (ended === 'ENDED')
-        return this.finish(actor, input, plan.deviceId, {
-          commandId: input.commandId,
-          outcome: 'ENDED_BY_SERVER',
+    const finish = (result: Omit<CommandResult, 'commandId'>) =>
+      this.finish(actor, input.action, { commandId: input.commandId, ...result });
+    try {
+      if (input.action === 'hangup' && this.options.managedHangup) {
+        const ended = await this.options.managedHangup({
+          tenantId: actor.tenantId,
+          interactionId: input.interactionId,
+          agentId: actor.userId,
         });
+        if (ended === 'NOT_ACTIVE') {
+          await finish({ outcome: 'REFUSED', reason: 'INTERACTION_NOT_ACTIVE' });
+          throw new VoiceDeviceError('INTERACTION_NOT_ACTIVE');
+        }
+        if (ended === 'ENDED') return await finish({ outcome: 'ENDED_BY_SERVER' });
+      }
+      const ack = this.waitForAck(actor.tenantId, plan.deviceId, input.commandId);
+      await this.deliver(actor, plan.deviceId, {
+        type: 'command',
+        commandId: input.commandId,
+        action: input.action,
+        interactionId: input.interactionId,
+      });
+      const answer = await ack;
+      return await finish({
+        outcome: !answer ? 'NO_ACK' : answer.ok ? 'APPLIED' : 'REFUSED',
+        ...(answer?.reason ? { reason: answer.reason } : {}),
+      });
+    } catch (error) {
+      // the result is unknown: record it so the reservation does not block a retry
+      if (!(error instanceof VoiceDeviceError))
+        await finish({ outcome: 'NO_ACK' }).catch(() => undefined);
+      throw error;
     }
-    const ack = this.waitForAck(input.commandId);
-    await this.deliver(actor, plan.deviceId, {
-      type: 'command',
-      commandId: input.commandId,
-      action: input.action,
-      interactionId: input.interactionId,
-    });
-    const answer = await ack;
-    return this.finish(actor, input, plan.deviceId, {
-      commandId: input.commandId,
-      outcome: !answer ? 'NO_ACK' : answer.ok ? 'APPLIED' : 'REFUSED',
-      ...(answer?.reason ? { reason: answer.reason } : {}),
-    });
   }
 
   /** for tests: the number of device sockets this instance holds */
@@ -274,23 +293,16 @@ export class VoiceDeviceHub {
 
   private async finish(
     actor: VoiceDeviceActor,
-    input: {
-      leaseId: string;
-      commandId: string;
-      action: DeviceCommandAction;
-      interactionId: string;
-      correlationId: string;
-    },
-    deviceId: string,
+    action: DeviceCommandAction,
     result: CommandResult,
   ): Promise<CommandResult> {
-    const stored = await this.store.recordCommand(actor, { ...input, deviceId }, {
+    const stored = await this.store.recordCommand(actor, result.commandId, {
       ...result,
     } as unknown as Prisma.InputJsonObject);
     this.diagnose({
       event: 'voice_device.command',
       tenantId: actor.tenantId,
-      action: input.action,
+      action,
       outcome: result.outcome,
     });
     return stored as unknown as CommandResult;
@@ -431,6 +443,7 @@ export class VoiceDeviceHub {
       lastSeenWriteAt: now,
       attachedLeaseId: registered.attachedLeaseId,
       correlationId,
+      lastCredentialsAt: 0,
     };
     this.connections.set(registered.deviceId, connection);
     this.send(socket, {
@@ -484,12 +497,24 @@ export class VoiceDeviceHub {
       case 'ack':
         await this.publish({
           kind: 'ack',
+          tenantId: connection.actor.tenantId,
+          deviceId: connection.deviceId,
           commandId: frame.commandId,
           ok: frame.ok,
           ...(frame.reason ? { reason: frame.reason } : {}),
         });
         return;
       case 'credentials.request':
+        // every request rotates the password: one per few seconds is plenty for a device
+        if (now - connection.lastCredentialsAt < CREDENTIALS_MIN_INTERVAL_MS) {
+          this.send(connection.socket, {
+            type: 'credentials.denied',
+            requestId: frame.requestId,
+            code: 'TOO_MANY_REQUESTS',
+          });
+          return;
+        }
+        connection.lastCredentialsAt = now;
         try {
           const lease = await this.store.issueCredentials(connection.actor, connection.deviceId);
           this.send(connection.socket, { type: 'credentials', requestId: frame.requestId, lease });
@@ -579,7 +604,10 @@ export class VoiceDeviceHub {
 
   private onBus(message: DeviceBusMessage) {
     if (message.kind === 'ack') {
-      const waiter = this.ackWaiters.get(message.commandId);
+      // only the device the command went to can answer it
+      const waiter = this.ackWaiters.get(
+        `${message.tenantId}:${message.deviceId}:${message.commandId}`,
+      );
       if (waiter) waiter({ ok: message.ok, ...(message.reason ? { reason: message.reason } : {}) });
       return;
     }
@@ -587,6 +615,11 @@ export class VoiceDeviceHub {
     if (!connection || connection.actor.tenantId !== message.tenantId) return;
     if (message.kind === 'close') {
       if (message.except === connection.connectionId) return;
+      if (message.code === DEVICE_CLOSE.REPLACED) {
+        // two instances can each believe they hold the newest socket: the database decides
+        void this.seen(connection).catch(() => undefined);
+        return;
+      }
       this.connections.delete(message.deviceId);
       this.reject(
         connection.socket,
@@ -601,15 +634,20 @@ export class VoiceDeviceHub {
     this.send(connection.socket, message.message);
   }
 
-  private waitForAck(commandId: string): Promise<DeviceAck | null> {
+  private waitForAck(
+    tenantId: string,
+    deviceId: string,
+    commandId: string,
+  ): Promise<DeviceAck | null> {
+    const key = `${tenantId}:${deviceId}:${commandId}`;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
-        this.ackWaiters.delete(commandId);
+        this.ackWaiters.delete(key);
         resolve(null);
       }, DEVICE_ACK_WAIT_MS);
-      this.ackWaiters.set(commandId, (ack) => {
+      this.ackWaiters.set(key, (ack) => {
         clearTimeout(timer);
-        this.ackWaiters.delete(commandId);
+        this.ackWaiters.delete(key);
         resolve(ack);
       });
     });

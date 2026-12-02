@@ -35,7 +35,9 @@ const simulator = new DeviceSimulator({
   label: option('label') ?? 'Device simulator',
   sip: sip as DeviceSipState,
   onEvent: (event) => {
-    console.log(JSON.stringify({ at: new Date().toISOString(), ...event }));
+    // a SIP credential is a secret: print only that one arrived
+    const printable = event.type === 'credentials' ? { type: 'credentials' } : event;
+    console.log(JSON.stringify({ at: new Date().toISOString(), ...printable }));
     if (event.type === 'closed') process.exit(isTerminalClose(event.code) ? 1 : 0);
   },
 });

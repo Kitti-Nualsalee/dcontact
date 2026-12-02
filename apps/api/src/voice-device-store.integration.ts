@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import { Prisma, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import type { AgentSipCredentialService } from './agent-sip-credentials.js';
+import { configuredAgentSipCredentialService } from './agent-sip-credentials.js';
 import { VoiceDeviceError, VoiceDeviceStore, voiceDeviceReady } from './voice-device-store.js';
 
 const owner = new PrismaClient();
@@ -352,11 +353,16 @@ test('attaching is refused during voice work, for an offline device, another use
   );
 });
 
-test('commands: accept needs a ringing call, the first accept or reject wins, hangup needs an active call', async (t) => {
+test('commands: accept needs a ringing call, one accept or reject at a time, hangup needs an active call', async (t) => {
   const f = await setup(t);
   const desk = await f.register();
   const leaseId = await f.lease();
-  const base = { leaseId, interactionId: randomUUID(), commandId: randomUUID() };
+  const base = {
+    leaseId,
+    interactionId: randomUUID(),
+    commandId: randomUUID(),
+    correlationId: 'c',
+  };
   await rejects(f.store.planCommand(f.me, { ...base, action: 'accept' }), 'DEVICE_NOT_ATTACHED');
   await f.store.attach(f.me, {
     leaseId,
@@ -376,21 +382,50 @@ test('commands: accept needs a ringing call, the first accept or reject wins, ha
     f.store.planCommand(f.me, { ...base, interactionId: ringing, action: 'hangup' }),
     'INTERACTION_NOT_ACTIVE',
   );
+  // accept and reject sent at the same moment: exactly one is reserved
   const accept = { ...base, interactionId: ringing, action: 'accept' as const };
-  assert.deepEqual(await f.store.planCommand(f.me, accept), { deviceId: desk.deviceId });
-  await f.store.recordCommand(
-    f.me,
-    { ...accept, deviceId: desk.deviceId, correlationId: 'c' },
-    { commandId: accept.commandId, outcome: 'APPLIED' },
-  );
   const reject = { ...accept, commandId: randomUUID(), action: 'reject' as const };
-  assert.deepEqual((await f.store.planCommand(f.me, reject)).replay, {
-    commandId: accept.commandId,
-    result: { commandId: accept.commandId, outcome: 'APPLIED' },
+  const raced = await Promise.allSettled([
+    f.store.planCommand(f.me, accept),
+    f.store.planCommand(f.me, reject),
+  ]);
+  assert.equal(raced.filter((item) => item.status === 'fulfilled').length, 1);
+  const rejected = raced.find((item) => item.status === 'rejected') as PromiseRejectedResult;
+  assert.equal((rejected.reason as VoiceDeviceError).code, 'COMMAND_IN_PROGRESS');
+  const winner = raced[0]!.status === 'fulfilled' ? accept : reject;
+  // a retry of the same command while it waits for the device is refused, not sent twice
+  await rejects(f.store.planCommand(f.me, winner), 'COMMAND_IN_PROGRESS');
+  // no answer from the device does not count: another try is allowed
+  await f.store.recordCommand(f.me, winner.commandId, {
+    commandId: winner.commandId,
+    outcome: 'NO_ACK',
   });
-  await rejects(f.store.planCommand(f.me, { ...accept, action: 'hangup' }), 'COMMAND_ID_REUSED');
+  const retry = { ...accept, commandId: randomUUID() };
+  assert.deepEqual(await f.store.planCommand(f.me, retry), { deviceId: desk.deviceId });
+  assert.deepEqual(
+    await f.store.recordCommand(f.me, retry.commandId, {
+      commandId: retry.commandId,
+      outcome: 'APPLIED',
+    }),
+    { commandId: retry.commandId, outcome: 'APPLIED' },
+  );
+  // a result is written once
+  assert.deepEqual(
+    await f.store.recordCommand(f.me, retry.commandId, {
+      commandId: retry.commandId,
+      outcome: 'NO_ACK',
+    }),
+    { commandId: retry.commandId, outcome: 'APPLIED' },
+  );
+  // after a result, a later accept or reject replays it
+  const late = { ...reject, commandId: randomUUID() };
+  assert.deepEqual((await f.store.planCommand(f.me, late)).replay, {
+    commandId: retry.commandId,
+    result: { commandId: retry.commandId, outcome: 'APPLIED' },
+  });
+  await rejects(f.store.planCommand(f.me, { ...retry, action: 'hangup' }), 'COMMAND_ID_REUSED');
   await rejects(
-    f.store.planCommand({ tenantId: f.tenantA, userId: f.mateA }, accept),
+    f.store.planCommand({ tenantId: f.tenantA, userId: f.mateA }, retry),
     'COMMAND_ID_REUSED',
   );
 
@@ -401,7 +436,6 @@ test('commands: accept needs a ringing call, the first accept or reject wins, ha
     interactionId: active,
     action: 'hangup' as const,
   };
-  assert.deepEqual(await f.store.planCommand(f.me, hangup), { deviceId: desk.deviceId });
   // a device that is gone can still have its call ended by the server, but not be told to mute
   await f.store.disconnected(f.me, desk.deviceId, desk.connectionId, 'c');
   assert.deepEqual(await f.store.planCommand(f.me, hangup), { deviceId: desk.deviceId });
@@ -409,7 +443,13 @@ test('commands: accept needs a ringing call, the first accept or reject wins, ha
     f.store.planCommand(f.me, { ...hangup, commandId: randomUUID(), action: 'mute' }),
     'DEVICE_OFFLINE',
   );
-  assert.deepEqual(await f.audit(), ['REGISTERED', 'ATTACHED', 'COMMAND_SENT']);
+  assert.deepEqual(await f.audit(), [
+    'REGISTERED',
+    'ATTACHED',
+    'COMMAND_SENT',
+    'COMMAND_SENT',
+    'COMMAND_SENT',
+  ]);
 });
 
 test('a lost voice device makes an idle AVAILABLE Agent not ready but leaves a call alone', async (t) => {
@@ -476,4 +516,48 @@ test('only the attached device that is not a simulator gets the SIP credential; 
     held: false,
     attachedLeaseId: null,
   });
+});
+
+test('the real credential service gives the SIP credential only to the device attached at that moment', async (t) => {
+  const f = await setup(t);
+  await owner.user.update({ where: { id: f.agentA }, data: { extension: '7300' } });
+  const credentials = configuredAgentSipCredentialService(application, {
+    SIP_BROWSER_NODES_JSON: JSON.stringify([
+      {
+        telephonyNodeId: 'fs-local',
+        wssUrl: 'ws://localhost:5066',
+        directoryPassword: 'directory-test-secret',
+      },
+    ]),
+  });
+  const store = new VoiceDeviceStore(application, { sipCredentials: credentials });
+  const desk = await f.register();
+  const phone = await f.register(f.me, { kind: 'mobile', label: 'Phone' });
+  const leaseId = await f.lease();
+  const issue = (voiceDeviceId: string | null) =>
+    credentials.issue({ ...f.me, workSessionLeaseId: leaseId, voiceDeviceId });
+  // no device attached: the browser may hold the audio, a device may not
+  assert.equal((await issue(null)).leaseId, leaseId);
+  await assert.rejects(issue(desk.deviceId), /Conflict/);
+  await store.attach(f.me, {
+    leaseId,
+    deviceId: desk.deviceId,
+    expectedDeviceId: null,
+    correlationId: 'c',
+  });
+  await assert.rejects(issue(null), /Conflict/);
+  assert.equal((await store.issueCredentials(f.me, desk.deviceId)).leaseId, leaseId);
+  // a device switched out between its check and the issue gets nothing (the check repeats under the lease lock)
+  await store.attach(f.me, {
+    leaseId,
+    deviceId: phone.deviceId,
+    expectedDeviceId: desk.deviceId,
+    correlationId: 'c',
+  });
+  await assert.rejects(issue(desk.deviceId), /Conflict/);
+  const revoked = await owner.agentSipCredential.findUniqueOrThrow({
+    where: { workSessionLeaseId: leaseId },
+  });
+  assert.ok(revoked.revokedAt, 'the switch revoked the desk credential and nothing reissued it');
+  await rejects(store.issueCredentials(f.me, desk.deviceId), 'DEVICE_NOT_ATTACHED');
 });

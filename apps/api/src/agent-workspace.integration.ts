@@ -1045,6 +1045,8 @@ test('the Agent snapshot uses the tenant/user from the token and returns the aut
       tenantId: tenantAId,
       userId: agentAId,
       workSessionLeaseId: sipLeaseId,
+      // #1100: the browser may hold the audio only while no voice device is attached
+      voiceDeviceId: null,
     },
   ]);
 });
