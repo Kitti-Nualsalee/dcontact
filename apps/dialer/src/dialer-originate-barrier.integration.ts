@@ -61,8 +61,8 @@ async function fixture(t: TestContext) {
       status: 'GRANTED',
       lawfulBasis: 'CONSENT',
       evidence: { source: 'integration-test' },
-      grantedAt: new Date(Date.now() - 24 * 60 * 60_000),
-      expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60_000),
+      grantedAt: new Date('2026-09-01T00:00:00.000Z'),
+      expiresAt: new Date('2099-12-01T00:00:00.000Z'),
     },
   });
   await owner.cgConsent.create({
@@ -74,8 +74,8 @@ async function fixture(t: TestContext) {
       status: 'GRANTED',
       lawfulBasis: 'CONSENT',
       evidence: { source: 'integration-test' },
-      grantedAt: new Date(Date.now() - 24 * 60 * 60_000),
-      expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60_000),
+      grantedAt: new Date('2026-09-01T00:00:00.000Z'),
+      expiresAt: new Date('2099-12-01T00:00:00.000Z'),
     },
   });
 
