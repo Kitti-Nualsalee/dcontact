@@ -90,13 +90,103 @@
       "NO_CALL": "There is no call anymore",
       "MICROPHONE_NOT_READY": "Can't answer because the microphone is not ready",
       "SIP_FAILED": "The call action did not go through"
-    }
+    },
+    "incoming": "Incoming call",
+    "answerAnywhere": "Answer here, or from the call bar in Workspace",
+    "wrapupInWorkspace": "Wrap up the call in Workspace",
+    "elapsed": "Call time {{time}}",
+    "keypad": "Keypad",
+    "hideKeypad": "Hide keypad",
+    "tonesSent": "Digits sent {{tones}}",
+    "dtmfFailed": "The digit was not sent. Press it again.",
+    "incomingFrom": "Incoming call from {{name}}",
+    "muteSwitch": "Mute"
   },
   "settings": {
-    "language": "Language"
+    "language": "Language",
+    "calls": "Calls",
+    "vibrate": "Vibrate on incoming calls",
+    "vibrateHint": "Vibrates until you answer or the call stops ringing",
+    "audioRoute": "Audio output",
+    "audioRouteHint": "Uses the route Android picks (choosing speaker or Bluetooth comes in a later round)",
+    "display": "Display",
+    "theme": "Theme",
+    "themes": {
+      "dark": "Dark blue",
+      "light": "Blue and white"
+    },
+    "device": "Device and account",
+    "deviceName": "Name in Workspace",
+    "server": "Server",
+    "signInHost": "Sign-in page",
+    "clearHistory": "Clear call history on this phone",
+    "clearHistoryHint": "Deletes the history in the Phone tab of this phone",
+    "cleared": "Cleared",
+    "changeSetup": "Change setup",
+    "changeSetupHint": "Signs out and scans a new QR from Workspace",
+    "version": "D-Phone version {{version}}",
+    "confirmCancel": "Cancel",
+    "clearHistoryConfirm": "Delete {{count}} calls from this phone. This cannot be undone.",
+    "clearHistoryAction": "Delete history",
+    "changeSetupConfirm": "Signs out {{username}}, deletes the call history on this phone, and this phone stops taking calls until it is set up again.",
+    "changeSetupAction": "Change setup",
+    "signOutConfirm": "Signs out {{username}}, deletes the call history on this phone, and this phone stops taking calls."
   },
   "languages": {
     "th": "ไทย",
     "en": "English"
+  },
+  "tabs": {
+    "home": "Home",
+    "chat": "Chat",
+    "phone": "Phone",
+    "work": "Work",
+    "settings": "Settings",
+    "withBadge": "{{label}}, {{count}} new"
+  },
+  "header": {
+    "switchTheme": "Switch theme to {{theme}}"
+  },
+  "home": {
+    "ready": "This phone is set up",
+    "readyHint": "Your ready or not-ready status is changed in Workspace",
+    "notReady": "This phone cannot take calls yet",
+    "today": "Today on this phone",
+    "answered": "Answered",
+    "average": "Average talk",
+    "missed": "Missed",
+    "device": "Device status"
+  },
+  "chat": {
+    "title": "Internal chat is not on the phone yet",
+    "body": "Chat with your team in Workspace on the computer for now. Chat on the phone comes with D-Contact internal chat."
+  },
+  "work": {
+    "title": "Work stays in Workspace",
+    "body": "Callbacks, outbound lists, customer details and wrap-up are done in Workspace on the computer."
+  },
+  "phone": {
+    "filter": "Show calls",
+    "all": "All",
+    "missedFilter": "Missed",
+    "empty": "No calls on this phone yet",
+    "emptyMissed": "No missed calls",
+    "unknownCaller": "Unknown number",
+    "answered": "Answered · {{duration}}",
+    "missed": "Missed",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "note": "History lists only calls that rang this phone. It stays on this phone and is deleted when you sign out.",
+    "detail": {
+      "number": "Number",
+      "when": "Time",
+      "result": "Result",
+      "duration": "Duration",
+      "answered": "Answered",
+      "missed": "Missed",
+      "close": "Close",
+      "declined": "Declined"
+    },
+    "declined": "Declined"
   }
 }

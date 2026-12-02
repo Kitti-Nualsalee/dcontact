@@ -13,13 +13,17 @@ import {
   type Web,
 } from 'sip.js';
 import type { SipPort } from '../../../packages/device-protocol/src/client';
+import { cleanPeerText, type CallPeer } from './call-log';
 import type { SipCredentialLease } from '../../../packages/device-protocol/src/protocol';
 
 export interface SipEvents {
-  ringing(): void;
+  /** the caller as SIP shows it (display name and user part); not verified, for display only */
+  ringing(peer: CallPeer): void;
   established(): void;
   ended(): void;
   lost(): void;
+  /** the ringing call is being turned down by this phone (its own button or a Workspace command) */
+  declined(): void;
 }
 
 const REGISTER_TIMEOUT_MS = 10_000;
@@ -110,13 +114,37 @@ export class MobileSipTransport implements SipPort {
   }
 
   async reject(): Promise<void> {
-    await this.required().reject();
+    const session = this.required();
+    this.events.declined();
+    await session.reject();
   }
 
   async hangup(): Promise<void> {
     const session = this.required();
     if (session.state === SessionState.Established) await session.bye();
-    else await session.reject();
+    else {
+      this.events.declined();
+      await session.reject();
+    }
+  }
+
+  /**
+   * one keypad tone during a call, as SIP INFO (application/dtmf-relay): react-native-webrtc has no RTP DTMF sender.
+   * The device declares `dtmf-info`, so the API has FreeSWITCH create the leg to it with `dtmf_type=info` (#1113)
+   */
+  async sendDtmf(tone: string): Promise<void> {
+    if (!/^[0-9*#]$/.test(tone)) throw new Error('not a DTMF tone');
+    const session = this.required();
+    if (session.state !== SessionState.Established) throw new Error('no call in progress');
+    await session.info({
+      requestOptions: {
+        body: {
+          contentDisposition: 'render',
+          contentType: 'application/dtmf-relay',
+          content: `Signal=${tone}\r\nDuration=160`,
+        },
+      },
+    });
   }
 
   setMuted(muted: boolean): void {
@@ -140,7 +168,11 @@ export class MobileSipTransport implements SipPort {
         this.events.ended();
       }
     });
-    this.events.ringing();
+    const identity = invitation.remoteIdentity;
+    const number = cleanPeerText(identity.uri.user, 32) ?? '';
+    // many trunks repeat the number as the display name: show it once
+    const name = cleanPeerText(identity.displayName);
+    this.events.ringing({ number, ...(name && name !== number ? { name } : {}) });
   }
 
   private required(): Invitation {

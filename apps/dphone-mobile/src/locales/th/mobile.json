@@ -90,13 +90,103 @@
       "NO_CALL": "ไม่มีสายแล้ว",
       "MICROPHONE_NOT_READY": "รับสายไม่ได้เพราะไมโครโฟนยังไม่พร้อม",
       "SIP_FAILED": "ทำรายการกับสายไม่สำเร็จ"
-    }
+    },
+    "incoming": "สายเรียกเข้า",
+    "answerAnywhere": "รับที่นี่ หรือกดรับจากหน้ากากใน Workspace ก็ได้",
+    "wrapupInWorkspace": "บันทึกผลหลังสายใน Workspace",
+    "elapsed": "เวลาในสาย {{time}}",
+    "keypad": "แป้นตัวเลข",
+    "hideKeypad": "ซ่อนแป้น",
+    "tonesSent": "ตัวเลขที่ส่งแล้ว {{tones}}",
+    "dtmfFailed": "ส่งตัวเลขไม่สำเร็จ ลองกดอีกครั้ง",
+    "incomingFrom": "สายเรียกเข้าจาก {{name}}",
+    "muteSwitch": "ปิดเสียงไมค์"
   },
   "settings": {
-    "language": "ภาษา"
+    "language": "ภาษา",
+    "calls": "การโทร",
+    "vibrate": "สั่นเมื่อมีสายเข้า",
+    "vibrateHint": "สั่นจนกว่าจะรับหรือสายหยุดเรียก",
+    "audioRoute": "เสียงออก",
+    "audioRouteHint": "ใช้เส้นทางที่ Android เลือก (เลือกลำโพงหรือบลูทูธเองได้ในรอบถัดไป)",
+    "display": "การแสดงผล",
+    "theme": "ธีม",
+    "themes": {
+      "dark": "ดำฟ้า",
+      "light": "ฟ้าขาว"
+    },
+    "device": "เครื่องและบัญชี",
+    "deviceName": "ชื่อเครื่องใน Workspace",
+    "server": "เซิร์ฟเวอร์",
+    "signInHost": "หน้าเข้าสู่ระบบ",
+    "clearHistory": "ล้างประวัติสายในเครื่อง",
+    "clearHistoryHint": "ลบประวัติในแท็บโทรศัพท์ของเครื่องนี้",
+    "cleared": "ล้างแล้ว",
+    "changeSetup": "เปลี่ยนการตั้งค่า",
+    "changeSetupHint": "ออกจากระบบและสแกน QR ใหม่จาก Workspace",
+    "version": "D-Phone เวอร์ชัน {{version}}",
+    "confirmCancel": "ยกเลิก",
+    "clearHistoryConfirm": "ลบประวัติ {{count}} สายในเครื่องนี้ ย้อนกลับไม่ได้",
+    "clearHistoryAction": "ลบประวัติ",
+    "changeSetupConfirm": "ออกจากระบบ {{username}} ลบประวัติสายในเครื่อง และเครื่องนี้จะหยุดรับสายจนกว่าจะตั้งค่าใหม่",
+    "changeSetupAction": "เปลี่ยนการตั้งค่า",
+    "signOutConfirm": "ออกจากระบบ {{username}} ลบประวัติสายในเครื่อง และเครื่องนี้จะหยุดรับสาย"
   },
   "languages": {
     "th": "ไทย",
     "en": "English"
+  },
+  "tabs": {
+    "home": "หน้าแรก",
+    "chat": "แชต",
+    "phone": "โทรศัพท์",
+    "work": "งาน",
+    "settings": "ตั้งค่า",
+    "withBadge": "{{label}} มีรายการใหม่ {{count}}"
+  },
+  "header": {
+    "switchTheme": "เปลี่ยนเป็นธีม{{theme}}"
+  },
+  "home": {
+    "ready": "เครื่องนี้พร้อมใช้งาน",
+    "readyHint": "สถานะพร้อมหรือไม่พร้อมของคุณเปลี่ยนใน Workspace",
+    "notReady": "เครื่องนี้ยังรับสายไม่ได้",
+    "today": "วันนี้ที่เครื่องนี้",
+    "answered": "รับแล้ว",
+    "average": "คุยเฉลี่ย",
+    "missed": "ไม่ได้รับ",
+    "device": "สถานะเครื่อง"
+  },
+  "chat": {
+    "title": "แชตภายในยังไม่เปิดบนมือถือ",
+    "body": "ตอนนี้คุยกับทีมได้ใน Workspace บนคอม แชตบนมือถือจะเปิดพร้อมระบบแชตภายในของ D-Contact"
+  },
+  "work": {
+    "title": "งานยังอยู่ใน Workspace",
+    "body": "นัดโทรกลับ รายการโทรออก ข้อมูลลูกค้า และการบันทึกผลหลังสาย ทำใน Workspace บนคอม"
+  },
+  "phone": {
+    "filter": "แสดงสาย",
+    "all": "ทั้งหมด",
+    "missedFilter": "ไม่ได้รับ",
+    "empty": "ยังไม่มีสายที่เครื่องนี้",
+    "emptyMissed": "ไม่มีสายที่ไม่ได้รับ",
+    "unknownCaller": "ไม่ทราบเบอร์",
+    "answered": "รับสาย · {{duration}}",
+    "missed": "ไม่ได้รับ",
+    "today": "วันนี้",
+    "yesterday": "เมื่อวาน",
+    "note": "ประวัติเก็บเฉพาะสายที่เครื่องนี้ดัง อยู่ในเครื่องนี้เท่านั้นและลบเมื่อออกจากระบบ",
+    "detail": {
+      "number": "เบอร์",
+      "when": "เวลา",
+      "result": "ผล",
+      "duration": "ระยะเวลา",
+      "answered": "รับสาย",
+      "missed": "ไม่ได้รับ",
+      "close": "ปิด",
+      "declined": "ปฏิเสธสาย"
+    },
+    "declined": "ปฏิเสธ"
   }
 }

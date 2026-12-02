@@ -26,12 +26,20 @@ test('parses a hello with and without a device id', () => {
   assert.equal(again?.type === 'hello' && again.deviceId, DEVICE_ID);
 });
 
-test('rejects a hello with an unknown field, kind, capability or a repeated capability', () => {
+test('ignores capabilities it does not know and repeats, so a newer device still connects', () => {
+  const parsed = parseDeviceMessage(
+    JSON.stringify({ ...hello, capabilities: ['sip', 'video', 'sip', 'dtmf-info'] }),
+  );
+  assert.deepEqual(parsed?.type === 'hello' && parsed.capabilities, ['sip', 'dtmf-info']);
+});
+
+test('rejects a hello with an unknown field or kind, or capabilities that are not short strings', () => {
   for (const frame of [
     { ...hello, extra: true },
     { ...hello, kind: 'tablet' },
-    { ...hello, capabilities: ['sip', 'video'] },
-    { ...hello, capabilities: ['sip', 'sip'] },
+    { ...hello, capabilities: ['sip', 7] },
+    { ...hello, capabilities: ['x'.repeat(33)] },
+    { ...hello, capabilities: Array.from({ length: 17 }, (_, i) => `c${i}`) },
     { ...hello, appVersion: '1.0 beta' },
     { ...hello, deviceId: 'not-a-uuid' },
     { ...hello, protocol: { major: 1 } },

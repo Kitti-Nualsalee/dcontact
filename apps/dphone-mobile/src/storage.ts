@@ -9,9 +9,12 @@
  */
 import * as SecureStore from 'expo-secure-store';
 import type { TokenStore } from './session';
+import { parseCallLog, type CallRecord } from './call-log';
+import { DEFAULT_PREFERENCES, parsePreferences, type Preferences } from './preferences';
 import { parseSetupCode, type MobileSetup } from './setup-code';
 
 const SETUP_KEY = 'setup';
+const PREFS_KEY = 'prefs';
 
 /** SecureStore keys allow only [A-Za-z0-9._-]: a readable prefix plus a hex form of the value */
 function key(prefix: string, value: string): string {
@@ -22,13 +25,16 @@ function key(prefix: string, value: string): string {
 const refreshKey = (setup: MobileSetup) =>
   key('refresh', `${setup.oidcIssuer}|${setup.oidcClientId}`);
 const deviceKey = (apiUrl: string, username: string) => key('device', `${apiUrl}|${username}`);
+const callsKey = (apiUrl: string, username: string) => key('calls', `${apiUrl}|${username}`);
 
 export class MobileStorage {
   private refresh: string | undefined;
   private setupValue: MobileSetup | undefined;
+  private prefs: Preferences = DEFAULT_PREFERENCES;
   private writes: Promise<unknown> = Promise.resolve();
 
   async load(allowInsecureLoopback: boolean): Promise<void> {
+    this.prefs = parsePreferences(await SecureStore.getItemAsync(PREFS_KEY));
     const setup = await SecureStore.getItemAsync(SETUP_KEY);
     const parsed = setup ? parseSetupCode(setup, allowInsecureLoopback) : undefined;
     this.setupValue = parsed?.ok ? parsed.setup : undefined;
@@ -88,6 +94,31 @@ export class MobileStorage {
     const key = deviceKey(apiUrl, username);
     this.write(() =>
       deviceId ? SecureStore.setItemAsync(key, deviceId) : SecureStore.deleteItemAsync(key),
+    );
+  }
+
+  /** theme, language and vibration (#1113); read at start together with the setup */
+  preferences(): Preferences {
+    return this.prefs;
+  }
+
+  savePreferences(next: Preferences): void {
+    this.prefs = next;
+    this.write(() => SecureStore.setItemAsync(PREFS_KEY, JSON.stringify(next)));
+  }
+
+  /** calls this phone rang for, per server and user (#1113) */
+  async callLog(apiUrl: string, username: string): Promise<CallRecord[]> {
+    await this.writes;
+    return parseCallLog(await SecureStore.getItemAsync(callsKey(apiUrl, username)));
+  }
+
+  saveCallLog(apiUrl: string, username: string, log: readonly CallRecord[] | null): void {
+    const key = callsKey(apiUrl, username);
+    this.write(() =>
+      log && log.length > 0
+        ? SecureStore.setItemAsync(key, JSON.stringify(log))
+        : SecureStore.deleteItemAsync(key),
     );
   }
 
