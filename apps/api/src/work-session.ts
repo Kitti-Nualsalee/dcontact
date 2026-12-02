@@ -172,6 +172,11 @@ export class WorkSessionLeases {
    * #583 (#582): every tenant enforces the work-session lease — the `workSession.lease.enforced` flag no longer exists
    * (SIP credentials have been issued only to the lease holder since E1.10 #551; a tenant that turned the flag off could not receive calls)
    */
+  /** #1100: the Device Hub revokes a lease's credential on device switch and flushes the registration the same way */
+  sipRegistrationSink(): SipRegistrationRevocationSink | undefined {
+    return this.options.sipRegistrations;
+  }
+
   async enforced(_tenantId: string): Promise<boolean> {
     return true;
   }

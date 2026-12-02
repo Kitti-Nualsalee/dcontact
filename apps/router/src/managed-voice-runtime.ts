@@ -120,6 +120,47 @@ export class ManagedVoiceRuntime {
     await Promise.all(Array.from({ length: Math.min(4, calls.length) }, pump));
   }
 
+  /**
+   * #1100 (ADR-039): the Agent hangs up from Softphone control. An ACTIVE managed call the Agent holds ends the same
+   * way as an Agent BYE (`AGENT_HANGUP`, WRAPUP) and leaves `call.hangup` for the telephony node to dispatch.
+   * `NOT_MANAGED` means the interaction is not a managed call, so the caller asks the device to hang up instead.
+   */
+  async requestAgentHangup(input: {
+    tenantId: string;
+    interactionId: string;
+    agentId: string;
+  }): Promise<'ENDED' | 'NOT_ACTIVE' | 'NOT_MANAGED'> {
+    return this.transaction(input.tenantId, async (transaction) => {
+      const [row] = await transaction.$queryRaw<{ callUuid: string; telephonyNodeId: string }[]>`
+        SELECT call_uuid AS "callUuid",telephony_node_id AS "telephonyNodeId" FROM voice_managed_calls
+        WHERE tenant_id=${input.tenantId}::uuid AND interaction_id=${input.interactionId}::uuid`;
+      if (!row) return 'NOT_MANAGED';
+      const call = await this.findCall(
+        transaction,
+        input.tenantId,
+        row.callUuid,
+        row.telephonyNodeId,
+      );
+      if (!call || call.state !== 'ACTIVE' || call.agentId !== input.agentId) return 'NOT_ACTIVE';
+      await this.hangup(
+        transaction,
+        {
+          tenantId: input.tenantId,
+          telephonyNodeId: row.telephonyNodeId,
+          callUuid: row.callUuid,
+          type: 'call.hangup',
+        },
+        call,
+        await this.now(transaction),
+      );
+      const latest = await transaction.interaction.findFirstOrThrow({
+        where: { tenantId: input.tenantId, id: input.interactionId },
+        select: { state: true },
+      });
+      return latest.state === 'WRAPUP' ? 'ENDED' : 'NOT_ACTIVE';
+    });
+  }
+
   private async reconcileActive(tenantId: string, nodeId: string, callUuid: string) {
     if (!this.directPort.readback) return;
     const [snapshot] = await withTenantDatabaseTransaction(

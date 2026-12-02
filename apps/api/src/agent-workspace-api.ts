@@ -25,6 +25,7 @@ import { syncAgentWebchatState } from '@d-contact/router';
 import { AGENT_SIP_CREDENTIALS, type AgentSipCredentialService } from './agent-sip-credentials.js';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 import { EmbedOriginService } from './embed-origins.js';
+import { voiceDeviceReady } from './voice-device-store.js';
 import { saveAgentWrapup, readAgentWrapup, readAgentWrapupCommand } from './agent-wrapup-v1.js';
 import {
   readAgentHistory,
@@ -359,7 +360,7 @@ export class AgentWorkspaceController {
           releasedAt: null,
           expiresAt: { gt: new Date() },
         },
-        select: { surface: true, hostOrigin: true },
+        select: { surface: true, hostOrigin: true, voiceDeviceId: true },
       });
       if (!lease) throw new ForbiddenException({ code: 'WORK_SESSION_CHANGED' });
       if (lease.surface === 'embedded') {
@@ -388,6 +389,12 @@ export class AgentWorkspaceController {
           select: { workSessionLeaseId: true },
         });
         if (!credential) throw new ConflictException({ code: 'AGENT_SIP_NOT_READY' });
+        // #1100: with an external voice device, that device must be online, SIP registered and have a microphone
+        if (
+          lease.voiceDeviceId &&
+          !(await voiceDeviceReady(transaction, actor.tenantId, lease.voiceDeviceId))
+        )
+          throw new ConflictException({ code: 'VOICE_DEVICE_NOT_READY' });
       }
       const busy = await transaction.interaction.groupBy({
         by: ['channel'],
@@ -616,10 +623,25 @@ export class AgentWorkspaceController {
     @Headers('x-work-session-lease-id') workSessionLeaseId: string | undefined,
   ) {
     const actor = identity(request);
+    const leaseId = requiredUuid(workSessionLeaseId ?? '', 'x-work-session-lease-id');
+    // #1100: the attached voice device holds the audio of this lease and gets the credential through the Device Hub
+    const attached = await withTenantDatabaseTransaction(this.database, actor.tenantId, (tx) =>
+      tx.agentWorkSessionLease.findFirst({
+        where: {
+          id: leaseId,
+          tenantId: actor.tenantId,
+          userId: actor.userId,
+          releasedAt: null,
+          voiceDeviceId: { not: null },
+        },
+        select: { id: true },
+      }),
+    );
+    if (attached) throw new ConflictException({ code: 'VOICE_DEVICE_ATTACHED' });
     return this.sipCredentialsService.issue({
       tenantId: actor.tenantId,
       userId: actor.userId,
-      workSessionLeaseId: requiredUuid(workSessionLeaseId ?? '', 'x-work-session-lease-id'),
+      workSessionLeaseId: leaseId,
     });
   }
 }

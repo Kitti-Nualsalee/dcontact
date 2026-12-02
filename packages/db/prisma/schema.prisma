@@ -6876,6 +6876,8 @@ model AgentWorkSessionLease {
   releasedAt    DateTime? @map("released_at")
   /// released | takeover | expired | auth_revoked
   releaseReason String?   @map("release_reason")
+  /// #1100 (ADR-039): the external softphone that holds the audio of this lease (at most one)
+  voiceDeviceId String?   @map("voice_device_id") @db.Uuid
 
   tenant        Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   user          User                @relation(fields: [userId], references: [id], onDelete: Restrict)
@@ -6902,6 +6904,47 @@ model AgentSipCredential {
 
   @@index([tenantId, userId])
   @@map("agent_sip_credentials")
+}
+
+/// #1100 (ADR-039): an external softphone of an Agent. Revoked by UPDATE, never deleted
+model AgentVoiceDevice {
+  tenantId     String    @map("tenant_id") @db.Uuid
+  id           String    @unique(map: "agent_voice_devices_id_key") @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  /// desktop | mobile | chrome-extension | simulator
+  kind         String
+  label        String
+  appVersion   String    @map("app_version")
+  capabilities String[]  @default([])
+  /// the last reported {sip, microphone, call, muted}
+  status       Json?
+  connectionId String?   @map("connection_id") @db.Uuid
+  connectedAt  DateTime? @map("connected_at") @db.Timestamptz(3)
+  lastSeenAt   DateTime  @map("last_seen_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  @@id([tenantId, id])
+  @@index([tenantId, userId], map: "agent_voice_devices_tenant_user_idx")
+  @@map("agent_voice_devices")
+}
+
+/// #1100: append-only audit of voice device attach, switch, loss, revocation and commands
+model AgentVoiceDeviceEvent {
+  id            String   @id @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  deviceId      String   @map("device_id") @db.Uuid
+  leaseId       String?  @map("lease_id") @db.Uuid
+  /// REGISTERED | ATTACHED | SWITCHED | DETACHED | LOST | REVOKED | COMMAND_SENT
+  action        String
+  command       String?
+  interactionId String?  @map("interaction_id") @db.Uuid
+  correlationId String   @map("correlation_id")
+  occurredAt    DateTime @default(dbgenerated("clock_timestamp()")) @map("occurred_at") @db.Timestamptz(3)
+
+  @@index([tenantId, occurredAt], map: "agent_voice_device_events_tenant_idx")
+  @@map("agent_voice_device_events")
 }
 
 /// E1.9 (#483): audit of the work-session lease — append-only for the app role

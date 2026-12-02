@@ -43,6 +43,12 @@ export interface WorkspaceWebchatEvent {
   tenantId: string;
 }
 
+/** #1100 the Agent's voice devices changed — the Workspace reads them again over HTTP */
+export interface WorkspaceVoiceDeviceEvent {
+  type: 'voice_device.changed';
+  tenantId: string;
+}
+
 export interface WorkspaceSessionDiagnostic {
   event: 'workspace.session.authenticated' | 'workspace.session.denied';
   correlationId: string;
@@ -583,7 +589,7 @@ export class WorkspaceSessionWebSocketAdapter {
   }
 
   async deliverLiveEvent(
-    event: WorkspaceLiveEvent | WorkspaceWebchatEvent,
+    event: WorkspaceLiveEvent | WorkspaceWebchatEvent | WorkspaceVoiceDeviceEvent,
     recipientUserIds: readonly string[],
   ): Promise<number> {
     const recipients = new Set(recipientUserIds);
