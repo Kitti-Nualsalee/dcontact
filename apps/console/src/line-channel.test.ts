@@ -19,6 +19,10 @@ const TOKEN = 'abcdefghijklmnopqrstuvwxyz0123456789+/=._-';
 const channel = (change: Partial<LineChannel> = {}): LineChannel => ({
   id: 'ch-1',
   revision: 3,
+  updatedAt: '2026-12-01T00:00:00.000Z',
+  displayName: 'Demo OA',
+  hasIcon: false,
+  iconUpdatedAt: null,
   enabled: true,
   queueId: 'q1',
   lineChannelId: '1234567890',
@@ -35,8 +39,8 @@ const channel = (change: Partial<LineChannel> = {}): LineChannel => ({
 });
 const never = (): LineChannel =>
   channel({
-    id: null,
     revision: 0,
+    displayName: '',
     enabled: false,
     queueId: null,
     lineChannelId: '',
@@ -58,7 +62,9 @@ const settings = (change: Partial<LineChannel> = {}, canEdit = true): LineSettin
 });
 
 test('a channel that was never saved starts from the documented defaults', () => {
-  const draft = draftFrom(never());
+  const draft = draftFrom(null);
+  assert.equal(draft.displayName, '');
+  assert.deepEqual(draft.icon, { kind: 'keep' });
   assert.equal(draft.idleMinutes, '30');
   assert.equal(draft.enabled, false);
   assert.equal(draft.channelSecret, '');
@@ -76,7 +82,7 @@ test('a saved channel loads without any secret in the form and is not dirty', ()
 });
 
 test('turning on needs a queue, a secret and a token, stored or typed now', () => {
-  const draft = { ...draftFrom(never()), enabled: true };
+  const draft = { ...draftFrom(null), displayName: 'Shop OA', enabled: true };
   assert.deepEqual(validateDraft(draft, never()), {
     queue: 'errors.queueRequired',
     channelSecret: 'errors.secretRequired',
@@ -89,7 +95,8 @@ test('turning on needs a queue, a secret and a token, stored or typed now', () =
   // stored values count, so a later edit does not have to retype them
   assert.deepEqual(validateDraft(draftFrom(channel()), channel()), {});
   // a channel that is off can be saved half done
-  assert.deepEqual(validateDraft(draftFrom(never()), never()), {});
+  assert.deepEqual(validateDraft({ ...draftFrom(null), displayName: 'Shop OA' }, never()), {});
+  assert.equal(validateDraft(draftFrom(null), never()).displayName, 'identity.nameRequired');
 });
 
 test('each value is checked with the rules the server applies', () => {
@@ -133,21 +140,23 @@ test('each value is checked with the rules the server applies', () => {
 });
 
 test('a save sends a secret or a token only when one was typed', () => {
-  const kept = saveInput(draftFrom(channel()), 3);
+  const kept = saveInput(draftFrom(channel()));
   assert.equal('channelSecret' in kept, false);
   assert.equal('accessToken' in kept, false);
   assert.deepEqual(kept, {
-    expectedRevision: 3,
+    displayName: 'Demo OA',
     enabled: true,
     queueId: 'q1',
     lineChannelId: '1234567890',
     autoReplyText: 'We will be right with you',
     idleTimeoutSec: 1800,
   });
-  const replaced = saveInput(
-    { ...draftFrom(channel()), channelSecret: ` ${SECRET} `, accessToken: TOKEN, idleMinutes: '5' },
-    3,
-  );
+  const replaced = saveInput({
+    ...draftFrom(channel()),
+    channelSecret: ` ${SECRET} `,
+    accessToken: TOKEN,
+    idleMinutes: '5',
+  });
   assert.equal(replaced.channelSecret, SECRET);
   assert.equal(replaced.accessToken, TOKEN);
   assert.equal(replaced.idleTimeoutSec, 300);
@@ -172,6 +181,20 @@ test('server rejections land under the field they belong to', () => {
     'idle',
   );
   assert.equal(serverFieldError({ code: 'VALIDATION_FAILED', field: 'enabled' }, draft), undefined);
+  assert.deepEqual(
+    serverFieldError({ code: 'DUPLICATE_LINE_CHANNEL', field: 'lineChannelId' }, draft),
+    {
+      field: 'lineChannelId',
+      messageKey: 'errors.channelIdDuplicate',
+    },
+  );
+  assert.deepEqual(
+    serverFieldError({ code: 'DUPLICATE_LINE_CHANNEL', field: 'accessToken' }, draft),
+    {
+      field: 'accessToken',
+      messageKey: 'errors.tokenDuplicate',
+    },
+  );
 });
 
 test('the webhook URL appears only after the first save and uses the API origin', () => {
@@ -210,9 +233,10 @@ test('the client reads the documented shape and turns error JSON into a typed er
     accessToken: () => 't',
     fetch: respond(200, settings()),
   });
-  assert.equal((await ok.get()).channel.botName, 'Demo Shop');
-  await ok.save({
+  assert.equal((await ok.get('ch-1')).channel.botName, 'Demo Shop');
+  await ok.save('ch-1', {
     expectedRevision: 3,
+    displayName: 'Demo OA',
     enabled: true,
     queueId: 'q1',
     lineChannelId: '',
@@ -232,7 +256,7 @@ test('the client reads the documented shape and turns error JSON into a typed er
     accessToken: () => 't',
     fetch: respond(422, { code: 'LINE_TOKEN_REJECTED', field: 'accessToken' }),
   });
-  await assert.rejects(rejected.get(), (error: unknown) => {
+  await assert.rejects(rejected.get('ch-1'), (error: unknown) => {
     assert.ok(error instanceof LineApiError);
     assert.deepEqual(
       [error.status, error.code, error.field],
@@ -245,11 +269,14 @@ test('the client reads the documented shape and turns error JSON into a typed er
     accessToken: () => 't',
     fetch: respond(200, { nope: 1 }),
   });
-  await assert.rejects(bad.get(), (error: unknown) => (error as LineApiError).status === 502);
+  await assert.rejects(bad.get('ch-1'), (error: unknown) => (error as LineApiError).status === 502);
   const anonymous = createLineApi({
     baseUrl: 'https://api.example.com',
     accessToken: () => undefined,
     fetch: respond(200, settings()),
   });
-  await assert.rejects(anonymous.get(), (error: unknown) => (error as LineApiError).status === 401);
+  await assert.rejects(
+    anonymous.get('ch-1'),
+    (error: unknown) => (error as LineApiError).status === 401,
+  );
 });

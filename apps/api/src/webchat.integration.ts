@@ -153,9 +153,15 @@ test('the Admin saves the widget; the Supervisor reads it; nobody else does and 
     read.queues.map((queue) => queue.id),
     [f.queueId],
   );
-  const body = { ...read.widget, id: undefined, revision: undefined, expectedRevision: 1 };
-  delete (body as Record<string, unknown>).id;
-  delete (body as Record<string, unknown>).revision;
+  const {
+    id: _id,
+    revision: _revision,
+    hasIcon: _h,
+    iconUpdatedAt: _i,
+    updatedAt: _u,
+    ...settings
+  } = read.widget;
+  const body = { ...settings, expectedRevision: 1 };
   await assert.rejects(
     saveWebchatWidget(application, f.supervisor, body, 'test'),
     code('FORBIDDEN'),
@@ -192,11 +198,9 @@ test('the Admin saves the widget; the Supervisor reads it; nobody else does and 
   assert.deepEqual(
     audit.map((row) => [row.action, row.changedKeys]),
     [
-      [
-        'CREATED',
-        ['allowedOrigins', 'enabled', 'greetingEn', 'greetingTh', 'maxChatsPerAgent', 'queueId'],
-      ],
-      ['UPDATED', ['maxChatsPerAgent']],
+      ['CREATED', ['allowedOrigins', 'enabled', 'greetingEn', 'greetingTh', 'queueId']],
+      // the chat limit left the widget (#1095): only the tenant setting changed
+      ['UPDATED', []],
     ],
   );
 });

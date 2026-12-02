@@ -58,6 +58,8 @@ import teamHistoryTh from './locales/th/team-history.json' with { type: 'json' }
 import teamHistoryEn from './locales/en/team-history.json' with { type: 'json' };
 import webchatTh from './locales/th/webchat.json' with { type: 'json' };
 import webchatEn from './locales/en/webchat.json' with { type: 'json' };
+import customerChannelsTh from './locales/th/customer-channels.json' with { type: 'json' };
+import customerChannelsEn from './locales/en/customer-channels.json' with { type: 'json' };
 import lineChannelTh from './locales/th/line-channel.json' with { type: 'json' };
 import lineChannelEn from './locales/en/line-channel.json' with { type: 'json' };
 import outboundTh from './locales/th/outbound.json' with { type: 'json' };
@@ -90,6 +92,7 @@ export const resources = {
     account: accountTh,
     governance: governanceTh,
     webchat: webchatTh,
+    customerChannels: customerChannelsTh,
     lineChannel: lineChannelTh,
     outbound: outboundTh,
     ...uiResources.th,
@@ -117,6 +120,7 @@ export const resources = {
     account: accountEn,
     governance: governanceEn,
     webchat: webchatEn,
+    customerChannels: customerChannelsEn,
     lineChannel: lineChannelEn,
     outbound: outboundEn,
     ...uiResources.en,

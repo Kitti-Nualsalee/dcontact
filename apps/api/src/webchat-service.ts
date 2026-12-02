@@ -14,6 +14,7 @@ import {
   type WebchatEndReason,
 } from '@d-contact/router';
 import { findActiveAgent } from './active-agent.js';
+import { readTenantMaxChatsPerAgent } from './chat-settings.js';
 import { WebchatError, webchatText, webchatUuid } from './webchat-errors.js';
 import type { WebchatHub, WebchatNotice } from './webchat-hub.js';
 
@@ -81,6 +82,14 @@ export interface WebchatAgentChat {
   visitorLabel: string;
   /** the site the visitor started the chat from, as the widget reported it; for LINE, the bot's name */
   origin: string;
+  /** #1095 the widget or Official Account the chat came in through; null only for data from before channels had ids */
+  channelId: string | null;
+  /** #1095 the name the Admin gave that channel */
+  channelName: string;
+  /** #1095 the channel has an icon (GET workspace/agent/webchat/channels/{webchat|line}/{channelId}/icon) */
+  channelHasIcon: boolean;
+  /** #1095 changes whenever the channel's icon does; null without an icon. Put it in the icon URL to bust a cache */
+  channelIconUpdatedAt: string | null;
   queueName: string | null;
   queuedAt: string;
   offerExpiresAt: string | null;
@@ -131,6 +140,13 @@ export function messageView(row: {
   // a visitor message is stored as `<session>:<client id>`
   const clientId = row.providerMessageId?.split(':')[1];
   return { ...base, from: 'visitor', text: row.body, ...(clientId ? { clientId } : {}) };
+}
+
+/** the icon version a chat carries: the moment the icon was set, null when the channel has none */
+function channelIconVersion(
+  row: { iconMime: string | null; iconUpdatedAt: Date | null } | undefined,
+): string | null {
+  return row?.iconMime ? (row.iconUpdatedAt?.toISOString() ?? null) : null;
 }
 
 function cursorDate(value: unknown): Date | undefined {
@@ -727,21 +743,44 @@ export class WebchatService {
             ),
           },
         },
-        select: { conversationId: true, displayName: true, lineUserId: true },
+        select: { conversationId: true, displayName: true, lineUserId: true, channelId: true },
       });
       const lineEndReasons = await chatEndReasons(
         tx,
         tenantId,
         interactions.flatMap((row) => (row.channel === 'LINE' ? [row.id] : [])),
       );
-      const widget = await tx.webchatWidget.findFirst({
-        where: { tenantId },
-        select: { maxChatsPerAgent: true, idleTimeoutSec: true },
-      });
-      const lineChannel = await tx.lineChannel.findFirst({
-        where: { tenantId },
-        select: { botName: true, idleTimeoutSec: true },
-      });
+      // each chat belongs to its own widget or Official Account (#1095)
+      const widgets = new Map(
+        (
+          await tx.webchatWidget.findMany({
+            where: { tenantId, id: { in: [...new Set(sessions.map((row) => row.widgetId))] } },
+            select: {
+              id: true,
+              displayName: true,
+              iconMime: true,
+              iconUpdatedAt: true,
+              idleTimeoutSec: true,
+            },
+          })
+        ).map((row) => [row.id, row]),
+      );
+      const lineChannels = new Map(
+        (
+          await tx.lineChannel.findMany({
+            where: { tenantId, id: { in: [...new Set(lineUsers.map((row) => row.channelId))] } },
+            select: {
+              id: true,
+              displayName: true,
+              iconMime: true,
+              iconUpdatedAt: true,
+              botName: true,
+              idleTimeoutSec: true,
+            },
+          })
+        ).map((row) => [row.id, row]),
+      );
+      const maxChatsPerAgent = await readTenantMaxChatsPerAgent(tx, tenantId);
       const now = this.now().getTime();
       const chats: WebchatAgentChat[] = [];
       for (const interaction of interactions) {
@@ -763,6 +802,8 @@ export class WebchatService {
           }),
           tx.message.count({ where: { ...where, senderType: 'CONTACT' } }),
         ]);
+        const widget = session ? widgets.get(session.widgetId) : undefined;
+        const lineChannel = lineUser ? lineChannels.get(lineUser.channelId) : undefined;
         const idleTimeoutSec = line
           ? (lineChannel?.idleTimeoutSec ?? 1800)
           : (widget?.idleTimeoutSec ?? 600);
@@ -772,6 +813,11 @@ export class WebchatService {
           state: interaction.state as WebchatAgentChat['state'],
           visitorLabel: session?.visitorLabel ?? lineLabel(lineUser!),
           origin: session?.origin ?? (lineChannel?.botName || 'LINE'),
+          channelId: (line ? lineUser?.channelId : session?.widgetId) ?? null,
+          channelName:
+            (line ? lineChannel?.displayName : widget?.displayName) ?? (line ? 'LINE' : 'Web Chat'),
+          channelHasIcon: ((line ? lineChannel?.iconMime : widget?.iconMime) ?? null) !== null,
+          channelIconUpdatedAt: channelIconVersion(line ? lineChannel : widget),
           queueName: interaction.queue?.name ?? null,
           queuedAt: interaction.queuedAt.toISOString(),
           offerExpiresAt: interaction.offerExpiresAt?.toISOString() ?? null,
@@ -795,7 +841,7 @@ export class WebchatService {
           visitorMessageCount,
         });
       }
-      return { maxChatsPerAgent: widget?.maxChatsPerAgent ?? 3, chats };
+      return { maxChatsPerAgent, chats };
     });
   }
 
@@ -1056,7 +1102,13 @@ export class WebchatService {
           state: true,
           agentId: true,
           offerExpiresAt: true,
-          conversation: { select: { lastCustomerMessageAt: true, lastAgentMessageAt: true } },
+          conversation: {
+            select: {
+              channelAccountId: true,
+              lastCustomerMessageAt: true,
+              lastAgentMessageAt: true,
+            },
+          },
         },
         orderBy: [{ queuedAt: 'asc' }, { id: 'asc' }],
       });
@@ -1064,14 +1116,22 @@ export class WebchatService {
         where: { tenantId, interactionId: { in: open.map((row) => row.id) } },
         select: { id: true, interactionId: true, widgetId: true, lastSeenAt: true },
       });
-      const widget = await tx.webchatWidget.findFirst({
+      // the silence timeout is each widget's or Official Account's own (#1095); a LINE conversation's
+      // channel account is the id of its channel
+      const widgetIdle = new Map(
+        (
+          await tx.webchatWidget.findMany({
+            where: { tenantId, id: { in: [...new Set(sessions.map((row) => row.widgetId))] } },
+            select: { id: true, idleTimeoutSec: true },
+          })
+        ).map((row) => [row.id, row.idleTimeoutSec]),
+      );
+      const lineIdleRows = await tx.lineChannel.findMany({
         where: { tenantId },
-        select: { maxChatsPerAgent: true, idleTimeoutSec: true },
+        select: { id: true, idleTimeoutSec: true },
       });
-      const lineChannel = await tx.lineChannel.findFirst({
-        where: { tenantId },
-        select: { idleTimeoutSec: true },
-      });
+      const lineIdle = new Map(lineIdleRows.map((row) => [row.id, row.idleTimeoutSec]));
+      const maxChatsPerAgent = await readTenantMaxChatsPerAgent(tx, tenantId);
       // an offered Agent who has since taken a call (the rare race with a voice router)
       const onCall = await tx.interaction.findMany({
         where: {
@@ -1089,14 +1149,15 @@ export class WebchatService {
       return {
         open,
         sessions,
-        widget,
-        lineChannel,
+        widgetIdle,
+        lineIdle,
+        maxChatsPerAgent,
         onCall: new Set(onCall.map((row) => row.agentId)),
       };
     });
 
-    // the chat limit is the Agent's, shared by every chat channel; web chat's settings hold it
-    const maxChatsPerAgent = snapshot.widget?.maxChatsPerAgent ?? 3;
+    // the chat limit is the Agent's, shared by every chat channel; a tenant setting holds it
+    const maxChatsPerAgent = snapshot.maxChatsPerAgent;
     const queued: string[] = [];
     for (const chat of snapshot.open) {
       const line = chat.channel === 'LINE';
@@ -1141,8 +1202,8 @@ export class WebchatService {
       }
       if (chat.state === 'ACTIVE') {
         const idleSec = line
-          ? (snapshot.lineChannel?.idleTimeoutSec ?? 1800)
-          : (snapshot.widget?.idleTimeoutSec ?? 600);
+          ? (snapshot.lineIdle.get(chat.conversation?.channelAccountId ?? '') ?? 1800)
+          : (snapshot.widgetIdle.get(session?.widgetId ?? '') ?? 600);
         const deadline = webchatIdleDeadline({
           lastCustomerMessageAt: chat.conversation?.lastCustomerMessageAt ?? null,
           lastAgentMessageAt: chat.conversation?.lastAgentMessageAt ?? null,

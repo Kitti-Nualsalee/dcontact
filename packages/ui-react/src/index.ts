@@ -27,6 +27,8 @@ export {
   type ChatTranscriptProps,
 } from './components/ChatTranscript.js';
 export { Dialog, DialogTrigger, type DialogProps } from './components/Dialog.js';
+// #1095: opens the file picker around a `Button`; no look of its own, so it is re-exported as is
+export { FileTrigger } from 'react-aria-components';
 export {
   createToastQueue,
   toastQueue,

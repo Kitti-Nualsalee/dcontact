@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D-Contact — #1095 ช่องทางลูกค้า (ข้อเสนอ)</title>
+<link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.24.0/dist/tabler-icons.min.css" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/app.css">
+<style>
+/* ข้อเสนอ #1044 Console — ตั้งค่า Web Chat + ประวัติ ตัวแปรตั้งชื่อตาม token ของ packages/ui ค่าเป็นของ mockup */
+:root{
+  --dc-surface-page:#f8fafc;--dc-surface-raised:#fff;--dc-surface-sunken:#f1f5f9;--dc-surface-selected:#f0fdfa;--dc-surface-brand:#0f766e;
+  --dc-border-subtle:#e2e8f0;--dc-border-default:#cbd5e1;--dc-border-brand:#0f766e;
+  --dc-text-primary:#1e293b;--dc-text-secondary:#475569;--dc-text-muted:#64748b;--dc-text-disabled:#94a3b8;--dc-text-brand:#0f766e;
+  --dc-success-bg:#dcfce7;--dc-success-fg:#15803d;--dc-neutral-bg:#f1f5f9;--dc-neutral-fg:#475569;
+  --dc-attention-bg-subtle:#fffbeb;--dc-attention-border:#fde68a;--dc-attention-fg:#b45309;--dc-attention-fg-strong:#92400e;
+  --dc-critical-bg-subtle:#fff1f2;--dc-critical-border:#fecaca;--dc-critical-fg:#b91c1c;--dc-critical-fg-strong:#9f1239;
+  --dc-channel-webchat-bg:#ccfbf1;--dc-channel-webchat-fg:#0f766e;--dc-channel-voice-bg:#e0e7ff;--dc-channel-voice-fg:#4338ca;
+  --dc-focus-ring:0 0 0 2px #fff,0 0 0 4px #0f766e;--dc-focus-ring-inset:inset 0 0 0 2px #0f766e,inset 0 0 0 4px #fff;
+}
+/* utility shim (ชื่อแบบ Tailwind) — ไฟล์นี้เปิดได้โดยไม่ต้องโหลด Tailwind CDN */
+*,::before,::after{box-sizing:border-box;border:0 solid var(--dc-border-subtle)}
+body{margin:0;font-family:'Inter','Noto Sans Thai',system-ui,sans-serif;line-height:1.5}
+h1,h2,h3,h4,p,dl,dd,ul,ol,fieldset,figure{margin:0;padding:0}ul,ol{list-style:none}fieldset{border:0}
+button,input,select,textarea{font:inherit;color:inherit;margin:0}button{background:none;cursor:pointer;padding:0}
+pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.block{display:block}.hidden{display:none}
+.flex-col{flex-direction:column}.flex-1{flex:1 1 0%}.flex-wrap{flex-wrap:wrap}.shrink-0{flex-shrink:0}
+.items-center{align-items:center}.items-end{align-items:flex-end}.items-start{align-items:flex-start}
+.justify-between{justify-content:space-between}.justify-center{justify-content:center}.justify-end{justify-content:flex-end}
+.gap-1{gap:4px}.gap-2{gap:8px}.gap-3{gap:12px}.gap-4{gap:16px}.gap-5{gap:20px}.gap-6{gap:24px}.gap-y-2{row-gap:8px}.gap-x-3{column-gap:12px}
+.space-y-2>*+*{margin-top:8px}.space-y-3>*+*{margin-top:12px}.space-y-4>*+*{margin-top:16px}.space-y-5>*+*{margin-top:20px}
+.min-h-0{min-height:0}.min-w-0{min-width:0}.w-full{width:100%}
+.relative{position:relative}.absolute{position:absolute}.inset-0{top:0;right:0;bottom:0;left:0}.sticky{position:sticky}.top-0{top:0}
+.overflow-auto{overflow:auto}.overflow-hidden{overflow:hidden}
+.p-2{padding:8px}.p-3{padding:12px}.p-4{padding:16px}.p-5{padding:20px}.p-6{padding:24px}
+.px-2{padding-left:8px;padding-right:8px}.px-3{padding-left:12px;padding-right:12px}.px-4{padding-left:16px;padding-right:16px}.px-5{padding-left:20px;padding-right:20px}.px-6{padding-left:24px;padding-right:24px}
+.py-2{padding-top:8px;padding-bottom:8px}.py-3{padding-top:12px;padding-bottom:12px}.py-4{padding-top:16px;padding-bottom:16px}.pt-3{padding-top:12px}.pb-1{padding-bottom:4px}.pb-2{padding-bottom:8px}
+.m-2{margin:8px}.mx-3{margin-left:12px;margin-right:12px}.mx-5{margin-left:20px;margin-right:20px}.ml-auto{margin-left:auto}
+.mt-1{margin-top:4px}.mt-2{margin-top:8px}.mt-3{margin-top:12px}.mt-4{margin-top:16px}.mt-5{margin-top:20px}
+.mb-1{margin-bottom:4px}.mb-2{margin-bottom:8px}.mb-3{margin-bottom:12px}.mb-4{margin-bottom:16px}.mb-5{margin-bottom:20px}
+.bg-white{background:#fff}.bg-slate-50{background:var(--dc-surface-page)}.bg-slate-100{background:var(--dc-surface-sunken)}.bg-slate-200{background:var(--dc-border-subtle)}.bg-teal-700{background:var(--dc-surface-brand)}
+.border{border-width:1px}.border-b{border-bottom-width:1px}.border-t{border-top-width:1px}.border-l{border-left-width:1px}.border-r{border-right-width:1px}
+.border-slate-100{border-color:var(--dc-surface-sunken)}.border-slate-200{border-color:var(--dc-border-subtle)}
+.rounded{border-radius:3px}.rounded-md{border-radius:5px}.rounded-lg{border-radius:7px}.rounded-full{border-radius:999px}
+.text-center{text-align:center}.text-right{text-align:right}.whitespace-nowrap{white-space:nowrap}
+.text-xs{font-size:12px}.text-sm{font-size:13px}.text-lg{font-size:18px}.text-xl{font-size:20px}.text-2xl{font-size:24px}.text-3xl{font-size:30px}
+.text-\[11px\]{font-size:11px}.text-\[12px\]{font-size:12px}.text-\[13px\]{font-size:13px}.text-\[14px\]{font-size:14px}.text-\[15px\]{font-size:15px}.text-\[16px\]{font-size:16px}.text-\[20px\]{font-size:20px}
+.font-medium{font-weight:500}.font-semibold{font-weight:600}
+.text-white{color:#fff}.text-slate-400{color:var(--dc-text-disabled,#94a3b8)}.text-slate-500{color:var(--dc-text-muted)}.text-slate-600{color:var(--dc-text-secondary)}.text-slate-700{color:#334155}.text-slate-800{color:var(--dc-text-primary)}
+.text-teal-700{color:var(--dc-text-brand)}.text-teal-900{color:#134e4a}.text-amber-700{color:var(--dc-attention-fg)}.text-amber-800{color:var(--dc-attention-fg-strong)}.text-emerald-600{color:#16a34a}
+.opacity-80{opacity:.8}
+.h-2{height:8px}.w-2{width:8px}.h-7{height:28px}.w-7{width:28px}.h-11{height:44px}.w-11{width:44px}.h-12{height:48px}.h-14{height:56px}.w-14{width:56px}
+.max-w-\[640px\]{max-width:640px}
+.accent-teal-700{accent-color:var(--dc-surface-brand)}
+
+html{font-size:16px}
+body{font-size:14px;color:var(--dc-text-primary);background:var(--dc-surface-page)}
+.mk-bar{position:sticky;top:0;z-index:90;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 12px;background:#0f172a;color:#e2e8f0;font-size:12px}
+.mk-bar button{border:1px solid #334155;border-radius:6px;padding:3px 9px;background:#1e293b;color:#e2e8f0}
+.mk-bar button.on{background:#0f766e;border-color:#0f766e}
+.mk-bar select{background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:3px 6px}
+body.shot .mk-bar{display:none}
+:where(a,button,input,select,textarea,[tabindex]):focus-visible{outline:none;box-shadow:var(--dc-focus-ring)}
+a{color:inherit;text-decoration:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:5px;font-size:13px;font-weight:500;border:1px solid var(--dc-border-default);background:#fff;color:var(--dc-text-primary);white-space:nowrap}
+.btn-sm{height:26px;padding:0 8px;font-size:12px}
+.btn-primary{background:var(--dc-surface-brand);border-color:var(--dc-surface-brand);color:#fff}
+.btn-ghost{border-color:transparent;background:none;color:var(--dc-text-brand)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.card{background:#fff;border:1px solid var(--dc-border-subtle);border-radius:5px;padding:20px}
+.card>h2{font-size:14px;font-weight:600;color:#334155}
+.card>.sub{font-size:12px;color:var(--dc-text-muted);margin-top:2px;margin-bottom:16px;line-height:1.5}
+.fld2{display:block;font-size:13px;font-weight:500;margin-bottom:4px}
+.req{font-weight:400;color:var(--dc-text-muted);font-size:12px;margin-left:4px}
+.ctl{width:100%;height:32px;padding:0 10px;border:1px solid var(--dc-border-default);border-radius:4px;font-size:13px;background:#fff}
+textarea.ctl{height:auto;padding:6px 10px;line-height:1.5;resize:vertical}
+.ctl.bad{border-color:var(--dc-critical-fg)}
+.help{font-size:12px;color:var(--dc-text-muted);margin-top:4px;display:flex;justify-content:space-between;gap:8px;line-height:1.45}
+.err{font-size:12px;color:var(--dc-critical-fg);margin-top:4px;display:flex;gap:4px;align-items:center}
+.note2{display:flex;gap:8px;border-radius:5px;padding:8px 12px;font-size:13px;line-height:1.5;align-items:flex-start}
+.note2>i{font-size:17px;margin-top:1px}
+.n-warn{background:var(--dc-attention-bg-subtle);border:1px solid var(--dc-attention-border);color:var(--dc-attention-fg-strong)}
+.n-info{background:var(--dc-surface-selected);border:1px solid #99f6e4;color:#115e59}
+.n-bad{background:var(--dc-critical-bg-subtle);border:1px solid var(--dc-critical-border);color:var(--dc-critical-fg-strong)}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;border-radius:999px;padding:1px 9px;white-space:nowrap}
+.chip::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.chip-on{background:var(--dc-success-bg);color:var(--dc-success-fg)}
+.chip-off{background:var(--dc-neutral-bg);color:var(--dc-neutral-fg)}
+.ch{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;border-radius:3px;padding:0 6px;height:18px;white-space:nowrap}
+.ch-webchat{background:var(--dc-channel-webchat-bg);color:var(--dc-channel-webchat-fg)}
+.ch-voice{background:var(--dc-channel-voice-bg);color:var(--dc-channel-voice-fg)}
+.sw{display:flex;align-items:center;gap:10px;font-size:13px}
+.sw-t{width:36px;height:20px;border-radius:999px;background:var(--dc-border-default);position:relative;flex-shrink:0}
+.sw-t::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.sw-t.on{background:var(--dc-surface-brand)}.sw-t.on::after{left:18px}
+.sw[aria-disabled=true]{opacity:.55}
+.chk li{display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0}
+.chk .ok{color:var(--dc-success-fg)}.chk .no{color:var(--dc-attention-fg)}
+.orow{display:flex;align-items:center;gap:8px;height:36px;padding:0 4px 0 12px;border-bottom:1px solid var(--dc-surface-sunken);font-size:13px}
+.code{display:flex;gap:8px;align-items:stretch}
+.code pre{flex:1;min-width:0;margin:0;background:#0f172a;color:#e2e8f0;border-radius:5px;padding:8px 12px;font-size:12px;line-height:1.5;overflow:auto;white-space:pre}
+.tbl{width:100%;border-collapse:collapse}
+.tbl th{font-weight:500;color:var(--dc-text-muted);font-size:12px;text-align:left;padding:0 12px;height:36px;background:var(--dc-surface-page);border-bottom:1px solid var(--dc-border-subtle);white-space:nowrap}
+.tbl td{padding:0 12px;height:36px;border-bottom:1px solid var(--dc-surface-sunken);font-size:13px;white-space:nowrap}
+.seg{display:inline-flex;border:1px solid var(--dc-border-default);border-radius:5px;overflow:hidden}
+.seg button{height:30px;padding:0 12px;font-size:13px;border-right:1px solid var(--dc-border-default);background:#fff}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--dc-surface-selected);color:var(--dc-text-brand);font-weight:600}
+.subnav a{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:4px;font-size:13px;color:#334155}
+.subnav a.on{background:var(--dc-surface-selected);color:var(--dc-text-brand);font-weight:600}
+.subnav .sh{font-size:12px;color:var(--dc-text-muted);padding:10px 12px 4px}
+.tlog{display:flex;flex-direction:column;gap:6px}
+.tm{max-width:72%;width:max-content}
+.tm .who{font-size:11px;color:var(--dc-text-muted);margin-bottom:2px}
+.tm .tb2{padding:7px 11px;border-radius:7px;line-height:1.55;white-space:pre-wrap;overflow-wrap:break-word}
+.tm.c{align-self:flex-start}.tm.c .tb2{background:var(--dc-surface-sunken)}
+.tm.a{align-self:flex-end;text-align:right}.tm.a .tb2{background:var(--dc-surface-selected);border:1px solid #99f6e4;text-align:left}
+.tsys{align-self:center;font-size:12px;color:var(--dc-text-secondary);background:var(--dc-surface-page);border:1px solid var(--dc-border-subtle);border-radius:999px;padding:2px 10px}
+.toast{position:fixed;right:16px;bottom:16px;z-index:85;display:flex;gap:8px;align-items:center;background:#fff;border:1px solid var(--dc-border-subtle);border-left:4px solid #16a34a;border-radius:5px;padding:10px 14px;font-size:13px;box-shadow:0 10px 30px rgba(15,23,42,.18)}
+.sk{display:block;border-radius:3px;background:linear-gradient(90deg,#f1f5f9,#e2e8f0,#f1f5f9);background-size:200% 100%;animation:sk 1.4s infinite}
+@keyframes sk{0%{background-position:100% 0}100%{background-position:-100% 0}}
+@media(prefers-reduced-motion:reduce){.sk{animation:none}}
+.mono{font-variant-numeric:tabular-nums}
+.trunc{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.g3{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:20px;max-width:1120px;align-items:start}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+/* #1095 additions: only what the list/identity card needs; values mirror tokens named in the spec */
+:root{--dc-channel-line-bg:#ecfccb;--dc-channel-line-fg:#3f6212}
+.ico{width:24px;height:24px;border-radius:3px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;flex-shrink:0;overflow:hidden}
+.ico-lg{width:48px;height:48px;font-size:20px;border-radius:5px}
+.ico-webchat{background:var(--dc-channel-webchat-bg);color:var(--dc-channel-webchat-fg)}
+.ico-line{background:var(--dc-channel-line-bg);color:var(--dc-channel-line-fg)}
+.ico-img{background:#1e293b;color:#fff}
+.tbl tr.rowlink:hover td{background:var(--dc-surface-page);cursor:pointer}
+.wrap{max-width:1120px}
+.dlg-back{position:fixed;inset:0;background:rgba(15,23,42,.4);display:flex;align-items:center;justify-content:center;z-index:80}
+.dlg{background:#fff;border-radius:7px;width:440px;padding:20px;box-shadow:0 20px 50px rgba(15,23,42,.3)}
+.opt{display:flex;gap:12px;align-items:flex-start;width:100%;text-align:left;border:1px solid var(--dc-border-subtle);border-radius:5px;padding:12px}
+.opt:hover{background:var(--dc-surface-page)}
+</style>
+</head>
+<body>
+<div class="mk-bar" id="mk-bar">
+  <b>#1095 ช่องทางลูกค้า</b>
+  <button data-v="list">1 รายการ</button>
+  <button data-v="picker">2 เลือกชนิด</button>
+  <button data-v="detail">3 รายละเอียด (Web Chat)</button>
+  <label>state <select id="mk-state"></select></label>
+</div>
+<div class="flex" style="min-height:calc(100vh - var(--mk,0px))">
+  <aside class="rail" id="rail"></aside>
+  <nav class="subnav bg-white border-r border-slate-200 p-2 shrink-0" style="width:220px" aria-label="การเชื่อมต่อ">
+    <div class="h-9 flex items-center px-3 text-[13px] font-semibold">การเชื่อมต่อ</div>
+    <p class="sh">ฝังระบบ</p><a href="#"><i class="ti ti-phone"></i>dphone embedding</a>
+    <p class="sh">ช่องทางลูกค้า</p><a href="#" class="on" aria-current="page"><i class="ti ti-messages"></i>ช่องทางทั้งหมด</a>
+  </nav>
+  <div class="flex-1 min-w-0 flex flex-col">
+    <header class="h-11 shrink-0 bg-white border-b border-slate-200 flex items-center gap-3 px-6 text-[13px]" id="crumb"></header>
+    <main class="p-6" id="c-main"></main>
+  </div>
+</div>
+<div id="layer"></div>
+<script>
+const STATES = {
+  list: ['default','empty','loading','partial','error','supervisor','long','cap-saved'],
+  picker: ['default'],
+  detail: ['default','new','icon-error','icon-staged','conflict','icon-partial'],
+};
+const P = new URLSearchParams(location.search);
+let view = P.get('view') || 'list';
+let state = P.get('state') || 'default';
+if (P.get('shot')) document.body.classList.add('shot');
+document.documentElement.style.setProperty('--mk', P.get('shot') ? '0px' : document.getElementById('mk-bar').offsetHeight + 'px');
+const $ = id => document.getElementById(id);
+$('rail').innerHTML = [['ti-home','หน้าแรก'],['ti-history','ประวัติ'],['ti-route','การกระจายงาน'],['ti-users','บุคลากร'],['ti-plug-connected','การเชื่อมต่อ',1]]
+  .map(([i,l,on]) => `<button class="rail-btn ${on ? 'active' : ''}" title="${l}"><i class="ti ${i}"></i><span class="rail-label">${l}</span></button>`).join('');
+
+const LONG = 'เว็บไซต์ร้านค้าออนไลน์สาขาภาคตะวันออกเฉียงเหนือ สำหรับลูกค้าองค์กรและตัวแทนจำหน่าย';
+function rows() {
+  const r = [
+    {t:'webchat', name:'Demo Retail — เว็บหลัก', icon:'img', on:1, q:'Online Sales', to:'https://shop.demo-retail.co.th +1'},
+    {t:'webchat', name: state==='long' ? LONG : 'หน้าช่วยเหลือ (help center)', on:1, q:'General Support', to:'https://help.demo-retail.co.th'},
+    {t:'webchat', name:'แคมเปญปีใหม่', on:0, q:null, to:'ยังไม่มีโดเมน'},
+    {t:'line', name:'LINE @demoretail', icon:'img', on:1, q:'Online Sales', to:'Demo Retail (LINE)'},
+    {t:'line', name:'LINE @demoservice', on:0, q:'General Support', to:'ยังไม่ได้เชื่อมต่อ'},
+  ];
+  return state==='partial' ? r.filter(x => x.t==='webchat') : r;
+}
+const TYPE = {webchat:'Web Chat', line:'LINE'};
+const MARK = {webchat:'W', line:'L'};
+const ico = (x, lg) => x.icon ? `<span class="ico ico-img ${lg?'ico-lg':''}" aria-hidden="true"><i class="ti ti-building-store"></i></span>` : `<span class="ico ico-${x.t} ${lg?'ico-lg':''}" aria-hidden="true">${MARK[x.t]}</span>`;
+const ro = () => state==='supervisor';
+
+function list() {
+  $('crumb').innerHTML = `<span class="text-slate-500">การเชื่อมต่อ</span><i class="ti ti-chevron-right text-slate-400"></i><span class="font-medium">ช่องทางลูกค้า</span>`;
+  const head = `<div class="flex items-start justify-between gap-4 mb-5 wrap">
+    <div><h1 class="text-xl font-semibold">ช่องทางลูกค้า</h1>
+    <p class="text-[13px] text-slate-600 mt-1">ทุกช่องทางที่ลูกค้าติดต่อเข้ามาได้ แต่ละช่องทางมีชื่อ คิว และการตั้งค่าของตัวเอง</p></div>
+    ${ro() ? '' : `<button class="btn btn-primary"><i class="ti ti-plus"></i>เพิ่มช่องทาง</button>`}</div>`;
+  const roNote = ro() ? `<div class="note2 n-info mb-4 wrap" role="status"><i class="ti ti-eye"></i><p>คุณดูการตั้งค่าได้อย่างเดียว เฉพาะ Admin แก้ไขได้</p></div>` : '';
+  let body;
+  if (state==='loading') {
+    body = `<section class="card wrap" style="padding:0" aria-busy="true">${[1,2,3].map(()=>`<div class="flex gap-3 items-center px-3" style="height:36px;border-bottom:1px solid var(--dc-surface-sunken)"><span class="sk" style="width:24px;height:24px"></span><span class="sk" style="width:220px;height:12px"></span><span class="sk" style="width:80px;height:12px"></span><span class="sk" style="width:90px;height:12px"></span></div>`).join('')}</section>`;
+  } else if (state==='error') {
+    body = `<div class="note2 n-bad wrap" role="alert"><i class="ti ti-alert-triangle"></i><p class="flex-1">โหลดรายการช่องทางไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองอีกครั้ง</p><button class="btn btn-sm">ลองโหลดอีกครั้ง</button></div>`;
+  } else if (state==='empty') {
+    body = `<section class="card wrap text-center" style="padding:40px 20px"><h2 class="text-[15px] font-semibold">ยังไม่มีช่องทางลูกค้า</h2>
+      <p class="text-[13px] text-slate-600 mt-1 mb-4">เพิ่ม Web Chat บนเว็บไซต์ หรือเชื่อม LINE Official Account เพื่อให้ลูกค้าแชทกับ Agent ได้</p>
+      <button class="btn btn-primary"><i class="ti ti-plus"></i>เพิ่มช่องทาง</button></section>`;
+  } else {
+    const rs = rows();
+    body = `${state==='partial' ? `<div class="note2 n-warn mb-4 wrap" role="status"><i class="ti ti-alert-triangle"></i><p class="flex-1">โหลดช่องทาง LINE ไม่สำเร็จ รายการด้านล่างอาจไม่ครบ</p><button class="btn btn-sm">ลองโหลดอีกครั้ง</button></div>` : ''}
+    <section class="card wrap" style="padding:0" aria-labelledby="h-list">
+      <div class="flex items-center justify-between px-4" style="height:44px"><h2 id="h-list" class="text-[14px] font-semibold">${rs.length} ช่องทาง</h2></div>
+      <table class="tbl" style="table-layout:fixed"><thead><tr>
+        <th style="width:38%">ชื่อช่องทาง</th><th style="width:12%">ชนิด</th><th style="width:14%">สถานะ</th><th style="width:16%">คิว</th><th>เชื่อมกับ</th></tr></thead>
+      <tbody>${rs.map(x=>`<tr class="rowlink"><td><span class="flex items-center gap-2 min-w-0">${ico(x)}<a href="#" class="trunc font-medium text-teal-700" title="${x.name}">${x.name}</a></span></td>
+        <td>${TYPE[x.t]}</td><td><span class="chip ${x.on?'chip-on':'chip-off'}">${x.on?'เปิดใช้งาน':'ปิดอยู่'}</span></td>
+        <td><span class="trunc">${x.q ?? '<span class="text-slate-500">ยังไม่เลือกคิว</span>'}</span></td><td><span class="trunc text-slate-600" title="${x.to}">${x.to}</span></td></tr>`).join('')}</tbody></table>
+    </section>`;
+  }
+  const cap = state==='error' || state==='loading' ? '' : `
+    <section class="card wrap mt-5" aria-labelledby="h-cap" style="max-width:560px"><h2 id="h-cap">การรับแชทของ Agent</h2>
+      <p class="sub">ใช้ร่วมทุกช่องทางแชท (Web Chat และ LINE) Agent ที่ถือแชทครบจำนวนนี้จะไม่ได้รับแชทใหม่</p>
+      <div class="flex gap-3 items-end"><div style="width:220px"><label class="fld2" for="cap">จำนวนแชทพร้อมกันต่อ Agent</label>
+        <input id="cap" class="ctl" type="number" min="1" max="10" value="3" ${ro()?'disabled':''}></div>
+        ${ro() ? '' : `<button class="btn" ${state==='cap-saved'?'disabled':''}>บันทึก</button>`}</div>
+      <p class="help"><span>1–10 ห้อง ใช้กับแชทใหม่ ห้องที่ถืออยู่ไม่ถูกตัด</span></p></section>
+    ${state==='cap-saved' ? `<div class="toast" role="status"><i class="ti ti-circle-check" style="color:#16a34a"></i>บันทึกจำนวนแชทต่อ Agent แล้ว</div>` : ''}`;
+  $('c-main').innerHTML = head + roNote + body + cap;
+}
+
+function picker() {
+  list();
+  $('layer').innerHTML = `<div class="dlg-back"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-h">
+    <h2 id="dlg-h" class="text-[16px] font-semibold">เพิ่มช่องทาง</h2><p class="text-[13px] text-slate-600 mt-1 mb-4">เลือกชนิดช่องทางที่จะเพิ่ม</p>
+    <div class="space-y-2">
+      <button class="opt"><span class="ico ico-webchat ico-lg" style="width:32px;height:32px;font-size:14px" aria-hidden="true">W</span><span><b class="text-[14px]">Web Chat</b><span class="block text-[12px] text-slate-600">ปุ่มแชทบนเว็บไซต์ หนึ่ง widget ต่อหนึ่งเว็บไซต์หรือกลุ่มโดเมน</span></span></button>
+      <button class="opt"><span class="ico ico-line ico-lg" style="width:32px;height:32px;font-size:14px" aria-hidden="true">L</span><span><b class="text-[14px]">LINE</b><span class="block text-[12px] text-slate-600">เชื่อม LINE Official Account หนึ่งบัญชีต่อหนึ่งช่องทาง</span></span></button>
+    </div>
+    <div class="flex justify-end mt-5"><button class="btn">ยกเลิก</button></div></div></div>`;
+}
+
+function detail() {
+  const isNew = state==='new';
+  $('crumb').innerHTML = `<span class="text-slate-500">การเชื่อมต่อ</span><i class="ti ti-chevron-right text-slate-400"></i><a href="#" class="text-teal-700">ช่องทางลูกค้า</a><i class="ti ti-chevron-right text-slate-400"></i><span class="font-medium">${isNew ? 'เพิ่ม Web Chat' : 'Demo Retail — เว็บหลัก'}</span>`;
+  const staged = state==='icon-staged', hasImg = !isNew && state!=='icon-staged';
+  const iconErr = state==='icon-error';
+  const banner = state==='conflict' ? `<div class="note2 n-bad mb-4 wrap" role="alert"><i class="ti ti-alert-triangle"></i><p class="flex-1">มีคนบันทึกช่องทางนี้ก่อนคุณ ค่าที่แก้ไว้ยังอยู่ในฟอร์ม</p><button class="btn btn-sm">ใช้ค่าล่าสุด</button></div>`
+    : state==='icon-partial' ? `<div class="note2 n-warn mb-4 wrap" role="alert"><i class="ti ti-alert-triangle"></i><p class="flex-1">บันทึกช่องทางแล้ว แต่อัปโหลด icon ไม่สำเร็จ</p><button class="btn btn-sm">ลองอัปโหลดอีกครั้ง</button></div>` : '';
+  const x = {t:'webchat', icon: hasImg ? 'img' : null};
+  $('c-main').innerHTML = `
+  <button class="btn btn-sm btn-ghost mb-3"><i class="ti ti-arrow-left"></i>ช่องทางลูกค้า</button>
+  <div class="flex items-center gap-3 mb-5 wrap">${isNew ? '' : ico(x)}<h1 class="text-xl font-semibold">${isNew ? 'เพิ่มช่องทาง Web Chat' : 'Demo Retail — เว็บหลัก'}</h1>
+    ${isNew ? '' : `<span class="text-[13px] text-slate-600">Web Chat</span><span class="chip chip-on">เปิดใช้งาน</span>`}</div>
+  ${banner}
+  <div class="g3">
+    <div class="space-y-5">
+      <section class="card" aria-labelledby="h-id"><h2 id="h-id">ข้อมูลช่องทาง</h2><p class="sub">ชื่อและ icon ใช้ใน Console และแสดงให้ Agent เห็นว่าลูกค้าเข้ามาจากช่องทางไหน</p>
+        <div class="space-y-4">
+          <div><label class="fld2" for="nm">ชื่อช่องทาง</label><input id="nm" class="ctl" value="${isNew ? '' : 'Demo Retail — เว็บหลัก'}" maxlength="60">
+            <p class="help"><span>เช่น ชื่อเว็บไซต์หรือแบรนด์ Agent เห็นชื่อนี้ในห้องแชท</span><span class="mono">${isNew ? 0 : 22} / 60</span></p></div>
+          <div><span class="fld2" id="ic-l">Icon <span class="req">ไม่บังคับ</span></span>
+            <div class="flex items-center gap-3">${staged ? `<span class="ico ico-img ico-lg" aria-hidden="true"><i class="ti ti-photo"></i></span>` : ico(x, 1)}
+              <div class="flex gap-2"><button class="btn" aria-describedby="ic-h">${hasImg||staged ? 'เปลี่ยน icon' : 'เลือกไฟล์'}</button>${hasImg||staged ? `<button class="btn btn-ghost">ลบ icon</button>` : ''}</div></div>
+            ${iconErr ? `<p class="err" id="ic-h"><i class="ti ti-alert-circle"></i>ไฟล์ใหญ่เกิน 64 KB (ไฟล์นี้ 180 KB)</p>`
+              : `<p class="help" id="ic-h"><span>${staged ? 'logo-ny.png จะอัปโหลดเมื่อกดบันทึก · ' : ''}PNG, JPEG หรือ WebP ไม่เกิน 64 KB ภาพจัตุรัสแสดงได้ดีที่สุด</span></p>`}</div>
+        </div></section>
+      <section class="card"><h2>การรับแชท</h2><p class="sub">ใช้กับแชทใหม่ ห้องที่เปิดอยู่แล้วใช้ค่าเดิมจนจบ</p>
+        <div class="g2"><div><label class="fld2">คิวที่รับแชท</label><select class="ctl"><option>Online Sales</option></select></div>
+          <div><label class="fld2">ปิดห้องเมื่อลูกค้าเงียบ (นาที)</label><input class="ctl" value="10"></div></div>
+        <p class="help"><span>จำนวนแชทพร้อมกันต่อ Agent ตั้งที่หน้า <a href="#" class="text-teal-700 font-medium">ช่องทางลูกค้า</a> ใช้ร่วมทุกช่องทาง</span></p></section>
+      <section class="card"><h2>โดเมนที่อนุญาต</h2><p class="sub">(เหมือนหน้าเดิม #1044)</p></section>
+    </div>
+    <aside class="space-y-4">
+      <section class="card"><h2>สถานะ</h2><div class="sw mt-3"><span class="sw-t ${isNew?'':'on'}"></span>เปิดใช้งานช่องทางนี้</div></section>
+      <div class="flex gap-2"><button class="btn btn-primary">${isNew ? 'บันทึกและสร้างช่องทาง' : 'บันทึก'}</button><button class="btn">ยกเลิก</button></div>
+    </aside>
+  </div>`;
+}
+
+const sel = $('mk-state');
+function render() {
+  document.querySelectorAll('.mk-bar [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === view));
+  sel.innerHTML = STATES[view].map(s => `<option ${s===state?'selected':''}>${s}</option>`).join('');
+  $('layer').innerHTML = '';
+  ({list, picker, detail})[view]();
+}
+document.querySelectorAll('.mk-bar [data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; state = 'default'; render(); });
+sel.onchange = () => { state = sel.value; render(); };
+render();
+</script>
+</body>
+</html>

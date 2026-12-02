@@ -41,8 +41,7 @@
       "teamEvaluations": "Team quality reviews",
       "myQuality": "My quality scores",
       "qmForms": "Quality forms",
-      "webchatSettings": "Web Chat",
-      "lineSettings": "LINE",
+      "customerChannels": "All channels",
       "wfmSchedules": "Shift schedules",
       "wfmSetup": "Shift setup",
       "wfmTimeOff": "Time-off requests",
@@ -178,13 +177,9 @@
         "title": "D-Contact",
         "detail": "Sign in to manage your account"
       },
-      "webchat": {
-        "title": "Web Chat",
-        "detail": "Sign in before managing Web Chat settings"
-      },
-      "line": {
-        "title": "LINE",
-        "detail": "Sign in before managing LINE settings"
+      "customerChannels": {
+        "title": "Customer channels",
+        "detail": "Sign in before managing customer channels"
       }
     },
     "notFound": {

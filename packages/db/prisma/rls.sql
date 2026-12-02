@@ -97,6 +97,8 @@ BEGIN
     -- #1044: web chat widget, visitor sessions and offers
     'webchat_widgets', 'webchat_widget_audit_events', 'webchat_sessions', 'webchat_offers',
     'line_channels', 'line_channel_audit_events', 'line_chat_users',
+    -- #1095: the chat limit per Agent shared by every chat channel
+    'tenant_chat_settings', 'tenant_chat_settings_audit_events',
     -- #1061: agent callback timeline
     'ob_callback_events',
     -- #1067: outbox of interaction outcome facts
@@ -148,6 +150,8 @@ REVOKE UPDATE, DELETE ON webchat_widget_audit_events FROM dcontact_app;
 REVOKE DELETE ON webchat_widgets, webchat_sessions, webchat_offers FROM dcontact_app;
 REVOKE UPDATE, DELETE ON line_channel_audit_events FROM dcontact_app;
 REVOKE DELETE ON line_channels, line_chat_users FROM dcontact_app;
+REVOKE UPDATE, DELETE ON tenant_chat_settings_audit_events FROM dcontact_app;
+REVOKE DELETE ON tenant_chat_settings FROM dcontact_app;
 REVOKE UPDATE, DELETE ON ob_callback_events FROM dcontact_app;
 -- #1073: WFM metadata and schedules are retired by flag or replaced, never deleted through the application role
 REVOKE DELETE ON wfm_labor_rule_sets, sites, wfm_activity_types, wfm_shift_templates, wfm_schedules FROM dcontact_app;

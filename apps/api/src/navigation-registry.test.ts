@@ -426,3 +426,20 @@ test('#1086 preview campaigns are listed only when the deployment turns them on'
   assert.deepEqual(visibleTo(['agent']), []);
   assert.equal(enabled.find((app) => app.id === 'outbound-preview')?.area, 'outbound');
 });
+
+test('#1095 one Customer channels item appears when either chat flag is on, once, after dphone-embedding', () => {
+  const ids = (webchat: boolean, line: boolean) =>
+    navigationApps(false, false, webchat, line).map((app) => app.id);
+  assert.equal(ids(false, false).includes('customer-channels'), false);
+  for (const [webchat, line] of [
+    [true, false],
+    [false, true],
+    [true, true],
+  ] as const) {
+    const list = ids(webchat, line);
+    assert.equal(list.filter((id) => id === 'customer-channels').length, 1);
+    assert.equal(list.indexOf('customer-channels'), list.indexOf('dphone-embedding') + 1);
+    assert.equal(list.includes('webchat-settings'), false);
+    assert.equal(list.includes('line-settings'), false);
+  }
+});

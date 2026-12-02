@@ -175,7 +175,8 @@
 }
 
 .aw-chat-meta {
-  flex: 1;
+  /* the queue and time keep their width: a long channel name gives way before they do */
+  flex: 1 0 auto;
   min-width: 0;
   overflow: hidden;
   font-family: inherit;
@@ -371,4 +372,41 @@
   .aw-chat-state {
     border: 1px solid CanvasText;
   }
+}
+
+/* #1095: the channel's own name (and icon) next to the Web Chat / LINE tag */
+.aw-channel-name {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--dc-space-2);
+  min-inline-size: 0;
+  max-inline-size: 14rem;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-xs);
+}
+
+/* the name is the part that is cut: a flex container cannot draw an ellipsis for its own text */
+.aw-channel-name-text {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* in the room header the name is shorter still, so the queue and the End button stay in view */
+.aw-chat-room > .aw-v3-context > .aw-channel-name {
+  max-inline-size: 12rem;
+}
+
+.aw-channel-icon-pending {
+  background: var(--dc-surface-sunken);
+}
+
+.aw-channel-icon {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: var(--dc-radius-sm);
+  object-fit: cover;
 }

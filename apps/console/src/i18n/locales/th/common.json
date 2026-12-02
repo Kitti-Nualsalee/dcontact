@@ -41,8 +41,7 @@
       "teamEvaluations": "ประเมินคุณภาพสายของทีม",
       "myQuality": "คะแนนคุณภาพของฉัน",
       "qmForms": "ฟอร์มประเมินคุณภาพ",
-      "webchatSettings": "Web Chat",
-      "lineSettings": "LINE",
+      "customerChannels": "ช่องทางทั้งหมด",
       "wfmSchedules": "ตารางกะ",
       "wfmSetup": "ตั้งค่ากะ",
       "wfmTimeOff": "คำขอลา",
@@ -178,13 +177,9 @@
         "title": "D-Contact",
         "detail": "เข้าสู่ระบบก่อนจัดการบัญชีของคุณ"
       },
-      "webchat": {
-        "title": "Web Chat",
-        "detail": "เข้าสู่ระบบก่อนจัดการการตั้งค่า Web Chat"
-      },
-      "line": {
-        "title": "LINE",
-        "detail": "เข้าสู่ระบบก่อนจัดการการตั้งค่า LINE"
+      "customerChannels": {
+        "title": "ช่องทางลูกค้า",
+        "detail": "เข้าสู่ระบบก่อนจัดการช่องทางลูกค้า"
       }
     },
     "notFound": {

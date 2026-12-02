@@ -373,3 +373,36 @@ test('delivery is not read for a web chat or when no message is sending', async 
   await h.store.refresh();
   assert.equal(h.server.deliveryCalls, 0);
 });
+
+test('a channel icon is read once per version, a changed version is read again and a failure is not kept', async () => {
+  const reads: (string | null | undefined)[] = [];
+  let fail = true;
+  const store = new WebchatStore({
+    api: {
+      channelIcon: async (_channel: string, _id: string, version?: string | null) => {
+        reads.push(version);
+        if (fail) throw new AgentApiError(503, 'REQUEST_FAILED');
+        return new Blob([String(version)]);
+      },
+    } as unknown as WebchatApi,
+    submitWrapup: async () => ({}) as WrapupResultV1,
+    newId: () => 'id',
+    now: () => new Date(),
+  });
+  await assert.rejects(store.channelIcon('WEBCHAT', 'w1', 'v1'));
+  fail = false;
+  const first = await store.channelIcon('WEBCHAT', 'w1', 'v1');
+  assert.equal(await store.channelIcon('WEBCHAT', 'w1', 'v1'), first);
+  assert.deepEqual(reads, ['v1', 'v1']);
+  await store.channelIcon('WEBCHAT', 'w1', 'v2');
+  await store.channelIcon('LINE', 'w1', 'v1');
+  assert.deepEqual(reads, ['v1', 'v1', 'v2', 'v1']);
+  // without an icon API there is nothing to read
+  const bare = new WebchatStore({
+    api: {} as unknown as WebchatApi,
+    submitWrapup: async () => ({}) as WrapupResultV1,
+    newId: () => 'id',
+    now: () => new Date(),
+  });
+  assert.equal(await bare.channelIcon('WEBCHAT', 'w1', null), null);
+});
