@@ -27,7 +27,11 @@
 		request_body {
 			max_size 1MB
 		}
-		reverse_proxy api:3000
+		# Every request comes from the cloudflared container: key the API rate limiter on the real client.
+		# Safe only because cloudflared is the sole peer (line-edge network) and the Cloudflare edge overwrites this header
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
 	}
 	handle {
 		respond 404

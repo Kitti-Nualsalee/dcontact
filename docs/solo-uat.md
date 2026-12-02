@@ -208,7 +208,7 @@ LINE จริงต้องเรียก webhook ผ่าน HTTPS จา�
 
 ### LINE จริงผ่าน Cloudflare Tunnel
 
-ให้ LINE เรียก webhook จากอินเทอร์เน็ตได้โดยไม่เปิดพอร์ตหรือใช้ IP สาธารณะ: service `line-tunnel` (`cloudflared`) บน VM app ต่อออกไปหา Cloudflare เอง (TCP 443 แบบ http2) แล้วส่งคำขอของ hostname สาธารณะ เช่น `line.secodev.app` เข้า Caddy ที่ `web:8091` ช่องนี้ไม่ publish บน host และรับเฉพาะ `POST /api/v1/line/webhook/<tenant id>/<channel id>` ทุกอย่างอื่นตอบ 404 Console, API และ Keycloak จึงเข้าจากอินเทอร์เน็ตไม่ได้ แม้ตั้งกฎใน dashboard ของ Cloudflare ผิด
+ให้ LINE เรียก webhook จากอินเทอร์เน็ตได้โดยไม่เปิดพอร์ตหรือใช้ IP สาธารณะ: service `line-tunnel` (`cloudflared`) บน VM app ต่อออกไปหา Cloudflare เอง (TCP 443 แบบ http2) แล้วส่งคำขอของ hostname สาธารณะ เช่น `line.secodev.app` เข้า Caddy ที่ `web:8091` ช่องนี้ไม่ publish บน host และรับเฉพาะ `POST /api/v1/line/webhook/<tenant id>/<channel id>` ทุกอย่างอื่นตอบ 404 container `line-tunnel` อยู่ใน network `line-edge` ที่มีแค่ `web` แม้ตั้ง service URL ใน dashboard ของ Cloudflare ผิด (เช่น `api:3000` หรือ `keycloak:8080`) ก็ไปถึงได้แค่ Caddy ซึ่ง `:8080` ตอบ 403 กับทุกอย่างที่ไม่ใช่ VM voice Console, API และ Keycloak จึงเข้าจากอินเทอร์เน็ตไม่ได้
 
 ก่อนเริ่มต้องมี:
 
@@ -219,14 +219,14 @@ LINE จริงต้องเรียก webhook ผ่าน HTTPS จา�
 ขั้นตอน:
 
 1. Cloudflare Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared ตั้งชื่อ เช่น `dcontact-solo-line` แล้วคัด token จากคำสั่งติดตั้ง (ส่วนที่ต่อจาก `--token`) ไม่ต้องติดตั้ง connector ตามหน้าจอ เพราะเรารันเป็น container
-2. ในแท็บ Public Hostname ของ tunnel เพิ่ม subdomain `line` บนโดเมน, path `^/api/v1/line/webhook/.*`, service `HTTP` → `web:8091` Cloudflare สร้าง CNAME แบบ proxied ให้เอง (ไม่กระทบระเบียนอื่นของโดเมน)
-3. ใน `solo.env` เพิ่ม `CLOUDFLARE_TUNNEL_TOKEN=<token>` (ไม่ครอบ quote) และเพิ่ม `line-tunnel` ใน `COMPOSE_PROFILES` จากนั้นปิดตัวจำลอง: ลบ `LINE_API_BASE_URL` และ `LINE_API_SIMULATOR` แล้วเอา `line-sim` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app`
-4. ตรวจว่า tunnel ขึ้นแล้ว: `docker compose logs line-tunnel` ต้องมี `Registered tunnel connection` และหน้า Tunnels แสดงสถานะ Healthy จากเครื่องใดก็ได้ `curl -i https://line.<โดเมน>/` ต้องได้ 404
+2. ในแท็บ Public Hostname ของ tunnel เพิ่ม subdomain `line` บนโดเมน เว้น path ว่าง (Caddy กรอง path เองแล้ว) และตั้ง service `HTTP` → `web:8091` Cloudflare สร้าง CNAME แบบ proxied ให้เอง (ไม่กระทบระเบียนอื่นของโดเมน) ถ้าเปิด Bot Fight Mode หรือกฎ WAF ที่ challenge bot ไว้ ให้ยกเว้น hostname นี้ เพราะ LINE เป็น bot ที่ตอบ challenge ไม่ได้
+3. ใน `solo.env` เพิ่ม `CLOUDFLARE_TUNNEL_TOKEN=<token>` (ไม่ครอบ quote) และเพิ่ม `line-tunnel` ใน `COMPOSE_PROFILES` จากนั้นปิดตัวจำลอง: ลบ `LINE_API_BASE_URL` และ `LINE_API_SIMULATOR` แล้วเอา `line-sim` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app` (ขั้น `app` ตรวจว่ามี token เมื่อเปิด profile และสร้าง `web` ใหม่ทุกครั้งเพื่อโหลด Caddyfile) จากนั้นลบตัวจำลองที่ยังรันอยู่ด้วย `docker compose --env-file solo.env --profile line-sim rm -sf line-simulator` ใน `/opt/dcontact-solo/app` เพราะ `up -d` ไม่หยุด service ของ profile ที่เอาออก
+4. ตรวจว่า tunnel ขึ้นแล้ว: `docker compose logs line-tunnel` ต้องมี `Registered tunnel connection` และหน้า Tunnels แสดงสถานะ Healthy จากเครื่องใดก็ได้ `curl -i https://line.<โดเมน>/` ต้องได้ 404 body ว่าง (จาก Caddy) และ `curl -i -X POST https://line.<โดเมน>/api/v1/line/webhook/$(uuidgen)/$(uuidgen)` ต้องได้คำตอบจาก API (404 ที่มี body) ถ้าได้ 502 หรือ 530 แปลว่า tunnel ไปไม่ถึง `web:8091`
 5. Admin บันทึก Channel ID, secret และ token จริงที่ Console **การเชื่อมต่อ → ช่องทางลูกค้า → LINE** (ค่าของตัวจำลองใช้กับ LINE จริงไม่ได้) เลือกคิวและเปิดใช้งาน
 6. คัด Webhook URL จากหน้าตั้งค่า แล้ว**เปลี่ยน host เป็น `https://line.<โดเมน>`** (หน้านี้แสดง URL ตาม console host ซึ่งเข้าจากภายนอกไม่ได้) ใส่ใน LINE Developers → Messaging API → Webhook URL เปิด Use webhook แล้วกด Verify ต้องได้ Success
 7. ใน LINE Official Account Manager ปิดข้อความตอบกลับอัตโนมัติและข้อความทักทายของ OA แล้วแอด OA จากมือถือและทักแชททดสอบ
 
 - token ของ tunnel เป็นความลับระดับเดียวกับ secret อื่นใน `solo.env` ใครถือ token รัน connector ของ tunnel นี้ได้ ถ้ารั่วให้ refresh token ในหน้า tunnel แล้วรัน `app` ใหม่
 - container `line-tunnel` ได้แค่ token ไม่ได้ `solo.env` ทั้งไฟล์ และไม่มี host port
-- ทุกคำขอจาก LINE มาถึง API จาก IP ของ container เดียวกัน เพดานต่อ IP ของ webhook (1200 ครั้งต่อนาที) จึงเป็นเพดานรวมของทุก channel บน Solo ซึ่งเกินการทดสอบมาก
-- ปิด: เอา `line-tunnel` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app` LINE จะ Verify ไม่ผ่านและส่งข้อความไม่เข้า (LINE ไม่ส่ง webhook ซ้ำย้อนหลังให้ ข้อความระหว่างปิดหาย)
+- Caddy `:8091` ตั้ง `X-Forwarded-For` จาก `Cf-Connecting-Ip` เพดานต่อ IP ของ webhook (1200 ครั้งต่อนาที) จึงนับตาม IP ผู้เรียกจริง คนนอกที่ยิงถี่ไม่กินโควตาของ LINE ใช้ได้เพราะ `:8091` มี cloudflared เป็นผู้เรียกเพียงตัวเดียวและ Cloudflare edge เขียนทับ header นี้เสมอ
+- ปิด: เอา `line-tunnel` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app` ขั้น `app` ลบ container `line-tunnel` ให้เอง (ทำเองได้ด้วย `docker compose --env-file solo.env --profile line-tunnel rm -sf line-tunnel` บน VM) ตรวจด้วย `docker ps | grep line-tunnel` ต้องไม่มี LINE จะ Verify ไม่ผ่านและส่งข้อความไม่เข้า (LINE ไม่ส่ง webhook ซ้ำย้อนหลังให้ ข้อความระหว่างปิดหาย)
