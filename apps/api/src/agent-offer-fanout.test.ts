@@ -22,12 +22,7 @@ test('routing.offered is forwarded only with its tenant and assigned agent ident
     },
   );
   assert.deepEqual(delivered, [
-    {
-      type: 'routing.offered',
-      tenantId: 'tenant-1',
-      interactionId: 'interaction-1',
-      userId: 'agent-1',
-    },
+    { type: 'routing.offered', tenantId: 'tenant-1', interactionId: 'interaction-1', userId: 'agent-1' },
   ]);
 });
 
