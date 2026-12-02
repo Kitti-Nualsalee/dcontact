@@ -1,0 +1,132 @@
+{
+  "app": {
+    "title": "D-Phone",
+    "subtitle": "The phone for D-Contact agents",
+    "keepRunning": "You can close this window. D-Phone keeps taking calls from the icon in the system tray."
+  },
+  "notConfigured": {
+    "title": "Server not set up",
+    "MISSING": "The D-Contact address is missing. Ask your administrator to install the D-Phone config.json file.",
+    "INVALID": "The D-Contact address in the settings file is not valid; it must use https. Ask your administrator to check config.json."
+  },
+  "signIn": {
+    "title": "Sign in to D-Phone",
+    "description": "Use the same agent account as Workspace. Your browser opens the sign-in page.",
+    "button": "Sign in",
+    "pending": "Continue signing in in your browser, then come back to D-Phone",
+    "cancel": "Cancel",
+    "server": "Server {{host}}",
+    "error": {
+      "DISCOVERY": "Can't reach the sign-in service. Check your internet connection and try again.",
+      "LOGIN_TIMEOUT": "Sign-in timed out. Try again.",
+      "LOGIN_CANCELLED": "Sign-in was cancelled.",
+      "STATE": "The sign-in response did not match D-Phone's request. Try again.",
+      "TOKEN": "Sign-in failed. Try again.",
+      "UNKNOWN": "Sign-in failed. Try again."
+    }
+  },
+  "account": {
+    "signOut": "Sign out",
+    "signOutBusy": "You can sign out when there is no call"
+  },
+  "connection": {
+    "label": "Connection to D-Contact",
+    "CONNECTING": "Connecting",
+    "ONLINE": "Connected",
+    "RECONNECTING": "Connection lost, reconnecting",
+    "STOPPED": "Not connected",
+    "retry": "Connect again",
+    "stop": {
+      "SIGNED_OUT": "Not signed in",
+      "AUTH": "Your sign-in expired. Sign in again to keep taking calls.",
+      "FORBIDDEN": "This account has no agent role, so it can't take calls with D-Phone.",
+      "REVOKED": "This device was revoked. Sign in again to register it as a new device.",
+      "REPLACED": "This device connected from somewhere else. Select Connect again to use it here.",
+      "UNSUPPORTED": "This D-Phone version is too old. Install the new version from your administrator."
+    }
+  },
+  "attach": {
+    "label": "Audio device in Workspace",
+    "attached": "This device is the active audio device",
+    "notAttached": "This device is not selected yet. Open Workspace and select \"{{label}}\" in My D-Phone."
+  },
+  "sip": {
+    "label": "Phone line",
+    "UNREGISTERED": "Not registered",
+    "REGISTERING": "Registering",
+    "REGISTERED": "Ready for calls",
+    "FAILED": "Registration failed. D-Phone will retry."
+  },
+  "mic": {
+    "label": "Microphone",
+    "UNKNOWN": "Not checked yet",
+    "READY": "Ready",
+    "DENIED": "The system has not allowed D-Phone to use the microphone",
+    "MISSING": "No microphone found. Connect a headset and check again.",
+    "openSettings": "Open microphone settings",
+    "check": "Check again"
+  },
+  "call": {
+    "label": "Call",
+    "IDLE": "No call",
+    "RINGING": "Incoming call",
+    "ACTIVE": "On a call",
+    "accept": "Answer",
+    "decline": "Decline",
+    "hangup": "Hang up",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "failed": {
+      "NO_RINGING_CALL": "There is no incoming call to answer anymore",
+      "NO_CALL": "There is no call anymore",
+      "MICROPHONE_NOT_READY": "Can't answer because the microphone is not ready",
+      "SIP_FAILED": "The call action did not go through"
+    },
+    "audioBlocked": "You can't hear the call yet. Turn on the sound.",
+    "enableAudio": "Turn on sound"
+  },
+  "hotkeys": {
+    "label": "System-wide shortcuts",
+    "accept": "Answer",
+    "hangup": "Hang up"
+  },
+  "settings": {
+    "label": "Settings",
+    "openAtLogin": "Open D-Phone when you sign in to this computer",
+    "language": "Language"
+  },
+  "languages": {
+    "th": "ไทย",
+    "en": "English"
+  },
+  "tray": {
+    "tooltip": "D-Phone — {{state}}",
+    "state": {
+      "signedOut": "Not signed in",
+      "offline": "Not connected",
+      "notReady": "Not ready for calls",
+      "ready": "Ready for calls",
+      "ringing": "Incoming call",
+      "active": "On a call"
+    },
+    "show": "Open D-Phone",
+    "accept": "Answer",
+    "hangup": "Hang up",
+    "quit": "Quit D-Phone"
+  },
+  "notification": {
+    "ringingTitle": "Incoming call",
+    "ringingBody": "Answer from D-Phone or Workspace",
+    "accept": "Answer"
+  },
+  "quit": {
+    "busyTitle": "You are on a call",
+    "busyBody": "Quitting D-Phone drops the call. Quit anyway?",
+    "confirm": "Quit and hang up",
+    "cancel": "Stay"
+  },
+  "callback": {
+    "success": "You're signed in. Go back to D-Phone; you can close this tab.",
+    "error": "Sign-in failed. Go back to D-Phone and try again."
+  }
+}

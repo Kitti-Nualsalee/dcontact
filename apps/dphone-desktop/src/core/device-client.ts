@@ -1,0 +1,548 @@
+/**
+ * D-Phone desktop device client (ADR-039, #1106).
+ *
+ * Speaks Device protocol v1 with the Device Hub and drives the SIP port. It runs in the renderer, where WebRTC lives,
+ * and has no Electron or DOM dependency so the contract test can run it in Node.
+ *
+ * Call state shown here is the device's own (ringing / active). The Router stays the authority on the Interaction.
+ */
+import {
+  DEVICE_CLOSE,
+  DEVICE_PROTOCOL_MAJOR,
+  DEVICE_PROTOCOL_MINOR,
+  parseHubMessage,
+  type DeviceCallState,
+  type DeviceCapability,
+  type DeviceCommandAction,
+  type DeviceMicrophoneState,
+  type DeviceSipState,
+  type DeviceStatus,
+  type DeviceToHub,
+  type HubToDevice,
+  type SipCredentialLease,
+} from '@d-contact/device-protocol/protocol';
+
+/** The subset of the WebSocket API the client needs: browser `WebSocket` and `ws` both fit. */
+export interface SocketLike {
+  readonly readyState: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  onopen: ((event: unknown) => void) | null;
+  onmessage: ((event: { data: unknown }) => void) | null;
+  onclose: ((event: { code: number }) => void) | null;
+  onerror: ((event: unknown) => void) | null;
+}
+
+const OPEN = 1;
+
+export interface SipPort {
+  configure(lease: SipCredentialLease): Promise<void>;
+  register(): Promise<void>;
+  unregister(): Promise<void>;
+  accept(): Promise<void>;
+  reject(): Promise<void>;
+  hangup(): Promise<void>;
+  setMuted(muted: boolean): void;
+}
+
+export type ConnectionState = 'CONNECTING' | 'ONLINE' | 'RECONNECTING' | 'STOPPED';
+
+/** Why the client stopped and waits for the user; none of these reconnect on their own. */
+export type StopReason =
+  'SIGNED_OUT' | 'AUTH' | 'FORBIDDEN' | 'REVOKED' | 'REPLACED' | 'UNSUPPORTED';
+
+export interface DeviceSnapshot {
+  connection: ConnectionState;
+  stopReason?: StopReason;
+  deviceId?: string;
+  attached: boolean;
+  sip: DeviceSipState;
+  /** set when SIP is FAILED: a credentials.denied code or SIP_REGISTER_FAILED */
+  sipError?: string;
+  microphone: DeviceMicrophoneState;
+  call: DeviceCallState;
+  muted: boolean;
+}
+
+export interface DeviceClientOptions {
+  hubUrl: string;
+  /** resolves the current access token; `undefined` means the user is signed out */
+  accessToken(options?: { force?: boolean }): Promise<string | undefined>;
+  deviceId?: string;
+  onDeviceId?(deviceId: string): void;
+  label: string;
+  appVersion: string;
+  kind?: 'desktop';
+  sip: SipPort;
+  microphone(): Promise<DeviceMicrophoneState>;
+  openSocket(url: string): SocketLike;
+  onChange?(snapshot: DeviceSnapshot): void;
+  /** injectable for tests */
+  timers?: Timers;
+  randomId?: () => string;
+  /** reconnect delays in ms; the last one repeats */
+  backoffMs?: readonly number[];
+}
+
+export interface Timers {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+  setInterval(fn: () => void, ms: number): unknown;
+  clearInterval(handle: unknown): void;
+}
+
+const defaultTimers: Timers = {
+  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+  setInterval: (fn, ms) => globalThis.setInterval(fn, ms),
+  clearInterval: (handle) => globalThis.clearInterval(handle as ReturnType<typeof setInterval>),
+};
+
+const DEFAULT_BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
+const SIP_RETRY_MS = [5_000, 15_000, 30_000, 60_000] as const;
+const CAPABILITIES: DeviceCapability[] = ['sip', 'mute'];
+
+export function closeStopReason(code: number): StopReason | undefined {
+  switch (code) {
+    case DEVICE_CLOSE.INVALID_AUTH:
+      return 'AUTH';
+    case DEVICE_CLOSE.FORBIDDEN:
+      return 'FORBIDDEN';
+    case DEVICE_CLOSE.REVOKED:
+      return 'REVOKED';
+    case DEVICE_CLOSE.REPLACED:
+      return 'REPLACED';
+    case DEVICE_CLOSE.UNSUPPORTED:
+      return 'UNSUPPORTED';
+    default:
+      return undefined;
+  }
+}
+
+export class DeviceClient {
+  private socket: SocketLike | undefined;
+  private heartbeat: unknown;
+  private reconnectTimer: unknown;
+  private sipRetryTimer: unknown;
+  private attempt = 0;
+  private sipAttempt = 0;
+  private authRetried = false;
+  private running = false;
+  private leaseId: string | null = null;
+  /** the lease the SIP port is configured for */
+  private sipLeaseId: string | null = null;
+  private pendingCredentials: string | undefined;
+  /** serialises SIP work so attach/detach/commands never interleave */
+  private sipQueue: Promise<void> = Promise.resolve();
+  private readonly acked = new Map<string, { ok: boolean; reason?: string }>();
+  private readonly inFlight = new Set<string>();
+  private readonly timers: Timers;
+  private readonly randomId: () => string;
+  private readonly backoff: readonly number[];
+  private state: DeviceSnapshot;
+
+  constructor(private readonly options: DeviceClientOptions) {
+    this.timers = options.timers ?? defaultTimers;
+    this.randomId = options.randomId ?? (() => globalThis.crypto.randomUUID());
+    this.backoff = options.backoffMs ?? DEFAULT_BACKOFF_MS;
+    this.state = {
+      connection: 'STOPPED',
+      stopReason: 'SIGNED_OUT',
+      deviceId: options.deviceId,
+      attached: false,
+      sip: 'UNREGISTERED',
+      microphone: 'UNKNOWN',
+      call: 'IDLE',
+      muted: false,
+    };
+  }
+
+  snapshot(): DeviceSnapshot {
+    return { ...this.state };
+  }
+
+  /** connects to the Hub; called after sign-in and when the user retries */
+  start(): void {
+    this.running = true;
+    this.attempt = 0;
+    this.authRetried = false;
+    this.clearReconnect();
+    this.update({ connection: 'CONNECTING', stopReason: undefined });
+    void this.refreshMicrophone();
+    this.open();
+  }
+
+  /** disconnects and releases SIP; used on sign-out and app quit */
+  async stop(reason: StopReason = 'SIGNED_OUT'): Promise<void> {
+    this.running = false;
+    this.clearReconnect();
+    this.stopHeartbeat();
+    const socket = this.socket;
+    this.socket = undefined;
+    if (socket) {
+      socket.onclose = null;
+      socket.close(1000);
+    }
+    this.leaseId = null;
+    await this.enqueueSip(() => this.releaseSip());
+    this.update({ connection: 'STOPPED', stopReason: reason, attached: false });
+  }
+
+  /** the main process refreshed the token: hand it to the Hub before the old one expires */
+  tokenRefreshed(accessToken: string): void {
+    this.send({ type: 'auth.refresh', accessToken });
+  }
+
+  async refreshMicrophone(): Promise<void> {
+    const microphone = await this.options.microphone().catch(() => 'UNKNOWN' as const);
+    if (microphone !== this.state.microphone) {
+      this.update({ microphone });
+      this.sendStatus();
+    }
+  }
+
+  // --- SIP events from the SIP port ---
+
+  sipRinging(): void {
+    this.update({ call: 'RINGING', muted: false });
+    this.sendStatus();
+  }
+
+  sipEstablished(): void {
+    this.update({ call: 'ACTIVE' });
+    this.sendStatus();
+  }
+
+  sipEnded(): void {
+    this.update({ call: 'IDLE', muted: false });
+    this.sendStatus();
+  }
+
+  /** the SIP transport dropped: register again while still attached */
+  sipLost(): void {
+    if (this.sipLeaseId === null) return;
+    this.update({ sip: 'FAILED', sipError: 'SIP_TRANSPORT_LOST' });
+    this.sendStatus();
+    this.scheduleSipRetry();
+  }
+
+  // --- local actions (buttons, tray, hotkeys) ---
+
+  answer(): Promise<{ ok: boolean; reason?: string }> {
+    return this.apply('accept');
+  }
+
+  decline(): Promise<{ ok: boolean; reason?: string }> {
+    return this.apply('reject');
+  }
+
+  hangUp(): Promise<{ ok: boolean; reason?: string }> {
+    return this.apply('hangup');
+  }
+
+  toggleMute(): Promise<{ ok: boolean; reason?: string }> {
+    return this.apply(this.state.muted ? 'unmute' : 'mute');
+  }
+
+  // --- Hub connection ---
+
+  private open(): void {
+    let socket: SocketLike;
+    try {
+      socket = this.options.openSocket(this.options.hubUrl);
+    } catch {
+      this.scheduleReconnect();
+      return;
+    }
+    this.socket = socket;
+    socket.onopen = () => void this.hello(socket);
+    socket.onmessage = (event) => {
+      if (this.socket !== socket) return;
+      const message = parseHubMessage(typeof event.data === 'string' ? event.data : undefined);
+      // forward compatible within major 1: frames this version does not know are ignored
+      if (message) this.receive(message);
+    };
+    socket.onerror = () => undefined;
+    socket.onclose = (event) => {
+      if (this.socket !== socket) return;
+      this.socket = undefined;
+      this.stopHeartbeat();
+      void this.closed(event.code);
+    };
+  }
+
+  private async hello(socket: SocketLike): Promise<void> {
+    const accessToken = await this.options.accessToken();
+    if (this.socket !== socket) return;
+    if (!accessToken) {
+      await this.stop('SIGNED_OUT');
+      return;
+    }
+    this.send({
+      type: 'hello',
+      protocol: { major: DEVICE_PROTOCOL_MAJOR, minor: DEVICE_PROTOCOL_MINOR },
+      accessToken,
+      ...(this.state.deviceId ? { deviceId: this.state.deviceId } : {}),
+      kind: this.options.kind ?? 'desktop',
+      label: this.options.label,
+      appVersion: this.options.appVersion,
+      capabilities: CAPABILITIES,
+    });
+  }
+
+  private async closed(code: number): Promise<void> {
+    if (!this.running) return;
+    const reason = closeStopReason(code);
+    // an expired access token closes with 4401: one forced refresh is worth a retry before asking the user
+    if (reason === 'AUTH' && !this.authRetried) {
+      this.authRetried = true;
+      const token = await this.options.accessToken({ force: true }).catch(() => undefined);
+      if (token && this.running) {
+        this.update({ connection: 'RECONNECTING' });
+        this.scheduleReconnect();
+        return;
+      }
+    }
+    if (reason) {
+      // another connection with this deviceId, or a lost lease: never keep a second SIP registration around
+      this.running = false;
+      this.leaseId = null;
+      await this.enqueueSip(() => this.releaseSip());
+      this.update({ connection: 'STOPPED', stopReason: reason, attached: false });
+      return;
+    }
+    this.update({ connection: 'RECONNECTING' });
+    this.scheduleReconnect();
+  }
+
+  private scheduleReconnect(): void {
+    this.clearReconnect();
+    const delay = this.backoff[Math.min(this.attempt, this.backoff.length - 1)] ?? 30_000;
+    this.attempt += 1;
+    this.reconnectTimer = this.timers.setTimeout(() => {
+      this.reconnectTimer = undefined;
+      if (this.running) this.open();
+    }, delay);
+  }
+
+  private clearReconnect(): void {
+    if (this.reconnectTimer !== undefined) this.timers.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+  }
+
+  private receive(message: HubToDevice): void {
+    switch (message.type) {
+      case 'welcome':
+        this.attempt = 0;
+        this.authRetried = false;
+        if (message.deviceId !== this.state.deviceId) this.options.onDeviceId?.(message.deviceId);
+        this.update({ connection: 'ONLINE', deviceId: message.deviceId, stopReason: undefined });
+        this.startHeartbeat(message.heartbeatIntervalMs);
+        this.sendStatus();
+        this.attach(message.attachedLeaseId);
+        return;
+      case 'attached':
+        this.attach(message.leaseId);
+        return;
+      case 'detached':
+        this.attach(null);
+        return;
+      case 'command':
+        void this.command(message.commandId, message.action);
+        return;
+      case 'credentials':
+        if (message.requestId !== this.pendingCredentials) return;
+        this.pendingCredentials = undefined;
+        this.enqueueSip(() => this.registerSip(message.lease));
+        return;
+      case 'credentials.denied':
+        if (message.requestId !== this.pendingCredentials) return;
+        this.pendingCredentials = undefined;
+        this.update({ sip: 'FAILED', sipError: message.code });
+        this.sendStatus();
+        this.scheduleSipRetry();
+        return;
+      case 'offer':
+      case 'offer.cancel':
+        // reserved for the mobile wake-up; a desktop device holds the socket and gets the SIP INVITE directly
+        return;
+      case 'error':
+        return;
+    }
+  }
+
+  private attach(leaseId: string | null): void {
+    this.leaseId = leaseId;
+    this.update({ attached: leaseId !== null });
+    this.clearSipRetry();
+    if (leaseId === null) {
+      this.pendingCredentials = undefined;
+      this.enqueueSip(() => this.releaseSip());
+      return;
+    }
+    if (leaseId === this.sipLeaseId && this.state.sip === 'REGISTERED') return;
+    this.sipAttempt = 0;
+    this.requestCredentials();
+  }
+
+  private requestCredentials(): void {
+    if (this.leaseId === null) return;
+    const requestId = this.randomId();
+    this.pendingCredentials = requestId;
+    this.update({ sip: 'REGISTERING', sipError: undefined });
+    this.sendStatus();
+    this.send({ type: 'credentials.request', requestId });
+  }
+
+  private async registerSip(lease: SipCredentialLease): Promise<void> {
+    if (lease.leaseId !== this.leaseId) return;
+    try {
+      if (this.sipLeaseId !== null) await this.options.sip.unregister();
+      this.sipLeaseId = lease.leaseId;
+      await this.options.sip.configure(lease);
+      await this.options.sip.register();
+      if (this.leaseId !== lease.leaseId) return;
+      this.sipAttempt = 0;
+      this.update({ sip: 'REGISTERED', sipError: undefined });
+    } catch {
+      this.update({ sip: 'FAILED', sipError: 'SIP_REGISTER_FAILED' });
+      this.scheduleSipRetry();
+    }
+    this.sendStatus();
+  }
+
+  private async releaseSip(): Promise<void> {
+    this.clearSipRetry();
+    if (this.sipLeaseId === null) {
+      this.update({ sip: 'UNREGISTERED', sipError: undefined });
+    } else {
+      this.sipLeaseId = null;
+      await this.options.sip.unregister().catch(() => undefined);
+      this.update({ sip: 'UNREGISTERED', sipError: undefined, call: 'IDLE', muted: false });
+    }
+    this.sendStatus();
+  }
+
+  private scheduleSipRetry(): void {
+    if (this.leaseId === null || !this.running) return;
+    this.clearSipRetry();
+    const delay = SIP_RETRY_MS[Math.min(this.sipAttempt, SIP_RETRY_MS.length - 1)] ?? 60_000;
+    this.sipAttempt += 1;
+    this.sipRetryTimer = this.timers.setTimeout(() => {
+      this.sipRetryTimer = undefined;
+      if (this.state.connection === 'ONLINE') this.requestCredentials();
+    }, delay);
+  }
+
+  private clearSipRetry(): void {
+    if (this.sipRetryTimer !== undefined) this.timers.clearTimeout(this.sipRetryTimer);
+    this.sipRetryTimer = undefined;
+  }
+
+  private enqueueSip(work: () => Promise<void>): Promise<void> {
+    const next = this.sipQueue.then(work, work);
+    this.sipQueue = next.catch(() => undefined);
+    return next;
+  }
+
+  // --- commands ---
+
+  private async command(commandId: string, action: DeviceCommandAction): Promise<void> {
+    const previous = this.acked.get(commandId);
+    if (previous) {
+      // the Hub may redeliver after a reconnect: answer with the first result, never apply twice
+      this.send({ type: 'ack', commandId, ...previous });
+      return;
+    }
+    // a redelivery while the first one is still applying gets the one ack that follows
+    if (this.inFlight.has(commandId)) return;
+    this.inFlight.add(commandId);
+    const result = await this.apply(action);
+    this.inFlight.delete(commandId);
+    this.acked.set(commandId, result);
+    if (this.acked.size > 200) this.acked.delete(this.acked.keys().next().value as string);
+    this.send({
+      type: 'ack',
+      commandId,
+      ok: result.ok,
+      ...(result.reason ? { reason: result.reason } : {}),
+    });
+  }
+
+  private apply(action: DeviceCommandAction): Promise<{ ok: boolean; reason?: string }> {
+    let result: { ok: boolean; reason?: string } = { ok: false, reason: 'NO_CALL' };
+    return this.enqueueSip(async () => {
+      result = await this.applyNow(action);
+    }).then(() => result);
+  }
+
+  private async applyNow(action: DeviceCommandAction): Promise<{ ok: boolean; reason?: string }> {
+    const { call } = this.state;
+    try {
+      switch (action) {
+        case 'accept':
+          if (call !== 'RINGING') return { ok: false, reason: 'NO_RINGING_CALL' };
+          if (this.state.microphone === 'DENIED' || this.state.microphone === 'MISSING')
+            return { ok: false, reason: 'MICROPHONE_NOT_READY' };
+          await this.options.sip.accept();
+          this.update({ call: 'ACTIVE' });
+          break;
+        case 'reject':
+          if (call !== 'RINGING') return { ok: false, reason: 'NO_RINGING_CALL' };
+          await this.options.sip.reject();
+          this.update({ call: 'IDLE', muted: false });
+          break;
+        case 'hangup':
+          if (call === 'IDLE') return { ok: false, reason: 'NO_CALL' };
+          await this.options.sip.hangup();
+          this.update({ call: 'IDLE', muted: false });
+          break;
+        case 'mute':
+        case 'unmute':
+          if (call !== 'ACTIVE') return { ok: false, reason: 'NO_CALL' };
+          this.options.sip.setMuted(action === 'mute');
+          this.update({ muted: action === 'mute' });
+          break;
+      }
+    } catch {
+      return { ok: false, reason: 'SIP_FAILED' };
+    }
+    this.sendStatus();
+    return { ok: true };
+  }
+
+  // --- framing ---
+
+  private startHeartbeat(intervalMs: number): void {
+    this.stopHeartbeat();
+    this.heartbeat = this.timers.setInterval(() => this.send({ type: 'heartbeat' }), intervalMs);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeat !== undefined) this.timers.clearInterval(this.heartbeat);
+    this.heartbeat = undefined;
+  }
+
+  private sendStatus(): void {
+    const status: DeviceStatus = {
+      sip: this.state.sip,
+      microphone: this.state.microphone,
+      call: this.state.call,
+      muted: this.state.muted,
+    };
+    if (this.state.connection === 'ONLINE') this.send({ type: 'status', ...status });
+  }
+
+  private send(message: DeviceToHub): void {
+    if (this.socket?.readyState === OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  private update(patch: Partial<DeviceSnapshot>): void {
+    const next = { ...this.state, ...patch };
+    const changed = (Object.keys(next) as (keyof DeviceSnapshot)[]).some(
+      (key) => next[key] !== this.state[key],
+    );
+    this.state = next;
+    if (changed) this.options.onChange?.(this.snapshot());
+  }
+}
