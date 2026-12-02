@@ -57,6 +57,7 @@ Kamailio voice edge ของรุ่น Solo บน UAT (#923): [voice-edge.md
 | [030](adr/030-uat-three-vm-topology.md) | UAT แบบ 3 VM | nginx (VM1) ทำ TLS/edge → stack บน Docker (VM2) → PostgreSQL ภายนอก (VM3) ผ่าน `db-relay` เพื่อคง `internal: true`; ทำเป็น overlay `docker-compose.uat.3vm.yml` ไม่แก้ไฟล์ฐาน; DB/role แยกชื่อบน cluster ร่วม |
 | [032](adr/032-acceptance-commit-on-main.md) | Acceptance marker บน main | marker ออกได้เมื่อ commit **อยู่บน main แล้ว** (ancestor ของ `origin/main`) ไม่ต้องเป็น HEAD; `acceptance=chain` รัน S1 → J2/CG4 → J3 → J5 ใน dispatch เดียวบน SHA เดียวกัน |
 | [038](adr/038-single-voice-stack-tenant-trunks.md) | Voice stack เดียว + trunk ต่อ tenant | CCaaS และ on-prem ใช้ **Kamailio + FreeSWITCH ชุดเดียว** ไม่ใช้ Asterisk; Kamailio เป็นขอบ SIP ที่รู้จัก tenant; มี trunk กลางและ trunk ของ tenant |
+| [039](adr/039-dphone-device-hub.md) | D-Phone แอปแยก + Device Hub | softphone ของเราเองบนคอมและมือถือ; Workspace สั่งผ่าน **Device Hub ที่ server** ไม่สั่งตรงถึงเครื่อง; lease อันเดียวมีเครื่องเสียงที่ใช้งานหนึ่งเครื่อง; มือถือรับสายเบื้องหลังด้วย push; protocol v1 + ตัวจำลอง |
 
 ## เอกสารสถาปัตยกรรม
 

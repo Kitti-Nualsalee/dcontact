@@ -12,3 +12,5 @@ D-Phone ใช้แท็บของ Chrome extension ถือ WebRTC/SIP แ
 Workspace ขอ SIP credentials ด้วย Work Session Lease เดิมและส่งผ่าน Chrome Port ไปยัง D-Phone เพื่อเริ่ม session ในหน่วยความจำ คำสั่งรอบแรกมีรับสายและวางสาย Router/API เป็นผู้ยืนยัน Interaction และ WRAPUP การรับสายหรือวางสายผ่าน UI ไม่เขียนสถานะงานแทน Router เมื่อช่องควบคุมปิด D-Phone ถอนการลงทะเบียน SIP และคืนสิทธิ์หลัง cleanup
 
 ใช้ Chrome extension ผ่าน `VITE_SOFTPHONE_CONTROL=chrome-extension` ตามคู่มือ dev ส่วน browser และ embedded ยังใช้ค่าตาม ADR-026 ตัวจำลองใช้ตรวจ UI และการรับรองเสียงใช้การทดสอบสายจริงแยกกัน
+
+[ADR-039](039-dphone-device-hub.md) (Accepted, 2 ธันวาคม 2569) กำหนดให้ external softphone ตัวใหม่บนคอมและมือถือรับคำสั่งผ่าน Device Hub ที่ server ข้อความใน ADR นี้ยังมีผลกับ D-Phone แบบ Chrome extension จนกว่าจะย้ายมา Device protocol v1

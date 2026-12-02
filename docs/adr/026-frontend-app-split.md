@@ -3,6 +3,12 @@
 - **สถานะ:** Accepted
 - **วันที่:** 2026-08-14
 
+> **อัปเดต (2026-12-02):** [ADR-039](039-dphone-device-hub.md) แก้สามข้อ —
+> ข้อ 2: lease ยังมีหนึ่งอันต่อ agent ต่อ tenant แต่แนบเครื่องเสียงที่ใช้งานได้หนึ่งเครื่อง
+> และแอปมือถือของ D-Phone ถือ lease เองได้ ·
+> ข้อ 7: client แบบ native ตัวแรกคือแอป softphone D-Phone ส่วน Workspace ยังเป็น web app ·
+> ข้อ 8: Agent รับสายบนมือถือได้ผ่านแอป D-Phone ส่วนมือถือของหัวหน้ายังเป็น PWA ตามเดิม
+
 > **อัปเดต (2026-09-25):** ข้อ 2 เปลี่ยนตัวบังคับ "จุดรับงานเดียว" จาก leader election ในเบราว์เซอร์เป็น
 > work-session lease ฝั่ง server ครอบทุก surface รวม dphone ที่ถูกฝังคนละ origin
 > ตาม [E1.3 #459](https://github.com/Kitti-Nualsalee/dcontact/issues/459) (Phase Contract [#464](https://github.com/Kitti-Nualsalee/dcontact/issues/464))
