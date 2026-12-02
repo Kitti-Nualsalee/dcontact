@@ -49,6 +49,31 @@ cd android && ./gradlew assembleRelease
 - `adb reverse tcp:3100 tcp:3100`, `adb reverse tcp:8081 tcp:8081`, `adb reverse tcp:5066 tcp:5066` ให้ emulator ใช้ `localhost` เดียวกับคอม issuer ของ token จึงตรงกับที่ API ตรวจ
 - เสียง (UDP) ผ่าน `adb reverse` ไม่ได้ FreeSWITCH dev ประกาศ `external_rtp_ip=127.0.0.1` ซึ่ง emulator ไปไม่ถึง ตอนทดลองต้องตั้งเป็น IP ของคอมในวง LAN ชั่วคราว
 
+## ลองบนมือถือ Android จริง (dev stack บน Mac)
+
+มือถือต่อ Mac ด้วยสาย USB แล้วใช้ `adb reverse` ให้เรียก `localhost` ของ Mac ได้ เหมือน emulator เสียงยังวิ่งผ่าน Wi-Fi มือถือจึงต้องอยู่วงเดียวกับ Mac
+
+1. build APK แบบ dev สำหรับมือถือ arm64 (ได้ `apps/dphone-mobile/D-Phone-dev-arm64.apk` ประมาณ 42 MB ไม่ commit)
+
+   ```bash
+   cd apps/dphone-mobile
+   DPHONE_ALLOW_INSECURE_LOOPBACK=1 PATH="/opt/homebrew/opt/node@22/bin:$PATH" npx expo prebuild --platform android
+   cd android && DPHONE_ALLOW_INSECURE_LOOPBACK=1 PATH="/opt/homebrew/opt/node@22/bin:$PATH" ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+   cp app/build/outputs/apk/release/app-release.apk ../D-Phone-dev-arm64.apk
+   ```
+
+2. บนมือถือ: เปิด Developer options (แตะ Build number 7 ครั้ง) → เปิด USB debugging → ต่อสาย USB แล้วกดอนุญาตคอมเครื่องนี้
+3. เปิด dev stack (`DEVICE_HUB=on`, `VITE_SOFTPHONE_CONTROL=device-hub`, API พอร์ต 3100) และตั้ง FreeSWITCH dev ชั่วคราว: `external_rtp_ip` เป็น IP ของ Mac ในวง LAN และ directory ชี้ API พอร์ตที่ใช้ แล้ว `reloadxml`, `reload mod_xml_curl`, `sofia profile internal restart` (คืนค่าหลังลองเสร็จ)
+4. ติดตั้งและเปิดแอปพร้อมการตั้งค่า:
+
+   ```bash
+   node apps/dphone-mobile/scripts/dev-phone.mjs --user agent1000@demo.local
+   ```
+
+5. บนมือถือ: ยืนยันการตั้งค่า → เข้าสู่ระบบ → อนุญาตไมโครโฟน แล้วเลือกเครื่องใน Workspace และเปิดรับสาย
+
+ทางเลือก: สแกน QR จาก Workspace ได้เลยแทนข้อ 4 (หลังติดตั้ง APK ด้วย `adb install`) เพราะ QR บน dev ชี้ `localhost` ซึ่ง `adb reverse` ส่งต่อให้ แต่ต้องรัน `adb reverse` ทั้งสามพอร์ตก่อน
+
 ## ผลทดลอง (2 ธันวาคม 2569)
 
 บน emulator Android 17 (API 37) ที่สร้างแยกชื่อ `DPhone_Test` กับ dev stack:
