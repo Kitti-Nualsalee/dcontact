@@ -1,8 +1,8 @@
 /**
- * D-Phone desktop device client (ADR-039, #1106).
+ * D-Phone device client (ADR-039; desktop #1106, Android #1108).
  *
- * Speaks Device protocol v1 with the Device Hub and drives the SIP port. It runs in the renderer, where WebRTC lives,
- * and has no Electron or DOM dependency so the contract test can run it in Node.
+ * Speaks Device protocol v1 with the Device Hub and drives the SIP port. It runs where WebRTC lives (the Electron
+ * renderer, React Native) and has no Electron, DOM or React Native dependency, so the contract test runs it in Node.
  *
  * Call state shown here is the device's own (ringing / active). The Router stays the authority on the Interaction.
  */
@@ -20,7 +20,7 @@ import {
   type DeviceToHub,
   type HubToDevice,
   type SipCredentialLease,
-} from '@d-contact/device-protocol/protocol';
+} from './protocol.js';
 
 /** The subset of the WebSocket API the client needs: browser `WebSocket` and `ws` both fit. */
 export interface SocketLike {
@@ -76,7 +76,8 @@ export interface DeviceClientOptions {
   onDeviceId?(deviceId: string | null): void;
   label: string;
   appVersion: string;
-  kind?: 'desktop';
+  /** the device kind the Hub records; real devices only (the simulator has its own client) */
+  kind?: 'desktop' | 'mobile';
   sip: SipPort;
   microphone(): Promise<DeviceMicrophoneState>;
   openSocket(url: string): SocketLike;

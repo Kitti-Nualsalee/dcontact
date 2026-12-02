@@ -11,8 +11,8 @@ import {
   type DeviceToHub,
   type SipCredentialLease,
   type StartDevice,
-} from '@d-contact/device-protocol';
-import { DeviceClient, type SipPort, type SocketLike } from './device-client.js';
+} from './index.js';
+import { DeviceClient, type SipPort, type SocketLike } from './client.js';
 
 class FakeSip implements SipPort {
   readonly calls: string[] = [];
