@@ -70,7 +70,7 @@ pnpm --filter @d-contact/dphone-desktop package:mac   # โฟลเดอร์
 ```
 
 workflow `D-Phone desktop` ใน CI build ตัวติดตั้ง Windows บน `windows-latest` ทุก PR ที่แตะแอป และเก็บไฟล์ไว้ 14 วัน
-ตัวติดตั้งยังไม่ sign โค้ด Windows จะเตือน SmartScreen ตอนติดตั้ง การ sign ต้องใช้ certificate ที่มีค่าใช้จ่าย (รอ owner ตัดสิน)
+ตัวติดตั้งยังไม่ sign โค้ด Windows จะเตือน SmartScreen ตอนติดตั้ง owner ตัดสิน 2 ธันวาคม 2569 ให้ยังไม่ซื้อ certificate จนกว่าจะแจกให้ลูกค้า
 
 ## ความปลอดภัย
 
@@ -97,5 +97,5 @@ workflow `D-Phone desktop` ใน CI build ตัวติดตั้ง Window
 - sign โค้ด, auto-update และช่องทางแจกจ่าย
 - เลือกไมค์/ลำโพงในแอป (ใช้อุปกรณ์ค่าเริ่มต้นของระบบ)
 - ทดลองบนเครื่อง Windows จริง (CI build ตัวติดตั้งและรัน unit test บน `windows-latest`)
-- อายุ session ใช้ค่าเดียวกับ `dphone-embedded` (idle 30 นาที, สูงสุด 10 ชั่วโมง) แอปที่เปิดตอนเข้าเครื่องจึงต้อง login ใหม่ทุกวันและหลังเครื่อง sleep เกิน 30 นาที ถ้าต้องการให้นานกว่านี้ owner ต้องตัดสิน
+- อายุ session ใช้ค่าเดียวกับ `dphone-embedded` (idle 30 นาที, สูงสุด 10 ชั่วโมง) แอปที่เปิดตอนเข้าเครื่องจึงต้อง login ใหม่ทุกวันและหลังเครื่อง sleep เกิน 30 นาที owner ตัดสิน 2 ธันวาคม 2569 ให้ใช้ค่านี้ไปก่อน
 - ตั้ง client `dphone-desktop` ใน realm ของ UAT/Solo
