@@ -6,6 +6,7 @@ import {
   CallTracker,
   cleanPeerText,
   formatDuration,
+  isMissed,
   parseCallLog,
   todayStats,
   unseenMissed,
@@ -110,4 +111,36 @@ test('caller text keeps Thai marks, drops piles of marks and never splits an emo
   assert.equal(cleanPeerText('á́́́b'), 'á́b');
   const emoji = '\u{1F600}';
   assert.equal(cleanPeerText(`${'x'.repeat(39)}${emoji}${emoji}`), `${'x'.repeat(39)}${emoji}`);
+});
+
+test('a call turned down while ringing is declined, not missed', () => {
+  const tracker = new CallTracker();
+  tracker.observe('RINGING', T0, { number: '1' });
+  tracker.markDeclined();
+  const record = tracker.observe('IDLE', T0 + 3_000);
+  assert.equal(record?.declined, true);
+  assert.equal(record && isMissed(record), false);
+  const log: CallRecord[] = [record!, { at: T0 + 1, number: '2', answered: false, seconds: 0 }];
+  assert.deepEqual(todayStats(log, T0 + 10_000), { answered: 0, missed: 1, averageSeconds: 0 });
+  assert.equal(unseenMissed(log, 0), 1);
+});
+
+test('a decline after the call was answered does not mark it declined', () => {
+  const tracker = new CallTracker();
+  tracker.observe('RINGING', T0, { number: '1' });
+  tracker.observe('ACTIVE', T0 + 1_000);
+  tracker.markDeclined();
+  const record = tracker.observe('IDLE', T0 + 5_000);
+  assert.equal(record?.declined, undefined);
+  assert.equal(record?.answered, true);
+});
+
+test('a stored declined flag survives parsing and a wrong one drops the entry', () => {
+  const raw = JSON.stringify([
+    { at: 1, number: '1', answered: false, seconds: 0, declined: true },
+    { at: 2, number: '2', answered: false, seconds: 0, declined: 'yes' },
+  ]);
+  assert.deepEqual(parseCallLog(raw), [
+    { at: 1, number: '1', answered: false, seconds: 0, declined: true },
+  ]);
 });

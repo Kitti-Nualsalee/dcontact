@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { Modal, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { formatDuration, isToday, isYesterday, type CallRecord } from '../call-log';
+import { formatDuration, isMissed, isToday, isYesterday, type CallRecord } from '../call-log';
 import { Icon } from '../ui/icons';
 import { Avatar, Button, Card, font, initials, Segmented, usePalette } from '../ui/kit';
 
@@ -37,7 +37,7 @@ export function PhoneTab(props: { log: readonly CallRecord[] }) {
   const when = useWhen();
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState<CallRecord>();
-  const shown = props.log.filter((record) => filter === 'all' || !record.answered);
+  const shown = props.log.filter((record) => filter === 'all' || isMissed(record));
   // a name equal to the number (common on trunks, and in logs from before #1113 fixed it) is not a name
   const nameOf = (record: CallRecord) =>
     record.name && record.name !== record.number ? record.name : undefined;
@@ -65,9 +65,12 @@ export function PhoneTab(props: { log: readonly CallRecord[] }) {
         <Card padded={false}>
           {shown.map((record, index) => {
             const { day, time } = when(record.at);
+            const missed = isMissed(record);
             const detail = record.answered
               ? t('phone.answered', { duration: formatDuration(record.seconds) })
-              : t('phone.missed');
+              : record.declined
+                ? t('phone.declined')
+                : t('phone.missed');
             return (
               <Pressable
                 key={`${record.at}-${index}`}
@@ -89,7 +92,7 @@ export function PhoneTab(props: { log: readonly CallRecord[] }) {
                 <Avatar
                   text={nameOf(record) ? initials(nameOf(record)!) : undefined}
                   icon="phone"
-                  background={record.answered ? '#334155' : '#7f1d1d'}
+                  background={missed ? '#7f1d1d' : '#334155'}
                 />
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text
@@ -97,16 +100,16 @@ export function PhoneTab(props: { log: readonly CallRecord[] }) {
                     style={{
                       fontSize: font.md,
                       fontWeight: '500',
-                      color: record.answered ? c.text : c.danger,
+                      color: missed ? c.danger : c.text,
                     }}
                   >
                     {title(record)}
                   </Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                     <Icon
-                      name={record.answered ? 'incoming' : 'missed'}
+                      name={missed ? 'missed' : 'incoming'}
                       size={14}
-                      color={record.answered ? c.muted : c.danger}
+                      color={missed ? c.danger : c.muted}
                     />
                     <Text style={{ fontSize: font.sm, color: c.muted }}>{detail}</Text>
                   </View>
@@ -158,7 +161,11 @@ export function PhoneTab(props: { log: readonly CallRecord[] }) {
                   { label: t('phone.detail.when'), value: Object.values(when(open.at)).join(' ') },
                   {
                     label: t('phone.detail.result'),
-                    value: open.answered ? t('phone.detail.answered') : t('phone.detail.missed'),
+                    value: open.answered
+                      ? t('phone.detail.answered')
+                      : open.declined
+                        ? t('phone.detail.declined')
+                        : t('phone.detail.missed'),
                   },
                   {
                     label: t('phone.detail.duration'),

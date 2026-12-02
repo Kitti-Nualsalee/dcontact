@@ -171,8 +171,10 @@
       "result": "Result",
       "duration": "Duration",
       "answered": "Answered",
-      "missed": "Missed or declined",
-      "close": "Close"
-    }
+      "missed": "Missed",
+      "close": "Close",
+      "declined": "Declined"
+    },
+    "declined": "Declined"
   }
 }

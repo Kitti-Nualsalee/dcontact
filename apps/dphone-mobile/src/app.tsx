@@ -445,6 +445,7 @@ function Phone(props: {
       },
       established: () => device?.sipEstablished(),
       ended: () => device?.sipEnded(),
+      declined: () => tracker.markDeclined(),
       lost: () => device?.sipLost(),
     });
     sipRef.current = sip;

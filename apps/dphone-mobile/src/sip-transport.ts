@@ -22,6 +22,8 @@ export interface SipEvents {
   established(): void;
   ended(): void;
   lost(): void;
+  /** the ringing call is being turned down by this phone (its own button or a Workspace command) */
+  declined(): void;
 }
 
 const REGISTER_TIMEOUT_MS = 10_000;
@@ -112,13 +114,18 @@ export class MobileSipTransport implements SipPort {
   }
 
   async reject(): Promise<void> {
-    await this.required().reject();
+    const session = this.required();
+    this.events.declined();
+    await session.reject();
   }
 
   async hangup(): Promise<void> {
     const session = this.required();
     if (session.state === SessionState.Established) await session.bye();
-    else await session.reject();
+    else {
+      this.events.declined();
+      await session.reject();
+    }
   }
 
   setMuted(muted: boolean): void {

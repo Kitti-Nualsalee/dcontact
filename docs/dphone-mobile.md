@@ -30,7 +30,10 @@
 
 ยังไม่มีในรอบนี้:
 
-- แป้นตัวเลข (DTMF): `react-native-webrtc` ไม่มี DTMF ทาง RTP (`RTCDTMFSender`) และ profile `internal` ของ FreeSWITCH ไม่รับ DTMF แบบ SIP INFO (ลองแล้ว FreeSWITCH แจ้ง `IGNORE INFO DTMF`) ทางเลือกคือเปิดการรับ INFO DTMF ใน FreeSWITCH หรือเพิ่ม DTMF sender ฝั่ง native
+- แป้นตัวเลข (DTMF): `react-native-webrtc` ไม่มี DTMF ทาง RTP (`RTCDTMFSender`) แอปจึงส่งได้แค่ SIP INFO แต่ profile `internal` ของ FreeSWITCH ไม่รับ (`IGNORE INFO DTMF`) ผลที่ลองบน dev 3 ธันวาคม 2569:
+  - เปิด `liberal-dtmf` ทั้ง profile: สายรับไม่ได้ ขา Agent ล้มด้วย `INCOMPATIBLE_DESTINATION` ทุกครั้ง ปิดแล้วกลับมารับได้ จึงไม่ใช้
+  - ตั้ง `rtp_liberal_dtmf` ที่ขา Agent ระหว่างสาย (`uuid_setvar`): FreeSWITCH ยังทิ้ง INFO เพราะตัดสินตอนสร้างขา
+  - ทางที่เหลือ: กำหนด `dtmf_type=info` (หรือตัวแปรที่เปิด INFO DTMF) ตอนสร้างขาไปเครื่องมือถือ ผ่าน SIP directory ที่ API สร้าง หรือเพิ่ม DTMF sender ฝั่ง native ในแอป
 - เปลี่ยนสถานะ Agent, งาน (นัดโทรกลับ, โทรออก), ประวัติจาก server, ข้อมูลลูกค้า และสรุปผลหลังสายจากมือถือ: API ของ Workspace ต้องใช้ work session lease ซึ่งมือถือไม่มี ต้องตกลงสัญญา API สำหรับเครื่องก่อน
 - แชตภายใน ([#1111](https://github.com/Kitti-Nualsalee/dcontact/issues/1111))
 

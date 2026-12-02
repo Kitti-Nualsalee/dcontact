@@ -1,6 +1,8 @@
 /**
  * Calls this phone rang for, kept on the phone only (#1113). The device protocol does not carry call history, so
  * the app records what it saw: a call starts when it rings, is answered when it becomes active and ends at idle.
+ * A call the Agent turned down (here or from Workspace) is declined, not missed: the owner chose on 3 December 2569
+ * to keep it out of the missed count and the Phone tab badge.
  * Entries hold the caller as SIP showed it; they stay in the encrypted store and go away on sign-out.
  */
 export type CallPhase = 'IDLE' | 'RINGING' | 'ACTIVE';
@@ -16,6 +18,8 @@ export interface CallRecord {
   number: string;
   name?: string;
   answered: boolean;
+  /** turned down by the Agent while ringing; only set when true */
+  declined?: true;
   /** talk time; 0 when not answered */
   seconds: number;
 }
@@ -40,7 +44,12 @@ export function cleanPeerText(value: string | undefined, max = 40): string | und
 }
 
 export class CallTracker {
-  private current: { at: number; peer: CallPeer; answeredAt?: number } | undefined;
+  private current: { at: number; peer: CallPeer; answeredAt?: number; declined?: true } | undefined;
+
+  /** the ringing call is being rejected by this phone (a local or Workspace decline) */
+  markDeclined(): void {
+    if (this.current && this.current.answeredAt === undefined) this.current.declined = true;
+  }
 
   /** feeds each call state change; returns the finished call when one ends */
   observe(phase: CallPhase, now: number, peer?: CallPeer): CallRecord | undefined {
@@ -62,9 +71,15 @@ export class CallTracker {
       number: finished.peer.number,
       ...(finished.peer.name ? { name: finished.peer.name } : {}),
       answered,
+      ...(finished.declined && !answered ? { declined: true as const } : {}),
       seconds: answered ? Math.max(0, Math.round((now - finished.answeredAt!) / 1000)) : 0,
     };
   }
+}
+
+/** rang and nobody picked it up: not answered and not turned down */
+export function isMissed(record: CallRecord): boolean {
+  return !record.answered && record.declined !== true;
 }
 
 /** newest first, at most CALL_LOG_LIMIT */
@@ -87,7 +102,8 @@ export function parseCallLog(raw: string | null | undefined): CallRecord[] {
           typeof item.number === 'string' &&
           typeof item.answered === 'boolean' &&
           typeof item.seconds === 'number' &&
-          (item.name === undefined || typeof item.name === 'string'),
+          (item.name === undefined || typeof item.name === 'string') &&
+          (item.declined === undefined || item.declined === true),
       )
       .slice(0, CALL_LOG_LIMIT);
   } catch {
@@ -111,7 +127,7 @@ export function todayStats(log: readonly CallRecord[], now: number) {
   const talk = answered.reduce((sum, record) => sum + record.seconds, 0);
   return {
     answered: answered.length,
-    missed: today.length - answered.length,
+    missed: today.filter(isMissed).length,
     averageSeconds: answered.length ? Math.round(talk / answered.length) : 0,
   };
 }
@@ -127,7 +143,7 @@ export function formatDuration(seconds: number): string {
 
 /** missed calls since the Agent last opened the phone tab */
 export function unseenMissed(log: readonly CallRecord[], seenAt: number): number {
-  return log.filter((record) => !record.answered && record.at > seenAt).length;
+  return log.filter((record) => isMissed(record) && record.at > seenAt).length;
 }
 
 export function isToday(at: number, now: number): boolean {
