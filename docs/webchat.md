@@ -61,16 +61,18 @@ tenant ตั้ง widget ได้หลายตัว (หนึ่งตั
 | `GET /api/v1/webchat/widgets` | Admin, Supervisor | รายการ (ไม่มี icon): `widgets[]` มี `id`, `displayName`, `enabled`, `queueId`, `queueName`, `allowedOrigins`, `hasIcon`, `iconUpdatedAt`, `revision`, `updatedAt` |
 | `POST /api/v1/webchat/widgets` | Admin | สร้าง (ไม่ส่ง `expectedRevision`) ตอบ 201 |
 | `GET/PUT /api/v1/webchat/widgets/:id` | อ่าน Admin/Supervisor, แก้ Admin | PUT ต้องส่ง `expectedRevision` ไม่ตรงตอบ 409 `REVISION_CONFLICT` |
-| `PUT /api/v1/webchat/widgets/:id/icon` | Admin | body คือไฟล์ภาพตรง ๆ (`Content-Type: image/png`, `image/jpeg` หรือ `image/webp`) ไม่เกิน 64 KB |
+| `PUT /api/v1/webchat/widgets/:id/icon` | Admin | body คือไฟล์ภาพตรง ๆ (`Content-Type: image/png`, `image/jpeg` หรือ `image/webp`) ไม่เกิน 64 KB และไม่เกิน 1024x1024 พิกเซล |
 | `DELETE /api/v1/webchat/widgets/:id/icon` | Admin | ลบ icon |
 | `GET /api/v1/webchat/widgets/:id/icon` | Admin, Supervisor | ภาพ icon (404 ถ้าไม่มี) |
 
-- icon ตรวจจาก magic bytes เท่านั้น ไม่เชื่อ MIME ที่ client ส่ง: ไม่ใช่ PNG/JPEG/WebP จริง (ตอบ 415 `ICON_TYPE_REJECTED`) หรือเกิน 64 KB (413 `ICON_TOO_LARGE`) ถูกปฏิเสธ และถ้า `Content-Type` ที่ส่งมาขัดกับชนิดจริงก็ปฏิเสธ DB เก็บ icon ในตารางเดียวกัน (`icon`, `icon_mime`) และมี check เดียวกัน
+- icon ตรวจจาก magic bytes เท่านั้น ไม่เชื่อ MIME ที่ client ส่ง: ไม่ใช่ PNG/JPEG/WebP จริง (ตอบ 415 `ICON_TYPE_REJECTED`) เกิน 64 KB (413 `ICON_TOO_LARGE`) หรือกว้าง/สูงเกิน 1024 พิกเซล หรืออ่านขนาดจาก header ไม่ได้ (422 `ICON_DIMENSIONS_REJECTED`; อ่านจาก PNG IHDR, JPEG SOF, WebP VP8/VP8L/VP8X) ถูกปฏิเสธ และถ้า `Content-Type` ที่ส่งมาขัดกับชนิดจริงก็ปฏิเสธ DB เก็บ icon ในตารางเดียวกัน (`icon`, `icon_mime`) และมี check เดียวกัน
 - ตอบ icon ด้วย `Content-Type` ตามชนิดจริง, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` และ `Cache-Control: private, no-cache` พร้อม `ETag` (ใส่ `iconUpdatedAt` เป็น query ในหน้าเพื่อล้าง cache)
 - เปลี่ยน icon ไม่เพิ่ม `revision` ของ widget (ฟอร์มที่เปิดค้างไม่ล้าสุด) แต่บันทึกใน audit เป็น `UPDATED` กับ `changedKeys` มี `icon` ไม่เก็บไบต์ของภาพ
 - Agent อ่าน icon ของช่องทางที่แชทเข้ามาได้ที่ `GET /api/v1/workspace/agent/webchat/channels/webchat/:widgetId/icon` และแชทแต่ละห้องใน `GET /api/v1/workspace/agent/webchat` มี `channelId`, `channelName`, `channelHasIcon` (`origin` ยังอยู่ตามเดิม)
+- tenant มี widget ได้ไม่เกิน 50 ตัว (และ OA ไม่เกิน 50 ตัว) ตรวจใน transaction ที่ถือ lock ของ tenant เกินตอบ 409 `CHANNEL_LIMIT_REACHED` การสร้างยังไม่มี idempotency key (ปุ่มบันทึกใน UI ถูกปิดระหว่างบันทึก)
 - ยังไม่มีการลบ widget: ใช้ปิด `enabled` แทน เพราะมี session และประวัติผูกอยู่
-- `GET/PUT /api/v1/webchat/widget` (เอกพจน์) ยังใช้ได้เพื่อ Console รุ่นก่อน: ทำงานกับ widget ที่เก่าที่สุด (สร้างให้ถ้ายังไม่มี) ส่งชื่อหรือไม่ก็ได้ และ `maxChatsPerAgent` ที่ส่งมาถูกเก็บเป็นค่าระดับ tenant
+- `GET/PUT /api/v1/webchat/widget` (เอกพจน์) ยังใช้ได้เพื่อ Console รุ่นก่อน: ทำงานกับ widget ที่เก่าที่สุด (สร้างให้ถ้ายังไม่มี) ส่งชื่อหรือไม่ก็ได้ และ `maxChatsPerAgent` ที่ส่งมาถูกเก็บเป็นค่าระดับ tenant (ชั่วคราว: เส้นทางนี้เขียนค่าของ tenant โดยไม่ตรวจ `revision` ของ `/api/v1/chat/settings` เส้นทางนี้จะหายไปเมื่อ Console ย้ายไปใช้รายการ)
+- ย้อน migration: ต้องปิด (`enabled=false`) และเลิกใช้ widget/OA ส่วนเกินก่อน เพราะ unique index หนึ่งช่องทางต่อ tenant สร้างกลับไม่ได้ขณะที่ tenant ยังมีหลายแถว
 - migration `20261206090000_multi_channel` ลบ unique index หนึ่ง widget ต่อ tenant ตั้งชื่อ widget เดิมเป็น `Web Chat` และคัดลอก `max_chats_per_agent` ของ widget เก่าสุดไปเป็นค่าระดับ tenant
 
 ## ทำไม widget ไม่ใช้ `@d-contact/ui-react`

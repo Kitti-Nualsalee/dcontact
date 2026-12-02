@@ -21,7 +21,9 @@ export type WebchatErrorCode =
   // #1095 several channels per tenant
   | 'ICON_TYPE_REJECTED'
   | 'ICON_TOO_LARGE'
-  | 'DUPLICATE_LINE_CHANNEL';
+  | 'DUPLICATE_LINE_CHANNEL'
+  | 'ICON_DIMENSIONS_REJECTED'
+  | 'CHANNEL_LIMIT_REACHED';
 
 const STATUS: Record<WebchatErrorCode, number> = {
   VALIDATION_FAILED: 400,
@@ -44,6 +46,8 @@ const STATUS: Record<WebchatErrorCode, number> = {
   ICON_TYPE_REJECTED: 415,
   ICON_TOO_LARGE: 413,
   DUPLICATE_LINE_CHANNEL: 409,
+  ICON_DIMENSIONS_REJECTED: 422,
+  CHANNEL_LIMIT_REACHED: 409,
 };
 
 export class WebchatError extends Error {

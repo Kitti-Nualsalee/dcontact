@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test, { after } from 'node:test';
 import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import { jpegOf, pngOf, webpOf } from './chat-channel-fixtures.js';
 import { AccountSecretBox } from './account-identity.js';
 import { readChatSettings, saveChatSettings } from './chat-settings.js';
 import {
@@ -51,23 +52,19 @@ after(async () => {
 const box = new AccountSecretBox(randomBytes(32).toString('base64'));
 const SECRET = 'a'.repeat(32);
 const TOKEN = 'line-token-0123456789abcdefghij';
+// each token is its own bot, so a test can add a second Official Account
+const tokenOf = (n: number) => `line-token-${String(n).padStart(10, '0')}abcdefghij`;
 const client = {
   botInfo: async (token: string) =>
-    token === TOKEN ? { userId: `U${'b'.repeat(32)}`, displayName: 'Demo Shop' } : null,
+    token.startsWith('line-token-')
+      ? { userId: `U${Buffer.from(token).toString('hex').slice(0, 32)}`, displayName: 'Demo Shop' }
+      : null,
 } as unknown as LineChatClient;
 const deps = { box, client };
 
-const PNG = Buffer.concat([
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  randomBytes(40),
-]);
-const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(40)]);
-const WEBP = Buffer.concat([
-  Buffer.from('RIFF'),
-  Buffer.from([0x20, 0, 0, 0]),
-  Buffer.from('WEBP'),
-  randomBytes(30),
-]);
+const PNG = pngOf(32, 32);
+const JPEG = jpegOf(32, 32);
+const WEBP = webpOf('VP8X', 32, 32);
 
 const code = (expected: string) => (error: unknown) =>
   error instanceof WebchatError && error.code === expected;
@@ -287,12 +284,9 @@ test('an icon is checked by its bytes and its size; the type a client declares i
   await assert.rejects(set(Buffer.alloc(0), 'image/png'), code('ICON_TYPE_REJECTED'));
   await assert.rejects(set(PNG, 'image/jpeg'), code('ICON_TYPE_REJECTED'));
   await assert.rejects(set(PNG, 'text/html'), code('ICON_TYPE_REJECTED'));
-  await assert.rejects(
-    set(Buffer.concat([PNG, Buffer.alloc(65_536)]), 'image/png'),
-    code('ICON_TOO_LARGE'),
-  );
+  await assert.rejects(set(pngOf(32, 32, 65_536), 'image/png'), code('ICON_TOO_LARGE'));
   // exactly 64 KB is allowed
-  await set(Buffer.concat([PNG, Buffer.alloc(65_536 - PNG.length)]));
+  await set(pngOf(32, 32, 65_536 - PNG.length + 8));
   // the Supervisor cannot change it
   await assert.rejects(
     setWebchatWidgetIcon(application, f.supervisor, widget.id!, { bytes: PNG }, 'test'),
@@ -329,14 +323,14 @@ test('a tenant has several LINE Official Accounts; the same one cannot be added 
     application,
     deps,
     f.admin,
-    f.lineBody({ displayName: 'Second OA', lineChannelId: '1650000002' }),
+    f.lineBody({ displayName: 'Second OA', lineChannelId: '1650000002', accessToken: tokenOf(2) }),
     'test',
   );
   assert.equal(first.channel.botName, 'Demo Shop');
   assert.equal(first.channel.displayName, 'Shop LINE');
   assert.notEqual(first.channel.webhookPath, second.channel.webhookPath);
   await assert.rejects(
-    createLineChannel(application, deps, f.admin, f.lineBody(), 'test'),
+    createLineChannel(application, deps, f.admin, f.lineBody({ accessToken: tokenOf(3) }), 'test'),
     code('DUPLICATE_LINE_CHANNEL'),
   );
   await assert.rejects(
@@ -345,7 +339,10 @@ test('a tenant has several LINE Official Accounts; the same one cannot be added 
       deps,
       f.admin,
       second.channel.id!,
-      { ...f.lineBody({ lineChannelId: '1650000001' }), expectedRevision: 1 },
+      {
+        ...f.lineBody({ lineChannelId: '1650000001', accessToken: tokenOf(4) }),
+        expectedRevision: 1,
+      },
       'test',
     ),
     code('DUPLICATE_LINE_CHANNEL'),
@@ -413,7 +410,7 @@ test('a tenant has several LINE Official Accounts; the same one cannot be added 
       application,
       f.admin,
       first.channel.id!,
-      { bytes: Buffer.alloc(70_000, 1) },
+      { bytes: pngOf(32, 32, 70_000) },
       'test',
     ),
     code('ICON_TOO_LARGE'),
@@ -474,7 +471,13 @@ test('the singular calls of the current Console still work on the oldest widget 
   );
   // no name was sent: a new channel is named after its bot
   assert.equal(line.channel.displayName, 'Demo Shop');
-  await createLineChannel(application, deps, f.admin, f.lineBody(), 'test');
+  await createLineChannel(
+    application,
+    deps,
+    f.admin,
+    f.lineBody({ accessToken: tokenOf(5) }),
+    'test',
+  );
   assert.equal((await readLineChannel(application, f.admin)).channel.id, line.channel.id);
 });
 
@@ -599,4 +602,115 @@ test("each chat closes by its own widget's timeout, shows its channel name, and 
   });
   assert.equal(ended.find((row) => row.id === a.sessionId)?.endReason, 'IDLE_TIMEOUT');
   assert.equal(ended.find((row) => row.id === b.sessionId)?.endReason, null);
+});
+
+test('replacing an icon is audited, a too large picture is refused, and the tenant setting is isolated', async () => {
+  const a = await fixture();
+  const b = await fixture();
+  const widget = (await createWebchatWidget(application, a.admin, a.widgetBody(), 'test')).widget;
+  const line = (await createLineChannel(application, deps, a.admin, a.lineBody(), 'test')).channel;
+  await setWebchatWidgetIcon(application, a.admin, widget.id!, { bytes: PNG }, 'test');
+  await setWebchatWidgetIcon(application, a.admin, widget.id!, { bytes: JPEG }, 'test');
+  await setLineChannelIcon(application, a.admin, line.id!, { bytes: PNG }, 'test');
+  await setLineChannelIcon(application, a.admin, line.id!, { bytes: WEBP }, 'test');
+  const widgetAudit = await owner.webchatWidgetAuditEvent.findMany({
+    where: { tenantId: a.tenantId },
+    orderBy: { occurredAt: 'asc' },
+  });
+  assert.deepEqual(
+    widgetAudit.map((row) => row.changedKeys.includes('icon')),
+    [false, true, true],
+  );
+  const lineAudit = await owner.lineChannelAuditEvent.findMany({
+    where: { tenantId: a.tenantId },
+    orderBy: { occurredAt: 'asc' },
+  });
+  assert.deepEqual(
+    lineAudit.map((row) => row.changedKeys.includes('icon')),
+    [false, true, true],
+  );
+  await assert.rejects(
+    setWebchatWidgetIcon(application, a.admin, widget.id!, { bytes: pngOf(1025, 8) }, 'test'),
+    code('ICON_DIMENSIONS_REJECTED'),
+  );
+  await assert.rejects(
+    setLineChannelIcon(application, a.admin, line.id!, { bytes: jpegOf(8, 4096) }, 'test'),
+    code('ICON_DIMENSIONS_REJECTED'),
+  );
+  await assert.rejects(
+    owner.$executeRaw`UPDATE webchat_widgets SET icon_updated_at = NULL WHERE id = ${widget.id!}::uuid`,
+  );
+
+  // tenant B sees none of A's chat settings, audit or icons
+  await saveChatSettings(
+    application,
+    a.admin,
+    { expectedRevision: 0, maxChatsPerAgent: 5 },
+    'test',
+  );
+  const seen = await withTenantDatabaseTransaction(application, b.tenantId, async (tx) => ({
+    settings: await tx.tenantChatSettings.count({ where: { tenantId: a.tenantId } }),
+    audit: await tx.tenantChatSettingsAuditEvent.count({ where: { tenantId: a.tenantId } }),
+  }));
+  assert.deepEqual(seen, { settings: 0, audit: 0 });
+  assert.equal(await readWebchatWidgetIcon(application, b.agents[0]!, widget.id!, 'AGENT'), null);
+  assert.equal(await readLineChannelIcon(application, b.agents[0]!, line.id!, 'AGENT'), null);
+  // the application role cannot rewrite or delete the audit
+  await assert.rejects(
+    withTenantDatabaseTransaction(application, a.tenantId, (tx) =>
+      tx.tenantChatSettingsAuditEvent.updateMany({ where: {}, data: { correlationId: 'x' } }),
+    ),
+  );
+  await assert.rejects(
+    withTenantDatabaseTransaction(application, a.tenantId, (tx) =>
+      tx.tenantChatSettingsAuditEvent.deleteMany({ where: {} }),
+    ),
+  );
+});
+
+test('one bot is one Official Account, and a tenant has at most 50 channels of a type', async () => {
+  const f = await fixture();
+  await createLineChannel(application, deps, f.admin, f.lineBody(), 'test');
+  // the same token (so the same bot) under another Channel ID is the same account
+  await assert.rejects(
+    createLineChannel(
+      application,
+      deps,
+      f.admin,
+      f.lineBody({ lineChannelId: '1650000099' }),
+      'test',
+    ),
+    (error: unknown) =>
+      error instanceof WebchatError &&
+      error.code === 'DUPLICATE_LINE_CHANNEL' &&
+      error.detail.field === 'accessToken',
+  );
+  await assert.rejects(
+    owner.$executeRaw`INSERT INTO line_channels (tenant_id, display_name, bot_user_id) SELECT tenant_id, 'dup', bot_user_id FROM line_channels WHERE tenant_id = ${f.tenantId}::uuid`,
+  );
+
+  for (let index = 0; index < 49; index++)
+    await owner.webchatWidget.create({ data: { tenantId: f.tenantId, displayName: `w${index}` } });
+  await createWebchatWidget(application, f.admin, f.widgetBody(), 'test');
+  await assert.rejects(
+    createWebchatWidget(application, f.admin, f.widgetBody(), 'test'),
+    code('CHANNEL_LIMIT_REACHED'),
+  );
+  for (let index = 0; index < 49; index++)
+    await owner.lineChannel.create({ data: { tenantId: f.tenantId, displayName: `l${index}` } });
+  await assert.rejects(
+    createLineChannel(
+      application,
+      deps,
+      f.admin,
+      f.lineBody({
+        lineChannelId: '1650000077',
+        enabled: false,
+        accessToken: undefined,
+        channelSecret: undefined,
+      }),
+      'test',
+    ),
+    code('CHANNEL_LIMIT_REACHED'),
+  );
 });

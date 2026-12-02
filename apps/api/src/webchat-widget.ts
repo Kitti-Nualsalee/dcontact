@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import {
+  checkChannelLimit,
   chatLastSaved,
   chatQueueNames,
   chatQueueOptions,
@@ -356,6 +357,7 @@ async function audit(
   before: WebchatWidgetView | null,
   action: 'CREATED' | 'UPDATED',
   correlationId: string,
+  iconChanged = false,
 ) {
   const after = view(saved);
   const baseline: Record<string, unknown> = {
@@ -372,8 +374,10 @@ async function audit(
         JSON.stringify(baseline[key]) !==
         JSON.stringify((after as unknown as Record<string, unknown>)[key]),
     )
-    .map((key) => (key === 'hasIcon' ? 'icon' : key))
-    .sort();
+    .map((key) => (key === 'hasIcon' ? 'icon' : key));
+  // replacing an icon keeps hasIcon true, so the change is named directly
+  if (iconChanged && !changedKeys.includes('icon')) changedKeys.push('icon');
+  changedKeys.sort();
   await tx.webchatWidgetAuditEvent.create({
     data: {
       tenantId: actor.tenantId,
@@ -401,6 +405,7 @@ export async function createWebchatWidget(
     await tx.$executeRaw(
       Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey(actor.tenantId)}, 0))`,
     );
+    checkChannelLimit(await tx.webchatWidget.count({ where: { tenantId: actor.tenantId } }));
     const saved = await persist(tx, actor, null, settings, correlationId);
     return detail(tx, actor, true, saved);
   });
@@ -445,6 +450,8 @@ export async function saveWebchatWidget(
     );
     const current = await oldest(tx, actor.tenantId);
     if ((current?.revision ?? 0) !== expectedRevision) throw new WebchatError('REVISION_CONFLICT');
+    if (!current)
+      checkChannelLimit(await tx.webchatWidget.count({ where: { tenantId: actor.tenantId } }));
     const saved = await persist(tx, actor, current, settings, correlationId);
     let limit = await readTenantMaxChatsPerAgent(tx, actor.tenantId);
     if (maxChatsPerAgent !== undefined && maxChatsPerAgent !== limit) {
@@ -486,7 +493,7 @@ export async function setWebchatWidgetIcon(
       },
       select: WIDGET_SELECT,
     });
-    await audit(tx, actor, saved, view(current), 'UPDATED', correlationId);
+    await audit(tx, actor, saved, view(current), 'UPDATED', correlationId, true);
     return detail(tx, actor, true, saved);
   });
 }

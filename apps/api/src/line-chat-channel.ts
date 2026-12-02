@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-con
 import type { AccountSecretBox } from './account-identity.js';
 import type { LineChatClient } from './line-chat-client.js';
 import {
+  checkChannelLimit,
   chatLastSaved,
   chatQueueNames,
   chatQueueOptions,
@@ -367,6 +368,20 @@ async function saveChannel(
       });
       if (!queue) throw invalid('queueId');
     }
+    if (!current)
+      checkChannelLimit(await tx.lineChannel.count({ where: { tenantId: actor.tenantId } }));
+    if (bot) {
+      // the bot of a token is one Official Account, whatever Channel ID was typed
+      const sameBot = await tx.lineChannel.findFirst({
+        where: {
+          tenantId: actor.tenantId,
+          botUserId: bot.userId,
+          ...(current ? { id: { not: current.id } } : {}),
+        },
+        select: { id: true },
+      });
+      if (sameBot) throw new WebchatError('DUPLICATE_LINE_CHANNEL', { field: 'accessToken' });
+    }
     if (settings.lineChannelId) {
       // the same Official Account twice would only confuse: each row has its own webhook URL
       const same = await tx.lineChannel.findFirst({
@@ -453,7 +468,7 @@ async function audit(
   before: LineChannelView | null,
   action: 'CREATED' | 'UPDATED',
   correlationId: string,
-  changedSecrets: { channelSecret: boolean; accessToken: boolean },
+  changedSecrets: { channelSecret: boolean; accessToken: boolean; icon?: boolean },
 ) {
   const after = view(actor.tenantId, saved);
   const baseline: Record<string, unknown> = { ...(before ?? LINE_CHANNEL_DEFAULTS) };
@@ -469,14 +484,17 @@ async function audit(
     // a new secret or token is a change even when it ends like the old one
     ...(changedSecrets.channelSecret ? ['channelSecret'] : []),
     ...(changedSecrets.accessToken ? ['accessToken'] : []),
-  ].sort();
+    // replacing an icon keeps hasIcon true, so the change is named directly
+    ...(changedSecrets.icon ? ['icon'] : []),
+  ];
+  const unique = [...new Set(changedKeys)].sort();
   await tx.lineChannelAuditEvent.create({
     data: {
       tenantId: actor.tenantId,
       channelId: saved.id,
       actorUserId: actor.userId,
       action,
-      changedKeys,
+      changedKeys: unique,
       ...(before ? { before: auditView(before) as unknown as Prisma.InputJsonObject } : {}),
       after: auditView(after) as unknown as Prisma.InputJsonObject,
       correlationId,
@@ -542,6 +560,7 @@ export async function setLineChannelIcon(
     await audit(tx, actor, saved, view(actor.tenantId, current), 'UPDATED', correlationId, {
       channelSecret: false,
       accessToken: false,
+      icon: true,
     });
     return detail(tx, actor, true, saved);
   });

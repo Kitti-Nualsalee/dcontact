@@ -13,10 +13,11 @@ ALTER TABLE webchat_widgets
   ADD COLUMN icon_updated_at timestamptz(3);
 UPDATE webchat_widgets SET display_name = 'Web Chat';
 ALTER TABLE webchat_widgets
+  ALTER COLUMN display_name SET DEFAULT 'Web Chat',
   ALTER COLUMN display_name SET NOT NULL,
   ADD CONSTRAINT webchat_widgets_display_name_check CHECK (char_length(display_name) BETWEEN 1 AND 60),
   ADD CONSTRAINT webchat_widgets_icon_check CHECK (
-    (icon IS NULL) = (icon_mime IS NULL)
+    (icon IS NULL) = (icon_mime IS NULL) AND (icon IS NULL) = (icon_updated_at IS NULL)
     AND (icon IS NULL OR (octet_length(icon) <= 65536
       AND icon_mime IN ('image/png', 'image/jpeg', 'image/webp'))));
 
@@ -27,10 +28,11 @@ ALTER TABLE line_channels
   ADD COLUMN icon_updated_at timestamptz(3);
 UPDATE line_channels SET display_name = COALESCE(NULLIF(left(btrim(bot_name), 60), ''), 'LINE');
 ALTER TABLE line_channels
+  ALTER COLUMN display_name SET DEFAULT 'LINE',
   ALTER COLUMN display_name SET NOT NULL,
   ADD CONSTRAINT line_channels_display_name_check CHECK (char_length(display_name) BETWEEN 1 AND 60),
   ADD CONSTRAINT line_channels_icon_check CHECK (
-    (icon IS NULL) = (icon_mime IS NULL)
+    (icon IS NULL) = (icon_mime IS NULL) AND (icon IS NULL) = (icon_updated_at IS NULL)
     AND (icon IS NULL OR (octet_length(icon) <= 65536
       AND icon_mime IN ('image/png', 'image/jpeg', 'image/webp'))));
 
@@ -38,6 +40,11 @@ ALTER TABLE line_channels
 -- Admin typed an ID have an empty one and are left out.
 CREATE UNIQUE INDEX line_channels_line_channel_id_key
   ON line_channels(tenant_id, line_channel_id) WHERE line_channel_id <> '';
+
+-- A bot (the destination of a webhook) is one Official Account: a second row with the same bot would answer
+-- the same webhooks twice.
+CREATE UNIQUE INDEX line_channels_bot_user_id_key
+  ON line_channels(tenant_id, bot_user_id) WHERE bot_user_id IS NOT NULL;
 
 -- Chat settings shared by every chat channel of the tenant.
 CREATE TABLE tenant_chat_settings (
@@ -67,3 +74,21 @@ CREATE TABLE tenant_chat_settings_audit_events (
 );
 CREATE INDEX tenant_chat_settings_audit_events_tenant_idx
   ON tenant_chat_settings_audit_events(tenant_id, occurred_at DESC);
+
+-- Row level security, as for the LINE tables: forced, and an unset tenant sees nothing.
+DO $$ DECLARE t text; BEGIN
+  FOREACH t IN ARRAY ARRAY['tenant_chat_settings', 'tenant_chat_settings_audit_events'] LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
+    EXECUTE format(
+      'CREATE POLICY tenant_isolation ON %I USING (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)',
+      t);
+  END LOOP;
+END $$;
+
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'dcontact_app') THEN
+    GRANT SELECT, INSERT, UPDATE ON tenant_chat_settings TO dcontact_app;
+    GRANT SELECT, INSERT ON tenant_chat_settings_audit_events TO dcontact_app;
+  END IF;
+END $$;

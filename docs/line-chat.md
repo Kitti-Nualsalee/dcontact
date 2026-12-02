@@ -71,6 +71,7 @@ tenant เพิ่ม OA ได้หลายตัว แต่ละตั�
 | `GET/PUT /api/v1/line/channels/:id` | อ่าน Admin/Supervisor, แก้ Admin | PUT ต้องส่ง `expectedRevision` เว้น secret/token ไว้เพื่อใช้ค่าเดิม |
 | `PUT/DELETE/GET /api/v1/line/channels/:id/icon` | Admin (GET: Admin, Supervisor) | เหมือน icon ของ widget ใน [Web Chat](webchat.md) |
 
+- bot เดียวกัน (`botUserId` จาก LINE ตอนตรวจ token) เพิ่มซ้ำใน tenant เดียวกันไม่ได้ ตอบ 409 `DUPLICATE_LINE_CHANNEL` พร้อม `field: "accessToken"` (ซ้ำที่ Channel ID ใช้ `field: "lineChannelId"`) และจำนวน OA สูงสุด 50 ต่อ tenant (409 `CHANNEL_LIMIT_REACHED`)
 - `lineChannelId` (Channel ID ใน LINE Developers) เพิ่มซ้ำใน tenant เดียวกันไม่ได้ (409 `DUPLICATE_LINE_CHANNEL`) ค่าว่างซ้ำได้ ต่าง tenant ใช้ค่าเดียวกันได้เพราะ webhook อยู่ที่ URL ของแต่ละแถว
 - `GET/PUT /api/v1/line/channel` (เอกพจน์) ยังใช้ได้เพื่อ Console รุ่นก่อน: ทำงานกับ OA ที่เก่าที่สุด (สร้างให้ถ้ายังไม่มี) ถ้าไม่ส่งชื่อ OA ใหม่ใช้ชื่อ bot จาก LINE และ OA เดิมคงชื่อเดิม
 - migration `20261206090000_multi_channel` ตั้ง `displayName` ของ OA เดิมจาก `bot_name` (ว่างใช้ `LINE`)

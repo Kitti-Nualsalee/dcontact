@@ -11,6 +11,9 @@ export type ChatActor = { tenantId: string; userId: string };
 
 export const CHANNEL_NAME_MAX = 60;
 export const CHANNEL_ICON_MAX_BYTES = 65_536;
+export const CHANNEL_ICON_MAX_PIXELS = 1024;
+/** channels of one type (widgets, Official Accounts) one tenant may have */
+export const CHANNEL_MAX_PER_TYPE = 50;
 
 export type ChannelIconMime = 'image/png' | 'image/jpeg' | 'image/webp';
 
@@ -44,6 +47,68 @@ export function sniffChannelIcon(bytes: Uint8Array): ChannelIconMime | null {
   return null;
 }
 
+/** The pixel size from the image header (PNG IHDR, JPEG SOF, WebP VP8/VP8L/VP8X); null when it cannot be read. */
+export function iconDimensions(
+  bytes: Uint8Array,
+  mime: ChannelIconMime,
+): { width: number; height: number } | null {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length);
+  try {
+    if (mime === 'image/png') {
+      if (buf.length < 24 || buf.toString('latin1', 12, 16) !== 'IHDR') return null;
+      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    }
+    if (mime === 'image/jpeg') {
+      let i = 2;
+      while (i + 4 <= buf.length) {
+        if (buf[i] !== 0xff) return null;
+        const marker = buf[i + 1]!;
+        if (marker === 0xff) {
+          i += 1;
+          continue;
+        }
+        // markers without a length
+        if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+          i += 2;
+          continue;
+        }
+        if (marker === 0xd9 || marker === 0xda) return null;
+        const length = buf.readUInt16BE(i + 2);
+        if (
+          marker >= 0xc0 &&
+          marker <= 0xcf &&
+          marker !== 0xc4 &&
+          marker !== 0xc8 &&
+          marker !== 0xcc
+        )
+          return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
+        if (length < 2) return null;
+        i += 2 + length;
+      }
+      return null;
+    }
+    const kind = buf.toString('latin1', 12, 16);
+    if (kind === 'VP8 ') {
+      if (buf.length < 30 || buf[23] !== 0x9d || buf[24] !== 0x01 || buf[25] !== 0x2a) return null;
+      return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+    }
+    if (kind === 'VP8L') {
+      if (buf.length < 25 || buf[20] !== 0x2f) return null;
+      return {
+        width: 1 + (buf[21]! | ((buf[22]! & 0x3f) << 8)),
+        height: 1 + ((buf[22]! >> 6) | (buf[23]! << 2) | ((buf[24]! & 0x0f) << 10)),
+      };
+    }
+    if (kind === 'VP8X') {
+      if (buf.length < 30) return null;
+      return { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /**
  * Checks an uploaded icon: at most 64 KB, a real PNG, JPEG or WebP by its magic bytes. A declared content
  * type that names another image type or is not an image is refused too, so a mislabelled file is not
@@ -61,6 +126,16 @@ export function validateChannelIcon(
   const declared = (declaredType ?? '').split(';')[0]!.trim().toLowerCase();
   if (declared && declared !== 'application/octet-stream' && declared !== mime)
     throw new WebchatError('ICON_TYPE_REJECTED', { field: 'icon' });
+  const size = iconDimensions(bytes, mime);
+  // a header that cannot be read is refused: nothing is stored that was not measured
+  if (
+    !size ||
+    size.width < 1 ||
+    size.height < 1 ||
+    size.width > CHANNEL_ICON_MAX_PIXELS ||
+    size.height > CHANNEL_ICON_MAX_PIXELS
+  )
+    throw new WebchatError('ICON_DIMENSIONS_REJECTED', { field: 'icon' });
   return { bytes: Buffer.from(bytes), mime };
 }
 
@@ -173,4 +248,9 @@ export async function chatQueueNames(tx: Tx, tenantId: string, ids: (string | nu
     : [];
   const names = new Map(rows.map((row) => [row.id, row.name]));
   return (id: string | null) => (id ? (names.get(id) ?? null) : null);
+}
+
+/** Throws when the tenant already has the most channels of one type; call under the tenant's write lock. */
+export function checkChannelLimit(count: number) {
+  if (count >= CHANNEL_MAX_PER_TYPE) throw new WebchatError('CHANNEL_LIMIT_REACHED');
 }
