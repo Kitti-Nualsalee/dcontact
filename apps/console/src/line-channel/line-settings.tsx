@@ -310,10 +310,19 @@ export function LineSettingsPage({
           ? await api.save(channel.id, { ...fields, expectedRevision: channel.revision })
           : await api.create({ ...fields, id: createId });
       let nextIcon: IconDraft = KEEP_ICON;
+      let iconFailed = false;
       if (draft.icon.kind !== 'keep') {
         try {
           saved = await sendIcon(saved.channel.id, draft.icon);
         } catch (iconFailure) {
+          iconFailed = true;
+          // with nothing else saved, a channel that is gone or forbidden is the save's own failure
+          if (
+            iconOnly &&
+            iconFailure instanceof ChannelApiError &&
+            (iconFailure.status === 403 || iconFailure.status === 404)
+          )
+            throw iconFailure;
           const rejected =
             iconFailure instanceof ChannelApiError
               ? iconServerError(iconFailure.status, iconFailure.code)
@@ -321,7 +330,7 @@ export function LineSettingsPage({
           if (rejected) setIconError({ key: rejected, size: iconSizeKb(draft.icon) });
           else {
             nextIcon = draft.icon;
-            setFailure('iconPartial');
+            setFailure(iconOnly ? 'network' : 'iconPartial');
           }
         }
       }
@@ -329,15 +338,17 @@ export function LineSettingsPage({
       setLoaded({ phase: 'ready', settings: saved });
       setDraft({ ...draftFrom(saved.channel), icon: nextIcon });
       setAttempted(false);
-      toastQueue.add(
-        {
-          title: tc(created ? 'detail.created' : 'detail.saved', {
-            name: saved.channel.displayName,
-          }),
-          tone: 'success',
-        },
-        { timeout: 4000 },
-      );
+      // an icon-only save that failed saved nothing: no success toast
+      if (!(iconOnly && iconFailed))
+        toastQueue.add(
+          {
+            title: tc(created ? 'detail.created' : 'detail.saved', {
+              name: saved.channel.displayName,
+            }),
+            tone: 'success',
+          },
+          { timeout: 4000 },
+        );
       if (created) {
         onSaved(saved.channel.id);
         heading.current?.focus();

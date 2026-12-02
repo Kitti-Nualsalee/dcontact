@@ -307,13 +307,12 @@ test('a server-refused icon shows its reason; an icon that fails to upload keeps
   data.failIcon = { status: 503, body: {} };
   await page.locator('input[type=file]').setInputFiles(pngFile('keep.png'));
   await page.getByRole('button', { name: W('save'), exact: true }).click();
-  await expect(
-    page.getByRole('alert').filter({ hasText: T('identity.iconPartial') }),
-  ).toBeVisible();
+  // only the icon changed, so nothing was saved: no "fields saved" banner and no success toast
+  await expect(page.getByText(T('identity.iconPartial'))).toHaveCount(0);
+  await expect(page.getByText(T('detail.saved', { name: 'Shop site' }))).toHaveCount(0);
   await expect(page.getByText(T('identity.iconStaged', { file: 'keep.png' }))).toBeVisible();
   data.failIcon = undefined;
-  await page.getByRole('button', { name: T('identity.iconRetry') }).click();
-  await expect(page.getByText(T('identity.iconPartial'))).toHaveCount(0);
+  await page.getByRole('button', { name: W('save'), exact: true }).click();
   await expect(page.locator('main img')).toHaveCount(2);
 });
 

@@ -123,7 +123,7 @@ function useChannelIcon(
         created = blob ? URL.createObjectURL(blob) : undefined;
         setResult({ key: wanted, url: created ?? null });
       })
-      // a failed read leaves the tile out; the next refresh of the list asks again
+      // a failed read leaves the tile out until the row mounts again or the icon version changes
       .catch(() => live && setResult({ key: wanted, url: null }));
     return () => {
       live = false;

@@ -329,10 +329,19 @@ export function WebchatSettingsPage({
       const created = !widget;
       let next: WebchatSettings = saved;
       let nextIcon: IconDraft = KEEP_ICON;
+      let iconFailed = false;
       if (draft.icon.kind !== 'keep') {
         try {
           next = await sendIcon(saved.widget.id, draft.icon);
         } catch (iconFailure) {
+          iconFailed = true;
+          // with nothing else saved, a channel that is gone or forbidden is the save's own failure
+          if (
+            iconOnly &&
+            iconFailure instanceof ChannelApiError &&
+            (iconFailure.status === 403 || iconFailure.status === 404)
+          )
+            throw iconFailure;
           const rejected =
             iconFailure instanceof ChannelApiError
               ? iconServerError(iconFailure.status, iconFailure.code)
@@ -340,7 +349,7 @@ export function WebchatSettingsPage({
           if (rejected) setIconError({ key: rejected, size: iconSizeKb(draft.icon) });
           else {
             nextIcon = draft.icon;
-            setFailure('iconPartial');
+            setFailure(iconOnly ? 'network' : 'iconPartial');
           }
         }
       }
@@ -349,15 +358,17 @@ export function WebchatSettingsPage({
       setLoaded({ phase: 'ready', settings: saved });
       setDraft({ ...draftFrom(saved.widget), icon: nextIcon });
       setAttempted(false);
-      toastQueue.add(
-        {
-          title: tc(created ? 'detail.created' : 'detail.saved', {
-            name: saved.widget.displayName,
-          }),
-          tone: 'success',
-        },
-        { timeout: 4000 },
-      );
+      // an icon-only save that failed saved nothing: no success toast
+      if (!(iconOnly && iconFailed))
+        toastQueue.add(
+          {
+            title: tc(created ? 'detail.created' : 'detail.saved', {
+              name: saved.widget.displayName,
+            }),
+            tone: 'success',
+          },
+          { timeout: 4000 },
+        );
       if (created) {
         onSaved(saved.widget.id);
         heading.current?.focus();
