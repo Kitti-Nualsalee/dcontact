@@ -3,7 +3,16 @@
  * to change it. Moving work here and stopping are confirmed first.
  */
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Pressable,
+  ScrollView,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { AgentState } from '../agent-api';
 import { Icon } from '../ui/icons';
@@ -24,12 +33,11 @@ function useStateLabel() {
     if (!snapshot) return t('shift.checking');
     if (snapshot.state === 'BREAK' && snapshot.reasonCode) {
       const reason = work.reasons.find((item) => item.code === snapshot.reasonCode);
-      const label = reason
-        ? i18n.language === 'th'
-          ? reason.labelTh
-          : reason.labelEn
-        : snapshot.reasonCode;
-      return t('shift.stateWithReason', { reason: label });
+      // reasons not loaded yet: say "not ready" rather than show the raw code
+      if (!reason) return t('shift.states.BREAK');
+      return t('shift.stateWithReason', {
+        reason: i18n.language === 'th' ? reason.labelTh : reason.labelEn,
+      });
     }
     return t(`shift.states.${snapshot.state}`);
   };
@@ -48,7 +56,7 @@ const ERROR_CODES = [
 ] as const;
 
 /** the message key of a server code; codes without their own text share one */
-function errorKey(code: string) {
+export function errorKey(code: string) {
   const known = ERROR_CODES.find((item) => item === code);
   return `shift.errors.${known ?? 'default'}` as const;
 }
@@ -110,6 +118,9 @@ function StatusSheet(props: { work: Work; onClose(): void }) {
             >
               {t('shift.stateSheet')}
             </Text>
+            {work.pending ? (
+              <ActivityIndicator color={c.accent} accessibilityLabel={t('shift.changing')} />
+            ) : null}
             <Button variant="ghost" label={t('shift.done')} onPress={props.onClose} />
           </View>
           <ScrollView>
@@ -164,6 +175,8 @@ export function WorkCard(props: { work: Work }) {
   const [sheet, setSheet] = useState(false);
   const { work } = props;
   const lease = work.lease;
+  // with large system text "change" goes under the state so Thai words are not cut
+  const stacked = useWindowDimensions().fontScale >= 1.5;
 
   const confirm = (title: string, body: string, action: string, run: () => void) =>
     Alert.alert(title, body, [
@@ -185,20 +198,26 @@ export function WorkCard(props: { work: Work }) {
           onPress={() => setSheet(true)}
           style={({ pressed }) => ({
             minHeight: TOUCH,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 12,
+            flexDirection: stacked ? 'column' : 'row',
+            alignItems: stacked ? 'flex-start' : 'center',
+            gap: stacked ? 4 : 12,
             opacity: pressed ? 0.8 : 1,
           })}
         >
-          <Dot tone={stateTone(work.snapshot?.state)} size={14} />
-          <Text style={{ flex: 1, fontSize: font.lg, fontWeight: '600', color: c.text }}>
-            {label(work)}
-          </Text>
-          <Text style={{ fontSize: font.md - 1, fontWeight: '600', color: c.accent }}>
-            {t('shift.changeState')}
-          </Text>
-          <Icon name="chevron" color={c.accent} size={18} />
+          <View
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: stacked ? 0 : 1 }}
+          >
+            <Dot tone={stateTone(work.snapshot?.state)} size={14} />
+            <Text style={{ flexShrink: 1, fontSize: font.lg, fontWeight: '600', color: c.text }}>
+              {label(work)}
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <Text style={{ fontSize: font.md - 1, fontWeight: '600', color: c.accent }}>
+              {t('shift.changeState')}
+            </Text>
+            <Icon name="chevron" color={c.accent} size={18} />
+          </View>
         </Pressable>
         {work.error && !sheet ? (
           <Text
@@ -207,6 +226,9 @@ export function WorkCard(props: { work: Work }) {
           >
             {t(errorKey(work.error))}
           </Text>
+        ) : null}
+        {inCall ? (
+          <Text style={{ fontSize: font.base, color: c.muted }}>{t('shift.stopBusy')}</Text>
         ) : null}
         <Button
           variant="ghost"
@@ -233,10 +255,18 @@ export function WorkCard(props: { work: Work }) {
           accessibilityRole="header"
           style={{ fontSize: font.lg, fontWeight: '600', color: c.text }}
         >
-          {holder ? t('shift.heldElsewhere', { place }) : t('shift.notStarted')}
+          {work.holderIsThisPhone
+            ? t('shift.leftHere')
+            : holder
+              ? t('shift.heldElsewhere', { place })
+              : t('shift.notStarted')}
         </Text>
         {lease.loss ? (
-          <Text accessibilityLiveRegion="polite" style={{ fontSize: font.base, color: c.warning }}>
+          <Text
+            accessibilityLiveRegion="polite"
+            // stopping here was the Agent's own action: not a warning
+            style={{ fontSize: font.base, color: lease.loss === 'released' ? c.muted : c.warning }}
+          >
             {t(`shift.loss.${lease.loss}`)}
           </Text>
         ) : null}
@@ -249,13 +279,18 @@ export function WorkCard(props: { work: Work }) {
           </Text>
         ) : null}
         <Text style={{ fontSize: font.base, lineHeight: 21, color: c.muted }}>
-          {holder
-            ? holder.busy
-              ? t('shift.moveBusy')
-              : t('shift.moveBody', { place })
-            : t('shift.notStartedBody')}
+          {work.holderIsThisPhone
+            ? t('shift.leftHereBody')
+            : holder
+              ? holder.busy
+                ? t('shift.moveBusy')
+                : t('shift.moveBody', { place })
+              : t('shift.notStartedBody')}
         </Text>
-        {holder ? (
+        {work.holderIsThisPhone && holder && !holder.busy ? (
+          // the lease is this phone's own: carry on without asking to move it
+          <Button variant="primary" label={t('shift.resume')} onPress={work.moveHere} />
+        ) : holder ? (
           <Button
             variant="primary"
             label={t('shift.moveHere')}

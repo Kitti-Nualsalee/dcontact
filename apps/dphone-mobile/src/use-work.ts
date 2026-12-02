@@ -35,6 +35,8 @@ export interface Work {
    * busy by it (the app was closed during the call or wrap-up; `wrapup` needs no lease)
    */
   wrapupDue: boolean;
+  /** the holder is this phone itself (work left from before the app was closed): it can resume without moving */
+  holderIsThisPhone: boolean;
   start(): void;
   moveHere(): void;
   stop(): Promise<boolean>;
@@ -50,8 +52,13 @@ export function useWork(props: {
   apiUrl: string;
   session: MobileSession;
   device: DeviceSnapshot | undefined;
+  /** where this phone remembers the lease it held, so a restart does not call it "another D-Phone" */
+  ownLease: { load(): Promise<string | null>; save(leaseId: string | null): void };
 }): Work {
-  const { apiUrl, session, device } = props;
+  const { apiUrl, session, device, ownLease } = props;
+  const [ownLeaseId, setOwnLeaseId] = useState<string | null>(null);
+  const ownLeaseRef = useRef(ownLease);
+  ownLeaseRef.current = ownLease;
   const [lease, setLease] = useState<WorkSessionState>({ phase: 'idle' });
   const [snapshot, setSnapshot] = useState<AgentSnapshot>();
   const [reasons, setReasons] = useState<NotReadyReason[]>([]);
@@ -114,6 +121,20 @@ export function useWork(props: {
   }, [apiUrl, session, read]);
 
   const held = lease.phase === 'held' ? lease.lease.leaseId : undefined;
+
+  useEffect(() => {
+    void ownLeaseRef.current.load().then(setOwnLeaseId, () => undefined);
+  }, []);
+  useEffect(() => {
+    // remember the lease while held; forget it once this phone stopped or lost it (the holder is someone else then)
+    if (held) {
+      setOwnLeaseId(held);
+      ownLeaseRef.current.save(held);
+    } else if (lease.phase === 'standby' && lease.holder?.leaseId !== ownLeaseId && ownLeaseId) {
+      setOwnLeaseId(null);
+      ownLeaseRef.current.save(null);
+    }
+  }, [held, lease, ownLeaseId]);
   // a D-Phone lease kept by a call or wrap-up that this app may have left behind when it was closed
   const leftBusy =
     lease.phase === 'standby' && lease.holder?.surface === 'dphone' && lease.holder.busy;
@@ -190,6 +211,8 @@ export function useWork(props: {
     error,
     pending,
     wrapupDue: watch !== undefined && snapshot?.interaction?.state === 'WRAPUP',
+    holderIsThisPhone:
+      lease.phase === 'standby' && !!ownLeaseId && lease.holder?.leaseId === ownLeaseId,
     start: () => void link.current?.acquire(),
     moveHere: () => void link.current?.takeover(),
     stop: async () => {

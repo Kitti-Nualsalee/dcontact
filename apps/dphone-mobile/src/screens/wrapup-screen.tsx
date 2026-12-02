@@ -4,7 +4,7 @@
  * takes the whole screen.
  */
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import {
   DISPOSITIONS,
@@ -14,12 +14,15 @@ import {
   type WrapupPolicy,
 } from '../agent-api';
 import { Button, Card, font, TOUCH, usePalette } from '../ui/kit';
+import { errorKey } from './work-card';
 
 export function WrapupScreen(props: {
   caller: string | null;
   policy: WrapupPolicy;
   pending: boolean;
   onSave(disposition: Disposition, note: string): Promise<boolean>;
+  /** the server code of the last failure */
+  error?: string;
 }) {
   const { t } = useTranslation();
   const c = usePalette();
@@ -65,7 +68,8 @@ export function WrapupScreen(props: {
               <Pressable
                 key={item}
                 accessibilityRole="radio"
-                accessibilityState={{ checked: selected }}
+                accessibilityState={{ checked: selected, disabled: props.pending }}
+                disabled={props.pending}
                 onPress={() => setDisposition(item)}
                 style={{
                   minHeight: TOUCH,
@@ -99,6 +103,7 @@ export function WrapupScreen(props: {
             accessibilityLabel={t('wrapup.note')}
             accessibilityHint={t('wrapup.noteRule')}
             multiline
+            editable={!props.pending}
             maxLength={NOTE_MAX + 50}
             value={note}
             onChangeText={setNote}
@@ -124,7 +129,7 @@ export function WrapupScreen(props: {
 
       {failed ? (
         <Text accessibilityLiveRegion="assertive" style={{ fontSize: font.md, color: c.danger }}>
-          {t('wrapup.failed')}
+          {props.error ? `${t('wrapup.failed')} ${t(errorKey(props.error))}` : t('wrapup.failed')}
         </Text>
       ) : null}
       <Button
@@ -134,9 +139,17 @@ export function WrapupScreen(props: {
         label={props.pending ? t('wrapup.saving') : t('wrapup.save')}
         onPress={async () => {
           if (!disposition) return;
-          setFailed(!(await props.onSave(disposition, note)));
+          const saved = await props.onSave(disposition, note);
+          setFailed(!saved);
+          // the screen goes away on success: say so for TalkBack
+          if (saved) AccessibilityInfo.announceForAccessibility(t('wrapup.saved'));
         }}
       />
+      {!valid && !props.pending ? (
+        <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>
+          {disposition === undefined ? t('wrapup.pickOutcome') : t('wrapup.noteRule')}
+        </Text>
+      ) : null}
       <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>
         {t('wrapup.notice')}
       </Text>

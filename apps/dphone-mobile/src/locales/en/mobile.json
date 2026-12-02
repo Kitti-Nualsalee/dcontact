@@ -57,7 +57,7 @@
   "attach": {
     "label": "Audio device in Workspace",
     "attached": "This device is the active audio device",
-    "notAttached": "This device is not selected yet. Open Workspace and select \"{{label}}\" in My D-Phone."
+    "notAttached": "This phone is not taking calls yet. Start work on this phone above, or select \"{{label}}\" in My D-Phone in Workspace."
   },
   "sip": {
     "label": "Phone line",
@@ -149,8 +149,8 @@
     "switchTheme": "Switch theme to {{theme}}"
   },
   "home": {
-    "ready": "This phone is set up",
-    "readyHint": "Your ready or not-ready status is changed in Workspace",
+    "ready": "This phone's line is ready",
+    "readyHint": "Calls come once you start work on this phone above, or select this phone in Workspace",
     "notReady": "This phone cannot take calls yet",
     "today": "Today on this phone",
     "answered": "Answered",
@@ -195,15 +195,15 @@
     "notStarted": "Not taking work on this phone",
     "notStartedBody": "Start to take calls with this phone, without Workspace on a computer",
     "start": "Start work on this phone",
-    "heldElsewhere": "Working in {{place}}",
+    "heldElsewhere": "Working on {{place}}",
     "places": {
       "workspace": "Workspace on a computer",
       "dphone": "another D-Phone",
       "embedded": "a system that embeds Workspace"
     },
     "moveHere": "Move work to this phone",
-    "moveBody": "You can take calls on this phone instead. {{place}} stops taking new calls.",
-    "moveConfirm": "Work moves from {{place}} to this phone. It stops taking new calls at once.",
+    "moveBody": "You can take calls on this phone instead. Calls stop going to {{place}}.",
+    "moveConfirm": "Work moves from {{place}} to this phone, and {{place}} stops taking new calls at once.",
     "moveBusy": "You can move work when the call or wrap-up there ends",
     "checking": "Checking",
     "error": "Cannot reach the server. Trying again by itself.",
@@ -245,7 +245,11 @@
       "default": "That did not work. Try again.",
       "STOP_FAILED": "Could not stop work. Try again.",
       "VOICE_DEVICE_CHANGED": "The voice device changed meanwhile. Try again."
-    }
+    },
+    "leftHere": "Work from this phone is still open",
+    "leftHereBody": "The app closed while working. Carry on with this phone.",
+    "resume": "Resume work",
+    "changing": "Changing status"
   },
   "wrapup": {
     "title": "Wrap-up",
@@ -260,6 +264,8 @@
     "save": "Save",
     "saving": "Saving",
     "failed": "Could not save. Try again.",
-    "notice": "No new call comes until you save"
+    "notice": "No new call comes until you save",
+    "saved": "Wrap-up saved",
+    "pickOutcome": "Choose an outcome before saving"
   }
 }

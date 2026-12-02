@@ -412,7 +412,15 @@ function Phone(props: {
   const [tab, setTab] = useState<Tab>('home');
   const [seenAt, setSeenAt] = useState(() => Date.now());
   // taking work on this phone (#1115): the lease, this phone as its voice device, state and wrap-up
-  const work = useWork({ apiUrl: setup.apiUrl, session, device: snapshot });
+  const work = useWork({
+    apiUrl: setup.apiUrl,
+    session,
+    device: snapshot,
+    ownLease: {
+      load: () => storage.lastLease(setup.apiUrl, user.username),
+      save: (leaseId) => storage.saveLastLease(setup.apiUrl, user.username, leaseId),
+    },
+  });
   const workRef = useRef(work);
   workRef.current = work;
   useEffect(() => {
@@ -629,6 +637,7 @@ function Phone(props: {
         policy={waiting.wrapupPolicy}
         pending={work.pending}
         onSave={work.wrapup}
+        error={work.error}
       />
     );
 

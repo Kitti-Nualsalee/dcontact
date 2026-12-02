@@ -26,6 +26,7 @@ const refreshKey = (setup: MobileSetup) =>
   key('refresh', `${setup.oidcIssuer}|${setup.oidcClientId}`);
 const deviceKey = (apiUrl: string, username: string) => key('device', `${apiUrl}|${username}`);
 const callsKey = (apiUrl: string, username: string) => key('calls', `${apiUrl}|${username}`);
+const leaseKey = (apiUrl: string, username: string) => key('lease', `${apiUrl}|${username}`);
 
 export class MobileStorage {
   private refresh: string | undefined;
@@ -111,6 +112,19 @@ export class MobileStorage {
   async callLog(apiUrl: string, username: string): Promise<CallRecord[]> {
     await this.writes;
     return parseCallLog(await SecureStore.getItemAsync(callsKey(apiUrl, username)));
+  }
+
+  /** the work session lease this phone last held (#1115): after a restart the app knows the holder is itself */
+  async lastLease(apiUrl: string, username: string): Promise<string | null> {
+    await this.writes;
+    return SecureStore.getItemAsync(leaseKey(apiUrl, username));
+  }
+
+  saveLastLease(apiUrl: string, username: string, leaseId: string | null): void {
+    const key = leaseKey(apiUrl, username);
+    this.write(() =>
+      leaseId ? SecureStore.setItemAsync(key, leaseId) : SecureStore.deleteItemAsync(key),
+    );
   }
 
   saveCallLog(apiUrl: string, username: string, log: readonly CallRecord[] | null): void {
