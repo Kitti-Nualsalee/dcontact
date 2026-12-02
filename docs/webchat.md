@@ -59,7 +59,7 @@ tenant ตั้ง widget ได้หลายตัว (หนึ่งตั
 | Method และ path | สิทธิ์ | หน้าที่ |
 | --- | --- | --- |
 | `GET /api/v1/webchat/widgets` | Admin, Supervisor | รายการ (ไม่มี icon): `widgets[]` มี `id`, `displayName`, `enabled`, `queueId`, `queueName`, `allowedOrigins`, `hasIcon`, `iconUpdatedAt`, `revision`, `updatedAt` |
-| `POST /api/v1/webchat/widgets` | Admin | สร้าง (ไม่ส่ง `expectedRevision`) ตอบ 201 |
+| `POST /api/v1/webchat/widgets` | Admin | สร้าง (ไม่ส่ง `expectedRevision`) ตอบ 201 ส่ง `id` (uuid ที่ client สร้าง) เพิ่มได้: ถ้า tenant นี้มี widget ที่ `id` นั้นอยู่แล้ว ตอบ 200 พร้อม widget เดิมและไม่สร้างใหม่ (ส่งซ้ำหลังคำตอบหาย) key คือ (tenant, id) ต่าง tenant ใช้ id เดียวกันได้เป็นคนละแถวและไม่เห็นกัน |
 | `GET/PUT /api/v1/webchat/widgets/:id` | อ่าน Admin/Supervisor, แก้ Admin | PUT ต้องส่ง `expectedRevision` ไม่ตรงตอบ 409 `REVISION_CONFLICT` |
 | `PUT /api/v1/webchat/widgets/:id/icon` | Admin | body คือไฟล์ภาพตรง ๆ (`Content-Type: image/png`, `image/jpeg` หรือ `image/webp`) ไม่เกิน 64 KB และไม่เกิน 1024x1024 พิกเซล |
 | `DELETE /api/v1/webchat/widgets/:id/icon` | Admin | ลบ icon |
@@ -68,8 +68,8 @@ tenant ตั้ง widget ได้หลายตัว (หนึ่งตั
 - icon ตรวจจาก magic bytes เท่านั้น ไม่เชื่อ MIME ที่ client ส่ง: ไม่ใช่ PNG/JPEG/WebP จริง (ตอบ 415 `ICON_TYPE_REJECTED`) เกิน 64 KB (413 `ICON_TOO_LARGE`) หรือกว้าง/สูงเกิน 1024 พิกเซล หรืออ่านขนาดจาก header ไม่ได้ (422 `ICON_DIMENSIONS_REJECTED`; อ่านจาก PNG IHDR, JPEG SOF, WebP VP8/VP8L/VP8X) ถูกปฏิเสธ และถ้า `Content-Type` ที่ส่งมาขัดกับชนิดจริงก็ปฏิเสธ DB เก็บ icon ในตารางเดียวกัน (`icon`, `icon_mime`) และมี check เดียวกัน
 - ตอบ icon ด้วย `Content-Type` ตามชนิดจริง, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` และ `Cache-Control: private, no-cache` พร้อม `ETag` (ใส่ `iconUpdatedAt` เป็น query ในหน้าเพื่อล้าง cache)
 - เปลี่ยน icon ไม่เพิ่ม `revision` ของ widget (ฟอร์มที่เปิดค้างไม่ล้าสุด) แต่บันทึกใน audit เป็น `UPDATED` กับ `changedKeys` มี `icon` ไม่เก็บไบต์ของภาพ
-- Agent อ่าน icon ของช่องทางที่แชทเข้ามาได้ที่ `GET /api/v1/workspace/agent/webchat/channels/webchat/:widgetId/icon` และแชทแต่ละห้องใน `GET /api/v1/workspace/agent/webchat` มี `channelId`, `channelName`, `channelHasIcon` (`origin` ยังอยู่ตามเดิม)
-- tenant มี widget ได้ไม่เกิน 50 ตัว (และ OA ไม่เกิน 50 ตัว) ตรวจใน transaction ที่ถือ lock ของ tenant เกินตอบ 409 `CHANNEL_LIMIT_REACHED` การสร้างยังไม่มี idempotency key (ปุ่มบันทึกใน UI ถูกปิดระหว่างบันทึก)
+- Agent อ่าน icon ของช่องทางที่แชทเข้ามาได้ที่ `GET /api/v1/workspace/agent/webchat/channels/webchat/:widgetId/icon` และแชทแต่ละห้องใน `GET /api/v1/workspace/agent/webchat` มี `channelId`, `channelName`, `channelHasIcon`, `channelIconUpdatedAt` (ใส่เป็น `?v=` ของ URL icon เพื่อให้ cache เปลี่ยนตามภาพ; `origin` ยังอยู่ตามเดิม)
+- tenant มี widget ได้ไม่เกิน 50 ตัว (และ OA ไม่เกิน 50 ตัว) ตรวจใน transaction ที่ถือ lock ของ tenant เกินตอบ 409 `CHANNEL_LIMIT_REACHED` การสร้างกันซ้ำด้วย `id` ที่ client สร้างครั้งเดียวต่อฟอร์ม (Console ส่ง id เดิมเมื่อกดบันทึกซ้ำ)
 - ยังไม่มีการลบ widget: ใช้ปิด `enabled` แทน เพราะมี session และประวัติผูกอยู่
 - `GET/PUT /api/v1/webchat/widget` (เอกพจน์) ยังใช้ได้เพื่อ Console รุ่นก่อน: ทำงานกับ widget ที่เก่าที่สุด (สร้างให้ถ้ายังไม่มี) ส่งชื่อหรือไม่ก็ได้ และ `maxChatsPerAgent` ที่ส่งมาถูกเก็บเป็นค่าระดับ tenant (ชั่วคราว: เส้นทางนี้เขียนค่าของ tenant โดยไม่ตรวจ `revision` ของ `/api/v1/chat/settings` เส้นทางนี้จะหายไปเมื่อ Console ย้ายไปใช้รายการ)
 - ย้อน migration: ต้องปิด (`enabled=false`) และเลิกใช้ widget/OA ส่วนเกินก่อน เพราะ unique index หนึ่งช่องทางต่อ tenant สร้างกลับไม่ได้ขณะที่ tenant ยังมีหลายแถว
@@ -137,6 +137,6 @@ pnpm --filter @d-contact/workspace exec playwright test --config playwright.webc
 ```
 
 - ถ้าพอร์ต 5433 ของเครื่องถูกใช้อยู่ ให้เปิด PostgreSQL ของ dev ที่พอร์ตอื่นแล้วส่ง `DCONTACT_DEV_POSTGRES_PORT=<พอร์ต>` ให้สคริปต์
-- ชุดทดลอง (`apps/workspace/e2e-real/webchat-trial.spec.ts`) เดิน: Admin เปิด widget ใน Console → ผู้เยี่ยมชมพิมพ์จากหน้าทดลอง → Agent รับใน Workspace → คุยสองทางโดยไม่รีเฟรช → รีเฟรชหน้าผู้เยี่ยมชมแล้วกลับห้องเดิม → ผู้เยี่ยมชมคนที่สองเป็นห้องที่สอง → ลูกค้าจบห้องหนึ่ง Agent จบอีกห้อง → บันทึกผลทั้งสอง → Admin อ่านบทสนทนาในประวัติงานของทีม
+- ชุดทดลอง (`apps/workspace/e2e-real/webchat-trial.spec.ts`) เดิน: Admin เปิดหน้า ช่องทางลูกค้าใน Console แล้วเปิด Web Chat widget แรกของ tenant (ถ้ายังไม่มีจะเพิ่มใหม่) → ผู้เยี่ยมชมพิมพ์จากหน้าทดลอง → Agent รับใน Workspace → คุยสองทางโดยไม่รีเฟรช → รีเฟรชหน้าผู้เยี่ยมชมแล้วกลับห้องเดิม → ผู้เยี่ยมชมคนที่สองเป็นห้องที่สอง → ลูกค้าจบห้องหนึ่ง Agent จบอีกห้อง → บันทึกผลทั้งสอง → Admin อ่านบทสนทนาในประวัติงานของทีม
 - เป็นเครื่องมือทดลอง ไม่ใช่หลักฐานของ identity: tenant ถูก seed โดยสคริปต์ และโทรศัพท์ของ Agent ใช้ fake media
 

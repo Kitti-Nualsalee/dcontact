@@ -113,6 +113,8 @@ const KEYS = [
 ];
 
 export interface LineChannelInput {
+  /** create only: the id the client chose, so a retried create finds the channel it already made */
+  clientId?: string | undefined;
   expectedRevision: number;
   /** undefined only for the singular call, which keeps the name it has */
   settings: Omit<LineChannelSettings, 'displayName'> & { displayName?: string | undefined };
@@ -131,7 +133,7 @@ export function parseLineChannelInput(
   if (!body || typeof body !== 'object' || Array.isArray(body))
     throw new WebchatError('VALIDATION_FAILED');
   const input = body as Record<string, unknown>;
-  const allowed = [...KEYS, ...(mode === 'create' ? [] : ['expectedRevision'])];
+  const allowed = [...KEYS, ...(mode === 'create' ? ['id'] : ['expectedRevision'])];
   const unknownKey = Object.keys(input).find((key) => !allowed.includes(key));
   if (unknownKey) throw invalid(unknownKey);
   if (typeof input.enabled !== 'boolean') throw invalid('enabled');
@@ -161,6 +163,10 @@ export function parseLineChannelInput(
   }
   if (input.enabled && !queueId) throw invalid('queueId');
   return {
+    clientId:
+      mode === 'create' && input.id !== undefined
+        ? webchatUuid(input.id, 'VALIDATION_FAILED')
+        : undefined,
     expectedRevision:
       mode === 'create' ? 0 : integer(input.expectedRevision, 'expectedRevision', 0, 2_147_483_647),
     settings: {
@@ -335,6 +341,7 @@ async function saveChannel(
   target: { id: string } | 'oldest' | 'new',
   body: unknown,
   correlationId: string,
+  onReplay?: () => void,
 ) {
   const input = parseLineChannelInput(
     body,
@@ -343,6 +350,22 @@ async function saveChannel(
   const { settings } = input;
   if ((input.channelSecret || input.accessToken) && !dependencies.box)
     throw new WebchatError('SECRET_STORE_UNAVAILABLE');
+  // A create seen before is answered with the channel that exists, before LINE is asked about the secrets again.
+  if (input.clientId) {
+    const clientId = input.clientId;
+    const replay = await withTenantDatabaseTransaction(database, actor.tenantId, async (tx) => {
+      if ((await chatRoleOf(tx, actor)) !== 'ADMIN') throw new WebchatError('FORBIDDEN');
+      const existing = await tx.lineChannel.findFirst({
+        where: { tenantId: actor.tenantId, id: clientId },
+        select: CHANNEL_SELECT,
+      });
+      return existing ? detail(tx, actor, true, existing) : null;
+    });
+    if (replay) {
+      onReplay?.();
+      return replay;
+    }
+  }
   // Check a new token with LINE first; nothing is held open while LINE answers.
   const bot = input.accessToken ? await dependencies.client.botInfo(input.accessToken) : undefined;
   if (bot === 'UNAVAILABLE') throw new WebchatError('LINE_UNAVAILABLE');
@@ -353,6 +376,17 @@ async function saveChannel(
     await tx.$executeRaw(
       Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey(actor.tenantId)}, 0))`,
     );
+    if (input.clientId) {
+      // two retries together: the one that waited for the lock finds the channel the other made
+      const existing = await tx.lineChannel.findFirst({
+        where: { tenantId: actor.tenantId, id: input.clientId },
+        select: CHANNEL_SELECT,
+      });
+      if (existing) {
+        onReplay?.();
+        return detail(tx, actor, true, existing);
+      }
+    }
     const current =
       target === 'new'
         ? null
@@ -394,7 +428,7 @@ async function saveChannel(
       });
       if (same) throw new WebchatError('DUPLICATE_LINE_CHANNEL', { field: 'lineChannelId' });
     }
-    const channelId = current?.id ?? randomUUID();
+    const channelId = current?.id ?? input.clientId ?? randomUUID();
     const box = dependencies.box;
     const secrets: Prisma.LineChannelUncheckedUpdateInput = {
       ...(input.channelSecret && box
@@ -509,7 +543,8 @@ export const createLineChannel = (
   actor: Actor,
   body: unknown,
   correlationId: string,
-) => saveChannel(database, dependencies, actor, 'new', body, correlationId);
+  onReplay?: () => void,
+) => saveChannel(database, dependencies, actor, 'new', body, correlationId, onReplay);
 
 /** #1095 saves the Official Account with this id. */
 export const updateLineChannel = (

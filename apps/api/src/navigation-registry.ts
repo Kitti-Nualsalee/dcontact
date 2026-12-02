@@ -108,32 +108,17 @@ export const TEAM_RECORDINGS_APP: NavigationAppDefinition = Object.freeze({
 });
 
 /**
- * #1044 web chat settings — in the menu only for deployments that set `WEBCHAT=on`
+ * #1095 customer channels — one menu item for Web Chat and LINE, in the menu when `WEBCHAT=on` or `LINE_CHAT=on`
  * the Admin edits and the Supervisor reads; the API reads the role from the DB on every request
  */
-export const WEBCHAT_SETTINGS_APP: NavigationAppDefinition = Object.freeze({
-  id: 'webchat-settings',
+export const CUSTOMER_CHANNELS_APP: NavigationAppDefinition = Object.freeze({
+  id: 'customer-channels',
   area: 'integrations',
   section: 'channels',
   group: 'settings',
-  labelKey: 'navigation.apps.webchatSettings',
+  labelKey: 'navigation.apps.customerChannels',
   hostApp: 'console',
-  path: '/?view=webchat-settings',
-  roles: ['supervisor', 'admin'],
-});
-
-/**
- * #1054 LINE chat settings — in the menu only for deployments that set `LINE_CHAT=on`
- * the Admin edits and the Supervisor reads; the API reads the role from the DB on every request
- */
-export const LINE_SETTINGS_APP: NavigationAppDefinition = Object.freeze({
-  id: 'line-settings',
-  area: 'integrations',
-  section: 'channels',
-  group: 'settings',
-  labelKey: 'navigation.apps.lineSettings',
-  hostApp: 'console',
-  path: '/?view=line-settings',
+  path: '/?view=customer-channels',
   roles: ['supervisor', 'admin'],
 });
 
@@ -534,14 +519,9 @@ export function navigationApps(
     apps.splice(after, 0, TEAM_RECORDINGS_APP);
   }
   if (qmHumanEvaluation) apps.push(...QM_HUMAN_EVALUATION_APPS);
-  if (webchat) {
+  if (webchat || lineChat) {
     const after = apps.findIndex((app) => app.id === 'dphone-embedding') + 1;
-    apps.splice(after, 0, WEBCHAT_SETTINGS_APP);
-  }
-  if (lineChat) {
-    const after =
-      apps.findIndex((app) => app.id === (webchat ? 'webchat-settings' : 'dphone-embedding')) + 1;
-    apps.splice(after, 0, LINE_SETTINGS_APP);
+    apps.splice(after, 0, CUSTOMER_CHANNELS_APP);
   }
   if (wfmScheduling) apps.push(...WFM_SCHEDULING_APPS);
   if (outboundPreview) apps.push(...OUTBOUND_PREVIEW_APPS);

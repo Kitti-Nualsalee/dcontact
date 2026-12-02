@@ -33,6 +33,7 @@ type Catalog = Record<string, unknown>;
 const load = (path: string) => JSON.parse(readFileSync(resolve(here, path), 'utf8')) as Catalog;
 const catalogs = {
   line: load('../../console/src/i18n/locales/th/line-channel.json'),
+  channels: load('../../console/src/i18n/locales/th/customer-channels.json'),
   history: load('../../console/src/i18n/locales/th/history.json'),
   teamHistory: load('../../console/src/i18n/locales/th/team-history.json'),
   common: load('../../console/src/i18n/locales/th/common.json'),
@@ -44,6 +45,41 @@ function text(catalog: keyof typeof catalogs, key: string, values: Record<string
     node = node && typeof node === 'object' ? (node as Catalog)[part] : undefined;
   if (typeof node !== 'string') throw new Error(`Missing catalog key: ${catalog}:${key}`);
   return node.replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name] ?? '');
+}
+
+/**
+ * Opens the page of the tenant's LINE channel in Customer channels: the first one of the list when there is one,
+ * otherwise a new one named `name`. Returns after the page has drawn.
+ */
+async function openChannel(admin: Page, name: string) {
+  await expect(
+    admin.getByRole('heading', { level: 1, name: text('channels', 'title') }),
+  ).toBeVisible();
+  // the list draws its heading at once; the rows come after
+  await expect(admin.locator('main[aria-busy="true"]')).toHaveCount(0);
+  const existing = admin.locator('[data-channel^="line:"]').first();
+  if (await existing.count()) {
+    await existing.click();
+    return;
+  }
+  await admin
+    .getByRole('button', { name: text('channels', 'add'), exact: true })
+    .first()
+    .click();
+  // with more than one channel type the Admin picks one; with one the form opens at once
+  const picker = admin.getByRole('dialog');
+  if (
+    await picker.waitFor({ state: 'visible', timeout: 2_000 }).then(
+      () => true,
+      () => false,
+    )
+  )
+    await picker
+      .getByRole('button', {
+        name: new RegExp(escapeRegExp(text('channels', 'types.line.description'))),
+      })
+      .click();
+  await admin.getByRole('textbox', { name: text('channels', 'identity.name') }).fill(name);
 }
 
 async function signIn(page: Page, url: string, username: string, password: string, button: string) {
@@ -134,16 +170,18 @@ test('LINE chat: Console setup → auto reply → Agent answers by push → stic
     viewport: { width: 1440, height: 900 },
   });
   const admin = await adminContext.newPage();
+  // one page lists every customer channel: open the tenant's LINE channel, or add one when there is none
+  const channelsUrl = `${consoleOrigin}/?tenant=demo&view=customer-channels`;
   await signIn(
     admin,
-    `${consoleOrigin}/?tenant=demo&view=line-settings`,
+    channelsUrl,
     'admin@demo.local',
     adminPassword,
     text('common', 'auth.signIn'),
   );
-  await admin.goto(`${consoleOrigin}/?tenant=demo&view=line-settings`);
+  await admin.goto(channelsUrl);
   await useThai(admin);
-  await expect(admin.getByRole('heading', { level: 1, name: text('line', 'title') })).toBeVisible();
+  await openChannel(admin, 'Trial LINE');
   const queue = admin.getByRole('button', { name: new RegExp(text('line', 'routing.queue')) });
   if (!(await queue.innerText()).includes('General')) {
     await queue.click();
@@ -164,9 +202,10 @@ test('LINE chat: Console setup → auto reply → Agent answers by push → stic
   await admin.getByLabel(text('line', 'autoReply.label'), { exact: true }).fill(autoReply);
   const toggle = admin.getByRole('switch', { name: text('line', 'state.toggle') });
   if (!(await toggle.isChecked())) await toggle.click({ force: true });
+  // a new channel is created with its own button; a saved one is saved with the other
   const save = admin.getByRole('button', {
     name: new RegExp(
-      `^(${escapeRegExp(text('line', 'saveFirst'))}|${escapeRegExp(text('line', 'save'))})$`,
+      `^(${escapeRegExp(text('channels', 'detail.create'))}|${escapeRegExp(text('line', 'save'))})$`,
     ),
   });
   await save.click();

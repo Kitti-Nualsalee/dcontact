@@ -2237,9 +2237,10 @@ function AgentWorkspace({
               {t('chat.offer.full', { max: chatState.maxChats })}
             </p>
           ) : null}
-          {chatState && chatRooms > 0 ? (
+          {webchat && chatState && chatRooms > 0 ? (
             <ul className="aw-v3-items" aria-label={t('chat.rooms')}>
               <WebchatRows
+                store={webchat.store}
                 state={chatState}
                 now={now}
                 selectedId={chatInView ? chatState.selectedId : null}

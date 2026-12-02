@@ -1,4 +1,5 @@
 import { InMemoryWebStorage, WebStorageStateStore, type UserManagerSettings } from 'oidc-client-ts';
+import { CUSTOMER_CHANNELS_VIEW, LEGACY_CHANNEL_VIEWS } from './customer-channels/route.js';
 
 const CONSOLE_RETURN_URL_KEY = 'dcontact.console.return-url';
 const CONSOLE_SIGNED_OUT_KEY = 'dcontact.console.signed-out';
@@ -36,6 +37,8 @@ export function resolveConsoleContextId(location: URL): string {
  */
 export function resolveConsoleView(location: URL, _legacyDefaultView?: string): string | null {
   const view = location.searchParams.get('view');
+  // #1095: the Web Chat and LINE pages are one page now; an old bookmark opens the list
+  if (view && LEGACY_CHANNEL_VIEWS.has(view)) return CUSTOMER_CHANNELS_VIEW;
   if (view) return view;
   if (location.searchParams.get('context')?.trim()) return null;
   return 'home';
@@ -60,8 +63,7 @@ export const CONSOLE_PAGE_VIEWS: ReadonlySet<string> = new Set([
   'governance',
   'journeys',
   'dphone-embedding',
-  'webchat-settings',
-  'line-settings',
+  'customer-channels',
   'voice-routing',
   'tenant-people',
   'core-settings',

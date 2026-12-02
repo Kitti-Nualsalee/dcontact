@@ -138,14 +138,22 @@ export class LineChannelsController {
   @GatewayRoles('admin')
   @HttpCode(201)
   @Header('Cache-Control', 'no-store')
-  create(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
-    return webchatMapped(null, () =>
+  create(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Res({ passthrough: true }) response: ServerResponse,
+    @Body() body: unknown,
+  ) {
+    return webchatMapped(response, () =>
       createLineChannel(
         this.dependencies.database,
         this.dependencies,
         actorOf(request),
         body,
         request.correlationId ?? 'unavailable',
+        // a create seen before answers 200 with the channel that exists
+        () => {
+          response.statusCode = 200;
+        },
       ),
     );
   }

@@ -6,7 +6,7 @@
     "disabled": "Off",
     "notConfigured": "Not set up"
   },
-  "firstTime": "LINE is not set up yet. Enter the details from LINE Developers, choose a queue and save. Default: a chat closes after {{minutes}} minutes without a customer reply.",
+  "firstTime": "Enter the details from LINE Developers, choose a queue and save. Default: a chat closes after {{minutes}} minutes without a customer reply.",
   "readOnly": "You can view these settings only. Only an Admin can change them.",
   "forbidden": {
     "title": "This account cannot view the LINE settings",
@@ -76,7 +76,7 @@
   "quota": "Agent replies are sent as push messages, which count against the Official Account's monthly message quota. The automatic reply uses LINE's reply, which does not.",
   "state": {
     "title": "Status",
-    "toggle": "Turn on LINE",
+    "toggle": "Turn this channel on",
     "onHint": "Customer messages from LINE enter the chosen queue. When turned off, chats already open continue until they end.",
     "offHint": "Off. Customer messages from LINE do not enter the system.",
     "required": "Needed before turning on",
@@ -97,10 +97,11 @@
     "tokenRejected": "LINE did not accept this token. Check that it is the long-lived Channel access token of this channel and has not been reissued.",
     "idleRange": "Enter a number from {{min}} to {{max}}",
     "autoReplyTooLong": "Longer than {{limit}} characters",
-    "rejected": "The server did not accept the values. Check them and save again."
+    "rejected": "The server did not accept the values. Check them and save again.",
+    "channelIdDuplicate": "This Channel ID is already used by another LINE channel.",
+    "tokenDuplicate": "This LINE bot is already connected to another channel. Use a token from a different bot."
   },
   "save": "Save",
-  "saveFirst": "Save and create the webhook URL",
   "saving": "Saving",
   "cancel": "Discard changes",
   "saved": "LINE settings saved",
