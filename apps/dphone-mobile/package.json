@@ -11,7 +11,7 @@
     "start": "expo start --dev-client",
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/setup-code.test.ts src/session.test.ts",
+    "test": "tsx --test src/setup-code.test.ts src/session.test.ts src/call-log.test.ts src/palette.test.ts src/preferences.test.ts",
     "prebuild": "expo prebuild --platform android"
   },
   "dependencies": {
@@ -30,6 +30,7 @@
     "react-i18next": "^18.0.3",
     "react-native": "0.88.1",
     "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "15.16.0",
     "react-native-webrtc": "^155.0.1",
     "sip.js": "0.21.2"
   },

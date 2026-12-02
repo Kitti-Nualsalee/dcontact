@@ -13,10 +13,12 @@ import {
   type Web,
 } from 'sip.js';
 import type { SipPort } from '../../../packages/device-protocol/src/client';
+import { cleanPeerText, type CallPeer } from './call-log';
 import type { SipCredentialLease } from '../../../packages/device-protocol/src/protocol';
 
 export interface SipEvents {
-  ringing(): void;
+  /** the caller as SIP shows it (display name and user part); not verified, for display only */
+  ringing(peer: CallPeer): void;
   established(): void;
   ended(): void;
   lost(): void;
@@ -140,7 +142,11 @@ export class MobileSipTransport implements SipPort {
         this.events.ended();
       }
     });
-    this.events.ringing();
+    const identity = invitation.remoteIdentity;
+    const number = cleanPeerText(identity.uri.user, 32) ?? '';
+    // many trunks repeat the number as the display name: show it once
+    const name = cleanPeerText(identity.displayName);
+    this.events.ringing({ number, ...(name && name !== number ? { name } : {}) });
   }
 
   private required(): Invitation {

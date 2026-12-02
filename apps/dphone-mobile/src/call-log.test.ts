@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  addRecord,
+  CALL_LOG_LIMIT,
+  CallTracker,
+  cleanPeerText,
+  formatDuration,
+  parseCallLog,
+  todayStats,
+  unseenMissed,
+  type CallRecord,
+} from './call-log';
+
+const T0 = new Date(2026, 11, 3, 10, 0, 0).getTime();
+
+test('an answered call records talk time from the moment it became active', () => {
+  const tracker = new CallTracker();
+  assert.equal(
+    tracker.observe('RINGING', T0, { number: '0895550111', name: 'Customer' }),
+    undefined,
+  );
+  assert.equal(tracker.observe('ACTIVE', T0 + 5_000), undefined);
+  const record = tracker.observe('IDLE', T0 + 5_000 + 192_400);
+  assert.deepEqual(record, {
+    at: T0,
+    number: '0895550111',
+    name: 'Customer',
+    answered: true,
+    seconds: 192,
+  });
+});
+
+test('a call that ends while ringing is not answered and has no talk time', () => {
+  const tracker = new CallTracker();
+  tracker.observe('RINGING', T0, { number: '0812224100' });
+  const record = tracker.observe('IDLE', T0 + 20_000);
+  assert.equal(record?.answered, false);
+  assert.equal(record?.seconds, 0);
+  assert.equal(record?.name, undefined);
+});
+
+test('idle without a call records nothing, and a repeated ring keeps the first start', () => {
+  const tracker = new CallTracker();
+  assert.equal(tracker.observe('IDLE', T0), undefined);
+  tracker.observe('RINGING', T0, { number: '1' });
+  tracker.observe('RINGING', T0 + 3_000, { number: '2' });
+  assert.equal(tracker.observe('IDLE', T0 + 4_000)?.number, '1');
+});
+
+test('the log keeps the newest calls only', () => {
+  let log: CallRecord[] = [];
+  for (let i = 0; i < CALL_LOG_LIMIT + 5; i += 1)
+    log = addRecord(log, { at: i, number: String(i), answered: true, seconds: 1 });
+  assert.equal(log.length, CALL_LOG_LIMIT);
+  assert.equal(log[0]?.number, String(CALL_LOG_LIMIT + 4));
+});
+
+test('a stored log drops entries that are not call records', () => {
+  const raw = JSON.stringify([
+    { at: 1, number: '1', answered: true, seconds: 3 },
+    { at: 'x', number: '2', answered: true, seconds: 3 },
+    { at: 2, number: '3', answered: false, seconds: 0, name: 7 },
+  ]);
+  assert.deepEqual(parseCallLog(raw), [{ at: 1, number: '1', answered: true, seconds: 3 }]);
+  assert.deepEqual(parseCallLog('not json'), []);
+  assert.deepEqual(parseCallLog('{"at":1}'), []);
+});
+
+test('today counts answered and missed calls of the same local day', () => {
+  const log: CallRecord[] = [
+    { at: T0, number: '1', answered: true, seconds: 100 },
+    { at: T0 + 60_000, number: '2', answered: true, seconds: 200 },
+    { at: T0 + 120_000, number: '3', answered: false, seconds: 0 },
+    { at: T0 - 86_400_000, number: '4', answered: true, seconds: 999 },
+  ];
+  assert.deepEqual(todayStats(log, T0 + 3_600_000), {
+    answered: 2,
+    missed: 1,
+    averageSeconds: 150,
+  });
+  assert.deepEqual(todayStats([], T0), { answered: 0, missed: 0, averageSeconds: 0 });
+});
+
+test('missed calls after the last visit count for the badge', () => {
+  const log: CallRecord[] = [
+    { at: 30, number: '1', answered: false, seconds: 0 },
+    { at: 20, number: '2', answered: true, seconds: 5 },
+    { at: 10, number: '3', answered: false, seconds: 0 },
+  ];
+  assert.equal(unseenMissed(log, 15), 1);
+  assert.equal(unseenMissed(log, 0), 2);
+});
+
+test('durations read as m:ss and h:mm:ss', () => {
+  assert.equal(formatDuration(0), '0:00');
+  assert.equal(formatDuration(204), '3:24');
+  assert.equal(formatDuration(3_725), '1:02:05');
+});
+
+test('caller text from SIP loses control characters and is cut short', () => {
+  assert.equal(cleanPeerText(' Name\u0000\nX '), 'NameX');
+  assert.equal(cleanPeerText('a'.repeat(60))?.length, 40);
+  assert.equal(cleanPeerText('\u0007'), undefined);
+  assert.equal(cleanPeerText(undefined), undefined);
+});

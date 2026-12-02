@@ -1,0 +1,133 @@
+/**
+ * Calls this phone rang for, kept on the phone only (#1113). The device protocol does not carry call history, so
+ * the app records what it saw: a call starts when it rings, is answered when it becomes active and ends at idle.
+ * Entries hold the caller as SIP showed it; they stay in the encrypted store and go away on sign-out.
+ */
+export type CallPhase = 'IDLE' | 'RINGING' | 'ACTIVE';
+
+export interface CallPeer {
+  number: string;
+  name?: string;
+}
+
+export interface CallRecord {
+  /** when the phone started ringing, ms since epoch */
+  at: number;
+  number: string;
+  name?: string;
+  answered: boolean;
+  /** talk time; 0 when not answered */
+  seconds: number;
+}
+
+export const CALL_LOG_LIMIT = 25;
+
+/** SIP display values come from the caller: keep them short and printable */
+export function cleanPeerText(value: string | undefined, max = 40): string | undefined {
+  if (!value) return undefined;
+  const cleaned = Array.from(value)
+    .filter((char) => !/\p{C}/u.test(char))
+    .join('')
+    .trim()
+    .slice(0, max);
+  return cleaned || undefined;
+}
+
+export class CallTracker {
+  private current: { at: number; peer: CallPeer; answeredAt?: number } | undefined;
+
+  /** feeds each call state change; returns the finished call when one ends */
+  observe(phase: CallPhase, now: number, peer?: CallPeer): CallRecord | undefined {
+    if (phase === 'RINGING') {
+      if (!this.current) this.current = { at: now, peer: peer ?? { number: '' } };
+      return undefined;
+    }
+    if (phase === 'ACTIVE') {
+      this.current ??= { at: now, peer: peer ?? { number: '' } };
+      this.current.answeredAt ??= now;
+      return undefined;
+    }
+    const finished = this.current;
+    this.current = undefined;
+    if (!finished) return undefined;
+    const answered = finished.answeredAt !== undefined;
+    return {
+      at: finished.at,
+      number: finished.peer.number,
+      ...(finished.peer.name ? { name: finished.peer.name } : {}),
+      answered,
+      seconds: answered ? Math.max(0, Math.round((now - finished.answeredAt!) / 1000)) : 0,
+    };
+  }
+}
+
+/** newest first, at most CALL_LOG_LIMIT */
+export function addRecord(log: readonly CallRecord[], record: CallRecord): CallRecord[] {
+  return [record, ...log].slice(0, CALL_LOG_LIMIT);
+}
+
+/** reads a stored log; anything that is not a call record is dropped */
+export function parseCallLog(raw: string | null | undefined): CallRecord[] {
+  if (!raw) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return [];
+    return value
+      .filter(
+        (item): item is CallRecord =>
+          typeof item === 'object' &&
+          item !== null &&
+          typeof item.at === 'number' &&
+          typeof item.number === 'string' &&
+          typeof item.answered === 'boolean' &&
+          typeof item.seconds === 'number' &&
+          (item.name === undefined || typeof item.name === 'string'),
+      )
+      .slice(0, CALL_LOG_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+function sameDay(a: number, b: number): boolean {
+  const x = new Date(a);
+  const y = new Date(b);
+  return (
+    x.getFullYear() === y.getFullYear() &&
+    x.getMonth() === y.getMonth() &&
+    x.getDate() === y.getDate()
+  );
+}
+
+export function todayStats(log: readonly CallRecord[], now: number) {
+  const today = log.filter((record) => sameDay(record.at, now));
+  const answered = today.filter((record) => record.answered);
+  const talk = answered.reduce((sum, record) => sum + record.seconds, 0);
+  return {
+    answered: answered.length,
+    missed: today.length - answered.length,
+    averageSeconds: answered.length ? Math.round(talk / answered.length) : 0,
+  };
+}
+
+/** m:ss, or h:mm:ss for an hour or more */
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rest = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${rest}` : `${m}:${rest}`;
+}
+
+/** missed calls since the Agent last opened the phone tab */
+export function unseenMissed(log: readonly CallRecord[], seenAt: number): number {
+  return log.filter((record) => !record.answered && record.at > seenAt).length;
+}
+
+export function isToday(at: number, now: number): boolean {
+  return sameDay(at, now);
+}
+
+export function isYesterday(at: number, now: number): boolean {
+  return sameDay(at, now - 86_400_000);
+}
