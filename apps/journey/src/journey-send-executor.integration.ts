@@ -225,7 +225,7 @@ async function fixture(t: TestContext) {
       lawfulBasis: 'CONSENT',
       evidence: { source: 'integration-test' },
       grantedAt: new Date('2026-09-01T00:00:00.000Z'),
-      expiresAt: new Date('2026-12-01T00:00:00.000Z'),
+      expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60_000),
     },
   });
 
