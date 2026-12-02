@@ -13,4 +13,4 @@ Workspace ขอ SIP credentials ด้วย Work Session Lease เดิมแ
 
 ใช้ Chrome extension ผ่าน `VITE_SOFTPHONE_CONTROL=chrome-extension` ตามคู่มือ dev ส่วน browser และ embedded ยังใช้ค่าตาม ADR-026 ตัวจำลองใช้ตรวจ UI และการรับรองเสียงใช้การทดสอบสายจริงแยกกัน
 
-[ADR-039](039-dphone-device-hub.md) (Proposed, 2 ธันวาคม 2569) เสนอให้ external softphone ตัวใหม่บนคอมและมือถือรับคำสั่งผ่าน Device Hub ที่ server ข้อความใน ADR นี้ยังมีผลกับ D-Phone แบบ Chrome extension จนกว่า ADR-039 จะได้รับการยืนยันและย้ายเสร็จ
+[ADR-039](039-dphone-device-hub.md) (Accepted, 2 ธันวาคม 2569) กำหนดให้ external softphone ตัวใหม่บนคอมและมือถือรับคำสั่งผ่าน Device Hub ที่ server ข้อความใน ADR นี้ยังมีผลกับ D-Phone แบบ Chrome extension จนกว่าจะย้ายมา Device protocol v1

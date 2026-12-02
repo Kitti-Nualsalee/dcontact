@@ -1,8 +1,8 @@
 # ADR 039: D-Phone เป็นแอป softphone แยกบนคอมและมือถือ ควบคุมจาก Workspace ผ่าน server
 
-- สถานะ: Proposed — owner สั่งให้เขียนเมื่อ 2 ธันวาคม 2569 ยังไม่เริ่มลงมือ ข้อที่ตั้งเป็นสมมติฐานอยู่ในหัวข้อสุดท้าย
+- สถานะ: Accepted — owner ยืนยัน 2 ธันวาคม 2569 ยังไม่เริ่มลงมือ
 - ต่อยอด [ADR-037](037-external-softphone-control.md): เส้นทางควบคุมของ external softphone ตัวใหม่ผ่าน server ไม่ใช่ช่องทางในเครื่องเดียวกัน
-- แก้บางส่วนของ [ADR-026](026-frontend-app-split.md) เมื่อ ADR นี้ได้รับการยืนยัน: ข้อ 2 (lease มีเครื่องเสียงที่ใช้งาน), ข้อ 7 (client แบบ native ตัวแรกคือแอป softphone) และข้อ 8 (Agent รับสายบนมือถือได้)
+- แก้บางส่วนของ [ADR-026](026-frontend-app-split.md): ข้อ 2 (lease มีเครื่องเสียงที่ใช้งาน), ข้อ 7 (client แบบ native ตัวแรกคือแอป softphone) และข้อ 8 (Agent รับสายบนมือถือได้)
 - คงไว้: Router และ API เป็นผู้ยืนยัน Interaction กับ WRAPUP ตาม ADR-037, lease หนึ่งอันต่อ Agent ต่อ tenant ตาม ADR-026 และเสียงของ Agent ตาม [ADR-038](038-single-voice-stack-tenant-trunks.md) ข้อ 6
 
 ## บริบท
@@ -131,7 +131,7 @@ Workspace ยังเป็น web app และ deploy แยกจากแ�
 - ปุ่มบนหูฟัง (HID), โทรศัพท์ตั้งโต๊ะ IP และแอป macOS
 - พักสาย โอนสาย และ consult ซึ่งยังไม่มีในระบบ
 
-## ลำดับงานที่เสนอ
+## ลำดับงาน
 
 1. Device protocol v1, Device Hub, Device simulator และหน้ากากใน Workspace ที่ใช้ Hub (เปิดด้วย flag)
 2. แอป `desktop` บน Windows
@@ -139,7 +139,9 @@ Workspace ยังเป็น web app และ deploy แยกจากแ�
 4. แอป `mobile` บน iOS
 5. ย้ายหรือเลิก D-Phone แบบ Chrome extension
 
-## สมมติฐานที่รอ owner ยืนยัน
+## ข้อที่ owner ยืนยัน
+
+owner ยืนยันทั้งหกข้อเมื่อ 2 ธันวาคม 2569
 
 1. เทคโนโลยีของแอป: Electron สำหรับ `desktop` และ React Native สำหรับ `mobile`
 2. ลำดับแพลตฟอร์ม: Windows ก่อน แล้ว Android แล้ว iOS
