@@ -20,7 +20,7 @@ import {
   type DeviceToHub,
   type HubToDevice,
   type SipCredentialLease,
-} from '@d-contact/device-protocol/protocol';
+} from './protocol.js';
 
 /** The subset of the WebSocket API the client needs: browser `WebSocket` and `ws` both fit. */
 export interface SocketLike {

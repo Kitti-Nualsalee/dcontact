@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Switch } from '@d-contact/ui-react';
-import { DeviceClient, type DeviceSnapshot, type SocketLike } from '../core/device-client';
+import { DeviceClient, type DeviceSnapshot, type SocketLike } from '@d-contact/device-protocol/client';
 import type { AppSettings, BootInfo, CallAction, SessionUser } from '../shared/bridge';
 import type { Locale } from '../shared/i18n';
 import { probeMicrophone, Ringtone } from './media';

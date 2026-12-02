@@ -13,7 +13,7 @@ import {
   type Web,
 } from 'sip.js';
 import type { SipCredentialLease } from '@d-contact/device-protocol/protocol';
-import type { SipPort } from '../core/device-client';
+import type { SipPort } from '@d-contact/device-protocol/client';
 
 export interface SipEvents {
   ringing(): void;
