@@ -202,7 +202,7 @@ test('a normally successful originate clears the lease, so the sweeper does not 
       lawfulBasis: 'CONSENT',
       evidence: { source: 'integration-test' },
       grantedAt: new Date('2026-09-01T00:00:00.000Z'),
-      expiresAt: new Date('2026-12-01T00:00:00.000Z'),
+      expiresAt: new Date('2099-12-01T00:00:00.000Z'),
     },
   });
   const gate = await openOriginateGate(f.application, f.tenantId, 'SCOPED_INTERNAL_ENABLED', {
