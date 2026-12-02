@@ -13,6 +13,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import Constants from 'expo-constants';
+import * as Crypto from 'expo-crypto';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { I18nextProvider, useTranslation } from 'react-i18next';
 import {
@@ -309,6 +310,8 @@ function Phone(props: { setup: MobileSetup; session: MobileSession; user: Sessio
         label: DEVICE_LABEL,
         appVersion: APP_VERSION,
         kind: 'mobile',
+        // Hermes has no crypto.randomUUID
+        randomId: () => Crypto.randomUUID(),
         sip,
         microphone: () => microphoneState(false),
         // React Native's WebSocket has the SocketLike shape; its handler types are just narrower

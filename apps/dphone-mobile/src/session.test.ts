@@ -165,9 +165,9 @@ test('concurrent refreshes share one request; a reused token signs out', async (
 });
 
 test('displayClaims decodes without Buffer and falls back to the username', () => {
-  assert.deepEqual(displayClaims(jwt({ preferred_username: 'agent2', name: 'สมศรี' })), {
-    // allow-thai: Thai display name decodes as UTF-8
-    name: 'สมศรี', // allow-thai: Thai display name decodes as UTF-8
+  const thaiName = 'สมศรี'; // allow-thai: a Thai display name must decode as UTF-8
+  assert.deepEqual(displayClaims(jwt({ preferred_username: 'agent2', name: thaiName })), {
+    name: thaiName,
     username: 'agent2',
   });
   assert.equal(displayClaims('garbage'), undefined);

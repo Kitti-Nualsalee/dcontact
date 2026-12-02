@@ -46,7 +46,17 @@ const config: ExpoConfig = {
     'expo-secure-store',
     'expo-web-browser',
     '@config-plugins/react-native-webrtc',
-    ['expo-build-properties', { android: { usesCleartextTraffic: allowInsecureLoopback } }],
+    [
+      'expo-build-properties',
+      {
+        android: {
+          usesCleartextTraffic: allowInsecureLoopback,
+          // react-native-webrtc calls into libwebrtc through JNI; R8 must keep those classes and skip the
+          // optional decoders the library does not ship
+          extraProguardRules: '-keep class org.webrtc.** { *; }\n-dontwarn org.webrtc.**',
+        },
+      },
+    ],
   ],
   extra: { allowInsecureLoopback },
 };

@@ -45,3 +45,17 @@ cd android && ./gradlew assembleRelease
 - เปิด dev stack ตาม [dphone-desktop.md](dphone-desktop.md) (`scripts/sales-demo-stack.mjs` กับ `DEVICE_HUB=on`, `VITE_SOFTPHONE_CONTROL=device-hub`)
 - `adb reverse tcp:3100 tcp:3100`, `adb reverse tcp:8081 tcp:8081`, `adb reverse tcp:5066 tcp:5066` ให้ emulator ใช้ `localhost` เดียวกับคอม issuer ของ token จึงตรงกับที่ API ตรวจ
 - เสียง (UDP) ผ่าน `adb reverse` ไม่ได้ FreeSWITCH dev ประกาศ `external_rtp_ip=127.0.0.1` ซึ่ง emulator ไปไม่ถึง ตอนทดลองต้องตั้งเป็น IP ของคอมในวง LAN ชั่วคราว
+
+## ผลทดลอง (2 ธันวาคม 2569)
+
+บน emulator Android 17 (API 37) ที่สร้างแยกชื่อ `DPhone_Test` กับ dev stack:
+
+- เปิดลิงก์ตั้งค่า แอปแสดงเซิร์ฟเวอร์และบัญชีให้ยืนยัน แล้วเข้าสู่ระบบผ่าน Custom Tab (ชื่อผู้ใช้ขึ้นให้จาก QR)
+- Workspace แสดงปุ่มและ QR ในแผง D-Phone ของฉัน และเห็นเครื่อง "D-Phone Android" ชนิดมือถือ
+- แนบเครื่องจาก Workspace, SIP ลงทะเบียน, Agent เปิดรับสาย, สายเข้าคิว 2000 ดังที่มือถือ, กดรับบนมือถือ
+- เสียงไป-กลับ: FreeSWITCH รับจากมือถือ 583 แพ็กเก็ต ส่งไป 574 แพ็กเก็ต (Opus, MOS 4.49) ด้วยไมค์จำลองของ emulator และลูกค้าที่ echo เสียงกลับ
+- วางสายจากหน้ากากใน Workspace ผ่าน Hub แล้วบันทึกผลได้
+
+ยังไม่ได้ลอง: สแกน QR ด้วยกล้องจริง (emulator ใช้ลิงก์ตั้งค่าแทน) และมือถือจริง
+
+กับดักที่เจอ: Hermes ไม่มี `crypto.randomUUID` (ใช้ `expo-crypto`), R8 ต้อง keep `org.webrtc`, และตัวแปร `DPHONE_ALLOW_INSECURE_LOOPBACK` ต้องตั้งตอน gradle ด้วยเพราะ bundle JS สร้างตอนนั้น
