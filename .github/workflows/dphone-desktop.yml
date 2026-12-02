@@ -66,8 +66,15 @@ jobs:
         run: pnpm --filter '@d-contact/dphone-desktop^...' build
       - name: Unit and device contract tests on Windows
         run: pnpm --filter @d-contact/dphone-desktop test
+      # NSIS cannot open its include files under the deep `pnpm dlx` cache (Windows path length limit):
+      # install electron-builder flat into a short folder instead
+      - name: Install electron-builder in a short path
+        run: npm install --prefix C:\eb --no-save --no-audit --no-fund electron-builder@26.18.0
       - name: Build the unsigned NSIS installer
-        run: pnpm --filter @d-contact/dphone-desktop package:win
+        working-directory: apps/dphone-desktop
+        run: |
+          node scripts/build.mjs
+          C:\eb\node_modules\.bin\electron-builder.cmd --win nsis --x64 --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: dphone-desktop-windows
