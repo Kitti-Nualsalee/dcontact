@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { Server } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
+import type { Duplex } from 'node:stream';
 import type {
   WorkspaceSessionSocket,
   WorkspaceSessionSocketMessage,
@@ -7,9 +8,13 @@ import type {
 } from '@d-contact/workspace-session';
 import { WebSocketServer } from 'ws';
 
+/** another socket endpoint on the same server; returns false when the request is not its path */
+export type UpgradeRoute = (request: IncomingMessage, socket: Duplex, head: Buffer) => boolean;
+
 export function attachWorkspaceSessionWebSocket(
   server: Server,
   adapter: Pick<WorkspaceSessionWebSocketAdapter, 'handle' | 'disconnect'>,
+  otherRoutes: readonly UpgradeRoute[] = [],
 ): WebSocketServer {
   const sockets = new WebSocketServer({ noServer: true });
 
@@ -35,7 +40,7 @@ export function attachWorkspaceSessionWebSocket(
 
   server.on('upgrade', (request, socket, head) => {
     if (request.url !== '/api/v1/workspace-session') {
-      socket.destroy();
+      if (!otherRoutes.some((route) => route(request, socket, head))) socket.destroy();
       return;
     }
     sockets.handleUpgrade(request, socket, head, (webSocket) =>

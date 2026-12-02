@@ -220,6 +220,11 @@ jobs:
       - name: Check agent callbacks (#1061) scheduling, team hand-over and expiry under real RLS
         run: pnpm --filter @d-contact/api exec tsx --test src/agent-callbacks.integration.ts
 
+      - name: Check the Device Hub (#1100) voice devices, attach rules, commands and isolation under real RLS
+        run: |
+          pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/voice-device-store.integration.ts
+          pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/voice-device-api.integration.ts
+
       - name: Check outbound preview dialing (#1086) campaigns, Agent holds, Governance and managed calls under real RLS
         run: |
           pnpm --filter @d-contact/dialer exec tsx --test --test-concurrency=1 src/preview-campaigns.integration.ts

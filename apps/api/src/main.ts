@@ -100,6 +100,16 @@ import { ClickToCallService } from './click-to-call.js';
 import { CLICK_TO_CALL_SERVICE, ClickToCallController } from './click-to-call-api.js';
 import { WORK_SESSION_LEASES, WorkSessionController } from './work-session-api.js';
 import { attachWorkspaceSessionWebSocket } from './workspace-session-websocket.js';
+import { ManagedVoiceRuntime } from '@d-contact/router';
+import { resolveDeviceHub } from './voice-device-config.js';
+import { VoiceDeviceController, VOICE_DEVICE_STORE } from './voice-device-api.js';
+import {
+  InMemoryDeviceHubBus,
+  RedisDeviceHubBus,
+  VOICE_DEVICE_HUB,
+  VoiceDeviceHub,
+} from './voice-device-hub.js';
+import { VoiceDeviceStore } from './voice-device-store.js';
 import {
   GATEWAY_DIAGNOSTICS,
   GatewayRoles,
@@ -510,6 +520,64 @@ const socketAdapter = new WorkspaceSessionWebSocketAdapter(
   c360WorkAuth,
 );
 leaseSignals.forward = socketAdapter;
+// #1100 (ADR-039): Device Hub for external softphones; off by default
+const deviceHubConfig = resolveDeviceHub(process.env);
+const voiceDeviceStore = deviceHubConfig.enabled
+  ? new VoiceDeviceStore(prisma, {
+      sipCredentials: agentSipCredentials,
+      sipRegistrations: workSessionLeases.sipRegistrationSink(),
+    })
+  : undefined;
+const voiceDeviceHub = voiceDeviceStore
+  ? new VoiceDeviceHub(
+      voiceDeviceStore,
+      gateway,
+      process.env.REDIS_URL
+        ? new RedisDeviceHubBus(new Redis(process.env.REDIS_URL), new Redis(process.env.REDIS_URL))
+        : new InMemoryDeviceHubBus(),
+      {
+        simulatorEnabled: deviceHubConfig.simulatorEnabled,
+        changed: (actor) =>
+          void socketAdapter
+            .deliverLiveEvent({ type: 'voice_device.changed', tenantId: actor.tenantId }, [
+              actor.userId,
+            ])
+            .catch(() => undefined),
+        managedHangup: (input) =>
+          new ManagedVoiceRuntime(
+            prisma,
+            {
+              execute: () => Promise.reject(new Error('the API does not dispatch voice commands')),
+            },
+            prisma,
+          ).requestAgentHangup(input),
+        diagnostics: { write: (event) => console.log(JSON.stringify(event)) },
+      },
+    )
+  : undefined;
+console.log(
+  JSON.stringify({
+    event: 'device_hub.readiness',
+    status: voiceDeviceHub ? 'ENABLED' : 'DISABLED',
+    simulator: deviceHubConfig.simulatorEnabled,
+    bus: voiceDeviceHub ? (process.env.REDIS_URL ? 'redis' : 'memory') : null,
+  }),
+);
+if (voiceDeviceHub) {
+  startBackgroundLoop({
+    name: 'voice_device.sweep',
+    intervalMs: 15_000,
+    work: async () => {
+      const lost = await voiceDeviceStore!.sweep();
+      for (const device of lost)
+        void socketAdapter
+          .deliverLiveEvent({ type: 'voice_device.changed', tenantId: device.tenantId }, [
+            device.userId,
+          ])
+          .catch(() => undefined);
+    },
+  });
+}
 // release leases dropped while idle beyond the TTL (presence → OFFLINE); every instance can run it because the row is locked before closing
 // a failed round (e.g. P2028 when the DB is slow) is logged and waits for the next round — it does not kill the process
 startBackgroundLoop({
@@ -686,6 +754,7 @@ class WorkspaceSessionController {
     TeamSegmentScopeController,
     FreeSwitchDirectoryController,
     WorkSessionController,
+    VoiceDeviceController,
     EmbedOriginsController,
     AccountPolicyController,
     AccountController,
@@ -812,6 +881,12 @@ class WorkspaceSessionController {
     { provide: WEBCHAT_WIDGET_DIR, useFactory: defaultWebchatWidgetDir },
     { provide: TEAM_SEGMENT_SCOPE_DATABASE, useValue: prisma },
     { provide: WORK_SESSION_LEASES, useValue: workSessionLeases },
+    ...(voiceDeviceHub
+      ? [
+          { provide: VOICE_DEVICE_STORE, useValue: voiceDeviceStore },
+          { provide: VOICE_DEVICE_HUB, useValue: voiceDeviceHub },
+        ]
+      : []),
     { provide: EMBED_ORIGIN_SERVICE, useValue: embedOrigins },
     // AC1 (#594): the tenant account policy — the 2FA enforcement port arrives in AC2 (#595); before that enabling 2FA gives 409
     { provide: ACCOUNT_POLICY_SERVICE, useValue: accountPolicies },
@@ -868,7 +943,14 @@ async function bootstrap(): Promise<void> {
     ],
     exposedHeaders: ['x-correlation-id', 'etag', 'retry-after'],
   });
-  attachWorkspaceSessionWebSocket(app.getHttpServer(), socketAdapter);
+  attachWorkspaceSessionWebSocket(
+    app.getHttpServer(),
+    socketAdapter,
+    voiceDeviceHub
+      ? [(request, socket, head) => voiceDeviceHub.upgrade(request, socket, head)]
+      : [],
+  );
+  await voiceDeviceHub?.start();
   await createConsumer({
     clientId: 'dcontact-api',
     groupId: 'dcontact-api-routing-offer-v1',
