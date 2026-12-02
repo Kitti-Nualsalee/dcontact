@@ -122,7 +122,7 @@ test('hello carries kind desktop and the SIP capability, and keeps the deviceId 
     sip: new FakeSip(),
     microphone: async () => 'READY',
     openSocket,
-    onDeviceId: (id) => ids.push(id),
+    onDeviceId: (id) => ids.push(id ?? 'forgotten'),
   });
   try {
     device.start();
@@ -400,6 +400,129 @@ test('auth.refresh is sent when the token is refreshed', async () => {
     device.tokenRefreshed('fresh-token');
     const refresh = await hub.waitFor(is('auth.refresh'));
     assert.equal(refresh.accessToken, 'fresh-token');
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});
+
+test('a token that cannot be had right now retries instead of signing out', async () => {
+  const hub = await FakeHub.start();
+  let calls = 0;
+  const device = new DeviceClient({
+    hubUrl: hub.url,
+    accessToken: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('identity provider down');
+      return 'token';
+    },
+    label: 'D-Phone test',
+    appVersion: '0.1.0',
+    sip: new FakeSip(),
+    microphone: async () => 'READY',
+    openSocket,
+    backoffMs: [20],
+  });
+  try {
+    device.start();
+    await hub.waitFor(is('hello'), 3000);
+    assert.notEqual(device.snapshot().connection, 'STOPPED');
+    assert.equal(hub.connections, 2);
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});
+
+test('an unknown stored deviceId is forgotten and the device registers again without it', async () => {
+  const hub = await FakeHub.start();
+  const ids: (string | null)[] = [];
+  const stored = randomUUID();
+  const device = new DeviceClient({
+    hubUrl: hub.url,
+    accessToken: async () => 'token',
+    deviceId: stored,
+    onDeviceId: (id) => ids.push(id),
+    label: 'D-Phone test',
+    appVersion: '0.1.0',
+    sip: new FakeSip(),
+    microphone: async () => 'READY',
+    openSocket,
+    backoffMs: [20],
+  });
+  try {
+    device.start();
+    const first = await hub.waitFor(is('hello'));
+    assert.equal(first.deviceId, stored);
+    hub.send({ type: 'error', code: 'DEVICE_UNKNOWN' });
+    hub.close(4403);
+    await until(() => hub.frames.filter((frame) => frame.type === 'hello').length === 2);
+    const second = hub.frames.filter(is('hello'))[1];
+    assert.equal(second?.deviceId, undefined);
+    assert.deepEqual(ids, [null]);
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});
+
+test('one credentials request per lease even when welcome and attached repeat it', async () => {
+  const hub = await FakeHub.start();
+  const device = client(hub.url);
+  try {
+    device.start();
+    const leaseId = randomUUID();
+    await welcomed(hub, leaseId);
+    hub.send({ type: 'attached', leaseId });
+    await hub.waitFor(is('credentials.request'));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(hub.frames.filter((frame) => frame.type === 'credentials.request').length, 1);
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});
+
+test('auth.refresh is held back until the Hub has welcomed the device', async () => {
+  const hub = await FakeHub.start();
+  const device = client(hub.url);
+  try {
+    device.start();
+    await hub.waitFor(is('hello'));
+    device.tokenRefreshed('early-token');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(hub.frames.filter((frame) => frame.type === 'auth.refresh').length, 0);
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});
+
+test('SIP lost during a call re-registers only after the call ends', async () => {
+  const hub = await FakeHub.start();
+  const sip = new FakeSip();
+  const device = new DeviceClient({
+    hubUrl: hub.url,
+    accessToken: async () => 'token',
+    label: 'D-Phone test',
+    appVersion: '0.1.0',
+    sip,
+    microphone: async () => 'READY',
+    openSocket,
+  });
+  try {
+    device.start();
+    const leaseId = randomUUID();
+    await welcomed(hub, leaseId);
+    const request = await hub.waitFor(is('credentials.request'));
+    hub.send({ type: 'credentials', requestId: request.requestId, lease: lease(leaseId) });
+    await until(() => device.snapshot().sip === 'REGISTERED');
+    device.sipRinging();
+    await device.answer();
+    device.sipLost();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(sip.calls.filter((call) => call === 'unregister').length, 0);
+    assert.equal(device.snapshot().call, 'ACTIVE');
   } finally {
     await device.stop();
     await hub.stop();

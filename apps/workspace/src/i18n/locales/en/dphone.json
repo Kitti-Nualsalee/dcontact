@@ -191,9 +191,10 @@
       "GENERIC": "The device could not do it. Check the device screen."
     },
     "revokeTitle": "Revoke {{label}}?",
-    "revokeBody": "This device can no longer connect. To use it again, sign in to the D-Phone app again and it becomes a new device.",
+    "revokeBody": "This device can no longer connect. To use it again, select Register as a new device in the D-Phone app; it then shows up as a new device.",
     "revokeConfirm": "Revoke device",
     "cancel": "Cancel",
-    "availabilityHint": "Select a D-Phone that is ready for calls before opening for calls"
+    "availabilityHint": "Select a ready D-Phone before opening for calls",
+    "availabilityReadyHint": "Your D-Phone is ready. Open for calls to start taking work."
   }
 }

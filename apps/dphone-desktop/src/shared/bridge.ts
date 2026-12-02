@@ -25,7 +25,6 @@ export type BootConfig =
 export interface BootInfo {
   config: BootConfig;
   user: SessionUser | null;
-  deviceId: string | null;
   deviceLabel: string;
   appVersion: string;
   platform: string;
@@ -53,6 +52,8 @@ export interface DphoneBridge {
   login(): Promise<LoginResult>;
   cancelLogin(): Promise<void>;
   logout(): Promise<void>;
+  /** the Hub-assigned id of this device for the signed-in user on this server */
+  deviceId(): Promise<string | null>;
   setDeviceId(deviceId: string | null): Promise<void>;
   reportState(state: TrayState): void;
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
@@ -61,6 +62,8 @@ export interface DphoneBridge {
   onAccessToken(listener: (accessToken: string) => void): () => void;
   onCallAction(listener: (action: CallAction) => void): () => void;
   onSettings(listener: (settings: AppSettings) => void): () => void;
+  onShutdown(listener: () => void): () => void;
+  shutdownDone(): void;
 }
 
 export const IPC = {
@@ -69,6 +72,7 @@ export const IPC = {
   login: 'dphone:login',
   cancelLogin: 'dphone:cancel-login',
   logout: 'dphone:logout',
+  deviceId: 'dphone:device-id',
   setDeviceId: 'dphone:set-device-id',
   reportState: 'dphone:report-state',
   updateSettings: 'dphone:update-settings',
@@ -77,4 +81,6 @@ export const IPC = {
   token: 'dphone:token',
   callAction: 'dphone:call-action',
   settings: 'dphone:settings',
+  shutdown: 'dphone:shutdown',
+  shutdownDone: 'dphone:shutdown-done',
 } as const;

@@ -6,6 +6,7 @@
  * while its window is hidden, so closing the window never drops the line.
  */
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   app,
   BrowserWindow,
@@ -88,7 +89,7 @@ async function start(): Promise<void> {
   let window: BrowserWindow | undefined;
   let tray: Tray | undefined;
   let quitting = false;
-  let flushedBeforeQuit = false;
+  let readyToQuit = false;
   let state: TrayState = {
     signedIn: false,
     online: false,
@@ -107,7 +108,8 @@ async function start(): Promise<void> {
     ? new OidcSession({
         issuer: config.oidcIssuer,
         clientId: config.oidcClientId,
-        fetch: (input, init) => fetch(input, init),
+        // a silent identity provider must not hold the app without a window
+        fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }),
         openExternal: async (url) => {
           // dev-only: print the sign-in URL so a test browser can open it instead of the system browser
           if (!app.isPackaged && process.env.DPHONE_DEV_PRINT_LOGIN_URL === '1') {
@@ -137,7 +139,8 @@ async function start(): Promise<void> {
 
   // --- the renderer is the only page and it is local; deny everything else ---
 
-  const rendererUrl = new URL(`file://${join(__dirname, '../renderer/index.html')}`).href;
+  // pathToFileURL encodes spaces, '#' and non-ASCII user folders the way the page URL reports them
+  const rendererUrl = pathToFileURL(join(__dirname, '../renderer/index.html')).href;
   const trusted = (event: IpcMainEvent | IpcMainInvokeEvent) =>
     event.senderFrame?.url.split('#')[0] === rendererUrl;
 
@@ -287,7 +290,13 @@ async function start(): Promise<void> {
     if (state.call === 'ACTIVE') callAction('hangup');
   });
 
-  const quit = async () => {
+  const quit = () => app.quit();
+
+  /** every quit path (tray, Cmd+Q, log-off) confirms during a call, then releases the device */
+  let preparingQuit = false;
+  const prepareQuit = async () => {
+    if (preparingQuit) return;
+    preparingQuit = true;
     if (state.call === 'ACTIVE') {
       const { response } = await dialog.showMessageBox({
         type: 'warning',
@@ -298,11 +307,32 @@ async function start(): Promise<void> {
         defaultId: 0,
         cancelId: 0,
       });
-      if (response !== 1) return;
+      if (response !== 1) {
+        preparingQuit = false;
+        return;
+      }
     }
     quitting = true;
+    await stopDevice();
+    // let a rotated refresh token reach the disk, or the next start would present a used one
+    await storage.flushed();
+    readyToQuit = true;
     app.quit();
   };
+
+  /** asks the page to unregister SIP and close the Hub socket; gives up after two seconds */
+  const stopDevice = () =>
+    new Promise<void>((resolve) => {
+      if (!window || window.isDestroyed()) return resolve();
+      const timer = setTimeout(done, 2_000);
+      function done() {
+        clearTimeout(timer);
+        ipcMain.removeListener(IPC.shutdownDone, done);
+        resolve();
+      }
+      ipcMain.once(IPC.shutdownDone, done);
+      send(IPC.shutdown, null);
+    });
 
   // --- IPC: every handler checks that the sender is the app's own page ---
 
@@ -321,7 +351,6 @@ async function start(): Promise<void> {
         ? { ok: true, hubUrl: hubUrl(config.apiUrl), apiHost: new URL(config.apiUrl).host }
         : { ok: false, reason: configResult.ok ? 'MISSING' : configResult.reason },
       user: oidc?.user() ?? null,
-      deviceId: config ? (storage.deviceId(apiOrigin) ?? null) : null,
       // the host name may carry a person's name; the label names the platform only
       deviceLabel: `D-Phone ${platformName}`,
       appVersion: __APP_VERSION__,
@@ -351,11 +380,21 @@ async function start(): Promise<void> {
   handle(IPC.logout, async () => {
     await oidc?.logout();
   });
+  // a device id belongs to one user on one server: another agent on a shared computer registers their own
+  const deviceKey = () => {
+    const user = oidc?.user();
+    return config && user ? `${apiOrigin}|${user.username}` : undefined;
+  };
+  handle(IPC.deviceId, () => {
+    const key = deviceKey();
+    return key ? (storage.deviceId(key) ?? null) : null;
+  });
   handle(IPC.setDeviceId, (deviceId) => {
-    if (!config) return;
-    // null forgets a revoked device so the next connection registers a new one
-    if (deviceId === null) storage.forgetDevice(apiOrigin);
-    else if (typeof deviceId === 'string') storage.setDeviceId(apiOrigin, deviceId);
+    const key = deviceKey();
+    if (!key) return;
+    // null forgets a revoked or unknown device so the next connection registers a new one
+    if (deviceId === null) storage.forgetDevice(key);
+    else if (typeof deviceId === 'string') storage.setDeviceId(key, deviceId);
   });
   handle(IPC.updateSettings, async (patch) => {
     const next = storage.updateSettings((patch ?? {}) as Partial<AppSettings>);
@@ -380,15 +419,9 @@ async function start(): Promise<void> {
   app.on('second-instance', showWindow);
   app.on('activate', showWindow);
   app.on('before-quit', (event) => {
-    quitting = true;
-    // let a rotated refresh token reach the disk, or the next start would present a used one
-    if (!flushedBeforeQuit) {
-      event.preventDefault();
-      void storage.flushed().finally(() => {
-        flushedBeforeQuit = true;
-        app.quit();
-      });
-    }
+    if (readyToQuit) return;
+    event.preventDefault();
+    void prepareQuit();
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
   // the app lives in the tray: closing the last window must not quit it

@@ -47,7 +47,14 @@ interface Tokens {
 
 export class OidcError extends Error {
   constructor(
-    readonly code: 'DISCOVERY' | 'LOGIN_CANCELLED' | 'LOGIN_TIMEOUT' | 'STATE' | 'TOKEN',
+    readonly code:
+      | 'DISCOVERY'
+      | 'LOGIN_CANCELLED'
+      | 'LOGIN_TIMEOUT'
+      | 'STATE'
+      | 'TOKEN'
+      /** signed in, but no valid access token can be had right now (offline, identity provider down) */
+      | 'UNAVAILABLE',
   ) {
     super(`oidc ${code}`);
   }
@@ -84,6 +91,8 @@ export class OidcSession {
   private refreshing: Promise<string | undefined> | undefined;
   private refreshTimer: { cancel(): void } | undefined;
   private pendingLogin: { cancel(): void } | undefined;
+  /** bumped on sign-out so a refresh answer that arrives afterwards is thrown away */
+  private generation = 0;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => { cancel(): void };
 
@@ -102,10 +111,13 @@ export class OidcSession {
     return this.tokens ? displayClaims(this.tokens.accessToken) : undefined;
   }
 
-  /** signs in silently with the stored refresh token; false when there is none or it no longer works */
+  /**
+   * signs in silently with the stored refresh token; false when there is none, it no longer works, or the
+   * identity provider cannot be reached yet (then a retry is scheduled and `onSession` fires once it works)
+   */
   async restore(): Promise<boolean> {
     if (!this.options.store.load()) return false;
-    return (await this.accessToken({ force: true })) !== undefined;
+    return (await this.accessToken({ force: true }).catch(() => undefined)) !== undefined;
   }
 
   async accessToken(options: { force?: boolean } = {}): Promise<string | undefined> {
@@ -158,6 +170,7 @@ export class OidcSession {
   }
 
   private clearSession(): void {
+    this.generation += 1;
     this.refreshTimer?.cancel();
     this.refreshTimer = undefined;
     this.tokens = undefined;
@@ -168,12 +181,20 @@ export class OidcSession {
   private async refresh(): Promise<string | undefined> {
     const refreshToken = this.options.store.load();
     if (!refreshToken) return undefined;
+    const generation = this.generation;
+    const hadSession = this.tokens !== undefined;
+    const unavailable = () => {
+      // offline or the identity provider is down: keep a token that still works, otherwise tell the caller
+      // to retry; this is not a sign-out
+      this.scheduleRefresh(30_000);
+      if (this.tokens && this.tokens.expiresAt > this.now()) return this.tokens.accessToken;
+      throw new OidcError('UNAVAILABLE');
+    };
     let endpoints: Endpoints;
     try {
       endpoints = await this.discover();
     } catch {
-      this.scheduleRefresh(30_000);
-      return this.tokens?.accessToken;
+      return unavailable();
     }
     const response = await this.options
       .fetch(endpoints.token, {
@@ -186,30 +207,30 @@ export class OidcSession {
         }),
       })
       .catch(() => undefined);
-    if (!response) {
-      // offline: keep the current token while it lasts and try again soon
-      this.scheduleRefresh(30_000);
-      return this.tokens && this.tokens.expiresAt > this.now()
-        ? this.tokens.accessToken
-        : undefined;
-    }
+    if (generation !== this.generation) return undefined;
+    if (!response) return unavailable();
     if (response.status === 400 || response.status === 401) {
       // invalid_grant: the session ended at Keycloak (expired, revoked or reused)
       this.clearSession();
       return undefined;
     }
-    const tokens = response.ok ? await this.storeTokens(response) : undefined;
-    if (!tokens) {
-      this.scheduleRefresh(30_000);
-      return undefined;
-    }
+    if (!response.ok) return unavailable();
+    const tokens = await this.storeTokens(response, generation);
+    if (generation !== this.generation) return undefined;
+    if (!tokens) return unavailable();
     this.options.onAccessToken?.(tokens.accessToken);
+    // a start without network signs in later, when the first refresh goes through
+    if (!hadSession) this.options.onSession?.(this.user());
     return tokens.accessToken;
   }
 
-  private async storeTokens(response: Response): Promise<Tokens | undefined> {
+  private async storeTokens(
+    response: Response,
+    generation = this.generation,
+  ): Promise<Tokens | undefined> {
     const body = (await response.json().catch(() => undefined)) as
       Record<string, unknown> | undefined;
+    if (generation !== this.generation) return undefined;
     const accessToken = body?.access_token;
     const refreshToken = body?.refresh_token;
     const expiresIn = body?.expires_in;
@@ -309,8 +330,9 @@ export class OidcSession {
           'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
         });
         response.end(this.options.callbackPage(ok ? 'success' : 'error'));
-        if (url.searchParams.get('state') !== state) finish(new OidcError('STATE'));
-        else if (!code) finish(new OidcError('LOGIN_CANCELLED'));
+        // a request with another state is not the answer to this sign-in (a stale tab, another page): keep waiting
+        if (url.searchParams.get('state') !== state) return;
+        if (!code) finish(new OidcError('LOGIN_CANCELLED'));
         else finish(undefined, code);
       });
       server.on('error', (error) => finish(error));

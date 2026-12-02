@@ -147,22 +147,86 @@ test('login runs the code flow on a loopback redirect, stores the refresh token 
   }
 });
 
-test('a redirect with the wrong state is refused', async () => {
+test('a redirect with the wrong state is ignored and the real one still signs in', async () => {
   const issuer = await fakeIssuer();
   const session = new OidcSession({
     issuer: issuer.issuer,
     clientId: 'dphone-desktop',
     fetch,
-    openExternal: browser(issuer.state, (url) => {
-      url.searchParams.set('state', 'forged');
-      return url;
-    }),
+    openExternal: async (href) => {
+      const forged = new URL(new URL(href).searchParams.get('redirect_uri') ?? '');
+      forged.searchParams.set('code', 'forged-code');
+      forged.searchParams.set('state', 'forged');
+      await fetch(forged).catch(() => undefined);
+      await browser(issuer.state)(href);
+    },
     store: memoryStore(),
     callbackPage: (result) => result,
   });
   try {
-    await assert.rejects(session.login(), (error) => (error as OidcError).code === 'STATE');
-    assert.equal(issuer.state.tokenForms.length, 0);
+    await session.login();
+    assert.equal(issuer.state.tokenForms.length, 1);
+    assert.equal(issuer.state.tokenForms[0]?.get('code'), 'the-code');
+  } finally {
+    issuer.close();
+  }
+});
+
+test('offline at start: restore fails without signing out, the retry signs in and reports the user', async () => {
+  const issuer = await fakeIssuer();
+  issuer.state.validRefresh.add('stored');
+  const store = memoryStore('stored');
+  const sessions: unknown[] = [];
+  let online = false;
+  const session = new OidcSession({
+    issuer: issuer.issuer,
+    clientId: 'dphone-desktop',
+    fetch: (input, init) => (online ? fetch(input, init) : Promise.reject(new Error('offline'))),
+    openExternal: async () => undefined,
+    store,
+    callbackPage: () => '',
+    onSession: (user) => sessions.push(user),
+    setTimer: () => ({ cancel: () => undefined }),
+  });
+  try {
+    assert.equal(await session.restore(), false);
+    assert.equal(store.value, 'stored');
+    await assert.rejects(
+      session.accessToken(),
+      (error) => (error as OidcError).code === 'UNAVAILABLE',
+    );
+    online = true;
+    assert.ok(await session.accessToken({ force: true }));
+    assert.deepEqual(sessions, [{ name: 'Agent One', username: 'agent1' }]);
+  } finally {
+    issuer.close();
+  }
+});
+
+test('a refresh answer that arrives after sign-out is thrown away', async () => {
+  const issuer = await fakeIssuer();
+  issuer.state.validRefresh.add('stored');
+  const store = memoryStore('stored');
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const session = new OidcSession({
+    issuer: issuer.issuer,
+    clientId: 'dphone-desktop',
+    fetch: async (input, init) => {
+      if (String(input).endsWith('/token')) await gate;
+      return fetch(input, init);
+    },
+    openExternal: async () => undefined,
+    store,
+    callbackPage: () => '',
+  });
+  try {
+    const pending = session.accessToken({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await session.logout();
+    release();
+    assert.equal(await pending, undefined);
+    assert.equal(store.value, undefined);
   } finally {
     issuer.close();
   }

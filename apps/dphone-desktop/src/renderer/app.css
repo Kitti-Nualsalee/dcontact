@@ -139,6 +139,18 @@ body {
   background: var(--dc-critical-solid);
 }
 
+.dpd-muted-note {
+  color: var(--dc-attention-fg-strong);
+  font-weight: var(--dc-weight-medium);
+}
+
+/* the dot repeats the text next to it; keep it visible when the system forces colours */
+@media (forced-colors: active) {
+  .dpd-dot {
+    background: CanvasText;
+  }
+}
+
 .dpd-hotkeys {
   display: grid;
   gap: var(--dc-space-2);

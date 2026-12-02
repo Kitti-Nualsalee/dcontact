@@ -11,6 +11,16 @@ const bridge = window.dphone;
 
 type Tone = 'ok' | 'warn' | 'bad' | 'idle';
 
+/** key names as screen readers should say them: macOS symbols are read as punctuation otherwise */
+const KEY_NAMES: Record<string, string> = { '⌘': 'Command ', '⌥': 'Option ', '⇧': 'Shift ' };
+function spokenShortcut(label: string): string {
+  return [...label]
+    .map((char) => KEY_NAMES[char] ?? char)
+    .join('')
+    .replaceAll('+', ' ')
+    .trim();
+}
+
 function StatusRow(props: { label: string; tone: Tone; text: string; children?: ReactNode }) {
   return (
     <div className="dpd-row">
@@ -59,7 +69,7 @@ function Settings(props: { settings: AppSettings }) {
             aria-pressed={props.settings.locale === locale}
             onPress={() => setLocale(locale)}
           >
-            {t(`languages.${locale}`)}
+            <span lang={locale}>{t(`languages.${locale}`)}</span>
           </Button>
         ))}
       </div>
@@ -151,64 +161,86 @@ function Phone(props: {
   const [snapshot, setSnapshot] = useState<DeviceSnapshot>();
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [notice, setNotice] = useState<string>();
-  const deviceId = useRef<string | null>(boot.deviceId);
   const elapsed = useElapsed(snapshot?.call === 'ACTIVE');
   const [generation, setGeneration] = useState(0);
 
-  const create = useCallback(() => {
-    // the call audio plays from an element outside the DOM, so it exists before the first render
-    const element = new Audio();
-    element.autoplay = true;
-    const ringtone = new Ringtone();
-    let device: DeviceClient | undefined = undefined;
-    const sip = new SipJsTransport(element, {
-      ringing: () => device?.sipRinging(),
-      established: () => device?.sipEstablished(),
-      ended: () => device?.sipEnded(),
-      lost: () => device?.sipLost(),
-      audioBlocked: setAudioBlocked,
-    });
-    device = new DeviceClient({
-      hubUrl,
-      accessToken: async (options) =>
-        (await bridge.accessToken(options?.force === true)) ?? undefined,
-      deviceId: deviceId.current ?? undefined,
-      onDeviceId: (id) => {
-        deviceId.current = id;
-        void bridge.setDeviceId(id);
-      },
-      label: deviceLabel,
-      appVersion,
-      sip,
-      microphone: probeMicrophone,
-      // browser WebSocket has the SocketLike shape; its handler types are just narrower
-      openSocket: (url) => new WebSocket(url) as unknown as SocketLike,
-      onChange: (next) => {
-        setSnapshot(next);
-        if (next.call === 'RINGING') ringtone.start();
-        else ringtone.stop();
-        bridge.reportState({
-          signedIn: true,
-          online: next.connection === 'ONLINE',
-          attached: next.attached,
-          sip: next.sip,
-          microphone: next.microphone,
-          call: next.call,
-        });
-      },
-    });
-    client.current = device;
-    transport.current = sip;
-    setSnapshot(device.snapshot());
-    device.start();
-    return () => {
-      ringtone.stop();
-      void device?.stop();
-      element.srcObject = null;
-    };
-  }, [hubUrl, deviceLabel, appVersion]);
+  const create = useCallback(
+    (deviceId: string | null) => {
+      // the call audio plays from an element outside the DOM, so it exists before the first render
+      const element = new Audio();
+      element.autoplay = true;
+      const ringtone = new Ringtone();
+      let device: DeviceClient | undefined = undefined;
+      const sip = new SipJsTransport(element, {
+        ringing: () => device?.sipRinging(),
+        established: () => device?.sipEstablished(),
+        ended: () => device?.sipEnded(),
+        lost: () => device?.sipLost(),
+        audioBlocked: setAudioBlocked,
+      });
+      device = new DeviceClient({
+        hubUrl,
+        accessToken: async (options) =>
+          (await bridge.accessToken(options?.force === true)) ?? undefined,
+        deviceId: deviceId ?? undefined,
+        onDeviceId: (id) => void bridge.setDeviceId(id),
+        label: deviceLabel,
+        appVersion,
+        sip,
+        microphone: probeMicrophone,
+        // browser WebSocket has the SocketLike shape; its handler types are just narrower
+        openSocket: (url) => new WebSocket(url) as unknown as SocketLike,
+        onChange: (next) => {
+          setSnapshot(next);
+          if (next.call === 'RINGING') ringtone.start();
+          else ringtone.stop();
+          bridge.reportState({
+            signedIn: true,
+            online: next.connection === 'ONLINE',
+            attached: next.attached,
+            sip: next.sip,
+            microphone: next.microphone,
+            call: next.call,
+          });
+        },
+      });
+      client.current = device;
+      transport.current = sip;
+      setSnapshot(device.snapshot());
+      device.start();
+      return () => {
+        ringtone.stop();
+        void device?.stop();
+        element.srcObject = null;
+      };
+    },
+    [hubUrl, deviceLabel, appVersion],
+  );
 
-  useEffect(() => create(), [create, generation]);
+  useEffect(() => {
+    // the device id is kept per server and per user, so read it for whoever is signed in now
+    let cleanup: (() => void) | undefined;
+    let cancelled = false;
+    void bridge
+      .deviceId()
+      .catch(() => null)
+      .then((deviceId) => {
+        if (!cancelled) cleanup = create(deviceId);
+      });
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
+  }, [create, generation]);
+
+  useEffect(
+    () =>
+      // the main process is quitting: release SIP and close the Hub socket before the window goes
+      bridge.onShutdown(() => {
+        void (client.current?.stop() ?? Promise.resolve()).finally(() => bridge.shutdownDone());
+      }),
+    [],
+  );
 
   useEffect(() => {
     const offToken = bridge.onAccessToken((token) => client.current?.tokenRefreshed(token));
@@ -240,9 +272,7 @@ function Phone(props: {
   const retry = () => {
     if (snapshot?.stopReason === 'REVOKED') {
       // a revoked id is refused forever: register as a new device
-      deviceId.current = null;
-      void bridge.setDeviceId(null);
-      setGeneration((value) => value + 1);
+      void bridge.setDeviceId(null).finally(() => setGeneration((value) => value + 1));
       return;
     }
     client.current?.start();
@@ -294,7 +324,7 @@ function Phone(props: {
         }
       />
       {busy ? (
-        <p id="dpd-sign-out-busy" className="dpd-visually-hidden">
+        <p id="dpd-sign-out-busy" className="dpd-muted">
           {t('account.signOutBusy')}
         </p>
       ) : null}
@@ -303,9 +333,14 @@ function Phone(props: {
         <h2 id="dpd-call" className="dpd-label">
           {t('call.label')}
         </h2>
-        <p className="dpd-call-state" role="status" aria-live="assertive">
-          {t(`call.${snapshot.call}`)}
-          {snapshot.call === 'ACTIVE' ? <span className="dpd-timer">{elapsed}</span> : null}
+        <p className="dpd-call-state">
+          {/* only the state is announced; the timer ticks every second and stays out of the live region */}
+          <span role="status">{t(`call.${snapshot.call}`)}</span>
+          {snapshot.call === 'ACTIVE' ? (
+            <span className="dpd-timer" role="timer">
+              {elapsed}
+            </span>
+          ) : null}
         </p>
         {snapshot.call === 'RINGING' ? (
           <div className="dpd-actions">
@@ -318,12 +353,15 @@ function Phone(props: {
         {snapshot.call === 'ACTIVE' ? (
           <div className="dpd-actions">
             <Button aria-pressed={snapshot.muted} onPress={() => void run('mute')}>
-              {snapshot.muted ? t('call.unmute') : t('call.mute')}
+              {t('call.mute')}
             </Button>
             <Button variant="danger" onPress={() => void run('hangup')}>
               {t('call.hangup')}
             </Button>
           </div>
+        ) : null}
+        {snapshot.call === 'ACTIVE' && snapshot.muted ? (
+          <p className="dpd-muted-note">{t('call.mutedNote')}</p>
         ) : null}
         {audioBlocked && snapshot.call === 'ACTIVE' ? (
           <div className="dpd-inline-alert" role="alert">
@@ -357,12 +395,20 @@ function Phone(props: {
                 : t(`connection.${snapshot.connection}`)
             }
           >
-            {snapshot.connection === 'STOPPED' &&
-            snapshot.stopReason !== 'UNSUPPORTED' &&
-            snapshot.stopReason !== 'FORBIDDEN' ? (
-              <Button size="sm" onPress={retry}>
-                {t('connection.retry')}
-              </Button>
+            {snapshot.connection === 'STOPPED' ? (
+              snapshot.stopReason === 'AUTH' || snapshot.stopReason === 'SIGNED_OUT' ? (
+                <Button size="sm" onPress={() => void signOut()}>
+                  {t('connection.signInAgain')}
+                </Button>
+              ) : snapshot.stopReason === 'REVOKED' ? (
+                <Button size="sm" onPress={retry}>
+                  {t('connection.registerAgain')}
+                </Button>
+              ) : snapshot.stopReason === 'REPLACED' ? (
+                <Button size="sm" onPress={retry}>
+                  {t('connection.retry')}
+                </Button>
+              ) : null
             ) : null}
           </StatusRow>
           <StatusRow
@@ -398,13 +444,13 @@ function Phone(props: {
           <div>
             <dt>{t('hotkeys.accept')}</dt>
             <dd>
-              <kbd>{boot.hotkeys.accept}</kbd>
+              <kbd aria-label={spokenShortcut(boot.hotkeys.accept)}>{boot.hotkeys.accept}</kbd>
             </dd>
           </div>
           <div>
             <dt>{t('hotkeys.hangup')}</dt>
             <dd>
-              <kbd>{boot.hotkeys.hangup}</kbd>
+              <kbd aria-label={spokenShortcut(boot.hotkeys.hangup)}>{boot.hotkeys.hangup}</kbd>
             </dd>
           </div>
         </dl>

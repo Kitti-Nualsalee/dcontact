@@ -271,6 +271,16 @@ function AgentWorkspace({
   const [mediaReadiness, setMediaReadiness] = useState<MediaReadiness>('UNCHECKED');
   const [availability, setAvailability] = useState<Availability>('OFFLINE');
   const [availabilityPending, setAvailabilityPending] = useState(false);
+  // #1106 read by the device-hub snapshot follow-up, which runs outside render
+  const availabilityRef = useRef<Availability>('OFFLINE');
+  availabilityRef.current = availability;
+  const availabilityPendingRef = useRef(false);
+  availabilityPendingRef.current = availabilityPending;
+  const availableSinceRef = useRef(0);
+  const deviceFollowChain = useRef(0);
+  useEffect(() => {
+    if (availability === 'AVAILABLE') availableSinceRef.current = Date.now();
+  }, [availability]);
   const [availabilityError, setAvailabilityError] = useState<WorkspaceMessage>();
   const availabilityGeneration = useRef(0);
   const mediaReadinessRef = useRef(mediaReadiness);
@@ -778,14 +788,23 @@ function AgentWorkspace({
             // around its own SIP events
             if (deviceHubControl) {
               const before = snapshotRef.current?.interaction;
+              // only the newest chain applies: an older answer must not overwrite a newer one
+              const chain = ++deviceFollowChain.current;
               const follow = (attempt: number) => {
+                const askedAt = Date.now();
                 void api
                   .snapshot()
                   .then((next) => {
-                    if (disposed) return;
+                    if (disposed || chain !== deviceFollowChain.current) return;
                     setSnapshot(next);
-                    // the server moved the Agent out of AVAILABLE (device lost or changed): follow it
-                    if (next.agent.state === 'BREAK' || next.agent.state === 'OFFLINE') {
+                    // the server moved the Agent out of AVAILABLE (device lost or changed): follow it, but not
+                    // with an answer read before this tab opened for calls or while that request is running
+                    if (
+                      (next.agent.state === 'BREAK' || next.agent.state === 'OFFLINE') &&
+                      availabilityRef.current === 'AVAILABLE' &&
+                      !availabilityPendingRef.current &&
+                      askedAt > availableSinceRef.current
+                    ) {
                       availabilityGeneration.current += 1;
                       setAvailability('OFFLINE');
                     }
@@ -2070,7 +2089,11 @@ function AgentWorkspace({
             : extensionControl
               ? td('chrome.availabilityHint')
               : deviceHubControl
-                ? td('deviceHub.availabilityHint')
+                ? td(
+                    phoneReadyForWork
+                      ? 'deviceHub.availabilityReadyHint'
+                      : 'deviceHub.availabilityHint',
+                  )
                 : t('availability.notReadyHint')}
         </span>
       </div>

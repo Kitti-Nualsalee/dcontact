@@ -16,6 +16,7 @@ const bridge: DphoneBridge = {
   login: () => ipcRenderer.invoke(IPC.login),
   cancelLogin: () => ipcRenderer.invoke(IPC.cancelLogin),
   logout: () => ipcRenderer.invoke(IPC.logout),
+  deviceId: () => ipcRenderer.invoke(IPC.deviceId),
   setDeviceId: (deviceId) => ipcRenderer.invoke(IPC.setDeviceId, deviceId),
   reportState: (state) => ipcRenderer.send(IPC.reportState, state),
   updateSettings: (patch) => ipcRenderer.invoke(IPC.updateSettings, patch),
@@ -24,6 +25,8 @@ const bridge: DphoneBridge = {
   onAccessToken: (listener) => subscribe(IPC.token, listener),
   onCallAction: (listener) => subscribe(IPC.callAction, listener),
   onSettings: (listener) => subscribe(IPC.settings, listener),
+  onShutdown: (listener) => subscribe(IPC.shutdown, listener),
+  shutdownDone: () => ipcRenderer.send(IPC.shutdownDone),
 };
 
 contextBridge.exposeInMainWorld('dphone', bridge);

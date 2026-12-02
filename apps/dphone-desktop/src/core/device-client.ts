@@ -66,10 +66,14 @@ export interface DeviceSnapshot {
 
 export interface DeviceClientOptions {
   hubUrl: string;
-  /** resolves the current access token; `undefined` means the user is signed out */
+  /**
+   * resolves the current access token; `undefined` means the user is signed out.
+   * It rejects when the token cannot be had right now (offline, identity provider down): the client retries.
+   */
   accessToken(options?: { force?: boolean }): Promise<string | undefined>;
   deviceId?: string;
-  onDeviceId?(deviceId: string): void;
+  /** a new id from `welcome`, or `null` when the Hub no longer knows the stored one */
+  onDeviceId?(deviceId: string | null): void;
   label: string;
   appVersion: string;
   kind?: 'desktop';
@@ -100,6 +104,7 @@ const defaultTimers: Timers = {
 
 const DEFAULT_BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 const SIP_RETRY_MS = [5_000, 15_000, 30_000, 60_000] as const;
+const CREDENTIALS_TIMEOUT_MS = 10_000;
 const CAPABILITIES: DeviceCapability[] = ['sip', 'mute'];
 
 export function closeStopReason(code: number): StopReason | undefined {
@@ -131,7 +136,11 @@ export class DeviceClient {
   private leaseId: string | null = null;
   /** the lease the SIP port is configured for */
   private sipLeaseId: string | null = null;
-  private pendingCredentials: string | undefined;
+  private pendingCredentials: { requestId: string; leaseId: string } | undefined;
+  private credentialsTimer: unknown;
+  /** SIP dropped during a call: register again once the call ends, never under it */
+  private sipRetryAfterCall = false;
+  private lastErrorCode: string | undefined;
   /** serialises SIP work so attach/detach/commands never interleave */
   private sipQueue: Promise<void> = Promise.resolve();
   private readonly acked = new Map<string, { ok: boolean; reason?: string }>();
@@ -184,13 +193,15 @@ export class DeviceClient {
       socket.close(1000);
     }
     this.leaseId = null;
+    this.clearPendingCredentials();
     await this.enqueueSip(() => this.releaseSip());
     this.update({ connection: 'STOPPED', stopReason: reason, attached: false });
   }
 
   /** the main process refreshed the token: hand it to the Hub before the old one expires */
   tokenRefreshed(accessToken: string): void {
-    this.send({ type: 'auth.refresh', accessToken });
+    // the first frame on a socket must be hello: a refresh before welcome would close it
+    if (this.state.connection === 'ONLINE') this.send({ type: 'auth.refresh', accessToken });
   }
 
   async refreshMicrophone(): Promise<void> {
@@ -216,6 +227,10 @@ export class DeviceClient {
   sipEnded(): void {
     this.update({ call: 'IDLE', muted: false });
     this.sendStatus();
+    if (this.sipRetryAfterCall) {
+      this.sipRetryAfterCall = false;
+      this.scheduleSipRetry();
+    }
   }
 
   /** the SIP transport dropped: register again while still attached */
@@ -223,7 +238,9 @@ export class DeviceClient {
     if (this.sipLeaseId === null) return;
     this.update({ sip: 'FAILED', sipError: 'SIP_TRANSPORT_LOST' });
     this.sendStatus();
-    this.scheduleSipRetry();
+    // re-registering tears down the user agent and with it a call that may still recover
+    if (this.state.call !== 'IDLE') this.sipRetryAfterCall = true;
+    else this.scheduleSipRetry();
   }
 
   // --- local actions (buttons, tray, hotkeys) ---
@@ -272,7 +289,15 @@ export class DeviceClient {
   }
 
   private async hello(socket: SocketLike): Promise<void> {
-    const accessToken = await this.options.accessToken();
+    this.lastErrorCode = undefined;
+    let accessToken: string | undefined;
+    try {
+      accessToken = await this.options.accessToken();
+    } catch {
+      // no token right now (offline, identity provider down): close and retry with backoff
+      if (this.socket === socket) socket.close(1000);
+      return;
+    }
     if (this.socket !== socket) return;
     if (!accessToken) {
       await this.stop('SIGNED_OUT');
@@ -296,12 +321,22 @@ export class DeviceClient {
     // an expired access token closes with 4401: one forced refresh is worth a retry before asking the user
     if (reason === 'AUTH' && !this.authRetried) {
       this.authRetried = true;
-      const token = await this.options.accessToken({ force: true }).catch(() => undefined);
-      if (token && this.running) {
+      const token = await this.options.accessToken({ force: true }).then(
+        (value) => value,
+        () => 'UNAVAILABLE' as const,
+      );
+      if (token !== undefined && this.running) {
         this.update({ connection: 'RECONNECTING' });
         this.scheduleReconnect();
         return;
       }
+    }
+    // the stored deviceId belongs to another user or was removed: register as a new device
+    if (reason === 'FORBIDDEN' && this.lastErrorCode === 'DEVICE_UNKNOWN' && this.state.deviceId) {
+      this.update({ deviceId: undefined, connection: 'RECONNECTING' });
+      this.options.onDeviceId?.(null);
+      this.scheduleReconnect();
+      return;
     }
     if (reason) {
       // another connection with this deviceId, or a lost lease: never keep a second SIP registration around
@@ -351,13 +386,13 @@ export class DeviceClient {
         void this.command(message.commandId, message.action);
         return;
       case 'credentials':
-        if (message.requestId !== this.pendingCredentials) return;
-        this.pendingCredentials = undefined;
+        if (message.requestId !== this.pendingCredentials?.requestId) return;
+        this.clearPendingCredentials();
         this.enqueueSip(() => this.registerSip(message.lease));
         return;
       case 'credentials.denied':
-        if (message.requestId !== this.pendingCredentials) return;
-        this.pendingCredentials = undefined;
+        if (message.requestId !== this.pendingCredentials?.requestId) return;
+        this.clearPendingCredentials();
         this.update({ sip: 'FAILED', sipError: message.code });
         this.sendStatus();
         this.scheduleSipRetry();
@@ -367,6 +402,7 @@ export class DeviceClient {
         // reserved for the mobile wake-up; a desktop device holds the socket and gets the SIP INVITE directly
         return;
       case 'error':
+        this.lastErrorCode = message.code;
         return;
     }
   }
@@ -376,22 +412,39 @@ export class DeviceClient {
     this.update({ attached: leaseId !== null });
     this.clearSipRetry();
     if (leaseId === null) {
-      this.pendingCredentials = undefined;
+      this.clearPendingCredentials();
       this.enqueueSip(() => this.releaseSip());
       return;
     }
     if (leaseId === this.sipLeaseId && this.state.sip === 'REGISTERED') return;
+    // welcome and attached can name the same lease back to back; one request is enough
+    if (this.pendingCredentials?.leaseId === leaseId) return;
     this.sipAttempt = 0;
     this.requestCredentials();
   }
 
   private requestCredentials(): void {
     if (this.leaseId === null) return;
+    this.clearPendingCredentials();
     const requestId = this.randomId();
-    this.pendingCredentials = requestId;
+    this.pendingCredentials = { requestId, leaseId: this.leaseId };
     this.update({ sip: 'REGISTERING', sipError: undefined });
     this.sendStatus();
     this.send({ type: 'credentials.request', requestId });
+    this.credentialsTimer = this.timers.setTimeout(() => {
+      this.credentialsTimer = undefined;
+      if (this.pendingCredentials?.requestId !== requestId) return;
+      this.pendingCredentials = undefined;
+      this.update({ sip: 'FAILED', sipError: 'CREDENTIALS_TIMEOUT' });
+      this.sendStatus();
+      this.scheduleSipRetry();
+    }, CREDENTIALS_TIMEOUT_MS);
+  }
+
+  private clearPendingCredentials(): void {
+    this.pendingCredentials = undefined;
+    if (this.credentialsTimer !== undefined) this.timers.clearTimeout(this.credentialsTimer);
+    this.credentialsTimer = undefined;
   }
 
   private async registerSip(lease: SipCredentialLease): Promise<void> {

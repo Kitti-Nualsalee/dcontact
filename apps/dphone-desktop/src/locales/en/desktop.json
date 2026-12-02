@@ -39,12 +39,14 @@
     "stop": {
       "SIGNED_OUT": "Not signed in",
       "AUTH": "Your sign-in expired. Sign in again to keep taking calls.",
-      "FORBIDDEN": "This account has no agent role, so it can't take calls with D-Phone.",
-      "REVOKED": "This device was revoked. Sign in again to register it as a new device.",
+      "FORBIDDEN": "This account has no agent role, so it can't take calls with D-Phone. Contact your administrator.",
+      "REVOKED": "This device was revoked. Register it as a new device to keep using it.",
       "REPLACED": "This device connected from somewhere else. Select Connect again to use it here.",
       "UNSUPPORTED": "This D-Phone version is too old. Install the new version from your administrator."
     },
-    "statusTitle": "Status of this device"
+    "statusTitle": "Status of this device",
+    "signInAgain": "Sign in again",
+    "registerAgain": "Register as a new device"
   },
   "attach": {
     "label": "Audio device in Workspace",
@@ -55,7 +57,7 @@
     "label": "Phone line",
     "UNREGISTERED": "Not registered",
     "REGISTERING": "Registering",
-    "REGISTERED": "Ready for calls",
+    "REGISTERED": "Registered",
     "FAILED": "Registration failed. D-Phone will retry."
   },
   "mic": {
@@ -76,7 +78,6 @@
     "decline": "Decline",
     "hangup": "Hang up",
     "mute": "Mute",
-    "unmute": "Unmute",
     "failed": {
       "NO_RINGING_CALL": "There is no incoming call to answer anymore",
       "NO_CALL": "There is no call anymore",
@@ -84,7 +85,8 @@
       "SIP_FAILED": "The call action did not go through"
     },
     "audioBlocked": "You can't hear the call yet. Turn on the sound.",
-    "enableAudio": "Turn on sound"
+    "enableAudio": "Turn on sound",
+    "mutedNote": "Your microphone is muted; the customer can't hear you"
   },
   "hotkeys": {
     "label": "System-wide shortcuts",
