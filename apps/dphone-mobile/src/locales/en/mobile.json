@@ -1,0 +1,100 @@
+{
+  "app": {
+    "title": "D-Phone",
+    "subtitle": "The phone for D-Contact agents",
+    "keepOpen": "Keep the app open while you wait for calls. This version can't take calls in the background or on the lock screen yet."
+  },
+  "setup": {
+    "title": "Set up D-Phone",
+    "description": "Open Workspace on your computer, go to My D-Phone and select \"Use a phone for calls\" to show the QR code.",
+    "scan": "Scan QR code",
+    "cameraDenied": "The app is not allowed to use the camera. Allow it in the phone settings and try again.",
+    "allowCamera": "Allow camera",
+    "scanning": "Point the camera at the QR code in Workspace",
+    "cancel": "Cancel",
+    "confirmTitle": "Use these settings?",
+    "confirmBody": "D-Phone will connect to {{host}} and sign in as {{username}}. Check that this is your company's system.",
+    "confirm": "Use these settings",
+    "error": {
+      "NOT_DPHONE": "This is not a D-Phone setup code. Use the QR code from My D-Phone in Workspace.",
+      "VERSION": "This code comes from a newer Workspace. Update the D-Phone app first.",
+      "INVALID": "The code could not be read completely. Scan it again.",
+      "INSECURE": "This code points to a server without encryption, so the app won't use it."
+    }
+  },
+  "signIn": {
+    "title": "Sign in",
+    "description": "Sign in as {{username}} at {{host}} with the same password as Workspace.",
+    "button": "Sign in",
+    "pending": "Signing in",
+    "change": "Change settings",
+    "failed": "Sign-in failed. Check your internet connection and try again."
+  },
+  "account": {
+    "signOut": "Sign out",
+    "signOutBusy": "You can sign out when there is no call"
+  },
+  "connection": {
+    "label": "Connection to D-Contact",
+    "CONNECTING": "Connecting",
+    "ONLINE": "Connected",
+    "RECONNECTING": "Connection lost, reconnecting",
+    "STOPPED": "Not connected",
+    "retry": "Connect again",
+    "signInAgain": "Sign in again",
+    "registerAgain": "Register as a new device",
+    "stop": {
+      "SIGNED_OUT": "Not signed in",
+      "AUTH": "Your sign-in expired. Sign in again to keep taking calls.",
+      "FORBIDDEN": "This account has no agent role, so it can't take calls with D-Phone. Contact your administrator.",
+      "REVOKED": "This device was revoked. Register it as a new device to keep using it.",
+      "REPLACED": "This device connected from somewhere else. Select Connect again to use it here.",
+      "UNSUPPORTED": "This D-Phone version is too old. Install the new version from your administrator."
+    }
+  },
+  "attach": {
+    "label": "Audio device in Workspace",
+    "attached": "This device is the active audio device",
+    "notAttached": "This device is not selected yet. Open Workspace and select \"{{label}}\" in My D-Phone."
+  },
+  "sip": {
+    "label": "Phone line",
+    "UNREGISTERED": "Not registered",
+    "REGISTERING": "Registering",
+    "REGISTERED": "Registered",
+    "FAILED": "Registration failed. D-Phone will retry."
+  },
+  "mic": {
+    "label": "Microphone",
+    "UNKNOWN": "Not known yet",
+    "READY": "Ready",
+    "DENIED": "D-Phone is not allowed to use the microphone",
+    "MISSING": "No microphone found",
+    "allow": "Allow microphone",
+    "openSettings": "Open app settings"
+  },
+  "call": {
+    "label": "Call",
+    "IDLE": "No call",
+    "RINGING": "Incoming call",
+    "ACTIVE": "On a call",
+    "accept": "Answer",
+    "decline": "Decline",
+    "hangup": "Hang up",
+    "mute": "Mute",
+    "mutedNote": "Your microphone is muted; the customer can't hear you",
+    "failed": {
+      "NO_RINGING_CALL": "There is no incoming call to answer anymore",
+      "NO_CALL": "There is no call anymore",
+      "MICROPHONE_NOT_READY": "Can't answer because the microphone is not ready",
+      "SIP_FAILED": "The call action did not go through"
+    }
+  },
+  "settings": {
+    "language": "Language"
+  },
+  "languages": {
+    "th": "ไทย",
+    "en": "English"
+  }
+}

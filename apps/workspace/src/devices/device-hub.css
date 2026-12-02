@@ -59,3 +59,45 @@
   border-radius: var(--dc-radius-md);
   background: var(--dc-surface-sunken);
 }
+
+/* #1108 QR to set up D-Phone on a phone */
+.aw-hub-mobile-entry {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.aw-hub-mobile {
+  display: grid;
+  gap: var(--dc-space-4);
+  justify-items: center;
+}
+
+.aw-hub-mobile-qr {
+  width: min(16rem, 100%);
+  height: auto;
+}
+
+/* the QR keeps dark-on-light in every theme and in forced colours, or phones cannot read it */
+.aw-hub-mobile-qr-light {
+  fill: var(--dc-surface-raised);
+}
+
+.aw-hub-mobile-qr-dark {
+  fill: var(--dc-text-primary);
+}
+
+@media (forced-colors: active) {
+  .aw-hub-mobile-qr-light {
+    fill: Canvas;
+  }
+
+  .aw-hub-mobile-qr-dark {
+    fill: CanvasText;
+  }
+}
+
+.aw-hub-mobile-steps {
+  justify-self: stretch;
+  margin: 0;
+  padding-inline-start: var(--dc-space-6);
+}

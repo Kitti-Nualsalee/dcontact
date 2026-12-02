@@ -1,6 +1,8 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+  # #1108 React Native needs Node 22 and its own install; keep it out of server images and other CI jobs
+  - '!apps/dphone-mobile'
 
 supportedArchitectures:
   os:

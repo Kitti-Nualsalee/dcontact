@@ -1,5 +1,6 @@
 import { ExternalPhoneControlPanel } from './external-phone-control-panel.js';
 import { DeviceHubPanel } from './devices/device-hub-panel.js';
+import type { MobileSetup } from './devices/mobile-setup.js';
 import type { DeviceReadiness } from './devices/device-api.js';
 import type { WorkspacePhoneControlMode } from './external-phone-control.js';
 import {
@@ -132,6 +133,8 @@ export interface WorkspaceAppProps {
   wrapupRuntime?: WrapupRuntime;
   identityKey?: string;
   recoveryRevision?: number;
+  /** #1108 where a phone signs in; shown as a QR in the device-hub panel */
+  mobileSetup?: MobileSetup;
   api?: AgentWorkspaceApi;
   tenantLabel?: string;
   onSignOut?: () => void;
@@ -250,6 +253,7 @@ function AgentWorkspace({
   onCallEvent,
   onLeaseChange,
   onWorkInHandChange,
+  mobileSetup,
 }: WorkspaceAppProps) {
   const embedded = variant === 'embedded';
   const extensionControl = !embedded && phoneControlMode === 'chrome-extension';
@@ -2013,6 +2017,7 @@ function AgentWorkspace({
       interaction={snapshot?.interaction}
       revision={deviceRevision}
       onReadiness={setDeviceReadiness}
+      mobileSetup={mobileSetup}
     />
   ) : (
     <ExternalPhoneControlPanel enabled={Boolean(sessionReady && ownsWork && !signOutLosesWork)} />

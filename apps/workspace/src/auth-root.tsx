@@ -26,6 +26,7 @@ import { WorkspaceApp, type DphoneFactory } from './workspace-app.js';
 import { createWorkSessionApi } from './work-session.js';
 import { WrapupRuntime } from './wrapup-runtime.js';
 import { UserManager, type UserManagerSettings } from 'oidc-client-ts';
+import { mobileSetupFrom } from './devices/mobile-setup.js';
 
 const phoneControlMode = resolvePhoneControlMode(import.meta.env.VITE_SOFTPHONE_CONTROL);
 
@@ -293,6 +294,25 @@ export function AuthenticatedWorkspace({
             wrapupRuntime={runtime}
             identityKey={owner.current}
             recoveryRevision={authRevision.current.revision}
+            mobileSetup={
+              phoneControlMode === 'device-hub'
+                ? mobileSetupFrom({
+                    apiUrl:
+                      (import.meta.env.VITE_DPHONE_MOBILE_API_URL as string | undefined) ??
+                      (import.meta.env.VITE_API_BASE_URL as string | undefined),
+                    oidcIssuer:
+                      (import.meta.env.VITE_DPHONE_MOBILE_ISSUER as string | undefined) ??
+                      (import.meta.env.VITE_KC_ISSUER as string | undefined),
+                    oidcClientId:
+                      (import.meta.env.VITE_DPHONE_MOBILE_CLIENT_ID as string | undefined) ??
+                      'dphone-mobile',
+                    username:
+                      typeof user.profile.preferred_username === 'string'
+                        ? user.profile.preferred_username
+                        : undefined,
+                  })
+                : undefined
+            }
           />
         </WorkspaceShell>
       </div>
