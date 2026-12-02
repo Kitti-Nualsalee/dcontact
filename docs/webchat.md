@@ -30,7 +30,7 @@ flag ปิดแล้ว tenant เดิมไม่เห็นอะไร�
 | กฎจ่ายงาน | `apps/router/src/webchat-routing.ts` | เลือก Agent, offer และ timeout, รับงาน, จบแชท, สถานะ Agent |
 | ช่องทาง | `apps/api/src/webchat-service.ts` | session ของผู้เยี่ยมชม, ข้อความ, งานของ Agent, รอบเบื้องหลังทุก 1 วินาที |
 | API สาธารณะ | `apps/api/src/webchat-public-api.ts` | `/api/v1/webchat/*` สำหรับ widget ไม่ต้อง login |
-| API ของ Agent และ Admin | `apps/api/src/webchat-agent-api.ts` | `/api/v1/workspace/agent/webchat`, `/api/v1/webchat/widget` |
+| API ของ Agent และ Admin | `apps/api/src/webchat-agent-api.ts` | `/api/v1/workspace/agent/webchat`, `/api/v1/webchat/widgets`, `/api/v1/chat/settings` |
 | Widget | `packages/webchat-widget` | `widget.js` (ตัวโหลดบนเว็บ tenant) และหน้าต่างแชทใน iframe |
 | Workspace | `apps/workspace/src/webchat/` | การ์ด offer, ห้องแชท, สรุปผล |
 
@@ -47,10 +47,33 @@ flag ปิดแล้ว tenant เดิมไม่เห็นอะไร�
 
 ### เพดานห้องและการไม่ปนกับ Voice
 
-- Agent ถือได้ไม่เกิน `maxChatsPerAgent` ของ widget (ค่าเริ่มต้น 3) นับ offer, ห้องที่คุยอยู่ และห้องที่รอบันทึกผล
+- Agent ถือได้ไม่เกิน `maxChatsPerAgent` ระดับ tenant (ค่าเริ่มต้น 3, `GET/PUT /api/v1/chat/settings`) ใช้ร่วม Web Chat ทุก widget และ LINE ทุก OA นับ offer, ห้องที่คุยอยู่ และห้องที่รอบันทึกผล (ก่อน #1095 ค่านี้อยู่ที่ widget คอลัมน์เดิมยังอยู่แต่ไม่ถูกอ่านแล้ว)
 - ระหว่างถือแชท state log ของ Agent เป็น `RESERVED`/`BUSY`/`ACW` พร้อมเหตุผล `webchat` Voice router จ่ายสายให้เฉพาะ Agent ที่ `AVAILABLE` จึงไม่จ่ายสายให้ Agent ที่มีแชท และแชทไม่ถูก offer ให้ Agent ที่มีสาย
 - Agent เปลี่ยนเป็น Not Ready เองไม่ได้ระหว่างมีแชท ให้ตั้ง "สถานะหลังจบงาน": ระบบหยุดส่งแชทใหม่ และเปลี่ยนสถานะให้เมื่อบันทึกผลห้องสุดท้าย
 - คิวที่ผูกทีม Agent ต้องอยู่ทีมนั้นและมีทักษะครบตามคิว เหมือน Voice
+
+## หลาย widget ต่อ tenant (#1095)
+
+tenant ตั้ง widget ได้หลายตัว (หนึ่งตัวต่อเว็บไซต์) แต่ละตัวมี id, ชื่อ (`displayName` 1-60 ตัวอักษร ไม่มีอักขระควบคุม), icon (ไม่บังคับ), คิว, โดเมนที่ฝังได้, คำทักทาย และเวลาเงียบก่อนปิดแชทของตัวเอง ฝังบนเว็บด้วย `data-widget` ของตัวนั้น แชทเข้าคิวของ widget นั้นและปิดตาม `idleTimeoutSec` ของ widget ที่แชทเริ่ม
+
+| Method และ path | สิทธิ์ | หน้าที่ |
+| --- | --- | --- |
+| `GET /api/v1/webchat/widgets` | Admin, Supervisor | รายการ (ไม่มี icon): `widgets[]` มี `id`, `displayName`, `enabled`, `queueId`, `queueName`, `allowedOrigins`, `hasIcon`, `iconUpdatedAt`, `revision`, `updatedAt` |
+| `POST /api/v1/webchat/widgets` | Admin | สร้าง (ไม่ส่ง `expectedRevision`) ตอบ 201 |
+| `GET/PUT /api/v1/webchat/widgets/:id` | อ่าน Admin/Supervisor, แก้ Admin | PUT ต้องส่ง `expectedRevision` ไม่ตรงตอบ 409 `REVISION_CONFLICT` |
+| `PUT /api/v1/webchat/widgets/:id/icon` | Admin | body คือไฟล์ภาพตรง ๆ (`Content-Type: image/png`, `image/jpeg` หรือ `image/webp`) ไม่เกิน 64 KB และไม่เกิน 1024x1024 พิกเซล |
+| `DELETE /api/v1/webchat/widgets/:id/icon` | Admin | ลบ icon |
+| `GET /api/v1/webchat/widgets/:id/icon` | Admin, Supervisor | ภาพ icon (404 ถ้าไม่มี) |
+
+- icon ตรวจจาก magic bytes เท่านั้น ไม่เชื่อ MIME ที่ client ส่ง: ไม่ใช่ PNG/JPEG/WebP จริง (ตอบ 415 `ICON_TYPE_REJECTED`) เกิน 64 KB (413 `ICON_TOO_LARGE`) หรือกว้าง/สูงเกิน 1024 พิกเซล หรืออ่านขนาดจาก header ไม่ได้ (422 `ICON_DIMENSIONS_REJECTED`; อ่านจาก PNG IHDR, JPEG SOF, WebP VP8/VP8L/VP8X) ถูกปฏิเสธ และถ้า `Content-Type` ที่ส่งมาขัดกับชนิดจริงก็ปฏิเสธ DB เก็บ icon ในตารางเดียวกัน (`icon`, `icon_mime`) และมี check เดียวกัน
+- ตอบ icon ด้วย `Content-Type` ตามชนิดจริง, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` และ `Cache-Control: private, no-cache` พร้อม `ETag` (ใส่ `iconUpdatedAt` เป็น query ในหน้าเพื่อล้าง cache)
+- เปลี่ยน icon ไม่เพิ่ม `revision` ของ widget (ฟอร์มที่เปิดค้างไม่ล้าสุด) แต่บันทึกใน audit เป็น `UPDATED` กับ `changedKeys` มี `icon` ไม่เก็บไบต์ของภาพ
+- Agent อ่าน icon ของช่องทางที่แชทเข้ามาได้ที่ `GET /api/v1/workspace/agent/webchat/channels/webchat/:widgetId/icon` และแชทแต่ละห้องใน `GET /api/v1/workspace/agent/webchat` มี `channelId`, `channelName`, `channelHasIcon` (`origin` ยังอยู่ตามเดิม)
+- tenant มี widget ได้ไม่เกิน 50 ตัว (และ OA ไม่เกิน 50 ตัว) ตรวจใน transaction ที่ถือ lock ของ tenant เกินตอบ 409 `CHANNEL_LIMIT_REACHED` การสร้างยังไม่มี idempotency key (ปุ่มบันทึกใน UI ถูกปิดระหว่างบันทึก)
+- ยังไม่มีการลบ widget: ใช้ปิด `enabled` แทน เพราะมี session และประวัติผูกอยู่
+- `GET/PUT /api/v1/webchat/widget` (เอกพจน์) ยังใช้ได้เพื่อ Console รุ่นก่อน: ทำงานกับ widget ที่เก่าที่สุด (สร้างให้ถ้ายังไม่มี) ส่งชื่อหรือไม่ก็ได้ และ `maxChatsPerAgent` ที่ส่งมาถูกเก็บเป็นค่าระดับ tenant (ชั่วคราว: เส้นทางนี้เขียนค่าของ tenant โดยไม่ตรวจ `revision` ของ `/api/v1/chat/settings` เส้นทางนี้จะหายไปเมื่อ Console ย้ายไปใช้รายการ)
+- ย้อน migration: ต้องปิด (`enabled=false`) และเลิกใช้ widget/OA ส่วนเกินก่อน เพราะ unique index หนึ่งช่องทางต่อ tenant สร้างกลับไม่ได้ขณะที่ tenant ยังมีหลายแถว
+- migration `20261206090000_multi_channel` ลบ unique index หนึ่ง widget ต่อ tenant ตั้งชื่อ widget เดิมเป็น `Web Chat` และคัดลอก `max_chats_per_agent` ของ widget เก่าสุดไปเป็นค่าระดับ tenant
 
 ## ทำไม widget ไม่ใช้ `@d-contact/ui-react`
 
@@ -89,7 +112,7 @@ widget ฝังบนเว็บของ tenant ทุกหน้า จึ�
 - Agent ที่ปิดหน้า Workspace ระหว่างมีแชท: แชทยังอยู่กับ Agent คนนั้นจนกลับมาปิดเอง ลูกค้ากดจบแชทเองได้
 - ชื่อ Agent ไม่แสดงให้ลูกค้า (แสดงเป็น "เจ้าหน้าที่")
 - บน Safari ที่ปิด storage ของ iframe การรีเฟรชกลับห้องเดิมใช้สำเนา session ที่เก็บไว้ในหน้าเว็บของ tenant
-- ยังไม่มี: ไฟล์แนบ, typing indicator, ข้อความสำเร็จรูป, bot, ฟอร์มก่อนแชท, การโอนแชท, รับสายระหว่างมีแชท, ฝากข้อความ, เวลาทำการ, ปรับหน้าตา widget, หลาย widget ต่อ tenant, บทสนทนาในหน้าลูกค้า Cus360, Supervisor ดูแชทสด และ QM ของแชท
+- ยังไม่มี: ไฟล์แนบ, typing indicator, ข้อความสำเร็จรูป, bot, ฟอร์มก่อนแชท, การโอนแชท, รับสายระหว่างมีแชท, ฝากข้อความ, เวลาทำการ, ปรับหน้าตา widget, ลบ widget (ปิด `enabled` แทน), แสดง icon ในหน้าต่างแชทฝั่งลูกค้า, บทสนทนาในหน้าลูกค้า Cus360, Supervisor ดูแชทสด และ QM ของแชท
 
 ## ทดสอบ
 

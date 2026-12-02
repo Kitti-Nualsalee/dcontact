@@ -4866,16 +4866,23 @@ model MessageAttachment {
 
 // ─────────────────────────── Web chat (#1044) ───────────────────────────
 
-/// #1044 the web chat widget of a tenant; round one allows one per tenant. FKs are declared in the migration
+/// #1044 a web chat widget of a tenant (#1095: a tenant may have several). FKs are declared in the migration
 model WebchatWidget {
   tenantId         String   @map("tenant_id") @db.Uuid
   id               String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// #1095 the name the Admin and the Agent see, 1-60 characters
+  displayName      String   @default("Web Chat") @map("display_name")
+  /// #1095 optional icon (PNG, JPEG or WebP, at most 64 KB) checked by magic bytes before it is stored
+  icon             Bytes?
+  iconMime         String?  @map("icon_mime")
+  iconUpdatedAt    DateTime? @map("icon_updated_at") @db.Timestamptz(3)
   enabled          Boolean  @default(false)
   queueId          String?  @map("queue_id") @db.Uuid
   /// exact origins (scheme://host[:port]) allowed to embed the widget
   allowedOrigins   String[] @default([]) @map("allowed_origins")
   greetingTh       String   @default("") @map("greeting_th")
   greetingEn       String   @default("") @map("greeting_en")
+  /// #1095 no longer read: the limit is tenant_chat_settings.max_chats_per_agent
   maxChatsPerAgent Int      @default(3) @map("max_chats_per_agent")
   idleTimeoutSec   Int      @default(600) @map("idle_timeout_sec")
   revision         Int      @default(1)
@@ -4884,7 +4891,6 @@ model WebchatWidget {
   updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
 
   @@id([tenantId, id])
-  @@unique([tenantId], map: "webchat_widgets_one_per_tenant")
   @@map("webchat_widgets")
 }
 
@@ -4953,10 +4959,17 @@ model WebchatOffer {
 
 // ─────────────────────────── LINE chat (#1054) ───────────────────────────
 
-/// #1054 the LINE Official Account of a tenant; round one allows one per tenant. FKs are declared in the migration
+/// #1054 a LINE Official Account of a tenant (#1095: a tenant may have several). FKs are declared in the migration;
+/// line_channels_line_channel_id_key is a partial unique index (tenant_id, line_channel_id) where line_channel_id <> ''
 model LineChannel {
   tenantId              String    @map("tenant_id") @db.Uuid
   id                    String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// #1095 the name the Admin and the Agent see, 1-60 characters
+  displayName           String    @default("LINE") @map("display_name")
+  /// #1095 optional icon (PNG, JPEG or WebP, at most 64 KB) checked by magic bytes before it is stored
+  icon                  Bytes?
+  iconMime              String?   @map("icon_mime")
+  iconUpdatedAt         DateTime? @map("icon_updated_at") @db.Timestamptz(3)
   enabled               Boolean   @default(false)
   queueId               String?   @map("queue_id") @db.Uuid
   /// the Channel ID shown in LINE Developers, for reference
@@ -4978,8 +4991,36 @@ model LineChannel {
   updatedAt             DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
 
   @@id([tenantId, id])
-  @@unique([tenantId], map: "line_channels_one_per_tenant")
   @@map("line_channels")
+}
+
+/// #1095 chat settings shared by every chat channel of a tenant
+model TenantChatSettings {
+  tenantId         String   @id @map("tenant_id") @db.Uuid
+  /// chats one Agent may hold at once across web chat and LINE
+  maxChatsPerAgent Int      @default(3) @map("max_chats_per_agent")
+  revision         Int      @default(1)
+  updatedByUserId  String?  @map("updated_by_user_id") @db.Uuid
+  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("tenant_chat_settings")
+}
+
+/// #1095 audit of chat setting changes — append-only for the app role
+model TenantChatSettingsAuditEvent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  actorUserId   String   @map("actor_user_id") @db.Uuid
+  /// CREATED | UPDATED
+  action        String
+  changedKeys   String[] @default([]) @map("changed_keys")
+  before        Json?
+  after         Json
+  correlationId String   @map("correlation_id")
+  occurredAt    DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  @@index([tenantId, occurredAt(sort: Desc)], map: "tenant_chat_settings_audit_events_tenant_idx")
+  @@map("tenant_chat_settings_audit_events")
 }
 
 /// #1054 audit of LINE channel configuration changes — append-only for the app role; never holds secrets

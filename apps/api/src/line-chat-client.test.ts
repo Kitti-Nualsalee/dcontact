@@ -87,7 +87,13 @@ test('the bot of a token, or null when LINE does not accept it', async () => {
 
 const field = (name: string) => (error: unknown) =>
   error instanceof WebchatError && error.detail.field === name;
-const base = { expectedRevision: 0, enabled: false, queueId: null, idleTimeoutSec: 1800 };
+const base = {
+  expectedRevision: 0,
+  displayName: 'Shop',
+  enabled: false,
+  queueId: null,
+  idleTimeoutSec: 1800,
+};
 
 test('the LINE channel settings are checked before anything is stored', () => {
   const parsed = parseLineChannelInput({
@@ -118,6 +124,14 @@ test('the LINE channel settings are checked before anything is stored', () => {
     field('lineChannelId'),
   );
   assert.throws(() => parseLineChannelInput({ ...base, extra: 1 }), field('extra'));
+  // the name is required, except in the singular call of the current Console
+  const { displayName: _name, ...nameless } = base;
+  assert.throws(() => parseLineChannelInput(nameless), field('displayName'));
+  assert.equal(parseLineChannelInput(nameless, 'legacy').settings.displayName, undefined);
+  // a new channel has no revision to send
+  const { expectedRevision: _revision, ...fresh } = base;
+  assert.equal(parseLineChannelInput(fresh, 'create').expectedRevision, 0);
+  assert.throws(() => parseLineChannelInput(base, 'create'), field('expectedRevision'));
   assert.throws(
     () => parseLineChannelInput({ ...base, autoReplyText: 'x'.repeat(501) }),
     field('autoReplyText'),

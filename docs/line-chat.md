@@ -58,7 +58,23 @@
 
 ### เพดานห้อง
 
-Agent ถือแชทของทุกช่องทาง chat รวมกันได้ไม่เกิน `maxChatsPerAgent` ในหน้าตั้งค่า Web Chat (ค่าเริ่มต้น 3 ถ้ายังไม่เคยตั้ง Web Chat) การไม่ปนกับ Voice และ "สถานะหลังจบงาน" เหมือน Web Chat ทุกข้อ
+Agent ถือแชทของทุกช่องทาง chat (ทุก widget และทุก OA) รวมกันได้ไม่เกิน `maxChatsPerAgent` ระดับ tenant (`GET/PUT /api/v1/chat/settings` ค่าเริ่มต้น 3) การไม่ปนกับ Voice และ "สถานะหลังจบงาน" เหมือน Web Chat ทุกข้อ
+
+## หลาย OA ต่อ tenant (#1095)
+
+tenant เพิ่ม OA ได้หลายตัว แต่ละตัวมี id (อยู่ใน webhook URL ของตัวเอง), ชื่อ `displayName` (1-60 ตัวอักษร Admin ตั้งเอง ไม่ใช่ `botName` ที่ได้จาก LINE), icon (ไม่บังคับ), คิว, ข้อความตอบอัตโนมัติ และ `idleTimeoutSec` ของตัวเอง แชทเข้าคิวของ OA นั้นและปิดเมื่อเงียบเกิน `idleTimeoutSec` ของ OA นั้น ห้องแชทของ Agent แสดง `channelName` ของ OA
+
+| Method และ path | สิทธิ์ | หน้าที่ |
+| --- | --- | --- |
+| `GET /api/v1/line/channels` | Admin, Supervisor | รายการ: `channels[]` มี `id`, `displayName`, `botName`, `enabled`, `queueId`, `queueName`, `lineChannelId`, `hasIcon`, `iconUpdatedAt`, `revision`, `updatedAt` และสถานะ secret/token (ไม่มีค่าลับ) |
+| `POST /api/v1/line/channels` | Admin | สร้าง ตอบ 201 ต้องมี `displayName` ถ้า `enabled` ต้องส่ง `channelSecret` และ `accessToken` เหมือนเดิม |
+| `GET/PUT /api/v1/line/channels/:id` | อ่าน Admin/Supervisor, แก้ Admin | PUT ต้องส่ง `expectedRevision` เว้น secret/token ไว้เพื่อใช้ค่าเดิม |
+| `PUT/DELETE/GET /api/v1/line/channels/:id/icon` | Admin (GET: Admin, Supervisor) | เหมือน icon ของ widget ใน [Web Chat](webchat.md) |
+
+- bot เดียวกัน (`botUserId` จาก LINE ตอนตรวจ token) เพิ่มซ้ำใน tenant เดียวกันไม่ได้ ตอบ 409 `DUPLICATE_LINE_CHANNEL` พร้อม `field: "accessToken"` (ซ้ำที่ Channel ID ใช้ `field: "lineChannelId"`) และจำนวน OA สูงสุด 50 ต่อ tenant (409 `CHANNEL_LIMIT_REACHED`)
+- `lineChannelId` (Channel ID ใน LINE Developers) เพิ่มซ้ำใน tenant เดียวกันไม่ได้ (409 `DUPLICATE_LINE_CHANNEL`) ค่าว่างซ้ำได้ ต่าง tenant ใช้ค่าเดียวกันได้เพราะ webhook อยู่ที่ URL ของแต่ละแถว
+- `GET/PUT /api/v1/line/channel` (เอกพจน์) ยังใช้ได้เพื่อ Console รุ่นก่อน: ทำงานกับ OA ที่เก่าที่สุด (สร้างให้ถ้ายังไม่มี) ถ้าไม่ส่งชื่อ OA ใหม่ใช้ชื่อ bot จาก LINE และ OA เดิมคงชื่อเดิม
+- migration `20261206090000_multi_channel` ตั้ง `displayName` ของ OA เดิมจาก `bot_name` (ว่างใช้ `LINE`)
 
 ## ความปลอดภัย
 
@@ -71,7 +87,7 @@ Agent ถือแชทของทุกช่องทาง chat รวม�
 
 - ไม่ส่งรูป/สติกเกอร์/ไฟล์ออก และไม่ดึงไฟล์ที่ลูกค้าส่งเข้า
 - ไม่มีโอนแชท, rich menu, broadcast, ข้อความนอกเวลาทำการ
-- OA หนึ่งตัวต่อ tenant
+- ยังไม่มีการลบ OA: ใช้ปิด `enabled` แทน
 - ปิด `LINE_CHAT` ขณะมีงานค้าง: Agent ที่ถือห้อง LINE ต้องปิดและบันทึกผลก่อน (เหมือน Web Chat) และข้อความที่ยังไม่ส่งจะค้างจนเปิดกลับ
 - ไม่มีปุ่มส่งซ้ำข้อความที่ `FAILED` Agent พิมพ์ใหม่ได้
 

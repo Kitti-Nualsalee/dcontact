@@ -124,6 +124,7 @@ import {
   LINE_CHAT_DEPENDENCIES,
   LINE_CHAT_SERVICE,
   LineChannelController,
+  LineChannelsController,
   LineChatWebhookController,
 } from './line-chat-api.js';
 import { WebchatHub } from './webchat-hub.js';
@@ -136,8 +137,10 @@ import {
 } from './webchat-public-api.js';
 import {
   WEBCHAT_DATABASE,
+  ChatSettingsController,
   WebchatAgentController,
   WebchatWidgetController,
+  WebchatWidgetsController,
 } from './webchat-agent-api.js';
 import {
   SupervisorLiveController,
@@ -708,9 +711,13 @@ class WorkspaceSessionController {
     ...CG4_API_CONTROLLERS,
     TenantLocaleDefaultsController,
     NavigationController,
-    ...(webchatEnabled ? [WebchatPublicController, WebchatWidgetController] : []),
-    ...(chatChannels.length ? [WebchatAgentController] : []),
-    ...(lineChatEnabled ? [LineChatWebhookController, LineChannelController] : []),
+    ...(webchatEnabled
+      ? [WebchatPublicController, WebchatWidgetController, WebchatWidgetsController]
+      : []),
+    ...(chatChannels.length ? [WebchatAgentController, ChatSettingsController] : []),
+    ...(lineChatEnabled
+      ? [LineChatWebhookController, LineChannelController, LineChannelsController]
+      : []),
     ...(agentCallbacksEnabled ? [AgentCallbacksController] : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
     ...(outboundPreviewEnabled ? [OutboundPreviewCampaignsController, AgentPreviewController] : []),
