@@ -103,5 +103,74 @@
     "description": "Open D-Phone from the Chrome extensions toolbar, allow microphone access in its tab, then connect from Workspace.",
     "connect": "Connect D-Phone",
     "availabilityHint": "Connect D-Phone before opening for calls."
+  },
+  "deviceHub": {
+    "title": "My D-Phone",
+    "description": "Choose the device that carries the audio, then answer or hang up from here. Work state still comes from the system.",
+    "loading": "Loading devices…",
+    "loadFailed": "Could not load your devices. Retrying automatically.",
+    "disabled": "This system has not turned on the separate D-Phone app yet.",
+    "paused": "You can change devices or send commands when this Workspace takes work and the session is ready.",
+    "empty": "No devices yet. Open the D-Phone app on a computer or phone and sign in with the same account as Workspace.",
+    "listLabel": "D-Phone devices",
+    "readiness": {
+      "NONE": "No device chosen",
+      "READY": "Device ready for calls",
+      "NOT_READY": "Device not ready"
+    },
+    "kind": {
+      "desktop": "Computer",
+      "mobile": "Mobile",
+      "chrome-extension": "Chrome extension",
+      "simulator": "Simulator"
+    },
+    "online": "Online",
+    "offline": "Offline",
+    "attached": "In use",
+    "statusLine": "SIP: {{sip}} · Microphone: {{microphone}} · Call: {{call}}",
+    "sip": {
+      "UNREGISTERED": "Not registered",
+      "REGISTERING": "Registering",
+      "REGISTERED": "Registered",
+      "FAILED": "Registration failed"
+    },
+    "microphone": {
+      "UNKNOWN": "Unknown",
+      "READY": "Ready",
+      "DENIED": "Not allowed",
+      "MISSING": "No microphone"
+    },
+    "call": {
+      "IDLE": "Idle",
+      "RINGING": "Ringing",
+      "ACTIVE": "On a call"
+    },
+    "use": "Use this device",
+    "switch": "Switch to this device",
+    "release": "Stop using this device",
+    "revoke": "Revoke device",
+    "callControls": "Call controls through D-Phone",
+    "accept": "Answer",
+    "reject": "Decline",
+    "hangup": "Hang up",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "outcome": {
+      "APPLIED": "The device did it.",
+      "REFUSED": "The device could not do it ({{reason}}).",
+      "NO_ACK": "The device did not answer. Check the call on the device.",
+      "ENDED_BY_SERVER": "The system hung up the call."
+    },
+    "error": {
+      "VOICE_DEVICE_BUSY": "You cannot change devices during work. Finish the work, then try again.",
+      "VOICE_DEVICE_CHANGED": "The device in use was just changed from another screen. Check the latest list and try again.",
+      "DEVICE_OFFLINE": "The device is offline. Open the D-Phone app and try again.",
+      "DEVICE_UNKNOWN": "This device no longer exists.",
+      "DEVICE_NOT_ATTACHED": "No device is in use yet.",
+      "WORK_SESSION_CHANGED": "This Workspace no longer takes work.",
+      "INTERACTION_NOT_RINGING": "This call is no longer ringing.",
+      "INTERACTION_NOT_ACTIVE": "This call is no longer in progress.",
+      "GENERIC": "Something went wrong. Try again."
+    }
   }
 }

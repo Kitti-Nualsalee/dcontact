@@ -1,0 +1,47 @@
+/* #1100 Softphone control over the Device Hub — tokens only (`var(--dc-*)`), classes start with `aw-device` */
+.aw-device-list {
+  display: grid;
+  gap: var(--dc-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aw-device {
+  display: grid;
+  gap: var(--dc-space-2);
+  padding: var(--dc-space-3);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+  min-width: 0;
+}
+
+.aw-device-attached {
+  background: var(--dc-surface-sunken);
+}
+
+.aw-device-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-2);
+  min-width: 0;
+}
+
+.aw-device-name {
+  margin: 0;
+  font-weight: var(--dc-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.aw-device-meta {
+  margin: 0;
+  font-size: var(--dc-text-sm);
+  color: var(--dc-text-secondary);
+}
+
+.aw-device-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-2);
+}

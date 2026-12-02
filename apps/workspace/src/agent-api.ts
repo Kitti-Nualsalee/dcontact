@@ -4,6 +4,7 @@ import { createShiftApi, type ShiftApi } from './shifts/shift-api.js';
 import { createPreviewApi, type PreviewApi } from './preview/preview-api.js';
 import { createWorkCustomerApi, type WorkCustomerApi } from './work-customer-api.js';
 import { createWebchatApi, type WebchatApi } from './webchat/webchat-api.js';
+import { createVoiceDeviceApi, type VoiceDeviceApi } from './devices/device-api.js';
 import type { SipCredentialLease } from './dphone/dphone.js';
 
 export interface AgentWorkspaceSnapshot {
@@ -108,6 +109,8 @@ export interface AgentWorkspaceApi {
   shifts?: ShiftApi;
   /** #1086 outbound preview dialing */
   preview?: PreviewApi;
+  /** #1100 the Agent's D-Phone devices through the Device Hub */
+  voiceDevices?: VoiceDeviceApi;
   snapshot(): Promise<AgentWorkspaceSnapshot>;
   becomeAvailable(workSessionLeaseId: string): Promise<void>;
   /** #937 the Agent sets Not Ready + reason, or Offline, themselves */
@@ -251,6 +254,7 @@ export function createAgentWorkspaceApi(options: AgentWorkspaceApiOptions): Agen
     callbacks: createCallbackApi(send),
     shifts: createShiftApi(send),
     preview: createPreviewApi(send),
+    voiceDevices: createVoiceDeviceApi(send),
     async openCase(input) {
       const body = await caseRequest('', {
         method: 'POST',
