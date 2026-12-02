@@ -56,10 +56,10 @@ export function draftFrom(widget: WebchatWidget | null): WebchatDraft {
   };
 }
 
-export function isDirty(draft: WebchatDraft, base: WebchatDraft): boolean {
+/** whether anything but the icon changed: an icon alone is sent without saving the fields again */
+export function fieldsDirty(draft: WebchatDraft, base: WebchatDraft): boolean {
   return (
     draft.displayName.trim() !== base.displayName.trim() ||
-    draft.icon.kind !== 'keep' ||
     draft.enabled !== base.enabled ||
     draft.queueId !== base.queueId ||
     draft.greetingTh !== base.greetingTh ||
@@ -68,6 +68,10 @@ export function isDirty(draft: WebchatDraft, base: WebchatDraft): boolean {
     draft.origins.length !== base.origins.length ||
     draft.origins.some((origin, index) => origin !== base.origins[index])
   );
+}
+
+export function isDirty(draft: WebchatDraft, base: WebchatDraft): boolean {
+  return draft.icon.kind !== 'keep' || fieldsDirty(draft, base);
 }
 
 const wholeNumber = (text: string): number | undefined =>
@@ -137,7 +141,10 @@ export function serverFieldError(
         messageKey: draft.origins.length === 0 ? 'errors.originRequired' : 'origins.invalid',
       };
     case 'displayName':
-      return { field: 'displayName', messageKey: 'identity.nameTooLong' };
+      return {
+        field: 'displayName',
+        messageKey: nameError(draft.displayName) ?? 'identity.nameInvalid',
+      };
     case 'idleTimeoutSec':
       return { field: 'idle', messageKey: 'errors.idleRange' };
     case 'greetingTh':

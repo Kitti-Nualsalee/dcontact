@@ -72,10 +72,10 @@ export function draftFrom(channel: LineChannel | null): LineDraft {
   };
 }
 
-export function isDirty(draft: LineDraft, base: LineDraft): boolean {
+/** whether anything but the icon changed: an icon alone is sent without saving the fields again */
+export function fieldsDirty(draft: LineDraft, base: LineDraft): boolean {
   return (
     draft.displayName.trim() !== base.displayName.trim() ||
-    draft.icon.kind !== 'keep' ||
     draft.enabled !== base.enabled ||
     draft.queueId !== base.queueId ||
     draft.lineChannelId.trim() !== base.lineChannelId.trim() ||
@@ -84,6 +84,10 @@ export function isDirty(draft: LineDraft, base: LineDraft): boolean {
     draft.autoReplyText !== base.autoReplyText ||
     draft.idleMinutes.trim() !== base.idleMinutes.trim()
   );
+}
+
+export function isDirty(draft: LineDraft, base: LineDraft): boolean {
+  return draft.icon.kind !== 'keep' || fieldsDirty(draft, base);
 }
 
 const wholeNumber = (text: string): number | undefined =>
@@ -160,7 +164,10 @@ export function serverFieldError(
     return { field: 'accessToken', messageKey: 'errors.tokenRejected' };
   switch (error.field) {
     case 'displayName':
-      return { field: 'displayName', messageKey: 'identity.nameTooLong' };
+      return {
+        field: 'displayName',
+        messageKey: nameError(draft.displayName) ?? 'identity.nameInvalid',
+      };
     case 'queueId':
       return {
         field: 'queue',

@@ -30,6 +30,8 @@ export interface WebchatChat {
   channelId?: string | null;
   channelName?: string | null;
   channelHasIcon?: boolean;
+  /** changes whenever the channel's icon does; null without an icon. It names the version of the icon to read */
+  channelIconUpdatedAt?: string | null;
   queueName: string | null;
   queuedAt: string;
   offerExpiresAt: string | null;
@@ -55,8 +57,12 @@ export interface WebchatApi {
   accept(interactionId: string): Promise<void>;
   send(interactionId: string, input: { commandId: string; text: string }): Promise<WebchatMessage>;
   end(interactionId: string): Promise<void>;
-  /** the channel's icon image; null when it has none */
-  channelIcon?(channel: WebchatChannel, channelId: string): Promise<Blob | null>;
+  /** the channel's icon image; null when it has none. Any other failure rejects, so the caller can ask again */
+  channelIcon?(
+    channel: WebchatChannel,
+    channelId: string,
+    version?: string | null,
+  ): Promise<Blob | null>;
 }
 
 type Send = (path: string, init: RequestInit) => Promise<Response>;
@@ -98,12 +104,14 @@ export function createWebchatApi(send: Send): WebchatApi {
     async end(interactionId) {
       await call(`${chat(interactionId)}/end`, { method: 'POST' });
     },
-    async channelIcon(channel, channelId) {
+    async channelIcon(channel, channelId, version) {
       const response = await send(
-        `${base}/channels/${channel === 'LINE' ? 'line' : 'webchat'}/${encodeURIComponent(channelId)}/icon`,
+        `${base}/channels/${channel === 'LINE' ? 'line' : 'webchat'}/${encodeURIComponent(channelId)}/icon${version ? `?v=${encodeURIComponent(version)}` : ''}`,
         { cache: 'default' },
       );
-      return response.ok ? response.blob() : null;
+      if (response.status === 404) return null;
+      if (!response.ok) throw new AgentApiError(response.status, 'REQUEST_FAILED');
+      return response.blob();
     },
   };
 }

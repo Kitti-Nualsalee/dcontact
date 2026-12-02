@@ -89,6 +89,30 @@ export function createChannelHttp(options: ChannelHttpOptions): ChannelHttp {
   };
 }
 
+/**
+ * Shares an icon between the list, the header and the card of a channel: one request per (id, version).
+ * A failed read is not kept, so the next look asks again; an icon without a version is never kept.
+ */
+export function cachedIcons(
+  read: (id: string, version: string | null) => Promise<Blob | null>,
+  limit = 100,
+): (id: string, version: string | null) => Promise<Blob | null> {
+  const cache = new Map<string, Promise<Blob | null>>();
+  return (id, version) => {
+    if (!version) return read(id, version);
+    const key = `${id}|${version}`;
+    const hit = cache.get(key);
+    if (hit) return hit;
+    const pending = read(id, version);
+    cache.set(key, pending);
+    if (cache.size > limit) cache.delete(cache.keys().next().value!);
+    pending.catch(() => {
+      if (cache.get(key) === pending) cache.delete(key);
+    });
+    return pending;
+  };
+}
+
 export interface ChannelQueueOption {
   id: string;
   name: string;

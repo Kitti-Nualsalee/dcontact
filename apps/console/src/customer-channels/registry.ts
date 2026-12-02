@@ -32,6 +32,8 @@ export interface ChannelDetailProps {
   id: string | null;
   onSaved(id: string): void;
   onBack(): void;
+  /** the create form was opened by someone who cannot add channels: leave it without a history entry */
+  onNotAllowed(): void;
 }
 
 export interface ChannelTypeDefinition {
@@ -104,13 +106,14 @@ function webchatType(context: ChannelTypesContext): ChannelTypeDefinition {
       };
     },
     icon: (id, version) => api.icon(id, version),
-    Detail: ({ id, onSaved, onBack }) =>
+    Detail: ({ id, onSaved, onBack, onNotAllowed }) =>
       createElement(WebchatSettingsPage, {
         api,
         apiBaseUrl: context.apiBaseUrl,
         id,
         onSaved,
         onBack,
+        onNotAllowed,
         ...(context.onSignIn ? { onSignIn: context.onSignIn } : {}),
       }),
   };
@@ -146,13 +149,14 @@ function lineType(context: ChannelTypesContext): ChannelTypeDefinition {
       };
     },
     icon: (id, version) => api.icon(id, version),
-    Detail: ({ id, onSaved, onBack }) =>
+    Detail: ({ id, onSaved, onBack, onNotAllowed }) =>
       createElement(LineSettingsPage, {
         api,
         apiBaseUrl: context.apiBaseUrl,
         id,
         onSaved,
         onBack,
+        onNotAllowed,
         ...(context.onSignIn ? { onSignIn: context.onSignIn } : {}),
       }),
   };

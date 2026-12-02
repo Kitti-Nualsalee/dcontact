@@ -33,6 +33,7 @@ type Catalog = Record<string, unknown>;
 const load = (path: string) => JSON.parse(readFileSync(resolve(here, path), 'utf8')) as Catalog;
 const catalogs = {
   webchat: load('../../console/src/i18n/locales/th/webchat.json'),
+  channels: load('../../console/src/i18n/locales/th/customer-channels.json'),
   history: load('../../console/src/i18n/locales/th/history.json'),
   teamHistory: load('../../console/src/i18n/locales/th/team-history.json'),
   common: load('../../console/src/i18n/locales/th/common.json'),
@@ -45,6 +46,41 @@ function text(catalog: keyof typeof catalogs, key: string, values: Record<string
     node = node && typeof node === 'object' ? (node as Catalog)[part] : undefined;
   if (typeof node !== 'string') throw new Error(`Missing catalog key: ${catalog}:${key}`);
   return node.replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name] ?? '');
+}
+
+/**
+ * Opens the page of the tenant's Web Chat channel in Customer channels: the first one of the list when there is one,
+ * otherwise a new one named `name`. Returns after the page has drawn.
+ */
+async function openChannel(admin: Page, name: string) {
+  await expect(
+    admin.getByRole('heading', { level: 1, name: text('channels', 'title') }),
+  ).toBeVisible();
+  // the list draws its heading at once; the rows come after
+  await expect(admin.locator('main[aria-busy="true"]')).toHaveCount(0);
+  const existing = admin.locator('[data-channel^="webchat:"]').first();
+  if (await existing.count()) {
+    await existing.click();
+    return;
+  }
+  await admin
+    .getByRole('button', { name: text('channels', 'add'), exact: true })
+    .first()
+    .click();
+  // with more than one channel type the Admin picks one; with one the form opens at once
+  const picker = admin.getByRole('dialog');
+  if (
+    await picker.waitFor({ state: 'visible', timeout: 2_000 }).then(
+      () => true,
+      () => false,
+    )
+  )
+    await picker
+      .getByRole('button', {
+        name: new RegExp(escapeRegExp(text('channels', 'types.webchat.description'))),
+      })
+      .click();
+  await admin.getByRole('textbox', { name: text('channels', 'identity.name') }).fill(name);
 }
 
 async function signIn(page: Page, url: string, username: string, password: string, button: string) {
@@ -152,18 +188,18 @@ test('web chat: widget → queue → Agent accepts → two-way chat → two room
     viewport: { width: 1440, height: 900 },
   });
   const admin = await adminContext.newPage();
+  // one page lists every customer channel: open the tenant's Web Chat widget, or add one when there is none
+  const channelsUrl = `${consoleOrigin}/?tenant=demo&view=customer-channels`;
   await signIn(
     admin,
-    `${consoleOrigin}/?tenant=demo&view=webchat-settings`,
+    channelsUrl,
     'admin@demo.local',
     adminPassword,
     text('common', 'auth.signIn'),
   );
-  await admin.goto(`${consoleOrigin}/?tenant=demo&view=webchat-settings`);
+  await admin.goto(channelsUrl);
   await useThai(admin);
-  await expect(
-    admin.getByRole('heading', { level: 1, name: text('webchat', 'title') }),
-  ).toBeVisible();
+  await openChannel(admin, 'Trial site');
   const toggle = admin.getByRole('switch', { name: text('webchat', 'state.toggle') });
   await expect(toggle).toBeVisible();
   // The trial embeds the widget from a page on another loopback origin. (A public https page cannot
@@ -189,9 +225,10 @@ test('web chat: widget → queue → Agent accepts → two-way chat → two room
     await admin.getByRole('button', { name: text('webchat', 'origins.add') }).click();
   }
   if (!wasOn) await toggle.click({ force: true });
+  // a new widget is created with its own button; a saved one is saved with the other
   const save = admin.getByRole('button', {
     name: new RegExp(
-      `^(${escapeRegExp(text('webchat', 'saveFirst'))}|${escapeRegExp(text('webchat', 'save'))})$`,
+      `^(${escapeRegExp(text('channels', 'detail.create'))}|${escapeRegExp(text('webchat', 'save'))})$`,
     ),
   });
   if (await save.isEnabled()) {

@@ -206,13 +206,21 @@ export class WebchatWidgetsController {
   @GatewayRoles('admin')
   @HttpCode(201)
   @Header('Cache-Control', 'no-store')
-  create(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
-    return webchatMapped(null, () =>
+  create(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Res({ passthrough: true }) response: ServerResponse,
+    @Body() body: unknown,
+  ) {
+    return webchatMapped(response, () =>
       createWebchatWidget(
         this.database,
         actorOf(request),
         body,
         request.correlationId ?? 'unavailable',
+        // a create seen before answers 200 with the widget that exists
+        () => {
+          response.statusCode = 200;
+        },
       ),
     );
   }

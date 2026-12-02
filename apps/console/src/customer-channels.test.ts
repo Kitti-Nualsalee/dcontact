@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createChatSettingsApi } from './customer-channels/api.js';
+import { cachedIcons } from './customer-channels/http.js';
 import {
   afterRemove,
   capacityValue,
@@ -17,6 +18,36 @@ test('the name is required, trimmed and at most 60 characters', () => {
   assert.equal(nameError('   '), 'identity.nameRequired');
   assert.equal(nameError('x'.repeat(61)), 'identity.nameTooLong');
   assert.equal(nameError(` ${'x'.repeat(60)} `), undefined);
+});
+
+test('a name with control characters is invalid, not too long', () => {
+  assert.equal(nameError('a\nb'), 'identity.nameInvalid');
+  assert.equal(nameError('a\u0007b'), 'identity.nameInvalid');
+  assert.equal(nameError('a\u2028b'), 'identity.nameInvalid');
+  assert.equal(nameError('a\uD800b'), 'identity.nameInvalid');
+  assert.equal(nameError(`${'x'.repeat(61)}\n`.trim()), 'identity.nameTooLong');
+  assert.equal(nameError('Café 🙂 ร้านค้า'), undefined); // allow-thai: a Thai channel name is valid
+});
+
+test('an icon is read once per id and version, and a failed read is asked again', async () => {
+  let reads = 0;
+  let fail = true;
+  const read = cachedIcons(async () => {
+    reads++;
+    if (fail) throw new Error('offline');
+    return new Blob(['x']);
+  });
+  await assert.rejects(read(ID, 'v1'));
+  fail = false;
+  const first = await read(ID, 'v1');
+  assert.equal(await read(ID, 'v1'), first);
+  assert.equal(reads, 2);
+  await read(ID, 'v2');
+  assert.equal(reads, 3);
+  // without a version nothing is kept
+  await read(ID, null);
+  await read(ID, null);
+  assert.equal(reads, 5);
 });
 
 test('an icon file is checked for type and size before it is staged', () => {

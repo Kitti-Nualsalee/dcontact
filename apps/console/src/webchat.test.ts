@@ -130,9 +130,14 @@ test('a server rejection lands under the field it names', () => {
     field: 'origins',
     messageKey: 'origins.invalid',
   });
+  assert.deepEqual(
+    serverFieldError({ field: 'displayName' }, { ...draft, displayName: 'x'.repeat(61) }),
+    { field: 'displayName', messageKey: 'identity.nameTooLong' },
+  );
+  // a name the client accepts but the server refuses is not a length problem
   assert.deepEqual(serverFieldError({ field: 'displayName' }, draft), {
     field: 'displayName',
-    messageKey: 'identity.nameTooLong',
+    messageKey: 'identity.nameInvalid',
   });
   assert.deepEqual(serverFieldError({ field: 'queueId' }, { ...draft, queueId: null }), {
     field: 'queue',
@@ -188,7 +193,8 @@ test('the client sends the token, parses the settings and reports the error code
   await ok.save(id, { ...saveInput(draftFrom(widget())), expectedRevision: 3 });
   assert.equal(calls[1]!.init.method, 'PUT');
   assert.equal(JSON.parse(String(calls[1]!.init.body)).expectedRevision, 3);
-  await ok.create(saveInput(draftFrom(widget())));
+  await ok.create({ ...saveInput(draftFrom(widget())), id });
+  assert.equal(JSON.parse(String(calls[2]!.init.body)).id, id);
   assert.equal(calls[2]!.url, 'https://api.test/api/v1/webchat/widgets');
   assert.equal(calls[2]!.init.method, 'POST');
   await ok.putIcon(id, new Blob(['x'], { type: 'image/png' }));
@@ -217,7 +223,7 @@ test('the client sends the token, parses the settings and reports the error code
     fetch: respond(400, { code: 'VALIDATION_FAILED', field: 'allowedOrigins' }),
   });
   await assert.rejects(
-    invalid.create(saveInput(draftFrom(widget()))),
+    invalid.create({ ...saveInput(draftFrom(widget())), id }),
     (error: unknown) => error instanceof WebchatApiError && error.field === 'allowedOrigins',
   );
   const noToken = createWebchatApi({ baseUrl: '', accessToken: () => undefined });

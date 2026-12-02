@@ -6,6 +6,7 @@
  */
 import {
   ChannelApiError,
+  cachedIcons,
   createChannelHttp,
   isObject,
   nullableString,
@@ -70,6 +71,11 @@ export interface LineFields {
   idleTimeoutSec: number;
 }
 
+/** `id` is made once per create form: a create sent again after its answer was lost finds the channel it made */
+export interface LineCreateInput extends LineFields {
+  id: string;
+}
+
 export interface LineSaveInput extends LineFields {
   expectedRevision: number;
 }
@@ -77,7 +83,7 @@ export interface LineSaveInput extends LineFields {
 export interface LineApi {
   list(): Promise<LineList>;
   get(id: string): Promise<LineSettings>;
-  create(input: LineFields): Promise<LineSettings>;
+  create(input: LineCreateInput): Promise<LineSettings>;
   save(id: string, input: LineSaveInput): Promise<LineSettings>;
   putIcon(id: string, file: Blob): Promise<LineSettings>;
   deleteIcon(id: string): Promise<LineSettings>;
@@ -145,6 +151,9 @@ const normalize = (settings: LineSettings): LineSettings => ({
 export function createLineApi(options: ChannelHttpOptions): LineApi {
   const http = createChannelHttp(options);
   const one = (id: string) => `${PATH}/${encodeURIComponent(id)}`;
+  const readIcon = cachedIcons((id, version) =>
+    http.blob(`${one(id)}/icon${version ? `?v=${encodeURIComponent(version)}` : ''}`),
+  );
   const detail = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) =>
     normalize(await http.json(method, path, isLineSettings, body));
   return {
@@ -159,7 +168,6 @@ export function createLineApi(options: ChannelHttpOptions): LineApi {
       return normalize(await http.bytes(`${one(id)}/icon`, file, file.type, isLineSettings));
     },
     deleteIcon: (id) => detail('DELETE', `${one(id)}/icon`),
-    icon: (id, version) =>
-      http.blob(`${one(id)}/icon${version ? `?v=${encodeURIComponent(version)}` : ''}`),
+    icon: readIcon,
   };
 }

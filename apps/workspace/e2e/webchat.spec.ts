@@ -73,7 +73,10 @@ function chat(id: string, label: string, patch: Record<string, unknown> = {}) {
   };
 }
 
-async function open(page: Page, options: { line?: boolean } = {}) {
+async function open(
+  page: Page,
+  options: { line?: boolean; channel?: Record<string, unknown>; icon?: 'slow' } = {},
+) {
   const messages = new Map<string, Message[]>([
     [
       ROOM,
@@ -98,6 +101,7 @@ async function open(page: Page, options: { line?: boolean } = {}) {
     { id: 'l4', at: ago(60), from: 'visitor', other: 'sticker' },
     { id: 'l5', at: ago(40), from: 'agent', text: 'Shall I hold one?', delivery: 'FAILED' },
   ]);
+  const iconReads: string[] = [];
   const server = {
     deliveries: new Map<string, string>(),
     chats: options.line
@@ -110,6 +114,7 @@ async function open(page: Page, options: { line?: boolean } = {}) {
             channelHasIcon: false,
             visitorOnline: null,
             answeredAt: ago(100),
+            ...options.channel,
           }),
         ]
       : [
@@ -122,6 +127,7 @@ async function open(page: Page, options: { line?: boolean } = {}) {
           }),
         ],
     wrapups: [] as Record<string, unknown>[],
+    iconReads,
   };
   const view = () =>
     server.chats.map((entry) => {
@@ -156,6 +162,17 @@ async function open(page: Page, options: { line?: boolean } = {}) {
   await page.route('**/api/v1/workspace/agent/webchat', (route) =>
     route.fulfill({ json: { maxChatsPerAgent: 3, chats: view() } }),
   );
+  await page.route('**/api/v1/workspace/agent/webchat/channels/**', async (route) => {
+    iconReads.push(route.request().url());
+    if (options.icon === 'slow') await new Promise((resolve) => setTimeout(resolve, 1500));
+    return route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+        'base64',
+      ),
+    });
+  });
   await page.route('**/api/v1/workspace/agent/webchat/*/messages**', async (route) => {
     const request = route.request();
     const id = new URL(request.url()).pathname.split('/').at(-2)!;
@@ -346,4 +363,45 @@ test('a LINE chat shows its badge and bot name, a placeholder for a sticker and 
   await expect(log.getByText(sending)).toHaveCount(0, { timeout: 15_000 });
   await expect(log.getByText(notDelivered)).toHaveCount(1);
   await expect(log).toContainText('Yes, we have two left.');
+});
+
+test('a long channel name is cut with an ellipsis and the queue and End button stay in the header; the icon slot is kept while it loads', async ({
+  page,
+}) => {
+  const name = 'Retail flagship store customer care (Bangkok, Siam Square branch)';
+  const server = await open(page, {
+    line: true,
+    icon: 'slow',
+    channel: {
+      channelName: name,
+      channelHasIcon: true,
+      channelIconUpdatedAt: '2026-12-02T03:00:00.000Z',
+    },
+  });
+  const header = page.locator('.aw-chat-room > .aw-v3-context');
+  const tag = header.locator('.aw-channel-name');
+  // the slot of the icon is there before the image arrives, so nothing moves when it does
+  await expect(tag.locator('.aw-channel-icon-pending')).toBeVisible();
+  const before = await tag.boundingBox();
+  await expect(tag.locator('img.aw-channel-icon')).toBeVisible();
+  const after = await tag.boundingBox();
+  expect(Math.round(after!.x)).toBe(Math.round(before!.x));
+  expect(Math.round(after!.width)).toBe(Math.round(before!.width));
+  expect(server.iconReads[0]).toContain('?v=2026-12-02');
+
+  // the name is cut inside its own box and the full name stays readable
+  const text = tag.locator('.aw-channel-name-text');
+  await expect(text).toHaveText(name);
+  expect(await text.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+  await expect(tag).toHaveAttribute('title', name);
+  // the header does not overflow: the queue and the End button are inside it
+  const box = (await header.boundingBox())!;
+  for (const locator of [
+    header.locator('.aw-chat-meta'),
+    header.getByRole('button', { name: th('workspace:chat.end') }),
+  ]) {
+    const inner = (await locator.boundingBox())!;
+    expect(inner.x + inner.width).toBeLessThanOrEqual(box.x + box.width + 1);
+    expect(inner.width).toBeGreaterThan(20);
+  }
 });

@@ -76,10 +76,10 @@
     "title": "Channel details",
     "sub": "The name and icon appear in the Console and tell Agents where a chat came from.",
     "name": "Channel name",
-    "nameHint": "For example the site or brand name. Agents see it in the chat.",
-    "nameCount": "{{count}} / {{limit}}",
+    "nameHint": "For example the site or brand name. Agents see it in the chat. · {{count}} / {{limit}}",
     "nameRequired": "Enter a channel name",
     "nameTooLong": "Use {{limit}} characters or fewer",
+    "nameInvalid": "The name can't contain line breaks or control characters",
     "icon": "Icon",
     "optional": "Optional",
     "iconChoose": "Choose file",
@@ -102,7 +102,7 @@
     "notFound": "Channel not found. The link may be wrong.",
     "saved": "{{name}} saved",
     "created": "{{name}} created",
-    "limitReached": "This tenant already has 50 channels of this type. Remove one you no longer use before adding another."
+    "limitReached": "This tenant already has 50 channels of this type. Turn off one you no longer use, or change its settings to reuse it."
   },
   "discard": {
     "title": "Discard unsaved changes?",

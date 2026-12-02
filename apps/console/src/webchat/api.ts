@@ -5,6 +5,7 @@
  */
 import {
   ChannelApiError,
+  cachedIcons,
   createChannelHttp,
   isObject,
   nullableString,
@@ -60,6 +61,11 @@ export interface WebchatFields {
   idleTimeoutSec: number;
 }
 
+/** `id` is made once per create form: a create sent again after its answer was lost finds the widget it made */
+export interface WebchatCreateInput extends WebchatFields {
+  id: string;
+}
+
 export interface WebchatSaveInput extends WebchatFields {
   expectedRevision: number;
 }
@@ -67,7 +73,7 @@ export interface WebchatSaveInput extends WebchatFields {
 export interface WebchatApi {
   list(): Promise<WebchatList>;
   get(id: string): Promise<WebchatSettings>;
-  create(input: WebchatFields): Promise<WebchatSettings>;
+  create(input: WebchatCreateInput): Promise<WebchatSettings>;
   save(id: string, input: WebchatSaveInput): Promise<WebchatSettings>;
   putIcon(id: string, file: Blob): Promise<WebchatSettings>;
   deleteIcon(id: string): Promise<WebchatSettings>;
@@ -130,6 +136,9 @@ const normalize = (settings: WebchatSettings): WebchatSettings => ({
 export function createWebchatApi(options: ChannelHttpOptions): WebchatApi {
   const http = createChannelHttp(options);
   const one = (id: string) => `${PATH}/${encodeURIComponent(id)}`;
+  const readIcon = cachedIcons((id, version) =>
+    http.blob(`${one(id)}/icon${version ? `?v=${encodeURIComponent(version)}` : ''}`),
+  );
   const detail = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) =>
     normalize(await http.json(method, path, isWebchatSettings, body));
   return {
@@ -144,7 +153,6 @@ export function createWebchatApi(options: ChannelHttpOptions): WebchatApi {
       return normalize(await http.bytes(`${one(id)}/icon`, file, file.type, isWebchatSettings));
     },
     deleteIcon: (id) => detail('DELETE', `${one(id)}/icon`),
-    icon: (id, version) =>
-      http.blob(`${one(id)}/icon${version ? `?v=${encodeURIComponent(version)}` : ''}`),
+    icon: readIcon,
   };
 }

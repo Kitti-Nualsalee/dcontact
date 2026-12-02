@@ -132,7 +132,9 @@ test('creating a Web Chat sends the fields first, then the icon, and Back return
   await page.getByRole('button', { name: new RegExp(T('types.webchat.description')) }).click();
   const name = page.getByRole('textbox', { name: T('identity.name') });
   await expect(name).toBeEmpty();
-  await expect(page.getByText(T('identity.nameHint'), { exact: false })).toBeVisible();
+  await expect(
+    page.getByText(T('identity.nameHint', { count: 0, limit: 60 }), { exact: false }),
+  ).toBeVisible();
   // no cap field on the form any more
   await expect(page.getByRole('spinbutton', { name: T('capacity.label') })).toHaveCount(0);
   await page.getByRole('button', { name: T('detail.create') }).click();
@@ -141,7 +143,7 @@ test('creating a Web Chat sends the fields first, then the icon, and Back return
   expect(writes).toHaveLength(0);
 
   await name.fill('  New shop  ');
-  await expect(page.getByText('8 / 60')).toBeVisible();
+  await expect(page.getByText('8 / 60', { exact: false })).toBeVisible();
   await page.locator('input[type=file]').setInputFiles(pngFile('shop.png'));
   await expect(page.getByText(T('identity.iconStaged', { file: 'shop.png' }))).toBeVisible();
   await page.getByRole('button', { name: new RegExp(W('routing.queuePlaceholder')) }).click();
@@ -164,6 +166,8 @@ test('creating a Web Chat sends the fields first, then the icon, and Back return
     greetingTh: '',
     greetingEn: '',
     idleTimeoutSec: 600,
+    // made once for this form: a create sent again finds the widget it made
+    id: expect.stringMatching(/^[0-9a-f-]{36}$/),
   });
   expect(writes[1]!.contentType).toBe('image/png');
   await expect(page).toHaveURL(new RegExp(`type=webchat&id=${NEW_ID}`));
@@ -205,14 +209,14 @@ test('editing a channel: Back with unsaved changes asks first and can keep editi
   await page.getByRole('button', { name: 'Shop site', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Shop site');
   await page.getByRole('textbox', { name: T('identity.name') }).fill('Shop site 2');
-  await page.getByRole('button', { name: `← ${T('detail.back')}` }).click();
+  await page.getByRole('button', { name: T('detail.back'), exact: true }).click();
   const dialog = page.getByRole('alertdialog', { name: T('discard.title') });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('Shop site');
   await expect(dialog.getByRole('button', { name: T('discard.keep') })).toBeFocused();
   await dialog.getByRole('button', { name: T('discard.keep') }).click();
   await expect(page.getByRole('textbox', { name: T('identity.name') })).toHaveValue('Shop site 2');
-  await page.getByRole('button', { name: `← ${T('detail.back')}` }).click();
+  await page.getByRole('button', { name: T('detail.back'), exact: true }).click();
   await dialog.getByRole('button', { name: T('discard.confirm') }).click();
   await expect(page.getByRole('heading', { level: 1, name: T('title') })).toBeVisible();
   // focus returns to the row that was open
@@ -234,7 +238,7 @@ test('a saved change is sent with the revision and an unknown id shows "not foun
   });
   await page.goto(`${LIST}&type=webchat&id=aaaaaaaa-0000-4000-8000-000000000000`);
   await expect(page.getByText(T('detail.notFound'))).toBeVisible();
-  await page.getByRole('button', { name: `← ${T('detail.back')}` }).click();
+  await page.getByRole('button', { name: T('detail.back'), exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: T('title') })).toBeVisible();
 });
 
@@ -265,10 +269,20 @@ test('icons: wrong type and size are refused on the spot, a saved icon can be re
 
   await page.getByRole('button', { name: T('identity.iconRemove') }).click();
   await expect(page.getByText(T('identity.iconWillRemove'))).toBeVisible();
+  // the Remove button is gone: focus moves to the one that chooses a file
+  await expect(page.getByRole('button', { name: T('identity.iconChoose') })).toBeFocused();
+  // a refused file does not hide what the draft will do
+  await input.setInputFiles({
+    name: 'a.gif',
+    mimeType: 'image/gif',
+    buffer: Buffer.from('GIF89a'),
+  });
+  await expect(page.getByText(T('identity.iconType'))).toBeVisible();
+  await expect(page.getByText(T('identity.iconWillRemove'))).toBeVisible();
   await page.getByRole('button', { name: W('save'), exact: true }).click();
   await expect(page.getByText(T('detail.saved', { name: 'Shop site' }))).toBeVisible();
+  // only the icon changed: the fields are not saved again
   expect(writes.map((write) => `${write.method} ${write.path}`)).toEqual([
-    `PUT /${WIDGET_ID}`,
     `DELETE /${WIDGET_ID}/icon`,
   ]);
   await expect(page.locator('main img')).toHaveCount(0);
@@ -324,6 +338,24 @@ test('LINE: a duplicate Channel ID and a duplicate bot each show under their own
   data.failWrite = { status: 409, body: { code: 'CHANNEL_LIMIT_REACHED' } };
   await page.getByRole('button', { name: T('detail.create') }).click();
   await expect(page.getByRole('alert').filter({ hasText: T('detail.limitReached') })).toBeVisible();
+});
+
+test('a name with a line break says so instead of "too long"', async ({ page }) => {
+  await mockChannels(page, state());
+  await page.goto(`${LIST}&type=webchat&new=1`);
+  await page.getByRole('textbox', { name: T('identity.name') }).fill('Shop\u0007site');
+  await page.getByRole('button', { name: T('detail.create') }).click();
+  await expect(page.getByText(T('identity.nameInvalid'))).toBeVisible();
+  await expect(page.getByText(T('identity.nameTooLong', { limit: 60 }))).toHaveCount(0);
+});
+
+test('a Supervisor who opens the create address lands on the list', async ({ page }) => {
+  await mockChannels(page, state({ canEdit: false }));
+  await page.goto(`${LIST}&type=webchat&new=1`);
+  await expect(page.getByRole('heading', { level: 1, name: T('title') })).toBeVisible();
+  await expect(page).not.toHaveURL(/new=1/);
+  await page.goBack();
+  await expect(page).not.toHaveURL(/new=1/);
 });
 
 test('empty list: Admin gets the add button, Supervisor the explanation', async ({ page }) => {

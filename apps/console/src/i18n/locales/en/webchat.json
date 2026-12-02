@@ -28,7 +28,8 @@
     "queueHint": "Ready agents in this queue receive chats (one queue for now)",
     "idle": "Close when the customer is silent (minutes)",
     "idleHint": "1–60 minutes, counted from the Agent's latest message the customer has not answered",
-    "capacityMoved": "Set chats per Agent on the Customer channels page; it applies to every channel."
+    "capacityMoved": "Chats per Agent is one number for every channel.",
+    "capacityLink": "Set it on the customer channels page"
   },
   "origins": {
     "title": "Allowed domains",

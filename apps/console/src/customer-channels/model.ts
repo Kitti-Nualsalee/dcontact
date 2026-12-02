@@ -24,9 +24,16 @@ export function checkIconFile(file: Pick<File, 'type' | 'size'>): IconCheck {
   return { ok: true };
 }
 
+/** the characters the server refuses in a name: control characters, line separators and lone surrogates */
+/* eslint-disable no-control-regex */
+const NAME_FORBIDDEN =
+  /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
+/* eslint-enable no-control-regex */
+
 export function nameError(name: string): string | undefined {
   const trimmed = name.trim();
   if (!trimmed) return 'identity.nameRequired';
+  if (NAME_FORBIDDEN.test(trimmed)) return 'identity.nameInvalid';
   if ([...trimmed].length > NAME_MAX) return 'identity.nameTooLong';
   return undefined;
 }

@@ -17,6 +17,7 @@ import {
   toastQueue,
 } from '@d-contact/ui-react';
 import { useShellTokens } from '../shell/tokens.js';
+import { BackButton } from '../customer-channels/back-button.js';
 import { ChannelIcon } from '../customer-channels/channel-icon.js';
 import { ChannelApiError } from '../customer-channels/http.js';
 import { IdentityCard } from '../customer-channels/identity-card.js';
@@ -38,6 +39,7 @@ import {
   draftFrom,
   embedSnippet,
   enableRequirements,
+  fieldsDirty,
   isDirty,
   previewUrl,
   resolveApiBase,
@@ -77,6 +79,7 @@ export function WebchatSettingsPage({
   id,
   onSaved,
   onBack,
+  onNotAllowed,
   onSignIn,
 }: {
   api: WebchatApi;
@@ -85,6 +88,8 @@ export function WebchatSettingsPage({
   /** after the first save creates the widget, so the address can name it */
   onSaved(id: string): void;
   onBack(): void;
+  /** the create form was opened by someone who cannot add channels */
+  onNotAllowed(): void;
   /** base URL the Console reaches the API with; the embed code must use the one visitors can reach */
   apiBaseUrl: string;
   onSignIn?: () => void;
@@ -111,6 +116,8 @@ export function WebchatSettingsPage({
   const [channelId, setChannelId] = useState(id);
   const [iconError, setIconError] = useState<{ key: string; size?: number }>();
   const [leaving, setLeaving] = useState(false);
+  // made once per create form: a create retried after its answer was lost finds the widget it made
+  const [createId] = useState(() => crypto.randomUUID());
   const heading = useRef<HTMLHeadingElement>(null);
   const copiedTimer = useRef<number | undefined>(undefined);
 
@@ -145,8 +152,12 @@ export function WebchatSettingsPage({
   }, [dirty]);
 
   const ready_ = loaded.phase === 'ready';
+  const mayNotCreate = loaded.phase === 'ready' && !channelId && !loaded.settings.canEdit;
   useEffect(() => {
-    if (ready_) heading.current?.focus();
+    if (mayNotCreate) onNotAllowed();
+    else if (ready_) heading.current?.focus();
+    // runs once when the page first shows
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready_]);
 
   const apiBase = useMemo(() => resolveApiBase(apiBaseUrl, window.location.origin), [apiBaseUrl]);
@@ -168,11 +179,7 @@ export function WebchatSettingsPage({
 
   if (loaded.phase === 'failed') {
     const { status } = loaded;
-    const back = (
-      <Button variant="ghost" size="sm" onPress={onBack}>
-        {`← ${tc('detail.back')}`}
-      </Button>
-    );
+    const back = <BackButton label={tc('detail.back')} onPress={onBack} />;
     if (status === 404 || status === 403) {
       const key = status === 404 ? (channelId ? 'notFound' : 'locked') : 'forbidden';
       return (
@@ -298,7 +305,7 @@ export function WebchatSettingsPage({
   };
 
   const save = async () => {
-    // the API has no idempotency key: a second create while one is running would add a second widget
+    // one save at a time; a create sent twice carries the same id, so the server makes one widget
     if (pending) return;
     setAttempted(true);
     setFailure(undefined);
@@ -312,9 +319,13 @@ export function WebchatSettingsPage({
     setPending(true);
     try {
       const fields = saveInput(draft);
-      let saved = widget
-        ? await api.save(widget.id, { ...fields, expectedRevision: widget.revision })
-        : await api.create(fields);
+      // an icon alone changes nothing in the fields: it goes straight to its own call
+      const iconOnly = !!widget && draft.icon.kind !== 'keep' && !fieldsDirty(draft, base);
+      let saved: WebchatSettings = iconOnly
+        ? { ...settings, widget }
+        : widget
+          ? await api.save(widget.id, { ...fields, expectedRevision: widget.revision })
+          : await api.create({ ...fields, id: createId });
       const created = !widget;
       let next: WebchatSettings = saved;
       let nextIcon: IconDraft = KEEP_ICON;
@@ -422,9 +433,7 @@ export function WebchatSettingsPage({
   return (
     <main className="wc" aria-labelledby={headingId}>
       <header className="cc-detail-head">
-        <Button variant="ghost" size="sm" isDisabled={pending} onPress={leave}>
-          {`← ${tc('detail.back')}`}
-        </Button>
+        <BackButton label={tc('detail.back')} isDisabled={pending} onPress={leave} />
         <h1 id={headingId} ref={heading} tabIndex={-1} className="cc-detail-head__title">
           {widget ? (
             <>
@@ -550,9 +559,9 @@ export function WebchatSettingsPage({
             </div>
             <p className="wc__sub">
               {t('routing.capacityMoved')}{' '}
-              <Button variant="ghost" size="sm" isDisabled={pending} onPress={leave}>
-                {tc('detail.back')}
-              </Button>
+              <button type="button" className="cc__inline-link" disabled={pending} onClick={leave}>
+                {t('routing.capacityLink')}
+              </button>
             </p>
           </section>
 

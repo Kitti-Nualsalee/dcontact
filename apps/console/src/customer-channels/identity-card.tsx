@@ -3,7 +3,7 @@
  *
  * the icon is part of the form draft: choosing a file only stages it, and the page uploads it after the fields are saved
  */
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import { Button, FileTrigger, TextField } from '@d-contact/ui-react';
 import { ChannelIcon, type ChannelIconSource, type ChannelIdentity } from './channel-icon.js';
@@ -45,11 +45,33 @@ export function IdentityCard({
   const t = translate as unknown as (key: string, options?: Record<string, unknown>) => string;
   const headingId = useId();
   const hintId = useId();
+  const errorId = useId();
+  const buttons = useRef<HTMLDivElement>(null);
   const staged = icon.kind === 'staged' ? icon.file : undefined;
-  const preview = useMemo(() => (staged ? URL.createObjectURL(staged) : undefined), [staged]);
-  useEffect(() => () => (preview ? URL.revokeObjectURL(preview) : undefined), [preview]);
+  // the object URL is made and revoked by the effect, so a render that React throws away leaks nothing
+  const [preview, setPreview] = useState<string>();
+  useEffect(() => {
+    if (!staged) {
+      setPreview(undefined);
+      return;
+    }
+    const url = URL.createObjectURL(staged);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [staged]);
   const [fileName, setFileName] = useState<string>();
   const showsImage = icon.kind === 'staged' || (icon.kind === 'keep' && savedIcon.hasIcon);
+  // what the draft will do when saved stays visible next to an error; the how-to is for people who can edit
+  const status = staged
+    ? t('identity.iconStaged', { file: fileName ?? staged.name })
+    : icon.kind === 'remove'
+      ? t('identity.iconWillRemove')
+      : canEdit
+        ? t('identity.iconHint')
+        : undefined;
+  const describedBy =
+    [status ? hintId : undefined, iconError ? errorId : undefined].filter(Boolean).join(' ') ||
+    undefined;
   const source = icon.kind === 'remove' ? { ...savedIcon, hasIcon: false } : savedIcon;
 
   return (
@@ -64,13 +86,16 @@ export function IdentityCard({
           isDisabled={!canEdit || pending}
           isInvalid={!!nameError}
           errorMessage={nameError}
-          description={`${t('identity.nameHint')} · ${t('identity.nameCount', { count: [...displayName.trim()].length, limit: NAME_MAX })}`}
+          description={t('identity.nameHint', {
+            count: [...displayName.trim()].length,
+            limit: NAME_MAX,
+          })}
           autoComplete="off"
         />
       </div>
       <div className="cc-identity__icon" role="group" aria-labelledby={`${headingId}-icon`}>
         <p id={`${headingId}-icon`} className="cc-identity__label">
-          {t('identity.icon')} <span>{t('identity.optional')}</span>
+          {t('identity.icon')} {canEdit ? <span>{t('identity.optional')}</span> : null}
         </p>
         <div className="cc-identity__row">
           <ChannelIcon
@@ -81,7 +106,7 @@ export function IdentityCard({
             preview={preview}
           />
           {canEdit ? (
-            <div className="cc-identity__buttons">
+            <div className="cc-identity__buttons" ref={buttons}>
               <FileTrigger
                 acceptedFileTypes={['image/png', 'image/jpeg', 'image/webp']}
                 onSelect={(files) => {
@@ -97,7 +122,7 @@ export function IdentityCard({
                   onIconChange({ kind: 'staged', file });
                 }}
               >
-                <Button isDisabled={pending} aria-describedby={hintId}>
+                <Button isDisabled={pending} aria-describedby={describedBy}>
                   {showsImage ? t('identity.iconChange') : t('identity.iconChoose')}
                 </Button>
               </FileTrigger>
@@ -105,10 +130,12 @@ export function IdentityCard({
                 <Button
                   variant="ghost"
                   isDisabled={pending}
-                  aria-describedby={hintId}
+                  aria-describedby={describedBy}
                   onPress={() => {
                     onIconError(undefined);
                     onIconChange(afterRemove(icon, savedIcon.hasIcon));
+                    // this button is gone once the icon is removed: focus moves to the one that chooses a file
+                    window.setTimeout(() => buttons.current?.querySelector('button')?.focus(), 0);
                   }}
                 >
                   {t('identity.iconRemove')}
@@ -117,19 +144,16 @@ export function IdentityCard({
             </div>
           ) : null}
         </div>
-        <p
-          id={hintId}
-          className="cc-identity__hint"
-          data-invalid={iconError ? 'true' : undefined}
-          role={iconError ? 'alert' : undefined}
-        >
-          {iconError ??
-            (staged
-              ? t('identity.iconStaged', { file: fileName ?? staged.name })
-              : icon.kind === 'remove'
-                ? t('identity.iconWillRemove')
-                : t('identity.iconHint'))}
-        </p>
+        {status ? (
+          <p id={hintId} className="cc-identity__hint">
+            {status}
+          </p>
+        ) : null}
+        {iconError ? (
+          <p id={errorId} className="cc-identity__hint" data-invalid="true" role="alert">
+            {iconError}
+          </p>
+        ) : null}
       </div>
     </section>
   );

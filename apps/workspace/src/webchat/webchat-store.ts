@@ -104,7 +104,34 @@ export class WebchatStore {
   /** offers this Agent accepted, so their disappearance is not reported as missed */
   private readonly accepted = new Set<string>();
 
+  /** the icon of each channel as last read: one request per version, and a failed read is not kept */
+  private readonly icons = new Map<
+    string,
+    { version: string | null; blob: Promise<Blob | null> }
+  >();
+
   constructor(private readonly deps: WebchatStoreDeps) {}
+
+  /** The icon image of a channel at this version; null when it has none. */
+  channelIcon(
+    channel: WebchatChannel,
+    channelId: string,
+    version: string | null,
+  ): Promise<Blob | null> {
+    const read = this.deps.api.channelIcon;
+    if (!read) return Promise.resolve(null);
+    const key = `${channel}:${channelId}`;
+    const held = this.icons.get(key);
+    if (held && held.version === version) return held.blob;
+    // a new version replaces the old one, so the map holds one image per channel
+    const blob = read.call(this.deps.api, channel, channelId, version);
+    const entry = { version, blob };
+    this.icons.set(key, entry);
+    blob.catch(() => {
+      if (this.icons.get(key) === entry) this.icons.delete(key);
+    });
+    return blob;
+  }
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);

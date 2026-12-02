@@ -576,6 +576,10 @@ test("each chat closes by its own widget's timeout, shows its channel name, and 
       ['Slow site', slow.id, false],
     ].sort(),
   );
+  // the icon version travels with each chat, so the Workspace can tell a changed icon from a cached one
+  const versions = new Map(held.chats.map((chat) => [chat.channelId, chat.channelIconUpdatedAt]));
+  assert.equal(versions.get(slow.id!), null);
+  assert.match(versions.get(quick.id!)!, /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(
     await owner.interaction.count({ where: { tenantId: f.tenantId, state: 'QUEUED' } }),
     1,
@@ -713,4 +717,119 @@ test('one bot is one Official Account, and a tenant has at most 50 channels of a
     ),
     code('CHANNEL_LIMIT_REACHED'),
   );
+});
+
+test('a create retried with the same client id returns the channel it made and makes no second one', async () => {
+  const f = await fixture();
+  const other = await fixture();
+  const id = randomUUID();
+  let replays = 0;
+  const first = await createWebchatWidget(
+    application,
+    f.admin,
+    f.widgetBody({ id }),
+    'test',
+    () => replays++,
+  );
+  assert.equal(first.widget.id, id);
+  assert.equal(replays, 0);
+  // the retry may even differ in its body: the widget that exists is what comes back
+  const again = await createWebchatWidget(
+    application,
+    f.admin,
+    f.widgetBody({ id, displayName: 'Changed' }),
+    'test',
+    () => replays++,
+  );
+  assert.equal(replays, 1);
+  assert.equal(again.widget.id, id);
+  assert.equal(again.widget.displayName, 'Shop site');
+  assert.equal(await owner.webchatWidget.count({ where: { tenantId: f.tenantId } }), 1);
+  assert.equal(await owner.webchatWidgetAuditEvent.count({ where: { tenantId: f.tenantId } }), 1);
+  // a Supervisor cannot read a widget through a create
+  await assert.rejects(
+    createWebchatWidget(application, f.supervisor, f.widgetBody({ id }), 'test'),
+    code('FORBIDDEN'),
+  );
+  // the key is (tenant, id): the same id in another tenant is another widget and shows nothing of the first
+  const foreign = await createWebchatWidget(
+    application,
+    other.admin,
+    other.widgetBody({ id, displayName: 'Other tenant' }),
+    'test',
+    () => replays++,
+  );
+  assert.equal(replays, 1);
+  assert.equal(foreign.widget.displayName, 'Other tenant');
+  assert.equal(foreign.tenantId, other.tenantId);
+  assert.equal(await owner.webchatWidget.count({ where: { id } }), 2);
+  for (const bad of ['', 'nope', 5, null])
+    await assert.rejects(
+      createWebchatWidget(application, f.admin, f.widgetBody({ id: bad }), 'test'),
+      code('VALIDATION_FAILED'),
+    );
+
+  // LINE: the secrets are not checked with LINE again on the retry
+  let botCalls = 0;
+  const counting = {
+    box,
+    client: {
+      botInfo: async (token: string) => {
+        botCalls++;
+        return client.botInfo(token);
+      },
+    } as unknown as LineChatClient,
+  };
+  const lineId = randomUUID();
+  let lineReplays = 0;
+  const line = await createLineChannel(
+    application,
+    counting,
+    f.admin,
+    f.lineBody({ id: lineId }),
+    'test',
+    () => lineReplays++,
+  );
+  assert.equal(line.channel.id, lineId);
+  assert.equal(botCalls, 1);
+  const lineAgain = await createLineChannel(
+    application,
+    counting,
+    f.admin,
+    f.lineBody({ id: lineId }),
+    'test',
+    () => lineReplays++,
+  );
+  assert.equal(lineReplays, 1);
+  assert.equal(botCalls, 1);
+  assert.equal(lineAgain.channel.id, lineId);
+  assert.equal(await owner.lineChannel.count({ where: { tenantId: f.tenantId } }), 1);
+  await assert.rejects(
+    createLineChannel(application, counting, f.supervisor, f.lineBody({ id: lineId }), 'test'),
+    code('FORBIDDEN'),
+  );
+  // two retries at once make one channel
+  const raceId = randomUUID();
+  await Promise.all(
+    [0, 1].map(() =>
+      createLineChannel(
+        application,
+        counting,
+        f.admin,
+        f.lineBody({ id: raceId, lineChannelId: '1650000099', accessToken: tokenOf(9) }),
+        'test',
+      ),
+    ),
+  );
+  assert.equal(await owner.lineChannel.count({ where: { tenantId: f.tenantId, id: raceId } }), 1);
+  // the same id in another tenant is another channel
+  const foreignLine = await createLineChannel(
+    application,
+    counting,
+    other.admin,
+    other.lineBody({ id: lineId }),
+    'test',
+  );
+  assert.equal(foreignLine.channel.id, lineId);
+  assert.equal(await owner.lineChannel.count({ where: { id: lineId } }), 2);
 });

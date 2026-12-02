@@ -141,7 +141,7 @@ export function parseWebchatWidgetInput(body: unknown, mode: WebchatWidgetInputM
   const input = body as Record<string, unknown>;
   const allowed = [
     ...KEYS,
-    ...(mode === 'create' ? [] : ['expectedRevision']),
+    ...(mode === 'create' ? ['id'] : ['expectedRevision']),
     ...(mode === 'legacy' ? ['maxChatsPerAgent'] : []),
   ];
   const unknownKey = Object.keys(input).find((key) => !allowed.includes(key));
@@ -168,6 +168,11 @@ export function parseWebchatWidgetInput(body: unknown, mode: WebchatWidgetInputM
   if (settings.enabled && !settings.queueId) throw invalid('queueId');
   if (settings.enabled && settings.allowedOrigins.length === 0) throw invalid('allowedOrigins');
   return {
+    // a client-generated id lets a create that was retried after its answer was lost find the first one
+    clientId:
+      mode === 'create' && input.id !== undefined
+        ? webchatUuid(input.id, 'VALIDATION_FAILED')
+        : undefined,
     expectedRevision:
       mode === 'create' ? 0 : integer(input.expectedRevision, 'expectedRevision', 0, 2_147_483_647),
     settings,
@@ -317,6 +322,7 @@ async function persist(
   current: WidgetRow | null,
   settings: Omit<WebchatWidgetSettings, 'displayName'> & { displayName?: string | undefined },
   correlationId: string,
+  newId?: string,
 ) {
   await checkQueue(tx, actor.tenantId, settings.queueId);
   const before = current ? view(current) : null;
@@ -337,7 +343,12 @@ async function persist(
         select: WIDGET_SELECT,
       })
     : await tx.webchatWidget.create({
-        data: { tenantId: actor.tenantId, ...data, updatedByUserId: actor.userId },
+        data: {
+          tenantId: actor.tenantId,
+          ...(newId ? { id: newId } : {}),
+          ...data,
+          updatedByUserId: actor.userId,
+        },
         select: WIDGET_SELECT,
       });
   await audit(tx, actor, saved, before, current ? 'UPDATED' : 'CREATED', correlationId);
@@ -392,21 +403,37 @@ async function audit(
   });
 }
 
-/** #1095 adds a widget to the tenant. */
+/**
+ * #1095 adds a widget to the tenant. With a client-generated `id`, a widget of this tenant that already has
+ * it is returned as it is (`onReplay` is called) and nothing is created, so a create retried after its
+ * answer was lost does not make a second widget. The key is (tenant, id): the same id in another tenant is
+ * another row that this tenant never sees, so the id cannot reach across tenants.
+ */
 export async function createWebchatWidget(
   database: PrismaClient,
   actor: Actor,
   body: unknown,
   correlationId: string,
+  onReplay?: () => void,
 ) {
-  const { settings } = parseWebchatWidgetInput(body, 'create');
+  const { settings, clientId } = parseWebchatWidgetInput(body, 'create');
   return withTenantDatabaseTransaction(database, actor.tenantId, async (tx) => {
     await requireAdmin(tx, actor);
     await tx.$executeRaw(
       Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey(actor.tenantId)}, 0))`,
     );
+    if (clientId) {
+      const existing = await tx.webchatWidget.findFirst({
+        where: { tenantId: actor.tenantId, id: clientId },
+        select: WIDGET_SELECT,
+      });
+      if (existing) {
+        onReplay?.();
+        return detail(tx, actor, true, existing);
+      }
+    }
     checkChannelLimit(await tx.webchatWidget.count({ where: { tenantId: actor.tenantId } }));
-    const saved = await persist(tx, actor, null, settings, correlationId);
+    const saved = await persist(tx, actor, null, settings, correlationId, clientId);
     return detail(tx, actor, true, saved);
   });
 }

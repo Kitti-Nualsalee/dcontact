@@ -88,6 +88,8 @@ export interface WebchatAgentChat {
   channelName: string;
   /** #1095 the channel has an icon (GET workspace/agent/webchat/channels/{webchat|line}/{channelId}/icon) */
   channelHasIcon: boolean;
+  /** #1095 changes whenever the channel's icon does; null without an icon. Put it in the icon URL to bust a cache */
+  channelIconUpdatedAt: string | null;
   queueName: string | null;
   queuedAt: string;
   offerExpiresAt: string | null;
@@ -138,6 +140,13 @@ export function messageView(row: {
   // a visitor message is stored as `<session>:<client id>`
   const clientId = row.providerMessageId?.split(':')[1];
   return { ...base, from: 'visitor', text: row.body, ...(clientId ? { clientId } : {}) };
+}
+
+/** the icon version a chat carries: the moment the icon was set, null when the channel has none */
+function channelIconVersion(
+  row: { iconMime: string | null; iconUpdatedAt: Date | null } | undefined,
+): string | null {
+  return row?.iconMime ? (row.iconUpdatedAt?.toISOString() ?? null) : null;
 }
 
 function cursorDate(value: unknown): Date | undefined {
@@ -746,7 +755,13 @@ export class WebchatService {
         (
           await tx.webchatWidget.findMany({
             where: { tenantId, id: { in: [...new Set(sessions.map((row) => row.widgetId))] } },
-            select: { id: true, displayName: true, iconMime: true, idleTimeoutSec: true },
+            select: {
+              id: true,
+              displayName: true,
+              iconMime: true,
+              iconUpdatedAt: true,
+              idleTimeoutSec: true,
+            },
           })
         ).map((row) => [row.id, row]),
       );
@@ -758,6 +773,7 @@ export class WebchatService {
               id: true,
               displayName: true,
               iconMime: true,
+              iconUpdatedAt: true,
               botName: true,
               idleTimeoutSec: true,
             },
@@ -801,6 +817,7 @@ export class WebchatService {
           channelName:
             (line ? lineChannel?.displayName : widget?.displayName) ?? (line ? 'LINE' : 'Web Chat'),
           channelHasIcon: ((line ? lineChannel?.iconMime : widget?.iconMime) ?? null) !== null,
+          channelIconUpdatedAt: channelIconVersion(line ? lineChannel : widget),
           queueName: interaction.queue?.name ?? null,
           queuedAt: interaction.queuedAt.toISOString(),
           offerExpiresAt: interaction.offerExpiresAt?.toISOString() ?? null,

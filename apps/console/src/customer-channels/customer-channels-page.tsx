@@ -78,9 +78,10 @@ export function CustomerChannelsPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const go = useCallback((next: ChannelRoute) => {
+  const go = useCallback((next: ChannelRoute, replace = false) => {
     const url = routeUrl(new URL(window.location.href), next);
-    if (url.href !== window.location.href) window.history.pushState(null, '', url);
+    if (url.href !== window.location.href)
+      window.history[replace ? 'replaceState' : 'pushState'](null, '', url);
     setRoute((current) => (sameRoute(current, next) ? current : next));
     setMountKey((key) => key + 1);
   }, []);
@@ -105,6 +106,7 @@ export function CustomerChannelsPage({
           setRoute({ kind: 'detail', type: type.slug, id });
         }}
         onBack={() => go({ kind: 'list' })}
+        onNotAllowed={() => go({ kind: 'list' }, true)}
       />
     );
   }
@@ -222,28 +224,38 @@ function ChannelList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
 
-  if (!view) {
-    return (
-      <main className="cc" aria-busy="true">
-        <p role="status" className="cc__sr">
-          {t('loading')}
-        </p>
-        <div className="cc__skeleton" aria-hidden="true">
-          <span className="cc__skeleton-line" />
-          <span className="cc__skeleton-row" />
-          <span className="cc__skeleton-row" />
-          <span className="cc__skeleton-row" />
-          <span className="cc__skeleton-block" />
-        </div>
-      </main>
-    );
-  }
-
   const title = (
     <h1 id={headingId} ref={heading} tabIndex={-1} className="cc__title">
       {t('title')}
     </h1>
   );
+
+  if (!view) {
+    // the heading and the capacity card are drawn at once; only the rows wait, inside the card they will fill
+    return (
+      <main className="cc" aria-labelledby={headingId} aria-busy="true">
+        <header className="cc__header">
+          <div>
+            {title}
+            <p className="cc__lead">{t('description')}</p>
+          </div>
+        </header>
+        <section className="cc__card" aria-label={t('loading')}>
+          <p role="status" className="cc__sr">
+            {t('loading')}
+          </p>
+          <div className="cc__skeleton" aria-hidden="true">
+            <span className="cc__skeleton-line" />
+            <span className="cc__skeleton-row" />
+            <span className="cc__skeleton-row" />
+            <span className="cc__skeleton-row" />
+          </div>
+        </section>
+        <CapacityCard key="capacity" api={chatSettings} />
+      </main>
+    );
+  }
+
   const unauthorized = view.failed.some((entry) => entry.result.status === 401);
   const retry = (
     <Button size="sm" onPress={() => void load()}>
@@ -386,17 +398,23 @@ function ChannelList({
               }}
             >
               <TableHeader>
-                <Column isRowHeader>{t('columns.name')}</Column>
-                <Column>{t('columns.type')}</Column>
-                <Column>{t('columns.status')}</Column>
-                <Column>{t('columns.queue')}</Column>
-                <Column>{t('columns.target')}</Column>
+                <Column isRowHeader className="cc__col cc__col--name">
+                  {t('columns.name')}
+                </Column>
+                <Column className="cc__col cc__col--type">{t('columns.type')}</Column>
+                <Column className="cc__col cc__col--status">{t('columns.status')}</Column>
+                <Column className="cc__col cc__col--queue">{t('columns.queue')}</Column>
+                <Column className="cc__col cc__col--target">{t('columns.target')}</Column>
               </TableHeader>
               <TableBody>
                 {rows.map((row) => {
                   const type = types.find((candidate) => candidate.slug === row.type)!;
                   const queue = row.queueName ?? t('noQueue');
                   const target = t(row.target.key, row.target.values);
+                  // "no domains yet" and "not connected" are empty states, drawn like "no queue yet"
+                  const placeholder =
+                    row.target.key === 'target.noOrigin' ||
+                    row.target.key === 'target.notConnected';
                   return (
                     <Row key={`${row.type}:${row.id}`} id={`${row.type}:${row.id}`}>
                       <Cell>
@@ -437,7 +455,10 @@ function ChannelList({
                         </span>
                       </Cell>
                       <Cell>
-                        <span className="cc__cut" title={target}>
+                        <span
+                          className={placeholder ? 'cc__cut cc__muted' : 'cc__cut'}
+                          title={target}
+                        >
                           {target}
                         </span>
                       </Cell>
@@ -450,7 +471,7 @@ function ChannelList({
         </section>
       ) : null}
 
-      <CapacityCard api={chatSettings} />
+      <CapacityCard key="capacity" api={chatSettings} />
     </main>
   );
 }

@@ -67,7 +67,7 @@ tenant เพิ่ม OA ได้หลายตัว แต่ละตั�
 | Method และ path | สิทธิ์ | หน้าที่ |
 | --- | --- | --- |
 | `GET /api/v1/line/channels` | Admin, Supervisor | รายการ: `channels[]` มี `id`, `displayName`, `botName`, `enabled`, `queueId`, `queueName`, `lineChannelId`, `hasIcon`, `iconUpdatedAt`, `revision`, `updatedAt` และสถานะ secret/token (ไม่มีค่าลับ) |
-| `POST /api/v1/line/channels` | Admin | สร้าง ตอบ 201 ต้องมี `displayName` ถ้า `enabled` ต้องส่ง `channelSecret` และ `accessToken` เหมือนเดิม |
+| `POST /api/v1/line/channels` | Admin | สร้าง ตอบ 201 ต้องมี `displayName` ถ้า `enabled` ต้องส่ง `channelSecret` และ `accessToken` เหมือนเดิม ส่ง `id` (uuid ที่ client สร้าง) เพิ่มได้: ถ้า tenant นี้มีช่องทางที่ `id` นั้นอยู่แล้ว ตอบ 200 พร้อมช่องทางเดิมโดยไม่ตรวจ secret/token กับ LINE ซ้ำและไม่สร้างใหม่ |
 | `GET/PUT /api/v1/line/channels/:id` | อ่าน Admin/Supervisor, แก้ Admin | PUT ต้องส่ง `expectedRevision` เว้น secret/token ไว้เพื่อใช้ค่าเดิม |
 | `PUT/DELETE/GET /api/v1/line/channels/:id/icon` | Admin (GET: Admin, Supervisor) | เหมือน icon ของ widget ใน [Web Chat](webchat.md) |
 
@@ -99,4 +99,4 @@ tenant เพิ่ม OA ได้หลายตัว แต่ละตั�
 
 บน Solo ตัวจำลองรันเป็น container หลัง profile `line-sim` วิธีเปิดอยู่ใน [solo-uat.md](solo-uat.md#line-แชท-1054)
 
-ชุดทดลองทั้งเส้นบน stack จริง: `pnpm exec playwright test -c playwright.webchat-trial.config.ts e2e-real/line-trial.spec.ts` ใน `apps/workspace` (stack ต้องเปิดด้วย `LINE_CHAT=on`) ครอบคลุมตั้งค่าใน Console → ตอบอัตโนมัติ → Agent รับและตอบ (push) → สติกเกอร์ → push ที่ LINE ปฏิเสธ → บันทึกผล → งานใหม่ของลูกค้าเดิม → ประวัติของทีม
+ชุดทดลองทั้งเส้นบน stack จริง: `pnpm exec playwright test -c playwright.webchat-trial.config.ts e2e-real/line-trial.spec.ts` ใน `apps/workspace` (stack ต้องเปิดด้วย `LINE_CHAT=on`) ครอบคลุมเปิดหน้า ช่องทางลูกค้าใน Console แล้วตั้งค่า LINE channel แรกของ tenant (ถ้ายังไม่มีจะเพิ่มใหม่) → ตอบอัตโนมัติ → Agent รับและตอบ (push) → สติกเกอร์ → push ที่ LINE ปฏิเสธ → บันทึกผล → งานใหม่ของลูกค้าเดิม → ประวัติของทีม

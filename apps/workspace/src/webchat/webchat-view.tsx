@@ -57,7 +57,6 @@ export function useWebchat(options: {
   submitWrapup?: (intent: WrapupIntentV1) => Promise<WrapupResultV1>;
 }): { store: WebchatStore; state: WebchatState } | undefined {
   const { api, enabled, submitWrapup } = options;
-  readIcon = api?.channelIcon?.bind(api);
   const store = useMemo(
     () =>
       enabled && api && submitWrapup
@@ -100,40 +99,55 @@ function useVisitorName() {
     channel === 'LINE' ? label : t('chat.visitor', { code: label });
 }
 
-/** Reads a channel's icon once per channel: the image needs the Agent's token, so it is fetched and shown from an object URL. */
-let readIcon: WebchatApi['channelIcon'];
-const iconUrls = new Map<string, Promise<string | null>>();
-
-function useChannelIcon(chat: WebchatChat): string | null {
-  const [url, setUrl] = useState<string | null>(null);
+/**
+ * A channel's icon at its current version. The image needs the Agent's token, so it is read through the
+ * store and shown from an object URL that is revoked when the version changes or the chat goes. `loading`
+ * is true while an icon that exists has not arrived (or failed), so the row can keep its place.
+ */
+function useChannelIcon(
+  store: WebchatStore,
+  chat: WebchatChat,
+): { url: string | null; loading: boolean } {
   const { channel, channelId, channelHasIcon } = chat;
+  const version = chat.channelIconUpdatedAt ?? null;
+  const wanted = channelHasIcon && channelId ? `${channel}:${channelId}:${version ?? ''}` : null;
+  const [result, setResult] = useState<{ key: string; url: string | null }>();
   useEffect(() => {
-    if (!channelHasIcon || !channelId || !readIcon) return;
-    const key = `${channel}:${channelId}`;
-    let cached = iconUrls.get(key);
-    if (!cached) {
-      cached = readIcon(channel, channelId)
-        .then((blob) => (blob ? URL.createObjectURL(blob) : null))
-        .catch(() => null);
-      iconUrls.set(key, cached);
-    }
+    if (!wanted || !channelId) return;
     let live = true;
-    void cached.then((value) => live && setUrl(value));
+    let created: string | undefined;
+    store
+      .channelIcon(channel, channelId, version)
+      .then((blob) => {
+        if (!live) return;
+        created = blob ? URL.createObjectURL(blob) : undefined;
+        setResult({ key: wanted, url: created ?? null });
+      })
+      // a failed read leaves the tile out; the next refresh of the list asks again
+      .catch(() => live && setResult({ key: wanted, url: null }));
     return () => {
       live = false;
+      if (created) URL.revokeObjectURL(created);
     };
-  }, [channel, channelId, channelHasIcon]);
-  return url;
+  }, [store, channel, channelId, version, wanted]);
+  // what was read for another version or channel is not shown
+  const current = result && result.key === wanted ? result : undefined;
+  return { url: wanted ? (current?.url ?? null) : null, loading: !!wanted && !current };
 }
 
 /** #1095: the name the Admin gave the channel, with its icon when it has one; nothing for a chat from before channels had names. */
-function ChannelName({ chat }: { chat: WebchatChat }) {
-  const icon = useChannelIcon(chat);
+function ChannelName({ store, chat }: { store: WebchatStore; chat: WebchatChat }) {
+  const icon = useChannelIcon(store, chat);
   if (!chat.channelName) return null;
   return (
     <span className="aw-channel-name" title={chat.channelName}>
-      {icon ? <img className="aw-channel-icon" src={icon} alt="" /> : null}
-      {chat.channelName}
+      {icon.url ? (
+        <img className="aw-channel-icon" src={icon.url} alt="" />
+      ) : icon.loading ? (
+        // the place of the icon is kept while it loads, so the name does not move when it arrives
+        <span className="aw-channel-icon aw-channel-icon-pending" aria-hidden="true" />
+      ) : null}
+      <span className="aw-channel-name-text">{chat.channelName}</span>
     </span>
   );
 }
@@ -315,11 +329,13 @@ export function WebchatOffers({
 
 /** The Agent's rooms as rows of the work list, in the order they arrived. */
 export function WebchatRows({
+  store,
   state,
   now,
   selectedId,
   onSelect,
 }: {
+  store: WebchatStore;
   state: WebchatState;
   now: number;
   /** null when the main column shows something else (a call, a closed item) */
@@ -378,7 +394,7 @@ export function WebchatRows({
                 </span>
                 <span className="aw-chat-tags">
                   <ChannelBadge channel={chat.channel} />
-                  <ChannelName chat={chat} />
+                  <ChannelName store={store} chat={chat} />
                   <span className="aw-chat-state" data-state={chat.state.toLowerCase()}>
                     {stateLabel}
                   </span>
@@ -658,7 +674,7 @@ export function WebchatRoomView({
       <div className="aw-v3-context">
         <strong className="aw-call-caller">{name}</strong>
         <ChannelBadge channel={chat.channel} />
-        <ChannelName chat={chat} />
+        <ChannelName store={store} chat={chat} />
         <span className="aw-v3-context-meta aw-chat-meta">
           {t('chat.header.meta', {
             queue: chat.queueName ?? t('offer.unknownQueue'),

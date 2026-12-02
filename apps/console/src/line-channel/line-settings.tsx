@@ -18,6 +18,7 @@ import {
   toastQueue,
 } from '@d-contact/ui-react';
 import { useShellTokens } from '../shell/tokens.js';
+import { BackButton } from '../customer-channels/back-button.js';
 import { ChannelIcon } from '../customer-channels/channel-icon.js';
 import { ChannelApiError } from '../customer-channels/http.js';
 import { IdentityCard } from '../customer-channels/identity-card.js';
@@ -36,6 +37,7 @@ import {
   MAX_AUTO_REPLY,
   draftFrom,
   enableRequirements,
+  fieldsDirty,
   hintText,
   isDirty,
   saveInput,
@@ -84,6 +86,7 @@ export function LineSettingsPage({
   id,
   onSaved,
   onBack,
+  onNotAllowed,
   onSignIn,
 }: {
   api: LineApi;
@@ -92,6 +95,8 @@ export function LineSettingsPage({
   /** after the first save creates the channel, so the address can name it */
   onSaved(id: string): void;
   onBack(): void;
+  /** the create form was opened by someone who cannot add channels */
+  onNotAllowed(): void;
   /** base URL the Console reaches the API with; LINE must call the origin the API is served from */
   apiBaseUrl: string;
   onSignIn?: () => void;
@@ -116,6 +121,8 @@ export function LineSettingsPage({
   const [channelId, setChannelId] = useState(id);
   const [iconError, setIconError] = useState<{ key: string; size?: number }>();
   const [leaving, setLeaving] = useState(false);
+  // made once per create form: a create retried after its answer was lost finds the channel it made
+  const [createId] = useState(() => crypto.randomUUID());
   const heading = useRef<HTMLHeadingElement>(null);
   const copiedTimer = useRef<number | undefined>(undefined);
   // focus waits until the form is enabled again: a field that is disabled while saving cannot take focus
@@ -146,8 +153,12 @@ export function LineSettingsPage({
   }, [focusRequest, pending]);
 
   const loadedReady = loaded.phase === 'ready';
+  const mayNotCreate = loaded.phase === 'ready' && !channelId && !loaded.settings.canEdit;
   useEffect(() => {
-    if (loadedReady) heading.current?.focus();
+    if (mayNotCreate) onNotAllowed();
+    else if (loadedReady) heading.current?.focus();
+    // runs once when the page first shows
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadedReady]);
 
   const settings = loaded.phase === 'ready' ? loaded.settings : undefined;
@@ -178,11 +189,7 @@ export function LineSettingsPage({
 
   if (loaded.phase === 'failed') {
     const { status } = loaded;
-    const back = (
-      <Button variant="ghost" size="sm" onPress={onBack}>
-        {`← ${tc('detail.back')}`}
-      </Button>
-    );
+    const back = <BackButton label={tc('detail.back')} onPress={onBack} />;
     if (status === 404 || status === 403) {
       const key = status === 404 ? (channelId ? 'notFound' : 'locked') : 'forbidden';
       return (
@@ -280,7 +287,7 @@ export function LineSettingsPage({
   };
 
   const save = async () => {
-    // the API has no idempotency key: a second create while one is running would add a second channel
+    // one save at a time; a create sent twice carries the same id, so the server makes one channel
     if (pending) return;
     setAttempted(true);
     setFailure(undefined);
@@ -295,9 +302,13 @@ export function LineSettingsPage({
     try {
       const fields = saveInput(draft);
       const created = !channel;
-      let saved = channel
-        ? await api.save(channel.id, { ...fields, expectedRevision: channel.revision })
-        : await api.create(fields);
+      // an icon alone changes nothing in the fields: it goes straight to its own call
+      const iconOnly = !!channel && draft.icon.kind !== 'keep' && !fieldsDirty(draft, base);
+      let saved: LineSettings = iconOnly
+        ? { ...settings, channel }
+        : channel
+          ? await api.save(channel.id, { ...fields, expectedRevision: channel.revision })
+          : await api.create({ ...fields, id: createId });
       let nextIcon: IconDraft = KEEP_ICON;
       if (draft.icon.kind !== 'keep') {
         try {
@@ -508,9 +519,7 @@ export function LineSettingsPage({
   return (
     <main className="lc" aria-labelledby={headingId}>
       <header className="cc-detail-head">
-        <Button variant="ghost" size="sm" isDisabled={pending} onPress={leave}>
-          {`← ${tc('detail.back')}`}
-        </Button>
+        <BackButton label={tc('detail.back')} isDisabled={pending} onPress={leave} />
         <h1 id={headingId} ref={heading} tabIndex={-1} className="cc-detail-head__title">
           {channel ? (
             <>

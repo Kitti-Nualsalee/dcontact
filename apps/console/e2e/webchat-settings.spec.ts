@@ -70,6 +70,7 @@ test('first time: defaults, checklist, and a first save creates the embed code',
 
   await expect(page.getByText(C('detail.created', { name: 'Shop' }))).toBeVisible();
   expect(writes[0]!.body).toEqual({
+    id: expect.stringMatching(/^[0-9a-f-]{36}$/),
     displayName: 'Shop',
     enabled: true,
     queueId: 'q-sales',
@@ -111,6 +112,9 @@ test('the cap is no longer on the form: a hint points to the list instead', asyn
   await page.goto(EDIT);
   await expect(page.getByRole('spinbutton', { name: C('capacity.label') })).toHaveCount(0);
   await expect(page.getByText(T('routing.capacityMoved'))).toBeVisible();
+  // the link has its own wording, so it does not read like the Back button
+  await page.getByRole('button', { name: T('routing.capacityLink') }).click();
+  await expect(page.getByRole('heading', { level: 1, name: C('title') })).toBeVisible();
 });
 
 test('cannot turn on without a domain: errors under the field, a checklist, and nothing is sent', async ({

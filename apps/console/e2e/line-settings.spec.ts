@@ -79,6 +79,7 @@ test('first time: a first save sends the name, secret and token and then shows t
 
   await expect(page.getByText(C('detail.created', { name: 'Shop LINE' }))).toBeVisible();
   expect(writes[0]!.body).toEqual({
+    id: expect.stringMatching(/^[0-9a-f-]{36}$/),
     displayName: 'Shop LINE',
     enabled: true,
     queueId: 'q-line',
