@@ -4,7 +4,7 @@ import { AgentApiError } from '../agent-api-error.js';
 import {
   createVoiceDeviceApi,
   deviceCallActions,
-  deviceReady,
+  deviceReadiness,
   type VoiceDevice,
 } from './device-api.js';
 
@@ -105,19 +105,23 @@ test('call buttons follow the work state and the device', () => {
   assert.deepEqual(deviceCallActions({ state: 'ASSIGNED' }, undefined).accept, false);
 });
 
-test('a device is ready only online, registered and with a microphone', () => {
-  assert.equal(deviceReady(device()), true);
-  assert.equal(deviceReady(device({ online: false })), false);
-  assert.equal(
-    deviceReady(
-      device({ status: { sip: 'REGISTERING', microphone: 'READY', call: 'IDLE', muted: false } }),
+test('readiness names the first thing to fix', () => {
+  assert.deepEqual(deviceReadiness(undefined), { state: 'NONE' });
+  assert.deepEqual(deviceReadiness(device()), { state: 'READY' });
+  assert.deepEqual(deviceReadiness(device({ online: false })), {
+    state: 'NOT_READY',
+    reason: 'OFFLINE',
+  });
+  assert.deepEqual(
+    deviceReadiness(
+      device({ status: { sip: 'REGISTERING', microphone: 'DENIED', call: 'IDLE', muted: false } }),
     ),
-    false,
+    { state: 'NOT_READY', reason: 'SIP' },
   );
-  assert.equal(
-    deviceReady(
+  assert.deepEqual(
+    deviceReadiness(
       device({ status: { sip: 'REGISTERED', microphone: 'DENIED', call: 'IDLE', muted: false } }),
     ),
-    false,
+    { state: 'NOT_READY', reason: 'MICROPHONE' },
   );
 });

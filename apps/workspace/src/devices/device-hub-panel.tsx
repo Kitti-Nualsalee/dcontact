@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
-import { Button } from '@d-contact/ui-react';
+import { Button, Dialog, toastQueue } from '@d-contact/ui-react';
 import { AgentApiError } from '../agent-api-error.js';
 import {
   deviceCallActions,
-  deviceReady,
+  deviceReadiness,
+  type DeviceReadiness,
   type VoiceDevice,
   type VoiceDeviceAction,
   type VoiceDeviceApi,
-  type VoiceDeviceCommandResult,
   type VoiceDeviceList,
 } from './device-api.js';
 import './device-hub.css';
@@ -26,12 +26,15 @@ const KNOWN_ERRORS = [
   'INTERACTION_NOT_RINGING',
   'INTERACTION_NOT_ACTIVE',
 ] as const;
+/** device refusal reasons that have their own message */
+const KNOWN_REFUSALS = ['NO_RINGING_CALL', 'NO_CALL'] as const;
 
-type Message =
+type Problem =
   | { kind: 'error'; code: (typeof KNOWN_ERRORS)[number] | 'GENERIC' }
-  | { kind: 'result'; outcome: VoiceDeviceCommandResult['outcome']; reason?: string };
+  | { kind: 'refused'; reason: (typeof KNOWN_REFUSALS)[number] | 'GENERIC' }
+  | { kind: 'noAck' };
 
-function errorMessage(error: unknown): Message {
+function errorProblem(error: unknown): Problem {
   const code = error instanceof AgentApiError ? error.code : '';
   return {
     kind: 'error',
@@ -49,6 +52,8 @@ export interface DeviceHubPanelProps {
   interaction: { id: string; state: 'ASSIGNED' | 'ACTIVE' | 'WRAPUP' } | null | undefined;
   /** bumps when the Hub says the devices changed */
   revision: number;
+  /** the readiness of the attached device, for the status strip */
+  onReadiness?: (readiness: DeviceReadiness) => void;
 }
 
 /**
@@ -61,12 +66,14 @@ export function DeviceHubPanel({
   enabled,
   interaction,
   revision,
+  onReadiness,
 }: DeviceHubPanelProps) {
   const { t } = useTranslation('dphone');
   const [list, setList] = useState<VoiceDeviceList | null>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState<Message>();
+  const [problem, setProblem] = useState<Problem>();
+  const [revoking, setRevoking] = useState<VoiceDevice>();
   const generation = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -78,6 +85,7 @@ export function DeviceHubPanel({
       setList(next);
       setLoadFailed(false);
     } catch {
+      // keep the last list on screen; the error shows above it
       if (current === generation.current) setLoadFailed(true);
     }
   }, [api]);
@@ -86,43 +94,55 @@ export function DeviceHubPanel({
     void refresh();
   }, [refresh, revision, leaseId]);
 
+  // keeps polling while paused too, so a failed load retries as the message says
   useEffect(() => {
-    if (!enabled) return;
     const timer = setInterval(() => void refresh(), POLL_MS);
     return () => clearInterval(timer);
-  }, [enabled, refresh]);
+  }, [refresh]);
 
   const attached = list?.devices.find((device) => device.attached);
+  const readiness = deviceReadiness(attached);
+  useEffect(() => {
+    onReadiness?.(readiness.state);
+  }, [onReadiness, readiness.state]);
+
   const actions = deviceCallActions(interaction, attached);
   const canChange = Boolean(enabled && leaseId && !interaction && !pending);
+  const muted = Boolean(attached?.status?.muted);
 
-  const run = async (work: () => Promise<Message | undefined>) => {
+  const run = async (work: () => Promise<Problem | undefined>) => {
     setPending(true);
-    setMessage(undefined);
+    setProblem(undefined);
     try {
-      setMessage(await work());
+      setProblem(await work());
     } catch (error) {
-      setMessage(errorMessage(error));
+      setProblem(errorProblem(error));
     } finally {
       setPending(false);
       void refresh();
     }
   };
+  const done = (
+    kind: 'attached' | 'released' | 'revoked' | 'endedByServer' | VoiceDeviceAction,
+  ) => {
+    toastQueue.add({ title: t(`deviceHub.toast.${kind}`), tone: 'success' }, { timeout: 4000 });
+    return undefined;
+  };
 
   const use = (device: VoiceDevice) =>
     run(async () => {
       await api!.attach(leaseId!, device.deviceId, list?.attachedDeviceId ?? null);
-      return undefined;
+      return done('attached');
     });
   const release = () =>
     run(async () => {
       await api!.detach(leaseId!, list!.attachedDeviceId!);
-      return undefined;
+      return done('released');
     });
   const revoke = (device: VoiceDevice) =>
     run(async () => {
       await api!.revoke(device.deviceId);
-      return undefined;
+      return done('revoked');
     });
   const command = (action: VoiceDeviceAction) =>
     run(async () => {
@@ -131,44 +151,61 @@ export function DeviceHubPanel({
         action,
         interactionId: interaction!.id,
       });
-      return { kind: 'result', outcome: result.outcome, reason: result.reason };
+      if (result.outcome === 'APPLIED') return done(action);
+      if (result.outcome === 'ENDED_BY_SERVER') return done('endedByServer');
+      if (result.outcome === 'NO_ACK') return { kind: 'noAck' };
+      return {
+        kind: 'refused',
+        reason: (KNOWN_REFUSALS as readonly string[]).includes(result.reason ?? '')
+          ? (result.reason as (typeof KNOWN_REFUSALS)[number])
+          : 'GENERIC',
+      };
     });
-
-  const readiness = !attached ? 'NONE' : deviceReady(attached) ? 'READY' : 'NOT_READY';
 
   return (
     <article className="aw-panel" aria-label={t('deviceHub.title')} aria-busy={pending}>
       <div className="aw-panel-heading">
         <h2>{t('deviceHub.title')}</h2>
         <span
-          className={`aw-chip ${readiness === 'READY' ? 'aw-chip-success' : 'aw-chip-warning'}`}
+          className={`aw-chip ${readiness.state === 'READY' ? 'aw-chip-success' : 'aw-chip-warning'}`}
         >
-          {t(`deviceHub.readiness.${readiness}`)}
+          {t(`deviceHub.readiness.${readiness.state}`)}
         </span>
       </div>
+      {loadFailed ? (
+        <div className="aw-hub-device-problem" role="alert">
+          <p className="aw-note">{t('deviceHub.loadFailed')}</p>
+          <Button size="sm" onPress={() => void refresh()}>
+            {t('deviceHub.retry')}
+          </Button>
+        </div>
+      ) : null}
       {list === null ? (
         <p className="aw-note">{t('deviceHub.disabled')}</p>
-      ) : loadFailed ? (
-        <p className="aw-note" role="alert">
-          {t('deviceHub.loadFailed')}
-        </p>
       ) : list === undefined ? (
-        <p className="aw-copy">{t('deviceHub.loading')}</p>
+        loadFailed ? null : (
+          <div className="aw-hub-device-skeleton" aria-label={t('deviceHub.loading')} />
+        )
       ) : (
         <>
           <p className="aw-copy">{t('deviceHub.description')}</p>
           {!enabled ? <p className="aw-note">{t('deviceHub.paused')}</p> : null}
+          {attached && readiness.reason ? (
+            <p className="aw-note" role="status">
+              {t(`deviceHub.reason.${readiness.reason}`)}
+            </p>
+          ) : null}
           {list.devices.length === 0 ? (
             <p className="aw-note">{t('deviceHub.empty')}</p>
           ) : (
-            <ul className="aw-device-list" aria-label={t('deviceHub.listLabel')}>
+            <ul className="aw-hub-device-list" aria-label={t('deviceHub.listLabel')}>
               {list.devices.map((device) => (
                 <li
                   key={device.deviceId}
-                  className={`aw-device${device.attached ? ' aw-device-attached' : ''}`}
+                  className={`aw-hub-device${device.attached ? ' aw-hub-device-attached' : ''}`}
                 >
-                  <div className="aw-device-head">
-                    <p className="aw-device-name">{device.label}</p>
+                  <div className="aw-hub-device-head">
+                    <p className="aw-hub-device-name">{device.label}</p>
                     <span className="aw-chip aw-chip-neutral">
                       {t(`deviceHub.kind.${device.kind}`)}
                     </span>
@@ -182,7 +219,7 @@ export function DeviceHubPanel({
                     ) : null}
                   </div>
                   {device.status ? (
-                    <p className="aw-device-meta">
+                    <p className="aw-hub-device-meta">
                       {t('deviceHub.statusLine', {
                         sip: t(`deviceHub.sip.${device.status.sip}`),
                         microphone: t(`deviceHub.microphone.${device.status.microphone}`),
@@ -190,7 +227,7 @@ export function DeviceHubPanel({
                       })}
                     </p>
                   ) : null}
-                  <div className="aw-device-actions">
+                  <div className="aw-hub-device-actions">
                     {device.attached ? (
                       <Button isDisabled={!canChange} onPress={() => void release()}>
                         {t('deviceHub.release')}
@@ -204,7 +241,11 @@ export function DeviceHubPanel({
                         >
                           {t(list.attachedDeviceId ? 'deviceHub.switch' : 'deviceHub.use')}
                         </Button>
-                        <Button isDisabled={pending} onPress={() => void revoke(device)}>
+                        <Button
+                          variant="ghost"
+                          isDisabled={pending}
+                          onPress={() => setRevoking(device)}
+                        >
                           {t('deviceHub.revoke')}
                         </Button>
                       </>
@@ -230,31 +271,60 @@ export function DeviceHubPanel({
                 {t('deviceHub.reject')}
               </Button>
               <Button
+                variant="danger"
                 isDisabled={!enabled || pending || !actions.hangup}
                 onPress={() => void command('hangup')}
               >
                 {t('deviceHub.hangup')}
               </Button>
               <Button
+                aria-pressed={muted}
                 isDisabled={!enabled || pending || !actions.mute}
-                onPress={() => void command(attached?.status?.muted ? 'unmute' : 'mute')}
+                onPress={() => void command(muted ? 'unmute' : 'mute')}
               >
-                {t(attached?.status?.muted ? 'deviceHub.unmute' : 'deviceHub.mute')}
+                {t('deviceHub.mute')}
               </Button>
             </div>
           ) : null}
         </>
       )}
-      <p role="status" aria-live="polite" className="aw-device-meta">
-        {message?.kind === 'result'
-          ? t(`deviceHub.outcome.${message.outcome}`, { reason: message.reason ?? '' })
-          : null}
-      </p>
-      {message?.kind === 'error' ? (
+      {problem ? (
         <p role="alert" className="aw-note">
-          {t(`deviceHub.error.${message.code}`)}
+          {problem.kind === 'error'
+            ? t(`deviceHub.error.${problem.code}`)
+            : problem.kind === 'noAck'
+              ? t('deviceHub.outcome.NO_ACK')
+              : t(`deviceHub.refusal.${problem.reason}`)}
         </p>
       ) : null}
+      <Dialog
+        isOpen={revoking !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setRevoking(undefined);
+        }}
+        role="alertdialog"
+        describedBy="device-hub-revoke-body"
+        title={t('deviceHub.revokeTitle', { label: revoking?.label ?? '' })}
+        footer={(close) => (
+          <>
+            <Button variant="ghost" onPress={close}>
+              {t('deviceHub.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              onPress={() => {
+                const device = revoking;
+                close();
+                if (device) void revoke(device);
+              }}
+            >
+              {t('deviceHub.revokeConfirm')}
+            </Button>
+          </>
+        )}
+      >
+        <p id="device-hub-revoke-body">{t('deviceHub.revokeBody')}</p>
+      </Dialog>
     </article>
   );
 }

@@ -1,5 +1,6 @@
 import { ExternalPhoneControlPanel } from './external-phone-control-panel.js';
 import { DeviceHubPanel } from './devices/device-hub-panel.js';
+import type { DeviceReadiness } from './devices/device-api.js';
 import type { WorkspacePhoneControlMode } from './external-phone-control.js';
 import {
   WORK_CUSTOMER_QUERY_ID,
@@ -362,6 +363,7 @@ function AgentWorkspace({
   );
   const [socketLeaseId, setSocketLeaseId] = useState<string>();
   const [deviceRevision, setDeviceRevision] = useState(0);
+  const [deviceReadiness, setDeviceReadiness] = useState<DeviceReadiness>('NONE');
   const [disconnectedPhoneLease, setDisconnectedPhoneLease] = useState<string>();
   const [customerInvalidation, setCustomerInvalidation] = useState(0);
   const customerLease = useRef<string | undefined>(undefined);
@@ -1648,7 +1650,7 @@ function AgentWorkspace({
   }
 
   const readinessLabel = deviceHubControl
-    ? td('deviceHub.title')
+    ? td(`deviceHub.readiness.${deviceReadiness}`)
     : externalControl
       ? td('external.badge')
       : t(`readiness.${mediaReadiness}`);
@@ -1674,7 +1676,10 @@ function AgentWorkspace({
       </span>
       <span
         className={
-          'aw-chip ' + (mediaReadiness === 'READY' ? 'aw-chip-success' : 'aw-chip-warning')
+          'aw-chip ' +
+          ((deviceHubControl ? deviceReadiness : mediaReadiness) === 'READY'
+            ? 'aw-chip-success'
+            : 'aw-chip-warning')
         }
       >
         {readinessLabel}
@@ -1932,6 +1937,7 @@ function AgentWorkspace({
       enabled={Boolean(sessionReady && ownsWork)}
       interaction={snapshot?.interaction}
       revision={deviceRevision}
+      onReadiness={setDeviceReadiness}
     />
   ) : (
     <ExternalPhoneControlPanel enabled={Boolean(sessionReady && ownsWork && !signOutLosesWork)} />

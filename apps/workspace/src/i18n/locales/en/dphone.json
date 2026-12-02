@@ -108,7 +108,7 @@
     "title": "My D-Phone",
     "description": "Choose the device that carries the audio, then answer or hang up from here. Work state still comes from the system.",
     "loading": "Loading devices…",
-    "loadFailed": "Could not load your devices. Retrying automatically.",
+    "loadFailed": "Could not load your devices. Retrying every 10 seconds, or press Retry.",
     "disabled": "This system has not turned on the separate D-Phone app yet.",
     "paused": "You can change devices or send commands when this Workspace takes work and the session is ready.",
     "empty": "No devices yet. Open the D-Phone app on a computer or phone and sign in with the same account as Workspace.",
@@ -154,12 +154,8 @@
     "reject": "Decline",
     "hangup": "Hang up",
     "mute": "Mute",
-    "unmute": "Unmute",
     "outcome": {
-      "APPLIED": "The device did it.",
-      "REFUSED": "The device could not do it ({{reason}}).",
-      "NO_ACK": "The device did not answer. Check the call on the device.",
-      "ENDED_BY_SERVER": "The system hung up the call."
+      "NO_ACK": "The device did not answer. Check the call on the device."
     },
     "error": {
       "VOICE_DEVICE_BUSY": "You cannot change devices during work. Finish the work, then try again.",
@@ -171,6 +167,32 @@
       "INTERACTION_NOT_RINGING": "This call is no longer ringing.",
       "INTERACTION_NOT_ACTIVE": "This call is no longer in progress.",
       "GENERIC": "Something went wrong. Try again."
-    }
+    },
+    "retry": "Retry",
+    "reason": {
+      "OFFLINE": "The device in use is offline. Open the D-Phone app on it and wait until it shows online.",
+      "SIP": "The device in use has not registered for audio. Check its network, or stop using it and choose another.",
+      "MICROPHONE": "The device in use has no usable microphone. Allow the microphone in the D-Phone app or plug in a headset."
+    },
+    "toast": {
+      "attached": "Device chosen",
+      "released": "Stopped using the device",
+      "revoked": "Device revoked",
+      "accept": "The device answered",
+      "reject": "The device declined the call",
+      "hangup": "The device hung up",
+      "mute": "Microphone muted",
+      "unmute": "Microphone unmuted",
+      "endedByServer": "The system hung up the call"
+    },
+    "refusal": {
+      "NO_RINGING_CALL": "The device has no ringing call. Check the device screen.",
+      "NO_CALL": "The device has no call. Check the device screen.",
+      "GENERIC": "The device could not do it. Check the device screen."
+    },
+    "revokeTitle": "Revoke {{label}}?",
+    "revokeBody": "This device can no longer connect. To use it again, sign in to the D-Phone app again and it becomes a new device.",
+    "revokeConfirm": "Revoke device",
+    "cancel": "Cancel"
   }
 }
