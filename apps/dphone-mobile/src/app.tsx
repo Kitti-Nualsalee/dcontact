@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   AppState,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,20 +27,38 @@ import { signIn } from './auth';
 import { i18n, type Locale } from './i18n';
 import { microphoneState } from './microphone';
 import { MobileSession, type SessionUser } from './session';
-import { hubUrl, parseSetupCode, type MobileSetup, type SetupError } from './setup-code';
+import {
+  hubUrl,
+  parseSetupCode,
+  setupHosts,
+  type MobileSetup,
+  type SetupError,
+} from './setup-code';
 import { MobileSipTransport } from './sip-transport';
 import { MobileStorage } from './storage';
-import { color, radius, space, touch } from './theme';
+import { color, display, radius, space, text, touch } from './theme';
 
 const APP_VERSION = Constants.expoConfig?.version ?? '0.0.0';
 /** dev builds accept a plain-http loopback server (the emulator reaches the Mac through `adb reverse`) */
 const ALLOW_INSECURE_LOOPBACK =
   __DEV__ || Constants.expoConfig?.extra?.allowInsecureLoopback === true;
-const DEVICE_LABEL = 'D-Phone Android';
+/** the phone model tells two phones of one Agent apart in Workspace; it names a product, not a person */
+const DEVICE_LABEL = `D-Phone ${String(
+  (Platform.constants as { Model?: string }).Model ?? 'Android',
+)}`.slice(0, 80);
 const KEEP_AWAKE_TAG = 'dphone-line';
 
 const storage = new MobileStorage();
 const tokenListeners = new Set<(accessToken: string) => void>();
+/** the link that opened the app is handled once, not again when the setup screen comes back */
+let initialLinkHandled = false;
+
+/** TalkBack does not read a message that just appeared, so say it */
+function useAnnounce(message: string | undefined) {
+  useEffect(() => {
+    if (message) AccessibilityInfo.announceForAccessibility(message);
+  }, [message]);
+}
 
 // --- small building blocks ---
 
@@ -47,23 +67,29 @@ function Button(props: {
   onPress(): void;
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
   disabled?: boolean;
-  pressed?: boolean;
+  /** an on/off control (TalkBack reads it as a switch) */
+  toggled?: boolean;
+  /** one choice of a group (TalkBack reads it as a radio button) */
+  chosen?: boolean;
 }) {
   const variant = props.variant ?? 'secondary';
+  const pressed = props.toggled ?? props.chosen;
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={
+        props.toggled !== undefined ? 'switch' : props.chosen !== undefined ? 'radio' : 'button'
+      }
       accessibilityState={{
         disabled: props.disabled === true,
-        ...(props.pressed === undefined ? {} : { selected: props.pressed }),
+        ...(pressed === undefined ? {} : { checked: pressed }),
       }}
       disabled={props.disabled}
       onPress={props.onPress}
-      style={({ pressed }) => [
+      style={({ pressed: down }) => [
         styles.button,
         styles[`button_${variant}`],
-        props.pressed ? styles.button_pressed : null,
-        pressed ? styles.button_down : null,
+        pressed ? styles.button_pressed : null,
+        down ? styles.button_down : null,
         props.disabled ? styles.button_disabled : null,
       ]}
     >
@@ -84,11 +110,14 @@ type Tone = 'ok' | 'warn' | 'bad' | 'idle';
 
 function StatusRow(props: { label: string; text: string; tone: Tone; children?: ReactNode }) {
   return (
-    <View style={styles.row} accessible accessibilityLabel={`${props.label}: ${props.text}`}>
-      <Text style={styles.rowLabel}>{props.label}</Text>
-      <View style={styles.rowValue}>
-        <View style={[styles.dot, styles[`dot_${props.tone}`]]} />
-        <Text style={styles.rowText}>{props.text}</Text>
+    <View style={styles.row}>
+      {/* one stop for label and value; the buttons below stay separate stops for TalkBack */}
+      <View accessible accessibilityLabel={`${props.label}: ${props.text}`}>
+        <Text style={styles.rowLabel}>{props.label}</Text>
+        <View style={styles.rowValue}>
+          <View style={[styles.dot, styles[`dot_${props.tone}`]]} />
+          <Text style={styles.rowText}>{props.text}</Text>
+        </View>
       </View>
       {props.children}
     </View>
@@ -113,13 +142,17 @@ function Header(props: { user?: SessionUser; action?: ReactNode }) {
 function LanguageSwitch() {
   const { t, i18n: active } = useTranslation();
   return (
-    <View style={styles.languages} accessibilityLabel={t('settings.language')}>
+    <View
+      style={styles.languages}
+      accessibilityRole="radiogroup"
+      accessibilityLabel={t('settings.language')}
+    >
       {(['th', 'en'] as Locale[]).map((locale) => (
         <Button
           key={locale}
           label={t(`languages.${locale}`)}
           variant={active.language === locale ? 'secondary' : 'ghost'}
-          pressed={active.language === locale}
+          chosen={active.language === locale}
           onPress={() => void active.changeLanguage(locale)}
         />
       ))}
@@ -135,7 +168,10 @@ function Setup(props: { onSetup(setup: MobileSetup): void }) {
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<SetupError>();
   const [candidate, setCandidate] = useState<MobileSetup>();
+  const [cameraRefused, setCameraRefused] = useState(false);
   const handled = useRef(false);
+  useAnnounce(error ? t(`setup.error.${error}`) : undefined);
+  useAnnounce(cameraRefused ? t('setup.cameraDenied') : undefined);
 
   const accept = useCallback((text: string) => {
     const result = parseSetupCode(text, ALLOW_INSECURE_LOOPBACK);
@@ -157,7 +193,10 @@ function Setup(props: { onSetup(setup: MobileSetup): void }) {
         // not a setup link
       }
     };
-    void Linking.getInitialURL().then(open);
+    if (!initialLinkHandled) {
+      initialLinkHandled = true;
+      void Linking.getInitialURL().then(open);
+    }
     const subscription = Linking.addEventListener('url', (event) => open(event.url));
     return () => subscription.remove();
   }, [accept]);
@@ -171,9 +210,13 @@ function Setup(props: { onSetup(setup: MobileSetup): void }) {
         </Text>
         <Text style={styles.body}>
           {t('setup.confirmBody', {
-            host: new URL(candidate.apiUrl).host,
+            host: setupHosts(candidate).api,
             username: candidate.username,
           })}
+        </Text>
+        {/* the password is typed on this host, so it is named on its own line */}
+        <Text style={styles.bodyStrong}>
+          {t('setup.confirmSignIn', { host: setupHosts(candidate).signIn })}
         </Text>
         <View style={styles.actions}>
           <Button
@@ -193,21 +236,21 @@ function Setup(props: { onSetup(setup: MobileSetup): void }) {
 
   if (scanning && permission?.granted) {
     return (
-      <View style={styles.scanner}>
-        <CameraView
-          style={StyleSheet.absoluteFill}
-          barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-          onBarcodeScanned={(scan) => {
-            if (handled.current) return;
-            handled.current = true;
-            setScanning(false);
-            accept(scan.data);
-          }}
-        />
-        <View style={styles.scannerBar}>
-          <Text style={styles.scannerText}>{t('setup.scanning')}</Text>
-          <Button label={t('setup.cancel')} onPress={() => setScanning(false)} />
+      <View style={styles.scannerCard}>
+        <View style={styles.scanner}>
+          <CameraView
+            style={StyleSheet.absoluteFill}
+            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+            onBarcodeScanned={(scan) => {
+              if (handled.current) return;
+              handled.current = true;
+              setScanning(false);
+              accept(scan.data);
+            }}
+          />
         </View>
+        <Text style={styles.body}>{t('setup.scanning')}</Text>
+        <Button label={t('setup.cancel')} onPress={() => setScanning(false)} />
       </View>
     );
   }
@@ -218,26 +261,24 @@ function Setup(props: { onSetup(setup: MobileSetup): void }) {
         {t('setup.title')}
       </Text>
       <Text style={styles.body}>{t('setup.description')}</Text>
-      {permission && !permission.granted && !permission.canAskAgain ? (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {t('setup.cameraDenied')}
-        </Text>
-      ) : null}
       <Button
         variant="primary"
         label={t('setup.scan')}
         onPress={async () => {
           const granted = permission?.granted || (await requestPermission()).granted;
+          setCameraRefused(!granted);
           if (!granted) return;
           handled.current = false;
           setScanning(true);
         }}
       />
-      {error ? (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {t(`setup.error.${error}`)}
-        </Text>
+      {cameraRefused || (permission && !permission.granted && !permission.canAskAgain) ? (
+        <>
+          <Text style={styles.error}>{t('setup.cameraDenied')}</Text>
+          <Button label={t('setup.openSettings')} onPress={() => void Linking.openSettings()} />
+        </>
       ) : null}
+      {error ? <Text style={styles.error}>{t(`setup.error.${error}`)}</Text> : null}
     </Card>
   );
 }
@@ -246,6 +287,7 @@ function SignIn(props: { setup: MobileSetup; session: MobileSession; onChange():
   const { t } = useTranslation();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
+  useAnnounce(failed ? t('signIn.failed') : undefined);
   return (
     <Card>
       <Text style={styles.cardTitle} accessibilityRole="header">
@@ -254,7 +296,7 @@ function SignIn(props: { setup: MobileSetup; session: MobileSession; onChange():
       <Text style={styles.body}>
         {t('signIn.description', {
           username: props.setup.username,
-          host: new URL(props.setup.apiUrl).host,
+          host: setupHosts(props.setup).signIn,
         })}
       </Text>
       <View style={styles.actions}>
@@ -272,16 +314,14 @@ function SignIn(props: { setup: MobileSetup; session: MobileSession; onChange():
         />
         <Button variant="ghost" label={t('signIn.change')} onPress={props.onChange} />
       </View>
-      {failed ? (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {t('signIn.failed')}
-        </Text>
-      ) : null}
+      {failed ? <Text style={styles.error}>{t('signIn.failed')}</Text> : null}
     </Card>
   );
 }
 
 // --- the phone itself ---
+
+const NOTICES = ['NO_RINGING_CALL', 'NO_CALL', 'MICROPHONE_NOT_READY', 'SIP_FAILED'] as const;
 
 function Phone(props: { setup: MobileSetup; session: MobileSession; user: SessionUser }) {
   const { t } = useTranslation();
@@ -338,14 +378,29 @@ function Phone(props: { setup: MobileSetup; session: MobileSession; user: Sessio
       cancelled = true;
       Vibration.cancel();
       void deactivateKeepAwake(KEEP_AWAKE_TAG);
+      if (client.current === device) client.current = undefined;
       void device?.stop();
     };
   }, [setup, session, user.username, generation]);
 
-  // re-check the microphone when the Agent comes back from the settings
+  // This round cannot ring a phone in the background, so leaving the app releases the line: the Hub sees the
+  // device go and the server takes the Agent out of AVAILABLE, rather than routing calls nobody can answer.
+  // A call in progress keeps going. Coming back connects and registers again.
   useEffect(() => {
+    let paused = false;
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void client.current?.refreshMicrophone();
+      const device = client.current;
+      if (!device) return;
+      if (state === 'background' && device.snapshot().call === 'IDLE') {
+        paused = true;
+        void device.stop();
+      } else if (state === 'active') {
+        if (paused) {
+          paused = false;
+          device.start();
+        }
+        void device.refreshMicrophone();
+      }
     });
     return () => subscription.remove();
   }, []);
@@ -379,7 +434,11 @@ function Phone(props: { setup: MobileSetup; session: MobileSession; user: Sessio
     client.current?.start();
   };
 
-  if (!snapshot) return <ActivityIndicator color={color.brand700} />;
+  const noticeKey = NOTICES.find((key) => key === notice);
+  useAnnounce(notice ? t(`call.failed.${noticeKey ?? 'SIP_FAILED'}`) : undefined);
+
+  if (!snapshot)
+    return <ActivityIndicator color={color.brand700} accessibilityLabel={t('app.loading')} />;
   const busy = snapshot.call !== 'IDLE';
   const connectionTone: Tone =
     snapshot.connection === 'ONLINE' ? 'ok' : snapshot.connection === 'STOPPED' ? 'bad' : 'warn';
@@ -393,9 +452,6 @@ function Phone(props: { setup: MobileSetup; session: MobileSession; user: Sessio
           : 'idle';
   const micTone: Tone =
     snapshot.microphone === 'READY' ? 'ok' : snapshot.microphone === 'UNKNOWN' ? 'idle' : 'bad';
-  const noticeKey = (
-    ['NO_RINGING_CALL', 'NO_CALL', 'MICROPHONE_NOT_READY', 'SIP_FAILED'] as const
-  ).find((key) => key === notice);
 
   return (
     <>
@@ -427,7 +483,7 @@ function Phone(props: { setup: MobileSetup; session: MobileSession; user: Sessio
           <View style={styles.actions}>
             <Button
               label={t('call.mute')}
-              pressed={snapshot.muted}
+              toggled={snapshot.muted}
               onPress={() => void run('mute')}
             />
             <Button variant="danger" label={t('call.hangup')} onPress={() => void run('hangup')} />
@@ -437,9 +493,7 @@ function Phone(props: { setup: MobileSetup; session: MobileSession; user: Sessio
           <Text style={styles.warning}>{t('call.mutedNote')}</Text>
         ) : null}
         {notice ? (
-          <Text style={styles.error} accessibilityLiveRegion="polite">
-            {t(`call.failed.${noticeKey ?? 'SIP_FAILED'}`)}
-          </Text>
+          <Text style={styles.error}>{t(`call.failed.${noticeKey ?? 'SIP_FAILED'}`)}</Text>
         ) : null}
       </Card>
 
@@ -511,7 +565,7 @@ function Root() {
       issuer: next.oidcIssuer,
       clientId: next.oidcClientId,
       fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }),
-      store: storage.tokens(),
+      store: storage.tokens(next),
       onSession: (signedIn) => setUser(signedIn),
       onAccessToken: (token) => tokenListeners.forEach((listener) => listener(token)),
     });
@@ -530,7 +584,7 @@ function Root() {
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
         {!loaded ? (
-          <ActivityIndicator color={color.brand700} />
+          <ActivityIndicator color={color.brand700} accessibilityLabel={i18n.t('app.loading')} />
         ) : !setup || !session ? (
           <>
             <Header />
@@ -548,9 +602,11 @@ function Root() {
               setup={setup}
               session={session}
               onChange={() => {
-                storage.saveSetup(undefined);
-                storage.tokens().save(undefined);
-                void open(undefined);
+                // revoke and forget this server's session before another server can be set up
+                void session.logout().finally(() => {
+                  storage.saveSetup(undefined);
+                  void open(undefined);
+                });
               }}
             />
           </>
@@ -578,8 +634,8 @@ const styles = StyleSheet.create({
   screen: { padding: space[6], gap: space[6] },
   header: { flexDirection: 'row', alignItems: 'center', gap: space[5] },
   headerText: { flex: 1 },
-  title: { fontSize: 22, fontWeight: '700', color: color.textPrimary },
-  subtitle: { fontSize: 15, color: color.textSecondary },
+  title: { fontSize: display, fontWeight: '700', color: color.textPrimary },
+  subtitle: { fontSize: text.md, color: color.textSecondary },
   card: {
     gap: space[5],
     padding: space[6],
@@ -589,18 +645,19 @@ const styles = StyleSheet.create({
     backgroundColor: color.surfaceRaised,
   },
   cardRinging: { borderColor: color.borderBrand, backgroundColor: color.surfaceSelected },
-  cardTitle: { fontSize: 18, fontWeight: '600', color: color.textPrimary },
-  body: { fontSize: 16, lineHeight: 24, color: color.textPrimary },
-  label: { fontSize: 14, fontWeight: '500', color: color.textSecondary },
-  callState: { fontSize: 26, fontWeight: '600', color: color.textPrimary },
+  cardTitle: { fontSize: text.lg, fontWeight: '600', color: color.textPrimary },
+  body: { fontSize: text.md, lineHeight: 24, color: color.textPrimary },
+  bodyStrong: { fontSize: text.md, lineHeight: 24, fontWeight: '600', color: color.textPrimary },
+  label: { fontSize: text.base, fontWeight: '500', color: color.textSecondary },
+  callState: { fontSize: display, fontWeight: '600', color: color.textPrimary },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space[4] },
-  muted: { fontSize: 14, color: color.textSecondary, textAlign: 'center' },
-  error: { fontSize: 15, color: color.criticalFgStrong },
-  warning: { fontSize: 15, fontWeight: '500', color: color.attentionFgStrong },
+  muted: { fontSize: text.base, color: color.textSecondary, textAlign: 'center' },
+  error: { fontSize: text.md, color: color.criticalFgStrong },
+  warning: { fontSize: text.md, fontWeight: '500', color: color.attentionFgStrong },
   row: { gap: space[2] },
-  rowLabel: { fontSize: 14, color: color.textSecondary },
+  rowLabel: { fontSize: text.base, color: color.textSecondary },
   rowValue: { flexDirection: 'row', alignItems: 'center', gap: space[3] },
-  rowText: { flex: 1, fontSize: 16, color: color.textPrimary },
+  rowText: { flex: 1, fontSize: text.md, color: color.textPrimary },
   dot: { width: 10, height: 10, borderRadius: radius.pill },
   dot_ok: { backgroundColor: color.successSolid },
   dot_warn: { backgroundColor: color.attentionSolid },
@@ -622,21 +679,13 @@ const styles = StyleSheet.create({
   button_pressed: { backgroundColor: color.surfaceSelected, borderColor: color.borderBrand },
   button_down: { opacity: 0.8 },
   button_disabled: { opacity: 0.5 },
-  buttonText: { fontSize: 16, fontWeight: '600' },
+  buttonText: { fontSize: text.md, fontWeight: '600' },
   buttonText_primary: { color: color.textOnBrand },
   buttonText_secondary: { color: color.textPrimary },
   buttonText_danger: { color: color.textOnBrand },
   buttonText_ghost: { color: color.textBrand },
   languages: { flexDirection: 'row', justifyContent: 'center', gap: space[4] },
-  scanner: { height: 480, borderRadius: radius.xl, overflow: 'hidden' },
-  scannerBar: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    gap: space[4],
-    padding: space[6],
-    backgroundColor: color.surfaceRaised,
-  },
-  scannerText: { fontSize: 16, color: color.textPrimary },
+  scannerCard: { gap: space[5] },
+  // the camera keeps a usable size; the instructions sit below it, never on top
+  scanner: { minHeight: 320, aspectRatio: 1, borderRadius: radius.xl, overflow: 'hidden' },
 });

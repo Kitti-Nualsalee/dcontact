@@ -51,8 +51,9 @@ export function MobileSetupDialog(props: {
         <ol id="device-hub-mobile-steps" className="aw-hub-mobile-steps">
           <li>{t('deviceHub.mobile.step1')}</li>
           <li>{t('deviceHub.mobile.step2')}</li>
-          <li>{t('deviceHub.mobile.step3', { username: props.setup.username })}</li>
-          <li>{t('deviceHub.mobile.step4')}</li>
+          <li>{t('deviceHub.mobile.step3', { host: new URL(props.setup.apiUrl).host })}</li>
+          <li>{t('deviceHub.mobile.step4', { username: props.setup.username })}</li>
+          <li>{t('deviceHub.mobile.step5')}</li>
         </ol>
         <p className="aw-note">{t('deviceHub.mobile.noSecret')}</p>
       </div>

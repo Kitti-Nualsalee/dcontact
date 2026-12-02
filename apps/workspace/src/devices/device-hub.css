@@ -96,7 +96,8 @@
   }
 }
 
-.aw-hub-mobile-steps {
+.aw-hub-mobile-steps,
+.aw-hub-mobile .aw-note {
   justify-self: stretch;
   margin: 0;
   padding-inline-start: var(--dc-space-6);

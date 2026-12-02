@@ -31,8 +31,17 @@ const config: ExpoConfig = {
       'android.permission.ACCESS_NETWORK_STATE',
       'android.permission.VIBRATE',
       'android.permission.WAKE_LOCK',
+      // Bluetooth headsets on Android 12+
+      'android.permission.BLUETOOTH_CONNECT',
     ],
-    blockedPermissions: ['android.permission.READ_PHONE_STATE', 'android.permission.CALL_PHONE'],
+    // plugins add these; the softphone needs none of them
+    blockedPermissions: [
+      'android.permission.READ_PHONE_STATE',
+      'android.permission.CALL_PHONE',
+      'android.permission.SYSTEM_ALERT_WINDOW',
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+    ],
   },
   plugins: [
     [

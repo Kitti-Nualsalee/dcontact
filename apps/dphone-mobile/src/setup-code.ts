@@ -48,7 +48,8 @@ export function parseSetupCode(text: string, allowInsecureLoopback: boolean): Se
   const oidcIssuer = serverUrl(code.iss, allowInsecureLoopback);
   if (apiUrl === 'INSECURE' || oidcIssuer === 'INSECURE') return { ok: false, reason: 'INSECURE' };
   const clientOk = typeof code.cid === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(code.cid);
-  const userOk = typeof code.u === 'string' && code.u.length > 0 && code.u.length <= 255;
+  // shown on the confirm screen: no whitespace, control or bidi/format characters that could fake the text
+  const userOk = typeof code.u === 'string' && /^[^\s\p{C}]{1,128}$/u.test(code.u);
   if (!apiUrl || !oidcIssuer || !clientOk || !userOk) return { ok: false, reason: 'INVALID' };
   return {
     ok: true,
@@ -59,6 +60,11 @@ export function parseSetupCode(text: string, allowInsecureLoopback: boolean): Se
       username: code.u as string,
     },
   };
+}
+
+/** the two hosts the Agent has to recognise before signing in: where the line connects and where the password goes */
+export function setupHosts(setup: MobileSetup): { api: string; signIn: string } {
+  return { api: new URL(setup.apiUrl).host, signIn: new URL(setup.oidcIssuer).host };
 }
 
 export function hubUrl(apiUrl: string): string {

@@ -331,7 +331,8 @@ export function DeviceHubPanel({
       >
         <p id="device-hub-revoke-body">{t('deviceHub.revokeBody')}</p>
       </Dialog>
-      {mobileSetup && list ? (
+      {/* a modal over live work would get in the way: setting up a phone waits until the call is done */}
+      {mobileSetup && list && !interaction ? (
         <>
           <div className="aw-hub-mobile-entry">
             <Button variant="ghost" onPress={() => setShowMobile(true)}>

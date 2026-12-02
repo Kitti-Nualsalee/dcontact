@@ -1,20 +1,27 @@
 /**
  * Local state of D-Phone mobile (#1108) in Android's encrypted store (`expo-secure-store`, Keystore backed):
  * the refresh token, the setup from the QR, and the Hub device id per server and user.
- * Values are read once at start; writes go out in order in the background so the session stays synchronous.
+ * Values are read once at start; writes go out in order in the background so the session stays synchronous. A
+ * write still in the queue when Android kills the app is lost: the next start then presents an older refresh token,
+ * Keycloak sees a reuse and the Agent signs in again (safe, only inconvenient).
+ *
+ * The refresh token is kept per issuer and client, so a token of one server is never sent to another.
  */
 import * as SecureStore from 'expo-secure-store';
 import type { TokenStore } from './session';
 import { parseSetupCode, type MobileSetup } from './setup-code';
 
-const KEYS = { refresh: 'refresh-token', setup: 'setup' } as const;
+const SETUP_KEY = 'setup';
 
-/** SecureStore keys allow only [A-Za-z0-9._-] */
-function deviceKey(apiUrl: string, username: string): string {
-  return `device.${Array.from(`${apiUrl}|${username}`)
+/** SecureStore keys allow only [A-Za-z0-9._-]: a readable prefix plus a hex form of the value */
+function key(prefix: string, value: string): string {
+  return `${prefix}.${Array.from(value)
     .map((char) => char.charCodeAt(0).toString(16).padStart(4, '0'))
-    .join('')}`.slice(0, 200);
+    .join('')}`.slice(0, 250);
 }
+const refreshKey = (setup: MobileSetup) =>
+  key('refresh', `${setup.oidcIssuer}|${setup.oidcClientId}`);
+const deviceKey = (apiUrl: string, username: string) => key('device', `${apiUrl}|${username}`);
 
 export class MobileStorage {
   private refresh: string | undefined;
@@ -22,10 +29,12 @@ export class MobileStorage {
   private writes: Promise<unknown> = Promise.resolve();
 
   async load(allowInsecureLoopback: boolean): Promise<void> {
-    this.refresh = (await SecureStore.getItemAsync(KEYS.refresh)) ?? undefined;
-    const setup = await SecureStore.getItemAsync(KEYS.setup);
+    const setup = await SecureStore.getItemAsync(SETUP_KEY);
     const parsed = setup ? parseSetupCode(setup, allowInsecureLoopback) : undefined;
     this.setupValue = parsed?.ok ? parsed.setup : undefined;
+    this.refresh = this.setupValue
+      ? ((await SecureStore.getItemAsync(refreshKey(this.setupValue))) ?? undefined)
+      : undefined;
   }
 
   setup(): MobileSetup | undefined {
@@ -35,10 +44,12 @@ export class MobileStorage {
   /** stores the setup as the same code the QR carried */
   saveSetup(setup: MobileSetup | undefined): void {
     this.setupValue = setup;
+    // a new server starts without a session; its own token, if any, is read by the next start
+    this.refresh = undefined;
     this.write(() =>
       setup
         ? SecureStore.setItemAsync(
-            KEYS.setup,
+            SETUP_KEY,
             JSON.stringify({
               t: 'dphone-setup',
               v: 1,
@@ -48,25 +59,28 @@ export class MobileStorage {
               u: setup.username,
             }),
           )
-        : SecureStore.deleteItemAsync(KEYS.setup),
+        : SecureStore.deleteItemAsync(SETUP_KEY),
     );
   }
 
-  tokens(): TokenStore {
+  /** the token store of one setup: tokens of another issuer are neither read nor overwritten */
+  tokens(setup: MobileSetup): TokenStore {
+    const storeKey = refreshKey(setup);
+    const current = () => this.setupValue && refreshKey(this.setupValue) === storeKey;
     return {
-      load: () => this.refresh,
+      load: () => (current() ? this.refresh : undefined),
       save: (token) => {
-        this.refresh = token;
+        if (current()) this.refresh = token;
         this.write(() =>
-          token
-            ? SecureStore.setItemAsync(KEYS.refresh, token)
-            : SecureStore.deleteItemAsync(KEYS.refresh),
+          token ? SecureStore.setItemAsync(storeKey, token) : SecureStore.deleteItemAsync(storeKey),
         );
       },
     };
   }
 
-  deviceId(apiUrl: string, username: string): Promise<string | null> {
+  /** reads after the queued writes, so a just-forgotten id is not read back */
+  async deviceId(apiUrl: string, username: string): Promise<string | null> {
+    await this.writes;
     return SecureStore.getItemAsync(deviceKey(apiUrl, username));
   }
 

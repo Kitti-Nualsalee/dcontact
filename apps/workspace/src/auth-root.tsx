@@ -297,9 +297,11 @@ export function AuthenticatedWorkspace({
             mobileSetup={
               phoneControlMode === 'device-hub'
                 ? mobileSetupFrom({
+                    // an empty API base means the API is served from this origin (UAT/Solo behind the proxy)
                     apiUrl:
-                      (import.meta.env.VITE_DPHONE_MOBILE_API_URL as string | undefined) ??
-                      (import.meta.env.VITE_API_BASE_URL as string | undefined),
+                      (import.meta.env.VITE_DPHONE_MOBILE_API_URL as string | undefined) ||
+                      (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+                      window.location.origin,
                     oidcIssuer:
                       (import.meta.env.VITE_DPHONE_MOBILE_ISSUER as string | undefined) ??
                       (import.meta.env.VITE_KC_ISSUER as string | undefined),

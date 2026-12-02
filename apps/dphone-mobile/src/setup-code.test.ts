@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hubUrl, parseSetupCode } from './setup-code.js';
+import { hubUrl, parseSetupCode, setupHosts } from './setup-code.js';
 
 const code = (overrides: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -40,6 +40,21 @@ test('other QR codes, newer versions and broken fields are refused with a reason
     ok: false,
     reason: 'INVALID',
   });
+});
+
+test('a username with spaces, line breaks or format characters is refused', () => {
+  for (const u of ['agent one', 'agent\n\u0E1D\u0E48\u0E32\u0E22', 'agent\u202Eevil', ''])
+    assert.deepEqual(parseSetupCode(code({ u }), false), { ok: false, reason: 'INVALID' });
+});
+
+test('setupHosts names both the line server and the sign-in server', () => {
+  const result = parseSetupCode(code({ iss: 'https://login.other.example/realms/x' }), false);
+  assert.ok(result.ok);
+  if (result.ok)
+    assert.deepEqual(setupHosts(result.setup), {
+      api: 'api.example.com',
+      signIn: 'login.other.example',
+    });
 });
 
 test('plain http only for a loopback dev server in a dev build', () => {

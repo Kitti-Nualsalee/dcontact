@@ -201,9 +201,10 @@
       "title": "Set up D-Phone on a phone",
       "qrLabel": "QR code to set up D-Phone on a phone",
       "step1": "Install the D-Phone app on an Android phone",
-      "step2": "Open the app, select Scan QR and point it at this code",
-      "step3": "Sign in as {{username}} on the page the app opens",
-      "step4": "Come back here: the phone shows up in the list; select Use this device",
+      "step2": "Open the app, select \"Scan QR code\" and point it at this code",
+      "step3": "Check that the app shows {{host}}, then select \"Use these settings\"",
+      "step4": "Sign in as {{username}} on the page the app opens",
+      "step5": "Come back here: the phone shows up in the list; select \"Use this device\"",
       "noSecret": "This code holds only the system address and your username, no password. The phone still signs in on its own.",
       "close": "Close"
     }

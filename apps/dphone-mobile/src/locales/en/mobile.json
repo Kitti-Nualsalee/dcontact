@@ -2,25 +2,27 @@
   "app": {
     "title": "D-Phone",
     "subtitle": "The phone for D-Contact agents",
-    "keepOpen": "Keep the app open while you wait for calls. This version can't take calls in the background or on the lock screen yet."
+    "keepOpen": "Keep the app open while you wait for calls. If you leave the app with no call, D-Phone stops taking calls until you open it again.",
+    "loading": "Loading"
   },
   "setup": {
     "title": "Set up D-Phone",
     "description": "Open Workspace on your computer, go to My D-Phone and select \"Use a phone for calls\" to show the QR code.",
     "scan": "Scan QR code",
     "cameraDenied": "The app is not allowed to use the camera. Allow it in the phone settings and try again.",
-    "allowCamera": "Allow camera",
     "scanning": "Point the camera at the QR code in Workspace",
     "cancel": "Cancel",
     "confirmTitle": "Use these settings?",
-    "confirmBody": "D-Phone will connect to {{host}} and sign in as {{username}}. Check that this is your company's system.",
+    "confirmBody": "D-Phone will connect to {{host}} as {{username}}.",
     "confirm": "Use these settings",
     "error": {
       "NOT_DPHONE": "This is not a D-Phone setup code. Use the QR code from My D-Phone in Workspace.",
       "VERSION": "This code comes from a newer Workspace. Update the D-Phone app first.",
       "INVALID": "The code could not be read completely. Scan it again.",
       "INSECURE": "This code points to a server without encryption, so the app won't use it."
-    }
+    },
+    "confirmSignIn": "The sign-in page is at {{host}}. Enter your password only if this is your company's system.",
+    "openSettings": "Open app settings"
   },
   "signIn": {
     "title": "Sign in",
