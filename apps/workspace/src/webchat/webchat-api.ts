@@ -26,6 +26,10 @@ export interface WebchatChat {
   state: 'ASSIGNED' | 'ACTIVE' | 'WRAPUP';
   visitorLabel: string;
   origin: string;
+  /** #1095: the channel the chat came in through, as the Admin named it; null when it was removed */
+  channelId?: string | null;
+  channelName?: string | null;
+  channelHasIcon?: boolean;
   queueName: string | null;
   queuedAt: string;
   offerExpiresAt: string | null;
@@ -51,6 +55,8 @@ export interface WebchatApi {
   accept(interactionId: string): Promise<void>;
   send(interactionId: string, input: { commandId: string; text: string }): Promise<WebchatMessage>;
   end(interactionId: string): Promise<void>;
+  /** the channel's icon image; null when it has none */
+  channelIcon?(channel: WebchatChannel, channelId: string): Promise<Blob | null>;
 }
 
 type Send = (path: string, init: RequestInit) => Promise<Response>;
@@ -91,6 +97,13 @@ export function createWebchatApi(send: Send): WebchatApi {
     },
     async end(interactionId) {
       await call(`${chat(interactionId)}/end`, { method: 'POST' });
+    },
+    async channelIcon(channel, channelId) {
+      const response = await send(
+        `${base}/channels/${channel === 'LINE' ? 'line' : 'webchat'}/${encodeURIComponent(channelId)}/icon`,
+        { cache: 'default' },
+      );
+      return response.ok ? response.blob() : null;
     },
   };
 }

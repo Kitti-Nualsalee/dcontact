@@ -57,6 +57,7 @@ export function useWebchat(options: {
   submitWrapup?: (intent: WrapupIntentV1) => Promise<WrapupResultV1>;
 }): { store: WebchatStore; state: WebchatState } | undefined {
   const { api, enabled, submitWrapup } = options;
+  readIcon = api?.channelIcon?.bind(api);
   const store = useMemo(
     () =>
       enabled && api && submitWrapup
@@ -97,6 +98,44 @@ function useVisitorName() {
   const { t } = useTranslation('workspace');
   return (label: string, channel: WebchatChannel = 'WEBCHAT') =>
     channel === 'LINE' ? label : t('chat.visitor', { code: label });
+}
+
+/** Reads a channel's icon once per channel: the image needs the Agent's token, so it is fetched and shown from an object URL. */
+let readIcon: WebchatApi['channelIcon'];
+const iconUrls = new Map<string, Promise<string | null>>();
+
+function useChannelIcon(chat: WebchatChat): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  const { channel, channelId, channelHasIcon } = chat;
+  useEffect(() => {
+    if (!channelHasIcon || !channelId || !readIcon) return;
+    const key = `${channel}:${channelId}`;
+    let cached = iconUrls.get(key);
+    if (!cached) {
+      cached = readIcon(channel, channelId)
+        .then((blob) => (blob ? URL.createObjectURL(blob) : null))
+        .catch(() => null);
+      iconUrls.set(key, cached);
+    }
+    let live = true;
+    void cached.then((value) => live && setUrl(value));
+    return () => {
+      live = false;
+    };
+  }, [channel, channelId, channelHasIcon]);
+  return url;
+}
+
+/** #1095: the name the Admin gave the channel, with its icon when it has one; nothing for a chat from before channels had names. */
+function ChannelName({ chat }: { chat: WebchatChat }) {
+  const icon = useChannelIcon(chat);
+  if (!chat.channelName) return null;
+  return (
+    <span className="aw-channel-name" title={chat.channelName}>
+      {icon ? <img className="aw-channel-icon" src={icon} alt="" /> : null}
+      {chat.channelName}
+    </span>
+  );
 }
 
 /** The channel tag of a chat: Web Chat or LINE, from the channel tokens. */
@@ -339,6 +378,7 @@ export function WebchatRows({
                 </span>
                 <span className="aw-chat-tags">
                   <ChannelBadge channel={chat.channel} />
+                  <ChannelName chat={chat} />
                   <span className="aw-chat-state" data-state={chat.state.toLowerCase()}>
                     {stateLabel}
                   </span>
@@ -618,6 +658,7 @@ export function WebchatRoomView({
       <div className="aw-v3-context">
         <strong className="aw-call-caller">{name}</strong>
         <ChannelBadge channel={chat.channel} />
+        <ChannelName chat={chat} />
         <span className="aw-v3-context-meta aw-chat-meta">
           {t('chat.header.meta', {
             queue: chat.queueName ?? t('offer.unknownQueue'),

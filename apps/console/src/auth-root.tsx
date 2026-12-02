@@ -43,10 +43,9 @@ import { createOutboundApi } from './outbound/api.js';
 import { OutboundPreviewPage } from './outbound/outbound-preview.js';
 import { createCasesApi, createTeamCasesApi } from './cases/api.js';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
-import { createWebchatApi } from './webchat/api.js';
-import { WebchatSettingsPage } from './webchat/webchat-settings.js';
-import { createLineApi } from './line-channel/api.js';
-import { LineSettingsPage } from './line-channel/line-settings.js';
+import { createChatSettingsApi } from './customer-channels/api.js';
+import { CustomerChannelsPage } from './customer-channels/customer-channels-page.js';
+import { createChannelTypes } from './customer-channels/registry.js';
 import { createAccountApi, createAccountPolicyApi } from './account/api.js';
 import { AccountPage, AccountPolicyPage } from './account/account.js';
 import { createTeamScopeApi } from './team-scopes/api.js';
@@ -148,8 +147,7 @@ type SignInSurface =
   | 'qm'
   | 'governance'
   | 'dphoneEmbedding'
-  | 'webchat'
-  | 'line'
+  | 'customerChannels'
   | 'lineInbound'
   | 'journeys'
   | 'account';
@@ -270,10 +268,8 @@ export function ConsoleAuthRoot() {
   const governanceView = view === 'governance';
   const journeyView = view === 'journeys';
   const embeddingView = view === 'dphone-embedding';
-  // #1044: Customer channels › Web Chat (Admin edits, Supervisor reads)
-  const webchatView = view === 'webchat-settings';
-  // #1054: Customer channels › LINE (Admin edits, Supervisor reads)
-  const lineView = view === 'line-settings';
+  // #1044, #1054, #1095: Customer channels — Web Chat and LINE together (Admin edits, Supervisor reads)
+  const channelsView = view === 'customer-channels';
   const routingView = view === 'voice-routing';
   const peopleView = view === 'tenant-people';
   const coreSettingsView = view === 'core-settings';
@@ -376,10 +372,8 @@ export function ConsoleAuthRoot() {
               <LineInboundSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : embeddingView ? (
               <DphoneEmbeddingSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
-            ) : webchatView ? (
-              <WebchatSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
-            ) : lineView ? (
-              <LineSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
+            ) : channelsView ? (
+              <CustomerChannelsSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : governanceView ? (
               <GovernanceSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : (
@@ -1049,60 +1043,45 @@ function DphoneEmbeddingSurface({
   );
 }
 
-/** #1044: Web Chat settings — the API says whether this user can edit (`canEdit`) and answers 403 to other roles */
-function WebchatSurface({ apiBaseUrl, tenantAlias }: { apiBaseUrl: string; tenantAlias: string }) {
+/** #1095: Customer channels — each API says whether this user can edit (`canEdit`) and answers 403 to other roles */
+function CustomerChannelsSurface({
+  apiBaseUrl,
+  tenantAlias,
+}: {
+  apiBaseUrl: string;
+  tenantAlias: string;
+}) {
   const auth = useAuth();
   const accessToken = auth.user?.access_token;
   const latestToken = useRef(accessToken);
   latestToken.current = auth.isAuthenticated ? accessToken : undefined;
-  const api = useMemo(
-    () => createWebchatApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
-    [apiBaseUrl],
-  );
+  const authRef = useRef(auth);
+  authRef.current = auth;
+  const { types, chatSettings } = useMemo(() => {
+    const options = { baseUrl: apiBaseUrl, accessToken: () => latestToken.current };
+    return {
+      types: createChannelTypes({
+        ...options,
+        apiBaseUrl,
+        onSignIn: () => void signInFromCurrentPage(authRef.current),
+      }),
+      chatSettings: createChatSettingsApi(options),
+    };
+  }, [apiBaseUrl]);
   if (auth.activeNavigator === 'signinRedirect' || auth.isLoading) return <SigningIn />;
   if (auth.error || !auth.isAuthenticated || !accessToken)
-    return <SignInRequired surface="webchat" auth={auth} />;
+    return <SignInRequired surface="customerChannels" auth={auth} />;
   return (
     <ConsoleShell
       {...shellUserProps(auth, tenantAlias)}
       apiBaseUrl={apiBaseUrl}
       accessToken={() => accessToken}
       tenantAlias={tenantAlias}
-      appId="webchat-settings"
+      appId="customer-channels"
     >
-      <WebchatSettingsPage
-        api={api}
-        apiBaseUrl={apiBaseUrl}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
-    </ConsoleShell>
-  );
-}
-
-/** #1054: LINE settings — the API says whether this user can edit (`canEdit`) and answers 403 to other roles */
-function LineSurface({ apiBaseUrl, tenantAlias }: { apiBaseUrl: string; tenantAlias: string }) {
-  const auth = useAuth();
-  const accessToken = auth.user?.access_token;
-  const latestToken = useRef(accessToken);
-  latestToken.current = auth.isAuthenticated ? accessToken : undefined;
-  const api = useMemo(
-    () => createLineApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
-    [apiBaseUrl],
-  );
-  if (auth.activeNavigator === 'signinRedirect' || auth.isLoading) return <SigningIn />;
-  if (auth.error || !auth.isAuthenticated || !accessToken)
-    return <SignInRequired surface="line" auth={auth} />;
-  return (
-    <ConsoleShell
-      {...shellUserProps(auth, tenantAlias)}
-      apiBaseUrl={apiBaseUrl}
-      accessToken={() => accessToken}
-      tenantAlias={tenantAlias}
-      appId="line-settings"
-    >
-      <LineSettingsPage
-        api={api}
-        apiBaseUrl={apiBaseUrl}
+      <CustomerChannelsPage
+        types={types}
+        chatSettings={chatSettings}
         onSignIn={() => void signInFromCurrentPage(auth)}
       />
     </ConsoleShell>

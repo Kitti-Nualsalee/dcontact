@@ -1,5 +1,5 @@
 /**
- * #1044: Customer channels › Web Chat settings
+ * #1044, #1095: Customer channels › one Web Chat widget (create when `id` is null, edit otherwise)
  *
  * - `ADMIN` edits; `SUPERVISOR` sees the same page read-only (the API says which with `canEdit`)
  * - the switch is part of the form and saved with the other fields, so there is one primary button
@@ -7,12 +7,28 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
-import { Button, Select, StatusChip, Switch, TextField, toastQueue } from '@d-contact/ui-react';
-import { useShellTokens } from '../shell/tokens.js';
-import { WebchatApiError, type WebchatApi, type WebchatSettings } from './api.js';
 import {
-  CAPACITY_RANGE,
-  DEFAULT_CAPACITY,
+  Button,
+  Dialog,
+  Select,
+  StatusChip,
+  Switch,
+  TextField,
+  toastQueue,
+} from '@d-contact/ui-react';
+import { useShellTokens } from '../shell/tokens.js';
+import { ChannelIcon } from '../customer-channels/channel-icon.js';
+import { ChannelApiError } from '../customer-channels/http.js';
+import { IdentityCard } from '../customer-channels/identity-card.js';
+import {
+  KEEP_ICON,
+  NAME_MAX,
+  iconServerError,
+  iconSizeKb,
+  type IconDraft,
+} from '../customer-channels/model.js';
+import type { WebchatApi, WebchatSettings, WebchatWidget } from './api.js';
+import {
   DEFAULT_IDLE_MINUTES,
   FIELD_ORDER,
   IDLE_MINUTES_RANGE,
@@ -32,14 +48,16 @@ import {
   type FieldKey,
   type WebchatDraft,
 } from './model.js';
+import '../customer-channels/customer-channels.css';
 import './webchat-settings.css';
 
-type Loaded =
-  | { phase: 'loading' }
-  | { phase: 'ready'; settings: WebchatSettings }
-  | { phase: 'failed'; status: number };
+/** the create page has no widget yet: it reads the list only for the queues and `canEdit` */
+type View = Omit<WebchatSettings, 'widget'> & { widget: WebchatWidget | null };
 
-type SaveFailure = 'network' | 'conflict' | 'forbidden';
+type Loaded =
+  { phase: 'loading' } | { phase: 'ready'; settings: View } | { phase: 'failed'; status: number };
+
+type SaveFailure = 'network' | 'conflict' | 'forbidden' | 'iconPartial' | 'limit';
 
 const COPIED_MS = 2000;
 
@@ -56,15 +74,28 @@ function focusField(key: FieldKey | 'origin-input') {
 export function WebchatSettingsPage({
   api,
   apiBaseUrl,
+  id,
+  onSaved,
+  onBack,
   onSignIn,
 }: {
   api: WebchatApi;
+  /** the widget to edit; null opens the create form */
+  id: string | null;
+  /** after the first save creates the widget, so the address can name it */
+  onSaved(id: string): void;
+  onBack(): void;
   /** base URL the Console reaches the API with; the embed code must use the one visitors can reach */
   apiBaseUrl: string;
   onSignIn?: () => void;
 }) {
   const { t: translate } = useTranslation('webchat');
   const t = translate as unknown as (key: string, options?: Record<string, unknown>) => string;
+  const { t: translateChannels } = useTranslation('customerChannels');
+  const tc = translateChannels as unknown as (
+    key: string,
+    options?: Record<string, unknown>,
+  ) => string;
   const { locale } = useLocale();
   const ready = useShellTokens();
   const headingId = useId();
@@ -77,17 +108,25 @@ export function WebchatSettingsPage({
   const [originError, setOriginError] = useState<string>();
   const [copied, setCopied] = useState(false);
   const [attempted, setAttempted] = useState(false);
+  const [channelId, setChannelId] = useState(id);
+  const [iconError, setIconError] = useState<{ key: string; size?: number }>();
+  const [leaving, setLeaving] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const copiedTimer = useRef<number | undefined>(undefined);
 
   const load = useCallback(async () => {
     setLoaded({ phase: 'loading' });
     try {
-      const settings = await api.get();
+      const settings: View = channelId
+        ? await api.get(channelId)
+        : { ...(await api.list()), widget: null, lastSaved: null };
       setLoaded({ phase: 'ready', settings });
       setDraft(draftFrom(settings.widget));
     } catch (error) {
-      setLoaded({ phase: 'failed', status: error instanceof WebchatApiError ? error.status : 500 });
+      setLoaded({ phase: 'failed', status: error instanceof ChannelApiError ? error.status : 500 });
     }
+    // the id is read once: after a create the page keeps what it has instead of loading again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
   useEffect(() => {
     void load();
@@ -104,6 +143,11 @@ export function WebchatSettingsPage({
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
+
+  const ready_ = loaded.phase === 'ready';
+  useEffect(() => {
+    if (ready_) heading.current?.focus();
+  }, [ready_]);
 
   const apiBase = useMemo(() => resolveApiBase(apiBaseUrl, window.location.origin), [apiBaseUrl]);
 
@@ -124,22 +168,35 @@ export function WebchatSettingsPage({
 
   if (loaded.phase === 'failed') {
     const { status } = loaded;
+    const back = (
+      <Button variant="ghost" size="sm" onPress={onBack}>
+        {`← ${tc('detail.back')}`}
+      </Button>
+    );
     if (status === 404 || status === 403) {
-      const key = status === 404 ? 'locked' : 'forbidden';
+      const key = status === 404 ? (channelId ? 'notFound' : 'locked') : 'forbidden';
       return (
         <main className="wc" aria-labelledby={headingId}>
+          {back}
           <h1 id={headingId} className="wc__title">
             {t('title')}
           </h1>
           <section className="wc__card wc__card--notice" role="status">
-            <h2>{t(`${key}.title`)}</h2>
-            <p>{t(`${key}.body`)}</p>
+            {key === 'notFound' ? (
+              <p>{tc('detail.notFound')}</p>
+            ) : (
+              <>
+                <h2>{t(`${key}.title`)}</h2>
+                <p>{t(`${key}.body`)}</p>
+              </>
+            )}
           </section>
         </main>
       );
     }
     return (
       <main className="wc" aria-labelledby={headingId}>
+        {back}
         <h1 id={headingId} className="wc__title">
           {t('title')}
         </h1>
@@ -160,17 +217,22 @@ export function WebchatSettingsPage({
 
   if (!settings || !draft || !base) return null;
   const { widget, queues, canEdit, tenantId } = settings;
-  const first = widget.id === null;
+  const first = widget === null;
   const disabled = !canEdit || pending;
   const requirements = enableRequirements(draft);
   const missing = Number(!requirements.queue) + Number(!requirements.origin);
-  const statusKey = first ? 'notConfigured' : widget.enabled ? 'enabled' : 'disabled';
-  const statusTone = widget.enabled && !first ? 'success' : 'neutral';
-  const snippet = widget.id ? embedSnippet({ apiBase, tenantId, widgetId: widget.id }) : undefined;
-  const preview =
-    widget.id && widget.enabled
-      ? previewUrl({ apiBase, tenantId, widgetId: widget.id })
-      : undefined;
+  const statusKey = widget?.enabled ? 'enabled' : 'disabled';
+  const statusTone = widget?.enabled ? 'success' : 'neutral';
+  const snippet = widget ? embedSnippet({ apiBase, tenantId, widgetId: widget.id }) : undefined;
+  const preview = widget?.enabled
+    ? previewUrl({ apiBase, tenantId, widgetId: widget.id })
+    : undefined;
+  const savedIcon = {
+    hasIcon: widget?.hasIcon ?? false,
+    version: widget?.iconUpdatedAt ?? null,
+    load: () => (widget ? api.icon(widget.id, widget.iconUpdatedAt) : Promise.resolve(null)),
+  };
+  const nameShown = widget?.displayName ?? '';
   const queueOptions = queues.map((queue) => ({
     id: queue.id,
     label: queue.teamName ? `${queue.name} · ${queue.teamName}` : queue.name,
@@ -224,9 +286,23 @@ export function WebchatSettingsPage({
     if (first) focusField(first === 'origins' ? 'origin-input' : first);
   };
 
+  const leave = () => {
+    if (dirty) setLeaving(true);
+    else onBack();
+  };
+
+  /** the icon goes after the fields: it needs the widget's id, and a failed upload must not undo the save */
+  const sendIcon = async (target: string, icon: IconDraft) => {
+    if (icon.kind === 'staged') return api.putIcon(target, icon.file);
+    return api.deleteIcon(target);
+  };
+
   const save = async () => {
+    // the API has no idempotency key: a second create while one is running would add a second widget
+    if (pending) return;
     setAttempted(true);
     setFailure(undefined);
+    setIconError(undefined);
     const found = validateDraft(draft);
     if (Object.keys(found).length) {
       failFields(found);
@@ -235,23 +311,61 @@ export function WebchatSettingsPage({
     setErrors({});
     setPending(true);
     try {
-      const saved = await api.save(saveInput(draft, widget.revision));
+      const fields = saveInput(draft);
+      let saved = widget
+        ? await api.save(widget.id, { ...fields, expectedRevision: widget.revision })
+        : await api.create(fields);
+      const created = !widget;
+      let next: WebchatSettings = saved;
+      let nextIcon: IconDraft = KEEP_ICON;
+      if (draft.icon.kind !== 'keep') {
+        try {
+          next = await sendIcon(saved.widget.id, draft.icon);
+        } catch (iconFailure) {
+          const rejected =
+            iconFailure instanceof ChannelApiError
+              ? iconServerError(iconFailure.status, iconFailure.code)
+              : undefined;
+          if (rejected) setIconError({ key: rejected, size: iconSizeKb(draft.icon) });
+          else {
+            nextIcon = draft.icon;
+            setFailure('iconPartial');
+          }
+        }
+      }
+      saved = next;
+      setChannelId(saved.widget.id);
       setLoaded({ phase: 'ready', settings: saved });
-      setDraft(draftFrom(saved.widget));
+      setDraft({ ...draftFrom(saved.widget), icon: nextIcon });
       setAttempted(false);
-      toastQueue.add({ title: t('saved'), tone: 'success' }, { timeout: 4000 });
+      toastQueue.add(
+        {
+          title: tc(created ? 'detail.created' : 'detail.saved', {
+            name: saved.widget.displayName,
+          }),
+          tone: 'success',
+        },
+        { timeout: 4000 },
+      );
+      if (created) {
+        onSaved(saved.widget.id);
+        heading.current?.focus();
+      }
     } catch (error) {
-      if (!(error instanceof WebchatApiError)) {
+      if (!(error instanceof ChannelApiError)) {
         setFailure('network');
       } else if (error.code === 'REVISION_CONFLICT') {
         // keep what the person typed; only the revision moves on so the next save is against the latest
         setFailure('conflict');
         try {
-          const latest = await api.get();
-          setLoaded({ phase: 'ready', settings: latest });
+          if (channelId) setLoaded({ phase: 'ready', settings: await api.get(channelId) });
         } catch {
           // the banner already tells the person to reload
         }
+      } else if (error.code === 'CHANNEL_LIMIT_REACHED') {
+        setFailure('limit');
+      } else if (error.status === 404) {
+        setLoaded({ phase: 'failed', status: 404 });
       } else if (error.status === 403) {
         setFailure('forbidden');
       } else if (error.status === 400 && error.code === 'VALIDATION_FAILED') {
@@ -260,6 +374,27 @@ export function WebchatSettingsPage({
       } else {
         setFailure('network');
       }
+    } finally {
+      setPending(false);
+    }
+  };
+
+  /** the upload alone: the fields are already saved, so nothing else is sent again */
+  const retryIcon = async () => {
+    if (!widget || draft.icon.kind === 'keep') return;
+    setPending(true);
+    setFailure(undefined);
+    try {
+      const next = await sendIcon(widget.id, draft.icon);
+      setLoaded({ phase: 'ready', settings: next });
+      setDraft({ ...draft, icon: KEEP_ICON });
+    } catch (error) {
+      const rejected =
+        error instanceof ChannelApiError ? iconServerError(error.status, error.code) : undefined;
+      if (rejected) {
+        setIconError({ key: rejected, size: iconSizeKb(draft.icon) });
+        setDraft({ ...draft, icon: KEEP_ICON });
+      } else setFailure('iconPartial');
     } finally {
       setPending(false);
     }
@@ -277,14 +412,35 @@ export function WebchatSettingsPage({
       .catch(() => undefined);
   };
 
-  const error = (key: FieldKey) => (errors[key] ? t(errors[key]!) : undefined);
+  const error = (key: FieldKey) =>
+    errors[key]
+      ? errors[key]!.startsWith('identity.')
+        ? tc(errors[key]!, { limit: NAME_MAX })
+        : t(errors[key]!)
+      : undefined;
 
   return (
     <main className="wc" aria-labelledby={headingId}>
-      <header className="wc__header">
-        <h1 id={headingId} className="wc__title">
-          {t('title')}
-          <StatusChip status={statusTone}>{t(`status.${statusKey}`)}</StatusChip>
+      <header className="cc-detail-head">
+        <Button variant="ghost" size="sm" isDisabled={pending} onPress={leave}>
+          {`← ${tc('detail.back')}`}
+        </Button>
+        <h1 id={headingId} ref={heading} tabIndex={-1} className="cc-detail-head__title">
+          {widget ? (
+            <>
+              <ChannelIcon
+                identity="webchat"
+                markKey="types.webchat.mark"
+                size={24}
+                source={savedIcon}
+              />
+              {nameShown}
+              <span className="cc-detail-head__type">{tc('types.webchat.label')}</span>
+              <StatusChip status={statusTone}>{t(`status.${statusKey}`)}</StatusChip>
+            </>
+          ) : (
+            tc('detail.newTitle', { type: tc('types.webchat.label') })
+          )}
         </h1>
         <p className="wc__lead">{t('description')}</p>
       </header>
@@ -296,18 +452,30 @@ export function WebchatSettingsPage({
       ) : null}
       {first && canEdit ? (
         <p className="wc__banner" role="status">
-          {t('firstTime', { capacity: DEFAULT_CAPACITY, minutes: DEFAULT_IDLE_MINUTES })}
+          {t('firstTime', { minutes: DEFAULT_IDLE_MINUTES })}
         </p>
       ) : null}
       {failure ? (
-        <div className="wc__banner wc__banner--critical" role="alert">
+        <div
+          className={`wc__banner ${failure === 'iconPartial' ? 'cc__banner--attention' : 'wc__banner--critical'}`}
+          role="alert"
+        >
           <p>
             {failure === 'network'
               ? t('saveFailed')
               : failure === 'conflict'
                 ? t('conflict')
-                : t('readOnly')}
+                : failure === 'iconPartial'
+                  ? tc('identity.iconPartial')
+                  : failure === 'limit'
+                    ? tc('detail.limitReached')
+                    : t('readOnly')}
           </p>
+          {failure === 'iconPartial' ? (
+            <Button size="sm" isDisabled={pending} onPress={() => void retryIcon()}>
+              {tc('identity.iconRetry')}
+            </Button>
+          ) : null}
           {failure === 'network' ? (
             <Button size="sm" isDisabled={pending} onPress={() => void save()}>
               {t('retrySave')}
@@ -319,6 +487,7 @@ export function WebchatSettingsPage({
               onPress={() => {
                 setDraft(draftFrom(widget));
                 setErrors({});
+                setIconError(undefined);
                 setFailure(undefined);
               }}
             >
@@ -330,6 +499,22 @@ export function WebchatSettingsPage({
 
       <div className="wc__grid">
         <div className="wc__main">
+          <IdentityCard
+            identity="webchat"
+            markKey="types.webchat.mark"
+            fieldId="wc-field-displayName"
+            canEdit={canEdit}
+            pending={pending}
+            displayName={draft.displayName}
+            nameError={error('displayName')}
+            onNameChange={(value) => update({ displayName: value }, ['displayName'])}
+            icon={draft.icon}
+            savedIcon={savedIcon}
+            onIconChange={(icon) => setDraft({ ...draft, icon })}
+            iconError={iconError ? tc(iconError.key, { size: iconError.size }) : undefined}
+            onIconError={(key, size) => setIconError(key ? { key, size } : undefined)}
+          />
+
           <section className="wc__card" aria-labelledby={`${headingId}-routing`}>
             <h2 id={`${headingId}-routing`}>{t('routing.title')}</h2>
             <p className="wc__sub">{t('routing.sub')}</p>
@@ -349,35 +534,26 @@ export function WebchatSettingsPage({
                   errorMessage={error('queue')}
                 />
               </div>
-              <div className="wc__pair">
-                <div id="wc-field-capacity">
-                  <TextField
-                    type="number"
-                    inputMode="numeric"
-                    label={t('routing.capacity')}
-                    value={draft.capacity}
-                    onChange={(value) => update({ capacity: value }, ['capacity'])}
-                    isDisabled={disabled}
-                    isInvalid={!!errors.capacity}
-                    description={t('routing.capacityHint')}
-                    errorMessage={error('capacity')}
-                  />
-                </div>
-                <div id="wc-field-idle">
-                  <TextField
-                    type="number"
-                    inputMode="numeric"
-                    label={t('routing.idle')}
-                    value={draft.idleMinutes}
-                    onChange={(value) => update({ idleMinutes: value }, ['idle'])}
-                    isDisabled={disabled}
-                    isInvalid={!!errors.idle}
-                    description={t('routing.idleHint')}
-                    errorMessage={error('idle')}
-                  />
-                </div>
+              <div id="wc-field-idle">
+                <TextField
+                  type="number"
+                  inputMode="numeric"
+                  label={t('routing.idle')}
+                  value={draft.idleMinutes}
+                  onChange={(value) => update({ idleMinutes: value }, ['idle'])}
+                  isDisabled={disabled}
+                  isInvalid={!!errors.idle}
+                  description={t('routing.idleHint')}
+                  errorMessage={error('idle')}
+                />
               </div>
             </div>
+            <p className="wc__sub">
+              {t('routing.capacityMoved')}{' '}
+              <Button variant="ghost" size="sm" isDisabled={pending} onPress={leave}>
+                {tc('detail.back')}
+              </Button>
+            </p>
           </section>
 
           <section
@@ -516,7 +692,7 @@ export function WebchatSettingsPage({
             >
               {t('state.toggle')}
             </Switch>
-            <p className="wc__sub">{t(widget.enabled ? 'state.onHint' : 'state.offHint')}</p>
+            <p className="wc__sub">{t(widget?.enabled ? 'state.onHint' : 'state.offHint')}</p>
             <h3 className="wc__subhead">{t('state.required')}</h3>
             <ul className="wc__checklist">
               {(
@@ -556,13 +732,14 @@ export function WebchatSettingsPage({
                 isDisabled={pending || (!dirty && !first)}
                 onPress={() => void save()}
               >
-                {pending ? t('saving') : first ? t('saveFirst') : t('save')}
+                {pending ? t('saving') : first ? tc('detail.create') : t('save')}
               </Button>
               <Button
                 isDisabled={pending || !dirty}
                 onPress={() => {
                   setDraft(base);
                   setErrors({});
+                  setIconError(undefined);
                   setFailure(undefined);
                   setAttempted(false);
                 }}
@@ -585,6 +762,34 @@ export function WebchatSettingsPage({
           ) : null}
         </aside>
       </div>
+      <Dialog
+        isOpen={leaving}
+        onOpenChange={setLeaving}
+        title={tc('discard.title')}
+        role="alertdialog"
+        footer={(close) => (
+          <>
+            <Button autoFocus onPress={close}>
+              {tc('discard.keep')}
+            </Button>
+            <Button
+              variant="danger"
+              onPress={() => {
+                close();
+                onBack();
+              }}
+            >
+              {tc('discard.confirm')}
+            </Button>
+          </>
+        )}
+      >
+        <p>
+          {tc('discard.body', {
+            name: nameShown || draft.displayName.trim() || tc('types.webchat.label'),
+          })}
+        </p>
+      </Dialog>
     </main>
   );
 }

@@ -1,16 +1,31 @@
 /**
- * #1054: Console client of `/api/v1/line/channel` (one LINE Official Account per tenant)
+ * #1095: Console client of `/api/v1/line/channels` (several LINE Official Accounts per tenant)
  *
  * tenant and actor come from the bearer token the gateway has verified. The API never returns the channel
  * secret or the access token: only whether each is stored and its last characters.
  */
+import {
+  ChannelApiError,
+  createChannelHttp,
+  isObject,
+  nullableString,
+  type ChannelHttpOptions,
+  type ChannelQueueOption,
+  type LastSaved,
+} from '../customer-channels/http.js';
+
+export { ChannelApiError as LineApiError };
+
 export interface LineChannel {
-  /** null until the first save */
-  id: string | null;
-  /** 0 until the first save */
+  id: string;
   revision: number;
+  updatedAt: string;
+  displayName: string;
+  /** name of the LINE bot the stored token belongs to; empty until a token was checked */
+  botName: string;
   enabled: boolean;
   queueId: string | null;
+  queueName?: string | null;
   lineChannelId: string;
   autoReplyText: string;
   idleTimeoutSec: number;
@@ -18,31 +33,34 @@ export interface LineChannel {
   hasAccessToken: boolean;
   channelSecretHint: string | null;
   accessTokenHint: string | null;
-  /** name of the LINE bot the stored token belongs to; empty until a token was checked */
-  botName: string;
   credentialsVerifiedAt: string | null;
-  /** path LINE must call; null until the first save */
+  /** path LINE must call */
   webhookPath: string | null;
+  hasIcon: boolean;
+  iconUpdatedAt: string | null;
 }
 
-export interface LineQueueOption {
-  id: string;
-  name: string;
-  teamName: string | null;
+export type LineQueueOption = ChannelQueueOption;
+
+export interface LineList {
+  tenantId: string;
+  canEdit: boolean;
+  channels: LineChannel[];
+  queues: LineQueueOption[];
 }
 
 export interface LineSettings {
   tenantId: string;
   canEdit: boolean;
   channel: LineChannel;
-  /** when the settings were last saved and by whom; null until the first save */
-  lastSaved: { at: string; byName: string | null } | null;
+  /** when the settings were last saved and by whom; null when unknown */
+  lastSaved: LastSaved | null;
   queues: LineQueueOption[];
 }
 
 /** `channelSecret` and `accessToken` are left out to keep the stored ones */
-export interface LineSaveInput {
-  expectedRevision: number;
+export interface LineFields {
+  displayName: string;
   enabled: boolean;
   queueId: string | null;
   lineChannelId: string;
@@ -52,87 +70,96 @@ export interface LineSaveInput {
   idleTimeoutSec: number;
 }
 
-export class LineApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code?: string,
-    readonly field?: string,
-  ) {
-    super(code ?? `LINE API failed with HTTP ${status}`);
-    this.name = 'LineApiError';
-  }
+export interface LineSaveInput extends LineFields {
+  expectedRevision: number;
 }
 
 export interface LineApi {
-  get(): Promise<LineSettings>;
-  save(input: LineSaveInput): Promise<LineSettings>;
+  list(): Promise<LineList>;
+  get(id: string): Promise<LineSettings>;
+  create(input: LineFields): Promise<LineSettings>;
+  save(id: string, input: LineSaveInput): Promise<LineSettings>;
+  putIcon(id: string, file: Blob): Promise<LineSettings>;
+  deleteIcon(id: string): Promise<LineSettings>;
+  /** the icon image; null when the channel has none */
+  icon(id: string, version: string | null): Promise<Blob | null>;
 }
 
-const PATH = '/api/v1/line/channel';
+const PATH = '/api/v1/line/channels';
 
-const nullableString = (value: unknown) => value === null || typeof value === 'string';
-
-/** a response that does not have the documented shape is a server fault, not something to render */
-export function isLineSettings(value: unknown): value is LineSettings {
-  if (!value || typeof value !== 'object') return false;
-  const settings = value as LineSettings;
-  const channel = settings.channel as LineChannel | undefined;
+function isChannel(value: unknown): value is LineChannel {
+  if (!isObject(value)) return false;
   return (
-    typeof settings.tenantId === 'string' &&
-    typeof settings.canEdit === 'boolean' &&
-    !!channel &&
-    nullableString(channel.id) &&
-    Number.isInteger(channel.revision) &&
-    typeof channel.enabled === 'boolean' &&
-    nullableString(channel.queueId) &&
-    Number.isInteger(channel.idleTimeoutSec) &&
-    typeof channel.hasChannelSecret === 'boolean' &&
-    typeof channel.hasAccessToken === 'boolean' &&
-    nullableString(channel.channelSecretHint) &&
-    nullableString(channel.accessTokenHint) &&
-    nullableString(channel.webhookPath) &&
-    Array.isArray(settings.queues)
+    typeof value.id === 'string' &&
+    Number.isInteger(value.revision) &&
+    typeof value.enabled === 'boolean' &&
+    nullableString(value.queueId) &&
+    Number.isInteger(value.idleTimeoutSec) &&
+    typeof value.hasChannelSecret === 'boolean' &&
+    typeof value.hasAccessToken === 'boolean' &&
+    nullableString(value.channelSecretHint) &&
+    nullableString(value.accessTokenHint) &&
+    nullableString(value.webhookPath)
   );
 }
 
-export function createLineApi(input: {
-  baseUrl: string;
-  accessToken(): string | undefined;
-  fetch?: typeof globalThis.fetch;
-}): LineApi {
-  const request = input.fetch ?? globalThis.fetch;
-  const call = async (method: 'GET' | 'PUT', body?: unknown): Promise<LineSettings> => {
-    const token = input.accessToken();
-    if (!token) throw new LineApiError(401, 'AUTHORIZATION_CONTEXT_UNAVAILABLE');
-    const headers: Record<string, string> = { authorization: `Bearer ${token}` };
-    if (body !== undefined) headers['content-type'] = 'application/json';
-    const response = await request(`${input.baseUrl.replace(/\/$/, '')}${PATH}`, {
-      method,
-      cache: 'no-store',
-      headers,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
-    if (!response.ok) {
-      const payload = (await response.json().catch(() => undefined)) as
-        { code?: string; field?: string } | undefined;
-      throw new LineApiError(response.status, payload?.code, payload?.field);
-    }
-    const settings: unknown = await response.json();
-    if (!isLineSettings(settings)) throw new LineApiError(502, 'INVALID_RESPONSE');
-    return {
-      ...settings,
-      lastSaved: settings.lastSaved ?? null,
-      channel: {
-        ...settings.channel,
-        lineChannelId: settings.channel.lineChannelId ?? '',
-        autoReplyText: settings.channel.autoReplyText ?? '',
-        botName: settings.channel.botName ?? '',
-        credentialsVerifiedAt: settings.channel.credentialsVerifiedAt ?? null,
-      },
-    };
-  };
+/** a response that does not have the documented shape is a server fault, not something to render */
+export function isLineList(value: unknown): value is LineList {
+  return (
+    isObject(value) &&
+    typeof value.tenantId === 'string' &&
+    typeof value.canEdit === 'boolean' &&
+    Array.isArray(value.channels) &&
+    value.channels.every(isChannel) &&
+    Array.isArray(value.queues)
+  );
+}
+
+export function isLineSettings(value: unknown): value is LineSettings {
+  return (
+    isObject(value) &&
+    typeof value.tenantId === 'string' &&
+    typeof value.canEdit === 'boolean' &&
+    isChannel(value.channel) &&
+    Array.isArray(value.queues)
+  );
+}
+
+const normalizeChannel = (channel: LineChannel): LineChannel => ({
+  ...channel,
+  displayName: channel.displayName ?? '',
+  lineChannelId: channel.lineChannelId ?? '',
+  autoReplyText: channel.autoReplyText ?? '',
+  botName: channel.botName ?? '',
+  credentialsVerifiedAt: channel.credentialsVerifiedAt ?? null,
+  hasIcon: channel.hasIcon === true,
+  iconUpdatedAt: channel.iconUpdatedAt ?? null,
+});
+
+const normalize = (settings: LineSettings): LineSettings => ({
+  ...settings,
+  lastSaved: settings.lastSaved ?? null,
+  channel: normalizeChannel(settings.channel),
+});
+
+export function createLineApi(options: ChannelHttpOptions): LineApi {
+  const http = createChannelHttp(options);
+  const one = (id: string) => `${PATH}/${encodeURIComponent(id)}`;
+  const detail = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) =>
+    normalize(await http.json(method, path, isLineSettings, body));
   return {
-    get: () => call('GET'),
-    save: (body) => call('PUT', body),
+    async list() {
+      const list = await http.json('GET', PATH, isLineList);
+      return { ...list, channels: list.channels.map(normalizeChannel) };
+    },
+    get: (id) => detail('GET', one(id)),
+    create: (input) => detail('POST', PATH, input),
+    save: (id, input) => detail('PUT', one(id), input),
+    async putIcon(id, file) {
+      return normalize(await http.bytes(`${one(id)}/icon`, file, file.type, isLineSettings));
+    },
+    deleteIcon: (id) => detail('DELETE', `${one(id)}/icon`),
+    icon: (id, version) =>
+      http.blob(`${one(id)}/icon${version ? `?v=${encodeURIComponent(version)}` : ''}`),
   };
 }

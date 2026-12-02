@@ -1,0 +1,113 @@
+{
+  "title": "Customer channels",
+  "description": "Every channel customers can reach you on. Each has its own name, queue and settings.",
+  "add": "Add channel",
+  "count_one": "{{count}} channel",
+  "count_other": "{{count}} channels",
+  "columns": {
+    "name": "Name",
+    "type": "Type",
+    "status": "Status",
+    "queue": "Queue",
+    "target": "Connected to"
+  },
+  "status": {
+    "enabled": "On",
+    "disabled": "Off"
+  },
+  "noQueue": "No queue yet",
+  "target": {
+    "origin": "{{first}}",
+    "origins": "{{first}} +{{more}}",
+    "noOrigin": "No domains yet",
+    "bot": "{{name}}",
+    "notConnected": "Not connected"
+  },
+  "readOnly": "You can view the channels only. Only an Admin can add and change them.",
+  "loading": "Loading channels",
+  "empty": {
+    "title": "No customer channels yet",
+    "body": "Add Web Chat to a website or connect a LINE Official Account so customers can chat with Agents.",
+    "supervisor": "An Admin adds channels."
+  },
+  "loadFailed": "Couldn't load channels",
+  "retryLoad": "Try again",
+  "unauthorized": "Your session has expired. Please sign in again.",
+  "signIn": "Sign in",
+  "partial": "Couldn't load {{type}} channels. The list below may be incomplete.",
+  "forbidden": {
+    "title": "This account cannot view customer channels",
+    "body": "This page is for the tenant's Admins and Supervisors. Contact your organization's Admin to change the settings."
+  },
+  "noneEnabled": {
+    "title": "No channel types are enabled here",
+    "body": "Contact the platform operator to turn them on."
+  },
+  "picker": {
+    "title": "Add channel",
+    "sub": "Choose the type of channel",
+    "cancel": "Cancel"
+  },
+  "types": {
+    "webchat": {
+      "label": "Web Chat",
+      "description": "A chat button for a website. One widget per site or group of domains.",
+      "mark": "W"
+    },
+    "line": {
+      "label": "LINE",
+      "description": "Connect one LINE Official Account per channel.",
+      "mark": "L"
+    }
+  },
+  "capacity": {
+    "title": "Agent chat capacity",
+    "sub": "Shared by all chat channels. Agents at this limit get no new chats.",
+    "label": "Chats per Agent at once",
+    "hint": "1–10. Applies to new chats; current chats are kept.",
+    "range": "Enter a number from 1 to 10",
+    "save": "Save",
+    "saved": "Chat capacity saved",
+    "failed": "Couldn't save. Try again.",
+    "conflict": "Someone changed this after you opened the page. The latest value is loaded; try saving again.",
+    "loadFailed": "Couldn't load the chats-per-Agent setting"
+  },
+  "identity": {
+    "title": "Channel details",
+    "sub": "The name and icon appear in the Console and tell Agents where a chat came from.",
+    "name": "Channel name",
+    "nameHint": "For example the site or brand name. Agents see it in the chat.",
+    "nameCount": "{{count}} / {{limit}}",
+    "nameRequired": "Enter a channel name",
+    "nameTooLong": "Use {{limit}} characters or fewer",
+    "icon": "Icon",
+    "optional": "Optional",
+    "iconChoose": "Choose file",
+    "iconChange": "Change icon",
+    "iconRemove": "Remove icon",
+    "iconHint": "PNG, JPEG or WebP up to 64 KB. Square images look best.",
+    "iconStaged": "{{file}} will upload when you save",
+    "iconWillRemove": "The icon will be removed when you save",
+    "iconType": "Use a PNG, JPEG or WebP file",
+    "iconSize": "The file is over 64 KB ({{size}} KB)",
+    "iconRejected": "This file isn't a PNG, JPEG or WebP image",
+    "iconPartial": "Channel saved, but the icon didn't upload",
+    "iconRetry": "Try uploading again",
+    "iconDimensions": "The image must be 1024×1024 pixels or smaller and its size must be readable."
+  },
+  "detail": {
+    "back": "Customer channels",
+    "newTitle": "Add {{type}} channel",
+    "create": "Save and create channel",
+    "notFound": "Channel not found. The link may be wrong.",
+    "saved": "{{name}} saved",
+    "created": "{{name}} created",
+    "limitReached": "This tenant already has 50 channels of this type. Remove one you no longer use before adding another."
+  },
+  "discard": {
+    "title": "Discard unsaved changes?",
+    "body": "Your changes to {{name}} will be lost.",
+    "confirm": "Discard",
+    "keep": "Keep editing"
+  }
+}

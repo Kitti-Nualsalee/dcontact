@@ -3,7 +3,9 @@
  *
  * the server still makes the final decision; these checks only save a round trip and place the message under the field
  */
-import type { LineApiError, LineChannel, LineSaveInput } from './api.js';
+import { KEEP_ICON, nameError, type IconDraft } from '../customer-channels/model.js';
+import type { ChannelApiError } from '../customer-channels/http.js';
+import type { LineChannel, LineFields } from './api.js';
 
 export const MAX_AUTO_REPLY = 500;
 export const IDLE_MINUTES_RANGE = { min: 1, max: 1440 } as const;
@@ -14,6 +16,8 @@ export const DEFAULT_IDLE_MINUTES = 30;
  * `channelSecret` and `accessToken` hold only what was typed now; a stored value is never loaded into the form
  */
 export interface LineDraft {
+  displayName: string;
+  icon: IconDraft;
   enabled: boolean;
   queueId: string | null;
   lineChannelId: string;
@@ -27,9 +31,16 @@ export interface LineDraft {
 }
 
 export type FieldKey =
-  'queue' | 'lineChannelId' | 'channelSecret' | 'accessToken' | 'autoReply' | 'idle';
+  | 'displayName'
+  | 'queue'
+  | 'lineChannelId'
+  | 'channelSecret'
+  | 'accessToken'
+  | 'autoReply'
+  | 'idle';
 /** order the page reads and the order focus goes to on a failed save */
 export const FIELD_ORDER: readonly FieldKey[] = [
+  'displayName',
   'queue',
   'idle',
   'lineChannelId',
@@ -43,26 +54,28 @@ export type FieldErrors = Partial<Record<FieldKey, string>>;
 const inRange = (value: number, range: { min: number; max: number }) =>
   Number.isInteger(value) && value >= range.min && value <= range.max;
 
-export function draftFrom(channel: LineChannel): LineDraft {
-  const first = channel.id === null;
-  const minutes = channel.idleTimeoutSec / 60;
+/** `channel` is null on the create page: the name starts empty and the idle time takes the default */
+export function draftFrom(channel: LineChannel | null): LineDraft {
+  const minutes = channel ? channel.idleTimeoutSec / 60 : DEFAULT_IDLE_MINUTES;
   return {
-    enabled: channel.enabled,
-    queueId: channel.queueId,
-    lineChannelId: channel.lineChannelId,
+    displayName: channel?.displayName ?? '',
+    icon: KEEP_ICON,
+    enabled: channel?.enabled ?? false,
+    queueId: channel?.queueId ?? null,
+    lineChannelId: channel?.lineChannelId ?? '',
     channelSecret: '',
     accessToken: '',
     replaceSecret: false,
     replaceToken: false,
-    autoReplyText: channel.autoReplyText,
-    idleMinutes: String(
-      first || !inRange(minutes, IDLE_MINUTES_RANGE) ? DEFAULT_IDLE_MINUTES : minutes,
-    ),
+    autoReplyText: channel?.autoReplyText ?? '',
+    idleMinutes: String(inRange(minutes, IDLE_MINUTES_RANGE) ? minutes : DEFAULT_IDLE_MINUTES),
   };
 }
 
 export function isDirty(draft: LineDraft, base: LineDraft): boolean {
   return (
+    draft.displayName.trim() !== base.displayName.trim() ||
+    draft.icon.kind !== 'keep' ||
     draft.enabled !== base.enabled ||
     draft.queueId !== base.queueId ||
     draft.lineChannelId.trim() !== base.lineChannelId.trim() ||
@@ -98,6 +111,8 @@ export function validateDraft(
   channel: Pick<LineChannel, 'hasChannelSecret' | 'hasAccessToken'>,
 ): FieldErrors {
   const errors: FieldErrors = {};
+  const named = nameError(draft.displayName);
+  if (named) errors.displayName = named;
   const need = enableRequirements(draft, channel);
   if (draft.enabled && !need.queue) errors.queue = 'errors.queueRequired';
   if (draft.lineChannelId.trim() && !isLineChannelId(draft.lineChannelId))
@@ -117,11 +132,11 @@ export function validateDraft(
 }
 
 /** call only after `validateDraft` returned no errors; a secret or token is sent only when one was typed */
-export function saveInput(draft: LineDraft, expectedRevision: number): LineSaveInput {
+export function saveInput(draft: LineDraft): LineFields {
   const secret = draft.channelSecret.trim();
   const token = draft.accessToken.trim();
   return {
-    expectedRevision,
+    displayName: draft.displayName.trim(),
     enabled: draft.enabled,
     queueId: draft.queueId,
     lineChannelId: draft.lineChannelId.trim(),
@@ -134,12 +149,18 @@ export function saveInput(draft: LineDraft, expectedRevision: number): LineSaveI
 
 /** which field a server rejection belongs to, and the message to show there */
 export function serverFieldError(
-  error: Pick<LineApiError, 'code' | 'field'>,
+  error: Pick<ChannelApiError, 'code' | 'field'>,
   draft: LineDraft,
 ): { field: FieldKey; messageKey: string } | undefined {
+  if (error.code === 'DUPLICATE_LINE_CHANNEL')
+    return error.field === 'accessToken'
+      ? { field: 'accessToken', messageKey: 'errors.tokenDuplicate' }
+      : { field: 'lineChannelId', messageKey: 'errors.channelIdDuplicate' };
   if (error.code === 'LINE_TOKEN_REJECTED')
     return { field: 'accessToken', messageKey: 'errors.tokenRejected' };
   switch (error.field) {
+    case 'displayName':
+      return { field: 'displayName', messageKey: 'identity.nameTooLong' };
     case 'queueId':
       return {
         field: 'queue',

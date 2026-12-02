@@ -105,6 +105,9 @@ async function open(page: Page, options: { line?: boolean } = {}) {
           chat(LINE_ROOM, 'Somchai', {
             channel: 'LINE',
             origin: 'Demo Shop',
+            channelId: 'c-line-1',
+            channelName: 'Shop LINE',
+            channelHasIcon: false,
             visitorOnline: null,
             answeredAt: ago(100),
           }),
@@ -322,6 +325,8 @@ test('a LINE chat shows its badge and bot name, a placeholder for a sticker and 
   await expect(row.getByText(th('workspace:layout.channelWebchat'), { exact: true })).toHaveCount(
     0,
   );
+  // #1095: the name the Admin gave the channel is shown beside the tag
+  await expect(row.getByText('Shop LINE', { exact: true })).toBeVisible();
   await expect(log).toContainText(
     th('workspace:chat.system.startedLine', { account: 'Demo Shop' }),
   );

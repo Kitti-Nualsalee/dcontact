@@ -47,10 +47,9 @@ import { ConsoleHome } from './home/home.js';
 import { ConsoleShell } from './shell/console-shell.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
-import { createWebchatApi } from './webchat/api.js';
-import { WebchatSettingsPage } from './webchat/webchat-settings.js';
-import { createLineApi } from './line-channel/api.js';
-import { LineSettingsPage } from './line-channel/line-settings.js';
+import { createChatSettingsApi } from './customer-channels/api.js';
+import { CustomerChannelsPage } from './customer-channels/customer-channels-page.js';
+import { createChannelTypes } from './customer-channels/registry.js';
 import { createTeamScopeApi } from './team-scopes/api.js';
 import { createLineInboundApi } from './line-inbound/api.js';
 import { LineInbound } from './line-inbound/line-inbound.js';
@@ -193,6 +192,29 @@ function HistoryE2eRoot({
         )}
       </AuthProvider>
     </>
+  );
+}
+
+function ChannelsE2eRoot({ tenant }: { tenant: string | null }) {
+  const baseUrl =
+    (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? window.location.origin;
+  const { types, chatSettings } = useMemo(() => {
+    const options = { baseUrl, accessToken: () => 'e2e-access-token' };
+    return {
+      types: createChannelTypes({ ...options, apiBaseUrl: baseUrl }),
+      chatSettings: createChatSettingsApi(options),
+    };
+  }, [baseUrl]);
+  return (
+    <ConsoleShell
+      {...e2eShellUser(tenant ?? undefined)}
+      apiBaseUrl={baseUrl}
+      accessToken={() => 'e2e-access-token'}
+      tenantAlias={tenant ?? 'demo'}
+      appId="customer-channels"
+    >
+      <CustomerChannelsPage types={types} chatSettings={chatSettings} />
+    </ConsoleShell>
   );
 }
 
@@ -365,42 +387,8 @@ function ConsoleE2eRoot() {
       </ConsoleShell>
     );
   }
-  if (view === 'webchat-settings') {
-    const baseUrl =
-      (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? window.location.origin;
-    return (
-      <ConsoleShell
-        {...e2eShellUser(url.searchParams.get('tenant') ?? undefined)}
-        apiBaseUrl={baseUrl}
-        accessToken={() => 'e2e-access-token'}
-        tenantAlias={url.searchParams.get('tenant') ?? 'demo'}
-        appId="webchat-settings"
-      >
-        <WebchatSettingsPage
-          api={createWebchatApi({ baseUrl, accessToken: () => 'e2e-access-token' })}
-          apiBaseUrl={baseUrl}
-        />
-      </ConsoleShell>
-    );
-  }
-  if (view === 'line-settings') {
-    const baseUrl =
-      (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? window.location.origin;
-    return (
-      <ConsoleShell
-        {...e2eShellUser(url.searchParams.get('tenant') ?? undefined)}
-        apiBaseUrl={baseUrl}
-        accessToken={() => 'e2e-access-token'}
-        tenantAlias={url.searchParams.get('tenant') ?? 'demo'}
-        appId="line-settings"
-      >
-        <LineSettingsPage
-          api={createLineApi({ baseUrl, accessToken: () => 'e2e-access-token' })}
-          apiBaseUrl={baseUrl}
-        />
-      </ConsoleShell>
-    );
-  }
+  if (view === 'customer-channels')
+    return <ChannelsE2eRoot tenant={url.searchParams.get('tenant')} />;
   if (view === 'account' || view === 'account-policy') {
     const baseUrl =
       (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? window.location.origin;

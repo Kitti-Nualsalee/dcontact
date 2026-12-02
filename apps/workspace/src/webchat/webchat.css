@@ -372,3 +372,25 @@
     border: 1px solid CanvasText;
   }
 }
+
+/* #1095: the channel's own name (and icon) next to the Web Chat / LINE tag */
+.aw-channel-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dc-space-2);
+  min-inline-size: 0;
+  max-inline-size: 14rem;
+  overflow: hidden;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-channel-icon {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: var(--dc-radius-sm);
+  object-fit: cover;
+}

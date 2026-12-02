@@ -1,0 +1,348 @@
+/* #1095: Customer channels — list, type picker, capacity card, channel details card; tokens only */
+.cc {
+  display: grid;
+  gap: var(--dc-space-5);
+  max-inline-size: 1120px;
+  padding: var(--dc-space-6);
+  color: var(--dc-text-primary);
+}
+
+.cc__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--dc-space-4);
+}
+
+.cc__title {
+  margin: 0;
+  font-size: var(--dc-text-xl);
+}
+
+/* the heading takes focus only so a screen reader starts at the new page; it is not a control */
+.cc__title:focus-visible {
+  outline: none;
+}
+
+.cc__lead,
+.cc__sub {
+  margin: var(--dc-space-2) 0 0;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.cc__sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.cc__banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-3);
+  margin: 0;
+  padding: var(--dc-space-3) var(--dc-space-4);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-raised);
+}
+
+.cc__banner p {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
+.cc__banner--critical {
+  border-color: var(--dc-critical-border);
+  background: var(--dc-critical-bg-subtle);
+  color: var(--dc-critical-fg-strong);
+}
+
+.cc__banner--attention {
+  border-color: var(--dc-attention-border);
+  background: var(--dc-attention-bg-subtle);
+  color: var(--dc-attention-fg-strong);
+}
+
+.cc__card,
+.cc-identity {
+  display: grid;
+  gap: var(--dc-space-3);
+  padding: var(--dc-space-5);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-xl);
+  background: var(--dc-surface-raised);
+}
+
+.cc__card h2,
+.cc-identity h2 {
+  margin: 0;
+  font-size: var(--dc-text-md);
+}
+
+.cc__card--notice {
+  max-inline-size: 36rem;
+}
+
+.cc__card--notice p {
+  margin: 0;
+  color: var(--dc-text-secondary);
+}
+
+.cc__card--empty {
+  justify-items: start;
+  max-inline-size: 36rem;
+}
+
+.cc__card--empty p {
+  margin: 0;
+  color: var(--dc-text-secondary);
+}
+
+.cc__count {
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+  font-weight: var(--dc-weight-semibold);
+}
+
+/* table cells: long names and origins are cut with an ellipsis, the full text is in `title` */
+.cc__name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dc-space-4);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.cc__link {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dc-brand-700);
+  font: inherit;
+  font-weight: var(--dc-weight-semibold);
+  text-align: start;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cc__link:hover {
+  text-decoration: underline;
+}
+
+.cc__link:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+}
+
+.cc__cut {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cc__muted {
+  color: var(--dc-text-muted);
+}
+
+.cc__table-wrap {
+  max-block-size: 70vh;
+  overflow: auto;
+}
+
+.cc__table-wrap table {
+  inline-size: 100%;
+  table-layout: fixed;
+}
+
+/* the heading row stays in view while 500 rows scroll under it */
+.cc__table-wrap thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--dc-surface-raised);
+}
+
+.cc__skeleton {
+  display: grid;
+  gap: var(--dc-space-3);
+}
+
+.cc__skeleton-row,
+.cc__skeleton-line,
+.cc__skeleton-block {
+  display: block;
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-sunken);
+}
+
+.cc__skeleton-row {
+  block-size: var(--dc-row-table);
+}
+
+.cc__skeleton-line {
+  inline-size: 12rem;
+  block-size: var(--dc-space-6);
+}
+
+.cc__skeleton-block {
+  block-size: 8rem;
+}
+
+/* agent chat cap card */
+.cc-capacity {
+  max-inline-size: 36rem;
+}
+
+.cc-capacity__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--dc-space-4);
+}
+
+.cc-capacity__field {
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}
+
+.cc-capacity__form > button {
+  margin-block-start: var(--dc-space-6);
+}
+
+/* type picker */
+.cc-picker {
+  display: grid;
+  gap: var(--dc-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cc-picker__option {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--dc-space-4);
+  inline-size: 100%;
+  block-size: auto;
+  padding: var(--dc-space-4);
+  text-align: start;
+  white-space: normal;
+}
+
+.cc-picker__copy {
+  display: grid;
+  gap: var(--dc-space-1);
+  min-inline-size: 0;
+}
+
+.cc-picker__copy span:first-child {
+  font-weight: var(--dc-weight-semibold);
+}
+
+.cc-picker__copy span:last-child {
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+  font-weight: var(--dc-weight-regular);
+}
+
+/* icon: the uploaded image, or a tile in the type's identity colours */
+.cc-icon {
+  flex: none;
+  inline-size: var(--cc-icon, 24px);
+  block-size: var(--cc-icon, 24px);
+  border-radius: var(--dc-radius-sm);
+  object-fit: cover;
+}
+
+.cc-icon--mark {
+  display: inline-grid;
+  place-items: center;
+  font-size: calc(var(--cc-icon, 24px) * 0.5);
+  font-weight: var(--dc-weight-semibold);
+  line-height: 1;
+}
+
+.cc-icon[data-identity='webchat'] {
+  background: var(--dc-channel-webchat-bg);
+  color: var(--dc-channel-webchat-fg);
+}
+
+.cc-icon[data-identity='line'] {
+  background: var(--dc-channel-line-bg);
+  color: var(--dc-channel-line-fg);
+}
+
+/* the channel details card on the edit pages */
+.cc-identity__sub,
+.cc-identity__hint {
+  margin: 0;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.cc-identity__hint[data-invalid='true'] {
+  color: var(--dc-critical-fg-strong);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.cc-identity__icon {
+  display: grid;
+  gap: var(--dc-space-3);
+}
+
+.cc-identity__label {
+  margin: 0;
+  font-size: var(--dc-text-sm);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.cc-identity__label span {
+  color: var(--dc-text-muted);
+  font-weight: var(--dc-weight-regular);
+}
+
+.cc-identity__row,
+.cc-identity__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-4);
+}
+
+/* detail page top: back button, then the channel's name */
+.cc-detail-head {
+  display: grid;
+  gap: var(--dc-space-3);
+  justify-items: start;
+}
+
+.cc-detail-head__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-3);
+  margin: 0;
+  font-size: var(--dc-text-xl);
+}
+
+.cc-detail-head__title:focus-visible {
+  outline: none;
+}
+
+.cc-detail-head__type {
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+  font-weight: var(--dc-weight-regular);
+}

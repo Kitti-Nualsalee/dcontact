@@ -1,5 +1,5 @@
 /**
- * #1054: Customer channels › LINE settings
+ * #1054, #1095: Customer channels › one LINE Official Account (create when `id` is null, edit otherwise)
  *
  * - `ADMIN` edits; `SUPERVISOR` sees the same page read-only (the API says which with `canEdit`)
  * - the switch is part of the form and saved with the other fields, so there is one primary button
@@ -8,9 +8,27 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
-import { Button, Select, StatusChip, Switch, TextField, toastQueue } from '@d-contact/ui-react';
+import {
+  Button,
+  Dialog,
+  Select,
+  StatusChip,
+  Switch,
+  TextField,
+  toastQueue,
+} from '@d-contact/ui-react';
 import { useShellTokens } from '../shell/tokens.js';
-import { LineApiError, type LineApi, type LineSettings } from './api.js';
+import { ChannelIcon } from '../customer-channels/channel-icon.js';
+import { ChannelApiError } from '../customer-channels/http.js';
+import { IdentityCard } from '../customer-channels/identity-card.js';
+import {
+  KEEP_ICON,
+  NAME_MAX,
+  iconServerError,
+  iconSizeKb,
+  type IconDraft,
+} from '../customer-channels/model.js';
+import type { LineApi, LineChannel, LineSettings } from './api.js';
 import {
   DEFAULT_IDLE_MINUTES,
   FIELD_ORDER,
@@ -28,17 +46,27 @@ import {
   type FieldKey,
   type LineDraft,
 } from './model.js';
+import '../customer-channels/customer-channels.css';
 import './line-settings.css';
 
+/** the create page has no channel yet: it reads the list only for the queues and `canEdit` */
+type View = Omit<LineSettings, 'channel'> & { channel: LineChannel | null };
+
 type Loaded =
-  | { phase: 'loading' }
-  | { phase: 'ready'; settings: LineSettings }
-  | { phase: 'failed'; status: number };
+  { phase: 'loading' } | { phase: 'ready'; settings: View } | { phase: 'failed'; status: number };
 
 type SaveFailure =
-  'network' | 'conflict' | 'forbidden' | 'lineUnavailable' | 'secretStore' | 'rejected';
+  | 'network'
+  | 'conflict'
+  | 'forbidden'
+  | 'lineUnavailable'
+  | 'secretStore'
+  | 'rejected'
+  | 'iconPartial'
+  | 'limit';
 
 const COPIED_MS = 2000;
+const NO_CREDENTIALS = { hasChannelSecret: false, hasAccessToken: false };
 
 /** moves focus to the first control inside a field wrapper after React has drawn the new state */
 function focusField(key: FieldKey) {
@@ -53,15 +81,28 @@ function focusField(key: FieldKey) {
 export function LineSettingsPage({
   api,
   apiBaseUrl,
+  id,
+  onSaved,
+  onBack,
   onSignIn,
 }: {
   api: LineApi;
+  /** the channel to edit; null opens the create form */
+  id: string | null;
+  /** after the first save creates the channel, so the address can name it */
+  onSaved(id: string): void;
+  onBack(): void;
   /** base URL the Console reaches the API with; LINE must call the origin the API is served from */
   apiBaseUrl: string;
   onSignIn?: () => void;
 }) {
   const { t: translate } = useTranslation('lineChannel');
   const t = translate as unknown as (key: string, options?: Record<string, unknown>) => string;
+  const { t: translateChannels } = useTranslation('customerChannels');
+  const tc = translateChannels as unknown as (
+    key: string,
+    options?: Record<string, unknown>,
+  ) => string;
   const { locale } = useLocale();
   const ready = useShellTokens();
   const headingId = useId();
@@ -72,6 +113,10 @@ export function LineSettingsPage({
   const [pending, setPending] = useState(false);
   const [copied, setCopied] = useState(false);
   const [attempted, setAttempted] = useState(false);
+  const [channelId, setChannelId] = useState(id);
+  const [iconError, setIconError] = useState<{ key: string; size?: number }>();
+  const [leaving, setLeaving] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const copiedTimer = useRef<number | undefined>(undefined);
   // focus waits until the form is enabled again: a field that is disabled while saving cannot take focus
   const [focusRequest, setFocusRequest] = useState<FieldKey>();
@@ -79,12 +124,16 @@ export function LineSettingsPage({
   const load = useCallback(async () => {
     setLoaded({ phase: 'loading' });
     try {
-      const settings = await api.get();
+      const settings: View = channelId
+        ? await api.get(channelId)
+        : { ...(await api.list()), channel: null, lastSaved: null };
       setLoaded({ phase: 'ready', settings });
       setDraft(draftFrom(settings.channel));
     } catch (error) {
-      setLoaded({ phase: 'failed', status: error instanceof LineApiError ? error.status : 500 });
+      setLoaded({ phase: 'failed', status: error instanceof ChannelApiError ? error.status : 500 });
     }
+    // the id is read once: after a create the page keeps what it has instead of loading again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
   useEffect(() => {
     void load();
@@ -95,6 +144,11 @@ export function LineSettingsPage({
     focusField(focusRequest);
     setFocusRequest(undefined);
   }, [focusRequest, pending]);
+
+  const loadedReady = loaded.phase === 'ready';
+  useEffect(() => {
+    if (loadedReady) heading.current?.focus();
+  }, [loadedReady]);
 
   const settings = loaded.phase === 'ready' ? loaded.settings : undefined;
   const base = useMemo(() => (settings ? draftFrom(settings.channel) : undefined), [settings]);
@@ -124,22 +178,35 @@ export function LineSettingsPage({
 
   if (loaded.phase === 'failed') {
     const { status } = loaded;
+    const back = (
+      <Button variant="ghost" size="sm" onPress={onBack}>
+        {`← ${tc('detail.back')}`}
+      </Button>
+    );
     if (status === 404 || status === 403) {
-      const key = status === 404 ? 'locked' : 'forbidden';
+      const key = status === 404 ? (channelId ? 'notFound' : 'locked') : 'forbidden';
       return (
         <main className="lc" aria-labelledby={headingId}>
+          {back}
           <h1 id={headingId} className="lc__title">
             {t('title')}
           </h1>
           <section className="lc__card lc__card--notice" role="status">
-            <h2>{t(`${key}.title`)}</h2>
-            <p>{t(`${key}.body`)}</p>
+            {key === 'notFound' ? (
+              <p>{tc('detail.notFound')}</p>
+            ) : (
+              <>
+                <h2>{t(`${key}.title`)}</h2>
+                <p>{t(`${key}.body`)}</p>
+              </>
+            )}
           </section>
         </main>
       );
     }
     return (
       <main className="lc" aria-labelledby={headingId}>
+        {back}
         <h1 id={headingId} className="lc__title">
           {t('title')}
         </h1>
@@ -160,14 +227,20 @@ export function LineSettingsPage({
 
   if (!settings || !draft || !base) return null;
   const { channel, queues, canEdit } = settings;
-  const first = channel.id === null;
+  const first = channel === null;
   const disabled = !canEdit || pending;
-  const requirements = enableRequirements(draft, channel);
+  const requirements = enableRequirements(draft, channel ?? NO_CREDENTIALS);
   const missing =
     Number(!requirements.queue) + Number(!requirements.secret) + Number(!requirements.token);
-  const statusKey = first ? 'notConfigured' : channel.enabled ? 'enabled' : 'disabled';
-  const statusTone = channel.enabled && !first ? 'success' : 'neutral';
-  const url = webhookUrl(channel.webhookPath, apiBaseUrl, window.location.origin);
+  const statusKey = channel?.enabled ? 'enabled' : 'disabled';
+  const statusTone = channel?.enabled ? 'success' : 'neutral';
+  const url = webhookUrl(channel?.webhookPath ?? null, apiBaseUrl, window.location.origin);
+  const savedIcon = {
+    hasIcon: channel?.hasIcon ?? false,
+    version: channel?.iconUpdatedAt ?? null,
+    load: () => (channel ? api.icon(channel.id, channel.iconUpdatedAt) : Promise.resolve(null)),
+  };
+  const nameShown = channel?.displayName ?? '';
   const queueOptions = queues.map((queue) => ({
     id: queue.id,
     label: queue.teamName ? `${queue.name} · ${queue.teamName}` : queue.name,
@@ -195,10 +268,24 @@ export function LineSettingsPage({
     if (target) setFocusRequest(target);
   };
 
+  const leave = () => {
+    if (dirty) setLeaving(true);
+    else onBack();
+  };
+
+  /** the icon goes after the fields: it needs the channel's id, and a failed upload must not undo the save */
+  const sendIcon = async (target: string, icon: IconDraft) => {
+    if (icon.kind === 'staged') return api.putIcon(target, icon.file);
+    return api.deleteIcon(target);
+  };
+
   const save = async () => {
+    // the API has no idempotency key: a second create while one is running would add a second channel
+    if (pending) return;
     setAttempted(true);
     setFailure(undefined);
-    const found = validateDraft(draft, channel);
+    setIconError(undefined);
+    const found = validateDraft(draft, channel ?? NO_CREDENTIALS);
     if (Object.keys(found).length) {
       failFields(found);
       return;
@@ -206,25 +293,65 @@ export function LineSettingsPage({
     setErrors({});
     setPending(true);
     try {
-      const saved = await api.save(saveInput(draft, channel.revision));
+      const fields = saveInput(draft);
+      const created = !channel;
+      let saved = channel
+        ? await api.save(channel.id, { ...fields, expectedRevision: channel.revision })
+        : await api.create(fields);
+      let nextIcon: IconDraft = KEEP_ICON;
+      if (draft.icon.kind !== 'keep') {
+        try {
+          saved = await sendIcon(saved.channel.id, draft.icon);
+        } catch (iconFailure) {
+          const rejected =
+            iconFailure instanceof ChannelApiError
+              ? iconServerError(iconFailure.status, iconFailure.code)
+              : undefined;
+          if (rejected) setIconError({ key: rejected, size: iconSizeKb(draft.icon) });
+          else {
+            nextIcon = draft.icon;
+            setFailure('iconPartial');
+          }
+        }
+      }
+      setChannelId(saved.channel.id);
       setLoaded({ phase: 'ready', settings: saved });
-      setDraft(draftFrom(saved.channel));
+      setDraft({ ...draftFrom(saved.channel), icon: nextIcon });
       setAttempted(false);
-      toastQueue.add({ title: t('saved'), tone: 'success' }, { timeout: 4000 });
+      toastQueue.add(
+        {
+          title: tc(created ? 'detail.created' : 'detail.saved', {
+            name: saved.channel.displayName,
+          }),
+          tone: 'success',
+        },
+        { timeout: 4000 },
+      );
+      if (created) {
+        onSaved(saved.channel.id);
+        heading.current?.focus();
+      }
     } catch (error) {
-      if (!(error instanceof LineApiError)) {
+      if (!(error instanceof ChannelApiError)) {
         setFailure('network');
       } else if (error.code === 'REVISION_CONFLICT') {
         // keep what the person typed; only the revision moves on so the next save is against the latest
         setFailure('conflict');
         try {
-          const latest = await api.get();
-          setLoaded({ phase: 'ready', settings: latest });
+          if (channelId) setLoaded({ phase: 'ready', settings: await api.get(channelId) });
         } catch {
           // the banner already tells the person to reload
         }
+      } else if (error.status === 404) {
+        setLoaded({ phase: 'failed', status: 404 });
       } else if (error.status === 403) {
         setFailure('forbidden');
+      } else if (error.code === 'CHANNEL_LIMIT_REACHED') {
+        setFailure('limit');
+      } else if (error.code === 'DUPLICATE_LINE_CHANNEL') {
+        // the same Channel ID, or the same LINE bot behind another token: each belongs under its own field
+        if (error.field === 'accessToken') failFields({ accessToken: 'errors.tokenDuplicate' });
+        else failFields({ lineChannelId: 'errors.channelIdDuplicate' });
       } else if (error.code === 'LINE_TOKEN_REJECTED') {
         // LINE did not accept the token: the message belongs under that field and the new token stays typed
         failFields({ accessToken: 'errors.tokenRejected' });
@@ -244,6 +371,27 @@ export function LineSettingsPage({
     }
   };
 
+  /** the upload alone: the fields are already saved, so nothing else is sent again */
+  const retryIcon = async () => {
+    if (!channel || draft.icon.kind === 'keep') return;
+    setPending(true);
+    setFailure(undefined);
+    try {
+      const next = await sendIcon(channel.id, draft.icon);
+      setLoaded({ phase: 'ready', settings: next });
+      setDraft({ ...draft, icon: KEEP_ICON });
+    } catch (error) {
+      const rejected =
+        error instanceof ChannelApiError ? iconServerError(error.status, error.code) : undefined;
+      if (rejected) {
+        setIconError({ key: rejected, size: iconSizeKb(draft.icon) });
+        setDraft({ ...draft, icon: KEEP_ICON });
+      } else setFailure('iconPartial');
+    } finally {
+      setPending(false);
+    }
+  };
+
   const copy = () => {
     if (!url) return;
     void navigator.clipboard
@@ -257,7 +405,11 @@ export function LineSettingsPage({
   };
 
   const error = (key: FieldKey) =>
-    errors[key] ? t(errors[key]!, { ...IDLE_MINUTES_RANGE, limit: MAX_AUTO_REPLY }) : undefined;
+    errors[key]
+      ? errors[key]!.startsWith('identity.')
+        ? tc(errors[key]!, { limit: NAME_MAX })
+        : t(errors[key]!, { ...IDLE_MINUTES_RANGE, limit: MAX_AUTO_REPLY })
+      : undefined;
 
   /** a stored value shows as a hint with a "replace" button; an empty one (or a replacement) is a password field */
   const secretField = (input: {
@@ -333,12 +485,12 @@ export function LineSettingsPage({
   };
 
   const verified =
-    channel.credentialsVerifiedAt && channel.botName
+    channel?.credentialsVerifiedAt && channel.botName
       ? t('connection.verified', {
           bot: channel.botName,
           when: new Date(channel.credentialsVerifiedAt).toLocaleString(locale),
         })
-      : channel.hasAccessToken
+      : channel?.hasAccessToken
         ? t('connection.notVerified')
         : t('connection.none');
 
@@ -349,14 +501,27 @@ export function LineSettingsPage({
     lineUnavailable: t('lineUnavailable'),
     secretStore: t('secretStoreUnavailable'),
     rejected: t('errors.rejected'),
+    iconPartial: tc('identity.iconPartial'),
+    limit: tc('detail.limitReached'),
   };
 
   return (
     <main className="lc" aria-labelledby={headingId}>
-      <header className="lc__header">
-        <h1 id={headingId} className="lc__title">
-          {t('title')}
-          <StatusChip status={statusTone}>{t(`status.${statusKey}`)}</StatusChip>
+      <header className="cc-detail-head">
+        <Button variant="ghost" size="sm" isDisabled={pending} onPress={leave}>
+          {`← ${tc('detail.back')}`}
+        </Button>
+        <h1 id={headingId} ref={heading} tabIndex={-1} className="cc-detail-head__title">
+          {channel ? (
+            <>
+              <ChannelIcon identity="line" markKey="types.line.mark" size={24} source={savedIcon} />
+              {nameShown}
+              <span className="cc-detail-head__type">{tc('types.line.label')}</span>
+              <StatusChip status={statusTone}>{t(`status.${statusKey}`)}</StatusChip>
+            </>
+          ) : (
+            tc('detail.newTitle', { type: tc('types.line.label') })
+          )}
         </h1>
         <p className="lc__lead">{t('description')}</p>
       </header>
@@ -372,8 +537,16 @@ export function LineSettingsPage({
         </p>
       ) : null}
       {failure ? (
-        <div className="lc__banner lc__banner--critical" role="alert">
+        <div
+          className={`lc__banner ${failure === 'iconPartial' ? 'cc__banner--attention' : 'lc__banner--critical'}`}
+          role="alert"
+        >
           <p>{failureText[failure]}</p>
+          {failure === 'iconPartial' ? (
+            <Button size="sm" isDisabled={pending} onPress={() => void retryIcon()}>
+              {tc('identity.iconRetry')}
+            </Button>
+          ) : null}
           {failure === 'network' || failure === 'lineUnavailable' ? (
             <Button size="sm" isDisabled={pending} onPress={() => void save()}>
               {t('retrySave')}
@@ -385,6 +558,7 @@ export function LineSettingsPage({
               onPress={() => {
                 setDraft(draftFrom(channel));
                 setErrors({});
+                setIconError(undefined);
                 setFailure(undefined);
               }}
             >
@@ -396,6 +570,22 @@ export function LineSettingsPage({
 
       <div className="lc__grid">
         <div className="lc__main">
+          <IdentityCard
+            identity="line"
+            markKey="types.line.mark"
+            fieldId="lc-field-displayName"
+            canEdit={canEdit}
+            pending={pending}
+            displayName={draft.displayName}
+            nameError={error('displayName')}
+            onNameChange={(value) => update({ displayName: value }, ['displayName'])}
+            icon={draft.icon}
+            savedIcon={savedIcon}
+            onIconChange={(icon) => setDraft({ ...draft, icon })}
+            iconError={iconError ? tc(iconError.key, { size: iconError.size }) : undefined}
+            onIconError={(key, size) => setIconError(key ? { key, size } : undefined)}
+          />
+
           <section className="lc__card" aria-labelledby={`${headingId}-routing`}>
             <h2 id={`${headingId}-routing`}>{t('routing.title')}</h2>
             <p className="lc__sub">{t('routing.sub')}</p>
@@ -450,8 +640,8 @@ export function LineSettingsPage({
               </div>
               {secretField({
                 key: 'channelSecret',
-                stored: channel.hasChannelSecret,
-                hint: channel.channelSecretHint,
+                stored: channel?.hasChannelSecret ?? false,
+                hint: channel?.channelSecretHint ?? null,
                 replacing: draft.replaceSecret,
                 replaceKey: 'replaceSecret',
                 label: t('connection.secret'),
@@ -460,8 +650,8 @@ export function LineSettingsPage({
               })}
               {secretField({
                 key: 'accessToken',
-                stored: channel.hasAccessToken,
-                hint: channel.accessTokenHint,
+                stored: channel?.hasAccessToken ?? false,
+                hint: channel?.accessTokenHint ?? null,
                 replacing: draft.replaceToken,
                 replaceKey: 'replaceToken',
                 label: t('connection.token'),
@@ -535,7 +725,7 @@ export function LineSettingsPage({
             >
               {t('state.toggle')}
             </Switch>
-            <p className="lc__sub">{t(channel.enabled ? 'state.onHint' : 'state.offHint')}</p>
+            <p className="lc__sub">{t(channel?.enabled ? 'state.onHint' : 'state.offHint')}</p>
             <h3 className="lc__subhead">{t('state.required')}</h3>
             <ul className="lc__checklist">
               {(
@@ -572,13 +762,14 @@ export function LineSettingsPage({
                 isDisabled={pending || (!dirty && !first)}
                 onPress={() => void save()}
               >
-                {pending ? t('saving') : first ? t('saveFirst') : t('save')}
+                {pending ? t('saving') : first ? tc('detail.create') : t('save')}
               </Button>
               <Button
                 isDisabled={pending || !dirty}
                 onPress={() => {
                   setDraft(base);
                   setErrors({});
+                  setIconError(undefined);
                   setFailure(undefined);
                   setAttempted(false);
                 }}
@@ -601,6 +792,34 @@ export function LineSettingsPage({
           ) : null}
         </aside>
       </div>
+      <Dialog
+        isOpen={leaving}
+        onOpenChange={setLeaving}
+        title={tc('discard.title')}
+        role="alertdialog"
+        footer={(close) => (
+          <>
+            <Button autoFocus onPress={close}>
+              {tc('discard.keep')}
+            </Button>
+            <Button
+              variant="danger"
+              onPress={() => {
+                close();
+                onBack();
+              }}
+            >
+              {tc('discard.confirm')}
+            </Button>
+          </>
+        )}
+      >
+        <p>
+          {tc('discard.body', {
+            name: nameShown || draft.displayName.trim() || tc('types.line.label'),
+          })}
+        </p>
+      </Dialog>
     </main>
   );
 }

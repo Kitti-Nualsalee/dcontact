@@ -6,7 +6,7 @@
     "disabled": "Off",
     "notConfigured": "Not set up"
   },
-  "firstTime": "Web Chat isn't set up yet. Choose a queue, add your website's domains, then turn it on. Defaults: {{capacity}} chats per agent, close after {{minutes}} minutes of silence",
+  "firstTime": "Choose a queue, add your website's domains, then turn it on. Default: a chat closes after {{minutes}} minutes without a customer reply.",
   "readOnly": "You can view these settings. Only admins can change them",
   "forbidden": {
     "title": "This account can't view Web Chat settings",
@@ -26,10 +26,9 @@
     "queue": "Queue for chats",
     "queuePlaceholder": "Choose a queue",
     "queueHint": "Ready agents in this queue receive chats (one queue for now)",
-    "capacity": "Concurrent chats per agent",
-    "capacityHint": "1–10, applies to every agent in the tenant",
     "idle": "Close when the customer is silent (minutes)",
-    "idleHint": "1–60 minutes, counted from the Agent's latest message the customer has not answered"
+    "idleHint": "1–60 minutes, counted from the Agent's latest message the customer has not answered",
+    "capacityMoved": "Set chats per Agent on the Customer channels page; it applies to every channel."
   },
   "origins": {
     "title": "Allowed domains",
@@ -67,7 +66,7 @@
   },
   "state": {
     "title": "Status",
-    "toggle": "Turn on Web Chat",
+    "toggle": "Turn this channel on",
     "onHint": "The chat button shows on your allowed sites. Turning it off lets open chats finish",
     "offHint": "Off. Customers don't see the chat button",
     "required": "Needed before turning on",
@@ -80,13 +79,11 @@
     "queueRequired": "Choose a queue before turning on",
     "queueInvalid": "This queue can't be used. Choose another",
     "originRequired": "Add at least one domain before turning on",
-    "capacityRange": "Enter a number from 1 to 10",
     "idleRange": "Enter a number from 1 to 60",
     "welcomeTooLong": "Over {{limit}} characters",
     "rejected": "The server rejected a value. Check the form and save again"
   },
   "save": "Save",
-  "saveFirst": "Save and create embed code",
   "saving": "Saving",
   "cancel": "Discard changes",
   "saved": "Web Chat settings saved",
