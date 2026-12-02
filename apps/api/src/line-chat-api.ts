@@ -6,6 +6,7 @@ import type { ServerResponse } from 'node:http';
 import {
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Header,
@@ -22,7 +23,18 @@ import {
 import type { PrismaClient } from '@d-contact/db';
 import type { AccountSecretBox } from './account-identity.js';
 import { GatewayPublic, GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
-import { readLineChannel, saveLineChannel } from './line-chat-channel.js';
+import {
+  clearLineChannelIcon,
+  createLineChannel,
+  listLineChannels,
+  readLineChannel,
+  readLineChannelById,
+  readLineChannelIcon,
+  saveLineChannel,
+  setLineChannelIcon,
+  updateLineChannel,
+} from './line-chat-channel.js';
+import { iconUpload, sendIcon } from './webchat-agent-api.js';
 import type { LineChatClient } from './line-chat-client.js';
 import type { LineChatService } from './line-chat-service.js';
 import { WebchatError } from './webchat-errors.js';
@@ -101,6 +113,118 @@ export class LineChannelController {
         actorOf(request),
         body,
         request.correlationId ?? 'unavailable',
+      ),
+    );
+  }
+}
+
+/** #1095 the LINE Official Accounts of a tenant: a list, and one by id with its icon */
+@Controller('api/v1/line/channels')
+export class LineChannelsController {
+  constructor(
+    @Inject(LINE_CHAT_DEPENDENCIES) private readonly dependencies: LineChatDependencies,
+  ) {}
+
+  @Get()
+  @GatewayRoles('admin', 'supervisor')
+  @Header('Cache-Control', 'no-store')
+  list(@Req() request: AuthenticatedGatewayRequest) {
+    return webchatMapped(null, () =>
+      listLineChannels(this.dependencies.database, actorOf(request)),
+    );
+  }
+
+  @Post()
+  @GatewayRoles('admin')
+  @HttpCode(201)
+  @Header('Cache-Control', 'no-store')
+  create(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
+    return webchatMapped(null, () =>
+      createLineChannel(
+        this.dependencies.database,
+        this.dependencies,
+        actorOf(request),
+        body,
+        request.correlationId ?? 'unavailable',
+      ),
+    );
+  }
+
+  @Get(':id')
+  @GatewayRoles('admin', 'supervisor')
+  @Header('Cache-Control', 'no-store')
+  read(@Req() request: AuthenticatedGatewayRequest, @Param('id') id: string) {
+    return webchatMapped(null, () =>
+      readLineChannelById(this.dependencies.database, actorOf(request), id),
+    );
+  }
+
+  @Put(':id')
+  @GatewayRoles('admin')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  save(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Res({ passthrough: true }) response: ServerResponse,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return webchatMapped(response, () =>
+      updateLineChannel(
+        this.dependencies.database,
+        this.dependencies,
+        actorOf(request),
+        id,
+        body,
+        request.correlationId ?? 'unavailable',
+      ),
+    );
+  }
+
+  /** the body is the image itself (`Content-Type: image/png|jpeg|webp`), at most 64 KB */
+  @Put(':id/icon')
+  @GatewayRoles('admin')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async setIcon(@Req() request: AuthenticatedGatewayRequest, @Param('id') id: string) {
+    return webchatMapped(null, async () =>
+      setLineChannelIcon(
+        this.dependencies.database,
+        actorOf(request),
+        id,
+        await iconUpload(request),
+        request.correlationId ?? 'unavailable',
+      ),
+    );
+  }
+
+  @Delete(':id/icon')
+  @GatewayRoles('admin')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  clearIcon(@Req() request: AuthenticatedGatewayRequest, @Param('id') id: string) {
+    return webchatMapped(null, () =>
+      clearLineChannelIcon(
+        this.dependencies.database,
+        actorOf(request),
+        id,
+        request.correlationId ?? 'unavailable',
+      ),
+    );
+  }
+
+  @Get(':id/icon')
+  @GatewayRoles('admin', 'supervisor')
+  async icon(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Res({ passthrough: true }) response: ServerResponse,
+    @Param('id') id: string,
+  ) {
+    return webchatMapped(null, async () =>
+      sendIcon(
+        request,
+        response,
+        await readLineChannelIcon(this.dependencies.database, actorOf(request), id, 'STAFF'),
       ),
     );
   }

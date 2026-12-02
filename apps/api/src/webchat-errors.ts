@@ -17,7 +17,11 @@ export type WebchatErrorCode =
   // #1054 LINE chat settings
   | 'LINE_TOKEN_REJECTED'
   | 'LINE_UNAVAILABLE'
-  | 'SECRET_STORE_UNAVAILABLE';
+  | 'SECRET_STORE_UNAVAILABLE'
+  // #1095 several channels per tenant
+  | 'ICON_TYPE_REJECTED'
+  | 'ICON_TOO_LARGE'
+  | 'DUPLICATE_LINE_CHANNEL';
 
 const STATUS: Record<WebchatErrorCode, number> = {
   VALIDATION_FAILED: 400,
@@ -37,6 +41,9 @@ const STATUS: Record<WebchatErrorCode, number> = {
   LINE_TOKEN_REJECTED: 422,
   LINE_UNAVAILABLE: 503,
   SECRET_STORE_UNAVAILABLE: 503,
+  ICON_TYPE_REJECTED: 415,
+  ICON_TOO_LARGE: 413,
+  DUPLICATE_LINE_CHANNEL: 409,
 };
 
 export class WebchatError extends Error {
