@@ -193,6 +193,7 @@
     "revokeTitle": "Revoke {{label}}?",
     "revokeBody": "This device can no longer connect. To use it again, sign in to the D-Phone app again and it becomes a new device.",
     "revokeConfirm": "Revoke device",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "availabilityHint": "Select a D-Phone that is ready for calls before opening for calls"
   }
 }

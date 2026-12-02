@@ -5,7 +5,7 @@
  */
 export default {
   server: {
-    proxy: { '/api': 'http://localhost:3000' },
+    proxy: { '/api': `http://localhost:${process.env.SALES_DEMO_API_PORT ?? '3000'}` },
     // Vite would otherwise add `Access-Control-Allow-Origin` (reflecting any origin) to proxied API answers,
     // which production (Caddy) does not do; the web chat widget's origin check must behave as in production
     cors: false,

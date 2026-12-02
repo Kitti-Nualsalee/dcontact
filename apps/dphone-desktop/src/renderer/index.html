@@ -2,9 +2,10 @@
 <html lang="th">
   <head>
     <meta charset="utf-8" />
+    <!-- react-aria sets inline styles (visually hidden text, positions); scripts stay 'self' only -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; media-src 'self' blob: mediastream:; connect-src ws: wss:"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; media-src 'self' blob: mediastream:; connect-src ws: wss:"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>D-Phone</title>

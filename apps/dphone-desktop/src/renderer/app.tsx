@@ -146,7 +146,6 @@ function Phone(props: {
   const { t } = useTranslation();
   const { boot, hubUrl } = props;
   const { deviceLabel, appVersion } = boot;
-  const audio = useRef<HTMLAudioElement>(null);
   const client = useRef<DeviceClient | undefined>(undefined);
   const transport = useRef<SipJsTransport | undefined>(undefined);
   const [snapshot, setSnapshot] = useState<DeviceSnapshot>();
@@ -157,8 +156,9 @@ function Phone(props: {
   const [generation, setGeneration] = useState(0);
 
   const create = useCallback(() => {
-    const element = audio.current;
-    if (!element) return;
+    // the call audio plays from an element outside the DOM, so it exists before the first render
+    const element = new Audio();
+    element.autoplay = true;
     const ringtone = new Ringtone();
     let device: DeviceClient | undefined = undefined;
     const sip = new SipJsTransport(element, {
@@ -204,6 +204,7 @@ function Phone(props: {
     return () => {
       ringtone.stop();
       void device?.stop();
+      element.srcObject = null;
     };
   }, [hubUrl, deviceLabel, appVersion]);
 
@@ -344,7 +345,7 @@ function Phone(props: {
 
       <section className="dpd-card" aria-labelledby="dpd-status">
         <h2 id="dpd-status" className="dpd-visually-hidden">
-          {t('connection.label')}
+          {t('connection.statusTitle')}
         </h2>
         <dl className="dpd-status">
           <StatusRow
@@ -411,7 +412,6 @@ function Phone(props: {
 
       <Settings settings={props.settings} />
       <p className="dpd-muted dpd-footer">{t('app.keepRunning')}</p>
-      <audio ref={audio} autoPlay />
     </main>
   );
 }

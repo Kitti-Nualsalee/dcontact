@@ -43,7 +43,8 @@
       "REVOKED": "This device was revoked. Sign in again to register it as a new device.",
       "REPLACED": "This device connected from somewhere else. Select Connect again to use it here.",
       "UNSUPPORTED": "This D-Phone version is too old. Install the new version from your administrator."
-    }
+    },
+    "statusTitle": "Status of this device"
   },
   "attach": {
     "label": "Audio device in Workspace",

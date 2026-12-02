@@ -144,7 +144,7 @@ Workspace ยังเป็น web app และ deploy แยกจากแ�
 owner ยืนยันทั้งหกข้อเมื่อ 2 ธันวาคม 2569
 
 1. เทคโนโลยีของแอป: Electron สำหรับ `desktop` และ React Native สำหรับ `mobile`
-2. ลำดับแพลตฟอร์ม: Windows ก่อน แล้ว Android แล้ว iOS
+2. ลำดับแพลตฟอร์ม: Windows ก่อน แล้ว Android แล้ว iOS (owner ยืนยันเพิ่ม 2 ธันวาคม 2569: พัฒนาและทดสอบแอป `desktop` บน macOS ก่อนเพราะยังไม่มีเครื่อง Windows ให้ CI build ตัวติดตั้ง Windows ทุก PR และยังส่งมอบ Windows เป็นแพลตฟอร์มแรก ดู [dphone-desktop.md](../dphone-desktop.md))
 3. แอปมือถือถือ lease เองได้โดยไม่ต้องเปิด Workspace
 4. ห้ามสลับเครื่องเสียงระหว่างมีสายในรอบแรก
 5. D-Phone แบบ Chrome extension ยังใช้ต่อ และย้ายมา protocol v1 ภายหลัง

@@ -57,6 +57,11 @@ async function start(): Promise<void> {
   // WebRTC audio must keep running while the window is hidden in the tray
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-background-timer-throttling');
+  // dev-only test hooks (#1106): a fake microphone for unattended runs; never in an installed app
+  if (!app.isPackaged && process.env.DPHONE_DEV_FAKE_MEDIA === '1') {
+    app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+    app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+  }
 
   await app.whenReady();
 
@@ -83,6 +88,7 @@ async function start(): Promise<void> {
   let window: BrowserWindow | undefined;
   let tray: Tray | undefined;
   let quitting = false;
+  let flushedBeforeQuit = false;
   let state: TrayState = {
     signedIn: false,
     online: false,
@@ -102,7 +108,14 @@ async function start(): Promise<void> {
         issuer: config.oidcIssuer,
         clientId: config.oidcClientId,
         fetch: (input, init) => fetch(input, init),
-        openExternal: (url) => shell.openExternal(url),
+        openExternal: async (url) => {
+          // dev-only: print the sign-in URL so a test browser can open it instead of the system browser
+          if (!app.isPackaged && process.env.DPHONE_DEV_PRINT_LOGIN_URL === '1') {
+            console.log(`DPHONE_LOGIN_URL ${url}`);
+            return;
+          }
+          await shell.openExternal(url);
+        },
         store: storage.refreshTokens(),
         callbackPage: (result) => callbackPage(t, storage.appSettings().locale, result),
         onSession: (user) => {
@@ -112,6 +125,7 @@ async function start(): Promise<void> {
         onAccessToken: (accessToken) => send(IPC.token, accessToken),
       })
     : undefined;
+  await storage.loadSession();
   if (oidc) await oidc.restore().catch(() => false);
 
   const applyLoginItem = (settings: AppSettings) => {
@@ -170,6 +184,9 @@ async function start(): Promise<void> {
         spellcheck: false,
       },
     });
+    // one interface for media: agents on a VPN or with several networks would otherwise offer candidates that
+    // make FreeSWITCH switch the media target mid-handshake, and DTLS never completes (#1106 dev trial)
+    window.webContents.setWebRTCIPHandlingPolicy('default_public_and_private_interfaces');
     window.on('close', (event) => {
       // closing keeps the app (and the line) running in the tray
       if (!quitting) {
@@ -362,8 +379,16 @@ async function start(): Promise<void> {
 
   app.on('second-instance', showWindow);
   app.on('activate', showWindow);
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
     quitting = true;
+    // let a rotated refresh token reach the disk, or the next start would present a used one
+    if (!flushedBeforeQuit) {
+      event.preventDefault();
+      void storage.flushed().finally(() => {
+        flushedBeforeQuit = true;
+        app.quit();
+      });
+    }
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
   // the app lives in the tray: closing the last window must not quit it

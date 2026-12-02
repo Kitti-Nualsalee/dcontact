@@ -90,7 +90,11 @@ export function dphoneEmbeddedClient(template, origin = dphoneOrigin) {
   };
 }
 
-export async function setupDphoneEmbedded() {
+/**
+ * Creates or updates a public D-Phone client from the template client: same mappers and client scopes, plus the
+ * realm-level refresh token rotation. Shared by the embedded dphone and D-Phone desktop (#1106).
+ */
+export async function syncDphoneClient(clientId, buildRepresentation) {
   const token = await adminToken();
   const clients = await request(`${realmPath}/clients`, { token });
   const template = clients.find((client) => client.clientId === dphoneTemplateClientId);
@@ -99,9 +103,9 @@ export async function setupDphoneEmbedded() {
       `client ${dphoneTemplateClientId} used as the token contract template not found`,
     );
   }
-  const representation = dphoneEmbeddedClient(template);
+  const representation = buildRepresentation(template);
 
-  let client = clients.find((candidate) => candidate.clientId === DPHONE_EMBEDDED_CLIENT);
+  let client = clients.find((candidate) => candidate.clientId === clientId);
   if (client) {
     await request(`${realmPath}/clients/${client.id}`, {
       method: 'PUT',
@@ -124,7 +128,7 @@ export async function setupDphoneEmbedded() {
     }
   } else {
     await request(`${realmPath}/clients`, { method: 'POST', token, body: representation });
-    [client] = await request(`${realmPath}/clients?clientId=${DPHONE_EMBEDDED_CLIENT}`, { token });
+    [client] = await request(`${realmPath}/clients?clientId=${clientId}`, { token });
   }
 
   // the same client scopes as the template client (default + optional)
@@ -152,6 +156,13 @@ export async function setupDphoneEmbedded() {
     token,
     body: { ...realmRepresentation, revokeRefreshToken: true, refreshTokenMaxReuse: 0 },
   });
+  return representation;
+}
+
+export async function setupDphoneEmbedded() {
+  const representation = await syncDphoneClient(DPHONE_EMBEDDED_CLIENT, (template) =>
+    dphoneEmbeddedClient(template),
+  );
   return { client: DPHONE_EMBEDDED_CLIENT, redirectUri: representation.redirectUris[0] };
 }
 

@@ -4,17 +4,21 @@
  * - `settings.json`: language, open-at-login and the deviceId the Hub assigned, per API origin
  * - `session.bin`: the refresh token encrypted with the OS keychain (`safeStorage`: Keychain on macOS, DPAPI on
  *   Windows). When the OS offers no encryption the token stays in memory only and the user signs in each start.
+ *
+ * The token is decrypted once by `loadSession()` at start; afterwards reads come from memory and writes are
+ * encrypted and written in order in the background, so the OIDC session stays synchronous.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AppSettings } from '../shared/bridge';
 import { DEFAULT_LOCALE, isLocale } from '../shared/i18n';
 import type { RefreshTokenStore } from './oidc';
 
 export interface Encryption {
-  isEncryptionAvailable(): boolean;
-  encryptString(value: string): Buffer;
-  decryptString(value: Buffer): string;
+  isAsyncEncryptionAvailable(): Promise<boolean>;
+  encryptStringAsync(value: string): Promise<Buffer>;
+  decryptStringAsync(value: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }>;
 }
 
 interface StoredSettings extends AppSettings {
@@ -34,6 +38,8 @@ function readJson(path: string): unknown {
 export class LocalStorage {
   private settings: StoredSettings;
   private memoryToken: string | undefined;
+  private encryptionAvailable = false;
+  private writes: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly folder: string,
@@ -88,30 +94,50 @@ export class LocalStorage {
     this.flush();
   }
 
+  /** decrypts the stored refresh token once; call before the OIDC session restores */
+  async loadSession(): Promise<void> {
+    this.encryptionAvailable = await this.encryption
+      .isAsyncEncryptionAvailable()
+      .catch(() => false);
+    if (!this.encryptionAvailable) return;
+    try {
+      const { result, shouldReEncrypt } = await this.encryption.decryptStringAsync(
+        await readFile(this.path('session.bin')),
+      );
+      this.memoryToken = result;
+      if (shouldReEncrypt) this.persist(result);
+    } catch {
+      this.memoryToken = undefined;
+    }
+  }
+
+  /** resolves when every queued write has reached the disk */
+  flushed(): Promise<void> {
+    return this.writes;
+  }
+
   refreshTokens(): RefreshTokenStore {
     return {
-      load: () => {
-        if (this.memoryToken !== undefined) return this.memoryToken;
-        if (!this.encryption.isEncryptionAvailable()) return undefined;
-        try {
-          this.memoryToken = this.encryption.decryptString(readFileSync(this.path('session.bin')));
-        } catch {
-          this.memoryToken = undefined;
-        }
-        return this.memoryToken;
-      },
+      load: () => this.memoryToken,
       save: (token) => {
         this.memoryToken = token;
-        if (token === undefined) {
-          rmSync(this.path('session.bin'), { force: true });
-          return;
-        }
-        if (!this.encryption.isEncryptionAvailable()) return;
-        writeFileSync(this.path('session.bin'), this.encryption.encryptString(token), {
-          mode: 0o600,
-        });
+        this.persist(token);
       },
     };
+  }
+
+  private persist(token: string | undefined): void {
+    const path = this.path('session.bin');
+    this.writes = this.writes
+      .then(async () => {
+        if (token === undefined) {
+          await rm(path, { force: true });
+          return;
+        }
+        if (!this.encryptionAvailable) return;
+        await writeFile(path, await this.encryption.encryptStringAsync(token), { mode: 0o600 });
+      })
+      .catch(() => undefined);
   }
 
   private flush(): void {

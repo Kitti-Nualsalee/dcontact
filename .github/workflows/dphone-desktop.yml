@@ -1,0 +1,75 @@
+name: D-Phone desktop
+
+# #1106 (ADR-039): checks of the Electron softphone and an unsigned Windows installer built on Windows.
+# Development happens on macOS; this job is how every change is proven to build for the first delivery platform.
+on:
+  pull_request:
+    paths:
+      - 'apps/dphone-desktop/**'
+      - 'packages/device-protocol/**'
+      - 'packages/ui/**'
+      - 'packages/ui-react/**'
+      - 'packages/i18n/**'
+      - 'scripts/keycloak-dphone-*'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/dphone-desktop.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/dphone-desktop/**'
+      - 'packages/device-protocol/**'
+      - 'packages/ui/**'
+      - 'packages/ui-react/**'
+      - 'packages/i18n/**'
+      - 'scripts/keycloak-dphone-*'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/dphone-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build dependencies and the app bundles
+        run: pnpm --filter '@d-contact/dphone-desktop...' build
+      - name: Catalog, literals, token CSS, unit and device contract tests
+        run: |
+          pnpm --filter @d-contact/dphone-desktop i18n:check
+          pnpm --filter @d-contact/dphone-desktop i18n:literals
+          pnpm --filter @d-contact/dphone-desktop lint:css
+          pnpm --filter @d-contact/dphone-desktop test
+          node --test scripts/keycloak-dphone-desktop-setup.test.mjs scripts/keycloak-dphone-embedded-setup.test.mjs
+
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build dependencies
+        run: pnpm --filter '@d-contact/dphone-desktop^...' build
+      - name: Unit and device contract tests on Windows
+        run: pnpm --filter @d-contact/dphone-desktop test
+      - name: Build the unsigned NSIS installer
+        run: pnpm --filter @d-contact/dphone-desktop package:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dphone-desktop-windows
+          path: apps/dphone-desktop/release/*.exe
+          retention-days: 14
