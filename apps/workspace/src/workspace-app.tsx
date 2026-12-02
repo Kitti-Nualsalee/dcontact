@@ -271,6 +271,16 @@ function AgentWorkspace({
   const [mediaReadiness, setMediaReadiness] = useState<MediaReadiness>('UNCHECKED');
   const [availability, setAvailability] = useState<Availability>('OFFLINE');
   const [availabilityPending, setAvailabilityPending] = useState(false);
+  // #1106 read by the device-hub snapshot follow-up, which runs outside render
+  const availabilityRef = useRef<Availability>('OFFLINE');
+  availabilityRef.current = availability;
+  const availabilityPendingRef = useRef(false);
+  availabilityPendingRef.current = availabilityPending;
+  const availableSinceRef = useRef(0);
+  const deviceFollowChain = useRef(0);
+  useEffect(() => {
+    if (availability === 'AVAILABLE') availableSinceRef.current = Date.now();
+  }, [availability]);
   const [availabilityError, setAvailabilityError] = useState<WorkspaceMessage>();
   const availabilityGeneration = useRef(0);
   const mediaReadinessRef = useRef(mediaReadiness);
@@ -278,6 +288,8 @@ function AgentWorkspace({
   // messages are stored as keys and translated at render — they follow a language switch
   const [mediaError, setMediaError] = useState<WorkspaceMessage>();
   const [snapshot, setSnapshot] = useState<AgentWorkspaceSnapshot>();
+  const snapshotRef = useRef<AgentWorkspaceSnapshot | undefined>(undefined);
+  snapshotRef.current = snapshot;
   // #938 status picker page after login and the status selector (enabled when the server supports agentStatusV1 from #937)
   const [reasons, setReasons] = useState<NotReadyReason[]>([]);
   const [gate, setGate] = useState<'pending' | 'open' | 'done'>('pending');
@@ -364,6 +376,8 @@ function AgentWorkspace({
   const [socketLeaseId, setSocketLeaseId] = useState<string>();
   const [deviceRevision, setDeviceRevision] = useState(0);
   const [deviceReadiness, setDeviceReadiness] = useState<DeviceReadiness>('NONE');
+  const deviceReadinessRef = useRef<DeviceReadiness>('NONE');
+  deviceReadinessRef.current = deviceReadiness;
   const [disconnectedPhoneLease, setDisconnectedPhoneLease] = useState<string>();
   const [customerInvalidation, setCustomerInvalidation] = useState(0);
   const customerLease = useRef<string | undefined>(undefined);
@@ -769,6 +783,40 @@ function AgentWorkspace({
           ) {
             // #1100 the event carries no device data: the panel reads the devices again
             setDeviceRevision((value) => value + 1);
+            // #1106 a device change (ringing, answered, ended) usually means the call changed too, but the
+            // Router confirms a moment later: re-read the snapshot until it moves, as the browser phone does
+            // around its own SIP events
+            if (deviceHubControl) {
+              const before = snapshotRef.current?.interaction;
+              // only the newest chain applies: an older answer must not overwrite a newer one
+              const chain = ++deviceFollowChain.current;
+              const follow = (attempt: number) => {
+                const askedAt = Date.now();
+                void api
+                  .snapshot()
+                  .then((next) => {
+                    if (disposed || chain !== deviceFollowChain.current) return;
+                    setSnapshot(next);
+                    // the server moved the Agent out of AVAILABLE (device lost or changed): follow it, but not
+                    // with an answer read before this tab opened for calls or while that request is running
+                    if (
+                      (next.agent.state === 'BREAK' || next.agent.state === 'OFFLINE') &&
+                      availabilityRef.current === 'AVAILABLE' &&
+                      !availabilityPendingRef.current &&
+                      askedAt > availableSinceRef.current
+                    ) {
+                      availabilityGeneration.current += 1;
+                      setAvailability('OFFLINE');
+                    }
+                    const moved =
+                      next.interaction?.id !== before?.id ||
+                      next.interaction?.state !== before?.state;
+                    if (!moved && attempt < 10) setTimeout(() => follow(attempt + 1), 500);
+                  })
+                  .catch(() => undefined);
+              };
+              follow(0);
+            }
             return;
           }
           if (leaseClient.current?.handleSocketEvent(event)) return;
@@ -796,7 +844,7 @@ function AgentWorkspace({
       liveConnectionId.current = undefined;
       connection.close();
     };
-  }, [api, enforced, governanceGate, liveRetry, liveKey]);
+  }, [api, enforced, governanceGate, liveRetry, liveKey, deviceHubControl]);
 
   useEffect(() => {
     if (externalControl || !api || !createDphone || !remoteAudio.current) return;
@@ -1071,13 +1119,24 @@ function AgentWorkspace({
     return 'ok';
   }
 
+  // #1106 the server moves the Agent out of AVAILABLE when the attached D-Phone drops; follow it here
+  useEffect(() => {
+    if (!deviceHubControl || deviceReadiness === 'READY' || availability !== 'AVAILABLE') return;
+    availabilityGeneration.current += 1;
+    setAvailability('OFFLINE');
+  }, [deviceHubControl, deviceReadiness, availability]);
+
+  /** #1106 the phone that has to be ready before taking work: the attached D-Phone in device-hub mode */
+  const phoneReadyForWork = deviceHubControl
+    ? deviceReadiness === 'READY'
+    : mediaReadiness === 'READY' && !(api && dphoneState.phase !== 'READY');
+
   async function becomeAvailable() {
     if (
-      externalControl ||
+      (externalControl && !deviceHubControl) ||
       availabilityPending ||
       !ownsWork ||
-      mediaReadiness !== 'READY' ||
-      (api && dphoneState.phase !== 'READY')
+      !phoneReadyForWork
     )
       return;
     setAvailabilityPending(true);
@@ -1088,16 +1147,22 @@ function AgentWorkspace({
         const leaseId = leaseClient.current?.leaseId();
         if (!leaseId) throw new Error('work-session lease is required');
         await api.becomeAvailable(leaseId);
-        const phonePhase = dphone.current?.current().phase;
         if (
           generation !== availabilityGeneration.current ||
           !ownsWorkRef.current ||
-          leaseClient.current?.leaseId() !== leaseId ||
-          mediaReadinessRef.current !== 'READY' ||
-          !phonePhase ||
-          !['READY', 'RINGING', 'CONNECTING', 'ACTIVE', 'HELD'].includes(phonePhase)
+          leaseClient.current?.leaseId() !== leaseId
         )
           return;
+        // #1106 the server checked the attached D-Phone; the browser phone is not used in this mode
+        if (!deviceHubControl) {
+          const phonePhase = dphone.current?.current().phase;
+          if (
+            mediaReadinessRef.current !== 'READY' ||
+            !phonePhase ||
+            !['READY', 'RINGING', 'CONNECTING', 'ACTIVE', 'HELD'].includes(phonePhase)
+          )
+            return;
+        }
       }
       setAvailability('AVAILABLE');
     } catch {
@@ -1131,7 +1196,17 @@ function AgentWorkspace({
       return 'lease';
     }
     mark('lease', 'done');
-    if (mediaReadinessRef.current !== 'READY' || dphone.current?.current().phase !== 'READY') {
+    if (deviceHubControl) {
+      // #1106 the attached D-Phone holds the microphone and the line
+      mark('mic', 'done');
+      if (deviceReadinessRef.current !== 'READY') {
+        mark('phone', 'fail');
+        return 'phone';
+      }
+    } else if (
+      mediaReadinessRef.current !== 'READY' ||
+      dphone.current?.current().phase !== 'READY'
+    ) {
       mark('mic', 'run');
       const outcome = await checkMediaReadiness();
       if (outcome === 'mic') {
@@ -2013,17 +2088,19 @@ function AgentWorkspace({
             ? t('availability.readyHint')
             : extensionControl
               ? td('chrome.availabilityHint')
-              : t('availability.notReadyHint')}
+              : deviceHubControl
+                ? td(
+                    phoneReadyForWork
+                      ? 'deviceHub.availabilityReadyHint'
+                      : 'deviceHub.availabilityHint',
+                  )
+                : t('availability.notReadyHint')}
         </span>
       </div>
       <Button
         variant="primary"
         isDisabled={
-          availabilityPending ||
-          !ownsWork ||
-          mediaReadiness !== 'READY' ||
-          availability === 'AVAILABLE' ||
-          Boolean(api && dphoneState.phase !== 'READY')
+          availabilityPending || !ownsWork || !phoneReadyForWork || availability === 'AVAILABLE'
         }
         onPress={becomeAvailable}
       >
@@ -2149,7 +2226,7 @@ function AgentWorkspace({
 
         {externalControl ? externalPhonePanel : mediaPanel}
 
-        {!externalControl ? availabilityPanel : null}
+        {!externalControl || deviceHubControl ? availabilityPanel : null}
 
         {authorityPanel}
       </section>
@@ -2879,7 +2956,7 @@ function AgentWorkspace({
             ) : (
               <>
                 {externalControl ? externalPhonePanel : mediaPanel}
-                {!externalControl ? availabilityPanel : null}
+                {!externalControl || deviceHubControl ? availabilityPanel : null}
               </>
             )}
           </section>

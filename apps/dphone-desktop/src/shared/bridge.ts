@@ -1,0 +1,86 @@
+/**
+ * The contract between the main process and the renderer (exposed by the preload as `window.dphone`).
+ * The refresh token never crosses it; the renderer only gets short-lived access tokens for the Hub handshake.
+ */
+import type {
+  DeviceCallState,
+  DeviceMicrophoneState,
+  DeviceSipState,
+} from '@d-contact/device-protocol/protocol';
+import type { Locale } from './i18n';
+
+export interface SessionUser {
+  name: string;
+  username: string;
+}
+
+export interface AppSettings {
+  locale: Locale;
+  openAtLogin: boolean;
+}
+
+export type BootConfig =
+  { ok: true; hubUrl: string; apiHost: string } | { ok: false; reason: 'MISSING' | 'INVALID' };
+
+export interface BootInfo {
+  config: BootConfig;
+  user: SessionUser | null;
+  deviceLabel: string;
+  appVersion: string;
+  platform: string;
+  settings: AppSettings;
+  hotkeys: { accept: string; hangup: string };
+}
+
+export type LoginResult = { ok: true } | { ok: false; code: string };
+
+/** what the tray, notifications and hotkeys need to know about the device */
+export interface TrayState {
+  signedIn: boolean;
+  online: boolean;
+  attached: boolean;
+  sip: DeviceSipState;
+  microphone: DeviceMicrophoneState;
+  call: DeviceCallState;
+}
+
+export type CallAction = 'accept' | 'decline' | 'hangup';
+
+export interface DphoneBridge {
+  boot(): Promise<BootInfo>;
+  accessToken(force: boolean): Promise<string | null>;
+  login(): Promise<LoginResult>;
+  cancelLogin(): Promise<void>;
+  logout(): Promise<void>;
+  /** the Hub-assigned id of this device for the signed-in user on this server */
+  deviceId(): Promise<string | null>;
+  setDeviceId(deviceId: string | null): Promise<void>;
+  reportState(state: TrayState): void;
+  updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
+  openMicrophoneSettings(): Promise<void>;
+  onSession(listener: (user: SessionUser | null) => void): () => void;
+  onAccessToken(listener: (accessToken: string) => void): () => void;
+  onCallAction(listener: (action: CallAction) => void): () => void;
+  onSettings(listener: (settings: AppSettings) => void): () => void;
+  onShutdown(listener: () => void): () => void;
+  shutdownDone(): void;
+}
+
+export const IPC = {
+  boot: 'dphone:boot',
+  accessToken: 'dphone:access-token',
+  login: 'dphone:login',
+  cancelLogin: 'dphone:cancel-login',
+  logout: 'dphone:logout',
+  deviceId: 'dphone:device-id',
+  setDeviceId: 'dphone:set-device-id',
+  reportState: 'dphone:report-state',
+  updateSettings: 'dphone:update-settings',
+  openMicrophoneSettings: 'dphone:open-microphone-settings',
+  session: 'dphone:session',
+  token: 'dphone:token',
+  callAction: 'dphone:call-action',
+  settings: 'dphone:settings',
+  shutdown: 'dphone:shutdown',
+  shutdownDone: 'dphone:shutdown-done',
+} as const;
