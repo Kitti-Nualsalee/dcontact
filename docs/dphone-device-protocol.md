@@ -1,0 +1,83 @@
+# D-Phone Device protocol v1
+
+ช่องทางระหว่าง external softphone ("เครื่อง") กับ Device Hub ตาม [ADR-039](adr/039-dphone-device-hub.md) ติดตามงานที่ [#1100](https://github.com/Kitti-Nualsalee/dcontact/issues/1100)
+โค้ดอ้างอิงอยู่ใน `packages/device-protocol` (`protocol.ts` คือ schema, `contract.ts` คือ contract test, `simulator.ts` คือ Device simulator)
+
+## การเชื่อมต่อ
+
+- WSS ที่ `/api/v1/voice-devices/socket` บน host ของ API (dev ใช้ `ws://localhost:3000` ได้)
+- หนึ่ง frame คือ JSON object หนึ่งตัว ขนาดไม่เกิน 16 KiB มี field `type` เสมอ
+- frame แรกของเครื่องต้องเป็น `hello` ภายใน 10 วินาที
+- เครื่องส่ง `heartbeat` ตามช่วงที่ Hub บอกใน `welcome` (ค่าเริ่มต้น 15 วินาที) ถ้า Hub ไม่ได้รับ frame ใดเลย 45 วินาที Hub ปิดด้วย 4408
+- เครื่องหนึ่งเครื่อง (`deviceId`) ต่อได้ทีละ socket ต่อใหม่แล้ว socket เดิมถูกปิดด้วย 4409
+
+## เวอร์ชัน
+
+`hello.protocol = { major, minor }` Hub รับเฉพาะ major เดียวกัน (1) minor ที่ใหม่กว่ารับได้และ Hub ตอบด้วย minor ของตัวเอง
+การเพิ่ม field หรือ `type` ใหม่ที่เครื่องรุ่นเก่าละเลยได้เป็นการเพิ่ม minor ส่วนการเปลี่ยนความหมายเป็นการเพิ่ม major
+เครื่องต้องละเลย frame ที่มี `type` ที่ไม่รู้จักและไม่ปิดการเชื่อมต่อ
+
+## Frame จากเครื่อง
+
+| `type` | field | ความหมาย |
+| --- | --- | --- |
+| `hello` | `protocol`, `accessToken`, `deviceId?`, `kind`, `label`, `appVersion`, `capabilities` | แนะนำตัว `deviceId` ไม่ส่งในครั้งแรก Hub ออกให้ใน `welcome` และเครื่องเก็บไว้ใช้ครั้งต่อไป |
+| `auth.refresh` | `accessToken` | ต่ออายุ token ก่อนหมด token ต้องเป็นของ user และ tenant เดิม |
+| `status` | `sip`, `microphone`, `call`, `muted` | สถานะทั้งชุดทุกครั้งที่เปลี่ยน และหลัง `welcome` |
+| `heartbeat` | — | บอกว่ายังอยู่ |
+| `ack` | `commandId`, `ok`, `reason?` | ตอบรับคำสั่งทุกคำสั่งครั้งเดียว `reason` เป็นรหัสตัวพิมพ์ใหญ่ เช่น `NO_RINGING_CALL` |
+| `credentials.request` | `requestId` | ขอ SIP credential ของ lease ที่เครื่องแนบอยู่ |
+
+ค่าที่ใช้ได้:
+
+- `kind`: `desktop`, `mobile`, `chrome-extension`, `simulator`
+- `capabilities`: `sip`, `mute`, `audio-devices`, `push`
+- `sip`: `UNREGISTERED`, `REGISTERING`, `REGISTERED`, `FAILED`
+- `microphone`: `UNKNOWN`, `READY`, `DENIED`, `MISSING`
+- `call`: `IDLE`, `RINGING`, `ACTIVE`
+
+## Frame จาก Hub
+
+| `type` | field | ความหมาย |
+| --- | --- | --- |
+| `welcome` | `protocol`, `deviceId`, `heartbeatIntervalMs`, `attachedLeaseId` | ยอมรับเครื่อง และบอกว่าเครื่องแนบกับ lease อยู่หรือไม่ |
+| `attached` | `leaseId` | Agent เลือกเครื่องนี้เป็นเครื่องเสียงที่ใช้งาน เครื่องควรขอ SIP credential แล้วลงทะเบียน |
+| `detached` | `reason` | เครื่องไม่ใช่เครื่องเสียงที่ใช้งานแล้ว (`released`, `switched`, `lease_closed`, `revoked`) เครื่องต้องถอนการลงทะเบียน SIP |
+| `command` | `commandId`, `action`, `interactionId` | คำสั่งจาก Softphone control: `accept`, `reject`, `hangup`, `mute`, `unmute` |
+| `credentials` | `requestId`, `lease` | SIP credential (รูปเดียวกับ `GET /api/v1/workspace/agent/sip-credentials`) |
+| `credentials.denied` | `requestId`, `code` | ขอ credential ไม่ได้ เช่น `DEVICE_NOT_ATTACHED`, `SIMULATOR_NO_SIP` |
+| `offer` | `interactionId`, `queueName`, `expiresAt` | สงวนไว้สำหรับการปลุกเครื่องในรอบมือถือ รอบแรก Hub ยังไม่ส่ง |
+| `offer.cancel` | `interactionId` | สงวนไว้เช่นกัน |
+| `error` | `code` | ส่งก่อนปิด socket เพื่อบอกสาเหตุ |
+
+## รหัสปิด socket
+
+| รหัส | ชื่อ | เครื่องต่อใหม่เองได้ไหม |
+| --- | --- | --- |
+| 4400 | INVALID_MESSAGE | ได้ หลังแก้ตัวเอง |
+| 4401 | INVALID_AUTH | ไม่ได้ ต้อง login ใหม่ |
+| 4403 | FORBIDDEN | ไม่ได้ |
+| 4408 | HEARTBEAT_TIMEOUT | ได้ |
+| 4409 | REPLACED | ไม่ได้ มีการเชื่อมต่อใหม่ของเครื่องเดียวกัน |
+| 4410 | REVOKED | ไม่ได้ เครื่องถูกเพิกถอน |
+| 4426 | UNSUPPORTED | ไม่ได้ ต้องอัปเดตแอป |
+
+## กติกาของคำสั่ง
+
+- คำสั่งมาจาก Softphone control ผ่าน API ไม่มีช่องทางอื่น Hub ส่งคำสั่งถึงเฉพาะเครื่องที่แนบกับ lease ของ user เดียวกันใน tenant เดียวกัน
+- `ack` บอกว่าเครื่องได้รับและทำตามแล้วหรือไม่ ไม่ใช่ผลของสาย สถานะสายยังมาจาก Router
+- รับสายและปฏิเสธสาย: Hub รับคำสั่งแรกต่อ Interaction คำสั่งซ้ำได้ผลเดิม
+- วางสายของคิว managed ทำที่ server (managed runtime สร้าง `call.hangup` ให้ telephony) Hub ไม่ส่ง `hangup` ไปเครื่องสำหรับสายแบบนี้ สายแบบอื่นส่ง `hangup` ให้เครื่องวางเอง
+
+## Contract test และตัวจำลอง
+
+- `DEVICE_CONTRACT_CASES` ใน `contract.ts` เปิด Hub จำลองแล้วตรวจเครื่อง: ส่ง `hello` เป็น frame แรก, รายงานสถานะหลัง `welcome`, ส่ง heartbeat ตามช่วง, ตอบ `ack` ครั้งเดียวต่อคำสั่ง, ปฏิเสธพร้อมรหัส, ละเลย frame ที่ไม่รู้จัก และไม่ต่อใหม่หลัง 4426
+- เครื่องทุกชนิดต้องผ่านชุดนี้ ตัวอย่างการเรียกอยู่ใน `contract.test.ts`
+- Device simulator ใช้จาก CLI ได้:
+
+```bash
+DEVICE_ACCESS_TOKEN=<token ของ Agent> pnpm --filter @d-contact/device-protocol simulate --url ws://localhost:3000/api/v1/voice-devices/socket
+```
+
+  กด `r` ให้มีสายเข้า `a` รับเอง `h` วางเอง `q` ออก
+- Hub รับเครื่องชนิด `simulator` เฉพาะเมื่อ API ตั้ง `DEVICE_HUB_SIMULATOR=on` และ `NODE_ENV` ไม่ใช่ `production` และไม่ออก SIP credential ให้ตัวจำลอง
