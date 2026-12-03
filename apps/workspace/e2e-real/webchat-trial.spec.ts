@@ -49,8 +49,8 @@ function text(catalog: keyof typeof catalogs, key: string, values: Record<string
 }
 
 /**
- * Opens the page of the tenant's Web Chat channel in Customer channels: the first one of the list when there is one,
- * otherwise a new one named `name`. Returns after the page has drawn.
+ * Opens the page of the tenant's Web Chat channel in Customer channels: the one that already allows the trial site, else the first
+ * one of the list, otherwise a new one named `name`. Returns after the page has drawn.
  */
 async function openChannel(admin: Page, name: string) {
   await expect(
@@ -58,7 +58,16 @@ async function openChannel(admin: Page, name: string) {
   ).toBeVisible();
   // the list draws its heading at once; the rows come after
   await expect(admin.locator('main[aria-busy="true"]')).toHaveCount(0);
-  const existing = admin.locator('[data-channel^="webchat:"]').first();
+  // prefer the widget that already allows the trial site, so a tenant with a public widget (e.g. the
+  // demo site on Solo) keeps that widget's settings; fall back to the first one
+  const forSite = admin
+    .getByRole('row')
+    .filter({ hasText: tenantSite })
+    .locator('[data-channel^="webchat:"]')
+    .first();
+  const existing = (await forSite.count())
+    ? forSite
+    : admin.locator('[data-channel^="webchat:"]').first();
   if (await existing.count()) {
     await existing.click();
     return;
@@ -125,6 +134,20 @@ async function agentReady(page: Page) {
   const gate = page.getByRole('region', {
     name: new RegExp(`^${escapeRegExp(th('workspace:agentStatus.gate.title', { name: '' }))}`),
   });
+  // a takeover later in the run brings the status page back after this function has returned; answer it
+  // whenever it shows so the following steps find the Workspace again
+  const enter = gate.getByRole('button', { name: th('workspace:agentStatus.gate.enter') });
+  await page.addLocatorHandler(
+    enter,
+    async () => {
+      await gate
+        .getByRole('radio', { name: /^Ready/ })
+        .check({ timeout: 2_000 })
+        .catch(() => undefined);
+      await enter.click({ timeout: 5_000 }).catch(() => undefined);
+    },
+    { noWaitAfter: true },
+  );
   const workList = page.getByRole('region', { name: th('workspace:layout.work') });
   // The status page can come back after a takeover of the work session, so keep answering it until the
   // work list is on screen.
