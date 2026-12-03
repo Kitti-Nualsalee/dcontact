@@ -287,6 +287,7 @@ import {
   CG4_DATABASE,
   CG4_EVIDENCE_ACCESS_SINK,
 } from './contact-governance-cg4-api.js';
+import { keycloakIssuers } from './keycloak-issuers.js';
 
 function required(name: string): string {
   const value = process.env[name];
@@ -307,7 +308,7 @@ const c360SearchLimiter = createCustomer360SearchLimiter(process.env.REDIS_URL);
 const verifier = withLocalAccountAdmission(
   prisma,
   new KeycloakAccessTokenVerifier({
-    issuer: required('KEYCLOAK_ISSUER'),
+    issuer: keycloakIssuers(process.env),
     audience: required('KEYCLOAK_AUDIENCE'),
     jwksUri: required('KEYCLOAK_JWKS_URI'),
   }),

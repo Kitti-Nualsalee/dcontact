@@ -252,3 +252,48 @@ LINE จริงต้องเรียก webhook ผ่าน HTTPS จา�
 - container `line-tunnel` ได้แค่ token ไม่ได้ `solo.env` ทั้งไฟล์ และไม่มี host port
 - Caddy `:8091` ตั้ง `X-Forwarded-For` จาก `Cf-Connecting-Ip` เพดานต่อ IP ของ webhook (1200 ครั้งต่อนาที) จึงนับตาม IP ผู้เรียกจริง คนนอกที่ยิงถี่ไม่กินโควตาของ LINE ใช้ได้เพราะ `:8091` มี cloudflared เป็นผู้เรียกเพียงตัวเดียวและ Cloudflare edge เขียนทับ header นี้เสมอ
 - ปิด: เอา `line-tunnel` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app` ขั้น `app` ลบ container `line-tunnel` ให้เอง (ทำเองได้ด้วย `docker compose --env-file solo.env --profile line-tunnel rm -sf line-tunnel` บน VM) ตรวจด้วย `docker ps | grep line-tunnel` ต้องไม่มี LINE จะ Verify ไม่ผ่านและส่งข้อความไม่เข้า (LINE ไม่ส่ง webhook ซ้ำย้อนหลังให้ ข้อความระหว่างปิดหาย)
+
+## D-Phone มือถือจากอินเทอร์เน็ต (#1121)
+
+ให้แอป D-Phone บน Android (#1115) เข้าสู่ระบบ register และรับสายผ่าน 4G ได้ โดย Solo ยังอยู่ในวง 192.168.31.x และไม่ต้องเปิด inbound ที่ firewall office
+
+```text
+มือถือ ──HTTPS/WSS──▶ Cloudflare ──tunnel──▶ web:8093 (Caddy) ──▶ api / keycloak / nginx .206 /sip-ws
+มือถือ ──UDP 3478──▶ TURN (GCP 34.87.188.19) ◀──WireGuard udp/443──▶ FreeSWITCH .206
+```
+
+### TURN และ WireGuard (ทำแล้ว 3 ธันวาคม 2569)
+
+- VM `dcontact-turn` ใน GCP project `koridev` (e2-small, Debian 12, asia-southeast1-b) IP คงที่ `dcontact-turn` = `34.87.188.19` (internal `10.148.0.3`) firewall `dcontact-turn` เปิด udp/tcp 3478, udp 49160–49359 (relay) และ udp 443 (WireGuard)
+- coturn (`/etc/turnserver.conf`): `use-auth-secret` realm `dcontact-solo-uat`, ไม่มี TLS, ไม่มี TCP relay, ปฏิเสธ peer ในวงภายในทุกวงยกเว้น `allowed-peer-ip=192.168.31.206` secret อยู่ใน `~/.config/dcontact-solo/turn.env` ของเครื่อง operator
+- WireGuard: VM `wg0` (10.77.0.1, listen udp/443) ↔ `.206` `wg-quick@dcturn` (10.77.0.2, keepalive 25)
+  - firewall office ส่ง UDP ขาออกได้แค่บางพอร์ต (443, 1194, 4500, 8443 ผ่าน; 51820 และช่วง relay ไม่ผ่าน) จึงใช้ udp/443
+  - `.206` ส่งทุกอย่างที่ไป `34.87.188.19` เข้าท่อ (table 51900 + `ip rule ... not fwmark 0xd17c`) ยกเว้นแพ็กเก็ตของท่อเอง
+  - VM ทำ DNAT แพ็กเก็ตจากท่อที่ส่งไป `34.87.188.19` เข้า coturn และ SNAT ขากลับเป็น `34.87.188.19` FreeSWITCH จึงเห็น relay ที่ IP/พอร์ตเดียวกับใน ICE candidate
+  - ทั้งสองฝั่งติดตั้งนอก `solo-uat.sh` deploy ใหม่ไม่ลบ
+- ทดสอบ: client ขอ relay แล้วรับส่งกับตัวรับบน `192.168.31.206` ได้ทั้งสองทิศ (FreeSWITCH ส่งก่อนหรือมือถือส่งก่อน)
+- ปิด: `sudo systemctl disable --now wg-quick@dcturn` บน `.206` และลบ VM, IP, firewall `dcontact-turn` ใน GCP
+
+### ค่าใน `solo.env`
+
+| ค่า | ใช้กับ | ตัวอย่าง |
+|---|---|---|
+| `SIP_TURN_URLS`, `SIP_TURN_SECRET`, `SIP_TURN_TTL_SECONDS` | API ออกรหัส TURN อายุสั้นต่อ SIP lease (username `<หมดอายุ>:<lease id>`) | `turn:34.87.188.19:3478?transport=udp`, secret เดียวกับ coturn, `86400` |
+| `SOLO_TURN_RELAY_IP` | FreeSWITCH รับ relay candidate (ACL `dcontact_webrtc_candidates`) ต้องรัน `voice` | `34.87.188.19` |
+| `SOLO_PHONE_HOST` | Caddy `:8093` ตอบเฉพาะ host นี้ | `phone.secodev.app` |
+| `KEYCLOAK_ADDITIONAL_ISSUERS` | API ยอมรับ token ที่ออกผ่าน host ของมือถือ | `https://phone.secodev.app/auth/realms/dcontact` |
+| `SIP_BROWSER_NODES_JSON` → `publicWssUrl` | เครื่องชนิด `mobile` ได้ WSS สาธารณะ เครื่องอื่นใช้ `wssUrl` เดิม | `wss://phone.secodev.app/sip-ws` |
+
+Keycloak ใน Solo ไม่ตั้ง hostname ตายตัวแล้ว (`KC_HOSTNAME_STRICT=false`) ใช้ host ตาม request Caddy ส่ง `/auth` ให้เฉพาะ host ของ Console, Workspace และมือถือ token ที่ออกผ่าน host ไหนจะมี issuer ของ host นั้น script ที่ขอ token ผ่าน `http://keycloak:8080` ตรง ๆ จะได้ issuer ภายในที่ API ไม่รับ ให้ขอผ่าน `KEYCLOAK_ISSUER` แทน
+
+### Route ใน Cloudflare (owner ทำใน dashboard)
+
+ใน tunnel `dcontact-line-webhook` → Routes → Published application: `phone.secodev.app` → `HTTP` → `web:8093` เว้น path ว่าง ไม่ตั้ง challenge หรือ Bot Fight Mode กับ host นี้ เพราะแอปอ่านหน้า challenge ไม่ได้
+
+`:8093` เปิดแค่ path ที่แอปใช้: API ของ Agent (`/api/v1/workspace/agent/*`, `/api/v1/me/work-session`), socket `/api/v1/workspace-session` และ `/api/v1/voice-devices/socket`, code flow ของ realm `dcontact` (`openid-connect/auth|token|logout|revoke|certs`, `.well-known/openid-configuration`, `login-actions/authenticate|required-action`, `/auth/resources`) และ `/sip-ws` ส่วนอื่นตอบ 404 (ไม่มี reset รหัสผ่าน, introspection, userinfo, device flow จากอินเทอร์เน็ต)
+
+Keycloak ของ Solo ถูกตั้งด้วย `scripts/keycloak-solo-hardening.mjs` (ขั้น `app` รันให้): ล็อกบัญชีชั่วคราวเมื่อใส่รหัสผิด 10 ครั้ง ทั้งหน้า login และ password grant และปิด client `dcontact-events-demo`/`-two` ที่ secret อยู่ใน Git การเรียก Keycloak ผ่าน backchannel `http://keycloak:8080` ต้องส่ง `X-Forwarded-Host`/`-Proto`/`-Port` ของ host สาธารณะ (People และ seed ทำแล้ว) ไม่เช่นนั้นลิงก์ในอีเมลและ issuer จะเป็น host ภายใน
+
+ข้อจำกัด: token ที่ออกผ่าน host ของมือถือใช้ Cus360 work auth ไม่ได้ (introspection ไปที่ issuer หลัก) socket ของมือถือจึงได้ `customer.auth: UNAVAILABLE` ไม่กระทบ lease และสาย แอปมือถือยังไม่ใช้ข้อมูลลูกค้า
+
+QR ตั้งค่ามือถือสำหรับทางนี้ใช้ `api=https://phone.secodev.app` และ `iss=https://phone.secodev.app/auth/realms/dcontact`

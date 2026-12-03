@@ -8,9 +8,12 @@ import {
   configuredAgentSipCredentialService,
   DatabaseAgentSipCredentialService,
   parseSipTestCustomers,
+  parseTurnRelay,
   testCustomerDialString,
+  turnCredential,
   type AgentSipCredentialService,
 } from './agent-sip-credentials.js';
+import { createHmac } from 'node:crypto';
 
 test('the FreeSWITCH directory returns XML only for credentials the service confirms and escapes people data', async () => {
   let authorization: string | undefined;
@@ -292,4 +295,139 @@ test('the dial-string asks for INFO DTMF only for a device that sends tones that
   assert.match(phone, /presence_id=\$\{dialed_user\}@\$\{dialed_domain\}:dtmf_type=info\}/);
   for (const other of [false, undefined])
     assert.doesNotMatch(await directoryHarness(lookup(other))(request), /dtmf_type/);
+});
+
+const TURN_SECRET = 'a'.repeat(40);
+
+test("a TURN credential is coturn's time-limited pair for the lease", () => {
+  const now = new Date('2026-12-03T00:00:00.000Z');
+  const leaseId = 'ca6103cd-23d1-4efb-9df9-7e9d984e6eb4';
+  const credential = turnCredential(
+    { urls: ['turn:turn.example.test:3478?transport=udp'], secret: TURN_SECRET, ttlSeconds: 3600 },
+    leaseId,
+    now,
+  );
+  const expiry = Math.floor(now.getTime() / 1000) + 3600;
+  assert.equal(credential.username, `${expiry}:${leaseId}`);
+  assert.equal(
+    credential.credential,
+    createHmac('sha1', TURN_SECRET).update(credential.username).digest('base64'),
+  );
+  assert.deepEqual(credential.urls, ['turn:turn.example.test:3478?transport=udp']);
+});
+
+test('the TURN relay settings are all or nothing and checked', () => {
+  assert.equal(parseTurnRelay({}), undefined);
+  assert.deepEqual(
+    parseTurnRelay({
+      SIP_TURN_URLS: 'turn:1.2.3.4:3478, turn:1.2.3.4:3478?transport=tcp',
+      SIP_TURN_SECRET: TURN_SECRET,
+    }),
+    {
+      urls: ['turn:1.2.3.4:3478', 'turn:1.2.3.4:3478?transport=tcp'],
+      secret: TURN_SECRET,
+      ttlSeconds: 86_400,
+    },
+  );
+  for (const environment of [
+    { SIP_TURN_URLS: 'turn:1.2.3.4:3478' },
+    { SIP_TURN_SECRET: TURN_SECRET },
+    { SIP_TURN_URLS: 'turn:1.2.3.4:3478', SIP_TURN_SECRET: 'short' },
+    { SIP_TURN_URLS: 'https://1.2.3.4', SIP_TURN_SECRET: TURN_SECRET },
+    {
+      SIP_TURN_URLS: 'turn:1.2.3.4:3478',
+      SIP_TURN_SECRET: TURN_SECRET,
+      SIP_TURN_TTL_SECONDS: '600',
+    },
+  ])
+    assert.throws(() => parseTurnRelay(environment));
+});
+
+test('a mobile device gets the public WSS address and every lease carries a fresh TURN credential', async () => {
+  const leaseId = 'ca6103cd-23d1-4efb-9df9-7e9d984e6eb4';
+  const kinds = new Map([
+    ['11111111-1111-4111-8111-111111111111', 'mobile'],
+    ['22222222-2222-4222-8222-222222222222', 'desktop'],
+  ]);
+  const tx = {
+    $executeRaw: async () => 0,
+    $executeRawUnsafe: async () => 0,
+    $queryRaw: async () => [],
+    agentWorkSessionLease: {
+      findFirst: async () => ({
+        id: leaseId,
+        expiresAt: new Date(Date.now() + 60_000),
+        voiceDeviceId: null,
+      }),
+    },
+    interaction: { count: async () => 0 },
+    user: {
+      findFirst: async () => ({ extension: '1001', tenant: { sipDomain: 'tenant.voice.test' } }),
+    },
+    agentSipCredential: { findUnique: async () => null, upsert: async () => ({}) },
+    agentVoiceDevice: {
+      findFirst: async (query: { where: { id: string } }) => {
+        const kind = kinds.get(query.where.id);
+        return kind ? { kind } : null;
+      },
+    },
+  };
+  const database = {
+    $transaction: async (work: (client: typeof tx) => Promise<unknown>) => work(tx),
+  };
+  const service = new DatabaseAgentSipCredentialService(
+    database as never,
+    [
+      {
+        telephonyNodeId: 'fs-solo',
+        wssUrl: 'wss://workspace.example.test/sip-ws',
+        publicWssUrl: 'wss://phone.example.test/sip-ws',
+        directoryPassword: 'p'.repeat(16),
+      },
+    ],
+    [{ urls: ['stun:stun.example.test:3478'] }],
+    () => new Date('2026-12-03T00:00:00.000Z'),
+    () => 'secret-password',
+    new Map(),
+    { urls: ['turn:turn.example.test:3478'], secret: TURN_SECRET, ttlSeconds: 600 },
+  );
+  // vary the device while the lease mock stays the same: the service reads the device kind, not the lease
+  const issue = (voiceDeviceId?: string | null) =>
+    service.issue({
+      tenantId: 'tenant',
+      userId: 'user',
+      workSessionLeaseId: leaseId,
+      ...(voiceDeviceId === undefined ? {} : { voiceDeviceId }),
+    });
+  tx.agentWorkSessionLease.findFirst = async () => ({
+    id: leaseId,
+    expiresAt: new Date(Date.now() + 60_000),
+    voiceDeviceId: '11111111-1111-4111-8111-111111111111' as never,
+  });
+  const mobile = await issue('11111111-1111-4111-8111-111111111111');
+  assert.equal(mobile.wssUrl, 'wss://phone.example.test/sip-ws');
+  assert.equal(mobile.iceServers.length, 2);
+  assert.deepEqual(mobile.iceServers[0], { urls: ['stun:stun.example.test:3478'] });
+  assert.equal(
+    mobile.iceServers[1]!.username,
+    `${Date.parse('2026-12-03T00:00:00.000Z') / 1000 + 600}:${leaseId}`,
+  );
+
+  tx.agentWorkSessionLease.findFirst = async () => ({
+    id: leaseId,
+    expiresAt: new Date(Date.now() + 60_000),
+    voiceDeviceId: '22222222-2222-4222-8222-222222222222' as never,
+  });
+  assert.equal(
+    (await issue('22222222-2222-4222-8222-222222222222')).wssUrl,
+    'wss://workspace.example.test/sip-ws',
+  );
+  tx.agentWorkSessionLease.findFirst = async () => ({
+    id: leaseId,
+    expiresAt: new Date(Date.now() + 60_000),
+    voiceDeviceId: null,
+  });
+  const browser = await issue(null);
+  assert.equal(browser.wssUrl, 'wss://workspace.example.test/sip-ws');
+  assert.equal(browser.iceServers.length, 2);
 });

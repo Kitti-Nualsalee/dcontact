@@ -26,6 +26,17 @@ desktop.attributes = {
   'post.logout.redirect.uris': origins.map((origin) => `${origin}/*`).join('##'),
 };
 
+// #1121: the sign-in page is reachable from the internet through the phone host: lock accounts after repeated failures
+// (existing realms get the same through scripts/keycloak-solo-hardening.mjs, run by solo-uat.sh app)
+Object.assign(realm, {
+  bruteForceProtected: true,
+  permanentLockout: false,
+  failureFactor: 10,
+  waitIncrementSeconds: 60,
+  maxFailureWaitSeconds: 900,
+  maxDeltaTimeSeconds: 43200,
+});
+
 // #977: Tenant People sends invitations through the realm SMTP — Solo uses Mailpit in the stack network (nothing leaves the stack)
 // only takes effect when the realm is first imported; an existing realm must be configured through the Admin API (see docs/solo-uat.md)
 realm.smtpServer = {
