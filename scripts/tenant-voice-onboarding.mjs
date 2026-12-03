@@ -3,6 +3,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { withOwnedIdentityFields } from './keycloak-identity-profile.mjs';
 
 /**
  * #977: the operator work that must be done before the Admin of a new tenant (created through Platform provisioning) can invite Agents,
@@ -286,6 +287,20 @@ export function withPeopleProfile(profile, names) {
   return { ...profile, attributes };
 }
 
+/**
+ * The profile to PUT, or null when it already matches: the People attributes plus (#1125) email admin-only to edit and
+ * lastName not required, so the invitee gets no extra page and cannot change the email People set
+ */
+export function nextPeopleProfile(profile, changes = profileChanges(profile)) {
+  const peopleProfile = changes.length ? withPeopleProfile(profile, changes) : profile;
+  const owned = withOwnedIdentityFields(peopleProfile);
+  if (owned === profile) return null;
+  return {
+    profile: owned,
+    fixes: [...changes, ...(owned !== peopleProfile ? ['email/lastName'] : [])],
+  };
+}
+
 /** The parts of the client that do not match the narrow service client contract (ADR-035) */
 export function clientDrift(client, attributes) {
   const drift = Object.entries(attributes)
@@ -346,10 +361,10 @@ async function inspectKeycloak(kc, { tenant, tenantId }) {
 
 async function applyKeycloak(kc, inspected, { apply, log }) {
   const { profile, profileChanges: changes, clientId, attributes } = inspected;
-  if (changes.length) {
-    log(`keycloak.profile: adding/fixing attributes ${changes.join(', ')}`);
-    if (apply)
-      await kc('/users/profile', { method: 'PUT', body: withPeopleProfile(profile, changes) });
+  const next = nextPeopleProfile(profile, changes);
+  if (next) {
+    log(`keycloak.profile: adding/fixing attributes ${next.fixes.join(', ')}`);
+    if (apply) await kc('/users/profile', { method: 'PUT', body: next.profile });
   } else log('keycloak.profile: already complete');
   let { client } = inspected;
   if (!client) {

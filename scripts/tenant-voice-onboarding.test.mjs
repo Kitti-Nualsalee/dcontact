@@ -12,6 +12,8 @@ import {
   profileChanges,
   scramVerifier,
   withPeopleProfile,
+  nextPeopleProfile,
+  PEOPLE_PROFILE_ATTRIBUTES,
   workerDatabaseUrl,
   extensionPool,
   parseArguments,
@@ -324,4 +326,25 @@ test('peopleBinding adds backchannelUrl only when specified (the shape tenant-pe
     /https/,
   );
   assert.throws(() => parseArguments([...baseArguments, '--backchannel-url']), /must have a value/);
+});
+
+test('#1125: People profile owns email/lastName even when the People attributes are already complete', () => {
+  const people = PEOPLE_PROFILE_ATTRIBUTES.map((name) => ({
+    name,
+    multivalued: false,
+    permissions: { view: ['admin'], edit: ['admin'] },
+  }));
+  const profile = {
+    attributes: [
+      { name: 'email', permissions: { view: ['admin', 'user'], edit: ['admin', 'user'] } },
+      { name: 'lastName', required: { roles: ['user'] } },
+      ...people,
+    ],
+  };
+  const next = nextPeopleProfile(profile);
+  assert.deepEqual(next.fixes, ['email/lastName']);
+  const byName = (name) => next.profile.attributes.find((attribute) => attribute.name === name);
+  assert.deepEqual(byName('email').permissions.edit, ['admin']);
+  assert.equal('required' in byName('lastName'), false);
+  assert.equal(nextPeopleProfile(next.profile), null);
 });
