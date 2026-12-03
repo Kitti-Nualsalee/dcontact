@@ -633,6 +633,7 @@ test('#1126 an outside number leaves through Kamailio with the tenant domain and
   assert.equal(customerLeg[2], 'sofia/pstn-sim/0812345678@192.168.31.206:5060');
   assert.ok(customerLeg[1]!.includes('origination_caller_id_number=021000004'));
   assert.ok(customerLeg[1]!.includes('sip_h_X-DContact-Domain=test.local'));
+  assert.ok(customerLeg[1]!.includes('origination_caller_id_name=021000004'));
   assert.ok(customerLeg[1]!.includes(`origination_uuid=${callback.callUuid}`));
 
   // E.164 is accepted as well
@@ -704,7 +705,7 @@ test('#1126 the outside route is read from env: both values or neither', () => {
   assert.equal(readManagedVoiceExternalRoute({}), undefined);
   const route = readManagedVoiceExternalRoute({
     TELEPHONY_EXTERNAL_DIAL_TEMPLATE: 'sofia/pstn-sim/{number}@192.168.31.206:5060',
-    TELEPHONY_EXTERNAL_CALLER_IDS: 'demo.example=021000004, other.example=+6621000005',
+    TELEPHONY_EXTERNAL_CALLER_IDS: 'demo.example=021000004, Other.Example=+6621000005',
   })!;
   assert.equal(route.dialTemplate, 'sofia/pstn-sim/{number}@192.168.31.206:5060');
   assert.deepEqual(

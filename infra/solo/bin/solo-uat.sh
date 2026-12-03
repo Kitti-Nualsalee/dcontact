@@ -406,8 +406,13 @@ cmd_voice() {
 SIM_CARRIER_DIDS=(021000011:2002 021000012:2000)
 cmd_sim_carrier() {
   load_hosts
+  require_ipv4 SOLO_DATA_IP "$DATA_IP"
+  require_ipv4 SOLO_VOICE_IP "$VOICE_IP"
+  # trunk.source_ip is unique: the LAN simulated trunk cannot share the carrier's IP
+  [[ "$(env_value SOLO_SIM_TRUNK_IP)" != "$DATA_IP" ]] || fail "SOLO_SIM_TRUNK_IP must not be the data VM ($DATA_IP)"
   local password work
   password="$(env_value SOLO_SIM_CARRIER_PASSWORD)"
+  [[ -z "$password" || "$password" =~ ^[A-Za-z0-9]{8,64}$ ]] || fail "SOLO_SIM_CARRIER_PASSWORD must be 8-64 letters or digits"
   if [[ -z "$password" ]]; then
     # short enough to type into a softphone; the carrier only takes registrations from the LAN/VPN
     password="$(openssl rand -hex 6)"
@@ -433,6 +438,8 @@ cmd_sim_carrier() {
     rows+="${rows:+,}('${entry%%:*}', 'dcontact.local', 'sim-carrier', '${entry##*:}')"
   done
   remote "$DATA_IP" "sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d dcontact_voice_edge -c \"
+    INSERT INTO tenant_edge (tenant_domain, max_channels) VALUES ('dcontact.local', 35)
+      ON CONFLICT (tenant_domain) DO NOTHING;
     INSERT INTO trunk (id, name, tenant_domain, source_ip, host) VALUES ('sim-carrier', 'Asterisk sim carrier (#1126)', 'dcontact.local', '$DATA_IP', '$DATA_IP')
       ON CONFLICT (id) DO UPDATE SET source_ip = EXCLUDED.source_ip, host = EXCLUDED.host, enabled = true;
     INSERT INTO number (e164, tenant_domain, trunk_id, route_to) VALUES $rows

@@ -26,7 +26,7 @@ test('external dialing adds Thai national and E.164 numbers (#1126)', () => {
   assert.equal(dialableNumber('081-234-5678', true), '0812345678');
   assert.equal(dialableNumber('02 123 4567', true), '021234567');
   assert.equal(dialableNumber('+66 81 234 5678', true), '+66812345678');
-  assert.equal(dialableNumber('(02) 123.4567', true), '021234567');
+  assert.equal(dialableNumber('(02) 123-4567', true), '021234567');
   assert.equal(dialableNumber('2001', true), null);
   assert.equal(dialableNumber('0012345678', true), null);
   assert.equal(dialableNumber('08123', true), null);

@@ -263,7 +263,7 @@ export function requestedForInput(value: unknown, now: Date): Date {
  * an outside number only when the deployment turned on external dialing (#1126)
  */
 export function dialableNumber(value: string, externalDialing = false): string | null {
-  const digits = value.replace(/[\s().-]/g, '');
+  const digits = value.replace(/[\s()-]/g, '');
   if (AGENT_CALLBACK_DIALABLE.test(digits)) return digits;
   return externalDialing && EXTERNAL_DIALABLE.test(digits) ? digits : null;
 }
