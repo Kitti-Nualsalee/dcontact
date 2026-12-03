@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { withOwnedIdentityFields } from './keycloak-identity-profile.mjs';
 
 /**
  * U1.6 (#434): sets up the UAT Keycloak realm and creates the maker/reviewer accounts from a secret input
@@ -440,10 +441,11 @@ export async function applyRealmConfig(admin, rendered) {
   for (const client of rendered.clients) await upsertClient(admin, realm, client, scopes);
 
   // tenant_id/tenant_slug/dc_user_id must be in the user profile, otherwise Keycloak drops the attributes
+  // #1125: email is admin-only to edit and lastName is optional (no extra page for a Tenant People invitee)
   const profile = await admin.call(`${base}/users/profile`);
   await admin.call(`${base}/users/profile`, {
     method: 'PUT',
-    body: {
+    body: withOwnedIdentityFields({
       ...profile,
       attributes: [
         ...profile.attributes.filter((attribute) => !IDENTITY_ATTRIBUTES.includes(attribute.name)),
@@ -455,7 +457,7 @@ export async function applyRealmConfig(admin, rendered) {
           multivalued: false,
         })),
       ],
-    },
+    }),
   });
 
   // the organization claim needs the tenant_id attribute so the gateway can compare it with the user tenant_id

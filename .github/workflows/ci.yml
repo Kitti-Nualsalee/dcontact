@@ -296,7 +296,7 @@ jobs:
         run: node --test scripts/tenant-voice-onboarding.test.mjs
 
       - name: Keycloak identity profile owned by D-Contact (#1125)
-        run: node --test scripts/keycloak-identity-profile.test.mjs
+        run: node --test scripts/keycloak-identity-profile.test.mjs scripts/keycloak-provisioning-setup.test.mjs scripts/dockerfile-script-imports.test.mjs
 
       - name: Unit tests (no external services)
         run: pnpm test:unit

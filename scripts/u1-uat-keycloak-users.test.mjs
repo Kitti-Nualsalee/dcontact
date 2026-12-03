@@ -396,7 +396,15 @@ function fakeKeycloak({ realmExists = false, existingUsers = [], roleMappings = 
     if (/\/clients\/[^/]+\/protocol-mappers\/models$/.test(pathname) && method === 'GET')
       return respond(200, []);
     if (pathname === `${base}/users/profile`) {
-      return method === 'GET' ? respond(200, { attributes: [{ name: 'username' }] }) : respond(200);
+      return method === 'GET'
+        ? respond(200, {
+            attributes: [
+              { name: 'username' },
+              { name: 'email', permissions: { view: ['admin', 'user'], edit: ['admin', 'user'] } },
+              { name: 'lastName', required: { roles: ['user'] } },
+            ],
+          })
+        : respond(200);
     }
     if (pathname === `${base}/organizations` && method === 'GET')
       return respond(200, state.organizations);
@@ -459,8 +467,12 @@ test('config: a new realm is created from the rendered template + the Organizati
   );
   assert.deepEqual(
     profile.body.attributes.map((attribute) => attribute.name),
-    ['username', 'tenant_id', 'tenant_slug', 'dc_user_id'],
+    ['username', 'email', 'lastName', 'tenant_id', 'tenant_slug', 'dc_user_id'],
   );
+  // #1125: the invitee cannot change their email and is not asked for a last name
+  const byName = (name) => profile.body.attributes.find((attribute) => attribute.name === name);
+  assert.deepEqual(byName('email').permissions.edit, ['admin']);
+  assert.equal('required' in byName('lastName'), false);
 });
 
 test('config (#645): an existing realm goes back to the template browser flow/session and the Organization does not lose its existing attributes', async () => {

@@ -163,34 +163,35 @@ async function ensureProvisionerClient(token) {
   }
 }
 
-async function ensureUserProfile(token) {
-  const profile = await request(`${realmPath}/users/profile`, { token });
+/**
+ * The profile to PUT, or null when it already matches: the protected correlation attributes (admin-only, added only
+ * when missing so existing ones keep their permissions) and (#1125) email admin-only to edit, lastName not required
+ */
+export function nextProvisioningProfile(profile) {
   const existing = new Set(profile.attributes.map((attribute) => attribute.name));
   const missing = PROTECTED_USER_ATTRIBUTES.filter((name) => !existing.has(name));
-  // #1125: the invitee cannot change the email that was invited, and lastName is not required
   const owned = withOwnedIdentityFields(profile);
-  if (missing.length === 0 && owned === profile) return;
-  // add only what does not exist yet - tenant attributes that the link script already set keep their existing permissions
-  await request(`${realmPath}/users/profile`, {
-    method: 'PUT',
-    token,
-    body: {
-      ...owned,
-      attributes: [
-        ...owned.attributes,
-        ...missing.map((name) => ({
-          name,
-          displayName: name,
-          permissions: {
-            // AC6 (#599): internal attributes are not shown to the user on the identity provider page
-            view: ['admin'],
-            edit: ['admin'],
-          },
-          multivalued: false,
-        })),
-      ],
-    },
-  });
+  if (missing.length === 0 && owned === profile) return null;
+  return {
+    ...owned,
+    attributes: [
+      ...owned.attributes,
+      ...missing.map((name) => ({
+        name,
+        displayName: name,
+        // AC6 (#599): internal attributes are not shown to the user on the identity provider page
+        permissions: { view: ['admin'], edit: ['admin'] },
+        multivalued: false,
+      })),
+    ],
+  };
+}
+
+async function ensureUserProfile(token) {
+  const profile = await request(`${realmPath}/users/profile`, { token });
+  const next = nextProvisioningProfile(profile);
+  if (!next) return;
+  await request(`${realmPath}/users/profile`, { method: 'PUT', token, body: next });
 }
 
 async function ensureSmtp(token) {

@@ -287,6 +287,20 @@ export function withPeopleProfile(profile, names) {
   return { ...profile, attributes };
 }
 
+/**
+ * The profile to PUT, or null when it already matches: the People attributes plus (#1125) email admin-only to edit and
+ * lastName not required, so the invitee gets no extra page and cannot change the email People set
+ */
+export function nextPeopleProfile(profile, changes = profileChanges(profile)) {
+  const peopleProfile = changes.length ? withPeopleProfile(profile, changes) : profile;
+  const owned = withOwnedIdentityFields(peopleProfile);
+  if (owned === profile) return null;
+  return {
+    profile: owned,
+    fixes: [...changes, ...(owned !== peopleProfile ? ['email/lastName'] : [])],
+  };
+}
+
 /** The parts of the client that do not match the narrow service client contract (ADR-035) */
 export function clientDrift(client, attributes) {
   const drift = Object.entries(attributes)
@@ -347,13 +361,10 @@ async function inspectKeycloak(kc, { tenant, tenantId }) {
 
 async function applyKeycloak(kc, inspected, { apply, log }) {
   const { profile, profileChanges: changes, clientId, attributes } = inspected;
-  // #1125: the invitee cannot change the email People set, and lastName is not required
-  const peopleProfile = changes.length ? withPeopleProfile(profile, changes) : profile;
-  const nextProfile = withOwnedIdentityFields(peopleProfile);
-  if (nextProfile !== profile) {
-    const fixes = [...changes, ...(nextProfile !== peopleProfile ? ['email/lastName'] : [])];
-    log(`keycloak.profile: adding/fixing attributes ${fixes.join(', ')}`);
-    if (apply) await kc('/users/profile', { method: 'PUT', body: nextProfile });
+  const next = nextPeopleProfile(profile, changes);
+  if (next) {
+    log(`keycloak.profile: adding/fixing attributes ${next.fixes.join(', ')}`);
+    if (apply) await kc('/users/profile', { method: 'PUT', body: next.profile });
   } else log('keycloak.profile: already complete');
   let { client } = inspected;
   if (!client) {
