@@ -213,6 +213,7 @@ import {
   managedCallbackCalls,
 } from './agent-callbacks-api.js';
 import { resolveAgentCallbacks } from './agent-callbacks-config.js';
+import { resolveExternalDialing } from './external-dialing-config.js';
 import { WFM_ADHERENCE, WFM_SCHEDULING, WFM_TIME_OFF, WfmController } from './wfm-api.js';
 import { resolveWfmScheduling } from './wfm-config.js';
 import { WfmAdherence, WfmScheduling, WfmTimeOff } from '@d-contact/wfm';
@@ -635,7 +636,18 @@ console.log(
     status: agentCallbacksEnabled ? 'ENABLED' : 'DISABLED',
   }),
 );
-const agentCallbacks = new AgentCallbacks(prisma, { calls: managedCallbackCalls });
+// #1126: off by default; when on, callbacks and preview campaigns may dial outside numbers through Kamailio
+const externalDialing = resolveExternalDialing(process.env);
+console.log(
+  JSON.stringify({
+    event: 'voice_external_dialing.readiness',
+    status: externalDialing ? 'ENABLED' : 'DISABLED',
+  }),
+);
+const agentCallbacks = new AgentCallbacks(prisma, {
+  calls: managedCallbackCalls,
+  externalDialing,
+});
 if (agentCallbacksEnabled) {
   startBackgroundLoop({
     name: 'agent_callbacks.maintain',
@@ -655,6 +667,7 @@ console.log(
 const outboundPreview = new PreviewCampaigns(prisma, {
   calls: managedPreviewCalls,
   customerAccess: previewCustomerAccess,
+  externalDialing,
 });
 if (outboundPreviewEnabled) {
   startBackgroundLoop({

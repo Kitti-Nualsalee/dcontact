@@ -252,6 +252,8 @@ export class PreviewCampaigns {
       calls?: PreviewCallPort;
       now?: () => Date;
       customerAccess?: PreviewCustomerAccess;
+      /** #1126: outside numbers are dialable too (VOICE_EXTERNAL_DIALING) */
+      externalDialing?: boolean;
     } = {},
   ) {}
 
@@ -637,7 +639,7 @@ export class PreviewCampaigns {
       numbers: identities.map((identity) => ({
         identityId: identity.id,
         value: identity.value,
-        dialable: dialableNumber(identity.value) !== null,
+        dialable: dialableNumber(identity.value, this.deps.externalDialing) !== null,
       })),
       heldUntil: row.heldUntil?.toISOString() ?? null,
       interactionId: row.attemptInteractionId,
@@ -891,7 +893,7 @@ export class PreviewCampaigns {
       select: { value: true },
     });
     if (!identity) throw new PreviewError('NUMBER_NOT_FOUND', 'identityId');
-    const number = dialableNumber(identity.value);
+    const number = dialableNumber(identity.value, this.deps.externalDialing);
     if (!number) throw new PreviewError('NUMBER_NOT_DIALABLE', 'identityId');
     return number;
   }

@@ -72,7 +72,7 @@ trunk จำลอง `lan-sim` รับสายจาก `SOLO_SIM_TRUNK_IP` 
 
 ### เบอร์ลูกค้าทดสอบ (โทรกลับและ Outbound Preview)
 
-เบอร์ลูกค้าของสายโทรกลับ (#1061) และ Outbound Preview (#1086) เป็นเบอร์ภายใน `1xxx` เท่านั้น แต่บน Solo ไม่มีเครื่องอื่นนอกจาก D-Phone ของ Agent ที่รับเบอร์ `1xxx` ได้
+เบอร์ลูกค้าของสายโทรกลับ (#1061) และ Outbound Preview (#1086) เป็นเบอร์ภายใน `1xxx` (เบอร์ภายนอกดูหัวข้อ #1126 ถัดไป) แต่บน Solo ไม่มีเครื่องอื่นนอกจาก D-Phone ของ Agent ที่รับเบอร์ `1xxx` ได้
 (directory ของ FreeSWITCH ให้เฉพาะ Agent ที่มี work-session lease และ D-Phone รับเฉพาะสายของงานที่มอบให้ Agent คนนั้น)
 จึงมีเบอร์ลูกค้าทดสอบที่ FreeSWITCH รับเอง กำหนดใน `solo.env`:
 
@@ -93,6 +93,38 @@ SIP_TEST_CUSTOMERS=1990:answer,1991:noanswer,1992:busy
 - ทุก tenant บน Solo ใช้เบอร์ชุดเดียวกัน เบอร์เหล่านี้ไม่มีข้อมูลลูกค้าและไม่ต่อออกนอก FreeSWITCH
 - `solo.env` ที่สร้างก่อน #1061/#1086 ต้องเพิ่มบรรทัดนี้เอง แล้วรัน `app` (API) และ `voice` (FreeSWITCH โหลด `mod_loopback` และ dialplan ใหม่)
 - ระหว่างรอลูกค้ารับ Agent ได้ยินเสียง ringback (US 440+480 Hz) แทนความเงียบ ทั้งเบอร์ทดสอบและเบอร์ `1xxx` อื่น
+
+### trunk provider จำลองและเบอร์ลูกค้าภายนอก (#1126)
+
+Asterisk บน VM data (`192.168.31.208`) เป็น "ผู้ให้บริการ" จำลอง ติดตั้งด้วย `bash infra/solo/bin/solo-uat.sh sim-carrier`
+(config ใน [infra/solo/sim-carrier](../infra/solo/sim-carrier/)) Kamailio เชื่อ Asterisk จาก IP เหมือน trunk จริง (trunk `sim-carrier`) ไม่มีการ register ระหว่างกัน
+
+| เบอร์ | ความหมาย |
+| --- | --- |
+| `021000011` | DID ของ tenant `demo` → เบอร์ 2002 (คิว managed) และเป็นเบอร์ที่โชว์ตอน tenant `demo` โทรออก |
+| `021000012` | DID ของ tenant `demo` → คิวตรง 2000 |
+| `0810000001`–`0810000005` | ลูกค้า: softphone register กับ Asterisk ด้วยเบอร์นี้เป็น username (DID = extension) |
+
+- softphone ลูกค้า: server `192.168.31.208:5060` UDP, username/auth = เบอร์ลูกค้า, รหัส `SOLO_SIM_CARRIER_PASSWORD` ใน `solo.env` (ต่อ VPN หรือ Wi-Fi office)
+- ลูกค้าโทรเข้า: กด `021000011` หรือ `021000012` จาก softphone; caller ID เป็นเบอร์ลูกค้า Customer 360 จึงหาลูกค้าเจอ
+- D-Contact โทรออก (Callback, Outbound Preview): เบอร์ที่เป็น softphone ที่ register อยู่ดังที่เครื่องนั้นและรับเอง (`Call-Info: answer-after=0`);
+  เบอร์อื่นเข้าคิว `customers` ที่ดังทุกเครื่องและรับเอง ถ้าไม่มีเครื่อง register เลย Asterisk รับเองแล้วส่งเสียงกลับ (echo)
+- `+66…` ถูกแปลงเป็น `0…` ก่อนหาเครื่อง
+
+ให้ Callback และ Outbound Preview โทรเบอร์ภายนอกได้ ต้องเพิ่มใน `solo.env` แล้วรัน `app` (ต้องเป็น build ที่มี #1126 และ migration `20261208090000_external_dialing`):
+
+```bash
+VOICE_EXTERNAL_DIALING=on
+TELEPHONY_EXTERNAL_DIAL_TEMPLATE=sofia/pstn-sim/{number}@192.168.31.206:5060
+TELEPHONY_EXTERNAL_CALLER_IDS=dcontact.local=021000011
+```
+
+- `VOICE_EXTERNAL_DIALING` (API) ทำให้เบอร์ `0xxxxxxxx` (9–10 หลัก) และ `+E.164` โทรได้ นอกจาก `1xxx`; Contact Governance (DNC, consent, เวลาโทร) ยังถูกถามทุกสาย
+- Telephony ส่งขาลูกค้าผ่าน profile `pstn-sim` ไป Kamailio พร้อม `X-DContact-Domain` และ caller ID ของ tenant;
+  Kamailio ตรวจว่า caller ID เป็นเบอร์ของ tenant และเลือก trunk ที่เบอร์นั้นผูกไว้ (`sim-carrier` → Asterisk)
+- tenant ที่ไม่มี caller ID ใน `TELEPHONY_EXTERNAL_CALLER_IDS` โทรเบอร์ภายนอกไม่ได้ (Telephony ปฏิเสธก่อน D-Phone ของ Agent ดัง)
+- ทดลองเส้นทางเสียงโดยไม่ผ่านแอป (บน VM voice):
+  `fs_cli -x "originate {sip_h_X-DContact-Domain=dcontact.local,origination_caller_id_number=021000011}sofia/pstn-sim/0810000001@192.168.31.206:5060 &echo"`
 
 ## ข้อจำกัด
 

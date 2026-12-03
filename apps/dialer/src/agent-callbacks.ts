@@ -4,7 +4,8 @@
  * Dialer stays the only writer of `ob_callbacks` (ADR-011): apps/api calls this class in-process, the same way
  * it calls the Cases owner writer. Rules confirmed by the owner (28 Nov 2026):
  * - the Agent who scheduled it dials; 15 minutes after the time, if that Agent is not online, it moves to the team
- * - internal numbers only (`1xxx`), there is no PSTN route yet
+ * - internal numbers only (`1xxx`); #1126 adds outside numbers through Kamailio when the deployment turns on
+ *   external dialing (`externalDialing`)
  * - Contact Governance is asked when scheduling and again before dialing; DNC and calling hours are never skipped.
  *   Dialer does not hold the Governance port (CG4-REG02): apps/api asks Governance and passes the decision in
  *
@@ -17,6 +18,11 @@ import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-con
 export const AGENT_CALLBACK_NOTE_MAX = 500;
 /** an internal number that managed telephony may dial in round one */
 export const AGENT_CALLBACK_DIALABLE = /^1[0-9]{3}$/;
+/**
+ * #1126: an outside number that leaves through Kamailio (ADR-038): a Thai national number (`0` and 8-9 digits)
+ * or E.164 with `+`. Router and Telephony accept the same shapes
+ */
+export const EXTERNAL_DIALABLE = /^(?:0[1-9][0-9]{7,8}|\+[1-9][0-9]{7,14})$/;
 export const AGENT_CALLBACK_MIN_LEAD_MS = 60_000;
 export const AGENT_CALLBACK_MAX_AHEAD_MS = 30 * 24 * 60 * 60_000;
 export const AGENT_CALLBACK_EXPIRY_MS = 24 * 60 * 60_000;
@@ -252,10 +258,14 @@ export function requestedForInput(value: unknown, now: Date): Date {
   return at;
 }
 
-/** digits of an internal number, or null when the value is not one */
-export function dialableNumber(value: string): string | null {
-  const digits = value.replace(/[\s()-]/g, '');
-  return AGENT_CALLBACK_DIALABLE.test(digits) ? digits : null;
+/**
+ * digits of a number managed telephony may dial, or null when the value is not one: an internal number always,
+ * an outside number only when the deployment turned on external dialing (#1126)
+ */
+export function dialableNumber(value: string, externalDialing = false): string | null {
+  const digits = value.replace(/[\s().-]/g, '');
+  if (AGENT_CALLBACK_DIALABLE.test(digits)) return digits;
+  return externalDialing && EXTERNAL_DIALABLE.test(digits) ? digits : null;
 }
 
 function digest(parts: readonly unknown[]): string {
@@ -271,6 +281,8 @@ export class AgentCallbacks {
     private readonly deps: {
       /** absent = dialing is not wired (`VOICE_NOT_READY`) */
       calls?: CallbackCallPort;
+      /** #1126: outside numbers are dialable too (VOICE_EXTERNAL_DIALING) */
+      externalDialing?: boolean;
       id?: () => string;
       now?: () => Date;
     },
@@ -315,7 +327,7 @@ export class AgentCallbacks {
         numbers: identities.map((identity) => ({
           identityId: identity.id,
           value: identity.value,
-          dialable: dialableNumber(identity.value) !== null,
+          dialable: dialableNumber(identity.value, this.deps.externalDialing) !== null,
         })),
         queue,
         existingCallbackId: existing?.id ?? null,
@@ -874,7 +886,7 @@ export class AgentCallbacks {
       select: { value: true },
     });
     if (!identity) throw new AgentCallbackError('NUMBER_NOT_FOUND');
-    const number = dialableNumber(identity.value);
+    const number = dialableNumber(identity.value, this.deps.externalDialing);
     if (!number) throw new AgentCallbackError('NUMBER_NOT_DIALABLE');
     return number;
   }
