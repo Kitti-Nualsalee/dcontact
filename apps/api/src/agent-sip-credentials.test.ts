@@ -337,7 +337,7 @@ test('the TURN relay settings are all or nothing and checked', () => {
     {
       SIP_TURN_URLS: 'turn:1.2.3.4:3478',
       SIP_TURN_SECRET: TURN_SECRET,
-      SIP_TURN_TTL_SECONDS: '10',
+      SIP_TURN_TTL_SECONDS: '600',
     },
   ])
     assert.throws(() => parseTurnRelay(environment));

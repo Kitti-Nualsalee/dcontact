@@ -290,6 +290,10 @@ Keycloak ใน Solo ไม่ตั้ง hostname ตายตัวแล้�
 
 ใน tunnel `dcontact-line-webhook` → Routes → Published application: `phone.secodev.app` → `HTTP` → `web:8093` เว้น path ว่าง ไม่ตั้ง challenge หรือ Bot Fight Mode กับ host นี้ เพราะแอปอ่านหน้า challenge ไม่ได้
 
-`:8093` เปิดแค่ path ที่แอปใช้: API ของ Agent (`/api/v1/workspace/agent/*`, `/api/v1/me/work-session`), socket `/api/v1/workspace-session` และ `/api/v1/voice-devices/socket`, code flow ของ realm `dcontact` (`protocol/openid-connect`, `login-actions`, `.well-known`, `/auth/resources`) และ `/sip-ws` ส่วนอื่นตอบ 404
+`:8093` เปิดแค่ path ที่แอปใช้: API ของ Agent (`/api/v1/workspace/agent/*`, `/api/v1/me/work-session`), socket `/api/v1/workspace-session` และ `/api/v1/voice-devices/socket`, code flow ของ realm `dcontact` (`openid-connect/auth|token|logout|revoke|certs`, `.well-known/openid-configuration`, `login-actions/authenticate|required-action`, `/auth/resources`) และ `/sip-ws` ส่วนอื่นตอบ 404 (ไม่มี reset รหัสผ่าน, introspection, userinfo, device flow จากอินเทอร์เน็ต)
+
+Keycloak ของ Solo ถูกตั้งด้วย `scripts/keycloak-solo-hardening.mjs` (ขั้น `app` รันให้): ล็อกบัญชีชั่วคราวเมื่อใส่รหัสผิด 10 ครั้ง ทั้งหน้า login และ password grant และปิด client `dcontact-events-demo`/`-two` ที่ secret อยู่ใน Git การเรียก Keycloak ผ่าน backchannel `http://keycloak:8080` ต้องส่ง `X-Forwarded-Host`/`-Proto`/`-Port` ของ host สาธารณะ (People และ seed ทำแล้ว) ไม่เช่นนั้นลิงก์ในอีเมลและ issuer จะเป็น host ภายใน
+
+ข้อจำกัด: token ที่ออกผ่าน host ของมือถือใช้ Cus360 work auth ไม่ได้ (introspection ไปที่ issuer หลัก) socket ของมือถือจึงได้ `customer.auth: UNAVAILABLE` ไม่กระทบ lease และสาย แอปมือถือยังไม่ใช้ข้อมูลลูกค้า
 
 QR ตั้งค่ามือถือสำหรับทางนี้ใช้ `api=https://phone.secodev.app` และ `iss=https://phone.secodev.app/auth/realms/dcontact`

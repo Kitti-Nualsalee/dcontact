@@ -135,8 +135,9 @@ export function parseTurnRelay(environment: NodeJS.ProcessEnv): TurnRelayConfig 
   if (!urls.every((url) => /^turns?:[^\s?#]+(\?transport=(udp|tcp))?$/.test(url)))
     throw new Error('SIP_TURN_URLS entries must be turn: or turns: URLs');
   const ttlSeconds = Number(environment.SIP_TURN_TTL_SECONDS ?? 86_400);
-  if (!Number.isInteger(ttlSeconds) || ttlSeconds < 300 || ttlSeconds > 7 * 86_400)
-    throw new Error('SIP_TURN_TTL_SECONDS must be an integer from 300 to 604800');
+  // at least an hour: a call that restarts ICE late must still get a relay with the pair it was given
+  if (!Number.isInteger(ttlSeconds) || ttlSeconds < 3_600 || ttlSeconds > 7 * 86_400)
+    throw new Error('SIP_TURN_TTL_SECONDS must be an integer from 3600 to 604800');
   return { urls, secret, ttlSeconds };
 }
 

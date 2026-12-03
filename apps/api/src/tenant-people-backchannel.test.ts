@@ -31,6 +31,17 @@ test('the backchannel sends only the token and People of the same realm while ke
   assert.equal(calls[0]?.options?.redirect, 'error');
   assert.equal(calls[1]?.url, `${backchannel}/dc-tenant-people/readiness?tenantId=synthetic`);
   assert.equal(calls[2]?.options?.method, 'POST');
+  // Keycloak builds links from the request: every call names the public host, and caller headers are kept
+  for (const call of calls) {
+    const headers = new Headers(call.options?.headers);
+    assert.equal(headers.get('x-forwarded-host'), 'identity.example.test');
+    assert.equal(headers.get('x-forwarded-proto'), 'https');
+    assert.equal(headers.get('x-forwarded-port'), '443');
+  }
+  assert.equal(
+    new Headers(calls[2]?.options?.headers).get('authorization'),
+    'Bearer synthetic-only',
+  );
 });
 
 test('without opt-in it uses the original HTTPS transport without changing the destination or TLS options', () => {

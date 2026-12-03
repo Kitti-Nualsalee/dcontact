@@ -348,7 +348,7 @@ cmd_app() {
   remote "$APP_IP" "$compose up -d redis redpanda redpanda-init object-storage mailpit keycloak"
   wait_healthy keycloak 60
   log "Object storage buckets, migrate, rls, app database seed and Keycloak user linking"
-  ops 'node scripts/object-storage-init.mjs && pnpm db:migrate && pnpm db:rls && pnpm db:seed && node scripts/link-keycloak-dev-identity.mjs'
+  ops 'node scripts/object-storage-init.mjs && pnpm db:migrate && pnpm db:rls && pnpm db:seed && node scripts/link-keycloak-dev-identity.mjs && node scripts/keycloak-solo-hardening.mjs'
   remote "$APP_IP" "$compose up -d"
   # The Caddyfile is extracted as a new file (new inode): recreate web so it loads it even when the image tag is unchanged
   remote "$APP_IP" "$compose up -d --force-recreate --no-deps web"

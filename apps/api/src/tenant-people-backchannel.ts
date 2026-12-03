@@ -33,6 +33,12 @@ export function peopleKeycloakRequest(
     )
       throw new Error('INVALID_PEOPLE_BACKCHANNEL_REQUEST');
     const destination = backchannelUrl + target.href.slice(issuerBase.length);
-    return request(destination, { ...options, redirect: 'error' });
+    // #1121: Keycloak takes its hostname from the request, so name the public host: links in the invitation e-mail and
+    // the issuer of action tokens must be the public one, not http://keycloak:8080
+    const headers = new Headers(options?.headers);
+    headers.set('X-Forwarded-Proto', 'https');
+    headers.set('X-Forwarded-Host', issuer.host);
+    headers.set('X-Forwarded-Port', issuer.port || '443');
+    return request(destination, { ...options, headers, redirect: 'error' });
   };
 }

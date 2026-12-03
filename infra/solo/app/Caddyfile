@@ -96,10 +96,13 @@
 		respond 404
 	}
 
-	@keycloak path /auth/realms/dcontact/protocol/openid-connect/* /auth/realms/dcontact/login-actions/* /auth/realms/dcontact/.well-known/* /auth/resources/*
+	# only the code flow with PKCE and what its pages load: no introspection, userinfo, device flow, registration
+	# or password reset from the internet (the realm also locks an account after repeated failures, keycloak-solo-hardening)
+	@keycloak path /auth/realms/dcontact/protocol/openid-connect/auth /auth/realms/dcontact/protocol/openid-connect/token /auth/realms/dcontact/protocol/openid-connect/logout /auth/realms/dcontact/protocol/openid-connect/revoke /auth/realms/dcontact/protocol/openid-connect/certs /auth/realms/dcontact/.well-known/openid-configuration /auth/realms/dcontact/login-actions/authenticate /auth/realms/dcontact/login-actions/required-action /auth/resources/*
 	handle @keycloak {
 		reverse_proxy keycloak:8080 {
 			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Port 443
 			header_up X-Forwarded-Host {host}
 			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
 		}

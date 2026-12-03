@@ -345,9 +345,16 @@ async function grantCustomerCreate(admin, claims, organization) {
     });
   }
 
+  // #1121: Keycloak takes its hostname from the request; name the public issuer host so the API accepts the token
+  const publicIssuer = new URL(process.env.KEYCLOAK_ISSUER ?? `${keycloakBaseUrl}/realms/dcontact`);
   const token = await fetch(`${keycloakBaseUrl}/realms/dcontact/protocol/openid-connect/token`, {
     method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      'x-forwarded-proto': publicIssuer.protocol.replace(':', ''),
+      'x-forwarded-host': publicIssuer.host,
+      'x-forwarded-port': publicIssuer.port || (publicIssuer.protocol === 'https:' ? '443' : '80'),
+    },
     body: new URLSearchParams({
       grant_type: 'password',
       client_id: 'dcontact-dev-readiness',
