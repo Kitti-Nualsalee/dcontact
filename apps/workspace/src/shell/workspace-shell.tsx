@@ -7,6 +7,7 @@
  * the tokens load dynamically only when the shell is on (they carry global html/body rules) — flag off = exactly the old page
  */
 import { useEffect, useState, type ReactNode } from 'react';
+import { WorkspaceChatCallSlot } from './workspace-chat-call-slot.js';
 import { InternalChat } from '../internal-chat/internal-chat.js';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
@@ -68,6 +69,7 @@ export function WorkspaceShell({
       window.removeEventListener('popstate', update);
     };
   }, []);
+  const [chatCallSlot, setChatCallSlot] = useState<HTMLDivElement | null>(null);
   const showChat = chatSelected || appId === 'internal-chat';
   const { locale, setLocale } = useLocale();
   const translate = t as unknown as (key: string) => string;
@@ -92,10 +94,13 @@ export function WorkspaceShell({
         hidden={showChat}
         style={chatInRail ? undefined : { display: showChat ? 'none' : 'contents' }}
       >
-        {children}
+        <WorkspaceChatCallSlot.Provider value={showChat ? chatCallSlot : null}>
+          {children}
+        </WorkspaceChatCallSlot.Provider>
       </div>
       {(showChat || chatVisited) && (
-        <div hidden={!showChat}>
+        <div className="internal-chat-surface" hidden={!showChat}>
+          <div className="internal-chat-call-slot" ref={setChatCallSlot} />
           <InternalChat baseUrl={apiBaseUrl} accessToken={accessToken} active={showChat} />
         </div>
       )}

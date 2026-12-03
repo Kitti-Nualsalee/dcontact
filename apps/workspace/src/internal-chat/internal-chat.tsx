@@ -1,11 +1,18 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { useTranslation } from '@d-contact/i18n/react';
-import { Button } from '@d-contact/ui-react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useFormatters, useTranslation } from '@d-contact/i18n/react';
+import { Button, SearchField } from '@d-contact/ui-react';
 import './internal-chat.css';
 
 type Person = { id: string; displayName: string; team?: string | null };
 type Message = { id: string; senderId: string; body: string; createdAt: string };
 type Thread = { actorId: string; messages: Message[]; before: string | null };
+type Draft = {
+  text: string;
+  pending?: { id: string; body: string };
+  sending?: boolean;
+  error?: boolean;
+};
+const EMPTY_DRAFT: Draft = { text: '' };
 
 export function InternalChat({
   baseUrl,
@@ -26,6 +33,15 @@ export function InternalChat({
   );
   const [searchError, setSearchError] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (active) heading.current?.focus({ preventScroll: true });
+  }, [active]);
+  function updateDraft(peerId: string, draft: Draft) {
+    setDrafts((current) => ({ ...current, [peerId]: draft }));
+  }
 
   useEffect(() => {
     if (!active) return;
@@ -47,6 +63,7 @@ export function InternalChat({
           setRecent([]);
           setPeople([]);
           setPeer(undefined);
+          setDrafts({});
           setInboxStatus('denied');
         } else {
           setInboxStatus('error');
@@ -87,8 +104,15 @@ export function InternalChat({
 
   return (
     <section className="internal-chat" aria-labelledby="internal-chat-title">
-      <h1 id="internal-chat-title">{t('internalChat.title')}</h1>
-      {inboxStatus === 'loading' && <p role="status">{t('internalChat.loading')}</p>}
+      <h1 id="internal-chat-title" ref={heading} tabIndex={-1}>
+        {t('internalChat.title')}
+      </h1>
+      {inboxStatus === 'loading' && (
+        <div className="internal-chat-layout">
+          <LoadingChat label={t('internalChat.loading')} />
+          <LoadingChat />
+        </div>
+      )}
       {inboxStatus === 'denied' && <p role="status">{t('internalChat.denied')}</p>}
       {(inboxStatus === 'ready' || inboxStatus === 'error') && (
         <div className="internal-chat-layout">
@@ -103,15 +127,11 @@ export function InternalChat({
             {recent.length === 0 && <p>{t('internalChat.empty')}</p>}
             <People people={recent} selected={peer?.id} onSelect={setPeer} />
             <h2>{t('internalChat.people')}</h2>
-            <label>
-              {t('internalChat.search')}
-              <input
-                type="search"
-                value={query}
-                maxLength={100}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </label>
+            <SearchField
+              label={t('internalChat.search')}
+              value={query}
+              onChange={(value) => setQuery(value.slice(0, 100))}
+            />
             {query.trim() && !people.length && !searchError && <p>{t('internalChat.noPeople')}</p>}
             <People people={people} selected={peer?.id} onSelect={setPeer} />
           </aside>
@@ -122,6 +142,8 @@ export function InternalChat({
               baseUrl={baseUrl}
               accessToken={accessToken}
               active={active}
+              draft={drafts[peer.id] ?? EMPTY_DRAFT}
+              onDraftChange={(draft) => updateDraft(peer.id, draft)}
             />
           ) : (
             <p>{t('internalChat.choose')}</p>
@@ -129,6 +151,21 @@ export function InternalChat({
         </div>
       )}
     </section>
+  );
+}
+
+function LoadingChat({ label }: { label?: string }) {
+  return (
+    <div
+      className="internal-chat-skeleton"
+      role={label ? 'status' : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+    >
+      {[0, 1, 2, 3].map((row) => (
+        <span key={row} aria-hidden="true" />
+      ))}
+    </div>
   );
 }
 
@@ -164,20 +201,25 @@ function Conversation({
   baseUrl,
   accessToken,
   active,
+  draft,
+  onDraftChange,
 }: {
   peer: Person;
   baseUrl: string;
   accessToken: () => string | undefined;
   active: boolean;
+  draft: Draft;
+  onDraftChange: (draft: Draft) => void;
 }) {
   const { t } = useTranslation('workspace');
   const [thread, setThread] = useState<Thread>();
-  const [draft, setDraft] = useState('');
-  const [pending, setPending] = useState<{ id: string; body: string }>();
-  const [busy, setBusy] = useState(false);
+  const format = useFormatters();
+  const history = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const stayAtLatest = useRef(true);
+  const prependHeight = useRef<number | undefined>(undefined);
   const [paging, setPaging] = useState(false);
   const [status, setStatus] = useState<'ready' | 'loading' | 'error' | 'denied'>('loading');
-  const [sendError, setSendError] = useState(false);
   const [historyError, setHistoryError] = useState(false);
   const [revision, setRevision] = useState(0);
   const path = `conversations/${peer.id}`;
@@ -215,6 +257,7 @@ function Conversation({
         accessToken,
         `${path}?before=${encodeURIComponent(before)}`,
       );
+      prependHeight.current = history.current?.scrollHeight;
       setThread((current) =>
         current?.before === before
           ? {
@@ -233,29 +276,37 @@ function Conversation({
 
   async function send(event: FormEvent) {
     event.preventDefault();
-    const body = draft.trim();
-    if (busy || !body || status === 'denied') return;
-    const next = pending?.body === body ? pending : { id: crypto.randomUUID(), body };
-    setPending(next);
-    setBusy(true);
-    setSendError(false);
+    const body = draft.text.trim();
+    if (draft.sending || !body || status === 'denied') return;
+    const next = draft.pending?.body === body ? draft.pending : { id: crypto.randomUUID(), body };
+    composer.current?.focus({ preventScroll: true });
+    onDraftChange({ ...draft, pending: next, sending: true, error: false });
     try {
       await request<Message>(baseUrl, accessToken, path, undefined, next);
-      setDraft('');
-      setPending(undefined);
+      onDraftChange(EMPTY_DRAFT);
+      stayAtLatest.current = true;
       setRevision((value) => value + 1);
     } catch {
-      setSendError(true);
-    } finally {
-      setBusy(false);
+      onDraftChange({ ...draft, pending: next, sending: false, error: true });
     }
   }
 
-  const messages = thread?.messages ?? [];
+  const messages = thread?.messages;
+  useLayoutEffect(() => {
+    const pane = history.current;
+    if (!active || !pane || !messages) return;
+    if (prependHeight.current !== undefined) {
+      pane.scrollTop += pane.scrollHeight - prependHeight.current;
+      prependHeight.current = undefined;
+    } else if (stayAtLatest.current) {
+      pane.scrollTop = pane.scrollHeight;
+    }
+  }, [active, messages, status]);
+
   return (
     <section className="internal-chat-thread" aria-label={peer.displayName}>
       <h2>{peer.displayName}</h2>
-      {status === 'loading' && <p role="status">{t('internalChat.loading')}</p>}
+      {status === 'loading' && <LoadingChat label={t('internalChat.loading')} />}
       {status === 'denied' && <p role="status">{t('internalChat.denied')}</p>}
       {status === 'error' && (
         <div role="status">
@@ -271,25 +322,40 @@ function Conversation({
             </Button>
           )}
           {historyError && <p role="status">{t('internalChat.loadError')}</p>}
-          {status === 'ready' && !messages.length && <p>{t('internalChat.empty')}</p>}
-          <ol className="internal-chat-messages" aria-live="polite">
-            {messages.map((message) => (
-              <li key={`${message.senderId}:${message.id}`}>
-                <strong>
-                  {message.senderId === thread?.actorId ? t('internalChat.you') : peer.displayName}
-                </strong>
-                <time dateTime={message.createdAt}>
-                  {new Date(message.createdAt).toLocaleString()}
-                </time>
-                <p>{message.body}</p>
-              </li>
-            ))}
-          </ol>
+          {status !== 'loading' && (
+            <div
+              className="internal-chat-messages"
+              ref={history}
+              role="region"
+              tabIndex={0}
+              aria-label={t('internalChat.history')}
+              onScroll={(event) => {
+                const pane = event.currentTarget;
+                stayAtLatest.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 4;
+              }}
+            >
+              {status === 'ready' && !messages?.length && <p>{t('internalChat.empty')}</p>}
+              <ol aria-live="polite">
+                {messages?.map((message) => (
+                  <li key={`${message.senderId}:${message.id}`}>
+                    <strong>
+                      {message.senderId === thread?.actorId
+                        ? t('internalChat.you')
+                        : peer.displayName}
+                    </strong>
+                    <time dateTime={message.createdAt}>{format.dateTime(message.createdAt)}</time>
+                    <p>{message.body}</p>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
           <form onSubmit={(event) => void send(event)}>
             <label>
               {t('internalChat.message')}
               <textarea
-                value={draft}
+                ref={composer}
+                value={draft.text}
                 onKeyDown={(event) => {
                   if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing)
                     return;
@@ -297,14 +363,16 @@ function Conversation({
                   event.currentTarget.form?.requestSubmit();
                 }}
                 maxLength={4000}
-                disabled={busy}
-                onChange={(event) => setDraft(event.target.value)}
+                readOnly={draft.sending}
+                onChange={(event) =>
+                  onDraftChange({ text: event.target.value, pending: draft.pending })
+                }
               />
             </label>
-            <Button type="submit" isDisabled={busy || !draft.trim()}>
+            <Button type="submit" isDisabled={draft.sending || !draft.text.trim()}>
               {t('internalChat.send')}
             </Button>
-            {sendError && <p role="status">{t('internalChat.sendError')}</p>}
+            {draft.error && <p role="status">{t('internalChat.sendError')}</p>}
           </form>
         </>
       )}

@@ -928,9 +928,11 @@
     "releasedToast": "Gave {{name}} back to the team"
   },
   "internalChat": {
+    "call": "Customer call",
+    "history": "Message history",
     "title": "Internal chat",
     "loading": "Loading chat…",
-    "denied": "Chat is unavailable for this account or conversation.",
+    "denied": "Chat is unavailable for this account or conversation. Contact your workspace administrator if you need access.",
     "loadError": "Could not load chat.",
     "retry": "Retry",
     "recent": "Recent conversations",

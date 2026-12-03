@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { WorkspaceChatCallSlot } from './shell/workspace-chat-call-slot.js';
 import { ExternalPhoneControlPanel } from './external-phone-control-panel.js';
 import { DeviceHubPanel } from './devices/device-hub-panel.js';
 import type { MobileSetup } from './devices/mobile-setup.js';
@@ -50,6 +52,7 @@ import { useFloatingOverlapInset } from './floating-inset.js';
  */
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -2242,6 +2245,7 @@ function AgentWorkspace({
   // work list · current work (call bar + Customer 360/Voice) · summary/details/events/readiness panel · right tool bar
   // the call control buttons stay on the floating dphone as before (owner choice 20 Nov 2026) and parts without a backend
   // (AI assistant, Apps, multi-Channel, Transfer) get no placeholder (E1 item E)
+  const chatCallSlot = useContext(WorkspaceChatCallSlot);
   const current = snapshot?.interaction ?? undefined;
   const callSeconds =
     current?.answeredAt !== null && current?.answeredAt !== undefined
@@ -3041,6 +3045,59 @@ function AgentWorkspace({
       />
     ) : null;
 
+  const ringingInChat = dphoneState.phase === 'RINGING';
+  const connectedInChat =
+    dphoneState.phase === 'CONNECTING' ||
+    dphoneState.phase === 'ACTIVE' ||
+    dphoneState.phase === 'HELD';
+  const canControlInChat = mediaOwner && !externalControl && (connectedInChat || ringingInChat);
+  const showCallInChat =
+    canControlInChat || current?.state === 'ACTIVE' || current?.state === 'ASSIGNED';
+  const chatCallBar =
+    chatCallSlot && showCallInChat
+      ? createPortal(
+          <section className="internal-chat-call-bar" aria-label={t('internalChat.call')}>
+            <strong>
+              {current ? t(`layout.state.${current.state}`) : td(`phase.${dphoneState.phase}`)}
+            </strong>
+            {callDuration && (
+              <span role="timer">{t('layout.duration', { duration: callDuration })}</span>
+            )}
+            {canControlInChat && (
+              <div className="aw-actions">
+                {ringingInChat && (
+                  <Button size="sm" variant="primary" onPress={() => dispatch({ type: 'accept' })}>
+                    {td('accept')}
+                  </Button>
+                )}
+                {connectedInChat && !extensionControl && (
+                  <>
+                    <Button size="sm" onPress={() => dispatch({ type: 'toggleMute' })}>
+                      {muted ? td('unmute') : td('mute')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      isDisabled={dphoneState.phase === 'CONNECTING'}
+                      onPress={() => dispatch({ type: 'toggleHold' })}
+                    >
+                      {dphoneState.phase === 'HELD' ? td('resume') : td('hold')}
+                    </Button>
+                  </>
+                )}
+                {connectedInChat && (
+                  <Button size="sm" variant="danger" onPress={() => dispatch({ type: 'hangup' })}>
+                    {td('hangup')}
+                  </Button>
+                )}
+              </div>
+            )}
+            {externalControl && <span>{controlHint}</span>}
+            {dphoneError && <span role="alert">{t(dphoneError)}</span>}
+          </section>,
+          chatCallSlot,
+        )
+      : null;
+
   // E1.14: embedded dphone — the same components and call-work logic as Workspace but no shell/detached window
   if (embedded) {
     return (
@@ -3075,6 +3132,7 @@ function AgentWorkspace({
 
   return (
     <div className={inShell ? 'aw-root aw-in-shell aw-v3-root' : 'aw-root aw-legacy'}>
+      {chatCallBar}
       {inShell ? (
         <>
           <header className="aw-content-header">

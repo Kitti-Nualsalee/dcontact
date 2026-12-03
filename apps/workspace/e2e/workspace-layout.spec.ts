@@ -40,9 +40,14 @@ const navigation = {
   features: { shellV2: true },
 };
 
-async function open(page: Page, interaction: Interaction, agentState = 'AVAILABLE') {
+async function open(
+  page: Page,
+  interaction: Interaction,
+  agentState = 'AVAILABLE',
+  visibleNavigation = navigation,
+) {
   await page.route('**/api/v1/me/navigation', (route) =>
-    route.fulfill({ status: 200, json: navigation }),
+    route.fulfill({ status: 200, json: visibleNavigation }),
   );
   await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
     route.fulfill({
@@ -99,6 +104,59 @@ async function expectNoSeriousAxe(page: Page) {
       .map((v) => v.id),
   ).toEqual([]);
 }
+
+test('internal chat keeps the same phone controls during an active call', async ({ page }) => {
+  const chatApp = {
+    id: 'internal-chat',
+    groupId: 'live',
+    labelKey: 'navigation.apps.internalChat',
+    hostApp: 'workspace',
+    path: '/#chat',
+  };
+  await page.route('**/api/v1/internal-chat/**', (route) => route.fulfill({ json: [] }));
+  await open(page, call({ state: 'ASSIGNED', answeredAt: null }), 'RESERVED', {
+    ...navigation,
+    apps: [...navigation.apps, chatApp],
+    areas: [
+      ...navigation.areas,
+      {
+        id: chatApp.id,
+        labelKey: 'navigation.areas.internal-chat',
+        sections: [
+          { id: 'work', labelKey: 'navigation.sections.work', items: [{ appId: chatApp.id }] },
+        ],
+      },
+    ],
+  });
+  await page.getByRole('button', { name: th('workspace:media.check'), exact: true }).click();
+  await page.getByRole('button', { name: th('dphone:accept'), exact: true }).click();
+
+  const chat = page.locator('a[data-area="internal-chat"]');
+  await chat.focus();
+  await chat.press('Enter');
+  await expect(
+    page.getByRole('heading', { name: th('workspace:internalChat.title') }),
+  ).toBeFocused();
+  const callBar = page.getByRole('region', { name: th('workspace:internalChat.call') });
+  await callBar.getByRole('button', { name: th('dphone:mute'), exact: true }).click();
+  await expect(
+    callBar.getByRole('button', { name: th('dphone:unmute'), exact: true }),
+  ).toBeVisible();
+  await callBar.getByRole('button', { name: th('dphone:hold'), exact: true }).click();
+  await expect(
+    callBar.getByRole('button', { name: th('dphone:resume'), exact: true }),
+  ).toBeVisible();
+
+  await page.locator('a[data-area="workspace"]').click();
+  await expect(page.getByRole('button', { name: th('dphone:resume'), exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: th('dphone:unmute'), exact: true })).toBeVisible();
+
+  await chat.click();
+  await callBar.getByRole('button', { name: th('dphone:hangup'), exact: true }).click();
+  await expect(callBar.getByRole('button', { name: th('dphone:hangup'), exact: true })).toHaveCount(
+    0,
+  );
+});
 
 test('no work → work list · current work · work panel in left-to-right order, and the work panel opens at readiness', async ({
   page,
@@ -175,9 +233,14 @@ test('during a call → the work is in the list and call bar, call time ticks, e
 test('WRAPUP → the work panel opens the summary tab itself, and can switch to view events', async ({
   page,
 }) => {
+  const endedAt = Date.now() - 5_000;
   await open(
     page,
-    call({ state: 'WRAPUP', endedAt: new Date(Date.now() - 5_000).toISOString() }),
+    call({
+      state: 'WRAPUP',
+      answeredAt: new Date(endedAt - 90_000).toISOString(),
+      endedAt: new Date(endedAt).toISOString(),
+    }),
     'ACW',
   );
   const tab = inspector(page).getByRole('tab', {
