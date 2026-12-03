@@ -295,6 +295,9 @@ jobs:
       - name: Tenant onboarding operator script (#977)
         run: node --test scripts/tenant-voice-onboarding.test.mjs
 
+      - name: Keycloak identity profile owned by D-Contact (#1125)
+        run: node --test scripts/keycloak-identity-profile.test.mjs
+
       - name: Unit tests (no external services)
         run: pnpm test:unit
 

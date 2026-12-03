@@ -3,6 +3,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { withOwnedIdentityFields } from './keycloak-identity-profile.mjs';
 
 /**
  * #977: the operator work that must be done before the Admin of a new tenant (created through Platform provisioning) can invite Agents,
@@ -346,10 +347,13 @@ async function inspectKeycloak(kc, { tenant, tenantId }) {
 
 async function applyKeycloak(kc, inspected, { apply, log }) {
   const { profile, profileChanges: changes, clientId, attributes } = inspected;
-  if (changes.length) {
-    log(`keycloak.profile: adding/fixing attributes ${changes.join(', ')}`);
-    if (apply)
-      await kc('/users/profile', { method: 'PUT', body: withPeopleProfile(profile, changes) });
+  // #1125: the invitee cannot change the email People set, and lastName is not required
+  const peopleProfile = changes.length ? withPeopleProfile(profile, changes) : profile;
+  const nextProfile = withOwnedIdentityFields(peopleProfile);
+  if (nextProfile !== profile) {
+    const fixes = [...changes, ...(nextProfile !== peopleProfile ? ['email/lastName'] : [])];
+    log(`keycloak.profile: adding/fixing attributes ${fixes.join(', ')}`);
+    if (apply) await kc('/users/profile', { method: 'PUT', body: nextProfile });
   } else log('keycloak.profile: already complete');
   let { client } = inspected;
   if (!client) {

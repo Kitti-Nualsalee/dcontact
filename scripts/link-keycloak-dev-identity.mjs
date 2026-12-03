@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { compose } from './dev-infra-compose.mjs';
 import { PHASE_ONE_TENANT_IDENTITIES } from './phase-one-tenants.mjs';
+import { withOwnedIdentityFields } from './keycloak-identity-profile.mjs';
 
 const keycloakBaseUrl = process.env.KEYCLOAK_ADMIN_URL ?? 'http://localhost:8081';
 const adminUsername = process.env.KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME ?? 'admin';
@@ -180,7 +181,8 @@ async function main() {
   await request(`/admin/realms/${realm}/users/profile`, {
     method: 'PUT',
     token,
-    body: {
+    // #1125: email is set by People only, lastName is optional (no extra page in the invitation)
+    body: withOwnedIdentityFields({
       ...userProfile,
       attributes: [
         ...otherAttributes,
@@ -192,7 +194,7 @@ async function main() {
           multivalued: false,
         })),
       ],
-    },
+    }),
   });
 
   const clientScopes = await request(`/admin/realms/${realm}/client-scopes`, { token });

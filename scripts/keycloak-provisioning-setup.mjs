@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { withOwnedIdentityFields } from './keycloak-identity-profile.mjs';
 
 /**
  * A1.4 (#409): the provisioning side of Keycloak for the `dcontact` realm - idempotent through the Admin API
@@ -166,15 +167,17 @@ async function ensureUserProfile(token) {
   const profile = await request(`${realmPath}/users/profile`, { token });
   const existing = new Set(profile.attributes.map((attribute) => attribute.name));
   const missing = PROTECTED_USER_ATTRIBUTES.filter((name) => !existing.has(name));
-  if (missing.length === 0) return;
+  // #1125: the invitee cannot change the email that was invited, and lastName is not required
+  const owned = withOwnedIdentityFields(profile);
+  if (missing.length === 0 && owned === profile) return;
   // add only what does not exist yet - tenant attributes that the link script already set keep their existing permissions
   await request(`${realmPath}/users/profile`, {
     method: 'PUT',
     token,
     body: {
-      ...profile,
+      ...owned,
       attributes: [
-        ...profile.attributes,
+        ...owned.attributes,
         ...missing.map((name) => ({
           name,
           displayName: name,
