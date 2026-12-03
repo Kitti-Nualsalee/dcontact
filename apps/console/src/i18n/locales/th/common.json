@@ -18,6 +18,7 @@
       "settings": "ตั้งค่า"
     },
     "apps": {
+      "internalChat": "แชต",
       "agentWorkspace": "กล่องงาน",
       "agentHistory": "ประวัติงานของฉัน",
       "teamHistory": "ประวัติงานของทีม",
@@ -49,6 +50,7 @@
       "outboundPreview": "โทรตามรายชื่อ"
     },
     "areas": {
+      "internal-chat": "แชต",
       "home": "หน้าแรก",
       "workspace": "พื้นที่ทำงาน",
       "supervisor": "คุมหน้างาน",

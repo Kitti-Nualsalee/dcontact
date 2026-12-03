@@ -31,13 +31,15 @@ export function resolveTenantAlias(location: URL): string {
   throw new Error('tenant alias is required');
 }
 
-export type AuthorizedWorkspaceView = 'agent' | 'supervisor' | 'forbidden';
+export type AuthorizedWorkspaceView = 'agent' | 'supervisor' | 'chat' | 'forbidden';
 
 export function resolveAuthorizedWorkspaceView(
   location: URL,
   profile: unknown,
   accessToken?: string,
 ): AuthorizedWorkspaceView {
+  if (location.hash === '#chat' && location.searchParams.get('view') !== 'supervisor')
+    return 'chat';
   if (location.searchParams.get('view') !== 'supervisor') return 'agent';
 
   const roles =

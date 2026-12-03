@@ -191,6 +191,9 @@ model User {
   stateLogs    AgentStateLog[]
   interactions Interaction[]
 
+  internalMessagesSent     InternalDirectMessage[] @relation("InternalChatSender")
+  internalMessagesReceived InternalDirectMessage[] @relation("InternalChatRecipient")
+
   workSessionLeases AgentWorkSessionLease[]
   sipCredentials    AgentSipCredential[]
   // AC1 (#594)
@@ -7819,4 +7822,21 @@ model ObPreviewEvent {
 
   @@index([tenantId, recordId, occurredAt, id], map: "ob_preview_events_record_idx")
   @@map("ob_preview_events")
+}
+
+model InternalDirectMessage {
+  tenantId        String   @map("tenant_id") @db.Uuid
+  senderId        String   @map("sender_id") @db.Uuid
+  recipientId     String   @map("recipient_id") @db.Uuid
+  clientMessageId String   @map("client_message_id") @db.Uuid
+  body            String
+  createdAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+
+  sender    User @relation("InternalChatSender", fields: [tenantId, senderId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_direct_messages_tenant_id_sender_id_fkey")
+  recipient User @relation("InternalChatRecipient", fields: [tenantId, recipientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_direct_messages_tenant_id_recipient_id_fkey")
+
+  @@id([tenantId, senderId, clientMessageId])
+  @@index([tenantId, senderId, createdAt(sort: Desc), clientMessageId(sort: Desc)], map: "ic_dm_sender_history")
+  @@index([tenantId, recipientId, createdAt(sort: Desc), clientMessageId(sort: Desc)], map: "ic_dm_recipient_history")
+  @@map("ic_direct_messages")
 }

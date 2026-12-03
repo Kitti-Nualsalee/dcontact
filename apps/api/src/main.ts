@@ -1,3 +1,4 @@
+import { INTERNAL_CHAT_DATABASE, InternalChatController } from './internal-chat-api.js';
 import { Customer360WorkController, CUSTOMER_360_WORK_AUTH } from './customer-360-work-api.js';
 import { C360WorkAuthService, KeycloakC360TokenIntrospector } from './customer-360-work-auth.js';
 import { c360WorkReadiness, resolveC360WorkConfig } from './customer-360-work-config.js';
@@ -780,6 +781,7 @@ class WorkspaceSessionController {
     ...CG4_API_CONTROLLERS,
     TenantLocaleDefaultsController,
     NavigationController,
+    InternalChatController,
     ...(webchatEnabled
       ? [WebchatPublicController, WebchatWidgetController, WebchatWidgetsController]
       : []),
@@ -825,6 +827,7 @@ class WorkspaceSessionController {
     { provide: TENANT_QUEUE_DATABASE, useValue: prisma },
     { provide: TENANT_LOCALE_DATABASE, useValue: prisma },
     { provide: NAVIGATION_DATABASE, useValue: prisma },
+    { provide: INTERNAL_CHAT_DATABASE, useValue: prisma },
     NAVIGATION_REGISTRY_PROVIDER,
     { provide: CONTACT_GOVERNANCE_DATABASE, useValue: prisma },
     { provide: CG5_QUERY_CACHE, useValue: cg5QueryCache },

@@ -1,3 +1,4 @@
+import { internalChatEnabled } from './internal-chat-access.js';
 /**
  * D1.12 (#451): the app registry of Console/Workspace and the visibility/pin rules (D1.2 #422)
  *
@@ -39,6 +40,7 @@ export type NavigationGroupId = (typeof NAVIGATION_GROUPS)[number];
 export const NAVIGATION_AREAS = [
   'home',
   'workspace',
+  'internal-chat',
   'supervisor',
   'outbound',
   'journeys',
@@ -245,6 +247,16 @@ const BASE_NAVIGATION_APPS: readonly NavigationAppDefinition[] = Object.freeze([
     hostApp: 'workspace',
     path: '/',
     roles: ['agent', 'supervisor', 'admin'],
+  },
+  {
+    id: 'internal-chat',
+    area: 'internal-chat',
+    section: 'work',
+    group: 'live',
+    labelKey: 'navigation.apps.internalChat',
+    hostApp: 'workspace',
+    path: '/#chat',
+    roles: ['agent', 'supervisor', 'admin', 'compliance'],
   },
   {
     id: 'supervisor-workspace',
@@ -577,6 +589,7 @@ export function visibleAreas(visible: readonly NavigationAppDefinition[]): Navig
 export type EffectiveEntitlements = Readonly<Record<string, unknown>> | null;
 
 export function entitled(app: NavigationAppDefinition, entitlements: EffectiveEntitlements) {
+  if (app.id === 'internal-chat') return internalChatEnabled(entitlements);
   if (!app.entitlement || entitlements === null) return true;
   return entitlements[app.entitlement] === true;
 }

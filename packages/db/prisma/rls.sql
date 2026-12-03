@@ -147,6 +147,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO dcontact_app;
 REVOKE UPDATE, DELETE ON queue_audit_events FROM dcontact_app;
 REVOKE UPDATE, DELETE ON interaction_wrapup_results FROM dcontact_app;
 REVOKE UPDATE, DELETE ON navigation_audit_events FROM dcontact_app;
+REVOKE UPDATE, DELETE ON ic_direct_messages FROM dcontact_app;
 -- #1044: the widget audit is append-only; widgets, sessions and offers change state but are never deleted
 REVOKE UPDATE, DELETE ON webchat_widget_audit_events FROM dcontact_app;
 REVOKE DELETE ON webchat_widgets, webchat_sessions, webchat_offers FROM dcontact_app;

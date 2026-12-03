@@ -1,5 +1,7 @@
 /** line icons of the apps in the shell (same set as the D1.2 prototype) — an unknown id gets the grid icon */
 const PATHS: Record<string, string> = {
+  'internal-chat': 'M4 4h16v12H9l-5 4z M8 9h8 M8 12h6',
+  'area-internal-chat': 'M4 4h16v12H9l-5 4z M8 9h8 M8 12h6',
   'agent-workspace': 'M4 4h16v16h-16z M4 13h3l3 3h4l3 -3h3',
   'supervisor-workspace': 'M3 12h4l3 8l4 -16l3 8h4',
   journeys:
