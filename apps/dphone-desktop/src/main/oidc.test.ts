@@ -1,0 +1,356 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer, type IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { test } from 'node:test';
+import { displayClaims, OidcError, OidcSession, pkcePair, type RefreshTokenStore } from './oidc.js';
+import { hubUrl, resolveConfig, serverUrl } from './config.js';
+
+function jwt(claims: Record<string, unknown>) {
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${part({ alg: 'none' })}.${part(claims)}.sig`;
+}
+
+async function body(request: IncomingMessage) {
+  let text = '';
+  for await (const chunk of request) text += chunk;
+  return new URLSearchParams(text);
+}
+
+/** a minimal Keycloak: discovery, token endpoint with rotating refresh tokens, revocation */
+async function fakeIssuer() {
+  const state = {
+    authorizeParams: undefined as URLSearchParams | undefined,
+    tokenForms: [] as URLSearchParams[],
+    revoked: [] as string[],
+    validRefresh: new Set<string>(),
+    issued: 0,
+    failRefresh: false,
+  };
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/realms/dcontact`;
+    if (url.pathname === '/realms/dcontact/.well-known/openid-configuration') {
+      response.setHeader('content-type', 'application/json');
+      response.end(
+        JSON.stringify({
+          authorization_endpoint: `${base}/protocol/openid-connect/auth`,
+          token_endpoint: `${base}/protocol/openid-connect/token`,
+          revocation_endpoint: `${base}/protocol/openid-connect/revoke`,
+        }),
+      );
+      return;
+    }
+    if (url.pathname.endsWith('/token')) {
+      const form = await body(request);
+      state.tokenForms.push(form);
+      const grant = form.get('grant_type');
+      if (grant === 'refresh_token') {
+        const token = form.get('refresh_token') ?? '';
+        if (state.failRefresh || !state.validRefresh.delete(token)) {
+          response.writeHead(400).end(JSON.stringify({ error: 'invalid_grant' }));
+          return;
+        }
+      } else if (grant === 'authorization_code') {
+        const verifier = form.get('code_verifier') ?? '';
+        const challenge = createHash('sha256').update(verifier).digest('base64url');
+        if (
+          form.get('code') !== 'the-code' ||
+          challenge !== state.authorizeParams?.get('code_challenge')
+        ) {
+          response.writeHead(400).end();
+          return;
+        }
+      }
+      state.issued += 1;
+      const refresh = `refresh-${state.issued}`;
+      state.validRefresh.add(refresh);
+      response.setHeader('content-type', 'application/json');
+      response.end(
+        JSON.stringify({
+          access_token: jwt({ name: 'Agent One', preferred_username: 'agent1', n: state.issued }),
+          refresh_token: refresh,
+          expires_in: 300,
+        }),
+      );
+      return;
+    }
+    if (url.pathname.endsWith('/revoke')) {
+      state.revoked.push((await body(request)).get('token') ?? '');
+      response.end();
+      return;
+    }
+    response.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}/realms/dcontact`;
+  return { issuer, state, close: () => server.close() };
+}
+
+function memoryStore(initial?: string): RefreshTokenStore & { value?: string } {
+  const store = {
+    value: initial,
+    load: () => store.value,
+    save: (token: string | undefined) => {
+      store.value = token;
+    },
+  };
+  return store;
+}
+
+/** stands in for the system browser: follows the authorize URL straight to the loopback redirect */
+function browser(issuerState: { authorizeParams?: URLSearchParams }, override?: (url: URL) => URL) {
+  return async (href: string) => {
+    const url = new URL(href);
+    issuerState.authorizeParams = url.searchParams;
+    let redirect = new URL(url.searchParams.get('redirect_uri') ?? '');
+    redirect.searchParams.set('code', 'the-code');
+    redirect.searchParams.set('state', url.searchParams.get('state') ?? '');
+    if (override) redirect = override(redirect);
+    void fetch(redirect).catch(() => undefined);
+  };
+}
+
+test('PKCE challenge is the S256 hash of the verifier', () => {
+  const { verifier, challenge } = pkcePair();
+  assert.ok(verifier.length >= 43);
+  assert.equal(challenge, createHash('sha256').update(verifier).digest('base64url'));
+});
+
+test('login runs the code flow on a loopback redirect, stores the refresh token and reports the user', async () => {
+  const issuer = await fakeIssuer();
+  const store = memoryStore();
+  const sessions: unknown[] = [];
+  const session = new OidcSession({
+    issuer: issuer.issuer,
+    clientId: 'dphone-desktop',
+    fetch,
+    openExternal: browser(issuer.state),
+    store,
+    callbackPage: (result) => `<p>${result}</p>`,
+    onSession: (user) => sessions.push(user),
+  });
+  try {
+    await session.login();
+    const params = issuer.state.authorizeParams;
+    assert.equal(params?.get('code_challenge_method'), 'S256');
+    assert.equal(params?.get('client_id'), 'dphone-desktop');
+    assert.match(params?.get('redirect_uri') ?? '', /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+    assert.equal(store.value, 'refresh-1');
+    assert.deepEqual(sessions, [{ name: 'Agent One', username: 'agent1' }]);
+    assert.ok(await session.accessToken());
+  } finally {
+    await session.logout();
+    issuer.close();
+  }
+});
+
+test('a redirect with the wrong state is ignored and the real one still signs in', async () => {
+  const issuer = await fakeIssuer();
+  const session = new OidcSession({
+    issuer: issuer.issuer,
+    clientId: 'dphone-desktop',
+    fetch,
+    openExternal: async (href) => {
+      const forged = new URL(new URL(href).searchParams.get('redirect_uri') ?? '');
+      forged.searchParams.set('code', 'forged-code');
+      forged.searchParams.set('state', 'forged');
+      await fetch(forged).catch(() => undefined);
+      await browser(issuer.state)(href);
+    },
+    store: memoryStore(),
+    callbackPage: (result) => result,
+  });
+  try {
+    await session.login();
+    assert.equal(issuer.state.tokenForms.length, 1);
+    assert.equal(issuer.state.tokenForms[0]?.get('code'), 'the-code');
+  } finally {
+    issuer.close();
+  }
+});
+
+test('offline at start: restore fails without signing out, the retry signs in and reports the user', async () => {
+  const issuer = await fakeIssuer();
+  issuer.state.validRefresh.add('stored');
+  const store = memoryStore('stored');
+  const sessions: unknown[] = [];
+  let online = false;
+  const session = new OidcSession({
+    issuer: issuer.issuer,
+    clientId: 'dphone-desktop',
+    fetch: (input, init) => (online ? fetch(input, init) : Promise.reject(new Error('offline'))),
+    openExternal: async () => undefined,
+    store,
+    callbackPage: () => '',
+    onSession: (user) => sessions.push(user),
+    setTimer: () => ({ cancel: () => undefined }),
+  });
+  try {
+    assert.equal(await session.restore(), false);
+    assert.equal(store.value, 'stored');
+    await assert.rejects(
+      session.accessToken(),
+      (error) => (error as OidcError).code === 'UNAVAILABLE',
+    );
+    online = true;
+    assert.ok(await session.accessToken({ force: true }));
+    assert.deepEqual(sessions, [{ name: 'Agent One', username: 'agent1' }]);
+  } finally {
+    issuer.close();
+  }
+});
+
+test('a refresh answer that arrives after sign-out is thrown away', async () => {
+  const issuer = await fakeIssuer();
+  issuer.state.validRefresh.add('stored');
+  const store = memoryStore('stored');
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const session = new OidcSession({
+    issuer: issuer.issuer,
+    clientId: 'dphone-desktop',
+    fetch: async (input, init) => {
+      if (String(input).endsWith('/token')) await gate;
+      return fetch(input, init);
+    },
+    openExternal: async () => undefined,
+    store,
+    callbackPage: () => '',
+  });
+  try {
+    const pending = session.accessToken({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await session.logout();
+    release();
+    assert.equal(await pending, undefined);
+    assert.equal(store.value, undefined);
+  } finally {
+    issuer.close();
+  }
+});
+
+test('concurrent forced refreshes share one request and store the rotated token', async () => {
+  const issuer = await fakeIssuer();
+  issuer.state.validRefresh.add('stored');
+  const store = memoryStore('stored');
+  const refreshed: string[] = [];
+  const session = new OidcSession({
+    issuer: issuer.issuer,
+    clientId: 'dphone-desktop',
+    fetch,
+    openExternal: async () => undefined,
+    store,
+    callbackPage: () => '',
+    onAccessToken: (token) => refreshed.push(token),
+  });
+  try {
+    const [a, b] = await Promise.all([
+      session.accessToken({ force: true }),
+      session.accessToken({ force: true }),
+    ]);
+    assert.equal(a, b);
+    assert.equal(
+      issuer.state.tokenForms.filter((form) => form.get('grant_type') === 'refresh_token').length,
+      1,
+    );
+    assert.equal(store.value, 'refresh-1');
+    assert.equal(refreshed.length, 1);
+    assert.deepEqual(session.user(), { name: 'Agent One', username: 'agent1' });
+  } finally {
+    issuer.close();
+  }
+});
+
+test('an invalid_grant on refresh signs out and clears the stored token', async () => {
+  const issuer = await fakeIssuer();
+  const store = memoryStore('reused-token');
+  const sessions: unknown[] = [];
+  const session = new OidcSession({
+    issuer: issuer.issuer,
+    clientId: 'dphone-desktop',
+    fetch,
+    openExternal: async () => undefined,
+    store,
+    callbackPage: () => '',
+    onSession: (user) => sessions.push(user),
+  });
+  try {
+    assert.equal(await session.restore(), false);
+    assert.equal(store.value, undefined);
+    assert.deepEqual(sessions, [undefined]);
+  } finally {
+    issuer.close();
+  }
+});
+
+test('logout revokes the refresh token and forgets it', async () => {
+  const issuer = await fakeIssuer();
+  issuer.state.validRefresh.add('stored');
+  const store = memoryStore('stored');
+  const session = new OidcSession({
+    issuer: issuer.issuer,
+    clientId: 'dphone-desktop',
+    fetch,
+    openExternal: async () => undefined,
+    store,
+    callbackPage: () => '',
+  });
+  try {
+    assert.equal(await session.restore(), true);
+    await session.logout();
+    assert.deepEqual(issuer.state.revoked, ['refresh-1']);
+    assert.equal(store.value, undefined);
+    assert.equal(await session.accessToken(), undefined);
+  } finally {
+    issuer.close();
+  }
+});
+
+test('displayClaims falls back to the username when the name is empty', () => {
+  assert.deepEqual(displayClaims(jwt({ preferred_username: 'agent2' })), {
+    name: 'agent2',
+    username: 'agent2',
+  });
+  assert.equal(displayClaims('not-a-jwt'), undefined);
+});
+
+test('config: https or loopback only, env overrides the file, packaged apps need a config', () => {
+  assert.equal(serverUrl('https://api.example.com/'), 'https://api.example.com');
+  assert.equal(serverUrl('http://localhost:3000'), 'http://localhost:3000');
+  assert.equal(serverUrl('http://api.example.com'), undefined);
+  assert.equal(serverUrl('https://user:pass@api.example.com'), undefined);
+  assert.deepEqual(resolveConfig({}, undefined, true), { ok: false, reason: 'MISSING' });
+  const result = resolveConfig(
+    { DPHONE_API_URL: 'https://api.example.com' },
+    {
+      apiUrl: 'https://ignored.example.com',
+      oidcIssuer: 'https://id.example.com/realms/dcontact',
+      oidcClientId: 'dphone-desktop',
+    },
+    true,
+  );
+  assert.deepEqual(result, {
+    ok: true,
+    config: {
+      apiUrl: 'https://api.example.com',
+      oidcIssuer: 'https://id.example.com/realms/dcontact',
+      oidcClientId: 'dphone-desktop',
+    },
+  });
+  assert.equal(resolveConfig({}, undefined, false).ok, true);
+  assert.deepEqual(resolveConfig({ DPHONE_API_URL: 'ftp://x' }, undefined, false), {
+    ok: false,
+    reason: 'INVALID',
+  });
+});
+
+test('hubUrl maps the API origin to the device socket', () => {
+  assert.equal(
+    hubUrl('https://api.example.com'),
+    'wss://api.example.com/api/v1/voice-devices/socket',
+  );
+  assert.equal(hubUrl('http://localhost:3000'), 'ws://localhost:3000/api/v1/voice-devices/socket');
+});

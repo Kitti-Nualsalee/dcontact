@@ -9,7 +9,7 @@
  *   never displayed) and then grants the permission through the real operator API, never writing the grant table directly
  * - the Owner approved on 19 Nov 2026: seed the `Customer Care` team and the identity binding of the demo users directly into this database
  *   (see `seedDemoAccess`), so the results of this stack are not acceptance evidence of identity/authorization
- * - `pnpm infra:up` must be run first, and ports 3000/5173/5174 must be free
+ * - `pnpm infra:up` must be run first, and ports 3000 (or SALES_DEMO_API_PORT)/5173/5174 must be free
  *
  * run: node scripts/sales-demo-stack.mjs [--reset]   stop with Ctrl-C
  * env: SALES_DEMO_DATABASE (default `dcontact_demo`) uses another database for a trial that must not share data,
@@ -38,7 +38,10 @@ const nodeId = 'fs-local';
 const routerGroupId = 'dcontact-router-sales-demo';
 const workspaceOrigin = 'http://localhost:5173';
 const consoleOrigin = 'http://localhost:5174';
-const apiOrigin = 'http://localhost:3000';
+// another local project may hold 3000: SALES_DEMO_API_PORT moves the API (#1106)
+const apiPort = process.env.SALES_DEMO_API_PORT ?? '3000';
+if (!/^[0-9]{2,5}$/.test(apiPort)) throw new Error('SALES_DEMO_API_PORT must be a port number');
+const apiOrigin = `http://localhost:${apiPort}`;
 const demoUsers = [
   { username: 'admin@demo.local', displayName: 'Demo Admin', role: 'ADMIN', extension: null },
   { username: 'agent1000@demo.local', displayName: 'Agent 1000', role: 'AGENT', extension: '1000' },
@@ -83,7 +86,7 @@ const environment = {
   LINE_WEBHOOK_CHANNEL_ACCOUNT_ID: 'sales-demo-disabled',
   LINE_WEBHOOK_DESTINATION: 'sales-demo-disabled',
   LINE_WEBHOOK_PAYLOAD_KEY_REF: 'sales-demo-disabled',
-  PORT: '3000',
+  PORT: apiPort,
   // #1054 LINE chat on the dev stack talks to the LINE simulator, never to LINE; the channel secrets
   // are sealed with a dev-only key unless one is given
   ...(process.env.LINE_CHAT === 'on'
@@ -201,7 +204,7 @@ async function waitForConsumerGroup(groupId) {
 }
 
 function assertPortsFree() {
-  for (const port of [3000, 5173, 5174]) {
+  for (const port of [Number(apiPort), 5173, 5174]) {
     const result = spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN'], {
       encoding: 'utf8',
     });

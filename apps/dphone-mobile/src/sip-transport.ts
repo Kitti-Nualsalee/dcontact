@@ -1,0 +1,182 @@
+/**
+ * SIP over WebSocket for D-Phone mobile (#1108): sip.js on top of react-native-webrtc (its globals are registered
+ * in index.ts before sip.js loads). Same rules as the desktop transport: one registration per lease, one call at a
+ * time. react-native-webrtc plays the remote audio by itself, so there is no audio element.
+ */
+import {
+  Invitation,
+  Registerer,
+  RegistererState,
+  SessionState,
+  TransportState,
+  UserAgent,
+  type Web,
+} from 'sip.js';
+import type { SipPort } from '../../../packages/device-protocol/src/client';
+import { cleanPeerText, type CallPeer } from './call-log';
+import type { SipCredentialLease } from '../../../packages/device-protocol/src/protocol';
+
+export interface SipEvents {
+  /** the caller as SIP shows it (display name and user part); not verified, for display only */
+  ringing(peer: CallPeer): void;
+  established(): void;
+  ended(): void;
+  lost(): void;
+  /** the ringing call is being turned down by this phone (its own button or a Workspace command) */
+  declined(): void;
+}
+
+const REGISTER_TIMEOUT_MS = 10_000;
+
+export class MobileSipTransport implements SipPort {
+  private userAgent: UserAgent | undefined;
+  private registerer: Registerer | undefined;
+  private session: Invitation | undefined;
+
+  constructor(private readonly events: SipEvents) {}
+
+  async configure(lease: SipCredentialLease): Promise<void> {
+    await this.unregister();
+    const uri = UserAgent.makeURI(`sip:${lease.extension}@${lease.sipDomain}`);
+    if (!uri) throw new Error('SIP address is invalid');
+    const userAgent = new UserAgent({
+      uri,
+      authorizationUsername: lease.authorizationUsername,
+      authorizationPassword: lease.authorizationPassword,
+      instanceId: lease.leaseId,
+      instanceIdAlwaysAdded: true,
+      transportOptions: { server: lease.wssUrl },
+      logBuiltinEnabled: false,
+      reconnectionAttempts: 0,
+      sessionDescriptionHandlerFactoryOptions: {
+        peerConnectionConfiguration: { iceServers: lease.iceServers },
+      },
+      delegate: { onInvite: (invitation) => this.receive(invitation) },
+    });
+    userAgent.transport.stateChange.addListener((state) => {
+      if (state === TransportState.Disconnected && this.userAgent === userAgent) this.events.lost();
+    });
+    this.userAgent = userAgent;
+    this.registerer = new Registerer(userAgent, {
+      expires: 60,
+      refreshFrequency: 80,
+      instanceId: lease.leaseId,
+      regId: 1,
+    });
+  }
+
+  async register(): Promise<void> {
+    const { userAgent, registerer } = this;
+    if (!userAgent || !registerer) throw new Error('SIP transport is not configured');
+    if (!userAgent.isConnected()) await userAgent.start();
+    await new Promise<void>((resolve, reject) => {
+      const finish = (error?: Error) => {
+        clearTimeout(timeout);
+        registerer.stateChange.removeListener(onState);
+        if (error) reject(error);
+        else resolve();
+      };
+      const timeout = setTimeout(
+        () => finish(new Error('SIP registration timed out')),
+        REGISTER_TIMEOUT_MS,
+      );
+      const onState = (state: RegistererState) => {
+        if (state === RegistererState.Registered) finish();
+        else if (state === RegistererState.Terminated) finish(new Error('SIP registration ended'));
+      };
+      registerer.stateChange.addListener(onState);
+      registerer
+        .register({
+          requestDelegate: {
+            onReject: (response) =>
+              finish(new Error(`SIP registration rejected: ${response.message.statusCode}`)),
+          },
+        })
+        .catch((error: unknown) =>
+          finish(error instanceof Error ? error : new Error('SIP registration failed')),
+        );
+    });
+  }
+
+  async unregister(): Promise<void> {
+    const { userAgent, registerer } = this;
+    this.userAgent = undefined;
+    this.registerer = undefined;
+    this.session = undefined;
+    if (registerer) await registerer.unregister().catch(() => undefined);
+    if (userAgent) await userAgent.stop().catch(() => undefined);
+  }
+
+  async accept(): Promise<void> {
+    await this.required().accept({
+      sessionDescriptionHandlerOptions: { constraints: { audio: true, video: false } },
+    });
+  }
+
+  async reject(): Promise<void> {
+    const session = this.required();
+    this.events.declined();
+    await session.reject();
+  }
+
+  async hangup(): Promise<void> {
+    const session = this.required();
+    if (session.state === SessionState.Established) await session.bye();
+    else {
+      this.events.declined();
+      await session.reject();
+    }
+  }
+
+  /**
+   * one keypad tone during a call, as SIP INFO (application/dtmf-relay): react-native-webrtc has no RTP DTMF sender.
+   * The device declares `dtmf-info`, so the API has FreeSWITCH create the leg to it with `dtmf_type=info` (#1113)
+   */
+  async sendDtmf(tone: string): Promise<void> {
+    if (!/^[0-9*#]$/.test(tone)) throw new Error('not a DTMF tone');
+    const session = this.required();
+    if (session.state !== SessionState.Established) throw new Error('no call in progress');
+    await session.info({
+      requestOptions: {
+        body: {
+          contentDisposition: 'render',
+          contentType: 'application/dtmf-relay',
+          content: `Signal=${tone}\r\nDuration=160`,
+        },
+      },
+    });
+  }
+
+  setMuted(muted: boolean): void {
+    const handler = this.session?.sessionDescriptionHandler as
+      Web.SessionDescriptionHandler | undefined;
+    for (const sender of handler?.peerConnection?.getSenders() ?? []) {
+      if (sender.track?.kind === 'audio') sender.track.enabled = !muted;
+    }
+  }
+
+  private receive(invitation: Invitation): void {
+    if (this.session) {
+      void invitation.reject({ statusCode: 486 });
+      return;
+    }
+    this.session = invitation;
+    invitation.stateChange.addListener((state) => {
+      if (state === SessionState.Established) this.events.established();
+      if (state === SessionState.Terminated) {
+        if (this.session === invitation) this.session = undefined;
+        this.events.ended();
+      }
+    });
+    const identity = invitation.remoteIdentity;
+    const number = cleanPeerText(identity.uri.user, 32) ?? '';
+    // many trunks repeat the number as the display name: show it once
+    const name = cleanPeerText(identity.displayName);
+    this.events.ringing({ number, ...(name && name !== number ? { name } : {}) });
+  }
+
+  private required(): Invitation {
+    if (!this.session) throw new Error('no SIP session');
+    return this.session;
+  }
+}

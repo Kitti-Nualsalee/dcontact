@@ -31,7 +31,7 @@
 ค่าที่ใช้ได้:
 
 - `kind`: `desktop`, `mobile`, `chrome-extension`, `simulator`
-- `capabilities`: `sip`, `mute`, `audio-devices`, `push`
+- `capabilities`: `sip`, `mute`, `audio-devices`, `push`, `dtmf-info` (เพิ่มใน 1.1, [#1113](https://github.com/Kitti-Nualsalee/dcontact/issues/1113): เครื่องส่งแป้นตัวเลขเป็น SIP INFO เท่านั้น API จึงให้ FreeSWITCH สร้างขาไปเครื่องนั้นด้วย `dtmf_type=info` ขณะที่เครื่องนี้เป็นเครื่องเสียงที่ใช้งาน) ตั้งแต่ 1.1 Hub ข้าม capability ที่ไม่รู้จักแทนการปฏิเสธ hello แต่ Hub รุ่น 1.0 ยังปฏิเสธ (ปิดด้วย 4400 และเครื่องจะต่อใหม่ไปเรื่อย ๆ) จึงต้องขึ้น API ก่อนแอปมือถือ
 - `sip`: `UNREGISTERED`, `REGISTERING`, `REGISTERED`, `FAILED`
 - `microphone`: `UNKNOWN`, `READY`, `DENIED`, `MISSING`
 - `call`: `IDLE`, `RINGING`, `ACTIVE`

@@ -272,3 +272,24 @@ test('the service answers a test customer only for a configured number on an exi
     'busy',
   );
 });
+
+test('the dial-string asks for INFO DTMF only for a device that sends tones that way', async () => {
+  const lookup = (dtmfInfo: boolean | undefined): AgentSipCredentialService => ({
+    issue: async () => {
+      throw new Error('not used');
+    },
+    authenticateDirectoryRequest: () => 'fs-local',
+    directory: async (input) => ({
+      ...input,
+      a1Hash: '0123456789abcdef0123456789abcdef',
+      displayName: 'Agent',
+      workSessionLeaseId: 'ca6103cd-23d1-4efb-9df9-7e9d984e6eb4',
+      ...(dtmfInfo === undefined ? {} : { dtmfInfo }),
+    }),
+  });
+  const request = { section: 'directory', user: '1000', domain: 'tenant.voice.test' };
+  const phone = await directoryHarness(lookup(true))(request);
+  assert.match(phone, /presence_id=\$\{dialed_user\}@\$\{dialed_domain\}:dtmf_type=info\}/);
+  for (const other of [false, undefined])
+    assert.doesNotMatch(await directoryHarness(lookup(other))(request), /dtmf_type/);
+});

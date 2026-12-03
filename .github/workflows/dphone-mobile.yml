@@ -1,0 +1,62 @@
+name: D-Phone mobile
+
+# #1108 (ADR-039): checks of the React Native app and an Android APK. The app lives outside the pnpm workspace
+# (own lockfile, Node 22), so this job installs it on its own.
+on:
+  pull_request:
+    paths:
+      - 'apps/dphone-mobile/**'
+      - 'packages/device-protocol/src/**'
+      - 'packages/ui/src/tokens.generated.ts'
+      - 'packages/ui/assets/brand/**'
+      - 'scripts/keycloak-dphone-mobile-*'
+      - '.github/workflows/dphone-mobile.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/dphone-mobile/**'
+      - 'packages/device-protocol/src/**'
+      - 'packages/ui/src/tokens.generated.ts'
+      - 'packages/ui/assets/brand/**'
+      - 'scripts/keycloak-dphone-mobile-*'
+      - '.github/workflows/dphone-mobile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/dphone-mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/dphone-mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Catalog, types, unit tests and the Keycloak client
+        run: |
+          node ../../packages/i18n/scripts/check-catalogs.mjs src/locales
+          npm run typecheck
+          npm test
+          node --test ../../scripts/keycloak-dphone-mobile-setup.test.mjs
+      - name: Generate the Android project
+        run: npx expo prebuild --platform android --no-install
+      - name: Build the release APK (signed with the debug key, for testing only)
+        working-directory: apps/dphone-mobile/android
+        run: ./gradlew assembleRelease --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dphone-mobile-android
+          path: apps/dphone-mobile/android/app/build/outputs/apk/release/*.apk
+          retention-days: 14

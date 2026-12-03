@@ -1,0 +1,438 @@
+/**
+ * D-Phone desktop main process (ADR-039 item 1, #1106).
+ *
+ * Owns what needs the OS: sign-in in the system browser, the keychain, the tray icon, notifications, global
+ * shortcuts and open-at-login. The device itself (Hub socket, SIP, audio) runs in the renderer, which stays alive
+ * while its window is hidden, so closing the window never drops the line.
+ */
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  safeStorage,
+  session,
+  shell,
+  Tray,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+} from 'electron';
+import i18next, { type TFunction } from 'i18next';
+import {
+  IPC,
+  type AppSettings,
+  type BootInfo,
+  type CallAction,
+  type LoginResult,
+  type TrayState,
+} from '../shared/bridge';
+import { DEFAULT_LOCALE, NAMESPACE, resources } from '../shared/i18n';
+import { hubUrl, resolveConfig, type DesktopConfig } from './config';
+import { OidcError, OidcSession } from './oidc';
+import { LocalStorage } from './storage';
+import { callbackPage } from './callback-page';
+
+declare const __APP_VERSION__: string;
+
+const HOTKEYS = { accept: 'CommandOrControl+Alt+A', hangup: 'CommandOrControl+Alt+H' } as const;
+const MICROPHONE_SETTINGS: Record<string, string> = {
+  darwin: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+  win32: 'ms-settings:privacy-microphone',
+};
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  void start();
+}
+
+async function start(): Promise<void> {
+  // Windows ties notifications to this id; it must match the installer's appId
+  if (process.platform === 'win32') app.setAppUserModelId('app.dcontact.dphone');
+  // WebRTC audio must keep running while the window is hidden in the tray
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  app.commandLine.appendSwitch('disable-background-timer-throttling');
+  // dev-only test hooks (#1106): a fake microphone for unattended runs; never in an installed app
+  if (!app.isPackaged && process.env.DPHONE_DEV_FAKE_MEDIA === '1') {
+    app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+    app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+  }
+
+  await app.whenReady();
+
+  const storage = new LocalStorage(app.getPath('userData'), safeStorage, {
+    locale: DEFAULT_LOCALE,
+    openAtLogin: app.isPackaged,
+  });
+  const i18n = i18next.createInstance();
+  await i18n.init({
+    resources,
+    lng: storage.appSettings().locale,
+    fallbackLng: DEFAULT_LOCALE,
+    ns: [NAMESPACE],
+    defaultNS: NAMESPACE,
+    interpolation: { escapeValue: false },
+    initAsync: false,
+  });
+  const t: TFunction = i18n.t.bind(i18n);
+
+  const configResult = resolveConfig(process.env, storage.readConfigFile(), app.isPackaged);
+  const config: DesktopConfig | undefined = configResult.ok ? configResult.config : undefined;
+  const apiOrigin = config ? new URL(config.apiUrl).origin : '';
+
+  let window: BrowserWindow | undefined;
+  let tray: Tray | undefined;
+  let quitting = false;
+  let readyToQuit = false;
+  let state: TrayState = {
+    signedIn: false,
+    online: false,
+    attached: false,
+    sip: 'UNREGISTERED',
+    microphone: 'UNKNOWN',
+    call: 'IDLE',
+  };
+  let ringing: Notification | undefined;
+
+  const send = (channel: string, value: unknown) => {
+    if (window && !window.isDestroyed()) window.webContents.send(channel, value);
+  };
+
+  const oidc = config
+    ? new OidcSession({
+        issuer: config.oidcIssuer,
+        clientId: config.oidcClientId,
+        // a silent identity provider must not hold the app without a window
+        fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }),
+        openExternal: async (url) => {
+          // dev-only: print the sign-in URL so a test browser can open it instead of the system browser
+          if (!app.isPackaged && process.env.DPHONE_DEV_PRINT_LOGIN_URL === '1') {
+            console.log(`DPHONE_LOGIN_URL ${url}`);
+            return;
+          }
+          await shell.openExternal(url);
+        },
+        store: storage.refreshTokens(),
+        callbackPage: (result) => callbackPage(t, storage.appSettings().locale, result),
+        onSession: (user) => {
+          send(IPC.session, user ?? null);
+          refreshTray();
+        },
+        onAccessToken: (accessToken) => send(IPC.token, accessToken),
+      })
+    : undefined;
+  await storage.loadSession();
+  if (oidc) await oidc.restore().catch(() => false);
+
+  const applyLoginItem = (settings: AppSettings) => {
+    // only an installed app registers itself; a dev run must not add Electron to the login items
+    if (!app.isPackaged) return;
+    app.setLoginItemSettings({ openAtLogin: settings.openAtLogin, args: ['--hidden'] });
+  };
+  applyLoginItem(storage.appSettings());
+
+  // --- the renderer is the only page and it is local; deny everything else ---
+
+  // pathToFileURL encodes spaces, '#' and non-ASCII user folders the way the page URL reports them
+  const rendererUrl = pathToFileURL(join(__dirname, '../renderer/index.html')).href;
+  const trusted = (event: IpcMainEvent | IpcMainInvokeEvent) =>
+    event.senderFrame?.url.split('#')[0] === rendererUrl;
+
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const fromApp = contents.getURL().split('#')[0] === rendererUrl;
+    const audioOnly =
+      permission === 'media' &&
+      (details as { mediaTypes?: string[] }).mediaTypes?.every((type) => type === 'audio') !==
+        false;
+    callback(fromApp && audioOnly);
+  });
+  session.defaultSession.setPermissionCheckHandler(
+    (contents, permission) =>
+      contents?.getURL().split('#')[0] === rendererUrl &&
+      (permission === 'media' || permission === 'speaker-selection'),
+  );
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-navigate', (event) => event.preventDefault());
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  });
+
+  const showWindow = () => {
+    if (!window || window.isDestroyed()) createWindow();
+    window?.show();
+    window?.focus();
+  };
+
+  const createWindow = () => {
+    window = new BrowserWindow({
+      width: 400,
+      height: 680,
+      minWidth: 360,
+      minHeight: 560,
+      show: false,
+      title: t('app.title'),
+      icon: join(__dirname, '../assets/icon.png'),
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: join(__dirname, '../preload/preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: false,
+        spellcheck: false,
+      },
+    });
+    // one interface for media: agents on a VPN or with several networks would otherwise offer candidates that
+    // make FreeSWITCH switch the media target mid-handshake, and DTLS never completes (#1106 dev trial)
+    window.webContents.setWebRTCIPHandlingPolicy('default_public_and_private_interfaces');
+    window.on('close', (event) => {
+      // closing keeps the app (and the line) running in the tray
+      if (!quitting) {
+        event.preventDefault();
+        window?.hide();
+      }
+    });
+    window.once('ready-to-show', () => {
+      // started at login: stay in the tray (Windows passes --hidden, macOS reports it)
+      const atLogin =
+        process.argv.includes('--hidden') ||
+        (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
+      if (!atLogin) window?.show();
+    });
+    void window.loadURL(rendererUrl);
+  };
+
+  // --- tray, notifications and shortcuts follow the device state the renderer reports ---
+
+  const trayStateKey = () => {
+    if (!state.signedIn) return 'signedOut';
+    if (state.call === 'RINGING') return 'ringing';
+    if (state.call === 'ACTIVE') return 'active';
+    if (!state.online) return 'offline';
+    return state.attached && state.sip === 'REGISTERED' && state.microphone === 'READY'
+      ? 'ready'
+      : 'notReady';
+  };
+
+  const callAction = (action: CallAction) => send(IPC.callAction, action);
+
+  function refreshTray() {
+    if (!tray) return;
+    tray.setToolTip(t('tray.tooltip', { state: t(`tray.state.${trayStateKey()}`) }));
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: t(`tray.state.${trayStateKey()}`), enabled: false },
+        { type: 'separator' },
+        { label: t('tray.show'), click: showWindow },
+        {
+          label: t('tray.accept'),
+          enabled: state.call === 'RINGING',
+          click: () => callAction('accept'),
+        },
+        {
+          label: t('tray.hangup'),
+          enabled: state.call === 'ACTIVE',
+          click: () => callAction('hangup'),
+        },
+        { type: 'separator' },
+        { label: t('tray.quit'), click: () => void quit() },
+      ]),
+    );
+  }
+
+  const trayImage = () => {
+    const image = nativeImage.createFromPath(join(__dirname, '../assets/tray.png'));
+    return image.resize({ width: process.platform === 'darwin' ? 18 : 16 });
+  };
+  tray = new Tray(trayImage());
+  tray.on('click', showWindow);
+  refreshTray();
+
+  const notifyRinging = () => {
+    if (!Notification.isSupported()) return;
+    ringing?.close();
+    ringing = new Notification({
+      title: t('notification.ringingTitle'),
+      body: t('notification.ringingBody'),
+      urgency: 'critical',
+      timeoutType: 'never',
+      // macOS shows the action on the banner; Windows opens the app on click
+      actions:
+        process.platform === 'darwin' ? [{ type: 'button', text: t('notification.accept') }] : [],
+    });
+    ringing.on('click', showWindow);
+    ringing.on('action', () => callAction('accept'));
+    ringing.show();
+  };
+
+  const onStateChange = (next: TrayState, previous: TrayState) => {
+    if (next.call === 'RINGING' && previous.call !== 'RINGING') {
+      notifyRinging();
+      window?.flashFrame(true);
+      if (process.platform === 'darwin') app.dock?.bounce('critical');
+    }
+    if (next.call !== 'RINGING' && previous.call === 'RINGING') {
+      ringing?.close();
+      ringing = undefined;
+      window?.flashFrame(false);
+    }
+  };
+
+  globalShortcut.register(HOTKEYS.accept, () => {
+    if (state.call === 'RINGING') callAction('accept');
+  });
+  globalShortcut.register(HOTKEYS.hangup, () => {
+    if (state.call === 'ACTIVE') callAction('hangup');
+  });
+
+  const quit = () => app.quit();
+
+  /** every quit path (tray, Cmd+Q, log-off) confirms during a call, then releases the device */
+  let preparingQuit = false;
+  const prepareQuit = async () => {
+    if (preparingQuit) return;
+    preparingQuit = true;
+    if (state.call === 'ACTIVE') {
+      const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        title: t('quit.busyTitle'),
+        message: t('quit.busyTitle'),
+        detail: t('quit.busyBody'),
+        buttons: [t('quit.cancel'), t('quit.confirm')],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (response !== 1) {
+        preparingQuit = false;
+        return;
+      }
+    }
+    quitting = true;
+    await stopDevice();
+    // let a rotated refresh token reach the disk, or the next start would present a used one
+    await storage.flushed();
+    readyToQuit = true;
+    app.quit();
+  };
+
+  /** asks the page to unregister SIP and close the Hub socket; gives up after two seconds */
+  const stopDevice = () =>
+    new Promise<void>((resolve) => {
+      if (!window || window.isDestroyed()) return resolve();
+      const timer = setTimeout(done, 2_000);
+      function done() {
+        clearTimeout(timer);
+        ipcMain.removeListener(IPC.shutdownDone, done);
+        resolve();
+      }
+      ipcMain.once(IPC.shutdownDone, done);
+      send(IPC.shutdown, null);
+    });
+
+  // --- IPC: every handler checks that the sender is the app's own page ---
+
+  const handle = <T>(channel: string, fn: (...args: unknown[]) => T | Promise<T>) =>
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!trusted(event)) throw new Error('untrusted sender');
+      return fn(...args);
+    });
+
+  handle(IPC.boot, (): BootInfo => {
+    const platform = process.platform;
+    const platformName =
+      platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : 'Linux';
+    return {
+      config: config
+        ? { ok: true, hubUrl: hubUrl(config.apiUrl), apiHost: new URL(config.apiUrl).host }
+        : { ok: false, reason: configResult.ok ? 'MISSING' : configResult.reason },
+      user: oidc?.user() ?? null,
+      // the host name may carry a person's name; the label names the platform only
+      deviceLabel: `D-Phone ${platformName}`,
+      appVersion: __APP_VERSION__,
+      platform,
+      settings: storage.appSettings(),
+      hotkeys: {
+        accept: shortcutLabel(HOTKEYS.accept, platform),
+        hangup: shortcutLabel(HOTKEYS.hangup, platform),
+      },
+    };
+  });
+  handle(
+    IPC.accessToken,
+    async (force) => (await oidc?.accessToken({ force: force === true })) ?? null,
+  );
+  handle(IPC.login, async (): Promise<LoginResult> => {
+    if (!oidc) return { ok: false, code: 'NOT_CONFIGURED' };
+    try {
+      await oidc.login();
+      showWindow();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, code: error instanceof OidcError ? error.code : 'UNKNOWN' };
+    }
+  });
+  handle(IPC.cancelLogin, () => oidc?.cancelLogin());
+  handle(IPC.logout, async () => {
+    await oidc?.logout();
+  });
+  // a device id belongs to one user on one server: another agent on a shared computer registers their own
+  const deviceKey = () => {
+    const user = oidc?.user();
+    return config && user ? `${apiOrigin}|${user.username}` : undefined;
+  };
+  handle(IPC.deviceId, () => {
+    const key = deviceKey();
+    return key ? (storage.deviceId(key) ?? null) : null;
+  });
+  handle(IPC.setDeviceId, (deviceId) => {
+    const key = deviceKey();
+    if (!key) return;
+    // null forgets a revoked or unknown device so the next connection registers a new one
+    if (deviceId === null) storage.forgetDevice(key);
+    else if (typeof deviceId === 'string') storage.setDeviceId(key, deviceId);
+  });
+  handle(IPC.updateSettings, async (patch) => {
+    const next = storage.updateSettings((patch ?? {}) as Partial<AppSettings>);
+    await i18n.changeLanguage(next.locale);
+    applyLoginItem(next);
+    refreshTray();
+    send(IPC.settings, next);
+    return next;
+  });
+  handle(IPC.openMicrophoneSettings, async () => {
+    const target = MICROPHONE_SETTINGS[process.platform];
+    if (target) await shell.openExternal(target);
+  });
+  ipcMain.on(IPC.reportState, (event, next: TrayState) => {
+    if (!trusted(event) || typeof next !== 'object' || next === null) return;
+    const previous = state;
+    state = next;
+    onStateChange(next, previous);
+    refreshTray();
+  });
+
+  app.on('second-instance', showWindow);
+  app.on('activate', showWindow);
+  app.on('before-quit', (event) => {
+    if (readyToQuit) return;
+    event.preventDefault();
+    void prepareQuit();
+  });
+  app.on('will-quit', () => globalShortcut.unregisterAll());
+  // the app lives in the tray: closing the last window must not quit it
+  app.on('window-all-closed', () => undefined);
+
+  createWindow();
+}
+
+function shortcutLabel(accelerator: string, platform: string): string {
+  if (platform === 'darwin') {
+    return accelerator.replace('CommandOrControl', '⌘').replace('Alt', '⌥').replaceAll('+', '');
+  }
+  return accelerator.replace('CommandOrControl', 'Ctrl');
+}

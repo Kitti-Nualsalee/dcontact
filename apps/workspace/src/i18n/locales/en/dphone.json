@@ -191,8 +191,22 @@
       "GENERIC": "The device could not do it. Check the device screen."
     },
     "revokeTitle": "Revoke {{label}}?",
-    "revokeBody": "This device can no longer connect. To use it again, sign in to the D-Phone app again and it becomes a new device.",
+    "revokeBody": "This device can no longer connect. To use it again, select Register as a new device in the D-Phone app; it then shows up as a new device.",
     "revokeConfirm": "Revoke device",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "availabilityHint": "Select a ready D-Phone before opening for calls",
+    "availabilityReadyHint": "Your D-Phone is ready. Open for calls to start taking work.",
+    "mobile": {
+      "open": "Use a phone for calls",
+      "title": "Set up D-Phone on a phone",
+      "qrLabel": "QR code to set up D-Phone on a phone",
+      "step1": "Install the D-Phone app on an Android phone",
+      "step2": "Open the app, select \"Scan QR code\" and point it at this code",
+      "step3": "Check that the app shows {{host}}, then select \"Use these settings\"",
+      "step4": "Sign in as {{username}} on the page the app opens",
+      "step5": "Come back here: the phone shows up in the list; select \"Use this device\"",
+      "noSecret": "This code holds only the system address and your username, no password. The phone still signs in on its own.",
+      "close": "Close"
+    }
   }
 }

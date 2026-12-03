@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { LocalStorage, type Encryption } from './storage.js';
+
+/** reversible stand-in for the OS keychain: marks the bytes so a plain write would be noticed */
+function fakeEncryption(available = true): Encryption {
+  return {
+    isAsyncEncryptionAvailable: async () => available,
+    encryptStringAsync: async (value) => Buffer.from(`enc:${value}`),
+    decryptStringAsync: async (value) => {
+      const text = value.toString();
+      if (!text.startsWith('enc:')) throw new Error('not encrypted');
+      return { result: text.slice(4), shouldReEncrypt: false };
+    },
+  };
+}
+
+const defaults = { locale: 'th' as const, openAtLogin: false };
+
+test('the refresh token is written encrypted and read back on the next start', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'dphone-storage-'));
+  const first = new LocalStorage(folder, fakeEncryption(), defaults);
+  await first.loadSession();
+  first.refreshTokens().save('refresh-1');
+  first.refreshTokens().save('refresh-2');
+  await first.flushed();
+  assert.equal(readFileSync(join(folder, 'session.bin'), 'utf8'), 'enc:refresh-2');
+
+  const second = new LocalStorage(folder, fakeEncryption(), defaults);
+  await second.loadSession();
+  assert.equal(second.refreshTokens().load(), 'refresh-2');
+
+  second.refreshTokens().save(undefined);
+  await second.flushed();
+  assert.equal(existsSync(join(folder, 'session.bin')), false);
+});
+
+test('without OS encryption the token stays in memory only', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'dphone-storage-'));
+  const storage = new LocalStorage(folder, fakeEncryption(false), defaults);
+  await storage.loadSession();
+  storage.refreshTokens().save('refresh-1');
+  await storage.flushed();
+  assert.equal(storage.refreshTokens().load(), 'refresh-1');
+  assert.equal(existsSync(join(folder, 'session.bin')), false);
+});
+
+test('settings and device ids are validated and kept per API origin', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'dphone-storage-'));
+  writeFileSync(
+    join(folder, 'settings.json'),
+    JSON.stringify({ locale: 'fr', openAtLogin: 'yes', devices: { a: 'not-a-uuid' } }),
+  );
+  const storage = new LocalStorage(folder, fakeEncryption(), defaults);
+  assert.deepEqual(storage.appSettings(), defaults);
+  assert.equal(storage.deviceId('a'), undefined);
+  const id = '6F1C2E4A-1B2C-4D3E-8F90-123456789ABC';
+  storage.setDeviceId('https://api.example.com', id);
+  storage.setDeviceId('https://api.example.com', 'bad');
+  assert.equal(storage.deviceId('https://api.example.com'), id.toLowerCase());
+  assert.deepEqual(storage.updateSettings({ locale: 'en', openAtLogin: true }), {
+    locale: 'en',
+    openAtLogin: true,
+  });
+  const reopened = new LocalStorage(folder, fakeEncryption(), defaults);
+  assert.equal(reopened.appSettings().locale, 'en');
+  reopened.forgetDevice('https://api.example.com');
+  assert.equal(reopened.deviceId('https://api.example.com'), undefined);
+});

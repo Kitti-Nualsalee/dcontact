@@ -1,0 +1,23 @@
+# D-Phone desktop packaging (#1106). Unsigned for now: code signing needs a certificate the owner has to buy.
+appId: app.dcontact.dphone
+productName: D-Phone
+directories:
+  output: release
+files:
+  - dist/**
+  - '!dist/**/*.map'
+  - package.json
+asar: true
+win:
+  target: nsis
+  icon: dist/assets/icon.png
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+  artifactName: D-Phone-Setup-${version}.${ext}
+mac:
+  category: public.app-category.business
+  icon: dist/assets/icon.png
+  extendInfo:
+    NSMicrophoneUsageDescription: D-Phone uses the microphone for calls with customers.

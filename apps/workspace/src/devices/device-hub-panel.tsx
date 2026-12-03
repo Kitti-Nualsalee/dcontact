@@ -11,6 +11,8 @@ import {
   type VoiceDeviceApi,
   type VoiceDeviceList,
 } from './device-api.js';
+import { MobileSetupDialog } from './mobile-setup-dialog.js';
+import type { MobileSetup } from './mobile-setup.js';
 import './device-hub.css';
 
 const POLL_MS = 10_000;
@@ -54,6 +56,8 @@ export interface DeviceHubPanelProps {
   revision: number;
   /** the readiness of the attached device, for the status strip */
   onReadiness?: (readiness: DeviceReadiness) => void;
+  /** #1108 shows the QR to set up D-Phone on a phone; omitted when the Workspace cannot build it */
+  mobileSetup?: MobileSetup;
 }
 
 /**
@@ -67,6 +71,7 @@ export function DeviceHubPanel({
   interaction,
   revision,
   onReadiness,
+  mobileSetup,
 }: DeviceHubPanelProps) {
   const { t } = useTranslation('dphone');
   const [list, setList] = useState<VoiceDeviceList | null>();
@@ -74,6 +79,7 @@ export function DeviceHubPanel({
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const [revoking, setRevoking] = useState<VoiceDevice>();
+  const [showMobile, setShowMobile] = useState(false);
   const generation = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -325,6 +331,17 @@ export function DeviceHubPanel({
       >
         <p id="device-hub-revoke-body">{t('deviceHub.revokeBody')}</p>
       </Dialog>
+      {/* a modal over live work would get in the way: setting up a phone waits until the call is done */}
+      {mobileSetup && list && !interaction ? (
+        <>
+          <div className="aw-hub-mobile-entry">
+            <Button variant="ghost" onPress={() => setShowMobile(true)}>
+              {t('deviceHub.mobile.open')}
+            </Button>
+          </div>
+          <MobileSetupDialog setup={mobileSetup} isOpen={showMobile} onOpenChange={setShowMobile} />
+        </>
+      ) : null}
     </article>
   );
 }
