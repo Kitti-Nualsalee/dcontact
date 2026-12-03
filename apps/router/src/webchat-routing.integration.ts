@@ -380,6 +380,46 @@ test('a queue is staffed only while an eligible Agent is signed in and not on a 
   assert.equal(await f.offer(queued), null);
 });
 
+test('an Agent taking work on the D-Phone mobile app is not offered chats and does not staff the queue', async () => {
+  const f = await fixture(2);
+  const [onPhone, onWorkspace] = f.agents;
+  const staffed = () => f.run((tx) => isWebchatQueueStaffed(tx, f.tenantId, f.queueId));
+  const lease = (userId: string, surface: string) =>
+    owner.agentWorkSessionLease.create({
+      data: {
+        id: randomUUID(),
+        tenantId: f.tenantId,
+        userId,
+        surface,
+        acquiredAt: new Date(),
+        heartbeatAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+      select: { id: true },
+    });
+  const phoneLease = await lease(onPhone!, 'dphone');
+  await lease(onWorkspace!, 'workspace');
+  // The phone Agent waited longest, yet the chat goes to the Agent on Workspace.
+  assert.equal((await f.offer(await f.chat()))?.agentId, onWorkspace);
+  assert.equal(await staffed(), true);
+
+  await owner.agentStateLog.create({
+    data: { tenantId: f.tenantId, userId: onWorkspace!, state: 'OFFLINE' },
+  });
+  // Only the phone Agent is available: nobody is offered the chat and the queue is not staffed.
+  const queued = await f.chat();
+  assert.equal(await f.offer(queued), null);
+  assert.equal(await staffed(), false);
+
+  // Once the phone gives the lease back (e.g. the Agent moves to Workspace), chats come again.
+  await owner.agentWorkSessionLease.update({
+    where: { id: phoneLease.id },
+    data: { releasedAt: new Date(), releaseReason: 'takeover' },
+  });
+  assert.equal(await staffed(), true);
+  assert.equal((await f.offer(queued))?.agentId, onPhone);
+});
+
 test('an offer returned to the queue by a work-session takeover is closed so the chat is offered again', async () => {
   const f = await fixture(2);
   const [first, second] = f.agents;

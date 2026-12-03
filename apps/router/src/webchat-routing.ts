@@ -10,6 +10,7 @@ import { recordVoiceHandlingAttribution } from './handling-attribution.js';
  * - Chat and voice are never mixed: an Agent with a call is not offered a chat, and while an Agent holds
  *   a chat the state log says RESERVED/BUSY/ACW with reason `webchat`, so the voice routers (which only
  *   pick AVAILABLE Agents) skip them.
+ * - An Agent taking work on the D-Phone mobile app (lease surface `dphone`) is not offered chats (#1115).
  * - Every function runs inside the caller's tenant transaction; the caller owns messages and notifications.
  * - Lock order: the Agent's `users` row first, then the Interaction. Offering a queued chat is the one
  *   exception (the Agent is unknown until picked) and takes the Agent with SKIP LOCKED, so it never waits.
@@ -78,6 +79,18 @@ const eligibleForQueue = (tenantId: string, queueId: string) => Prisma.sql`
       AND (held.user_id IS NULL OR held.level < required.min_level)
   )`;
 
+/**
+ * The D-Phone mobile app (#1115) takes work with the `dphone` surface and has no chat: an Agent whose open lease is
+ * there is neither offered a chat nor counted as staffing a chat queue, so a customer is not left waiting for an
+ * offer the phone cannot show. An expired lease not yet swept still counts as the phone's until it is released.
+ */
+const notOnPhoneApp = Prisma.sql`
+  NOT EXISTS (
+    SELECT 1 FROM agent_work_session_leases lease
+    WHERE lease.tenant_id = u.tenant_id AND lease.user_id = u.id
+      AND lease.released_at IS NULL AND lease.surface = 'dphone'
+  )`;
+
 const latestState = Prisma.sql`
   JOIN LATERAL (
     SELECT s.state::text AS state, s.reason, s.started_at FROM agent_state_logs s
@@ -96,6 +109,7 @@ export async function isWebchatQueueStaffed(
     WHERE u.tenant_id = ${tenantId}::uuid AND u.role = 'AGENT' AND u.is_active
       AND latest.state IN ('AVAILABLE','RESERVED','BUSY','ACW')
       AND ${eligibleForQueue(tenantId, queueId)}
+      AND ${notOnPhoneApp}
     LIMIT 1`);
   return rows.length > 0;
 }
@@ -300,6 +314,7 @@ export async function offerQueuedWebchat(
     (latest.state = 'AVAILABLE'
       OR (latest.state IN ('RESERVED','BUSY','ACW') AND latest.reason = ${WEBCHAT_STATE_REASON}))
     AND chats.open < ${input.maxChatsPerAgent}
+    AND ${notOnPhoneApp}
     AND NOT EXISTS (
       SELECT 1 FROM interactions other
       WHERE other.tenant_id = u.tenant_id AND other.agent_id = u.id
