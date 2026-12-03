@@ -7,7 +7,6 @@ import {
 import type { FreeSwitchEvent } from './freeswitch-normalizer.js';
 import {
   FreeSwitchManagedVoiceAdapter,
-  type ManagedVoiceExternalRoute,
   type ManagedVoiceEslTransport,
   type ManagedVoiceSipDomainPurpose,
 } from './managed-voice-adapter.js';
@@ -87,6 +86,49 @@ export class TenantSipDomainDirectory {
       this.cache.set(tenantId, entry);
     }
     return purpose === 'bind' || entry.active ? entry.sipDomain : undefined;
+  }
+}
+
+/**
+ * #1129: a tenant's outside dialing (`tenant_outbound_voice_settings`, set by the platform operator), read in the
+ * tenant's own transaction. Undefined = off or no caller ID: outside numbers are refused. Only an "on" answer is
+ * cached, briefly: turning a tenant on takes effect at once, turning it off within the TTL (the Dialer already
+ * refuses new calls at once)
+ */
+export class TenantOutboundVoiceDirectory {
+  private readonly cache = new Map<
+    string,
+    {
+      value: { callerId: string; allowedCountryCodes: readonly string[] } | undefined;
+      expiresAt: number;
+    }
+  >();
+
+  constructor(
+    private readonly database: PrismaClient,
+    private readonly ttlMs = 10_000,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  async settings(
+    tenantId: string,
+  ): Promise<{ callerId: string; allowedCountryCodes: readonly string[] } | undefined> {
+    const cached = this.cache.get(tenantId);
+    if (cached && cached.expiresAt > this.now()) return cached.value;
+    if (!uuidPattern.test(tenantId)) return undefined;
+    const row = await withTenantDatabaseTransaction(this.database, tenantId, (transaction) =>
+      transaction.tenantOutboundVoiceSettings.findFirst({
+        where: { tenantId },
+        select: { enabled: true, callerId: true, allowedCountryCodes: true },
+      }),
+    );
+    const value =
+      row?.enabled && row.callerId
+        ? { callerId: row.callerId, allowedCountryCodes: row.allowedCountryCodes }
+        : undefined;
+    if (value) this.cache.set(tenantId, { value, expiresAt: this.now() + this.ttlMs });
+    else this.cache.delete(tenantId);
+    return value;
   }
 }
 
@@ -266,8 +308,11 @@ export interface ManagedVoiceTelephonyOptions {
   dispatchDatabase: PrismaClient;
   esl: ManagedVoiceEslTransport;
   directory: TenantSipDomainDirectory;
-  /** #1126: the route for outside numbers; absent = callbacks and preview calls dial internal numbers only */
-  externalRoute?: ManagedVoiceExternalRoute;
+  /**
+   * #1126: dial string of the Kamailio route for outside numbers (`{number}`); absent = callbacks and preview
+   * calls dial internal numbers only. #1129: the caller ID and countries come from the tenant's settings
+   */
+  externalDialTemplate?: string;
   log?: (message: string, error?: unknown) => void;
 }
 
@@ -289,11 +334,17 @@ export class ManagedVoiceTelephony {
 
   constructor(private readonly options: ManagedVoiceTelephonyOptions) {
     this.log = options.log ?? ((message, error) => console.error(`[telephony] ${message}`, error));
+    const outbound = new TenantOutboundVoiceDirectory(options.database);
     this.adapter = new FreeSwitchManagedVoiceAdapter(
       options.esl,
       options.nodeId,
       (tenantId, purpose) => options.directory.sipDomain(tenantId, purpose),
-      options.externalRoute,
+      options.externalDialTemplate
+        ? {
+            dialTemplate: options.externalDialTemplate,
+            settings: (tenantId) => outbound.settings(tenantId),
+          }
+        : undefined,
     );
     this.runtime = new ManagedVoiceRuntime(
       options.database,

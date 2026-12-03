@@ -4,6 +4,7 @@ import {
   AgentCallbackError,
   dialableNumber,
   noteInput,
+  numberDialability,
   requestedForInput,
   versionInput,
 } from './agent-callbacks.js';
@@ -21,18 +22,57 @@ test('round one dials internal numbers only', () => {
   assert.equal(dialableNumber('081-234-5678'), null);
 });
 
-test('external dialing adds Thai national and E.164 numbers (#1126)', () => {
-  assert.equal(dialableNumber('1001', true), '1001');
-  assert.equal(dialableNumber('081-234-5678', true), '0812345678');
-  assert.equal(dialableNumber('02 123 4567', true), '021234567');
-  assert.equal(dialableNumber('+66 81 234 5678', true), '+66812345678');
-  assert.equal(dialableNumber('(02) 123-4567', true), '021234567');
-  assert.equal(dialableNumber('2001', true), null);
-  assert.equal(dialableNumber('0012345678', true), null);
-  assert.equal(dialableNumber('08123', true), null);
-  assert.equal(dialableNumber('+0812345678', true), null);
-  assert.equal(dialableNumber('081234567890', true), null);
-  assert.equal(dialableNumber('0812345678;tag', true), null);
+const allowThailand = { deployment: true, tenant: { allowedCountryCodes: ['66'] } };
+
+test('external dialing adds Thai national and E.164 numbers the tenant allows (#1126, #1129)', () => {
+  assert.equal(dialableNumber('1001', allowThailand), '1001');
+  assert.equal(dialableNumber('081-234-5678', allowThailand), '0812345678');
+  assert.equal(dialableNumber('02 123 4567', allowThailand), '021234567');
+  assert.equal(dialableNumber('+66 81 234 5678', allowThailand), '+66812345678');
+  assert.equal(dialableNumber('(02) 123-4567', allowThailand), '021234567');
+  for (const value of [
+    '2001',
+    '0012345678',
+    '08123',
+    '+0812345678',
+    '081234567890',
+    '0812345678;tag',
+  ])
+    assert.equal(dialableNumber(value, allowThailand), null);
+});
+
+test('why a number cannot be dialled (#1129)', () => {
+  // the deployment cannot dial outside numbers at all: as before
+  assert.deepEqual(numberDialability('0812345678'), { reason: 'NUMBER_NOT_DIALABLE' });
+  // the deployment can, the tenant has not been turned on (or has no caller ID)
+  assert.deepEqual(numberDialability('0812345678', { deployment: true, tenant: null }), {
+    reason: 'EXTERNAL_DIALING_DISABLED',
+  });
+  // an internal number never depends on outside dialing
+  assert.deepEqual(numberDialability('1001', { deployment: true, tenant: null }), {
+    number: '1001',
+  });
+  assert.deepEqual(numberDialability('+6512345678', allowThailand), {
+    reason: 'NUMBER_NOT_ALLOWED',
+  });
+  assert.deepEqual(
+    numberDialability('+88212345678', {
+      deployment: true,
+      tenant: { allowedCountryCodes: ['66', '882'] },
+    }),
+    {
+      reason: 'NUMBER_NOT_ALLOWED',
+    },
+  );
+  assert.deepEqual(
+    numberDialability('+6512345678', {
+      deployment: true,
+      tenant: { allowedCountryCodes: ['66', '65'] },
+    }),
+    {
+      number: '+6512345678',
+    },
+  );
 });
 
 test('the time is at least a minute and at most 30 days ahead, as an ISO timestamp', () => {

@@ -39,6 +39,15 @@ import { PlatformApiError, type PlatformApi } from './api.js';
 import { PlatformAuthScreen } from './auth-screen.js';
 import { PlatformHeader } from './platform-header.js';
 import {
+  outboundVoiceBody,
+  outboundVoiceDraft,
+  outboundVoiceServerErrors,
+  validateOutboundVoiceDraft,
+  type OutboundVoiceDraft,
+  type OutboundVoiceErrors,
+  type OutboundVoiceView,
+} from './model.js';
+import {
   EMPTY_DRAFT,
   FIELD_LABELS,
   LOCALES,
@@ -171,6 +180,14 @@ export function PlatformConsoleApp({
                 </p>
               </PageHeading>
             )
+          ) : route.name === 'outboundVoice' ? (
+            <OutboundVoicePage
+              key={route.tenantId}
+              api={api}
+              tenantId={route.tenantId}
+              canMutate={mutate}
+              navigate={navigate}
+            />
           ) : (
             <RequestDetail
               key={route.requestId}
@@ -435,19 +452,32 @@ function TenantList({
                   </Cell>
                   <Cell>{formatTime(item.request?.updatedAt ?? item.createdAt)}</Cell>
                   <Cell>
-                    {item.request ? (
-                      <Button
-                        variant="ghost"
-                        onPress={() =>
-                          navigate({ name: 'request', requestId: item.request!.requestId })
-                        }
-                        aria-label={t('list.openDetails', { name: item.name })}
-                      >
-                        {t('list.open')}
-                      </Button>
-                    ) : (
-                      <span className="muted small">{t('list.noHistory')}</span>
-                    )}
+                    <div className="actions">
+                      {item.request ? (
+                        <Button
+                          variant="ghost"
+                          onPress={() =>
+                            navigate({ name: 'request', requestId: item.request!.requestId })
+                          }
+                          aria-label={t('list.openDetails', { name: item.name })}
+                        >
+                          {t('list.open')}
+                        </Button>
+                      ) : (
+                        <span className="muted small">{t('list.noHistory')}</span>
+                      )}
+                      {item.lifecycleStatus === 'ACTIVE' ? (
+                        <Button
+                          variant="ghost"
+                          onPress={() =>
+                            navigate({ name: 'outboundVoice', tenantId: item.tenantId })
+                          }
+                          aria-label={t('outboundVoice.openFor', { name: item.name })}
+                        >
+                          {t('outboundVoice.open')}
+                        </Button>
+                      ) : null}
+                    </div>
                   </Cell>
                 </Row>
               ))}
@@ -461,6 +491,301 @@ function TenantList({
             </Button>
           </div>
         ) : null}
+      </div>
+    </PageHeading>
+  );
+}
+
+// ── Outside calls per tenant (#1129) ───────────────────────────────────────
+
+const OUTBOUND_FIELD_IDS = {
+  callerId: 'outbound-callerId',
+  countries: 'outbound-countries',
+  reason: 'outbound-reason',
+} as const;
+
+function OutboundVoicePage({
+  api,
+  tenantId,
+  canMutate,
+  navigate,
+}: {
+  api: PlatformApi;
+  tenantId: string;
+  canMutate: boolean;
+  navigate: Navigate;
+}) {
+  const { t, formatTime } = usePlatformText();
+  const [view, setView] = useState<OutboundVoiceView | null>(null);
+  const [draft, setDraft] = useState<OutboundVoiceDraft | null>(null);
+  const [loadError, setLoadError] = useState<ErrorEnvelope | null>(null);
+  const [saveError, setSaveError] = useState<ErrorEnvelope | null>(null);
+  const [errors, setErrors] = useState<OutboundVoiceErrors>({});
+  const [notice, setNotice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const focusAfterSave = useRef<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoadError(null);
+    try {
+      const next = await api.outboundVoice(tenantId);
+      setView(next);
+      setDraft(outboundVoiceDraft(next));
+    } catch (caught) {
+      setLoadError(asEnvelope(caught));
+    }
+  }, [api, tenantId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const change = <K extends keyof OutboundVoiceDraft>(field: K, value: OutboundVoiceDraft[K]) => {
+    setDraft((current) => (current ? { ...current, [field]: value } : current));
+    if (field !== 'enabled') setErrors((current) => ({ ...current, [field]: undefined }));
+    else setErrors((current) => ({ ...current, callerId: undefined }));
+    setNotice(null);
+  };
+
+  const save = async () => {
+    if (!view || !draft) return;
+    const found = validateOutboundVoiceDraft(draft);
+    setErrors(found);
+    setSaveError(null);
+    setNotice(null);
+    const first = (Object.keys(OUTBOUND_FIELD_IDS) as (keyof typeof OUTBOUND_FIELD_IDS)[]).find(
+      (field) => found[field],
+    );
+    if (first) {
+      document.getElementById(OUTBOUND_FIELD_IDS[first])?.focus();
+      return;
+    }
+    setSaving(true);
+    focusAfterSave.current = 'outbound-save';
+    try {
+      const next = await api.setOutboundVoice(tenantId, outboundVoiceBody(draft, view.revision));
+      setView(next);
+      setDraft(outboundVoiceDraft(next));
+      setNotice(t('outboundVoice.saved', { revision: next.revision }));
+    } catch (caught) {
+      const envelope = asEnvelope(caught);
+      if (envelope.code === 'REVISION_CONFLICT') {
+        // keep what the operator typed; show what is saved now and take its revision for the next save
+        try {
+          const latest = await api.outboundVoice(tenantId);
+          setView(latest);
+          setNotice(
+            t('outboundVoice.conflict', {
+              status: latest.enabled ? t('outboundVoice.statusOn') : t('outboundVoice.statusOff'),
+              callerId: latest.callerId ?? '—',
+              countries: latest.allowedCountryCodes.join(', '),
+            }),
+          );
+        } catch (reloadError) {
+          setSaveError(asEnvelope(reloadError));
+        }
+      } else {
+        const fieldErrors = outboundVoiceServerErrors(envelope.fieldErrors);
+        setErrors(fieldErrors);
+        setSaveError(envelope);
+        const first = (Object.keys(OUTBOUND_FIELD_IDS) as (keyof typeof OUTBOUND_FIELD_IDS)[]).find(
+          (field) => fieldErrors[field],
+        );
+        if (first) focusAfterSave.current = OUTBOUND_FIELD_IDS[first];
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // the save button is disabled while saving, so focus comes back once it is enabled again
+  useEffect(() => {
+    if (saving || !focusAfterSave.current) return;
+    document.getElementById(focusAfterSave.current)?.focus();
+    focusAfterSave.current = null;
+  }, [saving]);
+
+  const backButton = (
+    <Button variant="ghost" onPress={() => navigate({ name: 'list' })}>
+      {t('outboundVoice.back')}
+    </Button>
+  );
+
+  if (loadError)
+    return (
+      <PageHeading title={t('outboundVoice.title')} actions={backButton}>
+        <ErrorAlert error={loadError} onRetry={() => void load()} />
+      </PageHeading>
+    );
+  if (!view || !draft)
+    return (
+      <PageHeading
+        title={t('outboundVoice.title')}
+        subtitle={t('outboundVoice.loading')}
+        actions={backButton}
+      >
+        <div className="card pad" aria-busy="true">
+          <p className="sr-only" role="status">
+            {t('outboundVoice.loading')}
+          </p>
+          <div className="outbound-form" aria-hidden="true">
+            <div className="skeleton-line short" />
+            <div className="skeleton-line" />
+            <div className="skeleton-line" />
+            <div className="skeleton-line" />
+          </div>
+        </div>
+        <div className="card pad" aria-hidden="true">
+          <div className="skeleton-line short" />
+        </div>
+      </PageHeading>
+    );
+
+  return (
+    <PageHeading
+      title={t('outboundVoice.titleFor', { name: view.tenantName })}
+      subtitle={t('outboundVoice.subtitle', { name: view.tenantName })}
+      actions={backButton}
+      focusKey={tenantId}
+    >
+      <div className="card pad">
+        <p>
+          <Chip tone={view.enabled ? 'success' : 'neutral'}>
+            {view.enabled ? t('outboundVoice.statusOn') : t('outboundVoice.statusOff')}
+          </Chip>{' '}
+          <span className="code">{view.tenantSlug}</span>
+          {view.revision === 0 ? (
+            <span className="muted small"> · {t('outboundVoice.never')}</span>
+          ) : (
+            <span className="muted small">
+              {' '}
+              · {t('outboundVoice.revision')} {view.revision} · {formatTime(view.updatedAt!)}
+            </span>
+          )}
+        </p>
+        {!canMutate ? (
+          <p role="status" className="callout warning">
+            {t('outboundVoice.readOnly')}
+          </p>
+        ) : null}
+        <form
+          className="outbound-form"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <Checkbox
+            isSelected={draft.enabled}
+            onChange={(value) => change('enabled', value)}
+            isDisabled={!canMutate || saving}
+          >
+            {t('outboundVoice.enabled')}
+          </Checkbox>
+          <p className="muted small">{t('outboundVoice.enabledHint')}</p>
+          <UiTextField
+            id={OUTBOUND_FIELD_IDS.callerId}
+            label={t('outboundVoice.callerId')}
+            description={t('outboundVoice.callerIdHint', { domain: view.sipDomain })}
+            value={draft.callerId}
+            onChange={(value) => change('callerId', value)}
+            inputMode="tel"
+            autoComplete="off"
+            maxLength={20}
+            isReadOnly={!canMutate}
+            isDisabled={saving}
+            validationBehavior="aria"
+            isRequired={draft.enabled}
+            isInvalid={!!errors.callerId}
+            errorMessage={errors.callerId ? t(errors.callerId) : undefined}
+          />
+          <UiTextField
+            id={OUTBOUND_FIELD_IDS.countries}
+            label={t('outboundVoice.countries')}
+            description={t('outboundVoice.countriesHint')}
+            value={draft.countries}
+            onChange={(value) => change('countries', value)}
+            autoComplete="off"
+            maxLength={120}
+            isReadOnly={!canMutate}
+            isDisabled={saving}
+            validationBehavior="aria"
+            isRequired
+            isInvalid={!!errors.countries}
+            errorMessage={errors.countries ? t(errors.countries) : undefined}
+          />
+          {canMutate ? (
+            <UiTextField
+              id={OUTBOUND_FIELD_IDS.reason}
+              label={t('outboundVoice.reason')}
+              description={t('outboundVoice.reasonHint')}
+              value={draft.reason}
+              onChange={(value) => change('reason', value)}
+              autoComplete="off"
+              maxLength={500}
+              isDisabled={saving}
+              validationBehavior="aria"
+              isRequired
+              isInvalid={!!errors.reason}
+              errorMessage={errors.reason ? t(errors.reason) : undefined}
+            />
+          ) : null}
+          {saveError ? <ErrorAlert error={saveError} /> : null}
+          <p className="sr-only" role="status" aria-live="polite">
+            {notice ?? ''}
+          </p>
+          {notice ? <p className="callout info">{notice}</p> : null}
+          {canMutate ? (
+            <div className="actions end">
+              <Button id="outbound-save" variant="primary" type="submit" isDisabled={saving}>
+                {saving ? t('outboundVoice.saving') : t('outboundVoice.save')}
+              </Button>
+            </div>
+          ) : null}
+        </form>
+      </div>
+
+      <div className="card">
+        <h2 className="pad">{t('outboundVoice.history')}</h2>
+        {view.history.length === 0 ? (
+          <p className="muted pad">{t('outboundVoice.historyEmpty')}</p>
+        ) : (
+          <Table aria-label={t('outboundVoice.history')}>
+            <TableHeader>
+              <Column id="revision" isRowHeader>
+                {t('outboundVoice.revision')}
+              </Column>
+              <Column id="when">{t('outboundVoice.when')}</Column>
+              <Column id="who">{t('outboundVoice.who')}</Column>
+              <Column id="status">{t('outboundVoice.status')}</Column>
+              <Column id="callerId">{t('outboundVoice.callerId')}</Column>
+              <Column id="countries">{t('outboundVoice.countries')}</Column>
+              <Column id="reason">{t('outboundVoice.reasonColumn')}</Column>
+            </TableHeader>
+            <TableBody>
+              {view.history.map((entry) => (
+                <Row key={entry.revision} id={String(entry.revision)}>
+                  <Cell>{entry.revision}</Cell>
+                  <Cell>{formatTime(entry.occurredAt)}</Cell>
+                  <Cell>
+                    <span className="truncate" title={entry.actorSubject}>
+                      {entry.actorSubject}
+                    </span>
+                  </Cell>
+                  <Cell>
+                    {entry.enabled ? t('outboundVoice.statusOn') : t('outboundVoice.statusOff')}
+                  </Cell>
+                  <Cell>
+                    <span className="number">{entry.callerId ?? '—'}</span>
+                  </Cell>
+                  <Cell>{entry.allowedCountryCodes.join(', ')}</Cell>
+                  <Cell>{entry.reason}</Cell>
+                </Row>
+              ))}
+            </TableBody>
+          </Table>
+        )}
       </div>
     </PageHeading>
   );

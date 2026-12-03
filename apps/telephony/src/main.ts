@@ -30,7 +30,7 @@ import {
   routeManagedOfferLeg,
   TenantSipDomainDirectory,
 } from './managed-voice-telephony.js';
-import { readManagedVoiceExternalRoute } from './managed-voice-adapter.js';
+import { readManagedVoiceExternalDialTemplate } from './managed-voice-adapter.js';
 import { TelephonyRecordingLifecycle } from './recording-lifecycle.js';
 import { S3RecordingArchive } from './s3-recording-archive.js';
 import {
@@ -115,7 +115,7 @@ async function main() {
         esl: new E1EslCommandClient({ host, port, password }),
         directory: new TenantSipDomainDirectory(database),
         // #1126: outside numbers of callbacks/preview calls go through Kamailio; absent = internal numbers only
-        externalRoute: readManagedVoiceExternalRoute(process.env),
+        externalDialTemplate: readManagedVoiceExternalDialTemplate(process.env),
       })
     : undefined;
   const managedRecording = managed

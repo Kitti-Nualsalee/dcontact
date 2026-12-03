@@ -64,3 +64,28 @@ test('due callbacks are counted and announced once per time', () => {
     ['b'],
   );
 });
+
+test('#1129 the Agent sees why outside numbers cannot be dialled', async () => {
+  const { blockedNumberHint, callbackErrorKey } = await import('./callback-model.js');
+  assert.equal(
+    blockedNumberHint([
+      { dialable: true, blockedReason: null },
+      { dialable: false, blockedReason: 'EXTERNAL_DIALING_DISABLED' },
+    ]),
+    'numberExternalDisabled',
+  );
+  assert.equal(
+    blockedNumberHint([{ dialable: false, blockedReason: 'NUMBER_NOT_ALLOWED' }]),
+    'numberNotAllowed',
+  );
+  // an older API without a reason keeps the round-one message
+  assert.equal(blockedNumberHint([{ dialable: false }]), 'numberNotDialable');
+  assert.deepEqual(callbackErrorKey(new AgentApiError(409, 'EXTERNAL_DIALING_DISABLED')), {
+    key: 'externalDisabled',
+    retry: false,
+  });
+  assert.deepEqual(callbackErrorKey(new AgentApiError(400, 'NUMBER_NOT_ALLOWED')), {
+    key: 'numberNotAllowed',
+    retry: false,
+  });
+});

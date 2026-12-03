@@ -1,3 +1,4 @@
+import type { NumberBlockedReason } from '../callbacks/callback-api.js';
 import { AgentApiError } from '../agent-api-error.js';
 
 /** an API refusal with the field the server named */
@@ -29,7 +30,13 @@ export interface PreviewRecord {
   /** null when the campaign's team may not see this customer */
   contactName: string | null;
   /** a number keeps its id when hidden, so it can still be called */
-  numbers: { identityId: string; value: string | null; dialable: boolean }[];
+  numbers: {
+    identityId: string;
+    value: string | null;
+    dialable: boolean;
+    /** #1129: why the number cannot be dialled; null (or absent from an older API) when it can */
+    blockedReason?: NumberBlockedReason | null;
+  }[];
   customerVisible: boolean;
   heldUntil: string | null;
   interactionId: string | null;

@@ -10,6 +10,7 @@ import type {
   CatalogView,
   CommandView,
   ErrorEnvelope,
+  OutboundVoiceView,
   RecoveryOption,
   RequestView,
   SessionView,
@@ -51,6 +52,9 @@ export interface PlatformApi {
     tenantId: string,
     cursor?: string,
   ): Promise<{ items: ActionHistoryItem[]; nextCursor: string | null }>;
+  /** #1129 */
+  outboundVoice(tenantId: string): Promise<OutboundVoiceView>;
+  setOutboundVoice(tenantId: string, body: Record<string, unknown>): Promise<OutboundVoiceView>;
 }
 
 export function createPlatformApi(options: {
@@ -141,5 +145,8 @@ export function createPlatformApi(options: {
         'GET',
         `/api/v1/tenants/${id(tenantId)}/action-history${cursor ? `?cursor=${id(cursor)}` : ''}`,
       ),
+    outboundVoice: (tenantId) => call('GET', `/api/v1/tenants/${id(tenantId)}/outbound-voice`),
+    setOutboundVoice: (tenantId, body) =>
+      call('PUT', `/api/v1/tenants/${id(tenantId)}/outbound-voice`, { body }),
   };
 }

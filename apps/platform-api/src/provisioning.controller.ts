@@ -18,6 +18,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -30,6 +31,8 @@ import {
   OperatorCommandIntake,
   ProvisioningControlRepository,
   ProvisioningRequestEditor,
+  tenantOutboundVoiceInput,
+  TenantOutboundVoiceSettingsService,
   type PlatformActor,
 } from '@d-contact/platform-control';
 import {
@@ -48,6 +51,8 @@ export interface PlatformServices {
   editor: ProvisioningRequestEditor;
   catalog: PlatformCatalog;
   repository: ProvisioningControlRepository;
+  /** #1129: outside-number dialing per tenant */
+  outboundVoice: TenantOutboundVoiceSettingsService;
 }
 
 function actorOf(request: AuthenticatedPlatformRequest): PlatformActor {
@@ -264,6 +269,28 @@ export class TenantsController {
       ...(cursor ? { cursor } : {}),
       ...(limit ? { limit: Number(limit) } : {}),
     });
+  }
+
+  /** #1129: outside-number dialing of one tenant, with its latest revisions */
+  @Get(':tenantId/outbound-voice')
+  @RequirePlatformCapability('CONTROL_PLANE_READ')
+  async outboundVoice(@Param('tenantId') tenantId: string) {
+    return this.services.outboundVoice.read(tenantId);
+  }
+
+  /** #1129: replace the settings; `expectedRevision` is the revision the operator saw (0 = never set) */
+  @Put(':tenantId/outbound-voice')
+  @RequirePlatformCapability('PROVISIONING_MUTATE')
+  async setOutboundVoice(
+    @Param('tenantId') tenantId: string,
+    @Body() body: unknown,
+    @Req() request: AuthenticatedPlatformRequest,
+  ) {
+    return this.services.outboundVoice.update(
+      tenantId,
+      tenantOutboundVoiceInput(objectBody(body)),
+      request.platformIdentity!.subject,
+    );
   }
 
   @Get(':tenantId/action-history')
