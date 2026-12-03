@@ -142,7 +142,7 @@ export function previewSettle(governance: CallbackGovernance, tenantId: string):
 /** a number the viewer may not see is still callable: it keeps its id and loses its value */
 export type AgentPreviewRecord = Omit<HeldRecordView, 'contactName' | 'numbers'> & {
   contactName: string | null;
-  numbers: { identityId: string; value: string | null; dialable: boolean }[];
+  numbers: (Omit<HeldRecordView['numbers'][number], 'value'> & { value: string | null })[];
   customerVisible: boolean;
 };
 

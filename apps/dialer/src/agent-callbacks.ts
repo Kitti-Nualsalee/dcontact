@@ -316,10 +316,13 @@ export function dialableNumber(
  */
 export async function readExternalDialing(
   transaction: Prisma.TransactionClient,
+  tenantId: string,
   deployment: boolean,
 ): Promise<ExternalDialing> {
   if (!deployment) return NO_EXTERNAL_DIALING;
+  // the tenant filter as well as RLS: a role that bypasses RLS (a dev owner) must still read only this tenant
   const row = await transaction.tenantOutboundVoiceSettings.findFirst({
+    where: { tenantId },
     select: { enabled: true, callerId: true, allowedCountryCodes: true },
   });
   return {
@@ -379,7 +382,7 @@ export class AgentCallbacks {
           },
           select: { id: true },
         }),
-        readExternalDialing(transaction, this.deps.externalDialing ?? false),
+        readExternalDialing(transaction, teamActor.tenantId, this.deps.externalDialing ?? false),
       ]);
       return {
         interactionId,
@@ -953,7 +956,7 @@ export class AgentCallbacks {
     if (!identity) throw new AgentCallbackError('NUMBER_NOT_FOUND');
     const result = numberDialability(
       identity.value,
-      await readExternalDialing(transaction, this.deps.externalDialing ?? false),
+      await readExternalDialing(transaction, actor.tenantId, this.deps.externalDialing ?? false),
     );
     if ('reason' in result) throw new AgentCallbackError(result.reason);
     return result.number;

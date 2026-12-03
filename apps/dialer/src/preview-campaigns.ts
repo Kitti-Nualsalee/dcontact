@@ -641,7 +641,11 @@ export class PreviewCampaigns {
       orderBy: [{ value: 'asc' }, { id: 'asc' }],
       select: { id: true, value: true },
     });
-    const external = await readExternalDialing(tx, this.deps.externalDialing ?? false);
+    const external = await readExternalDialing(
+      tx,
+      row.tenantId,
+      this.deps.externalDialing ?? false,
+    );
     return {
       ...recordView(row),
       campaign: {
@@ -759,7 +763,7 @@ export class PreviewCampaigns {
       const teamId = await this.agentTeam(tx, actor);
       const row = await this.mine(tx, actor, recordId, expected, ['HELD']);
       await this.requireWorkSession(tx, actor);
-      const destination = await this.destination(tx, row.contactId, identityId);
+      const destination = await this.destination(tx, row.tenantId, row.contactId, identityId);
       const campaign = await tx.obPreviewCampaign.findUniqueOrThrow({
         where: { id: row.campaignId },
       });
@@ -906,7 +910,12 @@ export class PreviewCampaigns {
         throw new PreviewError('CUSTOMER_NOT_ALLOWED', 'contactIds');
   }
 
-  private async destination(tx: Tx, contactId: string, identityId: string): Promise<string> {
+  private async destination(
+    tx: Tx,
+    tenantId: string,
+    contactId: string,
+    identityId: string,
+  ): Promise<string> {
     const identity = await tx.contactIdentity.findFirst({
       where: { id: identityId, contactId, type: 'PHONE' },
       select: { value: true },
@@ -914,7 +923,7 @@ export class PreviewCampaigns {
     if (!identity) throw new PreviewError('NUMBER_NOT_FOUND', 'identityId');
     const result = numberDialability(
       identity.value,
-      await readExternalDialing(tx, this.deps.externalDialing ?? false),
+      await readExternalDialing(tx, tenantId, this.deps.externalDialing ?? false),
     );
     if ('reason' in result) throw new PreviewError(result.reason, 'identityId');
     return result.number;

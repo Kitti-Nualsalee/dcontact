@@ -115,12 +115,17 @@ async function expectAccessible(page: Page) {
 test('an operator turns on outside calls with a caller ID, countries and a reason', async ({
   page,
 }) => {
-  const { puts } = await open(page, 'platform_operator');
+  const { puts, settings } = await open(page, 'platform_operator');
   await page
     .getByRole('button', { name: copy.openFor.replace('{{name}}', 'Demo Contact') })
     .click();
   await expect(page).toHaveURL(new RegExp(`/tenants/${TENANT_ID}/outbound-voice$`));
-  await expect(page.getByRole('heading', { level: 1, name: copy.title })).toBeFocused();
+  await expect(
+    page.getByRole('heading', {
+      level: 1,
+      name: copy.titleFor.replace('{{name}}', 'Demo Contact'),
+    }),
+  ).toBeFocused();
   await expect(page.getByText(copy.never)).toBeVisible();
 
   // turning on without a caller ID or reason is refused in the form
@@ -148,7 +153,20 @@ test('an operator turns on outside calls with a caller ID, countries and a reaso
     },
   ]);
   await expect(page.getByRole('grid', { name: copy.history })).toContainText('021000011');
+  await expect(page.getByRole('button', { name: copy.save })).toBeFocused();
   await expectAccessible(page);
+
+  // someone else saved meanwhile: the operator's entries stay and the next save uses the new revision
+  settings.revision = 5;
+  await page.getByLabel(copy.countries).fill('66');
+  await page.getByLabel(copy.reason).fill('drop 65');
+  await page.getByRole('button', { name: copy.save }).click();
+  await expect(page.getByText(/021000011/).first()).toBeVisible();
+  await expect(page.getByLabel(copy.reason)).toHaveValue('drop 65');
+  await expect(page.getByLabel(copy.countries)).toHaveValue('66');
+  await page.getByRole('button', { name: copy.save }).click();
+  await expect(page.getByText(copy.saved.replace('{{revision}}', '6')).last()).toBeVisible();
+  expect(puts.at(-1)?.expectedRevision).toBe(5);
 });
 
 test('an auditor sees the settings read-only', async ({ page }) => {

@@ -229,7 +229,7 @@ test('an Agent calls the next record through managed voice after Governance allo
   assert.equal(record.customerVisible, true);
   assert.equal(record.contactName, 'Khun Malee');
   assert.deepEqual(record.numbers, [
-    { identityId: f.phone.id, value: f.phone.value, dialable: true },
+    { identityId: f.phone.id, value: f.phone.value, dialable: true, blockedReason: null },
   ]);
   // another team's Agent gets nothing from this campaign
   assert.deepEqual(await f.agentApi.next(f.as(f.salesAgent)), { record: null });
@@ -293,7 +293,9 @@ test('customers outside the Customer 360 scope of the team cannot be added, show
   assert.ok(record);
   assert.equal(record.customerVisible, false);
   assert.equal(record.contactName, null);
-  assert.deepEqual(record.numbers, [{ identityId: f.phone.id, value: null, dialable: true }]);
+  assert.deepEqual(record.numbers, [
+    { identityId: f.phone.id, value: null, dialable: true, blockedReason: null },
+  ]);
   assert.deepEqual(
     await status(
       f.agentApi.dial(f.as(f.agent), record.id, {

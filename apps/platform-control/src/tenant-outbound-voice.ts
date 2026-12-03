@@ -25,6 +25,7 @@ interface TenantIdentity {
   name: string;
   slug: string;
   sipDomain: string;
+  lifecycleStatus: string;
 }
 
 export interface TenantOutboundVoiceRevision {
@@ -113,7 +114,7 @@ export class TenantOutboundVoiceSettingsService {
     if (!uuid.test(tenantId)) throw new PlatformProvisioningError('NOT_FOUND');
     const tenant = await this.database.tenant.findUnique({
       where: { id: tenantId },
-      select: { id: true, name: true, slug: true, sipDomain: true },
+      select: { id: true, name: true, slug: true, sipDomain: true, lifecycleStatus: true },
     });
     if (!tenant) throw new PlatformProvisioningError('NOT_FOUND');
     return tenant;
@@ -130,6 +131,9 @@ export class TenantOutboundVoiceSettingsService {
     actorSubject: string,
   ): Promise<TenantOutboundVoiceView> {
     const tenant = await this.requireTenant(tenantId);
+    // only a working tenant is changed; the console offers the page for ACTIVE tenants only
+    if (tenant.lifecycleStatus !== 'ACTIVE')
+      throw new PlatformProvisioningError('INVALID_STATE_TRANSITION');
     const fields = {
       enabled: input.enabled,
       callerId: input.callerId,

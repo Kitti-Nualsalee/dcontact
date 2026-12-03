@@ -27,21 +27,25 @@ test('a platform operator sets outside dialing per tenant with revisions and aud
   const platform = new PrismaClient({ datasources: { db: { url: PLATFORM_DATABASE_URL } } });
   const app = new PrismaClient({ datasources: { db: { url: APPLICATION_DATABASE_URL } } });
   const tenants = [randomUUID(), randomUUID()];
-  for (const id of tenants) {
-    const slug = `ob1129-${id.slice(0, 8)}`;
-    await owner.tenant.create({ data: { id, name: slug, slug, sipDomain: `${slug}.test` } });
+  // A is working; B is still being provisioned (a placeholder slug and SIP domain, as the saga creates them)
+  for (const [index, id] of tenants.entries()) {
+    const slug = index === 0 ? `ob1129-${id.slice(0, 8)}` : `~pv-ob1129-${id.slice(0, 8)}`;
+    await owner.tenant.create({
+      data: {
+        id,
+        name: slug,
+        slug,
+        sipDomain: index === 0 ? `${slug}.test` : slug,
+        lifecycleStatus: index === 0 ? 'ACTIVE' : 'PROVISIONING',
+      },
+    });
   }
   t.after(async () => {
-    await owner.$executeRawUnsafe(
-      'ALTER TABLE tenant_outbound_voice_settings DISABLE TRIGGER tenant_outbound_voice_setting_audit',
-    );
+    // the audit trigger fires on insert/update only, so the rows can simply be deleted
     await owner.tenantOutboundVoiceSettingAuditEvent.deleteMany({
       where: { tenantId: { in: tenants } },
     });
     await owner.tenantOutboundVoiceSettings.deleteMany({ where: { tenantId: { in: tenants } } });
-    await owner.$executeRawUnsafe(
-      'ALTER TABLE tenant_outbound_voice_settings ENABLE TRIGGER tenant_outbound_voice_setting_audit',
-    );
     await owner.tenant.deleteMany({ where: { id: { in: tenants } } });
     await Promise.all([owner.$disconnect(), platform.$disconnect(), app.$disconnect()]);
   });
@@ -92,6 +96,11 @@ test('a platform operator sets outside dialing per tenant with revisions and aud
     ],
   );
   await assert.rejects(service.read(randomUUID()), code('NOT_FOUND'));
+  // a tenant that is not working is not changed
+  await assert.rejects(
+    service.update(tenantB, { ...off, expectedRevision: 0 }, 'ops@test'),
+    code('INVALID_STATE_TRANSITION'),
+  );
   await assert.rejects(service.read('not-a-uuid'), code('NOT_FOUND'));
 
   // the database keeps the rules even for a writer that skips the service

@@ -375,11 +375,11 @@
     "countries": "Countries",
     "countriesHint": "Country calling codes separated by commas, e.g. 66, 65. A number starting with 0 counts as 66. Satellite, international network and premium ranges are always blocked",
     "reason": "Reason for the change",
-    "reasonHint": "Kept in the history with your name",
+    "reasonHint": "Kept in the history with your account",
     "save": "Save",
     "saving": "Saving",
     "saved": "Saved revision {{revision}}",
-    "conflict": "Someone changed these settings. The latest values are shown; check them and save again",
+    "conflict": "Someone changed these settings first. Saved now: {{status}}, caller ID {{callerId}}, countries {{countries}}. Your entries are kept; check them and save again",
     "readOnly": "You can view these settings; only a platform operator can change them",
     "history": "History",
     "historyEmpty": "No changes yet",
@@ -393,6 +393,7 @@
       "callerIdRequired": "A caller ID is required to allow outside calls",
       "countries": "Enter 1-20 country codes such as 66, 65; satellite and premium ranges are not allowed",
       "reason": "Enter a reason of 3-500 characters"
-    }
+    },
+    "titleFor": "Outside calls: {{name}}"
   }
 }

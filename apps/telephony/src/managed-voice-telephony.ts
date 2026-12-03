@@ -91,7 +91,9 @@ export class TenantSipDomainDirectory {
 
 /**
  * #1129: a tenant's outside dialing (`tenant_outbound_voice_settings`, set by the platform operator), read in the
- * tenant's own transaction and cached briefly. Undefined = off or no caller ID: outside numbers are refused
+ * tenant's own transaction. Undefined = off or no caller ID: outside numbers are refused. Only an "on" answer is
+ * cached, briefly: turning a tenant on takes effect at once, turning it off within the TTL (the Dialer already
+ * refuses new calls at once)
  */
 export class TenantOutboundVoiceDirectory {
   private readonly cache = new Map<
@@ -104,7 +106,7 @@ export class TenantOutboundVoiceDirectory {
 
   constructor(
     private readonly database: PrismaClient,
-    private readonly ttlMs = 30_000,
+    private readonly ttlMs = 10_000,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -124,7 +126,8 @@ export class TenantOutboundVoiceDirectory {
       row?.enabled && row.callerId
         ? { callerId: row.callerId, allowedCountryCodes: row.allowedCountryCodes }
         : undefined;
-    this.cache.set(tenantId, { value, expiresAt: this.now() + this.ttlMs });
+    if (value) this.cache.set(tenantId, { value, expiresAt: this.now() + this.ttlMs });
+    else this.cache.delete(tenantId);
     return value;
   }
 }

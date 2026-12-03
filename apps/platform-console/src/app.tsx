@@ -523,6 +523,7 @@ function OutboundVoicePage({
   const [errors, setErrors] = useState<OutboundVoiceErrors>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const focusAfterSave = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -560,6 +561,7 @@ function OutboundVoicePage({
       return;
     }
     setSaving(true);
+    focusAfterSave.current = 'outbound-save';
     try {
       const next = await api.setOutboundVoice(tenantId, outboundVoiceBody(draft, view.revision));
       setView(next);
@@ -568,17 +570,40 @@ function OutboundVoicePage({
     } catch (caught) {
       const envelope = asEnvelope(caught);
       if (envelope.code === 'REVISION_CONFLICT') {
-        // show what is there now; the operator decides again
-        setNotice(t('outboundVoice.conflict'));
-        await load();
+        // keep what the operator typed; show what is saved now and take its revision for the next save
+        try {
+          const latest = await api.outboundVoice(tenantId);
+          setView(latest);
+          setNotice(
+            t('outboundVoice.conflict', {
+              status: latest.enabled ? t('outboundVoice.statusOn') : t('outboundVoice.statusOff'),
+              callerId: latest.callerId ?? '—',
+              countries: latest.allowedCountryCodes.join(', '),
+            }),
+          );
+        } catch (reloadError) {
+          setSaveError(asEnvelope(reloadError));
+        }
       } else {
-        setErrors(outboundVoiceServerErrors(envelope.fieldErrors));
+        const fieldErrors = outboundVoiceServerErrors(envelope.fieldErrors);
+        setErrors(fieldErrors);
         setSaveError(envelope);
+        const first = (Object.keys(OUTBOUND_FIELD_IDS) as (keyof typeof OUTBOUND_FIELD_IDS)[]).find(
+          (field) => fieldErrors[field],
+        );
+        if (first) focusAfterSave.current = OUTBOUND_FIELD_IDS[first];
       }
     } finally {
       setSaving(false);
     }
   };
+
+  // the save button is disabled while saving, so focus comes back once it is enabled again
+  useEffect(() => {
+    if (saving || !focusAfterSave.current) return;
+    document.getElementById(focusAfterSave.current)?.focus();
+    focusAfterSave.current = null;
+  }, [saving]);
 
   const backButton = (
     <Button variant="ghost" onPress={() => navigate({ name: 'list' })}>
@@ -594,16 +619,31 @@ function OutboundVoicePage({
     );
   if (!view || !draft)
     return (
-      <PageHeading title={t('outboundVoice.title')} actions={backButton}>
-        <p className="muted pad" role="status">
-          {t('outboundVoice.loading')}
-        </p>
+      <PageHeading
+        title={t('outboundVoice.title')}
+        subtitle={t('outboundVoice.loading')}
+        actions={backButton}
+      >
+        <div className="card pad" aria-busy="true">
+          <p className="sr-only" role="status">
+            {t('outboundVoice.loading')}
+          </p>
+          <div className="outbound-form" aria-hidden="true">
+            <div className="skeleton-line short" />
+            <div className="skeleton-line" />
+            <div className="skeleton-line" />
+            <div className="skeleton-line" />
+          </div>
+        </div>
+        <div className="card pad" aria-hidden="true">
+          <div className="skeleton-line short" />
+        </div>
       </PageHeading>
     );
 
   return (
     <PageHeading
-      title={t('outboundVoice.title')}
+      title={t('outboundVoice.titleFor', { name: view.tenantName })}
       subtitle={t('outboundVoice.subtitle', { name: view.tenantName })}
       actions={backButton}
       focusKey={tenantId}
@@ -629,7 +669,7 @@ function OutboundVoicePage({
           </p>
         ) : null}
         <form
-          className="stack"
+          className="outbound-form"
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
@@ -698,7 +738,7 @@ function OutboundVoicePage({
           {notice ? <p className="callout info">{notice}</p> : null}
           {canMutate ? (
             <div className="actions end">
-              <Button variant="primary" type="submit" isDisabled={saving}>
+              <Button id="outbound-save" variant="primary" type="submit" isDisabled={saving}>
                 {saving ? t('outboundVoice.saving') : t('outboundVoice.save')}
               </Button>
             </div>
@@ -729,13 +769,15 @@ function OutboundVoicePage({
                   <Cell>{entry.revision}</Cell>
                   <Cell>{formatTime(entry.occurredAt)}</Cell>
                   <Cell>
-                    <span className="code">{entry.actorSubject}</span>
+                    <span className="truncate" title={entry.actorSubject}>
+                      {entry.actorSubject}
+                    </span>
                   </Cell>
                   <Cell>
                     {entry.enabled ? t('outboundVoice.statusOn') : t('outboundVoice.statusOff')}
                   </Cell>
                   <Cell>
-                    <span className="code">{entry.callerId ?? '—'}</span>
+                    <span className="number">{entry.callerId ?? '—'}</span>
                   </Cell>
                   <Cell>{entry.allowedCountryCodes.join(', ')}</Cell>
                   <Cell>{entry.reason}</Cell>

@@ -18,7 +18,15 @@ const application = new PrismaClient({
   },
 });
 
+const created: string[] = [];
+
 test.after(async () => {
+  // the audit trigger fires on insert/update only, so the rows can simply be deleted
+  await owner.tenantOutboundVoiceSettingAuditEvent.deleteMany({
+    where: { tenantId: { in: created } },
+  });
+  await owner.tenantOutboundVoiceSettings.deleteMany({ where: { tenantId: { in: created } } });
+  await owner.tenant.deleteMany({ where: { id: { in: created } } });
   await Promise.all([owner.$disconnect(), application.$disconnect()]);
 });
 
@@ -30,6 +38,7 @@ async function tenant(settings?: {
   const id = randomUUID();
   const slug = `ext-${id.slice(0, 8)}`;
   await owner.tenant.create({ data: { id, name: slug, slug, sipDomain: `${slug}.test` } });
+  created.push(id);
   if (settings)
     await withTenantDatabaseTransaction(owner, id, (tx) =>
       tx.tenantOutboundVoiceSettings.create({
@@ -47,7 +56,9 @@ async function tenant(settings?: {
 }
 
 const read = (tenantId: string, deployment = true) =>
-  withTenantDatabaseTransaction(application, tenantId, (tx) => readExternalDialing(tx, deployment));
+  withTenantDatabaseTransaction(application, tenantId, (tx) =>
+    readExternalDialing(tx, tenantId, deployment),
+  );
 
 test('outside numbers follow the tenant row the operator set', async () => {
   const on = await tenant({ enabled: true, callerId: '021000011', countries: ['66', '65'] });
