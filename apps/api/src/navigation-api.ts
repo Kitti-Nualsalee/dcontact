@@ -1,3 +1,4 @@
+import { canUseInternalChat } from './internal-chat-access.js';
 import { findTenantConfigurationActor } from './tenant-config-identity.js';
 import { findCatalogActor } from './tenant-voice-catalog.js';
 import { voiceCatalogCaller, type VoiceCaller } from './tenant-voice-identity.js';
@@ -151,6 +152,11 @@ async function domainVisibleApps(
     (await findTenantConfigurationActor(tx, { ...actor, caller }))?.role !== 'ADMIN'
   )
     apps = apps.filter((app) => !M1_APPS.has(app.id));
+  if (
+    apps.some((app) => app.id === 'internal-chat') &&
+    !(await canUseInternalChat(tx, actor.tenantId, actor.userId))
+  )
+    apps = apps.filter((app) => app.id !== 'internal-chat');
   if (!apps.some((app) => app.id === 'agent-history')) return apps;
   const agent = await findActiveAgent(tx, actor);
   return agent ? apps : apps.filter((app) => app.id !== 'agent-history');

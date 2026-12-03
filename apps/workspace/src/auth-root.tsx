@@ -48,6 +48,7 @@ export function AuthenticatedWorkspace({
   const auth = useAuth();
   const { t } = useTranslation('workspace');
   // #588: only a re-render when it changes — WorkspaceShell/WorkspaceApp stay at the same position so they do not remount (ADR-026)
+  const openedDirectlyInChat = useRef<boolean | undefined>(undefined);
   const [workInHand, setWorkInHand] = useState(false);
   const [popupPending, setPopupPending] = useState(false);
   const [popupFailed, setPopupFailed] = useState(false);
@@ -128,6 +129,14 @@ export function AuthenticatedWorkspace({
         destination.search === window.location.search
       )
         return;
+      if (
+        destination.origin === window.location.origin &&
+        destination.pathname === window.location.pathname &&
+        destination.hash === '#chat' &&
+        destination.searchParams.get('tenant') ===
+          new URL(window.location.href).searchParams.get('tenant')
+      )
+        return;
       if (!window.confirm(warning)) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -197,11 +206,11 @@ export function AuthenticatedWorkspace({
     );
   }
 
-  const view = resolveAuthorizedWorkspaceView(
-    new URL(window.location.href),
-    user.profile,
-    user.access_token,
-  );
+  const workspaceLocation = new URL(window.location.href);
+  // Read the initial destination after OIDC restores the return URL.
+  openedDirectlyInChat.current ??= workspaceLocation.hash === '#chat';
+  if (!openedDirectlyInChat.current) workspaceLocation.hash = '';
+  const view = resolveAuthorizedWorkspaceView(workspaceLocation, user.profile, user.access_token);
   if (view === 'forbidden') {
     return (
       <AuthStatus
@@ -248,6 +257,13 @@ export function AuthenticatedWorkspace({
       onSignOut: () => auth.signoutRedirect(),
     },
   } as const;
+  if (view === 'chat') {
+    return (
+      <WorkspaceShell {...shellProps} appId="internal-chat">
+        {null}
+      </WorkspaceShell>
+    );
+  }
   if (view === 'supervisor') {
     return (
       <WorkspaceShell {...shellProps} appId="supervisor-workspace">

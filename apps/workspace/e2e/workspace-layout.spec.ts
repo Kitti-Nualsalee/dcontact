@@ -40,9 +40,14 @@ const navigation = {
   features: { shellV2: true },
 };
 
-async function open(page: Page, interaction: Interaction, agentState = 'AVAILABLE') {
+async function open(
+  page: Page,
+  interaction: Interaction,
+  agentState = 'AVAILABLE',
+  visibleNavigation = navigation,
+) {
   await page.route('**/api/v1/me/navigation', (route) =>
-    route.fulfill({ status: 200, json: navigation }),
+    route.fulfill({ status: 200, json: visibleNavigation }),
   );
   await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
     route.fulfill({
@@ -99,6 +104,112 @@ async function expectNoSeriousAxe(page: Page) {
       .map((v) => v.id),
   ).toEqual([]);
 }
+
+const chatApp = {
+  id: 'internal-chat',
+  groupId: 'live',
+  labelKey: 'navigation.apps.internalChat',
+  hostApp: 'workspace',
+  path: '/#chat',
+};
+const chatNavigation = {
+  ...navigation,
+  apps: [...navigation.apps, chatApp],
+  areas: [
+    ...navigation.areas,
+    {
+      id: chatApp.id,
+      labelKey: 'navigation.areas.internal-chat',
+      sections: [
+        { id: 'work', labelKey: 'navigation.sections.work', items: [{ appId: chatApp.id }] },
+      ],
+    },
+  ],
+};
+
+test('internal chat keeps the same phone controls during an active call', async ({ page }) => {
+  await page.route('**/api/v1/internal-chat/**', (route) => route.fulfill({ json: [] }));
+  await open(page, call({ state: 'ASSIGNED', answeredAt: null }), 'RESERVED', chatNavigation);
+  await page.getByRole('button', { name: th('workspace:media.check'), exact: true }).click();
+  await page.getByRole('button', { name: th('dphone:accept'), exact: true }).click();
+
+  const chat = page.locator('a[data-area="internal-chat"]');
+  await chat.focus();
+  await chat.press('Enter');
+  await expect(
+    page.getByRole('heading', { name: th('workspace:internalChat.title') }),
+  ).toBeFocused();
+  const callBar = page.getByRole('region', { name: th('workspace:internalChat.call') });
+  await callBar.getByRole('button', { name: th('dphone:mute'), exact: true }).click();
+  await expect(
+    callBar.getByRole('button', { name: th('dphone:unmute'), exact: true }),
+  ).toBeVisible();
+  await callBar.getByRole('button', { name: th('dphone:hold'), exact: true }).click();
+  await expect(
+    callBar.getByRole('button', { name: th('dphone:resume'), exact: true }),
+  ).toBeVisible();
+
+  await page.locator('a[data-area="workspace"]').click();
+  await expect(page.getByRole('button', { name: th('dphone:resume'), exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: th('dphone:unmute'), exact: true })).toBeVisible();
+
+  await chat.click();
+  await callBar.getByRole('button', { name: th('dphone:hangup'), exact: true }).click();
+  await expect(callBar.getByRole('button', { name: th('dphone:hangup'), exact: true })).toHaveCount(
+    0,
+  );
+});
+
+test('internal chat acknowledges visible messages in the current team room', async ({ page }) => {
+  const teamId = '5275b088-286a-4b51-8d5d-24ba9296dd00';
+  const received = {
+    id: 'f993d0e7-54a1-4619-9c7e-02fbcf200545',
+    senderId: '7e126b50-2851-4f30-b5f2-2bcc6317ab54',
+    senderName: 'Team member',
+    body: 'Please check the shared report.',
+    createdAt: '2026-12-03T05:00:00.000Z',
+  };
+  let unread = 1;
+  const teamMessages = [received];
+  let acknowledgement: unknown;
+  await page.route('**/api/v1/internal-chat/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/teams')) {
+      return route.fulfill({ json: [{ id: teamId, displayName: 'Service', unread }] });
+    }
+    if (path.endsWith(`/teams/${teamId}/read`)) {
+      acknowledgement = route.request().postDataJSON();
+      unread = 0;
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (path.endsWith(`/teams/${teamId}`)) {
+      return route.fulfill({
+        json: { actorId: 'agent-1000', messages: teamMessages, before: null },
+      });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await open(page, null, 'AVAILABLE', chatNavigation);
+  await page.locator('a[data-area="internal-chat"]').click();
+  const room = page.locator('.internal-chat aside').getByRole('button', { name: /Service/ });
+  await expect(room).toContainText(th('workspace:internalChat.unread', { count: 1 }));
+  expect(acknowledgement).toBeUndefined();
+  await room.click();
+  await expect(page.getByText(received.body)).toBeVisible();
+  await expect(page.getByText(received.senderName)).toBeVisible();
+  await expect
+    .poll(() => acknowledgement)
+    .toEqual({
+      messages: [{ id: received.id, senderId: received.senderId }],
+    });
+  await expect(room.locator('.internal-chat-unread')).toHaveCount(0, { timeout: 8_000 });
+  teamMessages.unshift({
+    ...received,
+    id: 'f993d0e7-54a1-4619-9c7e-02fbcf200544',
+    body: 'This earlier message arrived late.',
+  });
+  await expect(page.getByText(teamMessages[0]!.body)).toBeVisible({ timeout: 8_000 });
+});
 
 test('no work → work list · current work · work panel in left-to-right order, and the work panel opens at readiness', async ({
   page,
@@ -175,9 +286,14 @@ test('during a call → the work is in the list and call bar, call time ticks, e
 test('WRAPUP → the work panel opens the summary tab itself, and can switch to view events', async ({
   page,
 }) => {
+  const endedAt = Date.now() - 5_000;
   await open(
     page,
-    call({ state: 'WRAPUP', endedAt: new Date(Date.now() - 5_000).toISOString() }),
+    call({
+      state: 'WRAPUP',
+      answeredAt: new Date(endedAt - 90_000).toISOString(),
+      endedAt: new Date(endedAt).toISOString(),
+    }),
     'ACW',
   );
   const tab = inspector(page).getByRole('tab', {

@@ -926,5 +926,29 @@
     },
     "notAllowedHint": "Your team no longer has access to this customer in Customer 360, so you can't call. Skip them for now.",
     "releasedToast": "Gave {{name}} back to the team"
+  },
+  "internalChat": {
+    "teamsError": "Could not load team rooms.",
+    "teams": "Team rooms",
+    "unread": "{{count}} unread",
+    "call": "Customer call",
+    "history": "Message history",
+    "title": "Internal chat",
+    "loading": "Loading chat…",
+    "denied": "Chat is unavailable for this account or conversation. Contact your workspace administrator if you need access.",
+    "loadError": "Could not load chat.",
+    "retry": "Retry",
+    "recent": "Recent conversations",
+    "people": "Employee directory",
+    "search": "Search by name or team",
+    "empty": "No messages yet.",
+    "noPeople": "No matching employees.",
+    "choose": "Choose an employee to start a conversation.",
+    "older": "Load older messages",
+    "you": "You",
+    "message": "Message",
+    "send": "Send",
+    "sendError": "Could not send. Select Send to retry.",
+    "back": "Back to Workspace"
   }
 }
