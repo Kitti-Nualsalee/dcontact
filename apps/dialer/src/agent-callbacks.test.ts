@@ -18,6 +18,21 @@ test('round one dials internal numbers only', () => {
   assert.equal(dialableNumber('2001'), null);
   assert.equal(dialableNumber('+66812345678'), null);
   assert.equal(dialableNumber('10011'), null);
+  assert.equal(dialableNumber('081-234-5678'), null);
+});
+
+test('external dialing adds Thai national and E.164 numbers (#1126)', () => {
+  assert.equal(dialableNumber('1001', true), '1001');
+  assert.equal(dialableNumber('081-234-5678', true), '0812345678');
+  assert.equal(dialableNumber('02 123 4567', true), '021234567');
+  assert.equal(dialableNumber('+66 81 234 5678', true), '+66812345678');
+  assert.equal(dialableNumber('(02) 123-4567', true), '021234567');
+  assert.equal(dialableNumber('2001', true), null);
+  assert.equal(dialableNumber('0012345678', true), null);
+  assert.equal(dialableNumber('08123', true), null);
+  assert.equal(dialableNumber('+0812345678', true), null);
+  assert.equal(dialableNumber('081234567890', true), null);
+  assert.equal(dialableNumber('0812345678;tag', true), null);
 });
 
 test('the time is at least a minute and at most 30 days ahead, as an ISO timestamp', () => {

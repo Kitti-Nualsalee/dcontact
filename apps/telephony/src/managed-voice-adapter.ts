@@ -24,6 +24,59 @@ export type ManagedVoiceSipDomainResolver = (
 ) => Promise<string | undefined>;
 
 const sipDomainPattern = /^[A-Za-z0-9.-]{1,253}$/;
+const internalNumber = /^1[0-9]{3}$/;
+/** #1126: the same shapes as the Dialer and Router: a Thai national number or E.164 with `+` */
+const externalNumber = /^(?:0[1-9][0-9]{7,8}|\+[1-9][0-9]{7,14})$/;
+/**
+ * the caller ID a tenant presents on an outside call; Kamailio checks the tenant owns it (ADR-038). Never an
+ * internal `1xxx`: the normalizer would take the customer leg for an Agent dialling out and drop its events
+ */
+const callerIdPattern = /^(?!1[0-9]{3}$)\+?[0-9]{3,20}$/;
+/** a FreeSWITCH dial string with `{number}`, e.g. `sofia/pstn-sim/{number}@192.168.31.206:5060` */
+const dialTemplatePattern = /^[A-Za-z0-9_./:@-]*\{number\}[A-Za-z0-9_./:@-]*$/;
+
+/**
+ * #1126: how an outside number leaves the switch: through Kamailio (ADR-038), never straight to a carrier.
+ * Kamailio picks the trunk from the caller ID, so each tenant needs the number it presents
+ */
+export interface ManagedVoiceExternalRoute {
+  /** dial string of the Kamailio route with `{number}` for the customer's number */
+  dialTemplate: string;
+  /** SIP domain of a tenant → the number it presents (one of its numbers in the voice edge) */
+  callerIds: ReadonlyMap<string, string>;
+}
+
+/**
+ * Reads TELEPHONY_EXTERNAL_DIAL_TEMPLATE and TELEPHONY_EXTERNAL_CALLER_IDS (`domain=number,domain=number`).
+ * Neither set = no outside route (outside numbers are rejected); only one of them set is a configuration error
+ */
+export function readManagedVoiceExternalRoute(
+  env: NodeJS.ProcessEnv,
+): ManagedVoiceExternalRoute | undefined {
+  const dialTemplate = env.TELEPHONY_EXTERNAL_DIAL_TEMPLATE?.trim() ?? '';
+  const callerIdList = env.TELEPHONY_EXTERNAL_CALLER_IDS?.trim() ?? '';
+  if (!dialTemplate && !callerIdList) return undefined;
+  if (!dialTemplatePattern.test(dialTemplate))
+    throw new Error('TELEPHONY_EXTERNAL_DIAL_TEMPLATE must be a dial string with one {number}');
+  const callerIds = new Map<string, string>();
+  for (const entry of callerIdList.split(',').map((value) => value.trim())) {
+    const [domain, number, extra] = entry.split('=').map((value) => value.trim());
+    if (
+      extra !== undefined ||
+      !domain ||
+      !sipDomainPattern.test(domain) ||
+      !number ||
+      !callerIdPattern.test(number) ||
+      callerIds.has(domain)
+    )
+      throw new Error(
+        'TELEPHONY_EXTERNAL_CALLER_IDS must be domain=number pairs separated by commas',
+      );
+    // SIP domains are lowercase in the voice edge and Kamailio; compare them that way
+    callerIds.set(domain.toLowerCase(), number);
+  }
+  return { dialTemplate, callerIds };
+}
 /** US ringback (`us-ring` in vars.xml) with the commas escaped for an originate `{}` variable list */
 export const AGENT_RINGBACK = '%(2000\\,4000\\,440\\,480)';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -35,10 +88,16 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     private readonly esl: ManagedVoiceEslTransport,
     private readonly nodeId: string,
     private readonly sipDomain: string | ManagedVoiceSipDomainResolver,
+    private readonly externalRoute?: ManagedVoiceExternalRoute,
   ) {
     if (
       !/^[A-Za-z0-9_.-]{1,128}$/.test(nodeId) ||
-      (typeof sipDomain === 'string' && !sipDomainPattern.test(sipDomain))
+      (typeof sipDomain === 'string' && !sipDomainPattern.test(sipDomain)) ||
+      (externalRoute !== undefined &&
+        (!dialTemplatePattern.test(externalRoute.dialTemplate) ||
+          [...externalRoute.callerIds].some(
+            ([domain, number]) => !sipDomainPattern.test(domain) || !callerIdPattern.test(number),
+          )))
     )
       throw new Error('MANAGED_VOICE_INVALID_CONFIGURATION');
   }
@@ -323,8 +382,9 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
   }
 
   /**
-   * #1061: ring the Agent first (the offer leg), then FreeSWITCH dials the customer's internal number and bridges
-   * it once the Agent answers. The customer leg gets the call's UUID and scope variables so its events and
+   * #1061: ring the Agent first (the offer leg), then FreeSWITCH dials the customer's number and bridges
+   * it once the Agent answers. An internal number is a user of the directory; #1126 an outside number leaves
+   * through Kamailio with the tenant's SIP domain and caller ID, and Kamailio picks the trunk (ADR-038). The customer leg gets the call's UUID and scope variables so its events and
    * readback belong to the same managed call. Replays are confirmed from the offer leg like offer.create
    */
   private async originateCallback(
@@ -335,7 +395,10 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       !command.agentId ||
       !uuid.test(command.agentId) ||
       !/^[0-9]{4,6}$/.test(command.agentExtension ?? '') ||
-      !/^1[0-9]{3}$/.test(command.destination ?? '') ||
+      !(
+        internalNumber.test(command.destination ?? '') ||
+        externalNumber.test(command.destination ?? '')
+      ) ||
       !command.expiresAt ||
       !Number.isFinite(Date.parse(command.expiresAt))
     )
@@ -357,6 +420,12 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     const remaining = Math.min(20, Math.ceil((Date.parse(command.expiresAt) - Date.now()) / 1000));
     if (remaining <= 0) return { confirmed: false };
     const sipDomain = await this.tenantSipDomain(command.tenantId, 'originate');
+    const external = !internalNumber.test(command.destination!);
+    const callerId = external
+      ? this.externalRoute?.callerIds.get(sipDomain.toLowerCase())
+      : undefined;
+    // checked before the marker: a tenant without a route never rings its Agent for a call that cannot connect
+    if (external && !callerId) throw new Error('MANAGED_VOICE_EXTERNAL_ROUTE_UNAVAILABLE');
     const marker = await this.global(this.marker(command));
     if (marker !== '_undef_' && marker !== '') {
       if (marker !== this.fingerprint(command))
@@ -385,22 +454,33 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       ringback: AGENT_RINGBACK,
       instant_ringback: 'true',
     };
-    const customerLeg = {
+    const customerLeg: Record<string, string> = {
       origination_uuid: command.callUuid,
-      origination_caller_id_number: command.agentExtension!,
+      origination_caller_id_number: external ? callerId! : command.agentExtension!,
       dcontact_tenant_id: command.tenantId,
       dcontact_node_id: this.nodeId,
       dcontact_call_uuid: command.callUuid,
       domain_name: sipDomain,
       call_timeout: '30',
+      // Kamailio takes the tenant from this header and removes it before the trunk (kamailio.cfg FROM_MEDIA)
+      // the customer sees the tenant's number, never the Agent leg's "Callback" name
+      ...(external
+        ? {
+            origination_caller_id_name: callerId!,
+            'sip_h_X-DContact-Domain': sipDomain.toLowerCase(),
+          }
+        : {}),
     };
+    const customerDialString = external
+      ? this.externalRoute!.dialTemplate.replace('{number}', command.destination!)
+      : `user/${command.destination}@${sipDomain}`;
     const variables = (values: Record<string, string>, open: string, close: string) =>
       `${open}${Object.entries(values)
         .map(([name, value]) => `${name}=${value}`)
         .join(',')}${close}`;
     const response = await this.esl.request(
       `bgapi originate ${variables(agentLeg, '{', '}')}user/${command.agentExtension}@${sipDomain} ` +
-        `&bridge(${variables(customerLeg, '[', ']')}user/${command.destination}@${sipDomain})`,
+        `&bridge(${variables(customerLeg, '[', ']')}${customerDialString})`,
     );
     if (!response.startsWith('+OK')) throw new Error('MANAGED_VOICE_COMMAND_UNCONFIRMED');
     const jobUuid = /Job-UUID:\s*([0-9a-f-]{36})/i.exec(response)?.[1];

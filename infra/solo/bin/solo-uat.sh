@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # #923: brings up the D-Contact Solo UAT on three VMs. Run from the operator machine at the repository root
 #
-#   bash infra/solo/bin/solo-uat.sh <init-env|build|data|app|voice|status> [--reset]
+#   bash infra/solo/bin/solo-uat.sh <init-env|build|data|app|voice|sim-carrier|status> [--reset]
 #
 # First-time order: init-env → build → data → app → voice
 #   init-env   create solo.env (all secrets) outside the repository once; never overwrites an existing file
@@ -9,6 +9,7 @@
 #   data       prepare the databases on the data VM and the voice edge tables (--reset = drop the Solo databases and recreate)
 #   app        bring up the stack on the app VM, migrate, Demo seed (owner approved 19 Nov 2026)
 #   voice      bring up nginx, Kamailio, FreeSWITCH on the voice VM
+#   sim-carrier  #1126 simulated trunk provider: Asterisk on the data VM, trunk sim-carrier and its numbers
 #   status     container status on both VMs
 #
 # Tunable through env: SOLO_ENV, SOLO_SSH_USER, SOLO_SIM_TRUNK_IP (used by init-env and data)
@@ -272,7 +273,7 @@ export_recordings() { # NFS export of recordings on the voice VM; idempotent, ca
   # and turn off NFSv3 to leave v4 only; restart nfsd only when the config changes (a restart enters a 90-second grace period)
   require_ipv4 SOLO_APP_IP "$APP_IP"
   remote "$VOICE_IP" "set -eu
-    command -v exportfs >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nfs-kernel-server >/dev/null; }
+    command -v exportfs >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq nfs-kernel-server >/dev/null; }
     sudo install -d -o 10001 -g 10001 -m 0770 $RECORDINGS_EXPORT
     sudo chown 10001:10001 $RECORDINGS_EXPORT && sudo chmod 0770 $RECORDINGS_EXPORT
     sudo install -d -m 0755 /etc/exports.d /etc/nfs.conf.d
@@ -298,7 +299,7 @@ mount_recordings() { # The app VM mounts the voice VM export as a systemd automo
   # After changing the options, umount this point yourself first (automount does not remount while in use)
   require_ipv4 SOLO_VOICE_IP "$VOICE_IP"
   remote "$APP_IP" "set -eu
-    command -v mount.nfs >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nfs-common >/dev/null; }
+    command -v mount.nfs >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq nfs-common >/dev/null; }
     sudo install -d -m 0755 $RECORDINGS_MOUNT_ROOT
     # Create the mount point only the first time: while mounted, install -d would chmod the directory on the voice VM over NFS
     sudo test -d $RECORDINGS_MOUNT || sudo mkdir -m 0755 $RECORDINGS_MOUNT
@@ -400,6 +401,53 @@ cmd_voice() {
   log "Restarting Telephony so it connects to the FreeSWITCH ESL"
 }
 
+# #1126: Asterisk on the data VM plays a trunk provider. Kamailio trusts it by IP (trunk sim-carrier) and
+# customer softphones register on it as their own phone number (0810000001-0810000005)
+SIM_CARRIER_DIDS=(021000011:2002 021000012:2000)
+cmd_sim_carrier() {
+  load_hosts
+  require_ipv4 SOLO_DATA_IP "$DATA_IP"
+  require_ipv4 SOLO_VOICE_IP "$VOICE_IP"
+  # trunk.source_ip is unique: the LAN simulated trunk cannot share the carrier's IP
+  [[ "$(env_value SOLO_SIM_TRUNK_IP)" != "$DATA_IP" ]] || fail "SOLO_SIM_TRUNK_IP must not be the data VM ($DATA_IP)"
+  local password work
+  password="$(env_value SOLO_SIM_CARRIER_PASSWORD)"
+  [[ -z "$password" || "$password" =~ ^[A-Za-z0-9]{8,64}$ ]] || fail "SOLO_SIM_CARRIER_PASSWORD must be 8-64 letters or digits"
+  if [[ -z "$password" ]]; then
+    # short enough to type into a softphone; the carrier only takes registrations from the LAN/VPN
+    password="$(openssl rand -hex 6)"
+    set_env_value SOLO_SIM_CARRIER_PASSWORD "$password"
+    log "Set SOLO_SIM_CARRIER_PASSWORD in solo.env"
+  fi
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' RETURN
+  for file in pjsip.conf extensions.conf queues.conf rtp.conf modules.conf; do
+    sed -e "s/@CARRIER_IP@/$DATA_IP/g" -e "s/@EDGE_IP@/$VOICE_IP/g" -e "s/@PASSWORD@/$password/g" \
+      "$ROOT/infra/solo/sim-carrier/$file" >"$work/$file"
+  done
+  log "Installing Asterisk on the data VM ($DATA_IP)"
+  remote "$DATA_IP" "dpkg -s asterisk >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -q asterisk asterisk-core-sounds-en-gsm >/dev/null"
+  ( cd "$work" && COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -cf - . ) |
+    remote "$DATA_IP" "sudo sh -c 'tar -xf - --no-same-owner -C /etc/asterisk && cd /etc/asterisk &&
+      chown asterisk:asterisk pjsip.conf extensions.conf queues.conf rtp.conf modules.conf &&
+      chmod 640 pjsip.conf extensions.conf queues.conf rtp.conf modules.conf &&
+      systemctl enable -q asterisk && systemctl restart asterisk'"
+
+  local rows="" entry
+  for entry in "${SIM_CARRIER_DIDS[@]}"; do
+    rows+="${rows:+,}('${entry%%:*}', 'dcontact.local', 'sim-carrier', '${entry##*:}')"
+  done
+  remote "$DATA_IP" "sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d dcontact_voice_edge -c \"
+    INSERT INTO tenant_edge (tenant_domain, max_channels) VALUES ('dcontact.local', 35)
+      ON CONFLICT (tenant_domain) DO NOTHING;
+    INSERT INTO trunk (id, name, tenant_domain, source_ip, host) VALUES ('sim-carrier', 'Asterisk sim carrier (#1126)', 'dcontact.local', '$DATA_IP', '$DATA_IP')
+      ON CONFLICT (id) DO UPDATE SET source_ip = EXCLUDED.source_ip, host = EXCLUDED.host, enabled = true;
+    INSERT INTO number (e164, tenant_domain, trunk_id, route_to) VALUES $rows
+      ON CONFLICT (e164) DO NOTHING;\""
+  log "Trunk sim-carrier ($DATA_IP): ${SIM_CARRIER_DIDS[*]} (DID:route); outside calls of dcontact.local present 021000011"
+  log "Customer softphones: register 0810000001-0810000005 at $DATA_IP:5060 (UDP), password SOLO_SIM_CARRIER_PASSWORD in solo.env"
+}
+
 cmd_status() {
   load_hosts
   for ip in "$APP_IP" "$VOICE_IP"; do
@@ -414,6 +462,7 @@ case "${1:-}" in
   data) cmd_data "${2:-}" ;;
   app) cmd_app ;;
   voice) cmd_voice ;;
+  sim-carrier) cmd_sim_carrier ;;
   status) cmd_status ;;
-  *) sed -n '2,15p' "$0"; exit 64 ;;
+  *) sed -n '2,16p' "$0"; exit 64 ;;
 esac

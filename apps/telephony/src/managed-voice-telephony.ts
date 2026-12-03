@@ -7,6 +7,7 @@ import {
 import type { FreeSwitchEvent } from './freeswitch-normalizer.js';
 import {
   FreeSwitchManagedVoiceAdapter,
+  type ManagedVoiceExternalRoute,
   type ManagedVoiceEslTransport,
   type ManagedVoiceSipDomainPurpose,
 } from './managed-voice-adapter.js';
@@ -265,6 +266,8 @@ export interface ManagedVoiceTelephonyOptions {
   dispatchDatabase: PrismaClient;
   esl: ManagedVoiceEslTransport;
   directory: TenantSipDomainDirectory;
+  /** #1126: the route for outside numbers; absent = callbacks and preview calls dial internal numbers only */
+  externalRoute?: ManagedVoiceExternalRoute;
   log?: (message: string, error?: unknown) => void;
 }
 
@@ -290,6 +293,7 @@ export class ManagedVoiceTelephony {
       options.esl,
       options.nodeId,
       (tenantId, purpose) => options.directory.sipDomain(tenantId, purpose),
+      options.externalRoute,
     );
     this.runtime = new ManagedVoiceRuntime(
       options.database,
