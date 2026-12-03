@@ -87,7 +87,8 @@
 		-Server
 	}
 
-	@rawPathUnsafe vars_regexp {http.request.orig_uri} ^[^?]*(%|/\.|//|\\)
+	# only real . and .. segments count as dot segments: /.well-known/openid-configuration must pass
+	@rawPathUnsafe vars_regexp {http.request.orig_uri} ^[^?]*(%|/\.\.?(/|\?|$)|//|\\)
 	handle @rawPathUnsafe {
 		respond 404
 	}
