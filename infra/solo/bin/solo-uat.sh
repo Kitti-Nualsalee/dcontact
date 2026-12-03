@@ -382,7 +382,7 @@ cmd_voice() {
     -e "s/__SOLO_ASR_HOST__/$ASR_HOST/g" "$ROOT/infra/solo/voice/nginx.conf" >"$work/nginx.conf"
   printf '# set 1 = FreeSWITCH profile pstn-sim on the same VM\n1 sip:%s:5080 0 0\n' "$VOICE_IP" >"$work/dispatcher.list"
   # voice gets only the values it uses, not the app database secrets
-  grep -E '^(SOLO_VOICE_IP|SOLO_APP_IP|SOLO_DATA_IP|SOLO_IMAGE_TAG|SOLO_KAMAILIO_DB_PASSWORD|TELEPHONY_NODE_ID|FREESWITCH_ESL_PASSWORD|FREESWITCH_DIRECTORY_PASSWORD)=' \
+  grep -E '^(SOLO_VOICE_IP|SOLO_APP_IP|SOLO_DATA_IP|SOLO_IMAGE_TAG|SOLO_KAMAILIO_DB_PASSWORD|TELEPHONY_NODE_ID|FREESWITCH_ESL_PASSWORD|FREESWITCH_DIRECTORY_PASSWORD|SOLO_TURN_RELAY_IP)=' \
     "$SOLO_ENV" >"$work/.env"
   ( cd "$work" && COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -cf - . ) | remote "$VOICE_IP" "tar -xf - -C $REMOTE_ROOT/voice && cd $REMOTE_ROOT/voice && chmod 600 .env && chmod -R a+rX freeswitch nginx.conf dispatcher.list"
   rm -rf "$work"

@@ -19,12 +19,18 @@ require SOLO_APP_IP "${SOLO_APP_IP:-}" '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
 require TELEPHONY_NODE_ID "${TELEPHONY_NODE_ID:-}" '^[A-Za-z0-9_.-]{1,128}$'
 require FREESWITCH_ESL_PASSWORD "${FREESWITCH_ESL_PASSWORD:-}" '^[A-Za-z0-9]{16,}$'
 require FREESWITCH_DIRECTORY_PASSWORD "${FREESWITCH_DIRECTORY_PASSWORD:-}" '^[A-Za-z0-9]{16,}$'
+if [ -n "${SOLO_TURN_RELAY_IP:-}" ]; then
+  require SOLO_TURN_RELAY_IP "$SOLO_TURN_RELAY_IP" '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+fi
 
 cp -R /solo-freeswitch/base/. /etc/freeswitch/
 cp -R /solo-freeswitch/overrides/. /etc/freeswitch/
 mkdir -p /etc/freeswitch/tls
 for file in $(find /etc/freeswitch -name '*.xml'); do
+  # no TURN relay configured: drop the ACL line that would name it
+  if [ -z "${SOLO_TURN_RELAY_IP:-}" ]; then sed -i '/__SOLO_TURN_RELAY_IP__/d' "$file"; fi
   sed -i \
+    -e "s/__SOLO_TURN_RELAY_IP__/${SOLO_TURN_RELAY_IP:-}/g" \
     -e "s/__SOLO_VOICE_IP__/${SOLO_VOICE_IP}/g" \
     -e "s/__SOLO_APP_IP__/${SOLO_APP_IP}/g" \
     -e "s/__TELEPHONY_NODE_ID__/${TELEPHONY_NODE_ID}/g" \

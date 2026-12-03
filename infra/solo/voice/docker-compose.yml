@@ -48,6 +48,8 @@ services:
       TELEPHONY_NODE_ID: ${TELEPHONY_NODE_ID:?TELEPHONY_NODE_ID is required}
       FREESWITCH_ESL_PASSWORD: ${FREESWITCH_ESL_PASSWORD:?FREESWITCH_ESL_PASSWORD is required}
       FREESWITCH_DIRECTORY_PASSWORD: ${FREESWITCH_DIRECTORY_PASSWORD:?FREESWITCH_DIRECTORY_PASSWORD is required}
+      # #1121 public IP of the TURN relay the D-Phone mobile app uses; unset = only LAN candidates are accepted
+      SOLO_TURN_RELAY_IP: ${SOLO_TURN_RELAY_IP:-}
     volumes:
       - ./freeswitch:/solo-freeswitch:ro
       # recordings: exported over NFS so Telephony on the app VM reads them and sends them to object storage (solo-uat.sh voice)

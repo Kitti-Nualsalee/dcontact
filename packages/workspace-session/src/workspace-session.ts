@@ -182,7 +182,8 @@ export class WorkspaceAuthorizationError extends Error {
 }
 
 export interface KeycloakVerifierOptions {
-  issuer: string;
+  /** one issuer, or several when the same realm is reached under more than one public host (#1121) */
+  issuer: string | readonly string[];
   audience: string;
   jwksUri: string;
 }
@@ -197,7 +198,8 @@ export class KeycloakAccessTokenVerifier implements OidcAccessTokenVerifier {
 
   async verifyAccessToken(accessToken: string): Promise<VerifiedOidcClaims> {
     const { payload } = await jwtVerify(accessToken, this.jwks, {
-      issuer: this.options.issuer,
+      issuer:
+        typeof this.options.issuer === 'string' ? this.options.issuer : [...this.options.issuer],
       audience: this.options.audience,
       typ: 'JWT',
     });

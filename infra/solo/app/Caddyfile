@@ -76,6 +76,61 @@
 	}
 }
 
+# #1121 D-Phone mobile app over the internet through the same tunnel (public host SOLO_PHONE_HOST → http://web:8093).
+# Only what the app uses: the Agent API and its two sockets, the code flow of realm dcontact in Keycloak, and SIP over
+# WSS to FreeSWITCH through nginx on the voice VM. Never Console, Workspace, the Keycloak admin or another realm.
+# Not published on the host: only the line-tunnel container reaches it inside the compose network
+:8093 {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	@rawPathUnsafe vars_regexp {http.request.orig_uri} ^[^?]*(%|/\.|//|\\)
+	handle @rawPathUnsafe {
+		respond 404
+	}
+	@otherHost not host {$SOLO_PHONE_HOST}
+	handle @otherHost {
+		respond 404
+	}
+
+	@keycloak path /auth/realms/dcontact/protocol/openid-connect/* /auth/realms/dcontact/login-actions/* /auth/realms/dcontact/.well-known/* /auth/resources/*
+	handle @keycloak {
+		reverse_proxy keycloak:8080 {
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Host {host}
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
+	}
+
+	@agentApi path /api/v1/workspace/agent/* /api/v1/me/work-session /api/v1/me/work-session/* /api/v1/workspace-session /api/v1/voice-devices/socket
+	handle @agentApi {
+		request_body {
+			max_size 1MB
+		}
+		# every request comes from cloudflared: key the API rate limiter on the real client, as on :8091
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
+	}
+
+	# SIP over WSS: nginx on the voice VM holds the *.osd.co.th certificate and forwards /sip-ws to FreeSWITCH
+	handle /sip-ws {
+		reverse_proxy https://{$SOLO_VOICE_IP}:443 {
+			header_up Host {$SOLO_WORKSPACE_HOST}
+			transport http {
+				tls_server_name {$SOLO_WORKSPACE_HOST}
+			}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}
+
 # Demo website for Web Chat through the same tunnel: a page of a made-up company on its own host that embeds the widget
 # from SOLO_DEMO_CHAT_ORIGIN, the way a tenant's site would. Static, no API behind it. Not published on the host
 :8092 {
@@ -169,6 +224,12 @@
 
 		@keycloakAdmin path /auth/admin /auth/admin/* /auth/realms/master /auth/realms/master/* /auth/metrics /auth/health /auth/health/*
 		respond @keycloakAdmin 404
+		# #1121: Keycloak takes its hostname from the request, so only the two known hosts may reach it here
+		@keycloakOtherHost {
+			path /auth /auth/*
+			not host {$SOLO_CONSOLE_HOST} {$SOLO_WORKSPACE_HOST}
+		}
+		respond @keycloakOtherHost 404
 		handle /auth/* {
 			reverse_proxy keycloak:8080 {
 				header_up X-Forwarded-Proto https

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   Body,
@@ -96,7 +96,48 @@ export function testCustomerDialString(extension: string, behavior: TestCustomer
 interface BrowserTelephonyNode {
   telephonyNodeId: string;
   wssUrl: string;
+  /** #1121: the address a `mobile` voice device uses, reached over the internet (unset = `wssUrl` for every device) */
+  publicWssUrl?: string;
   directoryPassword: string;
+}
+
+/**
+ * #1121: a TURN relay that accepts coturn's time-limited credentials (`use-auth-secret`): the username is
+ * `<expiry unix seconds>:<lease id>` and the password is base64(HMAC-SHA1(secret, username)). A new pair goes out with
+ * every SIP lease, so a leaked one stops working by itself and the shared secret never leaves the server.
+ */
+export interface TurnRelayConfig {
+  urls: string[];
+  secret: string;
+  ttlSeconds: number;
+}
+
+export function turnCredential(
+  config: TurnRelayConfig,
+  leaseId: string,
+  now: Date,
+): { urls: string[]; username: string; credential: string } {
+  const username = `${Math.floor(now.getTime() / 1000) + config.ttlSeconds}:${leaseId}`;
+  const credential = createHmac('sha1', config.secret).update(username).digest('base64');
+  return { urls: [...config.urls], username, credential };
+}
+
+/** reads SIP_TURN_URLS / SIP_TURN_SECRET / SIP_TURN_TTL_SECONDS; all unset = no TURN relay */
+export function parseTurnRelay(environment: NodeJS.ProcessEnv): TurnRelayConfig | undefined {
+  const urls = (environment.SIP_TURN_URLS ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const secret = environment.SIP_TURN_SECRET ?? '';
+  if (urls.length === 0 && !secret) return undefined;
+  if (urls.length === 0 || secret.length < 32)
+    throw new Error('SIP_TURN_URLS and SIP_TURN_SECRET (at least 32 characters) go together');
+  if (!urls.every((url) => /^turns?:[^\s?#]+(\?transport=(udp|tcp))?$/.test(url)))
+    throw new Error('SIP_TURN_URLS entries must be turn: or turns: URLs');
+  const ttlSeconds = Number(environment.SIP_TURN_TTL_SECONDS ?? 86_400);
+  if (!Number.isInteger(ttlSeconds) || ttlSeconds < 300 || ttlSeconds > 7 * 86_400)
+    throw new Error('SIP_TURN_TTL_SECONDS must be an integer from 300 to 604800');
+  return { urls, secret, ttlSeconds };
 }
 
 export class DatabaseAgentSipCredentialService implements AgentSipCredentialService {
@@ -109,6 +150,7 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
     private readonly now: () => Date = () => new Date(),
     private readonly password: () => string = () => randomBytes(32).toString('base64url'),
     private readonly testCustomers: ReadonlyMap<string, TestCustomerBehavior> = new Map(),
+    private readonly turn?: TurnRelayConfig,
   ) {}
 
   async testCustomer(input: {
@@ -200,6 +242,16 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
           ? this.nodes.find((candidate) => candidate.telephonyNodeId === existing.telephonyNodeId)
           : this.nodes[this.cursor++ % this.nodes.length];
         if (!node) throw new ServiceUnavailableException('assigned telephony node is unavailable');
+        // a phone reaches the node over the internet; desktop apps and the browser stay on the usual address
+        const device =
+          typeof input.voiceDeviceId === 'string'
+            ? await tx.agentVoiceDevice.findFirst({
+                where: { tenantId: input.tenantId, id: input.voiceDeviceId },
+                select: { kind: true },
+              })
+            : null;
+        const wssUrl =
+          device?.kind === 'mobile' && node.publicWssUrl ? node.publicWssUrl : node.wssUrl;
         const a1Hash = digestA1(agent.extension, agent.tenant.sipDomain, authorizationPassword);
         await tx.agentSipCredential.upsert({
           where: { workSessionLeaseId: lease.id },
@@ -220,6 +272,7 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
           extension: agent.extension,
           sipDomain: agent.tenant.sipDomain,
           node,
+          wssUrl,
         };
       },
     );
@@ -230,9 +283,12 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
       authorizationUsername: issued.extension,
       authorizationPassword,
       sipDomain: issued.sipDomain,
-      wssUrl: issued.node.wssUrl,
+      wssUrl: issued.wssUrl,
       telephonyNodeId: issued.node.telephonyNodeId,
-      iceServers: this.iceServers.map((server) => ({ ...server, urls: [...server.urls] })),
+      iceServers: [
+        ...this.iceServers.map((server) => ({ ...server, urls: [...server.urls] })),
+        ...(this.turn ? [turnCredential(this.turn, issued.lease.id, issuedAt)] : []),
+      ],
       expiresAt: issued.lease.expiresAt.toISOString(),
     };
   }
@@ -353,6 +409,8 @@ export function configuredAgentSipCredentialService(
         /^[A-Za-z0-9_.-]{1,128}$/.test(node.telephonyNodeId) &&
         typeof node.wssUrl === 'string' &&
         isBrowserSipWebSocketUrl(node.wssUrl) &&
+        (node.publicWssUrl === undefined ||
+          (typeof node.publicWssUrl === 'string' && isBrowserSipWebSocketUrl(node.publicWssUrl))) &&
         typeof node.directoryPassword === 'string' &&
         node.directoryPassword.length >= 16,
     )
@@ -373,6 +431,7 @@ export function configuredAgentSipCredentialService(
     () => new Date(),
     fixedPassword ? () => fixedPassword : undefined,
     testCustomers,
+    parseTurnRelay(environment),
   );
 }
 
