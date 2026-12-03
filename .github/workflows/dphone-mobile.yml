@@ -7,6 +7,7 @@ on:
     paths:
       - 'apps/dphone-mobile/**'
       - 'packages/device-protocol/src/**'
+      - 'apps/workspace/src/work-session.ts'
       - 'packages/ui/src/tokens.generated.ts'
       - 'packages/ui/assets/brand/**'
       - 'scripts/keycloak-dphone-mobile-*'
@@ -16,6 +17,7 @@ on:
     paths:
       - 'apps/dphone-mobile/**'
       - 'packages/device-protocol/src/**'
+      - 'apps/workspace/src/work-session.ts'
       - 'packages/ui/src/tokens.generated.ts'
       - 'packages/ui/assets/brand/**'
       - 'scripts/keycloak-dphone-mobile-*'

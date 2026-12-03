@@ -1,0 +1,258 @@
+/**
+ * Taking work on the phone (#1115): the work session lease, this phone as its voice device, the Agent's state and
+ * the call waiting for a wrap-up. The phone never takes the lease by itself; the Agent presses "start" (or "move
+ * here" after confirming) so Workspace on a computer is not pushed aside by surprise.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import * as Crypto from 'expo-crypto';
+import type { DeviceSnapshot, SocketLike } from '../../../packages/device-protocol/src/client';
+import {
+  AgentApiError,
+  createAgentApi,
+  type AgentApi,
+  type AgentSnapshot,
+  type Disposition,
+  type NotReadyReason,
+} from './agent-api';
+import { LeaseLink, type WorkSessionState } from './lease-link';
+import type { MobileSession } from './session';
+
+const POLL_MS = 5_000;
+const ATTACH_RETRY_MS = 5_000;
+
+export type StateChange =
+  { state: 'AVAILABLE' } | { state: 'OFFLINE' } | { state: 'BREAK'; reasonCode: string };
+
+export interface Work {
+  lease: WorkSessionState;
+  snapshot: AgentSnapshot | undefined;
+  reasons: NotReadyReason[];
+  /** the last failed action, as a server code */
+  error: string | undefined;
+  pending: boolean;
+  /**
+   * a call of this Agent waits for its wrap-up here: while this phone holds the lease, or when a D-Phone lease is kept
+   * busy by it (the app was closed during the call or wrap-up; `wrapup` needs no lease)
+   */
+  wrapupDue: boolean;
+  /** the holder is this phone itself (work left from before the app was closed): it can resume without moving */
+  holderIsThisPhone: boolean;
+  start(): void;
+  moveHere(): void;
+  stop(): Promise<boolean>;
+  /** resolves true when the server took the change */
+  setState(next: StateChange): Promise<boolean>;
+  wrapup(disposition: Disposition, note: string): Promise<boolean>;
+  /** gives the lease back when idle and stops; for sign-out and change of setup */
+  close(): Promise<void>;
+  tokenRefreshed(accessToken: string): void;
+}
+
+export function useWork(props: {
+  apiUrl: string;
+  session: MobileSession;
+  device: DeviceSnapshot | undefined;
+  /** where this phone remembers the lease it held, so a restart does not call it "another D-Phone" */
+  ownLease: { load(): Promise<string | null>; save(leaseId: string | null): void };
+}): Work {
+  const { apiUrl, session, device, ownLease } = props;
+  const [ownLeaseId, setOwnLeaseId] = useState<string | null>(null);
+  const ownLeaseRef = useRef(ownLease);
+  ownLeaseRef.current = ownLease;
+  const [lease, setLease] = useState<WorkSessionState>({ phase: 'idle' });
+  const [snapshot, setSnapshot] = useState<AgentSnapshot>();
+  const [reasons, setReasons] = useState<NotReadyReason[]>([]);
+  const [error, setError] = useState<string>();
+  const [pending, setPending] = useState(false);
+  const link = useRef<LeaseLink | undefined>(undefined);
+  const api = useRef<AgentApi | undefined>(undefined);
+  const busy = useRef(false);
+  const attachedFor = useRef<string | undefined>(undefined);
+  const [attachTry, setAttachTry] = useState(0);
+  /** answers to older reads are dropped, so a slow read cannot bring back a state that has moved on */
+  const readSeq = useRef(0);
+  const wrapupCommand = useRef<{ interactionId: string; commandId: string } | undefined>(undefined);
+
+  busy.current =
+    (device !== undefined && device.call !== 'IDLE') ||
+    (snapshot?.interaction !== null && snapshot?.interaction !== undefined);
+
+  const read = useCallback(async () => {
+    const current = api.current;
+    if (!current) return;
+    const seq = ++readSeq.current;
+    try {
+      const next = await current.snapshot();
+      if (seq === readSeq.current) setSnapshot(next);
+    } catch {
+      // the next round tries again; the screen keeps the last known state
+    }
+  }, []);
+
+  useEffect(() => {
+    const authorizedFetch = async (url: string, init: RequestInit) => {
+      const token = await session.accessToken();
+      if (!token) throw new AgentApiError(401, 'SIGNED_OUT');
+      return fetch(url, {
+        ...init,
+        headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+    };
+    api.current = createAgentApi({ apiUrl, authorizedFetch });
+    const created = new LeaseLink({
+      apiUrl,
+      authorizedFetch,
+      accessToken: () => session.accessToken(),
+      // React Native's WebSocket has the SocketLike shape; its handler types are just narrower
+      openSocket: (url) => new WebSocket(url) as unknown as SocketLike,
+      randomId: () => Crypto.randomUUID(),
+      busy: () => busy.current,
+      onState: setLease,
+      onEvent: () => void read(),
+    });
+    link.current = created;
+    created.start();
+    return () => {
+      created.stop();
+      if (link.current === created) link.current = undefined;
+      api.current = undefined;
+    };
+  }, [apiUrl, session, read]);
+
+  const held = lease.phase === 'held' ? lease.lease.leaseId : undefined;
+
+  useEffect(() => {
+    void ownLeaseRef.current.load().then(setOwnLeaseId, () => undefined);
+  }, []);
+  useEffect(() => {
+    // remember the lease while held; forget it once this phone stopped or lost it (the holder is someone else then)
+    if (held) {
+      setOwnLeaseId(held);
+      ownLeaseRef.current.save(held);
+    } else if (lease.phase === 'standby' && lease.holder?.leaseId !== ownLeaseId && ownLeaseId) {
+      setOwnLeaseId(null);
+      ownLeaseRef.current.save(null);
+    }
+  }, [held, lease, ownLeaseId]);
+  // a D-Phone lease kept by a call or wrap-up that this app may have left behind when it was closed
+  const leftBusy =
+    lease.phase === 'standby' && lease.holder?.surface === 'dphone' && lease.holder.busy;
+  const watch = held ?? (leftBusy ? 'left-busy' : undefined);
+
+  // while working here (or finishing what was left): the state is read regularly
+  useEffect(() => {
+    if (!held) attachedFor.current = undefined;
+    if (!watch) {
+      readSeq.current += 1;
+      setSnapshot(undefined);
+      return;
+    }
+    readSeq.current += 1;
+    void read();
+    if (held)
+      void api.current
+        ?.notReadyReasons()
+        .then(setReasons)
+        .catch(() => undefined);
+    const timer = setInterval(() => void read(), POLL_MS);
+    return () => clearInterval(timer);
+  }, [held, watch, read]);
+
+  const deviceId = device?.deviceId;
+  const online = device?.connection === 'ONLINE';
+  useEffect(() => {
+    if (!held || !deviceId || !online || attachedFor.current === held) return;
+    attachedFor.current = held;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    api.current?.attachDevice(held, deviceId).then(
+      () => setError(undefined),
+      (failure: unknown) => {
+        attachedFor.current = undefined;
+        const code = failure instanceof AgentApiError ? failure.code : 'REQUEST_FAILED';
+        setError(code);
+        if (code === 'WORK_SESSION_CHANGED') link.current?.lost();
+        // a timeout or a device that is still connecting: try again shortly
+        else retry = setTimeout(() => setAttachTry((value) => value + 1), ATTACH_RETRY_MS);
+      },
+    );
+    return () => {
+      if (retry) clearTimeout(retry);
+    };
+  }, [held, deviceId, online, attachTry]);
+
+  // a call that just ended moves to wrap-up: read it now instead of waiting for the next round
+  const call = device?.call;
+  useEffect(() => {
+    if (held && call === 'IDLE') void read();
+  }, [held, call, read]);
+
+  const act = async (work: () => Promise<void>) => {
+    setPending(true);
+    setError(undefined);
+    try {
+      await work();
+      await read();
+    } catch (failure) {
+      const code = failure instanceof AgentApiError ? failure.code : 'REQUEST_FAILED';
+      setError(code);
+      // the server no longer knows this lease: stop work here instead of failing every action
+      if (code === 'WORK_SESSION_CHANGED') link.current?.lost();
+      throw failure;
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return {
+    lease,
+    snapshot,
+    reasons,
+    error,
+    pending,
+    wrapupDue: watch !== undefined && snapshot?.interaction?.state === 'WRAPUP',
+    holderIsThisPhone:
+      lease.phase === 'standby' && !!ownLeaseId && lease.holder?.leaseId === ownLeaseId,
+    start: () => void link.current?.acquire(),
+    moveHere: () => void link.current?.takeover(),
+    stop: async () => {
+      const released = (await link.current?.release()) ?? false;
+      if (!released && link.current?.leaseId())
+        setError(busy.current ? 'WORK_SESSION_BUSY' : 'STOP_FAILED');
+      return released;
+    },
+    setState: (next) =>
+      act(async () => {
+        if (!held || !api.current) throw new AgentApiError(409, 'WORK_SESSION_CHANGED');
+        await api.current.setState(held, next);
+      }).then(
+        () => true,
+        () => false,
+      ),
+    wrapup: async (disposition, note) => {
+      const interaction = snapshot?.interaction;
+      if (!interaction || !api.current) return false;
+      // one command id per call: a retry after a timeout is the same wrap-up, not a second one
+      if (wrapupCommand.current?.interactionId !== interaction.id)
+        wrapupCommand.current = { interactionId: interaction.id, commandId: Crypto.randomUUID() };
+      const { commandId } = wrapupCommand.current;
+      return act(() =>
+        api.current!.wrapup({
+          interactionId: interaction.id,
+          policy: interaction.wrapupPolicy,
+          disposition,
+          note,
+          commandId,
+        }),
+      ).then(
+        () => true,
+        () => false,
+      );
+    },
+    close: async () => {
+      await link.current?.release().catch(() => false);
+      link.current?.stop();
+    },
+    tokenRefreshed: (accessToken) => link.current?.tokenRefreshed(accessToken),
+  };
+}
