@@ -163,3 +163,12 @@
   border-radius: var(--dc-radius-md);
   background: var(--dc-surface-sunken);
 }
+
+.internal-chat-unread {
+  justify-self: start;
+  padding-inline: var(--dc-space-2);
+  border-radius: var(--dc-radius-sm);
+  color: var(--dc-text-brand-strong);
+  background: var(--dc-surface-selected);
+  font-weight: var(--dc-weight-semibold);
+}

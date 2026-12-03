@@ -191,6 +191,8 @@ model User {
   stateLogs    AgentStateLog[]
   interactions Interaction[]
 
+  internalTeamMessages      InternalTeamMessage[]
+  internalMessageReads      InternalMessageRead[]
   internalMessagesSent     InternalDirectMessage[] @relation("InternalChatSender")
   internalMessagesReceived InternalDirectMessage[] @relation("InternalChatRecipient")
 
@@ -208,6 +210,7 @@ model User {
 }
 
 model Team {
+  internalMessages InternalTeamMessage[]
   managedSkills Skill[]
   id       String  @id @default(uuid()) @db.Uuid
   tenantId String  @map("tenant_id") @db.Uuid
@@ -7839,4 +7842,33 @@ model InternalDirectMessage {
   @@index([tenantId, senderId, createdAt(sort: Desc), clientMessageId(sort: Desc)], map: "ic_dm_sender_history")
   @@index([tenantId, recipientId, createdAt(sort: Desc), clientMessageId(sort: Desc)], map: "ic_dm_recipient_history")
   @@map("ic_direct_messages")
+}
+
+model InternalTeamMessage {
+  tenantId        String   @map("tenant_id") @db.Uuid
+  teamId          String   @map("team_id") @db.Uuid
+  senderId        String   @map("sender_id") @db.Uuid
+  clientMessageId String   @map("client_message_id") @db.Uuid
+  body            String
+  createdAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+
+  sender User @relation(fields: [tenantId, senderId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_team_messages_tenant_id_sender_id_fkey")
+  team Team @relation(fields: [tenantId, teamId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_team_messages_tenant_id_team_id_fkey")
+
+  @@id([tenantId, senderId, clientMessageId])
+  @@index([tenantId, teamId, createdAt(sort: Desc), senderId(sort: Desc), clientMessageId(sort: Desc)], map: "ic_team_message_history")
+  @@map("ic_team_messages")
+}
+
+model InternalMessageRead {
+  tenantId        String @map("tenant_id") @db.Uuid
+  userId          String @map("user_id") @db.Uuid
+  teamMessage     Boolean @map("team_message")
+  senderId        String @map("sender_id") @db.Uuid
+  clientMessageId String @map("client_message_id") @db.Uuid
+
+  reader User @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_message_reads_tenant_id_user_id_fkey")
+
+  @@id([tenantId, userId, teamMessage, senderId, clientMessageId])
+  @@map("ic_message_reads")
 }

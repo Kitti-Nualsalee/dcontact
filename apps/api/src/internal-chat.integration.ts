@@ -21,6 +21,8 @@ test(
     const tenantId = randomUUID();
     const otherTenant = randomUUID();
     const disabledTenant = randomUUID();
+    const teamIds = [randomUUID(), randomUUID()] as const;
+    const [supportTeam, otherTeam] = teamIds;
     const [alice, bob, coworker, stranger, disabled] = Array.from({ length: 5 }, () =>
       randomUUID(),
     ) as [string, string, string, string, string];
@@ -49,6 +51,7 @@ test(
           },
         });
       }
+      for (const id of teamIds) await owner.team.create({ data: { id, name: id, tenantId } });
       await owner.user.createMany({
         data: users.map((id, index) => ({
           id,
@@ -56,6 +59,7 @@ test(
           email: `${id}@example.test`,
           displayName: ['Alice Chat', 'Bob Chat', 'Coworker', 'Stranger', 'Disabled'][index]!,
           passwordHash: 'fixture',
+          teamId: index < 2 ? supportTeam : index === 2 ? otherTeam : null,
         })),
       });
       const controller = new InternalChatController(app);
@@ -87,6 +91,67 @@ test(
       );
       assert.deepEqual((await controller.history(request(bob), alice)).messages, [first]);
       assert.deepEqual((await controller.history(request(coworker), alice)).messages, []);
+      assert.deepEqual(await controller.conversations(request(bob)), [
+        { id: alice, displayName: 'Alice Chat', unread: 1 },
+      ]);
+      await controller.markDirectRead(request(bob), alice, { messages: [first] });
+      await controller.markDirectRead(request(bob), alice, { messages: [first] });
+      assert.deepEqual(await controller.conversations(request(bob)), [
+        { id: alice, displayName: 'Alice Chat', unread: 0 },
+      ]);
+      const missed = await controller.send(request(alice), bob, {
+        id: randomUUID(),
+        body: 'Still unread',
+      });
+      assert.notEqual(missed.id, first.id);
+      assert.deepEqual(await controller.conversations(request(bob)), [
+        { id: alice, displayName: 'Alice Chat', unread: 1 },
+      ]);
+
+      const teamDraft = { id: randomUUID(), body: 'Team message' };
+      const [teamFirst, teamRetry] = await Promise.all([
+        controller.teamSend(request(alice), supportTeam, teamDraft),
+        controller.teamSend(request(alice), supportTeam, teamDraft),
+      ]);
+      assert.deepEqual(teamRetry, teamFirst);
+      assert.deepEqual(await controller.teams(request(bob)), [
+        { id: supportTeam, displayName: supportTeam, unread: 1 },
+      ]);
+      assert.deepEqual((await controller.teamHistory(request(bob), supportTeam)).messages, [
+        { ...teamFirst, senderName: 'Alice Chat' },
+      ]);
+      for (const outsider of [request(coworker), request(stranger, otherTenant)]) {
+        await assert.rejects(
+          async () => controller.teamHistory(outsider, supportTeam),
+          status(404),
+        );
+        await assert.rejects(
+          async () => controller.teamSend(outsider, supportTeam, teamDraft),
+          status(404),
+        );
+      }
+      await controller.markTeamRead(request(bob), supportTeam, { messages: [teamFirst] });
+      assert.deepEqual(await controller.teams(request(bob)), [
+        { id: supportTeam, displayName: supportTeam, unread: 0 },
+      ]);
+      await owner.user.update({ where: { id: bob }, data: { teamId: otherTeam } });
+      await assert.rejects(
+        async () => controller.teamHistory(request(bob), supportTeam),
+        status(404),
+      );
+      await assert.rejects(
+        async () => controller.markTeamRead(request(bob), supportTeam, { messages: [teamFirst] }),
+        status(404),
+      );
+      assert.deepEqual(await controller.teams(request(bob)), [
+        { id: otherTeam, displayName: otherTeam, unread: 0 },
+      ]);
+      const formerRoomMessages = await withTenantDatabaseTransaction(app, tenantId, async (tx) => {
+        await tx.$queryRaw`SELECT set_config('app.chat_user_id', ${bob}, true)`;
+        return tx.internalTeamMessage.count({ where: { teamId: supportTeam } });
+      });
+      assert.equal(formerRoomMessages, 0);
+
       const visible = (actor: string, tenant = tenantId) =>
         withTenantDatabaseTransaction(app, tenant, async (tx) => {
           await tx.$queryRaw`SELECT set_config('app.chat_user_id', ${actor}, true)`;
@@ -94,15 +159,18 @@ test(
         });
       assert.equal(await visible(coworker), 0);
       assert.equal(await visible(alice, otherTenant), 0);
-      assert.equal(await visible(alice), 1);
+      assert.equal(await visible(alice), 2);
       assert.equal(await app.internalDirectMessage.count(), 0);
 
       await owner.user.update({ where: { id: bob }, data: { isActive: false } });
       await assert.rejects(async () => controller.history(request(bob), alice), status(403));
       await assert.rejects(async () => controller.history(request(alice), bob), status(404));
     } finally {
+      await owner.internalMessageRead.deleteMany({ where: { tenantId } });
+      await owner.internalTeamMessage.deleteMany({ where: { tenantId } });
       await owner.internalDirectMessage.deleteMany({ where: { tenantId } });
       await owner.user.deleteMany({ where: { id: { in: users } } });
+      await owner.team.deleteMany({ where: { tenantId, id: { in: [...teamIds] } } });
       await owner.tenantPlanBinding.deleteMany({
         where: { tenantId: { in: [tenantId, otherTenant, disabledTenant] } },
       });

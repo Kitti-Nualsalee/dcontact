@@ -3,8 +3,20 @@ import { useFormatters, useTranslation } from '@d-contact/i18n/react';
 import { Button, SearchField } from '@d-contact/ui-react';
 import './internal-chat.css';
 
-type Person = { id: string; displayName: string; team?: string | null };
-type Message = { id: string; senderId: string; body: string; createdAt: string };
+type Person = {
+  id: string;
+  displayName: string;
+  team?: string | null;
+  isTeam?: boolean;
+  unread?: number;
+};
+type Message = {
+  id: string;
+  senderId: string;
+  senderName?: string;
+  body: string;
+  createdAt: string;
+};
 type Thread = { actorId: string; messages: Message[]; before: string | null };
 type Draft = {
   text: string;
@@ -25,6 +37,8 @@ export function InternalChat({
 }) {
   const { t } = useTranslation('workspace');
   const [people, setPeople] = useState<Person[]>([]);
+  const [teams, setTeams] = useState<Person[]>([]);
+  const [teamsError, setTeamsError] = useState(false);
   const [recent, setRecent] = useState<Person[]>([]);
   const [query, setQuery] = useState('');
   const [peer, setPeer] = useState<Person>();
@@ -61,6 +75,7 @@ export function InternalChat({
         if (controller.signal.aborted) return;
         if (isDenied(error)) {
           setRecent([]);
+          setTeams([]);
           setPeople([]);
           setPeer(undefined);
           setDrafts({});
@@ -72,6 +87,30 @@ export function InternalChat({
     };
     return pollChat(load, controller);
   }, [baseUrl, accessToken, retry, active]);
+
+  const canListTeams = active && (inboxStatus === 'ready' || inboxStatus === 'error');
+  useEffect(() => {
+    if (!canListTeams) return;
+    const controller = new AbortController();
+    return pollChat(async () => {
+      try {
+        const rooms = await request<Person[]>(baseUrl, accessToken, 'teams', controller.signal);
+        if (controller.signal.aborted) return;
+        setTeams(rooms.map((room) => ({ ...room, isTeam: true })));
+        setTeamsError(false);
+        setPeer((current) =>
+          current?.isTeam && !rooms.some((room) => room.id === current.id) ? undefined : current,
+        );
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setTeamsError(true);
+        if (isDenied(error)) {
+          setTeams([]);
+          setPeer((current) => (current?.isTeam ? undefined : current));
+        }
+      }
+    }, controller);
+  }, [baseUrl, accessToken, retry, canListTeams]);
 
   useEffect(() => {
     if (inboxStatus !== 'ready' && inboxStatus !== 'error') return;
@@ -123,9 +162,29 @@ export function InternalChat({
                 <Button onPress={() => setRetry(retry + 1)}>{t('internalChat.retry')}</Button>
               </div>
             )}
+            {teamsError && (
+              <div role="status">
+                <p>{t('internalChat.teamsError')}</p>
+                <Button onPress={() => setRetry(retry + 1)}>{t('internalChat.retry')}</Button>
+              </div>
+            )}
+            {teams.length > 0 && (
+              <>
+                <h2>{t('internalChat.teams')}</h2>
+                <People
+                  people={teams}
+                  selected={peer ? chatKey(peer) : undefined}
+                  onSelect={setPeer}
+                />
+              </>
+            )}
             <h2>{t('internalChat.recent')}</h2>
             {recent.length === 0 && <p>{t('internalChat.empty')}</p>}
-            <People people={recent} selected={peer?.id} onSelect={setPeer} />
+            <People
+              people={recent}
+              selected={peer ? chatKey(peer) : undefined}
+              onSelect={setPeer}
+            />
             <h2>{t('internalChat.people')}</h2>
             <SearchField
               label={t('internalChat.search')}
@@ -133,17 +192,21 @@ export function InternalChat({
               onChange={(value) => setQuery(value.slice(0, 100))}
             />
             {query.trim() && !people.length && !searchError && <p>{t('internalChat.noPeople')}</p>}
-            <People people={people} selected={peer?.id} onSelect={setPeer} />
+            <People
+              people={people}
+              selected={peer ? chatKey(peer) : undefined}
+              onSelect={setPeer}
+            />
           </aside>
           {peer ? (
             <Conversation
-              key={peer.id}
+              key={chatKey(peer)}
               peer={peer}
               baseUrl={baseUrl}
               accessToken={accessToken}
               active={active}
-              draft={drafts[peer.id] ?? EMPTY_DRAFT}
-              onDraftChange={(draft) => updateDraft(peer.id, draft)}
+              draft={drafts[chatKey(peer)] ?? EMPTY_DRAFT}
+              onDraftChange={(draft) => updateDraft(chatKey(peer), draft)}
             />
           ) : (
             <p>{t('internalChat.choose')}</p>
@@ -152,6 +215,10 @@ export function InternalChat({
       )}
     </section>
   );
+}
+
+function chatKey(person: Person) {
+  return `${person.isTeam ? 'team' : 'direct'}:${person.id}`;
 }
 
 function LoadingChat({ label }: { label?: string }) {
@@ -178,16 +245,22 @@ function People({
   selected?: string;
   onSelect: (person: Person) => void;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <ul className="internal-chat-people">
       {people.map((person) => (
         <li key={person.id}>
           <button
             type="button"
-            aria-pressed={person.id === selected}
+            aria-pressed={chatKey(person) === selected}
             onClick={() => onSelect(person)}
           >
             <strong>{person.displayName}</strong>
+            {Boolean(person.unread) && (
+              <span className="internal-chat-unread">
+                {t('internalChat.unread', { count: person.unread })}
+              </span>
+            )}
             {person.team && <span>{person.team}</span>}
           </button>
         </li>
@@ -222,7 +295,7 @@ function Conversation({
   const [status, setStatus] = useState<'ready' | 'loading' | 'error' | 'denied'>('loading');
   const [historyError, setHistoryError] = useState(false);
   const [revision, setRevision] = useState(0);
-  const path = `conversations/${peer.id}`;
+  const path = `${peer.isTeam ? 'teams' : 'conversations'}/${peer.id}`;
 
   useEffect(() => {
     if (!active) return;
@@ -292,6 +365,7 @@ function Conversation({
   }
 
   const messages = thread?.messages;
+  useReadReceipts(active, history, thread, baseUrl, accessToken, path);
   useLayoutEffect(() => {
     const pane = history.current;
     if (!active || !pane || !messages) return;
@@ -337,11 +411,14 @@ function Conversation({
               {status === 'ready' && !messages?.length && <p>{t('internalChat.empty')}</p>}
               <ol aria-live="polite">
                 {messages?.map((message) => (
-                  <li key={`${message.senderId}:${message.id}`}>
+                  <li
+                    key={`${message.senderId}:${message.id}`}
+                    data-message-key={`${message.senderId}:${message.id}`}
+                  >
                     <strong>
                       {message.senderId === thread?.actorId
                         ? t('internalChat.you')
-                        : peer.displayName}
+                        : (message.senderName ?? peer.displayName)}
                     </strong>
                     <time dateTime={message.createdAt}>{format.dateTime(message.createdAt)}</time>
                     <p>{message.body}</p>
@@ -378,6 +455,76 @@ function Conversation({
       )}
     </section>
   );
+}
+
+function useReadReceipts(
+  active: boolean,
+  history: { current: HTMLDivElement | null },
+  thread: Thread | undefined,
+  baseUrl: string,
+  accessToken: () => string | undefined,
+  path: string,
+) {
+  const delivered = useRef(new Set<string>());
+  useEffect(() => {
+    const pane = history.current;
+    if (!active || !pane || !thread) return;
+    const controller = new AbortController();
+    const inView = new Set<string>();
+    let timer: number | undefined;
+    let sending = false;
+
+    const schedule = () => {
+      if (sending || timer !== undefined || document.hidden || !inView.size) return;
+      timer = window.setTimeout(async () => {
+        timer = undefined;
+        if (document.hidden || !inView.size) return;
+        const batch = [...inView].slice(0, 50);
+        const messages = batch.map((key) => {
+          const [senderId, id] = key.split(':');
+          return { senderId, id };
+        });
+        sending = true;
+        try {
+          await request(baseUrl, accessToken, `${path}/read`, controller.signal, { messages });
+          if (controller.signal.aborted) return;
+          for (const key of batch) {
+            delivered.current.add(key);
+            inView.delete(key);
+          }
+        } catch {
+          // Keep the selection eligible for retry after the next history refresh.
+          return;
+        } finally {
+          sending = false;
+        }
+        schedule();
+      }, 150);
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const key = (entry.target as HTMLElement).dataset.messageKey;
+          if (!key || delivered.current.has(key)) continue;
+          if (entry.isIntersecting) inView.add(key);
+          else inView.delete(key);
+        }
+        schedule();
+      },
+      { root: pane },
+    );
+    for (const element of pane.querySelectorAll<HTMLElement>('[data-message-key]')) {
+      if (!element.dataset.messageKey?.startsWith(`${thread.actorId}:`)) observer.observe(element);
+    }
+    document.addEventListener('visibilitychange', schedule);
+    return () => {
+      controller.abort();
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', schedule);
+      window.clearTimeout(timer);
+    };
+  }, [active, history, thread, baseUrl, accessToken, path]);
 }
 
 function isDenied(error: unknown) {
@@ -423,11 +570,15 @@ function pollChat(load: () => Promise<void>, controller: AbortController) {
 }
 
 function appendLatest(current: Thread | undefined, next: Thread): Thread {
-  const last = current?.messages.at(-1);
-  if (!current || !last) return next;
-  const overlap = next.messages.findIndex(
-    (message) => message.senderId === last.senderId && message.id === last.id,
+  if (!current?.messages.length || !next.messages.length) return next;
+  const keyOf = (message: Message) => `${message.senderId}:${message.id}`;
+  const known = new Map(current.messages.map((message) => [keyOf(message), message]));
+  if (!next.messages.some((message) => known.has(keyOf(message)))) return next;
+  const newMessages = next.messages.filter((message) => !known.has(keyOf(message)));
+  const sortKey = (message: Message) => `${message.createdAt}:${keyOf(message)}`;
+  const messages = [...current.messages, ...newMessages].sort((left, right) =>
+    sortKey(left) < sortKey(right) ? -1 : sortKey(left) > sortKey(right) ? 1 : 0,
   );
-  if (overlap < 0) return next;
-  return { ...current, messages: [...current.messages, ...next.messages.slice(overlap + 1)] };
+  const before = messages[0] === current.messages[0] ? current.before : next.before;
+  return { ...next, messages, before };
 }

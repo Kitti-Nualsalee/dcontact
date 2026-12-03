@@ -928,6 +928,9 @@
     "releasedToast": "Gave {{name}} back to the team"
   },
   "internalChat": {
+    "teamsError": "Could not load team rooms.",
+    "teams": "Team rooms",
+    "unread": "{{count}} unread",
     "call": "Customer call",
     "history": "Message history",
     "title": "Internal chat",

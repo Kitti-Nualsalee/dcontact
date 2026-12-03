@@ -84,13 +84,19 @@ export class InternalChatController {
       request,
       (tx, tenantId, actor) =>
         tx.$queryRaw`
-        SELECT u.id, u.display_name AS "displayName"
+        SELECT u.id, u.display_name AS "displayName",
+               recent.unread
         FROM (
-          SELECT CASE WHEN sender_id = ${actor}::uuid THEN recipient_id ELSE sender_id END AS peer,
-                 max(created_at) AS latest
-          FROM ic_direct_messages
-          WHERE tenant_id = ${tenantId}::uuid
-            AND (sender_id = ${actor}::uuid OR recipient_id = ${actor}::uuid)
+          SELECT CASE WHEN m.sender_id = ${actor}::uuid THEN m.recipient_id ELSE m.sender_id END AS peer,
+                 max(m.created_at) AS latest,
+                 count(*) FILTER (WHERE m.recipient_id = ${actor}::uuid
+                   AND r.client_message_id IS NULL)::int AS unread
+          FROM ic_direct_messages m
+          LEFT JOIN ic_message_reads r ON r.tenant_id = m.tenant_id AND r.user_id = ${actor}::uuid
+            AND NOT r.team_message AND r.sender_id = m.sender_id
+            AND r.client_message_id = m.client_message_id
+          WHERE m.tenant_id = ${tenantId}::uuid
+            AND (m.sender_id = ${actor}::uuid OR m.recipient_id = ${actor}::uuid)
           GROUP BY 1
         ) recent
         JOIN users u ON u.tenant_id = ${tenantId}::uuid AND u.id = recent.peer AND u.is_active
@@ -106,42 +112,19 @@ export class InternalChatController {
     @Param('peerId') peerId: string,
     @Query('before') before?: string,
   ) {
-    if (
-      before !== undefined &&
-      (typeof before !== 'string' ||
-        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z_[0-9a-f-]{36}_[0-9a-f-]{36}$/i.test(before))
-    )
-      throw new BadRequestException();
-    const [time, sender, message] = before?.split('_') ?? [];
-    if (
-      before &&
-      (!Number.isFinite(Date.parse(time!)) || !UUID.test(sender!) || !UUID.test(message!))
-    )
-      throw new BadRequestException();
+    const page = historyBoundary(before);
     return this.run(request, async (tx, tenantId, actor) => {
       await requirePeer(tx, tenantId, actor, peerId);
-      const page = before
-        ? Prisma.sql`AND (created_at, sender_id, client_message_id) < (${time}::timestamptz, ${sender}::uuid, ${message}::uuid)`
-        : Prisma.empty;
       const rows = await tx.$queryRaw<Message[]>`
         SELECT sender_id AS "senderId", client_message_id AS "id", body, created_at AS "createdAt"
-        FROM ic_direct_messages
+        FROM ic_direct_messages m
         WHERE tenant_id = ${tenantId}::uuid
           AND ((sender_id = ${actor}::uuid AND recipient_id = ${peerId}::uuid)
             OR (sender_id = ${peerId}::uuid AND recipient_id = ${actor}::uuid))
           ${page}
         ORDER BY created_at DESC, sender_id DESC, client_message_id DESC
         LIMIT ${PAGE_SIZE + 1}`;
-      const messages = rows.slice(0, PAGE_SIZE);
-      const last = messages.at(-1);
-      return {
-        actorId: actor,
-        before:
-          rows.length > PAGE_SIZE && last
-            ? [last.createdAt.toISOString(), last.senderId, last.id].join('_')
-            : null,
-        messages: messages.reverse(),
-      };
+      return historyPage(actor, rows);
     });
   }
 
@@ -151,16 +134,7 @@ export class InternalChatController {
     @Param('peerId') peerId: string,
     @Body() input: { id?: unknown; body?: unknown },
   ) {
-    const id = input?.id;
-    const body = typeof input?.body === 'string' ? input.body.trim() : '';
-    if (
-      typeof id !== 'string' ||
-      !UUID.test(id) ||
-      !body ||
-      body.length > 4000 ||
-      body.includes('\0')
-    )
-      throw new BadRequestException();
+    const { id, body } = parseMessage(input);
     return this.run(request, async (tx, tenantId, actor) => {
       await requirePeer(tx, tenantId, actor, peerId);
       await tx.$executeRaw`
@@ -178,6 +152,137 @@ export class InternalChatController {
       return { id: saved.id, senderId, body, createdAt };
     });
   }
+
+  @Header('Cache-Control', 'no-store')
+  @Get('teams')
+  teams(@Req() request: AuthenticatedGatewayRequest) {
+    return this.run(
+      request,
+      (tx, tenantId, actor) => tx.$queryRaw`
+      SELECT t.id, t.name AS "displayName", (
+        SELECT count(*)::int FROM ic_team_messages m
+        LEFT JOIN ic_message_reads r ON r.tenant_id = m.tenant_id AND r.user_id = ${actor}::uuid
+          AND r.team_message AND r.sender_id = m.sender_id AND r.client_message_id = m.client_message_id
+        WHERE m.tenant_id = t.tenant_id AND m.team_id = t.id AND m.sender_id <> ${actor}::uuid
+          AND r.client_message_id IS NULL
+      ) AS unread
+      FROM users u
+      JOIN teams t ON t.tenant_id = u.tenant_id AND t.id = u.team_id AND t.is_active
+      WHERE u.tenant_id = ${tenantId}::uuid AND u.id = ${actor}::uuid AND u.is_active`,
+    );
+  }
+
+  @Header('Cache-Control', 'no-store')
+  @Get('teams/:teamId')
+  teamHistory(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('teamId') teamId: string,
+    @Query('before') before?: string,
+  ) {
+    const page = historyBoundary(before);
+    return this.run(request, async (tx, tenantId, actor) => {
+      await requireTeam(tx, tenantId, actor, teamId);
+      const rows = await tx.$queryRaw<Message[]>`
+        SELECT m.sender_id AS "senderId", m.client_message_id AS "id",
+               m.body, m.created_at AS "createdAt", u.display_name AS "senderName"
+        FROM ic_team_messages m
+        JOIN users u ON u.tenant_id = m.tenant_id AND u.id = m.sender_id
+        WHERE m.tenant_id = ${tenantId}::uuid AND m.team_id = ${teamId}::uuid
+          ${page}
+        ORDER BY m.created_at DESC, m.sender_id DESC, m.client_message_id DESC
+        LIMIT ${PAGE_SIZE + 1}`;
+      return historyPage(actor, rows);
+    });
+  }
+
+  @Post('teams/:teamId')
+  teamSend(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('teamId') teamId: string,
+    @Body() input: { id?: unknown; body?: unknown },
+  ) {
+    const { id, body } = parseMessage(input);
+    return this.run(request, async (tx, tenantId, actor) => {
+      await requireTeam(tx, tenantId, actor, teamId);
+      await tx.$executeRaw`
+        INSERT INTO ic_team_messages (tenant_id, sender_id, team_id, client_message_id, body)
+        SELECT u.tenant_id, u.id, t.id, ${id}::uuid, ${body}
+        FROM users u
+        JOIN teams t ON t.tenant_id = u.tenant_id AND t.id = u.team_id AND t.is_active
+        WHERE u.tenant_id = ${tenantId}::uuid AND u.id = ${actor}::uuid AND u.is_active
+          AND t.id = ${teamId}::uuid
+        ON CONFLICT (tenant_id, sender_id, client_message_id) DO NOTHING`;
+      const [saved] = await tx.$queryRaw<(Message & { teamId: string })[]>`
+        SELECT sender_id AS "senderId", team_id AS "teamId", client_message_id AS "id",
+               body, created_at AS "createdAt"
+        FROM ic_team_messages
+        WHERE tenant_id = ${tenantId}::uuid AND sender_id = ${actor}::uuid AND client_message_id = ${id}::uuid`;
+      if (!saved) await requireTeam(tx, tenantId, actor, teamId);
+      if (!saved || saved.teamId !== teamId.toLowerCase() || saved.body !== body)
+        throw new ConflictException();
+      const { senderId, createdAt } = saved;
+      return { id: saved.id, senderId, body, createdAt };
+    });
+  }
+
+  @Post('conversations/:peerId/read')
+  markDirectRead(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('peerId') peerId: string,
+    @Body() input: { messages?: unknown },
+  ) {
+    return this.markRead(request, peerId, input?.messages, false);
+  }
+
+  @Post('teams/:teamId/read')
+  markTeamRead(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('teamId') teamId: string,
+    @Body() input: { messages?: unknown },
+  ) {
+    return this.markRead(request, teamId, input?.messages, true);
+  }
+
+  private markRead(
+    request: AuthenticatedGatewayRequest,
+    scope: string,
+    input: unknown,
+    team: boolean,
+  ) {
+    if (
+      !Array.isArray(input) ||
+      input.length === 0 ||
+      input.length > PAGE_SIZE ||
+      input.some(
+        (key) =>
+          typeof key?.id !== 'string' ||
+          !UUID.test(key.id) ||
+          typeof key?.senderId !== 'string' ||
+          !UUID.test(key.senderId),
+      )
+    ) {
+      throw new BadRequestException();
+    }
+    const keys = JSON.stringify(input.map(({ id, senderId }) => ({ id, senderId })));
+    return this.run(request, async (tx, tenantId, actor) => {
+      if (team) await requireTeam(tx, tenantId, actor, scope);
+      else await requirePeer(tx, tenantId, actor, scope);
+      const source = team
+        ? Prisma.sql`ic_team_messages m WHERE m.team_id = ${scope}::uuid`
+        : Prisma.sql`ic_direct_messages m WHERE m.recipient_id = ${actor}::uuid AND m.sender_id = ${scope}::uuid`;
+      await tx.$executeRaw`
+        INSERT INTO ic_message_reads (tenant_id, user_id, team_message, sender_id, client_message_id)
+        SELECT m.tenant_id, ${actor}::uuid, ${team}, m.sender_id, m.client_message_id
+        FROM ${source}
+          AND m.tenant_id = ${tenantId}::uuid AND m.sender_id <> ${actor}::uuid
+          AND EXISTS (
+            SELECT 1 FROM jsonb_to_recordset(${keys}::jsonb) AS seen(id uuid, "senderId" uuid)
+            WHERE seen.id = m.client_message_id AND seen."senderId" = m.sender_id
+          )
+        ON CONFLICT DO NOTHING`;
+      return { ok: true };
+    });
+  }
 }
 
 type Message = { id: string; senderId: string; body: string; createdAt: Date };
@@ -192,6 +297,75 @@ async function requirePeer(
   if (
     !(await tx.user.findFirst({
       where: { id: peer, tenantId, isActive: true },
+      select: { id: true },
+    }))
+  )
+    throw new NotFoundException();
+}
+
+function historyBoundary(before?: string) {
+  if (before === undefined) return Prisma.empty;
+  if (
+    typeof before !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z_[0-9a-f-]{36}_[0-9a-f-]{36}$/i.test(before)
+  )
+    throw new BadRequestException();
+  const [time, sender, message] = before.split('_');
+  if (
+    !time ||
+    !sender ||
+    !message ||
+    !Number.isFinite(Date.parse(time)) ||
+    !UUID.test(sender) ||
+    !UUID.test(message)
+  )
+    throw new BadRequestException();
+  return Prisma.sql`AND (m.created_at, m.sender_id, m.client_message_id) < (${time}::timestamptz, ${sender}::uuid, ${message}::uuid)`;
+}
+
+function historyPage(actorId: string, rows: Message[]) {
+  const messages = rows.slice(0, PAGE_SIZE);
+  const last = messages.at(-1);
+  return {
+    actorId,
+    before:
+      rows.length > PAGE_SIZE && last
+        ? [last.createdAt.toISOString(), last.senderId, last.id].join('_')
+        : null,
+    messages: messages.reverse(),
+  };
+}
+
+function parseMessage(input: { id?: unknown; body?: unknown }) {
+  const id = input?.id;
+  const body = typeof input?.body === 'string' ? input.body.trim() : '';
+  if (
+    typeof id !== 'string' ||
+    !UUID.test(id) ||
+    !body ||
+    body.length > 4000 ||
+    body.includes('\0')
+  )
+    throw new BadRequestException();
+  return { id, body };
+}
+
+async function requireTeam(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  actor: string,
+  teamId: string,
+) {
+  if (
+    !UUID.test(teamId) ||
+    !(await tx.user.findFirst({
+      where: {
+        tenantId,
+        id: actor,
+        isActive: true,
+        teamId,
+        team: { is: { tenantId, isActive: true } },
+      },
       select: { id: true },
     }))
   )
