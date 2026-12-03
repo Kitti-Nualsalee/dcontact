@@ -12,3 +12,4 @@ export {
   coreTimeZoneValid,
 } from './core-settings.js';
 export { coreNameFixtures, coreTimeZoneFixtures } from './core-settings-fixtures.js';
+export * from './outbound-voice';

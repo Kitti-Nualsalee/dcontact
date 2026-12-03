@@ -5,7 +5,7 @@ import type { ManagedVoiceDirectCommand } from '@d-contact/router';
 import {
   FreeSwitchManagedVoiceAdapter,
   type ManagedVoiceEslTransport,
-  readManagedVoiceExternalRoute,
+  readManagedVoiceExternalDialTemplate,
 } from './managed-voice-adapter.js';
 
 const command: ManagedVoiceDirectCommand = {
@@ -607,9 +607,11 @@ function callbackSwitch(blegUuid: string) {
   return { esl, sent, globals };
 }
 
+const tenantSettings = { callerId: '021000004', allowedCountryCodes: ['66'] };
 const externalRoute = {
   dialTemplate: 'sofia/pstn-sim/{number}@192.168.31.206:5060',
-  callerIds: new Map([['test.local', '021000004']]),
+  settings: async (tenantId: string) =>
+    tenantId === command.tenantId ? tenantSettings : undefined,
 };
 
 test('#1126 an outside number leaves through Kamailio with the tenant domain and its caller ID', async () => {
@@ -681,7 +683,9 @@ test('#1126 an outside number without a route or caller ID is rejected before th
   };
   for (const route of [
     undefined,
-    { ...externalRoute, callerIds: new Map([['other.local', '021000004']]) },
+    { ...externalRoute, settings: async () => undefined },
+    // a caller ID that would look like an Agent is never presented
+    { ...externalRoute, settings: async () => ({ ...tenantSettings, callerId: '1234' }) },
   ]) {
     const { esl, sent, globals } = callbackSwitch(callback.blegUuid);
     await assert.rejects(
@@ -701,39 +705,40 @@ test('#1126 an outside number without a route or caller ID is rejected before th
     );
 });
 
-test('#1126 the outside route is read from env: both values or neither', () => {
-  assert.equal(readManagedVoiceExternalRoute({}), undefined);
-  const route = readManagedVoiceExternalRoute({
-    TELEPHONY_EXTERNAL_DIAL_TEMPLATE: 'sofia/pstn-sim/{number}@192.168.31.206:5060',
-    TELEPHONY_EXTERNAL_CALLER_IDS: 'demo.example=021000004, Other.Example=+6621000005',
-  })!;
-  assert.equal(route.dialTemplate, 'sofia/pstn-sim/{number}@192.168.31.206:5060');
-  assert.deepEqual(
-    [...route.callerIds],
-    [
-      ['demo.example', '021000004'],
-      ['other.example', '+6621000005'],
-    ],
+test('#1129 an outside number outside the tenant countries is refused before the Agent rings', async () => {
+  for (const destination of ['+6512345678', '+88212345678']) {
+    const callback: ManagedVoiceDirectCommand = {
+      ...command,
+      type: 'callback.originate',
+      destination,
+      expiresAt: new Date(Date.now() + 20000).toISOString(),
+    };
+    const { esl, sent, globals } = callbackSwitch(callback.blegUuid);
+    await assert.rejects(
+      new FreeSwitchManagedVoiceAdapter(esl, 'fs-test', 'test.local', externalRoute).execute(
+        callback,
+      ),
+      /MANAGED_VOICE_EXTERNAL_NUMBER_NOT_ALLOWED/,
+    );
+    assert.equal(sent.filter((value) => value.startsWith('bgapi originate')).length, 0);
+    assert.equal(globals.size, 0);
+  }
+});
+
+test('#1126 the outside dial template is read from env', () => {
+  assert.equal(readManagedVoiceExternalDialTemplate({}), undefined);
+  assert.equal(
+    readManagedVoiceExternalDialTemplate({
+      TELEPHONY_EXTERNAL_DIAL_TEMPLATE: 'sofia/pstn-sim/{number}@192.168.31.206:5060',
+    }),
+    'sofia/pstn-sim/{number}@192.168.31.206:5060',
   );
-  for (const env of [
-    { TELEPHONY_EXTERNAL_DIAL_TEMPLATE: 'sofia/pstn-sim/{number}@k' },
-    { TELEPHONY_EXTERNAL_CALLER_IDS: 'demo.example=021000004' },
-    {
-      TELEPHONY_EXTERNAL_DIAL_TEMPLATE: 'sofia/pstn-sim/x@k',
-      TELEPHONY_EXTERNAL_CALLER_IDS: 'a=021000004',
-    },
-    {
-      TELEPHONY_EXTERNAL_DIAL_TEMPLATE: 'sofia/pstn-sim/{number}@k &park',
-      TELEPHONY_EXTERNAL_CALLER_IDS: 'a=021000004',
-    },
-    {
-      TELEPHONY_EXTERNAL_DIAL_TEMPLATE: 'sofia/pstn-sim/{number}@k',
-      TELEPHONY_EXTERNAL_CALLER_IDS: 'a=abc',
-    },
-    {
-      TELEPHONY_EXTERNAL_DIAL_TEMPLATE: 'sofia/pstn-sim/{number}@k',
-      TELEPHONY_EXTERNAL_CALLER_IDS: 'a=021000004,a=021000005',
-    },
+  for (const value of [
+    'sofia/pstn-sim/x@k',
+    'sofia/pstn-sim/{number}@k &park',
+    '{number},{number}',
   ])
-    assert.throws(() => readManagedVoiceExternalRoute(env));
+    assert.throws(() =>
+      readManagedVoiceExternalDialTemplate({ TELEPHONY_EXTERNAL_DIAL_TEMPLATE: value }),
+    );
 });

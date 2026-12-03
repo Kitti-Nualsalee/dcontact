@@ -12,6 +12,7 @@ import {
   callbackErrorKey,
   slotInstant,
   suggestedSlot,
+  blockedNumberHint,
   type CallbackErrorKey,
 } from './callback-model.js';
 import { CallbackSkeleton, SlotFields, useCallbackWhen } from './callback-list.js';
@@ -204,7 +205,9 @@ export function CallbackSchedulePanel({
         </p>
       ) : blockedReason === 'noNumber' ? (
         <p className="aw-case-banner" data-tone="attention" role="status">
-          {options?.numbers.length ? t('callback.numberNotDialable') : t('callback.numberNone')}
+          {options?.numbers.length
+            ? t(`callback.${blockedNumberHint(options.numbers)}`)
+            : t('callback.numberNone')}
         </p>
       ) : null}
       {load.status === 'failed' && load.error !== 'contactRequired' ? (
@@ -238,7 +241,9 @@ export function CallbackSchedulePanel({
               isDisabled: !number.dialable,
             }))}
             description={
-              options.numbers.length > dialable.length ? t('callback.numberNotDialable') : undefined
+              options.numbers.length > dialable.length
+                ? t(`callback.${blockedNumberHint(options.numbers)}`)
+                : undefined
             }
           />
           <SlotFields

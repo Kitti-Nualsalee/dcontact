@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { ManagedVoiceDirectCommand, ManagedVoiceDirectPort } from '@d-contact/router';
+import {
+  isOutboundCallerId,
+  OUTBOUND_EXTERNAL_NUMBER,
+  outboundNumberDecision,
+} from '@d-contact/shared';
 
 export interface ManagedVoiceEslTransport {
   request(command: string): Promise<string>;
@@ -25,57 +30,35 @@ export type ManagedVoiceSipDomainResolver = (
 
 const sipDomainPattern = /^[A-Za-z0-9.-]{1,253}$/;
 const internalNumber = /^1[0-9]{3}$/;
-/** #1126: the same shapes as the Dialer and Router: a Thai national number or E.164 with `+` */
-const externalNumber = /^(?:0[1-9][0-9]{7,8}|\+[1-9][0-9]{7,14})$/;
-/**
- * the caller ID a tenant presents on an outside call; Kamailio checks the tenant owns it (ADR-038). Never an
- * internal `1xxx`: the normalizer would take the customer leg for an Agent dialling out and drop its events
- */
-const callerIdPattern = /^(?!1[0-9]{3}$)\+?[0-9]{3,20}$/;
 /** a FreeSWITCH dial string with `{number}`, e.g. `sofia/pstn-sim/{number}@192.168.31.206:5060` */
 const dialTemplatePattern = /^[A-Za-z0-9_./:@-]*\{number\}[A-Za-z0-9_./:@-]*$/;
 
+/** #1129: a tenant's outside dialing as the platform operator set it; undefined = off or no caller ID */
+export type ManagedVoiceOutboundSettings = (
+  tenantId: string,
+) => Promise<{ callerId: string; allowedCountryCodes: readonly string[] } | undefined>;
+
 /**
  * #1126: how an outside number leaves the switch: through Kamailio (ADR-038), never straight to a carrier.
- * Kamailio picks the trunk from the caller ID, so each tenant needs the number it presents
+ * Kamailio picks the trunk from the caller ID, so each tenant needs the number it presents (#1129: set per
+ * tenant by the platform operator)
  */
 export interface ManagedVoiceExternalRoute {
   /** dial string of the Kamailio route with `{number}` for the customer's number */
   dialTemplate: string;
-  /** SIP domain of a tenant → the number it presents (one of its numbers in the voice edge) */
-  callerIds: ReadonlyMap<string, string>;
+  settings: ManagedVoiceOutboundSettings;
 }
 
 /**
- * Reads TELEPHONY_EXTERNAL_DIAL_TEMPLATE and TELEPHONY_EXTERNAL_CALLER_IDS (`domain=number,domain=number`).
- * Neither set = no outside route (outside numbers are rejected); only one of them set is a configuration error
+ * Reads TELEPHONY_EXTERNAL_DIAL_TEMPLATE; unset = no outside route (outside numbers are rejected).
+ * The caller ID per tenant is data since #1129 (TELEPHONY_EXTERNAL_CALLER_IDS is no longer read)
  */
-export function readManagedVoiceExternalRoute(
-  env: NodeJS.ProcessEnv,
-): ManagedVoiceExternalRoute | undefined {
+export function readManagedVoiceExternalDialTemplate(env: NodeJS.ProcessEnv): string | undefined {
   const dialTemplate = env.TELEPHONY_EXTERNAL_DIAL_TEMPLATE?.trim() ?? '';
-  const callerIdList = env.TELEPHONY_EXTERNAL_CALLER_IDS?.trim() ?? '';
-  if (!dialTemplate && !callerIdList) return undefined;
+  if (!dialTemplate) return undefined;
   if (!dialTemplatePattern.test(dialTemplate))
     throw new Error('TELEPHONY_EXTERNAL_DIAL_TEMPLATE must be a dial string with one {number}');
-  const callerIds = new Map<string, string>();
-  for (const entry of callerIdList.split(',').map((value) => value.trim())) {
-    const [domain, number, extra] = entry.split('=').map((value) => value.trim());
-    if (
-      extra !== undefined ||
-      !domain ||
-      !sipDomainPattern.test(domain) ||
-      !number ||
-      !callerIdPattern.test(number) ||
-      callerIds.has(domain)
-    )
-      throw new Error(
-        'TELEPHONY_EXTERNAL_CALLER_IDS must be domain=number pairs separated by commas',
-      );
-    // SIP domains are lowercase in the voice edge and Kamailio; compare them that way
-    callerIds.set(domain.toLowerCase(), number);
-  }
-  return { dialTemplate, callerIds };
+  return dialTemplate;
 }
 /** US ringback (`us-ring` in vars.xml) with the commas escaped for an originate `{}` variable list */
 export const AGENT_RINGBACK = '%(2000\\,4000\\,440\\,480)';
@@ -93,11 +76,7 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     if (
       !/^[A-Za-z0-9_.-]{1,128}$/.test(nodeId) ||
       (typeof sipDomain === 'string' && !sipDomainPattern.test(sipDomain)) ||
-      (externalRoute !== undefined &&
-        (!dialTemplatePattern.test(externalRoute.dialTemplate) ||
-          [...externalRoute.callerIds].some(
-            ([domain, number]) => !sipDomainPattern.test(domain) || !callerIdPattern.test(number),
-          )))
+      (externalRoute !== undefined && !dialTemplatePattern.test(externalRoute.dialTemplate))
     )
       throw new Error('MANAGED_VOICE_INVALID_CONFIGURATION');
   }
@@ -397,7 +376,7 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       !/^[0-9]{4,6}$/.test(command.agentExtension ?? '') ||
       !(
         internalNumber.test(command.destination ?? '') ||
-        externalNumber.test(command.destination ?? '')
+        OUTBOUND_EXTERNAL_NUMBER.test(command.destination ?? '')
       ) ||
       !command.expiresAt ||
       !Number.isFinite(Date.parse(command.expiresAt))
@@ -421,11 +400,20 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     if (remaining <= 0) return { confirmed: false };
     const sipDomain = await this.tenantSipDomain(command.tenantId, 'originate');
     const external = !internalNumber.test(command.destination!);
-    const callerId = external
-      ? this.externalRoute?.callerIds.get(sipDomain.toLowerCase())
-      : undefined;
-    // checked before the marker: a tenant without a route never rings its Agent for a call that cannot connect
-    if (external && !callerId) throw new Error('MANAGED_VOICE_EXTERNAL_ROUTE_UNAVAILABLE');
+    const outbound =
+      external && this.externalRoute
+        ? await this.externalRoute.settings(command.tenantId)
+        : undefined;
+    const callerId = outbound?.callerId;
+    // checked before the marker: a tenant without a route never rings its Agent for a call that cannot connect.
+    // The Dialer checked the same rules; this catches settings changed since (#1129)
+    if (external && (!outbound || !isOutboundCallerId(outbound.callerId)))
+      throw new Error('MANAGED_VOICE_EXTERNAL_ROUTE_UNAVAILABLE');
+    if (
+      external &&
+      outboundNumberDecision(command.destination!, outbound!.allowedCountryCodes) !== 'ALLOWED'
+    )
+      throw new Error('MANAGED_VOICE_EXTERNAL_NUMBER_NOT_ALLOWED');
     const marker = await this.global(this.marker(command));
     if (marker !== '_undef_' && marker !== '') {
       if (marker !== this.fingerprint(command))

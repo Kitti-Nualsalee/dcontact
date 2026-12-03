@@ -47,3 +47,19 @@ test('only internal numbers are offered and a record in a call waits', () => {
   assert.equal(inCall(record({ status: 'CONNECTED' })), true);
   assert.equal(inCall(null), false);
 });
+
+test('#1129 a record whose numbers are all blocked says why', async () => {
+  const { noDialableKey } = await import('./preview-model.js');
+  const blocked = (blockedReason: 'EXTERNAL_DIALING_DISABLED' | 'NUMBER_NOT_ALLOWED' | null) =>
+    record({
+      numbers: [{ identityId: 'n1', value: '0812345678', dialable: false, blockedReason }],
+    });
+  assert.equal(noDialableKey(blocked('EXTERNAL_DIALING_DISABLED')), 'noDialableExternalDisabled');
+  assert.equal(noDialableKey(blocked('NUMBER_NOT_ALLOWED')), 'noDialableNotAllowed');
+  assert.equal(noDialableKey(blocked(null)), 'noDialable');
+  assert.equal(
+    previewErrorKey(new PreviewApiError(409, 'EXTERNAL_DIALING_DISABLED')),
+    'externalDisabled',
+  );
+  assert.equal(previewErrorKey(new PreviewApiError(400, 'NUMBER_NOT_ALLOWED')), 'numberNotAllowed');
+});

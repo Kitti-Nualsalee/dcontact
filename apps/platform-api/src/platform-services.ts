@@ -9,6 +9,7 @@ import {
   PlatformQueries,
   ProvisioningControlRepository,
   ProvisioningRequestEditor,
+  TenantOutboundVoiceSettingsService,
 } from '@d-contact/platform-control';
 import type { PlatformServices } from './provisioning.controller.js';
 
@@ -22,6 +23,7 @@ export function createPlatformServices(
     intake: new OperatorCommandIntake(database, clock),
     editor: new ProvisioningRequestEditor(database, clock),
     catalog: new PlatformCatalog(database),
+    outboundVoice: new TenantOutboundVoiceSettingsService(database),
     repository: new ProvisioningControlRepository(database, {
       sipBaseDomain: options.sipBaseDomain,
       ...clock,

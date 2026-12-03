@@ -12,6 +12,10 @@ export class CallbackApiError extends AgentApiError {
 }
 
 /** #1061: agent-scheduled callbacks — the calls behind `/api/v1/workspace/agent/callbacks`. */
+/** #1129 */
+export type NumberBlockedReason =
+  'NUMBER_NOT_DIALABLE' | 'EXTERNAL_DIALING_DISABLED' | 'NUMBER_NOT_ALLOWED';
+
 export interface AgentCallback {
   id: string;
   version: number;
@@ -42,7 +46,13 @@ export interface CallbackOptions {
   interactionId: string;
   contactId: string;
   contactName: string | null;
-  numbers: { identityId: string; value: string; dialable: boolean }[];
+  numbers: {
+    identityId: string;
+    value: string;
+    dialable: boolean;
+    /** #1129: why the number cannot be dialled; null (or absent from an older API) when it can */
+    blockedReason?: NumberBlockedReason | null;
+  }[];
   queue: { id: string; name: string } | null;
   existingCallbackId: string | null;
 }

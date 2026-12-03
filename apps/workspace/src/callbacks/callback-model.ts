@@ -65,6 +65,8 @@ export type CallbackErrorKey =
   | 'notReady'
   | 'voiceDown'
   | 'invalidTime'
+  | 'externalDisabled'
+  | 'numberNotAllowed'
   | 'failed';
 
 /** maps an API error to the message the Agent sees; `retry` = the same command may be sent again */
@@ -76,6 +78,10 @@ export function callbackErrorKey(error: unknown): { key: CallbackErrorKey; retry
     case 'NUMBER_NOT_DIALABLE':
     case 'NUMBER_NOT_FOUND':
       return { key: 'notDialable', retry: false };
+    case 'EXTERNAL_DIALING_DISABLED':
+      return { key: 'externalDisabled', retry: false };
+    case 'NUMBER_NOT_ALLOWED':
+      return { key: 'numberNotAllowed', retry: false };
     case 'NO_VOICE_QUEUE':
       return { key: 'noVoiceQueue', retry: false };
     case 'GOVERNANCE_BLOCKED':
@@ -149,4 +155,19 @@ export function slotProblemKey(problem: SlotProblem) {
       tooFar: 'callback.timeTooFar',
     } as const
   )[problem];
+}
+
+/**
+ * #1129: the hint under the numbers when some cannot be dialled: the organisation has not turned on outside calls,
+ * a number is outside the allowed countries, or (otherwise) only internal numbers can be dialled
+ */
+export function blockedNumberHint(
+  numbers: readonly { dialable: boolean; blockedReason?: string | null }[],
+): 'numberNotDialable' | 'numberExternalDisabled' | 'numberNotAllowed' {
+  const reasons = numbers
+    .filter((number) => !number.dialable)
+    .map((number) => number.blockedReason);
+  if (reasons.includes('EXTERNAL_DIALING_DISABLED')) return 'numberExternalDisabled';
+  if (reasons.includes('NUMBER_NOT_ALLOWED')) return 'numberNotAllowed';
+  return 'numberNotDialable';
 }

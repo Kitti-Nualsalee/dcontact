@@ -111,18 +111,26 @@ Asterisk บน VM data (`192.168.31.208`) เป็น "ผู้ให้บ�
   เบอร์อื่นเข้าคิว `customers` ที่ดังทุกเครื่องและรับเอง ถ้าไม่มีเครื่อง register เลย Asterisk รับเองแล้วส่งเสียงกลับ (echo)
 - `+66…` ถูกแปลงเป็น `0…` ก่อนหาเครื่อง
 
-ให้ Callback และ Outbound Preview โทรเบอร์ภายนอกได้ ต้องเพิ่มใน `solo.env` แล้วรัน `app` (ต้องเป็น build ที่มี #1126 และ migration `20261208090000_external_dialing`):
+ให้ Callback และ Outbound Preview โทรเบอร์ภายนอกได้ ต้องมีสองชั้น:
 
-```bash
-VOICE_EXTERNAL_DIALING=on
-TELEPHONY_EXTERNAL_DIAL_TEMPLATE=sofia/pstn-sim/{number}@192.168.31.206:5060
-TELEPHONY_EXTERNAL_CALLER_IDS=dcontact.local=021000011
-```
+1. deployment: ใน `solo.env` แล้วรัน `app`
 
-- `VOICE_EXTERNAL_DIALING` (API) ทำให้เบอร์ `0xxxxxxxx` (9–10 หลัก) และ `+E.164` โทรได้ นอกจาก `1xxx`; Contact Governance (DNC, consent, เวลาโทร) ยังถูกถามทุกสาย
-- Telephony ส่งขาลูกค้าผ่าน profile `pstn-sim` ไป Kamailio พร้อม `X-DContact-Domain` และ caller ID ของ tenant;
-  Kamailio ตรวจว่า caller ID เป็นเบอร์ของ tenant และเลือก trunk ที่เบอร์นั้นผูกไว้ (`sim-carrier` → Asterisk)
-- tenant ที่ไม่มี caller ID ใน `TELEPHONY_EXTERNAL_CALLER_IDS` โทรเบอร์ภายนอกไม่ได้ (Telephony ปฏิเสธก่อน D-Phone ของ Agent ดัง)
+   ```bash
+   VOICE_EXTERNAL_DIALING=on
+   TELEPHONY_EXTERNAL_DIAL_TEMPLATE=sofia/pstn-sim/{number}@192.168.31.206:5060
+   ```
+
+2. tenant (#1129): platform operator เปิดใน Platform Console → รายการ tenant → **โทรออกเบอร์นอก** ของ tenant นั้น
+   ใส่เบอร์ที่โชว์ (ของ tenant `demo` คือ `021000011`), ประเทศที่โทรได้ (ค่าเริ่มต้น `66`) และเหตุผล ทุกครั้งที่บันทึกเกิด revision ใหม่และเก็บประวัติ
+
+- `VOICE_EXTERNAL_DIALING` (API) เป็นสวิตช์ของทั้ง deployment; tenant ที่ operator ยังไม่เปิด (หรือไม่มีเบอร์โชว์) เห็นใน Workspace ว่า
+  "องค์กรยังไม่เปิดให้โทรเบอร์ภายนอก" และ D-Phone ของ Agent ไม่ดัง
+- เบอร์ `0…` นับเป็นประเทศ 66; `+E.164` ต้องอยู่ในประเทศที่ tenant อนุญาต และเบอร์ดาวเทียม/เครือข่ายระหว่างประเทศ/ค่าบริการสูง
+  (`+800`, `+808`, `+870`, `+878`, `+881`–`+883`, `+888`, `+979`, `+991`) ถูกกันเสมอ ทั้งใน Dialer และ Telephony
+- Contact Governance (DNC, consent, เวลาโทร) ยังถูกถามทุกสาย
+- Telephony ส่งขาลูกค้าผ่าน profile `pstn-sim` ไป Kamailio พร้อม `X-DContact-Domain` และเบอร์โชว์ของ tenant (อ่านจากตาราง cache 30 วินาที);
+  Kamailio ตรวจว่าเบอร์โชว์เป็นของ tenant และเลือก trunk ที่เบอร์นั้นผูกไว้ (`sim-carrier` → Asterisk) เบอร์ที่ไม่ได้อยู่ในตาราง `number` ของ voice edge จึงโทรออกไม่ได้
+- `TELEPHONY_EXTERNAL_CALLER_IDS` (#1126) เลิกใช้แล้วตั้งแต่ #1129 ลบออกจาก `solo.env` ได้
 - ทดลองเส้นทางเสียงโดยไม่ผ่านแอป (บน VM voice):
   `fs_cli -x "originate {sip_h_X-DContact-Domain=dcontact.local,origination_caller_id_number=021000011}sofia/pstn-sim/0810000001@192.168.31.206:5060 &echo"`
 
