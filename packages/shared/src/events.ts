@@ -26,6 +26,8 @@ export const KAFKA_TOPICS = {
   QM_JOBS: 'dc.qm.jobs',
   /** QM results for API/WebSocket fan-out (key = tenantId) */
   QM_EVENTS: 'dc.qm.events',
+  /** Private chat invalidations for workspace sessions. */
+  COLLAB_EVENTS: 'dc.collab.events',
   /**
    * events from the customer's business systems → journey engine (key = contactRef)
    * enters through `POST /api/v1/events` and is deduped by (tenantId, source, eventId) before being placed on the topic

@@ -114,3 +114,26 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+.area {
+  position: relative;
+}
+
+.badge {
+  position: absolute;
+  inset-block-start: var(--dc-space-1);
+  inset-inline-end: var(--dc-space-1);
+  min-inline-size: var(--dc-space-4);
+  padding-inline: var(--dc-space-1);
+  border-radius: var(--dc-radius-pill);
+  background: var(--dc-surface-raised);
+  color: var(--dc-text-brand-strong);
+  font-size: var(--dc-text-2xs);
+  font-weight: var(--dc-weight-semibold);
+  text-align: center;
+}
+
+.area[aria-current='page'] .badge {
+  background: var(--dc-surface-brand);
+  color: var(--dc-text-on-brand);
+}

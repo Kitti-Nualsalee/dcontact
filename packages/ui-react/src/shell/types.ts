@@ -44,5 +44,6 @@ export interface ShellArea {
   label: string;
   href: string;
   external: boolean;
+  badge?: { text: string; label: string };
   sections: readonly ShellAreaSection[];
 }

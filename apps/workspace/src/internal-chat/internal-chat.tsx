@@ -30,10 +30,12 @@ export function InternalChat({
   baseUrl,
   accessToken,
   active,
+  liveUpdates,
 }: {
   baseUrl: string;
   accessToken: () => string | undefined;
   active: boolean;
+  liveUpdates: EventTarget;
 }) {
   const { t } = useTranslation('workspace');
   const [people, setPeople] = useState<Person[]>([]);
@@ -85,32 +87,36 @@ export function InternalChat({
         }
       }
     };
-    return pollChat(load, controller);
-  }, [baseUrl, accessToken, retry, active]);
+    return pollChat(load, controller, liveUpdates);
+  }, [baseUrl, accessToken, retry, active, liveUpdates]);
 
   const canListTeams = active && (inboxStatus === 'ready' || inboxStatus === 'error');
   useEffect(() => {
     if (!canListTeams) return;
     const controller = new AbortController();
-    return pollChat(async () => {
-      try {
-        const rooms = await request<Person[]>(baseUrl, accessToken, 'teams', controller.signal);
-        if (controller.signal.aborted) return;
-        setTeams(rooms.map((room) => ({ ...room, isTeam: true })));
-        setTeamsError(false);
-        setPeer((current) =>
-          current?.isTeam && !rooms.some((room) => room.id === current.id) ? undefined : current,
-        );
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        setTeamsError(true);
-        if (isDenied(error)) {
-          setTeams([]);
-          setPeer((current) => (current?.isTeam ? undefined : current));
+    return pollChat(
+      async () => {
+        try {
+          const rooms = await request<Person[]>(baseUrl, accessToken, 'teams', controller.signal);
+          if (controller.signal.aborted) return;
+          setTeams(rooms.map((room) => ({ ...room, isTeam: true })));
+          setTeamsError(false);
+          setPeer((current) =>
+            current?.isTeam && !rooms.some((room) => room.id === current.id) ? undefined : current,
+          );
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          setTeamsError(true);
+          if (isDenied(error)) {
+            setTeams([]);
+            setPeer((current) => (current?.isTeam ? undefined : current));
+          }
         }
-      }
-    }, controller);
-  }, [baseUrl, accessToken, retry, canListTeams]);
+      },
+      controller,
+      liveUpdates,
+    );
+  }, [baseUrl, accessToken, retry, canListTeams, liveUpdates]);
 
   useEffect(() => {
     if (inboxStatus !== 'ready' && inboxStatus !== 'error') return;
@@ -205,6 +211,7 @@ export function InternalChat({
               baseUrl={baseUrl}
               accessToken={accessToken}
               active={active}
+              liveUpdates={liveUpdates}
               draft={drafts[chatKey(peer)] ?? EMPTY_DRAFT}
               onDraftChange={(draft) => updateDraft(chatKey(peer), draft)}
             />
@@ -274,6 +281,7 @@ function Conversation({
   baseUrl,
   accessToken,
   active,
+  liveUpdates,
   draft,
   onDraftChange,
 }: {
@@ -281,6 +289,7 @@ function Conversation({
   baseUrl: string;
   accessToken: () => string | undefined;
   active: boolean;
+  liveUpdates: EventTarget;
   draft: Draft;
   onDraftChange: (draft: Draft) => void;
 }) {
@@ -316,8 +325,8 @@ function Conversation({
         }
       }
     };
-    return pollChat(load, controller);
-  }, [baseUrl, accessToken, path, revision, active]);
+    return pollChat(load, controller, liveUpdates);
+  }, [baseUrl, accessToken, path, revision, active, liveUpdates]);
 
   async function loadOlder() {
     const before = thread?.before;
@@ -556,15 +565,34 @@ async function request<T>(
   return response.json() as Promise<T>;
 }
 
-function pollChat(load: () => Promise<void>, controller: AbortController) {
+function pollChat(load: () => Promise<void>, controller: AbortController, updates: EventTarget) {
   let timer: number | undefined;
+  let loading = false;
+  let queued = false;
   const tick = async () => {
-    await load();
-    if (!controller.signal.aborted) timer = window.setTimeout(() => void tick(), 5000);
+    window.clearTimeout(timer);
+    if (controller.signal.aborted) return;
+    if (loading) {
+      queued = true;
+      return;
+    }
+    loading = true;
+    try {
+      await load();
+    } finally {
+      loading = false;
+      if (!controller.signal.aborted) {
+        timer = window.setTimeout(wake, queued ? 0 : 5000);
+        queued = false;
+      }
+    }
   };
-  void tick();
+  const wake = () => void tick();
+  updates.addEventListener('changed', wake);
+  wake();
   return () => {
     controller.abort();
+    updates.removeEventListener('changed', wake);
     window.clearTimeout(timer);
   };
 }

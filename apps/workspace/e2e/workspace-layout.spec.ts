@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from './fixtures';
-import type { Page } from '@playwright/test';
+import type { Page, WebSocketRoute } from '@playwright/test';
 import { th } from './catalog';
 import { bothLocales, escapeRegExp } from './locale-match';
 
@@ -209,6 +209,38 @@ test('internal chat acknowledges visible messages in the current team room', asy
     body: 'This earlier message arrived late.',
   });
   await expect(page.getByText(teamMessages[0]!.body)).toBeVisible({ timeout: 8_000 });
+});
+
+test('internal chat refreshes the rail badge outside chat and after reconnecting', async ({
+  page,
+}) => {
+  const sockets: WebSocketRoute[] = [];
+  let count = 0;
+  const change = '{"type":"chat.changed"}';
+  await page.route('**/api/v1/internal-chat/unread', (route) => route.fulfill({ json: { count } }));
+  await page.routeWebSocket('**/api/v1/internal-chat/socket', (socket) => {
+    socket.onMessage((message) => {
+      expect(JSON.parse(message.toString())).toEqual({ accessToken: 'e2e-access-token' });
+      sockets.push(socket);
+      socket.send(change);
+    });
+  });
+  await open(page, null, 'AVAILABLE', chatNavigation);
+  const rail = page.locator('a[data-area="internal-chat"]');
+  await expect.poll(() => sockets.length).toBe(1);
+  count = 2;
+  sockets[0]!.send(change);
+  await expect(rail).toHaveAccessibleName(
+    new RegExp(th('workspace:internalChat.unread', { count: 2 })),
+  );
+  await expect(page.locator('.internal-chat')).toHaveCount(0);
+
+  count = 1;
+  await sockets[0]!.close({ code: 1012 });
+  await expect.poll(() => sockets.length).toBe(2);
+  await expect(rail).toHaveAccessibleName(
+    new RegExp(th('workspace:internalChat.unread', { count: 1 })),
+  );
 });
 
 test('no work → work list · current work · work panel in left-to-right order, and the work panel opens at readiness', async ({

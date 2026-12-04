@@ -11,6 +11,8 @@ datasource db {
 // ─────────────────────────── Tenancy & Users ───────────────────────────
 
 model Tenant {
+  internalChatEvents InternalChatEvent[]
+  internalChatEventReceipts InternalChatEventReceipt[]
   coreCommands TenantCoreCommand[]
   coreAudits TenantCoreConfigAudit[]
   coreProfileRevision TenantCoreProfileRevision?
@@ -7871,4 +7873,32 @@ model InternalMessageRead {
 
   @@id([tenantId, userId, teamMessage, senderId, clientMessageId])
   @@map("ic_message_reads")
+}
+
+model InternalChatEvent {
+  id         String   @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  audience   String
+  audienceId String   @map("audience_id") @db.Uuid
+  eventType  String   @map("event_type")
+  createdAt  DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ic_event_outbox_tenant_id_fkey")
+
+  @@id([tenantId, id])
+  @@index([tenantId, createdAt, id], map: "ic_event_outbox_pending")
+  @@map("ic_event_outbox")
+}
+
+model InternalChatEventReceipt {
+  consumerGroup String   @map("consumer_group")
+  tenantId      String   @map("tenant_id") @db.Uuid
+  eventId       String   @map("event_id")
+  completedAt   DateTime @default(now()) @map("completed_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ic_event_inbox_tenant_id_fkey")
+
+  @@id([consumerGroup, tenantId, eventId])
+  @@index([tenantId, completedAt], map: "ic_event_inbox_expiry")
+  @@map("ic_event_inbox")
 }

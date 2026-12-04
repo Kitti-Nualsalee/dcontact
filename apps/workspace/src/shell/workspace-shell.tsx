@@ -1,3 +1,4 @@
+import { useLiveChat } from '../internal-chat/live-chat.js';
 /**
  * D1.13 (#452): the new Workspace shell behind the tenant-level flag `ui.shell.v2` — no SubNav (D1.2)
  * #651: the rail shows work areas from the Navigation API (`areas`) — Workspace has no submenus yet
@@ -87,6 +88,22 @@ export function WorkspaceShell({
       ),
   });
   const chatInRail = nav.status === 'ready' && nav.apps.some((app) => app.id === 'internal-chat');
+  const { updates, unread } = useLiveChat(chatInRail || showChat, apiBaseUrl, accessToken);
+  const navigationAreas = nav.status === 'ready' ? nav.areas : undefined;
+  const areas =
+    unread > 0
+      ? navigationAreas?.map((area) =>
+          area.id === 'internal-chat'
+            ? {
+                ...area,
+                badge: {
+                  text: unread > 99 ? '99+' : String(unread),
+                  label: workspaceText('internalChat.unread', { count: unread }),
+                },
+              }
+            : area,
+        )
+      : navigationAreas;
   const content = (
     <>
       <div
@@ -101,7 +118,12 @@ export function WorkspaceShell({
       {(showChat || chatVisited) && (
         <div className="internal-chat-surface" hidden={!showChat}>
           <div className="internal-chat-call-slot" ref={setChatCallSlot} />
-          <InternalChat baseUrl={apiBaseUrl} accessToken={accessToken} active={showChat} />
+          <InternalChat
+            baseUrl={apiBaseUrl}
+            accessToken={accessToken}
+            active={showChat}
+            liveUpdates={updates}
+          />
         </div>
       )}
     </>
@@ -167,7 +189,7 @@ export function WorkspaceShell({
           }
           return false;
         }}
-        areas={nav.areas}
+        areas={areas}
         brand={
           <>
             <img src="/d-contact-icon-64.png" alt="" width={24} height={24} />

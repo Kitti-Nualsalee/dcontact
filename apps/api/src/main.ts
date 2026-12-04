@@ -1,3 +1,5 @@
+import { InternalChatWebSocket } from './internal-chat-websocket.js';
+import { startChatEventConsumer, startChatEventRelay } from './internal-chat-events.js';
 import { INTERNAL_CHAT_DATABASE, InternalChatController } from './internal-chat-api.js';
 import { Customer360WorkController, CUSTOMER_360_WORK_AUTH } from './customer-360-work-api.js';
 import { C360WorkAuthService, KeycloakC360TokenIntrospector } from './customer-360-work-auth.js';
@@ -53,6 +55,7 @@ import {
   CachedTenantLifecycleGate,
   WorkspaceSessionHttpAdapter,
   WorkspaceSessionRegistry,
+  toVerifiedWorkspaceIdentity,
   WorkspaceSessionWebSocketAdapter,
 } from '@d-contact/workspace-session';
 import { createWorkspaceSessionHandler } from './workspace-session-api.js';
@@ -100,7 +103,10 @@ import { SCREEN_POP_SERVICE, ScreenPopController } from './screen-pop-api.js';
 import { ClickToCallService } from './click-to-call.js';
 import { CLICK_TO_CALL_SERVICE, ClickToCallController } from './click-to-call-api.js';
 import { WORK_SESSION_LEASES, WorkSessionController } from './work-session-api.js';
-import { attachWorkspaceSessionWebSocket } from './workspace-session-websocket.js';
+import {
+  attachWorkspaceSessionWebSocket,
+  type UpgradeRoute,
+} from './workspace-session-websocket.js';
 import { ManagedVoiceRuntime } from '@d-contact/router';
 import { resolveDeviceHub } from './voice-device-config.js';
 import { VoiceDeviceController, VOICE_DEVICE_STORE } from './voice-device-api.js';
@@ -946,12 +952,18 @@ async function bootstrap(): Promise<void> {
     ],
     exposedHeaders: ['x-correlation-id', 'etag', 'retry-after'],
   });
-  attachWorkspaceSessionWebSocket(
-    app.getHttpServer(),
-    socketAdapter,
-    voiceDeviceHub
-      ? [(request, socket, head) => voiceDeviceHub.upgrade(request, socket, head)]
-      : [],
+  const chatSocket = new InternalChatWebSocket(prisma, async (accessToken) => {
+    const identity = toVerifiedWorkspaceIdentity(await verifier.verifyAccessToken(accessToken));
+    if (!(await tenantLifecycle.isActive(identity.tenantId))) throw new Error('Tenant is inactive');
+    return identity;
+  });
+  const upgrades: UpgradeRoute[] = [chatSocket.upgrade];
+  if (voiceDeviceHub)
+    upgrades.push((request, socket, head) => voiceDeviceHub.upgrade(request, socket, head));
+  attachWorkspaceSessionWebSocket(app.getHttpServer(), socketAdapter, upgrades);
+  startChatEventRelay(prisma);
+  startChatEventConsumer(prisma, (tx, tenantId, audience) =>
+    chatSocket.deliver(tx, tenantId, audience),
   );
   await voiceDeviceHub?.start();
   await createConsumer({

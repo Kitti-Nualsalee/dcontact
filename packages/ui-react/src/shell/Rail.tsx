@@ -69,6 +69,14 @@ export function Rail({
                 >
                   <ShellIcon name={`area-${area.id}`} />
                   <span className={styles.label}>{area.label}</span>
+                  {area.badge && (
+                    <>
+                      <span className={styles.badge} aria-hidden="true">
+                        {area.badge.text}
+                      </span>
+                      <span className={styles.srOnly}>{area.badge.label}</span>
+                    </>
+                  )}
                   {area.external ? (
                     <span className={styles.srOnly}>{t('shell.opensInNewTab')}</span>
                   ) : null}

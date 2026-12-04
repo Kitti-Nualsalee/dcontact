@@ -1,3 +1,4 @@
+import { recordChatEvent } from './internal-chat-events.js';
 import {
   BadRequestException,
   Body,
@@ -106,6 +107,32 @@ export class InternalChatController {
   }
 
   @Header('Cache-Control', 'no-store')
+  @Get('unread')
+  unread(@Req() request: AuthenticatedGatewayRequest) {
+    return this.run(request, async (tx, tenantId, actor) => {
+      const [result] = await tx.$queryRaw<{ count: number }[]>`
+        SELECT count(*)::int AS count FROM (
+          SELECT false AS team_message, m.sender_id, m.client_message_id
+          FROM ic_direct_messages m
+          JOIN users sender ON sender.tenant_id = m.tenant_id AND sender.id = m.sender_id AND sender.is_active
+          WHERE m.tenant_id = ${tenantId}::uuid AND m.recipient_id = ${actor}::uuid
+          UNION ALL
+          SELECT true AS team_message, m.sender_id, m.client_message_id
+          FROM ic_team_messages m
+          JOIN users viewer ON viewer.tenant_id = m.tenant_id AND viewer.id = ${actor}::uuid AND viewer.team_id = m.team_id
+          WHERE m.tenant_id = ${tenantId}::uuid AND m.sender_id <> ${actor}::uuid
+        ) pending
+        WHERE NOT EXISTS (
+          SELECT 1 FROM ic_message_reads r
+          WHERE r.tenant_id = ${tenantId}::uuid AND r.user_id = ${actor}::uuid
+            AND r.team_message = pending.team_message AND r.sender_id = pending.sender_id
+            AND r.client_message_id = pending.client_message_id
+        )`;
+      return { count: result?.count ?? 0 };
+    });
+  }
+
+  @Header('Cache-Control', 'no-store')
   @Get('conversations/:peerId')
   history(
     @Req() request: AuthenticatedGatewayRequest,
@@ -137,7 +164,7 @@ export class InternalChatController {
     const { id, body } = parseMessage(input);
     return this.run(request, async (tx, tenantId, actor) => {
       await requirePeer(tx, tenantId, actor, peerId);
-      await tx.$executeRaw`
+      const inserted = await tx.$executeRaw`
         INSERT INTO ic_direct_messages (tenant_id, sender_id, recipient_id, client_message_id, body)
         VALUES (${tenantId}::uuid, ${actor}::uuid, ${peerId}::uuid, ${id}::uuid, ${body})
         ON CONFLICT (tenant_id, sender_id, client_message_id) DO NOTHING`;
@@ -148,6 +175,16 @@ export class InternalChatController {
         WHERE tenant_id = ${tenantId}::uuid AND sender_id = ${actor}::uuid AND client_message_id = ${id}::uuid`;
       if (!saved || saved.recipientId !== peerId.toLowerCase() || saved.body !== body)
         throw new ConflictException();
+      if (inserted) {
+        await recordChatEvent(tx, tenantId, 'message.sent', {
+          audience: 'user',
+          audienceId: peerId,
+        });
+        await recordChatEvent(tx, tenantId, 'message.sent', {
+          audience: 'user',
+          audienceId: actor,
+        });
+      }
       const { senderId, createdAt } = saved;
       return { id: saved.id, senderId, body, createdAt };
     });
@@ -204,7 +241,7 @@ export class InternalChatController {
     const { id, body } = parseMessage(input);
     return this.run(request, async (tx, tenantId, actor) => {
       await requireTeam(tx, tenantId, actor, teamId);
-      await tx.$executeRaw`
+      const inserted = await tx.$executeRaw`
         INSERT INTO ic_team_messages (tenant_id, sender_id, team_id, client_message_id, body)
         SELECT u.tenant_id, u.id, t.id, ${id}::uuid, ${body}
         FROM users u
@@ -220,6 +257,11 @@ export class InternalChatController {
       if (!saved) await requireTeam(tx, tenantId, actor, teamId);
       if (!saved || saved.teamId !== teamId.toLowerCase() || saved.body !== body)
         throw new ConflictException();
+      if (inserted)
+        await recordChatEvent(tx, tenantId, 'message.sent', {
+          audience: 'team',
+          audienceId: teamId,
+        });
       const { senderId, createdAt } = saved;
       return { id: saved.id, senderId, body, createdAt };
     });
@@ -270,7 +312,7 @@ export class InternalChatController {
       const source = team
         ? Prisma.sql`ic_team_messages m WHERE m.team_id = ${scope}::uuid`
         : Prisma.sql`ic_direct_messages m WHERE m.recipient_id = ${actor}::uuid AND m.sender_id = ${scope}::uuid`;
-      await tx.$executeRaw`
+      const inserted = await tx.$executeRaw`
         INSERT INTO ic_message_reads (tenant_id, user_id, team_message, sender_id, client_message_id)
         SELECT m.tenant_id, ${actor}::uuid, ${team}, m.sender_id, m.client_message_id
         FROM ${source}
@@ -280,6 +322,11 @@ export class InternalChatController {
             WHERE seen.id = m.client_message_id AND seen."senderId" = m.sender_id
           )
         ON CONFLICT DO NOTHING`;
+      if (inserted)
+        await recordChatEvent(tx, tenantId, 'message.read', {
+          audience: 'user',
+          audienceId: actor,
+        });
       return { ok: true };
     });
   }
