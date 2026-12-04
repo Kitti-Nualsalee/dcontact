@@ -1,0 +1,15 @@
+[Unit]
+Description=D-Contact sim customer softphone %i (baresip, auto answer)
+After=network-online.target asterisk.service
+Wants=network-online.target
+
+[Service]
+User=baresip
+Group=baresip
+ExecStart=/usr/bin/baresip -f /var/lib/baresip-sim/%i
+Restart=always
+RestartSec=5
+StandardInput=null
+
+[Install]
+WantedBy=multi-user.target
