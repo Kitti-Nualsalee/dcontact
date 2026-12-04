@@ -6,7 +6,10 @@ import { createProducer, type DcProducer } from '@d-contact/kafka';
 import { publishChatEvents, startChatEventConsumer } from './internal-chat-events.js';
 import { InternalChatWebSocket } from './internal-chat-websocket.js';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import type { InternalChatMedia } from './internal-chat-media.js';
+import { eraseExpiredChatMessages, maintainChatFiles } from './internal-chat-retention.js';
 import { test } from 'node:test';
 import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import { HttpException } from '@nestjs/common';
@@ -177,7 +180,7 @@ test(
       assert.deepEqual(await controller.teams(request(bob)), [
         { id: supportTeam, displayName: supportTeam, unread: 0 },
       ]);
-      assert.deepEqual(await controller.unread(request(bob)), { count: 1 });
+      assert.deepEqual(await controller.unread(request(bob)), { count: 1, attachments: false });
       const delivered: string[] = [];
       const success: DcProducer = {
         async send(topic, event) {
@@ -276,12 +279,134 @@ test(
           await producer?.disconnect();
         }
       }
+      const objects = new Map<string, Uint8Array>();
+      const media: InternalChatMedia = {
+        origin: 'https://media.example.test',
+        async put(key, body) {
+          objects.set(key, body);
+        },
+        async get(key) {
+          const bytes = objects.get(key);
+          if (!bytes) throw new Error('Missing object');
+          return bytes;
+        },
+        async remove(key) {
+          objects.delete(key);
+        },
+        async scan(bytes) {
+          return Buffer.from(bytes).toString() === 'Blocked fixture' ? 'REJECTED' : 'READY';
+        },
+        sign: (subject, expires) =>
+          createHmac('sha256', 'fixture-key').update(`${subject}:${expires}`).digest('hex'),
+      };
+      const fileController = new InternalChatController(app, media);
+      const upload = (value: string, name = 'document.txt') =>
+        Object.assign(Readable.from([Buffer.from(value)]), request(alice), {
+          headers: { 'content-type': 'application/octet-stream', 'x-chat-file-name': name },
+          socket: { remoteAddress: '127.0.0.1' },
+        }) as unknown as AuthenticatedGatewayRequest;
+      await assert.rejects(
+        () => fileController.uploadFile(upload('Text', 'fake.pdf'), 'direct', coworker),
+        status(415),
+      );
+      const clean = await fileController.uploadFile(upload('Project document'), 'direct', coworker);
+      assert.equal(clean.state, 'PENDING_SCAN');
+      await assert.rejects(() => fileController.grantFile(request(alice), clean.id), status(404));
+      const post = { id: randomUUID(), body: '', attachments: [clean.id] };
+      const sent = await fileController.send(request(alice), coworker, post);
+      assert.equal(sent.attachments?.[0]?.id, clean.id);
+      await fileController.send(request(alice), coworker, post);
+      await assert.rejects(
+        () => fileController.send(request(alice), coworker, { ...post, id: randomUUID() }),
+        status(409),
+      );
+      await assert.rejects(
+        () => fileController.grantFile(request(coworker), clean.id),
+        status(404),
+      );
+      await maintainChatFiles(app, media, tenantId);
+      await assert.rejects(() => fileController.grantFile(request(bob), clean.id), status(404));
+      await assert.rejects(
+        () => fileController.grantFile(request(stranger, otherTenant), clean.id),
+        status(404),
+      );
+      const grant = new URL((await fileController.grantFile(request(coworker), clean.id)).url);
+      const download = (userId: string) =>
+        fileController.downloadFile(
+          Object.assign(request(userId), { socket: { remoteAddress: '127.0.0.1' } }),
+          clean.id,
+          grant.searchParams.get('expires')!,
+          grant.searchParams.get('signature')!,
+        );
+      await assert.rejects(() => download(alice), status(404));
+      const response = await download(coworker);
+      const downloaded: Buffer[] = [];
+      for await (const chunk of response.getStream()) downloaded.push(chunk as Buffer);
+      assert.equal(Buffer.concat(downloaded).toString(), 'Project document');
+      const rejected = await fileController.uploadFile(
+        upload('Blocked fixture'),
+        'team',
+        supportTeam,
+      );
+      await fileController.teamSend(request(alice), supportTeam, {
+        id: randomUUID(),
+        body: '',
+        attachments: [rejected.id],
+      });
+      await maintainChatFiles(app, media, tenantId);
+      const room = await fileController.teamHistory(request(alice), supportTeam);
+      assert.equal(
+        room.messages.find((message) =>
+          message.attachments?.some((file) => file.id === rejected.id),
+        )?.attachments?.[0]?.state,
+        'REJECTED',
+      );
+      await assert.rejects(
+        () => fileController.grantFile(request(alice), rejected.id),
+        status(404),
+      );
+
+      const old = new Date(Date.now() - 181 * 86_400_000);
+      await fileController.markDirectRead(request(coworker), alice, {
+        messages: [{ id: post.id, senderId: alice }],
+      });
+      await owner.internalDirectMessage.updateMany({
+        where: { tenantId, clientMessageId: post.id },
+        data: { createdAt: old },
+      });
+      await owner.internalChatAttachment.updateMany({
+        where: { tenantId, id: clean.id },
+        data: { expiresAt: old },
+      });
+      assert.equal(await owner.internalChatAttachmentAudit.count({ where: { tenantId } }), 3);
+      await owner.internalChatAttachmentAudit.updateMany({
+        where: { tenantId, attachmentId: clean.id },
+        data: { createdAt: old },
+      });
+      await eraseExpiredChatMessages(app, tenantId);
+      await maintainChatFiles(app, media, tenantId);
+      assert.equal(
+        await owner.internalDirectMessage.count({ where: { tenantId, clientMessageId: post.id } }),
+        0,
+      );
+      assert.equal(
+        await owner.internalMessageRead.count({ where: { tenantId, clientMessageId: post.id } }),
+        0,
+      );
+      assert.equal(
+        await owner.internalChatAttachment.count({ where: { tenantId, id: clean.id } }),
+        0,
+      );
+      assert.equal(await owner.internalChatAttachmentAudit.count({ where: { tenantId } }), 1);
+      assert.equal(objects.size, 1);
       await owner.user.update({ where: { id: bob }, data: { isActive: false } });
       await assert.rejects(async () => controller.history(request(bob), alice), status(403));
       await assert.rejects(async () => controller.history(request(alice), bob), status(404));
     } finally {
       for (const socket of sockets) socket.terminate();
       await new Promise<void>((resolve) => http.close(() => resolve()));
+      await owner.internalChatAttachmentAudit.deleteMany({ where: { tenantId } });
+      await owner.internalChatAttachment.deleteMany({ where: { tenantId } });
       await owner.internalChatEvent.deleteMany({ where: { tenantId } });
       await owner.$executeRaw`DELETE FROM ic_event_inbox WHERE tenant_id = ${tenantId}::uuid`;
       await owner.internalMessageRead.deleteMany({ where: { tenantId } });

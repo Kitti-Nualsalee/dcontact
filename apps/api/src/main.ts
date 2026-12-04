@@ -1,3 +1,6 @@
+import { INTERNAL_CHAT_MEDIA } from './internal-chat-files.js';
+import { configuredInternalChatMedia } from './internal-chat-media.js';
+import { startInternalChatRetention } from './internal-chat-retention.js';
 import { InternalChatWebSocket } from './internal-chat-websocket.js';
 import { startChatEventConsumer, startChatEventRelay } from './internal-chat-events.js';
 import { INTERNAL_CHAT_DATABASE, InternalChatController } from './internal-chat-api.js';
@@ -305,6 +308,7 @@ function required(name: string): string {
 assertEntrypointProfile('default');
 
 const prisma = new PrismaClient();
+const internalChatMedia = configuredInternalChatMedia();
 const cg5QueryCache = new Cg5QueryCache(
   new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379'),
 );
@@ -834,6 +838,7 @@ class WorkspaceSessionController {
     { provide: TENANT_LOCALE_DATABASE, useValue: prisma },
     { provide: NAVIGATION_DATABASE, useValue: prisma },
     { provide: INTERNAL_CHAT_DATABASE, useValue: prisma },
+    { provide: INTERNAL_CHAT_MEDIA, useValue: internalChatMedia ?? null },
     NAVIGATION_REGISTRY_PROVIDER,
     { provide: CONTACT_GOVERNANCE_DATABASE, useValue: prisma },
     { provide: CG5_QUERY_CACHE, useValue: cg5QueryCache },
@@ -948,6 +953,7 @@ async function bootstrap(): Promise<void> {
       'x-correlation-id',
       'x-work-session-lease-id',
       'idempotency-key',
+      'x-chat-file-name',
       'if-none-match',
     ],
     exposedHeaders: ['x-correlation-id', 'etag', 'retry-after'],
@@ -962,6 +968,7 @@ async function bootstrap(): Promise<void> {
     upgrades.push((request, socket, head) => voiceDeviceHub.upgrade(request, socket, head));
   attachWorkspaceSessionWebSocket(app.getHttpServer(), socketAdapter, upgrades);
   startChatEventRelay(prisma);
+  startInternalChatRetention(prisma, internalChatMedia);
   startChatEventConsumer(prisma, (tx, tenantId, audience) =>
     chatSocket.deliver(tx, tenantId, audience),
   );

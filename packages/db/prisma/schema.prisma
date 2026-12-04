@@ -11,6 +11,8 @@ datasource db {
 // ─────────────────────────── Tenancy & Users ───────────────────────────
 
 model Tenant {
+  internalChatAttachments InternalChatAttachment[]
+  internalChatAttachmentAudits InternalChatAttachmentAudit[]
   internalChatEvents InternalChatEvent[]
   internalChatEventReceipts InternalChatEventReceipt[]
   coreCommands TenantCoreCommand[]
@@ -169,6 +171,7 @@ enum UserRole {
 }
 
 model User {
+  internalChatAttachments InternalChatAttachment[]
   coreInitializedSettings TenantSettings[] @relation("CoreSettingsInitializer")
   coreCommands TenantCoreCommand[]
 
@@ -7901,4 +7904,42 @@ model InternalChatEventReceipt {
   @@id([consumerGroup, tenantId, eventId])
   @@index([tenantId, completedAt], map: "ic_event_inbox_expiry")
   @@map("ic_event_inbox")
+}
+
+model InternalChatAttachment {
+  tenantId      String   @map("tenant_id") @db.Uuid
+  id            String   @db.Uuid
+  uploaderId    String   @map("uploader_id") @db.Uuid
+  teamMessage   Boolean  @map("team_message")
+  scopeId       String   @map("scope_id") @db.Uuid
+  messageId     String?  @map("message_id") @db.Uuid
+  fileName      String   @map("file_name")
+  contentType   String   @map("content_type")
+  sizeBytes     Int      @map("size_bytes")
+  sha256        String
+  state         String
+  scanAttempts  Int      @default(0) @map("scan_attempts")
+  scanAfter     DateTime @default(now()) @map("scan_after") @db.Timestamptz(3)
+  expiresAt     DateTime @default(dbgenerated("CURRENT_TIMESTAMP + INTERVAL '1 day'")) @map("expires_at") @db.Timestamptz(3)
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ic_attachments_tenant_id_fkey")
+  uploader      User     @relation(fields: [tenantId, uploaderId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_attachments_tenant_id_uploader_id_fkey")
+
+  @@id([tenantId, id])
+  @@index([tenantId, teamMessage, scopeId, uploaderId, messageId], map: "ic_attachments_messages")
+  @@index([tenantId, expiresAt], map: "ic_attachments_expiry")
+  @@map("ic_attachments")
+}
+
+model InternalChatAttachmentAudit {
+  tenantId      String   @map("tenant_id") @db.Uuid
+  id            String   @db.Uuid
+  actorId       String   @map("actor_id") @db.Uuid
+  attachmentId  String   @map("attachment_id") @db.Uuid
+  action        String
+  requestIp     String?  @map("request_ip")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ic_attachment_audit_tenant_id_fkey")
+
+  @@id([tenantId, id])
+  @@map("ic_attachment_audit")
 }

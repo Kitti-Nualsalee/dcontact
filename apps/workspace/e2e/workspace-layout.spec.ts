@@ -405,3 +405,73 @@ test('screens narrower than 1200px → panels stack top to bottom', async ({ pag
   expect(middle!.y).toBeLessThan(right!.y);
   await expect(page.getByRole('separator')).toHaveCount(0);
 });
+
+test('internal chat keeps a document draft and enables download after scanning', async ({
+  page,
+}) => {
+  const person = { id: 'agent-peer', displayName: 'Document Peer' };
+  const file = { id: 'file-1', fileName: 'guide.txt', sizeBytes: 8, state: 'PENDING_SCAN' };
+  const pathToDownload = '/api/v1/internal-chat/attachments/file-1/download';
+  let message: Record<string, unknown> | undefined;
+  await page.route('**/api/v1/internal-chat/**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/unread'))
+      return route.fulfill({ json: { count: 0, attachments: true } });
+    if (url.pathname.endsWith('/conversations')) return route.fulfill({ json: [person] });
+    if (url.pathname.endsWith('/attachments/direct/agent-peer')) {
+      expect(request.headers()['x-chat-file-name']).toBe(file.fileName);
+      expect(request.postData()).toBe('contents');
+      return route.fulfill({ json: file });
+    }
+    if (url.pathname.endsWith('/conversations/agent-peer')) {
+      if (request.method() === 'POST') {
+        const payload = request.postDataJSON();
+        expect(payload).toMatchObject({ body: 'Document attached', attachments: [file.id] });
+        message = {
+          id: payload.id,
+          body: payload.body,
+          senderId: 'agent-1000',
+          createdAt: new Date().toISOString(),
+          attachments: [file],
+        };
+      }
+      return route.fulfill({
+        json: { actorId: 'agent-1000', messages: message ? [message] : [], before: null },
+      });
+    }
+    if (url.pathname.endsWith('/grant'))
+      return route.fulfill({ json: { url: new URL(pathToDownload, url).href } });
+    if (url.pathname === pathToDownload)
+      return route.fulfill({ contentType: 'application/octet-stream', body: 'contents' });
+    return route.fulfill({ json: [] });
+  });
+  await open(page, null, 'AVAILABLE', chatNavigation);
+  await page.locator('a[data-area="internal-chat"]').click();
+  await page.getByRole('button', { name: person.displayName }).click();
+  const attach = page.getByRole('button', { name: th('workspace:internalChat.attach') });
+  const chooser = page.waitForEvent('filechooser');
+  await attach.click();
+  await (
+    await chooser
+  ).setFiles({
+    name: file.fileName,
+    mimeType: 'text/plain',
+    buffer: Buffer.from('contents'),
+  });
+  await page
+    .getByLabel(th('workspace:internalChat.message'), { exact: true })
+    .fill('Document attached');
+  await expect(page.getByText(file.fileName)).toBeVisible();
+  await page.getByRole('button', { name: th('workspace:internalChat.send'), exact: true }).click();
+  await expect(page.getByText(th('workspace:internalChat.scanning'))).toBeVisible();
+  const download = page.getByRole('button', {
+    name: th('workspace:internalChat.downloadFile', { name: file.fileName }),
+  });
+  await expect(download).toHaveCount(0);
+  file.state = 'READY';
+  await expect(download).toBeVisible({ timeout: 8_000 });
+  const downloaded = page.waitForEvent('download');
+  await download.click();
+  expect((await downloaded).suggestedFilename()).toBe(file.fileName);
+});

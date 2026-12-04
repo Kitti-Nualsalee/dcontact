@@ -7,9 +7,11 @@ export function useLiveChat(
 ) {
   const [updates] = useState(() => new EventTarget());
   const [unread, setUnread] = useState(0);
+  const [attachmentsEnabled, setAttachmentsEnabled] = useState(false);
   useEffect(() => {
     if (!enabled) {
       setUnread(0);
+      setAttachmentsEnabled(false);
       return;
     }
     const controller = new AbortController();
@@ -26,6 +28,7 @@ export function useLiveChat(
       const token = accessToken();
       if (!token) {
         setUnread(0);
+        setAttachmentsEnabled(false);
         return;
       }
       if (refreshing) {
@@ -41,10 +44,15 @@ export function useLiveChat(
           if (controller.signal.aborted) return;
           if (response.status === 401 || response.status === 403) {
             setUnread(0);
+            setAttachmentsEnabled(false);
             return;
           }
           if (!response.ok) return;
-          const { count } = (await response.json()) as { count?: number };
+          const { count, attachments } = (await response.json()) as {
+            count?: number;
+            attachments?: boolean;
+          };
+          if (!controller.signal.aborted) setAttachmentsEnabled(attachments === true);
           if (
             !controller.signal.aborted &&
             typeof count === 'number' &&
@@ -111,5 +119,5 @@ export function useLiveChat(
       window.clearInterval(fallback);
     };
   }, [enabled, baseUrl, accessToken, updates]);
-  return { updates, unread };
+  return { updates, unread, attachmentsEnabled };
 }

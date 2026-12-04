@@ -10,17 +10,28 @@ type Person = {
   isTeam?: boolean;
   unread?: number;
 };
+type Attachment = {
+  id: string;
+  fileName: string;
+  sizeBytes: number;
+  state: 'PENDING_SCAN' | 'READY' | 'REJECTED';
+};
+type DraftFile = { file: File; attachment?: Attachment };
+const FILE_LIMIT = 20_000_000;
+
 type Message = {
   id: string;
   senderId: string;
   senderName?: string;
   body: string;
   createdAt: string;
+  attachments?: Attachment[];
 };
 type Thread = { actorId: string; messages: Message[]; before: string | null };
 type Draft = {
   text: string;
-  pending?: { id: string; body: string };
+  pending?: { id: string; body: string; attachments: string[] };
+  files?: DraftFile[];
   sending?: boolean;
   error?: boolean;
 };
@@ -31,11 +42,13 @@ export function InternalChat({
   accessToken,
   active,
   liveUpdates,
+  attachmentsEnabled,
 }: {
   baseUrl: string;
   accessToken: () => string | undefined;
   active: boolean;
   liveUpdates: EventTarget;
+  attachmentsEnabled: boolean;
 }) {
   const { t } = useTranslation('workspace');
   const [people, setPeople] = useState<Person[]>([]);
@@ -212,6 +225,7 @@ export function InternalChat({
               accessToken={accessToken}
               active={active}
               liveUpdates={liveUpdates}
+              attachmentsEnabled={attachmentsEnabled}
               draft={drafts[chatKey(peer)] ?? EMPTY_DRAFT}
               onDraftChange={(draft) => updateDraft(chatKey(peer), draft)}
             />
@@ -282,6 +296,7 @@ function Conversation({
   accessToken,
   active,
   liveUpdates,
+  attachmentsEnabled,
   draft,
   onDraftChange,
 }: {
@@ -290,6 +305,7 @@ function Conversation({
   accessToken: () => string | undefined;
   active: boolean;
   liveUpdates: EventTarget;
+  attachmentsEnabled: boolean;
   draft: Draft;
   onDraftChange: (draft: Draft) => void;
 }) {
@@ -298,6 +314,9 @@ function Conversation({
   const format = useFormatters();
   const history = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const [fileError, setFileError] = useState(false);
+  const [downloadError, setDownloadError] = useState(false);
   const stayAtLatest = useRef(true);
   const prependHeight = useRef<number | undefined>(undefined);
   const [paging, setPaging] = useState(false);
@@ -359,17 +378,66 @@ function Conversation({
   async function send(event: FormEvent) {
     event.preventDefault();
     const body = draft.text.trim();
-    if (draft.sending || !body || status === 'denied') return;
-    const next = draft.pending?.body === body ? draft.pending : { id: crypto.randomUUID(), body };
+    const files = (draft.files ?? []).map((entry) => ({ ...entry }));
+    if (
+      draft.sending ||
+      (!attachmentsEnabled && files.length) ||
+      (!body && !files.length) ||
+      status === 'denied'
+    )
+      return;
+    let pending = draft.pending;
     composer.current?.focus({ preventScroll: true });
-    onDraftChange({ ...draft, pending: next, sending: true, error: false });
+    onDraftChange({ ...draft, sending: true, error: false });
     try {
-      await request<Message>(baseUrl, accessToken, path, undefined, next);
+      for (const entry of files) {
+        if (entry.attachment) continue;
+        entry.attachment = await uploadAttachment(baseUrl, accessToken, peer, entry.file);
+        onDraftChange({ ...draft, files: [...files], sending: true, error: false });
+      }
+      const attachments = files.map((entry) => entry.attachment!.id);
+      if (pending?.body !== body || pending.attachments.join(',') !== attachments.join(','))
+        pending = { id: crypto.randomUUID(), body, attachments };
+      await request<Message>(baseUrl, accessToken, path, undefined, pending);
       onDraftChange(EMPTY_DRAFT);
       stayAtLatest.current = true;
       setRevision((value) => value + 1);
     } catch {
-      onDraftChange({ ...draft, pending: next, sending: false, error: true });
+      onDraftChange({ ...draft, files, pending, sending: false, error: true });
+    }
+  }
+
+  function selectFiles(selected: FileList | null) {
+    if (!selected) return;
+    const files = [...(draft.files ?? []), ...Array.from(selected, (file) => ({ file }))];
+    setFileError(
+      files.length > 5 || files.some(({ file }) => !file.size || file.size > FILE_LIMIT),
+    );
+    if (files.length <= 5 && files.every(({ file }) => file.size > 0 && file.size <= FILE_LIMIT))
+      onDraftChange({ ...draft, files });
+    if (picker.current) picker.current.value = '';
+  }
+
+  async function download(file: Attachment) {
+    setDownloadError(false);
+    try {
+      const { url } = await request<{ url: string }>(
+        baseUrl,
+        accessToken,
+        `attachments/${file.id}/grant`,
+      );
+      const token = accessToken();
+      if (!token) throw new Error('Session required');
+      const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+      if (!response.ok) throw response;
+      const object = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = object;
+      link.download = file.fileName;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(object), 1_000);
+    } catch {
+      setDownloadError(true);
     }
   }
 
@@ -430,12 +498,35 @@ function Conversation({
                         : (message.senderName ?? peer.displayName)}
                     </strong>
                     <time dateTime={message.createdAt}>{format.dateTime(message.createdAt)}</time>
-                    <p>{message.body}</p>
+                    {message.body && <p>{message.body}</p>}
+                    {message.attachments?.map((file) => (
+                      <div className="internal-chat-file" key={file.id}>
+                        <span>{file.fileName}</span>
+                        {file.state === 'READY' ? (
+                          <Button
+                            size="sm"
+                            onPress={() => void download(file)}
+                            aria-label={t('internalChat.downloadFile', { name: file.fileName })}
+                          >
+                            {t('internalChat.download')}
+                          </Button>
+                        ) : (
+                          <span>
+                            {t(
+                              file.state === 'PENDING_SCAN'
+                                ? 'internalChat.scanning'
+                                : 'internalChat.fileRejected',
+                            )}
+                          </span>
+                        )}
+                      </div>
+                    ))}
                   </li>
                 ))}
               </ol>
             </div>
           )}
+          {downloadError && <p role="status">{t('internalChat.downloadError')}</p>}
           <form onSubmit={(event) => void send(event)}>
             <label>
               {t('internalChat.message')}
@@ -451,11 +542,63 @@ function Conversation({
                 maxLength={4000}
                 readOnly={draft.sending}
                 onChange={(event) =>
-                  onDraftChange({ text: event.target.value, pending: draft.pending })
+                  onDraftChange({ ...draft, text: event.target.value, error: false })
                 }
               />
             </label>
-            <Button type="submit" isDisabled={draft.sending || !draft.text.trim()}>
+            {(attachmentsEnabled || Boolean(draft.files?.length)) && (
+              <div className="internal-chat-file-picker">
+                <input
+                  ref={picker}
+                  type="file"
+                  multiple
+                  hidden
+                  accept=".pdf,.txt,.csv,.docx,.xlsx,.pptx,.jpg,.jpeg,.png,.webp,.heic"
+                  onChange={(event) => selectFiles(event.currentTarget.files)}
+                />
+                <Button
+                  size="sm"
+                  isDisabled={draft.sending || !attachmentsEnabled}
+                  onPress={() => picker.current?.click()}
+                >
+                  {t('internalChat.attach')}
+                </Button>
+                {draft.files?.map(({ file }, index) => (
+                  <span className="internal-chat-file" key={index}>
+                    <span>{file.name}</span>
+                    <Button
+                      size="sm"
+                      isDisabled={draft.sending}
+                      onPress={() => {
+                        setFileError(false);
+                        onDraftChange({
+                          ...draft,
+                          files: draft.files?.filter((_, position) => index !== position),
+                        });
+                      }}
+                      aria-label={t('internalChat.removeFile', { name: file.name })}
+                    >
+                      {t('internalChat.remove')}
+                    </Button>
+                  </span>
+                ))}
+                {fileError && <p role="status">{t('internalChat.fileLimit')}</p>}
+                {draft.files?.length &&
+                [draft.text, ...draft.files.map(({ file }) => file.name)].some((value) =>
+                  /(?:^|\D)(?:\d[ -]?){12}\d(?:\D|$)/.test(value),
+                ) ? (
+                  <p role="status">{t('internalChat.sensitiveFile')}</p>
+                ) : null}
+              </div>
+            )}
+            <Button
+              type="submit"
+              isDisabled={
+                draft.sending ||
+                (!attachmentsEnabled && Boolean(draft.files?.length)) ||
+                (!draft.text.trim() && !draft.files?.length)
+              }
+            >
               {t('internalChat.send')}
             </Button>
             {draft.error && <p role="status">{t('internalChat.sendError')}</p>}
@@ -536,6 +679,32 @@ function useReadReceipts(
   }, [active, history, thread, baseUrl, accessToken, path]);
 }
 
+async function uploadAttachment(
+  baseUrl: string,
+  accessToken: () => string | undefined,
+  peer: Person,
+  file: File,
+): Promise<Attachment> {
+  const token = accessToken();
+  if (!token) throw new Error('Session required');
+  const kind = peer.isTeam ? 'team' : 'direct';
+  const url = new URL(
+    `/api/v1/internal-chat/attachments/${kind}/${peer.id}`,
+    baseUrl || window.location.origin,
+  );
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/octet-stream',
+      'x-chat-file-name': encodeURIComponent(file.name),
+    },
+    body: file,
+  });
+  if (!response.ok) throw response;
+  return response.json() as Promise<Attachment>;
+}
+
 function isDenied(error: unknown) {
   return error instanceof Response && (error.status === 401 || error.status === 403);
 }
@@ -604,9 +773,13 @@ function appendLatest(current: Thread | undefined, next: Thread): Thread {
   if (!next.messages.some((message) => known.has(keyOf(message)))) return next;
   const newMessages = next.messages.filter((message) => !known.has(keyOf(message)));
   const sortKey = (message: Message) => `${message.createdAt}:${keyOf(message)}`;
-  const messages = [...current.messages, ...newMessages].sort((left, right) =>
+  const refreshed = new Map(next.messages.map((message) => [keyOf(message), message]));
+  const messages = [
+    ...current.messages.map((message) => refreshed.get(keyOf(message)) ?? message),
+    ...newMessages,
+  ].sort((left, right) =>
     sortKey(left) < sortKey(right) ? -1 : sortKey(left) > sortKey(right) ? 1 : 0,
   );
-  const before = messages[0] === current.messages[0] ? current.before : next.before;
+  const before = keyOf(messages[0]!) === keyOf(current.messages[0]!) ? current.before : next.before;
   return { ...next, messages, before };
 }

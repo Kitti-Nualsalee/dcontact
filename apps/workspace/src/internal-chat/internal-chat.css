@@ -172,3 +172,29 @@
   background: var(--dc-surface-selected);
   font-weight: var(--dc-weight-semibold);
 }
+
+.internal-chat-file-picker,
+.internal-chat-file {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--dc-space-2);
+  min-inline-size: 0;
+}
+
+.internal-chat-file-picker {
+  margin-block: var(--dc-space-2);
+}
+
+.internal-chat-file {
+  padding: var(--dc-space-1) var(--dc-space-2);
+  border: 1px solid var(--dc-border-default);
+  border-radius: var(--dc-radius-sm);
+  background: var(--dc-surface-raised);
+  overflow-wrap: anywhere;
+}
+
+.internal-chat-file-picker p {
+  flex-basis: 100%;
+  margin: 0;
+}

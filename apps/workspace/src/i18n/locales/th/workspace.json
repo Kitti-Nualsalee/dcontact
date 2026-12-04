@@ -928,6 +928,16 @@
     "releasedToast": "คืน {{name}} ให้ทีมแล้ว"
   },
   "internalChat": {
+    "attach": "แนบไฟล์",
+    "remove": "นำออก",
+    "removeFile": "นำ {{name}} ออก",
+    "download": "ดาวน์โหลด",
+    "downloadFile": "ดาวน์โหลด {{name}}",
+    "scanning": "กำลังสแกนไฟล์…",
+    "fileRejected": "ไฟล์นี้ไม่พร้อมใช้งาน",
+    "downloadError": "ดาวน์โหลดไฟล์ไม่สำเร็จ",
+    "fileLimit": "เลือกได้สูงสุด 5 ไฟล์ ขนาดไฟล์ละ 1 ไบต์ถึง 20 MB",
+    "sensitiveFile": "ตรวจสอบว่าข้อความและไฟล์นี้แชร์กับผู้รับได้",
     "teamsError": "โหลดห้องทีมไม่สำเร็จ",
     "teams": "ห้องทีม",
     "unread": "ยังไม่ได้อ่าน {{count}} ข้อความ",

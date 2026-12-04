@@ -88,7 +88,11 @@ export function WorkspaceShell({
       ),
   });
   const chatInRail = nav.status === 'ready' && nav.apps.some((app) => app.id === 'internal-chat');
-  const { updates, unread } = useLiveChat(chatInRail || showChat, apiBaseUrl, accessToken);
+  const { updates, unread, attachmentsEnabled } = useLiveChat(
+    chatInRail || showChat,
+    apiBaseUrl,
+    accessToken,
+  );
   const navigationAreas = nav.status === 'ready' ? nav.areas : undefined;
   const areas =
     unread > 0
@@ -123,6 +127,7 @@ export function WorkspaceShell({
             accessToken={accessToken}
             active={showChat}
             liveUpdates={updates}
+            attachmentsEnabled={attachmentsEnabled}
           />
         </div>
       )}

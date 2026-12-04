@@ -928,6 +928,16 @@
     "releasedToast": "Gave {{name}} back to the team"
   },
   "internalChat": {
+    "attach": "Attach files",
+    "remove": "Remove",
+    "removeFile": "Remove {{name}}",
+    "download": "Download",
+    "downloadFile": "Download {{name}}",
+    "scanning": "Scanning file…",
+    "fileRejected": "File unavailable",
+    "downloadError": "Could not download the file.",
+    "fileLimit": "Select up to 5 files, each between 1 byte and 20 MB.",
+    "sensitiveFile": "Check that this message and its files can be shared with the recipients.",
     "teamsError": "Could not load team rooms.",
     "teams": "Team rooms",
     "unread": "{{count}} unread",

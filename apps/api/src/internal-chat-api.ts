@@ -1,3 +1,19 @@
+import { randomUUID } from 'node:crypto';
+import {
+  attachMessageFiles,
+  auditChatAttachment,
+  chatFileView,
+  chatObjectKey,
+  INTERNAL_CHAT_MEDIA,
+  reserveChatFile,
+} from './internal-chat-files.js';
+import {
+  CHAT_FILE_MAX,
+  chatFileType,
+  digestChatFile,
+  validChatFileGrant,
+  type InternalChatMedia,
+} from './internal-chat-media.js';
 import { recordChatEvent } from './internal-chat-events.js';
 import {
   BadRequestException,
@@ -10,6 +26,11 @@ import {
   Inject,
   NotFoundException,
   Param,
+  Optional,
+  PayloadTooLargeException,
+  ServiceUnavailableException,
+  StreamableFile,
+  UnsupportedMediaTypeException,
   Post,
   Query,
   Req,
@@ -25,7 +46,10 @@ const PAGE_SIZE = 50;
 
 @Controller('api/v1/internal-chat')
 export class InternalChatController {
-  constructor(@Inject(INTERNAL_CHAT_DATABASE) private readonly database: PrismaClient) {}
+  constructor(
+    @Inject(INTERNAL_CHAT_DATABASE) private readonly database: PrismaClient,
+    @Optional() @Inject(INTERNAL_CHAT_MEDIA) private readonly media?: InternalChatMedia,
+  ) {}
 
   private run<T>(
     request: AuthenticatedGatewayRequest,
@@ -106,6 +130,108 @@ export class InternalChatController {
     );
   }
 
+  @Post('attachments/:kind/:scope')
+  async uploadFile(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('kind') kind: string,
+    @Param('scope') scope: string,
+  ) {
+    const media = this.requireMedia();
+    if (!['team', 'direct'].includes(kind)) throw new NotFoundException();
+    const teamMessage = kind === 'team';
+    const authorize = teamMessage ? requireTeam : requirePeer;
+    await this.run(request, (tx, tenantId, actor) => authorize(tx, tenantId, actor, scope));
+    const fileName = chatUploadName(request.headers['x-chat-file-name']);
+    const bytes = await readChatUpload(request);
+    const contentType = chatFileType(fileName, bytes);
+    if (!contentType) throw new UnsupportedMediaTypeException();
+    const id = randomUUID();
+    const key = await this.run(request, async (tx, tenantId, actor) => {
+      await authorize(tx, tenantId, actor, scope);
+      await reserveChatFile(tx, {
+        tenantId,
+        id,
+        uploaderId: actor,
+        scopeId: scope,
+        teamMessage,
+        fileName,
+        contentType,
+        sizeBytes: bytes.length,
+        sha256: digestChatFile(bytes),
+        state: 'UPLOADING',
+      });
+      return chatObjectKey(tenantId, id);
+    });
+    try {
+      await media.put(key, bytes);
+    } catch {
+      throw new ServiceUnavailableException();
+    }
+    return this.run(request, async (tx, tenantId, actor) => {
+      await authorize(tx, tenantId, actor, scope);
+      const file = await tx.internalChatAttachment.update({
+        where: { tenantId_id: { tenantId, id } },
+        data: { state: 'PENDING_SCAN' },
+        select: chatFileView,
+      });
+      await auditChatAttachment(tx, tenantId, actor, id, 'UPLOAD', request.socket.remoteAddress);
+      return file;
+    });
+  }
+
+  @Header('Cache-Control', 'private, no-store')
+  @Get('attachments/:id/grant')
+  grantFile(@Req() request: AuthenticatedGatewayRequest, @Param('id') id: string) {
+    const media = this.requireMedia();
+    return this.run(request, async (tx, tenantId, actor) => {
+      await requireReadableAttachment(tx, tenantId, actor, id);
+      const expires = Date.now() + 5 * 60_000;
+      const url = new URL(`/api/v1/internal-chat/attachments/${id}/download`, media.origin);
+      url.searchParams.set('expires', String(expires));
+      url.searchParams.set('signature', media.sign(`${tenantId}:${actor}:${id}`, expires));
+      return { url: url.href };
+    });
+  }
+
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  @Get('attachments/:id/download')
+  async downloadFile(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('id') id: string,
+    @Query('expires') expires: string,
+    @Query('signature') signature: string,
+  ) {
+    const media = this.requireMedia();
+    const file = await this.run(request, async (tx, tenantId, actor) => {
+      if (!validChatFileGrant(media, `${tenantId}:${actor}:${id}`, Number(expires), signature))
+        throw new NotFoundException();
+      return requireReadableAttachment(tx, tenantId, actor, id);
+    });
+    const bytes = await media.get(chatObjectKey(file.tenantId, id)).catch(() => {
+      throw new ServiceUnavailableException();
+    });
+    if (digestChatFile(bytes) !== file.sha256) throw new ServiceUnavailableException();
+    await this.run(request, async (tx, tenantId, actor) => {
+      await requireReadableAttachment(tx, tenantId, actor, id);
+      await auditChatAttachment(tx, tenantId, actor, id, 'DOWNLOAD', request.socket.remoteAddress);
+    });
+    const name = encodeURIComponent(file.fileName).replace(
+      /['()*]/g,
+      (char) => `%${char.charCodeAt(0).toString(16)}`,
+    );
+    return new StreamableFile(bytes, {
+      type: 'application/octet-stream',
+      disposition: `attachment; filename*=UTF-8''${name}`,
+      length: bytes.byteLength,
+    });
+  }
+
+  private requireMedia(): InternalChatMedia {
+    if (!this.media) throw new ServiceUnavailableException();
+    return this.media;
+  }
+
   @Header('Cache-Control', 'no-store')
   @Get('unread')
   unread(@Req() request: AuthenticatedGatewayRequest) {
@@ -128,7 +254,21 @@ export class InternalChatController {
             AND r.team_message = pending.team_message AND r.sender_id = pending.sender_id
             AND r.client_message_id = pending.client_message_id
         )`;
-      return { count: result?.count ?? 0 };
+      const binding = this.media
+        ? await tx.tenantPlanBinding.findUnique({
+            where: { tenantId },
+            select: { entitlements: true },
+          })
+        : undefined;
+      const flags = binding?.entitlements;
+      const attachments = Boolean(
+        this.media &&
+        flags &&
+        typeof flags === 'object' &&
+        !Array.isArray(flags) &&
+        flags.module_collab_attachments !== false,
+      );
+      return { count: result?.count ?? 0, attachments };
     });
   }
 
@@ -151,7 +291,7 @@ export class InternalChatController {
           ${page}
         ORDER BY created_at DESC, sender_id DESC, client_message_id DESC
         LIMIT ${PAGE_SIZE + 1}`;
-      return historyPage(actor, rows);
+      return historyPage(tx, tenantId, actor, rows, false);
     });
   }
 
@@ -159,9 +299,9 @@ export class InternalChatController {
   send(
     @Req() request: AuthenticatedGatewayRequest,
     @Param('peerId') peerId: string,
-    @Body() input: { id?: unknown; body?: unknown },
+    @Body() input: { id?: unknown; body?: unknown; attachments?: unknown },
   ) {
-    const { id, body } = parseMessage(input);
+    const { id, body, ids } = parseMessage(input);
     return this.run(request, async (tx, tenantId, actor) => {
       await requirePeer(tx, tenantId, actor, peerId);
       const inserted = await tx.$executeRaw`
@@ -185,8 +325,24 @@ export class InternalChatController {
           audienceId: actor,
         });
       }
+      const attachments = await attachMessageFiles(tx, {
+        tenantId,
+        uploaderId: actor,
+        scopeId: peerId,
+        teamMessage: false,
+        ids,
+        messageId: saved.id,
+        fresh: Boolean(inserted),
+        sentAt: saved.createdAt,
+      });
       const { senderId, createdAt } = saved;
-      return { id: saved.id, senderId, body, createdAt };
+      return {
+        id: saved.id,
+        senderId,
+        body,
+        createdAt,
+        ...(attachments.length ? { attachments } : {}),
+      };
     });
   }
 
@@ -228,7 +384,7 @@ export class InternalChatController {
           ${page}
         ORDER BY m.created_at DESC, m.sender_id DESC, m.client_message_id DESC
         LIMIT ${PAGE_SIZE + 1}`;
-      return historyPage(actor, rows);
+      return historyPage(tx, tenantId, actor, rows, true);
     });
   }
 
@@ -236,9 +392,9 @@ export class InternalChatController {
   teamSend(
     @Req() request: AuthenticatedGatewayRequest,
     @Param('teamId') teamId: string,
-    @Body() input: { id?: unknown; body?: unknown },
+    @Body() input: { id?: unknown; body?: unknown; attachments?: unknown },
   ) {
-    const { id, body } = parseMessage(input);
+    const { id, body, ids } = parseMessage(input);
     return this.run(request, async (tx, tenantId, actor) => {
       await requireTeam(tx, tenantId, actor, teamId);
       const inserted = await tx.$executeRaw`
@@ -262,8 +418,24 @@ export class InternalChatController {
           audience: 'team',
           audienceId: teamId,
         });
+      const attachments = await attachMessageFiles(tx, {
+        tenantId,
+        uploaderId: actor,
+        scopeId: teamId,
+        teamMessage: true,
+        ids,
+        messageId: saved.id,
+        fresh: Boolean(inserted),
+        sentAt: saved.createdAt,
+      });
       const { senderId, createdAt } = saved;
-      return { id: saved.id, senderId, body, createdAt };
+      return {
+        id: saved.id,
+        senderId,
+        body,
+        createdAt,
+        ...(attachments.length ? { attachments } : {}),
+      };
     });
   }
 
@@ -370,31 +542,122 @@ function historyBoundary(before?: string) {
   return Prisma.sql`AND (m.created_at, m.sender_id, m.client_message_id) < (${time}::timestamptz, ${sender}::uuid, ${message}::uuid)`;
 }
 
-function historyPage(actorId: string, rows: Message[]) {
+async function historyPage(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  actorId: string,
+  rows: Message[],
+  teamMessage: boolean,
+) {
   const messages = rows.slice(0, PAGE_SIZE);
   const last = messages.at(-1);
+  const files = messages.length
+    ? await tx.internalChatAttachment.findMany({
+        where: {
+          tenantId,
+          teamMessage,
+          OR: messages.map(({ id, senderId }) => ({ messageId: id, uploaderId: senderId })),
+        },
+        select: { ...chatFileView, uploaderId: true, messageId: true },
+        orderBy: { id: 'asc' },
+      })
+    : [];
   return {
     actorId,
     before:
       rows.length > PAGE_SIZE && last
         ? [last.createdAt.toISOString(), last.senderId, last.id].join('_')
         : null,
-    messages: messages.reverse(),
+    messages: messages.reverse().map((message) => {
+      const attachments = files
+        .filter((file) => file.messageId === message.id && file.uploaderId === message.senderId)
+        .map(({ id, fileName, state, sizeBytes }) => ({ id, fileName, state, sizeBytes }));
+      return attachments.length ? { ...message, attachments } : message;
+    }),
   };
 }
 
-function parseMessage(input: { id?: unknown; body?: unknown }) {
+function parseMessage(input: { id?: unknown; body?: unknown; attachments?: unknown }) {
   const id = input?.id;
   const body = typeof input?.body === 'string' ? input.body.trim() : '';
+  const attachments = input?.attachments ?? [];
   if (
     typeof id !== 'string' ||
     !UUID.test(id) ||
-    !body ||
     body.length > 4000 ||
-    body.includes('\0')
+    body.includes('\x00') ||
+    !Array.isArray(attachments) ||
+    attachments.length > 5 ||
+    !attachments.every((value) => typeof value === 'string' && UUID.test(value)) ||
+    (!body && !attachments.length)
   )
     throw new BadRequestException();
-  return { id, body };
+  const ids = attachments.map((value: string) => value.toLowerCase());
+  if (new Set(ids).size !== ids.length) throw new BadRequestException();
+  return { id, body, ids };
+}
+
+async function requireReadableAttachment(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  actor: string,
+  id: string,
+) {
+  if (!UUID.test(id)) throw new NotFoundException();
+  const file = await tx.internalChatAttachment.findFirst({
+    where: {
+      tenantId,
+      id,
+      state: 'READY',
+      messageId: { not: null },
+      expiresAt: { gt: new Date() },
+    },
+  });
+  if (!file) throw new NotFoundException();
+  if (file.teamMessage) await requireTeam(tx, tenantId, actor, file.scopeId);
+  else
+    await requirePeer(
+      tx,
+      tenantId,
+      actor,
+      file.uploaderId === actor ? file.scopeId : file.uploaderId,
+    );
+  return file;
+}
+
+function chatUploadName(value: string | string[] | undefined) {
+  try {
+    const name = typeof value === 'string' ? decodeURIComponent(value).normalize('NFC').trim() : '';
+    if (
+      name.length > 0 &&
+      name.length <= 180 &&
+      ![...name].some((char) => char < ' ' || ['/', '\\'].includes(char))
+    )
+      return name;
+  } catch {}
+  throw new BadRequestException();
+}
+
+async function readChatUpload(request: AuthenticatedGatewayRequest): Promise<Buffer> {
+  if (request.headers['content-type'] !== 'application/octet-stream')
+    throw new UnsupportedMediaTypeException();
+  if (Number(request.headers['content-length']) > CHAT_FILE_MAX) {
+    request.resume();
+    throw new PayloadTooLargeException();
+  }
+  const chunks: Buffer[] = [];
+  let length = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    const bytes = chunk as Buffer;
+    length += bytes.length;
+    if (length > CHAT_FILE_MAX) {
+      request.resume();
+      throw new PayloadTooLargeException();
+    }
+    chunks.push(bytes);
+  }
+  if (!length) throw new BadRequestException();
+  return Buffer.concat(chunks, length);
 }
 
 async function requireTeam(
