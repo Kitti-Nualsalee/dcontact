@@ -1,0 +1,22 @@
+# Sim customer softphone @NUMBER@ (baresip, rendered by `solo-uat.sh sim-softphones`)
+# Answers every call by itself, sends a 440 Hz tone and writes what it hears to last-call.wav
+poll_method epoll
+sip_listen @CARRIER_IP@:@SIP_PORT@
+sip_transports udp
+call_max_calls 1
+audio_source ausine,440
+# ausine only produces 48 kHz; baresip resamples it to the 8 kHz G.711 codec
+ausrc_srate 48000
+ausrc_channels 1
+audio_player aufile,@DIR@/last-call.wav
+audio_alert aufile,@DIR@/alert.wav
+rtp_ports @RTP_PORTS@
+module_path /usr/lib/baresip/modules
+module g711.so
+module ausine.so
+module aufile.so
+module_app account.so
+module_app menu.so
+# JSON over netstrings on localhost only: lets an operator (or an agent over ssh) dial, answer and hang up
+module_app ctrl_tcp.so
+ctrl_tcp_listen 127.0.0.1:@CTRL_PORT@

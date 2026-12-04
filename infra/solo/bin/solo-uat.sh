@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # #923: brings up the D-Contact Solo UAT on three VMs. Run from the operator machine at the repository root
 #
-#   bash infra/solo/bin/solo-uat.sh <init-env|build|data|app|voice|sim-carrier|status> [--reset]
+#   bash infra/solo/bin/solo-uat.sh <init-env|build|data|app|voice|sim-carrier|sim-softphones|status> [--reset]
 #
 # First-time order: init-env → build → data → app → voice
 #   init-env   create solo.env (all secrets) outside the repository once; never overwrites an existing file
@@ -10,6 +10,7 @@
 #   app        bring up the stack on the app VM, migrate, Demo seed (owner approved 19 Nov 2026)
 #   voice      bring up nginx, Kamailio, FreeSWITCH on the voice VM
 #   sim-carrier  #1126 simulated trunk provider: Asterisk on the data VM, trunk sim-carrier and its numbers
+#   sim-softphones  #1126 auto-answer customer softphones 0810000004-0810000005 (baresip on the data VM)
 #   status     container status on both VMs
 #
 # Tunable through env: SOLO_ENV, SOLO_SSH_USER, SOLO_SIM_TRUNK_IP (used by init-env and data)
@@ -448,6 +449,43 @@ cmd_sim_carrier() {
   log "Customer softphones: register 0810000001-0810000005 at $DATA_IP:5060 (UDP), password SOLO_SIM_CARRIER_PASSWORD in solo.env"
 }
 
+# #1126: customer softphones that answer by themselves (baresip on the data VM), so a callback or Outbound
+# Preview call can be tested without a person holding a phone. Each one sends a tone and records what it hears
+SIM_SOFTPHONES=(0810000004 0810000005)
+cmd_sim_softphones() {
+  load_hosts
+  require_ipv4 SOLO_DATA_IP "$DATA_IP"
+  local password work number index dir
+  password="$(env_value SOLO_SIM_CARRIER_PASSWORD)"
+  [[ "$password" =~ ^[A-Za-z0-9]{8,64}$ ]] || fail "run sim-carrier first: SOLO_SIM_CARRIER_PASSWORD is missing"
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' RETURN
+  cp "$ROOT/infra/solo/sim-carrier/baresip/baresip-sim@.service" "$work/"
+  for number in "${SIM_SOFTPHONES[@]}"; do
+    index="${number: -1}"
+    dir="/var/lib/baresip-sim/$number"
+    mkdir -p "$work/$number"
+    sed -e "s/@NUMBER@/$number/g" -e "s/@CARRIER_IP@/$DATA_IP/g" -e "s/@SIP_PORT@/507$index/g" \
+      -e "s#@DIR@#$dir#g" -e "s/@RTP_PORTS@/11${index}00-11${index}99/g" -e "s/@CTRL_PORT@/450$index/g" \
+      "$ROOT/infra/solo/sim-carrier/baresip/config" >"$work/$number/config"
+    printf '<sip:%s@%s>;auth_pass=%s;answermode=auto;regint=300;audio_codecs=PCMU,PCMA\n' \
+      "$number" "$DATA_IP" "$password" >"$work/$number/accounts"
+  done
+  log "Installing baresip softphones on the data VM ($DATA_IP): ${SIM_SOFTPHONES[*]}"
+  remote "$DATA_IP" "dpkg -s baresip-core >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -q --no-install-recommends baresip-core >/dev/null"
+  ( cd "$work" && COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -cf - . ) |
+    remote "$DATA_IP" "sudo sh -c 'id baresip >/dev/null 2>&1 || useradd --system --home-dir /var/lib/baresip-sim --shell /usr/sbin/nologin baresip
+      stage=\$(mktemp -d) && tar -xf - --no-same-owner -C \$stage &&
+      install -m 644 \$stage/baresip-sim@.service /etc/systemd/system/ && systemctl daemon-reload &&
+      for number in ${SIM_SOFTPHONES[*]}; do
+        mkdir -p /var/lib/baresip-sim/\$number && cp \$stage/\$number/config \$stage/\$number/accounts /var/lib/baresip-sim/\$number/ &&
+        chown -R baresip:baresip /var/lib/baresip-sim/\$number && chmod 700 /var/lib/baresip-sim/\$number &&
+        chmod 600 /var/lib/baresip-sim/\$number/accounts &&
+        systemctl enable -q baresip-sim@\$number && systemctl restart baresip-sim@\$number || exit 1
+      done; rm -rf \$stage'"
+  log "Auto-answer softphones ${SIM_SOFTPHONES[*]}: control on 127.0.0.1:4504/4505 of $DATA_IP, audio in /var/lib/baresip-sim/<number>/last-call.wav"
+}
+
 cmd_status() {
   load_hosts
   for ip in "$APP_IP" "$VOICE_IP"; do
@@ -463,6 +501,7 @@ case "${1:-}" in
   app) cmd_app ;;
   voice) cmd_voice ;;
   sim-carrier) cmd_sim_carrier ;;
+  sim-softphones) cmd_sim_softphones ;;
   status) cmd_status ;;
-  *) sed -n '2,16p' "$0"; exit 64 ;;
+  *) sed -n '2,17p' "$0"; exit 64 ;;
 esac
