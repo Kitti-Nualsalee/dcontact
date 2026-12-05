@@ -164,6 +164,8 @@ async function start(script: HTMLScriptElement) {
       height: '32px',
       margin: '0 0 0 -10px',
       'border-radius': tokens.radiusLg,
+      padding: '2px',
+      'box-sizing': 'border-box',
       'object-fit': 'contain',
       background: tokens.surfaceRaised,
       'flex-shrink': '0',

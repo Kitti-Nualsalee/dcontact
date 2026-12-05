@@ -87,6 +87,8 @@ button:disabled {
   flex: none;
   width: 32px;
   height: 32px;
+  box-sizing: border-box;
+  padding: 2px;
   object-fit: contain;
   background: var(--dc-surface-raised);
   border-radius: var(--dc-radius-lg);

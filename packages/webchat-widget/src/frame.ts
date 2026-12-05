@@ -327,6 +327,8 @@ function start(root: HTMLElement) {
     view = next;
     const tenant = view.tenantName;
     title.textContent = tenant || t('status.ready');
+    // the name is cut to one line beside the icon; the full name shows on hover
+    title.title = tenant;
     const iconUrl = widgetIconUrl(window.location.href, tenantId, widgetId, view.iconUpdatedAt);
     if (iconUrl !== pictureFor) {
       pictureFor = iconUrl;
