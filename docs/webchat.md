@@ -69,6 +69,8 @@ tenant ตั้ง widget ได้หลายตัว (หนึ่งตั
 - ตอบ icon ด้วย `Content-Type` ตามชนิดจริง, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` และ `Cache-Control: private, no-cache` พร้อม `ETag` (ใส่ `iconUpdatedAt` เป็น query ในหน้าเพื่อล้าง cache)
 - เปลี่ยน icon ไม่เพิ่ม `revision` ของ widget (ฟอร์มที่เปิดค้างไม่ล้าสุด) แต่บันทึกใน audit เป็น `UPDATED` กับ `changedKeys` มี `icon` ไม่เก็บไบต์ของภาพ
 - Agent อ่าน icon ของช่องทางที่แชทเข้ามาได้ที่ `GET /api/v1/workspace/agent/webchat/channels/webchat/:widgetId/icon` และแชทแต่ละห้องใน `GET /api/v1/workspace/agent/webchat` มี `channelId`, `channelName`, `channelHasIcon`, `channelIconUpdatedAt` (ใส่เป็น `?v=` ของ URL icon เพื่อให้ cache เปลี่ยนตามภาพ; `origin` ยังอยู่ตามเดิม)
+- ลูกค้าเห็น icon ของ widget บนปุ่มเปิดแชท (แทนรูปฟองแชท) และหัวหน้าต่างแชท ข้างชื่อ tenant: `GET /api/v1/webchat/public/:tenantId/:widgetId/icon?v=<iconUpdatedAt>` ไม่ต้อง login ตอบเฉพาะ widget ที่เปิดอยู่ของ tenant ที่ให้บริการแล้ว (ไม่มี icon, ปิดอยู่, ไม่มี widget หรือ id ผิดรูปแบบ ตอบ 404 ว่างเหมือนกัน) จำกัด 120 ครั้งต่อนาทีต่อ address header เหมือน icon ของ Console แต่เป็น `Cache-Control: public, max-age=300` และ `Cross-Origin-Resource-Policy: cross-origin` เพื่อให้เว็บของ tenant แสดงใน `<img>` ได้ คำตอบของ `embed` และ `bootstrap` มี `iconUpdatedAt` (null เมื่อไม่มี icon) ซึ่ง widget ใส่เป็น `?v=` ของ URL เปลี่ยน icon จึงได้ URL ใหม่ทันที
+- ถ้าเว็บของ tenant ตั้ง CSP ที่ไม่อนุญาตภาพจาก origin ของ D-Contact หรือโหลด icon ไม่ได้ ปุ่มกลับไปใช้รูปฟองแชทเดิม และหัวหน้าต่างแชทแสดงแค่ชื่อ icon แสดงบนพื้นขาวมุมมน ขนาด 32px แบบ `object-fit: contain` ภาพโปร่งใสจึงยังเห็นบนสีแบรนด์
 - tenant มี widget ได้ไม่เกิน 50 ตัว (และ OA ไม่เกิน 50 ตัว) ตรวจใน transaction ที่ถือ lock ของ tenant เกินตอบ 409 `CHANNEL_LIMIT_REACHED` การสร้างกันซ้ำด้วย `id` ที่ client สร้างครั้งเดียวต่อฟอร์ม (Console ส่ง id เดิมเมื่อกดบันทึกซ้ำ)
 - ยังไม่มีการลบ widget: ใช้ปิด `enabled` แทน เพราะมี session และประวัติผูกอยู่
 - `GET/PUT /api/v1/webchat/widget` (เอกพจน์) ยังใช้ได้เพื่อ Console รุ่นก่อน: ทำงานกับ widget ที่เก่าที่สุด (สร้างให้ถ้ายังไม่มี) ส่งชื่อหรือไม่ก็ได้ และ `maxChatsPerAgent` ที่ส่งมาถูกเก็บเป็นค่าระดับ tenant (ชั่วคราว: เส้นทางนี้เขียนค่าของ tenant โดยไม่ตรวจ `revision` ของ `/api/v1/chat/settings` เส้นทางนี้จะหายไปเมื่อ Console ย้ายไปใช้รายการ)
@@ -112,7 +114,7 @@ widget ฝังบนเว็บของ tenant ทุกหน้า จึ�
 - Agent ที่ปิดหน้า Workspace ระหว่างมีแชท: แชทยังอยู่กับ Agent คนนั้นจนกลับมาปิดเอง ลูกค้ากดจบแชทเองได้
 - ชื่อ Agent ไม่แสดงให้ลูกค้า (แสดงเป็น "เจ้าหน้าที่")
 - บน Safari ที่ปิด storage ของ iframe การรีเฟรชกลับห้องเดิมใช้สำเนา session ที่เก็บไว้ในหน้าเว็บของ tenant
-- ยังไม่มี: ไฟล์แนบ, typing indicator, ข้อความสำเร็จรูป, bot, ฟอร์มก่อนแชท, การโอนแชท, รับสายระหว่างมีแชท, ฝากข้อความ, เวลาทำการ, ปรับหน้าตา widget, ลบ widget (ปิด `enabled` แทน), แสดง icon ในหน้าต่างแชทฝั่งลูกค้า, บทสนทนาในหน้าลูกค้า Cus360, Supervisor ดูแชทสด และ QM ของแชท
+- ยังไม่มี: ไฟล์แนบ, typing indicator, ข้อความสำเร็จรูป, bot, ฟอร์มก่อนแชท, การโอนแชท, รับสายระหว่างมีแชท, ฝากข้อความ, เวลาทำการ, ปรับหน้าตา widget, ลบ widget (ปิด `enabled` แทน), บทสนทนาในหน้าลูกค้า Cus360, Supervisor ดูแชทสด และ QM ของแชท
 
 ## ทดสอบ
 

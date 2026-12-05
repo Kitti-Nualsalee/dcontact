@@ -83,6 +83,19 @@ button:disabled {
   background: var(--dc-surface-brand);
 }
 
+.dcw-avatar {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  background: var(--dc-surface-raised);
+  border-radius: var(--dc-radius-lg);
+}
+
+.dcw-avatar[hidden] {
+  display: none;
+}
+
 .dcw-titles {
   display: flex;
   flex: 1;

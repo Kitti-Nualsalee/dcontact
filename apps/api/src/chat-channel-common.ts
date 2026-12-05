@@ -182,6 +182,19 @@ export function iconHeaders(mime: string, updatedAt: Date) {
   };
 }
 
+/**
+ * #1095 the headers of the icon a visitor's browser loads on a tenant's website: the same guards as
+ * `iconHeaders`, but anyone may cache it for a short while (the URL carries the icon version, so a new icon
+ * is a new URL) and another origin may show it in an <img>.
+ */
+export function publicIconHeaders(mime: string, updatedAt: Date) {
+  return {
+    ...iconHeaders(mime, updatedAt),
+    'Cache-Control': 'public, max-age=300',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
+  };
+}
+
 /** The role is read from the database on every request; the token alone is not trusted. */
 export async function chatRoleOf(tx: Tx, actor: ChatActor): Promise<'ADMIN' | 'SUPERVISOR'> {
   const user = await tx.user.findFirst({
