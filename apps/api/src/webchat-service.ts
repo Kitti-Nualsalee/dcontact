@@ -360,13 +360,23 @@ export class WebchatService {
   async publicIcon(
     tenantValue: string,
     widgetValue: string,
-  ): Promise<{ bytes: Uint8Array; mime: string; updatedAt: Date } | null> {
+    isCached: (updatedAt: Date) => boolean = () => false,
+  ): Promise<{ bytes: Uint8Array | null; mime: string; updatedAt: Date } | null> {
     const tenantId = webchatUuid(tenantValue);
     const widgetId = webchatUuid(widgetValue);
     return this.tenant(tenantId, async (tx) => {
       if (!(await tenantInService(tx, tenantId))) return null;
+      const where = { tenantId, id: widgetId, enabled: true };
+      const head = await tx.webchatWidget.findFirst({
+        where,
+        select: { iconMime: true, iconUpdatedAt: true },
+      });
+      if (!head?.iconMime || !head.iconUpdatedAt) return null;
+      // bytes: null tells the caller the copy it already holds is current
+      if (isCached(head.iconUpdatedAt))
+        return { bytes: null, mime: head.iconMime, updatedAt: head.iconUpdatedAt };
       const row = await tx.webchatWidget.findFirst({
-        where: { tenantId, id: widgetId, enabled: true },
+        where,
         select: { icon: true, iconMime: true, iconUpdatedAt: true },
       });
       if (!row?.icon || !row.iconMime || !row.iconUpdatedAt) return null;

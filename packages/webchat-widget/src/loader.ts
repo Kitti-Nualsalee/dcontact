@@ -147,18 +147,18 @@ async function start(script: HTMLScriptElement) {
   });
   badge.setAttribute('aria-hidden', 'true');
 
-  // #1095 the widget's own icon in place of the chat glyph; a host page whose CSP blocks images from the
-  // D-Contact origin, or a failed load, falls back to the glyph
+  // #1095 the widget's own icon in place of the chat glyph, once it has loaded; until then, and for good
+  // when the host page's CSP blocks images from the D-Contact origin or the load fails, the glyph stays
   let picture: HTMLImageElement | null = null;
   if (iconUrl) {
-    picture = document.createElement('img');
-    picture.alt = '';
-    picture.setAttribute('aria-hidden', 'true');
-    picture.decoding = 'async';
-    picture.referrerPolicy = 'no-referrer';
-    picture.width = 32;
-    picture.height = 32;
-    style(picture, {
+    const loading = document.createElement('img');
+    loading.alt = '';
+    loading.setAttribute('aria-hidden', 'true');
+    loading.decoding = 'async';
+    loading.referrerPolicy = 'no-referrer';
+    loading.width = 32;
+    loading.height = 32;
+    style(loading, {
       display: 'block',
       width: '32px',
       height: '32px',
@@ -168,11 +168,11 @@ async function start(script: HTMLScriptElement) {
       background: tokens.surfaceRaised,
       'flex-shrink': '0',
     });
-    picture.addEventListener('error', () => {
-      picture = null;
+    loading.addEventListener('load', () => {
+      picture = loading;
       render();
     });
-    picture.src = iconUrl;
+    loading.src = iconUrl;
   }
 
   let frame: HTMLIFrameElement | undefined;

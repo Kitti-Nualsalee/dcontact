@@ -93,10 +93,15 @@ test('the public icon is served with the guards of an untrusted image, may be sh
   const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
   const updatedAt = new Date('2026-12-06T09:00:00.000Z');
   const asked: string[] = [];
+  let bytesRead = 0;
   const service = {
-    publicIcon: async (tenantId: string, widgetId: string) => {
+    publicIcon: async (tenantId: string, widgetId: string, isCached: (at: Date) => boolean) => {
       asked.push(widgetId);
-      if (widgetId.endsWith('1')) return { bytes: PNG, mime: 'image/png', updatedAt };
+      if (widgetId.endsWith('1')) {
+        if (isCached(updatedAt)) return { bytes: null, mime: 'image/png', updatedAt };
+        bytesRead += 1;
+        return { bytes: PNG, mime: 'image/png', updatedAt };
+      }
       if (widgetId.endsWith('3')) throw new Error('database down');
       return null;
     },
@@ -138,6 +143,9 @@ test('the public icon is served with the guards of an untrusted image, may be sh
   const cached = await call(widget(1), '203.0.113.20', ok.headers.etag);
   assert.equal(cached.status, 304);
   assert.equal(cached.body, undefined);
+  // a weak tag or a list, as a proxy may send it, is still a match; the bytes are read only once
+  assert.equal((await call(widget(1), '203.0.113.20', `"x", W/${ok.headers.etag}`)).status, 304);
+  assert.equal(bytesRead, 1);
 
   // no icon, a failure and an id that is not a UUID all answer the same empty 404
   for (const id of [widget(2), widget(3), 'not-a-uuid']) {
@@ -156,4 +164,25 @@ test('the public icon is served with the guards of an untrusted image, may be sh
   assert.equal(limited, 5);
   assert.equal(asked.length - before, 120);
   assert.equal((await call(widget(1), '203.0.113.22')).status, 200);
+});
+
+test('the preview page may show images from this origin (the icon on the chat button) and nothing else new', async () => {
+  const { WebchatPublicController } = await import('./webchat-public-api.js');
+  const service = { embedPolicy: async () => ({ allowedOrigins: [], tenantName: '' }) };
+  const controller = new WebchatPublicController(service as never, '/nonexistent');
+  let csp = '';
+  const response = {
+    writeHead: (_status: number, headers: Record<string, string>) =>
+      void (csp = headers['content-security-policy'] ?? ''),
+    end: () => undefined,
+  };
+  await controller.demo(
+    { headers: {}, socket: { remoteAddress: '203.0.113.30' } } as never,
+    response as never,
+    '2da57d31-e7fd-44c2-81bb-c364fab9abcb',
+    '00000000-0000-4000-8000-000000000001',
+  );
+  assert.match(csp, /img-src 'self'(;|$)/);
+  assert.match(csp, /default-src 'none'/);
+  assert.match(csp, /frame-ancestors 'none'/);
 });

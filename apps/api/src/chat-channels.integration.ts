@@ -343,7 +343,7 @@ test('a visitor sees the icon of a switched on widget only, and the version trav
   );
   const icon = await service.publicIcon(f.tenantId, widget.id!);
   assert.equal(icon?.mime, 'image/png');
-  assert.deepEqual(Buffer.from(icon!.bytes), PNG);
+  assert.deepEqual(Buffer.from(icon!.bytes!), PNG);
   assert.equal(icon!.updatedAt.toISOString(), saved.widget.iconUpdatedAt);
   assert.equal(
     (await service.embedPolicy(f.tenantId, widget.id!))?.iconUpdatedAt,
@@ -353,6 +353,10 @@ test('a visitor sees the icon of a switched on widget only, and the version trav
     (await service.bootstrap(f.tenantId, widget.id!)).iconUpdatedAt,
     saved.widget.iconUpdatedAt,
   );
+  // a copy that is still current is confirmed without reading the bytes
+  const current = await service.publicIcon(f.tenantId, widget.id!, () => true);
+  assert.equal(current?.bytes, null);
+  assert.equal(current?.updatedAt.toISOString(), saved.widget.iconUpdatedAt);
   // the other widget of the same tenant keeps its own (absent) icon
   assert.equal(await service.publicIcon(f.tenantId, plain.id!), null);
   // another tenant's id with this widget id finds nothing, under the row level security of the app role
