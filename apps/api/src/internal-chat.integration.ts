@@ -403,6 +403,87 @@ test(
       );
       assert.equal(await owner.internalChatAttachmentAudit.count({ where: { tenantId } }), 1);
       assert.equal(objects.size, 1);
+
+      // A connection that bypasses RLS still keeps a DM file between its two people
+      const ownerFiles = new InternalChatController(owner, media);
+      const direct = await fileController.uploadFile(upload('Pair only'), 'direct', coworker);
+      await fileController.send(request(alice), coworker, {
+        id: randomUUID(),
+        body: '',
+        attachments: [direct.id],
+      });
+      await maintainChatFiles(app, media, tenantId);
+      assert.ok((await ownerFiles.grantFile(request(coworker), direct.id)).url);
+      await assert.rejects(() => ownerFiles.grantFile(request(bob), direct.id), status(404));
+
+      // Someone who left the team cannot open the room's files
+      const roomFile = await fileController.uploadFile(upload('Room plan'), 'team', supportTeam);
+      await fileController.teamSend(request(alice), supportTeam, {
+        id: randomUUID(),
+        body: '',
+        attachments: [roomFile.id],
+      });
+      await maintainChatFiles(app, media, tenantId);
+      assert.ok((await fileController.grantFile(request(alice), roomFile.id)).url);
+      await assert.rejects(() => fileController.grantFile(request(bob), roomFile.id));
+
+      // Only the scan job sets READY or REJECTED
+      const staged = await fileController.uploadFile(upload('Staged'), 'direct', coworker);
+      await assert.rejects(() =>
+        owner.internalChatAttachment.update({
+          where: { tenantId_id: { tenantId, id: staged.id } },
+          data: { state: 'READY' },
+        }),
+      );
+
+      // A file over the limit is refused before it is read
+      const tooLarge = upload('x');
+      tooLarge.headers['content-length'] = '20000001';
+      await assert.rejects(
+        () => fileController.uploadFile(tooLarge, 'direct', coworker),
+        status(413),
+      );
+
+      // While the scanner is down a file stays closed and pending, then opens once it answers
+      let scannerDown = true;
+      const flaky: InternalChatMedia = {
+        ...media,
+        async scan(bytes) {
+          if (scannerDown) throw new Error('Scanner unreachable');
+          return media.scan(bytes);
+        },
+      };
+      const waiting = await fileController.uploadFile(upload('Waits for scan'), 'direct', coworker);
+      await fileController.send(request(alice), coworker, {
+        id: randomUUID(),
+        body: '',
+        attachments: [waiting.id],
+      });
+      const due = () =>
+        owner.internalChatAttachment.updateMany({
+          where: { tenantId, id: waiting.id },
+          data: { scanAfter: new Date(0) },
+        });
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        await due();
+        await maintainChatFiles(app, flaky, tenantId);
+      }
+      const held = await owner.internalChatAttachment.findFirstOrThrow({
+        where: { tenantId, id: waiting.id },
+      });
+      assert.equal(held.state, 'PENDING_SCAN');
+      assert.ok(held.scanAttempts >= 8);
+      await assert.rejects(
+        () => fileController.grantFile(request(coworker), waiting.id),
+        status(404),
+      );
+      scannerDown = false;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await due();
+        await maintainChatFiles(app, flaky, tenantId);
+      }
+      assert.ok((await fileController.grantFile(request(coworker), waiting.id)).url);
+
       await owner.user.update({ where: { id: bob }, data: { isActive: false } });
       await assert.rejects(async () => controller.history(request(bob), alice), status(403));
       await assert.rejects(async () => controller.history(request(alice), bob), status(404));

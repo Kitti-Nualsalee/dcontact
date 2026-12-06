@@ -53,7 +53,8 @@ export function chatFileType(name: string, bytes: Buffer): string | undefined {
   if (ext === 'txt' || ext === 'csv') {
     try {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-      if (text && ![...text].some((char) => char < ' ' && !['\r', '\n', '\t'].includes(char)))
+      // eslint-disable-next-line no-control-regex
+      if (text && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text))
         return ext === 'txt' ? 'text/plain' : 'text/csv';
     } catch {}
   }

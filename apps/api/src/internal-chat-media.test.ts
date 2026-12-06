@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { test } from 'node:test';
 import { chatFileType, scanChatFile } from './internal-chat-media.js';
+import { chatScanRetryDelay } from './internal-chat-retention.js';
 
 test('chat attachments accept supported document bytes and reject renamed or invalid files', () => {
   assert.equal(chatFileType('notes.txt', Buffer.from('First line\nSecond line')), 'text/plain');
@@ -40,4 +41,11 @@ test('scanner streams the original bytes and requires a definite verdict', async
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test('a file the scanner could not answer for is tried again with a capped backoff', () => {
+  assert.equal(chatScanRetryDelay(0), 5_000);
+  assert.equal(chatScanRetryDelay(3), 40_000);
+  assert.equal(chatScanRetryDelay(6), 300_000);
+  assert.equal(chatScanRetryDelay(500), 300_000);
 });

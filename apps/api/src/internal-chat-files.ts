@@ -29,9 +29,10 @@ export async function reserveChatFile(
   const record = flags && typeof flags === 'object' && !Array.isArray(flags) ? flags : undefined;
   if (record?.module_collab_attachments === false) throw new ForbiddenException();
   const limit = record?.quota_collab_storage_gb;
-  const maxBytes =
-    (typeof limit === 'number' && Number.isSafeInteger(limit) && limit >= 0 ? limit : 5) *
-    1_000_000_000;
+  // a fractional plan size (0.5 GB) counts as set; a missing or invalid one falls back to 5 GB
+  const maxBytes = Math.floor(
+    (typeof limit === 'number' && Number.isFinite(limit) && limit >= 0 ? limit : 5) * 1_000_000_000,
+  );
   await tx.$queryRaw`SELECT set_config('app.chat_maintenance', 'on', true)`;
   const used = await tx.internalChatAttachment.aggregate({
     where: { tenantId },

@@ -68,6 +68,20 @@ CREATE POLICY ic_attachment_update ON ic_attachments FOR UPDATE USING (
   current_setting('app.chat_maintenance', true) = 'on'
   OR uploader_id = nullif(current_setting('app.chat_user_id', true), '')::uuid
 );
+-- Only the scan job decides READY or REJECTED, and a file's bytes are fixed once uploaded
+CREATE FUNCTION ic_attachment_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF current_setting('app.chat_maintenance', true) IS DISTINCT FROM 'on' AND (
+    (NEW.state IS DISTINCT FROM OLD.state AND NEW.state NOT IN ('UPLOADING', 'PENDING_SCAN'))
+    OR (OLD.state <> 'UPLOADING' AND (NEW.sha256 IS DISTINCT FROM OLD.sha256
+        OR NEW.size_bytes IS DISTINCT FROM OLD.size_bytes))
+  ) THEN
+    RAISE EXCEPTION 'ic_attachments state is set by the scan job' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER ic_attachment_guard BEFORE UPDATE ON ic_attachments
+  FOR EACH ROW EXECUTE FUNCTION ic_attachment_guard();
 CREATE POLICY ic_attachment_expiry ON ic_attachments FOR DELETE USING (
   current_setting('app.chat_maintenance', true) = 'on' AND expires_at <= CURRENT_TIMESTAMP
 );

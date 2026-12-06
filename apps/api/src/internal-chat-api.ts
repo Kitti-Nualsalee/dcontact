@@ -174,7 +174,7 @@ export class InternalChatController {
         data: { state: 'PENDING_SCAN' },
         select: chatFileView,
       });
-      await auditChatAttachment(tx, tenantId, actor, id, 'UPLOAD', request.socket.remoteAddress);
+      await auditChatAttachment(tx, tenantId, actor, id, 'UPLOAD', chatClientAddress(request));
       return file;
     });
   }
@@ -214,7 +214,7 @@ export class InternalChatController {
     if (digestChatFile(bytes) !== file.sha256) throw new ServiceUnavailableException();
     await this.run(request, async (tx, tenantId, actor) => {
       await requireReadableAttachment(tx, tenantId, actor, id);
-      await auditChatAttachment(tx, tenantId, actor, id, 'DOWNLOAD', request.socket.remoteAddress);
+      await auditChatAttachment(tx, tenantId, actor, id, 'DOWNLOAD', chatClientAddress(request));
     });
     const name = encodeURIComponent(file.fileName).replace(
       /['()*]/g,
@@ -597,6 +597,13 @@ function parseMessage(input: { id?: unknown; body?: unknown; attachments?: unkno
   return { id, body, ids };
 }
 
+/** The visitor's address behind the proxy, as for the other public routes, for the file audit */
+function chatClientAddress(request: AuthenticatedGatewayRequest) {
+  const forwarded = request.headers?.['x-forwarded-for'];
+  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
+  return first || request.socket?.remoteAddress;
+}
+
 async function requireReadableAttachment(
   tx: Prisma.TransactionClient,
   tenantId: string,
@@ -614,6 +621,9 @@ async function requireReadableAttachment(
     },
   });
   if (!file) throw new NotFoundException();
+  // Checked here as well as in RLS: a connection that bypasses RLS must not hand a DM file to a third person
+  if (!file.teamMessage && actor !== file.uploaderId && actor !== file.scopeId)
+    throw new NotFoundException();
   if (file.teamMessage) await requireTeam(tx, tenantId, actor, file.scopeId);
   else
     await requirePeer(

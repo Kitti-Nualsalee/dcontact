@@ -44,6 +44,11 @@ export function eraseExpiredChatMessages(database: PrismaClient, tenantId: strin
   });
 }
 
+/** Backoff between scans of a file the scanner could not answer for: 5 s doubling up to 5 minutes */
+export function chatScanRetryDelay(attempts: number) {
+  return Math.min(2 ** Math.min(attempts, 16) * 5_000, 300_000);
+}
+
 export function maintainChatFiles(
   database: PrismaClient,
   media: InternalChatMedia,
@@ -93,7 +98,8 @@ export function maintainChatFiles(
           ...describeBackgroundError(error),
         }),
       );
-      state = pending.scanAttempts >= 4 ? 'REJECTED' : 'PENDING_SCAN';
+      // An unreachable scanner or store is not a verdict: the file stays closed and is tried again
+      state = 'PENDING_SCAN';
     }
     // Linking a staged file does not change its bytes or state. Read it again after updating
     // so a message sent while scanning still gets an invalidation.
@@ -102,7 +108,7 @@ export function maintainChatFiles(
       data: {
         state,
         scanAttempts: { increment: 1 },
-        scanAfter: new Date(Date.now() + 2 ** pending.scanAttempts * 5_000),
+        scanAfter: new Date(Date.now() + chatScanRetryDelay(pending.scanAttempts)),
       },
       select: { messageId: true },
     });
