@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 
 // ADR-029: object storage readiness is checked with the S3 API (`HeadBucket`), not a vendor-specific endpoint
 // the same env as the app (`S3_*`, fallback `MINIO_*`); defaults match the dev compose
-export const DEV_BUCKETS = ['recordings', 'governance-exports', 'uat-evidence'];
+export const DEV_BUCKETS = ['recordings', 'governance-exports', 'uat-evidence', 'collab'];
 
 export function objectStorageConfiguration(environment = process.env) {
   const value = (name, legacy, fallback) =>

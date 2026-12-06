@@ -195,6 +195,27 @@ service `qm` ใน `infra/solo/app/docker-compose.yml` รัน `apps/qm` (`/a
   - คิว managed ยังไม่ publish `interaction.ended` ขึ้น Kafka ทางอัตโนมัติจึงใช้ได้เฉพาะคิว legacy 2000/2001 คิว managed ที่เปิดบันทึกเสียงใช้ manual request (`POST qm/interactions/:id/transcription-jobs`) แทน
   - SIPp เล่นเสียงฝั่งลูกค้าอย่างเดียว ถ้า Agent ไม่พูด simulator จะเห็นเสียงแค่ channel ซ้าย (`CONTACT`)
 
+## แชตภายในและไฟล์แนบ (#1111)
+
+แชตภายในใช้ได้เมื่อ tenant มี entitlement `module_collab: true` (รายละเอียดใน [docs/internal-chat.md](internal-chat.md)) ไฟล์แนบบน Solo ใช้ส่วนนี้
+
+- bucket `collab` ใน RustFS เดิม (สร้างตอนขั้น `app` ด้วย `object-storage-init.mjs`)
+- service `clamav` อยู่หลัง compose profile `chat-files` ใช้ RAM ราว 1.5 GB ตอนโหลดฐานสแกน และดาวน์โหลดฐานผ่าน freshclam จากอินเทอร์เน็ตของ VM app ครั้งแรกใช้หลายนาที ระหว่างนั้นไฟล์ยังเป็น "กำลังตรวจความปลอดภัย" และลองใหม่เอง
+- ดาวน์โหลดผ่าน API บน host Workspace ด้วย token ของผู้ใช้ (`CHAT_MEDIA_ORIGIN=https://SOLO_WORKSPACE_HOST`) ไม่มี host แยก เพราะ browser ดึงไฟล์ด้วย `fetch` พร้อม token อยู่แล้ว
+- nginx บน VM voice รับ body ได้ 21 MB เฉพาะ `/api/v1/internal-chat/attachments/` path อื่นคง 5 MB
+- ค่าใน `solo.env` ของ operator (`init-env` ใส่ให้แล้ว ยกเว้น `COMPOSE_PROFILES`; `solo.env` เดิมต้องเพิ่มเอง)
+
+  ```bash
+  S3_BUCKET_COLLAB=collab
+  CHAT_CLAMD_HOST=clamav
+  CHAT_MEDIA_ORIGIN=https://dcontact-solo-workspace-uat.osd.co.th
+  CHAT_MEDIA_SIGNING_KEY=<ค่าสุ่มใหม่ เช่น openssl rand -hex 32>
+  COMPOSE_PROFILES=<profile เดิม>,chat-files
+  ```
+
+- เปิด: เพิ่มค่าด้านบน รัน `solo-uat.sh build`, `solo-uat.sh app` และ `solo-uat.sh voice` (โหลด `nginx.conf` ใหม่) แล้วเปิด `module_collab` ให้ tenant ที่ทดสอบ
+- ปิดไฟล์แนบอย่างเดียว: ลบ `CHAT_*`/`S3_BUCKET_COLLAB` ออกจาก `solo.env` (ข้อความยังส่งได้) ปิด ClamAV: เอา `chat-files` ออกจาก `COMPOSE_PROFILES` แล้ว `docker compose --env-file solo.env --profile chat-files rm -sf clamav` บน VM
+
 ## Tenant People และคิว managed (#977, #979)
 
 ทดลองบน Solo วันที่ 22 พ.ย. 2569 (owner อนุมัติ) ด้วย release `bc459bc` และ config ของ voice จาก PR #982

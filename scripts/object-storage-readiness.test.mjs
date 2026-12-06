@@ -48,12 +48,12 @@ test('config uses S3_* before MINIO_* and the defaults match the dev compose', (
 test('HeadBucket on every required bucket and report the missing ones with a status', async () => {
   const { clients, s3 } = fakeS3(new Set(['recordings', 'governance-exports']));
   const missing = await missingBuckets({ environment: {}, s3 });
-  assert.deepEqual(missing, ['uat-evidence (404)']);
+  assert.deepEqual(missing, ['uat-evidence (404)', 'collab (404)']);
   assert.equal(clients.length, 1);
   assert.equal(clients[0].destroyed, true);
 });
 
 test('every bucket ready = no missing entries', async () => {
-  const { s3 } = fakeS3(new Set(['recordings', 'governance-exports', 'uat-evidence']));
+  const { s3 } = fakeS3(new Set(['recordings', 'governance-exports', 'uat-evidence', 'collab']));
   assert.deepEqual(await missingBuckets({ environment: {}, s3 }), []);
 });
