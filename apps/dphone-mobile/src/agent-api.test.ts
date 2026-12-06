@@ -44,6 +44,7 @@ test('a snapshot keeps the state and the call in hand with its wrap-up policy', 
         caller: '0895550111',
         wrapupPolicy: 'VOICE_NOTE_V1',
       },
+      features: { callbacks: false, preview: false },
     },
   );
   // the capability flag says nothing about this call: its queue default is LEGACY
@@ -59,12 +60,32 @@ test('a snapshot keeps the state and the call in hand with its wrap-up policy', 
     state: 'AVAILABLE',
     reasonCode: null,
     interaction: null,
+    features: { callbacks: false, preview: false },
   });
   assert.equal(
     parseSnapshot({ agent: { state: 'AVAILABLE' }, interaction: { id: 1 } }).interaction,
     null,
   );
   assert.throws(() => parseSnapshot({ agent: { state: 'DANCING' } }), AgentApiError);
+});
+
+test('the Work tab features follow the capabilities of the deployment', () => {
+  assert.deepEqual(
+    parseSnapshot({
+      capabilities: { agentCallbacksV1: 1, outboundPreviewV1: 1 },
+      agent: { state: 'AVAILABLE' },
+      interaction: null,
+    }).features,
+    { callbacks: true, preview: true },
+  );
+  // only version 1 is understood; anything else stays off
+  assert.deepEqual(
+    parseSnapshot({
+      capabilities: { agentCallbacksV1: 2, outboundPreviewV1: true },
+      agent: { state: 'AVAILABLE' },
+    }).features,
+    { callbacks: false, preview: false },
+  );
 });
 
 test('Not Ready reasons keep only well-formed entries', () => {

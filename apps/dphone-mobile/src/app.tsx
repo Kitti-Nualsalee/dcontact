@@ -41,6 +41,7 @@ import { CallScreen } from './screens/call-screen';
 import { HomeTab } from './screens/home';
 import { PhoneTab } from './screens/phone-tab';
 import { SettingsTab } from './screens/settings';
+import { WorkTab, type DialBlock } from './screens/work-tab';
 import { stateTone, WorkCard } from './screens/work-card';
 import { WrapupScreen } from './screens/wrapup-screen';
 import { MobileSession, type SessionUser } from './session';
@@ -53,6 +54,7 @@ import {
 } from './setup-code';
 import { MobileSipTransport } from './sip-transport';
 import { MobileStorage } from './storage';
+import { useTasks } from './use-tasks';
 import { useWork } from './use-work';
 import { Icon, type IconName } from './ui/icons';
 import {
@@ -421,6 +423,14 @@ function Phone(props: {
       save: (leaseId) => storage.saveLastLease(setup.apiUrl, user.username, leaseId),
     },
   });
+  const tasks = useTasks({ apiUrl: setup.apiUrl, session, active: tab === 'work' });
+  // calling rings this phone first: it must hold the work, be available and have nothing in hand
+  const dialBlock: DialBlock =
+    work.lease.phase !== 'held'
+      ? 'notHere'
+      : work.snapshot?.state !== 'AVAILABLE' || work.snapshot.interaction
+        ? 'notReady'
+        : undefined;
   const workRef = useRef(work);
   workRef.current = work;
   useEffect(() => {
@@ -716,9 +726,7 @@ function Phone(props: {
           <EmptyState icon="chat" title={t('chat.title')} body={t('chat.body')} />
         ) : null}
         {tab === 'phone' ? <PhoneTab log={log} /> : null}
-        {tab === 'work' ? (
-          <EmptyState icon="work" title={t('work.title')} body={t('work.body')} />
-        ) : null}
+        {tab === 'work' ? <WorkTab tasks={tasks} block={dialBlock} /> : null}
         {tab === 'settings' ? (
           <SettingsTab
             user={user}
