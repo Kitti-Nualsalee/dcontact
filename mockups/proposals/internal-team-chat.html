@@ -1,0 +1,755 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>D-Contact · พื้นที่ทำงาน</title>
+  <link rel="icon" href="../../apps/workspace/public/favicon-32.png">
+  <link rel="stylesheet" href="../assets/app.css">
+  <link rel="stylesheet" href="../../packages/ui/src/tokens.css">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html { font-size: 16px; }
+    body { margin: 0; color: var(--dc-text-primary); background: var(--dc-surface-page); font: 14px/1.5 var(--dc-font-sans); }
+    [hidden] { display: none !important; }
+    h1, h2, h3, p, ul { margin: 0; }
+    ul { list-style: none; padding: 0; }
+    button, input, textarea { color: inherit; font: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; }
+    :where(button, input, textarea, [tabindex]):focus-visible { outline: none; box-shadow: var(--dc-focus-ring-inset); }
+    .icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .topbar { height: 56px; display: flex; align-items: center; gap: var(--dc-space-4); padding: 0 var(--dc-space-5); background: var(--dc-surface-raised); border-bottom: 1px solid var(--dc-border-subtle); }
+    .brand { display: flex; align-items: center; gap: var(--dc-space-2); color: var(--dc-text-brand-strong); font-size: 17px; font-weight: 700; white-space: nowrap; }
+    .breadcrumb { color: var(--dc-text-secondary); padding-left: var(--dc-space-4); border-left: 1px solid var(--dc-border-subtle); }
+    .top-actions { margin-left: auto; display: flex; align-items: center; gap: var(--dc-space-4); }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: var(--dc-space-2); min-height: var(--dc-control-md); padding: 0 var(--dc-space-3); border: 1px solid var(--dc-border-default); border-radius: var(--dc-radius-md); background: var(--dc-surface-raised); font-weight: 600; white-space: nowrap; }
+    .button:hover { background: var(--dc-surface-hover); }
+    .button[aria-expanded="true"] { color: var(--dc-text-brand-strong); background: var(--dc-surface-selected); border-color: var(--dc-border-brand); }
+    .button.primary { background: var(--dc-surface-brand); border-color: var(--dc-border-brand); color: var(--dc-text-on-brand); }
+    .button.primary:hover { background: var(--dc-brand-800); }
+    .button.primary:disabled { background: var(--dc-surface-sunken); border-color: var(--dc-border-subtle); color: var(--dc-text-secondary); }
+    .icon-button { width: var(--dc-control-md); height: var(--dc-control-md); display: inline-grid; place-items: center; border-radius: var(--dc-radius-md); border: 0; background: transparent; color: var(--dc-text-secondary); flex: none; }
+    .icon-button:hover { background: var(--dc-surface-sunken); }
+    .locale { color: var(--dc-text-secondary); font-size: 12px; }
+    .profile { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--dc-brand-100); color: var(--dc-text-brand-strong); font-weight: 700; }
+    .shell { display: grid; grid-template-columns: 80px minmax(0, 1fr); height: calc(100dvh - 56px); }
+    .work-rail { display: flex; flex-direction: column; align-items: center; gap: var(--dc-space-4); padding: var(--dc-space-5) var(--dc-space-3); background: var(--dc-surface-brand); color: var(--dc-text-on-brand); }
+    .rail-icon { position: relative; width: 100%; min-height: 56px; display: grid; place-content: center; justify-items: center; gap: 2px; padding: var(--dc-space-3) var(--dc-space-1); border-radius: var(--dc-radius-md); border: 0; background: transparent; color: inherit; text-align: center; text-decoration: none; font-size: 11px; }
+    .rail-icon:hover, .rail-icon[aria-current="page"] { background: var(--dc-brand-800); }
+    .rail-icon[aria-current="page"]::before { content: ""; position: absolute; inset: 8px auto 8px 0; width: 3px; border-radius: var(--dc-radius-pill); background: var(--dc-text-on-brand); }
+    .rail-icon:focus-visible { outline: 0; box-shadow: var(--dc-focus-ring-inverse); }
+    .rail-icon .icon { width: 22px; height: 22px; }
+    .rail-icon .unread-dot { position: absolute; top: 2px; right: 6px; min-width: 18px; height: 18px; background: var(--dc-brand-100); color: var(--dc-text-brand-strong); }
+    .workspace { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    .callbar { min-height: 56px; display: flex; align-items: center; gap: var(--dc-space-5); flex: none; padding: var(--dc-space-3) var(--dc-space-7); border-bottom: 1px solid var(--dc-border-subtle); background: var(--dc-surface-selected); }
+    .callbar.customer { background: var(--dc-info-bg-subtle); }
+    .callbar .button { font-size: 12px; }
+    .call-summary { color: var(--dc-text-secondary); font-size: 12px; }
+    .work-area { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+    .area-header { display: flex; align-items: center; justify-content: space-between; gap: var(--dc-space-6); padding: var(--dc-space-6) var(--dc-space-7); border-bottom: 1px solid var(--dc-border-subtle); background: var(--dc-surface-raised); }
+    .area-header h1 { font-size: 22px; line-height: 1.25; }
+    .area-header p { margin-top: var(--dc-space-2); color: var(--dc-text-muted); }
+    .area-heading { display: flex; align-items: center; gap: var(--dc-space-5); }
+    .area-heading .chat-emblem { width: 42px; height: 42px; }
+    .area-heading .chat-emblem .icon { width: 22px; height: 22px; }
+    .call-icon, .chat-emblem { width: 36px; height: 36px; display: grid; place-items: center; border-radius: var(--dc-radius-md); flex: none; }
+    .call-icon { color: var(--dc-channel-voice-fg); background: var(--dc-channel-voice-bg); }
+    .call-details { display: grid; gap: 1px; }
+    .call-details small { color: var(--dc-text-muted); font-size: 12px; }
+    .call-time { margin-left: auto; font: 600 13px var(--dc-font-numeric); color: var(--dc-text-secondary); }
+    .end-call { color: var(--dc-critical-fg); background: var(--dc-critical-bg-subtle); border-color: var(--dc-critical-border); }
+    .workspace-body { flex: 1; display: grid; grid-template-columns: 222px 1fr; min-height: 0; }
+    .work-list { background: var(--dc-surface-raised); border-right: 1px solid var(--dc-border-subtle); }
+    .work-list h2 { padding: var(--dc-space-4); font-size: 14px; border-bottom: 1px solid var(--dc-border-subtle); }
+    .work-item { display: flex; align-items: center; gap: var(--dc-space-3); padding: var(--dc-space-3); border-left: 3px solid var(--dc-border-brand); background: var(--dc-surface-selected); }
+    .work-item p { margin-top: 2px; color: var(--dc-text-secondary); font-size: 12px; }
+    .work-tab { padding: var(--dc-space-4) var(--dc-space-5) 0; }
+    .work-tab span { display: inline-block; color: var(--dc-text-brand-strong); font-weight: 600; padding-bottom: var(--dc-space-3); border-bottom: 2px solid var(--dc-border-brand); }
+    .work-card { width: min(410px, calc(100% - 40px)); padding: var(--dc-space-5); margin: var(--dc-space-3) var(--dc-space-5); border: 1px solid var(--dc-border-subtle); border-radius: var(--dc-radius-lg); background: var(--dc-surface-raised); }
+    .work-card h2 { margin-bottom: var(--dc-space-4); font-size: 17px; }
+    .work-card dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--dc-space-4); }
+    .work-card dt { color: var(--dc-text-muted); font-size: 12px; }
+    .work-card dd { margin: 2px 0 0; }
+    .work-card p { color: var(--dc-text-secondary); margin-bottom: var(--dc-space-3); }
+    .work-card textarea { width: 100%; min-height: 84px; border: 1px solid var(--dc-border-default); border-radius: var(--dc-radius-md); padding: var(--dc-space-2); resize: vertical; }
+    .chat-emblem { background: var(--dc-brand-100); color: var(--dc-text-brand-strong); }
+    .area-tabs { display: flex; flex: none; min-height: 45px; align-items: stretch; gap: var(--dc-space-6); padding-inline: var(--dc-space-7); border-bottom: 1px solid var(--dc-border-subtle); background: var(--dc-surface-raised); }
+    .area-tab { padding: var(--dc-space-4) var(--dc-space-2); border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--dc-text-secondary); font-weight: 600; }
+    .area-tab:hover { color: var(--dc-text-brand-strong); }
+    .area-tab[aria-selected="true"] { border-color: var(--dc-border-brand); color: var(--dc-text-brand-strong); }
+    .chat-body { display: grid; grid-template-columns: minmax(260px, 25%) minmax(0, 1fr); flex: 1; min-height: 0; }
+    .inbox { border-right: 1px solid var(--dc-border-subtle); background: var(--dc-surface-page); display: flex; flex-direction: column; min-height: 0; }
+    .search-wrap { position: relative; padding: var(--dc-space-3); }
+    .search-wrap .icon { position: absolute; left: 20px; top: 19px; color: var(--dc-text-secondary); pointer-events: none; }
+    .search-wrap input { min-height: var(--dc-control-md); width: 100%; padding: 0 8px 0 32px; border: 1px solid var(--dc-border-default); border-radius: var(--dc-radius-md); background: var(--dc-surface-raised); }
+    .inbox-lists { min-height: 0; overflow: auto; padding: 0 var(--dc-space-2) var(--dc-space-2); }
+    .inbox h2 { padding: var(--dc-space-3) var(--dc-space-2) var(--dc-space-1); font-size: 12px; color: var(--dc-text-secondary); font-weight: 600; }
+    .channel { width: 100%; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; text-align: left; gap: var(--dc-space-2); min-height: 53px; padding: var(--dc-space-2); border: 1px solid transparent; border-radius: var(--dc-radius-md); background: transparent; }
+    .channel:hover { background: var(--dc-surface-sunken); }
+    .channel[aria-current="true"] { border-color: var(--dc-brand-200); background: var(--dc-surface-selected); }
+    .channel-copy { min-width: 0; }
+    .channel-name, .channel-hint { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .channel-name { font-weight: 600; }
+    .channel-hint { color: var(--dc-text-secondary); font-size: 11px; margin-top: 1px; }
+    .avatar { width: 32px; height: 32px; display: grid; place-items: center; flex: none; border-radius: var(--dc-radius-md); color: var(--dc-text-brand-strong); background: var(--dc-brand-100); font-weight: 700; font-size: 12px; }
+    .avatar.person { border-radius: 50%; color: var(--dc-text-primary); background: var(--dc-surface-sunken); }
+    .unread-dot { min-width: 20px; height: 20px; padding: 0 5px; border-radius: 100px; display: inline-grid; place-items: center; background: var(--dc-surface-brand); color: var(--dc-text-on-brand); font-size: 11px; font-weight: 700; }
+    .quiet { margin-top: auto; border-top: 1px solid var(--dc-border-subtle); padding: var(--dc-space-3); display: flex; align-items: flex-start; gap: var(--dc-space-2); color: var(--dc-text-secondary); font-size: 12px; }
+    .quiet strong { display: block; color: var(--dc-text-primary); margin-bottom: 1px; }
+    .conversation { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+    .conversation-header { min-height: 64px; padding: var(--dc-space-3) var(--dc-space-4); display: flex; align-items: center; gap: var(--dc-space-3); border-bottom: 1px solid var(--dc-border-subtle); }
+    .conversation-header h2 { font-size: 16px; overflow-wrap: anywhere; }
+    .conversation-header p { font-size: 12px; color: var(--dc-text-muted); }
+    .history { display: flex; flex-direction: column; min-height: 0; overflow: auto; padding: var(--dc-space-6) var(--dc-space-7); gap: var(--dc-space-6); background: var(--dc-surface-raised); }
+    .date-break { display: flex; align-items: center; gap: var(--dc-space-3); color: var(--dc-text-muted); font-size: 12px; }
+    .date-break::before, .date-break::after { content: ""; flex: 1; border-top: 1px solid var(--dc-border-subtle); }
+    .entry { display: flex; gap: var(--dc-space-2); align-items: flex-start; }
+    .entry-content { flex: 1; min-width: 0; }
+    .entry-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--dc-space-2); margin-bottom: var(--dc-space-1); }
+    .entry-heading time { color: var(--dc-text-muted); font-size: 11px; }
+    .message-text { width: fit-content; max-width: 100%; padding: var(--dc-space-2) var(--dc-space-3); background: var(--dc-surface-sunken); border-radius: 2px var(--dc-radius-md) var(--dc-radius-md); overflow-wrap: anywhere; white-space: pre-wrap; }
+    .entry.own { flex-direction: row-reverse; }
+    .entry.own .entry-content { display: flex; flex-direction: column; align-items: flex-end; }
+    .entry.own .message-text { background: var(--dc-surface-selected); }
+    .composer { background: var(--dc-surface-raised); }
+    .file-card { display: flex; align-items: center; gap: var(--dc-space-3); width: min(100%, 360px); margin-top: var(--dc-space-2); padding: var(--dc-space-2) var(--dc-space-3); border: 1px solid var(--dc-border-subtle); border-radius: var(--dc-radius-md); background: var(--dc-surface-raised); }
+    .file-type { padding: var(--dc-space-2); border-radius: var(--dc-radius-md); background: var(--dc-surface-sunken); color: var(--dc-text-secondary); flex: none; }
+    .file-text { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+    .file-meta { display: flex; gap: var(--dc-space-2); flex-wrap: wrap; color: var(--dc-text-secondary); font-size: 11px; font-weight: 400; }
+    .file-meta .scanning { color: var(--dc-attention-fg-strong); }
+    .composer { border-top: 1px solid var(--dc-border-subtle); padding: var(--dc-space-3) var(--dc-space-4); }
+    .editor { border: 1px solid var(--dc-border-default); border-radius: var(--dc-radius-md); background: var(--dc-surface-raised); }
+    .editor textarea { width: 100%; display: block; min-height: 56px; max-height: 124px; padding: var(--dc-space-2) var(--dc-space-3); border: 0; border-radius: var(--dc-radius-md); resize: vertical; }
+    .editor-actions { min-height: 42px; display: flex; align-items: center; gap: var(--dc-space-2); padding: var(--dc-space-1) var(--dc-space-2); }
+    .editor-actions .primary { margin-left: auto; }
+    .editor-attach { display: flex; align-items: center; gap: var(--dc-space-1); border: 0; border-radius: var(--dc-radius-md); background: transparent; color: var(--dc-text-secondary); padding: var(--dc-space-1) var(--dc-space-2); white-space: nowrap; }
+    .editor-attach:hover { background: var(--dc-surface-sunken); }
+    #picked-files { padding: 0 var(--dc-space-2); }
+    .picked-file { display: inline-flex; gap: var(--dc-space-1); align-items: center; margin: var(--dc-space-1); padding-left: var(--dc-space-2); border: 1px solid var(--dc-border-subtle); border-radius: var(--dc-radius-md); font-size: 12px; overflow-wrap: anywhere; }
+    .editor-hint { margin-top: var(--dc-space-2); color: var(--dc-text-muted); font-size: 11px; }
+    .status { color: var(--dc-text-secondary); font-size: 12px; }
+    .status:not(:empty) { padding: var(--dc-space-2) var(--dc-space-3); }
+    .status.error { color: var(--dc-critical-fg); }
+    .empty { padding: var(--dc-space-4); color: var(--dc-text-secondary); }
+    .directory { flex: 1; min-height: 0; overflow: auto; padding: var(--dc-space-7); }
+    .directory h2 { font-size: 18px; }
+    .directory p { color: var(--dc-text-secondary); }
+    .directory .search-wrap { width: min(380px, 100%); margin: var(--dc-space-5) 0 var(--dc-space-6); padding: 0; }
+    .directory .search-wrap .icon { top: 7px; left: 9px; }
+    .directory-grid { background: var(--dc-surface-raised); border: 1px solid var(--dc-border-subtle); border-radius: var(--dc-radius-xl); }
+    .directory-row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 130px auto; align-items: center; gap: var(--dc-space-5); padding: var(--dc-space-4) var(--dc-space-6); min-height: 56px; }
+    .directory-row + .directory-row { border-top: 1px solid var(--dc-border-subtle); }
+    .directory-head { min-height: 38px; color: var(--dc-text-secondary); font-size: 12px; font-weight: 600; }
+    .person-cell { display: flex; align-items: center; gap: var(--dc-space-4); min-width: 0; overflow-wrap: anywhere; }
+    .person-cell > div { min-width: 0; }
+    .person-cell small { display: block; color: var(--dc-text-secondary); }
+    .person-actions { display: flex; gap: var(--dc-space-4); }
+    .phone-layout { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(280px, 1fr) minmax(280px, 1fr); align-content: start; gap: var(--dc-space-6); flex: 1; min-height: 0; overflow: auto; padding: var(--dc-space-7); }
+    .phone-card { min-width: 0; padding: var(--dc-space-6); border: 1px solid var(--dc-border-subtle); border-radius: var(--dc-radius-xl); background: var(--dc-surface-raised); }
+    .phone-card h2 { margin-bottom: var(--dc-space-2); font-size: 16px; }
+    .phone-card p { color: var(--dc-text-secondary); }
+    .phone-card .search-wrap { margin-top: var(--dc-space-5); padding: 0; }
+    .phone-card .search-wrap .icon { top: 7px; left: 9px; }
+    .phone-list { margin-top: var(--dc-space-5); }
+    .phone-person, .phone-history-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: var(--dc-space-4); min-height: 56px; padding: var(--dc-space-3) var(--dc-space-4); }
+    .phone-person { width: 100%; border: 1px solid transparent; border-radius: var(--dc-radius-lg); background: transparent; text-align: left; }
+    .phone-person:hover { background: var(--dc-surface-hover); }
+    .phone-person[aria-pressed="true"] { border-color: var(--dc-brand-200); background: var(--dc-surface-selected); }
+    .phone-num, .phone-time { color: var(--dc-text-secondary); font: 600 12px var(--dc-font-numeric); }
+    .phone-history-row { width: 100%; border: 0; background: transparent; text-align: left; }
+    .phone-history-row:hover { background: var(--dc-surface-hover); }
+    .phone-list li + li:has(.phone-history-row) { border-top: 1px solid var(--dc-border-subtle); }
+    .phone-history-row .avatar { color: var(--dc-text-secondary); background: var(--dc-surface-sunken); }
+    .phone-status { margin: var(--dc-space-5) 0 0; padding: var(--dc-space-4); border: 1px solid var(--dc-attention-border); border-radius: var(--dc-radius-md); background: var(--dc-attention-bg-subtle); color: var(--dc-attention-fg-strong) !important; font-size: 12px; }
+    .dial-field { position: relative; display: flex; gap: var(--dc-space-4); align-items: center; margin-top: var(--dc-space-5); }
+    .dial-field input { width: 100%; min-width: 0; height: 44px; border: 1px solid var(--dc-border-default); border-radius: var(--dc-radius-md); padding: 0 40px 0 var(--dc-space-5); font: 600 21px var(--dc-font-numeric); }
+    .dial-field button { position: absolute; right: var(--dc-space-3); }
+    .dial-target { margin: var(--dc-space-4) 0 var(--dc-space-5); min-height: 22px; }
+    .keypad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--dc-space-4); }
+    .keypad button { height: 44px; border: 1px solid var(--dc-border-subtle); border-radius: var(--dc-radius-md); background: var(--dc-surface-page); font: 600 16px var(--dc-font-numeric); }
+    .keypad button:hover { background: var(--dc-surface-sunken); }
+    .phone-submit { width: 100%; min-height: 40px; margin-top: var(--dc-space-5); }
+    .phone-empty { padding: var(--dc-space-5); color: var(--dc-text-secondary); }
+  </style>
+</head>
+<body>
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute">
+    <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M21 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-3 2v-9.5A7.5 7.5 0 0 1 9.5 4h4a7.5 7.5 0 0 1 7.5 7.5Z"/><path d="M7.5 11.5h8"/></symbol>
+    <symbol id="icon-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M2.5 20v-2a4.5 4.5 0 0 1 4.5-4.5h4a4.5 4.5 0 0 1 4.5 4.5v2M16 5a3 3 0 0 1 0 6m1 2.5a4.5 4.5 0 0 1 4.5 4.5v2"/></symbol>
+    <symbol id="icon-phone" viewBox="0 0 24 24"><path d="M6 3h4l1.5 5-2.4 2a14 14 0 0 0 4.9 4.9l2-2.4 5 1.5v4a3 3 0 0 1-3 3A16 16 0 0 1 3 6a3 3 0 0 1 3-3Z"/></symbol>
+    <symbol id="icon-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 1 0 14 0v-1m-7 8v3m-3 0h6"/></symbol>
+    <symbol id="icon-pause" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></symbol>
+    <symbol id="icon-edit" viewBox="0 0 24 24"><path d="M13.5 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-8.5m-9.5 4 1-4 7-7a2 2 0 0 1 3 3l-7 7-4 1Z"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="icon-bell-off" viewBox="0 0 24 24"><path d="M4 4l16 16M10 21h4M18 14a5 5 0 0 1-.5-2v-2a5.5 5.5 0 0 0-7.3-5.2M6.5 9v3c0 2-1 4-2.5 5h12"/></symbol>
+    <symbol id="icon-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4m-9 4h6m-6 4h6"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></symbol>
+    <symbol id="icon-clip" viewBox="0 0 24 24"><path d="m9 13 6-6a2.2 2.2 0 0 1 3 3l-8 8a4 4 0 0 1-5.5-5.5l8-8"/></symbol>
+    <symbol id="icon-send" viewBox="0 0 24 24"><path d="m21 3-7 18-4-7-7-4 18-7ZM10 14l5-5"/></symbol>
+    <symbol id="icon-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+    <symbol id="icon-headset" viewBox="0 0 24 24"><path d="M4 13v-2a8 8 0 0 1 16 0v4a5 5 0 0 1-5 5h-2"/><rect x="3" y="11" width="5" height="6" rx="2"/><rect x="16" y="11" width="5" height="6" rx="2"/></symbol>
+    <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="icon-arrow-out" viewBox="0 0 24 24"><path d="M5 19 19 5M8 5h11v11"/></symbol>
+    <symbol id="icon-arrow-in" viewBox="0 0 24 24"><path d="M19 5 5 19m0-11v11h11"/></symbol>
+    <symbol id="icon-backspace" viewBox="0 0 24 24"><path d="M9 6h12v12H9l-6-6zm4 4 4 4m0-4-4 4"/></symbol>
+    <symbol id="icon-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
+  </svg>
+  <header class="topbar">
+    <div class="brand"><img src="../../apps/workspace/public/d-contact-icon-64.png" width="26" height="26" alt="">D-Contact</div>
+    <div class="breadcrumb">พื้นที่ทำงาน / <span id="section-name">แชต</span></div>
+    <div class="top-actions">
+      <span>สยามเซอร์วิส</span>
+      <span class="locale">ไทย</span>
+      <span class="profile" aria-label="ณิชา">ณ</span>
+    </div>
+  </header>
+  <main class="shell" aria-label="พื้นที่ทำงาน">
+    <nav class="work-rail" aria-label="พื้นที่ทำงาน">
+      <a class="rail-icon" id="nav-customer" href="#customer"><svg class="icon" aria-hidden="true"><use href="#icon-headset"/></svg><span>งานลูกค้า</span></a>
+      <a class="rail-icon" id="nav-chat" href="#chat" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg><span>แชต</span><span class="unread-dot" id="total-unread" aria-label="ยังไม่อ่าน 3 ข้อความ">3</span></a>
+      <a class="rail-icon" id="nav-phone" href="#phone"><svg class="icon" aria-hidden="true"><use href="#icon-phone"/></svg><span>โทรศัพท์</span></a>
+    </nav>
+    <div class="workspace">
+      <div class="callbar customer" id="customer-callbar">
+        <div class="call-icon"><svg class="icon" aria-hidden="true"><use href="#icon-headset"/></svg></div>
+        <div class="call-details"><strong id="customer-call-title">กำลังคุยสายลูกค้า</strong><small id="customer-call-detail">สายเข้า · ทีมบริการลูกค้า</small></div>
+        <span class="call-time">04:32</span>
+        <button class="button" id="open-current-work" type="button">เปิดงานลูกค้า</button>
+        <button class="button" id="microphone" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-mic"/></svg><span>ปิดไมค์</span></button>
+        <button class="button" id="hold-call" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-pause"/></svg><span>พักสาย</span></button>
+        <button class="button end-call" id="end-call">วางสาย</button>
+      </div>
+      <div class="callbar" id="phone-callbar" role="region" aria-label="สายโทรศัพท์ปัจจุบัน" hidden>
+        <div class="chat-emblem"><svg class="icon" aria-hidden="true"><use href="#icon-phone"/></svg></div>
+        <div class="call-details"><strong id="phone-call-title"></strong><small id="phone-call-detail"></small></div>
+        <span class="call-time" id="phone-timer" aria-label="เวลาที่คุยสาย">00:00</span>
+        <button class="button" id="phone-mute" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-mic"/></svg><span>ปิดไมค์</span></button>
+        <button class="button end-call" id="phone-end">วางสาย</button>
+      </div>
+      <section class="work-area" id="area-customer" aria-labelledby="work-title" hidden>
+        <header class="area-header">
+          <div class="area-heading"><span class="call-icon"><svg class="icon" aria-hidden="true"><use href="#icon-headset"/></svg></span><div><h1 id="work-title" tabindex="-1">งานลูกค้า</h1><p>จัดการสายเข้าและบันทึกการติดต่อ</p></div></div>
+        </header>
+      <div class="workspace-body">
+        <section class="work-list">
+          <h2>งานของฉัน</h2>
+          <div class="work-item"><div class="call-icon"><svg class="icon" aria-hidden="true"><use href="#icon-phone"/></svg></div><div><strong>สายเข้าปัจจุบัน</strong><p>สอบถามเอกสาร</p></div></div>
+        </section>
+        <section aria-label="รายละเอียดงาน">
+          <div class="work-tab"><span>รายละเอียดการติดต่อ</span></div>
+          <div class="work-card">
+            <h2>สายเข้าปัจจุบัน</h2>
+            <dl><div><dt>คิวบริการ</dt><dd>บริการลูกค้าทั่วไป</dd></div><div><dt>ช่องทาง</dt><dd>โทรศัพท์</dd></div></dl>
+          </div>
+          <div class="work-card">
+            <h2>บันทึกการติดต่อ</h2>
+            <textarea aria-label="บันทึกการติดต่อ" placeholder="เพิ่มบันทึกสำหรับงานนี้"></textarea>
+          </div>
+        </section>
+      </div>
+      </section>
+      <section class="work-area" id="area-chat" aria-labelledby="chat-title">
+        <header class="area-header">
+          <div class="area-heading"><span class="chat-emblem"><svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg></span><div><h1 id="chat-title" tabindex="-1">แชตภายใน</h1><p>คุยและส่งเอกสารกับเพื่อนร่วมงานในองค์กร</p></div></div>
+          <button class="button primary" id="new-chat" aria-controls="directory"><svg class="icon" aria-hidden="true"><use href="#icon-edit"/></svg>ข้อความใหม่</button>
+        </header>
+        <div class="area-tabs" id="chat-tabs" role="tablist" aria-label="มุมมองแชต">
+          <button class="area-tab" type="button" role="tab" id="chat-tab-conversations" aria-controls="chat-view-conversations" aria-selected="true">การสนทนา</button>
+          <button class="area-tab" type="button" role="tab" id="chat-tab-directory" aria-controls="directory" aria-selected="false" tabindex="-1">สมุดรายชื่อพนักงาน</button>
+        </div>
+        <div class="chat-body" id="chat-view-conversations" role="tabpanel" aria-labelledby="chat-tab-conversations">
+      <nav class="inbox" aria-label="รายการสนทนา">
+        <div class="search-wrap"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input type="search" id="chat-search" aria-label="ค้นหาการสนทนา" placeholder="ค้นหาการสนทนา"></div>
+        <div class="inbox-lists">
+          <section aria-label="ห้องทีม" id="team-list"><h2>ห้องทีม</h2><ul id="teams"></ul></section>
+          <section aria-label="ข้อความส่วนตัว" id="dm-list"><h2>ข้อความส่วนตัว</h2><ul id="dms"></ul></section>
+          <p class="empty" id="no-results" role="status" hidden>ไม่พบการสนทนา</p>
+        </div>
+        <div class="quiet" id="quiet"><svg class="icon" aria-hidden="true"><use href="#icon-bell-off"/></svg><div><strong>โหมดเงียบระหว่างสาย</strong><span>แสดงเฉพาะจำนวนข้อความที่ยังไม่อ่าน</span></div></div>
+      </nav>
+      <section class="conversation" id="conversation" aria-labelledby="conversation-title">
+        <header class="conversation-header">
+          <span class="avatar" id="conversation-icon" aria-hidden="true"></span>
+          <div><h2 id="conversation-title" tabindex="-1"></h2><p id="conversation-detail"></p></div>
+        </header>
+        <div class="history" id="history" aria-label="ประวัติข้อความ" tabindex="0"></div>
+        <form class="composer" id="composer">
+          <div class="editor">
+            <label for="message" class="sr-only">ข้อความ</label>
+            <textarea id="message" rows="2"></textarea>
+            <div id="picked-files" hidden></div>
+            <p id="composer-status" class="status" role="status"></p>
+            <div class="editor-actions">
+              <input type="file" id="file-input" multiple accept=".pdf,.docx,.xlsx,.pptx,.txt,.csv,.jpg,.jpeg,.png,.webp,.heic" hidden>
+              <button type="button" class="editor-attach" id="attach"><svg class="icon" aria-hidden="true"><use href="#icon-clip"/></svg>แนบไฟล์</button>
+              <button type="submit" class="button primary" id="send" disabled><svg class="icon" aria-hidden="true"><use href="#icon-send"/></svg>ส่ง</button>
+            </div>
+          </div>
+          <p class="editor-hint">Enter ส่งข้อความ · Shift+Enter ขึ้นบรรทัดใหม่</p>
+        </form>
+      </section>
+        </div>
+        <section class="directory" id="directory" role="tabpanel" aria-labelledby="chat-tab-directory" hidden>
+          <h2>สมุดรายชื่อพนักงาน</h2>
+          <div class="search-wrap"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input id="directory-search" type="search" aria-label="ค้นหาสมาชิกในองค์กร" placeholder="ค้นหาชื่อ ทีม หรือเบอร์โทร"></div>
+          <div class="directory-grid">
+            <div class="directory-row directory-head" aria-hidden="true"><span>พนักงาน</span><span>ทีม</span><span>เบอร์โทร</span><span>ติดต่อ</span></div>
+            <ul id="directory-results"></ul>
+          </div>
+          <p class="empty" id="no-people" role="status" hidden>ไม่พบสมาชิกที่ติดต่อได้</p>
+        </section>
+      </section>
+      <section class="work-area" id="area-phone" aria-labelledby="phone-title" hidden>
+        <header class="area-header">
+          <div class="area-heading"><span class="chat-emblem"><svg class="icon" aria-hidden="true"><use href="#icon-phone"/></svg></span><div><h1 id="phone-title" tabindex="-1">โทรศัพท์</h1><p>โทรหาเบอร์บ้านหรือมือถือ หรือเลือกพนักงานจากรายชื่อ</p></div></div>
+        </header>
+        <div class="phone-layout">
+          <section class="phone-card" aria-labelledby="phone-directory-title">
+            <h2 id="phone-directory-title">รายชื่อพนักงาน</h2>
+            <div class="search-wrap"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input id="phone-search" type="search" aria-label="ค้นหาชื่อหรือเบอร์โทร" placeholder="ค้นหาชื่อหรือเบอร์โทร"></div>
+            <ul class="phone-list" id="phone-people"></ul>
+            <p class="phone-empty" id="phone-no-people" role="status" hidden>ไม่พบพนักงาน</p>
+          </section>
+          <section class="phone-card" aria-labelledby="keypad-title">
+            <h2 id="keypad-title">แป้นกดโทร</h2>
+            <p>กรอกเบอร์โทร หรือเติม + สำหรับเบอร์ต่างประเทศ</p>
+            <p id="phone-block" class="phone-status" role="status" hidden>กำลังคุยสายลูกค้า จบสายลูกค้าก่อนโทรออก</p>
+            <form id="phone-dial">
+              <label for="dial-number" class="sr-only">เบอร์โทร</label>
+              <div class="dial-field"><input id="dial-number" type="tel" inputmode="tel" autocomplete="off" maxlength="24" placeholder="เบอร์โทร"><button type="button" class="icon-button" id="erase" title="ลบหลักสุดท้าย" aria-label="ลบหลักสุดท้าย"><svg class="icon" aria-hidden="true"><use href="#icon-backspace"/></svg></button></div>
+              <p class="dial-target" id="dial-target" role="status"></p>
+              <div class="keypad" aria-label="ปุ่มกดหมายเลข" id="phone-keys"></div>
+              <button type="submit" class="button primary phone-submit" id="phone-start" disabled><svg class="icon" aria-hidden="true"><use href="#icon-phone"/></svg>โทรออก</button>
+            </form>
+          </section>
+          <section class="phone-card" aria-labelledby="phone-history-title">
+            <h2 id="phone-history-title">ประวัติสายของฉัน</h2>
+            <ul class="phone-list" id="phone-history"></ul>
+          </section>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script>
+    const icon = (name) => '<svg class="icon" aria-hidden="true"><use href="#icon-' + name + '"/></svg>';
+    const element = (id) => document.getElementById(id);
+    const text = (value) => {
+      const span = document.createElement('span');
+      span.textContent = value;
+      return span.innerHTML;
+    };
+
+    const people = [
+      { id: 'mali', name: 'มะลิ วัฒนกุล', initials: 'มว', team: 'ทีมบริการลูกค้า', status: 'ว่าง', number: '+12025550107', unread: 2 },
+      { id: 'ton', name: 'ต้น ภัทรพล', initials: 'ตภ', team: 'ทีมบริการลูกค้า', status: 'กำลังคุยสาย', number: '+12025550112', unread: 1 },
+      { id: 'fa', name: 'ฟ้า ศิริกุล', initials: 'ฟศ', team: 'ทีมเอกสารและสัญญา', number: '+12025550128', unread: 0 },
+    ];
+    const rooms = [
+      { id: 'service', name: 'บริการลูกค้า', detail: 'ห้องทีม · สมาชิก 12 คน', preview: 'อัปเดตเอกสารเวอร์ชันล่าสุด', unread: 0 },
+    ];
+    rooms[0].messages = [
+      { name: 'มะลิ วัฒนกุล', initials: 'มว', time: '10:17', body: 'อัปเดตคู่มือตรวจเอกสารแล้วนะคะ ใช้เวอร์ชันนี้ตั้งแต่กะบ่ายเป็นต้นไป', files: [{ name: 'คู่มือตรวจเอกสาร.pdf', detail: 'PDF · 1.2 MB', status: 'ready' }] },
+      { name: 'คุณ', initials: 'ณ', time: '10:18', body: 'รับทราบค่ะ ขอเช็กลิสต์ฉบับที่ส่งต่อให้ทีมหน่อยนะคะ', own: true },
+      { name: 'ต้น ภัทรพล', initials: 'ตภ', time: '10:19', body: 'แนบเช็กลิสต์สำหรับทีมให้แล้วครับ', files: [{ name: 'เช็กลิสต์เอกสาร.xlsx', detail: 'Excel · 380 KB', status: 'scanning' }] },
+    ];
+    people[0].messages = [{ name: 'มะลิ วัฒนกุล', initials: 'มว', time: '10:12', body: 'คู่มืออยู่ในห้องทีมบริการลูกค้านะคะ' }];
+    people[1].messages = [{ name: 'ต้น ภัทรพล', initials: 'ตภ', time: '09:58', body: 'ถ้ามีคำถามเรื่องเช็กลิสต์ ทักมาได้ครับ' }];
+
+    const dms = people.slice(0, 2);
+    const drafts = new Map();
+    let active = rooms[0];
+    let pickedFiles = [];
+
+    function staffDetail(person) {
+      return [person.team, person.status].filter(Boolean).join(' · ');
+    }
+
+    function row(item, team) {
+      const avatar = team ? icon('users') : text(item.initials);
+      const hint = team ? item.preview : staffDetail(item);
+      const current = item === active;
+      const count = item.unread ? '<span class="unread-dot" aria-label="ยังไม่อ่าน ' + item.unread + ' ข้อความ">' + item.unread + '</span>' : '';
+      return '<li><button class="channel" type="button" data-id="' + item.id + '"' + (current ? ' aria-current="true"' : '') + '><span class="avatar' + (team ? '' : ' person') + '" aria-hidden="true">' + avatar + '</span><span class="channel-copy"><span class="channel-name" title="' + item.name + '">' + text(item.name) + '</span><span class="channel-hint">' + text(hint) + '</span></span>' + count + '</button></li>';
+    }
+
+    function renderInbox() {
+      const query = element('chat-search').value.trim().toLowerCase();
+      const matches = (item) => item.name.toLowerCase().includes(query);
+      const teams = rooms.filter(matches);
+      const conversations = dms.filter(matches);
+      element('teams').innerHTML = teams.map((item) => row(item, true)).join('');
+      element('dms').innerHTML = conversations.map((item) => row(item, false)).join('');
+      element('team-list').hidden = teams.length === 0;
+      element('dm-list').hidden = conversations.length === 0;
+      element('no-results').hidden = teams.length + conversations.length > 0;
+      const unread = rooms.concat(dms).reduce((total, item) => total + item.unread, 0);
+      const badge = element('total-unread');
+      badge.hidden = unread === 0;
+      badge.textContent = unread;
+      badge.setAttribute('aria-label', 'ยังไม่อ่าน ' + unread + ' ข้อความ');
+    }
+
+    function filterPeople(query) {
+      const value = query.trim().toLowerCase();
+      if (/^[+0-9][0-9+.() -]*$/.test(value)) {
+        const digits = value.replace(/[^0-9]/g, '');
+        return people.filter((person) => person.number.includes(digits));
+      }
+      return people.filter((person) => [person.name, person.team].join(' ').toLowerCase().includes(value));
+    }
+
+    function renderDirectory() {
+      const matches = filterPeople(element('directory-search').value);
+      element('directory-results').innerHTML = matches.map((person) =>
+        '<li class="directory-row"><div class="person-cell"><span class="avatar person" aria-hidden="true">' + text(person.initials) + '</span><div><strong>' + text(person.name) + '</strong>' + (person.status ? '<small>' + text(person.status) + '</small>' : '') + '</div></div><span>' + text(person.team) + '</span><span class="phone-num">' + text(formatPhoneNumber(person.number)) + '</span><div class="person-actions"><button type="button" class="button" data-message-person="' + person.id + '" aria-label="ส่งข้อความถึง ' + person.name + '">' + icon('chat') + 'ส่งข้อความ</button><button type="button" class="button" data-call-person="' + person.id + '" aria-label="เลือก ' + person.name + ' สำหรับโทรออก">' + icon('phone') + 'โทรออก</button></div></li>'
+      ).join('');
+      element('no-people').hidden = matches.length > 0;
+    }
+
+    function renderAttachment(file) {
+      const status = file.status === 'ready'
+        ? 'พร้อมดาวน์โหลด'
+        : '<span class="scanning">กำลังตรวจไฟล์</span>';
+      const download = file.status === 'ready'
+        ? '<button type="button" class="icon-button download" aria-label="ดาวน์โหลดเอกสาร" title="ดาวน์โหลดเอกสาร">' + icon('download') + '</button>'
+        : '';
+      return '<div class="file-card"><div class="file-type">' + icon('file') + '</div><div class="file-text">' + text(file.name) + '<div class="file-meta"><span>' + text(file.detail) + '</span><span>·</span><span>' + status + '</span></div></div>' + download + '</div>';
+    }
+
+    function renderHistory() {
+      const messages = active.messages || [];
+      element('history').innerHTML = messages.length === 0
+        ? '<p class="empty">ยังไม่มีข้อความ ส่งข้อความหรือแนบไฟล์เพื่อเริ่มการสนทนา</p>'
+        : '<p class="date-break">วันนี้</p>' + messages.map((message) =>
+          '<article class="entry' + (message.own ? ' own' : '') + '"><span class="avatar person" aria-hidden="true">' + text(message.initials) + '</span><div class="entry-content"><div class="entry-heading"><strong>' + text(message.name) + '</strong><time>' + text(message.time) + '</time></div>' +
+          (message.body ? '<p class="message-text">' + text(message.body) + '</p>' : '') +
+          (message.files || []).map(renderAttachment).join('') + '</div></article>'
+        ).join('');
+    }
+
+    function updateComposer() {
+      element('send').disabled = !element('message').value.trim() && pickedFiles.length === 0;
+      element('picked-files').hidden = pickedFiles.length === 0;
+      element('picked-files').innerHTML = pickedFiles.map((file, index) =>
+        '<span class="picked-file">' + text(file.name) + '<button type="button" class="icon-button" data-remove="' + index + '" aria-label="เอาไฟล์แนบลำดับที่ ' + (index + 1) + ' ออก">' + icon('close') + '</button></span>'
+      ).join('');
+    }
+
+    function announce(value, error = false) {
+      element('composer-status').textContent = value;
+      element('composer-status').classList.toggle('error', error);
+    }
+
+    function renderConversation() {
+      const team = rooms.includes(active);
+      element('conversation-icon').classList.toggle('person', !team);
+      element('conversation-icon').innerHTML = team ? icon('users') : text(active.initials);
+      element('conversation-title').textContent = active.name;
+      element('conversation-detail').textContent = team ? active.detail : 'ข้อความส่วนตัว · ' + staffDetail(active);
+      element('message').placeholder = (team ? 'ส่งข้อความในห้อง ' : 'ส่งข้อความถึง ') + active.name;
+      renderHistory();
+      updateComposer();
+    }
+
+    function showConversation(item, focus) {
+      drafts.set(active.id, { body: element('message').value, files: pickedFiles });
+      active = item;
+      active.unread = 0;
+      setChatTab('conversations');
+      const draft = drafts.get(active.id);
+      element('message').value = draft?.body || '';
+      pickedFiles = draft?.files || [];
+      announce('');
+      renderInbox();
+      renderConversation();
+      if (focus) element('conversation-title').focus();
+    }
+
+    function setChatTab(name) {
+      const showDirectory = name === 'directory';
+      element('directory').hidden = !showDirectory;
+      element('chat-view-conversations').hidden = showDirectory;
+      for (const tab of element('chat-tabs').querySelectorAll('[role="tab"]')) {
+        const selected = tab.id === 'chat-tab-' + name;
+        tab.setAttribute('aria-selected', String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+      }
+      if (showDirectory) renderDirectory();
+    }
+
+    const sections = {
+      customer: { title: 'งานลูกค้า', heading: 'work-title' },
+      chat: { title: 'แชต', heading: 'chat-title' },
+      phone: { title: 'โทรศัพท์', heading: 'phone-title' },
+    };
+    let currentSection = 'chat';
+
+    function showArea(name, focus = false) {
+      if (!Object.hasOwn(sections, name)) name = 'chat';
+      currentSection = name;
+      for (const area of Object.keys(sections)) {
+        element('area-' + area).hidden = area !== name;
+        const link = element('nav-' + area);
+        if (area === name) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      }
+      element('section-name').textContent = sections[name].title;
+      element('open-current-work').hidden = name === 'customer';
+      if (name === 'phone') renderPhone();
+      if (focus) element(sections[name].heading).focus();
+    }
+
+    function goToArea(name) {
+      if (window.location.hash !== '#' + name) window.history.pushState(null, '', '#' + name);
+      showArea(name, true);
+    }
+
+    window.addEventListener('popstate', () => showArea(window.location.hash.slice(1), true));
+    document.querySelector('.work-rail').addEventListener('click', (event) => {
+      const link = event.target.closest('a[href]');
+      if (link && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        goToArea(link.hash.slice(1));
+      }
+    });
+
+    element('open-current-work').addEventListener('click', () => goToArea('customer'));
+    element('chat-search').addEventListener('input', renderInbox);
+    element('directory-search').addEventListener('input', renderDirectory);
+    element('new-chat').addEventListener('click', () => {
+      setChatTab('directory');
+      element('directory-search').focus();
+    });
+    element('chat-tabs').addEventListener('click', (event) => {
+      const tab = event.target.closest('[role="tab"]');
+      if (tab) setChatTab(tab.id.replace('chat-tab-', ''));
+    });
+    element('chat-tabs').addEventListener('keydown', (event) => {
+      const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]')];
+      const index = tabs.indexOf(event.target);
+      if (index < 0) return;
+      const target = {
+        ArrowLeft: tabs[(index + tabs.length - 1) % tabs.length],
+        ArrowRight: tabs[(index + 1) % tabs.length],
+        Home: tabs[0],
+        End: tabs.at(-1),
+      }[event.key];
+      if (target) {
+        event.preventDefault();
+        target.click();
+        target.focus();
+      }
+    });
+    element('area-chat').addEventListener('click', (event) => {
+      const channel = event.target.closest('button[data-id]');
+      const message = event.target.closest('button[data-message-person]');
+      const call = event.target.closest('button[data-call-person]');
+      if (channel) showConversation(rooms.concat(people).find((entry) => entry.id === channel.dataset.id), true);
+      if (message) showConversation(people.find((person) => person.id === message.dataset.messagePerson), true);
+      if (call) {
+        element('dial-number').value = formatPhoneNumber(people.find((person) => person.id === call.dataset.callPerson).number);
+        goToArea('phone');
+      }
+      if (event.target.closest('.download')) announce('ตัวอย่างหน้าจอแสดงสถานะพร้อมดาวน์โหลด');
+    });
+
+    element('message').addEventListener('input', updateComposer);
+    element('message').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        if (!element('send').disabled) element('composer').requestSubmit();
+      }
+    });
+    element('attach').addEventListener('click', () => element('file-input').click());
+    element('file-input').addEventListener('change', (event) => {
+      const accepted = /\.(pdf|docx|xlsx|pptx|txt|csv|jpe?g|png|webp|heic)$/i;
+      const files = [...event.target.files];
+      if (files.length + pickedFiles.length > 5) {
+        announce('แนบได้สูงสุด 5 ไฟล์ต่อข้อความ', true);
+      } else if (files.some((file) => !accepted.test(file.name) || file.size > 20_000_000)) {
+        announce('เลือกไฟล์รูปหรือเอกสารขนาดไม่เกิน 20 MB ต่อไฟล์', true);
+      } else {
+        pickedFiles = pickedFiles.concat(files.map((file) => ({ name: file.name, detail: Math.max(1, Math.ceil(file.size / 1000)) + ' KB', status: 'scanning' })));
+        updateComposer();
+        announce('เพิ่มไฟล์แนบแล้ว');
+      }
+      event.target.value = '';
+    });
+    element('picked-files').addEventListener('click', (event) => {
+      const remove = event.target.closest('[data-remove]');
+      if (remove) {
+        pickedFiles = pickedFiles.filter((_, index) => index !== Number(remove.dataset.remove));
+        updateComposer();
+        element('attach').focus();
+        announce('นำไฟล์แนบออกแล้ว');
+      }
+    });
+    element('composer').addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (element('send').disabled) return;
+      if (people.includes(active) && !dms.includes(active)) {
+        dms.push(active);
+        renderInbox();
+      }
+      active.messages ||= [];
+      active.messages.push({
+        name: 'คุณ', initials: 'ณ', own: true, time: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }),
+        body: element('message').value.trim(), files: pickedFiles,
+      });
+      pickedFiles = [];
+      element('message').value = '';
+      renderHistory();
+      element('history').scrollTop = element('history').scrollHeight;
+      updateComposer();
+      announce('ส่งข้อความแล้ว');
+      element('message').focus();
+    });
+
+    function toggleCallControl(id, activeLabel, inactiveLabel) {
+      const button = element(id);
+      button.addEventListener('click', () => {
+        const pressed = button.getAttribute('aria-pressed') === 'true';
+        button.setAttribute('aria-pressed', String(!pressed));
+        button.querySelector('span').textContent = pressed ? inactiveLabel : activeLabel;
+      });
+    }
+
+    const openingSection = window.location.hash.slice(1);
+    let customerCallActive = openingSection !== 'phone';
+    let phoneCall = null;
+    const phoneHistory = [
+      { number: '+12025550146', detail: 'โทรออก · 02:18', time: '10:06', direction: 'out' },
+      { person: people[2], number: people[2].number, detail: 'รับสาย · 01:42', time: '09:24', direction: 'in' },
+      { number: '+12025550163', detail: 'ไม่ได้รับสาย', time: '08:51', direction: 'in' },
+    ];
+
+    function dialNumber() {
+      return element('dial-number').value.replace(/[.() -]/g, '');
+    }
+
+    function selectedPhonePerson(number = dialNumber()) {
+      return people.find((person) => person.number === number);
+    }
+
+    function formatPhoneNumber(number) {
+      return number.replace(/^(\+1)(\d{3})(\d{3})(\d{4})$/, '$1 $2 $3 $4');
+    }
+
+    function renderPhonePeople() {
+      const matches = filterPeople(element('phone-search').value);
+      const personSelected = selectedPhonePerson();
+      element('phone-people').innerHTML = matches.map((person) =>
+        '<li><button type="button" class="phone-person" data-select-number="' + person.number + '" aria-pressed="' + String(person === personSelected) + '"><span class="avatar person" aria-hidden="true">' + text(person.initials) + '</span><span class="person-cell"><span><strong>' + text(person.name) + '</strong><small>' + text(person.team) + '</small></span></span><span class="phone-num">' + text(formatPhoneNumber(person.number)) + '</span></button></li>'
+      ).join('');
+      element('phone-no-people').hidden = matches.length > 0;
+    }
+
+    function renderPhoneHistory() {
+      element('phone-history').innerHTML = phoneHistory.map((call) =>
+        '<li><button type="button" class="phone-history-row" data-select-number="' + call.number + '"><span class="avatar" aria-hidden="true">' + icon('arrow-' + call.direction) + '</span><span class="person-cell"><span><strong>' + text(call.person?.name || formatPhoneNumber(call.number)) + '</strong><small>' + text(call.detail) + '</small></span></span><time class="phone-time">' + text(call.time) + '</time></button></li>'
+      ).join('');
+    }
+
+    function renderPhone() {
+      const number = dialNumber();
+      const person = selectedPhonePerson(number);
+      const validNumber = /^\+?\d{7,15}$/.test(number);
+      element('dial-target').textContent = person
+        ? person.name + ' · ' + person.team
+        : validNumber ? 'ปลายทาง ' + formatPhoneNumber(number) : number ? 'กรอกเบอร์โทรให้ครบ' : ' ';
+      element('phone-block').hidden = !customerCallActive && !phoneCall;
+      element('phone-block').textContent = customerCallActive
+        ? 'กำลังคุยสายลูกค้า จบสายลูกค้าก่อนโทรออก'
+        : 'กำลังใช้สายโทรศัพท์ วางสายก่อนโทรสายใหม่';
+      element('phone-start').disabled = customerCallActive || Boolean(phoneCall) || !validNumber;
+      if (element('phone-block').hidden) element('phone-start').removeAttribute('aria-describedby');
+      else element('phone-start').setAttribute('aria-describedby', 'phone-block');
+      renderPhonePeople();
+      renderPhoneHistory();
+    }
+
+    function callDuration(since) {
+      const elapsed = Math.max(0, Math.floor((Date.now() - since) / 1000));
+      const minutes = Math.floor(elapsed / 60);
+      return [minutes, elapsed % 60].map((value) => String(value).padStart(2, '0')).join(':');
+    }
+
+    function refreshCallStatus() {
+      element('customer-callbar').hidden = !customerCallActive;
+      element('phone-callbar').hidden = !phoneCall;
+      element('quiet').hidden = !customerCallActive;
+      if (phoneCall) {
+        element('phone-call-title').textContent = (phoneCall.person ? phoneCall.person.name + ' · ' : '') + formatPhoneNumber(phoneCall.number);
+        element('phone-call-detail').textContent = 'กำลังคุยสายโทรศัพท์';
+        element('phone-timer').textContent = callDuration(phoneCall.since);
+      }
+      if (currentSection === 'phone') renderPhone();
+    }
+
+    function changeDialNumber(value) {
+      const trimmed = value.replace(/[^+0-9.() -]/g, '');
+      element('dial-number').value = trimmed.replace(/(?!^)\+/g, '').slice(0, 24);
+      renderPhone();
+    }
+
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '0'];
+    element('phone-keys').innerHTML = keys.map((digit) => '<button type="button" data-key="' + digit + '">' + digit + '</button>').join('');
+    element('phone-search').addEventListener('input', renderPhonePeople);
+    element('area-phone').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-select-number]');
+      if (button) {
+        changeDialNumber(formatPhoneNumber(button.dataset.selectNumber));
+        element('dial-number').focus();
+      }
+    });
+    element('dial-number').addEventListener('input', (event) => changeDialNumber(event.target.value));
+    element('erase').addEventListener('click', () => changeDialNumber(element('dial-number').value.slice(0, -1)));
+    element('phone-keys').addEventListener('click', (event) => {
+      const key = event.target.closest('[data-key]');
+      if (key?.dataset.key === '+') {
+        if (!element('dial-number').value.startsWith('+')) changeDialNumber('+' + element('dial-number').value);
+      } else if (key) changeDialNumber(element('dial-number').value + key.dataset.key);
+    });
+    element('phone-dial').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const number = dialNumber();
+      if (element('phone-start').disabled) return;
+      phoneCall = { person: selectedPhonePerson(number), number, since: Date.now() };
+      element('phone-mute').setAttribute('aria-pressed', 'false');
+      element('phone-mute').querySelector('span').textContent = 'ปิดไมค์';
+      refreshCallStatus();
+      element('phone-mute').focus();
+    });
+    element('phone-end').addEventListener('click', () => {
+      if (!phoneCall) return;
+      const time = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+      phoneHistory.unshift({ person: phoneCall.person, number: phoneCall.number, detail: 'โทรออก · ' + callDuration(phoneCall.since), time, direction: 'out' });
+      phoneCall = null;
+      refreshCallStatus();
+      const focusTarget = currentSection === 'phone' ? 'dial-number' : sections[currentSection].heading;
+      element(focusTarget).focus();
+    });
+    window.setInterval(() => {
+      if (phoneCall) element('phone-timer').textContent = callDuration(phoneCall.since);
+    }, 1000);
+
+    toggleCallControl('microphone', 'เปิดไมค์', 'ปิดไมค์');
+    toggleCallControl('hold-call', 'คุยสายต่อ', 'พักสาย');
+    toggleCallControl('phone-mute', 'เปิดไมค์', 'ปิดไมค์');
+    element('end-call').addEventListener('click', () => {
+      customerCallActive = false;
+      refreshCallStatus();
+      element(sections[currentSection].heading).focus();
+    });
+
+    if (openingSection === 'phone') element('dial-number').value = formatPhoneNumber(people[0].number);
+    renderInbox();
+    renderConversation();
+    showArea(openingSection);
+    refreshCallStatus();
+  </script>
+</body>
+</html>
