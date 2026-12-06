@@ -130,6 +130,12 @@ S3_FORCE_PATH_STYLE=true
 S3_BUCKET_RECORDINGS=recordings
 S3_BUCKET_GOVERNANCE_EXPORTS=governance-exports
 S3_BUCKET_UAT_EVIDENCE=uat-evidence
+# #1111 internal chat files: private bucket, ClamAV (add chat-files to COMPOSE_PROFILES) and the signed download origin.
+# Downloads go to the API on the Workspace host with the user's token; tenants turn chat on with module_collab
+S3_BUCKET_COLLAB=collab
+CHAT_CLAMD_HOST=clamav
+CHAT_MEDIA_ORIGIN=https://$workspace
+CHAT_MEDIA_SIGNING_KEY=$(secret)
 RECORDING_SUPERVISOR_PLAYBACK=on
 QM_HUMAN_EVALUATION=on
 SMTP_HOST=mailpit

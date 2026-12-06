@@ -84,6 +84,25 @@ services:
       timeout: 3s
       retries: 20
 
+  # #1111 virus scan of internal chat files; only the API talks to it (clamd INSTREAM on 3310). Off unless
+  # COMPOSE_PROFILES has chat-files. freshclam inside the image keeps the signatures current over the internet
+  clamav:
+    <<: *service
+    image: clamav/clamav:1.4
+    profiles: ['chat-files']
+    env_file: []
+    environment:
+      CLAMAV_NO_MILTERD: 'true'
+    mem_limit: 2g
+    volumes:
+      - clamav-data:/var/lib/clamav
+    healthcheck:
+      test: ['CMD-SHELL', 'clamdcheck.sh']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 300s
+
   mailpit:
     <<: *service
     image: axllent/mailpit:v1.20
@@ -339,6 +358,7 @@ volumes:
   redis-data:
   redpanda-data:
   object-storage-data:
+  clamav-data:
 
 networks:
   default:
