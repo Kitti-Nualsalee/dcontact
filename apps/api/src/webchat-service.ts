@@ -15,6 +15,7 @@ import {
 } from '@d-contact/router';
 import { findActiveAgent } from './active-agent.js';
 import { readTenantMaxChatsPerAgent } from './chat-settings.js';
+import { iconView } from './chat-channel-common.js';
 import { WebchatError, webchatText, webchatUuid } from './webchat-errors.js';
 import type { WebchatHub, WebchatNotice } from './webchat-hub.js';
 
@@ -326,21 +327,60 @@ export class WebchatService {
   async embedPolicy(
     tenantValue: string,
     widgetValue: string,
-  ): Promise<{ allowedOrigins: string[]; tenantName: string } | null> {
+  ): Promise<{
+    allowedOrigins: string[];
+    tenantName: string;
+    iconUpdatedAt: string | null;
+  } | null> {
     const tenantId = webchatUuid(tenantValue);
     const widgetId = webchatUuid(widgetValue);
     return this.tenant(tenantId, async (tx) => {
       if (!(await tenantInService(tx, tenantId))) return null;
       const widget = await tx.webchatWidget.findFirst({
         where: { tenantId, id: widgetId, enabled: true },
-        select: { allowedOrigins: true },
+        select: { allowedOrigins: true, iconMime: true, iconUpdatedAt: true },
       });
       if (!widget) return null;
       const tenant = await tx.tenant.findUnique({
         where: { id: tenantId },
         select: { name: true },
       });
-      return { allowedOrigins: [...widget.allowedOrigins], tenantName: tenant?.name ?? '' };
+      return {
+        allowedOrigins: [...widget.allowedOrigins],
+        tenantName: tenant?.name ?? '',
+        iconUpdatedAt: iconView(widget).iconUpdatedAt,
+      };
+    });
+  }
+
+  /**
+   * #1095 the icon a visitor sees on the chat button and in the chat header. Only a switched on widget of a
+   * tenant in service has one to show; anything else is null, like a widget without an icon.
+   */
+  async publicIcon(
+    tenantValue: string,
+    widgetValue: string,
+    isCached: (updatedAt: Date) => boolean = () => false,
+  ): Promise<{ bytes: Uint8Array | null; mime: string; updatedAt: Date } | null> {
+    const tenantId = webchatUuid(tenantValue);
+    const widgetId = webchatUuid(widgetValue);
+    return this.tenant(tenantId, async (tx) => {
+      if (!(await tenantInService(tx, tenantId))) return null;
+      const where = { tenantId, id: widgetId, enabled: true };
+      const head = await tx.webchatWidget.findFirst({
+        where,
+        select: { iconMime: true, iconUpdatedAt: true },
+      });
+      if (!head?.iconMime || !head.iconUpdatedAt) return null;
+      // bytes: null tells the caller the copy it already holds is current
+      if (isCached(head.iconUpdatedAt))
+        return { bytes: null, mime: head.iconMime, updatedAt: head.iconUpdatedAt };
+      const row = await tx.webchatWidget.findFirst({
+        where,
+        select: { icon: true, iconMime: true, iconUpdatedAt: true },
+      });
+      if (!row?.icon || !row.iconMime || !row.iconUpdatedAt) return null;
+      return { bytes: row.icon, mime: row.iconMime, updatedAt: row.iconUpdatedAt };
     });
   }
 
@@ -366,6 +406,7 @@ export class WebchatService {
       return {
         tenantName: tenant?.name ?? '',
         greeting: { th: widget.greetingTh, en: widget.greetingEn },
+        iconUpdatedAt: iconView(widget).iconUpdatedAt,
         idleTimeoutSec: widget.idleTimeoutSec,
         staffed: await isWebchatQueueStaffed(tx, tenantId, widget.queueId),
       };

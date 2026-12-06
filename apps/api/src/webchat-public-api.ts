@@ -22,12 +22,14 @@ import {
   HttpCode,
   HttpException,
   Inject,
+  Logger,
   Param,
   Post,
   Query,
   Req,
   Res,
 } from '@nestjs/common';
+import { etagMatches, iconEtag, publicIconHeaders } from './chat-channel-common.js';
 import { GatewayPublic, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 import { WebchatError, webchatUuid } from './webchat-errors.js';
 import { WebchatRateLimiter } from './webchat-rate-limit.js';
@@ -106,6 +108,7 @@ export function webchatFrameCsp(ancestors: readonly string[] | 'self'): string {
 @GatewayPublic()
 export class WebchatPublicController {
   private readonly limiter = new WebchatRateLimiter();
+  private readonly logger = new Logger('WebchatPublic');
   private readonly assets = new Map<AssetName, { body: Buffer; etag: string }>();
 
   constructor(
@@ -265,6 +268,7 @@ export class WebchatPublicController {
         "script-src 'self'",
         "style-src 'self'",
         "connect-src 'self'",
+        "img-src 'self'",
         "frame-src 'self'",
         "base-uri 'none'",
         "form-action 'none'",
@@ -308,7 +312,55 @@ export class WebchatPublicController {
       'content-type': 'application/json; charset=utf-8',
       'access-control-allow-origin': origin,
     });
-    response.end(JSON.stringify({ enabled: true, tenantName: policy.tenantName }));
+    response.end(
+      JSON.stringify({
+        enabled: true,
+        tenantName: policy.tenantName,
+        iconUpdatedAt: policy.iconUpdatedAt,
+      }),
+    );
+  }
+
+  /** #1095 the widget's icon, for the chat button on the tenant's page and the chat header; 404 when none */
+  @Get('public/:tenantId/:widgetId/icon')
+  async icon(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Res() response: ServerResponse,
+    @Param('tenantId') tenantId: string,
+    @Param('widgetId') widgetId: string,
+  ) {
+    const empty = (status: number, headers: Record<string, string> = {}) => {
+      response.writeHead(status, { 'cache-control': 'no-store', ...headers });
+      response.end();
+    };
+    if (!UUID.test(tenantId) || !UUID.test(widgetId)) return empty(404);
+    // a page with the chat button asks once per load; an image is cheap, the tenant transaction is not
+    if (this.limiter.consume(`icon:${clientAddress(request)}`, 120, 60_000))
+      return empty(429, { 'retry-after': '60' });
+    // and per widget, so addresses made up behind a proxy that appends X-Forwarded-For still meet a ceiling
+    if (this.limiter.consume(`icon-widget:${tenantId}:${widgetId}`, 1200, 60_000))
+      return empty(429, { 'retry-after': '60' });
+    let icon: Awaited<ReturnType<WebchatService['publicIcon']>>;
+    try {
+      // a cached copy that is still current is answered without reading the bytes
+      icon = await this.webchat.publicIcon(tenantId, widgetId, (updatedAt) =>
+        etagMatches(request.headers['if-none-match'], iconEtag(updatedAt)),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `webchat icon unavailable tenant=${tenantId} widget=${widgetId}: ${(error as Error)?.name ?? 'Error'}`,
+      );
+      return empty(404);
+    }
+    if (!icon) return empty(404);
+    const headers = publicIconHeaders(icon.mime, icon.updatedAt);
+    if (!icon.bytes) {
+      response.writeHead(304, headers);
+      response.end();
+      return;
+    }
+    response.writeHead(200, { ...headers, 'Content-Length': String(icon.bytes.length) });
+    response.end(Buffer.from(icon.bytes));
   }
 
   @Get('public/:tenantId/:widgetId/bootstrap')

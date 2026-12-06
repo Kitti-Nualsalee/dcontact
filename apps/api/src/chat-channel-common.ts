@@ -178,7 +178,34 @@ export function iconHeaders(mime: string, updatedAt: Date) {
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': "default-src 'none'",
     'Cache-Control': 'private, no-cache',
-    ETag: `"${updatedAt.getTime().toString(36)}"`,
+    ETag: iconEtag(updatedAt),
+  };
+}
+
+export function iconEtag(updatedAt: Date) {
+  return `"${updatedAt.getTime().toString(36)}"`;
+}
+
+/** `If-None-Match` as a cache or proxy sends it: a list, weak tags (`W/"…"`) or `*` */
+export function etagMatches(header: string | string[] | undefined, etag: string): boolean {
+  const value = Array.isArray(header) ? header.join(',') : header;
+  if (!value) return false;
+  return value
+    .split(',')
+    .map((tag) => tag.trim().replace(/^W\//, ''))
+    .some((tag) => tag === '*' || tag === etag);
+}
+
+/**
+ * #1095 the headers of the icon a visitor's browser loads on a tenant's website: the same guards as
+ * `iconHeaders`, but anyone may cache it for a short while (the URL carries the icon version, so a new icon
+ * is a new URL) and another origin may show it in an <img>.
+ */
+export function publicIconHeaders(mime: string, updatedAt: Date) {
+  return {
+    ...iconHeaders(mime, updatedAt),
+    'Cache-Control': 'public, max-age=300',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
   };
 }
 

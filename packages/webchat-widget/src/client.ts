@@ -22,6 +22,8 @@ export interface ServerState {
 export interface ChatBootstrap {
   tenantName: string;
   greeting: { th: string; en: string };
+  /** #1095 when the widget's icon last changed; null without an icon (an older API leaves it out) */
+  iconUpdatedAt?: string | null;
   idleTimeoutSec: number;
   staffed: boolean;
 }

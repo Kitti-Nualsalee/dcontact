@@ -7,6 +7,7 @@
  * as element properties (no <style>), so a host page with a strict CSP still shows the button.
  */
 import { tokens } from '@d-contact/ui';
+import { widgetIconUrl } from './icon.js';
 import { pickLocale, translator } from './messages.js';
 import { WEBCHAT_SOURCE, isWebchatMessage, type HostToFrame } from './protocol.js';
 
@@ -50,6 +51,7 @@ async function start(script: HTMLScriptElement) {
   window.__dcWebchatLoaded = true;
   const api = new URL('.', script.src);
   let tenant = '';
+  let iconUrl: string | null = null;
   if (!preview) {
     try {
       const response = await fetch(new URL(`public/${tenantId}/${widgetId}/embed`, api), {
@@ -57,10 +59,26 @@ async function start(script: HTMLScriptElement) {
         cache: 'no-store',
       });
       if (!response.ok) return;
-      const body = (await response.json()) as { tenantName?: unknown };
+      const body = (await response.json()) as { tenantName?: unknown; iconUpdatedAt?: unknown };
       if (typeof body.tenantName === 'string') tenant = body.tenantName;
+      iconUrl = widgetIconUrl(api, tenantId, widgetId, body.iconUpdatedAt);
     } catch {
       return;
+    }
+  } else {
+    // the preview page is on the API origin, which is not one of the widget's allowed origins: the
+    // bootstrap answers the same name and icon there; without it the button still works
+    try {
+      const response = await fetch(new URL(`public/${tenantId}/${widgetId}/bootstrap`, api), {
+        cache: 'no-store',
+      });
+      if (response.ok) {
+        const body = (await response.json()) as { tenantName?: unknown; iconUpdatedAt?: unknown };
+        if (typeof body.tenantName === 'string') tenant = body.tenantName;
+        iconUrl = widgetIconUrl(api, tenantId, widgetId, body.iconUpdatedAt);
+      }
+    } catch {
+      // the button is drawn without a name or icon
     }
   }
 
@@ -129,6 +147,36 @@ async function start(script: HTMLScriptElement) {
   });
   badge.setAttribute('aria-hidden', 'true');
 
+  // #1095 the widget's own icon in place of the chat glyph, once it has loaded; until then, and for good
+  // when the host page's CSP blocks images from the D-Contact origin or the load fails, the glyph stays
+  let picture: HTMLImageElement | null = null;
+  if (iconUrl) {
+    const loading = document.createElement('img');
+    loading.alt = '';
+    loading.setAttribute('aria-hidden', 'true');
+    loading.decoding = 'async';
+    loading.referrerPolicy = 'no-referrer';
+    loading.width = 32;
+    loading.height = 32;
+    style(loading, {
+      display: 'block',
+      width: '32px',
+      height: '32px',
+      margin: '0 0 0 -10px',
+      'border-radius': tokens.radiusLg,
+      padding: '2px',
+      'box-sizing': 'border-box',
+      'object-fit': 'contain',
+      background: tokens.surfaceRaised,
+      'flex-shrink': '0',
+    });
+    loading.addEventListener('load', () => {
+      picture = loading;
+      render();
+    });
+    loading.src = iconUrl;
+  }
+
   let frame: HTMLIFrameElement | undefined;
   let open = false;
   let unread = 0;
@@ -141,7 +189,10 @@ async function start(script: HTMLScriptElement) {
     const label = document.createElement('span');
     label.textContent = t('launcher');
     // open: a round close button; closed: the labelled pill
-    button.replaceChildren(...(open ? [icon(ICON_CLOSE)] : [icon(ICON_CHAT), label]), badge);
+    button.replaceChildren(
+      ...(open ? [icon(ICON_CLOSE)] : [picture ?? icon(ICON_CHAT), label]),
+      badge,
+    );
     button.style.setProperty('padding', open ? '0' : '0 22px');
     button.setAttribute('aria-expanded', String(open));
     button.setAttribute(

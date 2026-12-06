@@ -111,3 +111,15 @@ test('an icon is served so that a browser can only draw it', () => {
   assert.match(headers['Cache-Control'], /^private/);
   assert.equal(headers['Content-Type'], 'image/png');
 });
+
+test('If-None-Match matches a strong or weak tag in a list, or a star, and nothing else', async () => {
+  const { etagMatches } = await import('./chat-channel-common.js');
+  const tag = '"abc"';
+  assert.equal(etagMatches(tag, tag), true);
+  assert.equal(etagMatches('W/"abc"', tag), true);
+  assert.equal(etagMatches('"x", W/"abc"', tag), true);
+  assert.equal(etagMatches(['"x"', '"abc"'], tag), true);
+  assert.equal(etagMatches('*', tag), true);
+  for (const header of [undefined, '', '"abcd"', 'abc', '"ab"'])
+    assert.equal(etagMatches(header, tag), false, String(header));
+});

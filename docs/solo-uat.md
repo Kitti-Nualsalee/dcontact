@@ -225,7 +225,7 @@ service `qm` ใน `infra/solo/app/docker-compose.yml` รัน `apps/qm` (`/a
 
 | hostname ตัวอย่าง | service | สิ่งที่เปิด |
 | --- | --- | --- |
-| `chat.secodev.app` | `HTTP` → `web:8091` | เฉพาะ path ที่ widget เรียก: `widget.js`, `frame.js`, `frame.css`, `demo.js`, `frame`, `demo` (GET) และ `public/<tenant>/<widget>/embed\|bootstrap\|sessions`, `public/<tenant>/sessions/<session>[/messages\|/end]` (GET/POST, body ไม่เกิน 64KB) |
+| `chat.secodev.app` | `HTTP` → `web:8091` | เฉพาะ path ที่ widget เรียก: `widget.js`, `frame.js`, `frame.css`, `demo.js`, `frame`, `demo` (GET) และ `public/<tenant>/<widget>/embed\|bootstrap\|icon\|sessions`, `public/<tenant>/sessions/<session>[/messages\|/end]` (GET/POST, body ไม่เกิน 64KB) |
 | `demo.secodev.app` | `HTTP` → `web:8092` | หน้าเว็บของบริษัทสมมุติ (`infra/solo/app/demo-site/index.html`) ที่ฝัง widget จาก `chat.secodev.app` ไม่มี API ข้างหลัง |
 
 API ของ Admin (`/api/v1/webchat/widget`), ของ Agent, path อื่น และ path ดิบที่มี `%`, `/.`, `//` หรือ `\` ตอบ 404 จาก Caddy ส่วน `X-Forwarded-For` ตั้งจาก `Cf-Connecting-Ip` ให้ rate limit ของ widget นับตาม IP ผู้เยี่ยมชมจริง

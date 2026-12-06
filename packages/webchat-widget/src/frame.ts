@@ -12,6 +12,7 @@ import {
   type SessionStore,
   type ViewMessage,
 } from './controller.js';
+import { widgetIconUrl } from './icon.js';
 import { pickLocale, translator, type WidgetLocale } from './messages.js';
 import { WEBCHAT_SOURCE, isWebchatMessage, type FrameToHost } from './protocol.js';
 
@@ -138,13 +139,23 @@ function start(root: HTMLElement) {
   const title = el('strong', 'dcw-title');
   const status = el('span', 'dcw-status');
   titles.append(title, status);
+  // #1095 the widget's icon beside the name; hidden until it has loaded, and for good if it fails
+  const picture = el('img', 'dcw-avatar');
+  picture.alt = '';
+  picture.width = 32;
+  picture.height = 32;
+  picture.decoding = 'async';
+  picture.hidden = true;
+  let pictureFor: string | null = null;
+  picture.addEventListener('load', () => (picture.hidden = false));
+  picture.addEventListener('error', () => (picture.hidden = true));
   const endButton = el('button', 'dcw-head-button', t('end'));
   endButton.type = 'button';
   const minimize = el('button', 'dcw-icon-button');
   minimize.type = 'button';
   minimize.setAttribute('aria-label', t('minimize'));
   minimize.append(icon('chevron', 20));
-  header.append(titles, endButton, minimize);
+  header.append(picture, titles, endButton, minimize);
 
   const banner = el('div', 'dcw-banner');
   banner.setAttribute('role', 'status');
@@ -316,6 +327,15 @@ function start(root: HTMLElement) {
     view = next;
     const tenant = view.tenantName;
     title.textContent = tenant || t('status.ready');
+    // the name is cut to one line beside the icon; the full name shows on hover
+    title.title = tenant;
+    const iconUrl = widgetIconUrl(window.location.href, tenantId, widgetId, view.iconUpdatedAt);
+    if (iconUrl !== pictureFor) {
+      pictureFor = iconUrl;
+      picture.hidden = true;
+      if (iconUrl) picture.src = iconUrl;
+      else picture.removeAttribute('src');
+    }
     dialog.setAttribute('aria-label', t('dialogLabel', { tenant }));
     const statusKey = view.reconnecting
       ? 'reconnecting'
