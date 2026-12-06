@@ -18,6 +18,7 @@
       "settings": "Settings"
     },
     "apps": {
+      "internalChat": "Chat",
       "agentWorkspace": "Inbox",
       "agentHistory": "My work history",
       "teamHistory": "Team work history",
@@ -49,6 +50,7 @@
       "outboundPreview": "Preview campaigns"
     },
     "areas": {
+      "internal-chat": "Chat",
       "home": "Home",
       "workspace": "Workspace",
       "supervisor": "Supervise",

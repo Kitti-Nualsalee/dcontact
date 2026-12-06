@@ -11,6 +11,10 @@ datasource db {
 // ─────────────────────────── Tenancy & Users ───────────────────────────
 
 model Tenant {
+  internalChatAttachments InternalChatAttachment[]
+  internalChatAttachmentAudits InternalChatAttachmentAudit[]
+  internalChatEvents InternalChatEvent[]
+  internalChatEventReceipts InternalChatEventReceipt[]
   coreCommands TenantCoreCommand[]
   coreAudits TenantCoreConfigAudit[]
   coreProfileRevision TenantCoreProfileRevision?
@@ -167,6 +171,7 @@ enum UserRole {
 }
 
 model User {
+  internalChatAttachments InternalChatAttachment[]
   coreInitializedSettings TenantSettings[] @relation("CoreSettingsInitializer")
   coreCommands TenantCoreCommand[]
 
@@ -191,6 +196,11 @@ model User {
   stateLogs    AgentStateLog[]
   interactions Interaction[]
 
+  internalTeamMessages      InternalTeamMessage[]
+  internalMessageReads      InternalMessageRead[]
+  internalMessagesSent     InternalDirectMessage[] @relation("InternalChatSender")
+  internalMessagesReceived InternalDirectMessage[] @relation("InternalChatRecipient")
+
   workSessionLeases AgentWorkSessionLease[]
   sipCredentials    AgentSipCredential[]
   // AC1 (#594)
@@ -205,6 +215,7 @@ model User {
 }
 
 model Team {
+  internalMessages InternalTeamMessage[]
   managedSkills Skill[]
   id       String  @id @default(uuid()) @db.Uuid
   tenantId String  @map("tenant_id") @db.Uuid
@@ -7819,6 +7830,118 @@ model ObPreviewEvent {
 
   @@index([tenantId, recordId, occurredAt, id], map: "ob_preview_events_record_idx")
   @@map("ob_preview_events")
+}
+
+model InternalDirectMessage {
+  tenantId        String   @map("tenant_id") @db.Uuid
+  senderId        String   @map("sender_id") @db.Uuid
+  recipientId     String   @map("recipient_id") @db.Uuid
+  clientMessageId String   @map("client_message_id") @db.Uuid
+  body            String
+  createdAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+
+  sender    User @relation("InternalChatSender", fields: [tenantId, senderId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_direct_messages_tenant_id_sender_id_fkey")
+  recipient User @relation("InternalChatRecipient", fields: [tenantId, recipientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_direct_messages_tenant_id_recipient_id_fkey")
+
+  @@id([tenantId, senderId, clientMessageId])
+  @@index([tenantId, senderId, createdAt(sort: Desc), clientMessageId(sort: Desc)], map: "ic_dm_sender_history")
+  @@index([tenantId, recipientId, createdAt(sort: Desc), clientMessageId(sort: Desc)], map: "ic_dm_recipient_history")
+  @@map("ic_direct_messages")
+}
+
+model InternalTeamMessage {
+  tenantId        String   @map("tenant_id") @db.Uuid
+  teamId          String   @map("team_id") @db.Uuid
+  senderId        String   @map("sender_id") @db.Uuid
+  clientMessageId String   @map("client_message_id") @db.Uuid
+  body            String
+  createdAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+
+  sender User @relation(fields: [tenantId, senderId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_team_messages_tenant_id_sender_id_fkey")
+  team Team @relation(fields: [tenantId, teamId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_team_messages_tenant_id_team_id_fkey")
+
+  @@id([tenantId, senderId, clientMessageId])
+  @@index([tenantId, teamId, createdAt(sort: Desc), senderId(sort: Desc), clientMessageId(sort: Desc)], map: "ic_team_message_history")
+  @@map("ic_team_messages")
+}
+
+model InternalMessageRead {
+  tenantId        String @map("tenant_id") @db.Uuid
+  userId          String @map("user_id") @db.Uuid
+  teamMessage     Boolean @map("team_message")
+  senderId        String @map("sender_id") @db.Uuid
+  clientMessageId String @map("client_message_id") @db.Uuid
+
+  reader User @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_message_reads_tenant_id_user_id_fkey")
+
+  @@id([tenantId, userId, teamMessage, senderId, clientMessageId])
+  @@map("ic_message_reads")
+}
+
+model InternalChatEvent {
+  id         String   @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  audience   String
+  audienceId String   @map("audience_id") @db.Uuid
+  eventType  String   @map("event_type")
+  createdAt  DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ic_event_outbox_tenant_id_fkey")
+
+  @@id([tenantId, id])
+  @@index([tenantId, createdAt, id], map: "ic_event_outbox_pending")
+  @@map("ic_event_outbox")
+}
+
+model InternalChatEventReceipt {
+  consumerGroup String   @map("consumer_group")
+  tenantId      String   @map("tenant_id") @db.Uuid
+  eventId       String   @map("event_id")
+  completedAt   DateTime @default(now()) @map("completed_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ic_event_inbox_tenant_id_fkey")
+
+  @@id([consumerGroup, tenantId, eventId])
+  @@index([tenantId, completedAt], map: "ic_event_inbox_expiry")
+  @@map("ic_event_inbox")
+}
+
+model InternalChatAttachment {
+  tenantId      String   @map("tenant_id") @db.Uuid
+  id            String   @db.Uuid
+  uploaderId    String   @map("uploader_id") @db.Uuid
+  teamMessage   Boolean  @map("team_message")
+  scopeId       String   @map("scope_id") @db.Uuid
+  messageId     String?  @map("message_id") @db.Uuid
+  fileName      String   @map("file_name")
+  contentType   String   @map("content_type")
+  sizeBytes     Int      @map("size_bytes")
+  sha256        String
+  state         String
+  scanAttempts  Int      @default(0) @map("scan_attempts")
+  scanAfter     DateTime @default(now()) @map("scan_after") @db.Timestamptz(3)
+  expiresAt     DateTime @default(dbgenerated("CURRENT_TIMESTAMP + INTERVAL '1 day'")) @map("expires_at") @db.Timestamptz(3)
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ic_attachments_tenant_id_fkey")
+  uploader      User     @relation(fields: [tenantId, uploaderId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_attachments_tenant_id_uploader_id_fkey")
+
+  @@id([tenantId, id])
+  @@index([tenantId, teamMessage, scopeId, uploaderId, messageId], map: "ic_attachments_messages")
+  @@index([tenantId, expiresAt], map: "ic_attachments_expiry")
+  @@map("ic_attachments")
+}
+
+model InternalChatAttachmentAudit {
+  tenantId      String   @map("tenant_id") @db.Uuid
+  id            String   @db.Uuid
+  actorId       String   @map("actor_id") @db.Uuid
+  attachmentId  String   @map("attachment_id") @db.Uuid
+  action        String
+  requestIp     String?  @map("request_ip")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ic_attachment_audit_tenant_id_fkey")
+
+  @@id([tenantId, id])
+  @@map("ic_attachment_audit")
 }
 
 /// #1129 outside-number dialing per tenant, set by the platform operator; the app reads its own row only

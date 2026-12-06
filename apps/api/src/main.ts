@@ -1,3 +1,9 @@
+import { INTERNAL_CHAT_MEDIA } from './internal-chat-files.js';
+import { configuredInternalChatMedia } from './internal-chat-media.js';
+import { startInternalChatRetention } from './internal-chat-retention.js';
+import { InternalChatWebSocket } from './internal-chat-websocket.js';
+import { startChatEventConsumer, startChatEventRelay } from './internal-chat-events.js';
+import { INTERNAL_CHAT_DATABASE, InternalChatController } from './internal-chat-api.js';
 import { Customer360WorkController, CUSTOMER_360_WORK_AUTH } from './customer-360-work-api.js';
 import { C360WorkAuthService, KeycloakC360TokenIntrospector } from './customer-360-work-auth.js';
 import { c360WorkReadiness, resolveC360WorkConfig } from './customer-360-work-config.js';
@@ -52,6 +58,7 @@ import {
   CachedTenantLifecycleGate,
   WorkspaceSessionHttpAdapter,
   WorkspaceSessionRegistry,
+  toVerifiedWorkspaceIdentity,
   WorkspaceSessionWebSocketAdapter,
 } from '@d-contact/workspace-session';
 import { createWorkspaceSessionHandler } from './workspace-session-api.js';
@@ -99,7 +106,10 @@ import { SCREEN_POP_SERVICE, ScreenPopController } from './screen-pop-api.js';
 import { ClickToCallService } from './click-to-call.js';
 import { CLICK_TO_CALL_SERVICE, ClickToCallController } from './click-to-call-api.js';
 import { WORK_SESSION_LEASES, WorkSessionController } from './work-session-api.js';
-import { attachWorkspaceSessionWebSocket } from './workspace-session-websocket.js';
+import {
+  attachWorkspaceSessionWebSocket,
+  type UpgradeRoute,
+} from './workspace-session-websocket.js';
 import { ManagedVoiceRuntime } from '@d-contact/router';
 import { resolveDeviceHub } from './voice-device-config.js';
 import { VoiceDeviceController, VOICE_DEVICE_STORE } from './voice-device-api.js';
@@ -300,6 +310,7 @@ function required(name: string): string {
 assertEntrypointProfile('default');
 
 const prisma = new PrismaClient();
+const internalChatMedia = configuredInternalChatMedia();
 const cg5QueryCache = new Cg5QueryCache(
   new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379'),
 );
@@ -794,6 +805,7 @@ class WorkspaceSessionController {
     ...CG4_API_CONTROLLERS,
     TenantLocaleDefaultsController,
     NavigationController,
+    InternalChatController,
     ...(webchatEnabled
       ? [WebchatPublicController, WebchatWidgetController, WebchatWidgetsController]
       : []),
@@ -839,6 +851,8 @@ class WorkspaceSessionController {
     { provide: TENANT_QUEUE_DATABASE, useValue: prisma },
     { provide: TENANT_LOCALE_DATABASE, useValue: prisma },
     { provide: NAVIGATION_DATABASE, useValue: prisma },
+    { provide: INTERNAL_CHAT_DATABASE, useValue: prisma },
+    { provide: INTERNAL_CHAT_MEDIA, useValue: internalChatMedia ?? null },
     NAVIGATION_REGISTRY_PROVIDER,
     { provide: CONTACT_GOVERNANCE_DATABASE, useValue: prisma },
     { provide: CG5_QUERY_CACHE, useValue: cg5QueryCache },
@@ -953,16 +967,24 @@ async function bootstrap(): Promise<void> {
       'x-correlation-id',
       'x-work-session-lease-id',
       'idempotency-key',
+      'x-chat-file-name',
       'if-none-match',
     ],
     exposedHeaders: ['x-correlation-id', 'etag', 'retry-after'],
   });
-  attachWorkspaceSessionWebSocket(
-    app.getHttpServer(),
-    socketAdapter,
-    voiceDeviceHub
-      ? [(request, socket, head) => voiceDeviceHub.upgrade(request, socket, head)]
-      : [],
+  const chatSocket = new InternalChatWebSocket(prisma, async (accessToken) => {
+    const identity = toVerifiedWorkspaceIdentity(await verifier.verifyAccessToken(accessToken));
+    if (!(await tenantLifecycle.isActive(identity.tenantId))) throw new Error('Tenant is inactive');
+    return identity;
+  });
+  const upgrades: UpgradeRoute[] = [chatSocket.upgrade];
+  if (voiceDeviceHub)
+    upgrades.push((request, socket, head) => voiceDeviceHub.upgrade(request, socket, head));
+  attachWorkspaceSessionWebSocket(app.getHttpServer(), socketAdapter, upgrades);
+  startChatEventRelay(prisma);
+  startInternalChatRetention(prisma, internalChatMedia);
+  startChatEventConsumer(prisma, (tx, tenantId, audience) =>
+    chatSocket.deliver(tx, tenantId, audience),
   );
   await voiceDeviceHub?.start();
   await createConsumer({
