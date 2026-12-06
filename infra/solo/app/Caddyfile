@@ -141,7 +141,7 @@
 	header {
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
-		Content-Security-Policy "default-src 'none'; script-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; connect-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; frame-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'none'; script-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; connect-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; frame-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; style-src 'unsafe-inline'; img-src data: {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 		-Server
 	}
 
