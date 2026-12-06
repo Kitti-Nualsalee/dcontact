@@ -187,11 +187,38 @@
 }
 
 .internal-chat-file {
+  flex-wrap: nowrap;
+  max-inline-size: 100%;
   padding: var(--dc-space-1) var(--dc-space-2);
   border: 1px solid var(--dc-border-default);
   border-radius: var(--dc-radius-sm);
   background: var(--dc-surface-raised);
-  overflow-wrap: anywhere;
+}
+
+/* one line, cut on purpose; the full name is in the title and in the button labels */
+.internal-chat-file-name {
+  min-inline-size: 0;
+  max-inline-size: 36ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.internal-chat-file-size {
+  flex-shrink: 0;
+  color: var(--dc-text-secondary);
+}
+
+.internal-chat-attachment {
+  margin-block-start: var(--dc-space-1);
+}
+
+.internal-chat-attachment .internal-chat-file {
+  inline-size: fit-content;
+}
+
+.internal-chat-attachment p {
+  margin: var(--dc-space-1) 0 0;
 }
 
 .internal-chat-file-picker p {

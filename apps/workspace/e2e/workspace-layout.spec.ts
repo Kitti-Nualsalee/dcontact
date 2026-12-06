@@ -464,7 +464,7 @@ test('internal chat keeps a document draft and enables download after scanning',
     .fill('Document attached');
   await expect(page.getByText(file.fileName)).toBeVisible();
   await page.getByRole('button', { name: th('workspace:internalChat.send'), exact: true }).click();
-  await expect(page.getByText(th('workspace:internalChat.scanning'))).toBeVisible();
+  await expect(page.getByText(th('workspace:internalChat.scanPending'))).toBeVisible();
   const download = page.getByRole('button', {
     name: th('workspace:internalChat.downloadFile', { name: file.fileName }),
   });

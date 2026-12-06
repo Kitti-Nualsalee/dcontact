@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useFormatters, useTranslation } from '@d-contact/i18n/react';
-import { Button, SearchField } from '@d-contact/ui-react';
+import { Badge, Button, FileTrigger, SearchField } from '@d-contact/ui-react';
 import './internal-chat.css';
 
 type Person = {
@@ -16,8 +16,35 @@ type Attachment = {
   sizeBytes: number;
   state: 'PENDING_SCAN' | 'READY' | 'REJECTED';
 };
-type DraftFile = { file: File; attachment?: Attachment };
+type UploadProblem = 'tooLarge' | 'type' | 'quota' | 'failed';
+type DraftFile = {
+  key: string;
+  file: File;
+  attachment?: Attachment;
+  uploading?: boolean;
+  problem?: UploadProblem;
+};
+type FileNotice = { reason: 'tooMany' | 'size'; names: string };
 const FILE_LIMIT = 20_000_000;
+const FILE_TYPES = [
+  '.pdf',
+  '.txt',
+  '.csv',
+  '.docx',
+  '.xlsx',
+  '.pptx',
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.heic',
+];
+const UPLOAD_PROBLEM_KEY = {
+  tooLarge: 'internalChat.uploadTooLarge',
+  type: 'internalChat.uploadType',
+  quota: 'internalChat.uploadQuota',
+  failed: 'internalChat.uploadFailed',
+} as const;
 
 type Message = {
   id: string;
@@ -314,9 +341,10 @@ function Conversation({
   const format = useFormatters();
   const history = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const picker = useRef<HTMLInputElement>(null);
-  const [fileError, setFileError] = useState(false);
-  const [downloadError, setDownloadError] = useState(false);
+  const filePicker = useRef<HTMLDivElement>(null);
+  const focusAfterRemove = useRef<string | null | undefined>(undefined);
+  const [fileNotice, setFileNotice] = useState<FileNotice | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const stayAtLatest = useRef(true);
   const prependHeight = useRef<number | undefined>(undefined);
   const [paging, setPaging] = useState(false);
@@ -324,6 +352,23 @@ function Conversation({
   const [historyError, setHistoryError] = useState(false);
   const [revision, setRevision] = useState(0);
   const path = `${peer.isTeam ? 'teams' : 'conversations'}/${peer.id}`;
+
+  useEffect(() => {
+    setFileNotice(null);
+    setDownloadError(null);
+  }, [path]);
+
+  // after a file is removed, focus moves to the next file's remove button, or back to Attach
+  useLayoutEffect(() => {
+    const target = focusAfterRemove.current;
+    if (target === undefined) return;
+    focusAfterRemove.current = undefined;
+    const area = filePicker.current;
+    const next = target
+      ? area?.querySelector<HTMLElement>(`[data-file-key="${target}"] button`)
+      : area?.querySelector<HTMLElement>('button');
+    next?.focus();
+  });
 
   useEffect(() => {
     if (!active) return;
@@ -392,7 +437,17 @@ function Conversation({
     try {
       for (const entry of files) {
         if (entry.attachment) continue;
-        entry.attachment = await uploadAttachment(baseUrl, accessToken, peer, entry.file);
+        entry.uploading = true;
+        entry.problem = undefined;
+        onDraftChange({ ...draft, files: [...files], sending: true, error: false });
+        try {
+          entry.attachment = await uploadAttachment(baseUrl, accessToken, peer, entry.file);
+        } catch (error) {
+          entry.problem = await uploadProblem(error);
+          throw error;
+        } finally {
+          entry.uploading = false;
+        }
         onDraftChange({ ...draft, files: [...files], sending: true, error: false });
       }
       const attachments = files.map((entry) => entry.attachment!.id);
@@ -400,26 +455,61 @@ function Conversation({
         pending = { id: crypto.randomUUID(), body, attachments };
       await request<Message>(baseUrl, accessToken, path, undefined, pending);
       onDraftChange(EMPTY_DRAFT);
+      setFileNotice(null);
       stayAtLatest.current = true;
       setRevision((value) => value + 1);
     } catch {
-      onDraftChange({ ...draft, files, pending, sending: false, error: true });
+      // a file that failed says why on its own chip; the general error is for the message itself
+      const fileFailed = files.some((entry) => entry.problem);
+      onDraftChange({ ...draft, files, pending, sending: false, error: !fileFailed });
     }
   }
 
   function selectFiles(selected: FileList | null) {
     if (!selected) return;
-    const files = [...(draft.files ?? []), ...Array.from(selected, (file) => ({ file }))];
-    setFileError(
-      files.length > 5 || files.some(({ file }) => !file.size || file.size > FILE_LIMIT),
+    const chosen = Array.from(selected);
+    const fits = chosen.filter((file) => file.size > 0 && file.size <= FILE_LIMIT);
+    const room = Math.max(0, 5 - (draft.files?.length ?? 0));
+    const added = fits.slice(0, room);
+    const wrongSize = chosen.filter((file) => !fits.includes(file));
+    const overCount = fits.slice(room);
+    // keep the files that fit and name the ones left out, with the reason
+    setFileNotice(
+      wrongSize.length
+        ? { reason: 'size', names: wrongSize.map((file) => file.name).join(', ') }
+        : overCount.length
+          ? { reason: 'tooMany', names: overCount.map((file) => file.name).join(', ') }
+          : null,
     );
-    if (files.length <= 5 && files.every(({ file }) => file.size > 0 && file.size <= FILE_LIMIT))
-      onDraftChange({ ...draft, files });
-    if (picker.current) picker.current.value = '';
+    if (added.length)
+      onDraftChange({
+        ...draft,
+        files: [
+          ...(draft.files ?? []),
+          ...added.map((file) => ({ key: crypto.randomUUID(), file })),
+        ],
+      });
+  }
+
+  function removeFile(index: number) {
+    const files = draft.files ?? [];
+    focusAfterRemove.current = (files[index + 1] ?? files[index - 1])?.key ?? null;
+    setFileNotice(null);
+    onDraftChange({ ...draft, files: files.filter((_, position) => index !== position) });
+  }
+
+  function fileSize(bytes: number) {
+    return bytes < 1_000_000
+      ? format.number(Math.max(1, Math.round(bytes / 1_000)), { style: 'unit', unit: 'kilobyte' })
+      : format.number(bytes / 1_000_000, {
+          style: 'unit',
+          unit: 'megabyte',
+          maximumFractionDigits: 1,
+        });
   }
 
   async function download(file: Attachment) {
-    setDownloadError(false);
+    setDownloadError(null);
     try {
       const { url } = await request<{ url: string }>(
         baseUrl,
@@ -437,7 +527,7 @@ function Conversation({
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(object), 1_000);
     } catch {
-      setDownloadError(true);
+      setDownloadError(file.id);
     }
   }
 
@@ -500,24 +590,32 @@ function Conversation({
                     <time dateTime={message.createdAt}>{format.dateTime(message.createdAt)}</time>
                     {message.body && <p>{message.body}</p>}
                     {message.attachments?.map((file) => (
-                      <div className="internal-chat-file" key={file.id}>
-                        <span>{file.fileName}</span>
-                        {file.state === 'READY' ? (
-                          <Button
-                            size="sm"
-                            onPress={() => void download(file)}
-                            aria-label={t('internalChat.downloadFile', { name: file.fileName })}
-                          >
-                            {t('internalChat.download')}
-                          </Button>
-                        ) : (
-                          <span>
-                            {t(
-                              file.state === 'PENDING_SCAN'
-                                ? 'internalChat.scanning'
-                                : 'internalChat.fileRejected',
-                            )}
+                      <div className="internal-chat-attachment" key={file.id}>
+                        <div className="internal-chat-file">
+                          <span className="internal-chat-file-name" title={file.fileName}>
+                            {file.fileName}
                           </span>
+                          <span className="internal-chat-file-size">
+                            {fileSize(file.sizeBytes)}
+                          </span>
+                          {file.state === 'READY' ? (
+                            <Button
+                              size="sm"
+                              onPress={() => void download(file)}
+                              aria-label={t('internalChat.downloadFile', { name: file.fileName })}
+                            >
+                              {t('internalChat.download')}
+                            </Button>
+                          ) : file.state === 'PENDING_SCAN' ? (
+                            <Badge tone="attention">{t('internalChat.scanPending')}</Badge>
+                          ) : (
+                            <Badge tone="critical">{t('internalChat.fileRejected')}</Badge>
+                          )}
+                        </div>
+                        {downloadError === file.id && (
+                          <p role="status">
+                            {t('internalChat.downloadFailed', { name: file.fileName })}
+                          </p>
                         )}
                       </div>
                     ))}
@@ -526,7 +624,6 @@ function Conversation({
               </ol>
             </div>
           )}
-          {downloadError && <p role="status">{t('internalChat.downloadError')}</p>}
           <form onSubmit={(event) => void send(event)}>
             <label>
               {t('internalChat.message')}
@@ -547,47 +644,69 @@ function Conversation({
               />
             </label>
             {(attachmentsEnabled || Boolean(draft.files?.length)) && (
-              <div className="internal-chat-file-picker">
-                <input
-                  ref={picker}
-                  type="file"
-                  multiple
-                  hidden
-                  accept=".pdf,.txt,.csv,.docx,.xlsx,.pptx,.jpg,.jpeg,.png,.webp,.heic"
-                  onChange={(event) => selectFiles(event.currentTarget.files)}
-                />
-                <Button
-                  size="sm"
-                  isDisabled={draft.sending || !attachmentsEnabled}
-                  onPress={() => picker.current?.click()}
+              <div className="internal-chat-file-picker" ref={filePicker}>
+                <FileTrigger
+                  allowsMultiple
+                  acceptedFileTypes={FILE_TYPES}
+                  onSelect={(selected) => selectFiles(selected)}
                 >
-                  {t('internalChat.attach')}
-                </Button>
-                {draft.files?.map(({ file }, index) => (
-                  <span className="internal-chat-file" key={index}>
-                    <span>{file.name}</span>
+                  <Button size="sm" isDisabled={draft.sending || !attachmentsEnabled}>
+                    {t('internalChat.attach')}
+                  </Button>
+                </FileTrigger>
+                {draft.files?.map((entry, index) => (
+                  <span className="internal-chat-file" key={entry.key} data-file-key={entry.key}>
+                    <span className="internal-chat-file-name" title={entry.file.name}>
+                      {entry.file.name}
+                    </span>
+                    <span className="internal-chat-file-size">{fileSize(entry.file.size)}</span>
+                    {entry.problem ? (
+                      <span id={`${entry.key}-problem`}>
+                        <Badge tone="critical">{t(UPLOAD_PROBLEM_KEY[entry.problem])}</Badge>
+                      </span>
+                    ) : entry.uploading ? (
+                      <Badge tone="info">{t('internalChat.uploading')}</Badge>
+                    ) : entry.attachment ? (
+                      <Badge tone="success">{t('internalChat.uploaded')}</Badge>
+                    ) : null}
                     <Button
                       size="sm"
                       isDisabled={draft.sending}
-                      onPress={() => {
-                        setFileError(false);
-                        onDraftChange({
-                          ...draft,
-                          files: draft.files?.filter((_, position) => index !== position),
-                        });
-                      }}
-                      aria-label={t('internalChat.removeFile', { name: file.name })}
+                      onPress={() => removeFile(index)}
+                      aria-label={t('internalChat.removeFile', { name: entry.file.name })}
+                      aria-describedby={entry.problem ? `${entry.key}-problem` : undefined}
                     >
                       {t('internalChat.remove')}
                     </Button>
                   </span>
                 ))}
-                {fileError && <p role="status">{t('internalChat.fileLimit')}</p>}
+                {draft.sending && draft.files?.length ? (
+                  <p role="status">
+                    {t('internalChat.uploadProgress', {
+                      done: draft.files.filter((entry) => entry.attachment).length,
+                      total: draft.files.length,
+                    })}
+                  </p>
+                ) : null}
+                {fileNotice && (
+                  <p role="status">
+                    <Badge tone="attention">{t('internalChat.fileNotAdded')}</Badge>{' '}
+                    {t(
+                      fileNotice.reason === 'size'
+                        ? 'internalChat.fileSizeSkipped'
+                        : 'internalChat.fileCountSkipped',
+                      { names: fileNotice.names },
+                    )}
+                  </p>
+                )}
                 {draft.files?.length &&
                 [draft.text, ...draft.files.map(({ file }) => file.name)].some((value) =>
                   /(?:^|\D)(?:\d[ -]?){12}\d(?:\D|$)/.test(value),
                 ) ? (
-                  <p role="status">{t('internalChat.sensitiveFile')}</p>
+                  <p role="status">
+                    <Badge tone="attention">{t('internalChat.check')}</Badge>{' '}
+                    {t('internalChat.sensitiveFile')}
+                  </p>
                 ) : null}
               </div>
             )}
@@ -703,6 +822,17 @@ async function uploadAttachment(
   });
   if (!response.ok) throw response;
   return response.json() as Promise<Attachment>;
+}
+
+async function uploadProblem(error: unknown): Promise<UploadProblem> {
+  if (!(error instanceof Response)) return 'failed';
+  if (error.status === 413) return 'tooLarge';
+  if (error.status === 415) return 'type';
+  if (error.status === 409) {
+    const body = (await error.json().catch(() => null)) as { code?: unknown } | null;
+    if (body?.code === 'CHAT_STORAGE_QUOTA') return 'quota';
+  }
+  return 'failed';
 }
 
 function isDenied(error: unknown) {
