@@ -15,6 +15,8 @@ import { escapeRegExp } from '../e2e/locale-match';
  * conversation in the team history.
  *
  * A trial tool, not acceptance of LINE itself: the simulator stands in for LINE's API and its users.
+ * It saves the simulator's secret and token into the tenant's first LINE channel, so never run it against a
+ * tenant whose LINE channel is a real OA (e.g. UAT Solo after the switch to real LINE).
  */
 const here = dirname(fileURLToPath(import.meta.url));
 const shots = resolve(here, '../test-results-real/line-trial');
@@ -124,6 +126,20 @@ async function agentReady(page: Page) {
   const gate = page.getByRole('region', {
     name: new RegExp(`^${escapeRegExp(th('workspace:agentStatus.gate.title', { name: '' }))}`),
   });
+  // a takeover later in the run brings the status page back after this function has returned; answer it
+  // whenever it shows so the following steps find the Workspace again
+  const enter = gate.getByRole('button', { name: th('workspace:agentStatus.gate.enter') });
+  await page.addLocatorHandler(
+    enter,
+    async () => {
+      await gate
+        .getByRole('radio', { name: /^Ready/ })
+        .check({ timeout: 2_000 })
+        .catch(() => undefined);
+      await enter.click({ timeout: 5_000 }).catch(() => undefined);
+    },
+    { noWaitAfter: true },
+  );
   const workList = page.getByRole('region', { name: th('workspace:layout.work') });
   // The status page can come back after a takeover of the work session, so keep answering it until the
   // work list is on screen.

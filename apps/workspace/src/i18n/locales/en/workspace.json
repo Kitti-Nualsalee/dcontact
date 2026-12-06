@@ -759,7 +759,9 @@
       "notReady": "Be Ready with no other work before calling",
       "voiceDown": "The phone system is not ready. Try again.",
       "invalidTime": "That time cannot be used. Choose another.",
-      "failed": "Could not save. Try again."
+      "failed": "Could not save. Try again.",
+      "externalDisabled": "Your organisation hasn't turned on calls to outside numbers yet. Choose an internal number.",
+      "numberNotAllowed": "This number is in a country your organisation can't call. Choose another number."
     },
     "loading": "Loading callbacks",
     "timePast": "That time has passed. Choose a time ahead.",
@@ -767,7 +769,9 @@
     "rescheduleLabel": "Move the callback to {{name}}",
     "cancelLabel": "Cancel the callback to {{name}}",
     "rescheduleTitleFor": "Move the callback to {{name}}",
-    "stale": "The list could not be updated; it may be out of date"
+    "stale": "The list could not be updated; it may be out of date",
+    "numberExternalDisabled": "Your organisation hasn't turned on calls to outside numbers yet. Only internal numbers can be dialed",
+    "numberNotAllowed": "Some numbers are in a country your organisation can't call"
   },
   "shifts": {
     "loading": "Loading your shifts",
@@ -922,10 +926,14 @@
       "campaignStopped": "The campaign is paused or outside calling hours. Give this customer back and try later.",
       "noTeam": "Your account isn't in a team yet. Ask your supervisor.",
       "failed": "That didn't work. Try again.",
-      "notAllowed": "Your team can no longer contact this customer. Skip them."
+      "notAllowed": "Your team can no longer contact this customer. Skip them.",
+      "externalDisabled": "Your organisation hasn't turned on calls to outside numbers yet.",
+      "numberNotAllowed": "This number is in a country your organisation can't call."
     },
     "notAllowedHint": "Your team no longer has access to this customer in Customer 360, so you can't call. Skip them for now.",
-    "releasedToast": "Gave {{name}} back to the team"
+    "releasedToast": "Gave {{name}} back to the team",
+    "noDialableExternalDisabled": "Your organisation hasn't turned on calls to outside numbers yet, so this customer can't be called",
+    "noDialableNotAllowed": "This customer's numbers are in a country your organisation can't call"
   },
   "internalChat": {
     "attach": "Attach files",

@@ -7,11 +7,13 @@
       <node type="allow" cidr="172.16.0.0/12"/>
       <node type="allow" cidr="192.168.0.0/16"/>
     </list>
-    <!-- browser ICE candidates in the LAN; there is no TURN in Solo -->
+    <!-- browser ICE candidates in the LAN, plus the relay candidates of the TURN server the mobile app uses over the
+         internet (#1121, SOLO_TURN_RELAY_IP; the entrypoint drops the line when it is unset) -->
     <list name="dcontact_webrtc_candidates" default="deny">
       <node type="allow" cidr="10.0.0.0/8"/>
       <node type="allow" cidr="172.16.0.0/12"/>
       <node type="allow" cidr="192.168.0.0/16"/>
+      <node type="allow" cidr="__SOLO_TURN_RELAY_IP__/32"/>
     </list>
     <!-- profile pstn-sim (5080) accepts calls only from Kamailio, which is on the same VM (ADR-038) -->
     <list name="dcontact_pstn_sim" default="deny">

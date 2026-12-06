@@ -15,7 +15,7 @@ import {
   type PreviewRecord,
   type SkipReason,
 } from './preview-api.js';
-import { dialableNumbers, inCall, previewErrorKey } from './preview-model.js';
+import { dialableNumbers, inCall, noDialableKey, previewErrorKey } from './preview-model.js';
 import './preview.css';
 
 interface Props {
@@ -263,7 +263,7 @@ export function PreviewPanel({ api, locale, canDial, dialHint, onDialing }: Prop
       ) : (
         <>
           {numbers.length === 0 ? (
-            <p className="aw-copy aw-preview-warning">{t('preview.noDialable')}</p>
+            <p className="aw-copy aw-preview-warning">{t(`preview.${noDialableKey(record)}`)}</p>
           ) : numbers.length === 1 ? (
             <dl className="aw-preview-number">
               <dt>{t('preview.number')}</dt>

@@ -30,6 +30,7 @@ import {
   routeManagedOfferLeg,
   TenantSipDomainDirectory,
 } from './managed-voice-telephony.js';
+import { readManagedVoiceExternalDialTemplate } from './managed-voice-adapter.js';
 import { TelephonyRecordingLifecycle } from './recording-lifecycle.js';
 import { S3RecordingArchive } from './s3-recording-archive.js';
 import {
@@ -50,7 +51,11 @@ const repositoryRoot = resolve(__dirname, '../../..');
 async function main() {
   const database = new PrismaClient();
   const producer = await createProducer(`dcontact-telephony-${nodeId}`);
-  const socket = net.createConnection({ host, port });
+  // #1123: connect to ESL only once everything that reads the socket is ready (below). FreeSWITCH closes an inbound ESL
+  // connection that does not answer auth/request within about 25 seconds, and joining the Kafka command group can take
+  // longer than that after a restart (the previous member's session must expire first); connecting early made every
+  // restart miss the auth window, exit, and restart again
+  const socket = new net.Socket();
   socket.on('error', (error) => console.error('[telephony] ESL connection error', error));
   let buffer = '';
   let authenticated = false;
@@ -109,6 +114,8 @@ async function main() {
         dispatchDatabase: managedDatabases[1],
         esl: new E1EslCommandClient({ host, port, password }),
         directory: new TenantSipDomainDirectory(database),
+        // #1126: outside numbers of callbacks/preview calls go through Kamailio; absent = internal numbers only
+        externalDialTemplate: readManagedVoiceExternalDialTemplate(process.env),
       })
     : undefined;
   const managedRecording = managed
@@ -342,6 +349,7 @@ async function main() {
   } else {
     socket.on('data', onData);
   }
+  socket.connect({ host, port });
   const archiveRetryTimer = setInterval(() => {
     void recordingLifecycle.retryPendingArchives(nodeId).catch((error: unknown) => {
       console.error('[telephony] recording archive retry failed', error);

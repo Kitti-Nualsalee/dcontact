@@ -5,6 +5,7 @@ import type { ManagedVoiceDirectCommand } from '@d-contact/router';
 import {
   FreeSwitchManagedVoiceAdapter,
   type ManagedVoiceEslTransport,
+  readManagedVoiceExternalDialTemplate,
 } from './managed-voice-adapter.js';
 
 const command: ManagedVoiceDirectCommand = {
@@ -568,5 +569,176 @@ test('#1061 a callback rings the Agent first and bridges the customer internal n
         destination,
       }),
       /MANAGED_VOICE_INVALID_OFFER/,
+    );
+});
+
+function callbackSwitch(blegUuid: string) {
+  const channels = new Map<string, Record<string, string>>();
+  const globals = new Map<string, string>();
+  const sent: string[] = [];
+  const esl: ManagedVoiceEslTransport = {
+    async request(value) {
+      sent.push(value);
+      const [, action, channel, name] = value.split(' ');
+      if (action === 'global_getvar') return globals.get(channel) ?? '-ERR no reply';
+      if (action === 'global_setvar') {
+        const separator = channel.indexOf('=');
+        globals.set(channel.slice(0, separator), channel.slice(separator + 1));
+        return '+OK';
+      }
+      if (action === 'uuid_exists') return String(channels.has(channel));
+      if (action === 'uuid_getvar') return channels.get(channel)?.[name] ?? '_undef_';
+      if (action === 'originate') {
+        const agentLeg = /\{([^}]*)\}/.exec(value)![1]!;
+        channels.set(
+          blegUuid,
+          Object.fromEntries(
+            agentLeg.split(/(?<!\\),/).map((pair) => {
+              const separator = pair.indexOf('=');
+              return [pair.slice(0, separator), pair.slice(separator + 1)];
+            }),
+          ),
+        );
+        return '+OK Job-UUID: a0000000-0000-4000-8000-000000000008';
+      }
+      return '+OK';
+    },
+  };
+  return { esl, sent, globals };
+}
+
+const tenantSettings = { callerId: '021000004', allowedCountryCodes: ['66'] };
+const externalRoute = {
+  dialTemplate: 'sofia/pstn-sim/{number}@192.168.31.206:5060',
+  settings: async (tenantId: string) =>
+    tenantId === command.tenantId ? tenantSettings : undefined,
+};
+
+test('#1126 an outside number leaves through Kamailio with the tenant domain and its caller ID', async () => {
+  const callback: ManagedVoiceDirectCommand = {
+    ...command,
+    type: 'callback.originate',
+    destination: '0812345678',
+    expiresAt: new Date(Date.now() + 20000).toISOString(),
+  };
+  const { esl, sent } = callbackSwitch(callback.blegUuid);
+  const adapter = new FreeSwitchManagedVoiceAdapter(esl, 'fs-test', 'test.local', externalRoute);
+  assert.deepEqual(await adapter.execute(callback), { confirmed: true });
+  const originate = sent.filter((value) => value.startsWith('bgapi originate'));
+  assert.equal(originate.length, 1);
+  // the Agent still rings on the directory and sees the customer's number
+  assert.match(
+    originate[0]!,
+    /^bgapi originate \{[^}]*origination_caller_id_number=0812345678,[^}]*\}user\/1101@test\.local /,
+  );
+  const customerLeg = /&bridge\(\[([^\]]*)\](.*)\)$/.exec(originate[0]!)!;
+  assert.equal(customerLeg[2], 'sofia/pstn-sim/0812345678@192.168.31.206:5060');
+  assert.ok(customerLeg[1]!.includes('origination_caller_id_number=021000004'));
+  assert.ok(customerLeg[1]!.includes('sip_h_X-DContact-Domain=test.local'));
+  assert.ok(customerLeg[1]!.includes('origination_caller_id_name=021000004'));
+  assert.ok(customerLeg[1]!.includes(`origination_uuid=${callback.callUuid}`));
+
+  // E.164 is accepted as well
+  const e164 = {
+    ...callback,
+    commandId: 'a0000000-0000-4000-8000-000000000010',
+    blegUuid: 'a0000000-0000-4000-8000-000000000011',
+    destination: '+66812345678',
+  };
+  const other = callbackSwitch(e164.blegUuid);
+  await new FreeSwitchManagedVoiceAdapter(
+    other.esl,
+    'fs-test',
+    'test.local',
+    externalRoute,
+  ).execute(e164);
+  assert.match(
+    other.sent.find((value) => value.startsWith('bgapi originate'))!,
+    /sofia\/pstn-sim\/\+66812345678@/,
+  );
+});
+
+test('#1126 an internal number keeps the directory route even when an outside route is configured', async () => {
+  const callback: ManagedVoiceDirectCommand = {
+    ...command,
+    type: 'callback.originate',
+    destination: '1201',
+    expiresAt: new Date(Date.now() + 20000).toISOString(),
+  };
+  const { esl, sent } = callbackSwitch(callback.blegUuid);
+  await new FreeSwitchManagedVoiceAdapter(esl, 'fs-test', 'test.local', externalRoute).execute(
+    callback,
+  );
+  const originate = sent.find((value) => value.startsWith('bgapi originate'))!;
+  assert.match(originate, /\]user\/1201@test\.local\)$/);
+  assert.doesNotMatch(originate, /X-DContact-Domain/);
+});
+
+test('#1126 an outside number without a route or caller ID is rejected before the Agent rings', async () => {
+  const callback: ManagedVoiceDirectCommand = {
+    ...command,
+    type: 'callback.originate',
+    destination: '0812345678',
+    expiresAt: new Date(Date.now() + 20000).toISOString(),
+  };
+  for (const route of [
+    undefined,
+    { ...externalRoute, settings: async () => undefined },
+    // a caller ID that would look like an Agent is never presented
+    { ...externalRoute, settings: async () => ({ ...tenantSettings, callerId: '1234' }) },
+  ]) {
+    const { esl, sent, globals } = callbackSwitch(callback.blegUuid);
+    await assert.rejects(
+      new FreeSwitchManagedVoiceAdapter(esl, 'fs-test', 'test.local', route).execute(callback),
+      /MANAGED_VOICE_EXTERNAL_ROUTE_UNAVAILABLE/,
+    );
+    assert.equal(sent.filter((value) => value.startsWith('bgapi originate')).length, 0);
+    assert.equal(globals.size, 0);
+  }
+  // malformed outside numbers and injection are still rejected
+  const { esl } = callbackSwitch(callback.blegUuid);
+  const adapter = new FreeSwitchManagedVoiceAdapter(esl, 'fs-test', 'test.local', externalRoute);
+  for (const destination of ['0012345678', '0812345678@evil', '+0812345678', '0812345678,x=y'])
+    await assert.rejects(
+      adapter.execute({ ...callback, destination }),
+      /MANAGED_VOICE_INVALID_OFFER/,
+    );
+});
+
+test('#1129 an outside number outside the tenant countries is refused before the Agent rings', async () => {
+  for (const destination of ['+6512345678', '+88212345678']) {
+    const callback: ManagedVoiceDirectCommand = {
+      ...command,
+      type: 'callback.originate',
+      destination,
+      expiresAt: new Date(Date.now() + 20000).toISOString(),
+    };
+    const { esl, sent, globals } = callbackSwitch(callback.blegUuid);
+    await assert.rejects(
+      new FreeSwitchManagedVoiceAdapter(esl, 'fs-test', 'test.local', externalRoute).execute(
+        callback,
+      ),
+      /MANAGED_VOICE_EXTERNAL_NUMBER_NOT_ALLOWED/,
+    );
+    assert.equal(sent.filter((value) => value.startsWith('bgapi originate')).length, 0);
+    assert.equal(globals.size, 0);
+  }
+});
+
+test('#1126 the outside dial template is read from env', () => {
+  assert.equal(readManagedVoiceExternalDialTemplate({}), undefined);
+  assert.equal(
+    readManagedVoiceExternalDialTemplate({
+      TELEPHONY_EXTERNAL_DIAL_TEMPLATE: 'sofia/pstn-sim/{number}@192.168.31.206:5060',
+    }),
+    'sofia/pstn-sim/{number}@192.168.31.206:5060',
+  );
+  for (const value of [
+    'sofia/pstn-sim/x@k',
+    'sofia/pstn-sim/{number}@k &park',
+    '{number},{number}',
+  ])
+    assert.throws(() =>
+      readManagedVoiceExternalDialTemplate({ TELEPHONY_EXTERNAL_DIAL_TEMPLATE: value }),
     );
 });

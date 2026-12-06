@@ -29,7 +29,10 @@ export interface ManagedCallbackInput {
   queueId: string;
   agentId: string;
   contactId: string;
-  /** the customer's internal number (`1xxx`) */
+  /**
+   * the customer's number: internal (`1xxx`), or #1126 an outside number (Thai national or E.164) that Telephony
+   * sends through Kamailio. Whether outside numbers are allowed is the Dialer's decision (VOICE_EXTERNAL_DIALING)
+   */
   destination: string;
   /** #1061 agent callback, or #1086 a record of a preview campaign; recorded on the interaction */
   source?:
@@ -47,12 +50,15 @@ export interface ManagedCallbackStarted {
 }
 
 const OFFER_MS = 20_000;
+/** the same shapes as the Dialer and `voice_managed_calls_callback_destination` */
+export const MANAGED_CALLBACK_DESTINATION = /^(?:1[0-9]{3}|0[1-9][0-9]{7,8}|\+[1-9][0-9]{7,14})$/;
 
 export async function startManagedCallback(
   transaction: Prisma.TransactionClient,
   input: ManagedCallbackInput,
 ): Promise<ManagedCallbackStarted> {
-  if (!/^1[0-9]{3}$/.test(input.destination)) throw new ManagedCallbackError('INVALID_DESTINATION');
+  if (!MANAGED_CALLBACK_DESTINATION.test(input.destination))
+    throw new ManagedCallbackError('INVALID_DESTINATION');
   const source =
     input.source ??
     (input.callbackId

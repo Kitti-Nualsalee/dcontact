@@ -11,6 +11,8 @@ export type PreviewErrorKey =
   | 'campaignStopped'
   | 'noTeam'
   | 'notAllowed'
+  | 'externalDisabled'
+  | 'numberNotAllowed'
   | 'failed';
 
 /** maps an API error to the message the Agent sees */
@@ -20,6 +22,10 @@ export function previewErrorKey(error: unknown): PreviewErrorKey {
     case 'NUMBER_NOT_DIALABLE':
     case 'NUMBER_NOT_FOUND':
       return 'notDialable';
+    case 'EXTERNAL_DIALING_DISABLED':
+      return 'externalDisabled';
+    case 'NUMBER_NOT_ALLOWED':
+      return 'numberNotAllowed';
     case 'VERSION_CONFLICT':
     case 'NOT_HELD':
       return 'changed';
@@ -40,6 +46,16 @@ export function previewErrorKey(error: unknown): PreviewErrorKey {
     default:
       return 'failed';
   }
+}
+
+/** #1129: why no number of the record can be called (the message replaces `preview.noDialable`) */
+export function noDialableKey(
+  record: PreviewRecord,
+): 'noDialable' | 'noDialableExternalDisabled' | 'noDialableNotAllowed' {
+  const reasons = record.numbers.map((number) => number.blockedReason);
+  if (reasons.includes('EXTERNAL_DIALING_DISABLED')) return 'noDialableExternalDisabled';
+  if (reasons.includes('NUMBER_NOT_ALLOWED')) return 'noDialableNotAllowed';
+  return 'noDialable';
 }
 
 /** the numbers that can be called now; the first is chosen unless the Agent picks another */

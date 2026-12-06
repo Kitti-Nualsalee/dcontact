@@ -4,7 +4,8 @@
  * Dialer stays the only writer of `ob_callbacks` (ADR-011): apps/api calls this class in-process, the same way
  * it calls the Cases owner writer. Rules confirmed by the owner (28 Nov 2026):
  * - the Agent who scheduled it dials; 15 minutes after the time, if that Agent is not online, it moves to the team
- * - internal numbers only (`1xxx`), there is no PSTN route yet
+ * - internal numbers only (`1xxx`); #1126 adds outside numbers through Kamailio when the deployment turns on
+ *   external dialing (`externalDialing`)
  * - Contact Governance is asked when scheduling and again before dialing; DNC and calling hours are never skipped.
  *   Dialer does not hold the Governance port (CG4-REG02): apps/api asks Governance and passes the decision in
  *
@@ -13,10 +14,16 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import { OUTBOUND_EXTERNAL_NUMBER, outboundNumberDecision } from '@d-contact/shared';
 
 export const AGENT_CALLBACK_NOTE_MAX = 500;
 /** an internal number that managed telephony may dial in round one */
 export const AGENT_CALLBACK_DIALABLE = /^1[0-9]{3}$/;
+/**
+ * #1126: an outside number that leaves through Kamailio (ADR-038): a Thai national number (`0` and 8-9 digits)
+ * or E.164 with `+`. Router and Telephony accept the same shapes
+ */
+export const EXTERNAL_DIALABLE = OUTBOUND_EXTERNAL_NUMBER;
 export const AGENT_CALLBACK_MIN_LEAD_MS = 60_000;
 export const AGENT_CALLBACK_MAX_AHEAD_MS = 30 * 24 * 60 * 60_000;
 export const AGENT_CALLBACK_EXPIRY_MS = 24 * 60 * 60_000;
@@ -31,6 +38,10 @@ export type AgentCallbackErrorCode =
   | 'CONTACT_REQUIRED'
   | 'NUMBER_NOT_FOUND'
   | 'NUMBER_NOT_DIALABLE'
+  /** #1129: an outside number, and the operator has not turned on outside dialing for the tenant */
+  | 'EXTERNAL_DIALING_DISABLED'
+  /** #1129: an outside number outside the tenant's countries, or an international network/premium range */
+  | 'NUMBER_NOT_ALLOWED'
   | 'NO_VOICE_QUEUE'
   | 'CALLBACK_EXISTS'
   | 'CALLBACK_NOT_FOUND'
@@ -55,6 +66,8 @@ const ERROR_KIND: Record<AgentCallbackErrorCode, AgentCallbackErrorKind> = {
   CONTACT_REQUIRED: 'CONFLICT',
   NUMBER_NOT_FOUND: 'INVALID',
   NUMBER_NOT_DIALABLE: 'INVALID',
+  EXTERNAL_DIALING_DISABLED: 'CONFLICT',
+  NUMBER_NOT_ALLOWED: 'INVALID',
   NO_VOICE_QUEUE: 'CONFLICT',
   CALLBACK_EXISTS: 'CONFLICT',
   CALLBACK_NOT_FOUND: 'NOT_FOUND',
@@ -122,6 +135,8 @@ export interface AgentCallbackNumber {
   identityId: string;
   value: string;
   dialable: boolean;
+  /** #1129: why the number cannot be dialled; null when it can */
+  blockedReason: NumberBlockedReason | null;
 }
 
 export interface AgentCallbackOptions {
@@ -252,10 +267,68 @@ export function requestedForInput(value: unknown, now: Date): Date {
   return at;
 }
 
-/** digits of an internal number, or null when the value is not one */
-export function dialableNumber(value: string): string | null {
+/** why a number cannot be dialled (#1129), shown to the Agent next to the number */
+export type NumberBlockedReason =
+  'NUMBER_NOT_DIALABLE' | 'EXTERNAL_DIALING_DISABLED' | 'NUMBER_NOT_ALLOWED';
+
+/**
+ * Outside-number dialing as one tenant sees it: `deployment` is VOICE_EXTERNAL_DIALING; `tenant` is the row the
+ * platform operator set (#1129), null when it is missing, off or has no caller ID
+ */
+export interface ExternalDialing {
+  deployment: boolean;
+  tenant: { allowedCountryCodes: readonly string[] } | null;
+}
+
+export const NO_EXTERNAL_DIALING: ExternalDialing = { deployment: false, tenant: null };
+
+/**
+ * the digits to dial, or why the number cannot be dialled: an internal number always; an outside number only
+ * when the deployment and the tenant allow outside dialing and the number is in one of the tenant's countries
+ */
+export function numberDialability(
+  value: string,
+  external: ExternalDialing = NO_EXTERNAL_DIALING,
+): { number: string } | { reason: NumberBlockedReason } {
   const digits = value.replace(/[\s()-]/g, '');
-  return AGENT_CALLBACK_DIALABLE.test(digits) ? digits : null;
+  if (AGENT_CALLBACK_DIALABLE.test(digits)) return { number: digits };
+  // a deployment without outside dialing treats outside numbers like any other number it cannot dial
+  if (!external.deployment || !OUTBOUND_EXTERNAL_NUMBER.test(digits))
+    return { reason: 'NUMBER_NOT_DIALABLE' };
+  if (!external.tenant) return { reason: 'EXTERNAL_DIALING_DISABLED' };
+  return outboundNumberDecision(digits, external.tenant.allowedCountryCodes) === 'ALLOWED'
+    ? { number: digits }
+    : { reason: 'NUMBER_NOT_ALLOWED' };
+}
+
+/** digits of a number managed telephony may dial, or null when the value is not one */
+export function dialableNumber(
+  value: string,
+  external: ExternalDialing = NO_EXTERNAL_DIALING,
+): string | null {
+  const result = numberDialability(value, external);
+  return 'number' in result ? result.number : null;
+}
+
+/**
+ * Reads the tenant's outside dialing inside its own transaction (RLS returns only its row). Outside dialing needs
+ * the row on and a caller ID, so a tenant without one never rings its Agent for a call that cannot connect
+ */
+export async function readExternalDialing(
+  transaction: Prisma.TransactionClient,
+  tenantId: string,
+  deployment: boolean,
+): Promise<ExternalDialing> {
+  if (!deployment) return NO_EXTERNAL_DIALING;
+  // the tenant filter as well as RLS: a role that bypasses RLS (a dev owner) must still read only this tenant
+  const row = await transaction.tenantOutboundVoiceSettings.findFirst({
+    where: { tenantId },
+    select: { enabled: true, callerId: true, allowedCountryCodes: true },
+  });
+  return {
+    deployment,
+    tenant: row?.enabled && row.callerId ? { allowedCountryCodes: row.allowedCountryCodes } : null,
+  };
 }
 
 function digest(parts: readonly unknown[]): string {
@@ -271,6 +344,8 @@ export class AgentCallbacks {
     private readonly deps: {
       /** absent = dialing is not wired (`VOICE_NOT_READY`) */
       calls?: CallbackCallPort;
+      /** #1126: outside numbers are dialable for tenants the operator allows (VOICE_EXTERNAL_DIALING) */
+      externalDialing?: boolean;
       id?: () => string;
       now?: () => Date;
     },
@@ -287,7 +362,7 @@ export class AgentCallbacks {
     const interactionId = uuidInput(interactionValue, 'interactionId');
     return this.read(actor, async (transaction, teamActor) => {
       const work = await this.heldWork(transaction, teamActor, interactionId);
-      const [contact, identities, queue, existing] = await Promise.all([
+      const [contact, identities, queue, existing, external] = await Promise.all([
         transaction.contact.findFirst({
           where: { tenantId: teamActor.tenantId, id: work.contactId },
           select: { displayName: true },
@@ -307,16 +382,21 @@ export class AgentCallbacks {
           },
           select: { id: true },
         }),
+        readExternalDialing(transaction, teamActor.tenantId, this.deps.externalDialing ?? false),
       ]);
       return {
         interactionId,
         contactId: work.contactId,
         contactName: contact?.displayName ?? null,
-        numbers: identities.map((identity) => ({
-          identityId: identity.id,
-          value: identity.value,
-          dialable: dialableNumber(identity.value) !== null,
-        })),
+        numbers: identities.map((identity) => {
+          const result = numberDialability(identity.value, external);
+          return {
+            identityId: identity.id,
+            value: identity.value,
+            dialable: 'number' in result,
+            blockedReason: 'reason' in result ? result.reason : null,
+          };
+        }),
         queue,
         existingCallbackId: existing?.id ?? null,
       };
@@ -874,9 +954,12 @@ export class AgentCallbacks {
       select: { value: true },
     });
     if (!identity) throw new AgentCallbackError('NUMBER_NOT_FOUND');
-    const number = dialableNumber(identity.value);
-    if (!number) throw new AgentCallbackError('NUMBER_NOT_DIALABLE');
-    return number;
+    const result = numberDialability(
+      identity.value,
+      await readExternalDialing(transaction, actor.tenantId, this.deps.externalDialing ?? false),
+    );
+    if ('reason' in result) throw new AgentCallbackError(result.reason);
+    return result.number;
   }
 
   /**

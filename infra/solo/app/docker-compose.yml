@@ -102,8 +102,11 @@ services:
       KC_DB_URL: jdbc:postgresql://${SOLO_DATA_IP:?SOLO_DATA_IP is required}:5432/keycloak
       KC_DB_USERNAME: keycloak
       KC_DB_PASSWORD: ${SOLO_KEYCLOAK_DB_PASSWORD:?SOLO_KEYCLOAK_DB_PASSWORD is required}
-      KC_HOSTNAME: https://${SOLO_CONSOLE_HOST:?SOLO_CONSOLE_HOST is required}/auth
-      KC_HOSTNAME_STRICT: 'true'
+      # #1121: no fixed hostname. Keycloak takes it from the request so the D-Phone mobile app can sign in through the
+      # public phone host (SOLO_PHONE_HOST) while Console and Workspace keep the console host. Only Caddy reaches
+      # Keycloak and it forwards /auth for the console, workspace and phone hosts only, so a forged Host gets nowhere.
+      # Tokens then carry the issuer of the host used: the API accepts both (KEYCLOAK_ADDITIONAL_ISSUERS)
+      KC_HOSTNAME_STRICT: 'false'
       KC_HTTP_RELATIVE_PATH: /auth
       KC_HTTP_ENABLED: 'true'
       KC_PROXY_HEADERS: xforwarded
@@ -279,6 +282,7 @@ services:
     # Cloudflare Tunnel that lets the real LINE platform reach the webhook while Solo stays on 192.168.31.x
     # cloudflared dials out to Cloudflare (TCP 443 with http2); nothing is published on the host
     # The tunnel's public hostnames point at http://web:8091, the Caddy listener that serves only the LINE webhook
+    # (and http://web:8093, the D-Phone mobile app host, #1121)
     # and the public Web Chat paths, and at http://web:8092, the static Web Chat demo site. cloudflared sits alone on the line-edge network with web, so even a wrong
     # service URL in the Cloudflare dashboard (api:3000, keycloak:8080, redis) cannot reach anything but Caddy,
     # and web:8080 answers 403 to anything that is not the voice VM
@@ -310,6 +314,8 @@ services:
       # QM hosts: when unset, use .invalid names that no request matches
       SOLO_MEDIA_HOST: ${SOLO_MEDIA_HOST:-media.invalid}
       SOLO_ASR_HOST: ${SOLO_ASR_HOST:-asr.invalid}
+      # #1121 public host of the D-Phone mobile app through the tunnel (:8093); unset = that listener answers 404 only
+      SOLO_PHONE_HOST: ${SOLO_PHONE_HOST:-phone.invalid}
       # Web Chat demo site (:8092, line-tunnel): the public chat origin and the widget it embeds; empty draws no widget
       SOLO_DEMO_CHAT_ORIGIN: ${SOLO_DEMO_CHAT_ORIGIN:-}
       SOLO_DEMO_WEBCHAT_TENANT: ${SOLO_DEMO_WEBCHAT_TENANT:-}

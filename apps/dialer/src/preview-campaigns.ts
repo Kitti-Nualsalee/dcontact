@@ -11,7 +11,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
-import { dialableNumber } from './agent-callbacks.js';
+import {
+  numberDialability,
+  readExternalDialing,
+  type NumberBlockedReason,
+} from './agent-callbacks.js';
 import {
   PREVIEW_ADD_MAX,
   PREVIEW_DIAL_STALE_MS,
@@ -45,6 +49,8 @@ export type PreviewErrorCode =
   | 'NOT_HELD'
   | 'NUMBER_NOT_FOUND'
   | 'NUMBER_NOT_DIALABLE'
+  | 'EXTERNAL_DIALING_DISABLED'
+  | 'NUMBER_NOT_ALLOWED'
   | 'NO_WORK_SESSION'
   | 'AGENT_NOT_AVAILABLE'
   | 'VOICE_NOT_READY'
@@ -64,6 +70,8 @@ const KIND: Record<PreviewErrorCode, 'INVALID' | 'FORBIDDEN' | 'NOT_FOUND' | 'CO
   NOT_HELD: 'CONFLICT',
   NUMBER_NOT_FOUND: 'INVALID',
   NUMBER_NOT_DIALABLE: 'INVALID',
+  EXTERNAL_DIALING_DISABLED: 'CONFLICT',
+  NUMBER_NOT_ALLOWED: 'INVALID',
   NO_WORK_SESSION: 'CONFLICT',
   AGENT_NOT_AVAILABLE: 'CONFLICT',
   VOICE_NOT_READY: 'CONFLICT',
@@ -163,7 +171,13 @@ export interface RecordView {
 export interface HeldRecordView extends RecordView {
   campaign: { id: string; name: string; purpose: string; maxAttempts: number };
   contactName: string | null;
-  numbers: { identityId: string; value: string; dialable: boolean }[];
+  numbers: {
+    identityId: string;
+    value: string;
+    dialable: boolean;
+    /** #1129: why the number cannot be dialled; null when it can */
+    blockedReason: NumberBlockedReason | null;
+  }[];
   heldUntil: string | null;
   interactionId: string | null;
 }
@@ -252,6 +266,8 @@ export class PreviewCampaigns {
       calls?: PreviewCallPort;
       now?: () => Date;
       customerAccess?: PreviewCustomerAccess;
+      /** #1126: outside numbers are dialable for tenants the operator allows (VOICE_EXTERNAL_DIALING) */
+      externalDialing?: boolean;
     } = {},
   ) {}
 
@@ -625,6 +641,11 @@ export class PreviewCampaigns {
       orderBy: [{ value: 'asc' }, { id: 'asc' }],
       select: { id: true, value: true },
     });
+    const external = await readExternalDialing(
+      tx,
+      row.tenantId,
+      this.deps.externalDialing ?? false,
+    );
     return {
       ...recordView(row),
       campaign: {
@@ -634,11 +655,15 @@ export class PreviewCampaigns {
         maxAttempts: campaign.maxAttempts,
       },
       contactName: contact?.displayName ?? null,
-      numbers: identities.map((identity) => ({
-        identityId: identity.id,
-        value: identity.value,
-        dialable: dialableNumber(identity.value) !== null,
-      })),
+      numbers: identities.map((identity) => {
+        const result = numberDialability(identity.value, external);
+        return {
+          identityId: identity.id,
+          value: identity.value,
+          dialable: 'number' in result,
+          blockedReason: 'reason' in result ? result.reason : null,
+        };
+      }),
       heldUntil: row.heldUntil?.toISOString() ?? null,
       interactionId: row.attemptInteractionId,
     };
@@ -738,7 +763,7 @@ export class PreviewCampaigns {
       const teamId = await this.agentTeam(tx, actor);
       const row = await this.mine(tx, actor, recordId, expected, ['HELD']);
       await this.requireWorkSession(tx, actor);
-      const destination = await this.destination(tx, row.contactId, identityId);
+      const destination = await this.destination(tx, row.tenantId, row.contactId, identityId);
       const campaign = await tx.obPreviewCampaign.findUniqueOrThrow({
         where: { id: row.campaignId },
       });
@@ -885,15 +910,23 @@ export class PreviewCampaigns {
         throw new PreviewError('CUSTOMER_NOT_ALLOWED', 'contactIds');
   }
 
-  private async destination(tx: Tx, contactId: string, identityId: string): Promise<string> {
+  private async destination(
+    tx: Tx,
+    tenantId: string,
+    contactId: string,
+    identityId: string,
+  ): Promise<string> {
     const identity = await tx.contactIdentity.findFirst({
       where: { id: identityId, contactId, type: 'PHONE' },
       select: { value: true },
     });
     if (!identity) throw new PreviewError('NUMBER_NOT_FOUND', 'identityId');
-    const number = dialableNumber(identity.value);
-    if (!number) throw new PreviewError('NUMBER_NOT_DIALABLE', 'identityId');
-    return number;
+    const result = numberDialability(
+      identity.value,
+      await readExternalDialing(tx, tenantId, this.deps.externalDialing ?? false),
+    );
+    if ('reason' in result) throw new PreviewError(result.reason, 'identityId');
+    return result.number;
   }
 
   // ───────────────────────────── the background round (apps/api) ─────────────────────────────

@@ -113,7 +113,9 @@ BEGIN
     -- #1080: WFM daily adherence
     'wfm_adherence_settings', 'wfm_state_activity_map', 'wfm_adherence_daily', 'wfm_adherence_exceptions',
     -- #1086: outbound preview dialing
-    'ob_preview_campaigns', 'ob_preview_records', 'ob_preview_events'
+    'ob_preview_campaigns', 'ob_preview_records', 'ob_preview_events',
+    -- #1129: outside-number dialing per tenant (platform operator writes)
+    'tenant_outbound_voice_settings', 'tenant_outbound_voice_setting_audit_events'
   ]
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
@@ -443,6 +445,13 @@ GRANT SELECT, INSERT ON pf_first_admin_email_revisions TO dcontact_platform;
 -- (app.tenant_id must be set) and the audit is append-only
 GRANT SELECT, INSERT, UPDATE ON tenant_ui_flags TO dcontact_platform;
 GRANT SELECT, INSERT ON tenant_ui_flag_audit_events TO dcontact_platform;
+
+-- #1129: the platform operator sets outside-number dialing per tenant (under tenant_isolation, like the UI flag);
+-- the app only reads its own row and never sees the audit
+REVOKE ALL ON tenant_outbound_voice_settings, tenant_outbound_voice_setting_audit_events FROM dcontact_app;
+GRANT SELECT ON tenant_outbound_voice_settings TO dcontact_app;
+GRANT SELECT, INSERT, UPDATE ON tenant_outbound_voice_settings TO dcontact_platform;
+GRANT SELECT, INSERT ON tenant_outbound_voice_setting_audit_events TO dcontact_platform;
 
 -- B1: keep the operator-only policy and append-only ledger after the broad grants of apply-rls
 REVOKE INSERT, UPDATE, DELETE ON tenant_voice_provisioning_policies FROM dcontact_app;

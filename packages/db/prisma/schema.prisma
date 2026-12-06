@@ -7943,3 +7943,35 @@ model InternalChatAttachmentAudit {
   @@id([tenantId, id])
   @@map("ic_attachment_audit")
 }
+
+/// #1129 outside-number dialing per tenant, set by the platform operator; the app reads its own row only
+model TenantOutboundVoiceSettings {
+  tenantId            String   @id @map("tenant_id") @db.Uuid
+  enabled             Boolean  @default(false)
+  /// the number the customer sees; one of the tenant's numbers on the voice edge
+  callerId            String?  @map("caller_id")
+  /// country calling codes the tenant may dial; a Thai national number counts as 66
+  allowedCountryCodes String[] @default(["66"]) @map("allowed_country_codes")
+  revision            Int      @default(1)
+  updatedBySubject    String   @map("updated_by_subject")
+  reason              String
+  updatedAt           DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("tenant_outbound_voice_settings")
+}
+
+/// #1129 every revision of the outside-number dialing settings — append-only, platform only
+model TenantOutboundVoiceSettingAuditEvent {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId            String   @map("tenant_id") @db.Uuid
+  revision            Int
+  enabled             Boolean
+  callerId            String?  @map("caller_id")
+  allowedCountryCodes String[] @map("allowed_country_codes")
+  actorSubject        String   @map("actor_subject")
+  reason              String
+  occurredAt          DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, revision], map: "tenant_outbound_voice_setting_audit_events_revision_key")
+  @@map("tenant_outbound_voice_setting_audit_events")
+}

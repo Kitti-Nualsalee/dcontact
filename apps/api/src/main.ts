@@ -223,6 +223,7 @@ import {
   managedCallbackCalls,
 } from './agent-callbacks-api.js';
 import { resolveAgentCallbacks } from './agent-callbacks-config.js';
+import { resolveExternalDialing } from './external-dialing-config.js';
 import { WFM_ADHERENCE, WFM_SCHEDULING, WFM_TIME_OFF, WfmController } from './wfm-api.js';
 import { resolveWfmScheduling } from './wfm-config.js';
 import { WfmAdherence, WfmScheduling, WfmTimeOff } from '@d-contact/wfm';
@@ -297,6 +298,7 @@ import {
   CG4_DATABASE,
   CG4_EVIDENCE_ACCESS_SINK,
 } from './contact-governance-cg4-api.js';
+import { keycloakIssuers } from './keycloak-issuers.js';
 
 function required(name: string): string {
   const value = process.env[name];
@@ -318,7 +320,7 @@ const c360SearchLimiter = createCustomer360SearchLimiter(process.env.REDIS_URL);
 const verifier = withLocalAccountAdmission(
   prisma,
   new KeycloakAccessTokenVerifier({
-    issuer: required('KEYCLOAK_ISSUER'),
+    issuer: keycloakIssuers(process.env),
     audience: required('KEYCLOAK_AUDIENCE'),
     jwksUri: required('KEYCLOAK_JWKS_URI'),
   }),
@@ -645,7 +647,18 @@ console.log(
     status: agentCallbacksEnabled ? 'ENABLED' : 'DISABLED',
   }),
 );
-const agentCallbacks = new AgentCallbacks(prisma, { calls: managedCallbackCalls });
+// #1126: off by default; when on, callbacks and preview campaigns may dial outside numbers through Kamailio
+const externalDialing = resolveExternalDialing(process.env);
+console.log(
+  JSON.stringify({
+    event: 'voice_external_dialing.readiness',
+    status: externalDialing ? 'ENABLED' : 'DISABLED',
+  }),
+);
+const agentCallbacks = new AgentCallbacks(prisma, {
+  calls: managedCallbackCalls,
+  externalDialing,
+});
 if (agentCallbacksEnabled) {
   startBackgroundLoop({
     name: 'agent_callbacks.maintain',
@@ -665,6 +678,7 @@ console.log(
 const outboundPreview = new PreviewCampaigns(prisma, {
   calls: managedPreviewCalls,
   customerAccess: previewCustomerAccess,
+  externalDialing,
 });
 if (outboundPreviewEnabled) {
   startBackgroundLoop({

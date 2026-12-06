@@ -423,3 +423,34 @@ legend {
 .confirmation {
   margin: var(--dc-space-5) 0;
 }
+
+/* #1129 outside calls per tenant */
+.outbound-form {
+  display: grid;
+  gap: var(--dc-space-5);
+  max-width: 40rem;
+}
+
+.number {
+  font-family: var(--dc-font-numeric);
+  white-space: nowrap;
+}
+
+.truncate {
+  display: inline-block;
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.skeleton-line {
+  height: var(--dc-space-7);
+  border-radius: var(--dc-radius-lg);
+  background: var(--dc-neutral-bg);
+}
+
+.skeleton-line.short {
+  max-width: 16rem;
+}

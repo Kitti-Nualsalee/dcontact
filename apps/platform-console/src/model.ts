@@ -481,7 +481,11 @@ export function readOnlyCopy(session: SessionView): ReadOnlyCopy {
 }
 
 /** Console route — has only an opaque id, no email/search term (#412) */
-export type Route = { name: 'list' } | { name: 'new' } | { name: 'request'; requestId: string };
+export type Route =
+  | { name: 'list' }
+  | { name: 'new' }
+  | { name: 'request'; requestId: string }
+  | { name: 'outboundVoice'; tenantId: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -489,12 +493,15 @@ export function parseRoute(pathname: string): Route {
   if (pathname === '/new') return { name: 'new' };
   const match = /^\/requests\/([^/]+)$/.exec(pathname);
   if (match && UUID.test(match[1]!)) return { name: 'request', requestId: match[1]! };
+  const outbound = /^\/tenants\/([^/]+)\/outbound-voice$/.exec(pathname);
+  if (outbound && UUID.test(outbound[1]!)) return { name: 'outboundVoice', tenantId: outbound[1]! };
   return { name: 'list' };
 }
 
 export function routePath(route: Route): string {
   if (route.name === 'new') return '/new';
   if (route.name === 'request') return `/requests/${route.requestId}`;
+  if (route.name === 'outboundVoice') return `/tenants/${route.tenantId}/outbound-voice`;
   return '/';
 }
 
@@ -516,4 +523,105 @@ export function outcomeMessageKey(outcome: string | undefined): MessageKey {
     SUCCEEDED: 'outcomes.SUCCEEDED',
   };
   return outcome && Object.hasOwn(keys, outcome) ? keys[outcome] : 'outcomes.unknown';
+}
+
+// ── Outside calls per tenant (#1129) ───────────────────────────────────────
+
+export interface OutboundVoiceRevision {
+  revision: number;
+  enabled: boolean;
+  callerId: string | null;
+  allowedCountryCodes: string[];
+  actorSubject: string;
+  reason: string;
+  occurredAt: string;
+}
+
+export interface OutboundVoiceView {
+  tenantId: string;
+  tenantName: string;
+  tenantSlug: string;
+  sipDomain: string;
+  enabled: boolean;
+  callerId: string | null;
+  allowedCountryCodes: string[];
+  /** 0 = never set */
+  revision: number;
+  updatedBy: string | null;
+  updatedAt: string | null;
+  reason: string | null;
+  history: OutboundVoiceRevision[];
+}
+
+export interface OutboundVoiceDraft {
+  enabled: boolean;
+  callerId: string;
+  countries: string;
+  reason: string;
+}
+
+export type OutboundVoiceField = 'callerId' | 'countries' | 'reason';
+export type OutboundVoiceErrors = Partial<Record<OutboundVoiceField, MessageKey>>;
+
+export function outboundVoiceDraft(view: OutboundVoiceView): OutboundVoiceDraft {
+  return {
+    enabled: view.enabled,
+    callerId: view.callerId ?? '',
+    countries: view.allowedCountryCodes.join(', '),
+    reason: '',
+  };
+}
+
+/** `66, 65` → ['66', '65']; spaces and empty entries are dropped, the server checks each code */
+export function parseCountryCodes(value: string): string[] {
+  return value
+    .split(/[,\s]+/)
+    .map((code) => code.replace(/^\+/, '').trim())
+    .filter(Boolean);
+}
+
+/** quick checks before sending; the server checks everything again */
+export function validateOutboundVoiceDraft(draft: OutboundVoiceDraft): OutboundVoiceErrors {
+  const errors: OutboundVoiceErrors = {};
+  const callerId = draft.callerId.replace(/[\s-]/g, '');
+  if (callerId && !/^(?:0[1-9][0-9]{7,8}|\+[1-9][0-9]{7,14})$/.test(callerId))
+    errors.callerId = 'outboundVoice.invalid.callerId';
+  else if (draft.enabled && !callerId) errors.callerId = 'outboundVoice.invalid.callerIdRequired';
+  const codes = parseCountryCodes(draft.countries);
+  if (
+    codes.length === 0 ||
+    codes.length > 20 ||
+    !codes.every((code) => /^[1-9][0-9]{0,2}$/.test(code))
+  )
+    errors.countries = 'outboundVoice.invalid.countries';
+  const reason = draft.reason.trim();
+  if (reason.length < 3 || reason.length > 500) errors.reason = 'outboundVoice.invalid.reason';
+  return errors;
+}
+
+export function outboundVoiceBody(draft: OutboundVoiceDraft, expectedRevision: number) {
+  const callerId = draft.callerId.replace(/[\s-]/g, '');
+  return {
+    enabled: draft.enabled,
+    callerId: callerId || null,
+    allowedCountryCodes: parseCountryCodes(draft.countries),
+    reason: draft.reason.trim(),
+    expectedRevision,
+  };
+}
+
+/** field errors of the Platform API (`callerId`, `allowedCountryCodes`, `reason`) as form errors */
+export function outboundVoiceServerErrors(
+  fieldErrors: Record<string, string> | undefined,
+): OutboundVoiceErrors {
+  const errors: OutboundVoiceErrors = {};
+  if (!fieldErrors) return errors;
+  if (fieldErrors.callerId)
+    errors.callerId =
+      fieldErrors.callerId === 'REQUIRED'
+        ? 'outboundVoice.invalid.callerIdRequired'
+        : 'outboundVoice.invalid.callerId';
+  if (fieldErrors.allowedCountryCodes) errors.countries = 'outboundVoice.invalid.countries';
+  if (fieldErrors.reason) errors.reason = 'outboundVoice.invalid.reason';
+  return errors;
 }

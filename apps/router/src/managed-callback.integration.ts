@@ -75,14 +75,14 @@ async function fixture(options: { ready?: boolean } = {}) {
   };
   const runtime = new ManagedVoiceRuntime(application, port, dispatcher);
   if (options.ready !== false) await runtime.heartbeat(tenantId, NODE);
-  const start = () =>
+  const start = (destination = '1201') =>
     withTenantDatabaseTransaction(application, tenantId, (transaction) =>
       startManagedCallback(transaction, {
         tenantId,
         queueId,
         agentId,
         contactId: contact.id,
-        destination: '1201',
+        destination,
         callbackId: randomUUID(),
       }),
     );
@@ -213,6 +213,31 @@ test('the Agent declining D-Phone ends the attempt at once', async () => {
     blegUuid: originate.blegUuid,
   });
   assert.equal((await f.interaction(call.interactionId)).state, 'ABANDONED');
+});
+
+test('#1126 an outside number is stored on the call and sent to Telephony; a malformed one is refused before any write', async () => {
+  for (const destination of ['0812345678', '+66812345678']) {
+    const f = await fixture();
+    const call = await f.start(destination);
+    const [row] = await owner.$queryRaw<{ destination: string }[]>`
+      SELECT destination FROM voice_managed_calls WHERE call_uuid=${call.callUuid}`;
+    assert.equal(row?.destination, destination);
+    await f.runtime.flushCommands(f.tenantId, NODE);
+    assert.equal(f.commands[0]?.destination, destination);
+  }
+  const f = await fixture();
+  for (const destination of ['2001', '0012345678', '+0812345678', '0812345678;x'])
+    await assert.rejects(
+      f.start(destination),
+      (error: unknown) =>
+        error instanceof ManagedCallbackError && error.code === 'INVALID_DESTINATION',
+    );
+  assert.equal(await owner.interaction.count({ where: { tenantId: f.tenantId } }), 0);
+  // the table keeps the same shapes even for a writer that skips the Router check
+  await assert.rejects(
+    owner.$executeRaw`UPDATE voice_managed_calls SET destination='0012345678' WHERE kind='CALLBACK'`,
+    /voice_managed_calls_callback_destination/,
+  );
 });
 
 test('dialing needs a Ready Agent with no other work and a managed runtime that is up', async () => {
