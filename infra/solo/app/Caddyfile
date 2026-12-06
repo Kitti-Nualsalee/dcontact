@@ -47,7 +47,7 @@
 	}
 	@webchatPublicRead {
 		method GET HEAD
-		path_regexp ^/api/v1/webchat/public/[0-9a-fA-F-]{36}/(?:[0-9a-fA-F-]{36}/(?:embed|bootstrap)|sessions/[0-9a-fA-F-]{36})$
+		path_regexp ^/api/v1/webchat/public/[0-9a-fA-F-]{36}/(?:[0-9a-fA-F-]{36}/(?:embed|bootstrap|icon)|sessions/[0-9a-fA-F-]{36})$
 	}
 	@webchatPublicWrite {
 		method POST
@@ -141,7 +141,7 @@
 	header {
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
-		Content-Security-Policy "default-src 'none'; script-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; connect-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; frame-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'none'; script-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; connect-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; frame-src {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; style-src 'unsafe-inline'; img-src data: {$SOLO_DEMO_CHAT_ORIGIN:https://chat.invalid}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 		-Server
 	}
 

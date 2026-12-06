@@ -316,6 +316,93 @@ test('an icon is checked by its bytes and its size; the type a client declares i
   );
 });
 
+test('a visitor sees the icon of a switched on widget only, and the version travels with the embed answer', async () => {
+  const f = await fixture();
+  const b = await fixture();
+  const service = new WebchatService(application, new WebchatHub());
+  const widget = (await createWebchatWidget(application, f.admin, f.widgetBody(), 'test')).widget;
+  const plain = (
+    await createWebchatWidget(
+      application,
+      f.admin,
+      f.widgetBody({ displayName: 'Plain', allowedOrigins: ['https://plain.test'] }),
+      'test',
+    )
+  ).widget;
+
+  // no icon yet: nothing to serve and no version to put in a URL
+  assert.equal(await service.publicIcon(f.tenantId, widget.id!), null);
+  assert.equal((await service.embedPolicy(f.tenantId, widget.id!))?.iconUpdatedAt, null);
+
+  const saved = await setWebchatWidgetIcon(
+    application,
+    f.admin,
+    widget.id!,
+    { bytes: PNG },
+    'test',
+  );
+  const icon = await service.publicIcon(f.tenantId, widget.id!);
+  assert.equal(icon?.mime, 'image/png');
+  assert.deepEqual(Buffer.from(icon!.bytes!), PNG);
+  assert.equal(icon!.updatedAt.toISOString(), saved.widget.iconUpdatedAt);
+  assert.equal(
+    (await service.embedPolicy(f.tenantId, widget.id!))?.iconUpdatedAt,
+    saved.widget.iconUpdatedAt,
+  );
+  assert.equal(
+    (await service.bootstrap(f.tenantId, widget.id!)).iconUpdatedAt,
+    saved.widget.iconUpdatedAt,
+  );
+  // a copy that is still current is confirmed without reading the bytes
+  const current = await service.publicIcon(f.tenantId, widget.id!, () => true);
+  assert.equal(current?.bytes, null);
+  assert.equal(current?.updatedAt.toISOString(), saved.widget.iconUpdatedAt);
+  // the other widget of the same tenant keeps its own (absent) icon
+  assert.equal(await service.publicIcon(f.tenantId, plain.id!), null);
+  // another tenant's id with this widget id finds nothing, under the row level security of the app role
+  assert.equal(await service.publicIcon(b.tenantId, widget.id!), null);
+
+  // a widget switched off shows nothing, like one that does not exist
+  await updateWebchatWidget(
+    application,
+    f.admin,
+    widget.id!,
+    { ...f.widgetBody(), enabled: false, expectedRevision: saved.widget.revision },
+    'test',
+  );
+  assert.equal(await service.publicIcon(f.tenantId, widget.id!), null);
+
+  // a tenant that is not in service (still being set up) shows nothing either
+  const provisioning = randomUUID();
+  const provisioningWidget = randomUUID();
+  const provisioningQueue = randomUUID();
+  await owner.tenant.create({
+    data: {
+      id: provisioning,
+      name: 'Setting up',
+      slug: `~pv-${provisioning}`,
+      sipDomain: `~pv-${provisioning}`,
+      lifecycleStatus: 'PROVISIONING',
+    },
+  });
+  await owner.queue.create({
+    data: { id: provisioningQueue, tenantId: provisioning, name: 'Chat', channels: ['WEBCHAT'] },
+  });
+  await owner.webchatWidget.create({
+    data: {
+      tenantId: provisioning,
+      id: provisioningWidget,
+      enabled: true,
+      queueId: provisioningQueue,
+      allowedOrigins: ['https://shop.test'],
+      icon: PNG,
+      iconMime: 'image/png',
+      iconUpdatedAt: new Date(),
+    },
+  });
+  assert.equal(await service.publicIcon(provisioning, provisioningWidget), null);
+});
+
 test('a tenant has several LINE Official Accounts; the same one cannot be added twice; icons work like widgets', async () => {
   const f = await fixture();
   const first = await createLineChannel(application, deps, f.admin, f.lineBody(), 'test');

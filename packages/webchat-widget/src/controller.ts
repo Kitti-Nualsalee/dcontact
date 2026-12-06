@@ -28,6 +28,8 @@ export interface ChatView {
   endReason: string | null;
   tenantName: string;
   greeting: { th: string; en: string };
+  /** #1095 the version of the widget's icon, or null when it has none */
+  iconUpdatedAt: string | null;
   idleTimeoutSec: number;
   messages: ViewMessage[];
   reconnecting: boolean;
@@ -68,6 +70,7 @@ export class ChatController {
     endReason: null,
     tenantName: '',
     greeting: { th: '', en: '' },
+    iconUpdatedAt: null,
     idleTimeoutSec: 600,
     messages: [],
     reconnecting: false,
@@ -107,6 +110,8 @@ export class ChatController {
       this.set({
         tenantName: boot.tenantName,
         greeting: boot.greeting,
+        iconUpdatedAt:
+          typeof boot.iconUpdatedAt === 'string' && boot.iconUpdatedAt ? boot.iconUpdatedAt : null,
         idleTimeoutSec: boot.idleTimeoutSec,
       });
     } catch {

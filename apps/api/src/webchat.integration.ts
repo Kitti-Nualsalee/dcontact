@@ -212,6 +212,7 @@ test('a visitor chats with an Agent to the end, the result is saved and the conv
   assert.deepEqual(boot, {
     tenantName: 'Demo Retail',
     greeting: { th: 'hello th', en: 'hello en' },
+    iconUpdatedAt: null,
     idleTimeoutSec: 600,
     staffed: true,
   });
@@ -420,6 +421,7 @@ test('a session belongs to its tenant and its secret; nothing is opened while no
   assert.deepEqual(await f.service.embedPolicy(f.tenantId, f.widgetId), {
     allowedOrigins: ['https://shop.test'],
     tenantName: 'Demo Retail',
+    iconUpdatedAt: null,
   });
 
   await owner.agentStateLog.create({

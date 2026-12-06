@@ -9,7 +9,9 @@ import {
 } from './client.js';
 import { ChatController, type ChatView } from './controller.js';
 
-function harness(options: { staffed?: boolean; stored?: StoredSession | null } = {}) {
+function harness(
+  options: { staffed?: boolean; stored?: StoredSession | null; iconUpdatedAt?: unknown } = {},
+) {
   let stored = options.stored ?? null;
   let ids = 0;
   const calls: string[] = [];
@@ -36,6 +38,9 @@ function harness(options: { staffed?: boolean; stored?: StoredSession | null } =
       return {
         tenantName: 'Demo Retail',
         greeting: { th: 'th', en: 'en' },
+        ...('iconUpdatedAt' in options
+          ? { iconUpdatedAt: options.iconUpdatedAt as string | null }
+          : {}),
         idleTimeoutSec: 600,
         staffed: options.staffed ?? true,
       };
@@ -207,4 +212,16 @@ test('two messages sent before the session exists open a single chat', async () 
     ],
   );
   h.controller.dispose();
+});
+
+test('the icon version from the bootstrap reaches the view; none, or an older API without it, is null', async () => {
+  const withIcon = harness({ iconUpdatedAt: '2026-12-06T09:00:00.000Z' });
+  await withIcon.controller.init();
+  assert.equal(withIcon.controller.current().iconUpdatedAt, '2026-12-06T09:00:00.000Z');
+
+  for (const options of [{ iconUpdatedAt: null }, { iconUpdatedAt: 42 }, {}]) {
+    const h = harness(options);
+    await h.controller.init();
+    assert.equal(h.controller.current().iconUpdatedAt, null);
+  }
 });
