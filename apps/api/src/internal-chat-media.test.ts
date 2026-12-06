@@ -25,7 +25,7 @@ test('scanner streams the original bytes and requires a definite verdict', async
       received = Buffer.concat([received, chunk]);
       if (received.length < wire.length) return;
       assert.deepEqual(received, wire);
-      socket.end(responses.shift());
+      socket.end(responses.shift() ?? '');
     });
   });
   server.listen(0, '127.0.0.1');

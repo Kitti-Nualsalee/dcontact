@@ -355,10 +355,14 @@ test(
       });
       await maintainChatFiles(app, media, tenantId);
       const room = await fileController.teamHistory(request(alice), supportTeam);
+      const withRejected = room.messages.find(
+        (message) =>
+          'attachments' in message && message.attachments.some((file) => file.id === rejected.id),
+      );
       assert.equal(
-        room.messages.find((message) =>
-          message.attachments?.some((file) => file.id === rejected.id),
-        )?.attachments?.[0]?.state,
+        withRejected && 'attachments' in withRejected
+          ? withRejected.attachments[0]?.state
+          : undefined,
         'REJECTED',
       );
       await assert.rejects(
