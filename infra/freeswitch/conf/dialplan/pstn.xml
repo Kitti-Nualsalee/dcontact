@@ -12,12 +12,15 @@
       <condition field="destination_number" expression="^200[0-9]$">
         <action application="set" data="domain_name=${sip_h_X-DContact-Domain}"/>
         <action application="unset" data="sip_h_X-DContact-Domain"/>
+        <!-- 180 Ringing: the caller hears ringback while waiting in the queue. The call is still unanswered, so the pre-answer deadline is unchanged -->
+        <action application="ring_ready"/>
         <action application="park"/>
       </condition>
     </extension>
     <extension name="dcontact-inbound-voice">
       <condition field="destination_number" expression="^200[01]$">
         <action application="set" data="domain_name=$${domain}"/>
+        <action application="ring_ready"/>
         <action application="park"/>
       </condition>
     </extension>

@@ -87,7 +87,16 @@ test('#562/#977: the pstn context parks calls from Kamailio on 2000-2009, calls 
     '^200[01]$',
   ]);
   const applications = [...context.matchAll(/application="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(applications, ['set', 'unset', 'park', 'set', 'park']);
+  // ring_ready only sends 180 Ringing (the caller hears ringback while queued); it neither answers nor bridges
+  assert.deepEqual(applications, [
+    'set',
+    'unset',
+    'ring_ready',
+    'park',
+    'set',
+    'ring_ready',
+    'park',
+  ]);
 });
 
 test('#923: a call from Kamailio uses the tenant domain from X-DContact-Domain and removes the header before parking', () => {
