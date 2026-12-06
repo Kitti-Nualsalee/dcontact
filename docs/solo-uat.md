@@ -214,6 +214,11 @@ service `qm` ใน `infra/solo/app/docker-compose.yml` รัน `apps/qm` (`/a
   ```
 
 - เปิด: เพิ่มค่าด้านบน รัน `solo-uat.sh build`, `solo-uat.sh app` และ `solo-uat.sh voice` (โหลด `nginx.conf` ใหม่) แล้วเปิด `module_collab` ให้ tenant ที่ทดสอบ
+- tenant ที่ seed บน Solo ไม่ได้ผ่าน provisioning จึงไม่มี `tenant_plan_bindings` และทุกโมดูลที่ตรวจ entitlement อ่านเป็นปิด เปิดแชตให้ tenant หนึ่งด้วยสคริปต์สำหรับ UAT (ไม่แทน binding ที่มีอยู่แล้ว) ในขั้น ops ของ `solo-uat.sh` หรือ container `ops`:
+
+  ```bash
+  DCONTACT_UAT=solo node packages/db/prisma/uat-internal-chat-entitlement.mjs <tenant-id>
+  ```
 - ปิดไฟล์แนบอย่างเดียว: ลบ `CHAT_*`/`S3_BUCKET_COLLAB` ออกจาก `solo.env` (ข้อความยังส่งได้) ปิด ClamAV: เอา `chat-files` ออกจาก `COMPOSE_PROFILES` แล้ว `docker compose --env-file solo.env --profile chat-files rm -sf clamav` บน VM
 
 ## Tenant People และคิว managed (#977, #979)
