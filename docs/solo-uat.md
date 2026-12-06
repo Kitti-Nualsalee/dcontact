@@ -134,6 +134,16 @@ Asterisk บน VM data (`192.168.31.208`) เป็น "ผู้ให้บ�
 - ทดลองเส้นทางเสียงโดยไม่ผ่านแอป (บน VM voice):
   `fs_cli -x "originate {sip_h_X-DContact-Domain=dcontact.local,origination_caller_id_number=021000011}sofia/pstn-sim/0810000001@192.168.31.206:5060 &echo"`
 
+#### softphone ลูกค้าที่รับสายเอง (baresip)
+
+ติดตั้งด้วย `bash infra/solo/bin/solo-uat.sh sim-softphones` (หลัง `sim-carrier`; config ใน [infra/solo/sim-carrier/baresip](../infra/solo/sim-carrier/baresip/))
+ได้ baresip สองตัวบน VM data ที่ register เบอร์ `0810000004` และ `0810000005` ไว้ตลอด (systemd `baresip-sim@<เบอร์>`) ใช้ทดสอบโดยไม่ต้องมีคนถือเครื่อง
+เบอร์ `0810000001`–`0810000003` เว้นไว้ให้คนใช้ softphone จริง (เช่น Linphone หรือ Zoiper)
+
+- รับทุกสายทันที ส่งเสียง tone 440 Hz และเขียนเสียงที่ได้ยินลง `/var/lib/baresip-sim/<เบอร์>/last-call.wav` (ทับทุกสาย)
+- ช่องสั่งงาน `ctrl_tcp` (JSON แบบ netstring) ที่ `127.0.0.1:4504` และ `127.0.0.1:4505` บน VM data เช่น `reginfo`, `dial 021000011`, `hangup`
+- ตรวจเสียงสองทางโดยไม่ผ่านแอป: originate ไปเบอร์นี้ด้วย `&echo` แล้ววัดว่า `last-call.wav` ไม่เงียบ (tone ที่สะท้อนกลับ)
+
 ## ข้อจำกัด
 
 - VM เล็กกว่าสเปก Solo ราวครึ่ง ใช้ทดสอบหลายสายพร้อมกันได้ ไม่ได้ load test
