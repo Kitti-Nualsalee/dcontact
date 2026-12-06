@@ -7,6 +7,7 @@
 - เปิดราย tenant ด้วย entitlement `module_collab: true` ถ้าไม่ได้เปิด API ของแชตจะปฏิเสธ และ rail ไม่แสดงไอคอนแชต
 - ทุกบัญชีบุคคลที่ active ใน tenant ที่เปิดแล้วใช้ได้ ผู้ที่เข้าทางลิงก์แชตโดยตรงไม่ต้องเช่า work session หรือเปิด softphone
 - ไฟล์แนบเปิดเมื่อตั้ง env ครบทั้งสี่ตัว และ tenant ไม่ได้ตั้ง `module_collab_attachments: false`: `S3_BUCKET_COLLAB` (private bucket), `CHAT_CLAMD_HOST` (และ `CHAT_CLAMD_PORT` ค่าเริ่มต้น 3310), `CHAT_MEDIA_ORIGIN` (origin แยกสำหรับดาวน์โหลด, https ยกเว้น localhost) และ `CHAT_MEDIA_SIGNING_KEY` (ยาวอย่างน้อย 32 ตัวอักษร) ถ้าขาดตัวใดตัวหนึ่ง ข้อความยังส่งได้แต่แนบไฟล์ไม่ได้ และงานสแกน/ลบไฟล์ไม่เริ่ม ถ้าตั้งครบแล้วแต่ `CHAT_MEDIA_ORIGIN` ไม่ใช่ origin ล้วน (เช่นมี `/` ท้าย) หรือขาดค่าเชื่อม S3 API จะไม่บูต ค่าเชื่อม S3 อ่านจาก env ชุดเดียวกับ object storage ตาม [ADR-029](adr/029-object-storage.md) และต้องตั้งเองอย่างชัดเจน clamd ต้องตั้ง `StreamMaxLength` ไม่ต่ำกว่า 20 MB และ proxy หน้า API ต้องรับ body 20 MB
+- บน Solo: ClamAV อยู่หลัง compose profile `chat-files`, bucket `collab` และ media origin ใช้ host ของ Workspace วิธีเปิดอยู่ใน [docs/solo-uat.md](solo-uat.md) หัวข้อ "แชตภายในและไฟล์แนบ (#1111)"
 - event ใช้ topic `dc.collab.events` ซึ่งเพิ่มใน bootstrap ของ Dev และ Solo แล้ว environment ที่สร้าง Redpanda ไว้ก่อนต้องสร้าง topic เอง (`rpk topic create dc.collab.events`) ไม่อย่างนั้น WebSocket ไม่ได้สัญญาณ และหน้าจอใช้ polling แทน
 
 ## API
@@ -32,5 +33,4 @@
 
 - ปุ่มโทรหาพนักงานจากสมุดรายชื่อ (#1112)
 - รูปย่อและ preview ของรูป/PDF, audit ของ preview, อายุข้อมูลตามนโยบาย tenant (ตอนนี้ 180 วันตายตัว), event `file.uploaded` ตาม ADR-022, เพดานโควตาต่อผู้ใช้ และ audit ของคำขอที่ถูกปฏิเสธ
-- ClamAV, private bucket และ media origin บน Solo: ยังไม่เพิ่มใน compose ของ Solo ต้องเตรียมก่อนเปิดไฟล์แนบบน UAT
 - Consult, Broadcast, compliance export และสะพานไปแอปภายนอก ตามระยะถัดไปของ ADR-022
