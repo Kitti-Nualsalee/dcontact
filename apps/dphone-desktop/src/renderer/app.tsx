@@ -1,19 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Switch } from '@d-contact/ui-react';
-import {
-  DeviceClient,
-  type DeviceSnapshot,
-  type SocketLike,
-} from '@d-contact/device-protocol/client';
-import type { AppSettings, BootInfo, CallAction, SessionUser } from '../shared/bridge';
-import type { Locale } from '../shared/i18n';
-import { probeMicrophone, Ringtone } from './media';
-import { SipJsTransport } from './sip-transport';
+import type { DeviceSnapshot } from '@d-contact/device-protocol/client';
+import { formatDuration, isMissed, type CallRecord } from '@d-contact/device-protocol/call-log';
+import type { AppSettings, BootInfo, SessionUser } from '../shared/bridge';
+import { AudioDevices } from './audio-devices';
+import { CallScreen } from './call-screen';
+import { Icon, type IconName } from './icons';
+import { parts, readiness, readinessTone, type Tone } from './readiness';
+import { useDevice, type Device } from './use-device';
 
 const bridge = window.dphone;
-
-type Tone = 'ok' | 'warn' | 'bad' | 'idle';
 
 /** key names as screen readers should say them: macOS symbols are read as punctuation otherwise */
 const KEY_NAMES: Record<string, string> = { '⌘': 'Command ', '⌥': 'Option ', '⇧': 'Shift ' };
@@ -25,72 +22,69 @@ function spokenShortcut(label: string): string {
     .trim();
 }
 
-function StatusRow(props: { label: string; tone: Tone; text: string; children?: ReactNode }) {
+const BADGE: Record<Tone, IconName> = { ok: 'check', warn: 'wait', bad: 'alert', idle: 'wait' };
+
+/** the D-Contact mark inside a ring that takes the colour of the phone's state */
+function StatusMark(props: { tone?: Tone }) {
   return (
-    <div className="dpd-row">
-      <dt>{props.label}</dt>
-      <dd>
-        <span className="dpd-dot" data-tone={props.tone} aria-hidden="true" />
-        <span>{props.text}</span>
-      </dd>
-      {props.children ? <dd className="dpd-row-action">{props.children}</dd> : null}
+    <div className="dpd-mark" data-tone={props.tone}>
+      <img src="./icon-192.png" width="96" height="96" alt="" />
+      {props.tone ? (
+        <span className="dpd-mark-badge">
+          <Icon name={BADGE[props.tone]} size={18} />
+        </span>
+      ) : null}
     </div>
   );
 }
 
-function Header(props: { user: SessionUser | null; action?: ReactNode }) {
-  const { t } = useTranslation();
+function Welcome(props: { title: string; children: ReactNode; footer?: ReactNode }) {
   return (
-    <header className="dpd-header">
-      <img src="./icon-64.png" width="40" height="40" alt="" />
-      <div className="dpd-title">
-        <h1>{t('app.title')}</h1>
-        <p>{props.user ? props.user.name : t('app.subtitle')}</p>
+    <main className="dpd-welcome">
+      <div className="dpd-hero">
+        <StatusMark />
+        <h1>{props.title}</h1>
+        {props.children}
       </div>
-      {props.action}
-    </header>
-  );
-}
-
-function Settings(props: { settings: AppSettings }) {
-  const { t } = useTranslation();
-  const setLocale = (locale: Locale) => void bridge.updateSettings({ locale });
-  return (
-    <section className="dpd-card" aria-labelledby="dpd-settings">
-      <h2 id="dpd-settings">{t('settings.label')}</h2>
-      <Switch
-        isSelected={props.settings.openAtLogin}
-        onChange={(openAtLogin) => void bridge.updateSettings({ openAtLogin })}
-      >
-        {t('settings.openAtLogin')}
-      </Switch>
-      <div className="dpd-languages" role="group" aria-label={t('settings.language')}>
-        {(['th', 'en'] as const).map((locale) => (
-          <Button
-            key={locale}
-            size="sm"
-            variant={props.settings.locale === locale ? 'secondary' : 'ghost'}
-            aria-pressed={props.settings.locale === locale}
-            onPress={() => setLocale(locale)}
-          >
-            <span lang={locale}>{t(`languages.${locale}`)}</span>
-          </Button>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function NotConfigured(props: { reason: 'MISSING' | 'INVALID' }) {
-  const { t } = useTranslation();
-  return (
-    <main className="dpd-shell">
-      <Header user={null} />
-      <section className="dpd-card" role="alert">
-        <h2>{t('notConfigured.title')}</h2>
-        <p>{t(`notConfigured.${props.reason}`)}</p>
-      </section>
+      {props.footer}
     </main>
+  );
+}
+
+function LanguageChoice(props: { settings: AppSettings }) {
+  const { t } = useTranslation();
+  return (
+    <div className="dpd-choice" role="group" aria-label={t('settings.language')}>
+      {(['th', 'en'] as const).map((locale) => (
+        <button
+          type="button"
+          key={locale}
+          aria-pressed={props.settings.locale === locale}
+          onClick={() => void bridge.updateSettings({ locale })}
+        >
+          <span lang={locale}>{t(`languages.${locale}`)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ThemeChoice(props: { settings: AppSettings }) {
+  const { t } = useTranslation();
+  return (
+    <div className="dpd-choice" role="group" aria-label={t('settings.theme')}>
+      {(['dark', 'light'] as const).map((theme) => (
+        <button
+          type="button"
+          key={theme}
+          aria-pressed={props.settings.theme === theme}
+          onClick={() => void bridge.updateSettings({ theme })}
+        >
+          <Icon name={theme === 'dark' ? 'moon' : 'sun'} size={18} />
+          <span>{t(`settings.${theme}`)}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -105,51 +99,219 @@ function SignIn(props: { host: string; settings: AppSettings }) {
     setPending(false);
     if (!result.ok && result.code !== 'LOGIN_CANCELLED') setError(result.code);
   };
-  const errorKey = error && t(`signIn.error.${error}`, { defaultValue: '' });
+  const errorText = error && t(`signIn.error.${error}`, { defaultValue: '' });
   return (
-    <main className="dpd-shell">
-      <Header user={null} />
-      <section className="dpd-card dpd-sign-in" aria-labelledby="dpd-sign-in">
-        <h2 id="dpd-sign-in">{t('signIn.title')}</h2>
-        <p>{t('signIn.description')}</p>
-        <p className="dpd-muted">{t('signIn.server', { host: props.host })}</p>
-        {pending ? (
-          <>
-            <p role="status">{t('signIn.pending')}</p>
-            <Button onPress={() => void bridge.cancelLogin()}>{t('signIn.cancel')}</Button>
-          </>
-        ) : (
-          <Button variant="primary" onPress={() => void signIn()}>
-            {t('signIn.button')}
-          </Button>
-        )}
-        {error ? (
-          <p className="dpd-error" role="alert">
-            {errorKey || t('signIn.error.UNKNOWN')}
-          </p>
-        ) : null}
-      </section>
-      <Settings settings={props.settings} />
-    </main>
+    <Welcome title={t('app.title')} footer={<LanguageChoice settings={props.settings} />}>
+      <p className="dpd-hint" role="status">
+        {pending ? t('signIn.pending') : t('signIn.description')}
+      </p>
+      {pending ? (
+        <Button className="dpd-wide" onPress={() => void bridge.cancelLogin()}>
+          {t('signIn.cancel')}
+        </Button>
+      ) : (
+        <Button className="dpd-wide" variant="primary" onPress={() => void signIn()}>
+          {t('signIn.button')}
+        </Button>
+      )}
+      {error ? (
+        <p className="dpd-error" role="alert">
+          {errorText || t('signIn.error.UNKNOWN')}
+        </p>
+      ) : null}
+      <p className="dpd-small">{t('signIn.server', { host: props.host })}</p>
+    </Welcome>
   );
 }
 
-function useElapsed(active: boolean): string {
-  const [startedAt, setStartedAt] = useState<number>();
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!active) {
-      setStartedAt(undefined);
-      return;
-    }
-    setStartedAt(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [active]);
-  const seconds = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
-  const minutes = Math.floor(seconds / 60);
-  return `${String(minutes).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+const PARTS = [
+  ['hub', 'cloud'],
+  ['workspace', 'monitor'],
+  ['line', 'phone'],
+  ['mic', 'mic'],
+] as const;
+
+function Home(props: { device: Device; snapshot: DeviceSnapshot; deviceLabel: string }) {
+  const { t } = useTranslation();
+  const { device, snapshot } = props;
+  const state = readiness(snapshot);
+  const tones = parts(snapshot);
+
+  let hint: string | undefined;
+  let action: ReactNode = null;
+  if (state === 'STOPPED' && snapshot.stopReason) {
+    const reason = snapshot.stopReason;
+    hint = t(`connection.stop.${reason}`);
+    if (reason === 'AUTH' || reason === 'SIGNED_OUT')
+      action = (
+        <Button variant="primary" onPress={() => void device.signOut()}>
+          {t('connection.signInAgain')}
+        </Button>
+      );
+    if (reason === 'REVOKED' || reason === 'REPLACED')
+      action = (
+        <Button variant="primary" onPress={device.retry}>
+          {t(reason === 'REVOKED' ? 'connection.registerAgain' : 'connection.retry')}
+        </Button>
+      );
+  } else if (state === 'MIC') {
+    const denied = snapshot.microphone === 'DENIED';
+    hint = t(denied ? 'mic.DENIED' : 'mic.MISSING');
+    action = (
+      <>
+        {denied ? (
+          <Button variant="primary" onPress={() => void bridge.openMicrophoneSettings()}>
+            {t('mic.openSettings')}
+          </Button>
+        ) : null}
+        <Button onPress={device.checkMicrophone}>{t('mic.check')}</Button>
+      </>
+    );
+  } else if (
+    state === 'CONNECTING' ||
+    state === 'NOT_ATTACHED' ||
+    state === 'SIP_FAILED' ||
+    state === 'READY'
+  ) {
+    hint = t(`hint.${state}`, { label: props.deviceLabel });
+  }
+
+  return (
+    <div className="dpd-home">
+      <div className="dpd-hero">
+        <StatusMark tone={readinessTone(state)} />
+        <div role="status">
+          <h2>{t(`readiness.${state}`)}</h2>
+          {hint ? <p className="dpd-hint">{hint}</p> : null}
+        </div>
+        {action ? <div className="dpd-hero-actions">{action}</div> : null}
+      </div>
+      <ul className="dpd-parts">
+        {PARTS.map(([part, icon]) => (
+          <li key={part} data-tone={tones[part]} title={t(`parts.${tones[part]}`)}>
+            <span className="dpd-part-icon">
+              <Icon name={icon} />
+              <span className="dpd-dot">
+                <Icon name={BADGE[tones[part]]} size={10} />
+              </span>
+            </span>
+            <span>{t(`parts.${part}`)}</span>
+            <span className="dpd-visually-hidden">{t(`parts.${tones[part]}`)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
+
+function Recents(props: { log: readonly CallRecord[] }) {
+  const { t, i18n } = useTranslation();
+  const time = new Intl.DateTimeFormat(i18n.language === 'th' ? 'th-TH' : 'en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return (
+    <div className="dpd-page">
+      <h2>{t('recents.title')}</h2>
+      {props.log.length === 0 ? (
+        <div className="dpd-empty">
+          <Icon name="recents" size={40} />
+          <p>{t('recents.empty')}</p>
+        </div>
+      ) : (
+        <ul className="dpd-recents">
+          {props.log.map((record) => {
+            const missed = isMissed(record);
+            return (
+              <li key={record.at} data-missed={missed || undefined}>
+                <span className="dpd-recent-icon">
+                  <Icon name={missed ? 'missed' : record.declined ? 'hangup' : 'incoming'} />
+                </span>
+                <span className="dpd-recent-who">
+                  <strong>{record.name || record.number || t('call.unknown')}</strong>
+                  <span>
+                    {record.answered
+                      ? t('recents.answered', { duration: formatDuration(record.seconds) })
+                      : t(record.declined ? 'recents.declined' : 'recents.missed')}
+                  </span>
+                </span>
+                <time dateTime={new Date(record.at).toISOString()}>{time.format(record.at)}</time>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="dpd-small">{t('recents.note')}</p>
+    </div>
+  );
+}
+
+function Settings(props: {
+  boot: BootInfo;
+  user: SessionUser;
+  settings: AppSettings;
+  onSignOut(): void;
+}) {
+  const { t } = useTranslation();
+  const { boot, settings } = props;
+  return (
+    <div className="dpd-page">
+      <h2>{t('nav.settings')}</h2>
+      <section className="dpd-group" aria-labelledby="dpd-sound">
+        <h3 id="dpd-sound">
+          <Icon name="headset" size={18} />
+          {t('settings.sound')}
+        </h3>
+        <AudioDevices settings={settings} />
+      </section>
+      <section className="dpd-group" aria-labelledby="dpd-general">
+        <h3 id="dpd-general">
+          <Icon name="settings" size={18} />
+          {t('settings.general')}
+        </h3>
+        <ThemeChoice settings={settings} />
+        <LanguageChoice settings={settings} />
+        <Switch
+          isSelected={settings.openAtLogin}
+          onChange={(openAtLogin) => void bridge.updateSettings({ openAtLogin })}
+        >
+          {t('settings.openAtLogin')}
+        </Switch>
+      </section>
+      <section className="dpd-group" aria-labelledby="dpd-hotkeys">
+        <h3 id="dpd-hotkeys">
+          <Icon name="keypad" size={18} />
+          {t('hotkeys.label')}
+        </h3>
+        <dl className="dpd-hotkeys">
+          {(['accept', 'hangup'] as const).map((key) => (
+            <div key={key}>
+              <dt>{t(`hotkeys.${key}`)}</dt>
+              <dd>
+                <kbd aria-label={spokenShortcut(boot.hotkeys[key])}>{boot.hotkeys[key]}</kbd>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+      <Button className="dpd-wide" onPress={props.onSignOut}>
+        <Icon name="signOut" size={18} />
+        {t('account.signOut')}
+      </Button>
+      <p className="dpd-small">
+        {t('app.keepRunning')}
+        <br />
+        {t('settings.version', { version: boot.appVersion })}
+      </p>
+    </div>
+  );
+}
+
+const VIEWS = [
+  ['phone', 'phone'],
+  ['recents', 'recents'],
+  ['settings', 'settings'],
+] as const;
 
 function Phone(props: {
   boot: BootInfo;
@@ -158,316 +320,69 @@ function Phone(props: {
   settings: AppSettings;
 }) {
   const { t } = useTranslation();
-  const { boot, hubUrl } = props;
-  const { deviceLabel, appVersion } = boot;
-  const client = useRef<DeviceClient | undefined>(undefined);
-  const transport = useRef<SipJsTransport | undefined>(undefined);
-  const [snapshot, setSnapshot] = useState<DeviceSnapshot>();
-  const [audioBlocked, setAudioBlocked] = useState(false);
-  const [notice, setNotice] = useState<string>();
-  const elapsed = useElapsed(snapshot?.call === 'ACTIVE');
-  const [generation, setGeneration] = useState(0);
-
-  const create = useCallback(
-    (deviceId: string | null) => {
-      // the call audio plays from an element outside the DOM, so it exists before the first render
-      const element = new Audio();
-      element.autoplay = true;
-      const ringtone = new Ringtone();
-      let device: DeviceClient | undefined = undefined;
-      const sip = new SipJsTransport(element, {
-        ringing: () => device?.sipRinging(),
-        established: () => device?.sipEstablished(),
-        ended: () => device?.sipEnded(),
-        lost: () => device?.sipLost(),
-        audioBlocked: setAudioBlocked,
-      });
-      device = new DeviceClient({
-        hubUrl,
-        accessToken: async (options) =>
-          (await bridge.accessToken(options?.force === true)) ?? undefined,
-        deviceId: deviceId ?? undefined,
-        onDeviceId: (id) => void bridge.setDeviceId(id),
-        label: deviceLabel,
-        appVersion,
-        sip,
-        microphone: probeMicrophone,
-        // browser WebSocket has the SocketLike shape; its handler types are just narrower
-        openSocket: (url) => new WebSocket(url) as unknown as SocketLike,
-        onChange: (next) => {
-          setSnapshot(next);
-          if (next.call === 'RINGING') ringtone.start();
-          else ringtone.stop();
-          bridge.reportState({
-            signedIn: true,
-            online: next.connection === 'ONLINE',
-            attached: next.attached,
-            sip: next.sip,
-            microphone: next.microphone,
-            call: next.call,
-          });
-        },
-      });
-      client.current = device;
-      transport.current = sip;
-      setSnapshot(device.snapshot());
-      device.start();
-      return () => {
-        ringtone.stop();
-        void device?.stop();
-        element.srcObject = null;
-      };
-    },
-    [hubUrl, deviceLabel, appVersion],
-  );
-
-  useEffect(() => {
-    // the device id is kept per server and per user, so read it for whoever is signed in now
-    let cleanup: (() => void) | undefined;
-    let cancelled = false;
-    void bridge
-      .deviceId()
-      .catch(() => null)
-      .then((deviceId) => {
-        if (!cancelled) cleanup = create(deviceId);
-      });
-    return () => {
-      cancelled = true;
-      cleanup?.();
-    };
-  }, [create, generation]);
-
-  useEffect(
-    () =>
-      // the main process is quitting: release SIP and close the Hub socket before the window goes
-      bridge.onShutdown(() => {
-        void (client.current?.stop() ?? Promise.resolve()).finally(() => bridge.shutdownDone());
-      }),
-    [],
-  );
-
-  useEffect(() => {
-    const offToken = bridge.onAccessToken((token) => client.current?.tokenRefreshed(token));
-    const offAction = bridge.onCallAction((action: CallAction) => void run(action));
-    const onDeviceChange = () => void client.current?.refreshMicrophone();
-    navigator.mediaDevices?.addEventListener('devicechange', onDeviceChange);
-    return () => {
-      offToken();
-      offAction();
-      navigator.mediaDevices?.removeEventListener('devicechange', onDeviceChange);
-    };
-  }, []);
-
-  async function run(action: CallAction | 'mute') {
-    const device = client.current;
-    if (!device) return;
-    setNotice(undefined);
-    const result =
-      action === 'accept'
-        ? await device.answer()
-        : action === 'decline'
-          ? await device.decline()
-          : action === 'hangup'
-            ? await device.hangUp()
-            : await device.toggleMute();
-    if (!result.ok && result.reason) setNotice(result.reason);
-  }
-
-  const retry = () => {
-    if (snapshot?.stopReason === 'REVOKED') {
-      // a revoked id is refused forever: register as a new device
-      void bridge.setDeviceId(null).finally(() => setGeneration((value) => value + 1));
-      return;
-    }
-    client.current?.start();
-  };
-
-  const signOut = async () => {
-    await client.current?.stop();
-    bridge.reportState({
-      signedIn: false,
-      online: false,
-      attached: false,
-      sip: 'UNREGISTERED',
-      microphone: 'UNKNOWN',
-      call: 'IDLE',
-    });
-    await bridge.logout();
-  };
-
+  const { boot, user, settings } = props;
+  const device = useDevice({
+    hubUrl: props.hubUrl,
+    deviceLabel: boot.deviceLabel,
+    appVersion: boot.appVersion,
+    settings,
+  });
+  const [view, setView] = useState<'phone' | 'recents' | 'settings'>('phone');
+  const { snapshot } = device;
   if (!snapshot) return null;
-  const busy = snapshot.call !== 'IDLE';
-  const connectionTone: Tone =
-    snapshot.connection === 'ONLINE' ? 'ok' : snapshot.connection === 'STOPPED' ? 'bad' : 'warn';
-  const sipTone: Tone =
-    snapshot.sip === 'REGISTERED'
-      ? 'ok'
-      : snapshot.sip === 'FAILED'
-        ? 'bad'
-        : snapshot.sip === 'REGISTERING'
-          ? 'warn'
-          : 'idle';
-  const micTone: Tone =
-    snapshot.microphone === 'READY' ? 'ok' : snapshot.microphone === 'UNKNOWN' ? 'idle' : 'bad';
-  const noticeText = notice && t(`call.failed.${notice}`, { defaultValue: '' });
-
-  return (
-    <main className="dpd-shell">
-      <Header
-        user={props.user}
-        action={
-          <Button
-            size="sm"
-            variant="ghost"
-            isDisabled={busy}
-            aria-describedby={busy ? 'dpd-sign-out-busy' : undefined}
-            onPress={() => void signOut()}
-          >
-            {t('account.signOut')}
-          </Button>
-        }
+  if (snapshot.call !== 'IDLE')
+    return (
+      <CallScreen
+        device={device}
+        call={snapshot.call}
+        muted={snapshot.muted}
+        peer={device.peer}
+        settings={settings}
       />
-      {busy ? (
-        <p id="dpd-sign-out-busy" className="dpd-muted">
-          {t('account.signOutBusy')}
-        </p>
-      ) : null}
-
-      <section className="dpd-card dpd-call" data-call={snapshot.call} aria-labelledby="dpd-call">
-        <h2 id="dpd-call" className="dpd-label">
-          {t('call.label')}
-        </h2>
-        <p className="dpd-call-state">
-          {/* only the state is announced; the timer ticks every second and stays out of the live region */}
-          <span role="status">{t(`call.${snapshot.call}`)}</span>
-          {snapshot.call === 'ACTIVE' ? (
-            <span className="dpd-timer" role="timer">
-              {elapsed}
-            </span>
-          ) : null}
-        </p>
-        {snapshot.call === 'RINGING' ? (
-          <div className="dpd-actions">
-            <Button variant="primary" onPress={() => void run('accept')}>
-              {t('call.accept')}
-            </Button>
-            <Button onPress={() => void run('decline')}>{t('call.decline')}</Button>
-          </div>
-        ) : null}
-        {snapshot.call === 'ACTIVE' ? (
-          <div className="dpd-actions">
-            <Button aria-pressed={snapshot.muted} onPress={() => void run('mute')}>
-              {t('call.mute')}
-            </Button>
-            <Button variant="danger" onPress={() => void run('hangup')}>
-              {t('call.hangup')}
-            </Button>
-          </div>
-        ) : null}
-        {snapshot.call === 'ACTIVE' && snapshot.muted ? (
-          <p className="dpd-muted-note">{t('call.mutedNote')}</p>
-        ) : null}
-        {audioBlocked && snapshot.call === 'ACTIVE' ? (
-          <div className="dpd-inline-alert" role="alert">
-            <p>{t('call.audioBlocked')}</p>
-            <Button
-              size="sm"
-              onPress={() => void transport.current?.playAudio().catch(() => undefined)}
-            >
-              {t('call.enableAudio')}
-            </Button>
-          </div>
-        ) : null}
-        {notice ? (
-          <p className="dpd-error" role="alert">
-            {noticeText || t('call.failed.SIP_FAILED')}
-          </p>
-        ) : null}
-      </section>
-
-      <section className="dpd-card" aria-labelledby="dpd-status">
-        <h2 id="dpd-status" className="dpd-visually-hidden">
-          {t('connection.statusTitle')}
-        </h2>
-        <dl className="dpd-status">
-          <StatusRow
-            label={t('connection.label')}
-            tone={connectionTone}
-            text={
-              snapshot.connection === 'STOPPED' && snapshot.stopReason
-                ? t(`connection.stop.${snapshot.stopReason}`)
-                : t(`connection.${snapshot.connection}`)
-            }
-          >
-            {snapshot.connection === 'STOPPED' ? (
-              snapshot.stopReason === 'AUTH' || snapshot.stopReason === 'SIGNED_OUT' ? (
-                <Button size="sm" onPress={() => void signOut()}>
-                  {t('connection.signInAgain')}
-                </Button>
-              ) : snapshot.stopReason === 'REVOKED' ? (
-                <Button size="sm" onPress={retry}>
-                  {t('connection.registerAgain')}
-                </Button>
-              ) : snapshot.stopReason === 'REPLACED' ? (
-                <Button size="sm" onPress={retry}>
-                  {t('connection.retry')}
-                </Button>
-              ) : null
-            ) : null}
-          </StatusRow>
-          <StatusRow
-            label={t('attach.label')}
-            tone={snapshot.attached ? 'ok' : 'warn'}
-            text={
-              snapshot.attached
-                ? t('attach.attached')
-                : t('attach.notAttached', { label: boot.deviceLabel })
-            }
+    );
+  return (
+    <div className="dpd-app">
+      <header className="dpd-header">
+        <img src="./icon-192.png" width="32" height="32" alt="" />
+        <h1>{t('app.title')}</h1>
+        <p title={user.name}>{user.name}</p>
+      </header>
+      <main className="dpd-main">
+        {view === 'phone' ? (
+          <Home device={device} snapshot={snapshot} deviceLabel={boot.deviceLabel} />
+        ) : view === 'recents' ? (
+          <Recents log={device.log} />
+        ) : (
+          <Settings
+            boot={boot}
+            user={user}
+            settings={settings}
+            onSignOut={() => void device.signOut()}
           />
-          <StatusRow label={t('sip.label')} tone={sipTone} text={t(`sip.${snapshot.sip}`)} />
-          <StatusRow label={t('mic.label')} tone={micTone} text={t(`mic.${snapshot.microphone}`)}>
-            {snapshot.microphone === 'DENIED' || snapshot.microphone === 'MISSING' ? (
-              <div className="dpd-actions">
-                {snapshot.microphone === 'DENIED' ? (
-                  <Button size="sm" onPress={() => void bridge.openMicrophoneSettings()}>
-                    {t('mic.openSettings')}
-                  </Button>
-                ) : null}
-                <Button size="sm" onPress={() => void client.current?.refreshMicrophone()}>
-                  {t('mic.check')}
-                </Button>
-              </div>
-            ) : null}
-          </StatusRow>
-        </dl>
-      </section>
-
-      <section className="dpd-card" aria-labelledby="dpd-hotkeys">
-        <h2 id="dpd-hotkeys">{t('hotkeys.label')}</h2>
-        <dl className="dpd-hotkeys">
-          <div>
-            <dt>{t('hotkeys.accept')}</dt>
-            <dd>
-              <kbd aria-label={spokenShortcut(boot.hotkeys.accept)}>{boot.hotkeys.accept}</kbd>
-            </dd>
-          </div>
-          <div>
-            <dt>{t('hotkeys.hangup')}</dt>
-            <dd>
-              <kbd aria-label={spokenShortcut(boot.hotkeys.hangup)}>{boot.hotkeys.hangup}</kbd>
-            </dd>
-          </div>
-        </dl>
-      </section>
-
-      <Settings settings={props.settings} />
-      <p className="dpd-muted dpd-footer">{t('app.keepRunning')}</p>
-    </main>
+        )}
+      </main>
+      <nav className="dpd-nav" aria-label={t('nav.label')}>
+        {VIEWS.map(([name, icon]) => (
+          <button
+            type="button"
+            key={name}
+            aria-current={view === name ? 'page' : undefined}
+            onClick={() => setView(name)}
+          >
+            <span className="dpd-nav-icon">
+              <Icon name={icon} size={22} />
+            </span>
+            <span>{t(`nav.${name}`)}</span>
+          </button>
+        ))}
+      </nav>
+    </div>
   );
 }
 
-export function App(props: { boot: BootInfo; onLocale(locale: Locale): void }) {
-  const { boot, onLocale } = props;
+export function App(props: { boot: BootInfo; onSettings(settings: AppSettings): void }) {
+  const { boot, onSettings } = props;
+  const { t } = useTranslation();
   const [user, setUser] = useState<SessionUser | null>(boot.user);
   const [settings, setSettings] = useState(boot.settings);
 
@@ -475,15 +390,22 @@ export function App(props: { boot: BootInfo; onLocale(locale: Locale): void }) {
     const offSession = bridge.onSession(setUser);
     const offSettings = bridge.onSettings((next) => {
       setSettings(next);
-      onLocale(next.locale);
+      onSettings(next);
     });
     return () => {
       offSession();
       offSettings();
     };
-  }, [onLocale]);
+  }, [onSettings]);
 
-  if (!boot.config.ok) return <NotConfigured reason={boot.config.reason} />;
+  if (!boot.config.ok)
+    return (
+      <Welcome title={t('notConfigured.title')}>
+        <p className="dpd-hint" role="alert">
+          {t(`notConfigured.${boot.config.reason}`)}
+        </p>
+      </Welcome>
+    );
   if (!user) return <SignIn host={boot.config.apiHost} settings={settings} />;
   return (
     <Phone

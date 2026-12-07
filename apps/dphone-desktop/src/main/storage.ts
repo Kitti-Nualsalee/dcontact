@@ -1,7 +1,7 @@
 /**
  * Local state of D-Phone desktop in the app's user data folder (#1106).
  *
- * - `settings.json`: language, open-at-login and the deviceId the Hub assigned, per API origin
+ * - `settings.json`: language, theme, audio devices, open-at-login and the deviceId the Hub assigned, per API origin
  * - `session.bin`: the refresh token encrypted with the OS keychain (`safeStorage`: Keychain on macOS, DPAPI on
  *   Windows). When the OS offers no encryption the token stays in memory only and the user signs in each start.
  *
@@ -11,7 +11,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AppSettings } from '../shared/bridge';
+import type { AppSettings, Theme } from '../shared/bridge';
 import { DEFAULT_LOCALE, isLocale } from '../shared/i18n';
 import type { RefreshTokenStore } from './oidc';
 
@@ -26,6 +26,10 @@ interface StoredSettings extends AppSettings {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const isTheme = (value: unknown): value is Theme => value === 'dark' || value === 'light';
+const isAudioId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= 256;
 
 function readJson(path: string): unknown {
   try {
@@ -59,6 +63,9 @@ export class LocalStorage {
       locale: isLocale(value.locale) ? value.locale : (defaults.locale ?? DEFAULT_LOCALE),
       openAtLogin:
         typeof value.openAtLogin === 'boolean' ? value.openAtLogin : defaults.openAtLogin,
+      theme: isTheme(value.theme) ? value.theme : defaults.theme,
+      audioInput: isAudioId(value.audioInput) ? value.audioInput : defaults.audioInput,
+      audioOutput: isAudioId(value.audioOutput) ? value.audioOutput : defaults.audioOutput,
       devices,
     };
   }
@@ -69,12 +76,16 @@ export class LocalStorage {
   }
 
   appSettings(): AppSettings {
-    return { locale: this.settings.locale, openAtLogin: this.settings.openAtLogin };
+    const { locale, openAtLogin, theme, audioInput, audioOutput } = this.settings;
+    return { locale, openAtLogin, theme, audioInput, audioOutput };
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {
     if (patch.locale !== undefined && isLocale(patch.locale)) this.settings.locale = patch.locale;
     if (typeof patch.openAtLogin === 'boolean') this.settings.openAtLogin = patch.openAtLogin;
+    if (isTheme(patch.theme)) this.settings.theme = patch.theme;
+    if (isAudioId(patch.audioInput)) this.settings.audioInput = patch.audioInput;
+    if (isAudioId(patch.audioOutput)) this.settings.audioOutput = patch.audioOutput;
     this.flush();
     return this.appSettings();
   }

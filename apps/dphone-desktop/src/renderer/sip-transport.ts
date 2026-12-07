@@ -1,7 +1,7 @@
 /**
  * SIP over WebSocket with sip.js for D-Phone desktop (#1106). Follows the Workspace transport
- * (`apps/workspace/src/dphone/sip-js-transport.ts`): one registration per lease, one call at a time, the system
- * default microphone and speaker.
+ * (`apps/workspace/src/dphone/sip-js-transport.ts`): one registration per lease, one call at a time, the microphone
+ * and speaker chosen in the app (the system default until then).
  */
 import {
   Invitation,
@@ -10,13 +10,19 @@ import {
   SessionState,
   TransportState,
   UserAgent,
-  type Web,
+  Web,
 } from 'sip.js';
 import type { SipCredentialLease } from '@d-contact/device-protocol/protocol';
 import type { SipPort } from '@d-contact/device-protocol/client';
+import { cleanPeerText, type CallPeer } from '@d-contact/device-protocol/call-log';
+import { watchMedia } from '@d-contact/device-protocol/media-watch';
+import { openMicrophone, type AudioChoice } from './media';
 
 export interface SipEvents {
-  ringing(): void;
+  /** the caller as SIP shows it; not verified, for display only */
+  ringing(peer: CallPeer): void;
+  /** the ringing call is being turned down here (a button or a Workspace command) */
+  declined(): void;
   established(): void;
   ended(): void;
   lost(): void;
@@ -24,6 +30,7 @@ export interface SipEvents {
 }
 
 const REGISTER_TIMEOUT_MS = 10_000;
+const RECONNECT_TIMEOUT_MS = 3_000;
 
 export class SipJsTransport implements SipPort {
   private userAgent: UserAgent | undefined;
@@ -33,6 +40,7 @@ export class SipJsTransport implements SipPort {
   constructor(
     private readonly remoteAudio: HTMLAudioElement,
     private readonly events: SipEvents,
+    private audio: AudioChoice,
   ) {}
 
   async configure(lease: SipCredentialLease): Promise<void> {
@@ -48,6 +56,9 @@ export class SipJsTransport implements SipPort {
       transportOptions: { server: lease.wssUrl },
       logBuiltinEnabled: false,
       reconnectionAttempts: 0,
+      sessionDescriptionHandlerFactory: Web.defaultSessionDescriptionHandlerFactory(() =>
+        openMicrophone(this.audio.input),
+      ),
       sessionDescriptionHandlerFactoryOptions: {
         peerConnectionConfiguration: { iceServers: lease.iceServers },
       },
@@ -116,13 +127,46 @@ export class SipJsTransport implements SipPort {
 
   async reject(): Promise<void> {
     const session = this.required();
+    this.events.declined();
     await session.reject();
   }
 
   async hangup(): Promise<void> {
     const session = this.required();
-    if (session.state === SessionState.Established) await session.bye();
-    else await session.reject();
+    if (session.state === SessionState.Established) {
+      await this.reconnect();
+      // sip.js ends the call here even when the BYE cannot be sent
+      await session.bye();
+    } else {
+      this.events.declined();
+      await session.reject();
+    }
+  }
+
+  /** one keypad tone in the audio stream (RFC 4733); Chromium sends it like any phone does */
+  sendDtmf(tone: string): void {
+    if (!/^[0-9*#]$/.test(tone)) throw new Error('not a DTMF tone');
+    const dtmf = this.audioSender()?.dtmf;
+    if (this.session?.state !== SessionState.Established || !dtmf?.canInsertDTMF)
+      throw new Error('cannot send a tone now');
+    // a new insert replaces what is still queued: keep it
+    dtmf.insertDTMF(dtmf.toneBuffer + tone, 120, 70);
+  }
+
+  /** applies to a call in progress and to the next ones */
+  async setAudio(choice: AudioChoice): Promise<void> {
+    const inputChanged = choice.input !== this.audio.input;
+    this.audio = choice;
+    const sender = this.audioSender();
+    if (!inputChanged || !sender?.track) return;
+    const [track] = (await openMicrophone(choice.input)).getAudioTracks();
+    const current = sender.track;
+    if (!track || !current) return;
+    track.enabled = current.enabled;
+    await sender.replaceTrack(track);
+    // a mute while the new microphone opened must hold
+    track.enabled = current.enabled;
+    current.stop();
   }
 
   setMuted(muted: boolean): void {
@@ -143,12 +187,20 @@ export class SipJsTransport implements SipPort {
       return;
     }
     this.session = invitation;
+    let stopWatch: (() => void) | undefined;
     invitation.stateChange.addListener((state) => {
       if (state === SessionState.Established) {
         this.attachRemoteAudio(invitation);
+        const connection = this.peerConnection();
+        if (connection) {
+          stopWatch = watchMedia(connection, () => {
+            if (this.session === invitation) void this.hangup().catch(() => undefined);
+          });
+        }
         this.events.established();
       }
       if (state === SessionState.Terminated) {
+        stopWatch?.();
         if (this.session === invitation) {
           this.session = undefined;
           this.remoteAudio.srcObject = null;
@@ -156,7 +208,13 @@ export class SipJsTransport implements SipPort {
         this.events.ended();
       }
     });
-    this.events.ringing();
+    const identity = invitation.remoteIdentity;
+    // withheld: there is no number to show
+    const user = identity.uri.user === 'anonymous' ? undefined : identity.uri.user;
+    const number = cleanPeerText(user, 32) ?? '';
+    const name = cleanPeerText(identity.displayName);
+    const hidden = !number || /^anonymous$/i.test(name ?? '');
+    this.events.ringing({ number, ...(name && name !== number && !hidden ? { name } : {}) });
   }
 
   private attachRemoteAudio(session: Invitation): void {
@@ -175,6 +233,22 @@ export class SipJsTransport implements SipPort {
     const handler = this.session?.sessionDescriptionHandler as
       Web.SessionDescriptionHandler | undefined;
     return handler?.peerConnection;
+  }
+
+  private audioSender(): RTCRtpSender | undefined {
+    return this.peerConnection()
+      ?.getSenders()
+      .find((sender) => sender.track?.kind === 'audio');
+  }
+
+  /** signalling may have dropped during the call: try to bring it back so the far end gets the BYE */
+  private async reconnect(): Promise<void> {
+    const { userAgent } = this;
+    if (!userAgent || userAgent.isConnected()) return;
+    await Promise.race([
+      userAgent.reconnect().catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, RECONNECT_TIMEOUT_MS)),
+    ]);
   }
 
   private required(): Invitation {

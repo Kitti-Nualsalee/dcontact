@@ -14,9 +14,15 @@ export interface SessionUser {
   username: string;
 }
 
+export type Theme = 'dark' | 'light';
+
 export interface AppSettings {
   locale: Locale;
   openAtLogin: boolean;
+  theme: Theme;
+  /** Chromium device ids; empty means the system default */
+  audioInput: string;
+  audioOutput: string;
 }
 
 export type BootConfig =

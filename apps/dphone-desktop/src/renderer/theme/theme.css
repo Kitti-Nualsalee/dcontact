@@ -1,0 +1,72 @@
+/*
+ * The two themes of D-Phone (the same palettes as D-Phone mobile, #1113): blue on white and dark blue, the default.
+ * Colour values live only here: the shared `--dc-*` names are redeclared so `ui-react` components follow, and the
+ * few roles a softphone needs on top are `--dpd-*`. Everything else uses var().
+ */
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+  --dc-surface-page: #f4f7fb;
+  --dc-surface-sunken: #e7eef8;
+  --dc-surface-hover: #e7eef8;
+  --dc-surface-selected: #dbeafe;
+  --dc-border-brand: #1d4ed8;
+  --dc-text-primary: #0f172a;
+  --dc-text-muted: #475569;
+  --dc-text-brand: #1d4ed8;
+  --dc-text-brand-strong: #1e3a8a;
+  --dc-brand-600: #2563eb;
+  --dc-brand-700: #1d4ed8;
+  --dc-brand-800: #1e40af;
+  --dc-focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #1d4ed8;
+  --dc-focus-ring-inset: inset 0 0 0 2px #1d4ed8, inset 0 0 0 4px #ffffff;
+  --dpd-ok: #15803d;
+  --dpd-warn: #b45309;
+  --dpd-bad: #dc2626;
+  --dpd-idle: #64748b;
+  --dpd-danger-text: #b91c1c;
+  --dpd-warn-text: #92400e;
+  --dpd-accept: #15803d;
+  --dpd-decline: #dc2626;
+  --dpd-caller: #7c3aed;
+  --dpd-on-signal: #ffffff;
+  --dpd-toggle-on: #1d4ed8;
+  --dpd-toggle-on-icon: #ffffff;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --dc-surface-page: #0a0f1a;
+  --dc-surface-raised: #152033;
+  --dc-surface-sunken: #1e2d47;
+  --dc-surface-hover: #1e2d47;
+  --dc-surface-selected: #172a4d;
+  --dc-border-subtle: #24344f;
+  --dc-border-default: #6b7f9f;
+  --dc-border-strong: #a3b3c9;
+  --dc-border-brand: #60a5fa;
+  --dc-text-primary: #f1f5f9;
+  --dc-text-secondary: #a3b3c9;
+  --dc-text-muted: #a3b3c9;
+  --dc-text-disabled: #64748b;
+  --dc-text-brand: #60a5fa;
+  --dc-text-brand-strong: #bfdbfe;
+  --dc-brand-600: #2563eb;
+  --dc-brand-700: #2563eb;
+  --dc-brand-800: #1d4ed8;
+  --dc-shadow-card: none;
+  --dc-focus-ring: 0 0 0 2px #0a0f1a, 0 0 0 4px #60a5fa;
+  --dc-focus-ring-inset: inset 0 0 0 2px #60a5fa, inset 0 0 0 4px #0a0f1a;
+  --dpd-ok: #22c55e;
+  --dpd-warn: #f59e0b;
+  --dpd-bad: #ef4444;
+  --dpd-idle: #9ca3af;
+  --dpd-danger-text: #f87171;
+  --dpd-warn-text: #fcd34d;
+  --dpd-accept: #16a34a;
+  --dpd-decline: #dc2626;
+  --dpd-caller: #7c3aed;
+  --dpd-on-signal: #ffffff;
+  --dpd-toggle-on: #f1f5f9;
+  --dpd-toggle-on-icon: #0a0f1a;
+}

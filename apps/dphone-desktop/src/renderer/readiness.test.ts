@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parts, readiness, readinessTone } from './readiness';
+
+const ready = {
+  connection: 'ONLINE',
+  attached: true,
+  sip: 'REGISTERED',
+  microphone: 'READY',
+} as const;
+
+test('ready only when every part is', () => {
+  assert.equal(readiness(ready), 'READY');
+  assert.equal(readinessTone('READY'), 'ok');
+  assert.deepEqual(new Set(Object.values(parts(ready))), new Set(['ok']));
+});
+
+test('the most basic problem is named first', () => {
+  const broken = {
+    connection: 'STOPPED',
+    attached: false,
+    sip: 'FAILED',
+    microphone: 'DENIED',
+  } as const;
+  assert.equal(readiness(broken), 'STOPPED');
+  assert.equal(readiness({ ...broken, connection: 'RECONNECTING' }), 'CONNECTING');
+  assert.equal(readiness({ ...broken, connection: 'ONLINE' }), 'MIC');
+  assert.equal(readiness({ ...ready, attached: false }), 'NOT_ATTACHED');
+  assert.equal(readiness({ ...ready, sip: 'FAILED' }), 'SIP_FAILED');
+  assert.equal(readiness({ ...ready, sip: 'REGISTERING' }), 'SIP');
+  assert.equal(readiness({ ...ready, microphone: 'UNKNOWN' }), 'CHECKING_MIC');
+});

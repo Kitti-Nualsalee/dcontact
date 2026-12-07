@@ -30,11 +30,6 @@
     "signOutBusy": "You can sign out when there is no call"
   },
   "connection": {
-    "label": "Connection to D-Contact",
-    "CONNECTING": "Connecting",
-    "ONLINE": "Connected",
-    "RECONNECTING": "Connection lost, reconnecting",
-    "STOPPED": "Not connected",
     "retry": "Connect again",
     "stop": {
       "SIGNED_OUT": "Not signed in",
@@ -44,34 +39,16 @@
       "REPLACED": "This device connected from somewhere else. Select Connect again to use it here.",
       "UNSUPPORTED": "This D-Phone version is too old. Install the new version from your administrator."
     },
-    "statusTitle": "Status of this device",
     "signInAgain": "Sign in again",
     "registerAgain": "Register as a new device"
   },
-  "attach": {
-    "label": "Audio device in Workspace",
-    "attached": "This device is the active audio device",
-    "notAttached": "This device is not selected yet. Open Workspace and select \"{{label}}\" in My D-Phone."
-  },
-  "sip": {
-    "label": "Phone line",
-    "UNREGISTERED": "Not registered",
-    "REGISTERING": "Registering",
-    "REGISTERED": "Registered",
-    "FAILED": "Registration failed. D-Phone will retry."
-  },
   "mic": {
-    "label": "Microphone",
-    "UNKNOWN": "Not checked yet",
-    "READY": "Ready",
     "DENIED": "The system has not allowed D-Phone to use the microphone",
     "MISSING": "No microphone found. Connect a headset and check again.",
     "openSettings": "Open microphone settings",
     "check": "Check again"
   },
   "call": {
-    "label": "Call",
-    "IDLE": "No call",
     "RINGING": "Incoming call",
     "ACTIVE": "On a call",
     "accept": "Answer",
@@ -86,7 +63,13 @@
     },
     "audioBlocked": "You can't hear the call yet. Turn on the sound.",
     "enableAudio": "Turn on sound",
-    "mutedNote": "Your microphone is muted; the customer can't hear you"
+    "mutedNote": "Your microphone is muted; the customer can't hear you",
+    "unknown": "Number withheld",
+    "unmute": "Unmute",
+    "keypad": "Keypad",
+    "audio": "Audio",
+    "tones": "Digits sent",
+    "dtmfFailed": "The digit was not sent. Press it again."
   },
   "hotkeys": {
     "label": "System-wide shortcuts",
@@ -94,9 +77,18 @@
     "hangup": "Hang up"
   },
   "settings": {
-    "label": "Settings",
     "openAtLogin": "Open D-Phone when you sign in to this computer",
-    "language": "Language"
+    "language": "Language",
+    "sound": "Sound",
+    "input": "Microphone",
+    "output": "Speaker",
+    "systemDefault": "System default",
+    "unnamed": "Device {{number}}",
+    "general": "General",
+    "theme": "Theme",
+    "dark": "Dark blue",
+    "light": "Blue on white",
+    "version": "D-Phone {{version}}"
   },
   "languages": {
     "th": "ไทย",
@@ -131,5 +123,45 @@
   "callback": {
     "success": "You're signed in. Go back to D-Phone; you can close this tab.",
     "error": "Sign-in failed. Go back to D-Phone and try again."
+  },
+  "readiness": {
+    "STOPPED": "Not connected",
+    "CONNECTING": "Connecting",
+    "MIC": "Microphone not ready",
+    "CHECKING_MIC": "Checking microphone",
+    "NOT_ATTACHED": "This phone is not selected",
+    "SIP_FAILED": "Can't connect the phone line",
+    "SIP": "Connecting the phone line",
+    "READY": "Ready for calls"
+  },
+  "hint": {
+    "CONNECTING": "D-Phone connects by itself",
+    "NOT_ATTACHED": "Select \"{{label}}\" under My D-Phone in Workspace",
+    "SIP_FAILED": "D-Phone will retry",
+    "READY": "Calls ring on this computer"
+  },
+  "nav": {
+    "label": "Main menu",
+    "phone": "Phone",
+    "recents": "Recent",
+    "settings": "Settings"
+  },
+  "parts": {
+    "hub": "D-Contact",
+    "workspace": "Workspace",
+    "line": "Line",
+    "mic": "Mic",
+    "ok": "ready",
+    "warn": "waiting",
+    "bad": "has a problem",
+    "idle": "not in use"
+  },
+  "recents": {
+    "title": "Recent calls",
+    "empty": "No calls yet",
+    "note": "Kept until you quit the app or sign out",
+    "answered": "Talked {{duration}}",
+    "missed": "Missed",
+    "declined": "Declined"
   }
 }
