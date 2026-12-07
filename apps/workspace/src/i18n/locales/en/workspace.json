@@ -992,6 +992,8 @@
     "check": "Check"
   },
   "incomingPopup": {
+    "waiting": "{{count}} more waiting",
+    "announceCall": "Incoming call from {{caller}}, queue {{queue}}",
     "region": "Incoming work",
     "call": "Incoming call",
     "chat": "New chat · {{channel}}",

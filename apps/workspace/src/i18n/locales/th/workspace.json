@@ -992,6 +992,8 @@
     "check": "ตรวจสอบ"
   },
   "incomingPopup": {
+    "waiting": "รออีก {{count}} งาน",
+    "announceCall": "สายเรียกเข้า {{caller}} คิว {{queue}}",
     "region": "งานเข้าที่รอรับ",
     "call": "สายเรียกเข้า",
     "chat": "แชทใหม่ · {{channel}}",

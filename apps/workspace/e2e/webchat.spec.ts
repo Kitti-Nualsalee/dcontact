@@ -419,6 +419,7 @@ test('incoming popup: a new chat shows in the middle of the screen without takin
   expect((await new AxeBuilder({ page }).include('.aw-incoming').analyze()).violations).toEqual([]);
   await evidence(page, 'incoming-popup-chat');
 
+  await page.waitForTimeout(500); // clicks right after the card appears are ignored
   await popup.getByRole('button', { name: th('workspace:incomingPopup.acceptChat') }).click();
   await expect(page.getByRole('log')).toContainText('Do you ship to Chiang Mai?');
   await expect(popup).toHaveCount(0);
@@ -427,8 +428,13 @@ test('incoming popup: a new chat shows in the middle of the screen without takin
 test('incoming popup: hiding it keeps the offer in the list', async ({ page }) => {
   await open(page);
   const popup = page.getByRole('region', { name: th('workspace:incomingPopup.region') });
+  await expect(popup).toBeVisible();
+  const composer = page.getByRole('textbox', { name: th('workspace:chat.composer.label') });
+  await composer.focus();
+  await page.waitForTimeout(500); // clicks right after the card appears are ignored
   await popup.getByRole('button', { name: th('workspace:incomingPopup.hide') }).click();
   await expect(popup).toHaveCount(0);
+  await expect(composer).toBeFocused();
   await expect(page.getByRole('region', { name: th('workspace:chat.offer.region') })).toContainText(
     visitor('G7H8'),
   );
@@ -445,4 +451,29 @@ test('incoming popup: turned off in the header it stays off after a reload', asy
   await expect(setting).not.toBeChecked();
   await expect(page.getByRole('region', { name: th('workspace:chat.offer.region') })).toBeVisible();
   await expect(popup).toHaveCount(0);
+});
+
+test('incoming popup: one card at a time, and Alt+Shift+H hides it while typing', async ({
+  page,
+}) => {
+  const server = await open(page);
+  server.chats.push(
+    chat('44444444-4444-4444-8444-444444444444', 'J9K1', {
+      state: 'ASSIGNED',
+      answeredAt: null,
+      offerExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+    }),
+  );
+  const popup = page.getByRole('region', { name: th('workspace:incomingPopup.region') });
+  await expect(popup).toContainText(th('workspace:incomingPopup.waiting', { count: 1 }), {
+    timeout: 10_000,
+  });
+  await expect(popup.getByRole('article')).toHaveCount(1);
+  await expect(popup).toContainText(visitor('G7H8'));
+  const composer = page.getByRole('textbox', { name: th('workspace:chat.composer.label') });
+  await composer.fill('One moment');
+  await page.keyboard.press('Alt+Shift+KeyH');
+  await expect(popup).toHaveCount(0);
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue('One moment');
 });

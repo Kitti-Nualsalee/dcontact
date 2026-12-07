@@ -44,6 +44,13 @@
   margin-bottom: var(--dc-space-7);
 }
 
+.aw-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-5);
+}
+
 .aw-shell-heading {
   display: flex;
   flex-direction: column;

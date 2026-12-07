@@ -347,6 +347,8 @@ for (const way of ['button', 'shortcut'] as const) {
       await page.screenshot({
         path: `${process.env.WEBCHAT_EVIDENCE_DIR}/incoming-popup-call.png`,
       });
+    // clicks right after the card appears are ignored
+    await page.waitForTimeout(500);
     if (way === 'button')
       await popup.getByRole('button', { name: th('workspace:incomingPopup.acceptCall') }).click();
     else await page.keyboard.press('Alt+Shift+KeyA');

@@ -3181,9 +3181,9 @@ function AgentWorkspace({
           preview: previewOf(offer.lastMessage, t as never),
           remaining: offer.offerExpiresAt ? Math.max(0, Date.parse(offer.offerExpiresAt) - now) : 0,
         }))}
-        onAcceptCall={() => {
-          if (!deviceHubControl) dispatch({ type: 'accept' });
-          else if (ringingId) void acceptOnDevice(ringingId);
+        onAcceptCall={async () => {
+          if (!deviceHubControl) await acceptCall();
+          else if (ringingId) await acceptOnDevice(ringingId);
         }}
         onAcceptChat={async (interactionId) => {
           if (!(await webchat?.store.accept(interactionId))) return;
@@ -3236,7 +3236,20 @@ function AgentWorkspace({
           <header className="aw-content-header">
             <div className="aw-shell-heading">
               <h1>{t('heading.title')}</h1>
-              {identity}
+              <div className="aw-heading-row">
+                {identity}
+                {inShellFrame ? (
+                  <Switch
+                    isSelected={incomingPopup}
+                    onChange={(on) => {
+                      setIncomingPopup(on);
+                      writeIncomingPopup(() => localStorage, on);
+                    }}
+                  >
+                    {t('incomingPopup.setting')}
+                  </Switch>
+                ) : null}
+              </div>
             </div>
             <div className="aw-header-status">
               {chatState && gate !== 'open' ? <WebchatCapacity state={chatState} /> : null}
@@ -3259,17 +3272,6 @@ function AgentWorkspace({
                   onChange={(choice) => void changeStatus(choice)}
                   onAfterWork={(afterWork) => void changeAfterWork(afterWork)}
                 />
-              ) : null}
-              {inShellFrame ? (
-                <Switch
-                  isSelected={incomingPopup}
-                  onChange={(on) => {
-                    setIncomingPopup(on);
-                    writeIncomingPopup(() => localStorage, on);
-                  }}
-                >
-                  {t('incomingPopup.setting')}
-                </Switch>
               ) : null}
               {statusStrip}
             </div>

@@ -1,12 +1,9 @@
-/* above dialogs (100), below toasts (200); only the cards take the pointer */
+/* above dialogs (100), below toasts (200) */
 .aw-incoming {
   position: fixed;
   top: 50%;
   left: 50%;
   z-index: 150;
-  display: flex;
-  flex-direction: column;
-  gap: var(--dc-space-4);
   width: min(400px, calc(100vw - 2 * var(--dc-space-6)));
   max-height: calc(100vh - 2 * var(--dc-space-8));
   overflow-y: auto;
@@ -15,8 +12,13 @@
   transform: translate(-50%, -50%);
 }
 
+/* keep the buttons of an open dialog in view */
+body:has([role='dialog'], [role='alertdialog']) .aw-incoming {
+  top: var(--dc-space-6);
+  transform: translateX(-50%);
+}
+
 .aw-incoming-card {
-  flex: none;
   display: flex;
   flex-direction: column;
   gap: var(--dc-space-3);
@@ -32,9 +34,6 @@
 }
 
 .aw-incoming-kind {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--dc-space-4);
   font-size: var(--dc-text-sm);
   font-weight: var(--dc-weight-semibold);
   color: var(--dc-text-secondary);
@@ -45,6 +44,12 @@
   font-size: var(--dc-text-xl);
 }
 
+.aw-incoming-heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dc-space-3);
+}
+
 .aw-incoming-meta,
 .aw-incoming-preview {
   font-size: var(--dc-text-sm);
@@ -52,6 +57,7 @@
   overflow-wrap: anywhere;
 }
 
+.aw-incoming-who,
 .aw-incoming-preview {
   display: -webkit-box;
   overflow: hidden;
@@ -66,7 +72,14 @@
 
 .aw-incoming-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--dc-space-4);
   margin-top: var(--dc-space-4);
+}
+
+.aw-incoming-waiting {
+  margin-inline-end: auto;
+  font-size: var(--dc-text-sm);
+  color: var(--dc-text-secondary);
 }
