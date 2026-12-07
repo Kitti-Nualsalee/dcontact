@@ -43,6 +43,7 @@ import { PhoneTab } from './screens/phone-tab';
 import { SettingsTab } from './screens/settings';
 import { WorkTab, type DialBlock } from './screens/work-tab';
 import { stateTone, WorkCard } from './screens/work-card';
+import { WrapupCallback } from './screens/callback-sheet';
 import { WrapupScreen } from './screens/wrapup-screen';
 import { MobileSession, type SessionUser } from './session';
 import {
@@ -647,6 +648,11 @@ function Phone(props: {
         policy={waiting.wrapupPolicy}
         pending={work.pending}
         onSave={work.wrapup}
+        callback={
+          work.snapshot?.features.callbacks ? (
+            <WrapupCallback interactionId={waiting.id} caller={waiting.caller} tasks={tasks} />
+          ) : null
+        }
         error={work.error}
       />
     );

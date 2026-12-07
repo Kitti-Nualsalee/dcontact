@@ -13,6 +13,7 @@ import {
   inCall,
   taskErrorKey,
   type Callback,
+  type CallbackOptions,
   type DialResult,
   type FinishedWork,
   type PreviewRecord,
@@ -25,11 +26,21 @@ import {
 const POLL_MS = 15_000;
 
 export type TaskNotice =
-  | { kind: 'dialed' | 'released' | 'skipped' | 'noRecord' }
+  | { kind: 'dialed' | 'released' | 'skipped' | 'noRecord' | 'moved' | 'cancelled' }
   | { kind: 'deferred'; at: string | null }
   | { kind: 'blocked'; reasonCode: string }
   | { kind: 'review' }
   | { kind: 'error'; key: TaskErrorKey };
+
+export type ActionError = TaskErrorKey;
+export type OptionsResult =
+  { ok: true; options: CallbackOptions } | { ok: false; error: ActionError };
+export interface ScheduleInput {
+  interactionId: string;
+  identityId: string;
+  requestedFor: string;
+  note: string;
+}
 
 export interface Tasks {
   /** undefined until the first read; a feature the deployment has off stays empty */
@@ -49,6 +60,12 @@ export interface Tasks {
   notice: TaskNotice | undefined;
   refresh(): void;
   dialCallback(item: Callback): void;
+  cancelCallback(item: Callback): void;
+  /** resolves with why it failed when the sheet may try again; otherwise the notice says it */
+  rescheduleCallback(item: Callback, requestedFor: string): Promise<ActionError | undefined>;
+  /** for the wrap-up of a call; works while the tab is closed */
+  callbackOptions(interactionId: string): Promise<OptionsResult>;
+  scheduleCallback(input: ScheduleInput): Promise<ActionError | undefined>;
   takeNext(): void;
   dialRecord(identityId: string): void;
   skipRecord(reasonCode: SkipReason): void;
@@ -164,6 +181,43 @@ export function useTasks(props: {
       });
   };
 
+  /** one command id per thing asked, so a retry after a timeout is the same command */
+  const commandFor = useCallback((...parts: string[]) => {
+    const key = JSON.stringify(parts);
+    let commandId = commands.current.get(key);
+    if (!commandId) {
+      commandId = Crypto.randomUUID();
+      commands.current.set(key, commandId);
+    }
+    return commandId;
+  }, []);
+
+  const callbackOptions = useCallback(async (interactionId: string): Promise<OptionsResult> => {
+    try {
+      if (!api.current) return { ok: false, error: 'failed' };
+      return { ok: true, options: await api.current.callbackOptions(interactionId) };
+    } catch (failure) {
+      return { ok: false, error: taskErrorKey(failure) };
+    }
+  }, []);
+
+  const scheduleCallback = useCallback(
+    async (input: ScheduleInput): Promise<ActionError | undefined> => {
+      try {
+        if (!api.current) return 'failed';
+        const { interactionId, identityId, requestedFor, note } = input;
+        await api.current.scheduleCallback(
+          input,
+          commandFor('schedule', interactionId, identityId, requestedFor, note.trim()),
+        );
+        return undefined;
+      } catch (failure) {
+        return taskErrorKey(failure);
+      }
+    },
+    [commandFor],
+  );
+
   return {
     features,
     callbacks,
@@ -178,14 +232,40 @@ export function useTasks(props: {
     refresh: () => void read(),
     dialCallback: (item) =>
       act(item.id, async (tasks) => {
-        const key = `${item.id}:${item.version}`;
-        let commandId = commands.current.get(key);
-        if (!commandId) {
-          commandId = Crypto.randomUUID();
-          commands.current.set(key, commandId);
-        }
+        const commandId = commandFor('dial', item.id, String(item.version));
         return noticeOf(await tasks.dialCallback(item, commandId));
       }),
+    cancelCallback: (item) =>
+      act(item.id, async (tasks) => {
+        await tasks.cancelCallback(item, commandFor('cancel', item.id, String(item.version)));
+        return { kind: 'cancelled' };
+      }),
+    rescheduleCallback: async (item, requestedFor) => {
+      const tasks = api.current;
+      if (!tasks || pending) return 'failed';
+      setPending(item.id);
+      setNotice(undefined);
+      try {
+        await tasks.rescheduleCallback(
+          item,
+          requestedFor,
+          commandFor('move', item.id, String(item.version), requestedFor),
+        );
+        setNotice({ kind: 'moved' });
+        return undefined;
+      } catch (failure) {
+        const key = taskErrorKey(failure);
+        if (key !== 'changed' && key !== 'gone') return key;
+        // the sheet holds the old callback: close it and show the list with the reason
+        setNotice({ kind: 'error', key });
+        return undefined;
+      } finally {
+        setPending(undefined);
+        void read();
+      }
+    },
+    callbackOptions,
+    scheduleCallback,
     takeNext: () =>
       act('next', async (tasks) => {
         const next = await tasks.nextRecord();

@@ -47,6 +47,18 @@ export interface PreviewRecord {
   heldUntil: string | null;
 }
 
+export const CALLBACK_NOTE_MAX = 500;
+
+/** what may be scheduled for the work in hand */
+export interface CallbackOptions {
+  contactName: string | null;
+  numbers: { identityId: string; value: string; dialable: boolean }[];
+  /** the team has a voice queue to call on */
+  hasQueue: boolean;
+  /** the customer already has an open callback */
+  exists: boolean;
+}
+
 export type SkipReason = 'NOT_NOW' | 'WRONG_TIME' | 'NEEDS_INFO' | 'OTHER';
 export const SKIP_REASONS: readonly SkipReason[] = ['NOT_NOW', 'WRONG_TIME', 'NEEDS_INFO', 'OTHER'];
 
@@ -205,6 +217,20 @@ export function parseDialResult(value: unknown): DialResult {
   }
 }
 
+export function parseCallbackOptions(value: unknown): CallbackOptions {
+  if (!isObject(value) || !Array.isArray(value.numbers)) throw malformed('CALLBACK_OPTIONS');
+  return {
+    contactName: text(value.contactName),
+    numbers: value.numbers
+      .map(parseNumber)
+      .flatMap((number) =>
+        number && number.value !== null ? [{ ...number, value: number.value }] : [],
+      ),
+    hasQueue: isObject(value.queue),
+    exists: typeof value.existingCallbackId === 'string',
+  };
+}
+
 export function parseHistory(value: unknown): FinishedWork[] {
   if (!isObject(value) || !Array.isArray(value.items)) throw malformed('HISTORY');
   return value.items.flatMap((item): FinishedWork[] => {
@@ -262,6 +288,15 @@ export type TaskErrorKey =
   | 'changed'
   | 'gone'
   | 'campaignStopped'
+  | 'exists'
+  | 'noVoiceQueue'
+  | 'externalDisabled'
+  | 'numberNotAllowed'
+  | 'contactRequired'
+  | 'workEnded'
+  | 'invalidTime'
+  | 'review'
+  | ReturnType<typeof blockedKey>
   | 'notAllowed'
   | 'failed';
 
@@ -284,6 +319,25 @@ export function taskErrorKey(error: unknown): TaskErrorKey {
     case 'RECORD_NOT_FOUND':
     case 'CALLBACK_NOT_FOUND':
       return 'gone';
+    case 'CALLBACK_EXISTS':
+      return 'exists';
+    case 'NO_VOICE_QUEUE':
+      return 'noVoiceQueue';
+    case 'EXTERNAL_DIALING_DISABLED':
+      return 'externalDisabled';
+    case 'NUMBER_NOT_ALLOWED':
+      return 'numberNotAllowed';
+    case 'CONTACT_REQUIRED':
+      return 'contactRequired';
+    case 'WORK_NOT_FOUND':
+    case 'WORK_NOT_ACTIVE':
+      return 'workEnded';
+    case 'INVALID_INPUT':
+      return 'invalidTime';
+    case 'GOVERNANCE_BLOCKED':
+      return blockedKey(error.field ?? '');
+    case 'GOVERNANCE_REVIEW':
+      return 'review';
     case 'STATUS_NOT_ALLOWED':
       return 'campaignStopped';
     case 'CUSTOMER_NOT_ALLOWED':
@@ -308,7 +362,8 @@ export function createTasksApi(options: AgentApiOptions) {
     const parsed: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
       const code = isObject(parsed) && typeof parsed.code === 'string' ? parsed.code : undefined;
-      throw new AgentApiError(response.status, code ?? 'REQUEST_FAILED');
+      const field = isObject(parsed) ? (text(parsed.field, 64) ?? undefined) : undefined;
+      throw new AgentApiError(response.status, code ?? 'REQUEST_FAILED', field);
     }
     return parsed;
   };
@@ -327,6 +382,34 @@ export function createTasksApi(options: AgentApiOptions) {
           expectedVersion: item.version,
         }),
       );
+    },
+    async callbackOptions(interactionId: string): Promise<CallbackOptions> {
+      return parseCallbackOptions(
+        await call(`${callbacks}/options?interactionId=${encodeURIComponent(interactionId)}`),
+      );
+    },
+    async scheduleCallback(
+      input: { interactionId: string; identityId: string; requestedFor: string; note: string },
+      commandId: string,
+    ): Promise<void> {
+      await call(callbacks, { ...input, note: input.note.trim() || null, commandId });
+    },
+    async rescheduleCallback(
+      item: Callback,
+      requestedFor: string,
+      commandId: string,
+    ): Promise<void> {
+      await call(`${callbacks}/${encodeURIComponent(item.id)}/reschedule`, {
+        commandId,
+        expectedVersion: item.version,
+        requestedFor,
+      });
+    },
+    async cancelCallback(item: Callback, commandId: string): Promise<void> {
+      await call(`${callbacks}/${encodeURIComponent(item.id)}/cancel`, {
+        commandId,
+        expectedVersion: item.version,
+      });
     },
     async heldRecord(): Promise<PreviewRecord | null> {
       return parsePreview(await call(preview));

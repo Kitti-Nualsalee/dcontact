@@ -39,6 +39,8 @@ export class AgentApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    /** the detail the server gave, e.g. why Contact Governance said no */
+    readonly field?: string,
   ) {
     super(code);
   }

@@ -262,6 +262,71 @@ test('calls send the version they act on and the command id of the Agent', async
   });
 });
 
+test('scheduling, moving and cancelling name the version and the command', async () => {
+  const { api, calls } = fakeApi((url) =>
+    url.includes('/options')
+      ? {
+          status: 200,
+          body: {
+            contactName: 'Somchai',
+            numbers: [
+              { identityId: ID(11), value: '1990', dialable: true },
+              { identityId: 'broken', value: '1', dialable: true },
+            ],
+            queue: { id: ID(5), name: 'Care' },
+            existingCallbackId: null,
+          },
+        }
+      : { status: 200, body: { callbackId: ID(1), version: 2 } },
+  );
+  assert.deepEqual(await api.callbackOptions(ID(3)), {
+    contactName: 'Somchai',
+    numbers: [{ identityId: ID(11), value: '1990', dialable: true }],
+    hasQueue: true,
+    exists: false,
+  });
+  const at = '2026-12-08T02:00:00.000Z';
+  await api.scheduleCallback(
+    { interactionId: ID(3), identityId: ID(11), requestedFor: at, note: '  ' },
+    'c1',
+  );
+  const [item] = parseCallbacks({ items: [callback(1)] });
+  assert.ok(item);
+  await api.rescheduleCallback(item, at, 'c2');
+  await api.cancelCallback(item, 'c3');
+  const base = 'https://api.example.test/api/v1/workspace/agent/callbacks';
+  assert.deepEqual(
+    calls.slice(1).map((call) => [call.url, JSON.parse(String(call.init.body))]),
+    [
+      [
+        base,
+        {
+          interactionId: ID(3),
+          identityId: ID(11),
+          requestedFor: at,
+          note: null,
+          commandId: 'c1',
+        },
+      ],
+      [`${base}/${ID(1)}/reschedule`, { commandId: 'c2', expectedVersion: 1, requestedFor: at }],
+      [`${base}/${ID(1)}/cancel`, { commandId: 'c3', expectedVersion: 1 }],
+    ],
+  );
+});
+
+test('Governance says why a callback may not be scheduled', async () => {
+  const { api } = fakeApi(() => ({
+    status: 409,
+    body: { code: 'GOVERNANCE_BLOCKED', field: 'CONSENT_REQUIRED' },
+  }));
+  await assert.rejects(api.callbackOptions(ID(3)), (error: unknown) => {
+    assert.equal(taskErrorKey(error), 'blockedConsent');
+    return true;
+  });
+  assert.equal(taskErrorKey(new AgentApiError(409, 'CONTACT_REQUIRED')), 'contactRequired');
+  assert.equal(taskErrorKey(new AgentApiError(409, 'CALLBACK_EXISTS')), 'exists');
+});
+
 test('a refusal carries the server code; a skip needs a known reason', async () => {
   const { api } = fakeApi(() => ({ status: 409, body: { code: 'AGENT_NOT_AVAILABLE' } }));
   const [item] = parseCallbacks({ items: [callback(1)] });
