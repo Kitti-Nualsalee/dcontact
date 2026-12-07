@@ -5,7 +5,7 @@
 import { Linking, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { DeviceSnapshot } from '../../../../packages/device-protocol/src/client';
-import { formatDuration, todayStats, type CallRecord } from '../call-log';
+import { formatDuration, todayStats, type CallRecord } from '../../../../packages/device-protocol/src/call-log';
 import { Button, Card, Dot, font, SectionTitle, usePalette, type Tone } from '../ui/kit';
 
 export interface DeviceActions {

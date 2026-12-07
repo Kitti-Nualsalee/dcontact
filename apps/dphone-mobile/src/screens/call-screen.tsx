@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, findNodeHandle, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { CallContext } from '../call-context';
-import { formatDuration, type CallPeer } from '../call-log';
+import { formatDuration, type CallPeer } from '../../../../packages/device-protocol/src/call-log';
 import { CallDetails } from './call-details';
 import { signal } from '../palette';
 import { Icon, type IconName } from '../ui/icons';

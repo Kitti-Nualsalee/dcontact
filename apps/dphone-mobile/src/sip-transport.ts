@@ -13,8 +13,9 @@ import {
   Web,
 } from 'sip.js';
 import type { SipPort } from '../../../packages/device-protocol/src/client';
+import { watchMedia } from '../../../packages/device-protocol/src/media-watch';
 import { candidatesReady } from './ice-candidates';
-import { cleanPeerText, type CallPeer } from './call-log';
+import { cleanPeerText, type CallPeer } from '../../../packages/device-protocol/src/call-log';
 import type { SipCredentialLease } from '../../../packages/device-protocol/src/protocol';
 
 export interface SipEvents {
@@ -28,6 +29,7 @@ export interface SipEvents {
 }
 
 const REGISTER_TIMEOUT_MS = 10_000;
+const RECONNECT_TIMEOUT_MS = 3_000;
 /** sip.js's own default, and how much longer an answer waits for its first address */
 const ICE_GATHERING_TIMEOUT_MS = 5_000;
 const ICE_FIRST_CANDIDATE_MS = 3_000;
@@ -149,8 +151,11 @@ export class MobileSipTransport implements SipPort {
 
   async hangup(): Promise<void> {
     const session = this.required();
-    if (session.state === SessionState.Established) await session.bye();
-    else {
+    if (session.state === SessionState.Established) {
+      await this.reconnect();
+      // sip.js ends the call here even when the BYE cannot be sent
+      await session.bye();
+    } else {
       this.events.declined();
       await session.reject();
     }
@@ -189,9 +194,20 @@ export class MobileSipTransport implements SipPort {
       return;
     }
     this.session = invitation;
+    let stopWatch: (() => void) | undefined;
     invitation.stateChange.addListener((state) => {
-      if (state === SessionState.Established) this.events.established();
+      if (state === SessionState.Established) {
+        const { peerConnection } =
+          (invitation.sessionDescriptionHandler as Web.SessionDescriptionHandler | undefined) ?? {};
+        if (peerConnection) {
+          stopWatch = watchMedia(peerConnection, () => {
+            if (this.session === invitation) void this.hangup().catch(() => undefined);
+          });
+        }
+        this.events.established();
+      }
       if (state === SessionState.Terminated) {
+        stopWatch?.();
         if (this.session === invitation) this.session = undefined;
         this.events.ended();
       }
@@ -203,6 +219,16 @@ export class MobileSipTransport implements SipPort {
     // many trunks repeat the number as the display name: show it once
     const name = cleanPeerText(identity.displayName);
     this.events.ringing({ number, ...(name && name !== number ? { name } : {}) });
+  }
+
+  /** signalling may have dropped during the call: try to bring it back so the far end gets the BYE */
+  private async reconnect(): Promise<void> {
+    const { userAgent } = this;
+    if (!userAgent || userAgent.isConnected()) return;
+    await Promise.race([
+      userAgent.reconnect().catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, RECONNECT_TIMEOUT_MS)),
+    ]);
   }
 
   private required(): Invitation {

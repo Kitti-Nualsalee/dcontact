@@ -9,7 +9,7 @@
  */
 import * as SecureStore from 'expo-secure-store';
 import type { TokenStore } from './session';
-import { parseCallLog, type CallRecord } from './call-log';
+import { parseCallLog, type CallRecord } from '../../../packages/device-protocol/src/call-log';
 import { DEFAULT_PREFERENCES, parsePreferences, type Preferences } from './preferences';
 import { parseSetupCode, type MobileSetup } from './setup-code';
 

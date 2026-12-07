@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { Modal, Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { formatDuration, isMissed, isToday, isYesterday, type CallRecord } from '../call-log';
+import { formatDuration, isMissed, isToday, isYesterday, type CallRecord } from '../../../../packages/device-protocol/src/call-log';
 import { signal } from '../palette';
 import { Icon } from '../ui/icons';
 import { Avatar, Button, Card, font, initials, Segmented, usePalette } from '../ui/kit';

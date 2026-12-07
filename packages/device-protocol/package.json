@@ -17,6 +17,14 @@
       "types": "./dist/client.d.ts",
       "default": "./dist/client.js"
     },
+    "./call-log": {
+      "types": "./dist/call-log.d.ts",
+      "default": "./dist/call-log.js"
+    },
+    "./media-watch": {
+      "types": "./dist/media-watch.d.ts",
+      "default": "./dist/media-watch.js"
+    },
     "./package.json": "./package.json"
   },
   "bin": {
