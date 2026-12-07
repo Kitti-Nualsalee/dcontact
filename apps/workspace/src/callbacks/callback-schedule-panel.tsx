@@ -235,9 +235,9 @@ export function CallbackSchedulePanel({
             isDisabled={locked}
             selectedKey={identityId || null}
             onSelectionChange={(key) => setIdentityId(String(key ?? ''))}
-            options={options.numbers.map((number) => ({
+            options={options.numbers.map((number, index) => ({
               id: number.identityId,
-              label: number.value,
+              label: number.value ?? t('preview.numberHiddenN', { n: index + 1 }),
               isDisabled: !number.dialable,
             }))}
             description={

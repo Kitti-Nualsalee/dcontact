@@ -281,8 +281,10 @@ function ScheduleSheet(props: {
   const numbers = options?.numbers.filter((number) => number.dialable) ?? [];
   const chosen =
     numbers.find((number) => number.identityId === picked) ??
-    numbers.find((number) => number.value === props.caller) ??
+    numbers.find((number) => number.value !== null && number.value === props.caller) ??
     numbers[0];
+  const label = (number: { value: string | null }, index: number) =>
+    number.value ?? t('work.numberHidden', { n: index + 1 });
   const blocked = !options
     ? undefined
     : options.exists
@@ -352,12 +354,12 @@ function ScheduleSheet(props: {
                 accessibilityLabel={t('work.number')}
                 style={{ gap: 8 }}
               >
-                {numbers.map((number) => (
+                {numbers.map((number, index) => (
                   <Button
                     key={number.identityId}
                     block
-                    label={`${number.identityId === chosen?.identityId ? '✓ ' : ''}${number.value}`}
-                    name={number.value}
+                    label={`${number.identityId === chosen?.identityId ? '✓ ' : ''}${label(number, index)}`}
+                    name={label(number, index)}
                     selected={number.identityId === chosen?.identityId}
                     disabled={saving}
                     onPress={() => setPicked(number.identityId)}
@@ -365,7 +367,9 @@ function ScheduleSheet(props: {
                 ))}
               </View>
             ) : (
-              <Text style={{ fontSize: font.md, color: c.muted }}>{chosen?.value}</Text>
+              <Text style={{ fontSize: font.md, color: c.muted }}>
+                {chosen ? label(chosen, 0) : null}
+              </Text>
             )}
           </Card>
           <WhenPicker

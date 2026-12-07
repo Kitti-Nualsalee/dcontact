@@ -234,7 +234,13 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
           command.agentId,
           command.agentExtension,
           command.expiresAt,
-          ...(command.type === 'callback.originate' ? [command.type, command.destination] : []),
+          ...(command.type === 'callback.originate'
+            ? [
+                command.type,
+                command.destination,
+                ...(command.hideDestination ? ['hideDestination'] : []),
+              ]
+            : []),
         ]),
       )
       .digest('hex');
@@ -423,9 +429,11 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     await this.accepted(`api global_setvar ${this.marker(command)}=${this.fingerprint(command)}`);
     const agentLeg = {
       origination_uuid: command.blegUuid,
-      // D-Phone shows the number being called back
-      origination_caller_id_number: command.destination!,
+      // D-Phone shows the number being called back, unless the Agent's team may not see the customer. The bridge must
+      // not send it later either (FreeSWITCH updates the display with the customer leg's number)
+      origination_caller_id_number: command.hideDestination ? 'anonymous' : command.destination!,
       origination_caller_id_name: 'Callback',
+      ...(command.hideDestination ? { ignore_display_updates: 'true' } : {}),
       dcontact_command_id: command.commandId,
       dcontact_command_fingerprint: this.fingerprint(command),
       dcontact_tenant_id: command.tenantId,

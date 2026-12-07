@@ -52,7 +52,7 @@ export const CALLBACK_NOTE_MAX = 500;
 /** what may be scheduled for the work in hand */
 export interface CallbackOptions {
   contactName: string | null;
-  numbers: { identityId: string; value: string; dialable: boolean }[];
+  numbers: PreviewNumber[];
   /** the team has a voice queue to call on */
   hasQueue: boolean;
   /** the customer already has an open callback */
@@ -223,9 +223,7 @@ export function parseCallbackOptions(value: unknown): CallbackOptions {
     contactName: text(value.contactName),
     numbers: value.numbers
       .map(parseNumber)
-      .flatMap((number) =>
-        number && number.value !== null ? [{ ...number, value: number.value }] : [],
-      ),
+      .filter((number): number is PreviewNumber => number !== undefined),
     hasQueue: isObject(value.queue),
     exists: typeof value.existingCallbackId === 'string',
   };

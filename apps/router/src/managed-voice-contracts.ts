@@ -10,6 +10,8 @@ export interface ManagedVoiceDirectCommand {
   agentId?: string;
   /** #1061 callback.originate only: the customer's internal number dialed once the Agent answers */
   destination?: string;
+  /** callback.originate only: the Agent's team may not see the customer, so the Agent's phone must not show the number */
+  hideDestination?: true;
   agentExtension?: string;
   expiresAt?: string;
   reason?: string;
