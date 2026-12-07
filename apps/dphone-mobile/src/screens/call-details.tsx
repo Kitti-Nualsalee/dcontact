@@ -1,14 +1,55 @@
 /** the queue or campaign of a call and the note left for it (#1115) */
-import { Text, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, Text } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { CallContext } from '../call-context';
-import { font, usePalette } from '../ui/kit';
+import { font, TOUCH, usePalette } from '../ui/kit';
+
+const NOTE_LINES = 3;
+
+/** a long note starts short, so the call controls and the wrap-up form stay in view */
+function Note(props: { text: string }) {
+  const { t } = useTranslation();
+  const c = usePalette();
+  const [open, setOpen] = useState(false);
+  const long = props.text.length > 80 || props.text.split('\n').length > NOTE_LINES;
+  return (
+    <Pressable
+      accessible
+      accessibilityRole={long ? 'button' : 'text'}
+      accessibilityState={long ? { expanded: open } : undefined}
+      disabled={!long}
+      onPress={() => setOpen(!open)}
+      style={{
+        alignSelf: 'stretch',
+        minHeight: TOUCH,
+        marginTop: 8,
+        padding: 14,
+        gap: 4,
+        borderRadius: 14,
+        backgroundColor: c.surface2,
+      }}
+    >
+      <Text style={{ fontSize: font.sm, fontWeight: '600', color: c.muted }}>{t('call.note')}</Text>
+      <Text
+        numberOfLines={long && !open ? NOTE_LINES : undefined}
+        style={{ fontSize: font.md, lineHeight: 24, color: c.text }}
+      >
+        {props.text}
+      </Text>
+      {long ? (
+        <Text style={{ fontSize: font.base, fontWeight: '600', color: c.accent }}>
+          {open ? t('call.noteLess') : t('call.noteMore')}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+}
 
 export function CallDetails(props: { context: CallContext; align?: 'center' | 'left' }) {
   const { t } = useTranslation();
   const c = usePalette();
   const { queue, campaign, note } = props.context;
-  const textAlign = props.align ?? 'center';
   const line = campaign
     ? t('call.campaign', { name: campaign })
     : queue
@@ -17,27 +58,14 @@ export function CallDetails(props: { context: CallContext; align?: 'center' | 'l
   return (
     <>
       {line ? (
-        <Text numberOfLines={2} style={{ fontSize: font.md, color: c.muted, textAlign }}>
+        <Text
+          numberOfLines={2}
+          style={{ fontSize: font.md, color: c.muted, textAlign: props.align ?? 'center' }}
+        >
           {line}
         </Text>
       ) : null}
-      {note ? (
-        <View
-          accessible
-          style={{
-            alignSelf: 'stretch',
-            padding: 14,
-            gap: 4,
-            borderRadius: 14,
-            backgroundColor: c.surface2,
-          }}
-        >
-          <Text style={{ fontSize: font.sm, fontWeight: '600', color: c.muted }}>
-            {t('call.note')}
-          </Text>
-          <Text style={{ fontSize: font.md, lineHeight: 24, color: c.text }}>{note}</Text>
-        </View>
-      ) : null}
+      {note ? <Note key={note} text={note} /> : null}
     </>
   );
 }

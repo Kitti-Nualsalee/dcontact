@@ -112,15 +112,18 @@ export function CallScreen(props: {
   const nameRef = useRef<ComponentRef<typeof Text>>(null);
 
   // the call screen replaces the whole app: TalkBack does not read a live region that just appeared, so say who is
-  // calling and move focus to the caller (when ringing starts, and again once the customer is known)
+  // calling (again once the customer is known); focus moves to the caller only when ringing starts
   useEffect(() => {
     if (props.call !== 'RINGING') return;
     AccessibilityInfo.announceForAccessibility(
       t(outbound ? 'call.outboundTo' : 'call.incomingFrom', { name }),
     );
+  }, [props.call, name, outbound]);
+  useEffect(() => {
+    if (props.call !== 'RINGING') return;
     const node = nameRef.current ? findNodeHandle(nameRef.current) : null;
     if (node) AccessibilityInfo.setAccessibilityFocus(node);
-  }, [props.call, name, outbound]);
+  }, [props.call]);
 
   const header = (
     <View style={{ alignItems: 'center', gap: 10 }}>
@@ -165,7 +168,7 @@ export function CallScreen(props: {
       {number ? (
         <Text style={{ fontSize: font.lg, color: c.muted, letterSpacing: 0.5 }}>{number}</Text>
       ) : null}
-      {props.context ? <CallDetails context={props.context} /> : null}
+      {props.context && !keypad ? <CallDetails context={props.context} /> : null}
     </View>
   );
 

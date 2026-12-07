@@ -107,7 +107,9 @@
     "outboundTo": "Calling {{name}}. Answer to start the call",
     "queue": "Queue {{name}}",
     "campaign": "Campaign {{name}}",
-    "note": "Callback note"
+    "note": "Callback note",
+    "noteMore": "Show all",
+    "noteLess": "Show less"
   },
   "settings": {
     "language": "Language",

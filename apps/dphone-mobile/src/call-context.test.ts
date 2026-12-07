@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AgentSnapshot } from './agent-api';
-import { callContext, DIAL_WINDOW_MS, isDialed, sameNumber, type Dialed } from './call-context';
+import {
+  callContext,
+  CallMatcher,
+  DIAL_WINDOW_MS,
+  isDialed,
+  ringingContext,
+  sameNumber,
+  type Dialed,
+} from './call-context';
 
 const interaction = (
   over: Partial<NonNullable<AgentSnapshot['interaction']>> = {},
@@ -73,4 +81,47 @@ test('an incoming call keeps the SIP caller and shows only the queue', () => {
     campaign: null,
     note: null,
   });
+});
+
+test('the first moment of ringing already shows the customer dialed here, hidden ones stay hidden', () => {
+  const sip = { number: '0812345678', name: 'Callback' };
+  assert.equal(ringingContext(sip, dialed(), 'hidden', 2000)?.peer?.name, 'Customer A');
+  assert.deepEqual(
+    ringingContext(sip, dialed({ name: null, number: null }), 'hidden', 2000)?.peer,
+    { number: 'hidden' },
+  );
+  // an ordinary caller, another number, an old dial or no dial
+  assert.equal(ringingContext({ number: '0812345678' }, dialed(), 'x', 2000), undefined);
+  assert.equal(ringingContext({ ...sip, number: '0899999999' }, dialed(), 'x', 2000), undefined);
+  assert.equal(ringingContext(sip, dialed(), 'x', 1001 + DIAL_WINDOW_MS), undefined);
+  assert.equal(ringingContext(sip, undefined, 'x', 2000), undefined);
+});
+
+test('a dial belongs to one call and stays with it until its wrap-up is saved', () => {
+  const matcher = new CallMatcher();
+  const mine = dialed({ number: null });
+  assert.equal(matcher.update('IDLE', interaction(), mine, 2000).dialed, mine);
+  assert.equal(matcher.update('RINGING', interaction(), mine, 2000).dialed, mine);
+  assert.equal(
+    matcher.update('ACTIVE', interaction({ state: 'ACTIVE' }), mine, 500_000).dialed,
+    mine,
+  );
+  assert.equal(
+    matcher.update('IDLE', interaction({ state: 'WRAPUP' }), mine, 500_000).dialed,
+    mine,
+  );
+  // the next call of the same kind, e.g. dialed from Workspace
+  const next = matcher.update('RINGING', interaction({ id: 'i-2' }), mine, 3000);
+  assert.equal(next.dialed, undefined);
+  assert.equal(next.unused, undefined);
+});
+
+test('a snapshot left from the phone call before is not used for the new call', () => {
+  const matcher = new CallMatcher();
+  assert.ok(matcher.update('ACTIVE', interaction({ state: 'ACTIVE' }), undefined, 2000).fresh);
+  matcher.update('IDLE', interaction({ state: 'ACTIVE' }), undefined, 2000);
+  const again = () => matcher.update('RINGING', interaction({ state: 'ACTIVE' }), undefined, 2000);
+  assert.equal(again().fresh, false);
+  assert.equal(again().fresh, false);
+  assert.ok(matcher.update('RINGING', interaction({ id: 'i-2' }), undefined, 2000).fresh);
 });

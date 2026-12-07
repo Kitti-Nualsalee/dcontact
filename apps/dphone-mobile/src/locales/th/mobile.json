@@ -107,7 +107,9 @@
     "outboundTo": "กำลังโทรหา {{name}} รับสายเพื่อเริ่มโทร",
     "queue": "คิว {{name}}",
     "campaign": "แคมเปญ {{name}}",
-    "note": "โน้ตที่นัดไว้"
+    "note": "โน้ตที่นัดไว้",
+    "noteMore": "ดูทั้งหมด",
+    "noteLess": "ย่อ"
   },
   "settings": {
     "language": "ภาษา",

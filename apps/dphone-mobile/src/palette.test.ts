@@ -23,6 +23,8 @@ for (const [name, palette] of Object.entries(palettes)) {
       ['readyFg/readyBg', palette.readyFg, palette.readyBg],
       ['onFg/onBg', palette.onFg, palette.onBg],
       ['text/tabPill', palette.text, palette.tabPill],
+      ['muted/surface2', palette.muted, palette.surface2],
+      ['accent/surface2', palette.accent, palette.surface2],
     ];
     for (const [label, fg, bg] of pairs)
       assert.ok(contrast(fg, bg) >= 4.5, `${label} is ${contrast(fg, bg).toFixed(2)}:1`);
