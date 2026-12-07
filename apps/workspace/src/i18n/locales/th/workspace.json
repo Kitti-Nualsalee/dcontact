@@ -990,5 +990,16 @@
     "fileSizeSkipped": "{{names}}: ไฟล์ต้องมีขนาด 1 ไบต์ถึง 20 MB",
     "fileCountSkipped": "{{names}}: แนบได้สูงสุด 5 ไฟล์ต่อข้อความ",
     "check": "ตรวจสอบ"
+  },
+  "incomingPopup": {
+    "waiting": "รออีก {{count}} งาน",
+    "announceCall": "สายเรียกเข้า {{caller}} คิว {{queue}}",
+    "region": "งานเข้าที่รอรับ",
+    "call": "สายเรียกเข้า",
+    "chat": "แชทใหม่ · {{channel}}",
+    "remaining": "เหลือ {{seconds}} วินาที",
+    "hide": "ซ่อนไว้ก่อน",
+    "acceptFailed": "รับสายไม่สำเร็จ ลองอีกครั้งหรือรับที่ D-Phone",
+    "setting": "ป๊อปอัปงานเข้า"
   }
 }

@@ -93,7 +93,7 @@ const noSubscription = () => () => undefined;
 const noState = () => undefined;
 
 /** A web chat visitor is anonymous and shown by code; a LINE customer is shown by their LINE name. */
-function useVisitorName() {
+export function useVisitorName() {
   const { t } = useTranslation('workspace');
   return (label: string, channel: WebchatChannel = 'WEBCHAT') =>
     channel === 'LINE' ? label : t('chat.visitor', { code: label });
@@ -187,7 +187,7 @@ export function WebchatCapacity({ state }: { state: WebchatState }) {
   );
 }
 
-function previewOf(message: WebchatMessage | null, t: (key: never) => string): string {
+export function previewOf(message: WebchatMessage | null, t: (key: never) => string): string {
   if (!message) return '';
   if (message.from !== 'system')
     return message.other ? otherText(message.other, t) : (message.text ?? '');

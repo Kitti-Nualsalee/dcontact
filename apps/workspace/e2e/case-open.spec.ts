@@ -115,7 +115,10 @@ test('open a case from work already linked to a customer: the first unknown resu
   await page.goto('/?authHarness=1&tenant=demo');
   await page.getByRole('button', { name: 'Sign in fixture', exact: true }).click();
   await page.getByRole('button', { name: th('workspace:media.check'), exact: true }).click();
-  await page.getByRole('button', { name: th('dphone:accept'), exact: true }).click();
+  await page
+    .getByRole('region', { name: 'dphone' })
+    .getByRole('button', { name: th('dphone:accept'), exact: true })
+    .click();
   state = 'ACTIVE';
   await expect(page.getByText('Pa Chanpen').first()).toBeVisible();
 

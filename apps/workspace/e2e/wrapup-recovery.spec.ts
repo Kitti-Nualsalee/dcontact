@@ -190,7 +190,10 @@ test('refresh/expire/locale during a call keeps the same SIP session and lease, 
   await page.getByRole('button', { name: 'Sign in fixture', exact: true }).click();
   await page.getByRole('button', { name: th('workspace:media.check'), exact: true }).click();
   expect(customerReads).toBe(0);
-  await page.getByRole('button', { name: th('dphone:accept'), exact: true }).click();
+  await page
+    .getByRole('region', { name: 'dphone' })
+    .getByRole('button', { name: th('dphone:accept'), exact: true })
+    .click();
   await expect(
     page.getByRole('region', { name: 'dphone' }).getByRole('status', { name: 'dphone' }),
   ).toHaveText(th('dphone:phase.ACTIVE'));
