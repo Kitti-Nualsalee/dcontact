@@ -37,7 +37,7 @@ export interface WorkCustomerApi {
   search(
     workId: string,
     leaseId: string,
-    input: { type: 'PHONE' | 'EMAIL'; query: string; cursor?: string },
+    input: { type: 'PHONE' | 'EMAIL'; query: string; explicitCountry?: string; cursor?: string },
   ): Promise<{ items: WorkCandidate[]; nextCursor: string | null; verified: false }>;
   mutate(
     workId: string,

@@ -14,13 +14,19 @@ const linked = () => ({
 });
 async function fixture(
   page: Page,
-  options: { unknown?: boolean; unlinked?: boolean; pending?: boolean } = {},
+  options: {
+    unknown?: boolean;
+    unlinked?: boolean;
+    pending?: boolean;
+    invalidQuery?: boolean;
+  } = {},
 ) {
   let view: Record<string, unknown> = options.unlinked
     ? { interactionId: workId, state: 'UNLINKED', linkageRevision: '0', canLink: true }
     : linked();
   let command: Record<string, unknown> | undefined;
   let mutations = 0;
+  const searches: Record<string, unknown>[] = [];
   await page.route('**/api/v1/customer-360/work/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
@@ -34,7 +40,18 @@ async function fixture(
         },
       });
     if (path.endsWith('/reauthenticate')) return route.fulfill({ json: { state: 'ACTIVE' } });
-    if (path.includes('/candidates/search'))
+    if (path.includes('/candidates/search')) {
+      searches.push(route.request().postDataJSON());
+      if (options.invalidQuery && searches.length === 1)
+        return route.fulfill({
+          status: 400,
+          json: {
+            error: {
+              code: 'VALIDATION_FAILED',
+              fieldErrors: [{ field: 'query', code: 'PHONE_INVALID' }],
+            },
+          },
+        });
       return route.fulfill({
         json: {
           items: [
@@ -49,6 +66,7 @@ async function fixture(
           verified: false,
         },
       });
+    }
     if (path.includes('/commands/') && options.pending && method === 'GET')
       return route.fulfill({ json: { state: 'PENDING', commandId: command?.commandId } });
     if (path.includes('/commands/')) return route.fulfill({ json: { state: 'TERMINAL', command } });
@@ -92,6 +110,7 @@ async function fixture(
   await page.goto('/?view=customer-trial');
   return {
     mutations: () => mutations,
+    searches,
     replaceLinkedContact: () => {
       view = {
         ...linked(),
@@ -116,7 +135,9 @@ test('pick a candidate manually without auto-link even with a single result, and
 }) => {
   const f = await fixture(page, { unlinked: true });
   await expect(page.getByText(th('workspace:customer.unlinked'))).toBeVisible();
-  await page.getByLabel(th('workspace:customer.query')).fill('+6621234511');
+  await page
+    .getByLabel(th('workspace:customer.queryLabel.PHONE'), { exact: true })
+    .fill('+6621234511');
   await page.getByRole('button', { name: th('workspace:customer.search') }).click();
   await expect(
     page.getByRole('status').filter({ hasText: th('workspace:customer.unverified') }),
@@ -205,4 +226,34 @@ test('the draft of the same customer does not move to a new one when the origina
   await page.getByRole('button', { name: th('workspace:customer.edit') }).click();
   await expect(page.getByLabel(th('workspace:customer.name'))).toHaveValue('New Customer');
   expect(f.mutations()).toBe(0);
+});
+
+test('a national number is searched as a Thai number, and a mistyped one keeps the card open to correct', async ({
+  page,
+}) => {
+  const f = await fixture(page, { invalidQuery: true });
+  const query = page.getByLabel(th('workspace:customer.queryLabel.PHONE'), { exact: true });
+  const search = page.getByRole('button', { name: th('workspace:customer.search') });
+  await query.fill('08100');
+  await search.click();
+  await expect(page.getByText(th('workspace:customer.queryInvalid.PHONE'))).toBeVisible();
+  await expect(query).toHaveAttribute('aria-invalid', 'true');
+  await expect(query).toHaveValue('08100');
+  await expect(page.getByText('Work Test Customer', { exact: true })).toBeVisible();
+  await query.fill('0810000004');
+  await expect(page.getByText(th('workspace:customer.queryInvalid.PHONE'))).toHaveCount(0);
+  await search.click();
+  await expect(page.getByText('Customer From Search')).toBeVisible();
+  expect(f.searches.at(-1)).toEqual({
+    type: 'PHONE',
+    query: '0810000004',
+    explicitCountry: 'TH',
+  });
+  await page.getByLabel(th('workspace:customer.searchType')).click();
+  await page.getByRole('option', { name: th('workspace:customer.email') }).click();
+  await page
+    .getByLabel(th('workspace:customer.queryLabel.EMAIL'), { exact: true })
+    .fill('a@example.test');
+  await search.click();
+  await expect.poll(() => f.searches.at(-1)).toEqual({ type: 'EMAIL', query: 'a@example.test' });
 });
