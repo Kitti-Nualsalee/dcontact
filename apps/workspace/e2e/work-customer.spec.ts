@@ -236,7 +236,10 @@ test('a national number is searched as a Thai number, and a mistyped one keeps t
   const search = page.getByRole('button', { name: th('workspace:customer.search') });
   await query.fill('08100');
   await search.click();
-  await expect(page.getByText(th('workspace:customer.queryInvalid.PHONE'))).toBeVisible();
+  await expect(
+    page.getByRole('alert').filter({ hasText: th('workspace:customer.queryInvalid.PHONE') }),
+  ).toBeVisible();
+  await expect(query).toBeFocused();
   await expect(query).toHaveAttribute('aria-invalid', 'true');
   await expect(query).toHaveValue('08100');
   await expect(page.getByText('Work Test Customer', { exact: true })).toBeVisible();
@@ -256,4 +259,17 @@ test('a national number is searched as a Thai number, and a mistyped one keeps t
     .fill('a@example.test');
   await search.click();
   await expect.poll(() => f.searches.at(-1)).toEqual({ type: 'EMAIL', query: 'a@example.test' });
+});
+
+test('a search error goes away once the customer link is saved', async ({ page }) => {
+  await fixture(page, { invalidQuery: true });
+  await page.getByLabel(th('workspace:customer.queryLabel.PHONE'), { exact: true }).fill('081');
+  await page.getByRole('button', { name: th('workspace:customer.search') }).click();
+  const error = page.getByText(th('workspace:customer.queryInvalid.PHONE'));
+  await expect(error).toBeVisible();
+  await page.getByRole('button', { name: th('workspace:customer.detach'), exact: true }).click();
+  await page.getByLabel(th('workspace:customer.reason')).fill('Wrong item selected');
+  await page.getByRole('button', { name: th('workspace:customer.confirm'), exact: true }).click();
+  await expect(page.getByText(th('workspace:customer.saved'))).toBeVisible();
+  await expect(error).toHaveCount(0);
 });
