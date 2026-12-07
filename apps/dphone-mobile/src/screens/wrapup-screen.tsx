@@ -13,11 +13,14 @@ import {
   type Disposition,
   type WrapupPolicy,
 } from '../agent-api';
+import type { CallContext } from '../call-context';
+import { CallDetails } from './call-details';
 import { Button, Card, font, TOUCH, usePalette } from '../ui/kit';
 import { errorKey } from './work-card';
 
 export function WrapupScreen(props: {
   caller: string | null;
+  context?: CallContext;
   policy: WrapupPolicy;
   pending: boolean;
   onSave(disposition: Disposition, note: string): Promise<boolean>;
@@ -31,6 +34,8 @@ export function WrapupScreen(props: {
   const [disposition, setDisposition] = useState<Disposition>();
   const [note, setNote] = useState('');
   const [failed, setFailed] = useState(false);
+  const peer = props.context?.peer;
+  const who = peer ? [peer.name, peer.number].filter(Boolean).join(' · ') : props.caller;
   const withNote = props.policy === 'VOICE_NOTE_V1';
   const valid = disposition !== undefined && (!withNote || wrapupNote(note) !== undefined);
   const count = Array.from(note.trim()).length;
@@ -50,9 +55,8 @@ export function WrapupScreen(props: {
         >
           {t('wrapup.title')}
         </Text>
-        {props.caller ? (
-          <Text style={{ fontSize: font.md, color: c.muted }}>{props.caller}</Text>
-        ) : null}
+        {who ? <Text style={{ fontSize: font.md, color: c.muted }}>{who}</Text> : null}
+        {props.context ? <CallDetails context={props.context} align="left" /> : null}
       </View>
 
       <Card>

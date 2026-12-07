@@ -5,7 +5,9 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, findNodeHandle, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import type { CallContext } from '../call-context';
 import { formatDuration, type CallPeer } from '../call-log';
+import { CallDetails } from './call-details';
 import { signal } from '../palette';
 import { Icon, type IconName } from '../ui/icons';
 import { Avatar, font, initials, usePalette } from '../ui/kit';
@@ -76,6 +78,8 @@ function useElapsed(running: boolean): number {
 export function CallScreen(props: {
   call: 'RINGING' | 'ACTIVE';
   peer?: CallPeer;
+  /** what the Agent's work says about this call; undefined until known */
+  context?: CallContext;
   muted: boolean;
   notice?: string;
   onAccept(): void;
@@ -101,15 +105,22 @@ export function CallScreen(props: {
       setDtmfFailed(false);
     }
   }, [props.call]);
-  const name = props.peer?.name || props.peer?.number || t('phone.unknownCaller');
-  const number = props.peer?.name ? props.peer.number : undefined;
+  const peer = props.context?.peer ?? props.peer;
+  const outbound = props.context?.outbound === true;
+  const name = peer?.name || peer?.number || t('phone.unknownCaller');
+  const number = peer?.name ? peer.number : undefined;
   const nameRef = useRef<ComponentRef<typeof Text>>(null);
 
   // the call screen replaces the whole app: TalkBack does not read a live region that just appeared, so say who is
-  // calling and move focus to the caller (only when ringing starts)
+  // calling (again once the customer is known); focus moves to the caller only when ringing starts
   useEffect(() => {
     if (props.call !== 'RINGING') return;
-    AccessibilityInfo.announceForAccessibility(t('call.incomingFrom', { name }));
+    AccessibilityInfo.announceForAccessibility(
+      t(outbound ? 'call.outboundTo' : 'call.incomingFrom', { name }),
+    );
+  }, [props.call, name, outbound]);
+  useEffect(() => {
+    if (props.call !== 'RINGING') return;
     const node = nameRef.current ? findNodeHandle(nameRef.current) : null;
     if (node) AccessibilityInfo.setAccessibilityFocus(node);
   }, [props.call]);
@@ -122,7 +133,11 @@ export function CallScreen(props: {
           accessibilityLiveRegion="polite"
           style={{ fontSize: font.md - 1, fontWeight: '600', color: c.accent }}
         >
-          {props.call === 'RINGING' ? t('call.incoming') : t('call.ACTIVE')}
+          {props.call === 'ACTIVE'
+            ? t('call.ACTIVE')
+            : outbound
+              ? t('call.outbound')
+              : t('call.incoming')}
         </Text>
         {props.call === 'ACTIVE' ? (
           <Text
@@ -135,7 +150,7 @@ export function CallScreen(props: {
       </View>
       {props.call === 'RINGING' ? (
         <Avatar
-          text={props.peer?.name ? initials(props.peer.name) : undefined}
+          text={peer?.name ? initials(peer.name) : undefined}
           icon="phone"
           size={108}
           background={signal.caller}
@@ -153,6 +168,7 @@ export function CallScreen(props: {
       {number ? (
         <Text style={{ fontSize: font.lg, color: c.muted, letterSpacing: 0.5 }}>{number}</Text>
       ) : null}
+      {props.context && !keypad ? <CallDetails context={props.context} /> : null}
     </View>
   );
 
@@ -170,7 +186,7 @@ export function CallScreen(props: {
         </ScrollView>
         <View style={{ gap: 24 }}>
           <Text style={{ fontSize: font.base, color: c.muted, textAlign: 'center' }}>
-            {t('call.answerAnywhere')}
+            {outbound ? t('call.outboundHint') : t('call.answerAnywhere')}
           </Text>
           {notice ? (
             <Text

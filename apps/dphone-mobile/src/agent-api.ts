@@ -20,6 +20,10 @@ export interface AgentSnapshot {
     state: InteractionState;
     caller: string | null;
     wrapupPolicy: WrapupPolicy;
+    /** the system calls the customer: a callback or a campaign record */
+    outbound: boolean;
+    callback: boolean;
+    queue: string | null;
   } | null;
   /** what this deployment has switched on for the Work tab (`capabilities` of the snapshot) */
   features: { callbacks: boolean; preview: boolean };
@@ -59,6 +63,9 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
       state?: unknown;
       caller?: unknown;
       voiceWrapupPolicy?: unknown;
+      direction?: unknown;
+      callback?: unknown;
+      queue?: { name?: unknown } | null;
     } | null;
   };
   const state = body.agent?.state;
@@ -74,6 +81,9 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
           wrapupPolicy: (raw.voiceWrapupPolicy === 'VOICE_NOTE_V1'
             ? 'VOICE_NOTE_V1'
             : 'LEGACY') as WrapupPolicy,
+          outbound: raw.direction === 'OUTBOUND',
+          callback: raw.callback === true,
+          queue: typeof raw.queue?.name === 'string' ? raw.queue.name.slice(0, 120) : null,
         }
       : null;
   return {

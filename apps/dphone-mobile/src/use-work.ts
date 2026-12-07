@@ -174,10 +174,10 @@ export function useWork(props: {
     };
   }, [held, deviceId, online, attachTry]);
 
-  // a call that just ended moves to wrap-up: read it now instead of waiting for the next round
+  // a call that starts shows who it is with, one that ends moves to wrap-up: read now, not in the next round
   const call = device?.call;
   useEffect(() => {
-    if (held && call === 'IDLE') void read();
+    if (held && call) void read();
   }, [held, call, read]);
 
   const act = async (work: () => Promise<void>) => {

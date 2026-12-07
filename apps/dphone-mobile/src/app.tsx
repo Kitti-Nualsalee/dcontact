@@ -25,6 +25,7 @@ import {
   type SocketLike,
 } from '../../../packages/device-protocol/src/client';
 import { signIn } from './auth';
+import { callContext, CallMatcher, ringingContext } from './call-context';
 import {
   addRecord,
   CallTracker,
@@ -432,6 +433,11 @@ function Phone(props: {
       : work.snapshot?.state !== 'AVAILABLE' || work.snapshot.interaction
         ? 'notReady'
         : undefined;
+  // who the call in hand is with; a snapshot still on the call before says nothing about this one
+  const inHand = work.snapshot?.interaction;
+  const [matcher] = useState(() => new CallMatcher());
+  const match = matcher.update(snapshot?.call ?? 'IDLE', inHand, tasks.dialed, Date.now());
+  const context = inHand ? callContext(inHand, match.dialed, t('work.customerHidden')) : undefined;
   const workRef = useRef(work);
   workRef.current = work;
   useEffect(() => {
@@ -621,6 +627,11 @@ function Phone(props: {
       <CallScreen
         call={snapshot.call}
         peer={peer}
+        context={
+          match.fresh
+            ? context
+            : ringingContext(peer, match.unused, t('work.customerHidden'), Date.now())
+        }
         muted={snapshot.muted}
         notice={noticeText}
         onAccept={() => void run('accept')}
@@ -645,6 +656,7 @@ function Phone(props: {
       <WrapupScreen
         key={waiting.id}
         caller={waiting.caller}
+        context={context}
         policy={waiting.wrapupPolicy}
         pending={work.pending}
         onSave={work.wrapup}
