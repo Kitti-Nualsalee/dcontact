@@ -85,6 +85,7 @@ function Sheet(props: { title: string; onClose(): void; children: ReactNode; foo
             <Button variant="ghost" label={t('work.dismiss')} onPress={props.onClose} />
           </View>
           <ScrollView
+            ref={scroll}
             style={{ flexShrink: 1 }}
             contentContainerStyle={{ gap: 12 }}
             keyboardShouldPersistTaps="handled"
@@ -114,6 +115,14 @@ function WhenPicker(props: { value: Date; disabled: boolean; onChange(next: Date
   const c = usePalette();
   const clock = useClock();
   const { value, disabled, onChange } = props;
+  // the native dialogs outlive this screen: an incoming call must not ring behind one
+  useEffect(
+    () => () => {
+      void DateTimePickerAndroid.dismiss('date');
+      void DateTimePickerAndroid.dismiss('time');
+    },
+    [],
+  );
   const pick = (mode: 'date' | 'time') => {
     const now = Date.now();
     DateTimePickerAndroid.open({
@@ -195,7 +204,10 @@ export function RescheduleSheet(props: {
   return (
     <Sheet
       title={t('work.moveTitle', { name: props.name })}
-      onClose={props.onClose}
+      // while saving it stays, so a refusal is seen
+      onClose={() => {
+        if (!saving) props.onClose();
+      }}
       footer={
         <>
           <Problem text={error} />
@@ -220,6 +232,9 @@ export function RescheduleSheet(props: {
     </Sheet>
   );
 }
+
+/** asking again gives the same answer */
+const NO_RETRY: readonly ActionError[] = ['contactRequired', 'workEnded', 'notAllowed'];
 
 type Load =
   | { status: 'loading' }
@@ -298,7 +313,10 @@ function ScheduleSheet(props: {
   return (
     <Sheet
       title={t('work.schedule.title')}
-      onClose={props.onClose}
+      // while saving it stays, so a refusal is seen
+      onClose={() => {
+        if (!saving) props.onClose();
+      }}
       footer={
         options && !blocked ? (
           <>
@@ -311,7 +329,7 @@ function ScheduleSheet(props: {
               onPress={() => void save()}
             />
           </>
-        ) : load.status === 'failed' && load.error !== 'contactRequired' ? (
+        ) : load.status === 'failed' && !NO_RETRY.includes(load.error) ? (
           <Button block label={t('work.retry')} onPress={() => setAttempt((value) => value + 1)} />
         ) : null
       }

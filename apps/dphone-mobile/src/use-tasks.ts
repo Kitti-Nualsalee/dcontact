@@ -61,7 +61,7 @@ export interface Tasks {
   refresh(): void;
   dialCallback(item: Callback): void;
   cancelCallback(item: Callback): void;
-  /** resolves with why it failed, for the sheet that asked */
+  /** resolves with why it failed when the sheet may try again; otherwise the notice says it */
   rescheduleCallback(item: Callback, requestedFor: string): Promise<ActionError | undefined>;
   /** for the wrap-up of a call; works while the tab is closed */
   callbackOptions(interactionId: string): Promise<OptionsResult>;
@@ -254,7 +254,11 @@ export function useTasks(props: {
         setNotice({ kind: 'moved' });
         return undefined;
       } catch (failure) {
-        return taskErrorKey(failure);
+        const key = taskErrorKey(failure);
+        if (key !== 'changed' && key !== 'gone') return key;
+        // the sheet holds the old callback: close it and show the list with the reason
+        setNotice({ kind: 'error', key });
+        return undefined;
       } finally {
         setPending(undefined);
         void read();

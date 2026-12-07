@@ -256,7 +256,7 @@
     "cancelled": "Callback cancelled",
     "schedule": {
       "title": "Callback",
-      "body": "Set a time to call this customer back. It shows in the Work tab when due",
+      "body": "Set a time to call this customer back",
       "open": "Choose a callback time",
       "done": "Callback set for {{when}}",
       "loading": "Loading the customer",
