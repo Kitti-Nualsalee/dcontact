@@ -14,6 +14,7 @@ import {
   type Disposition,
   type NotReadyReason,
 } from './agent-api';
+import { authorizedFetchFor } from './authorized-fetch';
 import { LeaseLink, type WorkSessionState } from './lease-link';
 import type { MobileSession } from './session';
 
@@ -90,15 +91,7 @@ export function useWork(props: {
   }, []);
 
   useEffect(() => {
-    const authorizedFetch = async (url: string, init: RequestInit) => {
-      const token = await session.accessToken();
-      if (!token) throw new AgentApiError(401, 'SIGNED_OUT');
-      return fetch(url, {
-        ...init,
-        headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(10_000),
-      });
-    };
+    const authorizedFetch = authorizedFetchFor(session);
     api.current = createAgentApi({ apiUrl, authorizedFetch });
     const created = new LeaseLink({
       apiUrl,

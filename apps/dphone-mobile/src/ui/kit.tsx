@@ -30,9 +30,13 @@ export function Button(props: {
   hint?: string;
   /** stretch to the row */
   block?: boolean;
+  /** what TalkBack reads instead of the label; keep the label's words first */
+  name?: string;
+  /** one choice of a radiogroup, chosen or not */
+  selected?: boolean;
 }) {
   const c = usePalette();
-  const variant = props.variant ?? 'secondary';
+  const variant = props.selected ? 'primary' : (props.variant ?? 'secondary');
   const background =
     variant === 'primary' ? c.primaryBg : variant === 'secondary' ? c.surface2 : 'transparent';
   const foreground =
@@ -45,9 +49,10 @@ export function Button(props: {
           : c.text;
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={props.selected === undefined ? 'button' : 'radio'}
+      accessibilityLabel={props.name}
       accessibilityHint={props.hint}
-      accessibilityState={{ disabled: props.disabled === true }}
+      accessibilityState={{ disabled: props.disabled === true, checked: props.selected }}
       disabled={props.disabled}
       onPress={props.onPress}
       style={({ pressed }) => ({

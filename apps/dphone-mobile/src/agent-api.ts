@@ -21,6 +21,8 @@ export interface AgentSnapshot {
     caller: string | null;
     wrapupPolicy: WrapupPolicy;
   } | null;
+  /** what this deployment has switched on for the Work tab (`capabilities` of the snapshot) */
+  features: { callbacks: boolean; preview: boolean };
 }
 
 export interface NotReadyReason {
@@ -48,6 +50,7 @@ const CODE = /^[A-Z][A-Z0-9_]{1,31}$/;
 
 export function parseSnapshot(value: unknown): AgentSnapshot {
   const body = (value ?? {}) as {
+    capabilities?: { agentCallbacksV1?: unknown; outboundPreviewV1?: unknown } | null;
     agent?: { state?: unknown; reasonCode?: unknown };
     interaction?: {
       id?: unknown;
@@ -75,6 +78,10 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
     state: state as AgentState,
     reasonCode: typeof body.agent?.reasonCode === 'string' ? body.agent.reasonCode : null,
     interaction,
+    features: {
+      callbacks: body.capabilities?.agentCallbacksV1 === 1,
+      preview: body.capabilities?.outboundPreviewV1 === 1,
+    },
   };
 }
 
