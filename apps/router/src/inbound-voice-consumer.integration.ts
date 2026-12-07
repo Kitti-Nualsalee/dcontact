@@ -104,6 +104,15 @@ test('a call the Router can never route goes to the DLQ and the next call still 
   );
   assert.equal(quarantined[0]?.offset, '43');
 
+  const delivery = consumed(tenantId, randomUUID(), 'call.created', '0810000005');
+  await handle({
+    ...delivery,
+    event: {
+      ...delivery.event,
+      payload: { ...delivery.event.payload, deliveryId: randomUUID() },
+    },
+  });
+
   const goodCall = randomUUID();
   await handle(consumed(tenantId, goodCall, 'call.created', '2000'));
   assert.equal(quarantined.length, 4);

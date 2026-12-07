@@ -15,6 +15,8 @@ export function createInboundVoiceHandler(
 ) {
   return async (consumed: ConsumedEvent<TelephonyCallEvent>): Promise<void> => {
     if (!HANDLED_TYPES.has(consumed.event.type)) return;
+    // an outbound delivery call is not an inbound call; its owner follows it by deliveryId
+    if (consumed.event.payload.deliveryId) return;
     try {
       await router.handle(consumed.event);
     } catch (error) {

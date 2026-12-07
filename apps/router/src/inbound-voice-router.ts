@@ -979,10 +979,13 @@ export class InboundVoiceRouter {
         ) {
           return this.resultFromInteraction(interaction);
         }
-        const destination = await transaction.voiceDestination.findFirstOrThrow({
+        const destination = await transaction.voiceDestination.findFirst({
           where: { id: interaction.ivrDestinationId, tenantId: event.tenantId, entryMode: 'IVR' },
           select: { queueId: true, ivrConfig: true, queue: { select: this.queuePolicySelection } },
         });
+        if (!destination) {
+          throw new UnprocessableVoiceEventError('IVR destination no longer exists');
+        }
         const configuration = this.ivrConfiguration(destination.ivrConfig);
         const inputMode = event.payload.inputMode;
         const inputValue = event.payload.inputValue;
