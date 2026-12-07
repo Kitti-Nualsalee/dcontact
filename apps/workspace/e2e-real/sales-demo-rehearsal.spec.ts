@@ -258,7 +258,9 @@ test('Demo rehearsal: answer, link the customer, edit data, save the outcome, an
       await expect(unlinked.or(confirmSession).first()).toBeVisible();
       if (await confirmSession.isVisible()) await confirmSession.click();
       await expect(unlinked).toBeVisible();
-      await page.getByLabel(th('workspace:customer.query')).fill(customerPhone);
+      await page
+        .getByLabel(th('workspace:customer.queryLabel.PHONE'), { exact: true })
+        .fill(customerPhone);
       await page.getByRole('button', { name: th('workspace:customer.search') }).click();
       const select = page.getByRole('button', { name: th('workspace:customer.select') });
       const notFound = page.getByText(th('workspace:customer.empty'));

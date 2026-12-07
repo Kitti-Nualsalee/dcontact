@@ -292,7 +292,12 @@
     "searchType": "Search by",
     "phone": "Full phone number",
     "email": "Full email address",
-    "query": "Full international phone number or email address",
+    "queryLabel": { "PHONE": "Phone number", "EMAIL": "Email address" },
+    "phoneHint": "Thai numbers can start with 0. Start numbers from other countries with +.",
+    "queryInvalid": {
+      "PHONE": "This phone number is not valid. Check it and search again.",
+      "EMAIL": "This email address is not valid. Check it and search again."
+    },
     "search": "Find customers for this work",
     "select": "Select customer",
     "more": "Load more customers",
