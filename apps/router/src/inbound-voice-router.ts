@@ -10,6 +10,14 @@ import { recordVoiceHandlingAttribution } from './handling-attribution.js';
 
 type PublishedEvent = KafkaEventEnvelope<Record<string, unknown>>;
 
+/**
+ * The event can never be processed: retrying gives the same result. The consumer must quarantine it,
+ * otherwise one such event blocks every later call on the partition.
+ */
+export class UnprocessableVoiceEventError extends Error {
+  override readonly name = 'UnprocessableVoiceEventError';
+}
+
 export interface InboundVoiceRouterDependencies {
   publish(
     topic: (typeof KAFKA_TOPICS)[keyof typeof KAFKA_TOPICS],
@@ -138,7 +146,8 @@ export class InboundVoiceRouter {
               select: { id: true },
             })
           : null;
-      if (managed || destination) throw new Error('VOICE_CONFIG_V1_REQUIRED');
+      if (managed || destination)
+        throw new UnprocessableVoiceEventError('VOICE_CONFIG_V1_REQUIRED');
     });
     if (event.type === 'call.answered') return this.handleAnswered(event);
     if (event.type === 'call.hangup') return this.handleHangup(event);
@@ -147,7 +156,7 @@ export class InboundVoiceRouter {
       throw new Error(`InboundVoiceRouter does not handle event type ${event.type}`);
     }
     if (event.orderingKey !== event.payload.callUuid) {
-      throw new Error('telephony event orderingKey must equal callUuid');
+      throw new UnprocessableVoiceEventError('telephony event orderingKey must equal callUuid');
     }
 
     const duplicateInteraction = new Error('concurrent inbound interaction create');
@@ -179,7 +188,9 @@ export class InboundVoiceRouter {
               },
             });
             if (!destination)
-              throw new Error('no active direct voice destination for inbound call');
+              throw new UnprocessableVoiceEventError(
+                'no active direct voice destination for inbound call',
+              );
 
             let interaction;
             try {
@@ -933,13 +944,13 @@ export class InboundVoiceRouter {
     event: KafkaEventEnvelope<TelephonyCallEvent>,
   ): Promise<InboundVoiceRoutingResult> {
     if (event.orderingKey !== event.payload.callUuid) {
-      throw new Error('telephony event orderingKey must equal callUuid');
+      throw new UnprocessableVoiceEventError('telephony event orderingKey must equal callUuid');
     }
     const result = await withTenantDatabaseTransaction(
       this.database,
       event.tenantId,
       async (transaction) => {
-        const interaction = await transaction.interaction.findFirstOrThrow({
+        const interaction = await transaction.interaction.findFirst({
           where: { tenantId: event.tenantId, externalId: event.payload.callUuid },
           select: {
             id: true,
@@ -951,6 +962,9 @@ export class InboundVoiceRouter {
             ivrInputExpiresAt: true,
           },
         });
+        if (!interaction) {
+          throw new UnprocessableVoiceEventError('no interaction for this call');
+        }
         if (
           interaction.state !== 'QUEUED' ||
           !interaction.ivrDestinationId ||
@@ -1119,10 +1133,13 @@ export class InboundVoiceRouter {
       this.database,
       event.tenantId,
       async (transaction) => {
-        const existing = await transaction.interaction.findFirstOrThrow({
+        const existing = await transaction.interaction.findFirst({
           where: { tenantId: event.tenantId, externalId: event.payload.callUuid },
           select: { id: true, state: true, agentId: true, offerExpiresAt: true },
         });
+        if (!existing) {
+          throw new UnprocessableVoiceEventError('no interaction for this call');
+        }
         if (existing.state === 'ACTIVE') return { ...existing, transitioned: false as const };
         if (existing.state !== 'ASSIGNED' || !existing.agentId) {
           return { ...existing, transitioned: false as const };
@@ -1201,10 +1218,13 @@ export class InboundVoiceRouter {
       this.database,
       event.tenantId,
       async (transaction) => {
-        const existing = await transaction.interaction.findFirstOrThrow({
+        const existing = await transaction.interaction.findFirst({
           where: { tenantId: event.tenantId, externalId: event.payload.callUuid },
           select: { id: true, state: true, agentId: true },
         });
+        if (!existing) {
+          throw new UnprocessableVoiceEventError('no interaction for this call');
+        }
         if (
           existing.state === 'WRAPUP' ||
           existing.state === 'COMPLETED' ||
@@ -1251,7 +1271,7 @@ export class InboundVoiceRouter {
           return { ...existing, state: 'ABANDONED' as const, transitioned: true as const };
         }
         if (existing.state !== 'ACTIVE' || !existing.agentId) {
-          throw new Error('call.hangup requires an active interaction');
+          throw new UnprocessableVoiceEventError('call.hangup requires an active interaction');
         }
         const result = await transaction.interaction.updateMany({
           where: { id: existing.id, tenantId: event.tenantId, state: 'ACTIVE' },
@@ -1395,7 +1415,7 @@ export class InboundVoiceRouter {
 
   private ivrConfiguration(value: Prisma.JsonValue | null): IvrConfiguration {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      throw new Error('IVR destination is missing configuration');
+      throw new UnprocessableVoiceEventError('IVR destination is missing configuration');
     }
     const configuration = value as Partial<IvrConfiguration>;
     const inputTimeoutSec = configuration.inputTimeoutSec;
@@ -1411,7 +1431,7 @@ export class InboundVoiceRouter {
       typeof configuration.dtmfRoutes !== 'object' ||
       Array.isArray(configuration.dtmfRoutes)
     ) {
-      throw new Error('IVR destination has invalid configuration');
+      throw new UnprocessableVoiceEventError('IVR destination has invalid configuration');
     }
     return {
       prompt: configuration.prompt,
