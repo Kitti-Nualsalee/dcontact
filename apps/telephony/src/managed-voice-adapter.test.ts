@@ -635,6 +635,9 @@ test('#1126 an outside number leaves through Kamailio with the tenant domain and
   assert.equal(customerLeg[2], 'sofia/pstn-sim/0812345678@192.168.31.206:5060');
   assert.ok(customerLeg[1]!.includes('origination_caller_id_number=021000004'));
   assert.ok(customerLeg[1]!.includes('sip_h_X-DContact-Domain=test.local'));
+  // a G.711 trunk refuses the Opus the Agent's browser negotiated; only the customer leg is limited
+  assert.ok(customerLeg[1]!.split(',').includes('absolute_codec_string=^^:PCMU:PCMA'));
+  assert.equal(originate[0]!.split('absolute_codec_string').length, 2);
   assert.ok(customerLeg[1]!.includes('origination_caller_id_name=021000004'));
   assert.ok(customerLeg[1]!.includes(`origination_uuid=${callback.callUuid}`));
 
@@ -672,6 +675,7 @@ test('#1126 an internal number keeps the directory route even when an outside ro
   const originate = sent.find((value) => value.startsWith('bgapi originate'))!;
   assert.match(originate, /\]user\/1201@test\.local\)$/);
   assert.doesNotMatch(originate, /X-DContact-Domain/);
+  assert.doesNotMatch(originate, /absolute_codec_string/);
 });
 
 test('#1126 an outside number without a route or caller ID is rejected before the Agent rings', async () => {
