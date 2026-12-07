@@ -455,6 +455,9 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       ...(external
         ? {
             origination_caller_id_name: callerId!,
+            // a bridged leg otherwise offers the codec the Agent's browser picked (Opus), which a G.711
+            // trunk refuses with 488. `^^:` makes `:` the list separator, so no comma needs escaping
+            absolute_codec_string: '^^:PCMU:PCMA',
             'sip_h_X-DContact-Domain': sipDomain.toLowerCase(),
           }
         : {}),

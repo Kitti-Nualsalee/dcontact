@@ -160,6 +160,9 @@ services:
       # The API must connect as dcontact_app (not the superuser owner) so RLS applies as in production,
       # and definers that reject superuser/bypassrls sessions (such as People commands, #998) work
       DATABASE_URL: ${APPLICATION_DATABASE_URL:?APPLICATION_DATABASE_URL is required}
+    # the API calls Keycloak by its public issuer (Customer 360 token check); the name has no DNS record
+    extra_hosts:
+      - '${SOLO_CONSOLE_HOST:?SOLO_CONSOLE_HOST is required}:${SOLO_VOICE_IP:?SOLO_VOICE_IP is required}'
     mem_limit: 900m
     depends_on:
       redis:
