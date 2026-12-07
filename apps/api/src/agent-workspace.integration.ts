@@ -9,7 +9,11 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD, NestFactory } from '@nestjs/core';
 import { Prisma, PrismaClient } from '@d-contact/db';
 import type { VerifiedOidcClaims } from '@d-contact/workspace-session';
-import { AgentWorkspaceController, AGENT_WORKSPACE_DATABASE } from './agent-workspace-api.js';
+import {
+  AgentWorkspaceController,
+  AGENT_WORKSPACE_CUSTOMER_ACCESS,
+  AGENT_WORKSPACE_DATABASE,
+} from './agent-workspace-api.js';
 import { AGENT_SIP_CREDENTIALS, type AgentSipCredentialService } from './agent-sip-credentials.js';
 import {
   GATEWAY_DIAGNOSTICS,
@@ -196,11 +200,20 @@ test('the Agent snapshot uses the tenant/user from the token and returns the aut
     directory: async () => null,
   };
 
+  /** the one customer the team may see */
+  let customerAccess: string | undefined;
   @Module({
     controllers: [AgentWorkspaceController],
     providers: [
       { provide: AGENT_WORKSPACE_DATABASE, useValue: application },
       { provide: AGENT_SIP_CREDENTIALS, useValue: leaseProvider },
+      {
+        provide: AGENT_WORKSPACE_CUSTOMER_ACCESS,
+        useValue: async (_transaction: unknown, _actor: unknown, contactId: string) => {
+          if (customerAccess === 'error') throw new Error('scope unavailable');
+          return contactId === customerAccess;
+        },
+      },
       { provide: OIDC_ACCESS_TOKEN_VERIFIER, useValue: verifier },
       { provide: TENANT_LIFECYCLE, useValue: { isActive: async () => true } },
       { provide: GATEWAY_DIAGNOSTICS, useValue: { write: () => undefined } },
@@ -283,6 +296,51 @@ test('the Agent snapshot uses the tenant/user from the token and returns the aut
       endedAt: null,
     },
   });
+
+  // a call the system made shows the customer's number only while the team may see that customer
+  const teamId = randomUUID();
+  const dialedContactId = randomUUID();
+  await owner.team.create({ data: { id: teamId, tenantId: tenantAId, name: 'Outbound team' } });
+  await owner.user.update({ where: { id: agentAId }, data: { teamId } });
+  const { metadata: inboundMetadata } = await owner.interaction.findUniqueOrThrow({
+    where: { id: interactionAId },
+    select: { metadata: true },
+  });
+  const callerNow = async () => {
+    const reply = await fetch(`http://127.0.0.1:${address.port}/api/v1/workspace/agent/snapshot`, {
+      headers: { authorization: 'Bearer agent-a-token' },
+    });
+    assert.equal(reply.status, 200);
+    return ((await reply.json()) as { interaction: { caller: string | null } }).interaction.caller;
+  };
+  // an incoming call shows its caller, whatever the team may see
+  assert.equal(await callerNow(), '0812345678');
+  for (const source of ['AGENT_CALLBACK', 'OUTBOUND_PREVIEW']) {
+    await owner.interaction.update({
+      where: { id: interactionAId },
+      data: {
+        metadata: { source, destination: '0899990000', destinationContactId: dialedContactId },
+      },
+    });
+    customerAccess = undefined;
+    assert.equal(await callerNow(), null);
+    customerAccess = 'error';
+    assert.equal(await callerNow(), null);
+    customerAccess = dialedContactId;
+    assert.equal(await callerNow(), '0899990000');
+  }
+  // an old call without the recorded customer and without a linked one
+  await owner.interaction.update({
+    where: { id: interactionAId },
+    data: { metadata: { source: 'AGENT_CALLBACK', destination: '0899990000' } },
+  });
+  assert.equal(await callerNow(), null);
+  await owner.interaction.update({
+    where: { id: interactionAId },
+    data: { metadata: inboundMetadata as Prisma.InputJsonValue },
+  });
+  await owner.user.update({ where: { id: agentAId }, data: { teamId: null } });
+  await owner.team.delete({ where: { id: teamId } });
 
   await owner.$executeRaw(
     Prisma.sql`UPDATE interactions SET state = 'WRAPUP', ended_at = ${new Date('2026-09-06T10:01:00.000Z')} WHERE id = ${interactionAId}::uuid`,

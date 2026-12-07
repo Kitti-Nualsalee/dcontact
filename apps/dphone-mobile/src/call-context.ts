@@ -125,7 +125,8 @@ export function callContext(
   let peer: CallPeer | undefined;
   if (interaction.outbound) {
     if (dialed) peer = dialedPeer(dialed, hiddenLabel);
-    else if (caller) peer = { number: caller };
+    // the server leaves out a number the team may not see
+    else peer = { number: caller ?? hiddenLabel };
   }
   return {
     outbound: interaction.outbound,

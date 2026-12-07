@@ -5,6 +5,8 @@ import { PrismaClient } from '@d-contact/db';
 import type { AuthorizationOutcome, AuthorizeAndReserveInput } from '@d-contact/cxa-contracts';
 import { AgentCallbackError, AgentCallbacks } from '@d-contact/dialer';
 import {
+  AgentCallbacksController,
+  createManagedCallbackCalls,
   governanceDecider,
   managedCallbackCalls,
   type CallbackGovernance,
@@ -584,4 +586,48 @@ test('an Agent with other work cannot dial; the reservation is given back and th
   // moved once by the DEFER of the retry, never dialed
   assert.equal(row.version, 2);
   assert.equal(row.attemptCount, 0);
+});
+
+test('a customer the team may not see: the dialog and the phone of the Agent get no name or number', async () => {
+  const f = await fixture();
+  const interactionId = await f.work();
+  const writer = new AgentCallbacks(application, { now: f.now });
+  const options = (visible: boolean) =>
+    new AgentCallbacksController(writer, application, f.governance, async () => visible).options(
+      { gatewayIdentity: f.me } as unknown as Parameters<AgentCallbacksController['options']>[0],
+      interactionId,
+    );
+  const hidden = await options(false);
+  assert.equal(hidden.customerVisible, false);
+  assert.equal(hidden.contactName, null);
+  assert.deepEqual(new Set(hidden.numbers.map((number) => number.value)), new Set([null]));
+  // the id stays, so a callback can still be scheduled
+  assert.ok(
+    hidden.numbers.some((number) => number.identityId === f.internal.id && number.dialable),
+  );
+  const shown = await options(true);
+  assert.equal(shown.contactName, 'Khun Malee');
+  assert.ok(shown.numbers.some((number) => number.value === f.internal.value));
+
+  const originate = async (visible: boolean) => {
+    const g = await fixture();
+    const { interactionId: id } = await application.$transaction(async (transaction) => {
+      await transaction.$executeRaw`SELECT set_config('app.tenant_id', ${g.tenantId}, true)`;
+      return createManagedCallbackCalls(async () => visible).start(transaction, {
+        tenantId: g.tenantId,
+        queueId: g.voiceQueueId,
+        agentId: g.me.userId,
+        contactId: g.contactId,
+        destination: g.internal.value,
+        callbackId: randomUUID(),
+      });
+    });
+    const [command] = await owner.$queryRaw<{ payload: Record<string, unknown> }[]>`
+      SELECT payload FROM voice_managed_commands WHERE interaction_id=${id}::uuid`;
+    const { metadata } = await owner.interaction.findUniqueOrThrow({ where: { id } });
+    assert.equal((metadata as Record<string, unknown>).destinationContactId, g.contactId);
+    return command!.payload.hideDestination;
+  };
+  assert.equal(await originate(false), true);
+  assert.equal(await originate(true), undefined);
 });

@@ -48,7 +48,8 @@ export interface CallbackOptions {
   contactName: string | null;
   numbers: {
     identityId: string;
-    value: string;
+    /** null when the team may not see this customer */
+    value: string | null;
     dialable: boolean;
     /** #1129: why the number cannot be dialled; null (or absent from an older API) when it can */
     blockedReason?: NumberBlockedReason | null;

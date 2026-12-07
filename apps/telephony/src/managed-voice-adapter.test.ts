@@ -551,6 +551,7 @@ test('#1061 a callback rings the Agent first and bridges the customer internal n
     ),
   );
   assert.ok(originate[0]!.includes(`dcontact_offer_id=${callback.offerId}`));
+  assert.ok(!originate[0]!.includes('ignore_display_updates'));
   // the Agent hears ringback, not silence, while the customer rings; the tone's commas do not split the variable list
   const agentLeg = channels.get(callback.blegUuid)!;
   assert.equal(agentLeg.ringback, '%(2000\\,4000\\,440\\,480)');
@@ -745,4 +746,40 @@ test('#1126 the outside dial template is read from env', () => {
     assert.throws(() =>
       readManagedVoiceExternalDialTemplate({ TELEPHONY_EXTERNAL_DIAL_TEMPLATE: value }),
     );
+});
+
+test('a callback to a customer the team may not see puts no number on the Agent leg', async () => {
+  const sent: string[] = [];
+  let rang = false;
+  const esl: ManagedVoiceEslTransport = {
+    async request(value) {
+      sent.push(value);
+      const [, action] = value.split(' ');
+      if (action === 'global_getvar') return '-ERR no reply';
+      if (action === 'uuid_exists') return String(rang);
+      if (action === 'originate') {
+        // stop here: only the dial string matters
+        rang = true;
+        throw new Error('STOP');
+      }
+      return '+OK';
+    },
+  };
+  const adapter = new FreeSwitchManagedVoiceAdapter(esl, 'fs-test', 'test.local');
+  await assert.rejects(
+    adapter.execute({
+      ...command,
+      type: 'callback.originate',
+      destination: '1201',
+      hideDestination: true,
+      expiresAt: new Date(Date.now() + 20000).toISOString(),
+    }),
+    /STOP/,
+  );
+  const originate = sent.find((value) => value.startsWith('bgapi originate'))!;
+  const [, agentLeg, bridge] = /\{([^}]*)\}(.*)$/.exec(originate)!;
+  assert.match(agentLeg!, /origination_caller_id_number=anonymous/);
+  assert.match(agentLeg!, /ignore_display_updates=true/);
+  assert.doesNotMatch(agentLeg!, /=1201/);
+  assert.match(bridge!, /user\/1201@test\.local/);
 });

@@ -64,7 +64,10 @@ test('an outbound call shows the customer dialed, then the number, never the SIP
     note: 'Asked about the price',
   });
   assert.deepEqual(callContext(interaction(), undefined, 'hidden').peer, { number: '0812345678' });
-  // what the team may not see stays hidden, although the snapshot has the number
+  assert.deepEqual(callContext(interaction({ caller: null }), undefined, 'hidden').peer, {
+    number: 'hidden',
+  });
+  // what the team may not see stays hidden, also from a server that still sends the number
   assert.deepEqual(
     callContext(interaction(), dialed({ name: null, number: null }), 'hidden').peer,
     {

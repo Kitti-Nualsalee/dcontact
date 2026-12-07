@@ -13,6 +13,7 @@ import {
   HttpException,
   InternalServerErrorException,
   Inject,
+  Logger,
   NotFoundException,
   Optional,
   Param,
@@ -23,6 +24,8 @@ import {
 import { Prisma, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import { syncAgentWebchatState } from '@d-contact/router';
 import { AGENT_SIP_CREDENTIALS, type AgentSipCredentialService } from './agent-sip-credentials.js';
+import { customer360Access, type CaseCustomerAccess } from './agent-cases-api.js';
+import { agentSeesCustomer } from './customer-visibility.js';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 import { EmbedOriginService } from './embed-origins.js';
 import { voiceDeviceReady } from './voice-device-store.js';
@@ -43,6 +46,8 @@ import {
 
 export const AGENT_WORKSPACE_DATABASE = Symbol('AGENT_WORKSPACE_DATABASE');
 export const AGENT_WORKSPACE_CUSTOMER_AVAILABLE = Symbol('AGENT_WORKSPACE_CUSTOMER_AVAILABLE');
+/** whether a team may see a customer; the Customer 360 rule unless given */
+export const AGENT_WORKSPACE_CUSTOMER_ACCESS = Symbol('AGENT_WORKSPACE_CUSTOMER_ACCESS');
 export const AGENT_WORKSPACE_WEBCHAT = Symbol('AGENT_WORKSPACE_WEBCHAT');
 /** #1061: the deployment has agent callbacks on */
 export const AGENT_WORKSPACE_CALLBACKS = Symbol('AGENT_WORKSPACE_CALLBACKS');
@@ -52,6 +57,8 @@ export const AGENT_WORKSPACE_MY_SHIFTS = Symbol('AGENT_WORKSPACE_MY_SHIFTS');
 export const AGENT_WORKSPACE_OUTBOUND_PREVIEW = Symbol('AGENT_WORKSPACE_OUTBOUND_PREVIEW');
 /** #1067: the deployment emits `interaction.outcome_recorded` when a disposition is recorded */
 export const AGENT_WORKSPACE_OUTCOME_EVENTS = Symbol('AGENT_WORKSPACE_OUTCOME_EVENTS');
+
+const logger = new Logger('AgentWorkspace');
 
 async function wrapupOperation<Result>(
   request: AuthenticatedGatewayRequest,
@@ -91,6 +98,17 @@ function callerFrom(metadata: unknown): string | null {
       ? record.destination
       : record.caller;
   return typeof caller === 'string' ? caller : null;
+}
+
+/** the customer whose number `callerFrom` shows on a call the system made; undefined = a number the caller showed us */
+function dialedContact(metadata: unknown, linkedContactId: string | null) {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return undefined;
+  const record = metadata as Record<string, unknown>;
+  if (record.source !== 'AGENT_CALLBACK' && record.source !== 'OUTBOUND_PREVIEW') return undefined;
+  // calls placed before this field was recorded
+  return typeof record.destinationContactId === 'string'
+    ? record.destinationContactId
+    : linkedContactId;
 }
 
 function isCallback(metadata: unknown): boolean {
@@ -145,6 +163,9 @@ export class AgentWorkspaceController {
     @Optional()
     @Inject(AGENT_WORKSPACE_OUTBOUND_PREVIEW)
     private readonly outboundPreviewAvailable = false,
+    @Optional()
+    @Inject(AGENT_WORKSPACE_CUSTOMER_ACCESS)
+    private readonly customerAccess: CaseCustomerAccess = customer360Access,
   ) {}
 
   @Get('history')
@@ -209,120 +230,151 @@ export class AgentWorkspaceController {
   @GatewayRoles('agent')
   async snapshot(@Req() request: AuthenticatedGatewayRequest) {
     const actor = identity(request);
-    return withTenantDatabaseTransaction(this.database, actor.tenantId, async (transaction) => {
-      const agent = await transaction.user.findFirst({
-        where: {
-          id: actor.userId,
-          tenantId: actor.tenantId,
-          role: 'AGENT',
-          isActive: true,
-        },
-        select: {
-          id: true,
-          displayName: true,
-          extension: true,
-          stateLogs: {
-            select: {
-              state: true,
-              startedAt: true,
-              reasonCode: true,
-              reason: true,
-              actorUserId: true,
-            },
-            orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
-            take: 1,
+    let dialed: string | null | undefined;
+    const snapshot = await withTenantDatabaseTransaction(
+      this.database,
+      actor.tenantId,
+      async (transaction) => {
+        const agent = await transaction.user.findFirst({
+          where: {
+            id: actor.userId,
+            tenantId: actor.tenantId,
+            role: 'AGENT',
+            isActive: true,
           },
-        },
-      });
-      if (!agent) throw new NotFoundException();
-      const latestState = agent.stateLogs[0];
-      const changedBy = stateChangedBy(latestState, actor.userId);
-      const supervisor =
-        changedBy === 'SUPERVISOR' && latestState?.actorUserId
-          ? await transaction.user.findFirst({
-              where: { id: latestState.actorUserId, tenantId: actor.tenantId },
-              select: { displayName: true },
-            })
-          : null;
-      const afterWork = await transaction.agentAfterWorkState.findUnique({
-        where: { tenantId_userId: { tenantId: actor.tenantId, userId: actor.userId } },
-        select: { reasonCode: true },
-      });
+          select: {
+            id: true,
+            displayName: true,
+            extension: true,
+            stateLogs: {
+              select: {
+                state: true,
+                startedAt: true,
+                reasonCode: true,
+                reason: true,
+                actorUserId: true,
+              },
+              orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+              take: 1,
+            },
+          },
+        });
+        if (!agent) throw new NotFoundException();
+        const latestState = agent.stateLogs[0];
+        const changedBy = stateChangedBy(latestState, actor.userId);
+        const supervisor =
+          changedBy === 'SUPERVISOR' && latestState?.actorUserId
+            ? await transaction.user.findFirst({
+                where: { id: latestState.actorUserId, tenantId: actor.tenantId },
+                select: { displayName: true },
+              })
+            : null;
+        const afterWork = await transaction.agentAfterWorkState.findUnique({
+          where: { tenantId_userId: { tenantId: actor.tenantId, userId: actor.userId } },
+          select: { reasonCode: true },
+        });
 
-      const interaction = await transaction.interaction.findFirst({
-        where: {
-          tenantId: actor.tenantId,
-          agentId: actor.userId,
-          // #1044 chats are listed by the web chat API; this is the single call in hand
-          channel: 'VOICE',
-          state: { in: ['ASSIGNED', 'ACTIVE', 'WRAPUP'] },
-        },
-        select: {
-          id: true,
-          state: true,
-          direction: true,
-          voiceWrapupPolicy: true,
-          metadata: true,
-          offerExpiresAt: true,
-          answeredAt: true,
-          endedAt: true,
-          queue: { select: { id: true, name: true } },
-          events: { select: { id: true }, orderBy: { id: 'desc' }, take: 1 },
-        },
-        orderBy: [{ assignedAt: 'desc' }, { id: 'asc' }],
-      });
+        const interaction = await transaction.interaction.findFirst({
+          where: {
+            tenantId: actor.tenantId,
+            agentId: actor.userId,
+            // #1044 chats are listed by the web chat API; this is the single call in hand
+            channel: 'VOICE',
+            state: { in: ['ASSIGNED', 'ACTIVE', 'WRAPUP'] },
+          },
+          select: {
+            id: true,
+            state: true,
+            direction: true,
+            voiceWrapupPolicy: true,
+            contactId: true,
+            metadata: true,
+            offerExpiresAt: true,
+            answeredAt: true,
+            endedAt: true,
+            queue: { select: { id: true, name: true } },
+            events: { select: { id: true }, orderBy: { id: 'desc' }, take: 1 },
+          },
+          orderBy: [{ assignedAt: 'desc' }, { id: 'asc' }],
+        });
 
-      return {
-        capabilities: {
-          voiceWrapupV1: 1,
-          // #938 the server supports Not Ready + reason, Offline and the after-work state (#937) — the Workspace opens the state picker
-          agentStatusV1: 1,
-          ...(this.customerAvailable ? { workCustomerV1: 1 } : {}),
-          // #1044 the deployment has web chat on — the Workspace lists and answers chats
-          ...(this.chatChannels.length ? { webchatV1: 1 } : {}),
-          // #1061 the deployment has agent callbacks on — the Workspace schedules and dials them
-          ...(this.callbacksAvailable ? { agentCallbacksV1: 1 } : {}),
-          // #1073 the deployment has WFM scheduling on — the Workspace shows the Agent's own shifts
-          ...(this.myShiftsAvailable ? { wfmMyShiftsV1: 1 } : {}),
-          // #1086 the deployment has preview dialing on — the Workspace takes and calls campaign records
-          ...(this.outboundPreviewAvailable ? { outboundPreviewV1: 1 } : {}),
-        },
-        agent: {
-          id: agent.id,
-          displayName: agent.displayName,
-          extension: agent.extension,
-          state: latestState?.state ?? 'OFFLINE',
-          // #937 time in the state, the Not Ready reason and who changed it (Supervisor forced = the name and reason entered)
-          stateSince: latestState?.startedAt.toISOString() ?? null,
-          reasonCode: latestState?.reasonCode ?? null,
-          changedBy,
-          ...(changedBy === 'SUPERVISOR'
+        if (interaction) dialed = dialedContact(interaction.metadata, interaction.contactId);
+        return {
+          capabilities: {
+            voiceWrapupV1: 1,
+            // #938 the server supports Not Ready + reason, Offline and the after-work state (#937) — the Workspace opens the state picker
+            agentStatusV1: 1,
+            ...(this.customerAvailable ? { workCustomerV1: 1 } : {}),
+            // #1044 the deployment has web chat on — the Workspace lists and answers chats
+            ...(this.chatChannels.length ? { webchatV1: 1 } : {}),
+            // #1061 the deployment has agent callbacks on — the Workspace schedules and dials them
+            ...(this.callbacksAvailable ? { agentCallbacksV1: 1 } : {}),
+            // #1073 the deployment has WFM scheduling on — the Workspace shows the Agent's own shifts
+            ...(this.myShiftsAvailable ? { wfmMyShiftsV1: 1 } : {}),
+            // #1086 the deployment has preview dialing on — the Workspace takes and calls campaign records
+            ...(this.outboundPreviewAvailable ? { outboundPreviewV1: 1 } : {}),
+          },
+          agent: {
+            id: agent.id,
+            displayName: agent.displayName,
+            extension: agent.extension,
+            state: latestState?.state ?? 'OFFLINE',
+            // #937 time in the state, the Not Ready reason and who changed it (Supervisor forced = the name and reason entered)
+            stateSince: latestState?.startedAt.toISOString() ?? null,
+            reasonCode: latestState?.reasonCode ?? null,
+            changedBy,
+            ...(changedBy === 'SUPERVISOR'
+              ? {
+                  changedByName: supervisor?.displayName ?? null,
+                  changeNote: latestState?.reason ?? null,
+                }
+              : {}),
+            afterWork: afterWork
+              ? { state: 'BREAK' as const, reasonCode: afterWork.reasonCode }
+              : { state: 'AVAILABLE' as const },
+          },
+          interaction: interaction
             ? {
-                changedByName: supervisor?.displayName ?? null,
-                changeNote: latestState?.reason ?? null,
+                id: interaction.id,
+                state: interaction.state,
+                direction: interaction.direction,
+                voiceWrapupPolicy: interaction.voiceWrapupPolicy,
+                version: (interaction.events[0]?.id ?? 0n).toString(),
+                caller: callerFrom(interaction.metadata),
+                callback: isCallback(interaction.metadata),
+                queue: interaction.queue,
+                offerExpiresAt: interaction.offerExpiresAt?.toISOString() ?? null,
+                answeredAt: interaction.answeredAt?.toISOString() ?? null,
+                endedAt: interaction.endedAt?.toISOString() ?? null,
               }
-            : {}),
-          afterWork: afterWork
-            ? { state: 'BREAK' as const, reasonCode: afterWork.reasonCode }
-            : { state: 'AVAILABLE' as const },
-        },
-        interaction: interaction
-          ? {
-              id: interaction.id,
-              state: interaction.state,
-              direction: interaction.direction,
-              voiceWrapupPolicy: interaction.voiceWrapupPolicy,
-              version: (interaction.events[0]?.id ?? 0n).toString(),
-              caller: callerFrom(interaction.metadata),
-              callback: isCallback(interaction.metadata),
-              queue: interaction.queue,
-              offerExpiresAt: interaction.offerExpiresAt?.toISOString() ?? null,
-              answeredAt: interaction.answeredAt?.toISOString() ?? null,
-              endedAt: interaction.endedAt?.toISOString() ?? null,
-            }
-          : null,
-      };
-    });
+            : null,
+        };
+      },
+    );
+    // the number of a customer the team may not see stays hidden, as in the list the call was made from
+    if (snapshot.interaction && dialed !== undefined && !(await this.seesCustomer(actor, dialed)))
+      return { ...snapshot, interaction: { ...snapshot.interaction, caller: null } };
+    return snapshot;
+  }
+
+  /** its own transaction: failing to check hides the customer but never fails the snapshot */
+  private async seesCustomer(
+    actor: { tenantId: string; userId: string },
+    contactId: string | null,
+  ): Promise<boolean> {
+    if (!contactId) return false;
+    const agent = { tenantId: actor.tenantId, userId: actor.userId };
+    try {
+      return await withTenantDatabaseTransaction(this.database, actor.tenantId, (transaction) =>
+        agentSeesCustomer(transaction, this.customerAccess, agent, contactId),
+      );
+    } catch (error) {
+      logger.warn({
+        event: 'agent_snapshot.customer_unavailable',
+        name: error instanceof Error ? error.name : typeof error,
+      });
+      return false;
+    }
   }
 
   @Post('availability')
