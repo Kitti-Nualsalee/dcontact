@@ -532,7 +532,6 @@ test('SIP lost during a call re-registers only after the call ends', async () =>
 test('the Hub coming back during a call never re-registers under it; it does once the call ends', async () => {
   const hub = await FakeHub.start();
   const sip = new FakeSip();
-  const retries: (() => void)[] = [];
   const device = new DeviceClient({
     hubUrl: hub.url,
     accessToken: async () => 'token',
@@ -542,16 +541,6 @@ test('the Hub coming back during a call never re-registers under it; it does onc
     microphone: async () => 'READY',
     openSocket,
     backoffMs: [20],
-    timers: {
-      setTimeout: (fn, ms) => {
-        // the SIP retry after the call is 5 s: keep it to run by hand
-        if (ms === 5_000) return retries.push(fn);
-        return setTimeout(fn, ms);
-      },
-      clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
-      setInterval: (fn, ms) => setInterval(fn, ms),
-      clearInterval: (handle) => clearInterval(handle as NodeJS.Timeout),
-    },
   });
   const count = (call: string) => sip.calls.filter((item) => item === call).length;
   const receive = (message: unknown) =>
@@ -573,8 +562,6 @@ test('the Hub coming back during a call never re-registers under it; it does onc
     assert.equal(count('register'), 1);
     assert.equal(device.snapshot().call, 'ACTIVE');
     device.sipEnded();
-    assert.equal(retries.length, 1);
-    retries[0]!();
     assert.equal(device.snapshot().sip, 'REGISTERING');
   } finally {
     await device.stop();

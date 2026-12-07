@@ -153,6 +153,8 @@ export class MobileSipTransport implements SipPort {
     const session = this.required();
     if (session.state === SessionState.Established) {
       await this.reconnect();
+      // it ended meanwhile (the far end, or the media watch): nothing left to hang up
+      if (session.state !== SessionState.Established) return;
       // sip.js ends the call here even when the BYE cannot be sent
       await session.bye();
     } else {
@@ -214,7 +216,7 @@ export class MobileSipTransport implements SipPort {
     });
     const identity = invitation.remoteIdentity;
     // withheld: no number to show or keep in the call history
-    const user = identity.uri.user === 'anonymous' ? undefined : identity.uri.user;
+    const user = /^anonymous$/i.test(identity.uri.user ?? '') ? undefined : identity.uri.user;
     const number = cleanPeerText(user, 32) ?? '';
     // many trunks repeat the number as the display name: show it once
     const name = cleanPeerText(identity.displayName);

@@ -177,9 +177,9 @@ async function start(): Promise<void> {
   const createWindow = () => {
     window = new BrowserWindow({
       width: 360,
-      height: 640,
+      height: 660,
       minWidth: 320,
-      minHeight: 560,
+      minHeight: 620,
       // the page background, so the window does not flash white before the page paints
       backgroundColor: WINDOW_BACKGROUND[storage.appSettings().theme],
       show: false,

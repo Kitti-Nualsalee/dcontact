@@ -135,6 +135,8 @@ export class SipJsTransport implements SipPort {
     const session = this.required();
     if (session.state === SessionState.Established) {
       await this.reconnect();
+      // it ended meanwhile (the far end, or the media watch): nothing left to hang up
+      if (session.state !== SessionState.Established) return;
       // sip.js ends the call here even when the BYE cannot be sent
       await session.bye();
     } else {
@@ -160,13 +162,21 @@ export class SipJsTransport implements SipPort {
     const sender = this.audioSender();
     if (!inputChanged || !sender?.track) return;
     const [track] = (await openMicrophone(choice.input)).getAudioTracks();
+    if (!track) return;
     const current = sender.track;
-    if (!track || !current) return;
-    track.enabled = current.enabled;
-    await sender.replaceTrack(track);
-    // a mute while the new microphone opened must hold
-    track.enabled = current.enabled;
-    current.stop();
+    try {
+      // the call ended, or another microphone was picked, while this one opened
+      if (this.audioSender() !== sender || !current || this.audio.input !== choice.input)
+        throw new Error('microphone no longer wanted');
+      track.enabled = current.enabled;
+      await sender.replaceTrack(track);
+      // a mute while the track was replaced must hold
+      track.enabled = current.enabled;
+      current.stop();
+    } catch (error) {
+      track.stop();
+      throw error;
+    }
   }
 
   setMuted(muted: boolean): void {
@@ -210,7 +220,7 @@ export class SipJsTransport implements SipPort {
     });
     const identity = invitation.remoteIdentity;
     // withheld: there is no number to show
-    const user = identity.uri.user === 'anonymous' ? undefined : identity.uri.user;
+    const user = /^anonymous$/i.test(identity.uri.user ?? '') ? undefined : identity.uri.user;
     const number = cleanPeerText(user, 32) ?? '';
     const name = cleanPeerText(identity.displayName);
     const hidden = !number || /^anonymous$/i.test(name ?? '');

@@ -1,8 +1,13 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Switch } from '@d-contact/ui-react';
 import type { DeviceSnapshot } from '@d-contact/device-protocol/client';
-import { formatDuration, isMissed, type CallRecord } from '@d-contact/device-protocol/call-log';
+import {
+  formatDuration,
+  isMissed,
+  isToday,
+  type CallRecord,
+} from '@d-contact/device-protocol/call-log';
 import type { AppSettings, BootInfo, SessionUser } from '../shared/bridge';
 import { AudioDevices } from './audio-devices';
 import { CallScreen } from './call-screen';
@@ -22,7 +27,7 @@ function spokenShortcut(label: string): string {
     .trim();
 }
 
-const BADGE: Record<Tone, IconName> = { ok: 'check', warn: 'wait', bad: 'alert', idle: 'wait' };
+const BADGE: Record<Tone, IconName> = { ok: 'check', warn: 'wait', bad: 'alert', idle: 'idle' };
 
 /** the D-Contact mark inside a ring that takes the colour of the phone's state */
 function StatusMark(props: { tone?: Tone }) {
@@ -54,17 +59,20 @@ function Welcome(props: { title: string; children: ReactNode; footer?: ReactNode
 function LanguageChoice(props: { settings: AppSettings }) {
   const { t } = useTranslation();
   return (
-    <div className="dpd-choice" role="group" aria-label={t('settings.language')}>
-      {(['th', 'en'] as const).map((locale) => (
-        <button
-          type="button"
-          key={locale}
-          aria-pressed={props.settings.locale === locale}
-          onClick={() => void bridge.updateSettings({ locale })}
-        >
-          <span lang={locale}>{t(`languages.${locale}`)}</span>
-        </button>
-      ))}
+    <div className="dpd-field" role="group" aria-labelledby="dpd-language">
+      <span id="dpd-language">{t('settings.language')}</span>
+      <div className="dpd-choice">
+        {(['th', 'en'] as const).map((locale) => (
+          <button
+            type="button"
+            key={locale}
+            aria-pressed={props.settings.locale === locale}
+            onClick={() => void bridge.updateSettings({ locale })}
+          >
+            <span lang={locale}>{t(`languages.${locale}`)}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -72,18 +80,21 @@ function LanguageChoice(props: { settings: AppSettings }) {
 function ThemeChoice(props: { settings: AppSettings }) {
   const { t } = useTranslation();
   return (
-    <div className="dpd-choice" role="group" aria-label={t('settings.theme')}>
-      {(['dark', 'light'] as const).map((theme) => (
-        <button
-          type="button"
-          key={theme}
-          aria-pressed={props.settings.theme === theme}
-          onClick={() => void bridge.updateSettings({ theme })}
-        >
-          <Icon name={theme === 'dark' ? 'moon' : 'sun'} size={18} />
-          <span>{t(`settings.${theme}`)}</span>
-        </button>
-      ))}
+    <div className="dpd-field" role="group" aria-labelledby="dpd-theme">
+      <span id="dpd-theme">{t('settings.theme')}</span>
+      <div className="dpd-choice">
+        {(['dark', 'light'] as const).map((theme) => (
+          <button
+            type="button"
+            key={theme}
+            aria-pressed={props.settings.theme === theme}
+            onClick={() => void bridge.updateSettings({ theme })}
+          >
+            <Icon name={theme === 'dark' ? 'moon' : 'sun'} size={18} />
+            <span>{t(`settings.${theme}`)}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -188,7 +199,7 @@ function Home(props: { device: Device; snapshot: DeviceSnapshot; deviceLabel: st
       </div>
       <ul className="dpd-parts">
         {PARTS.map(([part, icon]) => (
-          <li key={part} data-tone={tones[part]} title={t(`parts.${tones[part]}`)}>
+          <li key={part} data-tone={tones[part]}>
             <span className="dpd-part-icon">
               <Icon name={icon} />
               <span className="dpd-dot">
@@ -196,10 +207,22 @@ function Home(props: { device: Device; snapshot: DeviceSnapshot; deviceLabel: st
               </span>
             </span>
             <span>{t(`parts.${part}`)}</span>
-            <span className="dpd-visually-hidden">{t(`parts.${tones[part]}`)}</span>
+            <small>{t(`parts.${tones[part]}`)}</small>
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+function Connecting() {
+  const { t } = useTranslation();
+  return (
+    <div className="dpd-home">
+      <div className="dpd-hero">
+        <StatusMark tone="warn" />
+        <h2>{t('readiness.CONNECTING')}</h2>
+      </div>
     </div>
   );
 }
@@ -210,6 +233,11 @@ function Recents(props: { log: readonly CallRecord[] }) {
     hour: '2-digit',
     minute: '2-digit',
   });
+  const date = new Intl.DateTimeFormat(i18n.language === 'th' ? 'th-TH' : 'en-GB', {
+    day: 'numeric',
+    month: 'short',
+  });
+  const now = Date.now();
   return (
     <div className="dpd-page">
       <h2>{t('recents.title')}</h2>
@@ -235,7 +263,10 @@ function Recents(props: { log: readonly CallRecord[] }) {
                       : t(record.declined ? 'recents.declined' : 'recents.missed')}
                   </span>
                 </span>
-                <time dateTime={new Date(record.at).toISOString()}>{time.format(record.at)}</time>
+                <time dateTime={new Date(record.at).toISOString()}>
+                  {isToday(record.at, now) ? null : <>{date.format(record.at)} </>}
+                  {time.format(record.at)}
+                </time>
               </li>
             );
           })}
@@ -288,7 +319,8 @@ function Settings(props: {
             <div key={key}>
               <dt>{t(`hotkeys.${key}`)}</dt>
               <dd>
-                <kbd aria-label={spokenShortcut(boot.hotkeys[key])}>{boot.hotkeys[key]}</kbd>
+                <kbd aria-hidden="true">{boot.hotkeys[key]}</kbd>
+                <span className="dpd-visually-hidden">{spokenShortcut(boot.hotkeys[key])}</span>
               </dd>
             </div>
           ))}
@@ -328,55 +360,81 @@ function Phone(props: {
     settings,
   });
   const [view, setView] = useState<'phone' | 'recents' | 'settings'>('phone');
-  const { snapshot } = device;
-  if (!snapshot) return null;
-  if (snapshot.call !== 'IDLE')
+  const { snapshot, peer } = device;
+  const call = snapshot?.call ?? 'IDLE';
+  const currentTab = useRef<HTMLButtonElement>(null);
+  const previousCall = useRef(call);
+  useEffect(() => {
+    // the call screen took the focus with it
+    if (previousCall.current !== 'IDLE' && call === 'IDLE') currentTab.current?.focus();
+    previousCall.current = call;
+  }, [call]);
+  // stays mounted while the screens change, so a screen reader hears the call begin
+  const announcement = (
+    <p className="dpd-visually-hidden" role="status">
+      {call === 'IDLE'
+        ? ''
+        : `${t(`call.${call}`)} ${peer?.name || peer?.number || t('call.unknown')}`}
+    </p>
+  );
+  if (snapshot && snapshot.call !== 'IDLE')
     return (
-      <CallScreen
-        device={device}
-        call={snapshot.call}
-        muted={snapshot.muted}
-        peer={device.peer}
-        settings={settings}
-      />
+      <>
+        {announcement}
+        <CallScreen
+          device={device}
+          call={snapshot.call}
+          muted={snapshot.muted}
+          peer={device.peer}
+          settings={settings}
+        />
+      </>
     );
   return (
-    <div className="dpd-app">
-      <header className="dpd-header">
-        <img src="./icon-192.png" width="32" height="32" alt="" />
-        <h1>{t('app.title')}</h1>
-        <p title={user.name}>{user.name}</p>
-      </header>
-      <main className="dpd-main">
-        {view === 'phone' ? (
-          <Home device={device} snapshot={snapshot} deviceLabel={boot.deviceLabel} />
-        ) : view === 'recents' ? (
-          <Recents log={device.log} />
-        ) : (
-          <Settings
-            boot={boot}
-            user={user}
-            settings={settings}
-            onSignOut={() => void device.signOut()}
-          />
-        )}
-      </main>
-      <nav className="dpd-nav" aria-label={t('nav.label')}>
-        {VIEWS.map(([name, icon]) => (
-          <button
-            type="button"
-            key={name}
-            aria-current={view === name ? 'page' : undefined}
-            onClick={() => setView(name)}
-          >
-            <span className="dpd-nav-icon">
-              <Icon name={icon} size={22} />
-            </span>
-            <span>{t(`nav.${name}`)}</span>
-          </button>
-        ))}
-      </nav>
-    </div>
+    <>
+      {announcement}
+      <div className="dpd-app">
+        <header className="dpd-header">
+          <img src="./icon-192.png" width="32" height="32" alt="" />
+          <h1>{t('app.title')}</h1>
+          <p title={user.name}>{user.name}</p>
+        </header>
+        <main className="dpd-main">
+          {view === 'phone' ? (
+            snapshot ? (
+              <Home device={device} snapshot={snapshot} deviceLabel={boot.deviceLabel} />
+            ) : (
+              <Connecting />
+            )
+          ) : view === 'recents' ? (
+            <Recents log={device.log} />
+          ) : (
+            <Settings
+              boot={boot}
+              user={user}
+              settings={settings}
+              onSignOut={() => void device.signOut()}
+            />
+          )}
+        </main>
+        <nav className="dpd-nav" aria-label={t('nav.label')}>
+          {VIEWS.map(([name, icon]) => (
+            <button
+              type="button"
+              key={name}
+              ref={view === name ? currentTab : undefined}
+              aria-current={view === name ? 'page' : undefined}
+              onClick={() => setView(name)}
+            >
+              <span className="dpd-nav-icon">
+                <Icon name={icon} size={22} />
+              </span>
+              <span>{t(`nav.${name}`)}</span>
+            </button>
+          ))}
+        </nav>
+      </div>
+    </>
   );
 }
 

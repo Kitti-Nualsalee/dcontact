@@ -1,5 +1,5 @@
 /** Incoming call and call in progress: the caller, round icon buttons, the keypad and the audio devices. */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@d-contact/ui-react';
 import { formatDuration, type CallPeer } from '@d-contact/device-protocol/call-log';
@@ -29,11 +29,13 @@ function RoundButton(props: {
   kind?: 'accept' | 'decline';
   pressed?: boolean;
   expanded?: boolean;
+  buttonRef?: Ref<HTMLButtonElement>;
   onPress(): void;
 }) {
   return (
     <button
       type="button"
+      ref={props.buttonRef}
       className="dpd-round"
       data-kind={props.kind}
       aria-pressed={props.pressed}
@@ -115,6 +117,13 @@ export function CallScreen(props: {
   const elapsed = useElapsed(call === 'ACTIVE');
   const name = peer?.name || peer?.number || t('call.unknown');
   const number = peer?.name ? peer.number : undefined;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const mute = useRef<HTMLButtonElement>(null);
+  // not on Answer: a Space meant for something else must not take the call
+  useEffect(() => {
+    if (call === 'RINGING') heading.current?.focus();
+    else mute.current?.focus();
+  }, [call]);
   const toggle = (value: 'keypad' | 'audio') =>
     setPanel((current) => (current === value ? undefined : value));
   const noticeText = device.notice && t(`call.failed.${device.notice}`, { defaultValue: '' });
@@ -130,24 +139,28 @@ export function CallScreen(props: {
 
   return (
     <main className="dpd-call" data-call={call} data-panel={call === 'ACTIVE' ? panel : undefined}>
-      <div className="dpd-caller">
-        <p className="dpd-call-state">
-          {/* only the state is announced; the timer ticks every second and stays out of the live region */}
-          <span role="status">{t(`call.${call}`)}</span>
-          {call === 'ACTIVE' ? (
-            <span className="dpd-timer" role="timer">
-              {formatDuration(elapsed)}
-            </span>
-          ) : null}
-        </p>
-        <span className="dpd-avatar">
-          <Icon name="person" size={44} />
-        </span>
-        <h1>{name}</h1>
-        {number ? <p className="dpd-number">{number}</p> : null}
-      </div>
+      <div className="dpd-call-body">
+        <div className="dpd-caller">
+          <p className="dpd-call-state">
+            {/* announced by the live region in app.tsx; the timer stays out of it */}
+            <span>{t(`call.${call}`)}</span>
+            {call === 'ACTIVE' ? (
+              <span className="dpd-timer" role="timer">
+                {formatDuration(elapsed)}
+              </span>
+            ) : null}
+          </p>
+          <span className="dpd-avatar">
+            <Icon name="person" size={44} />
+          </span>
+          <h1 ref={heading} tabIndex={-1} title={name}>
+            {name}
+          </h1>
+          {number ? <p className="dpd-number">{number}</p> : null}
+        </div>
 
-      {body}
+        {body}
+      </div>
 
       <div className="dpd-call-notes">
         {call === 'ACTIVE' && props.muted ? (
@@ -190,6 +203,7 @@ export function CallScreen(props: {
           <div className="dpd-call-actions">
             <RoundButton
               icon={props.muted ? 'micOff' : 'mic'}
+              buttonRef={mute}
               caption={t('call.mute')}
               pressed={props.muted}
               onPress={() => void device.run('mute')}

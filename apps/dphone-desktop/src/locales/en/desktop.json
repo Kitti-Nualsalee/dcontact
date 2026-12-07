@@ -34,16 +34,16 @@
     "stop": {
       "SIGNED_OUT": "Not signed in",
       "AUTH": "Your sign-in expired. Sign in again to keep taking calls.",
-      "FORBIDDEN": "This account has no agent role, so it can't take calls with D-Phone. Contact your administrator.",
+      "FORBIDDEN": "This account has no agent role, so it can't take calls with D‑Phone. Contact your administrator.",
       "REVOKED": "This device was revoked. Register it as a new device to keep using it.",
       "REPLACED": "This device connected from somewhere else. Select Connect again to use it here.",
-      "UNSUPPORTED": "This D-Phone version is too old. Install the new version from your administrator."
+      "UNSUPPORTED": "This D‑Phone version is too old. Install the new version from your administrator."
     },
     "signInAgain": "Sign in again",
     "registerAgain": "Register as a new device"
   },
   "mic": {
-    "DENIED": "The system has not allowed D-Phone to use the microphone",
+    "DENIED": "The system has not allowed D‑Phone to use the microphone",
     "MISSING": "No microphone found. Connect a headset and check again.",
     "openSettings": "Open microphone settings",
     "check": "Check again"
@@ -135,9 +135,9 @@
     "READY": "Ready for calls"
   },
   "hint": {
-    "CONNECTING": "D-Phone connects by itself",
-    "NOT_ATTACHED": "Select \"{{label}}\" under My D-Phone in Workspace",
-    "SIP_FAILED": "D-Phone will retry",
+    "CONNECTING": "D‑Phone connects by itself",
+    "NOT_ATTACHED": "Select \"{{label}}\" under My D‑Phone in Workspace",
+    "SIP_FAILED": "D‑Phone will retry",
     "READY": "Calls ring on this computer"
   },
   "nav": {
@@ -151,10 +151,10 @@
     "workspace": "Workspace",
     "line": "Line",
     "mic": "Mic",
-    "ok": "ready",
-    "warn": "waiting",
-    "bad": "has a problem",
-    "idle": "not in use"
+    "ok": "Ready",
+    "warn": "Waiting",
+    "bad": "Problem",
+    "idle": "Not in use"
   },
   "recents": {
     "title": "Recent calls",

@@ -57,6 +57,7 @@ const ICONS = {
   signOut: <path d="M14 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h8M10 12h11M17 8l4 4-4 4" />,
   check: <path d="m5 12 4.5 4.5L19 7" />,
   alert: <path d="M12 5v8M12 18v.5" />,
+  idle: <path d="M6 12h12" />,
   wait: <path d="M12 6v6l4 2" />,
   incoming: <path d="M17 7 7 17M15 17H7V9" />,
   missed: <path d="M3 6l6 6 4-4 6 6M19 9v5h-5" />,

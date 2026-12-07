@@ -196,7 +196,6 @@ export class DeviceClient {
       socket.close(1000);
     }
     this.leaseId = null;
-    this.sipRetryAfterCall = false;
     this.clearPendingCredentials();
     await this.enqueueSip(() => this.releaseSip());
     this.update({ connection: 'STOPPED', stopReason: reason, attached: false });
@@ -421,7 +420,6 @@ export class DeviceClient {
     this.update({ attached: leaseId !== null });
     this.clearSipRetry();
     if (leaseId === null) {
-      this.sipRetryAfterCall = false;
       this.clearPendingCredentials();
       this.enqueueSip(() => this.releaseSip());
       return;
@@ -467,6 +465,8 @@ export class DeviceClient {
     // answered while the credentials were on their way
     if (this.state.call === 'ACTIVE') {
       this.sipRetryAfterCall = true;
+      this.update({ sip: 'FAILED', sipError: 'CALL_IN_PROGRESS' });
+      this.sendStatus();
       return;
     }
     try {
@@ -485,6 +485,7 @@ export class DeviceClient {
   }
 
   private async releaseSip(): Promise<void> {
+    this.sipRetryAfterCall = false;
     this.clearSipRetry();
     if (this.sipLeaseId === null) {
       this.update({ sip: 'UNREGISTERED', sipError: undefined });
@@ -500,7 +501,8 @@ export class DeviceClient {
     if (!this.sipRetryAfterCall) return;
     this.sipRetryAfterCall = false;
     this.sipAttempt = 0;
-    this.scheduleSipRetry();
+    // offline: the next welcome registers
+    if (this.running && this.state.connection === 'ONLINE') this.requestCredentials();
   }
 
   private scheduleSipRetry(): void {

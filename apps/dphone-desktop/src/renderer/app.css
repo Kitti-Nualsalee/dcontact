@@ -11,7 +11,6 @@ body,
 
 body {
   margin: 0;
-  min-width: 320px;
   background: var(--dc-surface-page);
   color: var(--dc-text-primary);
   font-family: var(--dc-font-sans);
@@ -61,6 +60,7 @@ button {
 }
 
 .dpd-main {
+  position: relative;
   overflow-y: auto;
 }
 
@@ -234,6 +234,11 @@ button {
   color: var(--dc-surface-page);
 }
 
+.dpd-parts small {
+  font-size: var(--dc-text-2xs);
+  text-align: center;
+}
+
 .dpd-dot svg,
 .dpd-mark-badge svg {
   stroke-width: 3;
@@ -243,9 +248,23 @@ button {
 .dpd-call {
   display: flex;
   flex-direction: column;
-  gap: var(--dc-space-7);
-  min-height: 100%;
-  padding: var(--dc-space-8) var(--dc-space-6);
+  gap: var(--dc-space-6);
+  height: 100%;
+  padding: var(--dc-space-6);
+}
+
+/* the caller and the panel scroll; the buttons below always stay on screen */
+.dpd-call-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.dpd-call-actions,
+.dpd-call-notes {
+  flex: none;
 }
 
 .dpd-caller {
@@ -261,7 +280,12 @@ button {
   max-width: 100%;
   font-size: var(--dc-text-metric);
   line-height: var(--dc-leading-snug);
+  overflow: hidden;
   overflow-wrap: anywhere;
+  outline: none;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .dpd-number {
@@ -330,11 +354,6 @@ button {
 
 [data-panel] .dpd-number {
   font-size: var(--dc-text-sm);
-}
-
-[data-panel].dpd-call {
-  gap: var(--dc-space-5);
-  padding-block: var(--dc-space-6);
 }
 
 .dpd-call-panel,
@@ -551,8 +570,16 @@ button {
   grid-auto-flow: column;
   gap: var(--dc-space-2);
   padding: var(--dc-space-2);
+  border: 1px solid var(--dc-border-subtle);
   border-radius: var(--dc-radius-xl);
-  background: var(--dc-surface-sunken);
+  background: var(--dc-surface-raised);
+}
+
+.dpd-field {
+  display: grid;
+  gap: var(--dc-space-2);
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
 }
 
 .dpd-choice button {
@@ -623,6 +650,58 @@ button {
   justify-items: center;
   gap: var(--dc-space-3);
   color: var(--dpd-warn-text);
+}
+
+/* small windows: shrink what is large so nothing has to scroll */
+@media (max-height: 590px) {
+  .dpd-mark {
+    width: 136px;
+    height: 136px;
+  }
+
+  .dpd-mark img {
+    width: 76px;
+    height: 76px;
+  }
+
+  .dpd-mark-badge {
+    right: 4px;
+    bottom: 4px;
+  }
+
+  .dpd-hero {
+    gap: var(--dc-space-5);
+  }
+
+  .dpd-home,
+  .dpd-welcome {
+    gap: var(--dc-space-5);
+    padding-block: var(--dc-space-4);
+  }
+
+  .dpd-call {
+    gap: var(--dc-space-4);
+  }
+
+  .dpd-avatar {
+    width: 80px;
+    height: 80px;
+    margin-block: var(--dc-space-4);
+  }
+
+  .dpd-round-face,
+  .dpd-round[data-kind] .dpd-round-face {
+    width: 52px;
+    height: 52px;
+  }
+
+  .dpd-keys button {
+    height: 40px;
+  }
+
+  .dpd-keys {
+    row-gap: var(--dc-space-3);
+  }
 }
 
 @media (forced-colors: active) {
