@@ -494,7 +494,9 @@ for (const kind of ['image', 'pdf'] as const) {
           'base64',
         )
       : Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n');
+    const sentAt = Date.now();
     let failing = true;
+    const later: Record<string, unknown>[] = [];
     await page.route('**/api/v1/internal-chat/**', (route) => {
       const url = new URL(route.request().url());
       if (url.pathname.endsWith('/unread'))
@@ -510,9 +512,10 @@ for (const kind of ['image', 'pdf'] as const) {
                 id: 'm1',
                 body: 'See the plan',
                 senderId: 'agent-1000',
-                createdAt: new Date().toISOString(),
+                createdAt: new Date(sentAt).toISOString(),
                 attachments: [file, office],
               },
+              ...later,
             ],
           },
         });
@@ -546,6 +549,11 @@ for (const kind of ['image', 'pdf'] as const) {
     await expect(
       page.getByText(th('workspace:internalChat.previewFailed', { name: file.fileName })),
     ).toBeVisible();
+    await expect(
+      page
+        .locator('.internal-chat-preview')
+        .getByRole('button', { name: th('workspace:internalChat.retry') }),
+    ).toBeInViewport({ ratio: 0.99 });
     failing = false;
     await page
       .locator('.internal-chat-preview')
@@ -555,6 +563,11 @@ for (const kind of ['image', 'pdf'] as const) {
       isImage ? 'img.internal-chat-preview-image' : 'iframe.internal-chat-preview-document',
     );
     await expect(shown).toBeVisible();
+    // the preview and the button that hides it fit in the message pane together
+    await expect(shown).toBeInViewport({ ratio: 0.99 });
+    await expect(named('workspace:internalChat.hidePreviewFile', file.fileName)).toBeInViewport({
+      ratio: 0.99,
+    });
     await expect(shown).toHaveAttribute('src', /^blob:/);
     if (isImage)
       await expect
@@ -568,5 +581,14 @@ for (const kind of ['image', 'pdf'] as const) {
     expect(refused).toEqual([]);
     await named('workspace:internalChat.hidePreviewFile', file.fileName).click();
     await expect(shown).toHaveCount(0);
+    // with the preview closed, the conversation follows new messages again
+    for (let index = 0; index < 20; index += 1)
+      later.push({
+        id: `later-${index}`,
+        body: `Later message ${index}`,
+        senderId: 'agent-1000',
+        createdAt: new Date(sentAt + 1 + index).toISOString(),
+      });
+    await expect(page.getByText('Later message 19')).toBeInViewport({ timeout: 8_000 });
   });
 }

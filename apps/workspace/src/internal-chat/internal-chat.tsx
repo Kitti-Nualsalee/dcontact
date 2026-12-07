@@ -526,6 +526,11 @@ function Conversation({
     }
   }
 
+  // closing a short conversation's preview may not scroll, so follow the latest again from where it stands
+  useLayoutEffect(() => {
+    if (previewId === null && history.current) stayAtLatest.current = isAtLatest(history.current);
+  }, [previewId]);
+
   const messages = thread?.messages;
   useReadReceipts(active, history, thread, baseUrl, accessToken, path);
   useLayoutEffect(() => {
@@ -567,7 +572,8 @@ function Conversation({
               aria-label={t('internalChat.history')}
               onScroll={(event) => {
                 const pane = event.currentTarget;
-                stayAtLatest.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 4;
+                // while a file is open, new messages must not scroll it away
+                stayAtLatest.current = previewId === null && isAtLatest(pane);
               }}
             >
               {status === 'ready' && !messages?.length && <p>{t('internalChat.empty')}</p>}
@@ -598,7 +604,6 @@ function Conversation({
                               size="sm"
                               aria-expanded={previewId === file.id}
                               onPress={() => {
-                                // reading a file: new messages must not scroll it away
                                 stayAtLatest.current = false;
                                 setPreviewId(previewId === file.id ? null : file.id);
                               }}
@@ -875,6 +880,10 @@ async function uploadProblem(error: unknown): Promise<UploadProblem> {
     if (body?.code === 'CHAT_STORAGE_QUOTA') return 'quota';
   }
   return 'failed';
+}
+
+function isAtLatest(pane: HTMLElement) {
+  return pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 4;
 }
 
 function isDenied(error: unknown) {

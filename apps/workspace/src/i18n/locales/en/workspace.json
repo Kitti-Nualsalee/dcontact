@@ -944,6 +944,7 @@
     "previewFile": "Preview {{name}}",
     "hidePreview": "Hide preview",
     "hidePreviewFile": "Hide preview of {{name}}",
+    "previewOf": "Preview of {{name}}",
     "previewLoading": "Opening preview…",
     "previewFailed": "Couldn't preview {{name}}. Try again or download the file",
     "downloadFile": "Download {{name}}",

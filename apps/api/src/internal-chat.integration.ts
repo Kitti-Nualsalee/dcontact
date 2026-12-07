@@ -417,7 +417,7 @@ test(
       await assert.rejects(() => ownerFiles.grantFile(request(bob), direct.id), status(404));
 
       // A preview grant opens only a preview, for the two people of the DM, and is audited as one
-      const picture = await fileController.uploadFile(
+      const plan = await fileController.uploadFile(
         upload('%PDF-1.7\n%%EOF\n', 'plan.pdf'),
         'direct',
         coworker,
@@ -425,10 +425,10 @@ test(
       await fileController.send(request(alice), coworker, {
         id: randomUUID(),
         body: '',
-        attachments: [picture.id],
+        attachments: [plan.id],
       });
       await assert.rejects(
-        () => fileController.grantFile(request(coworker), picture.id, 'preview'),
+        () => fileController.grantFile(request(coworker), plan.id, 'preview'),
         status(404),
       );
       await maintainChatFiles(app, media, tenantId);
@@ -437,29 +437,48 @@ test(
         status(415),
       );
       await assert.rejects(
-        () => fileController.grantFile(request(bob), picture.id, 'preview'),
+        () => fileController.grantFile(request(bob), plan.id, 'preview'),
         status(404),
       );
       const previewGrant = new URL(
-        (await fileController.grantFile(request(coworker), picture.id, 'preview')).url,
+        (await fileController.grantFile(request(coworker), plan.id, 'preview')).url,
       );
       assert.equal(previewGrant.searchParams.get('purpose'), 'preview');
       const openPreview = (userId: string, purpose?: string) =>
         fileController.downloadFile(
           Object.assign(request(userId), { socket: { remoteAddress: '127.0.0.1' } }),
-          picture.id,
+          plan.id,
           previewGrant.searchParams.get('expires')!,
           previewGrant.searchParams.get('signature')!,
           purpose,
         );
       await assert.rejects(() => openPreview(coworker), status(404));
       await assert.rejects(() => openPreview(alice, 'preview'), status(404));
+      const downloadGrant = new URL(
+        (await fileController.grantFile(request(coworker), plan.id)).url,
+      );
+      await assert.rejects(
+        () =>
+          fileController.downloadFile(
+            request(coworker),
+            plan.id,
+            downloadGrant.searchParams.get('expires')!,
+            downloadGrant.searchParams.get('signature')!,
+            'preview',
+          ),
+        status(404),
+      );
+      for (const purpose of ['Preview', '', ['preview', 'preview']])
+        await assert.rejects(
+          async () => fileController.grantFile(request(coworker), plan.id, purpose),
+          status(400),
+        );
       const shown = await openPreview(coworker, 'preview');
       assert.equal(shown.getHeaders().type, 'application/octet-stream');
       assert.match(String(shown.getHeaders().disposition), /^attachment;/);
       shown.getStream().resume();
       const seen = await owner.internalChatAttachmentAudit.findMany({
-        where: { tenantId, attachmentId: picture.id, actorId: coworker },
+        where: { tenantId, attachmentId: plan.id, actorId: coworker },
       });
       assert.deepEqual(
         seen.map((entry) => entry.action),
@@ -467,7 +486,11 @@ test(
       );
 
       // Someone who left the team cannot open the room's files
-      const roomFile = await fileController.uploadFile(upload('Room plan'), 'team', supportTeam);
+      const roomFile = await fileController.uploadFile(
+        upload('%PDF-1.7\n%%EOF\n', 'room.pdf'),
+        'team',
+        supportTeam,
+      );
       await fileController.teamSend(request(alice), supportTeam, {
         id: randomUUID(),
         body: '',
@@ -476,6 +499,11 @@ test(
       await maintainChatFiles(app, media, tenantId);
       assert.ok((await fileController.grantFile(request(alice), roomFile.id)).url);
       await assert.rejects(() => fileController.grantFile(request(bob), roomFile.id));
+      assert.ok((await fileController.grantFile(request(alice), roomFile.id, 'preview')).url);
+      await assert.rejects(
+        () => fileController.grantFile(request(bob), roomFile.id, 'preview'),
+        status(404),
+      );
 
       // Only the scan job sets READY or REJECTED
       const staged = await fileController.uploadFile(upload('Staged'), 'direct', coworker);

@@ -186,10 +186,10 @@ export class InternalChatController {
   grantFile(
     @Req() request: AuthenticatedGatewayRequest,
     @Param('id') id: string,
-    @Query('purpose') purpose?: string,
+    @Query('purpose') purpose?: unknown,
   ) {
     const media = this.requireMedia();
-    const preview = purpose === 'preview';
+    const preview = isPreview(purpose);
     return this.run(request, async (tx, tenantId, actor) => {
       const file = await requireReadableAttachment(tx, tenantId, actor, id);
       if (preview && !canPreviewChatFile(file.contentType))
@@ -214,10 +214,10 @@ export class InternalChatController {
     @Param('id') id: string,
     @Query('expires') expires: string,
     @Query('signature') signature: string,
-    @Query('purpose') purpose?: string,
+    @Query('purpose') purpose?: unknown,
   ) {
     const media = this.requireMedia();
-    const preview = purpose === 'preview';
+    const preview = isPreview(purpose);
     const file = await this.run(request, async (tx, tenantId, actor) => {
       const subject = chatGrantSubject(tenantId, actor, id, preview);
       if (!validChatFileGrant(media, subject, Number(expires), signature))
@@ -626,6 +626,11 @@ function chatClientAddress(request: AuthenticatedGatewayRequest) {
   const forwarded = request.headers?.['x-forwarded-for'];
   const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
   return first || request.socket?.remoteAddress;
+}
+
+function isPreview(purpose: unknown) {
+  if (purpose !== undefined && purpose !== 'preview') throw new BadRequestException();
+  return purpose === 'preview';
 }
 
 async function requireReadableAttachment(

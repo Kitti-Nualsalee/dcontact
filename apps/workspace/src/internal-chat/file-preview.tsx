@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import { Button } from '@d-contact/ui-react';
 
@@ -52,10 +52,20 @@ export function FilePreview({
     };
   }, [file.id, type, attempt]);
 
-  const reveal = () => box.current?.scrollIntoView({ block: 'nearest' });
+  // The box keeps one size in every state, so one scroll on opening is enough and loading never moves the page
+  useLayoutEffect(() => {
+    box.current?.parentElement?.scrollIntoView({ block: 'nearest' });
+  }, []);
 
   return (
-    <div className="internal-chat-preview" ref={box} tabIndex={-1}>
+    <div
+      className="internal-chat-preview"
+      ref={box}
+      tabIndex={-1}
+      role="group"
+      aria-live="off"
+      aria-label={t('internalChat.previewOf', { name: file.fileName })}
+    >
       {failed ? (
         <>
           <p role="status">{t('internalChat.previewFailed', { name: file.fileName })}</p>
@@ -75,16 +85,14 @@ export function FilePreview({
       ) : type === 'application/pdf' ? (
         <iframe
           className="internal-chat-preview-document"
-          src={url}
+          src={`${url}#navpanes=0&view=FitH`}
           title={file.fileName}
-          onLoad={reveal}
         />
       ) : (
         <img
           className="internal-chat-preview-image"
           src={url}
           alt={file.fileName}
-          onLoad={reveal}
           onError={() => setFailed(true)}
         />
       )}
