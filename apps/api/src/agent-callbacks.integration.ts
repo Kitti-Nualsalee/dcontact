@@ -11,6 +11,7 @@ import {
   managedCallbackCalls,
   type CallbackGovernance,
 } from './agent-callbacks-api.js';
+import { createManagedPreviewCalls } from './outbound-preview-api.js';
 
 /** #1061 agent-scheduled callbacks against a real database; Contact Governance is a fake. */
 
@@ -592,10 +593,10 @@ test('a customer the team may not see: the dialog and the phone of the Agent get
   const f = await fixture();
   const interactionId = await f.work();
   const writer = new AgentCallbacks(application, { now: f.now });
-  const options = (visible: boolean) =>
+  const options = (visible: boolean, workId = interactionId) =>
     new AgentCallbacksController(writer, application, f.governance, async () => visible).options(
       { gatewayIdentity: f.me } as unknown as Parameters<AgentCallbacksController['options']>[0],
-      interactionId,
+      workId,
     );
   const hidden = await options(false);
   assert.equal(hidden.customerVisible, false);
@@ -609,18 +610,45 @@ test('a customer the team may not see: the dialog and the phone of the Agent get
   assert.equal(shown.contactName, 'Khun Malee');
   assert.ok(shown.numbers.some((number) => number.value === f.internal.value));
 
-  const originate = async (visible: boolean) => {
+  // a customer who called in: the number the Agent saw stays, the others are hidden
+  const call = await f.work(f.me, 'WRAPUP', f.voiceQueueId, 'VOICE');
+  await owner.interaction.update({
+    where: { id: call },
+    data: { metadata: { caller: f.external.value.replace('+66', '0') } },
+  });
+  const inbound = await options(false, call);
+  assert.equal(inbound.contactName, null);
+  assert.deepEqual(
+    new Map(inbound.numbers.map((number) => [number.identityId, number.value])),
+    new Map(
+      inbound.numbers.map(({ identityId }) => [
+        identityId,
+        identityId === f.external.id ? f.external.value : null,
+      ]),
+    ),
+  );
+
+  const originate = async (visible: boolean, kind: 'callback' | 'preview') => {
     const g = await fixture();
     const { interactionId: id } = await application.$transaction(async (transaction) => {
       await transaction.$executeRaw`SELECT set_config('app.tenant_id', ${g.tenantId}, true)`;
-      return createManagedCallbackCalls(async () => visible).start(transaction, {
+      const target = {
         tenantId: g.tenantId,
         queueId: g.voiceQueueId,
         agentId: g.me.userId,
         contactId: g.contactId,
         destination: g.internal.value,
-        callbackId: randomUUID(),
-      });
+      };
+      return kind === 'callback'
+        ? createManagedCallbackCalls(async () => visible).start(transaction, {
+            ...target,
+            callbackId: randomUUID(),
+          })
+        : createManagedPreviewCalls(async () => visible).start(transaction, {
+            ...target,
+            campaignId: randomUUID(),
+            recordId: randomUUID(),
+          });
     });
     const [command] = await owner.$queryRaw<{ payload: Record<string, unknown> }[]>`
       SELECT payload FROM voice_managed_commands WHERE interaction_id=${id}::uuid`;
@@ -628,6 +656,8 @@ test('a customer the team may not see: the dialog and the phone of the Agent get
     assert.equal((metadata as Record<string, unknown>).destinationContactId, g.contactId);
     return command!.payload.hideDestination;
   };
-  assert.equal(await originate(false), true);
-  assert.equal(await originate(true), undefined);
+  for (const kind of ['callback', 'preview'] as const) {
+    assert.equal(await originate(false, kind), true);
+    assert.equal(await originate(true, kind), undefined);
+  }
 });

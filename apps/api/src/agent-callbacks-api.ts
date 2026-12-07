@@ -170,6 +170,14 @@ export type AgentCallbackShownOptions = Omit<AgentCallbackOptions, 'numbers'> & 
   customerVisible: boolean;
 };
 
+/** the same line in national and international form (0812345678, +66812345678) */
+function sameLine(left: string, right: string): boolean {
+  const a = left.replace(/\D/g, '');
+  const b = right.replace(/\D/g, '');
+  if (!a || !b) return false;
+  return a === b || a.replace(/^0/, '66') === b || a === b.replace(/^0/, '66');
+}
+
 export type AgentCallbackListItem = Omit<AgentCallbackView, 'contactName' | 'number'> & {
   /** null when the team may no longer see this customer */
   contactName: string | null;
@@ -230,12 +238,19 @@ export class AgentCallbacksController {
         request.correlationId,
       );
       const customerVisible = visible.has(options.contactId);
+      // the number that called in is on the Agent's screen already; hiding it here could pick the wrong one
+      const caller = customerVisible
+        ? null
+        : await this.inboundCaller(actor, options.interactionId);
       return {
         ...options,
         contactName: customerVisible ? options.contactName : null,
         numbers: options.numbers.map((number) => ({
           ...number,
-          value: customerVisible ? number.value : null,
+          value:
+            customerVisible || (caller !== null && sameLine(caller, number.value))
+              ? number.value
+              : null,
         })),
         customerVisible,
       };
@@ -305,6 +320,24 @@ export class AgentCallbacksController {
     } catch (error) {
       throw callbackHttpError(error, request.correlationId);
     }
+  }
+
+  /** the number of the customer who called the Agent; null for chats and calls the system made */
+  private inboundCaller(actor: AgentCallbackActor, interactionId: string): Promise<string | null> {
+    return withTenantDatabaseTransaction(this.database, actor.tenantId, async (transaction) => {
+      const work = await transaction.interaction.findFirst({
+        where: {
+          tenantId: actor.tenantId,
+          id: interactionId,
+          agentId: actor.userId,
+          channel: 'VOICE',
+          direction: 'INBOUND',
+        },
+        select: { metadata: true },
+      });
+      const caller = (work?.metadata as { caller?: unknown } | null | undefined)?.caller;
+      return typeof caller === 'string' ? caller : null;
+    });
   }
 
   /** customers the viewer's team may see now; failing to check hides them all (fail closed) */

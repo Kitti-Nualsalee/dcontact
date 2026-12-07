@@ -197,7 +197,9 @@ export class MobileSipTransport implements SipPort {
       }
     });
     const identity = invitation.remoteIdentity;
-    const number = cleanPeerText(identity.uri.user, 32) ?? '';
+    // withheld: no number to show or keep in the call history
+    const user = identity.uri.user === 'anonymous' ? undefined : identity.uri.user;
+    const number = cleanPeerText(user, 32) ?? '';
     // many trunks repeat the number as the display name: show it once
     const name = cleanPeerText(identity.displayName);
     this.events.ringing({ number, ...(name && name !== number ? { name } : {}) });

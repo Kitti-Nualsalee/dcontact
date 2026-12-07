@@ -476,11 +476,11 @@ export const previewCustomerAccess: PreviewCustomerAccess = (transaction, team, 
   );
 
 /** the preview call runs on the managed voice runtime of apps/router; its refusals become Dialer errors */
-export const managedPreviewCalls: PreviewCallPort = {
+export const createManagedPreviewCalls = (access: CaseCustomerAccess): PreviewCallPort => ({
   async start(transaction: Prisma.TransactionClient, input) {
     const visible = await agentSeesCustomer(
       transaction,
-      customer360Access,
+      access,
       { tenantId: input.tenantId, userId: input.agentId },
       input.contactId,
     );
@@ -510,4 +510,5 @@ export const managedPreviewCalls: PreviewCallPort = {
       );
     }
   },
-};
+});
+export const managedPreviewCalls = createManagedPreviewCalls(customer360Access);
