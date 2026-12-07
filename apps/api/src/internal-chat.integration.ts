@@ -416,6 +416,56 @@ test(
       assert.ok((await ownerFiles.grantFile(request(coworker), direct.id)).url);
       await assert.rejects(() => ownerFiles.grantFile(request(bob), direct.id), status(404));
 
+      // A preview grant opens only a preview, for the two people of the DM, and is audited as one
+      const picture = await fileController.uploadFile(
+        upload('%PDF-1.7\n%%EOF\n', 'plan.pdf'),
+        'direct',
+        coworker,
+      );
+      await fileController.send(request(alice), coworker, {
+        id: randomUUID(),
+        body: '',
+        attachments: [picture.id],
+      });
+      await assert.rejects(
+        () => fileController.grantFile(request(coworker), picture.id, 'preview'),
+        status(404),
+      );
+      await maintainChatFiles(app, media, tenantId);
+      await assert.rejects(
+        () => fileController.grantFile(request(coworker), direct.id, 'preview'),
+        status(415),
+      );
+      await assert.rejects(
+        () => fileController.grantFile(request(bob), picture.id, 'preview'),
+        status(404),
+      );
+      const previewGrant = new URL(
+        (await fileController.grantFile(request(coworker), picture.id, 'preview')).url,
+      );
+      assert.equal(previewGrant.searchParams.get('purpose'), 'preview');
+      const openPreview = (userId: string, purpose?: string) =>
+        fileController.downloadFile(
+          Object.assign(request(userId), { socket: { remoteAddress: '127.0.0.1' } }),
+          picture.id,
+          previewGrant.searchParams.get('expires')!,
+          previewGrant.searchParams.get('signature')!,
+          purpose,
+        );
+      await assert.rejects(() => openPreview(coworker), status(404));
+      await assert.rejects(() => openPreview(alice, 'preview'), status(404));
+      const shown = await openPreview(coworker, 'preview');
+      assert.equal(shown.getHeaders().type, 'application/octet-stream');
+      assert.match(String(shown.getHeaders().disposition), /^attachment;/);
+      shown.getStream().resume();
+      const seen = await owner.internalChatAttachmentAudit.findMany({
+        where: { tenantId, attachmentId: picture.id, actorId: coworker },
+      });
+      assert.deepEqual(
+        seen.map((entry) => entry.action),
+        ['PREVIEW'],
+      );
+
       // Someone who left the team cannot open the room's files
       const roomFile = await fileController.uploadFile(upload('Room plan'), 'team', supportTeam);
       await fileController.teamSend(request(alice), supportTeam, {

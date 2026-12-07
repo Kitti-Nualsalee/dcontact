@@ -225,3 +225,28 @@
   flex-basis: 100%;
   margin: 0;
 }
+
+.internal-chat-preview {
+  margin-block: var(--dc-space-2);
+}
+
+.internal-chat-preview:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring-inset);
+}
+
+.internal-chat-preview-image {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: 50vh;
+  border: 1px solid var(--dc-border-default);
+  border-radius: var(--dc-radius-sm);
+}
+
+.internal-chat-preview-document {
+  display: block;
+  inline-size: 100%;
+  block-size: 50vh;
+  border: 1px solid var(--dc-border-default);
+  border-radius: var(--dc-radius-sm);
+}
