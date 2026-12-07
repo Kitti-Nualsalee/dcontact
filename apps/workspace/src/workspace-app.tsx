@@ -31,6 +31,8 @@ import {
   WebchatClosedPanel,
   WebchatClosedRows,
   WebchatOffers,
+  previewOf,
+  useVisitorName,
   WebchatRoomView,
   WebchatRows,
   WebchatWrapupPanel,
@@ -62,7 +64,16 @@ import {
 } from 'react';
 import { WrapupRuntime } from './wrapup-runtime.js';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
-import { Button, Tab, TabList, TabPanel, Tabs, toastQueue, useInShell } from '@d-contact/ui-react';
+import {
+  Button,
+  Switch,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+  toastQueue,
+  useInShell,
+} from '@d-contact/ui-react';
 import {
   AgentApiError,
   type AgentWorkspaceApi,
@@ -96,6 +107,8 @@ import { PaneIcon, PaneSplitter, usePaneWidth, type PaneIconName } from './works
 import { UtilityToolbar } from './utility-toolbar.js';
 import { devicePreferences, micConstraint } from './device-preferences.js';
 import { DeviceTestButton } from './device-test-panel.js';
+import { IncomingPopup } from './incoming/incoming-popup.js';
+import { readIncomingPopup, writeIncomingPopup } from './incoming/incoming-popup-preference.js';
 import {
   StatusGate,
   StatusSelector,
@@ -266,6 +279,7 @@ function AgentWorkspace({
     !embedded && (phoneControlMode === 'external-simulator' || deviceHubControl);
   const { t, i18n } = useTranslation('workspace');
   const { t: td } = useTranslation('dphone');
+  const visitorName = useVisitorName();
   const { locale } = useLocale();
   // embedded has no shell but uses the new shell's widget (D1.15) just the same
   const inShellFrame = useInShell();
@@ -420,6 +434,12 @@ function AgentWorkspace({
   const callbackNoticed = useRef(new Set<string>());
   // set when the Agent dials a callback: the D-Phone call that rings next is that callback and is answered for them
   const callbackAutoAnswerUntil = useRef(0);
+  const [autoAnswering, setAutoAnswering] = useState(false);
+  const [incomingPopup, setIncomingPopup] = useState(() => readIncomingPopup(() => localStorage));
+  const [deviceAccept, setDeviceAccept] = useState<{
+    interactionId: string;
+    phase: 'pending' | 'applied' | 'failed';
+  }>();
   // #1086 preview campaigns of the Agent's team: the panel reads its own data while the tab is open
   const previewApi =
     !embedded && snapshot?.capabilities?.outboundPreviewV1 === 1 ? api?.preview : undefined;
@@ -1334,11 +1354,32 @@ function AgentWorkspace({
     }
   }
 
+  /** device-hub mode: the attached D-Phone answers, so the popup sends it the command */
+  async function acceptOnDevice(interactionId: string) {
+    const devices = api?.voiceDevices;
+    if (!devices || lease.phase !== 'held') return;
+    setDeviceAccept({ interactionId, phase: 'pending' });
+    let applied = false;
+    try {
+      const result = await devices.command(lease.lease.leaseId, {
+        commandId: crypto.randomUUID(),
+        action: 'accept',
+        interactionId,
+      });
+      applied = result.outcome === 'APPLIED';
+    } catch {
+      // shown in the popup below
+    }
+    setDeviceAccept({ interactionId, phase: applied ? 'applied' : 'failed' });
+    if (applied) void refreshSnapshot();
+  }
+
   // #1061 the Agent pressed "Call" on a callback: D-Phone rings with that call, answer it for them
   useEffect(() => {
     if (dphoneState.phase !== 'RINGING' || Date.now() > callbackAutoAnswerUntil.current) return;
     callbackAutoAnswerUntil.current = 0;
-    void acceptCall();
+    setAutoAnswering(true);
+    void acceptCall().finally(() => setAutoAnswering(false));
     // only the ringing edge matters
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dphoneState.phase]);
@@ -3098,6 +3139,62 @@ function AgentWorkspace({
         )
       : null;
 
+  // the ringing call for the popup; a call the Agent dialed is answered for them and is not shown
+  const offered = snapshot?.interaction?.state === 'ASSIGNED' ? snapshot.interaction : undefined;
+  const ringingId = deviceHubControl
+    ? lease.phase === 'held' &&
+      !(deviceAccept?.phase === 'applied' && deviceAccept.interactionId === offered?.id)
+      ? offered?.id
+      : undefined
+    : !externalControl &&
+        dphoneState.phase === 'RINGING' &&
+        !autoAnswering &&
+        Date.now() > callbackAutoAnswerUntil.current
+      ? dphoneState.interactionId
+      : undefined;
+  const popupDeviceAccept =
+    deviceHubControl && deviceAccept?.interactionId === ringingId ? deviceAccept?.phase : undefined;
+  const incoming =
+    inShellFrame && incomingPopup && mediaOwner ? (
+      <IncomingPopup
+        call={
+          ringingId
+            ? {
+                id: ringingId,
+                caller: offered?.caller ?? t('offer.noNumber'),
+                queue: offered?.queue?.name ?? t('offer.unknownQueue'),
+                pending: popupDeviceAccept === 'pending',
+                error:
+                  popupDeviceAccept === 'failed'
+                    ? t('incomingPopup.acceptFailed')
+                    : !deviceHubControl && dphoneError
+                      ? t(dphoneError)
+                      : undefined,
+              }
+            : undefined
+        }
+        chats={(chatState?.offers ?? []).map((offer) => ({
+          id: offer.interactionId,
+          visitor: visitorName(offer.visitorLabel, offer.channel),
+          channel: t(offer.channel === 'LINE' ? 'layout.channelLine' : 'layout.channelWebchat'),
+          queue: offer.queueName,
+          preview: previewOf(offer.lastMessage, t as never),
+          remaining: offer.offerExpiresAt ? Math.max(0, Date.parse(offer.offerExpiresAt) - now) : 0,
+        }))}
+        onAcceptCall={() => {
+          if (!deviceHubControl) dispatch({ type: 'accept' });
+          else if (ringingId) void acceptOnDevice(ringingId);
+        }}
+        onAcceptChat={async (interactionId) => {
+          if (!(await webchat?.store.accept(interactionId))) return;
+          // the room is in the Workspace, behind the team chat page when that one is open
+          if (window.location.hash === '#chat') window.location.hash = '';
+          setChatTab('conversation');
+          setChatFocus((value) => value + 1);
+        }}
+      />
+    ) : null;
+
   // E1.14: embedded dphone — the same components and call-work logic as Workspace but no shell/detached window
   if (embedded) {
     return (
@@ -3133,6 +3230,7 @@ function AgentWorkspace({
   return (
     <div className={inShell ? 'aw-root aw-in-shell aw-v3-root' : 'aw-root aw-legacy'}>
       {chatCallBar}
+      {incoming}
       {inShell ? (
         <>
           <header className="aw-content-header">
@@ -3161,6 +3259,17 @@ function AgentWorkspace({
                   onChange={(choice) => void changeStatus(choice)}
                   onAfterWork={(afterWork) => void changeAfterWork(afterWork)}
                 />
+              ) : null}
+              {inShellFrame ? (
+                <Switch
+                  isSelected={incomingPopup}
+                  onChange={(on) => {
+                    setIncomingPopup(on);
+                    writeIncomingPopup(() => localStorage, on);
+                  }}
+                >
+                  {t('incomingPopup.setting')}
+                </Switch>
               ) : null}
               {statusStrip}
             </div>

@@ -990,5 +990,16 @@
     "fileSizeSkipped": "{{names}}: files must be between 1 byte and 20 MB",
     "fileCountSkipped": "{{names}}: up to 5 files per message",
     "check": "Check"
+  },
+  "incomingPopup": {
+    "region": "Incoming work",
+    "call": "Incoming call",
+    "chat": "New chat · {{channel}}",
+    "remaining": "{{seconds}}s left",
+    "acceptCall": "Accept call",
+    "acceptChat": "Accept chat",
+    "hide": "Hide for now",
+    "acceptFailed": "Could not answer. Try again or answer on D-Phone.",
+    "setting": "Incoming popup"
   }
 }

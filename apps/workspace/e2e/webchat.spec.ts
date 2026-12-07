@@ -405,3 +405,44 @@ test('a long channel name is cut with an ellipsis and the queue and End button s
     expect(inner.width).toBeGreaterThan(20);
   }
 });
+
+test('incoming popup: a new chat shows in the middle of the screen without taking focus and is accepted there', async ({
+  page,
+}) => {
+  await open(page);
+  const popup = page.getByRole('region', { name: th('workspace:incomingPopup.region') });
+  await expect(popup).toContainText(visitor('G7H8'));
+  const box = (await popup.boundingBox())!;
+  expect(Math.abs(box.x + box.width / 2 - 640)).toBeLessThan(2);
+  expect(Math.abs(box.y + box.height / 2 - 400)).toBeLessThan(2);
+  expect(await popup.evaluate((node) => node.contains(document.activeElement))).toBe(false);
+  expect((await new AxeBuilder({ page }).include('.aw-incoming').analyze()).violations).toEqual([]);
+  await evidence(page, 'incoming-popup-chat');
+
+  await popup.getByRole('button', { name: th('workspace:incomingPopup.acceptChat') }).click();
+  await expect(page.getByRole('log')).toContainText('Do you ship to Chiang Mai?');
+  await expect(popup).toHaveCount(0);
+});
+
+test('incoming popup: hiding it keeps the offer in the list', async ({ page }) => {
+  await open(page);
+  const popup = page.getByRole('region', { name: th('workspace:incomingPopup.region') });
+  await popup.getByRole('button', { name: th('workspace:incomingPopup.hide') }).click();
+  await expect(popup).toHaveCount(0);
+  await expect(page.getByRole('region', { name: th('workspace:chat.offer.region') })).toContainText(
+    visitor('G7H8'),
+  );
+});
+
+test('incoming popup: turned off in the header it stays off after a reload', async ({ page }) => {
+  await open(page);
+  const popup = page.getByRole('region', { name: th('workspace:incomingPopup.region') });
+  const setting = page.getByRole('switch', { name: th('workspace:incomingPopup.setting') });
+  await expect(popup).toBeVisible();
+  await page.getByText(th('workspace:incomingPopup.setting'), { exact: true }).click();
+  await expect(popup).toHaveCount(0);
+  await page.reload();
+  await expect(setting).not.toBeChecked();
+  await expect(page.getByRole('region', { name: th('workspace:chat.offer.region') })).toBeVisible();
+  await expect(popup).toHaveCount(0);
+});

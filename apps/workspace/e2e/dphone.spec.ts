@@ -40,7 +40,7 @@ const snapshot = {
   },
 };
 
-async function openWithCall(page: Page) {
+async function openRinging(page: Page) {
   await page.route('**/api/v1/me/navigation', (route) =>
     route.fulfill({ status: 200, json: navigation }),
   );
@@ -71,6 +71,11 @@ async function openWithCall(page: Page) {
     th('dphone:phase.RINGING'),
   );
   await expect(dphone.getByText('081-234-5678')).toBeVisible();
+  return dphone;
+}
+
+async function openWithCall(page: Page) {
+  const dphone = await openRinging(page);
   await dphone.getByRole('button', { name: th('dphone:accept') }).click();
   await expect(dphone.getByRole('status', { name: 'dphone' })).toHaveText(
     th('dphone:phase.ACTIVE'),
@@ -331,3 +336,23 @@ test('forced-colors: the selected size button of dphone uses the system Highligh
     highlight,
   );
 });
+
+for (const way of ['button', 'shortcut'] as const) {
+  test(`incoming popup: a ringing call is accepted with the ${way}`, async ({ page }) => {
+    const dphone = await openRinging(page);
+    const popup = page.getByRole('region', { name: th('workspace:incomingPopup.region') });
+    await expect(popup).toContainText('081-234-5678');
+    await expect(popup).toContainText('Customer Service');
+    if (process.env.WEBCHAT_EVIDENCE_DIR)
+      await page.screenshot({
+        path: `${process.env.WEBCHAT_EVIDENCE_DIR}/incoming-popup-call.png`,
+      });
+    if (way === 'button')
+      await popup.getByRole('button', { name: th('workspace:incomingPopup.acceptCall') }).click();
+    else await page.keyboard.press('Alt+Shift+KeyA');
+    await expect(dphone.getByRole('status', { name: 'dphone' })).toHaveText(
+      th('dphone:phase.ACTIVE'),
+    );
+    await expect(popup).toHaveCount(0);
+  });
+}
