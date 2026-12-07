@@ -101,7 +101,13 @@
     "dtmfFailed": "The digit was not sent. Press it again.",
     "incomingFrom": "Incoming call from {{name}}",
     "muteSwitch": "Mute",
-    "wrapupHere": "After the call, wrap up on this phone"
+    "wrapupHere": "After the call, wrap up on this phone",
+    "outbound": "Calling a customer",
+    "outboundHint": "Answer first, then the system calls the customer",
+    "outboundTo": "Calling {{name}}. Answer to start the call",
+    "queue": "Queue {{name}}",
+    "campaign": "Campaign {{name}}",
+    "note": "Callback note"
   },
   "settings": {
     "language": "Language",

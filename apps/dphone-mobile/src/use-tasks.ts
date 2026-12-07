@@ -5,7 +5,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Crypto from 'expo-crypto';
-import { createAgentApi } from './agent-api';
+import { AgentApiError, createAgentApi } from './agent-api';
+import type { Dialed } from './call-context';
 import { authorizedFetchFor } from './authorized-fetch';
 import type { MobileSession } from './session';
 import {
@@ -58,6 +59,8 @@ export interface Tasks {
   /** the item an action is running for */
   pending: string | undefined;
   notice: TaskNotice | undefined;
+  /** the last dial that may become a call */
+  dialed: Dialed | undefined;
   refresh(): void;
   dialCallback(item: Callback): void;
   cancelCallback(item: Callback): void;
@@ -100,6 +103,7 @@ export function useTasks(props: {
   const [stale, setStale] = useState(false);
   const [pending, setPending] = useState<string>();
   const [notice, setNotice] = useState<TaskNotice>();
+  const [dialed, setDialed] = useState<Dialed>();
   const commands = useRef(new Map<string, string>());
   /** answers to older reads are dropped */
   const readSeq = useRef(0);
@@ -181,6 +185,20 @@ export function useTasks(props: {
       });
   };
 
+  /** remembered before asking: the phone may ring before the answer arrives */
+  const dial = async (target: Omit<Dialed, 'at'>, ask: () => Promise<DialResult>) => {
+    setDialed({ ...target, at: Date.now() });
+    try {
+      const result = await ask();
+      if (result.status !== 'DIALING') setDialed(undefined);
+      return noticeOf(result);
+    } catch (failure) {
+      // refused by the server; after a timeout it may still be ringing
+      if (failure instanceof AgentApiError) setDialed(undefined);
+      throw failure;
+    }
+  };
+
   /** one command id per thing asked, so a retry after a timeout is the same command */
   const commandFor = useCallback((...parts: string[]) => {
     const key = JSON.stringify(parts);
@@ -229,11 +247,21 @@ export function useTasks(props: {
     stale,
     pending,
     notice,
+    dialed,
     refresh: () => void read(),
     dialCallback: (item) =>
       act(item.id, async (tasks) => {
         const commandId = commandFor('dial', item.id, String(item.version));
-        return noticeOf(await tasks.dialCallback(item, commandId));
+        return dial(
+          {
+            source: 'callback',
+            name: item.contactName,
+            number: item.number,
+            note: item.note,
+            campaign: null,
+          },
+          () => tasks.dialCallback(item, commandId),
+        );
       }),
     cancelCallback: (item) =>
       act(item.id, async (tasks) => {
@@ -274,7 +302,18 @@ export function useTasks(props: {
       }),
     dialRecord: (identityId) => {
       if (record)
-        act(record.id, async (tasks) => noticeOf(await tasks.dialRecord(record, identityId)));
+        act(record.id, (tasks) =>
+          dial(
+            {
+              source: 'preview',
+              name: record.contactName,
+              number: record.numbers.find((item) => item.identityId === identityId)?.value ?? null,
+              note: null,
+              campaign: record.campaign.name,
+            },
+            () => tasks.dialRecord(record, identityId),
+          ),
+        );
     },
     skipRecord: (reasonCode) => {
       if (record)

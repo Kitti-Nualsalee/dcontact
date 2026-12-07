@@ -25,6 +25,7 @@ import {
   type SocketLike,
 } from '../../../packages/device-protocol/src/client';
 import { signIn } from './auth';
+import { callContext, isDialed, type Dialed } from './call-context';
 import {
   addRecord,
   CallTracker,
@@ -432,6 +433,23 @@ function Phone(props: {
       : work.snapshot?.state !== 'AVAILABLE' || work.snapshot.interaction
         ? 'notReady'
         : undefined;
+  // the dial of this phone that became the call in hand: kept with that call until its wrap-up is saved
+  const inHand = work.snapshot?.interaction;
+  const [dialedFor, setDialedFor] = useState<{ interactionId: string; dialed: Dialed }>();
+  useEffect(() => {
+    const dialed = tasks.dialed;
+    if (inHand && dialed && isDialed(dialed, inHand, Date.now()))
+      setDialedFor((current) =>
+        current?.interactionId === inHand.id ? current : { interactionId: inHand.id, dialed },
+      );
+  }, [inHand, tasks.dialed]);
+  const context = inHand
+    ? callContext(
+        inHand,
+        dialedFor?.interactionId === inHand.id ? dialedFor.dialed : undefined,
+        t('work.customerHidden'),
+      )
+    : undefined;
   const workRef = useRef(work);
   workRef.current = work;
   useEffect(() => {
@@ -621,6 +639,8 @@ function Phone(props: {
       <CallScreen
         call={snapshot.call}
         peer={peer}
+        // a call still in wrap-up is the one before this
+        context={inHand?.state === 'WRAPUP' ? undefined : context}
         muted={snapshot.muted}
         notice={noticeText}
         onAccept={() => void run('accept')}
@@ -645,6 +665,7 @@ function Phone(props: {
       <WrapupScreen
         key={waiting.id}
         caller={waiting.caller}
+        context={context}
         policy={waiting.wrapupPolicy}
         pending={work.pending}
         onSave={work.wrapup}
