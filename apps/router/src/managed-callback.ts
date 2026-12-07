@@ -34,6 +34,8 @@ export interface ManagedCallbackInput {
    * sends through Kamailio. Whether outside numbers are allowed is the Dialer's decision (VOICE_EXTERNAL_DIALING)
    */
   destination: string;
+  /** the Agent's team may not see this customer: the Agent's phone does not show the number */
+  hideDestination?: boolean;
   /** #1061 agent callback, or #1086 a record of a preview campaign; recorded on the interaction */
   source?:
     | { kind: 'AGENT_CALLBACK'; callbackId: string }
@@ -124,6 +126,8 @@ export async function startManagedCallback(
         telephonyNodeId: node.nodeId,
         ...sourceFields,
         destination: input.destination,
+        // whose number it is, also after the Agent links the call to another customer
+        destinationContactId: input.contactId,
       },
     },
   });
@@ -163,6 +167,7 @@ export async function startManagedCallback(
     agentExtension: agent.extension,
     expiresAt: offerExpiresAt.toISOString(),
     destination: input.destination,
+    ...(input.hideDestination ? { hideDestination: true as const } : {}),
   };
   await transaction.$executeRaw`INSERT INTO voice_managed_commands(tenant_id,id,interaction_id,telephony_node_id,call_uuid,offer_id,command_type,payload)
     VALUES(${tenantId}::uuid,${command.commandId}::uuid,${interaction.id}::uuid,${node.nodeId},${callUuid},${offerId}::uuid,'callback.originate',${JSON.stringify(command)}::jsonb)`;

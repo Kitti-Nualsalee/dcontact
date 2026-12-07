@@ -46,6 +46,7 @@ import {
   type SettleReservation,
 } from '@d-contact/dialer';
 import { ManagedCallbackError, startManagedCallback } from '@d-contact/router';
+import { agentSeesCustomer } from './customer-visibility.js';
 import { customer360Access, type CaseCustomerAccess } from './agent-cases-api.js';
 import type { CallbackGovernance } from './agent-callbacks-api.js';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
@@ -475,8 +476,14 @@ export const previewCustomerAccess: PreviewCustomerAccess = (transaction, team, 
   );
 
 /** the preview call runs on the managed voice runtime of apps/router; its refusals become Dialer errors */
-export const managedPreviewCalls: PreviewCallPort = {
+export const createManagedPreviewCalls = (access: CaseCustomerAccess): PreviewCallPort => ({
   async start(transaction: Prisma.TransactionClient, input) {
+    const visible = await agentSeesCustomer(
+      transaction,
+      access,
+      { tenantId: input.tenantId, userId: input.agentId },
+      input.contactId,
+    );
     try {
       const started = await startManagedCallback(transaction, {
         tenantId: input.tenantId,
@@ -484,6 +491,7 @@ export const managedPreviewCalls: PreviewCallPort = {
         agentId: input.agentId,
         contactId: input.contactId,
         destination: input.destination,
+        hideDestination: !visible,
         source: {
           kind: 'OUTBOUND_PREVIEW',
           campaignId: input.campaignId,
@@ -502,4 +510,5 @@ export const managedPreviewCalls: PreviewCallPort = {
       );
     }
   },
-};
+});
+export const managedPreviewCalls = createManagedPreviewCalls(customer360Access);

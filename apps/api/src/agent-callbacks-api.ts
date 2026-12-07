@@ -31,6 +31,7 @@ import {
   AgentCallbackError,
   AgentCallbacks,
   type AgentCallbackActor,
+  type AgentCallbackOptions,
   type AgentCallbackView,
   type AgentCallbackDecider,
   type CallbackCallPort,
@@ -42,6 +43,7 @@ import type {
 } from '@d-contact/cxa-contracts';
 import { ManagedCallbackError, startManagedCallback } from '@d-contact/router';
 import { customer360Access, type CaseCustomerAccess } from './agent-cases-api.js';
+import { agentSeesCustomer } from './customer-visibility.js';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 
 export const AGENT_CALLBACKS = Symbol('AGENT_CALLBACKS');
@@ -162,6 +164,20 @@ export function callbackHttpError(error: unknown, correlationId?: string): HttpE
   });
 }
 
+/** what the schedule dialog gets; a number the team may not see keeps its id, so it can still be called back */
+export type AgentCallbackShownOptions = Omit<AgentCallbackOptions, 'numbers'> & {
+  numbers: (Omit<AgentCallbackOptions['numbers'][number], 'value'> & { value: string | null })[];
+  customerVisible: boolean;
+};
+
+/** the same line in national and international form (0812345678, +66812345678) */
+function sameLine(left: string, right: string): boolean {
+  const a = left.replace(/\D/g, '');
+  const b = right.replace(/\D/g, '');
+  if (!a || !b) return false;
+  return a === b || a.replace(/^0/, '66') === b || a === b.replace(/^0/, '66');
+}
+
 export type AgentCallbackListItem = Omit<AgentCallbackView, 'contactName' | 'number'> & {
   /** null when the team may no longer see this customer */
   contactName: string | null;
@@ -213,8 +229,32 @@ export class AgentCallbacksController {
   async options(
     @Req() request: AuthenticatedGatewayRequest,
     @Query('interactionId') interactionId: unknown,
-  ) {
-    return this.run(request, (actor) => this.callbacks.options(actor, interactionId));
+  ): Promise<AgentCallbackShownOptions> {
+    return this.run(request, async (actor) => {
+      const options = await this.callbacks.options(actor, interactionId);
+      const visible = await this.visibleCustomers(
+        actor,
+        [options.contactId],
+        request.correlationId,
+      );
+      const customerVisible = visible.has(options.contactId);
+      // the number that called in is on the Agent's screen already; hiding it here could pick the wrong one
+      const caller = customerVisible
+        ? null
+        : await this.inboundCaller(actor, options.interactionId);
+      return {
+        ...options,
+        contactName: customerVisible ? options.contactName : null,
+        numbers: options.numbers.map((number) => ({
+          ...number,
+          value:
+            customerVisible || (caller !== null && sameLine(caller, number.value))
+              ? number.value
+              : null,
+        })),
+        customerVisible,
+      };
+    });
   }
 
   @Post()
@@ -280,6 +320,24 @@ export class AgentCallbacksController {
     } catch (error) {
       throw callbackHttpError(error, request.correlationId);
     }
+  }
+
+  /** the number of the customer who called the Agent; null for chats and calls the system made */
+  private inboundCaller(actor: AgentCallbackActor, interactionId: string): Promise<string | null> {
+    return withTenantDatabaseTransaction(this.database, actor.tenantId, async (transaction) => {
+      const work = await transaction.interaction.findFirst({
+        where: {
+          tenantId: actor.tenantId,
+          id: interactionId,
+          agentId: actor.userId,
+          channel: 'VOICE',
+          direction: 'INBOUND',
+        },
+        select: { metadata: true },
+      });
+      const caller = (work?.metadata as { caller?: unknown } | null | undefined)?.caller;
+      return typeof caller === 'string' ? caller : null;
+    });
   }
 
   /** customers the viewer's team may see now; failing to check hides them all (fail closed) */
@@ -359,10 +417,16 @@ export async function maintainAgentCallbacks(
 }
 
 /** the callback call runs on the managed voice runtime of apps/router; its refusals become Dialer errors */
-export const managedCallbackCalls: CallbackCallPort = {
+export const createManagedCallbackCalls = (access: CaseCustomerAccess): CallbackCallPort => ({
   async start(transaction: Prisma.TransactionClient, input) {
+    const visible = await agentSeesCustomer(
+      transaction,
+      access,
+      { tenantId: input.tenantId, userId: input.agentId },
+      input.contactId,
+    );
     try {
-      return await startManagedCallback(transaction, input);
+      return await startManagedCallback(transaction, { ...input, hideDestination: !visible });
     } catch (error) {
       if (!(error instanceof ManagedCallbackError)) throw error;
       throw new AgentCallbackError(
@@ -374,4 +438,5 @@ export const managedCallbackCalls: CallbackCallPort = {
       );
     }
   },
-};
+});
+export const managedCallbackCalls = createManagedCallbackCalls(customer360Access);
