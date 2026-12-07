@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { test } from 'node:test';
-import { chatFileType, scanChatFile } from './internal-chat-media.js';
+import { canPreviewChatFile, chatFileType, scanChatFile } from './internal-chat-media.js';
 import { chatScanRetryDelay } from './internal-chat-retention.js';
 
 test('chat attachments accept supported document bytes and reject renamed or invalid files', () => {
@@ -11,6 +11,13 @@ test('chat attachments accept supported document bytes and reject renamed or inv
   assert.equal(chatFileType('report.pdf', Buffer.from('First line')), undefined);
   assert.equal(chatFileType('notes.txt', Buffer.from([0xff])), undefined);
   assert.equal(chatFileType('notes.zip', Buffer.from('First line')), undefined);
+});
+
+test('only types a browser shows safely on its own can be previewed', () => {
+  for (const type of ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
+    assert.equal(canPreviewChatFile(type), true);
+  for (const type of ['image/heic', 'image/svg+xml', 'text/html', 'text/plain', ''])
+    assert.equal(canPreviewChatFile(type), false);
 });
 
 test('scanner streams the original bytes and requires a definite verdict', async () => {

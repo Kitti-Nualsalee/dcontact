@@ -8,8 +8,10 @@ import {
   reserveChatFile,
 } from './internal-chat-files.js';
 import {
+  canPreviewChatFile,
   CHAT_FILE_MAX,
   chatFileType,
+  chatGrantSubject,
   digestChatFile,
   validChatFileGrant,
   type InternalChatMedia,
@@ -181,14 +183,25 @@ export class InternalChatController {
 
   @Header('Cache-Control', 'private, no-store')
   @Get('attachments/:id/grant')
-  grantFile(@Req() request: AuthenticatedGatewayRequest, @Param('id') id: string) {
+  grantFile(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('id') id: string,
+    @Query('purpose') purpose?: unknown,
+  ) {
     const media = this.requireMedia();
+    const preview = isPreview(purpose);
     return this.run(request, async (tx, tenantId, actor) => {
-      await requireReadableAttachment(tx, tenantId, actor, id);
+      const file = await requireReadableAttachment(tx, tenantId, actor, id);
+      if (preview && !canPreviewChatFile(file.contentType))
+        throw new UnsupportedMediaTypeException();
       const expires = Date.now() + 5 * 60_000;
       const url = new URL(`/api/v1/internal-chat/attachments/${id}/download`, media.origin);
       url.searchParams.set('expires', String(expires));
-      url.searchParams.set('signature', media.sign(`${tenantId}:${actor}:${id}`, expires));
+      url.searchParams.set(
+        'signature',
+        media.sign(chatGrantSubject(tenantId, actor, id, preview), expires),
+      );
+      if (preview) url.searchParams.set('purpose', 'preview');
       return { url: url.href };
     });
   }
@@ -201,10 +214,13 @@ export class InternalChatController {
     @Param('id') id: string,
     @Query('expires') expires: string,
     @Query('signature') signature: string,
+    @Query('purpose') purpose?: unknown,
   ) {
     const media = this.requireMedia();
+    const preview = isPreview(purpose);
     const file = await this.run(request, async (tx, tenantId, actor) => {
-      if (!validChatFileGrant(media, `${tenantId}:${actor}:${id}`, Number(expires), signature))
+      const subject = chatGrantSubject(tenantId, actor, id, preview);
+      if (!validChatFileGrant(media, subject, Number(expires), signature))
         throw new NotFoundException();
       return requireReadableAttachment(tx, tenantId, actor, id);
     });
@@ -214,12 +230,14 @@ export class InternalChatController {
     if (digestChatFile(bytes) !== file.sha256) throw new ServiceUnavailableException();
     await this.run(request, async (tx, tenantId, actor) => {
       await requireReadableAttachment(tx, tenantId, actor, id);
-      await auditChatAttachment(tx, tenantId, actor, id, 'DOWNLOAD', chatClientAddress(request));
+      const action = preview ? 'PREVIEW' : 'DOWNLOAD';
+      await auditChatAttachment(tx, tenantId, actor, id, action, chatClientAddress(request));
     });
     const name = encodeURIComponent(file.fileName).replace(
       /['()*]/g,
       (char) => `%${char.charCodeAt(0).toString(16)}`,
     );
+    // Always an opaque attachment, also for a preview: the page that asked decides the type it shows
     return new StreamableFile(bytes, {
       type: 'application/octet-stream',
       disposition: `attachment; filename*=UTF-8''${name}`,
@@ -571,7 +589,13 @@ async function historyPage(
     messages: messages.reverse().map((message) => {
       const attachments = files
         .filter((file) => file.messageId === message.id && file.uploaderId === message.senderId)
-        .map(({ id, fileName, state, sizeBytes }) => ({ id, fileName, state, sizeBytes }));
+        .map(({ id, fileName, contentType, state, sizeBytes }) => ({
+          id,
+          fileName,
+          contentType,
+          state,
+          sizeBytes,
+        }));
       return attachments.length ? { ...message, attachments } : message;
     }),
   };
@@ -602,6 +626,11 @@ function chatClientAddress(request: AuthenticatedGatewayRequest) {
   const forwarded = request.headers?.['x-forwarded-for'];
   const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
   return first || request.socket?.remoteAddress;
+}
+
+function isPreview(purpose: unknown) {
+  if (purpose !== undefined && purpose !== 'preview') throw new BadRequestException();
+  return purpose === 'preview';
 }
 
 async function requireReadableAttachment(

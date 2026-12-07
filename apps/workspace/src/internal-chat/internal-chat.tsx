@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useFormatters, useTranslation } from '@d-contact/i18n/react';
 import { Badge, Button, FileTrigger, SearchField } from '@d-contact/ui-react';
+import { FilePreview, previewType } from './file-preview.js';
 import './internal-chat.css';
 
 type Person = {
@@ -13,6 +14,7 @@ type Person = {
 type Attachment = {
   id: string;
   fileName: string;
+  contentType?: string;
   sizeBytes: number;
   state: 'PENDING_SCAN' | 'READY' | 'REJECTED';
 };
@@ -345,6 +347,7 @@ function Conversation({
   const focusAfterRemove = useRef<string | null | undefined>(undefined);
   const [fileNotice, setFileNotice] = useState<FileNotice | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const stayAtLatest = useRef(true);
   const prependHeight = useRef<number | undefined>(undefined);
   const [paging, setPaging] = useState(false);
@@ -356,6 +359,7 @@ function Conversation({
   useEffect(() => {
     setFileNotice(null);
     setDownloadError(null);
+    setPreviewId(null);
   }, [path]);
 
   // after a file is removed, focus moves to the next file's remove button, or back to Attach
@@ -511,16 +515,7 @@ function Conversation({
   async function download(file: Attachment) {
     setDownloadError(null);
     try {
-      const { url } = await request<{ url: string }>(
-        baseUrl,
-        accessToken,
-        `attachments/${file.id}/grant`,
-      );
-      const token = accessToken();
-      if (!token) throw new Error('Session required');
-      const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
-      if (!response.ok) throw response;
-      const object = URL.createObjectURL(await response.blob());
+      const object = URL.createObjectURL(await fetchAttachment(baseUrl, accessToken, file.id));
       const link = document.createElement('a');
       link.href = object;
       link.download = file.fileName;
@@ -530,6 +525,11 @@ function Conversation({
       setDownloadError(file.id);
     }
   }
+
+  // closing a short conversation's preview may not scroll, so follow the latest again from where it stands
+  useLayoutEffect(() => {
+    if (previewId === null && history.current) stayAtLatest.current = isAtLatest(history.current);
+  }, [previewId]);
 
   const messages = thread?.messages;
   useReadReceipts(active, history, thread, baseUrl, accessToken, path);
@@ -572,7 +572,8 @@ function Conversation({
               aria-label={t('internalChat.history')}
               onScroll={(event) => {
                 const pane = event.currentTarget;
-                stayAtLatest.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 4;
+                // while a file is open, new messages must not scroll it away
+                stayAtLatest.current = previewId === null && isAtLatest(pane);
               }}
             >
               {status === 'ready' && !messages?.length && <p>{t('internalChat.empty')}</p>}
@@ -598,6 +599,28 @@ function Conversation({
                           <span className="internal-chat-file-size">
                             {fileSize(file.sizeBytes)}
                           </span>
+                          {file.state === 'READY' && previewType(file) && (
+                            <Button
+                              size="sm"
+                              aria-expanded={previewId === file.id}
+                              onPress={() => {
+                                stayAtLatest.current = false;
+                                setPreviewId(previewId === file.id ? null : file.id);
+                              }}
+                              aria-label={t(
+                                previewId === file.id
+                                  ? 'internalChat.hidePreviewFile'
+                                  : 'internalChat.previewFile',
+                                { name: file.fileName },
+                              )}
+                            >
+                              {t(
+                                previewId === file.id
+                                  ? 'internalChat.hidePreview'
+                                  : 'internalChat.preview',
+                              )}
+                            </Button>
+                          )}
                           {file.state === 'READY' ? (
                             <Button
                               size="sm"
@@ -612,6 +635,14 @@ function Conversation({
                             <Badge tone="critical">{t('internalChat.fileRejected')}</Badge>
                           )}
                         </div>
+                        {previewId === file.id && file.state === 'READY' && (
+                          <FilePreview
+                            file={file}
+                            load={(signal) =>
+                              fetchAttachment(baseUrl, accessToken, file.id, 'preview', signal)
+                            }
+                          />
+                        )}
                         {downloadError === file.id && (
                           <p role="status">
                             {t('internalChat.downloadFailed', { name: file.fileName })}
@@ -824,6 +855,22 @@ async function uploadAttachment(
   return response.json() as Promise<Attachment>;
 }
 
+async function fetchAttachment(
+  baseUrl: string,
+  accessToken: () => string | undefined,
+  id: string,
+  purpose?: 'preview',
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const grant = `attachments/${id}/grant${purpose ? `?purpose=${purpose}` : ''}`;
+  const { url } = await request<{ url: string }>(baseUrl, accessToken, grant, signal);
+  const token = accessToken();
+  if (!token) throw new Error('Session required');
+  const response = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal });
+  if (!response.ok) throw response;
+  return response.blob();
+}
+
 async function uploadProblem(error: unknown): Promise<UploadProblem> {
   if (!(error instanceof Response)) return 'failed';
   if (error.status === 413) return 'tooLarge';
@@ -833,6 +880,10 @@ async function uploadProblem(error: unknown): Promise<UploadProblem> {
     if (body?.code === 'CHAT_STORAGE_QUOTA') return 'quota';
   }
   return 'failed';
+}
+
+function isAtLatest(pane: HTMLElement) {
+  return pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 4;
 }
 
 function isDenied(error: unknown) {

@@ -7,6 +7,7 @@ export const INTERNAL_CHAT_MEDIA = Symbol('INTERNAL_CHAT_MEDIA');
 export const chatFileView = {
   id: true,
   fileName: true,
+  contentType: true,
   sizeBytes: true,
   state: true,
 } as const satisfies Prisma.InternalChatAttachmentSelect;
@@ -88,7 +89,7 @@ export function auditChatAttachment(
   tenantId: string,
   actorId: string,
   attachmentId: string,
-  action: 'UPLOAD' | 'DOWNLOAD',
+  action: 'UPLOAD' | 'DOWNLOAD' | 'PREVIEW',
   requestIp: string | undefined,
 ) {
   return tx.$executeRaw`

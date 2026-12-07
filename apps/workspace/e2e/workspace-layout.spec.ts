@@ -475,3 +475,120 @@ test('internal chat keeps a document draft and enables download after scanning',
   await download.click();
   expect((await downloaded).suggestedFilename()).toBe(file.fileName);
 });
+
+for (const kind of ['image', 'pdf'] as const) {
+  test(`internal chat previews a scanned ${kind} without covering the page`, async ({ page }) => {
+    const person = { id: 'agent-peer', displayName: 'Preview Peer' };
+    const isImage = kind === 'image';
+    const file = {
+      id: 'file-1',
+      fileName: isImage ? 'floor-plan.png' : 'floor-plan.pdf',
+      contentType: isImage ? 'image/png' : 'application/pdf',
+      sizeBytes: 68,
+      state: 'READY',
+    };
+    const office = { ...file, id: 'file-2', fileName: 'plan.heic', contentType: 'image/heic' };
+    const body = isImage
+      ? Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          'base64',
+        )
+      : Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n');
+    const sentAt = Date.now();
+    let failing = true;
+    const later: Record<string, unknown>[] = [];
+    await page.route('**/api/v1/internal-chat/**', (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/unread'))
+        return route.fulfill({ json: { count: 0, attachments: true } });
+      if (url.pathname.endsWith('/conversations')) return route.fulfill({ json: [person] });
+      if (url.pathname.endsWith('/conversations/agent-peer'))
+        return route.fulfill({
+          json: {
+            actorId: 'agent-1000',
+            before: null,
+            messages: [
+              {
+                id: 'm1',
+                body: 'See the plan',
+                senderId: 'agent-1000',
+                createdAt: new Date(sentAt).toISOString(),
+                attachments: [file, office],
+              },
+              ...later,
+            ],
+          },
+        });
+      if (url.pathname.endsWith('/grant')) {
+        expect(url.searchParams.get('purpose')).toBe('preview');
+        if (failing) return route.fulfill({ status: 503, json: {} });
+        return route.fulfill({
+          json: { url: new URL('/api/v1/internal-chat/attachments/file-1/download', url).href },
+        });
+      }
+      if (url.pathname.endsWith('/download'))
+        return route.fulfill({ contentType: 'application/octet-stream', body });
+      return route.fulfill({ json: [] });
+    });
+    // headless Chromium has no PDF viewer; the app hides the preview without one
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, 'pdfViewerEnabled', { get: () => true }),
+    );
+    const refused: string[] = [];
+    page.on('console', (entry) => {
+      if (/refused|content security policy/i.test(entry.text())) refused.push(entry.text());
+    });
+    await open(page, null, 'AVAILABLE', chatNavigation);
+    await page.locator('a[data-area="internal-chat"]').click();
+    await page.getByRole('button', { name: person.displayName }).click();
+    const named = (key: string, name: string) =>
+      page.getByRole('button', { name: th(key, { name }), exact: true });
+    await expect(named('workspace:internalChat.downloadFile', office.fileName)).toBeVisible();
+    await expect(named('workspace:internalChat.previewFile', office.fileName)).toHaveCount(0);
+    await named('workspace:internalChat.previewFile', file.fileName).click();
+    await expect(
+      page.getByText(th('workspace:internalChat.previewFailed', { name: file.fileName })),
+    ).toBeVisible();
+    await expect(
+      page
+        .locator('.internal-chat-preview')
+        .getByRole('button', { name: th('workspace:internalChat.retry') }),
+    ).toBeInViewport({ ratio: 0.99 });
+    failing = false;
+    await page
+      .locator('.internal-chat-preview')
+      .getByRole('button', { name: th('workspace:internalChat.retry') })
+      .click();
+    const shown = page.locator(
+      isImage ? 'img.internal-chat-preview-image' : 'iframe.internal-chat-preview-document',
+    );
+    await expect(shown).toBeVisible();
+    // the preview and the button that hides it fit in the message pane together
+    await expect(shown).toBeInViewport({ ratio: 0.99 });
+    await expect(named('workspace:internalChat.hidePreviewFile', file.fileName)).toBeInViewport({
+      ratio: 0.99,
+    });
+    await expect(shown).toHaveAttribute('src', /^blob:/);
+    if (isImage)
+      await expect
+        .poll(() => shown.evaluate((image) => (image as HTMLImageElement).naturalWidth))
+        .toBe(1);
+    const type = await shown.evaluate(async (element) => {
+      const response = await fetch((element as HTMLImageElement).src);
+      return response.headers.get('content-type');
+    });
+    expect(type).toBe(file.contentType);
+    expect(refused).toEqual([]);
+    await named('workspace:internalChat.hidePreviewFile', file.fileName).click();
+    await expect(shown).toHaveCount(0);
+    // with the preview closed, the conversation follows new messages again
+    for (let index = 0; index < 20; index += 1)
+      later.push({
+        id: `later-${index}`,
+        body: `Later message ${index}`,
+        senderId: 'agent-1000',
+        createdAt: new Date(sentAt + 1 + index).toISOString(),
+      });
+    await expect(page.getByText('Later message 19')).toBeInViewport({ timeout: 8_000 });
+  });
+}

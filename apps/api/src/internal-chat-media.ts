@@ -11,6 +11,18 @@ import { readS3Configuration } from '@d-contact/shared';
 
 export const CHAT_FILE_MAX = 20_000_000;
 
+/** Types a browser shows on its own; everything else is download only */
+const CHAT_PREVIEW_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+
+export function canPreviewChatFile(contentType: string) {
+  return CHAT_PREVIEW_TYPES.includes(contentType);
+}
+
+/** What a file grant is signed for: a preview grant does not open a download, nor the reverse */
+export function chatGrantSubject(tenantId: string, actor: string, id: string, preview: boolean) {
+  return `${tenantId}:${actor}:${id}${preview ? ':preview' : ''}`;
+}
+
 const OFFICE = {
   docx: [
     'word/document.xml',
