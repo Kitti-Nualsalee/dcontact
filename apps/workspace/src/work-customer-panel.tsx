@@ -141,6 +141,14 @@ export function WorkCustomerPanel({
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [draft, pending]);
+  // the search button lost focus while it was disabled; never take focus from other work during a call
+  useEffect(() => {
+    if (!queryInvalid || busy) return;
+    const field = document.getElementById(WORK_CUSTOMER_QUERY_ID);
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || field?.closest('form')?.contains(focused))
+      field?.focus();
+  }, [queryInvalid, busy]);
   function remember(id: string | undefined) {
     setPending(id);
     try {
@@ -170,6 +178,7 @@ export function WorkCustomerPanel({
     setChoice(undefined);
     setReason('');
     setQuery('');
+    setQueryInvalid(false);
     setItems([]);
     const revisions = result.command.committedRevisions;
     const changed =
@@ -382,7 +391,7 @@ export function WorkCustomerPanel({
                   description={kind === 'PHONE' ? t('customer.phoneHint') : undefined}
                   validationBehavior="aria"
                   isInvalid={queryInvalid}
-                  errorMessage={t(`customer.queryInvalid.${kind}`)}
+                  errorMessage={<span role="alert">{t(`customer.queryInvalid.${kind}`)}</span>}
                   value={query}
                   onChange={(value) => {
                     setQuery(value);
