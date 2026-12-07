@@ -10,9 +10,10 @@ import {
   SessionState,
   TransportState,
   UserAgent,
-  type Web,
+  Web,
 } from 'sip.js';
 import type { SipPort } from '../../../packages/device-protocol/src/client';
+import { candidatesReady } from './ice-candidates';
 import { cleanPeerText, type CallPeer } from './call-log';
 import type { SipCredentialLease } from '../../../packages/device-protocol/src/protocol';
 
@@ -27,6 +28,24 @@ export interface SipEvents {
 }
 
 const REGISTER_TIMEOUT_MS = 10_000;
+/** sip.js's own default, and how much longer an answer waits for its first address */
+const ICE_GATHERING_TIMEOUT_MS = 5_000;
+const ICE_FIRST_CANDIDATE_MS = 3_000;
+
+/** sip.js's handler, except that it does not answer before there is an address for audio (`ice-candidates.ts`) */
+class MobileSessionDescriptionHandler extends Web.SessionDescriptionHandler {
+  protected override async waitForIceGatheringComplete(
+    restart?: boolean,
+    timeout?: number,
+  ): Promise<void> {
+    await super.waitForIceGatheringComplete(restart, timeout);
+    await candidatesReady({
+      sdp: () => this._peerConnection?.localDescription?.sdp,
+      gathering: () => this._peerConnection?.iceGatheringState === 'gathering',
+      timeoutMs: ICE_FIRST_CANDIDATE_MS,
+    });
+  }
+}
 
 export class MobileSipTransport implements SipPort {
   private userAgent: UserAgent | undefined;
@@ -48,9 +67,18 @@ export class MobileSipTransport implements SipPort {
       transportOptions: { server: lease.wssUrl },
       logBuiltinEnabled: false,
       reconnectionAttempts: 0,
-      sessionDescriptionHandlerFactoryOptions: {
-        peerConnectionConfiguration: { iceServers: lease.iceServers },
-      },
+      sessionDescriptionHandlerFactory: (session) =>
+        new MobileSessionDescriptionHandler(
+          session.userAgent.getLogger('sip.SessionDescriptionHandler'),
+          Web.defaultMediaStreamFactory(),
+          {
+            iceGatheringTimeout: ICE_GATHERING_TIMEOUT_MS,
+            peerConnectionConfiguration: {
+              ...Web.defaultPeerConnectionConfiguration(),
+              iceServers: lease.iceServers,
+            },
+          },
+        ),
       delegate: { onInvite: (invitation) => this.receive(invitation) },
     });
     userAgent.transport.stateChange.addListener((state) => {
