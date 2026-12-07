@@ -10,6 +10,8 @@ import {
 } from './work-customer-api.js';
 
 /** #795: Cus360 has its own state separate from SIP/media and does not call Voice controls */
+/** a number typed in national form is a Thai number; the field's description says so */
+const SEARCH_PHONE_COUNTRY = 'TH';
 /** #956 the case tab uses this id to focus the customer search field when "go choose a customer" is pressed */
 export const WORK_CUSTOMER_QUERY_ID = 'work-customer-query';
 
@@ -60,6 +62,7 @@ export function WorkCustomerPanel({
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<{ contactId: string; displayName: string; company: string }>();
   const [query, setQuery] = useState('');
+  const [queryInvalid, setQueryInvalid] = useState(false);
   const [kind, setKind] = useState<'PHONE' | 'EMAIL'>('PHONE');
   const [items, setItems] = useState<WorkCandidate[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -90,6 +93,7 @@ export function WorkCustomerPanel({
     setItems([]);
     setChoice(undefined);
     setQuery('');
+    setQueryInvalid(false);
     setCursor(null);
     setReason('');
     setStatus('blocked');
@@ -224,20 +228,27 @@ export function WorkCustomerPanel({
     const epoch = stamp.current;
     setBusy(true);
     setMessage('');
+    setQueryInvalid(false);
     try {
       const result = await api.search(workId, leaseId, {
         type: kind,
         query,
+        ...(kind === 'PHONE' ? { explicitCountry: SEARCH_PHONE_COUNTRY } : {}),
         ...(more && cursor ? { cursor } : {}),
       });
       if (epoch !== stamp.current) return;
       setItems(more ? items.concat(result.items) : result.items);
       setCursor(result.nextCursor);
       setMessage(result.items.length ? 'unverified' : 'empty');
-    } catch {
+    } catch (error) {
       if (epoch === stamp.current) {
-        closePii();
-        setMessage('unavailable');
+        // a mistyped number or email is not a lost session: keep the customer and let the Agent correct it
+        if (error instanceof WorkCustomerError && error.code === 'VALIDATION_FAILED') {
+          setQueryInvalid(true);
+        } else {
+          closePii();
+          setMessage('unavailable');
+        }
       }
     } finally {
       if (epoch === stamp.current) setBusy(false);
@@ -356,6 +367,7 @@ export function WorkCustomerPanel({
                   onSelectionChange={(key) => {
                     setKind(key as 'PHONE' | 'EMAIL');
                     setQuery('');
+                    setQueryInvalid(false);
                     setItems([]);
                     setCursor(null);
                   }}
@@ -366,10 +378,15 @@ export function WorkCustomerPanel({
                 />
                 <TextField
                   id={WORK_CUSTOMER_QUERY_ID}
-                  label={t('customer.query')}
+                  label={t(`customer.queryLabel.${kind}`)}
+                  description={kind === 'PHONE' ? t('customer.phoneHint') : undefined}
+                  validationBehavior="aria"
+                  isInvalid={queryInvalid}
+                  errorMessage={t(`customer.queryInvalid.${kind}`)}
                   value={query}
                   onChange={(value) => {
                     setQuery(value);
+                    setQueryInvalid(false);
                     setItems([]);
                     setChoice(undefined);
                     setCursor(null);
