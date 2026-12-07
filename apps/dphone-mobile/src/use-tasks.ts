@@ -10,6 +10,7 @@ import { authorizedFetchFor } from './authorized-fetch';
 import type { MobileSession } from './session';
 import {
   createTasksApi,
+  inCall,
   taskErrorKey,
   type Callback,
   type DialResult,
@@ -24,7 +25,7 @@ import {
 const POLL_MS = 15_000;
 
 export type TaskNotice =
-  | { kind: 'dialed' | 'released' | 'skipped' }
+  | { kind: 'dialed' | 'released' | 'skipped' | 'noRecord' }
   | { kind: 'deferred'; at: string | null }
   | { kind: 'blocked'; reasonCode: string }
   | { kind: 'review' }
@@ -115,6 +116,14 @@ export function useTasks(props: {
       if (held.status === 'fulfilled') setRecord(held.value);
       if (work.status === 'fulfilled') setRecent(work.value);
       if (summary.status === 'fulfilled') setToday(summary.value);
+      // "calling" goes away once nothing is being called any more (answered elsewhere, not answered, ended)
+      if (
+        list.status === 'fulfilled' &&
+        held.status === 'fulfilled' &&
+        !inCall(held.value) &&
+        !list.value.some((item) => item.state === 'ORIGINATING')
+      )
+        setNotice((current) => (current?.kind === 'dialed' ? undefined : current));
       loaded.current = true;
       setLoadFailed(false);
     } catch {
@@ -170,8 +179,9 @@ export function useTasks(props: {
       }),
     takeNext: () =>
       act('next', async (tasks) => {
-        setRecord(await tasks.nextRecord());
-        return undefined;
+        const next = await tasks.nextRecord();
+        setRecord(next);
+        return next ? undefined : { kind: 'noRecord' };
       }),
     dialRecord: (identityId) => {
       if (record)

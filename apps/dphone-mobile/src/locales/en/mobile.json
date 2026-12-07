@@ -185,6 +185,7 @@
     "previewIdle": "Take the next record to see the customer before calling. You hold one at a time",
     "take": "Take next",
     "taking": "Finding the next record…",
+    "noRecord": "No record is ready to call right now. Try again later",
     "attempt": "Attempt {{count}}/{{max}}",
     "heldUntil": "Held until {{time}}",
     "number": "Number to call",
