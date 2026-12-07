@@ -3,10 +3,17 @@
  * Calling rings this phone first (it is the Agent's voice device), then the server calls the customer. Scheduling,
  * moving or cancelling a callback and the customer's details stay in Workspace this round.
  */
-import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AccessibilityInfo, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { dialable, inCall, SKIP_REASONS, type Callback, type PreviewRecord } from '../tasks-api';
+import {
+  blockedKey,
+  dialable,
+  inCall,
+  SKIP_REASONS,
+  type Callback,
+  type PreviewRecord,
+} from '../tasks-api';
 import type { Tasks, TaskNotice } from '../use-tasks';
 import { Button, Card, EmptyState, font, Row, SectionTitle, usePalette } from '../ui/kit';
 
@@ -42,17 +49,18 @@ function Notice(props: { notice: TaskNotice; onDismiss(): void }) {
           ? t('work.deferredAt', { when: clock.when(notice.at) })
           : t('work.deferred')
         : notice.kind === 'blocked'
-          ? t('work.blocked', { reason: notice.reasonCode })
+          ? t(`work.${blockedKey(notice.reasonCode)}`)
           : t(`work.${notice.kind}`);
+  // TalkBack does not read a message that just appeared, so say it
+  useEffect(() => AccessibilityInfo.announceForAccessibility(message), [notice, message]);
   return (
     <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <Text
-        accessibilityLiveRegion="polite"
         style={{
           flex: 1,
           fontSize: font.md - 1,
           lineHeight: 22,
-          color: notice.kind === 'error' ? c.danger : c.text,
+          color: notice.kind === 'error' || notice.kind === 'blocked' ? c.danger : c.text,
         }}
       >
         {message}
@@ -72,7 +80,7 @@ function CallbackRow(props: {
   const { t } = useTranslation();
   const clock = useClock();
   const { item } = props;
-  const name = item.contactName ?? t('work.customerHidden');
+  const name = item.contactName ?? item.number ?? t('work.customerHidden');
   const hint = [
     item.due ? t('work.dueNow') : clock.when(item.requestedFor),
     item.team ? t('work.fromTeam') : null,
@@ -89,6 +97,7 @@ function CallbackRow(props: {
       right={
         <Button
           label={originating ? t('work.calling') : t('work.call')}
+          name={`${originating ? t('work.calling') : t('work.call')} ${name}`}
           variant={item.due ? 'primary' : 'secondary'}
           hint={t('work.callHint', { name })}
           disabled={originating || props.busy || props.block !== undefined}
@@ -108,7 +117,7 @@ function PreviewCard(props: { tasks: Tasks; record: PreviewRecord; block: DialBl
   const [picked, setPicked] = useState<string>();
   const [skipping, setSkipping] = useState(false);
   const chosen = numbers.find((number) => number.identityId === picked) ?? numbers[0];
-  const busy = tasks.pending === record.id;
+  const busy = tasks.pending !== undefined;
   const calling = inCall(record);
   const name = record.customerVisible
     ? (record.contactName ?? t('work.customerNoName'))
@@ -137,7 +146,11 @@ function PreviewCard(props: { tasks: Tasks; record: PreviewRecord; block: DialBl
           {t('work.noDialable')}
         </Text>
       ) : numbers.length > 1 ? (
-        <View style={{ gap: 8 }}>
+        <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel={t('work.number')}
+          style={{ gap: 8 }}
+        >
           <Text style={{ fontSize: font.sm, color: c.muted }}>{t('work.number')}</Text>
           {numbers.map((number, index) => (
             <Button
@@ -145,7 +158,7 @@ function PreviewCard(props: { tasks: Tasks; record: PreviewRecord; block: DialBl
               label={`${chosen?.identityId === number.identityId ? '✓ ' : ''}${
                 number.value ?? t('work.numberHidden', { n: index + 1 })
               }`}
-              variant="secondary"
+              selected={chosen?.identityId === number.identityId}
               block
               onPress={() => setPicked(number.identityId)}
             />
@@ -226,6 +239,14 @@ export function WorkTab(props: { tasks: Tasks; block: DialBlock }) {
   return (
     <>
       {tasks.notice ? <Notice notice={tasks.notice} onDismiss={tasks.dismissNotice} /> : null}
+      {tasks.stale ? (
+        <Card>
+          <Text style={{ fontSize: font.md - 1, lineHeight: 22, color: c.text }}>
+            {t('work.stale')}
+          </Text>
+          <Button label={t('work.retry')} onPress={tasks.refresh} />
+        </Card>
+      ) : null}
       {block && (hasCallbacks || hasPreview) ? (
         <Card>
           <Text style={{ fontSize: font.md - 1, lineHeight: 22, color: c.muted }}>
@@ -234,7 +255,7 @@ export function WorkTab(props: { tasks: Tasks; block: DialBlock }) {
         </Card>
       ) : null}
 
-      {hasCallbacks ? (
+      {hasCallbacks && tasks.callbacks ? (
         <>
           <SectionTitle>{t('work.callbacks')}</SectionTitle>
           {tasks.callbacks.length === 0 ? (
@@ -243,11 +264,11 @@ export function WorkTab(props: { tasks: Tasks; block: DialBlock }) {
             </Card>
           ) : (
             <Card padded={false}>
-              {tasks.callbacks.map((item, index) => (
+              {tasks.callbacks.map((item, index, items) => (
                 <CallbackRow
                   key={item.id}
                   item={item}
-                  last={index === tasks.callbacks.length - 1}
+                  last={index === items.length - 1}
                   block={block}
                   busy={tasks.pending !== undefined}
                   onDial={() => tasks.dialCallback(item)}
@@ -258,7 +279,7 @@ export function WorkTab(props: { tasks: Tasks; block: DialBlock }) {
         </>
       ) : null}
 
-      {hasPreview ? (
+      {hasPreview && tasks.record !== undefined ? (
         <>
           <SectionTitle>{t('work.preview')}</SectionTitle>
           {tasks.record ? (
@@ -278,16 +299,16 @@ export function WorkTab(props: { tasks: Tasks; block: DialBlock }) {
         </>
       ) : null}
 
-      <SectionTitle>{t('work.today')}</SectionTitle>
-      {tasks.today && tasks.today.completed > 0 ? (
+      {tasks.today ? <SectionTitle>{t('work.today')}</SectionTitle> : null}
+      {!tasks.today ? null : tasks.today.completed > 0 ? (
         <Card padded={false}>
           <Row label={t('work.completed')} value={String(tasks.today.completed)} />
-          {tasks.today.byDisposition.map((row, index) => (
+          {tasks.today.byDisposition.map((row, index, items) => (
             <Row
               key={row.disposition ?? 'none'}
               label={disposition(row.disposition)}
               value={String(row.count)}
-              last={index === tasks.today!.byDisposition.length - 1}
+              last={index === items.length - 1}
             />
           ))}
         </Card>

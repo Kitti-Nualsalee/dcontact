@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AgentApiError } from './agent-api';
 import {
+  blockedKey,
   createTasksApi,
   dialable,
   inCall,
@@ -144,6 +145,13 @@ test('dial results: deferred takes the new time from either endpoint', () => {
     reasonCode: 'DNC',
   });
   assert.throws(() => parseDialResult({ status: 'MAYBE' }), AgentApiError);
+});
+
+test('a blocked dial names its reason in words, never the code', () => {
+  assert.equal(blockedKey('CONSENT_MISSING'), 'blockedConsent');
+  assert.equal(blockedKey('IDENTITY_UNVERIFIED'), 'blockedIdentity');
+  assert.equal(blockedKey('DNC'), 'blocked');
+  assert.equal(blockedKey(''), 'blocked');
 });
 
 test('history and today: unknown dispositions read as none', () => {

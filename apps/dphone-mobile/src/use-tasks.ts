@@ -34,13 +34,16 @@ export type TaskNotice =
 export interface Tasks {
   /** undefined until the first read; a feature the deployment has off stays empty */
   features: { callbacks: boolean; preview: boolean } | undefined;
-  callbacks: Callback[];
-  record: PreviewRecord | null;
+  /** undefined until read once: not the same as none */
+  callbacks: Callback[] | undefined;
+  record: PreviewRecord | null | undefined;
   recent: FinishedWork[];
   today: TodaySummary | undefined;
   loading: boolean;
   /** the first read failed: nothing to show yet */
   loadFailed: boolean;
+  /** the last read failed, all or in part: what shows may be old or missing */
+  stale: boolean;
   /** the item an action is running for */
   pending: string | undefined;
   notice: TaskNotice | undefined;
@@ -71,12 +74,13 @@ export function useTasks(props: {
   const api = useRef<TasksApi | undefined>(undefined);
   const agent = useRef<ReturnType<typeof createAgentApi> | undefined>(undefined);
   const [features, setFeatures] = useState<Tasks['features']>();
-  const [callbacks, setCallbacks] = useState<Callback[]>([]);
-  const [record, setRecord] = useState<PreviewRecord | null>(null);
+  const [callbacks, setCallbacks] = useState<Callback[]>();
+  const [record, setRecord] = useState<PreviewRecord | null>();
   const [recent, setRecent] = useState<FinishedWork[]>([]);
   const [today, setToday] = useState<TodaySummary>();
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [stale, setStale] = useState(false);
   const [pending, setPending] = useState<string>();
   const [notice, setNotice] = useState<TaskNotice>();
   const commands = useRef(new Map<string, string>());
@@ -126,8 +130,12 @@ export function useTasks(props: {
         setNotice((current) => (current?.kind === 'dialed' ? undefined : current));
       loaded.current = true;
       setLoadFailed(false);
+      setStale([list, held, work, summary].some((part) => part.status === 'rejected'));
     } catch {
-      if (seq === readSeq.current && !loaded.current) setLoadFailed(true);
+      if (seq === readSeq.current) {
+        if (loaded.current) setStale(true);
+        else setLoadFailed(true);
+      }
     } finally {
       if (seq === readSeq.current) setLoading(false);
     }
@@ -164,6 +172,7 @@ export function useTasks(props: {
     today,
     loading,
     loadFailed,
+    stale,
     pending,
     notice,
     refresh: () => void read(),

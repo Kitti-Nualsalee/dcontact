@@ -174,6 +174,13 @@ export function parsePreview(value: unknown): PreviewRecord | null {
   };
 }
 
+/** why Contact Governance said no, in the words the Agent needs (the same split as Workspace) */
+export function blockedKey(reasonCode: string): 'blocked' | 'blockedConsent' | 'blockedIdentity' {
+  if (reasonCode.startsWith('CONSENT_')) return 'blockedConsent';
+  if (reasonCode.startsWith('IDENTITY_')) return 'blockedIdentity';
+  return 'blocked';
+}
+
 export function parseDialResult(value: unknown): DialResult {
   if (!isObject(value)) throw malformed('DIAL');
   const reasonCode = typeof value.reasonCode === 'string' ? value.reasonCode.slice(0, 64) : '';
