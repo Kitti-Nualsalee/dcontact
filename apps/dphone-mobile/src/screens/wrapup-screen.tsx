@@ -3,7 +3,7 @@
  * outcome only (`LEGACY`), like Workspace. Until it is saved the server routes no new call to this Agent, so it
  * takes the whole screen.
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import {
@@ -21,6 +21,8 @@ export function WrapupScreen(props: {
   policy: WrapupPolicy;
   pending: boolean;
   onSave(disposition: Disposition, note: string): Promise<boolean>;
+  /** shown above save: a callback for this customer */
+  callback?: ReactNode;
   /** the server code of the last failure */
   error?: string;
 }) {
@@ -126,6 +128,8 @@ export function WrapupScreen(props: {
           </Text>
         </Card>
       ) : null}
+
+      {props.callback}
 
       {failed ? (
         <Text accessibilityLiveRegion="assertive" style={{ fontSize: font.md, color: c.danger }}>

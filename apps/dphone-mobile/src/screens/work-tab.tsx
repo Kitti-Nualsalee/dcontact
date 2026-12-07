@@ -1,10 +1,10 @@
 /**
  * Work tab (#1115 round two): callbacks to make, the preview campaign record in hand, and today's finished work.
- * Calling rings this phone first (it is the Agent's voice device), then the server calls the customer. Scheduling,
- * moving or cancelling a callback and the customer's details stay in Workspace this round.
+ * Calling rings this phone first (it is the Agent's voice device), then the server calls the customer. A
+ * callback is moved or cancelled here and scheduled from the wrap-up; the customer's details stay in Workspace.
  */
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import {
   blockedKey,
@@ -15,26 +15,14 @@ import {
   type PreviewRecord,
 } from '../tasks-api';
 import type { Tasks, TaskNotice } from '../use-tasks';
+import { RescheduleSheet, useClock } from './callback-sheet';
 import { Button, Card, EmptyState, font, Row, SectionTitle, usePalette } from '../ui/kit';
+
+/** the server sends neither name nor number when the team may not see the customer */
+const callbackName = (item: Callback, hidden: string) => item.contactName ?? item.number ?? hidden;
 
 /** why calling is not possible right now, or undefined when it is */
 export type DialBlock = 'notHere' | 'notReady' | undefined;
-
-function useClock() {
-  const { i18n } = useTranslation();
-  const locale = i18n.language === 'th' ? 'th-TH' : 'en-GB';
-  return {
-    time: (at: string) =>
-      new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }),
-    when: (at: string) =>
-      new Date(at).toLocaleString(locale, {
-        day: 'numeric',
-        month: 'short',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-  };
-}
 
 function Notice(props: { notice: TaskNotice; onDismiss(): void }) {
   const { t } = useTranslation();
@@ -75,36 +63,80 @@ function CallbackRow(props: {
   last: boolean;
   block: DialBlock;
   busy: boolean;
-  onDial(): void;
+  tasks: Tasks;
+  onMove(): void;
 }) {
   const { t } = useTranslation();
+  const c = usePalette();
   const clock = useClock();
   const { item } = props;
-  const name = item.contactName ?? item.number ?? t('work.customerHidden');
+  const name = callbackName(item, t('work.customerHidden'));
   const hint = [
-    item.due ? t('work.dueNow') : clock.when(item.requestedFor),
+    item.due
+      ? t('work.dueSince', { when: clock.when(item.requestedFor) })
+      : clock.when(item.requestedFor),
+    item.contactName ? item.number : null,
     item.team ? t('work.fromTeam') : null,
-    item.note,
   ]
     .filter(Boolean)
     .join(' · ');
   const originating = item.state === 'ORIGINATING';
+  const locked = originating || props.busy;
   return (
-    <Row
-      label={name}
-      hint={hint}
-      last={props.last}
-      right={
+    <View
+      style={{
+        padding: 16,
+        gap: 10,
+        borderBottomWidth: props.last ? 0 : 1,
+        borderBottomColor: c.line,
+      }}
+    >
+      <View accessible style={{ gap: 2 }}>
+        <Text style={{ fontSize: font.md, fontWeight: '600', color: c.text }}>{name}</Text>
+        <Text style={{ fontSize: font.base, color: item.due ? c.warning : c.muted }}>{hint}</Text>
+        {item.note ? (
+          <Text numberOfLines={3} style={{ fontSize: font.base, color: c.muted }}>
+            {item.note}
+          </Text>
+        ) : null}
+      </View>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Button
           label={originating ? t('work.calling') : t('work.call')}
           name={`${originating ? t('work.calling') : t('work.call')} ${name}`}
           variant={item.due ? 'primary' : 'secondary'}
           hint={t('work.callHint', { name })}
-          disabled={originating || props.busy || props.block !== undefined}
-          onPress={props.onDial}
+          disabled={locked || props.block !== undefined}
+          onPress={() => props.tasks.dialCallback(item)}
         />
-      }
-    />
+        <Button
+          label={t('work.move')}
+          name={`${t('work.move')} ${name}`}
+          disabled={locked}
+          onPress={props.onMove}
+        />
+        <Button
+          label={t('work.cancel')}
+          name={`${t('work.cancel')} ${name}`}
+          variant="ghost"
+          disabled={locked}
+          onPress={() =>
+            Alert.alert(
+              t('work.cancelTitle'),
+              t('work.cancelBody', { name, when: clock.when(item.requestedFor) }),
+              [
+                { text: t('work.cancelKeep'), style: 'cancel' },
+                {
+                  text: t('work.cancel'),
+                  style: 'destructive',
+                  onPress: () => props.tasks.cancelCallback(item),
+                },
+              ],
+            )
+          }
+        />
+      </View>
+    </View>
   );
 }
 
@@ -215,6 +247,7 @@ export function WorkTab(props: { tasks: Tasks; block: DialBlock }) {
   const c = usePalette();
   const clock = useClock();
   const { tasks, block } = props;
+  const [moving, setMoving] = useState<Callback>();
 
   if (tasks.loadFailed)
     return (
@@ -271,12 +304,22 @@ export function WorkTab(props: { tasks: Tasks; block: DialBlock }) {
                   last={index === items.length - 1}
                   block={block}
                   busy={tasks.pending !== undefined}
-                  onDial={() => tasks.dialCallback(item)}
+                  tasks={tasks}
+                  onMove={() => setMoving(item)}
                 />
               ))}
             </Card>
           )}
         </>
+      ) : null}
+
+      {moving ? (
+        <RescheduleSheet
+          item={moving}
+          name={callbackName(moving, t('work.customerHidden'))}
+          tasks={tasks}
+          onClose={() => setMoving(undefined)}
+        />
       ) : null}
 
       {hasPreview && tasks.record !== undefined ? (
