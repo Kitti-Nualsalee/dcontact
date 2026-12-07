@@ -131,7 +131,10 @@ test('internal chat keeps the same phone controls during an active call', async 
   await page.route('**/api/v1/internal-chat/**', (route) => route.fulfill({ json: [] }));
   await open(page, call({ state: 'ASSIGNED', answeredAt: null }), 'RESERVED', chatNavigation);
   await page.getByRole('button', { name: th('workspace:media.check'), exact: true }).click();
-  await page.getByRole('button', { name: th('dphone:accept'), exact: true }).click();
+  await page
+    .getByRole('region', { name: 'dphone' })
+    .getByRole('button', { name: th('dphone:accept'), exact: true })
+    .click();
 
   const chat = page.locator('a[data-area="internal-chat"]');
   await chat.focus();

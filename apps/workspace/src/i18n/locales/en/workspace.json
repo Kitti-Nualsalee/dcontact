@@ -998,8 +998,6 @@
     "call": "Incoming call",
     "chat": "New chat · {{channel}}",
     "remaining": "{{seconds}}s left",
-    "acceptCall": "Accept call",
-    "acceptChat": "Accept chat",
     "hide": "Hide for now",
     "acceptFailed": "Could not answer. Try again or answer on D-Phone.",
     "setting": "Incoming popup"

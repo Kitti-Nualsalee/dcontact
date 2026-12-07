@@ -40,6 +40,7 @@ const SETTLE_MS = 400;
  */
 export function IncomingPopup({ call, chats, onAcceptCall, onAcceptChat }: IncomingPopupProps) {
   const { t } = useTranslation('workspace');
+  const { t: td } = useTranslation('dphone');
   const labelId = useId();
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [accepting, setAccepting] = useState<string>();
@@ -188,7 +189,7 @@ export function IncomingPopup({ call, chats, onAcceptCall, onAcceptChat }: Incom
                 aria-describedby={labelId}
                 onPress={() => press(() => void accept())}
               >
-                {t(shownCall ? 'incomingPopup.acceptCall' : 'incomingPopup.acceptChat')}
+                {shownCall ? td('accept') : t('chat.offer.accept')}
               </Button>
             </div>
           </article>

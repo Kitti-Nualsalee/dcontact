@@ -349,8 +349,7 @@ for (const way of ['button', 'shortcut'] as const) {
       });
     // clicks right after the card appears are ignored
     await page.waitForTimeout(500);
-    if (way === 'button')
-      await popup.getByRole('button', { name: th('workspace:incomingPopup.acceptCall') }).click();
+    if (way === 'button') await popup.getByRole('button', { name: th('dphone:accept') }).click();
     else await page.keyboard.press('Alt+Shift+KeyA');
     await expect(dphone.getByRole('status', { name: 'dphone' })).toHaveText(
       th('dphone:phase.ACTIVE'),

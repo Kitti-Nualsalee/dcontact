@@ -420,7 +420,7 @@ test('incoming popup: a new chat shows in the middle of the screen without takin
   await evidence(page, 'incoming-popup-chat');
 
   await page.waitForTimeout(500); // clicks right after the card appears are ignored
-  await popup.getByRole('button', { name: th('workspace:incomingPopup.acceptChat') }).click();
+  await popup.getByRole('button', { name: th('workspace:chat.offer.accept') }).click();
   await expect(page.getByRole('log')).toContainText('Do you ship to Chiang Mai?');
   await expect(popup).toHaveCount(0);
 });

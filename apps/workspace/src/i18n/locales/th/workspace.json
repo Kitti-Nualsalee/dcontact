@@ -998,8 +998,6 @@
     "call": "สายเรียกเข้า",
     "chat": "แชทใหม่ · {{channel}}",
     "remaining": "เหลือ {{seconds}} วินาที",
-    "acceptCall": "ยอมรับสาย",
-    "acceptChat": "ยอมรับแชท",
     "hide": "ซ่อนไว้ก่อน",
     "acceptFailed": "รับสายไม่สำเร็จ ลองอีกครั้งหรือรับที่ D-Phone",
     "setting": "ป๊อปอัปงานเข้า"
