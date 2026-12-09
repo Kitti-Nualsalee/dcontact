@@ -2,13 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import { chromium, expect, test } from '@playwright/test';
 import { en, th } from '../e2e/catalog';
-import { escapeRegExp, thRegExp } from '../e2e/locale-match';
+import { escapeRegExp } from '../e2e/locale-match';
 
 /**
- * #1112 Phone step 1 on UAT Solo: agent1000 asks the API to call a number, its Workspace phone rings first and,
- * once answered, the sim carrier's baresip customer 0810000004 is bridged in. Also checks that a repeated request
+ * #1112 Phone step 1 on UAT Solo: agent1000 asks the API to call a number, its D-Phone rings first and, once
+ * answered, the sim carrier's baresip customer 0810000004 is bridged in. Solo runs Workspace in device-hub mode, so a
+ * D-Phone desktop signed in as agent1000 must be running with DevTools on TRIAL_DPHONE_CDP (default port 9333). Also checks that a repeated request
  * gives the same call and that a number under DNC is refused. Real calls on Solo: run with scripts/solo-phone-trial.sh.
  */
 const here = dirname(fileURLToPath(import.meta.url));
@@ -88,11 +89,6 @@ test('Phone: one call per request, through the user phone first', async ({ page 
   const gate = page.getByRole('region', {
     name: new RegExp(`^${escapeRegExp(th('workspace:agentStatus.gate.title', { name: '' }))}`),
   });
-  const dphone = page.getByRole('region', { name: 'dphone' });
-  const status = dphone.getByRole('status', { name: 'dphone' });
-  const selector = page.getByRole('button', {
-    name: thRegExp('workspace:agentStatus.selectorLabel'),
-  });
   // the Phone call does not need Ready; a status other than Ready keeps customer offers away
   await expect(async () => {
     if (await gate.isVisible()) {
@@ -102,11 +98,22 @@ test('Phone: one call per request, through the user phone first', async ({ page 
         .click({ timeout: 3_000 });
     }
     await expect(gate).toHaveCount(0, { timeout: 10_000 });
-    await expect(selector).toBeVisible({ timeout: 3_000 });
-    await expect(status).toBeVisible({ timeout: 8_000 });
   }).toPass({ timeout: 90_000 });
-  note('agentStatus', (await selector.innerText()).split('\n')[0]);
-  note('phoneBefore', await status.innerText());
+  // device-hub mode: this Workspace picks the D-Phone desktop as agent1000's phone
+  const device = page.getByRole('listitem').filter({ hasText: /D-Phone macOS/ });
+  const use = device.getByRole('button', {
+    name: new RegExp(
+      `^(${escapeRegExp(th('dphone:deviceHub.use'))}|${escapeRegExp(th('dphone:deviceHub.switch'))})$`,
+    ),
+  });
+  await expect(async () => {
+    if (await use.isVisible()) await use.click({ timeout: 3_000 });
+    await expect(page.getByText(th('dphone:deviceHub.readiness.READY')).first()).toBeVisible({
+      timeout: 5_000,
+    });
+  }).toPass({ timeout: 90_000 });
+  note('device', 'ready');
+  await page.screenshot({ path: resolve(shots, 'device-ready.png') });
   await expect.poll(() => bearer, { timeout: 30_000 }).toBeTruthy();
 
   const call = (number: string, clientRequestId: string) =>
@@ -140,18 +147,23 @@ test('Phone: one call per request, through the user phone first', async ({ page 
   expect(first.body?.status).toBe('dialing');
   expect(again.body?.callId).toBe(first.body?.callId);
 
-  await expect(status).toHaveText(th('dphone:phase.RINGING'), { timeout: 30_000 });
+  const cdp = await chromium.connectOverCDP(
+    process.env.TRIAL_DPHONE_CDP ?? 'http://127.0.0.1:9333',
+  );
+  const app = cdp.contexts()[0].pages()[0];
+  const answer = app.getByRole('button', { name: /^(Answer|รับสาย)$/ });
+  await expect(answer.first()).toBeVisible({ timeout: 30_000 });
   note('deviceRingMs', Date.now() - started);
-  await page.screenshot({ path: resolve(shots, 'ringing.png') });
-  await dphone.getByRole('button', { name: th('dphone:accept') }).click();
-  await expect(status).toHaveText(th('dphone:phase.ACTIVE'));
+  await app.screenshot({ path: resolve(shots, 'dphone-ringing.png') });
+  await answer.first().click();
+  const hangup = app.getByRole('button', { name: /^(Hang up|วางสาย)$/ });
+  await expect(hangup.first()).toBeVisible({ timeout: 10_000 });
   note('answered', true);
-  await page.waitForTimeout(8_000);
-  await page.screenshot({ path: resolve(shots, 'active.png') });
-  const hangup = dphone.getByRole('button', { name: th('dphone:hangup') });
-  note('stillConnected', await hangup.isVisible());
-  if (await hangup.isVisible()) await hangup.click();
-  await page.waitForTimeout(3_000);
+  await app.waitForTimeout(10_000);
+  await app.screenshot({ path: resolve(shots, 'dphone-active.png') });
+  note('stillConnected', await hangup.first().isVisible());
+  if (await hangup.first().isVisible()) await hangup.first().click();
+  await app.waitForTimeout(3_000);
   note('customerHears', heard(CUSTOMER));
-  note('phoneAfter', await status.innerText());
+  await cdp.close().catch(() => undefined);
 });

@@ -375,3 +375,14 @@ Keycloak ของ Solo ถูกตั้งด้วย `scripts/keycloak-solo
 ข้อจำกัด: token ที่ออกผ่าน host ของมือถือใช้ Cus360 work auth ไม่ได้ (introspection ไปที่ issuer หลัก) socket ของมือถือจึงได้ `customer.auth: UNAVAILABLE` ไม่กระทบ lease และสาย แอปมือถือยังไม่ใช้ข้อมูลลูกค้า
 
 QR ตั้งค่ามือถือสำหรับทางนี้ใช้ `api=https://phone.secodev.app` และ `iss=https://phone.secodev.app/auth/realms/dcontact`
+
+## Phone โทรเบอร์ภายนอกจากเบอร์ (#1112)
+
+ขั้นที่ 1 ของ [ADR-040](adr/040-phone-number-approval.md) ผู้ใช้ขอโทรเบอร์ผ่าน `POST /api/v1/phone/calls` แล้ว D-Phone ของผู้ใช้ดังก่อน รับแล้วต่อถึงเบอร์ปลายทางผ่าน sim-carrier
+
+- `solo.env` ของ operator: `PHONE_NUMBER_HASH_KEY` (ยาวอย่างน้อย 32 ไบต์ ค่าเดียวกันทั้ง API และ Telephony ทั้งสองอ่านจาก `solo.env`) แล้วรัน `build` และ `app` (migration `20261211090000_phone_calls` ถูก apply ในขั้น `app`) ห้ามเปลี่ยน key ระหว่างมีคำขอค้าง เพราะ Telephony ตรวจ HMAC ของเบอร์ซ้ำ
+- Keycloak realm เดิมไม่ import ใหม่ ต้องสร้าง role `phone.use` และให้ผู้ใช้ทดสอบเอง (`kcadm.sh` ใน container keycloak ใช้ `--server http://localhost:8080/auth` และ `--config /tmp/...` เพราะ HOME เขียนไม่ได้)
+- เปิด entitlement `module_phone: true` ใน `tenant_plan_bindings.entitlements` ของ tenant และ tenant ต้องตั้งค่าโทรออก (#1129) แล้ว
+- โทรได้เฉพาะผู้ใช้ role `AGENT` ที่มี extension และมี D-Phone ที่เลือกไว้ Workspace บน Solo เป็นโหมด device-hub
+- ชุดทดลอง: เปิด D-Phone desktop ต่อ Solo พร้อม `--remote-debugging-port=9333` ลงชื่อ agent1000 ก่อน แล้วรัน `bash scripts/solo-phone-trial.sh` (โทรถึง 0810000004 ซึ่ง baresip รับเอง และต้องมี DNC ที่ 0810000005 ชั่วคราว)
+- ปิด: ลบ `PHONE_NUMBER_HASH_KEY` แล้วรัน `app` (API ตอบ `PHONE_NOT_CONFIGURED` และ Telephony ไม่ dispatch) หรือเอา `module_phone` ออกจาก tenant
