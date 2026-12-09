@@ -138,6 +138,10 @@
       },
       {
         "name": "journey-ingress"
+      },
+      {
+        "name": "phone.use",
+        "description": "Phone (#1112, ADR-040): dial numbers directly, separate from agent"
       }
     ]
   },

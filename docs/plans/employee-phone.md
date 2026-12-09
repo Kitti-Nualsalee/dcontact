@@ -66,3 +66,13 @@ Phone ใช้หมายเลขเป็นปลายทาง รอง�
 1. **การอนุมัติหมายเลขที่ไม่มีข้อมูลลูกค้า** — ตัดสินใน [ADR-040](../adr/040-phone-number-approval.md) กำหนดสัญญารองรับหมายเลขทั่วไป ให้ยังบังคับข้อจำกัดที่ใช้กับเบอร์นั้นโดยไม่เพิ่มขั้นตอน Cus360 ให้ผู้ใช้
 2. **การเปิดใช้และค่าโทร** — กำหนดสิทธิ์ Phone, Caller ID/DID, trunk, ประเทศปลายทาง และโควตาต่อ tenant เสนอเปิด pilot บน trunk ทดสอบตามขอบเขตที่อนุมัติ
 3. **การใช้เสียงระหว่างกะและอายุประวัติ** — เสนอคงลำดับสิทธิ์ให้สายลูกค้าก่อน และเก็บประวัติ Phone 180 วันใน pilot
+
+## สถานะการพัฒนา
+
+**ขั้นที่ 1 รอบแรก (9 ธันวาคม 2569)** — สัญญาอนุมัติจากหมายเลขตาม [ADR-040](../adr/040-phone-number-approval.md)
+
+- Contact Governance: `PhoneNumberAuthorizationService` (`apps/contact-governance/src/phone-number-authorization.ts`) ตัดสินจากเบอร์ บันทึกใน `cg_decision_logs` ด้วย purpose `PHONE_DIRECT` เก็บ HMAC แทนเบอร์ และ `verify()` ให้ฝั่งเสียงตรวจก่อนโทร (หมดอายุ 60 วินาที ต้องเป็นเบอร์เดียวกันและ tenant เดียวกัน)
+- API: `POST /api/v1/phone/calls` body `{ number, clientRequestId }` ต้องมี realm role `phone.use` และ entitlement `module_phone: true` ตอบ `authorized` พร้อม `decisionId` หรือ `blocked` พร้อมเหตุที่ผู้ใช้เห็นได้ (`INVALID_NUMBER`, `DESTINATION_NOT_ALLOWED`, `DESTINATION_RESTRICTED`, `PHONE_NOT_AVAILABLE`)
+- เปิดใช้: ตั้ง env `PHONE_NUMBER_HASH_KEY` (อย่างน้อย 32 ตัวอักษร ห้ามเปลี่ยนหลังเปิดใช้เพราะ decision เดิมจะตรวจไม่ผ่าน) ให้ API, tenant ต้องเปิดค่าโทรออกของ #1129 และ entitlement `module_phone` และผู้ใช้ต้องมี role `phone.use` (realm ที่มีอยู่แล้วรัน `scripts/link-keycloak-dev-identity.mjs` หรือเพิ่ม role เองใน Keycloak)
+
+**ยังไม่ทำ:** คำสั่งเสียงของ Phone ที่ใช้ `decisionId` และการตรวจที่ Telephony, การทดลองบน trunk จำลอง และการพิสูจน์ว่าคำขอซ้ำเกิดสายเดียวที่ฝั่งเสียง (รอบถัดไปของขั้นที่ 1)
