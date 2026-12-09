@@ -45,7 +45,8 @@
       "wfmSetup": "Shift setup",
       "wfmTimeOff": "Time-off requests",
       "wfmAdherence": "Adherence",
-      "outboundPreview": "Preview campaigns"
+      "outboundPreview": "Preview campaigns",
+      "phone": "Phone"
     },
     "areas": {
       "internal-chat": "Chat",
@@ -66,7 +67,8 @@
       "integrations": "Integrations",
       "history": "History",
       "reports": "Reports",
-      "settings": "Organization settings"
+      "settings": "Organization settings",
+      "phone": "Phone"
     },
     "sections": {
       "accounts": "Accounts",

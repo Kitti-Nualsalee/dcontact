@@ -292,7 +292,10 @@
     "searchType": "Search by",
     "phone": "Full phone number",
     "email": "Full email address",
-    "queryLabel": { "PHONE": "Phone number", "EMAIL": "Email address" },
+    "queryLabel": {
+      "PHONE": "Phone number",
+      "EMAIL": "Email address"
+    },
     "phoneHint": "Thai numbers can start with 0. Start numbers from other countries with +.",
     "queryInvalid": {
       "PHONE": "This phone number is not valid. Check it and search again.",
@@ -1001,5 +1004,73 @@
     "hide": "Hide for now",
     "acceptFailed": "Could not answer. Try again or answer on D-Phone.",
     "setting": "Incoming popup"
+  },
+  "phone": {
+    "title": "Phone",
+    "denied": {
+      "title": "You can't use Phone",
+      "body": "Your account or organization doesn't have Phone turned on. Contact your administrator."
+    },
+    "dial": {
+      "title": "Call a number",
+      "number": "Phone number",
+      "numberHelp": "For example 0812345678 or +6621234567",
+      "keypad": "Keypad",
+      "delete": "Delete last digit",
+      "call": "Call",
+      "calling": "Calling…"
+    },
+    "current": {
+      "title": "Current call"
+    },
+    "state": {
+      "device_ringing": "Your phone is ringing",
+      "ringing": "Ringing",
+      "active": "On call",
+      "completed": "Completed",
+      "not_answered": "Not answered",
+      "busy": "Busy",
+      "cancelled": "Cancelled",
+      "failed": "Failed"
+    },
+    "hint": {
+      "device_ringing": "Answer on your D-Phone to call the number.",
+      "ringing": "Calling the number. You can hang up any time.",
+      "active": "Use your D-Phone for the microphone and mute.",
+      "completed": "The call has ended.",
+      "not_answered": "The number did not answer.",
+      "busy": "The number is busy. Try again later.",
+      "cancelled": "The call was cancelled before the number answered.",
+      "failed": "The call could not go through. Check that your D-Phone is ready, then try again."
+    },
+    "hangup": "Hang up",
+    "callAgain": "Call again",
+    "close": "Close",
+    "problem": {
+      "INVALID_NUMBER": "Enter a phone number, for example 0812345678 or +6621234567.",
+      "DESTINATION_NOT_ALLOWED": "Your organization doesn't allow calls to this country or type of number.",
+      "DESTINATION_RESTRICTED": "This number can't be called under your organization's contact rules.",
+      "PHONE_NOT_AVAILABLE": "Outside calls aren't turned on for your organization. Contact your administrator.",
+      "PHONE_DEVICE_NOT_AVAILABLE": "Your account has no phone to ring. Choose your D-Phone in Agent Workspace or contact your administrator.",
+      "RATE_LIMITED": "Too many calls in a short time. Wait a minute, then try again.",
+      "FAILED": "Something went wrong. Try again.",
+      "DIAL_FAILED": "The call could not be placed. Try again.",
+      "HANGUP_FAILED": "Couldn't hang up from here. Hang up on your D-Phone."
+    },
+    "history": {
+      "title": "My calls",
+      "retention": "Calls from the last 180 days, only yours.",
+      "empty": "No calls yet. Enter a number to make your first call.",
+      "failed": "Couldn't load your calls.",
+      "retry": "Try again",
+      "number": "Number",
+      "result": "Result",
+      "time": "Time",
+      "duration": "Talk time",
+      "actions": "Actions",
+      "callAgain": "Call again",
+      "callAgainLabel": "Call {{number}} again",
+      "more": "Show more"
+    }
   }
 }
