@@ -85,7 +85,9 @@ export function remoteEndedBy(input: {
 }
 
 /** causes of the user's phone ending the call before it answered that mean the user stopped it */
-const USER_DEVICE_CAUSES = ['CALL_REJECTED', 'USER_BUSY', 'ORIGINATOR_CANCEL'];
+// NO_USER_RESPONSE is SIP 480, what the D-Phone apps send when the user declines (SIP.js reject()); a phone that does
+// not answer times out with NO_ANSWER instead
+const USER_DEVICE_CAUSES = ['CALL_REJECTED', 'USER_BUSY', 'ORIGINATOR_CANCEL', 'NO_USER_RESPONSE'];
 
 /**
  * The end of a call whose user's phone never answered, from its hangup event or FreeSWITCH's `-ERR` for the originate,

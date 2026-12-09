@@ -76,6 +76,8 @@ test('who ended a call', () => {
 test('the end of a call whose phone never answered is the same from the event or the -ERR', () => {
   assert.deepEqual(deviceEnd('CALL_REJECTED', false), { status: 'ENDED', endedBy: 'USER' });
   assert.deepEqual(deviceEnd('NORMAL_CLEARING', true), { status: 'ENDED', endedBy: 'USER' });
+  // the D-Phone apps decline with 480 (found on Solo)
+  assert.deepEqual(deviceEnd('NO_USER_RESPONSE', false), { status: 'ENDED', endedBy: 'USER' });
   assert.deepEqual(deviceEnd('USER_NOT_REGISTERED', false), {
     status: 'FAILED',
     reason: 'ORIGINATE_USER_NOT_REGISTERED',
