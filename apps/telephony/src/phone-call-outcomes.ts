@@ -62,7 +62,8 @@ export function phoneLegEvent(event: Record<string, unknown>): PhoneLegEvent | u
 /**
  * Who ended a call, from the number's leg. Before the number answered, the user's phone hanging up cancels the number's
  * leg (ORIGINATOR_CANCEL); otherwise the number did not take the call (no answer, busy, refused) or the route failed.
- * After it answered, the far end of the number's leg hanging up means the number ended it
+ * After it answered, the far end of the number's leg hanging up means the number ended it; a normal clearing from our
+ * side is the user's phone hanging up (the bridge ends it), anything else (media timeout, shutdown) is the system
  */
 export function remoteEndedBy(input: {
   answered: boolean;
@@ -71,7 +72,8 @@ export function remoteEndedBy(input: {
   farEndHungUp: boolean;
 }): 'USER' | 'REMOTE' | 'SYSTEM' {
   if (input.hangupRequested) return 'USER';
-  if (input.answered) return input.farEndHungUp ? 'REMOTE' : 'USER';
+  if (input.answered)
+    return input.farEndHungUp ? 'REMOTE' : input.cause === 'NORMAL_CLEARING' ? 'USER' : 'SYSTEM';
   if (input.cause === 'ORIGINATOR_CANCEL') return 'USER';
   if (
     ['NO_ANSWER', 'NO_USER_RESPONSE', 'USER_BUSY', 'CALL_REJECTED', 'UNALLOCATED_NUMBER'].includes(
@@ -80,6 +82,23 @@ export function remoteEndedBy(input: {
   )
     return 'REMOTE';
   return 'SYSTEM';
+}
+
+/** causes of the user's phone ending the call before it answered that mean the user stopped it */
+const USER_DEVICE_CAUSES = ['CALL_REJECTED', 'USER_BUSY', 'ORIGINATOR_CANCEL'];
+
+/**
+ * The end of a call whose user's phone never answered, from its hangup event or FreeSWITCH's `-ERR` for the originate,
+ * whichever comes first: both give the same result. The user declining or asking to hang up is a cancelled call;
+ * anything else (not registered, not answered, the route) is a failed one
+ */
+export function deviceEnd(
+  cause: string,
+  hangupRequested: boolean,
+): { status: 'ENDED'; endedBy: 'USER' } | { status: 'FAILED'; reason: string } {
+  if (hangupRequested || USER_DEVICE_CAUSES.includes(cause))
+    return { status: 'ENDED', endedBy: 'USER' };
+  return { status: 'FAILED', reason: `ORIGINATE_${cause}`.slice(0, 64) };
 }
 
 export interface PhoneCallOutcomesOptions {
@@ -98,12 +117,16 @@ interface LiveCall {
   deviceAnswered: boolean;
   hangupRequested: boolean;
   stale: boolean;
+  /** dispatched long enough ago that FreeSWITCH has created the user's leg */
+  settled: boolean;
 }
+
+/** a call is asked to end before its first leg exists: kill again rather than conclude it is gone */
+const SETTLE_MS = 5_000;
 
 export class PhoneCallOutcomes {
   private readonly now: () => number;
   private readonly log: (message: string, detail?: unknown) => void;
-  /** events are written one at a time, so an answer is stored before the hangup that follows it */
   private queue: Promise<void> = Promise.resolve();
   private readonly killed = new Map<string, number>();
   private readonly swept = new Map<string, number>();
@@ -117,64 +140,131 @@ export class PhoneCallOutcomes {
 
   /** records a FreeSWITCH event of a Phone leg; resolves when it is stored */
   event(event: PhoneLegEvent): Promise<void> {
+    return this.serial(event.callId, () => this.record(event));
+  }
+
+  /** FreeSWITCH refused the originate (`-ERR <cause>`): the user's phone never answered */
+  originateError(tenantId: string, callId: string, cause: string): Promise<void> {
+    return this.serial(callId, () =>
+      withTenantDatabaseTransaction(this.options.database, tenantId, async (transaction) => {
+        const call = await this.lock(transaction, tenantId, callId);
+        if (!call || call.status !== 'DIALING' || call.deviceAnswered) return;
+        await this.endBeforeDevice(transaction, tenantId, callId, cause, call.hangupRequested);
+      }),
+    );
+  }
+
+  /** one write at a time, so an answer is stored before the hangup that follows it */
+  private serial(callId: string, work: () => Promise<unknown>): Promise<void> {
     const next = this.queue.then(() =>
-      this.record(event).catch((error: unknown) =>
-        this.log('phone call event not recorded', {
-          callId: event.callId,
-          error: error instanceof Error ? error.message : String(error),
-        }),
+      work().then(
+        () => undefined,
+        (error: unknown) =>
+          this.log('phone call event not recorded', {
+            callId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
       ),
     );
     this.queue = next;
     return next;
   }
 
-  private record(event: PhoneLegEvent) {
-    return withTenantDatabaseTransaction(
+  private async lock(transaction: Prisma.TransactionClient, tenantId: string, callId: string) {
+    const [call] = await transaction.$queryRaw<
+      {
+        status: string;
+        remoteLegUuid: string;
+        deviceAnswered: boolean;
+        hangupRequested: boolean;
+      }[]
+    >`
+      SELECT status, remote_leg_uuid::text AS "remoteLegUuid",
+             device_answered_at IS NOT NULL AS "deviceAnswered",
+             hangup_requested_at IS NOT NULL AS "hangupRequested"
+      FROM phone_calls WHERE tenant_id = ${tenantId}::uuid AND id = ${callId}::uuid FOR UPDATE`;
+    return call;
+  }
+
+  private endBeforeDevice(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    callId: string,
+    cause: string,
+    hangupRequested: boolean,
+  ) {
+    const end = deviceEnd(cause, hangupRequested);
+    return end.status === 'ENDED'
+      ? this.end(transaction, tenantId, callId, cause, end.endedBy)
+      : transaction.$executeRaw`
+          UPDATE phone_calls SET status = 'FAILED', failure_reason = ${end.reason}
+          WHERE tenant_id = ${tenantId}::uuid AND id = ${callId}::uuid AND status = 'DIALING'
+            AND device_answered_at IS NULL`;
+  }
+
+  /**
+   * Any leg of the call other than the number's is the user's phone: the extension may be registered on more than one
+   * device, and FreeSWITCH rings each with its own channel, so the answering one may not be `device_leg_uuid`
+   */
+  private async record(event: PhoneLegEvent) {
+    const remoteToCheck = await withTenantDatabaseTransaction(
       this.options.database,
       event.tenantId,
-      async (transaction) => {
+      async (transaction): Promise<string | undefined> => {
         const key = Prisma.sql`tenant_id = ${event.tenantId}::uuid AND id = ${event.callId}::uuid`;
         if (event.kind === 'answer') {
           await transaction.$executeRaw`
             UPDATE phone_calls SET device_answered_at = coalesce(device_answered_at, clock_timestamp())
-            WHERE ${key} AND device_leg_uuid = ${event.legUuid}::uuid AND status = 'DIALING'`;
+            WHERE ${key} AND remote_leg_uuid <> ${event.legUuid}::uuid AND status = 'DIALING'`;
           await transaction.$executeRaw`
             UPDATE phone_calls SET status = 'ANSWERED', answered_at = clock_timestamp()
             WHERE ${key} AND remote_leg_uuid = ${event.legUuid}::uuid AND status = 'DIALING'`;
-          return;
+          return undefined;
         }
-        const [call] = await transaction.$queryRaw<
-          {
-            status: string;
-            deviceLegUuid: string;
-            remoteLegUuid: string;
-            deviceAnswered: boolean;
-            hangupRequested: boolean;
-          }[]
-        >`
-          SELECT status, device_leg_uuid::text AS "deviceLegUuid", remote_leg_uuid::text AS "remoteLegUuid",
-                 device_answered_at IS NOT NULL AS "deviceAnswered",
-                 hangup_requested_at IS NOT NULL AS "hangupRequested"
-          FROM phone_calls WHERE ${key} FOR UPDATE`;
-        if (!call || (call.status !== 'DIALING' && call.status !== 'ANSWERED')) return;
-        let endedBy: 'USER' | 'REMOTE' | 'SYSTEM';
+        const call = await this.lock(transaction, event.tenantId, event.callId);
+        if (!call || (call.status !== 'DIALING' && call.status !== 'ANSWERED')) return undefined;
         if (event.legUuid === call.remoteLegUuid) {
-          endedBy = remoteEndedBy({
-            answered: call.status === 'ANSWERED',
-            hangupRequested: call.hangupRequested,
-            cause: event.cause,
-            farEndHungUp: event.farEndHungUp,
-          });
-        } else if (event.legUuid === call.deviceLegUuid && !call.deviceAnswered) {
-          // the user's phone never answered, so the number was never called: declined, unanswered or cancelled
-          endedBy =
-            call.hangupRequested || ['CALL_REJECTED', 'USER_BUSY'].includes(event.cause)
-              ? 'USER'
-              : 'SYSTEM';
-        } else return; // the number's leg reports the end of an answered call
-        await this.end(transaction, event.tenantId, event.callId, event.cause, endedBy);
+          await this.end(
+            transaction,
+            event.tenantId,
+            event.callId,
+            event.cause,
+            remoteEndedBy({
+              answered: call.status === 'ANSWERED',
+              hangupRequested: call.hangupRequested,
+              cause: event.cause,
+              farEndHungUp: event.farEndHungUp,
+            }),
+          );
+          return undefined;
+        }
+        // another device of the same extension answered first
+        if (event.cause === 'LOSE_RACE') return undefined;
+        if (!call.deviceAnswered) {
+          await this.endBeforeDevice(
+            transaction,
+            event.tenantId,
+            event.callId,
+            event.cause,
+            call.hangupRequested,
+          );
+          return undefined;
+        }
+        // the user's phone answered and hung up before the number did: the number's leg reports the end, if it exists
+        return call.status === 'DIALING' ? call.remoteLegUuid : undefined;
       },
+    );
+    if (!remoteToCheck || event.kind !== 'hangup') return;
+    if ((await this.options.esl.request(`api uuid_exists ${remoteToCheck}`)).trim() === 'true')
+      return;
+    await withTenantDatabaseTransaction(this.options.database, event.tenantId, (transaction) =>
+      this.end(
+        transaction,
+        event.tenantId,
+        event.callId,
+        event.cause,
+        event.farEndHungUp ? 'USER' : 'SYSTEM',
+      ),
     );
   }
 
@@ -206,7 +296,8 @@ export class PhoneCallOutcomes {
                remote_leg_uuid::text AS "remoteLegUuid",
                device_answered_at IS NOT NULL AS "deviceAnswered",
                hangup_requested_at IS NOT NULL AS "hangupRequested",
-               dispatched_at < clock_timestamp() - ${`${STALE_AFTER_MS} milliseconds`}::interval AS stale
+               dispatched_at < clock_timestamp() - ${`${STALE_AFTER_MS} milliseconds`}::interval AS stale,
+               dispatched_at < clock_timestamp() - ${`${SETTLE_MS} milliseconds`}::interval AS settled
         FROM phone_calls
         WHERE tenant_id = ${tenantId}::uuid AND status IN ('DIALING', 'ANSWERED')
           AND telephony_node_id = ${this.options.nodeId}
@@ -234,6 +325,11 @@ export class PhoneCallOutcomes {
   }
 
   private async hangUp(tenantId: string, call: LiveCall, now: number) {
+    if (!call.settled) {
+      // just dialled: the legs may not exist yet, so kill what exists and look again on the next pass
+      await this.legsGone(call, 'NORMAL_CLEARING');
+      return;
+    }
     const last = this.killed.get(call.id);
     if (last !== undefined && now - last < KILL_RETRY_MS) return;
     this.killed.set(call.id, now);

@@ -88,6 +88,8 @@ Phone ใช้หมายเลขเป็นปลายทาง รอง�
 
 - ผลสาย: Telephony อ่าน `CHANNEL_ANSWER`/`CHANNEL_HANGUP_COMPLETE` ของขา Phone (`apps/telephony/src/phone-call-outcomes.ts`) เก็บเวลาที่เครื่องผู้ใช้รับ ปลายทางรับ จบสาย hangup cause และผู้วาง ปิดสายที่ขาหายโดยไม่มี event และลบประวัติเกิน 180 วัน
 - API: `GET /api/v1/phone/calls?before=&limit=` ประวัติของฉัน (ใหม่ก่อน แบ่งหน้าด้วย cursor), `GET /api/v1/phone/calls/:id` สถานะสายปัจจุบัน, `POST /api/v1/phone/calls/:id/hangup` สถานะที่ผู้ใช้เห็น: `device_ringing`, `ringing`, `active`, `completed`, `not_answered`, `busy`, `cancelled`, `failed`
-- Device Hub: `POST /api/v1/workspace/agent/voice-devices/commands` รับ `phoneCallId` แทน `interactionId` สำหรับ mute/unmute/hangup ของสาย Phone ที่ยังอยู่
+- Device Hub: `POST /api/v1/workspace/agent/voice-devices/commands` รับ `phoneCallId` แทน `interactionId` สำหรับ mute/unmute/hangup ของสาย Phone ที่ยังอยู่ (ยังต้องมี role `agent` และ work session lease เหมือนคำสั่งเดิม ผู้ใช้ที่ไม่ใช่ Agent ปิดไมค์ที่ D-Phone ของตัวเองจนถึงขั้นที่ 3)
+- ผลของเครื่องผู้ใช้ก่อนรับสายตัดสินด้วยกติกาเดียว ไม่ว่า event วางสายหรือ `-ERR` ของ originate มาก่อน: ผู้ใช้ปฏิเสธหรือขอวางเป็น `cancelled` อย่างอื่นเป็น `failed`; extension ที่ลงทะเบียนหลายเครื่อง ขาใดที่ไม่ใช่ขาปลายทางถือเป็นเครื่องผู้ใช้ และไม่นับ `LOSE_RACE`
+- แอปลบแถว `phone_calls` ได้เฉพาะแถวที่เกิน 180 วัน (RLS policy แบบ restrictive)
 
 **ยังไม่ทำ:** หน้าจอ Phone ใน Workspace (แป้นกด, สายปัจจุบัน, ประวัติ), rate limit ร่วมบน Redis และนับ identity เก่าที่มีตัวคั่นก่อนเปิดจริง

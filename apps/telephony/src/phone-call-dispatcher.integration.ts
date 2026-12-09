@@ -332,6 +332,7 @@ test('the user hanging up an answered call, or cancelling before the number answ
   assert.equal((await answered.row()).endedBy, 'USER');
 
   const cancelled = await dialled(t, 'req-00000022');
+  cancelled.live.add(cancelled.remoteLegUuid); // the number is ringing
   await cancelled.answer(cancelled.deviceLegUuid);
   await cancelled.hangup(cancelled.deviceLegUuid, 'NORMAL_CLEARING', true);
   assert.equal((await cancelled.row()).status, 'DIALING'); // the number's leg reports the end
@@ -365,10 +366,33 @@ test('a number that does not answer, and a user who declines on the phone', asyn
   assert.equal(row.status, 'ENDED');
   assert.equal(row.endedBy, 'USER');
   // FreeSWITCH's -ERR for the same originate arrives after and changes nothing
-  await declined
-    .dispatcher('node-a')
-    .backgroundJob('11111111-1111-4111-8111-111111111111', '-ERR CALL_REJECTED\n');
+  await declined.outcomes.originateError(declined.tenantId, declined.callId, 'CALL_REJECTED');
   assert.equal((await declined.row()).status, 'ENDED');
+
+  // the other order: the -ERR first, then the leg's event, gives the same result
+  const rejectedFirst = await dialled(t, 'req-00000030');
+  await rejectedFirst.outcomes.originateError(
+    rejectedFirst.tenantId,
+    rejectedFirst.callId,
+    'CALL_REJECTED',
+  );
+  await rejectedFirst.hangup(rejectedFirst.deviceLegUuid, 'CALL_REJECTED');
+  assert.deepEqual(
+    [(await rejectedFirst.row()).status, (await rejectedFirst.row()).endedBy],
+    ['ENDED', 'USER'],
+  );
+  // a phone that is not registered fails the call, whichever comes first
+  const unregistered = await dialled(t, 'req-00000031');
+  await unregistered.hangup(unregistered.deviceLegUuid, 'USER_NOT_REGISTERED');
+  await unregistered.outcomes.originateError(
+    unregistered.tenantId,
+    unregistered.callId,
+    'USER_NOT_REGISTERED',
+  );
+  assert.deepEqual(
+    [(await unregistered.row()).status, (await unregistered.row()).failureReason],
+    ['FAILED', 'ORIGINATE_USER_NOT_REGISTERED'],
+  );
 });
 
 test('a hang up request kills the live legs, and ends a call whose legs are already gone', async (t) => {
@@ -393,6 +417,11 @@ test('a hang up request kills the live legs, and ends a call whose legs are alre
 
   const gone = await dialled(t, 'req-00000026');
   await gone.owner.$executeRaw`UPDATE phone_calls SET hangup_requested_at = now()
+    WHERE tenant_id = ${gone.tenantId}::uuid AND id = ${gone.callId}::uuid`;
+  // just dialled: FreeSWITCH may not have created the legs yet, so it is not concluded
+  await gone.outcomes.maintain(gone.tenantId);
+  assert.equal((await gone.row()).status, 'DIALING');
+  await gone.owner.$executeRaw`UPDATE phone_calls SET dispatched_at = now() - interval '6 seconds'
     WHERE tenant_id = ${gone.tenantId}::uuid AND id = ${gone.callId}::uuid`;
   await gone.outcomes.maintain(gone.tenantId);
   const row = await gone.row();
@@ -423,4 +452,30 @@ test('a stale call with no leg left is closed, and history older than 180 days i
     select: { id: true },
   });
   assert.deepEqual(left.map((call) => call.id).sort(), [c.callId, recent.callId].sort());
+});
+
+test('another device of the same extension answers, and a bridge that never starts', async (t) => {
+  const c = await dialled(t, 'req-00000032');
+  const otherDevice = randomUUID();
+  await c.answer(otherDevice);
+  await c.hangup(c.deviceLegUuid, 'LOSE_RACE');
+  assert.equal((await c.row()).status, 'DIALING');
+  assert.ok((await c.row()).deviceAnsweredAt);
+  await c.answer(c.remoteLegUuid);
+  assert.equal((await c.row()).status, 'ANSWERED');
+
+  // the user's phone answered and hung up, and the number's leg was never created
+  const noBridge = await dialled(t, 'req-00000033');
+  await noBridge.answer(noBridge.deviceLegUuid);
+  await noBridge.hangup(noBridge.deviceLegUuid, 'NORMAL_CLEARING', true);
+  assert.deepEqual(
+    [(await noBridge.row()).status, (await noBridge.row()).endedBy],
+    ['ENDED', 'USER'],
+  );
+  // while the number's leg exists, its own event ends the call
+  const ringing = await dialled(t, 'req-00000034');
+  ringing.live.add(ringing.remoteLegUuid);
+  await ringing.answer(ringing.deviceLegUuid);
+  await ringing.hangup(ringing.deviceLegUuid, 'NORMAL_CLEARING', true);
+  assert.equal((await ringing.row()).status, 'DIALING');
 });

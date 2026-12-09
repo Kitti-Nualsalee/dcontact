@@ -23,6 +23,10 @@ ALTER TABLE phone_calls
 -- calls still on the line, for hang up requests and the stale-call sweep
 CREATE INDEX phone_calls_live_idx ON phone_calls (tenant_id, created_at) WHERE status IN ('DIALING', 'ANSWERED');
 
+-- the application may delete only history past the 180-day retention (restrictive: combined with tenant_isolation)
+CREATE POLICY phone_calls_retention_delete ON phone_calls AS RESTRICTIVE FOR DELETE
+  USING (created_at < clock_timestamp() - interval '180 days');
+
 DO $$ BEGIN
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'dcontact_app') THEN
     GRANT UPDATE (device_answered_at, answered_at, ended_at, hangup_cause, ended_by, hangup_requested_at)

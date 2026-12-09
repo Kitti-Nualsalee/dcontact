@@ -362,6 +362,8 @@ export class ManagedVoiceTelephony {
         sipDomain: (tenantId) => options.directory.sipDomain(tenantId, 'originate'),
         outbound: (tenantId) => outbound.settings(tenantId),
         log: (message, detail) => this.log(message, detail),
+        originateFailed: (tenantId, callId, cause) =>
+          this.phoneOutcomes?.originateError(tenantId, callId, cause) ?? Promise.resolve(),
       });
     if (this.phone)
       this.phoneOutcomes = new PhoneCallOutcomes({
