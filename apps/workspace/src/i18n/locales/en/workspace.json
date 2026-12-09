@@ -1021,7 +1021,8 @@
       "calling": "Calling…"
     },
     "current": {
-      "title": "Current call"
+      "title": "Current call",
+      "elapsed": "Talk time"
     },
     "state": {
       "device_ringing": "Your phone is ringing",
@@ -1053,7 +1054,6 @@
       "PHONE_NOT_AVAILABLE": "Outside calls aren't turned on for your organization. Contact your administrator.",
       "PHONE_DEVICE_NOT_AVAILABLE": "Your account has no phone to ring. Choose your D-Phone in Agent Workspace or contact your administrator.",
       "RATE_LIMITED": "Too many calls in a short time. Wait a minute, then try again.",
-      "FAILED": "Something went wrong. Try again.",
       "DIAL_FAILED": "The call could not be placed. Try again.",
       "HANGUP_FAILED": "Couldn't hang up from here. Hang up on your D-Phone."
     },
@@ -1070,7 +1070,9 @@
       "actions": "Actions",
       "callAgain": "Call again",
       "callAgainLabel": "Call {{number}} again",
-      "more": "Show more"
+      "more": "Show more",
+      "busyHint": "You can call again from your calls after this call ends.",
+      "moreFailed": "Couldn't load more calls. Select Show more to try again."
     }
   }
 }

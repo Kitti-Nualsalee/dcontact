@@ -71,6 +71,7 @@
 }
 
 .phone-timer {
+  margin: 0;
   font-family: var(--dc-font-numeric);
   color: var(--dc-text-secondary);
 }
@@ -133,4 +134,9 @@
   block-size: 100%;
   min-block-size: 0;
   overflow-y: auto;
+}
+
+.phone-current-status {
+  display: grid;
+  gap: var(--dc-space-1);
 }

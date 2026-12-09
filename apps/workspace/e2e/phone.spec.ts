@@ -90,7 +90,10 @@ const earlier: Call[] = [
   },
 ];
 
-async function mockApis(page: Page, options: { history?: Call[]; denied?: boolean } = {}) {
+async function mockApis(
+  page: Page,
+  options: { history?: Call[]; denied?: boolean; failHistory?: boolean } = {},
+) {
   const calls = [...(options.history ?? earlier)];
   const dialled: { number: string; clientRequestId: string }[] = [];
   const hangups: string[] = [];
@@ -114,6 +117,8 @@ async function mockApis(page: Page, options: { history?: Call[]; denied?: boolea
   );
   await page.route('**/api/v1/phone/calls**', async (route: Route) => {
     if (options.denied) return route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } });
+    if (options.failHistory && route.request().method() === 'GET')
+      return route.fulfill({ status: 500, json: { code: 'INTERNAL' } });
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.method() === 'POST' && path.endsWith('/calls')) {
@@ -199,17 +204,27 @@ test('#1112: call a number, follow it to talk, hang up and call again from histo
     .getByRole('button', { name: '4', exact: true })
     .click();
   await expect(field).toHaveValue('0810000004');
-  await page.keyboard.press('Enter');
+  // the keypad keeps the keyboard on the key, so keys can be pressed in a row
+  await expect(page.getByRole('button', { name: '4', exact: true })).toBeFocused();
+  await field.press('Enter');
 
   const status = page.getByRole('status').filter({ hasText: /./ });
   await expect(status).toContainText(th('workspace:phone.state.device_ringing'));
+  // the keyboard lands on Hang up; the timer is outside the live region
+  await expect(page.getByRole('button', { name: th('workspace:phone.hangup') })).toBeFocused();
   await expect(status).toContainText(th('workspace:phone.state.active'), { timeout: 10_000 });
+  await expect(status.locator('time')).toHaveCount(0);
   await evidence(page, 'phone-active-1440-th');
   expect(api.dialled.at(-1)?.number).toBe('0810000004');
 
-  await page.getByRole('button', { name: th('workspace:phone.hangup') }).click();
+  await page.keyboard.press('Enter');
   await expect(status).toContainText(th('workspace:phone.state.completed'));
   expect(api.hangups).toEqual(['c-new-2']);
+  await expect(
+    page.getByRole('button', { name: th('workspace:phone.callAgain'), exact: true }),
+  ).toBeFocused();
+  // the history row follows the end
+  await expect(page.getByRole('row').nth(1)).toContainText(th('workspace:phone.state.completed'));
 
   // call again from the history row fills the pad
   await page.getByRole('button', { name: th('workspace:phone.close') }).click();
@@ -239,4 +254,14 @@ test('#1112: empty history and no permission', async ({ page }) => {
     page.getByRole('heading', { name: th('workspace:phone.denied.title') }),
   ).toBeVisible();
   await expect(page.getByRole('textbox')).toHaveCount(0);
+});
+
+test('#1112: history that fails to load says so, without an empty table', async ({ page }) => {
+  await mockApis(page, { failHistory: true });
+  await page.goto('/#phone');
+  await expect(page.getByRole('alert')).toContainText(th('workspace:phone.history.failed'));
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await expect(
+    page.getByRole('textbox', { name: th('workspace:phone.dial.number') }),
+  ).toBeVisible();
 });
