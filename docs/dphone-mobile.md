@@ -35,8 +35,20 @@
 ยังไม่มีในรอบนี้:
 
 
-- เปลี่ยนสถานะ Agent, งาน (นัดโทรกลับ, โทรออก), ประวัติจาก server, ข้อมูลลูกค้า และสรุปผลหลังสายจากมือถือ: API ของ Workspace ต้องใช้ work session lease ซึ่งมือถือไม่มี ต้องตกลงสัญญา API สำหรับเครื่องก่อน
+- (ทำแล้วใน #1115) เปลี่ยนสถานะ Agent, งาน, ประวัติ, สรุปผลหลังสาย และลูกค้าของสาย
 - แชตภายใน ([#1111](https://github.com/Kitti-Nualsalee/dcontact/issues/1111))
+
+## ลูกค้าของสายจาก Cus360 ([#1115](https://github.com/Kitti-Nualsalee/dcontact/issues/1115))
+
+owner เลือกแบบ ก 10 ธันวาคม 2569: มือถืออ่านได้แค่ลูกค้าที่ผูกกับงานของตัวเอง แบบอ่านอย่างเดียว
+
+- หน้าสายและหน้าสรุปผลแสดงชื่อและบริษัทของลูกค้าที่ผูกกับงาน อ่านครั้งเดียวต่องานขณะที่มือถือถืองานอยู่ (`src/customer-api.ts`, `src/use-call-customer.ts`) ไม่เก็บลงเครื่อง
+- ใช้ API เดียวกับ Workspace: `POST /api/v1/customer-360/work/:interactionId/reauthenticate` แล้ว `GET .../customer` พร้อม lease ของมือถือ
+- token ของ client `dphone-mobile` เรียกได้แค่สอง route นี้ ส่วนค้นหาลูกค้า ผูก แก้ และ commands ได้ 403 และคำตอบมี `canLink`/`canEdit` เป็น false เสมอ (`apps/api/src/customer-360-work-mobile.ts`)
+- สิทธิ์ดูลูกค้ายังเป็นสิทธิ์ของทีมเหมือน Workspace (VIEW/WORK บน segment) ถ้าทีมไม่มีสิทธิ์ หน้าจอแสดงเหมือนเดิม
+- identity binding ของ Agent ผูกกับ client ของ Workspace จึงตรวจกับ client นั้นแทน (`C360_WORK_WORKSPACE_CLIENT_ID` ค่าเริ่ม `agent-desktop`) ส่วน introspection ยังตรวจว่า token มาจาก `dphone-mobile` จริง
+- เปิดราย tenant: plan binding ต้องมี entitlement `module_dphone_customer: true` ไม่มีหรือเป็นค่าอื่น = ปิด ถ้าปิด แอปไม่แสดงข้อผิดพลาด
+- เกิดกับ API ที่เปิด Cus360 work แล้วเท่านั้น (`KEYCLOAK_C360_CLIENT_ID`/`SECRET`)
 
 ## ยังไม่ได้ทำ (รอบถัดไป)
 
