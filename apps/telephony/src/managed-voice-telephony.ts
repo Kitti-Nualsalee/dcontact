@@ -442,6 +442,11 @@ export class ManagedVoiceTelephony {
     if (!subscribed) this.portReady = false;
   }
 
+  /** #1112: the result of a Phone originate; `-ERR` fails the call */
+  phoneBackgroundJob(jobUuid: string, body: string): Promise<void> {
+    return this.phone?.backgroundJob(jobUuid, body) ?? Promise.resolve();
+  }
+
   backgroundJob(jobUuid: string) {
     if (uuidPattern.test(jobUuid)) this.backgroundJobs.add(jobUuid);
   }

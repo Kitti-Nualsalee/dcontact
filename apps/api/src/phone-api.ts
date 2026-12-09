@@ -125,7 +125,7 @@ export class PhoneController {
       if (!phoneEnabled(binding?.entitlements)) return null;
       return tx.user.findFirst({
         where: { tenantId, id: userId, isActive: true },
-        select: { extension: true },
+        select: { extension: true, role: true },
       });
     });
     if (!user) throw new ForbiddenException();
@@ -144,7 +144,9 @@ export class PhoneController {
     }
     if (decision.decision !== 'ALLOW' || !decision.destination)
       return { status: 'blocked', reason: phoneBlockReason(decision.reasonCode) };
-    if (!user.extension || !/^[0-9]{4,6}$/.test(user.extension))
+    // SIP credentials and the FreeSWITCH directory serve AGENT users only (agent-sip-credentials.ts), so no other
+    // device could ring yet; widening them is step 3 of #1112
+    if (user.role !== 'AGENT' || !user.extension || !/^[0-9]{4,6}$/.test(user.extension))
       return { status: 'blocked', reason: 'PHONE_DEVICE_NOT_AVAILABLE' };
     return this.placeCall(tenantId, userId, clientRequestId, decision, user.extension);
   }

@@ -41,12 +41,16 @@ async function fixture(t: TestContext) {
   });
   let clock = new Date();
   const commands: string[] = [];
-  const dispatcher = (nodeId: string, reply = '+OK Job-UUID: x') =>
+  const dispatcher = (
+    nodeId: string,
+    reply: string | Error = '+OK Job-UUID: 11111111-1111-4111-8111-111111111111',
+  ) =>
     new PhoneCallDispatcher({
       database: application,
       esl: {
         request: async (command) => {
           commands.push(command);
+          if (reply instanceof Error) throw reply;
           return reply;
         },
       },
@@ -193,7 +197,7 @@ test('an originate FreeSWITCH rejects is marked failed and not retried', async (
   assert.equal(await f.dispatcher('node-a', '-ERR NO_ROUTE').dispatch(f.tenantId), 0);
   assert.deepEqual(await f.status(callId), {
     status: 'FAILED',
-    failureReason: 'ORIGINATE_FAILED',
+    failureReason: 'ORIGINATE_REJECTED',
     telephonyNodeId: 'node-a',
   });
   assert.equal(await f.dispatcher('node-a').dispatch(f.tenantId), 0);
@@ -213,4 +217,31 @@ test('the app role cannot rewrite the destination of a call', async (t) => {
     }),
     /permission denied/,
   );
+});
+
+test('a device that does not answer fails the call when FreeSWITCH reports the job', async (t) => {
+  const f = await fixture(t);
+  const { callId } = await f.request('req-00000009');
+  const node = f.dispatcher('node-a');
+  assert.equal(await node.dispatch(f.tenantId), 1);
+  await node.backgroundJob('11111111-1111-4111-8111-111111111111', '-ERR NO_ANSWER\n');
+  assert.deepEqual(await f.status(callId), {
+    status: 'FAILED',
+    failureReason: 'ORIGINATE_NO_ANSWER',
+    telephonyNodeId: 'node-a',
+  });
+});
+
+test('an answered device keeps the call dialing, and a lost reply is unconfirmed, not retried', async (t) => {
+  const f = await fixture(t);
+  const answered = await f.request('req-00000010');
+  const node = f.dispatcher('node-a');
+  await node.dispatch(f.tenantId);
+  await node.backgroundJob('11111111-1111-4111-8111-111111111111', '+OK 2a6b\n');
+  assert.equal((await f.status(answered.callId)).status, 'DIALING');
+
+  const lost = await f.request('req-00000011');
+  assert.equal(await f.dispatcher('node-b', new Error('ESL timeout')).dispatch(f.tenantId), 0);
+  assert.equal((await f.status(lost.callId)).failureReason, 'ORIGINATE_UNCONFIRMED');
+  assert.equal(await f.dispatcher('node-a').dispatch(f.tenantId), 0);
 });

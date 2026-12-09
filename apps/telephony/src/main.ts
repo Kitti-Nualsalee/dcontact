@@ -213,6 +213,10 @@ async function main() {
         /^(?:\+OK|-ERR)/.test(source.Body)
       )
         managed.backgroundJob(source['Job-UUID']);
+      if (managed && typeof source['Job-UUID'] === 'string' && typeof source.Body === 'string')
+        await managed
+          .phoneBackgroundJob(source['Job-UUID'], source.Body)
+          .catch((error: unknown) => console.error('[telephony] phone job result failed', error));
       console.error('[telephony] FreeSWITCH background job', {
         jobUuid: source['Job-UUID'],
         ok: succeeded,

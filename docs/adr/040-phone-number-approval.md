@@ -44,6 +44,10 @@ Contact Governance เพิ่ม `authorizePhoneNumber(tenantId, actor, normal
 
 API เขียนคำขอโทรลง `phone_calls` หลังได้ `ALLOW` เท่านั้น หนึ่งแถวต่อ decision (`decision_id` unique) Telephony claim แถวครั้งเดียวและ commit ก่อน originate Telephony ตรวจ `outboundNumberDecision` ซ้ำก่อน originate (เหมือน #1129) และปฏิเสธคำสั่ง Phone ที่ไม่มี `decisionId` ที่ยังไม่หมดอายุ (เสนอ 60 วินาที) หมายเลขหรือ SIP URI จาก client ไม่กำหนด trunk หรือ Caller ID การปฏิเสธ Agent direct outbound เดิม (#1110) คงไว้
 
+- `phone_calls` เก็บเบอร์ (E.164) ไว้เป็นประวัติ Phone ของผู้ใช้ตามข้อยุติข้อ 3 (180 วัน) อ่านได้ภายใต้ RLS ของ tenant งานลบตามอายุมาพร้อมประวัติในขั้นที่ 2 ส่วน `cg_decision_logs` ยังเก็บเฉพาะ HMAC
+- อายุ 60 วินาทีของ decision วัดด้วยนาฬิกาฐานข้อมูลตอน Telephony claim คำขอ ไม่ใช่ตอนปลายทางรับสาย (ปลายทางถูกโทรหลังเครื่องผู้ใช้รับสาย อาจช้าได้อีกถึง 30 วินาที)
+- สถานะ: `PENDING` → `DIALING` (เครื่องกำลังดังหรือรับแล้ว) หรือ `FAILED` พร้อมเหตุ เช่น `ORIGINATE_NO_ANSWER`, `ORIGINATE_UNCONFIRMED` (ส่งคำสั่งแล้วไม่ได้คำตอบ อาจโทรออกไปแล้ว ไม่ลองซ้ำ) สถานะหลังรับสายมาพร้อมประวัติในขั้นที่ 2
+
 ### 5. สิทธิ์และการเปิดใช้
 
 - สิทธิ์ใหม่ `phone.use` แยกจาก role `agent` ผู้ใช้ไม่มีสิทธิ์ Agent ใช้ Phone ได้

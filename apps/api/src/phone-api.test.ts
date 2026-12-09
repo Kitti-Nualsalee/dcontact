@@ -17,6 +17,7 @@ interface Options {
   entitlements?: unknown;
   activeUser?: boolean;
   extension?: string | null;
+  role?: string;
 }
 
 interface Row {
@@ -40,7 +41,10 @@ function database(options: Options): PrismaClient {
       findFirst: async () =>
         options.activeUser === false
           ? null
-          : { extension: options.extension === undefined ? '1001' : options.extension },
+          : {
+              extension: options.extension === undefined ? '1001' : options.extension,
+              role: options.role ?? 'AGENT',
+            },
     },
     phoneCall: {
       findFirst: async ({ where }: { where: { decisionId: string; userId: string } }) =>
@@ -213,6 +217,15 @@ test('a user without a SIP extension cannot place a call', async () => {
   const response = await instance.call(request(), {
     number: '0812345678',
     clientRequestId: 'req-00000010',
+  });
+  assert.deepEqual(response, { status: 'blocked', reason: 'PHONE_DEVICE_NOT_AVAILABLE' });
+});
+
+test('a user the SIP directory does not serve cannot place a call yet', async () => {
+  const { instance } = controller({ entitlements: { module_phone: true }, role: 'SUPERVISOR' });
+  const response = await instance.call(request(), {
+    number: '0812345678',
+    clientRequestId: 'req-00000011',
   });
   assert.deepEqual(response, { status: 'blocked', reason: 'PHONE_DEVICE_NOT_AVAILABLE' });
 });

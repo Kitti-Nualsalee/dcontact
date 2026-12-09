@@ -77,4 +77,9 @@ Phone ใช้หมายเลขเป็นปลายทาง รอง�
 - Telephony: `PhoneCallDispatcher` (`apps/telephony/src/phone-call-dispatcher.ts`) ทำงานใน dispatch loop ของ managed voice ทุกวินาที claim แถวแบบ `SKIP LOCKED` และ commit ก่อน originate จึงโทรได้ไม่เกินหนึ่งครั้ง ตรวจซ้ำ: decision เป็น ALLOW ของ Phone, ของผู้ใช้และคำขอนี้, ไม่หมดอายุ, HMAC ตรงเบอร์, ค่าโทรออกของ tenant ยังเปิดและประเทศยังอนุญาต แล้วดังเครื่องผู้ใช้ก่อน เมื่อรับสาย bridge ไปเบอร์ผ่าน Kamailio ด้วย caller ID ของ tenant (เส้นทางเดียวกับ #1126) ขาสายของ Phone มี `dcontact_phone_call_id` และไม่เข้า routing ของสายลูกค้า
 - เปิดใช้: ตั้ง env `PHONE_NUMBER_HASH_KEY` ค่าเดียวกันทั้ง API และ Telephony (อย่างน้อย 32 ตัวอักษร ห้ามเปลี่ยนระหว่างมีคำขอค้าง), Telephony ต้องเปิด managed voice และตั้ง dial template ของเบอร์ภายนอก (#1126), tenant ต้องเปิดค่าโทรออกของ #1129 และ entitlement `module_phone`, ผู้ใช้ต้องมี role `phone.use` (realm ที่มีอยู่แล้วรัน `scripts/link-keycloak-dev-identity.mjs` หรือเพิ่ม role เองใน Keycloak)
 
+**ข้อจำกัดของขั้นที่ 1:**
+
+- โทรได้เฉพาะผู้ใช้ role `AGENT` ที่มี extension เพราะ SIP credential และ directory ของ FreeSWITCH ออกให้ Agent เท่านั้น ผู้ใช้อื่นได้ `PHONE_DEVICE_NOT_AVAILABLE` จนกว่าจะขยายในขั้นที่ 3
+- ยังไม่ตรวจว่าผู้ใช้กำลังมี offer หรือสายลูกค้าอยู่ และ presence ไม่เห็นสาย Phone (ขา Phone ไม่เข้า routing ของสายลูกค้า) ลำดับสิทธิ์เสียงตามข้อยุติข้อ 3 ทำในขั้นที่ 3
+
 **ยังไม่ทำ:** ทดลองสายจริงบน trunk จำลอง (Kamailio และ sim-carrier มีเฉพาะบน Solo ต้องให้ owner อนุญาตขึ้น UAT), สถานะหลังโทร (รับสาย/วางสาย) และประวัติ Phone, หน้าจอแป้นกด (ขั้นที่ 2), rate limit ร่วมบน Redis และนับ identity เก่าที่มีตัวคั่นก่อนเปิดจริง

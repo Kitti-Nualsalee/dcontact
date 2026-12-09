@@ -58,6 +58,10 @@ export type PhoneCallCheck =
         | 'DEVICE_INVALID';
     };
 
+/** the tenant SIP domain shape FreeSWITCH accepts in X-DContact-Domain (dialplan/pstn.xml) */
+const SIP_DOMAIN = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
+const JOB_UUID = /Job-UUID:\s*([0-9a-f-]{36})/i;
+
 /** every condition Telephony checks again before it rings anything */
 export function checkPhoneCall(
   call: PendingPhoneCall,
@@ -177,21 +181,38 @@ export class PhoneCallDispatcher {
       options.log ?? ((message, detail) => console.error(`[telephony] ${message}`, detail));
   }
 
+  /** Job-UUID of an accepted originate -> the call, until FreeSWITCH reports the job's result */
+  private readonly jobs = new Map<string, { tenantId: string; callId: string }>();
+
+  /**
+   * FreeSWITCH finished an originate: `-ERR` (device not registered, not answered, route refused) fails the call.
+   * `+OK` means the device answered and the bridge started; the outcome after that is step 2 (history)
+   */
+  async backgroundJob(jobUuid: string, body: string): Promise<void> {
+    const job = this.jobs.get(jobUuid);
+    if (!job) return;
+    this.jobs.delete(jobUuid);
+    if (body.startsWith('+OK')) return;
+    const cause = /^-ERR\s+([A-Z_]{1,64})/.exec(body)?.[1] ?? 'UNKNOWN';
+    await withTenantDatabaseTransaction(this.options.database, job.tenantId, (transaction) =>
+      this.fail(transaction, job.tenantId, job.callId, `ORIGINATE_${cause}`, 'DIALING'),
+    ).catch((failure: unknown) => this.log('phone call failure not recorded', failure));
+  }
+
   /** claims and dials the pending Phone calls of one tenant; returns how many were dialled */
   async dispatch(tenantId: string, limit = 4): Promise<number> {
-    const outbound = await this.options.outbound(tenantId);
     const claimed = await withTenantDatabaseTransaction(
       this.options.database,
       tenantId,
       async (transaction) => {
-        const rows = await transaction.$queryRaw<PendingPhoneCall[]>`
+        const rows = await transaction.$queryRaw<(PendingPhoneCall & { databaseNow: Date })[]>`
           SELECT pc.id, pc.tenant_id AS "tenantId", pc.user_id AS "userId",
                  pc.client_request_id AS "clientRequestId", pc.destination, pc.extension,
                  pc.device_leg_uuid AS "deviceLegUuid", pc.remote_leg_uuid AS "remoteLegUuid",
                  pc.expires_at AS "expiresAt", d.decision::text AS decision,
                  d.purpose AS "decisionPurpose", d.source AS "decisionSource",
                  d.action_key AS "decisionActionKey", d.input_hash AS "decisionInputHash",
-                 d.decided_at AS "decidedAt"
+                 d.decided_at AS "decidedAt", clock_timestamp() AS "databaseNow"
           FROM phone_calls pc
           JOIN cg_decision_logs d ON d.tenant_id = pc.tenant_id AND d.id = pc.decision_id
           WHERE pc.tenant_id = ${tenantId}::uuid AND pc.status = 'PENDING'
@@ -199,7 +220,10 @@ export class PhoneCallDispatcher {
           LIMIT ${limit}
           FOR UPDATE OF pc SKIP LOCKED`;
         const ready: { call: PendingPhoneCall; callerId: string }[] = [];
-        const now = this.now();
+        if (rows.length === 0) return ready;
+        const outbound = await this.options.outbound(tenantId);
+        // the decision time and the expiry come from the database clock, so compare with it (tests inject now)
+        const now = this.options.now ? this.now() : rows[0].databaseNow;
         for (const call of rows) {
           const check = checkPhoneCall(call, {
             numberHashKey: this.options.numberHashKey,
@@ -209,11 +233,11 @@ export class PhoneCallDispatcher {
           if (check.ok) {
             await transaction.$executeRaw`
               UPDATE phone_calls SET status = 'DIALING', telephony_node_id = ${this.options.nodeId},
-                dispatched_at = ${now}
+                dispatched_at = clock_timestamp()
               WHERE tenant_id = ${tenantId}::uuid AND id = ${call.id}::uuid AND status = 'PENDING'`;
             ready.push({ call, callerId: check.callerId });
           } else {
-            await this.fail(transaction, tenantId, call.id, check.reason, now, 'PENDING');
+            await this.fail(transaction, tenantId, call.id, check.reason, 'PENDING');
             this.log('phone call refused', { callId: call.id, reason: check.reason });
           }
         }
@@ -224,28 +248,54 @@ export class PhoneCallDispatcher {
     let dialled = 0;
     for (const { call, callerId } of claimed) {
       try {
-        const sipDomain = await this.options.sipDomain(tenantId);
-        if (!sipDomain) throw new Error('PHONE_TENANT_DOMAIN_UNAVAILABLE');
-        const reply = await this.options.esl.request(
-          phoneOriginateCommand({
-            call,
-            callerId,
-            sipDomain,
-            dialTemplate: this.options.dialTemplate,
-            nodeId: this.options.nodeId,
-          }),
-        );
-        if (!reply.startsWith('+OK')) throw new Error('PHONE_ORIGINATE_REJECTED');
+        const sipDomain = (await this.options.sipDomain(tenantId))?.toLowerCase();
+        if (!sipDomain || !SIP_DOMAIN.test(sipDomain)) {
+          await withTenantDatabaseTransaction(this.options.database, tenantId, (transaction) =>
+            this.fail(transaction, tenantId, call.id, 'TENANT_DOMAIN_INVALID', 'DIALING'),
+          );
+          continue;
+        }
+        let reply: string;
+        try {
+          reply = await this.options.esl.request(
+            phoneOriginateCommand({
+              call,
+              callerId,
+              sipDomain,
+              dialTemplate: this.options.dialTemplate,
+              nodeId: this.options.nodeId,
+            }),
+          );
+        } catch (error) {
+          // no reply: FreeSWITCH may still have taken the command, so this is not a known failure
+          this.log('phone call originate unconfirmed', {
+            callId: call.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          await withTenantDatabaseTransaction(this.options.database, tenantId, (transaction) =>
+            this.fail(transaction, tenantId, call.id, 'ORIGINATE_UNCONFIRMED', 'DIALING'),
+          );
+          continue;
+        }
+        if (!reply.startsWith('+OK')) {
+          this.log('phone call originate rejected', { callId: call.id });
+          await withTenantDatabaseTransaction(this.options.database, tenantId, (transaction) =>
+            this.fail(transaction, tenantId, call.id, 'ORIGINATE_REJECTED', 'DIALING'),
+          );
+          continue;
+        }
+        const jobUuid = JOB_UUID.exec(reply)?.[1];
+        if (jobUuid) {
+          if (this.jobs.size >= 1000) this.jobs.delete(this.jobs.keys().next().value!);
+          this.jobs.set(jobUuid, { tenantId, callId: call.id });
+        }
         dialled++;
       } catch (error) {
         // the claim is committed: never retried, so a failure here cannot become a second call
-        this.log('phone call originate failed', {
+        this.log('phone call failure not recorded', {
           callId: call.id,
           error: error instanceof Error ? error.message : String(error),
         });
-        await withTenantDatabaseTransaction(this.options.database, tenantId, (transaction) =>
-          this.fail(transaction, tenantId, call.id, 'ORIGINATE_FAILED', this.now(), 'DIALING'),
-        ).catch((failure: unknown) => this.log('phone call failure not recorded', failure));
       }
     }
     return dialled;
@@ -256,12 +306,11 @@ export class PhoneCallDispatcher {
     tenantId: string,
     id: string,
     reason: string,
-    now: Date,
     from: 'PENDING' | 'DIALING',
   ) {
     return transaction.$executeRaw`
       UPDATE phone_calls SET status = 'FAILED', failure_reason = ${reason},
-        dispatched_at = coalesce(dispatched_at, ${now}), telephony_node_id = ${this.options.nodeId}
+        dispatched_at = coalesce(dispatched_at, clock_timestamp()), telephony_node_id = ${this.options.nodeId}
       WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid AND status = ${from}`;
   }
 }
