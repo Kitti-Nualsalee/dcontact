@@ -42,7 +42,7 @@ Contact Governance เพิ่ม `authorizePhoneNumber(tenantId, actor, normal
 
 ### 4. ผูกกับคำสั่งโทร
 
-Phone service ออกคำสั่งโทรไป Telephony หลังได้ `ALLOW` เท่านั้น แนบ `decisionId` ไปกับคำสั่ง Telephony ตรวจ `outboundNumberDecision` ซ้ำก่อน originate (เหมือน #1129) และปฏิเสธคำสั่ง Phone ที่ไม่มี `decisionId` ที่ยังไม่หมดอายุ (เสนอ 60 วินาที) หมายเลขหรือ SIP URI จาก client ไม่กำหนด trunk หรือ Caller ID การปฏิเสธ Agent direct outbound เดิม (#1110) คงไว้
+API เขียนคำขอโทรลง `phone_calls` หลังได้ `ALLOW` เท่านั้น หนึ่งแถวต่อ decision (`decision_id` unique) Telephony claim แถวครั้งเดียวและ commit ก่อน originate Telephony ตรวจ `outboundNumberDecision` ซ้ำก่อน originate (เหมือน #1129) และปฏิเสธคำสั่ง Phone ที่ไม่มี `decisionId` ที่ยังไม่หมดอายุ (เสนอ 60 วินาที) หมายเลขหรือ SIP URI จาก client ไม่กำหนด trunk หรือ Caller ID การปฏิเสธ Agent direct outbound เดิม (#1110) คงไว้
 
 ### 5. สิทธิ์และการเปิดใช้
 

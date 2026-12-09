@@ -69,10 +69,12 @@ Phone ใช้หมายเลขเป็นปลายทาง รอง�
 
 ## สถานะการพัฒนา
 
-**ขั้นที่ 1 รอบแรก (9 ธันวาคม 2569)** — สัญญาอนุมัติจากหมายเลขตาม [ADR-040](../adr/040-phone-number-approval.md)
+**ขั้นที่ 1 (9 ธันวาคม 2569)** — เส้นทางโทรออกตาม [ADR-040](../adr/040-phone-number-approval.md)
 
-- Contact Governance: `PhoneNumberAuthorizationService` (`apps/contact-governance/src/phone-number-authorization.ts`) ตัดสินจากเบอร์ บันทึกใน `cg_decision_logs` ด้วย purpose `PHONE_DIRECT` เก็บ HMAC แทนเบอร์ และ `verify()` ให้ฝั่งเสียงตรวจก่อนโทร (หมดอายุ 60 วินาที ต้องเป็นเบอร์เดียวกันและ tenant เดียวกัน)
-- API: `POST /api/v1/phone/calls` body `{ number, clientRequestId }` ต้องมี realm role `phone.use` และ entitlement `module_phone: true` ตอบ `authorized` พร้อม `decisionId` หรือ `blocked` พร้อมเหตุที่ผู้ใช้เห็นได้ (`INVALID_NUMBER`, `DESTINATION_NOT_ALLOWED`, `DESTINATION_RESTRICTED`, `PHONE_NOT_AVAILABLE`)
-- เปิดใช้: ตั้ง env `PHONE_NUMBER_HASH_KEY` (อย่างน้อย 32 ตัวอักษร ห้ามเปลี่ยนหลังเปิดใช้เพราะ decision เดิมจะตรวจไม่ผ่าน) ให้ API, tenant ต้องเปิดค่าโทรออกของ #1129 และ entitlement `module_phone` และผู้ใช้ต้องมี role `phone.use` (realm ที่มีอยู่แล้วรัน `scripts/link-keycloak-dev-identity.mjs` หรือเพิ่ม role เองใน Keycloak)
+- Contact Governance: `PhoneNumberAuthorizationService` (`apps/contact-governance/src/phone-number-authorization.ts`) แปลงเบอร์ด้วย `normalizeC360Phone` แล้วตัดสิน บันทึกใน `cg_decision_logs` ด้วย purpose `PHONE_DIRECT` เก็บ HMAC แทนเบอร์ อายุ 60 วินาที
+- API: `POST /api/v1/phone/calls` body `{ number, clientRequestId }` ต้องมี realm role `phone.use` และ entitlement `module_phone: true` และผู้ใช้ต้องมี SIP extension ตอบ `dialing`/`failed` พร้อม `callId` (คำขอซ้ำได้สายเดิม) หรือ `blocked` พร้อมเหตุที่ผู้ใช้เห็นได้ (`INVALID_NUMBER`, `DESTINATION_NOT_ALLOWED`, `DESTINATION_RESTRICTED`, `PHONE_NOT_AVAILABLE`, `PHONE_DEVICE_NOT_AVAILABLE`)
+- ตาราง `phone_calls`: หนึ่งแถวต่อ decision (`decision_id` unique) แอปแก้ได้เฉพาะสถานะ `PENDING` → `DIALING`/`FAILED`
+- Telephony: `PhoneCallDispatcher` (`apps/telephony/src/phone-call-dispatcher.ts`) ทำงานใน dispatch loop ของ managed voice ทุกวินาที claim แถวแบบ `SKIP LOCKED` และ commit ก่อน originate จึงโทรได้ไม่เกินหนึ่งครั้ง ตรวจซ้ำ: decision เป็น ALLOW ของ Phone, ของผู้ใช้และคำขอนี้, ไม่หมดอายุ, HMAC ตรงเบอร์, ค่าโทรออกของ tenant ยังเปิดและประเทศยังอนุญาต แล้วดังเครื่องผู้ใช้ก่อน เมื่อรับสาย bridge ไปเบอร์ผ่าน Kamailio ด้วย caller ID ของ tenant (เส้นทางเดียวกับ #1126) ขาสายของ Phone มี `dcontact_phone_call_id` และไม่เข้า routing ของสายลูกค้า
+- เปิดใช้: ตั้ง env `PHONE_NUMBER_HASH_KEY` ค่าเดียวกันทั้ง API และ Telephony (อย่างน้อย 32 ตัวอักษร ห้ามเปลี่ยนระหว่างมีคำขอค้าง), Telephony ต้องเปิด managed voice และตั้ง dial template ของเบอร์ภายนอก (#1126), tenant ต้องเปิดค่าโทรออกของ #1129 และ entitlement `module_phone`, ผู้ใช้ต้องมี role `phone.use` (realm ที่มีอยู่แล้วรัน `scripts/link-keycloak-dev-identity.mjs` หรือเพิ่ม role เองใน Keycloak)
 
-**ยังไม่ทำ:** คำสั่งเสียงของ Phone ที่ใช้ `decisionId` และการตรวจที่ Telephony, การทดลองบน trunk จำลอง และการพิสูจน์ว่าคำขอซ้ำเกิดสายเดียวที่ฝั่งเสียง (รอบถัดไปของขั้นที่ 1)
+**ยังไม่ทำ:** ทดลองสายจริงบน trunk จำลอง (Kamailio และ sim-carrier มีเฉพาะบน Solo ต้องให้ owner อนุญาตขึ้น UAT), สถานะหลังโทร (รับสาย/วางสาย) และประวัติ Phone, หน้าจอแป้นกด (ขั้นที่ 2), rate limit ร่วมบน Redis และนับ identity เก่าที่มีตัวคั่นก่อนเปิดจริง
