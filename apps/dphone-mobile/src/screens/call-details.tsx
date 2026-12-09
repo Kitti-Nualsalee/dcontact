@@ -49,19 +49,28 @@ function Note(props: { text: string }) {
 export function CallDetails(props: { context: CallContext; align?: 'center' | 'left' }) {
   const { t } = useTranslation();
   const c = usePalette();
-  const { queue, campaign, note } = props.context;
+  const { queue, campaign, note, customer } = props.context;
   const line = campaign
     ? t('call.campaign', { name: campaign })
     : queue
       ? t('call.queue', { name: queue })
       : undefined;
+  const align = props.align ?? 'center';
   return (
     <>
-      {line ? (
+      {customer ? (
         <Text
+          accessibilityLabel={t('call.customer', {
+            name: customer.company ? `${customer.name}, ${customer.company}` : customer.name,
+          })}
           numberOfLines={2}
-          style={{ fontSize: font.md, color: c.muted, textAlign: props.align ?? 'center' }}
+          style={{ fontSize: font.md, fontWeight: '600', color: c.text, textAlign: align }}
         >
+          {customer.company ? `${customer.name} · ${customer.company}` : customer.name}
+        </Text>
+      ) : null}
+      {line ? (
+        <Text numberOfLines={2} style={{ fontSize: font.md, color: c.muted, textAlign: align }}>
           {line}
         </Text>
       ) : null}

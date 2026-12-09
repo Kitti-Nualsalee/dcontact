@@ -26,6 +26,7 @@ import {
 } from '../../../packages/device-protocol/src/client';
 import { signIn } from './auth';
 import { callContext, CallMatcher, ringingContext } from './call-context';
+import { useCallCustomer } from './use-call-customer';
 import {
   addRecord,
   CallTracker,
@@ -437,7 +438,16 @@ function Phone(props: {
   const inHand = work.snapshot?.interaction;
   const [matcher] = useState(() => new CallMatcher());
   const match = matcher.update(snapshot?.call ?? 'IDLE', inHand, tasks.dialed, Date.now());
-  const context = inHand ? callContext(inHand, match.dialed, t('work.customerHidden')) : undefined;
+  // the Cus360 customer of the work in hand, where the tenant lets the phone read it
+  const customer = useCallCustomer({
+    apiUrl: setup.apiUrl,
+    session,
+    interactionId: inHand?.id,
+    leaseId: work.lease.phase === 'held' ? work.lease.lease.leaseId : undefined,
+  });
+  const context = inHand
+    ? callContext(inHand, match.dialed, t('work.customerHidden'), customer)
+    : undefined;
   const workRef = useRef(work);
   workRef.current = work;
   useEffect(() => {

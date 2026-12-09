@@ -106,6 +106,7 @@
     "outboundHint": "Answer first, then the system calls the customer",
     "outboundTo": "Calling {{name}}. Answer to start the call",
     "queue": "Queue {{name}}",
+    "customer": "Customer {{name}}",
     "campaign": "Campaign {{name}}",
     "note": "Callback note",
     "noteMore": "Show all",
