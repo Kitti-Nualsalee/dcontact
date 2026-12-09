@@ -126,3 +126,11 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.phone-surface:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
+  overflow-y: auto;
+}

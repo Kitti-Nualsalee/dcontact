@@ -41,6 +41,7 @@ export const NAVIGATION_AREAS = [
   'home',
   'workspace',
   'internal-chat',
+  'phone',
   'supervisor',
   'outbound',
   'journeys',
@@ -257,6 +258,18 @@ const BASE_NAVIGATION_APPS: readonly NavigationAppDefinition[] = Object.freeze([
     hostApp: 'workspace',
     path: '/#chat',
     roles: ['agent', 'supervisor', 'admin', 'compliance'],
+  },
+  {
+    // #1112 (ADR-040): an employee calls a number outside customer work; the role is separate from `agent`
+    id: 'phone',
+    area: 'phone',
+    section: 'work',
+    group: 'live',
+    labelKey: 'navigation.apps.phone',
+    hostApp: 'workspace',
+    path: '/#phone',
+    roles: ['phone.use'],
+    entitlement: 'module_phone',
   },
   {
     id: 'supervisor-workspace',

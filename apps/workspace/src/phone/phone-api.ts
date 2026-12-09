@@ -55,14 +55,17 @@ export function phoneApi(baseUrl: string, accessToken: () => string | undefined)
   async function request<T>(path: string, init: { method?: string; body?: object } = {}) {
     const token = accessToken();
     if (!token) throw new PhoneApiError(401);
-    const response = await fetch(new URL(`/api/v1/phone/${path}`, baseUrl || window.location.origin), {
-      method: init.method ?? 'GET',
-      headers: {
-        authorization: `Bearer ${token}`,
-        ...(init.body ? { 'content-type': 'application/json' } : {}),
+    const response = await fetch(
+      new URL(`/api/v1/phone/${path}`, baseUrl || window.location.origin),
+      {
+        method: init.method ?? 'GET',
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(init.body ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(init.body ? { body: JSON.stringify(init.body) } : {}),
       },
-      ...(init.body ? { body: JSON.stringify(init.body) } : {}),
-    });
+    );
     if (!response.ok) throw new PhoneApiError(response.status);
     return (await response.json()) as T;
   }

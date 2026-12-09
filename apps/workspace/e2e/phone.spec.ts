@@ -1,0 +1,242 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test } from './fixtures';
+import type { Page, Route } from '@playwright/test';
+import { th } from './catalog';
+
+/**
+ * #1112 Phone (ADR-040) step 2: the Phone area on the rail, dial pad, current call and own history.
+ * The API is mocked; the real call is tried on Solo. `PHONE_EVIDENCE_DIR=<dir>` saves screenshots for the PR
+ */
+test.use({ locale: 'th-TH' });
+
+type Call = {
+  callId: string;
+  number: string;
+  state: string;
+  startedAt: string;
+  answeredAt: string | null;
+  endedAt: string | null;
+  durationSeconds: number | null;
+};
+
+const navigation = {
+  groups: [{ id: 'live', labelKey: 'navigation.groups.live' }],
+  apps: [
+    {
+      id: 'agent-workspace',
+      groupId: 'live',
+      labelKey: 'navigation.apps.agentWorkspace',
+      hostApp: 'workspace',
+      path: '/',
+    },
+    {
+      id: 'phone',
+      groupId: 'live',
+      labelKey: 'navigation.apps.phone',
+      hostApp: 'workspace',
+      path: '/#phone',
+    },
+  ],
+  areas: [
+    {
+      id: 'workspace',
+      labelKey: 'navigation.areas.workspace',
+      sections: [
+        { id: 'work', labelKey: 'navigation.sections.work', items: [{ appId: 'agent-workspace' }] },
+      ],
+    },
+    {
+      id: 'phone',
+      labelKey: 'navigation.areas.phone',
+      sections: [{ id: 'work', labelKey: 'navigation.sections.work', items: [{ appId: 'phone' }] }],
+    },
+  ],
+  pins: { appIds: ['agent-workspace', 'phone'], source: 'TENANT', revision: 0 },
+  limits: { maxPins: 15 },
+  features: { shellV2: true },
+};
+
+function minutesAgo(minutes: number) {
+  return new Date(Date.now() - minutes * 60_000).toISOString();
+}
+
+const earlier: Call[] = [
+  {
+    callId: 'c-1',
+    number: '+66812345678',
+    state: 'completed',
+    startedAt: minutesAgo(30),
+    answeredAt: minutesAgo(30),
+    endedAt: minutesAgo(26),
+    durationSeconds: 245,
+  },
+  {
+    callId: 'c-2',
+    number: '+6621234567',
+    state: 'not_answered',
+    startedAt: minutesAgo(90),
+    answeredAt: null,
+    endedAt: minutesAgo(89),
+    durationSeconds: null,
+  },
+  {
+    callId: 'c-3',
+    number: '+66899999999',
+    state: 'busy',
+    startedAt: minutesAgo(200),
+    answeredAt: null,
+    endedAt: minutesAgo(200),
+    durationSeconds: null,
+  },
+];
+
+async function mockApis(page: Page, options: { history?: Call[]; denied?: boolean } = {}) {
+  const calls = [...(options.history ?? earlier)];
+  const dialled: { number: string; clientRequestId: string }[] = [];
+  const hangups: string[] = [];
+  let polls = 0;
+  await page.route('**/api/v1/me/navigation', (route) =>
+    route.fulfill({ status: 200, json: navigation }),
+  );
+  await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
+    route.fulfill({
+      status: 200,
+      json: {
+        agent: {
+          id: 'agent-1000',
+          displayName: 'Somchai Jaidee',
+          extension: '1000',
+          state: 'AVAILABLE',
+        },
+        interaction: null,
+      },
+    }),
+  );
+  await page.route('**/api/v1/phone/calls**', async (route: Route) => {
+    if (options.denied) return route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } });
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && path.endsWith('/calls')) {
+      const body = request.postDataJSON() as { number: string; clientRequestId: string };
+      dialled.push(body);
+      if (body.number === '0810000005')
+        return route.fulfill({
+          status: 200,
+          json: { status: 'blocked', reason: 'DESTINATION_RESTRICTED' },
+        });
+      const call: Call = {
+        callId: `c-new-${dialled.length}`,
+        number: '+66810000004',
+        state: 'device_ringing',
+        startedAt: new Date().toISOString(),
+        answeredAt: null,
+        endedAt: null,
+        durationSeconds: null,
+      };
+      calls.unshift(call);
+      polls = 0;
+      return route.fulfill({ status: 201, json: { status: 'dialing', callId: call.callId } });
+    }
+    const id = path.split('/calls/')[1]?.split('/')[0];
+    const call = calls.find((c) => c.callId === id);
+    if (request.method() === 'POST' && call && path.endsWith('/hangup')) {
+      hangups.push(call.callId);
+      Object.assign(call, {
+        state: 'completed',
+        endedAt: new Date().toISOString(),
+        durationSeconds: call.answeredAt ? 12 : null,
+      });
+      return route.fulfill({ status: 200, json: call });
+    }
+    if (call) {
+      polls += 1;
+      if (call.state === 'device_ringing' && polls >= 2) Object.assign(call, { state: 'ringing' });
+      else if (call.state === 'ringing' && polls >= 3)
+        Object.assign(call, { state: 'active', answeredAt: new Date().toISOString() });
+      return route.fulfill({ status: 200, json: call });
+    }
+    return route.fulfill({ status: 200, json: { calls, next: null } });
+  });
+  return { dialled, hangups };
+}
+
+async function evidence(page: Page, name: string) {
+  const dir = process.env.PHONE_EVIDENCE_DIR;
+  if (dir) await page.screenshot({ path: `${dir}/${name}.png`, fullPage: true });
+}
+
+test('#1112: call a number, follow it to talk, hang up and call again from history', async ({
+  page,
+}) => {
+  const api = await mockApis(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page
+    .getByRole('link', { name: th('common:navigation.areas.phone') })
+    .first()
+    .click();
+  await expect(
+    page.getByRole('heading', { level: 1, name: th('workspace:phone.title') }),
+  ).toBeVisible();
+  await expect(page.getByRole('row')).toHaveCount(4);
+  await evidence(page, 'phone-1440-th');
+
+  const axe = await new AxeBuilder({ page }).include('.phone').analyze();
+  expect(axe.violations.map((v) => v.id)).toEqual([]);
+
+  // a restricted number is refused with the reason, under the field
+  const field = page.getByRole('textbox', { name: th('workspace:phone.dial.number') });
+  await field.fill('0810000005');
+  await page.getByRole('button', { name: th('workspace:phone.dial.call'), exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText(
+    th('workspace:phone.problem.DESTINATION_RESTRICTED'),
+  );
+
+  // the keypad edits the number
+  await field.fill('081000000');
+  await page
+    .getByRole('group', { name: th('workspace:phone.dial.keypad') })
+    .getByRole('button', { name: '4', exact: true })
+    .click();
+  await expect(field).toHaveValue('0810000004');
+  await page.keyboard.press('Enter');
+
+  const status = page.getByRole('status').filter({ hasText: /./ });
+  await expect(status).toContainText(th('workspace:phone.state.device_ringing'));
+  await expect(status).toContainText(th('workspace:phone.state.active'), { timeout: 10_000 });
+  await evidence(page, 'phone-active-1440-th');
+  expect(api.dialled.at(-1)?.number).toBe('0810000004');
+
+  await page.getByRole('button', { name: th('workspace:phone.hangup') }).click();
+  await expect(status).toContainText(th('workspace:phone.state.completed'));
+  expect(api.hangups).toEqual(['c-new-2']);
+
+  // call again from the history row fills the pad
+  await page.getByRole('button', { name: th('workspace:phone.close') }).click();
+  await page
+    .getByRole('button', {
+      name: th('workspace:phone.history.callAgainLabel', { number: '0812345678' }),
+    })
+    .click();
+  await expect(field).toHaveValue('0812345678');
+  await expect(field).toBeFocused();
+
+  // back to the live work keeps the Workspace underneath
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await evidence(page, 'phone-1280-th');
+});
+
+test('#1112: empty history and no permission', async ({ page }) => {
+  await mockApis(page, { history: [] });
+  await page.goto('/#phone');
+  await expect(page.getByText(th('workspace:phone.history.empty'))).toBeVisible();
+  await evidence(page, 'phone-empty-th');
+
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await mockApis(page, { denied: true });
+  await page.reload();
+  await expect(
+    page.getByRole('heading', { name: th('workspace:phone.denied.title') }),
+  ).toBeVisible();
+  await expect(page.getByRole('textbox')).toHaveCount(0);
+});

@@ -2,6 +2,7 @@ import { useLiveChat } from '../internal-chat/live-chat.js';
 /**
  * D1.13 (#452): the new Workspace shell behind the tenant-level flag `ui.shell.v2` — no SubNav (D1.2)
  * #651: the rail shows work areas from the Navigation API (`areas`) — Workspace has no submenus yet
+ * #1112: `#phone` shows Phone like `#chat` shows chat; the live work underneath stays mounted
  *
  * The shell must be decided **before** WorkspaceApp mounts and never change for the rest of the page load, because a remount would cut
  * the softphone/WS of a call in progress (ADR-026) — so while waiting for the answer it shows a screen-preparing state instead of rendering early
@@ -10,6 +11,7 @@ import { useLiveChat } from '../internal-chat/live-chat.js';
 import { useEffect, useState, type ReactNode } from 'react';
 import { WorkspaceChatCallSlot } from './workspace-chat-call-slot.js';
 import { InternalChat } from '../internal-chat/internal-chat.js';
+import { Phone } from '../phone/phone.js';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
   ShellFrame,
@@ -57,11 +59,16 @@ export function WorkspaceShell({
   const { t: workspaceText } = useTranslation('workspace');
   const [chatSelected, setChatSelected] = useState(() => window.location.hash === '#chat');
   const [chatVisited, setChatVisited] = useState(chatSelected);
+  const [phoneSelected, setPhoneSelected] = useState(() => window.location.hash === '#phone');
+  const [phoneVisited, setPhoneVisited] = useState(phoneSelected);
   useEffect(() => {
     const update = () => {
       const selected = window.location.hash === '#chat';
       setChatSelected(selected);
       if (selected) setChatVisited(true);
+      const phone = window.location.hash === '#phone';
+      setPhoneSelected(phone);
+      if (phone) setPhoneVisited(true);
     };
     window.addEventListener('hashchange', update);
     window.addEventListener('popstate', update);
@@ -72,6 +79,8 @@ export function WorkspaceShell({
   }, []);
   const [chatCallSlot, setChatCallSlot] = useState<HTMLDivElement | null>(null);
   const showChat = chatSelected || appId === 'internal-chat';
+  const showPhone = phoneSelected && !showChat;
+  const away = showChat || showPhone;
   const { locale, setLocale } = useLocale();
   const translate = t as unknown as (key: string) => string;
   const nav = useShellNavigation({
@@ -112,8 +121,8 @@ export function WorkspaceShell({
     <>
       <div
         className={chatInRail ? 'internal-chat-live-work' : undefined}
-        hidden={showChat}
-        style={chatInRail ? undefined : { display: showChat ? 'none' : 'contents' }}
+        hidden={away}
+        style={chatInRail ? undefined : { display: away ? 'none' : 'contents' }}
       >
         <WorkspaceChatCallSlot.Provider value={showChat ? chatCallSlot : null}>
           {children}
@@ -131,6 +140,11 @@ export function WorkspaceShell({
           />
         </div>
       )}
+      {(showPhone || phoneVisited) && (
+        <div className="phone-surface" hidden={!showPhone}>
+          <Phone baseUrl={apiBaseUrl} accessToken={accessToken} active={showPhone} />
+        </div>
+      )}
     </>
   );
   const tokensReady = useShellTokens(nav.status === 'ready');
@@ -145,7 +159,7 @@ export function WorkspaceShell({
       })()
     : undefined;
   if (nav.status === 'legacy')
-    return showChat ? (
+    return away ? (
       <>
         {appId !== 'internal-chat' && <a href="#">{workspaceText('internalChat.back')}</a>}
         {content}
@@ -168,7 +182,7 @@ export function WorkspaceShell({
         pinnedIds={nav.pinnedIds}
         maxPins={nav.maxPins}
         onTogglePin={nav.togglePin}
-        currentAppId={showChat ? 'internal-chat' : appId}
+        currentAppId={showChat ? 'internal-chat' : showPhone ? 'phone' : appId}
         onNavigate={(href) => {
           const current = new URL(window.location.href);
           const destination = new URL(href, current);
@@ -179,12 +193,12 @@ export function WorkspaceShell({
               (current.searchParams.get('tenant') ?? tenantAlias)
           )
             return false;
-          if (destination.hash === '#chat') {
-            window.location.hash = '#chat';
+          if (destination.hash === '#chat' || destination.hash === '#phone') {
+            window.location.hash = destination.hash;
             return true;
           }
           if (
-            chatSelected &&
+            (chatSelected || phoneSelected) &&
             appId !== 'internal-chat' &&
             !destination.hash &&
             destination.searchParams.get('view') === current.searchParams.get('view')
@@ -205,9 +219,11 @@ export function WorkspaceShell({
           t('navigation.groups.live'),
           showChat
             ? t('navigation.apps.internalChat')
-            : appId === 'agent-workspace'
-              ? t('navigation.apps.agentWorkspace')
-              : t('navigation.apps.supervisorWorkspace'),
+            : showPhone
+              ? t('navigation.apps.phone')
+              : appId === 'agent-workspace'
+                ? t('navigation.apps.agentWorkspace')
+                : t('navigation.apps.supervisorWorkspace'),
         ]}
         language={locale}
         onLanguageChange={(next) => {

@@ -216,9 +216,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
               <p className="phone-current-number">{displayNumber(current.number)}</p>
               <p className="phone-current-state" role="status" aria-live="polite">
                 <Badge tone={TONE[current.state]}>{t(`phone.state.${current.state}`)}</Badge>
-                {elapsed !== null && (
-                  <span className="phone-timer">{duration(elapsed)}</span>
-                )}
+                {elapsed !== null && <span className="phone-timer">{duration(elapsed)}</span>}
               </p>
               <p className="phone-hint">{t(`phone.hint.${current.state}`)}</p>
               {live ? (
@@ -256,7 +254,9 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
                 autoComplete="off"
                 name="phone-number"
                 isInvalid={problem === 'INVALID_NUMBER'}
-                errorMessage={problem === 'INVALID_NUMBER' ? t('phone.problem.INVALID_NUMBER') : undefined}
+                errorMessage={
+                  problem === 'INVALID_NUMBER' ? t('phone.problem.INVALID_NUMBER') : undefined
+                }
               />
               <div className="phone-keys" role="group" aria-label={t('phone.dial.keypad')}>
                 {KEYS.map((key) => (
@@ -317,8 +317,14 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
                 </Column>
               </TableHeader>
               <TableBody
-                items={history.status === 'loading' ? SKELETON : history.calls}
-                dependencies={[history.status, live, t]}
+                items={
+                  history.status === 'loading'
+                    ? SKELETON
+                    : history.calls.map((call) =>
+                        call.callId === current?.callId ? current : call,
+                      )
+                }
+                dependencies={[history.status, live, current, t]}
               >
                 {(call) =>
                   call.callId.startsWith('skeleton') ? (
@@ -338,7 +344,9 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
                       <Cell>
                         <time dateTime={call.startedAt}>{format.dateTime(call.startedAt)}</time>
                       </Cell>
-                      <Cell>{call.durationSeconds === null ? '–' : duration(call.durationSeconds)}</Cell>
+                      <Cell>
+                        {call.durationSeconds === null ? '–' : duration(call.durationSeconds)}
+                      </Cell>
                       <Cell>
                         <Button
                           size="sm"
