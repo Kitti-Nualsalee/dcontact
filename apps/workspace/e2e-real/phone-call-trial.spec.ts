@@ -151,12 +151,12 @@ test('Phone: one call per request, through the user phone first', async ({ page 
     process.env.TRIAL_DPHONE_CDP ?? 'http://127.0.0.1:9333',
   );
   const app = cdp.contexts()[0].pages()[0];
-  const answer = app.getByRole('button', { name: /^(Answer|รับสาย)$/ });
+  const answer = app.getByRole('button', { name: /^Answer$/ });
   await expect(answer.first()).toBeVisible({ timeout: 30_000 });
   note('deviceRingMs', Date.now() - started);
   await app.screenshot({ path: resolve(shots, 'dphone-ringing.png') });
   await answer.first().click();
-  const hangup = app.getByRole('button', { name: /^(Hang up|วางสาย)$/ });
+  const hangup = app.getByRole('button', { name: /^Hang up$/ });
   await expect(hangup.first()).toBeVisible({ timeout: 10_000 });
   note('answered', true);
   await app.waitForTimeout(10_000);
