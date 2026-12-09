@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { phoneLegEvent, remoteEndedBy } from './phone-call-outcomes.js';
+import { deviceEnd, phoneLegEvent, remoteEndedBy } from './phone-call-outcomes.js';
 
 const tenantId = '00000000-0000-4000-8000-000000000001';
 const callId = '00000000-0000-4000-8000-000000000002';
@@ -66,8 +66,22 @@ test('who ended a call', () => {
   assert.equal(ended({ hangupRequested: true, answered: true, farEndHungUp: true }), 'USER');
   assert.equal(ended({ answered: true, farEndHungUp: true }), 'REMOTE');
   assert.equal(ended({ answered: true }), 'USER');
+  assert.equal(ended({ answered: true, cause: 'MEDIA_TIMEOUT' }), 'SYSTEM');
   assert.equal(ended({ cause: 'ORIGINATOR_CANCEL' }), 'USER');
   assert.equal(ended({ cause: 'USER_BUSY' }), 'REMOTE');
   assert.equal(ended({ cause: 'NO_ANSWER' }), 'REMOTE');
   assert.equal(ended({ cause: 'NORMAL_TEMPORARY_FAILURE' }), 'SYSTEM');
+});
+
+test('the end of a call whose phone never answered is the same from the event or the -ERR', () => {
+  assert.deepEqual(deviceEnd('CALL_REJECTED', false), { status: 'ENDED', endedBy: 'USER' });
+  assert.deepEqual(deviceEnd('NORMAL_CLEARING', true), { status: 'ENDED', endedBy: 'USER' });
+  assert.deepEqual(deviceEnd('USER_NOT_REGISTERED', false), {
+    status: 'FAILED',
+    reason: 'ORIGINATE_USER_NOT_REGISTERED',
+  });
+  assert.deepEqual(deviceEnd('NO_ANSWER', false), {
+    status: 'FAILED',
+    reason: 'ORIGINATE_NO_ANSWER',
+  });
 });
