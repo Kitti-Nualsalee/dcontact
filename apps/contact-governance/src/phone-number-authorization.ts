@@ -9,6 +9,7 @@
  */
 import { createHmac, randomUUID } from 'node:crypto';
 import { Prisma, withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
+import { C360ContactPointError, normalizeC360Phone } from '@d-contact/contact-points';
 import { DEFAULT_OUTBOUND_COUNTRY_CODES, outboundNumberDecision } from '@d-contact/shared';
 import {
   PHONE_DIRECT_PURPOSE,
@@ -51,12 +52,25 @@ export interface PhoneAuthorization {
   expiresAt: Date;
 }
 
-/** the forms a phone number may be stored in: E.164, Thai national, E.164 digits without `+` */
-export function phoneLookupForms(number: string): { e164: string; forms: string[] } {
-  const e164 = number.startsWith('0') ? `+66${number.slice(1)}` : number;
+/**
+ * The canonical E.164 of a dialled number, parsed the same way Customer 360 stores contact points, so a
+ * trunk zero (`+660812345678`) or any other spelling of a customer's number finds that customer. A Thai
+ * national number (`0...`) is parsed as TH. Null when the number is not a valid phone number.
+ */
+export function canonicalPhoneNumber(number: string): string | null {
+  try {
+    return normalizeC360Phone(number, number.startsWith('0') ? 'TH' : null).normalizedValue;
+  } catch (error) {
+    if (error instanceof C360ContactPointError) return null;
+    throw error;
+  }
+}
+
+/** the forms a canonical number may be stored in as a legacy identity: E.164, without `+`, Thai national */
+export function phoneLookupForms(e164: string): string[] {
   const forms = new Set([e164, e164.slice(1)]);
   if (e164.startsWith('+66')) forms.add(`0${e164.slice(3)}`);
-  return { e164, forms: [...forms] };
+  return [...forms];
 }
 
 export class PhoneNumberAuthorizationService {
@@ -83,11 +97,9 @@ export class PhoneNumberAuthorizationService {
     input: PhoneAuthorizationInput,
   ): Promise<PhoneAuthorization> {
     if (!CLIENT_REQUEST_ID.test(input.clientRequestId)) throw new Error('PHONE_REQUEST_ID_INVALID');
-    const { e164, forms } = phoneLookupForms(input.number);
+    const e164 = canonicalPhoneNumber(input.number);
     const actionKey = `phone:${actor.userId}:${input.clientRequestId}`;
-    const inputHash = createHmac('sha256', this.options.numberHashKey)
-      .update(`${actor.tenantId}:${e164}`)
-      .digest('hex');
+    const inputHash = this.numberHash(actor.tenantId, e164 ?? input.number);
 
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (transaction) => {
       await transaction.$queryRaw(
@@ -126,15 +138,21 @@ export class PhoneNumberAuthorizationService {
           ],
         };
       } else {
-        const numberDecision = outboundNumberDecision(
-          input.number,
-          settings.allowed_country_codes ?? DEFAULT_OUTBOUND_COUNTRY_CODES,
-        );
+        const numberDecision = e164
+          ? outboundNumberDecision(
+              e164,
+              settings.allowed_country_codes ?? DEFAULT_OUTBOUND_COUNTRY_CODES,
+            )
+          : 'INVALID';
         let resolvedContacts = 0;
         let restrictions: { type: string; reasonCode: string }[] = [];
-        if (numberDecision === 'ALLOWED') {
+        if (e164 && numberDecision === 'ALLOWED') {
           const identities = await transaction.contactIdentity.findMany({
-            where: { tenantId: actor.tenantId, type: 'PHONE', value: { in: forms } },
+            where: {
+              tenantId: actor.tenantId,
+              type: 'PHONE',
+              value: { in: phoneLookupForms(e164) },
+            },
             select: { id: true, contactId: true },
           });
           const points = await transaction.c360ContactPoint.findMany({
@@ -156,27 +174,27 @@ export class PhoneNumberAuthorizationService {
           ];
           resolvedContacts = contactIds.length;
           if (identityIds.length === 1) identityId = identityIds[0];
-          if (contactIds.length > 0 || identityIds.length > 0) {
-            // every purpose: a DNC set for one purpose still stops a call Phone cannot classify
-            restrictions = await transaction.cgRestriction.findMany({
-              where: {
-                tenantId: actor.tenantId,
-                type: { in: [...PHONE_HARD_RESTRICTION_TYPES] },
-                startsAt: { lte: now },
-                AND: [
-                  {
-                    OR: [
-                      ...(contactIds.length ? [{ contactId: { in: contactIds } }] : []),
-                      ...(identityIds.length ? [{ identityId: { in: identityIds } }] : []),
-                    ],
-                  },
-                  { OR: [{ channel: null }, { channel: 'VOICE' }] },
-                  { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
-                ],
-              },
-              select: { type: true, reasonCode: true },
-            });
-          }
+          // every purpose: a DNC set for one purpose still stops a call Phone cannot classify. A row with
+          // neither contact nor identity applies to the whole tenant, as in authorizeAndReserve
+          restrictions = await transaction.cgRestriction.findMany({
+            where: {
+              tenantId: actor.tenantId,
+              type: { in: [...PHONE_HARD_RESTRICTION_TYPES] },
+              startsAt: { lte: now },
+              AND: [
+                {
+                  OR: [
+                    { contactId: null, identityId: null },
+                    ...(contactIds.length ? [{ contactId: { in: contactIds } }] : []),
+                    ...(identityIds.length ? [{ identityId: { in: identityIds } }] : []),
+                  ],
+                },
+                { OR: [{ channel: null }, { channel: 'VOICE' }] },
+                { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+              ],
+            },
+            select: { type: true, reasonCode: true },
+          });
         }
         result = evaluatePhoneNumberPolicy({
           policyVersion: PHONE_POLICY_VERSION,
@@ -211,18 +229,19 @@ export class PhoneNumberAuthorizationService {
   }
 
   /**
-   * Telephony's check before originate: the decision exists in this tenant, was made for Phone, allows the
-   * call, is not expired and was made for this very number (the HMAC matches).
+   * The voice side's check before originate: the decision exists in this tenant, was made for Phone by this
+   * user, allows the call, is not expired and was made for this very number (the HMAC matches).
+   * Single use per call is the voice command's job (next step of #1112).
    */
   async verify(
-    tenantId: string,
+    actor: PhoneAuthorizationActor,
     decisionId: string,
     number: string,
   ): Promise<'VALID' | 'NOT_FOUND' | 'NOT_ALLOWED' | 'EXPIRED' | 'NUMBER_MISMATCH'> {
-    const { e164 } = phoneLookupForms(number);
-    const expected = createHmac('sha256', this.options.numberHashKey)
-      .update(`${tenantId}:${e164}`)
-      .digest('hex');
+    const { tenantId } = actor;
+    const e164 = canonicalPhoneNumber(number);
+    if (!e164) return 'NUMBER_MISMATCH';
+    const expected = this.numberHash(tenantId, e164);
     const row = await withTenantDatabaseTransaction(this.database, tenantId, (transaction) =>
       transaction.cgDecisionLog.findFirst({
         where: {
@@ -230,6 +249,7 @@ export class PhoneNumberAuthorizationService {
           id: decisionId,
           purpose: PHONE_DIRECT_PURPOSE,
           source: PHONE_DIRECT_SOURCE,
+          actionKey: { startsWith: `phone:${actor.userId}:` },
         },
         select: { decision: true, decidedAt: true, inputHash: true },
       }),
@@ -239,6 +259,12 @@ export class PhoneNumberAuthorizationService {
     if (this.now().getTime() - row.decidedAt.getTime() > PHONE_DECISION_TTL_MS) return 'EXPIRED';
     if (row.inputHash !== expected) return 'NUMBER_MISMATCH';
     return 'VALID';
+  }
+
+  private numberHash(tenantId: string, number: string): string {
+    return createHmac('sha256', this.options.numberHashKey)
+      .update(`${tenantId}:${number}`)
+      .digest('hex');
   }
 }
 

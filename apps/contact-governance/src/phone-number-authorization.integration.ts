@@ -134,7 +134,7 @@ test('a number that is nobody in the tenant is allowed and the raw number is not
   assert.equal(row.purpose, 'PHONE_DIRECT');
   assert.equal(row.contactId, null);
   assert.doesNotMatch(JSON.stringify(row), /812345678/);
-  assert.equal(await f.service.verify(f.tenantId, result.decisionId, '+66812345678'), 'VALID');
+  assert.equal(await f.service.verify(f.actor, result.decisionId, '+66812345678'), 'VALID');
 });
 
 test('DNC on the contact blocks, whether the number is typed national or E.164 and whatever the purpose', async (t) => {
@@ -155,7 +155,7 @@ test('DNC on the contact blocks, whether the number is typed national or E.164 a
   });
   assert.deepEqual([typedNational.decision, typedNational.reasonCode], ['BLOCK', 'DNC_TEST']);
   assert.equal(
-    await f.service.verify(f.tenantId, typedNational.decisionId, '0899999999'),
+    await f.service.verify(f.actor, typedNational.decisionId, '0899999999'),
     'NOT_ALLOWED',
   );
 });
@@ -194,7 +194,7 @@ test('a tenant without outbound voice, or a country it does not allow, is blocke
   });
   assert.deepEqual([foreign.decision, foreign.reasonCode], ['BLOCK', 'COUNTRY_NOT_ALLOWED']);
   const satellite = await on.service.authorize(on.actor, {
-    number: '+88212345678',
+    number: '+881612345678',
     clientRequestId: 'req-00000008',
   });
   assert.deepEqual([satellite.decision, satellite.reasonCode], ['BLOCK', 'BLOCKED_NETWORK']);
@@ -230,11 +230,53 @@ test('verify refuses an expired decision, another number and another tenant', as
     number: '0812345678',
     clientRequestId: 'req-00000010',
   });
-  assert.equal(
-    await f.service.verify(f.tenantId, result.decisionId, '0899999999'),
-    'NUMBER_MISMATCH',
-  );
-  assert.equal(await g.service.verify(g.tenantId, result.decisionId, '0812345678'), 'NOT_FOUND');
+  assert.equal(await f.service.verify(f.actor, result.decisionId, '0899999999'), 'NUMBER_MISMATCH');
+  assert.equal(await g.service.verify(g.actor, result.decisionId, '0812345678'), 'NOT_FOUND');
   f.advance(PHONE_DECISION_TTL_MS + 1);
-  assert.equal(await f.service.verify(f.tenantId, result.decisionId, '0812345678'), 'EXPIRED');
+  assert.equal(await f.service.verify(f.actor, result.decisionId, '0812345678'), 'EXPIRED');
+});
+
+test('a trunk zero or separators in E.164 still find the DNC customer', async (t) => {
+  const f = await fixture(t, { enabled: true });
+  const customer = await f.customer(null, '+66812345678');
+  await f.restrict({ contactId: customer.contactId }, 'DNC');
+  for (const [index, number] of ['+660812345678', '+66812345678', '0812345678'].entries()) {
+    const result = await f.service.authorize(f.actor, {
+      number,
+      clientRequestId: `req-trunk-0${index}`,
+    });
+    assert.deepEqual([result.decision, result.reasonCode], ['BLOCK', 'DNC_TEST'], number);
+  }
+});
+
+test('a tenant-wide hard restriction stops every Phone call', async (t) => {
+  const f = await fixture(t, { enabled: true });
+  await f.restrict({}, 'DNC');
+  const result = await f.service.authorize(f.actor, {
+    number: '0812345678',
+    clientRequestId: 'req-00000011',
+  });
+  assert.deepEqual([result.decision, result.reasonCode], ['BLOCK', 'DNC_TEST']);
+});
+
+test('a number libphonenumber does not accept is invalid', async (t) => {
+  const f = await fixture(t, { enabled: true });
+  const result = await f.service.authorize(f.actor, {
+    number: '0000000000',
+    clientRequestId: 'req-00000012',
+  });
+  assert.deepEqual([result.decision, result.reasonCode], ['BLOCK', 'INVALID_NUMBER']);
+});
+
+test('verify refuses a decision made by another user, and accepts another spelling of the number', async (t) => {
+  const f = await fixture(t, { enabled: true });
+  const result = await f.service.authorize(f.actor, {
+    number: '0812345678',
+    clientRequestId: 'req-00000013',
+  });
+  assert.equal(await f.service.verify(f.actor, result.decisionId, '+660812345678'), 'VALID');
+  assert.equal(
+    await f.service.verify({ ...f.actor, userId: 'user-b' }, result.decisionId, '0812345678'),
+    'NOT_FOUND',
+  );
 });

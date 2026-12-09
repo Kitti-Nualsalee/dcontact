@@ -109,9 +109,6 @@ export class PhoneController {
     const clientRequestId = body?.clientRequestId;
     if (typeof clientRequestId !== 'string' || !CLIENT_REQUEST_ID.test(clientRequestId))
       throw new BadRequestException();
-    const number = normalizePhoneInput(body?.number);
-    if (!number) return { status: 'blocked', reason: 'INVALID_NUMBER' };
-
     const { tenantId, userId } = identity;
     const allowed = await withTenantDatabaseTransaction(this.database, tenantId, async (tx) => {
       const binding = await tx.tenantPlanBinding.findUnique({
@@ -127,6 +124,9 @@ export class PhoneController {
       );
     });
     if (!allowed) throw new ForbiddenException();
+    // after the access check, so a user without Phone learns nothing; not a decision, so not logged
+    const number = normalizePhoneInput(body?.number);
+    if (!number) return { status: 'blocked', reason: 'INVALID_NUMBER' };
     if (!this.take(`${tenantId}:${userId}`))
       throw new HttpException('RATE_LIMITED', HttpStatus.TOO_MANY_REQUESTS);
 

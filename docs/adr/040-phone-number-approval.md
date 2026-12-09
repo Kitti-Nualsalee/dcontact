@@ -27,15 +27,16 @@ Hard restriction เก็บใน `cg_restrictions` ผูกกับ `contac
 Contact Governance เพิ่ม `authorizePhoneNumber(tenantId, actor, normalizedNumber, clientRequestId)` ใช้ได้จาก service ของ Phone เท่านั้น (trusted service context; tenant และ actor มาจาก token ไม่ใช่จาก body) ลำดับด่าน:
 
 1. **รูปแบบและประเทศ** — `outboundNumberDecision` กับ `allowed_country_codes` ของ tenant ไม่ผ่านตอบ `BLOCK` `INVALID_NUMBER`, `COUNTRY_NOT_ALLOWED` หรือ `BLOCKED_NETWORK`
-2. **resolve หมายเลข** — normalize เป็น E.164 (เบอร์ไทย `0…` → `+66…`) แล้วหา `contact_identities` ชนิดโทรศัพท์ และ `c360_contact_points` ที่ `normalized_value` ตรงกัน ใน tenant เดียวกันภายใต้ RLS อาจได้ 0, 1 หรือหลาย contact
-3. **hard restriction** — ถ้า contact หรือ identity ใดที่ resolve ได้มี `cg_restrictions` ชนิด `DNC`, `OBJECTION` หรือ `REGULATORY` ที่ยังมีผลกับ channel `VOICE` ตอบ `BLOCK` พร้อม reason code ของ restriction นั้น `overridable` ไม่มีผลกับ Phone (ไม่มีขั้น maker-checker ใน Phone)
+2. **resolve หมายเลข** — normalize เป็น E.164 ด้วยตัว normalize เดียวกับ Customer 360 (`normalizeC360Phone`, เบอร์ `0…` อ่านเป็น TH, เลขศูนย์หลังรหัสประเทศเช่น `+660…` ถูกตัด, เบอร์ที่ libphonenumber ไม่รับตอบ `INVALID_NUMBER`) แล้วหา `contact_identities` ชนิดโทรศัพท์ (รูปแบบ E.164, ไม่มี `+` และ `0…`) และ `c360_contact_points` ที่ `normalized_value` ตรงกัน ใน tenant เดียวกันภายใต้ RLS อาจได้ 0, 1 หรือหลาย contact
+3. **hard restriction** — ถ้า tenant มี restriction ที่ไม่ผูก contact/identity (มีผลทั้ง tenant เหมือน `authorizeAndReserve`) หรือ contact หรือ identity ใดที่ resolve ได้มี `cg_restrictions` ชนิด `DNC`, `OBJECTION` หรือ `REGULATORY` ที่ยังมีผลกับ channel `VOICE` ทุก purpose ตอบ `BLOCK` พร้อม reason code ของ restriction นั้น `overridable` ไม่มีผลกับ Phone (ไม่มีขั้น maker-checker ใน Phone)
 4. **ผ่าน** — ตอบ `ALLOW` ทั้งกรณีพบลูกค้าที่ไม่มีข้อจำกัดและกรณีไม่พบเลย (`NUMBER_NOT_RESOLVED` ใน trace) ไม่มี `REVIEW` และไม่มี `DEFER`
 
 การไม่พบลูกค้าหรือการที่เบอร์อยู่ในสมุดรายชื่อพนักงานไม่ใช่เหตุให้ข้ามด่าน 1–3 เบอร์จากสมุดรายชื่อก็ผ่านด่านเดียวกัน
 
 ### 3. บันทึกและความเป็นส่วนตัว
 
-- ทุกคำตัดสินเขียน `cg_decision_log` ด้วย purpose `PHONE_DIRECT`, decision, reason code, `policyVersion` และ trace เก็บหมายเลขเป็น HMAC ต่อ tenant ใน `input_hash` ไม่เก็บเลขดิบ ผูก `identity_id` เมื่อ resolve ได้
+- ทุกคำตัดสินเขียน `cg_decision_log` (เบอร์ที่รูปแบบผิดตั้งแต่ API ไม่นับเป็นคำตัดสินและไม่เขียน log ตอบหลังตรวจสิทธิ์แล้ว) ด้วย purpose `PHONE_DIRECT`, decision, reason code, `policyVersion` และ trace เก็บหมายเลขเป็น HMAC ต่อ tenant ใน `input_hash` ไม่เก็บเลขดิบ ผูก `identity_id` เมื่อ resolve ได้ identity เดียว
+- คำตัดสินของ Phone (`source = 'PHONE'`) ไม่เข้า projection ของ CG5 (dashboard และ anomaly ของการติดต่อลูกค้า) แต่ยังอยู่ใน export เพื่อ audit
 - ผลตอบกลับไปยังผู้ใช้บอกเฉพาะเหตุระดับ "ปลายทางนี้ถูกจำกัด" ไม่บอกว่าเป็นลูกค้าคนไหนหรือชนิดข้อจำกัด เพื่อไม่ให้ Phone ใช้ค้นหาว่าเบอร์ใดเป็นลูกค้า
 - `clientRequestId` เป็น idempotency key: คำขอซ้ำได้ผลและ call ID เดิม
 
@@ -46,14 +47,14 @@ Phone service ออกคำสั่งโทรไป Telephony หลัง�
 ### 5. สิทธิ์และการเปิดใช้
 
 - สิทธิ์ใหม่ `phone.use` แยกจาก role `agent` ผู้ใช้ไม่มีสิทธิ์ Agent ใช้ Phone ได้
-- Phone ใช้ได้เมื่อ tenant มี `tenant_outbound_voice_settings.enabled` และ entitlement `modules.phone` ตั้งโดย platform operator ตาม ADR-038
-- rate limit เสนอ 10 คำขอต่อนาทีต่อผู้ใช้ และสายพร้อมกันหนึ่งสายต่อผู้ใช้ จำนวนสายพร้อมกันต่อ tenant ใช้ค่าของ trunk
+- Phone ใช้ได้เมื่อ tenant มี `tenant_outbound_voice_settings.enabled` และ entitlement `module_phone` (รูปแบบเดียวกับ `module_collab`) ตั้งโดย platform operator ตาม ADR-038
+- rate limit 10 คำขอต่อนาทีต่อผู้ใช้ (รอบแรกนับใน process; ต้องย้ายไป limiter ร่วมบน Redis ก่อนเปิด `module_phone` ให้ tenant จริง เพราะคำตอบ "ปลายทางถูกจำกัด" บอกได้ว่าเบอร์มีข้อจำกัด rate limit จึงเป็นด่านกันการไล่เบอร์) และสายพร้อมกันหนึ่งสายต่อผู้ใช้ จำนวนสายพร้อมกันต่อ tenant ใช้ค่าของ trunk
 
 ## ผลที่ตามมา
 
 - ด้านดี: พิมพ์เบอร์แล้วโทรได้โดยไม่มีขั้น Cus360 แต่ลูกค้าที่ขอ DNC ยังได้รับการคุ้มครองทุกทาง (ค้นจากลูกค้า, พิมพ์เอง, สมุดรายชื่อ, โทรกลับจากประวัติ)
 - ด้านเสีย: DNC ที่ยังไม่ได้นำเข้าเป็น identity ใน D-Contact (เช่น DNC registry ภายนอก) ไม่ถูกตรวจ ถ้าต้องใช้ registry ภายนอกต้องเพิ่มด่านที่ 3 ภายหลัง
-- เบอร์ที่ normalize ต่างกัน (มี/ไม่มีรหัสประเทศ) ต้องพึ่ง `normalized_value` ของ contact point; identity เก่าที่ยังไม่ normalize อาจหลุด ต้องตรวจข้อมูล legacy ก่อนเปิดจริง
+- เบอร์ที่ normalize ต่างกัน (มี/ไม่มีรหัสประเทศ) ต้องพึ่ง `normalized_value` ของ contact point; identity เก่าที่เก็บพร้อมตัวคั่น (เช่น `081-234-5678`) และยังไม่มี contact point แบบ ACTIVE จะหลุด ก่อนเปิด `module_phone` ต่อ tenant ต้องนับ identity ชนิด PHONE ที่ไม่อยู่ในสามรูปแบบและแก้ให้เป็นศูนย์
 - Governance ต้องรับภาระอ่านเพิ่มหนึ่ง query ต่อการโทร Phone ไม่มี reservation หรือ attempt
 
 ## ทางเลือกที่ไม่เลือก
