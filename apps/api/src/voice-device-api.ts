@@ -4,7 +4,8 @@
  * - `GET    /api/v1/workspace/agent/voice-devices`          the Agent's devices and the active voice device
  * - `PUT    /api/v1/workspace/agent/voice-devices/active`   attach or switch (`{ deviceId, expectedDeviceId }`)
  * - `DELETE /api/v1/workspace/agent/voice-devices/active`   detach (`{ expectedDeviceId }`)
- * - `POST   /api/v1/workspace/agent/voice-devices/commands` accept | reject | hangup | mute | unmute
+ * - `POST   /api/v1/workspace/agent/voice-devices/commands` accept | reject | hangup | mute | unmute, for the voice
+ *   interaction `interactionId` or (#1112) the Phone call `phoneCallId` (mute | unmute | hangup only)
  * - `POST   /api/v1/workspace/agent/voice-devices/:deviceId/revoke`
  *
  * Every route needs `x-work-session-lease-id` except the list and revoke. Off unless DEVICE_HUB=on (404).
@@ -65,7 +66,8 @@ async function mapped<T>(work: () => Promise<T>): Promise<T> {
     if (
       error.code === 'AGENT_NOT_FOUND' ||
       error.code === 'DEVICE_UNKNOWN' ||
-      error.code === 'INTERACTION_NOT_FOUND'
+      error.code === 'INTERACTION_NOT_FOUND' ||
+      error.code === 'PHONE_CALL_NOT_FOUND'
     )
       throw new NotFoundException(body);
     throw new ConflictException(body);
@@ -162,13 +164,19 @@ export class VoiceDeviceController {
     const leaseId = uuid(leaseHeader, 'x-work-session-lease-id');
     if (!(DEVICE_COMMAND_ACTIONS as readonly unknown[]).includes(input.action))
       throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'action' });
+    const phoneCall = input.phoneCallId !== undefined;
+    if (phoneCall && input.interactionId !== undefined)
+      throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'phoneCallId' });
     return mapped(() =>
       hub.command(this.actor(request), {
         leaseId,
         commandId: uuid(input.commandId, 'commandId'),
         action: input.action as DeviceCommandAction,
-        interactionId: uuid(input.interactionId, 'interactionId'),
+        interactionId: phoneCall
+          ? uuid(input.phoneCallId, 'phoneCallId')
+          : uuid(input.interactionId, 'interactionId'),
         correlationId: request.correlationId ?? leaseId,
+        ...(phoneCall ? { phoneCall: true } : {}),
       }),
     );
   }
