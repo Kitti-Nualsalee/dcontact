@@ -238,19 +238,16 @@ test('C5 HTTP/PG/RLS: explicit opaque candidate, link/replay, limited fields and
   );
 });
 
-test('#1115 D-Phone on a phone reads only its own call customer, and only where the tenant allows it', async (t) => {
+test('#1115 D-Phone on a phone reads only the customer of the work in hand, under its own lease, where the tenant allows it', async (t) => {
   const f = await fixture();
   t.after(() => f.close());
   const phone = 'dphone-mobile:agent';
-  const linkPayload = async () => {
-    const result = await f.search();
-    return {
-      commandId: randomUUID(),
-      expectedLinkageRevision: '0',
-      candidateRef: result.body.items[0]!.candidateRef,
-    };
+  const search = await f.search();
+  const payload = {
+    commandId: randomUUID(),
+    expectedLinkageRevision: '0',
+    candidateRef: search.body.items[0]!.candidateRef,
   };
-  const payload = await linkPayload();
   assert.equal((await f.call('customer-link', payload)).status, 200);
   const entitle = (on: boolean) => f.owner.$executeRaw`
     INSERT INTO tenant_plan_bindings
@@ -258,19 +255,35 @@ test('#1115 D-Phone on a phone reads only its own call customer, and only where 
     VALUES (${f.tenantId}::uuid, 'enterprise', 1, ${'e'.repeat(64)},
             ${JSON.stringify({ module_dphone_customer: on })}::jsonb, ${randomUUID()}::uuid)
     ON CONFLICT (tenant_id) DO UPDATE SET entitlements = EXCLUDED.entitlements`;
+  const surface = (value: 'workspace' | 'dphone') =>
+    f.owner.agentWorkSessionLease.update({
+      where: { id: f.lease.leaseId },
+      data: { surface: value },
+    });
+  /** what the phone's work socket does on auth:connect */
+  const socketBind = () =>
+    f.service.reauthenticate({ accessToken: phone, leaseId: f.lease.leaseId });
+  const read = (work?: ReturnType<typeof randomUUID>) =>
+    f.call('customer', undefined, 'GET', phone, work);
 
-  // without the entitlement the phone gets nothing, not even a re-authentication
-  assert.equal((await f.call('reauthenticate', {}, 'POST', phone)).status, 403);
-  // the read asks for the phone's own re-authentication first, which the line above refused
-  assert.equal((await f.call('customer', undefined, 'GET', phone)).status, 401);
+  // a tenant without the entitlement: refused before any online check
+  assert.equal((await read()).status, 403);
   await entitle(false);
-  assert.equal((await f.call('reauthenticate', {}, 'POST', phone)).status, 403);
+  assert.equal((await read()).status, 403);
+  await assert.rejects(socketBind());
 
+  // turned on, but the lease sent is the Workspace one
   await entitle(true);
+  assert.equal((await read()).status, 403);
+  await assert.rejects(socketBind());
+
+  // the phone holds the work: its socket binds Cus360, then the read works
+  await surface('dphone');
+  assert.equal((await f.call('reauthenticate', {}, 'POST', phone)).status, 403, 'no HTTP re-auth');
+  assert.equal((await read()).status, 401, 'nothing bound to the phone token yet');
+  await socketBind();
   const audits = await f.owner.c360ProfileAudit.count({ where: { tenantId: f.tenantId } });
-  const reauth = await f.call('reauthenticate', {}, 'POST', phone);
-  assert.equal(reauth.status, 201);
-  const seen = await f.call('customer', undefined, 'GET', phone);
+  const seen = await read();
   assert.equal(seen.status, 200);
   assert.equal(seen.body.state, 'LINKED');
   assert.equal(seen.body.contact.id, f.contactId);
@@ -278,69 +291,68 @@ test('#1115 D-Phone on a phone reads only its own call customer, and only where 
   assert.equal((seen.body as unknown as { canLink: boolean }).canLink, false);
 
   // search, link, edit and commands stay with the Workspace
-  assert.equal(
-    (
-      await f.call(
-        'candidates/search',
-        { type: 'EMAIL', query: 'work@example.test' },
-        'POST',
-        phone,
-      )
-    ).status,
-    403,
+  const refused = [
+    await f.call('candidates/search', { type: 'EMAIL', query: 'work@example.test' }, 'POST', phone),
+    await f.call(
+      'customer-link',
+      {
+        commandId: randomUUID(),
+        expectedLinkageRevision: '1',
+        candidateRef: null,
+        reason: 'From the phone',
+        confirmed: true,
+      },
+      'POST',
+      phone,
+    ),
+    await f.call(
+      'customer',
+      {
+        commandId: randomUUID(),
+        expectedLinkageRevision: '1',
+        expectedProfileRevision: seen.body.revisions.profile,
+        expectedLineageRevision: seen.body.revisions.lineage,
+        displayName: 'From the phone',
+      },
+      'PATCH',
+      phone,
+    ),
+    await f.call(`commands/${payload.commandId}`, undefined, 'GET', phone),
+    await f.call(`commands/${payload.commandId}/reconcile`, {}, 'POST', phone),
+  ];
+  assert.deepEqual(
+    refused.map((response) => response.status),
+    [403, 403, 403, 403, 403],
   );
-  assert.equal(
-    (
-      await f.call(
-        'customer-link',
-        {
-          commandId: randomUUID(),
-          expectedLinkageRevision: '1',
-          candidateRef: null,
-          reason: 'From the phone',
-          confirmed: true,
-        },
-        'POST',
-        phone,
-      )
-    ).status,
-    403,
-  );
-  assert.equal(
-    (
-      await f.call(
-        'customer',
-        {
-          commandId: randomUUID(),
-          expectedLinkageRevision: '1',
-          expectedProfileRevision: seen.body.revisions.profile,
-          expectedLineageRevision: seen.body.revisions.lineage,
-          displayName: 'From the phone',
-        },
-        'PATCH',
-        phone,
-      )
-    ).status,
-    403,
-  );
-  assert.equal(
-    (await f.call(`commands/${payload.commandId}`, undefined, 'GET', phone)).status,
-    403,
-  );
-  assert.equal(
-    await f.owner.c360ProfileAudit.count({ where: { tenantId: f.tenantId } }),
-    audits,
-    'the phone changed no profile',
-  );
+  assert.equal(await f.owner.c360ProfileAudit.count({ where: { tenantId: f.tenantId } }), audits);
 
-  // another Agent's call stays closed to the phone as well
-  assert.equal(
-    (await f.call('customer', undefined, 'GET', 'dphone-mobile:supervisor')).status,
-    403,
-  );
+  // another Agent's work item stays closed
+  const other = randomUUID();
+  await f.owner.interaction.create({
+    data: {
+      id: other,
+      tenantId: f.tenantId,
+      agentId: f.actors.get('supervisor')!.id,
+      channel: 'VOICE',
+      direction: 'INBOUND',
+      state: 'ACTIVE',
+      contactId: f.contactId,
+    },
+  });
+  assert.equal((await read(other)).status, 404);
+
+  // a finished work item is not read from the phone
+  await f.owner.interaction.update({
+    where: { id: f.interactionId },
+    data: { state: 'COMPLETED' },
+  });
+  assert.equal((await read()).status, 409);
+  await f.owner.interaction.update({ where: { id: f.interactionId }, data: { state: 'ACTIVE' } });
+  assert.equal((await read()).status, 200);
+
   // the tenant can take it back at once
   await entitle(false);
-  assert.equal((await f.call('customer', undefined, 'GET', phone)).status, 403);
+  assert.equal((await read()).status, 403);
 });
 
 test('#1044 a web chat is linked to a customer through the same work API as a call', async (t) => {

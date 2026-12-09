@@ -5,8 +5,10 @@ import type { TenantConfigurationCaller } from './tenant-config-identity.js';
  * #1115: D-Phone on a phone may read the customer of the Agent's own call, and nothing else of Cus360.
  *
  * - only the token of the `dphone-mobile` client; every other client keeps its own identity binding
- * - read only: re-authenticate and read the customer of the work item; search, link, edit and command
- *   routes refuse it
+ * - read only: the customer of a work item still in hand (ACTIVE or WRAPUP), under the phone's own lease
+ *   (surface `dphone`); search, link, edit, commands and the HTTP re-authentication refuse it. The phone's
+ *   work socket keeps the Cus360 binding of its lease fresh (`auth:connect`/`auth:refresh`), so the app never
+ *   re-authenticates over HTTP, which would move the binding under that socket
  * - per tenant: the plan binding must grant `module_dphone_customer` (fail closed)
  * - the Agent has one identity binding, made for the Workspace client; the phone signs in as the same
  *   Keycloak user, so the binding is checked against the Workspace client instead
@@ -49,4 +51,19 @@ export async function mobileCustomerAllowed(
     select: { entitlements: true },
   });
   return mobileCustomerEntitled(binding?.entitlements);
+}
+
+/** the lease the phone sends must be its own: a phone lease (`dphone`) of the same user, not released */
+export async function mobileLeaseHeld(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+  leaseId: string | null,
+): Promise<boolean> {
+  if (!leaseId) return false;
+  const lease = await tx.agentWorkSessionLease.findFirst({
+    where: { tenantId, userId, id: leaseId, surface: 'dphone', releasedAt: null },
+    select: { id: true },
+  });
+  return lease !== null;
 }

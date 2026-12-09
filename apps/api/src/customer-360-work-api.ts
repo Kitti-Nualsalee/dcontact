@@ -61,7 +61,12 @@ import {
   type SharedRateLimitInput,
 } from './shared-rate-limiter.js';
 import { CUSTOMER_360_WRITE_RUNTIME, type C360WriteRuntime } from './customer-360-write-runtime.js';
-import { isMobileCaller, type C360WorkAccess } from './customer-360-work-mobile.js';
+import {
+  isMobileCaller,
+  mobileCustomerAllowed,
+  mobileLeaseHeld,
+  type C360WorkAccess,
+} from './customer-360-work-mobile.js';
 
 export const CUSTOMER_360_WORK_AUTH = Symbol('CUSTOMER_360_WORK_AUTH');
 const workReceiptRecovery = new ReceiptRecoveryGate();
@@ -113,7 +118,7 @@ export class Customer360WorkController {
     if (!value?.startsWith('Bearer ')) throw new Customer360HttpError(401, 'SESSION_REQUIRED');
     return value.slice(7).trim();
   }
-  /** search, link, edit and commands belong to the Workspace: the phone only reads its own call's customer */
+  /** search, link, edit, commands and HTTP re-authentication belong to the Workspace: the phone only reads */
   private workspaceOnly(req: AuthenticatedGatewayRequest) {
     if (isMobileCaller(requestIdentity(req).caller))
       throw new Customer360HttpError(403, 'CUSTOMER_ACCESS_DENIED');
@@ -167,6 +172,7 @@ export class Customer360WorkController {
     @Param('interactionId') raw: string,
     @Body() body: unknown,
   ) {
+    this.workspaceOnly(req);
     if (Object.keys(envelope(body)).length)
       throw new C360ProfileCommandError('INVALID_REQUEST', 400);
     const id = c360Uuid(raw);
@@ -174,7 +180,7 @@ export class Customer360WorkController {
     const leaseId = this.lease(req);
     if (!leaseId) throw new Customer360HttpError(401, 'REAUTH_REQUIRED');
     await withTenantDatabaseTransaction(this.db, identity.tenantId, async (tx) =>
-      this.context(tx, req, id, true, undefined, 'own-customer'),
+      this.context(tx, req, id, true),
     );
     await this.ready().reauthenticate({
       accessToken: this.token(req),
@@ -195,6 +201,19 @@ export class Customer360WorkController {
         select: { id: true },
       }),
     );
+    if (isMobileCaller(identity.caller)) {
+      // before the online check: a tenant that has not turned it on, or another lease, costs no more requests
+      const allowed = await withTenantDatabaseTransaction(
+        this.db,
+        identity.tenantId,
+        async (tx) =>
+          (await mobileCustomerAllowed(tx, identity.tenantId, 'own-customer')) &&
+          (await mobileLeaseHeld(tx, identity.tenantId, identity.userId, this.lease(req))),
+      );
+      if (!allowed) throw new Customer360HttpError(403, 'CUSTOMER_ACCESS_DENIED');
+      // only the work in hand: a finished one is read without a lease, which the phone does not get
+      if (completed) throw new C360WorkError(409, 'WORK_STATE_CHANGED');
+    }
     const proof = completed ? undefined : await this.proof(req);
     return withTenantDatabaseTransaction(this.db, identity.tenantId, async (tx) => {
       const actor = await currentC360WorkActor(tx, identity, 'own-customer');

@@ -16,7 +16,11 @@ export function useCallCustomer(props: {
   const { apiUrl, session, interactionId, leaseId } = props;
   const [read, setRead] = useState<{ id: string; customer: CallCustomer }>();
   useEffect(() => {
-    if (!interactionId || !leaseId) return;
+    if (!interactionId || !leaseId) {
+      // nothing in hand: the last customer is not kept in memory
+      setRead(undefined);
+      return;
+    }
     let cancelled = false;
     const api = createCustomerApi({ apiUrl, authorizedFetch: authorizedFetchFor(session) });
     void api.customer(interactionId, leaseId).then((customer) => {

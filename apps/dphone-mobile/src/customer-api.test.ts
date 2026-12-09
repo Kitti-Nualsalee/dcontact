@@ -9,6 +9,7 @@ function fakeApi(replies: { status: number; body: unknown }[]) {
   const calls: { url: string; init: RequestInit }[] = [];
   const api = createCustomerApi({
     apiUrl: 'https://api.test/',
+    wait: async () => undefined,
     authorizedFetch: async (url, init) => {
       calls.push({ url, init });
       const reply = replies.shift() ?? { status: 500, body: {} };
@@ -32,10 +33,9 @@ test('a linked work item gives the name and company, trimmed; nothing else is ke
     assert.deepEqual(parseCustomer(broken), { status: 'unavailable' });
 });
 
-test('the read carries the lease, and re-authenticates once when the server asks', async () => {
+test('the read carries the lease; one retry while the socket binds, never an HTTP re-authentication', async () => {
   const { api, calls } = fakeApi([
     { status: 401, body: { code: 'WORK_REAUTH_REQUIRED' } },
-    { status: 201, body: { state: 'ACTIVE' } },
     {
       status: 200,
       body: { state: 'LINKED', contact: { displayName: 'Somchai', company: 'ACME' } },
@@ -50,7 +50,6 @@ test('the read carries the lease, and re-authenticates once when the server asks
     calls.map((call) => [call.init.method ?? 'GET', call.url]),
     [
       ['GET', `https://api.test/api/v1/customer-360/work/${WORK}/customer`],
-      ['POST', `https://api.test/api/v1/customer-360/work/${WORK}/reauthenticate`],
       ['GET', `https://api.test/api/v1/customer-360/work/${WORK}/customer`],
     ],
   );
@@ -58,20 +57,18 @@ test('the read carries the lease, and re-authenticates once when the server asks
     assert.equal((call.init.headers as Record<string, string>)['x-work-session-lease-id'], LEASE);
 });
 
-test('a tenant without the feature, or any failure, reads as unavailable and never retries', async () => {
+test('a tenant without the feature reads as unavailable at once; a second failure gives up', async () => {
   for (const reply of [
     { status: 403, body: { code: 'CUSTOMER_ACCESS_DENIED' } },
-    { status: 503, body: { code: 'WORK_CUSTOMER_UNAVAILABLE' } },
-    { status: 401, body: { code: 'SESSION_REQUIRED' } },
+    { status: 404, body: { code: 'NOT_FOUND' } },
   ]) {
     const { api, calls } = fakeApi([reply]);
     assert.deepEqual(await api.customer(WORK, LEASE), { status: 'unavailable' });
     assert.equal(calls.length, 1);
   }
-  // re-authentication refused (the tenant turned it off): one try, then unavailable
   const { api, calls } = fakeApi([
-    { status: 401, body: { code: 'REAUTH_REQUIRED' } },
-    { status: 403, body: { code: 'CUSTOMER_ACCESS_DENIED' } },
+    { status: 503, body: { code: 'WORK_CUSTOMER_UNAVAILABLE' } },
+    { status: 401, body: { code: 'WORK_REAUTH_REQUIRED' } },
   ]);
   assert.deepEqual(await api.customer(WORK, LEASE), { status: 'unavailable' });
   assert.equal(calls.length, 2);

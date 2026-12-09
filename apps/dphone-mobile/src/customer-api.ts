@@ -26,44 +26,42 @@ export function parseCustomer(value: unknown): CallCustomer {
   return name ? { status: 'linked', name, company: text(contact.company) } : { status: 'unlinked' };
 }
 
-/** the server asks the phone to prove its sign-in again before the first read of a work item */
-const REAUTH = new Set(['REAUTH_REQUIRED', 'WORK_REAUTH_REQUIRED']);
+/**
+ * Worth one more try a moment later: the phone's work socket has not bound Cus360 to the lease yet (it does on
+ * connect and on every token refresh; the app never re-authenticates over HTTP, which would move that binding),
+ * or the work item or server was busy.
+ */
+const RETRY = new Set([401, 409, 503]);
+export const RETRY_AFTER_MS = 3_000;
 
-export function createCustomerApi(options: AgentApiOptions) {
+export function createCustomerApi(
+  options: AgentApiOptions & { wait?: (ms: number) => Promise<void> },
+) {
   const base = options.apiUrl.replace(/\/$/, '');
-  const request = async (path: string, leaseId: string, init: RequestInit = {}) => {
-    const response = await options.authorizedFetch(`${base}${path}`, {
-      ...init,
-      headers: {
-        accept: 'application/json',
-        'x-work-session-lease-id': leaseId,
-        ...(init.headers as Record<string, string>),
-      },
-    });
+  const wait =
+    options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const read = async (interactionId: string, leaseId: string) => {
+    const response = await options.authorizedFetch(
+      `${base}/api/v1/customer-360/work/${encodeURIComponent(interactionId)}/customer`,
+      { headers: { accept: 'application/json', 'x-work-session-lease-id': leaseId } },
+    );
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
       const code = (body as { code?: unknown } | undefined)?.code;
       throw new AgentApiError(response.status, typeof code === 'string' ? code : 'REQUEST_FAILED');
     }
-    return body;
+    return parseCustomer(body);
   };
   return {
     /** never throws: a customer the phone may not read is "unavailable" */
     async customer(interactionId: string, leaseId: string): Promise<CallCustomer> {
-      const path = `/api/v1/customer-360/work/${encodeURIComponent(interactionId)}`;
-      const read = () => request(`${path}/customer`, leaseId);
       try {
         try {
-          return parseCustomer(await read());
+          return await read(interactionId, leaseId);
         } catch (error) {
-          if (!(error instanceof AgentApiError) || error.status !== 401 || !REAUTH.has(error.code))
-            throw error;
-          await request(`${path}/reauthenticate`, leaseId, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: '{}',
-          });
-          return parseCustomer(await read());
+          if (!(error instanceof AgentApiError) || !RETRY.has(error.status)) throw error;
+          await wait(RETRY_AFTER_MS);
+          return await read(interactionId, leaseId);
         }
       } catch {
         return { status: 'unavailable' };

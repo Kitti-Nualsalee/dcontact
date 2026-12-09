@@ -20,6 +20,7 @@ import {
   c360BindingCaller,
   isMobileCaller,
   mobileCustomerAllowed,
+  mobileLeaseHeld,
 } from './customer-360-work-mobile.js';
 
 export type C360WorkAuthBinding = WorkspaceMutationAuthBinding;
@@ -426,10 +427,11 @@ export class C360WorkAuthService implements WorkspaceMutationAuthAuthority {
       }))
     )
       throw denied();
-    // the phone may re-authenticate for its own call's customer only where the tenant allows it
+    // the phone's work socket binds Cus360 only where the tenant allows it, and only to the phone's own lease
     if (
       isMobileCaller(identity.caller) &&
-      !(await mobileCustomerAllowed(tx, identity.tenantId, 'own-customer'))
+      (!(await mobileCustomerAllowed(tx, identity.tenantId, 'own-customer')) ||
+        !(await mobileLeaseHeld(tx, identity.tenantId, identity.userId, identity.leaseId)))
     )
       throw denied();
     const caller: TenantConfigurationCaller = c360BindingCaller(identity.caller);

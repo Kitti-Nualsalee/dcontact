@@ -42,9 +42,10 @@
 
 owner เลือกแบบ ก 10 ธันวาคม 2569: มือถืออ่านได้แค่ลูกค้าที่ผูกกับงานของตัวเอง แบบอ่านอย่างเดียว
 
-- หน้าสายและหน้าสรุปผลแสดงชื่อและบริษัทของลูกค้าที่ผูกกับงาน อ่านครั้งเดียวต่องานขณะที่มือถือถืองานอยู่ (`src/customer-api.ts`, `src/use-call-customer.ts`) ไม่เก็บลงเครื่อง
-- ใช้ API เดียวกับ Workspace: `POST /api/v1/customer-360/work/:interactionId/reauthenticate` แล้ว `GET .../customer` พร้อม lease ของมือถือ
-- token ของ client `dphone-mobile` เรียกได้แค่สอง route นี้ ส่วนค้นหาลูกค้า ผูก แก้ และ commands ได้ 403 และคำตอบมี `canLink`/`canEdit` เป็น false เสมอ (`apps/api/src/customer-360-work-mobile.ts`)
+- หน้าสายและหน้าสรุปผลแสดงชื่อและบริษัทของลูกค้าที่ผูกกับงานที่ยังอยู่ในมือ (ACTIVE หรือ WRAPUP) อ่านครั้งเดียวต่องาน ไม่เก็บลงเครื่อง และล้างเมื่อไม่มีงาน (`src/customer-api.ts`, `src/use-call-customer.ts`)
+- อ่านจาก `GET /api/v1/customer-360/work/:interactionId/customer` พร้อม lease ของมือถือเอง (surface `dphone`) ส่ง lease อื่นมาได้ 403 งานที่จบแล้วได้ 409
+- การยืนยันตัวตนกับ Cus360 มาจาก socket ของงานบนมือถือ (`auth:connect` และ `auth:refresh`) แอปไม่เรียก `reauthenticate` ผ่าน HTTP เพราะจะทำให้ binding ที่ socket ถืออยู่เปลี่ยน ถ้าอ่านครั้งแรกได้ 401/409/503 แอปลองอีกครั้งหลัง 3 วินาที
+- token ของ client `dphone-mobile` ใช้ได้แค่ route อ่านนี้ ค้นหาลูกค้า ผูก แก้ commands และ `reauthenticate` ทาง HTTP ได้ 403 และคำตอบมี `canLink`/`canEdit` เป็น false เสมอ (`apps/api/src/customer-360-work-mobile.ts`)
 - สิทธิ์ดูลูกค้ายังเป็นสิทธิ์ของทีมเหมือน Workspace (VIEW/WORK บน segment) ถ้าทีมไม่มีสิทธิ์ หน้าจอแสดงเหมือนเดิม
 - identity binding ของ Agent ผูกกับ client ของ Workspace จึงตรวจกับ client นั้นแทน (`C360_WORK_WORKSPACE_CLIENT_ID` ค่าเริ่ม `agent-desktop`) ส่วน introspection ยังตรวจว่า token มาจาก `dphone-mobile` จริง
 - เปิดราย tenant: plan binding ต้องมี entitlement `module_dphone_customer: true` ไม่มีหรือเป็นค่าอื่น = ปิด ถ้าปิด แอปไม่แสดงข้อผิดพลาด
