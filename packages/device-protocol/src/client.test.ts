@@ -528,3 +528,62 @@ test('SIP lost during a call re-registers only after the call ends', async () =>
     await hub.stop();
   }
 });
+
+test('the Hub coming back during a call never re-registers under it; it does once the call ends', async () => {
+  const hub = await FakeHub.start();
+  const sip = new FakeSip();
+  const device = new DeviceClient({
+    hubUrl: hub.url,
+    accessToken: async () => 'token',
+    label: 'D-Phone test',
+    appVersion: '0.1.0',
+    sip,
+    microphone: async () => 'READY',
+    openSocket,
+    backoffMs: [20],
+  });
+  const count = (call: string) => sip.calls.filter((item) => item === call).length;
+  const receive = (message: unknown) =>
+    (device as unknown as { receive(message: unknown): void }).receive(message);
+  try {
+    device.start();
+    const leaseId = randomUUID();
+    const { deviceId } = await welcomed(hub, leaseId);
+    const request = await hub.waitFor(is('credentials.request'));
+    hub.send({ type: 'credentials', requestId: request.requestId, lease: lease(leaseId) });
+    await until(() => device.snapshot().sip === 'REGISTERED');
+    device.sipRinging();
+    await device.answer();
+    device.sipLost();
+    receive({ type: 'welcome', deviceId, heartbeatIntervalMs: 1000, attachedLeaseId: leaseId });
+    receive({ type: 'attached', leaseId });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(count('unregister'), 0);
+    assert.equal(count('register'), 1);
+    assert.equal(device.snapshot().call, 'ACTIVE');
+    device.sipEnded();
+    assert.equal(device.snapshot().sip, 'REGISTERING');
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});
+
+test('SIP lost while ringing stops the ringing', async () => {
+  const hub = await FakeHub.start();
+  const device = client(hub.url);
+  try {
+    device.start();
+    const leaseId = randomUUID();
+    await welcomed(hub, leaseId);
+    const request = await hub.waitFor(is('credentials.request'));
+    hub.send({ type: 'credentials', requestId: request.requestId, lease: lease(leaseId) });
+    await until(() => device.snapshot().sip === 'REGISTERED');
+    device.sipRinging();
+    device.sipLost();
+    assert.equal(device.snapshot().call, 'IDLE');
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});

@@ -33,7 +33,7 @@ import {
   unseenMissed,
   type CallPeer,
   type CallRecord,
-} from './call-log';
+} from '../../../packages/device-protocol/src/call-log';
 import { i18n } from './i18n';
 import { microphoneState } from './microphone';
 import { palettes, signal } from './palette';

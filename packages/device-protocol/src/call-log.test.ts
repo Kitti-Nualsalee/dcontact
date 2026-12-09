@@ -11,7 +11,7 @@ import {
   todayStats,
   unseenMissed,
   type CallRecord,
-} from './call-log';
+} from './call-log.js';
 
 const T0 = new Date(2026, 11, 3, 10, 0, 0).getTime();
 

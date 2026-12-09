@@ -141,7 +141,7 @@ export class DeviceClient {
   private sipLeaseId: string | null = null;
   private pendingCredentials: { requestId: string; leaseId: string } | undefined;
   private credentialsTimer: unknown;
-  /** SIP dropped during a call: register again once the call ends, never under it */
+  /** SIP needs a new registration but a call is up: register once the call ends, never under it */
   private sipRetryAfterCall = false;
   private lastErrorCode: string | undefined;
   /** serialises SIP work so attach/detach/commands never interleave */
@@ -230,10 +230,7 @@ export class DeviceClient {
   sipEnded(): void {
     this.update({ call: 'IDLE', muted: false });
     this.sendStatus();
-    if (this.sipRetryAfterCall) {
-      this.sipRetryAfterCall = false;
-      this.scheduleSipRetry();
-    }
+    this.registerAfterCall();
   }
 
   /** the SIP transport dropped: register again while still attached */
@@ -242,8 +239,16 @@ export class DeviceClient {
     this.update({ sip: 'FAILED', sipError: 'SIP_TRANSPORT_LOST' });
     this.sendStatus();
     // re-registering tears down the user agent and with it a call that may still recover
-    if (this.state.call !== 'IDLE') this.sipRetryAfterCall = true;
-    else this.scheduleSipRetry();
+    if (this.state.call === 'ACTIVE') {
+      this.sipRetryAfterCall = true;
+      return;
+    }
+    // a ringing call cannot be answered or cancelled without signalling: stop ringing instead of ringing forever
+    if (this.state.call === 'RINGING') {
+      this.update({ call: 'IDLE', muted: false });
+      this.sendStatus();
+    }
+    this.scheduleSipRetry();
   }
 
   // --- local actions (buttons, tray, hotkeys) ---
@@ -428,6 +433,11 @@ export class DeviceClient {
 
   private requestCredentials(): void {
     if (this.leaseId === null) return;
+    // the Hub coming back (or a retry) during a call must not replace the user agent the call runs on
+    if (this.state.call === 'ACTIVE') {
+      this.sipRetryAfterCall = true;
+      return;
+    }
     this.clearPendingCredentials();
     const requestId = this.randomId();
     this.pendingCredentials = { requestId, leaseId: this.leaseId };
@@ -452,6 +462,13 @@ export class DeviceClient {
 
   private async registerSip(lease: SipCredentialLease): Promise<void> {
     if (lease.leaseId !== this.leaseId) return;
+    // answered while the credentials were on their way
+    if (this.state.call === 'ACTIVE') {
+      this.sipRetryAfterCall = true;
+      this.update({ sip: 'FAILED', sipError: 'CALL_IN_PROGRESS' });
+      this.sendStatus();
+      return;
+    }
     try {
       if (this.sipLeaseId !== null) await this.options.sip.unregister();
       this.sipLeaseId = lease.leaseId;
@@ -468,6 +485,7 @@ export class DeviceClient {
   }
 
   private async releaseSip(): Promise<void> {
+    this.sipRetryAfterCall = false;
     this.clearSipRetry();
     if (this.sipLeaseId === null) {
       this.update({ sip: 'UNREGISTERED', sipError: undefined });
@@ -477,6 +495,14 @@ export class DeviceClient {
       this.update({ sip: 'UNREGISTERED', sipError: undefined, call: 'IDLE', muted: false });
     }
     this.sendStatus();
+  }
+
+  private registerAfterCall(): void {
+    if (!this.sipRetryAfterCall) return;
+    this.sipRetryAfterCall = false;
+    this.sipAttempt = 0;
+    // offline: the next welcome registers
+    if (this.running && this.state.connection === 'ONLINE') this.requestCredentials();
   }
 
   private scheduleSipRetry(): void {
@@ -552,6 +578,7 @@ export class DeviceClient {
           if (call === 'IDLE') return { ok: false, reason: 'NO_CALL' };
           await this.options.sip.hangup();
           this.update({ call: 'IDLE', muted: false });
+          this.registerAfterCall();
           break;
         case 'mute':
         case 'unmute':

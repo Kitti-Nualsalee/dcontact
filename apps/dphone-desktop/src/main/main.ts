@@ -46,6 +46,9 @@ const MICROPHONE_SETTINGS: Record<string, string> = {
   win32: 'ms-settings:privacy-microphone',
 };
 
+/** `--dc-surface-page` of each theme (renderer/theme/theme.css) */
+const WINDOW_BACKGROUND = { dark: '#0a0f1a', light: '#f4f7fb' } as const;
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -69,6 +72,9 @@ async function start(): Promise<void> {
   const storage = new LocalStorage(app.getPath('userData'), safeStorage, {
     locale: DEFAULT_LOCALE,
     openAtLogin: app.isPackaged,
+    theme: 'dark',
+    audioInput: '',
+    audioOutput: '',
   });
   const i18n = i18next.createInstance();
   await i18n.init({
@@ -170,10 +176,12 @@ async function start(): Promise<void> {
 
   const createWindow = () => {
     window = new BrowserWindow({
-      width: 400,
-      height: 680,
-      minWidth: 360,
-      minHeight: 560,
+      width: 360,
+      height: 660,
+      minWidth: 320,
+      minHeight: 620,
+      // the page background, so the window does not flash white before the page paints
+      backgroundColor: WINDOW_BACKGROUND[storage.appSettings().theme],
       show: false,
       title: t('app.title'),
       icon: join(__dirname, '../assets/icon.png'),
@@ -249,6 +257,8 @@ async function start(): Promise<void> {
     const image = nativeImage.createFromPath(join(__dirname, '../assets/tray.png'));
     return image.resize({ width: process.platform === 'darwin' ? 18 : 16 });
   };
+  // a packaged app carries its own icon; a run from the repository would show Electron's
+  if (!app.isPackaged) app.dock?.setIcon(join(__dirname, '../assets/icon.png'));
   tray = new Tray(trayImage());
   tray.on('click', showWindow);
   refreshTray();
@@ -273,6 +283,8 @@ async function start(): Promise<void> {
   const onStateChange = (next: TrayState, previous: TrayState) => {
     if (next.call === 'RINGING' && previous.call !== 'RINGING') {
       notifyRinging();
+      // bring the phone up without taking the keyboard from what the Agent is typing
+      if (!window?.isVisible()) window?.showInactive();
       window?.flashFrame(true);
       if (process.platform === 'darwin') app.dock?.bounce('critical');
     }
@@ -401,6 +413,7 @@ async function start(): Promise<void> {
     await i18n.changeLanguage(next.locale);
     applyLoginItem(next);
     refreshTray();
+    window?.setBackgroundColor(WINDOW_BACKGROUND[next.theme]);
     send(IPC.settings, next);
     return next;
   });

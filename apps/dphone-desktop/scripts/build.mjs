@@ -48,5 +48,5 @@ const brand = join(root, '../../packages/ui/assets/brand');
 mkdirSync(join(dist, 'assets'), { recursive: true });
 cpSync(join(brand, 'd-contact-icon-512.png'), join(dist, 'assets/icon.png'));
 cpSync(join(brand, 'd-contact-icon-64.png'), join(dist, 'assets/tray.png'));
-cpSync(join(brand, 'd-contact-icon-64.png'), join(dist, 'renderer/icon-64.png'));
+cpSync(join(brand, 'd-contact-icon-192.png'), join(dist, 'renderer/icon-192.png'));
 console.log(`built D-Phone desktop ${version} into dist/`);

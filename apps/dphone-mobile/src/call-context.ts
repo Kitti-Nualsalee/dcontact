@@ -5,7 +5,7 @@
  * in those, and nothing else about the customer is read here.
  */
 import type { AgentSnapshot } from './agent-api';
-import type { CallPeer, CallPhase } from './call-log';
+import type { CallPeer, CallPhase } from '../../../packages/device-protocol/src/call-log';
 
 type Interaction = NonNullable<AgentSnapshot['interaction']>;
 

@@ -185,7 +185,10 @@ ship_source() { # ship_source <ip>: ship the working tree (without git-ignored f
 
 cmd_build() {
   load_hosts
-  local tag
+  local tag softphone
+  # empty = softphone in the browser; device-hub = every Agent takes calls on the D-Phone app (#1106)
+  softphone="$(env_value SOLO_SOFTPHONE_CONTROL)"
+  [[ -z "$softphone" || "$softphone" == device-hub ]] || fail "SOLO_SOFTPHONE_CONTROL must be empty or device-hub"
   tag="$(cd "$ROOT" && git rev-parse --short=12 HEAD)"
   if [[ -n "$(cd "$ROOT" && git status --porcelain)" ]]; then tag="$tag-dirty"; fi
   log "build image tag $tag"
@@ -199,6 +202,7 @@ cmd_build() {
       --build-arg VITE_KC_ISSUER=https://$CONSOLE_HOST/auth/realms/dcontact \
       --build-arg VITE_KC_CLIENT_ID=agent-desktop \
       --build-arg VITE_WORKSPACE_KC_CLIENT_ID=agent-desktop \
+      --build-arg VITE_SOFTPHONE_CONTROL=$softphone \
       --build-arg VITE_CONSOLE_URL=https://$CONSOLE_HOST \
       --build-arg VITE_WORKSPACE_URL=https://$WORKSPACE_HOST \
       --build-arg VITE_UAT_ENVIRONMENT=solo-uat \

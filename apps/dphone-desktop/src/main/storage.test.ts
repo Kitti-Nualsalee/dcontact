@@ -18,7 +18,13 @@ function fakeEncryption(available = true): Encryption {
   };
 }
 
-const defaults = { locale: 'th' as const, openAtLogin: false };
+const defaults = {
+  locale: 'th' as const,
+  openAtLogin: false,
+  theme: 'dark' as const,
+  audioInput: '',
+  audioOutput: '',
+};
 
 test('the refresh token is written encrypted and read back on the next start', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'dphone-storage-'));
@@ -62,6 +68,7 @@ test('settings and device ids are validated and kept per API origin', async () =
   storage.setDeviceId('https://api.example.com', 'bad');
   assert.equal(storage.deviceId('https://api.example.com'), id.toLowerCase());
   assert.deepEqual(storage.updateSettings({ locale: 'en', openAtLogin: true }), {
+    ...defaults,
     locale: 'en',
     openAtLogin: true,
   });
@@ -69,4 +76,24 @@ test('settings and device ids are validated and kept per API origin', async () =
   assert.equal(reopened.appSettings().locale, 'en');
   reopened.forgetDevice('https://api.example.com');
   assert.equal(reopened.deviceId('https://api.example.com'), undefined);
+});
+
+test('theme and audio devices are kept; values that are not valid are ignored', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'dphone-storage-'));
+  const first = new LocalStorage(folder, fakeEncryption(), defaults);
+  first.updateSettings({ theme: 'light', audioInput: 'mic-1', audioOutput: 'speaker-1' });
+  first.updateSettings({ theme: 'pink' as never, audioInput: 7 as never });
+  const { theme, audioInput, audioOutput } = new LocalStorage(
+    folder,
+    fakeEncryption(),
+    defaults,
+  ).appSettings();
+  assert.deepEqual(
+    { theme, audioInput, audioOutput },
+    {
+      theme: 'light',
+      audioInput: 'mic-1',
+      audioOutput: 'speaker-1',
+    },
+  );
 });
