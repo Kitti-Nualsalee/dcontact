@@ -21,6 +21,9 @@ type WorkTestBody = {
   revisions: { profile: string; lineage: string };
   canEdit: boolean;
 };
+// the fixture binds every user to the Console client; the phone is checked against it (#1115)
+process.env.C360_WORK_WORKSPACE_CLIENT_ID = 'dcontact-console';
+
 /** HTTP/PG/RLS uses a synthetic verifier/introspection; the actual Keycloak is in a separate boundary */
 async function fixture(options: { voiceNoteWrapup?: boolean; channel?: 'WEBCHAT' } = {}) {
   let online = true;
@@ -233,6 +236,111 @@ test('C5 HTTP/PG/RLS: explicit opaque candidate, link/replay, limited fields and
     ).status,
     409,
   );
+});
+
+test('#1115 D-Phone on a phone reads only its own call customer, and only where the tenant allows it', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const phone = 'dphone-mobile:agent';
+  const linkPayload = async () => {
+    const result = await f.search();
+    return {
+      commandId: randomUUID(),
+      expectedLinkageRevision: '0',
+      candidateRef: result.body.items[0]!.candidateRef,
+    };
+  };
+  const payload = await linkPayload();
+  assert.equal((await f.call('customer-link', payload)).status, 200);
+  const entitle = (on: boolean) => f.owner.$executeRaw`
+    INSERT INTO tenant_plan_bindings
+      (tenant_id, plan_code, plan_version, snapshot_digest, entitlements, provisioning_request_id)
+    VALUES (${f.tenantId}::uuid, 'enterprise', 1, ${'e'.repeat(64)},
+            ${JSON.stringify({ module_dphone_customer: on })}::jsonb, ${randomUUID()}::uuid)
+    ON CONFLICT (tenant_id) DO UPDATE SET entitlements = EXCLUDED.entitlements`;
+
+  // without the entitlement the phone gets nothing, not even a re-authentication
+  assert.equal((await f.call('reauthenticate', {}, 'POST', phone)).status, 403);
+  // the read asks for the phone's own re-authentication first, which the line above refused
+  assert.equal((await f.call('customer', undefined, 'GET', phone)).status, 401);
+  await entitle(false);
+  assert.equal((await f.call('reauthenticate', {}, 'POST', phone)).status, 403);
+
+  await entitle(true);
+  const audits = await f.owner.c360ProfileAudit.count({ where: { tenantId: f.tenantId } });
+  const reauth = await f.call('reauthenticate', {}, 'POST', phone);
+  assert.equal(reauth.status, 201);
+  const seen = await f.call('customer', undefined, 'GET', phone);
+  assert.equal(seen.status, 200);
+  assert.equal(seen.body.state, 'LINKED');
+  assert.equal(seen.body.contact.id, f.contactId);
+  assert.equal(seen.body.canEdit, false);
+  assert.equal((seen.body as unknown as { canLink: boolean }).canLink, false);
+
+  // search, link, edit and commands stay with the Workspace
+  assert.equal(
+    (
+      await f.call(
+        'candidates/search',
+        { type: 'EMAIL', query: 'work@example.test' },
+        'POST',
+        phone,
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await f.call(
+        'customer-link',
+        {
+          commandId: randomUUID(),
+          expectedLinkageRevision: '1',
+          candidateRef: null,
+          reason: 'From the phone',
+          confirmed: true,
+        },
+        'POST',
+        phone,
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await f.call(
+        'customer',
+        {
+          commandId: randomUUID(),
+          expectedLinkageRevision: '1',
+          expectedProfileRevision: seen.body.revisions.profile,
+          expectedLineageRevision: seen.body.revisions.lineage,
+          displayName: 'From the phone',
+        },
+        'PATCH',
+        phone,
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await f.call(`commands/${payload.commandId}`, undefined, 'GET', phone)).status,
+    403,
+  );
+  assert.equal(
+    await f.owner.c360ProfileAudit.count({ where: { tenantId: f.tenantId } }),
+    audits,
+    'the phone changed no profile',
+  );
+
+  // another Agent's call stays closed to the phone as well
+  assert.equal(
+    (await f.call('customer', undefined, 'GET', 'dphone-mobile:supervisor')).status,
+    403,
+  );
+  // the tenant can take it back at once
+  await entitle(false);
+  assert.equal((await f.call('customer', undefined, 'GET', phone)).status, 403);
 });
 
 test('#1044 a web chat is linked to a customer through the same work API as a call', async (t) => {

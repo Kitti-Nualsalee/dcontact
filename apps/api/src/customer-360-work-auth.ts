@@ -16,6 +16,11 @@ import {
   type TenantConfigurationCaller,
 } from './tenant-config-identity.js';
 import type { AuthenticatedGatewayRequest } from './gateway-auth.js';
+import {
+  c360BindingCaller,
+  isMobileCaller,
+  mobileCustomerAllowed,
+} from './customer-360-work-mobile.js';
 
 export type C360WorkAuthBinding = WorkspaceMutationAuthBinding;
 export interface C360OnlineProof extends C360WorkAuthBinding {
@@ -421,7 +426,13 @@ export class C360WorkAuthService implements WorkspaceMutationAuthAuthority {
       }))
     )
       throw denied();
-    const caller: TenantConfigurationCaller = identity.caller;
+    // the phone may re-authenticate for its own call's customer only where the tenant allows it
+    if (
+      isMobileCaller(identity.caller) &&
+      !(await mobileCustomerAllowed(tx, identity.tenantId, 'own-customer'))
+    )
+      throw denied();
+    const caller: TenantConfigurationCaller = c360BindingCaller(identity.caller);
     const bindings = await tx.$queryRaw<
       { revision: number }[]
     >`SELECT revision FROM tenant_voice_identity_bindings WHERE tenant_id=${identity.tenantId}::uuid AND user_id=${identity.userId}::uuid AND issuer=${caller.issuer} AND subject_id=${caller.subject} AND client_id=${caller.clientId} AND tenant_slug=${caller.tenantSlug} AND identity_class='TENANT_USER' AND is_active`;

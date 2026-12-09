@@ -119,12 +119,14 @@ export async function coreFixture(
   const claims = async (
     token: string,
   ): Promise<VerifiedOidcClaims & { iss: string; organization: unknown }> => {
-    const actor = actors.get(token);
+    // `dphone-mobile:<token>` = the same user signed in on D-Phone for Android (#1115)
+    const mobile = token.startsWith('dphone-mobile:');
+    const actor = actors.get(mobile ? token.slice('dphone-mobile:'.length) : token);
     if (!actor) throw Error('invalid fixture token');
     return {
       iss: 'https://core-idp.test/realms/dcontact',
       sub: actor.id,
-      azp: 'dcontact-console',
+      azp: mobile ? 'dphone-mobile' : 'dcontact-console',
       tenant_id: actor.tenantId,
       tenant_slug: `core-${actor.tenantId}`,
       organization: { [`core-${actor.tenantId}`]: { tenant_id: [actor.tenantId] } },
