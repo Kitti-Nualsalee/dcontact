@@ -2,6 +2,8 @@ import type { KafkaEventEnvelope } from '@d-contact/kafka';
 import type { TelephonyCallEvent, TelephonyCallEventType } from '@d-contact/shared';
 
 export interface FreeSwitchEvent {
+  /** #1112: set on both legs of a Phone call (phone-call-dispatcher.ts) */
+  variable_dcontact_phone_call_id?: unknown;
   'Event-Name'?: unknown;
   'Job-UUID'?: unknown;
   Body?: unknown;

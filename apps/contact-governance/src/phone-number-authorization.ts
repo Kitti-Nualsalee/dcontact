@@ -50,6 +50,17 @@ export interface PhoneAuthorization {
   reasonCode: string;
   decidedAt: Date;
   expiresAt: Date;
+  /** the canonical E.164 that was authorized; null when the number is not a valid phone number */
+  destination: string | null;
+}
+
+/**
+ * The HMAC kept in `cg_decision_logs.input_hash` for a Phone decision (ADR-040 section 3). Telephony computes the
+ * same value to check that a call dials the number that was authorized; keep both in step (test vector in
+ * phone-number-authorization.test.ts and apps/telephony/src/phone-call-dispatcher.test.ts)
+ */
+export function phoneNumberHash(key: string, tenantId: string, number: string): string {
+  return createHmac('sha256', key).update(`${tenantId}:${number}`).digest('hex');
 }
 
 /**
@@ -112,7 +123,7 @@ export class PhoneNumberAuthorizationService {
       });
       if (existing) {
         if (existing.inputHash !== inputHash) throw new PhoneRequestConflictError();
-        return toAuthorization(existing);
+        return toAuthorization(existing, e164);
       }
 
       const now = this.now();
@@ -224,7 +235,7 @@ export class PhoneNumberAuthorizationService {
         },
         select: { id: true, inputHash: true, decision: true, reasonCode: true, decidedAt: true },
       });
-      return toAuthorization(created);
+      return toAuthorization(created, e164);
     });
   }
 
@@ -262,23 +273,25 @@ export class PhoneNumberAuthorizationService {
   }
 
   private numberHash(tenantId: string, number: string): string {
-    return createHmac('sha256', this.options.numberHashKey)
-      .update(`${tenantId}:${number}`)
-      .digest('hex');
+    return phoneNumberHash(this.options.numberHashKey, tenantId, number);
   }
 }
 
-function toAuthorization(row: {
-  id: string;
-  decision: string;
-  reasonCode: string;
-  decidedAt: Date;
-}): PhoneAuthorization {
+function toAuthorization(
+  row: {
+    id: string;
+    decision: string;
+    reasonCode: string;
+    decidedAt: Date;
+  },
+  destination: string | null,
+): PhoneAuthorization {
   return {
     decisionId: row.id,
     decision: row.decision === 'ALLOW' ? 'ALLOW' : 'BLOCK',
     reasonCode: row.reasonCode,
     decidedAt: row.decidedAt,
     expiresAt: new Date(row.decidedAt.getTime() + PHONE_DECISION_TTL_MS),
+    destination,
   };
 }

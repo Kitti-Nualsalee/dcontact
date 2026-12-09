@@ -1,3 +1,4 @@
+import { PhoneCallDispatcher } from './phone-call-dispatcher.js';
 import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import {
   ManagedVoiceRuntime,
@@ -313,6 +314,8 @@ export interface ManagedVoiceTelephonyOptions {
    * calls dial internal numbers only. #1129: the caller ID and countries come from the tenant's settings
    */
   externalDialTemplate?: string;
+  /** #1112 Phone (ADR-040): key of the number HMAC; absent (or no external route) = no Phone calls */
+  phoneNumberHashKey?: string;
   log?: (message: string, error?: unknown) => void;
 }
 
@@ -321,6 +324,7 @@ export class ManagedVoiceTelephony {
   readonly calls = new Set<string>();
   readonly rejectedCalls = new Set<string>();
   private readonly adapter: FreeSwitchManagedVoiceAdapter;
+  private readonly phone?: PhoneCallDispatcher;
   private readonly runtime: ManagedVoiceRuntime;
   private readonly tenants = new Set<string>();
   private readonly backgroundJobs = new Set<string>();
@@ -346,6 +350,17 @@ export class ManagedVoiceTelephony {
           }
         : undefined,
     );
+    if (options.phoneNumberHashKey && options.externalDialTemplate)
+      this.phone = new PhoneCallDispatcher({
+        database: options.database,
+        esl: options.esl,
+        nodeId: options.nodeId,
+        numberHashKey: options.phoneNumberHashKey,
+        dialTemplate: options.externalDialTemplate,
+        sipDomain: (tenantId) => options.directory.sipDomain(tenantId, 'originate'),
+        outbound: (tenantId) => outbound.settings(tenantId),
+        log: (message, detail) => this.log(message, detail),
+      });
     this.runtime = new ManagedVoiceRuntime(
       options.database,
       {
@@ -540,6 +555,14 @@ export class ManagedVoiceTelephony {
       );
       for (const result of results)
         if (result.status === 'rejected') this.log('managed dispatch failed', result.reason);
+    }
+    if (!this.phone) return;
+    for (const tenantId of tenantIds) {
+      try {
+        await this.phone.dispatch(tenantId);
+      } catch (error) {
+        this.log('phone dispatch failed', error);
+      }
     }
   }
 

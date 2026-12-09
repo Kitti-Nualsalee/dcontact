@@ -1,13 +1,14 @@
 /**
  * Phone (#1112, ADR-040): an employee dials a number directly, outside customer work.
  *
- * Step 1 only authorizes: the number is checked by Contact Governance (shape, country, hard restriction) and
- * an ALLOW decision is returned with its expiry. The voice command that uses the decision comes next.
+ * The number is checked by Contact Governance (shape, country, hard restriction); an ALLOW decision becomes one
+ * `phone_calls` row that Telephony claims once, rings the user's device and bridges to the number.
  *
  * - role `phone.use` (not implied by `agent`) and the tenant entitlement `module_phone`
  * - the user sees why a call cannot go out, never which customer or which restriction matched
  * - rate limit per user, the raw number is never logged
  */
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   Body,
@@ -28,7 +29,7 @@ import {
   type PhoneAuthorizationActor,
   type PhoneAuthorizationInput,
 } from '@d-contact/contact-governance';
-import { withTenantDatabaseTransaction, type Prisma, type PrismaClient } from '@d-contact/db';
+import { Prisma, withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
 import { OUTBOUND_EXTERNAL_NUMBER } from '@d-contact/shared';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 
@@ -45,10 +46,16 @@ export interface PhoneAuthorizer {
 
 /** what the user may see; internal reason codes stay in the decision log */
 export type PhoneBlockReason =
-  'INVALID_NUMBER' | 'DESTINATION_NOT_ALLOWED' | 'DESTINATION_RESTRICTED' | 'PHONE_NOT_AVAILABLE';
+  | 'INVALID_NUMBER'
+  | 'DESTINATION_NOT_ALLOWED'
+  | 'DESTINATION_RESTRICTED'
+  | 'PHONE_NOT_AVAILABLE'
+  /** the user has no SIP extension, so no device can ring */
+  | 'PHONE_DEVICE_NOT_AVAILABLE';
 
+/** `dialing`: Telephony will ring the user's device, then the number; a resent request returns the same call */
 export type PhoneCallResponse =
-  | { status: 'authorized'; decisionId: string; expiresAt: string }
+  | { status: 'dialing' | 'failed'; callId: string }
   | { status: 'blocked'; reason: PhoneBlockReason };
 
 export function phoneBlockReason(reasonCode: string): PhoneBlockReason {
@@ -110,20 +117,18 @@ export class PhoneController {
     if (typeof clientRequestId !== 'string' || !CLIENT_REQUEST_ID.test(clientRequestId))
       throw new BadRequestException();
     const { tenantId, userId } = identity;
-    const allowed = await withTenantDatabaseTransaction(this.database, tenantId, async (tx) => {
+    const user = await withTenantDatabaseTransaction(this.database, tenantId, async (tx) => {
       const binding = await tx.tenantPlanBinding.findUnique({
         where: { tenantId },
         select: { entitlements: true },
       });
-      if (!phoneEnabled(binding?.entitlements)) return false;
-      return Boolean(
-        await tx.user.findFirst({
-          where: { tenantId, id: userId, isActive: true },
-          select: { id: true },
-        }),
-      );
+      if (!phoneEnabled(binding?.entitlements)) return null;
+      return tx.user.findFirst({
+        where: { tenantId, id: userId, isActive: true },
+        select: { extension: true },
+      });
     });
-    if (!allowed) throw new ForbiddenException();
+    if (!user) throw new ForbiddenException();
     // after the access check, so a user without Phone learns nothing; not a decision, so not logged
     const number = normalizePhoneInput(body?.number);
     if (!number) return { status: 'blocked', reason: 'INVALID_NUMBER' };
@@ -137,13 +142,59 @@ export class PhoneController {
       if (error instanceof PhoneRequestConflictError) throw new ConflictException();
       throw error;
     }
-    return decision.decision === 'ALLOW'
-      ? {
-          status: 'authorized',
-          decisionId: decision.decisionId,
-          expiresAt: decision.expiresAt.toISOString(),
-        }
-      : { status: 'blocked', reason: phoneBlockReason(decision.reasonCode) };
+    if (decision.decision !== 'ALLOW' || !decision.destination)
+      return { status: 'blocked', reason: phoneBlockReason(decision.reasonCode) };
+    if (!user.extension || !/^[0-9]{4,6}$/.test(user.extension))
+      return { status: 'blocked', reason: 'PHONE_DEVICE_NOT_AVAILABLE' };
+    return this.placeCall(tenantId, userId, clientRequestId, decision, user.extension);
+  }
+
+  /**
+   * One row per decision: Telephony claims it once (ADR-040 section 4). A resent request, or a race with
+   * one, finds the row of its decision instead of placing a second call
+   */
+  private async placeCall(
+    tenantId: string,
+    userId: string,
+    clientRequestId: string,
+    decision: PhoneAuthorization,
+    extension: string,
+  ): Promise<PhoneCallResponse> {
+    const existing = () =>
+      withTenantDatabaseTransaction(this.database, tenantId, (tx) =>
+        tx.phoneCall.findFirst({
+          where: { tenantId, decisionId: decision.decisionId, userId },
+          select: { id: true, status: true },
+        }),
+      );
+    const found = await existing();
+    if (found) return response(found);
+    try {
+      const created = await withTenantDatabaseTransaction(this.database, tenantId, (tx) =>
+        tx.phoneCall.create({
+          data: {
+            tenantId,
+            id: randomUUID(),
+            userId,
+            clientRequestId,
+            decisionId: decision.decisionId,
+            destination: decision.destination!,
+            extension,
+            deviceLegUuid: randomUUID(),
+            remoteLegUuid: randomUUID(),
+            expiresAt: decision.expiresAt,
+          },
+          select: { id: true, status: true },
+        }),
+      );
+      return response(created);
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002')
+        throw error;
+      const raced = await existing();
+      if (!raced) throw new ConflictException();
+      return response(raced);
+    }
   }
 
   private take(key: string): boolean {
@@ -157,4 +208,8 @@ export class PhoneController {
     this.recent.set(key, recent);
     return true;
   }
+}
+
+function response(row: { id: string; status: string }): PhoneCallResponse {
+  return { status: row.status === 'FAILED' ? 'failed' : 'dialing', callId: row.id };
 }
