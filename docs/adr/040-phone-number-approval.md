@@ -1,6 +1,6 @@
 # ADR 040: Phone อนุมัติปลายทางจากหมายเลข โดยยังบังคับ hard restriction ของ Contact Governance
 
-- สถานะ: Proposed — Lead ร่าง 9 ธันวาคม 2569 รอ owner ยืนยัน (ประเด็นที่ 1–3 ใน [แบบ Phone](../plans/employee-phone.md))
+- สถานะ: Accepted — owner ยืนยันข้อ 1–3 ตามที่แนะนำ 9 ธันวาคม 2569
 - แก้บางส่วนของ [ADR-027](027-contact-governance.md) ข้อ 2: เพิ่มคำขอตัดสินแบบหมายเลขสำหรับช่องทาง Phone เท่านั้น งานลูกค้าอื่นยังใช้ Contact/CIF เป็นหน่วยตัดสิน
 - ใช้ร่วมกับ [ADR-038](038-single-voice-stack-tenant-trunks.md) (trunk และ Caller ID ต่อ tenant) และ [ADR-039](039-dphone-device-hub.md) (เครื่องเสียงของผู้ใช้)
 - issue: [#1112](https://github.com/Kitti-Nualsalee/dcontact/issues/1112)
@@ -62,8 +62,8 @@ Phone service ออกคำสั่งโทรไป Telephony หลัง�
 - **บังคับเลือกหรือสร้าง Contact ก่อนโทร** — ขัดกับเป้าหมาย Phone ที่ไม่ผูก Cus360 และสร้างข้อมูลลูกค้าเทียมจากเบอร์พนักงาน
 - **ใช้ `evaluateContactPolicy` เดิมแล้วถือ `IDENTITY_NOT_FOUND` เป็น ALLOW** — กระทบงานลูกค้าเดิมที่ต้องการ REVIEW และปนด่าน consent/frequency ที่ไม่ใช้กับ Phone
 
-## ต้องให้ owner ยืนยัน
+## ข้อยุติ owner (9 ธันวาคม 2569)
 
-1. ด่านที่ใช้กับ Phone มีแค่รูปแบบ/ประเทศ + hard restriction (`DNC`, `OBJECTION`, `REGULATORY`) ไม่ใช้ quiet hours, consent และ frequency — **แนะนำ: ตามนี้**; ทางเลือกคือเพิ่ม quiet hours ให้เบอร์ที่ resolve เป็นลูกค้า
-2. สิทธิ์ `phone.use` แยกจาก Agent และเปิดต่อ tenant ด้วย entitlement + ค่าโทรออกเดิมของ #1129 — **แนะนำ: ตามนี้** pilot บน trunk จำลองของ Solo
-3. สายลูกค้าได้สิทธิ์ใช้เสียงก่อน และเก็บประวัติ Phone 180 วัน — **แนะนำ: ตามนี้**
+1. ด่านของ Phone มีแค่รูปแบบ/ประเทศ + hard restriction (`DNC`, `OBJECTION`, `REGULATORY`) ไม่ใช้ quiet hours, consent และ frequency
+2. สิทธิ์ `phone.use` แยกจาก Agent เปิดต่อ tenant ด้วย entitlement + ค่าโทรออกของ #1129 pilot บน trunk จำลองของ Solo
+3. สายลูกค้าได้สิทธิ์ใช้เสียงก่อน และเก็บประวัติ Phone 180 วัน
