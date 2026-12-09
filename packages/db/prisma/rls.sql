@@ -547,6 +547,13 @@ GRANT EXECUTE ON FUNCTION dc_voice_managed_runtime_ready(uuid,text) TO dcontact_
 REVOKE ALL ON FUNCTION dc_voice_managed_cleanup_pending(uuid,uuid[],uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION dc_voice_managed_cleanup_pending(uuid,uuid[],uuid[]) TO dcontact_app;
 
+-- #1112 Phone (ADR-040): the API inserts, Telephony claims and fails a row; nobody rewrites the request
+ALTER TABLE phone_calls ENABLE ROW LEVEL SECURITY;
+ALTER TABLE phone_calls FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON phone_calls FROM dcontact_app;
+GRANT SELECT, INSERT ON phone_calls TO dcontact_app;
+GRANT UPDATE (status, telephony_node_id, failure_reason, dispatched_at) ON phone_calls TO dcontact_app;
+
 -- M3-A: a repeated apply-rls does not give back privileges to edit the service evidence
 REVOKE UPDATE,DELETE,TRUNCATE,TRIGGER ON int_service_principals FROM dcontact_app;
 REVOKE UPDATE,DELETE,TRUNCATE,TRIGGER ON int_service_capability_grants FROM dcontact_app;

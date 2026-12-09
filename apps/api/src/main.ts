@@ -36,7 +36,15 @@ import { TenantPeopleController } from './tenant-people-api.js';
 import { TENANT_PEOPLE_READINESS } from './tenant-people-readiness.js';
 import { configuredPeopleRuntime } from './tenant-people-composition.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { Controller, Module, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import {
+  Controller,
+  Module,
+  Post,
+  Req,
+  Res,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { APP_GUARD, NestFactory } from '@nestjs/core';
 import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import { EventInboxService, JourneyTemplateRepository } from '@d-contact/journey';
@@ -274,7 +282,17 @@ import {
   ContactGovernancePreferencesController,
 } from './contact-governance-api.js';
 import { Redis } from 'ioredis';
-import { Cg5QueryCache, ContactGovernanceService } from '@d-contact/contact-governance';
+import {
+  Cg5QueryCache,
+  ContactGovernanceService,
+  PhoneNumberAuthorizationService,
+} from '@d-contact/contact-governance';
+import {
+  PHONE_AUTHORIZER,
+  PHONE_DATABASE,
+  PhoneController,
+  type PhoneAuthorizer,
+} from './phone-api.js';
 import { TenantClientRateLimiter } from './tenant-client-rate-limiter.js';
 import {
   CUSTOMER_360_SEARCH_LIMITER,
@@ -472,6 +490,15 @@ const screenPop = new ScreenPopService(prisma, {
   disclosure: new ContactGovernanceDisclosureCheck(prisma, new IamTeamSegmentViewScope(prisma)),
 });
 const contactGovernance = new ContactGovernanceService(prisma);
+// #1112 Phone (ADR-040): off until the deployment sets the key for the number HMAC
+const phoneNumberHashKey = process.env.PHONE_NUMBER_HASH_KEY;
+const phoneAuthorizer: PhoneAuthorizer = phoneNumberHashKey
+  ? new PhoneNumberAuthorizationService(prisma, { numberHashKey: phoneNumberHashKey })
+  : {
+      authorize: async () => {
+        throw new ServiceUnavailableException('PHONE_NOT_CONFIGURED');
+      },
+    };
 const voiceRollout = new VoiceRolloutControlPlane(prisma);
 const voiceOutcomeHandler = new VoiceTelephonyOutcomeHandler(
   new VoiceOriginateOutcomeProcessor(prisma, contactGovernance),
@@ -806,6 +833,7 @@ class WorkspaceSessionController {
     TenantLocaleDefaultsController,
     NavigationController,
     InternalChatController,
+    PhoneController,
     ...(webchatEnabled
       ? [WebchatPublicController, WebchatWidgetController, WebchatWidgetsController]
       : []),
@@ -852,6 +880,8 @@ class WorkspaceSessionController {
     { provide: TENANT_LOCALE_DATABASE, useValue: prisma },
     { provide: NAVIGATION_DATABASE, useValue: prisma },
     { provide: INTERNAL_CHAT_DATABASE, useValue: prisma },
+    { provide: PHONE_DATABASE, useValue: prisma },
+    { provide: PHONE_AUTHORIZER, useValue: phoneAuthorizer },
     { provide: INTERNAL_CHAT_MEDIA, useValue: internalChatMedia ?? null },
     NAVIGATION_REGISTRY_PROVIDER,
     { provide: CONTACT_GOVERNANCE_DATABASE, useValue: prisma },

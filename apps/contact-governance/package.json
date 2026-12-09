@@ -16,6 +16,7 @@
     "cg4:rollout": "tsx src/cg4-rollout-main.ts"
   },
   "dependencies": {
+    "@d-contact/contact-points": "workspace:*",
     "@d-contact/db": "workspace:*",
     "@d-contact/cxa-contracts": "workspace:*",
     "@d-contact/kafka": "workspace:*",

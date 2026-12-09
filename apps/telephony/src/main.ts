@@ -1,3 +1,4 @@
+import { isPhoneCallLeg } from './phone-call-dispatcher.js';
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { resolve } from 'node:path';
@@ -116,6 +117,8 @@ async function main() {
         directory: new TenantSipDomainDirectory(database),
         // #1126: outside numbers of callbacks/preview calls go through Kamailio; absent = internal numbers only
         externalDialTemplate: readManagedVoiceExternalDialTemplate(process.env),
+        // #1112 Phone: the same key as the API's, so the decision's number HMAC can be checked
+        phoneNumberHashKey: process.env.PHONE_NUMBER_HASH_KEY || undefined,
       })
     : undefined;
   const managedRecording = managed
@@ -210,6 +213,10 @@ async function main() {
         /^(?:\+OK|-ERR)/.test(source.Body)
       )
         managed.backgroundJob(source['Job-UUID']);
+      if (managed && typeof source['Job-UUID'] === 'string' && typeof source.Body === 'string')
+        await managed
+          .phoneBackgroundJob(source['Job-UUID'], source.Body)
+          .catch((error: unknown) => console.error('[telephony] phone job result failed', error));
       console.error('[telephony] FreeSWITCH background job', {
         jobUuid: source['Job-UUID'],
         ok: succeeded,
@@ -218,6 +225,8 @@ async function main() {
       return;
     }
     if (isDeniedAgentDirectOutbound(source) || isLoopbackHelperLeg(source)) return;
+    // #1112 Phone legs are not customer work: no interaction, queue or recording (history comes in step 2)
+    if (isPhoneCallLeg(source)) return;
     if (
       process.env.E1_18_VERBOSE &&
       (source.variable_dcontact_delivery_id || source.variable_dcontact_tenant_id)

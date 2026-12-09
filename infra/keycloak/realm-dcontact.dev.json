@@ -17,7 +17,11 @@
       { "name": "agent" },
       { "name": "supervisor", "composite": true, "composites": { "realm": ["agent"] } },
       { "name": "admin", "composite": true, "composites": { "realm": ["supervisor"] } },
-      { "name": "journey-ingress" }
+      { "name": "journey-ingress" },
+      {
+        "name": "phone.use",
+        "description": "Phone (#1112, ADR-040): dial numbers directly, separate from agent"
+      }
     ]
   },
   "clients": [

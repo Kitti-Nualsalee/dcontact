@@ -263,6 +263,18 @@ async function main() {
     });
     realmRoles = await request(`/admin/realms/${realm}/roles`, { token });
   }
+  // #1112 Phone (ADR-040): a role of its own, not implied by agent; assigned per user
+  if (!realmRoles.some((role) => role.name === 'phone.use')) {
+    await request(`/admin/realms/${realm}/roles`, {
+      method: 'POST',
+      token,
+      body: {
+        name: 'phone.use',
+        description: 'Phone (#1112, ADR-040): dial numbers directly, separate from agent',
+      },
+    });
+    realmRoles = await request(`/admin/realms/${realm}/roles`, { token });
+  }
   const journeyIngressRole = realmRoles.find((role) => role.name === 'journey-ingress');
   if (!journeyIngressRole) throw new Error('failed to create the Keycloak role journey-ingress');
 

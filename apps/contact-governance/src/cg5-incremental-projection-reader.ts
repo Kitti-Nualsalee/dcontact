@@ -330,7 +330,8 @@ export class Cg5IncrementalProjectionReader {
   ): Promise<ProjectionRow[]> {
     if (source === 'DECISION') {
       const rows = await transaction.cgDecisionLog.findMany({
-        where: { tenantId, ...whereAfter('decidedAt', cursor, range) },
+        // ADR-040: Phone decisions are not customer contact; keep them out of contact dashboards and anomalies
+        where: { tenantId, source: { not: 'PHONE' }, ...whereAfter('decidedAt', cursor, range) },
         orderBy: [{ decidedAt: 'asc' }, { id: 'asc' }],
         take: this.batchSize,
         select: {
