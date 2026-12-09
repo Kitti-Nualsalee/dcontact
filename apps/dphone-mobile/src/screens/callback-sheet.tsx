@@ -346,7 +346,9 @@ function ScheduleSheet(props: {
         <>
           <Card>
             <Text style={{ fontSize: font.md, fontWeight: '600', color: c.text }}>
-              {options.contactName ?? t('work.customerNoName')}
+              {options.customerVisible
+                ? (options.contactName ?? t('work.customerNoName'))
+                : t('work.customerHidden')}
             </Text>
             {numbers.length > 1 ? (
               <View
