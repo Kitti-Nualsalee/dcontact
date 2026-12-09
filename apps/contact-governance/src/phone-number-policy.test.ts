@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { evaluatePhoneNumberPolicy, type PhoneNumberFacts } from './phone-number-policy';
+import { evaluatePhoneNumberPolicy, type PhoneNumberFacts } from './phone-number-policy.js';
 
 const base: PhoneNumberFacts = {
   policyVersion: 3,

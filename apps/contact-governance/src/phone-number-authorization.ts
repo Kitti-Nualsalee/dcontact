@@ -1,0 +1,258 @@
+/**
+ * ADR-040: Contact Governance authorizes a Phone (#1112) destination by its number.
+ *
+ * - the tenant and the actor come from a trusted service context, never from the request body
+ * - the raw number is never stored: the decision log keeps an HMAC per tenant in `input_hash`
+ * - `clientRequestId` makes the decision idempotent per actor: the same request gets the same decision,
+ *   a different number under the same request ID is a conflict
+ * - an ALLOW decision is valid for `PHONE_DECISION_TTL_MS`; Telephony refuses a Phone call without one
+ */
+import { createHmac, randomUUID } from 'node:crypto';
+import { Prisma, withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
+import { DEFAULT_OUTBOUND_COUNTRY_CODES, outboundNumberDecision } from '@d-contact/shared';
+import {
+  PHONE_DIRECT_PURPOSE,
+  PHONE_DIRECT_SOURCE,
+  PHONE_HARD_RESTRICTION_TYPES,
+  evaluatePhoneNumberPolicy,
+} from './phone-number-policy.js';
+
+export const PHONE_POLICY_VERSION = 1;
+export const PHONE_DECISION_TTL_MS = 60_000;
+export const OUTBOUND_VOICE_NOT_ENABLED = 'OUTBOUND_VOICE_NOT_ENABLED';
+
+const CLIENT_REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+export class PhoneRequestConflictError extends Error {
+  constructor() {
+    super('PHONE_REQUEST_CONFLICT');
+    this.name = 'PhoneRequestConflictError';
+  }
+}
+
+export interface PhoneAuthorizationActor {
+  tenantId: string;
+  /** the authenticated user (token subject) */
+  userId: string;
+}
+
+export interface PhoneAuthorizationInput {
+  /** a Thai national number (`0...`) or E.164 (`+...`), already stripped of separators */
+  number: string;
+  clientRequestId: string;
+}
+
+export interface PhoneAuthorization {
+  decisionId: string;
+  decision: 'ALLOW' | 'BLOCK';
+  /** the internal reason; the caller maps it to what the user may see (ADR-040 section 3) */
+  reasonCode: string;
+  decidedAt: Date;
+  expiresAt: Date;
+}
+
+/** the forms a phone number may be stored in: E.164, Thai national, E.164 digits without `+` */
+export function phoneLookupForms(number: string): { e164: string; forms: string[] } {
+  const e164 = number.startsWith('0') ? `+66${number.slice(1)}` : number;
+  const forms = new Set([e164, e164.slice(1)]);
+  if (e164.startsWith('+66')) forms.add(`0${e164.slice(3)}`);
+  return { e164, forms: [...forms] };
+}
+
+export class PhoneNumberAuthorizationService {
+  private readonly now: () => Date;
+  private readonly id: () => string;
+
+  constructor(
+    private readonly database: PrismaClient,
+    private readonly options: {
+      /** secret for the number HMAC; at least 32 bytes */
+      numberHashKey: string;
+      now?: () => Date;
+      id?: () => string;
+    },
+  ) {
+    if (Buffer.byteLength(options.numberHashKey, 'utf8') < 32)
+      throw new Error('PHONE_NUMBER_HASH_KEY_TOO_SHORT');
+    this.now = options.now ?? (() => new Date());
+    this.id = options.id ?? randomUUID;
+  }
+
+  async authorize(
+    actor: PhoneAuthorizationActor,
+    input: PhoneAuthorizationInput,
+  ): Promise<PhoneAuthorization> {
+    if (!CLIENT_REQUEST_ID.test(input.clientRequestId)) throw new Error('PHONE_REQUEST_ID_INVALID');
+    const { e164, forms } = phoneLookupForms(input.number);
+    const actionKey = `phone:${actor.userId}:${input.clientRequestId}`;
+    const inputHash = createHmac('sha256', this.options.numberHashKey)
+      .update(`${actor.tenantId}:${e164}`)
+      .digest('hex');
+
+    return withTenantDatabaseTransaction(this.database, actor.tenantId, async (transaction) => {
+      await transaction.$queryRaw(
+        Prisma.sql`SELECT 1 AS acquired FROM pg_advisory_xact_lock(hashtext(${`action:${actor.tenantId}:${actionKey}`}))`,
+      );
+      const existing = await transaction.cgDecisionLog.findFirst({
+        where: { tenantId: actor.tenantId, actionKey },
+        orderBy: { decidedAt: 'desc' },
+        select: { id: true, inputHash: true, decision: true, reasonCode: true, decidedAt: true },
+      });
+      if (existing) {
+        if (existing.inputHash !== inputHash) throw new PhoneRequestConflictError();
+        return toAuthorization(existing);
+      }
+
+      const now = this.now();
+      const [settings] = await transaction.$queryRaw<
+        { enabled: boolean; allowed_country_codes: string[] }[]
+      >(Prisma.sql`
+        SELECT enabled, allowed_country_codes FROM tenant_outbound_voice_settings
+        WHERE tenant_id = ${actor.tenantId}::uuid`);
+
+      let result;
+      let identityId: string | undefined;
+      if (!settings?.enabled) {
+        result = {
+          decision: 'BLOCK' as const,
+          reasonCode: OUTBOUND_VOICE_NOT_ENABLED,
+          policyVersion: PHONE_POLICY_VERSION,
+          trace: [
+            {
+              gate: 'MODULE_RULE' as const,
+              outcome: 'BLOCK' as const,
+              reasonCode: OUTBOUND_VOICE_NOT_ENABLED,
+            },
+          ],
+        };
+      } else {
+        const numberDecision = outboundNumberDecision(
+          input.number,
+          settings.allowed_country_codes ?? DEFAULT_OUTBOUND_COUNTRY_CODES,
+        );
+        let resolvedContacts = 0;
+        let restrictions: { type: string; reasonCode: string }[] = [];
+        if (numberDecision === 'ALLOWED') {
+          const identities = await transaction.contactIdentity.findMany({
+            where: { tenantId: actor.tenantId, type: 'PHONE', value: { in: forms } },
+            select: { id: true, contactId: true },
+          });
+          const points = await transaction.c360ContactPoint.findMany({
+            where: {
+              tenantId: actor.tenantId,
+              kind: 'PHONE',
+              normalizedValue: e164,
+              // only ACTIVE points carry a normalized value (REVIEW_REQUIRED has none)
+              state: 'ACTIVE',
+            },
+            select: { contactId: true, sourceIdentityId: true },
+          });
+          const contactIds = [...new Set([...identities, ...points].map((row) => row.contactId))];
+          const identityIds = [
+            ...new Set([
+              ...identities.map((row) => row.id),
+              ...points.flatMap((row) => (row.sourceIdentityId ? [row.sourceIdentityId] : [])),
+            ]),
+          ];
+          resolvedContacts = contactIds.length;
+          if (identityIds.length === 1) identityId = identityIds[0];
+          if (contactIds.length > 0 || identityIds.length > 0) {
+            // every purpose: a DNC set for one purpose still stops a call Phone cannot classify
+            restrictions = await transaction.cgRestriction.findMany({
+              where: {
+                tenantId: actor.tenantId,
+                type: { in: [...PHONE_HARD_RESTRICTION_TYPES] },
+                startsAt: { lte: now },
+                AND: [
+                  {
+                    OR: [
+                      ...(contactIds.length ? [{ contactId: { in: contactIds } }] : []),
+                      ...(identityIds.length ? [{ identityId: { in: identityIds } }] : []),
+                    ],
+                  },
+                  { OR: [{ channel: null }, { channel: 'VOICE' }] },
+                  { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+                ],
+              },
+              select: { type: true, reasonCode: true },
+            });
+          }
+        }
+        result = evaluatePhoneNumberPolicy({
+          policyVersion: PHONE_POLICY_VERSION,
+          numberDecision,
+          resolvedContacts,
+          restrictions,
+        });
+      }
+
+      const created = await transaction.cgDecisionLog.create({
+        data: {
+          id: this.id(),
+          tenantId: actor.tenantId,
+          identityId,
+          channel: 'VOICE',
+          purpose: PHONE_DIRECT_PURPOSE,
+          source: PHONE_DIRECT_SOURCE,
+          sourceId: input.clientRequestId,
+          actionKey,
+          inputHash,
+          decision: result.decision,
+          reasonCode: result.reasonCode,
+          policyVersion: result.policyVersion,
+          gate: result.trace.at(-1)?.gate ?? 'MODULE_RULE',
+          trace: result.trace as unknown as Prisma.InputJsonValue,
+          decidedAt: now,
+        },
+        select: { id: true, inputHash: true, decision: true, reasonCode: true, decidedAt: true },
+      });
+      return toAuthorization(created);
+    });
+  }
+
+  /**
+   * Telephony's check before originate: the decision exists in this tenant, was made for Phone, allows the
+   * call, is not expired and was made for this very number (the HMAC matches).
+   */
+  async verify(
+    tenantId: string,
+    decisionId: string,
+    number: string,
+  ): Promise<'VALID' | 'NOT_FOUND' | 'NOT_ALLOWED' | 'EXPIRED' | 'NUMBER_MISMATCH'> {
+    const { e164 } = phoneLookupForms(number);
+    const expected = createHmac('sha256', this.options.numberHashKey)
+      .update(`${tenantId}:${e164}`)
+      .digest('hex');
+    const row = await withTenantDatabaseTransaction(this.database, tenantId, (transaction) =>
+      transaction.cgDecisionLog.findFirst({
+        where: {
+          tenantId,
+          id: decisionId,
+          purpose: PHONE_DIRECT_PURPOSE,
+          source: PHONE_DIRECT_SOURCE,
+        },
+        select: { decision: true, decidedAt: true, inputHash: true },
+      }),
+    );
+    if (!row) return 'NOT_FOUND';
+    if (row.decision !== 'ALLOW') return 'NOT_ALLOWED';
+    if (this.now().getTime() - row.decidedAt.getTime() > PHONE_DECISION_TTL_MS) return 'EXPIRED';
+    if (row.inputHash !== expected) return 'NUMBER_MISMATCH';
+    return 'VALID';
+  }
+}
+
+function toAuthorization(row: {
+  id: string;
+  decision: string;
+  reasonCode: string;
+  decidedAt: Date;
+}): PhoneAuthorization {
+  return {
+    decisionId: row.id,
+    decision: row.decision === 'ALLOW' ? 'ALLOW' : 'BLOCK',
+    reasonCode: row.reasonCode,
+    decidedAt: row.decidedAt,
+    expiresAt: new Date(row.decidedAt.getTime() + PHONE_DECISION_TTL_MS),
+  };
+}

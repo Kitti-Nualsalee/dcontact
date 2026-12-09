@@ -60,3 +60,5 @@ export * from './cg5-prisma-export-reader.js';
 export * from './s3-governance-export-storage.js';
 export * from './cg5-export-runner.js';
 export * from './cg5-observability.js';
+export * from './phone-number-policy.js';
+export * from './phone-number-authorization.js';
