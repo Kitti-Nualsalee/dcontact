@@ -245,6 +245,8 @@ export class VoiceDeviceHub {
       action: DeviceCommandAction;
       interactionId: string;
       correlationId: string;
+      /** #1112: `interactionId` names a Phone call; the device applies commands to its current call either way */
+      phoneCall?: boolean;
     },
   ): Promise<CommandResult> {
     const plan = await this.store.planCommand(actor, input);
@@ -252,7 +254,7 @@ export class VoiceDeviceHub {
     const finish = (result: Omit<CommandResult, 'commandId'>) =>
       this.finish(actor, input.action, { commandId: input.commandId, ...result });
     try {
-      if (input.action === 'hangup' && this.options.managedHangup) {
+      if (input.action === 'hangup' && !input.phoneCall && this.options.managedHangup) {
         const ended = await this.options.managedHangup({
           tenantId: actor.tenantId,
           interactionId: input.interactionId,

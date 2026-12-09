@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import { PrismaClient } from '@d-contact/db';
 import { PhoneCallDispatcher, phoneNumberHash } from './phone-call-dispatcher.js';
+import { PhoneCallOutcomes } from './phone-call-outcomes.js';
 
 const KEY = 'phone-number-hash-key-for-integration-tests';
 const applicationUrl =
@@ -244,4 +245,182 @@ test('an answered device keeps the call dialing, and a lost reply is unconfirmed
   assert.equal(await f.dispatcher('node-b', new Error('ESL timeout')).dispatch(f.tenantId), 0);
   assert.equal((await f.status(lost.callId)).failureReason, 'ORIGINATE_UNCONFIRMED');
   assert.equal(await f.dispatcher('node-a').dispatch(f.tenantId), 0);
+});
+
+/** a dialled call and the outcome recorder of its node, with a FreeSWITCH that knows the listed live legs */
+async function dialled(t: TestContext, clientRequestId: string) {
+  const f = await fixture(t);
+  const { callId } = await f.request(clientRequestId);
+  assert.equal(await f.dispatcher('node-a').dispatch(f.tenantId), 1);
+  const legs = await f.owner.phoneCall.findUniqueOrThrow({
+    where: { tenantId_id: { tenantId: f.tenantId, id: callId } },
+    select: { deviceLegUuid: true, remoteLegUuid: true },
+  });
+  const live = new Set<string>();
+  const esl: string[] = [];
+  let clock = Date.now();
+  const outcomes = new PhoneCallOutcomes({
+    database: f.application,
+    esl: {
+      request: async (command) => {
+        esl.push(command);
+        const [, action, leg] = command.split(' ');
+        if (action === 'uuid_exists') return String(live.has(leg));
+        if (action === 'uuid_kill') live.delete(leg);
+        return '+OK';
+      },
+    },
+    nodeId: 'node-a',
+    now: () => clock,
+    log: () => undefined,
+  });
+  const base = { tenantId: f.tenantId, callId };
+  const answer = (legUuid: string) => outcomes.event({ kind: 'answer', ...base, legUuid });
+  const hangup = (legUuid: string, cause: string, farEndHungUp = false) =>
+    outcomes.event({ kind: 'hangup', ...base, legUuid, cause, farEndHungUp });
+  const row = () =>
+    f.owner.phoneCall.findUniqueOrThrow({
+      where: { tenantId_id: { tenantId: f.tenantId, id: callId } },
+      select: {
+        status: true,
+        deviceAnsweredAt: true,
+        answeredAt: true,
+        endedAt: true,
+        hangupCause: true,
+        endedBy: true,
+        failureReason: true,
+      },
+    });
+  return {
+    ...f,
+    callId,
+    ...legs,
+    live,
+    esl,
+    outcomes,
+    answer,
+    hangup,
+    row,
+    later(ms: number) {
+      clock += ms;
+    },
+  };
+}
+
+test('an answered call ended by the number is history with who ended it', async (t) => {
+  const c = await dialled(t, 'req-00000020');
+  await c.answer(c.deviceLegUuid);
+  assert.ok((await c.row()).deviceAnsweredAt);
+  assert.equal((await c.row()).status, 'DIALING');
+  await c.answer(c.remoteLegUuid);
+  assert.equal((await c.row()).status, 'ANSWERED');
+  await c.hangup(c.remoteLegUuid, 'NORMAL_CLEARING', true);
+  await c.hangup(c.deviceLegUuid, 'NORMAL_CLEARING');
+  await c.answer(c.remoteLegUuid); // a late event does not move it back
+  const row = await c.row();
+  assert.equal(row.status, 'ENDED');
+  assert.equal(row.endedBy, 'REMOTE');
+  assert.equal(row.hangupCause, 'NORMAL_CLEARING');
+  assert.ok(row.answeredAt && row.endedAt && row.endedAt >= row.answeredAt);
+});
+
+test('the user hanging up an answered call, or cancelling before the number answers', async (t) => {
+  const answered = await dialled(t, 'req-00000021');
+  await answered.answer(answered.deviceLegUuid);
+  await answered.answer(answered.remoteLegUuid);
+  await answered.hangup(answered.remoteLegUuid, 'NORMAL_CLEARING', false);
+  assert.equal((await answered.row()).endedBy, 'USER');
+
+  const cancelled = await dialled(t, 'req-00000022');
+  await cancelled.answer(cancelled.deviceLegUuid);
+  await cancelled.hangup(cancelled.deviceLegUuid, 'NORMAL_CLEARING', true);
+  assert.equal((await cancelled.row()).status, 'DIALING'); // the number's leg reports the end
+  await cancelled.hangup(cancelled.remoteLegUuid, 'ORIGINATOR_CANCEL');
+  const row = await cancelled.row();
+  assert.equal(row.status, 'ENDED');
+  assert.equal(row.endedBy, 'USER');
+  assert.equal(row.answeredAt, null);
+});
+
+test('a number that does not answer, and a user who declines on the phone', async (t) => {
+  const unanswered = await dialled(t, 'req-00000023');
+  await unanswered.answer(unanswered.deviceLegUuid);
+  await unanswered.hangup(unanswered.remoteLegUuid, 'NO_ANSWER');
+  assert.deepEqual(
+    { ...(await unanswered.row()), deviceAnsweredAt: null, endedAt: null },
+    {
+      status: 'ENDED',
+      deviceAnsweredAt: null,
+      answeredAt: null,
+      endedAt: null,
+      hangupCause: 'NO_ANSWER',
+      endedBy: 'REMOTE',
+      failureReason: null,
+    },
+  );
+
+  const declined = await dialled(t, 'req-00000024');
+  await declined.hangup(declined.deviceLegUuid, 'CALL_REJECTED');
+  const row = await declined.row();
+  assert.equal(row.status, 'ENDED');
+  assert.equal(row.endedBy, 'USER');
+  // FreeSWITCH's -ERR for the same originate arrives after and changes nothing
+  await declined
+    .dispatcher('node-a')
+    .backgroundJob('11111111-1111-4111-8111-111111111111', '-ERR CALL_REJECTED\n');
+  assert.equal((await declined.row()).status, 'ENDED');
+});
+
+test('a hang up request kills the live legs, and ends a call whose legs are already gone', async (t) => {
+  const c = await dialled(t, 'req-00000025');
+  await c.answer(c.deviceLegUuid);
+  await c.answer(c.remoteLegUuid);
+  c.live.add(c.deviceLegUuid).add(c.remoteLegUuid);
+  await c.owner.$executeRaw`UPDATE phone_calls SET hangup_requested_at = now()
+    WHERE tenant_id = ${c.tenantId}::uuid AND id = ${c.callId}::uuid`;
+  await c.outcomes.maintain(c.tenantId);
+  assert.deepEqual(
+    c.esl.filter((command) => command.includes('uuid_kill')),
+    [
+      `api uuid_kill ${c.remoteLegUuid} NORMAL_CLEARING`,
+      `api uuid_kill ${c.deviceLegUuid} NORMAL_CLEARING`,
+    ],
+  );
+  await c.outcomes.maintain(c.tenantId); // not sent again within the retry window
+  assert.equal(c.esl.filter((command) => command.includes('uuid_kill')).length, 2);
+  await c.hangup(c.remoteLegUuid, 'NORMAL_CLEARING', true);
+  assert.equal((await c.row()).endedBy, 'USER');
+
+  const gone = await dialled(t, 'req-00000026');
+  await gone.owner.$executeRaw`UPDATE phone_calls SET hangup_requested_at = now()
+    WHERE tenant_id = ${gone.tenantId}::uuid AND id = ${gone.callId}::uuid`;
+  await gone.outcomes.maintain(gone.tenantId);
+  const row = await gone.row();
+  assert.equal(row.status, 'ENDED');
+  assert.equal(row.endedBy, 'USER');
+});
+
+test('a stale call with no leg left is closed, and history older than 180 days is deleted', async (t) => {
+  const c = await dialled(t, 'req-00000027');
+  await c.owner.$executeRaw`UPDATE phone_calls SET dispatched_at = now() - interval '4 minutes'
+    WHERE tenant_id = ${c.tenantId}::uuid AND id = ${c.callId}::uuid`;
+  await c.outcomes.maintain(c.tenantId);
+  assert.deepEqual(
+    { status: (await c.row()).status, failureReason: (await c.row()).failureReason },
+    { status: 'FAILED', failureReason: 'NO_RESULT' },
+  );
+
+  const old = await c.request('req-00000028');
+  const recent = await c.request('req-00000029');
+  await c.owner.$executeRaw`UPDATE phone_calls SET created_at = now() - interval '181 days'
+    WHERE tenant_id = ${c.tenantId}::uuid AND id = ${old.callId}::uuid`;
+  await c.owner.$executeRaw`UPDATE phone_calls SET created_at = now() - interval '179 days'
+    WHERE tenant_id = ${c.tenantId}::uuid AND id = ${recent.callId}::uuid`;
+  c.later(2 * 60 * 60_000);
+  await c.outcomes.maintain(c.tenantId);
+  const left = await c.owner.phoneCall.findMany({
+    where: { tenantId: c.tenantId },
+    select: { id: true },
+  });
+  assert.deepEqual(left.map((call) => call.id).sort(), [c.callId, recent.callId].sort());
 });

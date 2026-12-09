@@ -82,4 +82,12 @@ Phone ใช้หมายเลขเป็นปลายทาง รอง�
 - โทรได้เฉพาะผู้ใช้ role `AGENT` ที่มี extension เพราะ SIP credential และ directory ของ FreeSWITCH ออกให้ Agent เท่านั้น ผู้ใช้อื่นได้ `PHONE_DEVICE_NOT_AVAILABLE` จนกว่าจะขยายในขั้นที่ 3
 - ยังไม่ตรวจว่าผู้ใช้กำลังมี offer หรือสายลูกค้าอยู่ และ presence ไม่เห็นสาย Phone (ขา Phone ไม่เข้า routing ของสายลูกค้า) ลำดับสิทธิ์เสียงตามข้อยุติข้อ 3 ทำในขั้นที่ 3
 
-**ยังไม่ทำ:** ทดลองสายจริงบน trunk จำลอง (Kamailio และ sim-carrier มีเฉพาะบน Solo ต้องให้ owner อนุญาตขึ้น UAT), สถานะหลังโทร (รับสาย/วางสาย) และประวัติ Phone, หน้าจอแป้นกด (ขั้นที่ 2), rate limit ร่วมบน Redis และนับ identity เก่าที่มีตัวคั่นก่อนเปิดจริง
+ทดลองสายจริงบน Solo ผ่าน 9 ธันวาคม 2569 (`scripts/solo-phone-trial.sh`)
+
+**ขั้นที่ 2 (10 ธันวาคม 2569) — backend**
+
+- ผลสาย: Telephony อ่าน `CHANNEL_ANSWER`/`CHANNEL_HANGUP_COMPLETE` ของขา Phone (`apps/telephony/src/phone-call-outcomes.ts`) เก็บเวลาที่เครื่องผู้ใช้รับ ปลายทางรับ จบสาย hangup cause และผู้วาง ปิดสายที่ขาหายโดยไม่มี event และลบประวัติเกิน 180 วัน
+- API: `GET /api/v1/phone/calls?before=&limit=` ประวัติของฉัน (ใหม่ก่อน แบ่งหน้าด้วย cursor), `GET /api/v1/phone/calls/:id` สถานะสายปัจจุบัน, `POST /api/v1/phone/calls/:id/hangup` สถานะที่ผู้ใช้เห็น: `device_ringing`, `ringing`, `active`, `completed`, `not_answered`, `busy`, `cancelled`, `failed`
+- Device Hub: `POST /api/v1/workspace/agent/voice-devices/commands` รับ `phoneCallId` แทน `interactionId` สำหรับ mute/unmute/hangup ของสาย Phone ที่ยังอยู่
+
+**ยังไม่ทำ:** หน้าจอ Phone ใน Workspace (แป้นกด, สายปัจจุบัน, ประวัติ), rate limit ร่วมบน Redis และนับ identity เก่าที่มีตัวคั่นก่อนเปิดจริง
