@@ -7,6 +7,7 @@ import {
   PhoneController,
   normalizePhoneInput,
   phoneBlockReason,
+  phoneCallState,
   type PhoneAuthorizer,
 } from './phone-api.js';
 
@@ -228,4 +229,41 @@ test('a user the SIP directory does not serve cannot place a call yet', async ()
     clientRequestId: 'req-00000011',
   });
   assert.deepEqual(response, { status: 'blocked', reason: 'PHONE_DEVICE_NOT_AVAILABLE' });
+});
+
+test('what the user sees of a call', () => {
+  const at = new Date('2026-12-10T03:00:00.000Z');
+  const row = {
+    status: 'DIALING',
+    failureReason: null,
+    deviceAnsweredAt: null,
+    answeredAt: null,
+    endedAt: null,
+    hangupCause: null,
+    endedBy: null,
+  };
+  assert.equal(phoneCallState({ ...row, status: 'PENDING' }), 'device_ringing');
+  assert.equal(phoneCallState(row), 'device_ringing');
+  assert.equal(phoneCallState({ ...row, deviceAnsweredAt: at }), 'ringing');
+  assert.equal(phoneCallState({ ...row, status: 'ANSWERED', answeredAt: at }), 'active');
+  const ended = { ...row, status: 'ENDED', endedAt: at };
+  assert.equal(phoneCallState({ ...ended, answeredAt: at, endedBy: 'REMOTE' }), 'completed');
+  assert.equal(
+    phoneCallState({ ...ended, endedBy: 'USER', hangupCause: 'ORIGINATOR_CANCEL' }),
+    'cancelled',
+  );
+  assert.equal(phoneCallState({ ...ended, endedBy: 'REMOTE', hangupCause: 'USER_BUSY' }), 'busy');
+  assert.equal(
+    phoneCallState({ ...ended, endedBy: 'REMOTE', hangupCause: 'NO_ANSWER' }),
+    'not_answered',
+  );
+  assert.equal(phoneCallState({ ...ended, endedBy: 'SYSTEM', hangupCause: 'UNKNOWN' }), 'failed');
+  assert.equal(
+    phoneCallState({ ...row, status: 'FAILED', failureReason: 'CANCELLED' }),
+    'cancelled',
+  );
+  assert.equal(
+    phoneCallState({ ...row, status: 'FAILED', failureReason: 'ORIGINATE_NO_ANSWER' }),
+    'failed',
+  );
 });

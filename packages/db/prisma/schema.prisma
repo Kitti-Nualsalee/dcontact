@@ -7987,7 +7987,7 @@ model PhoneCall {
   destination     String
   /// the user's SIP extension at request time
   extension       String
-  /// PENDING | DIALING | FAILED
+  /// PENDING | DIALING | ANSWERED | ENDED | FAILED
   status          String    @default("PENDING")
   telephonyNodeId String?   @map("telephony_node_id")
   deviceLegUuid   String    @map("device_leg_uuid") @db.Uuid
@@ -7996,6 +7996,16 @@ model PhoneCall {
   expiresAt       DateTime  @map("expires_at") @db.Timestamptz(3)
   createdAt       DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
   dispatchedAt    DateTime? @map("dispatched_at") @db.Timestamptz(3)
+  /// the user's phone picked up
+  deviceAnsweredAt  DateTime? @map("device_answered_at") @db.Timestamptz(3)
+  /// the number picked up
+  answeredAt        DateTime? @map("answered_at") @db.Timestamptz(3)
+  endedAt           DateTime? @map("ended_at") @db.Timestamptz(3)
+  /// FreeSWITCH hangup cause of the call's end
+  hangupCause       String?   @map("hangup_cause")
+  /// USER | REMOTE | SYSTEM
+  endedBy           String?   @map("ended_by")
+  hangupRequestedAt DateTime? @map("hangup_requested_at") @db.Timestamptz(3)
 
   @@id([tenantId, id])
   @@unique([tenantId, userId, clientRequestId], map: "phone_calls_request_key")

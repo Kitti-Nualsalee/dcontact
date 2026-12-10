@@ -1,0 +1,142 @@
+/* #1112 Phone area of the Workspace: dial pad and current call on the left, own history on the right */
+.phone {
+  padding: var(--dc-space-5);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--dc-space-4);
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.phone h1 {
+  font-size: var(--dc-text-lg);
+  margin: 0;
+}
+
+.phone h2 {
+  font-size: var(--dc-text-md);
+  margin: 0;
+}
+
+.phone p {
+  margin: 0;
+}
+
+.phone-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 320px) minmax(0, 1fr);
+  gap: var(--dc-space-6);
+  align-items: start;
+  min-block-size: 0;
+}
+
+.phone-dialer,
+.phone-notice {
+  display: grid;
+  gap: var(--dc-space-3);
+  padding: var(--dc-space-4);
+  border: 1px solid var(--dc-border-default);
+  border-radius: var(--dc-radius-lg);
+  background: var(--dc-surface-raised);
+}
+
+.phone-pad,
+.phone-current {
+  display: grid;
+  gap: var(--dc-space-3);
+}
+
+.phone-keys {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--dc-space-2);
+}
+
+.phone-key {
+  font-family: var(--dc-font-numeric);
+  font-size: var(--dc-text-md);
+}
+
+.phone-current-number {
+  font-family: var(--dc-font-numeric);
+  font-size: var(--dc-text-xl);
+  overflow-wrap: anywhere;
+}
+
+.phone-current-state {
+  display: flex;
+  align-items: center;
+  gap: var(--dc-space-2);
+}
+
+.phone-timer {
+  margin: 0;
+  font-family: var(--dc-font-numeric);
+  color: var(--dc-text-secondary);
+}
+
+.phone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-2);
+}
+
+.phone-hint,
+.phone-empty {
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.phone-problem {
+  display: grid;
+  gap: var(--dc-space-2);
+  justify-items: start;
+  padding: var(--dc-space-2) var(--dc-space-3);
+  border: 1px solid var(--dc-critical-border);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-critical-bg-subtle);
+  color: var(--dc-critical-fg-strong);
+  font-size: var(--dc-text-sm);
+}
+
+.phone-history {
+  display: grid;
+  gap: var(--dc-space-3);
+  justify-items: start;
+  min-inline-size: 0;
+}
+
+.phone-table {
+  inline-size: 100%;
+}
+
+.phone-skeleton {
+  display: block;
+  block-size: var(--dc-space-3);
+  inline-size: 80%;
+  border-radius: var(--dc-radius-sm);
+  background: var(--dc-surface-sunken);
+}
+
+.phone-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.phone-surface:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
+.phone-current-status {
+  display: grid;
+  gap: var(--dc-space-1);
+}

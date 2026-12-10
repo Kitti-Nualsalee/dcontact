@@ -385,4 +385,6 @@ QR ตั้งค่ามือถือสำหรับทางนี้�
 - เปิด entitlement `module_phone: true` ใน `tenant_plan_bindings.entitlements` ของ tenant และ tenant ต้องตั้งค่าโทรออก (#1129) แล้ว
 - โทรได้เฉพาะผู้ใช้ role `AGENT` ที่มี extension และมี D-Phone ที่เลือกไว้ Workspace บน Solo เป็นโหมด device-hub
 - ชุดทดลอง: เปิด D-Phone desktop ต่อ Solo พร้อม `--remote-debugging-port=9333` ลงชื่อ agent1000 ก่อน แล้วรัน `bash scripts/solo-phone-trial.sh` (โทรถึง 0810000004 ซึ่ง baresip รับเอง และต้องมี DNC ที่ 0810000005 ชั่วคราว)
+- ชุดทดลองขั้นที่ 2 (หน้า Phone): `bash scripts/solo-phone-trial.sh phone-ui-trial` โทรจากพื้นที่ Phone ใน Workspace ห้าแบบ (วางจาก Workspace, ลูกค้าวางผ่าน `ctrl_tcp`, วางที่ D-Phone, ปฏิเสธที่ D-Phone, วางตอน D-Phone ยังดัง) แล้วตรวจแถว `phone_calls`; ไม่ต้องใช้ DNC; รันชุดเดียวต่อครั้ง เพราะ Playwright ล้าง `test-results-real` ทุกรอบ
+- ชุดทดลองขั้นที่ 1 (`phone-call-trial`) ต้องเพิ่ม DNC ที่ 0810000005 ก่อนทุกครั้ง ถ้าไม่มี สายจะถูกโทรออกจริงและชุดทดลองล้ม
 - ปิด: ลบ `PHONE_NUMBER_HASH_KEY` แล้วรัน `app` (API ตอบ `PHONE_NOT_CONFIGURED` และ Telephony ไม่ dispatch) หรือเอา `module_phone` ออกจาก tenant

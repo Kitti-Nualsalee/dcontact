@@ -1,4 +1,5 @@
 import { PhoneCallDispatcher } from './phone-call-dispatcher.js';
+import { PhoneCallOutcomes, type PhoneLegEvent } from './phone-call-outcomes.js';
 import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import {
   ManagedVoiceRuntime,
@@ -325,6 +326,7 @@ export class ManagedVoiceTelephony {
   readonly rejectedCalls = new Set<string>();
   private readonly adapter: FreeSwitchManagedVoiceAdapter;
   private readonly phone?: PhoneCallDispatcher;
+  private readonly phoneOutcomes?: PhoneCallOutcomes;
   private readonly runtime: ManagedVoiceRuntime;
   private readonly tenants = new Set<string>();
   private readonly backgroundJobs = new Set<string>();
@@ -359,6 +361,15 @@ export class ManagedVoiceTelephony {
         dialTemplate: options.externalDialTemplate,
         sipDomain: (tenantId) => options.directory.sipDomain(tenantId, 'originate'),
         outbound: (tenantId) => outbound.settings(tenantId),
+        log: (message, detail) => this.log(message, detail),
+        originateFailed: (tenantId, callId, cause) =>
+          this.phoneOutcomes?.originateError(tenantId, callId, cause) ?? Promise.resolve(),
+      });
+    if (this.phone)
+      this.phoneOutcomes = new PhoneCallOutcomes({
+        database: options.database,
+        esl: options.esl,
+        nodeId: options.nodeId,
         log: (message, detail) => this.log(message, detail),
       });
     this.runtime = new ManagedVoiceRuntime(
@@ -440,6 +451,11 @@ export class ManagedVoiceTelephony {
   setSubscribed(subscribed: boolean) {
     this.subscribed = subscribed;
     if (!subscribed) this.portReady = false;
+  }
+
+  /** #1112: an answer or hangup of a Phone leg, for the user's Phone history */
+  phoneEvent(event: PhoneLegEvent): Promise<void> {
+    return this.phoneOutcomes?.event(event) ?? Promise.resolve();
   }
 
   /** #1112: the result of a Phone originate; `-ERR` fails the call */
@@ -565,6 +581,7 @@ export class ManagedVoiceTelephony {
     for (const tenantId of tenantIds) {
       try {
         await this.phone.dispatch(tenantId);
+        await this.phoneOutcomes?.maintain(tenantId);
       } catch (error) {
         this.log('phone dispatch failed', error);
       }
