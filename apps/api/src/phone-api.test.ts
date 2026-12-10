@@ -306,7 +306,10 @@ test('what the user sees of a call to their Phone number', () => {
 });
 
 test('customer work has the voice first: a ready Agent cannot dial', async () => {
-  const { instance } = controller({ entitlements: { module_phone: true }, agentState: 'AVAILABLE' });
+  const { instance } = controller({
+    entitlements: { module_phone: true },
+    agentState: 'AVAILABLE',
+  });
   const response = await instance.call(request(), {
     number: '0812345678',
     clientRequestId: 'req-00000031',
