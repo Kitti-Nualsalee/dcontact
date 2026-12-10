@@ -40,7 +40,7 @@ import { createUatApi } from './journey-authoring/uat-api.js';
 import { resolveConsoleView } from './auth-session.js';
 import { JourneyAuthoringConsole } from './journey-authoring/journey-authoring.js';
 import { SessionLocaleProvider } from '@d-contact/i18n/react';
-import { shellUserFromClaims } from '@d-contact/ui-react';
+import { claimCrossAppWindow, shellUserFromClaims } from '@d-contact/ui-react';
 import { appI18n } from './i18n/index.js';
 import { LocaleProbe } from './i18n/locale-probe.js';
 import { ConsoleHome } from './home/home.js';
@@ -62,6 +62,9 @@ import './style.css';
 if (new URL(window.location.href).searchParams.get('view') === 'account') {
   stashVerifyToken(new URL(window.location.href), window.sessionStorage, window.history);
 }
+
+// #1158 (ADR-041): Workspace links reuse this window by name instead of a new tab each time
+claimCrossAppWindow('console');
 
 const root = document.getElementById('root');
 if (!root) throw new Error('root element is required');

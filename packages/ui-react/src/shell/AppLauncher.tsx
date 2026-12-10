@@ -1,3 +1,4 @@
+import { externalLinkProps } from './cross-app.js';
 import { useMemo, useState } from 'react';
 import {
   Button as AriaButton,
@@ -95,9 +96,7 @@ export function AppLauncher({
                         <a
                           className={styles.tileLink}
                           href={app.href}
-                          {...(app.external
-                            ? { target: '_blank', rel: 'noopener noreferrer' }
-                            : {})}
+                          {...(app.external ? externalLinkProps(app) : {})}
                         >
                           <span className={styles.tileIcon} data-group={group.id}>
                             <ShellIcon name={app.id} size={24} />
@@ -146,7 +145,7 @@ export function AppLauncher({
                     <a
                       className={styles.createLink}
                       href={action.href}
-                      {...(action.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                      {...(action.external ? externalLinkProps(action) : {})}
                     >
                       <span className={styles.createIcon}>
                         <ShellIcon name="plus" size={20} />

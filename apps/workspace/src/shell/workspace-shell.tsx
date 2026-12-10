@@ -22,6 +22,7 @@ import {
   type ShellUser,
 } from '@d-contact/ui-react';
 import { useShellTokens } from './tokens.js';
+import { isWorkspaceViewSwitch, navigateWorkspace } from '../workspace-location.js';
 
 export type WorkspaceShellApp = 'agent-workspace' | 'supervisor-workspace' | 'internal-chat';
 
@@ -158,14 +159,15 @@ export function WorkspaceShell({
         return url.href;
       })()
     : undefined;
+  // #1158 one tree shape with or without the back link, so opening chat never remounts the live work
   if (nav.status === 'legacy')
-    return away ? (
+    return (
       <>
-        {appId !== 'internal-chat' && <a href="#">{workspaceText('internalChat.back')}</a>}
+        {away && appId !== 'internal-chat' ? (
+          <a href="#">{workspaceText('internalChat.back')}</a>
+        ) : null}
         {content}
       </>
-    ) : (
-      content
     );
   if (nav.status === 'loading' || !tokensReady) {
     return (
@@ -193,6 +195,11 @@ export function WorkspaceShell({
               (current.searchParams.get('tenant') ?? tenantAlias)
           )
             return false;
+          // #1158 the supervisor view and the agent view share this document
+          if (isWorkspaceViewSwitch(current, destination)) {
+            navigateWorkspace(`${destination.pathname}${destination.search}`);
+            return true;
+          }
           if (destination.hash === '#chat' || destination.hash === '#phone') {
             window.location.hash = destination.hash;
             return true;
@@ -238,9 +245,9 @@ export function WorkspaceShell({
           account
             ? {
                 user: account.user,
-                // AC5 (#598): my account lives in Console — open a new tab so Workspace is not remounted (ADR-026)
+                // AC5 (#598): my account lives in Console — its window, so Workspace is not remounted (ADR-041)
                 ...(consoleAccountHref
-                  ? { accountLink: { href: consoleAccountHref, newTab: true } }
+                  ? { accountLink: { href: consoleAccountHref, hostApp: 'console' as const } }
                   : {}),
                 // #588: a failed redirect to sign out must tell the user, not fail silently
                 onSignOut: () =>

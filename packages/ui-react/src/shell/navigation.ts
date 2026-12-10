@@ -83,6 +83,7 @@ export function toShellModel(
             groupId: app.groupId,
             label: options.translate(app.labelKey),
             external: app.hostApp !== options.currentHost,
+            ...(app.hostApp !== options.currentHost ? { hostApp: app.hostApp } : {}),
             href,
           },
         ];
@@ -139,11 +140,20 @@ function toShellAreas(
                     label: translate(page.labelKey),
                     href,
                     external: app.external,
+                    ...(app.external ? { hostApp } : {}),
                   },
                 ];
           });
         }
-        return [{ id: app.id, label: app.label, href: app.href, external: app.external }];
+        return [
+          {
+            id: app.id,
+            label: app.label,
+            href: app.href,
+            external: app.external,
+            ...(app.external ? { hostApp } : {}),
+          },
+        ];
       });
       return items.length > 0
         ? [{ id: section.id, label: translate(section.labelKey), items }]
@@ -157,6 +167,7 @@ function toShellAreas(
             label: translate(area.labelKey),
             href: first.href,
             external: first.external,
+            ...(first.hostApp ? { hostApp: first.hostApp } : {}),
             sections,
           },
         ]

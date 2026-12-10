@@ -4,7 +4,14 @@
  * so it is not lost when switching tabs or closing the work panel
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Select, StatusChip, TextField, toastQueue } from '@d-contact/ui-react';
+import {
+  Button,
+  Select,
+  StatusChip,
+  TextField,
+  crossAppLinkProps,
+  toastQueue,
+} from '@d-contact/ui-react';
 import { useTranslation } from '@d-contact/i18n/react';
 import { AgentApiError, type AgentWorkspaceApi, type CaseTeamAgent } from './agent-api.js';
 import {
@@ -209,7 +216,7 @@ export function CasePanel({
           </div>
         </dl>
         {href ? (
-          <a href={href} target="_blank" rel="noopener noreferrer">
+          <a href={href} {...crossAppLinkProps(href, 'console')}>
             {t('case.openInConsole')}
           </a>
         ) : null}
