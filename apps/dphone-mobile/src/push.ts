@@ -33,8 +33,9 @@ export async function pushToken(): Promise<string | null> {
     if (!permission.granted) return null;
     const token = await Notifications.getDevicePushTokenAsync();
     return typeof token.data === 'string' && token.data ? token.data : null;
-  } catch {
+  } catch (error) {
     // no Google Play services (some emulators) or FCM unreachable: the app still rings while it is open
+    console.warn('push token unavailable', error instanceof Error ? error.message : String(error));
     return null;
   }
 }
