@@ -129,5 +129,5 @@ VALUES ('<tenant id>', '3001', '<user id>', '<operator>', '<เหตุผล>'
 
 - ผู้ใช้ที่ไม่ใช่ Agent: SIP credential ผูกกับ work session lease ของ Agent (`agent_sip_credentials`) จึงยังโทรเข้าออกไม่ได้ ต้องออกแบบ credential ของเครื่อง Phone แยก
 - ทดลองสายจริงบน dev/Solo: ต้องเพิ่มเบอร์ใน voice edge, reload dialplan ของ FreeSWITCH และใช้ Asterisk sim-carrier โทรเข้า
-- ก่อนใช้จริง: profile `pstn-sim` เชื่อ header `X-DContact-Domain` จากทุก IP ใน ACL `dcontact_pstn_sim` (ข้อจำกัดเดิมของ 200x) ตอนนี้ header ปลอมเรียกเครื่องพนักงานรายคนได้ ต้องจำกัด ACL เหลือ Kamailio
+- header `X-DContact-Domain` เลือก tenant และ (สำหรับเบอร์ Phone) เครื่องพนักงานรายคน ตรวจแล้วรอบสอง: บน Solo ACL `dcontact_pstn_sim` อนุญาตเฉพาะ IP ของ voice VM (Kamailio) และ Kamailio ลบ `X-DContact-*` ที่มาจากภายนอกก่อนใส่ค่าของตัวเอง มี test กันถอยกลับใน `scripts/freeswitch-config.test.mjs` ส่วน ACL ของ dev (`infra/freeswitch/conf`) ยังเชื่อทุก container ใน docker network ตามเดิม (ใช้กับ SIPp เท่านั้น) carrier จริงต้องผ่าน Kamailio เสมอ
 - Telephony restart ระหว่างเครื่องดัง: ผู้โทรรอจนครบ `park_timeout` 45 วินาที และสายถูกปิดเป็นไม่ได้รับโดย sweep ภายใน 3 นาที
