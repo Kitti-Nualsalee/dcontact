@@ -21,7 +21,12 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
-import { Prisma, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import {
+  lockPhoneVoiceState,
+  Prisma,
+  PrismaClient,
+  withTenantDatabaseTransaction,
+} from '@d-contact/db';
 import { syncAgentWebchatState } from '@d-contact/router';
 import { AGENT_SIP_CREDENTIALS, type AgentSipCredentialService } from './agent-sip-credentials.js';
 import { customer360Access, type CaseCustomerAccess } from './agent-cases-api.js';
@@ -476,6 +481,13 @@ export class AgentWorkspaceController {
       }
       // cannot change on their own during work — use the after-work state (PUT after-work) instead
       if (busy.length) throw new ConflictException({ code: 'WORK_SESSION_BUSY' });
+      // #1112 Phone: customer work and a Phone call never share the voice; end the Phone call first. The same
+      // per-user lock Phone takes, so a Phone call cannot start in between
+      if (
+        requested.state === 'AVAILABLE' &&
+        (await lockPhoneVoiceState(transaction, actor.tenantId, actor.userId)).phoneCallLive
+      )
+        throw new ConflictException({ code: 'PHONE_CALL_ACTIVE' });
       if (
         requested.reasonCode &&
         !(await isActiveNotReadyReason(transaction, actor.tenantId, requested.reasonCode))

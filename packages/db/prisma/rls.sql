@@ -559,6 +559,12 @@ DROP POLICY IF EXISTS phone_calls_retention_delete ON phone_calls;
 CREATE POLICY phone_calls_retention_delete ON phone_calls AS RESTRICTIVE FOR DELETE
   USING (created_at < clock_timestamp() - interval '180 days');
 
+-- #1112 Phone step 3: the operator assigns Phone numbers to users; the application only reads them
+ALTER TABLE phone_inbound_routes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE phone_inbound_routes FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON phone_inbound_routes FROM dcontact_app;
+GRANT SELECT ON phone_inbound_routes TO dcontact_app;
+
 -- M3-A: a repeated apply-rls does not give back privileges to edit the service evidence
 REVOKE UPDATE,DELETE,TRUNCATE,TRIGGER ON int_service_principals FROM dcontact_app;
 REVOKE UPDATE,DELETE,TRUNCATE,TRIGGER ON int_service_capability_grants FROM dcontact_app;

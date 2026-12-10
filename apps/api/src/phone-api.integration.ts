@@ -25,6 +25,7 @@ async function fixture(t: TestContext) {
     for (const id of [tenantId, otherTenant]) {
       await owner.$executeRaw`DELETE FROM phone_calls WHERE tenant_id = ${id}::uuid`;
       await owner.cgDecisionLog.deleteMany({ where: { tenantId: id } });
+      await owner.agentStateLog.deleteMany({ where: { tenantId: id } });
       await owner.user.deleteMany({ where: { tenantId: id } });
       await owner.tenantPlanBinding.deleteMany({ where: { tenantId: id } });
       await owner.tenant.deleteMany({ where: { id } });
@@ -119,7 +120,19 @@ async function fixture(t: TestContext) {
     ({ gatewayIdentity: { tenantId: tenant, userId } }) as unknown as AuthenticatedGatewayRequest;
   const row = (id: string, tenant = tenantId) =>
     owner.phoneCall.findUniqueOrThrow({ where: { tenantId_id: { tenantId: tenant, id } } });
-  return { owner, tenantId, otherTenant, me, colleague, stranger, controller, call, as, row };
+  return {
+    owner,
+    application,
+    tenantId,
+    otherTenant,
+    me,
+    colleague,
+    stranger,
+    controller,
+    call,
+    as,
+    row,
+  };
 }
 
 test('history lists only my calls of the last 180 days, newest first, in pages', async (t) => {
@@ -221,3 +234,122 @@ test('a tenant without Phone gets 403 for history', async (t) => {
   });
   await assert.rejects(f.controller.history(f.as(f.me), undefined, undefined), { status: 403 });
 });
+
+/** an inbound row as Telephony writes it for a call to the user's Phone number (#1112 step 3) */
+async function inbound(
+  f: Awaited<ReturnType<typeof fixture>>,
+  user: string,
+  values: { status: string; [column: string]: unknown },
+) {
+  const id = randomUUID();
+  await f.owner.phoneCall.create({
+    data: {
+      tenantId: f.tenantId,
+      id,
+      userId: user,
+      direction: 'INBOUND',
+      routeCode: '3001',
+      destination: '+66810000001',
+      extension: '1001',
+      deviceLegUuid: randomUUID(),
+      remoteLegUuid: randomUUID(),
+      expiresAt: new Date(Date.now() + 60_000),
+      dispatchedAt: new Date(),
+      ...values,
+    },
+  });
+  return id;
+}
+
+test('an incoming call is my current call, and is history once over', async (t) => {
+  const f = await fixture(t);
+  assert.deepEqual(await f.controller.current(f.as(f.me)), { call: null });
+  const ringing = await inbound(f, f.me, { status: 'DIALING' });
+  const current = await f.controller.current(f.as(f.me));
+  assert.equal(current.call?.callId, ringing);
+  assert.equal(current.call?.direction, 'inbound');
+  assert.equal(current.call?.state, 'incoming');
+  assert.equal(current.call?.number, '+66810000001');
+  // nobody else sees it as theirs
+  assert.deepEqual(await f.controller.current(f.as(f.colleague)), { call: null });
+
+  // declining from the screen asks Telephony to end it
+  await f.controller.hangup(f.as(f.me), ringing);
+  assert.ok((await f.row(ringing)).hangupRequestedAt);
+
+  await f.owner.phoneCall.update({
+    where: { tenantId_id: { tenantId: f.tenantId, id: ringing } },
+    data: { status: 'ENDED', endedAt: new Date(), endedBy: 'USER', hangupCause: 'NORMAL_CLEARING' },
+  });
+  const withheld = await inbound(f, f.me, {
+    status: 'FAILED',
+    failureReason: 'BUSY',
+    destination: null,
+  });
+  assert.deepEqual(await f.controller.current(f.as(f.me)), { call: null });
+  const { calls } = await f.controller.history(f.as(f.me));
+  const states = Object.fromEntries(calls.map((call) => [call.callId, call]));
+  assert.equal(states[ringing]?.state, 'declined');
+  assert.equal(states[withheld]?.state, 'missed');
+  assert.equal(states[withheld]?.number, null);
+});
+
+test('customer work or a live Phone call blocks dialling, under the same lock as incoming calls', async (t) => {
+  const f = await fixture(t);
+  const controller = new PhoneController(f.application, {
+    authorize: async (_actor, input) => ({
+      decision: 'ALLOW',
+      decisionId: await decision(f, input.clientRequestId),
+      reasonCode: 'PHONE_ALLOWED',
+      decidedAt: new Date(),
+      destination: '+66812345678',
+      expiresAt: new Date(Date.now() + 60_000),
+    }),
+  });
+  await inbound(f, f.me, { status: 'DIALING' });
+  assert.deepEqual(
+    await controller.call(f.as(f.me), { number: '0812345678', clientRequestId: 'req-busy-0001' }),
+    { status: 'blocked', reason: 'PHONE_BUSY' },
+  );
+  await f.owner.agentStateLog.create({
+    data: { tenantId: f.tenantId, userId: f.colleague, state: 'ACW' },
+  });
+  assert.deepEqual(
+    await controller.call(f.as(f.colleague), {
+      number: '0812345678',
+      clientRequestId: 'req-busy-0002',
+    }),
+    { status: 'blocked', reason: 'PHONE_BUSY' },
+  );
+  await f.owner.agentStateLog.create({
+    data: { tenantId: f.tenantId, userId: f.colleague, state: 'BREAK' },
+  });
+  const placed = await controller.call(f.as(f.colleague), {
+    number: '0812345678',
+    clientRequestId: 'req-busy-0003',
+  });
+  assert.equal(placed.status, 'dialing');
+});
+
+/** an ALLOW decision row of Contact Governance for a request of the colleague or me */
+async function decision(f: Awaited<ReturnType<typeof fixture>>, clientRequestId: string) {
+  const id = randomUUID();
+  await f.owner.cgDecisionLog.create({
+    data: {
+      id,
+      tenantId: f.tenantId,
+      channel: 'VOICE',
+      purpose: 'PHONE_DIRECT',
+      source: 'PHONE',
+      sourceId: id,
+      actionKey: `phone:any:${clientRequestId}`,
+      inputHash: 'f'.repeat(64),
+      decision: 'ALLOW',
+      reasonCode: 'PHONE_ALLOWED',
+      policyVersion: 1,
+      gate: 'HARD_RESTRICTION',
+      trace: [],
+    },
+  });
+  return id;
+}

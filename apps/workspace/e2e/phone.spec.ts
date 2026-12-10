@@ -11,7 +11,8 @@ test.use({ locale: 'th-TH' });
 
 type Call = {
   callId: string;
-  number: string;
+  direction?: 'outbound' | 'inbound';
+  number: string | null;
   state: string;
   startedAt: string;
   answeredAt: string | null;
@@ -94,7 +95,12 @@ async function mockApis(
   page: Page,
   options: { history?: Call[]; denied?: boolean; failHistory?: boolean } = {},
 ) {
-  const calls = [...(options.history ?? earlier)];
+  const calls = (options.history ?? earlier).map((call) => ({
+    direction: 'outbound' as const,
+    ...call,
+  }));
+  /** #1112 step 3: a call to the user's Phone number, offered by `calls/current` once set */
+  let incoming: Call | null = null;
   const dialled: { number: string; clientRequestId: string }[] = [];
   const hangups: string[] = [];
   let polls = 0;
@@ -142,10 +148,21 @@ async function mockApis(
       polls = 0;
       return route.fulfill({ status: 201, json: { status: 'dialing', callId: call.callId } });
     }
+    if (path.endsWith('/calls/current'))
+      return route.fulfill({
+        status: 200,
+        json: {
+          call: incoming && ['incoming', 'active'].includes(incoming.state) ? incoming : null,
+        },
+      });
     const id = path.split('/calls/')[1]?.split('/')[0];
     const call = calls.find((c) => c.callId === id);
     if (request.method() === 'POST' && call && path.endsWith('/hangup')) {
       hangups.push(call.callId);
+      if (call.state === 'incoming') {
+        Object.assign(call, { state: 'declined', endedAt: new Date().toISOString() });
+        return route.fulfill({ status: 200, json: call });
+      }
       Object.assign(call, {
         state: 'completed',
         endedAt: new Date().toISOString(),
@@ -153,6 +170,7 @@ async function mockApis(
       });
       return route.fulfill({ status: 200, json: call });
     }
+    if (call?.direction === 'inbound') return route.fulfill({ status: 200, json: call });
     if (call) {
       polls += 1;
       if (call.state === 'device_ringing' && polls >= 2) Object.assign(call, { state: 'ringing' });
@@ -162,7 +180,14 @@ async function mockApis(
     }
     return route.fulfill({ status: 200, json: { calls, next: null } });
   });
-  return { dialled, hangups };
+  return {
+    dialled,
+    hangups,
+    ring(call: Call) {
+      incoming = { ...call, direction: 'inbound' };
+      calls.unshift(incoming);
+    },
+  };
 }
 
 async function evidence(page: Page, name: string) {
@@ -264,4 +289,105 @@ test('#1112: history that fails to load says so, without an empty table', async 
   await expect(
     page.getByRole('textbox', { name: th('workspace:phone.dial.number') }),
   ).toBeVisible();
+});
+
+test('#1112 step 3: an incoming call shows while Phone is open, and declining keeps it in history', async ({
+  page,
+}) => {
+  const api = await mockApis(page, {
+    history: [
+      {
+        callId: 'c-missed',
+        direction: 'inbound',
+        number: null,
+        state: 'missed',
+        startedAt: minutesAgo(15),
+        answeredAt: null,
+        endedAt: minutesAgo(15),
+        durationSeconds: null,
+      },
+      ...earlier,
+    ],
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#phone');
+  // a withheld caller has no number to call back
+  const missed = page.getByRole('row').nth(1);
+  await expect(missed).toContainText(th('workspace:phone.history.withheld'));
+  await expect(missed).toContainText(th('workspace:phone.history.direction.inbound'));
+  await expect(missed).toContainText(th('workspace:phone.state.missed'));
+  await expect(missed.getByRole('button')).toHaveCount(0);
+
+  api.ring({
+    callId: 'c-in-1',
+    number: '+66810000001',
+    state: 'incoming',
+    startedAt: new Date().toISOString(),
+    answeredAt: null,
+    endedAt: null,
+    durationSeconds: null,
+  });
+  await expect(
+    page.getByRole('heading', { level: 2, name: th('workspace:phone.current.incomingTitle') }),
+  ).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('0810000001', { exact: true }).first()).toBeVisible();
+  const decline = page.getByRole('button', { name: th('workspace:phone.decline') });
+  // the call is announced, and the keyboard is never put on Decline by itself
+  await expect(page.locator('.phone > [role="status"]')).toHaveText(
+    th('workspace:phone.announce.incoming', { number: '0810000001' }),
+  );
+  await expect(decline).not.toBeFocused();
+  await decline.focus();
+  await evidence(page, 'phone-incoming-1440-th');
+  const axe = await new AxeBuilder({ page }).include('.phone').analyze();
+  expect(axe.violations.map((v) => v.id)).toEqual([]);
+
+  await page.keyboard.press('Enter');
+  const status = page.locator('.phone-current [role="status"]');
+  await expect(status).toContainText(th('workspace:phone.state.declined'));
+  expect(api.hangups).toEqual(['c-in-1']);
+  await expect(
+    page.getByRole('heading', { level: 2, name: th('workspace:phone.current.incomingTitle') }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: th('workspace:phone.callBack'), exact: true }),
+  ).toBeVisible();
+});
+
+test('#1112 step 3: customer work blocks dialling with what to do', async ({ page }) => {
+  await mockApis(page);
+  await page.route('**/api/v1/phone/calls', (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 200, json: { status: 'blocked', reason: 'PHONE_BUSY' } })
+      : route.fallback(),
+  );
+  await page.goto('/#phone');
+  await page.getByRole('textbox', { name: th('workspace:phone.dial.number') }).fill('0810000004');
+  await page.getByRole('button', { name: th('workspace:phone.dial.call'), exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText(th('workspace:phone.problem.PHONE_BUSY'));
+});
+
+test('#1112 step 3: a call coming in while typing a number does not take Enter', async ({
+  page,
+}) => {
+  const api = await mockApis(page);
+  await page.goto('/#phone');
+  const field = page.getByRole('textbox', { name: th('workspace:phone.dial.number') });
+  await field.fill('08100');
+  api.ring({
+    callId: 'c-in-2',
+    number: '+66810000001',
+    state: 'incoming',
+    startedAt: new Date().toISOString(),
+    answeredAt: null,
+    endedAt: null,
+    durationSeconds: null,
+  });
+  await expect(
+    page.getByRole('heading', { level: 2, name: th('workspace:phone.current.incomingTitle') }),
+  ).toBeFocused({ timeout: 10_000 });
+  await page.keyboard.type('00004');
+  await page.keyboard.press('Enter');
+  expect(api.hangups).toEqual([]);
+  expect(api.dialled).toEqual([]);
 });

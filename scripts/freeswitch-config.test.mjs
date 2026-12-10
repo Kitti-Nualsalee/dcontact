@@ -76,7 +76,7 @@ test('#562: the simulated pstn-sim trunk accepts calls only from the ACL on 5080
   assert.doesNotMatch(list, /0\.0\.0\.0\/0|default="allow"/);
 });
 
-test('#562/#977: the pstn context parks calls from Kamailio on 2000-2009, calls without a header only on 2000/2001, with no bridge', () => {
+test('#562/#977/#1112: the pstn context parks calls from Kamailio on 2000-2009 and Phone numbers 3000-3999, calls without a header only on 2000/2001, with no bridge', () => {
   const dialplan = read('infra/freeswitch/conf/dialplan/pstn.xml');
   const context = dialplan.match(/<context name="pstn">([\s\S]*?)<\/context>/)?.[1];
   assert.ok(context);
@@ -84,6 +84,8 @@ test('#562/#977: the pstn context parks calls from Kamailio on 2000-2009, calls 
   assert.deepEqual(expressions, [
     '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$',
     '^200[0-9]$',
+    '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$',
+    '^3[0-9]{3}$',
     '^200[01]$',
   ]);
   const applications = [...context.matchAll(/application="([^"]+)"/g)].map((match) => match[1]);
@@ -94,9 +96,27 @@ test('#562/#977: the pstn context parks calls from Kamailio on 2000-2009, calls 
     'ring_ready',
     'park',
     'set',
+    'unset',
+    'set',
+    'set',
+    'ring_ready',
+    'park',
+    'set',
     'ring_ready',
     'park',
   ]);
+});
+
+test('#1112: a call to a Phone number is marked for Telephony and parked no longer than the ring time allows', () => {
+  const dialplan = read('infra/freeswitch/conf/dialplan/pstn.xml');
+  const phone = dialplan.match(
+    /<extension name="dcontact-phone-inbound">([\s\S]*?)<\/extension>/,
+  )?.[1];
+  assert.ok(phone, 'an extension for Phone numbers must exist');
+  assert.match(phone, /data="dcontact_phone_inbound=true"/);
+  assert.match(phone, /data="park_timeout=45"/);
+  assert.match(phone, /application="unset" data="sip_h_X-DContact-Domain"/);
+  assert.doesNotMatch(phone, /bridge/);
 });
 
 test('#923: a call from Kamailio uses the tenant domain from X-DContact-Domain and removes the header before parking', () => {

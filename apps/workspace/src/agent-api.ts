@@ -352,7 +352,10 @@ export function createAgentWorkspaceApi(options: AgentWorkspaceApiOptions): Agen
         },
         body: JSON.stringify({ state: 'AVAILABLE' }),
       });
-      if (!response.ok) throw new Error(`availability failed with HTTP ${response.status}`);
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { code?: string };
+        throw new AgentApiError(response.status, body.code ?? 'AGENT_STATE_FAILED');
+      }
       const outcome: unknown = await response.json();
       // #1044 an Agent who comes back while still holding chats continues them: the server answers the
       // state those chats put them in instead of AVAILABLE

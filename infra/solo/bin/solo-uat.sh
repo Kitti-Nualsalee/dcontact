@@ -414,7 +414,8 @@ cmd_voice() {
 
 # #1126: Asterisk on the data VM plays a trunk provider. Kamailio trusts it by IP (trunk sim-carrier) and
 # customer softphones register on it as their own phone number (0810000001-0810000005)
-SIM_CARRIER_DIDS=(021000011:2002 021000012:2000)
+# 021000013 is a Phone number (#1112 step 3): route 3000 rings the user set in phone_inbound_routes
+SIM_CARRIER_DIDS=(021000011:2002 021000012:2000 021000013:3000)
 cmd_sim_carrier() {
   load_hosts
   require_ipv4 SOLO_DATA_IP "$DATA_IP"
