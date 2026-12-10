@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# #1112: Phone steps 1 and 2 on UAT Solo (agent1000 calls the sim carrier customer 0810000004; 0810000005 must be under DNC)
+# #1112: Phone steps 1-3 on UAT Solo (agent1000 calls the sim carrier customer 0810000004; 0810000005 must be under DNC;
+# step 3: 0810000004 calls the Phone number 021000013)
 #
-#   bash scripts/solo-phone-trial.sh [phone-call-trial|phone-ui-trial]   (default: both)
+#   bash scripts/solo-phone-trial.sh [phone-call-trial|phone-ui-trial|phone-inbound-trial]   (default: all)
 #
 # Needs the VPN, ssh to the Solo VMs and solo.env. It signs in as agent1000 and makes real calls. Never prints secrets.
 set -euo pipefail
