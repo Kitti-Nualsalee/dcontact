@@ -101,10 +101,7 @@ export function checkPhoneCall(
 
 /** the `bgapi originate` command: the user's device first, then the number via the external route */
 export function phoneOriginateCommand(input: {
-  call: Pick<
-    PendingPhoneCall,
-    'id' | 'tenantId' | 'destination' | 'extension' | 'remoteLegUuid'
-  >;
+  call: Pick<PendingPhoneCall, 'id' | 'tenantId' | 'destination' | 'extension' | 'remoteLegUuid'>;
   callerId: string;
   sipDomain: string;
   dialTemplate: string;

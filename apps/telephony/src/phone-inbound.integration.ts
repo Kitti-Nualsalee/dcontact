@@ -313,7 +313,9 @@ test('declining from the screen: the caller hears busy and the call is declined'
   assert.ok(f.commands.includes(`api uuid_kill ${call.deviceLegUuid} NORMAL_CLEARING`));
   // the devices ring with uuids FreeSWITCH picks: they are stopped by the call's variable, after the caller
   const busy = f.commands.indexOf(`api uuid_kill ${park.callerUuid} USER_BUSY`);
-  const devices = f.commands.indexOf(`api hupall NORMAL_CLEARING dcontact_phone_call_id ${call.id}`);
+  const devices = f.commands.indexOf(
+    `api hupall NORMAL_CLEARING dcontact_phone_call_id ${call.id}`,
+  );
   assert.ok(busy >= 0 && devices > busy);
   await f.outcomes.event({
     kind: 'hangup',
