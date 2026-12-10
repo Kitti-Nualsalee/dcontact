@@ -91,6 +91,8 @@ export function phoneCallMessage(token: string, callId: string) {
       android: {
         // a high-priority data message wakes the app's service even in Doze
         priority: 'HIGH',
+        // the end of this call, still queued for an offline phone, replaces it rather than arrive after it
+        collapse_key: callId,
         // a call is over long before this: a phone that was off must not ring for it later
         ttl: '30s',
       },
@@ -104,7 +106,7 @@ export function phoneCallEndedMessage(token: string, callId: string) {
       token,
       data: { type: PHONE_CALL_ENDED_PUSH_TYPE, callId },
       // the phone rings until it hears this: it must not wait behind other messages
-      android: { priority: 'HIGH', ttl: '60s' },
+      android: { priority: 'HIGH', ttl: '60s', collapse_key: callId },
     },
   };
 }

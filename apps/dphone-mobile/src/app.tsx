@@ -418,6 +418,8 @@ function Phone(props: {
   const logCleared = useRef(false);
   const leaving = useRef(false);
   const [tab, setTab] = useState<Tab>('home');
+  /** #1112: this phone gave the Hub a push token, so a Phone call can wake it */
+  const [wakeable, setWakeable] = useState(false);
   const [seenAt, setSeenAt] = useState(() => Date.now());
   // taking work on this phone (#1115): the lease, this phone as its voice device, state and wrap-up
   const work = useWork({
@@ -432,6 +434,11 @@ function Phone(props: {
   });
   // a user with the role but no Agent on the server has a Phone line and no customer work
   const agent = user.agent && !work.noAgent;
+  // the work card and tab wait for the server's answer: they must not show and then vanish
+  const workShown = agent && work.agentKnown;
+  useEffect(() => {
+    if (!agent && tab === 'work') setTab('home');
+  }, [agent, tab]);
   const tasks = useTasks({
     apiUrl: setup.apiUrl,
     session,
@@ -549,7 +556,9 @@ function Phone(props: {
       void microphoneState(true).then(() => device?.refreshMicrophone());
       // #1112: the token that wakes this phone for a Phone call while the app is in the background
       void pushToken().then((token) => {
-        if (!cancelled) device?.setPushToken(token);
+        if (cancelled) return;
+        device?.setPushToken(token);
+        setWakeable(token !== null);
       });
       // the app is open now: a notification that brought it here has done its job
       void clearPhoneCallNotifications();
@@ -758,11 +767,12 @@ function Phone(props: {
         key={tab}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 14 }}
       >
-        {tab === 'home' && agent ? <WorkCard work={work} /> : null}
+        {tab === 'home' && workShown ? <WorkCard work={work} /> : null}
         {tab === 'home' ? (
           <HomeTab
             workingHere={work.lease.phase === 'held'}
             agent={agent}
+            wakeable={wakeable}
             snapshot={snapshot}
             deviceLabel={DEVICE_LABEL}
             log={log}
@@ -778,7 +788,7 @@ function Phone(props: {
           <EmptyState icon="chat" title={t('chat.title')} body={t('chat.body')} />
         ) : null}
         {tab === 'phone' ? <PhoneTab log={log} /> : null}
-        {tab === 'work' && agent ? <WorkTab tasks={tasks} block={dialBlock} /> : null}
+        {tab === 'work' && workShown ? <WorkTab tasks={tasks} block={dialBlock} /> : null}
         {tab === 'settings' ? (
           <SettingsTab
             user={user}
@@ -797,7 +807,7 @@ function Phone(props: {
       </ScrollView>
       <BottomNav
         tab={tab}
-        agent={agent}
+        agent={workShown}
         onTab={openTab}
         badges={{ phone: tab === 'phone' ? 0 : missed }}
       />

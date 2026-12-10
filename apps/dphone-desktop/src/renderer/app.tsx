@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Switch } from '@d-contact/ui-react';
 import type { DeviceSnapshot } from '@d-contact/device-protocol/client';
@@ -150,7 +150,7 @@ function Home(props: {
 }) {
   const { t } = useTranslation();
   const { device, snapshot, agent } = props;
-  const state = readiness(snapshot);
+  const state = readiness(snapshot, { agent });
   const tones = parts(snapshot);
   // a Phone-line-only user is never selected in Workspace: that part would wait forever
   const shownParts = agent ? PARTS : PARTS.filter(([part]) => part !== 'workspace');
@@ -207,7 +207,7 @@ function Home(props: {
         </div>
         {action ? <div className="dpd-hero-actions">{action}</div> : null}
       </div>
-      <ul className="dpd-parts">
+      <ul className="dpd-parts" style={{ '--dpd-parts': shownParts.length } as CSSProperties}>
         {shownParts.map(([part, icon]) => (
           <li key={part} data-tone={tones[part]}>
             <span className="dpd-part-icon">

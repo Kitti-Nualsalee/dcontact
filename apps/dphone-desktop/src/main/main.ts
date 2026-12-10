@@ -34,7 +34,8 @@ import {
 } from '../shared/bridge';
 import { DEFAULT_LOCALE, NAMESPACE, resources } from '../shared/i18n';
 import { hubUrl, resolveConfig, type DesktopConfig } from './config';
-import { OidcError, OidcSession } from './oidc';
+import { serverHasAgent } from './agent';
+import { OidcError, OidcSession, type SessionUser } from './oidc';
 import { LocalStorage } from './storage';
 import { callbackPage } from './callback-page';
 
@@ -110,7 +111,27 @@ async function start(): Promise<void> {
     if (window && !window.isDestroyed()) window.webContents.send(channel, value);
   };
 
-  const oidc = config
+  // #1112: the token's roles say agent, but the server may have no Agent for the user (a Phone line only)
+  let serverAgent: { username: string; agent: boolean } | undefined;
+  const sessionUser = (): SessionUser | null => {
+    const user = oidc?.user();
+    if (!user) return null;
+    return serverAgent?.username === user.username && !serverAgent.agent
+      ? { ...user, agent: false }
+      : user;
+  };
+  const checkAgent = async () => {
+    const user = oidc?.user();
+    if (!config || !oidc || !user?.agent) return;
+    const accessToken = await oidc.accessToken().catch(() => undefined);
+    if (!accessToken) return;
+    const agent = await serverHasAgent(config.apiUrl, accessToken);
+    if (agent === undefined || oidc.user()?.username !== user.username) return;
+    serverAgent = { username: user.username, agent };
+    send(IPC.session, sessionUser());
+  };
+
+  const oidc: OidcSession | undefined = config
     ? new OidcSession({
         issuer: config.oidcIssuer,
         clientId: config.oidcClientId,
@@ -127,14 +148,16 @@ async function start(): Promise<void> {
         store: storage.refreshTokens(),
         callbackPage: (result) => callbackPage(t, storage.appSettings().locale, result),
         onSession: (user) => {
-          send(IPC.session, user ?? null);
+          send(IPC.session, user ? sessionUser() : null);
           refreshTray();
+          if (user) void checkAgent();
         },
         onAccessToken: (accessToken) => send(IPC.token, accessToken),
       })
     : undefined;
   await storage.loadSession();
   if (oidc) await oidc.restore().catch(() => false);
+  void checkAgent();
 
   const applyLoginItem = (settings: AppSettings) => {
     // only an installed app registers itself; a dev run must not add Electron to the login items
@@ -269,13 +292,10 @@ async function start(): Promise<void> {
   const notifyRinging = () => {
     if (!Notification.isSupported()) return;
     ringing?.close();
+    const phoneOnly = sessionUser()?.agent === false;
     ringing = new Notification({
-      title: t('notification.ringingTitle'),
-      body: t(
-        oidc?.user()?.agent === false
-          ? 'notification.ringingBodyPhone'
-          : 'notification.ringingBody',
-      ),
+      title: t(phoneOnly ? 'notification.ringingTitlePhone' : 'notification.ringingTitle'),
+      body: t(phoneOnly ? 'notification.ringingBodyPhone' : 'notification.ringingBody'),
       urgency: 'critical',
       timeoutType: 'never',
       // macOS shows the action on the banner; Windows opens the app on click
@@ -369,7 +389,7 @@ async function start(): Promise<void> {
       config: config
         ? { ok: true, hubUrl: hubUrl(config.apiUrl), apiHost: new URL(config.apiUrl).host }
         : { ok: false, reason: configResult.ok ? 'MISSING' : configResult.reason },
-      user: oidc?.user() ?? null,
+      user: sessionUser(),
       // the host name may carry a person's name; the label names the platform only
       deviceLabel: `D-Phone ${platformName}`,
       appVersion: __APP_VERSION__,

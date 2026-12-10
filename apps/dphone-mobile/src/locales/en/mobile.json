@@ -3,7 +3,8 @@
     "title": "D-Phone",
     "subtitle": "The phone for D-Contact agents",
     "keepOpen": "Keep the app open while you wait for calls. If you leave the app with no call, D-Phone stops taking calls until you open it again.",
-    "loading": "Loading"
+    "loading": "Loading",
+    "keepOpenWake": "Customer work needs the app open. A call to your Phone number brings the app up by itself."
   },
   "setup": {
     "title": "Set up D-Phone",
@@ -171,7 +172,9 @@
     "readyHintHere": "The phone line of this phone is registered",
     "phoneLine": "Ready for Phone calls",
     "phoneLineHint": "Calls to your Phone number ring this phone while the app is open. For customer work, start work above.",
-    "phoneLineHintOnly": "Calls to your Phone number ring this phone while the app is open."
+    "phoneLineHintOnly": "Calls to your Phone number ring this phone while the app is open.",
+    "phoneLineWakeHint": "Calls to your Phone number ring this phone even when the app is closed. For customer work, start work above.",
+    "phoneLineWakeHintOnly": "Calls to your Phone number ring this phone even when the app is closed."
   },
   "chat": {
     "title": "Internal chat is not on the phone yet",
@@ -393,7 +396,7 @@
   },
   "push": {
     "phoneCallTitle": "Incoming Phone call",
-    "phoneCallBody": "Tap to open D-Phone and answer",
+    "phoneCallBody": "Tap to open D-Phone, then answer in the app",
     "channelName": "Incoming calls"
   }
 }

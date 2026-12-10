@@ -114,7 +114,8 @@
     "ringingTitle": "สายเรียกเข้า",
     "ringingBody": "รับสายจาก D-Phone หรือ Workspace",
     "accept": "รับสาย",
-    "ringingBodyPhone": "รับสายจาก D-Phone"
+    "ringingBodyPhone": "รับสายจาก D-Phone",
+    "ringingTitlePhone": "สายเข้าเบอร์ Phone"
   },
   "quit": {
     "busyTitle": "มีสายอยู่",

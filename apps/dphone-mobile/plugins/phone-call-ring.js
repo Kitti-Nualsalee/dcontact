@@ -3,8 +3,9 @@
  *
  * The push is a data message (apps/telephony/src/fcm-push.ts). `plugins/kotlin/PhoneCallRing.kt` subclasses the
  * expo-notifications messaging service (whose intent filter has priority -1, so this one wins) and, for a Phone call,
- * posts a call notification on its own ringtone channel with a full-screen intent that opens D-Phone over the lock
- * screen. MainActivity shows over the lock screen only for that launch and drops it as soon as it stops.
+ * posts a call notification on its own ringtone channel and lights the screen: it rings on the lock screen, and the
+ * app opens once the user taps it and unlocks. No full-screen intent: it would start the whole app (customers,
+ * calls) behind or over the lock screen; a call screen of its own over the lock screen is a later round.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,7 +14,6 @@ const {
   withAndroidManifest,
   withAppBuildGradle,
   withDangerousMod,
-  withMainActivity,
 } = require('expo/config-plugins');
 
 const PACKAGE = 'app.dcontact.dphone';
@@ -24,9 +24,8 @@ const FIREBASE_MESSAGING = "implementation 'com.google.firebase:firebase-messagi
 function withService(config) {
   return withAndroidManifest(config, (modConfig) => {
     const manifest = modConfig.modResults;
-    AndroidConfig.Permissions.ensurePermissions(manifest, [
-      'android.permission.USE_FULL_SCREEN_INTENT',
-    ]);
+    // the ringing call lights the screen for a few seconds (PhoneCallRing.wakeScreen)
+    AndroidConfig.Permissions.ensurePermissions(manifest, ['android.permission.WAKE_LOCK']);
     const application = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
     application.service = (application.service ?? []).filter(
       (service) => service.$['android:name'] !== SERVICE,
@@ -48,46 +47,6 @@ function withFirebaseMessaging(config) {
         /dependencies\s*\{/,
         (match) => `${match}\n    ${FIREBASE_MESSAGING}`,
       );
-    return modConfig;
-  });
-}
-
-const ACTIVITY_MARK = '// #1112 phone call over the lock screen';
-
-function withLockScreenLaunch(config) {
-  return withMainActivity(config, (modConfig) => {
-    let contents = modConfig.modResults.contents;
-    if (contents.includes(ACTIVITY_MARK)) return modConfig;
-    contents = contents.replace(
-      'import android.os.Bundle\n',
-      'import android.content.Intent\nimport android.os.Bundle\nimport androidx.lifecycle.Lifecycle\nimport androidx.lifecycle.LifecycleEventObserver\n',
-    );
-    contents = contents.replace(
-      /super\.onCreate\(null\)\n/,
-      (match) =>
-        `${match}    ${ACTIVITY_MARK}: only a launch from the call notification, and only until the app stops\n` +
-        '    showForPhoneCall(intent)\n' +
-        '    lifecycle.addObserver(LifecycleEventObserver { _, event ->\n' +
-        '      if (event == Lifecycle.Event.ON_STOP) PhoneCallRing.overLockScreen(this, false)\n' +
-        '    })\n',
-    );
-    contents = contents.replace(
-      /\n}\s*$/,
-      '\n\n' +
-        '  override fun onNewIntent(intent: Intent) {\n' +
-        '    super.onNewIntent(intent)\n' +
-        '    showForPhoneCall(intent)\n' +
-        '  }\n\n' +
-        '  private fun showForPhoneCall(intent: Intent?) {\n' +
-        '    if (intent?.getBooleanExtra(PhoneCallRing.EXTRA, false) != true) return\n' +
-        '    intent.removeExtra(PhoneCallRing.EXTRA)\n' +
-        '    PhoneCallRing.overLockScreen(this, true)\n' +
-        '  }\n' +
-        '}\n',
-    );
-    if (!contents.includes('showForPhoneCall(intent)\n    lifecycle'))
-      throw new Error('phone-call-ring: MainActivity.kt changed shape; update the plugin');
-    modConfig.modResults.contents = contents;
     return modConfig;
   });
 }
@@ -115,5 +74,5 @@ function withSource(config) {
 }
 
 module.exports = function withPhoneCallRing(config) {
-  return withSource(withLockScreenLaunch(withFirebaseMessaging(withService(config))));
+  return withSource(withFirebaseMessaging(withService(config)));
 };

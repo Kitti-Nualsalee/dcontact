@@ -1,7 +1,6 @@
 // #1112 (ADR-039 item 6): copied into the Android project by plugins/phone-call-ring.js; edit it there, not in android/
 package app.dcontact.dphone
 
-import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,22 +11,23 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.PowerManager
 import android.util.Log
-import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 
 /**
- * Telephony's Phone call push is a data message: this service rings for it with a call notification that opens
- * D-Phone full screen, over the lock screen, so the app comes online and its Phone line rings in time. Every other
- * message and the token stay with expo-notifications.
+ * Telephony's Phone call push is a data message: this service rings for it with a call notification that wakes the
+ * screen; tapping it opens D-Phone (after the user unlocks: the app never shows over the lock screen), so the app
+ * comes online and its Phone line rings in time. Every other message and the token stay with expo-notifications.
  */
 class PhoneCallMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
+    val callId = remoteMessage.data["callId"]?.takeIf { PhoneCallRing.CALL_ID.matches(it) }
     when (remoteMessage.data["type"]) {
-      PhoneCallRing.PUSH_TYPE -> PhoneCallRing.show(this)
-      PhoneCallRing.ENDED_PUSH_TYPE -> PhoneCallRing.stop(this)
+      PhoneCallRing.PUSH_TYPE -> callId?.let { PhoneCallRing.show(this, it) }
+      PhoneCallRing.ENDED_PUSH_TYPE -> callId?.let { PhoneCallRing.stop(this, it) }
       else -> super.onMessageReceived(remoteMessage)
     }
   }
@@ -38,16 +38,23 @@ object PhoneCallRing {
   /** the call was answered on another device or is over */
   const val ENDED_PUSH_TYPE = "phone_call_end"
   const val CHANNEL = "phone-ring"
-  const val EXTRA = "app.dcontact.dphone.PHONE_CALL"
-  private const val TAG = "phone-call"
+  val CALL_ID = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+  /** one notification per call: the end of one call never silences another */
+  private fun tag(callId: String) = "phone-call:$callId"
   private const val ID = 1112
   /** Telephony stops the ringing with ENDED_PUSH_TYPE; this is the fallback when that push is lost */
   private const val TIMEOUT_MS = 60_000L
 
-  fun show(context: Context) {
+  fun show(context: Context, callId: String) {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    if (!manager.areNotificationsEnabled()) {
+      // the user turned notifications off: the call rings the user's other devices after Telephony's wait
+      Log.w("DPhone", "phone call notification blocked")
+      return
+    }
     val ringtone = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL) == null) {
+    // created every time: Android keeps the user's sound and importance and only updates the name (language)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val channel = NotificationChannel(
         CHANNEL,
         context.getString(R.string.dphone_push_channel_name),
@@ -65,9 +72,7 @@ object PhoneCallRing {
       channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
       manager.createNotificationChannel(channel)
     }
-    val open = Intent(context, MainActivity::class.java)
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      .putExtra(EXTRA, true)
+    val open = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     val pending = PendingIntent.getActivity(
       context,
       ID,
@@ -85,33 +90,35 @@ object PhoneCallRing {
       .setVibrate(longArrayOf(0, 800, 1200, 800))
       .setAutoCancel(true)
       .setTimeoutAfter(TIMEOUT_MS)
+      // no full-screen intent: it would start the app behind the lock screen, which then counts as opened and
+      // stops the ringing. The notification rings on the lock screen; tapping it (after unlocking) opens the app
       .setContentIntent(pending)
-      // Android launches this when the screen is off or locked, and shows a heads-up otherwise
-      .setFullScreenIntent(pending, true)
       .build()
     // ring until the app opens (which clears the shade) or the timeout
     notification.flags = notification.flags or Notification.FLAG_INSISTENT
     try {
-      manager.notify(TAG, ID, notification)
+      manager.notify(tag(callId), ID, notification)
+      wakeScreen(context)
     } catch (error: SecurityException) {
-      // notifications are off for the app: the call still rings the user's other devices
+      // the app may not post notifications any more: the call rings the user's other devices after the wait
       Log.w("DPhone", "phone call notification not shown")
     }
   }
 
-  fun stop(context: Context) {
-    context.getSystemService(NotificationManager::class.java)?.cancel(TAG, ID)
+  /** lights the screen so the ringing call shows on the lock screen; released by itself */
+  private fun wakeScreen(context: Context) {
+    val power = context.getSystemService(PowerManager::class.java) ?: return
+    if (power.isInteractive) return
+    @Suppress("DEPRECATION")
+    power
+      .newWakeLock(
+        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+        "DPhone:phone-call",
+      )
+      .acquire(10_000L)
   }
 
-  /** the activity shows over the lock screen and turns the screen on only for a launch from the call notification */
-  fun overLockScreen(activity: Activity, on: Boolean) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-      activity.setShowWhenLocked(on)
-      activity.setTurnScreenOn(on)
-    } else {
-      @Suppress("DEPRECATION")
-      val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-      if (on) activity.window.addFlags(flags) else activity.window.clearFlags(flags)
-    }
+  fun stop(context: Context, callId: String) {
+    context.getSystemService(NotificationManager::class.java)?.cancel(tag(callId), ID)
   }
 }

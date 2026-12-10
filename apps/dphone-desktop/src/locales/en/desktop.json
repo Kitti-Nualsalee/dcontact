@@ -114,7 +114,8 @@
     "ringingTitle": "Incoming call",
     "ringingBody": "Answer from D-Phone or Workspace",
     "accept": "Answer",
-    "ringingBodyPhone": "Answer from D-Phone"
+    "ringingBodyPhone": "Answer from D-Phone",
+    "ringingTitlePhone": "Incoming Phone call"
   },
   "quit": {
     "busyTitle": "You are on a call",

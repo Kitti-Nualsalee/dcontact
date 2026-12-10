@@ -65,6 +65,9 @@ test('a Phone call push is a data message carrying the call id only', () => {
 test('the push that stops a ringing phone names the call and is a data message too', () => {
   const body = phoneCallEndedMessage('device-token', CALL);
   assert.deepEqual(body.message.data, { type: 'phone_call_end', callId: CALL });
+  // one collapse key per call: an end queued for an offline phone replaces the ring
+  assert.equal(body.message.android.collapse_key, CALL);
+  assert.equal(phoneCallMessage('device-token', CALL).message.android.collapse_key, CALL);
   assert.equal(body.message.android.priority, 'HIGH');
   assert.equal('notification' in body.message, false);
 });

@@ -135,26 +135,29 @@ export class PhoneWake {
 
   /** waits for the call to leave DIALING (answered anywhere, or over), then stops the woken phones ringing */
   private async release(tenantId: string, callId: string, tokens: string[]): Promise<void> {
-    try {
-      for (let waited = 0; waited < RELEASE_WAIT_MS; waited += RELEASE_POLL_MS) {
-        const [state] = await withTenantDatabaseTransaction(
-          this.options.database,
-          tenantId,
-          (tx) => tx.$queryRaw<{ dialing: boolean }[]>`
-            SELECT EXISTS (SELECT 1 FROM phone_calls WHERE tenant_id = ${tenantId}::uuid
-              AND id = ${callId}::uuid AND status = 'DIALING') AS dialing`,
-        );
-        if (!state?.dialing) break;
-        await this.releaseSleep(RELEASE_POLL_MS);
-      }
-      await Promise.all(
-        tokens.map((token) =>
-          this.options.sender.phoneCallEnded(token, callId).catch(() => 'FAILED' as const),
-        ),
+    for (let waited = 0; waited < RELEASE_WAIT_MS; waited += RELEASE_POLL_MS) {
+      const dialing = await withTenantDatabaseTransaction(
+        this.options.database,
+        tenantId,
+        (tx) => tx.$queryRaw<{ dialing: boolean }[]>`
+          SELECT EXISTS (SELECT 1 FROM phone_calls WHERE tenant_id = ${tenantId}::uuid
+            AND id = ${callId}::uuid AND status = 'DIALING') AS dialing`,
+      ).then(
+        ([state]) => state?.dialing === true,
+        (error: unknown) => {
+          // one failed read must not leave a phone ringing: read again next round
+          this.log('phone call release read failed', error);
+          return true;
+        },
       );
-    } catch (error) {
-      // the phone stops by itself after its notification timeout
-      this.log('phone call release failed', error);
+      if (!dialing) break;
+      await this.releaseSleep(RELEASE_POLL_MS);
     }
+    // always sent, even after the wait ran out: a phone that still rings stops
+    await Promise.all(
+      tokens.map((token) =>
+        this.options.sender.phoneCallEnded(token, callId).catch(() => 'FAILED' as const),
+      ),
+    );
   }
 }

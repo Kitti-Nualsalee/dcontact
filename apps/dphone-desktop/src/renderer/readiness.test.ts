@@ -35,3 +35,15 @@ test('the most basic problem is named first', () => {
   assert.equal(readiness({ ...ready, sip: 'REGISTERING' }), 'SIP');
   assert.equal(readiness({ ...ready, microphone: 'UNKNOWN' }), 'CHECKING_MIC');
 });
+
+test('#1112: a Phone line only is never told to select the phone in Workspace', () => {
+  const phone = { ...ready, attached: false } as const;
+  const only = { agent: false };
+  assert.equal(readiness(phone, only), 'PHONE_LINE');
+  assert.equal(readiness({ ...phone, sip: 'REGISTERING' }, only), 'SIP');
+  assert.equal(readiness({ ...phone, sip: 'FAILED' }, only), 'SIP_FAILED');
+  assert.equal(readiness({ ...phone, microphone: 'UNKNOWN' }, only), 'CHECKING_MIC');
+  assert.equal(readiness({ ...phone, connection: 'RECONNECTING' }, only), 'CONNECTING');
+  // an Agent still is
+  assert.equal(readiness({ ...phone, sip: 'REGISTERING' }), 'NOT_ATTACHED');
+});
