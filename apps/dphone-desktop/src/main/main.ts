@@ -271,7 +271,11 @@ async function start(): Promise<void> {
     ringing?.close();
     ringing = new Notification({
       title: t('notification.ringingTitle'),
-      body: t('notification.ringingBody'),
+      body: t(
+        oidc?.user()?.agent === false
+          ? 'notification.ringingBodyPhone'
+          : 'notification.ringingBody',
+      ),
       urgency: 'critical',
       timeoutType: 'never',
       // macOS shows the action on the banner; Windows opens the app on click
