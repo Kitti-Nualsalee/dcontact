@@ -73,3 +73,24 @@ API เขียนคำขอโทรลง `phone_calls` หลังได�
 1. ด่านของ Phone มีแค่รูปแบบ/ประเทศ + hard restriction (`DNC`, `OBJECTION`, `REGULATORY`) ไม่ใช้ quiet hours, consent และ frequency
 2. สิทธิ์ `phone.use` แยกจาก Agent เปิดต่อ tenant ด้วย entitlement + ค่าโทรออกของ #1129 pilot บน trunk จำลองของ Solo
 3. สายลูกค้าได้สิทธิ์ใช้เสียงก่อน และเก็บประวัติ Phone 180 วัน
+
+## ข้อเสนอเพิ่ม: ผู้ใช้ที่ไม่ใช่ Agent และเครื่องที่ดังแม้ไม่ได้เปิด Workspace (10 ธันวาคม 2569, รอ owner)
+
+ข้อ 5 บอกว่าผู้ใช้ที่ไม่มีสิทธิ์ Agent ใช้ Phone ได้ แต่ตอนนี้ยังทำไม่ได้ เพราะทุกทางที่ให้เสียงผูกกับ Agent:
+
+- work-session lease หนึ่งอันต่อ Agent (ADR-026 ข้อ 2) และ endpoint `/api/v1/workspace-session` ต้องมี role `agent`
+- SIP credential (`agent_sip_credentials`) ผูกกับ lease และ FreeSWITCH directory ตอบเฉพาะผู้ใช้ role `AGENT` ที่ lease ยังไม่หมด
+- Device Hub (ADR-039) รับเฉพาะ role `agent` ส่วน D-Phone ลงชื่อด้วยบัญชี Agent
+- Workspace เปิดหน้า Agent เป็นค่าเริ่มต้น ผู้ใช้ที่ไม่ใช่ Agent มีแต่หน้าแชต (`#chat`) และหน้า Supervisor
+
+ผลทดลองบน Solo ขั้นที่ 3 ยืนยันอีกข้อ: Agent ที่ปิด Workspace มี lease หมด D-Phone ถูกปล่อย และสายเข้าเบอร์ Phone ได้ `SUBSCRIBER_ABSENT` ทันที (บันทึกเป็นไม่ได้รับ) เบอร์ Phone จึงดังเฉพาะตอนเปิด Workspace
+
+### ตัวเลือก
+
+- **ก. Phone ใช้ lease เดิม ขยายให้ `phone.use`** — ผู้ใช้ที่ไม่ใช่ Agent เปิด Workspace แบบ Phone (`#phone` แบบเดียวกับ `#chat`) ถือ lease, เลือก D-Phone และได้ credential แบบเดียวกับ Agent; lease ยังหนึ่งอันต่อผู้ใช้ แต่ผู้ไม่มี role `agent` เรียก availability ไม่ได้จึงไม่เคยได้งานลูกค้า แก้ ADR-026 ข้อ 2 และ ADR-039 ให้ครอบ "ผู้ใช้ที่มี `agent` หรือ `phone.use`" งานน้อยที่สุด แต่เบอร์ Phone ยังดังเฉพาะตอนเปิด Workspace
+- **ข. เครื่อง Phone มี credential ของตัวเอง ไม่ผูก lease** — D-Phone ที่ลงชื่อด้วยผู้ใช้ `phone.use` ได้ credential ต่อเครื่อง (ตารางใหม่ อายุสั้นและต่ออายุด้วย heartbeat ของ Hub) ลงทะเบียนตลอดที่แอปเปิด แม้ไม่ได้เปิด Workspace directory ตอบจากสองแหล่ง ใช้ได้ทั้ง Agent และผู้ใช้อื่น ทำให้เบอร์ Phone ทำงานเหมือนโทรศัพท์ตั้งโต๊ะ ส่วนงานลูกค้ายังต้องมี lease ตาม ADR-026 งานมากกว่า ก และเพิ่มชนิด credential ที่ต้องตรวจความปลอดภัย (เพิกถอนเมื่อปิดบัญชีหรือถอน `phone.use`, ไม่ให้ใช้รับงานลูกค้า)
+- **ค. คงเดิม** — Phone ใช้ได้เฉพาะ Agent และดังเฉพาะตอนเปิด Workspace ตัดคำว่า "ผู้ใช้ไม่มีสิทธิ์ Agent ใช้ Phone ได้" ออกจากข้อ 5
+
+### ข้อแนะนำ
+
+ข. เพราะเป้าหมายของ Phone คือโทรศัพท์ของพนักงาน ซึ่งต้องดังแม้ไม่ได้เปิดหน้าจองาน และตอบได้ทั้งผู้ใช้ที่ไม่ใช่ Agent และ Agent ที่ปิด Workspace ในทางเดียว งานลูกค้ายังมาก่อนตามข้อยุติข้อ 3 ด้วยล็อก `lockPhoneVoiceState` เดิม และเครื่องที่ใช้ credential แบบ Phone ไม่ถูกเรียกสายลูกค้า เพราะ Router ใช้เฉพาะเครื่องที่ผูกกับ lease
