@@ -397,6 +397,9 @@
   "push": {
     "phoneCallTitle": "Incoming Phone call",
     "phoneCallBody": "Tap to open D-Phone, then answer in the app",
-    "channelName": "Incoming calls"
+    "channelName": "Incoming calls",
+    "callOpen": "Answer in D-Phone",
+    "callDismiss": "Not on this phone",
+    "callScreenBody": "Unlock and answer in the app. The call still rings on your other devices."
   }
 }

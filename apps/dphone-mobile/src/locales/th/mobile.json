@@ -397,6 +397,9 @@
   "push": {
     "phoneCallTitle": "สายเข้าเบอร์ Phone",
     "phoneCallBody": "แตะเพื่อเปิด D-Phone แล้วรับสายในแอป",
-    "channelName": "สายโทรศัพท์เข้า"
+    "channelName": "สายโทรศัพท์เข้า",
+    "callOpen": "รับสายใน D-Phone",
+    "callDismiss": "ไม่รับที่มือถือนี้",
+    "callScreenBody": "ปลดล็อกแล้วรับสายในแอป สายยังดังที่เครื่องอื่นของคุณ"
   }
 }

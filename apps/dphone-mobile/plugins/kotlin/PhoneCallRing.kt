@@ -1,26 +1,43 @@
 // #1112 (ADR-039 item 6): copied into the Android project by plugins/phone-call-ring.js; edit it there, not in android/
 package app.dcontact.dphone
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
+import java.lang.ref.WeakReference
 
 /**
- * Telephony's Phone call push is a data message: this service rings for it with a call notification that wakes the
- * screen; tapping it opens D-Phone (after the user unlocks: the app never shows over the lock screen), so the app
- * comes online and its Phone line rings in time. Every other message and the token stay with expo-notifications.
+ * Telephony's Phone call push is a data message: this service rings for it with a call notification. On a locked or
+ * dark screen its full-screen intent shows [IncomingCallActivity], a call screen of its own that holds no data of the
+ * app; the app itself never shows over the lock screen. Opening the app (after unlocking) brings it online so its
+ * Phone line rings in time. Every other message and the token stay with expo-notifications.
  */
 class PhoneCallMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -38,12 +55,13 @@ object PhoneCallRing {
   /** the call was answered on another device or is over */
   const val ENDED_PUSH_TYPE = "phone_call_end"
   const val CHANNEL = "phone-ring"
+  const val EXTRA_CALL_ID = "app.dcontact.dphone.CALL_ID"
   val CALL_ID = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
   /** one notification per call: the end of one call never silences another */
   private fun tag(callId: String) = "phone-call:$callId"
   private const val ID = 1112
   /** Telephony stops the ringing with ENDED_PUSH_TYPE; this is the fallback when that push is lost */
-  private const val TIMEOUT_MS = 60_000L
+  const val TIMEOUT_MS = 60_000L
 
   fun show(context: Context, callId: String) {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -72,12 +90,22 @@ object PhoneCallRing {
       channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
       manager.createNotificationChannel(channel)
     }
-    val open = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    val pending = PendingIntent.getActivity(
+    val requestCode = callId.hashCode()
+    val immutable = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    val openApp = PendingIntent.getActivity(context, requestCode, openAppIntent(context), immutable)
+    val callScreen = PendingIntent.getActivity(
       context,
-      ID,
-      open,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      requestCode,
+      Intent(context, IncomingCallActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+        .putExtra(EXTRA_CALL_ID, callId),
+      immutable,
+    )
+    val dismiss = PendingIntent.getBroadcast(
+      context,
+      requestCode,
+      Intent(context, PhoneCallDismissReceiver::class.java).putExtra(EXTRA_CALL_ID, callId),
+      immutable,
     )
     val notification = NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(context.applicationInfo.icon)
@@ -90,22 +118,37 @@ object PhoneCallRing {
       .setVibrate(longArrayOf(0, 800, 1200, 800))
       .setAutoCancel(true)
       .setTimeoutAfter(TIMEOUT_MS)
-      // no full-screen intent: it would start the app behind the lock screen, which then counts as opened and
-      // stops the ringing. The notification rings on the lock screen; tapping it (after unlocking) opens the app
-      .setContentIntent(pending)
+      .setContentIntent(openApp)
+      // locked or dark screen: the call screen below; in use: a heads-up with the same two choices
+      .setFullScreenIntent(callScreen, true)
+      .addAction(0, context.getString(R.string.dphone_call_dismiss), dismiss)
+      .addAction(0, context.getString(R.string.dphone_call_open), openApp)
       .build()
-    // ring until the app opens (which clears the shade) or the timeout
+    // ring until the app opens (which clears the shade), the call ends, or the timeout
     notification.flags = notification.flags or Notification.FLAG_INSISTENT
     try {
       manager.notify(tag(callId), ID, notification)
-      wakeScreen(context)
+      // a lit screen turns the full-screen intent into a heads-up: wake it only when that intent is refused
+      if (Build.VERSION.SDK_INT >= 34 && !manager.canUseFullScreenIntent()) wakeScreen(context)
     } catch (error: SecurityException) {
       // the app may not post notifications any more: the call rings the user's other devices after the wait
       Log.w("DPhone", "phone call notification not shown")
     }
   }
 
-  /** lights the screen so the ringing call shows on the lock screen; released by itself */
+  /** stops this phone ringing for the call; the call itself goes on ringing the user's other devices */
+  fun stop(context: Context, callId: String) {
+    context.getSystemService(NotificationManager::class.java)?.cancel(tag(callId), ID)
+    IncomingCallActivity.finishFor(callId)
+  }
+
+  fun openAppIntent(context: Context): Intent =
+    Intent(context, MainActivity::class.java)
+      .setAction(Intent.ACTION_MAIN)
+      .addCategory(Intent.CATEGORY_LAUNCHER)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+  /** lights the screen when the full-screen intent is not allowed (Android 14+ may refuse it to this app) */
   private fun wakeScreen(context: Context) {
     val power = context.getSystemService(PowerManager::class.java) ?: return
     if (power.isInteractive) return
@@ -117,8 +160,149 @@ object PhoneCallRing {
       )
       .acquire(10_000L)
   }
+}
 
-  fun stop(context: Context, callId: String) {
-    context.getSystemService(NotificationManager::class.java)?.cancel(tag(callId), ID)
+/** "Not on this phone" from the heads-up: stops the ringing here, the call goes on elsewhere */
+class PhoneCallDismissReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    val callId = intent.getStringExtra(PhoneCallRing.EXTRA_CALL_ID) ?: return
+    if (PhoneCallRing.CALL_ID.matches(callId)) PhoneCallRing.stop(context, callId)
+  }
+}
+
+/**
+ * The call screen over the lock screen. It holds nothing of the app (no caller, no customer): only the two choices.
+ * "Answer in D-Phone" asks the user to unlock, then opens the app, which comes online and rings with the call;
+ * "Not on this phone" stops the ringing here. It is not exported: only the notification can start it.
+ */
+class IncomingCallActivity : Activity() {
+  private var callId: String? = null
+  private val handler = Handler(Looper.getMainLooper())
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+      setShowWhenLocked(true)
+      setTurnScreenOn(true)
+    } else {
+      @Suppress("DEPRECATION")
+      window.addFlags(
+        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
+      )
+    }
+    bind(intent)
+    setContentView(layout())
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    bind(intent)
+  }
+
+  override fun onDestroy() {
+    handler.removeCallbacksAndMessages(null)
+    if (current?.get() === this) current = null
+    super.onDestroy()
+  }
+
+  private fun bind(intent: Intent?) {
+    val id = intent?.getStringExtra(PhoneCallRing.EXTRA_CALL_ID)?.takeIf { PhoneCallRing.CALL_ID.matches(it) }
+    if (id == null) {
+      finish()
+      return
+    }
+    callId = id
+    current = WeakReference(this)
+    handler.removeCallbacksAndMessages(null)
+    // the notification is gone by then too
+    handler.postDelayed({ finish() }, PhoneCallRing.TIMEOUT_MS)
+  }
+
+  private fun answer() {
+    val open = {
+      startActivity(PhoneCallRing.openAppIntent(this))
+      finish()
+    }
+    val keyguard = getSystemService(KeyguardManager::class.java)
+    if (keyguard == null || !keyguard.isKeyguardLocked) {
+      open()
+      return
+    }
+    keyguard.requestDismissKeyguard(
+      this,
+      object : KeyguardManager.KeyguardDismissCallback() {
+        override fun onDismissSucceeded() = open()
+      },
+    )
+  }
+
+  private fun dismiss() {
+    callId?.let { PhoneCallRing.stop(this, it) }
+    finish()
+  }
+
+  private fun dp(value: Int) =
+    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+
+  /** the colors of the app's light theme (apps/dphone-mobile/src/palette.ts): bg, text, muted, accept, decline */
+  private fun layout(): LinearLayout {
+    val root = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER_HORIZONTAL
+      setBackgroundColor(Color.parseColor("#f4f7fb"))
+      setPadding(dp(24), dp(96), dp(24), dp(48))
+    }
+    root.addView(
+      TextView(this).apply {
+        text = getString(R.string.dphone_push_phone_call_title)
+        setTextColor(Color.parseColor("#0f172a"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+      },
+    )
+    root.addView(
+      TextView(this).apply {
+        text = getString(R.string.dphone_call_screen_body)
+        setTextColor(Color.parseColor("#475569"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+        gravity = Gravity.CENTER
+        setPadding(0, dp(12), 0, 0)
+      },
+      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
+    )
+    root.addView(
+      LinearLayout(this),
+      LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
+    )
+    root.addView(button(R.string.dphone_call_open, "#16a34a") { answer() }, buttonParams())
+    root.addView(button(R.string.dphone_call_dismiss, "#dc2626") { dismiss() }, buttonParams())
+    return root
+  }
+
+  private fun buttonParams() =
+    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply { topMargin = dp(12) }
+
+  private fun button(label: Int, color: String, onPress: () -> Unit) =
+    Button(this).apply {
+      text = getString(label)
+      isAllCaps = false
+      setTextColor(Color.WHITE)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+      background = GradientDrawable().apply {
+        setColor(Color.parseColor(color))
+        cornerRadius = dp(28).toFloat()
+      }
+      setOnClickListener { onPress() }
+    }
+
+  companion object {
+    private var current: WeakReference<IncomingCallActivity>? = null
+
+    /** the call ended or was answered elsewhere: the screen goes with the ringing */
+    fun finishFor(callId: String) {
+      val activity = current?.get() ?: return
+      if (activity.callId == callId) activity.runOnUiThread { activity.finish() }
+    }
   }
 }

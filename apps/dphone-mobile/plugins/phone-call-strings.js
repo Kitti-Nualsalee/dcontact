@@ -10,6 +10,9 @@ const KEYS = {
   dphone_push_phone_call_title: 'phoneCallTitle',
   dphone_push_phone_call_body: 'phoneCallBody',
   dphone_push_channel_name: 'channelName',
+  dphone_call_open: 'callOpen',
+  dphone_call_dismiss: 'callDismiss',
+  dphone_call_screen_body: 'callScreenBody',
 };
 
 function escape(value) {

@@ -3,9 +3,9 @@
  *
  * The push is a data message (apps/telephony/src/fcm-push.ts). `plugins/kotlin/PhoneCallRing.kt` subclasses the
  * expo-notifications messaging service (whose intent filter has priority -1, so this one wins) and, for a Phone call,
- * posts a call notification on its own ringtone channel and lights the screen: it rings on the lock screen, and the
- * app opens once the user taps it and unlocks. No full-screen intent: it would start the whole app (customers,
- * calls) behind or over the lock screen; a call screen of its own over the lock screen is a later round.
+ * posts a call notification on its own ringtone channel. On a locked or dark screen the full-screen intent shows
+ * IncomingCallActivity, a call screen of its own with no data of the app; "Answer in D-Phone" unlocks and opens the
+ * app. The app itself never shows over the lock screen: it holds customers and calls.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -18,14 +18,19 @@ const {
 
 const PACKAGE = 'app.dcontact.dphone';
 const SERVICE = '.PhoneCallMessagingService';
+const CALL_SCREEN = '.IncomingCallActivity';
+const DISMISS = '.PhoneCallDismissReceiver';
 // the version expo-notifications builds against: the service subclass needs the RemoteMessage type at compile time
 const FIREBASE_MESSAGING = "implementation 'com.google.firebase:firebase-messaging:25.0.1'";
 
 function withService(config) {
   return withAndroidManifest(config, (modConfig) => {
     const manifest = modConfig.modResults;
-    // the ringing call lights the screen for a few seconds (PhoneCallRing.wakeScreen)
-    AndroidConfig.Permissions.ensurePermissions(manifest, ['android.permission.WAKE_LOCK']);
+    // the call screen over the lock screen, and the screen lit when Android refuses the full-screen intent
+    AndroidConfig.Permissions.ensurePermissions(manifest, [
+      'android.permission.USE_FULL_SCREEN_INTENT',
+      'android.permission.WAKE_LOCK',
+    ]);
     const application = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
     application.service = (application.service ?? []).filter(
       (service) => service.$['android:name'] !== SERVICE,
@@ -36,6 +41,26 @@ function withService(config) {
         { action: [{ $: { 'android:name': 'com.google.firebase.MESSAGING_EVENT' } }] },
       ],
     });
+    // not exported: only the call notification starts the call screen and the "not on this phone" receiver
+    application.activity = (application.activity ?? []).filter(
+      (activity) => activity.$['android:name'] !== CALL_SCREEN,
+    );
+    application.activity.push({
+      $: {
+        'android:name': CALL_SCREEN,
+        'android:exported': 'false',
+        'android:excludeFromRecents': 'true',
+        // its own task: showing it never brings the app (with its data) to the front
+        'android:taskAffinity': '',
+        'android:launchMode': 'singleTask',
+        'android:screenOrientation': 'portrait',
+        'android:theme': '@android:style/Theme.Material.Light.NoActionBar',
+      },
+    });
+    application.receiver = (application.receiver ?? []).filter(
+      (receiver) => receiver.$['android:name'] !== DISMISS,
+    );
+    application.receiver.push({ $: { 'android:name': DISMISS, 'android:exported': 'false' } });
     return modConfig;
   });
 }
