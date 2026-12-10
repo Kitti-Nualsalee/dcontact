@@ -1,4 +1,5 @@
 import type { Prisma } from '@d-contact/db';
+import { keycloakIssuers } from './keycloak-issuers.js';
 import type { TenantConfigurationCaller } from './tenant-config-identity.js';
 
 /**
@@ -12,6 +13,8 @@ import type { TenantConfigurationCaller } from './tenant-config-identity.js';
  * - per tenant: the plan binding must grant `module_dphone_customer` (fail closed)
  * - the Agent has one identity binding, made for the Workspace client; the phone signs in as the same
  *   Keycloak user, so the binding is checked against the Workspace client instead
+ * - a phone that signs in over the internet gets a token from the same realm under another public host
+ *   (`KEYCLOAK_ADDITIONAL_ISSUERS`); the binding names the primary issuer, so the alias is checked as the primary
  */
 export const DPHONE_MOBILE_CLIENT_ID = 'dphone-mobile';
 export const MOBILE_CUSTOMER_ENTITLEMENT = 'module_dphone_customer';
@@ -27,8 +30,17 @@ export function c360WorkspaceClientId(env: NodeJS.ProcessEnv = process.env): str
   return env.C360_WORK_WORKSPACE_CLIENT_ID || 'agent-desktop';
 }
 
-export function c360BindingCaller(caller: TenantConfigurationCaller): TenantConfigurationCaller {
-  return isMobileCaller(caller) ? { ...caller, clientId: c360WorkspaceClientId() } : caller;
+export function c360BindingCaller(
+  caller: TenantConfigurationCaller,
+  env: NodeJS.ProcessEnv = process.env,
+): TenantConfigurationCaller {
+  if (!isMobileCaller(caller)) return caller;
+  const issuers = env.KEYCLOAK_ISSUER ? keycloakIssuers(env) : [];
+  return {
+    ...caller,
+    clientId: c360WorkspaceClientId(env),
+    issuer: issuers.indexOf(caller.issuer) > 0 ? issuers[0]! : caller.issuer,
+  };
 }
 
 export function mobileCustomerEntitled(

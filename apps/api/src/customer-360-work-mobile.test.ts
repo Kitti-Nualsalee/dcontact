@@ -47,3 +47,17 @@ test('the entitlement is off unless the plan says exactly true', () => {
   ])
     assert.equal(mobileCustomerEntitled(value as never), false);
 });
+
+test('a phone token of an additional issuer is checked against the primary-issuer binding', () => {
+  const env = {
+    KEYCLOAK_ISSUER: 'https://idp.test/realms/dcontact',
+    KEYCLOAK_ADDITIONAL_ISSUERS: 'https://phone.test/auth/realms/dcontact',
+  };
+  const phone = { ...caller('dphone-mobile'), issuer: 'https://phone.test/auth/realms/dcontact' };
+  assert.deepEqual(c360BindingCaller(phone, env), caller('agent-desktop'));
+  // only the phone client maps, and only an accepted alias
+  const desktop = { ...caller('agent-desktop'), issuer: 'https://phone.test/auth/realms/dcontact' };
+  assert.deepEqual(c360BindingCaller(desktop, env), desktop);
+  const stranger = { ...caller('dphone-mobile'), issuer: 'https://other.test/realms/dcontact' };
+  assert.equal(c360BindingCaller(stranger, env).issuer, 'https://other.test/realms/dcontact');
+});

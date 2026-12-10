@@ -50,6 +50,7 @@ owner เลือกแบบ ก 10 ธันวาคม 2569: มือถ�
 - identity binding ของ Agent ผูกกับ client ของ Workspace จึงตรวจกับ client นั้นแทน (`C360_WORK_WORKSPACE_CLIENT_ID` ค่าเริ่ม `agent-desktop`) ส่วน introspection ยังตรวจว่า token มาจาก `dphone-mobile` จริง
 - เปิดราย tenant: plan binding ต้องมี entitlement `module_dphone_customer: true` ไม่มีหรือเป็นค่าอื่น = ปิด ถ้าปิด แอปไม่แสดงข้อผิดพลาด
 - เกิดกับ API ที่เปิด Cus360 work แล้วเท่านั้น (`KEYCLOAK_C360_CLIENT_ID`/`SECRET`)
+- มือถือที่ลงชื่อผ่าน host สาธารณะอีกชื่อ (`KEYCLOAK_ADDITIONAL_ISSUERS` เช่น `phone.secodev.app` บน Solo) ได้ token ที่ issuer ต่างจาก binding ซึ่งเก็บ issuer หลัก จึงตรวจ binding ด้วย issuer หลักแทน (เฉพาะ `dphone-mobile`) ส่วน introspection ของ token นั้นไปที่ Keycloak ภายใน stack (`C360_WORK_KEYCLOAK_BACKCHANNEL_URL=http://keycloak:8080<realm path>`) พร้อม `X-Forwarded-Host` ของ host นั้น เพราะ Keycloak ถือว่า token active เฉพาะใต้ host ที่ออก ถ้าไม่ตั้งค่า token ของ issuer นั้นใช้ Cus360 ไม่ได้
 
 ## ยังไม่ได้ทำ (รอบถัดไป)
 

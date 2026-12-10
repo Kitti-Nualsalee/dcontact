@@ -38,27 +38,57 @@ export class C360WorkAuthError extends Error {
   }
 }
 export interface C360TokenIntrospector {
-  introspect(accessToken: string): Promise<Record<string, unknown>>;
+  /** `issuer` = the issuer the verified token carries; unset = the primary issuer */
+  introspect(accessToken: string, issuer?: string): Promise<Record<string, unknown>>;
 }
 /** uses a confidential backend to send the exact access token within the deadline without caching the active result */
 export class KeycloakC360TokenIntrospector implements C360TokenIntrospector {
   private readonly endpoint: URL;
+  private readonly forwarded: Record<string, string> = {};
   constructor(
     private readonly options: {
       issuer: string;
       clientId: string;
       clientSecret: string;
+      /**
+       * #1115: reach Keycloak inside the stack (`http://keycloak:8080<realm path>`) and name the issuer's public host
+       * in X-Forwarded-*, because Keycloak takes its hostname from the request and only finds a token active under
+       * the host that issued it. Used for an issuer whose public host does not serve introspection (the phone host)
+       */
+      backchannelUrl?: string;
       timeoutMs?: number;
       fetch?: typeof fetch;
     },
   ) {
+    const issuer = new URL(options.issuer);
+    const realmPath = issuer.pathname.replace(/\/$/, '');
+    if (options.backchannelUrl !== undefined) {
+      if (
+        issuer.protocol !== 'https:' ||
+        issuer.username ||
+        issuer.password ||
+        issuer.search ||
+        issuer.hash ||
+        !/^\/(?:auth\/)?realms\/[A-Za-z0-9._-]+$/.test(realmPath) ||
+        options.backchannelUrl !== `http://keycloak:8080${realmPath}`
+      )
+        throw new Error(
+          'Cus360 introspection backchannel must be http://keycloak:8080 of the same realm',
+        );
+      this.forwarded = {
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': issuer.host,
+        'x-forwarded-port': issuer.port || '443',
+      };
+    }
     this.endpoint = new URL(
-      `${options.issuer.replace(/\/$/, '')}/protocol/openid-connect/token/introspect`,
+      `${(options.backchannelUrl ?? options.issuer).replace(/\/$/, '')}/protocol/openid-connect/token/introspect`,
     );
     if (
       !options.clientId ||
       !options.clientSecret ||
-      (this.endpoint.protocol !== 'https:' &&
+      (options.backchannelUrl === undefined &&
+        this.endpoint.protocol !== 'https:' &&
         !['localhost', '127.0.0.1', '[::1]'].includes(this.endpoint.hostname))
     )
       throw new Error('Cus360 introspection requires confidential client and trusted HTTPS issuer');
@@ -70,6 +100,7 @@ export class KeycloakC360TokenIntrospector implements C360TokenIntrospector {
         redirect: 'error',
         signal: AbortSignal.timeout(Math.min(this.options.timeoutMs ?? 2_000, 2_000)),
         headers: {
+          ...this.forwarded,
           'content-type': 'application/x-www-form-urlencoded',
           accept: 'application/json',
         },
@@ -88,6 +119,25 @@ export class KeycloakC360TokenIntrospector implements C360TokenIntrospector {
     } catch {
       throw new C360WorkAuthError(503, 'WORK_IDENTITY_UNAVAILABLE', true);
     }
+  }
+}
+
+/**
+ * #1115: one introspector per accepted issuer (`KEYCLOAK_ISSUER` first, then `KEYCLOAK_ADDITIONAL_ISSUERS`). A token
+ * whose issuer has no introspector is refused, so an alias without a backchannel stays as before: no Cus360
+ */
+export class IssuerRoutedC360TokenIntrospector implements C360TokenIntrospector {
+  constructor(
+    private readonly primaryIssuer: string,
+    private readonly byIssuer: ReadonlyMap<string, C360TokenIntrospector>,
+  ) {
+    if (!byIssuer.has(primaryIssuer))
+      throw new Error('Cus360 introspection needs the primary issuer');
+  }
+  async introspect(accessToken: string, issuer?: string): Promise<Record<string, unknown>> {
+    const introspector = this.byIssuer.get(issuer ?? this.primaryIssuer);
+    if (!introspector) throw new C360WorkAuthError(401, 'WORK_REAUTH_REQUIRED');
+    return introspector.introspect(accessToken);
   }
 }
 
@@ -240,7 +290,7 @@ export class C360WorkAuthService implements WorkspaceMutationAuthAuthority {
     identity: Awaited<ReturnType<C360WorkAuthService['verified']>>,
     started: Date,
   ) {
-    const result = await this.introspector.introspect(accessToken);
+    const result = await this.introspector.introspect(accessToken, identity.issuer);
     if (result.active !== true) throw denied();
     for (const [name, expected] of [
       ['iss', identity.issuer],

@@ -120,6 +120,18 @@
 		}
 	}
 
+	# #1115: the customer of the Agent's own call, read only (the API also checks the tenant entitlement and the
+	# phone's lease); no other Cus360 route from the internet
+	@callCustomer {
+		method GET
+		path_regexp ^/api/v1/customer-360/work/[0-9a-fA-F-]{36}/customer$
+	}
+	handle @callCustomer {
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
+	}
+
 	# SIP over WSS: nginx on the voice VM holds the *.osd.co.th certificate and forwards /sip-ws to FreeSWITCH
 	handle /sip-ws {
 		reverse_proxy https://{$SOLO_VOICE_IP}:443 {
