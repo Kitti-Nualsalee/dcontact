@@ -58,7 +58,8 @@ object PhoneCallRing {
   const val EXTRA_CALL_ID = "app.dcontact.dphone.CALL_ID"
   val CALL_ID = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
   /** one notification per call: the end of one call never silences another */
-  private fun tag(callId: String) = "phone-call:$callId"
+  private const val TAG_PREFIX = "phone-call:"
+  private fun tag(callId: String) = "$TAG_PREFIX$callId"
   private const val ID = 1112
   /** Telephony stops the ringing with ENDED_PUSH_TYPE; this is the fallback when that push is lost */
   const val TIMEOUT_MS = 60_000L
@@ -97,8 +98,7 @@ object PhoneCallRing {
       context,
       requestCode,
       Intent(context, IncomingCallActivity::class.java)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
-        .putExtra(EXTRA_CALL_ID, callId),
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
       immutable,
     )
     val dismiss = PendingIntent.getBroadcast(
@@ -139,8 +139,16 @@ object PhoneCallRing {
   /** stops this phone ringing for the call; the call itself goes on ringing the user's other devices */
   fun stop(context: Context, callId: String) {
     context.getSystemService(NotificationManager::class.java)?.cancel(tag(callId), ID)
-    IncomingCallActivity.finishFor(callId)
+    IncomingCallActivity.refresh()
   }
+
+  /** the calls still ringing on this phone: their notifications are the one record (timeout, end push, dismiss) */
+  fun ringingCalls(context: Context): List<String> =
+    context.getSystemService(NotificationManager::class.java)
+      ?.activeNotifications
+      ?.filter { it.id == ID && it.tag?.startsWith(TAG_PREFIX) == true }
+      ?.map { it.tag.removePrefix(TAG_PREFIX) }
+      .orEmpty()
 
   fun openAppIntent(context: Context): Intent =
     Intent(context, MainActivity::class.java)
@@ -176,8 +184,13 @@ class PhoneCallDismissReceiver : BroadcastReceiver() {
  * "Not on this phone" stops the ringing here. It is not exported: only the notification can start it.
  */
 class IncomingCallActivity : Activity() {
-  private var callId: String? = null
   private val handler = Handler(Looper.getMainLooper())
+  private val check = object : Runnable {
+    override fun run() {
+      if (finishIfSilent()) return
+      handler.postDelayed(this, CHECK_MS)
+    }
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -190,13 +203,23 @@ class IncomingCallActivity : Activity() {
         WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
       )
     }
-    bind(intent)
+    current = WeakReference(this)
     setContentView(layout())
   }
 
-  override fun onNewIntent(intent: Intent) {
-    super.onNewIntent(intent)
-    bind(intent)
+  /**
+   * The screen stays while any call rings here, and it reads that from the notifications every time it shows:
+   * an end push that came before the screen, a timeout during deep sleep or a second call all settle on resume.
+   */
+  override fun onResume() {
+    super.onResume()
+    handler.removeCallbacks(check)
+    check.run()
+  }
+
+  override fun onPause() {
+    handler.removeCallbacks(check)
+    super.onPause()
   }
 
   override fun onDestroy() {
@@ -205,26 +228,22 @@ class IncomingCallActivity : Activity() {
     super.onDestroy()
   }
 
-  private fun bind(intent: Intent?) {
-    val id = intent?.getStringExtra(PhoneCallRing.EXTRA_CALL_ID)?.takeIf { PhoneCallRing.CALL_ID.matches(it) }
-    if (id == null) {
-      finish()
-      return
-    }
-    callId = id
-    current = WeakReference(this)
-    handler.removeCallbacksAndMessages(null)
-    // the notification is gone by then too
-    handler.postDelayed({ finish() }, PhoneCallRing.TIMEOUT_MS)
+  private fun finishIfSilent(): Boolean {
+    if (PhoneCallRing.ringingCalls(this).isNotEmpty()) return false
+    finish()
+    return true
   }
 
   private fun answer() {
-    val open = {
+    val open = open@{
+      // the call ended while the user unlocked: no app to open for it
+      if (isFinishing || isDestroyed) return@open
       startActivity(PhoneCallRing.openAppIntent(this))
       finish()
     }
     val keyguard = getSystemService(KeyguardManager::class.java)
-    if (keyguard == null || !keyguard.isKeyguardLocked) {
+    if (keyguard == null || !keyguard.isKeyguardLocked || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      // before Android 8 the app opens behind the lock screen (it never shows over it) and the user unlocks to it
       open()
       return
     }
@@ -236,8 +255,9 @@ class IncomingCallActivity : Activity() {
     )
   }
 
+  /** "Not on this phone" stops every call ringing here: the screen stands for all of them */
   private fun dismiss() {
-    callId?.let { PhoneCallRing.stop(this, it) }
+    PhoneCallRing.ringingCalls(this).forEach { PhoneCallRing.stop(this, it) }
     finish()
   }
 
@@ -281,12 +301,17 @@ class IncomingCallActivity : Activity() {
   }
 
   private fun buttonParams() =
-    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply { topMargin = dp(12) }
+    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+      topMargin = dp(12)
+    }
 
   private fun button(label: Int, color: String, onPress: () -> Unit) =
     Button(this).apply {
       text = getString(label)
       isAllCaps = false
+      // grows with the user's font size
+      minHeight = dp(56)
+      setPadding(dp(16), dp(12), dp(16), dp(12))
       setTextColor(Color.WHITE)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
       background = GradientDrawable().apply {
@@ -297,12 +322,13 @@ class IncomingCallActivity : Activity() {
     }
 
   companion object {
-    private var current: WeakReference<IncomingCallActivity>? = null
+    private const val CHECK_MS = 1_000L
+    @Volatile private var current: WeakReference<IncomingCallActivity>? = null
 
-    /** the call ended or was answered elsewhere: the screen goes with the ringing */
-    fun finishFor(callId: String) {
+    /** a call ended or was answered elsewhere: the screen goes once no call rings here */
+    fun refresh() {
       val activity = current?.get() ?: return
-      if (activity.callId == callId) activity.runOnUiThread { activity.finish() }
+      activity.runOnUiThread { if (!activity.isFinishing) activity.finishIfSilent() }
     }
   }
 }
