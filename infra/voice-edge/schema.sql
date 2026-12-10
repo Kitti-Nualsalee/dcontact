@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS number (
   tenant_domain text NOT NULL REFERENCES tenant_edge (tenant_domain),
   trunk_id text NOT NULL REFERENCES trunk (id),
   -- an internal DID that FreeSWITCH parks for the Router (context pstn accepts 2000 direct queue and 2001 IVR)
+  -- #1112: 3000-3999 is a Phone number; Telephony rings the user of that code in the app's phone_inbound_routes
   route_to text NOT NULL CHECK (route_to ~ '^[0-9]{3,10}$'),
   enabled boolean NOT NULL DEFAULT true
 );

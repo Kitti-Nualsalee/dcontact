@@ -15,7 +15,7 @@ export type StatusChoice =
     };
 export type PrepStep = 'lease' | 'mic' | 'phone' | 'ready';
 export type PrepStatus = 'wait' | 'run' | 'done' | 'fail';
-export type PrepFailure = 'lease' | 'mic' | 'phone' | 'ready';
+export type PrepFailure = 'lease' | 'mic' | 'phone' | 'ready' | 'phoneCall';
 
 const LAST_CHOICE_KEY = 'dcontact.workspace.lastStatus';
 const PREP_STEPS: PrepStep[] = ['lease', 'mic', 'phone', 'ready'];
