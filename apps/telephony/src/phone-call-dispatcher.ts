@@ -13,6 +13,7 @@ import { createHmac } from 'node:crypto';
 import { Prisma, withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
 import { isOutboundCallerId, outboundNumberDecision } from '@d-contact/shared';
 import { AGENT_RINGBACK, type ManagedVoiceEslTransport } from './managed-voice-adapter.js';
+import { phoneDeviceTargets } from './phone-devices.js';
 
 /** how long an ALLOW decision stays usable; the same value as Contact Governance's PHONE_DECISION_TTL_MS */
 export const PHONE_DECISION_TTL_MS = 60_000;
@@ -143,7 +144,7 @@ export function phoneOriginateCommand(input: {
       .map(([name, value]) => `${name}=${value}`)
       .join(',')}${close}`;
   return (
-    `bgapi originate ${variables(deviceLeg, '{', '}')}user/${call.extension}@${sipDomain} ` +
+    `bgapi originate ${variables(deviceLeg, '{', '}')}${phoneDeviceTargets(call.extension, sipDomain)} ` +
     `&bridge(${variables(remoteLeg, '[', ']')}${input.dialTemplate.replace('{number}', call.destination)})`
   );
 }

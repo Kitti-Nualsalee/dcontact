@@ -8022,6 +8022,25 @@ model PhoneCall {
 
 /// #1112 Phone step 3: a Phone number (route code 3000-3999 from the voice edge) rings this user. Set by the
 /// platform operator; the application reads its own tenant's rows only
+/// #1112 (ADR-040 option B): the Phone line SIP identity of one D-Phone, usable without a work-session lease while
+/// the device is connected. Revoked by UPDATE, never deleted
+model PhoneLineCredential {
+  tenantId        String    @map("tenant_id") @db.Uuid
+  deviceId        String    @map("device_id") @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  sipUsername     String    @map("sip_username")
+  sipDomain       String    @map("sip_domain")
+  telephonyNodeId String    @map("telephony_node_id")
+  a1Hash          String    @map("a1_hash")
+  issuedAt        DateTime  @map("issued_at") @db.Timestamptz(3)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  @@id([tenantId, deviceId])
+  @@unique([sipDomain, sipUsername], map: "phone_line_credentials_username_key")
+  @@index([tenantId, userId], map: "phone_line_credentials_user_idx")
+  @@map("phone_line_credentials")
+}
+
 model PhoneInboundRoute {
   tenantId         String   @map("tenant_id") @db.Uuid
   routeCode        String   @map("route_code")

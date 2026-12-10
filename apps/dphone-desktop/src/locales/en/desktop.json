@@ -102,7 +102,8 @@
       "notReady": "Not ready for calls",
       "ready": "Ready for calls",
       "ringing": "Incoming call",
-      "active": "On a call"
+      "active": "On a call",
+      "phoneLine": "Ready for Phone calls"
     },
     "show": "Open D-Phone",
     "accept": "Answer",
@@ -132,13 +133,15 @@
     "NOT_ATTACHED": "This phone is not selected",
     "SIP_FAILED": "Can't connect the phone line",
     "SIP": "Connecting the phone line",
-    "READY": "Ready for calls"
+    "READY": "Ready for calls",
+    "PHONE_LINE": "Ready for Phone calls"
   },
   "hint": {
     "CONNECTING": "D‑Phone connects by itself",
     "NOT_ATTACHED": "Select \"{{label}}\" under My D‑Phone in Workspace",
     "SIP_FAILED": "D‑Phone will retry",
-    "READY": "Calls ring on this computer"
+    "READY": "Calls ring on this computer",
+    "PHONE_LINE": "Calls to your Phone number ring here. For customer work, select \"{{label}}\" under My D‑Phone in Workspace"
   },
   "nav": {
     "label": "Main menu",

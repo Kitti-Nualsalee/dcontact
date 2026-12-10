@@ -181,6 +181,7 @@ function Home(props: { device: Device; snapshot: DeviceSnapshot; deviceLabel: st
   } else if (
     state === 'CONNECTING' ||
     state === 'NOT_ATTACHED' ||
+    state === 'PHONE_LINE' ||
     state === 'SIP_FAILED' ||
     state === 'READY'
   ) {

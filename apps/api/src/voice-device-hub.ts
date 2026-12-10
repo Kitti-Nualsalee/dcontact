@@ -26,6 +26,7 @@ import {
   type DeviceToHub,
   type HubToDevice,
 } from '@d-contact/device-protocol';
+import { PHONE_ROLE } from './phone-api.js';
 import {
   VoiceDeviceError,
   type VoiceDeviceActor,
@@ -123,6 +124,8 @@ interface Connection {
   attachedLeaseId: string | null;
   correlationId: string;
   lastCredentialsAt: number;
+  /** #1112: the user had `phone.use` at sign-in, so the device holds the Phone line while not on a lease */
+  phoneLine: boolean;
 }
 
 export interface VoiceDeviceHubDiagnostic {
@@ -386,7 +389,9 @@ export class VoiceDeviceHub {
       this.reject(socket, 'INVALID_AUTH', DEVICE_CLOSE.INVALID_AUTH);
       return;
     }
-    if (!identity.roles.includes('agent')) {
+    // #1112 (ADR-040 option B): a Phone user who is not an Agent connects for the Phone line only
+    const phoneLine = identity.roles.includes(PHONE_ROLE);
+    if (!identity.roles.includes('agent') && !phoneLine) {
       this.reject(socket, 'AGENT_ROLE_REQUIRED', DEVICE_CLOSE.FORBIDDEN, identity.tenantId);
       return;
     }
@@ -406,6 +411,7 @@ export class VoiceDeviceHub {
         capabilities: hello.capabilities,
         connectionId,
         correlationId,
+        phoneLine,
       });
     } catch (error) {
       if (!(error instanceof VoiceDeviceError)) throw error;
@@ -446,6 +452,7 @@ export class VoiceDeviceHub {
       attachedLeaseId: registered.attachedLeaseId,
       correlationId,
       lastCredentialsAt: 0,
+      phoneLine,
     };
     this.connections.set(registered.deviceId, connection);
     this.send(socket, {
@@ -454,6 +461,7 @@ export class VoiceDeviceHub {
       deviceId: registered.deviceId,
       heartbeatIntervalMs: DEVICE_HEARTBEAT_INTERVAL_MS,
       attachedLeaseId: registered.attachedLeaseId,
+      phoneLine,
     });
     this.diagnose({ event: 'voice_device.connected', tenantId: actor.tenantId, kind: hello.kind });
     this.options.changed?.(actor);
@@ -478,7 +486,9 @@ export class VoiceDeviceHub {
         if (
           identity.tenantId !== connection.actor.tenantId ||
           identity.userId !== connection.actor.userId ||
-          !identity.roles.includes('agent')
+          (!identity.roles.includes('agent') && !identity.roles.includes(PHONE_ROLE)) ||
+          // a Phone line ends when `phone.use` is taken away: the device signs in again without it
+          (connection.phoneLine && !identity.roles.includes(PHONE_ROLE))
         ) {
           this.reject(connection.socket, 'IDENTITY_CHANGED', DEVICE_CLOSE.FORBIDDEN);
           return;
@@ -518,7 +528,9 @@ export class VoiceDeviceHub {
         }
         connection.lastCredentialsAt = now;
         try {
-          const lease = await this.store.issueCredentials(connection.actor, connection.deviceId);
+          const lease = await this.store.issueCredentials(connection.actor, connection.deviceId, {
+            phoneLine: connection.phoneLine,
+          });
           this.send(connection.socket, { type: 'credentials', requestId: frame.requestId, lease });
         } catch (error) {
           const code = error instanceof VoiceDeviceError ? error.code : 'CREDENTIALS_UNAVAILABLE';

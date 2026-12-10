@@ -18,6 +18,7 @@ import {
   type PrismaClient,
 } from '@d-contact/db';
 import { AGENT_RINGBACK, type ManagedVoiceEslTransport } from './managed-voice-adapter.js';
+import { phoneDeviceTargets } from './phone-devices.js';
 
 export const PHONE_INBOUND_VARIABLE = 'variable_dcontact_phone_inbound' as const;
 const ROUTE_CODE = /^3[0-9]{3}$/;
@@ -145,7 +146,7 @@ export function phoneInboundOriginateCommand(input: {
   };
   return `bgapi originate {${Object.entries(variables)
     .map(([name, value]) => `${name}=${value}`)
-    .join(',')}}user/${input.extension}@${input.sipDomain} &park()`;
+    .join(',')}}${phoneDeviceTargets(input.extension, input.sipDomain)} &park()`;
 }
 
 export interface PhoneInboundOptions {

@@ -587,3 +587,66 @@ test('SIP lost while ringing stops the ringing', async () => {
     await hub.stop();
   }
 });
+
+test('#1112 Phone line: without a lease the device registers the Phone line, switches to a lease and back', async () => {
+  const hub = await FakeHub.start();
+  const sip = new FakeSip();
+  const device = client(hub.url, sip);
+  try {
+    device.start();
+    await hub.waitFor(is('hello'));
+    const deviceId = randomUUID();
+    hub.send({
+      type: 'welcome',
+      protocol: { major: DEVICE_PROTOCOL_MAJOR, minor: DEVICE_PROTOCOL_MINOR },
+      deviceId,
+      heartbeatIntervalMs: 1000,
+      attachedLeaseId: null,
+      phoneLine: true,
+    });
+    const first = await hub.waitFor(is('credentials.request'));
+    // the Hub answers the Phone line with the device id in place of a lease id
+    hub.send({ type: 'credentials', requestId: first.requestId, lease: lease(deviceId) });
+    await until(() => device.snapshot().sip === 'REGISTERED');
+    assert.deepEqual(sip.calls, [`configure:${deviceId}`, 'register']);
+    assert.equal(device.snapshot().attached, false);
+
+    const leaseId = randomUUID();
+    const seen = hub.frames.length;
+    hub.send({ type: 'attached', leaseId });
+    const second = await hub.waitFor(is('credentials.request'), 3000, seen);
+    hub.send({ type: 'credentials', requestId: second.requestId, lease: lease(leaseId) });
+    await until(
+      () => sip.calls.includes(`configure:${leaseId}`) && sip.calls.at(-1) === 'register',
+    );
+    assert.deepEqual(sip.calls.slice(2), ['unregister', `configure:${leaseId}`, 'register']);
+
+    const back = hub.frames.length;
+    hub.send({ type: 'detached', reason: 'released' });
+    const third = await hub.waitFor(is('credentials.request'), 3000, back);
+    hub.send({ type: 'credentials', requestId: third.requestId, lease: lease(deviceId) });
+    await until(() => sip.calls.filter((call) => call === `configure:${deviceId}`).length === 2);
+    await until(() => device.snapshot().sip === 'REGISTERED');
+    assert.equal(device.snapshot().attached, false);
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});
+
+test('#1112 Phone line: a Hub that does not offer it leaves the device unregistered without a lease', async () => {
+  const hub = await FakeHub.start();
+  const sip = new FakeSip();
+  const device = client(hub.url, sip);
+  try {
+    device.start();
+    await welcomed(hub);
+    await until(() => device.snapshot().connection === 'ONLINE');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(hub.frames.filter(is('credentials.request')).length, 0);
+    assert.equal(device.snapshot().sip, 'UNREGISTERED');
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});

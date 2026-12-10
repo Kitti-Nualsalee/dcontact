@@ -7,8 +7,12 @@
  */
 
 export const DEVICE_PROTOCOL_MAJOR = 1;
-/** 1.1 (#1113): the `dtmf-info` capability */
-export const DEVICE_PROTOCOL_MINOR = 1;
+/**
+ * 1.1 (#1113): the `dtmf-info` capability
+ * 1.2 (#1112): `welcome.phoneLine` — while not attached to a lease the device asks for credentials anyway and
+ *   registers the user's Phone line (ADR-040 option B); a 1.1 device ignores the field and stays unregistered
+ */
+export const DEVICE_PROTOCOL_MINOR = 2;
 export const DEVICE_SOCKET_PATH = '/api/v1/voice-devices/socket';
 
 /** A device that sends nothing for this long is treated as lost (the Hub closes with HEARTBEAT_TIMEOUT). */
@@ -96,6 +100,8 @@ export type HubToDevice =
       deviceId: string;
       heartbeatIntervalMs: number;
       attachedLeaseId: string | null;
+      /** #1112 (1.2): the device holds the user's Phone line while it is not attached to a lease */
+      phoneLine?: boolean;
     }
   | { type: 'attached'; leaseId: string }
   | { type: 'detached'; reason: 'released' | 'switched' | 'lease_closed' | 'revoked' }
@@ -289,13 +295,14 @@ export function parseHubMessage(raw: unknown): HubToDevice | undefined {
   switch (value.type) {
     case 'welcome': {
       const protocol = protocolVersion(value.protocol);
-      const { deviceId, heartbeatIntervalMs, attachedLeaseId } = value;
+      const { deviceId, heartbeatIntervalMs, attachedLeaseId, phoneLine } = value;
       if (
         !protocol ||
         !uuid(deviceId) ||
         !Number.isSafeInteger(heartbeatIntervalMs) ||
         (heartbeatIntervalMs as number) < 1000 ||
-        (attachedLeaseId !== null && !uuid(attachedLeaseId))
+        (attachedLeaseId !== null && !uuid(attachedLeaseId)) ||
+        (phoneLine !== undefined && typeof phoneLine !== 'boolean')
       )
         return;
       return {
@@ -304,6 +311,7 @@ export function parseHubMessage(raw: unknown): HubToDevice | undefined {
         deviceId,
         heartbeatIntervalMs: heartbeatIntervalMs as number,
         attachedLeaseId: attachedLeaseId as string | null,
+        ...(phoneLine === true ? { phoneLine: true } : {}),
       };
     }
     case 'attached':

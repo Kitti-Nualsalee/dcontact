@@ -8,6 +8,8 @@ export type Readiness =
   | 'MIC'
   | 'CHECKING_MIC'
   | 'NOT_ATTACHED'
+  /** #1112: not selected for customer work, but the Phone line is registered: Phone calls ring here */
+  | 'PHONE_LINE'
   | 'SIP_FAILED'
   | 'SIP'
   | 'READY';
@@ -18,7 +20,10 @@ export function readiness(state: State): Readiness {
   if (state.connection === 'STOPPED') return 'STOPPED';
   if (state.connection !== 'ONLINE') return 'CONNECTING';
   if (state.microphone === 'DENIED' || state.microphone === 'MISSING') return 'MIC';
-  if (!state.attached) return 'NOT_ATTACHED';
+  if (!state.attached)
+    return state.sip === 'REGISTERED' && state.microphone === 'READY'
+      ? 'PHONE_LINE'
+      : 'NOT_ATTACHED';
   if (state.sip === 'FAILED') return 'SIP_FAILED';
   if (state.sip !== 'REGISTERED') return 'SIP';
   if (state.microphone !== 'READY') return 'CHECKING_MIC';
@@ -26,7 +31,7 @@ export function readiness(state: State): Readiness {
 }
 
 export function readinessTone(value: Readiness): Tone {
-  if (value === 'READY') return 'ok';
+  if (value === 'READY' || value === 'PHONE_LINE') return 'ok';
   return value === 'STOPPED' || value === 'MIC' || value === 'SIP_FAILED' ? 'bad' : 'warn';
 }
 

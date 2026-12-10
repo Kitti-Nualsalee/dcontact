@@ -31,8 +31,9 @@ class FakeStore {
 
   async register(
     actor: { userId: string },
-    input: { deviceId?: string; kind: string; connectionId: string },
+    input: { deviceId?: string; kind: string; connectionId: string; phoneLine?: boolean },
   ) {
+    this.registerOptions.push(input.phoneLine);
     if (input.deviceId) {
       const known = this.devices.get(input.deviceId);
       if (!known || known.userId !== actor.userId) throw new VoiceDeviceError('DEVICE_UNKNOWN');
@@ -59,7 +60,10 @@ class FakeStore {
     this.disconnects.push(deviceId);
     return true;
   }
-  async issueCredentials(_actor: unknown, deviceId: string) {
+  credentialOptions: unknown[] = [];
+  registerOptions: unknown[] = [];
+  async issueCredentials(_actor: unknown, deviceId: string, options?: unknown) {
+    this.credentialOptions.push(options);
     if (this.devices.get(deviceId)?.kind === 'simulator')
       throw new VoiceDeviceError('SIMULATOR_NO_SIP');
     return {
@@ -306,3 +310,49 @@ async function waitFor(condition: () => boolean, timeoutMs = 3_000) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
+
+test('#1112 Phone line: a phone.use user who is not an Agent connects, is told so and asks for the Phone line', async (t) => {
+  const store = new FakeStore();
+  const { url } = await hubServer(t, store, new InMemoryDeviceHubBus());
+  const socket = new WebSocket(url);
+  const received: HubToDevice[] = [];
+  socket.on('message', (data) => {
+    const message = parseHubMessage(data.toString());
+    if (message) received.push(message);
+  });
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+  socket.send(JSON.stringify(hello(`${AGENT}|phone.use`)));
+  await waitFor(() => received.some((message) => message.type === 'welcome'));
+  const welcome = received.find((message) => message.type === 'welcome');
+  assert.equal(welcome?.type === 'welcome' && welcome.phoneLine, true);
+  assert.deepEqual(store.registerOptions, [true]);
+  socket.send(JSON.stringify({ type: 'credentials.request', requestId: randomUUID() }));
+  await waitFor(() => received.some((message) => message.type === 'credentials'));
+  assert.deepEqual(store.credentialOptions, [{ phoneLine: true }]);
+
+  // losing phone.use ends the Phone line: the device must sign in again
+  socket.send(JSON.stringify({ type: 'auth.refresh', accessToken: `${AGENT}|agent` }));
+  const [code] = (await once(socket, 'close')) as [number];
+  assert.equal(code, DEVICE_CLOSE.FORBIDDEN);
+});
+
+test('#1112 Phone line: an Agent without phone.use gets no Phone line', async (t) => {
+  const store = new FakeStore();
+  const { url } = await hubServer(t, store, new InMemoryDeviceHubBus());
+  const socket = new WebSocket(url);
+  const received: HubToDevice[] = [];
+  socket.on('message', (data) => {
+    const message = parseHubMessage(data.toString());
+    if (message) received.push(message);
+  });
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+  socket.send(JSON.stringify(hello(AGENT)));
+  await waitFor(() => received.some((message) => message.type === 'welcome'));
+  const welcome = received.find((message) => message.type === 'welcome');
+  assert.equal(welcome?.type === 'welcome' && welcome.phoneLine, undefined);
+  socket.send(JSON.stringify({ type: 'credentials.request', requestId: randomUUID() }));
+  await waitFor(() => received.some((message) => message.type === 'credentials'));
+  assert.deepEqual(store.credentialOptions, [{ phoneLine: false }]);
+});
