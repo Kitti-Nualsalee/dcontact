@@ -288,6 +288,8 @@ const TABS: { id: Tab; icon: IconName }[] = [
 
 function BottomNav(props: {
   tab: Tab;
+  /** a Phone-only user (#1112) has no customer work tab */
+  agent: boolean;
   onTab(tab: Tab): void;
   badges: Partial<Record<Tab, number>>;
 }) {
@@ -306,7 +308,7 @@ function BottomNav(props: {
         backgroundColor: c.nav,
       }}
     >
-      {TABS.map((item) => {
+      {TABS.filter((item) => props.agent || item.id !== 'work').map((item) => {
         const selected = item.id === props.tab;
         const badge = props.badges[item.id] ?? 0;
         const label = t(`tabs.${item.id}`);
@@ -418,6 +420,7 @@ function Phone(props: {
   const [seenAt, setSeenAt] = useState(() => Date.now());
   // taking work on this phone (#1115): the lease, this phone as its voice device, state and wrap-up
   const work = useWork({
+    enabled: user.agent,
     apiUrl: setup.apiUrl,
     session,
     device: snapshot,
@@ -426,7 +429,11 @@ function Phone(props: {
       save: (leaseId) => storage.saveLastLease(setup.apiUrl, user.username, leaseId),
     },
   });
-  const tasks = useTasks({ apiUrl: setup.apiUrl, session, active: tab === 'work' });
+  const tasks = useTasks({
+    apiUrl: setup.apiUrl,
+    session,
+    active: user.agent && tab === 'work',
+  });
   // calling rings this phone first: it must hold the work, be available and have nothing in hand
   const dialBlock: DialBlock =
     work.lease.phase !== 'held'
@@ -735,10 +742,11 @@ function Phone(props: {
         key={tab}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 14 }}
       >
-        {tab === 'home' ? <WorkCard work={work} /> : null}
+        {tab === 'home' && user.agent ? <WorkCard work={work} /> : null}
         {tab === 'home' ? (
           <HomeTab
             workingHere={work.lease.phase === 'held'}
+            agent={user.agent}
             snapshot={snapshot}
             deviceLabel={DEVICE_LABEL}
             log={log}
@@ -754,7 +762,7 @@ function Phone(props: {
           <EmptyState icon="chat" title={t('chat.title')} body={t('chat.body')} />
         ) : null}
         {tab === 'phone' ? <PhoneTab log={log} /> : null}
-        {tab === 'work' ? <WorkTab tasks={tasks} block={dialBlock} /> : null}
+        {tab === 'work' && user.agent ? <WorkTab tasks={tasks} block={dialBlock} /> : null}
         {tab === 'settings' ? (
           <SettingsTab
             user={user}
@@ -771,7 +779,12 @@ function Phone(props: {
           />
         ) : null}
       </ScrollView>
-      <BottomNav tab={tab} onTab={openTab} badges={{ phone: tab === 'phone' ? 0 : missed }} />
+      <BottomNav
+        tab={tab}
+        agent={user.agent}
+        onTab={openTab}
+        badges={{ phone: tab === 'phone' ? 0 : missed }}
+      />
     </View>
   );
 }

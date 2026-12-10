@@ -57,7 +57,8 @@
   "attach": {
     "label": "Audio device in Workspace",
     "attached": "This device is the active audio device",
-    "notAttached": "This phone is not taking calls yet. Start work on this phone above, or select \"{{label}}\" in My D-Phone in Workspace."
+    "notAttached": "This phone is not taking calls yet. Start work on this phone above, or select \"{{label}}\" in My D-Phone in Workspace.",
+    "phoneLine": "Not taking customer work. This phone takes calls to your Phone number."
   },
   "sip": {
     "label": "Phone line",
@@ -166,7 +167,10 @@
     "average": "Average talk",
     "missed": "Missed",
     "device": "Device status",
-    "readyHintHere": "The phone line of this phone is registered"
+    "readyHintHere": "The phone line of this phone is registered",
+    "phoneLine": "Ready for Phone calls",
+    "phoneLineHint": "Calls to your Phone number ring this phone while the app is open. For customer work, start work above.",
+    "phoneLineHintOnly": "Calls to your Phone number ring this phone while the app is open."
   },
   "chat": {
     "title": "Internal chat is not on the phone yet",

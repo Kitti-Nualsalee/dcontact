@@ -50,13 +50,15 @@ export interface Work {
 }
 
 export function useWork(props: {
+  /** false for a Phone-only user (#1112): no work session, no Agent state */
+  enabled: boolean;
   apiUrl: string;
   session: MobileSession;
   device: DeviceSnapshot | undefined;
   /** where this phone remembers the lease it held, so a restart does not call it "another D-Phone" */
   ownLease: { load(): Promise<string | null>; save(leaseId: string | null): void };
 }): Work {
-  const { apiUrl, session, device, ownLease } = props;
+  const { enabled, apiUrl, session, device, ownLease } = props;
   const [ownLeaseId, setOwnLeaseId] = useState<string | null>(null);
   const ownLeaseRef = useRef(ownLease);
   ownLeaseRef.current = ownLease;
@@ -91,6 +93,7 @@ export function useWork(props: {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     const authorizedFetch = authorizedFetchFor(session);
     api.current = createAgentApi({ apiUrl, authorizedFetch });
     const created = new LeaseLink({
@@ -111,7 +114,7 @@ export function useWork(props: {
       if (link.current === created) link.current = undefined;
       api.current = undefined;
     };
-  }, [apiUrl, session, read]);
+  }, [enabled, apiUrl, session, read]);
 
   const held = lease.phase === 'held' ? lease.lease.leaseId : undefined;
 

@@ -10,28 +10,13 @@ import {
   todayStats,
   type CallRecord,
 } from '../../../../packages/device-protocol/src/call-log';
+import { readiness } from '../readiness';
 import { Button, Card, Dot, font, SectionTitle, usePalette, type Tone } from '../ui/kit';
 
 export interface DeviceActions {
   signInAgain(): void;
   retry(): void;
   allowMicrophone(): void;
-}
-
-function readiness(snapshot: DeviceSnapshot): { ready: boolean; reason?: string } {
-  if (snapshot.connection !== 'ONLINE')
-    return {
-      ready: false,
-      reason:
-        snapshot.connection === 'STOPPED' && snapshot.stopReason
-          ? `connection.stop.${snapshot.stopReason}`
-          : `connection.${snapshot.connection}`,
-    };
-  if (!snapshot.attached) return { ready: false, reason: 'attach.notAttached' };
-  if (snapshot.microphone === 'DENIED' || snapshot.microphone === 'MISSING')
-    return { ready: false, reason: `mic.${snapshot.microphone}` };
-  if (snapshot.sip !== 'REGISTERED') return { ready: false, reason: `sip.${snapshot.sip}` };
-  return { ready: true };
 }
 
 function StatusLine(props: {
@@ -72,6 +57,8 @@ function StatusLine(props: {
 export function HomeTab(props: {
   /** this phone holds the work session: the Agent's state is on the work card above */
   workingHere?: boolean;
+  /** an Agent can take customer work here; a Phone-only user (#1112) has the Phone line alone */
+  agent: boolean;
   snapshot: DeviceSnapshot;
   deviceLabel: string;
   log: readonly CallRecord[];
@@ -81,6 +68,12 @@ export function HomeTab(props: {
   const c = usePalette();
   const { snapshot, actions } = props;
   const state = readiness(snapshot);
+  // a Phone-only user is never selected for customer work: what is missing is the line itself
+  const reason = state.ready
+    ? undefined
+    : !props.agent && state.reason === 'attach.notAttached'
+      ? `sip.${snapshot.sip}`
+      : state.reason;
   const stats = todayStats(props.log, Date.now());
 
   const connectionTone: Tone =
@@ -119,14 +112,22 @@ export function HomeTab(props: {
               color: state.ready ? c.readyFg : c.text,
             }}
           >
-            {state.ready ? t('home.ready') : t('home.notReady')}
+            {state.ready
+              ? state.phoneLine
+                ? t('home.phoneLine')
+                : t('home.ready')
+              : t('home.notReady')}
           </Text>
           <Text style={{ fontSize: font.base, color: state.ready ? c.readyFg : c.muted }}>
             {state.ready
-              ? props.workingHere
-                ? t('home.readyHintHere')
-                : t('home.readyHint')
-              : t(state.reason as 'attach.notAttached', { label: props.deviceLabel })}
+              ? state.phoneLine
+                ? props.agent
+                  ? t('home.phoneLineHint')
+                  : t('home.phoneLineHintOnly')
+                : props.workingHere
+                  ? t('home.readyHintHere')
+                  : t('home.readyHint')
+              : t(reason as 'attach.notAttached', { label: props.deviceLabel })}
           </Text>
         </View>
       </View>
@@ -186,15 +187,19 @@ export function HomeTab(props: {
             ) : null
           ) : null}
         </StatusLine>
-        <StatusLine
-          label={t('attach.label')}
-          tone={snapshot.attached ? 'ok' : 'warn'}
-          text={
-            snapshot.attached
-              ? t('attach.attached')
-              : t('attach.notAttached', { label: props.deviceLabel })
-          }
-        />
+        {props.agent ? (
+          <StatusLine
+            label={t('attach.label')}
+            tone={snapshot.attached || (state.ready && state.phoneLine) ? 'ok' : 'warn'}
+            text={
+              snapshot.attached
+                ? t('attach.attached')
+                : state.ready && state.phoneLine
+                  ? t('attach.phoneLine')
+                  : t('attach.notAttached', { label: props.deviceLabel })
+            }
+          />
+        ) : null}
         <StatusLine label={t('sip.label')} tone={sipTone} text={t(`sip.${snapshot.sip}`)} />
         <StatusLine
           label={t('mic.label')}
