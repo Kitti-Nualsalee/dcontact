@@ -1049,7 +1049,8 @@
       "failed": "The call could not go through. Check that your D-Phone is ready, then try again.",
       "incoming": "Answer on your D-Phone, or decline here.",
       "declined": "You declined this call.",
-      "missed": "You missed this call. Call back from your calls."
+      "missed": "You missed this call. Call back from your calls.",
+      "missedWithheld": "You missed this call. The caller withheld their number."
     },
     "hangup": "Hang up",
     "callAgain": "Call again",
@@ -1063,7 +1064,8 @@
       "RATE_LIMITED": "Too many calls in a short time. Wait a minute, then try again.",
       "DIAL_FAILED": "The call could not be placed. Try again.",
       "HANGUP_FAILED": "Couldn't hang up from here. Hang up on your D-Phone.",
-      "PHONE_BUSY": "You have customer work or another call. Set yourself Not Ready and finish your work, then try again."
+      "PHONE_BUSY": "You have customer work or another call. Set yourself Not Ready and finish your work, then try again.",
+      "DECLINE_FAILED": "Couldn't decline from here. Decline on your D-Phone."
     },
     "history": {
       "title": "My calls",
@@ -1085,8 +1087,15 @@
       "direction": {
         "inbound": "Incoming",
         "outbound": "Outgoing"
-      }
+      },
+      "callBack": "Call back",
+      "callBackLabel": "Call {{number}} back"
     },
-    "decline": "Decline"
+    "decline": "Decline",
+    "callBack": "Call back",
+    "announce": {
+      "incoming": "Incoming call from {{number}}. Answer on your D-Phone or decline here.",
+      "incomingWithheld": "Incoming call, number withheld. Answer on your D-Phone or decline here."
+    }
   }
 }

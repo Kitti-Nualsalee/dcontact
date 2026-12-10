@@ -51,7 +51,8 @@ const TONE: Record<PhoneCallState, BadgeTone> = {
   missed: 'attention',
 };
 
-type Problem = PhoneBlockReason | 'RATE_LIMITED' | 'DIAL_FAILED' | 'HANGUP_FAILED';
+type Problem =
+  PhoneBlockReason | 'RATE_LIMITED' | 'DIAL_FAILED' | 'HANGUP_FAILED' | 'DECLINE_FAILED';
 
 export interface PhoneProps {
   baseUrl: string;
@@ -84,7 +85,9 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
   const [now, setNow] = useState(() => Date.now());
   const dialer = useRef<HTMLDivElement>(null);
   /** where focus goes after the left side changes: the number field, or the card's first action */
-  const [focusTo, setFocusTo] = useState<'pad' | 'card' | null>(null);
+  const [focusTo, setFocusTo] = useState<'pad' | 'card' | 'title' | null>(null);
+  /** an always-present live region, so an incoming call is announced wherever the user is */
+  const [announcement, setAnnouncement] = useState('');
   const [moreFailed, setMoreFailed] = useState(false);
   /** the request id of the number on the pad, so a double click or a retry is the same call */
   const pending = useRef<{ number: string; id: string } | null>(null);
@@ -142,7 +145,13 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
           setCurrent(call);
           setProblem(null);
           setNow(Date.now());
-          setFocusTo('card');
+          // never onto Decline: a key the user meant for the pad must not refuse the call
+          setFocusTo('title');
+          setAnnouncement(
+            call.number
+              ? t('phone.announce.incoming', { number: displayNumber(call.number) })
+              : t('phone.announce.incomingWithheld'),
+          );
           void loadHistory();
         })
         .catch(() => undefined);
@@ -151,7 +160,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [active, api, live, loadHistory]);
+  }, [active, api, live, loadHistory, t]);
 
   // the pad or the card renders in place of the other: keep the keyboard on the left side, unless the user is elsewhere
   useEffect(() => {
@@ -159,7 +168,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
     setFocusTo(null);
     const focused = document.activeElement;
     if (
-      focusTo === 'card' &&
+      focusTo !== 'pad' &&
       focused &&
       focused !== document.body &&
       !dialer.current?.contains(focused)
@@ -168,7 +177,9 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
     const target =
       focusTo === 'pad'
         ? dialer.current?.querySelector<HTMLElement>('input')
-        : dialer.current?.querySelector<HTMLElement>('.phone-current button');
+        : focusTo === 'title'
+          ? dialer.current?.querySelector<HTMLElement>('#phone-current-title')
+          : dialer.current?.querySelector<HTMLElement>('.phone-current button');
     target?.focus();
   }, [focusTo, current]);
 
@@ -176,6 +187,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
     if (nextNumber !== undefined) setNumber(nextNumber);
     setCurrent(null);
     setProblem(null);
+    setAnnouncement('');
     setFocusTo('pad');
   }
 
@@ -223,7 +235,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
       if (!isLive(call)) setFocusTo('card');
       void loadHistory();
     } catch {
-      setProblem('HANGUP_FAILED');
+      setProblem(current.state === 'incoming' ? 'DECLINE_FAILED' : 'HANGUP_FAILED');
     } finally {
       setHangingUp(false);
     }
@@ -266,21 +278,32 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
   return (
     <section className="phone" aria-labelledby="phone-title">
       <h1 id="phone-title">{t('phone.title')}</h1>
+      <p className="phone-visually-hidden" role="status" aria-live="assertive">
+        {announcement}
+      </p>
       <div className="phone-layout">
         <div className="phone-dialer" ref={dialer}>
           {current ? (
             <section className="phone-current" aria-labelledby="phone-current-title">
-              <h2 id="phone-current-title">
-                {current.state === 'incoming'
+              <h2 id="phone-current-title" tabIndex={-1}>
+                {current.direction === 'inbound'
                   ? t('phone.current.incomingTitle')
                   : t('phone.current.title')}
               </h2>
               <p className="phone-current-number">{numberLabel(current.number)}</p>
               <div className="phone-current-status" role="status" aria-live="polite">
-                <p className="phone-current-state">
-                  <Badge tone={TONE[current.state]}>{t(`phone.state.${current.state}`)}</Badge>
+                {current.state !== 'incoming' && (
+                  <p className="phone-current-state">
+                    <Badge tone={TONE[current.state]}>{t(`phone.state.${current.state}`)}</Badge>
+                  </p>
+                )}
+                <p className="phone-hint">
+                  {t(
+                    current.state === 'missed' && !current.number
+                      ? 'phone.hint.missedWithheld'
+                      : `phone.hint.${current.state}`,
+                  )}
                 </p>
-                <p className="phone-hint">{t(`phone.hint.${current.state}`)}</p>
               </div>
               {elapsed !== null && (
                 <p className="phone-timer">
@@ -299,7 +322,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
                       variant="primary"
                       onPress={() => backToPad(displayNumber(current.number!))}
                     >
-                      {t('phone.callAgain')}
+                      {current.direction === 'inbound' ? t('phone.callBack') : t('phone.callAgain')}
                     </Button>
                   )}
                   <Button onPress={() => backToPad()}>{t('phone.close')}</Button>
@@ -353,9 +376,9 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
               </Button>
             </form>
           )}
-          {current && problem === 'HANGUP_FAILED' && (
+          {current && (problem === 'HANGUP_FAILED' || problem === 'DECLINE_FAILED') && (
             <p className="phone-problem" role="alert">
-              {t('phone.problem.HANGUP_FAILED')}
+              {t(`phone.problem.${problem}`)}
             </p>
           )}
         </div>
@@ -412,7 +435,11 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
                   ) : (
                     <Row id={call.callId}>
                       <Cell>
-                        <span className="phone-number">{numberLabel(call.number)}</span>
+                        <span
+                          className={call.number ? 'phone-number' : 'phone-number phone-withheld'}
+                        >
+                          {numberLabel(call.number)}
+                        </span>{' '}
                         <span className="phone-direction">
                           {t(`phone.history.direction.${call.direction}`)}
                         </span>
@@ -432,14 +459,19 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
                             size="sm"
                             variant="ghost"
                             isDisabled={live}
-                            aria-label={t('phone.history.callAgainLabel', {
-                              number: displayNumber(call.number),
-                            })}
+                            aria-label={t(
+                              call.direction === 'inbound'
+                                ? 'phone.history.callBackLabel'
+                                : 'phone.history.callAgainLabel',
+                              { number: displayNumber(call.number) },
+                            )}
                             onPress={() => {
                               backToPad(displayNumber(call.number!));
                             }}
                           >
-                            {t('phone.history.callAgain')}
+                            {call.direction === 'inbound'
+                              ? t('phone.history.callBack')
+                              : t('phone.history.callAgain')}
                           </Button>
                         )}
                       </Cell>

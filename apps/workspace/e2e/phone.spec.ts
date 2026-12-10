@@ -332,17 +332,25 @@ test('#1112 step 3: an incoming call shows while Phone is open, and declining ke
   ).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText('0810000001', { exact: true }).first()).toBeVisible();
   const decline = page.getByRole('button', { name: th('workspace:phone.decline') });
-  await expect(decline).toBeFocused();
+  // the call is announced, and the keyboard is never put on Decline by itself
+  await expect(page.locator('.phone > [role="status"]')).toHaveText(
+    th('workspace:phone.announce.incoming', { number: '0810000001' }),
+  );
+  await expect(decline).not.toBeFocused();
+  await decline.focus();
   await evidence(page, 'phone-incoming-1440-th');
   const axe = await new AxeBuilder({ page }).include('.phone').analyze();
   expect(axe.violations.map((v) => v.id)).toEqual([]);
 
   await page.keyboard.press('Enter');
-  const status = page.getByRole('status').filter({ hasText: /./ });
+  const status = page.locator('.phone-current [role="status"]');
   await expect(status).toContainText(th('workspace:phone.state.declined'));
   expect(api.hangups).toEqual(['c-in-1']);
   await expect(
-    page.getByRole('button', { name: th('workspace:phone.callAgain'), exact: true }),
+    page.getByRole('heading', { level: 2, name: th('workspace:phone.current.incomingTitle') }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: th('workspace:phone.callBack'), exact: true }),
   ).toBeVisible();
 });
 
@@ -357,4 +365,29 @@ test('#1112 step 3: customer work blocks dialling with what to do', async ({ pag
   await page.getByRole('textbox', { name: th('workspace:phone.dial.number') }).fill('0810000004');
   await page.getByRole('button', { name: th('workspace:phone.dial.call'), exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText(th('workspace:phone.problem.PHONE_BUSY'));
+});
+
+test('#1112 step 3: a call coming in while typing a number does not take Enter', async ({
+  page,
+}) => {
+  const api = await mockApis(page);
+  await page.goto('/#phone');
+  const field = page.getByRole('textbox', { name: th('workspace:phone.dial.number') });
+  await field.fill('08100');
+  api.ring({
+    callId: 'c-in-2',
+    number: '+66810000001',
+    state: 'incoming',
+    startedAt: new Date().toISOString(),
+    answeredAt: null,
+    endedAt: null,
+    durationSeconds: null,
+  });
+  await expect(
+    page.getByRole('heading', { level: 2, name: th('workspace:phone.current.incomingTitle') }),
+  ).toBeFocused({ timeout: 10_000 });
+  await page.keyboard.type('00004');
+  await page.keyboard.press('Enter');
+  expect(api.hangups).toEqual([]);
+  expect(api.dialled).toEqual([]);
 });

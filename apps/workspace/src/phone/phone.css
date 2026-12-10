@@ -111,15 +111,26 @@
   inline-size: 100%;
 }
 
-/* #1112 step 3: the number, then whether the call came in or went out */
-.phone-number,
+/* #1112 step 3: the number, then whether the call came in or went out, on one line (row density) */
 .phone-direction {
-  display: block;
-}
-
-.phone-direction {
+  margin-inline-start: var(--dc-space-2);
   color: var(--dc-text-secondary);
   font-size: var(--dc-text-xs);
+}
+
+/* not a number: the caller withheld it */
+.phone-withheld {
+  color: var(--dc-text-secondary);
+}
+
+/* focus lands here when a call comes in; a heading, so only the keyboard ring shows */
+#phone-current-title:focus {
+  outline: none;
+}
+
+#phone-current-title:focus-visible {
+  border-radius: var(--dc-radius-sm);
+  box-shadow: var(--dc-focus-ring);
 }
 
 .phone-skeleton {
