@@ -64,25 +64,69 @@ export class PhoneApiError extends Error {
   }
 }
 
+/** the D-Phone that takes the user's calls now, as far as the mute button needs it */
+export interface PhoneDevice {
+  /** the work session the D-Phone is attached to; commands carry it */
+  leaseId: string;
+  muted: boolean;
+}
+
+export type PhoneDeviceCommandOutcome = 'APPLIED' | 'REFUSED' | 'NO_ACK' | 'ENDED_BY_SERVER';
+
 export function phoneApi(baseUrl: string, accessToken: () => string | undefined) {
-  async function request<T>(path: string, init: { method?: string; body?: object } = {}) {
+  async function send<T>(
+    path: string,
+    init: { method?: string; body?: object; headers?: Record<string, string> } = {},
+  ) {
     const token = accessToken();
     if (!token) throw new PhoneApiError(401);
-    const response = await fetch(
-      new URL(`/api/v1/phone/${path}`, baseUrl || window.location.origin),
-      {
-        method: init.method ?? 'GET',
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(init.body ? { 'content-type': 'application/json' } : {}),
-        },
-        ...(init.body ? { body: JSON.stringify(init.body) } : {}),
+    const response = await fetch(new URL(path, baseUrl || window.location.origin), {
+      method: init.method ?? 'GET',
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(init.body ? { 'content-type': 'application/json' } : {}),
+        ...init.headers,
       },
-    );
+      ...(init.body ? { body: JSON.stringify(init.body) } : {}),
+    });
     if (!response.ok) throw new PhoneApiError(response.status);
     return (await response.json()) as T;
   }
+  const request = <T>(path: string, init: { method?: string; body?: object } = {}) =>
+    send<T>(`/api/v1/phone/${path}`, init);
+  const DEVICES = '/api/v1/workspace/agent/voice-devices';
   return {
+    /**
+     * the attached D-Phone of the user's work session (Device Hub, ADR-039); null when there is none, the Hub is off,
+     * or the user has no work session (the mute button is then not offered: the D-Phone still mutes)
+     */
+    async device(): Promise<PhoneDevice | null> {
+      try {
+        const list = await send<{
+          leaseId: string | null;
+          attachedDeviceId: string | null;
+          devices: { deviceId: string; status: { muted: boolean } | null }[];
+        }>(DEVICES);
+        const attached = list.devices.find((device) => device.deviceId === list.attachedDeviceId);
+        return list.leaseId && attached
+          ? { leaseId: list.leaseId, muted: attached.status?.muted ?? false }
+          : null;
+      } catch (error) {
+        if (error instanceof PhoneApiError && [403, 404].includes(error.status)) return null;
+        throw error;
+      }
+    },
+    /** mutes or unmutes the D-Phone in this Phone call */
+    mute: (device: PhoneDevice, callId: string, muted: boolean) =>
+      send<{ outcome: PhoneDeviceCommandOutcome }>(`${DEVICES}/commands`, {
+        method: 'POST',
+        headers: { 'x-work-session-lease-id': device.leaseId },
+        body: {
+          commandId: crypto.randomUUID(),
+          action: muted ? 'mute' : 'unmute',
+          phoneCallId: callId,
+        },
+      }),
     dial: (number: string, clientRequestId: string) =>
       request<PhoneDialResult>('calls', { method: 'POST', body: { number, clientRequestId } }),
     call: (callId: string) => request<PhoneCall>(`calls/${encodeURIComponent(callId)}`),

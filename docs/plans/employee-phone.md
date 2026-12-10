@@ -108,6 +108,11 @@ Phone ใช้หมายเลขเป็นปลายทาง รอง�
 - API: `GET /api/v1/phone/calls/current` สายที่ยังไม่จบของผู้ใช้; ประวัติมี `direction` และ `number` เป็น null ได้
 - หน้าจอ: ขณะเปิดพื้นที่ Phone ตรวจสายเข้าทุก 2 วินาที แสดงการ์ด **สายเข้า** พร้อมปุ่ม **ปฏิเสธ** (รับสายที่ D-Phone) ประวัติบอกว่าเป็นสายเข้าหรือโทรออก สายซ่อนเบอร์ไม่มีปุ่มโทรอีกครั้ง
 
+**ขั้นที่ 3 รอบสอง (10 ธันวาคม 2569) — ปิดไมค์และแจ้งสายเข้า**
+
+- ปิด/เปิดไมค์จากการ์ดสายที่คุยอยู่: หน้า Phone อ่าน D-Phone ที่ผูกกับ work session (`GET /api/v1/workspace/agent/voice-devices` ให้ `leaseId` และ `status.muted`) แล้วสั่ง `mute`/`unmute` พร้อม `phoneCallId` ทุก 2 วินาทีอ่านซ้ำ ไมค์ที่ปิดที่ D-Phone จึงแสดงด้วย ไม่มี D-Phone ที่ผูกไว้หรือ Device Hub ปิด = ไม่แสดงปุ่ม (ปิดไมค์ที่ D-Phone)
+- แจ้งสายเข้าเมื่อไม่ได้อยู่หน้า Phone: shell ของ Workspace ถาม `calls/current` ทุก 3 วินาทีเมื่อผู้ใช้มีพื้นที่ Phone แสดงกล่องกลางล่าง "สายเข้าจาก …" พร้อมปุ่มไปหน้าโทรศัพท์ และประกาศผ่าน live region ได้ 403/404 แล้วหยุดถาม
+
 **กำหนดเบอร์ Phone ให้ผู้ใช้ (operator)** — ยังไม่มีหน้าจัดการ ใช้ SQL สองฐาน
 
 ```sql
@@ -123,7 +128,6 @@ VALUES ('<tenant id>', '3001', '<user id>', '<operator>', '<เหตุผล>'
 **ยังไม่ทำในรอบนี้ (ขั้นที่ 3 ส่วนถัดไป)**
 
 - ผู้ใช้ที่ไม่ใช่ Agent: SIP credential ผูกกับ work session lease ของ Agent (`agent_sip_credentials`) จึงยังโทรเข้าออกไม่ได้ ต้องออกแบบ credential ของเครื่อง Phone แยก
-- แจ้งสายเข้าเมื่อไม่ได้เปิดพื้นที่ Phone (เครื่อง D-Phone ยังดังตามปกติ) และปิดไมค์จากหน้า Phone
 - ทดลองสายจริงบน dev/Solo: ต้องเพิ่มเบอร์ใน voice edge, reload dialplan ของ FreeSWITCH และใช้ Asterisk sim-carrier โทรเข้า
-- ก่อนใช้จริง: profile `pstn-sim` เชื่อ header `X-DContact-Domain` จากทุก IP ใน ACL `dcontact_pstn_sim` (ข้อจำกัดเดิมของ 200x) ตอนนี้ header ปลอมเรียกเครื่องพนักงานรายคนได้ ต้องจำกัด ACL เหลือ Kamailio
+- header `X-DContact-Domain` เลือก tenant และ (สำหรับเบอร์ Phone) เครื่องพนักงานรายคน ตรวจแล้วรอบสอง: บน Solo ACL `dcontact_pstn_sim` อนุญาตเฉพาะ IP ของ voice VM (Kamailio) และ Kamailio ลบ `X-DContact-*` ที่มาจากภายนอกก่อนใส่ค่าของตัวเอง มี test กันถอยกลับใน `scripts/freeswitch-config.test.mjs` ส่วน ACL ของ dev (`infra/freeswitch/conf`) ยังเชื่อทุก container ใน docker network ตามเดิม (ใช้กับ SIPp เท่านั้น) carrier จริงต้องผ่าน Kamailio เสมอ
 - Telephony restart ระหว่างเครื่องดัง: ผู้โทรรอจนครบ `park_timeout` 45 วินาที และสายถูกปิดเป็นไม่ได้รับโดย sweep ภายใน 3 นาที
