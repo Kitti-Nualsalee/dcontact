@@ -114,7 +114,7 @@ test('#1112: a call to a Phone number is marked for Telephony and parked no long
   )?.[1];
   assert.ok(phone, 'an extension for Phone numbers must exist');
   assert.match(phone, /data="dcontact_phone_inbound=true"/);
-  assert.match(phone, /data="park_timeout=45"/);
+  assert.match(phone, /data="park_timeout=60"/);
   assert.match(phone, /application="unset" data="sip_h_X-DContact-Domain"/);
   assert.doesNotMatch(phone, /bridge/);
 });
