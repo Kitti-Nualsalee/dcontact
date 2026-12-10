@@ -181,6 +181,45 @@ test('flag off → no rail, and a page not yet moved does not load the shell tok
   expect(brand).toBe('');
 });
 
+test('#1158 clicking the top-bar Workspace link brings the open Workspace window forward without reloading it', async ({
+  page,
+  context,
+}) => {
+  await context.route('http://localhost:5173/**', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><title>Workspace stub</title>',
+    }),
+  );
+  await mockNavigation(page, { status: 200, body: navigation(true) });
+  // the Journeys content is not under test: answer its API with an error so the page stays on its error state
+  await page.route('**/api/v1/journey-authoring/**', (route) =>
+    route.fulfill({ status: 503, json: { code: 'UNAVAILABLE' } }),
+  );
+  await page.goto('/?view=journeys&tenant=demo');
+  const workspace = page.locator('header').getByRole('link', { name: /^Workspace/ });
+  await expect(workspace).toBeVisible();
+  const name = await workspace.getAttribute('target');
+  // the live Workspace window, opened earlier from this Console, holds in-page state (a call) that a reload would drop
+  const [live] = await Promise.all([
+    context.waitForEvent('page'),
+    page.evaluate(
+      (target) => void window.open('http://localhost:5173/?tenant=demo', target!),
+      name,
+    ),
+  ]);
+  await live.waitForLoadState();
+  await live.evaluate(() => Object.assign(window, { liveState: 'kept' }));
+  for (let click = 0; click < 2; click += 1) {
+    await workspace.click();
+    await page.waitForTimeout(300);
+  }
+  expect(context.pages()).toHaveLength(2);
+  expect(await live.evaluate(() => (window as unknown as { liveState?: string }).liveState)).toBe(
+    'kept',
+  );
+});
+
 test('Navigation API fails → return to the original page (fail-safe)', async ({ page }) => {
   await mockNavigation(page, { status: 500 });
   await page.goto('/?view=journeys&tenant=demo');

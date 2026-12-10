@@ -101,5 +101,7 @@ export function claimCrossAppWindow(hostApp: HostApp, win: Window = window): voi
   if (win.top !== win) return;
   if (!win.name || isCrossAppWindowName(win.name))
     win.name = windowNameOfHref(win.location.href, hostApp);
-  win.document?.addEventListener('click', handleLiveWindowClick);
+  // capture phase: react-aria links stop the click from bubbling to the document, so a bubble listener never runs
+  // and the browser navigates (reloads) the named Workspace window instead
+  win.document?.addEventListener('click', handleLiveWindowClick, true);
 }

@@ -15,7 +15,10 @@ function fakeWindow(host: string, name = '', search = '?tenant=demo') {
     name,
     top: null as unknown,
     location: { host, href: `https://${host}/${search}` },
-    document: { addEventListener: (type: string) => listeners.push(type) },
+    document: {
+      addEventListener: (type: string, _listener: unknown, capture?: boolean) =>
+        listeners.push(capture === true ? `${type}:capture` : type),
+    },
     listeners,
   };
   win.top = win;
@@ -40,7 +43,8 @@ test('#1158 a page claims its name for its tenant, replaces a name of the other 
   const fresh = fakeWindow('w.example');
   claimCrossAppWindow('workspace', fresh as unknown as Window);
   assert.equal(fresh.name, crossAppWindowName('workspace', 'w.example', 'demo'));
-  assert.deepEqual(fresh.listeners, ['click']);
+  // capture phase, because react-aria links stop the click before it bubbles to the document
+  assert.deepEqual(fresh.listeners, ['click:capture']);
 
   const reused = fakeWindow('w.example', crossAppWindowName('console', 'c.example', 'demo'));
   claimCrossAppWindow('workspace', reused as unknown as Window);
