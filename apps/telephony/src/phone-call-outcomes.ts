@@ -294,18 +294,9 @@ export class PhoneCallOutcomes {
         }
         // another device of the same extension answered first
         if (event.cause === 'LOSE_RACE') return undefined;
-        // inbound: a device that stops ringing does not end the call, the originate's result does
-        if (call.direction === 'INBOUND' && !call.deviceAnswered) return undefined;
-        if (!call.deviceAnswered) {
-          await this.endBeforeDevice(
-            transaction,
-            event.tenantId,
-            event.callId,
-            event.cause,
-            call.hangupRequested,
-          );
-          return undefined;
-        }
+        // a device that stops ringing does not end the call, the originate's result does: the user's other devices
+        // (the Phone line, a work-session lease) may still ring as part of the same fork
+        if (!call.deviceAnswered) return undefined;
         // the user's phone answered and hung up before the number did: the number's leg reports the end, if it exists
         return call.status === 'DIALING'
           ? { kind: 'checkRemote', remoteUuid: call.remoteLegUuid }

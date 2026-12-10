@@ -362,12 +362,13 @@ test('a number that does not answer, and a user who declines on the phone', asyn
 
   const declined = await dialled(t, 'req-00000024');
   await declined.hangup(declined.deviceLegUuid, 'CALL_REJECTED');
+  // one device declining leaves the call dialing: another device of the fork may still ring
+  assert.equal((await declined.row()).status, 'DIALING');
+  // FreeSWITCH's -ERR for the originate comes once no device rings, and ends the call
+  await declined.outcomes.originateError(declined.tenantId, declined.callId, 'CALL_REJECTED');
   const row = await declined.row();
   assert.equal(row.status, 'ENDED');
   assert.equal(row.endedBy, 'USER');
-  // FreeSWITCH's -ERR for the same originate arrives after and changes nothing
-  await declined.outcomes.originateError(declined.tenantId, declined.callId, 'CALL_REJECTED');
-  assert.equal((await declined.row()).status, 'ENDED');
 
   // the other order: the -ERR first, then the leg's event, gives the same result
   const rejectedFirst = await dialled(t, 'req-00000030');
