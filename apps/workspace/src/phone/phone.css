@@ -162,3 +162,37 @@
   display: grid;
   gap: var(--dc-space-1);
 }
+
+/* #1112 step 3: an incoming Phone call while the Phone area is not on screen — bottom centre, between the device test
+   (bottom left) and the floating D-Phone (bottom right), clear of the header's status chips */
+.phone-incoming-notice {
+  position: fixed;
+  inset-block-end: var(--dc-space-8);
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: var(--dc-space-6);
+  inline-size: max-content;
+  max-inline-size: min(480px, calc(100vw - 2 * var(--dc-space-6)));
+  padding: var(--dc-space-5) var(--dc-space-6);
+  border: 1px solid var(--dc-border-default);
+  border-inline-start: 4px solid var(--dc-info-solid);
+  border-radius: var(--dc-radius-lg);
+  background: var(--dc-surface-raised);
+  box-shadow: var(--dc-shadow-floating);
+}
+
+.phone-incoming-notice-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dc-space-1);
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.phone-incoming-notice-text span {
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
