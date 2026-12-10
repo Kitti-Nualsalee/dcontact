@@ -1,3 +1,4 @@
+import { FcmPushSender, readFcmServiceAccount } from './fcm-push.js';
 import { isPhoneCallLeg } from './phone-call-dispatcher.js';
 import { phoneLegEvent } from './phone-call-outcomes.js';
 import { isPhoneInboundCall, phoneInboundPark } from './phone-inbound.js';
@@ -110,6 +111,7 @@ async function main() {
           ),
       )
     : [];
+  const fcmAccount = readFcmServiceAccount(process.env);
   const managed = isManagedVoiceEnabled()
     ? new ManagedVoiceTelephony({
         nodeId,
@@ -123,6 +125,8 @@ async function main() {
         phoneNumberHashKey: process.env.PHONE_NUMBER_HASH_KEY || undefined,
         tenantBySipDomain: async (sipDomain) =>
           (await database.tenant.findUnique({ where: { sipDomain }, select: { id: true } }))?.id,
+        // #1112 (ADR-039 item 6): FCM wakes a mobile D-Phone for a Phone call; no key = no push
+        ...(fcmAccount ? { pushSender: new FcmPushSender(fcmAccount) } : {}),
       })
     : undefined;
   const managedRecording = managed

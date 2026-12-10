@@ -530,6 +530,15 @@ export class VoiceDeviceHub {
           ...(frame.reason ? { reason: frame.reason } : {}),
         });
         return;
+      case 'push.token':
+        // #1112: a token from another kind of device, or from a connection that lost the device, is ignored
+        await this.store.setPushToken(
+          connection.actor,
+          connection.deviceId,
+          connection.connectionId,
+          frame.token,
+        );
+        return;
       case 'credentials.request': {
         // every request rotates the password: one per few seconds is plenty for a device. Switching between the
         // Phone line and a lease is not a repeat: the device must register the new line at once (#1112)

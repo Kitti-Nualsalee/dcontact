@@ -142,6 +142,9 @@ export class DeviceClient {
   private leaseId: string | null = null;
   /** #1112 (protocol 1.2): while not attached to a lease, hold the user's Phone line */
   private phoneLine = false;
+  /** undefined until the app says whether it has one */
+  private pushToken: string | null | undefined;
+  private hubTakesPushToken = false;
   /** the line the SIP port is configured for: a lease id, or PHONE_LINE */
   private sipLeaseId: string | null = null;
   private pendingCredentials: { requestId: string; leaseId: string } | undefined;
@@ -205,6 +208,16 @@ export class DeviceClient {
     this.clearPendingCredentials();
     await this.enqueueSip(() => this.releaseSip());
     this.update({ connection: 'STOPPED', stopReason: reason, attached: false });
+  }
+
+  /**
+   * #1112: the device's push token (ADR-039 item 6), or null when it has none. Sent now when online and again
+   * after every welcome, to a Hub that speaks 1.3 or later
+   */
+  setPushToken(token: string | null): void {
+    if (token === this.pushToken) return;
+    this.pushToken = token;
+    this.sendPushToken();
   }
 
   /** the main process refreshed the token: hand it to the Hub before the old one expires */
@@ -390,6 +403,8 @@ export class DeviceClient {
         this.startHeartbeat(message.heartbeatIntervalMs);
         this.sendStatus();
         this.phoneLine = message.phoneLine === true;
+        this.hubTakesPushToken = (message.protocol?.minor ?? 0) >= 3;
+        this.sendPushToken();
         this.attach(message.attachedLeaseId);
         return;
       case 'attached':
@@ -643,6 +658,11 @@ export class DeviceClient {
       muted: this.state.muted,
     };
     if (this.state.connection === 'ONLINE') this.send({ type: 'status', ...status });
+  }
+
+  private sendPushToken(): void {
+    if (this.pushToken === undefined || !this.hubTakesPushToken) return;
+    if (this.state.connection === 'ONLINE') this.send({ type: 'push.token', token: this.pushToken });
   }
 
   private send(message: DeviceToHub): void {

@@ -10,6 +10,7 @@
  * - the user's devices ring with `&park()`; when one answers, the outcome recorder answers the caller and bridges
  *   (`PhoneCallOutcomes`). Both legs carry `dcontact_phone_call_id`: no interaction, queue or recording
  */
+import type { PhoneWake } from './phone-wake.js';
 import { randomUUID } from 'node:crypto';
 import {
   lockPhoneVoiceState,
@@ -153,6 +154,8 @@ export interface PhoneInboundOptions {
   nodeId: string;
   /** the tenant whose SIP domain this is; undefined when it is not one of ours */
   tenantBySipDomain(sipDomain: string): Promise<string | undefined>;
+  /** #1112 (ADR-039 item 6): wakes the user's mobiles in the background first; absent = no push on this node */
+  wake?: Pick<PhoneWake, 'wake'>;
   log?: (message: string, detail?: unknown) => void;
 }
 
@@ -251,6 +254,15 @@ export class PhoneInbound {
         `api uuid_setvar_multi ${park.callerUuid} dcontact_phone_call_id=${callId};` +
           `dcontact_tenant_id=${tenantId};dcontact_node_id=${this.options.nodeId};hangup_after_bridge=true`,
       );
+      // the fork is built once: a mobile in the background has to be online before it is sent
+      const woken = await this.options.wake
+        ?.wake(tenantId, decision.userId, callId)
+        .catch((error: unknown) => {
+          this.log('phone inbound wake failed', error);
+          return 'NONE' as const;
+        });
+      // the caller hung up while the mobile woke: the call already ended, ring nobody
+      if (woken === 'GONE') return;
       const reply = await this.options.esl.request(
         phoneInboundOriginateCommand({
           callId,

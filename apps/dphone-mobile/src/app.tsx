@@ -1,3 +1,4 @@
+import { clearPhoneCallNotifications, onPushTokenChange, pushToken } from './push';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
@@ -544,11 +545,19 @@ function Phone(props: {
       setSnapshot(device.snapshot());
       device.start();
       void microphoneState(true).then(() => device?.refreshMicrophone());
+      // #1112: the token that wakes this phone for a Phone call while the app is in the background
+      void pushToken().then((token) => {
+        if (!cancelled) device?.setPushToken(token);
+      });
+      // the app is open now: a notification that brought it here has done its job
+      void clearPhoneCallNotifications();
     });
+    const stopPushTokens = onPushTokenChange((token) => device?.setPushToken(token));
     // hand each refreshed token to the Hub before the old one expires
     const onToken = (token: string) => device?.tokenRefreshed(token);
     tokenListeners.add(onToken);
     return () => {
+      stopPushTokens();
       tokenListeners.delete(onToken);
       cancelled = true;
       Vibration.cancel();

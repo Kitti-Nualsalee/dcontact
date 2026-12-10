@@ -7,6 +7,11 @@
 import type { ExpoConfig } from 'expo/config';
 
 const allowInsecureLoopback = process.env.DPHONE_ALLOW_INSECURE_LOOPBACK === '1';
+/**
+ * #1112 (ADR-039 item 6): `google-services.json` of the Firebase project that wakes the app with a push. Kept out of
+ * the repo; a build without it has no push and the phone rings only while the app is open
+ */
+const googleServicesFile = process.env.DPHONE_GOOGLE_SERVICES_FILE || undefined;
 
 const config: ExpoConfig = {
   name: 'D-Phone',
@@ -19,6 +24,7 @@ const config: ExpoConfig = {
   platforms: ['android'],
   android: {
     package: 'app.dcontact.dphone',
+    ...(googleServicesFile ? { googleServicesFile } : {}),
     adaptiveIcon: {
       foregroundImage: '../../packages/ui/assets/brand/d-contact-icon-1024.png',
       backgroundColor: '#ffffff',
@@ -33,6 +39,8 @@ const config: ExpoConfig = {
       'android.permission.WAKE_LOCK',
       // Bluetooth headsets on Android 12+
       'android.permission.BLUETOOTH_CONNECT',
+      // #1112: the notification of a Phone call that woke the app, Android 13+
+      'android.permission.POST_NOTIFICATIONS',
     ],
     // plugins add these; the softphone needs none of them
     blockedPermissions: [
@@ -54,6 +62,8 @@ const config: ExpoConfig = {
     ],
     'expo-secure-store',
     'expo-web-browser',
+    ['expo-notifications', { defaultChannel: 'phone-call' }],
+    './plugins/phone-call-strings.js',
     '@config-plugins/react-native-webrtc',
     [
       'expo-build-properties',
@@ -67,7 +77,7 @@ const config: ExpoConfig = {
       },
     ],
   ],
-  extra: { allowInsecureLoopback },
+  extra: { allowInsecureLoopback, push: Boolean(googleServicesFile) },
 };
 
 export default config;

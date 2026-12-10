@@ -11,34 +11,34 @@ datasource db {
 // ─────────────────────────── Tenancy & Users ───────────────────────────
 
 model Tenant {
-  internalChatAttachments InternalChatAttachment[]
+  internalChatAttachments      InternalChatAttachment[]
   internalChatAttachmentAudits InternalChatAttachmentAudit[]
-  internalChatEvents InternalChatEvent[]
-  internalChatEventReceipts InternalChatEventReceipt[]
-  coreCommands TenantCoreCommand[]
-  coreAudits TenantCoreConfigAudit[]
-  coreProfileRevision TenantCoreProfileRevision?
+  internalChatEvents           InternalChatEvent[]
+  internalChatEventReceipts    InternalChatEventReceipt[]
+  coreCommands                 TenantCoreCommand[]
+  coreAudits                   TenantCoreConfigAudit[]
+  coreProfileRevision          TenantCoreProfileRevision?
 
-  voiceIdentityBindings TenantVoiceIdentityBinding[]
+  voiceIdentityBindings     TenantVoiceIdentityBinding[]
   voiceIdentityBindingAudit TenantVoiceIdentityBindingAudit[]
   voiceConfigCommands       VoiceConfigCommand[]
   voiceConfigAudit          VoiceConfigAudit[]
   voiceProvisioningPolicy   TenantVoiceProvisioningPolicy?
   voicePolicyAudit          TenantVoicePolicyAudit[]
-  id                        String                  @id @default(uuid()) @db.Uuid
+  id                        String                            @id @default(uuid()) @db.Uuid
   name                      String
-  slug                      String                  @unique
-  sipDomain                 String                  @unique @map("sip_domain")
-  defaultOfferTimeoutSec    Int                     @default(20) @map("default_offer_timeout_sec")
-  defaultOfferTimeoutAction QueueOfferTimeoutAction @default(COOLDOWN_REQUEUE) @map("default_offer_timeout_action")
-  defaultOfferCooldownSec   Int                     @default(60) @map("default_offer_cooldown_sec")
-  defaultMaxWaitSec         Int?                    @map("default_max_wait_sec")
-  defaultMaxWaitAction      QueueMaxWaitAction      @default(VOICEMAIL) @map("default_max_wait_action")
-  createdAt                 DateTime                @default(now()) @map("created_at")
+  slug                      String                            @unique
+  sipDomain                 String                            @unique @map("sip_domain")
+  defaultOfferTimeoutSec    Int                               @default(20) @map("default_offer_timeout_sec")
+  defaultOfferTimeoutAction QueueOfferTimeoutAction           @default(COOLDOWN_REQUEUE) @map("default_offer_timeout_action")
+  defaultOfferCooldownSec   Int                               @default(60) @map("default_offer_cooldown_sec")
+  defaultMaxWaitSec         Int?                              @map("default_max_wait_sec")
+  defaultMaxWaitAction      QueueMaxWaitAction                @default(VOICEMAIL) @map("default_max_wait_action")
+  createdAt                 DateTime                          @default(now()) @map("created_at")
   /// A1.1 (#406): a tenant created through provisioning starts at PROVISIONING; all existing tenants are ACTIVE
-  lifecycleStatus           TenantLifecycleStatus   @default(ACTIVE) @map("lifecycle_status")
+  lifecycleStatus           TenantLifecycleStatus             @default(ACTIVE) @map("lifecycle_status")
   /// domain of the customer organization (IDNA lowercase) — NULL for existing tenants; uniqueness/tombstone is controlled by reservation
-  primaryDomain             String?                 @unique @map("primary_domain")
+  primaryDomain             String?                           @unique @map("primary_domain")
 
   pfProvisioningRequests       PfProvisioningRequest[]
   settings                     TenantSettings?
@@ -150,8 +150,8 @@ model Tenant {
   agentWorkSessionEvents AgentWorkSessionEvent[]
   agentSipCredentials    AgentSipCredential[]
 
-  embedOrigins           TenantEmbedOrigin[]
-  embedOriginAuditEvents TenantEmbedOriginAuditEvent[]
+  embedOrigins             TenantEmbedOrigin[]
+  embedOriginAuditEvents   TenantEmbedOriginAuditEvent[]
   // AC1 (#594): account policy and account self-service (#589)
   accountPolicy            TenantAccountPolicy?
   accountPolicyAuditEvents TenantAccountPolicyAuditEvent[]
@@ -159,7 +159,7 @@ model Tenant {
   accountTotpEnrolments    AccountTotpEnrolment[]
   accountAuditEvents       AccountAuditEvent[]
   accountEmailOutbox       AccountEmailOutbox[]
-  clickToCallAuditEvents DphoneClickToCallAuditEvent[]
+  clickToCallAuditEvents   DphoneClickToCallAuditEvent[]
 
   @@map("tenants")
 }
@@ -172,23 +172,23 @@ enum UserRole {
 
 model User {
   internalChatAttachments InternalChatAttachment[]
-  coreInitializedSettings TenantSettings[] @relation("CoreSettingsInitializer")
-  coreCommands TenantCoreCommand[]
+  coreInitializedSettings TenantSettings[]         @relation("CoreSettingsInitializer")
+  coreCommands            TenantCoreCommand[]
 
   voiceIdentityBindings TenantVoiceIdentityBinding[]
-  id           String   @id @default(uuid()) @db.Uuid
-  keycloakId   String?  @unique @map("keycloak_id") @db.Uuid
-  tenantId     String   @map("tenant_id") @db.Uuid
-  email        String
-  passwordHash String   @map("password_hash")
-  displayName  String   @map("display_name")
-  configRevision Int @default(1) @map("config_revision")
-  role         UserRole @default(AGENT)
+  id                    String                       @id @default(uuid()) @db.Uuid
+  keycloakId            String?                      @unique @map("keycloak_id") @db.Uuid
+  tenantId              String                       @map("tenant_id") @db.Uuid
+  email                 String
+  passwordHash          String                       @map("password_hash")
+  displayName           String                       @map("display_name")
+  configRevision        Int                          @default(1) @map("config_revision")
+  role                  UserRole                     @default(AGENT)
   // SIP extension for the softphone (agents only)
-  extension    String?
-  teamId       String?  @map("team_id") @db.Uuid
-  isActive     Boolean  @default(true) @map("is_active")
-  createdAt    DateTime @default(now()) @map("created_at")
+  extension             String?
+  teamId                String?                      @map("team_id") @db.Uuid
+  isActive              Boolean                      @default(true) @map("is_active")
+  createdAt             DateTime                     @default(now()) @map("created_at")
 
   tenant       Tenant          @relation(fields: [tenantId], references: [id])
   team         Team?           @relation(fields: [teamId], references: [id])
@@ -196,13 +196,13 @@ model User {
   stateLogs    AgentStateLog[]
   interactions Interaction[]
 
-  internalTeamMessages      InternalTeamMessage[]
-  internalMessageReads      InternalMessageRead[]
+  internalTeamMessages     InternalTeamMessage[]
+  internalMessageReads     InternalMessageRead[]
   internalMessagesSent     InternalDirectMessage[] @relation("InternalChatSender")
   internalMessagesReceived InternalDirectMessage[] @relation("InternalChatRecipient")
 
-  workSessionLeases AgentWorkSessionLease[]
-  sipCredentials    AgentSipCredential[]
+  workSessionLeases     AgentWorkSessionLease[]
+  sipCredentials        AgentSipCredential[]
   // AC1 (#594)
   accountEmailChanges   AccountEmailChange[]
   accountTotpEnrolments AccountTotpEnrolment[]
@@ -216,12 +216,12 @@ model User {
 
 model Team {
   internalMessages InternalTeamMessage[]
-  managedSkills Skill[]
-  id       String  @id @default(uuid()) @db.Uuid
-  tenantId String  @map("tenant_id") @db.Uuid
-  name     String
-  isActive Boolean @default(true) @map("is_active")
-  revision BigInt @default(1)
+  managedSkills    Skill[]
+  id               String                @id @default(uuid()) @db.Uuid
+  tenantId         String                @map("tenant_id") @db.Uuid
+  name             String
+  isActive         Boolean               @default(true) @map("is_active")
+  revision         BigInt                @default(1)
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id])
   members User[]
@@ -322,17 +322,17 @@ enum VoiceDestinationEntryMode {
 }
 
 model VoiceDestination {
-  configRevision Int @default(1) @map("config_revision")
-  voiceConfigVersion Int? @map("voice_config_version")
-  id          String                    @id @default(uuid()) @db.Uuid
-  tenantId    String                    @map("tenant_id") @db.Uuid
-  destination String
-  entryMode   VoiceDestinationEntryMode @default(DIRECT_QUEUE) @map("entry_mode")
-  queueId     String                    @map("queue_id") @db.Uuid
-  ivrConfig   Json?                     @map("ivr_config")
-  isActive    Boolean                   @default(true) @map("is_active")
-  createdAt   DateTime                  @default(now()) @map("created_at")
-  updatedAt   DateTime                  @updatedAt @map("updated_at")
+  configRevision     Int                       @default(1) @map("config_revision")
+  voiceConfigVersion Int?                      @map("voice_config_version")
+  id                 String                    @id @default(uuid()) @db.Uuid
+  tenantId           String                    @map("tenant_id") @db.Uuid
+  destination        String
+  entryMode          VoiceDestinationEntryMode @default(DIRECT_QUEUE) @map("entry_mode")
+  queueId            String                    @map("queue_id") @db.Uuid
+  ivrConfig          Json?                     @map("ivr_config")
+  isActive           Boolean                   @default(true) @map("is_active")
+  createdAt          DateTime                  @default(now()) @map("created_at")
+  updatedAt          DateTime                  @updatedAt @map("updated_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
   queue  Queue  @relation(fields: [tenantId, queueId], references: [tenantId, id])
@@ -374,9 +374,9 @@ model Skill {
   revision           Int      @default(1)
   voiceConfigVersion Int?     @map("voice_config_version")
   createdAt          DateTime @default(now()) @map("created_at")
-  id       String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  name     String
+  id                 String   @id @default(uuid()) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  name               String
 
   tenant Tenant       @relation(fields: [tenantId], references: [id])
   agents AgentSkill[]
@@ -391,9 +391,9 @@ model Skill {
 
 model AgentSkill {
   tenantId String @map("tenant_id") @db.Uuid
-  userId  String @map("user_id") @db.Uuid
-  skillId String @map("skill_id") @db.Uuid
-  level   Int    @default(1) // 1-5
+  userId   String @map("user_id") @db.Uuid
+  skillId  String @map("skill_id") @db.Uuid
+  level    Int    @default(1) // 1-5
 
   user  User  @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Restrict, onUpdate: Cascade)
   skill Skill @relation(fields: [tenantId, skillId], references: [tenantId, id], onDelete: Restrict, onUpdate: Cascade)
@@ -471,15 +471,15 @@ enum IdentityType {
 }
 
 model Contact {
-  id          String   @id @default(uuid()) @db.Uuid
-  tenantId    String   @map("tenant_id") @db.Uuid
-  displayName String?  @map("display_name")
-  company     String?
-  vip         Boolean  @default(false)
-  vipSource   String   @default("LEGACY_DEFAULT") @map("vip_source")
-  profileRevision BigInt @default(0) @map("profile_revision")
-  tagRevision BigInt   @default(0) @map("tag_revision")
-  createdAt   DateTime @default(now()) @map("created_at")
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  displayName     String?  @map("display_name")
+  company         String?
+  vip             Boolean  @default(false)
+  vipSource       String   @default("LEGACY_DEFAULT") @map("vip_source")
+  profileRevision BigInt   @default(0) @map("profile_revision")
+  tagRevision     BigInt   @default(0) @map("tag_revision")
+  createdAt       DateTime @default(now()) @map("created_at")
 
   tenant                 Tenant                        @relation(fields: [tenantId], references: [id])
   identities             ContactIdentity[]
@@ -1016,20 +1016,20 @@ model C360ContactPoint {
 
 /// A per-contact custodian permission (R1 C) — append-only; revoked with C360ContactCustodianRevocation
 model C360ContactCustodianGrant {
-  integrationPrincipalId String? @map("integration_principal_id") @db.Uuid
-  id               String   @id @db.Uuid
-  tenantId         String   @map("tenant_id") @db.Uuid
-  contactId        String   @map("contact_id") @db.Uuid
-  granteeUserId    String   @map("grantee_user_id") @db.Uuid
+  integrationPrincipalId String?  @map("integration_principal_id") @db.Uuid
+  id                     String   @id @db.Uuid
+  tenantId               String   @map("tenant_id") @db.Uuid
+  contactId              String   @map("contact_id") @db.Uuid
+  granteeUserId          String   @map("grantee_user_id") @db.Uuid
   /// READ | MANAGE
-  permission       String
+  permission             String
   /// CREATOR | OPERATOR | INTEGRATION
-  origin           String
-  evidenceRef      String?  @map("evidence_ref")
-  actorIdentityKey String   @map("actor_identity_key")
-  commandId        String   @map("command_id") @db.Uuid
-  actorUserId      String?  @map("actor_user_id") @db.Uuid
-  grantedAt        DateTime @default(dbgenerated("clock_timestamp()")) @map("granted_at") @db.Timestamptz(6)
+  origin                 String
+  evidenceRef            String?  @map("evidence_ref")
+  actorIdentityKey       String   @map("actor_identity_key")
+  commandId              String   @map("command_id") @db.Uuid
+  actorUserId            String?  @map("actor_user_id") @db.Uuid
+  grantedAt              DateTime @default(dbgenerated("clock_timestamp()")) @map("granted_at") @db.Timestamptz(6)
 
   @@unique([tenantId, id], map: "c360_contact_custodian_grants_tenant_id_key")
   @@index([tenantId, granteeUserId, contactId], map: "c360_contact_custodian_grants_grantee_idx")
@@ -4092,14 +4092,14 @@ model DlVoiceAllowlistEntry {
 }
 
 model DlVoiceCapLedgerEntry {
-  id         String           @id @default(uuid()) @db.Uuid
-  tenantId   String           @map("tenant_id") @db.Uuid
-  gateId     String           @map("gate_id") @db.Uuid
-  deliveryId String           @map("delivery_id")
-  agentUserId String           @map("agent_user_id") @db.Uuid
-  adapter    DlDeliveryAdapter @default(FREESWITCH_ORIGINATE)
-  reservedAt DateTime          @map("reserved_at")
-  createdAt  DateTime          @default(now()) @map("created_at")
+  id          String            @id @default(uuid()) @db.Uuid
+  tenantId    String            @map("tenant_id") @db.Uuid
+  gateId      String            @map("gate_id") @db.Uuid
+  deliveryId  String            @map("delivery_id")
+  agentUserId String            @map("agent_user_id") @db.Uuid
+  adapter     DlDeliveryAdapter @default(FREESWITCH_ORIGINATE)
+  reservedAt  DateTime          @map("reserved_at")
+  createdAt   DateTime          @default(now()) @map("created_at")
 
   @@unique([tenantId, deliveryId], map: "dl_voice_cap_ledger_delivery_key")
   @@index([tenantId, gateId, reservedAt], map: "dl_voice_cap_ledger_window_idx")
@@ -4652,13 +4652,13 @@ model Interaction {
   ivrAttempts       Int            @default(0) @map("ivr_attempts")
   ivrInputExpiresAt DateTime?      @map("ivr_input_expires_at")
 
-  tenant              Tenant                    @relation(fields: [tenantId], references: [id])
-  queue               Queue?                    @relation(fields: [queueId], references: [id])
-  agent               User?                     @relation(fields: [agentId], references: [id])
-  contact             Contact?                  @relation(fields: [contactId], references: [id])
-  conversation        Conversation?             @relation(fields: [conversationId], references: [id])
-  reopenedFrom        Interaction?              @relation("InteractionReopenChain", fields: [reopenedFromInteractionId], references: [id])
-  reopenedBy          Interaction[]             @relation("InteractionReopenChain")
+  tenant              Tenant                     @relation(fields: [tenantId], references: [id])
+  queue               Queue?                     @relation(fields: [queueId], references: [id])
+  agent               User?                      @relation(fields: [agentId], references: [id])
+  contact             Contact?                   @relation(fields: [contactId], references: [id])
+  conversation        Conversation?              @relation(fields: [conversationId], references: [id])
+  reopenedFrom        Interaction?               @relation("InteractionReopenChain", fields: [reopenedFromInteractionId], references: [id])
+  reopenedBy          Interaction[]              @relation("InteractionReopenChain")
   events              InteractionEvent[]
   messages            Message[]
   recordings          Recording[]
@@ -4879,27 +4879,27 @@ model MessageAttachment {
 
 /// #1044 a web chat widget of a tenant (#1095: a tenant may have several). FKs are declared in the migration
 model WebchatWidget {
-  tenantId         String   @map("tenant_id") @db.Uuid
-  id               String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  id               String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// #1095 the name the Admin and the Agent see, 1-60 characters
-  displayName      String   @default("Web Chat") @map("display_name")
+  displayName      String    @default("Web Chat") @map("display_name")
   /// #1095 optional icon (PNG, JPEG or WebP, at most 64 KB) checked by magic bytes before it is stored
   icon             Bytes?
-  iconMime         String?  @map("icon_mime")
+  iconMime         String?   @map("icon_mime")
   iconUpdatedAt    DateTime? @map("icon_updated_at") @db.Timestamptz(3)
-  enabled          Boolean  @default(false)
-  queueId          String?  @map("queue_id") @db.Uuid
+  enabled          Boolean   @default(false)
+  queueId          String?   @map("queue_id") @db.Uuid
   /// exact origins (scheme://host[:port]) allowed to embed the widget
-  allowedOrigins   String[] @default([]) @map("allowed_origins")
-  greetingTh       String   @default("") @map("greeting_th")
-  greetingEn       String   @default("") @map("greeting_en")
+  allowedOrigins   String[]  @default([]) @map("allowed_origins")
+  greetingTh       String    @default("") @map("greeting_th")
+  greetingEn       String    @default("") @map("greeting_en")
   /// #1095 no longer read: the limit is tenant_chat_settings.max_chats_per_agent
-  maxChatsPerAgent Int      @default(3) @map("max_chats_per_agent")
-  idleTimeoutSec   Int      @default(600) @map("idle_timeout_sec")
-  revision         Int      @default(1)
-  updatedByUserId  String?  @map("updated_by_user_id") @db.Uuid
-  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  maxChatsPerAgent Int       @default(3) @map("max_chats_per_agent")
+  idleTimeoutSec   Int       @default(600) @map("idle_timeout_sec")
+  revision         Int       @default(1)
+  updatedByUserId  String?   @map("updated_by_user_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
 
   @@id([tenantId, id])
   @@map("webchat_widgets")
@@ -6742,20 +6742,20 @@ enum BusinessHoursStatus {
 
 /// tenant defaults from provisioning — locale/timezone and the bootstrap manifest used for seeding
 model TenantSettings {
-  initializationSource String @default("PROVISIONING") @map("initialization_source")
-  initializedByUserId String? @map("initialized_by_user_id") @db.Uuid
-  initializedByIdentityKey String? @map("initialized_by_identity_key") @db.Char(64)
-  initializedByCommandId String? @map("initialized_by_command_id") @db.Uuid
-  initializedByUser User? @relation("CoreSettingsInitializer", fields: [tenantId, initializedByUserId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "core_settings_initializer_user")
-  initializedByCommand TenantCoreCommand? @relation(fields: [tenantId, initializedByIdentityKey, initializedByCommandId], references: [tenantId, actorIdentityKey, commandId], onDelete: NoAction, onUpdate: NoAction, map: "core_settings_initializer_command")
-  tenantId                 String   @id @map("tenant_id") @db.Uuid
+  initializationSource     String             @default("PROVISIONING") @map("initialization_source")
+  initializedByUserId      String?            @map("initialized_by_user_id") @db.Uuid
+  initializedByIdentityKey String?            @map("initialized_by_identity_key") @db.Char(64)
+  initializedByCommandId   String?            @map("initialized_by_command_id") @db.Uuid
+  initializedByUser        User?              @relation("CoreSettingsInitializer", fields: [tenantId, initializedByUserId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "core_settings_initializer_user")
+  initializedByCommand     TenantCoreCommand? @relation(fields: [tenantId, initializedByIdentityKey, initializedByCommandId], references: [tenantId, actorIdentityKey, commandId], onDelete: NoAction, onUpdate: NoAction, map: "core_settings_initializer_command")
+  tenantId                 String             @id @map("tenant_id") @db.Uuid
   locale                   String
   timezone                 String
-  bootstrapTemplateVersion String?  @map("bootstrap_template_version")
-  bootstrapTemplateDigest  String?  @map("bootstrap_template_digest") @db.Char(64)
-  provisioningRequestId    String?  @map("provisioning_request_id") @db.Uuid
-  createdAt                DateTime @default(now()) @map("created_at")
-  updatedAt                DateTime @updatedAt @map("updated_at")
+  bootstrapTemplateVersion String?            @map("bootstrap_template_version")
+  bootstrapTemplateDigest  String?            @map("bootstrap_template_digest") @db.Char(64)
+  provisioningRequestId    String?            @map("provisioning_request_id") @db.Uuid
+  createdAt                DateTime           @default(now()) @map("created_at")
+  updatedAt                DateTime           @updatedAt @map("updated_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
@@ -6919,21 +6919,24 @@ model AgentSipCredential {
 
 /// #1100 (ADR-039): an external softphone of an Agent. Revoked by UPDATE, never deleted
 model AgentVoiceDevice {
-  tenantId     String    @map("tenant_id") @db.Uuid
-  id           String    @unique(map: "agent_voice_devices_id_key") @db.Uuid
-  userId       String    @map("user_id") @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  id                 String    @unique(map: "agent_voice_devices_id_key") @db.Uuid
+  userId             String    @map("user_id") @db.Uuid
   /// desktop | mobile | chrome-extension | simulator
-  kind         String
-  label        String
-  appVersion   String    @map("app_version")
-  capabilities String[]  @default([])
+  kind               String
+  label              String
+  appVersion         String    @map("app_version")
+  capabilities       String[]  @default([])
   /// the last reported {sip, microphone, call, muted}
-  status       Json?
-  connectionId String?   @map("connection_id") @db.Uuid
-  connectedAt  DateTime? @map("connected_at") @db.Timestamptz(3)
-  lastSeenAt   DateTime  @map("last_seen_at") @db.Timestamptz(3)
-  createdAt    DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
-  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+  status             Json?
+  connectionId       String?   @map("connection_id") @db.Uuid
+  connectedAt        DateTime? @map("connected_at") @db.Timestamptz(3)
+  lastSeenAt         DateTime  @map("last_seen_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  revokedAt          DateTime? @map("revoked_at") @db.Timestamptz(3)
+  /// #1112 (ADR-039 item 6): the FCM token of a mobile, to wake it for a Phone call while it is in the background
+  pushToken          String?   @map("push_token")
+  pushTokenUpdatedAt DateTime? @map("push_token_updated_at") @db.Timestamptz(3)
 
   @@id([tenantId, id])
   @@index([tenantId, userId], map: "agent_voice_devices_tenant_user_idx")
@@ -7345,7 +7348,7 @@ model TenantVoiceIdentityBinding {
   isActive                  Boolean  @map("is_active")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  user User @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  user   User   @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@id([tenantId, userId])
   @@unique([issuer, subjectId])
@@ -7369,22 +7372,22 @@ model TenantVoiceIdentityBindingAudit {
 /// Core Settings: admission has no payload; terminal effects/audit/receipt commit together
 model TenantCoreCommand {
   initializedSettings TenantSettings[]
-  tenantId         String                    @map("tenant_id") @db.Uuid
-  actorIdentityKey String                    @map("actor_identity_key") @db.Char(64)
-  commandId        String                    @map("command_id") @db.Uuid
-  actorUserId      String                    @map("actor_user_id") @db.Uuid
-  schemaVersion    Int                       @default(1) @map("schema_version")
-  action           String?
-  resourceType     String?                   @map("resource_type")
-  resourceId       String?                   @map("resource_id") @db.Uuid
-  payloadDigest    String?                   @map("payload_digest") @db.Char(64)
-  expectedRevision BigInt?                   @map("expected_revision")
-  isTombstone      Boolean                   @default(false) @map("is_tombstone")
-  createdAt        DateTime                  @default(now()) @map("created_at") @db.Timestamptz
-  tenant           Tenant                    @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  actor            User                      @relation(fields: [tenantId, actorUserId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction)
-  receipt          TenantCoreCommandReceipt?
-  audit            TenantCoreConfigAudit?
+  tenantId            String                    @map("tenant_id") @db.Uuid
+  actorIdentityKey    String                    @map("actor_identity_key") @db.Char(64)
+  commandId           String                    @map("command_id") @db.Uuid
+  actorUserId         String                    @map("actor_user_id") @db.Uuid
+  schemaVersion       Int                       @default(1) @map("schema_version")
+  action              String?
+  resourceType        String?                   @map("resource_type")
+  resourceId          String?                   @map("resource_id") @db.Uuid
+  payloadDigest       String?                   @map("payload_digest") @db.Char(64)
+  expectedRevision    BigInt?                   @map("expected_revision")
+  isTombstone         Boolean                   @default(false) @map("is_tombstone")
+  createdAt           DateTime                  @default(now()) @map("created_at") @db.Timestamptz
+  tenant              Tenant                    @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  actor               User                      @relation(fields: [tenantId, actorUserId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction)
+  receipt             TenantCoreCommandReceipt?
+  audit               TenantCoreConfigAudit?
 
   @@id([tenantId, actorIdentityKey, commandId])
   @@index([tenantId, resourceType, resourceId, createdAt], map: "tenant_core_commands_resource")
@@ -7431,11 +7434,11 @@ model TenantCoreConfigAudit {
 }
 
 model TenantCoreProfileRevision {
-  transactionId BigInt? @map("transaction_id")
-  capturedBefore Json? @map("captured_before")
-  tenantId String @id @map("tenant_id") @db.Uuid
-  revision BigInt
-  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  transactionId  BigInt? @map("transaction_id")
+  capturedBefore Json?   @map("captured_before")
+  tenantId       String  @id @map("tenant_id") @db.Uuid
+  revision       BigInt
+  tenant         Tenant  @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@map("tenant_core_profile_revisions")
 }
@@ -7858,7 +7861,7 @@ model InternalTeamMessage {
   createdAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
 
   sender User @relation(fields: [tenantId, senderId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_team_messages_tenant_id_sender_id_fkey")
-  team Team @relation(fields: [tenantId, teamId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_team_messages_tenant_id_team_id_fkey")
+  team   Team @relation(fields: [tenantId, teamId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_team_messages_tenant_id_team_id_fkey")
 
   @@id([tenantId, senderId, clientMessageId])
   @@index([tenantId, teamId, createdAt(sort: Desc), senderId(sort: Desc), clientMessageId(sort: Desc)], map: "ic_team_message_history")
@@ -7866,11 +7869,11 @@ model InternalTeamMessage {
 }
 
 model InternalMessageRead {
-  tenantId        String @map("tenant_id") @db.Uuid
-  userId          String @map("user_id") @db.Uuid
+  tenantId        String  @map("tenant_id") @db.Uuid
+  userId          String  @map("user_id") @db.Uuid
   teamMessage     Boolean @map("team_message")
-  senderId        String @map("sender_id") @db.Uuid
-  clientMessageId String @map("client_message_id") @db.Uuid
+  senderId        String  @map("sender_id") @db.Uuid
+  clientMessageId String  @map("client_message_id") @db.Uuid
 
   reader User @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_message_reads_tenant_id_user_id_fkey")
 
@@ -7907,22 +7910,22 @@ model InternalChatEventReceipt {
 }
 
 model InternalChatAttachment {
-  tenantId      String   @map("tenant_id") @db.Uuid
-  id            String   @db.Uuid
-  uploaderId    String   @map("uploader_id") @db.Uuid
-  teamMessage   Boolean  @map("team_message")
-  scopeId       String   @map("scope_id") @db.Uuid
-  messageId     String?  @map("message_id") @db.Uuid
-  fileName      String   @map("file_name")
-  contentType   String   @map("content_type")
-  sizeBytes     Int      @map("size_bytes")
-  sha256        String
-  state         String
-  scanAttempts  Int      @default(0) @map("scan_attempts")
-  scanAfter     DateTime @default(now()) @map("scan_after") @db.Timestamptz(3)
-  expiresAt     DateTime @default(dbgenerated("CURRENT_TIMESTAMP + INTERVAL '1 day'")) @map("expires_at") @db.Timestamptz(3)
-  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ic_attachments_tenant_id_fkey")
-  uploader      User     @relation(fields: [tenantId, uploaderId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_attachments_tenant_id_uploader_id_fkey")
+  tenantId     String   @map("tenant_id") @db.Uuid
+  id           String   @db.Uuid
+  uploaderId   String   @map("uploader_id") @db.Uuid
+  teamMessage  Boolean  @map("team_message")
+  scopeId      String   @map("scope_id") @db.Uuid
+  messageId    String?  @map("message_id") @db.Uuid
+  fileName     String   @map("file_name")
+  contentType  String   @map("content_type")
+  sizeBytes    Int      @map("size_bytes")
+  sha256       String
+  state        String
+  scanAttempts Int      @default(0) @map("scan_attempts")
+  scanAfter    DateTime @default(now()) @map("scan_after") @db.Timestamptz(3)
+  expiresAt    DateTime @default(dbgenerated("CURRENT_TIMESTAMP + INTERVAL '1 day'")) @map("expires_at") @db.Timestamptz(3)
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ic_attachments_tenant_id_fkey")
+  uploader     User     @relation(fields: [tenantId, uploaderId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "ic_attachments_tenant_id_uploader_id_fkey")
 
   @@id([tenantId, id])
   @@index([tenantId, teamMessage, scopeId, uploaderId, messageId], map: "ic_attachments_messages")
@@ -7931,14 +7934,14 @@ model InternalChatAttachment {
 }
 
 model InternalChatAttachmentAudit {
-  tenantId      String   @map("tenant_id") @db.Uuid
-  id            String   @db.Uuid
-  actorId       String   @map("actor_id") @db.Uuid
-  attachmentId  String   @map("attachment_id") @db.Uuid
-  action        String
-  requestIp     String?  @map("request_ip")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ic_attachment_audit_tenant_id_fkey")
+  tenantId     String   @map("tenant_id") @db.Uuid
+  id           String   @db.Uuid
+  actorId      String   @map("actor_id") @db.Uuid
+  attachmentId String   @map("attachment_id") @db.Uuid
+  action       String
+  requestIp    String?  @map("request_ip")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "ic_attachment_audit_tenant_id_fkey")
 
   @@id([tenantId, id])
   @@map("ic_attachment_audit")
@@ -7978,30 +7981,30 @@ model TenantOutboundVoiceSettingAuditEvent {
 
 /// #1112 Phone (ADR-040): one call request; the API writes it after an ALLOW decision, Telephony claims it once
 model PhoneCall {
-  tenantId        String    @map("tenant_id") @db.Uuid
-  id              String    @db.Uuid
-  userId          String    @map("user_id") @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  id                String    @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
   /// OUTBOUND | INBOUND (#1112 step 3)
-  direction       String    @default("OUTBOUND")
+  direction         String    @default("OUTBOUND")
   /// outbound only
-  clientRequestId String?   @map("client_request_id")
+  clientRequestId   String?   @map("client_request_id")
   /// outbound only: the Contact Governance decision that allowed the number
-  decisionId      String?   @map("decision_id") @db.Uuid
+  decisionId        String?   @map("decision_id") @db.Uuid
   /// canonical E.164 of the other party: the dialled number, or the caller (NULL when withheld)
-  destination     String?
+  destination       String?
   /// inbound only: the route code of the Phone number the call came in on
-  routeCode       String?   @map("route_code")
+  routeCode         String?   @map("route_code")
   /// the user's SIP extension at request time; NULL only for an inbound call missed for want of one
-  extension       String?
+  extension         String?
   /// PENDING | DIALING | ANSWERED | ENDED | FAILED
-  status          String    @default("PENDING")
-  telephonyNodeId String?   @map("telephony_node_id")
-  deviceLegUuid   String    @map("device_leg_uuid") @db.Uuid
-  remoteLegUuid   String    @map("remote_leg_uuid") @db.Uuid
-  failureReason   String?   @map("failure_reason")
-  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(3)
-  createdAt       DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
-  dispatchedAt    DateTime? @map("dispatched_at") @db.Timestamptz(3)
+  status            String    @default("PENDING")
+  telephonyNodeId   String?   @map("telephony_node_id")
+  deviceLegUuid     String    @map("device_leg_uuid") @db.Uuid
+  remoteLegUuid     String    @map("remote_leg_uuid") @db.Uuid
+  failureReason     String?   @map("failure_reason")
+  expiresAt         DateTime  @map("expires_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  dispatchedAt      DateTime? @map("dispatched_at") @db.Timestamptz(3)
   /// the user's phone picked up
   deviceAnsweredAt  DateTime? @map("device_answered_at") @db.Timestamptz(3)
   /// the number picked up

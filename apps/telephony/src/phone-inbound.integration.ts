@@ -4,6 +4,8 @@ import test, { type TestContext } from 'node:test';
 import { PrismaClient } from '@d-contact/db';
 import { PhoneCallOutcomes } from './phone-call-outcomes.js';
 import { PhoneInbound } from './phone-inbound.js';
+import type { PushResult } from './fcm-push.js';
+import { PhoneWake } from './phone-wake.js';
 
 const applicationUrl =
   process.env.APPLICATION_DATABASE_URL ??
@@ -12,7 +14,12 @@ const JOB = '22222222-2222-4222-8222-222222222222';
 
 async function fixture(
   t: TestContext,
-  options: { extension?: string | null; entitled?: boolean } = {},
+  options: {
+    extension?: string | null;
+    entitled?: boolean;
+    /** #1112 push: what FCM answers, and what happens each time the wake waits */
+    push?: { result?: PushResult; onWait?: (waits: number) => Promise<void> };
+  } = {},
 ) {
   const owner = new PrismaClient();
   const application = new PrismaClient({ datasources: { db: { url: applicationUrl } } });
@@ -22,6 +29,7 @@ async function fixture(
   t.after(async () => {
     await owner.$executeRaw`DELETE FROM phone_calls WHERE tenant_id = ${tenantId}::uuid`;
     await owner.$executeRaw`DELETE FROM phone_inbound_routes WHERE tenant_id = ${tenantId}::uuid`;
+    await owner.$executeRaw`DELETE FROM agent_voice_devices WHERE tenant_id = ${tenantId}::uuid`;
     await owner.agentStateLog.deleteMany({ where: { tenantId } });
     await owner.tenantPlanBinding.deleteMany({ where: { tenantId } });
     await owner.user.deleteMany({ where: { tenantId } });
@@ -72,11 +80,35 @@ async function fixture(
       return '+OK';
     },
   };
+  const pushes: Array<{ token: string; callId: string }> = [];
+  let clock = 0;
+  let waits = 0;
+  const wake = options.push
+    ? new PhoneWake({
+        database: application,
+        sender: {
+          phoneCall: async (token, callId) => {
+            pushes.push({ token, callId });
+            commands.push(`push ${token}`);
+            return options.push!.result ?? 'SENT';
+          },
+        },
+        waitMs: 5_000,
+        pollMs: 500,
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+          await options.push!.onWait?.(++waits);
+        },
+        log: () => undefined,
+      })
+    : undefined;
   const inbound = new PhoneInbound({
     database: application,
     esl,
     nodeId: 'node-a',
     tenantBySipDomain: async (domain) => (domain === sipDomain ? tenantId : undefined),
+    ...(wake ? { wake } : {}),
     log: () => undefined,
   });
   const outcomes = new PhoneCallOutcomes({
@@ -105,6 +137,24 @@ async function fixture(
     outcomes,
     park,
     rows,
+    pushes,
+    /** a mobile D-Phone of the user: asleep (no connection) unless `connected` */
+    mobile: async (input: { token?: string | null; connected?: boolean; kind?: string } = {}) => {
+      const id = randomUUID();
+      await owner.$executeRaw`
+        INSERT INTO agent_voice_devices (tenant_id, id, user_id, kind, label, app_version, last_seen_at,
+          push_token, connection_id, connected_at)
+        VALUES (${tenantId}::uuid, ${id}::uuid, ${userId}::uuid, ${input.kind ?? 'mobile'}, 'Phone', '1.0',
+          clock_timestamp(), ${input.token === undefined ? `token-${id}` : input.token},
+          ${input.connected ? randomUUID() : null}::uuid, ${input.connected ? new Date() : null})`;
+      return id;
+    },
+    /** the woken app came online and registered its Phone line */
+    online: (deviceId: string) =>
+      owner.$executeRaw`
+        UPDATE agent_voice_devices SET connection_id = gen_random_uuid(), connected_at = clock_timestamp(),
+          status = '{"sip":"REGISTERED","microphone":"READY","call":"IDLE","muted":false}'::jsonb
+        WHERE tenant_id = ${tenantId}::uuid AND id = ${deviceId}::uuid`,
   };
 }
 
@@ -328,4 +378,61 @@ test('declining from the screen: the caller hears busy and the call is declined'
   const [ended] = await f.rows();
   assert.equal(ended.status, 'ENDED');
   assert.equal(ended.endedBy, 'USER');
+});
+
+test('#1112 push: a mobile in the background is woken first, and the devices ring once it registered', async (t) => {
+  let mobile = '';
+  const f = await fixture(t, {
+    push: {
+      onWait: async (waits) => {
+        // still waking on the first check; online with SIP registered by the second
+        if (waits === 2) await f.online(mobile);
+      },
+    },
+  });
+  mobile = await f.mobile();
+  await f.mobile({ kind: 'desktop', token: 'not-a-mobile' });
+  await f.mobile({ connected: true, token: 'already-online' });
+  await f.mobile({ token: null });
+  await f.inbound.park(f.park());
+  const [call] = await f.rows();
+  assert.deepEqual(f.pushes, [{ token: `token-${mobile}`, callId: call!.id }]);
+  const push = f.commands.indexOf(`push token-${mobile}`);
+  const originate = f.commands.findIndex((command) => command.startsWith('bgapi originate'));
+  assert.ok(push >= 0 && originate > push, 'the push goes out before the devices ring');
+  assert.equal(call!.status, 'DIALING');
+});
+
+test('#1112 push: a mobile that does not wake in time does not hold the call back for good', async (t) => {
+  const f = await fixture(t, { push: {} });
+  await f.mobile();
+  await f.inbound.park(f.park());
+  assert.equal(f.commands.filter((command) => command.startsWith('bgapi originate')).length, 1);
+});
+
+test('#1112 push: the caller hanging up while the mobile wakes rings nobody', async (t) => {
+  let tenantId = '';
+  const f = await fixture(t, {
+    push: {
+      onWait: async () => {
+        await f.owner
+          .$executeRaw`UPDATE phone_calls SET status = 'ENDED', ended_at = clock_timestamp(), ended_by = 'REMOTE' WHERE tenant_id = ${tenantId}::uuid`;
+      },
+    },
+  });
+  tenantId = f.tenantId;
+  await f.mobile();
+  await f.inbound.park(f.park());
+  assert.equal(f.commands.filter((command) => command.startsWith('bgapi originate')).length, 0);
+});
+
+test('#1112 push: a token FCM no longer knows is forgotten and the call rings at once', async (t) => {
+  const f = await fixture(t, { push: { result: 'UNREGISTERED' } });
+  const mobile = await f.mobile();
+  await f.inbound.park(f.park());
+  assert.equal(f.commands.filter((command) => command.startsWith('bgapi originate')).length, 1);
+  const [device] = await f.owner.agentVoiceDevice.findMany({
+    where: { tenantId: f.tenantId, id: mobile },
+  });
+  assert.equal(device!.pushToken, null);
 });

@@ -390,5 +390,10 @@
     "notice": "No new call comes until you save",
     "saved": "Wrap-up saved",
     "pickOutcome": "Choose an outcome before saving"
+  },
+  "push": {
+    "phoneCallTitle": "Incoming Phone call",
+    "phoneCallBody": "Tap to open D-Phone and answer",
+    "channelName": "Incoming calls"
   }
 }
