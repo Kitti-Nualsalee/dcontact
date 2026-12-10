@@ -171,7 +171,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
   useEffect(() => {
     if (!active || live) return;
     let stopped = false;
-    const timer = window.setInterval(() => {
+    const look = () =>
       void api
         .current()
         .then(({ call }) => {
@@ -189,7 +189,9 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
           void loadHistory();
         })
         .catch(() => undefined);
-    }, INCOMING_POLL_MS);
+    // look at once: opening Phone from the incoming notice must show the call, not the pad
+    look();
+    const timer = window.setInterval(look, INCOMING_POLL_MS);
     return () => {
       stopped = true;
       window.clearInterval(timer);
@@ -276,7 +278,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
   }
 
   async function toggleMute() {
-    if (!current || !device) return;
+    if (!current || !device || muting) return;
     const muted = !device.muted;
     setMuting(true);
     setProblem(null);
@@ -284,6 +286,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
       const { outcome } = await api.mute(device, current.callId, muted);
       if (outcome !== 'APPLIED') throw new Error(outcome);
       setDevice({ ...device, muted });
+      setAnnouncement(t(muted ? 'phone.announce.muted' : 'phone.announce.unmuted'));
     } catch {
       setProblem('MUTE_FAILED');
     } finally {
@@ -345,11 +348,9 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
                 {current.state !== 'incoming' && (
                   <p className="phone-current-state">
                     <Badge tone={TONE[current.state]}>{t(`phone.state.${current.state}`)}</Badge>
-                  </p>
-                )}
-                {current.state === 'active' && device?.muted && (
-                  <p className="phone-current-state">
-                    <Badge tone="attention">{t('phone.muted')}</Badge>
+                    {current.state === 'active' && device?.muted && (
+                      <Badge tone="attention">{t('phone.muted')}</Badge>
+                    )}
                   </p>
                 )}
                 <p className="phone-hint">
@@ -370,14 +371,16 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
               )}
               {live ? (
                 <div className="phone-actions">
-                  {current.state === 'active' && device && (
-                    <Button onPress={() => void toggleMute()} isDisabled={muting}>
-                      {device.muted ? t('phone.unmute') : t('phone.mute')}
-                    </Button>
-                  )}
+                  {/* Hang up keeps its place: the mute button comes and goes with the D-Phone */}
                   <Button variant="danger" onPress={() => void hangup()} isDisabled={hangingUp}>
                     {current.state === 'incoming' ? t('phone.decline') : t('phone.hangup')}
                   </Button>
+                  {current.state === 'active' && device && (
+                    // not disabled while sending: a disabled button drops the keyboard focus mid-call
+                    <Button onPress={() => void toggleMute()}>
+                      {device.muted ? t('phone.unmute') : t('phone.mute')}
+                    </Button>
+                  )}
                 </div>
               ) : (
                 <div className="phone-actions">

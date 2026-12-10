@@ -450,10 +450,16 @@ test('#1112 step 3: mute and unmute the D-Phone from the call card', async ({ pa
   await expect(status).toContainText(th('workspace:phone.state.active'), { timeout: 10_000 });
   await expect(status).toContainText(th('workspace:phone.hint.activeMute'));
 
-  await page.getByRole('button', { name: th('workspace:phone.mute') }).click();
+  // by keyboard: the focus must stay on the button through the command
+  await page.getByRole('button', { name: th('workspace:phone.mute') }).focus();
+  await page.keyboard.press('Enter');
   await expect(status).toContainText(th('workspace:phone.muted'));
   const unmute = page.getByRole('button', { name: th('workspace:phone.unmute') });
-  await expect(unmute).toBeVisible();
+  await expect(unmute).toBeFocused();
+  // Hang up stays first, so it never moves under the pointer
+  await expect(page.locator('.phone-current .phone-actions button').first()).toHaveText(
+    th('workspace:phone.hangup'),
+  );
   expect(api.commands[0]).toMatchObject({
     lease: 'lease-1',
     body: { action: 'mute', phoneCallId: 'c-new-1' },
@@ -519,8 +525,12 @@ test('#1112 step 3: away from Phone, an incoming call shows a notice that opens 
 
   await notice.getByRole('button', { name: th('workspace:phone.notice.open') }).click();
   await expect(page).toHaveURL(/#phone$/);
-  await expect(
-    page.getByRole('heading', { level: 2, name: th('workspace:phone.current.incomingTitle') }),
-  ).toBeVisible({ timeout: 10_000 });
+  // at once, not after the next poll, with the keyboard on the card
+  const title = page.getByRole('heading', {
+    level: 2,
+    name: th('workspace:phone.current.incomingTitle'),
+  });
+  await expect(title).toBeVisible({ timeout: 1_500 });
+  await expect(title).toBeFocused();
   await expect(notice).toHaveCount(0);
 });

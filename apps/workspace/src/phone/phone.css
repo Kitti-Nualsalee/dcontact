@@ -170,7 +170,8 @@
   inset-block-end: var(--dc-space-8);
   inset-inline-start: 50%;
   translate: -50% 0;
-  z-index: 70;
+  /* below the floating D-Phone panel (60), which the user may drag over it */
+  z-index: 55;
   display: flex;
   align-items: center;
   gap: var(--dc-space-6);

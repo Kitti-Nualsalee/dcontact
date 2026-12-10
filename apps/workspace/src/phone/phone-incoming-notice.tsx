@@ -64,7 +64,7 @@ export function PhoneIncomingNotice({
   return (
     <>
       {/* always present, so the call is announced when it starts */}
-      <p className="phone-visually-hidden" role="status" aria-live="assertive">
+      <p className="phone-visually-hidden" aria-live="assertive">
         {call ? `${text}. ${t('phone.notice.hint')}` : ''}
       </p>
       {call && (

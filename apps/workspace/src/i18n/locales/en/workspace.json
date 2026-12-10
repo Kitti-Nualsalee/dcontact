@@ -1056,7 +1056,7 @@
       "declined": "You declined this call.",
       "missed": "You missed this call. Call back from your calls.",
       "missedWithheld": "You missed this call. The caller withheld their number.",
-      "activeMute": "Mute here or on your D-Phone."
+      "activeMute": "Mute or unmute here or on your D-Phone."
     },
     "hangup": "Hang up",
     "callAgain": "Call again",
@@ -1102,7 +1102,9 @@
     "callBack": "Call back",
     "announce": {
       "incoming": "Incoming call from {{number}}. Answer on your D-Phone or decline here.",
-      "incomingWithheld": "Incoming call, number withheld. Answer on your D-Phone or decline here."
+      "incomingWithheld": "Incoming call, number withheld. Answer on your D-Phone or decline here.",
+      "muted": "Microphone off",
+      "unmuted": "Microphone on"
     },
     "mute": "Mute",
     "unmute": "Unmute",

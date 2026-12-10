@@ -120,6 +120,15 @@ export function WorkspaceShell({
       : navigationAreas;
   const content = (
     <>
+      {/* first in the tab order, so the keyboard reaches Go to Phone at once */}
+      <PhoneIncomingNotice
+        baseUrl={apiBaseUrl}
+        accessToken={accessToken}
+        enabled={!showPhone && Boolean(navigationAreas?.some((area) => area.id === 'phone'))}
+        onOpen={() => {
+          window.location.hash = '#phone';
+        }}
+      />
       <div
         className={chatInRail ? 'internal-chat-live-work' : undefined}
         hidden={away}
@@ -141,14 +150,6 @@ export function WorkspaceShell({
           />
         </div>
       )}
-      <PhoneIncomingNotice
-        baseUrl={apiBaseUrl}
-        accessToken={accessToken}
-        enabled={!showPhone && Boolean(navigationAreas?.some((area) => area.id === 'phone'))}
-        onOpen={() => {
-          window.location.hash = '#phone';
-        }}
-      />
       {(showPhone || phoneVisited) && (
         <div className="phone-surface" hidden={!showPhone}>
           <Phone baseUrl={apiBaseUrl} accessToken={accessToken} active={showPhone} />
