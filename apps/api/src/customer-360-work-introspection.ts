@@ -15,6 +15,7 @@ export function c360WorkIntrospector(
   clientId: string,
   clientSecret: string,
   request?: typeof fetch,
+  warn: (line: string) => void = console.warn,
 ): C360TokenIntrospector {
   const [primary, ...aliases] = keycloakIssuers(env);
   const byIssuer = new Map<string, C360TokenIntrospector>([
@@ -30,16 +31,28 @@ export function c360WorkIntrospector(
   ]);
   const backchannelUrl = env.C360_WORK_KEYCLOAK_BACKCHANNEL_URL?.trim();
   if (backchannelUrl)
-    for (const issuer of aliases)
-      byIssuer.set(
-        issuer,
-        new KeycloakC360TokenIntrospector({
+    for (const issuer of aliases) {
+      // an alias of another realm path than the backchannel stays without Cus360 (as unset) instead of failing start
+      try {
+        byIssuer.set(
           issuer,
-          clientId,
-          clientSecret,
-          backchannelUrl,
-          fetch: request,
-        }),
-      );
+          new KeycloakC360TokenIntrospector({
+            issuer,
+            clientId,
+            clientSecret,
+            backchannelUrl,
+            fetch: request,
+          }),
+        );
+      } catch {
+        warn(
+          JSON.stringify({
+            event: 'c360.work.introspection.alias_skipped',
+            issuer,
+            reason: 'BACKCHANNEL_REALM_MISMATCH',
+          }),
+        );
+      }
+    }
   return new IssuerRoutedC360TokenIntrospector(primary!, byIssuer);
 }

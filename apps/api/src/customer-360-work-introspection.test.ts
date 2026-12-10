@@ -91,3 +91,59 @@ test('the backchannel must be Keycloak inside the stack for the same realm', () 
         }),
     );
 });
+
+test('an alias of another realm path is skipped with a warning, not a failed start', async () => {
+  const { calls, request } = recorder();
+  const warnings: string[] = [];
+  const other = 'https://other.test/realms/dcontact';
+  const introspector = c360WorkIntrospector(
+    {
+      KEYCLOAK_ISSUER: PRIMARY,
+      KEYCLOAK_ADDITIONAL_ISSUERS: `${PHONE},${other}`,
+      C360_WORK_KEYCLOAK_BACKCHANNEL_URL: 'http://keycloak:8080/auth/realms/dcontact',
+    },
+    'c360',
+    'secret',
+    request,
+    (line) => warnings.push(line),
+  );
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /BACKCHANNEL_REALM_MISMATCH/);
+  await assert.rejects(introspector.introspect('t', other));
+  assert.equal((await introspector.introspect('t', PHONE)).active, true);
+  assert.equal(calls.length, 1);
+});
+
+test('the issuer must be https, with or without the backchannel', () => {
+  assert.throws(
+    () =>
+      new KeycloakC360TokenIntrospector({
+        issuer: 'http://phone.test/auth/realms/dcontact',
+        clientId: 'c360',
+        clientSecret: 'secret',
+        backchannelUrl: 'http://keycloak:8080/auth/realms/dcontact',
+      }),
+  );
+  assert.throws(
+    () =>
+      new KeycloakC360TokenIntrospector({
+        issuer: 'http://idp.test/auth/realms/dcontact',
+        clientId: 'c360',
+        clientSecret: 'secret',
+      }),
+  );
+});
+
+test('a public host with a port is named with that port', async () => {
+  const { calls, request } = recorder();
+  const introspector = new KeycloakC360TokenIntrospector({
+    issuer: 'https://phone.test:8443/auth/realms/dcontact',
+    clientId: 'c360',
+    clientSecret: 'secret',
+    backchannelUrl: 'http://keycloak:8080/auth/realms/dcontact',
+    fetch: request,
+  });
+  await introspector.introspect('t');
+  assert.equal(calls[0]!.headers.get('x-forwarded-host'), 'phone.test:8443');
+  assert.equal(calls[0]!.headers.get('x-forwarded-port'), '8443');
+});
