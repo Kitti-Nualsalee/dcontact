@@ -3168,9 +3168,18 @@ function AgentWorkspace({
       ? dphoneState.interactionId
       : undefined;
   // #1158 an agent who is Ready under the supervisor view must see an offered call
+  // once per offer, whatever the phone mode: the user may go back to the supervisor view while it rings
+  const offerShown = useRef<string | undefined>(undefined);
+  const offerId = offered?.id ?? ringingId;
   useEffect(() => {
-    if (hidden && ringingId) onRingingWhileHidden?.();
-  }, [hidden, ringingId, onRingingWhileHidden]);
+    if (!offerId) {
+      offerShown.current = undefined;
+      return;
+    }
+    if (!hidden || offerShown.current === offerId) return;
+    offerShown.current = offerId;
+    onRingingWhileHidden?.();
+  }, [hidden, offerId, onRingingWhileHidden]);
   const popupDeviceAccept =
     deviceHubControl && deviceAccept?.interactionId === ringingId ? deviceAccept?.phase : undefined;
   const incoming =

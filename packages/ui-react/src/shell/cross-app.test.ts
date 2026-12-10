@@ -9,12 +9,12 @@ import {
   handleLiveWindowClick,
 } from './cross-app.js';
 
-function fakeWindow(host: string, name = '') {
+function fakeWindow(host: string, name = '', search = '?tenant=demo') {
   const listeners: string[] = [];
   const win = {
     name,
     top: null as unknown,
-    location: { host },
+    location: { host, href: `https://${host}/${search}` },
     document: { addEventListener: (type: string) => listeners.push(type) },
     listeners,
   };
@@ -38,21 +38,29 @@ test('#1158 one named window per app, host and tenant; links outside D-Contact s
 
 test('#1158 a page claims its name for its tenant, replaces a name of the other app, keeps popup names', () => {
   const fresh = fakeWindow('w.example');
-  claimCrossAppWindow('workspace', 'demo', fresh as unknown as Window);
+  claimCrossAppWindow('workspace', fresh as unknown as Window);
   assert.equal(fresh.name, crossAppWindowName('workspace', 'w.example', 'demo'));
   assert.deepEqual(fresh.listeners, ['click']);
 
   const reused = fakeWindow('w.example', crossAppWindowName('console', 'c.example', 'demo'));
-  claimCrossAppWindow('workspace', 'demo', reused as unknown as Window);
+  claimCrossAppWindow('workspace', reused as unknown as Window);
   assert.equal(reused.name, crossAppWindowName('workspace', 'w.example', 'demo'));
 
   const popup = fakeWindow('w.example', 'dcontact-dphone');
-  claimCrossAppWindow('workspace', 'demo', popup as unknown as Window);
+  claimCrossAppWindow('workspace', popup as unknown as Window);
   assert.equal(popup.name, 'dcontact-dphone');
+
+  // a tenant host without ?tenant= gets the same name as a link that carries ?tenant=
+  const subdomain = fakeWindow('demo.w.example', '', '');
+  claimCrossAppWindow('workspace', subdomain as unknown as Window);
+  assert.equal(
+    subdomain.name,
+    crossAppLinkProps('https://demo.w.example/?tenant=demo', 'workspace').target,
+  );
 
   const framed = fakeWindow('w.example');
   framed.top = {};
-  claimCrossAppWindow('workspace', 'demo', framed as unknown as Window);
+  claimCrossAppWindow('workspace', framed as unknown as Window);
   assert.equal(framed.name, '');
 });
 

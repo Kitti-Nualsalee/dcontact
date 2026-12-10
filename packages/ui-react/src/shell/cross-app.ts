@@ -26,9 +26,18 @@ function isCrossAppWindowName(name: string): boolean {
   return name.startsWith(WINDOW_PREFIX) && name.includes(SEPARATOR);
 }
 
+/** the tenant of a D-Contact URL, by the apps' own rule: `?tenant=`, otherwise the first label of the host */
+function tenantOf(url: URL): string {
+  const query = url.searchParams.get('tenant')?.trim();
+  if (query) return query;
+  const [label] = url.hostname.split('.');
+  return label && url.hostname.includes('.') && label !== 'www' ? label : '';
+}
+
+/** the same rule on both sides: the link's href and the page's own URL */
 function windowNameOfHref(href: string, hostApp: HostApp): string {
   const url = new URL(href);
-  return crossAppWindowName(hostApp, url.host, url.searchParams.get('tenant') ?? '');
+  return crossAppWindowName(hostApp, url.host, tenantOf(url));
 }
 
 /** props for an anchor that goes to the other host app */
@@ -88,9 +97,9 @@ export function handleLiveWindowClick(event: MouseEvent): void {
  * and makes links into the live window bring it forward. A window name of the other app (the tab was reused) is
  * replaced; a name of our own popups (D-Phone, embed owner) is kept.
  */
-export function claimCrossAppWindow(hostApp: HostApp, tenant = '', win: Window = window): void {
+export function claimCrossAppWindow(hostApp: HostApp, win: Window = window): void {
   if (win.top !== win) return;
   if (!win.name || isCrossAppWindowName(win.name))
-    win.name = crossAppWindowName(hostApp, win.location.host, tenant);
+    win.name = windowNameOfHref(win.location.href, hostApp);
   win.document?.addEventListener('click', handleLiveWindowClick);
 }
