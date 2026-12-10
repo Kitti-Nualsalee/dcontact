@@ -1,3 +1,5 @@
+import { externalLinkProps } from './cross-app.js';
+import type { HostApp } from './navigation.js';
 import { useUiText } from '../i18n.js';
 import { ShellIcon } from './icons.js';
 import styles from './SubNav.module.css';
@@ -10,6 +12,8 @@ export interface SubNavItem {
   count?: number;
   /** lives in the other host app → opens a new tab (ADR-026 item 3) */
   external?: boolean;
+  /** #1158 the host app of an external item, for its named window */
+  hostApp?: HostApp;
   /**
    * #658: navigate within the same app without loading a new page — plain left click only;
    * a click with ctrl/⌘/shift, a middle click or a new tab uses `href` as usual
@@ -64,7 +68,7 @@ export function SubNav({ title, eyebrow, sections, currentItemId }: SubNavProps)
                     event.preventDefault();
                     item.onSelect();
                   }}
-                  {...(item.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                  {...(item.external ? externalLinkProps(item) : {})}
                 >
                   <ShellIcon name={item.icon ?? 'fallback'} />
                   <span className={styles.itemLabel}>{item.label}</span>

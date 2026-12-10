@@ -1,3 +1,5 @@
+import { crossAppWindowName } from './cross-app.js';
+import type { HostApp } from './navigation.js';
 import { useEffect, useId, useState } from 'react';
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components';
 import { Badge } from '../components/Badge.js';
@@ -23,7 +25,8 @@ export interface UserMenuProps {
    * AC5 (#598): the "My account" item — always a D-Contact (Console) page
    * `newTab` = opens a new tab (Workspace: does not remount during a call — ADR-026)
    */
-  accountLink?: { href: string; newTab?: boolean };
+  /** #1158 `hostApp`: the account page lives in that app's named window (ADR-041) */
+  accountLink?: { href: string; newTab?: boolean; hostApp?: HostApp };
 }
 
 /**
@@ -88,7 +91,11 @@ export function UserMenu({ user, onSignOut, signOutConfirm, accountLink }: UserM
                 id="account"
                 className={styles.item}
                 href={accountLink.href}
-                {...(accountLink.newTab ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                {...(accountLink.hostApp
+                  ? { target: crossAppWindowName(accountLink.hostApp) }
+                  : accountLink.newTab
+                    ? { target: '_blank', rel: 'noopener noreferrer' }
+                    : {})}
               >
                 {t('userMenu.account')}
               </MenuItem>

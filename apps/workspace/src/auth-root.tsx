@@ -155,7 +155,8 @@ export function AuthenticatedWorkspace({
       const anchor = target instanceof Element ? target.closest('a[href]') : null;
       if (
         !(anchor instanceof HTMLAnchorElement) ||
-        anchor.target === '_blank' ||
+        // #1158 another window (the named Console window, a new tab) leaves this document alone
+        (anchor.target !== '' && anchor.target !== '_self') ||
         anchor.hasAttribute('download')
       )
         return;

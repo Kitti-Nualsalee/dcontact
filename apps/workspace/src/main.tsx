@@ -9,7 +9,7 @@ import { WorkspaceApp, createDeterministicDphone, type DphoneFactory } from './w
 import { createSupervisorWorkspaceApi } from './supervisor-api.js';
 import { SupervisorWorkspace } from './supervisor-workspace.js';
 import { SessionLocaleProvider } from '@d-contact/i18n/react';
-import { shellUserFromClaims } from '@d-contact/ui-react';
+import { claimCrossAppWindow, shellUserFromClaims } from '@d-contact/ui-react';
 import { appI18n } from './i18n/index.js';
 import { WorkspaceShell } from './shell/workspace-shell.js';
 import { DphonePage } from './dphone/dphone-page.js';
@@ -145,5 +145,8 @@ const application =
   ) : (
     <WorkspaceAuthRoot />
   );
+
+// #1158 (ADR-041): Console links find this window by name instead of opening a second Workspace
+if (window.location.pathname !== '/dphone') claimCrossAppWindow('workspace');
 
 createRoot(root).render(<StrictMode>{application}</StrictMode>);

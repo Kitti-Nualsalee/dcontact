@@ -1,5 +1,10 @@
 import { useTranslation } from '@d-contact/i18n/react';
-import { Button, ShellIcon, type ShellNavigationState } from '@d-contact/ui-react';
+import {
+  Button,
+  ShellIcon,
+  externalLinkProps,
+  type ShellNavigationState,
+} from '@d-contact/ui-react';
 import './home.css';
 
 /** #684: the items come from the same shell request, with no fallback list that guesses permissions itself */
@@ -42,7 +47,7 @@ export function ConsoleHome({ navigation }: { navigation: ShellNavigationState }
                       <a
                         className="home__entry"
                         href={app.href}
-                        {...(app.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                        {...(app.external ? externalLinkProps(app) : {})}
                       >
                         <span className="home__icon" data-app={app.id}>
                           <ShellIcon

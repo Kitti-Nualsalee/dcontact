@@ -98,7 +98,7 @@ test('#860: the customer area from Workspace opens Console with the language and
     'href',
     'http://localhost:5174/?view=customers&tenant=demo',
   );
-  await expect(customers).toHaveAttribute('target', '_blank');
+  await expect(customers).toHaveAttribute('target', 'dcontact-console');
   await rail(page)
     .getByRole('button', { name: th('ui:shell.allApps') })
     .click();
@@ -142,7 +142,7 @@ test('flag on → the rail has no SubNav, Journeys opens a new tab to Console, a
     'href',
     'http://localhost:5174/?view=journeys&tenant=demo',
   );
-  await expect(journeys).toHaveAttribute('target', '_blank');
+  await expect(journeys).toHaveAttribute('target', 'dcontact-console');
   await expect(
     rail(page).getByRole('link', { name: th('common:navigation.areas.workspace') }),
   ).toHaveAttribute('aria-current', 'page');
@@ -170,9 +170,9 @@ test('#651: the rail shows work areas from the Navigation API and Workspace stil
     'data-area',
     'workspace',
   );
-  // the Console area opens a new tab (ADR-026 item 3) — the link has only the path + tenant, no PII
+  // #1158 the Console area opens the one Console window (ADR-041) — the link has only the path + tenant, no PII
   const consoleArea = rail(page).locator('a[data-area=journeys]');
-  await expect(consoleArea).toHaveAttribute('target', '_blank');
+  await expect(consoleArea).toHaveAttribute('target', 'dcontact-console');
   await expect(consoleArea).toHaveAttribute(
     'href',
     'http://localhost:5174/?view=journeys&tenant=demo',
@@ -237,10 +237,10 @@ test('flag on → the user menu shows name/organization/role, there is no duplic
       `Workspace Tester.*workspace-e2e@demo\\.example.*${escapeRegExp(th('ui:userMenu.organization', { organization: 'demo' }))}.*${escapeRegExp(th('ui:userMenu.roles.agent'))}`,
     ),
   );
-  // AC5 (#598): "My account" opens Console in a new tab — Workspace does not remount during a call (ADR-026)
+  // AC5 (#598): "My account" opens the Console window — Workspace does not remount during a call (ADR-041)
   const account = page.getByRole('menuitem', { name: th('ui:userMenu.account') });
   await expect(account).toHaveAttribute('href', 'http://localhost:5174/?tenant=demo&view=account');
-  await expect(account).toHaveAttribute('target', '_blank');
+  await expect(account).toHaveAttribute('target', 'dcontact-console');
   await page.getByRole('menuitem', { name: th('ui:userMenu.signOut') }).click();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   expect(await signOuts(page)).toBe(1);

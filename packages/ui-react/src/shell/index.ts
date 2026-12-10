@@ -18,6 +18,14 @@ export {
   type TopBarProps,
 } from './TopBar.js';
 export { ShellFrame, type ShellFrameProps } from './ShellFrame.js';
+export {
+  claimCrossAppWindow,
+  crossAppLinkProps,
+  crossAppWindowName,
+  dropCrossAppOpener,
+  externalLinkProps,
+  focusOrOpenLiveWindow,
+} from './cross-app.js';
 export { areaOf } from './areas.js';
 export { ShellIcon } from './icons.js';
 export { UserMenu, type SignOutConfirm, type UserMenuProps } from './UserMenu.js';

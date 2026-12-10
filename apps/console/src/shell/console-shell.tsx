@@ -89,6 +89,7 @@ export function areaSections(
     label: string;
     href: string;
     external: boolean;
+    hostApp?: HostApp;
   }) => ({
     // sub-pages use a dedicated id (`<appId>:<pageId>`) so one page is highlighted at a time; the icon stays the app's
     id: app.pageId ? subNavItemId(app.id, app.pageId) : app.id,
@@ -96,6 +97,7 @@ export function areaSections(
     href: app.href,
     icon: app.id,
     external: app.external,
+    hostApp: app.hostApp,
     ...(page && app.pageId && app.id === page.appId
       ? { onSelect: () => page.onSelect(app.pageId!) }
       : {}),

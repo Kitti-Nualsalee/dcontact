@@ -73,6 +73,7 @@ import {
   Tabs,
   toastQueue,
   useInShell,
+  crossAppLinkProps,
 } from '@d-contact/ui-react';
 import {
   AgentApiError,
@@ -1966,7 +1967,7 @@ function AgentWorkspace({
         {new Date(savedWrapup.recordedAt).toLocaleString(locale)}
       </time>
       {historyHref ? (
-        <a href={historyHref} target="_blank" rel="noopener noreferrer">
+        <a href={historyHref} {...crossAppLinkProps(historyHref, 'console')}>
           {t('wrapup.history')}
         </a>
       ) : null}

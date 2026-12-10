@@ -41,8 +41,7 @@ test('Home is the default, rail active, sidebar and the menu open the destinatio
     'http://localhost:5173/?view=supervisor&tenant=demo',
   );
   for (const link of await systems.getByRole('link').all()) {
-    await expect(link).toHaveAttribute('target', '_blank');
-    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(link).toHaveAttribute('target', 'dcontact-workspace');
   }
   await expect(page.locator('a[data-area=workspace], a[data-area=supervisor]')).toHaveCount(0);
   const sidebar = page.locator('.home-sidebar');
@@ -61,7 +60,7 @@ test('Home is the default, rail active, sidebar and the menu open the destinatio
     pinned.getByRole('link', {
       name: new RegExp(escapeRegExp(th('common:navigation.apps.agentWorkspace'))),
     }),
-  ).toHaveAttribute('target', '_blank');
+  ).toHaveAttribute('target', 'dcontact-workspace');
   await expect(
     sidebar.getByRole('link', { name: th('common:navigation.apps.home'), exact: true }),
   ).toHaveAttribute('aria-current', 'page');
@@ -71,8 +70,7 @@ test('Home is the default, rail active, sidebar and the menu open the destinatio
   const inbox = page.getByRole('link', {
     name: new RegExp(escapeRegExp(th('home:names.agent-workspace').replace(/\)$/, ''))),
   });
-  await expect(inbox).toHaveAttribute('target', '_blank');
-  await expect(inbox).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(inbox).toHaveAttribute('target', 'dcontact-workspace');
   await expect(inbox).toHaveAttribute('href', 'http://localhost:5173/?tenant=demo');
   const journey = page.locator('.home__entry').filter({ hasText: 'Journeys' });
   await expect(journey).not.toHaveAttribute('target');

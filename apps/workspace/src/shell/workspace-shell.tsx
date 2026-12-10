@@ -244,9 +244,9 @@ export function WorkspaceShell({
           account
             ? {
                 user: account.user,
-                // AC5 (#598): my account lives in Console — open a new tab so Workspace is not remounted (ADR-026)
+                // AC5 (#598): my account lives in Console — its window, so Workspace is not remounted (ADR-041)
                 ...(consoleAccountHref
-                  ? { accountLink: { href: consoleAccountHref, newTab: true } }
+                  ? { accountLink: { href: consoleAccountHref, hostApp: 'console' as const } }
                   : {}),
                 // #588: a failed redirect to sign out must tell the user, not fail silently
                 onSignOut: () =>

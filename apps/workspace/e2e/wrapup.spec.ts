@@ -97,7 +97,7 @@ for (const outcome of ['success', 'unknown'] as const) {
     }
     await expect(page.getByRole('heading', { name: th('workspace:wrapup.saved') })).toBeVisible();
     const history = page.getByRole('link', { name: th('workspace:wrapup.history') });
-    await expect(history).toHaveAttribute('target', '_blank');
+    await expect(history).toHaveAttribute('target', 'dcontact-console');
     const historyUrl = new URL((await history.getAttribute('href'))!);
     expect(historyUrl.searchParams.get('interaction')).toBe(interactionId);
     expect(historyUrl.searchParams.get('view')).toBe('agent-history');
