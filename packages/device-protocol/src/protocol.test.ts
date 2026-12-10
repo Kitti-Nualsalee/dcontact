@@ -88,6 +88,22 @@ test('rejects malformed or oversized device frames', () => {
   assert.equal(parseDeviceMessage({ type: 'heartbeat' }), undefined);
 });
 
+test('#1112 (1.2): welcome may offer the Phone line; anything but a boolean is refused', () => {
+  const welcome = {
+    type: 'welcome',
+    protocol: { major: 1, minor: 2 },
+    deviceId: DEVICE_ID,
+    heartbeatIntervalMs: 15000,
+    attachedLeaseId: null,
+  };
+  assert.deepEqual(parseHubMessage(JSON.stringify({ ...welcome, phoneLine: true })), {
+    ...welcome,
+    phoneLine: true,
+  });
+  assert.deepEqual(parseHubMessage(JSON.stringify({ ...welcome, phoneLine: false })), welcome);
+  assert.equal(parseHubMessage(JSON.stringify({ ...welcome, phoneLine: 'yes' })), undefined);
+});
+
 test('parses Hub frames and ignores unknown ones', () => {
   assert.deepEqual(
     parseHubMessage(

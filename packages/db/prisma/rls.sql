@@ -564,6 +564,11 @@ ALTER TABLE phone_inbound_routes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE phone_inbound_routes FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON phone_inbound_routes FROM dcontact_app;
 GRANT SELECT ON phone_inbound_routes TO dcontact_app;
+-- #1112 (ADR-040 option B): the Phone line identity of a D-Phone is revoked by UPDATE, never deleted
+ALTER TABLE phone_line_credentials ENABLE ROW LEVEL SECURITY;
+ALTER TABLE phone_line_credentials FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON phone_line_credentials FROM dcontact_app;
+GRANT SELECT, INSERT, UPDATE ON phone_line_credentials TO dcontact_app;
 
 -- M3-A: a repeated apply-rls does not give back privileges to edit the service evidence
 REVOKE UPDATE,DELETE,TRUNCATE,TRIGGER ON int_service_principals FROM dcontact_app;

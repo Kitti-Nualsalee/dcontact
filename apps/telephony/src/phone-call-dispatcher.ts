@@ -13,6 +13,7 @@ import { createHmac } from 'node:crypto';
 import { Prisma, withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
 import { isOutboundCallerId, outboundNumberDecision } from '@d-contact/shared';
 import { AGENT_RINGBACK, type ManagedVoiceEslTransport } from './managed-voice-adapter.js';
+import { phoneDeviceTargets } from './phone-devices.js';
 
 /** how long an ALLOW decision stays usable; the same value as Contact Governance's PHONE_DECISION_TTL_MS */
 export const PHONE_DECISION_TTL_MS = 60_000;
@@ -100,18 +101,15 @@ export function checkPhoneCall(
 
 /** the `bgapi originate` command: the user's device first, then the number via the external route */
 export function phoneOriginateCommand(input: {
-  call: Pick<
-    PendingPhoneCall,
-    'id' | 'tenantId' | 'destination' | 'extension' | 'deviceLegUuid' | 'remoteLegUuid'
-  >;
+  call: Pick<PendingPhoneCall, 'id' | 'tenantId' | 'destination' | 'extension' | 'remoteLegUuid'>;
   callerId: string;
   sipDomain: string;
   dialTemplate: string;
   nodeId: string;
 }): string {
   const { call, callerId, sipDomain } = input;
+  // no origination_uuid: the user's devices ring as one fork and one uuid would ring only the first device
   const deviceLeg = {
-    origination_uuid: call.deviceLegUuid,
     // the user's device shows the number being dialled
     origination_caller_id_number: call.destination,
     origination_caller_id_name: 'Phone',
@@ -143,7 +141,7 @@ export function phoneOriginateCommand(input: {
       .map(([name, value]) => `${name}=${value}`)
       .join(',')}${close}`;
   return (
-    `bgapi originate ${variables(deviceLeg, '{', '}')}user/${call.extension}@${sipDomain} ` +
+    `bgapi originate ${variables(deviceLeg, '{', '}')}${phoneDeviceTargets(call.extension, sipDomain)} ` +
     `&bridge(${variables(remoteLeg, '[', ']')}${input.dialTemplate.replace('{number}', call.destination)})`
   );
 }

@@ -178,3 +178,20 @@ test('#1112: on Solo only Kamailio may hand calls to pstn-sim, and Kamailio drop
     'the header from outside is removed before Kamailio adds its own',
   );
 });
+
+test('#1112: a Phone line device lands in a dialplan context that does not exist, so it cannot place calls', () => {
+  // mod_dialplan_xml falls back to `global` when a context is missing, so neither may exist
+  const contexts = [
+    'infra/freeswitch/conf/dialplan/default.xml',
+    'infra/freeswitch/conf/dialplan/pstn.xml',
+    'infra/freeswitch/conf/dialplan/test-customer.xml',
+    'infra/uat/e1-freeswitch/conf/dialplan/default.xml',
+  ].flatMap((file) =>
+    [...read(file).matchAll(/<context name="([^"]+)"/g)].map((match) => match[1]),
+  );
+  assert.ok(contexts.length > 0);
+  assert.ok(!contexts.includes('dcontact-phone-line'));
+  assert.ok(!contexts.includes('global'));
+  const source = read('apps/api/src/phone-line-credentials.ts');
+  assert.match(source, /PHONE_LINE_CONTEXT = 'dcontact-phone-line'/);
+});

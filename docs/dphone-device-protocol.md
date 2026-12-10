@@ -26,7 +26,7 @@
 | `status` | `sip`, `microphone`, `call`, `muted` | สถานะทั้งชุดทุกครั้งที่เปลี่ยน และหลัง `welcome` |
 | `heartbeat` | — | บอกว่ายังอยู่ |
 | `ack` | `commandId`, `ok`, `reason?` | ตอบรับคำสั่งทุกคำสั่งครั้งเดียว `reason` เป็นรหัสตัวพิมพ์ใหญ่ เช่น `NO_RINGING_CALL` |
-| `credentials.request` | `requestId` | ขอ SIP credential ของ lease ที่เครื่องแนบอยู่ |
+| `credentials.request` | `requestId` | ขอ SIP credential ของ lease ที่เครื่องแนบอยู่ ถ้าไม่ได้แนบแต่ `welcome.phoneLine` เป็นจริง จะได้ credential ของสาย Phone (1.2) |
 
 ค่าที่ใช้ได้:
 
@@ -40,12 +40,12 @@
 
 | `type` | field | ความหมาย |
 | --- | --- | --- |
-| `welcome` | `protocol`, `deviceId`, `heartbeatIntervalMs`, `attachedLeaseId` | ยอมรับเครื่อง และบอกว่าเครื่องแนบกับ lease อยู่หรือไม่ |
+| `welcome` | `protocol`, `deviceId`, `heartbeatIntervalMs`, `attachedLeaseId`, `phoneLine?` | ยอมรับเครื่อง และบอกว่าเครื่องแนบกับ lease อยู่หรือไม่ `phoneLine` (1.2, [#1112](https://github.com/Kitti-Nualsalee/dcontact/issues/1112)) = ผู้ใช้มี `phone.use` เครื่องลงทะเบียนสาย Phone ของตัวเองเมื่อไม่ได้แนบ lease |
 | `attached` | `leaseId` | Agent เลือกเครื่องนี้เป็นเครื่องเสียงที่ใช้งาน เครื่องควรขอ SIP credential แล้วลงทะเบียน |
 | `detached` | `reason` | เครื่องไม่ใช่เครื่องเสียงที่ใช้งานแล้ว (`released`, `switched`, `lease_closed`, `revoked`) เครื่องต้องถอนการลงทะเบียน SIP |
 | `command` | `commandId`, `action`, `interactionId` | คำสั่งจาก Softphone control: `accept`, `reject`, `hangup`, `mute`, `unmute` |
 | `credentials` | `requestId`, `lease` | SIP credential (รูปเดียวกับ `GET /api/v1/workspace/agent/sip-credentials`) |
-| `credentials.denied` | `requestId`, `code` | ขอ credential ไม่ได้ เช่น `DEVICE_NOT_ATTACHED`, `SIMULATOR_NO_SIP` |
+| `credentials.denied` | `requestId`, `code` | ขอ credential ไม่ได้ เช่น `DEVICE_NOT_ATTACHED`, `SIMULATOR_NO_SIP`, `PHONE_LINE_UNAVAILABLE` (tenant ไม่มี `module_phone` หรือบัญชีถูกปิด) |
 | `offer` | `interactionId`, `queueName`, `expiresAt` | สงวนไว้สำหรับการปลุกเครื่องในรอบมือถือ รอบแรก Hub ยังไม่ส่ง |
 | `offer.cancel` | `interactionId` | สงวนไว้เช่นกัน |
 | `error` | `code` | ส่งก่อนปิด socket เพื่อบอกสาเหตุ |

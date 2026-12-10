@@ -222,8 +222,11 @@ async function start(): Promise<void> {
     if (state.call === 'RINGING') return 'ringing';
     if (state.call === 'ACTIVE') return 'active';
     if (!state.online) return 'offline';
-    return state.attached && state.sip === 'REGISTERED' && state.microphone === 'READY'
-      ? 'ready'
+    // #1112: on the Phone line (not selected for customer work) Phone calls still ring here
+    return state.sip === 'REGISTERED' && state.microphone === 'READY'
+      ? state.attached
+        ? 'ready'
+        : 'phoneLine'
       : 'notReady';
   };
 

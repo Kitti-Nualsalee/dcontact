@@ -68,12 +68,25 @@ export class SipJsTransport implements SipPort {
       if (state === TransportState.Disconnected && this.userAgent === userAgent) this.events.lost();
     });
     this.userAgent = userAgent;
-    this.registerer = new Registerer(userAgent, {
+    const registerer = new Registerer(userAgent, {
       expires: 60,
       refreshFrequency: 80,
       instanceId: lease.leaseId,
       regId: 1,
     });
+    // a refresh the server refuses (the API restarting, a Phone line that lapsed) unregisters without a transport
+    // drop: report it as lost so the device asks for credentials again instead of showing a dead line as ready
+    let registered = false;
+    registerer.stateChange.addListener((state) => {
+      if (state === RegistererState.Registered) registered = true;
+      else if (
+        registered &&
+        (state === RegistererState.Unregistered || state === RegistererState.Terminated) &&
+        this.registerer === registerer
+      )
+        this.events.lost();
+    });
+    this.registerer = registerer;
   }
 
   async register(): Promise<void> {

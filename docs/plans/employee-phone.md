@@ -113,6 +113,13 @@ Phone ใช้หมายเลขเป็นปลายทาง รอง�
 - ปิด/เปิดไมค์จากการ์ดสายที่คุยอยู่: หน้า Phone อ่าน D-Phone ที่ผูกกับ work session (`GET /api/v1/workspace/agent/voice-devices` ให้ `leaseId` และ `status.muted`) แล้วสั่ง `mute`/`unmute` พร้อม `phoneCallId` ทุก 2 วินาทีอ่านซ้ำ ไมค์ที่ปิดที่ D-Phone จึงแสดงด้วย ไม่มี D-Phone ที่ผูกไว้หรือ Device Hub ปิด = ไม่แสดงปุ่ม (ปิดไมค์ที่ D-Phone)
 - แจ้งสายเข้าเมื่อไม่ได้อยู่หน้า Phone: shell ของ Workspace ถาม `calls/current` ทุก 3 วินาทีเมื่อผู้ใช้มีพื้นที่ Phone แสดงกล่องกลางล่าง "สายเข้าจาก …" พร้อมปุ่มไปหน้าโทรศัพท์ และประกาศผ่าน live region ได้ 403/404 แล้วหยุดถาม
 
+**ขั้นที่ 3 รอบสอง — สาย Phone ไม่ผูก lease (owner เลือก ข ใน ADR-040, 10 ธันวาคม 2569)**
+
+- D-Phone ของผู้ใช้ `phone.use` ลงทะเบียน identity `p<device id>` ของตัวเองเมื่อไม่ได้แนบ lease เบอร์ Phone จึงดังได้แม้ไม่ได้เปิด Workspace และสำหรับผู้ใช้ที่ไม่ใช่ Agent
+- Telephony เรียก `user/phone-<extension>` ปลายทางเดียว ส่วน directory แยก `phone-<extension>` ชั้นเดียวไปที่ registration ของ lease (ถ้ามี) และทุกเครื่องบนสาย Phone; originate ไม่ตั้ง `origination_uuid` เพราะจะดังแค่เครื่องแรก
+- D-Phone desktop แสดง "พร้อมรับสายโทรศัพท์" เมื่ออยู่บนสาย Phone
+- ค้าง: แอปมือถือ (หน้าจอ, push), ปิดไมค์จากหน้า Phone สำหรับเครื่องบนสาย Phone, ผู้ใช้ไม่ใช่ Agent เพิกถอนเครื่องเอง
+
 **กำหนดเบอร์ Phone ให้ผู้ใช้ (operator)** — ยังไม่มีหน้าจัดการ ใช้ SQL สองฐาน
 
 ```sql

@@ -228,13 +228,13 @@ test('a user without a SIP extension cannot place a call', async () => {
   assert.deepEqual(response, { status: 'blocked', reason: 'PHONE_DEVICE_NOT_AVAILABLE' });
 });
 
-test('a user the SIP directory does not serve cannot place a call yet', async () => {
+test('#1112 step 3: a user who is not an Agent places a call on the Phone line devices', async () => {
   const { instance } = controller({ entitlements: { module_phone: true }, role: 'SUPERVISOR' });
   const response = await instance.call(request(), {
     number: '0812345678',
     clientRequestId: 'req-00000011',
   });
-  assert.deepEqual(response, { status: 'blocked', reason: 'PHONE_DEVICE_NOT_AVAILABLE' });
+  assert.notDeepEqual(response, { status: 'blocked', reason: 'PHONE_DEVICE_NOT_AVAILABLE' });
 });
 
 test('what the user sees of a call', () => {

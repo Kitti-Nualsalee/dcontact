@@ -25,7 +25,12 @@ test('the most basic problem is named first', () => {
   assert.equal(readiness(broken), 'STOPPED');
   assert.equal(readiness({ ...broken, connection: 'RECONNECTING' }), 'CONNECTING');
   assert.equal(readiness({ ...broken, connection: 'ONLINE' }), 'MIC');
-  assert.equal(readiness({ ...ready, attached: false }), 'NOT_ATTACHED');
+  // #1112: not selected for customer work, but the Phone line is registered
+  assert.equal(
+    readiness({ ...ready, attached: false, sip: 'REGISTERED', microphone: 'READY' }),
+    'PHONE_LINE',
+  );
+  assert.equal(readiness({ ...ready, attached: false, sip: 'UNREGISTERED' }), 'NOT_ATTACHED');
   assert.equal(readiness({ ...ready, sip: 'FAILED' }), 'SIP_FAILED');
   assert.equal(readiness({ ...ready, sip: 'REGISTERING' }), 'SIP');
   assert.equal(readiness({ ...ready, microphone: 'UNKNOWN' }), 'CHECKING_MIC');

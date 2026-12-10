@@ -8,7 +8,7 @@
  * - a device lost while the Agent is AVAILABLE and idle makes the Agent not ready (BREAK `voice_device_lost`)
  */
 import { randomUUID } from 'node:crypto';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Prisma, withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
 import {
   DEVICE_HEARTBEAT_TIMEOUT_MS,
@@ -18,6 +18,7 @@ import {
   type DeviceKind,
   type DeviceStatus,
 } from '@d-contact/device-protocol';
+import { tenantHasPhone } from './phone-line-credentials.js';
 import type {
   AgentSipCredentialLease,
   AgentSipCredentialService,
@@ -37,6 +38,8 @@ export type VoiceDeviceErrorCode =
   | 'DEVICE_LIMIT'
   | 'DEVICE_OFFLINE'
   | 'DEVICE_NOT_ATTACHED'
+  /** #1112: no Phone line for this device now (no `module_phone`, inactive user, device offline) */
+  | 'PHONE_LINE_UNAVAILABLE'
   | 'SIMULATOR_NO_SIP'
   | 'WORK_SESSION_CHANGED'
   | 'VOICE_DEVICE_CHANGED'
@@ -84,6 +87,11 @@ export interface RegisterInput {
   capabilities: DeviceCapability[];
   connectionId: string;
   correlationId: string;
+  /**
+   * #1112: the signed-in user has `phone.use`, so a user who is not an Agent may connect a device for the Phone line
+   * (ADR-040 option B); without it only an Agent may
+   */
+  phoneLine?: boolean;
 }
 
 export interface CommandPlan {
@@ -161,9 +169,12 @@ export class VoiceDeviceStore {
   async register(
     actor: VoiceDeviceActor,
     input: RegisterInput,
-  ): Promise<{ deviceId: string; attachedLeaseId: string | null }> {
+  ): Promise<{ deviceId: string; attachedLeaseId: string | null; phoneLine: boolean }> {
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
-      await this.requireAgent(tx, actor);
+      // #1112: the Phone line needs `phone.use` (checked by the caller) and a tenant with Phone
+      const phoneLine = input.phoneLine === true && (await tenantHasPhone(tx, actor.tenantId));
+      if (phoneLine) await this.requireActiveUser(tx, actor);
+      else await this.requireAgent(tx, actor);
       const now = this.now();
       if (input.deviceId) {
         const [existing] = await tx.$queryRaw<
@@ -189,6 +200,7 @@ export class VoiceDeviceStore {
         return {
           deviceId: input.deviceId,
           attachedLeaseId: await this.attachedLease(tx, actor, input.deviceId),
+          phoneLine,
         };
       }
       await this.lockAgent(tx, actor);
@@ -212,8 +224,18 @@ export class VoiceDeviceStore {
         },
       });
       await this.audit(tx, actor, deviceId, null, 'REGISTERED', input.correlationId);
-      return { deviceId, attachedLeaseId: null };
+      return { deviceId, attachedLeaseId: null, phoneLine };
     });
+  }
+
+  /** #1112: the user lost `phone.use`: the device keeps customer work but holds no Phone line any more */
+  async revokePhoneLine(actor: VoiceDeviceActor, deviceId: string): Promise<void> {
+    await withTenantDatabaseTransaction(this.database, actor.tenantId, (tx) =>
+      tx.phoneLineCredential.updateMany({
+        where: { tenantId: actor.tenantId, userId: actor.userId, deviceId, revokedAt: null },
+        data: { revokedAt: this.now() },
+      }),
+    );
   }
 
   /**
@@ -427,6 +449,11 @@ export class VoiceDeviceStore {
           where: { tenantId_id: { tenantId: actor.tenantId, id: deviceId } },
           data: { revokedAt: this.now(), connectionId: null, connectedAt: null },
         });
+        // #1112: a revoked device keeps no Phone line either
+        await tx.phoneLineCredential.updateMany({
+          where: { tenantId: actor.tenantId, deviceId, revokedAt: null },
+          data: { revokedAt: this.now() },
+        });
         await this.audit(tx, actor, deviceId, lease?.id ?? null, 'REVOKED', correlationId);
         return { detachedLeaseId: lease?.id ?? null };
       },
@@ -436,9 +463,14 @@ export class VoiceDeviceStore {
   }
 
   /** the SIP credential of the lease, issued only to the attached device that is not a simulator */
+  /**
+   * the SIP identity for a device: the lease identity while the device is attached to the user's lease, otherwise
+   * (#1112, `phoneLine` = the user has `phone.use`) the device's own Phone line identity
+   */
   async issueCredentials(
     actor: VoiceDeviceActor,
     deviceId: string,
+    options: { phoneLine?: boolean } = {},
   ): Promise<AgentSipCredentialLease> {
     const lease = await withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
       const device = await tx.agentVoiceDevice.findFirst({
@@ -457,7 +489,21 @@ export class VoiceDeviceStore {
         select: { id: true },
       });
     });
-    if (!lease) throw new VoiceDeviceError('DEVICE_NOT_ATTACHED');
+    if (!lease) {
+      if (!options.phoneLine || !this.options.sipCredentials.issuePhoneLine)
+        throw new VoiceDeviceError('DEVICE_NOT_ATTACHED');
+      try {
+        return await this.options.sipCredentials.issuePhoneLine({
+          tenantId: actor.tenantId,
+          userId: actor.userId,
+          deviceId,
+        });
+      } catch (error) {
+        if (error instanceof ForbiddenException)
+          throw new VoiceDeviceError('PHONE_LINE_UNAVAILABLE');
+        throw error;
+      }
+    }
     try {
       return await this.options.sipCredentials.issue({
         tenantId: actor.tenantId,
@@ -645,6 +691,14 @@ export class VoiceDeviceStore {
       select: { id: true },
     });
     return lease?.id ?? null;
+  }
+
+  private async requireActiveUser(tx: Tx, actor: VoiceDeviceActor) {
+    const user = await tx.user.findFirst({
+      where: { id: actor.userId, tenantId: actor.tenantId, isActive: true },
+      select: { id: true },
+    });
+    if (!user) throw new VoiceDeviceError('AGENT_NOT_FOUND');
   }
 
   private async requireAgent(tx: Tx, actor: VoiceDeviceActor) {
