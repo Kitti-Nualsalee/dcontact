@@ -138,6 +138,35 @@ test('Phone number: incoming calls ring the user, decline, miss, and wait for cu
     process.env.TRIAL_DPHONE_CDP ?? 'http://127.0.0.1:9333',
   );
   const app = cdp.contexts()[0].pages()[0];
+  // the D-Phone registers its line a moment after Workspace selects it; a call before that finds nobody
+  // a new Workspace takes the work session over and the D-Phone of the old one is let go, while Workspace may still
+  // show it ready for a moment: select it again until this session holds a live SIP credential
+  const liveCredentials = () =>
+    ssh(
+      `sudo -n -u postgres psql -d dcontact -Atc "SELECT count(*) FROM agent_sip_credentials c JOIN agent_work_session_leases l ON l.id = c.work_session_lease_id WHERE c.extension = '1000' AND c.revoked_at IS NULL AND l.released_at IS NULL AND l.expires_at > now()"`,
+    );
+  await page
+    .getByRole('link', { name: either('common:navigation.areas.workspace') })
+    .first()
+    .click();
+  const use = page
+    .getByRole('listitem')
+    .filter({ hasText: /D-Phone macOS/ })
+    .getByRole('button', {
+      name: new RegExp(
+        `^(${escapeRegExp(th('dphone:deviceHub.use'))}|${escapeRegExp(th('dphone:deviceHub.switch'))})$`,
+      ),
+    });
+  await expect(async () => {
+    if (await use.isEnabled().catch(() => false)) await use.click({ timeout: 3_000 });
+    expect(liveCredentials()).toBe('1');
+  }).toPass({ timeout: 120_000, intervals: [3_000] });
+  await page
+    .getByRole('link', { name: either('common:navigation.areas.phone') })
+    .first()
+    .click();
+  await expect(app.locator('body')).toContainText(/Line\s*Ready/, { timeout: 90_000 });
+  await app.waitForTimeout(3_000);
   const answer = app.getByRole('button', { name: /^Answer$/ }).first();
   const devDecline = app.getByRole('button', { name: /^Decline$/ }).first();
   const status = page.locator('.phone-current-status');
@@ -155,13 +184,32 @@ test('Phone number: incoming calls ring the user, decline, miss, and wait for cu
     caller('dial', PHONE_NUMBER);
     await expect(answer).toBeVisible({ timeout: 30_000 });
     const ringMs = Date.now() - started;
-    await stateIs('incoming');
+    // an incoming call carries no badge: the hint says what to do
+    await expect(status).toContainText(contains('workspace:phone.hint.incoming'));
     await expect(page.locator('.phone-current')).toContainText(CALLER.slice(-4));
     return { after, ringMs };
   };
   const settle = async (after: string, expected: RegExp) => {
     await expect.poll(() => latest(after), { timeout: 45_000 }).toMatch(expected);
     return latest(after);
+  };
+
+  const area = async (name: 'workspace' | 'phone') =>
+    page
+      .getByRole('link', { name: either(`common:navigation.areas.${name}`) })
+      .first()
+      .click();
+  /** the Agent opens for calls (Solo shows the readiness panel); returns the server's answer */
+  const openForCalls = async () => {
+    await area('workspace');
+    const response = page.waitForResponse(
+      (r) =>
+        r.url().endsWith('/api/v1/workspace/agent/availability') && r.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: either('workspace:availability.open') }).click();
+    const answer = await response;
+    const body = (await answer.json().catch(() => ({}))) as { code?: string; state?: string };
+    return `${answer.status()} ${body.code ?? body.state ?? ''}`.trim();
   };
 
   // 1. answer on the D-Phone, talk, hang up from Workspace
@@ -173,6 +221,13 @@ test('Phone number: incoming calls ring the user, decline, miss, and wait for cu
   await stateIs('active');
   await page.waitForTimeout(8_000);
   await page.screenshot({ path: resolve(shots, '1-active.png') });
+  // customer work waits for the Phone call: Ready is refused while on it
+  const refused = await openForCalls();
+  note('1.readyDuringCall', refused);
+  expect(refused).toBe('409 PHONE_CALL_ACTIVE');
+  await page.screenshot({ path: resolve(shots, '1-ready-refused.png') });
+  await area('phone');
+  await stateIs('active');
   await page.getByRole('button', { name: either('workspace:phone.hangup') }).click();
   await stateIs('completed');
   note('1.row', await settle(first.after, /\|ENDED\|USER\|.*\|t\|t$/));
@@ -211,5 +266,14 @@ test('Phone number: incoming calls ring the user, decline, miss, and wait for cu
   await expect(page.getByRole('row').nth(1)).toContainText(
     contains('workspace:phone.state.missed'),
   );
+
+  // 6. a Ready Agent is kept for customer work: the caller hears busy and the D-Phone never rings
+  note('6.ready', await openForCalls());
+  const sixthAfter = now();
+  caller('dial', PHONE_NUMBER);
+  note('6.row', await settle(sixthAfter, /\|FAILED\|\|.*\|BUSY\|f\|f$/));
+  await expect(answer).toBeHidden();
+  caller('hangup');
+  // closing Workspace ends the work session, which takes the Agent offline
   await cdp.close().catch(() => undefined);
 });

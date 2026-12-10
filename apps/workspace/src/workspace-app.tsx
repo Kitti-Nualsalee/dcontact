@@ -141,6 +141,7 @@ type WorkspaceMessage =
   | 'extensionCallFailed'
   | 'extensionAudioBlocked'
   | 'availabilityFailed'
+  | 'availabilityPhoneCall'
   | 'wrapupFailed';
 
 export interface WorkspaceAppProps {
@@ -1192,9 +1193,14 @@ function AgentWorkspace({
         }
       }
       setAvailability('AVAILABLE');
-    } catch {
+    } catch (error) {
       setAvailability('OFFLINE');
-      setAvailabilityError('availabilityFailed');
+      // #1112: a Phone call holds the voice; say so instead of a generic failure
+      setAvailabilityError(
+        error instanceof AgentApiError && error.code === 'PHONE_CALL_ACTIVE'
+          ? 'availabilityPhoneCall'
+          : 'availabilityFailed',
+      );
     } finally {
       setAvailabilityPending(false);
     }

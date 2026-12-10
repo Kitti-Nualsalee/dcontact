@@ -11,6 +11,7 @@
     "signIn": "Sign in again"
   },
   "availabilityFailed": "Couldn't start taking calls. Try again.",
+  "availabilityPhoneCall": "You're still on a Phone call. End it on the Phone page or your D-Phone, then open for calls again.",
   "snapshotLoadFailed": "Could not load status from the API; remote control is not available yet",
   "offerConfirmFailed": "Could not confirm the incoming offer with the API",
   "autoplayBlocked": "The browser blocked incoming call audio. Allow audio playback and try again.",
