@@ -656,6 +656,7 @@ function Phone(props: {
         onHangUp={() => void run('hangup')}
         onMute={() => void run('mute')}
         wrapupHere={work.lease.phase === 'held'}
+        phoneLine={!snapshot.attached}
         onDtmf={async (tone) => {
           const sip = sipRef.current;
           if (!sip) return false;

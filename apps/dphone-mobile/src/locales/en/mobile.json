@@ -111,7 +111,8 @@
     "campaign": "Campaign {{name}}",
     "note": "Callback note",
     "noteMore": "Show all",
-    "noteLess": "Show less"
+    "noteLess": "Show less",
+    "phoneLineHint": "A call for your Phone number. It may ring on your other devices too."
   },
   "settings": {
     "language": "Language",

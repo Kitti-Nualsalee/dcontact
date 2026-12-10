@@ -111,7 +111,8 @@
     "campaign": "แคมเปญ {{name}}",
     "note": "โน้ตที่นัดไว้",
     "noteMore": "ดูทั้งหมด",
-    "noteLess": "ย่อ"
+    "noteLess": "ย่อ",
+    "phoneLineHint": "สายของเบอร์ Phone ของคุณ อาจดังที่เครื่องอื่นของคุณด้วย"
   },
   "settings": {
     "language": "ภาษา",
