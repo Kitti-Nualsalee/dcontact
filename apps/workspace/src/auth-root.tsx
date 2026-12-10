@@ -16,6 +16,12 @@ import {
   workspaceReturnUrl,
   workspaceCallbackUrl,
   workspaceIdentityKey,
+  shouldRestoreWorkspaceSession,
+  rememberSilentRestore,
+  consumeSilentRestore,
+  rememberWorkspaceSignOut,
+  clearWorkspaceSignOut,
+  isOidcCallback,
 } from './auth-session.js';
 import { SipJsBrowserTransport } from './dphone/sip-js-transport.js';
 import { devicePreferences } from './device-preferences.js';
@@ -27,8 +33,39 @@ import { createWorkSessionApi } from './work-session.js';
 import { WrapupRuntime } from './wrapup-runtime.js';
 import { UserManager, type UserManagerSettings } from 'oidc-client-ts';
 import { mobileSetupFrom } from './devices/mobile-setup.js';
+import {
+  isWorkspaceViewSwitch,
+  navigateWorkspaceView,
+  useWorkspaceLocation,
+} from './workspace-location.js';
+
+const showAgentView = () => navigateWorkspaceView('agent');
 
 const phoneControlMode = resolvePhoneControlMode(import.meta.env.VITE_SOFTPHONE_CONTROL);
+
+interface BootRestore {
+  /** this load may restore SSO with prompt=none */
+  eligible: boolean;
+  /** this load is the identity provider refusing a silent restore: show the sign-in card, return here */
+  refusedReturn?: string;
+}
+let bootRestore: BootRestore | undefined;
+/** #1158 read once per document (not per render: StrictMode renders twice and the mark is consumed) */
+function readBootRestore(): BootRestore {
+  if (bootRestore) return bootRestore;
+  const location = new URL(window.location.href);
+  const storage = window.sessionStorage;
+  const returned = consumeSilentRestore(storage);
+  bootRestore = {
+    eligible: shouldRestoreWorkspaceSession(location, storage, window.self !== window.top),
+    // same origin and tenant rules as a normal callback
+    refusedReturn:
+      isOidcCallback(location) && location.searchParams.has('error') && returned
+        ? workspaceCallbackUrl(location, returned)
+        : undefined,
+  };
+  return bootRestore;
+}
 
 const createProductionDphone: DphoneFactory = (remoteAudio, callbacks) =>
   new BrowserDphone(
@@ -44,9 +81,17 @@ export function AuthenticatedWorkspace({
   apiBaseUrl,
   tenantAlias,
   createDphone = createProductionDphone,
+  restoreSession = true,
 }: AuthenticatedWorkspaceProps) {
   const auth = useAuth();
   const { t } = useTranslation('workspace');
+  const [boot] = useState(() => (restoreSession ? readBootRestore() : { eligible: false }));
+  const restoreAttempted = useRef(false);
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  // #1158 the agent and supervisor views switch in place; each mounts on first visit and then stays mounted
+  const href = useWorkspaceLocation();
+  const agentVisited = useRef(false);
+  const supervisorVisited = useRef(false);
   // #588: only a re-render when it changes — WorkspaceShell/WorkspaceApp stay at the same position so they do not remount (ADR-026)
   const openedDirectlyInChat = useRef<boolean | undefined>(undefined);
   const [workInHand, setWorkInHand] = useState(false);
@@ -119,11 +164,14 @@ export function AuthenticatedWorkspace({
       const anchor = target instanceof Element ? target.closest('a[href]') : null;
       if (
         !(anchor instanceof HTMLAnchorElement) ||
-        anchor.target === '_blank' ||
+        // #1158 another window (the named Console window, a new tab) leaves this document alone
+        (anchor.target !== '' && anchor.target !== '_self') ||
         anchor.hasAttribute('download')
       )
         return;
       const destination = new URL(anchor.href);
+      // #1158 switching to/from the supervisor view keeps this document, so nothing is lost
+      if (isWorkspaceViewSwitch(new URL(window.location.href), destination)) return;
       if (
         destination.pathname === window.location.pathname &&
         destination.search === window.location.search
@@ -175,21 +223,51 @@ export function AuthenticatedWorkspace({
     [readToken, apiBaseUrl],
   );
 
-  if (!user && (auth.activeNavigator === 'signinRedirect' || auth.isLoading)) {
+  // #1158 (ADR-041): restore SSO instead of asking; the answer comes back through the normal callback
+  const hasUser = Boolean(user);
+  useEffect(() => {
+    if (hasUser || auth.isLoading || auth.activeNavigator || auth.error) return;
+    if (!boot.eligible || restoreAttempted.current) return;
+    restoreAttempted.current = true;
+    const destination = workspaceReturnUrl(new URL(window.location.href));
+    rememberSilentRestore(window.sessionStorage, destination);
+    // react-oidc-context reports a failed redirect through auth.error (the promise resolves), see the effect below
+    void auth.signinRedirect({ prompt: 'none', redirectMethod: 'replace', state: destination });
+  }, [hasUser, auth.isLoading, auth.activeNavigator, auth.error, auth.signinRedirect, boot]);
+  useEffect(() => {
+    if (!auth.error || !restoreAttempted.current || restoreFailed) return;
+    consumeSilentRestore(window.sessionStorage);
+    setRestoreFailed(true);
+  }, [auth.error, restoreFailed]);
+  // a refused restore lands on the bare callback URL: put the page the user opened back.
+  // This child effect runs before AuthProvider's (parent) effect reads the URL, so the provider sees no
+  // error=login_required and simply finds no user; the state entry it left expires on its own.
+  useEffect(() => {
+    if (boot.refusedReturn) window.history.replaceState({}, document.title, boot.refusedReturn);
+  }, [boot]);
+  useEffect(() => {
+    if (hasUser) clearWorkspaceSignOut(window.sessionStorage);
+  }, [hasUser]);
+  const signInInteractive = () => {
+    clearWorkspaceSignOut(window.sessionStorage);
+    void auth.signinRedirect({ state: workspaceReturnUrl(new URL(window.location.href)) });
+  };
+  const restoring =
+    !user && boot.eligible && !restoreFailed && !auth.error && !restoreAttempted.current;
+
+  if (!user && (auth.activeNavigator === 'signinRedirect' || auth.isLoading || restoring)) {
     return <AuthStatus title={t('auth.signingIn.title')} detail={t('auth.signingIn.detail')} />;
   }
   if (auth.activeNavigator === 'signoutRedirect') {
     return <AuthStatus title={t('auth.signingOut.title')} detail={t('auth.signingOut.detail')} />;
   }
-  if (!user && auth.error) {
+  if (!user && auth.error && !boot.refusedReturn) {
     return (
       <AuthStatus
         title={t('auth.signInFailed.title')}
         detail={t('auth.signInFailed.detail')}
         actionLabel={t('auth.signInFailed.action')}
-        onAction={() =>
-          void auth.signinRedirect({ state: workspaceReturnUrl(new URL(window.location.href)) })
-        }
+        onAction={signInInteractive}
       />
     );
   }
@@ -199,18 +277,23 @@ export function AuthenticatedWorkspace({
         title={t('auth.signIn.title')}
         detail={t('auth.signIn.detail', { tenant: tenantAlias })}
         actionLabel={t('auth.signIn.action')}
-        onAction={() =>
-          void auth.signinRedirect({ state: workspaceReturnUrl(new URL(window.location.href)) })
-        }
+        onAction={signInInteractive}
       />
     );
   }
 
-  const workspaceLocation = new URL(window.location.href);
+  const workspaceLocation = new URL(href);
   // Read the initial destination after OIDC restores the return URL.
   openedDirectlyInChat.current ??= workspaceLocation.hash === '#chat';
-  if (!openedDirectlyInChat.current) workspaceLocation.hash = '';
-  const view = resolveAuthorizedWorkspaceView(workspaceLocation, user.profile, user.access_token);
+  // #1158 once the agent view is live, #chat is the chat panel over it (the chat-only tree would unmount the live work)
+  if (!openedDirectlyInChat.current || agentVisited.current) workspaceLocation.hash = '';
+  const resolvedView = resolveAuthorizedWorkspaceView(
+    workspaceLocation,
+    user.profile,
+    user.access_token,
+  );
+  // a forbidden switch after the agent view is live keeps the live work on screen instead of a card
+  const view = resolvedView === 'forbidden' && agentVisited.current ? 'agent' : resolvedView;
   if (view === 'forbidden') {
     return (
       <AuthStatus
@@ -227,6 +310,7 @@ export function AuthenticatedWorkspace({
   }
   const signOut = () => {
     if ((runtime.hasUnsavedWork() || workInHand) && !window.confirm(warning)) return;
+    rememberWorkspaceSignOut(window.sessionStorage);
     void auth.signoutRedirect();
   };
   const signInAgain = async () => {
@@ -254,7 +338,10 @@ export function AuthenticatedWorkspace({
         { ...user.profile, realm_access: { roles: accessTokenRealmRoles(user.access_token) } },
         tenantAlias,
       ),
-      onSignOut: () => auth.signoutRedirect(),
+      onSignOut: () => {
+        rememberWorkspaceSignOut(window.sessionStorage);
+        return auth.signoutRedirect();
+      },
     },
   } as const;
   if (view === 'chat') {
@@ -264,17 +351,13 @@ export function AuthenticatedWorkspace({
       </WorkspaceShell>
     );
   }
-  if (view === 'supervisor') {
-    return (
-      <WorkspaceShell {...shellProps} appId="supervisor-workspace">
-        <SupervisorWorkspace api={supervisorApi} tenantLabel={tenantAlias} onSignOut={signOut} />
-      </WorkspaceShell>
-    );
-  }
+  const supervisorShown = view === 'supervisor';
+  if (supervisorShown) supervisorVisited.current = true;
+  else agentVisited.current = true;
 
   return (
     <>
-      {!auth.isAuthenticated || auth.error || identityBlocked.current ? (
+      {agentVisited.current && (!auth.isAuthenticated || auth.error || identityBlocked.current) ? (
         <section role="status" className="aw-panel">
           <p>{t(identityBlocked.current ? 'recovery.identityChanged' : 'recovery.authRequired')}</p>
           {popupFailed ? <p role="alert">{t('recovery.popupFailed')}</p> : null}
@@ -289,59 +372,91 @@ export function AuthenticatedWorkspace({
       <div hidden={identityBlocked.current}>
         <WorkspaceShell
           {...shellProps}
-          appId="agent-workspace"
+          appId={supervisorShown ? 'supervisor-workspace' : 'agent-workspace'}
           workInHand={workInHand || runtime.hasUnsavedWork()}
         >
-          <WorkspaceApp
-            phoneControlMode={phoneControlMode}
-            api={agentApi}
-            tenantLabel={tenantAlias}
-            onSignOut={signOut}
-            createDphone={createPhone}
-            workSession={workSession}
-            onWorkInHandChange={setWorkInHand}
-            sessionReady={
-              auth.isAuthenticated &&
-              Boolean(identity) &&
-              !auth.error &&
-              !auth.isLoading &&
-              !identityBlocked.current
-            }
-            wrapupRuntime={runtime}
-            identityKey={owner.current}
-            recoveryRevision={authRevision.current.revision}
-            mobileSetup={
-              phoneControlMode === 'device-hub'
-                ? mobileSetupFrom({
-                    // an empty API base means the API is served from this origin (UAT/Solo behind the proxy)
-                    apiUrl:
-                      (import.meta.env.VITE_DPHONE_MOBILE_API_URL as string | undefined) ||
-                      (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
-                      window.location.origin,
-                    oidcIssuer:
-                      (import.meta.env.VITE_DPHONE_MOBILE_ISSUER as string | undefined) ??
-                      (import.meta.env.VITE_KC_ISSUER as string | undefined),
-                    oidcClientId:
-                      (import.meta.env.VITE_DPHONE_MOBILE_CLIENT_ID as string | undefined) ??
-                      'dphone-mobile',
-                    username:
-                      typeof user.profile.preferred_username === 'string'
-                        ? user.profile.preferred_username
-                        : undefined,
-                  })
-                : undefined
-            }
-          />
+          {agentVisited.current ? (
+            <div style={{ display: supervisorShown ? 'none' : 'contents' }}>
+              <WorkspaceApp
+                phoneControlMode={phoneControlMode}
+                api={agentApi}
+                tenantLabel={tenantAlias}
+                onSignOut={signOut}
+                createDphone={createPhone}
+                hidden={supervisorShown}
+                onRingingWhileHidden={showAgentView}
+                workSession={workSession}
+                onWorkInHandChange={setWorkInHand}
+                sessionReady={
+                  auth.isAuthenticated &&
+                  Boolean(identity) &&
+                  !auth.error &&
+                  !auth.isLoading &&
+                  !identityBlocked.current
+                }
+                wrapupRuntime={runtime}
+                identityKey={owner.current}
+                recoveryRevision={authRevision.current.revision}
+                mobileSetup={
+                  phoneControlMode === 'device-hub'
+                    ? mobileSetupFrom({
+                        // an empty API base means the API is served from this origin (UAT/Solo behind the proxy)
+                        apiUrl:
+                          (import.meta.env.VITE_DPHONE_MOBILE_API_URL as string | undefined) ||
+                          (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+                          window.location.origin,
+                        oidcIssuer:
+                          (import.meta.env.VITE_DPHONE_MOBILE_ISSUER as string | undefined) ??
+                          (import.meta.env.VITE_KC_ISSUER as string | undefined),
+                        oidcClientId:
+                          (import.meta.env.VITE_DPHONE_MOBILE_CLIENT_ID as string | undefined) ??
+                          'dphone-mobile',
+                        username:
+                          typeof user.profile.preferred_username === 'string'
+                            ? user.profile.preferred_username
+                            : undefined,
+                      })
+                    : undefined
+                }
+              />
+            </div>
+          ) : null}
+          {supervisorVisited.current ? (
+            <div style={{ display: supervisorShown ? 'contents' : 'none' }}>
+              <SupervisorWorkspace
+                api={supervisorApi}
+                tenantLabel={tenantAlias}
+                onSignOut={signOut}
+                active={supervisorShown}
+              />
+            </div>
+          ) : null}
         </WorkspaceShell>
       </div>
     </>
   );
 }
 
+/**
+ * #1158 a window opened from Console keeps Console as its opener (named-window reuse needs it), so a callback in
+ * that window is not a popup callback: only our own sign-in popup has an opener on this origin
+ */
+function hasSameOriginOpener(): boolean {
+  const opener = window.opener as Window | null;
+  if (!opener) return false;
+  try {
+    return opener.location.origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 interface AuthenticatedWorkspaceProps {
   apiBaseUrl: string;
   tenantAlias: string;
   createDphone?: DphoneFactory;
+  /** #1158 restore SSO with prompt=none at boot; off in the fixture harness, which has no identity provider */
+  restoreSession?: boolean;
 }
 
 export function WorkspacePopupCallback({ settings }: { settings: UserManagerSettings }) {
@@ -412,7 +527,7 @@ export function WorkspaceAuthRoot() {
     tenantAlias,
     stateStorage: window.sessionStorage,
   });
-  if (window.opener && new URL(window.location.href).searchParams.has('state')) {
+  if (hasSameOriginOpener() && new URL(window.location.href).searchParams.has('state')) {
     return <WorkspacePopupCallback settings={settings} />;
   }
   return (

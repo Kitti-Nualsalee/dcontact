@@ -53,7 +53,17 @@ export function ShellFrame(props: ShellFrameProps) {
           }))
           .filter((section) => section.items.length);
         const first = sections[0]?.items[0];
-        return first ? [{ ...area, href: first.href, external: first.external, sections }] : [];
+        return first
+          ? [
+              {
+                ...area,
+                href: first.href,
+                external: first.external,
+                hostApp: first.hostApp,
+                sections,
+              },
+            ]
+          : [];
       })
     : props.areas;
   return (

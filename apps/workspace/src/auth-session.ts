@@ -86,6 +86,54 @@ export function createOidcSettings(input: OidcSettingsInput): UserManagerSetting
   };
 }
 
+/** URL Keycloak redirects back to: has `state` and `code` (success) or `error` (rejected) */
+export function isOidcCallback(location: URL): boolean {
+  return (
+    location.searchParams.has('state') &&
+    (location.searchParams.has('code') || location.searchParams.has('error'))
+  );
+}
+
+const SIGNED_OUT_KEY = 'dcontact.workspace.signedOut';
+const SILENT_ATTEMPT_KEY = 'dcontact.workspace.silentRestore';
+
+/**
+ * #1158 (ADR-041): tokens live in memory, so every document load restores SSO with a top-level prompt=none
+ * instead of showing a sign-in card. Not on a callback (it finishes its own flow), not after the user signed out
+ * themselves, and not inside a frame (the identity provider refuses to be framed).
+ */
+export function shouldRestoreWorkspaceSession(
+  location: URL,
+  storage: Storage,
+  framed: boolean,
+): boolean {
+  return !framed && !isOidcCallback(location) && storage.getItem(SIGNED_OUT_KEY) !== '1';
+}
+
+/**
+ * marks the round trip and keeps the page to return to: a rejected answer (login_required) comes back to the bare
+ * `redirect_uri`, so the mark is how the page knows to show the sign-in card (not a failure) and where it was
+ */
+export function rememberSilentRestore(storage: Storage, destination: string): void {
+  storage.setItem(SILENT_ATTEMPT_KEY, destination);
+}
+
+/** the remembered page once after a silent restore; the mark is removed so the next load tries again */
+export function consumeSilentRestore(storage: Storage): string | undefined {
+  const destination = storage.getItem(SILENT_ATTEMPT_KEY);
+  storage.removeItem(SILENT_ATTEMPT_KEY);
+  return destination?.startsWith('/') && !destination.startsWith('//') ? destination : undefined;
+}
+
+export function rememberWorkspaceSignOut(storage: Storage): void {
+  storage.setItem(SIGNED_OUT_KEY, '1');
+}
+
+/** the user asks to sign in again: later loads restore silently once more */
+export function clearWorkspaceSignOut(storage: Storage): void {
+  storage.removeItem(SIGNED_OUT_KEY);
+}
+
 /** #684: the OIDC state returns the destination only for the same origin/tenant; OAuth parameters are not taken back into history */
 export function workspaceReturnUrl(location: URL): string {
   const clean = new URL(location.href);

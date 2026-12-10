@@ -1,3 +1,4 @@
+import { externalLinkProps } from './cross-app.js';
 import type { ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { useUiText } from '../i18n.js';
@@ -67,7 +68,7 @@ export function TopBarLinks({ apps, label }: { apps: readonly ShellApp[]; label:
           href={app.href}
           aria-label={`${app.label}${app.external ? ` ${t('shell.opensInNewTab')}` : ''}`}
           className={styles.systemLink}
-          {...(app.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+          {...(app.external ? externalLinkProps(app) : {})}
         >
           <ShellIcon name={app.id} />
           <span className={styles.systemLabel}>{app.label}</span>

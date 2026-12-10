@@ -6,6 +6,7 @@
  * - narrow screens are read-only (ADR-026 item 8, #48) and every command needs a reason before it is sent
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { navigateWorkspaceView, type WorkspaceView } from './workspace-location.js';
 import { useTranslation } from '@d-contact/i18n/react';
 import {
   Badge,
@@ -43,6 +44,8 @@ export interface SupervisorWorkspaceProps {
   api: SupervisorWorkspaceApi;
   tenantLabel?: string;
   onSignOut?: () => void;
+  /** #1158 false while the agent view is shown in the same document: stop polling until shown again */
+  active?: boolean;
 }
 
 /** the token comes before the content (same as WorkspaceApp) — both flag states use the new components */
@@ -52,7 +55,12 @@ export function SupervisorWorkspace(props: SupervisorWorkspaceProps) {
   return <SupervisorLive {...props} />;
 }
 
-function SupervisorLive({ api, tenantLabel = 'D-Contact', onSignOut }: SupervisorWorkspaceProps) {
+function SupervisorLive({
+  api,
+  tenantLabel = 'D-Contact',
+  onSignOut,
+  active: shown = true,
+}: SupervisorWorkspaceProps) {
   const { t } = useTranslation('supervisor');
   const inShell = useInShell();
   const [snapshot, setSnapshot] = useState<SupervisorSnapshot>();
@@ -69,6 +77,7 @@ function SupervisorLive({ api, tenantLabel = 'D-Contact', onSignOut }: Superviso
   // #684: the Supervisor reads live state every 5 seconds without holding a lease/SIP or contending for the agent socket (ADR-026).
   // no overlapping requests, and an answer from before a mutation may not overwrite the snapshot confirmed after the command.
   useEffect(() => {
+    if (!shown) return;
     let active = true;
     let inFlight = false;
     const refresh = async () => {
@@ -98,7 +107,7 @@ function SupervisorLive({ api, tenantLabel = 'D-Contact', onSignOut }: Superviso
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [api]);
+  }, [api, shown]);
 
   useEffect(() => {
     const media = window.matchMedia('(min-width: 760px)');
@@ -435,9 +444,7 @@ function ConfirmMutation({
   );
 }
 
-function navigate(view: 'agent' | 'supervisor'): void {
-  const url = new URL(window.location.href);
-  if (view === 'agent') url.searchParams.delete('view');
-  else url.searchParams.set('view', view);
-  window.location.assign(url);
+/** #1158 in place: the agent view underneath keeps its call and lease */
+function navigate(view: WorkspaceView): void {
+  navigateWorkspaceView(view);
 }

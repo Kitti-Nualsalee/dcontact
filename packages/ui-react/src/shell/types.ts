@@ -1,11 +1,15 @@
+import type { HostApp } from './navigation.js';
+
 /** one app on the rail/launcher — label already translated, href already composed with the origin (cross-app links use IDs only) */
 export interface ShellApp {
   id: string;
   groupId: string;
   label: string;
   href: string;
-  /** lives in the other host app (Console ↔ Workspace) → always opens a new tab (ADR-026 item 3) */
+  /** lives in the other host app (Console ↔ Workspace) → opens in that app's window (ADR-041 item 1) */
   external: boolean;
+  /** #1158 the app it lives in, for the named window; set by `toShellModel` */
+  hostApp?: HostApp;
 }
 
 export interface ShellGroup {
@@ -18,6 +22,7 @@ export interface ShellCreateAction {
   label: string;
   href: string;
   external: boolean;
+  hostApp?: HostApp;
 }
 
 /**
@@ -30,6 +35,7 @@ export interface ShellAreaItem {
   label: string;
   href: string;
   external: boolean;
+  hostApp?: HostApp;
 }
 
 export interface ShellAreaSection {
@@ -44,6 +50,7 @@ export interface ShellArea {
   label: string;
   href: string;
   external: boolean;
+  hostApp?: HostApp;
   badge?: { text: string; label: string };
   sections: readonly ShellAreaSection[];
 }

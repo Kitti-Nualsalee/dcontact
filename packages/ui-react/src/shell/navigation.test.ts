@@ -65,6 +65,7 @@ test('toShellModel translates labels with the app i18n and marks apps of the oth
     groupId: 'live',
     label: 't(navigation.apps.agentWorkspace)',
     external: true,
+    hostApp: 'workspace',
     href: 'https://workspace.demo.example/?tenant=demo',
   });
   assert.equal(model.apps[1]!.external, false);

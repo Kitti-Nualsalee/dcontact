@@ -1,3 +1,4 @@
+import { externalLinkProps } from './cross-app.js';
 import { Fragment, type ReactNode } from 'react';
 import { useUiText } from '../i18n.js';
 import { ShellIcon } from './icons.js';
@@ -65,7 +66,7 @@ export function Rail({
                   title={area.label}
                   aria-current={area.id === currentAreaId ? 'page' : undefined}
                   data-area={area.id}
-                  {...(area.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                  {...(area.external ? externalLinkProps(area) : {})}
                 >
                   <ShellIcon name={`area-${area.id}`} />
                   <span className={styles.label}>{area.label}</span>
@@ -97,7 +98,7 @@ export function Rail({
                     href={app.href}
                     onClick={(event) => select(event, app.href, app.external)}
                     aria-current={app.id === currentAppId ? 'page' : undefined}
-                    {...(app.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                    {...(app.external ? externalLinkProps(app) : {})}
                   >
                     <ShellIcon name={app.id} />
                     <span className={styles.label}>{app.label}</span>
