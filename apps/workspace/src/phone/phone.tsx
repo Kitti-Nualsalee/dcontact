@@ -2,6 +2,9 @@
  * #1112 Phone (ADR-040): an employee calls a number outside customer work. The dial pad and the current call on the
  * left, the user's own history on the right. The user's D-Phone rings first; once answered the number is called.
  * No customer, interaction or wrap-up is involved (ADR-040 section 1)
+ *
+ * Step 3: a call to the user's Phone number rings the D-Phone; while this area is open it shows the incoming call,
+ * which the user answers on the D-Phone or declines here, and the history keeps incoming, declined and missed calls
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useFormatters, useTranslation } from '@d-contact/i18n/react';
@@ -31,6 +34,8 @@ import './phone.css';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '0'] as const;
 const POLL_MS = 1_000;
+/** how often the open area looks for an incoming call */
+const INCOMING_POLL_MS = 2_000;
 
 const TONE: Record<PhoneCallState, BadgeTone> = {
   device_ringing: 'info',
@@ -41,6 +46,9 @@ const TONE: Record<PhoneCallState, BadgeTone> = {
   busy: 'attention',
   cancelled: 'neutral',
   failed: 'critical',
+  incoming: 'info',
+  declined: 'neutral',
+  missed: 'attention',
 };
 
 type Problem = PhoneBlockReason | 'RATE_LIMITED' | 'DIAL_FAILED' | 'HANGUP_FAILED';
@@ -60,6 +68,8 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
   const { t } = useTranslation('workspace');
   const format = useFormatters();
   const api = useRef(phoneApi(baseUrl, accessToken)).current;
+  const numberLabel = (value: string | null) =>
+    value ? displayNumber(value) : t('phone.history.withheld');
   const [number, setNumber] = useState('');
   const [problem, setProblem] = useState<Problem | null>(null);
   const [dialing, setDialing] = useState(false);
@@ -119,6 +129,29 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
       window.clearInterval(timer);
     };
   }, [api, current?.callId, live, loadHistory]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // an incoming call shows in place of the pad, or of a finished call's card
+  useEffect(() => {
+    if (!active || live) return;
+    let stopped = false;
+    const timer = window.setInterval(() => {
+      void api
+        .current()
+        .then(({ call }) => {
+          if (stopped || !call || !isLive(call)) return;
+          setCurrent(call);
+          setProblem(null);
+          setNow(Date.now());
+          setFocusTo('card');
+          void loadHistory();
+        })
+        .catch(() => undefined);
+    }, INCOMING_POLL_MS);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [active, api, live, loadHistory]);
 
   // the pad or the card renders in place of the other: keep the keyboard on the left side, unless the user is elsewhere
   useEffect(() => {
@@ -237,8 +270,12 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
         <div className="phone-dialer" ref={dialer}>
           {current ? (
             <section className="phone-current" aria-labelledby="phone-current-title">
-              <h2 id="phone-current-title">{t('phone.current.title')}</h2>
-              <p className="phone-current-number">{displayNumber(current.number)}</p>
+              <h2 id="phone-current-title">
+                {current.state === 'incoming'
+                  ? t('phone.current.incomingTitle')
+                  : t('phone.current.title')}
+              </h2>
+              <p className="phone-current-number">{numberLabel(current.number)}</p>
               <div className="phone-current-status" role="status" aria-live="polite">
                 <p className="phone-current-state">
                   <Badge tone={TONE[current.state]}>{t(`phone.state.${current.state}`)}</Badge>
@@ -253,16 +290,18 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
               )}
               {live ? (
                 <Button variant="danger" onPress={() => void hangup()} isDisabled={hangingUp}>
-                  {t('phone.hangup')}
+                  {current.state === 'incoming' ? t('phone.decline') : t('phone.hangup')}
                 </Button>
               ) : (
                 <div className="phone-actions">
-                  <Button
-                    variant="primary"
-                    onPress={() => backToPad(displayNumber(current.number))}
-                  >
-                    {t('phone.callAgain')}
-                  </Button>
+                  {current.number && (
+                    <Button
+                      variant="primary"
+                      onPress={() => backToPad(displayNumber(current.number!))}
+                    >
+                      {t('phone.callAgain')}
+                    </Button>
+                  )}
                   <Button onPress={() => backToPad()}>{t('phone.close')}</Button>
                 </div>
               )}
@@ -372,7 +411,12 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
                     </Row>
                   ) : (
                     <Row id={call.callId}>
-                      <Cell>{displayNumber(call.number)}</Cell>
+                      <Cell>
+                        <span className="phone-number">{numberLabel(call.number)}</span>
+                        <span className="phone-direction">
+                          {t(`phone.history.direction.${call.direction}`)}
+                        </span>
+                      </Cell>
                       <Cell>
                         <Badge tone={TONE[call.state]}>{t(`phone.state.${call.state}`)}</Badge>
                       </Cell>
@@ -383,19 +427,21 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
                         {call.durationSeconds === null ? '–' : duration(call.durationSeconds)}
                       </Cell>
                       <Cell>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          isDisabled={live}
-                          aria-label={t('phone.history.callAgainLabel', {
-                            number: displayNumber(call.number),
-                          })}
-                          onPress={() => {
-                            backToPad(displayNumber(call.number));
-                          }}
-                        >
-                          {t('phone.history.callAgain')}
-                        </Button>
+                        {call.number && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            isDisabled={live}
+                            aria-label={t('phone.history.callAgainLabel', {
+                              number: displayNumber(call.number),
+                            })}
+                            onPress={() => {
+                              backToPad(displayNumber(call.number!));
+                            }}
+                          >
+                            {t('phone.history.callAgain')}
+                          </Button>
+                        )}
                       </Cell>
                     </Row>
                   )
@@ -421,6 +467,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
 
 const SKELETON: PhoneCall[] = [0, 1, 2, 3].map((index) => ({
   callId: `skeleton-${index}`,
+  direction: 'outbound',
   number: '',
   state: 'completed',
   startedAt: '',

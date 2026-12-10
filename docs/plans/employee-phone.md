@@ -95,3 +95,30 @@ Phone ใช้หมายเลขเป็นปลายทาง รอง�
 **หน้าจอ:** พื้นที่ Phone บน rail ของ Workspace (`/#phone`, role `phone.use` + entitlement `module_phone`) ซ้ายเป็นแป้นกดหรือการ์ดสายปัจจุบัน (ติดตามทุก 1 วินาที, วางสาย, โทรอีกครั้ง) ขวาเป็นประวัติของฉัน 180 วันพร้อมปุ่มโทรอีกครั้ง; ปิดไมค์ทำที่ D-Phone ของผู้ใช้
 
 **ยังไม่ทำ:** ปิดไมค์จากหน้า Phone (ต้องมี lease ของ work session), rate limit ร่วมบน Redis และนับ identity เก่าที่มีตัวคั่นก่อนเปิดจริง
+
+**ขั้นที่ 3 รอบแรก (10 ธันวาคม 2569) — สายเข้าเบอร์ Phone และงานลูกค้ามาก่อน**
+
+- เส้นทางสายเข้า: Kamailio จับคู่เบอร์ (DID) กับ tenant และรหัส `route_to` ช่วง 3000–3999 → FreeSWITCH context `pstn` พักสายพร้อม `dcontact_phone_inbound=true` (ไม่รับสาย ผู้โทรได้ยินเสียงเรียก) → Telephony (`apps/telephony/src/phone-inbound.ts`) หาผู้รับจาก `phone_inbound_routes` ของ tenant แล้วให้เครื่องผู้ใช้ดัง 30 วินาที เมื่อเครื่องใดรับ จึงรับสายผู้โทรและ bridge
+- `phone_calls` มี `direction` (`OUTBOUND`/`INBOUND`) และ `route_code` สายเข้าไม่มี decision ของ Governance เพราะผู้ใช้ไม่ได้เลือกเบอร์ เบอร์ผู้โทรเก็บเป็น E.164 หรือ NULL เมื่อซ่อนเบอร์ หนึ่งแถวต่อช่องสายผู้โทร (unique index) event พักสายซ้ำจึงไม่ทำให้ดังสองครั้ง
+- ผลที่ผู้ใช้เห็น: `incoming` (เครื่องกำลังดัง), `active`, `completed`, `declined` (ปฏิเสธที่ D-Phone หรือกดปฏิเสธในหน้า Phone) และ `missed` (ไม่รับใน 30 วินาที, ผู้โทรวางก่อน, ไม่มีเครื่อง หรือติดงานลูกค้า) ผู้โทรได้ยินสายไม่ว่างเมื่อปฏิเสธหรือติดงาน
+- งานลูกค้ามาก่อน (ข้อยุติข้อ 3): `lockPhoneVoiceState` ใน `@d-contact/db` ล็อกต่อผู้ใช้แล้วอ่านสถานะล่าสุดใน `agent_state_logs`, interaction ที่ `ASSIGNED`/`ACTIVE`/`WRAPUP` และสาย Phone ที่ยังไม่จบ ผู้ใช้ที่อยู่ในสถานะ `AVAILABLE`/`RESERVED`/`BUSY`/`ACW` หรือมีงานหรือสาย Phone ค้าง ไม่ถูกเรียกสายเข้า และโทรออกไม่ได้ (`PHONE_BUSY`) ใช้ล็อกเดียวกันทั้ง API และ Telephony
+- API: `GET /api/v1/phone/calls/current` สายที่ยังไม่จบของผู้ใช้; ประวัติมี `direction` และ `number` เป็น null ได้
+- หน้าจอ: ขณะเปิดพื้นที่ Phone ตรวจสายเข้าทุก 2 วินาที แสดงการ์ด **สายเข้า** พร้อมปุ่ม **ปฏิเสธ** (รับสายที่ D-Phone) ประวัติบอกว่าเป็นสายเข้าหรือโทรออก สายซ่อนเบอร์ไม่มีปุ่มโทรอีกครั้ง
+
+**กำหนดเบอร์ Phone ให้ผู้ใช้ (operator)** — ยังไม่มีหน้าจัดการ ใช้ SQL สองฐาน
+
+```sql
+-- ฐาน voice edge (ADR-038): เบอร์ → tenant และรหัส Phone
+INSERT INTO number (e164, tenant_domain, trunk_id, route_to) VALUES ('021000013', '<sip domain>', '<trunk>', '3001');
+-- ฐานแอป ในฐานะเจ้าของฐาน (แอปอ่านได้อย่างเดียว)
+INSERT INTO phone_inbound_routes (tenant_id, route_code, user_id, updated_by_subject, reason)
+VALUES ('<tenant id>', '3001', '<user id>', '<operator>', '<เหตุผล>');
+```
+
+ผู้รับต้องมี SIP extension และ tenant ต้องเปิด entitlement `module_phone` ปิดเบอร์ด้วย `enabled = false` ในตารางใดตารางหนึ่ง
+
+**ยังไม่ทำในรอบนี้ (ขั้นที่ 3 ส่วนถัดไป)**
+
+- ผู้ใช้ที่ไม่ใช่ Agent: SIP credential ผูกกับ work session lease ของ Agent (`agent_sip_credentials`) จึงยังโทรเข้าออกไม่ได้ ต้องออกแบบ credential ของเครื่อง Phone แยก
+- แจ้งสายเข้าเมื่อไม่ได้เปิดพื้นที่ Phone (เครื่อง D-Phone ยังดังตามปกติ) และปิดไมค์จากหน้า Phone
+- ทดลองสายจริงบน dev/Solo: ต้องเพิ่มเบอร์ใน voice edge, reload dialplan ของ FreeSWITCH และใช้ Asterisk sim-carrier โทรเข้า

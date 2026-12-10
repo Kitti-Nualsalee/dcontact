@@ -9,18 +9,26 @@ export type PhoneCallState =
   | 'not_answered'
   | 'busy'
   | 'cancelled'
-  | 'failed';
+  | 'failed'
+  /** #1112 step 3: a call to the user's Phone number */
+  | 'incoming'
+  | 'declined'
+  | 'missed';
 
 export type PhoneBlockReason =
   | 'INVALID_NUMBER'
   | 'DESTINATION_NOT_ALLOWED'
   | 'DESTINATION_RESTRICTED'
   | 'PHONE_NOT_AVAILABLE'
-  | 'PHONE_DEVICE_NOT_AVAILABLE';
+  | 'PHONE_DEVICE_NOT_AVAILABLE'
+  /** customer work or another call holds the user's voice */
+  | 'PHONE_BUSY';
 
 export interface PhoneCall {
   callId: string;
-  number: string;
+  direction: 'outbound' | 'inbound';
+  /** E.164 of the other party; null when the caller withheld it */
+  number: string | null;
   state: PhoneCallState;
   startedAt: string;
   answeredAt: string | null;
@@ -32,7 +40,12 @@ export type PhoneDialResult =
   | { status: 'dialing' | 'failed'; callId: string }
   | { status: 'blocked'; reason: PhoneBlockReason };
 
-export const LIVE_STATES: readonly PhoneCallState[] = ['device_ringing', 'ringing', 'active'];
+export const LIVE_STATES: readonly PhoneCallState[] = [
+  'device_ringing',
+  'ringing',
+  'active',
+  'incoming',
+];
 export const isLive = (call: Pick<PhoneCall, 'state'>) => LIVE_STATES.includes(call.state);
 
 /** a Thai number as people write it (`0812345678`); any other country stays E.164 */
@@ -73,6 +86,8 @@ export function phoneApi(baseUrl: string, accessToken: () => string | undefined)
     dial: (number: string, clientRequestId: string) =>
       request<PhoneDialResult>('calls', { method: 'POST', body: { number, clientRequestId } }),
     call: (callId: string) => request<PhoneCall>(`calls/${encodeURIComponent(callId)}`),
+    /** the user's call not yet over, dialled or incoming */
+    current: () => request<{ call: PhoneCall | null }>('calls/current'),
     hangup: (callId: string) =>
       request<PhoneCall>(`calls/${encodeURIComponent(callId)}/hangup`, { method: 'POST' }),
     history: (before?: string) =>

@@ -1022,7 +1022,8 @@
     },
     "current": {
       "title": "Current call",
-      "elapsed": "Talk time"
+      "elapsed": "Talk time",
+      "incomingTitle": "Incoming call"
     },
     "state": {
       "device_ringing": "Your phone is ringing",
@@ -1032,7 +1033,10 @@
       "not_answered": "Not answered",
       "busy": "Busy",
       "cancelled": "Cancelled",
-      "failed": "Failed"
+      "failed": "Failed",
+      "incoming": "Incoming call",
+      "declined": "Declined",
+      "missed": "Missed"
     },
     "hint": {
       "device_ringing": "Answer on your D-Phone to call the number.",
@@ -1042,7 +1046,10 @@
       "not_answered": "The number did not answer.",
       "busy": "The number is busy. Try again later.",
       "cancelled": "The call was cancelled before the number answered.",
-      "failed": "The call could not go through. Check that your D-Phone is ready, then try again."
+      "failed": "The call could not go through. Check that your D-Phone is ready, then try again.",
+      "incoming": "Answer on your D-Phone, or decline here.",
+      "declined": "You declined this call.",
+      "missed": "You missed this call. Call back from your calls."
     },
     "hangup": "Hang up",
     "callAgain": "Call again",
@@ -1055,7 +1062,8 @@
       "PHONE_DEVICE_NOT_AVAILABLE": "Your account has no phone to ring. Choose your D-Phone in Agent Workspace or contact your administrator.",
       "RATE_LIMITED": "Too many calls in a short time. Wait a minute, then try again.",
       "DIAL_FAILED": "The call could not be placed. Try again.",
-      "HANGUP_FAILED": "Couldn't hang up from here. Hang up on your D-Phone."
+      "HANGUP_FAILED": "Couldn't hang up from here. Hang up on your D-Phone.",
+      "PHONE_BUSY": "You have customer work or another call. Set yourself Not Ready and finish your work, then try again."
     },
     "history": {
       "title": "My calls",
@@ -1072,7 +1080,13 @@
       "callAgainLabel": "Call {{number}} again",
       "more": "Show more",
       "busyHint": "You can call again from your calls after this call ends.",
-      "moreFailed": "Couldn't load more calls. Select Show more to try again."
-    }
+      "moreFailed": "Couldn't load more calls. Select Show more to try again.",
+      "withheld": "Number withheld",
+      "direction": {
+        "inbound": "Incoming",
+        "outbound": "Outgoing"
+      }
+    },
+    "decline": "Decline"
   }
 }
