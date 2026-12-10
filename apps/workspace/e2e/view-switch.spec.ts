@@ -9,11 +9,14 @@ test('#1158 the supervisor and agent views switch in place, also with back and f
   page,
 }) => {
   await page.route('**/api/v1/me/navigation', (route) => route.fulfill({ status: 404 }));
-  await page.route('**/api/v1/workspace/supervisor/snapshot', (route) =>
-    route.fulfill({
+  let snapshots = 0;
+  await page.clock.install();
+  await page.route('**/api/v1/workspace/supervisor/snapshot', (route) => {
+    snapshots += 1;
+    return route.fulfill({
       json: { sequence: 1, agents: [], queues: [], interactions: [], audit: [] },
-    }),
-  );
+    });
+  });
   await page.goto('/?authHarness=1&tenant=demo&view=supervisor');
   await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Supervisor Workspace' })).toBeVisible();
@@ -25,6 +28,10 @@ test('#1158 the supervisor and agent views switch in place, also with back and f
     .click();
   await expect(page).toHaveURL(/\?authHarness=1&tenant=demo$/);
   await expect(page.getByRole('heading', { name: 'Supervisor Workspace' })).toBeHidden();
+  // the hidden supervisor view stops polling
+  const whileHidden = snapshots;
+  await page.clock.runFor(16_000);
+  expect(snapshots).toBe(whileHidden);
 
   await page.goBack();
   await expect(page).toHaveURL(/view=supervisor/);

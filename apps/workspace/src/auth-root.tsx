@@ -412,6 +412,7 @@ export function AuthenticatedWorkspace({
                 api={supervisorApi}
                 tenantLabel={tenantAlias}
                 onSignOut={signOut}
+                active={supervisorShown}
               />
             </div>
           ) : null}

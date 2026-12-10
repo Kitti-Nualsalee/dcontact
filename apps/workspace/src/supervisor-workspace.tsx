@@ -44,6 +44,8 @@ export interface SupervisorWorkspaceProps {
   api: SupervisorWorkspaceApi;
   tenantLabel?: string;
   onSignOut?: () => void;
+  /** #1158 false while the agent view is shown in the same document: stop polling until shown again */
+  active?: boolean;
 }
 
 /** the token comes before the content (same as WorkspaceApp) — both flag states use the new components */
@@ -53,7 +55,12 @@ export function SupervisorWorkspace(props: SupervisorWorkspaceProps) {
   return <SupervisorLive {...props} />;
 }
 
-function SupervisorLive({ api, tenantLabel = 'D-Contact', onSignOut }: SupervisorWorkspaceProps) {
+function SupervisorLive({
+  api,
+  tenantLabel = 'D-Contact',
+  onSignOut,
+  active: shown = true,
+}: SupervisorWorkspaceProps) {
   const { t } = useTranslation('supervisor');
   const inShell = useInShell();
   const [snapshot, setSnapshot] = useState<SupervisorSnapshot>();
@@ -70,6 +77,7 @@ function SupervisorLive({ api, tenantLabel = 'D-Contact', onSignOut }: Superviso
   // #684: the Supervisor reads live state every 5 seconds without holding a lease/SIP or contending for the agent socket (ADR-026).
   // no overlapping requests, and an answer from before a mutation may not overwrite the snapshot confirmed after the command.
   useEffect(() => {
+    if (!shown) return;
     let active = true;
     let inFlight = false;
     const refresh = async () => {
@@ -99,7 +107,7 @@ function SupervisorLive({ api, tenantLabel = 'D-Contact', onSignOut }: Superviso
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [api]);
+  }, [api, shown]);
 
   useEffect(() => {
     const media = window.matchMedia('(min-width: 760px)');
