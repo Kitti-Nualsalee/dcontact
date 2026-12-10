@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# #1112: Phone step 1 on UAT Solo (agent1000 calls the sim carrier customer 0810000004; 0810000005 must be under DNC)
+# #1112: Phone steps 1 and 2 on UAT Solo (agent1000 calls the sim carrier customer 0810000004; 0810000005 must be under DNC)
 #
-#   bash scripts/solo-phone-trial.sh
+#   bash scripts/solo-phone-trial.sh [phone-call-trial|phone-ui-trial]   (default: both)
 #
 # Needs the VPN, ssh to the Solo VMs and solo.env. It signs in as agent1000 and makes real calls. Never prints secrets.
 set -euo pipefail
@@ -15,4 +15,4 @@ export TRIAL_CARRIER_SSH="${SOLO_SSH_USER:-osdadmin}@$(value SOLO_DATA_IP)"
 TRIAL_AGENT_PASSWORD="$(value SOLO_AGENT_PASSWORD)"
 export TRIAL_AGENT_PASSWORD
 cd "$(dirname "$0")/../apps/workspace"
-exec pnpm exec playwright test -c playwright.phone-trial.config.ts
+exec pnpm exec playwright test -c playwright.phone-trial.config.ts "$@"

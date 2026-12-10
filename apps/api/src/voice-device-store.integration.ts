@@ -81,6 +81,8 @@ async function setup(t: TestContext) {
   t.after(async () => {
     const tenants = [tenantA, tenantB];
     await owner.commandReceipt.deleteMany({ where: { tenantId: { in: tenants } } });
+    await owner.phoneCall.deleteMany({ where: { tenantId: { in: tenants } } });
+    await owner.cgDecisionLog.deleteMany({ where: { tenantId: { in: tenants } } });
     await owner.agentVoiceDeviceEvent.deleteMany({ where: { tenantId: { in: tenants } } });
     await owner.agentSipCredential.deleteMany({ where: { tenantId: { in: tenants } } });
     await owner.agentWorkSessionLease.deleteMany({ where: { tenantId: { in: tenants } } });
@@ -94,6 +96,7 @@ async function setup(t: TestContext) {
 
   const me = { tenantId: tenantA, userId: agentA };
   return {
+    owner,
     tenantA,
     tenantB,
     agentA,
@@ -616,4 +619,91 @@ test('the directory asks FreeSWITCH for INFO DTMF only while a dtmf-info device 
   });
   await store.issueCredentials(f.me, desk.deviceId);
   assert.equal((await lookup())?.dtmfInfo, false);
+});
+
+test('#1112 Phone call commands: mute, unmute and hang up of my live Phone call only', async (t) => {
+  const f = await setup(t);
+  const desk = await f.register();
+  const leaseId = await f.lease();
+  await f.store.attach(f.me, {
+    leaseId,
+    deviceId: desk.deviceId,
+    expectedDeviceId: null,
+    correlationId: 'c',
+  });
+  async function phoneCall(userId: string, status: string, deviceAnswered: boolean) {
+    const id = randomUUID();
+    const decisionId = randomUUID();
+    await f.owner.cgDecisionLog.create({
+      data: {
+        id: decisionId,
+        tenantId: f.tenantA,
+        channel: 'VOICE',
+        purpose: 'PHONE_DIRECT',
+        source: 'PHONE',
+        sourceId: id,
+        actionKey: `phone:${userId}:${id}`,
+        inputHash: 'f'.repeat(64),
+        decision: 'ALLOW',
+        reasonCode: 'PHONE_ALLOWED',
+        policyVersion: 1,
+        gate: 'HARD_RESTRICTION',
+        trace: [],
+      },
+    });
+    await f.owner.phoneCall.create({
+      data: {
+        tenantId: f.tenantA,
+        id,
+        userId,
+        clientRequestId: `req-${id.slice(0, 12)}`,
+        decisionId,
+        destination: '+66812345678',
+        extension: '1001',
+        deviceLegUuid: randomUUID(),
+        remoteLegUuid: randomUUID(),
+        expiresAt: new Date(Date.now() + 60_000),
+        status,
+        dispatchedAt: new Date(),
+        ...(deviceAnswered ? { deviceAnsweredAt: new Date() } : {}),
+        ...(status === 'ANSWERED' ? { answeredAt: new Date() } : {}),
+      },
+    });
+    return id;
+  }
+  const command = (interactionId: string, action: 'mute' | 'unmute' | 'hangup' | 'accept') =>
+    f.store.planCommand(f.me, {
+      leaseId,
+      interactionId,
+      commandId: randomUUID(),
+      correlationId: 'c',
+      action,
+      phoneCall: true,
+    });
+
+  const live = await phoneCall(f.agentA, 'ANSWERED', true);
+  assert.deepEqual(await command(live, 'mute'), { deviceId: desk.deviceId });
+  assert.deepEqual(await command(live, 'unmute'), { deviceId: desk.deviceId });
+  assert.deepEqual(await command(live, 'hangup'), { deviceId: desk.deviceId });
+  await rejects(command(live, 'accept'), 'VALIDATION_FAILED');
+  // the number is ringing after my phone answered: still my live call
+  assert.deepEqual(await command(await phoneCall(f.agentA, 'DIALING', true), 'mute'), {
+    deviceId: desk.deviceId,
+  });
+  await rejects(
+    command(await phoneCall(f.agentA, 'DIALING', false), 'mute'),
+    'PHONE_CALL_NOT_ACTIVE',
+  );
+  await rejects(
+    command(await phoneCall(f.mateA, 'ANSWERED', true), 'mute'),
+    'PHONE_CALL_NOT_FOUND',
+  );
+  // an interaction id is not a Phone call, and the audit event names no interaction
+  await rejects(command(randomUUID(), 'mute'), 'PHONE_CALL_NOT_FOUND');
+  const events = await f.owner.agentVoiceDeviceEvent.findMany({
+    where: { tenantId: f.tenantA, action: 'COMMAND_SENT' },
+    select: { interactionId: true },
+  });
+  assert.ok(events.length >= 4);
+  assert.ok(events.every((event) => event.interactionId === null));
 });

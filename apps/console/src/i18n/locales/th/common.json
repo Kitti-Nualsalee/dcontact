@@ -47,7 +47,8 @@
       "wfmSetup": "ตั้งค่ากะ",
       "wfmTimeOff": "คำขอลา",
       "wfmAdherence": "การทำงานตามตาราง",
-      "outboundPreview": "โทรตามรายชื่อ"
+      "outboundPreview": "โทรตามรายชื่อ",
+      "phone": "โทรศัพท์"
     },
     "areas": {
       "internal-chat": "แชต",
@@ -68,7 +69,8 @@
       "integrations": "การเชื่อมต่อ",
       "history": "ประวัติ",
       "reports": "รายงาน",
-      "settings": "ตั้งค่าองค์กร"
+      "settings": "ตั้งค่าองค์กร",
+      "phone": "โทรศัพท์"
     },
     "sections": {
       "accounts": "บัญชีผู้ใช้",

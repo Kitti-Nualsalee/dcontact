@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 /** #1112 Phone calls on UAT Solo; run with scripts/solo-phone-trial.sh. Not in CI. */
 export default defineConfig({
   testDir: './e2e-real',
-  testMatch: ['phone-call-trial.spec.ts'],
+  testMatch: ['phone-call-trial.spec.ts', 'phone-ui-trial.spec.ts'],
   outputDir: 'test-results-real',
   fullyParallel: false,
   workers: 1,

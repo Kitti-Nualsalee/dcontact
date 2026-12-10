@@ -42,6 +42,8 @@ export type VoiceDeviceErrorCode =
   | 'VOICE_DEVICE_CHANGED'
   | 'VOICE_DEVICE_BUSY'
   | 'INTERACTION_NOT_FOUND'
+  | 'PHONE_CALL_NOT_FOUND'
+  | 'PHONE_CALL_NOT_ACTIVE'
   | 'INTERACTION_NOT_RINGING'
   | 'INTERACTION_NOT_ACTIVE'
   | 'COMMAND_ID_REUSED'
@@ -484,6 +486,8 @@ export class VoiceDeviceStore {
       action: DeviceCommandAction;
       interactionId: string;
       correlationId: string;
+      /** #1112: the command is for the Phone call `interactionId` names, not for customer work */
+      phoneCall?: boolean;
     },
   ): Promise<CommandPlan> {
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
@@ -500,40 +504,55 @@ export class VoiceDeviceStore {
       });
       if (!lease) throw new VoiceDeviceError('WORK_SESSION_CHANGED');
       if (!lease.voiceDeviceId) throw new VoiceDeviceError('DEVICE_NOT_ATTACHED');
-      const [interaction] = await tx.$queryRaw<{ state: string }[]>(
-        Prisma.sql`SELECT state FROM interactions WHERE tenant_id = ${actor.tenantId}::uuid
-          AND id = ${input.interactionId}::uuid AND agent_id = ${actor.userId}::uuid AND channel = 'VOICE'
-          FOR UPDATE`,
-      );
-      if (!interaction) throw new VoiceDeviceError('INTERACTION_NOT_FOUND');
-      if (input.action === 'accept' || input.action === 'reject') {
-        const earlier = await tx.commandReceipt.findMany({
-          where: {
-            tenantId: actor.tenantId,
-            actorUserId: actor.userId,
-            resourceId: input.interactionId,
-            action: { in: [DEVICE_COMMAND_RECEIPT.accept, DEVICE_COMMAND_RECEIPT.reject] },
-          },
-          orderBy: { createdAt: 'asc' },
-          select: { commandId: true, result: true, createdAt: true },
-        });
-        const now = this.now().getTime();
-        for (const row of earlier) {
-          const outcome = outcomeOf(row.result);
-          if (outcome === 'NO_ACK') continue;
-          if (outcome === 'PENDING') {
-            if (now - row.createdAt.getTime() < PENDING_STALE_MS)
-              throw new VoiceDeviceError('COMMAND_IN_PROGRESS');
-            continue;
+      if (input.phoneCall) {
+        // a Phone call is not offered: only its device answered, so only mute, unmute and hang up apply
+        if (input.action === 'accept' || input.action === 'reject')
+          throw new VoiceDeviceError('VALIDATION_FAILED', { field: 'action' });
+        const [call] = await tx.$queryRaw<{ live: boolean }[]>(
+          Prisma.sql`SELECT status = 'ANSWERED' OR (status = 'DIALING' AND device_answered_at IS NOT NULL) AS live
+            FROM phone_calls WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${input.interactionId}::uuid
+              AND user_id = ${actor.userId}::uuid
+            FOR UPDATE`,
+        );
+        if (!call) throw new VoiceDeviceError('PHONE_CALL_NOT_FOUND');
+        if (!call.live) throw new VoiceDeviceError('PHONE_CALL_NOT_ACTIVE');
+      } else {
+        const [interaction] = await tx.$queryRaw<{ state: string }[]>(
+          Prisma.sql`SELECT state FROM interactions WHERE tenant_id = ${actor.tenantId}::uuid
+            AND id = ${input.interactionId}::uuid AND agent_id = ${actor.userId}::uuid AND channel = 'VOICE'
+            FOR UPDATE`,
+        );
+        if (!interaction) throw new VoiceDeviceError('INTERACTION_NOT_FOUND');
+        if (input.action === 'accept' || input.action === 'reject') {
+          const earlier = await tx.commandReceipt.findMany({
+            where: {
+              tenantId: actor.tenantId,
+              actorUserId: actor.userId,
+              resourceId: input.interactionId,
+              action: { in: [DEVICE_COMMAND_RECEIPT.accept, DEVICE_COMMAND_RECEIPT.reject] },
+            },
+            orderBy: { createdAt: 'asc' },
+            select: { commandId: true, result: true, createdAt: true },
+          });
+          const now = this.now().getTime();
+          for (const row of earlier) {
+            const outcome = outcomeOf(row.result);
+            if (outcome === 'NO_ACK') continue;
+            if (outcome === 'PENDING') {
+              if (now - row.createdAt.getTime() < PENDING_STALE_MS)
+                throw new VoiceDeviceError('COMMAND_IN_PROGRESS');
+              continue;
+            }
+            return {
+              deviceId: lease.voiceDeviceId,
+              replay: { commandId: row.commandId, result: row.result },
+            };
           }
-          return {
-            deviceId: lease.voiceDeviceId,
-            replay: { commandId: row.commandId, result: row.result },
-          };
+          if (interaction.state !== 'ASSIGNED')
+            throw new VoiceDeviceError('INTERACTION_NOT_RINGING');
+        } else if (interaction.state !== 'ACTIVE') {
+          throw new VoiceDeviceError('INTERACTION_NOT_ACTIVE');
         }
-        if (interaction.state !== 'ASSIGNED') throw new VoiceDeviceError('INTERACTION_NOT_RINGING');
-      } else if (interaction.state !== 'ACTIVE') {
-        throw new VoiceDeviceError('INTERACTION_NOT_ACTIVE');
       }
       if (input.action !== 'hangup') {
         const device = await tx.agentVoiceDevice.findFirst({
@@ -562,7 +581,7 @@ export class VoiceDeviceStore {
           leaseId: input.leaseId,
           action: 'COMMAND_SENT',
           command: input.action,
-          interactionId: input.interactionId,
+          interactionId: input.phoneCall ? null : input.interactionId,
           correlationId: input.correlationId.slice(0, 128),
         },
       });

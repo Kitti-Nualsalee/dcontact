@@ -553,6 +553,11 @@ ALTER TABLE phone_calls FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON phone_calls FROM dcontact_app;
 GRANT SELECT, INSERT ON phone_calls TO dcontact_app;
 GRANT UPDATE (status, telephony_node_id, failure_reason, dispatched_at) ON phone_calls TO dcontact_app;
+GRANT UPDATE (device_answered_at, answered_at, ended_at, hangup_cause, ended_by, hangup_requested_at) ON phone_calls TO dcontact_app;
+GRANT DELETE ON phone_calls TO dcontact_app;
+DROP POLICY IF EXISTS phone_calls_retention_delete ON phone_calls;
+CREATE POLICY phone_calls_retention_delete ON phone_calls AS RESTRICTIVE FOR DELETE
+  USING (created_at < clock_timestamp() - interval '180 days');
 
 -- M3-A: a repeated apply-rls does not give back privileges to edit the service evidence
 REVOKE UPDATE,DELETE,TRUNCATE,TRIGGER ON int_service_principals FROM dcontact_app;

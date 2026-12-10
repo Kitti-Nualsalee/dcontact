@@ -2,6 +2,10 @@
 const PATHS: Record<string, string> = {
   'internal-chat': 'M4 4h16v12H9l-5 4z M8 9h8 M8 12h6',
   'area-internal-chat': 'M4 4h16v12H9l-5 4z M8 9h8 M8 12h6',
+  phone:
+    'M5 4h4l2 5l-2.5 1.5a11 11 0 0 0 5 5l1.5 -2.5l5 2v4a2 2 0 0 1 -2 2a16 16 0 0 1 -15 -15a2 2 0 0 1 2 -2',
+  'area-phone':
+    'M5 4h4l2 5l-2.5 1.5a11 11 0 0 0 5 5l1.5 -2.5l5 2v4a2 2 0 0 1 -2 2a16 16 0 0 1 -15 -15a2 2 0 0 1 2 -2',
   'agent-workspace': 'M4 4h16v16h-16z M4 13h3l3 3h4l3 -3h3',
   'supervisor-workspace': 'M3 12h4l3 8l4 -16l3 8h4',
   journeys:

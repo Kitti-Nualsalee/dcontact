@@ -166,6 +166,8 @@ export interface PhoneCallDispatcherOptions {
   ): Promise<{ callerId: string; allowedCountryCodes: readonly string[] } | undefined>;
   now?: () => Date;
   log?: (message: string, detail?: unknown) => void;
+  /** FreeSWITCH refused an originate; absent = the call is failed here */
+  originateFailed?(tenantId: string, callId: string, cause: string): Promise<void>;
 }
 
 export class PhoneCallDispatcher {
@@ -194,6 +196,9 @@ export class PhoneCallDispatcher {
     this.jobs.delete(jobUuid);
     if (body.startsWith('+OK')) return;
     const cause = /^-ERR\s+([A-Z_]{1,64})/.exec(body)?.[1] ?? 'UNKNOWN';
+    // #1112 step 2: the outcome recorder decides, in the same order as the legs' hangup events
+    if (this.options.originateFailed)
+      return this.options.originateFailed(job.tenantId, job.callId, cause);
     await withTenantDatabaseTransaction(this.options.database, job.tenantId, (transaction) =>
       this.fail(transaction, job.tenantId, job.callId, `ORIGINATE_${cause}`, 'DIALING'),
     ).catch((failure: unknown) => this.log('phone call failure not recorded', failure));
