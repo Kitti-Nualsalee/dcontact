@@ -116,7 +116,7 @@ Phone ใช้หมายเลขเป็นปลายทาง รอง�
 **ขั้นที่ 3 รอบสอง — สาย Phone ไม่ผูก lease (owner เลือก ข ใน ADR-040, 10 ธันวาคม 2569)**
 
 - D-Phone ของผู้ใช้ `phone.use` ลงทะเบียน identity `p<device id>` ของตัวเองเมื่อไม่ได้แนบ lease เบอร์ Phone จึงดังได้แม้ไม่ได้เปิด Workspace และสำหรับผู้ใช้ที่ไม่ใช่ Agent
-- Telephony เรียก `user/<extension>,user/phone-<extension>` ส่วน directory แยก `phone-<extension>` ไปทุกเครื่องบนสาย Phone
+- Telephony เรียก `user/phone-<extension>` ปลายทางเดียว ส่วน directory แยก `phone-<extension>` ชั้นเดียวไปที่ registration ของ lease (ถ้ามี) และทุกเครื่องบนสาย Phone; originate ไม่ตั้ง `origination_uuid` เพราะจะดังแค่เครื่องแรก
 - D-Phone desktop แสดง "พร้อมรับสายโทรศัพท์" เมื่ออยู่บนสาย Phone
 - ค้าง: แอปมือถือ (หน้าจอ, push), ปิดไมค์จากหน้า Phone สำหรับเครื่องบนสาย Phone, ผู้ใช้ไม่ใช่ Agent เพิกถอนเครื่องเอง
 

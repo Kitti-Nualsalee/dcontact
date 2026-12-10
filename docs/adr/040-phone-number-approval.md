@@ -106,6 +106,7 @@ owner เลือก ข รายละเอียดที่ทำ:
 - **การเรียกเครื่อง**: Telephony เรียก `user/phone-<extension>` ปลายทางเดียว
   - `phone-<extension>` เป็น entry ใน directory สำหรับโทรหาอย่างเดียว ลงทะเบียนเป็นชื่อนี้ไม่ได้ dial string ของมันแยกชั้นเดียวไปที่ registration ของ lease (ถ้ามี) และทุกเครื่องบนสาย Phone พร้อมกัน
   - ต้องเป็นปลายทางเดียว เพราะ FreeSWITCH เรียกเฉพาะ element แรกของ fork ที่ซ้อนอยู่ใน fork อีกชั้น
+  - originate ห้ามตั้ง `origination_uuid` เพราะ uuid เดียวทำให้ fork ดังแค่เครื่องแรก (พบตอนทดลองบน Solo) ขาเครื่องจึงได้ uuid ที่ FreeSWITCH เลือก `device_leg_uuid` เป็นแค่ค่าตั้งต้น และการหยุดเครื่องที่ยังดังใช้ `hupall` ตาม `dcontact_phone_call_id`
   - ใช้ telephony node เดียวต่อ tenant: directory ดูเฉพาะ credential ของ node ที่ถาม และ node ที่ถูกเอาออกจาก config ทำให้เครื่องได้ node ใหม่เมื่อขอครั้งถัดไป
 - **เครื่องบนสาย Phone โทรออกเองไม่ได้**: context `dcontact-phone-line` ไม่มีใน dialplan การโทรออกของ Phone ยังเริ่มจาก server ตามข้อ 4
 - **Device Hub**: รับผู้ใช้ที่มี `agent` หรือ `phone.use` ส่วน `welcome.phoneLine` (protocol 1.2) บอกเครื่องว่าเมื่อไม่ได้แนบ lease ให้ขอ credential และลงทะเบียนสาย Phone
