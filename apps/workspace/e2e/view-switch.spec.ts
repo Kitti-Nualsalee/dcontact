@@ -41,3 +41,29 @@ test('#1158 the supervisor and agent views switch in place, also with back and f
   await expect(page.getByRole('heading', { name: 'Supervisor Workspace' })).toBeHidden();
   expect(await page.evaluate(() => (window as { sameDocument?: boolean }).sameDocument)).toBe(true);
 });
+
+test('#1158 opened at #chat: after the agent view is live, chat opens over it without unmounting it', async ({
+  page,
+}) => {
+  await page.route('**/api/v1/me/navigation', (route) => route.fulfill({ status: 404 }));
+  await page.route('**/api/v1/workspace/supervisor/snapshot', (route) =>
+    route.fulfill({ json: { sequence: 1, agents: [], queues: [], interactions: [], audit: [] } }),
+  );
+  await page.goto('/?authHarness=1&tenant=demo#chat');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await page.evaluate(() => {
+    window.history.pushState(null, '', '/?authHarness=1&tenant=demo&view=supervisor');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await page
+    .getByRole('button', { name: th('supervisor:legacy.agentWorkspace'), exact: true })
+    .click();
+  const liveWork = page.getByRole('heading', { name: 'Agent Workspace', exact: true });
+  await expect(liveWork).toBeVisible();
+  const handle = await liveWork.elementHandle();
+  await page.evaluate(() => {
+    window.location.hash = '#chat';
+  });
+  await expect(liveWork).toBeHidden();
+  expect(await handle!.evaluate((element) => element.isConnected)).toBe(true);
+});

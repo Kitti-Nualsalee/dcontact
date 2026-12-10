@@ -98,7 +98,7 @@ test('#860: the customer area from Workspace opens Console with the language and
     'href',
     'http://localhost:5174/?view=customers&tenant=demo',
   );
-  await expect(customers).toHaveAttribute('target', 'dcontact-console');
+  await expect(customers).toHaveAttribute('target', 'dcontact-console|localhost:5174|demo');
   await rail(page)
     .getByRole('button', { name: th('ui:shell.allApps') })
     .click();
@@ -142,7 +142,7 @@ test('flag on → the rail has no SubNav, Journeys opens a new tab to Console, a
     'href',
     'http://localhost:5174/?view=journeys&tenant=demo',
   );
-  await expect(journeys).toHaveAttribute('target', 'dcontact-console');
+  await expect(journeys).toHaveAttribute('target', 'dcontact-console|localhost:5174|demo');
   await expect(
     rail(page).getByRole('link', { name: th('common:navigation.areas.workspace') }),
   ).toHaveAttribute('aria-current', 'page');
@@ -172,7 +172,7 @@ test('#651: the rail shows work areas from the Navigation API and Workspace stil
   );
   // #1158 the Console area opens the one Console window (ADR-041) — the link has only the path + tenant, no PII
   const consoleArea = rail(page).locator('a[data-area=journeys]');
-  await expect(consoleArea).toHaveAttribute('target', 'dcontact-console');
+  await expect(consoleArea).toHaveAttribute('target', 'dcontact-console|localhost:5174|demo');
   await expect(consoleArea).toHaveAttribute(
     'href',
     'http://localhost:5174/?view=journeys&tenant=demo',
@@ -240,10 +240,41 @@ test('flag on → the user menu shows name/organization/role, there is no duplic
   // AC5 (#598): "My account" opens the Console window — Workspace does not remount during a call (ADR-041)
   const account = page.getByRole('menuitem', { name: th('ui:userMenu.account') });
   await expect(account).toHaveAttribute('href', 'http://localhost:5174/?tenant=demo&view=account');
-  await expect(account).toHaveAttribute('target', 'dcontact-console');
+  await expect(account).toHaveAttribute('target', 'dcontact-console|localhost:5174|demo');
   await page.getByRole('menuitem', { name: th('ui:userMenu.signOut') }).click();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   expect(await signOuts(page)).toBe(1);
+});
+
+test('#1158 Console opens in one window and finds this Workspace window by name', async ({
+  page,
+  context,
+}) => {
+  await context.route('http://localhost:5174/**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Console stub</title>' }),
+  );
+  await mockApis(page, true);
+  await page.goto('/?tenant=demo');
+  await expect(page.getByText('Somchai Jaidee')).toBeVisible();
+  const ownName = await page.evaluate(() => window.name);
+  for (let click = 0; click < 3; click += 1) {
+    await userMenu(page).click();
+    await page.getByRole('menuitem', { name: th('ui:userMenu.account') }).click();
+    await expect.poll(() => context.pages().length).toBe(2);
+  }
+  const consolePage = context.pages().find((candidate) => candidate !== page)!;
+  await expect(consolePage).toHaveURL('http://localhost:5174/?tenant=demo&view=account');
+  // from Console the Workspace window is found by name (cross-origin), not opened again
+  const found = await consolePage.evaluate((name) => {
+    const existing = window.open('', name);
+    try {
+      return existing?.location.href === 'about:blank' ? 'new' : 'same-origin';
+    } catch {
+      return 'existing';
+    }
+  }, ownName);
+  expect(found).toBe('existing');
+  expect(context.pages()).toHaveLength(2);
 });
 
 test('flag on → with an unsaved wrap-up, confirm before signing out, and after cancelling the wrap-up is still there', async ({

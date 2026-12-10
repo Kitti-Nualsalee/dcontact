@@ -4,6 +4,7 @@ import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createAgentWorkspaceApi, type AgentWorkspaceApi } from './agent-api.js';
 import { WorkspaceAuthRoot } from './auth-root.js';
+import { resolveTenantAlias } from './auth-session.js';
 import { E2eAuthHarness } from './e2e-auth-harness.js';
 import { WorkspaceApp, createDeterministicDphone, type DphoneFactory } from './workspace-app.js';
 import { createSupervisorWorkspaceApi } from './supervisor-api.js';
@@ -147,6 +148,14 @@ const application =
   );
 
 // #1158 (ADR-041): Console links find this window by name instead of opening a second Workspace
-if (window.location.pathname !== '/dphone') claimCrossAppWindow('workspace');
+if (window.location.pathname !== '/dphone') {
+  let tenant = '';
+  try {
+    tenant = resolveTenantAlias(new URL(window.location.href));
+  } catch {
+    /* no tenant: the page shows its own error */
+  }
+  claimCrossAppWindow('workspace', tenant);
+}
 
 createRoot(root).render(<StrictMode>{application}</StrictMode>);

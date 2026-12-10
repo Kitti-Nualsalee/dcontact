@@ -1,26 +1,39 @@
 /**
- * #1158 (ADR-041 item 1): a link to the other host app opens in one named window per app instead of a new tab each time.
+ * #1158 (ADR-041 item 1): a link to the other host app opens in one named window per app and tenant,
+ * instead of a new tab each time.
  *
  * - Console links reuse (and navigate) the one Console window.
  * - Workspace holds live work (call, lease), so a link into an existing Workspace window only brings it forward;
  *   it is never navigated from outside. A Workspace window that does not exist yet is opened at the link.
  *   One document-level click handler (`claimCrossAppWindow`) does this for every link component, menus included.
- * - Without `noopener` the opened page can reach `window.opener`; each app drops a cross-origin opener at boot,
- *   so the two apps cannot script each other.
+ * - The opener is kept: browsers find a named window of another origin only while the windows stay related,
+ *   and dropping `window.opener` cuts that relation. Both windows are D-Contact apps; a page that must not trust its
+ *   opener checks the opener's origin (Workspace's sign-in popup callback does).
  */
 import type { HostApp } from './navigation.js';
 
 const WINDOW_PREFIX = 'dcontact-';
+const SEPARATOR = '|';
 /** the app whose window is never navigated by a link from the other app */
-const LIVE_WINDOW = `${WINDOW_PREFIX}workspace`;
+const LIVE_APP: HostApp = 'workspace';
 
-export function crossAppWindowName(hostApp: HostApp): string {
-  return `${WINDOW_PREFIX}${hostApp}`;
+/** one window per app, host and tenant: a link of tenant A never lands in tenant B's window */
+export function crossAppWindowName(hostApp: HostApp, host: string, tenant = ''): string {
+  return [`${WINDOW_PREFIX}${hostApp}`, host, tenant].join(SEPARATOR);
+}
+
+function isCrossAppWindowName(name: string): boolean {
+  return name.startsWith(WINDOW_PREFIX) && name.includes(SEPARATOR);
+}
+
+function windowNameOfHref(href: string, hostApp: HostApp): string {
+  const url = new URL(href);
+  return crossAppWindowName(hostApp, url.host, url.searchParams.get('tenant') ?? '');
 }
 
 /** props for an anchor that goes to the other host app */
-export function crossAppLinkProps(_href: string, hostApp: HostApp): { target: string } {
-  return { target: crossAppWindowName(hostApp) };
+export function crossAppLinkProps(href: string, hostApp: HostApp): { target: string } {
+  return { target: windowNameOfHref(href, hostApp) };
 }
 
 /** an external shell link: the other host app when known, otherwise a plain new tab (links outside D-Contact) */
@@ -65,31 +78,19 @@ export function handleLiveWindowClick(event: MouseEvent): void {
     return;
   const target = event.target as Element | null;
   const anchor = target && typeof target.closest === 'function' ? target.closest('a[href]') : null;
-  if (!anchor || anchor.getAttribute('target') !== LIVE_WINDOW) return;
-  if (focusOrOpenLiveWindow((anchor as HTMLAnchorElement).href, LIVE_WINDOW))
-    event.preventDefault();
+  const name = anchor?.getAttribute('target') ?? '';
+  if (!anchor || !name.startsWith(`${WINDOW_PREFIX}${LIVE_APP}${SEPARATOR}`)) return;
+  if (focusOrOpenLiveWindow((anchor as HTMLAnchorElement).href, name)) event.preventDefault();
 }
 
 /**
  * call once at boot, before rendering: gives this top-level window its app name so links from the other app find it,
- * drops an opener from the other app's origin, and makes links into the live window bring it forward.
- * Our own same-origin openers (sign-in popup, D-Phone popup, embed owner window) keep theirs.
+ * and makes links into the live window bring it forward. A window name of the other app (the tab was reused) is
+ * replaced; a name of our own popups (D-Phone, embed owner) is kept.
  */
-export function claimCrossAppWindow(hostApp: HostApp, win: Window = window): void {
+export function claimCrossAppWindow(hostApp: HostApp, tenant = '', win: Window = window): void {
   if (win.top !== win) return;
-  dropCrossAppOpener(win);
-  // a named window (D-Phone popup, embed owner) keeps its own name
-  if (!win.name) win.name = crossAppWindowName(hostApp);
+  if (!win.name || isCrossAppWindowName(win.name))
+    win.name = crossAppWindowName(hostApp, win.location.host, tenant);
   win.document?.addEventListener('click', handleLiveWindowClick);
-}
-
-export function dropCrossAppOpener(win: Window = window): void {
-  const opener = win.opener as Window | null;
-  if (!opener) return;
-  try {
-    if (opener.location.origin === win.location.origin) return;
-  } catch {
-    /* cross-origin: fall through */
-  }
-  win.opener = null;
 }

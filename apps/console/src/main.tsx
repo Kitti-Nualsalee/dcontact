@@ -37,7 +37,7 @@ import { parseGovernanceLocation, type GovernanceViewer } from './governance-mod
 import { PreferenceCenter } from './preference-center.js';
 import { createJourneyAuthoringApi } from './journey-authoring/api.js';
 import { createUatApi } from './journey-authoring/uat-api.js';
-import { resolveConsoleView } from './auth-session.js';
+import { resolveConsoleView, resolveTenantAlias } from './auth-session.js';
 import { JourneyAuthoringConsole } from './journey-authoring/journey-authoring.js';
 import { SessionLocaleProvider } from '@d-contact/i18n/react';
 import { claimCrossAppWindow, shellUserFromClaims } from '@d-contact/ui-react';
@@ -64,7 +64,15 @@ if (new URL(window.location.href).searchParams.get('view') === 'account') {
 }
 
 // #1158 (ADR-041): Workspace links reuse this window by name instead of a new tab each time
-claimCrossAppWindow('console');
+{
+  let tenant = '';
+  try {
+    tenant = resolveTenantAlias(new URL(window.location.href));
+  } catch {
+    /* no tenant: the page shows its own error */
+  }
+  claimCrossAppWindow('console', tenant);
+}
 
 const root = document.getElementById('root');
 if (!root) throw new Error('root element is required');

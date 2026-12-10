@@ -172,6 +172,9 @@ export interface WorkspaceAppProps {
   onLeaseChange?: (leaseId: string | undefined) => void;
   /** #588: there is an incoming call, a call in hand or an unsaved wrap-up — the shell uses it to confirm before sign-out */
   onWorkInHandChange?: (active: boolean) => void;
+  /** #1158 the view is hidden under the supervisor view; a ringing call calls `onRingingWhileHidden` */
+  hidden?: boolean;
+  onRingingWhileHidden?: () => void;
 }
 
 export type WorkspaceCallInteraction = NonNullable<AgentWorkspaceSnapshot['interaction']>;
@@ -272,6 +275,8 @@ function AgentWorkspace({
   onLeaseChange,
   onWorkInHandChange,
   mobileSetup,
+  hidden = false,
+  onRingingWhileHidden,
 }: WorkspaceAppProps) {
   const embedded = variant === 'embedded';
   const extensionControl = !embedded && phoneControlMode === 'chrome-extension';
@@ -3162,6 +3167,10 @@ function AgentWorkspace({
         Date.now() > callbackAutoAnswerUntil.current
       ? dphoneState.interactionId
       : undefined;
+  // #1158 an agent who is Ready under the supervisor view must see an offered call
+  useEffect(() => {
+    if (hidden && ringingId) onRingingWhileHidden?.();
+  }, [hidden, ringingId, onRingingWhileHidden]);
   const popupDeviceAccept =
     deviceHubControl && deviceAccept?.interactionId === ringingId ? deviceAccept?.phase : undefined;
   const incoming =

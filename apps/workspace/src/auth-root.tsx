@@ -33,7 +33,13 @@ import { createWorkSessionApi } from './work-session.js';
 import { WrapupRuntime } from './wrapup-runtime.js';
 import { UserManager, type UserManagerSettings } from 'oidc-client-ts';
 import { mobileSetupFrom } from './devices/mobile-setup.js';
-import { isWorkspaceViewSwitch, useWorkspaceLocation } from './workspace-location.js';
+import {
+  isWorkspaceViewSwitch,
+  navigateWorkspaceView,
+  useWorkspaceLocation,
+} from './workspace-location.js';
+
+const showAgentView = () => navigateWorkspaceView('agent');
 
 const phoneControlMode = resolvePhoneControlMode(import.meta.env.VITE_SOFTPHONE_CONTROL);
 
@@ -52,8 +58,11 @@ function readBootRestore(): BootRestore {
   const returned = consumeSilentRestore(storage);
   bootRestore = {
     eligible: shouldRestoreWorkspaceSession(location, storage, window.self !== window.top),
+    // same origin and tenant rules as a normal callback
     refusedReturn:
-      isOidcCallback(location) && location.searchParams.has('error') ? returned : undefined,
+      isOidcCallback(location) && location.searchParams.has('error') && returned
+        ? workspaceCallbackUrl(location, returned)
+        : undefined,
   };
   return bootRestore;
 }
@@ -222,14 +231,17 @@ export function AuthenticatedWorkspace({
     restoreAttempted.current = true;
     const destination = workspaceReturnUrl(new URL(window.location.href));
     rememberSilentRestore(window.sessionStorage, destination);
-    void auth
-      .signinRedirect({ prompt: 'none', redirectMethod: 'replace', state: destination })
-      .catch(() => {
-        consumeSilentRestore(window.sessionStorage);
-        setRestoreFailed(true);
-      });
+    // react-oidc-context reports a failed redirect through auth.error (the promise resolves), see the effect below
+    void auth.signinRedirect({ prompt: 'none', redirectMethod: 'replace', state: destination });
   }, [hasUser, auth.isLoading, auth.activeNavigator, auth.error, auth.signinRedirect, boot]);
-  // a refused restore lands on the bare callback URL: put the page the user opened back
+  useEffect(() => {
+    if (!auth.error || !restoreAttempted.current || restoreFailed) return;
+    consumeSilentRestore(window.sessionStorage);
+    setRestoreFailed(true);
+  }, [auth.error, restoreFailed]);
+  // a refused restore lands on the bare callback URL: put the page the user opened back.
+  // This child effect runs before AuthProvider's (parent) effect reads the URL, so the provider sees no
+  // error=login_required and simply finds no user; the state entry it left expires on its own.
   useEffect(() => {
     if (boot.refusedReturn) window.history.replaceState({}, document.title, boot.refusedReturn);
   }, [boot]);
@@ -273,7 +285,8 @@ export function AuthenticatedWorkspace({
   const workspaceLocation = new URL(href);
   // Read the initial destination after OIDC restores the return URL.
   openedDirectlyInChat.current ??= workspaceLocation.hash === '#chat';
-  if (!openedDirectlyInChat.current) workspaceLocation.hash = '';
+  // #1158 once the agent view is live, #chat is the chat panel over it (the chat-only tree would unmount the live work)
+  if (!openedDirectlyInChat.current || agentVisited.current) workspaceLocation.hash = '';
   const resolvedView = resolveAuthorizedWorkspaceView(
     workspaceLocation,
     user.profile,
@@ -370,6 +383,8 @@ export function AuthenticatedWorkspace({
                 tenantLabel={tenantAlias}
                 onSignOut={signOut}
                 createDphone={createPhone}
+                hidden={supervisorShown}
+                onRingingWhileHidden={showAgentView}
                 workSession={workSession}
                 onWorkInHandChange={setWorkInHand}
                 sessionReady={
@@ -420,6 +435,20 @@ export function AuthenticatedWorkspace({
       </div>
     </>
   );
+}
+
+/**
+ * #1158 a window opened from Console keeps Console as its opener (named-window reuse needs it), so a callback in
+ * that window is not a popup callback: only our own sign-in popup has an opener on this origin
+ */
+function hasSameOriginOpener(): boolean {
+  const opener = window.opener as Window | null;
+  if (!opener) return false;
+  try {
+    return opener.location.origin === window.location.origin;
+  } catch {
+    return false;
+  }
 }
 
 interface AuthenticatedWorkspaceProps {
@@ -498,7 +527,7 @@ export function WorkspaceAuthRoot() {
     tenantAlias,
     stateStorage: window.sessionStorage,
   });
-  if (window.opener && new URL(window.location.href).searchParams.has('state')) {
+  if (hasSameOriginOpener() && new URL(window.location.href).searchParams.has('state')) {
     return <WorkspacePopupCallback settings={settings} />;
   }
   return (

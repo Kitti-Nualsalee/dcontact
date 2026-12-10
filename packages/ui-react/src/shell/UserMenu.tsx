@@ -1,4 +1,4 @@
-import { crossAppWindowName } from './cross-app.js';
+import { crossAppLinkProps } from './cross-app.js';
 import type { HostApp } from './navigation.js';
 import { useEffect, useId, useState } from 'react';
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components';
@@ -92,7 +92,7 @@ export function UserMenu({ user, onSignOut, signOutConfirm, accountLink }: UserM
                 className={styles.item}
                 href={accountLink.href}
                 {...(accountLink.hostApp
-                  ? { target: crossAppWindowName(accountLink.hostApp) }
+                  ? crossAppLinkProps(accountLink.href, accountLink.hostApp)
                   : accountLink.newTab
                     ? { target: '_blank', rel: 'noopener noreferrer' }
                     : {})}

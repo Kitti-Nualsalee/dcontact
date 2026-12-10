@@ -159,14 +159,15 @@ export function WorkspaceShell({
         return url.href;
       })()
     : undefined;
+  // #1158 one tree shape with or without the back link, so opening chat never remounts the live work
   if (nav.status === 'legacy')
-    return away ? (
+    return (
       <>
-        {appId !== 'internal-chat' && <a href="#">{workspaceText('internalChat.back')}</a>}
+        {away && appId !== 'internal-chat' ? (
+          <a href="#">{workspaceText('internalChat.back')}</a>
+        ) : null}
         {content}
       </>
-    ) : (
-      content
     );
   if (nav.status === 'loading' || !tokensReady) {
     return (

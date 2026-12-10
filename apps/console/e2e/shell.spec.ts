@@ -202,7 +202,7 @@ test('flag on → the shell wraps Journeys: rail, SubNav, top bar, and cross-app
   // #758: the live-system entry is in the top bar; #1158 it opens the one Workspace window with the tenant
   const workspace = page.locator('header').getByRole('link', { name: /^Workspace/ });
   await expect(workspace).toHaveAttribute('href', 'http://localhost:5173/?tenant=demo');
-  await expect(workspace).toHaveAttribute('target', 'dcontact-workspace');
+  await expect(workspace).toHaveAttribute('target', 'dcontact-workspace|localhost:5173|demo');
   await expect(rail(page).locator('a[data-area=workspace]')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'Journeys' })).toBeVisible(); // SubNav
   await expect(page.getByRole('navigation', { name: th('ui:shell.breadcrumb') })).toContainText(

@@ -22,9 +22,9 @@ export {
   claimCrossAppWindow,
   crossAppLinkProps,
   crossAppWindowName,
-  dropCrossAppOpener,
   externalLinkProps,
   focusOrOpenLiveWindow,
+  handleLiveWindowClick,
 } from './cross-app.js';
 export { areaOf } from './areas.js';
 export { ShellIcon } from './icons.js';
