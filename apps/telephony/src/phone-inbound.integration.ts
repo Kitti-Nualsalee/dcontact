@@ -81,6 +81,7 @@ async function fixture(
     },
   };
   const pushes: Array<{ token: string; callId: string }> = [];
+  const releases: Array<{ token: string; callId: string }> = [];
   let clock = 0;
   let waits = 0;
   const wake = options.push
@@ -92,7 +93,12 @@ async function fixture(
             commands.push(`push ${token}`);
             return options.push!.result ?? 'SENT';
           },
+          phoneCallEnded: async (token, callId) => {
+            releases.push({ token, callId });
+            return 'SENT';
+          },
         },
+        releaseSleep: () => new Promise((resolve) => setTimeout(resolve, 10)),
         waitMs: 5_000,
         pollMs: 500,
         now: () => clock,
@@ -138,6 +144,8 @@ async function fixture(
     park,
     rows,
     pushes,
+    /** the "stop ringing" pushes, sent once the call leaves DIALING */
+    releases,
     /** a mobile D-Phone of the user: asleep (no connection) unless `connected` */
     mobile: async (
       input: {
@@ -414,6 +422,22 @@ test('#1112 push: a mobile in the background is woken first, and the devices rin
   const originate = f.commands.findIndex((command) => command.startsWith('bgapi originate'));
   assert.ok(push >= 0 && originate > push, 'the push goes out before the devices ring');
   assert.equal(call!.status, 'DIALING');
+});
+
+test('#1112 push: a woken phone stops ringing once the call is answered on another device', async (t) => {
+  const f = await fixture(t, { push: {} });
+  const caller = randomUUID();
+  f.behaviour.exists = new Set([caller]);
+  const mobile = await f.mobile();
+  await f.inbound.park(f.park(caller));
+  const [call] = await f.rows();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(f.releases, [], 'nothing stops while the call still rings');
+  await f.owner.$executeRaw`
+    UPDATE phone_calls SET status = 'ANSWERED', answered_at = clock_timestamp() WHERE id = ${call!.id}::uuid`;
+  for (let i = 0; i < 100 && !f.releases.length; i += 1)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(f.releases, [{ token: `token-${mobile}`, callId: call!.id }]);
 });
 
 test('#1112 push: a mobile that does not wake in time does not hold the call back for good', async (t) => {

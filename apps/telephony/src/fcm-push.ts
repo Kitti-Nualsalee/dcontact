@@ -4,8 +4,9 @@ import { createSign } from 'node:crypto';
  * #1112 (ADR-039 item 6): wakes a D-Phone on Android with a Firebase Cloud Messaging push, through the FCM HTTP v1
  * API and a service account, with no Firebase SDK.
  *
- * The push says only that a Phone call is coming, never who calls: the app shows a notification from its own
- * strings (`title_loc_key`/`body_loc_key`), and the call itself reaches the app over SIP once it is online.
+ * The push says only that a Phone call is coming, never who calls. It is a data message: the app's own messaging
+ * service rings with a full-screen call notification from its own strings, which a notification message from the
+ * server cannot do, and the call itself reaches the app over SIP once it is online.
  */
 
 export interface FcmServiceAccount {
@@ -20,12 +21,13 @@ export type PushResult = 'SENT' | 'UNREGISTERED' | 'FAILED';
 
 export interface PushSender {
   phoneCall(token: string, callId: string): Promise<PushResult>;
+  /** the call was answered or ended: a phone still ringing for it stops */
+  phoneCallEnded(token: string, callId: string): Promise<PushResult>;
 }
 
-/** Android notification channel and string resources of the app (see apps/dphone-mobile) */
-export const PHONE_CALL_CHANNEL = 'phone-call';
-export const PHONE_CALL_TITLE_KEY = 'dphone_push_phone_call_title';
-export const PHONE_CALL_BODY_KEY = 'dphone_push_phone_call_body';
+/** the data `type` the app's messaging service rings for (see apps/dphone-mobile/plugins/phone-call-ring.js) */
+export const PHONE_CALL_PUSH_TYPE = 'phone_call';
+export const PHONE_CALL_ENDED_PUSH_TYPE = 'phone_call_end';
 
 const SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
 const DEFAULT_TOKEN_URI = 'https://oauth2.googleapis.com/token';
@@ -80,26 +82,29 @@ export function serviceAccountAssertion(account: FcmServiceAccount, nowSeconds: 
   return `${header}.${claims}.${base64url(signer.sign(account.private_key))}`;
 }
 
-/** the FCM v1 message for a Phone call: high priority, short-lived, one notification per call at a time */
+/** the FCM v1 message for a Phone call: a high-priority, short-lived data message the app rings for */
 export function phoneCallMessage(token: string, callId: string) {
   return {
     message: {
       token,
-      data: { type: 'phone_call', callId },
+      data: { type: PHONE_CALL_PUSH_TYPE, callId },
       android: {
+        // a high-priority data message wakes the app's service even in Doze
         priority: 'HIGH',
         // a call is over long before this: a phone that was off must not ring for it later
         ttl: '30s',
-        notification: {
-          channel_id: PHONE_CALL_CHANNEL,
-          title_loc_key: PHONE_CALL_TITLE_KEY,
-          body_loc_key: PHONE_CALL_BODY_KEY,
-          tag: 'phone-call',
-          notification_priority: 'PRIORITY_MAX',
-          visibility: 'PUBLIC',
-          default_sound: true,
-        },
       },
+    },
+  };
+}
+
+export function phoneCallEndedMessage(token: string, callId: string) {
+  return {
+    message: {
+      token,
+      data: { type: PHONE_CALL_ENDED_PUSH_TYPE, callId },
+      // the phone rings until it hears this: it must not wait behind other messages
+      android: { priority: 'HIGH', ttl: '60s' },
     },
   };
 }
@@ -118,7 +123,15 @@ export class FcmPushSender implements PushSender {
       console.error(`[telephony] ${message}`, detail),
   ) {}
 
-  async phoneCall(token: string, callId: string): Promise<PushResult> {
+  phoneCall(token: string, callId: string): Promise<PushResult> {
+    return this.send(phoneCallMessage(token, callId));
+  }
+
+  phoneCallEnded(token: string, callId: string): Promise<PushResult> {
+    return this.send(phoneCallEndedMessage(token, callId));
+  }
+
+  private async send(message: unknown): Promise<PushResult> {
     let bearer: string;
     try {
       bearer = await this.bearer();
@@ -133,7 +146,7 @@ export class FcmPushSender implements PushSender {
       {
         method: 'POST',
         headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
-        body: JSON.stringify(phoneCallMessage(token, callId)),
+        body: JSON.stringify(message),
         signal: AbortSignal.timeout(3_000),
       },
     ).catch((error: unknown) => {

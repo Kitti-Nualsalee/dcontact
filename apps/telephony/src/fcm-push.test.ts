@@ -3,6 +3,7 @@ import { createVerify, generateKeyPairSync } from 'node:crypto';
 import test from 'node:test';
 import {
   FcmPushSender,
+  phoneCallEndedMessage,
   phoneCallMessage,
   readFcmServiceAccount,
   serviceAccountAssertion,
@@ -51,15 +52,21 @@ test('the assertion is an RS256 JWT for the messaging scope, signed by the servi
   assert.ok(verifier.verify(publicKey, Buffer.from(signature!, 'base64url')));
 });
 
-test('a Phone call push carries the call id only, and shows the app own strings', () => {
+test('a Phone call push is a data message carrying the call id only', () => {
   const body = phoneCallMessage('device-token', CALL);
   assert.deepEqual(body.message.data, { type: 'phone_call', callId: CALL });
   assert.equal(body.message.android.priority, 'HIGH');
   assert.equal(body.message.android.ttl, '30s');
-  assert.equal(body.message.android.notification.channel_id, 'phone-call');
-  assert.equal(body.message.android.notification.title_loc_key, 'dphone_push_phone_call_title');
-  assert.equal('title' in body.message.android.notification, false);
-  assert.equal('body' in body.message.android.notification, false);
+  // a data message only: the app rings with its own full-screen notification and strings
+  assert.equal('notification' in body.message, false);
+  assert.equal('notification' in body.message.android, false);
+});
+
+test('the push that stops a ringing phone names the call and is a data message too', () => {
+  const body = phoneCallEndedMessage('device-token', CALL);
+  assert.deepEqual(body.message.data, { type: 'phone_call_end', callId: CALL });
+  assert.equal(body.message.android.priority, 'HIGH');
+  assert.equal('notification' in body.message, false);
 });
 
 function fakeFcm(sendStatuses: Array<{ status: number; body?: unknown }>) {

@@ -19,6 +19,9 @@ export type PhoneWakeResult = 'NONE' | 'READY' | 'TIMEOUT' | 'GONE';
 export const PHONE_WAKE_WAIT_MS = 15_000;
 /** DEVICE_HEARTBEAT_TIMEOUT_MS of the device protocol, in seconds */
 const STALE_SECONDS = 45;
+/** a woken phone rings until the call leaves DIALING; past park_timeout (60 s) and the ring it always has */
+const RELEASE_WAIT_MS = 90_000;
+const RELEASE_POLL_MS = 1_000;
 
 export interface PhoneWakeOptions {
   database: PrismaClient;
@@ -26,6 +29,8 @@ export interface PhoneWakeOptions {
   waitMs?: number;
   pollMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** the wait in the background for the call to be answered or end, after which woken phones stop ringing */
+  releaseSleep?: (ms: number) => Promise<void>;
   now?: () => number;
   log?: (message: string, detail?: unknown) => void;
 }
@@ -34,6 +39,7 @@ export class PhoneWake {
   private readonly waitMs: number;
   private readonly pollMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly releaseSleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
   private readonly log: (message: string, detail?: unknown) => void;
 
@@ -41,6 +47,9 @@ export class PhoneWake {
     this.waitMs = options.waitMs ?? PHONE_WAKE_WAIT_MS;
     this.pollMs = options.pollMs ?? 500;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    // never keeps the process alive on shutdown
+    this.releaseSleep =
+      options.releaseSleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()));
     this.now = options.now ?? (() => Date.now());
     this.log =
       options.log ?? ((message, detail) => console.error(`[telephony] ${message}`, detail));
@@ -91,13 +100,20 @@ export class PhoneWake {
           WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${dead.map((device) => device.id)}::uuid[])
             AND push_token = ANY(${dead.map((device) => device.token)}::text[])`,
       ).catch((error: unknown) => this.log('dead push tokens not cleared', error));
-    const woken = results.filter(({ result }) => result === 'SENT').map(({ device }) => device.id);
+    const sent = results.filter(({ result }) => result === 'SENT').map(({ device }) => device);
+    const woken = sent.map((device) => device.id);
     this.log('phone call wakes mobiles', {
       callId,
       sent: woken.length,
       failed: sleeping.length - woken.length,
     });
     if (!woken.length) return 'NONE';
+    // the phones ring until told otherwise; this runs on its own, whatever the wait below returns
+    void this.release(
+      tenantId,
+      callId,
+      sent.map((device) => device.token),
+    );
     for (;;) {
       const [state] = await withTenantDatabaseTransaction(
         this.options.database,
@@ -114,6 +130,31 @@ export class PhoneWake {
       if (state.ready) return 'READY';
       if (this.now() >= until) return 'TIMEOUT';
       await this.sleep(this.pollMs);
+    }
+  }
+
+  /** waits for the call to leave DIALING (answered anywhere, or over), then stops the woken phones ringing */
+  private async release(tenantId: string, callId: string, tokens: string[]): Promise<void> {
+    try {
+      for (let waited = 0; waited < RELEASE_WAIT_MS; waited += RELEASE_POLL_MS) {
+        const [state] = await withTenantDatabaseTransaction(
+          this.options.database,
+          tenantId,
+          (tx) => tx.$queryRaw<{ dialing: boolean }[]>`
+            SELECT EXISTS (SELECT 1 FROM phone_calls WHERE tenant_id = ${tenantId}::uuid
+              AND id = ${callId}::uuid AND status = 'DIALING') AS dialing`,
+        );
+        if (!state?.dialing) break;
+        await this.releaseSleep(RELEASE_POLL_MS);
+      }
+      await Promise.all(
+        tokens.map((token) =>
+          this.options.sender.phoneCallEnded(token, callId).catch(() => 'FAILED' as const),
+        ),
+      );
+    } catch (error) {
+      // the phone stops by itself after its notification timeout
+      this.log('phone call release failed', error);
     }
   }
 }

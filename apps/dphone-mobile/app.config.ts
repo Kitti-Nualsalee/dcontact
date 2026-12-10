@@ -62,8 +62,9 @@ const config: ExpoConfig = {
     ],
     'expo-secure-store',
     'expo-web-browser',
-    ['expo-notifications', { defaultChannel: 'phone-call' }],
+    'expo-notifications',
     './plugins/phone-call-strings.js',
+    './plugins/phone-call-ring.js',
     '@config-plugins/react-native-webrtc',
     [
       'expo-build-properties',

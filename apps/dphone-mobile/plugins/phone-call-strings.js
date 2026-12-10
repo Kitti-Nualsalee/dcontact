@@ -1,7 +1,6 @@
 /**
- * #1112 (ADR-039 item 6): the Android string resources the Phone call push shows (`title_loc_key` and
- * `body_loc_key` of Telephony's FCM message), taken from the app's own catalog so the notification needs no text
- * from the server. Thai is the app's default language (`values`); English goes to `values-en`.
+ * #1112 (ADR-039 item 6): the Android string resources of the Phone call notification (plugins/phone-call-ring.js),
+ * taken from the app's own catalog so the notification needs no text from the server. Thai is the app's default language (`values`); English goes to `values-en`.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,6 +9,7 @@ const { withDangerousMod } = require('expo/config-plugins');
 const KEYS = {
   dphone_push_phone_call_title: 'phoneCallTitle',
   dphone_push_phone_call_body: 'phoneCallBody',
+  dphone_push_channel_name: 'channelName',
 };
 
 function escape(value) {
