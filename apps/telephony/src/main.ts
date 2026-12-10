@@ -1,5 +1,6 @@
 import { isPhoneCallLeg } from './phone-call-dispatcher.js';
 import { phoneLegEvent } from './phone-call-outcomes.js';
+import { phoneInboundPark } from './phone-inbound.js';
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { resolve } from 'node:path';
@@ -120,6 +121,8 @@ async function main() {
         externalDialTemplate: readManagedVoiceExternalDialTemplate(process.env),
         // #1112 Phone: the same key as the API's, so the decision's number HMAC can be checked
         phoneNumberHashKey: process.env.PHONE_NUMBER_HASH_KEY || undefined,
+        tenantBySipDomain: async (sipDomain) =>
+          (await database.tenant.findUnique({ where: { sipDomain }, select: { id: true } }))?.id,
       })
     : undefined;
   const managedRecording = managed
@@ -226,6 +229,15 @@ async function main() {
       return;
     }
     if (isDeniedAgentDirectOutbound(source) || isLoopbackHelperLeg(source)) return;
+    // #1112 step 3: a call to a Phone number rings a user, never a queue
+    const phoneInbound = phoneInboundPark(source as Record<string, unknown>);
+    if (phoneInbound) {
+      // without managed voice nobody answers it: the dialplan's park timeout ends the call
+      await managed
+        ?.phoneInboundPark(phoneInbound)
+        .catch((error: unknown) => console.error('[telephony] phone inbound call failed', error));
+      return;
+    }
     // #1112 Phone legs are not customer work: no interaction, queue or recording, only the user's Phone history
     if (isPhoneCallLeg(source)) {
       const event = phoneLegEvent(source as Record<string, unknown>);

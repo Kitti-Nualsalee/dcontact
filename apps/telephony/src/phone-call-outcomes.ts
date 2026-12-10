@@ -7,6 +7,10 @@
  * - a sweep of calls whose legs are gone without an event (a lost ESL connection), and the 180-day retention
  *
  * Every write is conditional on the current status, so a late or repeated event cannot move a call backwards.
+ *
+ * Step 3, inbound calls (`direction` INBOUND, `remote_leg` = the caller): when one of the user's devices answers, the
+ * caller is answered and bridged to it. The originate's result decides a call no device answered (declined or
+ * missed), and the caller hanging up first stops the devices ringing.
  */
 import { Prisma, withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
 import type { ManagedVoiceEslTransport } from './managed-voice-adapter.js';
@@ -103,6 +107,19 @@ export function deviceEnd(
   return { status: 'FAILED', reason: `ORIGINATE_${cause}`.slice(0, 64) };
 }
 
+/**
+ * An inbound call no device answered: the user declined it (or asked to hang up) or it was missed. The caller hears
+ * busy when the user declined, otherwise no answer
+ */
+export function inboundDeviceEnd(
+  cause: string,
+  hangupRequested: boolean,
+): { endedBy: 'USER' | 'SYSTEM'; callerCause: 'USER_BUSY' | 'NO_ANSWER' } {
+  return hangupRequested || USER_DEVICE_CAUSES.includes(cause)
+    ? { endedBy: 'USER', callerCause: 'USER_BUSY' }
+    : { endedBy: 'SYSTEM', callerCause: 'NO_ANSWER' };
+}
+
 export interface PhoneCallOutcomesOptions {
   database: PrismaClient;
   esl: ManagedVoiceEslTransport;
@@ -110,6 +127,11 @@ export interface PhoneCallOutcomesOptions {
   now?: () => number;
   log?: (message: string, detail?: unknown) => void;
 }
+
+type FollowUp =
+  | { kind: 'bridge'; callerUuid: string; deviceUuid: string }
+  | { kind: 'stopDevices' }
+  | { kind: 'checkRemote'; remoteUuid: string };
 
 interface LiveCall {
   id: string;
@@ -147,13 +169,25 @@ export class PhoneCallOutcomes {
 
   /** FreeSWITCH refused the originate (`-ERR <cause>`): the user's phone never answered */
   originateError(tenantId: string, callId: string, cause: string): Promise<void> {
-    return this.serial(callId, () =>
-      withTenantDatabaseTransaction(this.options.database, tenantId, async (transaction) => {
-        const call = await this.lock(transaction, tenantId, callId);
-        if (!call || call.status !== 'DIALING' || call.deviceAnswered) return;
-        await this.endBeforeDevice(transaction, tenantId, callId, cause, call.hangupRequested);
-      }),
-    );
+    return this.serial(callId, async () => {
+      const caller = await withTenantDatabaseTransaction(
+        this.options.database,
+        tenantId,
+        async (transaction): Promise<{ uuid: string; cause: string } | undefined> => {
+          const call = await this.lock(transaction, tenantId, callId);
+          if (!call || call.status !== 'DIALING' || call.deviceAnswered) return undefined;
+          if (call.direction !== 'INBOUND') {
+            await this.endBeforeDevice(transaction, tenantId, callId, cause, call.hangupRequested);
+            return undefined;
+          }
+          const end = inboundDeviceEnd(cause, call.hangupRequested);
+          await this.end(transaction, tenantId, callId, cause, end.endedBy);
+          return { uuid: call.remoteLegUuid, cause: end.callerCause };
+        },
+      );
+      // the caller is still waiting in park
+      if (caller) await this.options.esl.request(`api uuid_kill ${caller.uuid} ${caller.cause}`);
+    });
   }
 
   /** one write at a time, so an answer is stored before the hangup that follows it */
@@ -176,12 +210,13 @@ export class PhoneCallOutcomes {
     const [call] = await transaction.$queryRaw<
       {
         status: string;
+        direction: string;
         remoteLegUuid: string;
         deviceAnswered: boolean;
         hangupRequested: boolean;
       }[]
     >`
-      SELECT status, remote_leg_uuid::text AS "remoteLegUuid",
+      SELECT status, direction, remote_leg_uuid::text AS "remoteLegUuid",
              device_answered_at IS NOT NULL AS "deviceAnswered",
              hangup_requested_at IS NOT NULL AS "hangupRequested"
       FROM phone_calls WHERE tenant_id = ${tenantId}::uuid AND id = ${callId}::uuid FOR UPDATE`;
@@ -209,39 +244,57 @@ export class PhoneCallOutcomes {
    * device, and FreeSWITCH rings each with its own channel, so the answering one may not be `device_leg_uuid`
    */
   private async record(event: PhoneLegEvent) {
-    const remoteToCheck = await withTenantDatabaseTransaction(
+    const next = await withTenantDatabaseTransaction(
       this.options.database,
       event.tenantId,
-      async (transaction): Promise<string | undefined> => {
+      async (transaction): Promise<FollowUp | undefined> => {
         const key = Prisma.sql`tenant_id = ${event.tenantId}::uuid AND id = ${event.callId}::uuid`;
         if (event.kind === 'answer') {
+          const call = await this.lock(transaction, event.tenantId, event.callId);
+          if (!call || call.status !== 'DIALING') return undefined;
+          if (event.legUuid === call.remoteLegUuid) {
+            await transaction.$executeRaw`
+              UPDATE phone_calls SET status = 'ANSWERED', answered_at = clock_timestamp()
+              WHERE ${key} AND status = 'DIALING'`;
+            return undefined;
+          }
+          if (call.direction === 'INBOUND' && (call.deviceAnswered || call.hangupRequested))
+            return undefined;
           await transaction.$executeRaw`
             UPDATE phone_calls SET device_answered_at = coalesce(device_answered_at, clock_timestamp())
-            WHERE ${key} AND remote_leg_uuid <> ${event.legUuid}::uuid AND status = 'DIALING'`;
-          await transaction.$executeRaw`
-            UPDATE phone_calls SET status = 'ANSWERED', answered_at = clock_timestamp()
-            WHERE ${key} AND remote_leg_uuid = ${event.legUuid}::uuid AND status = 'DIALING'`;
-          return undefined;
+            WHERE ${key} AND status = 'DIALING'`;
+          // inbound: the caller waits unanswered in park until a device answers
+          return call.direction === 'INBOUND'
+            ? { kind: 'bridge', callerUuid: call.remoteLegUuid, deviceUuid: event.legUuid }
+            : undefined;
         }
         const call = await this.lock(transaction, event.tenantId, event.callId);
         if (!call || (call.status !== 'DIALING' && call.status !== 'ANSWERED')) return undefined;
         if (event.legUuid === call.remoteLegUuid) {
+          const inboundUnanswered = call.direction === 'INBOUND' && call.status === 'DIALING';
           await this.end(
             transaction,
             event.tenantId,
             event.callId,
             event.cause,
-            remoteEndedBy({
-              answered: call.status === 'ANSWERED',
-              hangupRequested: call.hangupRequested,
-              cause: event.cause,
-              farEndHungUp: event.farEndHungUp,
-            }),
+            inboundUnanswered
+              ? call.hangupRequested
+                ? 'USER'
+                : 'REMOTE'
+              : remoteEndedBy({
+                  answered: call.status === 'ANSWERED',
+                  hangupRequested: call.hangupRequested,
+                  cause: event.cause,
+                  farEndHungUp: event.farEndHungUp,
+                }),
           );
-          return undefined;
+          // the caller gave up: stop every device that still rings
+          return inboundUnanswered ? { kind: 'stopDevices' } : undefined;
         }
         // another device of the same extension answered first
         if (event.cause === 'LOSE_RACE') return undefined;
+        // inbound: a device that stops ringing does not end the call, the originate's result does
+        if (call.direction === 'INBOUND' && !call.deviceAnswered) return undefined;
         if (!call.deviceAnswered) {
           await this.endBeforeDevice(
             transaction,
@@ -253,11 +306,21 @@ export class PhoneCallOutcomes {
           return undefined;
         }
         // the user's phone answered and hung up before the number did: the number's leg reports the end, if it exists
-        return call.status === 'DIALING' ? call.remoteLegUuid : undefined;
+        return call.status === 'DIALING'
+          ? { kind: 'checkRemote', remoteUuid: call.remoteLegUuid }
+          : undefined;
       },
     );
-    if (!remoteToCheck || event.kind !== 'hangup') return;
-    if ((await this.options.esl.request(`api uuid_exists ${remoteToCheck}`)).trim() === 'true')
+    if (!next) return;
+    if (next.kind === 'bridge') return this.bridge(event, next.callerUuid, next.deviceUuid);
+    if (next.kind === 'stopDevices') {
+      await this.options.esl.request(
+        `api hupall ORIGINATOR_CANCEL dcontact_phone_call_id ${event.callId}`,
+      );
+      return;
+    }
+    if (event.kind !== 'hangup') return;
+    if ((await this.options.esl.request(`api uuid_exists ${next.remoteUuid}`)).trim() === 'true')
       return;
     await withTenantDatabaseTransaction(this.options.database, event.tenantId, (transaction) =>
       this.end(
@@ -268,6 +331,26 @@ export class PhoneCallOutcomes {
         event.farEndHungUp ? 'USER' : 'SYSTEM',
       ),
     );
+  }
+
+  /**
+   * Inbound: answers the caller and bridges it to the device that answered. If the caller is already gone the
+   * device is hung up, and the caller's hangup event ends the call
+   */
+  private async bridge(event: PhoneLegEvent, callerUuid: string, deviceUuid: string) {
+    const esl = this.options.esl;
+    // uuid_bridge with an unanswered leg drops it with DESTINATION_OUT_OF_ORDER (#979)
+    const answered = (await esl.request(`api uuid_answer ${callerUuid}`)).startsWith('+OK');
+    const bridged =
+      answered &&
+      (await esl.request(`api uuid_bridge ${callerUuid} ${deviceUuid}`)).startsWith('+OK');
+    if (bridged) return;
+    this.log('phone inbound call not bridged', { callId: event.callId });
+    await esl.request(`api uuid_kill ${deviceUuid} NORMAL_CLEARING`);
+    if ((await esl.request(`api uuid_exists ${callerUuid}`)).trim() !== 'true')
+      await withTenantDatabaseTransaction(this.options.database, event.tenantId, (transaction) =>
+        this.end(transaction, event.tenantId, event.callId, 'ORIGINATOR_CANCEL', 'REMOTE'),
+      );
   }
 
   private end(

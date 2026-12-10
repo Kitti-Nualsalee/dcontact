@@ -7981,12 +7981,18 @@ model PhoneCall {
   tenantId        String    @map("tenant_id") @db.Uuid
   id              String    @db.Uuid
   userId          String    @map("user_id") @db.Uuid
-  clientRequestId String    @map("client_request_id")
-  decisionId      String    @map("decision_id") @db.Uuid
-  /// canonical E.164 of the dialled number
-  destination     String
-  /// the user's SIP extension at request time
-  extension       String
+  /// OUTBOUND | INBOUND (#1112 step 3)
+  direction       String    @default("OUTBOUND")
+  /// outbound only
+  clientRequestId String?   @map("client_request_id")
+  /// outbound only: the Contact Governance decision that allowed the number
+  decisionId      String?   @map("decision_id") @db.Uuid
+  /// canonical E.164 of the other party: the dialled number, or the caller (NULL when withheld)
+  destination     String?
+  /// inbound only: the route code of the Phone number the call came in on
+  routeCode       String?   @map("route_code")
+  /// the user's SIP extension at request time; NULL only for an inbound call missed for want of one
+  extension       String?
   /// PENDING | DIALING | ANSWERED | ENDED | FAILED
   status          String    @default("PENDING")
   telephonyNodeId String?   @map("telephony_node_id")
@@ -8012,4 +8018,20 @@ model PhoneCall {
   @@unique([tenantId, decisionId], map: "phone_calls_decision_key")
   @@index([tenantId, userId, createdAt(sort: Desc)], map: "phone_calls_user_idx")
   @@map("phone_calls")
+}
+
+/// #1112 Phone step 3: a Phone number (route code 3000-3999 from the voice edge) rings this user. Set by the
+/// platform operator; the application reads its own tenant's rows only
+model PhoneInboundRoute {
+  tenantId         String   @map("tenant_id") @db.Uuid
+  routeCode        String   @map("route_code")
+  userId           String   @map("user_id") @db.Uuid
+  enabled          Boolean  @default(true)
+  updatedBySubject String   @map("updated_by_subject")
+  reason           String
+  updatedAt        DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(3)
+
+  @@id([tenantId, routeCode])
+  @@index([tenantId, userId], map: "phone_inbound_routes_user_idx")
+  @@map("phone_inbound_routes")
 }
