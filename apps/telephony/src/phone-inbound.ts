@@ -11,7 +11,12 @@
  *   (`PhoneCallOutcomes`). Both legs carry `dcontact_phone_call_id`: no interaction, queue or recording
  */
 import { randomUUID } from 'node:crypto';
-import { withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
+import {
+  lockPhoneVoiceState,
+  phoneVoiceBusy,
+  withTenantDatabaseTransaction,
+  type PrismaClient,
+} from '@d-contact/db';
 import { AGENT_RINGBACK, type ManagedVoiceEslTransport } from './managed-voice-adapter.js';
 
 export const PHONE_INBOUND_VARIABLE = 'variable_dcontact_phone_inbound' as const;
@@ -64,9 +69,6 @@ export function callerE164(value: string | undefined): string | undefined {
   return number;
 }
 
-/** customer-work states in which the user must not ring for a Phone call (owner decision 3) */
-export const CUSTOMER_WORK_STATES: readonly string[] = ['AVAILABLE', 'RESERVED', 'BUSY', 'ACW'];
-
 export type PhoneInboundDecision =
   | { ring: true; userId: string; extension: string }
   | {
@@ -86,9 +88,8 @@ export type PhoneInboundDecision =
 export function decidePhoneInbound(input: {
   route: { userId: string; extension: string | null; active: boolean } | undefined;
   phoneEnabled: boolean;
-  agentState: string | undefined;
-  customerWork: boolean;
-  phoneCallLive: boolean;
+  /** customer work or another Phone call holds the user's voice (`phoneVoiceBusy`) */
+  voiceBusy: boolean;
 }): PhoneInboundDecision {
   const { route } = input;
   if (!route) return { ring: false, reason: 'NO_ROUTE' };
@@ -97,12 +98,7 @@ export function decidePhoneInbound(input: {
     return { ring: false, reason: 'PHONE_NOT_AVAILABLE', ...user };
   if (!route.extension || !EXTENSION.test(route.extension))
     return { ring: false, reason: 'DEVICE_NOT_AVAILABLE', ...user };
-  if (
-    input.phoneCallLive ||
-    input.customerWork ||
-    (input.agentState !== undefined && CUSTOMER_WORK_STATES.includes(input.agentState))
-  )
-    return { ring: false, reason: 'BUSY', ...user };
+  if (input.voiceBusy) return { ring: false, reason: 'BUSY', ...user };
   return { ring: true, userId: route.userId, extension: route.extension };
 }
 
@@ -196,35 +192,15 @@ export class PhoneInbound {
           WHERE r.tenant_id = ${tenantId}::uuid AND r.route_code = ${park.routeCode}`;
         if (!route)
           return { decision: { ring: false, reason: 'NO_ROUTE' } as PhoneInboundDecision };
-        // one decision at a time per user, so two calls cannot both find the user free
-        await transaction.$executeRaw`
-          SELECT pg_advisory_xact_lock(hashtextextended(${`phone:${tenantId}:${route.userId}`}, 0))`;
-        const [state] = await transaction.$queryRaw<
-          {
-            phoneEnabled: boolean;
-            agentState: string | null;
-            customerWork: boolean;
-            phoneCallLive: boolean;
-          }[]
-        >`
-          SELECT
-            coalesce((SELECT (b.entitlements ->> 'module_phone') = 'true' FROM tenant_plan_bindings b
-                      WHERE b.tenant_id = ${tenantId}::uuid), false) AS "phoneEnabled",
-            (SELECT s.state::text FROM agent_state_logs s
-             WHERE s.tenant_id = ${tenantId}::uuid AND s.user_id = ${route.userId}::uuid
-             ORDER BY s.started_at DESC, s.id DESC LIMIT 1) AS "agentState",
-            EXISTS (SELECT 1 FROM interactions i
-                    WHERE i.tenant_id = ${tenantId}::uuid AND i.agent_id = ${route.userId}::uuid
-                      AND i.state IN ('ASSIGNED', 'ACTIVE', 'WRAPUP')) AS "customerWork",
-            EXISTS (SELECT 1 FROM phone_calls p
-                    WHERE p.tenant_id = ${tenantId}::uuid AND p.user_id = ${route.userId}::uuid
-                      AND p.status IN ('PENDING', 'DIALING', 'ANSWERED')) AS "phoneCallLive"`;
+        // one decision at a time per user, shared with the API's dialled calls
+        const voice = await lockPhoneVoiceState(transaction, tenantId, route.userId);
+        const [binding] = await transaction.$queryRaw<{ phoneEnabled: boolean }[]>`
+          SELECT (entitlements ->> 'module_phone') = 'true' AS "phoneEnabled"
+          FROM tenant_plan_bindings WHERE tenant_id = ${tenantId}::uuid`;
         const decision = decidePhoneInbound({
           route,
-          phoneEnabled: state.phoneEnabled,
-          agentState: state.agentState ?? undefined,
-          customerWork: state.customerWork,
-          phoneCallLive: state.phoneCallLive,
+          phoneEnabled: binding?.phoneEnabled === true,
+          voiceBusy: phoneVoiceBusy(voice),
         });
         if (decision.ring === false && decision.reason === 'NO_ROUTE') return { decision };
         const inserted = await transaction.$executeRaw`

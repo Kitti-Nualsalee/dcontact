@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { phoneVoiceBusy } from '@d-contact/db';
 import { inboundDeviceEnd } from './phone-call-outcomes.js';
 import {
   callerE164,
@@ -50,33 +51,29 @@ test('the caller is kept in E.164, or not at all when withheld', () => {
 
 test('customer work comes first: a user busy with it or on a Phone call does not ring', () => {
   const route = { userId: 'u1', extension: '1001', active: true };
-  const free = {
-    route,
-    phoneEnabled: true,
-    agentState: undefined,
-    customerWork: false,
-    phoneCallLive: false,
-  };
-  assert.deepEqual(decidePhoneInbound(free), { ring: true, userId: 'u1', extension: '1001' });
-  for (const state of ['OFFLINE', 'BREAK'])
-    assert.equal(decidePhoneInbound({ ...free, agentState: state }).ring, true, state);
+  assert.deepEqual(decidePhoneInbound({ route, phoneEnabled: true, voiceBusy: false }), {
+    ring: true,
+    userId: 'u1',
+    extension: '1001',
+  });
+  assert.deepEqual(decidePhoneInbound({ route, phoneEnabled: true, voiceBusy: true }), {
+    ring: false,
+    reason: 'BUSY',
+    userId: 'u1',
+    extension: '1001',
+  });
+  const busy = (state: Partial<Parameters<typeof phoneVoiceBusy>[0]>) =>
+    phoneVoiceBusy({ agentState: null, customerWork: false, phoneCallLive: false, ...state });
+  assert.equal(busy({}), false);
+  for (const state of ['OFFLINE', 'BREAK']) assert.equal(busy({ agentState: state }), false, state);
   for (const state of ['AVAILABLE', 'RESERVED', 'BUSY', 'ACW'])
-    assert.deepEqual(
-      decidePhoneInbound({ ...free, agentState: state }),
-      { ring: false, reason: 'BUSY', userId: 'u1', extension: '1001' },
-      state,
-    );
-  assert.equal(decidePhoneInbound({ ...free, customerWork: true }).ring, false);
-  assert.equal(decidePhoneInbound({ ...free, phoneCallLive: true }).ring, false);
+    assert.equal(busy({ agentState: state }), true, state);
+  assert.equal(busy({ customerWork: true }), true);
+  assert.equal(busy({ phoneCallLive: true }), true);
 });
 
 test('an unknown code is refused; a Phone turned off or a user without a device is a missed call', () => {
-  const free = {
-    phoneEnabled: true,
-    agentState: undefined,
-    customerWork: false,
-    phoneCallLive: false,
-  };
+  const free = { phoneEnabled: true, voiceBusy: false };
   assert.deepEqual(decidePhoneInbound({ ...free, route: undefined }), {
     ring: false,
     reason: 'NO_ROUTE',

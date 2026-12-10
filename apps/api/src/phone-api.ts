@@ -14,6 +14,11 @@
  * - `GET  /api/v1/phone/calls?before=&limit=` newest first, `next` is the cursor of the following page
  * - `GET  /api/v1/phone/calls/:id`         one call, for the screen of the current call
  * - `POST /api/v1/phone/calls/:id/hangup`  cancels a call not yet dialled, or asks Telephony to end it
+ *
+ * Step 3: calls to the user's Phone number are in the same history (`direction: inbound`), and
+ * - `GET  /api/v1/phone/calls/current`     the user's call not yet over, dialled or incoming, or null
+ * - customer work has the voice first: a user ready for, offered, on or wrapping up customer work, or already on a
+ *   Phone call, cannot dial (`PHONE_BUSY`), under the same per-user lock Telephony takes for incoming calls
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -40,7 +45,13 @@ import {
   type PhoneAuthorizationActor,
   type PhoneAuthorizationInput,
 } from '@d-contact/contact-governance';
-import { Prisma, withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
+import {
+  Prisma,
+  lockPhoneVoiceState,
+  phoneVoiceBusy,
+  withTenantDatabaseTransaction,
+  type PrismaClient,
+} from '@d-contact/db';
 import { OUTBOUND_EXTERNAL_NUMBER } from '@d-contact/shared';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 
@@ -62,7 +73,9 @@ export type PhoneBlockReason =
   | 'DESTINATION_RESTRICTED'
   | 'PHONE_NOT_AVAILABLE'
   /** the user has no SIP extension, so no device can ring */
-  | 'PHONE_DEVICE_NOT_AVAILABLE';
+  | 'PHONE_DEVICE_NOT_AVAILABLE'
+  /** customer work or another Phone call holds the user's voice (owner decision 3) */
+  | 'PHONE_BUSY';
 
 /** `dialing`: Telephony will ring the user's device, then the number; a resent request returns the same call */
 export type PhoneCallResponse =
@@ -111,6 +124,7 @@ const DAY_MS = 86_400_000;
  * - `device_ringing` the user's phone rings first; `ringing` it answered and the number rings; `active` on the line
  * - `completed` it was answered; `not_answered`, `busy`, `cancelled` (the user stopped it before the number answered)
  *   and `failed` (the call could not go out) were not
+ * - inbound: `incoming` the user's phone rings; `active`; `completed`; `declined` by the user; `missed` otherwise
  */
 export type PhoneCallState =
   | 'device_ringing'
@@ -120,12 +134,16 @@ export type PhoneCallState =
   | 'not_answered'
   | 'busy'
   | 'cancelled'
-  | 'failed';
+  | 'failed'
+  | 'incoming'
+  | 'declined'
+  | 'missed';
 
 export interface PhoneCallView {
   callId: string;
-  /** E.164 */
-  number: string;
+  direction: 'outbound' | 'inbound';
+  /** E.164 of the other party; null when the caller withheld it */
+  number: string | null;
   state: PhoneCallState;
   startedAt: string;
   answeredAt: string | null;
@@ -136,6 +154,7 @@ export interface PhoneCallView {
 
 const VIEW_SELECT = {
   id: true,
+  direction: true,
   destination: true,
   status: true,
   failureReason: true,
@@ -151,6 +170,18 @@ type PhoneCallRow = Prisma.PhoneCallGetPayload<{ select: typeof VIEW_SELECT }>;
 export function phoneCallState(
   row: Omit<PhoneCallRow, 'id' | 'destination' | 'createdAt'>,
 ): PhoneCallState {
+  if (row.direction === 'INBOUND')
+    switch (row.status) {
+      case 'DIALING':
+        return row.deviceAnsweredAt ? 'active' : 'incoming';
+      case 'ANSWERED':
+        return 'active';
+      case 'ENDED':
+        if (row.answeredAt) return 'completed';
+        return row.endedBy === 'USER' ? 'declined' : 'missed';
+      default:
+        return 'missed';
+    }
   switch (row.status) {
     case 'PENDING':
       return 'device_ringing';
@@ -172,6 +203,7 @@ export function phoneCallState(
 export function phoneCallView(row: PhoneCallRow): PhoneCallView {
   return {
     callId: row.id,
+    direction: row.direction === 'INBOUND' ? 'inbound' : 'outbound',
     number: row.destination,
     state: phoneCallState(row),
     startedAt: row.createdAt.toISOString(),
@@ -282,6 +314,24 @@ export class PhoneController {
     };
   }
 
+  /** the user's call not yet over, so the Phone screen shows an incoming call; null when there is none */
+  @Header('Cache-Control', 'no-store')
+  @GatewayRoles(PHONE_ROLE)
+  @Get('calls/current')
+  async current(
+    @Req() request: AuthenticatedGatewayRequest,
+  ): Promise<{ call: PhoneCallView | null }> {
+    const { tenantId, userId } = await this.access(request);
+    const row = await withTenantDatabaseTransaction(this.database, tenantId, (tx) =>
+      tx.phoneCall.findFirst({
+        where: { tenantId, userId, status: { in: ['PENDING', 'DIALING', 'ANSWERED'] } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: VIEW_SELECT,
+      }),
+    );
+    return { call: row ? phoneCallView(row) : null };
+  }
+
   @Header('Cache-Control', 'no-store')
   @GatewayRoles(PHONE_ROLE)
   @Get('calls/:id')
@@ -367,8 +417,10 @@ export class PhoneController {
     const found = await existing();
     if (found) return response(found);
     try {
-      const created = await withTenantDatabaseTransaction(this.database, tenantId, (tx) =>
-        tx.phoneCall.create({
+      const created = await withTenantDatabaseTransaction(this.database, tenantId, async (tx) => {
+        // the same lock Telephony takes before ringing the user for an incoming call
+        if (phoneVoiceBusy(await lockPhoneVoiceState(tx, tenantId, userId))) return null;
+        return tx.phoneCall.create({
           data: {
             tenantId,
             id: randomUUID(),
@@ -382,8 +434,9 @@ export class PhoneController {
             expiresAt: decision.expiresAt,
           },
           select: { id: true, status: true },
-        }),
-      );
+        });
+      });
+      if (!created) return { status: 'blocked', reason: 'PHONE_BUSY' };
       return response(created);
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002')

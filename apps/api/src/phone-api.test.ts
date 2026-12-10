@@ -19,6 +19,7 @@ interface Options {
   activeUser?: boolean;
   extension?: string | null;
   role?: string;
+  agentState?: string;
 }
 
 interface Row {
@@ -34,6 +35,11 @@ const rows: Row[] = [];
 function database(options: Options): PrismaClient {
   const transaction = {
     $executeRawUnsafe: async () => 0,
+    // the per-user Phone lock and what holds the user's voice (lockPhoneVoiceState)
+    $executeRaw: async () => 0,
+    $queryRaw: async () => [
+      { agentState: options.agentState ?? null, customerWork: false, phoneCallLive: false },
+    ],
     tenantPlanBinding: {
       findUnique: async () =>
         options.entitlements === undefined ? null : { entitlements: options.entitlements },
@@ -234,6 +240,7 @@ test('a user the SIP directory does not serve cannot place a call yet', async ()
 test('what the user sees of a call', () => {
   const at = new Date('2026-12-10T03:00:00.000Z');
   const row = {
+    direction: 'OUTBOUND',
     status: 'DIALING',
     failureReason: null,
     deviceAnsweredAt: null,
@@ -266,4 +273,43 @@ test('what the user sees of a call', () => {
     phoneCallState({ ...row, status: 'FAILED', failureReason: 'ORIGINATE_NO_ANSWER' }),
     'failed',
   );
+});
+
+test('what the user sees of a call to their Phone number', () => {
+  const at = new Date('2026-12-10T03:00:00.000Z');
+  const row = {
+    direction: 'INBOUND',
+    status: 'DIALING',
+    failureReason: null,
+    deviceAnsweredAt: null,
+    answeredAt: null,
+    endedAt: null,
+    hangupCause: null,
+    endedBy: null,
+  };
+  assert.equal(phoneCallState(row), 'incoming');
+  assert.equal(phoneCallState({ ...row, deviceAnsweredAt: at }), 'active');
+  assert.equal(phoneCallState({ ...row, status: 'ANSWERED', answeredAt: at }), 'active');
+  const ended = { ...row, status: 'ENDED', endedAt: at };
+  assert.equal(phoneCallState({ ...ended, answeredAt: at, endedBy: 'USER' }), 'completed');
+  assert.equal(
+    phoneCallState({ ...ended, endedBy: 'USER', hangupCause: 'NO_USER_RESPONSE' }),
+    'declined',
+  );
+  assert.equal(
+    phoneCallState({ ...ended, endedBy: 'REMOTE', hangupCause: 'NORMAL_CLEARING' }),
+    'missed',
+  );
+  assert.equal(phoneCallState({ ...ended, endedBy: 'SYSTEM', hangupCause: 'NO_ANSWER' }), 'missed');
+  // not rung at all: busy with customer work, no device
+  assert.equal(phoneCallState({ ...row, status: 'FAILED', failureReason: 'BUSY' }), 'missed');
+});
+
+test('customer work has the voice first: a ready Agent cannot dial', async () => {
+  const { instance } = controller({ entitlements: { module_phone: true }, agentState: 'AVAILABLE' });
+  const response = await instance.call(request(), {
+    number: '0812345678',
+    clientRequestId: 'req-00000031',
+  });
+  assert.deepEqual(response, { status: 'blocked', reason: 'PHONE_BUSY' });
 });
