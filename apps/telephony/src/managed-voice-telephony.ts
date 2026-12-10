@@ -385,6 +385,8 @@ export class ManagedVoiceTelephony {
         tenantBySipDomain: options.tenantBySipDomain,
         log: (message, detail) => this.log(message, detail),
       });
+    if (this.phoneInbound)
+      this.phoneInbound.onEarlyResult = (job, body) => this.phoneInboundResult(job, body);
     this.runtime = new ManagedVoiceRuntime(
       options.database,
       {
@@ -483,12 +485,15 @@ export class ManagedVoiceTelephony {
   /** #1112: the result of a Phone originate; `-ERR` fails the call */
   async phoneBackgroundJob(jobUuid: string, body: string): Promise<void> {
     const inbound = this.phoneInbound?.takeJob(jobUuid);
-    if (inbound) {
-      if (body.startsWith('+OK')) return;
-      const cause = /^-ERR\s+([A-Z_]{1,64})/.exec(body)?.[1] ?? 'UNKNOWN';
-      return this.phoneOutcomes?.originateError(inbound.tenantId, inbound.callId, cause);
-    }
+    if (inbound) return this.phoneInboundResult(inbound, body);
+    this.phoneInbound?.rememberResult(jobUuid, body);
     return this.phone?.backgroundJob(jobUuid, body) ?? Promise.resolve();
+  }
+
+  private async phoneInboundResult(job: { tenantId: string; callId: string }, body: string) {
+    if (body.startsWith('+OK')) return;
+    const cause = /^-ERR\s+([A-Z_]{1,64})/.exec(body)?.[1] ?? 'UNKNOWN';
+    return this.phoneOutcomes?.originateError(job.tenantId, job.callId, cause);
   }
 
   backgroundJob(jobUuid: string) {

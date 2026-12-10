@@ -459,6 +459,10 @@
       "ready": {
         "title": "Couldn't start taking calls",
         "fix": "Try again. If it still fails, tell your administrator when it happened."
+      },
+      "phoneCall": {
+        "title": "You're still on a Phone call",
+        "fix": "End the call on the Phone page or your D-Phone, then select Ready again."
       }
     },
     "changeFailed": "Couldn't change your status. Try again.",

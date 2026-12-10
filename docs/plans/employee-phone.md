@@ -102,6 +102,9 @@ Phone ใช้หมายเลขเป็นปลายทาง รอง�
 - `phone_calls` มี `direction` (`OUTBOUND`/`INBOUND`) และ `route_code` สายเข้าไม่มี decision ของ Governance เพราะผู้ใช้ไม่ได้เลือกเบอร์ เบอร์ผู้โทรเก็บเป็น E.164 หรือ NULL เมื่อซ่อนเบอร์ หนึ่งแถวต่อช่องสายผู้โทร (unique index) event พักสายซ้ำจึงไม่ทำให้ดังสองครั้ง
 - ผลที่ผู้ใช้เห็น: `incoming` (เครื่องกำลังดัง), `active`, `completed`, `declined` (ปฏิเสธที่ D-Phone หรือกดปฏิเสธในหน้า Phone) และ `missed` (ไม่รับใน 30 วินาที, ผู้โทรวางก่อน, ไม่มีเครื่อง หรือติดงานลูกค้า) ผู้โทรได้ยินสายไม่ว่างเมื่อปฏิเสธหรือติดงาน
 - งานลูกค้ามาก่อน (ข้อยุติข้อ 3): `lockPhoneVoiceState` ใน `@d-contact/db` ล็อกต่อผู้ใช้แล้วอ่านสถานะล่าสุดใน `agent_state_logs`, interaction ที่ `ASSIGNED`/`ACTIVE`/`WRAPUP` และสาย Phone ที่ยังไม่จบ ผู้ใช้ที่อยู่ในสถานะ `AVAILABLE`/`RESERVED`/`BUSY`/`ACW` หรือมีงานหรือสาย Phone ค้าง ไม่ถูกเรียกสายเข้า และโทรออกไม่ได้ (`PHONE_BUSY`) ใช้ล็อกเดียวกันทั้ง API และ Telephony
+- กดพร้อมรับงานลูกค้าระหว่างสาย Phone ไม่ได้: `POST /api/v1/workspace/agent/availability` ตอบ 409 `PHONE_CALL_ACTIVE` ภายใต้ล็อกเดียวกัน Workspace บอกให้จบสายก่อน (การบังคับสถานะโดย Supervisor ยังไม่ตรวจ)
+- event ทุกตัวของสายที่เข้าเบอร์ Phone (`dcontact_phone_inbound`) ไม่เข้า routing สายลูกค้าหรือ Kafka แม้สายถูกปฏิเสธก่อนถูก mark
+- พฤติกรรมที่เปลี่ยนจากขั้นที่ 2: Agent ที่อยู่สถานะพร้อมโทรออกจาก Phone ไม่ได้แล้ว (`PHONE_BUSY`) ตามข้อยุติข้อ 3
 - API: `GET /api/v1/phone/calls/current` สายที่ยังไม่จบของผู้ใช้; ประวัติมี `direction` และ `number` เป็น null ได้
 - หน้าจอ: ขณะเปิดพื้นที่ Phone ตรวจสายเข้าทุก 2 วินาที แสดงการ์ด **สายเข้า** พร้อมปุ่ม **ปฏิเสธ** (รับสายที่ D-Phone) ประวัติบอกว่าเป็นสายเข้าหรือโทรออก สายซ่อนเบอร์ไม่มีปุ่มโทรอีกครั้ง
 
@@ -122,3 +125,5 @@ VALUES ('<tenant id>', '3001', '<user id>', '<operator>', '<เหตุผล>'
 - ผู้ใช้ที่ไม่ใช่ Agent: SIP credential ผูกกับ work session lease ของ Agent (`agent_sip_credentials`) จึงยังโทรเข้าออกไม่ได้ ต้องออกแบบ credential ของเครื่อง Phone แยก
 - แจ้งสายเข้าเมื่อไม่ได้เปิดพื้นที่ Phone (เครื่อง D-Phone ยังดังตามปกติ) และปิดไมค์จากหน้า Phone
 - ทดลองสายจริงบน dev/Solo: ต้องเพิ่มเบอร์ใน voice edge, reload dialplan ของ FreeSWITCH และใช้ Asterisk sim-carrier โทรเข้า
+- ก่อนใช้จริง: profile `pstn-sim` เชื่อ header `X-DContact-Domain` จากทุก IP ใน ACL `dcontact_pstn_sim` (ข้อจำกัดเดิมของ 200x) ตอนนี้ header ปลอมเรียกเครื่องพนักงานรายคนได้ ต้องจำกัด ACL เหลือ Kamailio
+- Telephony restart ระหว่างเครื่องดัง: ผู้โทรรอจนครบ `park_timeout` 45 วินาที และสายถูกปิดเป็นไม่ได้รับโดย sweep ภายใน 3 นาที

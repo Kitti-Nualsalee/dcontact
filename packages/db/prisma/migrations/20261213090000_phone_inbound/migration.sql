@@ -46,7 +46,8 @@ ALTER TABLE phone_calls
         AND extension IS NOT NULL AND route_code IS NULL)),
   ADD CONSTRAINT phone_calls_inbound_check CHECK (
     direction <> 'INBOUND'
-    OR (decision_id IS NULL AND client_request_id IS NULL AND route_code ~ '^3[0-9]{3}$'
+    OR (decision_id IS NULL AND client_request_id IS NULL
+        AND route_code IS NOT NULL AND route_code ~ '^3[0-9]{3}$'
         AND (extension IS NOT NULL OR status = 'FAILED')));
 
 -- one inbound row per caller channel, so a repeated park event cannot ring the user twice

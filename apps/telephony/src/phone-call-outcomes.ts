@@ -136,6 +136,7 @@ type FollowUp =
 interface LiveCall {
   id: string;
   status: string;
+  direction: string;
   deviceLegUuid: string;
   remoteLegUuid: string;
   deviceAnswered: boolean;
@@ -377,7 +378,7 @@ export class PhoneCallOutcomes {
       this.options.database,
       tenantId,
       (transaction) => transaction.$queryRaw<LiveCall[]>`
-        SELECT id::text, status, device_leg_uuid::text AS "deviceLegUuid",
+        SELECT id::text, status, direction, device_leg_uuid::text AS "deviceLegUuid",
                remote_leg_uuid::text AS "remoteLegUuid",
                device_answered_at IS NOT NULL AS "deviceAnswered",
                hangup_requested_at IS NOT NULL AS "hangupRequested",
@@ -445,7 +446,16 @@ export class PhoneCallOutcomes {
       const exists = (await this.options.esl.request(`api uuid_exists ${leg}`)).trim() === 'true';
       if (!exists) continue;
       gone = false;
-      if (kill) await this.options.esl.request(`api uuid_kill ${leg} ${kill}`);
+      // an incoming call the user declines from the screen: the caller hears busy, as when declined on the phone
+      const cause =
+        kill &&
+        leg === call.remoteLegUuid &&
+        call.direction === 'INBOUND' &&
+        call.status === 'DIALING' &&
+        !call.deviceAnswered
+          ? 'USER_BUSY'
+          : kill;
+      if (cause) await this.options.esl.request(`api uuid_kill ${leg} ${cause}`);
     }
     return gone;
   }

@@ -6,6 +6,7 @@ import {
   callerE164,
   decidePhoneInbound,
   phoneInboundOriginateCommand,
+  isPhoneInboundCall,
   phoneInboundPark,
   refusalCause,
 } from './phone-inbound.js';
@@ -139,4 +140,15 @@ test('an inbound call no device answered is declined by the user or missed', () 
       endedBy: 'SYSTEM',
       callerCause: 'NO_ANSWER',
     });
+});
+
+test('every event of a call taken on a Phone number is kept out of customer-call routing', () => {
+  assert.equal(
+    isPhoneInboundCall({
+      'Event-Name': 'CHANNEL_HANGUP_COMPLETE',
+      variable_dcontact_phone_inbound: 'true',
+    }),
+    true,
+  );
+  assert.equal(isPhoneInboundCall({ 'Event-Name': 'CHANNEL_HANGUP_COMPLETE' }), false);
 });

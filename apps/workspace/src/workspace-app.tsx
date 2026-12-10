@@ -1252,9 +1252,12 @@ function AgentWorkspace({
     try {
       await api.becomeAvailable(leaseId);
       setAvailability('AVAILABLE');
-    } catch {
+    } catch (error) {
       mark('ready', 'fail');
-      return 'ready';
+      // #1112: a Phone call holds the voice; customer work waits until it ends
+      return error instanceof AgentApiError && error.code === 'PHONE_CALL_ACTIVE'
+        ? 'phoneCall'
+        : 'ready';
     }
     mark('ready', 'done');
     return undefined;

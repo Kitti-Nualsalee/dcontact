@@ -36,6 +36,11 @@ export interface PhoneInboundPark {
   callerNumber: string | undefined;
 }
 
+/** an event of a call the dialplan took on a Phone number (dialplan/pstn.xml) */
+export function isPhoneInboundCall(event: Record<string, unknown>): boolean {
+  return event[PHONE_INBOUND_VARIABLE] === 'true';
+}
+
 /** the park of a call FreeSWITCH took on a Phone number; anything else is undefined */
 export function phoneInboundPark(event: Record<string, unknown>): PhoneInboundPark | undefined {
   if (event['Event-Name'] !== 'CHANNEL_CREATE' || event[PHONE_INBOUND_VARIABLE] !== 'true')
@@ -156,6 +161,13 @@ export class PhoneInbound {
   private readonly log: (message: string, detail?: unknown) => void;
   /** Job-UUID of an originate -> its call, until FreeSWITCH reports the result */
   private readonly jobs = new Map<string, { tenantId: string; callId: string }>();
+  /**
+   * results of jobs not (yet) known here: the result comes on the event socket and may beat the originate's reply,
+   * e.g. a user whose phone is not registered fails at once. Kept briefly, then dropped
+   */
+  private readonly early = new Map<string, { body: string; at: number }>();
+  /** a job result that came before its originate's reply is handed back here */
+  onEarlyResult?: (job: { tenantId: string; callId: string }, body: string) => Promise<void>;
 
   constructor(private readonly options: PhoneInboundOptions) {
     this.log =
@@ -167,6 +179,13 @@ export class PhoneInbound {
     const job = this.jobs.get(jobUuid);
     if (job) this.jobs.delete(jobUuid);
     return job;
+  }
+
+  /** keeps the result of a job nobody claimed, in case its originate's reply is still on the way */
+  rememberResult(jobUuid: string, body: string, now = Date.now()) {
+    for (const [id, result] of this.early) if (now - result.at > 10_000) this.early.delete(id);
+    if (this.early.size >= 1000) this.early.delete(this.early.keys().next().value!);
+    this.early.set(jobUuid, { body, at: now });
   }
 
   /** handles a parked Phone call: rings the user, or refuses the caller */
@@ -246,8 +265,14 @@ export class PhoneInbound {
       if (!reply.startsWith('+OK')) throw new Error('PHONE_INBOUND_ORIGINATE_REJECTED');
       const jobUuid = JOB_UUID.exec(reply)?.[1];
       if (jobUuid) {
-        if (this.jobs.size >= 1000) this.jobs.delete(this.jobs.keys().next().value!);
-        this.jobs.set(jobUuid, { tenantId, callId });
+        const early = this.early.get(jobUuid);
+        if (early) {
+          this.early.delete(jobUuid);
+          await this.onEarlyResult?.({ tenantId, callId }, early.body);
+        } else {
+          if (this.jobs.size >= 1000) this.jobs.delete(this.jobs.keys().next().value!);
+          this.jobs.set(jobUuid, { tenantId, callId });
+        }
       }
     } catch (error) {
       this.log('phone inbound call not rung', {
@@ -263,6 +288,10 @@ export class PhoneInbound {
           WHERE tenant_id = ${tenantId}::uuid AND id = ${callId}::uuid AND status = 'DIALING'
             AND device_answered_at IS NULL`,
       ).catch((failure: unknown) => this.log('phone inbound failure not recorded', failure));
+      // FreeSWITCH may have taken an originate whose reply was lost: stop any device it rings
+      await this.options.esl
+        .request(`api hupall NORMAL_CLEARING dcontact_phone_call_id ${callId}`)
+        .catch((failure: unknown) => this.log('phone inbound devices not stopped', failure));
       await this.refuse(park.callerUuid, 'TEMPORARY_FAILURE');
     }
   }

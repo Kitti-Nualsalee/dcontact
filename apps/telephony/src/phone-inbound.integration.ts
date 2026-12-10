@@ -57,11 +57,18 @@ async function fixture(
     VALUES (${tenantId}::uuid, '3001', ${userId}::uuid, 'operator', 'integration test')`;
 
   const commands: string[] = [];
+  /** what the fake FreeSWITCH does: `originate` = reply, throw, or run a hook before replying */
+  const behaviour: { originate?: 'lost'; beforeReply?: () => void; exists?: Set<string> } = {};
   const esl = {
     request: async (command: string) => {
       commands.push(command);
-      if (command.startsWith('bgapi')) return `+OK Job-UUID: ${JOB}`;
-      if (command.startsWith('api uuid_exists')) return 'false';
+      if (command.startsWith('bgapi')) {
+        if (behaviour.originate === 'lost') throw new Error('ESL_TIMEOUT');
+        behaviour.beforeReply?.();
+        return `+OK Job-UUID: ${JOB}`;
+      }
+      if (command.startsWith('api uuid_exists'))
+        return behaviour.exists?.has(command.split(' ')[2]!) ? 'true' : 'false';
       return '+OK';
     },
   };
@@ -93,6 +100,7 @@ async function fixture(
     userId,
     sipDomain,
     commands,
+    behaviour,
     inbound,
     outcomes,
     park,
@@ -259,4 +267,59 @@ test('the application cannot assign Phone numbers, and sees only its tenant’s'
       SELECT 1 FROM phone_inbound_routes WHERE tenant_id = ${f.tenantId}::uuid`;
   });
   assert.equal(other.length, 0);
+});
+
+test('a result that beats the originate reply (phone not registered) still ends the call', async (t) => {
+  const f = await fixture(t);
+  // the event socket delivers the job result before the command socket delivers the reply
+  f.behaviour.beforeReply = () => f.inbound.rememberResult(JOB, '-ERR USER_NOT_REGISTERED\n');
+  const results: string[] = [];
+  f.inbound.onEarlyResult = async (job, body) => {
+    results.push(body);
+    await f.outcomes.originateError(job.tenantId, job.callId, 'USER_NOT_REGISTERED');
+  };
+  const park = f.park();
+  await f.inbound.park(park);
+  assert.equal(results.length, 1);
+  assert.equal(f.inbound.takeJob(JOB), undefined);
+  const [call] = await f.rows();
+  assert.equal(call.status, 'ENDED');
+  assert.equal(call.endedBy, 'SYSTEM');
+  assert.ok(f.commands.includes(`api uuid_kill ${park.callerUuid} NO_ANSWER`));
+});
+
+test('an originate whose reply is lost stops any device it may ring and refuses the caller', async (t) => {
+  const f = await fixture(t);
+  f.behaviour.originate = 'lost';
+  const park = f.park();
+  await f.inbound.park(park);
+  const [call] = await f.rows();
+  assert.equal(call.status, 'FAILED');
+  assert.ok(f.commands.includes(`api hupall NORMAL_CLEARING dcontact_phone_call_id ${call.id}`));
+  assert.ok(f.commands.includes(`api uuid_kill ${park.callerUuid} TEMPORARY_FAILURE`));
+});
+
+test('declining from the screen: the caller hears busy and the call is declined', async (t) => {
+  const f = await fixture(t);
+  const park = f.park();
+  await f.inbound.park(park);
+  const [call] = await f.rows();
+  f.behaviour.exists = new Set([park.callerUuid, call.deviceLegUuid]);
+  await f.owner.$executeRaw`
+    UPDATE phone_calls SET hangup_requested_at = clock_timestamp(), dispatched_at = clock_timestamp() - interval '10 seconds'
+    WHERE tenant_id = ${f.tenantId}::uuid AND id = ${call.id}::uuid`;
+  await f.outcomes.maintain(f.tenantId);
+  assert.ok(f.commands.includes(`api uuid_kill ${park.callerUuid} USER_BUSY`));
+  assert.ok(f.commands.includes(`api uuid_kill ${call.deviceLegUuid} NORMAL_CLEARING`));
+  await f.outcomes.event({
+    kind: 'hangup',
+    tenantId: f.tenantId,
+    callId: call.id,
+    legUuid: park.callerUuid,
+    cause: 'USER_BUSY',
+    farEndHungUp: false,
+  });
+  const [ended] = await f.rows();
+  assert.equal(ended.status, 'ENDED');
+  assert.equal(ended.endedBy, 'USER');
 });

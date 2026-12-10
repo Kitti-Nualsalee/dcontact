@@ -419,7 +419,14 @@ export class PhoneController {
     try {
       const created = await withTenantDatabaseTransaction(this.database, tenantId, async (tx) => {
         // the same lock Telephony takes before ringing the user for an incoming call
-        if (phoneVoiceBusy(await lockPhoneVoiceState(tx, tenantId, userId))) return null;
+        const voice = await lockPhoneVoiceState(tx, tenantId, userId);
+        // a resent request that raced the first one finds that call, not a busy line
+        const mine = await tx.phoneCall.findFirst({
+          where: { tenantId, decisionId: decision.decisionId, userId },
+          select: { id: true, status: true },
+        });
+        if (mine) return mine;
+        if (phoneVoiceBusy(voice)) return null;
         return tx.phoneCall.create({
           data: {
             tenantId,
