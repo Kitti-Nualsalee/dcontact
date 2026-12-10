@@ -8,6 +8,13 @@ import { useLocale } from '@d-contact/i18n/react';
 
 const createPhone: DphoneFactory = (_audio, callbacks) => createDeterministicDphone(callbacks);
 
+/** unsigned fixture token: the UI reads roles from the payload, the API (mocked here) checks the signature */
+const SUPERVISOR_TOKEN = [
+  'e30',
+  btoa(JSON.stringify({ realm_access: { roles: ['agent', 'supervisor'] } })).replace(/=+$/, ''),
+  'fixture',
+].join('.');
+
 export function E2eAuthHarness() {
   const { locale, setLocale } = useLocale();
   const manager = useMemo(() => {
@@ -60,6 +67,9 @@ export function E2eAuthHarness() {
       <aside aria-label="OIDC test controls">
         <button onClick={() => void authenticate('agent-one', 'token-one')}>Sign in fixture</button>
         <button onClick={() => void authenticate('agent-one', 'token-two')}>Refresh fixture</button>
+        <button onClick={() => void authenticate('agent-one', SUPERVISOR_TOKEN)}>
+          Supervisor fixture
+        </button>
         <button onClick={() => void manager.removeUser()}>Expire fixture</button>
         <button onClick={() => void authenticate('agent-two', 'token-other')}>Other fixture</button>
         <button

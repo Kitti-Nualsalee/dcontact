@@ -22,6 +22,7 @@ import {
   type ShellUser,
 } from '@d-contact/ui-react';
 import { useShellTokens } from './tokens.js';
+import { isWorkspaceViewSwitch, navigateWorkspace } from '../workspace-location.js';
 
 export type WorkspaceShellApp = 'agent-workspace' | 'supervisor-workspace' | 'internal-chat';
 
@@ -193,6 +194,11 @@ export function WorkspaceShell({
               (current.searchParams.get('tenant') ?? tenantAlias)
           )
             return false;
+          // #1158 the supervisor view and the agent view share this document
+          if (isWorkspaceViewSwitch(current, destination)) {
+            navigateWorkspace(`${destination.pathname}${destination.search}`);
+            return true;
+          }
           if (destination.hash === '#chat' || destination.hash === '#phone') {
             window.location.hash = destination.hash;
             return true;

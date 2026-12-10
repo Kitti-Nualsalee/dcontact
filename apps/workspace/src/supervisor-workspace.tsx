@@ -6,6 +6,7 @@
  * - narrow screens are read-only (ADR-026 item 8, #48) and every command needs a reason before it is sent
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { navigateWorkspaceView, type WorkspaceView } from './workspace-location.js';
 import { useTranslation } from '@d-contact/i18n/react';
 import {
   Badge,
@@ -435,9 +436,7 @@ function ConfirmMutation({
   );
 }
 
-function navigate(view: 'agent' | 'supervisor'): void {
-  const url = new URL(window.location.href);
-  if (view === 'agent') url.searchParams.delete('view');
-  else url.searchParams.set('view', view);
-  window.location.assign(url);
+/** #1158 in place: the agent view underneath keeps its call and lease */
+function navigate(view: WorkspaceView): void {
+  navigateWorkspaceView(view);
 }

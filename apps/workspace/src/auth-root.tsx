@@ -33,6 +33,7 @@ import { createWorkSessionApi } from './work-session.js';
 import { WrapupRuntime } from './wrapup-runtime.js';
 import { UserManager, type UserManagerSettings } from 'oidc-client-ts';
 import { mobileSetupFrom } from './devices/mobile-setup.js';
+import { isWorkspaceViewSwitch, useWorkspaceLocation } from './workspace-location.js';
 
 const phoneControlMode = resolvePhoneControlMode(import.meta.env.VITE_SOFTPHONE_CONTROL);
 
@@ -78,6 +79,10 @@ export function AuthenticatedWorkspace({
   const [boot] = useState(() => (restoreSession ? readBootRestore() : { eligible: false }));
   const restoreAttempted = useRef(false);
   const [restoreFailed, setRestoreFailed] = useState(false);
+  // #1158 the agent and supervisor views switch in place; each mounts on first visit and then stays mounted
+  const href = useWorkspaceLocation();
+  const agentVisited = useRef(false);
+  const supervisorVisited = useRef(false);
   // #588: only a re-render when it changes — WorkspaceShell/WorkspaceApp stay at the same position so they do not remount (ADR-026)
   const openedDirectlyInChat = useRef<boolean | undefined>(undefined);
   const [workInHand, setWorkInHand] = useState(false);
@@ -155,6 +160,8 @@ export function AuthenticatedWorkspace({
       )
         return;
       const destination = new URL(anchor.href);
+      // #1158 switching to/from the supervisor view keeps this document, so nothing is lost
+      if (isWorkspaceViewSwitch(new URL(window.location.href), destination)) return;
       if (
         destination.pathname === window.location.pathname &&
         destination.search === window.location.search
@@ -262,11 +269,17 @@ export function AuthenticatedWorkspace({
     );
   }
 
-  const workspaceLocation = new URL(window.location.href);
+  const workspaceLocation = new URL(href);
   // Read the initial destination after OIDC restores the return URL.
   openedDirectlyInChat.current ??= workspaceLocation.hash === '#chat';
   if (!openedDirectlyInChat.current) workspaceLocation.hash = '';
-  const view = resolveAuthorizedWorkspaceView(workspaceLocation, user.profile, user.access_token);
+  const resolvedView = resolveAuthorizedWorkspaceView(
+    workspaceLocation,
+    user.profile,
+    user.access_token,
+  );
+  // a forbidden switch after the agent view is live keeps the live work on screen instead of a card
+  const view = resolvedView === 'forbidden' && agentVisited.current ? 'agent' : resolvedView;
   if (view === 'forbidden') {
     return (
       <AuthStatus
@@ -324,17 +337,13 @@ export function AuthenticatedWorkspace({
       </WorkspaceShell>
     );
   }
-  if (view === 'supervisor') {
-    return (
-      <WorkspaceShell {...shellProps} appId="supervisor-workspace">
-        <SupervisorWorkspace api={supervisorApi} tenantLabel={tenantAlias} onSignOut={signOut} />
-      </WorkspaceShell>
-    );
-  }
+  const supervisorShown = view === 'supervisor';
+  if (supervisorShown) supervisorVisited.current = true;
+  else agentVisited.current = true;
 
   return (
     <>
-      {!auth.isAuthenticated || auth.error || identityBlocked.current ? (
+      {agentVisited.current && (!auth.isAuthenticated || auth.error || identityBlocked.current) ? (
         <section role="status" className="aw-panel">
           <p>{t(identityBlocked.current ? 'recovery.identityChanged' : 'recovery.authRequired')}</p>
           {popupFailed ? <p role="alert">{t('recovery.popupFailed')}</p> : null}
@@ -349,49 +358,62 @@ export function AuthenticatedWorkspace({
       <div hidden={identityBlocked.current}>
         <WorkspaceShell
           {...shellProps}
-          appId="agent-workspace"
+          appId={supervisorShown ? 'supervisor-workspace' : 'agent-workspace'}
           workInHand={workInHand || runtime.hasUnsavedWork()}
         >
-          <WorkspaceApp
-            phoneControlMode={phoneControlMode}
-            api={agentApi}
-            tenantLabel={tenantAlias}
-            onSignOut={signOut}
-            createDphone={createPhone}
-            workSession={workSession}
-            onWorkInHandChange={setWorkInHand}
-            sessionReady={
-              auth.isAuthenticated &&
-              Boolean(identity) &&
-              !auth.error &&
-              !auth.isLoading &&
-              !identityBlocked.current
-            }
-            wrapupRuntime={runtime}
-            identityKey={owner.current}
-            recoveryRevision={authRevision.current.revision}
-            mobileSetup={
-              phoneControlMode === 'device-hub'
-                ? mobileSetupFrom({
-                    // an empty API base means the API is served from this origin (UAT/Solo behind the proxy)
-                    apiUrl:
-                      (import.meta.env.VITE_DPHONE_MOBILE_API_URL as string | undefined) ||
-                      (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
-                      window.location.origin,
-                    oidcIssuer:
-                      (import.meta.env.VITE_DPHONE_MOBILE_ISSUER as string | undefined) ??
-                      (import.meta.env.VITE_KC_ISSUER as string | undefined),
-                    oidcClientId:
-                      (import.meta.env.VITE_DPHONE_MOBILE_CLIENT_ID as string | undefined) ??
-                      'dphone-mobile',
-                    username:
-                      typeof user.profile.preferred_username === 'string'
-                        ? user.profile.preferred_username
-                        : undefined,
-                  })
-                : undefined
-            }
-          />
+          {agentVisited.current ? (
+            <div style={{ display: supervisorShown ? 'none' : 'contents' }}>
+              <WorkspaceApp
+                phoneControlMode={phoneControlMode}
+                api={agentApi}
+                tenantLabel={tenantAlias}
+                onSignOut={signOut}
+                createDphone={createPhone}
+                workSession={workSession}
+                onWorkInHandChange={setWorkInHand}
+                sessionReady={
+                  auth.isAuthenticated &&
+                  Boolean(identity) &&
+                  !auth.error &&
+                  !auth.isLoading &&
+                  !identityBlocked.current
+                }
+                wrapupRuntime={runtime}
+                identityKey={owner.current}
+                recoveryRevision={authRevision.current.revision}
+                mobileSetup={
+                  phoneControlMode === 'device-hub'
+                    ? mobileSetupFrom({
+                        // an empty API base means the API is served from this origin (UAT/Solo behind the proxy)
+                        apiUrl:
+                          (import.meta.env.VITE_DPHONE_MOBILE_API_URL as string | undefined) ||
+                          (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+                          window.location.origin,
+                        oidcIssuer:
+                          (import.meta.env.VITE_DPHONE_MOBILE_ISSUER as string | undefined) ??
+                          (import.meta.env.VITE_KC_ISSUER as string | undefined),
+                        oidcClientId:
+                          (import.meta.env.VITE_DPHONE_MOBILE_CLIENT_ID as string | undefined) ??
+                          'dphone-mobile',
+                        username:
+                          typeof user.profile.preferred_username === 'string'
+                            ? user.profile.preferred_username
+                            : undefined,
+                      })
+                    : undefined
+                }
+              />
+            </div>
+          ) : null}
+          {supervisorVisited.current ? (
+            <div style={{ display: supervisorShown ? 'contents' : 'none' }}>
+              <SupervisorWorkspace
+                api={supervisorApi}
+                tenantLabel={tenantAlias}
+                onSignOut={signOut}
+              />
+            </div>
+          ) : null}
         </WorkspaceShell>
       </div>
     </>
