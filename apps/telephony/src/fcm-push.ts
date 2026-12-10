@@ -113,13 +113,19 @@ export class FcmPushSender implements PushSender {
     private readonly account: FcmServiceAccount,
     private readonly fetchFn: Fetch = (url, init) => fetch(url, init),
     private readonly now: () => number = () => Date.now(),
+    /** causes only (HTTP status, error code): never the key, the access token or a device token */
+    private readonly log: (message: string, detail?: unknown) => void = (message, detail) =>
+      console.error(`[telephony] ${message}`, detail),
   ) {}
 
   async phoneCall(token: string, callId: string): Promise<PushResult> {
     let bearer: string;
     try {
       bearer = await this.bearer();
-    } catch {
+    } catch (error) {
+      this.log('fcm access token failed', {
+        cause: error instanceof Error ? error.message : 'unknown',
+      });
       return 'FAILED';
     }
     const response = await this.fetchFn(
@@ -128,21 +134,25 @@ export class FcmPushSender implements PushSender {
         method: 'POST',
         headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
         body: JSON.stringify(phoneCallMessage(token, callId)),
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(3_000),
       },
-    ).catch(() => undefined);
+    ).catch((error: unknown) => {
+      this.log('fcm send failed', { cause: error instanceof Error ? error.name : 'unknown' });
+      return undefined;
+    });
     if (!response) return 'FAILED';
     if (response.ok) return 'SENT';
     if (response.status === 401) this.accessToken = undefined;
-    // a token FCM no longer knows: 404 UNREGISTERED, or 400 for a token that was never valid
+    // only a token FCM says it no longer knows is dead; INVALID_ARGUMENT may as well be our own message
     if (response.status === 404) return 'UNREGISTERED';
-    if (response.status === 400) {
-      const body = (await response.json().catch(() => undefined)) as
-        { error?: { details?: Array<{ errorCode?: string }> } } | undefined;
-      const codes = body?.error?.details?.map((detail) => detail.errorCode) ?? [];
-      if (codes.includes('INVALID_ARGUMENT') || codes.includes('UNREGISTERED'))
-        return 'UNREGISTERED';
-    }
+    const body = (await response.json().catch(() => undefined)) as
+      { error?: { status?: string; details?: Array<{ errorCode?: string }> } } | undefined;
+    const codes = body?.error?.details?.map((detail) => detail.errorCode) ?? [];
+    if (codes.includes('UNREGISTERED')) return 'UNREGISTERED';
+    this.log('fcm send refused', {
+      status: response.status,
+      code: codes[0] ?? body?.error?.status,
+    });
     return 'FAILED';
   }
 
@@ -156,7 +166,7 @@ export class FcmPushSender implements PushSender {
         grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
         assertion: serviceAccountAssertion(this.account, Math.floor(now / 1000)),
       }).toString(),
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(3_000),
     });
     if (!response.ok) throw new Error(`FCM_TOKEN_${response.status}`);
     const body = (await response.json()) as { access_token?: string; expires_in?: number };

@@ -139,13 +139,24 @@ async function fixture(
     rows,
     pushes,
     /** a mobile D-Phone of the user: asleep (no connection) unless `connected` */
-    mobile: async (input: { token?: string | null; connected?: boolean; kind?: string } = {}) => {
+    mobile: async (
+      input: {
+        token?: string | null;
+        connected?: boolean;
+        kind?: string;
+        /** how long ago the token was reported, and the device last heard from */
+        tokenAgeDays?: number;
+        seenAgoSeconds?: number;
+      } = {},
+    ) => {
       const id = randomUUID();
       await owner.$executeRaw`
         INSERT INTO agent_voice_devices (tenant_id, id, user_id, kind, label, app_version, last_seen_at,
-          push_token, connection_id, connected_at)
+          push_token, push_token_updated_at, connection_id, connected_at)
         VALUES (${tenantId}::uuid, ${id}::uuid, ${userId}::uuid, ${input.kind ?? 'mobile'}, 'Phone', '1.0',
-          clock_timestamp(), ${input.token === undefined ? `token-${id}` : input.token},
+          clock_timestamp() - ${input.seenAgoSeconds ?? 0} * interval '1 second',
+          ${input.token === undefined ? `token-${id}` : input.token},
+          clock_timestamp() - ${input.tokenAgeDays ?? 0} * interval '1 day',
           ${input.connected ? randomUUID() : null}::uuid, ${input.connected ? new Date() : null})`;
       return id;
     },
@@ -390,11 +401,13 @@ test('#1112 push: a mobile in the background is woken first, and the devices rin
       },
     },
   });
+  const caller = randomUUID();
+  f.behaviour.exists = new Set([caller]);
   mobile = await f.mobile();
   await f.mobile({ kind: 'desktop', token: 'not-a-mobile' });
   await f.mobile({ connected: true, token: 'already-online' });
   await f.mobile({ token: null });
-  await f.inbound.park(f.park());
+  await f.inbound.park(f.park(caller));
   const [call] = await f.rows();
   assert.deepEqual(f.pushes, [{ token: `token-${mobile}`, callId: call!.id }]);
   const push = f.commands.indexOf(`push token-${mobile}`);
@@ -405,24 +418,24 @@ test('#1112 push: a mobile in the background is woken first, and the devices rin
 
 test('#1112 push: a mobile that does not wake in time does not hold the call back for good', async (t) => {
   const f = await fixture(t, { push: {} });
+  const caller = randomUUID();
+  f.behaviour.exists = new Set([caller]);
   await f.mobile();
-  await f.inbound.park(f.park());
+  await f.inbound.park(f.park(caller));
   assert.equal(f.commands.filter((command) => command.startsWith('bgapi originate')).length, 1);
 });
 
 test('#1112 push: the caller hanging up while the mobile wakes rings nobody', async (t) => {
-  let tenantId = '';
+  const caller = randomUUID();
   const f = await fixture(t, {
     push: {
-      onWait: async () => {
-        await f.owner
-          .$executeRaw`UPDATE phone_calls SET status = 'ENDED', ended_at = clock_timestamp(), ended_by = 'REMOTE' WHERE tenant_id = ${tenantId}::uuid`;
-      },
+      // the caller's hangup event is still queued behind the wake: only FreeSWITCH knows it is gone
+      onWait: async () => void f.behaviour.exists!.delete(caller),
     },
   });
-  tenantId = f.tenantId;
+  f.behaviour.exists = new Set([caller]);
   await f.mobile();
-  await f.inbound.park(f.park());
+  await f.inbound.park(f.park(caller));
   assert.equal(f.commands.filter((command) => command.startsWith('bgapi originate')).length, 0);
 });
 
@@ -435,4 +448,18 @@ test('#1112 push: a token FCM no longer knows is forgotten and the call rings at
     where: { tenantId: f.tenantId, id: mobile },
   });
   assert.equal(device!.pushToken, null);
+});
+
+test('#1112 push: a token not reported for a month is left alone; a frozen connection counts as asleep', async (t) => {
+  const f = await fixture(t, { push: {} });
+  const caller = randomUUID();
+  f.behaviour.exists = new Set([caller]);
+  await f.mobile({ token: 'old', tokenAgeDays: 31 });
+  await f.mobile({ token: 'online', connected: true, seenAgoSeconds: 5 });
+  await f.mobile({ token: 'frozen', connected: true, seenAgoSeconds: 120 });
+  await f.inbound.park(f.park(caller));
+  assert.deepEqual(
+    f.pushes.map((push) => push.token),
+    ['frozen'],
+  );
 });

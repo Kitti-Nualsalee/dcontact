@@ -618,6 +618,8 @@ function Phone(props: {
     leaving.current = true;
     // give the work session back first (when idle) so Workspace or another phone can take it at once
     await work.close().catch(() => undefined);
+    // #1112: nobody is signed in here any more: this phone must not be woken for the user's Phone calls
+    client.current?.setPushToken(null);
     await (client.current?.stop() ?? Promise.resolve()).catch(() => undefined);
     // call history on the phone names customers: it does not outlive the session
     forgetHistory();

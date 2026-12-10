@@ -662,7 +662,8 @@ export class DeviceClient {
 
   private sendPushToken(): void {
     if (this.pushToken === undefined || !this.hubTakesPushToken) return;
-    if (this.state.connection === 'ONLINE') this.send({ type: 'push.token', token: this.pushToken });
+    if (this.state.connection === 'ONLINE')
+      this.send({ type: 'push.token', token: this.pushToken });
   }
 
   private send(message: DeviceToHub): void {

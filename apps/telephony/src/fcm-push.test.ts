@@ -98,8 +98,9 @@ test('a token FCM does not know is UNREGISTERED; anything else is a FAILED try',
       { status: 404, body: { error: { details: [{ errorCode: 'UNREGISTERED' }] } } },
       'UNREGISTERED',
     ],
+    [{ status: 400, body: { error: { details: [{ errorCode: 'INVALID_ARGUMENT' }] } } }, 'FAILED'],
     [
-      { status: 400, body: { error: { details: [{ errorCode: 'INVALID_ARGUMENT' }] } } },
+      { status: 400, body: { error: { details: [{ errorCode: 'UNREGISTERED' }] } } },
       'UNREGISTERED',
     ],
     [{ status: 400, body: {} }, 'FAILED'],
@@ -107,11 +108,16 @@ test('a token FCM does not know is UNREGISTERED; anything else is a FAILED try',
     [{ status: 429 }, 'FAILED'],
   ];
   for (const [reply, expected] of cases) {
-    const sender = new FcmPushSender(account, fakeFcm([reply]).fetchFn);
+    const sender = new FcmPushSender(account, fakeFcm([reply]).fetchFn, Date.now, () => undefined);
     assert.equal(await sender.phoneCall('t', CALL), expected, String(reply.status));
   }
-  const down = new FcmPushSender(account, async () => {
-    throw new Error('network down');
-  });
+  const down = new FcmPushSender(
+    account,
+    async () => {
+      throw new Error('network down');
+    },
+    Date.now,
+    () => undefined,
+  );
   assert.equal(await down.phoneCall('t', CALL), 'FAILED');
 });

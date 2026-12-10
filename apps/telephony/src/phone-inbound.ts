@@ -256,7 +256,14 @@ export class PhoneInbound {
       );
       // the fork is built once: a mobile in the background has to be online before it is sent
       const woken = await this.options.wake
-        ?.wake(tenantId, decision.userId, callId)
+        ?.wake(
+          tenantId,
+          decision.userId,
+          callId,
+          async () =>
+            (await this.options.esl.request(`api uuid_exists ${park.callerUuid}`)).trim() ===
+            'true',
+        )
         .catch((error: unknown) => {
           this.log('phone inbound wake failed', error);
           return 'NONE' as const;

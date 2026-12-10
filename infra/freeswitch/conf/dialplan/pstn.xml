@@ -20,14 +20,15 @@
     <!-- #1112 Phone step 3 (ADR-040 section 4): Kamailio routes a Phone number to 3000-3999. Telephony looks the code up
          in the tenant's phone_inbound_routes and rings the assigned user; customer-call routing never sees the call
          (dcontact_phone_inbound marks it). Only a call that passed Kamailio gets here. The caller stays unanswered in
-         park until the user answers; park_timeout ends it if Telephony never takes it -->
+         park until the user answers; park_timeout ends it if Telephony never takes it. It covers waking a mobile in the
+         background (at most 15 s, #1112 push) plus 30 s of ringing, with room to spare -->
     <extension name="dcontact-phone-inbound">
       <condition field="${sip_h_X-DContact-Domain}" expression="^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"/>
       <condition field="destination_number" expression="^3[0-9]{3}$">
         <action application="set" data="domain_name=${sip_h_X-DContact-Domain}"/>
         <action application="unset" data="sip_h_X-DContact-Domain"/>
         <action application="set" data="dcontact_phone_inbound=true"/>
-        <action application="set" data="park_timeout=45"/>
+        <action application="set" data="park_timeout=60"/>
         <action application="ring_ready"/>
         <action application="park"/>
       </condition>

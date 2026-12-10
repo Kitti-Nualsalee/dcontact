@@ -12,8 +12,13 @@ import type { PushSender } from './fcm-push.js';
  * call ended while waiting (the caller hung up): ring nobody */
 export type PhoneWakeResult = 'NONE' | 'READY' | 'TIMEOUT' | 'GONE';
 
-/** how long a Phone call waits for a woken mobile, out of the 30 seconds the caller hears ringing */
+/**
+ * how long a Phone call waits for a woken mobile before the devices ring for 30 seconds; the caller's park_timeout
+ * (60 s, infra/freeswitch pstn.xml) covers both
+ */
 export const PHONE_WAKE_WAIT_MS = 15_000;
+/** DEVICE_HEARTBEAT_TIMEOUT_MS of the device protocol, in seconds */
+const STALE_SECONDS = 45;
 
 export interface PhoneWakeOptions {
   database: PrismaClient;
@@ -41,14 +46,29 @@ export class PhoneWake {
       options.log ?? ((message, detail) => console.error(`[telephony] ${message}`, detail));
   }
 
-  async wake(tenantId: string, userId: string, callId: string): Promise<PhoneWakeResult> {
+  /**
+   * `callerAlive` asks FreeSWITCH whether the caller is still there: the caller's hangup event waits behind this call
+   * in the same per-channel queue, so the database cannot say it yet
+   */
+  async wake(
+    tenantId: string,
+    userId: string,
+    callId: string,
+    callerAlive: () => Promise<boolean>,
+  ): Promise<PhoneWakeResult> {
+    // the wait counts from the start: a slow FCM must not push the ringing past the caller's park_timeout
+    const until = this.now() + this.waitMs;
     const sleeping = await withTenantDatabaseTransaction(
       this.options.database,
       tenantId,
       (tx) => tx.$queryRaw<{ id: string; token: string }[]>`
         SELECT id::text AS id, push_token AS token FROM agent_voice_devices
         WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid AND kind = 'mobile'
-          AND revoked_at IS NULL AND push_token IS NOT NULL AND connection_id IS NULL`,
+          AND revoked_at IS NULL AND push_token IS NOT NULL
+          -- a token not reported for a month belongs to a phone nobody opens any more
+          AND push_token_updated_at > clock_timestamp() - interval '30 days'
+          -- a socket Android froze without closing counts as asleep before the sweep clears it
+          AND (connection_id IS NULL OR last_seen_at < clock_timestamp() - ${STALE_SECONDS} * interval '1 second')`,
     );
     if (!sleeping.length) return 'NONE';
     const results = await Promise.all(
@@ -78,7 +98,6 @@ export class PhoneWake {
       failed: sleeping.length - woken.length,
     });
     if (!woken.length) return 'NONE';
-    const until = this.now() + this.waitMs;
     for (;;) {
       const [state] = await withTenantDatabaseTransaction(
         this.options.database,
@@ -91,7 +110,7 @@ export class PhoneWake {
               AND id = ANY(${woken}::uuid[]) AND revoked_at IS NULL AND connection_id IS NOT NULL
               AND status ->> 'sip' = 'REGISTERED') AS ready`,
       );
-      if (!state?.dialing) return 'GONE';
+      if (!state?.dialing || !(await callerAlive().catch(() => true))) return 'GONE';
       if (state.ready) return 'READY';
       if (this.now() >= until) return 'TIMEOUT';
       await this.sleep(this.pollMs);

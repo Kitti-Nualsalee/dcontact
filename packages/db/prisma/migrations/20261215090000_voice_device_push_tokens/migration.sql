@@ -1,7 +1,7 @@
 -- #1112 (ADR-039 item 6): a Phone call wakes a D-Phone on a mobile that is in the background. The mobile hands its
 -- FCM token to the Device Hub; Telephony sends a push to the user's sleeping mobiles before it rings the devices.
 -- - one token per device, replaced on every report; null when the device has none (notifications turned off)
--- - a revoked device is never pushed, so signing out ends the pushes with no separate cleanup
+-- - signing out sends a null token first; a revoked device, or a token not reported for 30 days, is never pushed
 
 ALTER TABLE agent_voice_devices
   ADD COLUMN push_token text,

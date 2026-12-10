@@ -111,7 +111,15 @@ async function main() {
           ),
       )
     : [];
-  const fcmAccount = readFcmServiceAccount(process.env);
+  // a broken key turns push off, never the whole of Telephony: calls still ring the devices that are online
+  const fcmAccount = (() => {
+    try {
+      return readFcmServiceAccount(process.env);
+    } catch (error) {
+      console.error('[telephony] push disabled', error instanceof Error ? error.message : error);
+      return undefined;
+    }
+  })();
   const managed = isManagedVoiceEnabled()
     ? new ManagedVoiceTelephony({
         nodeId,

@@ -84,7 +84,9 @@ test('parses status, heartbeat, ack and credential requests', () => {
 test('rejects a push token that is missing, empty, too long or not token characters', () => {
   for (const token of [undefined, '', 'a b', '<x>', 'x'.repeat(4097), 7]) {
     assert.equal(
-      parseDeviceMessage(JSON.stringify({ type: 'push.token', ...(token === undefined ? {} : { token }) })),
+      parseDeviceMessage(
+        JSON.stringify({ type: 'push.token', ...(token === undefined ? {} : { token }) }),
+      ),
       undefined,
       String(token).slice(0, 10),
     );
