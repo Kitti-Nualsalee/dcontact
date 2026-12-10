@@ -1,12 +1,11 @@
 /**
  * #1112 Phone step 3: the dial string that rings every device of a Phone user at once.
  *
- * - `user/<extension>`: the device holding the user's work-session lease (Workspace audio or an attached D-Phone)
- * - `user/phone-<extension>`: the API directory forks it to the user's D-Phones on the Phone line, which ring
- *   without a lease (ADR-040 option B)
- *
- * Either may be missing; FreeSWITCH rings the rest, and fails the call only when none rings.
+ * `user/phone-<extension>` is answered by the API directory with one fork (ADR-040 option B): the registration of
+ * the user's work-session lease (Workspace audio or an attached D-Phone) and every D-Phone on the Phone line, which
+ * rings without a lease. It must stay the only target: FreeSWITCH calls only the first element of a fork nested
+ * inside an outer fork. No device at all = the directory has no entry and the call fails as unregistered.
  */
 export function phoneDeviceTargets(extension: string, sipDomain: string): string {
-  return `user/${extension}@${sipDomain},user/phone-${extension}@${sipDomain}`;
+  return `user/phone-${extension}@${sipDomain}`;
 }

@@ -650,3 +650,39 @@ test('#1112 Phone line: a Hub that does not offer it leaves the device unregiste
     await hub.stop();
   }
 });
+
+test('#1112 Phone line: released from a lease but refused the Phone line, the device drops the lease registration', async () => {
+  const hub = await FakeHub.start();
+  const sip = new FakeSip();
+  const device = client(hub.url, sip);
+  try {
+    device.start();
+    await hub.waitFor(is('hello'));
+    const leaseId = randomUUID();
+    hub.send({
+      type: 'welcome',
+      protocol: { major: DEVICE_PROTOCOL_MAJOR, minor: DEVICE_PROTOCOL_MINOR },
+      deviceId: randomUUID(),
+      heartbeatIntervalMs: 1000,
+      attachedLeaseId: leaseId,
+      phoneLine: true,
+    });
+    const first = await hub.waitFor(is('credentials.request'));
+    hub.send({ type: 'credentials', requestId: first.requestId, lease: lease(leaseId) });
+    await until(() => device.snapshot().sip === 'REGISTERED');
+
+    const seen = hub.frames.length;
+    hub.send({ type: 'detached', reason: 'released' });
+    const second = await hub.waitFor(is('credentials.request'), 3000, seen);
+    hub.send({
+      type: 'credentials.denied',
+      requestId: second.requestId,
+      code: 'PHONE_LINE_UNAVAILABLE',
+    });
+    await until(() => sip.calls.includes('unregister'));
+    assert.equal(device.snapshot().sip, 'FAILED');
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});

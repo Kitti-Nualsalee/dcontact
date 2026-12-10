@@ -113,6 +113,9 @@ export class RedisDeviceHubBus implements DeviceHubBus {
   }
 }
 
+/** #1112: a normal close (1012 service restart): the device reconnects and its welcome no longer offers the Phone line */
+const PHONE_LINE_ENDED_CLOSE = 1012;
+
 interface Connection {
   socket: WebSocket;
   actor: VoiceDeviceActor;
@@ -124,8 +127,10 @@ interface Connection {
   attachedLeaseId: string | null;
   correlationId: string;
   lastCredentialsAt: number;
-  /** #1112: the user had `phone.use` at sign-in, so the device holds the Phone line while not on a lease */
+  /** #1112: `phone.use` and a tenant with Phone at sign-in: the device holds the Phone line while not on a lease */
   phoneLine: boolean;
+  /** the line of the last credentials issued: a lease id or `phone-line` */
+  lastCredentialsLine: string | null;
 }
 
 export interface VoiceDeviceHubDiagnostic {
@@ -390,8 +395,8 @@ export class VoiceDeviceHub {
       return;
     }
     // #1112 (ADR-040 option B): a Phone user who is not an Agent connects for the Phone line only
-    const phoneLine = identity.roles.includes(PHONE_ROLE);
-    if (!identity.roles.includes('agent') && !phoneLine) {
+    const phoneRole = identity.roles.includes(PHONE_ROLE);
+    if (!identity.roles.includes('agent') && !phoneRole) {
       this.reject(socket, 'AGENT_ROLE_REQUIRED', DEVICE_CLOSE.FORBIDDEN, identity.tenantId);
       return;
     }
@@ -401,7 +406,7 @@ export class VoiceDeviceHub {
     }
     const actor = { tenantId: identity.tenantId, userId: identity.userId };
     const connectionId = randomUUID();
-    let registered: { deviceId: string; attachedLeaseId: string | null };
+    let registered: { deviceId: string; attachedLeaseId: string | null; phoneLine?: boolean };
     try {
       registered = await this.store.register(actor, {
         ...(hello.deviceId ? { deviceId: hello.deviceId } : {}),
@@ -411,7 +416,7 @@ export class VoiceDeviceHub {
         capabilities: hello.capabilities,
         connectionId,
         correlationId,
-        phoneLine,
+        phoneLine: phoneRole,
       });
     } catch (error) {
       if (!(error instanceof VoiceDeviceError)) throw error;
@@ -423,6 +428,8 @@ export class VoiceDeviceHub {
       );
       return;
     }
+    // the role and a tenant with Phone: only then does the device hold the Phone line
+    const phoneLine = registered.phoneLine === true;
     if (socket.readyState !== socket.OPEN) {
       await this.store.disconnected(actor, registered.deviceId, connectionId, correlationId);
       return;
@@ -453,6 +460,7 @@ export class VoiceDeviceHub {
       correlationId,
       lastCredentialsAt: 0,
       phoneLine,
+      lastCredentialsLine: null,
     };
     this.connections.set(registered.deviceId, connection);
     this.send(socket, {
@@ -486,11 +494,17 @@ export class VoiceDeviceHub {
         if (
           identity.tenantId !== connection.actor.tenantId ||
           identity.userId !== connection.actor.userId ||
-          (!identity.roles.includes('agent') && !identity.roles.includes(PHONE_ROLE)) ||
-          // a Phone line ends when `phone.use` is taken away: the device signs in again without it
-          (connection.phoneLine && !identity.roles.includes(PHONE_ROLE))
+          (!identity.roles.includes('agent') && !identity.roles.includes(PHONE_ROLE))
         ) {
           this.reject(connection.socket, 'IDENTITY_CHANGED', DEVICE_CLOSE.FORBIDDEN);
+          return;
+        }
+        // an Agent who lost `phone.use` keeps the device for customer work: the Phone line ends, and the device
+        // reconnects to hear so in its next welcome (a reconnect keeps the SIP of a lease and any call on it)
+        if (connection.phoneLine && !identity.roles.includes(PHONE_ROLE)) {
+          connection.phoneLine = false;
+          await this.store.revokePhoneLine(connection.actor, connection.deviceId);
+          connection.socket.close(PHONE_LINE_ENDED_CLOSE, 'PHONE_LINE_ENDED');
           return;
         }
         connection.expiresAt = identity.expiresAt;
@@ -516,9 +530,14 @@ export class VoiceDeviceHub {
           ...(frame.reason ? { reason: frame.reason } : {}),
         });
         return;
-      case 'credentials.request':
-        // every request rotates the password: one per few seconds is plenty for a device
-        if (now - connection.lastCredentialsAt < CREDENTIALS_MIN_INTERVAL_MS) {
+      case 'credentials.request': {
+        // every request rotates the password: one per few seconds is plenty for a device. Switching between the
+        // Phone line and a lease is not a repeat: the device must register the new line at once (#1112)
+        const line = connection.attachedLeaseId ?? 'phone-line';
+        if (
+          line === connection.lastCredentialsLine &&
+          now - connection.lastCredentialsAt < CREDENTIALS_MIN_INTERVAL_MS
+        ) {
           this.send(connection.socket, {
             type: 'credentials.denied',
             requestId: frame.requestId,
@@ -527,6 +546,7 @@ export class VoiceDeviceHub {
           return;
         }
         connection.lastCredentialsAt = now;
+        connection.lastCredentialsLine = line;
         try {
           const lease = await this.store.issueCredentials(connection.actor, connection.deviceId, {
             phoneLine: connection.phoneLine,
@@ -541,6 +561,7 @@ export class VoiceDeviceHub {
           });
         }
         return;
+      }
     }
   }
 

@@ -215,10 +215,13 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
           where: { tenantId_deviceId: { tenantId: input.tenantId, deviceId: input.deviceId } },
           select: { telephonyNodeId: true },
         });
-        const node = existing
-          ? this.nodes.find((candidate) => candidate.telephonyNodeId === existing.telephonyNodeId)
-          : this.nodes[this.cursor++ % this.nodes.length];
-        if (!node) throw new ServiceUnavailableException('assigned telephony node is unavailable');
+        // the row lives as long as the device: a node taken out of the config gets the device a new one
+        const node =
+          (existing &&
+            this.nodes.find(
+              (candidate) => candidate.telephonyNodeId === existing.telephonyNodeId,
+            )) ||
+          this.nodes[this.cursor++ % this.nodes.length]!;
         const a1Hash = digestA1(sipUsername, sipDomain, authorizationPassword);
         await tx.phoneLineCredential.upsert({
           where: { tenantId_deviceId: { tenantId: input.tenantId, deviceId: input.deviceId } },
@@ -232,7 +235,13 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
             a1Hash,
             issuedAt,
           },
-          update: { a1Hash, issuedAt, sipDomain, revokedAt: null },
+          update: {
+            a1Hash,
+            issuedAt,
+            sipDomain,
+            telephonyNodeId: node.telephonyNodeId,
+            revokedAt: null,
+          },
         });
         const wssUrl =
           device.kind === 'mobile' && node.publicWssUrl ? node.publicWssUrl : node.wssUrl;
@@ -309,11 +318,31 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
           dtmfInfo: mine.dtmfInfo,
         });
       }
+      const extension = target![1]!;
       const user = await tx.user.findFirst({
-        where: { tenantId: tenant.id, extension: target![1]!, isActive: true },
+        where: { tenantId: tenant.id, extension, isActive: true },
         select: { id: true },
       });
       if (!user) return null;
+      // the device on the user's work-session lease (Workspace audio or an attached D-Phone), when it holds one
+      const lease = await tx.agentSipCredential.findFirst({
+        where: {
+          tenantId: tenant.id,
+          userId: user.id,
+          extension,
+          sipDomain: input.sipDomain,
+          telephonyNodeId: input.telephonyNodeId,
+          revokedAt: null,
+          workSessionLease: { releasedAt: null },
+        },
+        select: { workSessionLease: { select: { voiceDeviceId: true } } },
+      });
+      const leaseDevice = lease?.workSessionLease.voiceDeviceId
+        ? await tx.agentVoiceDevice.findFirst({
+            where: { tenantId: tenant.id, id: lease.workSessionLease.voiceDeviceId },
+            select: { capabilities: true },
+          })
+        : null;
       const live = await livePhoneLineDevices(tx, {
         tenantId: tenant.id,
         userId: user.id,
@@ -321,12 +350,23 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
         sipDomain: input.sipDomain,
         now,
       });
-      if (live.length === 0) return null;
+      const devices = [
+        ...(lease
+          ? [
+              {
+                sipUsername: extension,
+                dtmfInfo: leaseDevice?.capabilities.includes('dtmf-info') === true,
+              },
+            ]
+          : []),
+        ...live,
+      ];
+      if (devices.length === 0) return null;
       return phoneLineTargetXml({
         target: input.user,
         sipDomain: input.sipDomain,
         a1Hash: digestA1(input.user, input.sipDomain, randomBytes(32).toString('base64url')),
-        devices: live,
+        devices,
       });
     });
   }

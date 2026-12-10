@@ -88,7 +88,10 @@ test('the originate command rings the device first and shows the tenant number t
     dialTemplate: 'sofia/external/{number}@kamailio:5060',
     nodeId: 'node-1',
   });
-  assert.match(command, /^bgapi originate \{[^}]*\}user\/1001@Demo\.DContact\.Local,user\/phone-1001@Demo\.DContact\.Local &bridge\(\[/);
+  assert.match(
+    command,
+    /^bgapi originate \{[^}]*\}user\/phone-1001@Demo\.DContact\.Local &bridge\(\[/,
+  );
   assert.match(command, /\{[^}]*origination_caller_id_number=\+66812345678[^}]*\}/);
   assert.match(command, /\[[^\]]*origination_caller_id_number=021000011[^\]]*\]/);
   assert.match(command, /sip_h_X-DContact-Domain=demo\.dcontact\.local/);

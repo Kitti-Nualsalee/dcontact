@@ -22,10 +22,10 @@ import {
   type SipCredentialLease,
 } from './protocol.js';
 
-/** The subset of the WebSocket API the client needs: browser `WebSocket` and `ws` both fit. */
 /** #1112: the key of the Phone line in place of a lease id (protocol 1.2) */
 const PHONE_LINE = 'phone-line';
 
+/** The subset of the WebSocket API the client needs: browser `WebSocket` and `ws` both fit. */
 export interface SocketLike {
   readonly readyState: number;
   send(data: string): void;
@@ -408,13 +408,24 @@ export class DeviceClient {
         this.enqueueSip(() => this.registerSip(message.lease, line));
         return;
       }
-      case 'credentials.denied':
+      case 'credentials.denied': {
         if (message.requestId !== this.pendingCredentials?.requestId) return;
+        const line = this.pendingCredentials.leaseId;
         this.clearPendingCredentials();
+        // the line changed (lease ↔ Phone line) and the new one is refused: drop the old registration, never keep
+        // ringing on a line the device no longer holds (a call on it is left alone)
+        if (this.sipLeaseId !== null && this.sipLeaseId !== line && this.state.call !== 'ACTIVE') {
+          this.enqueueSip(async () => {
+            if (this.sipLeaseId === null || this.sipLeaseId === this.line()) return;
+            this.sipLeaseId = null;
+            await this.options.sip.unregister().catch(() => undefined);
+          });
+        }
         this.update({ sip: 'FAILED', sipError: message.code });
         this.sendStatus();
         this.scheduleSipRetry();
         return;
+      }
       case 'offer':
       case 'offer.cancel':
         // reserved for the mobile wake-up; a desktop device holds the socket and gets the SIP INVITE directly

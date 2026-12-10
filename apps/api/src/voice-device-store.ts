@@ -18,6 +18,7 @@ import {
   type DeviceKind,
   type DeviceStatus,
 } from '@d-contact/device-protocol';
+import { tenantHasPhone } from './phone-line-credentials.js';
 import type {
   AgentSipCredentialLease,
   AgentSipCredentialService,
@@ -168,9 +169,11 @@ export class VoiceDeviceStore {
   async register(
     actor: VoiceDeviceActor,
     input: RegisterInput,
-  ): Promise<{ deviceId: string; attachedLeaseId: string | null }> {
+  ): Promise<{ deviceId: string; attachedLeaseId: string | null; phoneLine: boolean }> {
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
-      if (input.phoneLine) await this.requireActiveUser(tx, actor);
+      // #1112: the Phone line needs `phone.use` (checked by the caller) and a tenant with Phone
+      const phoneLine = input.phoneLine === true && (await tenantHasPhone(tx, actor.tenantId));
+      if (phoneLine) await this.requireActiveUser(tx, actor);
       else await this.requireAgent(tx, actor);
       const now = this.now();
       if (input.deviceId) {
@@ -197,6 +200,7 @@ export class VoiceDeviceStore {
         return {
           deviceId: input.deviceId,
           attachedLeaseId: await this.attachedLease(tx, actor, input.deviceId),
+          phoneLine,
         };
       }
       await this.lockAgent(tx, actor);
@@ -220,8 +224,18 @@ export class VoiceDeviceStore {
         },
       });
       await this.audit(tx, actor, deviceId, null, 'REGISTERED', input.correlationId);
-      return { deviceId, attachedLeaseId: null };
+      return { deviceId, attachedLeaseId: null, phoneLine };
     });
+  }
+
+  /** #1112: the user lost `phone.use`: the device keeps customer work but holds no Phone line any more */
+  async revokePhoneLine(actor: VoiceDeviceActor, deviceId: string): Promise<void> {
+    await withTenantDatabaseTransaction(this.database, actor.tenantId, (tx) =>
+      tx.phoneLineCredential.updateMany({
+        where: { tenantId: actor.tenantId, userId: actor.userId, deviceId, revokedAt: null },
+        data: { revokedAt: this.now() },
+      }),
+    );
   }
 
   /**

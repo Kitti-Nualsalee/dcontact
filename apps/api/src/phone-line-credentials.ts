@@ -8,8 +8,10 @@
  *   identity of customer work (E1.10), so a Phone line device is never offered a customer call
  * - the directory accepts the identity only while its device is connected to the Device Hub, not revoked and not
  *   attached to a lease (then the device registers the lease identity instead)
- * - a Phone call rings `user/phone-<extension>`: a call-only directory entry whose dial string forks to the user's
- *   live Phone line devices (Telephony dials it next to the lease identity `user/<extension>`)
+ * - a Phone call rings `user/phone-<extension>` alone: a call-only directory entry whose dial string forks, in one
+ *   level, to the lease identity's registration and to every live Phone line device. FreeSWITCH calls only the first
+ *   element of a fork nested inside another `user/` fork, so Telephony must not add a second target
+ * - one telephony node per tenant: the directory looks only at credentials of the node that asks
  * - a Phone line device lands in a dialplan context that does not exist: it can answer calls, never place them
  */
 import type { Prisma } from '@d-contact/db';
@@ -111,13 +113,15 @@ export function phoneLineDeviceXml(input: {
 }
 
 /**
- * the call-only entry `phone-<extension>`: rings every live Phone line device of the user at once. Its a1-hash is
- * from a random password nobody holds, and it is never returned for a registration lookup
+ * the call-only entry `phone-<extension>`: rings the lease identity (when it is registered) and every live Phone line
+ * device of the user at once. Its a1-hash is from a random password nobody holds, and it is never returned for a
+ * registration lookup
  */
 export function phoneLineTargetXml(input: {
   target: string;
   sipDomain: string;
   a1Hash: string;
+  /** the registrations to ring: the lease identity (the extension) and the Phone line devices */
   devices: readonly { sipUsername: string; dtmfInfo: boolean }[];
 }): string {
   const legs = input.devices

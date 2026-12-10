@@ -102,9 +102,11 @@ owner เลือก ข รายละเอียดที่ทำ:
 - **สาย Phone ต่อเครื่อง**: D-Phone ของผู้ใช้ที่มี `phone.use` ใน tenant ที่มี `module_phone` ได้ SIP identity ของตัวเองชื่อ `p` + device id (ตาราง `phone_line_credentials`) ไม่ใช่ extension
   - extension ยังเป็น identity ของงานลูกค้าที่ผูก lease ตาม E1.10 เครื่องที่อยู่บนสาย Phone จึงไม่ถูกเรียกสายลูกค้า
   - รหัสผ่านใหม่ทุกครั้งที่ขอ directory ยอมรับเฉพาะตอนเครื่องต่อ Device Hub อยู่ (เห็นภายใน 60 วินาที) ไม่ถูกเพิกถอน และไม่ได้แนบ lease
-  - ปิดบัญชี ถอน `module_phone` หรือเพิกถอนเครื่อง แล้วสายหยุดดัง ถอน `phone.use` แล้ว Hub ปิด socket ตอน token ถูกต่ออายุ
-- **การเรียกเครื่อง**: Telephony เรียก `user/<extension>` (เครื่องบน lease) คู่กับ `user/phone-<extension>`
-  - `phone-<extension>` เป็น entry ใน directory สำหรับโทรหาอย่างเดียว ลงทะเบียนเป็นชื่อนี้ไม่ได้ dial string ของมันแยกไปทุกเครื่องบนสาย Phone ของผู้ใช้พร้อมกัน
+  - ปิดบัญชี ถอน `module_phone` หรือเพิกถอนเครื่อง แล้วสายหยุดดัง ถอน `phone.use` แล้วสาย Phone จบตอน token ถูกต่ออายุ: ผู้ใช้ที่ไม่ใช่ Agent ถูกปิด socket ส่วน Agent ยังใช้เครื่องรับงานลูกค้าต่อ (เครื่องต่อ Hub ใหม่และไม่ได้สาย Phone)
+- **การเรียกเครื่อง**: Telephony เรียก `user/phone-<extension>` ปลายทางเดียว
+  - `phone-<extension>` เป็น entry ใน directory สำหรับโทรหาอย่างเดียว ลงทะเบียนเป็นชื่อนี้ไม่ได้ dial string ของมันแยกชั้นเดียวไปที่ registration ของ lease (ถ้ามี) และทุกเครื่องบนสาย Phone พร้อมกัน
+  - ต้องเป็นปลายทางเดียว เพราะ FreeSWITCH เรียกเฉพาะ element แรกของ fork ที่ซ้อนอยู่ใน fork อีกชั้น
+  - ใช้ telephony node เดียวต่อ tenant: directory ดูเฉพาะ credential ของ node ที่ถาม และ node ที่ถูกเอาออกจาก config ทำให้เครื่องได้ node ใหม่เมื่อขอครั้งถัดไป
 - **เครื่องบนสาย Phone โทรออกเองไม่ได้**: context `dcontact-phone-line` ไม่มีใน dialplan การโทรออกของ Phone ยังเริ่มจาก server ตามข้อ 4
 - **Device Hub**: รับผู้ใช้ที่มี `agent` หรือ `phone.use` ส่วน `welcome.phoneLine` (protocol 1.2) บอกเครื่องว่าเมื่อไม่ได้แนบ lease ให้ขอ credential และลงทะเบียนสาย Phone
   - แนบ lease แล้วเครื่องสลับไปใช้ identity ของ lease และสลับกลับเมื่อปล่อย lease

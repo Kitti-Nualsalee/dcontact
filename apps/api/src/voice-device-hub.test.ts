@@ -38,7 +38,11 @@ class FakeStore {
       const known = this.devices.get(input.deviceId);
       if (!known || known.userId !== actor.userId) throw new VoiceDeviceError('DEVICE_UNKNOWN');
       known.connectionId = input.connectionId;
-      return { deviceId: input.deviceId, attachedLeaseId: null };
+      return {
+        deviceId: input.deviceId,
+        attachedLeaseId: null,
+        phoneLine: input.phoneLine === true,
+      };
     }
     const deviceId = randomUUID();
     this.devices.set(deviceId, {
@@ -46,7 +50,11 @@ class FakeStore {
       kind: input.kind,
       connectionId: input.connectionId,
     });
-    return { deviceId, attachedLeaseId: null };
+    return { deviceId, attachedLeaseId: null, phoneLine: input.phoneLine === true };
+  }
+  revokedLines: string[] = [];
+  async revokePhoneLine(_actor: unknown, deviceId: string) {
+    this.revokedLines.push(deviceId);
   }
   async seen(_actor: unknown, deviceId: string, connectionId: string, status?: unknown) {
     if (status) this.seenStatus.push(status);
@@ -331,10 +339,60 @@ test('#1112 Phone line: a phone.use user who is not an Agent connects, is told s
   await waitFor(() => received.some((message) => message.type === 'credentials'));
   assert.deepEqual(store.credentialOptions, [{ phoneLine: true }]);
 
-  // losing phone.use ends the Phone line: the device must sign in again
-  socket.send(JSON.stringify({ type: 'auth.refresh', accessToken: `${AGENT}|agent` }));
+  // losing phone.use with no other role: the device must sign in again
+  socket.send(JSON.stringify({ type: 'auth.refresh', accessToken: `${AGENT}|supervisor` }));
   const [code] = (await once(socket, 'close')) as [number];
   assert.equal(code, DEVICE_CLOSE.FORBIDDEN);
+});
+
+test('#1112 Phone line: an Agent who loses phone.use keeps the device; the Phone line is revoked and it reconnects', async (t) => {
+  const store = new FakeStore();
+  const { url } = await hubServer(t, store, new InMemoryDeviceHubBus());
+  const socket = new WebSocket(url);
+  const received: HubToDevice[] = [];
+  socket.on('message', (data) => {
+    const message = parseHubMessage(data.toString());
+    if (message) received.push(message);
+  });
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+  socket.send(JSON.stringify(hello(`${AGENT}|phone.use`)));
+  await waitFor(() => received.some((message) => message.type === 'welcome'));
+  socket.send(JSON.stringify({ type: 'auth.refresh', accessToken: `${AGENT}|agent` }));
+  const [code] = (await once(socket, 'close')) as [number];
+  // a normal close the device reconnects after, not a stop
+  assert.equal(code, 1012);
+  assert.equal(store.revokedLines.length, 1);
+});
+
+test('#1112 Phone line: credentials for a new line are not held back by the rate limit', async (t) => {
+  const store = new FakeStore();
+  const bus = new InMemoryDeviceHubBus();
+  const { hub, url } = await hubServer(t, store, bus);
+  const socket = new WebSocket(url);
+  const received: HubToDevice[] = [];
+  socket.on('message', (data) => {
+    const message = parseHubMessage(data.toString());
+    if (message) received.push(message);
+  });
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+  socket.send(JSON.stringify(hello(`${AGENT}|phone.use`)));
+  await waitFor(() => received.some((message) => message.type === 'welcome'));
+  const deviceId = [...store.devices.keys()][0]!;
+  socket.send(JSON.stringify({ type: 'credentials.request', requestId: randomUUID() }));
+  await waitFor(() => received.filter((message) => message.type === 'credentials').length === 1);
+  // the same line again at once is a repeat
+  socket.send(JSON.stringify({ type: 'credentials.request', requestId: randomUUID() }));
+  await waitFor(() => received.some((message) => message.type === 'credentials.denied'));
+  // attached to a lease: a new line, answered at once
+  await hub.attachmentChanged(
+    { tenantId: TENANT, userId: AGENT },
+    { attachedDeviceId: deviceId, previousDeviceId: null, leaseId: LEASE, reason: 'switched' },
+  );
+  await waitFor(() => received.some((message) => message.type === 'attached'));
+  socket.send(JSON.stringify({ type: 'credentials.request', requestId: randomUUID() }));
+  await waitFor(() => received.filter((message) => message.type === 'credentials').length === 2);
 });
 
 test('#1112 Phone line: an Agent without phone.use gets no Phone line', async (t) => {

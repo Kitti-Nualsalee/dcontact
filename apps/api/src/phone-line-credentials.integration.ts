@@ -64,6 +64,10 @@ test('#1112 Phone line: a connected D-Phone of a Phone user gets its own SIP ide
   });
   t.after(async () => {
     await owner.phoneLineCredential.deleteMany({ where: { tenantId } });
+    await owner.agentSipCredential.deleteMany({ where: { tenantId } });
+    await owner.agentWorkSessionEvent.deleteMany({ where: { tenantId } });
+    await owner.agentWorkSessionLease.deleteMany({ where: { tenantId } });
+    await owner.agentStateLog.deleteMany({ where: { tenantId } });
     await owner.agentVoiceDeviceEvent.deleteMany({ where: { tenantId } });
     await owner.agentVoiceDevice.deleteMany({ where: { tenantId } });
     await owner.user.deleteMany({ where: { tenantId } });
@@ -198,4 +202,95 @@ test('#1112 Phone line: a connected D-Phone of a Phone user gets its own SIP ide
   const both = await lookup('phone-7200', 'user_call');
   assert.ok(both?.includes(phoneLineUsername(second.deviceId)));
   assert.ok(both?.includes(username));
+
+  // attached to a lease the device registers the lease identity instead: the Phone line refuses it, and the fork
+  // rings the lease identity once
+  await owner.user.update({ where: { id: userId }, data: { role: 'AGENT' } });
+  const leaseId = randomUUID();
+  await owner.agentWorkSessionLease.create({
+    data: {
+      id: leaseId,
+      tenantId,
+      userId,
+      surface: 'workspace',
+      acquiredAt: new Date(),
+      heartbeatAt: new Date(),
+      expiresAt: new Date(Date.now() + 60_000),
+      voiceDeviceId: deviceId,
+    },
+  });
+  await owner.agentSipCredential.create({
+    data: {
+      workSessionLeaseId: leaseId,
+      tenantId,
+      userId,
+      extension: '7200',
+      sipDomain,
+      telephonyNodeId: 'fs-local',
+      a1Hash: '0'.repeat(32),
+      issuedAt: new Date(),
+    },
+  });
+  assert.equal(await lookup(username), null);
+  const withLease = await lookup('phone-7200', 'user_call');
+  assert.ok(withLease?.includes(`\${sofia_contact(*/7200@\${dialed_domain})}`));
+  assert.ok(!withLease?.includes(username), 'the device on the lease is not rung twice');
+  assert.ok(withLease?.includes(phoneLineUsername(second.deviceId)));
+  await owner.agentWorkSessionLease.update({
+    where: { id: leaseId },
+    data: { releasedAt: new Date(), releaseReason: 'released', voiceDeviceId: null },
+  });
+  assert.ok(await lookup(username));
+  assert.ok(!(await lookup('phone-7200', 'user_call'))?.includes('*/7200@'));
+
+  // another tenant's domain never finds this tenant's identities
+  const otherTenant = randomUUID();
+  await owner.tenant.create({
+    data: {
+      id: otherTenant,
+      name: `Phone ${otherTenant}`,
+      slug: `phone-${otherTenant}`,
+      sipDomain: `${otherTenant}.sip.test`,
+    },
+  });
+  await owner.tenantPlanBinding.create({
+    data: {
+      tenantId: otherTenant,
+      planCode: 'growth',
+      planVersion: 1,
+      snapshotDigest: '0'.repeat(64),
+      entitlements: { module_phone: true },
+      provisioningRequestId: randomUUID(),
+    },
+  });
+  const foreign = (user: string, action: string) =>
+    credentials.phoneLineDirectory({
+      telephonyNodeId: 'fs-local',
+      user,
+      sipDomain: `${otherTenant}.sip.test`,
+      action,
+    });
+  assert.equal(await foreign(username, 'sip_auth'), null);
+  assert.equal(await foreign('phone-7200', 'user_call'), null);
+  await owner.tenantPlanBinding.delete({ where: { tenantId: otherTenant } });
+  await owner.tenant.delete({ where: { id: otherTenant } });
+
+  // the application role revokes, never deletes
+  await assert.rejects(
+    application.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SELECT set_config('app.tenant_id', '${tenantId}', true)`);
+      await tx.$executeRawUnsafe(
+        `DELETE FROM phone_line_credentials WHERE tenant_id = '${tenantId}'`,
+      );
+    }),
+    /permission denied/,
+  );
+
+  // a device revoked through the Hub store loses its Phone line
+  await store.revoke(actor, second.deviceId, 'phone-line-revoke');
+  const revoked = await owner.phoneLineCredential.findUnique({
+    where: { tenantId_deviceId: { tenantId, deviceId: second.deviceId } },
+    select: { revokedAt: true },
+  });
+  assert.ok(revoked?.revokedAt);
 });
