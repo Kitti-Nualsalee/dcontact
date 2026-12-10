@@ -430,10 +430,12 @@ function Phone(props: {
       save: (leaseId) => storage.saveLastLease(setup.apiUrl, user.username, leaseId),
     },
   });
+  // a user with the role but no Agent on the server has a Phone line and no customer work
+  const agent = user.agent && !work.noAgent;
   const tasks = useTasks({
     apiUrl: setup.apiUrl,
     session,
-    active: user.agent && tab === 'work',
+    active: agent && tab === 'work',
   });
   // calling rings this phone first: it must hold the work, be available and have nothing in hand
   const dialBlock: DialBlock =
@@ -580,6 +582,8 @@ function Phone(props: {
         paused = true;
         void device.stop();
       } else if (state === 'active') {
+        // back on screen (often from the call notification): its ringing has done its job
+        void clearPhoneCallNotifications();
         if (paused) {
           paused = false;
           device.start();
@@ -754,11 +758,11 @@ function Phone(props: {
         key={tab}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 14 }}
       >
-        {tab === 'home' && user.agent ? <WorkCard work={work} /> : null}
+        {tab === 'home' && agent ? <WorkCard work={work} /> : null}
         {tab === 'home' ? (
           <HomeTab
             workingHere={work.lease.phase === 'held'}
-            agent={user.agent}
+            agent={agent}
             snapshot={snapshot}
             deviceLabel={DEVICE_LABEL}
             log={log}
@@ -774,7 +778,7 @@ function Phone(props: {
           <EmptyState icon="chat" title={t('chat.title')} body={t('chat.body')} />
         ) : null}
         {tab === 'phone' ? <PhoneTab log={log} /> : null}
-        {tab === 'work' && user.agent ? <WorkTab tasks={tasks} block={dialBlock} /> : null}
+        {tab === 'work' && agent ? <WorkTab tasks={tasks} block={dialBlock} /> : null}
         {tab === 'settings' ? (
           <SettingsTab
             user={user}
@@ -793,7 +797,7 @@ function Phone(props: {
       </ScrollView>
       <BottomNav
         tab={tab}
-        agent={user.agent}
+        agent={agent}
         onTab={openTab}
         badges={{ phone: tab === 'phone' ? 0 : missed }}
       />
