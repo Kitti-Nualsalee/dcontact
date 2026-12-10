@@ -1,7 +1,7 @@
 /**
  * #1112 (ADR-039 item 6): rings for Telephony's Phone call push like a phone call on Android.
  *
- * The push is a data message (apps/telephony/src/fcm-push.ts). `plugins/android/PhoneCallRing.kt` subclasses the
+ * The push is a data message (apps/telephony/src/fcm-push.ts). `plugins/kotlin/PhoneCallRing.kt` subclasses the
  * expo-notifications messaging service (whose intent filter has priority -1, so this one wins) and, for a Phone call,
  * posts a call notification on its own ringtone channel with a full-screen intent that opens D-Phone over the lock
  * screen. MainActivity shows over the lock screen only for that launch and drops it as soon as it stops.
@@ -106,7 +106,7 @@ function withSource(config) {
       );
       fs.mkdirSync(target, { recursive: true });
       fs.copyFileSync(
-        path.join(__dirname, 'android', 'PhoneCallRing.kt'),
+        path.join(__dirname, 'kotlin', 'PhoneCallRing.kt'),
         path.join(target, 'PhoneCallRing.kt'),
       );
       return modConfig;
