@@ -6,6 +6,11 @@ import {
   workspaceCallbackUrl,
   resolveAuthorizedWorkspaceView,
   resolveTenantAlias,
+  shouldRestoreWorkspaceSession,
+  rememberSilentRestore,
+  consumeSilentRestore,
+  rememberWorkspaceSignOut,
+  clearWorkspaceSignOut,
 } from './auth-session.js';
 
 class MemoryStorage implements Storage {
@@ -119,4 +124,41 @@ test('Workspace uses roles from the access token because the Keycloak roles scop
     'forbidden',
   );
   assert.equal(resolveAuthorizedWorkspaceView(url, {}, 'invalid'), 'forbidden');
+});
+
+test('#1158 a normal load restores the session silently; a callback, a frame or a self sign-out does not', () => {
+  const storage = new MemoryStorage();
+  const page = new URL('https://w.example/?tenant=demo&view=supervisor#chat');
+  assert.equal(shouldRestoreWorkspaceSession(page, storage, false), true);
+  assert.equal(shouldRestoreWorkspaceSession(page, storage, true), false);
+  assert.equal(
+    shouldRestoreWorkspaceSession(
+      new URL('https://w.example/?tenant=demo&state=s&error=login_required'),
+      storage,
+      false,
+    ),
+    false,
+  );
+  assert.equal(
+    shouldRestoreWorkspaceSession(
+      new URL('https://w.example/?tenant=demo&state=s&code=c'),
+      storage,
+      false,
+    ),
+    false,
+  );
+  rememberWorkspaceSignOut(storage);
+  assert.equal(shouldRestoreWorkspaceSession(page, storage, false), false);
+  clearWorkspaceSignOut(storage);
+  assert.equal(shouldRestoreWorkspaceSession(page, storage, false), true);
+});
+
+test('#1158 the silent-restore mark keeps a same-origin page once, so the next load tries again', () => {
+  const storage = new MemoryStorage();
+  assert.equal(consumeSilentRestore(storage), undefined);
+  rememberSilentRestore(storage, '/?tenant=demo&view=supervisor#chat');
+  assert.equal(consumeSilentRestore(storage), '/?tenant=demo&view=supervisor#chat');
+  assert.equal(consumeSilentRestore(storage), undefined);
+  rememberSilentRestore(storage, '//evil.example/');
+  assert.equal(consumeSilentRestore(storage), undefined);
 });

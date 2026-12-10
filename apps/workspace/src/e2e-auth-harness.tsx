@@ -88,6 +88,7 @@ export function E2eAuthHarness() {
           apiBaseUrl={window.location.origin}
           tenantAlias="demo"
           createDphone={createPhone}
+          restoreSession={false}
         />
       </AuthProvider>
     </>
