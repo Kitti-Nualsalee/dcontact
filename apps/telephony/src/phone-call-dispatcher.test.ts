@@ -102,6 +102,8 @@ test('the originate command rings the device first and shows the tenant number t
     2,
   );
   assert.doesNotMatch(command, /\[[^\]]*origination_caller_id_number=1001/);
+  // the devices ring as one fork: a fixed uuid on it would ring only the first device
+  assert.doesNotMatch(command, /\{[^}]*origination_uuid/);
 });
 
 test('only Phone legs are recognised', () => {

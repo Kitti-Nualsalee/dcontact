@@ -457,6 +457,9 @@ export class PhoneCallOutcomes {
           : kill;
       if (cause) await this.options.esl.request(`api uuid_kill ${leg} ${cause}`);
     }
+    // the user's devices ring as one fork with uuids FreeSWITCH picks, so `device_leg_uuid` is only a placeholder:
+    // they are killed by the call's variable, after the number's leg got its own cause
+    if (kill) await this.options.esl.request(`api hupall ${kill} dcontact_phone_call_id ${call.id}`);
     return gone;
   }
 }

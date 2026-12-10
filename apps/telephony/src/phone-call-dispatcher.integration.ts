@@ -395,6 +395,24 @@ test('a number that does not answer, and a user who declines on the phone', asyn
   );
 });
 
+test('a second device of the fork answering, and hanging up by the call variable', async (t) => {
+  // the user's devices ring as one fork, so the answering leg has a uuid FreeSWITCH picked
+  const c = await dialled(t, 'req-00000029');
+  const second = randomUUID();
+  await c.answer(second);
+  await c.answer(c.remoteLegUuid);
+  const answered = await c.row();
+  assert.equal(answered.status, 'ANSWERED');
+  assert.ok(answered.deviceAnsweredAt);
+  c.live.add(second).add(c.remoteLegUuid);
+  await c.owner.$executeRaw`UPDATE phone_calls SET hangup_requested_at = now()
+    WHERE tenant_id = ${c.tenantId}::uuid AND id = ${c.callId}::uuid`;
+  await c.outcomes.maintain(c.tenantId);
+  assert.ok(c.esl.includes(`api uuid_kill ${c.remoteLegUuid} NORMAL_CLEARING`));
+  // the answering device's uuid is not known to the row: it is stopped by the call's variable
+  assert.ok(c.esl.includes(`api hupall NORMAL_CLEARING dcontact_phone_call_id ${c.callId}`));
+});
+
 test('a hang up request kills the live legs, and ends a call whose legs are already gone', async (t) => {
   const c = await dialled(t, 'req-00000025');
   await c.answer(c.deviceLegUuid);

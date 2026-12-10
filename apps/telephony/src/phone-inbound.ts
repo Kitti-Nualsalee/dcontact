@@ -127,13 +127,11 @@ export function phoneInboundOriginateCommand(input: {
   nodeId: string;
   extension: string;
   sipDomain: string;
-  deviceLegUuid: string;
   /** what the user's device shows */
   callerNumber: string | undefined;
 }): string {
   const shown = input.callerNumber && /^\+?[0-9]{3,16}$/.test(input.callerNumber);
   const variables = {
-    origination_uuid: input.deviceLegUuid,
     origination_caller_id_number: shown ? input.callerNumber! : 'anonymous',
     origination_caller_id_name: 'Phone',
     dcontact_tenant_id: input.tenantId,
@@ -197,6 +195,7 @@ export class PhoneInbound {
       return;
     }
     const callId = randomUUID();
+    // a placeholder: the devices ring as one fork and each leg gets a uuid FreeSWITCH picks
     const deviceLegUuid = randomUUID();
     const destination = callerE164(park.callerNumber) ?? null;
     const outcome = await withTenantDatabaseTransaction(
@@ -259,7 +258,6 @@ export class PhoneInbound {
           nodeId: this.options.nodeId,
           extension: decision.extension,
           sipDomain: park.sipDomain,
-          deviceLegUuid,
           callerNumber: park.callerNumber,
         }),
       );

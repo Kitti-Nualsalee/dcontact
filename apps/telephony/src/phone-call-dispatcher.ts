@@ -103,7 +103,7 @@ export function checkPhoneCall(
 export function phoneOriginateCommand(input: {
   call: Pick<
     PendingPhoneCall,
-    'id' | 'tenantId' | 'destination' | 'extension' | 'deviceLegUuid' | 'remoteLegUuid'
+    'id' | 'tenantId' | 'destination' | 'extension' | 'remoteLegUuid'
   >;
   callerId: string;
   sipDomain: string;
@@ -111,8 +111,8 @@ export function phoneOriginateCommand(input: {
   nodeId: string;
 }): string {
   const { call, callerId, sipDomain } = input;
+  // no origination_uuid: the user's devices ring as one fork and one uuid would ring only the first device
   const deviceLeg = {
-    origination_uuid: call.deviceLegUuid,
     // the user's device shows the number being dialled
     origination_caller_id_number: call.destination,
     origination_caller_id_name: 'Phone',
