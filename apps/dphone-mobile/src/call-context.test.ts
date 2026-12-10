@@ -62,6 +62,7 @@ test('an outbound call shows the customer dialed, then the number, never the SIP
     queue: 'Sales',
     campaign: null,
     note: 'Asked about the price',
+    customer: null,
   });
   assert.deepEqual(callContext(interaction(), undefined, 'hidden').peer, { number: '0812345678' });
   assert.deepEqual(callContext(interaction({ caller: null }), undefined, 'hidden').peer, {
@@ -83,7 +84,19 @@ test('an incoming call keeps the SIP caller and shows only the queue', () => {
     queue: 'Sales',
     campaign: null,
     note: null,
+    customer: null,
   });
+});
+
+test('the Cus360 customer shows only when the work item is linked', () => {
+  const incoming = interaction({ outbound: false, callback: false });
+  assert.deepEqual(
+    callContext(incoming, undefined, 'x', { status: 'linked', name: 'Somchai', company: 'ACME' })
+      .customer,
+    { name: 'Somchai', company: 'ACME' },
+  );
+  for (const customer of [{ status: 'unlinked' }, { status: 'unavailable' }, undefined] as const)
+    assert.equal(callContext(incoming, undefined, 'x', customer).customer, null);
 });
 
 test('the first moment of ringing already shows the customer dialed here, hidden ones stay hidden', () => {

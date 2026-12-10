@@ -35,8 +35,22 @@
 ยังไม่มีในรอบนี้:
 
 
-- เปลี่ยนสถานะ Agent, งาน (นัดโทรกลับ, โทรออก), ประวัติจาก server, ข้อมูลลูกค้า และสรุปผลหลังสายจากมือถือ: API ของ Workspace ต้องใช้ work session lease ซึ่งมือถือไม่มี ต้องตกลงสัญญา API สำหรับเครื่องก่อน
+- (ทำแล้วใน #1115) เปลี่ยนสถานะ Agent, งาน, ประวัติ, สรุปผลหลังสาย และลูกค้าของสาย
 - แชตภายใน ([#1111](https://github.com/Kitti-Nualsalee/dcontact/issues/1111))
+
+## ลูกค้าของสายจาก Cus360 ([#1115](https://github.com/Kitti-Nualsalee/dcontact/issues/1115))
+
+owner เลือกแบบ ก 10 ธันวาคม 2569: มือถืออ่านได้แค่ลูกค้าที่ผูกกับงานของตัวเอง แบบอ่านอย่างเดียว
+
+- หน้าสายและหน้าสรุปผลแสดงชื่อและบริษัทของลูกค้าที่ผูกกับงานที่ยังอยู่ในมือ (ACTIVE หรือ WRAPUP) อ่านครั้งเดียวต่องาน ไม่เก็บลงเครื่อง และล้างเมื่อไม่มีงาน (`src/customer-api.ts`, `src/use-call-customer.ts`)
+- อ่านจาก `GET /api/v1/customer-360/work/:interactionId/customer` พร้อม lease ของมือถือเอง (surface `dphone`) ส่ง lease อื่นมาได้ 403 งานที่จบแล้วได้ 409
+- การยืนยันตัวตนกับ Cus360 มาจาก socket ของงานบนมือถือ (`auth:connect` และ `auth:refresh`) แอปไม่เรียก `reauthenticate` ผ่าน HTTP เพราะจะทำให้ binding ที่ socket ถืออยู่เปลี่ยน ถ้าอ่านครั้งแรกได้ 401/409/503 แอปลองอีกครั้งหลัง 3 วินาที
+- token ของ client `dphone-mobile` ใช้ได้แค่ route อ่านนี้ ค้นหาลูกค้า ผูก แก้ commands และ `reauthenticate` ทาง HTTP ได้ 403 และคำตอบมี `canLink`/`canEdit` เป็น false เสมอ (`apps/api/src/customer-360-work-mobile.ts`)
+- สิทธิ์ดูลูกค้ายังเป็นสิทธิ์ของทีมเหมือน Workspace (VIEW/WORK บน segment) ถ้าทีมไม่มีสิทธิ์ หน้าจอแสดงเหมือนเดิม
+- identity binding ของ Agent ผูกกับ client ของ Workspace จึงตรวจกับ client นั้นแทน (`C360_WORK_WORKSPACE_CLIENT_ID` ค่าเริ่ม `agent-desktop`) ส่วน introspection ยังตรวจว่า token มาจาก `dphone-mobile` จริง
+- เปิดราย tenant: plan binding ต้องมี entitlement `module_dphone_customer: true` ไม่มีหรือเป็นค่าอื่น = ปิด ถ้าปิด แอปไม่แสดงข้อผิดพลาด
+- เกิดกับ API ที่เปิด Cus360 work แล้วเท่านั้น (`KEYCLOAK_C360_CLIENT_ID`/`SECRET`)
+- มือถือที่ลงชื่อผ่าน host สาธารณะอีกชื่อ (`KEYCLOAK_ADDITIONAL_ISSUERS` เช่น `phone.secodev.app` บน Solo) ได้ token ที่ issuer ต่างจาก binding ซึ่งเก็บ issuer หลัก จึงตรวจ binding ด้วย issuer หลักแทน (เฉพาะ `dphone-mobile`) ส่วน introspection ของ token นั้นไปที่ Keycloak ภายใน stack (`C360_WORK_KEYCLOAK_BACKCHANNEL_URL=http://keycloak:8080<realm path>`) พร้อม `X-Forwarded-Host` ของ host นั้น เพราะ Keycloak ถือว่า token active เฉพาะใต้ host ที่ออก ถ้าไม่ตั้งค่า token ของ issuer นั้นใช้ Cus360 ไม่ได้
 
 ## ยังไม่ได้ทำ (รอบถัดไป)
 

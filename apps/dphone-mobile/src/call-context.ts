@@ -2,9 +2,10 @@
  * Who a call is with and why (#1115): shown while it rings, in the call and at wrap-up. For a call the system makes
  * to the customer, SIP only shows "Callback", so the number comes from the Agent's snapshot; the name and the note
  * come from the callback or campaign record dialed on this phone. The server already hid what the team may not see
- * in those, and nothing else about the customer is read here.
+ * in those. Where the tenant allows it, the customer linked to the work item comes from Cus360 (`customer-api.ts`).
  */
 import type { AgentSnapshot } from './agent-api';
+import type { CallCustomer } from './customer-api';
 import type { CallPeer, CallPhase } from '../../../packages/device-protocol/src/call-log';
 
 type Interaction = NonNullable<AgentSnapshot['interaction']>;
@@ -27,6 +28,8 @@ export interface CallContext {
   queue: string | null;
   campaign: string | null;
   note: string | null;
+  /** the Cus360 customer linked to the work item, when the phone may read it */
+  customer: { name: string; company: string | null } | null;
 }
 
 /** a dial that has not become a call by then never will */
@@ -76,6 +79,7 @@ export function ringingContext(
     queue: null,
     campaign: dialed.campaign,
     note: dialed.note,
+    customer: null,
   };
 }
 
@@ -120,6 +124,7 @@ export function callContext(
   interaction: Interaction,
   dialed: Dialed | undefined,
   hiddenLabel: string,
+  customer?: CallCustomer,
 ): CallContext {
   const { caller } = interaction;
   let peer: CallPeer | undefined;
@@ -134,5 +139,7 @@ export function callContext(
     queue: interaction.queue,
     campaign: dialed?.campaign ?? null,
     note: dialed?.note ?? null,
+    customer:
+      customer?.status === 'linked' ? { name: customer.name, company: customer.company } : null,
   };
 }

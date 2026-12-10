@@ -6,6 +6,7 @@ import {
   createTasksApi,
   dialable,
   inCall,
+  parseCallbackOptions,
   parseCallbacks,
   parseDialResult,
   parseHistory,
@@ -269,6 +270,7 @@ test('scheduling, moving and cancelling name the version and the command', async
           status: 200,
           body: {
             contactName: 'Somchai',
+            customerVisible: true,
             numbers: [
               { identityId: ID(11), value: '1990', dialable: true },
               // the team may not see it, but may call it
@@ -283,6 +285,7 @@ test('scheduling, moving and cancelling name the version and the command', async
   );
   assert.deepEqual(await api.callbackOptions(ID(3)), {
     contactName: 'Somchai',
+    customerVisible: true,
     numbers: [
       { identityId: ID(11), value: '1990', dialable: true },
       { identityId: ID(12), value: null, dialable: true },
@@ -346,4 +349,8 @@ test('a refusal carries the server code; a skip needs a known reason', async () 
     api.skipRecord(held, 'BORED' as never),
     (error: unknown) => error instanceof AgentApiError && error.code === 'VALIDATION_FAILED',
   );
+});
+
+test('callback options from an older API read as a customer the team may not see', () => {
+  assert.equal(parseCallbackOptions({ contactName: null, numbers: [] }).customerVisible, false);
 });

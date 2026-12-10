@@ -52,6 +52,8 @@ export const CALLBACK_NOTE_MAX = 500;
 /** what may be scheduled for the work in hand */
 export interface CallbackOptions {
   contactName: string | null;
+  /** false when the team may not see this customer: no name, and only the number that called in */
+  customerVisible: boolean;
   numbers: PreviewNumber[];
   /** the team has a voice queue to call on */
   hasQueue: boolean;
@@ -221,6 +223,7 @@ export function parseCallbackOptions(value: unknown): CallbackOptions {
   if (!isObject(value) || !Array.isArray(value.numbers)) throw malformed('CALLBACK_OPTIONS');
   return {
     contactName: text(value.contactName),
+    customerVisible: value.customerVisible === true,
     numbers: value.numbers
       .map(parseNumber)
       .filter((number): number is PreviewNumber => number !== undefined),

@@ -61,6 +61,12 @@ import {
   type SharedRateLimitInput,
 } from './shared-rate-limiter.js';
 import { CUSTOMER_360_WRITE_RUNTIME, type C360WriteRuntime } from './customer-360-write-runtime.js';
+import {
+  isMobileCaller,
+  mobileCustomerAllowed,
+  mobileLeaseHeld,
+  type C360WorkAccess,
+} from './customer-360-work-mobile.js';
 
 export const CUSTOMER_360_WORK_AUTH = Symbol('CUSTOMER_360_WORK_AUTH');
 const workReceiptRecovery = new ReceiptRecoveryGate();
@@ -112,6 +118,11 @@ export class Customer360WorkController {
     if (!value?.startsWith('Bearer ')) throw new Customer360HttpError(401, 'SESSION_REQUIRED');
     return value.slice(7).trim();
   }
+  /** search, link, edit, commands and HTTP re-authentication belong to the Workspace: the phone only reads */
+  private workspaceOnly(req: AuthenticatedGatewayRequest) {
+    if (isMobileCaller(requestIdentity(req).caller))
+      throw new Customer360HttpError(403, 'CUSTOMER_ACCESS_DENIED');
+  }
   private ready() {
     if (!this.auth || !this.runtime.ready)
       throw new Customer360HttpError(503, 'WORK_CUSTOMER_UNAVAILABLE', true);
@@ -147,10 +158,11 @@ export class Customer360WorkController {
     id: string,
     write: boolean,
     proof?: Proof,
+    access: C360WorkAccess = 'full',
   ) {
-    const actor = await currentC360WorkActor(tx, requestIdentity(req));
+    const actor = await currentC360WorkActor(tx, requestIdentity(req), access);
     const work = await fenceC360Work(tx, actor, id, this.lease(req), write);
-    await currentC360WorkActor(tx, requestIdentity(req));
+    await currentC360WorkActor(tx, requestIdentity(req), access);
     if (proof) await this.ready().assertOnlineProof(tx, proof);
     return { actor, work };
   }
@@ -160,6 +172,7 @@ export class Customer360WorkController {
     @Param('interactionId') raw: string,
     @Body() body: unknown,
   ) {
+    this.workspaceOnly(req);
     if (Object.keys(envelope(body)).length)
       throw new C360ProfileCommandError('INVALID_REQUEST', 400);
     const id = c360Uuid(raw);
@@ -188,13 +201,30 @@ export class Customer360WorkController {
         select: { id: true },
       }),
     );
+    if (isMobileCaller(identity.caller)) {
+      // before the online check: a tenant that has not turned it on, or another lease, costs no more requests
+      const allowed = await withTenantDatabaseTransaction(
+        this.db,
+        identity.tenantId,
+        async (tx) =>
+          (await mobileCustomerAllowed(tx, identity.tenantId, 'own-customer')) &&
+          (await mobileLeaseHeld(tx, identity.tenantId, identity.userId, this.lease(req))),
+      );
+      if (!allowed) throw new Customer360HttpError(403, 'CUSTOMER_ACCESS_DENIED');
+      // only the work in hand: a finished one is read without a lease, which the phone does not get
+      if (completed) throw new C360WorkError(409, 'WORK_STATE_CHANGED');
+    }
     const proof = completed ? undefined : await this.proof(req);
     return withTenantDatabaseTransaction(this.db, identity.tenantId, async (tx) => {
-      const actor = await currentC360WorkActor(tx, identity);
+      const actor = await currentC360WorkActor(tx, identity, 'own-customer');
       const work = await fenceC360Work(tx, actor, id, completed ? null : this.lease(req), false);
-      await currentC360WorkActor(tx, identity);
+      await currentC360WorkActor(tx, identity, 'own-customer');
       if (proof) await this.ready().assertOnlineProof(tx, proof);
-      return readC360WorkCustomer(tx, actor, work);
+      const customer = await readC360WorkCustomer(tx, actor, work);
+      // the phone only reads: it is never offered a link or an edit
+      return isMobileCaller(identity.caller)
+        ? { ...customer, canLink: false, ...('canEdit' in customer ? { canEdit: false } : {}) }
+        : customer;
     });
   }
   @Post('candidates/search')
@@ -204,6 +234,7 @@ export class Customer360WorkController {
     @Param('interactionId') raw: string,
     @Body() body: unknown,
   ) {
+    this.workspaceOnly(req);
     const id = c360Uuid(raw);
     const search = normalizeC360WorkSearch(envelope(body));
     await this.throttle(req, C360_SEARCH_POLICY);
@@ -224,7 +255,7 @@ export class Customer360WorkController {
     let current: { actor: C360VerifiedActor; work: C360WorkContext } | undefined;
     const authorization: C360CommandAuthorization = {
       authorize: async (tx) => {
-        const actor = await currentC360WorkActor(tx, requestIdentity(req));
+        const actor = await currentC360WorkActor(tx, requestIdentity(req), 'full');
         const work = await tx.interaction.findFirst({
           // #1044 the Agent links a customer to a chat the same way as to a call
           where: {
@@ -240,14 +271,14 @@ export class Customer360WorkController {
           throw new C360WorkError(409, 'WORK_STATE_CHANGED');
       },
       beforeCommit: async (tx) => {
-        await currentC360WorkActor(tx, requestIdentity(req));
+        await currentC360WorkActor(tx, requestIdentity(req), 'full');
         if (proof && current?.work.state !== 'COMPLETED')
           await this.ready().assertOnlineProof(tx, proof);
       },
       fence: async (tx) => {
         if (!readOnly) current = await this.context(tx, req, id, true, proof);
         else {
-          const actor = await currentC360WorkActor(tx, requestIdentity(req));
+          const actor = await currentC360WorkActor(tx, requestIdentity(req), 'full');
           const completed = await tx.interaction.findFirst({
             where: { tenantId: actor.tenantId, id, agentId: actor.userId, state: 'COMPLETED' },
             select: { id: true },
@@ -259,7 +290,7 @@ export class Customer360WorkController {
             completed ? null : this.lease(req),
             false,
           );
-          await currentC360WorkActor(tx, requestIdentity(req));
+          await currentC360WorkActor(tx, requestIdentity(req), 'full');
           if (work.state !== 'COMPLETED' && proof) await this.ready().assertOnlineProof(tx, proof);
           current = { actor, work };
         }
@@ -304,6 +335,7 @@ export class Customer360WorkController {
     @Body() body: unknown,
     @Res() response: ServerResponse,
   ) {
+    this.workspaceOnly(req);
     const id = c360Uuid(raw);
     const payload = envelope(body);
     if (
@@ -381,6 +413,7 @@ export class Customer360WorkController {
     @Body() body: unknown,
     @Res() response: ServerResponse,
   ) {
+    this.workspaceOnly(req);
     const id = c360Uuid(raw);
     const payload = envelope(body);
     const patch = normalizeC360WorkPatch(payload);
@@ -422,6 +455,7 @@ export class Customer360WorkController {
     @Param('commandId') commandId: string,
     @Res() response: ServerResponse,
   ) {
+    this.workspaceOnly(req);
     const id = c360Uuid(raw);
     const identity = requestIdentity(req);
     const completed = await withTenantDatabaseTransaction(this.db, identity.tenantId, (tx) =>
@@ -465,6 +499,7 @@ export class Customer360WorkController {
     @Body() body: unknown,
     @Res() response: ServerResponse,
   ) {
+    this.workspaceOnly(req);
     if (Object.keys(envelope(body)).length)
       throw new C360ProfileCommandError('INVALID_REQUEST', 400);
     const id = c360Uuid(raw);

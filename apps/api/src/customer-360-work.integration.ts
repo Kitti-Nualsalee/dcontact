@@ -10,6 +10,7 @@ import { CUSTOMER_360_DATABASE } from './customer-360-api.js';
 import { OIDC_ACCESS_TOKEN_VERIFIER } from './gateway-auth.js';
 import { C360WorkAuthService } from './customer-360-work-auth.js';
 import { WorkSessionLeases } from './work-session.js';
+import { CORE_FIXTURE_ALIAS_ISSUER, CORE_FIXTURE_ISSUER } from './tenant-core-test-fixtures.js';
 
 type WorkTestBody = {
   state: string;
@@ -21,9 +22,16 @@ type WorkTestBody = {
   revisions: { profile: string; lineage: string };
   canEdit: boolean;
 };
+// the fixture binds every user to the Console client; the phone is checked against it (#1115)
+process.env.C360_WORK_WORKSPACE_CLIENT_ID = 'dcontact-console';
+process.env.KEYCLOAK_ISSUER = CORE_FIXTURE_ISSUER;
+process.env.KEYCLOAK_ADDITIONAL_ISSUERS = CORE_FIXTURE_ALIAS_ISSUER;
+
 /** HTTP/PG/RLS uses a synthetic verifier/introspection; the actual Keycloak is in a separate boundary */
 async function fixture(options: { voiceNoteWrapup?: boolean; channel?: 'WEBCHAT' } = {}) {
   let online = true;
+  let introspectedIss: string | undefined;
+  const introspected: (string | undefined)[] = [];
   let shortProof = false;
   let service!: C360WorkAuthService;
   const f = await setup([Customer360WorkController], undefined, undefined, [
@@ -32,7 +40,12 @@ async function fixture(options: { voiceNoteWrapup?: boolean; channel?: 'WEBCHAT'
       inject: [CUSTOMER_360_DATABASE, OIDC_ACCESS_TOKEN_VERIFIER],
       useFactory: (db: PrismaClient, verifier: OidcAccessTokenVerifier) => {
         service = new C360WorkAuthService(db, verifier, {
-          introspect: async () => ({ active: online }),
+          introspect: async (_token, issuer) => {
+            introspected.push(issuer);
+            return introspectedIss === undefined
+              ? { active: online }
+              : { active: online, iss: introspectedIss };
+          },
         });
         const verify = service.verifyOnline.bind(service);
         service.verifyOnline = async (input) => {
@@ -149,6 +162,11 @@ async function fixture(options: { voiceNoteWrapup?: boolean; channel?: 'WEBCHAT'
     setOnline: (value: boolean) => {
       online = value;
     },
+    introspected,
+    /** the `iss` the introspection answers with; unset = none */
+    setIntrospectedIss: (value: string | undefined) => {
+      introspectedIss = value;
+    },
     shortenProof: () => {
       shortProof = true;
     },
@@ -233,6 +251,174 @@ test('C5 HTTP/PG/RLS: explicit opaque candidate, link/replay, limited fields and
     ).status,
     409,
   );
+});
+
+test('#1115 D-Phone on a phone reads only the customer of the work in hand, under its own lease, where the tenant allows it', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const phone = 'dphone-mobile:agent';
+  const search = await f.search();
+  const payload = {
+    commandId: randomUUID(),
+    expectedLinkageRevision: '0',
+    candidateRef: search.body.items[0]!.candidateRef,
+  };
+  assert.equal((await f.call('customer-link', payload)).status, 200);
+  const entitle = (on: boolean) => f.owner.$executeRaw`
+    INSERT INTO tenant_plan_bindings
+      (tenant_id, plan_code, plan_version, snapshot_digest, entitlements, provisioning_request_id)
+    VALUES (${f.tenantId}::uuid, 'enterprise', 1, ${'e'.repeat(64)},
+            ${JSON.stringify({ module_dphone_customer: on })}::jsonb, ${randomUUID()}::uuid)
+    ON CONFLICT (tenant_id) DO UPDATE SET entitlements = EXCLUDED.entitlements`;
+  const surface = (value: 'workspace' | 'dphone') =>
+    f.owner.agentWorkSessionLease.update({
+      where: { id: f.lease.leaseId },
+      data: { surface: value },
+    });
+  /** what the phone's work socket does on auth:connect */
+  const socketBind = () =>
+    f.service.reauthenticate({ accessToken: phone, leaseId: f.lease.leaseId });
+  const read = (work?: ReturnType<typeof randomUUID>) =>
+    f.call('customer', undefined, 'GET', phone, work);
+
+  // a tenant without the entitlement: refused before any online check
+  assert.equal((await read()).status, 403);
+  await entitle(false);
+  assert.equal((await read()).status, 403);
+  await assert.rejects(socketBind());
+
+  // turned on, but the lease sent is the Workspace one
+  await entitle(true);
+  assert.equal((await read()).status, 403);
+  await assert.rejects(socketBind());
+
+  // the phone holds the work: its socket binds Cus360, then the read works
+  await surface('dphone');
+  assert.equal((await f.call('reauthenticate', {}, 'POST', phone)).status, 403, 'no HTTP re-auth');
+  assert.equal((await read()).status, 401, 'nothing bound to the phone token yet');
+  await socketBind();
+  const audits = await f.owner.c360ProfileAudit.count({ where: { tenantId: f.tenantId } });
+  const seen = await read();
+  assert.equal(seen.status, 200);
+  assert.equal(seen.body.state, 'LINKED');
+  assert.equal(seen.body.contact.id, f.contactId);
+  assert.equal(seen.body.canEdit, false);
+  assert.equal((seen.body as unknown as { canLink: boolean }).canLink, false);
+
+  // search, link, edit and commands stay with the Workspace
+  const refused = [
+    await f.call('candidates/search', { type: 'EMAIL', query: 'work@example.test' }, 'POST', phone),
+    await f.call(
+      'customer-link',
+      {
+        commandId: randomUUID(),
+        expectedLinkageRevision: '1',
+        candidateRef: null,
+        reason: 'From the phone',
+        confirmed: true,
+      },
+      'POST',
+      phone,
+    ),
+    await f.call(
+      'customer',
+      {
+        commandId: randomUUID(),
+        expectedLinkageRevision: '1',
+        expectedProfileRevision: seen.body.revisions.profile,
+        expectedLineageRevision: seen.body.revisions.lineage,
+        displayName: 'From the phone',
+      },
+      'PATCH',
+      phone,
+    ),
+    await f.call(`commands/${payload.commandId}`, undefined, 'GET', phone),
+    await f.call(`commands/${payload.commandId}/reconcile`, {}, 'POST', phone),
+  ];
+  assert.deepEqual(
+    refused.map((response) => response.status),
+    [403, 403, 403, 403, 403],
+  );
+  assert.equal(await f.owner.c360ProfileAudit.count({ where: { tenantId: f.tenantId } }), audits);
+
+  // another Agent's work item stays closed
+  const other = randomUUID();
+  await f.owner.interaction.create({
+    data: {
+      id: other,
+      tenantId: f.tenantId,
+      agentId: f.actors.get('supervisor')!.id,
+      channel: 'VOICE',
+      direction: 'INBOUND',
+      state: 'ACTIVE',
+      contactId: f.contactId,
+    },
+  });
+  assert.equal((await read(other)).status, 404);
+
+  // a finished work item is not read from the phone
+  await f.owner.interaction.update({
+    where: { id: f.interactionId },
+    data: { state: 'COMPLETED' },
+  });
+  assert.equal((await read()).status, 409);
+  await f.owner.interaction.update({ where: { id: f.interactionId }, data: { state: 'ACTIVE' } });
+  assert.equal((await read()).status, 200);
+
+  // the tenant can take it back at once
+  await entitle(false);
+  assert.equal((await read()).status, 403);
+});
+
+test('#1115 a phone signed in through the second public host reads under the primary-issuer binding', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const search = await f.search();
+  assert.equal(
+    (
+      await f.call('customer-link', {
+        commandId: randomUUID(),
+        expectedLinkageRevision: '0',
+        candidateRef: search.body.items[0]!.candidateRef,
+      })
+    ).status,
+    200,
+  );
+  await f.owner.$executeRaw`
+    INSERT INTO tenant_plan_bindings
+      (tenant_id, plan_code, plan_version, snapshot_digest, entitlements, provisioning_request_id)
+    VALUES (${f.tenantId}::uuid, 'enterprise', 1, ${'e'.repeat(64)},
+            ${JSON.stringify({ module_dphone_customer: true })}::jsonb, ${randomUUID()}::uuid)
+    ON CONFLICT (tenant_id) DO UPDATE SET entitlements = EXCLUDED.entitlements`;
+  await f.owner.agentWorkSessionLease.update({
+    where: { id: f.lease.leaseId },
+    data: { surface: 'dphone' },
+  });
+  const phone = 'alias:dphone-mobile:agent';
+  const bind = (token: string) =>
+    f.service.reauthenticate({ accessToken: token, leaseId: f.lease.leaseId });
+  // the Workspace token bound this lease above; a real phone lease is bound only by the phone
+  await f.owner.c360WorkMutationAuth.deleteMany({ where: { leaseId: f.lease.leaseId } });
+
+  // introspection must answer for the token's own issuer: the primary issuer's answer is refused
+  f.setIntrospectedIss(CORE_FIXTURE_ISSUER);
+  await assert.rejects(bind(phone));
+  f.setIntrospectedIss(CORE_FIXTURE_ALIAS_ISSUER);
+  f.introspected.length = 0;
+  await bind(phone);
+  assert.deepEqual(f.introspected, [CORE_FIXTURE_ALIAS_ISSUER], 'routed by the token issuer');
+  const seen = await f.call('customer', undefined, 'GET', phone);
+  assert.equal(seen.status, 200);
+  assert.equal(seen.body.contact.id, f.contactId);
+
+  // only the phone client maps the alias: a Workspace token of that host finds no binding
+  await f.owner.agentWorkSessionLease.update({
+    where: { id: f.lease.leaseId },
+    data: { surface: 'workspace' },
+  });
+  await assert.rejects(bind('alias:agent'));
+  const desktop = await f.call('customer', undefined, 'GET', 'alias:agent');
+  assert.ok([401, 403].includes(desktop.status), `refused, got ${desktop.status}`);
 });
 
 test('#1044 a web chat is linked to a customer through the same work API as a call', async (t) => {

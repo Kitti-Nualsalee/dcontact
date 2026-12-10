@@ -30,6 +30,10 @@ import { CUSTOMER_360_SEARCH_LIMITER, type SharedRateLimiter } from './shared-ra
 import { TenantClientRateLimiter } from './tenant-client-rate-limiter.js';
 import { TenantVoiceCatalogController, TENANT_VOICE_DATABASE } from './tenant-voice-catalog-api.js';
 
+/** the issuer of every fixture token, and the second public host of the same realm (#1115) */
+export const CORE_FIXTURE_ISSUER = 'https://core-idp.test/realms/dcontact';
+export const CORE_FIXTURE_ALIAS_ISSUER = 'https://phone-idp.test/realms/dcontact';
+
 export interface CoreTestBody {
   id: string;
   displayName: string;
@@ -119,12 +123,17 @@ export async function coreFixture(
   const claims = async (
     token: string,
   ): Promise<VerifiedOidcClaims & { iss: string; organization: unknown }> => {
-    const actor = actors.get(token);
+    // `dphone-mobile:<token>` = the same user signed in on D-Phone for Android (#1115);
+    // `alias:` in front = signed in through the second public host of the realm (`CORE_FIXTURE_ALIAS_ISSUER`)
+    const alias = token.startsWith('alias:');
+    const rest = alias ? token.slice('alias:'.length) : token;
+    const mobile = rest.startsWith('dphone-mobile:');
+    const actor = actors.get(mobile ? rest.slice('dphone-mobile:'.length) : rest);
     if (!actor) throw Error('invalid fixture token');
     return {
-      iss: 'https://core-idp.test/realms/dcontact',
+      iss: alias ? CORE_FIXTURE_ALIAS_ISSUER : CORE_FIXTURE_ISSUER,
       sub: actor.id,
-      azp: 'dcontact-console',
+      azp: mobile ? 'dphone-mobile' : 'dcontact-console',
       tenant_id: actor.tenantId,
       tenant_slug: `core-${actor.tenantId}`,
       organization: { [`core-${actor.tenantId}`]: { tenant_id: [actor.tenantId] } },

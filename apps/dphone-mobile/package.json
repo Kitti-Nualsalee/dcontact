@@ -11,7 +11,7 @@
     "start": "expo start --dev-client",
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/agent-api.test.ts src/tasks-api.test.ts src/call-context.test.ts src/callback-time.test.ts src/ice-candidates.test.ts src/lease-link.test.ts src/setup-code.test.ts src/session.test.ts src/palette.test.ts src/preferences.test.ts",
+    "test": "tsx --test src/agent-api.test.ts src/tasks-api.test.ts src/call-context.test.ts src/customer-api.test.ts src/callback-time.test.ts src/ice-candidates.test.ts src/lease-link.test.ts src/setup-code.test.ts src/session.test.ts src/palette.test.ts src/preferences.test.ts",
     "prebuild": "expo prebuild --platform android"
   },
   "dependencies": {

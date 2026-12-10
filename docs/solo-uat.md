@@ -372,7 +372,7 @@ Keycloak ใน Solo ไม่ตั้ง hostname ตายตัวแล้�
 
 Keycloak ของ Solo ถูกตั้งด้วย `scripts/keycloak-solo-hardening.mjs` (ขั้น `app` รันให้): ล็อกบัญชีชั่วคราวเมื่อใส่รหัสผิด 10 ครั้ง ทั้งหน้า login และ password grant และปิด client `dcontact-events-demo`/`-two` ที่ secret อยู่ใน Git การเรียก Keycloak ผ่าน backchannel `http://keycloak:8080` ต้องส่ง `X-Forwarded-Host`/`-Proto`/`-Port` ของ host สาธารณะ (People และ seed ทำแล้ว) ไม่เช่นนั้นลิงก์ในอีเมลและ issuer จะเป็น host ภายใน
 
-ข้อจำกัด: token ที่ออกผ่าน host ของมือถือใช้ Cus360 work auth ไม่ได้ (introspection ไปที่ issuer หลัก) socket ของมือถือจึงได้ `customer.auth: UNAVAILABLE` ไม่กระทบ lease และสาย แอปมือถือยังไม่ใช้ข้อมูลลูกค้า
+ลูกค้าของสายบนมือถือ (#1115): `:8093` เปิดเฉพาะ `GET /api/v1/customer-360/work/<uuid>/customer` ของ Cus360 และ API ตรวจ token ที่ออกผ่าน host ของมือถือกับ Keycloak ภายใน stack (`C360_WORK_KEYCLOAK_BACKCHANNEL_URL` ใน compose) ใต้ host นั้น tenant ต้องมี entitlement `module_dphone_customer: true` ด้วย
 
 QR ตั้งค่ามือถือสำหรับทางนี้ใช้ `api=https://phone.secodev.app` และ `iss=https://phone.secodev.app/auth/realms/dcontact`
 

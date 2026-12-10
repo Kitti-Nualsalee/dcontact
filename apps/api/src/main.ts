@@ -6,6 +6,7 @@ import { startChatEventConsumer, startChatEventRelay } from './internal-chat-eve
 import { INTERNAL_CHAT_DATABASE, InternalChatController } from './internal-chat-api.js';
 import { Customer360WorkController, CUSTOMER_360_WORK_AUTH } from './customer-360-work-api.js';
 import { C360WorkAuthService, KeycloakC360TokenIntrospector } from './customer-360-work-auth.js';
+import { c360WorkIntrospector } from './customer-360-work-introspection.js';
 import { c360WorkReadiness, resolveC360WorkConfig } from './customer-360-work-config.js';
 import {
   CUSTOMER_360_TAG_RUNTIME,
@@ -524,11 +525,7 @@ const c360WorkAuth = c360WorkConfig.configured
   ? new C360WorkAuthService(
       prisma,
       verifier,
-      new KeycloakC360TokenIntrospector({
-        issuer: required('KEYCLOAK_ISSUER'),
-        clientId: c360WorkConfig.clientId,
-        clientSecret: c360WorkConfig.clientSecret,
-      }),
+      c360WorkIntrospector(process.env, c360WorkConfig.clientId, c360WorkConfig.clientSecret),
     )
   : undefined;
 const c360WriteRuntime = createC360WriteRuntime();

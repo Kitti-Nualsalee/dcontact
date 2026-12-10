@@ -77,8 +77,8 @@
 }
 
 # #1121 D-Phone mobile app over the internet through the same tunnel (public host SOLO_PHONE_HOST → http://web:8093).
-# Only what the app uses: the Agent API and its two sockets, the code flow of realm dcontact in Keycloak, and SIP over
-# WSS to FreeSWITCH through nginx on the voice VM. Never Console, Workspace, the Keycloak admin or another realm.
+# Only what the app uses: the Agent API and its two sockets, the customer of the call in hand (read only, #1115),
+# the code flow of realm dcontact in Keycloak, and SIP over WSS to FreeSWITCH through nginx on the voice VM. Never Console, Workspace, the Keycloak admin or another realm.
 # Not published on the host: only the line-tunnel container reaches it inside the compose network
 :8093 {
 	header {
@@ -115,6 +115,21 @@
 			max_size 1MB
 		}
 		# every request comes from cloudflared: key the API rate limiter on the real client, as on :8091
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
+	}
+
+	# #1115: the customer of the Agent's own call, read only (the API also checks the tenant entitlement and the
+	# phone's lease); no other Cus360 route from the internet
+	@callCustomer {
+		method GET
+		path_regexp ^/api/v1/customer-360/work/[0-9a-fA-F-]{36}/customer$
+	}
+	handle @callCustomer {
+		request_body {
+			max_size 1KB
+		}
 		reverse_proxy api:3000 {
 			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
 		}
