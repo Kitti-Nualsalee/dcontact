@@ -67,3 +67,44 @@ test('#1158 opened at #chat: after the agent view is live, chat opens over it wi
   await expect(liveWork).toBeHidden();
   expect(await handle!.evaluate((element) => element.isConnected)).toBe(true);
 });
+
+test('#1158 a Console link switches this window to the supervisor view in place; other origins are ignored', async ({
+  page,
+  context,
+}) => {
+  await context.route('http://localhost:5174/**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Console stub</title>' }),
+  );
+  await page.route('**/api/v1/me/navigation', (route) => route.fulfill({ status: 404 }));
+  await page.route('**/api/v1/workspace/supervisor/snapshot', (route) =>
+    route.fulfill({ json: { sequence: 1, agents: [], queues: [], interactions: [], audit: [] } }),
+  );
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+  await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+  const origin = new URL(page.url()).origin;
+  const link = {
+    type: 'dcontact.live-window.open',
+    href: `${origin}/?authHarness=1&tenant=demo&view=supervisor`,
+  };
+
+  // a page of another origin sends the same message: nothing happens
+  await page.evaluate((data) => window.postMessage(data, window.location.origin), link);
+  await page.waitForTimeout(200);
+  await expect(page).not.toHaveURL(/view=supervisor/);
+
+  // the Console window (its own origin) sends the link
+  const [consoleWindow] = await Promise.all([
+    context.waitForEvent('page'),
+    page.evaluate(() => void window.open('http://localhost:5174/?tenant=demo', 'console-stub')),
+  ]);
+  await consoleWindow.waitForLoadState();
+  await consoleWindow.evaluate(({ data, target }) => window.opener.postMessage(data, target), {
+    data: link,
+    target: origin,
+  });
+  await expect(page).toHaveURL(/view=supervisor/);
+  await expect(page.getByRole('heading', { name: 'Supervisor Workspace' })).toBeVisible();
+  expect(await page.evaluate(() => (window as { sameDocument?: boolean }).sameDocument)).toBe(true);
+});

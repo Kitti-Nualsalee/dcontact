@@ -181,14 +181,16 @@ test('flag off → no rail, and a page not yet moved does not load the shell tok
   expect(brand).toBe('');
 });
 
-test('#1158 clicking the top-bar Workspace link brings the open Workspace window forward without reloading it', async ({
+test('#1158 a top-bar link into the open Workspace window hands it the link without reloading it, and says where it is', async ({
   page,
   context,
 }) => {
   await context.route('http://localhost:5173/**', (route) =>
     route.fulfill({
       contentType: 'text/html',
-      body: '<!doctype html><title>Workspace stub</title>',
+      body:
+        '<!doctype html><title>Workspace stub</title><script>window.received = [];' +
+        "addEventListener('message', (e) => received.push({ origin: e.origin, data: e.data }));</script>",
     }),
   );
   await mockNavigation(page, { status: 200, body: navigation(true) });
@@ -214,10 +216,27 @@ test('#1158 clicking the top-bar Workspace link brings the open Workspace window
     await workspace.click();
     await page.waitForTimeout(300);
   }
+  // the browser may leave that tab behind: Console says where Workspace is
+  // one notice, however often the link is clicked
+  await expect(page.getByText(th('common:shell.liveWindowFocused'))).toHaveCount(1);
+  await expect
+    .poll(() => live.evaluate(() => (window as unknown as { received: unknown[] }).received.length))
+    .toBe(2);
   expect(context.pages()).toHaveLength(2);
   expect(await live.evaluate(() => (window as unknown as { liveState?: string }).liveState)).toBe(
     'kept',
   );
+  // the link goes to Workspace's origin only, and Workspace sees it came from Console
+  const received = await live.evaluate(
+    () => (window as unknown as { received: Array<{ origin: string; data: unknown }> }).received,
+  );
+  expect(received.at(-1)).toEqual({
+    origin: new URL(page.url()).origin,
+    data: {
+      type: 'dcontact.live-window.open',
+      href: 'http://localhost:5173/?tenant=demo',
+    },
+  });
 });
 
 test('Navigation API fails → return to the original page (fail-safe)', async ({ page }) => {

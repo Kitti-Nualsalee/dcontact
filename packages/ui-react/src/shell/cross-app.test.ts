@@ -7,6 +7,9 @@ import {
   externalLinkProps,
   focusOrOpenLiveWindow,
   handleLiveWindowClick,
+  LIVE_WINDOW_FOCUSED_EVENT,
+  LIVE_WINDOW_MESSAGE,
+  liveWindowLinkOf,
 } from './cross-app.js';
 
 function fakeWindow(host: string, name = '', search = '?tenant=demo') {
@@ -68,41 +71,122 @@ test('#1158 a page claims its name for its tenant, replaces a name of the other 
   assert.equal(framed.name, '');
 });
 
-test('#1158 an existing Workspace window is focused, not navigated; a new one is opened at the link', () => {
+test('#1158 an existing Workspace window gets the link as a message for its origin, never a navigation', () => {
   const original = globalThis.window;
   try {
     let focused = 0;
+    const posted: Array<[unknown, string]> = [];
     const existing = {
       focus: () => (focused += 1),
+      postMessage: (data: unknown, origin: string) => posted.push([data, origin]),
       get location(): never {
         throw new Error('cross-origin');
       },
     };
     Object.assign(globalThis, { window: { open: () => existing } });
-    assert.equal(focusOrOpenLiveWindow('https://w.example/?tenant=demo', 'n'), true);
+    assert.equal(
+      focusOrOpenLiveWindow('https://w.example/?view=supervisor&tenant=demo', 'n'),
+      'existing',
+    );
     assert.equal(focused, 1);
+    assert.deepEqual(posted, [
+      [
+        { type: LIVE_WINDOW_MESSAGE, href: 'https://w.example/?view=supervisor&tenant=demo' },
+        'https://w.example',
+      ],
+    ]);
 
-    const blank = { focus: () => undefined, location: { href: 'about:blank' } };
+    const blank = {
+      focus: () => undefined,
+      postMessage: () => assert.fail('a new window is navigated, not messaged'),
+      location: { href: 'about:blank' },
+    };
     Object.assign(globalThis, { window: { open: () => blank } });
-    assert.equal(focusOrOpenLiveWindow('https://w.example/?tenant=demo', 'n'), true);
+    assert.equal(focusOrOpenLiveWindow('https://w.example/?tenant=demo', 'n'), 'opened');
     assert.equal(blank.location.href, 'https://w.example/?tenant=demo');
 
     Object.assign(globalThis, { window: { open: () => null } });
-    assert.equal(focusOrOpenLiveWindow('https://w.example/', 'n'), false);
+    assert.equal(focusOrOpenLiveWindow('https://w.example/', 'n'), 'blocked');
   } finally {
     Object.assign(globalThis, { window: original });
   }
 });
 
+test('#1158 the live window accepts a link only from the other app and only for its own origin', () => {
+  const message = (origin: string, data: unknown) => ({ origin, data });
+  const link = {
+    type: LIVE_WINDOW_MESSAGE,
+    href: 'https://w.example/?view=supervisor&tenant=demo',
+  };
+  const accepted = liveWindowLinkOf(
+    message('https://c.example', link),
+    'https://c.example/',
+    'https://w.example',
+  );
+  assert.equal(accepted?.searchParams.get('view'), 'supervisor');
+  // another origin, no configured Console, another type, a URL of another origin, junk
+  assert.equal(
+    liveWindowLinkOf(
+      message('https://evil.example', link),
+      'https://c.example',
+      'https://w.example',
+    ),
+    undefined,
+  );
+  assert.equal(
+    liveWindowLinkOf(message('https://c.example', link), undefined, 'https://w.example'),
+    undefined,
+  );
+  assert.equal(
+    liveWindowLinkOf(
+      message('https://c.example', { ...link, type: 'other' }),
+      'https://c.example',
+      'https://w.example',
+    ),
+    undefined,
+  );
+  assert.equal(
+    liveWindowLinkOf(
+      message('https://c.example', { ...link, href: 'https://evil.example/' }),
+      'https://c.example',
+      'https://w.example',
+    ),
+    undefined,
+  );
+  assert.equal(
+    liveWindowLinkOf(
+      message('https://c.example', { ...link, href: 'not a url' }),
+      'https://c.example',
+      'https://w.example',
+    ),
+    undefined,
+  );
+  assert.equal(
+    liveWindowLinkOf(message('https://c.example', null), 'https://c.example', 'https://w.example'),
+    undefined,
+  );
+});
+
 test('#1158 only a plain click on a link into a Workspace window is taken over', () => {
   const original = globalThis.window;
   const opened: string[] = [];
+  const dispatched: string[] = [];
+  let existing = false;
   Object.assign(globalThis, {
     window: {
-      open: (_url: string, name: string) => {
+      open: (_url: string, name: string): unknown => {
         opened.push(name);
-        return { focus: () => undefined, location: { href: 'about:blank' } };
+        return existing
+          ? {
+              focus: () => undefined,
+              postMessage: () => undefined,
+              get location(): never {
+                throw new Error('cross-origin');
+              },
+            }
+          : { focus: () => undefined, location: { href: 'about:blank' } };
       },
+      dispatchEvent: (event: Event) => dispatched.push(event.type),
     },
   });
   const workspace = crossAppWindowName('workspace', 'w.example', 'demo');
@@ -128,6 +212,11 @@ test('#1158 only a plain click on a link into a Workspace window is taken over',
     assert.equal(click(crossAppWindowName('console', 'c.example', 'demo')), false);
     assert.equal(click(workspace, { metaKey: true }), false);
     assert.deepEqual(opened, [workspace]);
+    // a new window needs no notice; an existing one may stay behind, so the linking app is told
+    assert.deepEqual(dispatched, []);
+    existing = true;
+    assert.equal(click(workspace), true);
+    assert.deepEqual(dispatched, [LIVE_WINDOW_FOCUSED_EVENT]);
   } finally {
     Object.assign(globalThis, { window: original });
   }

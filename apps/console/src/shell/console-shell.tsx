@@ -7,7 +7,7 @@
  *   html/body — so the old page with the flag off does not change, not even the font
  * - page content (Journeys/Governance) is wrapped without touching its inner layout — moving pages for real is D1.14
  */
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
   ShellFrame,
@@ -20,6 +20,7 @@ import {
   ShellPageNavProvider,
   SubNav,
   areaOf,
+  LIVE_WINDOW_FOCUSED_EVENT,
   ToastRegion,
   toastQueue,
   useShellNavigation,
@@ -177,6 +178,20 @@ export function ConsoleShell({
   });
   const tokensReady = useShellTokens(nav.status === 'ready' || appId === 'home');
   const content = typeof children === 'function' ? children(nav) : children;
+  // #1158: a link into the open Workspace window is handed to it, but browsers do not bring that tab forward;
+  // one notice at a time, however often the link is clicked
+  useEffect(() => {
+    let shown: string | undefined;
+    const notify = () => {
+      if (shown && toastQueue.visibleToasts.some((toast) => toast.key === shown)) return;
+      shown = toastQueue.add(
+        { title: translate('shell.liveWindowFocused'), tone: 'info' },
+        { timeout: 6000 },
+      );
+    };
+    window.addEventListener(LIVE_WINDOW_FOCUSED_EVENT, notify);
+    return () => window.removeEventListener(LIVE_WINDOW_FOCUSED_EVENT, notify);
+  }, [translate]);
 
   if (nav.status === 'legacy' && appId !== 'home') return <>{content}</>;
   if (nav.status === 'loading' || !tokensReady) {
