@@ -97,50 +97,12 @@ async function mockApis(
     history?: Call[];
     denied?: boolean;
     failHistory?: boolean;
-    /** the D-Phone attached to the work session; 'refuse' answers every command REFUSED */
+    /** the D-Phone in the call; 'refuse' answers every command REFUSED */
     device?: 'ok' | 'refuse';
   } = {},
 ) {
-  const commands: { lease: string | undefined; body: Record<string, unknown> }[] = [];
+  const commands: { callId: string | undefined; body: Record<string, unknown> }[] = [];
   let muted = false;
-  await page.route('**/api/v1/workspace/agent/voice-devices**', async (route: Route) => {
-    if (!options.device) return route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } });
-    const request = route.request();
-    if (request.method() === 'POST') {
-      const body = request.postDataJSON() as Record<string, unknown>;
-      commands.push({ lease: request.headers()['x-work-session-lease-id'], body });
-      if (options.device === 'refuse')
-        return route.fulfill({
-          status: 200,
-          json: { commandId: body.commandId, outcome: 'REFUSED' },
-        });
-      muted = body.action === 'mute';
-      return route.fulfill({
-        status: 200,
-        json: { commandId: body.commandId, outcome: 'APPLIED' },
-      });
-    }
-    return route.fulfill({
-      status: 200,
-      json: {
-        leaseId: 'lease-1',
-        attachedDeviceId: 'device-1',
-        simulatorEnabled: false,
-        devices: [
-          {
-            deviceId: 'device-1',
-            kind: 'desktop',
-            label: 'D-Phone macOS',
-            appVersion: '1.0.0',
-            online: true,
-            attached: true,
-            lastSeenAt: new Date().toISOString(),
-            status: { sip: 'REGISTERED', microphone: 'READY', call: 'ACTIVE', muted },
-          },
-        ],
-      },
-    });
-  });
   const calls = (options.history ?? earlier).map((call) => ({
     direction: 'outbound' as const,
     ...call,
@@ -226,6 +188,26 @@ async function mockApis(
       return route.fulfill({ status: 200, json: call });
     }
     return route.fulfill({ status: 200, json: { calls, next: null } });
+  });
+  // registered last so it wins over the calls route: the D-Phone in the call, by Phone call id (no work session)
+  await page.route('**/api/v1/phone/calls/*/microphone', async (route: Route) => {
+    if (!options.device) return route.fulfill({ status: 200, json: { device: null } });
+    const request = route.request();
+    if (request.method() === 'POST') {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      commands.push({ callId: new URL(request.url()).pathname.split('/')[5], body });
+      if (options.device === 'refuse')
+        return route.fulfill({
+          status: 200,
+          json: { commandId: body.commandId, outcome: 'REFUSED' },
+        });
+      muted = body.muted === true;
+      return route.fulfill({
+        status: 200,
+        json: { commandId: body.commandId, outcome: 'APPLIED' },
+      });
+    }
+    return route.fulfill({ status: 200, json: { device: { deviceId: 'device-1', muted } } });
   });
   return {
     dialled,
@@ -460,10 +442,7 @@ test('#1112 step 3: mute and unmute the D-Phone from the call card', async ({ pa
   await expect(page.locator('.phone-current .phone-actions button').first()).toHaveText(
     th('workspace:phone.hangup'),
   );
-  expect(api.commands[0]).toMatchObject({
-    lease: 'lease-1',
-    body: { action: 'mute', phoneCallId: 'c-new-1' },
-  });
+  expect(api.commands[0]).toMatchObject({ callId: 'c-new-1', body: { muted: true } });
   await evidence(page, 'phone-muted-1440-th');
   const axe = await new AxeBuilder({ page }).include('.phone').analyze();
   expect(axe.violations.map((v) => v.id)).toEqual([]);
@@ -471,7 +450,7 @@ test('#1112 step 3: mute and unmute the D-Phone from the call card', async ({ pa
   await unmute.click();
   await expect(page.getByRole('button', { name: th('workspace:phone.mute') })).toBeVisible();
   await expect(status).not.toContainText(th('workspace:phone.muted'));
-  expect(api.commands[1]?.body).toMatchObject({ action: 'unmute', phoneCallId: 'c-new-1' });
+  expect(api.commands[1]).toMatchObject({ callId: 'c-new-1', body: { muted: false } });
 });
 
 test('#1112 step 3: a mute the D-Phone refuses says so; without a D-Phone there is no mute button', async ({

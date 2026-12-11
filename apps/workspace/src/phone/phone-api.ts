@@ -64,10 +64,9 @@ export class PhoneApiError extends Error {
   }
 }
 
-/** the D-Phone that takes the user's calls now, as far as the mute button needs it */
+/** the D-Phone in the user's Phone call, as far as the mute button needs it */
 export interface PhoneDevice {
-  /** the work session the D-Phone is attached to; commands carry it */
-  leaseId: string;
+  deviceId: string;
   muted: boolean;
 }
 
@@ -94,39 +93,28 @@ export function phoneApi(baseUrl: string, accessToken: () => string | undefined)
   }
   const request = <T>(path: string, init: { method?: string; body?: object } = {}) =>
     send<T>(`/api/v1/phone/${path}`, init);
-  const DEVICES = '/api/v1/workspace/agent/voice-devices';
   return {
     /**
-     * the attached D-Phone of the user's work session (Device Hub, ADR-039); null when there is none, the Hub is off,
-     * or the user has no work session (the mute button is then not offered: the D-Phone still mutes)
+     * the user's D-Phone in this Phone call (Device Hub, ADR-039), with or without a work session; null when no
+     * D-Phone reports the call or the Hub is off (the mute button is then not offered: the D-Phone still mutes)
      */
-    async device(): Promise<PhoneDevice | null> {
+    async device(callId: string): Promise<PhoneDevice | null> {
       try {
-        const list = await send<{
-          leaseId: string | null;
-          attachedDeviceId: string | null;
-          devices: { deviceId: string; status: { muted: boolean } | null }[];
-        }>(DEVICES);
-        const attached = list.devices.find((device) => device.deviceId === list.attachedDeviceId);
-        return list.leaseId && attached
-          ? { leaseId: list.leaseId, muted: attached.status?.muted ?? false }
-          : null;
+        const { device } = await request<{ device: PhoneDevice | null }>(
+          `calls/${encodeURIComponent(callId)}/microphone`,
+        );
+        return device;
       } catch (error) {
         if (error instanceof PhoneApiError && [403, 404].includes(error.status)) return null;
         throw error;
       }
     },
     /** mutes or unmutes the D-Phone in this Phone call */
-    mute: (device: PhoneDevice, callId: string, muted: boolean) =>
-      send<{ outcome: PhoneDeviceCommandOutcome }>(`${DEVICES}/commands`, {
-        method: 'POST',
-        headers: { 'x-work-session-lease-id': device.leaseId },
-        body: {
-          commandId: crypto.randomUUID(),
-          action: muted ? 'mute' : 'unmute',
-          phoneCallId: callId,
-        },
-      }),
+    mute: (callId: string, muted: boolean) =>
+      request<{ outcome: PhoneDeviceCommandOutcome }>(
+        `calls/${encodeURIComponent(callId)}/microphone`,
+        { method: 'POST', body: { commandId: crypto.randomUUID(), muted } },
+      ),
     dial: (number: string, clientRequestId: string) =>
       request<PhoneDialResult>('calls', { method: 'POST', body: { number, clientRequestId } }),
     call: (callId: string) => request<PhoneCall>(`calls/${encodeURIComponent(callId)}`),
