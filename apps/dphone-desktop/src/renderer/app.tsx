@@ -189,6 +189,7 @@ function Home(props: {
     state === 'CONNECTING' ||
     state === 'NOT_ATTACHED' ||
     state === 'PHONE_LINE' ||
+    state === 'NO_PHONE_LINE' ||
     state === 'SIP_FAILED' ||
     state === 'READY'
   ) {

@@ -65,6 +65,8 @@ export interface DeviceSnapshot {
   microphone: DeviceMicrophoneState;
   call: DeviceCallState;
   muted: boolean;
+  /** #1112: the Hub gave this device the user's Phone line (the user has `phone.use` and the tenant has Phone) */
+  phoneLine?: boolean;
 }
 
 export interface DeviceClientOptions {
@@ -178,7 +180,7 @@ export class DeviceClient {
   }
 
   snapshot(): DeviceSnapshot {
-    return { ...this.state };
+    return { ...this.state, phoneLine: this.phoneLine };
   }
 
   /** connects to the Hub; called after sign-in and when the user retries */
@@ -399,10 +401,11 @@ export class DeviceClient {
         this.attempt = 0;
         this.authRetried = false;
         if (message.deviceId !== this.state.deviceId) this.options.onDeviceId?.(message.deviceId);
+        // before the update, so the ONLINE snapshot already says whether there is a Phone line
+        this.phoneLine = message.phoneLine === true;
         this.update({ connection: 'ONLINE', deviceId: message.deviceId, stopReason: undefined });
         this.startHeartbeat(message.heartbeatIntervalMs);
         this.sendStatus();
-        this.phoneLine = message.phoneLine === true;
         this.hubTakesPushToken = (message.protocol?.minor ?? 0) >= 3;
         this.sendPushToken();
         this.attach(message.attachedLeaseId);

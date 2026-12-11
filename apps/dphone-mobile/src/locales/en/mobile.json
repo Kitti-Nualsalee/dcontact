@@ -1,7 +1,7 @@
 {
   "app": {
     "title": "D-Phone",
-    "subtitle": "The phone for D-Contact agents",
+    "subtitle": "The D-Contact phone",
     "keepOpen": "Keep the app open while you wait for calls. If you leave the app with no call, D-Phone stops taking calls until you open it again.",
     "loading": "Loading",
     "keepOpenWake": "Customer work needs the app open. A call to your Phone number brings the app up by itself."
@@ -49,7 +49,7 @@
     "stop": {
       "SIGNED_OUT": "Not signed in",
       "AUTH": "Your sign-in expired. Sign in again to keep taking calls.",
-      "FORBIDDEN": "This account has no agent role, so it can't take calls with D-Phone. Contact your administrator.",
+      "FORBIDDEN": "This account can't take calls with D-Phone yet. Contact your administrator.",
       "REVOKED": "This device was revoked. Register it as a new device to keep using it.",
       "REPLACED": "This device connected from somewhere else. Select Connect again to use it here.",
       "UNSUPPORTED": "This D-Phone version is too old. Install the new version from your administrator."
@@ -126,10 +126,10 @@
     "theme": "Theme",
     "themes": {
       "dark": "Dark blue",
-      "light": "Blue and white"
+      "light": "Blue on white"
     },
     "device": "Device and account",
-    "deviceName": "Name in Workspace",
+    "deviceName": "This device's name",
     "server": "Server",
     "signInHost": "Sign-in page",
     "clearHistory": "Clear call history on this phone",
@@ -173,6 +173,7 @@
     "phoneLine": "Ready for Phone calls",
     "phoneLineHint": "Calls to your Phone number ring this phone while the app is open. For customer work, start work above.",
     "phoneLineHintOnly": "Calls to your Phone number ring this phone while the app is open.",
+    "noPhoneLine": "Your organization has not turned on a Phone number for this account. Contact your administrator.",
     "phoneLineWakeHint": "Calls to your Phone number ring this phone even when the app is closed. For customer work, start work above.",
     "phoneLineWakeHintOnly": "Calls to your Phone number ring this phone even when the app is closed."
   },

@@ -59,6 +59,8 @@ export function HomeTab(props: {
   workingHere?: boolean;
   /** an Agent can take customer work here; a Phone-only user (#1112) has the Phone line alone */
   agent: boolean;
+  /** known not to be an Agent: the Phone line is all this phone can have */
+  phoneOnly?: boolean;
   /** #1112: a Phone call push can wake this phone, so the app need not stay open for Phone calls */
   wakeable?: boolean;
   snapshot: DeviceSnapshot;
@@ -71,11 +73,18 @@ export function HomeTab(props: {
   const { snapshot, actions } = props;
   const state = readiness(snapshot);
   // a Phone-only user is never selected for customer work: what is missing is the line itself
+  const noLine =
+    !state.ready &&
+    props.phoneOnly === true &&
+    snapshot.connection === 'ONLINE' &&
+    snapshot.phoneLine === false;
   const reason = state.ready
     ? undefined
-    : !props.agent && state.reason === 'attach.notAttached'
-      ? `sip.${snapshot.sip}`
-      : state.reason;
+    : noLine
+      ? 'home.noPhoneLine'
+      : !props.agent && state.reason === 'attach.notAttached'
+        ? `sip.${snapshot.sip}`
+        : state.reason;
   const stats = todayStats(props.log, Date.now());
 
   const connectionTone: Tone =
@@ -90,6 +99,14 @@ export function HomeTab(props: {
           : 'idle';
   const micTone: Tone =
     snapshot.microphone === 'READY' ? 'ok' : snapshot.microphone === 'UNKNOWN' ? 'idle' : 'bad';
+  // the hero dot says how serious the one thing in the way is, in the same colour as its own line
+  const heroTone: Tone =
+    connectionTone === 'bad' ||
+    micTone === 'bad' ||
+    noLine ||
+    (sipTone === 'bad' && reason?.startsWith('sip.'))
+      ? 'bad'
+      : 'warn';
 
   // with push a Phone-only user need not keep the app open; customer work still does
   const footer = props.wakeable
@@ -111,7 +128,7 @@ export function HomeTab(props: {
           backgroundColor: state.ready ? c.readyBg : c.surface,
         }}
       >
-        <Dot tone={state.ready ? 'ok' : 'warn'} size={14} />
+        <Dot tone={state.ready ? 'ok' : heroTone} size={14} />
         <View style={{ flex: 1, gap: 2 }}>
           <Text
             style={{
