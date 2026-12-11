@@ -298,6 +298,15 @@ export function AuthenticatedWorkspace({
   );
   // a forbidden switch after the agent view is live keeps the live work on screen instead of a card
   const view = resolvedView === 'forbidden' && agentVisited.current ? 'agent' : resolvedView;
+  // #1158 U2: the URL must not keep saying "supervisor" while the agent's work is on screen
+  if (resolvedView === 'forbidden' && view === 'agent')
+    window.history.replaceState(
+      window.history.state,
+      '',
+      workspaceRouteUrl(new URL(window.location.href), { view: 'agent' }),
+    );
+  if (resolvedView === 'forbidden' && view === 'agent')
+    queueMicrotask(() => window.dispatchEvent(new PopStateEvent('popstate')));
   if (view === 'forbidden') {
     return (
       <AuthStatus
@@ -305,9 +314,10 @@ export function AuthenticatedWorkspace({
         detail={t('auth.supervisorForbidden.detail')}
         actionLabel={t('auth.supervisorForbidden.action')}
         onAction={() => {
-          const url = new URL(window.location.href);
-          url.searchParams.delete('view');
-          window.location.assign(url);
+          // #1158 U2: a `#/team/...` route also means the supervisor view, so go to the agent route
+          window.location.assign(
+            workspaceRouteUrl(new URL(window.location.href), { view: 'agent' }),
+          );
         }}
       />
     );

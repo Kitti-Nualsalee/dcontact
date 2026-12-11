@@ -149,6 +149,7 @@ export function WorkspaceShell({
     apiBaseUrl,
     accessToken,
     currentHost: 'workspace',
+    acceptsShellV3: true,
     hostOrigins: hostOrigins(),
     tenantAlias,
     translate,
@@ -263,6 +264,7 @@ export function WorkspaceShell({
         return true;
       }
       const route = parseWorkspaceRoute(destination);
+      setMoreOpen(false);
       navigateWorkspaceRoute(
         route.panel ? { view: parseWorkspaceRoute(current).view, panel: route.panel } : route,
       );

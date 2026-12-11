@@ -414,6 +414,19 @@ function AgentWorkspace({
     }
     setChosenListTab(tab);
   };
+  // the list follows new work by itself, but a menu page the user opened (or reloaded on) stays:
+  // only work that arrives after the first one this page saw takes the Agent back to the list
+  const seenWork = useRef<string | undefined>(undefined);
+  const showListFor = (workId: string | undefined) => {
+    setChosenListTab('open');
+    if (!v3 || !workId) return;
+    const first = seenWork.current === undefined;
+    const arrived = !first && seenWork.current !== workId;
+    seenWork.current = workId;
+    if (!arrived) return;
+    const here = parseWorkspaceRoute(new URL(window.location.href));
+    if (here.view === 'agent' && isMenuPage(here.page)) navigateWorkspaceRoute({ view: 'agent' });
+  };
   const [selection, setSelection] = useState<Selection>('current');
   const listWidth = usePaneWidth('dcontact.workspace.listWidth', 260, 200, 360);
   const inspectorWidth = usePaneWidth('dcontact.workspace.inspectorWidth', 340, 280, 480);
@@ -658,7 +671,7 @@ function AgentWorkspace({
     const tab = detailFocus.split(':')[0] as InspectorTab;
     setInspectorTab(tab);
     setSelection('current');
-    setListTab('open');
+    showListFor(tab === 'readiness' ? undefined : detailFocus.split(':').pop());
     if (tab === 'wrapup' || tab === 'readiness') setInspectorOpen(true);
     if (tab === 'details') setMainTab('customer');
   }, [detailFocus]);
@@ -704,7 +717,7 @@ function AgentWorkspace({
       setInspectorTab('wrapup');
       setInspectorOpen(true);
     }
-    setListTab('open');
+    showListFor(chatRoomKey.split(':')[0]);
   }, [chatRoomKey]);
   // Alt+Up / Alt+Down move between rooms and Alt+Shift+A accepts the newest offer, also while typing
   useEffect(() => {
@@ -2449,7 +2462,7 @@ function AgentWorkspace({
       aria-labelledby="aw-work-title"
       style={{ '--aw-pane-width': `${listWidth.value}px` } as CSSProperties}
     >
-      <h2 id="aw-work-title" className="aw-v3-pane-title">
+      <h2 id="aw-work-title" className="aw-v3-pane-title" tabIndex={v3Page ? -1 : undefined}>
         {v3Page ? menuPageLabel[v3Page] : t('layout.work')}
       </h2>
       {v3Page ? (
@@ -2644,20 +2657,22 @@ function AgentWorkspace({
 
   // #1158 U2 (v3): the menu lists the pages this agent has; due callbacks show as a count
   const { setWorkPages } = shellSlots;
-  const workPagesKey = v3
+  const workPages = v3
     ? (['callbacks', 'preview', 'shifts'] as const)
         .filter((page) => menuPages[page] !== null)
-        .map((page) => `${page}:${page === 'callbacks' ? callbacksDue : 0}:${menuPageLabel[page]}`)
-        .join('|')
-    : '';
+        .map((page) => ({
+          id: page,
+          label: menuPageLabel[page],
+          ...(page === 'callbacks' && callbacksDue > 0 ? { count: callbacksDue } : {}),
+        }))
+    : [];
+  const workPagesLatest = useRef(workPages);
+  workPagesLatest.current = workPages;
+  // the key only says when to publish again; the pages themselves are read as they are
+  const workPagesKey = JSON.stringify(workPages);
   useEffect(() => {
-    if (!workPagesKey) return;
-    setWorkPages(
-      workPagesKey.split('|').map((entry) => {
-        const [id, count, label] = entry.split(':') as [MenuPage, string, string];
-        return { id, label, ...(Number(count) > 0 ? { count: Number(count) } : {}) };
-      }),
-    );
+    if (workPagesLatest.current.length === 0) return;
+    setWorkPages(workPagesLatest.current);
     return () => setWorkPages([]);
   }, [workPagesKey, setWorkPages]);
 
@@ -3046,7 +3061,7 @@ function AgentWorkspace({
                 requestAnimationFrame(() =>
                   document
                     .querySelector<HTMLElement>(
-                      '.aw-v3-list-tabs [role="tab"][aria-selected="true"]',
+                      v3 ? '#aw-work-title' : '.aw-v3-list-tabs [role="tab"][aria-selected="true"]',
                     )
                     ?.focus(),
                 );

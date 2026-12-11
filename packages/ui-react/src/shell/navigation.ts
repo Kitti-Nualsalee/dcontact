@@ -229,6 +229,11 @@ export interface ShellNavigationOptions {
   hostOrigins: Partial<Record<HostApp, string>>;
   tenantAlias?: string;
   translate: (key: string) => string;
+  /**
+   * #1158 U2: `ui.shell.v3` is the Workspace shell — only Workspace passes true;
+   * elsewhere (Console) v3 alone leaves the old screen and v2 decides as before
+   */
+  acceptsShellV3?: boolean;
   /** called when saving pins fails (the screen has already reverted to the previous value) */
   onPinError?: (error: unknown) => void;
   fetch?: typeof fetch;
@@ -295,7 +300,15 @@ export function useShellNavigation(options: ShellNavigationOptions): ShellNaviga
       .then(
         (body) =>
           active &&
-          setDecision((d) => (d === 'pending' ? (shellVersionOf(body.features) ?? 'legacy') : d)),
+          setDecision((d) =>
+            d === 'pending'
+              ? (shellVersionOf(
+                  optionsRef.current.acceptsShellV3
+                    ? body.features
+                    : { shellV2: body.features?.shellV2 === true },
+                ) ?? 'legacy')
+              : d,
+          ),
       )
       .catch(() => active && setDecision((d) => (d === 'pending' ? 'legacy' : d)));
     return () => {

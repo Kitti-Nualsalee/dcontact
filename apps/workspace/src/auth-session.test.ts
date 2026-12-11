@@ -162,3 +162,15 @@ test('#1158 the silent-restore mark keeps a same-origin page once, so the next l
   rememberSilentRestore(storage, '//evil.example/');
   assert.equal(consumeSilentRestore(storage), undefined);
 });
+
+test('#1158 U2: a #/team route without ?view= still needs the supervisor role', () => {
+  const teamRoute = new URL('https://workspace.example/?tenant=demo#/team/live');
+  assert.equal(
+    resolveAuthorizedWorkspaceView(teamRoute, { realm_access: { roles: ['agent'] } }),
+    'forbidden',
+  );
+  assert.equal(
+    resolveAuthorizedWorkspaceView(teamRoute, { realm_access: { roles: ['supervisor'] } }),
+    'supervisor',
+  );
+});

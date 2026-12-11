@@ -275,6 +275,12 @@ test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits
     'false',
   );
 
+  // a reload on the page keeps the page, even while the call in hand loads
+  await page.goto('/?tenant=demo#/work/callbacks');
+  await expect(page.getByText('Customer cb-1')).toBeVisible();
+  await expect(page).toHaveURL(/#\/work\/callbacks$/);
+  await page.goto('/?tenant=demo');
+
   await callbacksItem.click();
   await expect(page).toHaveURL(/\?tenant=demo#\/work\/callbacks$/);
   await expect(
