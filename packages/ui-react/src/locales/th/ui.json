@@ -29,7 +29,9 @@
     "languageNames": {
       "th": "ไทย",
       "en": "English"
-    }
+    },
+    "collapseMenu": "พับเมนู",
+    "expandMenu": "ขยายเมนู"
   },
   "launcher": {
     "title": "แอป D-Contact",

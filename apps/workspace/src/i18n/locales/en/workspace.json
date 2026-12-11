@@ -1102,5 +1102,9 @@
       "incoming": "Incoming call from {{number}}. Answer on your D-Phone or decline here.",
       "incomingWithheld": "Incoming call, number withheld. Answer on your D-Phone or decline here."
     }
+  },
+  "shellV3": {
+    "workInHand": "Work in progress in the workspace",
+    "backToWork": "Back to work"
   }
 }

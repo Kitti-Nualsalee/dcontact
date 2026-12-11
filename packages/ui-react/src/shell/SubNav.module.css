@@ -11,8 +11,87 @@
 
 .header {
   display: flex;
-  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--dc-space-3);
   padding: 0 var(--dc-space-4) var(--dc-space-2);
+}
+
+.heading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* #1158 U2: fold button of the tier-2 menu */
+.fold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--dc-row-subnav);
+  height: var(--dc-row-subnav);
+  padding: 0;
+  border: 0;
+  border-radius: var(--dc-radius-md);
+  background: transparent;
+  color: var(--dc-text-secondary);
+  cursor: pointer;
+}
+
+.fold:hover {
+  background: var(--dc-surface-sunken);
+  color: var(--dc-text-primary);
+}
+
+.fold:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+}
+
+.footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dc-space-3);
+  margin-top: auto;
+  padding-top: var(--dc-space-5);
+  border-top: 1px solid var(--dc-border-subtle);
+}
+
+/* folded: icons only, the labels stay for screen readers */
+.subNav[data-collapsed='true'] {
+  width: calc(var(--dc-row-subnav) + 2 * var(--dc-space-4));
+  padding-inline: var(--dc-space-2);
+}
+
+.subNav[data-collapsed='true'] .header {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.subNav[data-collapsed='true'] .heading,
+.subNav[data-collapsed='true'] .sectionLabel,
+.subNav[data-collapsed='true'] .count {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.subNav[data-collapsed='true'] .item {
+  justify-content: center;
+  padding: 0;
+}
+
+.subNav[data-collapsed='true'] .itemLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .eyebrow {
