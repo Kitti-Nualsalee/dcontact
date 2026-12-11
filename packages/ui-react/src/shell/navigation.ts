@@ -3,7 +3,7 @@
  *
  * - the app list comes from the server (already filtered by role/plan) — the shell does not hide or guess permissions itself
  * - cross-host-app links use only the registry path + tenant alias (no PII in URLs)
- * - `shellEnabled` (flag `ui.shell.v2`) is decided **once per page load** — the shell is never switched mid-session
+ * - `shellEnabled` (flag `ui.shell.v2`, or `ui.shell.v3` for the single Workspace shell of #1158) is decided **once per page load** — the shell is never switched mid-session
  *   because a remounted Workspace would drop the call and WS (ADR-026); a failed call = the old shell (fail-safe)
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -25,9 +25,23 @@ export interface NavigationResponseV1 {
       items: { appId: string; pages?: { id: string; labelKey: string; path: string }[] }[];
     }[];
   }[];
+  /** #1158 U2: rail buttons of the Workspace shell `ui.shell.v3` — an older API does not send them */
+  workspaceRail?: { id: string; labelKey: string; items: { appId: string }[] }[];
   pins: { appIds: string[]; source: 'USER' | 'TENANT' | 'SYSTEM'; revision: number };
   limits: { maxPins: number };
-  features: { shellV2: boolean };
+  /** `shellV3` is missing from an older API = off */
+  features: { shellV2: boolean; shellV3?: boolean };
+}
+
+export type ShellVersion = 'v2' | 'v3';
+
+/** the shell this page load uses — v3 wins when both flags are on; `null` = the old screen */
+export function shellVersionOf(
+  features: NavigationResponseV1['features'] | undefined,
+): ShellVersion | null {
+  if (features?.shellV3 === true) return 'v3';
+  if (features?.shellV2 === true) return 'v2';
+  return null;
 }
 
 export interface AppHrefInput {
@@ -65,7 +79,7 @@ export function toShellModel(
     tenantAlias?: string;
     translate: (key: string) => string;
   },
-): { apps: ShellApp[]; groups: ShellGroup[]; areas: ShellArea[] } {
+): { apps: ShellApp[]; groups: ShellGroup[]; areas: ShellArea[]; rail: ShellArea[] } {
   // an app with an unknown origin (deployment not configured) is dropped from the shell instead of guessing a URL
   const apps = response.apps.flatMap((app) => {
     const href = buildAppHref({
@@ -94,8 +108,39 @@ export function toShellModel(
       id: group.id,
       label: options.translate(group.labelKey),
     })),
-    areas: toShellAreas(response, apps, options),
+    areas: toShellAreas(response.areas ?? [], response.apps, apps, options),
+    rail: toShellAreas(railAreas(response), response.apps, apps, options),
   };
+}
+
+type NavigationAreaV1 = NonNullable<NavigationResponseV1['areas']>[number];
+
+/**
+ * #1158 U2: each rail button becomes an area with a single section (its tier-2 menu);
+ * sub-pages are the ones `areas` already sends for the same app
+ */
+function railAreas(response: NavigationResponseV1): NavigationAreaV1[] {
+  const pagesOf = new Map(
+    (response.areas ?? []).flatMap((area) =>
+      area.sections.flatMap((section) =>
+        section.items.flatMap((item) => (item.pages ? [[item.appId, item.pages] as const] : [])),
+      ),
+    ),
+  );
+  return (response.workspaceRail ?? []).map((button) => ({
+    id: button.id,
+    labelKey: button.labelKey,
+    sections: [
+      {
+        id: button.id,
+        labelKey: button.labelKey,
+        items: button.items.map((item) => {
+          const pages = pagesOf.get(item.appId);
+          return pages ? { appId: item.appId, pages } : { appId: item.appId };
+        }),
+      },
+    ],
+  }));
 }
 
 /**
@@ -103,7 +148,8 @@ export function toShellModel(
  * (the rail has no button that goes nowhere); the area `href` = the first remaining item
  */
 function toShellAreas(
-  response: NavigationResponseV1,
+  areas: readonly NavigationAreaV1[],
+  responseApps: NavigationResponseV1['apps'],
   apps: readonly ShellApp[],
   options: {
     currentHost: HostApp;
@@ -114,8 +160,8 @@ function toShellAreas(
 ): ShellArea[] {
   const { translate } = options;
   const byId = new Map(apps.map((app) => [app.id, app]));
-  const hostOf = new Map(response.apps.map((app) => [app.id, app.hostApp]));
-  return (response.areas ?? []).flatMap((area) => {
+  const hostOf = new Map(responseApps.map((app) => [app.id, app.hostApp]));
+  return areas.flatMap((area) => {
     const sections = area.sections.flatMap((section) => {
       const items = section.items.flatMap((item) => {
         const app = byId.get(item.appId);
@@ -197,6 +243,10 @@ export type ShellNavigationState =
       groups: ShellGroup[];
       /** #651: work areas on the rail; empty = an older API → the rail uses the old app pins */
       areas: ShellArea[];
+      /** #1158 U2: which shell this page load uses — fixed for the whole load like the decision itself */
+      version: ShellVersion;
+      /** #1158 U2: rail buttons of the v3 Workspace shell (one section each = the tier-2 menu); empty on v2 */
+      rail: ShellArea[];
       pinnedIds: string[];
       maxPins: number;
       togglePin: (appId: string) => void;
@@ -216,7 +266,7 @@ export function useShellNavigation(options: ShellNavigationOptions): ShellNaviga
     },
     [],
   );
-  const [decision, setDecision] = useState<'pending' | 'shell' | 'legacy'>('pending');
+  const [decision, setDecision] = useState<'pending' | ShellVersion | 'legacy'>('pending');
 
   const request = useCallback(async (path: string, init?: RequestInit) => {
     const { apiBaseUrl, accessToken, fetch: fetcher = fetch } = optionsRef.current;
@@ -245,7 +295,7 @@ export function useShellNavigation(options: ShellNavigationOptions): ShellNaviga
       .then(
         (body) =>
           active &&
-          setDecision((d) => (d === 'pending' ? (body.features?.shellV2 ? 'shell' : 'legacy') : d)),
+          setDecision((d) => (d === 'pending' ? (shellVersionOf(body.features) ?? 'legacy') : d)),
       )
       .catch(() => active && setDecision((d) => (d === 'pending' ? 'legacy' : d)));
     return () => {
@@ -331,13 +381,15 @@ export function useShellNavigation(options: ShellNavigationOptions): ShellNaviga
       ...(response ? { apps: toShellModel(response, options).apps } : {}),
     };
   }
-  const { apps, groups, areas } = toShellModel(response, options);
+  const { apps, groups, areas, rail } = toShellModel(response, options);
   const visible = new Set(apps.map((app) => app.id));
   return {
     status: 'ready',
     apps,
     groups,
     areas,
+    version: decision,
+    rail: decision === 'v3' ? rail : [],
     pinnedIds: response.pins.appIds.filter((id) => visible.has(id)),
     maxPins: response.limits.maxPins,
     togglePin,

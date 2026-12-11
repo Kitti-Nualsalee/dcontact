@@ -11,6 +11,8 @@ import { withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db'
 
 export const TENANT_UI_FLAGS = [
   'ui.shell.v2',
+  // #1158 U2 (ADR-041): the single Workspace shell — rail of five buttons + tier-2 menu
+  'ui.shell.v3',
   // #583: `workSession.lease.enforced` was removed — the work-session lease is enforced for every tenant (the old row in the DB has no effect)
   // E1.11 (#485): allows embedding dphone in the customer's system (also needs an allowlist + entitlement)
   'dphone.embed.enabled',

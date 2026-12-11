@@ -71,8 +71,20 @@ test('a platform operator turns ui.shell.v2 on/off with audit and must confirm g
     { tenantId, flagKey: 'ui.shell.v2', enabled: false, previous: true },
   );
 
+  // #1158: ui.shell.v3 passes the DB check constraint and is audited like v2
+  assert.deepEqual(
+    await setTenantUiFlag(platform, {
+      ...base,
+      flagKey: 'ui.shell.v3',
+      enabled: true,
+      voicePilotAcknowledged: true,
+      reason: 'U2 trial',
+    }),
+    { tenantId, flagKey: 'ui.shell.v3', enabled: true, previous: false },
+  );
+
   const audit = await owner.tenantUiFlagAuditEvent.findMany({
-    where: { tenantId },
+    where: { tenantId, flagKey: 'ui.shell.v2' },
     orderBy: { createdAt: 'asc' },
     select: { enabled: true, reason: true, actor: true },
   });

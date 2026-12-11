@@ -48,10 +48,12 @@ export {
 } from './user.js';
 export {
   buildAppHref,
+  shellVersionOf,
   toShellModel,
   useShellNavigation,
   type HostApp,
   type NavigationResponseV1,
+  type ShellVersion,
   type ShellNavigationOptions,
   type ShellNavigationState,
 } from './navigation.js';

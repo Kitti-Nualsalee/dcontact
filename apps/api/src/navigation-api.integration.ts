@@ -332,7 +332,16 @@ test('different roles and plans get different lists, and an invisible app is not
     revision: 0,
   });
   assert.deepEqual(legacyAdmin.json.limits, { maxPins: 15 });
-  assert.deepEqual(legacyAdmin.json.features, { shellV2: false }, 'the flag is off by default');
+  assert.deepEqual(
+    legacyAdmin.json.features,
+    { shellV2: false, shellV3: false },
+    'the flags are off by default',
+  );
+  assert.deepEqual(
+    legacyAdmin.json.workspaceRail.map((button: { id: string }) => button.id),
+    ['work', 'team', 'more'],
+    'the rail places only visible apps; home has no button',
+  );
 });
 
 test('ui.shell.v2 belongs to the tenant: enabling it for one tenant does not affect another and the app cannot write the flag itself', async (t) => {
@@ -347,8 +356,33 @@ test('ui.shell.v2 belongs to the tenant: enabling it for one tenant does not aff
     },
   });
 
-  assert.deepEqual((await navigation('journey-agent')).json.features, { shellV2: true });
-  assert.deepEqual((await navigation('legacy-admin')).json.features, { shellV2: false });
+  assert.deepEqual((await navigation('journey-agent')).json.features, {
+    shellV2: true,
+    shellV3: false,
+  });
+  assert.deepEqual((await navigation('legacy-admin')).json.features, {
+    shellV2: false,
+    shellV3: false,
+  });
+
+  // #1158: ui.shell.v3 is a separate row of the same table — v2 stays as it was
+  await owner.tenantUiFlag.create({
+    data: {
+      tenantId: tenants.journeyPlan,
+      flagKey: 'ui.shell.v3',
+      enabled: true,
+      reason: '#1158 test',
+      updatedByActor: 'test',
+    },
+  });
+  assert.deepEqual((await navigation('journey-agent')).json.features, {
+    shellV2: true,
+    shellV3: true,
+  });
+  assert.deepEqual((await navigation('legacy-admin')).json.features, {
+    shellV2: false,
+    shellV3: false,
+  });
 
   await assert.rejects(
     withTenantDatabaseTransaction(application, tenants.legacy, (tx) =>
