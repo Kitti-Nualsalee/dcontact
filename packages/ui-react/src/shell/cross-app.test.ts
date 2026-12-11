@@ -6,10 +6,13 @@ import {
   crossAppWindowName,
   externalLinkProps,
   focusOrOpenLiveWindow,
+  handleLiveWindowAck,
   handleLiveWindowClick,
+  LIVE_WINDOW_ACK,
   LIVE_WINDOW_FOCUSED_EVENT,
   LIVE_WINDOW_MESSAGE,
   liveWindowLinkOf,
+  originOf,
 } from './cross-app.js';
 
 function fakeWindow(host: string, name = '', search = '?tenant=demo') {
@@ -120,7 +123,7 @@ test('#1158 the live window accepts a link only from the other app and only for 
   };
   const accepted = liveWindowLinkOf(
     message('https://c.example', link),
-    'https://c.example/',
+    originOf('https://c.example/'),
     'https://w.example',
   );
   assert.equal(accepted?.searchParams.get('view'), 'supervisor');
@@ -165,6 +168,9 @@ test('#1158 the live window accepts a link only from the other app and only for 
     liveWindowLinkOf(message('https://c.example', null), 'https://c.example', 'https://w.example'),
     undefined,
   );
+  // a Console URL that is missing or not a URL accepts nothing
+  assert.equal(originOf(undefined), undefined);
+  assert.equal(originOf('console.example'), undefined);
 });
 
 test('#1158 only a plain click on a link into a Workspace window is taken over', () => {
@@ -212,10 +218,16 @@ test('#1158 only a plain click on a link into a Workspace window is taken over',
     assert.equal(click(crossAppWindowName('console', 'c.example', 'demo')), false);
     assert.equal(click(workspace, { metaKey: true }), false);
     assert.deepEqual(opened, [workspace]);
-    // a new window needs no notice; an existing one may stay behind, so the linking app is told
-    assert.deepEqual(dispatched, []);
     existing = true;
     assert.equal(click(workspace), true);
+    // the user is told only after Workspace answers, and only from the origin the link went to, once
+    const ack = (origin: string, type = LIVE_WINDOW_ACK) =>
+      handleLiveWindowAck({ origin, data: { type, handled: true } });
+    ack('https://evil.example');
+    ack('https://w.example', 'other');
+    assert.deepEqual(dispatched, []);
+    ack('https://w.example');
+    ack('https://w.example');
     assert.deepEqual(dispatched, [LIVE_WINDOW_FOCUSED_EVENT]);
   } finally {
     Object.assign(globalThis, { window: original });

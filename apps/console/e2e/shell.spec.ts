@@ -181,7 +181,7 @@ test('flag off → no rail, and a page not yet moved does not load the shell tok
   expect(brand).toBe('');
 });
 
-test('#1158 a top-bar link into the open Workspace window hands it the link without reloading it, and says where it is', async ({
+test('#1158 a top-bar link into the open Workspace window hands it the link without reloading it, and says where it is once it answers', async ({
   page,
   context,
 }) => {
@@ -189,8 +189,9 @@ test('#1158 a top-bar link into the open Workspace window hands it the link with
     route.fulfill({
       contentType: 'text/html',
       body:
-        '<!doctype html><title>Workspace stub</title><script>window.received = [];' +
-        "addEventListener('message', (e) => received.push({ origin: e.origin, data: e.data }));</script>",
+        '<!doctype html><title>Workspace stub</title><script>window.received = []; window.answer = false;' +
+        "addEventListener('message', (e) => { received.push({ origin: e.origin, data: e.data });" +
+        " if (answer) e.source.postMessage({ type: 'dcontact.live-window.ack', handled: true }, e.origin); });</script>",
     }),
   );
   await mockNavigation(page, { status: 200, body: navigation(true) });
@@ -212,25 +213,27 @@ test('#1158 a top-bar link into the open Workspace window hands it the link with
   ]);
   await live.waitForLoadState();
   await live.evaluate(() => Object.assign(window, { liveState: 'kept' }));
-  for (let click = 0; click < 2; click += 1) {
-    await workspace.click();
-    await page.waitForTimeout(300);
-  }
-  // the browser may leave that tab behind: Console says where Workspace is
-  // one notice, however often the link is clicked
-  await expect(page.getByText(th('common:shell.liveWindowFocused'))).toHaveCount(1);
-  await expect
-    .poll(() => live.evaluate(() => (window as unknown as { received: unknown[] }).received.length))
-    .toBe(2);
+  const received = () =>
+    live.evaluate(
+      () => (window as unknown as { received: Array<{ origin: string; data: unknown }> }).received,
+    );
+  const notice = page.getByText(th('common:shell.liveWindowFocused'));
+  // the named window does not answer (a sign-in page, another site): no claim that Workspace got the link
+  await workspace.click();
+  await expect.poll(async () => (await received()).length).toBe(1);
+  await expect(notice).toHaveCount(0);
+  // Workspace answers: the browser may leave its tab behind, so Console says where it is, once however often clicked
+  await live.evaluate(() => Object.assign(window, { answer: true }));
+  await workspace.click();
+  await workspace.click();
+  await expect.poll(async () => (await received()).length).toBe(3);
+  await expect(notice).toHaveCount(1);
   expect(context.pages()).toHaveLength(2);
   expect(await live.evaluate(() => (window as unknown as { liveState?: string }).liveState)).toBe(
     'kept',
   );
   // the link goes to Workspace's origin only, and Workspace sees it came from Console
-  const received = await live.evaluate(
-    () => (window as unknown as { received: Array<{ origin: string; data: unknown }> }).received,
-  );
-  expect(received.at(-1)).toEqual({
+  expect((await received()).at(-1)).toEqual({
     origin: new URL(page.url()).origin,
     data: {
       type: 'dcontact.live-window.open',

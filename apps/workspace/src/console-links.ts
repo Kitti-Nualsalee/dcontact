@@ -1,15 +1,24 @@
-import { liveWindowLinkOf } from '@d-contact/ui-react';
-import { isWorkspaceViewSwitch, navigateWorkspace } from './workspace-location.js';
+import { LIVE_WINDOW_ACK, liveWindowLinkOf, originOf } from '@d-contact/ui-react';
+import { navigateWorkspace, workspaceLinkAction } from './workspace-location.js';
 
 /**
  * #1158: a Console link into this window arrives as a message, never as a navigation (that would drop a call).
- * Only Console's origin is accepted, and only a view switch is acted on; any other link just leaves this page as is.
+ * Only Console's origin is accepted (none when it is not configured), and only an in-place view or panel change is
+ * acted on. Console is answered so it can tell the user that Workspace is in another tab.
  */
-export function acceptLinksFromConsole(consoleOrigin: string | undefined): () => void {
+export function acceptLinksFromConsole(consoleUrl: string | undefined): () => void {
+  const consoleOrigin = originOf(consoleUrl);
+  if (!consoleOrigin) return () => undefined;
   const onMessage = (event: MessageEvent) => {
     const link = liveWindowLinkOf(event, consoleOrigin, window.location.origin);
-    if (link && isWorkspaceViewSwitch(new URL(window.location.href), link))
-      navigateWorkspace(`${link.pathname}${link.search}`);
+    if (!link) return;
+    const action = workspaceLinkAction(new URL(window.location.href), link);
+    if (action?.path) navigateWorkspace(action.path);
+    if (action?.hash !== undefined) window.location.hash = action.hash;
+    (event.source as Window | null)?.postMessage(
+      { type: LIVE_WINDOW_ACK, handled: action !== undefined },
+      consoleOrigin,
+    );
   };
   window.addEventListener('message', onMessage);
   return () => window.removeEventListener('message', onMessage);

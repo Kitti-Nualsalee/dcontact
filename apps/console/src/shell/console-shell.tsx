@@ -33,6 +33,9 @@ import {
 import { useShellTokens } from './tokens.js';
 import { useConsoleNavigation } from './console-navigation.js';
 
+/** the open "Workspace is in another tab" notice, kept across remounts so clicks never stack it */
+let liveWindowNotice: string | undefined;
+
 export type ConsoleShellApp =
   | 'home'
   | 'core-settings'
@@ -178,15 +181,18 @@ export function ConsoleShell({
   });
   const tokensReady = useShellTokens(nav.status === 'ready' || appId === 'home');
   const content = typeof children === 'function' ? children(nav) : children;
-  // #1158: a link into the open Workspace window is handed to it, but browsers do not bring that tab forward;
-  // one notice at a time, however often the link is clicked
+  // #1158: Workspace took the link, but browsers do not bring that tab forward; one notice at a time
   useEffect(() => {
-    let shown: string | undefined;
     const notify = () => {
-      if (shown && toastQueue.visibleToasts.some((toast) => toast.key === shown)) return;
-      shown = toastQueue.add(
+      if (liveWindowNotice) return;
+      liveWindowNotice = toastQueue.add(
         { title: translate('shell.liveWindowFocused'), tone: 'info' },
-        { timeout: 6000 },
+        {
+          timeout: 6000,
+          onClose: () => {
+            liveWindowNotice = undefined;
+          },
+        },
       );
     };
     window.addEventListener(LIVE_WINDOW_FOCUSED_EVENT, notify);
