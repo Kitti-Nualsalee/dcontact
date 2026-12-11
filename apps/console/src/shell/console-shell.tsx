@@ -188,7 +188,7 @@ export function ConsoleShell({
       liveWindowNotice = toastQueue.add(
         { title: translate('shell.liveWindowFocused'), tone: 'info' },
         {
-          timeout: 6000,
+          timeout: 8000,
           onClose: () => {
             liveWindowNotice = undefined;
           },
