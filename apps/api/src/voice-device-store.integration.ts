@@ -707,3 +707,101 @@ test('#1112 Phone call commands: mute, unmute and hang up of my live Phone call 
   assert.ok(events.length >= 4);
   assert.ok(events.every((event) => event.interactionId === null));
 });
+
+test('#1112 Phone call microphone without a work session: the D-Phone in a call takes it', async (t) => {
+  const f = await setup(t);
+  const desk = await f.register();
+  const phone = await f.register(f.me, { kind: 'mobile', label: 'Phone' });
+  const mate = { tenantId: f.tenantA, userId: f.mateA };
+  const mates = await f.register(mate, { label: 'Mate PC' });
+  async function phoneCall(userId: string) {
+    const id = randomUUID();
+    const decisionId = randomUUID();
+    await f.owner.cgDecisionLog.create({
+      data: {
+        id: decisionId,
+        tenantId: f.tenantA,
+        channel: 'VOICE',
+        purpose: 'PHONE_DIRECT',
+        source: 'PHONE',
+        sourceId: id,
+        actionKey: `phone:${userId}:${id}`,
+        inputHash: 'f'.repeat(64),
+        decision: 'ALLOW',
+        reasonCode: 'PHONE_ALLOWED',
+        policyVersion: 1,
+        gate: 'HARD_RESTRICTION',
+        trace: [],
+      },
+    });
+    await f.owner.phoneCall.create({
+      data: {
+        tenantId: f.tenantA,
+        id,
+        userId,
+        clientRequestId: `req-${id.slice(0, 12)}`,
+        decisionId,
+        destination: '+66812345678',
+        extension: '1001',
+        deviceLegUuid: randomUUID(),
+        remoteLegUuid: randomUUID(),
+        expiresAt: new Date(Date.now() + 60_000),
+        status: 'ANSWERED',
+        dispatchedAt: new Date(),
+        deviceAnsweredAt: new Date(),
+        answeredAt: new Date(),
+      },
+    });
+    return id;
+  }
+  const command = (interactionId: string, action: 'mute' | 'unmute' | 'hangup') =>
+    f.store.planCommand(f.me, {
+      leaseId: null,
+      interactionId,
+      commandId: randomUUID(),
+      correlationId: 'c',
+      action,
+      phoneCall: true,
+    });
+  const live = await phoneCall(f.agentA);
+
+  // no D-Phone reports a call yet
+  assert.equal(await f.store.phoneCallDevice(f.me, live), null);
+  await rejects(command(live, 'mute'), 'DEVICE_NOT_IN_CALL');
+
+  await f.store.seen(f.me, desk.deviceId, desk.connectionId, { ...READY });
+  await f.store.seen(f.me, phone.deviceId, phone.connectionId, {
+    ...READY,
+    call: 'ACTIVE',
+    muted: true,
+  });
+  // another user's device in a call is never mine
+  await f.store.seen(mate, mates.deviceId, mates.connectionId, { ...READY, call: 'ACTIVE' });
+  assert.deepEqual(await f.store.phoneCallDevice(f.me, live), {
+    deviceId: phone.deviceId,
+    muted: true,
+  });
+  assert.deepEqual(await command(live, 'unmute'), { deviceId: phone.deviceId });
+  // hanging up goes through Phone itself; without a lease a customer interaction takes nothing
+  await rejects(command(live, 'hangup'), 'VALIDATION_FAILED');
+  await rejects(
+    f.store.planCommand(f.me, {
+      leaseId: null,
+      interactionId: randomUUID(),
+      commandId: randomUUID(),
+      correlationId: 'c',
+      action: 'mute',
+    }),
+    'VALIDATION_FAILED',
+  );
+  await rejects(f.store.phoneCallDevice(f.me, await phoneCall(f.mateA)), 'PHONE_CALL_NOT_FOUND');
+
+  // the device went offline: nothing in the call any more
+  await f.store.disconnected(f.me, phone.deviceId, phone.connectionId, 'c');
+  assert.equal(await f.store.phoneCallDevice(f.me, live), null);
+  const events = await f.owner.agentVoiceDeviceEvent.findMany({
+    where: { tenantId: f.tenantA, action: 'COMMAND_SENT', deviceId: phone.deviceId },
+    select: { leaseId: true, interactionId: true },
+  });
+  assert.deepEqual(events, [{ leaseId: null, interactionId: null }]);
+});

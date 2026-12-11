@@ -145,7 +145,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
   }, [api, current?.callId, live, loadHistory]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // an answered call: read its D-Phone, for the mute button and a mute made on the D-Phone itself
-  const answered = current?.state === 'active';
+  const answered = current?.state === 'active' ? current.callId : null;
   useEffect(() => {
     if (!answered) {
       setDevice(null);
@@ -154,7 +154,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
     let stopped = false;
     const read = () =>
       void api
-        .device()
+        .device(answered)
         .then((found) => {
           if (!stopped) setDevice(found);
         })
@@ -283,7 +283,7 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
     setMuting(true);
     setProblem(null);
     try {
-      const { outcome } = await api.mute(device, current.callId, muted);
+      const { outcome } = await api.mute(current.callId, muted);
       if (outcome !== 'APPLIED') throw new Error(outcome);
       setDevice({ ...device, muted });
       setAnnouncement(t(muted ? 'phone.announce.muted' : 'phone.announce.unmuted'));

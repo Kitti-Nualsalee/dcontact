@@ -8,6 +8,10 @@
  *   interaction `interactionId` or (#1112) the Phone call `phoneCallId` (mute | unmute | hangup only)
  * - `POST   /api/v1/workspace/agent/voice-devices/:deviceId/revoke`
  *
+ * #1112 (role `phone.use`, no work session: a Phone call rings the user's Phone line, not a lease):
+ * - `GET    /api/v1/phone/calls/:id/microphone`  `{ device: { deviceId, muted } | null }` the D-Phone in the call
+ * - `POST   /api/v1/phone/calls/:id/microphone`  `{ commandId, muted }` mutes or unmutes that D-Phone
+ *
  * Every route needs `x-work-session-lease-id` except the list and revoke. Off unless DEVICE_HUB=on (404).
  * Errors use `{ code }`: 400 VALIDATION_FAILED, 404 AGENT_NOT_FOUND/DEVICE_UNKNOWN/INTERACTION_NOT_FOUND, 409 others.
  */
@@ -32,6 +36,7 @@ import {
 } from '@nestjs/common';
 import { DEVICE_COMMAND_ACTIONS, type DeviceCommandAction } from '@d-contact/device-protocol';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
+import { PHONE_ROLE } from './phone-api.js';
 import { VOICE_DEVICE_HUB, type VoiceDeviceHub } from './voice-device-hub.js';
 import { VoiceDeviceError, type VoiceDeviceStore } from './voice-device-store.js';
 
@@ -200,5 +205,60 @@ export class VoiceDeviceController {
       });
     await hub.revoked(actor, deviceId);
     return { revoked: true };
+  }
+}
+
+/** #1112: the microphone of the D-Phone on the user's Phone call, without a work session */
+@Controller('api/v1/phone/calls')
+export class PhoneCallDeviceController {
+  constructor(
+    @Optional() @Inject(VOICE_DEVICE_STORE) private readonly store?: VoiceDeviceStore,
+    @Optional() @Inject(VOICE_DEVICE_HUB) private readonly hub?: VoiceDeviceHub,
+  ) {}
+
+  private enabled(): { store: VoiceDeviceStore; hub: VoiceDeviceHub } {
+    if (!this.store || !this.hub) throw new NotFoundException();
+    return { store: this.store, hub: this.hub };
+  }
+
+  private actor(request: AuthenticatedGatewayRequest) {
+    if (!request.gatewayIdentity) throw new ForbiddenException();
+    return { tenantId: request.gatewayIdentity.tenantId, userId: request.gatewayIdentity.userId };
+  }
+
+  @Get(':id/microphone')
+  @GatewayRoles(PHONE_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async microphone(@Req() request: AuthenticatedGatewayRequest, @Param('id') param: string) {
+    const { store } = this.enabled();
+    const id = uuid(param, 'id');
+    const device = await mapped(() => store.phoneCallDevice(this.actor(request), id));
+    return { device };
+  }
+
+  @Post(':id/microphone')
+  @HttpCode(200)
+  @GatewayRoles(PHONE_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async setMicrophone(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('id') param: string,
+    @Body() body: unknown,
+  ) {
+    const { hub } = this.enabled();
+    const input = record(body);
+    const phoneCallId = uuid(param, 'id');
+    if (typeof input.muted !== 'boolean')
+      throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'muted' });
+    return mapped(() =>
+      hub.command(this.actor(request), {
+        leaseId: null,
+        commandId: uuid(input.commandId, 'commandId'),
+        action: input.muted ? 'mute' : 'unmute',
+        interactionId: phoneCallId,
+        correlationId: request.correlationId ?? phoneCallId,
+        phoneCall: true,
+      }),
+    );
   }
 }

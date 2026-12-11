@@ -248,7 +248,7 @@ export class VoiceDeviceHub {
   async command(
     actor: VoiceDeviceActor,
     input: {
-      leaseId: string;
+      leaseId: string | null;
       commandId: string;
       action: DeviceCommandAction;
       interactionId: string;

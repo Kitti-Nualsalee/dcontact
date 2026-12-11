@@ -121,7 +121,11 @@ import {
 } from './workspace-session-websocket.js';
 import { ManagedVoiceRuntime } from '@d-contact/router';
 import { resolveDeviceHub } from './voice-device-config.js';
-import { VoiceDeviceController, VOICE_DEVICE_STORE } from './voice-device-api.js';
+import {
+  PhoneCallDeviceController,
+  VoiceDeviceController,
+  VOICE_DEVICE_STORE,
+} from './voice-device-api.js';
 import {
   InMemoryDeviceHubBus,
   RedisDeviceHubBus,
@@ -805,6 +809,7 @@ class WorkspaceSessionController {
     FreeSwitchDirectoryController,
     WorkSessionController,
     VoiceDeviceController,
+    PhoneCallDeviceController,
     EmbedOriginsController,
     AccountPolicyController,
     AccountController,
