@@ -47,3 +47,17 @@ test('#1112: a Phone line only is never told to select the phone in Workspace', 
   // an Agent still is
   assert.equal(readiness({ ...phone, sip: 'REGISTERING' }), 'NOT_ATTACHED');
 });
+
+test('#1112 a Phone-only user without a Phone line is told so, not left connecting', () => {
+  const online = {
+    connection: 'ONLINE',
+    attached: false,
+    sip: 'UNREGISTERED',
+    microphone: 'READY',
+  } as const;
+  assert.equal(readiness({ ...online, phoneLine: false }, { agent: false }), 'NO_PHONE_LINE');
+  assert.equal(readinessTone('NO_PHONE_LINE'), 'bad');
+  assert.equal(readiness({ ...online, phoneLine: true }, { agent: false }), 'SIP');
+  // an Agent without a Phone line still waits to be selected in Workspace
+  assert.equal(readiness({ ...online, phoneLine: false }, { agent: true }), 'NOT_ATTACHED');
+});

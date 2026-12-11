@@ -45,7 +45,7 @@ import { HomeTab } from './screens/home';
 import { PhoneTab } from './screens/phone-tab';
 import { SettingsTab } from './screens/settings';
 import { WorkTab, type DialBlock } from './screens/work-tab';
-import { stateTone, WorkCard } from './screens/work-card';
+import { stateTone, WorkCard, WorkCardChecking } from './screens/work-card';
 import { WrapupCallback } from './screens/callback-sheet';
 import { WrapupScreen } from './screens/wrapup-screen';
 import { MobileSession, type SessionUser } from './session';
@@ -768,10 +768,12 @@ function Phone(props: {
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 14 }}
       >
         {tab === 'home' && workShown ? <WorkCard work={work} /> : null}
+        {tab === 'home' && agent && !work.agentKnown ? <WorkCardChecking /> : null}
         {tab === 'home' ? (
           <HomeTab
             workingHere={work.lease.phase === 'held'}
-            agent={agent}
+            agent={workShown}
+            phoneOnly={!agent}
             wakeable={wakeable}
             snapshot={snapshot}
             deviceLabel={DEVICE_LABEL}

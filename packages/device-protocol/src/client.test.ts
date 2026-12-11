@@ -610,6 +610,7 @@ test('#1112 Phone line: without a lease the device registers the Phone line, swi
     await until(() => device.snapshot().sip === 'REGISTERED');
     assert.deepEqual(sip.calls, [`configure:${deviceId}`, 'register']);
     assert.equal(device.snapshot().attached, false);
+    assert.equal(device.snapshot().phoneLine, true);
 
     const leaseId = randomUUID();
     const seen = hub.frames.length;
@@ -645,6 +646,8 @@ test('#1112 Phone line: a Hub that does not offer it leaves the device unregiste
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(hub.frames.filter(is('credentials.request')).length, 0);
     assert.equal(device.snapshot().sip, 'UNREGISTERED');
+    // the app can tell the user there is no Phone line rather than wait for one
+    assert.equal(device.snapshot().phoneLine, false);
   } finally {
     await device.stop();
     await hub.stop();

@@ -10,11 +10,13 @@ export type Readiness =
   | 'NOT_ATTACHED'
   /** #1112: not selected for customer work, but the Phone line is registered: Phone calls ring here */
   | 'PHONE_LINE'
+  /** #1112: a Phone-only user whose tenant or account gives no Phone line: nothing here will ring */
+  | 'NO_PHONE_LINE'
   | 'SIP_FAILED'
   | 'SIP'
   | 'READY';
 
-type State = Pick<DeviceSnapshot, 'connection' | 'attached' | 'sip' | 'microphone'>;
+type State = Pick<DeviceSnapshot, 'connection' | 'attached' | 'sip' | 'microphone' | 'phoneLine'>;
 
 /** `agent: false` = a Phone line only: Workspace never selects this phone, so that is never what is missing */
 export function readiness(state: State, options: { agent?: boolean } = {}): Readiness {
@@ -22,6 +24,7 @@ export function readiness(state: State, options: { agent?: boolean } = {}): Read
   if (state.connection !== 'ONLINE') return 'CONNECTING';
   if (state.microphone === 'DENIED' || state.microphone === 'MISSING') return 'MIC';
   if (options.agent === false) {
+    if (state.phoneLine === false) return 'NO_PHONE_LINE';
     if (state.sip === 'FAILED') return 'SIP_FAILED';
     if (state.sip !== 'REGISTERED') return 'SIP';
     if (state.microphone !== 'READY') return 'CHECKING_MIC';
@@ -39,7 +42,12 @@ export function readiness(state: State, options: { agent?: boolean } = {}): Read
 
 export function readinessTone(value: Readiness): Tone {
   if (value === 'READY' || value === 'PHONE_LINE') return 'ok';
-  return value === 'STOPPED' || value === 'MIC' || value === 'SIP_FAILED' ? 'bad' : 'warn';
+  return value === 'STOPPED' ||
+    value === 'MIC' ||
+    value === 'SIP_FAILED' ||
+    value === 'NO_PHONE_LINE'
+    ? 'bad'
+    : 'warn';
 }
 
 export function parts(state: State): Record<'hub' | 'workspace' | 'line' | 'mic', Tone> {
