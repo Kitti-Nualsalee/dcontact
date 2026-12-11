@@ -2,10 +2,11 @@
  * #938 status picker page after login and the status selector in Workspace (docs/agent-readiness-setup.md)
  * display only — the order of preparing for calls and the API calls live in workspace-app.tsx (same view, no remount)
  */
-import { useEffect, useId, useState } from 'react';
+import { useContext, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Select, type SelectOption } from '@d-contact/ui-react';
 import type { AfterWork, NotReadyReason } from './agent-api.js';
+import { WorkspaceShellSlot } from './shell/workspace-shell-slots.js';
 
 export type StatusChoice =
   | { state: 'AVAILABLE' }
@@ -94,6 +95,8 @@ export function StatusGate({
 }) {
   const { t } = useTranslation('workspace');
   const reasonLabel = useReasonLabel();
+  // #1158 U2: in the v3 shell the status lives at the bottom left of the menu, not the top right
+  const shellV3 = useContext(WorkspaceShellSlot).v3;
   const titleId = useId();
   const [state, setState] = useState<StatusChoice['state']>(initial.state);
   const [reasonCode, setReasonCode] = useState<string | undefined>(
@@ -110,7 +113,9 @@ export function StatusGate({
       <div className="aw-gate-card">
         <p className="aw-gate-eyebrow">{t('agentStatus.gate.eyebrow')}</p>
         <h2 id={titleId}>{t('agentStatus.gate.title', { name: agentName })}</h2>
-        <p className="aw-gate-lead">{t('agentStatus.gate.lead')}</p>
+        <p className="aw-gate-lead">
+          {t(shellV3 ? 'agentStatus.gate.leadV3' : 'agentStatus.gate.lead')}
+        </p>
         <fieldset className="aw-gate-options" disabled={preparing}>
           <legend className="aw-visually-hidden">{t('agentStatus.gate.legend')}</legend>
           {(['AVAILABLE', 'BREAK', 'OFFLINE'] as const).map((option) => (
@@ -281,14 +286,31 @@ export function StatusSelector({
       label: t('agentStatus.notReadyWith', { reason: reasonLabel(reasons, reason.code) }),
     })),
   ];
+  const dotTone = cooldown ? 'break' : state.toLowerCase();
+  const currentLabel = cooldown
+    ? t('agentStatus.cooldown')
+    : system
+      ? (systemLabel ?? t(`agentState.${state}`))
+      : state === 'BREAK'
+        ? reasonCode
+          ? t('agentStatus.notReadyWith', { reason: reasonLabel(reasons, reasonCode) })
+          : t('agentStatus.state.BREAK')
+        : t(`agentStatus.state.${state === 'AVAILABLE' ? 'AVAILABLE' : 'OFFLINE'}`);
+  const summary = elapsed ? `${currentLabel} · ${elapsed}` : currentLabel;
   return (
     <div className="aw-status-select">
+      {/* #1158 U2: what a folded menu shows — the dot with its name for the eye (tooltip) and screen readers */}
+      <span className="aw-status-fold" title={summary}>
+        <span className={`aw-gate-dot aw-gate-dot-${dotTone}`} aria-hidden="true" />
+        <span className="aw-visually-hidden">{summary}</span>
+      </span>
       {system || cooldown ? (
         <>
           <span
             className={`aw-chip aw-status-system aw-status-${state.toLowerCase()}`}
             role="status"
           >
+            <span className={`aw-gate-dot aw-gate-dot-${dotTone}`} aria-hidden="true" />
             {cooldown
               ? t('agentStatus.cooldown')
               : system && systemLabel

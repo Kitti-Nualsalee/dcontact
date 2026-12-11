@@ -29,7 +29,9 @@
     "languageNames": {
       "th": "ไทย",
       "en": "English"
-    }
+    },
+    "collapseMenu": "Collapse menu",
+    "expandMenu": "Expand menu"
   },
   "launcher": {
     "title": "D-Contact apps",

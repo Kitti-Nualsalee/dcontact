@@ -658,3 +658,53 @@ export function pinValidationError(
   const allowedIds = new Set(allowed.map((app) => app.id));
   return appIds.every((id) => allowedIds.has(id)) ? null : 'APP_NOT_AVAILABLE';
 }
+
+/**
+ * #1158 U2 (ADR-041): the Workspace rail of `ui.shell.v3` — at most five buttons, in this order
+ * `more` holds every other visible app (still opened in the management tab) except `home`, which the new shell has no button for
+ */
+export const WORKSPACE_RAIL = ['work', 'chat', 'phone', 'team', 'more'] as const;
+export type WorkspaceRailId = (typeof WORKSPACE_RAIL)[number];
+
+/**
+ * tier-2 items of each rail button, in menu order — an id here must exist in the registry;
+ * visibility is still decided by `visibleApps` (role + entitlement), the rail only places what is visible
+ */
+export const WORKSPACE_RAIL_ITEMS: Readonly<
+  Record<Exclude<WorkspaceRailId, 'more'>, readonly string[]>
+> = Object.freeze({
+  work: ['agent-workspace', 'agent-history', 'team-cases', 'my-quality'],
+  chat: ['internal-chat'],
+  phone: ['phone'],
+  team: [
+    'supervisor-workspace',
+    'team-recordings',
+    'team-history',
+    'team-evaluations',
+    'wfm-time-off',
+    'wfm-adherence',
+    'outbound-preview',
+  ],
+});
+
+const RAIL_EXCLUDED = new Set(['home']);
+
+export interface WorkspaceRailView {
+  id: WorkspaceRailId;
+  items: { appId: string }[];
+}
+
+/** rail buttons with at least one visible item — a button that leads nowhere is not sent */
+export function workspaceRail(visible: readonly NavigationAppDefinition[]): WorkspaceRailView[] {
+  const visibleIds = new Set(visible.map((app) => app.id));
+  const placed = new Set(Object.values(WORKSPACE_RAIL_ITEMS).flat());
+  return WORKSPACE_RAIL.flatMap((id) => {
+    const appIds =
+      id === 'more'
+        ? visible
+            .map((app) => app.id)
+            .filter((appId) => !placed.has(appId) && !RAIL_EXCLUDED.has(appId))
+        : WORKSPACE_RAIL_ITEMS[id].filter((appId) => visibleIds.has(appId));
+    return appIds.length > 0 ? [{ id, items: appIds.map((appId) => ({ appId })) }] : [];
+  });
+}

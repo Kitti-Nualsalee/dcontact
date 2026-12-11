@@ -1598,3 +1598,94 @@
     box-shadow: none;
   }
 }
+
+/* #1158 U2 (v3): the status choice and the device test sit at the bottom of the tier-2 menu */
+.aw-shell-status-slot:empty,
+.aw-shell-softphone-slot:empty {
+  display: none;
+}
+
+.aw-shell-status-slot .aw-status-select {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--dc-space-2);
+}
+
+.aw-shell-status-slot .aw-status-select > .aw-gate-dot {
+  align-self: flex-start;
+}
+
+.aw-shell-status-slot .aw-status-current,
+.aw-shell-status-slot .aw-status-afterwork {
+  min-width: 0;
+}
+
+.aw-shell-softphone-slot .aw-devtest {
+  position: static;
+}
+
+.aw-shell-softphone-slot .aw-devtest-button {
+  width: 100%;
+  box-shadow: none;
+}
+
+/* the menu scrolls (overflow), so the ring sits inside the button */
+.aw-shell-softphone-slot .aw-devtest-button:focus-visible {
+  box-shadow: var(--dc-focus-ring-inset);
+}
+
+/* opens beside the menu (its right edge is measured by the shell), never over it */
+.aw-shell-softphone-slot .aw-devtest-panel {
+  position: fixed;
+  bottom: var(--dc-space-6);
+  left: calc(var(--aw-menu-edge, 0px) + var(--dc-space-4));
+  z-index: 60;
+}
+
+/* the system state (in a call, after-call work) shows its dot like the states the Agent picks */
+.aw-shell-status-slot .aw-status-system {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dc-space-3);
+  align-self: flex-start;
+}
+
+/* dot colours of the states the system sets */
+.aw-gate-dot-reserved,
+.aw-gate-dot-busy {
+  background: var(--dc-info-solid);
+}
+
+.aw-gate-dot-acw {
+  background: var(--dc-attention-solid);
+}
+
+/* the folded menu's status: a dot with its name as tooltip and for screen readers */
+.aw-status-fold {
+  display: none;
+}
+
+nav[data-collapsed='true'] .aw-shell-status-slot .aw-status-select > :not(.aw-status-fold) {
+  display: none;
+}
+
+nav[data-collapsed='true'] .aw-shell-status-slot .aw-status-fold {
+  display: flex;
+  justify-content: center;
+  padding: var(--dc-space-3) 0;
+}
+
+/* folded: the device test keeps its name, only out of sight */
+nav[data-collapsed='true'] .aw-shell-softphone-slot .aw-devtest-copy {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+nav[data-collapsed='true'] .aw-shell-softphone-slot .aw-devtest-button {
+  justify-content: center;
+  padding: var(--dc-space-3);
+}

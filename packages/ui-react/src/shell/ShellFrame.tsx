@@ -18,6 +18,8 @@ export interface ShellFrameProps {
   onNavigate?: (href: string) => boolean;
   /** #651: work areas on the rail (empty/not passed = the rail shows the old app pins) */
   areas?: readonly ShellArea[];
+  /** #1158 U2: the selected rail button when it is not the area of `currentAppId` (e.g. "More") */
+  currentAreaId?: string;
   /** moves some app entries to the top bar without changing the launcher data or saved pins */
   railExcludedAppIds?: readonly string[];
   brand: ReactNode;
@@ -34,6 +36,8 @@ export interface ShellFrameProps {
   topBarActions?: ReactNode;
   /** #588: user menu at the far right of the top bar — not passed = the top bar stays as before */
   user?: UserMenuProps;
+  /** #1158 U2: on top of the content when a call is live on another page (`<LiveCallStrip>`) */
+  liveStrip?: ReactNode;
   children: ReactNode;
 }
 
@@ -74,7 +78,7 @@ export function ShellFrame(props: ShellFrameProps) {
           currentAppId={props.currentAppId}
           onNavigate={props.onNavigate}
           areas={railAreas}
-          currentAreaId={areaOf(railAreas, props.currentAppId)}
+          currentAreaId={props.currentAreaId ?? areaOf(railAreas, props.currentAppId)}
           footer={props.railFooter}
           launcher={
             <AppLauncher
@@ -100,6 +104,7 @@ export function ShellFrame(props: ShellFrameProps) {
         </TopBar>
       }
     >
+      {props.liveStrip}
       {props.breadcrumbPlacement === 'content' ? (
         <>
           <Breadcrumb items={props.breadcrumb} placement="content" />

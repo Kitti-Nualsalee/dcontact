@@ -35,6 +35,8 @@ import { UserManager, type UserManagerSettings } from 'oidc-client-ts';
 import { mobileSetupFrom } from './devices/mobile-setup.js';
 import {
   isWorkspaceViewSwitch,
+  parseWorkspaceRoute,
+  workspaceRouteUrl,
   navigateWorkspaceView,
   useWorkspaceLocation,
 } from './workspace-location.js';
@@ -180,7 +182,7 @@ export function AuthenticatedWorkspace({
       if (
         destination.origin === window.location.origin &&
         destination.pathname === window.location.pathname &&
-        destination.hash === '#chat' &&
+        parseWorkspaceRoute(destination).panel !== undefined &&
         destination.searchParams.get('tenant') ===
           new URL(window.location.href).searchParams.get('tenant')
       )
@@ -282,11 +284,13 @@ export function AuthenticatedWorkspace({
     );
   }
 
-  const workspaceLocation = new URL(href);
+  let workspaceLocation = new URL(href);
+  const route = parseWorkspaceRoute(workspaceLocation);
   // Read the initial destination after OIDC restores the return URL.
-  openedDirectlyInChat.current ??= workspaceLocation.hash === '#chat';
+  openedDirectlyInChat.current ??= route.panel === 'chat';
   // #1158 once the agent view is live, #chat is the chat panel over it (the chat-only tree would unmount the live work)
-  if (!openedDirectlyInChat.current || agentVisited.current) workspaceLocation.hash = '';
+  if (!openedDirectlyInChat.current || agentVisited.current)
+    workspaceLocation = new URL(workspaceRouteUrl(workspaceLocation, { view: route.view }), href);
   const resolvedView = resolveAuthorizedWorkspaceView(
     workspaceLocation,
     user.profile,
@@ -294,6 +298,15 @@ export function AuthenticatedWorkspace({
   );
   // a forbidden switch after the agent view is live keeps the live work on screen instead of a card
   const view = resolvedView === 'forbidden' && agentVisited.current ? 'agent' : resolvedView;
+  // #1158 U2: the URL must not keep saying "supervisor" while the agent's work is on screen
+  if (resolvedView === 'forbidden' && view === 'agent')
+    window.history.replaceState(
+      window.history.state,
+      '',
+      workspaceRouteUrl(new URL(window.location.href), { view: 'agent' }),
+    );
+  if (resolvedView === 'forbidden' && view === 'agent')
+    queueMicrotask(() => window.dispatchEvent(new PopStateEvent('popstate')));
   if (view === 'forbidden') {
     return (
       <AuthStatus
@@ -301,9 +314,10 @@ export function AuthenticatedWorkspace({
         detail={t('auth.supervisorForbidden.detail')}
         actionLabel={t('auth.supervisorForbidden.action')}
         onAction={() => {
-          const url = new URL(window.location.href);
-          url.searchParams.delete('view');
-          window.location.assign(url);
+          // #1158 U2: a `#/team/...` route also means the supervisor view, so go to the agent route
+          window.location.assign(
+            workspaceRouteUrl(new URL(window.location.href), { view: 'agent' }),
+          );
         }}
       />
     );

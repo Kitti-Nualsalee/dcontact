@@ -10,20 +10,73 @@ import { useLiveChat } from '../internal-chat/live-chat.js';
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { WorkspaceChatCallSlot } from './workspace-chat-call-slot.js';
+import { WorkspaceShellSlot, type WorkspaceWorkPage } from './workspace-shell-slots.js';
 import { InternalChat } from '../internal-chat/internal-chat.js';
 import { Phone } from '../phone/phone.js';
 import { PhoneIncomingNotice } from '../phone/phone-incoming-notice.js';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
+  LiveCallStrip,
   ShellFrame,
+  SubNav,
   ToastRegion,
   toastQueue,
   useShellNavigation,
   type HostApp,
+  type ShellAreaItem,
   type ShellUser,
 } from '@d-contact/ui-react';
 import { useShellTokens } from './tokens.js';
-import { isWorkspaceViewSwitch, navigateWorkspace } from '../workspace-location.js';
+import {
+  isWorkspaceViewSwitch,
+  navigateWorkspace,
+  navigateWorkspaceRoute,
+  parseWorkspaceRoute,
+  useWorkspaceLocation,
+  workspaceRouteUrl,
+  type WorkspaceRoute,
+} from '../workspace-location.js';
+
+const panelOf = () => parseWorkspaceRoute(new URL(window.location.href)).panel;
+
+/** #1158 U2: the rail button of a place in the Workspace */
+function railOf(route: WorkspaceRoute): 'work' | 'chat' | 'phone' | 'team' {
+  if (route.panel) return route.panel;
+  return route.view === 'supervisor' ? 'team' : 'work';
+}
+
+const MORE_ROUTE = '#/more';
+
+type MenuItem = ShellAreaItem & { count?: number; countLabel?: string };
+const MENU_STORAGE = 'dcontact.workspace.menu';
+
+type MenuPreference = 'collapsed' | 'open' | null;
+
+function storedMenuPreference(): MenuPreference {
+  try {
+    const stored = window.localStorage.getItem(MENU_STORAGE);
+    return stored === 'collapsed' || stored === 'open' ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * #1158 U2: at 1440 and below the menu folds by itself while work is open, until the user chooses —
+ * with the menu open, the call bar of the middle column wraps line by line at 1440
+ */
+const NARROW = '(max-width: 1440px)';
+
+function useNarrowScreen(): boolean {
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
+  useEffect(() => {
+    const media = window.matchMedia(NARROW);
+    const update = () => setNarrow(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  return narrow;
+}
 
 export type WorkspaceShellApp = 'agent-workspace' | 'supervisor-workspace' | 'internal-chat';
 
@@ -59,16 +112,17 @@ export function WorkspaceShell({
 }: WorkspaceShellProps) {
   const { t } = useTranslation();
   const { t: workspaceText } = useTranslation('workspace');
-  const [chatSelected, setChatSelected] = useState(() => window.location.hash === '#chat');
+  const [chatSelected, setChatSelected] = useState(() => panelOf() === 'chat');
   const [chatVisited, setChatVisited] = useState(chatSelected);
-  const [phoneSelected, setPhoneSelected] = useState(() => window.location.hash === '#phone');
+  const [phoneSelected, setPhoneSelected] = useState(() => panelOf() === 'phone');
   const [phoneVisited, setPhoneVisited] = useState(phoneSelected);
   useEffect(() => {
     const update = () => {
-      const selected = window.location.hash === '#chat';
+      const panel = panelOf();
+      const selected = panel === 'chat';
       setChatSelected(selected);
       if (selected) setChatVisited(true);
-      const phone = window.location.hash === '#phone';
+      const phone = panel === 'phone';
       setPhoneSelected(phone);
       if (phone) setPhoneVisited(true);
     };
@@ -80,6 +134,43 @@ export function WorkspaceShell({
     };
   }, []);
   const [chatCallSlot, setChatCallSlot] = useState<HTMLDivElement | null>(null);
+  // #1158 U2 (v3): the rail button whose tier-2 menu is open — "More" only lives here, every other one follows the route
+  const route = parseWorkspaceRoute(new URL(useWorkspaceLocation()));
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => setMoreOpen(false), [route.view, route.panel, route.page]);
+  const [menuPreference, setMenuPreference] = useState<MenuPreference>(storedMenuPreference);
+  const narrow = useNarrowScreen();
+  const menuCollapsed = menuPreference ? menuPreference === 'collapsed' : narrow && workInHand;
+  const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
+  const [softphoneSlot, setSoftphoneSlot] = useState<HTMLDivElement | null>(null);
+  // Esc leaves "More" for the menu of the page in view (it is not a dialog, but keyboard first)
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [moreOpen]);
+  // panels opened from the menu's footer (device test) start at the menu's right edge, folded or not
+  useEffect(() => {
+    const menu = softphoneSlot?.closest('nav');
+    if (!menu) return;
+    const root = document.documentElement;
+    const place = () =>
+      root.style.setProperty(
+        '--aw-menu-edge',
+        `${Math.round(menu.getBoundingClientRect().right)}px`,
+      );
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(menu);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--aw-menu-edge');
+    };
+  }, [softphoneSlot]);
+  const [workPages, setWorkPages] = useState<readonly WorkspaceWorkPage[]>([]);
   const showChat = chatSelected || appId === 'internal-chat';
   const showPhone = phoneSelected && !showChat;
   const away = showChat || showPhone;
@@ -89,6 +180,7 @@ export function WorkspaceShell({
     apiBaseUrl,
     accessToken,
     currentHost: 'workspace',
+    acceptsShellV3: true,
     hostOrigins: hostOrigins(),
     tenantAlias,
     translate,
@@ -136,7 +228,16 @@ export function WorkspaceShell({
         style={chatInRail ? undefined : { display: away ? 'none' : 'contents' }}
       >
         <WorkspaceChatCallSlot.Provider value={showChat ? chatCallSlot : null}>
-          {children}
+          <WorkspaceShellSlot.Provider
+            value={{
+              v3: nav.status === 'ready' && nav.version === 'v3',
+              status: statusSlot,
+              softphone: softphoneSlot,
+              setWorkPages,
+            }}
+          >
+            {children}
+          </WorkspaceShellSlot.Provider>
         </WorkspaceChatCallSlot.Provider>
       </div>
       {(showChat || chatVisited) && (
@@ -186,6 +287,157 @@ export function WorkspaceShell({
       </main>
     );
   }
+  const onNavigate = (href: string): boolean => {
+    const current = new URL(window.location.href);
+    const destination = new URL(href, current);
+    if (
+      destination.origin !== current.origin ||
+      destination.pathname !== current.pathname ||
+      (destination.searchParams.get('tenant') ?? tenantAlias) !==
+        (current.searchParams.get('tenant') ?? tenantAlias)
+    )
+      return false;
+    // #1158 U2: the v3 shell writes routes; a panel opens over the view the user is on
+    if (nav.version === 'v3') {
+      if (destination.hash === MORE_ROUTE) {
+        setMoreOpen(true);
+        return true;
+      }
+      const route = parseWorkspaceRoute(destination);
+      setMoreOpen(false);
+      navigateWorkspaceRoute(
+        route.panel ? { view: parseWorkspaceRoute(current).view, panel: route.panel } : route,
+      );
+      return true;
+    }
+    // #1158 the supervisor view and the agent view share this document
+    if (isWorkspaceViewSwitch(current, destination)) {
+      navigateWorkspace(`${destination.pathname}${destination.search}`);
+      return true;
+    }
+    if (parseWorkspaceRoute(destination).panel) {
+      window.location.hash = destination.hash;
+      return true;
+    }
+    if (
+      (chatSelected || phoneSelected) &&
+      appId !== 'internal-chat' &&
+      !destination.hash &&
+      destination.searchParams.get('view') === current.searchParams.get('view')
+    ) {
+      window.location.hash = '';
+      return true;
+    }
+    return false;
+  };
+  const v3 = nav.version === 'v3';
+  const chatBadge = areas?.find((area) => area.id === 'internal-chat')?.badge;
+  // #1158 U2 (v3): five rail buttons; "More" opens its menu in place instead of leaving the page
+  const railAreas = v3
+    ? nav.rail.map((area) =>
+        area.id === 'more'
+          ? {
+              ...area,
+              href: `${window.location.pathname}${window.location.search}${MORE_ROUTE}`,
+              external: false,
+              hostApp: undefined,
+            }
+          : area.id === 'chat' && chatBadge
+            ? { ...area, badge: chatBadge }
+            : area,
+      )
+    : areas;
+  // #1158 U2: the agent's own pages (callbacks, preview dialling, shifts) follow "My work" in its menu
+  const workPageHref = (id: string) =>
+    workspaceRouteUrl(new URL(window.location.href), { view: 'agent', page: id });
+  const withWorkPages = railAreas?.map((area) =>
+    area.id === 'work' && workPages.length > 0
+      ? {
+          ...area,
+          sections: area.sections.map((section) => {
+            const at = section.items.findIndex((item) => item.id === 'agent-workspace') + 1;
+            if (at === 0) return section;
+            const pages = workPages.map((page): MenuItem => ({
+              id: `work-${page.id}`,
+              label: page.label,
+              href: workPageHref(page.id),
+              external: false,
+              count: page.count,
+              countLabel: page.countLabel,
+            }));
+            const items: readonly MenuItem[] = [
+              ...section.items.slice(0, at),
+              ...pages,
+              ...section.items.slice(at),
+            ];
+            return { ...section, items };
+          }),
+        }
+      : area,
+  );
+  const currentRail = moreOpen ? 'more' : railOf(route);
+  const menuArea = v3
+    ? (withWorkPages?.find((area) => area.id === currentRail) ?? withWorkPages?.[0])
+    : undefined;
+  const currentItemId = {
+    work:
+      route.page && workPages.some((page) => page.id === route.page)
+        ? `work-${route.page}`
+        : 'agent-workspace',
+    team: 'supervisor-workspace',
+    chat: 'internal-chat',
+    phone: 'phone',
+    more: undefined,
+  }[currentRail];
+  const subNav = menuArea ? (
+    <SubNav
+      title={menuArea.label}
+      sections={menuArea.sections.map((section) => ({
+        id: section.id,
+        items: section.items.map((item) => ({
+          id: item.pageId ? `${item.id}:${item.pageId}` : item.id,
+          label: item.label,
+          href: item.href,
+          icon: item.id,
+          external: item.external,
+          ...((item as MenuItem).count
+            ? {
+                count: (item as MenuItem).count,
+                countLabel: (item as MenuItem).countLabel,
+                countTone: 'attention' as const,
+              }
+            : {}),
+          ...(item.hostApp ? { hostApp: item.hostApp } : {}),
+          ...(item.external ? {} : { onSelect: () => void onNavigate(item.href) }),
+        })),
+      }))}
+      currentItemId={currentItemId}
+      collapsed={menuCollapsed}
+      onCollapsedChange={(collapsed) => {
+        setMenuPreference(collapsed ? 'collapsed' : 'open');
+        try {
+          window.localStorage.setItem(MENU_STORAGE, collapsed ? 'collapsed' : 'open');
+        } catch {
+          // the choice lasts for this page load only
+        }
+      }}
+      footer={
+        <>
+          <div ref={setStatusSlot} className="aw-shell-status-slot" />
+          <div ref={setSoftphoneSlot} className="aw-shell-softphone-slot" />
+        </>
+      }
+    />
+  ) : undefined;
+  // #1158 U2 (v3): work in hand while another page is open — a way back on top of the content
+  const liveStrip =
+    v3 && workInHand && (route.view === 'supervisor' || route.panel === 'phone') ? (
+      <LiveCallStrip
+        title={workspaceText('shellV3.workInHand')}
+        actionLabel={workspaceText('shellV3.backToWork')}
+        onAction={() => navigateWorkspaceRoute({ view: 'agent' })}
+      />
+    ) : undefined;
   return (
     <>
       <ShellFrame
@@ -195,37 +447,11 @@ export function WorkspaceShell({
         maxPins={nav.maxPins}
         onTogglePin={nav.togglePin}
         currentAppId={showChat ? 'internal-chat' : showPhone ? 'phone' : appId}
-        onNavigate={(href) => {
-          const current = new URL(window.location.href);
-          const destination = new URL(href, current);
-          if (
-            destination.origin !== current.origin ||
-            destination.pathname !== current.pathname ||
-            (destination.searchParams.get('tenant') ?? tenantAlias) !==
-              (current.searchParams.get('tenant') ?? tenantAlias)
-          )
-            return false;
-          // #1158 the supervisor view and the agent view share this document
-          if (isWorkspaceViewSwitch(current, destination)) {
-            navigateWorkspace(`${destination.pathname}${destination.search}`);
-            return true;
-          }
-          if (destination.hash === '#chat' || destination.hash === '#phone') {
-            window.location.hash = destination.hash;
-            return true;
-          }
-          if (
-            (chatSelected || phoneSelected) &&
-            appId !== 'internal-chat' &&
-            !destination.hash &&
-            destination.searchParams.get('view') === current.searchParams.get('view')
-          ) {
-            window.location.hash = '';
-            return true;
-          }
-          return false;
-        }}
-        areas={areas}
+        onNavigate={onNavigate}
+        areas={railAreas}
+        currentAreaId={v3 ? currentRail : undefined}
+        subNav={subNav}
+        liveStrip={liveStrip}
         brand={
           <>
             <img src="/d-contact-icon-64.png" alt="" width={24} height={24} />

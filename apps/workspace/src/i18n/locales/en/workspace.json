@@ -430,7 +430,8 @@
         "AVAILABLE": "Take calls. We'll set up your microphone and phone.",
         "BREAK": "Not taking calls. Pick a reason; your phone stays connected.",
         "OFFLINE": "No calls and no microphone, for example to finish work or check history."
-      }
+      },
+      "leadV3": "Choose your status before entering the Workspace. You can change it anytime at the bottom left."
     },
     "prep": {
       "lease": "Make this page your work station",
@@ -477,7 +478,8 @@
     "summary": {
       "mic": "Microphone"
     },
-    "idleReadyHint": "You are ready. Your next call will appear here and in dphone."
+    "idleReadyHint": "You are ready. Your next call will appear here and in dphone.",
+    "idleHintV3": "Set your status to Ready at the bottom left to start taking calls."
   },
   "case": {
     "open": "Open case",
@@ -1116,5 +1118,9 @@
       "hint": "Answer on your D-Phone.",
       "open": "Go to Phone"
     }
+  },
+  "shellV3": {
+    "workInHand": "Work in progress in the workspace",
+    "backToWork": "Back to work"
   }
 }

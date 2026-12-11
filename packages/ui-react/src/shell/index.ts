@@ -18,6 +18,7 @@ export {
   type TopBarProps,
 } from './TopBar.js';
 export { ShellFrame, type ShellFrameProps } from './ShellFrame.js';
+export { LiveCallStrip, type LiveCallStripProps } from './LiveCallStrip.js';
 export {
   claimCrossAppWindow,
   crossAppLinkProps,
@@ -48,10 +49,12 @@ export {
 } from './user.js';
 export {
   buildAppHref,
+  shellVersionOf,
   toShellModel,
   useShellNavigation,
   type HostApp,
   type NavigationResponseV1,
+  type ShellVersion,
   type ShellNavigationOptions,
   type ShellNavigationState,
 } from './navigation.js';

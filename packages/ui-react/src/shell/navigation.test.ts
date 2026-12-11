@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { areaOf } from './areas.js';
-import { buildAppHref, toShellModel, type NavigationResponseV1 } from './navigation.js';
+import {
+  buildAppHref,
+  shellVersionOf,
+  toShellModel,
+  type NavigationResponseV1,
+} from './navigation.js';
 
 const hostOrigins = {
   console: 'https://console.demo.example',
@@ -286,4 +291,82 @@ test('#658: an app whose pages are spread into several items with the same id, s
   // the area href = the first page, and areaOf still finds the area from the app id
   assert.equal(model.areas[0]!.href, '/?view=governance&section=overview&tenant=demo');
   assert.equal(areaOf(model.areas, 'contact-governance'), 'governance');
+});
+
+test('#1158 U2: v3 wins over v2; a missing or false flag = the old screen', () => {
+  assert.equal(shellVersionOf({ shellV2: true, shellV3: true }), 'v3');
+  assert.equal(shellVersionOf({ shellV2: false, shellV3: true }), 'v3');
+  assert.equal(shellVersionOf({ shellV2: true }), 'v2');
+  assert.equal(shellVersionOf({ shellV2: false, shellV3: false }), null);
+  assert.equal(shellVersionOf(undefined), null);
+});
+
+test('#1158 U2: each rail button is one area with one section; items keep the sub-pages and drop unknown origins', () => {
+  const response: NavigationResponseV1 = {
+    ...areaResponse,
+    areas: [
+      ...areaResponse.areas!,
+      {
+        id: 'governance',
+        labelKey: 'area.governance',
+        sections: [
+          {
+            id: 'work',
+            labelKey: 'section.work',
+            items: [
+              {
+                appId: 'journeys',
+                pages: [{ id: 'list', labelKey: 'p.list', path: '/?view=journeys&page=list' }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    workspaceRail: [
+      { id: 'work', labelKey: 'rail.work', items: [{ appId: 'agent-workspace' }] },
+      { id: 'more', labelKey: 'rail.more', items: [{ appId: 'journeys' }, { appId: 'unknown' }] },
+    ],
+    features: { shellV2: false, shellV3: true },
+  };
+  const model = toShellModel(response, {
+    currentHost: 'workspace',
+    hostOrigins: { workspace: hostOrigins.workspace },
+    tenantAlias: 'demo',
+    translate: (key) => `t:${key}`,
+  });
+  assert.deepEqual(
+    model.rail.map((button) => [button.id, button.label, button.href]),
+    [['work', 't:rail.work', '/?tenant=demo']],
+    'console has no origin here, so "more" leads nowhere and is dropped',
+  );
+  assert.deepEqual(model.rail[0]!.sections, [
+    {
+      id: 'work',
+      label: 't:rail.work',
+      items: [
+        { id: 'agent-workspace', label: 't:a.agent', href: '/?tenant=demo', external: false },
+      ],
+    },
+  ]);
+
+  const withConsole = toShellModel(response, {
+    currentHost: 'workspace',
+    hostOrigins,
+    tenantAlias: 'demo',
+    translate: (key) => key,
+  });
+  assert.deepEqual(
+    withConsole.rail[1]!.sections[0]!.items.map((item) => [item.id, item.pageId, item.external]),
+    [['journeys', 'list', true]],
+  );
+});
+
+test('#1158 U2: an older API without workspaceRail gives an empty rail', () => {
+  const model = toShellModel(areaResponse, {
+    currentHost: 'workspace',
+    hostOrigins,
+    translate: (k) => k,
+  });
+  assert.deepEqual(model.rail, []);
 });

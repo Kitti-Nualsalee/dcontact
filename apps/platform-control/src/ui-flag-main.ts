@@ -15,7 +15,7 @@ const off = process.argv.includes('--off');
 const tenantSlug = option('tenant');
 if (on === off || !tenantSlug) {
   process.stderr.write(
-    'Usage: --tenant <slug> (--on | --off) --reason "<reason>" --actor <operator> [--flag ui.shell.v2] [--ack-voice-pilot]\n',
+    'Usage: --tenant <slug> (--on | --off) --reason "<reason>" --actor <operator> [--flag ui.shell.v2|ui.shell.v3] [--ack-voice-pilot]\n',
   );
   process.exit(2);
 }

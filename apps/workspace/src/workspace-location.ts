@@ -5,6 +5,60 @@ import { useSyncExternalStore } from 'react';
  * so the softphone, the work-session lease and the token in memory stay where they are.
  */
 export type WorkspaceView = 'agent' | 'supervisor';
+export type WorkspacePanel = 'chat' | 'phone';
+
+/**
+ * #1158 U2: one place that reads where the Workspace is — the query keeps the base view (agent or supervisor)
+ * and the hash says what is on top of it. Both URL shapes are read everywhere:
+ * - the v3 shell writes routes: `#/work[/<page>]`, `?view=supervisor#/team/<page>`, `#/chat`, `#/phone`
+ * - links from before keep working: `#chat`, `#phone`, `?view=supervisor`
+ */
+export interface WorkspaceRoute {
+  view: WorkspaceView;
+  panel?: WorkspacePanel;
+  /** a page inside the view (`#/work/callbacks`, `#/team/live`) */
+  page?: string;
+}
+
+const PAGE = /^[a-z][a-z0-9-]{0,31}$/;
+
+function queryView(url: URL): WorkspaceView {
+  return url.searchParams.get('view') === 'supervisor' ? 'supervisor' : 'agent';
+}
+
+export function parseWorkspaceRoute(url: URL): WorkspaceRoute {
+  const view = queryView(url);
+  if (!url.hash.startsWith('#/')) {
+    if (url.hash === '#chat') return { view, panel: 'chat' };
+    if (url.hash === '#phone') return { view, panel: 'phone' };
+    return { view };
+  }
+  const [area, page] = url.hash.slice(2).split('/');
+  const withPage = (route: WorkspaceRoute): WorkspaceRoute =>
+    page && PAGE.test(page) ? { ...route, page } : route;
+  if (area === 'chat' || area === 'phone') return { view, panel: area };
+  if (area === 'team') return withPage({ view: 'supervisor' });
+  if (area === 'work') return withPage({ view: 'agent' });
+  return { view };
+}
+
+/** the v3 URL of a route; the tenant and every other query parameter stay */
+export function workspaceRouteUrl(current: URL, route: WorkspaceRoute): string {
+  const url = new URL(current.href);
+  if (route.view === 'supervisor') url.searchParams.set('view', 'supervisor');
+  else url.searchParams.delete('view');
+  if (route.panel) url.hash = `#/${route.panel}`;
+  else if (route.view === 'supervisor') url.hash = `#/team/${route.page ?? 'live'}`;
+  else url.hash = route.page ? `#/work/${route.page}` : '#/work';
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+export function navigateWorkspaceRoute(route: WorkspaceRoute): void {
+  const current = new URL(window.location.href);
+  const next = workspaceRouteUrl(current, route);
+  if (next === `${current.pathname}${current.search}${current.hash}`) return;
+  navigateWorkspace(next);
+}
 
 const NAVIGATED = 'popstate';
 
@@ -61,7 +115,6 @@ export function useWorkspaceLocation(): string {
   );
 }
 
-const PANELS = new Set(['#chat', '#phone']);
 const LINKABLE_VIEWS = new Set(['', 'supervisor']);
 
 export interface WorkspaceLinkAction {
@@ -93,8 +146,10 @@ export function workspaceLinkAction(current: URL, link: URL): WorkspaceLinkActio
   }
   const action: WorkspaceLinkAction = {};
   if (!sameView) action.path = `${link.pathname}${link.search}`;
-  if (PANELS.has(link.hash)) {
-    if (link.hash !== current.hash || action.path) action.hash = link.hash;
-  } else if (sameView && PANELS.has(current.hash)) action.hash = '';
+  const linkPanel = parseWorkspaceRoute(link).panel;
+  const currentPanel = parseWorkspaceRoute(current).panel;
+  if (linkPanel) {
+    if (linkPanel !== currentPanel || action.path) action.hash = link.hash;
+  } else if (sameView && currentPanel) action.hash = '';
   return action;
 }
