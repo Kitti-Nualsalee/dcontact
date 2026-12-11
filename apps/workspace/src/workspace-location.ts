@@ -60,3 +60,41 @@ export function useWorkspaceLocation(): string {
     () => window.location.href,
   );
 }
+
+const PANELS = new Set(['#chat', '#phone']);
+const LINKABLE_VIEWS = new Set(['', 'supervisor']);
+
+export interface WorkspaceLinkAction {
+  /** the view's URL to push, when the link changes view */
+  path?: string;
+  /** the panel hash to set (`#chat`, `#phone`) or '' to close the panel */
+  hash?: string;
+}
+
+/**
+ * #1158: what a link from the other app does in this window, without loading a document.
+ * Undefined when the link is not for this page and tenant, or names a view this window does not have;
+ * an empty action when the window already shows what the link points at.
+ */
+export function workspaceLinkAction(current: URL, link: URL): WorkspaceLinkAction | undefined {
+  if (link.origin !== current.origin || link.pathname !== current.pathname) return undefined;
+  const view = link.searchParams.get('view') ?? '';
+  if (!LINKABLE_VIEWS.has(view)) return undefined;
+  const sameView = (current.searchParams.get('view') ?? '') === view;
+  if (!sameView && !isWorkspaceViewSwitch(current, link)) return undefined;
+  if (sameView) {
+    const rest = (url: URL) => {
+      const params = new URLSearchParams(url.search);
+      params.delete('view');
+      params.sort();
+      return params.toString();
+    };
+    if (rest(current) !== rest(link)) return undefined;
+  }
+  const action: WorkspaceLinkAction = {};
+  if (!sameView) action.path = `${link.pathname}${link.search}`;
+  if (PANELS.has(link.hash)) {
+    if (link.hash !== current.hash || action.path) action.hash = link.hash;
+  } else if (sameView && PANELS.has(current.hash)) action.hash = '';
+  return action;
+}

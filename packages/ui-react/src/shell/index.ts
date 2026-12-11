@@ -24,7 +24,14 @@ export {
   crossAppWindowName,
   externalLinkProps,
   focusOrOpenLiveWindow,
+  handleLiveWindowAck,
   handleLiveWindowClick,
+  LIVE_WINDOW_ACK,
+  LIVE_WINDOW_FOCUSED_EVENT,
+  LIVE_WINDOW_MESSAGE,
+  liveWindowLinkOf,
+  originOf,
+  type LiveWindowResult,
 } from './cross-app.js';
 export { areaOf } from './areas.js';
 export { ShellIcon } from './icons.js';

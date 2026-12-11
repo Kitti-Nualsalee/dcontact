@@ -26,7 +26,7 @@ import { isWorkspaceViewSwitch, navigateWorkspace } from '../workspace-location.
 
 export type WorkspaceShellApp = 'agent-workspace' | 'supervisor-workspace' | 'internal-chat';
 
-function hostOrigins(): Partial<Record<HostApp, string>> {
+export function hostOrigins(): Partial<Record<HostApp, string>> {
   const env = import.meta.env as Record<string, string | undefined>;
   return {
     // production must set VITE_CONSOLE_URL — unset = that app is not shown in the shell (do not guess localhost)

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isWorkspaceViewSwitch, workspaceViewUrl } from './workspace-location.js';
+import {
+  isWorkspaceViewSwitch,
+  workspaceLinkAction,
+  workspaceViewUrl,
+} from './workspace-location.js';
 
 const at = (href: string) => new URL(href, 'https://w.example');
 
@@ -27,4 +31,27 @@ test('#1158 the view URL keeps the tenant and leaves the chat or phone hash behi
     '/?tenant=demo&view=supervisor',
   );
   assert.equal(workspaceViewUrl(at('/?tenant=demo&view=supervisor'), 'agent'), '/?tenant=demo');
+});
+
+test('#1158 a link from the other app: view switch, panel, nothing to do, or not for this window', () => {
+  const agent = at('/?tenant=demo');
+  const supervisor = at('/?tenant=demo&view=supervisor');
+  assert.deepEqual(workspaceLinkAction(agent, supervisor), {
+    path: '/?tenant=demo&view=supervisor',
+  });
+  assert.deepEqual(workspaceLinkAction(agent, at('/?tenant=demo#chat')), { hash: '#chat' });
+  // chat from the supervisor view: back to the agent view, then the panel
+  assert.deepEqual(workspaceLinkAction(supervisor, at('/?tenant=demo#phone')), {
+    path: '/?tenant=demo',
+    hash: '#phone',
+  });
+  // the agent view link while chat is open closes chat; the same place again does nothing
+  assert.deepEqual(workspaceLinkAction(at('/?tenant=demo#chat'), agent), { hash: '' });
+  assert.deepEqual(workspaceLinkAction(agent, agent), {});
+  assert.deepEqual(workspaceLinkAction(at('/?tenant=demo#chat'), at('/?tenant=demo#chat')), {});
+  // another tenant, page, origin, or a view this window does not have
+  assert.equal(workspaceLinkAction(agent, at('/?tenant=other')), undefined);
+  assert.equal(workspaceLinkAction(agent, at('/other?tenant=demo')), undefined);
+  assert.equal(workspaceLinkAction(agent, new URL('https://c.example/?tenant=demo')), undefined);
+  assert.equal(workspaceLinkAction(agent, at('/?tenant=demo&view=admin')), undefined);
 });

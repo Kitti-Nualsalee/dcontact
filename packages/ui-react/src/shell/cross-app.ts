@@ -3,8 +3,9 @@
  * instead of a new tab each time.
  *
  * - Console links reuse (and navigate) the one Console window.
- * - Workspace holds live work (call, lease), so a link into an existing Workspace window only brings it forward;
- *   it is never navigated from outside. A Workspace window that does not exist yet is opened at the link.
+ * - Workspace holds live work (call, lease), so a link into an existing Workspace window never navigates it: the link's
+ *   URL is posted to it and Workspace switches view in place when it can. A Workspace window that does not exist
+ *   yet is opened at the link.
  *   One document-level click handler (`claimCrossAppWindow`) does this for every link component, menus included.
  * - The opener is kept: browsers find a named window of another origin only while the windows stay related,
  *   and dropping `window.opener` cuts that relation. Both windows are D-Contact apps; a page that must not trust its
@@ -55,13 +56,30 @@ export function externalLinkProps(link: { href: string; hostApp?: HostApp }): {
     : { target: '_blank', rel: 'noopener noreferrer' };
 }
 
+/** the message a link sends to an existing Workspace window: the link's URL, so Workspace can switch view in place */
+export const LIVE_WINDOW_MESSAGE = 'dcontact.live-window.open';
+/** the live window's answer: it is a Workspace page and took the link (it may not have needed to change anything) */
+export const LIVE_WINDOW_ACK = 'dcontact.live-window.ack';
 /**
- * bring an existing window forward without navigating it; open it at `href` when there is none.
- * Returns false when the browser blocked the window, so the anchor's own navigation can run.
+ * dispatched on the linking window once the Workspace window answered, so the app can say where Workspace is
+ * (browsers do not bring another tab forward). No answer (the named window is on a sign-in page or elsewhere):
+ * no event, so the app never claims Workspace got a link it did not.
  */
-export function focusOrOpenLiveWindow(href: string, name: string): boolean {
+export const LIVE_WINDOW_FOCUSED_EVENT = 'dcontact:live-window-focused';
+
+/** origins this window posted a link to and still waits an answer from */
+const awaitingAck = new Set<string>();
+
+export type LiveWindowResult = 'opened' | 'existing' | 'blocked';
+
+/**
+ * open the Workspace window at `href` when there is none. An existing one is never navigated: it gets the link's
+ * URL as a message (for its own origin only) and decides itself whether it can switch view in place.
+ * 'blocked' means the browser blocked the window, so the anchor's own navigation can run.
+ */
+export function focusOrOpenLiveWindow(href: string, name: string): LiveWindowResult {
   const opened = window.open('', name);
-  if (!opened) return false;
+  if (!opened) return 'blocked';
   let blank: boolean;
   try {
     // a window this call just created is about:blank on our origin; an existing Workspace page is cross-origin
@@ -70,11 +88,16 @@ export function focusOrOpenLiveWindow(href: string, name: string): boolean {
     blank = false;
   }
   if (blank) opened.location.href = href;
+  else {
+    const origin = new URL(href).origin;
+    awaitingAck.add(origin);
+    opened.postMessage({ type: LIVE_WINDOW_MESSAGE, href }, origin);
+  }
   opened.focus();
-  return true;
+  return blank ? 'opened' : 'existing';
 }
 
-/** a plain left click on a link into the live window: bring that window forward instead of navigating it */
+/** a plain left click on a link into the live window: hand the link to that window instead of navigating it */
 export function handleLiveWindowClick(event: MouseEvent): void {
   if (
     event.defaultPrevented ||
@@ -89,7 +112,46 @@ export function handleLiveWindowClick(event: MouseEvent): void {
   const anchor = target && typeof target.closest === 'function' ? target.closest('a[href]') : null;
   const name = anchor?.getAttribute('target') ?? '';
   if (!anchor || !name.startsWith(`${WINDOW_PREFIX}${LIVE_APP}${SEPARATOR}`)) return;
-  if (focusOrOpenLiveWindow((anchor as HTMLAnchorElement).href, name)) event.preventDefault();
+  if (focusOrOpenLiveWindow((anchor as HTMLAnchorElement).href, name) !== 'blocked')
+    event.preventDefault();
+}
+
+/** in the linking window: the live window's answer, only from an origin this window posted a link to */
+export function handleLiveWindowAck(event: Pick<MessageEvent, 'origin' | 'data'>): void {
+  const data = event.data as { type?: unknown } | null;
+  if (!data || data.type !== LIVE_WINDOW_ACK || !awaitingAck.delete(event.origin)) return;
+  window.dispatchEvent(new CustomEvent(LIVE_WINDOW_FOCUSED_EVENT));
+}
+
+/** the origin of a configured app URL, or undefined when it is missing or not a URL (then no link is accepted) */
+export function originOf(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * in the live window: a link URL sent by the other app, accepted only from `allowedOrigin` (see `originOf`) and only
+ * for this window's own origin. Returns the URL for the app to act on, or undefined to ignore the message.
+ */
+export function liveWindowLinkOf(
+  event: Pick<MessageEvent, 'origin' | 'data'>,
+  allowedOrigin: string | undefined,
+  ownOrigin: string,
+): URL | undefined {
+  if (!allowedOrigin || event.origin !== allowedOrigin) return undefined;
+  const data = event.data as { type?: unknown; href?: unknown } | null;
+  if (!data || data.type !== LIVE_WINDOW_MESSAGE || typeof data.href !== 'string') return undefined;
+  let url: URL;
+  try {
+    url = new URL(data.href);
+  } catch {
+    return undefined;
+  }
+  return url.origin === ownOrigin ? url : undefined;
 }
 
 /**
@@ -104,4 +166,5 @@ export function claimCrossAppWindow(hostApp: HostApp, win: Window = window): voi
   // capture phase: react-aria links stop the click from bubbling to the document, so a bubble listener never runs
   // and the browser navigates (reloads) the named Workspace window instead
   win.document?.addEventListener('click', handleLiveWindowClick, true);
+  win.addEventListener?.('message', handleLiveWindowAck);
 }

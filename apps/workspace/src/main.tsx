@@ -11,7 +11,8 @@ import { SupervisorWorkspace } from './supervisor-workspace.js';
 import { SessionLocaleProvider } from '@d-contact/i18n/react';
 import { claimCrossAppWindow, shellUserFromClaims } from '@d-contact/ui-react';
 import { appI18n } from './i18n/index.js';
-import { WorkspaceShell } from './shell/workspace-shell.js';
+import { hostOrigins, WorkspaceShell } from './shell/workspace-shell.js';
+import { acceptLinksFromConsole } from './console-links.js';
 import { DphonePage } from './dphone/dphone-page.js';
 import { createWorkSessionApi } from './work-session.js';
 import './workspace-app.css';
@@ -147,6 +148,9 @@ const application =
   );
 
 // #1158 (ADR-041): Console links find this window by name instead of opening a second Workspace
-if (window.location.pathname !== '/dphone') claimCrossAppWindow('workspace');
+if (window.location.pathname !== '/dphone') {
+  claimCrossAppWindow('workspace');
+  acceptLinksFromConsole(hostOrigins().console);
+}
 
 createRoot(root).render(<StrictMode>{application}</StrictMode>);

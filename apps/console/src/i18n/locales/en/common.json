@@ -139,6 +139,7 @@
     "liveSystems": "Live workspaces",
     "liveWorkspace": "Workspace",
     "liveSupervisor": "Supervisor",
+    "liveWindowFocused": "Workspace is open in another tab. Switch to that tab to continue.",
     "discardChanges": "You have unsaved changes or an unconfirmed save. Leave this page?"
   },
   "auth": {
