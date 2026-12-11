@@ -60,8 +60,11 @@ function storedMenuPreference(): MenuPreference {
   }
 }
 
-/** #1158 U2: at 1280 and below the menu folds by itself while work is open, until the user chooses */
-const NARROW = '(max-width: 1280px)';
+/**
+ * #1158 U2: at 1440 and below the menu folds by itself while work is open, until the user chooses —
+ * with the menu open, the call bar of the middle column wraps line by line at 1440
+ */
+const NARROW = '(max-width: 1440px)';
 
 function useNarrowScreen(): boolean {
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
