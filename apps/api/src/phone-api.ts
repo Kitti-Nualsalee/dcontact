@@ -265,9 +265,9 @@ export class PhoneController {
     }
     if (decision.decision !== 'ALLOW' || !decision.destination)
       return { status: 'blocked', reason: phoneBlockReason(decision.reasonCode) };
-    // SIP credentials and the FreeSWITCH directory serve AGENT users only (agent-sip-credentials.ts), so no other
-    // device could ring yet; widening them is step 3 of #1112
-    if (user.role !== 'AGENT' || !user.extension || !/^[0-9]{4,6}$/.test(user.extension))
+    // the extension names the user's devices: the lease identity `user/<extension>` and, since #1112 step 3, the
+    // Phone line devices `user/phone-<extension>` (phone-line-credentials.ts), so it is needed for every role
+    if (!user.extension || !/^[0-9]{4,6}$/.test(user.extension))
       return { status: 'blocked', reason: 'PHONE_DEVICE_NOT_AVAILABLE' };
     return this.placeCall(tenantId, userId, clientRequestId, decision, user.extension);
   }

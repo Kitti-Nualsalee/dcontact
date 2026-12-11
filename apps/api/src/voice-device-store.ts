@@ -8,7 +8,7 @@
  * - a device lost while the Agent is AVAILABLE and idle makes the Agent not ready (BREAK `voice_device_lost`)
  */
 import { randomUUID } from 'node:crypto';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Prisma, withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
 import {
   DEVICE_HEARTBEAT_TIMEOUT_MS,
@@ -18,6 +18,7 @@ import {
   type DeviceKind,
   type DeviceStatus,
 } from '@d-contact/device-protocol';
+import { tenantHasPhone } from './phone-line-credentials.js';
 import type {
   AgentSipCredentialLease,
   AgentSipCredentialService,
@@ -37,6 +38,8 @@ export type VoiceDeviceErrorCode =
   | 'DEVICE_LIMIT'
   | 'DEVICE_OFFLINE'
   | 'DEVICE_NOT_ATTACHED'
+  /** #1112: no Phone line for this device now (no `module_phone`, inactive user, device offline) */
+  | 'PHONE_LINE_UNAVAILABLE'
   | 'SIMULATOR_NO_SIP'
   | 'WORK_SESSION_CHANGED'
   | 'VOICE_DEVICE_CHANGED'
@@ -44,6 +47,10 @@ export type VoiceDeviceErrorCode =
   | 'INTERACTION_NOT_FOUND'
   | 'PHONE_CALL_NOT_FOUND'
   | 'PHONE_CALL_NOT_ACTIVE'
+  /** #1112: no single D-Phone of the user is in the Phone call */
+  | 'DEVICE_NOT_IN_CALL'
+  /** #1112: the tenant has no Phone (`module_phone`) */
+  | 'PHONE_NOT_ENABLED'
   | 'INTERACTION_NOT_RINGING'
   | 'INTERACTION_NOT_ACTIVE'
   | 'COMMAND_ID_REUSED'
@@ -84,6 +91,11 @@ export interface RegisterInput {
   capabilities: DeviceCapability[];
   connectionId: string;
   correlationId: string;
+  /**
+   * #1112: the signed-in user has `phone.use`, so a user who is not an Agent may connect a device for the Phone line
+   * (ADR-040 option B); without it only an Agent may
+   */
+  phoneLine?: boolean;
 }
 
 export interface CommandPlan {
@@ -161,9 +173,12 @@ export class VoiceDeviceStore {
   async register(
     actor: VoiceDeviceActor,
     input: RegisterInput,
-  ): Promise<{ deviceId: string; attachedLeaseId: string | null }> {
+  ): Promise<{ deviceId: string; attachedLeaseId: string | null; phoneLine: boolean }> {
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
-      await this.requireAgent(tx, actor);
+      // #1112: the Phone line needs `phone.use` (checked by the caller) and a tenant with Phone
+      const phoneLine = input.phoneLine === true && (await tenantHasPhone(tx, actor.tenantId));
+      if (phoneLine) await this.requireActiveUser(tx, actor);
+      else await this.requireAgent(tx, actor);
       const now = this.now();
       if (input.deviceId) {
         const [existing] = await tx.$queryRaw<
@@ -189,6 +204,7 @@ export class VoiceDeviceStore {
         return {
           deviceId: input.deviceId,
           attachedLeaseId: await this.attachedLease(tx, actor, input.deviceId),
+          phoneLine,
         };
       }
       await this.lockAgent(tx, actor);
@@ -212,8 +228,51 @@ export class VoiceDeviceStore {
         },
       });
       await this.audit(tx, actor, deviceId, null, 'REGISTERED', input.correlationId);
-      return { deviceId, attachedLeaseId: null };
+      return { deviceId, attachedLeaseId: null, phoneLine };
     });
+  }
+
+  /**
+   * #1112 (ADR-039 item 6): the mobile's push token. Only the connection that holds the device may set it; a
+   * token another of the user's devices had moves here (the same phone signed in again)
+   */
+  async setPushToken(
+    actor: VoiceDeviceActor,
+    deviceId: string,
+    connectionId: string,
+    token: string | null,
+  ): Promise<boolean> {
+    return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
+      const now = this.now();
+      const updated = await tx.agentVoiceDevice.updateMany({
+        where: {
+          tenantId: actor.tenantId,
+          id: deviceId,
+          userId: actor.userId,
+          connectionId,
+          kind: 'mobile',
+          revokedAt: null,
+        },
+        data: { pushToken: token, pushTokenUpdatedAt: now },
+      });
+      if (!updated.count) return false;
+      if (token)
+        await tx.agentVoiceDevice.updateMany({
+          where: { tenantId: actor.tenantId, pushToken: token, id: { not: deviceId } },
+          data: { pushToken: null, pushTokenUpdatedAt: now },
+        });
+      return true;
+    });
+  }
+
+  /** #1112: the user lost `phone.use`: the device keeps customer work but holds no Phone line any more */
+  async revokePhoneLine(actor: VoiceDeviceActor, deviceId: string): Promise<void> {
+    await withTenantDatabaseTransaction(this.database, actor.tenantId, (tx) =>
+      tx.phoneLineCredential.updateMany({
+        where: { tenantId: actor.tenantId, userId: actor.userId, deviceId, revokedAt: null },
+        data: { revokedAt: this.now() },
+      }),
+    );
   }
 
   /**
@@ -427,6 +486,11 @@ export class VoiceDeviceStore {
           where: { tenantId_id: { tenantId: actor.tenantId, id: deviceId } },
           data: { revokedAt: this.now(), connectionId: null, connectedAt: null },
         });
+        // #1112: a revoked device keeps no Phone line either
+        await tx.phoneLineCredential.updateMany({
+          where: { tenantId: actor.tenantId, deviceId, revokedAt: null },
+          data: { revokedAt: this.now() },
+        });
         await this.audit(tx, actor, deviceId, lease?.id ?? null, 'REVOKED', correlationId);
         return { detachedLeaseId: lease?.id ?? null };
       },
@@ -436,9 +500,14 @@ export class VoiceDeviceStore {
   }
 
   /** the SIP credential of the lease, issued only to the attached device that is not a simulator */
+  /**
+   * the SIP identity for a device: the lease identity while the device is attached to the user's lease, otherwise
+   * (#1112, `phoneLine` = the user has `phone.use`) the device's own Phone line identity
+   */
   async issueCredentials(
     actor: VoiceDeviceActor,
     deviceId: string,
+    options: { phoneLine?: boolean } = {},
   ): Promise<AgentSipCredentialLease> {
     const lease = await withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
       const device = await tx.agentVoiceDevice.findFirst({
@@ -457,7 +526,21 @@ export class VoiceDeviceStore {
         select: { id: true },
       });
     });
-    if (!lease) throw new VoiceDeviceError('DEVICE_NOT_ATTACHED');
+    if (!lease) {
+      if (!options.phoneLine || !this.options.sipCredentials.issuePhoneLine)
+        throw new VoiceDeviceError('DEVICE_NOT_ATTACHED');
+      try {
+        return await this.options.sipCredentials.issuePhoneLine({
+          tenantId: actor.tenantId,
+          userId: actor.userId,
+          deviceId,
+        });
+      } catch (error) {
+        if (error instanceof ForbiddenException)
+          throw new VoiceDeviceError('PHONE_LINE_UNAVAILABLE');
+        throw error;
+      }
+    }
     try {
       return await this.options.sipCredentials.issue({
         tenantId: actor.tenantId,
@@ -481,7 +564,8 @@ export class VoiceDeviceStore {
   async planCommand(
     actor: VoiceDeviceActor,
     input: {
-      leaseId: string;
+      /** the work session whose attached D-Phone takes the command; none for a Phone call (#1112) */
+      leaseId: string | null;
       commandId: string;
       action: DeviceCommandAction;
       interactionId: string;
@@ -493,17 +577,28 @@ export class VoiceDeviceStore {
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
       const receipt = await this.receipt(tx, actor, input);
       if (receipt) return receipt;
-      const lease = await tx.agentWorkSessionLease.findFirst({
-        where: {
-          id: input.leaseId,
-          tenantId: actor.tenantId,
-          userId: actor.userId,
-          releasedAt: null,
-        },
-        select: { voiceDeviceId: true },
-      });
-      if (!lease) throw new VoiceDeviceError('WORK_SESSION_CHANGED');
-      if (!lease.voiceDeviceId) throw new VoiceDeviceError('DEVICE_NOT_ATTACHED');
+      let lease: { voiceDeviceId: string | null } | null = null;
+      if (input.leaseId !== null) {
+        lease = await tx.agentWorkSessionLease.findFirst({
+          where: {
+            id: input.leaseId,
+            tenantId: actor.tenantId,
+            userId: actor.userId,
+            releasedAt: null,
+          },
+          select: { voiceDeviceId: true },
+        });
+        if (!lease) throw new VoiceDeviceError('WORK_SESSION_CHANGED');
+        if (!lease.voiceDeviceId) throw new VoiceDeviceError('DEVICE_NOT_ATTACHED');
+      } else if (!input.phoneCall) {
+        throw new VoiceDeviceError('VALIDATION_FAILED', { field: 'leaseId' });
+      } else if (input.action !== 'mute' && input.action !== 'unmute') {
+        // without a work session only the microphone: the Phone page hangs up through Phone itself
+        throw new VoiceDeviceError('VALIDATION_FAILED', { field: 'action' });
+      } else if (!(await tenantHasPhone(tx, actor.tenantId))) {
+        throw new VoiceDeviceError('PHONE_NOT_ENABLED');
+      }
+      let deviceId = lease?.voiceDeviceId ?? null;
       if (input.phoneCall) {
         // a Phone call is not offered: only its device answered, so only mute, unmute and hang up apply
         if (input.action === 'accept' || input.action === 'reject')
@@ -516,6 +611,11 @@ export class VoiceDeviceStore {
         );
         if (!call) throw new VoiceDeviceError('PHONE_CALL_NOT_FOUND');
         if (!call.live) throw new VoiceDeviceError('PHONE_CALL_NOT_ACTIVE');
+        if (!deviceId) {
+          const device = await this.inCallDevice(tx, actor);
+          if (!device) throw new VoiceDeviceError('DEVICE_NOT_IN_CALL');
+          deviceId = device.deviceId;
+        }
       } else {
         const [interaction] = await tx.$queryRaw<{ state: string }[]>(
           Prisma.sql`SELECT state FROM interactions WHERE tenant_id = ${actor.tenantId}::uuid
@@ -544,7 +644,7 @@ export class VoiceDeviceStore {
               continue;
             }
             return {
-              deviceId: lease.voiceDeviceId,
+              deviceId: deviceId ?? '',
               replay: { commandId: row.commandId, result: row.result },
             };
           }
@@ -554,9 +654,11 @@ export class VoiceDeviceStore {
           throw new VoiceDeviceError('INTERACTION_NOT_ACTIVE');
         }
       }
+      const target = deviceId;
+      if (!target) throw new VoiceDeviceError('DEVICE_NOT_ATTACHED');
       if (input.action !== 'hangup') {
         const device = await tx.agentVoiceDevice.findFirst({
-          where: { tenantId: actor.tenantId, id: lease.voiceDeviceId, revokedAt: null },
+          where: { tenantId: actor.tenantId, id: target, userId: actor.userId, revokedAt: null },
           select: { connectionId: true, lastSeenAt: true },
         });
         if (!device || !online(device, this.now())) throw new VoiceDeviceError('DEVICE_OFFLINE');
@@ -577,7 +679,7 @@ export class VoiceDeviceStore {
           id: this.id(),
           tenantId: actor.tenantId,
           userId: actor.userId,
-          deviceId: lease.voiceDeviceId,
+          deviceId: target,
           leaseId: input.leaseId,
           action: 'COMMAND_SENT',
           command: input.action,
@@ -585,7 +687,7 @@ export class VoiceDeviceStore {
           correlationId: input.correlationId.slice(0, 128),
         },
       });
-      return { deviceId: lease.voiceDeviceId };
+      return { deviceId: target };
     });
   }
 
@@ -608,6 +710,65 @@ export class VoiceDeviceStore {
   }
 
   // ── internals ─────────────────────────────────────────────────────────────
+
+  /**
+   * #1112: the D-Phone of the user on the Phone call: the one device online that reports a call. A device
+   * attached to the work session is left out while the user has customer voice work (a forced state may let
+   * a customer call in during a Phone call), and when several remain the call is not guessed: none.
+   */
+  private async inCallDevice(
+    tx: Tx,
+    actor: VoiceDeviceActor,
+  ): Promise<{ deviceId: string; muted: boolean } | null> {
+    const now = this.now();
+    const devices = await tx.agentVoiceDevice.findMany({
+      where: {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        revokedAt: null,
+        connectionId: { not: null },
+      },
+      select: { id: true, connectionId: true, lastSeenAt: true, status: true },
+    });
+    let found = devices.flatMap((device) => {
+      const current = status(device.status);
+      return online(device, now) && current?.call === 'ACTIVE'
+        ? [{ deviceId: device.id, muted: current.muted }]
+        : [];
+    });
+    if (found.length === 0) return null;
+    const [work] = await tx.$queryRaw<{ id: string }[]>(
+      Prisma.sql`SELECT id FROM interactions WHERE tenant_id = ${actor.tenantId}::uuid
+        AND agent_id = ${actor.userId}::uuid AND channel = 'VOICE' AND state IN ('ASSIGNED', 'ACTIVE', 'WRAPUP')
+        LIMIT 1`,
+    );
+    if (work) {
+      const lease = await tx.agentWorkSessionLease.findFirst({
+        where: { tenantId: actor.tenantId, userId: actor.userId, releasedAt: null },
+        select: { voiceDeviceId: true },
+      });
+      found = found.filter((device) => device.deviceId !== lease?.voiceDeviceId);
+    }
+    return found.length === 1 ? found[0]! : null;
+  }
+
+  /** #1112: the D-Phone on the user's Phone call, for its microphone; null when the call is not on a D-Phone now */
+  async phoneCallDevice(
+    actor: VoiceDeviceActor,
+    phoneCallId: string,
+  ): Promise<{ deviceId: string; muted: boolean } | null> {
+    return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
+      if (!(await tenantHasPhone(tx, actor.tenantId)))
+        throw new VoiceDeviceError('PHONE_NOT_ENABLED');
+      const [call] = await tx.$queryRaw<{ live: boolean }[]>(
+        Prisma.sql`SELECT status = 'ANSWERED' OR (status = 'DIALING' AND device_answered_at IS NOT NULL) AS live
+          FROM phone_calls WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${phoneCallId}::uuid
+            AND user_id = ${actor.userId}::uuid`,
+      );
+      if (!call) throw new VoiceDeviceError('PHONE_CALL_NOT_FOUND');
+      return call.live ? this.inCallDevice(tx, actor) : null;
+    });
+  }
 
   private async receipt(
     tx: Tx,
@@ -645,6 +806,14 @@ export class VoiceDeviceStore {
       select: { id: true },
     });
     return lease?.id ?? null;
+  }
+
+  private async requireActiveUser(tx: Tx, actor: VoiceDeviceActor) {
+    const user = await tx.user.findFirst({
+      where: { id: actor.userId, tenantId: actor.tenantId, isActive: true },
+      select: { id: true },
+    });
+    if (!user) throw new VoiceDeviceError('AGENT_NOT_FOUND');
   }
 
   private async requireAgent(tx: Tx, actor: VoiceDeviceActor) {

@@ -1055,7 +1055,8 @@
       "incoming": "Answer on your D-Phone, or decline here.",
       "declined": "You declined this call.",
       "missed": "You missed this call. Call back from your calls.",
-      "missedWithheld": "You missed this call. The caller withheld their number."
+      "missedWithheld": "You missed this call. The caller withheld their number.",
+      "activeMute": "Mute or unmute here or on your D-Phone."
     },
     "hangup": "Hang up",
     "callAgain": "Call again",
@@ -1070,7 +1071,8 @@
       "DIAL_FAILED": "The call could not be placed. Try again.",
       "HANGUP_FAILED": "Couldn't hang up from here. Hang up on your D-Phone.",
       "PHONE_BUSY": "You have customer work or another call. Set yourself Not Ready and finish your work, then try again.",
-      "DECLINE_FAILED": "Couldn't decline from here. Decline on your D-Phone."
+      "DECLINE_FAILED": "Couldn't decline from here. Decline on your D-Phone.",
+      "MUTE_FAILED": "Couldn't change the microphone. Try again, or mute on your D-Phone."
     },
     "history": {
       "title": "My calls",
@@ -1100,7 +1102,19 @@
     "callBack": "Call back",
     "announce": {
       "incoming": "Incoming call from {{number}}. Answer on your D-Phone or decline here.",
-      "incomingWithheld": "Incoming call, number withheld. Answer on your D-Phone or decline here."
+      "incomingWithheld": "Incoming call, number withheld. Answer on your D-Phone or decline here.",
+      "muted": "Microphone off",
+      "unmuted": "Microphone on"
+    },
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "muted": "Muted",
+    "notice": {
+      "label": "Incoming Phone call",
+      "incoming": "Incoming call from {{number}}",
+      "incomingWithheld": "Incoming call, number withheld",
+      "hint": "Answer on your D-Phone.",
+      "open": "Go to Phone"
     }
   }
 }

@@ -121,7 +121,11 @@ import {
 } from './workspace-session-websocket.js';
 import { ManagedVoiceRuntime } from '@d-contact/router';
 import { resolveDeviceHub } from './voice-device-config.js';
-import { VoiceDeviceController, VOICE_DEVICE_STORE } from './voice-device-api.js';
+import {
+  PhoneCallDeviceController,
+  VoiceDeviceController,
+  VOICE_DEVICE_STORE,
+} from './voice-device-api.js';
 import {
   InMemoryDeviceHubBus,
   RedisDeviceHubBus,
@@ -568,7 +572,8 @@ const voiceDeviceStore = deviceHubConfig.enabled
 const voiceDeviceHub = voiceDeviceStore
   ? new VoiceDeviceHub(
       voiceDeviceStore,
-      gateway,
+      // #1112: a user with only the Phone role connects a D-Phone too (the Workspace handshake requires an Agent role)
+      { verifyHandshake: (accessToken) => gateway.verifyDeviceHandshake(accessToken) },
       process.env.REDIS_URL
         ? new RedisDeviceHubBus(new Redis(process.env.REDIS_URL), new Redis(process.env.REDIS_URL))
         : new InMemoryDeviceHubBus(),
@@ -804,6 +809,7 @@ class WorkspaceSessionController {
     FreeSwitchDirectoryController,
     WorkSessionController,
     VoiceDeviceController,
+    PhoneCallDeviceController,
     EmbedOriginsController,
     AccountPolicyController,
     AccountController,

@@ -10,6 +10,7 @@
  * - the user's devices ring with `&park()`; when one answers, the outcome recorder answers the caller and bridges
  *   (`PhoneCallOutcomes`). Both legs carry `dcontact_phone_call_id`: no interaction, queue or recording
  */
+import type { PhoneWake } from './phone-wake.js';
 import { randomUUID } from 'node:crypto';
 import {
   lockPhoneVoiceState,
@@ -18,6 +19,7 @@ import {
   type PrismaClient,
 } from '@d-contact/db';
 import { AGENT_RINGBACK, type ManagedVoiceEslTransport } from './managed-voice-adapter.js';
+import { phoneDeviceTargets } from './phone-devices.js';
 
 export const PHONE_INBOUND_VARIABLE = 'variable_dcontact_phone_inbound' as const;
 const ROUTE_CODE = /^3[0-9]{3}$/;
@@ -126,13 +128,11 @@ export function phoneInboundOriginateCommand(input: {
   nodeId: string;
   extension: string;
   sipDomain: string;
-  deviceLegUuid: string;
   /** what the user's device shows */
   callerNumber: string | undefined;
 }): string {
   const shown = input.callerNumber && /^\+?[0-9]{3,16}$/.test(input.callerNumber);
   const variables = {
-    origination_uuid: input.deviceLegUuid,
     origination_caller_id_number: shown ? input.callerNumber! : 'anonymous',
     origination_caller_id_name: 'Phone',
     dcontact_tenant_id: input.tenantId,
@@ -145,7 +145,7 @@ export function phoneInboundOriginateCommand(input: {
   };
   return `bgapi originate {${Object.entries(variables)
     .map(([name, value]) => `${name}=${value}`)
-    .join(',')}}user/${input.extension}@${input.sipDomain} &park()`;
+    .join(',')}}${phoneDeviceTargets(input.extension, input.sipDomain)} &park()`;
 }
 
 export interface PhoneInboundOptions {
@@ -154,6 +154,8 @@ export interface PhoneInboundOptions {
   nodeId: string;
   /** the tenant whose SIP domain this is; undefined when it is not one of ours */
   tenantBySipDomain(sipDomain: string): Promise<string | undefined>;
+  /** #1112 (ADR-039 item 6): wakes the user's mobiles in the background first; absent = no push on this node */
+  wake?: Pick<PhoneWake, 'wake'>;
   log?: (message: string, detail?: unknown) => void;
 }
 
@@ -196,6 +198,7 @@ export class PhoneInbound {
       return;
     }
     const callId = randomUUID();
+    // a placeholder: the devices ring as one fork and each leg gets a uuid FreeSWITCH picks
     const deviceLegUuid = randomUUID();
     const destination = callerE164(park.callerNumber) ?? null;
     const outcome = await withTenantDatabaseTransaction(
@@ -251,6 +254,22 @@ export class PhoneInbound {
         `api uuid_setvar_multi ${park.callerUuid} dcontact_phone_call_id=${callId};` +
           `dcontact_tenant_id=${tenantId};dcontact_node_id=${this.options.nodeId};hangup_after_bridge=true`,
       );
+      // the fork is built once: a mobile in the background has to be online before it is sent
+      const woken = await this.options.wake
+        ?.wake(
+          tenantId,
+          decision.userId,
+          callId,
+          async () =>
+            (await this.options.esl.request(`api uuid_exists ${park.callerUuid}`)).trim() ===
+            'true',
+        )
+        .catch((error: unknown) => {
+          this.log('phone inbound wake failed', error);
+          return 'NONE' as const;
+        });
+      // the caller hung up while the mobile woke: the call already ended, ring nobody
+      if (woken === 'GONE') return;
       const reply = await this.options.esl.request(
         phoneInboundOriginateCommand({
           callId,
@@ -258,7 +277,6 @@ export class PhoneInbound {
           nodeId: this.options.nodeId,
           extension: decision.extension,
           sipDomain: park.sipDomain,
-          deviceLegUuid,
           callerNumber: park.callerNumber,
         }),
       );

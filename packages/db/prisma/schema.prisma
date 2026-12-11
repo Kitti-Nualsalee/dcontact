@@ -6934,6 +6934,9 @@ model AgentVoiceDevice {
   lastSeenAt   DateTime  @map("last_seen_at") @db.Timestamptz(3)
   createdAt    DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
   revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+  /// #1112 (ADR-039 item 6): the FCM token of a mobile, to wake it for a Phone call while it is in the background
+  pushToken          String?   @map("push_token")
+  pushTokenUpdatedAt DateTime? @map("push_token_updated_at") @db.Timestamptz(3)
 
   @@id([tenantId, id])
   @@index([tenantId, userId], map: "agent_voice_devices_tenant_user_idx")
@@ -8018,6 +8021,25 @@ model PhoneCall {
   @@unique([tenantId, decisionId], map: "phone_calls_decision_key")
   @@index([tenantId, userId, createdAt(sort: Desc)], map: "phone_calls_user_idx")
   @@map("phone_calls")
+}
+
+/// #1112 (ADR-040 option B): the Phone line SIP identity of one D-Phone, usable without a work-session lease while
+/// the device is connected. Revoked by UPDATE, never deleted
+model PhoneLineCredential {
+  tenantId        String    @map("tenant_id") @db.Uuid
+  deviceId        String    @map("device_id") @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  sipUsername     String    @map("sip_username")
+  sipDomain       String    @map("sip_domain")
+  telephonyNodeId String    @map("telephony_node_id")
+  a1Hash          String    @map("a1_hash")
+  issuedAt        DateTime  @map("issued_at") @db.Timestamptz(3)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  @@id([tenantId, deviceId])
+  @@unique([sipDomain, sipUsername], map: "phone_line_credentials_username_key")
+  @@index([tenantId, userId], map: "phone_line_credentials_user_idx")
+  @@map("phone_line_credentials")
 }
 
 /// #1112 Phone step 3: a Phone number (route code 3000-3999 from the voice edge) rings this user. Set by the

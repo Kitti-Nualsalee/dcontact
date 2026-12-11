@@ -114,7 +114,7 @@ test('#1112: a call to a Phone number is marked for Telephony and parked no long
   )?.[1];
   assert.ok(phone, 'an extension for Phone numbers must exist');
   assert.match(phone, /data="dcontact_phone_inbound=true"/);
-  assert.match(phone, /data="park_timeout=45"/);
+  assert.match(phone, /data="park_timeout=60"/);
   assert.match(phone, /application="unset" data="sip_h_X-DContact-Domain"/);
   assert.doesNotMatch(phone, /bridge/);
 });
@@ -156,4 +156,42 @@ test('E1.10/#562: there is no static SIP user or dev password in the FreeSWITCH 
     assert.doesNotMatch(content, /DContactDev1|default_password/, file);
     assert.doesNotMatch(content, /\[authentication /, file);
   }
+});
+
+test('#1112: on Solo only Kamailio may hand calls to pstn-sim, and Kamailio drops a tenant header from outside', () => {
+  // a forged X-DContact-Domain picks the tenant, and for a Phone number (3000-3999) a single employee's phone
+  const acl = read('infra/solo/voice/freeswitch/overrides/autoload_configs/acl.conf.xml');
+  const list = acl.match(/<list name="dcontact_pstn_sim" default="deny">([\s\S]*?)<\/list>/)?.[1];
+  assert.ok(list, 'the Solo ACL dcontact_pstn_sim with default deny must exist');
+  const nodes = [...list.matchAll(/<node type="(allow|deny)" cidr="([^"]+)"\/>/g)].map(
+    (match) => `${match[1]} ${match[2]}`,
+  );
+  assert.deepEqual(nodes, ['allow __SOLO_VOICE_IP__/32']);
+
+  const kamailio = read('infra/voice-edge/kamailio/kamailio.cfg');
+  const fromTrunk = kamailio.match(/route\[FROM_TRUNK\] \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(fromTrunk, 'route FROM_TRUNK must exist');
+  const removed = fromTrunk.indexOf('remove_hf_re("^X-DContact-");');
+  const added = fromTrunk.indexOf('append_hf("X-DContact-Domain:');
+  assert.ok(
+    removed >= 0 && added > removed,
+    'the header from outside is removed before Kamailio adds its own',
+  );
+});
+
+test('#1112: a Phone line device lands in a dialplan context that does not exist, so it cannot place calls', () => {
+  // mod_dialplan_xml falls back to `global` when a context is missing, so neither may exist
+  const contexts = [
+    'infra/freeswitch/conf/dialplan/default.xml',
+    'infra/freeswitch/conf/dialplan/pstn.xml',
+    'infra/freeswitch/conf/dialplan/test-customer.xml',
+    'infra/uat/e1-freeswitch/conf/dialplan/default.xml',
+  ].flatMap((file) =>
+    [...read(file).matchAll(/<context name="([^"]+)"/g)].map((match) => match[1]),
+  );
+  assert.ok(contexts.length > 0);
+  assert.ok(!contexts.includes('dcontact-phone-line'));
+  assert.ok(!contexts.includes('global'));
+  const source = read('apps/api/src/phone-line-credentials.ts');
+  assert.match(source, /PHONE_LINE_CONTEXT = 'dcontact-phone-line'/);
 });

@@ -14,6 +14,15 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import { GatewayPublic } from './gateway-auth.js';
+import {
+  PHONE_LINE_TARGET,
+  PHONE_LINE_USERNAME,
+  livePhoneLineDevices,
+  phoneLineDeviceXml,
+  phoneLineTargetXml,
+  phoneLineUsername,
+  tenantHasPhone,
+} from './phone-line-credentials.js';
 
 export const AGENT_SIP_CREDENTIALS = Symbol('AGENT_SIP_CREDENTIALS');
 
@@ -50,6 +59,23 @@ export interface AgentSipCredentialService {
     /** the attached voice device sends keypad tones as SIP INFO only (`dtmf-info`, #1113) */
     dtmfInfo?: boolean;
   } | null>;
+  /**
+   * #1112 (ADR-040 option B): the Phone line identity of a connected D-Phone that is not attached to a lease.
+   * Refused (403) without `module_phone`, for an inactive user, or for a device that is revoked or offline;
+   * the caller has already checked the `phone.use` role of the signed-in user
+   */
+  issuePhoneLine?(input: {
+    tenantId: string;
+    userId: string;
+    deviceId: string;
+  }): Promise<AgentSipCredentialLease>;
+  /** #1112: the directory XML of a Phone line device or of `phone-<extension>`, or null when it is not one of them */
+  phoneLineDirectory?(input: {
+    telephonyNodeId: string;
+    user: string;
+    sipDomain: string;
+    action: string | undefined;
+  }): Promise<string | null>;
   /**
    * UAT test customer number (SIP_TEST_CUSTOMERS) for a tenant SIP domain, or null. Only for a call lookup
    * (`action=user_call`); never a registration, so nobody can sign in as a test customer
@@ -153,6 +179,197 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
     private readonly testCustomers: ReadonlyMap<string, TestCustomerBehavior> = new Map(),
     private readonly turn?: TurnRelayConfig,
   ) {}
+
+  async issuePhoneLine(input: {
+    tenantId: string;
+    userId: string;
+    deviceId: string;
+  }): Promise<AgentSipCredentialLease> {
+    if (this.nodes.length === 0) {
+      throw new ServiceUnavailableException('browser telephony nodes are not configured');
+    }
+    const issuedAt = this.now();
+    const authorizationPassword = this.password();
+    const sipUsername = phoneLineUsername(input.deviceId);
+    const issued = await withTenantDatabaseTransaction(
+      this.database,
+      input.tenantId,
+      async (tx) => {
+        const [device] = await tx.$queryRaw<
+          { kind: string; connection_id: string | null; revoked_at: Date | null }[]
+        >(Prisma.sql`
+          SELECT kind, connection_id, revoked_at FROM agent_voice_devices WHERE tenant_id = ${input.tenantId}::uuid
+            AND id = ${input.deviceId}::uuid AND user_id = ${input.userId}::uuid FOR UPDATE
+        `);
+        if (!device || device.revoked_at || !device.connection_id || device.kind === 'simulator')
+          throw new ForbiddenException('voice device is not connected');
+        if (!(await tenantHasPhone(tx, input.tenantId)))
+          throw new ForbiddenException('tenant has no Phone');
+        const user = await tx.user.findFirst({
+          where: { id: input.userId, tenantId: input.tenantId, isActive: true },
+          select: { tenant: { select: { sipDomain: true } } },
+        });
+        if (!user) throw new ForbiddenException('user is not active');
+        const sipDomain = user.tenant.sipDomain;
+        const existing = await tx.phoneLineCredential.findUnique({
+          where: { tenantId_deviceId: { tenantId: input.tenantId, deviceId: input.deviceId } },
+          select: { telephonyNodeId: true },
+        });
+        // the row lives as long as the device: a node taken out of the config gets the device a new one
+        const node =
+          (existing &&
+            this.nodes.find(
+              (candidate) => candidate.telephonyNodeId === existing.telephonyNodeId,
+            )) ||
+          this.nodes[this.cursor++ % this.nodes.length]!;
+        const a1Hash = digestA1(sipUsername, sipDomain, authorizationPassword);
+        await tx.phoneLineCredential.upsert({
+          where: { tenantId_deviceId: { tenantId: input.tenantId, deviceId: input.deviceId } },
+          create: {
+            tenantId: input.tenantId,
+            deviceId: input.deviceId,
+            userId: input.userId,
+            sipUsername,
+            sipDomain,
+            telephonyNodeId: node.telephonyNodeId,
+            a1Hash,
+            issuedAt,
+          },
+          update: {
+            a1Hash,
+            issuedAt,
+            sipDomain,
+            telephonyNodeId: node.telephonyNodeId,
+            revokedAt: null,
+          },
+        });
+        const wssUrl =
+          device.kind === 'mobile' && node.publicWssUrl ? node.publicWssUrl : node.wssUrl;
+        return { sipDomain, node, wssUrl };
+      },
+    );
+    return {
+      // the device id stands in for the lease: the device registers the Phone line while it holds no lease
+      leaseId: input.deviceId,
+      extension: sipUsername,
+      authorizationUsername: sipUsername,
+      authorizationPassword,
+      sipDomain: issued.sipDomain,
+      wssUrl: issued.wssUrl,
+      telephonyNodeId: issued.node.telephonyNodeId,
+      iceServers: [
+        ...this.iceServers.map((server) => ({ ...server, urls: [...server.urls] })),
+        ...(this.turn ? [turnCredential(this.turn, input.deviceId, issuedAt)] : []),
+      ],
+      // the directory checks the device is still connected; this is only when to ask again at the latest
+      expiresAt: new Date(issuedAt.getTime() + 24 * 3_600_000).toISOString(),
+    };
+  }
+
+  async phoneLineDirectory(input: {
+    telephonyNodeId: string;
+    user: string;
+    sipDomain: string;
+    action: string | undefined;
+  }): Promise<string | null> {
+    const device = PHONE_LINE_USERNAME.test(input.user);
+    const target = PHONE_LINE_TARGET.exec(input.user);
+    // the fork entry is a call target only, never something to register as
+    if (!device && !(target && input.action === 'user_call')) return null;
+    const tenant = await this.database.tenant.findUnique({
+      where: { sipDomain: input.sipDomain },
+      select: { id: true },
+    });
+    if (!tenant) return null;
+    const now = this.now();
+    return withTenantDatabaseTransaction(this.database, tenant.id, async (tx) => {
+      if (!(await tenantHasPhone(tx, tenant.id))) return null;
+      if (device) {
+        const credential = await tx.phoneLineCredential.findFirst({
+          where: {
+            tenantId: tenant.id,
+            sipDomain: input.sipDomain,
+            sipUsername: input.user,
+            telephonyNodeId: input.telephonyNodeId,
+            revokedAt: null,
+          },
+          select: { userId: true, deviceId: true, a1Hash: true },
+        });
+        if (!credential) return null;
+        const user = await tx.user.findFirst({
+          where: { tenantId: tenant.id, id: credential.userId, isActive: true },
+          select: { displayName: true },
+        });
+        if (!user) return null;
+        const live = await livePhoneLineDevices(tx, {
+          tenantId: tenant.id,
+          userId: credential.userId,
+          telephonyNodeId: input.telephonyNodeId,
+          sipDomain: input.sipDomain,
+          now,
+        });
+        const mine = live.find((candidate) => candidate.deviceId === credential.deviceId);
+        if (!mine) return null;
+        return phoneLineDeviceXml({
+          sipUsername: input.user,
+          sipDomain: input.sipDomain,
+          a1Hash: credential.a1Hash,
+          displayName: user.displayName,
+          dtmfInfo: mine.dtmfInfo,
+        });
+      }
+      const extension = target![1]!;
+      const user = await tx.user.findFirst({
+        where: { tenantId: tenant.id, extension, isActive: true },
+        select: { id: true },
+      });
+      if (!user) return null;
+      // the device on the user's work-session lease (Workspace audio or an attached D-Phone), when it holds one
+      const lease = await tx.agentSipCredential.findFirst({
+        where: {
+          tenantId: tenant.id,
+          userId: user.id,
+          extension,
+          sipDomain: input.sipDomain,
+          telephonyNodeId: input.telephonyNodeId,
+          revokedAt: null,
+          workSessionLease: { releasedAt: null },
+        },
+        select: { workSessionLease: { select: { voiceDeviceId: true } } },
+      });
+      const leaseDevice = lease?.workSessionLease.voiceDeviceId
+        ? await tx.agentVoiceDevice.findFirst({
+            where: { tenantId: tenant.id, id: lease.workSessionLease.voiceDeviceId },
+            select: { capabilities: true },
+          })
+        : null;
+      const live = await livePhoneLineDevices(tx, {
+        tenantId: tenant.id,
+        userId: user.id,
+        telephonyNodeId: input.telephonyNodeId,
+        sipDomain: input.sipDomain,
+        now,
+      });
+      const devices = [
+        ...(lease
+          ? [
+              {
+                sipUsername: extension,
+                dtmfInfo: leaseDevice?.capabilities.includes('dtmf-info') === true,
+              },
+            ]
+          : []),
+        ...live,
+      ];
+      if (devices.length === 0) return null;
+      return phoneLineTargetXml({
+        target: input.user,
+        sipDomain: input.sipDomain,
+        a1Hash: digestA1(input.user, input.sipDomain, randomBytes(32).toString('base64url')),
+        devices,
+      });
+    });
+  }
 
   async testCustomer(input: {
     extension: string;
@@ -454,6 +671,24 @@ export class FreeSwitchDirectoryController {
     );
     const extension = typeof body.user === 'string' ? body.user : undefined;
     const sipDomain = typeof body.domain === 'string' ? body.domain : undefined;
+    // #1112: a Phone line device or the Phone line fork of a user, never the identity of customer work
+    const phoneLine =
+      body.section === 'directory' && extension && sipDomain
+        ? await this.credentials.phoneLineDirectory?.({
+            telephonyNodeId,
+            user: extension,
+            sipDomain,
+            action: typeof body.action === 'string' ? body.action : undefined,
+          })
+        : null;
+    if (phoneLine) {
+      response.writeHead(200, {
+        'content-type': 'text/xml; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+      response.end(phoneLine);
+      return;
+    }
     const found =
       body.section === 'directory' && extension && sipDomain
         ? await this.credentials.directory({ telephonyNodeId, extension, sipDomain })

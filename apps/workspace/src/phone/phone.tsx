@@ -28,6 +28,7 @@ import {
   phoneApi,
   type PhoneBlockReason,
   type PhoneCall,
+  type PhoneDevice,
   type PhoneCallState,
 } from './phone-api.js';
 import './phone.css';
@@ -36,6 +37,8 @@ const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '0'] as const;
 const POLL_MS = 1_000;
 /** how often the open area looks for an incoming call */
 const INCOMING_POLL_MS = 2_000;
+/** how often an answered call reads its D-Phone, so a mute made on the D-Phone shows here too */
+const DEVICE_POLL_MS = 2_000;
 
 const TONE: Record<PhoneCallState, BadgeTone> = {
   device_ringing: 'info',
@@ -52,7 +55,12 @@ const TONE: Record<PhoneCallState, BadgeTone> = {
 };
 
 type Problem =
-  PhoneBlockReason | 'RATE_LIMITED' | 'DIAL_FAILED' | 'HANGUP_FAILED' | 'DECLINE_FAILED';
+  | PhoneBlockReason
+  | 'RATE_LIMITED'
+  | 'DIAL_FAILED'
+  | 'HANGUP_FAILED'
+  | 'DECLINE_FAILED'
+  | 'MUTE_FAILED';
 
 export interface PhoneProps {
   baseUrl: string;
@@ -76,6 +84,9 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
   const [dialing, setDialing] = useState(false);
   const [current, setCurrent] = useState<PhoneCall | null>(null);
   const [hangingUp, setHangingUp] = useState(false);
+  /** the D-Phone of an answered call, for the mute button; null = not offered (the D-Phone still mutes) */
+  const [device, setDevice] = useState<PhoneDevice | null>(null);
+  const [muting, setMuting] = useState(false);
   const [history, setHistory] = useState<{
     status: 'loading' | 'ready' | 'error' | 'denied';
     calls: PhoneCall[];
@@ -133,11 +144,34 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
     };
   }, [api, current?.callId, live, loadHistory]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // an answered call: read its D-Phone, for the mute button and a mute made on the D-Phone itself
+  const answered = current?.state === 'active' ? current.callId : null;
+  useEffect(() => {
+    if (!answered) {
+      setDevice(null);
+      return;
+    }
+    let stopped = false;
+    const read = () =>
+      void api
+        .device(answered)
+        .then((found) => {
+          if (!stopped) setDevice(found);
+        })
+        .catch(() => undefined);
+    read();
+    const timer = window.setInterval(read, DEVICE_POLL_MS);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [api, answered]);
+
   // an incoming call shows in place of the pad, or of a finished call's card
   useEffect(() => {
     if (!active || live) return;
     let stopped = false;
-    const timer = window.setInterval(() => {
+    const look = () =>
       void api
         .current()
         .then(({ call }) => {
@@ -155,7 +189,9 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
           void loadHistory();
         })
         .catch(() => undefined);
-    }, INCOMING_POLL_MS);
+    // look at once: opening Phone from the incoming notice must show the call, not the pad
+    look();
+    const timer = window.setInterval(look, INCOMING_POLL_MS);
     return () => {
       stopped = true;
       window.clearInterval(timer);
@@ -241,6 +277,23 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
     }
   }
 
+  async function toggleMute() {
+    if (!current || !device || muting) return;
+    const muted = !device.muted;
+    setMuting(true);
+    setProblem(null);
+    try {
+      const { outcome } = await api.mute(current.callId, muted);
+      if (outcome !== 'APPLIED') throw new Error(outcome);
+      setDevice({ ...device, muted });
+      setAnnouncement(t(muted ? 'phone.announce.muted' : 'phone.announce.unmuted'));
+    } catch {
+      setProblem('MUTE_FAILED');
+    } finally {
+      setMuting(false);
+    }
+  }
+
   async function more() {
     if (!history.next) return;
     setHistory((previous) => ({ ...previous, more: true }));
@@ -295,13 +348,18 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
                 {current.state !== 'incoming' && (
                   <p className="phone-current-state">
                     <Badge tone={TONE[current.state]}>{t(`phone.state.${current.state}`)}</Badge>
+                    {current.state === 'active' && device?.muted && (
+                      <Badge tone="attention">{t('phone.muted')}</Badge>
+                    )}
                   </p>
                 )}
                 <p className="phone-hint">
                   {t(
                     current.state === 'missed' && !current.number
                       ? 'phone.hint.missedWithheld'
-                      : `phone.hint.${current.state}`,
+                      : current.state === 'active' && device
+                        ? 'phone.hint.activeMute'
+                        : `phone.hint.${current.state}`,
                   )}
                 </p>
               </div>
@@ -312,9 +370,18 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
                 </p>
               )}
               {live ? (
-                <Button variant="danger" onPress={() => void hangup()} isDisabled={hangingUp}>
-                  {current.state === 'incoming' ? t('phone.decline') : t('phone.hangup')}
-                </Button>
+                <div className="phone-actions">
+                  {/* Hang up keeps its place: the mute button comes and goes with the D-Phone */}
+                  <Button variant="danger" onPress={() => void hangup()} isDisabled={hangingUp}>
+                    {current.state === 'incoming' ? t('phone.decline') : t('phone.hangup')}
+                  </Button>
+                  {current.state === 'active' && device && (
+                    // not disabled while sending: a disabled button drops the keyboard focus mid-call
+                    <Button onPress={() => void toggleMute()}>
+                      {device.muted ? t('phone.unmute') : t('phone.mute')}
+                    </Button>
+                  )}
+                </div>
               ) : (
                 <div className="phone-actions">
                   {current.number && (
@@ -376,11 +443,14 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
               </Button>
             </form>
           )}
-          {current && (problem === 'HANGUP_FAILED' || problem === 'DECLINE_FAILED') && (
-            <p className="phone-problem" role="alert">
-              {t(`phone.problem.${problem}`)}
-            </p>
-          )}
+          {current &&
+            (problem === 'HANGUP_FAILED' ||
+              problem === 'DECLINE_FAILED' ||
+              problem === 'MUTE_FAILED') && (
+              <p className="phone-problem" role="alert">
+                {t(`phone.problem.${problem}`)}
+              </p>
+            )}
         </div>
         <section
           className="phone-history"

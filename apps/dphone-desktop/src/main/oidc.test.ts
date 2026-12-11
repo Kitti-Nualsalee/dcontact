@@ -139,7 +139,7 @@ test('login runs the code flow on a loopback redirect, stores the refresh token 
     assert.equal(params?.get('client_id'), 'dphone-desktop');
     assert.match(params?.get('redirect_uri') ?? '', /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
     assert.equal(store.value, 'refresh-1');
-    assert.deepEqual(sessions, [{ name: 'Agent One', username: 'agent1' }]);
+    assert.deepEqual(sessions, [{ name: 'Agent One', username: 'agent1', agent: true }]);
     assert.ok(await session.accessToken());
   } finally {
     await session.logout();
@@ -197,7 +197,7 @@ test('offline at start: restore fails without signing out, the retry signs in an
     );
     online = true;
     assert.ok(await session.accessToken({ force: true }));
-    assert.deepEqual(sessions, [{ name: 'Agent One', username: 'agent1' }]);
+    assert.deepEqual(sessions, [{ name: 'Agent One', username: 'agent1', agent: true }]);
   } finally {
     issuer.close();
   }
@@ -258,7 +258,7 @@ test('concurrent forced refreshes share one request and store the rotated token'
     );
     assert.equal(store.value, 'refresh-1');
     assert.equal(refreshed.length, 1);
-    assert.deepEqual(session.user(), { name: 'Agent One', username: 'agent1' });
+    assert.deepEqual(session.user(), { name: 'Agent One', username: 'agent1', agent: true });
   } finally {
     issuer.close();
   }
@@ -313,7 +313,16 @@ test('displayClaims falls back to the username when the name is empty', () => {
   assert.deepEqual(displayClaims(jwt({ preferred_username: 'agent2' })), {
     name: 'agent2',
     username: 'agent2',
+    agent: true,
   });
+  assert.equal(
+    displayClaims(jwt({ preferred_username: 'p', realm_access: { roles: ['phone.use'] } }))?.agent,
+    false,
+  );
+  assert.equal(
+    displayClaims(jwt({ preferred_username: 'a', realm_access: { roles: ['agent'] } }))?.agent,
+    true,
+  );
   assert.equal(displayClaims('not-a-jwt'), undefined);
 });
 

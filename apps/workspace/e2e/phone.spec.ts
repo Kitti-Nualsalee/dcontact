@@ -93,8 +93,16 @@ const earlier: Call[] = [
 
 async function mockApis(
   page: Page,
-  options: { history?: Call[]; denied?: boolean; failHistory?: boolean } = {},
+  options: {
+    history?: Call[];
+    denied?: boolean;
+    failHistory?: boolean;
+    /** the D-Phone in the call; 'refuse' answers every command REFUSED */
+    device?: 'ok' | 'refuse';
+  } = {},
 ) {
+  const commands: { callId: string | undefined; body: Record<string, unknown> }[] = [];
+  let muted = false;
   const calls = (options.history ?? earlier).map((call) => ({
     direction: 'outbound' as const,
     ...call,
@@ -137,6 +145,7 @@ async function mockApis(
         });
       const call: Call = {
         callId: `c-new-${dialled.length}`,
+        direction: 'outbound',
         number: '+66810000004',
         state: 'device_ringing',
         startedAt: new Date().toISOString(),
@@ -180,9 +189,30 @@ async function mockApis(
     }
     return route.fulfill({ status: 200, json: { calls, next: null } });
   });
+  // registered last so it wins over the calls route: the D-Phone in the call, by Phone call id (no work session)
+  await page.route('**/api/v1/phone/calls/*/microphone', async (route: Route) => {
+    if (!options.device) return route.fulfill({ status: 200, json: { device: null } });
+    const request = route.request();
+    if (request.method() === 'POST') {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      commands.push({ callId: new URL(request.url()).pathname.split('/')[5], body });
+      if (options.device === 'refuse')
+        return route.fulfill({
+          status: 200,
+          json: { commandId: body.commandId, outcome: 'REFUSED' },
+        });
+      muted = body.muted === true;
+      return route.fulfill({
+        status: 200,
+        json: { commandId: body.commandId, outcome: 'APPLIED' },
+      });
+    }
+    return route.fulfill({ status: 200, json: { device: { deviceId: 'device-1', muted } } });
+  });
   return {
     dialled,
     hangups,
+    commands,
     ring(call: Call) {
       incoming = { ...call, direction: 'inbound' };
       calls.unshift(incoming);
@@ -390,4 +420,96 @@ test('#1112 step 3: a call coming in while typing a number does not take Enter',
   await page.keyboard.press('Enter');
   expect(api.hangups).toEqual([]);
   expect(api.dialled).toEqual([]);
+});
+
+test('#1112 step 3: mute and unmute the D-Phone from the call card', async ({ page }) => {
+  const api = await mockApis(page, { device: 'ok' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#phone');
+  await page.getByRole('textbox', { name: th('workspace:phone.dial.number') }).fill('0810000004');
+  await page.getByRole('button', { name: th('workspace:phone.dial.call'), exact: true }).click();
+  const status = page.locator('.phone-current [role="status"]');
+  await expect(status).toContainText(th('workspace:phone.state.active'), { timeout: 10_000 });
+  await expect(status).toContainText(th('workspace:phone.hint.activeMute'));
+
+  // by keyboard: the focus must stay on the button through the command
+  await page.getByRole('button', { name: th('workspace:phone.mute') }).focus();
+  await page.keyboard.press('Enter');
+  await expect(status).toContainText(th('workspace:phone.muted'));
+  const unmute = page.getByRole('button', { name: th('workspace:phone.unmute') });
+  await expect(unmute).toBeFocused();
+  // Hang up stays first, so it never moves under the pointer
+  await expect(page.locator('.phone-current .phone-actions button').first()).toHaveText(
+    th('workspace:phone.hangup'),
+  );
+  expect(api.commands[0]).toMatchObject({ callId: 'c-new-1', body: { muted: true } });
+  await evidence(page, 'phone-muted-1440-th');
+  const axe = await new AxeBuilder({ page }).include('.phone').analyze();
+  expect(axe.violations.map((v) => v.id)).toEqual([]);
+
+  await unmute.click();
+  await expect(page.getByRole('button', { name: th('workspace:phone.mute') })).toBeVisible();
+  await expect(status).not.toContainText(th('workspace:phone.muted'));
+  expect(api.commands[1]).toMatchObject({ callId: 'c-new-1', body: { muted: false } });
+});
+
+test('#1112 step 3: a mute the D-Phone refuses says so; without a D-Phone there is no mute button', async ({
+  page,
+}) => {
+  await mockApis(page, { device: 'refuse' });
+  await page.goto('/#phone');
+  await page.getByRole('textbox', { name: th('workspace:phone.dial.number') }).fill('0810000004');
+  await page.getByRole('button', { name: th('workspace:phone.dial.call'), exact: true }).click();
+  await page.getByRole('button', { name: th('workspace:phone.mute') }).click({ timeout: 10_000 });
+  await expect(page.getByRole('alert')).toHaveText(th('workspace:phone.problem.MUTE_FAILED'));
+  await expect(page.getByRole('button', { name: th('workspace:phone.mute') })).toBeVisible();
+
+  const other = await page.context().newPage();
+  await mockApis(other);
+  await other.goto('/#phone');
+  await other.getByRole('textbox', { name: th('workspace:phone.dial.number') }).fill('0810000004');
+  await other.getByRole('button', { name: th('workspace:phone.dial.call'), exact: true }).click();
+  await expect(other.locator('.phone-current [role="status"]')).toContainText(
+    th('workspace:phone.hint.active'),
+    { timeout: 10_000 },
+  );
+  await expect(other.getByRole('button', { name: th('workspace:phone.mute') })).toHaveCount(0);
+});
+
+test('#1112 step 3: away from Phone, an incoming call shows a notice that opens Phone', async ({
+  page,
+}) => {
+  const api = await mockApis(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  const notice = page.getByRole('region', { name: th('workspace:phone.notice.label') });
+  await expect(notice).toHaveCount(0);
+  api.ring({
+    callId: 'c-in-2',
+    number: '+66810000001',
+    state: 'incoming',
+    startedAt: new Date().toISOString(),
+    answeredAt: null,
+    endedAt: null,
+    durationSeconds: null,
+  });
+  await expect(notice).toContainText(
+    th('workspace:phone.notice.incoming', { number: '0810000001' }),
+    { timeout: 10_000 },
+  );
+  await expect(notice).toContainText(th('workspace:phone.notice.hint'));
+  await evidence(page, 'phone-notice-1440-th');
+  const axe = await new AxeBuilder({ page }).include('.phone-incoming-notice').analyze();
+  expect(axe.violations.map((v) => v.id)).toEqual([]);
+
+  await notice.getByRole('button', { name: th('workspace:phone.notice.open') }).click();
+  await expect(page).toHaveURL(/#phone$/);
+  // at once, not after the next poll, with the keyboard on the card
+  const title = page.getByRole('heading', {
+    level: 2,
+    name: th('workspace:phone.current.incomingTitle'),
+  });
+  await expect(title).toBeVisible({ timeout: 1_500 });
+  await expect(title).toBeFocused();
+  await expect(notice).toHaveCount(0);
 });

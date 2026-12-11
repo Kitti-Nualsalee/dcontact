@@ -402,6 +402,10 @@ export class CachedTenantLifecycleGate implements TenantLifecycleGate {
   }
 }
 
+const WORKSPACE_ROLES = ['agent', 'supervisor', 'admin'] as const;
+/** the realm role of the Phone line (ADR-040); kept equal to `PHONE_ROLE` of the API */
+const PHONE_LINE_ROLE = 'phone.use';
+
 /**
  * Transport-facing boundary for REST and WebSocket adapters. The adapter must
  * provide a verifier backed by Keycloak JWKS; this class never accepts tenant
@@ -441,7 +445,15 @@ export class WorkspaceSessionGateway {
 
   /** check the token/lifecycle first, then let the adapter check the callback generation before changing the registry */
   async verifyHandshake(accessToken: string): Promise<VerifiedWorkspaceIdentity> {
-    return this.identityFrom(accessToken);
+    return this.identityFrom(accessToken, WORKSPACE_ROLES);
+  }
+
+  /**
+   * #1112 (ADR-040 option B): a softphone of the Device Hub also serves a user who holds only the Phone role.
+   * The Hub decides what such a user may do; this only lets the verified token through.
+   */
+  async verifyDeviceHandshake(accessToken: string): Promise<VerifiedWorkspaceIdentity> {
+    return this.identityFrom(accessToken, [...WORKSPACE_ROLES, PHONE_LINE_ROLE]);
   }
 
   commitHandshake(
@@ -468,7 +480,10 @@ export class WorkspaceSessionGateway {
     return expiresAt.getTime() > this.now().getTime();
   }
 
-  private async identityFrom(accessToken: string): Promise<VerifiedWorkspaceIdentity> {
+  private async identityFrom(
+    accessToken: string,
+    allowedRoles: readonly string[],
+  ): Promise<VerifiedWorkspaceIdentity> {
     if (!accessToken) throw new WorkspaceAuthenticationError();
     let identity: VerifiedWorkspaceIdentity;
     try {
@@ -477,7 +492,7 @@ export class WorkspaceSessionGateway {
     } catch {
       throw new WorkspaceAuthenticationError();
     }
-    if (!identity.roles.some((role) => ['agent', 'supervisor', 'admin'].includes(role))) {
+    if (!identity.roles.some((role) => allowedRoles.includes(role))) {
       throw new WorkspaceAuthorizationError();
     }
     // a tenant that is not yet ACTIVE = same as an unusable token (do not reveal provisioning state)

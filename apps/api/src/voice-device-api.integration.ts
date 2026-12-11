@@ -155,12 +155,12 @@ async function setup(t: TestContext, enabled = true) {
     });
     return id;
   };
-  const device = async (userId: string) => {
+  const device = async (userId: string, kind: 'desktop' | 'mobile' = 'desktop') => {
     const connectionId = randomUUID();
     const { deviceId } = await store.register(
       { tenantId, userId },
       {
-        kind: 'desktop',
+        kind,
         label: 'Desk',
         appVersion: '1.0.0',
         capabilities: ['sip'],
@@ -189,7 +189,7 @@ async function setup(t: TestContext, enabled = true) {
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : undefined };
   };
-  return { tenantId, agent, mate, store, lease, device, call };
+  return { tenantId, agent, mate, store, lease, device, call, owner };
 }
 
 test('the voice-device routes answer 404 when the Device Hub is off', async (t) => {
@@ -307,4 +307,30 @@ test('an Agent cannot attach, command or revoke another Agent device', async (t)
   assert.deepEqual(own, { status: 200, body: { revoked: true } });
   const list = await f.call('GET', base, f.agent);
   assert.deepEqual(list.body.devices, []);
+});
+
+test('#1112 push token: kept for the connected mobile only, and moved when the same phone signs in again', async (t) => {
+  const { tenantId, agent, mate, store, device, owner } = await setup(t);
+  const actor = { tenantId, userId: agent };
+  const first = await device(agent, 'mobile');
+  const desk = await device(agent);
+  const token = 'fcm-token-1';
+  assert.equal(await store.setPushToken(actor, first.deviceId, first.connectionId, token), true);
+  // a stale connection, a desktop and another user's device cannot set one
+  assert.equal(await store.setPushToken(actor, first.deviceId, randomUUID(), 'other'), false);
+  assert.equal(await store.setPushToken(actor, desk.deviceId, desk.connectionId, 'desk'), false);
+  const theirs = await device(mate, 'mobile');
+  assert.equal(await store.setPushToken(actor, theirs.deviceId, theirs.connectionId, 'x'), false);
+  // the phone signed in again as a new device: the token leaves the old one
+  const second = await device(agent, 'mobile');
+  assert.equal(await store.setPushToken(actor, second.deviceId, second.connectionId, token), true);
+  const tokens = await owner.agentVoiceDevice.findMany({
+    where: { tenantId },
+    select: { id: true, pushToken: true },
+  });
+  const by = new Map(tokens.map((row) => [row.id, row.pushToken]));
+  assert.equal(by.get(first.deviceId), null);
+  assert.equal(by.get(second.deviceId), token);
+  assert.equal(by.get(desk.deviceId), null);
+  assert.equal(await store.setPushToken(actor, second.deviceId, second.connectionId, null), true);
 });

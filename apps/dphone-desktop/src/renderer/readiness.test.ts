@@ -25,8 +25,39 @@ test('the most basic problem is named first', () => {
   assert.equal(readiness(broken), 'STOPPED');
   assert.equal(readiness({ ...broken, connection: 'RECONNECTING' }), 'CONNECTING');
   assert.equal(readiness({ ...broken, connection: 'ONLINE' }), 'MIC');
-  assert.equal(readiness({ ...ready, attached: false }), 'NOT_ATTACHED');
+  // #1112: not selected for customer work, but the Phone line is registered
+  assert.equal(
+    readiness({ ...ready, attached: false, sip: 'REGISTERED', microphone: 'READY' }),
+    'PHONE_LINE',
+  );
+  assert.equal(readiness({ ...ready, attached: false, sip: 'UNREGISTERED' }), 'NOT_ATTACHED');
   assert.equal(readiness({ ...ready, sip: 'FAILED' }), 'SIP_FAILED');
   assert.equal(readiness({ ...ready, sip: 'REGISTERING' }), 'SIP');
   assert.equal(readiness({ ...ready, microphone: 'UNKNOWN' }), 'CHECKING_MIC');
+});
+
+test('#1112: a Phone line only is never told to select the phone in Workspace', () => {
+  const phone = { ...ready, attached: false } as const;
+  const only = { agent: false };
+  assert.equal(readiness(phone, only), 'PHONE_LINE');
+  assert.equal(readiness({ ...phone, sip: 'REGISTERING' }, only), 'SIP');
+  assert.equal(readiness({ ...phone, sip: 'FAILED' }, only), 'SIP_FAILED');
+  assert.equal(readiness({ ...phone, microphone: 'UNKNOWN' }, only), 'CHECKING_MIC');
+  assert.equal(readiness({ ...phone, connection: 'RECONNECTING' }, only), 'CONNECTING');
+  // an Agent still is
+  assert.equal(readiness({ ...phone, sip: 'REGISTERING' }), 'NOT_ATTACHED');
+});
+
+test('#1112 a Phone-only user without a Phone line is told so, not left connecting', () => {
+  const online = {
+    connection: 'ONLINE',
+    attached: false,
+    sip: 'UNREGISTERED',
+    microphone: 'READY',
+  } as const;
+  assert.equal(readiness({ ...online, phoneLine: false }, { agent: false }), 'NO_PHONE_LINE');
+  assert.equal(readinessTone('NO_PHONE_LINE'), 'bad');
+  assert.equal(readiness({ ...online, phoneLine: true }, { agent: false }), 'SIP');
+  // an Agent without a Phone line still waits to be selected in Workspace
+  assert.equal(readiness({ ...online, phoneLine: false }, { agent: true }), 'NOT_ATTACHED');
 });
