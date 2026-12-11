@@ -91,6 +91,7 @@ async function setup(t: TestContext) {
     await owner.agentStateLog.deleteMany({ where: { tenantId: { in: tenants } } });
     await owner.queue.deleteMany({ where: { tenantId: { in: tenants } } });
     await owner.user.deleteMany({ where: { tenantId: { in: tenants } } });
+    await owner.tenantPlanBinding.deleteMany({ where: { tenantId: { in: tenants } } });
     await owner.tenant.deleteMany({ where: { id: { in: tenants } } });
   });
 
@@ -765,6 +766,21 @@ test('#1112 Phone call microphone without a work session: the D-Phone in a call 
     });
   const live = await phoneCall(f.agentA);
 
+  // a tenant without Phone: nothing, as on the other Phone routes
+  assert.equal(await f.owner.tenantPlanBinding.count({ where: { tenantId: f.tenantA } }), 0);
+  await rejects(f.store.phoneCallDevice(f.me, live), 'PHONE_NOT_ENABLED');
+  await rejects(command(live, 'mute'), 'PHONE_NOT_ENABLED');
+  await f.owner.tenantPlanBinding.create({
+    data: {
+      tenantId: f.tenantA,
+      planCode: 'growth',
+      planVersion: 1,
+      snapshotDigest: '0'.repeat(64),
+      entitlements: { module_phone: true },
+      provisioningRequestId: randomUUID(),
+    },
+  });
+
   // no D-Phone reports a call yet
   assert.equal(await f.store.phoneCallDevice(f.me, live), null);
   await rejects(command(live, 'mute'), 'DEVICE_NOT_IN_CALL');
@@ -795,6 +811,35 @@ test('#1112 Phone call microphone without a work session: the D-Phone in a call 
     'VALIDATION_FAILED',
   );
   await rejects(f.store.phoneCallDevice(f.me, await phoneCall(f.mateA)), 'PHONE_CALL_NOT_FOUND');
+
+  // two of my devices in a call: the call is not guessed
+  await f.store.seen(f.me, desk.deviceId, desk.connectionId, { ...READY, call: 'ACTIVE' });
+  assert.equal(await f.store.phoneCallDevice(f.me, live), null);
+  await rejects(command(live, 'mute'), 'DEVICE_NOT_IN_CALL');
+  // a customer call on the D-Phone attached to my work session (a forced state) is not the Phone call
+  const leaseId = await f.lease();
+  await f.store.seen(f.me, desk.deviceId, desk.connectionId, { ...READY });
+  await f.store.attach(f.me, {
+    leaseId,
+    deviceId: desk.deviceId,
+    expectedDeviceId: null,
+    correlationId: 'c',
+  });
+  await f.interaction('ACTIVE');
+  await f.store.seen(f.me, desk.deviceId, desk.connectionId, { ...READY, call: 'ACTIVE' });
+  assert.deepEqual(await f.store.phoneCallDevice(f.me, live), {
+    deviceId: phone.deviceId,
+    muted: true,
+  });
+  await f.store.seen(f.me, desk.deviceId, desk.connectionId, { ...READY });
+  // a call that is over has no device
+  const over = await phoneCall(f.agentA);
+  await f.owner.phoneCall.update({
+    where: { tenantId_id: { tenantId: f.tenantA, id: over } },
+    data: { status: 'ENDED', endedAt: new Date() },
+  });
+  assert.equal(await f.store.phoneCallDevice(f.me, over), null);
+  await rejects(command(over, 'mute'), 'PHONE_CALL_NOT_ACTIVE');
 
   // the device went offline: nothing in the call any more
   await f.store.disconnected(f.me, phone.deviceId, phone.connectionId, 'c');

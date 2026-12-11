@@ -12,8 +12,9 @@
  * - `GET    /api/v1/phone/calls/:id/microphone`  `{ device: { deviceId, muted } | null }` the D-Phone in the call
  * - `POST   /api/v1/phone/calls/:id/microphone`  `{ commandId, muted }` mutes or unmutes that D-Phone
  *
- * Every route needs `x-work-session-lease-id` except the list and revoke. Off unless DEVICE_HUB=on (404).
- * Errors use `{ code }`: 400 VALIDATION_FAILED, 404 AGENT_NOT_FOUND/DEVICE_UNKNOWN/INTERACTION_NOT_FOUND, 409 others.
+ * The workspace routes need `x-work-session-lease-id` except the list and revoke; the Phone routes need none.
+ * Off unless DEVICE_HUB=on (404). Errors use `{ code }`: 400 VALIDATION_FAILED, 403 PHONE_NOT_ENABLED,
+ * 404 AGENT_NOT_FOUND/DEVICE_UNKNOWN/INTERACTION_NOT_FOUND/PHONE_CALL_NOT_FOUND, 409 others.
  */
 import {
   BadRequestException,
@@ -68,6 +69,8 @@ async function mapped<T>(work: () => Promise<T>): Promise<T> {
     const body = { code: error.code, ...(error.detail ?? {}) };
     if (error.code === 'VALIDATION_FAILED' || error.code === 'COMMAND_ID_REUSED')
       throw new BadRequestException(body);
+    // a user whose tenant has no Phone learns nothing more, as on the other Phone routes
+    if (error.code === 'PHONE_NOT_ENABLED') throw new ForbiddenException();
     if (
       error.code === 'AGENT_NOT_FOUND' ||
       error.code === 'DEVICE_UNKNOWN' ||

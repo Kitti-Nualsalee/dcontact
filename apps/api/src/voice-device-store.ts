@@ -47,8 +47,10 @@ export type VoiceDeviceErrorCode =
   | 'INTERACTION_NOT_FOUND'
   | 'PHONE_CALL_NOT_FOUND'
   | 'PHONE_CALL_NOT_ACTIVE'
-  /** #1112: no D-Phone of the user reports being in a call */
+  /** #1112: no single D-Phone of the user is in the Phone call */
   | 'DEVICE_NOT_IN_CALL'
+  /** #1112: the tenant has no Phone (`module_phone`) */
+  | 'PHONE_NOT_ENABLED'
   | 'INTERACTION_NOT_RINGING'
   | 'INTERACTION_NOT_ACTIVE'
   | 'COMMAND_ID_REUSED'
@@ -593,6 +595,8 @@ export class VoiceDeviceStore {
       } else if (input.action !== 'mute' && input.action !== 'unmute') {
         // without a work session only the microphone: the Phone page hangs up through Phone itself
         throw new VoiceDeviceError('VALIDATION_FAILED', { field: 'action' });
+      } else if (!(await tenantHasPhone(tx, actor.tenantId))) {
+        throw new VoiceDeviceError('PHONE_NOT_ENABLED');
       }
       let deviceId = lease?.voiceDeviceId ?? null;
       if (input.phoneCall) {
@@ -708,8 +712,9 @@ export class VoiceDeviceStore {
   // ── internals ─────────────────────────────────────────────────────────────
 
   /**
-   * #1112: the D-Phone of the user that is in a call now. A user on a Phone call has no customer call (one lock
-   * keeps them apart), so a device in a call is on that Phone call. The newest one if several report it.
+   * #1112: the D-Phone of the user on the Phone call: the one device online that reports a call. A device
+   * attached to the work session is left out while the user has customer voice work (a forced state may let
+   * a customer call in during a Phone call), and when several remain the call is not guessed: none.
    */
   private async inCallDevice(
     tx: Tx,
@@ -723,15 +728,28 @@ export class VoiceDeviceStore {
         revokedAt: null,
         connectionId: { not: null },
       },
-      orderBy: { lastSeenAt: 'desc' },
       select: { id: true, connectionId: true, lastSeenAt: true, status: true },
     });
-    for (const device of devices) {
+    let found = devices.flatMap((device) => {
       const current = status(device.status);
-      if (online(device, now) && current?.call === 'ACTIVE')
-        return { deviceId: device.id, muted: current.muted };
+      return online(device, now) && current?.call === 'ACTIVE'
+        ? [{ deviceId: device.id, muted: current.muted }]
+        : [];
+    });
+    if (found.length === 0) return null;
+    const [work] = await tx.$queryRaw<{ id: string }[]>(
+      Prisma.sql`SELECT id FROM interactions WHERE tenant_id = ${actor.tenantId}::uuid
+        AND agent_id = ${actor.userId}::uuid AND channel = 'VOICE' AND state IN ('ASSIGNED', 'ACTIVE', 'WRAPUP')
+        LIMIT 1`,
+    );
+    if (work) {
+      const lease = await tx.agentWorkSessionLease.findFirst({
+        where: { tenantId: actor.tenantId, userId: actor.userId, releasedAt: null },
+        select: { voiceDeviceId: true },
+      });
+      found = found.filter((device) => device.deviceId !== lease?.voiceDeviceId);
     }
-    return null;
+    return found.length === 1 ? found[0]! : null;
   }
 
   /** #1112: the D-Phone on the user's Phone call, for its microphone; null when the call is not on a D-Phone now */
@@ -740,6 +758,8 @@ export class VoiceDeviceStore {
     phoneCallId: string,
   ): Promise<{ deviceId: string; muted: boolean } | null> {
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
+      if (!(await tenantHasPhone(tx, actor.tenantId)))
+        throw new VoiceDeviceError('PHONE_NOT_ENABLED');
       const [call] = await tx.$queryRaw<{ live: boolean }[]>(
         Prisma.sql`SELECT status = 'ANSWERED' OR (status = 'DIALING' AND device_answered_at IS NOT NULL) AS live
           FROM phone_calls WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${phoneCallId}::uuid
