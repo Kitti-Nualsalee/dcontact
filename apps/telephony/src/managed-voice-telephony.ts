@@ -1,3 +1,5 @@
+import type { PushSender } from './fcm-push.js';
+import { PhoneWake } from './phone-wake.js';
 import { PhoneCallDispatcher } from './phone-call-dispatcher.js';
 import { PhoneCallOutcomes, type PhoneLegEvent } from './phone-call-outcomes.js';
 import { PhoneInbound, type PhoneInboundPark } from './phone-inbound.js';
@@ -320,6 +322,8 @@ export interface ManagedVoiceTelephonyOptions {
   phoneNumberHashKey?: string;
   /** #1112 step 3: the tenant of a SIP domain, for calls to a Phone number */
   tenantBySipDomain?: (sipDomain: string) => Promise<string | undefined>;
+  /** #1112 (ADR-039 item 6): sends the push that wakes a mobile D-Phone; absent = mobiles ring only while open */
+  pushSender?: PushSender;
   log?: (message: string, error?: unknown) => void;
 }
 
@@ -383,6 +387,15 @@ export class ManagedVoiceTelephony {
         esl: options.esl,
         nodeId: options.nodeId,
         tenantBySipDomain: options.tenantBySipDomain,
+        ...(options.pushSender
+          ? {
+              wake: new PhoneWake({
+                database: options.database,
+                sender: options.pushSender,
+                log: (message, detail) => this.log(message, detail),
+              }),
+            }
+          : {}),
         log: (message, detail) => this.log(message, detail),
       });
     if (this.phoneInbound)

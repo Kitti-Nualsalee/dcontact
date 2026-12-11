@@ -1,3 +1,4 @@
+import { clearPhoneCallNotifications, onPushTokenChange, pushToken } from './push';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
@@ -417,6 +418,8 @@ function Phone(props: {
   const logCleared = useRef(false);
   const leaving = useRef(false);
   const [tab, setTab] = useState<Tab>('home');
+  /** #1112: this phone gave the Hub a push token, so a Phone call can wake it */
+  const [wakeable, setWakeable] = useState(false);
   const [seenAt, setSeenAt] = useState(() => Date.now());
   // taking work on this phone (#1115): the lease, this phone as its voice device, state and wrap-up
   const work = useWork({
@@ -429,10 +432,17 @@ function Phone(props: {
       save: (leaseId) => storage.saveLastLease(setup.apiUrl, user.username, leaseId),
     },
   });
+  // a user with the role but no Agent on the server has a Phone line and no customer work
+  const agent = user.agent && !work.noAgent;
+  // the work card and tab wait for the server's answer: they must not show and then vanish
+  const workShown = agent && work.agentKnown;
+  useEffect(() => {
+    if (!agent && tab === 'work') setTab('home');
+  }, [agent, tab]);
   const tasks = useTasks({
     apiUrl: setup.apiUrl,
     session,
-    active: user.agent && tab === 'work',
+    active: agent && tab === 'work',
   });
   // calling rings this phone first: it must hold the work, be available and have nothing in hand
   const dialBlock: DialBlock =
@@ -544,11 +554,21 @@ function Phone(props: {
       setSnapshot(device.snapshot());
       device.start();
       void microphoneState(true).then(() => device?.refreshMicrophone());
+      // #1112: the token that wakes this phone for a Phone call while the app is in the background
+      void pushToken().then((token) => {
+        if (cancelled) return;
+        device?.setPushToken(token);
+        setWakeable(token !== null);
+      });
+      // the app is open now: a notification that brought it here has done its job
+      void clearPhoneCallNotifications();
     });
+    const stopPushTokens = onPushTokenChange((token) => device?.setPushToken(token));
     // hand each refreshed token to the Hub before the old one expires
     const onToken = (token: string) => device?.tokenRefreshed(token);
     tokenListeners.add(onToken);
     return () => {
+      stopPushTokens();
       tokenListeners.delete(onToken);
       cancelled = true;
       Vibration.cancel();
@@ -571,6 +591,8 @@ function Phone(props: {
         paused = true;
         void device.stop();
       } else if (state === 'active') {
+        // back on screen (often from the call notification): its ringing has done its job
+        void clearPhoneCallNotifications();
         if (paused) {
           paused = false;
           device.start();
@@ -609,6 +631,8 @@ function Phone(props: {
     leaving.current = true;
     // give the work session back first (when idle) so Workspace or another phone can take it at once
     await work.close().catch(() => undefined);
+    // #1112: nobody is signed in here any more: this phone must not be woken for the user's Phone calls
+    client.current?.setPushToken(null);
     await (client.current?.stop() ?? Promise.resolve()).catch(() => undefined);
     // call history on the phone names customers: it does not outlive the session
     forgetHistory();
@@ -743,11 +767,12 @@ function Phone(props: {
         key={tab}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 14 }}
       >
-        {tab === 'home' && user.agent ? <WorkCard work={work} /> : null}
+        {tab === 'home' && workShown ? <WorkCard work={work} /> : null}
         {tab === 'home' ? (
           <HomeTab
             workingHere={work.lease.phase === 'held'}
-            agent={user.agent}
+            agent={agent}
+            wakeable={wakeable}
             snapshot={snapshot}
             deviceLabel={DEVICE_LABEL}
             log={log}
@@ -763,7 +788,7 @@ function Phone(props: {
           <EmptyState icon="chat" title={t('chat.title')} body={t('chat.body')} />
         ) : null}
         {tab === 'phone' ? <PhoneTab log={log} /> : null}
-        {tab === 'work' && user.agent ? <WorkTab tasks={tasks} block={dialBlock} /> : null}
+        {tab === 'work' && workShown ? <WorkTab tasks={tasks} block={dialBlock} /> : null}
         {tab === 'settings' ? (
           <SettingsTab
             user={user}
@@ -782,7 +807,7 @@ function Phone(props: {
       </ScrollView>
       <BottomNav
         tab={tab}
-        agent={user.agent}
+        agent={workShown}
         onTab={openTab}
         badges={{ phone: tab === 'phone' ? 0 : missed }}
       />

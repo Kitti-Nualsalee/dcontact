@@ -27,6 +27,7 @@
 | `heartbeat` | — | บอกว่ายังอยู่ |
 | `ack` | `commandId`, `ok`, `reason?` | ตอบรับคำสั่งทุกคำสั่งครั้งเดียว `reason` เป็นรหัสตัวพิมพ์ใหญ่ เช่น `NO_RINGING_CALL` |
 | `credentials.request` | `requestId` | ขอ SIP credential ของ lease ที่เครื่องแนบอยู่ ถ้าไม่ได้แนบแต่ `welcome.phoneLine` เป็นจริง จะได้ credential ของสาย Phone (1.2) |
+| `push.token` | `token` (string หรือ `null`) | (1.3, [#1112](https://github.com/Kitti-Nualsalee/dcontact/issues/1112)) token FCM ของมือถือ ให้ Telephony ปลุกเครื่องที่อยู่เบื้องหลังเมื่อมีสาย Phone เข้า `null` = ไม่มีแล้ว (ปิดการแจ้งเตือน) Hub เก็บเฉพาะของเครื่อง `mobile` ที่ connection นี้ถือ เครื่องส่งเฉพาะเมื่อ `welcome.protocol.minor` ≥ 3 |
 
 ค่าที่ใช้ได้:
 

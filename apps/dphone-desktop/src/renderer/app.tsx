@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Switch } from '@d-contact/ui-react';
 import type { DeviceSnapshot } from '@d-contact/device-protocol/client';
@@ -142,11 +142,18 @@ const PARTS = [
   ['mic', 'mic'],
 ] as const;
 
-function Home(props: { device: Device; snapshot: DeviceSnapshot; deviceLabel: string }) {
+function Home(props: {
+  device: Device;
+  snapshot: DeviceSnapshot;
+  deviceLabel: string;
+  agent: boolean;
+}) {
   const { t } = useTranslation();
-  const { device, snapshot } = props;
-  const state = readiness(snapshot);
+  const { device, snapshot, agent } = props;
+  const state = readiness(snapshot, { agent });
   const tones = parts(snapshot);
+  // a Phone-line-only user is never selected in Workspace: that part would wait forever
+  const shownParts = agent ? PARTS : PARTS.filter(([part]) => part !== 'workspace');
 
   let hint: string | undefined;
   let action: ReactNode = null;
@@ -185,7 +192,9 @@ function Home(props: { device: Device; snapshot: DeviceSnapshot; deviceLabel: st
     state === 'SIP_FAILED' ||
     state === 'READY'
   ) {
-    hint = t(`hint.${state}`, { label: props.deviceLabel });
+    hint = t(`hint.${state === 'PHONE_LINE' && !agent ? 'PHONE_LINE_ONLY' : state}`, {
+      label: props.deviceLabel,
+    });
   }
 
   return (
@@ -198,8 +207,8 @@ function Home(props: { device: Device; snapshot: DeviceSnapshot; deviceLabel: st
         </div>
         {action ? <div className="dpd-hero-actions">{action}</div> : null}
       </div>
-      <ul className="dpd-parts">
-        {PARTS.map(([part, icon]) => (
+      <ul className="dpd-parts" style={{ '--dpd-parts': shownParts.length } as CSSProperties}>
+        {shownParts.map(([part, icon]) => (
           <li key={part} data-tone={tones[part]}>
             <span className="dpd-part-icon">
               <Icon name={icon} />
@@ -403,7 +412,12 @@ function Phone(props: {
         <main className="dpd-main">
           {view === 'phone' ? (
             snapshot ? (
-              <Home device={device} snapshot={snapshot} deviceLabel={boot.deviceLabel} />
+              <Home
+                device={device}
+                snapshot={snapshot}
+                deviceLabel={boot.deviceLabel}
+                agent={user.agent}
+              />
             ) : (
               <Connecting />
             )

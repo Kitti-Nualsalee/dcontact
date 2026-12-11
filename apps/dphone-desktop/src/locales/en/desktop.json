@@ -113,7 +113,9 @@
   "notification": {
     "ringingTitle": "Incoming call",
     "ringingBody": "Answer from D-Phone or Workspace",
-    "accept": "Answer"
+    "accept": "Answer",
+    "ringingBodyPhone": "Answer from D-Phone",
+    "ringingTitlePhone": "Incoming Phone call"
   },
   "quit": {
     "busyTitle": "You are on a call",
@@ -141,7 +143,8 @@
     "NOT_ATTACHED": "Select \"{{label}}\" under My D‑Phone in Workspace",
     "SIP_FAILED": "D‑Phone will retry",
     "READY": "Calls ring on this computer",
-    "PHONE_LINE": "Calls to your Phone number ring here. For customer work, select \"{{label}}\" under My D‑Phone in Workspace"
+    "PHONE_LINE": "Calls to your Phone number ring here. For customer work, select \"{{label}}\" under My D‑Phone in Workspace",
+    "PHONE_LINE_ONLY": "Calls to your Phone number ring on this computer"
   },
   "nav": {
     "label": "Main menu",

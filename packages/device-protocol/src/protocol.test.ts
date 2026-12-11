@@ -71,6 +71,30 @@ test('parses status, heartbeat, ack and credential requests', () => {
     parseDeviceMessage(JSON.stringify({ type: 'credentials.request', requestId: COMMAND_ID })),
     { type: 'credentials.request', requestId: COMMAND_ID },
   );
+  assert.deepEqual(
+    parseDeviceMessage(JSON.stringify({ type: 'push.token', token: 'fcm:APA91b_x-1' })),
+    { type: 'push.token', token: 'fcm:APA91b_x-1' },
+  );
+  assert.deepEqual(parseDeviceMessage(JSON.stringify({ type: 'push.token', token: null })), {
+    type: 'push.token',
+    token: null,
+  });
+});
+
+test('rejects a push token that is missing, empty, too long or not token characters', () => {
+  for (const token of [undefined, '', 'a b', '<x>', 'x'.repeat(4097), 7]) {
+    assert.equal(
+      parseDeviceMessage(
+        JSON.stringify({ type: 'push.token', ...(token === undefined ? {} : { token }) }),
+      ),
+      undefined,
+      String(token).slice(0, 10),
+    );
+  }
+  assert.equal(
+    parseDeviceMessage(JSON.stringify({ type: 'push.token', token: 'a', extra: 1 })),
+    undefined,
+  );
 });
 
 test('rejects malformed or oversized device frames', () => {

@@ -11,8 +11,13 @@ export const DEVICE_PROTOCOL_MAJOR = 1;
  * 1.1 (#1113): the `dtmf-info` capability
  * 1.2 (#1112): `welcome.phoneLine` — while not attached to a lease the device asks for credentials anyway and
  *   registers the user's Phone line (ADR-040 option B); a 1.1 device ignores the field and stays unregistered
+ * 1.3 (#1112): `push.token` — a mobile device hands its push token to the Hub so a call can wake it while it is
+ *   in the background (ADR-039 item 6); a device sends it only to a Hub that said 1.3 or later in `welcome`
  */
-export const DEVICE_PROTOCOL_MINOR = 2;
+export const DEVICE_PROTOCOL_MINOR = 3;
+/** a push token is opaque; FCM tokens are about 160 characters */
+export const DEVICE_PUSH_TOKEN_MAX = 4096;
+const PUSH_TOKEN = /^[A-Za-z0-9:_\-]+$/;
 export const DEVICE_SOCKET_PATH = '/api/v1/voice-devices/socket';
 
 /** A device that sends nothing for this long is treated as lost (the Hub closes with HEARTBEAT_TIMEOUT). */
@@ -91,7 +96,9 @@ export type DeviceToHub =
   | ({ type: 'status' } & DeviceStatus)
   | { type: 'heartbeat' }
   | { type: 'ack'; commandId: string; ok: boolean; reason?: string }
-  | { type: 'credentials.request'; requestId: string };
+  | { type: 'credentials.request'; requestId: string }
+  /** #1112 (1.3): the device's FCM token, or null when it has none any more (notifications turned off) */
+  | { type: 'push.token'; token: string | null };
 
 export type HubToDevice =
   | {
@@ -233,6 +240,13 @@ export function parseDeviceMessage(raw: unknown): DeviceToHub | undefined {
     case 'credentials.request':
       if (!keys(value, ['type', 'requestId']) || !uuid(value.requestId)) return;
       return { type: 'credentials.request', requestId: value.requestId.toLowerCase() };
+    case 'push.token': {
+      if (!keys(value, ['type', 'token']) || !('token' in value)) return;
+      const { token } = value;
+      if (token === null) return { type: 'push.token', token: null };
+      if (!text(token, DEVICE_PUSH_TOKEN_MAX) || !PUSH_TOKEN.test(token)) return;
+      return { type: 'push.token', token };
+    }
     default:
       return;
   }

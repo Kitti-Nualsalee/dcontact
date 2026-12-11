@@ -59,6 +59,8 @@ export function HomeTab(props: {
   workingHere?: boolean;
   /** an Agent can take customer work here; a Phone-only user (#1112) has the Phone line alone */
   agent: boolean;
+  /** #1112: a Phone call push can wake this phone, so the app need not stay open for Phone calls */
+  wakeable?: boolean;
   snapshot: DeviceSnapshot;
   deviceLabel: string;
   log: readonly CallRecord[];
@@ -89,6 +91,12 @@ export function HomeTab(props: {
   const micTone: Tone =
     snapshot.microphone === 'READY' ? 'ok' : snapshot.microphone === 'UNKNOWN' ? 'idle' : 'bad';
 
+  // with push a Phone-only user need not keep the app open; customer work still does
+  const footer = props.wakeable
+    ? props.agent
+      ? t('app.keepOpenWake')
+      : undefined
+    : t('app.keepOpen');
   return (
     <>
       <View
@@ -122,8 +130,8 @@ export function HomeTab(props: {
             {state.ready
               ? state.phoneLine
                 ? props.agent
-                  ? t('home.phoneLineHint')
-                  : t('home.phoneLineHintOnly')
+                  ? t(props.wakeable ? 'home.phoneLineWakeHint' : 'home.phoneLineHint')
+                  : t(props.wakeable ? 'home.phoneLineWakeHintOnly' : 'home.phoneLineHintOnly')
                 : props.workingHere
                   ? t('home.readyHintHere')
                   : t('home.readyHint')
@@ -219,9 +227,11 @@ export function HomeTab(props: {
           ) : null}
         </StatusLine>
       </Card>
-      <Text style={{ fontSize: font.sm, lineHeight: 20, color: c.muted, textAlign: 'center' }}>
-        {t('app.keepOpen')}
-      </Text>
+      {footer ? (
+        <Text style={{ fontSize: font.sm, lineHeight: 20, color: c.muted, textAlign: 'center' }}>
+          {footer}
+        </Text>
+      ) : null}
     </>
   );
 }

@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Crypto from 'expo-crypto';
+import { AppState } from 'react-native';
 import type { DeviceSnapshot, SocketLike } from '../../../packages/device-protocol/src/client';
 import {
   AgentApiError,
@@ -15,7 +16,7 @@ import {
   type NotReadyReason,
 } from './agent-api';
 import { authorizedFetchFor } from './authorized-fetch';
-import { LeaseLink, type WorkSessionState } from './lease-link';
+import { agentNotFound, LeaseLink, type WorkSessionState } from './lease-link';
 import type { MobileSession } from './session';
 
 const POLL_MS = 5_000;
@@ -38,6 +39,13 @@ export interface Work {
   wrapupDue: boolean;
   /** the holder is this phone itself (work left from before the app was closed): it can resume without moving */
   holderIsThisPhone: boolean;
+  /**
+   * #1112: the server has no Agent for this user (404 AGENT_NOT_FOUND): a user with a Phone number and no customer
+   * work; the app shows the Phone line only, and stops asking
+   */
+  noAgent: boolean;
+  /** the server has answered whether there is an Agent: until then the work card and tab wait, so nothing jumps */
+  agentKnown: boolean;
   start(): void;
   moveHere(): void;
   stop(): Promise<boolean>;
@@ -67,6 +75,10 @@ export function useWork(props: {
   const [reasons, setReasons] = useState<NotReadyReason[]>([]);
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
+  const [noAgent, setNoAgent] = useState(false);
+  const [agentKnown, setAgentKnown] = useState(false);
+  /** bumped when the app comes back with no Agent: an admin may have made the user an Agent meanwhile */
+  const [agentCheck, setAgentCheck] = useState(0);
   const link = useRef<LeaseLink | undefined>(undefined);
   const api = useRef<AgentApi | undefined>(undefined);
   const busy = useRef(false);
@@ -96,9 +108,25 @@ export function useWork(props: {
     if (!enabled) return;
     const authorizedFetch = authorizedFetchFor(session);
     api.current = createAgentApi({ apiUrl, authorizedFetch });
-    const created = new LeaseLink({
+    const created: LeaseLink = new LeaseLink({
       apiUrl,
-      authorizedFetch,
+      authorizedFetch: async (url, init) => {
+        const response = await authorizedFetch(url, init).catch((error: unknown) => {
+          // offline: show the work card with its own retry rather than nothing
+          if (link.current === created) setAgentKnown(true);
+          throw error;
+        });
+        // an answer for a link this effect has replaced says nothing about the current session
+        if (link.current !== created) return response;
+        const missing = await agentNotFound(response);
+        setAgentKnown(true);
+        if (missing) {
+          setNoAgent(true);
+          // asking again cannot help until the app comes back: the user has a Phone line only
+          created.stop();
+        }
+        return response;
+      },
       accessToken: () => session.accessToken(),
       // React Native's WebSocket has the SocketLike shape; its handler types are just narrower
       openSocket: (url) => new WebSocket(url) as unknown as SocketLike,
@@ -108,13 +136,23 @@ export function useWork(props: {
       onEvent: () => void read(),
     });
     link.current = created;
+    setNoAgent(false);
+    setAgentKnown(false);
     created.start();
     return () => {
       created.stop();
       if (link.current === created) link.current = undefined;
       api.current = undefined;
     };
-  }, [enabled, apiUrl, session, read]);
+  }, [enabled, apiUrl, session, read, agentCheck]);
+
+  useEffect(() => {
+    if (!noAgent) return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setAgentCheck((n) => n + 1);
+    });
+    return () => subscription.remove();
+  }, [noAgent]);
 
   const held = lease.phase === 'held' ? lease.lease.leaseId : undefined;
 
@@ -209,6 +247,8 @@ export function useWork(props: {
     wrapupDue: watch !== undefined && snapshot?.interaction?.state === 'WRAPUP',
     holderIsThisPhone:
       lease.phase === 'standby' && !!ownLeaseId && lease.holder?.leaseId === ownLeaseId,
+    noAgent,
+    agentKnown,
     start: () => void link.current?.acquire(),
     moveHere: () => void link.current?.takeover(),
     stop: async () => {

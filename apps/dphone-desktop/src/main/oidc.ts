@@ -17,6 +17,7 @@ export interface RefreshTokenStore {
 export interface SessionUser {
   name: string;
   username: string;
+  agent: boolean;
 }
 
 export interface OidcOptions {
@@ -79,7 +80,9 @@ export function displayClaims(accessToken: string): SessionUser | undefined {
     >;
     const username = typeof claims.preferred_username === 'string' ? claims.preferred_username : '';
     const name = typeof claims.name === 'string' && claims.name ? claims.name : username;
-    return { name, username };
+    const roles = (claims.realm_access as { roles?: unknown } | undefined)?.roles;
+    const agent = Array.isArray(roles) ? roles.includes('agent') : true;
+    return { name, username, agent };
   } catch {
     return;
   }
