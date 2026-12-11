@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { externalLinkProps } from './cross-app.js';
 import type { HostApp } from './navigation.js';
 import { useUiText } from '../i18n.js';
@@ -33,16 +34,51 @@ export interface SubNavProps {
   eyebrow?: string;
   sections: readonly SubNavSection[];
   currentItemId?: string;
+  /**
+   * #1158 U2: the tier-2 menu of the v3 Workspace folds to icons — the host keeps the state (and remembers it);
+   * not passed = the menu cannot fold, as in Console
+   */
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
+  /** #1158 U2: pinned to the bottom of the menu on every page — the agent status and the softphone */
+  footer?: ReactNode;
 }
 
 /** sub-menu panel of the app in Console (look B: group name, leading icon, 36px rows) */
-export function SubNav({ title, eyebrow, sections, currentItemId }: SubNavProps) {
+export function SubNav({
+  title,
+  eyebrow,
+  sections,
+  currentItemId,
+  collapsed = false,
+  onCollapsedChange,
+  footer,
+}: SubNavProps) {
   const t = useUiText();
+  const foldable = onCollapsedChange !== undefined;
   return (
-    <nav className={styles.subNav} aria-label={title}>
+    <nav
+      className={styles.subNav}
+      aria-label={title}
+      data-collapsed={foldable && collapsed ? 'true' : undefined}
+    >
       <div className={styles.header}>
-        {eyebrow ? <span className={styles.eyebrow}>{eyebrow}</span> : null}
-        <span className={styles.title}>{title}</span>
+        <div className={styles.heading}>
+          {eyebrow ? <span className={styles.eyebrow}>{eyebrow}</span> : null}
+          <span className={styles.title}>{title}</span>
+        </div>
+        {foldable ? (
+          <button
+            type="button"
+            className={styles.fold}
+            aria-expanded={!collapsed}
+            aria-label={t(collapsed ? 'shell.expandMenu' : 'shell.collapseMenu')}
+            title={t(collapsed ? 'shell.expandMenu' : 'shell.collapseMenu')}
+            onClick={() => onCollapsedChange(!collapsed)}
+          >
+            <ShellIcon name={collapsed ? 'menu-expand' : 'menu-collapse'} />
+          </button>
+        ) : null}
       </div>
       {sections.map((section) => (
         <div key={section.id} className={styles.section}>
@@ -54,6 +90,7 @@ export function SubNav({ title, eyebrow, sections, currentItemId }: SubNavProps)
                   className={styles.item}
                   href={item.href}
                   aria-current={item.id === currentItemId ? 'page' : undefined}
+                  title={foldable && collapsed ? item.label : undefined}
                   onClick={(event) => {
                     if (
                       !item.onSelect ||
@@ -84,6 +121,7 @@ export function SubNav({ title, eyebrow, sections, currentItemId }: SubNavProps)
           </ul>
         </div>
       ))}
+      {footer ? <div className={styles.footer}>{footer}</div> : null}
     </nav>
   );
 }
