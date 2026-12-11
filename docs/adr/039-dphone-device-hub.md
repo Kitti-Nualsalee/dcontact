@@ -100,7 +100,7 @@ Workspace ยังเป็น web app และ deploy แยกจากแ�
 
 - การต่อ Hub ยืนยันด้วย access token tenant และ user มาจาก token เท่านั้น Hub ส่งคำสั่งได้เฉพาะไปยังเครื่องของ user เดียวกัน ใน tenant เดียวกัน ภายใต้ lease เดียวกัน
 - การแนบเครื่อง สลับเครื่อง เพิกถอนเครื่อง และคำสั่งควบคุมสาย เขียน audit
-- SIP credential ถูกเพิกถอนเมื่อปล่อย lease หรือเพิกถอนเครื่อง
+- SIP credential ถูกเพิกถอนเมื่อปล่อย lease หรือเพิกถอนเครื่อง (แก้ 10 ธันวาคม 2569 โดย [ADR-040](040-phone-number-approval.md): เครื่องของผู้ใช้ `phone.use` มี credential สาย Phone ของตัวเองที่ไม่ผูก lease ใช้รับสาย Phone เท่านั้น)
 - แอปไม่พาไปหน้า login ระหว่างมีสาย ตาม ADR-026 ข้อ 4
 - push token เก็บต่อ tenant ความลับของ FCM และ APNs เก็บตามแนวทาง secret เดิม ไม่เก็บใน repo
 

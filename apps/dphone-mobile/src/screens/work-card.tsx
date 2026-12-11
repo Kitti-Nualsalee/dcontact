@@ -311,18 +311,25 @@ export function WorkCard(props: { work: Work }) {
     );
   }
 
+  return <WorkCardChecking failed={lease.phase === 'error'} />;
+}
+
+/** The work card while the server has not answered yet: it holds the card's place so nothing jumps */
+export function WorkCardChecking(props: { failed?: boolean }) {
+  const { t } = useTranslation();
+  const c = usePalette();
   return (
     <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      {lease.phase === 'error' ? null : <ActivityIndicator color={c.accent} />}
+      {props.failed ? null : <ActivityIndicator color={c.accent} />}
       <Text
         accessibilityLiveRegion="polite"
         style={{
           flex: 1,
           fontSize: font.md - 1,
-          color: lease.phase === 'error' ? c.danger : c.muted,
+          color: props.failed ? c.danger : c.muted,
         }}
       >
-        {lease.phase === 'error' ? t('shift.error') : t('shift.checking')}
+        {props.failed ? t('shift.error') : t('shift.checking')}
       </Text>
     </Card>
   );

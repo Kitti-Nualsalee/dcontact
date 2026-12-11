@@ -362,12 +362,13 @@ test('a number that does not answer, and a user who declines on the phone', asyn
 
   const declined = await dialled(t, 'req-00000024');
   await declined.hangup(declined.deviceLegUuid, 'CALL_REJECTED');
+  // one device declining leaves the call dialing: another device of the fork may still ring
+  assert.equal((await declined.row()).status, 'DIALING');
+  // FreeSWITCH's -ERR for the originate comes once no device rings, and ends the call
+  await declined.outcomes.originateError(declined.tenantId, declined.callId, 'CALL_REJECTED');
   const row = await declined.row();
   assert.equal(row.status, 'ENDED');
   assert.equal(row.endedBy, 'USER');
-  // FreeSWITCH's -ERR for the same originate arrives after and changes nothing
-  await declined.outcomes.originateError(declined.tenantId, declined.callId, 'CALL_REJECTED');
-  assert.equal((await declined.row()).status, 'ENDED');
 
   // the other order: the -ERR first, then the leg's event, gives the same result
   const rejectedFirst = await dialled(t, 'req-00000030');
@@ -393,6 +394,24 @@ test('a number that does not answer, and a user who declines on the phone', asyn
     [(await unregistered.row()).status, (await unregistered.row()).failureReason],
     ['FAILED', 'ORIGINATE_USER_NOT_REGISTERED'],
   );
+});
+
+test('a second device of the fork answering, and hanging up by the call variable', async (t) => {
+  // the user's devices ring as one fork, so the answering leg has a uuid FreeSWITCH picked
+  const c = await dialled(t, 'req-00000029');
+  const second = randomUUID();
+  await c.answer(second);
+  await c.answer(c.remoteLegUuid);
+  const answered = await c.row();
+  assert.equal(answered.status, 'ANSWERED');
+  assert.ok(answered.deviceAnsweredAt);
+  c.live.add(second).add(c.remoteLegUuid);
+  await c.owner.$executeRaw`UPDATE phone_calls SET hangup_requested_at = now()
+    WHERE tenant_id = ${c.tenantId}::uuid AND id = ${c.callId}::uuid`;
+  await c.outcomes.maintain(c.tenantId);
+  assert.ok(c.esl.includes(`api uuid_kill ${c.remoteLegUuid} NORMAL_CLEARING`));
+  // the answering device's uuid is not known to the row: it is stopped by the call's variable
+  assert.ok(c.esl.includes(`api hupall NORMAL_CLEARING dcontact_phone_call_id ${c.callId}`));
 });
 
 test('a hang up request kills the live legs, and ends a call whose legs are already gone', async (t) => {

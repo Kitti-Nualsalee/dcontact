@@ -22,6 +22,9 @@ import {
   type SipCredentialLease,
 } from './protocol.js';
 
+/** #1112: the key of the Phone line in place of a lease id (protocol 1.2) */
+const PHONE_LINE = 'phone-line';
+
 /** The subset of the WebSocket API the client needs: browser `WebSocket` and `ws` both fit. */
 export interface SocketLike {
   readonly readyState: number;
@@ -62,6 +65,8 @@ export interface DeviceSnapshot {
   microphone: DeviceMicrophoneState;
   call: DeviceCallState;
   muted: boolean;
+  /** #1112: the Hub gave this device the user's Phone line (the user has `phone.use` and the tenant has Phone) */
+  phoneLine?: boolean;
 }
 
 export interface DeviceClientOptions {
@@ -137,7 +142,12 @@ export class DeviceClient {
   private authRetried = false;
   private running = false;
   private leaseId: string | null = null;
-  /** the lease the SIP port is configured for */
+  /** #1112 (protocol 1.2): while not attached to a lease, hold the user's Phone line */
+  private phoneLine = false;
+  /** undefined until the app says whether it has one */
+  private pushToken: string | null | undefined;
+  private hubTakesPushToken = false;
+  /** the line the SIP port is configured for: a lease id, or PHONE_LINE */
   private sipLeaseId: string | null = null;
   private pendingCredentials: { requestId: string; leaseId: string } | undefined;
   private credentialsTimer: unknown;
@@ -170,7 +180,7 @@ export class DeviceClient {
   }
 
   snapshot(): DeviceSnapshot {
-    return { ...this.state };
+    return { ...this.state, phoneLine: this.phoneLine };
   }
 
   /** connects to the Hub; called after sign-in and when the user retries */
@@ -196,9 +206,20 @@ export class DeviceClient {
       socket.close(1000);
     }
     this.leaseId = null;
+    this.phoneLine = false;
     this.clearPendingCredentials();
     await this.enqueueSip(() => this.releaseSip());
     this.update({ connection: 'STOPPED', stopReason: reason, attached: false });
+  }
+
+  /**
+   * #1112: the device's push token (ADR-039 item 6), or null when it has none. Sent now when online and again
+   * after every welcome, to a Hub that speaks 1.3 or later
+   */
+  setPushToken(token: string | null): void {
+    if (token === this.pushToken) return;
+    this.pushToken = token;
+    this.sendPushToken();
   }
 
   /** the main process refreshed the token: hand it to the Hub before the old one expires */
@@ -350,6 +371,7 @@ export class DeviceClient {
       // another connection with this deviceId, or a lost lease: never keep a second SIP registration around
       this.running = false;
       this.leaseId = null;
+      this.phoneLine = false;
       await this.enqueueSip(() => this.releaseSip());
       this.update({ connection: 'STOPPED', stopReason: reason, attached: false });
       return;
@@ -379,9 +401,13 @@ export class DeviceClient {
         this.attempt = 0;
         this.authRetried = false;
         if (message.deviceId !== this.state.deviceId) this.options.onDeviceId?.(message.deviceId);
+        // before the update, so the ONLINE snapshot already says whether there is a Phone line
+        this.phoneLine = message.phoneLine === true;
         this.update({ connection: 'ONLINE', deviceId: message.deviceId, stopReason: undefined });
         this.startHeartbeat(message.heartbeatIntervalMs);
         this.sendStatus();
+        this.hubTakesPushToken = (message.protocol?.minor ?? 0) >= 3;
+        this.sendPushToken();
         this.attach(message.attachedLeaseId);
         return;
       case 'attached':
@@ -393,18 +419,31 @@ export class DeviceClient {
       case 'command':
         void this.command(message.commandId, message.action);
         return;
-      case 'credentials':
+      case 'credentials': {
         if (message.requestId !== this.pendingCredentials?.requestId) return;
+        const line = this.pendingCredentials.leaseId;
         this.clearPendingCredentials();
-        this.enqueueSip(() => this.registerSip(message.lease));
+        this.enqueueSip(() => this.registerSip(message.lease, line));
         return;
-      case 'credentials.denied':
+      }
+      case 'credentials.denied': {
         if (message.requestId !== this.pendingCredentials?.requestId) return;
+        const line = this.pendingCredentials.leaseId;
         this.clearPendingCredentials();
+        // the line changed (lease ↔ Phone line) and the new one is refused: drop the old registration, never keep
+        // ringing on a line the device no longer holds (a call on it is left alone)
+        if (this.sipLeaseId !== null && this.sipLeaseId !== line && this.state.call !== 'ACTIVE') {
+          this.enqueueSip(async () => {
+            if (this.sipLeaseId === null || this.sipLeaseId === this.line()) return;
+            this.sipLeaseId = null;
+            await this.options.sip.unregister().catch(() => undefined);
+          });
+        }
         this.update({ sip: 'FAILED', sipError: message.code });
         this.sendStatus();
         this.scheduleSipRetry();
         return;
+      }
       case 'offer':
       case 'offer.cancel':
         // reserved for the mobile wake-up; a desktop device holds the socket and gets the SIP INVITE directly
@@ -415,24 +454,31 @@ export class DeviceClient {
     }
   }
 
+  /** the line SIP should be registered for: the attached lease, else the Phone line when the Hub offers it */
+  private line(): string | null {
+    return this.leaseId ?? (this.phoneLine ? PHONE_LINE : null);
+  }
+
   private attach(leaseId: string | null): void {
     this.leaseId = leaseId;
     this.update({ attached: leaseId !== null });
     this.clearSipRetry();
-    if (leaseId === null) {
+    const line = this.line();
+    if (line === null) {
       this.clearPendingCredentials();
       this.enqueueSip(() => this.releaseSip());
       return;
     }
-    if (leaseId === this.sipLeaseId && this.state.sip === 'REGISTERED') return;
+    if (line === this.sipLeaseId && this.state.sip === 'REGISTERED') return;
     // welcome and attached can name the same lease back to back; one request is enough
-    if (this.pendingCredentials?.leaseId === leaseId) return;
+    if (this.pendingCredentials?.leaseId === line) return;
     this.sipAttempt = 0;
     this.requestCredentials();
   }
 
   private requestCredentials(): void {
-    if (this.leaseId === null) return;
+    const line = this.line();
+    if (line === null) return;
     // the Hub coming back (or a retry) during a call must not replace the user agent the call runs on
     if (this.state.call === 'ACTIVE') {
       this.sipRetryAfterCall = true;
@@ -440,7 +486,7 @@ export class DeviceClient {
     }
     this.clearPendingCredentials();
     const requestId = this.randomId();
-    this.pendingCredentials = { requestId, leaseId: this.leaseId };
+    this.pendingCredentials = { requestId, leaseId: line };
     this.update({ sip: 'REGISTERING', sipError: undefined });
     this.sendStatus();
     this.send({ type: 'credentials.request', requestId });
@@ -460,8 +506,9 @@ export class DeviceClient {
     this.credentialsTimer = undefined;
   }
 
-  private async registerSip(lease: SipCredentialLease): Promise<void> {
-    if (lease.leaseId !== this.leaseId) return;
+  private async registerSip(lease: SipCredentialLease, line: string): Promise<void> {
+    // the lease, or the Phone line, changed while the credentials were on their way
+    if (line !== this.line() || (line !== PHONE_LINE && lease.leaseId !== line)) return;
     // answered while the credentials were on their way
     if (this.state.call === 'ACTIVE') {
       this.sipRetryAfterCall = true;
@@ -471,10 +518,10 @@ export class DeviceClient {
     }
     try {
       if (this.sipLeaseId !== null) await this.options.sip.unregister();
-      this.sipLeaseId = lease.leaseId;
+      this.sipLeaseId = line;
       await this.options.sip.configure(lease);
       await this.options.sip.register();
-      if (this.leaseId !== lease.leaseId) return;
+      if (this.line() !== line) return;
       this.sipAttempt = 0;
       this.update({ sip: 'REGISTERED', sipError: undefined });
     } catch {
@@ -506,7 +553,7 @@ export class DeviceClient {
   }
 
   private scheduleSipRetry(): void {
-    if (this.leaseId === null || !this.running) return;
+    if (this.line() === null || !this.running) return;
     this.clearSipRetry();
     const delay = SIP_RETRY_MS[Math.min(this.sipAttempt, SIP_RETRY_MS.length - 1)] ?? 60_000;
     this.sipAttempt += 1;
@@ -614,6 +661,12 @@ export class DeviceClient {
       muted: this.state.muted,
     };
     if (this.state.connection === 'ONLINE') this.send({ type: 'status', ...status });
+  }
+
+  private sendPushToken(): void {
+    if (this.pushToken === undefined || !this.hubTakesPushToken) return;
+    if (this.state.connection === 'ONLINE')
+      this.send({ type: 'push.token', token: this.pushToken });
   }
 
   private send(message: DeviceToHub): void {

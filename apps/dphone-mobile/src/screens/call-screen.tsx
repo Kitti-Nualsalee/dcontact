@@ -88,6 +88,11 @@ export function CallScreen(props: {
   onMute(): void;
   /** this phone holds the work session: the wrap-up follows here, not in Workspace */
   wrapupHere?: boolean;
+  /**
+   * a call on the Phone line (#1112): this phone is not selected for customer work, so the call is the user's own
+   * Phone number. It may ring on the user's other devices too, and it has no wrap-up.
+   */
+  phoneLine?: boolean;
   /** resolves false when the tone was not sent */
   onDtmf(tone: string): Promise<boolean>;
 }) {
@@ -186,7 +191,11 @@ export function CallScreen(props: {
         </ScrollView>
         <View style={{ gap: 24 }}>
           <Text style={{ fontSize: font.base, color: c.muted, textAlign: 'center' }}>
-            {outbound ? t('call.outboundHint') : t('call.answerAnywhere')}
+            {props.phoneLine
+              ? t('call.phoneLineHint')
+              : outbound
+                ? t('call.outboundHint')
+                : t('call.answerAnywhere')}
           </Text>
           {notice ? (
             <Text
@@ -350,9 +359,11 @@ export function CallScreen(props: {
           />
           {keypad ? <View style={{ minWidth: 72 }} /> : null}
         </View>
-        <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>
-          {props.wrapupHere ? t('call.wrapupHere') : t('call.wrapupInWorkspace')}
-        </Text>
+        {props.phoneLine ? null : (
+          <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>
+            {props.wrapupHere ? t('call.wrapupHere') : t('call.wrapupInWorkspace')}
+          </Text>
+        )}
       </View>
     </View>
   );

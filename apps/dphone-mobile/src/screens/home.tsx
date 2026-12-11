@@ -10,28 +10,13 @@ import {
   todayStats,
   type CallRecord,
 } from '../../../../packages/device-protocol/src/call-log';
+import { readiness } from '../readiness';
 import { Button, Card, Dot, font, SectionTitle, usePalette, type Tone } from '../ui/kit';
 
 export interface DeviceActions {
   signInAgain(): void;
   retry(): void;
   allowMicrophone(): void;
-}
-
-function readiness(snapshot: DeviceSnapshot): { ready: boolean; reason?: string } {
-  if (snapshot.connection !== 'ONLINE')
-    return {
-      ready: false,
-      reason:
-        snapshot.connection === 'STOPPED' && snapshot.stopReason
-          ? `connection.stop.${snapshot.stopReason}`
-          : `connection.${snapshot.connection}`,
-    };
-  if (!snapshot.attached) return { ready: false, reason: 'attach.notAttached' };
-  if (snapshot.microphone === 'DENIED' || snapshot.microphone === 'MISSING')
-    return { ready: false, reason: `mic.${snapshot.microphone}` };
-  if (snapshot.sip !== 'REGISTERED') return { ready: false, reason: `sip.${snapshot.sip}` };
-  return { ready: true };
 }
 
 function StatusLine(props: {
@@ -72,6 +57,12 @@ function StatusLine(props: {
 export function HomeTab(props: {
   /** this phone holds the work session: the Agent's state is on the work card above */
   workingHere?: boolean;
+  /** an Agent can take customer work here; a Phone-only user (#1112) has the Phone line alone */
+  agent: boolean;
+  /** known not to be an Agent: the Phone line is all this phone can have */
+  phoneOnly?: boolean;
+  /** #1112: a Phone call push can wake this phone, so the app need not stay open for Phone calls */
+  wakeable?: boolean;
   snapshot: DeviceSnapshot;
   deviceLabel: string;
   log: readonly CallRecord[];
@@ -81,6 +72,19 @@ export function HomeTab(props: {
   const c = usePalette();
   const { snapshot, actions } = props;
   const state = readiness(snapshot);
+  // a Phone-only user is never selected for customer work: what is missing is the line itself
+  const noLine =
+    !state.ready &&
+    props.phoneOnly === true &&
+    snapshot.connection === 'ONLINE' &&
+    snapshot.phoneLine === false;
+  const reason = state.ready
+    ? undefined
+    : noLine
+      ? 'home.noPhoneLine'
+      : !props.agent && state.reason === 'attach.notAttached'
+        ? `sip.${snapshot.sip}`
+        : state.reason;
   const stats = todayStats(props.log, Date.now());
 
   const connectionTone: Tone =
@@ -95,7 +99,21 @@ export function HomeTab(props: {
           : 'idle';
   const micTone: Tone =
     snapshot.microphone === 'READY' ? 'ok' : snapshot.microphone === 'UNKNOWN' ? 'idle' : 'bad';
+  // the hero dot says how serious the one thing in the way is, in the same colour as its own line
+  const heroTone: Tone =
+    connectionTone === 'bad' ||
+    micTone === 'bad' ||
+    noLine ||
+    (sipTone === 'bad' && reason?.startsWith('sip.'))
+      ? 'bad'
+      : 'warn';
 
+  // with push a Phone-only user need not keep the app open; customer work still does
+  const footer = props.wakeable
+    ? props.agent
+      ? t('app.keepOpenWake')
+      : undefined
+    : t('app.keepOpen');
   return (
     <>
       <View
@@ -110,7 +128,7 @@ export function HomeTab(props: {
           backgroundColor: state.ready ? c.readyBg : c.surface,
         }}
       >
-        <Dot tone={state.ready ? 'ok' : 'warn'} size={14} />
+        <Dot tone={state.ready ? 'ok' : heroTone} size={14} />
         <View style={{ flex: 1, gap: 2 }}>
           <Text
             style={{
@@ -119,14 +137,22 @@ export function HomeTab(props: {
               color: state.ready ? c.readyFg : c.text,
             }}
           >
-            {state.ready ? t('home.ready') : t('home.notReady')}
+            {state.ready
+              ? state.phoneLine
+                ? t('home.phoneLine')
+                : t('home.ready')
+              : t('home.notReady')}
           </Text>
           <Text style={{ fontSize: font.base, color: state.ready ? c.readyFg : c.muted }}>
             {state.ready
-              ? props.workingHere
-                ? t('home.readyHintHere')
-                : t('home.readyHint')
-              : t(state.reason as 'attach.notAttached', { label: props.deviceLabel })}
+              ? state.phoneLine
+                ? props.agent
+                  ? t(props.wakeable ? 'home.phoneLineWakeHint' : 'home.phoneLineHint')
+                  : t(props.wakeable ? 'home.phoneLineWakeHintOnly' : 'home.phoneLineHintOnly')
+                : props.workingHere
+                  ? t('home.readyHintHere')
+                  : t('home.readyHint')
+              : t(reason as 'attach.notAttached', { label: props.deviceLabel })}
           </Text>
         </View>
       </View>
@@ -186,15 +212,19 @@ export function HomeTab(props: {
             ) : null
           ) : null}
         </StatusLine>
-        <StatusLine
-          label={t('attach.label')}
-          tone={snapshot.attached ? 'ok' : 'warn'}
-          text={
-            snapshot.attached
-              ? t('attach.attached')
-              : t('attach.notAttached', { label: props.deviceLabel })
-          }
-        />
+        {props.agent ? (
+          <StatusLine
+            label={t('attach.label')}
+            tone={snapshot.attached || (state.ready && state.phoneLine) ? 'ok' : 'warn'}
+            text={
+              snapshot.attached
+                ? t('attach.attached')
+                : state.ready && state.phoneLine
+                  ? t('attach.phoneLine')
+                  : t('attach.notAttached', { label: props.deviceLabel })
+            }
+          />
+        ) : null}
         <StatusLine label={t('sip.label')} tone={sipTone} text={t(`sip.${snapshot.sip}`)} />
         <StatusLine
           label={t('mic.label')}
@@ -214,9 +244,11 @@ export function HomeTab(props: {
           ) : null}
         </StatusLine>
       </Card>
-      <Text style={{ fontSize: font.sm, lineHeight: 20, color: c.muted, textAlign: 'center' }}>
-        {t('app.keepOpen')}
-      </Text>
+      {footer ? (
+        <Text style={{ fontSize: font.sm, lineHeight: 20, color: c.muted, textAlign: 'center' }}>
+          {footer}
+        </Text>
+      ) : null}
     </>
   );
 }

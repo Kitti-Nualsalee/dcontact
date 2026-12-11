@@ -546,3 +546,48 @@ test('A1.8a (#447): CachedTenantLifecycleGate caches only ACTIVE and fails close
   assert.equal(await gate.isActive('missing'), false);
   assert.equal(await gate.isActive('broken'), false);
 });
+
+test('a D-Phone handshake accepts a user with only the Phone role, the Workspace handshake does not', async () => {
+  const gateway = new WorkspaceSessionGateway(
+    {
+      verifyAccessToken: async () => ({
+        tenant_id: agent.tenantId,
+        tenant_slug: 'demo',
+        organization: { demo: { tenant_id: [agent.tenantId] } },
+        dc_user_id: agent.userId,
+        sid: agent.sessionId,
+        exp: 1_788_430_200,
+        realm_access: { roles: ['phone.use'] },
+      }),
+    },
+    new WorkspaceSessionRegistry(() => new Date('2026-09-03T10:00:00.000Z')),
+    ACTIVE_TENANTS,
+    () => new Date('2026-09-03T10:00:00.000Z'),
+  );
+
+  const identity = await gateway.verifyDeviceHandshake('verified');
+  assert.equal(identity.userId, agent.userId);
+  assert.deepEqual(identity.roles, ['phone.use']);
+  await assert.rejects(gateway.verifyHandshake('verified'));
+});
+
+test('a D-Phone handshake still rejects a user without a Workspace or Phone role', async () => {
+  const gateway = new WorkspaceSessionGateway(
+    {
+      verifyAccessToken: async () => ({
+        tenant_id: agent.tenantId,
+        tenant_slug: 'demo',
+        organization: { demo: { tenant_id: [agent.tenantId] } },
+        dc_user_id: agent.userId,
+        sid: agent.sessionId,
+        exp: 1_788_430_200,
+        realm_access: { roles: ['viewer'] },
+      }),
+    },
+    new WorkspaceSessionRegistry(() => new Date('2026-09-03T10:00:00.000Z')),
+    ACTIVE_TENANTS,
+    () => new Date('2026-09-03T10:00:00.000Z'),
+  );
+
+  await assert.rejects(gateway.verifyDeviceHandshake('verified'));
+});

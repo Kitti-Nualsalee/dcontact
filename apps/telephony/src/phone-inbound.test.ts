@@ -106,14 +106,15 @@ test('the user’s devices ring with the call marked as Phone and park until bri
     nodeId: 'node-a',
     extension: '1001',
     sipDomain: 'demo.example.test',
-    deviceLegUuid: 'd1',
     callerNumber: '0810000001',
   });
-  assert.match(command, /^bgapi originate \{origination_uuid=d1,/);
+  // one fork rings every device: a fixed origination_uuid would ring only the first one
+  assert.match(command, /^bgapi originate \{origination_caller_id_number=/);
+  assert.doesNotMatch(command, /origination_uuid/);
   assert.match(command, /origination_caller_id_number=0810000001,/);
   assert.match(command, /dcontact_phone_call_id=c1,/);
   assert.match(command, /originate_timeout=30,/);
-  assert.match(command, /\}user\/1001@demo\.example\.test &park\(\)$/);
+  assert.match(command, /\}user\/phone-1001@demo\.example\.test &park\(\)$/);
   // a withheld or odd caller ID is not passed into the variable list
   const withheld = phoneInboundOriginateCommand({
     callId: 'c1',
@@ -121,7 +122,6 @@ test('the user’s devices ring with the call marked as Phone and park until bri
     nodeId: 'node-a',
     extension: '1001',
     sipDomain: 'demo.example.test',
-    deviceLegUuid: 'd1',
     callerNumber: 'x,evil=1',
   });
   assert.match(withheld, /origination_caller_id_number=anonymous,/);

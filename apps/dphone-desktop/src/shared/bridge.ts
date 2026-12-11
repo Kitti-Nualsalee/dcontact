@@ -12,6 +12,8 @@ import type { Locale } from './i18n';
 export interface SessionUser {
   name: string;
   username: string;
+  /** holds the agent realm role (display only): a Phone-line-only user has no customer work */
+  agent: boolean;
 }
 
 export type Theme = 'dark' | 'light';

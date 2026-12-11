@@ -13,6 +13,7 @@ import { WorkspaceChatCallSlot } from './workspace-chat-call-slot.js';
 import { WorkspaceShellSlot, type WorkspaceWorkPage } from './workspace-shell-slots.js';
 import { InternalChat } from '../internal-chat/internal-chat.js';
 import { Phone } from '../phone/phone.js';
+import { PhoneIncomingNotice } from '../phone/phone-incoming-notice.js';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
   LiveCallStrip,
@@ -212,6 +213,15 @@ export function WorkspaceShell({
       : navigationAreas;
   const content = (
     <>
+      {/* first in the tab order, so the keyboard reaches Go to Phone at once */}
+      <PhoneIncomingNotice
+        baseUrl={apiBaseUrl}
+        accessToken={accessToken}
+        enabled={!showPhone && Boolean(navigationAreas?.some((area) => area.id === 'phone'))}
+        onOpen={() => {
+          window.location.hash = '#phone';
+        }}
+      />
       <div
         className={chatInRail ? 'internal-chat-live-work' : undefined}
         hidden={away}

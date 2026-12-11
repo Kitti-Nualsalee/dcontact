@@ -103,7 +103,7 @@ test('completeLogin exchanges the code with the PKCE verifier and reports the us
     assert.equal(sent?.get('code_verifier'), 'verifier');
     assert.equal(sent?.get('redirect_uri'), 'app.dcontact.dphone:/oauth');
     assert.equal(store.value, 'refresh-1');
-    assert.deepEqual(sessions, [{ name: 'Agent One', username: 'agent1' }]);
+    assert.deepEqual(sessions, [{ name: 'Agent One', username: 'agent1', agent: true }]);
   } finally {
     issuer.close();
   }
@@ -132,7 +132,7 @@ test('offline at start is not a sign-out; the first refresh that works signs in'
     );
     online = true;
     assert.ok(await session.accessToken({ force: true }));
-    assert.deepEqual(sessions, [{ name: 'Agent One', username: 'agent1' }]);
+    assert.deepEqual(sessions, [{ name: 'Agent One', username: 'agent1', agent: true }]);
   } finally {
     issuer.close();
   }
@@ -169,6 +169,14 @@ test('displayClaims decodes without Buffer and falls back to the username', () =
   assert.deepEqual(displayClaims(jwt({ preferred_username: 'agent2', name: thaiName })), {
     name: thaiName,
     username: 'agent2',
+    agent: true,
   });
   assert.equal(displayClaims('garbage'), undefined);
+});
+
+test('displayClaims tells an Agent from a Phone-only user by realm role', () => {
+  const user = (roles: string[]) =>
+    displayClaims(jwt({ preferred_username: 'u', realm_access: { roles } }))?.agent;
+  assert.equal(user(['agent', 'phone.use']), true);
+  assert.equal(user(['phone.use']), false);
 });

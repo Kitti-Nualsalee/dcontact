@@ -73,3 +73,50 @@ API เขียนคำขอโทรลง `phone_calls` หลังได�
 1. ด่านของ Phone มีแค่รูปแบบ/ประเทศ + hard restriction (`DNC`, `OBJECTION`, `REGULATORY`) ไม่ใช้ quiet hours, consent และ frequency
 2. สิทธิ์ `phone.use` แยกจาก Agent เปิดต่อ tenant ด้วย entitlement + ค่าโทรออกของ #1129 pilot บน trunk จำลองของ Solo
 3. สายลูกค้าได้สิทธิ์ใช้เสียงก่อน และเก็บประวัติ Phone 180 วัน
+
+## ผู้ใช้ที่ไม่ใช่ Agent และเครื่องที่ดังแม้ไม่ได้เปิด Workspace (10 ธันวาคม 2569, owner เลือก ข)
+
+ข้อ 5 บอกว่าผู้ใช้ที่ไม่มีสิทธิ์ Agent ใช้ Phone ได้ แต่ตอนนี้ยังทำไม่ได้ เพราะทุกทางที่ให้เสียงผูกกับ Agent:
+
+- work-session lease หนึ่งอันต่อ Agent (ADR-026 ข้อ 2) และ endpoint `/api/v1/workspace-session` ต้องมี role `agent`
+- SIP credential (`agent_sip_credentials`) ผูกกับ lease และ FreeSWITCH directory ตอบเฉพาะผู้ใช้ role `AGENT` ที่ lease ยังไม่หมด
+- Device Hub (ADR-039) รับเฉพาะ role `agent` ส่วน D-Phone ลงชื่อด้วยบัญชี Agent
+- Workspace เปิดหน้า Agent เป็นค่าเริ่มต้น ผู้ใช้ที่ไม่ใช่ Agent มีแต่หน้าแชต (`#chat`) และหน้า Supervisor
+
+ผลทดลองบน Solo ขั้นที่ 3 ยืนยันอีกข้อ: Agent ที่ปิด Workspace มี lease หมด D-Phone ถูกปล่อย และสายเข้าเบอร์ Phone ได้ `SUBSCRIBER_ABSENT` ทันที (บันทึกเป็นไม่ได้รับ) เบอร์ Phone จึงดังเฉพาะตอนเปิด Workspace
+
+### ตัวเลือก
+
+- **ก. Phone ใช้ lease เดิม ขยายให้ `phone.use`** — ผู้ใช้ที่ไม่ใช่ Agent เปิด Workspace แบบ Phone (`#phone` แบบเดียวกับ `#chat`) ถือ lease, เลือก D-Phone และได้ credential แบบเดียวกับ Agent; lease ยังหนึ่งอันต่อผู้ใช้ แต่ผู้ไม่มี role `agent` เรียก availability ไม่ได้จึงไม่เคยได้งานลูกค้า แก้ ADR-026 ข้อ 2 และ ADR-039 ให้ครอบ "ผู้ใช้ที่มี `agent` หรือ `phone.use`" งานน้อยที่สุด แต่เบอร์ Phone ยังดังเฉพาะตอนเปิด Workspace
+- **ข. เครื่อง Phone มี credential ของตัวเอง ไม่ผูก lease** — D-Phone ที่ลงชื่อด้วยผู้ใช้ `phone.use` ได้ credential ต่อเครื่อง (ตารางใหม่ อายุสั้นและต่ออายุด้วย heartbeat ของ Hub) ลงทะเบียนตลอดที่แอปเปิด แม้ไม่ได้เปิด Workspace directory ตอบจากสองแหล่ง ใช้ได้ทั้ง Agent และผู้ใช้อื่น ทำให้เบอร์ Phone ทำงานเหมือนโทรศัพท์ตั้งโต๊ะ ส่วนงานลูกค้ายังต้องมี lease ตาม ADR-026 งานมากกว่า ก และเพิ่มชนิด credential ที่ต้องตรวจความปลอดภัย (เพิกถอนเมื่อปิดบัญชีหรือถอน `phone.use`, ไม่ให้ใช้รับงานลูกค้า)
+- **ค. คงเดิม** — Phone ใช้ได้เฉพาะ Agent และดังเฉพาะตอนเปิด Workspace ตัดคำว่า "ผู้ใช้ไม่มีสิทธิ์ Agent ใช้ Phone ได้" ออกจากข้อ 5
+
+### ข้อแนะนำ
+
+ข. เพราะเป้าหมายของ Phone คือโทรศัพท์ของพนักงาน ซึ่งต้องดังแม้ไม่ได้เปิดหน้าจองาน และตอบได้ทั้งผู้ใช้ที่ไม่ใช่ Agent และ Agent ที่ปิด Workspace ในทางเดียว งานลูกค้ายังมาก่อนตามข้อยุติข้อ 3 ด้วยล็อก `lockPhoneVoiceState` เดิม และเครื่องที่ใช้ credential แบบ Phone ไม่ถูกเรียกสายลูกค้า เพราะ Router ใช้เฉพาะเครื่องที่ผูกกับ lease
+
+### ข้อยุติ owner และสิ่งที่ทำ (10 ธันวาคม 2569)
+
+owner เลือก ข รายละเอียดที่ทำ:
+
+- **สาย Phone ต่อเครื่อง**: D-Phone ของผู้ใช้ที่มี `phone.use` ใน tenant ที่มี `module_phone` ได้ SIP identity ของตัวเองชื่อ `p` + device id (ตาราง `phone_line_credentials`) ไม่ใช่ extension
+  - extension ยังเป็น identity ของงานลูกค้าที่ผูก lease ตาม E1.10 เครื่องที่อยู่บนสาย Phone จึงไม่ถูกเรียกสายลูกค้า
+  - รหัสผ่านใหม่ทุกครั้งที่ขอ directory ยอมรับเฉพาะตอนเครื่องต่อ Device Hub อยู่ (เห็นภายใน 60 วินาที) ไม่ถูกเพิกถอน และไม่ได้แนบ lease
+  - ปิดบัญชี ถอน `module_phone` หรือเพิกถอนเครื่อง แล้วสายหยุดดัง ถอน `phone.use` แล้วสาย Phone จบตอน token ถูกต่ออายุ: ผู้ใช้ที่ไม่ใช่ Agent ถูกปิด socket ส่วน Agent ยังใช้เครื่องรับงานลูกค้าต่อ (เครื่องต่อ Hub ใหม่และไม่ได้สาย Phone)
+- **การเรียกเครื่อง**: Telephony เรียก `user/phone-<extension>` ปลายทางเดียว
+  - `phone-<extension>` เป็น entry ใน directory สำหรับโทรหาอย่างเดียว ลงทะเบียนเป็นชื่อนี้ไม่ได้ dial string ของมันแยกชั้นเดียวไปที่ registration ของ lease (ถ้ามี) และทุกเครื่องบนสาย Phone พร้อมกัน
+  - ต้องเป็นปลายทางเดียว เพราะ FreeSWITCH เรียกเฉพาะ element แรกของ fork ที่ซ้อนอยู่ใน fork อีกชั้น
+  - originate ห้ามตั้ง `origination_uuid` เพราะ uuid เดียวทำให้ fork ดังแค่เครื่องแรก (พบตอนทดลองบน Solo) ขาเครื่องจึงได้ uuid ที่ FreeSWITCH เลือก `device_leg_uuid` เป็นแค่ค่าตั้งต้น และการหยุดเครื่องที่ยังดังใช้ `hupall` ตาม `dcontact_phone_call_id`
+  - ใช้ telephony node เดียวต่อ tenant: directory ดูเฉพาะ credential ของ node ที่ถาม และ node ที่ถูกเอาออกจาก config ทำให้เครื่องได้ node ใหม่เมื่อขอครั้งถัดไป
+- **เครื่องบนสาย Phone โทรออกเองไม่ได้**: context `dcontact-phone-line` ไม่มีใน dialplan การโทรออกของ Phone ยังเริ่มจาก server ตามข้อ 4
+- **Device Hub**: รับผู้ใช้ที่มี `agent` หรือ `phone.use` ส่วน `welcome.phoneLine` (protocol 1.2) บอกเครื่องว่าเมื่อไม่ได้แนบ lease ให้ขอ credential และลงทะเบียนสาย Phone
+  - แนบ lease แล้วเครื่องสลับไปใช้ identity ของ lease และสลับกลับเมื่อปล่อย lease
+  - เครื่อง protocol 1.1 ไม่รู้จัก field นี้ จึงยังไม่ลงทะเบียนเหมือนเดิม
+- **ผู้ใช้ที่ไม่ใช่ Agent โทรออกจากหน้า Phone ได้**: เงื่อนไขเหลือแค่ต้องมี extension
+
+ยังไม่รวมในรอบนี้:
+
+- ปุ่มปิดไมค์ในหน้า Phone ยังใช้ได้เฉพาะเครื่องที่แนบ lease
+- ผู้ใช้ที่ไม่ใช่ Agent ยังเพิกถอน D-Phone เองจาก Workspace ไม่ได้
+- แอปมือถือปลุกด้วย push ได้แล้ว (FCM ตาม ADR-039 ข้อ 6) แต่ผู้ใช้ต้องแตะแจ้งเตือนภายในเวลารอ 15 วินาที ยังไม่มีหน้าจอสายเข้าเต็มจอ
+

@@ -1,7 +1,7 @@
 {
   "app": {
     "title": "D-Phone",
-    "subtitle": "The phone for D-Contact agents",
+    "subtitle": "The D-Contact phone",
     "keepRunning": "You can close this window. D-Phone keeps taking calls from the icon in the system tray."
   },
   "notConfigured": {
@@ -11,7 +11,7 @@
   },
   "signIn": {
     "title": "Sign in to D-Phone",
-    "description": "Use the same agent account as Workspace. Your browser opens the sign-in page.",
+    "description": "Use your D-Contact account. Your browser opens the sign-in page.",
     "button": "Sign in",
     "pending": "Continue signing in in your browser, then come back to D-Phone",
     "cancel": "Cancel",
@@ -34,7 +34,7 @@
     "stop": {
       "SIGNED_OUT": "Not signed in",
       "AUTH": "Your sign-in expired. Sign in again to keep taking calls.",
-      "FORBIDDEN": "This account has no agent role, so it can't take calls with D‑Phone. Contact your administrator.",
+      "FORBIDDEN": "This account can't take calls with D‑Phone yet. Contact your administrator.",
       "REVOKED": "This device was revoked. Register it as a new device to keep using it.",
       "REPLACED": "This device connected from somewhere else. Select Connect again to use it here.",
       "UNSUPPORTED": "This D‑Phone version is too old. Install the new version from your administrator."
@@ -102,7 +102,8 @@
       "notReady": "Not ready for calls",
       "ready": "Ready for calls",
       "ringing": "Incoming call",
-      "active": "On a call"
+      "active": "On a call",
+      "phoneLine": "Ready for Phone calls"
     },
     "show": "Open D-Phone",
     "accept": "Answer",
@@ -112,7 +113,9 @@
   "notification": {
     "ringingTitle": "Incoming call",
     "ringingBody": "Answer from D-Phone or Workspace",
-    "accept": "Answer"
+    "accept": "Answer",
+    "ringingBodyPhone": "Answer from D-Phone",
+    "ringingTitlePhone": "Incoming Phone call"
   },
   "quit": {
     "busyTitle": "You are on a call",
@@ -132,13 +135,18 @@
     "NOT_ATTACHED": "This phone is not selected",
     "SIP_FAILED": "Can't connect the phone line",
     "SIP": "Connecting the phone line",
-    "READY": "Ready for calls"
+    "READY": "Ready for calls",
+    "PHONE_LINE": "Ready for Phone calls",
+    "NO_PHONE_LINE": "No phone line yet"
   },
   "hint": {
     "CONNECTING": "D‑Phone connects by itself",
     "NOT_ATTACHED": "Select \"{{label}}\" under My D‑Phone in Workspace",
     "SIP_FAILED": "D‑Phone will retry",
-    "READY": "Calls ring on this computer"
+    "READY": "Calls ring on this computer",
+    "PHONE_LINE": "Calls to your Phone number ring here. For customer work, select \"{{label}}\" under My D‑Phone in Workspace",
+    "PHONE_LINE_ONLY": "Calls to your Phone number ring on this computer",
+    "NO_PHONE_LINE": "Your organization has not turned on a Phone number for this account. Contact your administrator."
   },
   "nav": {
     "label": "Main menu",

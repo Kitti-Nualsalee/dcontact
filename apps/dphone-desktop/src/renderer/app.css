@@ -181,10 +181,11 @@ button {
   padding: var(--dc-space-6);
 }
 
-/* ---------- the four parts of a working phone ---------- */
+/* ---------- the parts of a working phone ---------- */
 .dpd-parts {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  /* a Phone line only shows three parts: the columns follow the count */
+  grid-template-columns: repeat(var(--dpd-parts, 4), 1fr);
   list-style: none;
 }
 

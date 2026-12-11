@@ -212,3 +212,13 @@ export class LeaseLink {
     this.reconnect = undefined;
   }
 }
+
+/** the work-session API's answer for a user with no Agent (apps/api work-session-api.ts) */
+export async function agentNotFound(response: Response): Promise<boolean> {
+  if (response.status !== 404) return false;
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => undefined)) as { code?: unknown } | undefined;
+  return body?.code === 'AGENT_NOT_FOUND';
+}
