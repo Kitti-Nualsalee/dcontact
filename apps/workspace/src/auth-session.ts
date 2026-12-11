@@ -1,3 +1,4 @@
+import { parseWorkspaceRoute } from './workspace-location.js';
 import { InMemoryWebStorage, WebStorageStateStore, type UserManagerSettings } from 'oidc-client-ts';
 
 export interface OidcSettingsInput {
@@ -38,9 +39,10 @@ export function resolveAuthorizedWorkspaceView(
   profile: unknown,
   accessToken?: string,
 ): AuthorizedWorkspaceView {
-  if (location.hash === '#chat' && location.searchParams.get('view') !== 'supervisor')
-    return 'chat';
-  if (location.searchParams.get('view') !== 'supervisor') return 'agent';
+  // #1158 U2: the v3 routes (`#/chat`, `#/team/live`) and the links from before read the same way
+  const route = parseWorkspaceRoute(location);
+  if (route.panel === 'chat' && route.view !== 'supervisor') return 'chat';
+  if (route.view !== 'supervisor') return 'agent';
 
   const roles =
     accessToken === undefined ? readRealmRoles(profile) : accessTokenRealmRoles(accessToken);

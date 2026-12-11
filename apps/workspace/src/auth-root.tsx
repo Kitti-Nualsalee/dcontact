@@ -35,6 +35,8 @@ import { UserManager, type UserManagerSettings } from 'oidc-client-ts';
 import { mobileSetupFrom } from './devices/mobile-setup.js';
 import {
   isWorkspaceViewSwitch,
+  parseWorkspaceRoute,
+  workspaceRouteUrl,
   navigateWorkspaceView,
   useWorkspaceLocation,
 } from './workspace-location.js';
@@ -180,7 +182,7 @@ export function AuthenticatedWorkspace({
       if (
         destination.origin === window.location.origin &&
         destination.pathname === window.location.pathname &&
-        destination.hash === '#chat' &&
+        parseWorkspaceRoute(destination).panel !== undefined &&
         destination.searchParams.get('tenant') ===
           new URL(window.location.href).searchParams.get('tenant')
       )
@@ -282,11 +284,13 @@ export function AuthenticatedWorkspace({
     );
   }
 
-  const workspaceLocation = new URL(href);
+  let workspaceLocation = new URL(href);
+  const route = parseWorkspaceRoute(workspaceLocation);
   // Read the initial destination after OIDC restores the return URL.
-  openedDirectlyInChat.current ??= workspaceLocation.hash === '#chat';
+  openedDirectlyInChat.current ??= route.panel === 'chat';
   // #1158 once the agent view is live, #chat is the chat panel over it (the chat-only tree would unmount the live work)
-  if (!openedDirectlyInChat.current || agentVisited.current) workspaceLocation.hash = '';
+  if (!openedDirectlyInChat.current || agentVisited.current)
+    workspaceLocation = new URL(workspaceRouteUrl(workspaceLocation, { view: route.view }), href);
   const resolvedView = resolveAuthorizedWorkspaceView(
     workspaceLocation,
     user.profile,

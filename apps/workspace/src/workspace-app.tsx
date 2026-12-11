@@ -1,3 +1,4 @@
+import { parseWorkspaceRoute } from './workspace-location.js';
 import { createPortal } from 'react-dom';
 import { WorkspaceChatCallSlot } from './shell/workspace-chat-call-slot.js';
 import { ExternalPhoneControlPanel } from './external-phone-control-panel.js';
@@ -3216,7 +3217,8 @@ function AgentWorkspace({
         onAcceptChat={async (interactionId) => {
           if (!(await webchat?.store.accept(interactionId))) return;
           // the room is in the Workspace, behind the team chat page when that one is open
-          if (window.location.hash === '#chat') window.location.hash = '';
+          if (parseWorkspaceRoute(new URL(window.location.href)).panel === 'chat')
+            window.location.hash = '';
           setChatTab('conversation');
           setChatFocus((value) => value + 1);
         }}
