@@ -11,6 +11,10 @@ export interface SubNavItem {
   href: string;
   icon?: string;
   count?: number;
+  /** #1158 U2: what the count means, read instead of the bare number (e.g. "2 callbacks due") */
+  countLabel?: string;
+  /** #1158 U2: `attention` for counts that ask for action now */
+  countTone?: 'neutral' | 'attention';
   /** lives in the other host app → opens a new tab (ADR-026 item 3) */
   external?: boolean;
   /** #1158 the host app of an external item, for its named window */
@@ -90,7 +94,13 @@ export function SubNav({
                   className={styles.item}
                   href={item.href}
                   aria-current={item.id === currentItemId ? 'page' : undefined}
-                  title={foldable && collapsed ? item.label : undefined}
+                  title={
+                    foldable && collapsed
+                      ? item.countLabel
+                        ? `${item.label} · ${item.countLabel}`
+                        : item.label
+                      : undefined
+                  }
                   onClick={(event) => {
                     if (
                       !item.onSelect ||
@@ -113,7 +123,16 @@ export function SubNav({
                     <span className={styles.srOnly}>{t('shell.opensInNewTab')}</span>
                   ) : null}
                   {item.count !== undefined ? (
-                    <span className={styles.count}>{item.count}</span>
+                    <span
+                      className={styles.count}
+                      data-tone={item.countTone}
+                      aria-hidden={item.countLabel ? 'true' : undefined}
+                    >
+                      {item.count}
+                    </span>
+                  ) : null}
+                  {item.countLabel ? (
+                    <span className={styles.srOnly}>{item.countLabel}</span>
                   ) : null}
                 </a>
               </li>

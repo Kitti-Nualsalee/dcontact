@@ -179,6 +179,10 @@ test('#1158 U2 v3: the tier-2 menu follows the rail, folds and remembers it; Mor
   // More does not leave the page: the live work is still the page under it
   await expect(page).toHaveURL(/\?authHarness=1&tenant=demo$/);
   await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+  // Esc leaves More for the menu of the page in view; reopen it for the fold check
+  await page.keyboard.press('Escape');
+  await expect(more).toHaveCount(0);
+  await page.getByRole('link', { name: thRegExp('common:navigation.rail.more') }).click();
 
   await more.getByRole('button', { name: th('ui:shell.collapseMenu') }).click();
   await expect(more.getByRole('button', { name: th('ui:shell.expandMenu') })).toHaveAttribute(
@@ -265,15 +269,22 @@ test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits
   await expect(
     workTabs.getByRole('tab', { name: thRegExp('workspace:layout.list.callbacksTab') }),
   ).toHaveCount(0);
-  // the status choice is in the menu, out of the live work's header
-  await expect(
-    menu.getByRole('status').filter({ hasText: th('workspace:agentState.BUSY') }),
-  ).toBeVisible();
   // no choice made yet + a call in hand at 1280 → the menu is folded
   await expect(menu.getByRole('button', { name: th('ui:shell.expandMenu') })).toHaveAttribute(
     'aria-expanded',
     'false',
   );
+  // folded, the menu still tells the state (dot + name), the due count and the device test by name
+  await expect(menu.getByTitle(new RegExp(`^${th('workspace:agentState.BUSY')}`))).toBeVisible();
+  await expect(menu.getByText('2', { exact: true })).toBeVisible();
+  await expect(
+    menu.getByRole('button', { name: thRegExp('workspace:deviceTest.button') }),
+  ).toBeVisible();
+  // unfolded, the status choice is in the menu, out of the live work's header
+  await menu.getByRole('button', { name: th('ui:shell.expandMenu') }).click();
+  await expect(
+    menu.getByRole('status').filter({ hasText: th('workspace:agentState.BUSY') }),
+  ).toBeVisible();
 
   // a reload on the page keeps the page, even while the call in hand loads
   await page.goto('/?tenant=demo#/work/callbacks');

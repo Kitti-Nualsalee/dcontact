@@ -4,8 +4,10 @@ import { createContext } from 'react';
 export interface WorkspaceWorkPage {
   id: 'callbacks' | 'preview' | 'shifts';
   label: string;
-  /** e.g. callbacks due now; read with the label */
+  /** e.g. callbacks due now — asks for action, so it shows in the attention tone */
   count?: number;
+  /** what the count means, for screen readers and the folded menu's tooltip */
+  countLabel?: string;
 }
 
 /**

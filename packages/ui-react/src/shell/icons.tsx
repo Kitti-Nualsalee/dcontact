@@ -66,6 +66,12 @@ const PATHS: Record<string, string> = {
     'M5 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0 M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0 M17 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0',
   'menu-collapse': 'M4 4h16v16h-16z M9 4v16 M15 10l-2 2l2 2',
   'menu-expand': 'M4 4h16v16h-16z M9 4v16 M13 10l2 2l-2 2',
+  // #1158 U2: the agent's own pages in the v3 work menu
+  'work-callbacks':
+    'M5 4h4l2 5l-2.5 1.5a11 11 0 0 0 5 5l1.5 -2.5l5 2v4a2 2 0 0 1 -2 2a16 16 0 0 1 -15 -15a2 2 0 0 1 2 -2 M15 3v5h5 M15 8l5 -5',
+  'work-preview': 'M9 6h11 M9 12h11 M9 18h11 M5 6v.01 M5 12v.01 M5 18v.01',
+  'work-shifts':
+    'M4 7a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z M16 3v4 M8 3v4 M4 11h16',
   fallback: 'M4 4h6v6h-6z M14 4h6v6h-6z M4 14h6v6h-6z M14 14h6v6h-6z',
 };
 

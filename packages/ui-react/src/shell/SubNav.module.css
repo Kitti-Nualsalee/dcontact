@@ -70,8 +70,7 @@
 }
 
 .subNav[data-collapsed='true'] .heading,
-.subNav[data-collapsed='true'] .sectionLabel,
-.subNav[data-collapsed='true'] .count {
+.subNav[data-collapsed='true'] .sectionLabel {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -81,8 +80,17 @@
 }
 
 .subNav[data-collapsed='true'] .item {
+  position: relative;
   justify-content: center;
   padding: 0;
+}
+
+/* folded: the count stays as a badge on the icon */
+.subNav[data-collapsed='true'] .count {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0 var(--dc-space-2);
 }
 
 .subNav[data-collapsed='true'] .itemLabel {
@@ -174,6 +182,11 @@
   color: var(--dc-neutral-fg);
   font-size: var(--dc-text-2xs);
   font-weight: var(--dc-weight-semibold);
+}
+
+.count[data-tone='attention'] {
+  background: var(--dc-attention-bg);
+  color: var(--dc-attention-fg);
 }
 
 .srOnly {

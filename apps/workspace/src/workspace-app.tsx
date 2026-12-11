@@ -2663,7 +2663,12 @@ function AgentWorkspace({
         .map((page) => ({
           id: page,
           label: menuPageLabel[page],
-          ...(page === 'callbacks' && callbacksDue > 0 ? { count: callbacksDue } : {}),
+          ...(page === 'callbacks' && callbacksDue > 0
+            ? {
+                count: callbacksDue,
+                countLabel: t('layout.list.callbacksDue', { count: callbacksDue }),
+              }
+            : {}),
         }))
     : [];
   const workPagesLatest = useRef(workPages);
@@ -2907,7 +2912,9 @@ function AgentWorkspace({
                           ? webchatEnabled
                             ? 'chat.idle.hint'
                             : 'agentStatus.idleReadyHint'
-                          : 'agentStatus.idleHint',
+                          : shellSlots.v3
+                            ? 'agentStatus.idleHintV3'
+                            : 'agentStatus.idleHint',
                       )
                     : t('layout.noCurrentHint')}
           </span>

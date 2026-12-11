@@ -36,7 +36,7 @@ for (const lang of ['th', 'en'] as const) {
   });
 }
 
-test('rail: pins in order, the current page has aria-current, and the other app opens a new tab with path + tenant only', async ({
+test('rail: pins in order, the current page has aria-current, and the other app opens its named window with path + tenant only', async ({
   page,
 }) => {
   await page.goto('/?view=shell');
@@ -45,8 +45,8 @@ test('rail: pins in order, the current page has aria-current, and the other app 
   const inbox = rail(page).getByRole('link', {
     name: new RegExp(escapeRegExp(pth('shellDemo.apps.agentWorkspace'))),
   });
-  await expect(inbox).toHaveAttribute('target', '_blank');
-  await expect(inbox).toHaveAttribute('rel', 'noopener noreferrer');
+  // #1158 (ADR-041): the other app opens in its one named window, so it keeps its opener
+  await expect(inbox).toHaveAttribute('target', 'dcontact-workspace|workspace.example|demo');
   await expect(inbox).toHaveAttribute('href', 'https://workspace.example/?tenant=demo');
   await expect(inbox).toHaveAccessibleName(new RegExp(escapeRegExp(th('shell.opensInNewTab'))));
   const journeys = rail(page).getByRole('link', { name: 'Journeys' });

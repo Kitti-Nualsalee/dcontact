@@ -46,7 +46,7 @@ function railOf(route: WorkspaceRoute): 'work' | 'chat' | 'phone' | 'team' {
 
 const MORE_ROUTE = '#/more';
 
-type MenuItem = ShellAreaItem & { count?: number };
+type MenuItem = ShellAreaItem & { count?: number; countLabel?: string };
 const MENU_STORAGE = 'dcontact.workspace.menu';
 
 type MenuPreference = 'collapsed' | 'open' | null;
@@ -139,6 +139,33 @@ export function WorkspaceShell({
   const menuCollapsed = menuPreference ? menuPreference === 'collapsed' : narrow && workInHand;
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
   const [softphoneSlot, setSoftphoneSlot] = useState<HTMLDivElement | null>(null);
+  // Esc leaves "More" for the menu of the page in view (it is not a dialog, but keyboard first)
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [moreOpen]);
+  // panels opened from the menu's footer (device test) start at the menu's right edge, folded or not
+  useEffect(() => {
+    const menu = softphoneSlot?.closest('nav');
+    if (!menu) return;
+    const root = document.documentElement;
+    const place = () =>
+      root.style.setProperty(
+        '--aw-menu-edge',
+        `${Math.round(menu.getBoundingClientRect().right)}px`,
+      );
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(menu);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--aw-menu-edge');
+    };
+  }, [softphoneSlot]);
   const [workPages, setWorkPages] = useState<readonly WorkspaceWorkPage[]>([]);
   const showChat = chatSelected || appId === 'internal-chat';
   const showPhone = phoneSelected && !showChat;
@@ -323,6 +350,7 @@ export function WorkspaceShell({
               href: workPageHref(page.id),
               external: false,
               count: page.count,
+              countLabel: page.countLabel,
             }));
             const items: readonly MenuItem[] = [
               ...section.items.slice(0, at),
@@ -357,9 +385,15 @@ export function WorkspaceShell({
           id: item.pageId ? `${item.id}:${item.pageId}` : item.id,
           label: item.label,
           href: item.href,
-          icon: item.id.startsWith('work-') ? 'agent-workspace' : item.id,
+          icon: item.id,
           external: item.external,
-          ...((item as MenuItem).count ? { count: (item as MenuItem).count } : {}),
+          ...((item as MenuItem).count
+            ? {
+                count: (item as MenuItem).count,
+                countLabel: (item as MenuItem).countLabel,
+                countTone: 'attention' as const,
+              }
+            : {}),
           ...(item.hostApp ? { hostApp: item.hostApp } : {}),
           ...(item.external ? {} : { onSelect: () => void onNavigate(item.href) }),
         })),
