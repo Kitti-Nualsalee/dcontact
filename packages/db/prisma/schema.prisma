@@ -1243,7 +1243,6 @@ enum CgSourceKind {
   CRM
   FLOW
   ADMIN
-  EMPLOYEE
   COMPLIANCE
   SYSTEM
 }

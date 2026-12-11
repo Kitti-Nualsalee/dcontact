@@ -169,6 +169,10 @@ public final class TenantRolesTest {
     check(TenantRoles.allowedSet(Set.of("AGENT","SUPERVISOR","ADMIN"))&&TenantRoles.allowedSet(Set.of("AGENT","SUPERVISOR","ADMIN","EMPLOYEE")),"#1164 allowed role sets");
     check(!TenantRoles.allowedSet(Set.of("AGENT","EMPLOYEE")),"#1164 partial allowed role set");
     for(String name:List.of("agent","supervisor","admin"))check(identityMatches(canonical,name.toUpperCase(java.util.Locale.ROOT),List.of(canonical.roles.get(name)),false),"disable canonical "+name);
+    check(identityMatches(employee,"EMPLOYEE",List.of(employee.roles.get("employee")),false),"#1164 disable canonical employee");
+    check(!identityMatches(employee,"EMPLOYEE",List.of(employee.roles.get("employee"),employee.roles.get("agent")),false),"#1164 employee with a direct agent grant");
+    check(!identityMatches(employee,"AGENT",List.of(employee.roles.get("employee")),false),"#1164 employee cannot pass as agent");
+    check(!identityMatches(employee,"EMPLOYEE",List.of(employee.roles.get("agent")),false),"#1164 agent cannot pass as employee");
     check(!identityMatches(canonical,"SUPERVISOR",List.of(canonical.roles.get("admin")),false),"inherited lower role cannot replace direct domain role");
     check(!identityMatches(canonical,"ADMIN",List.of(canonical.roles.get("agent")),false),"agent cannot become admin");
     check(!identityMatches(canonical,"ADMIN",List.of(canonical.roles.get("admin"),canonical.roles.get("agent")),false),"multiple direct tenant roles rejected");

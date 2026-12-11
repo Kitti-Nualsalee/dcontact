@@ -138,3 +138,13 @@ owner ยืนยันตามข้อแนะนำ:
    - รายงานและคิวไม่เปลี่ยน
 4. **D-Phone อ่านสิทธิ์จาก endpoint**: `GET /api/v1/me/capabilities` ตอบ `{ customerWork, phone }` จาก role ใน token และ entitlement ของ tenant D-Phone ใช้ค่านี้แทน 404 `AGENT_NOT_FOUND` และยังรองรับ server เก่าที่ไม่มี endpoint นี้ (404 ของ route) ด้วยทางเดิม
 
+พนักงานไม่ใช้แชตภายในทีม: Workspace แบบ Phone อย่างเดียวไม่เปิดแผงแชต และ API แชตไม่รับผู้ใช้ `EMPLOYEE`
+
+ลำดับ deploy (ผิดลำดับแล้ว People ของ tenant ตอบ 503 ทั้งหมด เพราะ extension ปิดแบบ fail closed):
+
+1. Keycloak image ที่มี extension ใหม่
+2. realm role `employee` (composite ของ `phone.use`) realm ที่มีอยู่แล้วต้องสร้างเอง เพราะ realm JSON ใช้เฉพาะตอน import ใหม่
+3. migration `20261217090000_people_employee_role`
+4. รัน onboarding ของ tenant เพื่อเพิ่ม EMPLOYEE ใน `dc_allowed_roles`
+5. API, Console, Workspace และ D-Phone
+

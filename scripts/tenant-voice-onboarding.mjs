@@ -336,7 +336,11 @@ async function inspectKeycloak(kc, { tenant, tenantId }) {
     );
   const clientId = `dcontact-tenant-people-${tenantId}`;
   // #1164: People offers EMPLOYEE once the realm has `employee` holding only `phone.use` (TenantRoles checks it again)
-  const employee = await kc('/roles/employee').catch(() => null);
+  // only a missing role means "not ready"; any other failure stops the run instead of narrowing dc_allowed_roles
+  const employee = await kc('/roles/employee').catch((error) => {
+    if (/ 404$/.test(String(error?.message))) return null;
+    throw error;
+  });
   const employeeComposites = employee?.composite ? await kc('/roles/employee/composites') : [];
   const employeeReady =
     employeeComposites.length === 1 &&

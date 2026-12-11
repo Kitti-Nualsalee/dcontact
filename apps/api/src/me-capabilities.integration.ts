@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
-import { PrismaClient } from '@d-contact/db';
+import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import { canUseInternalChat } from './internal-chat-access.js';
 import type { AuthenticatedGatewayRequest } from './gateway-auth.js';
 import { MeCapabilitiesController } from './me-capabilities-api.js';
 
@@ -117,4 +118,22 @@ test('#1164 no Phone without module_phone, for an inactive user, or across tenan
     customerWork: false,
     phone: false,
   });
+});
+
+test('#1164 an employee does not use team chat', async (t) => {
+  const { withPhone, user } = await fixture(t);
+  const owner = new PrismaClient();
+  t.after(() => owner.$disconnect());
+  await owner.tenantPlanBinding.update({
+    where: { tenantId: withPhone },
+    data: { entitlements: { module_phone: true, module_collab: true } },
+  });
+  const employee = await user(withPhone, 'EMPLOYEE');
+  const agent = await user(withPhone, 'AGENT');
+  const can = (userId: string) =>
+    withTenantDatabaseTransaction(owner, withPhone, (tx) =>
+      canUseInternalChat(tx, withPhone, userId),
+    );
+  assert.equal(await can(employee), false);
+  assert.equal(await can(agent), true);
 });

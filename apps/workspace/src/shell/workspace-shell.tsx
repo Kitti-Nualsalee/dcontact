@@ -175,7 +175,8 @@ export function WorkspaceShell({
     };
   }, [softphoneSlot]);
   const [workPages, setWorkPages] = useState<readonly WorkspaceWorkPage[]>([]);
-  const showChat = chatSelected || appId === 'internal-chat';
+  // #1164: a Phone-only employee has no chat, whatever the route says
+  const showChat = appId !== 'phone' && (chatSelected || appId === 'internal-chat');
   const showPhone = (phoneSelected || appId === 'phone') && !showChat;
   const away = showChat || showPhone;
   const { locale, setLocale } = useLocale();

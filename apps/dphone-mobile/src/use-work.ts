@@ -139,16 +139,15 @@ export function useWork(props: {
     link.current = created;
     setNoAgent(false);
     setAgentKnown(false);
-    // #1164: the server says whether this user has customer work; when it does not say, the lease link's
+    created.start();
+    // #1164: the server says whether this user has customer work; the link starts at once so a slow answer does
+    // not hold customer work back, and stops if there is none. When the server does not say, the lease link's
     // 404 AGENT_NOT_FOUND is the signal as before
     void serverCustomerWork(apiUrl, authorizedFetch).then((customerWork) => {
-      if (link.current !== created) return;
-      if (customerWork === false) {
-        setAgentKnown(true);
-        setNoAgent(true);
-        return;
-      }
-      created.start();
+      if (link.current !== created || customerWork !== false) return;
+      created.stop();
+      setAgentKnown(true);
+      setNoAgent(true);
     });
     return () => {
       created.stop();

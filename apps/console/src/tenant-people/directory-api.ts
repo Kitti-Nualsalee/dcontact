@@ -137,14 +137,16 @@ function object(raw: unknown): Record<string, unknown> {
     throw new CatalogApiError(502, 'FAILED');
   return Object.fromEntries(Object.entries(raw));
 }
-function account(raw: unknown): PeopleDirectoryUser {
+const PEOPLE_ROLES: readonly PeopleRole[] = ['AGENT', 'SUPERVISOR', 'ADMIN', 'EMPLOYEE'];
+
+export function peopleDirectoryAccount(raw: unknown): PeopleDirectoryUser {
   const value = object(raw);
   if (
     !peopleUuid(value.id) ||
     typeof value.displayName !== 'string' ||
     typeof value.email !== 'string' ||
     value.username !== value.email ||
-    !['AGENT', 'SUPERVISOR', 'ADMIN'].includes(String(value.role)) ||
+    !PEOPLE_ROLES.some((role) => role === value.role) ||
     typeof value.role !== 'string' ||
     !Number.isSafeInteger(value.configRevision) ||
     typeof value.configRevision !== 'number' ||
@@ -181,7 +183,7 @@ function account(raw: unknown): PeopleDirectoryUser {
     displayName: value.displayName,
     email: value.email,
     username: value.email,
-    role: value.role === 'AGENT' ? 'AGENT' : value.role === 'SUPERVISOR' ? 'SUPERVISOR' : 'ADMIN',
+    role: PEOPLE_ROLES.find((role) => role === value.role)!,
     configRevision: value.configRevision,
     teamId: value.teamId,
     extensionRef: value.extensionRef,
@@ -286,7 +288,7 @@ export function createPeopleDirectoryApi(options: {
           (typeof value.nextCursor !== 'string' || value.nextCursor.length > 2048))
       )
         throw new CatalogApiError(502, 'FAILED');
-      return { items: value.items.map(account), nextCursor: value.nextCursor };
+      return { items: value.items.map(peopleDirectoryAccount), nextCursor: value.nextCursor };
     },
     async changeTeam(userId, command) {
       if (!peopleUuid(userId) || !peopleUuid(command.commandId) || !peopleUuid(command.teamId))
@@ -388,7 +390,7 @@ export function createPeopleDirectoryApi(options: {
     },
     async detail(userId) {
       if (!peopleUuid(userId)) throw new CatalogApiError(400, 'FAILED');
-      const value = account(await request(`people/users/${userId}`));
+      const value = peopleDirectoryAccount(await request(`people/users/${userId}`));
       if (value.id !== userId) throw new CatalogApiError(502, 'FAILED');
       return value;
     },
