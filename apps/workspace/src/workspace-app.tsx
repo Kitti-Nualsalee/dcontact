@@ -1,4 +1,9 @@
-import { parseWorkspaceRoute } from './workspace-location.js';
+import {
+  navigateWorkspaceRoute,
+  parseWorkspaceRoute,
+  useWorkspaceLocation,
+} from './workspace-location.js';
+import { WorkspaceShellSlot } from './shell/workspace-shell-slots.js';
 import { createPortal } from 'react-dom';
 import { WorkspaceChatCallSlot } from './shell/workspace-chat-call-slot.js';
 import { ExternalPhoneControlPanel } from './external-phone-control-panel.js';
@@ -62,6 +67,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type ReactNode,
 } from 'react';
 import { WrapupRuntime } from './wrapup-runtime.js';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
@@ -130,6 +136,11 @@ import './dphone/dphone.css';
 type InspectorTab = 'wrapup' | 'case' | 'callback' | 'details' | 'events' | 'readiness';
 type MainTab = 'customer' | 'voice';
 type ListTab = 'open' | 'closed' | 'callbacks' | 'preview' | 'shifts';
+type MenuPage = 'callbacks' | 'preview' | 'shifts';
+
+function isMenuPage(page: string | undefined): page is MenuPage {
+  return page === 'callbacks' || page === 'preview' || page === 'shifts';
+}
 type Selection = 'current' | 'recent';
 type MediaReadiness = 'UNCHECKED' | 'CHECKING' | 'READY' | 'BLOCKED';
 type Availability = 'OFFLINE' | 'AVAILABLE';
@@ -382,7 +393,27 @@ function AgentWorkspace({
   const [caseFocus, setCaseFocus] = useState(0);
   const inspectorRef = useRef<HTMLElement>(null);
   useFloatingOverlapInset(inspectorRef, inspectorOpen);
-  const [listTab, setListTab] = useState<ListTab>('open');
+  const [chosenListTab, setChosenListTab] = useState<ListTab>('open');
+  // #1158 U2 (v3): callbacks, preview dialling and shifts are pages of the menu (`#/work/<page>`), not tabs
+  const shellSlots = useContext(WorkspaceShellSlot);
+  const v3 = shellSlots.v3;
+  const workRoute = parseWorkspaceRoute(new URL(useWorkspaceLocation()));
+  const routePage =
+    v3 && workRoute.view === 'agent' && isMenuPage(workRoute.page) ? workRoute.page : undefined;
+  const listTab: ListTab = v3
+    ? (routePage ?? (chosenListTab === 'closed' ? 'closed' : 'open'))
+    : chosenListTab;
+  const setListTab = (tab: ListTab) => {
+    if (v3 && isMenuPage(tab)) {
+      navigateWorkspaceRoute({ view: 'agent', page: tab });
+      return;
+    }
+    if (v3) {
+      const here = parseWorkspaceRoute(new URL(window.location.href));
+      if (here.view === 'agent' && isMenuPage(here.page)) navigateWorkspaceRoute({ view: 'agent' });
+    }
+    setChosenListTab(tab);
+  };
   const [selection, setSelection] = useState<Selection>('current');
   const listWidth = usePaneWidth('dcontact.workspace.listWidth', 260, 200, 360);
   const inspectorWidth = usePaneWidth('dcontact.workspace.inspectorWidth', 340, 280, 480);
@@ -2361,6 +2392,57 @@ function AgentWorkspace({
     ownsWork && snapshot?.agent.state === 'AVAILABLE' && !current && chatRooms + chatOffers === 0,
   );
 
+  const menuPages: Record<MenuPage, ReactNode> = {
+    callbacks: callbacksApi ? (
+      <CallbackList
+        items={callbacks.items}
+        status={callbacks.status}
+        now={now}
+        locale={locale}
+        busyId={callbackBusy}
+        canDial={canDialCallback}
+        dialHint={canDialCallback ? undefined : t('callback.error.notReady')}
+        onRetry={() => void refreshCallbacks()}
+        onDial={(item) => void dialCallback(item)}
+        onReschedule={rescheduleCallback}
+        onCancel={cancelCallback}
+      />
+    ) : null,
+    preview: previewApi ? (
+      <PreviewPanel
+        api={previewApi}
+        locale={locale}
+        canDial={canDialCallback}
+        dialHint={canDialCallback ? undefined : t('preview.error.notReady')}
+        onDialing={() => {
+          // the D-Phone call that rings next is this record's call and is answered for the Agent
+          callbackAutoAnswerUntil.current = Date.now() + 25_000;
+          void refreshSnapshot();
+        }}
+      />
+    ) : null,
+    shifts: shiftsApi ? (
+      <>
+        <MyShifts
+          items={shifts.items}
+          status={shifts.status}
+          now={now}
+          locale={locale}
+          onRetry={() => void refreshShifts()}
+        />
+        {/* #1080 time off under the shifts: an approval marks the shifts it covers */}
+        <TimeOffPanel api={shiftsApi} locale={locale} onChanged={() => void refreshShifts()} />
+        <MyAdherence api={shiftsApi} locale={locale} />
+      </>
+    ) : null,
+  };
+  const menuPageLabel: Record<MenuPage, string> = {
+    callbacks: t('layout.list.callbacksTab'),
+    preview: t('layout.list.previewTab'),
+    shifts: t('layout.list.shiftsTab'),
+  };
+  const v3Page = routePage && menuPages[routePage] ? routePage : undefined;
+
   const workList = (
     <section
       className="aw-v3-list"
@@ -2368,217 +2450,216 @@ function AgentWorkspace({
       style={{ '--aw-pane-width': `${listWidth.value}px` } as CSSProperties}
     >
       <h2 id="aw-work-title" className="aw-v3-pane-title">
-        {t('layout.work')}
+        {v3Page ? menuPageLabel[v3Page] : t('layout.work')}
       </h2>
-      <Tabs
-        className="aw-v3-tabs aw-v3-list-tabs"
-        selectedKey={listTab}
-        onSelectionChange={(key) => setListTab(key as ListTab)}
-      >
-        <TabList aria-label={t('layout.list.label')}>
-          <Tab id="open">{t('layout.list.open', { count: (current ? 1 : 0) + chatRooms })}</Tab>
-          <Tab id="closed">
-            {t('layout.list.closed', {
-              count: (savedWrapup ? 1 : 0) + (chatState?.closed.length ?? 0),
-            })}
-          </Tab>
-          {callbacksApi ? (
-            <Tab id="callbacks">
-              <span className="aw-callback-tab">
-                {t('layout.list.callbacksTab')}
-                {callbacksDue > 0 ? (
-                  <>
-                    <span className="aw-callback-due-count" aria-hidden="true">
-                      {callbacksDue}
-                    </span>{' '}
-                    <span className="aw-visually-hidden">
-                      {t('layout.list.callbacksDue', { count: callbacksDue })}
-                    </span>
-                  </>
-                ) : null}
-              </span>
+      {v3Page ? (
+        <div className="aw-v3-list-panel">{menuPages[v3Page]}</div>
+      ) : (
+        <Tabs
+          className="aw-v3-tabs aw-v3-list-tabs"
+          selectedKey={listTab}
+          onSelectionChange={(key) => setListTab(key as ListTab)}
+        >
+          <TabList aria-label={t('layout.list.label')}>
+            <Tab id="open">{t('layout.list.open', { count: (current ? 1 : 0) + chatRooms })}</Tab>
+            <Tab id="closed">
+              {t('layout.list.closed', {
+                count: (savedWrapup ? 1 : 0) + (chatState?.closed.length ?? 0),
+              })}
             </Tab>
-          ) : null}
-          {previewApi ? (
-            <Tab id="preview">
-              <span className="aw-callback-tab">{t('layout.list.previewTab')}</span>
-            </Tab>
-          ) : null}
-          {shiftsApi ? (
-            <Tab id="shifts">
-              {/* one line, like the callbacks tab: the list pane is narrow */}
-              <span className="aw-callback-tab">{t('layout.list.shiftsTab')}</span>
-            </Tab>
-          ) : null}
-        </TabList>
-        <TabPanel id="open" className="aw-v3-list-panel">
-          {chatState && chatRooms >= chatState.maxChats ? (
-            <p className="aw-copy aw-chat-full">
-              {t('chat.offer.full', { max: chatState.maxChats })}
-            </p>
-          ) : null}
-          {webchat && chatState && chatRooms > 0 ? (
-            <ul className="aw-v3-items" aria-label={t('chat.rooms')}>
-              <WebchatRows
+            {callbacksApi && !v3 ? (
+              <Tab id="callbacks">
+                <span className="aw-callback-tab">
+                  {t('layout.list.callbacksTab')}
+                  {callbacksDue > 0 ? (
+                    <>
+                      <span className="aw-callback-due-count" aria-hidden="true">
+                        {callbacksDue}
+                      </span>{' '}
+                      <span className="aw-visually-hidden">
+                        {t('layout.list.callbacksDue', { count: callbacksDue })}
+                      </span>
+                    </>
+                  ) : null}
+                </span>
+              </Tab>
+            ) : null}
+            {previewApi && !v3 ? (
+              <Tab id="preview">
+                <span className="aw-callback-tab">{t('layout.list.previewTab')}</span>
+              </Tab>
+            ) : null}
+            {shiftsApi && !v3 ? (
+              <Tab id="shifts">
+                {/* one line, like the callbacks tab: the list pane is narrow */}
+                <span className="aw-callback-tab">{t('layout.list.shiftsTab')}</span>
+              </Tab>
+            ) : null}
+          </TabList>
+          <TabPanel id="open" className="aw-v3-list-panel">
+            {chatState && chatRooms >= chatState.maxChats ? (
+              <p className="aw-copy aw-chat-full">
+                {t('chat.offer.full', { max: chatState.maxChats })}
+              </p>
+            ) : null}
+            {webchat && chatState && chatRooms > 0 ? (
+              <ul className="aw-v3-items" aria-label={t('chat.rooms')}>
+                <WebchatRows
+                  store={webchat.store}
+                  state={chatState}
+                  now={now}
+                  selectedId={chatInView ? chatState.selectedId : null}
+                  onSelect={(interactionId) => {
+                    webchat?.store.select(interactionId);
+                    setChatFocus((value) => value + 1);
+                  }}
+                />
+              </ul>
+            ) : null}
+            {/* below the rooms, so an arriving offer never moves a row the Agent may be about to press
+              (docs/ui-principles.md item 4) */}
+            {webchat && chatState ? (
+              <WebchatOffers
                 store={webchat.store}
                 state={chatState}
                 now={now}
-                selectedId={chatInView ? chatState.selectedId : null}
-                onSelect={(interactionId) => {
-                  webchat?.store.select(interactionId);
+                onAccepted={() => {
+                  setChatTab('conversation');
                   setChatFocus((value) => value + 1);
                 }}
               />
-            </ul>
-          ) : null}
-          {/* below the rooms, so an arriving offer never moves a row the Agent may be about to press
-              (docs/ui-principles.md item 4) */}
-          {webchat && chatState ? (
-            <WebchatOffers
-              store={webchat.store}
-              state={chatState}
-              now={now}
-              onAccepted={() => {
-                setChatTab('conversation');
-                setChatFocus((value) => value + 1);
-              }}
-            />
-          ) : null}
-          {current ? (
-            <ul className="aw-v3-items">
-              <li className="aw-v3-item">
-                <button
-                  type="button"
-                  aria-current={!viewingRecent && !chatInView ? 'true' : undefined}
-                  onClick={() => {
-                    setSelection('current');
-                    webchat?.store.select(null);
-                  }}
-                >
-                  <span className="aw-v3-item-icon">
-                    <PaneIcon name="phone" />
-                  </span>
-                  <span className="aw-v3-item-copy">
-                    <span className="aw-work-row">
-                      <strong>{caller}</strong>
-                      {callDuration ? <span className="aw-work-time">{callDuration}</span> : null}
+            ) : null}
+            {current ? (
+              <ul className="aw-v3-items">
+                <li className="aw-v3-item">
+                  <button
+                    type="button"
+                    aria-current={!viewingRecent && !chatInView ? 'true' : undefined}
+                    onClick={() => {
+                      setSelection('current');
+                      webchat?.store.select(null);
+                    }}
+                  >
+                    <span className="aw-v3-item-icon">
+                      <PaneIcon name="phone" />
                     </span>
-                    <span className="aw-work-meta">
-                      {current.callback
-                        ? t(`layout.callbackState.${current.state}`)
-                        : t(`layout.state.${current.state}`)}{' '}
-                      · {queueName}
+                    <span className="aw-v3-item-copy">
+                      <span className="aw-work-row">
+                        <strong>{caller}</strong>
+                        {callDuration ? <span className="aw-work-time">{callDuration}</span> : null}
+                      </span>
+                      <span className="aw-work-meta">
+                        {current.callback
+                          ? t(`layout.callbackState.${current.state}`)
+                          : t(`layout.state.${current.state}`)}{' '}
+                        · {queueName}
+                      </span>
+                      <span className="aw-channel">
+                        {current.callback ? t('layout.channelCallback') : t('layout.channelVoice')}
+                      </span>
                     </span>
-                    <span className="aw-channel">
-                      {current.callback ? t('layout.channelCallback') : t('layout.channelVoice')}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            </ul>
-          ) : chatRooms + chatOffers > 0 ? null : (
-            <div className="aw-empty">
-              <strong>{t('layout.workEmpty')}</strong>
-              <span>{externalControl ? td('external.workHint') : t('layout.workEmptyHint')}</span>
-            </div>
-          )}
-        </TabPanel>
-        <TabPanel id="closed" className="aw-v3-list-panel">
-          {chatState?.closed.length ? (
-            <ul className="aw-v3-items">
-              <WebchatClosedRows
-                state={chatState}
-                selectedId={chatClosed ? chatState.selectedId : null}
-                onSelect={(interactionId) => {
-                  webchat?.store.select(interactionId);
-                  showInspector('wrapup');
-                }}
-              />
-            </ul>
-          ) : null}
-          {savedWrapup ? (
-            <ul className="aw-v3-items">
-              <li className="aw-v3-item">
-                <button
-                  type="button"
-                  aria-current={viewingRecent && !chatInView ? 'true' : undefined}
-                  onClick={() => {
-                    setSelection('recent');
-                    webchat?.store.select(null);
+                  </button>
+                </li>
+              </ul>
+            ) : chatRooms + chatOffers > 0 ? null : (
+              <div className="aw-empty">
+                <strong>{t('layout.workEmpty')}</strong>
+                <span>{externalControl ? td('external.workHint') : t('layout.workEmptyHint')}</span>
+              </div>
+            )}
+          </TabPanel>
+          <TabPanel id="closed" className="aw-v3-list-panel">
+            {chatState?.closed.length ? (
+              <ul className="aw-v3-items">
+                <WebchatClosedRows
+                  state={chatState}
+                  selectedId={chatClosed ? chatState.selectedId : null}
+                  onSelect={(interactionId) => {
+                    webchat?.store.select(interactionId);
                     showInspector('wrapup');
                   }}
-                >
-                  <span className="aw-v3-item-icon">
-                    <PaneIcon name="phone" />
-                  </span>
-                  <span className="aw-v3-item-copy">
-                    <strong>{dispositionLabel(savedWrapup.disposition)}</strong>
-                    <span className="aw-work-meta">
-                      {t('layout.list.closedMeta', {
-                        time: new Date(savedWrapup.recordedAt).toLocaleTimeString(locale, {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        }),
-                      })}
+                />
+              </ul>
+            ) : null}
+            {savedWrapup ? (
+              <ul className="aw-v3-items">
+                <li className="aw-v3-item">
+                  <button
+                    type="button"
+                    aria-current={viewingRecent && !chatInView ? 'true' : undefined}
+                    onClick={() => {
+                      setSelection('recent');
+                      webchat?.store.select(null);
+                      showInspector('wrapup');
+                    }}
+                  >
+                    <span className="aw-v3-item-icon">
+                      <PaneIcon name="phone" />
                     </span>
-                    <span className="aw-channel">{t('layout.channelVoice')}</span>
-                  </span>
-                </button>
-              </li>
-            </ul>
-          ) : chatState?.closed.length ? null : (
-            <p className="aw-copy">{t('layout.list.closedEmpty')}</p>
-          )}
-        </TabPanel>
-        {callbacksApi ? (
-          <TabPanel id="callbacks" className="aw-v3-list-panel">
-            <CallbackList
-              items={callbacks.items}
-              status={callbacks.status}
-              now={now}
-              locale={locale}
-              busyId={callbackBusy}
-              canDial={canDialCallback}
-              dialHint={canDialCallback ? undefined : t('callback.error.notReady')}
-              onRetry={() => void refreshCallbacks()}
-              onDial={(item) => void dialCallback(item)}
-              onReschedule={rescheduleCallback}
-              onCancel={cancelCallback}
-            />
+                    <span className="aw-v3-item-copy">
+                      <strong>{dispositionLabel(savedWrapup.disposition)}</strong>
+                      <span className="aw-work-meta">
+                        {t('layout.list.closedMeta', {
+                          time: new Date(savedWrapup.recordedAt).toLocaleTimeString(locale, {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          }),
+                        })}
+                      </span>
+                      <span className="aw-channel">{t('layout.channelVoice')}</span>
+                    </span>
+                  </button>
+                </li>
+              </ul>
+            ) : chatState?.closed.length ? null : (
+              <p className="aw-copy">{t('layout.list.closedEmpty')}</p>
+            )}
           </TabPanel>
-        ) : null}
-        {previewApi ? (
-          <TabPanel id="preview" className="aw-v3-list-panel">
-            <PreviewPanel
-              api={previewApi}
-              locale={locale}
-              canDial={canDialCallback}
-              dialHint={canDialCallback ? undefined : t('preview.error.notReady')}
-              onDialing={() => {
-                // the D-Phone call that rings next is this record's call and is answered for the Agent
-                callbackAutoAnswerUntil.current = Date.now() + 25_000;
-                void refreshSnapshot();
-              }}
-            />
-          </TabPanel>
-        ) : null}
-        {shiftsApi ? (
-          <TabPanel id="shifts" className="aw-v3-list-panel">
-            <MyShifts
-              items={shifts.items}
-              status={shifts.status}
-              now={now}
-              locale={locale}
-              onRetry={() => void refreshShifts()}
-            />
-            {/* #1080 time off under the shifts: an approval marks the shifts it covers */}
-            <TimeOffPanel api={shiftsApi} locale={locale} onChanged={() => void refreshShifts()} />
-            <MyAdherence api={shiftsApi} locale={locale} />
-          </TabPanel>
-        ) : null}
-      </Tabs>
+          {callbacksApi ? (
+            <TabPanel id="callbacks" className="aw-v3-list-panel">
+              {menuPages.callbacks}
+            </TabPanel>
+          ) : null}
+          {previewApi ? (
+            <TabPanel id="preview" className="aw-v3-list-panel">
+              {menuPages.preview}
+            </TabPanel>
+          ) : null}
+          {shiftsApi ? (
+            <TabPanel id="shifts" className="aw-v3-list-panel">
+              {menuPages.shifts}
+            </TabPanel>
+          ) : null}
+        </Tabs>
+      )}
     </section>
   );
+
+  // #1158 U2 (v3): the status choice lives at the bottom of the menu on every page
+  const inStatusSlot = (node: ReactNode) =>
+    shellSlots.status ? createPortal(node, shellSlots.status) : node;
+  // #1158 U2 (v3): the device test is part of the softphone corner of the menu instead of floating over it
+  const inSoftphoneSlot = (node: ReactNode) =>
+    shellSlots.softphone ? createPortal(node, shellSlots.softphone) : node;
+
+  // #1158 U2 (v3): the menu lists the pages this agent has; due callbacks show as a count
+  const { setWorkPages } = shellSlots;
+  const workPagesKey = v3
+    ? (['callbacks', 'preview', 'shifts'] as const)
+        .filter((page) => menuPages[page] !== null)
+        .map((page) => `${page}:${page === 'callbacks' ? callbacksDue : 0}:${menuPageLabel[page]}`)
+        .join('|')
+    : '';
+  useEffect(() => {
+    if (!workPagesKey) return;
+    setWorkPages(
+      workPagesKey.split('|').map((entry) => {
+        const [id, count, label] = entry.split(':') as [MenuPage, string, string];
+        return { id, label, ...(Number(count) > 0 ? { count: Number(count) } : {}) };
+      }),
+    );
+    return () => setWorkPages([]);
+  }, [workPagesKey, setWorkPages]);
 
   const callFacts = current ? (
     <section className="aw-v3-section" aria-labelledby="aw-call-facts">
@@ -3283,26 +3364,28 @@ function AgentWorkspace({
             </div>
             <div className="aw-header-status">
               {chatState && gate !== 'open' ? <WebchatCapacity state={chatState} /> : null}
-              {statusV1 && gate === 'done' && snapshot ? (
-                <StatusSelector
-                  state={snapshot.agent.state}
-                  systemLabel={
-                    snapshot.agent.state === 'RESERVED' ||
-                    snapshot.agent.state === 'BUSY' ||
-                    snapshot.agent.state === 'ACW'
-                      ? agentStateLabel(snapshot.agent.state)
-                      : undefined
-                  }
-                  reasonCode={snapshot.agent.reasonCode}
-                  since={snapshot.agent.stateSince}
-                  reasons={reasons}
-                  afterWork={snapshot.agent.afterWork ?? { state: 'AVAILABLE' }}
-                  changedBy={snapshot.agent.changedBy}
-                  pending={statusPending}
-                  onChange={(choice) => void changeStatus(choice)}
-                  onAfterWork={(afterWork) => void changeAfterWork(afterWork)}
-                />
-              ) : null}
+              {inStatusSlot(
+                statusV1 && gate === 'done' && snapshot ? (
+                  <StatusSelector
+                    state={snapshot.agent.state}
+                    systemLabel={
+                      snapshot.agent.state === 'RESERVED' ||
+                      snapshot.agent.state === 'BUSY' ||
+                      snapshot.agent.state === 'ACW'
+                        ? agentStateLabel(snapshot.agent.state)
+                        : undefined
+                    }
+                    reasonCode={snapshot.agent.reasonCode}
+                    since={snapshot.agent.stateSince}
+                    reasons={reasons}
+                    afterWork={snapshot.agent.afterWork ?? { state: 'AVAILABLE' }}
+                    changedBy={snapshot.agent.changedBy}
+                    pending={statusPending}
+                    onChange={(choice) => void changeStatus(choice)}
+                    onAfterWork={(afterWork) => void changeAfterWork(afterWork)}
+                  />
+                ) : null,
+              )}
               {statusStrip}
             </div>
           </header>
@@ -3408,7 +3491,7 @@ function AgentWorkspace({
       ) : null}
 
       {inShellFrame && !externalControl && !extensionControl ? (
-        <DeviceTestButton inCall={inCall || dphoneState.phase === 'RINGING'} />
+        inSoftphoneSlot(<DeviceTestButton inCall={inCall || dphoneState.phase === 'RINGING'} />)
       ) : null}
 
       <audio ref={remoteAudio} autoPlay className="aw-remote-audio" />

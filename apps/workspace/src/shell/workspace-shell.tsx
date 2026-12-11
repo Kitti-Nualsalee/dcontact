@@ -10,7 +10,7 @@ import { useLiveChat } from '../internal-chat/live-chat.js';
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { WorkspaceChatCallSlot } from './workspace-chat-call-slot.js';
-import { WorkspaceShellSlot } from './workspace-shell-slots.js';
+import { WorkspaceShellSlot, type WorkspaceWorkPage } from './workspace-shell-slots.js';
 import { InternalChat } from '../internal-chat/internal-chat.js';
 import { Phone } from '../phone/phone.js';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
@@ -22,6 +22,7 @@ import {
   toastQueue,
   useShellNavigation,
   type HostApp,
+  type ShellAreaItem,
   type ShellUser,
 } from '@d-contact/ui-react';
 import { useShellTokens } from './tokens.js';
@@ -31,6 +32,7 @@ import {
   navigateWorkspaceRoute,
   parseWorkspaceRoute,
   useWorkspaceLocation,
+  workspaceRouteUrl,
   type WorkspaceRoute,
 } from '../workspace-location.js';
 
@@ -43,14 +45,33 @@ function railOf(route: WorkspaceRoute): 'work' | 'chat' | 'phone' | 'team' {
 }
 
 const MORE_ROUTE = '#/more';
+
+type MenuItem = ShellAreaItem & { count?: number };
 const MENU_STORAGE = 'dcontact.workspace.menu';
 
-function storedMenuCollapsed(): boolean {
+type MenuPreference = 'collapsed' | 'open' | null;
+
+function storedMenuPreference(): MenuPreference {
   try {
-    return window.localStorage.getItem(MENU_STORAGE) === 'collapsed';
+    const stored = window.localStorage.getItem(MENU_STORAGE);
+    return stored === 'collapsed' || stored === 'open' ? stored : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** #1158 U2: at 1280 and below the menu folds by itself while work is open, until the user chooses */
+const NARROW = '(max-width: 1280px)';
+
+function useNarrowScreen(): boolean {
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
+  useEffect(() => {
+    const media = window.matchMedia(NARROW);
+    const update = () => setNarrow(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  return narrow;
 }
 
 export type WorkspaceShellApp = 'agent-workspace' | 'supervisor-workspace' | 'internal-chat';
@@ -113,9 +134,12 @@ export function WorkspaceShell({
   const route = parseWorkspaceRoute(new URL(useWorkspaceLocation()));
   const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => setMoreOpen(false), [route.view, route.panel, route.page]);
-  const [menuCollapsed, setMenuCollapsed] = useState(storedMenuCollapsed);
+  const [menuPreference, setMenuPreference] = useState<MenuPreference>(storedMenuPreference);
+  const narrow = useNarrowScreen();
+  const menuCollapsed = menuPreference ? menuPreference === 'collapsed' : narrow && workInHand;
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
   const [softphoneSlot, setSoftphoneSlot] = useState<HTMLDivElement | null>(null);
+  const [workPages, setWorkPages] = useState<readonly WorkspaceWorkPage[]>([]);
   const showChat = chatSelected || appId === 'internal-chat';
   const showPhone = phoneSelected && !showChat;
   const away = showChat || showPhone;
@@ -163,7 +187,14 @@ export function WorkspaceShell({
         style={chatInRail ? undefined : { display: away ? 'none' : 'contents' }}
       >
         <WorkspaceChatCallSlot.Provider value={showChat ? chatCallSlot : null}>
-          <WorkspaceShellSlot.Provider value={{ status: statusSlot, softphone: softphoneSlot }}>
+          <WorkspaceShellSlot.Provider
+            value={{
+              v3: nav.status === 'ready' && nav.version === 'v3',
+              status: statusSlot,
+              softphone: softphoneSlot,
+              setWorkPages,
+            }}
+          >
             {children}
           </WorkspaceShellSlot.Provider>
         </WorkspaceChatCallSlot.Provider>
@@ -274,12 +305,42 @@ export function WorkspaceShell({
             : area,
       )
     : areas;
+  // #1158 U2: the agent's own pages (callbacks, preview dialling, shifts) follow "My work" in its menu
+  const workPageHref = (id: string) =>
+    workspaceRouteUrl(new URL(window.location.href), { view: 'agent', page: id });
+  const withWorkPages = railAreas?.map((area) =>
+    area.id === 'work' && workPages.length > 0
+      ? {
+          ...area,
+          sections: area.sections.map((section) => {
+            const at = section.items.findIndex((item) => item.id === 'agent-workspace') + 1;
+            if (at === 0) return section;
+            const pages = workPages.map((page): MenuItem => ({
+              id: `work-${page.id}`,
+              label: page.label,
+              href: workPageHref(page.id),
+              external: false,
+              count: page.count,
+            }));
+            const items: readonly MenuItem[] = [
+              ...section.items.slice(0, at),
+              ...pages,
+              ...section.items.slice(at),
+            ];
+            return { ...section, items };
+          }),
+        }
+      : area,
+  );
   const currentRail = moreOpen ? 'more' : railOf(route);
   const menuArea = v3
-    ? (railAreas?.find((area) => area.id === currentRail) ?? railAreas?.[0])
+    ? (withWorkPages?.find((area) => area.id === currentRail) ?? withWorkPages?.[0])
     : undefined;
   const currentItemId = {
-    work: 'agent-workspace',
+    work:
+      route.page && workPages.some((page) => page.id === route.page)
+        ? `work-${route.page}`
+        : 'agent-workspace',
     team: 'supervisor-workspace',
     chat: 'internal-chat',
     phone: 'phone',
@@ -294,8 +355,9 @@ export function WorkspaceShell({
           id: item.pageId ? `${item.id}:${item.pageId}` : item.id,
           label: item.label,
           href: item.href,
-          icon: item.id,
+          icon: item.id.startsWith('work-') ? 'agent-workspace' : item.id,
           external: item.external,
+          ...((item as MenuItem).count ? { count: (item as MenuItem).count } : {}),
           ...(item.hostApp ? { hostApp: item.hostApp } : {}),
           ...(item.external ? {} : { onSelect: () => void onNavigate(item.href) }),
         })),
@@ -303,7 +365,7 @@ export function WorkspaceShell({
       currentItemId={currentItemId}
       collapsed={menuCollapsed}
       onCollapsedChange={(collapsed) => {
-        setMenuCollapsed(collapsed);
+        setMenuPreference(collapsed ? 'collapsed' : 'open');
         try {
           window.localStorage.setItem(MENU_STORAGE, collapsed ? 'collapsed' : 'open');
         } catch {

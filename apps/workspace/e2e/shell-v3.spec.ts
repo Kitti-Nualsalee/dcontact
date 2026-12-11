@@ -189,3 +189,101 @@ test('#1158 U2 v3: the tier-2 menu follows the rail, folds and remembers it; Mor
     'collapsed',
   );
 });
+
+test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits at the bottom of the menu, and the menu folds at 1280 during a call', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mockApis(page, { shellV2: false, shellV3: true });
+  const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+  await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: { voiceWrapupV1: 1, agentCallbacksV1: 1, agentStatusV1: 1 },
+        agent: {
+          id: 'agent-1000',
+          displayName: 'Somchai Jaidee',
+          extension: '1000',
+          state: 'BUSY',
+          stateSince: soon(-2),
+          reasonCode: null,
+          changedBy: 'SYSTEM',
+          afterWork: { state: 'AVAILABLE' },
+        },
+        interaction: {
+          id: '44444444-4444-4444-8444-444444444444',
+          state: 'ACTIVE',
+          direction: 'INBOUND',
+          voiceWrapupPolicy: 'VOICE_NOTE_V1',
+          version: '7',
+          caller: '1201',
+          callback: false,
+          queue: { id: 'queue-1', name: 'Customer care' },
+          offerExpiresAt: null,
+          answeredAt: soon(-2),
+          endedAt: null,
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/workspace/agent/not-ready-reasons', (route) =>
+    route.fulfill({ json: { reasons: [] } }),
+  );
+  await page.route('**/api/v1/workspace/agent/callbacks', (route) =>
+    route.fulfill({
+      json: {
+        serverTime: new Date().toISOString(),
+        items: ['cb-1', 'cb-2'].map((id) => ({
+          id,
+          version: 1,
+          state: 'SCHEDULED',
+          contactId: `contact-${id}`,
+          contactName: `Customer ${id}`,
+          number: '1202',
+          customerVisible: true,
+          note: null,
+          requestedFor: soon(-5),
+          expiresAt: soon(24 * 60),
+          due: true,
+          team: false,
+          mine: true,
+          createdByName: 'Somying Jaidee',
+          lastReasonCode: null,
+          attemptCount: 0,
+        })),
+      },
+    }),
+  );
+  await page.goto('/?tenant=demo');
+  const menu = page.getByRole('navigation', { name: thRegExp('common:navigation.rail.work') });
+  const callbacksItem = menu.getByRole('link', {
+    name: thRegExp('workspace:layout.list.callbacksTab'),
+  });
+  await expect(callbacksItem).toContainText('2');
+  // no tab for it in the work list any more
+  const workTabs = page.getByRole('tablist', { name: th('workspace:layout.list.label') });
+  await expect(
+    workTabs.getByRole('tab', { name: thRegExp('workspace:layout.list.callbacksTab') }),
+  ).toHaveCount(0);
+  // the status choice is in the menu, out of the live work's header
+  await expect(
+    menu.getByRole('status').filter({ hasText: th('workspace:agentState.BUSY') }),
+  ).toBeVisible();
+  // no choice made yet + a call in hand at 1280 → the menu is folded
+  await expect(menu.getByRole('button', { name: th('ui:shell.expandMenu') })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+
+  await callbacksItem.click();
+  await expect(page).toHaveURL(/\?tenant=demo#\/work\/callbacks$/);
+  await expect(
+    page.getByRole('heading', { name: th('workspace:layout.list.callbacksTab'), level: 2 }),
+  ).toBeVisible();
+  await expect(page.getByText('Customer cb-1')).toBeVisible();
+
+  await menu.getByRole('link', { name: thRegExp('common:navigation.apps.agentWorkspace') }).click();
+  await expect(page).toHaveURL(/\?tenant=demo#\/work$/);
+  await expect(workTabs).toBeVisible();
+  await expect(page.getByText('Customer cb-1')).toBeHidden();
+});
