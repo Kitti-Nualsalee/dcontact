@@ -3490,9 +3490,9 @@ function AgentWorkspace({
         )
       ) : null}
 
-      {inShellFrame && !externalControl && !extensionControl ? (
-        inSoftphoneSlot(<DeviceTestButton inCall={inCall || dphoneState.phase === 'RINGING'} />)
-      ) : null}
+      {inShellFrame && !externalControl && !extensionControl
+        ? inSoftphoneSlot(<DeviceTestButton inCall={inCall || dphoneState.phase === 'RINGING'} />)
+        : null}
 
       <audio ref={remoteAudio} autoPlay className="aw-remote-audio" />
 
