@@ -70,6 +70,13 @@
       "settings": "Organization settings",
       "phone": "Phone"
     },
+    "rail": {
+      "work": "Workspace",
+      "chat": "Chat",
+      "phone": "Phone",
+      "team": "Supervise",
+      "more": "More"
+    },
     "sections": {
       "accounts": "Accounts",
       "work": "Work",

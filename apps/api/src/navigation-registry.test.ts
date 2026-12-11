@@ -11,6 +11,9 @@ import {
   tenantAvailableApps,
   visibleApps,
   visibleAreas,
+  WORKSPACE_RAIL,
+  WORKSPACE_RAIL_ITEMS,
+  workspaceRail,
 } from './navigation-registry.js';
 
 const ids = (apps: { id: string }[]) => apps.map((app) => app.id);
@@ -442,4 +445,49 @@ test('#1095 one Customer channels item appears when either chat flag is on, once
     assert.equal(list.includes('webchat-settings'), false);
     assert.equal(list.includes('line-settings'), false);
   }
+});
+
+const ALL_MODULES = {
+  module_journey: true,
+  module_contact_governance: true,
+  module_api_cti: true,
+  module_collab: true,
+  module_phone: true,
+};
+
+test('#1158 workspace rail: at most five buttons, items exist in the registry, every visible app lands once', () => {
+  const all = navigationApps(true, true, true, true, true, true);
+  const allIds = new Set(ids([...all]));
+  for (const appId of Object.values(WORKSPACE_RAIL_ITEMS).flat())
+    assert.ok(allIds.has(appId), appId);
+  assert.ok(WORKSPACE_RAIL.length <= 5);
+
+  const admin = visibleApps(
+    { roles: ['admin', 'supervisor', 'agent', 'phone.use'], entitlements: ALL_MODULES },
+    all,
+  );
+  const rail = workspaceRail(admin);
+  assert.deepEqual(
+    rail.map((button) => button.id),
+    ['work', 'chat', 'phone', 'team', 'more'],
+  );
+  const placed = rail.flatMap((button) => button.items.map((item) => item.appId));
+  assert.equal(new Set(placed).size, placed.length, 'no app is placed twice');
+  assert.deepEqual(
+    [...placed].sort(),
+    ids(admin)
+      .filter((id) => id !== 'home')
+      .sort(),
+  );
+});
+
+test('#1158 workspace rail: an agent sees work only; buttons with nothing visible are not sent', () => {
+  const rail = workspaceRail(visibleApps({ roles: ['agent'], entitlements: FULL }));
+  assert.deepEqual(rail, [
+    {
+      id: 'work',
+      items: [{ appId: 'agent-workspace' }, { appId: 'agent-history' }, { appId: 'team-cases' }],
+    },
+  ]);
+  assert.deepEqual(workspaceRail([]), []);
 });

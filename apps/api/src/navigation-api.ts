@@ -40,10 +40,12 @@ import {
   tenantAvailableApps,
   visibleApps,
   visibleAreas,
+  workspaceRail,
   type EffectiveEntitlements,
   type NavigationAppDefinition,
   type NavigationHostApp,
   type PinSource,
+  type WorkspaceRailId,
 } from './navigation-registry.js';
 
 export const NAVIGATION_DATABASE = Symbol('NAVIGATION_DATABASE');
@@ -72,11 +74,17 @@ export interface NavigationV1 {
   /** only for callers who are ADMIN — used to set expectedRevision of the starter set */
   tenantDefaultPins?: { appIds: string[]; revision: number };
   limits: { maxPins: number };
-  /** D1.13 (#452): a tenant-level UI flag — the platform operator changes it; read only when the page loads */
-  features: { shellV2: boolean };
+  /**
+   * #1158 U2 (ADR-041): rail buttons of the Workspace shell (`ui.shell.v3`) and their tier-2 items (`appId` in `apps`)
+   * — already filtered by role/plan, buttons with no visible item are not sent; an older client ignores it
+   */
+  workspaceRail: { id: WorkspaceRailId; labelKey: string; items: { appId: string }[] }[];
+  /** D1.13 (#452) / #1158: tenant-level UI flags — the platform operator changes them; read only when the page loads */
+  features: { shellV2: boolean; shellV3: boolean };
 }
 
 export const SHELL_V2_FLAG = 'ui.shell.v2';
+export const SHELL_V3_FLAG = 'ui.shell.v3';
 
 type NavigationErrorCode =
   'REQUEST_MALFORMED' | 'PIN_LIMIT_EXCEEDED' | 'APP_NOT_AVAILABLE' | 'REVISION_CONFLICT';
@@ -209,14 +217,16 @@ export class NavigationController {
         this.availableRegistry,
         voiceCatalogCaller(request),
       );
-      const [userRow, tenantRow, shellFlag] = await Promise.all([
+      const [userRow, tenantRow, shellFlags] = await Promise.all([
         tx.navigationUserPins.findUnique({ where: { tenantId_userId: { tenantId, userId } } }),
         tx.navigationTenantDefaultPins.findUnique({ where: { tenantId } }),
-        tx.tenantUiFlag.findUnique({
-          where: { tenantId_flagKey: { tenantId, flagKey: SHELL_V2_FLAG } },
-          select: { enabled: true },
+        tx.tenantUiFlag.findMany({
+          where: { tenantId, flagKey: { in: [SHELL_V2_FLAG, SHELL_V3_FLAG] } },
+          select: { flagKey: true, enabled: true },
         }),
       ]);
+      const flagOn = (key: string) =>
+        shellFlags.some((flag) => flag.flagKey === key && flag.enabled === true);
       const pins = effectivePins({
         visible,
         userPins: userRow?.appIds ?? null,
@@ -244,6 +254,11 @@ export class NavigationController {
             items: section.items,
           })),
         })),
+        workspaceRail: workspaceRail(visible).map((button) => ({
+          id: button.id,
+          labelKey: `navigation.rail.${button.id}`,
+          items: button.items,
+        })),
         pins: { ...pins, revision: userRow?.revision ?? 0 },
         ...(roles.includes('admin')
           ? {
@@ -259,7 +274,7 @@ export class NavigationController {
           : {}),
         limits: { maxPins: MAX_PINS },
         // no row = off (Phase Contract: the flag is off by default)
-        features: { shellV2: shellFlag?.enabled === true },
+        features: { shellV2: flagOn(SHELL_V2_FLAG), shellV3: flagOn(SHELL_V3_FLAG) },
       };
     });
   }
