@@ -60,7 +60,7 @@ public class PeopleAccountResource {
 
   private static void common(String tenant,String user,String identity,String digest,String role) {
     uuid(tenant);uuid(user);uuid(identity);
-    if(digest==null||!digest.matches("[a-f0-9]{64}")||role==null||!Set.of("AGENT","SUPERVISOR","ADMIN").contains(role))throw denied(400,"INVALID_REQUEST");
+    if(digest==null||!digest.matches("[a-f0-9]{64}")||role==null||!TenantRoles.USER_ROLES.contains(role))throw denied(400,"INVALID_REQUEST");
   }
 
   private Command parse(String step,Map<String,Object> body) {

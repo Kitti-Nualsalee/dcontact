@@ -163,6 +163,11 @@ export class TenantPeopleRuntime {
     return ready && this.running && this.healthy;
   }
 
+  async canInviteEmployee(tenantId: string): Promise<boolean> {
+    if (!this.running || !this.healthy) return false;
+    return (await this.readiness.canInviteEmployee(tenantId)) && this.running && this.healthy;
+  }
+
   nodesForTenant(tenantId: string): readonly PeopleTelephonyNode[] {
     return this.nodes.get(tenantId) ?? [];
   }
@@ -324,7 +329,7 @@ export class TenantPeopleRuntime {
       }
       if (!this.running) break;
       if (
-        candidate.role === 'AGENT' &&
+        (candidate.role === 'AGENT' || candidate.role === 'EMPLOYEE') &&
         !acceptedExtensionMatches(candidate.infrastructure, this.nodesForTenant(tenantId))
       ) {
         deferred.add(candidate.id);

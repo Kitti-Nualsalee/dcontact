@@ -16,7 +16,8 @@ import {
   Header,
   Optional,
 } from '@nestjs/common';
-import type { PrismaClient } from '@d-contact/db';
+import { withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
+import { phoneEnabled } from './phone-api.js';
 import { mutateConfiguration } from './tenant-voice-configuration.js';
 import {
   readConfiguration,
@@ -161,6 +162,18 @@ export class TenantVoiceCatalogController {
       (await this.people?.canChangeAccount?.(identity.tenantId))
     )
       result.accountChange = { ready: true, reasons: [] };
+    if (result.peopleProvisioning.ready) {
+      const binding = await withTenantDatabaseTransaction(this.db, identity.tenantId, (tx) =>
+        tx.tenantPlanBinding.findUnique({
+          where: { tenantId: identity.tenantId },
+          select: { entitlements: true },
+        }),
+      );
+      if (!phoneEnabled(binding?.entitlements))
+        result.employee = { ready: false, reasons: ['PHONE_NOT_ENABLED'] };
+      else if (await this.people?.canInviteEmployee?.(identity.tenantId))
+        result.employee = { ready: true, reasons: [] };
+    }
     return result;
   }
   @Get('teams') @Header('Cache-Control', 'no-store') teams(@Req() r: AuthenticatedGatewayRequest) {

@@ -91,7 +91,10 @@ const SEARCH_DELAY_MS = 300;
 function serverFilters(filters: Filters, search: string): PeopleDirectoryFilters {
   return {
     ...(search.trim() ? { q: search.trim() } : {}),
-    ...(filters.role === 'AGENT' || filters.role === 'SUPERVISOR' || filters.role === 'ADMIN'
+    ...(filters.role === 'AGENT' ||
+    filters.role === 'SUPERVISOR' ||
+    filters.role === 'ADMIN' ||
+    filters.role === 'EMPLOYEE'
       ? { role: filters.role }
       : {}),
     ...(filters.team !== 'ALL' ? { teamId: filters.team } : {}),
@@ -263,7 +266,7 @@ export function PeopleDirectory({
           onSelectionChange={(key) => setFilters((value) => ({ ...value, role: String(key) }))}
           options={[
             { id: 'ALL', label: label('filters.allRoles') },
-            ...(['AGENT', 'SUPERVISOR', 'ADMIN'] as const).map((role) => ({
+            ...(['AGENT', 'SUPERVISOR', 'ADMIN', 'EMPLOYEE'] as const).map((role) => ({
               id: role,
               label: label(`roles.${role}`),
             })),

@@ -109,7 +109,7 @@ interface DisableRow {
   operationId: string;
   userId: string;
   identityId: string;
-  role: 'AGENT' | 'SUPERVISOR' | 'ADMIN';
+  role: 'AGENT' | 'SUPERVISOR' | 'ADMIN' | 'EMPLOYEE';
   payloadDigest: string;
   fencingToken: string;
   attempted: boolean;
@@ -121,7 +121,7 @@ interface AccountChangeRow {
   kind: PeopleAccountStep;
   userId: string;
   identityId: string;
-  role: 'AGENT' | 'SUPERVISOR' | 'ADMIN';
+  role: 'AGENT' | 'SUPERVISOR' | 'ADMIN' | 'EMPLOYEE';
   payloadDigest: string;
   fencingToken: string;
   displayName: string | null;

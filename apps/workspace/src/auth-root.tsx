@@ -365,6 +365,14 @@ export function AuthenticatedWorkspace({
       </WorkspaceShell>
     );
   }
+  // #1164: a Phone-only employee has no customer work, so Phone is the whole Workspace
+  if (view === 'phone') {
+    return (
+      <WorkspaceShell {...shellProps} appId="phone">
+        {null}
+      </WorkspaceShell>
+    );
+  }
   const supervisorShown = view === 'supervisor';
   if (supervisorShown) supervisorVisited.current = true;
   else agentVisited.current = true;

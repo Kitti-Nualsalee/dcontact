@@ -102,6 +102,12 @@ export class TenantPeopleController {
   ) {
     const identity = actor(request);
     if (!(await this.readiness.isReady(identity.tenantId))) voiceFail('CAPABILITY_NOT_READY', 503);
+    // #1164: Keycloak must allow EMPLOYEE for this tenant before a user row is written
+    if (
+      (body as { role?: unknown } | null)?.role === 'EMPLOYEE' &&
+      !(await this.readiness.canInviteEmployee?.(identity.tenantId))
+    )
+      voiceFail('EMPLOYEE_NOT_READY', 503);
     const accepted = await acceptPeopleCreate(
       this.database,
       identity,

@@ -236,7 +236,7 @@ async function keycloakAdmin(baseUrl) {
   };
 }
 
-const FORBIDDEN_SERVICE_ROLES = /^(?:admin|supervisor|agent|create-realm|platform_.*)$/;
+const FORBIDDEN_SERVICE_ROLES = /^(?:admin|supervisor|agent|employee|create-realm|platform_.*)$/;
 const AUDIENCE_MAPPER = {
   name: 'people-audience',
   protocol: 'openid-connect',
@@ -335,12 +335,19 @@ async function inspectKeycloak(kc, { tenant, tenantId }) {
       'there must be exactly one enabled Organization bound to this tenant_id and its alias must match the slug',
     );
   const clientId = `dcontact-tenant-people-${tenantId}`;
+  // #1164: People offers EMPLOYEE once the realm has `employee` holding only `phone.use` (TenantRoles checks it again)
+  const employee = await kc('/roles/employee').catch(() => null);
+  const employeeComposites = employee?.composite ? await kc('/roles/employee/composites') : [];
+  const employeeReady =
+    employeeComposites.length === 1 &&
+    employeeComposites[0].name === 'phone.use' &&
+    !employeeComposites[0].clientRole;
   const attributes = {
     dc_service_purpose: 'TENANT_PEOPLE_V1',
     tenant_id: tenantId,
     tenant_slug: tenant,
     dc_organization_id: matches[0].id,
-    dc_allowed_roles: 'AGENT,SUPERVISOR,ADMIN',
+    dc_allowed_roles: employeeReady ? 'AGENT,SUPERVISOR,ADMIN,EMPLOYEE' : 'AGENT,SUPERVISOR,ADMIN',
   };
   const [client] = await kc(`/clients?clientId=${encodeURIComponent(clientId)}`);
   if (client) {

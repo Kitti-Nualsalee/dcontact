@@ -201,7 +201,10 @@ export function configurationProjection(
         : NaN;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) voiceFail('INVALID_LIMIT', 400);
     const requestedTeam = query.teamId === undefined ? null : voiceUuid(query.teamId, 'teamId');
-    if (query.role !== undefined && !['AGENT', 'SUPERVISOR', 'ADMIN'].includes(String(query.role)))
+    if (
+      query.role !== undefined &&
+      !['AGENT', 'SUPERVISOR', 'ADMIN', 'EMPLOYEE'].includes(String(query.role))
+    )
       voiceFail('VALIDATION_FAILED', 400);
     if (
       query.state !== undefined &&
