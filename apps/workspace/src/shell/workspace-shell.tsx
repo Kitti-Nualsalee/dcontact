@@ -22,7 +22,14 @@ import {
   type ShellUser,
 } from '@d-contact/ui-react';
 import { useShellTokens } from './tokens.js';
-import { isWorkspaceViewSwitch, navigateWorkspace } from '../workspace-location.js';
+import {
+  isWorkspaceViewSwitch,
+  navigateWorkspace,
+  navigateWorkspaceRoute,
+  parseWorkspaceRoute,
+} from '../workspace-location.js';
+
+const panelOf = () => parseWorkspaceRoute(new URL(window.location.href)).panel;
 
 export type WorkspaceShellApp = 'agent-workspace' | 'supervisor-workspace' | 'internal-chat';
 
@@ -58,16 +65,17 @@ export function WorkspaceShell({
 }: WorkspaceShellProps) {
   const { t } = useTranslation();
   const { t: workspaceText } = useTranslation('workspace');
-  const [chatSelected, setChatSelected] = useState(() => window.location.hash === '#chat');
+  const [chatSelected, setChatSelected] = useState(() => panelOf() === 'chat');
   const [chatVisited, setChatVisited] = useState(chatSelected);
-  const [phoneSelected, setPhoneSelected] = useState(() => window.location.hash === '#phone');
+  const [phoneSelected, setPhoneSelected] = useState(() => panelOf() === 'phone');
   const [phoneVisited, setPhoneVisited] = useState(phoneSelected);
   useEffect(() => {
     const update = () => {
-      const selected = window.location.hash === '#chat';
+      const panel = panelOf();
+      const selected = panel === 'chat';
       setChatSelected(selected);
       if (selected) setChatVisited(true);
-      const phone = window.location.hash === '#phone';
+      const phone = panel === 'phone';
       setPhoneSelected(phone);
       if (phone) setPhoneVisited(true);
     };
@@ -195,12 +203,20 @@ export function WorkspaceShell({
               (current.searchParams.get('tenant') ?? tenantAlias)
           )
             return false;
+          // #1158 U2: the v3 shell writes routes; a panel opens over the view the user is on
+          if (nav.version === 'v3') {
+            const route = parseWorkspaceRoute(destination);
+            navigateWorkspaceRoute(
+              route.panel ? { view: parseWorkspaceRoute(current).view, panel: route.panel } : route,
+            );
+            return true;
+          }
           // #1158 the supervisor view and the agent view share this document
           if (isWorkspaceViewSwitch(current, destination)) {
             navigateWorkspace(`${destination.pathname}${destination.search}`);
             return true;
           }
-          if (destination.hash === '#chat' || destination.hash === '#phone') {
+          if (parseWorkspaceRoute(destination).panel) {
             window.location.hash = destination.hash;
             return true;
           }
