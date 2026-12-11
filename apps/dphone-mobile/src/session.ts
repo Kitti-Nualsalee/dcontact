@@ -17,6 +17,11 @@ export interface TokenStore {
 export interface SessionUser {
   name: string;
   username: string;
+  /**
+   * the realm role `agent`: customer work (the work card, the work tab). A `phone.use` user who is not an Agent only
+   * gets the Phone line (#1112). A token without realm roles counts as an Agent, as before.
+   */
+  agent: boolean;
 }
 
 export interface Endpoints {
@@ -64,7 +69,9 @@ export function displayClaims(
     const claims = JSON.parse(decode(payload)) as Record<string, unknown>;
     const username = typeof claims.preferred_username === 'string' ? claims.preferred_username : '';
     const name = typeof claims.name === 'string' && claims.name ? claims.name : username;
-    return { name, username };
+    const roles = (claims.realm_access as { roles?: unknown } | undefined)?.roles;
+    const agent = Array.isArray(roles) ? roles.includes('agent') : true;
+    return { name, username, agent };
   } catch {
     return undefined;
   }

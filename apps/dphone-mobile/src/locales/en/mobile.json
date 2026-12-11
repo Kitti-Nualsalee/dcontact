@@ -3,7 +3,8 @@
     "title": "D-Phone",
     "subtitle": "The phone for D-Contact agents",
     "keepOpen": "Keep the app open while you wait for calls. If you leave the app with no call, D-Phone stops taking calls until you open it again.",
-    "loading": "Loading"
+    "loading": "Loading",
+    "keepOpenWake": "Customer work needs the app open. A call to your Phone number brings the app up by itself."
   },
   "setup": {
     "title": "Set up D-Phone",
@@ -57,7 +58,8 @@
   "attach": {
     "label": "Audio device in Workspace",
     "attached": "This device is the active audio device",
-    "notAttached": "This phone is not taking calls yet. Start work on this phone above, or select \"{{label}}\" in My D-Phone in Workspace."
+    "notAttached": "This phone is not taking calls yet. Start work on this phone above, or select \"{{label}}\" in My D-Phone in Workspace.",
+    "phoneLine": "Not taking customer work. This phone takes calls to your Phone number."
   },
   "sip": {
     "label": "Phone line",
@@ -110,7 +112,8 @@
     "campaign": "Campaign {{name}}",
     "note": "Callback note",
     "noteMore": "Show all",
-    "noteLess": "Show less"
+    "noteLess": "Show less",
+    "phoneLineHint": "A call for your Phone number. It may ring on your other devices too."
   },
   "settings": {
     "language": "Language",
@@ -166,7 +169,12 @@
     "average": "Average talk",
     "missed": "Missed",
     "device": "Device status",
-    "readyHintHere": "The phone line of this phone is registered"
+    "readyHintHere": "The phone line of this phone is registered",
+    "phoneLine": "Ready for Phone calls",
+    "phoneLineHint": "Calls to your Phone number ring this phone while the app is open. For customer work, start work above.",
+    "phoneLineHintOnly": "Calls to your Phone number ring this phone while the app is open.",
+    "phoneLineWakeHint": "Calls to your Phone number ring this phone even when the app is closed. For customer work, start work above.",
+    "phoneLineWakeHintOnly": "Calls to your Phone number ring this phone even when the app is closed."
   },
   "chat": {
     "title": "Internal chat is not on the phone yet",
@@ -385,5 +393,13 @@
     "notice": "No new call comes until you save",
     "saved": "Wrap-up saved",
     "pickOutcome": "Choose an outcome before saving"
+  },
+  "push": {
+    "phoneCallTitle": "Incoming Phone call",
+    "phoneCallBody": "Tap to open D-Phone, then answer in the app",
+    "channelName": "Incoming calls",
+    "callOpen": "Answer in D-Phone",
+    "callDismiss": "Not on this phone",
+    "callScreenBody": "Unlock and answer in the app. The call still rings on your other devices."
   }
 }

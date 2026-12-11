@@ -16,10 +16,17 @@ export type Readiness =
 
 type State = Pick<DeviceSnapshot, 'connection' | 'attached' | 'sip' | 'microphone'>;
 
-export function readiness(state: State): Readiness {
+/** `agent: false` = a Phone line only: Workspace never selects this phone, so that is never what is missing */
+export function readiness(state: State, options: { agent?: boolean } = {}): Readiness {
   if (state.connection === 'STOPPED') return 'STOPPED';
   if (state.connection !== 'ONLINE') return 'CONNECTING';
   if (state.microphone === 'DENIED' || state.microphone === 'MISSING') return 'MIC';
+  if (options.agent === false) {
+    if (state.sip === 'FAILED') return 'SIP_FAILED';
+    if (state.sip !== 'REGISTERED') return 'SIP';
+    if (state.microphone !== 'READY') return 'CHECKING_MIC';
+    return 'PHONE_LINE';
+  }
   if (!state.attached)
     return state.sip === 'REGISTERED' && state.microphone === 'READY'
       ? 'PHONE_LINE'

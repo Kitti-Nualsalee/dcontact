@@ -686,3 +686,34 @@ test('#1112 Phone line: released from a lease but refused the Phone line, the de
     await hub.stop();
   }
 });
+
+test('#1112 push token: sent after welcome to a 1.3 Hub, again when it changes, and never to an older Hub', async () => {
+  for (const minor of [3, 2]) {
+    const hub = await FakeHub.start();
+    const device = client(hub.url, new FakeSip());
+    try {
+      device.setPushToken('token-a');
+      device.start();
+      await hub.waitFor(is('hello'));
+      hub.send({
+        type: 'welcome',
+        protocol: { major: DEVICE_PROTOCOL_MAJOR, minor },
+        deviceId: randomUUID(),
+        heartbeatIntervalMs: 1000,
+        attachedLeaseId: null,
+      });
+      await until(() => device.snapshot().connection === 'ONLINE');
+      device.setPushToken('token-b');
+      device.setPushToken('token-b');
+      device.setPushToken(null);
+      await hub.waitFor(is('heartbeat'));
+      const tokens = hub.frames
+        .filter((frame) => frame.type === 'push.token')
+        .map((frame) => (frame as { token: string | null }).token);
+      assert.deepEqual(tokens, minor >= 3 ? ['token-a', 'token-b', null] : [], `minor ${minor}`);
+    } finally {
+      await device.stop();
+      await hub.stop();
+    }
+  }
+});

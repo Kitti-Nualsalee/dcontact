@@ -6934,6 +6934,9 @@ model AgentVoiceDevice {
   lastSeenAt   DateTime  @map("last_seen_at") @db.Timestamptz(3)
   createdAt    DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
   revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+  /// #1112 (ADR-039 item 6): the FCM token of a mobile, to wake it for a Phone call while it is in the background
+  pushToken          String?   @map("push_token")
+  pushTokenUpdatedAt DateTime? @map("push_token_updated_at") @db.Timestamptz(3)
 
   @@id([tenantId, id])
   @@index([tenantId, userId], map: "agent_voice_devices_tenant_user_idx")

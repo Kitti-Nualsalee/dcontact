@@ -228,6 +228,39 @@ export class VoiceDeviceStore {
     });
   }
 
+  /**
+   * #1112 (ADR-039 item 6): the mobile's push token. Only the connection that holds the device may set it; a
+   * token another of the user's devices had moves here (the same phone signed in again)
+   */
+  async setPushToken(
+    actor: VoiceDeviceActor,
+    deviceId: string,
+    connectionId: string,
+    token: string | null,
+  ): Promise<boolean> {
+    return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
+      const now = this.now();
+      const updated = await tx.agentVoiceDevice.updateMany({
+        where: {
+          tenantId: actor.tenantId,
+          id: deviceId,
+          userId: actor.userId,
+          connectionId,
+          kind: 'mobile',
+          revokedAt: null,
+        },
+        data: { pushToken: token, pushTokenUpdatedAt: now },
+      });
+      if (!updated.count) return false;
+      if (token)
+        await tx.agentVoiceDevice.updateMany({
+          where: { tenantId: actor.tenantId, pushToken: token, id: { not: deviceId } },
+          data: { pushToken: null, pushTokenUpdatedAt: now },
+        });
+      return true;
+    });
+  }
+
   /** #1112: the user lost `phone.use`: the device keeps customer work but holds no Phone line any more */
   async revokePhoneLine(actor: VoiceDeviceActor, deviceId: string): Promise<void> {
     await withTenantDatabaseTransaction(this.database, actor.tenantId, (tx) =>

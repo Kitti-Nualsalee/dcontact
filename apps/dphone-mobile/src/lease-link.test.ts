@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SocketLike } from '../../../packages/device-protocol/src/client';
 import type { WorkSessionTimers } from '../../workspace/src/work-session';
-import { LeaseLink, sessionSocketUrl, type WorkSessionState } from './lease-link';
+import { agentNotFound, LeaseLink, sessionSocketUrl, type WorkSessionState } from './lease-link';
 
 const LEASE = '7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f';
 const OTHER = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
@@ -246,4 +246,15 @@ test('giving the lease back waits for a lease request still on its way', async (
   await acquiring;
   assert.equal(await released, true);
   assert.deepEqual(requests.map((r) => r.method).slice(1, 3), ['POST', 'DELETE']);
+});
+
+test('#1112: only a 404 AGENT_NOT_FOUND means the user has no Agent; the body stays readable', async () => {
+  const json = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const notFound = json(404, { code: 'AGENT_NOT_FOUND' });
+  assert.equal(await agentNotFound(notFound), true);
+  assert.deepEqual(await notFound.json(), { code: 'AGENT_NOT_FOUND' });
+  assert.equal(await agentNotFound(json(404, { code: 'OTHER' })), false);
+  assert.equal(await agentNotFound(json(500, { code: 'AGENT_NOT_FOUND' })), false);
+  assert.equal(await agentNotFound(new Response('not json', { status: 404 })), false);
 });
