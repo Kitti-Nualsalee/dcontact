@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { domainToASCII } from 'node:url';
 import { HttpException } from '@nestjs/common';
 
-export type TenantPeopleRole = 'AGENT' | 'SUPERVISOR' | 'ADMIN';
+/** #1164: EMPLOYEE is a Phone-only employee (ADR-040), not an Agent */
+export type TenantPeopleRole = 'AGENT' | 'SUPERVISOR' | 'ADMIN' | 'EMPLOYEE';
 
 export interface PeopleCreateCommand {
   commandId: string;
@@ -60,9 +61,11 @@ export function normalizePeopleCreate(value: unknown): PeopleCreateCommand {
   const displayName = fields.displayName.trim().replace(/\s+/gu, ' ');
   if ([...displayName].length < 1 || [...displayName].length > 120) invalid('displayName');
   const role = fields.role;
-  if (role !== 'AGENT' && role !== 'SUPERVISOR' && role !== 'ADMIN') invalid('role');
+  if (role !== 'AGENT' && role !== 'SUPERVISOR' && role !== 'ADMIN' && role !== 'EMPLOYEE')
+    invalid('role');
   const extension = fields.extension ?? null;
-  if (role === 'AGENT') {
+  // an employee dials from the Phone page with an extension (ADR-040), like an Agent
+  if (role === 'AGENT' || role === 'EMPLOYEE') {
     if (typeof extension !== 'string' || !/^[0-9]{4,6}$/.test(extension)) invalid('extension');
   } else if (extension !== null) invalid('extension');
   const email = emailAddress(fields.email);

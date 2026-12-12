@@ -95,6 +95,76 @@ test('sip.registration.flush removes only the revoked lease registration', async
   ]);
 });
 
+test('#1176 phone.line.revoke drops the device registration and hangs up the user Phone calls', async () => {
+  const commands: string[] = [];
+  const adapter = new FreeSwitchCommandAdapter(
+    { command: async (value) => void commands.push(value) },
+    'dcontact.local',
+    'fs-bkk-02',
+  );
+  await adapter.handle({
+    type: 'phone.line.revoke',
+    vendor: 'freeswitch',
+    telephonyNodeId: 'fs-bkk-02',
+    sipDomain: 'tenant-a.voice.example',
+    sipUsername: 'p0123456789abcdef0123456789abcdef',
+    extension: '1300',
+  });
+  assert.deepEqual(commands, [
+    'api sofia profile internal flush_inbound_reg p0123456789abcdef0123456789abcdef@tenant-a.voice.example',
+    'api hupall NORMAL_CLEARING dcontact_phone_target 1300@tenant-a.voice.example',
+  ]);
+});
+
+test('#1176 phone.line.revoke without an extension only drops the registration', async () => {
+  const commands: string[] = [];
+  const adapter = new FreeSwitchCommandAdapter(
+    { command: async (value) => void commands.push(value) },
+    'dcontact.local',
+    'fs-bkk-02',
+  );
+  await adapter.handle({
+    type: 'phone.line.revoke',
+    vendor: 'freeswitch',
+    telephonyNodeId: 'fs-bkk-02',
+    sipDomain: 'tenant-a.voice.example',
+    sipUsername: 'p0123456789abcdef0123456789abcdef',
+  });
+  assert.deepEqual(commands, [
+    'api sofia profile internal flush_inbound_reg p0123456789abcdef0123456789abcdef@tenant-a.voice.example',
+  ]);
+});
+
+test('#1176 phone.line.revoke rejects an identity that is not a Phone line and touches nothing', async () => {
+  const commands: string[] = [];
+  const adapter = new FreeSwitchCommandAdapter(
+    { command: async (value) => void commands.push(value) },
+    'dcontact.local',
+    'fs-bkk-02',
+  );
+  await assert.rejects(
+    adapter.handle({
+      type: 'phone.line.revoke',
+      vendor: 'freeswitch',
+      telephonyNodeId: 'fs-bkk-02',
+      sipDomain: 'tenant-a.voice.example',
+      sipUsername: '1000',
+      extension: '1300',
+    }),
+  );
+  await assert.rejects(
+    adapter.handle({
+      type: 'phone.line.revoke',
+      vendor: 'freeswitch',
+      telephonyNodeId: 'fs-bkk-02',
+      sipDomain: 'tenant-a.voice.example',
+      sipUsername: 'p0123456789abcdef0123456789abcdef',
+      extension: '1300 all',
+    }),
+  );
+  assert.deepEqual(commands, []);
+});
+
 test('call.originate is disabled by default and neither resolves a target nor touches ESL', async () => {
   const commands: string[] = [];
   const adapter = new FreeSwitchCommandAdapter({

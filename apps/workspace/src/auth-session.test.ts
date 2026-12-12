@@ -86,6 +86,31 @@ test('Supervisor Workspace opens only for realm role supervisor or admin', () =>
   assert.equal(resolveAuthorizedWorkspaceView(supervisorUrl, {}), 'forbidden');
 });
 
+test('#1164 a Phone-only employee sees Phone whatever the route', () => {
+  const employee = { realm_access: { roles: ['employee', 'phone.use'] } };
+  for (const href of [
+    'https://acme.d-contact.io/',
+    'https://acme.d-contact.io/?view=supervisor',
+    'https://acme.d-contact.io/#chat',
+    'https://acme.d-contact.io/#phone',
+  ])
+    assert.equal(resolveAuthorizedWorkspaceView(new URL(href), employee), 'phone', href);
+  // an Agent or Supervisor with Phone keeps the contact-center views
+  const agent = { realm_access: { roles: ['agent', 'phone.use'] } };
+  assert.equal(
+    resolveAuthorizedWorkspaceView(new URL('https://acme.d-contact.io/'), agent),
+    'agent',
+  );
+  const supervisor = { realm_access: { roles: ['supervisor', 'agent', 'phone.use'] } };
+  assert.equal(
+    resolveAuthorizedWorkspaceView(
+      new URL('https://acme.d-contact.io/?view=supervisor'),
+      supervisor,
+    ),
+    'supervisor',
+  );
+});
+
 test('Agent Workspace is the default view even when the profile has malformed role data', () => {
   assert.equal(
     resolveAuthorizedWorkspaceView(new URL('https://acme.d-contact.io/'), {

@@ -2,15 +2,36 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { serverHasAgent } from './agent';
 
-const answer = (status: number, body: unknown) => async () =>
+const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-test('#1112: only 404 AGENT_NOT_FOUND says the user has no Agent', async () => {
-  const api = 'https://api.example.com';
-  assert.equal(await serverHasAgent(api, 't', answer(404, { code: 'AGENT_NOT_FOUND' })), false);
-  assert.equal(await serverHasAgent(api, 't', answer(200, { holder: null })), true);
-  assert.equal(await serverHasAgent(api, 't', answer(404, { code: 'OTHER' })), undefined);
-  assert.equal(await serverHasAgent(api, 't', answer(503, {})), undefined);
+/** answers per path; a path not listed is a 404 with no body, as for a route the server does not have */
+const server =
+  (routes: Record<string, () => Response>) =>
+  async (url: string | URL | Request): Promise<Response> =>
+    routes[new URL(String(url)).pathname]?.() ?? new Response('', { status: 404 });
+
+const api = 'https://api.example.com';
+const CAPABILITIES = '/api/v1/me/capabilities';
+const WORK_SESSION = '/api/v1/me/work-session';
+
+test('#1164: the capabilities answer decides when the server has it', async () => {
+  const caps = (body: unknown, status = 200) =>
+    server({ [CAPABILITIES]: () => json(status, body), [WORK_SESSION]: () => json(200, {}) });
+  assert.equal(await serverHasAgent(api, 't', caps({ customerWork: false, phone: true })), false);
+  assert.equal(await serverHasAgent(api, 't', caps({ customerWork: true, phone: false })), true);
+  assert.equal(await serverHasAgent(api, 't', caps({ phone: true })), undefined);
+  assert.equal(await serverHasAgent(api, 't', caps({}, 403)), undefined);
+  assert.equal(await serverHasAgent(api, 't', caps({}, 503)), undefined);
+});
+
+test('#1112: an older server without capabilities: only 404 AGENT_NOT_FOUND says no Agent', async () => {
+  const old = (status: number, body: unknown) =>
+    server({ [WORK_SESSION]: () => json(status, body) });
+  assert.equal(await serverHasAgent(api, 't', old(404, { code: 'AGENT_NOT_FOUND' })), false);
+  assert.equal(await serverHasAgent(api, 't', old(200, { holder: null })), true);
+  assert.equal(await serverHasAgent(api, 't', old(404, { code: 'OTHER' })), undefined);
+  assert.equal(await serverHasAgent(api, 't', old(503, {})), undefined);
   assert.equal(
     await serverHasAgent(api, 't', async () => {
       throw new Error('offline');
@@ -19,14 +40,17 @@ test('#1112: only 404 AGENT_NOT_FOUND says the user has no Agent', async () => {
   );
 });
 
-test('#1112: the request goes to the work-session API with the bearer token', async () => {
-  let seen: { url: string; auth: string | null } | undefined;
+test('#1164: requests carry the bearer token, capabilities first', async () => {
+  const seen: { path: string; auth: string | null }[] = [];
   await serverHasAgent('https://api.example.com/', 'abc', async (url, init) => {
-    seen = { url: String(url), auth: new Headers(init?.headers).get('authorization') };
-    return new Response('{}', { status: 200 });
+    seen.push({
+      path: new URL(String(url)).pathname,
+      auth: new Headers(init?.headers).get('authorization'),
+    });
+    return new Response('', { status: 404 });
   });
-  assert.deepEqual(seen, {
-    url: 'https://api.example.com/api/v1/me/work-session',
-    auth: 'Bearer abc',
-  });
+  assert.deepEqual(seen, [
+    { path: CAPABILITIES, auth: 'Bearer abc' },
+    { path: WORK_SESSION, auth: 'Bearer abc' },
+  ]);
 });

@@ -32,7 +32,17 @@ export function resolveTenantAlias(location: URL): string {
   throw new Error('tenant alias is required');
 }
 
-export type AuthorizedWorkspaceView = 'agent' | 'supervisor' | 'chat' | 'forbidden';
+export type AuthorizedWorkspaceView = 'agent' | 'supervisor' | 'chat' | 'phone' | 'forbidden';
+
+/** #1164 (ADR-040): a Phone-only employee has `phone.use` and none of the contact-center roles */
+export function phoneOnlyRoles(roles: readonly string[]): boolean {
+  return (
+    roles.includes('phone.use') &&
+    !roles.includes('agent') &&
+    !roles.includes('supervisor') &&
+    !roles.includes('admin')
+  );
+}
 
 export function resolveAuthorizedWorkspaceView(
   location: URL,
@@ -41,11 +51,13 @@ export function resolveAuthorizedWorkspaceView(
 ): AuthorizedWorkspaceView {
   // #1158 U2: the v3 routes (`#/chat`, `#/team/live`) and the links from before read the same way
   const route = parseWorkspaceRoute(location);
+  const roles =
+    accessToken === undefined ? readRealmRoles(profile) : accessTokenRealmRoles(accessToken);
+  // #1164: a Phone-only employee sees Phone only, whatever the route says
+  if (phoneOnlyRoles(roles)) return 'phone';
   if (route.panel === 'chat' && route.view !== 'supervisor') return 'chat';
   if (route.view !== 'supervisor') return 'agent';
 
-  const roles =
-    accessToken === undefined ? readRealmRoles(profile) : accessTokenRealmRoles(accessToken);
   return roles.includes('supervisor') || roles.includes('admin') ? 'supervisor' : 'forbidden';
 }
 

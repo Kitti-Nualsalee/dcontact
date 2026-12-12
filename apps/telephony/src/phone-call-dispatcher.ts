@@ -116,6 +116,8 @@ export function phoneOriginateCommand(input: {
     dcontact_tenant_id: call.tenantId,
     dcontact_node_id: input.nodeId,
     dcontact_phone_call_id: call.id,
+    // #1176: every fork leg (ringing or answered) of this user, unique per tenant domain
+    dcontact_phone_target: `${call.extension}@${sipDomain}`,
     domain_name: sipDomain,
     originate_timeout: '30',
     hangup_after_bridge: 'true',

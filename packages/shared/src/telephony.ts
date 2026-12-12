@@ -63,6 +63,21 @@ export interface TelephonySipRegistrationFlushCommand extends Record<string, unk
   workSessionLeaseId: string;
 }
 
+/**
+ * #1176: the user's account was disabled - drop the registration of one Phone line device (ADR-040) and hang up the
+ * Phone calls that ring or bridge `user/phone-<extension>` of that user
+ */
+export interface TelephonyPhoneLineRevokeCommand extends Record<string, unknown> {
+  type: 'phone.line.revoke';
+  vendor: TelephonyVendor;
+  telephonyNodeId: string;
+  sipDomain: string;
+  /** `p` + the device id without dashes */
+  sipUsername: string;
+  /** the user's extension; without one the user has no Phone calls to hang up */
+  extension?: string;
+}
+
 /** E1.18 (#520): the command carries no destination number — Telephony resolves `targetIdentityId` inside the tenant itself */
 export interface TelephonyOriginateCommand extends Record<string, unknown> {
   type: 'call.originate';
@@ -93,5 +108,6 @@ export type TelephonyCommand =
   | TelephonyRecordingAnnouncementCommand
   | TelephonyRecordingStartCommand
   | TelephonySipRegistrationFlushCommand
+  | TelephonyPhoneLineRevokeCommand
   | TelephonyOriginateCommand
   | TelephonyCancelCommand;

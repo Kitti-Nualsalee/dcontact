@@ -115,6 +115,7 @@ import { SCREEN_POP_SERVICE, ScreenPopController } from './screen-pop-api.js';
 import { ClickToCallService } from './click-to-call.js';
 import { CLICK_TO_CALL_SERVICE, ClickToCallController } from './click-to-call-api.js';
 import { WORK_SESSION_LEASES, WorkSessionController } from './work-session-api.js';
+import { MeCapabilitiesController } from './me-capabilities-api.js';
 import {
   attachWorkspaceSessionWebSocket,
   type UpgradeRoute,
@@ -837,6 +838,7 @@ class WorkspaceSessionController {
     NavigationController,
     InternalChatController,
     PhoneController,
+    MeCapabilitiesController,
     ...(webchatEnabled
       ? [WebchatPublicController, WebchatWidgetController, WebchatWidgetsController]
       : []),
@@ -875,6 +877,19 @@ class WorkspaceSessionController {
                 extension: registration.extension,
                 sipDomain: registration.sipDomain,
                 workSessionLeaseId: registration.workSessionLeaseId,
+              },
+            }),
+          // #1176: the disabled user's Phone line devices (ADR-040)
+          revokePhoneLine: (line) =>
+            recordingCommandPublisher.publish({
+              tenantId: line.tenantId,
+              command: {
+                type: 'phone.line.revoke',
+                vendor: 'freeswitch',
+                telephonyNodeId: line.telephonyNodeId,
+                sipDomain: line.sipDomain,
+                sipUsername: line.sipUsername,
+                ...(line.extension ? { extension: line.extension } : {}),
               },
             }),
         }),

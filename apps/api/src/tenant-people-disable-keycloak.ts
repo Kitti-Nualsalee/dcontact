@@ -5,7 +5,7 @@ export interface PeopleDisableAttempt {
   identityId: string;
   payloadDigest: string;
   fencingToken: string;
-  role: 'AGENT' | 'SUPERVISOR' | 'ADMIN';
+  role: 'AGENT' | 'SUPERVISOR' | 'ADMIN' | 'EMPLOYEE';
   adminCandidates: readonly { userId: string; identityId: string }[];
   reconcileOnly: boolean;
 }
@@ -104,7 +104,7 @@ export class TenantPeopleDisableKeycloak implements TenantPeopleDisablePort {
       !/^[a-f0-9]{64}$/.test(attempt.payloadDigest) ||
       !/^[1-9][0-9]{0,18}$/.test(attempt.fencingToken) ||
       BigInt(attempt.fencingToken) > 9223372036854775807n ||
-      !['AGENT', 'SUPERVISOR', 'ADMIN'].includes(attempt.role) ||
+      !['AGENT', 'SUPERVISOR', 'ADMIN', 'EMPLOYEE'].includes(attempt.role) ||
       attempt.adminCandidates.length > 1000 ||
       !attempt.adminCandidates.every(
         (candidate) => uuid.test(candidate.userId) && uuid.test(candidate.identityId),

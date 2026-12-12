@@ -114,9 +114,48 @@ owner เลือก ข รายละเอียดที่ทำ:
   - เครื่อง protocol 1.1 ไม่รู้จัก field นี้ จึงยังไม่ลงทะเบียนเหมือนเดิม
 - **ผู้ใช้ที่ไม่ใช่ Agent โทรออกจากหน้า Phone ได้**: เงื่อนไขเหลือแค่ต้องมี extension
 
-ยังไม่รวมในรอบนี้:
+ทำเพิ่มหลังข้อยุตินี้ (11 ธันวาคม 2569):
 
-- ปุ่มปิดไมค์ในหน้า Phone ยังใช้ได้เฉพาะเครื่องที่แนบ lease
-- ผู้ใช้ที่ไม่ใช่ Agent ยังเพิกถอน D-Phone เองจาก Workspace ไม่ได้
-- แอปมือถือปลุกด้วย push ได้แล้ว (FCM ตาม ADR-039 ข้อ 6) แต่ผู้ใช้ต้องแตะแจ้งเตือนภายในเวลารอ 15 วินาที ยังไม่มีหน้าจอสายเข้าเต็มจอ
+- ปิดไมค์จากหน้า Phone ได้โดยไม่ต้องมี lease (#1166)
+- แอปมือถือแสดงหน้าสายเข้าบนหน้าล็อกเมื่อ push ปลุก (#1163)
 
+ยังไม่รวม:
+
+- ผู้ใช้ที่ไม่ใช่ Agent ยังเพิกถอน D-Phone เองจาก Workspace ไม่ได้ (ทำหลังผู้ใช้ประเภทพนักงานด้านล่าง)
+
+## ผู้ใช้ประเภทพนักงาน (#1164, owner ยืนยัน 12 ธันวาคม 2569)
+
+ทดลองบน Solo พบว่าผู้ใช้ที่มีแค่เบอร์ Phone ยังไม่มีในโมเดลข้อมูล: `users.role` มีแค่ `AGENT`, `SUPERVISOR`, `ADMIN` และ realm role `supervisor`/`admin` มี `agent` อยู่ในตัว ผู้ใช้ทดลองจึงได้ `agent` เสมอ ส่วน D-Phone รู้ว่าไม่มีงานลูกค้าจาก 404 `AGENT_NOT_FOUND` ซึ่งเป็นการอนุมานจาก error
+
+owner ยืนยันตามข้อแนะนำ:
+
+1. **ประเภทผู้ใช้ `EMPLOYEE`**: เพิ่มค่าใน `users.role` สำหรับพนักงานที่ใช้ Phone อย่างเดียว ไม่นับเป็น Agent ในคิว รายงาน หรือ WFM เพราะทุกที่เลือกเฉพาะ `role = 'AGENT'` อยู่แล้ว
+2. **Keycloak**: realm role `employee` เป็น composite ของ `phone.use` เท่านั้น ไม่มี `agent` extension tenant-people ใช้ `employee` เหมือน role อื่นของ tenant (เชิญ ตรวจ identity ปิดและเปิดบัญชี) และตรวจว่า composite ของ `employee` ไม่มี role อื่น
+3. **หน้าที่ต้องรู้จัก**:
+   - People เชิญพนักงานได้ (People ยังไม่มีการเปลี่ยน role ของผู้ใช้เดิม) ต้องมี extension จาก pool เหมือน Agent แต่ไม่นับในจำนวน Agent เพราะโทรออกจากหน้า Phone ใช้ extension และเชิญได้เฉพาะ tenant ที่มี `module_phone`
+   - Workspace ให้พนักงานเข้าได้เฉพาะหน้า Phone
+   - Device Hub รับ `phone.use` อยู่แล้ว
+   - รายงานและคิวไม่เปลี่ยน
+4. **D-Phone อ่านสิทธิ์จาก endpoint**: `GET /api/v1/me/capabilities` ตอบ `{ customerWork, phone }` จาก role ใน token และ entitlement ของ tenant D-Phone ใช้ค่านี้แทน 404 `AGENT_NOT_FOUND` และยังรองรับ server เก่าที่ไม่มี endpoint นี้ (404 ของ route) ด้วยทางเดิม
+
+พนักงานไม่ใช้แชตภายในทีม: Workspace แบบ Phone อย่างเดียวไม่เปิดแผงแชต และ API แชตไม่รับผู้ใช้ `EMPLOYEE`
+
+ลำดับ deploy (ผิดลำดับแล้ว People ของ tenant ตอบ 503 ทั้งหมด เพราะ extension ปิดแบบ fail closed):
+
+1. Keycloak image ที่มี extension ใหม่
+2. realm role `employee` (composite ของ `phone.use`) realm ที่มีอยู่แล้วต้องสร้างเอง เพราะ realm JSON ใช้เฉพาะตอน import ใหม่
+3. migration `20261217090000_people_employee_role`
+4. รัน onboarding ของ tenant เพื่อเพิ่ม EMPLOYEE ใน `dc_allowed_roles`
+5. API, Console, Workspace และ D-Phone
+
+
+### ปิดบัญชีผู้ใช้ที่มีสาย Phone (#1176)
+
+สาย Phone ต่อเครื่องไม่ผูก lease จึงไม่ถูกตัดไปพร้อม `agent_sip_credentials` ตอนปิดบัญชี worker ของ People จึงทำเพิ่มทุกรอบที่ประมวลผลการปิดบัญชี:
+
+- `dc_people_disable_phone_lines` เพิกถอน `phone_line_credentials` ของผู้ใช้ (UPDATE `revoked_at` ไม่ลบ) แล้วคืนรายการเครื่อง ทำเฉพาะเมื่อการปิดบัญชียังเปิดอยู่และผู้ใช้ยังถูกปิด (อ่านแถวผู้ใช้ FOR SHARE กันชนกับการคืนสถานะ)
+- ทำหลังได้ผลจาก Keycloak และไม่ทำเมื่อผลเป็น `REJECTED_NO_EFFECT` (เช่น Admin คนสุดท้าย) ผู้ใช้จึงไม่เสียสายที่คุยอยู่
+- ส่งคำสั่ง `phone.line.revoke` ต่อเครื่องไป Telephony: `flush_inbound_reg` ของเครื่องนั้น และถ้าผู้ใช้มี extension ก็ `hupall` เฉพาะ leg ที่มี `dcontact_phone_target=<extension>@<sip domain>` ซึ่ง Telephony ใส่ให้ทุก leg ของ fork สาย Phone (ทั้งที่กำลังดังและที่รับแล้ว) ไม่ใช้ตัวแปรภายในของ FreeSWITCH
+- ส่งซ้ำได้ทุกรอบ (idempotent) ถ้าส่งไม่สำเร็จ รอบถัดไปจะส่งอีก ความผิดพลาดของขั้นนี้ไม่ขวางผลการปิดบัญชี
+
+ลำดับ deploy: migration และ Telephony ก่อน API (Telephony รุ่นเก่าไม่รู้จักคำสั่งนี้และไม่ทำอะไร ปิดบัญชียังสำเร็จ แต่สายที่คุยอยู่จะไม่ถูกตัด) สายที่เริ่มก่อน Telephony รุ่นใหม่ไม่มี `dcontact_phone_target` จึงไม่ถูกตัด

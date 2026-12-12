@@ -14,7 +14,7 @@ export interface PeopleAccountAttempt {
   identityId: string;
   payloadDigest: string;
   fencingToken: string;
-  role: 'AGENT' | 'SUPERVISOR' | 'ADMIN';
+  role: 'AGENT' | 'SUPERVISOR' | 'ADMIN' | 'EMPLOYEE';
   /** required only for UPDATE_PROFILE */
   displayName: string | null;
   reconcileOnly: boolean;
@@ -132,7 +132,7 @@ export class TenantPeopleAccountKeycloak implements TenantPeopleAccountPort {
       !/^[a-f0-9]{64}$/.test(attempt.payloadDigest) ||
       !/^[1-9][0-9]{0,18}$/.test(attempt.fencingToken) ||
       BigInt(attempt.fencingToken) > 9223372036854775807n ||
-      !['AGENT', 'SUPERVISOR', 'ADMIN'].includes(attempt.role) ||
+      !['AGENT', 'SUPERVISOR', 'ADMIN', 'EMPLOYEE'].includes(attempt.role) ||
       (attempt.step === 'UPDATE_PROFILE'
         ? typeof attempt.displayName !== 'string' || !validDisplayName(attempt.displayName)
         : attempt.displayName !== null)

@@ -149,6 +149,11 @@ export function catalogCapabilities(db: PrismaClient, identity: VoiceActor) {
       invitation: { ready: false, reasons: ['CAPABILITY_NOT_READY'] },
       disable: { ready: false, reasons: ['CAPABILITY_NOT_READY'] },
       accountChange: { ready: false, reasons: ['CAPABILITY_NOT_READY'] },
+      /** #1164: inviting a Phone-only employee (EMPLOYEE) */
+      employee: { ready: false, reasons: ['CAPABILITY_NOT_READY'] } as {
+        ready: boolean;
+        reasons: string[];
+      },
       policyRevision: p.policy?.revision ?? null,
       sourceKind: p.policy?.sourceKind ?? null,
       limits:

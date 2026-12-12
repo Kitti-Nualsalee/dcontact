@@ -464,6 +464,11 @@ export class TenantPeopleKeycloak implements TenantPeopleIdentityPort, TenantPeo
     return this.readReadiness(tenantId, false);
   }
 
+  /** #1164: the extension allows EMPLOYEE for this tenant (its client lists it and the realm role is sound) */
+  async isEmployeeReady(tenantId = this.configuration.tenantId): Promise<boolean> {
+    return this.readReadiness(tenantId, false, false, false, true);
+  }
+
   disablePort() {
     const adapter = new TenantPeopleDisableKeycloak(this.configuration, this.request);
     return {
@@ -490,6 +495,7 @@ export class TenantPeopleKeycloak implements TenantPeopleIdentityPort, TenantPeo
     invitation: boolean,
     disable = false,
     account = false,
+    employee = false,
   ): Promise<boolean> {
     const result = await this.readReadinessEvidence(tenantId);
     return (
@@ -499,7 +505,8 @@ export class TenantPeopleKeycloak implements TenantPeopleIdentityPort, TenantPeo
       result.tenantId === this.configuration.tenantId &&
       (!invitation || result.invitationReady === true) &&
       (!disable || result.disableReady === true) &&
-      (!account || result.accountReady === true)
+      (!account || result.accountReady === true) &&
+      (!employee || result.employeeReady === true)
     );
   }
 
@@ -511,6 +518,7 @@ export class TenantPeopleKeycloak implements TenantPeopleIdentityPort, TenantPeo
     invitationReady?: unknown;
     disableReady?: unknown;
     accountReady?: unknown;
+    employeeReady?: unknown;
   } | null> {
     if (tenantId !== this.configuration.tenantId) return null;
     try {
@@ -554,6 +562,7 @@ export class TenantPeopleKeycloak implements TenantPeopleIdentityPort, TenantPeo
         ...('invitationReady' in fields ? { invitationReady: fields.invitationReady } : {}),
         ...('disableReady' in fields ? { disableReady: fields.disableReady } : {}),
         ...('accountReady' in fields ? { accountReady: fields.accountReady } : {}),
+        ...('employeeReady' in fields ? { employeeReady: fields.employeeReady } : {}),
       };
     } catch {
       return null;

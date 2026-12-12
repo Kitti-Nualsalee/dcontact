@@ -2,7 +2,8 @@ import { CatalogApiError } from '../voice-routing/api.js';
 import { createConfigApi, type ConfigApi } from '../voice-routing/config-api.js';
 import { createPeopleDirectoryApi, type PeopleDirectoryApi } from './directory-api.js';
 
-export type PeopleRole = 'AGENT' | 'SUPERVISOR' | 'ADMIN';
+/** #1164: EMPLOYEE is a Phone-only employee, offered when `employee` is ready */
+export type PeopleRole = 'AGENT' | 'SUPERVISOR' | 'ADMIN' | 'EMPLOYEE';
 export interface PeopleCommand {
   commandId: string;
   displayName: string;
@@ -28,6 +29,8 @@ export interface PeopleApi {
     ready: boolean;
     teams: { id: string; name: string }[];
     extensions: string[];
+    /** #1164: People may invite a Phone-only employee */
+    employee: boolean;
   }>;
   create(command: PeopleCommand): Promise<PeopleAccepted>;
   command(commandId: string): Promise<PeopleAccepted>;
@@ -99,8 +102,15 @@ export function createPeopleApi(options: {
       const pool = ready ? await request('extension-pool') : { items: [] };
       if (!Array.isArray(teams.items) || !Array.isArray(pool.items))
         throw new CatalogApiError(502, 'FAILED');
+      const employee = caps.employee;
       return {
         ready,
+        employee:
+          ready &&
+          !!employee &&
+          typeof employee === 'object' &&
+          'ready' in employee &&
+          employee.ready === true,
         teams: teams.items.map((raw) => {
           const item = object(raw);
           if (!peopleUuid(item.id) || typeof item.name !== 'string')

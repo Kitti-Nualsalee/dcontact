@@ -14,10 +14,13 @@ export interface TenantPeopleReadiness {
   canChangeAccount?(tenantId: string): Promise<boolean>;
   accountPortForTenant?(tenantId: string): TenantPeopleAccountPort | undefined;
   nodesForTenant?(tenantId: string): readonly PeopleTelephonyNode[];
+  /** #1164: People may invite a Phone-only employee (EMPLOYEE) */
+  canInviteEmployee?(tenantId: string): Promise<boolean>;
 }
 
 export interface TenantPeopleIdentityReadiness {
   isReady(tenantId: string): Promise<boolean>;
+  isEmployeeReady?(tenantId: string): Promise<boolean>;
 }
 
 export class DatabaseTenantPeopleReadiness implements TenantPeopleReadiness {
@@ -45,6 +48,16 @@ export class DatabaseTenantPeopleReadiness implements TenantPeopleReadiness {
         },
       );
       return allowed && (await identity.isReady(tenantId));
+    } catch {
+      return false;
+    }
+  }
+
+  async canInviteEmployee(tenantId: string): Promise<boolean> {
+    const identity = this.identities.get(tenantId);
+    if (!identity?.isEmployeeReady) return false;
+    try {
+      return (await this.isReady(tenantId)) && (await identity.isEmployeeReady(tenantId));
     } catch {
       return false;
     }

@@ -1,3 +1,4 @@
+import { phoneEnabled } from './phone-api.js';
 import { randomUUID } from 'node:crypto';
 import {
   withTenantDatabaseTransaction,
@@ -95,9 +96,19 @@ export function acceptPeopleCreate(
     const usage = reservation.accounts;
     if (usage >= resourcePolicy.policy!.accountsLimit) voiceFail('RESOURCE_LIMIT_REACHED', 429);
     let infrastructure: PeopleExtensionPermit | null = null;
-    if (command.role === 'AGENT') {
+    if (command.role === 'EMPLOYEE') {
+      // #1164: an employee exists only for Phone (ADR-040), so the tenant must have Phone
+      const binding = await transaction.tenantPlanBinding.findUnique({
+        where: { tenantId: identity.tenantId },
+        select: { entitlements: true },
+      });
+      if (!phoneEnabled(binding?.entitlements)) voiceFail('PHONE_NOT_ENABLED', 409);
+    }
+    if (command.role === 'AGENT' || command.role === 'EMPLOYEE') {
+      // an employee rings and dials by extension like an Agent but does not count toward the Agent limit
       const agents = reservation.agents;
-      if (agents >= resourcePolicy.policy!.agentsLimit) voiceFail('RESOURCE_LIMIT_REACHED', 429);
+      if (command.role === 'AGENT' && agents >= resourcePolicy.policy!.agentsLimit)
+        voiceFail('RESOURCE_LIMIT_REACHED', 429);
       const pools = await transaction.$queryRaw<
         { extensionPool: unknown }[]
       >`SELECT extension_pool AS "extensionPool" FROM tenant_voice_provisioning_policies WHERE tenant_id=${identity.tenantId}::uuid`;

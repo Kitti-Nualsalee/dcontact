@@ -25,7 +25,7 @@ import type {
 export interface DisablePersonSnapshot {
   id: string;
   keycloak_id: string;
-  role: 'AGENT' | 'SUPERVISOR' | 'ADMIN';
+  role: 'AGENT' | 'SUPERVISOR' | 'ADMIN' | 'EMPLOYEE';
   team_id: string | null;
   is_active: boolean;
   config_revision: number;
@@ -230,6 +230,15 @@ export interface PeopleDisableFlushPort {
     telephonyNodeId: string;
     workSessionLeaseId: string;
   }): Promise<void>;
+  /** #1176: drop one Phone line registration of the disabled user and hang up the user's Phone calls (ADR-040) */
+  revokePhoneLine?(input: {
+    tenantId: string;
+    sipUsername: string;
+    sipDomain: string;
+    telephonyNodeId: string;
+    /** absent when the user has no extension: only the registration is dropped */
+    extension?: string;
+  }): Promise<void>;
 }
 
 export async function runPeopleDisable(
@@ -312,10 +321,46 @@ export async function runPeopleDisable(
       .catch(() => ({ outcome: 'UNKNOWN' as const }));
   if (outcome.outcome !== 'UNKNOWN' && outcome.identityId !== attempt.identityId)
     outcome = { outcome: 'UNKNOWN' };
+  // #1176: Phone line credentials hold no lease. Not when the disable had no effect: the user stays usable and keeps
+  // the Phone call in progress. Every run re-sends (idempotent); a failure here never blocks the identity outcome
+  if (outcome.outcome !== 'REJECTED_NO_EFFECT')
+    await revokePhoneLines(database, flush, tenantId, operationId).catch(() => undefined);
   return withTenantDatabaseTransaction(database, tenantId, async (transaction) => {
     const [result] = await transaction.$queryRaw<{ state: string }[]>`
       SELECT dc_people_record_disable(${tenantId}::uuid,${operationId}::uuid,${ownerId}::uuid,${attempt.fencingToken}::bigint,${attempt.payloadDigest},${attempt.identityId}::uuid,
         ${outcome.outcome},${outcome.outcome === 'UNKNOWN' ? null : outcome.receiptRef},${outcome.outcome === 'UNKNOWN' ? 'IDENTITY_OUTCOME_UNKNOWN' : outcome.reasonCode}) AS state`;
     return result.state;
   });
+}
+
+async function revokePhoneLines(
+  database: PrismaClient,
+  flush: PeopleDisableFlushPort,
+  tenantId: string,
+  operationId: string,
+) {
+  const lines = await withTenantDatabaseTransaction(
+    database,
+    tenantId,
+    (transaction) =>
+      transaction.$queryRaw<
+        {
+          sip_username: string;
+          sip_domain: string;
+          telephony_node_id: string;
+          extension: string | null;
+        }[]
+      >`SELECT * FROM dc_people_disable_phone_lines(${tenantId}::uuid,${operationId}::uuid)`,
+  );
+  for (const line of lines) {
+    await flush
+      .revokePhoneLine?.({
+        tenantId,
+        sipUsername: line.sip_username,
+        sipDomain: line.sip_domain,
+        telephonyNodeId: line.telephony_node_id,
+        ...(line.extension ? { extension: line.extension } : {}),
+      })
+      .catch(() => undefined);
+  }
 }

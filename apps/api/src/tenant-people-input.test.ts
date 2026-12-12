@@ -72,14 +72,17 @@ test('the digest of the normalized payload does not change with field order/comm
   );
 });
 
-test('accepts only the three domain roles and an extension only for AGENT', () => {
+test('accepts the domain roles and an extension only for AGENT and EMPLOYEE', () => {
   for (const role of ['SUPERVISOR', 'ADMIN']) {
     assert.equal(normalizePeopleCreate({ ...input, role, extension: null }).extension, null);
     const { extension, ...withoutExtension } = input;
     assert.equal(normalizePeopleCreate({ ...withoutExtension, role }).extension, null);
     invalid({ ...input, role }, 'extension');
   }
-  for (const role of ['agent', 'PLATFORM_ADMIN', 'SERVICE', null])
+  // #1164: an employee dials from the Phone page by extension, so it needs one like an Agent
+  assert.equal(normalizePeopleCreate({ ...input, role: 'EMPLOYEE' }).extension, '1104');
+  invalid({ ...input, role: 'EMPLOYEE', extension: null }, 'extension');
+  for (const role of ['agent', 'employee', 'PLATFORM_ADMIN', 'SERVICE', null])
     invalid({ ...input, role }, 'role');
   for (const extension of [null, undefined, 1104, ' 1104', '104', '1234567', '١١٠٤']) {
     invalid({ ...input, extension }, 'extension');

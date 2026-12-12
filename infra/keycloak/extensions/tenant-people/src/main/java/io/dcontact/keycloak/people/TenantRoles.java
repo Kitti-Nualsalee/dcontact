@@ -42,9 +42,40 @@ final class TenantRoles {
     return roles;
   }
 
+  /** #1164: the role a tenant gives Phone-only employees; it holds `phone.use` and nothing else, never `agent` */
+  static final String EMPLOYEE="employee";
+  static final String PHONE="phone.use";
+  /** realm roles that make a user a tenant person; a user holds exactly one of them directly */
+  static final Set<String> NAMES=Set.of("agent","supervisor","admin",EMPLOYEE);
+  /** the values of `users.role` People may send; EMPLOYEE only where the tenant client allows it */
+  static final Set<String> USER_ROLES=Set.of("AGENT","SUPERVISOR","ADMIN","EMPLOYEE");
+  private static final Set<String> BASE_ROLES=Set.of("AGENT","SUPERVISOR","ADMIN");
+
+  /** `dc_allowed_roles` of a tenant client: the three base roles, with EMPLOYEE once the tenant offers it */
+  static boolean allowedSet(Set<String> allowed) {
+    return allowed.equals(BASE_ROLES)||allowed.equals(USER_ROLES);
+  }
+
+  private static RoleModel validEmployee(RealmModel realm,Map<String,RoleModel> roles) {
+    RoleModel employee=realm.getRole(EMPLOYEE);
+    RoleModel phone=realm.getRole(PHONE);
+    if(roles.isEmpty()||employee==null||phone==null||employee.isClientRole()||phone.isClientRole()
+      ||!realm.getId().equals(employee.getContainerId())||!realm.getId().equals(phone.getContainerId())
+      ||!EMPLOYEE.equals(employee.getName())||employee.getId()==null||phone.isComposite()
+      ||roles.values().stream().anyMatch(role->role.getId().equals(employee.getId())||role.getId().equals(phone.getId())))return null;
+    List<RoleModel> edges=employee.getCompositesStream().limit(2).toList();
+    if(!employee.isComposite()||edges.size()!=1||!phone.getId().equals(edges.get(0).getId()))return null;
+    return employee;
+  }
+
   static Set<String> effectiveRoleIds(RealmModel realm,RoleModel desired) {
     Map<String,RoleModel> roles=validated(realm);
     if(desired==null||desired.isClientRole()||!realm.getId().equals(desired.getContainerId()))return Set.of();
+    if(EMPLOYEE.equals(desired.getName())) {
+      RoleModel employee=validEmployee(realm,roles);
+      if(employee==null||!employee.getId().equals(desired.getId()))return Set.of();
+      return Set.of(employee.getId(),realm.getRole(PHONE).getId());
+    }
     RoleModel registered=roles.get(desired.getName());
     if(registered==null||!registered.getId().equals(desired.getId()))return Set.of();
     Set<String> result=new HashSet<>();
