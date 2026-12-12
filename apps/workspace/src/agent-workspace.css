@@ -1671,7 +1671,8 @@
   background: var(--dc-attention-solid);
 }
 
-.aw-shell-status-slot .aw-status-open {
+.aw-shell-status-slot .aw-status-open,
+.aw-shell-status-slot .aw-status-end {
   align-self: flex-start;
 }
 

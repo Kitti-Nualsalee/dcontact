@@ -13,6 +13,7 @@ import { deviceReadiness as readinessOf, type DeviceReadiness } from './devices/
 import { preselectDevice, rememberDevice, rememberedDeviceId } from './devices/device-choice.js';
 import { MobileSetupDialog } from './devices/mobile-setup-dialog.js';
 import { useVoiceDevices } from './devices/use-voice-devices.js';
+import { readWorkingMarker, writeWorkingMarker, type WorkingMarker } from './working-marker.js';
 import type { WorkspacePhoneControlMode } from './external-phone-control.js';
 import {
   WORK_CUSTOMER_QUERY_ID,
@@ -344,6 +345,10 @@ function AgentWorkspace({
   const [reasons, setReasons] = useState<NotReadyReason[]>([]);
   const [gate, setGate] = useState<'pending' | 'open' | 'done'>('pending');
   const [gateInitial] = useState<StatusChoice>(lastStatusChoice);
+  // #1158 U3: a reload while taking work starts again with the same status instead of the start page
+  const [resuming, setResuming] = useState<WorkingMarker>();
+  const resumeStarted = useRef(false);
+  const [endingWork, setEndingWork] = useState(false);
   const [prep, setPrep] = useState<{
     preparing: boolean;
     steps: Partial<Record<PrepStep, PrepStatus>>;
@@ -626,8 +631,11 @@ function AgentWorkspace({
   // #1044 chats in hand count as work too, so wait until they are known
   const chatsKnown = !webchatEnabled || !api?.webchat || chatState?.ready === true;
   useEffect(() => {
-    if (statusV1 && gate === 'pending' && chatsKnown) setGate(workInHand ? 'done' : 'open');
-  }, [statusV1, gate, workInHand, chatsKnown]);
+    if (!statusV1 || gate !== 'pending' || !chatsKnown) return;
+    const marker = shellV3 && !workInHand ? readWorkingMarker() : undefined;
+    if (marker) setResuming(marker);
+    setGate(workInHand || marker ? 'done' : 'open');
+  }, [statusV1, gate, workInHand, chatsKnown, shellV3]);
   // can take new work: flag on = holds the lease; flag off = working tab (old)
   const ownsWork =
     acceptingSession && !wrapupPending && !wrapupUnknown && (enforced ? leaseHeld : workingTab);
@@ -1117,11 +1125,14 @@ function AgentWorkspace({
    */
   async function attachChosenDevice(leaseId: string, waitReady: boolean): Promise<'ok' | 'phone'> {
     const devices = api?.voiceDevices;
-    const deviceId = chosenDeviceRef.current;
     if (!gateDevicesMode || !devices) return 'ok';
-    if (!deviceId) return 'phone';
     try {
       const current = await voiceDevices.refresh();
+      // a reload resumes before the list is on screen: fall back to the device chosen last time
+      const deviceId =
+        chosenDeviceRef.current ??
+        (current ? preselectDevice(current.devices, rememberedDeviceId()) : undefined);
+      if (!deviceId) return 'phone';
       if (current && current.attachedDeviceId !== deviceId)
         await devices.attach(leaseId, deviceId, current.attachedDeviceId);
       rememberDevice(deviceId);
@@ -1399,7 +1410,10 @@ function AgentWorkspace({
     if (!api?.setAgentState) return 'change';
     if (choice.state === 'AVAILABLE') {
       const failure = await goReady(mark);
-      if (!failure) rememberStatusChoice(choice);
+      if (!failure) {
+        rememberStatusChoice(choice);
+        if (shellV3) writeWorkingMarker(choice, leaseClient.current?.leaseId());
+      }
       void refreshSnapshot();
       return failure;
     }
@@ -1421,12 +1435,21 @@ function AgentWorkspace({
       setMediaReadiness('UNCHECKED');
     }
     rememberStatusChoice(choice);
+    if (shellV3) writeWorkingMarker(choice, leaseId);
     void refreshSnapshot();
     return undefined;
   }
 
   async function enterFromGate(choice: StatusChoice) {
     setPrep({ preparing: true, steps: {} });
+    // #1158 U3: "end of work" released the lease; starting again takes it back when nobody else holds it
+    const leasePhase = leaseClient.current?.current().phase;
+    if (enforced && (leasePhase === 'standby' || leasePhase === 'idle')) {
+      leaderElection.claim();
+      setWorkingTab(true);
+      await leaseClient.current?.acquire();
+      await waitForOwnership();
+    }
     const failure = await applyStatus(choice, (step, status) =>
       setPrep((current) => ({ ...current, steps: { ...current.steps, [step]: status } })),
     );
@@ -1441,6 +1464,73 @@ function AgentWorkspace({
     setPrep({ preparing: false, steps: {} });
     setGate('done');
   }
+
+  /**
+   * #1158 U3: "End work" — Offline (releases the phone and mic), give the lease back so another place can
+   * take work, and return to the start page without signing out. Not while work is in hand.
+   */
+  async function endWork() {
+    if (signOutLosesWork || endingWork) return;
+    setEndingWork(true);
+    setStatusError(undefined);
+    const failure = await applyStatus({ state: 'OFFLINE' });
+    if (failure) {
+      setEndingWork(false);
+      setStatusError(failure);
+      return;
+    }
+    writeWorkingMarker(undefined);
+    await leaseClient.current?.releaseIdle();
+    setPrep({ preparing: false, steps: {} });
+    setGate('open');
+    setEndingWork(false);
+  }
+
+  /** the lease arrived in the client; wait for the render that makes this page the work point */
+  async function waitForOwnership() {
+    for (let attempt = 0; attempt < 40 && !ownsWorkRef.current; attempt += 1)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  // #1158 U3: resume once the lease is back; someone else holding it = the start page says so
+  useEffect(() => {
+    if (!resuming || resumeStarted.current) return;
+    if (lease.phase === 'standby' || lease.phase === 'error') {
+      // the release of this tab's own lease may not have reached the server before the reload: take it back
+      const holder = lease.phase === 'standby' ? lease.holder : undefined;
+      if (holder && resuming.leaseId === holder.leaseId && !holder.busy) {
+        resumeStarted.current = true;
+        leaderElection.claim();
+        setWorkingTab(true);
+        void leaseClient.current?.takeover().then(() => {
+          resumeStarted.current = false;
+          setResuming((current) => (current ? { choice: current.choice } : current));
+        });
+        return;
+      }
+      setResuming(undefined);
+      setGate('open');
+      return;
+    }
+    if (lease.phase !== 'held') return;
+    resumeStarted.current = true;
+    const choice = resuming.choice;
+    void (async () => {
+      await waitForOwnership();
+      const failure = await applyStatus(choice);
+      setResuming(undefined);
+      if (failure) {
+        setPrep({
+          preparing: false,
+          steps: {},
+          failure: failure === 'change' ? 'ready' : failure,
+        });
+        setGate('open');
+      }
+    })();
+    // applyStatus reads refs; re-running on its identity would resume twice
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resuming, lease]);
 
   async function changeStatus(choice: StatusChoice) {
     // #1044 chats in hand are finished first; the after-work status stops new ones meanwhile
@@ -3277,8 +3367,14 @@ function AgentWorkspace({
     },
     onRefresh: () => void leaseClient.current?.refresh(),
   };
+  // #1158 U3: after "End work" the lease is free — starting takes it back, nothing to explain
+  const leaseElsewhere =
+    (lease.phase === 'standby' || lease.phase === 'takingOver') && Boolean(lease.holder);
+  const ownRelease = lease.phase === 'standby' && !lease.holder && lease.loss === 'released';
   const gateLeaseNotice =
-    leasePanelShown && leaseOnGate ? <WorkSessionPanel {...leaseProps} inline /> : undefined;
+    leasePanelShown && leaseOnGate && !ownRelease ? (
+      <WorkSessionPanel {...leaseProps} inline />
+    ) : undefined;
   const leasePanel =
     leasePanelShown && !leaseOnGate ? (
       <WorkSessionPanel
@@ -3497,6 +3593,8 @@ function AgentWorkspace({
                     pending={statusPending}
                     onChange={(choice) => void changeStatus(choice)}
                     onAfterWork={(afterWork) => void changeAfterWork(afterWork)}
+                    onEndWork={v3 && !signOutLosesWork ? () => void endWork() : undefined}
+                    endingWork={endingWork}
                   />
                 ) : v3 && statusV1 && gate === 'open' ? (
                   // #1158 U3: before the start page is done, other pages say work has not started and lead back
@@ -3558,7 +3656,7 @@ function AgentWorkspace({
                   : undefined
               }
               notice={gateLeaseNotice}
-              blocked={v3 && enforced && !leaseHeld}
+              blocked={v3 && enforced && leaseElsewhere}
             />
           ) : (
             <>
