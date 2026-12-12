@@ -2,10 +2,11 @@
  * #938 status picker page after login and the status selector in Workspace (docs/agent-readiness-setup.md)
  * display only — the order of preparing for calls and the API calls live in workspace-app.tsx (same view, no remount)
  */
-import { useContext, useEffect, useId, useState } from 'react';
+import { useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Select, type SelectOption } from '@d-contact/ui-react';
 import type { AfterWork, NotReadyReason } from './agent-api.js';
+import type { VoiceDevice } from './devices/device-api.js';
 import { WorkspaceShellSlot } from './shell/workspace-shell-slots.js';
 
 export type StatusChoice =
@@ -74,6 +75,20 @@ export function useElapsed(since: string | null | undefined): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
+/**
+ * #1158 U3: the "Ringing device" row of the start page — the Agent's D-Phone devices from the Device Hub.
+ * Absent when the deployment does not use the Device Hub.
+ */
+export interface GateDevices {
+  /** undefined = still loading */
+  items: readonly VoiceDevice[] | undefined;
+  loadFailed: boolean;
+  selected: string | undefined;
+  onSelect: (deviceId: string) => void;
+  /** opens the QR to set up D-Phone on a phone */
+  onAddMobile?: () => void;
+}
+
 export function StatusGate({
   agentName,
   reasons,
@@ -83,6 +98,9 @@ export function StatusGate({
   failure,
   onEnter,
   onFallback,
+  devices,
+  notice,
+  blocked,
 }: {
   agentName: string;
   reasons: NotReadyReason[];
@@ -92,6 +110,11 @@ export function StatusGate({
   failure?: PrepFailure;
   onEnter: (choice: StatusChoice) => void;
   onFallback: () => void;
+  devices?: GateDevices;
+  /** #1158 U3: work is being taken elsewhere — the move/look-only choice shows on this page, above the card */
+  notice?: ReactNode;
+  /** #1158 U3: starting is not possible here right now (another place holds the work) */
+  blocked?: boolean;
 }) {
   const { t } = useTranslation('workspace');
   const reasonLabel = useReasonLabel();
@@ -107,9 +130,14 @@ export function StatusGate({
   const choice: StatusChoice | undefined =
     state === 'BREAK' ? (reasonCode ? { state, reasonCode } : undefined) : { state };
   const showSteps = preparing || failure !== undefined;
+  const needsDevice = Boolean(devices) && state !== 'OFFLINE';
+  // #1158 U3: with D-Phone devices the phone step is the device, so the fix is about the device
+  const failureKey = failure === 'phone' && devices ? 'device' : failure;
+  const deviceMissing = needsDevice && !devices?.selected;
 
   return (
     <section className="aw-gate" aria-labelledby={titleId}>
+      {notice ? <div className="aw-gate-notice">{notice}</div> : null}
       <div className="aw-gate-card">
         <p className="aw-gate-eyebrow">{t('agentStatus.gate.eyebrow')}</p>
         <h2 id={titleId}>{t('agentStatus.gate.title', { name: agentName })}</h2>
@@ -167,6 +195,7 @@ export function StatusGate({
             </div>
           ))}
         </fieldset>
+        {needsDevice && devices ? <GateDeviceRow devices={devices} disabled={preparing} /> : null}
         {showSteps ? (
           <ol className="aw-gate-steps" aria-label={t('agentStatus.gate.stepsLabel')}>
             {PREP_STEPS.map((step) => (
@@ -181,12 +210,16 @@ export function StatusGate({
             ))}
           </ol>
         ) : null}
-        {failure ? (
+        {failureKey ? (
           <div className="aw-gate-failure" role="alert">
-            <strong>{t(`agentStatus.failure.${failure}.title`)}</strong>
-            <span>{t(`agentStatus.failure.${failure}.fix`)}</span>
+            <strong>{t(`agentStatus.failure.${failureKey}.title`)}</strong>
+            <span>{t(`agentStatus.failure.${failureKey}.fix`)}</span>
             <div className="aw-gate-actions">
-              <Button variant="primary" onPress={() => choice && onEnter(choice)}>
+              <Button
+                variant="primary"
+                isDisabled={!choice || deviceMissing || blocked}
+                onPress={() => choice && onEnter(choice)}
+              >
                 {t('agentStatus.gate.retry')}
               </Button>
               <Button onPress={onFallback} isDisabled={reasons.length === 0}>
@@ -200,18 +233,83 @@ export function StatusGate({
           <div className="aw-gate-actions">
             <Button
               variant="primary"
-              isDisabled={!choice || preparing}
+              isDisabled={!choice || preparing || deviceMissing || blocked}
               onPress={() => choice && onEnter(choice)}
             >
               {t(preparing ? 'agentStatus.gate.preparing' : 'agentStatus.gate.enter')}
             </Button>
             {state === 'BREAK' && !reasonCode ? (
               <span className="aw-gate-note">{t('agentStatus.gate.pickReason')}</span>
+            ) : deviceMissing && !preparing ? (
+              <span className="aw-gate-note">{t('agentStatus.gate.devices.pick')}</span>
             ) : null}
           </div>
         )}
       </div>
     </section>
+  );
+}
+
+function GateDeviceRow({ devices, disabled }: { devices: GateDevices; disabled: boolean }) {
+  const { t } = useTranslation('workspace');
+  const legendId = useId();
+  const items = devices.items;
+  return (
+    <fieldset className="aw-gate-devices" disabled={disabled} aria-describedby={legendId}>
+      <legend>{t('agentStatus.gate.devices.legend')}</legend>
+      <p id={legendId} className="aw-gate-devices-hint">
+        {t('agentStatus.gate.devices.hint')}
+      </p>
+      {devices.loadFailed ? (
+        <p className="aw-gate-note" role="alert">
+          {t('agentStatus.gate.devices.loadFailed')}
+        </p>
+      ) : null}
+      {items === undefined ? (
+        <p className="aw-gate-note" role="status">
+          {t('agentStatus.gate.devices.loading')}
+        </p>
+      ) : items.length === 0 ? (
+        <p className="aw-gate-note">{t('agentStatus.gate.devices.empty')}</p>
+      ) : (
+        <div className="aw-gate-device-list">
+          {items.map((device) => (
+            <label
+              key={device.deviceId}
+              className={`aw-gate-device${devices.selected === device.deviceId ? ' aw-gate-device-on' : ''}${device.online ? '' : ' aw-gate-device-off'}`}
+            >
+              <input
+                type="radio"
+                name="aw-gate-device"
+                value={device.deviceId}
+                checked={devices.selected === device.deviceId}
+                disabled={!device.online}
+                onChange={() => devices.onSelect(device.deviceId)}
+              />
+              <span className="aw-gate-option-copy">
+                <strong>{device.label}</strong>
+                <small>
+                  {t(`agentStatus.gate.devices.kind.${device.kind}`)} ·{' '}
+                  {device.online
+                    ? t('agentStatus.gate.devices.online')
+                    : t('agentStatus.gate.devices.offline')}
+                </small>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+      {devices.onAddMobile ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="aw-gate-devices-add"
+          onPress={devices.onAddMobile}
+        >
+          {t('agentStatus.gate.devices.addMobile')}
+        </Button>
+      ) : null}
+    </fieldset>
   );
 }
 
@@ -418,11 +516,14 @@ export function StatusSummary({
   label,
   since,
   onOpen,
+  actionLabel,
 }: {
   state: string;
   label: string;
   since: string | null | undefined;
   onOpen: () => void;
+  /** #1158 U3: what the button says when it leads somewhere other than the readiness panel */
+  actionLabel?: string;
 }) {
   const { t } = useTranslation('workspace');
   const elapsed = useElapsed(since);
@@ -440,7 +541,7 @@ export function StatusSummary({
         {elapsed ? <span className="aw-status-elapsed"> · {elapsed}</span> : null}
       </span>
       <Button size="sm" variant="ghost" className="aw-status-open" onPress={onOpen}>
-        {t('agentStatus.openReadiness')}
+        {actionLabel ?? t('agentStatus.openReadiness')}
       </Button>
     </div>
   );

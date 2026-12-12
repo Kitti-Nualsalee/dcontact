@@ -1334,8 +1334,10 @@
 .aw-gate {
   display: flex;
   flex: 1;
-  align-items: flex-start;
-  justify-content: center;
+  flex-direction: column;
+  gap: var(--dc-space-6);
+  align-items: center;
+  justify-content: flex-start;
   padding: var(--dc-space-9) var(--dc-space-6);
   overflow-y: auto;
 }
@@ -1701,4 +1703,71 @@ nav[data-collapsed='true'] .aw-shell-softphone-slot .aw-devtest-copy {
 nav[data-collapsed='true'] .aw-shell-softphone-slot .aw-devtest-button {
   justify-content: center;
   padding: var(--dc-space-3);
+}
+
+/* #1158 U3: the start page in the v3 shell — ringing device row and the "work is elsewhere" notice */
+.aw-gate-notice {
+  width: min(560px, 100%);
+}
+
+.aw-lease-inline .aw-passive-card {
+  width: 100%;
+  border: 1px solid var(--dc-attention-border);
+  box-shadow: none;
+}
+
+.aw-gate-devices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dc-space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.aw-gate-devices legend {
+  padding: 0;
+  font-weight: var(--dc-weight-semibold);
+}
+
+.aw-gate-devices-hint {
+  margin: 0;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.aw-gate-device-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-4);
+}
+
+.aw-gate-device {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  gap: var(--dc-space-4);
+  padding: var(--dc-space-4) var(--dc-space-5);
+  border: 1px solid var(--dc-border-default);
+  border-radius: var(--dc-radius-lg);
+  cursor: pointer;
+}
+
+.aw-gate-device input {
+  margin: 0;
+  accent-color: var(--dc-border-brand);
+}
+
+.aw-gate-device-on {
+  border-color: var(--dc-border-brand);
+  background: var(--dc-surface-selected);
+}
+
+.aw-gate-device-off {
+  color: var(--dc-text-disabled);
+  cursor: not-allowed;
+}
+
+.aw-gate-devices-add {
+  align-self: flex-start;
 }

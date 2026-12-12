@@ -9,7 +9,10 @@ import { WorkspaceChatCallSlot } from './shell/workspace-chat-call-slot.js';
 import { ExternalPhoneControlPanel } from './external-phone-control-panel.js';
 import { DeviceHubPanel } from './devices/device-hub-panel.js';
 import type { MobileSetup } from './devices/mobile-setup.js';
-import type { DeviceReadiness } from './devices/device-api.js';
+import { deviceReadiness as readinessOf, type DeviceReadiness } from './devices/device-api.js';
+import { preselectDevice, rememberDevice, rememberedDeviceId } from './devices/device-choice.js';
+import { MobileSetupDialog } from './devices/mobile-setup-dialog.js';
+import { useVoiceDevices } from './devices/use-voice-devices.js';
 import type { WorkspacePhoneControlMode } from './external-phone-control.js';
 import {
   WORK_CUSTOMER_QUERY_ID,
@@ -244,6 +247,9 @@ declare global {
 }
 
 const SIZE_KEY = 'dcontact.dphone.size';
+/** #1158 U3: how long the start page waits for an attached D-Phone to register (20 × 1 s) */
+const DEVICE_READY_ATTEMPTS = 20;
+const DEVICE_READY_POLL_MS = 1_000;
 const DTMF_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 
 function formatDuration(totalSeconds: number): string {
@@ -295,6 +301,9 @@ function AgentWorkspace({
   const extensionControl = !embedded && phoneControlMode === 'chrome-extension';
   // #1100 the D-Phone app holds the audio: the Workspace never registers SIP, like the control simulator
   const deviceHubControl = !embedded && phoneControlMode === 'device-hub';
+  // #1158 U3: the v3 shell's start page lists the Agent's D-Phone devices (owner decision 5, ADR-041)
+  const shellV3 = useContext(WorkspaceShellSlot).v3;
+  const gateDevicesMode = deviceHubControl && shellV3;
   const externalControl =
     !embedded && (phoneControlMode === 'external-simulator' || deviceHubControl);
   const { t, i18n } = useTranslation('workspace');
@@ -582,10 +591,11 @@ function AgentWorkspace({
     snapshot?.interaction?.state === 'WRAPUP' ||
     // #1044 a chat in hand (talking or waiting for its result) is work the server keeps the lease for
     chatRooms > 0;
+  // #1158 U3: on the v3 shell the start page also picks the D-Phone device in device-hub mode
   const statusV1 =
     snapshot?.capabilities?.agentStatusV1 === 1 &&
     inShellFrame &&
-    !externalControl &&
+    (!externalControl || gateDevicesMode) &&
     !extensionControl &&
     Boolean(api?.setAgentState);
   useEffect(() => {
@@ -1077,6 +1087,60 @@ function AgentWorkspace({
     });
   }, [disconnectedPhoneLease, heldLeaseId, workInHand]);
   if (heldLeaseId) customerLease.current = heldLeaseId;
+
+  // #1158 U3: the Agent's D-Phone devices for the start page; the attached device sets the readiness too
+  const voiceDevices = useVoiceDevices(
+    api?.voiceDevices,
+    gateDevicesMode && sessionReady,
+    deviceRevision,
+    heldLeaseId,
+  );
+  const deviceItems = voiceDevices.list?.devices;
+  useEffect(() => {
+    if (!deviceItems) return;
+    setDeviceReadiness(readinessOf(deviceItems.find((device) => device.attached)).state);
+  }, [deviceItems]);
+  const [pickedDevice, setPickedDevice] = useState<string>();
+  const [showMobileSetup, setShowMobileSetup] = useState(false);
+  const chosenDevice =
+    pickedDevice && deviceItems?.some((device) => device.deviceId === pickedDevice && device.online)
+      ? pickedDevice
+      : deviceItems
+        ? preselectDevice(deviceItems, rememberedDeviceId())
+        : undefined;
+  const chosenDeviceRef = useRef(chosenDevice);
+  chosenDeviceRef.current = chosenDevice;
+
+  /**
+   * #1158 U3: the lease holds the attached device, so a new lease starts without one — attach the device the
+   * Agent chose, then wait for it to register (it gets the lease's SIP credential after the attach)
+   */
+  async function attachChosenDevice(leaseId: string, waitReady: boolean): Promise<'ok' | 'phone'> {
+    const devices = api?.voiceDevices;
+    const deviceId = chosenDeviceRef.current;
+    if (!gateDevicesMode || !devices) return 'ok';
+    if (!deviceId) return 'phone';
+    try {
+      const current = await voiceDevices.refresh();
+      if (current && current.attachedDeviceId !== deviceId)
+        await devices.attach(leaseId, deviceId, current.attachedDeviceId);
+      rememberDevice(deviceId);
+      if (!waitReady) return 'ok';
+      for (let attempt = 0; attempt < DEVICE_READY_ATTEMPTS; attempt += 1) {
+        const list = await voiceDevices.refresh();
+        const attached = list?.devices.find((device) => device.attached);
+        const readiness = readinessOf(attached).state;
+        setDeviceReadiness(readiness);
+        deviceReadinessRef.current = readiness;
+        if (readiness === 'READY') return 'ok';
+        if (attached && !attached.online) return 'phone';
+        await new Promise((resolve) => setTimeout(resolve, DEVICE_READY_POLL_MS));
+      }
+    } catch {
+      // the failure below says what to fix; the device panel shows the server's reason
+    }
+    return 'phone';
+  }
   const onLeaseChangeRef = useRef(onLeaseChange);
   onLeaseChangeRef.current = onLeaseChange;
   useEffect(() => onLeaseChangeRef.current?.(heldLeaseId), [heldLeaseId]);
@@ -1284,7 +1348,13 @@ function AgentWorkspace({
     if (deviceHubControl) {
       // #1106 the attached D-Phone holds the microphone and the line
       mark('mic', 'done');
-      if (deviceReadinessRef.current !== 'READY') {
+      if (gateDevicesMode) {
+        mark('phone', 'run');
+        if ((await attachChosenDevice(leaseId, true)) !== 'ok') {
+          mark('phone', 'fail');
+          return 'phone';
+        }
+      } else if (deviceReadinessRef.current !== 'READY') {
         mark('phone', 'fail');
         return 'phone';
       }
@@ -1335,6 +1405,8 @@ function AgentWorkspace({
     }
     const leaseId = leaseClient.current?.leaseId();
     if (!leaseId) return 'lease';
+    // #1158 U3: Not Ready keeps the phone — the chosen D-Phone is attached so it rings once the Agent is Ready
+    if (choice.state === 'BREAK') await attachChosenDevice(leaseId, false);
     try {
       await api.setAgentState(leaseId, choice);
     } catch {
@@ -3188,8 +3260,27 @@ function AgentWorkspace({
     </>
   );
 
+  const leasePanelShown = sessionReady && enforced && !leaseHeld && !workInHand;
+  // #1158 U3: on the v3 start page "work is elsewhere" is part of the page, not an overlay over the shell
+  const leaseOnGate = v3 && statusV1 && gate === 'open';
+  const leaseProps = {
+    state: lease.phase === 'disabled' ? ({ phase: 'idle' } as const) : lease,
+    onAcquire: () => {
+      leaderElection.claim();
+      setWorkingTab(true);
+      void leaseClient.current?.acquire();
+    },
+    onTakeover: () => {
+      leaderElection.claim();
+      setWorkingTab(true);
+      void leaseClient.current?.takeover();
+    },
+    onRefresh: () => void leaseClient.current?.refresh(),
+  };
+  const gateLeaseNotice =
+    leasePanelShown && leaseOnGate ? <WorkSessionPanel {...leaseProps} inline /> : undefined;
   const leasePanel =
-    sessionReady && enforced && !leaseHeld && !workInHand ? (
+    leasePanelShown && !leaseOnGate ? (
       <WorkSessionPanel
         state={lease}
         onAcquire={() => {
@@ -3407,6 +3498,15 @@ function AgentWorkspace({
                     onChange={(choice) => void changeStatus(choice)}
                     onAfterWork={(afterWork) => void changeAfterWork(afterWork)}
                   />
+                ) : v3 && statusV1 && gate === 'open' ? (
+                  // #1158 U3: before the start page is done, other pages say work has not started and lead back
+                  <StatusSummary
+                    state="OFFLINE"
+                    label={t('agentStatus.notStarted')}
+                    since={undefined}
+                    actionLabel={t('agentStatus.openStart')}
+                    onOpen={() => navigateWorkspaceRoute({ view: 'agent' })}
+                  />
                 ) : shellSlots.v3 && snapshot ? (
                   // #1158 U2: device hub / external control — availability is set in the readiness panel,
                   // but the bottom of the menu still says where the Agent stands on every page
@@ -3446,6 +3546,19 @@ function AgentWorkspace({
                 const reasonCode = fallbackReason(reasons);
                 if (reasonCode) void enterFromGate({ state: 'BREAK', reasonCode });
               }}
+              devices={
+                gateDevicesMode
+                  ? {
+                      items: deviceItems,
+                      loadFailed: voiceDevices.loadFailed,
+                      selected: chosenDevice,
+                      onSelect: setPickedDevice,
+                      onAddMobile: mobileSetup ? () => setShowMobileSetup(true) : undefined,
+                    }
+                  : undefined
+              }
+              notice={gateLeaseNotice}
+              blocked={v3 && enforced && !leaseHeld}
             />
           ) : (
             <>
@@ -3532,6 +3645,14 @@ function AgentWorkspace({
       <audio ref={remoteAudio} autoPlay className="aw-remote-audio" />
 
       {leasePanel}
+
+      {gateDevicesMode && mobileSetup ? (
+        <MobileSetupDialog
+          setup={mobileSetup}
+          isOpen={showMobileSetup}
+          onOpenChange={setShowMobileSetup}
+        />
+      ) : null}
 
       {!enforced && workingTab === false ? (
         <div className="aw-passive-overlay">

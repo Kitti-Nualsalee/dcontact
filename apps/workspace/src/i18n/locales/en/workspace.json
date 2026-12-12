@@ -431,7 +431,24 @@
         "BREAK": "Not taking calls. Pick a reason; your phone stays connected.",
         "OFFLINE": "No calls and no microphone, for example to finish work or check history."
       },
-      "leadV3": "Choose your status before entering the Workspace. You can change it anytime at the bottom left."
+      "leadV3": "Choose your status before entering the Workspace. You can change it anytime at the bottom left.",
+      "devices": {
+        "legend": "Ringing device",
+        "hint": "Customer calls ring on the D-Phone device you choose",
+        "loading": "Loading devices…",
+        "loadFailed": "Could not load your devices. Retrying every 10 seconds",
+        "empty": "No devices yet. Open the D-Phone app on your computer or phone and sign in with your Workspace account",
+        "pick": "Choose a ringing device before starting",
+        "online": "Online",
+        "offline": "Offline, cannot be chosen",
+        "addMobile": "Add a phone",
+        "kind": {
+          "desktop": "Desktop app",
+          "mobile": "Mobile",
+          "chrome-extension": "Chrome extension",
+          "simulator": "Simulator"
+        }
+      }
     },
     "prep": {
       "lease": "Make this page your work station",
@@ -465,6 +482,10 @@
       "phoneCall": {
         "title": "You're still on a Phone call",
         "fix": "End the call on the Phone page or your D-Phone, then select Ready again."
+      },
+      "device": {
+        "title": "Your ringing device is not ready",
+        "fix": "Check that the D-Phone app on the chosen device is open and has microphone access, or choose another device, then try again"
       }
     },
     "changeFailed": "Couldn't change your status. Try again.",
@@ -480,7 +501,9 @@
     },
     "idleReadyHint": "You are ready. Your next call will appear here and in dphone.",
     "idleHintV3": "Set your status to Ready at the bottom left to start taking calls.",
-    "openReadiness": "Call availability"
+    "openReadiness": "Call availability",
+    "notStarted": "Work not started",
+    "openStart": "Go to start page"
   },
   "case": {
     "open": "Open case",
