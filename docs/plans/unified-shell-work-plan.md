@@ -2,7 +2,7 @@
 
 - **สถานะ:** owner ยืนยันทิศทาง 10 ธันวาคม 2569 (ตัวเลือก ก ทั้งห้าข้อ) และสั่งเริ่ม U0 และ U1 10 ธันวาคม 2569
 - **ความคืบหน้า (12 ธันวาคม 2569):** U0 คือ PR นี้ · U1 เข้า main แล้ว (#1161, #1165, #1167) ขึ้น Solo แล้ว ·
-  U2 เข้า main แล้วหลัง flag `ui.shell.v3` (#1174, #1177, #1181) ยังไม่ขึ้น Solo · U3–U8 ยังไม่เริ่ม แยกเป็น issue ของแต่ละ Use case
+  U2 เข้า main แล้วหลัง flag `ui.shell.v3` (#1174, #1177, #1181) ขึ้น Solo และเปิด flag ให้ tenant demo แล้ว · U3–U8 ยังไม่เริ่ม แยกเป็น issue ของแต่ละ Use case
 - **แบบ:** [unified-shell.md](unified-shell.md) · **Mockup:** [`mockups/proposals/unified-shell.html`](../../mockups/proposals/unified-shell.html)
 - **ฐานโค้ดที่ใช้วางแผน:** `origin/main` 8e74b0ec
 
