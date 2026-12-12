@@ -3,6 +3,11 @@
 - **สถานะ:** Accepted
 - **วันที่:** 2026-08-08
 
+> **อัปเดต (2026-12-13):** [ADR-042](042-flow-runtime-and-automation-participants.md) ขยายข้อ 1 —
+> กล่อง `bot` เสียบผู้ร่วมสนทนาอัตโนมัติได้หลายชนิดผ่านสัญญา `dc.participant.v1` (บอตภายนอก, AI agent, voice bot แบบ SIP)
+> `apps/bot` ของข้อ 2 เป็นชนิด `BUILT_IN` ที่ใช้สัญญาเดียวกัน และทำเป็นสายงานแยกหลังบอตภายนอก ·
+> ผลของกล่องเป็นทางออก `resolved`, `handoff`, `failed`, `timeout` · ข้อ 2–7 คงเดิม
+
 ## บริบท
 
 [flow-engine.md](../flow-engine.md) มี node `bot` อยู่แล้วแต่เป็นเพียง hook ไปหาระบบภายนอก —
