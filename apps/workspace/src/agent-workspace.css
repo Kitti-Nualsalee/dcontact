@@ -230,12 +230,15 @@
 }
 
 /* ── work list ── */
+/*
+ * the side panes keep the width the user dragged to while there is room; when the menu and both panes
+ * do not fit, they give way down to their minimum before the current work does (.aw-v3-main min-width)
+ */
 .aw-v3-list {
   display: flex;
-  flex: none;
-  width: var(--aw-pane-width);
+  flex: 0 1 var(--aw-pane-width);
   flex-direction: column;
-  min-width: 0;
+  min-width: var(--aw-pane-min, 0);
   background: var(--dc-surface-raised);
 }
 
@@ -345,7 +348,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  min-width: 0;
+  min-width: 22.5rem;
   min-height: 0;
 }
 
@@ -508,10 +511,9 @@
 /* ── right work panel ── */
 .aw-v3-inspector {
   display: flex;
-  flex: none;
-  width: var(--aw-pane-width);
+  flex: 0 1 var(--aw-pane-width);
   flex-direction: column;
-  min-width: 0;
+  min-width: var(--aw-pane-min, 0);
   min-height: 0;
 }
 
@@ -629,7 +631,12 @@
 
   .aw-v3-list,
   .aw-v3-inspector {
+    flex: none;
     width: auto;
+  }
+
+  .aw-v3-main {
+    min-width: 0;
   }
 
   .aw-v3-list {
