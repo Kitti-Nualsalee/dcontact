@@ -42,7 +42,9 @@ LANGUAGE plpgsql AS $$
 DECLARE
   owner text;
 BEGIN
-  SELECT tenant_domain INTO owner FROM trunk WHERE id = NEW.trunk_id;
+  -- FOR SHARE waits for (and then sees) a concurrent owner change of the trunk, so two writers cannot
+  -- together bind a number to a trunk of another tenant (#1194 review)
+  SELECT tenant_domain INTO owner FROM trunk WHERE id = NEW.trunk_id FOR SHARE;
   IF owner IS NOT NULL AND owner <> NEW.tenant_domain THEN
     RAISE EXCEPTION 'number % belongs to %, but trunk % belongs to %',
       NEW.e164, NEW.tenant_domain, NEW.trunk_id, owner;
@@ -120,6 +122,10 @@ DECLARE
   key_name text := TG_ARGV[0];
   row_key text;
 BEGIN
+  -- only the edge tables themselves may write audit rows, not a temporary table of the same name
+  IF TG_TABLE_SCHEMA <> 'public' OR TG_TABLE_NAME NOT IN ('tenant_edge', 'trunk', 'number') THEN
+    RAISE EXCEPTION 'edge_audit is only for the voice edge tables';
+  END IF;
   IF TG_OP = 'DELETE' THEN
     row_key := to_jsonb(OLD) ->> key_name;
   ELSE
@@ -138,6 +144,7 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+REVOKE EXECUTE ON FUNCTION edge_audit() FROM PUBLIC;
 DO $$
 DECLARE
   item record;

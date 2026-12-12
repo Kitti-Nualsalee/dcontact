@@ -104,6 +104,22 @@ export const CHANGE_ACTION_LABELS: Record<VoiceEdgeChange['action'], MessageKey>
   delete: 'voiceEdge.changes.action.delete',
 };
 
+export const CHANGE_FIELD_LABELS = {
+  tenant_domain: 'voiceEdge.changes.field.tenant_domain',
+  max_channels: 'voiceEdge.changes.field.max_channels',
+  enabled: 'voiceEdge.changes.field.enabled',
+  id: 'voiceEdge.changes.field.id',
+  name: 'voiceEdge.changes.field.name',
+  provider: 'voiceEdge.changes.field.provider',
+  source_ip: 'voiceEdge.changes.field.source_ip',
+  host: 'voiceEdge.changes.field.host',
+  port: 'voiceEdge.changes.field.port',
+  transport: 'voiceEdge.changes.field.transport',
+  e164: 'voiceEdge.changes.field.e164',
+  trunk_id: 'voiceEdge.changes.field.trunk_id',
+  route_to: 'voiceEdge.changes.field.route_to',
+} as const satisfies Record<string, MessageKey>;
+
 const reasonError = (reason: string): MessageKey | undefined =>
   reason.trim().length < 3 || reason.trim().length > 500 ? 'voiceEdge.invalid.reason' : undefined;
 

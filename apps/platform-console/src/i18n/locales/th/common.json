@@ -399,7 +399,7 @@
   },
   "voiceEdge": {
     "title": "Trunk และเบอร์",
-    "subtitle": "Trunk ของแต่ละ provider, เบอร์ที่ผูกกับ tenant และเพดานสายพร้อมกัน ที่ขอบ SIP (Kamailio) อ่านทุกสาย บันทึกแล้วมีผลกับสายถัดไปทันที",
+    "subtitle": "Trunk ของแต่ละ provider เบอร์ที่ผูกกับ tenant และเพดานสายพร้อมกัน ขอบ SIP (Kamailio) อ่านค่าเหล่านี้ทุกสาย บันทึกแล้วมีผลกับสายถัดไปทันที",
     "loading": "กำลังโหลด trunk และเบอร์…",
     "notConfigured": "Platform API นี้ยังไม่ได้เชื่อมฐาน voice edge (ตั้ง PLATFORM_VOICE_EDGE_DATABASE_URL) จึงจัดการ trunk และเบอร์ไม่ได้",
     "readOnly": "คุณดูได้อย่างเดียว การเพิ่มหรือแก้ trunk และเบอร์ทำได้เฉพาะ platform operator",
@@ -416,8 +416,7 @@
     "saving": "กำลังบันทึก…",
     "cancel": "ยกเลิก",
     "remove": "ลบ…",
-    "removeNow": "ยืนยันลบ",
-    "removeConfirm": "ลบแล้วกู้คืนไม่ได้ ประวัติยังเก็บไว้ กดยืนยันลบอีกครั้งเพื่อลบ (ใช้เหตุผลในช่องด้านบน)",
+    "removeConfirm": "ลบแล้วกู้คืนไม่ได้ ประวัติการเปลี่ยนแปลงยังเก็บไว้ ระบบใช้เหตุผลที่กรอกในแผงแก้ไข",
     "route": {
       "DIRECT_QUEUE": "คิวตรง",
       "IVR": "IVR",
@@ -427,7 +426,7 @@
     },
     "tenants": {
       "title": "Tenant ที่ขอบ SIP",
-      "hint": "tenant ต้องอยู่ในรายการนี้ก่อนจึงจะมี trunk หรือเบอร์ได้ ปิดแล้วสายเข้าและสายออกของ tenant นั้นถูกปฏิเสธทั้งหมด",
+      "hint": "Tenant ต้องอยู่ในรายการนี้ก่อนจึงจะมี trunk หรือเบอร์ได้ ปิดแล้วสายเข้าและสายออกของ tenant นั้นถูกปฏิเสธทั้งหมด",
       "empty": "ยังไม่มี tenant ที่ขอบ SIP",
       "add": "เพิ่ม tenant",
       "addTitle": "เพิ่ม tenant ที่ขอบ SIP",
@@ -438,7 +437,7 @@
       "maxChannels": "สายพร้อมกันสูงสุด",
       "maxChannelsHint": "รวมสายเข้าและสายออก เกินแล้ว Kamailio ตอบ 503 กับสายใหม่ของ tenant นี้เท่านั้น (1–10000)",
       "enabled": "รับและส่งสายของ tenant นี้",
-      "noneAvailable": "tenant ที่พร้อมใช้งานทุกรายอยู่ที่ขอบ SIP แล้ว",
+      "noneAvailable": "Tenant ที่พร้อมใช้งานทุกรายอยู่ที่ขอบ SIP แล้ว",
       "unknown": "ไม่พบ tenant ในระบบ",
       "saved": "บันทึก tenant ที่ขอบ SIP แล้ว"
     },
@@ -458,7 +457,9 @@
       "shared": "Trunk กลาง (ใช้ร่วมหลาย tenant)",
       "saved": "บันทึก trunk {{name}} แล้ว",
       "removed": "ลบ trunk {{name}} แล้ว",
-      "removeHint": "ลบได้เมื่อปิด trunk และไม่มีเบอร์เหลือ"
+      "removeHint": "ลบได้เมื่อปิด trunk และไม่มีเบอร์เหลือ",
+      "removeTitle": "ลบ trunk {{name}} ถาวร?",
+      "removeNow": "ลบ trunk"
     },
     "trunkForm": {
       "id": "รหัส trunk",
@@ -495,13 +496,18 @@
       "saved": "บันทึกเบอร์ {{number}} แล้ว",
       "removed": "ลบเบอร์ {{number}} แล้ว",
       "removeHint": "ลบได้เมื่อปิดเบอร์แล้ว",
-      "needsSetup": "ต้องมี tenant ที่ขอบ SIP และ trunk อย่างน้อยหนึ่งรายการก่อนเพิ่มเบอร์"
+      "needsSetup": "ต้องมี tenant ที่ขอบ SIP และ trunk อย่างน้อยหนึ่งรายการก่อนเพิ่มเบอร์",
+      "showing": "แสดง {{from}}–{{to}} จาก {{total}} เบอร์",
+      "previous": "ก่อนหน้า",
+      "next": "ถัดไป",
+      "removeTitle": "ลบเบอร์ {{number}} ถาวร?",
+      "removeNow": "ลบเบอร์"
     },
     "numberForm": {
       "e164": "เบอร์",
       "e164Hint": "ตัวเลข 3–20 หลัก ขึ้นต้นด้วย + ได้ เว้นวรรคหรือขีดได้ เปลี่ยนภายหลังไม่ได้",
       "tenant": "Tenant",
-      "tenantHint": "tenant ที่เป็นเจ้าของเบอร์",
+      "tenantHint": "Tenant ที่เป็นเจ้าของเบอร์",
       "trunk": "Trunk",
       "trunkHint": "แสดงเฉพาะ trunk กลางและ trunk ของ tenant นี้",
       "route": "ปลายทาง",
@@ -528,8 +534,23 @@
       },
       "action": {
         "create": "เพิ่ม",
-        "update": "แก้",
+        "update": "แก้ไข",
         "delete": "ลบ"
+      },
+      "field": {
+        "tenant_domain": "tenant",
+        "max_channels": "เพดานสาย",
+        "enabled": "สถานะ",
+        "id": "รหัส",
+        "name": "ชื่อ",
+        "provider": "provider",
+        "source_ip": "IP ต้นทาง",
+        "host": "ปลายทาง",
+        "port": "พอร์ต",
+        "transport": "transport",
+        "e164": "เบอร์",
+        "trunk_id": "trunk",
+        "route_to": "ปลายทางในระบบ"
       }
     },
     "invalid": {
@@ -552,7 +573,7 @@
       "idTaken": "มี trunk รหัสนี้แล้ว",
       "sourceIpTaken": "IP นี้เป็นของ trunk อื่นแล้ว",
       "e164Taken": "มีเบอร์นี้แล้ว",
-      "tenantNotOnEdge": "tenant นี้ยังไม่อยู่ที่ขอบ SIP เพิ่ม tenant ก่อน",
+      "tenantNotOnEdge": "Tenant นี้ยังไม่อยู่ที่ขอบ SIP เพิ่ม tenant ก่อน",
       "otherTenantNumbers": "trunk นี้มีเบอร์ของ tenant อื่น ย้ายเบอร์ออกก่อนจึงจะกำหนดเป็นของ tenant นี้ได้",
       "mustBeOff": "ปิดก่อนจึงจะลบได้",
       "hasNumbers": "ย้ายหรือลบเบอร์ของ trunk นี้ก่อน"

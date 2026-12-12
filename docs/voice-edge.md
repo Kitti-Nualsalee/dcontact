@@ -57,6 +57,8 @@ Platform API เขียนฐาน voice edge ด้วย role `voice_edge_p
 - trigger ใน [schema.sql](../infra/voice-edge/schema.sql) เพิ่ม revision และเขียน `edge_change` ทุกการเปลี่ยน role ของ Platform API เขียน audit เองไม่ได้
 - การแก้ด้วย SQL ยังทำได้และถูกบันทึกเป็นชื่อ role กับเหตุผล `sql` ตั้ง `voice_edge.actor`/`voice_edge.reason` ด้วย `set_config(..., true)` ใน transaction เพื่อบันทึกชื่อจริง
 - `tenant_domain` ต้องตรงกับ `Tenant.sipDomain` ของแอป หน้าจอเลือก tenant จากแอปให้
+- trigger ของเบอร์อ่าน trunk ด้วย `FOR SHARE` จึงเปลี่ยนเจ้าของ trunk พร้อมกับเพิ่มเบอร์ของ tenant อื่นไม่ได้ และ `edge_audit` ใช้ได้เฉพาะสามตารางนี้ (role อื่นผูกกับตารางชั่วคราวเพื่อปลอม audit ไม่ได้)
+- `solo-uat.sh data` และ `sim-carrier` ยัง upsert แถว seed (`dcontact.local`, `lan-sim`, `sim-carrier`) กลับเป็นค่าเดิม ถ้าแก้แถวเหล่านี้ผ่าน Console ค่าจะถูกทับในการ deploy รอบถัดไป (audit บันทึกเป็น `postgres`/`sql`)
 
 ตัวอย่าง SQL เดิม (ยังใช้ได้ เช่นใน `solo-uat.sh`):
 

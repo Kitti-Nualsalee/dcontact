@@ -8,6 +8,8 @@
  * - the actor and the reason go into transaction settings that the audit trigger writes to `edge_change`
  * - Kamailio reads every call without a cache, so a saved change applies to the next call
  */
+import { isIP } from 'node:net';
+
 import { Prisma, type PrismaClient } from '@d-contact/db';
 import { PlatformProvisioningError } from '@d-contact/shared';
 
@@ -137,8 +139,6 @@ const hostPattern = /^[A-Za-z0-9.:-]{1,253}$/;
 const e164Pattern = /^\+?[0-9]{3,20}$/;
 const ipv4 =
   /^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$/;
-// IPv6 is left to PostgreSQL's inet parser; this only keeps the value to the characters an address can have
-const ipv6Shape = /^[0-9A-Fa-f:.]{2,45}$/;
 
 const fail = (errors: Record<string, string>) => {
   if (Object.keys(errors).length > 0)
@@ -231,8 +231,8 @@ export function voiceEdgeTrunkInput(body: Record<string, unknown>): VoiceEdgeTru
     else tenantId = body.tenantId;
   }
   const sourceIp = typeof body.sourceIp === 'string' ? body.sourceIp.trim() : '';
-  if (!ipv4.test(sourceIp) && !(sourceIp.includes(':') && ipv6Shape.test(sourceIp)))
-    errors.sourceIp = 'INVALID';
+  // node:net accepts the same IPv4/IPv6 forms PostgreSQL inet does (no zone ids, no CIDR suffix)
+  if (!ipv4.test(sourceIp) && isIP(sourceIp) !== 6) errors.sourceIp = 'INVALID';
   const host = typeof body.host === 'string' ? body.host.trim() : '';
   if (!hostPattern.test(host)) errors.host = 'INVALID';
   const port = body.port;

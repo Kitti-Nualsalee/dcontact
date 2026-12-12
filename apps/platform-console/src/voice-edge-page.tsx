@@ -5,7 +5,7 @@
  *   change applies to the next call
  * - an inline editor opens above the tables (no modal); after saving or cancelling, focus goes back to the button
  *   that opened it
- * - a row is removed only after it is turned off (the server enforces the same rule)
+ * - a row is removed only after it is turned off (the server enforces the same rule), and a dialog names it first
  * - an auditor sees everything read-only
  */
 import {
@@ -23,6 +23,7 @@ import {
   Cell,
   Checkbox,
   Column,
+  Dialog,
   Row,
   SearchField,
   Select,
@@ -39,6 +40,7 @@ import { usePlatformText } from './use-platform-text.js';
 import {
   CHANGE_ACTION_LABELS,
   CHANGE_ENTITY_LABELS,
+  CHANGE_FIELD_LABELS,
   EMPTY_NUMBER,
   EMPTY_TRUNK,
   ROUTE_KIND_LABELS,
@@ -132,18 +134,6 @@ export function VoiceEdgePage({ api, canMutate }: { api: PlatformApi; canMutate:
   const actions = canMutate ? (
     <>
       <Button
-        id="voice-edge-add-tenant"
-        onPress={() => open({ kind: 'tenant', opener: 'voice-edge-add-tenant' })}
-      >
-        {t('voiceEdge.tenants.add')}
-      </Button>
-      <Button
-        id="voice-edge-add-trunk"
-        onPress={() => open({ kind: 'trunk', opener: 'voice-edge-add-trunk' })}
-      >
-        {t('voiceEdge.trunks.add')}
-      </Button>
-      <Button
         id="voice-edge-add-number"
         variant="primary"
         onPress={() => open({ kind: 'number', opener: 'voice-edge-add-number' })}
@@ -218,9 +208,9 @@ export function VoiceEdgePage({ api, canMutate }: { api: PlatformApi; canMutate:
         ) : null}
       </StaleContext.Provider>
 
+      <TenantTable overview={overview} canMutate={canMutate} onEdit={open} />
       <TrunkTable overview={overview} canMutate={canMutate} onEdit={open} />
       <NumberTable overview={overview} canMutate={canMutate} onEdit={open} />
-      <TenantTable overview={overview} canMutate={canMutate} onEdit={open} />
       <ChangeTable overview={overview} />
     </PageHeading>
   );
@@ -249,9 +239,19 @@ function TrunkTable({
   const { t } = usePlatformText();
   return (
     <div className="card">
-      <div className="pad">
-        <h2>{t('voiceEdge.trunks.title')}</h2>
-        <p className="muted small">{t('voiceEdge.trunks.hint')}</p>
+      <div className="card-head">
+        <div>
+          <h2>{t('voiceEdge.trunks.title')}</h2>
+          <p className="muted small">{t('voiceEdge.trunks.hint')}</p>
+        </div>
+        {canMutate ? (
+          <Button
+            id="voice-edge-add-trunk"
+            onPress={() => onEdit({ kind: 'trunk', opener: 'voice-edge-add-trunk' })}
+          >
+            {t('voiceEdge.trunks.add')}
+          </Button>
+        ) : null}
       </div>
       {overview.trunks.length === 0 ? (
         <p className="muted pad">{t('voiceEdge.trunks.empty')}</p>
@@ -319,6 +319,14 @@ function TrunkTable({
   );
 }
 
+const NUMBER_PAGE_SIZE = 50;
+
+/** database column names in the change history are shown with their labels; an unknown column keeps its name */
+function changeFieldLabel(field: string, t: (key: MessageKey) => string) {
+  const key = (CHANGE_FIELD_LABELS as Record<string, MessageKey | undefined>)[field];
+  return key ? t(key) : field;
+}
+
 function NumberTable({
   overview,
   canMutate,
@@ -343,6 +351,10 @@ function NumberTable({
           (number.tenant?.tenantSlug.includes(needle) ?? false)),
     );
   }, [overview.numbers, query, trunkId]);
+  const [page, setPage] = useState(0);
+  const pages = Math.max(1, Math.ceil(rows.length / NUMBER_PAGE_SIZE));
+  const current = Math.min(page, pages - 1);
+  const shown = rows.slice(current * NUMBER_PAGE_SIZE, (current + 1) * NUMBER_PAGE_SIZE);
   return (
     <div className="card">
       <div className="pad">
@@ -352,13 +364,19 @@ function NumberTable({
           <SearchField
             label={t('voiceEdge.numbers.search')}
             value={query}
-            onChange={setQuery}
+            onChange={(value) => {
+              setQuery(value);
+              setPage(0);
+            }}
             autoComplete="off"
           />
           <Select
             label={t('voiceEdge.numbers.trunkFilter')}
             selectedKey={trunkId}
-            onSelectionChange={(key) => setTrunkId(String(key ?? 'all'))}
+            onSelectionChange={(key) => {
+              setTrunkId(String(key ?? 'all'));
+              setPage(0);
+            }}
             options={[
               { id: 'all', label: t('voiceEdge.numbers.allTrunks') },
               ...overview.trunks.map((trunk) => ({
@@ -386,7 +404,7 @@ function NumberTable({
             <Column id="action">{t('voiceEdge.actions')}</Column>
           </TableHeader>
           <TableBody>
-            {rows.map((number) => (
+            {shown.map((number) => (
               <Row key={number.e164} id={number.e164}>
                 <Cell>
                   <span className="number">{number.e164}</span>
@@ -429,6 +447,35 @@ function NumberTable({
           </TableBody>
         </Table>
       )}
+      {rows.length > 0 ? (
+        <div className="pad table-foot">
+          <p className="muted small" role="status">
+            {t('voiceEdge.numbers.showing', {
+              from: current * NUMBER_PAGE_SIZE + 1,
+              to: current * NUMBER_PAGE_SIZE + shown.length,
+              total: rows.length,
+            })}
+          </p>
+          {pages > 1 ? (
+            <div className="actions">
+              <Button
+                variant="ghost"
+                isDisabled={current === 0}
+                onPress={() => setPage(current - 1)}
+              >
+                {t('voiceEdge.numbers.previous')}
+              </Button>
+              <Button
+                variant="ghost"
+                isDisabled={current >= pages - 1}
+                onPress={() => setPage(current + 1)}
+              >
+                {t('voiceEdge.numbers.next')}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -445,9 +492,19 @@ function TenantTable({
   const { t } = usePlatformText();
   return (
     <div className="card">
-      <div className="pad">
-        <h2>{t('voiceEdge.tenants.title')}</h2>
-        <p className="muted small">{t('voiceEdge.tenants.hint')}</p>
+      <div className="card-head">
+        <div>
+          <h2>{t('voiceEdge.tenants.title')}</h2>
+          <p className="muted small">{t('voiceEdge.tenants.hint')}</p>
+        </div>
+        {canMutate ? (
+          <Button
+            id="voice-edge-add-tenant"
+            onPress={() => onEdit({ kind: 'tenant', opener: 'voice-edge-add-tenant' })}
+          >
+            {t('voiceEdge.tenants.add')}
+          </Button>
+        ) : null}
       </div>
       {overview.tenants.length === 0 ? (
         <p className="muted pad">{t('voiceEdge.tenants.empty')}</p>
@@ -525,13 +582,15 @@ function ChangeTable({ overview }: { overview: VoiceEdgeOverview }) {
           <TableBody>
             {overview.recentChanges.map((change) => (
               <Row key={change.id} id={change.id}>
-                <Cell>{formatTime(change.occurredAt)}</Cell>
+                <Cell>
+                  <span className="number">{formatTime(change.occurredAt)}</span>
+                </Cell>
                 <Cell>
                   {t(CHANGE_ACTION_LABELS[change.action])} {t(CHANGE_ENTITY_LABELS[change.entity])}{' '}
                   <span className="code">{change.entityKey}</span>
                 </Cell>
                 <Cell>
-                  <span className="code small">{change.changedFields.join(', ')}</span>
+                  {change.changedFields.map((field) => changeFieldLabel(field, t)).join(', ')}
                 </Cell>
                 <Cell>
                   <span className="truncate" title={change.actor}>
@@ -626,6 +685,15 @@ function EditorCard({
   );
 }
 
+function ReadOnlyValue({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="readonly-value">
+      <span className="small muted">{label}</span>
+      <span className="code">{value}</span>
+    </div>
+  );
+}
+
 function ReasonField({
   id,
   value,
@@ -665,21 +733,50 @@ function EditorActions({
 }: {
   saving: boolean;
   onCancel: () => void;
-  removal?: { allowed: boolean; hint: MessageKey; onRemove: () => void; confirming: boolean };
+  removal?: {
+    allowed: boolean;
+    hint: MessageKey;
+    title: string;
+    confirmLabel: string;
+    onRemove: () => void;
+  };
 }) {
   const { t } = usePlatformText();
+  const [asking, setAsking] = useState(false);
   return (
     <>
       {removal && !removal.allowed ? <p className="muted small">{t(removal.hint)}</p> : null}
-      {removal?.confirming ? (
-        <p role="alert" className="callout warning">
-          {t('voiceEdge.removeConfirm')}
-        </p>
+      {removal ? (
+        <Dialog
+          isOpen={asking}
+          onOpenChange={setAsking}
+          title={removal.title}
+          role="alertdialog"
+          describedBy="voice-edge-remove-body"
+          footer={(closeDialog) => (
+            <>
+              <Button autoFocus onPress={closeDialog}>
+                {t('voiceEdge.cancel')}
+              </Button>
+              <Button
+                variant="danger"
+                onPress={() => {
+                  closeDialog();
+                  removal.onRemove();
+                }}
+              >
+                {removal.confirmLabel}
+              </Button>
+            </>
+          )}
+        >
+          <p id="voice-edge-remove-body">{t('voiceEdge.removeConfirm')}</p>
+        </Dialog>
       ) : null}
       <div className="actions end">
         {removal?.allowed ? (
-          <Button variant="danger" isDisabled={saving} onPress={removal.onRemove}>
-            {removal.confirming ? t('voiceEdge.removeNow') : t('voiceEdge.remove')}
+          <Button variant="danger" isDisabled={saving} onPress={() => setAsking(true)}>
+            {t('voiceEdge.remove')}
           </Button>
         ) : null}
         <Button variant="ghost" isDisabled={saving} onPress={onCancel}>
@@ -726,7 +823,7 @@ function TenantEditor({
       focusKey={tenant?.sipDomain ?? 'new-tenant'}
     >
       <form
-        className="outbound-form"
+        className="editor-grid"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
@@ -739,9 +836,7 @@ function TenantEditor({
         }}
       >
         {tenant ? (
-          <p>
-            <span className="code">{tenant.sipDomain}</span>
-          </p>
+          <ReadOnlyValue label={t('voiceEdge.tenants.sipDomain')} value={tenant.sipDomain} />
         ) : overview.availableTenants.length === 0 ? (
           <p className="callout info">{t('voiceEdge.tenants.noneAvailable')}</p>
         ) : (
@@ -751,6 +846,7 @@ function TenantEditor({
             description={t('voiceEdge.tenants.tenantHint')}
             selectedKey={draft.tenantId || null}
             onSelectionChange={(key) => change('tenantId', String(key ?? ''))}
+            isDisabled={saving}
             validationBehavior="aria"
             isRequired
             isInvalid={!!errors.tenantId}
@@ -776,22 +872,28 @@ function TenantEditor({
           isInvalid={!!errors.maxChannels}
           errorMessage={errors.maxChannels ? t(errors.maxChannels) : undefined}
         />
-        <Checkbox
-          isSelected={draft.enabled}
-          onChange={(value) => change('enabled', value)}
-          isDisabled={saving}
-        >
-          {t('voiceEdge.tenants.enabled')}
-        </Checkbox>
-        <ReasonField
-          id={TENANT_FIELDS.reason}
-          value={draft.reason}
-          onChange={(value) => change('reason', value)}
-          error={errors.reason}
-          disabled={saving}
-        />
-        {saveError ? <ErrorAlert error={saveError} /> : null}
-        <EditorActions saving={saving} onCancel={onCancel} />
+        <div className="span-all">
+          <Checkbox
+            isSelected={draft.enabled}
+            onChange={(value) => change('enabled', value)}
+            isDisabled={saving}
+          >
+            {t('voiceEdge.tenants.enabled')}
+          </Checkbox>
+        </div>
+        <div className="span-all">
+          <ReasonField
+            id={TENANT_FIELDS.reason}
+            value={draft.reason}
+            onChange={(value) => change('reason', value)}
+            error={errors.reason}
+            disabled={saving}
+          />
+        </div>
+        <div className="span-all">
+          {saveError ? <ErrorAlert error={saveError} /> : null}
+          <EditorActions saving={saving} onCancel={onCancel} />
+        </div>
       </form>
     </EditorCard>
   );
@@ -825,11 +927,9 @@ function TrunkEditor({
 }) {
   const { t } = usePlatformText();
   const [draft, setDraft] = useState<TrunkDraft>(() => (trunk ? trunkDraft(trunk) : EMPTY_TRUNK));
-  const [confirming, setConfirming] = useState(false);
   const { errors, saveError, saving, run, clear } = useEditorSave(TRUNK_FIELDS);
   const change = <K extends keyof TrunkDraft>(field: K, value: TrunkDraft[K]) => {
     setDraft((current) => ({ ...current, [field]: value }));
-    setConfirming(false);
     clear(field);
   };
   const isNew = !trunk;
@@ -881,9 +981,7 @@ function TrunkEditor({
         {isNew ? (
           text('id', { description: t('voiceEdge.trunkForm.idHint'), maxLength: 64 })
         ) : (
-          <p>
-            {t('voiceEdge.trunkForm.id')}: <span className="code">{trunk.id}</span>
-          </p>
+          <ReadOnlyValue label={t('voiceEdge.trunkForm.id')} value={trunk.id} />
         )}
         {text('name', { maxLength: 100 })}
         {text('provider', { description: t('voiceEdge.trunkForm.providerHint'), maxLength: 100 })}
@@ -893,6 +991,7 @@ function TrunkEditor({
           description={t('voiceEdge.trunkForm.ownerHint')}
           selectedKey={draft.tenantId || 'shared'}
           onSelectionChange={(key) => change('tenantId', key === 'shared' ? '' : String(key ?? ''))}
+          isDisabled={saving}
           validationBehavior="aria"
           isInvalid={!!errors.tenantId}
           errorMessage={errors.tenantId ? t(errors.tenantId) : undefined}
@@ -909,6 +1008,7 @@ function TrunkEditor({
           label={t('voiceEdge.trunkForm.transport')}
           selectedKey={draft.transport}
           onSelectionChange={(key) => change('transport', key === 'tcp' ? 'tcp' : 'udp')}
+          isDisabled={saving}
           options={[
             { id: 'udp', label: 'UDP' },
             { id: 'tcp', label: 'TCP' },
@@ -943,9 +1043,9 @@ function TrunkEditor({
                   removal: {
                     allowed: canRemoveTrunk(trunk),
                     hint: 'voiceEdge.trunks.removeHint' as MessageKey,
-                    confirming,
+                    title: t('voiceEdge.trunks.removeTitle', { name: trunk.name }),
+                    confirmLabel: t('voiceEdge.trunks.removeNow'),
                     onRemove: () => {
-                      if (!confirming) return setConfirming(true);
                       void run(
                         draft.reason.trim().length < 3
                           ? { reason: 'voiceEdge.invalid.reason' }
@@ -995,11 +1095,9 @@ function NumberEditor({
   const [draft, setDraft] = useState<NumberDraft>(() =>
     number ? numberDraft(number) : EMPTY_NUMBER,
   );
-  const [confirming, setConfirming] = useState(false);
   const { errors, saveError, saving, run, clear } = useEditorSave(NUMBER_FIELDS);
   const change = <K extends keyof NumberDraft>(field: K, value: NumberDraft[K]) => {
     setDraft((current) => ({ ...current, [field]: value }));
-    setConfirming(false);
     clear(field === 'routeKind' ? 'routeCode' : field);
   };
   const isNew = !number;
@@ -1056,9 +1154,7 @@ function NumberEditor({
             errorMessage={errors.e164 ? t(errors.e164) : undefined}
           />
         ) : (
-          <p>
-            {t('voiceEdge.numberForm.e164')}: <span className="number">{number.e164}</span>
-          </p>
+          <ReadOnlyValue label={t('voiceEdge.numberForm.e164')} value={number.e164} />
         )}
         <Select
           id={NUMBER_FIELDS.tenantId}
@@ -1074,6 +1170,7 @@ function NumberEditor({
             )
               change('trunkId', '');
           }}
+          isDisabled={saving}
           validationBehavior="aria"
           isRequired
           isInvalid={!!errors.tenantId}
@@ -1089,7 +1186,7 @@ function NumberEditor({
           description={t('voiceEdge.numberForm.trunkHint')}
           selectedKey={draft.trunkId || null}
           onSelectionChange={(key) => change('trunkId', String(key ?? ''))}
-          isDisabled={!draft.tenantId}
+          isDisabled={saving || !draft.tenantId}
           validationBehavior="aria"
           isRequired
           isInvalid={!!errors.trunkId}
@@ -1103,6 +1200,7 @@ function NumberEditor({
           label={t('voiceEdge.numberForm.route')}
           description={t('voiceEdge.numberForm.routeHint')}
           selectedKey={draft.routeKind}
+          isDisabled={saving}
           onSelectionChange={(key) =>
             change(
               'routeKind',
@@ -1168,9 +1266,9 @@ function NumberEditor({
                   removal: {
                     allowed: !number.enabled,
                     hint: 'voiceEdge.numbers.removeHint' as MessageKey,
-                    confirming,
+                    title: t('voiceEdge.numbers.removeTitle', { number: number.e164 }),
+                    confirmLabel: t('voiceEdge.numbers.removeNow'),
                     onRemove: () => {
-                      if (!confirming) return setConfirming(true);
                       void run(
                         draft.reason.trim().length < 3
                           ? { reason: 'voiceEdge.invalid.reason' }

@@ -416,8 +416,7 @@
     "saving": "Saving…",
     "cancel": "Cancel",
     "remove": "Remove…",
-    "removeNow": "Confirm removal",
-    "removeConfirm": "Removal cannot be undone; the history is kept. Press Confirm removal to remove it (the reason above is used).",
+    "removeConfirm": "This cannot be undone; the change history is kept. The reason entered in the editor is used.",
     "route": {
       "DIRECT_QUEUE": "Direct queue",
       "IVR": "IVR",
@@ -458,7 +457,9 @@
       "shared": "Shared trunk (several tenants)",
       "saved": "Trunk {{name}} saved",
       "removed": "Trunk {{name}} removed",
-      "removeHint": "A trunk can be removed once it is off and has no numbers"
+      "removeHint": "A trunk can be removed once it is off and has no numbers",
+      "removeTitle": "Remove trunk {{name}} permanently?",
+      "removeNow": "Remove trunk"
     },
     "trunkForm": {
       "id": "Trunk ID",
@@ -495,7 +496,12 @@
       "saved": "Number {{number}} saved",
       "removed": "Number {{number}} removed",
       "removeHint": "A number can be removed once it is off",
-      "needsSetup": "Add a tenant to the SIP edge and at least one trunk before adding numbers"
+      "needsSetup": "Add a tenant to the SIP edge and at least one trunk before adding numbers",
+      "showing": "Showing {{from}}–{{to}} of {{total}} numbers",
+      "previous": "Previous",
+      "next": "Next",
+      "removeTitle": "Remove number {{number}} permanently?",
+      "removeNow": "Remove number"
     },
     "numberForm": {
       "e164": "Number",
@@ -530,6 +536,21 @@
         "create": "Added",
         "update": "Changed",
         "delete": "Removed"
+      },
+      "field": {
+        "tenant_domain": "tenant",
+        "max_channels": "ceiling",
+        "enabled": "status",
+        "id": "ID",
+        "name": "name",
+        "provider": "provider",
+        "source_ip": "source IP",
+        "host": "outbound host",
+        "port": "port",
+        "transport": "transport",
+        "e164": "number",
+        "trunk_id": "trunk",
+        "route_to": "destination"
       }
     },
     "invalid": {

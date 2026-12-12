@@ -123,7 +123,7 @@ h2 {
 .code {
   font-family: var(--dc-font-numeric);
   font-size: var(--dc-text-sm);
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .card {
@@ -457,7 +457,7 @@ legend {
 
 /* #1194 trunks and numbers */
 .editor {
-  border-color: var(--dc-accent-border, var(--dc-border));
+  border-color: var(--dc-border-strong);
 }
 
 .editor-grid {
@@ -476,4 +476,18 @@ legend {
   align-items: end;
   gap: var(--dc-space-5);
   margin-top: var(--dc-space-4);
+}
+
+.readonly-value {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dc-space-2);
+}
+
+.table-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--dc-space-5);
+  border-top: 1px solid var(--dc-border-subtle);
 }

@@ -311,3 +311,49 @@ test('an operator manages trunks, numbers and tenant ceilings with revisions, gu
     /permission denied/,
   );
 });
+
+test('concurrent writers cannot bind a number to a trunk of another tenant, nor forge audit rows', async (t) => {
+  const writerOne = new PrismaClient({ datasources: { db: { url: VOICE_EDGE_DATABASE_URL } } });
+  const writerTwo = new PrismaClient({ datasources: { db: { url: VOICE_EDGE_DATABASE_URL } } });
+  const edgeOwner = new PrismaClient({
+    datasources: { db: { url: VOICE_EDGE_OWNER_DATABASE_URL } },
+  });
+  const run = randomUUID().slice(0, 8);
+  const [domainA, domainB] = [`race-a-${run}.sip.test`, `race-b-${run}.sip.test`];
+  const trunk = `race-${run}`;
+  const e164 = `0299${parseInt(run.slice(0, 6), 16) % 1000000}`;
+  await edgeOwner.$executeRaw`INSERT INTO tenant_edge (tenant_domain, max_channels) VALUES (${domainA}, 2), (${domainB}, 2)`;
+  await edgeOwner.$executeRaw`INSERT INTO trunk (id, name, source_ip, host) VALUES (${trunk}, 'race', ${`198.51.${parseInt(run.slice(0, 2), 16)}.${parseInt(run.slice(2, 4), 16)}`}::inet, 'race.example')`;
+  t.after(async () => {
+    await edgeOwner.$executeRaw`DELETE FROM number WHERE trunk_id = ${trunk}`;
+    await edgeOwner.$executeRaw`DELETE FROM trunk WHERE id = ${trunk}`;
+    await edgeOwner.$executeRaw`DELETE FROM tenant_edge WHERE tenant_domain IN (${domainA}, ${domainB})`;
+    await Promise.all([writerOne.$disconnect(), writerTwo.$disconnect(), edgeOwner.$disconnect()]);
+  });
+
+  // writer one adds a number of tenant A on the shared trunk and holds its transaction open while writer two
+  // hands the trunk to tenant B; only one of them may succeed
+  let ownerChange: Promise<unknown> | undefined;
+  await writerOne.$transaction(async (tx) => {
+    await tx.$executeRaw`INSERT INTO number (e164, tenant_domain, trunk_id, route_to) VALUES (${e164}, ${domainA}, ${trunk}, '2000')`;
+    ownerChange = writerTwo.$executeRaw`UPDATE trunk SET tenant_domain = ${domainB} WHERE id = ${trunk}`;
+    ownerChange.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  });
+  await assert.rejects(ownerChange!, /has numbers of other tenants/);
+  const [row] = await edgeOwner.$queryRaw<{ owner: string | null }[]>`
+    SELECT tenant_domain AS owner FROM trunk WHERE id = ${trunk}`;
+  assert.equal(row!.owner, null);
+
+  // the platform role cannot attach the audit trigger to a table of its own to write made-up audit rows
+  await assert.rejects(
+    writerOne.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('CREATE TEMP TABLE trunk (id text) ON COMMIT DROP');
+      await tx.$executeRawUnsafe(
+        "CREATE TRIGGER forged AFTER INSERT ON pg_temp.trunk FOR EACH ROW EXECUTE FUNCTION public.edge_audit('id')",
+      );
+      await tx.$executeRawUnsafe("INSERT INTO pg_temp.trunk VALUES ('forged')");
+    }),
+    /permission denied|only for the voice edge tables/,
+  );
+});

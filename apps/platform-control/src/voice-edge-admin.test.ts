@@ -90,6 +90,23 @@ test('a trunk needs a name, a provider, an IP, a host, a port and a transport', 
     }).sourceIp,
     '2001:db8::10',
   );
+  for (const sourceIp of ['::::', '1.2.3.4:5', '2001:db8::10/64']) {
+    assert.throws(
+      () =>
+        voiceEdgeTrunkInput({
+          name: 'bad',
+          provider: 'Carrier',
+          sourceIp,
+          host: 'sip.example',
+          port: 5060,
+          transport: 'udp',
+          enabled: true,
+          reason: 'bad address',
+        }),
+      (error: PlatformProvisioningError) => error.fieldErrors?.sourceIp === 'INVALID',
+      sourceIp,
+    );
+  }
 });
 
 test('a number needs a tenant, a trunk, a known route and a reason', () => {
