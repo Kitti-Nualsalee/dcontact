@@ -454,3 +454,26 @@ legend {
 .skeleton-line.short {
   max-width: 16rem;
 }
+
+/* #1194 trunks and numbers */
+.editor {
+  border-color: var(--dc-accent-border, var(--dc-border));
+}
+
+.editor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--dc-space-5);
+}
+
+.editor-grid .span-all {
+  grid-column: 1 / -1;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--dc-space-5);
+  margin-top: var(--dc-space-4);
+}

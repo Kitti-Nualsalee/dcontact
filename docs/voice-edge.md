@@ -42,7 +42,23 @@ FreeSWITCH สั่งสายออกด้วย dial string แบบน�
 
 ## ข้อมูล trunk และเบอร์
 
-รอบนี้ operator ใส่ข้อมูลด้วย SQL ส่วนหน้าจัดการใน Platform Console เป็นงานภายหลัง `tenant_domain` ต้องตรงกับ `Tenant.sipDomain` ของแอป
+ตั้งแต่ #1194 platform operator จัดการผ่านหน้า **Trunk และเบอร์** (`/voice-edge`) ของ Platform Console
+Platform API เขียนฐาน voice edge ด้วย role `voice_edge_platform` ([grant-platform.sql](../infra/voice-edge/grant-platform.sql))
+ผ่าน `PLATFORM_VOICE_EDGE_DATABASE_URL` ถ้าไม่ตั้ง หน้านั้นบอกว่ายังไม่ได้เชื่อม
+
+| ส่วน | ทำอะไรได้ |
+| --- | --- |
+| Tenant ที่ขอบ SIP | เพิ่ม tenant ที่ ACTIVE, ตั้งเพดานสายพร้อมกัน (1–10000), ปิด/เปิดทั้ง tenant |
+| Trunk | เพิ่ม/แก้ชื่อ, provider, เจ้าของ (trunk กลางหรือของ tenant), IP ต้นทาง, ปลายทาง, พอร์ต, UDP/TCP, ปิด/เปิด; ลบได้เมื่อปิดและไม่มีเบอร์ |
+| เบอร์ | เพิ่ม/แก้ tenant, trunk, ปลายทาง (คิวตรง 2000, IVR 2001, คิว managed 2002–2009, สาย Phone 3000–3999), ปิด/เปิด; ลบได้เมื่อปิด |
+| การเปลี่ยนแปลงล่าสุด | 30 รายการล่าสุด: ใคร เมื่อไร เหตุผล และคอลัมน์ที่เปลี่ยน |
+
+- operator เขียนได้ auditor ดูอย่างเดียว ทุกการเขียนต้องมีเหตุผล การแก้และลบต้องส่ง revision ที่เห็น แก้ซ้อนกันถูกปฏิเสธ
+- trigger ใน [schema.sql](../infra/voice-edge/schema.sql) เพิ่ม revision และเขียน `edge_change` ทุกการเปลี่ยน role ของ Platform API เขียน audit เองไม่ได้
+- การแก้ด้วย SQL ยังทำได้และถูกบันทึกเป็นชื่อ role กับเหตุผล `sql` ตั้ง `voice_edge.actor`/`voice_edge.reason` ด้วย `set_config(..., true)` ใน transaction เพื่อบันทึกชื่อจริง
+- `tenant_domain` ต้องตรงกับ `Tenant.sipDomain` ของแอป หน้าจอเลือก tenant จากแอปให้
+
+ตัวอย่าง SQL เดิม (ยังใช้ได้ เช่นใน `solo-uat.sh`):
 
 ```sql
 INSERT INTO tenant_edge (tenant_domain, max_channels) VALUES ('<tenant>.sip.example', 35);
@@ -62,7 +78,7 @@ INSERT INTO number (e164, tenant_domain, trunk_id, route_to)
 bash infra/voice-edge/test/run.sh
 ```
 
-ต้องมี Docker ใช้ network `172.30.50.0/24` และไม่ publish พอร์ตออก host ใส่ `KEEP=1` เพื่อเก็บ stack ไว้ดู log ผลที่ต้องได้คือ `ผ่าน 14 ไม่ผ่าน 0` ครอบคลุม:
+ต้องมี Docker ใช้ network `172.30.50.0/24` และไม่ publish พอร์ตออก host ใส่ `KEEP=1` เพื่อเก็บ stack ไว้ดู log ผลที่ต้องได้คือ `passed 16 failed 0` ครอบคลุม:
 
 - IP ที่ไม่อยู่ในตาราง, เบอร์ของ tenant อื่น และปลายทางที่ไม่ใช่ตัวเลข ถูกปฏิเสธโดยไม่ถึง FreeSWITCH
 - สายเข้าได้ domain ของ tenant ที่ถูกต้องแม้ผู้โทรส่ง header ปลอม
@@ -70,6 +86,7 @@ bash infra/voice-edge/test/run.sh
 - รับสายและวางสายผ่าน Record-Route ของ Kamailio
 - สายออกถึง trunk โดยไม่มี header ภายในหลุด
 - สายออกด้วยเบอร์ของ tenant อื่น หรือไม่ระบุ tenant ถูกปฏิเสธ
+- trunk ที่ role ของ Platform API ปิด ถูกปฏิเสธตั้งแต่สายถัดไป และมี audit พร้อมผู้แก้และเหตุผล (#1194)
 
 กติกาใน config ที่ห้ามหายถูกตรวจแบบ static ใน `pnpm test:freeswitch-config` ซึ่งไม่ต้องใช้ Docker
 

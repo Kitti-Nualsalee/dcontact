@@ -20,3 +20,4 @@ export * from './first-admin-activity.js';
 export * from './platform-tracing.js';
 export * from './tenant-ui-flags.js';
 export * from './tenant-outbound-voice.js';
+export * from './voice-edge-admin.js';

@@ -70,7 +70,7 @@ describe('Keycloak platform identity plane (real boundary)', { concurrency: fals
     // run twice: setup must be idempotent on a realm that is already set up
     await setup.setupKeycloakPlatform();
     const result = await setup.setupKeycloakPlatform();
-    assert.equal(result.users.length, 2);
+    assert.equal(result.users.length, setup.PLATFORM_DEV_USERS.length);
     users = setup.PLATFORM_DEV_USERS;
     login = (await loginModule).platformConsoleLogin;
   });

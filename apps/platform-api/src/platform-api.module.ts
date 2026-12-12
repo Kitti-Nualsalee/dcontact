@@ -25,7 +25,8 @@ import {
   type PlatformServices,
 } from './provisioning.controller.js';
 import type { PlatformAccessTokenVerifier } from './platform-verifier.js';
-import type { PlatformRollout } from '@d-contact/platform-control';
+import type { PlatformRollout, VoiceEdgeAdminService } from '@d-contact/platform-control';
+import { VOICE_EDGE_SERVICE, VoiceEdgeController } from './voice-edge.controller.js';
 
 export interface PlatformApiModuleOptions {
   verifier: PlatformAccessTokenVerifier;
@@ -37,6 +38,8 @@ export interface PlatformApiModuleOptions {
   controllers?: Type[];
   /** A1.6: control plane service (Prisma role `dcontact_platform`) — not passed = no provisioning routes */
   services?: PlatformServices;
+  /** #1194: trunks/numbers on the voice edge database — not passed = no voice edge routes */
+  voiceEdge?: VoiceEdgeAdminService;
 }
 
 @Module({})
@@ -54,6 +57,7 @@ export class PlatformApiModule implements NestModule {
         ...(options.services
           ? [ProvisioningRequestsController, TenantsController, CatalogController]
           : []),
+        ...(options.voiceEdge ? [VoiceEdgeController] : []),
         ...(options.controllers ?? []),
       ],
       providers: [
@@ -62,6 +66,9 @@ export class PlatformApiModule implements NestModule {
         { provide: PLATFORM_CLOCK, useValue: options.clock ?? (() => new Date()) },
         { provide: PLATFORM_ROLLOUT, useValue: options.rollout },
         ...(options.services ? [{ provide: PLATFORM_SERVICES, useValue: options.services }] : []),
+        ...(options.voiceEdge
+          ? [{ provide: VOICE_EDGE_SERVICE, useValue: options.voiceEdge }]
+          : []),
         { provide: APP_GUARD, useClass: PlatformAuthGuard },
         { provide: APP_FILTER, useClass: PlatformErrorFilter },
       ],

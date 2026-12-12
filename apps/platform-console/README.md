@@ -38,3 +38,26 @@ recovery/resend คงเป็น inline region; Escape/ปิดกลับ�
 
 CI ของ platform รัน browser checks และ Docker build ด้วย dependency graph เดียวกับ workspace
 การ deploy และ browser/token acceptance บน UAT 3 VM ยังคงติดตามแยกใน #574
+
+## Trunk และเบอร์ (#1194)
+
+หน้า `/voice-edge` จัดการ trunk ของแต่ละ provider, เบอร์ของ tenant และเพดานสายพร้อมกันบนฐาน voice edge ที่ Kamailio อ่าน
+รายละเอียดกติกาอยู่ใน [docs/voice-edge.md](../../docs/voice-edge.md) หน้าแก้ไขเปิดเป็นแผงในหน้าเดียวกัน ไม่ใช้ modal
+
+### ลองบน dev stack
+
+1. สร้างฐาน voice edge แยก แล้วใส่ schema และ role (รหัสผ่านใช้เฉพาะ dev)
+
+   ```bash
+   docker exec -i d-contact-dev-postgres-1 psql -U dcontact -d postgres -c "CREATE DATABASE dcontact_voice_edge_dev"
+   docker exec -i d-contact-dev-postgres-1 psql -U dcontact -d dcontact_voice_edge_dev < infra/voice-edge/schema.sql
+   docker exec -i d-contact-dev-postgres-1 psql -U dcontact -d dcontact_voice_edge_dev -v platform_password=voice_edge_platform < infra/voice-edge/grant-platform.sql
+   ```
+
+2. `pnpm infra:identity:platform` สร้าง user ทดสอบ `trunk-operator@platform.local` (platform operator)
+   `node scripts/platform-dev-otp.mjs` แสดงรหัสผ่าน, OTP ปัจจุบัน และ setup key สำหรับแอป Authenticator
+3. Platform API: ตั้ง `PLATFORM_VOICE_EDGE_DATABASE_URL=postgresql://voice_edge_platform:voice_edge_platform@localhost:5434/dcontact_voice_edge_dev`
+   พร้อม env เดิม (`PLATFORM_OIDC_ISSUER`, `PLATFORM_DATABASE_URL`, `PLATFORM_SIP_BASE_DOMAIN`, `PLATFORM_PROVISIONING_ENABLED=true`
+   และ `PLATFORM_OPERATOR_ALLOWLIST` เป็น Keycloak subject ของ user ทดสอบ) แล้ว `pnpm --filter @d-contact/platform-api dev`
+4. Console: `VITE_KC_ISSUER=http://localhost:8081/realms/dcontact VITE_PLATFORM_API_URL=http://localhost:3010 pnpm --filter @d-contact/platform-console dev`
+   เปิด http://localhost:5180 แล้วเลือก **Trunk และเบอร์**

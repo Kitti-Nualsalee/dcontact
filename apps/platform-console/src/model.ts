@@ -485,12 +485,15 @@ export type Route =
   | { name: 'list' }
   | { name: 'new' }
   | { name: 'request'; requestId: string }
-  | { name: 'outboundVoice'; tenantId: string };
+  | { name: 'outboundVoice'; tenantId: string }
+  /** #1194 */
+  | { name: 'voiceEdge' };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function parseRoute(pathname: string): Route {
   if (pathname === '/new') return { name: 'new' };
+  if (pathname === '/voice-edge') return { name: 'voiceEdge' };
   const match = /^\/requests\/([^/]+)$/.exec(pathname);
   if (match && UUID.test(match[1]!)) return { name: 'request', requestId: match[1]! };
   const outbound = /^\/tenants\/([^/]+)\/outbound-voice$/.exec(pathname);
@@ -500,6 +503,7 @@ export function parseRoute(pathname: string): Route {
 
 export function routePath(route: Route): string {
   if (route.name === 'new') return '/new';
+  if (route.name === 'voiceEdge') return '/voice-edge';
   if (route.name === 'request') return `/requests/${route.requestId}`;
   if (route.name === 'outboundVoice') return `/tenants/${route.tenantId}/outbound-voice`;
   return '/';

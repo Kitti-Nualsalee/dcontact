@@ -38,6 +38,8 @@ import { usePlatformText } from './use-platform-text.js';
 import { PlatformApiError, type PlatformApi } from './api.js';
 import { PlatformAuthScreen } from './auth-screen.js';
 import { PlatformHeader } from './platform-header.js';
+import { asEnvelope, Chip, ErrorAlert, NavigationContext, PageHeading } from './shared-ui.js';
+import { VoiceEdgePage } from './voice-edge-page.js';
 import {
   outboundVoiceBody,
   outboundVoiceDraft,
@@ -88,14 +90,6 @@ import {
 } from './model.js';
 
 type Navigate = (route: Route) => void;
-
-/** counts in-app page changes — the first page does not move focus (so the first Tab hits the skip link) */
-const NavigationContext = createContext(0);
-
-function asEnvelope(error: unknown): ErrorEnvelope {
-  if (error instanceof PlatformApiError) return error.envelope;
-  return { status: 0, code: 'NETWORK', title: 'network', correlationId: null, retryable: true };
-}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -180,6 +174,8 @@ export function PlatformConsoleApp({
                 </p>
               </PageHeading>
             )
+          ) : route.name === 'voiceEdge' ? (
+            <VoiceEdgePage api={api} canMutate={mutate} />
           ) : route.name === 'outboundVoice' ? (
             <OutboundVoicePage
               key={route.tenantId}
@@ -205,51 +201,6 @@ export function PlatformConsoleApp({
   );
 }
 
-/** page heading — receives focus every time a page opens, so screen readers know the page changed */
-function PageHeading({
-  title,
-  subtitle,
-  actions,
-  children,
-  focusKey,
-}: {
-  title: string;
-  subtitle?: string;
-  focusKey?: string;
-  actions?: ReactNode;
-  children?: ReactNode;
-}) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  const navigations = useContext(NavigationContext);
-  const previousFocusKey = useRef(focusKey);
-  useEffect(() => {
-    if (navigations > 0 || previousFocusKey.current !== focusKey) heading.current?.focus();
-    previousFocusKey.current = focusKey;
-  }, [focusKey, navigations]);
-  return (
-    <section className="page">
-      <div className="page-head">
-        <div>
-          <h1 ref={heading} tabIndex={-1}>
-            {title}
-          </h1>
-          {subtitle ? <p className="muted">{subtitle}</p> : null}
-        </div>
-        {actions ? <div className="actions">{actions}</div> : null}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Chip({ tone, children }: { tone: Tone; children: ReactNode }) {
-  return (
-    <Badge tone={tone === 'danger' ? 'critical' : tone === 'warning' ? 'attention' : tone}>
-      {children}
-    </Badge>
-  );
-}
-
 function StatusChip({ status }: { status: RequestStatus }) {
   const { t } = usePlatformText();
 
@@ -259,27 +210,6 @@ function StatusChip({ status }: { status: RequestStatus }) {
       {t(presentation.label)}{' '}
       {Object.hasOwn(STATUS_LABELS, status) ? <span className="code">({status})</span> : null}
     </Chip>
-  );
-}
-
-function ErrorAlert({ error, onRetry }: { error: ErrorEnvelope; onRetry?: () => void }) {
-  const { t, errorMessage } = usePlatformText();
-
-  return (
-    <div role="alert" className="callout danger">
-      <strong>{errorMessage(error)}</strong>
-      {error.correlationId ? (
-        <span className="muted small">
-          {' '}
-          · {t('common.reference')} {error.correlationId}
-        </span>
-      ) : null}
-      {onRetry && error.retryable ? (
-        <div className="actions">
-          <Button onPress={onRetry}>{t('common.retry')}</Button>
-        </div>
-      ) : null}
-    </div>
   );
 }
 

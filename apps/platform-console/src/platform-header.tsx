@@ -42,6 +42,14 @@ export function PlatformHeader({
           >
             {t('navigation.tenants')}
           </Button>
+          <Button
+            variant="ghost"
+            className={`nav-link${route.name === 'voiceEdge' ? ' active' : ''}`}
+            aria-current={route.name === 'voiceEdge' ? 'page' : undefined}
+            onPress={() => navigate({ name: 'voiceEdge' })}
+          >
+            {t('navigation.voiceEdge')}
+          </Button>
           {mutate ? (
             <Button
               variant="ghost"
