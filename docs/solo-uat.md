@@ -392,3 +392,31 @@ QR ตั้งค่ามือถือสำหรับทางนี้�
 - ชุดทดลองขั้นที่ 3: `bash scripts/solo-phone-trial.sh phone-inbound-trial` softphone 0810000004 โทรเข้า 021000013 หกแบบ (รับที่ D-Phone แล้ววางจาก Workspace พร้อมตรวจว่ากดเปิดรับสายระหว่างสายได้ 409 `PHONE_CALL_ACTIVE`, ปฏิเสธที่ D-Phone, ปฏิเสธจาก Workspace, ผู้โทรวางก่อน, ไม่มีคนรับ 30 วินาที, Agent ที่เปิดรับสายแล้วได้สายไม่ว่าง); Workspace ที่เปิดใหม่ยึด work session เดิมและปล่อย D-Phone ชุดทดลองจึงเลือกเครื่องซ้ำจนมี SIP credential ของ session ใหม่ก่อนโทร
 - push ปลุกมือถือ (#1112): Firebase project `d-contact-d-phone` (บัญชีของ owner แผน Spark) ตั้ง `DPHONE_FCM_SERVICE_ACCOUNT_B64` = base64 ของ service account key ใน `solo.env` (Telephony อ่าน ไม่มี = ไม่ส่ง push) build APK ด้วย `DPHONE_GOOGLE_SERVICES_FILE=<path ของ google-services.json>`; ทั้งสองไฟล์ไม่อยู่ใน repo; key ผิดรูปแค่ปิด push (log `push disabled`) ไม่ทำให้ Telephony ล่ม; `pstn.xml` ขยาย `park_timeout` เป็น 60 วินาทีให้ครอบเวลารอปลุก 15 วินาทีกับเวลาดัง 30 วินาที ต้องคัดลอกเข้า container แล้ว `reloadxml` ตามข้อด้านบน
 - ปิด: ลบ `PHONE_NUMBER_HASH_KEY` แล้วรัน `app` (API ตอบ `PHONE_NOT_CONFIGURED` และ Telephony ไม่ dispatch) หรือเอา `module_phone` ออกจาก tenant
+
+## Platform Console: trunk และเบอร์ (#1194)
+
+Platform API และ Platform Console อยู่หลัง compose profile `platform` เปิดที่ `https://<SOLO_CONSOLE_HOST>:8443`
+(nginx บน voice VM พอร์ต 8443 → app VM `:8082`) ไม่ต้องเพิ่ม DNS หรือบรรทัดใน `/etc/hosts`
+8443 รับเฉพาะ `SOLO_PLATFORM_ALLOWED_CIDRS` (ค่าเริ่มต้น `192.168.31.0/24 192.168.253.0/24` คือ LAN และ VPN ของสำนักงาน)
+
+เปิด:
+
+1. เพิ่ม `platform` ใน `COMPOSE_PROFILES` ของ `solo.env`
+2. `data` สร้าง `SOLO_VOICE_EDGE_PLATFORM_PASSWORD` (ถ้ายังไม่มี) แล้วรัน `schema.sql` และ `grant-platform.sql` (role `voice_edge_platform`)
+3. `build` สร้าง image `dcontact-solo/platform` และ `dcontact-solo/platform-console` เพิ่ม
+4. `app` ตั้ง client `platform-console`/`dcontact-platform-api` และ flow password + OTP ใน Keycloak (ไม่สร้าง dev user)
+5. `voice` เพิ่ม listener 8443 ของ nginx (recreate nginx และ restart Telephony: ทำตอนไม่มีสาย)
+6. `platform-operator <username> <email>` สร้าง platform operator
+   - รหัสชั่วคราวอยู่ใน `platform-operators.env` ข้าง `solo.env` (mode 600, ไม่ส่งไปเครื่องไหน)
+   - ครั้งแรกที่เข้า Keycloak บังคับเปลี่ยนรหัสและตั้งแอป TOTP ถ้าหน้า Console ขึ้นว่าต้องใช้ OTP ให้ออกจากระบบแล้วเข้าใหม่ด้วยรหัส OTP
+   - subject ของผู้ใช้ถูกเพิ่มใน `SOLO_PLATFORM_OPERATOR_ALLOWLIST` จึงแก้ไขได้ ผู้ที่มี role แต่ไม่อยู่ในรายการอ่านอย่างเดียว
+   - ถ้าคำสั่งล้มหลังสร้างผู้ใช้แล้ว รหัสยังอยู่ในไฟล์ ลบผู้ใช้ใน Keycloak admin (SSH tunnel พอร์ต 8081) ก่อนรันซ้ำด้วยชื่อเดิม
+
+ปิด: เอา `platform` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app` ซึ่งหยุดและลบ `platform-api`/`platform-console`
+(8443 ตอบ 502 จนกว่าจะเปิดใหม่)
+
+ข้อจำกัด:
+
+- ไม่มี platform worker ปุ่มสร้าง tenant ใน Platform Console สร้างคำขอที่ค้างที่รอเริ่ม tenant ของ Solo ยังมาจาก `solo-uat-seed`
+- `data` และ `sim-carrier` ไม่เปิด trunk กลับหรือรีเซ็ตเพดานสายที่แก้ผ่าน Console แล้ว (ปรับเฉพาะ IP ตาม `solo.env`)
+  แต่ trunk `lan-sim`/`sim-carrier`, tenant `dcontact.local` หรือเบอร์ seed ที่ถูก **ลบ** ผ่าน Console จะถูกสร้างกลับแบบเปิดเมื่อรันซ้ำ

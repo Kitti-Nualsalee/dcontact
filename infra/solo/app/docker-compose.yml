@@ -7,6 +7,7 @@
 # Ports published on the host:
 #   SOLO_APP_IP:8080   web (Caddy), accepts only nginx on the voice VM
 #   127.0.0.1:8081     Keycloak, for the operator through an SSH tunnel only
+#   SOLO_APP_IP:8082   Platform Console (profile platform, #1194), accepts only nginx on the voice VM (:8443)
 name: dcontact-solo
 
 x-service: &service
@@ -359,6 +360,54 @@ services:
     depends_on:
       - api
       - keycloak
+
+  # #1194: Platform API and Platform Console (profile platform), reached at https://SOLO_CONSOLE_HOST:8443.
+  # They get only the values they use (env_file: []), not the app secrets in solo.env.
+  # No platform worker: tenants created here stay pending; the Solo tenants come from solo-uat-seed
+  platform-api:
+    <<: *service
+    profiles: ['platform']
+    image: dcontact-solo/platform:${SOLO_IMAGE_TAG}
+    env_file: []
+    environment:
+      PLATFORM_DATABASE_URL: ${PLATFORM_DATABASE_URL:?PLATFORM_DATABASE_URL is required}
+      PLATFORM_VOICE_EDGE_DATABASE_URL: postgresql://voice_edge_platform:${SOLO_VOICE_EDGE_PLATFORM_PASSWORD:-}@${SOLO_DATA_IP:?SOLO_DATA_IP is required}:5432/dcontact_voice_edge
+      PLATFORM_OIDC_ISSUER: https://${SOLO_CONSOLE_HOST}/auth/realms/dcontact
+      PLATFORM_OIDC_JWKS_URI: http://keycloak:8080/auth/realms/dcontact/protocol/openid-connect/certs
+      PLATFORM_CONSOLE_ORIGIN: https://${SOLO_CONSOLE_HOST}:8443
+      PLATFORM_SIP_BASE_DOMAIN: dcontact.local
+      # writes need the operator subject in SOLO_PLATFORM_OPERATOR_ALLOWLIST (solo-uat.sh platform-operator sets it)
+      PLATFORM_PROVISIONING_ENABLED: 'true'
+      PLATFORM_OPERATOR_ALLOWLIST: ${SOLO_PLATFORM_OPERATOR_ALLOWLIST:-}
+      PLATFORM_METRICS_HOST: 127.0.0.1
+    read_only: true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  platform-console:
+    <<: *service
+    profiles: ['platform']
+    image: dcontact-solo/platform-console:${SOLO_IMAGE_TAG}
+    env_file: []
+    environment:
+      SOLO_VOICE_IP: ${SOLO_VOICE_IP:?SOLO_VOICE_IP is required}
+    read_only: true
+    tmpfs:
+      - /data:uid=10001,gid=10001,mode=700
+      - /config:uid=10001,gid=10001,mode=700
+    cap_drop:
+      - ALL
+    mem_limit: 64m
+    ports:
+      - '${SOLO_APP_IP:?SOLO_APP_IP is required}:8082:8081'
+    volumes:
+      - ./Caddyfile.platform:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - platform-api
 
 volumes:
   redis-data:

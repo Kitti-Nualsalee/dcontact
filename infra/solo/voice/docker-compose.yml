@@ -4,6 +4,7 @@
 #
 # ports on the VM:
 #   443/TCP              nginx → web on the app VM and /sip-ws → FreeSWITCH WSS 127.0.0.1:7443
+#   8443/TCP             nginx → Platform Console on the app VM (:8082, #1194)
 #   5060/UDP+TCP         Kamailio accepts trunks / simulated calls that are in the voice edge tables
 #   5080/UDP             FreeSWITCH profile pstn-sim accepts only Kamailio (ACL)
 #   8021/TCP             ESL accepts only the app VM (ACL)
