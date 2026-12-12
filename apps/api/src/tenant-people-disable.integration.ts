@@ -276,8 +276,7 @@ test('an idle disable closes local admission at once and reconcile does not rese
         label: 'D-Phone',
         appVersion: '1.0.0',
         capabilities: ['sip'],
-        connectionId: randomUUID(),
-        connectedAt: new Date(),
+        // offline: a connected fixture would be swept as lost by the Device Hub tests sharing this database
         lastSeenAt: new Date(),
         createdAt: new Date(Date.now() - 3_600_000),
       },
@@ -293,8 +292,7 @@ test('an idle disable closes local admission at once and reconcile does not rese
         label: 'D-Phone admin',
         appVersion: '1.0.0',
         capabilities: ['sip'],
-        connectionId: randomUUID(),
-        connectedAt: new Date(),
+        // offline: a connected fixture would be swept as lost by the Device Hub tests sharing this database
         lastSeenAt: new Date(),
         createdAt: new Date(Date.now() - 3_600_000),
       },
