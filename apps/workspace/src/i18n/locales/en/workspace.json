@@ -442,12 +442,7 @@
         "online": "Online",
         "offline": "Offline, cannot be chosen",
         "addMobile": "Add a phone",
-        "kind": {
-          "desktop": "Desktop app",
-          "mobile": "Mobile",
-          "chrome-extension": "Chrome extension",
-          "simulator": "Simulator"
-        }
+        "retry": "Retry"
       }
     },
     "prep": {
@@ -505,7 +500,8 @@
     "notStarted": "Work not started",
     "openStart": "Go to start page",
     "endWork": "End work",
-    "endingWork": "Ending work…"
+    "endingWork": "Ending work…",
+    "endWorkFailed": "Could not end work. You are still the work point. Try again"
   },
   "case": {
     "open": "Open case",
@@ -1036,7 +1032,8 @@
     "remaining": "{{seconds}}s left",
     "hide": "Hide for now",
     "acceptFailed": "Could not answer. Try again or answer on D-Phone.",
-    "setting": "Incoming popup"
+    "setting": "Incoming popup",
+    "ringsOn": "Rings on {{device}}"
   },
   "phone": {
     "title": "Phone",

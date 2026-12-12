@@ -316,6 +316,8 @@ async function mockDeviceHub(page: Page) {
   const server = {
     state: 'OFFLINE',
     attachedDeviceId: null as string | null,
+    desktopOnline: true,
+    phoneOnline: false,
     attaches: [] as unknown[],
     availability: [] as unknown[],
   };
@@ -325,11 +327,11 @@ async function mockDeviceHub(page: Page) {
       kind: 'desktop',
       label: 'Office PC',
       appVersion: '1.0.0',
-      online: true,
+      online: server.desktopOnline,
       attached: server.attachedDeviceId === 'desk-1',
       lastSeenAt: new Date().toISOString(),
       status:
-        server.attachedDeviceId === 'desk-1'
+        server.attachedDeviceId === 'desk-1' && server.desktopOnline
           ? { sip: 'REGISTERED', microphone: 'READY', call: 'IDLE', muted: false }
           : null,
     };
@@ -338,9 +340,12 @@ async function mockDeviceHub(page: Page) {
       deviceId: 'phone-1',
       kind: 'mobile',
       label: 'Pixel',
-      online: false,
-      attached: false,
-      status: null,
+      online: server.phoneOnline,
+      attached: server.attachedDeviceId === 'phone-1',
+      status:
+        server.attachedDeviceId === 'phone-1'
+          ? { sip: 'REGISTERED', microphone: 'READY', call: 'IDLE', muted: false }
+          : null,
     };
     return {
       devices: [desk, phone],
@@ -359,7 +364,9 @@ async function mockDeviceHub(page: Page) {
     await route.fulfill({ status: 204 });
   });
   await page.route('**/api/v1/workspace/agent/not-ready-reasons', (route) =>
-    route.fulfill({ json: { reasons: [] } }),
+    route.fulfill({
+      json: { reasons: [{ code: 'BACK_OFFICE', labelTh: 'งานหลังบ้าน', labelEn: 'Back office' }] }, // allow-thai: test data
+    }),
   );
   await page.route('**/api/v1/workspace/agent/availability', async (route) => {
     const body = route.request().postDataJSON() as { state: string };
@@ -476,10 +483,82 @@ test('#1158 U3 v3: a reload while Ready starts again by itself, without the star
   server.state = 'OFFLINE';
   server.attachedDeviceId = null;
   await page.reload();
-  await expect.poll(() => server.availability.length).toBe(2);
+  // the release of the old lease may not have reached the server: the tab takes its own lease back first
+  await expect.poll(() => server.availability.length, { timeout: 15_000 }).toBe(2);
   expect(server.availability.at(-1)).toEqual({ state: 'AVAILABLE' });
   await expect(startPage(page)).toHaveCount(0);
   expect(server.attaches.at(-1)).toEqual({ deviceId: 'desk-1', expectedDeviceId: null });
+});
+
+test('#1158 U3 v3: the softphone row follows every page, opens the device panel and warns when the device drops', async ({
+  page,
+}) => {
+  const server = await mockDeviceHub(page);
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  await startPage(page)
+    .getByRole('button', { name: th('workspace:agentStatus.gate.enter') })
+    .click();
+  await expect(startPage(page)).toBeHidden();
+
+  const row = page.getByRole('button', { name: new RegExp(th('dphone:deviceHub.softphone')) });
+  await expect(row).toContainText('Office PC');
+  await expect(row).toContainText(th('dphone:deviceHub.rowState.READY'));
+
+  // on the chat page the row is still there and opens the same panel
+  await page.getByRole('link', { name: thRegExp('common:navigation.rail.chat') }).click();
+  await expect(page).toHaveURL(/#\/chat$/);
+  await row.click();
+  const panel = page.getByRole('dialog', { name: th('dphone:deviceHub.panelTitle') });
+  await expect(panel.getByRole('list', { name: th('dphone:deviceHub.listLabel') })).toContainText(
+    'Pixel',
+  );
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+
+  // the attached device goes offline while idle: a warning with the way to another device
+  await page.getByRole('link', { name: thRegExp('common:navigation.rail.work') }).click();
+  server.desktopOnline = false;
+  await expect(
+    page.getByRole('alert').filter({ hasText: th('dphone:deviceHub.offlineBanner') }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(row).toContainText(th('dphone:deviceHub.rowState.NOT_READY'));
+});
+
+test('#1158 U3 v3: a reload on the start page takes its own lease back instead of saying work is elsewhere', async ({
+  page,
+}) => {
+  await mockDeviceHub(page);
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  await expect(startPage(page)).toBeVisible();
+  // the start page holds the lease from the moment it opens
+  await expect(page.getByRole('status', { name: th('workspace:status.owner') })).toHaveText(
+    th('workspace:lease.chip.held'),
+  );
+  await page.reload();
+  await expect(startPage(page)).toBeVisible();
+  await expect(
+    startPage(page).getByRole('button', { name: th('workspace:agentStatus.gate.enter') }),
+  ).toBeEnabled();
+  await expect(page.getByRole('heading', { name: th('workspace:lease.heldTitle') })).toHaveCount(0);
+});
+
+test('#1158 U3 v3: a device switched in the softphone panel stays when the status changes', async ({
+  page,
+}) => {
+  const server = await mockDeviceHub(page);
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  await startPage(page)
+    .getByRole('button', { name: th('workspace:agentStatus.gate.enter') })
+    .click();
+  await expect(startPage(page)).toBeHidden();
+  // the server moves the attachment to the phone (a switch from the panel or another screen)
+  server.phoneOnline = true;
+  server.attachedDeviceId = 'phone-1';
+  await page.getByRole('button', { name: thRegExp('workspace:agentStatus.selectorLabel') }).click();
+  await page.getByRole('option', { name: /งานหลังบ้าน/ }).click(); // allow-thai: test data
+  await expect.poll(() => server.availability.length).toBe(2);
+  expect(server.availability.at(-1)).toMatchObject({ state: 'BREAK', reasonCode: 'BACK_OFFICE' });
+  expect(server.attaches).toEqual([{ deviceId: 'desk-1', expectedDeviceId: null }]);
 });
 
 test('#1158 U2 v3: with the menu kept open at 1440 the call bar stacks its details instead of breaking them word by word', async ({

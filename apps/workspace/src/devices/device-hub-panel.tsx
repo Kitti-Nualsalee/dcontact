@@ -58,6 +58,10 @@ export interface DeviceHubPanelProps {
   onReadiness?: (readiness: DeviceReadiness) => void;
   /** #1108 shows the QR to set up D-Phone on a phone; omitted when the Workspace cannot build it */
   mobileSetup?: MobileSetup;
+  /** #1158 U3 (v3 shell): say why switching is closed while work is in hand */
+  explainSwitch?: boolean;
+  /** #1158 U3: inside the softphone dialog — no card frame or heading of its own */
+  bare?: boolean;
 }
 
 /**
@@ -72,6 +76,8 @@ export function DeviceHubPanel({
   revision,
   onReadiness,
   mobileSetup,
+  explainSwitch = false,
+  bare = false,
 }: DeviceHubPanelProps) {
   const { t } = useTranslation('dphone');
   const [list, setList] = useState<VoiceDeviceList | null>();
@@ -169,9 +175,13 @@ export function DeviceHubPanel({
     });
 
   return (
-    <article className="aw-panel" aria-label={t('deviceHub.title')} aria-busy={pending}>
+    <article
+      className={bare ? 'aw-hub-bare' : 'aw-panel'}
+      aria-label={t('deviceHub.title')}
+      aria-busy={pending}
+    >
       <div className="aw-panel-heading">
-        <h2>{t('deviceHub.title')}</h2>
+        {bare ? null : <h2>{t('deviceHub.title')}</h2>}
         <span
           className={`aw-chip ${readiness.state === 'READY' ? 'aw-chip-success' : 'aw-chip-warning'}`}
         >
@@ -196,6 +206,9 @@ export function DeviceHubPanel({
         <>
           <p className="aw-copy">{t('deviceHub.description')}</p>
           {!enabled ? <p className="aw-note">{t('deviceHub.paused')}</p> : null}
+          {explainSwitch && enabled && interaction ? (
+            <p className="aw-note">{t('deviceHub.switchAfterWork')}</p>
+          ) : null}
           {attached && readiness.reason ? (
             <p className="aw-note" role="status">
               {t(`deviceHub.reason.${readiness.reason}`)}

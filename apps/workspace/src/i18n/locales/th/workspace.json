@@ -137,7 +137,7 @@
     "move": "ย้ายงานมาที่แท็บนี้"
   },
   "lease": {
-    "eyebrow": "WORK SESSION",
+    "eyebrow": "จุดรับงาน",
     "chip": {
       "held": "จุดรับงาน",
       "standby": "ดูอย่างเดียว"
@@ -442,12 +442,7 @@
         "online": "ออนไลน์",
         "offline": "ออฟไลน์ เลือกไม่ได้",
         "addMobile": "เพิ่มมือถือ",
-        "kind": {
-          "desktop": "แอปบนคอม",
-          "mobile": "มือถือ",
-          "chrome-extension": "Chrome extension",
-          "simulator": "ตัวจำลอง"
-        }
+        "retry": "ลองใหม่"
       }
     },
     "prep": {
@@ -505,7 +500,8 @@
     "notStarted": "ยังไม่เริ่มรับงาน",
     "openStart": "ไปหน้าเริ่มงาน",
     "endWork": "จบการรับงาน",
-    "endingWork": "กำลังจบการรับงาน…"
+    "endingWork": "กำลังจบการรับงาน…",
+    "endWorkFailed": "จบการรับงานไม่สำเร็จ คุณยังเป็นจุดรับงานอยู่ ลองอีกครั้ง"
   },
   "case": {
     "open": "เปิดเคส",
@@ -1036,7 +1032,8 @@
     "remaining": "เหลือ {{seconds}} วินาที",
     "hide": "ซ่อนไว้ก่อน",
     "acceptFailed": "รับสายไม่สำเร็จ ลองอีกครั้งหรือรับที่ D-Phone",
-    "setting": "ป๊อปอัปงานเข้า"
+    "setting": "ป๊อปอัปงานเข้า",
+    "ringsOn": "ดังที่ {{device}}"
   },
   "phone": {
     "title": "โทรศัพท์",
