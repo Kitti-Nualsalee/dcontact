@@ -91,11 +91,23 @@
   flex-direction: column;
   gap: var(--dc-space-5);
 }
+/* wraps instead of overflowing: at 1280 the Thai labels and both actions do not fit on one row */
 .tp-filters {
-  display: grid;
-  grid-template-columns: minmax(14rem, 2fr) repeat(3, minmax(9rem, 1fr)) auto;
-  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
   gap: var(--dc-space-5);
+}
+.tp-filters > * {
+  flex: 1 1 9rem;
+  min-inline-size: 0;
+}
+.tp-filters > .tp-search {
+  flex: 2 1 14rem;
+}
+.tp-filters > .tp-filter-actions {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
 }
 .tp-filter-actions {
   display: flex;
