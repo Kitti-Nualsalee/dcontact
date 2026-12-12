@@ -370,13 +370,16 @@
 }
 
 .aw-v3-context-meta {
+  min-width: 0;
   color: var(--dc-text-secondary);
   font-family: var(--dc-font-numeric);
   font-size: var(--dc-text-xs);
+  overflow-wrap: anywhere;
 }
 
+/* a basis keeps a short caller (a phone number) on one line: the row wraps before the name is squeezed */
 .aw-v3-context > .aw-call-caller {
-  flex: 1;
+  flex: 1 1 12rem;
   min-width: 0;
 }
 
@@ -403,9 +406,15 @@
   color: var(--dc-attention-fg);
 }
 
+/* in a narrow middle column the queue details drop to their own line instead of breaking word by word */
 .aw-v3-phonebar .aw-call-meta {
-  flex: 1;
+  flex: 1 1 16rem;
   min-width: 0;
+}
+
+.aw-v3-phonebar .aw-call-row,
+.aw-v3-phonebar .aw-call-duration {
+  white-space: nowrap;
 }
 
 .aw-v3-main-tabs > [role='tablist'] {
