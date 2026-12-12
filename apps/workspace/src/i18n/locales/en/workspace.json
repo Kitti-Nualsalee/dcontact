@@ -1036,7 +1036,8 @@
     "remaining": "{{seconds}}s left",
     "hide": "Hide for now",
     "acceptFailed": "Could not answer. Try again or answer on D-Phone.",
-    "setting": "Incoming popup"
+    "setting": "Incoming popup",
+    "ringsOn": "Rings on {{device}}"
   },
   "phone": {
     "title": "Phone",

@@ -1772,3 +1772,37 @@ nav[data-collapsed='true'] .aw-shell-softphone-slot .aw-devtest-button {
 .aw-gate-devices-add {
   align-self: flex-start;
 }
+
+/* #1158 U3: the softphone row above the status at the bottom of the v3 menu, and its panel */
+.aw-softphone-row {
+  justify-content: flex-start;
+  gap: var(--dc-space-3);
+  width: 100%;
+  min-width: 0;
+}
+
+.aw-softphone-row-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+nav[data-collapsed='true'] .aw-softphone-row-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.aw-softphone-dialog {
+  width: min(640px, 100%);
+}
+
+.aw-device-dropped {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-4);
+  align-items: center;
+  justify-content: space-between;
+}

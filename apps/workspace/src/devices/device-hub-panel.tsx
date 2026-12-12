@@ -196,6 +196,9 @@ export function DeviceHubPanel({
         <>
           <p className="aw-copy">{t('deviceHub.description')}</p>
           {!enabled ? <p className="aw-note">{t('deviceHub.paused')}</p> : null}
+          {enabled && interaction ? (
+            <p className="aw-note">{t('deviceHub.switchAfterWork')}</p>
+          ) : null}
           {attached && readiness.reason ? (
             <p className="aw-note" role="status">
               {t(`deviceHub.reason.${readiness.reason}`)}

@@ -207,6 +207,11 @@
       "step5": "Come back here: the phone shows up in the list; select \"Use this device\"",
       "noSecret": "This code holds only the system address and your username, no password. The phone still signs in on its own.",
       "close": "Close"
-    }
+    },
+    "switchAfterWork": "You can switch devices after this work ends",
+    "softphone": "Softphone",
+    "offlineBanner": "Your ringing device is offline. Calls stop until it is back or you choose another device",
+    "pickDevice": "Choose device",
+    "panelTitle": "Softphone"
   }
 }

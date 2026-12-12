@@ -316,6 +316,7 @@ async function mockDeviceHub(page: Page) {
   const server = {
     state: 'OFFLINE',
     attachedDeviceId: null as string | null,
+    desktopOnline: true,
     attaches: [] as unknown[],
     availability: [] as unknown[],
   };
@@ -325,11 +326,11 @@ async function mockDeviceHub(page: Page) {
       kind: 'desktop',
       label: 'Office PC',
       appVersion: '1.0.0',
-      online: true,
+      online: server.desktopOnline,
       attached: server.attachedDeviceId === 'desk-1',
       lastSeenAt: new Date().toISOString(),
       status:
-        server.attachedDeviceId === 'desk-1'
+        server.attachedDeviceId === 'desk-1' && server.desktopOnline
           ? { sip: 'REGISTERED', microphone: 'READY', call: 'IDLE', muted: false }
           : null,
     };
@@ -480,6 +481,40 @@ test('#1158 U3 v3: a reload while Ready starts again by itself, without the star
   expect(server.availability.at(-1)).toEqual({ state: 'AVAILABLE' });
   await expect(startPage(page)).toHaveCount(0);
   expect(server.attaches.at(-1)).toEqual({ deviceId: 'desk-1', expectedDeviceId: null });
+});
+
+test('#1158 U3 v3: the softphone row follows every page, opens the device panel and warns when the device drops', async ({
+  page,
+}) => {
+  const server = await mockDeviceHub(page);
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  await startPage(page)
+    .getByRole('button', { name: th('workspace:agentStatus.gate.enter') })
+    .click();
+  await expect(startPage(page)).toBeHidden();
+
+  const row = page.getByRole('button', { name: new RegExp(th('dphone:deviceHub.softphone')) });
+  await expect(row).toContainText('Office PC');
+  await expect(row).toContainText(th('dphone:deviceHub.readiness.READY'));
+
+  // on the chat page the row is still there and opens the same panel
+  await page.getByRole('link', { name: thRegExp('common:navigation.rail.chat') }).click();
+  await expect(page).toHaveURL(/#\/chat$/);
+  await row.click();
+  const panel = page.getByRole('dialog', { name: th('dphone:deviceHub.panelTitle') });
+  await expect(panel.getByRole('list', { name: th('dphone:deviceHub.listLabel') })).toContainText(
+    'Pixel',
+  );
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+
+  // the attached device goes offline while idle: a warning with the way to another device
+  await page.getByRole('link', { name: thRegExp('common:navigation.rail.work') }).click();
+  server.desktopOnline = false;
+  await expect(
+    page.getByRole('alert').filter({ hasText: th('dphone:deviceHub.offlineBanner') }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(row).toContainText(th('dphone:deviceHub.readiness.NOT_READY'));
 });
 
 test('#1158 U2 v3: with the menu kept open at 1440 the call bar stacks its details instead of breaking them word by word', async ({

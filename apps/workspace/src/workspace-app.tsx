@@ -13,6 +13,7 @@ import { deviceReadiness as readinessOf, type DeviceReadiness } from './devices/
 import { preselectDevice, rememberDevice, rememberedDeviceId } from './devices/device-choice.js';
 import { MobileSetupDialog } from './devices/mobile-setup-dialog.js';
 import { useVoiceDevices } from './devices/use-voice-devices.js';
+import { SoftphoneRow } from './devices/softphone-row.js';
 import { readWorkingMarker, writeWorkingMarker, type WorkingMarker } from './working-marker.js';
 import type { WorkspacePhoneControlMode } from './external-phone-control.js';
 import {
@@ -77,6 +78,7 @@ import { WrapupRuntime } from './wrapup-runtime.js';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
   Button,
+  Dialog,
   Switch,
   Tab,
   TabList,
@@ -1110,6 +1112,9 @@ function AgentWorkspace({
   }, [deviceItems]);
   const [pickedDevice, setPickedDevice] = useState<string>();
   const [showMobileSetup, setShowMobileSetup] = useState(false);
+  // #1158 U3: the softphone panel opened from the menu's softphone row, on any page
+  const [softphoneOpen, setSoftphoneOpen] = useState(false);
+  const attachedDevice = deviceItems?.find((device) => device.attached);
   const chosenDevice =
     pickedDevice && deviceItems?.some((device) => device.deviceId === pickedDevice && device.online)
       ? pickedDevice
@@ -3351,6 +3356,17 @@ function AgentWorkspace({
   );
 
   const leasePanelShown = sessionReady && enforced && !leaseHeld && !workInHand;
+  // #1158 U3: started work on a D-Phone that is gone now: no calls come until it is back or another is chosen
+  const deviceDropped =
+    gateDevicesMode &&
+    v3 &&
+    gate === 'done' &&
+    leaseHeld &&
+    !snapshot?.interaction &&
+    snapshot?.agent.state !== 'OFFLINE' &&
+    deviceItems !== undefined &&
+    deviceReadiness !== 'READY' &&
+    (!attachedDevice || !attachedDevice.online);
   // #1158 U3: on the v3 start page "work is elsewhere" is part of the page, not an overlay over the shell
   const leaseOnGate = v3 && statusV1 && gate === 'open';
   const leaseProps = {
@@ -3484,6 +3500,7 @@ function AgentWorkspace({
                 caller: offered?.caller ?? t('offer.noNumber'),
                 queue: offered?.queue?.name ?? t('offer.unknownQueue'),
                 pending: popupDeviceAccept === 'pending',
+                device: gateDevicesMode ? attachedDevice?.label : undefined,
                 error:
                   popupDeviceAccept === 'failed'
                     ? t('incomingPopup.acceptFailed')
@@ -3631,6 +3648,14 @@ function AgentWorkspace({
                   : t(`agentStatus.failure.${statusError}.title`)}
             </p>
           ) : null}
+          {deviceDropped ? (
+            <div className="aw-warning aw-device-dropped" role="alert">
+              <span>{td('deviceHub.offlineBanner')}</span>
+              <Button size="sm" onPress={() => setSoftphoneOpen(true)}>
+                {td('deviceHub.pickDevice')}
+              </Button>
+            </div>
+          ) : null}
           {statusV1 && gate === 'open' && snapshot ? (
             <StatusGate
               agentName={snapshot.agent.displayName}
@@ -3739,6 +3764,26 @@ function AgentWorkspace({
       {inShellFrame && !externalControl && !extensionControl
         ? inSoftphoneSlot(<DeviceTestButton inCall={inCall || dphoneState.phase === 'RINGING'} />)
         : null}
+
+      {gateDevicesMode && inShellFrame
+        ? inSoftphoneSlot(
+            <SoftphoneRow
+              device={attachedDevice}
+              readiness={deviceReadiness}
+              onOpen={() => setSoftphoneOpen(true)}
+            />,
+          )
+        : null}
+      {gateDevicesMode ? (
+        <Dialog
+          title={td('deviceHub.panelTitle')}
+          isOpen={softphoneOpen}
+          onOpenChange={setSoftphoneOpen}
+          className="aw-softphone-dialog"
+        >
+          {externalPhonePanel}
+        </Dialog>
+      ) : null}
 
       <audio ref={remoteAudio} autoPlay className="aw-remote-audio" />
 
