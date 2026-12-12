@@ -378,7 +378,8 @@ export function WorkspaceShell({
         }
       : area,
   );
-  const currentRail = moreOpen ? 'more' : railOf(route);
+  // #1164: a Phone-only employee is always on Phone, whatever the route says
+  const currentRail = moreOpen ? 'more' : appId === 'phone' ? 'phone' : railOf(route);
   const menuArea = v3
     ? (withWorkPages?.find((area) => area.id === currentRail) ?? withWorkPages?.[0])
     : undefined;
