@@ -10,6 +10,8 @@ export interface IncomingCall {
   queue: string;
   pending?: boolean;
   error?: string;
+  /** #1158 U3: the D-Phone device the call rings on (device-hub mode) */
+  device?: string;
 }
 
 export interface IncomingChat {
@@ -157,6 +159,11 @@ export function IncomingPopup({ call, chats, onAcceptCall, onAcceptChat }: Incom
             </div>
             {shownCall?.queue || chat?.queue ? (
               <p className="aw-incoming-meta">{shownCall?.queue ?? chat?.queue}</p>
+            ) : null}
+            {shownCall?.device ? (
+              <p className="aw-incoming-meta aw-incoming-device">
+                {t('incomingPopup.ringsOn', { device: shownCall.device })}
+              </p>
             ) : null}
             {chat?.preview ? <p className="aw-incoming-preview">{chat.preview}</p> : null}
             {chat ? (

@@ -1341,8 +1341,10 @@
 .aw-gate {
   display: flex;
   flex: 1;
-  align-items: flex-start;
-  justify-content: center;
+  flex-direction: column;
+  gap: var(--dc-space-6);
+  align-items: center;
+  justify-content: flex-start;
   padding: var(--dc-space-9) var(--dc-space-6);
   overflow-y: auto;
 }
@@ -1676,7 +1678,8 @@
   background: var(--dc-attention-solid);
 }
 
-.aw-shell-status-slot .aw-status-open {
+.aw-shell-status-slot .aw-status-open,
+.aw-shell-status-slot .aw-status-end {
   align-self: flex-start;
 }
 
@@ -1708,4 +1711,170 @@ nav[data-collapsed='true'] .aw-shell-softphone-slot .aw-devtest-copy {
 nav[data-collapsed='true'] .aw-shell-softphone-slot .aw-devtest-button {
   justify-content: center;
   padding: var(--dc-space-3);
+}
+
+/* #1158 U3: the start page in the v3 shell — ringing device row and the "work is elsewhere" notice */
+.aw-gate-notice {
+  width: min(560px, 100%);
+}
+
+.aw-lease-inline .aw-passive-card {
+  width: 100%;
+  border: 1px solid var(--dc-attention-border);
+  box-shadow: none;
+}
+
+.aw-gate-devices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dc-space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.aw-gate-devices legend {
+  padding: 0;
+  font-weight: var(--dc-weight-semibold);
+}
+
+.aw-gate-devices-hint {
+  margin: 0;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.aw-gate-device-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-4);
+}
+
+.aw-gate-device {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  gap: var(--dc-space-4);
+  padding: var(--dc-space-4) var(--dc-space-5);
+  border: 1px solid var(--dc-border-default);
+  border-radius: var(--dc-radius-lg);
+  cursor: pointer;
+}
+
+.aw-gate-device input {
+  margin: 0;
+  accent-color: var(--dc-border-brand);
+}
+
+.aw-gate-device-on {
+  border-color: var(--dc-border-brand);
+  background: var(--dc-surface-selected);
+}
+
+.aw-gate-device-off {
+  color: var(--dc-text-disabled);
+  cursor: not-allowed;
+}
+
+.aw-gate-devices-add {
+  align-self: flex-start;
+}
+
+/* #1158 U3: the softphone row at the bottom of the v3 menu, and its panel */
+.aw-softphone-row {
+  justify-content: flex-start;
+  gap: var(--dc-space-3);
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  padding-block: var(--dc-space-2);
+  text-align: start;
+}
+
+.aw-softphone-row-icon {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.aw-softphone-row-icon .aw-gate-dot {
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 2px var(--dc-surface-raised);
+}
+
+.aw-softphone-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.aw-softphone-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-softphone-row-state {
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-xs);
+}
+
+nav[data-collapsed='true'] .aw-softphone-row-text {
+  display: none;
+}
+
+.aw-shell-status-slot .aw-status-end {
+  margin-bottom: var(--dc-space-4);
+}
+
+.aw-softphone-dialog {
+  width: min(640px, 100%);
+  padding-bottom: var(--dc-space-7);
+}
+
+.aw-hub-bare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dc-space-5);
+}
+
+/* the drop warning sits in the menu under the softphone row: nothing on the work page moves */
+.aw-device-dropped {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dc-space-3);
+  margin-top: var(--dc-space-3);
+  padding: var(--dc-space-4);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-attention-bg-subtle);
+  color: var(--dc-attention-fg-strong);
+  font-size: var(--dc-text-sm);
+}
+
+.aw-device-dropped button {
+  align-self: flex-start;
+}
+
+nav[data-collapsed='true'] .aw-device-dropped span {
+  display: none;
+}
+
+.aw-gate-devices-failed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-4);
+  align-items: center;
+  color: var(--dc-critical-fg-strong);
+  font-size: var(--dc-text-sm);
+}
+
+.aw-gate-device-skeleton {
+  height: 58px;
+  border-style: dashed;
+  background: var(--dc-surface-sunken);
+  cursor: default;
 }
