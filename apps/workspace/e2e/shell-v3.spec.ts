@@ -297,6 +297,10 @@ test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits
   await expect(
     page.getByRole('heading', { name: th('workspace:layout.list.callbacksTab'), level: 2 }),
   ).toBeVisible();
+  // the trail ends at the page in view
+  await expect(page.getByRole('navigation', { name: th('ui:shell.breadcrumb') })).toContainText(
+    th('workspace:layout.list.callbacksTab'),
+  );
   await expect(page.getByText('Customer cb-1')).toBeVisible();
 
   await menu.getByRole('link', { name: thRegExp('common:navigation.apps.agentWorkspace') }).click();
