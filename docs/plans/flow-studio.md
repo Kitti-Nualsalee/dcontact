@@ -1,282 +1,549 @@
-# Flow — แบบและแผนงาน (เทียบกับ Zoom Contact Center)
+# Flow — แบบและแผนงาน ฉบับทบทวน (เทียบกับ Zoom Contact Center)
 
-> สถานะ: **ร่างรอ owner ตัดสิน** · 13 ธันวาคม 2569
-> ต่อยอดจาก [ADR-007](../adr/007-flow-engine.md), [ADR-021](../adr/021-flow-expression-node.md),
-> [ADR-013](../adr/013-virtual-agent-knowledge.md) และ [flow-engine.md](../flow-engine.md)
-> เอกสารนี้ไม่แทนเอกสารเดิม — ระบุเฉพาะสิ่งที่ **เปลี่ยน / เพิ่ม / เรียงลำดับใหม่** หลังเทียบกับ Zoom
-> และหลังดูโค้ดที่มีอยู่จริง ณ main `ad40a72d`
+> สถานะ: **ร่างรอบสอง รอ owner ตัดสิน** · 13 ธันวาคม 2569 · แทนร่างรอบแรกในไฟล์เดียวกัน
+> ต่อยอดจาก [ADR-007](../adr/007-flow-engine.md), [ADR-013](../adr/013-virtual-agent-knowledge.md),
+> [ADR-021](../adr/021-flow-expression-node.md) และ [flow-engine.md](../flow-engine.md)
+> ตรวจกับโค้ดบน main `63648486`
 
 ## 1. สรุปสำหรับตัดสินใจ
 
-1. แบบเดิม (ADR-007) **ใช้ต่อได้เกือบทั้งหมด** โครงหลักตรงกับ Zoom: ผังต่อช่องทาง, เวอร์ชัน + publish,
-   ผังย่อย, กล่องที่มีทางออกตั้งชื่อ, ตัวแปร, เรียก HTTP, บอตเป็นกล่องหนึ่งในผัง
-2. ช่องว่างสำคัญที่สุดเมื่อเทียบกับ Zoom และกับความต้องการ "รองรับ AI agent / bot / virtual agent" คือ
-   **ยังไม่มีสัญญากลางสำหรับ "ผู้ร่วมสนทนาอัตโนมัติ"** — กล่อง `bot` เดิมผูกกับ `apps/bot` ของเราเองเท่านั้น
-   เอกสารนี้เสนอ **Automation Participant Protocol** (§4) ให้บอตของเรา บอตภายนอก และ voice bot
-   เสียบเข้ากล่องเดียวกันด้วยสัญญาเดียว (แนวเดียวกับ ASR provider protocol ของ QM)
-3. ช่องว่างที่สอง: Zoom ให้ผัง **เดินต่อหลังส่งเข้าคิว** (ทางออก Overflow / Routing failed / Call finished)
-   แบบเดิมของเราจบผังที่กล่องคิว จึงทำ overflow, แบบสำรวจหลังสาย และ "บอตรับไม่ไหวแล้วคิวเต็ม" ไม่ได้ในผัง (§5)
-4. ลำดับงานที่เสนอ: **ตัวรันผัง (เสียง) → Designer ในแอป → ช่องทางข้อความ → Automation Participant
-   (แชต) → voice bot → ความสามารถเสริม** รวม 6 รอบ (§8)
-5. มีคำถามให้ owner ตัดสิน 5 ข้อ (§10) ทุกข้อมีตัวเลือกที่แนะนำ ซึ่งแผนนี้ใช้เป็นสมมติฐานไว้ก่อน
+รอบนี้ทบทวนสามด้าน: Zoom (หน้าจอจริง ข้อมูลผังที่ export ได้ และเอกสารรายกล่อง 20 บทความ),
+โค้ดของเราที่ Flow ต้องไปต่อ และตัวข้อเสนอรอบแรกเอง ผลคือข้อเสนอรอบแรก **ผิดในสาระ 5 จุด และขาดอีก 4 จุด**
+ทั้งหมดเกิดจากการเชื่อ ADR-007 (เขียน ก.ค. 2569) โดยไม่เทียบกับระบบที่สร้างจริงหลังจากนั้น
 
-## 2. สิ่งที่เห็นจาก Zoom
+| #   | รอบแรกเสนอ                                                         | ที่พบ                                                                                                                                                            | ข้อเสนอใหม่                                                                                  |
+| --- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 1   | ตัวรันผังอยู่ใน process router เก็บสถานะใน Redis สั่งงานผ่าน Kafka | งาน routing จริงเป็น **library ที่รันใน process ของ telephony (เสียง) และ api (แชต)** สถานะอยู่ใน Postgres ภายใต้ transaction ของ tenant                         | ตัวรันผังเป็น library ไม่มี I/O สถานะอยู่ในตาราง `flow_runs` สอง host เดิมเป็นคนเรียก (§5.1) |
+| 2   | ต้องสร้าง topic `dc.channel.commands` ก่อนแชตจะใช้ผังได้           | แชตมีข้อความจากระบบ (`SYSTEM`) และ outbox อยู่แล้ว                                                                                                               | ผังส่งข้อความด้วยทางเดิม ไม่เพิ่ม topic (§5.7)                                               |
+| 3   | รอบ 1 เป็นเสียง โดยแปลงเมนู IVR เดิมเป็นผัง                        | เมนู IVR อยู่บนเส้นทาง legacy เท่านั้น สายจริงบน Solo ใช้เส้นทาง managed ซึ่ง **ยังไม่รับสายก่อน Agent รับ ไม่มีการเล่นไฟล์เสียง ไม่มีเสียงไทย และไม่รับปุ่มกด** | เสียงต้องมีงานเตรียม 5 อย่างก่อน (§5.8) จึงเสนอ **เริ่มที่แชต** แล้วทำเสียงเป็นรอบ 3         |
+| 4   | Designer ใช้ `@xyflow/react`                                       | Console มีตัวแก้ผังของ Journey อยู่แล้ว ครบทั้ง canvas ที่ใช้คีย์บอร์ดได้, outline, ตรวจผัง, เผยแพร่, ผลการรัน                                                   | Flow Designer **ใช้โครงเดียวกับ Journey** (§5.11)                                            |
+| 5   | กล่อง `expression` รอรอบท้าย                                       | `packages/expression` มีตัวประเมินนิพจน์พร้อมเพดานและการ mask แล้ว                                                                                               | กล่อง `condition` ใช้ตั้งแต่รอบ 1                                                            |
+| 6   | ตาราง `flow_entry_points` ใหม่                                     | จุดเข้าทุกชนิด (เบอร์ปลายทาง, widget, LINE channel) มีแถวตั้งค่าที่ชี้ `queueId` พร้อม revision และ audit อยู่แล้ว                                               | เพิ่มคอลัมน์ `flowId` ในแถวเดิม ไม่ตั้งตารางใหม่                                             |
+| 7   | voice bot แบบสตรีมเสียงเป็นหลัก                                    | Zoom ต่อ voice bot ภายนอกด้วยสาย SIP และเรามี trunk + โทรออกภายนอกแล้ว ส่วนสตรีมต้องรอ ASR/TTS ไทยแบบสดที่ยังไม่มี                                               | **ต่อแบบสาย SIP ก่อน** สตรีมไว้ทีหลัง (§5.9)                                                 |
+| 8   | ไม่ได้พูดถึง                                                       | ข้อมูลที่ผังเก็บได้ต้องไปถึงหน้าจอ Agent, visual app, QM และรายงาน (Zoom มีธง "แสดงใน client", "ใช้ในรายงาน", "mask" ต่อตัวแปร)                                  | ตัวแปรมีธงสามตัวนี้ และส่งต่อเป็น **ข้อมูลแนบงาน** ตอนเข้าคิว (§5.6)                         |
+| 9   | ไม่ได้พูดถึง                                                       | งานที่บอตจบเองไม่มี Agent, ไม่มีสถานะ "อยู่ในผัง", ไม่มี registry ของปลายทางภายนอก (`int_connections` ยังไม่ถูกสร้าง), ตารางเวลาทำการมีแต่ยังไม่มีใครอ่าน        | ระบุไว้ในแบบและในรอบงานที่เกี่ยวข้อง (§5, §7)                                                |
 
-ดูจาก Zoom Contact Center ของ OSD (อ่านอย่างเดียว ไม่ได้แก้อะไร) และเอกสารของ Zoom
+สิ่งที่ **ยืนตามรอบแรก**: สัญญากลางของผู้ร่วมสนทนาอัตโนมัติ (บอต / AI agent / virtual agent), ผังเป็นเจ้าของเส้นทางเสมอ,
+ผังเดินต่อหลังเข้าคิวได้ในรอบท้าย, ไม่ทำ Script เต็มรูป
 
-### 2.1 โครงสร้าง
+ลำดับงานใหม่: **1 ตัวรันผัง + แชต → 2 Designer → 3 เสียง ∥ 4 บอตบนแชต → 5 voice bot → 6 ส่วนเสริม** (§7)
+คำถามถึง owner 6 ข้อ อยู่ที่ §10
 
-| เรื่อง | Zoom ทำอย่างไร |
-|---|---|
-| รายการผัง | แท็บ Flows / Subflows · คอลัมน์ ชื่อ, จำนวนเวอร์ชัน, สถานะ, แก้ล่าสุด, ช่องทาง, **Entry points** · มี Import |
-| หนึ่งผัง = หนึ่งช่องทาง | Voice, Video, Chat (web), Facebook Messenger, LINE, Instagram, Email และ **Work Item** (งานที่ไม่ใช่บทสนทนา) |
-| เวอร์ชัน | เลือกเวอร์ชันจาก dropdown บนหัว editor มีป้าย Published · ผังเสียงตัวอย่างมี 19 เวอร์ชัน |
-| หน้า editor | ซ้าย: เมนูกล่อง (ลากวาง, แยก "พื้นฐาน" กับ "Advanced") · กลาง: canvas + minimap + undo/redo + zoom · ขวา: แผงตั้งค่า แท็บ **Settings / Exits** · บน: Connectors, Flow variables, Show data |
-| เมนูกล่องเปลี่ยนตามช่องทาง | เสียงมี Bot ไม่มี Survey ในเมนู · Web chat มี Bot + Survey · Work Item ไม่มี Collect input/Bot |
-| ทุกกล่องมีทางออกตั้งชื่อ | Send media: `Next step` / `Send media failed` · Set Skills: `Success` / `Fail` · Route to (คิว): `Call finished` / `Overflow` / `Routing failed` · Route to (Work Item): `Call finished` / `Call not answered` / `Call rejected` / `Call failed` |
-| กล่อง Route to | ปลายทาง: คิว, ผังอื่น, inbox, agent, โทรออก, ตัดสาย · เลือกคิวแบบ **ระบุตรง** หรือ **จากตัวแปร** · แสดงสรุปคิวในแผง (จำนวน agent, วิธีแจกงาน, รอสูงสุด, overflow) |
+## 2. สิ่งที่ทบทวน
 
-### 2.2 กล่องทั้งหมดและกล่องของเราที่เทียบได้
+| แหล่ง                                                               | ที่ดู                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Zoom Contact Center ของ OSD (อ่านอย่างเดียว ไม่ได้สร้างหรือแก้อะไร) | รายการ Flows + เวอร์ชัน + เมนูต่อแถว, กล่อง Add flow, ตัวแก้ผังของ Voice / Web Chat / Work Item, แผงตั้งค่าและ Exits ของ Start / Route to, แผง Flow variables, Connectors, **ข้อมูลผังจากปุ่ม Show data**, หน้า Variables, Integrations (8 แท็บ), Virtual Agents (Agents, Assets, Support Channels, Preferences) |
+| เอกสาร Zoom                                                         | บทความ support 20 เรื่อง (รายกล่อง, ตัวแปร, เวอร์ชัน, debug, import/export), คู่มือต่อ chatbot และ voice bot ภายนอก, Realtime Media Streams                                                                                                                                                                      |
+| โค้ดของเรา                                                          | `apps/router/src` ทั้งหมด, `apps/telephony/src` ส่วน managed และ adapter, `apps/api/src` ส่วน webchat / LINE, schema ส่วน Interaction / Conversation / Message / Widget / LineChannel / VoiceDestination / BusinessHours, `packages/expression`, `packages/cxa-contracts`, `apps/console/src/journey-authoring`  |
 
-| กล่องของ Zoom | หน้าที่ | ของเรา (flow-engine §2) | ข้อสรุป |
-|---|---|---|---|
-| Start | จุดเข้า ผูกกับเบอร์/ช่องทาง | `trigger` | ตรงกัน |
-| Send media | ส่งเสียง/ข้อความ/รูป | `play` | ตรงกัน |
-| Collect input | รับปุ่มกด เสียงพูด เมนู quick reply | `collect` | ตรงกัน |
-| Route to | ส่งเข้าคิว/ผัง/agent/โทรออก/ตัดสาย | `queue`, `agent`, `transfer`, `end`, `subflow` | เราแยกกล่องตามปลายทาง — คงไว้ (validate ง่ายกว่า) |
-| Condition | แตกกิ่งตามเวลา วัน เวลาทำการ ตัวแปร **ข้อมูลคิว** | `condition` | เพิ่มแหล่งข้อมูล "สถานะคิว" (จำนวนรอ, agent ว่าง, เวลารอโดยประมาณ) |
-| Set variables | ตั้งตัวแปร global/custom | `setvar` | ตรงกัน |
-| **Set Skills** | กำหนด skill ระหว่างผัง ทั้งแบบระบุและจากตัวแปร | เป็นฟิลด์ของกล่อง `queue` | **ไม่เพิ่มกล่อง** — ให้ `setvar` เขียนตัวแปรสงวน `routing.skills` / `routing.priority` แล้วกล่อง `queue` อ่าน (ตามหลักคุม palette §2 ของเอกสารเดิม) |
-| HTTP call | GET/POST/PUT/DELETE ซ่อน credential | `api` ผ่าน `int_connections` | ตรงกัน |
-| Connector | เรียก connector สำเร็จรูป | `api` | ใช้กล่องเดียวกัน |
-| Script | JavaScript เต็มรูป รันฝั่ง cloud | `expression` (ADR-021) | **ไม่ตาม Zoom** — คงนิพจน์ sandbox ไม่มี I/O |
-| DataTable | อ่านตารางข้อมูลของ tenant | ไม่มี | **เพิ่ม `lookup`** ในรอบหลัง (เช่น วันหยุด, เบอร์ VIP, map รหัสสาขา → คิว) |
-| Bot | ส่งบทสนทนาให้บอต/virtual agent แล้วรับกลับ | `bot` | **ขยายเป็น Automation Participant** (§4) |
-| Survey | ส่งแบบสำรวจท้ายผัง ทับค่าระดับคิว | `survey` | ตรงกัน — ต้องมี §5 ก่อนจึงทำได้ |
-| Subflow | เรียกผังย่อย | `subflow` | ตรงกัน |
-| Profile update and sync | หา contact ที่ตรงแล้วผูกกับบทสนทนา | ไม่มี | **เพิ่ม `identify`** ใช้ Cus360 identity ที่มีอยู่ (รอบหลัง) |
+## 3. Zoom ทำงานอย่างไร
 
-### 2.3 Virtual Agent และบอตภายนอกของ Zoom
+### 3.1 วงจรของผัง
 
-- Zoom Virtual Agent แยกเป็นผลิตภัณฑ์ มีสองแบบ: **Receptionist** (ตั้งค่าไม่กี่คลิก ต่อสายหาคน/เบอร์ภายใน
-  ตอบจากไฟล์หรือเว็บไซต์) และ **Advanced AI agent** (prompt กำหนดเอง, เชื่อมระบบภายนอก, โอนให้คนเมื่อช่วยไม่ได้)
-  ทั้งสองแบบ **เสียบเข้าผังผ่านกล่อง Bot** — ผังยังเป็นเจ้าของเส้นทาง
-- **แชตบอตภายนอก** ต่อผ่าน "action + trigger": Zoom POST ข้อความไปหาบอตแล้วรอคำตอบ (sync) หรือบอต push
-  กลับทาง webhook (async) · ส่งตัวแปรของบทสนทนาให้ **เฉพาะข้อความแรก** · บอตตอบ `completed: true`
-  เพื่อคืนการควบคุมให้กล่องถัดไป · มี `customData` ที่บอตต้องส่งคืนเหมือนเดิมเพื่อจับคู่บทสนทนา
-- **voice bot ภายนอก** ต่อผ่าน SIP: กล่อง Bot โอนขาเสียงไปหาบอต · ข้อมูลเล็กไปกับ SIP header ·
-  ข้อมูลใหญ่/อ่อนไหว (สรุป, transcript, metadata) บอตส่งกลับทาง webhook **ก่อน** คืนสายด้วย SIP REFER
-- เอกสาร Zoom **ไม่ระบุ** ค่า timeout, การ retry และสิ่งที่เกิดเมื่อบอตเงียบหาย — เป็นจุดที่เราควรกำหนดให้ชัดกว่า
+- สถานะต่อเวอร์ชัน: **Draft** (แก้ได้ จุดเข้ายังไม่ทำงาน) → **Published** (อ่านอย่างเดียว) → **Archived** (ถูกแทนเมื่อมีเวอร์ชันใหม่เผยแพร่)
+- แก้ผังที่เผยแพร่แล้วต้องกด **Create draft version** · ย้อนเวอร์ชัน = เผยแพร่เวอร์ชัน Archived ซ้ำ
+- ทุกเวอร์ชันมีผู้แก้ วันที่ และคำอธิบายเวอร์ชัน · ผังมีคำอธิบายและ tag
+- จุดเข้า (entry point) จัดการแยกจากเนื้อผัง ผ่านเมนู **Manage entry point** และจะทำงานเมื่อผังเผยแพร่แล้วเท่านั้น
+- Export ได้เฉพาะเวอร์ชัน Published/Archived เป็น JSON · Import สร้างผังใหม่เป็น Draft · Duplicate คัดลอกทุกอย่างยกเว้นจุดเข้า
+- **Debug**: เปิดโหมด debug แล้วทดลองติดต่อเข้ามาจริง ดู log ต่อกล่อง 5 ระดับ export เป็นข้อความได้
+- ช่องทางตอนสร้างผัง: Voice, Video, Messaging (แยกย่อยตามแอป), Email, Work Item
+- เอกสารไม่ระบุกติกาตรวจผังตอนเผยแพร่
 
-## 3. สิ่งที่มีอยู่จริงในโค้ดตอนนี้
+### 3.2 รูปข้อมูลของผัง (จาก Show data)
 
-| เรื่อง | สถานะ |
-|---|---|
-| ตัวรันผัง, ตาราง `flows` / `flow_versions`, Designer ในแอป | ยังไม่มี |
-| เมนูเสียงแบบตายตัว | มี — `VoiceDestination.entryMode = DIRECT_QUEUE \| IVR` + `ivrConfig` (JSON) ใน `apps/router/src/inbound-voice-router.ts`: พูดเลือก → กดเลือก → คิวสำรองหลังผิดสองรอบ |
-| คำสั่งเล่นเสียง/รับปุ่มไปยัง FreeSWITCH | มี (ใช้โดยเมนูข้างบน) |
-| ส่งต่อเข้าคิวแบบ managed, บันทึกเสียง, นัดโทรกลับ, Outbound, สายเข้าทาง DID | มี ผ่านสายจริงบน Solo แล้ว |
-| Webchat, LINE เข้าคิวถึง Agent | มี — แต่ **ผังยังส่งข้อความออกเองไม่ได้** (`dc.channel.commands` ยังไม่มีในโค้ด) |
-| เวลาทำการ (`BusinessHours`) | มีตาราง |
-| `apps/bot`, คลังความรู้ | ยังไม่มี (มีแต่ ADR-013) |
-| ASR provider protocol + simulator | มี (QM) — ใช้เป็นต้นแบบของ §4 และใช้ซ้ำใน voice bot |
-| Cus360 identity, Contact Governance, Case, Journey | มี — เป็นสิ่งที่กล่อง `identify` / `case` จะเรียก |
-
-## 4. Automation Participant Protocol (ส่วนที่เพิ่มใหม่)
-
-### 4.1 หลักการ
-
-"AI agent", "bot", "virtual agent" และ IVR อัจฉริยะของเจ้าอื่น ต่างกันที่ข้างใน แต่ **เหมือนกันที่ขอบ**:
-ผังยกบทสนทนาให้ชั่วคราว → ผู้ร่วมสนทนาคุยกับลูกค้าหลายรอบ → คืนผลลัพธ์พร้อมบริบท
-จึงใช้ **กล่องเดียว** (`bot` เปลี่ยนชื่อที่แสดงเป็น "ผู้ช่วยอัตโนมัติ") กับ **สัญญาเดียว** และมีตัวแปลง (adapter) ตามชนิด
-
-กติกาที่คงจาก ADR-013 และ ADR-007:
-
-- **ผังเป็นเจ้าของเส้นทางเสมอ** ผู้ร่วมสนทนาเลือกคิว/โอนสายเองไม่ได้ ทำได้แค่ **คืนผลพร้อมข้อเสนอ**
-  (เช่น `intent = billing`) แล้วผังตัดสิน — ต่างจาก voice bot ของ Zoom ที่ REFER ไปหาคิวได้เอง
-- ข้อความที่ผู้ร่วมสนทนาคุยกับลูกค้า **เขียนลง `messages` ของ interaction เดียวกัน** Agent และ QM เห็นต่อเนื่อง
-- ตัวรันผังถือ **นาฬิกาเอง**: หมดเวลารวม, หมดเวลาต่อรอบ, จำนวนรอบสูงสุด — ผู้ร่วมสนทนาเงียบหายก็ออกทาง `timeout`
-
-### 4.2 กล่องในผัง
+ผังคือ array ของกล่อง แต่ละกล่องถือทางออกของตัวเอง:
 
 ```jsonc
-{ "id": "n_assistant", "type": "bot",
-  "data": {
-    "participantId": "…uuid…",          // ผู้ร่วมสนทนาที่ลงทะเบียนไว้ของ tenant (§4.4)
-    "inputs":  { "customerName": "$.contact.name", "topic": "$.vars.topic" },   // ส่งเฉพาะที่ระบุ
-    "outputs": { "intent": "intent", "verified": "isVerified" },                 // รับเฉพาะที่ระบุ
-    "maxTurns": 12, "turnTimeoutSec": 20, "sessionTimeoutSec": 600 },
-  "outputs": ["resolved", "handoff", "failed", "timeout"] }
+{
+  "id": "…",
+  "name": "SendMedia",
+  "type": "SendMedia",
+  "top": 270,
+  "left": 741,
+  "properties": {/* ค่าตั้งของกล่อง ทุกชนิดช่องทางอยู่รวมกัน */},
+  "transitions": [
+    { "event": "next", "friendlyName": "Next step", "next": "SetSkills" },
+    { "event": "sendMediaFailed", "friendlyName": "Send media failed", "next": null },
+  ],
+}
 ```
 
-| ทางออก | ความหมาย | ผังมักทำต่อ |
-|---|---|---|
-| `resolved` | จบเรื่องได้เอง | แบบสำรวจ / จบ |
-| `handoff` | ต้องการคน พร้อม `reason`, สรุป, ตัวแปรที่เก็บได้ | เข้าคิว (สรุปแสดงให้ Agent ตอนรับงาน) |
-| `failed` | ผู้ร่วมสนทนาตอบ error หรือผิดสัญญา | เข้าคิวสำรอง |
-| `timeout` | เกินนาฬิกาของตัวรันผัง | เข้าคิวสำรอง |
+ข้อสังเกตที่มีผลกับแบบของเรา:
 
-### 4.3 สัญญา v1 (ข้อความ)
+- ทางออกอ้างกล่องถัดไป **ด้วยชื่อ** และ **ปล่อยว่างได้** (`next: null`) — ผังตัวอย่างที่เผยแพร่แล้วมีทางออก
+  `Overflow`, `Routing failed`, `Send media failed`, `Fail` ว่างทั้งหมด เอกสารบอกว่าเมื่อไม่มีทางออก "the engagement ends"
+- เกือบทุกค่าตั้งมีคู่ **"ระบุตรง / จากตัวแปร"** (คิว, agent, เบอร์ปลายทาง, เวลารอ, skill, ข้อความ, ภาษา)
+- `properties` ของกล่องเดียวเก็บค่าของทุกช่องทางปนกัน (เสียง วิดีโอ แชต อีเมล) กล่อง Route to มี ~50 ฟิลด์
+- แท็บ **Exits** ในแผงขวาเป็น dropdown เลือกกล่องถัดไป จึงต่อเส้นได้โดยไม่ต้องลาก
 
-ตัวรันผัง → ผู้ร่วมสนทนา (HTTP POST, ลงลายมือชื่อ HMAC):
+### 3.3 กล่อง ค่าตั้ง และทางออก
+
+| กล่อง                                             | ค่าตั้งหลัก                                                                                                                                                                                                                                                          | ทางออก                                                                                                                                                                     |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Start**                                         | จุดเข้า, event script, ชื่อและรูปที่แสดงในแชต                                                                                                                                                                                                                        | หนึ่งทาง                                                                                                                                                                   |
+| **Send media**                                    | เสียง (TTS หรือไฟล์จากคลัง), ข้อความ rich text + รูป, วิดีโอ, slide, อีเมล · ข้อความมาจากตัวแปรได้ · ให้ลูกค้ากดข้ามได้                                                                                                                                              | `Next step`, `Send media failed`                                                                                                                                           |
+| **Collect input** (เสียง)                         | โหมดรับตัวเลข: จำนวนหลักสูงสุด, ปุ่มจบ · โหมดเมนู: ปุ่มหรือคำ/กลุ่ม intent ต่อทางออก, ผูกทางออกกับ skill ได้ · เสียงพูด (ASR ต้องขอเปิด): ความยาวสูงสุด, เงียบกี่วินาทีถือว่าจบ · prompt ได้ถึง 10 ชิ้น · เวลารอสูงสุด · จำนวนครั้งที่เล่นซ้ำ · **mask ข้อมูลที่กด** | รับตัวเลข: `End of Input`, `Incorrect Input`, `Timeout`, `Send audio failed`, `Speech model error` · เมนู: ทางออกต่อข้อ + `Timeout`, `No Match`                            |
+| **Collect input** (ข้อความ)                       | ข้อความถาม, ความยาวคำตอบต่ำสุด/สูงสุด, เวลารอ (ค่าเริ่มต้น 300 วินาที สูงสุด 1,800), quick reply                                                                                                                                                                     | `End of Input`, `Timeout` · quick reply: ทางออกต่อปุ่ม + `Timeout`, `No Match`                                                                                             |
+| **Condition**                                     | ชนิด: เวลา, วันที่, เวลาทำการ, ตัวแปร (เทียบค่า หลายค่าคั่น `;` ต่อด้วย And/Or), **ข้อมูลคิว** (Agent ที่รับได้, จำนวนรอ, เวลารอโดยประมาณ, ลำดับในคิว, คิวเปิดอยู่ไหม ฯลฯ 14 ค่า)                                                                                    | ทางออกต่อเงื่อนไข ประเมินบนลงล่าง + `No Match`                                                                                                                             |
+| **Route to**                                      | ปลายทาง: คิว, ผังอื่น, inbox, Agent, โทรออก, ตัดสาย, บังคับโทรกลับ · คิวจากตัวแปรได้ พร้อมคิวสำรอง · priority · เวลารอสูงสุด                                                                                                                                         | คิว: `Call finished`, `Overflow`, `Routing failed` · โทรออก: `Call Answered`, `Call Failed`, `Call Not Answered` · inbox: `Recording Complete`, `Hangup`, `Routing Failed` |
+| **Set variables**                                 | ตั้งตัวแปร global หรือ custom จากค่าหรือจากตัวแปรอื่น                                                                                                                                                                                                                | `Next Step`                                                                                                                                                                |
+| **Set Skills**                                    | หมวด skill + skill ระบุตรงหรือจากตัวแปร (รองรับ array)                                                                                                                                                                                                               | `Success`, `Fail`                                                                                                                                                          |
+| **HTTP call**                                     | GET/POST/PUT/PATCH/DELETE, query, body แบบ template `{{ตัวแปร}}`, header, retry 1–3 ครั้ง, map ผลด้วย path แบบจุด                                                                                                                                                    | `Success`, `Fail`                                                                                                                                                          |
+| **Script**                                        | JavaScript: `var_get`, `var_set`, `global_var_set`, `req.*` (HTTP), `log.*` · ไม่รองรับ module ภายนอก · มีช่องทดสอบด้วย JSON                                                                                                                                         | `Success`, `Fail`                                                                                                                                                          |
+| **DataTable**                                     | อ่านตารางข้อมูลของบัญชี                                                                                                                                                                                                                                              | — (ไม่ได้อ่านเอกสาร)                                                                                                                                                       |
+| **Bot**                                           | เลือกบอต, เวลารอสูงสุดต่อข้อความของบอต                                                                                                                                                                                                                               | `Transfer to Staff Service`, `End`                                                                                                                                         |
+| **Survey**                                        | เลือกแบบสำรวจ ทับค่าระดับคิว                                                                                                                                                                                                                                         | —                                                                                                                                                                          |
+| **Subflow / Connector / Profile update and sync** | เรียกผังย่อย / connector สำเร็จรูป / หา contact ที่ตรงแล้วผูกกับงาน                                                                                                                                                                                                  | —                                                                                                                                                                          |
+
+เมนูกล่องเปลี่ยนตามช่องทาง: เสียงไม่มี Survey, Work Item ไม่มี Collect input และ Bot
+เอกสาร **ไม่ระบุ**: timeout ของ HTTP call และ Script, เพดานของ Script, ตัวดำเนินการเทียบค่า, ค่าเข้า/ออกและความลึกของ subflow
+
+### 3.4 ตัวแปร
+
+- สามระดับ: **system** (อ่านอย่างเดียว จัดกลุ่ม: Account, Agent, Consumer, Engagement, Transfer ฯลฯ — กลุ่ม Engagement มี 88 ตัว),
+  **custom global** (ผู้ดูแลสร้างเป็นกลุ่ม), **local ของผัง** (รวมผลของกล่อง เช่น `CollectInput.Digits`)
+- ชนิด: String, Number, Boolean, Date/time, Currency, Percent, Email, URL, Phone, JSON, Array
+- ที่มาของค่า: ค่าเริ่มต้น, **จากข้อมูลหน้าเว็บ**, **จากการยืนยันตัวตนของลูกค้า**, ค่าที่ผูกข้ามผัง
+- ธงต่อตัวแปร: **แสดงใน client ของ Agent**, **ใช้ในรายงาน**, **mask**
+- แผงตัวแปรใน editor ยังดึง **ฟิลด์ของรายชื่อลูกค้า** มาใช้ได้ (standard และ custom)
+
+### 3.5 บอต, Virtual Agent และส่วนเชื่อมอื่น
+
+| เรื่อง                           | Zoom                                                                                                                                                                                                                |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Zoom Virtual Agent               | ผลิตภัณฑ์แยก สองแบบ: Receptionist (ตั้งไม่กี่คลิก) และ Advanced AI agent (prompt เอง, เชื่อมระบบภายนอก, โอนให้คน) · มีคลัง asset, แบบฟอร์ม, "support channel" ที่ชี้กลับ Contact Center · เสียบเข้าผังผ่านกล่อง Bot |
+| ความเป็นส่วนตัวของ Virtual Agent | ลบข้อมูลส่วนบุคคลอัตโนมัติตามชนิด (ที่อยู่, เลขบัตร, อีเมล ฯลฯ 25 ชนิด) + regex + คำ, บล็อกข้อความที่มีข้อมูลอ่อนไหว, ปิดงานเมื่อเงียบ, หน่วงเวลาพิมพ์, อายุการเก็บข้อมูล                                           |
+| แชตบอตภายนอก                     | "action" (ส่งแล้วรอคำตอบ) + "trigger" (บอต push กลับทาง webhook) · ตัวแปรของงานส่งให้เฉพาะข้อความแรก · บอตตอบ `completed: true` เพื่อคืนงาน · บอตสำเร็จรูป: Dialogflow, Lex, Kore.ai, Cognigy, ServiceNow           |
+| voice bot ภายนอก                 | กล่อง Bot โอนขาเสียงไปหาบอตทาง SIP · ข้อมูลเล็กไปกับ SIP header · สรุป, transcript, metadata กลับทาง webhook **ก่อน** บอตคืนสายด้วย SIP REFER                                                                       |
+| Streaming                        | ส่งเสียงและ transcript สดของงานให้แอปภายนอกทาง WebSocket เปิดต่อคิวหรือต่อผัง — ใช้กับผู้ช่วย Agent และการตรวจ ไม่ใช่ voice bot                                                                                     |
+| Visual apps                      | แอปที่ฝังในหน้าจอ Agent กำหนดต่อคิว                                                                                                                                                                                 |
+| Engagement control               | แอปภายนอกสั่งงานกับ engagement ผ่าน API ได้เมื่อผู้ดูแลเปิด                                                                                                                                                         |
+| Event script (บน Start)          | รันโค้ดเมื่อเกิดเหตุการณ์ของงาน: เริ่ม, Agent รับ, โอน, ปิด, บันทึก disposition, แบบสำรวจเสร็จ ฯลฯ                                                                                                                  |
+
+เอกสารไม่ระบุว่าเกิดอะไรเมื่อบอตเงียบหายนอกจาก "เวลารอสูงสุดต่อข้อความ" และไม่ระบุทางส่งตัวแปรจากบอตกลับเข้าผัง
+
+## 4. สภาพจริงของระบบเรา
+
+| เรื่อง                              | สิ่งที่พบ                                                                                                                                                                                                                    | ที่อยู่                                                                                                 |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| ไม่มี "process router" ที่รับทุกงาน | `apps/router` เป็นทั้ง process (เส้นทางเสียง legacy ผ่าน Kafka) และ **library** ที่ telephony กับ api import ไปรัน                                                                                                           | `apps/router/src/index.ts`, `apps/telephony/src/managed-voice-telephony.ts`, `apps/api/src/main.ts`     |
+| สถานะของงาน                         | Postgres ทั้งหมด ล็อกแถวใน transaction ของ tenant (RLS) · timer ทำด้วย tick วนอ่านแถวที่ถึงเวลา · ไม่มีการใช้ Redis                                                                                                          | `managed-voice-runtime.ts`, `webchat-routing.ts`                                                        |
+| เสียง: สองเส้นทาง                   | **legacy** (คิวที่ `voiceConfigVersion` ว่าง): Kafka, มีเมนู IVR · **managed** (v1): รันใน telephony สั่ง FreeSWITCH ตรง — เป็นเส้นทางที่ tenant demo บน Solo ใช้                                                            | `inbound-voice-router.ts`, `managed-voice-runtime.ts`                                                   |
+| managed รับเฉพาะเข้าคิวตรง          | เงื่อนไขในโค้ด: `entry_mode='DIRECT_QUEUE'`, offer 20 วินาที, รอรวม 60 วินาที, จบด้วยวางสาย                                                                                                                                  | `managed-voice-runtime.ts` (`createCall`)                                                               |
+| ลูกค้ายังไม่ถูกรับสายระหว่างรอ      | managed `uuid_answer` ตอน bridge กับ Agent เท่านั้น ระหว่างรอสายของลูกค้ายังไม่ถูกรับ                                                                                                                                        | `managed-voice-adapter.ts`                                                                              |
+| เสียงที่เล่นให้ลูกค้าได้            | เฉพาะ `say:flite` (เสียงสังเคราะห์อังกฤษ) และ `detect_speech:pocketsphinx` บนเส้นทาง legacy · ไม่มีการเล่นไฟล์เสียง ไม่มีคลังไฟล์เสียง ไม่มีเสียงไทย                                                                         | `freeswitch-command-adapter.ts`                                                                         |
+| ปุ่มกด                              | telephony รับ event `DTMF` แล้วส่งให้ legacy เท่านั้น managed ไม่อ่าน                                                                                                                                                        | `freeswitch-normalizer.ts`, `managed-voice-telephony.ts`                                                |
+| แชต                                 | Web chat และ LINE ใช้ตัวแจกงานชุดเดียว (`CHAT_CHANNELS`) · งานถูกสร้างเป็น `QUEUED` พร้อม `queueId` จาก widget/channel ทันที                                                                                                 | `webchat-routing.ts`, `webchat-service.ts`, `line-chat-service.ts`                                      |
+| ข้อความจากระบบ                      | มี `SenderType.SYSTEM` ใช้กับคำทักทายของ widget และข้อความตอบอัตโนมัติของ LINE · ข้อความขาออกเป็น outbox ในตาราง message                                                                                                     | schema `Message`, `WebchatWidget.greetingTh/En`, `LineChannel.autoReplyText`                            |
+| สถานะงาน                            | `QUEUED, ASSIGNED, ACTIVE, WRAPUP, COMPLETED, ABANDONED` — ไม่มีสถานะ "อยู่ในผัง" · IVR เดิมใช้ `QUEUED` + `queueId` ว่าง + คอลัมน์ `ivr*`                                                                                   | schema `Interaction`                                                                                    |
+| เวลาทำการ                           | มีตาราง `business_hours` (ร่างตอนสร้าง tenant) แต่ **ไม่มีโค้ดส่วนไหนอ่าน** · วันหยุดมีเฉพาะของ Contact Governance                                                                                                           | schema, `platform-control`                                                                              |
+| นิพจน์                              | `packages/expression`: ประเมิน AST แบบ JSON, เพดาน 256 node / ลึก 32 / 50 ms, mask ค่าอ่อนไหว — Journey ใช้อยู่                                                                                                              | `packages/expression/src/evaluator.ts`                                                                  |
+| ตัวแก้ผัง                           | Journey authoring: เอกสารผัง (`trigger` + `nodes` + `edges` ที่อ้าง `portId` + `layout` แยก), reducer ของคำสั่ง, canvas + outline ใช้คีย์บอร์ดได้ครบ, diagnostics, compile, review สองคน, publish, runs, template, simulator | `apps/console/src/journey-authoring/`, `packages/cxa-contracts`, `apps/journey/src/journey-authoring-*` |
+| ปลายทางภายนอก                       | `int_connections` ใน integration-platform.md **ยังไม่ถูกสร้าง**                                                                                                                                                              | —                                                                                                       |
+| บอต, คลังความรู้                    | ยังไม่มี (`apps/bot` ไม่มี)                                                                                                                                                                                                  | —                                                                                                       |
+| สิทธิ์ใช้งาน                        | licensing.md กำหนด `flows.enabled`, `maxPublished` ไว้แล้ว                                                                                                                                                                   | `docs/licensing.md`                                                                                     |
+
+## 5. แบบที่เสนอ
+
+### 5.1 โครง
+
+```mermaid
+flowchart LR
+  subgraph hosts[Host เดิม]
+    API[apps/api · webchat / LINE]
+    TEL[apps/telephony · managed voice]
+  end
+  ENG[packages/flow-engine<br/>ตัวรันผัง ไม่มี I/O]
+  DB[(Postgres<br/>flows · flow_versions · flow_runs)]
+  API -- event + ports --> ENG
+  TEL -- event + ports --> ENG
+  ENG -- สถานะใหม่ + effect --> DB
+  API -- ส่งข้อความ / เข้าคิวแชต --> RT[router libs เดิม]
+  TEL -- รับสาย เล่นเสียง / เข้าคิวเสียง --> RT
+  CON[Console · Flow Designer] --> AAPI[api: flow authoring] --> DB
+```
+
+- **ตัวรันผังเป็นฟังก์ชันเดียว**: `step(definition, run, event) → { run, effects[] }` ไม่แตะฐานข้อมูล เครือข่าย หรือนาฬิกาเอง
+  host เป็นคนโหลด/ล็อกแถว `flow_runs` ใน transaction ของ tenant เดียวกับที่แตะ `interactions` แล้วทำ effect ผ่าน port ของช่องทาง
+- event ที่เข้า: เริ่มงาน, ลูกค้าตอบ (ข้อความ / ปุ่มกด), ผลของ effect, ถึงเวลา, ผลจากคิว, คำตอบจากผู้ร่วมสนทนาอัตโนมัติ
+- effect ที่ออก: ส่งข้อความ, รับสาย + เล่นเสียง, รอคำตอบ, เข้าคิว, จบงาน, เรียก HTTP, เริ่ม session กับผู้ร่วมสนทนา
+- กันทำซ้ำด้วย `seq` ของ run: event ที่ไม่ตรงกับ `waitToken` ปัจจุบันถูกทิ้ง effect ภายนอกใช้คีย์ `(runId, seq)`
+- timer: tick ของ host อ่าน `flow_runs` ที่ `wake_at` ถึงแล้ว (index บน `tenant_id, wake_at` เฉพาะแถวที่รออยู่)
+- เพราะตัวรันไม่มี I/O **การทดลองเดินผัง (test run) คือการรันตัวเดียวกันกับ port ปลอม** — ได้มาเกือบฟรี จึงย้ายจากรอบท้ายมาอยู่กับ Designer
+
+แก้ ADR-007 ข้อ 3 (interpreter ใน `apps/router`), ข้อ 4 (สถานะใน Redis), ข้อ 5 (`dc.channel.commands`) และข้อ 8 (React Flow)
+
+### 5.2 ตาราง
+
+| ตาราง                                                                         | เนื้อหา                                                                                                                                                   | รอบ                |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| `flows`                                                                       | ชื่อ, คำอธิบาย, ตระกูลช่องทาง (`VOICE` \| `CHAT`), ชนิด (`MAIN` \| `SUBFLOW`), เวอร์ชันที่เผยแพร่อยู่                                                     | 1                  |
+| `flow_versions`                                                               | เลขเวอร์ชัน, สถานะ (`DRAFT` \| `PUBLISHED` \| `ARCHIVED`), เอกสารผัง, ผล compile, digest, หมายเหตุ, ผู้แก้/ผู้เผยแพร่ · มี draft ได้หนึ่งตัวต่อผัง        | 1                  |
+| `flow_runs`                                                                   | หนึ่งแถวต่องาน: ผัง + เวอร์ชันที่ pin, สถานะ, กล่องปัจจุบัน, สิ่งที่รอ + `wake_at`, `seq`, ตัวแปร, ลำดับขั้นที่เดิน (trace), ผลลัพธ์ · ลบหลังจบงาน 30 วัน | 1                  |
+| `flow_audit_events`                                                           | สร้าง แก้ เผยแพร่ ย้อน ผูกจุดเข้า — เพิ่มได้อย่างเดียว                                                                                                    | 1                  |
+| คอลัมน์ `flow_id` ใน `webchat_widgets`, `line_channels`, `voice_destinations` | ผูกจุดเข้ากับผัง · ว่าง = ทำงานแบบเดิมทุกประการ                                                                                                           | 1 (แชต), 3 (เสียง) |
+| `prompt_assets`                                                               | ไฟล์เสียงของ tenant: ชื่อ, ภาษา, ที่เก็บ, ความยาว                                                                                                         | 3                  |
+| `automation_participants`, `automation_sessions`                              | ผู้ร่วมสนทนาที่ลงทะเบียน และ session ต่องาน                                                                                                               | 4                  |
+
+ทุกตารางมี `tenant_id` + RLS ตามแบบเดิม · `flow_runs.status`: `RUNNING, WAITING, SUSPENDED, HANDED_OFF, ENDED, FAILED`
+(`SUSPENDED` ใช้ในรอบ 6 แต่มีในชนิดข้อมูลตั้งแต่รอบ 1)
+
+งานที่อยู่ในผังใช้ `interactions.state = QUEUED` กับ `queue_id` ว่าง ตามแบบที่ IVR เดิมทำ — ไม่เพิ่มค่าใน enum ของสถานะงาน
+งานที่จบในผังโดยไม่ถึง Agent ปิดเป็น `COMPLETED` พร้อม `metadata.flow.resolvedBy = "AUTOMATION"` เพื่อให้รายงานแยกได้
+
+### 5.3 วงจรของผัง
+
+ตาม Zoom เกือบทั้งหมด เพราะตรงกับที่ Journey ทำอยู่แล้ว:
+
+- แก้ได้เฉพาะ draft · เผยแพร่แล้วอ่านอย่างเดียว · "สร้างร่างจากเวอร์ชันนี้" · ย้อน = เผยแพร่เวอร์ชันเก่าซ้ำ
+- งานที่กำลังเดิน pin เวอร์ชันไว้ การเผยแพร่ไม่กระทบงานค้าง
+- จุดเข้าผูกกับ **ผัง** ไม่ใช่เวอร์ชัน และผูกได้เมื่อผังมีเวอร์ชันที่เผยแพร่แล้วเท่านั้น
+- Export เป็น JSON · Import เป็น draft ใหม่และให้ map คิว/ไฟล์เสียง/ผู้ร่วมสนทนาใหม่ · Duplicate ไม่คัดลอกจุดเข้า
+
+**ต่างจาก Zoom โดยตั้งใจ — ตรวจผังก่อนเผยแพร่ (Zoom ปล่อยทางออกว่างได้ แล้วงานจบเงียบ):**
+
+| กติกา                                                     | เหตุผล                                                                                  |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| ทุกทางออกต้องต่อไปกล่องอื่น หรือเลือก "จบงาน" อย่างชัดเจน | ผังตัวอย่างของ Zoom มีทางออก error ว่างทุกตัว ลูกค้าที่ตกทางนั้นถูกตัดโดยไม่มีใครตั้งใจ |
+| ต้องมีกล่องทางสำรองของผัง                                 | ADR-007 เดิม                                                                            |
+| กล่องต้องใช้ได้กับตระกูลช่องทางของผัง                     | Designer แสดงเฉพาะกล่องที่ใช้ได้อยู่แล้ว นี่คือด่านที่สอง                               |
+| คิว ไฟล์เสียง ผู้ร่วมสนทนา ที่อ้างถึงต้องยังเปิดใช้อยู่   |                                                                                         |
+| ไม่มีวงที่ไม่ผ่านการรอลูกค้า · ไม่เกิน 200 กล่อง          | ผังที่วนเองทำให้งานค้าง                                                                 |
+
+เพดานตอนรัน: 500 ขั้นต่องาน, ตัวแปรรวม 64 KB — เกินแล้วไปทางสำรอง
+
+### 5.4 รูปเอกสารผัง
+
+ใช้รูปเดียวกับเอกสารผังของ Journey (`AuthoringDocumentV1`): ทางออกเป็น **port ที่มีชื่อ** เส้นอ้าง `nodeId` + `portId` และตำแหน่งบนจออยู่แยกใน `layout`
+ตัวรันผังไม่อ่าน `layout` · ค่าตั้งที่ Zoom ให้เลือก "ระบุตรง / จากตัวแปร" ใช้รูป `{ "value": … }` หรือ `{ "var": "…" }`
 
 ```jsonc
-{ "protocol": "dc.participant.v1",
-  "sessionId": "…", "interactionId": "…", "tenantId": "…", "channel": "WEBCHAT",
-  "turn": 1, "event": "start",              // start | message | end
-  "inputs": { "customerName": "…", "topic": "…" },     // เฉพาะ event=start
+{
+  "schemaVersion": "FLOW_AUTHORING_V1",
+  "family": "CHAT",
+  "variables": [
+    {
+      "key": "topic",
+      "type": "string",
+      "showToAgent": true,
+      "reportable": true,
+      "sensitive": false,
+    },
+  ],
+  "trigger": { "nodeId": "start", "type": "TRIGGER" },
+  "nodes": [
+    {
+      "nodeId": "hours",
+      "type": "CONDITION",
+      "config": { "kind": "BUSINESS_HOURS", "scheduleId": "…" },
+    },
+    {
+      "nodeId": "ask",
+      "type": "COLLECT",
+      "config": {
+        "mode": "QUICK_REPLY",
+        "assign": "topic",
+        "timeoutSec": 300,
+        "prompt": { "th": "ต้องการติดต่อเรื่องอะไรคะ", "en": "How can we help?" },
+        "options": [
+          { "portId": "billing", "label": { "th": "ค่าบริการ" } },
+          { "portId": "support", "label": { "th": "แจ้งปัญหา" } },
+        ],
+      },
+    },
+    {
+      "nodeId": "q_support",
+      "type": "QUEUE",
+      "config": { "queue": { "value": "…uuid…" }, "priority": { "value": 1 } },
+    },
+    {
+      "nodeId": "closed",
+      "type": "SEND",
+      "config": { "text": { "th": "ขณะนี้อยู่นอกเวลาทำการ" } },
+    },
+    { "nodeId": "bye", "type": "END", "config": {} },
+  ],
+  "edges": [
+    { "source": { "nodeId": "start", "portId": "next" }, "target": { "nodeId": "hours" } },
+    { "source": { "nodeId": "hours", "portId": "open" }, "target": { "nodeId": "ask" } },
+    { "source": { "nodeId": "hours", "portId": "closed" }, "target": { "nodeId": "closed" } },
+    { "source": { "nodeId": "ask", "portId": "support" }, "target": { "nodeId": "q_support" } },
+    { "source": { "nodeId": "ask", "portId": "timeout" }, "target": { "nodeId": "q_support" } },
+  ],
+  "settings": { "fallbackNodeId": "q_support" },
+  "layout": { "nodes": { "start": { "x": 0, "y": 0 } } },
+}
+```
+
+### 5.5 กล่อง ทางออก และรอบที่ทำ
+
+ชื่อกล่องตาม flow-engine.md เดิม · ทางออกได้จากการเทียบกับ Zoom รายกล่อง
+
+| กล่อง                                                              | ค่าตั้งหลัก                                                                                                                                                                                   | ทางออก                                                                                   | รอบ            |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------- |
+| `trigger`                                                          | — (จุดเข้าผูกจากหน้าตั้งค่าช่องทาง)                                                                                                                                                           | `next`                                                                                   | 1              |
+| `play` / send                                                      | แชต: ข้อความต่อภาษา, จากตัวแปรได้ · เสียง: ไฟล์เสียงต่อภาษา (หลายชิ้นต่อกัน), ให้กดแทรกได้หรือไม่                                                                                             | `next`, `failed`                                                                         | 1 แชต, 3 เสียง |
+| `collect`                                                          | แชต: quick reply (ทางออกต่อข้อ) หรือข้อความอิสระ (ความยาว, เก็บลงตัวแปร) · เสียง: เมนู (ปุ่ม → ทางออก) หรือรับตัวเลข (จำนวนหลัก, ปุ่มจบ, เว้นระหว่างปุ่ม) · เวลารอ, เล่นซ้ำกี่ครั้ง, **mask** | ต่อข้อ + `timeout`, `noMatch`, `failed` · รับตัวเลข/ข้อความ: `done`, `timeout`, `failed` | 1 แชต, 3 เสียง |
+| `condition`                                                        | เวลาทำการ, ช่วงเวลา/วันที่, เทียบตัวแปร (ใช้ `packages/expression`), **สถานะคิว** (Agent ที่รับได้, จำนวนรอ, รอนานสุด)                                                                        | ต่อกิ่ง ประเมินบนลงล่าง + `else`                                                         | 1              |
+| `setvar`                                                           | ตั้งตัวแปรของผัง รวมตัวแปรสงวน `routing.skills`, `routing.priority`                                                                                                                           | `next`                                                                                   | 1              |
+| `queue`                                                            | คิวระบุตรงหรือจากตัวแปร (มีคิวสำรอง), priority, skill ที่ต้องมี                                                                                                                               | รอบ 1: จบผังที่นี่ · รอบ 6: `overflow`, `routingFailed`, `completed`                     | 1              |
+| `end`                                                              | แชต: ข้อความปิด · เสียง: วางสาย                                                                                                                                                               | —                                                                                        | 1              |
+| `api`                                                              | ปลายทางที่ลงทะเบียน, method, body แบบ template, timeout ≤ 3 วินาที, retry ≤ 2, map ผลด้วย path                                                                                                | `success`, `failed`                                                                      | 4              |
+| `bot` (ผู้ร่วมสนทนาอัตโนมัติ)                                      | §5.9                                                                                                                                                                                          | `resolved`, `handoff`, `failed`, `timeout`                                               | 4 แชต, 5 เสียง |
+| `subflow`                                                          | ผังย่อย + ค่าเข้า/ออกแบบระบุชัด, ลึกไม่เกิน 3, ห้ามวน                                                                                                                                         | `done`, `failed`                                                                         | 6              |
+| `lookup`                                                           | อ่านตารางข้อมูลของ tenant ด้วยคีย์                                                                                                                                                            | `found`, `notFound`                                                                      | 6              |
+| `identify`                                                         | หา contact ใน Cus360 จากเบอร์/บัญชี/ค่าที่เก็บได้ แล้วผูกกับงาน                                                                                                                               | `matched`, `notMatched`, `ambiguous`                                                     | 6              |
+| `callback`, `voicemail`, `transfer`, `survey`, `case`, `caseOwner` | ตาม flow-engine.md เดิม                                                                                                                                                                       | ตามเดิม                                                                                  | 6 ตามโมดูล     |
+
+สิ่งที่ **ไม่ทำตาม Zoom**: Script (คง ADR-021), กล่อง Set Skills แยก (ใช้ `setvar`), event script บน Start
+(เหตุการณ์หลังงานเป็นงานของ Journey และ webhook ซึ่งมี `interaction.outcome_recorded` อยู่แล้ว), Video, Work Item, Email
+
+### 5.6 ตัวแปรและข้อมูลแนบงาน
+
+| ขอบเขต      | ตัวอย่าง                                                                     | เขียนได้      |
+| ----------- | ---------------------------------------------------------------------------- | ------------- |
+| `system.*`  | ช่องทาง, เวลา, ภาษา, เบอร์ผู้โทร/เบอร์ที่โทรเข้า, widget, หน้าเว็บที่เปิดแชต | ไม่ได้        |
+| `contact.*` | ชื่อ, ระดับ, ฟิลด์ของลูกค้า — มีค่าเมื่อระบุตัวตนแล้วเท่านั้น                | ไม่ได้        |
+| `vars.*`    | ตัวแปรที่ผังประกาศ + ผลของกล่อง (`nodes.<กล่อง>.<ผล>`)                       | ได้           |
+| `routing.*` | `skills`, `priority` — กล่อง `queue` อ่าน                                    | ผ่าน `setvar` |
+
+- ชนิด: string, number, boolean, datetime, phone, json · ต้องประกาศก่อนใช้ ชนิดไม่ตรง = ไปทางสำรอง
+- ธงต่อตัวแปร: `showToAgent`, `reportable`, `sensitive`
+- **ตอนเข้าคิว** ตัวแปรที่ `showToAgent` ถูกคัดลอกเป็นข้อมูลแนบงาน (`interactions.metadata.flow.attached`)
+  ทุกระบบปลายน้ำอ่านจากที่เดียว: หน้ารับงานของ Agent, visual app, QM, รายงาน
+- ตัวแปร `sensitive`: mask ใน trace, ไม่ส่งให้ Agent และผู้ร่วมสนทนาภายนอกเว้นแต่อนุญาตเป็นรายตัว, ไม่อยู่ใน log
+- ไม่มีตัวแปร global ที่ผังเขียนได้ ค่าที่ใช้ร่วมหลายผังเป็น `lookup` (อ่านอย่างเดียว)
+
+### 5.7 แชต (รอบ 1)
+
+1. ลูกค้าเริ่มแชต (web chat) หรือส่งข้อความแรก (LINE) — จุดเข้ามี `flow_id`
+   → สร้างงาน `QUEUED` โดย `queue_id` ว่าง + แถว `flow_runs` แล้วเรียก `step`
+2. `play` → เขียน message ผู้ส่ง `SYSTEM` ลงบทสนทนาเดิม ส่งออกด้วยทางเดิม
+3. `collect` → run เป็น `WAITING` · ข้อความถัดไปของลูกค้าถูกบันทึกเป็น message ตามปกติ แล้วส่งเข้า `step`
+   quick reply: widget แสดงเป็นปุ่ม, LINE ใช้ quick reply ของ Messaging API, พิมพ์เองที่ตรงกับข้อใดข้อหนึ่งนับเป็นข้อนั้น
+4. `queue` → ตั้ง `queue_id`, `queued_at` แล้วปล่อยให้ตัวแจกงานแชตเดิมทำต่อ (ไม่แก้ตัวแจกงาน)
+5. `end` → ปิดงานด้วยเหตุผลใหม่ `FLOW_ENDED`
+6. ลูกค้าเงียบเกินเวลารอ → ทางออก `timeout` · ลูกค้าออกจากแชต → run จบเป็น `ABANDONED`
+
+ผลต่อของเดิม: widget/channel ที่ไม่ผูกผังใช้คำทักทายและ `queueId` เดิม · เมื่อผูกผัง คำทักทายของ widget ถูกข้าม (ผังเป็นคนทัก)
+
+### 5.8 เสียง (รอบ 3)
+
+งานเตรียมที่ต้องทำก่อนผังเสียงจะเดินได้ ทั้งหมดอยู่บนเส้นทาง managed:
+
+| #   | งาน                                                                            | เหตุผล                                                                                                                                                    |
+| --- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | จุดเข้าแบบ `FLOW` ใน managed: รับสาย (`uuid_answer`) ตอนเริ่มผัง               | ผังต้องเล่นเสียงและรับปุ่ม ซึ่งทำกับสายที่ยังไม่รับไม่ได้ · **ผลต่อลูกค้า: สายถูกนับว่ารับแล้วตั้งแต่เริ่มผัง** (ค่าโทรเริ่มเดิน) ต่างจากเข้าคิวตรงวันนี้ |
+| 2   | คลังไฟล์เสียง (`prompt_assets`) + เล่นไฟล์ผ่าน FreeSWITCH                      | ไม่มีเสียงไทยในระบบ ทางที่ทำได้ทันทีคือไฟล์ที่ลูกค้าอัด/อัปโหลด เก็บใน object storage และให้ FreeSWITCH อ่านผ่าน mount แบบเดียวกับไฟล์บันทึกเสียง         |
+| 3   | รับปุ่มกดบนสาย managed                                                         | event `DTMF` มาถึง telephony อยู่แล้ว แต่ managed ไม่อ่าน                                                                                                 |
+| 4   | รอคิวหลังรับสาย: เสียงระหว่างรอ + เวลารอสูงสุดนับจากเข้าคิว + การกระทำเมื่อครบ | policy v1 ของ managed ตายตัว (รอรวม 60 วินาทีก่อนรับสาย แล้ววางสาย) ใช้กับสายที่รับแล้วไม่ได้                                                             |
+| 5   | ตัวอ่านเวลาทำการ                                                               | ตารางมีแต่ไม่มีใครอ่าน (ใช้กับแชตในรอบ 1 ก่อน)                                                                                                            |
+
+เพิ่มเติม:
+
+- ผังเสียงไม่บันทึกเสียงช่วงที่อยู่ในผัง (การบันทึกเริ่มตอน bridge ตามเดิม) ปุ่มที่กดในกล่องที่ตั้ง mask จึงไม่อยู่ในไฟล์เสียง
+- ลูกค้าวางสายระหว่างผัง → run จบ `ABANDONED` · telephony restart → โหลด run ที่ค้างพร้อมสายที่ยังอยู่ (ต่อยอดการ restore ของ #1043)
+- เส้นทาง legacy และเมนู IVR เดิมไม่ถูกแตะ เลิกใช้เมื่อผังเสียงครอบคลุมแล้ว
+- เสียงสังเคราะห์ไทย (TTS) และการรับเสียงพูด เป็น provider ที่เสียบทีหลังด้วยแนวเดียวกับ ASR provider ของ QM
+
+### 5.9 ผู้ร่วมสนทนาอัตโนมัติ (รอบ 4–5)
+
+"บอต", "AI agent", "virtual agent" ต่างกันข้างใน แต่ที่ขอบเหมือนกัน: ผังยกบทสนทนาให้ชั่วคราว → คุยกับลูกค้าหลายรอบ → คืนผลพร้อมบริบท
+จึงใช้กล่องเดียวกับสัญญาเดียว
+
+**กติกา**
+
+- ผังเป็นเจ้าของเส้นทาง ผู้ร่วมสนทนา **เลือกคิวหรือโอนเองไม่ได้** คืนได้แค่ผล + ข้อเสนอ (เช่น `intent`) — ต่างจาก voice bot ของ Zoom ที่ REFER ไปคิวเอง
+- ข้อความที่คุยกับลูกค้าเขียนลง message ของงานเดียวกัน (ผู้ส่งชนิดใหม่ `BOT`) Agent และ QM เห็นต่อเนื่อง
+- นาฬิกาอยู่ที่ตัวรันผัง: ต่อรอบ, รวมทั้ง session, จำนวนรอบสูงสุด — เงียบหายก็ออกทาง `timeout` (Zoom ไม่ระบุกรณีนี้)
+- ส่งออกเฉพาะตัวแปรที่กล่องระบุ และ **ลบข้อมูลส่วนบุคคลตามชนิดที่ tenant ตั้ง** ก่อนส่งให้ผู้ร่วมสนทนาภายนอก (แนวเดียวกับ Virtual Agent ของ Zoom)
+- ตรวจ Contact Governance ก่อนเริ่ม session · นับโควตา session ต่อเดือน (ADR-013)
+
+**สัญญา v1** — ตัวรันผังส่ง (HTTP POST ลง HMAC):
+
+```jsonc
+{
+  "protocol": "dc.participant.v1",
+  "sessionId": "…",
+  "interactionId": "…",
+  "channel": "WEBCHAT",
+  "turn": 1,
+  "event": "start", // start | message | end
+  "inputs": { "customerName": "…", "topic": "…" }, // เฉพาะ start
   "message": { "type": "text", "text": "…" },
-  "language": "th", "deadlineMs": 20000 }
+  "language": "th",
+  "deadlineMs": 20000,
+}
 ```
 
-ผู้ร่วมสนทนา → ตัวรันผัง (ตอบ sync ภายใน `deadlineMs` **หรือ** ตอบ `202` แล้ว POST กลับทาง callback ของ session):
+ผู้ร่วมสนทนาตอบในเวลา หรือตอบ `202` แล้ว POST กลับทาง callback ของ session:
 
 ```jsonc
-{ "sessionId": "…", "turn": 1,
-  "messages": [ { "type": "text", "text": "…" }, { "type": "quickReplies", "options": ["…"] } ],
-  "status": "continue",                     // continue | resolved | handoff | failed
+{
+  "sessionId": "…",
+  "turn": 1,
+  "messages": [
+    { "type": "text", "text": "…" },
+    { "type": "quickReplies", "options": ["…"] },
+  ],
+  "status": "continue", // continue | resolved | handoff | failed
   "outputs": { "intent": "billing", "verified": true },
   "handoff": { "reason": "customer_request", "summary": "…" },
-  "sources": [ { "articleId": "…", "chunk": 3 } ], "confidence": 0.82 }
+  "sources": [{ "articleId": "…" }],
+  "confidence": 0.82,
+}
 ```
 
-จุดที่กำหนดชัดกว่า Zoom:
+คีย์ทำซ้ำ `(sessionId, turn)` · รับกลับเฉพาะ `outputs` ที่กล่องประกาศและชนิดตรง · `handoff.summary` แสดงให้ Agent ตอนรับงาน
 
-| เรื่อง | กติกา |
-|---|---|
-| หมดเวลาต่อรอบ | ค่าเริ่มต้น 20 วินาที (แชต) / 6 วินาที (เสียง) เกินแล้ว retry 1 ครั้ง ถ้ายังไม่ตอบ → `timeout` |
-| ทำซ้ำได้ (idempotent) | คีย์ `(sessionId, turn)` — ส่งซ้ำได้ผลเดิม ตอบซ้ำถูกทิ้ง |
-| ข้อมูลที่ส่งออก | เฉพาะ `inputs` ที่ผังระบุ ตัวแปร `sensitive` ส่งได้เมื่อ participant ถูกทำเครื่องหมายว่ารับข้อมูลอ่อนไหวได้ |
-| ข้อมูลที่รับกลับ | เฉพาะคีย์ใน `outputs` ของกล่อง ชนิดต้องตรงกับที่ประกาศ ที่เหลือทิ้ง |
-| ความยินยอม | ก่อนเริ่ม session ตรวจ Contact Governance ตามจุดประสงค์ของ participant (เช่น ห้ามส่งให้ผู้ประมวลผลภายนอก) |
-| โควตา | นับ session ต่อ tenant ต่อเดือน (ADR-013: `botSessionsPerMonth`) เกินแล้วออกทาง `failed` |
-| บันทึก | ทุกรอบลง flow trace (เวลา, สถานะ, ขนาด) ไม่เก็บ payload ดิบของตัวแปร `sensitive` |
+**ชนิด**
 
-### 4.4 ชนิดของผู้ร่วมสนทนา (adapter)
+| ชนิด            | คืออะไร                                                                                                                            | รอบ                                                     |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `SIMULATOR`     | ตัวจำลองตามสคริปต์ ใช้ทดสอบและเป็น contract test กลาง                                                                              | 4                                                       |
+| `EXTERNAL_HTTP` | บอตหรือ AI agent ของลูกค้า/เจ้าอื่น ต่อด้วยสัญญา v1 หรือผ่านตัวแปลงต่อยี่ห้อ                                                       | 4                                                       |
+| `VOICE_SIP`     | voice bot ภายนอก: ผังต่อสายลูกค้าไปปลายทาง SIP ผ่าน trunk ที่มี · ผลกลับทาง callback ของ session · บอตวางขาตัวเอง → สายกลับเข้าผัง | 5                                                       |
+| `BUILT_IN`      | บอตของเราเอง (คลังความรู้ + LLM ตาม ADR-013)                                                                                       | สายงานแยก                                               |
+| `VOICE_STREAM`  | voice bot ที่รับเสียงสดจากเรา                                                                                                      | หลังมี ASR/TTS ไทยแบบสดที่ผ่านเกณฑ์ latency ของ ADR-013 |
 
-| ชนิด | คืออะไร | ทางเชื่อม | รอบที่ทำ |
-|---|---|---|---|
-| `SIMULATOR` | ตัวจำลองตามสคริปต์ ใช้ทดสอบและ contract test | ใน process | รอบ 4 |
-| `EXTERNAL_HTTP` | บอต/AI agent ของลูกค้าหรือเจ้าอื่น (Dialogflow, Botpress, agent ที่เขียนเอง) | สัญญา v1 ตรง ๆ หรือผ่านตัวแปลงใน `int_connections` | รอบ 4 |
-| `BUILT_IN` | `apps/bot` ของเรา: ตอบจากคลังความรู้ + LLM provider (ADR-013) | สัญญา v1 ภายใน | แยกสายงาน (ต้องมีคลังความรู้ก่อน) |
-| `VOICE_STREAM` | voice bot ที่รับเสียงสด | ตัวรันผังสั่ง telephony เปิดสตรีมเสียงสองทางไปหา participant; ข้อความควบคุมใช้สัญญา v1 เดิม | รอบ 5 |
-| `VOICE_SIP` | voice bot ที่รับเป็นสาย SIP (แบบ Zoom) | โอนขาเสียงไปปลายทาง SIP ที่ลงทะเบียน ผลกลับทาง callback ก่อนคืนสาย | รอบ 5 (ถ้ามีลูกค้าต้องการ) |
+AI agent ที่ลงมือทำงาน (เปิดเคส จองโทรกลับ) เรียก Public API เดิมด้วย service principal ของตัวเอง สิทธิ์และ audit อยู่ที่เดิม
+ผลที่ผังต้องใช้ตัดสินกลับมาทาง `outputs` เท่านั้น
 
-Participant ลงทะเบียนเป็น tenant metadata (ชื่อ, ชนิด, ปลายทาง, secret ใน secret store, ช่องทางที่รองรับ,
-รับข้อมูลอ่อนไหวได้หรือไม่) และมี **contract test กลาง** ชุดเดียวที่ทุกชนิดต้องผ่าน เหมือน ASR provider
+รอบ 4 ต้องสร้าง **ทะเบียนปลายทางภายนอก** ขั้นต่ำด้วย (URL, secret, timeout) เพราะ `int_connections` ยังไม่มี — ใช้ร่วมกับกล่อง `api`
 
-### 4.5 "AI agent" ที่ลงมือทำงานแทนลูกค้า
+### 5.10 ผังเดินต่อหลังเข้าคิว (รอบ 6)
 
-AI agent ที่เรียกเครื่องมือได้ (เช็คยอด เลื่อนนัด เปิดเคส) ใช้สัญญาเดียวกัน โดย:
+คงเส้นแบ่งเดิม (ตัวแจกงานเป็นเจ้าของการจับคู่) แต่กล่อง `queue` มีทางออกที่ตัวแจกงานแจ้งผลครั้งเดียว:
+`overflow` (รอเกิน/คิวเต็ม), `routingFailed` (ไม่มี Agent ที่มี skill, คิวปิด), `completed` (Agent ปิดงาน)
+run อยู่สถานะ `SUSPENDED` ระหว่างนั้น · ไม่ต่อเส้น = พฤติกรรมของคิวตามเดิม ซึ่งตรงกับที่ Zoom แนะนำ (ตั้ง overflow ที่คิว ทางออกในผังทับได้)
 
-- เครื่องมือที่แตะข้อมูลของ D-Contact (เปิดเคส, จองโทรกลับ) เรียกผ่าน Public API เดิมด้วย service principal ของ
-  participant — สิทธิ์และ audit อยู่ที่เดิม ไม่เปิดทางลัดในตัวรันผัง
-- เครื่องมือของระบบลูกค้าเป็นเรื่องของ participant เอง
-- ผลที่ผังต้องใช้ตัดสินใจกลับมาทาง `outputs` เท่านั้น
+### 5.11 Flow Designer (รอบ 2)
 
-## 5. ผังเดินต่อหลังเข้าคิว (เปลี่ยนจากแบบเดิม)
+- อยู่ใน Console · หน้ารายการ: ชื่อ, ตระกูลช่องทาง, สถานะ, จำนวนเวอร์ชัน, แก้ล่าสุด, **จุดเข้าที่ผูก**, แท็บ ผัง / ผังย่อย
+- **ใช้โครงของ Journey authoring**: เอกสารผังรูปเดียวกัน, reducer ของคำสั่ง, canvas + outline (ทำทุกอย่างด้วยคีย์บอร์ดได้), แผงค่าตั้ง, diagnostics, เผยแพร่, ผลการรัน
+  ส่วนที่ใช้ร่วมย้ายออกเป็น module กลาง Journey กับ Flow ต่างกันที่ชุดกล่องและตัว compile
+- เพิ่มจาก Zoom: แผงขวาแท็บ **ค่าตั้ง / ทางออก** (เลือกกล่องถัดไปจาก dropdown), เมนูกล่องแบ่ง พื้นฐาน / ขั้นสูง และแสดงเฉพาะที่ใช้กับช่องทางได้,
+  ตัวเลือกเวอร์ชันบนหัว, แผงตัวแปร, สรุปคิวในแผงของกล่อง `queue`
+- ผังของ Flow ใหญ่กว่า Journey (หลายสิบกล่อง) canvas เดิมต้องเพิ่ม pan/zoom และ minimap — งานของ `ux-designer` ก่อนเขียน และ `ui-reviewer` ก่อนส่ง
+- **ทดลองเดินผัง**: ป้อนข้อมูลสมมติ (ช่องทาง เวลา ตัวแปร คำตอบของลูกค้า) แล้วเห็นเส้นทางและตัวแปรทีละขั้น
+- **เส้นทางของงานจริง**: หน้าประวัติงานแสดง trace จาก `flow_runs`
 
-แบบเดิม: กล่อง `queue` คือจุดจบของผัง (`HANDED_OFF`) · Zoom: Route to มีทางออก `Overflow` / `Routing failed` / `Call finished`
+Journey มีการ review โดยคนที่สองก่อนเผยแพร่ — Flow รอบแรก **ไม่บังคับ** (Zoom ไม่มี) แต่แยกสิทธิ์ แก้ / เผยแพร่ และเก็บ audit
 
-ข้อเสนอ: **คงเส้นแบ่งเดิม** (ACD เป็นเจ้าของการจับคู่) แต่ให้กล่อง `queue` มีทางออกที่ ACD เป็นผู้แจ้งผล
+### 5.12 สิทธิ์ การวัดผล
 
-```
-queue → ผังเข้าสถานะ SUSPENDED (ไม่เดิน ไม่ถือ timer ของตัวเอง)
-      → ACD แจ้งผลครั้งเดียว:
-          overflow      (รอเกิน / คิวเต็มตาม policy ของคิว)   → ผังเดินต่อ เช่น เสนอโทรกลับ, ฝากข้อความ, คิวอื่น
-          routingFailed (ไม่มี agent ที่มี skill, คิวปิด)        → ผังเดินต่อ
-          completed     (Agent ปิดงานแล้ว)                      → ผังเดินต่อ เช่น แบบสำรวจ
-      → ไม่ต่อเส้น = พฤติกรรมเดิมของคิว
-```
+- สิทธิ์: `flow.read`, `flow.write`, `flow.publish`, `flow.bind` (ผูกจุดเข้า) — ค่าเริ่มต้นให้ Tenant Admin
+- สิทธิ์ใช้งานตาม licensing.md: `flows.enabled`, `maxPublished`
+- วัดผลจาก `flow_runs`: จำนวนงานต่อผัง, จบในผัง / ส่งถึงคิว / ทิ้งกลางทาง, กล่องที่ลูกค้าทิ้งมากสุด, ทางออก error ต่อกล่อง
+  รอบ 4 เพิ่ม: อัตราที่ผู้ร่วมสนทนาจบเองได้, เหตุผลที่ส่งต่อ
 
-- นัดโทรกลับตอนคิวยาว (`managed-callback.ts`) และ overflow ที่ตอนนี้เป็นค่าของคิว ยังทำงานเหมือนเดิมเมื่อไม่ต่อเส้น
-- ทำใน **รอบ 6** ไม่อยู่ในรอบแรก รอบแรกกล่องคิวยังเป็นจุดจบ แต่ **schema ของ state เผื่อ `SUSPENDED` ไว้ตั้งแต่ต้น**
-  เพื่อไม่ต้อง migrate state กลางทาง
+## 6. การต่อกับระบบอื่น
 
-## 6. ส่วนเพิ่มอื่นจากการเทียบ
+| ระบบ                                 | Flow ใช้อะไรจากมัน                               | มันได้อะไรจาก Flow                                      | รอบ                       |
+| ------------------------------------ | ------------------------------------------------ | ------------------------------------------------------- | ------------------------- |
+| ตัวแจกงานแชต / managed voice         | เข้าคิว, สถานะคิวสำหรับ `condition`              | ข้อมูลแนบงาน, priority, skill                           | 1, 3                      |
+| Workspace / D-Phone                  | —                                                | ข้อมูลแนบงานและสรุปจากบอตบนหน้ารับงานและแผงบริบท        | 1 (ข้อมูลแนบ), 4 (สรุป)   |
+| Visual app (integration-platform §9) | —                                                | `dc:context` เพิ่มข้อมูลแนบงาน (เฉพาะ `showToAgent`)    | เมื่อ visual app ถูกสร้าง |
+| Cus360                               | `contact.*`, กล่อง `identify`                    | ผูกงานกับลูกค้าก่อนถึง Agent                            | 6                         |
+| Contact Governance                   | ตรวจความยินยอมก่อนส่งข้อมูลให้ผู้ร่วมสนทนาภายนอก | คำขอ "ไม่ให้ติดต่อ" จากผังผ่านกล่อง `api`               | 4                         |
+| Case                                 | กล่อง `case` ใช้คำสั่ง `ENSURE_CASE` เดิม        | —                                                       | 6                         |
+| นัดโทรกลับ                           | กล่อง `callback` ใช้ `managed-callback` เดิม     | —                                                       | 6                         |
+| Journey                              | โครง authoring และ `packages/expression`         | เหตุการณ์จบ run เป็น trigger ของ Journey ได้            | 2 (โครง), 6 (เหตุการณ์)   |
+| QM                                   | ASR provider protocol (รับเสียงพูด)              | บทสนทนากับบอตอยู่ใน message/transcript เดียวกัน ตรวจได้ | 4–5                       |
+| Agent assist (ADR-014)               | —                                                | สรุปจากบอตเป็นวัตถุดิบของร่างสรุปหลังงาน                | ภายหลัง                   |
+| บันทึกเสียง                          | —                                                | ช่วงในผังไม่ถูกบันทึก                                   | 3                         |
+| Outbound                             | —                                                | ผังสำหรับสายขาออกที่รับแล้ว (`VOICE_OUTBOUND`)          | ภายหลัง                   |
+| รายงาน                               | —                                                | ผลของ run ต่อผัง ต่อกล่อง                               | 2                         |
+| Integration platform                 | ทะเบียนปลายทางภายนอก                             | ผู้ใช้รายแรกของทะเบียน                                  | 4                         |
+| IAM / audit / licensing              | สิทธิ์, entitlement                              | audit ของผัง                                            | 1                         |
 
-| เรื่อง | ข้อเสนอ |
-|---|---|
-| Entry point แยกจากผัง | ตาราง `flow_entry_points (tenantId, channel, entryRef, flowId)` — `entryRef` = เบอร์ปลายทางเสียง / widget / LINE channel · หน้ารายการผังแสดงคอลัมน์ Entry points แบบ Zoom · `VoiceDestination.entryMode` เพิ่มค่า `FLOW` |
-| ขอบเขตตัวแปร | `system.*` (อ่านอย่างเดียว: ช่องทาง, เบอร์, เวลา, ภาษา) · `contact.*` (จาก Cus360 หลัง `identify`) · `vars.*` (ของผัง) · `routing.*` (สงวน: skills, priority) · ตัวแปรของ tenant ที่ใช้ร่วมหลายผังทำเป็น `lookup` ไม่ทำ global ที่เขียนได้ |
-| ข้อมูลจากหน้าเว็บ | webchat widget ส่ง `pageData` (ที่ tenant ประกาศชื่อคีย์ไว้) เข้าเป็น `system.web.*` ตอนเริ่มผัง |
-| เมนูกล่องตามช่องทาง | Designer แสดงเฉพาะกล่องที่ใช้ได้กับช่องทางของผัง (ใช้ capability matrix §3 เดิม) แทนการให้ลากได้แล้วค่อยฟ้องตอน publish |
-| แผงตั้งค่าของกล่องคิว | แสดงสรุปคิวที่เลือก (จำนวน Agent, วิธีแจกงาน, รอสูงสุด) และเลือกคิว **จากตัวแปร** ได้ |
-| Import / Export | export ผังเป็น JSON, import เป็น draft (map คิว/participant ใหม่ตอน import) — ใช้ย้ายผังระหว่าง dev → Solo → ลูกค้า |
-| Work Item | ผังสำหรับงานที่ไม่ใช่บทสนทนา (เคส, งานนัดโทรกลับ) — **ยังไม่ทำ** บันทึกไว้เป็นช่องทางในอนาคต |
-| Video | ไม่อยู่ในขอบเขต |
-| Script เต็มรูป | ไม่ทำ (ADR-021) |
+## 7. แผนงาน
 
-## 7. Flow Designer ในแอป
+สายงาน `integration/flow` · ทุกรอบเปิดใช้ด้วยการผูกจุดเข้ากับผัง (จุดเข้าที่ไม่ผูกทำงานเดิม) จึงทดลองกับ widget หรือเบอร์ทดสอบได้โดยไม่กระทบของจริง
 
-- อยู่ใน Console ภายใต้เมนูการตั้งค่า routing: หน้ารายการ (Flows / Subflows) และหน้า editor เต็มจอ
-- ใช้ `@xyflow/react` เป็น dependency ปกติของ `apps/console` (ADR-007 ข้อ 8 พูดถึง CDN สำหรับ mockup เท่านั้น)
-  และ component จาก `packages/ui-react` ตาม `docs/ui-principles.md`
-- โครงหน้าตาม mockup เดิม + สิ่งที่เห็นจาก Zoom: ซ้ายเมนูกล่อง (พื้นฐาน / ขั้นสูง), กลาง canvas + minimap +
-  undo/redo, ขวาแผง **ตั้งค่า / ทางออก**, บน: ตัวเลือกเวอร์ชัน + ป้ายสถานะ, ตัวแปรของผัง, ตรวจผัง, บันทึกร่าง, เผยแพร่
-- ต้องใช้คีย์บอร์ดได้ครบ (เพิ่มกล่อง, ต่อเส้น, ย้าย focus) — เป็นงานที่ใช้ `ux-designer` ก่อนเขียน และ `ui-reviewer` ก่อนส่ง
-- ตรวจผังก่อนเผยแพร่: ไม่มีทางสำรอง, กล่องที่ไม่มีเส้นออก, กล่องที่ใช้กับช่องทางนี้ไม่ได้, คิว/participant ที่ถูกปิด,
-  ผังย่อยวน, ลูปที่ไม่มีการรอลูกค้า
+| รอบ                   | ได้อะไร                                                                                            | งานหลัก                                                                                                                                                                                                                                                                           | ขนาด           |
+| --------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| **1 ตัวรันผัง + แชต** | Web chat และ LINE เดินตามผัง: ทักทาย, ถามหัวข้อ, เช็คเวลาทำการ, เข้าคิวที่ถูก หรือปิดนอกเวลา       | `packages/flow-engine` (กล่อง `trigger`, `play`, `collect`, `condition`, `setvar`, `queue`, `end`) · ตาราง §5.2 + RLS · compile + ตรวจผัง · API สร้าง/แก้/เผยแพร่/ผูกจุดเข้า · host ใน api · quick reply ใน widget และ LINE · ตัวอ่านเวลาทำการ · ข้อมูลแนบงานบนหน้ารับงาน · trace | กลาง           |
+| **2 Designer**        | Tenant Admin สร้าง แก้ ทดลอง เผยแพร่ผังเอง                                                         | แยกโครง authoring ร่วมจาก Journey · หน้ารายการ + editor (§5.11) · ทดลองเดินผัง · import/export · เส้นทางของงานจริง · ตัวเลขต่อผัง                                                                                                                                                 | ใหญ่           |
+| **3 เสียง**           | สายเข้าเดินตามผัง: ทักทาย, เมนูกด, เวลาทำการ, เข้าคิว                                              | งานเตรียม 5 อย่าง (§5.8) · host ใน telephony · หน้าคลังไฟล์เสียง · ทดลองสายจริงบน Solo                                                                                                                                                                                            | ใหญ่           |
+| **4 บอตบนแชต**        | เสียบบอต/AI agent ภายนอกเข้าผังแชต                                                                 | สัญญา v1 + contract test + `SIMULATOR` + `EXTERNAL_HTTP` · ทะเบียนปลายทาง · กล่อง `api` · ลบข้อมูลส่วนบุคคล · ความยินยอม + โควตา · สรุปให้ Agent                                                                                                                                  | กลาง           |
+| **5 voice bot**       | voice bot ภายนอกบนสายเสียง                                                                         | `VOICE_SIP` ผ่าน trunk + callback ของ session + คืนสายเข้าผัง · ตัวจำลอง voice bot                                                                                                                                                                                                | กลาง           |
+| **6 ส่วนเสริม**       | ผังเดินต่อหลังคิว, ผังย่อย, ตารางข้อมูล, ระบุตัวลูกค้า, โทรกลับ, ฝากข้อความ, โอนออก, แบบสำรวจ, เคส | ทีละกล่องตามโมดูลที่พร้อม                                                                                                                                                                                                                                                         | แยกเป็นงานย่อย |
 
-## 8. แผนงาน
-
-หนึ่งสายงาน `integration/flow` ทุกรอบอยู่หลัง flag ต่อ tenant และจบด้วยการทดลองบน Solo
-
-| รอบ | ได้อะไร | งานหลัก | ต้องมีก่อน |
-|---|---|---|---|
-| **1 ตัวรันผัง (เสียง)** | สายเข้าเดินตามผังที่เก็บเป็นข้อมูล แทนเมนูตายตัว | ตาราง `flows`, `flow_versions`, `flow_entry_points` + RLS · interpreter ใน `apps/router` (state ใน Redis, รอ event, timer, ทำซ้ำไม่ได้) · กล่อง `trigger`, `condition` (เวลาทำการ/ตัวแปร), `play`, `collect`, `setvar`, `queue`, `end` · ทางออกตั้งชื่อ + ทางสำรอง + ทางออกสุดท้ายระดับตัวรัน · pin เวอร์ชันต่อสาย · flow trace แบบย่อ · แปลง `ivrConfig` เดิมเป็นผังอัตโนมัติ · API CRUD + publish + validate (ยังไม่มีหน้าจอ แก้ผ่าน API/seed) | — |
-| **2 Designer** | Tenant Admin สร้าง/แก้/เผยแพร่ผังเองใน Console | หน้ารายการ + editor (§7) · เวอร์ชัน, ย้อนเวอร์ชัน · Import/Export · หน้าดูเส้นทางของสาย (trace) ในประวัติงาน | รอบ 1 |
-| **3 ช่องทางข้อความ** | Webchat และ LINE เดินตามผัง | `dc.channel.commands` + ฝั่งส่งออกของ webchat/LINE · `play`/`collect` แบบข้อความและ quick reply · หมดเวลาเมื่อลูกค้าเงียบ · `pageData` จาก widget | รอบ 1 (ทำคู่กับรอบ 2 ได้) |
-| **4 Automation Participant (แชต)** | เสียบบอต/AI agent ภายนอกเข้าผังแชตได้ | สัญญา v1 (§4) + contract test + `SIMULATOR` + `EXTERNAL_HTTP` · ลงทะเบียน participant ใน Console · สรุปจาก participant แสดงให้ Agent ตอนรับงาน · ตรวจความยินยอม + โควตา · กล่อง `api` | รอบ 3 |
-| **5 Voice bot** | ผู้ร่วมสนทนาอัตโนมัติบนสายเสียง | สตรีมเสียงสองทางจาก FreeSWITCH (`VOICE_STREAM`) · ตัดเสียงแทรก (barge-in), เงียบเกิน, คืนสายให้ผัง · ตัวจำลอง voice bot · `VOICE_SIP` เมื่อมีลูกค้าต้องการ | รอบ 4 + ผลวัดโหลดบน Solo |
-| **6 ความสามารถเสริม** | ผังเดินต่อหลังคิว, ผังย่อย, แบบสำรวจ, ตารางข้อมูล | `SUSPENDED` + ทางออกของคิว (§5) · `subflow` · `lookup` · `identify` · `expression` (เงื่อนไข ADR-021: มีเคสจริง 3 เคส) · จำลองการเดินผัง · `case`, `callback`, `voicemail`, `transfer` | รอบ 1–2; แต่ละกล่องขึ้นกับโมดูลของมัน |
-
-`apps/bot` + คลังความรู้ (ADR-013) เป็น **สายงานแยก** เริ่มได้หลังรอบ 4 เพราะเสียบเข้าด้วยสัญญาเดียวกัน
+รอบ 3 กับรอบ 4 ไม่แตะไฟล์ชุดเดียวกัน (telephony กับ api) ทำพร้อมกันเป็นสองสายงานได้ตามกติกา
+บอตของเราเอง + คลังความรู้ (ADR-013) เป็นสายงานแยกหลังรอบ 4
 
 ### เกณฑ์รับงานรอบ 1
 
-- สายเข้าที่เบอร์ปลายทางซึ่งผูกผัง เดินครบ: เวลาทำการ → ทักทาย → กดเลือก → เข้าคิวที่ถูกต้อง → Agent รับสาย
-- กดผิด/ไม่กด เดินตามเส้นที่ผังกำหนด · กล่องพังไปทางสำรอง · ทางสำรองพังเข้าคิวเริ่มต้นของ tenant — **ไม่มีกรณีวางสายเงียบ**
-- เผยแพร่เวอร์ชันใหม่ระหว่างมีสายค้าง: สายค้างใช้เวอร์ชันเดิม สายใหม่ใช้เวอร์ชันใหม่
-- router restart ระหว่างรอปุ่มกด: สายเดินต่อได้ (ต่อยอด restore ของ #1043)
-- event ซ้ำจาก Kafka ไม่ทำให้ผังเดินซ้ำ
-- tenant หนึ่งอ่าน/รันผังของอีก tenant ไม่ได้ (ทดสอบ RLS)
-- เบอร์ปลายทางที่ยังเป็น `DIRECT_QUEUE` / `IVR` ทำงานเหมือนเดิมทุกประการเมื่อปิด flag
-- ทดลองสายจริงบน Solo ผ่านเบอร์ทดสอบ
+- widget ที่ผูกผัง: ลูกค้าเห็นคำทักทายจากผัง → เลือกหัวข้อ → เข้าคิวตามหัวข้อ → Agent รับงานและเห็นหัวข้อที่ลูกค้าเลือก
+- LINE ที่ผูกผังเดินเส้นเดียวกัน quick reply แสดงเป็นปุ่มของ LINE
+- นอกเวลาทำการ: ได้ข้อความนอกเวลา งานปิดโดยไม่เข้าคิว และรายงานแยกได้ว่าเป็นงานที่จบในผัง
+- ลูกค้าไม่ตอบจนหมดเวลา / พิมพ์ไม่ตรงตัวเลือก → เดินทางออกที่ผังกำหนด · กล่องพัง → ทางสำรอง · ทางสำรองพัง → คิวเดิมของจุดเข้า ไม่มีงานที่ค้างโดยไม่มีเจ้าของ
+- เผยแพร่เวอร์ชันใหม่ระหว่างมีแชตค้างในผัง: แชตค้างใช้เวอร์ชันเดิม
+- api restart ระหว่างรอคำตอบ: แชตเดินต่อได้ · ข้อความซ้ำไม่ทำให้ผังเดินซ้ำ
+- tenant หนึ่งอ่าน แก้ หรือรันผังของอีก tenant ไม่ได้ (ทดสอบ RLS)
+- เผยแพร่ผังที่มีทางออกว่างหรือไม่มีทางสำรองไม่ได้
+- widget และ LINE channel ที่ไม่ผูกผังทำงานเหมือนเดิมทุกประการ
+- ทดลองทั้งเส้นบน Solo ด้วย widget ทดสอบ
 
-### ความเสี่ยงหลัก
+### ความเสี่ยง
 
-| ความเสี่ยง | การรับมือ |
-|---|---|
-| router กลายเป็นตัวเก็บสถานะของทุกสาย | แยก module `flow/` ขอบเขตชัด, Redis namespace แยก, flag ต่อ tenant, ทดสอบ restart/ซ้ำ ตั้งแต่รอบ 1 |
-| migration บนฐานร่วม | พัฒนาบนฐานแยก `dcontact_flow`; ขึ้น Solo รอ owner ตามกติกา |
-| ผังที่ลูกค้าสร้างทำให้สายค้าง | เพดานจำนวนกล่องที่เดินต่อสาย, เพดานอายุผัง, ตรวจลูปตอนเผยแพร่ |
-| บอตภายนอกช้า/ล่ม ทำให้ลูกค้ารอ | นาฬิกาอยู่ที่ตัวรันผัง, ทางออก `timeout` บังคับต่อเส้นตอนเผยแพร่ |
-| ข้อมูลส่วนบุคคลรั่วไปหาบอตภายนอก | ส่งเฉพาะ `inputs` ที่ระบุ, ธง sensitive, ตรวจ Contact Governance ก่อนเริ่ม session |
-| voice bot ต้องการ latency ต่ำ | วัดบน Solo ก่อนตัดสินรูปแบบสตรีม (รอบ 5 มีขั้นวัดก่อนเขียนจริง) |
+| ความเสี่ยง                                                  | การรับมือ                                                                               |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| ผังที่ลูกค้าสร้างทำให้งานค้างหรือลูกค้าถูกตัด               | ตรวจผังก่อนเผยแพร่ (§5.3), เพดานตอนรัน, ทางสำรองสุดท้ายคือคิวเดิมของจุดเข้า             |
+| ตัวรันผังแทรกในเส้นทางรับข้อความ/รับสายที่ทำงานอยู่         | จุดเข้าที่ไม่ผูกผังไม่ผ่านโค้ดใหม่เลย · ทดสอบ restart และ event ซ้ำตั้งแต่รอบ 1         |
+| เสียง: รับสายก่อนเข้าคิวเปลี่ยนประสบการณ์และค่าโทรของลูกค้า | แจ้งในหน้าผูกจุดเข้า · เบอร์ที่เข้าคิวตรงไม่เปลี่ยน                                     |
+| เสียง: แตะ managed runtime ที่เพิ่งนิ่ง                     | policy สำหรับสายที่รับแล้วเป็นของใหม่แยกจาก v1 · ทดลองบนเบอร์ทดสอบของ Solo ก่อน         |
+| แยกโครง authoring จาก Journey ทำ Journey พัง                | ย้ายโดยไม่เปลี่ยนพฤติกรรม ใช้ test ของ Journey เดิมเป็นตัวกัน                           |
+| บอตภายนอกช้า ล่ม หรือได้ข้อมูลเกิน                          | นาฬิกาอยู่ที่ตัวรันผัง, ทางออก `timeout` บังคับต่อ, ส่งเฉพาะที่ระบุ + ลบข้อมูลส่วนบุคคล |
+| migration บนฐานร่วม                                         | พัฒนาบนฐานแยก `dcontact_flow` · ขึ้น Solo รอ owner ตามกติกา                             |
+
+## 8. สมมติฐานที่เลือกแทน owner (ย้อนกลับได้)
+
+- ผังผูกกับ **ตระกูลช่องทาง** (`VOICE` หรือ `CHAT`) ไม่ใช่รายช่องทาง เพราะ web chat กับ LINE ใช้ตัวแจกงานชุดเดียวกัน — ต่างจาก ADR-007 ข้อ 6 และจาก Zoom ที่แยกรายแอป
+- Flow Designer ใช้โครงของ Journey ไม่ใช้ React Flow
+- เผยแพร่ผังไม่ต้องมีผู้ตรวจคนที่สอง
+- จุดเข้าผูกผังด้วยคอลัมน์ในแถวตั้งค่าเดิม
+- งานในผังใช้สถานะ `QUEUED` กับคิวว่าง ไม่เพิ่มสถานะงานใหม่
 
 ## 9. เอกสารที่ต้องแก้เมื่อ owner ยืนยัน
 
-- ADR ใหม่ (เลขถัดไป 042): Automation Participant Protocol + ผังเดินต่อหลังคิว — แก้ ADR-007 ข้อ 7 และ ADR-013 ข้อ 1
-- `docs/flow-engine.md`: ทางออกของ `queue`, ขอบเขตตัวแปร, `flow_entry_points`, กล่อง `lookup` / `identify`, แผนรอบแทน FL1–FL6
-- `docs/dphone-device-protocol.md` ไม่กระทบ
+- ADR ใหม่ (042): ตัวรันผังเป็น library + สถานะใน Postgres, สัญญาผู้ร่วมสนทนาอัตโนมัติ, ผังเดินต่อหลังคิว, Designer ร่วมกับ Journey
+  — แทน ADR-007 ข้อ 3, 4, 5, 6, 8 และขยาย ADR-013 ข้อ 1
+- `docs/flow-engine.md`: §4 รูปเอกสารผัง, §5 execution model, §7 ตาราง, §9 Designer, §12 แผนรอบ
+- `docs/virtual-agent-knowledge.md` §4: กล่อง `bot` ใช้สัญญา v1
 
 ## 10. คำถามถึง owner
 
-1. **ขอบเขตรอบ 1** — ก. ตัวรันผังเสียงอย่างเดียว แก้ผังผ่าน API/seed, Designer เป็นรอบ 2 **(แนะนำ)** ·
-   ข. รอบ 1 รวม Designer (ช้ากว่าราวเท่าตัวก่อนได้ทดลองสายจริง)
-2. **บอต/AI agent** — ก. ทำสัญญากลาง + ตัวจำลอง + ต่อบอตภายนอกก่อน, `apps/bot` ของเราเป็นสายงานแยกภายหลัง **(แนะนำ)** ·
-   ข. ทำ `apps/bot` + คลังความรู้ของเราเองก่อน
-3. **ผังเดินต่อหลังเข้าคิว** (§5) — ก. รับแนวนี้ ทำในรอบ 6 และเผื่อ state ไว้ตั้งแต่รอบ 1 **(แนะนำ)** ·
-   ข. คงแบบเดิม ผังจบที่คิว overflow/แบบสำรวจเป็นค่าของคิวเท่านั้น
-4. **Script เต็มรูปแบบ Zoom** — ก. ไม่ทำ คง `expression` ตาม ADR-021 **(แนะนำ)** · ข. เปิด JavaScript เต็มรูป
-5. **"visual agent" ในคำสั่ง** — ผมตีความว่าเป็น **Virtual Agent** แบบของ Zoom (§2.3, §4) ·
-   ก. ถูกต้อง **(สมมติฐานที่ใช้)** · ข. หมายถึงอย่างอื่น เช่น agent แบบวิดีโอ/avatar — ถ้าใช่จะเป็นชนิด participant ใหม่และต้องมีช่องทางวิดีโอก่อน
+1. **รอบ 1 เริ่มที่ช่องทางไหน** — ก. แชต (web chat + LINE) แล้วทำเสียงเป็นรอบ 3 **(แนะนำ: ไม่ต้องรองานเตรียมของเสียง และไปถึงบอต/AI agent ได้เร็วกว่า)** ·
+   ข. เสียงก่อน ตามที่เสนอรอบแรก (ได้เมนูกดเลขก่อน แต่รอบแรกใหญ่ขึ้นราวเท่าตัวและแตะ managed runtime)
+2. **บอต/AI agent** — ก. สัญญากลาง + ตัวจำลอง + ต่อบอตภายนอกก่อน บอตของเราเองเป็นสายงานแยก **(แนะนำ)** · ข. ทำบอต + คลังความรู้ของเราเองก่อน
+3. **เสียงไทยในผังเสียง** — ก. ใช้ไฟล์เสียงที่อัปโหลดก่อน TTS เสียบทีหลัง **(แนะนำ)** · ข. ต้องมี TTS ไทยตั้งแต่รอบเสียง (ต้องเลือก provider และมีค่าใช้จ่ายต่อการใช้)
+4. **ผังเดินต่อหลังเข้าคิว** (§5.10) — ก. รับแนวนี้ ทำรอบ 6 **(แนะนำ)** · ข. ผังจบที่คิวเสมอ
+5. **Script เต็มรูปแบบ Zoom** — ก. ไม่ทำ **(แนะนำ)** · ข. เปิดให้เขียน JavaScript ในผัง
+6. **"visual agent" ในคำสั่ง** หมายถึงอะไร — ก. Virtual Agent / บอต (§5.9) **(สมมติฐานที่ใช้)** ·
+   ข. Visual app ที่ฝังในหน้าจอ Agent (§6 — ต่อได้ผ่านข้อมูลแนบงาน แต่ตัว visual app ยังไม่ถูกสร้าง) · ค. ทั้งสองอย่าง
 
 ## แหล่งอ้างอิง
 
-- Zoom Contact Center ของ OSD — หน้า Flows, flow editor (Voice, Web Chat, Work Item) และ Virtual Agents (ดู 13 ธ.ค. 2569)
+- Zoom Contact Center ของ OSD — Flows, flow editor, Variables, Integrations, Virtual Agents (ดู 13 ธ.ค. 2569)
 - [Zoom — Flows](https://library.zoom.com/business-services/zoom-contact-center/zoom-customer-experience/zoom-contact-center-components/flows)
-- [Zoom — Embed the Voice Bot Widget in a Call Flow](https://developers.zoom.us/docs/contact-center/library/guides/3p-voicebot/zcc-config)
-- [Zoom — Define Data Mapping and Webhook Payloads](https://developers.zoom.us/docs/contact-center/library/guides/3p-voicebot/data-mapping/)
-- [Zoom — Integrate third-party chatbots with actions and triggers](https://developers.zoom.us/docs/contact-center/library/guides/chatbot/)
+- Zoom support: [managing flows](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060866),
+  [using flows](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0061955),
+  [Collect Input](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0065278),
+  [Condition](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0065873),
+  [Route To](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0063774),
+  [Bot](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0058803),
+  [Script](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0066773),
+  [HTTP call](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0066375),
+  [Set variables](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0059046),
+  [variables](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0059058),
+  [flow versions](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0059511),
+  [debug](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0059448),
+  [import/export](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0062848)
+- [Zoom — Integrate third-party chatbots](https://developers.zoom.us/docs/contact-center/library/guides/chatbot/)
+- [Zoom — Voice Bot widget in a call flow](https://developers.zoom.us/docs/contact-center/library/guides/3p-voicebot/zcc-config) ·
+  [data mapping](https://developers.zoom.us/docs/contact-center/library/guides/3p-voicebot/data-mapping/)
+- [Zoom — Realtime Media Streams for Contact Center](https://developers.zoom.us/docs/rtms/contact-center/)
+- [Zoom — Virtual Agent 2.0](https://investors.zoom.us/news-releases/news-release-details/zoom-unveils-virtual-agent-20-power-smarter-autonomous-customer)
