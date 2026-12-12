@@ -1,6 +1,9 @@
 # D-Contact — Virtual Agent & Knowledge Base
 
 > ตัดสินใจเชิงสถาปัตยกรรมอยู่ที่ [ADR-013](adr/013-virtual-agent-knowledge.md)
+>
+> **อัปเดต (2026-12-13):** สัญญาของกล่อง `bot` ใน §4 ถูกแทนด้วย `dc.participant.v1` ตาม
+> [ADR-042](adr/042-flow-runtime-and-automation-participants.md) ข้อ 10 — §4 ยังเป็นเนื้อหาเดิมและจะแก้ตอนเริ่มรอบบอตบนแชต
 
 ## 1. โมดูลนี้แก้ปัญหาอะไร
 
