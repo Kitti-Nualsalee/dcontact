@@ -153,7 +153,7 @@ export function readPeopleDirectory(
     if (!Number.isSafeInteger(limit) || limit < 20 || limit > 100) voiceFail('INVALID_LIMIT', 400);
     const teamId = query.teamId === undefined ? null : voiceUuid(query.teamId, 'teamId');
     const role = query.role ?? null;
-    if (role !== null && !['AGENT', 'SUPERVISOR', 'ADMIN'].includes(String(role)))
+    if (role !== null && !['AGENT', 'SUPERVISOR', 'ADMIN', 'EMPLOYEE'].includes(String(role)))
       voiceFail('VALIDATION_FAILED', 400, { field: 'role' });
     if (role !== null && typeof role !== 'string')
       voiceFail('VALIDATION_FAILED', 400, { field: 'role' });
@@ -242,7 +242,7 @@ export function readPeopleDirectory(
           LEFT JOIN tenant_people_invitation_receipts r ON r.tenant_id=intent.tenant_id AND r.provider_attempt_ref=intent.provider_attempt_ref
           WHERE intent.tenant_id=u.tenant_id AND intent.user_id=u.id ORDER BY intent.generation DESC LIMIT 1
         ) i ON true
-        WHERE u.tenant_id=${identity.tenantId}::uuid AND u.role::text IN ('AGENT','SUPERVISOR','ADMIN')
+        WHERE u.tenant_id=${identity.tenantId}::uuid AND u.role::text IN ('AGENT','SUPERVISOR','ADMIN','EMPLOYEE')
           AND (o.id IS NOT NULL OR EXISTS (
             SELECT 1 FROM tenant_voice_identity_bindings b WHERE b.tenant_id=u.tenant_id AND b.user_id=u.id
               AND b.subject_id=u.keycloak_id::text AND b.identity_class='TENANT_USER' AND b.is_active

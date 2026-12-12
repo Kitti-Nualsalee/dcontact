@@ -78,7 +78,9 @@ function useNarrowScreen(): boolean {
   return narrow;
 }
 
-export type WorkspaceShellApp = 'agent-workspace' | 'supervisor-workspace' | 'internal-chat';
+/** `phone` (#1164): Phone is the whole Workspace of a Phone-only employee */
+export type WorkspaceShellApp =
+  'agent-workspace' | 'supervisor-workspace' | 'internal-chat' | 'phone';
 
 export function hostOrigins(): Partial<Record<HostApp, string>> {
   const env = import.meta.env as Record<string, string | undefined>;
@@ -115,7 +117,9 @@ export function WorkspaceShell({
   const [chatSelected, setChatSelected] = useState(() => panelOf() === 'chat');
   const [chatVisited, setChatVisited] = useState(chatSelected);
   const [phoneSelected, setPhoneSelected] = useState(() => panelOf() === 'phone');
-  const [phoneVisited, setPhoneVisited] = useState(phoneSelected);
+  const [phoneVisited, setPhoneVisited] = useState(phoneSelected || appId === 'phone');
+  /** an app with no live work underneath: chat-only or Phone-only */
+  const standalone = appId === 'internal-chat' || appId === 'phone';
   useEffect(() => {
     const update = () => {
       const panel = panelOf();
@@ -171,8 +175,9 @@ export function WorkspaceShell({
     };
   }, [softphoneSlot]);
   const [workPages, setWorkPages] = useState<readonly WorkspaceWorkPage[]>([]);
-  const showChat = chatSelected || appId === 'internal-chat';
-  const showPhone = phoneSelected && !showChat;
+  // #1164: a Phone-only employee has no chat, whatever the route says
+  const showChat = appId !== 'phone' && (chatSelected || appId === 'internal-chat');
+  const showPhone = (phoneSelected || appId === 'phone') && !showChat;
   const away = showChat || showPhone;
   const { locale, setLocale } = useLocale();
   const translate = t as unknown as (key: string) => string;
@@ -274,9 +279,7 @@ export function WorkspaceShell({
   if (nav.status === 'legacy')
     return (
       <>
-        {away && appId !== 'internal-chat' ? (
-          <a href="#">{workspaceText('internalChat.back')}</a>
-        ) : null}
+        {away && !standalone ? <a href="#">{workspaceText('internalChat.back')}</a> : null}
         {content}
       </>
     );
@@ -321,7 +324,7 @@ export function WorkspaceShell({
     }
     if (
       (chatSelected || phoneSelected) &&
-      appId !== 'internal-chat' &&
+      !standalone &&
       !destination.hash &&
       destination.searchParams.get('view') === current.searchParams.get('view')
     ) {
@@ -375,7 +378,8 @@ export function WorkspaceShell({
         }
       : area,
   );
-  const currentRail = moreOpen ? 'more' : railOf(route);
+  // #1164: a Phone-only employee is always on Phone, whatever the route says
+  const currentRail = moreOpen ? 'more' : appId === 'phone' ? 'phone' : railOf(route);
   const menuArea = v3
     ? (withWorkPages?.find((area) => area.id === currentRail) ?? withWorkPages?.[0])
     : undefined;

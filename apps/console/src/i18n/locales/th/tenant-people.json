@@ -55,7 +55,8 @@
   "roles": {
     "AGENT": "Agent",
     "SUPERVISOR": "Supervisor",
-    "ADMIN": "Admin"
+    "ADMIN": "Admin",
+    "EMPLOYEE": "พนักงาน (โทรศัพท์)"
   },
   "directory": {
     "title": "บัญชีในขอบเขตนี้",
@@ -177,7 +178,8 @@
     "roleHelp": {
       "AGENT": "รับสายและแชทใน Workspace ต้องมีหมายเลขภายใน",
       "SUPERVISOR": "ดูแลทีมและคิวใน Workspace",
-      "ADMIN": "ตั้งค่า tenant ใน Console"
+      "ADMIN": "ตั้งค่า tenant ใน Console",
+      "EMPLOYEE": "มีเบอร์โทรศัพท์ รับและโทรผ่าน D‑Phone ไม่รับงานลูกค้า ต้องมีหมายเลขภายใน"
     },
     "extensionNotNeeded": "Supervisor และ Admin ไม่ต้องมีหมายเลขภายใน",
     "noExtensions": "ไม่มีหมายเลขภายในว่าง",

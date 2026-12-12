@@ -12,7 +12,8 @@ export async function canUseInternalChat(
   if (!internalChatEnabled(binding?.entitlements)) return false;
   return Boolean(
     await tx.user.findFirst({
-      where: { tenantId, id: userId, isActive: true },
+      // #1164 (ADR-040): a Phone-only employee uses Phone only, not team chat
+      where: { tenantId, id: userId, isActive: true, role: { not: 'EMPLOYEE' } },
       select: { id: true },
     }),
   );

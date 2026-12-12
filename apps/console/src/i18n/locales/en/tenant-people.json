@@ -55,7 +55,8 @@
   "roles": {
     "AGENT": "Agent",
     "SUPERVISOR": "Supervisor",
-    "ADMIN": "Admin"
+    "ADMIN": "Admin",
+    "EMPLOYEE": "Employee (Phone)"
   },
   "directory": {
     "title": "Accounts in this scope",
@@ -177,7 +178,8 @@
     "roleHelp": {
       "AGENT": "Handles calls and chats in Workspace. Needs an extension.",
       "SUPERVISOR": "Supervises teams and queues in Workspace.",
-      "ADMIN": "Configures the tenant in Console."
+      "ADMIN": "Configures the tenant in Console.",
+      "EMPLOYEE": "Has a Phone number to call and answer with D‑Phone. Takes no customer work. Needs an extension."
     },
     "extensionNotNeeded": "Supervisors and Admins don't need an extension.",
     "noExtensions": "No free extensions available.",

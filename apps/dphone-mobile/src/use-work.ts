@@ -16,6 +16,7 @@ import {
   type NotReadyReason,
 } from './agent-api';
 import { authorizedFetchFor } from './authorized-fetch';
+import { serverCustomerWork } from './capabilities';
 import { agentNotFound, LeaseLink, type WorkSessionState } from './lease-link';
 import type { MobileSession } from './session';
 
@@ -139,6 +140,15 @@ export function useWork(props: {
     setNoAgent(false);
     setAgentKnown(false);
     created.start();
+    // #1164: the server says whether this user has customer work; the link starts at once so a slow answer does
+    // not hold customer work back, and stops if there is none. When the server does not say, the lease link's
+    // 404 AGENT_NOT_FOUND is the signal as before
+    void serverCustomerWork(apiUrl, authorizedFetch).then((customerWork) => {
+      if (link.current !== created || customerWork !== false) return;
+      created.stop();
+      setAgentKnown(true);
+      setNoAgent(true);
+    });
     return () => {
       created.stop();
       if (link.current === created) link.current = undefined;

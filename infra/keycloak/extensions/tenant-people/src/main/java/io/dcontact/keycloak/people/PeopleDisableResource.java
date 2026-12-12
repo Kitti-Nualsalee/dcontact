@@ -45,7 +45,7 @@ public class PeopleDisableResource {
     if(body==null||!body.keySet().equals(FIELDS))throw denied(400,"INVALID_REQUEST");
     String tenant=text(body,"tenantId"),user=text(body,"targetUserId"),identity=text(body,"identityId"),digest=text(body,"payloadDigest"),role=text(body,"role");
     uuid(tenant);uuid(user);uuid(identity);
-    if(!digest.matches("[a-f0-9]{64}")||!Set.of("AGENT","SUPERVISOR","ADMIN").contains(role))throw denied(400,"INVALID_REQUEST");
+    if(!digest.matches("[a-f0-9]{64}")||!TenantRoles.USER_ROLES.contains(role))throw denied(400,"INVALID_REQUEST");
     long fence;
     try { String raw=text(body,"fencingToken");if(!raw.matches("[1-9][0-9]{0,18}"))throw new IllegalArgumentException();fence=Long.parseLong(raw); }
     catch(IllegalArgumentException failure) { throw denied(400,"INVALID_REQUEST"); }
@@ -80,14 +80,14 @@ public class PeopleDisableResource {
     var desired=binding.realm().getRole(role.toLowerCase(java.util.Locale.ROOT));
     var effectiveRoles=TenantRoles.effectiveRoleIds(binding.realm(),desired);
     if(effectiveRoles.isEmpty()||!user.hasRole(desired))return false;
-    var directTenantRoles=user.getRoleMappingsStream().filter(grant->Set.of("agent","supervisor","admin").contains(grant.getName())).toList();
+    var directTenantRoles=user.getRoleMappingsStream().filter(grant->TenantRoles.NAMES.contains(grant.getName())).toList();
     if(directTenantRoles.size()!=1||!directTenantRoles.get(0).getId().equals(desired.getId()))return false;
     if(user.getRoleMappingsStream().anyMatch(grant->grant.getName().startsWith("platform_")
       ||Set.of("create-realm","realm-admin","service").contains(grant.getName())
-      ||(Set.of("agent","supervisor","admin").contains(grant.getName())&&!grant.getId().equals(desired.getId()))))return false;
+      ||(TenantRoles.NAMES.contains(grant.getName())&&!grant.getId().equals(desired.getId()))))return false;
     if(binding.realm().getRolesStream().filter(grant->grant.getName().startsWith("platform_")
       ||Set.of("create-realm","realm-admin","service").contains(grant.getName())
-      ||(Set.of("agent","supervisor","admin").contains(grant.getName())&&!effectiveRoles.contains(grant.getId()))).anyMatch(user::hasRole))return false;
+      ||(TenantRoles.NAMES.contains(grant.getName())&&!effectiveRoles.contains(grant.getId()))).anyMatch(user::hasRole))return false;
     var management=session.clients().getClientByClientId(binding.realm(),"realm-management");
     if(management!=null&&management.getRolesStream().anyMatch(user::hasRole))return false;
     var memberships=session.getProvider(OrganizationProvider.class).getByMember(user).toList();

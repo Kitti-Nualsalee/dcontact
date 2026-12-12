@@ -26,7 +26,7 @@ import type {
 export interface AccountSnapshot {
   id: string;
   keycloak_id: string;
-  role: 'AGENT' | 'SUPERVISOR' | 'ADMIN';
+  role: 'AGENT' | 'SUPERVISOR' | 'ADMIN' | 'EMPLOYEE';
   team_id: string | null;
   is_active: boolean;
   config_revision: number;

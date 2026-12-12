@@ -31,6 +31,9 @@ type Props = {
   onSignIn?: () => void;
   shell: Omit<ConsoleShellProps, 'appId' | 'children'>;
 };
+/** an Agent and a Phone-only employee (#1164) ring and dial by extension */
+const needsExtension = (role: PeopleRole) => role === 'AGENT' || role === 'EMPLOYEE';
+
 export function TenantPeoplePage(props: Props) {
   const [page, setPage] = useState(() =>
     new URL(window.location.href).searchParams.get('section') === 'agent-skills'
@@ -178,7 +181,7 @@ function PeopleSession({ api, identityKey, onSignIn }: Props) {
       !teamId ||
       !name.trim() ||
       !email.trim() ||
-      (role === 'AGENT' && !options.extensions.includes(extension))
+      (needsExtension(role) && !options.extensions.includes(extension))
     )
       return;
     const intent = { commandId: crypto.randomUUID() };
@@ -196,7 +199,7 @@ function PeopleSession({ api, identityKey, onSignIn }: Props) {
         email,
         role,
         teamId,
-        ...(role === 'AGENT' ? { extensionRef: extension } : {}),
+        ...(needsExtension(role) ? { extensionRef: extension } : {}),
       });
       admitted = true;
       if (active.current) await read({ ...intent, operationId: accepted.operationId });
@@ -309,7 +312,11 @@ function PeopleSession({ api, identityKey, onSignIn }: Props) {
           ? 'critical'
           : 'info';
   const canSubmit =
-    !disabled && !!name.trim() && !!email.trim() && !!teamId && (role !== 'AGENT' || !!extension);
+    !disabled &&
+    !!name.trim() &&
+    !!email.trim() &&
+    !!teamId &&
+    (!needsExtension(role) || !!extension);
   return (
     <section className="tp-root" aria-busy={busy}>
       {mode === 'list' && !detailOpen ? (
@@ -424,7 +431,7 @@ function PeopleSession({ api, identityKey, onSignIn }: Props) {
                   isDisabled={disabled}
                   description={options && !options.teams.length ? label('form.noTeams') : undefined}
                 />
-                {role === 'AGENT' ? (
+                {needsExtension(role) ? (
                   <Select
                     isRequired
                     label={label('extension')}
@@ -453,12 +460,24 @@ function PeopleSession({ api, identityKey, onSignIn }: Props) {
                 placeholder={label('chooseRole')}
                 selectedKey={role}
                 onSelectionChange={(key) => {
-                  if (key === 'AGENT' || key === 'SUPERVISOR' || key === 'ADMIN') {
+                  if (
+                    key === 'AGENT' ||
+                    key === 'SUPERVISOR' ||
+                    key === 'ADMIN' ||
+                    (key === 'EMPLOYEE' && options?.employee)
+                  ) {
                     setRole(key);
                     setExtension('');
                   }
                 }}
-                options={(['AGENT', 'SUPERVISOR', 'ADMIN'] as const).map((value) => ({
+                options={(
+                  [
+                    'AGENT',
+                    'SUPERVISOR',
+                    'ADMIN',
+                    ...(options?.employee ? ['EMPLOYEE'] : []),
+                  ] as const
+                ).map((value) => ({
                   id: value,
                   label: label(`roles.${value}`),
                 }))}
@@ -469,7 +488,7 @@ function PeopleSession({ api, identityKey, onSignIn }: Props) {
             <p className="tp-muted tp-help">{label('notice')}</p>
             {!canSubmit && !disabled ? (
               <p id="tp-required-hint" className="tp-required-hint">
-                {label(role === 'AGENT' ? 'form.requiredAgent' : 'form.required')}
+                {label(needsExtension(role) ? 'form.requiredAgent' : 'form.required')}
               </p>
             ) : null}
             <div className="tp-form-actions">

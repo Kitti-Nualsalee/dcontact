@@ -115,6 +115,7 @@ import { SCREEN_POP_SERVICE, ScreenPopController } from './screen-pop-api.js';
 import { ClickToCallService } from './click-to-call.js';
 import { CLICK_TO_CALL_SERVICE, ClickToCallController } from './click-to-call-api.js';
 import { WORK_SESSION_LEASES, WorkSessionController } from './work-session-api.js';
+import { MeCapabilitiesController } from './me-capabilities-api.js';
 import {
   attachWorkspaceSessionWebSocket,
   type UpgradeRoute,
@@ -837,6 +838,7 @@ class WorkspaceSessionController {
     NavigationController,
     InternalChatController,
     PhoneController,
+    MeCapabilitiesController,
     ...(webchatEnabled
       ? [WebchatPublicController, WebchatWidgetController, WebchatWidgetsController]
       : []),

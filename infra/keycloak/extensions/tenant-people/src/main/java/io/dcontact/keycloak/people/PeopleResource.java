@@ -101,7 +101,7 @@ public class PeopleResource {
       ||auth.token().getAudience()==null||!Arrays.asList(auth.token().getAudience()).contains("dc-tenant-people"))throw denied(403,"FORBIDDEN");
     ClientModel management=session.clients().getClientByClientId(realm,"realm-management");
     if(management!=null&&management.getRolesStream().anyMatch(caller::hasRole))throw denied(403,"FORBIDDEN");
-    if(realm.getRolesStream().filter(role->role.getName().startsWith("platform_")||Set.of("admin","supervisor","agent","create-realm").contains(role.getName())).anyMatch(caller::hasRole))throw denied(403,"FORBIDDEN");
+    if(realm.getRolesStream().filter(role->role.getName().startsWith("platform_")||Set.of("admin","supervisor","agent","employee","create-realm").contains(role.getName())).anyMatch(caller::hasRole))throw denied(403,"FORBIDDEN");
     OrganizationProvider organizations=session.getProvider(OrganizationProvider.class);
     if(organizations==null||!organizations.isEnabled())throw denied(403,"FORBIDDEN");
     var matches=organizations.getAllStream(Map.of("tenant_id",tenantId),0,2).toList();
@@ -145,12 +145,12 @@ public class PeopleResource {
     uuid(tenantId);
     Binding binding=authorize(tenantId);
     var allowed=Set.copyOf(Arrays.asList(String.valueOf(binding.client().getAttribute("dc_allowed_roles")).split(",")));
-    if(!allowed.equals(Set.of("AGENT","SUPERVISOR","ADMIN")))throw denied(503,"TENANT_ROLE_NOT_READY");
+    if(!TenantRoles.allowedSet(allowed))throw denied(503,"TENANT_ROLE_NOT_READY");
     for(String role:allowed) {
       var configured=binding.realm().getRole(role.toLowerCase(Locale.ROOT));
       if(!TenantRoles.valid(binding.realm(),configured))throw denied(503,"TENANT_ROLE_NOT_READY");
     }
-    return json(200,Map.of("version",1,"ready",true,"tenantId",tenantId,"invitationReady",invitationReady(binding.realm()),"disableReady",true,"accountReady",true));
+    return json(200,Map.of("version",1,"ready",true,"tenantId",tenantId,"invitationReady",invitationReady(binding.realm()),"disableReady",true,"accountReady",true,"employeeReady",allowed.contains("EMPLOYEE")));
   }
 
   @POST @Path("operations/{operationId}/steps/CREATE_IDENTITY") @Consumes(MediaType.APPLICATION_JSON)
@@ -161,7 +161,7 @@ public class PeopleResource {
     if(!body.keySet().equals(FIELDS))throw denied(400,"INVALID_REQUEST");
     String target=text(body,"targetUserId"),payloadDigest=text(body,"payloadDigest"),email=text(body,"email"),name=text(body,"displayName"),role=text(body,"role");
     uuid(target);
-    if(!payloadDigest.matches("[a-f0-9]{64}")||!Set.of("AGENT","SUPERVISOR","ADMIN").contains(role)
+    if(!payloadDigest.matches("[a-f0-9]{64}")||!TenantRoles.USER_ROLES.contains(role)
       ||!Arrays.asList(String.valueOf(binding.client().getAttribute("dc_allowed_roles")).split(",")).contains(role))throw denied(400,"INVALID_REQUEST");
     if(name.codePointCount(0,name.length())<1||name.codePointCount(0,name.length())>120||Pattern.compile("[\\p{Cc}\\p{Cf}]").matcher(name).find()
       ||!name.equals(name.strip().replaceAll("\\s+"," "))||email.length()>254||!email.matches("[^\\s@\\p{Cc}\\p{Cf}]{1,64}@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\\.[a-z0-9-]+"))throw denied(400,"INVALID_REQUEST");
@@ -213,7 +213,7 @@ public class PeopleResource {
     if(!body.keySet().equals(FIELDS))throw denied(400,"INVALID_REQUEST");
     String target=text(body,"targetUserId"),payloadDigest=text(body,"payloadDigest"),email=text(body,"email"),name=text(body,"displayName"),role=text(body,"role");
     uuid(target);
-    if(!Set.of("AGENT","SUPERVISOR","ADMIN").contains(role)
+    if(!TenantRoles.USER_ROLES.contains(role)
       ||!Arrays.asList(String.valueOf(binding.client().getAttribute("dc_allowed_roles")).split(",")).contains(role))throw denied(400,"INVALID_REQUEST");
     long fence;
     try { String supplied=text(body,"fencingToken");if(!supplied.matches("[1-9][0-9]{0,18}"))throw new IllegalArgumentException();fence=Long.parseLong(supplied); }
@@ -293,7 +293,7 @@ public class PeopleResource {
     @QueryParam("probeRef") String probeRef) {
     uuid(tenantId);Binding binding=authorize(tenantId);uuid(operationId);uuid(target);uuid(probeRef);
     if(payloadDigest==null||!payloadDigest.matches("[a-f0-9]{64}")||email==null||name==null||role==null
-      ||!Set.of("AGENT","SUPERVISOR","ADMIN").contains(role))throw denied(400,"INVALID_REQUEST");
+      ||!TenantRoles.USER_ROLES.contains(role))throw denied(400,"INVALID_REQUEST");
     EntityManager manager=entityManager();String key=operationKey(binding,operationId);
     PeopleOperation operation=manager.find(PeopleOperation.class,key);
     if(operation==null)return json(200,Map.of("outcome","UNKNOWN"));
@@ -398,7 +398,7 @@ public class PeopleResource {
     if(provisioned==null||!"SUCCEEDED".equals(provisioned.outcome)||!target.equals(provisioned.identityId))throw denied(409,"PROVISIONING_REQUIRED");
     UserModel user=session.users().getUserById(binding.realm(),target);
     var desired=binding.realm().getRole(role.toLowerCase(Locale.ROOT));
-    if(!Set.of("AGENT","SUPERVISOR","ADMIN").contains(role)
+    if(!TenantRoles.USER_ROLES.contains(role)
       ||!Arrays.asList(String.valueOf(binding.client().getAttribute("dc_allowed_roles")).split(",")).contains(role)
       ||!TenantRoles.valid(binding.realm(),desired))throw denied(503,"TENANT_ROLE_NOT_READY");
     if(user==null||user.getServiceAccountClientLink()!=null||!user.isEnabled()
