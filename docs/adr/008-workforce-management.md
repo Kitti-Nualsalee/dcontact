@@ -1,6 +1,6 @@
 # ADR 008: Workforce Management (WFM) — forecast/schedule เป็น Python service แยก, ตารางกะเป็น soft constraint
 
-- **สถานะ:** Accepted
+- **สถานะ:** Accepted (มีภาคผนวก 2026-12-13 ท้ายเอกสาร แก้ข้อ 1 และข้อ 10)
 - **วันที่:** 2026-08-07
 
 ## บริบท
@@ -85,6 +85,7 @@ voice + chat ก่อน (email/social ทีหลัง) · agent เลื�
    และ planner override ค่าราย interval ได้เสมอโดยไม่ต้องแก้โมเดล
 
 10. **ไม่มี shift bidding / preference / swap ใน scope** — planner assign อย่างเดียว
+    _(แก้โดยภาคผนวก 2026-12-13: สลับกะและกระดานกะเข้า scope ใน W6, เลือกกะใน W8)_
     แต่ data model แยก `ShiftInstance` (ใครทำงานเมื่อไหร่) ออกจาก `Schedule` (รอบการวางแผน)
     ไว้แล้ว จึงเติม bidding ทีหลังได้โดยไม่รื้อ
 
@@ -122,3 +123,21 @@ voice + chat ก่อน (email/social ทีหลัง) · agent เลื�
 - (−) ตาราง `wfm_interval_stats` เป็น append-heavy ตัวใหม่
   (tenant × planning group × channel × 96 ช่วง/วัน) → ต้องมี retention + partition
   ตั้งแต่ออกแบบ ตามแนวเดียวกับ `interactions` ใน [multi-tenancy §6](../multi-tenancy.md)
+
+## ภาคผนวก 2026-12-13 — owner ตัดสินตามแผน WFM ครบกระบวนการ
+
+owner ยืนยันตัวเลือกใน [`docs/plans/workforce-management-full.md` ข้อ 11](../plans/workforce-management-full.md) (PR #1200)
+ภาคผนวกนี้แก้การตัดสินใจเดิมสองข้อ ข้ออื่นคงเดิมทั้งหมด รวมข้อ 3 (ตารางกะไม่บังคับ routing)
+
+1. **แก้ข้อ 10 — สลับกะ กระดานกะ และการเลือกกะเข้า scope**
+   - เฟส W6: Agent ขอสลับกะกับเพื่อน และกระดานกะ (ข้อเสนอ OT, กะเสริม, กลับก่อนโดยสมัครใจ)
+   - เฟส W8: การเลือกกะ (shift bidding) ตามลำดับสิทธิ์ ผลใช้เป็นกะประจำตอนสร้างตาราง
+   - ทุกคำขอยังต้องผ่านกฎแรงงานและการอนุมัติ (คนหรือกติกาอัตโนมัติ) และ planner ยังเป็นผู้ประกาศตาราง
+2. **แก้ข้อ 1 — ลำดับการทำ ไม่ใช่ทิศทาง**
+   - forecast และ staffing requirement (Erlang) เขียนด้วย TypeScript ใน `apps/wfm`
+   - ตัวสร้างตารางอัตโนมัติเริ่มด้วย heuristic ใน TypeScript แล้ววัดผลกับตารางจัดมือ
+     ก่อนตัดสินใจเพิ่ม `apps/wfm-engine` (Python, CP-SAT)
+   - เมื่อเพิ่ม engine ขอบเขตที่ล้อม Python ไว้ในข้อ 1 และรูปแบบ job ในข้อ 2 ยังใช้ตามเดิม
+   - ผล: ต้นทุนของภาษาที่สองในหัวข้อ "ผลที่ตามมา" ยังไม่เกิดจนกว่าจะเพิ่ม engine
+3. **รายละเอียดที่ไม่ได้อยู่ใน ADR แต่ต่างจาก [`docs/workforce-management.md`](../workforce-management.md):**
+   สถานะสดของ RTA เก็บในตาราง `wfm_rta_state` ของ Postgres ไม่ใช้ Redis เพื่อไม่เพิ่ม service บน Solo
