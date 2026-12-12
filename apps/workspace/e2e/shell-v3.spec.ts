@@ -342,3 +342,63 @@ test('#1158 U2 v3 device hub: the bottom of the menu still shows the state and l
     page.getByRole('tab', { name: th('workspace:layout.inspector.tabs.readiness') }),
   ).toHaveAttribute('aria-selected', 'true');
 });
+
+test('#1158 U2 v3: with the menu kept open at 1440 the call bar stacks its details instead of breaking them word by word', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => window.localStorage.setItem('dcontact.workspace.menu', 'open'));
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: { voiceWrapupV1: 1, agentStatusV1: 1 },
+        agent: {
+          id: 'agent-1000',
+          displayName: 'Somchai Jaidee',
+          extension: '1000',
+          state: 'BUSY',
+          stateSince: new Date(Date.now() - 60_000).toISOString(),
+          reasonCode: null,
+          changedBy: 'SYSTEM',
+          afterWork: { state: 'AVAILABLE' },
+        },
+        interaction: {
+          id: '55555555-5555-4555-8555-555555555555',
+          state: 'ACTIVE',
+          direction: 'INBOUND',
+          voiceWrapupPolicy: 'VOICE_NOTE_V1',
+          version: '3',
+          caller: '0810000004',
+          callback: false,
+          queue: { id: 'queue-1', name: 'Customer care' },
+          offerExpiresAt: null,
+          answeredAt: new Date(Date.now() - 30_000).toISOString(),
+          endedAt: null,
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/workspace/agent/not-ready-reasons', (route) =>
+    route.fulfill({ json: { reasons: [] } }),
+  );
+  await page.goto('/?tenant=demo');
+  const menu = page.getByRole('navigation', { name: thRegExp('common:navigation.rail.work') });
+  await expect(menu.getByRole('button', { name: th('ui:shell.collapseMenu') })).toBeVisible();
+  const caller = page.locator('.aw-v3-context > .aw-call-caller');
+  await expect(caller).toHaveText('0810000004');
+  const lines = await page.evaluate(() => {
+    const lineCount = (selector: string) => {
+      const element = document.querySelector<HTMLElement>(selector)!;
+      const lineHeight = parseFloat(getComputedStyle(element).lineHeight);
+      return Math.round(element.getBoundingClientRect().height / lineHeight);
+    };
+    return {
+      caller: lineCount('.aw-v3-context > .aw-call-caller'),
+      meta: lineCount('.aw-v3-phonebar .aw-call-meta'),
+    };
+  });
+  // the number on one line; the queue details on at most two lines of their own
+  expect(lines.caller).toBe(1);
+  expect(lines.meta).toBeLessThanOrEqual(2);
+});
