@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # #923: brings up the D-Contact Solo UAT on three VMs. Run from the operator machine at the repository root
 #
-#   bash infra/solo/bin/solo-uat.sh <init-env|build|data|app|voice|sim-carrier|sim-softphones|status> [--reset]
+#   bash infra/solo/bin/solo-uat.sh <init-env|build|data|app|voice|sim-carrier|sim-softphones|platform-operator|status> [--reset]
 #
 # First-time order: init-env → build → data → app → voice
 #   init-env   create solo.env (all secrets) outside the repository once; never overwrites an existing file
@@ -11,6 +11,8 @@
 #   voice      bring up nginx, Kamailio, FreeSWITCH on the voice VM
 #   sim-carrier  #1126 simulated trunk provider: Asterisk on the data VM, trunk sim-carrier and its numbers
 #   sim-softphones  #1126 auto-answer customer softphones 0810000004-0810000005 (baresip on the data VM)
+#   platform-operator <username> <email>  #1194 a platform operator for the Platform Console (profile platform);
+#              temporary password in solo.env, password change and TOTP setup at the first login
 #   status     container status on both VMs
 #
 # Tunable through env: SOLO_ENV, SOLO_SSH_USER, SOLO_SIM_TRUNK_IP (used by init-env and data)
@@ -85,6 +87,7 @@ SOLO_DB_PROVISIONER_PASSWORD=$provisioner
 SOLO_KEYCLOAK_DB_PASSWORD=$(secret)
 SOLO_VOICE_EDGE_OWNER_PASSWORD=$(secret)
 SOLO_KAMAILIO_DB_PASSWORD=$(secret)
+SOLO_VOICE_EDGE_PLATFORM_PASSWORD=$(secret)
 # Password of the demo users (admin@demo.local, agent1000/1001@demo.local)
 SOLO_ADMIN_PASSWORD=$(secret | cut -c1-16)
 SOLO_AGENT_PASSWORD=$(secret | cut -c1-16)
@@ -176,6 +179,10 @@ set_env_value() { # set_env_value <name> <value>
   rm -f "$tmp"
 }
 
+profile_enabled() { # profile_enabled <name>: the compose profile is listed in COMPOSE_PROFILES of solo.env
+  grep -E '^COMPOSE_PROFILES=' "$SOLO_ENV" | tail -n 1 | cut -d= -f2- | tr ',' '\n' | grep -qx "$1"
+}
+
 ship_source() { # ship_source <ip>: ship the working tree (without git-ignored files) to /tmp/solo-build
   # Leave out macOS metadata (._* files): javac for the Keycloak extension tries to compile them
   ( cd "$ROOT" && git ls-files -co --exclude-standard -z |
@@ -208,6 +215,13 @@ cmd_build() {
       --build-arg VITE_UAT_ENVIRONMENT=solo-uat \
       --build-arg VITE_UAT_PACK_VERSION=solo-uat \
       -t dcontact-solo/web:$tag ."
+  if profile_enabled platform; then
+    # #1194 Platform API and Platform Console; the console calls the API on its own origin (/api through its Caddy)
+    remote "$APP_IP" "cd /tmp/solo-build && set -e
+      docker build -q -f apps/platform-api/Dockerfile --build-arg SOURCE_SHA=$tag -t dcontact-solo/platform:$tag .
+      docker build -q -f apps/platform-console/Dockerfile --build-arg SOURCE_SHA=$tag \
+        --build-arg VITE_KC_ISSUER=https://$CONSOLE_HOST/auth/realms/dcontact -t dcontact-solo/platform-console:$tag ."
+  fi
   ship_source "$VOICE_IP"
   remote "$VOICE_IP" "cd /tmp/solo-build && docker build -q -t dcontact-solo/kamailio:$tag infra/voice-edge/kamailio"
   set_env_value SOLO_IMAGE_TAG "$tag"
@@ -221,23 +235,27 @@ prepare_remote_dir() { # prepare_remote_dir <ip> <subdir>
 cmd_data() {
   load_hosts
   local reset="${1:-}"
+  # #1194: solo.env files from before the Platform Console lack the voice edge platform password
+  [[ -n "$(env_value SOLO_VOICE_EDGE_PLATFORM_PASSWORD)" ]] || { set_env_value SOLO_VOICE_EDGE_PLATFORM_PASSWORD "$(secret)"; log "Set SOLO_VOICE_EDGE_PLATFORM_PASSWORD in solo.env"; }
   prepare_remote_dir "$DATA_IP" data
   scp -q "${SSH_OPTS[@]}" "$ROOT/infra/solo/data/init-db.sh" "$ROOT/infra/voice-edge/schema.sql" \
-    "$ROOT/infra/voice-edge/grant-kamailio.sql" "$SOLO_ENV" "$SSH_USER@$DATA_IP:$REMOTE_ROOT/data/"
+    "$ROOT/infra/voice-edge/grant-kamailio.sql" "$ROOT/infra/voice-edge/grant-platform.sql" "$SOLO_ENV" "$SSH_USER@$DATA_IP:$REMOTE_ROOT/data/"
   remote "$DATA_IP" "cd $REMOTE_ROOT/data && chmod 600 solo.env && sudo SOLO_ENV=$REMOTE_ROOT/data/solo.env sh init-db.sh $reset"
   # Voice edge tables and the read-only Kamailio role.
   # SQL goes over stdin because the postgres user cannot read files in the operator's mode-700 directory
   remote "$DATA_IP" "cd $REMOTE_ROOT/data && sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d dcontact_voice_edge <schema.sql \
-    && sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d dcontact_voice_edge -v kamailio_password=\"\$(sed -n 's/^SOLO_KAMAILIO_DB_PASSWORD=//p' solo.env)\" <grant-kamailio.sql"
+    && sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d dcontact_voice_edge -v kamailio_password=\"\$(sed -n 's/^SOLO_KAMAILIO_DB_PASSWORD=//p' solo.env)\" <grant-kamailio.sql \
+    && sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d dcontact_voice_edge -v platform_password=\"\$(sed -n 's/^SOLO_VOICE_EDGE_PLATFORM_PASSWORD=//p' solo.env)\" <grant-platform.sql"
   local sim
   sim="$(env_value SOLO_SIM_TRUNK_IP)"
   if [[ -n "$sim" ]]; then
     [[ "$sim" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || fail "SOLO_SIM_TRUNK_IP is not IPv4"
     remote "$DATA_IP" "sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d dcontact_voice_edge -c \"
       INSERT INTO tenant_edge (tenant_domain, max_channels) VALUES ('dcontact.local', 35)
-        ON CONFLICT (tenant_domain) DO UPDATE SET max_channels = EXCLUDED.max_channels, enabled = true;
+        ON CONFLICT (tenant_domain) DO NOTHING;
       INSERT INTO trunk (id, name, tenant_domain, source_ip, host) VALUES ('lan-sim', 'LAN simulated trunk', 'dcontact.local', '$sim', '$sim')
-        ON CONFLICT (id) DO UPDATE SET source_ip = EXCLUDED.source_ip, host = EXCLUDED.host, enabled = true;
+        ON CONFLICT (id) DO UPDATE SET source_ip = EXCLUDED.source_ip, host = EXCLUDED.host
+        WHERE (trunk.source_ip, trunk.host) IS DISTINCT FROM (EXCLUDED.source_ip, EXCLUDED.host);
       INSERT INTO number (e164, tenant_domain, trunk_id, route_to) VALUES
         ('021000001', 'dcontact.local', 'lan-sim', '2000'), ('021000002', 'dcontact.local', 'lan-sim', '2001'),
         ('021000004', 'dcontact.local', 'lan-sim', '2002')
@@ -348,10 +366,10 @@ cmd_app() {
   work="$(mktemp -d)"
   mkdir -p "$work/keycloak-import"
   node "$ROOT/infra/solo/bin/render-realm.mjs" "$CONSOLE_HOST" "$WORKSPACE_HOST" >"$work/keycloak-import/realm-dcontact.json"
-  cp "$ROOT/infra/solo/app/docker-compose.yml" "$ROOT/infra/solo/app/Caddyfile" "$work/"
+  cp "$ROOT/infra/solo/app/docker-compose.yml" "$ROOT/infra/solo/app/Caddyfile" "$ROOT/infra/solo/app/Caddyfile.platform" "$work/"
   cp -R "$ROOT/infra/solo/app/demo-site" "$work/"
   cp "$SOLO_ENV" "$work/solo.env"
-  ( cd "$work" && COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -cf - . ) | remote "$APP_IP" "tar -xf - -C $REMOTE_ROOT/app && chmod 600 $REMOTE_ROOT/app/solo.env && chmod 755 $REMOTE_ROOT/app/keycloak-import && chmod 644 $REMOTE_ROOT/app/keycloak-import/realm-dcontact.json $REMOTE_ROOT/app/Caddyfile && chmod -R a+rX $REMOTE_ROOT/app/demo-site"
+  ( cd "$work" && COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -cf - . ) | remote "$APP_IP" "tar -xf - -C $REMOTE_ROOT/app && chmod 600 $REMOTE_ROOT/app/solo.env && chmod 755 $REMOTE_ROOT/app/keycloak-import && chmod 644 $REMOTE_ROOT/app/keycloak-import/realm-dcontact.json $REMOTE_ROOT/app/Caddyfile $REMOTE_ROOT/app/Caddyfile.platform && chmod -R a+rX $REMOTE_ROOT/app/demo-site"
   rm -rf "$work"
   # Telephony reads recordings from the voice VM over NFS
   export_recordings
@@ -361,6 +379,10 @@ cmd_app() {
   wait_healthy keycloak 60
   log "Object storage buckets, migrate, rls, app database seed and Keycloak user linking"
   ops 'node scripts/object-storage-init.mjs && pnpm db:migrate && pnpm db:rls && pnpm db:seed && node scripts/link-keycloak-dev-identity.mjs && node scripts/keycloak-solo-hardening.mjs'
+  if profile_enabled platform; then
+    log "Platform Console clients and the password + OTP flow in Keycloak (no dev users)"
+    ops "PLATFORM_CONSOLE_REDIRECT=https://$CONSOLE_HOST:8443 node scripts/keycloak-platform-setup.mjs --no-dev-users"
+  fi
   remote "$APP_IP" "$compose up -d"
   # The Caddyfile is extracted as a new file (new inode): recreate web so it loads it even when the image tag is unchanged
   remote "$APP_IP" "$compose up -d --force-recreate --no-deps web"
@@ -453,7 +475,8 @@ cmd_sim_carrier() {
     INSERT INTO tenant_edge (tenant_domain, max_channels) VALUES ('dcontact.local', 35)
       ON CONFLICT (tenant_domain) DO NOTHING;
     INSERT INTO trunk (id, name, tenant_domain, source_ip, host) VALUES ('sim-carrier', 'Asterisk sim carrier (#1126)', 'dcontact.local', '$DATA_IP', '$DATA_IP')
-      ON CONFLICT (id) DO UPDATE SET source_ip = EXCLUDED.source_ip, host = EXCLUDED.host, enabled = true;
+      ON CONFLICT (id) DO UPDATE SET source_ip = EXCLUDED.source_ip, host = EXCLUDED.host
+      WHERE (trunk.source_ip, trunk.host) IS DISTINCT FROM (EXCLUDED.source_ip, EXCLUDED.host);
     INSERT INTO number (e164, tenant_domain, trunk_id, route_to) VALUES $rows
       ON CONFLICT (e164) DO NOTHING;\""
   log "Trunk sim-carrier ($DATA_IP): ${SIM_CARRIER_DIDS[*]} (DID:route); outside calls of dcontact.local present 021000011"
@@ -497,6 +520,32 @@ cmd_sim_softphones() {
   log "Auto-answer softphones ${SIM_SOFTPHONES[*]}: control on 127.0.0.1:4504/4505 of $DATA_IP, audio in /var/lib/baresip-sim/<number>/last-call.wav"
 }
 
+# #1194: a platform operator for the Platform Console. The temporary password goes to solo.env (never printed);
+# Keycloak asks for a new password and a TOTP app at the first login. The subject joins the write allowlist
+cmd_platform_operator() {
+  load_hosts
+  local username="${1:-}" email="${2:-}" password result subject allowlist
+  [[ "$username" =~ ^[a-z0-9._-]{3,64}$ ]] || fail "usage: platform-operator <username a-z0-9._-> <email>"
+  [[ "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]] || fail "usage: platform-operator <username> <email>"
+  profile_enabled platform || fail "add platform to COMPOSE_PROFILES in solo.env and run build and app first"
+  password="$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)"
+  result="$(printf '%s' "$password" | remote "$APP_IP" "cd $REMOTE_ROOT/app && docker run --rm -i --network dcontact-solo_default \
+    -e KEYCLOAK_ADMIN_URL=http://keycloak:8080/auth \
+    -e KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=\"\$(sed -n 's/^KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=//p' solo.env)\" \
+    -e KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD=\"\$(sed -n 's/^KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD=//p' solo.env)\" \
+    -e PLATFORM_UAT_OPERATOR_USERNAME=$username -e PLATFORM_UAT_OPERATOR_EMAIL=$email \
+    dcontact-solo/ops:$IMAGE_TAG node scripts/platform-uat-create-operator.mjs")"
+  subject="$(printf '%s' "$result" | sed -n 's/.*"subject":"\([0-9a-f-]\{36\}\)".*/\1/p')"
+  [[ -n "$subject" ]] || fail "the operator was not created"
+  allowlist="$(env_value SOLO_PLATFORM_OPERATOR_ALLOWLIST)"
+  set_env_value SOLO_PLATFORM_OPERATOR_ALLOWLIST "${allowlist:+$allowlist,}$subject"
+  set_env_value "SOLO_PLATFORM_OPERATOR_PASSWORD_$(printf '%s' "$username" | tr 'a-z.-' 'A-Z__')" "$password"
+  scp -q "${SSH_OPTS[@]}" "$SOLO_ENV" "$SSH_USER@$APP_IP:$REMOTE_ROOT/app/solo.env"
+  remote "$APP_IP" "chmod 600 $REMOTE_ROOT/app/solo.env && cd $REMOTE_ROOT/app && docker compose --env-file solo.env up -d platform-api >/dev/null"
+  log "Platform operator $username ($subject) can write; temporary password in solo.env, change it and add a TOTP app at the first login"
+  log "Platform Console: https://$CONSOLE_HOST:8443"
+}
+
 cmd_status() {
   load_hosts
   for ip in "$APP_IP" "$VOICE_IP"; do
@@ -513,6 +562,7 @@ case "${1:-}" in
   voice) cmd_voice ;;
   sim-carrier) cmd_sim_carrier ;;
   sim-softphones) cmd_sim_softphones ;;
+  platform-operator) cmd_platform_operator "${2:-}" "${3:-}" ;;
   status) cmd_status ;;
-  *) sed -n '2,17p' "$0"; exit 64 ;;
+  *) sed -n '2,19p' "$0"; exit 64 ;;
 esac

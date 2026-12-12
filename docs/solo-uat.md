@@ -392,3 +392,21 @@ QR ตั้งค่ามือถือสำหรับทางนี้�
 - ชุดทดลองขั้นที่ 3: `bash scripts/solo-phone-trial.sh phone-inbound-trial` softphone 0810000004 โทรเข้า 021000013 หกแบบ (รับที่ D-Phone แล้ววางจาก Workspace พร้อมตรวจว่ากดเปิดรับสายระหว่างสายได้ 409 `PHONE_CALL_ACTIVE`, ปฏิเสธที่ D-Phone, ปฏิเสธจาก Workspace, ผู้โทรวางก่อน, ไม่มีคนรับ 30 วินาที, Agent ที่เปิดรับสายแล้วได้สายไม่ว่าง); Workspace ที่เปิดใหม่ยึด work session เดิมและปล่อย D-Phone ชุดทดลองจึงเลือกเครื่องซ้ำจนมี SIP credential ของ session ใหม่ก่อนโทร
 - push ปลุกมือถือ (#1112): Firebase project `d-contact-d-phone` (บัญชีของ owner แผน Spark) ตั้ง `DPHONE_FCM_SERVICE_ACCOUNT_B64` = base64 ของ service account key ใน `solo.env` (Telephony อ่าน ไม่มี = ไม่ส่ง push) build APK ด้วย `DPHONE_GOOGLE_SERVICES_FILE=<path ของ google-services.json>`; ทั้งสองไฟล์ไม่อยู่ใน repo; key ผิดรูปแค่ปิด push (log `push disabled`) ไม่ทำให้ Telephony ล่ม; `pstn.xml` ขยาย `park_timeout` เป็น 60 วินาทีให้ครอบเวลารอปลุก 15 วินาทีกับเวลาดัง 30 วินาที ต้องคัดลอกเข้า container แล้ว `reloadxml` ตามข้อด้านบน
 - ปิด: ลบ `PHONE_NUMBER_HASH_KEY` แล้วรัน `app` (API ตอบ `PHONE_NOT_CONFIGURED` และ Telephony ไม่ dispatch) หรือเอา `module_phone` ออกจาก tenant
+
+## Platform Console: trunk และเบอร์ (#1194)
+
+Platform API และ Platform Console อยู่หลัง compose profile `platform` เปิดที่ `https://<SOLO_CONSOLE_HOST>:8443`
+(nginx บน voice VM พอร์ต 8443 → app VM `:8082`) ไม่ต้องเพิ่ม DNS หรือบรรทัดใน `/etc/hosts`
+
+1. เพิ่ม `platform` ใน `COMPOSE_PROFILES` ของ `solo.env`
+2. `data` สร้าง `SOLO_VOICE_EDGE_PLATFORM_PASSWORD` (ถ้ายังไม่มี) แล้วรัน `schema.sql` และ `grant-platform.sql` (role `voice_edge_platform`)
+3. `build` สร้าง image `dcontact-solo/platform` และ `dcontact-solo/platform-console` เพิ่ม
+4. `app` ตั้ง client `platform-console`/`dcontact-platform-api` และ flow password + OTP ใน Keycloak (ไม่สร้าง dev user)
+5. `voice` เพิ่ม listener 8443 ของ nginx
+6. `platform-operator <username> <email>` สร้าง platform operator: รหัสชั่วคราวอยู่ใน `solo.env`
+   (`SOLO_PLATFORM_OPERATOR_PASSWORD_<USERNAME>`) ครั้งแรกที่เข้า Keycloak บังคับเปลี่ยนรหัสและตั้งแอป TOTP
+   subject ของผู้ใช้ถูกเพิ่มใน `SOLO_PLATFORM_OPERATOR_ALLOWLIST` จึงแก้ไขได้ คนอื่นที่มี role อ่านอย่างเดียว
+
+ข้อจำกัด: ไม่มี platform worker ปุ่มสร้าง tenant ใน Platform Console สร้างคำขอที่ค้างที่รอเริ่ม
+tenant ของ Solo ยังมาจาก `solo-uat-seed`
+`data` และ `sim-carrier` ไม่เปิด trunk กลับหรือรีเซ็ตเพดานสายที่แก้ผ่าน Console แล้ว (ปรับเฉพาะ IP ตาม `solo.env`)
