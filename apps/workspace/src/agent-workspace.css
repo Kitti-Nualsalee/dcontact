@@ -1660,6 +1660,10 @@
   background: var(--dc-attention-solid);
 }
 
+.aw-shell-status-slot .aw-status-open {
+  align-self: flex-start;
+}
+
 /* the folded menu's status: a dot with its name as tooltip and for screen readers */
 .aw-status-fold {
   display: none;

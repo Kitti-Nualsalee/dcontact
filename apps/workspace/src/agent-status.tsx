@@ -408,3 +408,40 @@ export function SupervisorNotice({
     </div>
   );
 }
+
+/**
+ * #1158 U2 (v3): the bottom of the menu when the status is not chosen here (device hub / external control):
+ * the state the server holds, with its dot and time, and the way to where availability is set
+ */
+export function StatusSummary({
+  state,
+  label,
+  since,
+  onOpen,
+}: {
+  state: string;
+  label: string;
+  since: string | null | undefined;
+  onOpen: () => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const elapsed = useElapsed(since);
+  const dotTone = state.toLowerCase();
+  const summary = elapsed ? `${label} · ${elapsed}` : label;
+  return (
+    <div className="aw-status-select">
+      <span className="aw-status-fold" title={summary}>
+        <span className={`aw-gate-dot aw-gate-dot-${dotTone}`} aria-hidden="true" />
+        <span className="aw-visually-hidden">{summary}</span>
+      </span>
+      <span className={`aw-chip aw-status-system aw-status-${dotTone}`} role="status">
+        <span className={`aw-gate-dot aw-gate-dot-${dotTone}`} aria-hidden="true" />
+        {label}
+        {elapsed ? <span className="aw-status-elapsed"> · {elapsed}</span> : null}
+      </span>
+      <Button size="sm" variant="ghost" className="aw-status-open" onPress={onOpen}>
+        {t('agentStatus.openReadiness')}
+      </Button>
+    </div>
+  );
+}

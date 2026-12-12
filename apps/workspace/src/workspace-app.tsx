@@ -118,6 +118,7 @@ import { DeviceTestButton } from './device-test-panel.js';
 import { IncomingPopup } from './incoming/incoming-popup.js';
 import { readIncomingPopup, writeIncomingPopup } from './incoming/incoming-popup-preference.js';
 import {
+  StatusSummary,
   StatusGate,
   StatusSelector,
   SupervisorNotice,
@@ -3405,6 +3406,18 @@ function AgentWorkspace({
                     pending={statusPending}
                     onChange={(choice) => void changeStatus(choice)}
                     onAfterWork={(afterWork) => void changeAfterWork(afterWork)}
+                  />
+                ) : shellSlots.v3 && snapshot ? (
+                  // #1158 U2: device hub / external control — availability is set in the readiness panel,
+                  // but the bottom of the menu still says where the Agent stands on every page
+                  <StatusSummary
+                    state={snapshot.agent.state}
+                    label={agentStateLabel(snapshot.agent.state)}
+                    since={snapshot.agent.stateSince}
+                    onOpen={() => {
+                      setInspectorTab('readiness');
+                      setInspectorOpen(true);
+                    }}
                   />
                 ) : null,
               )}
