@@ -212,6 +212,13 @@
     "softphone": "Softphone",
     "offlineBanner": "Your ringing device is offline. Calls stop until it is back or you choose another device",
     "pickDevice": "Choose device",
-    "panelTitle": "Softphone"
+    "panelTitle": "Softphone",
+    "rowNoDevice": "No device chosen",
+    "rowState": {
+      "READY": "Ready",
+      "NOT_READY": "Not ready",
+      "NONE": "Tap to choose",
+      "NOT_STARTED": "Work not started"
+    }
   }
 }

@@ -87,6 +87,7 @@ export interface GateDevices {
   onSelect: (deviceId: string) => void;
   /** opens the QR to set up D-Phone on a phone */
   onAddMobile?: () => void;
+  onRetry?: () => void;
 }
 
 export function StatusGate({
@@ -133,7 +134,8 @@ export function StatusGate({
   const needsDevice = Boolean(devices) && state !== 'OFFLINE';
   // #1158 U3: with D-Phone devices the phone step is the device, so the fix is about the device
   const failureKey = failure === 'phone' && devices ? 'device' : failure;
-  const deviceMissing = needsDevice && !devices?.selected;
+  // Not Ready may start without a device (as the fallback does); Ready needs one
+  const deviceMissing = needsDevice && state === 'AVAILABLE' && !devices?.selected;
 
   return (
     <section className="aw-gate" aria-labelledby={titleId}>
@@ -252,6 +254,7 @@ export function StatusGate({
 
 function GateDeviceRow({ devices, disabled }: { devices: GateDevices; disabled: boolean }) {
   const { t } = useTranslation('workspace');
+  const { t: td } = useTranslation('dphone');
   const legendId = useId();
   const items = devices.items;
   return (
@@ -261,14 +264,23 @@ function GateDeviceRow({ devices, disabled }: { devices: GateDevices; disabled: 
         {t('agentStatus.gate.devices.hint')}
       </p>
       {devices.loadFailed ? (
-        <p className="aw-gate-note" role="alert">
-          {t('agentStatus.gate.devices.loadFailed')}
-        </p>
+        <div className="aw-gate-devices-failed" role="alert">
+          <span>{t('agentStatus.gate.devices.loadFailed')}</span>
+          {devices.onRetry ? (
+            <Button size="sm" onPress={devices.onRetry}>
+              {t('agentStatus.gate.devices.retry')}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {items === undefined ? (
-        <p className="aw-gate-note" role="status">
-          {t('agentStatus.gate.devices.loading')}
-        </p>
+        devices.loadFailed ? null : (
+          <div
+            className="aw-gate-device aw-gate-device-skeleton"
+            role="status"
+            aria-label={t('agentStatus.gate.devices.loading')}
+          />
+        )
       ) : items.length === 0 ? (
         <p className="aw-gate-note">{t('agentStatus.gate.devices.empty')}</p>
       ) : (
@@ -289,7 +301,7 @@ function GateDeviceRow({ devices, disabled }: { devices: GateDevices; disabled: 
               <span className="aw-gate-option-copy">
                 <strong>{device.label}</strong>
                 <small>
-                  {t(`agentStatus.gate.devices.kind.${device.kind}`)} ·{' '}
+                  {td(`deviceHub.kind.${device.kind}`)} ·{' '}
                   {device.online
                     ? t('agentStatus.gate.devices.online')
                     : t('agentStatus.gate.devices.offline')}
@@ -533,6 +545,7 @@ export function StatusSummary({
   since,
   onOpen,
   actionLabel,
+  noAction = false,
 }: {
   state: string;
   label: string;
@@ -540,6 +553,8 @@ export function StatusSummary({
   onOpen: () => void;
   /** #1158 U3: what the button says when it leads somewhere other than the readiness panel */
   actionLabel?: string;
+  /** #1158 U3: no button (already where it would lead) */
+  noAction?: boolean;
 }) {
   const { t } = useTranslation('workspace');
   const elapsed = useElapsed(since);
@@ -556,9 +571,11 @@ export function StatusSummary({
         {label}
         {elapsed ? <span className="aw-status-elapsed"> · {elapsed}</span> : null}
       </span>
-      <Button size="sm" variant="ghost" className="aw-status-open" onPress={onOpen}>
-        {actionLabel ?? t('agentStatus.openReadiness')}
-      </Button>
+      {noAction ? null : (
+        <Button size="sm" variant="ghost" className="aw-status-open" onPress={onOpen}>
+          {actionLabel ?? t('agentStatus.openReadiness')}
+        </Button>
+      )}
     </div>
   );
 }

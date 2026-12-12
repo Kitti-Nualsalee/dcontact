@@ -212,6 +212,13 @@
     "softphone": "Softphone",
     "offlineBanner": "เครื่องรับสายออฟไลน์ ระบบหยุดส่งสายให้คุณจนกว่าเครื่องจะกลับมาหรือเลือกเครื่องอื่น",
     "pickDevice": "เลือกเครื่อง",
-    "panelTitle": "Softphone"
+    "panelTitle": "Softphone",
+    "rowNoDevice": "ยังไม่เลือกเครื่อง",
+    "rowState": {
+      "READY": "พร้อมรับสาย",
+      "NOT_READY": "ไม่พร้อม",
+      "NONE": "แตะเพื่อเลือก",
+      "NOT_STARTED": "ยังไม่เริ่มรับงาน"
+    }
   }
 }
