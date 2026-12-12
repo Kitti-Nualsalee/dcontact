@@ -371,7 +371,7 @@ services:
     env_file: []
     environment:
       PLATFORM_DATABASE_URL: ${PLATFORM_DATABASE_URL:?PLATFORM_DATABASE_URL is required}
-      PLATFORM_VOICE_EDGE_DATABASE_URL: postgresql://voice_edge_platform:${SOLO_VOICE_EDGE_PLATFORM_PASSWORD:?run solo-uat.sh data first}@${SOLO_DATA_IP:?SOLO_DATA_IP is required}:5432/dcontact_voice_edge
+      PLATFORM_VOICE_EDGE_DATABASE_URL: postgresql://voice_edge_platform:${SOLO_VOICE_EDGE_PLATFORM_PASSWORD:-}@${SOLO_DATA_IP:?SOLO_DATA_IP is required}:5432/dcontact_voice_edge
       PLATFORM_OIDC_ISSUER: https://${SOLO_CONSOLE_HOST}/auth/realms/dcontact
       PLATFORM_OIDC_JWKS_URI: http://keycloak:8080/auth/realms/dcontact/protocol/openid-connect/certs
       PLATFORM_CONSOLE_ORIGIN: https://${SOLO_CONSOLE_HOST}:8443
@@ -383,7 +383,7 @@ services:
     read_only: true
     cap_drop:
       - ALL
-    mem_limit: 256m
+    mem_limit: 512m
     depends_on:
       keycloak:
         condition: service_healthy
@@ -397,8 +397,8 @@ services:
       SOLO_VOICE_IP: ${SOLO_VOICE_IP:?SOLO_VOICE_IP is required}
     read_only: true
     tmpfs:
-      - /data
-      - /config
+      - /data:uid=10001,gid=10001,mode=700
+      - /config:uid=10001,gid=10001,mode=700
     cap_drop:
       - ALL
     mem_limit: 64m

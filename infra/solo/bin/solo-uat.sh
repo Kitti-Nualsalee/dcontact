@@ -12,7 +12,7 @@
 #   sim-carrier  #1126 simulated trunk provider: Asterisk on the data VM, trunk sim-carrier and its numbers
 #   sim-softphones  #1126 auto-answer customer softphones 0810000004-0810000005 (baresip on the data VM)
 #   platform-operator <username> <email>  #1194 a platform operator for the Platform Console (profile platform);
-#              temporary password in solo.env, password change and TOTP setup at the first login
+#              temporary password in platform-operators.env next to solo.env, password change and TOTP at the first login
 #   status     container status on both VMs
 #
 # Tunable through env: SOLO_ENV, SOLO_SSH_USER, SOLO_SIM_TRUNK_IP (used by init-env and data)
@@ -361,6 +361,9 @@ cmd_app() {
   [[ -z "$demo_origin$demo_tenant$demo_widget" || ( -n "$demo_origin" && -n "$demo_tenant" && -n "$demo_widget" ) ]] ||
     fail "set SOLO_DEMO_CHAT_ORIGIN, SOLO_DEMO_WEBCHAT_TENANT and SOLO_DEMO_WEBCHAT_WIDGET together, or none of them"
   [[ "$IMAGE_TAG" != dev ]] || log "SOLO_IMAGE_TAG=dev (not built with this script yet)"
+  if profile_enabled platform; then
+    [[ -n "$(env_value SOLO_VOICE_EDGE_PLATFORM_PASSWORD)" ]] || fail "profile platform needs SOLO_VOICE_EDGE_PLATFORM_PASSWORD: run data first"
+  fi
   prepare_remote_dir "$APP_IP" app
   local work
   work="$(mktemp -d)"
@@ -386,6 +389,12 @@ cmd_app() {
   remote "$APP_IP" "$compose up -d"
   # The Caddyfile is extracted as a new file (new inode): recreate web so it loads it even when the image tag is unchanged
   remote "$APP_IP" "$compose up -d --force-recreate --no-deps web"
+  # Caddyfile.platform is a new inode too; a removed profile is stopped explicitly, like the LINE tunnel below
+  if profile_enabled platform; then
+    remote "$APP_IP" "$compose up -d --force-recreate --no-deps platform-console"
+  else
+    remote "$APP_IP" "$compose --profile platform rm -sf platform-console platform-api"
+  fi
   # up -d never stops a service whose profile was removed; the LINE tunnel is an internet entry, so stop it explicitly
   if ! line_tunnel_enabled; then
     remote "$APP_IP" "$compose --profile line-tunnel rm -sf line-tunnel"
@@ -411,7 +420,15 @@ cmd_voice() {
   cp -R "$ROOT/infra/solo/voice/freeswitch/overrides/." "$work/freeswitch/overrides/"
   cp "$ROOT/infra/solo/voice/freeswitch/entrypoint.sh" "$work/freeswitch/"
   cp "$ROOT/infra/solo/voice/docker-compose.yml" "$work/"
-  sed -e "s/__SOLO_APP_IP__/$APP_IP/g" -e "s/__SOLO_CONSOLE_HOST__/$CONSOLE_HOST/g" \
+  local cidrs allow="" cidr
+  # #1194 who may open the Platform Console on :8443 (space separated); default the office LAN and the VPN
+  cidrs="$(env_value SOLO_PLATFORM_ALLOWED_CIDRS)"
+  for cidr in ${cidrs:-192.168.31.0/24 192.168.253.0/24}; do
+    [[ "$cidr" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] || fail "SOLO_PLATFORM_ALLOWED_CIDRS has a value that is not IPv4/prefix"
+    allow+="    allow $cidr;\\n"
+  done
+  sed -e "s#__SOLO_PLATFORM_ALLOW__#${allow%\\n}#" \
+    -e "s/__SOLO_APP_IP__/$APP_IP/g" -e "s/__SOLO_CONSOLE_HOST__/$CONSOLE_HOST/g" \
     -e "s/__SOLO_WORKSPACE_HOST__/$WORKSPACE_HOST/g" -e "s/__SOLO_MEDIA_HOST__/$MEDIA_HOST/g" \
     -e "s/__SOLO_ASR_HOST__/$ASR_HOST/g" "$ROOT/infra/solo/voice/nginx.conf" >"$work/nginx.conf"
   printf '# set 1 = FreeSWITCH profile pstn-sim on the same VM\n1 sip:%s:5080 0 0\n' "$VOICE_IP" >"$work/dispatcher.list"
@@ -526,9 +543,13 @@ cmd_platform_operator() {
   load_hosts
   local username="${1:-}" email="${2:-}" password result subject allowlist
   [[ "$username" =~ ^[a-z0-9._-]{3,64}$ ]] || fail "usage: platform-operator <username a-z0-9._-> <email>"
-  [[ "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]] || fail "usage: platform-operator <username> <email>"
+  [[ "$email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || fail "usage: platform-operator <username> <email>"
   profile_enabled platform || fail "add platform to COMPOSE_PROFILES in solo.env and run build and app first"
   password="$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)"
+  # kept apart from solo.env (which every app service and the data VM receive); written before the remote call,
+  # so the password is not lost when the connection drops after Keycloak created the user
+  local passwords="${SOLO_ENV%/*}/platform-operators.env"
+  ( umask 077; printf '%s=%s\n' "$username" "$password" >>"$passwords" )
   result="$(printf '%s' "$password" | remote "$APP_IP" "cd $REMOTE_ROOT/app && docker run --rm -i --network dcontact-solo_default \
     -e KEYCLOAK_ADMIN_URL=http://keycloak:8080/auth \
     -e KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=\"\$(sed -n 's/^KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=//p' solo.env)\" \
@@ -539,10 +560,9 @@ cmd_platform_operator() {
   [[ -n "$subject" ]] || fail "the operator was not created"
   allowlist="$(env_value SOLO_PLATFORM_OPERATOR_ALLOWLIST)"
   set_env_value SOLO_PLATFORM_OPERATOR_ALLOWLIST "${allowlist:+$allowlist,}$subject"
-  set_env_value "SOLO_PLATFORM_OPERATOR_PASSWORD_$(printf '%s' "$username" | tr 'a-z.-' 'A-Z__')" "$password"
   scp -q "${SSH_OPTS[@]}" "$SOLO_ENV" "$SSH_USER@$APP_IP:$REMOTE_ROOT/app/solo.env"
-  remote "$APP_IP" "chmod 600 $REMOTE_ROOT/app/solo.env && cd $REMOTE_ROOT/app && docker compose --env-file solo.env up -d platform-api >/dev/null"
-  log "Platform operator $username ($subject) can write; temporary password in solo.env, change it and add a TOTP app at the first login"
+  remote "$APP_IP" "chmod 600 $REMOTE_ROOT/app/solo.env && cd $REMOTE_ROOT/app && docker compose --env-file solo.env up -d --no-deps platform-api >/dev/null"
+  log "Platform operator $username ($subject) can write; temporary password in $passwords, change it and add a TOTP app at the first login"
   log "Platform Console: https://$CONSOLE_HOST:8443"
 }
 
