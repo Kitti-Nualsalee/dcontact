@@ -148,3 +148,13 @@ owner ยืนยันตามข้อแนะนำ:
 4. รัน onboarding ของ tenant เพื่อเพิ่ม EMPLOYEE ใน `dc_allowed_roles`
 5. API, Console, Workspace และ D-Phone
 
+
+### ปิดบัญชีผู้ใช้ที่มีสาย Phone (#1176)
+
+สาย Phone ต่อเครื่องไม่ผูก lease จึงไม่ถูกตัดไปพร้อม `agent_sip_credentials` ตอนปิดบัญชี worker ของ People จึงทำเพิ่มทุกรอบที่ประมวลผลการปิดบัญชี:
+
+- `dc_people_disable_phone_lines` เพิกถอน `phone_line_credentials` ของผู้ใช้ (UPDATE `revoked_at` ไม่ลบ) แล้วคืนรายการเครื่อง
+- ส่งคำสั่ง `phone.line.revoke` ต่อเครื่องไป Telephony: `flush_inbound_reg` ของเครื่องนั้น และ `hupall` เฉพาะ leg ที่มี `dialed_user=phone-<extension>` กับ `dialed_domain` ของ tenant
+- ส่งซ้ำได้ทุกรอบ (idempotent) ถ้าส่งไม่สำเร็จ รอบถัดไปจะส่งอีก
+
+ลำดับ deploy: migration และ Telephony ก่อน API (Telephony รุ่นเก่าไม่รู้จักคำสั่งนี้และไม่ทำอะไร ปิดบัญชียังสำเร็จ แต่สายที่คุยอยู่จะไม่ถูกตัด)

@@ -264,6 +264,37 @@ test('an idle disable closes local admission at once and reconcile does not rese
         issuedAt: new Date(),
       },
     });
+    // #1176: a Phone line device of the same user holds no lease
+    const deviceId = randomUUID();
+    await owner.user.update({ where: { id: userId }, data: { extension: '1104' } });
+    await owner.agentVoiceDevice.create({
+      data: {
+        tenantId,
+        id: deviceId,
+        userId,
+        kind: 'desktop',
+        label: 'D-Phone',
+        appVersion: '1.0.0',
+        capabilities: ['sip'],
+        connectionId: randomUUID(),
+        connectedAt: new Date(),
+        lastSeenAt: new Date(),
+        createdAt: new Date(Date.now() - 3_600_000),
+      },
+    });
+    const phoneLineUsername = `p${deviceId.replaceAll('-', '')}`;
+    await owner.phoneLineCredential.create({
+      data: {
+        tenantId,
+        deviceId,
+        userId,
+        sipUsername: phoneLineUsername,
+        sipDomain: `${slug}.test`,
+        telephonyNodeId: 'b6-node',
+        a1Hash: '0'.repeat(32),
+        issuedAt: new Date(),
+      },
+    });
     const response = await request(`/people/users/${userId}/disable`, command);
     assert.equal(response.status, 202, await response.clone().text());
     assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -304,15 +335,37 @@ test('an idle disable closes local admission at once and reconcile does not rese
       accepted,
     );
     assert.equal(probes, 1);
+    const revokedLines: unknown[] = [];
     assert.equal(
       await runPeopleDisable(
         worker,
         provider,
-        { async flush() {} },
+        {
+          async flush() {},
+          async revokePhoneLine(line) {
+            revokedLines.push(line);
+          },
+        },
         tenantId,
         accepted.operationId,
       ),
       'ACTION_REQUIRED',
+    );
+    assert.deepEqual(revokedLines, [
+      {
+        tenantId,
+        sipUsername: phoneLineUsername,
+        sipDomain: `${slug}.test`,
+        telephonyNodeId: 'b6-node',
+        extension: '1104',
+      },
+    ]);
+    assert.ok(
+      (
+        await owner.phoneLineCredential.findUniqueOrThrow({
+          where: { tenantId_deviceId: { tenantId, deviceId } },
+        })
+      ).revokedAt,
     );
     assert.equal((await owner.user.findUniqueOrThrow({ where: { id: userId } })).isActive, false);
     complete = true;

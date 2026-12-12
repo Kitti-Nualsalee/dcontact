@@ -7,6 +7,7 @@ function orderingKeyFor(command: TelephonyCommand): string {
   if ('callUuid' in command && typeof command.callUuid === 'string') return command.callUuid;
   if (command.type === 'sip.registration.flush') return command.workSessionLeaseId;
   if (command.type === 'call.originate') return command.deliveryId;
+  if (command.type === 'phone.line.revoke') return command.sipUsername;
   throw new Error(`telephony command ${command.type} has no ordering key`);
 }
 

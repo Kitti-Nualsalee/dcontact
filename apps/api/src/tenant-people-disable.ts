@@ -230,6 +230,14 @@ export interface PeopleDisableFlushPort {
     telephonyNodeId: string;
     workSessionLeaseId: string;
   }): Promise<void>;
+  /** #1176: drop one Phone line registration of the disabled user and hang up the user's Phone calls (ADR-040) */
+  revokePhoneLine?(input: {
+    tenantId: string;
+    sipUsername: string;
+    sipDomain: string;
+    telephonyNodeId: string;
+    extension: string;
+  }): Promise<void>;
 }
 
 export async function runPeopleDisable(
@@ -300,6 +308,29 @@ export async function runPeopleDisable(
         sipDomain: registration.sip_domain,
         telephonyNodeId: registration.telephony_node_id,
         workSessionLeaseId: registration.work_session_lease_id,
+      })
+      .catch(() => undefined);
+  }
+  // #1176: Phone line credentials hold no lease, so they are revoked here and every run re-sends the drop (idempotent)
+  const phoneLines = await withTenantDatabaseTransaction(database, tenantId, (transaction) =>
+    transaction.$queryRaw<
+      {
+        sip_username: string;
+        sip_domain: string;
+        telephony_node_id: string;
+        extension: string | null;
+      }[]
+    >`SELECT * FROM dc_people_disable_phone_lines(${tenantId}::uuid,${operationId}::uuid)`,
+  );
+  for (const line of phoneLines) {
+    if (!line.extension || !flush.revokePhoneLine) continue;
+    await flush
+      .revokePhoneLine({
+        tenantId,
+        sipUsername: line.sip_username,
+        sipDomain: line.sip_domain,
+        telephonyNodeId: line.telephony_node_id,
+        extension: line.extension,
       })
       .catch(() => undefined);
   }
