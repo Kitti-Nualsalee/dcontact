@@ -393,6 +393,8 @@ export function WorkspaceShell({
     phone: 'phone',
     more: undefined,
   }[currentRail];
+  const currentPage =
+    currentRail === 'work' ? workPages.find((page) => page.id === route.page) : undefined;
   const subNav = menuArea ? (
     <SubNav
       title={menuArea.label}
@@ -471,6 +473,8 @@ export function WorkspaceShell({
               : appId === 'agent-workspace'
                 ? t('navigation.apps.agentWorkspace')
                 : t('navigation.apps.supervisorWorkspace'),
+          // #1158 U2 (v3): a work menu page (callbacks, preview, shifts) is the last step of the trail
+          ...(v3 && !away && currentPage ? [currentPage.label] : []),
         ]}
         language={locale}
         onLanguageChange={(next) => {

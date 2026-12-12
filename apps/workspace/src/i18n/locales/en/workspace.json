@@ -479,7 +479,8 @@
       "mic": "Microphone"
     },
     "idleReadyHint": "You are ready. Your next call will appear here and in dphone.",
-    "idleHintV3": "Set your status to Ready at the bottom left to start taking calls."
+    "idleHintV3": "Set your status to Ready at the bottom left to start taking calls.",
+    "openReadiness": "Call availability"
   },
   "case": {
     "open": "Open case",

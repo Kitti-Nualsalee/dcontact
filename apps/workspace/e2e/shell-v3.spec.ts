@@ -297,10 +297,48 @@ test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits
   await expect(
     page.getByRole('heading', { name: th('workspace:layout.list.callbacksTab'), level: 2 }),
   ).toBeVisible();
+  // the trail ends at the page in view
+  await expect(page.getByRole('navigation', { name: th('ui:shell.breadcrumb') })).toContainText(
+    th('workspace:layout.list.callbacksTab'),
+  );
   await expect(page.getByText('Customer cb-1')).toBeVisible();
 
   await menu.getByRole('link', { name: thRegExp('common:navigation.apps.agentWorkspace') }).click();
   await expect(page).toHaveURL(/\?tenant=demo#\/work$/);
   await expect(workTabs).toBeVisible();
   await expect(page.getByText('Customer cb-1')).toBeHidden();
+});
+
+test('#1158 U2 v3 device hub: the bottom of the menu still shows the state and leads to call availability', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: { voiceWrapupV1: 1, agentStatusV1: 1 },
+        agent: {
+          id: 'agent-1000',
+          displayName: 'Somchai Jaidee',
+          extension: '1000',
+          state: 'AVAILABLE',
+          stateSince: new Date(Date.now() - 60_000).toISOString(),
+          reasonCode: null,
+          changedBy: 'AGENT',
+          afterWork: { state: 'AVAILABLE' },
+        },
+        interaction: null,
+      },
+    }),
+  );
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  const menu = page.getByRole('navigation', { name: thRegExp('common:navigation.rail.work') });
+  await expect(
+    menu.getByRole('status').filter({ hasText: th('workspace:agentState.AVAILABLE') }),
+  ).toBeVisible();
+  await menu.getByRole('button', { name: th('workspace:agentStatus.openReadiness') }).click();
+  await expect(
+    page.getByRole('tab', { name: th('workspace:layout.inspector.tabs.readiness') }),
+  ).toHaveAttribute('aria-selected', 'true');
 });
