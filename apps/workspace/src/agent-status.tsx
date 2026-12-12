@@ -336,8 +336,13 @@ export function StatusSelector({
   systemLabel,
   onChange,
   onAfterWork,
+  onEndWork,
+  endingWork = false,
 }: {
   state: 'OFFLINE' | 'AVAILABLE' | 'RESERVED' | 'BUSY' | 'ACW' | 'BREAK';
+  /** #1158 U3: give the work back and return to the start page; absent while work is in hand */
+  onEndWork?: () => void;
+  endingWork?: boolean;
   /** #1044 what the system state means when it comes from web chat instead of a call */
   systemLabel?: string;
   reasonCode: string | null | undefined;
@@ -458,6 +463,17 @@ export function StatusSelector({
             >
               {elapsed}
             </span>
+          ) : null}
+          {onEndWork ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="aw-status-end"
+              isDisabled={pending || endingWork}
+              onPress={onEndWork}
+            >
+              {t(endingWork ? 'agentStatus.endingWork' : 'agentStatus.endWork')}
+            </Button>
           ) : null}
         </>
       )}

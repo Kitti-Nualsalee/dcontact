@@ -503,7 +503,9 @@
     "idleHintV3": "Set your status to Ready at the bottom left to start taking calls.",
     "openReadiness": "Call availability",
     "notStarted": "Work not started",
-    "openStart": "Go to start page"
+    "openStart": "Go to start page",
+    "endWork": "End work",
+    "endingWork": "Ending work…"
   },
   "case": {
     "open": "Open case",

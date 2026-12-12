@@ -309,9 +309,8 @@ test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits
   await expect(page.getByText('Customer cb-1')).toBeHidden();
 });
 
-test('#1158 U3 v3 device hub: the start page picks the ringing device, attaches it and opens for calls', async ({
-  page,
-}) => {
+/** #1158 U3: a device-hub Workspace on the v3 shell with one online desktop D-Phone and one offline phone */
+async function mockDeviceHub(page: Page) {
   await page.setViewportSize({ width: 1600, height: 900 });
   await mockApis(page, { shellV2: false, shellV3: true });
   const server = {
@@ -386,6 +385,20 @@ test('#1158 U3 v3 device hub: the start page picks the ringing device, attaches 
       },
     }),
   );
+  return server;
+}
+
+const startPage = (page: Page) =>
+  page.getByRole('region', {
+    name: th('workspace:agentStatus.gate.title', { name: 'Somchai Jaidee' }),
+  });
+const workMenu = (page: Page) =>
+  page.getByRole('navigation', { name: thRegExp('common:navigation.rail.work') });
+
+test('#1158 U3 v3 device hub: the start page picks the ringing device, attaches it and opens for calls', async ({
+  page,
+}) => {
+  const server = await mockDeviceHub(page);
   await page.goto('/?tenant=demo&phoneControl=device-hub');
 
   const start = page.getByRole('region', {
@@ -411,6 +424,62 @@ test('#1158 U3 v3 device hub: the start page picks the ringing device, attaches 
   await expect(
     menu.getByRole('button', { name: thRegExp('workspace:agentStatus.selectorLabel') }),
   ).toBeVisible();
+});
+
+test('#1158 U3 v3: End work goes Offline, gives the lease back and returns to the start page', async ({
+  page,
+}) => {
+  const server = await mockDeviceHub(page);
+  const released: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'DELETE' && request.url().includes('/api/v1/me/work-session'))
+      released.push(request.url());
+  });
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  await startPage(page)
+    .getByRole('button', { name: th('workspace:agentStatus.gate.enter') })
+    .click();
+  await expect(startPage(page)).toBeHidden();
+
+  await workMenu(page)
+    .getByRole('button', { name: th('workspace:agentStatus.endWork') })
+    .click();
+  await expect(startPage(page)).toBeVisible();
+  expect(server.availability.at(-1)).toEqual({ state: 'OFFLINE' });
+  expect(released).toHaveLength(1);
+  // the server drops the device with the released lease
+  server.attachedDeviceId = null;
+  // a lease this page gave back is not "work is taken elsewhere"
+  await expect(page.getByRole('heading', { name: th('workspace:lease.freeTitle') })).toHaveCount(0);
+
+  // starting again takes the lease back and attaches the device to the new lease
+  await startPage(page)
+    .getByRole('button', { name: th('workspace:agentStatus.gate.enter') })
+    .click();
+  await expect(startPage(page)).toBeHidden();
+  expect(server.availability.at(-1)).toEqual({ state: 'AVAILABLE' });
+  expect(server.attaches).toHaveLength(2);
+});
+
+test('#1158 U3 v3: a reload while Ready starts again by itself, without the start page', async ({
+  page,
+}) => {
+  const server = await mockDeviceHub(page);
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  await startPage(page)
+    .getByRole('button', { name: th('workspace:agentStatus.gate.enter') })
+    .click();
+  await expect(startPage(page)).toBeHidden();
+  expect(server.availability).toEqual([{ state: 'AVAILABLE' }]);
+
+  // closing the page releases the lease, so the server puts the Agent Offline and forgets the device
+  server.state = 'OFFLINE';
+  server.attachedDeviceId = null;
+  await page.reload();
+  await expect.poll(() => server.availability.length).toBe(2);
+  expect(server.availability.at(-1)).toEqual({ state: 'AVAILABLE' });
+  await expect(startPage(page)).toHaveCount(0);
+  expect(server.attaches.at(-1)).toEqual({ deviceId: 'desk-1', expectedDeviceId: null });
 });
 
 test('#1158 U2 v3: with the menu kept open at 1440 the call bar stacks its details instead of breaking them word by word', async ({
