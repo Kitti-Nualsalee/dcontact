@@ -50,6 +50,8 @@ const e2eApi: AgentWorkspaceApi = {
   shifts: e2eHttpApi.shifts,
   // #1086 preview dialing — only specs whose snapshot answers `outboundPreviewV1` use it
   preview: e2eHttpApi.preview,
+  // #1158 U3 D-Phone devices for the device-hub start page — specs that do not mock the route do not reach it
+  voiceDevices: e2eHttpApi.voiceDevices,
   sipCredentials: async (workSessionLeaseId) => ({
     leaseId: workSessionLeaseId,
     extension: '1000',

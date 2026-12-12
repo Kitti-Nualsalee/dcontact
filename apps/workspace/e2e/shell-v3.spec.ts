@@ -309,11 +309,65 @@ test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits
   await expect(page.getByText('Customer cb-1')).toBeHidden();
 });
 
-test('#1158 U2 v3 device hub: the bottom of the menu still shows the state and leads to call availability', async ({
+test('#1158 U3 v3 device hub: the start page picks the ringing device, attaches it and opens for calls', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await mockApis(page, { shellV2: false, shellV3: true });
+  const server = {
+    state: 'OFFLINE',
+    attachedDeviceId: null as string | null,
+    attaches: [] as unknown[],
+    availability: [] as unknown[],
+  };
+  const devices = () => {
+    const desk = {
+      deviceId: 'desk-1',
+      kind: 'desktop',
+      label: 'Office PC',
+      appVersion: '1.0.0',
+      online: true,
+      attached: server.attachedDeviceId === 'desk-1',
+      lastSeenAt: new Date().toISOString(),
+      status:
+        server.attachedDeviceId === 'desk-1'
+          ? { sip: 'REGISTERED', microphone: 'READY', call: 'IDLE', muted: false }
+          : null,
+    };
+    const phone = {
+      ...desk,
+      deviceId: 'phone-1',
+      kind: 'mobile',
+      label: 'Pixel',
+      online: false,
+      attached: false,
+      status: null,
+    };
+    return {
+      devices: [desk, phone],
+      attachedDeviceId: server.attachedDeviceId,
+      leaseId: null,
+      simulatorEnabled: false,
+    };
+  };
+  await page.route('**/api/v1/workspace/agent/voice-devices', (route) =>
+    route.fulfill({ json: devices() }),
+  );
+  await page.route('**/api/v1/workspace/agent/voice-devices/active', async (route) => {
+    const body = route.request().postDataJSON() as { deviceId: string };
+    server.attaches.push(body);
+    server.attachedDeviceId = body.deviceId;
+    await route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/v1/workspace/agent/not-ready-reasons', (route) =>
+    route.fulfill({ json: { reasons: [] } }),
+  );
+  await page.route('**/api/v1/workspace/agent/availability', async (route) => {
+    const body = route.request().postDataJSON() as { state: string };
+    server.availability.push(body);
+    server.state = body.state;
+    await route.fulfill({ json: body });
+  });
   await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
     route.fulfill({
       json: {
@@ -322,7 +376,7 @@ test('#1158 U2 v3 device hub: the bottom of the menu still shows the state and l
           id: 'agent-1000',
           displayName: 'Somchai Jaidee',
           extension: '1000',
-          state: 'AVAILABLE',
+          state: server.state,
           stateSince: new Date(Date.now() - 60_000).toISOString(),
           reasonCode: null,
           changedBy: 'AGENT',
@@ -333,14 +387,30 @@ test('#1158 U2 v3 device hub: the bottom of the menu still shows the state and l
     }),
   );
   await page.goto('/?tenant=demo&phoneControl=device-hub');
+
+  const start = page.getByRole('region', {
+    name: th('workspace:agentStatus.gate.title', { name: 'Somchai Jaidee' }),
+  });
+  const devicesRow = start.getByRole('group', {
+    name: th('workspace:agentStatus.gate.devices.legend'),
+  });
+  // the only online device is preselected; an offline one cannot be chosen
+  await expect(devicesRow.getByRole('radio', { name: /Office PC/ })).toBeChecked();
+  await expect(devicesRow.getByRole('radio', { name: /Pixel/ })).toBeDisabled();
+
+  // the rail stays usable before starting, and other pages say work has not started
   const menu = page.getByRole('navigation', { name: thRegExp('common:navigation.rail.work') });
   await expect(
-    menu.getByRole('status').filter({ hasText: th('workspace:agentState.AVAILABLE') }),
+    menu.getByRole('status').filter({ hasText: th('workspace:agentStatus.notStarted') }),
   ).toBeVisible();
-  await menu.getByRole('button', { name: th('workspace:agentStatus.openReadiness') }).click();
+
+  await start.getByRole('button', { name: th('workspace:agentStatus.gate.enter') }).click();
+  await expect(start).toBeHidden();
+  expect(server.attaches).toEqual([{ deviceId: 'desk-1', expectedDeviceId: null }]);
+  expect(server.availability).toEqual([{ state: 'AVAILABLE' }]);
   await expect(
-    page.getByRole('tab', { name: th('workspace:layout.inspector.tabs.readiness') }),
-  ).toHaveAttribute('aria-selected', 'true');
+    menu.getByRole('button', { name: thRegExp('workspace:agentStatus.selectorLabel') }),
+  ).toBeVisible();
 });
 
 test('#1158 U2 v3: with the menu kept open at 1440 the call bar stacks its details instead of breaking them word by word', async ({

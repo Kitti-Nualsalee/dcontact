@@ -53,13 +53,18 @@ export function WorkSessionPanel({
   onAcquire,
   onTakeover,
   onRefresh,
-}: WorkSessionPanelProps) {
+  inline = false,
+}: WorkSessionPanelProps & {
+  /** #1158 U3: drawn inside the start page instead of over the page */
+  inline?: boolean;
+}) {
   const { t } = useTranslation('workspace');
   const [confirming, setConfirming] = useState(false);
+  const frame = inline ? 'aw-lease-inline' : 'aw-passive-overlay';
 
   if (state.phase === 'error') {
     return (
-      <div className="aw-passive-overlay">
+      <div className={frame}>
         <section className="aw-passive-card" aria-labelledby="lease-title">
           <p className="aw-eyebrow">{t('lease.eyebrow')}</p>
           <h2 id="lease-title">{t('lease.errorTitle')}</h2>
@@ -79,7 +84,7 @@ export function WorkSessionPanel({
   const rejection = state.phase === 'standby' ? state.rejection : undefined;
 
   return (
-    <div className="aw-passive-overlay">
+    <div className={frame}>
       <section className="aw-passive-card" aria-labelledby="lease-title">
         <p className="aw-eyebrow">{t('lease.eyebrow')}</p>
         <h2 id="lease-title">{holder ? t('lease.heldTitle') : t('lease.freeTitle')}</h2>
