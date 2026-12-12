@@ -663,9 +663,16 @@ function AgentWorkspace({
     return () => window.removeEventListener('pagehide', onPageHide);
   }, [shellV3]);
   // #1158 U3: a Supervisor or the system changed the state: a reload follows that, not the old choice
+  // Only a change that arrives while working counts: the snapshot still shows the OFFLINE the system set when
+  // the last lease was released (stale until the next refresh), and that must not clear the marker just written.
   const agentChange = snapshot?.agent;
+  const seenStateSince = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!shellV3 || gate !== 'done' || resuming || !agentChange) return;
+    if (!agentChange) return;
+    const previous = seenStateSince.current;
+    seenStateSince.current = agentChange.stateSince ?? null;
+    if (!shellV3 || gate !== 'done' || resuming) return;
+    if (previous === undefined || previous === seenStateSince.current) return;
     if (agentChange.changedBy !== 'SUPERVISOR' && agentChange.changedBy !== 'SYSTEM') return;
     const marker = readWorkingMarker();
     if (!marker) return;
@@ -686,6 +693,7 @@ function AgentWorkspace({
     agentChange?.state,
     agentChange?.reasonCode,
     agentChange?.changedBy,
+    agentChange?.stateSince,
   ]);
   // can take new work: flag on = holds the lease; flag off = working tab (old)
   const ownsWork =
@@ -2394,6 +2402,19 @@ function AgentWorkspace({
     </>
   );
 
+  // #1158 U3: the softphone panel of the v3 shell (dialog, or the work panel's readiness tab during work)
+  const softphonePanel = (
+    <DeviceHubPanel
+      api={api?.voiceDevices}
+      leaseId={lease.phase === 'held' ? lease.lease.leaseId : undefined}
+      enabled={Boolean(sessionReady && ownsWork)}
+      interaction={snapshot?.interaction}
+      revision={deviceRevision}
+      mobileSetup={mobileSetup}
+      explainSwitch
+      bare
+    />
+  );
   const externalPhonePanel = deviceHubControl ? (
     <DeviceHubPanel
       api={api?.voiceDevices}
@@ -3396,27 +3417,31 @@ function AgentWorkspace({
             </h3>
             {statusV1 ? (
               // #938 change status in the top-right selector, test devices with the bottom-left button — this tab keeps only system status
-              <dl className="aw-readiness-summary">
-                <div>
-                  <dt>{t('status.owner')}</dt>
-                  <dd>{ownsWork ? t('lease.chip.held') : t('lease.chip.standby')}</dd>
-                </div>
-                <div>
-                  <dt>{t('agentStatus.summary.mic')}</dt>
-                  <dd>{readinessLabel}</dd>
-                </div>
-                {/* #1158 U3: with the Device Hub the browser has no phone of its own — the D-Phone row says it */}
-                {deviceHubControl ? null : (
+              <>
+                <dl className="aw-readiness-summary">
                   <div>
-                    <dt>{t('status.dphone')}</dt>
-                    <dd>{td(`phase.${dphoneState.phase}`)}</dd>
+                    <dt>{t('status.owner')}</dt>
+                    <dd>{ownsWork ? t('lease.chip.held') : t('lease.chip.standby')}</dd>
                   </div>
-                )}
-                <div>
-                  <dt>{t('agentStatus.selectorLabel')}</dt>
-                  <dd>{agentStateLabel(snapshot?.agent.state ?? 'OFFLINE')}</dd>
-                </div>
-              </dl>
+                  <div>
+                    <dt>{t('agentStatus.summary.mic')}</dt>
+                    <dd>{readinessLabel}</dd>
+                  </div>
+                  {/* #1158 U3: with the Device Hub the browser has no phone of its own — the D-Phone row says it */}
+                  {deviceHubControl ? null : (
+                    <div>
+                      <dt>{t('status.dphone')}</dt>
+                      <dd>{td(`phase.${dphoneState.phase}`)}</dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt>{t('agentStatus.selectorLabel')}</dt>
+                    <dd>{agentStateLabel(snapshot?.agent.state ?? 'OFFLINE')}</dd>
+                  </div>
+                </dl>
+                {/* #1158 U3: the softphone row opens this tab during work — the D-Phone panel sits beside the call */}
+                {gateDevicesMode ? softphonePanel : null}
+              </>
             ) : (
               <>
                 {externalControl ? externalPhonePanel : mediaPanel}
@@ -3915,16 +3940,7 @@ function AgentWorkspace({
           onOpenChange={setSoftphoneOpen}
           className="aw-softphone-dialog"
         >
-          <DeviceHubPanel
-            api={api?.voiceDevices}
-            leaseId={lease.phase === 'held' ? lease.lease.leaseId : undefined}
-            enabled={Boolean(sessionReady && ownsWork)}
-            interaction={snapshot?.interaction}
-            revision={deviceRevision}
-            mobileSetup={mobileSetup}
-            explainSwitch
-            bare
-          />
+          {softphonePanel}
         </Dialog>
       ) : null}
 
