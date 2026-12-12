@@ -3538,9 +3538,10 @@ function AgentWorkspace({
   // #1158 U3: after "End work" the lease is free — starting takes it back, nothing to explain
   const leaseElsewhere =
     (lease.phase === 'standby' || lease.phase === 'takingOver') && Boolean(lease.holder);
-  const ownRelease = lease.phase === 'standby' && !lease.holder && lease.loss === 'released';
+  // The start page's own button takes a free lease (enterFromGate), so the notice speaks only when it has
+  // something to add: work is taken elsewhere (move it here) or the lease cannot be read (check again).
   const gateLeaseNotice =
-    leasePanelShown && leaseOnGate && !ownRelease ? (
+    leasePanelShown && leaseOnGate && (leaseElsewhere || lease.phase === 'error') ? (
       <WorkSessionPanel {...leaseProps} inline />
     ) : undefined;
   const leasePanel =

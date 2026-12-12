@@ -598,6 +598,30 @@ test('#1158 U3 v3: during a call the softphone row opens the D-Phone panel besid
   await expect(page.getByText(th('dphone:deviceHub.switchAfterWork'))).toBeVisible();
 });
 
+test('#1158 U3 v3: when nobody holds the work the start page has one start button, which takes the lease', async ({
+  page,
+}) => {
+  // another Workspace tab of this browser leads, so this one does not take the lease by itself
+  await page.addInitScript(() =>
+    window.localStorage.setItem(
+      'dcontact.workspace.leader',
+      JSON.stringify({ tabId: 'other-tab', heartbeatAt: Date.now() + 600_000 }),
+    ),
+  );
+  const server = await mockDeviceHub(page);
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  await expect(startPage(page)).toBeVisible();
+  await expect(page.getByRole('status', { name: th('workspace:status.owner') })).toHaveText(
+    th('workspace:lease.chip.standby'),
+  );
+  await expect(page.getByRole('button', { name: th('workspace:lease.start') })).toHaveCount(0);
+  await startPage(page)
+    .getByRole('button', { name: th('workspace:agentStatus.gate.enter') })
+    .click();
+  await expect(startPage(page)).toBeHidden();
+  await expect.poll(() => server.availability.at(-1)).toEqual({ state: 'AVAILABLE' });
+});
+
 test('#1158 U2 v3: with the menu kept open at 1440 and both panes at their widest, the current work keeps its width and the call bar stacks its details', async ({
   page,
 }) => {
