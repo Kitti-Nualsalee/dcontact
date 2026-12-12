@@ -879,6 +879,19 @@ class WorkspaceSessionController {
                 workSessionLeaseId: registration.workSessionLeaseId,
               },
             }),
+          // #1176: the disabled user's Phone line devices (ADR-040)
+          revokePhoneLine: (line) =>
+            recordingCommandPublisher.publish({
+              tenantId: line.tenantId,
+              command: {
+                type: 'phone.line.revoke',
+                vendor: 'freeswitch',
+                telephonyNodeId: line.telephonyNodeId,
+                sipDomain: line.sipDomain,
+                sipUsername: line.sipUsername,
+                ...(line.extension ? { extension: line.extension } : {}),
+              },
+            }),
         }),
     },
     { provide: TENANT_QUEUE_DATABASE, useValue: prisma },

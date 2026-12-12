@@ -41,6 +41,26 @@ export class FreeSwitchCommandAdapter {
       );
       return;
     }
+    if (command.type === 'phone.line.revoke') {
+      if (!/^p[0-9a-f]{32}$/.test(command.sipUsername))
+        throw new Error('invalid Phone line identity');
+      if (command.extension !== undefined && !/^[A-Za-z0-9_.-]{1,64}$/.test(command.extension)) {
+        throw new Error('invalid SIP extension');
+      }
+      if (!/^[A-Za-z0-9.-]{1,253}$/.test(command.sipDomain)) {
+        throw new Error('invalid SIP domain');
+      }
+      await this.esl.command(
+        `api sofia profile internal flush_inbound_reg ${command.sipUsername}@${command.sipDomain}`,
+      );
+      // Phone originates tag every fork leg with dcontact_phone_target, so ringing and answered calls both end
+      if (command.extension !== undefined) {
+        await this.esl.command(
+          `api hupall NORMAL_CLEARING dcontact_phone_target ${command.extension}@${command.sipDomain}`,
+        );
+      }
+      return;
+    }
     if (command.type === 'call.bridge') {
       const dialString = this.agentDialTemplate
         .replaceAll('{extension}', command.agentExtension)
