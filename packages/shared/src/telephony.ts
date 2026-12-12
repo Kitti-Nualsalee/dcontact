@@ -74,8 +74,8 @@ export interface TelephonyPhoneLineRevokeCommand extends Record<string, unknown>
   sipDomain: string;
   /** `p` + the device id without dashes */
   sipUsername: string;
-  /** the user's extension: the Phone call target is `phone-<extension>` */
-  extension: string;
+  /** the user's extension; without one the user has no Phone calls to hang up */
+  extension?: string;
 }
 
 /** E1.18 (#520): the command carries no destination number — Telephony resolves `targetIdentityId` inside the tenant itself */

@@ -112,7 +112,26 @@ test('#1176 phone.line.revoke drops the device registration and hangs up the use
   });
   assert.deepEqual(commands, [
     'api sofia profile internal flush_inbound_reg p0123456789abcdef0123456789abcdef@tenant-a.voice.example',
-    'api hupall NORMAL_CLEARING dialed_user phone-1300 dialed_domain tenant-a.voice.example',
+    'api hupall NORMAL_CLEARING dcontact_phone_target 1300@tenant-a.voice.example',
+  ]);
+});
+
+test('#1176 phone.line.revoke without an extension only drops the registration', async () => {
+  const commands: string[] = [];
+  const adapter = new FreeSwitchCommandAdapter(
+    { command: async (value) => void commands.push(value) },
+    'dcontact.local',
+    'fs-bkk-02',
+  );
+  await adapter.handle({
+    type: 'phone.line.revoke',
+    vendor: 'freeswitch',
+    telephonyNodeId: 'fs-bkk-02',
+    sipDomain: 'tenant-a.voice.example',
+    sipUsername: 'p0123456789abcdef0123456789abcdef',
+  });
+  assert.deepEqual(commands, [
+    'api sofia profile internal flush_inbound_reg p0123456789abcdef0123456789abcdef@tenant-a.voice.example',
   ]);
 });
 

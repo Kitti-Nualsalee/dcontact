@@ -282,6 +282,41 @@ test('an idle disable closes local admission at once and reconcile does not rese
         createdAt: new Date(Date.now() - 3_600_000),
       },
     });
+    // a Phone line of another user in the same tenant stays untouched
+    const adminDeviceId = randomUUID();
+    await owner.agentVoiceDevice.create({
+      data: {
+        tenantId,
+        id: adminDeviceId,
+        userId: adminId,
+        kind: 'desktop',
+        label: 'D-Phone admin',
+        appVersion: '1.0.0',
+        capabilities: ['sip'],
+        connectionId: randomUUID(),
+        connectedAt: new Date(),
+        lastSeenAt: new Date(),
+        createdAt: new Date(Date.now() - 3_600_000),
+      },
+    });
+    await owner.phoneLineCredential.create({
+      data: {
+        tenantId,
+        deviceId: adminDeviceId,
+        userId: adminId,
+        sipUsername: `p${adminDeviceId.replaceAll('-', '')}`,
+        sipDomain: `${slug}.test`,
+        telephonyNodeId: 'b6-node',
+        a1Hash: '0'.repeat(32),
+        issuedAt: new Date(),
+      },
+    });
+    const adminLineRevoked = async () =>
+      (
+        await owner.phoneLineCredential.findUniqueOrThrow({
+          where: { tenantId_deviceId: { tenantId, deviceId: adminDeviceId } },
+        })
+      ).revokedAt;
     const phoneLineUsername = `p${deviceId.replaceAll('-', '')}`;
     await owner.phoneLineCredential.create({
       data: {
@@ -360,24 +395,49 @@ test('an idle disable closes local admission at once and reconcile does not rese
         extension: '1104',
       },
     ]);
-    assert.ok(
+    const firstRevokedAt = (
+      await owner.phoneLineCredential.findUniqueOrThrow({
+        where: { tenantId_deviceId: { tenantId, deviceId } },
+      })
+    ).revokedAt;
+    assert.ok(firstRevokedAt);
+    assert.equal(await adminLineRevoked(), null);
+    // the worker function is not for the application role
+    await assert.rejects(
+      withTenantDatabaseTransaction(
+        application,
+        tenantId,
+        (transaction) =>
+          transaction.$queryRaw`SELECT * FROM dc_people_disable_phone_lines(${tenantId}::uuid,${accepted.operationId}::uuid)`,
+      ),
+    );
+    assert.equal((await owner.user.findUniqueOrThrow({ where: { id: userId } })).isActive, false);
+    complete = true;
+    const resentLines: unknown[] = [];
+    assert.equal(
+      await runPeopleDisable(
+        worker,
+        provider,
+        {
+          async flush() {},
+          async revokePhoneLine(line) {
+            resentLines.push(line);
+          },
+        },
+        tenantId,
+        accepted.operationId,
+      ),
+      'ACTION_REQUIRED',
+    );
+    // re-sent on every run, revoked once
+    assert.deepEqual(resentLines, revokedLines);
+    assert.deepEqual(
       (
         await owner.phoneLineCredential.findUniqueOrThrow({
           where: { tenantId_deviceId: { tenantId, deviceId } },
         })
       ).revokedAt,
-    );
-    assert.equal((await owner.user.findUniqueOrThrow({ where: { id: userId } })).isActive, false);
-    complete = true;
-    assert.equal(
-      await runPeopleDisable(
-        worker,
-        provider,
-        { async flush() {} },
-        tenantId,
-        accepted.operationId,
-      ),
-      'ACTION_REQUIRED',
+      firstRevokedAt,
     );
     assert.equal((await reserved())[0].count, 2);
     await owner.dlVoiceAuditEvent.create({
@@ -445,11 +505,17 @@ test('an idle disable closes local admission at once and reconcile does not rese
       rejectedProvider,
     );
     assert.equal((await owner.user.findUniqueOrThrow({ where: { id: adminId } })).isActive, false);
+    const rejectedLines: unknown[] = [];
     assert.equal(
       await runPeopleDisable(
         worker,
         rejectedProvider,
-        { async flush() {} },
+        {
+          async flush() {},
+          async revokePhoneLine(line) {
+            rejectedLines.push(line);
+          },
+        },
         tenantId,
         selfDisable.operationId,
       ),
@@ -457,6 +523,20 @@ test('an idle disable closes local admission at once and reconcile does not rese
     );
     const restored = await owner.user.findUniqueOrThrow({ where: { id: adminId } });
     assert.equal(restored.isActive, true);
+    // a disable with no effect keeps the Phone line and the call in progress
+    assert.deepEqual(rejectedLines, []);
+    assert.equal(await adminLineRevoked(), null);
+    // a closed operation revokes nothing
+    assert.deepEqual(
+      await withTenantDatabaseTransaction(
+        worker,
+        tenantId,
+        (transaction) =>
+          transaction.$queryRaw`SELECT * FROM dc_people_disable_phone_lines(${tenantId}::uuid,${selfDisable.operationId}::uuid)`,
+      ),
+      [],
+    );
+    assert.equal(await adminLineRevoked(), null);
     assert.equal(restored.configRevision, 3);
     await assert.rejects(
       runPeopleDisable(worker, provider, { async flush() {} }, randomUUID(), accepted.operationId),

@@ -44,7 +44,7 @@ export class FreeSwitchCommandAdapter {
     if (command.type === 'phone.line.revoke') {
       if (!/^p[0-9a-f]{32}$/.test(command.sipUsername))
         throw new Error('invalid Phone line identity');
-      if (!/^[A-Za-z0-9_.-]{1,64}$/.test(command.extension)) {
+      if (command.extension !== undefined && !/^[A-Za-z0-9_.-]{1,64}$/.test(command.extension)) {
         throw new Error('invalid SIP extension');
       }
       if (!/^[A-Za-z0-9.-]{1,253}$/.test(command.sipDomain)) {
@@ -53,10 +53,12 @@ export class FreeSwitchCommandAdapter {
       await this.esl.command(
         `api sofia profile internal flush_inbound_reg ${command.sipUsername}@${command.sipDomain}`,
       );
-      // every leg of `user/phone-<extension>` carries dialed_user/dialed_domain, so this ends the user's Phone calls only
-      await this.esl.command(
-        `api hupall NORMAL_CLEARING dialed_user phone-${command.extension} dialed_domain ${command.sipDomain}`,
-      );
+      // Phone originates tag every fork leg with dcontact_phone_target, so ringing and answered calls both end
+      if (command.extension !== undefined) {
+        await this.esl.command(
+          `api hupall NORMAL_CLEARING dcontact_phone_target ${command.extension}@${command.sipDomain}`,
+        );
+      }
       return;
     }
     if (command.type === 'call.bridge') {

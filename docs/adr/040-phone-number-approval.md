@@ -153,8 +153,9 @@ owner ยืนยันตามข้อแนะนำ:
 
 สาย Phone ต่อเครื่องไม่ผูก lease จึงไม่ถูกตัดไปพร้อม `agent_sip_credentials` ตอนปิดบัญชี worker ของ People จึงทำเพิ่มทุกรอบที่ประมวลผลการปิดบัญชี:
 
-- `dc_people_disable_phone_lines` เพิกถอน `phone_line_credentials` ของผู้ใช้ (UPDATE `revoked_at` ไม่ลบ) แล้วคืนรายการเครื่อง
-- ส่งคำสั่ง `phone.line.revoke` ต่อเครื่องไป Telephony: `flush_inbound_reg` ของเครื่องนั้น และ `hupall` เฉพาะ leg ที่มี `dialed_user=phone-<extension>` กับ `dialed_domain` ของ tenant
-- ส่งซ้ำได้ทุกรอบ (idempotent) ถ้าส่งไม่สำเร็จ รอบถัดไปจะส่งอีก
+- `dc_people_disable_phone_lines` เพิกถอน `phone_line_credentials` ของผู้ใช้ (UPDATE `revoked_at` ไม่ลบ) แล้วคืนรายการเครื่อง ทำเฉพาะเมื่อการปิดบัญชียังเปิดอยู่และผู้ใช้ยังถูกปิด (อ่านแถวผู้ใช้ FOR SHARE กันชนกับการคืนสถานะ)
+- ทำหลังได้ผลจาก Keycloak และไม่ทำเมื่อผลเป็น `REJECTED_NO_EFFECT` (เช่น Admin คนสุดท้าย) ผู้ใช้จึงไม่เสียสายที่คุยอยู่
+- ส่งคำสั่ง `phone.line.revoke` ต่อเครื่องไป Telephony: `flush_inbound_reg` ของเครื่องนั้น และถ้าผู้ใช้มี extension ก็ `hupall` เฉพาะ leg ที่มี `dcontact_phone_target=<extension>@<sip domain>` ซึ่ง Telephony ใส่ให้ทุก leg ของ fork สาย Phone (ทั้งที่กำลังดังและที่รับแล้ว) ไม่ใช้ตัวแปรภายในของ FreeSWITCH
+- ส่งซ้ำได้ทุกรอบ (idempotent) ถ้าส่งไม่สำเร็จ รอบถัดไปจะส่งอีก ความผิดพลาดของขั้นนี้ไม่ขวางผลการปิดบัญชี
 
-ลำดับ deploy: migration และ Telephony ก่อน API (Telephony รุ่นเก่าไม่รู้จักคำสั่งนี้และไม่ทำอะไร ปิดบัญชียังสำเร็จ แต่สายที่คุยอยู่จะไม่ถูกตัด)
+ลำดับ deploy: migration และ Telephony ก่อน API (Telephony รุ่นเก่าไม่รู้จักคำสั่งนี้และไม่ทำอะไร ปิดบัญชียังสำเร็จ แต่สายที่คุยอยู่จะไม่ถูกตัด) สายที่เริ่มก่อน Telephony รุ่นใหม่ไม่มี `dcontact_phone_target` จึงไม่ถูกตัด

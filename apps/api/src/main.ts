@@ -889,7 +889,7 @@ class WorkspaceSessionController {
                 telephonyNodeId: line.telephonyNodeId,
                 sipDomain: line.sipDomain,
                 sipUsername: line.sipUsername,
-                extension: line.extension,
+                ...(line.extension ? { extension: line.extension } : {}),
               },
             }),
         }),
