@@ -315,11 +315,15 @@ async function mockDeviceHub(page: Page) {
   await mockApis(page, { shellV2: false, shellV3: true });
   const server = {
     state: 'OFFLINE',
+    // as on the real server: the last release left the Agent OFFLINE by the system, at a stable time
+    changedBy: 'SYSTEM',
+    stateSince: new Date(Date.now() - 60_000).toISOString(),
     attachedDeviceId: null as string | null,
     desktopOnline: true,
     phoneOnline: false,
     attaches: [] as unknown[],
     availability: [] as unknown[],
+    interaction: null as unknown,
   };
   const devices = () => {
     const desk = {
@@ -372,6 +376,8 @@ async function mockDeviceHub(page: Page) {
     const body = route.request().postDataJSON() as { state: string };
     server.availability.push(body);
     server.state = body.state;
+    server.changedBy = 'AGENT';
+    server.stateSince = new Date().toISOString();
     await route.fulfill({ json: body });
   });
   await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
@@ -383,12 +389,12 @@ async function mockDeviceHub(page: Page) {
           displayName: 'Somchai Jaidee',
           extension: '1000',
           state: server.state,
-          stateSince: new Date(Date.now() - 60_000).toISOString(),
+          stateSince: server.stateSince,
           reasonCode: null,
-          changedBy: 'AGENT',
+          changedBy: server.changedBy,
           afterWork: { state: 'AVAILABLE' },
         },
-        interaction: null,
+        interaction: server.interaction,
       },
     }),
   );
@@ -559,6 +565,37 @@ test('#1158 U3 v3: a device switched in the softphone panel stays when the statu
   await expect.poll(() => server.availability.length).toBe(2);
   expect(server.availability.at(-1)).toMatchObject({ state: 'BREAK', reasonCode: 'BACK_OFFICE' });
   expect(server.attaches).toEqual([{ deviceId: 'desk-1', expectedDeviceId: null }]);
+});
+
+test('#1158 U3 v3: during a call the softphone row opens the D-Phone panel beside the call, not a dialog', async ({
+  page,
+}) => {
+  const server = await mockDeviceHub(page);
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  await startPage(page)
+    .getByRole('button', { name: th('workspace:agentStatus.gate.enter') })
+    .click();
+  await expect(startPage(page)).toBeHidden();
+  server.state = 'BUSY';
+  server.interaction = {
+    id: '55555555-5555-4555-8555-555555555555',
+    state: 'ACTIVE',
+    direction: 'INBOUND',
+    voiceWrapupPolicy: 'VOICE_NOTE_V1',
+    version: '3',
+    caller: '0810000004',
+    callback: false,
+    queue: { id: 'queue-1', name: 'Customer care' },
+    offerExpiresAt: null,
+    answeredAt: new Date().toISOString(),
+    endedAt: null,
+  };
+  await page.reload();
+  await expect(page.locator('.aw-v3-context > .aw-call-caller')).toHaveText('0810000004');
+  await page.locator('.aw-softphone-row').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('article', { name: th('dphone:deviceHub.title') })).toBeVisible();
+  await expect(page.getByText(th('dphone:deviceHub.switchAfterWork'))).toBeVisible();
 });
 
 test('#1158 U2 v3: with the menu kept open at 1440 and both panes at their widest, the current work keeps its width and the call bar stacks its details', async ({
