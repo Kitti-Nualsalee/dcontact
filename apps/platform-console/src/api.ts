@@ -16,6 +16,7 @@ import type {
   SessionView,
   TenantSummary,
 } from './model.js';
+import type { VoiceEdgeOverview } from './voice-edge-model.js';
 
 export class PlatformApiError extends Error {
   constructor(
@@ -55,6 +56,15 @@ export interface PlatformApi {
   /** #1129 */
   outboundVoice(tenantId: string): Promise<OutboundVoiceView>;
   setOutboundVoice(tenantId: string, body: Record<string, unknown>): Promise<OutboundVoiceView>;
+  /** #1194: every write answers with the whole overview */
+  voiceEdge(): Promise<VoiceEdgeOverview>;
+  setVoiceEdgeTenant(tenantId: string, body: Record<string, unknown>): Promise<VoiceEdgeOverview>;
+  createVoiceEdgeTrunk(body: Record<string, unknown>): Promise<VoiceEdgeOverview>;
+  updateVoiceEdgeTrunk(trunkId: string, body: Record<string, unknown>): Promise<VoiceEdgeOverview>;
+  removeVoiceEdgeTrunk(trunkId: string, body: Record<string, unknown>): Promise<VoiceEdgeOverview>;
+  createVoiceEdgeNumber(body: Record<string, unknown>): Promise<VoiceEdgeOverview>;
+  updateVoiceEdgeNumber(e164: string, body: Record<string, unknown>): Promise<VoiceEdgeOverview>;
+  removeVoiceEdgeNumber(e164: string, body: Record<string, unknown>): Promise<VoiceEdgeOverview>;
 }
 
 export function createPlatformApi(options: {
@@ -148,5 +158,18 @@ export function createPlatformApi(options: {
     outboundVoice: (tenantId) => call('GET', `/api/v1/tenants/${id(tenantId)}/outbound-voice`),
     setOutboundVoice: (tenantId, body) =>
       call('PUT', `/api/v1/tenants/${id(tenantId)}/outbound-voice`, { body }),
+    voiceEdge: () => call('GET', '/api/v1/voice-edge'),
+    setVoiceEdgeTenant: (tenantId, body) =>
+      call('PUT', `/api/v1/voice-edge/tenants/${id(tenantId)}`, { body }),
+    createVoiceEdgeTrunk: (body) => call('POST', '/api/v1/voice-edge/trunks', { body }),
+    updateVoiceEdgeTrunk: (trunkId, body) =>
+      call('PUT', `/api/v1/voice-edge/trunks/${id(trunkId)}`, { body }),
+    removeVoiceEdgeTrunk: (trunkId, body) =>
+      call('POST', `/api/v1/voice-edge/trunks/${id(trunkId)}/remove`, { body }),
+    createVoiceEdgeNumber: (body) => call('POST', '/api/v1/voice-edge/numbers', { body }),
+    updateVoiceEdgeNumber: (e164, body) =>
+      call('PUT', `/api/v1/voice-edge/numbers/${id(e164)}`, { body }),
+    removeVoiceEdgeNumber: (e164, body) =>
+      call('POST', `/api/v1/voice-edge/numbers/${id(e164)}/remove`, { body }),
   };
 }

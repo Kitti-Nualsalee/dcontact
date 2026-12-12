@@ -39,6 +39,13 @@ export const PLATFORM_DEV_USERS = Object.freeze([
     role: 'platform_operator',
   },
   {
+    // #1194: an operator for trying the trunk and number page by hand; same rights as the operator above
+    username: 'trunk-operator@platform.local',
+    password: 'trunk-operator-1234',
+    totpSecret: 'dcontact-dev-trunk-operator-totp',
+    role: 'platform_operator',
+  },
+  {
     username: 'platform-auditor@platform.local',
     password: 'platform-auditor-1234',
     totpSecret: 'dcontact-dev-platform-auditor-totp',

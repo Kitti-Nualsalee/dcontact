@@ -76,4 +76,6 @@ owner ยืนยันเมื่อ 11 พฤศจิกายน 2569 ใ�
 
 ทำแล้ว: config ของ Kamailio และตาราง trunk/เบอร์ขั้นต่ำ ทดสอบกับ FreeSWITCH จริงบนเครื่อง dev ดู [voice-edge.md](../voice-edge.md)
 
-ยังไม่ได้ทำ: ขึ้นบน UAT, หน้าจัดการ trunk ใน Platform Console, อัตราโทรออกต่อ tenant, TLS/SRTP กับ trunk, คู่ active/standby, ชุดติดตั้ง on-prem สำหรับลูกค้า และ load test
+ทำแล้วเพิ่ม (#1194): หน้า **Trunk และเบอร์** ใน Platform Console จัดการ trunk ของแต่ละ provider, เบอร์ และเพดานสายต่อ tenant พร้อม revision และ audit (`edge_change`) ดู [voice-edge.md](../voice-edge.md)
+
+ยังไม่ได้ทำ: ขึ้นบน UAT, trunk ที่ Kamailio ต้องลงทะเบียนไปหา provider, อัตราโทรออกต่อ tenant, TLS/SRTP กับ trunk, คู่ active/standby, ชุดติดตั้ง on-prem สำหรับลูกค้า และ load test

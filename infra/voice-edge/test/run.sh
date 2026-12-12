@@ -89,5 +89,20 @@ denied=$(fs "originate {sip_h_X-DContact-Domain=t1.sip.test,origination_caller_i
 nohdr=$(fs "originate {origination_caller_id_number=021000001,originate_timeout=5}sofia/pstn-sim/0899000001@$KAM &park" | tr -d '\r')
 [[ "$nohdr" == -ERR* ]] && ok "outbound call without a tenant is rejected ($nohdr)" || bad "outbound call without a tenant passed: $nohdr"
 
+# #1194: a change written with the Platform API role applies to the next call without touching Kamailio
+platform_sql() {
+  compose exec -T -e PGPASSWORD=platform-test-only edge-db \
+    psql -X -q -t -A -v ON_ERROR_STOP=1 -h 127.0.0.1 -U voice_edge_platform -d dcontact_voice_edge -c "$1"
+}
+# one -c string is one implicit transaction, so the transaction-local settings reach the audit trigger
+if platform_sql "SELECT set_config('voice_edge.actor', 'run-sh', true), set_config('voice_edge.reason', 'turn off trunk-a', true);
+UPDATE trunk SET enabled = false WHERE id = 'trunk-a';" >/tmp/voice-edge-check.log 2>&1; then
+  check 'a trunk turned off by the platform role rejects its next call with 403' expect 403 trunk-a 172.30.50.40 021000001
+  audit=$(platform_sql "SELECT actor || '|' || reason FROM edge_change WHERE entity = 'trunk' AND entity_key = 'trunk-a' ORDER BY id DESC LIMIT 1" | tr -d '\r')
+  [ "$audit" = 'run-sh|turn off trunk-a' ] && ok 'the change is audited with the actor and the reason' || bad "audit = '$audit'"
+else
+  bad "the platform role could not update the trunk"; cat /tmp/voice-edge-check.log
+fi
+
 echo "result: passed $pass failed $fail"
 [ "$fail" = 0 ]

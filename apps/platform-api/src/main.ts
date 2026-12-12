@@ -7,6 +7,7 @@ import { NestFactory } from '@nestjs/core';
 import { PrismaClient } from '@d-contact/db';
 import {
   PlatformRollout,
+  VoiceEdgeAdminService,
   startMetricsServer,
   startPlatformTracing,
 } from '@d-contact/platform-control';
@@ -35,6 +36,15 @@ async function bootstrap() {
   const database = new PrismaClient({
     datasources: { db: { url: required('PLATFORM_DATABASE_URL') } },
   });
+  // #1194: the voice edge database Kamailio reads, with role voice_edge_platform (grant-platform.sql);
+  // not set = the Platform Console has no trunk/number page
+  const voiceEdgeUrl = process.env.PLATFORM_VOICE_EDGE_DATABASE_URL;
+  const voiceEdge = voiceEdgeUrl
+    ? new VoiceEdgeAdminService(
+        new PrismaClient({ datasources: { db: { url: voiceEdgeUrl } } }),
+        database,
+      )
+    : undefined;
   // A1.8 (#413): /metrics on a separate port — not exposed through the Platform Console hostname
   const registry = new Registry();
   collectDefaultMetrics({ register: registry, prefix: 'dcontact_platform_api_' });
@@ -50,6 +60,7 @@ async function bootstrap() {
       services: createPlatformServices(database, {
         sipBaseDomain: required('PLATFORM_SIP_BASE_DOMAIN'),
       }),
+      ...(voiceEdge ? { voiceEdge } : {}),
       diagnostics: meteredDiagnostics(
         { write: (diagnostic) => process.stdout.write(`${JSON.stringify(diagnostic)}\n`) },
         registry,
