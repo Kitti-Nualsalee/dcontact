@@ -415,6 +415,7 @@ legend {
     gap: var(--dc-space-5);
   }
 
+  .topnav,
   .identity {
     flex-wrap: wrap;
   }
