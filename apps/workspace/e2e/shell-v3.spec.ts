@@ -561,11 +561,16 @@ test('#1158 U3 v3: a device switched in the softphone panel stays when the statu
   expect(server.attaches).toEqual([{ deviceId: 'desk-1', expectedDeviceId: null }]);
 });
 
-test('#1158 U2 v3: with the menu kept open at 1440 the call bar stacks its details instead of breaking them word by word', async ({
+test('#1158 U2 v3: with the menu kept open at 1440 and both panes at their widest, the current work keeps its width and the call bar stacks its details', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.addInitScript(() => window.localStorage.setItem('dcontact.workspace.menu', 'open'));
+  await page.addInitScript(() => {
+    window.localStorage.setItem('dcontact.workspace.menu', 'open');
+    // both side panes dragged to their widest: they give way before the current work does
+    window.localStorage.setItem('dcontact.workspace.listWidth', '360');
+    window.localStorage.setItem('dcontact.workspace.inspectorWidth', '480');
+  });
   await mockApis(page, { shellV2: false, shellV3: true });
   await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
     route.fulfill({
@@ -612,11 +617,13 @@ test('#1158 U2 v3: with the menu kept open at 1440 the call bar stacks its detai
       return Math.round(element.getBoundingClientRect().height / lineHeight);
     };
     return {
+      main: document.querySelector('.aw-v3-main')!.getBoundingClientRect().width,
       caller: lineCount('.aw-v3-context > .aw-call-caller'),
       meta: lineCount('.aw-v3-phonebar .aw-call-meta'),
     };
   });
   // the number on one line; the queue details on at most two lines of their own
+  expect(lines.main).toBeGreaterThanOrEqual(360);
   expect(lines.caller).toBe(1);
   expect(lines.meta).toBeLessThanOrEqual(2);
 });

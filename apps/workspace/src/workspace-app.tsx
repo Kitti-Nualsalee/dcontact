@@ -2742,7 +2742,12 @@ function AgentWorkspace({
     <section
       className="aw-v3-list"
       aria-labelledby="aw-work-title"
-      style={{ '--aw-pane-width': `${listWidth.value}px` } as CSSProperties}
+      style={
+        {
+          '--aw-pane-width': `${listWidth.value}px`,
+          '--aw-pane-min': `${listWidth.min}px`,
+        } as CSSProperties
+      }
     >
       <h2 id="aw-work-title" className="aw-v3-pane-title" tabIndex={v3Page ? -1 : undefined}>
         {v3Page ? menuPageLabel[v3Page] : t('layout.work')}
@@ -3283,7 +3288,12 @@ function AgentWorkspace({
       ref={inspectorRef}
       className="aw-v3-inspector"
       aria-label={t('layout.inspector.label')}
-      style={{ '--aw-pane-width': `${inspectorWidth.value}px` } as CSSProperties}
+      style={
+        {
+          '--aw-pane-width': `${inspectorWidth.value}px`,
+          '--aw-pane-min': `${inspectorWidth.min}px`,
+        } as CSSProperties
+      }
     >
       <div className="aw-v3-inspector-head">
         <h2 className="aw-v3-pane-title">{t('layout.inspector.title')}</h2>
