@@ -86,9 +86,17 @@ test.describe('Thai', () => {
     await expect(secondOpen).toBeFocused();
 
     // a window that is still being typed stops the save and stays out of the summary
-    await page.getByRole('button', { name: th('businessHours:save'), exact: true }).click();
-    await expect(page.getByText(th('businessHours:fixFirst'))).toBeFocused();
-    await expect(page.getByText(th('businessHours:schedules.problems.timeRequired'))).toBeVisible();
+    const saveButton = page.getByRole('button', { name: th('businessHours:save'), exact: true });
+    await saveButton.click();
+    await expect(page.getByText(th('businessHours:fixFirst'))).toBeVisible();
+    // the focus lands on the field to fix, and the field carries the reason
+    await expect(secondOpen).toBeFocused();
+    await expect(secondOpen).toHaveAccessibleDescription(
+      th('businessHours:schedules.problems.timeRequired'),
+    );
+    // a second try lands there again instead of staying on the button
+    await saveButton.click();
+    await expect(secondOpen).toBeFocused();
     expect(mock.writes).toHaveLength(0);
 
     await secondOpen.fill('13:00');
@@ -136,6 +144,7 @@ test.describe('Thai', () => {
     await save.click();
     await expect(page.getByText(th('businessHours:errors.NAME_TAKEN')).first()).toBeVisible();
     await expect(name).toHaveValue(HEAD_OFFICE);
+    await expect(name).toBeFocused();
 
     // someone else saves the same schedule first
     mock.state.schedules.find((item) => item.name === 'Night desk')!.updatedAt =
@@ -148,6 +157,12 @@ test.describe('Thai', () => {
     await expect(
       page.getByRole('grid', { name: th('businessHours:schedules.list') }),
     ).toContainText('Night desk');
+    // back where the editor was opened from
+    await expect(
+      page.getByRole('button', {
+        name: th('businessHours:schedules.editItem', { name: 'Night desk' }),
+      }),
+    ).toBeFocused();
     expect(mock.state.schedules.map((item) => item.name)).not.toContain('Night desk 2');
   });
 
@@ -159,7 +174,7 @@ test.describe('Thai', () => {
       })
       .click();
     const blocked = page.getByRole('alertdialog', {
-      name: th('businessHours:schedules.deleteTitle', { name: HEAD_OFFICE }),
+      name: th('businessHours:schedules.deleteBlockedTitle', { name: HEAD_OFFICE }),
     });
     await expect(blocked).toContainText(th('businessHours:schedules.deleteBlocked'));
     await expect(blocked).toContainText('Web chat entry');
@@ -170,6 +185,11 @@ test.describe('Thai', () => {
       .getByRole('button', { name: th('businessHours:close') })
       .last()
       .click();
+    await expect(
+      page.getByRole('button', {
+        name: th('businessHours:schedules.deleteItem', { name: HEAD_OFFICE }),
+      }),
+    ).toBeFocused();
 
     await page
       .getByRole('button', {
@@ -217,14 +237,17 @@ test.describe('Thai', () => {
     await expect(
       dialog.getByText(th('businessHours:closures.problems.nameRequired')),
     ).toBeVisible();
+    const itemName = dialog.getByLabel(th('businessHours:closures.itemName'));
+    await expect(itemName).toBeFocused();
 
     // a half-day closure: the afternoon of 24 December, until midnight
-    await dialog.getByLabel(th('businessHours:closures.itemName')).fill('Stock count');
+    await itemName.fill('Stock count');
     await dialog.getByLabel(th('businessHours:closures.startDate')).fill('2026-12-24');
     await dialog.getByText(th('businessHours:closures.allDay'), { exact: true }).click();
     await expect(dialog.getByLabel(th('businessHours:closures.startTime'))).toHaveValue('12:00');
     await expectNoSeriousA11yViolations(page);
-    await confirm.click();
+    // Enter in a field confirms, like the button
+    await itemName.press('Enter');
     await expect(dialog).toBeHidden();
 
     await page.getByRole('button', { name: th('businessHours:closures.thaiHolidays') }).click();
@@ -238,6 +261,19 @@ test.describe('Thai', () => {
     await page.getByRole('button', { name: th('businessHours:closures.thaiHolidays') }).click();
     await expect(page.getByText(th('businessHours:closures.thaiHolidaysNone'))).toBeVisible();
     await expectNoSeriousA11yViolations(page);
+    // the list reads like a calendar, and taking a row out leaves the focus on a row of the list
+    await expect(items.getByRole('row').nth(1)).toContainText(
+      th('businessHours:closures.holidays.newYear'),
+    );
+    await page
+      .getByRole('button', {
+        name: th('businessHours:closures.removeItemOf', {
+          name: th('businessHours:closures.holidays.fathersDay'),
+        }),
+      })
+      .click();
+    await expect(items.getByRole('row')).toHaveCount(14);
+    await expect(items.locator(':focus')).toHaveCount(1);
 
     await page.getByRole('button', { name: th('businessHours:save'), exact: true }).click();
     await expect(
@@ -246,8 +282,8 @@ test.describe('Thai', () => {
     const write = mock.writes.at(-1)!;
     expect(write.method).toBe('PUT');
     const closures = (write.body as { closures: Record<string, unknown>[] }).closures;
-    expect(closures).toHaveLength(14);
-    expect(closures[0]).toEqual({
+    expect(closures).toHaveLength(13);
+    expect(closures.find((item) => item.name === 'Stock count')).toEqual({
       name: 'Stock count',
       startDate: '2026-12-24',
       endDate: '2026-12-24',
@@ -267,7 +303,7 @@ test.describe('Thai', () => {
       .getByRole('button', { name: th('businessHours:closures.deleteItem', { name: HOLIDAYS }) })
       .click();
     const blocked = page.getByRole('alertdialog', {
-      name: th('businessHours:closures.deleteTitle', { name: HOLIDAYS }),
+      name: th('businessHours:closures.deleteBlockedTitle', { name: HOLIDAYS }),
     });
     await expect(blocked).toContainText(th('businessHours:closures.deleteBlocked'));
     await expect(blocked).toContainText(HEAD_OFFICE);
@@ -294,6 +330,14 @@ test.describe('English', () => {
       .click();
     await expect(page.getByRole('heading', { level: 2, name: HEAD_OFFICE })).toBeFocused();
     await expect(page.getByLabel(en('businessHours:schedules.nameLabel'))).not.toBeEditable();
+    // every value is a read-only field the keyboard reaches, not a greyed-out control
+    await expect(page.getByLabel(en('businessHours:schedules.timezone'))).toHaveValue(
+      'Asia/Bangkok',
+    );
+    await expect(page.getByLabel(en('businessHours:schedules.closureSet'))).toHaveValue(HOLIDAYS);
+    await expect(page.getByLabel(en('businessHours:schedules.status'))).toHaveValue(
+      en('businessHours:schedules.statusACTIVE'),
+    );
     await expect(
       page.getByRole('button', { name: en('businessHours:save'), exact: true }),
     ).toHaveCount(0);
@@ -303,6 +347,11 @@ test.describe('English', () => {
       .getByRole('button', { name: en('businessHours:back') })
       .last()
       .click();
+    await expect(
+      page.getByRole('button', {
+        name: en('businessHours:schedules.viewItem', { name: HEAD_OFFICE }),
+      }),
+    ).toBeFocused();
 
     await page.getByRole('tab', { name: en('businessHours:tabs.closures') }).click();
     await page

@@ -27,7 +27,7 @@ import { useShellTokens } from '../shell/tokens.js';
 import { useLoad } from '../wfm/common.js';
 import type { BusinessHoursApi, BusinessHoursList, ClosureSet, Schedule } from './api.js';
 import { ClosureSetEditor } from './closure-set-editor.js';
-import { dateText, nowText, useText, weeklyLines } from './common.js';
+import { dateText, focusLater, nowText, useText, weeklyLines } from './common.js';
 import {
   businessHoursError,
   localToday,
@@ -78,10 +78,24 @@ export function BusinessHoursPage({
     return () => window.clearTimeout(timer);
   }, [data, editing, reload]);
 
-  const closeEditor = (changed: boolean) => {
+  /** the control that opened the editor or the dialog, so that closing puts the focus back on it */
+  const opener = useRef<string | null>(null);
+  const focusOpener = () =>
+    focusLater(
+      () =>
+        (opener.current ? document.querySelector<HTMLElement>(opener.current) : null) ??
+        headingRef.current,
+    );
+  const edit = (next: NonNullable<Editing>, from: string) => {
+    opener.current = from;
+    setEditing(next);
+  };
+  const closeEditor = (changed: boolean, removed = false) => {
+    // a new item has no row yet and a deleted one has none any more: start again from the heading
+    if (removed || (changed && opener.current?.startsWith('[data-bh-add'))) opener.current = null;
     setEditing(null);
     if (changed) reload();
-    window.requestAnimationFrame(() => headingRef.current?.focus());
+    focusOpener();
   };
 
   if (!ready)
@@ -148,16 +162,32 @@ export function BusinessHoursPage({
               <ScheduleList
                 data={data}
                 stale={state.status === 'loading'}
-                onEdit={(schedule) => setEditing({ kind: 'schedule', schedule })}
-                onDelete={(item) => setRemoving({ kind: 'schedule', item })}
+                onEdit={(schedule) =>
+                  edit(
+                    { kind: 'schedule', schedule },
+                    schedule ? `[data-bh-open="${schedule.id}"]` : '[data-bh-add="schedule"]',
+                  )
+                }
+                onDelete={(item) => {
+                  opener.current = `[data-bh-delete="${item.id}"]`;
+                  setRemoving({ kind: 'schedule', item });
+                }}
               />
             </TabPanel>
             <TabPanel id="closures" className="bh-panel">
               <ClosureSetList
                 data={data}
                 stale={state.status === 'loading'}
-                onEdit={(set) => setEditing({ kind: 'closureSet', set })}
-                onDelete={(item) => setRemoving({ kind: 'closureSet', item })}
+                onEdit={(set) =>
+                  edit(
+                    { kind: 'closureSet', set },
+                    set ? `[data-bh-open="${set.id}"]` : '[data-bh-add="closureSet"]',
+                  )
+                }
+                onDelete={(item) => {
+                  opener.current = `[data-bh-delete="${item.id}"]`;
+                  setRemoving({ kind: 'closureSet', item });
+                }}
               />
             </TabPanel>
           </Tabs>
@@ -170,7 +200,9 @@ export function BusinessHoursPage({
           removing={removing}
           onClose={(removed) => {
             setRemoving(null);
-            if (removed) closeEditor(true);
+            if (removed) closeEditor(true, true);
+            // cancelled from the list: back on the row's delete button (the editor keeps its own focus)
+            else if (!editing) focusOpener();
           }}
           onStale={reload}
         />
@@ -182,6 +214,8 @@ export function BusinessHoursPage({
 function ListSkeleton({ label }: { label: string }) {
   return (
     <div className="bh-skeleton" role="status" aria-label={label}>
+      <span className="bh-skeleton-tabs" />
+      <span className="bh-skeleton-bar" />
       {Array.from({ length: 4 }, (_, index) => (
         <span key={index} className="bh-skeleton-row" />
       ))}
@@ -214,7 +248,12 @@ function ScheduleList({
             : t('schedules.hint')}
         </p>
         {data.canEdit ? (
-          <Button variant="primary" isDisabled={full} onPress={() => onEdit(null)}>
+          <Button
+            variant="primary"
+            data-bh-add="schedule"
+            isDisabled={full}
+            onPress={() => onEdit(null)}
+          >
             {t('schedules.add')}
           </Button>
         ) : null}
@@ -247,7 +286,7 @@ function ScheduleList({
                 return (
                   <Row key={schedule.id} id={schedule.id}>
                     <Cell>
-                      <span className="bh-wrap bh-strong">{schedule.name}</span>
+                      <span className="bh-name bh-strong">{schedule.name}</span>
                     </Cell>
                     <Cell>
                       <span className="bh-stack">
@@ -266,7 +305,7 @@ function ScheduleList({
                     <Cell>
                       <span className="bh-stack">
                         <span className="bh-strong">{current.state}</span>
-                        <span className="bh-muted">{current.detail}</span>
+                        <span className="bh-muted bh-nowrap">{current.detail}</span>
                       </span>
                     </Cell>
                     <Cell>
@@ -282,7 +321,7 @@ function ScheduleList({
                       )}
                     </Cell>
                     <Cell>
-                      <Badge tone={schedule.status === 'ACTIVE' ? 'success' : 'attention'}>
+                      <Badge tone={schedule.status === 'ACTIVE' ? 'success' : 'neutral'}>
                         {t(`schedules.status${schedule.status}`)}
                       </Badge>
                     </Cell>
@@ -290,6 +329,7 @@ function ScheduleList({
                       <span className="bh-row-actions">
                         <Button
                           size="sm"
+                          data-bh-open={schedule.id}
                           aria-label={t(
                             data.canEdit ? 'schedules.editItem' : 'schedules.viewItem',
                             {
@@ -304,6 +344,7 @@ function ScheduleList({
                           <Button
                             variant="ghost"
                             size="sm"
+                            data-bh-delete={schedule.id}
                             aria-label={t('schedules.deleteItem', { name: schedule.name })}
                             onPress={() => onDelete(schedule)}
                           >
@@ -346,7 +387,12 @@ function ClosureSetList({
             : t('closures.hint')}
         </p>
         {data.canEdit ? (
-          <Button variant="primary" isDisabled={full} onPress={() => onEdit(null)}>
+          <Button
+            variant="primary"
+            data-bh-add="closureSet"
+            isDisabled={full}
+            onPress={() => onEdit(null)}
+          >
             {t('closures.add')}
           </Button>
         ) : null}
@@ -376,7 +422,7 @@ function ClosureSetList({
                 return (
                   <Row key={set.id} id={set.id}>
                     <Cell>
-                      <span className="bh-wrap bh-strong">{set.name}</span>
+                      <span className="bh-name bh-strong">{set.name}</span>
                     </Cell>
                     <Cell>{t('closures.count', { count: set.closures.length })}</Cell>
                     <Cell>
@@ -402,6 +448,7 @@ function ClosureSetList({
                       <span className="bh-row-actions">
                         <Button
                           size="sm"
+                          data-bh-open={set.id}
                           aria-label={t(data.canEdit ? 'closures.editItem' : 'closures.viewItem', {
                             name: set.name,
                           })}
@@ -413,6 +460,7 @@ function ClosureSetList({
                           <Button
                             variant="ghost"
                             size="sm"
+                            data-bh-delete={set.id}
                             aria-label={t('closures.deleteItem', { name: set.name })}
                             onPress={() => onDelete(set)}
                           >
@@ -452,6 +500,13 @@ function RemoveDialog({
   const section = removing.kind === 'schedule' ? 'schedules' : 'closures';
   const name = removing.item.name;
   const blocked = removing.item.usedBy.length > 0;
+  // trying again cannot help once the item is in use, gone, or changed by someone else
+  const final =
+    blocked ||
+    failure === 'IN_USE' ||
+    failure === 'NOT_FOUND' ||
+    failure === 'REVISION_CONFLICT' ||
+    failure === 'FORBIDDEN';
   const remove = () => {
     setPending(true);
     setFailure(undefined);
@@ -480,9 +535,9 @@ function RemoveDialog({
       role="alertdialog"
       describedBy={bodyId}
       onOpenChange={(open) => (open ? undefined : onClose(false))}
-      title={t(`${section}.deleteTitle`, { name })}
+      title={t(blocked ? `${section}.deleteBlockedTitle` : `${section}.deleteTitle`, { name })}
       footer={(close) =>
-        blocked || failure ? (
+        final ? (
           <Button onPress={close}>{t('close')}</Button>
         ) : (
           <>

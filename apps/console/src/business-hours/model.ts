@@ -246,7 +246,7 @@ export function newClosureDraft(date: string): ClosureDraft {
 
 export const closureSetDraft = (set: ClosureSet): ClosureSetDraft => ({
   name: set.name,
-  closures: set.closures.map(closureDraft),
+  closures: sortClosures(set.closures.map(closureDraft)),
 });
 
 export function closureInput(draft: ClosureDraft): ClosureInput {
@@ -336,6 +336,16 @@ export type ThaiHolidayId = (typeof THAI_FIXED_HOLIDAYS)[number]['id'];
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
+/** closures in the order of the calendar: by month and day, then by year, then by name */
+export function sortClosures(closures: readonly ClosureDraft[]): ClosureDraft[] {
+  return [...closures].sort(
+    (a, b) =>
+      a.startDate.slice(5).localeCompare(b.startDate.slice(5)) ||
+      a.startDate.localeCompare(b.startDate) ||
+      a.name.localeCompare(b.name),
+  );
+}
+
 /**
  * Adds the fixed-date Thai holidays that the set does not have yet, as whole days that recur every year.
  * A holiday counts as there when yearly whole-day closures already cover each of its days.
@@ -369,7 +379,10 @@ export function withThaiHolidays(
       recursYearly: true,
     });
   }
-  return { draft: { ...draft, closures: [...draft.closures, ...added] }, added: added.length };
+  return {
+    draft: { ...draft, closures: sortClosures([...draft.closures, ...added]) },
+    added: added.length,
+  };
 }
 
 /** the closure that comes next on or after `today` (a local date), with the date it starts on */

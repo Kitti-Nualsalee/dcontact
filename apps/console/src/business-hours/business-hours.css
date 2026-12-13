@@ -18,6 +18,17 @@
   list-style: none;
 }
 
+/* a dialog is drawn outside `.bh-root`, so what it shows resets itself */
+.bh-form p,
+.bh-lines {
+  margin: 0;
+}
+
+.bh-lines {
+  padding: 0;
+  list-style: none;
+}
+
 .bh-root h1 {
   font-size: var(--dc-text-xl);
   font-weight: var(--dc-weight-semibold);
@@ -61,6 +72,13 @@
   overflow-wrap: anywhere;
 }
 
+/* a long name wraps inside its own column instead of squeezing the others */
+.bh-name {
+  display: inline-block;
+  max-inline-size: 18rem;
+  overflow-wrap: anywhere;
+}
+
 .bh-nowrap {
   white-space: nowrap;
 }
@@ -74,7 +92,7 @@
   gap: var(--dc-space-1);
 }
 
-.bh-note {
+.bh-root .bh-note {
   margin-block-end: var(--dc-space-5);
   padding: var(--dc-space-4) var(--dc-space-5);
   border: 1px solid var(--dc-border-subtle);
@@ -159,7 +177,25 @@
 .bh-skeleton {
   display: grid;
   gap: var(--dc-space-2);
-  margin-block: var(--dc-space-10) var(--dc-space-4);
+  margin-block-end: var(--dc-space-4);
+}
+
+.bh-skeleton-tabs,
+.bh-skeleton-bar {
+  display: block;
+  border-radius: var(--dc-radius-sm);
+  background: var(--dc-surface-sunken);
+}
+
+.bh-skeleton-tabs {
+  inline-size: 14rem;
+  block-size: var(--dc-control-md);
+  margin-block-end: var(--dc-space-6);
+}
+
+.bh-skeleton-bar {
+  block-size: var(--dc-control-md);
+  margin-block-end: var(--dc-space-3);
 }
 
 .bh-skeleton-row {

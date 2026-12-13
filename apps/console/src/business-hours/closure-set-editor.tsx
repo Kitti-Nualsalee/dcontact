@@ -17,7 +17,7 @@ import {
   toastQueue,
 } from '@d-contact/ui-react';
 import type { BusinessHoursApi, BusinessHoursList, ClosureSet } from './api.js';
-import { dateText, useText, useUnsavedGuard } from './common.js';
+import { dateText, focusFirstInvalid, focusLater, useText, useUnsavedGuard } from './common.js';
 import {
   businessHoursError,
   closureInput,
@@ -30,6 +30,7 @@ import {
   NAME_MAX,
   newClosureDraft,
   sameClosureSet,
+  sortClosures,
   withThaiHolidays,
   type BusinessHoursErrorKey,
   type ClosureDraft,
@@ -56,6 +57,8 @@ export function ClosureSetEditor({
 }) {
   const { t, tx, locale } = useText();
   const headingId = useId();
+  const addId = useId();
+  const rootRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
   const [baseline] = useState<ClosureSetDraft>(() =>
@@ -63,6 +66,8 @@ export function ClosureSetEditor({
   );
   const [draft, setDraft] = useState(baseline);
   const [attempted, setAttempted] = useState(false);
+  /** counts the saves that did not go through, so each one moves the focus again */
+  const [failed, setFailed] = useState(0);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<{ key: BusinessHoursErrorKey; field?: string }>();
   const [item, setItem] = useState<{ draft: ClosureDraft; isNew: boolean } | null>(null);
@@ -76,10 +81,9 @@ export function ClosureSetEditor({
   useUnsavedGuard(dirty);
   useEffect(() => headingRef.current?.focus(), []);
   useEffect(() => {
-    if (invalid || failure) alertRef.current?.focus();
-    // move to the message when a save attempt fails, not on every keystroke after it
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [failure, attempted]);
+    // a save that did not go through lands on the first field to fix, or on the message when no field is at fault
+    if (failed > 0 && !focusFirstInvalid(rootRef.current)) alertRef.current?.focus();
+  }, [failed]);
 
   const change = (next: ClosureSetDraft) => {
     setDraft(next);
@@ -107,7 +111,7 @@ export function ClosureSetEditor({
     setAttempted(true);
     setFailure(undefined);
     setNotice(undefined);
-    if (hasClosureSetProblems(problems)) return;
+    if (hasClosureSetProblems(problems)) return setFailed((count) => count + 1);
     setSaving(true);
     const input = closureSetInput(draft);
     (set ? api.saveClosureSet(set, input) : api.createClosureSet(input)).then(
@@ -121,6 +125,7 @@ export function ClosureSetEditor({
       (error: unknown) => {
         setSaving(false);
         setFailure(businessHoursError(error));
+        setFailed((count) => count + 1);
       },
     );
   };
@@ -145,7 +150,7 @@ export function ClosureSetEditor({
   };
 
   return (
-    <section className="bh-editor" aria-labelledby={headingId}>
+    <section ref={rootRef} className="bh-editor" aria-labelledby={headingId}>
       <div className="bh-editor-head">
         <Button variant="ghost" size="sm" onPress={leave}>
           <span aria-hidden="true">←</span> {t('back')}
@@ -166,7 +171,7 @@ export function ClosureSetEditor({
             <div className="bh-fields">
               <TextField
                 label={t('closures.nameLabel')}
-                description={t('closures.nameHint')}
+                description={canEdit ? t('closures.nameHint') : undefined}
                 value={draft.name}
                 maxLength={NAME_MAX}
                 isRequired
@@ -185,6 +190,7 @@ export function ClosureSetEditor({
               <div className="bh-item-tools">
                 <div className="bh-toolbar-actions">
                   <Button
+                    id={addId}
                     isDisabled={full}
                     onPress={() => setItem({ draft: newClosureDraft(localToday()), isNew: true })}
                   >
@@ -199,9 +205,11 @@ export function ClosureSetEditor({
                 </p>
               </div>
             ) : null}
-            <p className="bh-notice" role="status">
-              {notice}
-            </p>
+            {canEdit ? (
+              <p className="bh-notice" role="status">
+                {notice}
+              </p>
+            ) : null}
             {draft.closures.length === 0 ? (
               <p className="bh-empty">{t('closures.itemsEmpty')}</p>
             ) : (
@@ -232,7 +240,9 @@ export function ClosureSetEditor({
                           <span className="bh-nowrap">{timeOf(closure)}</span>
                         </Cell>
                         <Cell>
-                          {closure.recursYearly ? t('closures.yearly') : t('closures.once')}
+                          <span className="bh-nowrap">
+                            {closure.recursYearly ? t('closures.yearly') : t('closures.once')}
+                          </span>
                         </Cell>
                         {canEdit ? (
                           <Cell>
@@ -248,14 +258,18 @@ export function ClosureSetEditor({
                                 variant="ghost"
                                 size="sm"
                                 aria-label={t('closures.removeItemOf', { name: closure.name })}
-                                onPress={() =>
+                                onPress={() => {
                                   change({
                                     ...draft,
                                     closures: draft.closures.filter(
                                       (other) => other.key !== closure.key,
                                     ),
-                                  })
-                                }
+                                  });
+                                  // the table moves the focus to the next row by itself; with the
+                                  // last row the table goes too, so go to the button that adds one
+                                  if (draft.closures.length === 1)
+                                    focusLater(() => document.getElementById(addId));
+                                }}
                               >
                                 {t('delete')}
                               </Button>
@@ -327,9 +341,11 @@ export function ClosureSetEditor({
             if (!result) return;
             change({
               ...draft,
-              closures: item.isNew
-                ? [...draft.closures, result]
-                : draft.closures.map((other) => (other.key === result.key ? result : other)),
+              closures: sortClosures(
+                item.isNew
+                  ? [...draft.closures, result]
+                  : draft.closures.map((other) => (other.key === result.key ? result : other)),
+              ),
             });
           }}
         />
@@ -349,15 +365,24 @@ function ClosureDialog({
   onClose(result?: ClosureDraft): void;
 }) {
   const { t } = useText();
+  const formId = useId();
+  const formRef = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState(initial);
   const [problem, setProblem] = useState<ClosureProblem>();
+  const [failed, setFailed] = useState(0);
+  useEffect(() => {
+    if (failed > 0) focusFirstInvalid(formRef.current);
+  }, [failed]);
   const patch = (change: Partial<ClosureDraft>) => {
     setDraft((current) => ({ ...current, ...change }));
     setProblem(undefined);
   };
   const confirm = () => {
     const found = closureProblem(draft);
-    if (found) return setProblem(found);
+    if (found) {
+      setProblem(found);
+      return setFailed((count) => count + 1);
+    }
     onClose({ ...draft, name: draft.name.trim() });
   };
   const on = (...kinds: ClosureProblem[]) =>
@@ -377,13 +402,23 @@ function ClosureDialog({
           <Button variant="ghost" onPress={close}>
             {t('cancel')}
           </Button>
-          <Button variant="primary" onPress={confirm}>
+          <Button variant="primary" type="submit" form={formId}>
             {t('closures.itemConfirm')}
           </Button>
         </>
       )}
     >
-      <div className="bh-form">
+      {/* a form so that Enter in a field confirms; the page checks the values itself */}
+      <form
+        id={formId}
+        ref={formRef}
+        className="bh-form"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          confirm();
+        }}
+      >
         <TextField
           label={t('closures.itemName')}
           value={draft.name}
@@ -457,7 +492,7 @@ function ClosureDialog({
         >
           {t('closures.recursYearly')}
         </Checkbox>
-      </div>
+      </form>
     </Dialog>
   );
 }

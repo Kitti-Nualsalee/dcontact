@@ -51,6 +51,18 @@ export function dateText(date: string, locale: string, withYear: boolean): strin
   }).format(at);
 }
 
+/** moves to the first field marked as wrong inside `root`; `false` when there is none */
+export function focusFirstInvalid(root: HTMLElement | null): boolean {
+  const field = root?.querySelector<HTMLElement>('[aria-invalid="true"]');
+  field?.focus();
+  return !!field;
+}
+
+/** focuses what `find` returns once the next paint has put it on the page */
+export function focusLater(find: () => HTMLElement | null | undefined) {
+  window.requestAnimationFrame(() => find()?.focus());
+}
+
 /** asks before the browser leaves the page while a draft has changes that are not saved */
 export function useUnsavedGuard(dirty: boolean) {
   useEffect(() => {

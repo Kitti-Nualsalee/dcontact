@@ -267,7 +267,15 @@ test('the fixed-date Thai holidays are added once, as yearly whole days', () => 
   };
   const again = withThaiHolidays(without, 2028, name);
   assert.equal(again.added, 1);
-  assert.equal(again.draft.closures.at(-1)!.startDate, '2028-05-01');
+  assert.equal(
+    again.draft.closures.find((c) => c.name === 'holiday:labour')!.startDate,
+    '2028-05-01',
+  );
+  // the list reads like a calendar: by month and day, whatever the year an entry was added in
+  assert.deepEqual(
+    again.draft.closures.slice(0, 3).map((c) => c.startDate.slice(5)),
+    ['01-01', '04-06', '04-13'],
+  );
   // never more than the room the set has left
   assert.equal(withThaiHolidays({ name: 'TH', closures: [] }, 2027, name, 4).added, 4);
   // a yearly closure that runs over the new year already covers both of its holidays

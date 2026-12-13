@@ -6,7 +6,14 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, Select, Switch, TextField, toastQueue } from '@d-contact/ui-react';
 import { timezoneOptions } from '../wfm/model.js';
 import type { BusinessHoursApi, BusinessHoursList, Schedule } from './api.js';
-import { nowText, useText, useUnsavedGuard, weeklyLines } from './common.js';
+import {
+  focusFirstInvalid,
+  focusLater,
+  nowText,
+  useText,
+  useUnsavedGuard,
+  weeklyLines,
+} from './common.js';
 import {
   applyToOpenDays,
   businessHoursError,
@@ -44,6 +51,7 @@ export function ScheduleEditor({
 }) {
   const { t, tx, locale } = useText();
   const headingId = useId();
+  const rootRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
   const [baseline] = useState(() =>
@@ -51,6 +59,8 @@ export function ScheduleEditor({
   );
   const [draft, setDraft] = useState(baseline);
   const [attempted, setAttempted] = useState(false);
+  /** counts the saves that did not go through, so each one moves the focus again */
+  const [failed, setFailed] = useState(0);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<{ key: BusinessHoursErrorKey; field?: string }>();
   const canEdit = data.canEdit;
@@ -60,10 +70,9 @@ export function ScheduleEditor({
   useUnsavedGuard(dirty);
   useEffect(() => headingRef.current?.focus(), []);
   useEffect(() => {
-    if (invalid || failure) alertRef.current?.focus();
-    // move to the message when a save attempt fails, not on every keystroke after it
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [failure, attempted]);
+    // a save that did not go through lands on the first field to fix, or on the message when no field is at fault
+    if (failed > 0 && !focusFirstInvalid(rootRef.current)) alertRef.current?.focus();
+  }, [failed]);
 
   const zones = useMemo(() => {
     const list = timezoneOptions();
@@ -98,7 +107,7 @@ export function ScheduleEditor({
   const save = () => {
     setAttempted(true);
     setFailure(undefined);
-    if (hasScheduleProblems(problems)) return;
+    if (hasScheduleProblems(problems)) return setFailed((count) => count + 1);
     setSaving(true);
     const input = scheduleInput(draft);
     (schedule ? api.saveSchedule(schedule, input) : api.createSchedule(input)).then(
@@ -112,6 +121,7 @@ export function ScheduleEditor({
       (error: unknown) => {
         setSaving(false);
         setFailure(businessHoursError(error));
+        setFailed((count) => count + 1);
       },
     );
   };
@@ -132,7 +142,7 @@ export function ScheduleEditor({
   const saved = schedule ? nowText(schedule, new Date(), tx, locale) : undefined;
 
   return (
-    <section className="bh-editor" aria-labelledby={headingId}>
+    <section ref={rootRef} className="bh-editor" aria-labelledby={headingId}>
       <div className="bh-editor-head">
         <Button variant="ghost" size="sm" onPress={leave}>
           <span aria-hidden="true">←</span> {t('back')}
@@ -150,51 +160,68 @@ export function ScheduleEditor({
         <div className="bh-editor-main">
           <section className="bh-card" aria-labelledby={`${headingId}-general`}>
             <h3 id={`${headingId}-general`}>{t('schedules.general')}</h3>
-            <div className="bh-fields">
-              <TextField
-                label={t('schedules.nameLabel')}
-                description={t('schedules.nameHint')}
-                value={draft.name}
-                maxLength={NAME_MAX}
-                isRequired
-                isReadOnly={!canEdit}
-                isInvalid={!!nameError}
-                errorMessage={nameError}
-                onChange={(name) => change({ name })}
-              />
-              <Select
-                label={t('schedules.timezone')}
-                description={t('schedules.timezoneHint')}
-                options={zones}
-                selectedKey={draft.timezone}
-                isDisabled={!canEdit}
-                onSelectionChange={(key) => change({ timezone: String(key) })}
-              />
-              <Select
-                label={t('schedules.closureSet')}
-                description={t('schedules.closureSetHint')}
-                options={closureSets}
-                selectedKey={draft.closureSetId ?? NONE}
-                isDisabled={!canEdit}
-                onSelectionChange={(key) =>
-                  change({ closureSetId: key === NONE ? null : String(key) })
-                }
-              />
-              <div className="bh-switch">
-                <Switch
-                  isSelected={draft.active}
-                  isDisabled={!canEdit || activeLocked}
-                  onChange={(active) => change({ active })}
-                >
-                  {t('schedules.active')}
-                </Switch>
-                <p className="bh-muted">
-                  {activeLocked || failure?.key === 'STATUS_IN_USE'
-                    ? t('schedules.activeLocked')
-                    : t('schedules.activeHint')}
-                </p>
+            {canEdit ? (
+              <div className="bh-fields">
+                <TextField
+                  label={t('schedules.nameLabel')}
+                  description={t('schedules.nameHint')}
+                  value={draft.name}
+                  maxLength={NAME_MAX}
+                  isRequired
+                  isInvalid={!!nameError}
+                  errorMessage={nameError}
+                  onChange={(name) => change({ name })}
+                />
+                <Select
+                  label={t('schedules.timezone')}
+                  description={t('schedules.timezoneHint')}
+                  options={zones}
+                  selectedKey={draft.timezone}
+                  onSelectionChange={(key) => change({ timezone: String(key) })}
+                />
+                <Select
+                  label={t('schedules.closureSet')}
+                  description={t('schedules.closureSetHint')}
+                  options={closureSets}
+                  selectedKey={draft.closureSetId ?? NONE}
+                  onSelectionChange={(key) =>
+                    change({ closureSetId: key === NONE ? null : String(key) })
+                  }
+                />
+                <div className="bh-switch">
+                  <Switch
+                    isSelected={draft.active}
+                    isDisabled={activeLocked}
+                    onChange={(active) => change({ active })}
+                  >
+                    {t('schedules.active')}
+                  </Switch>
+                  <p className="bh-muted">
+                    {activeLocked || failure?.key === 'STATUS_IN_USE'
+                      ? t('schedules.activeLocked')
+                      : t('schedules.activeHint')}
+                  </p>
+                </div>
               </div>
-            </div>
+            ) : (
+              // nothing to change here: show the values as plain read-only fields that Tab still reaches
+              <div className="bh-fields">
+                <TextField label={t('schedules.nameLabel')} value={draft.name} isReadOnly />
+                <TextField label={t('schedules.timezone')} value={draft.timezone} isReadOnly />
+                <TextField
+                  label={t('schedules.closureSet')}
+                  value={
+                    closureSets.find((set) => set.id === (draft.closureSetId ?? NONE))?.label ?? ''
+                  }
+                  isReadOnly
+                />
+                <TextField
+                  label={t('schedules.status')}
+                  value={t(draft.active ? 'schedules.statusACTIVE' : 'schedules.statusDRAFT')}
+                  isReadOnly
+                />
+              </div>
+            )}
           </section>
 
           <section className="bh-card" aria-labelledby={`${headingId}-weekly`}>
@@ -214,6 +241,7 @@ export function ScheduleEditor({
                         ) : null}
                         {windows.map((window, index) => {
                           const problem = attempted ? problems.windows[window.key] : undefined;
+                          const errorId = `bh-window-error-${window.key}`;
                           const update = (patch: Partial<WindowDraft>) =>
                             setDay(
                               day,
@@ -234,6 +262,7 @@ export function ScheduleEditor({
                                   value={window.open}
                                   isReadOnly={!canEdit}
                                   isInvalid={!!problem}
+                                  aria-describedby={problem ? errorId : undefined}
                                   onChange={(open) => update({ open })}
                                 />
                                 <span aria-hidden="true">–</span>
@@ -246,6 +275,7 @@ export function ScheduleEditor({
                                   value={window.close}
                                   isReadOnly={!canEdit}
                                   isInvalid={!!problem}
+                                  aria-describedby={problem ? errorId : undefined}
                                   onChange={(close) => update({ close })}
                                 />
                                 {canEdit ? (
@@ -256,19 +286,23 @@ export function ScheduleEditor({
                                       day: dayName,
                                       index: index + 1,
                                     })}
-                                    onPress={() =>
+                                    onPress={() => {
                                       setDay(
                                         day,
                                         windows.filter((item) => item.key !== window.key),
-                                      )
-                                    }
+                                      );
+                                      // the button that was pressed is gone: stay on this day
+                                      focusLater(() => document.getElementById(`bh-add-${day}`));
+                                    }}
                                   >
                                     {t('schedules.removeWindow')}
                                   </Button>
                                 ) : null}
                               </div>
                               {problem ? (
-                                <p className="bh-error">{t(`schedules.problems.${problem}`)}</p>
+                                <p id={errorId} className="bh-error">
+                                  {t(`schedules.problems.${problem}`)}
+                                </p>
                               ) : null}
                             </div>
                           );
@@ -277,6 +311,7 @@ export function ScheduleEditor({
                       {canEdit ? (
                         <div className="bh-day-actions">
                           <Button
+                            id={`bh-add-${day}`}
                             size="sm"
                             aria-label={t('schedules.addWindowOf', { day: dayName })}
                             onPress={() => addWindow(day)}
