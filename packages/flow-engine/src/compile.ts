@@ -1,0 +1,827 @@
+/**
+ * Validates a flow authoring document and compiles it into the runtime form (ADR-042 §5).
+ *
+ * The input is untrusted JSON from a tenant admin. Publishing is refused while any `error`
+ * diagnostic remains; `warning` diagnostics are shown in the designer but do not block.
+ * References to tenant data (queues, schedules) are only collected here: the API checks
+ * that they exist and are usable, because this package does no I/O.
+ */
+import type { ExpressionDocument, ExpressionNode } from '@d-contact/cxa-contracts';
+import { DcExprEvaluator } from '@d-contact/expression';
+import {
+  FLOW_COMPILER_VERSION,
+  FLOW_FAMILIES,
+  FLOW_LANGUAGES,
+  FLOW_LIMITS,
+  FLOW_NODE_TYPES_BY_FAMILY,
+  FLOW_SCHEMA_VERSION,
+  RESERVED_PORT_IDS,
+  outputPorts,
+  type FlowDocumentV1,
+  type FlowFamily,
+  type FlowNode,
+  type FlowScalar,
+  type FlowStepNode,
+  type FlowVariableDeclaration,
+  type FlowVariableType,
+  type LocalizedText,
+  type ValueSource,
+} from './document.js';
+import { placeholders } from './text.js';
+
+export type FlowDiagnosticCode =
+  | 'DOCUMENT_INVALID'
+  | 'DOCUMENT_TOO_LARGE'
+  | 'FAMILY_UNSUPPORTED'
+  | 'NODE_ID_INVALID'
+  | 'NODE_ID_DUPLICATE'
+  | 'NODE_TYPE_UNKNOWN'
+  | 'NODE_TYPE_NOT_IN_FAMILY'
+  | 'TOO_MANY_NODES'
+  | 'CONFIG_INVALID'
+  | 'TEXT_MISSING'
+  | 'TEXT_TOO_LONG'
+  | 'PORT_ID_INVALID'
+  | 'PORT_ID_DUPLICATE'
+  | 'PORT_UNCONNECTED'
+  | 'PORT_UNKNOWN'
+  | 'PORT_CONNECTED_TWICE'
+  | 'EDGE_INVALID'
+  | 'EDGE_TARGET_UNKNOWN'
+  | 'EDGE_TARGET_TRIGGER'
+  | 'FALLBACK_MISSING'
+  | 'FALLBACK_INVALID'
+  | 'CYCLE_WITHOUT_WAIT'
+  | 'NODE_UNREACHABLE'
+  | 'VARIABLE_INVALID'
+  | 'VARIABLE_DUPLICATE'
+  | 'VARIABLE_UNDECLARED'
+  | 'VARIABLE_TYPE_MISMATCH'
+  | 'TOO_MANY_VARIABLES'
+  | 'SYSTEM_KEY_UNKNOWN'
+  | 'EXPRESSION_INVALID';
+
+export interface FlowDiagnostic {
+  readonly code: FlowDiagnosticCode;
+  readonly severity: 'error' | 'warning';
+  readonly nodeId?: string;
+  readonly portId?: string;
+  /** JSON path inside the document, for the designer to focus the field */
+  readonly path?: string;
+  readonly message: string;
+}
+
+export interface CompiledFlowNode {
+  readonly nodeId: string;
+  readonly type: FlowNode['type'];
+  readonly label?: string;
+  readonly config: FlowStepNode['config'] | Record<string, never>;
+  /** port → next nodeId; every output port is present */
+  readonly next: Readonly<Record<string, string>>;
+}
+
+export interface CompiledFlowV1 {
+  readonly compilerVersion: typeof FLOW_COMPILER_VERSION;
+  readonly family: FlowFamily;
+  readonly entryNodeId: string;
+  readonly fallbackNodeId: string;
+  readonly nodes: Readonly<Record<string, CompiledFlowNode>>;
+  readonly variables: Readonly<Record<string, FlowVariableDeclaration>>;
+  readonly references: {
+    readonly queueIds: readonly string[];
+    readonly businessHoursIds: readonly string[];
+  };
+}
+
+export type CompileFlowResult =
+  | { readonly ok: true; readonly compiled: CompiledFlowV1; readonly diagnostics: FlowDiagnostic[] }
+  | { readonly ok: false; readonly diagnostics: FlowDiagnostic[] };
+
+/** System values a flow may read; set by the host when the run starts. */
+export const FLOW_SYSTEM_KEYS: Readonly<Record<FlowFamily, readonly string[]>> = Object.freeze({
+  CHAT: ['channel', 'language', 'entryPointId', 'customerName'],
+  VOICE: ['channel', 'language', 'entryPointId', 'callerNumber', 'dialedNumber'],
+});
+
+const ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const VARIABLE_KEY = /^[a-z][A-Za-z0-9_]{0,39}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VARIABLE_TYPES: readonly FlowVariableType[] = ['string', 'number', 'boolean'];
+const STRUCTURAL_EXPRESSION_ERRORS = new Set([
+  'INVALID_EXPRESSION',
+  'UNSUPPORTED_VERSION',
+  'LIMIT_EXCEEDED',
+  'FORBIDDEN_REFERENCE',
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function scalarType(value: unknown): FlowVariableType | 'null' | undefined {
+  if (value === null) return 'null';
+  if (typeof value === 'string') return 'string';
+  if (typeof value === 'number' && Number.isFinite(value)) return 'number';
+  if (typeof value === 'boolean') return 'boolean';
+  return undefined;
+}
+
+function isPositiveInteger(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
+class Collector {
+  readonly diagnostics: FlowDiagnostic[] = [];
+
+  error(code: FlowDiagnosticCode, message: string, at: Partial<FlowDiagnostic> = {}): void {
+    this.diagnostics.push({ code, severity: 'error', message, ...at });
+  }
+
+  warning(code: FlowDiagnosticCode, message: string, at: Partial<FlowDiagnostic> = {}): void {
+    this.diagnostics.push({ code, severity: 'warning', message, ...at });
+  }
+
+  get hasErrors(): boolean {
+    return this.diagnostics.some((d) => d.severity === 'error');
+  }
+}
+
+interface Scope {
+  readonly family: FlowFamily;
+  readonly variables: Map<string, FlowVariableDeclaration>;
+  readonly queueIds: Set<string>;
+  readonly businessHoursIds: Set<string>;
+  readonly out: Collector;
+}
+
+function checkText(
+  scope: Scope,
+  value: unknown,
+  at: { nodeId: string; path: string },
+  required: boolean,
+): value is LocalizedText {
+  if (value === undefined && !required) return true;
+  if (!isRecord(value)) {
+    scope.out.error('CONFIG_INVALID', 'text must be an object keyed by language', at);
+    return false;
+  }
+  let present = 0;
+  for (const [language, text] of Object.entries(value)) {
+    if (!(FLOW_LANGUAGES as readonly string[]).includes(language)) {
+      scope.out.error('CONFIG_INVALID', `unsupported language ${language}`, at);
+      continue;
+    }
+    if (typeof text !== 'string') {
+      scope.out.error('CONFIG_INVALID', 'text must be a string', at);
+      continue;
+    }
+    if (text.trim()) present += 1;
+    if (text.length > FLOW_LIMITS.textLength)
+      scope.out.error('TEXT_TOO_LONG', `text is longer than ${FLOW_LIMITS.textLength}`, at);
+    for (const ref of placeholders(text)) {
+      if (ref.scope === 'vars' && !scope.variables.has(ref.key))
+        scope.out.error('VARIABLE_UNDECLARED', `variable ${ref.key} is not declared`, at);
+      if (ref.scope === 'system' && !FLOW_SYSTEM_KEYS[scope.family].includes(ref.key))
+        scope.out.error('SYSTEM_KEY_UNKNOWN', `system.${ref.key} is not available`, at);
+    }
+  }
+  if (required && present === 0) {
+    scope.out.error('TEXT_MISSING', 'text is required in at least one language', at);
+    return false;
+  }
+  return true;
+}
+
+function checkAssignTarget(
+  scope: Scope,
+  key: unknown,
+  expected: FlowVariableType | 'any',
+  at: { nodeId: string; path: string },
+): void {
+  if (typeof key !== 'string') {
+    scope.out.error('CONFIG_INVALID', 'variable key must be a string', at);
+    return;
+  }
+  const declaration = scope.variables.get(key);
+  if (!declaration) {
+    scope.out.error('VARIABLE_UNDECLARED', `variable ${key} is not declared`, at);
+    return;
+  }
+  if (expected !== 'any' && declaration.type !== expected)
+    scope.out.error('VARIABLE_TYPE_MISMATCH', `variable ${key} must be ${expected}`, at);
+}
+
+function checkValueSource(
+  scope: Scope,
+  source: unknown,
+  expected: FlowVariableType | 'scalar',
+  at: { nodeId: string; path: string },
+): source is ValueSource<FlowScalar> {
+  if (!isRecord(source) || 'value' in source === 'var' in source) {
+    scope.out.error('CONFIG_INVALID', 'value must be { value } or { var }', at);
+    return false;
+  }
+  if ('var' in source) {
+    const declaration =
+      typeof source.var === 'string' ? scope.variables.get(source.var) : undefined;
+    if (!declaration) {
+      scope.out.error('VARIABLE_UNDECLARED', `variable ${String(source.var)} is not declared`, at);
+      return false;
+    }
+    if (expected !== 'scalar' && declaration.type !== expected) {
+      scope.out.error('VARIABLE_TYPE_MISMATCH', `variable ${source.var} must be ${expected}`, at);
+      return false;
+    }
+    return true;
+  }
+  const type = scalarType(source.value);
+  if (type === undefined || (expected !== 'scalar' && type !== expected)) {
+    scope.out.error('CONFIG_INVALID', `value must be ${expected}`, at);
+    return false;
+  }
+  return true;
+}
+
+function collectRefs(node: ExpressionNode, refs: (readonly string[])[]): void {
+  switch (node.type) {
+    case 'ref':
+      refs.push(node.path);
+      return;
+    case 'and':
+    case 'or':
+    case 'coalesce':
+      node.operands.forEach((operand) => collectRefs(operand, refs));
+      return;
+    case 'not':
+    case 'isNull':
+      collectRefs(node.operand, refs);
+      return;
+    case 'comparison':
+      collectRefs(node.left, refs);
+      collectRefs(node.right, refs);
+      return;
+    case 'in':
+      collectRefs(node.value, refs);
+      node.items.forEach((item) => collectRefs(item, refs));
+      return;
+    default:
+      return;
+  }
+}
+
+const evaluator = new DcExprEvaluator();
+
+function checkExpression(
+  scope: Scope,
+  document: unknown,
+  at: { nodeId: string; path: string },
+): void {
+  if (!isRecord(document)) {
+    scope.out.error('EXPRESSION_INVALID', 'expression must be a DC_EXPR document', at);
+    return;
+  }
+  const result = evaluator.evaluate({
+    document: document as unknown as ExpressionDocument,
+    context: {},
+    expectedType: 'boolean',
+  });
+  if (result.status === 'ERROR' && STRUCTURAL_EXPRESSION_ERRORS.has(result.code)) {
+    scope.out.error('EXPRESSION_INVALID', `expression is invalid (${result.code})`, at);
+    return;
+  }
+  const refs: (readonly string[])[] = [];
+  collectRefs((document as unknown as ExpressionDocument).expression, refs);
+  for (const path of refs) {
+    const [root, key] = path;
+    if (root === 'vars' && (path.length !== 2 || !scope.variables.has(key ?? '')))
+      scope.out.error('VARIABLE_UNDECLARED', `variable ${key} is not declared`, at);
+    if (
+      root === 'interaction' &&
+      (path.length !== 2 || !FLOW_SYSTEM_KEYS[scope.family].includes(key ?? ''))
+    )
+      scope.out.error('SYSTEM_KEY_UNKNOWN', `interaction.${key} is not available`, at);
+    if (root === 'contact')
+      scope.out.error('SYSTEM_KEY_UNKNOWN', 'contact values are not available yet', at);
+  }
+}
+
+function checkCustomPortId(
+  scope: Scope,
+  portId: unknown,
+  seen: Set<string>,
+  at: { nodeId: string; path: string },
+): void {
+  if (typeof portId !== 'string' || !ID.test(portId) || RESERVED_PORT_IDS.includes(portId)) {
+    scope.out.error('PORT_ID_INVALID', `port id ${String(portId)} is invalid or reserved`, at);
+    return;
+  }
+  if (seen.has(portId)) scope.out.error('PORT_ID_DUPLICATE', `port ${portId} is duplicated`, at);
+  seen.add(portId);
+}
+
+function checkStepNode(scope: Scope, node: Record<string, unknown>, index: number): void {
+  const nodeId = node.nodeId as string;
+  const path = `nodes[${index}].config`;
+  const at = { nodeId, path };
+  const config = node.config;
+  if (!isRecord(config)) {
+    scope.out.error('CONFIG_INVALID', 'config must be an object', at);
+    return;
+  }
+  switch (node.type) {
+    case 'PLAY':
+      checkText(scope, config.text, { nodeId, path: `${path}.text` }, true);
+      break;
+    case 'COLLECT': {
+      checkText(scope, config.prompt, { nodeId, path: `${path}.prompt` }, true);
+      checkText(scope, config.retryPrompt, { nodeId, path: `${path}.retryPrompt` }, false);
+      if (
+        !isPositiveInteger(
+          config.timeoutSec,
+          FLOW_LIMITS.collectTimeoutSecMin,
+          FLOW_LIMITS.collectTimeoutSecMax,
+        )
+      )
+        scope.out.error(
+          'CONFIG_INVALID',
+          `timeoutSec must be ${FLOW_LIMITS.collectTimeoutSecMin}-${FLOW_LIMITS.collectTimeoutSecMax}`,
+          { nodeId, path: `${path}.timeoutSec` },
+        );
+      if (!isPositiveInteger(config.maxAttempts, 1, FLOW_LIMITS.collectAttemptsMax))
+        scope.out.error(
+          'CONFIG_INVALID',
+          `maxAttempts must be 1-${FLOW_LIMITS.collectAttemptsMax}`,
+          {
+            nodeId,
+            path: `${path}.maxAttempts`,
+          },
+        );
+      if (config.mode === 'QUICK_REPLY') {
+        if (
+          !Array.isArray(config.options) ||
+          config.options.length < 1 ||
+          config.options.length > FLOW_LIMITS.quickReplyOptions
+        ) {
+          scope.out.error(
+            'CONFIG_INVALID',
+            `options must have 1-${FLOW_LIMITS.quickReplyOptions} entries`,
+            { nodeId, path: `${path}.options` },
+          );
+          break;
+        }
+        const seen = new Set<string>();
+        config.options.forEach((option: unknown, i: number) => {
+          const optionAt = { nodeId, path: `${path}.options[${i}]` };
+          if (!isRecord(option)) {
+            scope.out.error('CONFIG_INVALID', 'option must be an object', optionAt);
+            return;
+          }
+          checkCustomPortId(scope, option.portId, seen, optionAt);
+          if (checkText(scope, option.label, { nodeId, path: `${optionAt.path}.label` }, true)) {
+            for (const label of Object.values(option.label as LocalizedText))
+              if (label && label.length > FLOW_LIMITS.quickReplyLabelLength)
+                scope.out.error(
+                  'TEXT_TOO_LONG',
+                  `quick reply label is longer than ${FLOW_LIMITS.quickReplyLabelLength}`,
+                  { nodeId, path: `${optionAt.path}.label` },
+                );
+          }
+          if (
+            option.synonyms !== undefined &&
+            (!Array.isArray(option.synonyms) ||
+              option.synonyms.some((s: unknown) => typeof s !== 'string' || !s.trim()))
+          )
+            scope.out.error('CONFIG_INVALID', 'synonyms must be non-empty strings', optionAt);
+        });
+        if (config.assign !== undefined)
+          checkAssignTarget(scope, config.assign, 'string', { nodeId, path: `${path}.assign` });
+      } else if (config.mode === 'TEXT') {
+        checkAssignTarget(scope, config.assign, 'string', { nodeId, path: `${path}.assign` });
+        const min = config.minLength ?? 1;
+        const max = config.maxLength ?? FLOW_LIMITS.textLength;
+        if (
+          !isPositiveInteger(min, 1, FLOW_LIMITS.textLength) ||
+          !isPositiveInteger(max, 1, FLOW_LIMITS.textLength) ||
+          (min as number) > (max as number)
+        )
+          scope.out.error('CONFIG_INVALID', 'minLength/maxLength are invalid', at);
+        if (config.mask !== undefined && typeof config.mask !== 'boolean')
+          scope.out.error('CONFIG_INVALID', 'mask must be boolean', at);
+      } else {
+        scope.out.error('CONFIG_INVALID', 'mode must be QUICK_REPLY or TEXT', {
+          nodeId,
+          path: `${path}.mode`,
+        });
+      }
+      break;
+    }
+    case 'CONDITION':
+      if (config.kind === 'BUSINESS_HOURS') {
+        if (typeof config.scheduleId !== 'string' || !UUID.test(config.scheduleId))
+          scope.out.error('CONFIG_INVALID', 'scheduleId must be a uuid', {
+            nodeId,
+            path: `${path}.scheduleId`,
+          });
+        else scope.businessHoursIds.add(config.scheduleId.toLowerCase());
+      } else if (config.kind === 'EXPRESSION') {
+        if (!Array.isArray(config.branches) || config.branches.length < 1) {
+          scope.out.error('CONFIG_INVALID', 'branches must not be empty', {
+            nodeId,
+            path: `${path}.branches`,
+          });
+          break;
+        }
+        const seen = new Set<string>();
+        config.branches.forEach((branch: unknown, i: number) => {
+          const branchAt = { nodeId, path: `${path}.branches[${i}]` };
+          if (!isRecord(branch)) {
+            scope.out.error('CONFIG_INVALID', 'branch must be an object', branchAt);
+            return;
+          }
+          checkCustomPortId(scope, branch.portId, seen, branchAt);
+          checkExpression(scope, branch.expression, {
+            nodeId,
+            path: `${branchAt.path}.expression`,
+          });
+        });
+      } else if (config.kind === 'QUEUE_STATUS') {
+        if (typeof config.queueId !== 'string' || !UUID.test(config.queueId))
+          scope.out.error('CONFIG_INVALID', 'queueId must be a uuid', {
+            nodeId,
+            path: `${path}.queueId`,
+          });
+        else scope.queueIds.add(config.queueId.toLowerCase());
+        if (!['AVAILABLE_AGENTS', 'WAITING', 'OLDEST_WAIT_SEC'].includes(config.metric as string))
+          scope.out.error('CONFIG_INVALID', 'metric is invalid', {
+            nodeId,
+            path: `${path}.metric`,
+          });
+        if (!['gt', 'gte', 'lt', 'lte', 'eq'].includes(config.operator as string))
+          scope.out.error('CONFIG_INVALID', 'operator is invalid', {
+            nodeId,
+            path: `${path}.operator`,
+          });
+        if (!isPositiveInteger(config.value, 0, 1_000_000))
+          scope.out.error('CONFIG_INVALID', 'value must be a non-negative integer', {
+            nodeId,
+            path: `${path}.value`,
+          });
+      } else {
+        scope.out.error('CONFIG_INVALID', 'kind is invalid', { nodeId, path: `${path}.kind` });
+      }
+      break;
+    case 'SETVAR':
+      if (!Array.isArray(config.assignments) || config.assignments.length < 1) {
+        scope.out.error('CONFIG_INVALID', 'assignments must not be empty', {
+          nodeId,
+          path: `${path}.assignments`,
+        });
+        break;
+      }
+      config.assignments.forEach((assignment: unknown, i: number) => {
+        const assignmentAt = { nodeId, path: `${path}.assignments[${i}]` };
+        if (!isRecord(assignment)) {
+          scope.out.error('CONFIG_INVALID', 'assignment must be an object', assignmentAt);
+          return;
+        }
+        checkAssignTarget(scope, assignment.var, 'any', assignmentAt);
+        const target =
+          typeof assignment.var === 'string' ? scope.variables.get(assignment.var) : undefined;
+        if (target) checkValueSource(scope, assignment.value, target.type, assignmentAt);
+      });
+      break;
+    case 'QUEUE': {
+      if (checkValueSource(scope, config.queue, 'string', { nodeId, path: `${path}.queue` })) {
+        const queue = config.queue as ValueSource<string>;
+        if ('value' in queue) {
+          if (!UUID.test(queue.value))
+            scope.out.error('CONFIG_INVALID', 'queue must be a uuid', {
+              nodeId,
+              path: `${path}.queue`,
+            });
+          else scope.queueIds.add(queue.value.toLowerCase());
+        }
+      }
+      if (config.fallbackQueueId !== undefined) {
+        if (typeof config.fallbackQueueId !== 'string' || !UUID.test(config.fallbackQueueId))
+          scope.out.error('CONFIG_INVALID', 'fallbackQueueId must be a uuid', {
+            nodeId,
+            path: `${path}.fallbackQueueId`,
+          });
+        else scope.queueIds.add(config.fallbackQueueId.toLowerCase());
+      }
+      if (config.priority !== undefined) {
+        if (
+          checkValueSource(scope, config.priority, 'number', {
+            nodeId,
+            path: `${path}.priority`,
+          }) &&
+          'value' in (config.priority as object) &&
+          !isPositiveInteger((config.priority as { value: number }).value, 0, 100)
+        )
+          scope.out.error('CONFIG_INVALID', 'priority must be 0-100', {
+            nodeId,
+            path: `${path}.priority`,
+          });
+      }
+      break;
+    }
+    case 'END':
+      checkText(scope, config.text, { nodeId, path: `${path}.text` }, false);
+      break;
+  }
+}
+
+function checkVariables(raw: unknown, out: Collector): Map<string, FlowVariableDeclaration> {
+  const variables = new Map<string, FlowVariableDeclaration>();
+  if (!Array.isArray(raw)) {
+    out.error('DOCUMENT_INVALID', 'variables must be an array', { path: 'variables' });
+    return variables;
+  }
+  if (raw.length > FLOW_LIMITS.variables)
+    out.error('TOO_MANY_VARIABLES', `at most ${FLOW_LIMITS.variables} variables`, {
+      path: 'variables',
+    });
+  raw.forEach((value: unknown, index: number) => {
+    const path = `variables[${index}]`;
+    if (!isRecord(value) || typeof value.key !== 'string' || !VARIABLE_KEY.test(value.key)) {
+      out.error('VARIABLE_INVALID', 'variable key must be camelCase, 1-40 characters', { path });
+      return;
+    }
+    if (!VARIABLE_TYPES.includes(value.type as FlowVariableType)) {
+      out.error('VARIABLE_INVALID', 'variable type must be string, number or boolean', { path });
+      return;
+    }
+    for (const flag of ['showToAgent', 'reportable', 'sensitive'] as const)
+      if (value[flag] !== undefined && typeof value[flag] !== 'boolean')
+        out.error('VARIABLE_INVALID', `${flag} must be boolean`, { path });
+    if (value.label !== undefined && typeof value.label !== 'string')
+      out.error('VARIABLE_INVALID', 'label must be a string', { path });
+    if (value.defaultValue !== undefined && value.defaultValue !== null) {
+      if (scalarType(value.defaultValue) !== value.type)
+        out.error('VARIABLE_TYPE_MISMATCH', 'defaultValue does not match type', { path });
+    }
+    if (value.sensitive === true && value.showToAgent === true)
+      out.error('VARIABLE_INVALID', 'a sensitive variable cannot be shown to the agent', { path });
+    if (variables.has(value.key)) {
+      out.error('VARIABLE_DUPLICATE', `variable ${value.key} is declared twice`, { path });
+      return;
+    }
+    variables.set(value.key, value as unknown as FlowVariableDeclaration);
+  });
+  return variables;
+}
+
+/** Finds a cycle that never passes through a node that waits for the customer. */
+function findCycleWithoutWait(
+  nodes: Map<string, FlowNode>,
+  next: Map<string, Record<string, string>>,
+): string | undefined {
+  const state = new Map<string, 'visiting' | 'done'>();
+  const visit = (id: string): string | undefined => {
+    const current = state.get(id);
+    if (current === 'visiting') return id;
+    if (current === 'done') return undefined;
+    state.set(id, 'visiting');
+    const node = nodes.get(id);
+    if (node && node.type !== 'COLLECT') {
+      for (const target of Object.values(next.get(id) ?? {})) {
+        const found = visit(target);
+        if (found) return found;
+      }
+    }
+    state.set(id, 'done');
+    return undefined;
+  };
+  for (const id of nodes.keys()) {
+    const found = visit(id);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+export function compileFlow(input: unknown): CompileFlowResult {
+  const out = new Collector();
+  let size: number;
+  try {
+    size = Buffer.byteLength(JSON.stringify(input) ?? '', 'utf8');
+  } catch {
+    out.error('DOCUMENT_INVALID', 'document is not JSON serializable');
+    return { ok: false, diagnostics: out.diagnostics };
+  }
+  if (size > FLOW_LIMITS.documentBytes) {
+    out.error('DOCUMENT_TOO_LARGE', `document is larger than ${FLOW_LIMITS.documentBytes} bytes`);
+    return { ok: false, diagnostics: out.diagnostics };
+  }
+  if (!isRecord(input) || input.schemaVersion !== FLOW_SCHEMA_VERSION) {
+    out.error('DOCUMENT_INVALID', `schemaVersion must be ${FLOW_SCHEMA_VERSION}`, {
+      path: 'schemaVersion',
+    });
+    return { ok: false, diagnostics: out.diagnostics };
+  }
+  if (!(FLOW_FAMILIES as readonly unknown[]).includes(input.family)) {
+    out.error('DOCUMENT_INVALID', 'family must be CHAT or VOICE', { path: 'family' });
+    return { ok: false, diagnostics: out.diagnostics };
+  }
+  const family = input.family as FlowFamily;
+  if (FLOW_NODE_TYPES_BY_FAMILY[family].length === 0) {
+    out.error('FAMILY_UNSUPPORTED', `${family} flows are not available yet`, { path: 'family' });
+    return { ok: false, diagnostics: out.diagnostics };
+  }
+
+  const scope: Scope = {
+    family,
+    variables: checkVariables(input.variables, out),
+    queueIds: new Set(),
+    businessHoursIds: new Set(),
+    out,
+  };
+
+  const nodes = new Map<string, FlowNode>();
+  const trigger = input.trigger;
+  if (
+    !isRecord(trigger) ||
+    trigger.type !== 'TRIGGER' ||
+    typeof trigger.nodeId !== 'string' ||
+    !ID.test(trigger.nodeId)
+  ) {
+    out.error('DOCUMENT_INVALID', 'trigger must be { nodeId, type: TRIGGER }', { path: 'trigger' });
+    return { ok: false, diagnostics: out.diagnostics };
+  }
+  nodes.set(trigger.nodeId, {
+    nodeId: trigger.nodeId,
+    type: 'TRIGGER',
+    ...(typeof trigger.label === 'string' ? { label: trigger.label } : {}),
+  });
+
+  if (!Array.isArray(input.nodes)) {
+    out.error('DOCUMENT_INVALID', 'nodes must be an array', { path: 'nodes' });
+    return { ok: false, diagnostics: out.diagnostics };
+  }
+  if (input.nodes.length > FLOW_LIMITS.nodes)
+    out.error('TOO_MANY_NODES', `at most ${FLOW_LIMITS.nodes} nodes`, { path: 'nodes' });
+
+  const allowed = FLOW_NODE_TYPES_BY_FAMILY[family] as readonly string[];
+  input.nodes.forEach((raw: unknown, index: number) => {
+    const path = `nodes[${index}]`;
+    if (!isRecord(raw) || typeof raw.nodeId !== 'string' || !ID.test(raw.nodeId)) {
+      out.error('NODE_ID_INVALID', 'nodeId must be 1-64 letters, digits, _ or -', { path });
+      return;
+    }
+    const nodeId = raw.nodeId;
+    if (nodes.has(nodeId)) {
+      out.error('NODE_ID_DUPLICATE', `node ${nodeId} is duplicated`, { nodeId, path });
+      return;
+    }
+    if (!['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'QUEUE', 'END'].includes(raw.type as string)) {
+      out.error('NODE_TYPE_UNKNOWN', `node type ${String(raw.type)} is unknown`, { nodeId, path });
+      return;
+    }
+    if (!allowed.includes(raw.type as string))
+      out.error('NODE_TYPE_NOT_IN_FAMILY', `${String(raw.type)} is not available in ${family}`, {
+        nodeId,
+        path,
+      });
+    if (raw.label !== undefined && typeof raw.label !== 'string')
+      out.error('CONFIG_INVALID', 'label must be a string', { nodeId, path });
+    checkStepNode(scope, raw, index);
+    nodes.set(nodeId, raw as unknown as FlowStepNode);
+  });
+
+  // ports and edges
+  const next = new Map<string, Record<string, string>>();
+  for (const id of nodes.keys()) next.set(id, {});
+  if (!Array.isArray(input.edges)) {
+    out.error('DOCUMENT_INVALID', 'edges must be an array', { path: 'edges' });
+    return { ok: false, diagnostics: out.diagnostics };
+  }
+  const portsOf = new Map<string, readonly string[]>();
+  for (const [id, node] of nodes) {
+    try {
+      portsOf.set(id, outputPorts(node));
+    } catch {
+      portsOf.set(id, []);
+    }
+  }
+  input.edges.forEach((raw: unknown, index: number) => {
+    const path = `edges[${index}]`;
+    if (
+      !isRecord(raw) ||
+      !isRecord(raw.source) ||
+      !isRecord(raw.target) ||
+      typeof raw.source.nodeId !== 'string' ||
+      typeof raw.source.portId !== 'string' ||
+      typeof raw.target.nodeId !== 'string'
+    ) {
+      out.error('EDGE_INVALID', 'edge must be { source: { nodeId, portId }, target: { nodeId } }', {
+        path,
+      });
+      return;
+    }
+    const { nodeId, portId } = raw.source as { nodeId: string; portId: string };
+    const targetId = raw.target.nodeId as string;
+    if (!nodes.has(nodeId)) {
+      out.error('EDGE_INVALID', `edge source ${nodeId} is unknown`, { path });
+      return;
+    }
+    if (!portsOf.get(nodeId)!.includes(portId)) {
+      out.error('PORT_UNKNOWN', `node ${nodeId} has no port ${portId}`, { nodeId, portId, path });
+      return;
+    }
+    if (!nodes.has(targetId)) {
+      out.error('EDGE_TARGET_UNKNOWN', `edge target ${targetId} is unknown`, {
+        nodeId,
+        portId,
+        path,
+      });
+      return;
+    }
+    if (targetId === trigger.nodeId) {
+      out.error('EDGE_TARGET_TRIGGER', 'an edge cannot return to the trigger', {
+        nodeId,
+        portId,
+        path,
+      });
+      return;
+    }
+    const ports = next.get(nodeId)!;
+    if (ports[portId] !== undefined) {
+      out.error('PORT_CONNECTED_TWICE', `port ${portId} of ${nodeId} is connected twice`, {
+        nodeId,
+        portId,
+        path,
+      });
+      return;
+    }
+    ports[portId] = targetId;
+  });
+  for (const [id, ports] of portsOf)
+    for (const portId of ports)
+      if (next.get(id)![portId] === undefined)
+        out.error('PORT_UNCONNECTED', `port ${portId} of ${id} must lead to a node`, {
+          nodeId: id,
+          portId,
+        });
+
+  // fallback
+  const settings = input.settings;
+  const fallbackNodeId = isRecord(settings) ? settings.fallbackNodeId : undefined;
+  if (typeof fallbackNodeId !== 'string' || !fallbackNodeId) {
+    out.error('FALLBACK_MISSING', 'a fallback node is required', {
+      path: 'settings.fallbackNodeId',
+    });
+  } else if (!nodes.has(fallbackNodeId) || fallbackNodeId === trigger.nodeId) {
+    out.error('FALLBACK_INVALID', 'fallback must be an existing step node', {
+      path: 'settings.fallbackNodeId',
+    });
+  }
+
+  // reachability and cycles
+  const reachable = new Set<string>();
+  const stack = [trigger.nodeId, ...(typeof fallbackNodeId === 'string' ? [fallbackNodeId] : [])];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (reachable.has(id) || !nodes.has(id)) continue;
+    reachable.add(id);
+    stack.push(...Object.values(next.get(id) ?? {}));
+  }
+  for (const id of nodes.keys())
+    if (!reachable.has(id))
+      out.warning('NODE_UNREACHABLE', `node ${id} cannot be reached`, { nodeId: id });
+  const cycleAt = findCycleWithoutWait(nodes, next);
+  if (cycleAt)
+    out.error('CYCLE_WITHOUT_WAIT', 'a loop must pass through a node that waits for the customer', {
+      nodeId: cycleAt,
+    });
+
+  if (out.hasErrors) return { ok: false, diagnostics: out.diagnostics };
+
+  const compiledNodes: Record<string, CompiledFlowNode> = {};
+  for (const [id, node] of nodes) {
+    compiledNodes[id] = {
+      nodeId: id,
+      type: node.type,
+      ...(node.label ? { label: node.label } : {}),
+      config: node.type === 'TRIGGER' ? {} : node.config,
+      next: next.get(id)!,
+    };
+  }
+  return {
+    ok: true,
+    diagnostics: out.diagnostics,
+    compiled: {
+      compilerVersion: FLOW_COMPILER_VERSION,
+      family,
+      entryNodeId: next.get(trigger.nodeId)!.next!,
+      fallbackNodeId: fallbackNodeId as string,
+      nodes: compiledNodes,
+      variables: Object.fromEntries(scope.variables),
+      references: {
+        queueIds: [...scope.queueIds].sort(),
+        businessHoursIds: [...scope.businessHoursIds].sort(),
+      },
+    },
+  };
+}
+
+export type { FlowDocumentV1 };
