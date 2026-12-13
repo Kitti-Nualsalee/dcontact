@@ -18,6 +18,13 @@ import './lazy-surface.css';
  * place: the browser keeps a failed module import for the rest of the page load.
  */
 
+/** the page's code could not be fetched — unlike an error the page itself throws while it runs */
+class PageLoadError extends Error {
+  constructor(readonly reason: unknown) {
+    super('Workspace page code failed to load');
+  }
+}
+
 interface BoundaryProps {
   fallback: (error: unknown) => ReactNode;
   children: ReactNode;
@@ -31,7 +38,7 @@ class LoadBoundary extends Component<BoundaryProps, { error: unknown }> {
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
-    console.warn('Workspace page failed to load', error, info.componentStack);
+    console.warn('Workspace page failed', error, info.componentStack);
   }
 
   render() {
@@ -42,7 +49,7 @@ class LoadBoundary extends Component<BoundaryProps, { error: unknown }> {
 }
 
 export interface LazySurfaceProps<P extends object> {
-  /** the page's module, imported on first render; a retry imports it again */
+  /** the page's module, imported on first render */
   load: () => Promise<{ default: ComponentType<P> }>;
   props: P;
   /** a work item is in hand: the page offers no reload */
@@ -58,7 +65,15 @@ export function LazySurface<P extends object>({
   managementHref,
 }: LazySurfaceProps<P>) {
   const { t } = useTranslation('workspace');
-  const Page = useMemo(() => lazy(load), [load]);
+  const Page = useMemo(
+    () =>
+      lazy(() =>
+        load().catch((reason: unknown) => {
+          throw new PageLoadError(reason);
+        }),
+      ),
+    [load],
+  );
   const loading = (
     <div className="aw-lazy-surface" role="status" aria-busy="true">
       {t('shellV3.page.loading')}
@@ -66,10 +81,18 @@ export function LazySurface<P extends object>({
   );
   return (
     <LoadBoundary
-      fallback={() => (
+      fallback={(error) => (
         <div className="aw-lazy-surface aw-lazy-surface-failed" role="alert">
           <p className="aw-lazy-surface-title">{t('shellV3.page.failed')}</p>
-          <p>{workInHand ? t('shellV3.page.failedBusy') : t('shellV3.page.failedIdle')}</p>
+          <p>
+            {error instanceof PageLoadError
+              ? workInHand
+                ? t('shellV3.page.failedBusy')
+                : t('shellV3.page.failedIdle')
+              : workInHand
+                ? t('shellV3.page.brokenBusy')
+                : t('shellV3.page.brokenIdle')}
+          </p>
           <div className="aw-lazy-surface-actions">
             {workInHand ? null : (
               <Button variant="secondary" onPress={() => window.location.reload()}>

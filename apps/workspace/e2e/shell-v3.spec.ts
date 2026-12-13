@@ -697,7 +697,7 @@ async function serveNewBuild(page: Page) {
       route.request().resourceType() === 'fetch'
         ? route.fulfill({
             contentType: 'text/html',
-            body: '<!doctype html><script type="module" src="/assets/index-NewBuild1.js"></script>',
+            body: '<!doctype html><script type="module" src="/src/main-NewBuild1.tsx"></script>',
           })
         : route.fallback(),
   );
@@ -715,7 +715,7 @@ test('#1184 U4.1 v3: a new build shows a reload strip when no work is in hand', 
   const strip = page.getByRole('region', { name: th('workspace:shellV3.newVersion.title') });
   await expect(strip).toHaveCount(0);
 
-  await page.clock.runFor(61_000);
+  await page.clock.fastForward(61_000);
   await expect(strip).toBeVisible();
   await expect(
     strip.getByRole('button', { name: th('workspace:shellV3.newVersion.reload') }),
@@ -756,7 +756,7 @@ test('#1184 U4.1 v3: the reload strip waits while a call is in hand', async ({ p
   await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
 
-  await page.clock.runFor(61_000);
+  await page.clock.fastForward(61_000);
   await expect(page.getByRole('region', { name: th('workspace:shellV3.workInHand') })).toHaveCount(
     0,
   );
@@ -1036,11 +1036,25 @@ test('#1184 U4.3 v3: team cases open in the Workspace, a case has its own route 
   await page.getByRole('link', { name: CASE_SUBJECT }).click();
   await expect(page).toHaveURL(new RegExp(`#/work/team-cases/${CASE_ID}$`));
   await expect(page.getByRole('heading', { name: CASE_SUBJECT, level: 1 })).toBeVisible();
+  // an unsent note outlives a trip to another page: the hidden case page is not reset
+  const note = page.getByRole('textbox', { name: th('cases:note.label') });
+  await note.fill('Called back, waiting for the invoice');
 
   await page.getByRole('link', { name: th('cases:timeline.openHistory') }).click();
   await expect(page).toHaveURL(new RegExp(`#/work/agent-history/${LINKED_WORK}$`));
   await expect(page.getByRole('heading', { name: th('history:title'), level: 1 })).toBeVisible();
   await expect.poll(() => results.length).toBeGreaterThan(0);
+  // closing the work and following the same link again opens it again
+  await page.getByRole('button', { name: th('history:back'), exact: true }).click();
+  const opened = results.length;
+
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: CASE_SUBJECT, level: 1 })).toBeVisible();
+  await expect(note).toHaveValue('Called back, waiting for the invoice');
+  await page.getByRole('link', { name: th('cases:timeline.openHistory') }).click();
+  await expect(page).toHaveURL(new RegExp(`#/work/agent-history/${LINKED_WORK}$`));
+  await expect.poll(() => results.length).toBeGreaterThan(opened);
+  await expect(page.getByRole('button', { name: th('history:back'), exact: true })).toBeVisible();
 
   await page.goBack();
   await expect(page.getByRole('heading', { name: CASE_SUBJECT, level: 1 })).toBeVisible();

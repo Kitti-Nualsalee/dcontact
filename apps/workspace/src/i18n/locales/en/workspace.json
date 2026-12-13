@@ -1154,9 +1154,11 @@
       "loading": "Opening the page…",
       "failed": "This page could not be opened",
       "failedIdle": "A new version may be out. Reload Workspace and open it again",
-      "failedBusy": "A new version may be out. Reload Workspace once the work in hand is done, or open this page in the management tab",
+      "failedBusy": "A new version may be out. Reload Workspace once the work in hand is done",
       "reload": "Reload",
-      "openInManagement": "Open in the management tab"
+      "openInManagement": "Open in the management tab",
+      "brokenIdle": "Something went wrong on this page. Reload Workspace and try again",
+      "brokenBusy": "Something went wrong on this page. Reload Workspace once the work in hand is done"
     }
   }
 }
