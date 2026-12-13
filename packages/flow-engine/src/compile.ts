@@ -27,7 +27,7 @@ import {
   type LocalizedText,
   type ValueSource,
 } from './document.js';
-import { placeholders } from './text.js';
+import { placeholders, utf8Length } from './text.js';
 
 export type FlowDiagnosticCode =
   | 'DOCUMENT_INVALID'
@@ -604,7 +604,7 @@ export function compileFlow(input: unknown): CompileFlowResult {
   const out = new Collector();
   let size: number;
   try {
-    size = Buffer.byteLength(JSON.stringify(input) ?? '', 'utf8');
+    size = utf8Length(JSON.stringify(input) ?? '');
   } catch {
     out.error('DOCUMENT_INVALID', 'document is not JSON serializable');
     return { ok: false, diagnostics: out.diagnostics };

@@ -37,3 +37,10 @@ export function placeholders(template: string): { scope: 'vars' | 'system'; key:
 export function normalizeAnswer(text: string): string {
   return text.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 }
+
+const encoder = new TextEncoder();
+
+/** bytes of a string in UTF-8; works in the browser too (the Designer compiles flows locally) */
+export function utf8Length(value: string): number {
+  return encoder.encode(value).length;
+}
