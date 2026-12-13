@@ -642,7 +642,8 @@
       "idleClosed": "ระบบปิดแชทเพราะลูกค้าไม่ตอบเกิน {{minutes}} นาที",
       "idleClosedShort": "ระบบปิดแชทเพราะลูกค้าไม่ตอบ",
       "startedPreview": "ผู้เยี่ยมชมเริ่มแชทจากหน้าทดลอง",
-      "startedLine": "ลูกค้าเริ่มแชทผ่าน LINE · {{account}}"
+      "startedLine": "ลูกค้าเริ่มแชทผ่าน LINE · {{account}}",
+      "flowEnded": "ผังอัตโนมัติจบแชท"
     },
     "idleWarning": "แชทจะปิดเองในอีก {{remaining}} ถ้ายังไม่มีข้อความจากลูกค้า",
     "composer": {

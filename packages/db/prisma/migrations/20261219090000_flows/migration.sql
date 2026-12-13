@@ -62,7 +62,7 @@ ALTER TABLE flows ADD CONSTRAINT flows_published_version_fkey
 CREATE TABLE flow_runs (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL DEFAULT gen_random_uuid(),
-  interaction_id uuid NOT NULL REFERENCES interactions(id) ON DELETE RESTRICT,
+  interaction_id uuid NOT NULL,
   flow_id uuid NOT NULL,
   flow_version_id uuid NOT NULL,
   entry_kind text NOT NULL,
@@ -76,6 +76,8 @@ CREATE TABLE flow_runs (
   updated_at timestamptz(3) NOT NULL DEFAULT now(),
   ended_at timestamptz(3),
   PRIMARY KEY (tenant_id, id),
+  -- the run and its work belong to the same tenant
+  FOREIGN KEY (tenant_id, interaction_id) REFERENCES interactions(tenant_id, id) ON DELETE RESTRICT,
   FOREIGN KEY (tenant_id, flow_id) REFERENCES flows(tenant_id, id) ON DELETE RESTRICT,
   FOREIGN KEY (tenant_id, flow_version_id) REFERENCES flow_versions(tenant_id, id) ON DELETE RESTRICT,
   CONSTRAINT flow_runs_interaction_key UNIQUE (tenant_id, interaction_id),
@@ -154,7 +156,9 @@ BEGIN
     END IF;
   ELSIF interaction_row.voice_wrapup_policy = 'VOICE_NOTE_V1' AND interaction_row.state = 'COMPLETED'
     -- #1201 a chat a flow finished itself never reached an Agent: there is no result to record
-    AND NOT (interaction_row.agent_id IS NULL
+    AND NOT (interaction_row.channel IN ('WEBCHAT', 'LINE')
+      AND interaction_row.agent_id IS NULL
+      AND interaction_row.wrap_up_code IS NULL
       AND interaction_row.metadata -> 'flow' ->> 'resolvedBy' = 'AUTOMATION') THEN
     RAISE EXCEPTION 'WRAPUP_V1_REQUIRED' USING ERRCODE = '23514';
   END IF;

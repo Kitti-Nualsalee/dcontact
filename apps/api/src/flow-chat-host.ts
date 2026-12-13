@@ -8,11 +8,15 @@
  *   hands it over by giving it a queue, or finishes it (`COMPLETED`, resolved by automation).
  * - A run that fails is handed to the entry point's own queue, so a customer is never left without an
  *   answer because of a broken flow.
- * - Lock order (no deadlock with the chat paths): the entry (web chat session row or LINE user lock) →
- *   the run → the interaction → the conversation. The caller takes the entry lock.
+ * - Lock order: the entry (web chat session row or LINE user lock) comes first, always; every path that
+ *   locks a run holds it (`lockEntry`). After it the run, the interaction and the conversation may be
+ *   taken in any order: the entry lock serialises the writers of one piece of work.
+ * - Sensitive variables are masked in the stored state once the run ends; runs are deleted 30 days after
+ *   they ended (`purgeEndedRuns`).
  */
 import { Prisma } from '@d-contact/db';
 import {
+  MASKED,
   attachedData,
   isTerminal,
   nextWakeAt,
@@ -215,21 +219,7 @@ export class FlowChatHost {
    * session row, or the LINE user's advisory lock. Call before `timer`.
    */
   async lockEntry(tx: Tx, tenantId: string, interactionId: string): Promise<void> {
-    const interaction = await tx.interaction.findFirst({
-      where: { tenantId, id: interactionId },
-      select: { metadata: true },
-    });
-    const metadata = record(interaction?.metadata);
-    const webchat = record(metadata.webchat);
-    const line = record(metadata.line);
-    if (typeof webchat.sessionId === 'string')
-      await tx.$queryRaw(Prisma.sql`
-        SELECT id FROM webchat_sessions
-        WHERE tenant_id = ${tenantId}::uuid AND id = ${webchat.sessionId}::uuid FOR NO KEY UPDATE`);
-    else if (typeof line.channelId === 'string' && typeof line.userId === 'string')
-      await tx.$executeRaw(
-        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`dc:v1:line-user:${tenantId}:${line.channelId}:${line.userId}`}, 0))`,
-      );
+    await lockFlowEntry(tx, tenantId, interactionId);
   }
 
   /** Delivers a timer to a run whose prompt timed out; the caller holds the entry lock. */
@@ -402,6 +392,18 @@ export class FlowChatHost {
     }
     const terminal = isTerminal(state);
     const wakeAt = terminal ? null : nextWakeAt(state);
+    // what the customer typed into a sensitive variable is not kept once the flow no longer needs it
+    if (terminal) {
+      const vars = { ...state.vars };
+      for (const declaration of Object.values(compiled.variables))
+        if (
+          declaration.sensitive &&
+          vars[declaration.key] !== null &&
+          vars[declaration.key] !== undefined
+        )
+          vars[declaration.key] = MASKED;
+      state = { ...state, vars };
+    }
     await tx.$executeRaw(Prisma.sql`
       UPDATE flow_runs SET state = ${JSON.stringify(state)}::jsonb, status = ${state.status},
         outcome = ${state.outcome?.kind ?? null},
@@ -412,17 +414,119 @@ export class FlowChatHost {
     return outcome;
   }
 
-  private async entryQueue(tx: Tx, tenantId: string, kind: FlowEntryKind, entryId: string) {
-    const entry =
-      kind === 'WEBCHAT_WIDGET'
-        ? await tx.webchatWidget.findFirst({
-            where: { tenantId, id: entryId },
-            select: { queueId: true },
-          })
-        : await tx.lineChannel.findFirst({
-            where: { tenantId, id: entryId },
-            select: { queueId: true },
-          });
-    return entry?.queueId ?? null;
+  /**
+   * Hands an open run's work to the entry point's own queue without running the flow: used when flows were
+   * switched off with chats still in one, and for a run whose timer keeps failing. The caller holds the
+   * entry lock. Returns whether the work was handed over.
+   */
+  async release(tx: Tx, tenantId: string, interactionId: string, reason: string): Promise<boolean> {
+    return releaseFlowRun(tx, tenantId, interactionId, reason, this.deps.now());
   }
+
+  private async entryQueue(tx: Tx, tenantId: string, kind: FlowEntryKind, entryId: string) {
+    return entryQueueOf(tx, tenantId, kind, entryId);
+  }
+}
+
+async function entryQueueOf(tx: Tx, tenantId: string, kind: FlowEntryKind, entryId: string) {
+  const entry =
+    kind === 'WEBCHAT_WIDGET'
+      ? await tx.webchatWidget.findFirst({
+          where: { tenantId, id: entryId },
+          select: { queueId: true },
+        })
+      : await tx.lineChannel.findFirst({
+          where: { tenantId, id: entryId },
+          select: { queueId: true },
+        });
+  return entry?.queueId ?? null;
+}
+
+/** See `FlowChatHost.release`; usable without a host (flows switched off). */
+export async function releaseFlowRun(
+  tx: Tx,
+  tenantId: string,
+  interactionId: string,
+  reason: string,
+  now: Date,
+): Promise<boolean> {
+  const [run] = await tx.$queryRaw<
+    {
+      id: string;
+      flow_id: string;
+      flow_version_id: string;
+      entry_kind: FlowEntryKind;
+      entry_id: string;
+    }[]
+  >(Prisma.sql`
+    SELECT id, flow_id, flow_version_id, entry_kind, entry_id FROM flow_runs
+    WHERE tenant_id = ${tenantId}::uuid AND interaction_id = ${interactionId}::uuid AND ended_at IS NULL
+    FOR NO KEY UPDATE`);
+  if (!run) return false;
+  const queueId = await entryQueueOf(tx, tenantId, run.entry_kind, run.entry_id);
+  const routed =
+    queueId !== null &&
+    (await routeChatFromFlow(tx, {
+      tenantId,
+      interactionId,
+      queueId,
+      now,
+      flow: { flowId: run.flow_id, versionId: run.flow_version_id, runId: run.id, failed: reason },
+    }));
+  // the run ends either way: nothing will drive it again
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE flow_runs SET status = 'FAILED', outcome = 'FAILED', wake_at = NULL,
+      ended_at = ${now.toISOString()}::timestamptz, updated_at = ${now.toISOString()}::timestamptz,
+      state = jsonb_set(jsonb_set(state, '{status}', '"FAILED"'), '{vars}', '{}'::jsonb)
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${run.id}::uuid`);
+  return routed;
+}
+
+/** Open runs whose work waits in a flow, oldest first (to release them when flows are off). */
+export async function openFlowRuns(tx: Tx, tenantId: string, limit = 50): Promise<string[]> {
+  const rows = await tx.$queryRaw<{ interaction_id: string }[]>(Prisma.sql`
+    SELECT interaction_id FROM flow_runs
+    WHERE tenant_id = ${tenantId}::uuid AND ended_at IS NULL
+    ORDER BY created_at, id LIMIT ${limit}`);
+  return rows.map((row) => row.interaction_id);
+}
+
+/** Lock taken first by every writer of a piece of work in a flow; see `FlowChatHost.lockEntry`. */
+export async function lockFlowEntry(
+  tx: Tx,
+  tenantId: string,
+  interactionId: string,
+): Promise<void> {
+  const interaction = await tx.interaction.findFirst({
+    where: { tenantId, id: interactionId },
+    select: { metadata: true },
+  });
+  const metadata = record(interaction?.metadata);
+  const webchat = record(metadata.webchat);
+  const line = record(metadata.line);
+  if (typeof webchat.sessionId === 'string')
+    await tx.$queryRaw(Prisma.sql`
+      SELECT id FROM webchat_sessions
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${webchat.sessionId}::uuid FOR NO KEY UPDATE`);
+  else if (typeof line.channelId === 'string' && typeof line.userId === 'string')
+    await tx.$executeRaw(
+      Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`dc:v1:line-user:${tenantId}:${line.channelId}:${line.userId}`}, 0))`,
+    );
+}
+
+/** Whether a piece of work has a run that has not ended (read without a lock). */
+export async function hasOpenFlowRun(tx: Tx, tenantId: string, interactionId: string) {
+  const [row] = await tx.$queryRaw<{ n: number }[]>(Prisma.sql`
+    SELECT count(*)::int AS n FROM flow_runs
+    WHERE tenant_id = ${tenantId}::uuid AND interaction_id = ${interactionId}::uuid AND ended_at IS NULL`);
+  return (row?.n ?? 0) > 0;
+}
+
+/** Deletes runs that ended more than 30 days ago (ADR-042 §2). */
+export async function purgeEndedRuns(tx: Tx, tenantId: string, now: Date, limit = 500) {
+  return tx.$executeRaw(Prisma.sql`
+    DELETE FROM flow_runs WHERE tenant_id = ${tenantId}::uuid AND id IN (
+      SELECT id FROM flow_runs WHERE tenant_id = ${tenantId}::uuid
+        AND ended_at < ${new Date(now.getTime() - 30 * 86_400_000).toISOString()}::timestamptz
+      LIMIT ${limit})`);
 }

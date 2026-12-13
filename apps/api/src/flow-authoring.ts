@@ -256,6 +256,8 @@ export async function diagnose(
   tx: Tx,
   tenantId: string,
   document: unknown,
+  /** publishing: hold the schedules so none goes back to DRAFT before this commits */
+  lockSchedules = false,
 ): Promise<{ diagnostics: FlowDiagnostic[]; compiled: CompiledFlowV1 | null }> {
   const result = compileFlow(document);
   const diagnostics = [...result.diagnostics];
@@ -275,6 +277,10 @@ export async function diagnose(
         message: `queue ${id} does not exist or is not active`,
         path: `references.queues.${id}`,
       });
+  if (lockSchedules && businessHoursIds.length)
+    await tx.$queryRaw(Prisma.sql`
+      SELECT id FROM business_hours
+      WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${[...businessHoursIds]}::uuid[]) FOR SHARE`);
   const schedules = businessHoursIds.length
     ? await tx.businessHours.findMany({
         where: { tenantId, id: { in: [...businessHoursIds] } },
@@ -595,7 +601,7 @@ export class FlowAuthoring {
       });
       if (!target) throw new FlowError(targetId ? 'NOT_FOUND' : 'NO_DRAFT');
       // a rollback is checked again: a queue it uses may have been switched off since
-      const { diagnostics, compiled } = await diagnose(tx, actor.tenantId, target.document);
+      const { diagnostics, compiled } = await diagnose(tx, actor.tenantId, target.document, true);
       if (!compiled) throw new FlowError('NOT_PUBLISHABLE', { diagnostics });
       if (compiled.family !== flow.family) throw new FlowError('FAMILY_MISMATCH');
       const now = new Date();
@@ -608,18 +614,22 @@ export class FlowAuthoring {
           where: { tenantId_id: { tenantId: actor.tenantId, id: live.id } },
           data: { status: 'ARCHIVED', updatedAt: now },
         });
+      // a rollback keeps what that version ran with when it was first published: runs pinned to it
+      // must not see another compilation, and the first publication stays on record (the audit has this one)
       const published = await tx.flowVersion.update({
         where: { tenantId_id: { tenantId: actor.tenantId, id: target.id } },
-        data: {
-          status: 'PUBLISHED',
-          compiled: compiled as unknown as Prisma.InputJsonObject,
-          compilerVersion: compiled.compilerVersion,
-          publishedAt: now,
-          publishedByUserId: actor.userId,
-          ...(note !== undefined ? { note } : {}),
-          updatedByUserId: actor.userId,
-          updatedAt: now,
-        },
+        data: targetId
+          ? { status: 'PUBLISHED', updatedByUserId: actor.userId, updatedAt: now }
+          : {
+              status: 'PUBLISHED',
+              compiled: compiled as unknown as Prisma.InputJsonObject,
+              compilerVersion: compiled.compilerVersion,
+              publishedAt: now,
+              publishedByUserId: actor.userId,
+              ...(note !== undefined ? { note } : {}),
+              updatedByUserId: actor.userId,
+              updatedAt: now,
+            },
       });
       await tx.flow.update({
         where: { tenantId_id: { tenantId: actor.tenantId, id: flowId } },

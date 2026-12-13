@@ -534,7 +534,9 @@ export function WebchatRoomView({
           ? t('chat.system.idleClosedShort')
           : event === 'CUSTOMER_ENDED'
             ? t('chat.system.customerEnded')
-            : t('chat.system.customerLeft');
+            : event === 'FLOW_ENDED'
+              ? t('chat.system.flowEnded')
+              : t('chat.system.customerLeft');
   const transcript = transcriptOf(
     room,
     {

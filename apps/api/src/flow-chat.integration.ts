@@ -5,6 +5,7 @@ import { PrismaClient } from '@d-contact/db';
 import type { FlowDocumentV1 } from '@d-contact/flow-engine';
 import { FlowAuthoring } from './flow-authoring.js';
 import { createChatFlowHost } from './flow-chat-wiring.js';
+import { withTenantDatabaseTransaction } from '@d-contact/db';
 import { WebchatHub } from './webchat-hub.js';
 import { WebchatService } from './webchat-service.js';
 import { saveWebchatWidget } from './webchat-widget.js';
@@ -225,6 +226,11 @@ async function fixture(options: { open: boolean; agentOnline?: boolean }) {
   return {
     tenantId,
     widgetId,
+    admin,
+    authoring,
+    flowId: flow.id,
+    schedule,
+    clock,
     support,
     billing,
     defaultQueue,
@@ -325,4 +331,69 @@ test('a flow message does not start the silence timeout of the chat an Agent tak
     where: { id: (await f.interaction()).conversationId! },
   });
   assert.equal(conversation.lastAgentMessageAt, null);
+});
+
+test("flows switched off: a chat left in a flow goes to the entry point's own queue", async () => {
+  const f = await fixture({ open: true });
+  await f.visitor.send('hi');
+  // the same database, a deployment restarted with FLOWS=off
+  const off = new WebchatService(application, new WebchatHub(), { now: f.clock });
+  await off.tick(f.tenantId);
+  const released = await f.interaction();
+  assert.equal(released.queueId, f.defaultQueue);
+  const run = await f.run();
+  assert.equal(run.status, 'FAILED');
+  assert.equal(run.wakeAt, null);
+  assert.equal((released.metadata as { flow: { failed: string } }).flow.failed, 'FLOWS_OFF');
+});
+
+test('a run keeps the version it started with when a new one is published', async () => {
+  const f = await fixture({ open: true });
+  await f.visitor.send('hi');
+  const before = await f.run();
+  const live = await f.authoring.detail(f.admin, f.flowId);
+  await f.authoring.createDraft(f.admin, f.flowId, { fromVersionId: live.versions[0]!.id });
+  await f.authoring.publish(f.admin, f.flowId, {});
+  await f.visitor.send('Support', 'support');
+  const after = await f.run();
+  assert.equal(after.flowVersionId, before.flowVersionId);
+  assert.equal((await f.interaction()).queueId, f.support);
+  // a rollback publishes the first version again as it was compiled then
+  const versions = (await f.authoring.detail(f.admin, f.flowId)).versions;
+  const first = await owner.flowVersion.findFirstOrThrow({ where: { id: versions.at(-1)!.id } });
+  await f.authoring.publish(f.admin, f.flowId, { versionId: first.id });
+  const rolled = await owner.flowVersion.findFirstOrThrow({ where: { id: first.id } });
+  assert.equal(rolled.status, 'PUBLISHED');
+  assert.deepEqual(rolled.publishedAt, first.publishedAt);
+});
+
+test('a visitor who ends the chat after its prompt timed out still ends it cleanly', async () => {
+  const f = await fixture({ open: true });
+  await f.visitor.send('hi');
+  f.advance(61_000);
+  await Promise.all([f.visitor.end(), f.service.tick(f.tenantId)]);
+  const run = await f.run();
+  assert.ok(run.endedAt);
+  assert.equal(run.wakeAt, null);
+  const work = await f.interaction();
+  // either the visitor's end or the timeout won; never both, never neither
+  assert.ok(
+    (work.state === 'ABANDONED' && run.outcome === 'ABANDONED') ||
+      (work.queueId === f.support && run.outcome === 'QUEUED'),
+  );
+});
+
+test('another tenant sees no flow run, and the application role cannot change audit events', async () => {
+  const a = await fixture({ open: true });
+  const b = await fixture({ open: true });
+  await a.visitor.send('hi');
+  const runs = await withTenantDatabaseTransaction(application, b.tenantId, (tx) =>
+    tx.flowRun.count({ where: { tenantId: a.tenantId } }),
+  );
+  assert.equal(runs, 0);
+  await assert.rejects(
+    withTenantDatabaseTransaction(application, a.tenantId, (tx) =>
+      tx.flowAuditEvent.deleteMany({ where: { tenantId: a.tenantId } }),
+    ),
+  );
 });

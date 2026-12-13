@@ -642,7 +642,8 @@
       "idleClosed": "Closed because the customer did not reply for {{minutes}} minutes",
       "idleClosedShort": "Closed because the customer did not reply",
       "startedPreview": "Visitor started the chat from the preview page",
-      "startedLine": "Customer started the chat on LINE · {{account}}"
+      "startedLine": "Customer started the chat on LINE · {{account}}",
+      "flowEnded": "The automated flow ended the chat"
     },
     "idleWarning": "The chat closes in {{remaining}} unless the customer writes",
     "composer": {

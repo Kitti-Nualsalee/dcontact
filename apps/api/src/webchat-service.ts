@@ -18,7 +18,15 @@ import { readTenantMaxChatsPerAgent } from './chat-settings.js';
 import { iconView } from './chat-channel-common.js';
 import { WebchatError, webchatText, webchatUuid } from './webchat-errors.js';
 import type { WebchatHub, WebchatNotice } from './webchat-hub.js';
-import type { FlowChatHost, FlowHostOutcome } from './flow-chat-host.js';
+import {
+  hasOpenFlowRun,
+  lockFlowEntry,
+  openFlowRuns,
+  purgeEndedRuns,
+  releaseFlowRun,
+  type FlowChatHost,
+  type FlowHostOutcome,
+} from './flow-chat-host.js';
 
 /**
  * #1044 Web chat: the visitor's session and messages, the Agent's chats, and the background round that
@@ -859,8 +867,12 @@ export class WebchatService {
     stillDue?: (state: string) => Promise<boolean>,
   ): Promise<WebchatNotice | null> {
     const now = this.now();
-    // #1201 the run is locked before the work (the order every flow path takes)
-    const run = this.flows ? await this.flows.lockOpenRun(tx, tenantId, interactionId) : null;
+    // #1201 a chat in a flow: the entry lock first, as every writer of it takes it, then the run
+    let run = null;
+    if (this.flows && (await hasOpenFlowRun(tx, tenantId, interactionId))) {
+      await lockFlowEntry(tx, tenantId, interactionId);
+      run = await this.flows.lockOpenRun(tx, tenantId, interactionId);
+    }
     const ended = await endWebchat(tx, { tenantId, interactionId, reason, now, stillDue });
     if (!ended) return null;
     if (run && this.flows) await this.flows.abandon(tx, tenantId, run);
@@ -1208,6 +1220,11 @@ export class WebchatService {
         }),
       );
       if (open > 0) this.activeTenants.add(id);
+      // #1201 flow runs are kept for 30 days after they ended
+      if (this.flows)
+        await this.tenant(id, (tx) => purgeEndedRuns(tx, id, this.now())).catch((error: unknown) =>
+          this.log({ event: 'flow.purge_failed', tenantId: id, ...errorFields(error) }),
+        );
     }
   }
 
@@ -1272,8 +1289,38 @@ export class WebchatService {
         // a LINE prompt that timed out may have written a message for the worker to send
         if (result.outcome) for (const listener of this.outboxListeners) listener(tenantId);
       } catch (error) {
-        // one run's failure must not stop the others
+        // one run's failure must not stop the others; a run that cannot go on is handed to the entry
+        // point's queue so it neither strands the customer nor fails again every second
         this.log({ event: 'flow.timer_failed', tenantId, runId: run.id, ...errorFields(error) });
+        await this.tenant(tenantId, async (tx) => {
+          await lockFlowEntry(tx, tenantId, run.interactionId);
+          await releaseFlowRun(tx, tenantId, run.interactionId, 'TIMER_FAILED', this.now());
+        }).catch((released: unknown) =>
+          this.log({
+            event: 'flow.release_failed',
+            tenantId,
+            runId: run.id,
+            ...errorFields(released),
+          }),
+        );
+      }
+    }
+  }
+
+  /**
+   * #1201 flows are switched off on this deployment: chats still waiting in a flow go to their entry point's
+   * own queue, so none is left without anyone to answer it.
+   */
+  private async releaseFlowRuns(tenantId: string) {
+    const open = await this.tenant(tenantId, (tx) => openFlowRuns(tx, tenantId));
+    for (const interactionId of open) {
+      try {
+        await this.tenant(tenantId, async (tx) => {
+          await lockFlowEntry(tx, tenantId, interactionId);
+          await releaseFlowRun(tx, tenantId, interactionId, 'FLOWS_OFF', this.now());
+        });
+      } catch (error) {
+        this.log({ event: 'flow.release_failed', tenantId, interactionId, ...errorFields(error) });
       }
     }
   }
@@ -1287,6 +1334,7 @@ export class WebchatService {
     );
     if (orphaned.length) notices.push({ tenantId, agentIds: orphaned });
     if (this.flows) await this.flowTimers(tenantId, notices);
+    else await this.releaseFlowRuns(tenantId);
 
     const snapshot = await this.tenant(tenantId, async (tx) => {
       const open = await tx.interaction.findMany({
