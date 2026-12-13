@@ -439,7 +439,7 @@
       "enabled": "Carry this tenant's calls",
       "noneAvailable": "Every active tenant is already on the SIP edge",
       "unknown": "Tenant not found",
-      "saved": "Tenant on the SIP edge saved"
+      "saved": "Tenant {{name}} saved on the SIP edge"
     },
     "trunks": {
       "title": "Trunks",
@@ -580,7 +580,7 @@
       "hasNumbers": "Move or remove this trunk's numbers first"
     },
     "discardTitle": "Discard unsaved changes?",
-    "discardBody": "The editor that is open has changes that are not saved. Opening another item drops them.",
+    "discardBody": "Your changes in “{{item}}” are not saved. Opening another item drops them.",
     "keepEditing": "Keep editing",
     "discard": "Discard changes"
   }

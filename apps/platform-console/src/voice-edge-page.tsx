@@ -109,7 +109,7 @@ export function VoiceEdgePage({
   const [editor, setEditor] = useState<Editor | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // opening another editor over a changed draft asks first
-  const [pending, setPending] = useState<Editor | null>(null);
+  const [pending, setPending] = useState<{ next: Editor; item: string } | null>(null);
   const dirty = useRef(false);
   const reportDirty = useCallback((next: boolean) => {
     dirty.current = next;
@@ -141,12 +141,15 @@ export function VoiceEdgePage({
 
   const show = (next: Editor | null) => {
     dirty.current = false;
+    if (next) setNotice(null);
     setEditor(next);
   };
   const open = (next: Editor) => {
-    setNotice(null);
-    if (editor && dirty.current && editor.opener !== next.opener) setPending(next);
-    else if (editor?.opener !== next.opener) show(next);
+    if (editor && dirty.current && editor.opener !== next.opener) {
+      // the editor may be scrolled out of view: name what would be dropped, as its heading says
+      const item = document.getElementById('voice-edge-editor-title')?.textContent ?? '';
+      setPending({ next, item });
+    } else if (editor?.opener !== next.opener) show(next);
   };
   const close = () => {
     returnFocus.current = editor?.opener ?? null;
@@ -233,7 +236,7 @@ export function VoiceEdgePage({
             <Button
               variant="danger"
               onPress={() => {
-                const next = pending;
+                const next = pending?.next;
                 closeDialog();
                 setPending(null);
                 if (next) show(next);
@@ -244,7 +247,9 @@ export function VoiceEdgePage({
           </>
         )}
       >
-        <p id="voice-edge-discard-body">{t('voiceEdge.discardBody')}</p>
+        <p id="voice-edge-discard-body">
+          {t('voiceEdge.discardBody', { item: pending?.item ?? '' })}
+        </p>
       </Dialog>
 
       <StaleContext.Provider value={stale}>
@@ -676,10 +681,18 @@ function ChangeTable({
                   {(() => {
                     const actor = actorLabel(change.actor, selfSubject);
                     return (
-                      <span className="truncate" title={change.actor} aria-label={change.actor}>
+                      <span className="truncate" title={change.actor}>
                         {actor.self ? t('voiceEdge.changes.you') : null}
-                        {actor.self && actor.short ? ' ' : null}
-                        {actor.short ? <span className="code">{actor.short}</span> : null}
+                        {actor.short ? (
+                          <>
+                            <span className="code" aria-hidden={actor.short !== change.actor}>
+                              {actor.short}
+                            </span>
+                            {actor.short !== change.actor ? (
+                              <span className="sr-only">{change.actor}</span>
+                            ) : null}
+                          </>
+                        ) : null}
                       </span>
                     );
                   })()}
@@ -932,7 +945,17 @@ function TenantEditor({
             validateEdgeTenantDraft(draft),
             () =>
               api.setVoiceEdgeTenant(draft.tenantId, edgeTenantBody(draft, tenant?.revision ?? 0)),
-            (next) => onSaved(next, t('voiceEdge.tenants.saved')),
+            (next) =>
+              onSaved(
+                next,
+                t('voiceEdge.tenants.saved', {
+                  name:
+                    name ??
+                    overview.availableTenants.find((item) => item.tenantId === draft.tenantId)
+                      ?.tenantName ??
+                    draft.tenantId,
+                }),
+              ),
           );
         }}
       >
