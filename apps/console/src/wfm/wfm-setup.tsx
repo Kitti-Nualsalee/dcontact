@@ -3,7 +3,7 @@
  * Nothing is deleted in round one: a site or template is switched off instead. Every rule is checked again
  * by the API; this page only shows what it answers.
  */
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import {
   Badge,
@@ -26,8 +26,11 @@ import {
   toastQueue,
 } from '@d-contact/ui-react';
 import { useShellTokens } from '../shell/tokens.js';
+import { PlanningGroupsTab } from './wfm-planning-groups.js';
 import {
+  ACTIVITY_CATEGORIES,
   WfmApiError,
+  type ActivityCategory,
   type ActivityType,
   type AdherenceSettings,
   type TimeOffType,
@@ -37,23 +40,32 @@ import {
   type ShiftTemplate,
   type Site,
   type WfmApi,
-} from './api.js';
-import { ListSkeleton, LoadAlert, numberOf, useLoad } from './common.js';
+} from '@d-contact/agent-pages/wfm/model';
+import {
+  ListFrame,
+  ListSkeleton,
+  LoadAlert,
+  numberOf,
+  useFormError,
+  useLoad,
+  type Loaded,
+} from '@d-contact/agent-pages/wfm';
 import {
   isIanaTimezone,
   shiftWindow,
   timezoneOptions,
+  isHexColor,
   wfmErrorKey,
-  type WfmErrorKey,
-} from './model.js';
-import './wfm.css';
+} from '@d-contact/agent-pages/wfm/model';
+import '@d-contact/agent-pages/wfm.css';
 
 interface Props {
   api: WfmApi;
   onSignIn?: () => void;
 }
 
-type SetupTab = 'sites' | 'rules' | 'templates' | 'activities' | 'timeOffTypes' | 'adherence';
+type SetupTab =
+  'sites' | 'groups' | 'rules' | 'templates' | 'activities' | 'timeOffTypes' | 'adherence';
 const TOAST_MS = 5000;
 const NONE = '__none__';
 const BUILT_IN_ACTIVITIES = ['WORK', 'BREAK', 'LUNCH', 'TRAINING', 'MEETING', 'OFFLINE'] as const;
@@ -78,6 +90,7 @@ export function WfmSetupPage({ api, onSignIn }: Props) {
       <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(key as SetupTab)}>
         <TabList aria-label={t('setup.tabs')}>
           <Tab id="sites">{t('setup.sites.tab')}</Tab>
+          <Tab id="groups">{t('setup.groups.tab')}</Tab>
           <Tab id="rules">{t('setup.rules.tab')}</Tab>
           <Tab id="templates">{t('setup.templates.tab')}</Tab>
           <Tab id="activities">{t('setup.activities.tab')}</Tab>
@@ -92,6 +105,9 @@ export function WfmSetupPage({ api, onSignIn }: Props) {
             onChanged={reloadSites}
             onSignIn={onSignIn}
           />
+        </TabPanel>
+        <TabPanel id="groups" className="wfm-panel">
+          <PlanningGroupsTab api={api} sites={sites.data?.items ?? []} onSignIn={onSignIn} />
         </TabPanel>
         <TabPanel id="rules" className="wfm-panel">
           <RulesTab api={api} state={rules} onChanged={reloadRules} onSignIn={onSignIn} />
@@ -132,65 +148,6 @@ export function WfmSetupPage({ api, onSignIn }: Props) {
       </Tabs>
     </main>
   );
-}
-
-type Loaded<T> = ReturnType<typeof useLoad<{ items: T[] }>>[0];
-
-function ListFrame<T>({
-  state,
-  label,
-  empty,
-  onRetry,
-  onSignIn,
-  children,
-}: {
-  state: Loaded<T>;
-  label: string;
-  empty: string;
-  onRetry(): void;
-  onSignIn?: () => void;
-  children: (items: T[]) => ReactNode;
-}) {
-  const { t } = useTranslation('wfm');
-  const items = state.data?.items ?? [];
-  return (
-    <>
-      {state.status === 'failed' ? (
-        <LoadAlert error={state.error} onRetry={onRetry} onSignIn={onSignIn} />
-      ) : null}
-      {state.status === 'loading' && !state.data ? <ListSkeleton label={t('loading')} /> : null}
-      {state.status === 'ready' && items.length === 0 ? <p className="wfm-empty">{empty}</p> : null}
-      {items.length > 0 ? (
-        <div
-          className="wfm-scroll"
-          aria-label={label}
-          data-stale={state.status === 'loading' || undefined}
-        >
-          {children(items)}
-        </div>
-      ) : null}
-    </>
-  );
-}
-
-/** the message under a field the API pointed at, or a banner for the rest */
-function useFormError() {
-  const { t } = useTranslation('wfm');
-  const [error, setError] = useState<{ key: WfmErrorKey; field?: string }>();
-  return {
-    error,
-    clear: () => setError(undefined),
-    fail: (failure: unknown) => setError(wfmErrorKey(failure)),
-    on: (field: string) =>
-      error?.field === field || error?.field?.startsWith(`${field}.`)
-        ? t(`errors.${error.key}`)
-        : undefined,
-    banner: (fields: readonly string[]) =>
-      error &&
-      !fields.some((field) => error.field === field || error.field?.startsWith(`${field}.`))
-        ? t(`errors.${error.key}`)
-        : undefined,
-  };
 }
 
 // ───────────────────────────── sites ─────────────────────────────
@@ -1072,13 +1029,13 @@ function ActivitiesTab({
   onSignIn?: () => void;
 }) {
   const { t } = useTranslation('wfm');
-  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<ActivityType | 'new' | null>(null);
   const yes = (value: boolean) => (value ? t('setup.yes') : t('setup.no'));
   return (
     <>
       <div className="wfm-toolbar">
         <p className="wfm-muted">{t('setup.activities.hint')}</p>
-        <Button variant="primary" onPress={() => setAdding(true)}>
+        <Button variant="primary" onPress={() => setEditing('new')}>
           {t('setup.activities.add')}
         </Button>
       </div>
@@ -1094,9 +1051,12 @@ function ActivitiesTab({
             <TableHeader>
               <Column isRowHeader>{t('setup.activities.code')}</Column>
               <Column>{t('setup.activities.name')}</Column>
+              <Column>{t('setup.activities.category')}</Column>
+              <Column>{t('setup.activities.color')}</Column>
               <Column>{t('setup.activities.paid')}</Column>
-              <Column>{t('setup.activities.productive')}</Column>
+              <Column>{t('setup.activities.countsAdherence')}</Column>
               <Column>{t('setup.activities.source')}</Column>
+              <Column>{t('setup.action')}</Column>
             </TableHeader>
             <TableBody>
               {items.map((item) => (
@@ -1111,12 +1071,40 @@ function ActivitiesTab({
                         : item.name}
                     </span>
                   </Cell>
+                  <Cell>{t(`setup.activities.categories.${item.category}`)}</Cell>
+                  <Cell>
+                    {item.color ? (
+                      <span className="wfm-color">
+                        <span
+                          className="wfm-swatch"
+                          style={{ background: item.color }}
+                          aria-hidden="true"
+                        />
+                        <span className="wfm-code">{item.color}</span>
+                      </span>
+                    ) : (
+                      '—'
+                    )}
+                  </Cell>
                   <Cell>{yes(item.isPaid)}</Cell>
-                  <Cell>{yes(item.isProductive)}</Cell>
+                  <Cell>{yes(item.countsAdherence)}</Cell>
                   <Cell>
                     <Badge tone={item.builtIn ? 'neutral' : 'info'}>
                       {item.builtIn ? t('setup.activities.builtIn') : t('setup.activities.custom')}
                     </Badge>
+                  </Cell>
+                  <Cell>
+                    {item.builtIn ? (
+                      '—'
+                    ) : (
+                      <Button
+                        size="sm"
+                        aria-label={t('setup.editItem', { name: item.name })}
+                        onPress={() => setEditing(item)}
+                      >
+                        {t('setup.edit')}
+                      </Button>
+                    )}
                   </Cell>
                 </Row>
               ))}
@@ -1124,11 +1112,12 @@ function ActivitiesTab({
           </Table>
         )}
       </ListFrame>
-      {adding ? (
+      {editing ? (
         <ActivityDialog
           api={api}
+          activity={editing === 'new' ? null : editing}
           onClose={(changed) => {
-            setAdding(false);
+            setEditing(null);
             if (changed) onChanged();
           }}
         />
@@ -1137,20 +1126,57 @@ function ActivitiesTab({
   );
 }
 
-function ActivityDialog({ api, onClose }: { api: WfmApi; onClose(changed: boolean): void }) {
+function ActivityDialog({
+  api,
+  activity,
+  onClose,
+}: {
+  api: WfmApi;
+  activity: ActivityType | null;
+  onClose(changed: boolean): void;
+}) {
   const { t } = useTranslation('wfm');
-  const [code, setCode] = useState('');
-  const [name, setName] = useState('');
-  const [isPaid, setIsPaid] = useState(true);
-  const [isProductive, setIsProductive] = useState(false);
+  const [code, setCode] = useState(activity?.code ?? '');
+  const [name, setName] = useState(activity?.name ?? '');
+  const [isPaid, setIsPaid] = useState(activity?.isPaid ?? true);
+  const [category, setCategory] = useState<ActivityCategory>(
+    activity?.category ?? 'NON_PRODUCTIVE',
+  );
+  const [color, setColor] = useState(activity?.color ?? '');
+  const [countsAdherence, setCountsAdherence] = useState(activity?.countsAdherence ?? true);
+  const [agentEditable, setAgentEditable] = useState(activity?.agentEditable ?? false);
+  const [payrollCode, setPayrollCode] = useState(activity?.payrollCode ?? '');
   const [saving, setSaving] = useState(false);
   const form = useFormError();
+  const colorText = color.trim().toLowerCase();
+  const colorInvalid = colorText !== '' && !isHexColor(colorText);
   const save = () => {
     form.clear();
+    if (colorInvalid) return form.fail(new WfmApiError(400, 'INVALID_INPUT', 'color'));
     setSaving(true);
-    api.createActivityType({ code: code.trim().toUpperCase(), name, isPaid, isProductive }).then(
+    const shape = {
+      isPaid,
+      category,
+      countsAdherence,
+      agentEditable,
+      ...(colorText ? { color: colorText } : {}),
+      ...(payrollCode.trim() ? { payrollCode: payrollCode.trim() } : {}),
+    };
+    const request =
+      activity && activity.version !== null
+        ? api.updateActivityType(activity.code, {
+            expectedVersion: activity.version,
+            name,
+            ...shape,
+          })
+        : api.createActivityType({ code: code.trim().toUpperCase(), name, ...shape });
+    request.then(
       (result) => {
-        saved(t('setup.activities.saved', { code: result.code }));
+        saved(
+          t(activity ? 'setup.activities.updated' : 'setup.activities.saved', {
+            code: result.code,
+          }),
+        );
         onClose(true);
       },
       (failure: unknown) => {
@@ -1159,11 +1185,16 @@ function ActivityDialog({ api, onClose }: { api: WfmApi; onClose(changed: boolea
       },
     );
   };
+  const fields = ['code', 'name', 'category', 'color', 'payrollCode'] as const;
   return (
     <Dialog
       isOpen
       onOpenChange={(open) => (open ? undefined : onClose(false))}
-      title={t('setup.activities.addTitle')}
+      title={
+        activity
+          ? t('setup.activities.editTitle', { name: activity.name })
+          : t('setup.activities.addTitle')
+      }
       footer={(close) => (
         <>
           <Button variant="secondary" onPress={close}>
@@ -1171,7 +1202,7 @@ function ActivityDialog({ api, onClose }: { api: WfmApi; onClose(changed: boolea
           </Button>
           <Button
             variant="primary"
-            isDisabled={saving || !code.trim() || !name.trim()}
+            isDisabled={saving || !code.trim() || !name.trim() || colorInvalid}
             onPress={save}
           >
             {t('save')}
@@ -1180,16 +1211,22 @@ function ActivityDialog({ api, onClose }: { api: WfmApi; onClose(changed: boolea
       )}
     >
       <div className="wfm-form">
-        <TextField
-          label={t('setup.activities.code')}
-          description={t('setup.activities.codeHint')}
-          value={code}
-          maxLength={32}
-          isRequired
-          isInvalid={!!form.on('code')}
-          errorMessage={form.on('code')}
-          onChange={setCode}
-        />
+        {activity ? (
+          <p className="wfm-muted">
+            {t('setup.activities.code')}: <span className="wfm-code">{activity.code}</span>
+          </p>
+        ) : (
+          <TextField
+            label={t('setup.activities.code')}
+            description={t('setup.activities.codeHint')}
+            value={code}
+            maxLength={32}
+            isRequired
+            isInvalid={!!form.on('code')}
+            errorMessage={form.on('code')}
+            onChange={setCode}
+          />
+        )}
         <TextField
           label={t('setup.activities.name')}
           value={name}
@@ -1199,15 +1236,54 @@ function ActivityDialog({ api, onClose }: { api: WfmApi; onClose(changed: boolea
           errorMessage={form.on('name')}
           onChange={setName}
         />
+        <Select
+          label={t('setup.activities.category')}
+          description={t('setup.activities.categoryHint')}
+          options={ACTIVITY_CATEGORIES.map((value) => ({
+            id: value,
+            label: t(`setup.activities.categories.${value}`),
+          }))}
+          selectedKey={category}
+          isInvalid={!!form.on('category')}
+          errorMessage={form.on('category')}
+          onSelectionChange={(key) => setCategory(String(key) as ActivityCategory)}
+        />
+        <div className="wfm-color-field">
+          <TextField
+            label={t('setup.activities.color')}
+            description={t('setup.activities.colorHint')}
+            value={color}
+            maxLength={7}
+            isInvalid={colorInvalid || !!form.on('color')}
+            errorMessage={colorInvalid ? t('errors.invalidColor') : form.on('color')}
+            onChange={setColor}
+          />
+          <span
+            className="wfm-swatch wfm-swatch-lg"
+            style={colorText && !colorInvalid ? { background: colorText } : undefined}
+            aria-hidden="true"
+          />
+        </div>
         <Checkbox isSelected={isPaid} onChange={setIsPaid}>
           {t('setup.activities.paid')}
         </Checkbox>
-        <Checkbox isSelected={isProductive} onChange={setIsProductive}>
-          {t('setup.activities.productive')}
+        <Checkbox isSelected={countsAdherence} onChange={setCountsAdherence}>
+          {t('setup.activities.countsAdherence')}
         </Checkbox>
-        {form.banner(['code', 'name']) ? (
+        <Checkbox isSelected={agentEditable} onChange={setAgentEditable}>
+          {t('setup.activities.agentEditable')}
+        </Checkbox>
+        <TextField
+          label={t('setup.activities.payrollCode')}
+          value={payrollCode}
+          maxLength={32}
+          isInvalid={!!form.on('payrollCode')}
+          errorMessage={form.on('payrollCode')}
+          onChange={setPayrollCode}
+        />
+        {form.banner(fields) ? (
           <p role="alert" className="wfm-error">
-            {form.banner(['code', 'name'])}
+            {form.banner(fields)}
           </p>
         ) : null}
       </div>
@@ -1408,6 +1484,16 @@ function TimeOffTypeDialog({ api, onClose }: { api: WfmApi; onClose(changed: boo
 
 // ───────────────────────────── adherence settings (#1080) ─────────────────────────────
 
+const ADHERENCE_FIELDS = [
+  'graceSec',
+  'exceptionMinSec',
+  'alertSec',
+  'goodPct',
+  'fairPct',
+  'dailyTargetPct',
+  'reasonMap',
+] as const;
+
 interface MapRow {
   key: string;
   reasonCode: string;
@@ -1429,9 +1515,15 @@ function AdherenceSettingsTab({
   const counter = useRef(0);
   const nextKey = () => `${ids}-${(counter.current += 1)}`;
   const [state, reload] = useLoad(() => api.adherenceSettings(), 'adherence-settings');
-  const [form, setForm] = useState<{ grace: string; exception: string; rows: MapRow[] } | null>(
-    null,
-  );
+  const [form, setForm] = useState<{
+    grace: string;
+    exception: string;
+    alert: string;
+    good: string;
+    fair: string;
+    target: string;
+    rows: MapRow[];
+  } | null>(null);
   const [saving, setSaving] = useState(false);
   const errors = useFormError();
   const current: AdherenceSettings | undefined = state.data;
@@ -1442,6 +1534,10 @@ function AdherenceSettingsTab({
       ? {
           grace: String(Math.round(current.graceSec / 60)),
           exception: String(Math.round(current.exceptionMinSec / 60)),
+          alert: String(Math.round(current.alertSec / 60)),
+          good: String(current.goodPct),
+          fair: String(current.fairPct),
+          target: String(current.dailyTargetPct),
           rows: current.reasonMap.map((item) => ({ key: nextKey(), ...item })),
         }
       : null);
@@ -1460,12 +1556,28 @@ function AdherenceSettingsTab({
       return errors.fail(new WfmApiError(400, 'INVALID_INPUT', 'graceSec'));
     if (exception === undefined || Number.isNaN(exception))
       return errors.fail(new WfmApiError(400, 'INVALID_INPUT', 'exceptionMinSec'));
+    const alert = numberOf(values.alert);
+    const good = numberOf(values.good);
+    const fair = numberOf(values.fair);
+    const target = numberOf(values.target);
+    if (alert === undefined || Number.isNaN(alert))
+      return errors.fail(new WfmApiError(400, 'INVALID_INPUT', 'alertSec'));
+    if (good === undefined || Number.isNaN(good) || good > 100)
+      return errors.fail(new WfmApiError(400, 'INVALID_INPUT', 'goodPct'));
+    if (fair === undefined || Number.isNaN(fair) || fair > good)
+      return errors.fail(new WfmApiError(400, 'INVALID_INPUT', 'fairPct'));
+    if (target === undefined || Number.isNaN(target) || target > 100)
+      return errors.fail(new WfmApiError(400, 'INVALID_INPUT', 'dailyTargetPct'));
     setSaving(true);
     api
       .saveAdherenceSettings({
         expectedVersion: current.version,
         graceSec: Math.round(grace * 60),
         exceptionMinSec: Math.round(exception * 60),
+        alertSec: Math.round(alert * 60),
+        goodPct: good,
+        fairPct: fair,
+        dailyTargetPct: target,
         reasonMap: values.rows
           .filter((row) => row.reasonCode.trim())
           .map((row) => ({
@@ -1513,6 +1625,42 @@ function AdherenceSettingsTab({
           isInvalid={!!errors.on('exceptionMinSec')}
           errorMessage={errors.on('exceptionMinSec')}
           onChange={(exception) => set({ exception })}
+        />
+        <TextField
+          label={t('adherence.settings.alert')}
+          description={t('adherence.settings.alertHint')}
+          inputMode="numeric"
+          value={values.alert}
+          isInvalid={!!errors.on('alertSec')}
+          errorMessage={errors.on('alertSec')}
+          onChange={(alert) => set({ alert })}
+        />
+        <TextField
+          label={t('adherence.settings.good')}
+          description={t('adherence.settings.goodHint')}
+          inputMode="decimal"
+          value={values.good}
+          isInvalid={!!errors.on('goodPct')}
+          errorMessage={errors.on('goodPct')}
+          onChange={(good) => set({ good })}
+        />
+        <TextField
+          label={t('adherence.settings.fair')}
+          description={t('adherence.settings.fairHint')}
+          inputMode="decimal"
+          value={values.fair}
+          isInvalid={!!errors.on('fairPct')}
+          errorMessage={errors.on('fairPct')}
+          onChange={(fair) => set({ fair })}
+        />
+        <TextField
+          label={t('adherence.settings.target')}
+          description={t('adherence.settings.targetHint')}
+          inputMode="decimal"
+          value={values.target}
+          isInvalid={!!errors.on('dailyTargetPct')}
+          errorMessage={errors.on('dailyTargetPct')}
+          onChange={(target) => set({ target })}
         />
       </div>
       <fieldset className="wfm-fieldset">
@@ -1571,9 +1719,9 @@ function AdherenceSettingsTab({
           {t('adherence.settings.addRow')}
         </Button>
       </fieldset>
-      {errors.banner(['graceSec', 'exceptionMinSec', 'reasonMap']) ? (
+      {errors.banner(ADHERENCE_FIELDS) ? (
         <p role="alert" className="wfm-error">
-          {errors.banner(['graceSec', 'exceptionMinSec', 'reasonMap'])}
+          {errors.banner(ADHERENCE_FIELDS)}
         </p>
       ) : null}
       <div>

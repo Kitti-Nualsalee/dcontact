@@ -78,6 +78,16 @@ pnpm --filter @d-contact/ui-react test:e2e   # axe TH/EN + keyboard ของท
 
 `dist/` ส่ง CSS Modules แบบยังไม่ bundle ให้ Vite ของแอปประมวลผลเอง — ต้อง `build` ก่อนแอปที่ใช้จะ typecheck ได้
 
+## แถบเหนือเนื้อหา `LiveCallStrip` (#1158, #1184)
+
+`LiveCallStrip` คือแถบเต็มความกว้างเหนือเนื้อหา ส่งผ่าน prop `liveStrip` ของ `ShellFrame` (หรือ `banner` ของ `AppShell`)
+แถบอยู่นอก `<main>` ที่เลื่อนได้ จึงไม่เลื่อนหายไปกับหน้ายาว
+
+- `tone="live"` (ค่าเริ่มต้น): มีงานสดอยู่ระหว่างผู้ใช้เปิดหน้าอื่น พร้อมปุ่มกลับไปที่งาน
+- `tone="info"`: แจ้งสถานะใหม่ที่ไม่เร่งด่วน เช่น มีเวอร์ชันใหม่ ไม่มี icon และประกาศด้วย `role="status"`
+
+ดูตัวอย่างในหน้า preview: `pnpm --filter @d-contact/ui-react dev` แล้วเปิด `/?view=shell&strip=live` หรือ `&strip=info`
+
 ## Shell บนจอแคบ (#861)
 
 ที่ viewport ไม่เกิน 768px `AppShell` เก็บ rail และ SubNav ไว้ในเมนูนำทางแบบ nonmodal

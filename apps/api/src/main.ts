@@ -248,9 +248,17 @@ import {
 } from './agent-callbacks-api.js';
 import { resolveAgentCallbacks } from './agent-callbacks-config.js';
 import { resolveExternalDialing } from './external-dialing-config.js';
-import { WFM_ADHERENCE, WFM_SCHEDULING, WFM_TIME_OFF, WfmController } from './wfm-api.js';
-import { resolveWfmScheduling } from './wfm-config.js';
-import { WfmAdherence, WfmScheduling, WfmTimeOff } from '@d-contact/wfm';
+import {
+  WFM_ADHERENCE,
+  WFM_PLANNING_GROUPS,
+  WFM_RTA,
+  WFM_SCHEDULING,
+  WFM_TIME_OFF,
+  WfmController,
+  WfmRtaController,
+} from './wfm-api.js';
+import { resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
+import { WfmAdherence, WfmPlanningGroups, WfmRta, WfmScheduling, WfmTimeOff } from '@d-contact/wfm';
 import { AgentCallbacks, PreviewCampaigns } from '@d-contact/dialer';
 import {
   AgentPreviewController,
@@ -747,6 +755,13 @@ const wfmScheduling = new WfmScheduling(prisma);
 const wfmTimeOff = new WfmTimeOff(prisma);
 // #1080 reads only: the WFM service process (`apps/wfm` main) computes the days
 const wfmAdherence = new WfmAdherence(prisma);
+// #1202 W3: planning groups and the live board (the service process ticks `wfm_rta_state`; the API reads it)
+const wfmRtaEnabled = resolveWfmRta(process.env);
+console.log(
+  JSON.stringify({ event: 'wfm_rta.readiness', status: wfmRtaEnabled ? 'ENABLED' : 'DISABLED' }),
+);
+const wfmPlanningGroups = new WfmPlanningGroups(prisma);
+const wfmRta = new WfmRta(prisma);
 const lineChatClient = new LineChatClient(resolveLineApiBaseUrl(process.env));
 const lineChat = new LineChatService(prisma, lineChatBox, lineChatClient, webchat, webchatHub);
 if (lineChatEnabled) {
@@ -867,6 +882,7 @@ class WorkspaceSessionController {
     ...(agentCallbacksEnabled ? [AgentCallbacksController] : []),
     ...(flowsEnabled ? [FlowsController, BusinessHoursController] : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
+    ...(wfmRtaEnabled ? [WfmRtaController] : []),
     ...(outboundPreviewEnabled ? [OutboundPreviewCampaignsController, AgentPreviewController] : []),
   ],
   providers: [
@@ -952,6 +968,8 @@ class WorkspaceSessionController {
     { provide: WFM_SCHEDULING, useValue: wfmScheduling },
     { provide: WFM_TIME_OFF, useValue: wfmTimeOff },
     { provide: WFM_ADHERENCE, useValue: wfmAdherence },
+    { provide: WFM_PLANNING_GROUPS, useValue: wfmPlanningGroups },
+    { provide: WFM_RTA, useValue: wfmRta },
     { provide: AGENT_CALLBACKS_DATABASE, useValue: prisma },
     { provide: AGENT_CALLBACKS_GOVERNANCE, useValue: contactGovernance },
     { provide: AGENT_WORKSPACE_WEBCHAT, useValue: chatChannels },

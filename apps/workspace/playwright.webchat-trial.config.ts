@@ -7,7 +7,7 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './e2e-real',
-  testMatch: ['webchat-trial.spec.ts', 'line-trial.spec.ts'],
+  testMatch: ['webchat-trial.spec.ts', 'line-trial.spec.ts', 'flow-trial.spec.ts'],
   outputDir: 'test-results-real',
   fullyParallel: false,
   workers: 1,

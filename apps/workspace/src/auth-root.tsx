@@ -357,6 +357,15 @@ export function AuthenticatedWorkspace({
         return auth.signoutRedirect();
       },
     },
+    // #1184 U4: who the shift's pages are for — a label only; the API decides what each one sees
+    viewer:
+      owner.current && typeof user.profile.dc_user_id === 'string'
+        ? {
+            identityKey: owner.current,
+            userId: user.profile.dc_user_id,
+            roles: accessTokenRealmRoles(user.access_token),
+          }
+        : undefined,
   } as const;
   if (view === 'chat') {
     return (

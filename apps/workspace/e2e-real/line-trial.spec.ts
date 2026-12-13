@@ -36,8 +36,8 @@ const load = (path: string) => JSON.parse(readFileSync(resolve(here, path), 'utf
 const catalogs = {
   line: load('../../console/src/i18n/locales/th/line-channel.json'),
   channels: load('../../console/src/i18n/locales/th/customer-channels.json'),
-  history: load('../../console/src/i18n/locales/th/history.json'),
-  teamHistory: load('../../console/src/i18n/locales/th/team-history.json'),
+  history: load('../../../packages/agent-pages/src/locales/th/history.json'),
+  teamHistory: load('../../../packages/agent-pages/src/locales/th/team-history.json'),
   common: load('../../console/src/i18n/locales/th/common.json'),
 };
 /** Text of another app's catalog (Console, widget); a missing key fails loudly. */

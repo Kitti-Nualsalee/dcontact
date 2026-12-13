@@ -19,6 +19,10 @@
       { "name": "admin", "composite": true, "composites": { "realm": ["supervisor"] } },
       { "name": "journey-ingress" },
       {
+        "name": "wfm_planner",
+        "description": "#1202 WFM planner (plan section 3): every planning group on the live board and the planning pages"
+      },
+      {
         "name": "phone.use",
         "description": "Phone (#1112, ADR-040): dial numbers directly, separate from agent"
       },

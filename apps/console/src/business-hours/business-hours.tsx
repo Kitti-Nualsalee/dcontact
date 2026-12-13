@@ -24,10 +24,9 @@ import {
   toastQueue,
 } from '@d-contact/ui-react';
 import { useShellTokens } from '../shell/tokens.js';
-import { useLoad } from '../wfm/common.js';
 import type { BusinessHoursApi, BusinessHoursList, ClosureSet, Schedule } from './api.js';
 import { ClosureSetEditor } from './closure-set-editor.js';
-import { dateText, focusLater, nowText, useText, weeklyLines } from './common.js';
+import { dateText, focusLater, nowText, useLoad, useText, weeklyLines } from './common.js';
 import {
   businessHoursError,
   localToday,

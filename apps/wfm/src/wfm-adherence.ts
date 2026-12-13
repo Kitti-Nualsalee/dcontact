@@ -40,14 +40,33 @@ export interface AdherenceDay {
   adherencePct: number | null;
   conformancePct: number | null;
   exceptions: {
+    id: string;
     startUtc: string;
     endUtc: string;
     expectedActivity: string;
     actualState: string | null;
+    /** #1202 OPEN, EXCUSED or CONFIRMED; an EXCUSED stretch is already outside the numbers above */
+    status: string;
+    reason: string | null;
   }[];
 }
 
-export interface AdherenceSettingsView extends AdherenceSettings {
+/** #1202 when the board alerts, and the colour thresholds every screen shows next to the number */
+export interface BoardSettings {
+  alertSec: number;
+  goodPct: number;
+  fairPct: number;
+  dailyTargetPct: number;
+}
+
+export const DEFAULT_BOARD_SETTINGS: BoardSettings = {
+  alertSec: 600,
+  goodPct: 90,
+  fairPct: 80,
+  dailyTargetPct: 90,
+};
+
+export interface AdherenceSettingsView extends AdherenceSettings, BoardSettings {
   version: number | null;
   reasonMap: { reasonCode: string; activityCode: string }[];
 }
@@ -150,6 +169,10 @@ export class WfmAdherence {
           })
         ).map((site) => [site.id, site.timezone]),
       );
+      // #1202 what a Supervisor already decided about these days: an EXCUSED stretch is a gap like leave
+      const existing = await tx.wfmAdherenceException.findMany({
+        where: { userId: { in: userIds }, endUtc: { gt: since } },
+      });
 
       const days = new Map<
         string,
@@ -182,19 +205,24 @@ export class WfmAdherence {
           states: statesOf.get(instance.userId) ?? [],
           reasonMap,
           settings,
-          excluded: leave
-            .filter((row) => row.userId === instance.userId)
-            .map((row) =>
-              spanInstants(
-                {
-                  startDate: fromDate(row.startDate),
-                  endDate: fromDate(row.endDate),
-                  startLocal: row.startLocal,
-                  endLocal: row.endLocal,
-                },
-                siteZones.get(instance.siteId) ?? 'UTC',
+          excluded: [
+            ...leave
+              .filter((row) => row.userId === instance.userId)
+              .map((row) =>
+                spanInstants(
+                  {
+                    startDate: fromDate(row.startDate),
+                    endDate: fromDate(row.endDate),
+                    startLocal: row.startLocal,
+                    endLocal: row.endLocal,
+                  },
+                  siteZones.get(instance.siteId) ?? 'UTC',
+                ),
               ),
-            ),
+            ...existing
+              .filter((row) => row.userId === instance.userId && row.status === 'EXCUSED')
+              .map((row) => ({ startMs: row.startUtc.getTime(), endMs: row.endUtc.getTime() })),
+          ],
         });
         const dateLocal = fromDate(instance.dateLocal);
         const key = `${instance.userId}|${instance.siteId}|${dateLocal}`;
@@ -234,23 +262,45 @@ export class WfmAdherence {
           create: { ...where.tenantId_userId_siteId_dateLocal, ...values },
           update: values,
         });
-        await tx.wfmAdherenceException.deleteMany({
-          where: { userId: day.userId, siteId: day.siteId, dateLocal: toDate(day.dateLocal) },
-        });
-        if (day.exceptions.length)
-          await tx.wfmAdherenceException.createMany({
-            data: day.exceptions.map((item) => ({
-              id: randomUUID(),
-              tenantId,
-              userId: day.userId,
-              siteId: day.siteId,
-              dateLocal: toDate(day.dateLocal),
-              startUtc: new Date(item.startMs),
-              endUtc: new Date(item.endMs),
-              expectedActivity: item.expectedActivity,
-              actualState: item.actualState,
-            })),
-          });
+        // #1202 a stretch keeps its decision when it is found again (by where it starts); an EXCUSED one is
+        // kept whatever happens, a computed one that is no longer there goes
+        const known = existing.filter(
+          (row) =>
+            row.userId === day.userId &&
+            row.siteId === day.siteId &&
+            fromDate(row.dateLocal) === day.dateLocal,
+        );
+        const fresh = new Set<number>();
+        for (const item of day.exceptions) {
+          fresh.add(item.startMs);
+          // the key is (user, start): a shift moved to another site keeps the row, which follows the shift
+          const found = existing.find(
+            (row) => row.userId === day.userId && row.startUtc.getTime() === item.startMs,
+          );
+          const shape = {
+            siteId: day.siteId,
+            dateLocal: toDate(day.dateLocal),
+            endUtc: new Date(item.endMs),
+            expectedActivity: item.expectedActivity,
+            actualState: item.actualState,
+          };
+          if (found)
+            await tx.wfmAdherenceException.update({ where: { id: found.id }, data: shape });
+          else
+            await tx.wfmAdherenceException.create({
+              data: {
+                id: randomUUID(),
+                tenantId,
+                userId: day.userId,
+                startUtc: new Date(item.startMs),
+                ...shape,
+              },
+            });
+        }
+        const gone = known
+          .filter((row) => row.status !== 'EXCUSED' && !fresh.has(row.startUtc.getTime()))
+          .map((row) => row.id);
+        if (gone.length) await tx.wfmAdherenceException.deleteMany({ where: { id: { in: gone } } });
       }
       // days fully inside the window whose shifts were taken away or moved by a later publish
       const cutoff = toDate(addDays(fromDate(since), 2));
@@ -260,10 +310,20 @@ export class WfmAdherence {
           select: { userId: true, siteId: true, dateLocal: true },
         })
       ).filter((row) => !days.has(`${row.userId}|${row.siteId}|${fromDate(row.dateLocal)}`));
-      for (const row of stale)
+      for (const row of stale) {
         await tx.wfmAdherenceDaily.deleteMany({
           where: { userId: row.userId, siteId: row.siteId, dateLocal: row.dateLocal },
         });
+        // #1202 the day's row used to cascade; computed stretches go with it, an excused one stays on record
+        await tx.wfmAdherenceException.deleteMany({
+          where: {
+            userId: row.userId,
+            siteId: row.siteId,
+            dateLocal: row.dateLocal,
+            status: { not: 'EXCUSED' },
+          },
+        });
+      }
       return days.size;
     });
   }
@@ -372,10 +432,13 @@ export class WfmAdherence {
               fromDate(item.dateLocal) === dateLocal,
           )
           .map((item) => ({
+            id: item.id,
             startUtc: item.startUtc.toISOString(),
             endUtc: item.endUtc.toISOString(),
             expectedActivity: item.expectedActivity,
             actualState: item.actualState,
+            status: item.status,
+            reason: item.reason,
           })),
       };
     });
@@ -389,8 +452,15 @@ export class WfmAdherence {
       const map = await tx.wfmStateActivityMap.findMany({ orderBy: { reasonCode: 'asc' } });
       return {
         ...(row
-          ? { graceSec: row.graceSec, exceptionMinSec: row.exceptionMinSec }
-          : DEFAULT_ADHERENCE_SETTINGS),
+          ? {
+              graceSec: row.graceSec,
+              exceptionMinSec: row.exceptionMinSec,
+              alertSec: row.alertSec,
+              goodPct: row.goodPct,
+              fairPct: row.fairPct,
+              dailyTargetPct: row.dailyTargetPct,
+            }
+          : { ...DEFAULT_ADHERENCE_SETTINGS, ...DEFAULT_BOARD_SETTINGS }),
         version: row?.version ?? null,
         reasonMap: map.map((item) => ({
           reasonCode: item.reasonCode,
@@ -413,6 +483,22 @@ export class WfmAdherence {
     };
     const graceSec = whole(body.graceSec, 'graceSec', 0, 3600);
     const exceptionMinSec = whole(body.exceptionMinSec, 'exceptionMinSec', 60, 14_400);
+    // #1202 the board settings; a W2 client that does not send them keeps what is stored (merged below)
+    const boardOf = (fallback: BoardSettings): BoardSettings => {
+      const board = {
+        alertSec: whole(body.alertSec ?? fallback.alertSec, 'alertSec', 60, 14_400),
+        goodPct: whole(body.goodPct ?? fallback.goodPct, 'goodPct', 1, 100),
+        fairPct: whole(body.fairPct ?? fallback.fairPct, 'fairPct', 0, 100),
+        dailyTargetPct: whole(
+          body.dailyTargetPct ?? fallback.dailyTargetPct,
+          'dailyTargetPct',
+          1,
+          100,
+        ),
+      };
+      if (board.fairPct >= board.goodPct) throw new WfmError('INVALID_INPUT', 'fairPct');
+      return board;
+    };
     const expected = body.expectedVersion === null ? null : version(body.expectedVersion);
     if (!Array.isArray(body.reasonMap) || body.reasonMap.length > 100)
       throw new WfmError('INVALID_INPUT', 'reasonMap');
@@ -441,15 +527,22 @@ export class WfmAdherence {
           throw new WfmError('INVALID_INPUT', `reasonMap.${index}.activityCode`);
       });
       const current = await tx.wfmAdherenceSettings.findFirst();
+      const board = boardOf(current ?? DEFAULT_BOARD_SETTINGS);
       if (expected === null) {
         if (current) throw new WfmError('VERSION_CONFLICT');
         await tx.wfmAdherenceSettings.create({
-          data: { tenantId: actor.tenantId, graceSec, exceptionMinSec },
+          data: { tenantId: actor.tenantId, graceSec, exceptionMinSec, ...board },
         });
       } else {
         const changed = await tx.wfmAdherenceSettings.updateMany({
           where: { version: expected },
-          data: { graceSec, exceptionMinSec, version: { increment: 1 }, updatedAt: this.now() },
+          data: {
+            graceSec,
+            exceptionMinSec,
+            ...board,
+            version: { increment: 1 },
+            updatedAt: this.now(),
+          },
         });
         if (changed.count !== 1) throw new WfmError('VERSION_CONFLICT');
       }

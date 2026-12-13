@@ -4,7 +4,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, Select, Switch, TextField, toastQueue } from '@d-contact/ui-react';
-import { timezoneOptions } from '../wfm/model.js';
+import { timezoneOptions } from '@d-contact/agent-pages/wfm/model';
 import type { BusinessHoursApi, BusinessHoursList, Schedule } from './api.js';
 import {
   focusFirstInvalid,

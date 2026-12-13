@@ -1,23 +1,46 @@
 /**
  * #1080 the WFM service process (ADR-008 item 1, owner 29 Nov 2026: split out with adherence). It computes daily
  * adherence for every active tenant every few minutes; the API keeps serving reads and planning in-process.
+ * #1202 with `WFM_RTA=on` it also rewrites the live board (`wfm_rta_state`) every few seconds.
  *
  * Environment: DATABASE_URL (the application role, which does not bypass RLS: checked at start),
- * WFM_ADHERENCE_INTERVAL_MS (default 300000).
+ * WFM_ADHERENCE_INTERVAL_MS (default 300000), WFM_RTA ("on" or "off", default off),
+ * WFM_RTA_INTERVAL_MS (default 15000).
  */
 import { PrismaClient } from '@d-contact/db';
 import { WfmAdherence } from './wfm-adherence.js';
+import { WfmRta } from './wfm-rta.js';
 
-const intervalMs = Number(process.env.WFM_ADHERENCE_INTERVAL_MS ?? 300_000);
-if (!Number.isInteger(intervalMs) || intervalMs < 10_000)
-  throw new Error('WFM_ADHERENCE_INTERVAL_MS must be an integer of at least 10000');
+function interval(name: string, fallback: number, min: number): number {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isInteger(value) || value < min)
+    throw new Error(`${name} must be an integer of at least ${min}`);
+  return value;
+}
+
+const intervalMs = interval('WFM_ADHERENCE_INTERVAL_MS', 300_000, 10_000);
+const rtaIntervalMs = interval('WFM_RTA_INTERVAL_MS', 15_000, 5_000);
+const rtaSwitch = process.env.WFM_RTA ?? 'off';
+if (rtaSwitch !== 'on' && rtaSwitch !== 'off') throw new Error('WFM_RTA must be "on" or "off"');
+const rtaEnabled = rtaSwitch === 'on';
 
 const database = new PrismaClient();
 const adherence = new WfmAdherence(database);
+const rta = new WfmRta(database);
 let stopped = false;
-let timer: ReturnType<typeof setTimeout> | undefined;
+const timers: ReturnType<typeof setTimeout>[] = [];
 
 const log = (event: Record<string, unknown>) => console.log(JSON.stringify(event));
+
+function failure(event: string, error: unknown) {
+  // the name and driver code only: a message may hold data
+  const code = (error as { code?: unknown } | null)?.code;
+  log({
+    event,
+    error: error instanceof Error ? error.name : 'Unknown',
+    ...(typeof code === 'string' ? { code } : {}),
+  });
+}
 
 async function round() {
   const started = Date.now();
@@ -25,21 +48,29 @@ async function round() {
     const result = await adherence.computeAll(log);
     log({ event: 'wfm.adherence.round', ...result, durationMs: Date.now() - started });
   } catch (error) {
-    // the name and driver code only: a message may hold data
-    const code = (error as { code?: unknown } | null)?.code;
-    log({
-      event: 'wfm.adherence.round_failed',
-      error: error instanceof Error ? error.name : 'Unknown',
-      ...(typeof code === 'string' ? { code } : {}),
-    });
+    failure('wfm.adherence.round_failed', error);
   }
-  if (!stopped) timer = setTimeout(() => void round(), intervalMs);
+  if (!stopped) timers.push(setTimeout(() => void round(), intervalMs));
+}
+
+/** one tick of the live board; a slow tick simply delays the next, two never overlap */
+async function tick() {
+  const started = Date.now();
+  try {
+    const result = await rta.tickAll(log);
+    const durationMs = Date.now() - started;
+    if (result.failed || durationMs > rtaIntervalMs)
+      log({ event: 'wfm.rta.tick', ...result, durationMs });
+  } catch (error) {
+    failure('wfm.rta.tick_failed', error);
+  }
+  if (!stopped) timers.push(setTimeout(() => void tick(), rtaIntervalMs));
 }
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
   process.on(signal, () => {
     stopped = true;
-    if (timer) clearTimeout(timer);
+    for (const timer of timers) clearTimeout(timer);
     void database.$disconnect().finally(() => process.exit(0));
   });
 
@@ -55,8 +86,9 @@ async function start() {
     await database.$disconnect();
     process.exit(1);
   }
-  log({ event: 'wfm.service.started', intervalMs });
+  log({ event: 'wfm.service.started', intervalMs, rta: rtaEnabled, rtaIntervalMs });
   void round();
+  if (rtaEnabled) void tick();
 }
 
 void start();

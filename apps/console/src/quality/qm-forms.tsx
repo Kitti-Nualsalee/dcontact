@@ -23,7 +23,7 @@ import {
   type FormSummary,
   type QualityApi,
   type QuestionType,
-} from './api.js';
+} from '@d-contact/agent-pages/model';
 import {
   addQuestion,
   addSection,
@@ -33,9 +33,9 @@ import {
   retype,
   updateQuestion,
   updateSection,
-} from './model.js';
-import { EditorSkeleton, ListSkeleton } from './skeleton.js';
-import './quality.css';
+} from '@d-contact/agent-pages/model';
+import { EditorSkeleton, ListSkeleton } from '@d-contact/agent-pages';
+import '@d-contact/agent-pages/quality.css';
 
 interface Props {
   api: QualityApi;

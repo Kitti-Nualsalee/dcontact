@@ -75,6 +75,12 @@ test('#1158 U2 routes: v3 hashes and the links from before give the same place',
     // unknown or malformed routes fall back to the base view, never to a guessed page
     ['/?tenant=demo#/nowhere', { view: 'agent' }],
     ['/?tenant=demo#/work/Bad%20Page', { view: 'agent' }],
+    // #1184 U4: one item of a page; a malformed item is dropped, the page stays
+    [
+      '/?tenant=demo#/work/team-cases/0a1b2c3d-0000-4000-8000-000000000001',
+      { view: 'agent', page: 'team-cases', item: '0a1b2c3d-0000-4000-8000-000000000001' },
+    ],
+    ['/?tenant=demo#/work/team-cases/%3Cscript%3E', { view: 'agent', page: 'team-cases' }],
     ['/?tenant=demo&view=other#/chat', { view: 'agent', panel: 'chat' }],
   ];
   for (const [href, route] of cases) assert.deepEqual(parseWorkspaceRoute(at(href)), route, href);
@@ -97,7 +103,9 @@ test('#1158 U2 route URLs keep the tenant, write the base view into the query an
   );
   for (const route of [
     { view: 'agent' as const, page: 'shifts' },
+    { view: 'agent' as const, page: 'agent-history', item: 'abc-123' },
     { view: 'supervisor' as const, page: 'live' },
+    { view: 'supervisor' as const, page: 'team-recordings', item: 'rec-1' },
     { view: 'agent' as const, panel: 'phone' as const },
   ])
     assert.deepEqual(parseWorkspaceRoute(at(workspaceRouteUrl(here, route))), route);

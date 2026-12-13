@@ -1,8 +1,38 @@
 /** #1214 pieces shared by the Business hours list and its two editors */
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import type { Schedule } from './api.js';
 import { changeMoment, type WeeklyGroup } from './model.js';
+
+type LoadState<T> =
+  | { status: 'loading'; data?: T }
+  | { status: 'ready'; data: T }
+  | { status: 'failed'; data?: T; error: unknown };
+
+/** loads once per `key`, keeps the last data while reloading so the page does not jump */
+export function useLoad<T>(load: () => Promise<T>, key: string) {
+  const [state, setState] = useState<LoadState<T>>({ status: 'loading' });
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setState((current) => ({ status: 'loading', data: current.data }));
+    load().then(
+      (data) => {
+        if (active) setState({ status: 'ready', data });
+      },
+      (error: unknown) => {
+        if (active) setState((current) => ({ status: 'failed', data: current.data, error }));
+      },
+    );
+    return () => {
+      active = false;
+    };
+    // `load` is recreated on every render; `key` and `round` say when to load again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, round]);
+  const reload = useCallback(() => setRound((value) => value + 1), []);
+  return [state, reload] as const;
+}
 
 /** keys built at run time (a day number, an error code) cannot be checked against the catalog type */
 export type LooseText = (key: string, options?: Record<string, unknown>) => string;
