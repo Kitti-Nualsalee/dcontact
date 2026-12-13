@@ -20,6 +20,8 @@ export interface ShiftPageProps {
   viewer: ShiftViewer;
   /** one thing on the page from the route (`#/work/<page>/<item>`) */
   item?: string;
+  /** #1185 U5: whether the page is on screen — a page left stays mounted but hidden */
+  active: boolean;
   /** whether another shift page is in this Workspace's menu, so a link can open it in place */
   hasPage: (id: ShiftPageId) => boolean;
 }
@@ -35,6 +37,7 @@ export const SHIFT_PAGES = {
   'team-evaluations': () => import('./team-evaluations-page.js'),
   'wfm-time-off': () => import('./wfm-time-off-page.js'),
   'wfm-adherence': () => import('./wfm-adherence-page.js'),
+  'outbound-preview': () => import('./outbound-preview-page.js'),
 } as const satisfies Record<string, Loader>;
 
 export type ShiftPageId = keyof typeof SHIFT_PAGES;
@@ -49,6 +52,7 @@ const TEAM_PAGES: ReadonlySet<ShiftPageId> = new Set<ShiftPageId>([
   'team-evaluations',
   'wfm-time-off',
   'wfm-adherence',
+  'outbound-preview',
 ]);
 
 export type ShiftArea = 'work' | 'team';

@@ -14,6 +14,8 @@ import teamHistoryEn from './locales/en/team-history.json' with { type: 'json' }
 import teamHistoryTh from './locales/th/team-history.json' with { type: 'json' };
 import wfmEn from './locales/en/wfm.json' with { type: 'json' };
 import wfmTh from './locales/th/wfm.json' with { type: 'json' };
+import outboundEn from './locales/en/outbound.json' with { type: 'json' };
+import outboundTh from './locales/th/outbound.json' with { type: 'json' };
 
 export const agentPagesResources = {
   th: {
@@ -23,6 +25,7 @@ export const agentPagesResources = {
     recordings: recordingsTh,
     teamHistory: teamHistoryTh,
     wfm: wfmTh,
+    outbound: outboundTh,
   },
   en: {
     history: historyEn,
@@ -31,5 +34,6 @@ export const agentPagesResources = {
     recordings: recordingsEn,
     teamHistory: teamHistoryEn,
     wfm: wfmEn,
+    outbound: outboundEn,
   },
 } as const;

@@ -16,11 +16,17 @@ import { dateRange, defaultDates, formatClock, playbackFailure } from './model.j
 import { ChunkPlayer, type PlayerState } from './player.js';
 import './team-recordings.css';
 
-interface Props {
+export interface TeamRecordingsProps {
   api: TeamRecordingsApi;
   identityKey: string;
   onSignIn?: () => void;
+  /**
+   * #1185 U5: whether the page is on screen. The Workspace keeps a page it left mounted but hidden, so playback
+   * pauses when it goes away (the Console unmounts the page instead)
+   */
+  active?: boolean;
 }
+type Props = TeamRecordingsProps;
 
 /** on a user change, drop all of the previous user's state and open listening sessions */
 export function TeamRecordings(props: Props) {
@@ -30,7 +36,7 @@ export function TeamRecordings(props: Props) {
 const statusOf = (failure: unknown) =>
   failure instanceof RecordingApiError ? failure.status : 500;
 
-function RecordingsSession({ api, onSignIn }: Props) {
+function RecordingsSession({ api, onSignIn, active = true }: Props) {
   const { t } = useTranslation('recordings');
   const { locale } = useLocale();
   const fromId = useId();
@@ -140,6 +146,7 @@ function RecordingsSession({ api, onSignIn }: Props) {
           api={api}
           item={selected}
           title={title(selected)}
+          visible={active}
           onSignIn={onSignIn}
           onClose={() => {
             // return focus to the listen button of the open row; if the row no longer exists go to the page heading
@@ -225,20 +232,20 @@ function Player({
   api,
   item,
   title,
+  visible,
   onSignIn,
   onClose,
 }: {
   api: TeamRecordingsApi;
   item: RecordingItem;
   title: string;
+  visible: boolean;
   onSignIn?: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation('recordings');
   const sliderId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  // #1185 U5: inside a shell the page is part of its main landmark
-  const Root = useInShell() ? 'div' : 'main';
   const player = useRef<ChunkPlayer | undefined>(undefined);
   const scrubTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [state, setState] = useState<PlayerState>({
@@ -260,6 +267,11 @@ function Player({
       created.dispose();
     };
   }, [api, item.recordingId, item.durationSec]);
+
+  // #1185 U5: a page the Workspace hides (the Supervisor went back to the live team, or a call came in) stops talking
+  useEffect(() => {
+    if (!visible) player.current?.pause();
+  }, [visible]);
 
   /** use the position the user left scrubbed before doing anything else, so playback does not start from the old position */
   const commitScrub = (target = scrub) => {

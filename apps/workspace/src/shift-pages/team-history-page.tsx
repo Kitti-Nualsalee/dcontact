@@ -11,7 +11,7 @@ export default function TeamHistoryPage({ apiBaseUrl, accessToken, viewer, item 
     [apiBaseUrl],
   );
   // the page stays mounted while hidden: leaving does not reset it, but every arrival on
-  // `#/work/agent-history/<interaction>` opens that work again, even the one opened before
+  // `#/team/team-history/<interaction>` opens that work again, even the one opened before
   const [opened, setOpened] = useState({ item, visit: 0 });
   const previous = useRef(item);
   useEffect(() => {

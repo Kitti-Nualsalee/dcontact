@@ -315,6 +315,7 @@ export function WorkspaceShell({
               accessToken,
               viewer: viewer as ShiftViewer,
               item: shiftPage === id ? route.item : undefined,
+              active: shiftPage === id,
               hasPage: inShell,
             }}
           />
