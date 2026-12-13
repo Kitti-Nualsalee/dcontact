@@ -30,25 +30,24 @@ import {
   createCasesApi,
   createQualityApi,
   createTeamCasesApi,
+  createTeamHistoryApi,
+  createTeamRecordingsApi,
   MyQuality,
+  TeamEvaluations,
+  TeamHistory,
+  TeamRecordings,
   queryCasesNavigation,
 } from '@d-contact/agent-pages';
 import { useShellTokens } from './shell/tokens.js';
 import { OversightCasePage } from './cases/oversight-page.js';
-import { createTeamRecordingsApi } from './team-recordings/api.js';
-import { TeamRecordings } from './team-recordings/team-recordings.js';
-import { createTeamHistoryApi } from './team-history/api.js';
-import { TeamHistory } from './team-history/team-history.js';
 import { QmForms } from './quality/qm-forms.js';
-import { TeamEvaluations } from './quality/team-evaluations.js';
-import { createWfmApi } from './wfm/api.js';
+import { createWfmApi } from '@d-contact/agent-pages/wfm/model';
 import { WfmSchedulesPage } from './wfm/wfm-schedules.js';
 import { WfmSetupPage } from './wfm/wfm-setup.js';
-import { WfmTimeOffPage } from './wfm/wfm-time-off.js';
-import { WfmAdherencePage } from './wfm/wfm-adherence.js';
+import { WfmAdherencePage, WfmTimeOffPage } from '@d-contact/agent-pages/wfm';
 import { WfmRtaPage } from './wfm/wfm-rta.js';
-import { createOutboundApi } from './outbound/api.js';
-import { OutboundPreviewPage } from './outbound/outbound-preview.js';
+import { createOutboundApi } from '@d-contact/agent-pages/outbound/model';
+import { OutboundPreviewPage } from '@d-contact/agent-pages/outbound';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createChatSettingsApi } from './customer-channels/api.js';
 import { CustomerChannelsPage } from './customer-channels/customer-channels-page.js';
@@ -737,7 +736,9 @@ export function WfmSurface({
       tenantAlias={tenantAlias}
       appId={app}
     >
-      <Page key={identityKey} api={api} onSignIn={onSignIn} />
+      <TokensReady>
+        <Page key={identityKey} api={api} onSignIn={onSignIn} />
+      </TokensReady>
     </ConsoleShell>
   );
 }
@@ -799,12 +800,14 @@ export function OutboundSurface({
       tenantAlias={tenantAlias}
       appId="outbound-preview"
     >
-      <OutboundPreviewPage
-        key={identityKey}
-        api={api}
-        customers={customers}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
+      <TokensReady>
+        <OutboundPreviewPage
+          key={identityKey}
+          api={api}
+          customers={customers}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      </TokensReady>
     </ConsoleShell>
   );
 }
@@ -861,11 +864,13 @@ export function RecordingsSurface({
       tenantAlias={tenantAlias}
       appId="team-recordings"
     >
-      <TeamRecordings
-        api={api}
-        identityKey={identityKey}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
+      <TokensReady>
+        <TeamRecordings
+          api={api}
+          identityKey={identityKey}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      </TokensReady>
     </ConsoleShell>
   );
 }
@@ -922,11 +927,13 @@ export function TeamHistorySurface({
       tenantAlias={tenantAlias}
       appId="team-history"
     >
-      <TeamHistory
-        api={api}
-        identityKey={identityKey}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
+      <TokensReady>
+        <TeamHistory
+          api={api}
+          identityKey={identityKey}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      </TokensReady>
     </ConsoleShell>
   );
 }

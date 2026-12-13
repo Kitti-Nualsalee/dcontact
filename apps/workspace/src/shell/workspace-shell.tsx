@@ -15,6 +15,7 @@ import { LazySurface } from './lazy-surface.js';
 import { useNewBuild } from './app-version.js';
 import {
   SHIFT_PAGES,
+  shiftAreaOf,
   opensInShell,
   type ShiftPageId,
   type ShiftViewer,
@@ -220,9 +221,10 @@ export function WorkspaceShell({
     !standalone &&
     !showChat &&
     !showPhone &&
-    route.view === 'agent' &&
     route.page !== undefined &&
-    inShell(route.page)
+    inShell(route.page) &&
+    // #1185 U5: an Agent page under `#/work`, a Supervisor page under `#/team` (over the live team view)
+    (shiftAreaOf(route.page) === 'team') === (route.view === 'supervisor')
       ? route.page
       : undefined;
   const [shiftVisited, setShiftVisited] = useState<readonly ShiftPageId[]>([]);
@@ -313,6 +315,7 @@ export function WorkspaceShell({
               accessToken,
               viewer: viewer as ShiftViewer,
               item: shiftPage === id ? route.item : undefined,
+              active: shiftPage === id,
               hasPage: inShell,
             }}
           />
@@ -449,6 +452,12 @@ export function WorkspaceShell({
   // #1158 U2: the agent's own pages (callbacks, preview dialling, shifts) follow "My work" in its menu
   const workPageHref = (id: string) =>
     workspaceRouteUrl(new URL(window.location.href), { view: 'agent', page: id });
+  /** where a shift page opens: the Agent's under `#/work`, the Supervisor's under `#/team` */
+  const shiftPageRoute = (id: ShiftPageId) =>
+    workspaceRouteUrl(new URL(window.location.href), {
+      view: shiftAreaOf(id) === 'team' ? 'supervisor' : 'agent',
+      page: id,
+    });
   // #1184 U4: the shift's pages open here (`#/work/<id>`) instead of the management tab
   const inShellAreas = v3
     ? railAreas?.map((area) => ({
@@ -457,7 +466,7 @@ export function WorkspaceShell({
           ...section,
           items: section.items.map((item) =>
             inShell(item.id)
-              ? { ...item, href: workPageHref(item.id), external: false, hostApp: undefined }
+              ? { ...item, href: shiftPageRoute(item.id), external: false, hostApp: undefined }
               : item,
           ),
         })),
@@ -499,17 +508,16 @@ export function WorkspaceShell({
       : route.page && workPages.some((page) => page.id === route.page)
         ? `work-${route.page}`
         : 'agent-workspace',
-    team: 'supervisor-workspace',
+    team: shiftPage ?? 'supervisor-workspace',
     chat: 'internal-chat',
     phone: 'phone',
     more: undefined,
   }[currentRail];
-  const currentPage =
-    currentRail !== 'work'
-      ? undefined
-      : shiftPage
-        ? nav.apps.find((app) => app.id === shiftPage)
-        : workPages.find((page) => page.id === route.page);
+  const currentPage = shiftPage
+    ? nav.apps.find((app) => app.id === shiftPage)
+    : currentRail === 'work'
+      ? workPages.find((page) => page.id === route.page)
+      : undefined;
   const subNav = menuArea ? (
     <SubNav
       title={menuArea.label}

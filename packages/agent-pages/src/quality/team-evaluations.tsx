@@ -13,9 +13,8 @@ import {
   TableHeader,
   TextField,
   toastQueue,
+  useInShell,
 } from '@d-contact/ui-react';
-import { useShellTokens } from '../shell/tokens.js';
-import { dateRange, defaultDates } from '../team-recordings/model.js';
 import {
   QualityApiError,
   type Answers,
@@ -26,25 +25,22 @@ import {
   type QualityApi,
   type TeamInteraction,
   type TeamInteractionItem,
-} from '@d-contact/agent-pages/model';
-import { EvaluationForm } from '@d-contact/agent-pages';
-import {
-  cleanAnswers,
-  errorMap,
-  formatScore,
-  scoredQuestions,
-  unanswered,
-} from '@d-contact/agent-pages/model';
-import { ScoreSummary } from '@d-contact/agent-pages';
-import { EditorSkeleton, ListSkeleton } from '@d-contact/agent-pages';
-import { TranscriptCard } from '@d-contact/agent-pages';
-import '@d-contact/agent-pages/quality.css';
+} from './api.js';
+import { EvaluationForm } from './evaluation-form.js';
+import { cleanAnswers, errorMap, formatScore, scoredQuestions, unanswered } from './model.js';
+import { dateRange, defaultDates } from '../recordings/model.js';
+import { ScoreSummary } from './score-summary.js';
+import { EditorSkeleton, ListSkeleton } from './skeleton.js';
+import { TranscriptCard } from './transcript-card.js';
+import './quality.css';
 
-interface Props {
+export interface TeamEvaluationsProps {
   api: QualityApi;
   identityKey: string;
   onSignIn?: () => void;
 }
+
+type Props = TeamEvaluationsProps;
 
 const TOAST_MS = 5000;
 const FILTERS: (EvaluationFilter | 'ALL')[] = ['ALL', 'NOT_EVALUATED', 'DRAFT', 'PUBLISHED'];
@@ -59,7 +55,7 @@ export function TeamEvaluations(props: Props) {
 function TeamEvaluationsSession({ api, onSignIn }: Props) {
   const { t } = useTranslation('quality');
   const { locale } = useLocale();
-  const ready = useShellTokens();
+  const Root = useInShell() ? 'div' : 'main';
   const fromId = useId();
   const toId = useId();
   const openId = useId();
@@ -109,8 +105,6 @@ function TeamEvaluationsSession({ api, onSignIn }: Props) {
     };
   }, [api, applied, pageCursor, reload]);
 
-  if (!ready) return null;
-
   if (selected) {
     return (
       <EvaluationEditor
@@ -136,7 +130,7 @@ function TeamEvaluationsSession({ api, onSignIn }: Props) {
   const errorKey =
     error === 401 ? 'unauthorized' : error === 403 ? 'forbidden' : error ? 'failed' : undefined;
   return (
-    <main className="qm-root">
+    <Root className="qm-root">
       <header className="qm-head">
         <h1 ref={heading} tabIndex={-1}>
           {t('team.title')}
@@ -283,7 +277,7 @@ function TeamEvaluationsSession({ api, onSignIn }: Props) {
           ) : null}
         </>
       ) : null}
-    </main>
+    </Root>
   );
 }
 
@@ -301,6 +295,7 @@ function EvaluationEditor({
   onSignIn?: () => void;
 }) {
   const { t } = useTranslation('quality');
+  const Root = useInShell() ? 'div' : 'main';
   const { locale } = useLocale();
   const heading = useRef<HTMLHeadingElement>(null);
   const commentId = useId();
@@ -463,7 +458,7 @@ function EvaluationEditor({
             ? 'editor.forbidden'
             : 'failed';
     return (
-      <main className="qm-root">
+      <Root className="qm-root">
         <Button variant="ghost" onPress={() => onBack(changed)}>
           {t('editor.back')}
         </Button>
@@ -476,7 +471,7 @@ function EvaluationEditor({
             <Button onPress={() => setReload((current) => current + 1)}>{t('retry')}</Button>
           ) : null}
         </section>
-      </main>
+      </Root>
     );
   }
   if (!interaction)
@@ -498,7 +493,7 @@ function EvaluationEditor({
     : undefined;
 
   return (
-    <main className="qm-root">
+    <Root className="qm-root">
       <Button variant="ghost" onPress={back}>
         {t('editor.back')}
       </Button>
@@ -746,6 +741,6 @@ function EvaluationEditor({
       >
         <p>{t('editor.leaveDialog.body')}</p>
       </Dialog>
-    </main>
+    </Root>
   );
 }

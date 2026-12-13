@@ -6,7 +6,10 @@
 /* the content area already has the page margin: a shared page drops its own (it keeps it in the Console) */
 .aw-shift-surface > .ah-root,
 .aw-shift-surface > .cs-root,
-.aw-shift-surface > .qm-root {
+.aw-shift-surface > .qm-root,
+.aw-shift-surface > .tr-root,
+.aw-shift-surface > .wfm-root,
+.aw-shift-surface > .ob-root {
   padding: 0;
 }
 

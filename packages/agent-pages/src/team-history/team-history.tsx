@@ -9,8 +9,8 @@ import {
   Table,
   TableBody,
   TableHeader,
+  useInShell,
 } from '@d-contact/ui-react';
-import { useShellTokens } from '../shell/tokens.js';
 import {
   ChannelBadge,
   ChannelFilter,
@@ -18,8 +18,10 @@ import {
   ChatTranscriptPanel,
   channelOf,
   useChannelLabel,
-  closedByKey,
-  useTranscript,
+} from '../history/chat-history.js';
+import { closedByKey } from '../history/transcript.js';
+import { useTranscript } from '../history/use-transcript.js';
+import {
   SUMMARY_PERIODS,
   channelFrom,
   channelsFrom,
@@ -30,7 +32,7 @@ import {
   periodFrom,
   type HistoryChannel,
   type SummaryPeriod,
-} from '@d-contact/agent-pages';
+} from '../history/model.js';
 import {
   TeamHistoryApiError,
   type AgentRef,
@@ -40,14 +42,22 @@ import {
   type TeamHistorySummary,
   type TeamOption,
 } from './api.js';
-import '@d-contact/agent-pages/history.css';
+import '../history/agent-history.css';
 import './team-history.css';
 
-interface Props {
+export interface TeamHistoryProps {
   api: TeamHistoryApi;
   identityKey: string;
   onSignIn?: () => void;
+  /**
+   * #1185 U5: whether the page keeps its filters and open work in the URL query (the Console). The Workspace
+   * keeps them in memory, so its route stays its own
+   */
+  syncUrl?: boolean;
+  /** the work to open first when the host keeps the URL to itself (`syncUrl: false`) */
+  initialInteraction?: string;
 }
+type Props = TeamHistoryProps;
 
 type SummaryState =
   | { phase: 'loading'; summary?: TeamHistorySummary }
@@ -87,7 +97,7 @@ export function TeamHistory(props: Props) {
   return <TeamHistorySession key={props.identityKey} {...props} />;
 }
 
-function TeamHistorySession({ api, onSignIn }: Props) {
+function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: Props) {
   const { t } = useTranslation('teamHistory');
   const { t: chatText } = useTranslation('history');
   const channelName = useChannelLabel();
@@ -96,8 +106,8 @@ function TeamHistorySession({ api, onSignIn }: Props) {
   const [offered, setOffered] = useState<HistoryChannel[]>([]);
   const ck = <K extends string>(key: K) => (channelsOn ? (`${key}Channels` as K) : key);
   const { locale } = useLocale();
-  const ready = useShellTokens();
-  const initial = new URL(window.location.href).searchParams;
+  const Root = useInShell() ? 'div' : 'main';
+  const initial = syncUrl ? new URL(window.location.href).searchParams : new URLSearchParams();
   const [period, setPeriod] = useState<SummaryPeriod>(() => periodFrom(initial.get('period')));
   const [disposition, setDisposition] = useState<string | null | undefined>(() =>
     dispositionFrom(initial.get('disposition')),
@@ -112,7 +122,9 @@ function TeamHistorySession({ api, onSignIn }: Props) {
   const [summaryState, setSummaryState] = useState<SummaryState>({ phase: 'loading' });
   const [items, setItems] = useState<TeamHistoryItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [selected, setSelected] = useState(() => initial.get('interaction'));
+  const [selected, setSelected] = useState(() =>
+    syncUrl ? initial.get('interaction') : (initialInteraction ?? null),
+  );
   const [detail, setDetail] = useState<TeamHistoryDetail>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<number>();
@@ -246,10 +258,12 @@ function TeamHistorySession({ api, onSignIn }: Props) {
   );
 
   function open(interactionId?: string) {
-    const url = new URL(window.location.href);
-    if (interactionId) url.searchParams.set('interaction', interactionId);
-    else url.searchParams.delete('interaction');
-    window.history.replaceState(null, '', url);
+    if (syncUrl) {
+      const url = new URL(window.location.href);
+      if (interactionId) url.searchParams.set('interaction', interactionId);
+      else url.searchParams.delete('interaction');
+      window.history.replaceState(null, '', url);
+    }
     setSelected(interactionId ?? null);
     setPageCursor(undefined);
   }
@@ -260,27 +274,28 @@ function TeamHistorySession({ api, onSignIn }: Props) {
     change?: { channel: HistoryChannel | undefined },
   ) {
     const nextChannel = change ? change.channel : channel;
-    window.history.replaceState(
-      null,
-      '',
-      filterHref(window.location.href, nextPeriod, nextDisposition, nextChannel),
-    );
+    if (syncUrl)
+      window.history.replaceState(
+        null,
+        '',
+        filterHref(window.location.href, nextPeriod, nextDisposition, nextChannel),
+      );
     setPeriod(nextPeriod);
     setDisposition(nextDisposition);
     setChannel(nextChannel);
     setPageCursor(undefined);
   }
   function applyScope(nextTeam: string | undefined, nextAgent: string | undefined) {
-    window.history.replaceState(null, '', scopeHref(window.location.href, nextTeam, nextAgent));
+    if (syncUrl)
+      window.history.replaceState(null, '', scopeHref(window.location.href, nextTeam, nextAgent));
     setTeamId(nextTeam);
     setAgentId(nextAgent);
     setPageCursor(undefined);
   }
-  if (!ready) return null;
   // wait for the team list before showing content: the role-based text and team selector sit above the summary, and showing them later makes the page jump
   if (!teams)
     return (
-      <main className="ah-root">
+      <Root className="ah-root">
         <h1>{t('title')}</h1>
         {teamsError ? (
           <section role="alert">
@@ -295,7 +310,7 @@ function TeamHistorySession({ api, onSignIn }: Props) {
         ) : (
           <p role="status">{t('loading')}</p>
         )}
-      </main>
+      </Root>
     );
   const failure = summaryState.phase === 'error' ? summaryState.status : error;
   const errorKey =
@@ -335,7 +350,7 @@ function TeamHistorySession({ api, onSignIn }: Props) {
   const teamLabel = (team: TeamOption) =>
     team.isActive ? team.name : t('teamInactive', { name: team.name });
   return (
-    <main className="ah-root">
+    <Root className="ah-root">
       <h1>{t('title')}</h1>
       <p>{teams.allTeams ? t(ck('readOnlyAdmin')) : t(ck('readOnlySupervisor'))}</p>
       <p className="th-note">{t(ck('evidenceNote'))}</p>
@@ -681,6 +696,6 @@ function TeamHistorySession({ api, onSignIn }: Props) {
           <p className="ah-note">{detail.note ?? t('noNote')}</p>
         </article>
       ) : null}
-    </main>
+    </Root>
   );
 }

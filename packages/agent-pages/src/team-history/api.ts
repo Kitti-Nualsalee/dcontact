@@ -1,13 +1,12 @@
+import type { RecordedAtSource } from '../history/api.js';
 import {
   NO_DISPOSITION,
   listQuery,
   type HistoryChannel,
   type HistoryFilter,
   type SummaryPeriod,
-  isWorkTranscript,
-  type WorkTranscript,
-  type RecordedAtSource,
-} from '@d-contact/agent-pages/model';
+} from '../history/model.js';
+import { isWorkTranscript, type WorkTranscript } from '../history/transcript.js';
 
 /** #986 team work history and summary — the API checks permission and team scope itself on every request */
 export interface TeamRef {

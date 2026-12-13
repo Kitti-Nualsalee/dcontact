@@ -28,10 +28,23 @@ import {
   type PlanningGroup,
   type Site,
   type WfmApi,
-} from './api.js';
-import { ListFrame, ListSkeleton, LoadAlert, numberOf, useFormError, useLoad } from './common.js';
-import { hoursDraft, hoursPayload, isHexColor, wfmErrorKey, type HoursDraftRow } from './model.js';
-import './wfm.css';
+} from '@d-contact/agent-pages/wfm/model';
+import {
+  ListFrame,
+  ListSkeleton,
+  LoadAlert,
+  numberOf,
+  useFormError,
+  useLoad,
+} from '@d-contact/agent-pages/wfm';
+import {
+  hoursDraft,
+  hoursPayload,
+  isHexColor,
+  wfmErrorKey,
+  type HoursDraftRow,
+} from '@d-contact/agent-pages/wfm/model';
+import '@d-contact/agent-pages/wfm.css';
 
 /** the work colour of the design tokens (`--dc-activity-work`), the starting point for a new group */
 const DEFAULT_GROUP_COLOR = '#0f766e';
