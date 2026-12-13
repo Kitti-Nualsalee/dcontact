@@ -799,6 +799,17 @@ export class WfmForecastController {
     return this.run(request, (actor) => this.forecasting.get(actor, forecastId));
   }
 
+  /** the staffing rows under a schedule: required people from the IN_USE forecasts against the planned ones */
+  @Get('schedules/:scheduleId/staffing')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async scheduleStaffing(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('scheduleId') scheduleId: string,
+  ) {
+    return this.run(request, (actor) => this.forecasting.scheduleStaffing(actor, scheduleId));
+  }
+
   @Get('forecasts/:forecastId/requirements')
   @GatewayRoles('admin', WFM_PLANNER_ROLE)
   @Header('Cache-Control', 'no-store')
