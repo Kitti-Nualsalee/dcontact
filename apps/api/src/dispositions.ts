@@ -313,37 +313,26 @@ async function audit(
 const stale = () => new ConflictException({ code: 'STALE' });
 const sameInstant = (a: Date, b: Date) => a.getTime() === b.getTime();
 
-function uniqueViolation(error: unknown): string | null {
-  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-    const target = error.meta?.target;
-    return Array.isArray(target) ? target.join(',') : String(target ?? '');
-  }
-  return null;
-}
-
-/** Runs a write as Admin under the tenant lock and maps unique violations to stable codes. */
+/** Runs a write as Admin under the tenant lock: uniqueness and limits are checked under it. */
 async function write<T>(
   database: PrismaClient,
   actor: DispositionActor,
   run: (tx: Tx) => Promise<T>,
 ): Promise<T> {
-  try {
-    return await withTenantDatabaseTransaction(database, actor.tenantId, async (tx) => {
-      await admin(tx, actor);
-      await ensureDefaultDispositions(tx, actor.tenantId);
-      await lock(tx, actor.tenantId);
-      return run(tx);
-    });
-  } catch (error) {
-    const target = uniqueViolation(error);
-    if (target !== null) {
-      if (target.includes('code'))
-        throw new ConflictException({ code: 'CODE_TAKEN', field: 'code' });
-      if (target.includes('name'))
-        throw new ConflictException({ code: 'NAME_TAKEN', field: 'name' });
-    }
-    throw error;
-  }
+  return withTenantDatabaseTransaction(database, actor.tenantId, async (tx) => {
+    await admin(tx, actor);
+    await ensureDefaultDispositions(tx, actor.tenantId);
+    await lock(tx, actor.tenantId);
+    return run(tx);
+  });
+}
+
+async function nameFree(tx: Tx, tenantId: string, name: string, except: string | null) {
+  const taken = await tx.dispositionSet.findFirst({
+    where: { tenantId, name, ...(except ? { id: { not: except } } : {}) },
+    select: { id: true },
+  });
+  if (taken) throw new ConflictException({ code: 'NAME_TAKEN', field: 'name' });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -370,6 +359,13 @@ export async function createDisposition(
       DISPOSITION_LIMITS.dispositions
     )
       throw new UnprocessableEntityException({ code: 'LIMIT_REACHED' });
+    if (
+      await tx.disposition.findFirst({
+        where: { tenantId: actor.tenantId, code: data.code },
+        select: { id: true },
+      })
+    )
+      throw new ConflictException({ code: 'CODE_TAKEN', field: 'code' });
     const row = await tx.disposition.create({ data: { tenantId: actor.tenantId, ...data } });
     const view = dispositionView(row);
     await audit(tx, actor, correlationId, 'DISPOSITION_CREATED', row.id, null, view);
@@ -487,6 +483,7 @@ export async function createDispositionSet(
     )
       throw new UnprocessableEntityException({ code: 'LIMIT_REACHED' });
     await checkItems(tx, actor.tenantId, items);
+    await nameFree(tx, actor.tenantId, name, null);
     const set = await tx.dispositionSet.create({ data: { tenantId: actor.tenantId, name } });
     await replaceItems(tx, actor.tenantId, set.id, items);
     await audit(tx, actor, correlationId, 'SET_CREATED', set.id, null, { name, items });
@@ -513,6 +510,7 @@ export async function updateDispositionSet(
     if (!current) throw new NotFoundException({ code: 'NOT_FOUND' });
     if (!sameInstant(current.updatedAt, expected)) throw stale();
     await checkItems(tx, actor.tenantId, items);
+    await nameFree(tx, actor.tenantId, name, setId);
     // a queue's default must stay offered by the set the queue uses
     const bound = await tx.queueDispositionSettings.findMany({
       where: {

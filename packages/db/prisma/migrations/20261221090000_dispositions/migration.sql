@@ -41,7 +41,7 @@ CREATE TABLE disposition_set_items (
     REFERENCES disposition_sets(tenant_id, id) ON DELETE CASCADE,
   CONSTRAINT disposition_set_items_disposition_fkey FOREIGN KEY (tenant_id, disposition_id)
     REFERENCES dispositions(tenant_id, id) ON DELETE RESTRICT,
-  CONSTRAINT disposition_set_items_position_key UNIQUE (set_id, position) DEFERRABLE INITIALLY DEFERRED
+  CONSTRAINT disposition_set_items_position_key UNIQUE (set_id, position)
 );
 CREATE INDEX disposition_set_items_disposition_idx ON disposition_set_items(tenant_id, disposition_id);
 

@@ -481,6 +481,10 @@ test('the Agent snapshot uses the tenant/user from the token and returns the aut
     policyVersion: 1,
     state: 'COMPLETED',
     disposition: 'CUSTOMER_ASSISTED',
+    // #AM3: the legacy body records no tenant disposition
+    dispositionId: null,
+    dispositionCode: null,
+    dispositionName: null,
     note: 'Summary 😀\nSecond line',
     recordedAt: savedResult.recordedAt,
     recordedAtSource: 'SERVER_COMMIT',
