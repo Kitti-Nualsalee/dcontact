@@ -17,3 +17,4 @@ export * from './quality/api.js';
 export * from './quality/model.js';
 export * from './recordings/api.js';
 export * from './recordings/model.js';
+export * from './team-history/api.js';
