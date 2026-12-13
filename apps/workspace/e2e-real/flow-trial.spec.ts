@@ -15,6 +15,11 @@ import { escapeRegExp } from '../e2e/locale-match';
  * visitor ends the chat and the Agent saves the result → the widget is bound back to what it had.
  *
  * A trial tool, not acceptance: it leaves a published flow named "Trial flow <stamp>" in the tenant.
+ *
+ * Where work rings on D-Phone (device-hub), the Agent part needs one of agent1000's D-Phones online and
+ * chosen: sign a local dev D-Phone in with `dphone-sign-in.mjs` and pass its deviceId as
+ * WEBCHAT_TRIAL_DEVICE. Without it the hand-off takes the flow's failed exit and the Agent part is
+ * skipped. The Agent ends the work at the end of the run.
  */
 const here = dirname(fileURLToPath(import.meta.url));
 const shots = resolve(here, '../test-results-real/flow-trial');
@@ -77,15 +82,41 @@ async function agentReady(page: Page): Promise<boolean> {
   });
   const workList = page.getByRole('region', { name: th('workspace:layout.work') });
   const enter = gate.getByRole('button', { name: th('workspace:agentStatus.gate.enter') });
+  // a refused Ready says why in its body: keep it in the report
+  page.on('response', async (response) => {
+    if (response.url().endsWith('/agent/availability') && response.status() >= 400)
+      console.log(`availability ${response.status()}: ${await response.text().catch(() => '')}`);
+  });
   const deadline = Date.now() + 90_000;
-  while (!(await workList.isVisible())) {
+  // the work list can show for a moment before the gate loads: the Agent is in only once the list
+  // stays and the gate is gone on two checks in a row
+  let settled = 0;
+  while (settled < 2) {
     if (Date.now() > deadline) throw new Error('the Agent did not reach the Workspace in time');
+    settled = (await workList.isVisible()) && !(await gate.isVisible()) ? settled + 1 : 0;
     if (await gate.isVisible()) {
-      await gate.getByRole('radio', { name: /^Ready/ }).check();
-      // a deployment where calls ring on the D-Phone app needs one of the Agent's devices online
-      if ((await enter.getAttribute('aria-disabled')) === 'true' || (await enter.isDisabled()))
-        return false;
-      await enter.click({ timeout: 5_000 }).catch(() => undefined);
+      // the gate can close at any moment (the Agent got in): every step gives up quickly
+      const quick = { timeout: 2_000 };
+      await gate
+        .getByRole('radio', { name: /^Ready/ })
+        .check(quick)
+        .catch(() => undefined);
+      // the gate also asks which D-Phone rings; WEBCHAT_TRIAL_DEVICE names the trial's own device
+      const device = process.env.WEBCHAT_TRIAL_DEVICE;
+      const pick = gate.locator(`input[type=radio][value="${device}"]`);
+      if (device && (await pick.count()) && !(await pick.isChecked(quick).catch(() => true)))
+        await pick.check({ ...quick, force: true }).catch(() => undefined);
+      // a deployment where calls ring on the D-Phone app needs one of the Agent's devices online;
+      // Enter is also off while another tab holds the work, which the take-over handler clears
+      const listed = await gate.locator('input[name="aw-gate-device"]').count();
+      const online = await gate.locator('input[name="aw-gate-device"]:not([disabled])').count();
+      if (listed > 0 && online === 0) return false;
+      // a device that has just come online can be refused once while its line registers: try again
+      await gate
+        .getByRole('button', { name: th('workspace:agentStatus.gate.retry') })
+        .click(quick)
+        .catch(() => undefined);
+      await enter.click({ timeout: 2_000 }).catch(() => undefined);
     }
     await page.waitForTimeout(1_000);
   }
@@ -292,7 +323,8 @@ test('chat flow: published flow greets, asks and hands the web chat to an Agent'
       await shot(visitor, '04-widget-no-agent');
       test.info().annotations.push({
         type: 'skipped',
-        description: 'the Agent part: no D-Phone of agent1000 is online, so it cannot be Ready',
+        description:
+          'the Agent part: no D-Phone of agent1000 is online (or WEBCHAT_TRIAL_DEVICE is not set), so it cannot be Ready',
       });
       return;
     }
@@ -301,9 +333,12 @@ test('chat flow: published flow greets, asks and hands the web chat to an Agent'
 
     // ── the offer reaches the Agent; they talk ──
     const offers = agent.getByRole('region', { name: th('workspace:chat.offer.region') });
-    await expect(offers).toContainText(stamp, { timeout: 30_000 });
+    // the offer names the visitor, not the message: accept it within its 20 seconds, then the chat
+    // that opens must be this run's
+    const accept = offers.getByRole('button', { name: th('workspace:chat.offer.accept') }).first();
+    await expect(accept).toBeVisible({ timeout: 30_000 });
     await shot(agent, '05-workspace-offer');
-    await offers.getByRole('button', { name: th('workspace:chat.offer.accept') }).click();
+    await accept.click();
     const log = agent.getByRole('log');
     await expect(log).toContainText(`Hi there ${stamp}`);
     const reply = agent.getByRole('textbox', { name: th('workspace:chat.composer.label') });
@@ -331,6 +366,22 @@ test('chat flow: published flow greets, asks and hands the web chat to an Agent'
     });
     await shot(agent, '07-workspace-done');
   } finally {
+    // the Agent ends the work it started, so calls do not ring on the trial's D-Phone afterwards
+    if (staffed) {
+      await agent
+        .getByRole('button', { name: th('workspace:agentStatus.endWork') })
+        .click({ timeout: 10_000 })
+        .catch(() => undefined);
+      await expect(
+        agent.getByRole('region', {
+          name: new RegExp(
+            `^${escapeRegExp(th('workspace:agentStatus.gate.title', { name: '' }))}`,
+          ),
+        }),
+      )
+        .toBeVisible({ timeout: 15_000 })
+        .catch(() => console.log('the Agent may still be Ready: end the work in the Workspace'));
+    }
     // the widget goes back to what it had before the trial
     bound = (await call('GET', '/api/v1/flows/options')).entries.find(
       (e: Entry) => e.kind === 'WEBCHAT_WIDGET' && e.id === widget!.id,
