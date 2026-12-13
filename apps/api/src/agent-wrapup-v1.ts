@@ -7,11 +7,13 @@ import {
   NotFoundException,
   HttpException,
   InternalServerErrorException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import { syncAgentWebchatState } from '@d-contact/router';
 import { findActiveAgent } from './active-agent.js';
 import { recordDispositionOutcome } from './interaction-outcome-outbox.js';
+import { dispositionChoices } from './dispositions.js';
 
 type Actor = { tenantId: string; userId: string };
 const action = 'AGENT_WRAPUP_V1_SUBMIT';
@@ -31,12 +33,27 @@ function inputFrom(body: unknown) {
     throw new BadRequestException({ code: 'VALIDATION_FAILED' });
   }
   const input = body as Record<string, unknown>;
-  if (Object.keys(input).some((key) => !['disposition', 'note', 'commandId'].includes(key))) {
+  if (
+    Object.keys(input).some(
+      (key) => !['disposition', 'dispositionId', 'note', 'commandId'].includes(key),
+    )
+  ) {
     throw new BadRequestException({ code: 'VALIDATION_FAILED' });
   }
-  if (input.disposition !== 'CUSTOMER_ASSISTED' && input.disposition !== 'FOLLOW_UP_REQUIRED') {
+  // #AM3: the legacy body names an outcome kind; the current one names a tenant disposition, or
+  // nothing when the queue makes the choice optional (its default applies)
+  if (input.disposition !== undefined && input.dispositionId !== undefined) {
+    throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'dispositionId' });
+  }
+  if (
+    input.disposition !== undefined &&
+    input.disposition !== 'CUSTOMER_ASSISTED' &&
+    input.disposition !== 'FOLLOW_UP_REQUIRED'
+  ) {
     throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'disposition' });
   }
+  const dispositionId =
+    input.dispositionId === undefined ? null : uuid(input.dispositionId, 'dispositionId');
   if (
     typeof input.note !== 'string' ||
     /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(
@@ -49,7 +66,12 @@ function inputFrom(body: unknown) {
   if ([...note].length < 1 || [...note].length > 2000) {
     throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'note' });
   }
-  return { disposition: input.disposition, note, commandId: uuid(input.commandId, 'commandId') };
+  return {
+    disposition: (input.disposition ?? null) as 'CUSTOMER_ASSISTED' | 'FOLLOW_UP_REQUIRED' | null,
+    dispositionId,
+    note,
+    commandId: uuid(input.commandId, 'commandId'),
+  };
 }
 
 async function authorize(
@@ -74,6 +96,7 @@ async function authorize(
       state: true,
       voiceWrapupPolicy: true,
       wrapUpCode: true,
+      queueId: true,
       endedAt: true,
       queuedAt: true,
     },
@@ -96,6 +119,13 @@ async function committedResult(
     policyVersion: result.policyVersion,
     state: 'COMPLETED' as const,
     disposition: result.disposition,
+    // #AM3: the tenant disposition as it read when recorded; null on the legacy path
+    dispositionId: result.dispositionId,
+    dispositionCode: result.dispositionCode,
+    dispositionName:
+      result.dispositionNameTh !== null && result.dispositionNameEn !== null
+        ? { th: result.dispositionNameTh, en: result.dispositionNameEn }
+        : null,
     note: result.note,
     recordedAt: result.recordedAt.toISOString(),
     recordedAtSource: 'SERVER_COMMIT' as const,
@@ -122,6 +152,8 @@ export async function saveAgentWrapup(
         interactionId,
         input.disposition,
         input.note,
+        // #AM3: appended only when present, so a legacy body keeps its digest
+        ...(input.dispositionId || input.disposition === null ? [input.dispositionId] : []),
       ]),
       'utf8',
     )
@@ -158,27 +190,45 @@ export async function saveAgentWrapup(
       throw new ConflictException({ code: 'INTERACTION_ALREADY_COMPLETED' });
     if (interaction.state !== 'WRAPUP')
       throw new ConflictException({ code: 'INTERACTION_NOT_IN_WRAPUP' });
+    const chosen = await resolveDisposition(
+      transaction,
+      actor.tenantId,
+      interaction.queueId,
+      input,
+    );
     await transaction.interactionWrapupResult.create({
       data: {
         tenantId: actor.tenantId,
         ownerAgentId: actor.userId,
         interactionId,
         policyVersion: 1,
-        disposition: input.disposition,
+        disposition: chosen.kind,
         note: input.note,
         commandId: input.commandId,
+        ...(chosen.snapshot
+          ? {
+              dispositionId: chosen.snapshot.id,
+              dispositionCode: chosen.snapshot.code,
+              dispositionNameTh: chosen.snapshot.name.th,
+              dispositionNameEn: chosen.snapshot.name.en,
+            }
+          : {}),
       },
     });
     await transaction.interaction.update({
       where: { id: interactionId },
-      data: { state: 'COMPLETED', wrapUpCode: input.disposition },
+      data: { state: 'COMPLETED', wrapUpCode: chosen.kind },
     });
     await transaction.interactionEvent.create({
       data: {
         tenantId: actor.tenantId,
         interactionId,
         type: 'interaction.wrapup_completed',
-        payload: { disposition: input.disposition, commandId: input.commandId },
+        payload: {
+          disposition: chosen.kind,
+          ...(chosen.snapshot ? { dispositionCode: chosen.snapshot.code } : {}),
+          commandId: input.commandId,
+        },
       },
     });
     // #1044 an Agent may still hold other chats: the state follows what is left in hand, and the
@@ -194,7 +244,8 @@ export async function saveAgentWrapup(
         tenantId: actor.tenantId,
         interactionId,
         contactId: interaction.contactId,
-        disposition: input.disposition,
+        disposition: chosen.kind,
+        ...(chosen.snapshot ? { dispositionCode: chosen.snapshot.code } : {}),
         commandId: input.commandId,
         recordedAt: new Date(result.recordedAt),
       });
@@ -221,6 +272,29 @@ export async function saveAgentWrapup(
     if (error instanceof HttpException) throw error;
     throw new InternalServerErrorException({ code: 'WRAPUP_SAVE_FAILED' });
   });
+}
+
+/**
+ * #AM3: turns the body into the outcome kind and, unless the body is the legacy one, the tenant
+ * disposition it stands for. A disposition must be enabled and offered by the set the work's queue uses.
+ */
+async function resolveDisposition(
+  transaction: Prisma.TransactionClient,
+  tenantId: string,
+  queueId: string | null,
+  input: ReturnType<typeof inputFrom>,
+) {
+  if (input.disposition) return { kind: input.disposition, snapshot: null };
+  const choices = await dispositionChoices(transaction, tenantId, queueId);
+  const wanted = input.dispositionId ?? (choices.required ? null : choices.defaultDispositionId);
+  if (!wanted) throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'dispositionId' });
+  const snapshot = choices.dispositions.find((item) => item.id === wanted);
+  if (!snapshot)
+    throw new UnprocessableEntityException({
+      code: 'DISPOSITION_NOT_OFFERED',
+      field: 'dispositionId',
+    });
+  return { kind: snapshot.outcomeKind, snapshot };
 }
 
 export async function readAgentWrapup(database: PrismaClient, actor: Actor, resourceId: string) {
