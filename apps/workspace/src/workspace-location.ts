@@ -52,12 +52,11 @@ export function workspaceRouteUrl(current: URL, route: WorkspaceRoute): string {
   const url = new URL(current.href);
   if (route.view === 'supervisor') url.searchParams.set('view', 'supervisor');
   else url.searchParams.delete('view');
+  const item = route.item ? `/${encodeURIComponent(route.item)}` : '';
   if (route.panel) url.hash = `#/${route.panel}`;
-  else if (route.view === 'supervisor') url.hash = `#/team/${route.page ?? 'live'}`;
-  else
-    url.hash = route.page
-      ? `#/work/${route.page}${route.item ? `/${encodeURIComponent(route.item)}` : ''}`
-      : '#/work';
+  else if (route.view === 'supervisor')
+    url.hash = `#/team/${route.page ?? 'live'}${route.page ? item : ''}`;
+  else url.hash = route.page ? `#/work/${route.page}${item}` : '#/work';
   return `${url.pathname}${url.search}${url.hash}`;
 }
 

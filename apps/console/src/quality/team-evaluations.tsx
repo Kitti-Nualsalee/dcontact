@@ -15,7 +15,6 @@ import {
   toastQueue,
 } from '@d-contact/ui-react';
 import { useShellTokens } from '../shell/tokens.js';
-import { dateRange, defaultDates } from '../team-recordings/model.js';
 import {
   QualityApiError,
   type Answers,
@@ -30,6 +29,8 @@ import {
 import { EvaluationForm } from '@d-contact/agent-pages';
 import {
   cleanAnswers,
+  dateRange,
+  defaultDates,
   errorMap,
   formatScore,
   scoredQuestions,

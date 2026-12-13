@@ -9,8 +9,8 @@ import {
   Table,
   TableBody,
   TableHeader,
+  useInShell,
 } from '@d-contact/ui-react';
-import { useShellTokens } from '../shell/tokens.js';
 import { RecordingApiError, type RecordingItem, type TeamRecordingsApi } from './api.js';
 import { dateRange, defaultDates, formatClock, playbackFailure } from './model.js';
 import { ChunkPlayer, type PlayerState } from './player.js';
@@ -33,10 +33,11 @@ const statusOf = (failure: unknown) =>
 function RecordingsSession({ api, onSignIn }: Props) {
   const { t } = useTranslation('recordings');
   const { locale } = useLocale();
-  const ready = useShellTokens();
   const fromId = useId();
   const listenId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  // #1185 U5: inside a shell the page is part of its main landmark
+  const Root = useInShell() ? 'div' : 'main';
   const toId = useId();
   const [dates, setDates] = useState(() => defaultDates(new Date()));
   const [applied, setApplied] = useState(dates);
@@ -78,13 +79,12 @@ function RecordingsSession({ api, onSignIn }: Props) {
     };
   }, [api, applied, pageCursor, revision]);
 
-  if (!ready) return null;
   const errorKey =
     error === 401 ? 'unauthorized' : error === 403 ? 'forbidden' : error ? 'failed' : undefined;
   const title = (item: RecordingItem) =>
     t('itemTitle', { time: format(item.startedAt), agent: item.agentName ?? t('unknownAgent') });
   return (
-    <main className="tr-root">
+    <Root className="tr-root">
       <header className="tr-head">
         <h1 ref={heading} tabIndex={-1}>
           {t('title')}
@@ -217,7 +217,7 @@ function RecordingsSession({ api, onSignIn }: Props) {
           {t('more')}
         </Button>
       ) : null}
-    </main>
+    </Root>
   );
 }
 
@@ -237,6 +237,8 @@ function Player({
   const { t } = useTranslation('recordings');
   const sliderId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  // #1185 U5: inside a shell the page is part of its main landmark
+  const Root = useInShell() ? 'div' : 'main';
   const player = useRef<ChunkPlayer | undefined>(undefined);
   const scrubTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [state, setState] = useState<PlayerState>({

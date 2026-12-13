@@ -30,13 +30,13 @@ import {
   createCasesApi,
   createQualityApi,
   createTeamCasesApi,
+  createTeamRecordingsApi,
   MyQuality,
+  TeamRecordings,
   queryCasesNavigation,
 } from '@d-contact/agent-pages';
 import { useShellTokens } from './shell/tokens.js';
 import { OversightCasePage } from './cases/oversight-page.js';
-import { createTeamRecordingsApi } from './team-recordings/api.js';
-import { TeamRecordings } from './team-recordings/team-recordings.js';
 import { createTeamHistoryApi } from './team-history/api.js';
 import { TeamHistory } from './team-history/team-history.js';
 import { QmForms } from './quality/qm-forms.js';
@@ -861,11 +861,13 @@ export function RecordingsSurface({
       tenantAlias={tenantAlias}
       appId="team-recordings"
     >
-      <TeamRecordings
-        api={api}
-        identityKey={identityKey}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
+      <TokensReady>
+        <TeamRecordings
+          api={api}
+          identityKey={identityKey}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      </TokensReady>
     </ConsoleShell>
   );
 }
