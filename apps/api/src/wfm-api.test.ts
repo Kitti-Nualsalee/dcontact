@@ -3,13 +3,21 @@ import test from 'node:test';
 import { WfmError, type WfmScheduling } from '@d-contact/wfm';
 import type { AuthenticatedGatewayRequest } from './gateway-auth.js';
 import { WfmController, wfmHttpError } from './wfm-api.js';
-import { resolveWfmScheduling } from './wfm-config.js';
+import { resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
 
 test('WFM_SCHEDULING is off unless it says on, and a misspelling stops the start', () => {
   assert.equal(resolveWfmScheduling({}), false);
   assert.equal(resolveWfmScheduling({ WFM_SCHEDULING: 'off' }), false);
   assert.equal(resolveWfmScheduling({ WFM_SCHEDULING: 'on' }), true);
   assert.throws(() => resolveWfmScheduling({ WFM_SCHEDULING: 'true' }));
+});
+
+test('#1202 WFM_RTA is off by default, needs scheduling on, and refuses a misspelling', () => {
+  assert.equal(resolveWfmRta({}), false);
+  assert.equal(resolveWfmRta({ WFM_SCHEDULING: 'on' }), false);
+  assert.equal(resolveWfmRta({ WFM_SCHEDULING: 'on', WFM_RTA: 'on' }), true);
+  assert.throws(() => resolveWfmRta({ WFM_RTA: 'on' }));
+  assert.throws(() => resolveWfmRta({ WFM_SCHEDULING: 'on', WFM_RTA: 'yes' }));
 });
 
 test('WFM errors map to a status with their code, field and violations', () => {
@@ -42,11 +50,13 @@ test('the actor is the verified identity of the request, never the body', async 
   } as unknown as WfmScheduling;
   const controller = new WfmController(wfm, {} as never, {} as never);
   const request = {
-    gatewayIdentity: { tenantId: 't-1', userId: 'u-1' },
-  } as AuthenticatedGatewayRequest;
+    gatewayIdentity: { tenantId: 't-1', userId: 'u-1', roles: ['admin', 'wfm_planner'] },
+  } as unknown as AuthenticatedGatewayRequest;
   await controller.myShifts(request);
   await controller.publish(request, 's-1', { expectedVersion: 2, tenantId: 't-2', userId: 'u-2' });
-  assert.deepEqual(seen[0], { tenantId: 't-1', userId: 'u-1' });
-  assert.deepEqual((seen[1] as unknown[])[0], { tenantId: 't-1', userId: 'u-1' });
+  // #1202 the token's realm roles travel along (a planner is a token role, not a `users.role`)
+  const actor = { tenantId: 't-1', userId: 'u-1', roles: ['admin', 'wfm_planner'] };
+  assert.deepEqual(seen[0], actor);
+  assert.deepEqual((seen[1] as unknown[])[0], actor);
   await assert.rejects(controller.myShifts({} as AuthenticatedGatewayRequest), { status: 403 });
 });

@@ -414,6 +414,20 @@ test('#1073 the WFM apps are in the menu by role (time off also for supervisors)
   assert.ok(enabled.filter((app) => wfmIds.includes(app.id)).every((app) => app.area === 'wfm'));
 });
 
+test('#1202 the live board needs both WFM switches and is for supervisors, admins and planners', () => {
+  const has = (apps: readonly { id: string }[]) => apps.some((app) => app.id === 'wfm-rta');
+  assert.equal(has(navigationApps(false, false, false, false, false, false, true)), false);
+  assert.equal(has(navigationApps(false, false, false, false, true, false, false)), false);
+  const enabled = navigationApps(false, false, false, false, true, false, true);
+  assert.equal(has(enabled), true);
+  const visibleTo = (roles: string[]) =>
+    ids(visibleApps({ roles, entitlements: FULL }, enabled)).filter((id) => id === 'wfm-rta');
+  assert.deepEqual(visibleTo(['admin']), ['wfm-rta']);
+  assert.deepEqual(visibleTo(['supervisor']), ['wfm-rta']);
+  assert.deepEqual(visibleTo(['wfm_planner']), ['wfm-rta']);
+  assert.deepEqual(visibleTo(['agent']), []);
+});
+
 test('#1086 preview campaigns are listed only when the deployment turns them on', () => {
   assert.equal(
     navigationApps(true, true, true, true, true).some((app) => app.id === 'outbound-preview'),

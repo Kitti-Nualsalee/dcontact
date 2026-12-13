@@ -57,6 +57,7 @@ export const CONSOLE_PAGE_VIEWS: ReadonlySet<string> = new Set([
   'wfm-schedules',
   'wfm-time-off',
   'wfm-adherence',
+  'wfm-rta',
   'wfm-setup',
   'outbound-preview',
   'preferences',

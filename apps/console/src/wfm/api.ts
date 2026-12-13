@@ -28,12 +28,52 @@ export interface Site {
   version: number;
 }
 
+/** #1202 how staffing counts an activity and how the board colours it */
+export const ACTIVITY_CATEGORIES = [
+  'PRODUCTIVE',
+  'NON_PRODUCTIVE',
+  'BREAK',
+  'MEAL',
+  'OUT_OF_OFFICE',
+  'EXCEPTION',
+] as const;
+export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number];
+
 export interface ActivityType {
   code: string;
   name: string;
   isPaid: boolean;
   isProductive: boolean;
   builtIn: boolean;
+  category: ActivityCategory;
+  color: string | null;
+  countsAdherence: boolean;
+  agentEditable: boolean;
+  payrollCode: string | null;
+  /** a built-in type has none */
+  version: number | null;
+}
+
+export interface ActivityTypeInput {
+  code: string;
+  name: string;
+  isPaid: boolean;
+  category: ActivityCategory;
+  color?: string;
+  countsAdherence: boolean;
+  agentEditable: boolean;
+  payrollCode?: string;
+}
+
+export interface ActivityTypePatch {
+  expectedVersion: number;
+  name?: string;
+  isPaid?: boolean;
+  category?: ActivityCategory;
+  color?: string;
+  countsAdherence?: boolean;
+  agentEditable?: boolean;
+  payrollCode?: string;
 }
 
 export interface ShiftSegment {
@@ -177,14 +217,169 @@ export interface AdherenceDay {
     endUtc: string;
     expectedActivity: string;
     actualState: string | null;
+    id: string;
+    status: ExceptionStatus;
+    reason: string | null;
   }[];
 }
 
 export interface AdherenceSettings {
   graceSec: number;
   exceptionMinSec: number;
+  alertSec: number;
+  goodPct: number;
+  fairPct: number;
+  dailyTargetPct: number;
   version: number | null;
   reasonMap: { reasonCode: string; activityCode: string }[];
+}
+
+export type AgentState = 'OFFLINE' | 'AVAILABLE' | 'RESERVED' | 'BUSY' | 'ACW' | 'BREAK';
+export type ExceptionStatus = 'OPEN' | 'EXCUSED' | 'CONFIRMED';
+
+/** #1202 planning groups (plan §5) */
+export type GroupMemberRole = 'PRIMARY' | 'SECONDARY';
+
+export interface PlanningGroupHours {
+  /** 0 = Sunday … 6 = Saturday */
+  weekday: number;
+  openLocal: string;
+  /** may be 24:00 */
+  closeLocal: string;
+}
+
+export interface PlanningGroup {
+  id: string;
+  siteId: string;
+  siteName: string;
+  timezone: string;
+  name: string;
+  color: string;
+  defaultShrinkagePct: number;
+  chatConcurrency: number;
+  isActive: boolean;
+  version: number;
+  queueIds: string[];
+  memberCount: number;
+  hours: PlanningGroupHours[];
+}
+
+export interface GroupMember {
+  id: string;
+  groupId: string;
+  userId: string;
+  userName: string;
+  teamId: string | null;
+  role: GroupMemberRole;
+  startDate: string;
+  endDate: string | null;
+}
+
+export interface PlanningGroupInput {
+  name: string;
+  color: string;
+  defaultShrinkagePct: number;
+  chatConcurrency: number;
+}
+
+/** #1202 the live board (plan §6.4) */
+export interface BoardRow {
+  userId: string;
+  userName: string;
+  teamId: string | null;
+  state: AgentState | null;
+  stateSince: string | null;
+  reasonCode: string | null;
+  scheduledActivity: string | null;
+  shift: { startUtc: string; endUtc: string; siteId: string; dateLocal: string } | null;
+  inAdherence: boolean;
+  outSince: string | null;
+  outSec: number;
+  scheduledSecToday: number;
+  adherentSecToday: number;
+  adherencePctToday: number | null;
+  computedAt: string;
+}
+
+export interface BoardSettings {
+  alertSec: number;
+  goodPct: number;
+  fairPct: number;
+  graceSec: number;
+}
+
+export interface BoardView {
+  rows: BoardRow[];
+  summary: {
+    total: number;
+    inAdherence: number;
+    outOfAdherence: number;
+    offSchedule: number;
+    byActivity: Record<string, number>;
+    byState: Record<string, number>;
+    openAlerts: number;
+  };
+  settings: BoardSettings;
+  computedAt: string | null;
+  serverTime: string;
+}
+
+export interface ExceptionView {
+  id: string;
+  userId: string;
+  userName: string;
+  siteId: string;
+  dateLocal: string;
+  startUtc: string;
+  endUtc: string;
+  expectedActivity: string;
+  actualState: string | null;
+  status: ExceptionStatus;
+  source: 'COMPUTED' | 'MANUAL';
+  reason: string | null;
+  decidedByUserId: string | null;
+  decidedByName: string | null;
+  decidedAt: string | null;
+}
+
+export interface TimelineView {
+  userId: string;
+  userName: string;
+  dateLocal: string;
+  timezone: string | null;
+  shifts: {
+    instanceId: string;
+    startUtc: string;
+    endUtc: string;
+    templateCode: string;
+    segments: { activity: string; startUtc: string; endUtc: string }[];
+  }[];
+  states: {
+    state: AgentState;
+    reasonCode: string | null;
+    startUtc: string;
+    endUtc: string | null;
+  }[];
+  exceptions: ExceptionView[];
+}
+
+export interface AlertView {
+  id: string;
+  userId: string;
+  userName: string;
+  outSince: string;
+  alertedAt: string;
+  expectedActivity: string;
+  actualState: string | null;
+  acknowledgedByUserId: string | null;
+  acknowledgedByName: string | null;
+  acknowledgedAt: string | null;
+}
+
+/** a queue or team of the tenant catalog, for the group editor and the board filter */
+export interface CatalogEntry {
+  id: string;
+  name: string;
 }
 
 export class WfmApiError extends Error {
@@ -222,7 +417,8 @@ export interface WfmApi {
     },
   ): Promise<Site>;
   activityTypes(): Promise<{ items: ActivityType[] }>;
-  createActivityType(input: Omit<ActivityType, 'builtIn'>): Promise<ActivityType>;
+  createActivityType(input: ActivityTypeInput): Promise<ActivityType>;
+  updateActivityType(code: string, input: ActivityTypePatch): Promise<ActivityType>;
   shiftTemplates(siteId: string): Promise<{ items: ShiftTemplate[] }>;
   createShiftTemplate(
     input: Omit<ShiftTemplate, 'id' | 'isActive' | 'version'>,
@@ -258,6 +454,46 @@ export interface WfmApi {
   saveAdherenceSettings(
     input: Omit<AdherenceSettings, 'version'> & { expectedVersion: number | null },
   ): Promise<AdherenceSettings>;
+  planningGroups(): Promise<{ items: PlanningGroup[] }>;
+  createPlanningGroup(input: PlanningGroupInput & { siteId: string }): Promise<PlanningGroup>;
+  updatePlanningGroup(
+    groupId: string,
+    input: Partial<PlanningGroupInput> & { expectedVersion: number; isActive?: boolean },
+  ): Promise<PlanningGroup>;
+  setGroupQueues(groupId: string, queueIds: string[]): Promise<PlanningGroup>;
+  setGroupHours(groupId: string, hours: PlanningGroupHours[]): Promise<PlanningGroup>;
+  groupMembers(groupId: string): Promise<{ items: GroupMember[] }>;
+  addGroupMember(
+    groupId: string,
+    input: { userId: string; role: GroupMemberRole; startDate?: string; endDate?: string },
+  ): Promise<GroupMember>;
+  endGroupMember(
+    groupId: string,
+    memberId: string,
+    endDate: string | null,
+  ): Promise<{ member: GroupMember | null }>;
+  /** queues and teams come from the tenant catalog; a caller without access to it gets an error */
+  catalogQueues(): Promise<CatalogEntry[]>;
+  catalogTeams(): Promise<CatalogEntry[]>;
+  rtaBoard(filter: { groupId?: string; teamId?: string }): Promise<BoardView>;
+  rtaTimeline(userId: string, date: string): Promise<TimelineView>;
+  rtaAlerts(open: boolean): Promise<{ items: AlertView[] }>;
+  acknowledgeAlert(alertId: string): Promise<AlertView>;
+  rtaExceptions(
+    from: string,
+    to: string,
+    status: ExceptionStatus | 'ALL',
+  ): Promise<{ items: ExceptionView[] }>;
+  createException(input: {
+    userId: string;
+    startUtc: string;
+    endUtc: string;
+    reason: string;
+  }): Promise<ExceptionView>;
+  decideException(
+    exceptionId: string,
+    input: { status: ExceptionStatus; reason?: string },
+  ): Promise<ExceptionView>;
 }
 
 export function createWfmApi(options: {
@@ -265,14 +501,16 @@ export function createWfmApi(options: {
   accessToken(): string | undefined;
 }): WfmApi {
   const root = `${options.baseUrl.replace(/\/$/, '')}/api/v1/wfm`;
+  const catalogRoot = `${options.baseUrl.replace(/\/$/, '')}/api/v1/tenant-voice`;
   async function call<T>(
     method: 'GET' | 'POST' | 'PUT' | 'PATCH',
     path: string,
     body?: unknown,
+    base: string = root,
   ): Promise<T> {
     const token = options.accessToken();
     if (!token) throw new WfmApiError(401);
-    const response = await fetch(`${root}${path}`, {
+    const response = await fetch(`${base}${path}`, {
       method,
       cache: 'no-store',
       headers: {
@@ -294,6 +532,23 @@ export function createWfmApi(options: {
     return (await response.json()) as T;
   }
   const id = (value: string) => encodeURIComponent(value);
+  /** every page of a tenant catalog list (the catalog pages by 20) */
+  async function catalog(kind: 'queues' | 'teams'): Promise<CatalogEntry[]> {
+    const entries: CatalogEntry[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 25; page += 1) {
+      const result: { items: CatalogEntry[]; nextCursor?: string | null } = await call(
+        'GET',
+        kind === 'queues' ? `/queues?limit=20${cursor ? `&cursor=${id(cursor)}` : ''}` : '/teams',
+        undefined,
+        catalogRoot,
+      );
+      entries.push(...result.items.map((item) => ({ id: item.id, name: item.name })));
+      cursor = result.nextCursor ?? null;
+      if (!cursor) break;
+    }
+    return entries;
+  }
   return {
     laborRuleSets: () => call('GET', '/labor-rule-sets'),
     createLaborRuleSet: (input) => call('POST', '/labor-rule-sets', input),
@@ -326,5 +581,37 @@ export function createWfmApi(options: {
     adherence: (from, to) => call('GET', `/adherence?from=${id(from)}&to=${id(to)}`),
     adherenceSettings: () => call('GET', '/adherence-settings'),
     saveAdherenceSettings: (input) => call('PUT', '/adherence-settings', input),
+    updateActivityType: (code, input) => call('PATCH', `/activity-types/${id(code)}`, input),
+    planningGroups: () => call('GET', '/planning-groups'),
+    createPlanningGroup: (input) => call('POST', '/planning-groups', input),
+    updatePlanningGroup: (groupId, input) =>
+      call('PATCH', `/planning-groups/${id(groupId)}`, input),
+    setGroupQueues: (groupId, queueIds) =>
+      call('PUT', `/planning-groups/${id(groupId)}/queues`, { queueIds }),
+    setGroupHours: (groupId, hours) =>
+      call('PUT', `/planning-groups/${id(groupId)}/hours`, { hours }),
+    groupMembers: (groupId) => call('GET', `/planning-groups/${id(groupId)}/members`),
+    addGroupMember: (groupId, input) =>
+      call('POST', `/planning-groups/${id(groupId)}/members`, input),
+    endGroupMember: (groupId, memberId, endDate) =>
+      call('POST', `/planning-groups/${id(groupId)}/members/${id(memberId)}/end`, { endDate }),
+    catalogQueues: () => catalog('queues'),
+    catalogTeams: () => catalog('teams'),
+    rtaBoard: ({ groupId, teamId }) => {
+      const query = [
+        groupId ? `groupId=${id(groupId)}` : '',
+        teamId ? `teamId=${id(teamId)}` : '',
+      ].filter(Boolean);
+      return call('GET', `/rta${query.length ? `?${query.join('&')}` : ''}`);
+    },
+    rtaTimeline: (userId, date) =>
+      call('GET', `/rta/users/${id(userId)}/timeline?date=${id(date)}`),
+    rtaAlerts: (open) => call('GET', `/rta/alerts?open=${open}`),
+    acknowledgeAlert: (alertId) => call('POST', `/rta/alerts/${id(alertId)}/acknowledge`, {}),
+    rtaExceptions: (from, to, status) =>
+      call('GET', `/rta/exceptions?from=${id(from)}&to=${id(to)}&status=${id(status)}`),
+    createException: (input) => call('POST', '/rta/exceptions', input),
+    decideException: (exceptionId, input) =>
+      call('POST', `/rta/exceptions/${id(exceptionId)}/decide`, input),
   };
 }

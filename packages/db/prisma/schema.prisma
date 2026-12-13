@@ -7581,10 +7581,135 @@ model WfmActivityType {
   name         String
   isPaid       Boolean  @map("is_paid")
   isProductive Boolean  @map("is_productive")
+  /// #1202 PRODUCTIVE, NON_PRODUCTIVE, BREAK, MEAL, OUT_OF_OFFICE or EXCEPTION
+  category        String  @default("NON_PRODUCTIVE")
+  color           String?
+  countsAdherence Boolean @default(true) @map("counts_adherence")
+  agentEditable   Boolean @default(false) @map("agent_editable")
+  payrollCode     String? @map("payroll_code")
+  version         Int     @default(1)
   createdAt    DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
 
   @@unique([tenantId, code], map: "wfm_activity_types_tenant_id_code_key")
   @@map("wfm_activity_types")
+}
+
+// ─────────────────────── WFM W3 (#1202): planning groups ───────────────────────
+// Agents in a group are interchangeable for staffing (ADR-008 item 8). The exclusion constraint that keeps one
+// PRIMARY group per agent at a time lives in the migration.
+
+model WfmPlanningGroup {
+  id                  String   @id @db.Uuid
+  tenantId            String   @map("tenant_id") @db.Uuid
+  siteId              String   @map("site_id") @db.Uuid
+  name                String
+  color               String
+  defaultShrinkagePct Int      @default(0) @map("default_shrinkage_pct")
+  chatConcurrency     Int      @default(1) @map("chat_concurrency")
+  isActive            Boolean  @default(true) @map("is_active")
+  version             Int      @default(1)
+  createdAt           DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@unique([tenantId, id], map: "wfm_planning_groups_tenant_id_id_key")
+  @@unique([tenantId, name], map: "wfm_planning_groups_tenant_id_name_key")
+  @@map("wfm_planning_groups")
+}
+
+/// A queue belongs to at most one planning group
+model WfmPlanningGroupQueue {
+  tenantId String @map("tenant_id") @db.Uuid
+  groupId  String @map("group_id") @db.Uuid
+  queueId  String @map("queue_id") @db.Uuid
+
+  @@id([tenantId, queueId])
+  @@index([tenantId, groupId], map: "wfm_planning_group_queues_group_idx")
+  @@map("wfm_planning_group_queues")
+}
+
+/// Membership over a period; `role` PRIMARY or SECONDARY, `endDate` null = open ended
+model WfmPlanningGroupMember {
+  id        String    @id @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  groupId   String    @map("group_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  role      String
+  startDate DateTime  @map("start_date") @db.Date
+  endDate   DateTime? @map("end_date") @db.Date
+  createdAt DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+
+  @@unique([tenantId, groupId, userId, startDate], map: "wfm_planning_group_members_once")
+  @@index([tenantId, userId, startDate], map: "wfm_planning_group_members_user_idx")
+  @@map("wfm_planning_group_members")
+}
+
+/// Opening hours per weekday (0 = Sunday) in the site's wall clock; no row = closed
+model WfmPlanningGroupHours {
+  tenantId   String @map("tenant_id") @db.Uuid
+  groupId    String @map("group_id") @db.Uuid
+  weekday    Int
+  openLocal  String @map("open_local")
+  closeLocal String @map("close_local")
+
+  @@id([tenantId, groupId, weekday])
+  @@map("wfm_planning_group_hours")
+}
+
+// ─────────────────────── WFM W3 (#1202): live board and publish history ───────────────────────
+
+/// One row per agent, rewritten by the WFM service every tick (Postgres, not Redis: ADR-008 appendix)
+model WfmRtaState {
+  tenantId          String    @map("tenant_id") @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  state             String?
+  stateSince        DateTime? @map("state_since") @db.Timestamptz
+  reasonCode        String?   @map("reason_code")
+  siteId            String?   @map("site_id") @db.Uuid
+  dateLocal         DateTime? @map("date_local") @db.Date
+  shiftStartUtc     DateTime? @map("shift_start_utc") @db.Timestamptz
+  shiftEndUtc       DateTime? @map("shift_end_utc") @db.Timestamptz
+  scheduledActivity String?   @map("scheduled_activity")
+  inAdherence       Boolean   @map("in_adherence")
+  outSince          DateTime? @map("out_since") @db.Timestamptz
+  scheduledSecToday Int       @default(0) @map("scheduled_sec_today")
+  adherentSecToday  Int       @default(0) @map("adherent_sec_today")
+  computedAt        DateTime  @default(dbgenerated("clock_timestamp()")) @map("computed_at") @db.Timestamptz
+
+  @@id([tenantId, userId])
+  @@index([tenantId, inAdherence, outSince], map: "wfm_rta_state_out_idx")
+  @@map("wfm_rta_state")
+}
+
+/// One alert per stretch out of adherence that passed alert_sec
+model WfmRtaAlert {
+  id                   String    @id @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  userId               String    @map("user_id") @db.Uuid
+  outSince             DateTime  @map("out_since") @db.Timestamptz
+  alertedAt            DateTime  @default(dbgenerated("clock_timestamp()")) @map("alerted_at") @db.Timestamptz
+  expectedActivity     String    @map("expected_activity")
+  actualState          String?   @map("actual_state")
+  acknowledgedByUserId String?   @map("acknowledged_by_user_id") @db.Uuid
+  acknowledgedAt       DateTime? @map("acknowledged_at") @db.Timestamptz
+
+  @@unique([tenantId, userId, outSince], map: "wfm_rta_alerts_once")
+  @@index([tenantId, acknowledgedAt, alertedAt(sort: Desc)], map: "wfm_rta_alerts_open_idx")
+  @@map("wfm_rta_alerts")
+}
+
+model WfmPublishHistory {
+  id                String   @id @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  scheduleId        String   @map("schedule_id") @db.Uuid
+  version           Int
+  publishedByUserId String   @map("published_by_user_id") @db.Uuid
+  publishedAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("published_at") @db.Timestamptz
+  shiftCount        Int      @map("shift_count")
+  changedCount      Int      @map("changed_count")
+
+  @@index([tenantId, scheduleId, publishedAt(sort: Desc)], map: "wfm_publish_history_schedule_idx")
+  @@map("wfm_publish_history")
 }
 
 model WfmShiftTemplate {
@@ -7722,6 +7847,11 @@ model WfmAdherenceSettings {
   tenantId        String   @id @map("tenant_id") @db.Uuid
   graceSec        Int      @map("grace_sec")
   exceptionMinSec Int      @map("exception_min_sec")
+  /// #1202 the board alerts after this long out of adherence; the colour thresholds every screen shows
+  alertSec       Int @default(600) @map("alert_sec")
+  goodPct        Int @default(90) @map("good_pct")
+  fairPct        Int @default(80) @map("fair_pct")
+  dailyTargetPct Int @default(90) @map("daily_target_pct")
   version         Int      @default(1)
   updatedAt       DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
 
@@ -7764,8 +7894,16 @@ model WfmAdherenceException {
   endUtc           DateTime @map("end_utc") @db.Timestamptz
   expectedActivity String   @map("expected_activity")
   actualState      String?  @map("actual_state")
+  /// #1202 OPEN, EXCUSED (not out of adherence anywhere) or CONFIRMED; COMPUTED by the service or MANUAL
+  status          String    @default("OPEN")
+  source          String    @default("COMPUTED")
+  reason          String?
+  decidedByUserId String?   @map("decided_by_user_id") @db.Uuid
+  decidedAt       DateTime? @map("decided_at") @db.Timestamptz
 
+  @@unique([tenantId, userId, startUtc], map: "wfm_adherence_exceptions_start_key")
   @@index([tenantId, userId, dateLocal, startUtc], map: "wfm_adherence_exceptions_day_idx")
+  @@index([tenantId, status, dateLocal], map: "wfm_adherence_exceptions_status_idx")
   @@map("wfm_adherence_exceptions")
 }
 
