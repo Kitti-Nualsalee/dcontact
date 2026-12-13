@@ -21,6 +21,7 @@
     "test:customer-activity:oidc": "playwright test --config playwright.customer-activity.config.ts"
   },
   "dependencies": {
+    "@d-contact/agent-pages": "workspace:*",
     "@d-contact/dphone-embed": "workspace:*",
     "@d-contact/i18n": "workspace:*",
     "@d-contact/shared": "workspace:^",

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isHistorySummary } from './agent-history/api.js';
+import { isHistorySummary } from './api.js';
 import {
   NO_DISPOSITION,
   dispositionCount,
@@ -9,7 +9,7 @@ import {
   formatTalk,
   listQuery,
   periodFrom,
-} from './agent-history/model.js';
+} from './model.js';
 
 test('period from the URL uses a supported value, otherwise 7 days', () => {
   assert.equal(periodFrom('today'), 'today');

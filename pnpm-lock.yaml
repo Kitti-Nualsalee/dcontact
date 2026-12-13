@@ -163,6 +163,9 @@ importers:
 
   apps/console:
     dependencies:
+      '@d-contact/agent-pages':
+        specifier: workspace:*
+        version: link:../../packages/agent-pages
       '@d-contact/dphone-embed':
         specifier: workspace:*
         version: link:../../packages/dphone-embed
@@ -750,6 +753,9 @@ importers:
 
   apps/workspace:
     dependencies:
+      '@d-contact/agent-pages':
+        specifier: workspace:*
+        version: link:../../packages/agent-pages
       '@d-contact/dphone-embed':
         specifier: workspace:*
         version: link:../../packages/dphone-embed
@@ -814,6 +820,42 @@ importers:
       vite:
         specifier: 6.4.3
         version: 6.4.3(@types/node@20.19.43)(tsx@4.23.1)
+
+  packages/agent-pages:
+    devDependencies:
+      '@d-contact/i18n':
+        specifier: workspace:*
+        version: link:../i18n
+      '@d-contact/ui-react':
+        specifier: workspace:*
+        version: link:../ui-react
+      '@types/node':
+        specifier: ^20.14.0
+        version: 20.19.43
+      '@types/react':
+        specifier: 19.2.18
+        version: 19.2.18
+      '@types/react-dom':
+        specifier: 19.2.7
+        version: 19.2.7(@types/react@19.2.18)
+      i18next:
+        specifier: 26.4.2
+        version: 26.4.2(typescript@5.9.3)
+      react:
+        specifier: 19.2.8
+        version: 19.2.8
+      react-dom:
+        specifier: 19.2.8
+        version: 19.2.8(react@19.2.8)
+      react-i18next:
+        specifier: 17.0.15
+        version: 17.0.15(i18next@26.4.2(typescript@5.9.3))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(typescript@5.9.3)
+      tsx:
+        specifier: ^4.23.1
+        version: 4.23.1
+      typescript:
+        specifier: ^5.5.4
+        version: 5.9.3
 
   packages/contact-points:
     dependencies:

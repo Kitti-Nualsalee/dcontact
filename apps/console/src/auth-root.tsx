@@ -22,8 +22,8 @@ import { Button, shellUserFromClaims } from '@d-contact/ui-react';
 import { SessionLocaleProvider, useTranslation } from '@d-contact/i18n/react';
 import { appI18n } from './i18n/index.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
-import { AgentHistory } from './agent-history/agent-history.js';
-import { createAgentHistoryApi } from './agent-history/api.js';
+import { AgentHistory, createAgentHistoryApi } from '@d-contact/agent-pages';
+import { useShellTokens } from './shell/tokens.js';
 import { CasesPage } from './cases/cases-page.js';
 import { OversightCasePage } from './cases/oversight-page.js';
 import { createTeamRecordingsApi } from './team-recordings/api.js';
@@ -476,13 +476,20 @@ export function HistorySurface({
       tenantAlias={tenantAlias}
       appId="agent-history"
     >
-      <AgentHistory
-        api={api}
-        identityKey={identityKey}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
+      <TokensReady>
+        <AgentHistory
+          api={api}
+          identityKey={identityKey}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      </TokensReady>
     </ConsoleShell>
   );
+}
+
+/** #1184 U4: a page from `@d-contact/agent-pages` waits for the shell tokens, as the Console's own pages do */
+function TokensReady({ children }: { children: ReactNode }) {
+  return useShellTokens() ? children : null;
 }
 
 export function CasesSurface({

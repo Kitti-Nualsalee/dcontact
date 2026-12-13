@@ -6,7 +6,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import { Button, ChatTranscript } from '@d-contact/ui-react';
-import { HISTORY_CHANNELS, type HistoryChannel } from '../agent-history/model.js';
+import { HISTORY_CHANNELS, type HistoryChannel } from './model.js';
 import { toTranscriptMessages, writtenCount } from './transcript.js';
 import type { TranscriptState } from './use-transcript.js';
 import './chat-history.css';
