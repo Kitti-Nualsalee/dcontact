@@ -25,6 +25,8 @@ export interface ViewMessage extends ChatMessage {
 
 export interface ChatView {
   phase: ChatPhase;
+  /** #1201 the tenant's automated flow is answering, not an Agent */
+  automated: boolean;
   endReason: string | null;
   tenantName: string;
   greeting: { th: string; en: string };
@@ -69,6 +71,7 @@ const NOTICE: Record<string, ChatNotice> = {
 export class ChatController {
   private view: ChatView = {
     phase: 'loading',
+    automated: false,
     endReason: null,
     tenantName: '',
     greeting: { th: '', en: '' },
@@ -170,6 +173,7 @@ export class ChatController {
     this.version = state.version;
     this.set({
       phase: PHASE[state.status],
+      automated: state.status === 'BOT',
       endReason: state.endReason,
       messages,
       reconnecting: false,

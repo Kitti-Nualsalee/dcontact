@@ -247,7 +247,12 @@ test('#1201 a chat in the flow is a conversation, and a tapped choice sends its 
   });
   await h.settle();
   assert.equal(h.controller.current().phase, 'active');
+  assert.equal(h.controller.current().automated, true);
   await h.controller.send('Billing', 'billing');
   assert.ok(h.calls.includes('send:Billing#billing'));
+  // handed to a queue: the visitor now waits for a person
+  h.push({ status: 'WAITING' });
+  await h.settle();
+  assert.equal(h.controller.current().automated, false);
   h.controller.dispose();
 });

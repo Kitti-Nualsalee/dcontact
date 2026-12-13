@@ -205,7 +205,7 @@ function start(root: HTMLElement) {
   const sheetTitle = el('strong', 'dcw-sheet-title', t('endTitle'));
   sheetTitle.id = 'dcw-end-title';
   sheetCard.setAttribute('aria-labelledby', sheetTitle.id);
-  const sheetBody = el('p', 'dcw-sheet-body', t('endBody'));
+  const sheetBody = el('p', 'dcw-sheet-body', '');
   const confirmEnd = el('button', 'dcw-primary', t('endConfirm'));
   confirmEnd.type = 'button';
   const cancelEnd = el('button', 'dcw-secondary', t('endCancel'));
@@ -365,7 +365,9 @@ function start(root: HTMLElement) {
       : view.phase === 'waiting'
         ? 'waiting'
         : view.phase === 'active'
-          ? 'chatting'
+          ? view.automated
+            ? 'automated'
+            : 'chatting'
           : view.phase === 'ended' || view.phase === 'unavailable'
             ? 'ended'
             : view.phase === 'offline'
@@ -374,6 +376,7 @@ function start(root: HTMLElement) {
                 ? 'loading'
                 : 'ready';
     status.textContent = t(`status.${statusKey}`);
+    sheetBody.textContent = t(view.automated ? 'endBodyAutomated' : 'endBody');
     endButton.hidden = !['waiting', 'active'].includes(view.phase);
     if (endButton.hidden) sheet.hidden = true;
 
