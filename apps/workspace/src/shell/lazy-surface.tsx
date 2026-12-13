@@ -83,7 +83,7 @@ export function LazySurface<P extends object>({
     <LoadBoundary
       fallback={(error) => (
         <div className="aw-lazy-surface aw-lazy-surface-failed" role="alert">
-          <p className="aw-lazy-surface-title">{t('shellV3.page.failed')}</p>
+          <h1>{t('shellV3.page.failed')}</h1>
           <p>
             {error instanceof PageLoadError
               ? workInHand

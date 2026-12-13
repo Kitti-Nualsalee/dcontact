@@ -712,7 +712,7 @@ test('#1184 U4.1 v3: a new build shows a reload strip when no work is in hand', 
   await page.goto('/?authHarness=1&tenant=demo');
   await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
-  const strip = page.getByRole('region', { name: th('workspace:shellV3.newVersion.title') });
+  const strip = page.getByRole('status', { name: th('workspace:shellV3.newVersion.title') });
   await expect(strip).toHaveCount(0);
 
   await page.clock.fastForward(61_000);
@@ -761,7 +761,7 @@ test('#1184 U4.1 v3: the reload strip waits while a call is in hand', async ({ p
     0,
   );
   await expect(
-    page.getByRole('region', { name: th('workspace:shellV3.newVersion.title') }),
+    page.getByRole('status', { name: th('workspace:shellV3.newVersion.title') }),
   ).toHaveCount(0);
 });
 
@@ -914,6 +914,13 @@ test('#1184 U4.2 v3: during a call my history shows the way back to the call', a
   await expect(page.getByRole('heading', { name: th('history:title'), level: 1 })).toBeVisible();
   const strip = page.getByRole('region', { name: th('workspace:shellV3.workInHand') });
   await expect(strip).toBeVisible();
+  // the strip sits outside the scrolling content: a long page never scrolls the way back off screen
+  expect(await strip.evaluate((el) => el.closest('main') === null)).toBe(true);
+  await page.locator('main').evaluate((main) => {
+    main.append(Object.assign(document.createElement('div'), { style: 'height: 3000px' }));
+    main.scrollTop = 2000;
+  });
+  await expect(strip).toBeInViewport();
   await strip.getByRole('button', { name: th('workspace:shellV3.backToWork') }).click();
   await expect(page).toHaveURL(/#\/work$/);
   await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
@@ -1020,6 +1027,7 @@ async function mockCases(page: Page) {
 test('#1184 U4.3 v3: team cases open in the Workspace, a case has its own route and its history link stays in the tab', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await mockApis(page, { shellV2: false, shellV3: true });
   const results = await mockCases(page);
   await page.goto('/?authHarness=1&tenant=demo');
@@ -1032,6 +1040,10 @@ test('#1184 U4.3 v3: team cases open in the Workspace, a case has its own route 
     .click();
   await expect(page).toHaveURL(/#\/work\/team-cases$/);
   await expect(page.getByRole('heading', { name: th('cases:title'), level: 1 })).toBeVisible();
+  // at 1280 with the menu open the row action stays on screen (no hidden horizontal scroll)
+  await expect(
+    page.getByRole('button', { name: th('cases:openItem', { subject: CASE_SUBJECT }) }),
+  ).toBeInViewport({ ratio: 1 });
 
   await page.getByRole('link', { name: CASE_SUBJECT }).click();
   await expect(page).toHaveURL(new RegExp(`#/work/team-cases/${CASE_ID}$`));

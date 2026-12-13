@@ -31,6 +31,11 @@ export interface AppShellProps {
   /** Console has a sub-menu panel; Workspace does not (D1.2) */
   subNav?: ReactNode;
   topBar: ReactNode;
+  /**
+   * a strip that must stay in view above the content (the way back to a live call, a new version): it sits
+   * outside the scrolling main area, so scrolling a long page never takes it off screen
+   */
+  banner?: ReactNode;
   children: ReactNode;
 }
 
@@ -38,7 +43,7 @@ export interface AppShellProps {
  * shared frame of Console/Workspace: rail | (SubNav) | top bar + content
  * has a skip link to the content because the rail + SubNav have dozens of links before the main content
  */
-export function AppShell({ rail, subNav, topBar, children }: AppShellProps) {
+export function AppShell({ rail, subNav, topBar, banner, children }: AppShellProps) {
   const t = useUiText();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -181,6 +186,7 @@ export function AppShell({ rail, subNav, topBar, children }: AppShellProps) {
           </button>
           {topBar}
         </div>
+        {banner}
         <main id="dc-main" className={styles.main} tabIndex={-1}>
           <InShellContext.Provider value={true}>{children}</InShellContext.Provider>
         </main>

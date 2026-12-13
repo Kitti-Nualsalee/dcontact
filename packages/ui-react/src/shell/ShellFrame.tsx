@@ -103,8 +103,8 @@ export function ShellFrame(props: ShellFrameProps) {
           {props.user ? <UserMenu {...props.user} /> : null}
         </TopBar>
       }
+      banner={props.liveStrip}
     >
-      {props.liveStrip}
       {props.breadcrumbPlacement === 'content' ? (
         <>
           <Breadcrumb items={props.breadcrumb} placement="content" />
