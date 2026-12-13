@@ -1159,3 +1159,129 @@ test('#1184 U4.4 v3: my quality scores open inside the Workspace during a shift'
   await expect(liveWork).toBeHidden();
   await expect(page.getByRole('main')).toHaveCount(1);
 });
+
+/** #1185 U5: the team menu also offers the Supervisor's pages */
+async function mockTeamPages(page: Page, appIds: readonly (readonly [string, string, string])[]) {
+  await page.route('**/api/v1/me/navigation', (route) => {
+    const body = navigation({ shellV2: false, shellV3: true });
+    for (const [id, labelKey, path] of appIds)
+      body.apps.push({ id, groupId: 'live', labelKey, hostApp: 'console', path });
+    body.workspaceRail[2] = {
+      id: 'team',
+      labelKey: 'navigation.rail.team',
+      items: [{ appId: 'supervisor-workspace' }, ...appIds.map(([appId]) => ({ appId }))],
+    };
+    return route.fulfill({ status: 200, json: body });
+  });
+}
+
+const teamMenu = (page: Page) =>
+  page.getByRole('navigation', { name: thRegExp('common:navigation.rail.team') });
+
+const RECORDING = '0b7f8f0e-6a4f-4a7e-9a3e-0f5d6f2a9c11';
+const PLAYBACK = '6f1e2d3c-4b5a-4978-8a6b-7c8d9e0f1a2b';
+
+/** a 2-second 8 kHz mono WAV of silence for every chunk */
+function silentWav(frameCount: number): Buffer {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'latin1');
+  header.writeUInt32LE(36 + frameCount * 2, 4);
+  header.write('WAVEfmt ', 8, 'latin1');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(8000, 24);
+  header.writeUInt32LE(16000, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'latin1');
+  header.writeUInt32LE(frameCount * 2, 40);
+  return Buffer.concat([header, Buffer.alloc(frameCount * 2)]);
+}
+
+test('#1185 U5.1 v3: a Supervisor listens to the team recordings in the Workspace, the live team view stays mounted', async ({
+  page,
+}) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await mockTeamPages(page, [
+    ['team-recordings', 'navigation.apps.teamRecordings', '/?view=team-recordings'],
+  ]);
+  const chunks: string[] = [];
+  await page.route('**/api/v1/recordings/**', (route) => {
+    const path = new URL(route.request().url()).pathname.replace('/api/v1/recordings', '');
+    if (path === '/history')
+      return route.fulfill({
+        json: {
+          asOf: '2026-12-13T00:00:00.000Z',
+          items: [
+            {
+              recordingId: RECORDING,
+              interactionId: RECORDING,
+              status: 'READY',
+              startedAt: '2026-12-12T03:00:00.000Z',
+              endedAt: '2026-12-12T03:00:04.000Z',
+              durationSec: 4,
+              channelLayout: 'STEREO',
+              queueName: 'Support',
+              agentName: 'Somying Jaidee',
+              capabilities: { play: true },
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+    if (path === `/${RECORDING}/playback-sessions`)
+      return route.fulfill({
+        status: 201,
+        json: {
+          sessionId: PLAYBACK,
+          expiresAt: '2026-12-13T00:05:00.000Z',
+          transport: 'API_CHUNKS',
+          format: {
+            sampleRate: 8000,
+            channels: 1,
+            bitsPerSample: 16,
+            totalFrames: 32000,
+            maxChunkFrames: 16000,
+          },
+        },
+      });
+    if (path === `/${RECORDING}/playback-sessions/${PLAYBACK}/chunks`) {
+      const body = route.request().postDataJSON() as { frameCount: number };
+      chunks.push(route.request().url());
+      return route.fulfill({ contentType: 'audio/wav', body: silentWav(body.frameCount) });
+    }
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto('/?authHarness=1&tenant=demo&view=supervisor#/team/live');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  const liveTeam = page.getByRole('heading', { name: th('supervisor:heading.title'), level: 1 });
+  await expect(liveTeam).toBeVisible();
+  const handle = await liveTeam.elementHandle();
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+
+  await teamMenu(page)
+    .getByRole('link', { name: thRegExp('common:navigation.apps.teamRecordings') })
+    .click();
+  await expect(page).toHaveURL(/view=supervisor#\/team\/team-recordings$/);
+  await expect(page.getByRole('heading', { name: th('recordings:title'), level: 1 })).toBeVisible();
+  await expect(liveTeam).toBeHidden();
+  await expect(page.getByRole('main')).toHaveCount(1);
+  await expect(
+    teamMenu(page).getByRole('link', { name: thRegExp('common:navigation.apps.teamRecordings') }),
+  ).toHaveAttribute('aria-current', 'page');
+
+  await page
+    .getByRole('grid', { name: th('recordings:list') })
+    .getByRole('button', { name: new RegExp(`^${th('recordings:listen')}`) })
+    .click();
+  const player = page.getByRole('region', { name: /Somying Jaidee/ });
+  await player.getByRole('button', { name: th('recordings:player.play'), exact: true }).click();
+  await expect.poll(() => chunks.length).toBeGreaterThan(0);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/team\/live$/);
+  await expect(liveTeam).toBeVisible();
+  expect(await handle!.evaluate((element) => element.isConnected)).toBe(true);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+});

@@ -30,9 +30,22 @@ export const SHIFT_PAGES = {
   'agent-history': () => import('./agent-history-page.js'),
   'team-cases': () => import('./team-cases-page.js'),
   'my-quality': () => import('./my-quality-page.js'),
+  'team-recordings': () => import('./team-recordings-page.js'),
 } as const satisfies Record<string, Loader>;
 
 export type ShiftPageId = keyof typeof SHIFT_PAGES;
+
+/**
+ * #1185 U5: the Supervisor's pages open under the team button (`?view=supervisor#/team/<id>`), over the live team
+ * view, which stays mounted and keeps updating; every other page is the Agent's (`#/work/<id>`)
+ */
+const TEAM_PAGES: ReadonlySet<ShiftPageId> = new Set<ShiftPageId>(['team-recordings']);
+
+export type ShiftArea = 'work' | 'team';
+
+export function shiftAreaOf(id: ShiftPageId): ShiftArea {
+  return TEAM_PAGES.has(id) ? 'team' : 'work';
+}
 
 export function isShiftPage(id: string | undefined): id is ShiftPageId {
   return id !== undefined && Object.prototype.hasOwnProperty.call(SHIFT_PAGES, id);
