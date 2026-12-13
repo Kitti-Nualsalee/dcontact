@@ -145,7 +145,9 @@ test('an operator puts a tenant on the edge, adds a provider trunk and a Phone n
   await page.locator('.editor').getByLabel(copy.tenants.maxChannels).fill('35');
   await page.locator('.editor').getByLabel(copy.reason).fill('onboard demo');
   await page.getByRole('button', { name: copy.save }).click();
-  await expect(page.getByText(copy.tenants.saved).last()).toBeVisible();
+  await expect(
+    page.getByText(copy.tenants.saved.replace('{{name}}', 'Demo Contact')).last(),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: copy.tenants.add })).toBeFocused();
 
   // the form refuses a trunk without its fields, and focuses the first wrong one
