@@ -36,8 +36,7 @@ import { createCg5ConsoleApi } from './cg5-console-api.js';
 import { parseGovernanceLocation, type GovernanceViewer } from './governance-model.js';
 import { PreferenceCenter } from './preference-center.js';
 import { createJourneyAuthoringApi } from './journey-authoring/api.js';
-import { harnessFlowApi, installFlowsHarnessNavigation } from './flows/e2e-flows-api.js';
-import { FlowsPage } from './flows/flows-page.js';
+import { LazyFlowsHarness } from './flows/lazy.js';
 import { createUatApi } from './journey-authoring/uat-api.js';
 import { resolveConsoleView } from './auth-session.js';
 import { JourneyAuthoringConsole } from './journey-authoring/journey-authoring.js';
@@ -447,10 +446,9 @@ function ConsoleE2eRoot() {
   }
   if (view === 'flows') {
     // #1201: the Flow Designer on an in-memory API — `viewer=SUPERVISOR` shows the read-only screens
-    installFlowsHarnessNavigation();
     return (
-      <FlowsPage
-        api={harnessFlowApi(url.searchParams.get('viewer') !== 'SUPERVISOR')}
+      <LazyFlowsHarness
+        canEdit={url.searchParams.get('viewer') !== 'SUPERVISOR'}
         shell={{
           ...e2eShellUser(url.searchParams.get('tenant') ?? undefined),
           apiBaseUrl:

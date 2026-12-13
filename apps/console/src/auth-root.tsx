@@ -46,7 +46,7 @@ import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createChatSettingsApi } from './customer-channels/api.js';
 import { CustomerChannelsPage } from './customer-channels/customer-channels-page.js';
 import { createFlowApi } from './flows/api.js';
-import { FlowsPage } from './flows/flows-page.js';
+import { LazyFlowsPage } from './flows/lazy.js';
 import { createChannelTypes } from './customer-channels/registry.js';
 import { createAccountApi, createAccountPolicyApi } from './account/api.js';
 import { AccountPage, AccountPolicyPage } from './account/account.js';
@@ -1064,7 +1064,7 @@ function FlowsSurface({ apiBaseUrl, tenantAlias }: { apiBaseUrl: string; tenantA
   if (auth.error || !auth.isAuthenticated || !accessToken)
     return <SignInRequired surface="flows" auth={auth} />;
   return (
-    <FlowsPage
+    <LazyFlowsPage
       api={api}
       shell={{
         ...shellUserProps(auth, tenantAlias),
