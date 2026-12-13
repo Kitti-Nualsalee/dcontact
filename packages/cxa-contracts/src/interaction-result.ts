@@ -61,6 +61,8 @@ export type InteractionOutcomePayloadV1 =
     })
   | (InteractionOutcomeCommonV1 & {
       outcomeType: 'INTERACTION_DISPOSITION_RECORDED';
+      /** #AM3: the tenant disposition behind `outcomeCode` (its outcome kind); absent on legacy results */
+      dispositionCode?: string;
     })
   | (InteractionOutcomeCommonV1 & {
       outcomeType: 'FEEDBACK_DETRACTOR_RECORDED';
@@ -443,7 +445,7 @@ export function validateInteractionOutcomePayload(value: unknown): InteractionOu
       'outcomeCode',
       'effectiveAt',
     ],
-    ['contactId', 'supersedesVersion'],
+    ['contactId', 'supersedesVersion', 'dispositionCode'],
   );
   contractVersion(candidate.contractVersion);
   if (!OUTCOME_TYPES.has(String(candidate.outcomeType)))
@@ -460,6 +462,11 @@ export function validateInteractionOutcomePayload(value: unknown): InteractionOu
     fail('payload.outcomeCode', 'is not in the outcomeType allowlist');
   }
   timestamp(candidate.effectiveAt, 'payload.effectiveAt');
+  if (candidate.dispositionCode !== undefined) {
+    if (candidate.outcomeType !== 'INTERACTION_DISPOSITION_RECORDED')
+      fail('payload.dispositionCode', 'is only carried by INTERACTION_DISPOSITION_RECORDED');
+    stableCode(candidate.dispositionCode, 'payload.dispositionCode');
+  }
   if (candidate.supersedesVersion !== undefined) {
     positiveVersion(candidate.supersedesVersion, 'payload.supersedesVersion');
     if ((candidate.supersedesVersion as number) >= (candidate.outcomeVersion as number)) {

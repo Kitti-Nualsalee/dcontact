@@ -25,6 +25,7 @@ import {
   workFilterSql,
   channelFrom,
   type WorkChannel,
+  dispositionSnapshot,
 } from './agent-work-metrics.js';
 import { readWorkTranscript } from './work-transcript.js';
 
@@ -194,6 +195,9 @@ export async function readTeamHistory(
         answered_at: Date | null;
         ended_at: Date | null;
         disposition: string | null;
+        disposition_code: string | null;
+        disposition_name_th: string | null;
+        disposition_name_en: string | null;
         recorded_at: Date;
         recorded_at_source: 'SERVER_COMMIT' | 'LEGACY_EVENT' | 'LEGACY_FALLBACK';
         legacy: boolean;
@@ -216,6 +220,7 @@ export async function readTeamHistory(
       endedAt: row.ended_at?.toISOString() ?? null,
       talkSeconds: talkSecondsOf(row.answered_at, row.ended_at),
       disposition: row.disposition,
+      ...dispositionSnapshot(row),
       recordedAt: row.recorded_at.toISOString(),
       recordedAtSource: row.recorded_at_source,
       legacy: row.legacy,
@@ -357,6 +362,9 @@ export async function readTeamHistoryItem(
         answered_at: Date | null;
         ended_at: Date | null;
         disposition: string | null;
+        disposition_code: string | null;
+        disposition_name_th: string | null;
+        disposition_name_en: string | null;
         note: string | null;
         recorded_at: Date;
         recorded_at_source: 'SERVER_COMMIT' | 'LEGACY_EVENT' | 'LEGACY_FALLBACK';
@@ -383,6 +391,7 @@ export async function readTeamHistoryItem(
       endedAt: row.ended_at?.toISOString() ?? null,
       talkSeconds: talkSecondsOf(row.answered_at, row.ended_at),
       disposition: row.disposition,
+      ...dispositionSnapshot(row),
       note: row.note,
       recordedAt: row.recorded_at.toISOString(),
       recordedAtSource: row.recorded_at_source,
