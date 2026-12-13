@@ -179,6 +179,12 @@ set_env_value() { # set_env_value <name> <value>
   rm -f "$tmp"
 }
 
+valid_ipv4_cidr() {
+  local ip="${1%/*}" prefix="${1#*/}" octet
+  [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] && ((10#$prefix <= 32)) || return 1
+  for octet in ${ip//./ }; do ((10#$octet <= 255)) || return 1; done
+}
+
 profile_enabled() { # profile_enabled <name>: the compose profile is listed in COMPOSE_PROFILES of solo.env
   grep -E '^COMPOSE_PROFILES=' "$SOLO_ENV" | tail -n 1 | cut -d= -f2- | tr ',' '\n' | grep -qx "$1"
 }
@@ -424,7 +430,7 @@ cmd_voice() {
   # #1194 who may open the Platform Console on :8443 (space separated); default the office LAN and the VPN
   cidrs="$(env_value SOLO_PLATFORM_ALLOWED_CIDRS)"
   for cidr in ${cidrs:-192.168.31.0/24 192.168.253.0/24}; do
-    [[ "$cidr" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] || fail "SOLO_PLATFORM_ALLOWED_CIDRS has a value that is not IPv4/prefix"
+    valid_ipv4_cidr "$cidr" || fail "SOLO_PLATFORM_ALLOWED_CIDRS has a value that is not IPv4/prefix: $cidr"
     allow+="    allow $cidr;\\n"
   done
   sed -e "s#__SOLO_PLATFORM_ALLOW__#${allow%\\n}#" \
@@ -445,6 +451,9 @@ cmd_voice() {
     fi; chmod 644 tls/server.crt; chmod 640 tls/server.key; sudo chgrp 101 tls/server.key"
   export_recordings
   # nginx.conf is extracted as a new file (new inode): the running container keeps the old one and compose does not recreate it
+  # a bad nginx.conf would take down 443 and /sip-ws too: test it before the running nginx is replaced
+  remote "$VOICE_IP" "cd $REMOTE_ROOT/voice && docker compose run --rm --no-deps --entrypoint nginx nginx -t -q" ||
+    fail "the new nginx.conf does not pass nginx -t; the running nginx was left as it is"
   remote "$VOICE_IP" "cd $REMOTE_ROOT/voice && docker compose up -d && docker compose up -d --force-recreate --no-deps nginx && sleep 15 && docker compose ps --format 'table {{.Service}}\t{{.Status}}'"
   # Telephony connects to ESL once at start and does not retry, so restart it after FreeSWITCH is up
   remote "$APP_IP" "docker restart dcontact-solo-telephony-1 >/dev/null"
@@ -537,7 +546,8 @@ cmd_sim_softphones() {
   log "Auto-answer softphones ${SIM_SOFTPHONES[*]}: control on 127.0.0.1:4504/4505 of $DATA_IP, audio in /var/lib/baresip-sim/<number>/last-call.wav"
 }
 
-# #1194: a platform operator for the Platform Console. The temporary password goes to solo.env (never printed);
+# #1194: a platform operator for the Platform Console. The temporary password goes to platform-operators.env next to
+# solo.env (never printed); a line stays marked "pending" until Keycloak confirms the user was created.
 # Keycloak asks for a new password and a TOTP app at the first login. The subject joins the write allowlist
 cmd_platform_operator() {
   load_hosts
@@ -548,8 +558,9 @@ cmd_platform_operator() {
   password="$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)"
   # kept apart from solo.env (which every app service and the data VM receive); written before the remote call,
   # so the password is not lost when the connection drops after Keycloak created the user
-  local passwords="${SOLO_ENV%/*}/platform-operators.env"
-  ( umask 077; printf '%s=%s\n' "$username" "$password" >>"$passwords" )
+  local passwords
+  passwords="$(dirname "$SOLO_ENV")/platform-operators.env"
+  ( umask 077; printf '%s=%s # pending\n' "$username" "$password" >>"$passwords" )
   result="$(printf '%s' "$password" | remote "$APP_IP" "cd $REMOTE_ROOT/app && docker run --rm -i --network dcontact-solo_default \
     -e KEYCLOAK_ADMIN_URL=http://keycloak:8080/auth \
     -e KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=\"\$(sed -n 's/^KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=//p' solo.env)\" \
@@ -557,7 +568,9 @@ cmd_platform_operator() {
     -e PLATFORM_UAT_OPERATOR_USERNAME=$username -e PLATFORM_UAT_OPERATOR_EMAIL=$email \
     dcontact-solo/ops:$IMAGE_TAG node scripts/platform-uat-create-operator.mjs")"
   subject="$(printf '%s' "$result" | sed -n 's/.*"subject":"\([0-9a-f-]\{36\}\)".*/\1/p')"
-  [[ -n "$subject" ]] || fail "the operator was not created"
+  [[ -n "$subject" ]] || fail "the operator was not created (its line in $passwords stays marked pending)"
+  ( umask 077; awk -v line="$username=$password # pending" -v done="$username=$password" \
+      '$0 == line { print done; next } { print }' "$passwords" >"$passwords.tmp" && mv "$passwords.tmp" "$passwords" )
   allowlist="$(env_value SOLO_PLATFORM_OPERATOR_ALLOWLIST)"
   set_env_value SOLO_PLATFORM_OPERATOR_ALLOWLIST "${allowlist:+$allowlist,}$subject"
   scp -q "${SSH_OPTS[@]}" "$SOLO_ENV" "$SSH_USER@$APP_IP:$REMOTE_ROOT/app/solo.env"

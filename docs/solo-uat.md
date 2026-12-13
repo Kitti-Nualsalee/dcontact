@@ -410,6 +410,7 @@ Platform API และ Platform Console อยู่หลัง compose profile
    - รหัสชั่วคราวอยู่ใน `platform-operators.env` ข้าง `solo.env` (mode 600, ไม่ส่งไปเครื่องไหน)
    - ครั้งแรกที่เข้า Keycloak บังคับเปลี่ยนรหัสและตั้งแอป TOTP ถ้าหน้า Console ขึ้นว่าต้องใช้ OTP ให้ออกจากระบบแล้วเข้าใหม่ด้วยรหัส OTP
    - subject ของผู้ใช้ถูกเพิ่มใน `SOLO_PLATFORM_OPERATOR_ALLOWLIST` จึงแก้ไขได้ ผู้ที่มี role แต่ไม่อยู่ในรายการอ่านอย่างเดียว
+   - บรรทัดที่ลงท้าย `# pending` คือรหัสที่ Keycloak ยังไม่ยืนยันว่าสร้างผู้ใช้สำเร็จ (ใช้ไม่ได้ถ้าชื่อนั้นมีอยู่แล้ว)
    - ถ้าคำสั่งล้มหลังสร้างผู้ใช้แล้ว รหัสยังอยู่ในไฟล์ ลบผู้ใช้ใน Keycloak admin (SSH tunnel พอร์ต 8081) ก่อนรันซ้ำด้วยชื่อเดิม
 
 ปิด: เอา `platform` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app` ซึ่งหยุดและลบ `platform-api`/`platform-console`
