@@ -220,7 +220,7 @@ export function ImportFlowDialog({
             />
             <p className="flows-muted">
               {t('transfer.fileSummary', {
-                count: picked.file.document.nodes.length,
+                count: picked.file.document.nodes.length + 1,
                 version: picked.file.flow.version,
               })}
             </p>
