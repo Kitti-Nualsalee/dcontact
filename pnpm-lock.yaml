@@ -59,6 +59,9 @@ importers:
       '@d-contact/expression':
         specifier: workspace:*
         version: link:../../packages/expression
+      '@d-contact/flow-engine':
+        specifier: workspace:*
+        version: link:../../packages/flow-engine
       '@d-contact/iam':
         specifier: workspace:*
         version: link:../../packages/iam

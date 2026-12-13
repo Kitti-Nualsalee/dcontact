@@ -28,11 +28,13 @@
     "agentEnded": "The agent ended the chat",
     "idleClosed": "The chat closed because there was no message from you for {{minutes}} minutes",
     "youEnded": "You ended the chat",
-    "left": "This chat has ended"
+    "left": "This chat has ended",
+    "flowEnded": "This chat has ended"
   },
   "ended": {
     "agent": "This chat has ended. Start a new chat if you have more questions",
-    "idle": "Still need help? Start a new chat"
+    "idle": "Still need help? Start a new chat",
+    "flow": "Still need help? Start a new chat"
   },
   "startNew": "Start new chat",
   "offline": {
@@ -66,5 +68,7 @@
   "demo": {
     "title": "Web Chat preview",
     "body": "Use this page to try your widget. Press the chat button at the bottom right to start. Messages go to the real queue you configured."
-  }
+  },
+  "assistant": "Automated assistant",
+  "quickReplies": "Choices"
 }

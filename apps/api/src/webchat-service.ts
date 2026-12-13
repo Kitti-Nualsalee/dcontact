@@ -11,6 +11,7 @@ import {
   offerQueuedWebchat,
   releaseWebchatOffer,
   webchatIdleDeadline,
+  WEBCHAT_MAX_WAITING,
   type WebchatEndReason,
 } from '@d-contact/router';
 import { findActiveAgent } from './active-agent.js';
@@ -18,6 +19,15 @@ import { readTenantMaxChatsPerAgent } from './chat-settings.js';
 import { iconView } from './chat-channel-common.js';
 import { WebchatError, webchatText, webchatUuid } from './webchat-errors.js';
 import type { WebchatHub, WebchatNotice } from './webchat-hub.js';
+import {
+  hasOpenFlowRun,
+  lockFlowEntry,
+  openFlowRuns,
+  purgeEndedRuns,
+  releaseFlowRun,
+  type FlowChatHost,
+  type FlowHostOutcome,
+} from './flow-chat-host.js';
 
 /**
  * #1044 Web chat: the visitor's session and messages, the Agent's chats, and the background round that
@@ -41,8 +51,7 @@ export const LINE_OTHER_CONTENT_TYPE = 'application/vnd.dcontact.line-message';
 /** a waiting visitor whose page stopped asking for this long has left */
 export const WEBCHAT_VISITOR_GONE_MS = 120_000;
 export const WEBCHAT_MAX_MESSAGES = 500;
-/** chats of one widget that may wait for an Agent at once */
-export const WEBCHAT_MAX_WAITING = 200;
+export { WEBCHAT_MAX_WAITING };
 const SEEN_REFRESH_MS = 10_000;
 
 export type WebchatSystemEvent = 'AGENT_JOINED' | WebchatEndReason;
@@ -59,9 +68,14 @@ export interface WebchatMessageView {
   other?: string;
   /** #1054 an Agent's LINE message on its way to LINE; absent once LINE accepted it (and for web chat) */
   delivery?: 'SENDING' | 'FAILED';
+  /** #1201 written by a flow, not by a person; shown with `from: 'agent'` so older readers still show it */
+  bot?: true;
+  /** #1201 the choices a flow prompt offers; the customer may tap one or type */
+  quickReplies?: { id: string; label: string }[];
 }
 
-export type WebchatVisitorStatus = 'NEW' | 'WAITING' | 'ACTIVE' | 'ENDED';
+/** #1201 BOT: the chat is in a flow (automated replies), not yet waiting for an Agent */
+export type WebchatVisitorStatus = 'NEW' | 'BOT' | 'WAITING' | 'ACTIVE' | 'ENDED';
 
 export interface WebchatVisitorState {
   status: WebchatVisitorStatus;
@@ -103,6 +117,27 @@ export interface WebchatAgentChat {
   idleClosesAt: string | null;
   lastMessage: WebchatMessageView | null;
   visitorMessageCount: number;
+  /** #1201 what the flow gathered before it handed the chat over, the fields it shows to the Agent */
+  flowData: { key: string; label: string; value: string | number | boolean }[];
+}
+
+/** #1201 the flow's attached variables kept on the work (`metadata.flow.attached.variables`) */
+export function flowDataOf(metadata: unknown): WebchatAgentChat['flowData'] {
+  const flow = (metadata as { flow?: { attached?: { variables?: unknown } } } | null)?.flow;
+  const variables = flow?.attached?.variables;
+  if (!Array.isArray(variables)) return [];
+  return variables.flatMap((entry) => {
+    const item = entry as { key?: unknown; label?: unknown; value?: unknown };
+    const value = item.value;
+    if (
+      typeof item.key !== 'string' ||
+      (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
+    )
+      return [];
+    return [
+      { key: item.key, label: typeof item.label === 'string' ? item.label : item.key, value },
+    ];
+  });
 }
 
 const digest = (secret: string) => createHash('sha256').update(secret, 'utf8').digest();
@@ -116,10 +151,30 @@ export function messageView(row: {
   providerMessageId: string | null;
   clientToken: string | null;
   status?: string;
+  quickReplies?: unknown;
 }): WebchatMessageView {
   const base = { id: row.id, at: row.createdAt.toISOString() };
   if (row.contentType === WEBCHAT_EVENT_CONTENT_TYPE)
     return { ...base, from: 'system', event: row.body as WebchatSystemEvent };
+  if (row.senderType === 'SYSTEM') {
+    const delivery =
+      row.status === 'FAILED'
+        ? 'FAILED'
+        : row.status === 'QUEUED' || row.status === 'SENDING'
+          ? 'SENDING'
+          : null;
+    const replies = Array.isArray(row.quickReplies)
+      ? (row.quickReplies as { id: string; label: string }[])
+      : null;
+    return {
+      ...base,
+      from: 'agent',
+      bot: true,
+      text: row.body,
+      ...(replies?.length ? { quickReplies: replies } : {}),
+      ...(delivery ? { delivery } : {}),
+    };
+  }
   if (row.senderType === 'AGENT') {
     const delivery =
       row.status === 'FAILED'
@@ -168,6 +223,7 @@ export const MESSAGE_SELECT = {
   providerMessageId: true,
   clientToken: true,
   status: true,
+  quickReplies: true,
 } as const;
 
 export interface ChatAppendInput {
@@ -186,6 +242,8 @@ export interface ChatAppendInput {
   outbox?: boolean;
   /** #1054 skip the per-work message limit (a LINE customer's message is never refused) */
   unlimited?: boolean;
+  /** #1201 the choices of a flow prompt */
+  quickReplies?: { id: string; label: string }[] | null;
   now: Date;
 }
 
@@ -253,11 +311,16 @@ export async function appendChatMessage(tx: Tx, input: ChatAppendInput) {
       ...(input.outbox ? { nextAttemptAt: now } : {}),
       ...(input.providerMessageId ? { providerMessageId: input.providerMessageId } : {}),
       ...(input.clientToken ? { clientToken: input.clientToken } : {}),
+      ...(input.quickReplies?.length
+        ? { quickReplies: input.quickReplies as unknown as Prisma.InputJsonArray }
+        : {}),
       createdAt,
     },
     select: MESSAGE_SELECT,
   });
-  if (!input.event)
+  // A flow's message (SYSTEM) is not the Agent's: counting it would start the silence timeout of a chat
+  // an Agent takes later from the time the flow last spoke.
+  if (!input.event && input.sender !== 'SYSTEM')
     await tx.conversation.update({
       where: { id: conversationId },
       data:
@@ -266,6 +329,55 @@ export async function appendChatMessage(tx: Tx, input: ChatAppendInput) {
           : { lastAgentMessageAt: createdAt },
     });
   return { message: messageView(row), repeated: false };
+}
+
+/**
+ * Writes what goes with a chat that ended: the web chat session's end, the system line and, when nothing
+ * else is open in the conversation, its resolution. Returns the web chat sessions to notify.
+ */
+export async function recordChatEnd(
+  tx: Tx,
+  tenantId: string,
+  interactionId: string,
+  reason: WebchatEndReason,
+  now: Date,
+): Promise<string[]> {
+  const interaction = await tx.interaction.findFirst({
+    where: { tenantId, id: interactionId },
+    select: { conversation: { select: { id: true, channelAccountId: true } } },
+  });
+  const conversation = interaction?.conversation;
+  if (!conversation) return [];
+  const session = await tx.webchatSession.findFirst({ where: { tenantId, interactionId } });
+  if (session)
+    await tx.webchatSession.update({
+      where: { tenantId_id: { tenantId, id: session.id } },
+      data: { endReason: reason, endedAt: now },
+    });
+  await appendChatMessage(tx, {
+    tenantId,
+    conversationId: conversation.id,
+    channelAccountId: conversation.channelAccountId,
+    interactionId,
+    sender: 'SYSTEM',
+    body: reason,
+    event: true,
+    now,
+  });
+  // A LINE customer may already have written again, which opened the next piece of work.
+  const stillOpen = await tx.interaction.count({
+    where: {
+      tenantId,
+      conversationId: conversation.id,
+      state: { in: ['QUEUED', 'ASSIGNED', 'ACTIVE'] },
+    },
+  });
+  if (stillOpen === 0)
+    await tx.conversation.update({
+      where: { id: conversation.id },
+      data: { state: 'RESOLVED', lastResolvedAt: now },
+    });
+  return session ? [session.id] : [];
 }
 
 export interface WebchatServiceOptions {
@@ -277,6 +389,8 @@ export interface WebchatServiceOptions {
   channels?: readonly ChatChannel[];
   /** structured diagnostics; carries ids and error names only, never message text */
   log?: (event: Record<string, unknown>) => void;
+  /** #1201 runs the flow an entry point is bound to; absent = flows are off and nothing enters one */
+  flows?: FlowChatHost;
 }
 
 /** A tenant still being provisioned answers like one without a widget. */
@@ -313,9 +427,23 @@ export class WebchatService {
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? ((event) => console.error(JSON.stringify(event)));
     this.channels = options.channels ?? CHAT_CHANNELS;
+    this.flows = options.flows ?? null;
   }
 
   private readonly channels: readonly ChatChannel[];
+  private readonly flows: FlowChatHost | null;
+
+  /** #1201 the flow host, for the other chat channels (LINE) that share this service's round */
+  get flowHost(): FlowChatHost | null {
+    return this.flows;
+  }
+
+  /** #1201 whether a visitor of this widget can start a chat: a bound flow answers even with no Agent */
+  private async widgetAnswers(tx: Tx, tenantId: string, widgetId: string, queueId: string) {
+    if (this.flows && (await this.flows.boundFlow(tx, tenantId, 'WEBCHAT_WIDGET', widgetId)))
+      return true;
+    return isWebchatQueueStaffed(tx, tenantId, queueId);
+  }
 
   private tenant<T>(tenantId: string, work: (tx: Tx) => Promise<T>): Promise<T> {
     return withTenantDatabaseTransaction(this.database, tenantId, work);
@@ -408,7 +536,7 @@ export class WebchatService {
         greeting: { th: widget.greetingTh, en: widget.greetingEn },
         iconUpdatedAt: iconView(widget).iconUpdatedAt,
         idleTimeoutSec: widget.idleTimeoutSec,
-        staffed: await isWebchatQueueStaffed(tx, tenantId, widget.queueId),
+        staffed: await this.widgetAnswers(tx, tenantId, widgetId, widget.queueId),
       };
     });
   }
@@ -478,7 +606,7 @@ export class WebchatService {
     const interaction = session.interactionId
       ? await tx.interaction.findFirst({
           where: { tenantId, id: session.interactionId },
-          select: { state: true },
+          select: { state: true, queueId: true },
         })
       : null;
     const status: WebchatVisitorStatus = session.endReason
@@ -487,16 +615,20 @@ export class WebchatService {
         ? 'NEW'
         : interaction.state === 'ACTIVE'
           ? 'ACTIVE'
-          : interaction.state === 'QUEUED' || interaction.state === 'ASSIGNED'
-            ? 'WAITING'
-            : 'ENDED';
+          : interaction.state === 'QUEUED' && !interaction.queueId
+            ? 'BOT'
+            : interaction.state === 'QUEUED' || interaction.state === 'ASSIGNED'
+              ? 'WAITING'
+              : 'ENDED';
     let staffed = true;
     if (status === 'NEW') {
       const widget = await tx.webchatWidget.findFirst({
         where: { tenantId, id: session.widgetId, enabled: true },
         select: { queueId: true },
       });
-      staffed = widget?.queueId ? await isWebchatQueueStaffed(tx, tenantId, widget.queueId) : false;
+      staffed = widget?.queueId
+        ? await this.widgetAnswers(tx, tenantId, session.widgetId, widget.queueId)
+        : false;
     }
     const rows = await tx.message.findMany({
       where: {
@@ -573,6 +705,12 @@ export class WebchatService {
     const input = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
     const clientMessageId = webchatUuid(input.clientMessageId, 'VALIDATION_FAILED');
     const text = webchatText(input.text);
+    // #1201 the quick reply the visitor tapped; the text is its label, so a reader without flows still
+    // shows what they chose
+    const quickReplyId =
+      typeof input.quickReplyId === 'string' && /^[a-z][a-z0-9_]{0,39}$/.test(input.quickReplyId)
+        ? input.quickReplyId
+        : undefined;
     const now = this.now();
     const result = await this.tenant(tenantId, async (tx) => {
       await this.session(tx, tenantId, sessionId, token);
@@ -592,27 +730,36 @@ export class WebchatService {
         },
         select: MESSAGE_SELECT,
       });
-      if (repeated) return { message: messageView(repeated), agentId: null, opened: false };
+      if (repeated)
+        return { message: messageView(repeated), agentId: null, opened: false, flow: null };
       if (session.endReason) throw new WebchatError('CHAT_ENDED');
       let interactionId = session.interactionId;
       let agentId: string | null = null;
       let opened = false;
+      let bound = null;
       if (!interactionId) {
         const widget = await this.enabledWidget(tx, tenantId, session.widgetId);
-        if (!(await isWebchatQueueStaffed(tx, tenantId, widget.queueId)))
-          throw new WebchatError('NO_AGENT_ONLINE');
-        const waiting = await tx.interaction.count({
-          where: {
-            tenantId,
-            channel: 'WEBCHAT',
-            queueId: widget.queueId,
-            state: { in: ['QUEUED', 'ASSIGNED'] },
-          },
-        });
-        if (waiting >= WEBCHAT_MAX_WAITING) throw new WebchatError('QUEUE_FULL');
+        bound = this.flows
+          ? await this.flows.boundFlow(tx, tenantId, 'WEBCHAT_WIDGET', session.widgetId)
+          : null;
+        // a chat that enters a flow is answered by the flow first: no Agent needs to be online yet, and it
+        // does not wait in the queue until the flow hands it over
+        if (!bound) {
+          if (!(await isWebchatQueueStaffed(tx, tenantId, widget.queueId)))
+            throw new WebchatError('NO_AGENT_ONLINE');
+          const waiting = await tx.interaction.count({
+            where: {
+              tenantId,
+              channel: 'WEBCHAT',
+              queueId: widget.queueId,
+              state: { in: ['QUEUED', 'ASSIGNED'] },
+            },
+          });
+          if (waiting >= WEBCHAT_MAX_WAITING) throw new WebchatError('QUEUE_FULL');
+        }
         interactionId = await createWebchatInteraction(tx, {
           tenantId,
-          queueId: widget.queueId,
+          queueId: bound ? null : widget.queueId,
           conversationId: session.conversationId,
           sessionId,
           widgetId: session.widgetId,
@@ -643,14 +790,36 @@ export class WebchatService {
         providerMessageId: `${sessionId}:${clientMessageId}`,
         now,
       });
-      return { message: appended.message, agentId, opened };
+      let flow: FlowHostOutcome | null = null;
+      if (bound && this.flows)
+        // the first message opens the chat; the flow greets and asks, it is not taken as an answer
+        flow = await this.flows.start(
+          tx,
+          {
+            tenantId,
+            interactionId,
+            channel: 'WEBCHAT',
+            entryKind: 'WEBCHAT_WIDGET',
+            entryId: session.widgetId,
+            language: session.locale === 'en' ? 'en' : 'th',
+            customerName: null,
+          },
+          bound,
+        );
+      else if (!opened && this.flows)
+        flow = await this.flows.input(tx, tenantId, interactionId, {
+          inputId: appended.message.id,
+          text,
+          ...(quickReplyId ? { optionId: quickReplyId } : {}),
+        });
+      return { message: appended.message, agentId, opened, flow };
     });
     this.hub.publish({
       tenantId,
       sessionIds: [sessionId],
       agentIds: result.agentId ? [result.agentId] : [],
     });
-    if (result.opened) this.kick(tenantId);
+    if (result.opened || result.flow?.queued) this.kick(tenantId);
     return { message: result.message };
   }
 
@@ -698,45 +867,18 @@ export class WebchatService {
     stillDue?: (state: string) => Promise<boolean>,
   ): Promise<WebchatNotice | null> {
     const now = this.now();
+    // #1201 a chat in a flow: the entry lock first, as every writer of it takes it, then the run
+    let run = null;
+    if (this.flows && (await hasOpenFlowRun(tx, tenantId, interactionId))) {
+      await lockFlowEntry(tx, tenantId, interactionId);
+      run = await this.flows.lockOpenRun(tx, tenantId, interactionId);
+    }
     const ended = await endWebchat(tx, { tenantId, interactionId, reason, now, stillDue });
     if (!ended) return null;
+    if (run && this.flows) await this.flows.abandon(tx, tenantId, run);
     const agentIds = ended.agentId ? [ended.agentId] : [];
-    const interaction = await tx.interaction.findFirst({
-      where: { tenantId, id: interactionId },
-      select: { conversation: { select: { id: true, channelAccountId: true } } },
-    });
-    const conversation = interaction?.conversation;
-    if (!conversation) return { tenantId, agentIds };
-    const session = await tx.webchatSession.findFirst({ where: { tenantId, interactionId } });
-    if (session)
-      await tx.webchatSession.update({
-        where: { tenantId_id: { tenantId, id: session.id } },
-        data: { endReason: reason, endedAt: now },
-      });
-    await this.append(tx, {
-      tenantId,
-      conversationId: conversation.id,
-      channelAccountId: conversation.channelAccountId,
-      interactionId,
-      sender: 'SYSTEM',
-      body: reason,
-      event: true,
-      now,
-    });
-    // A LINE customer may already have written again, which opened the next piece of work.
-    const stillOpen = await tx.interaction.count({
-      where: {
-        tenantId,
-        conversationId: conversation.id,
-        state: { in: ['QUEUED', 'ASSIGNED', 'ACTIVE'] },
-      },
-    });
-    if (stillOpen === 0)
-      await tx.conversation.update({
-        where: { id: conversation.id },
-        data: { state: 'RESOLVED', lastResolvedAt: now },
-      });
-    return { tenantId, sessionIds: session ? [session.id] : [], agentIds };
+    const sessionIds = await recordChatEnd(tx, tenantId, interactionId, reason, now);
+    return { tenantId, sessionIds, agentIds };
   }
 
   // ───────────────────────────── Agent ─────────────────────────────
@@ -766,6 +908,7 @@ export class WebchatService {
           answeredAt: true,
           endedAt: true,
           conversationId: true,
+          metadata: true,
           queue: { select: { name: true } },
           conversation: { select: { lastCustomerMessageAt: true, lastAgentMessageAt: true } },
         },
@@ -880,6 +1023,7 @@ export class WebchatService {
               : null,
           lastMessage: last ? messageView(last) : null,
           visitorMessageCount,
+          flowData: flowDataOf(interaction.metadata),
         });
       }
       return { maxChatsPerAgent, chats };
@@ -1076,6 +1220,11 @@ export class WebchatService {
         }),
       );
       if (open > 0) this.activeTenants.add(id);
+      // #1201 flow runs are kept for 30 days after they ended
+      if (this.flows)
+        await this.tenant(id, (tx) => purgeEndedRuns(tx, id, this.now())).catch((error: unknown) =>
+          this.log({ event: 'flow.purge_failed', tenantId: id, ...errorFields(error) }),
+        );
     }
   }
 
@@ -1121,6 +1270,61 @@ export class WebchatService {
     return !!deadline && deadline <= this.now();
   }
 
+  /** #1201 delivers the timeouts of flow prompts that are due; each under the work's entry lock. */
+  private async flowTimers(tenantId: string, notices: WebchatNotice[]) {
+    const flows = this.flows!;
+    const due = await this.tenant(tenantId, (tx) => flows.due(tx, tenantId));
+    for (const run of due) {
+      try {
+        const result = await this.tenant(tenantId, async (tx) => {
+          await flows.lockEntry(tx, tenantId, run.interactionId);
+          const outcome = await flows.timer(tx, tenantId, run.interactionId);
+          const session = await tx.webchatSession.findFirst({
+            where: { tenantId, interactionId: run.interactionId },
+            select: { id: true },
+          });
+          return { outcome, sessionId: session?.id ?? null };
+        });
+        if (result.sessionId) notices.push({ tenantId, sessionIds: [result.sessionId] });
+        // a LINE prompt that timed out may have written a message for the worker to send
+        if (result.outcome) for (const listener of this.outboxListeners) listener(tenantId);
+      } catch (error) {
+        // one run's failure must not stop the others; a run that cannot go on is handed to the entry
+        // point's queue so it neither strands the customer nor fails again every second
+        this.log({ event: 'flow.timer_failed', tenantId, runId: run.id, ...errorFields(error) });
+        await this.tenant(tenantId, async (tx) => {
+          await lockFlowEntry(tx, tenantId, run.interactionId);
+          await releaseFlowRun(tx, tenantId, run.interactionId, 'TIMER_FAILED', this.now());
+        }).catch((released: unknown) =>
+          this.log({
+            event: 'flow.release_failed',
+            tenantId,
+            runId: run.id,
+            ...errorFields(released),
+          }),
+        );
+      }
+    }
+  }
+
+  /**
+   * #1201 flows are switched off on this deployment: chats still waiting in a flow go to their entry point's
+   * own queue, so none is left without anyone to answer it.
+   */
+  private async releaseFlowRuns(tenantId: string) {
+    const open = await this.tenant(tenantId, (tx) => openFlowRuns(tx, tenantId));
+    for (const interactionId of open) {
+      try {
+        await this.tenant(tenantId, async (tx) => {
+          await lockFlowEntry(tx, tenantId, interactionId);
+          await releaseFlowRun(tx, tenantId, interactionId, 'FLOWS_OFF', this.now());
+        });
+      } catch (error) {
+        this.log({ event: 'flow.release_failed', tenantId, interactionId, ...errorFields(error) });
+      }
+    }
+  }
+
   /** One round for a tenant. Returns whether it still has chats that are queued, offered or active. */
   async tick(tenantId: string): Promise<boolean> {
     const now = this.now();
@@ -1129,6 +1333,8 @@ export class WebchatService {
       closeOrphanWebchatOffers(tx, tenantId, now),
     );
     if (orphaned.length) notices.push({ tenantId, agentIds: orphaned });
+    if (this.flows) await this.flowTimers(tenantId, notices);
+    else await this.releaseFlowRuns(tenantId);
 
     const snapshot = await this.tenant(tenantId, async (tx) => {
       const open = await tx.interaction.findMany({
@@ -1316,6 +1522,7 @@ const END_REASONS: readonly string[] = [
   'AGENT_ENDED',
   'IDLE_TIMEOUT',
   'CUSTOMER_LEFT',
+  'FLOW_ENDED',
 ] satisfies WebchatEndReason[];
 
 /** #1054 how chats without a web chat session (LINE) ended: the system line their end wrote */

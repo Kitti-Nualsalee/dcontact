@@ -1,7 +1,13 @@
 import { AgentApiError } from '../agent-api.js';
 
 /** #1044: the Agent's web chats — the calls behind `/api/v1/workspace/agent/webchat`. */
-export type WebchatEndReason = 'CUSTOMER_ENDED' | 'AGENT_ENDED' | 'IDLE_TIMEOUT' | 'CUSTOMER_LEFT';
+export type WebchatEndReason =
+  | 'CUSTOMER_ENDED'
+  | 'AGENT_ENDED'
+  | 'IDLE_TIMEOUT'
+  | 'CUSTOMER_LEFT'
+  // #1201 the flow finished the chat itself; an Agent does not normally hold one
+  | 'FLOW_ENDED';
 
 export interface WebchatMessage {
   id: string;
@@ -15,6 +21,8 @@ export interface WebchatMessage {
   other?: string;
   /** LINE only, on the Agent's messages: absent = delivered (or a web chat) */
   delivery?: 'SENDING' | 'FAILED';
+  /** #1201 written by the tenant's automated flow before the chat reached the Agent */
+  bot?: boolean;
 }
 
 export type WebchatChannel = 'WEBCHAT' | 'LINE';
@@ -43,6 +51,8 @@ export interface WebchatChat {
   idleClosesAt: string | null;
   lastMessage: WebchatMessage | null;
   visitorMessageCount: number;
+  /** #1201 what the automated flow gathered (older APIs leave it out) */
+  flowData?: { key: string; label: string; value: string | number | boolean }[];
 }
 
 export interface WebchatApi {

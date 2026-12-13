@@ -112,13 +112,30 @@ export class LineChatClient {
     return typeof name === 'string' ? { displayName: name.slice(0, 100) } : null;
   }
 
-  /** Sends text to a user. `retryKey` makes a repeated send safe: LINE delivers it once. */
-  push(token: string, to: string, text: string, retryKey: string): Promise<LineCallOutcome> {
+  /**
+   * Sends text to a user. `retryKey` makes a repeated send safe: LINE delivers it once. #1201 quick
+   * replies become LINE quick reply buttons that send their label back as the customer's message.
+   */
+  push(
+    token: string,
+    to: string,
+    text: string,
+    retryKey: string,
+    quickReplies: readonly { id: string; label: string }[] = [],
+  ): Promise<LineCallOutcome> {
+    const message: Record<string, unknown> = { type: 'text', text };
+    if (quickReplies.length)
+      message.quickReply = {
+        items: quickReplies.slice(0, 13).map((reply) => ({
+          type: 'action',
+          action: { type: 'message', label: reply.label.slice(0, 20), text: reply.label },
+        })),
+      };
     return this.call(
       'POST',
       '/v2/bot/message/push',
       token,
-      { to, messages: [{ type: 'text', text }] },
+      { to, messages: [message] },
       { 'x-line-retry-key': retryKey },
     );
   }

@@ -4830,6 +4830,8 @@ model Message {
   deliveredAt DateTime? @map("delivered_at")
   readAt      DateTime? @map("read_at")
   createdAt   DateTime  @default(now()) @map("created_at")
+  /// #1201 quick reply choices of a flow prompt: [{ id, label }]; the body keeps the plain text
+  quickReplies Json?    @map("quick_replies")
 
   conversation Conversation        @relation(fields: [conversationId], references: [id])
   interaction  Interaction?        @relation(fields: [interactionId], references: [id])
@@ -4901,6 +4903,8 @@ model WebchatWidget {
   updatedByUserId  String?  @map("updated_by_user_id") @db.Uuid
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  /// #1201 the published flow chats of this widget go through before the queue; null = straight to the queue
+  flowId           String?  @map("flow_id") @db.Uuid
 
   @@id([tenantId, id])
   @@map("webchat_widgets")
@@ -5001,6 +5005,9 @@ model LineChannel {
   updatedByUserId       String?   @map("updated_by_user_id") @db.Uuid
   createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  /// #1201 the published flow chats of this Official Account go through before the queue
+  flowId                String?   @map("flow_id") @db.Uuid
 
   @@id([tenantId, id])
   @@map("line_channels")
@@ -8057,4 +8064,86 @@ model PhoneInboundRoute {
   @@id([tenantId, routeCode])
   @@index([tenantId, userId], map: "phone_inbound_routes_user_idx")
   @@map("phone_inbound_routes")
+}
+
+/// #1201 a flow a tenant admin designs (ADR-042). FKs and checks are declared in the migration
+model Flow {
+  tenantId           String   @map("tenant_id") @db.Uuid
+  id                 String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name               String
+  description        String   @default("")
+  /// CHAT | VOICE
+  family             String
+  publishedVersionId String?  @map("published_version_id") @db.Uuid
+  revision           Int      @default(1)
+  createdByUserId    String   @map("created_by_user_id") @db.Uuid
+  updatedByUserId    String   @map("updated_by_user_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@id([tenantId, id])
+  @@map("flows")
+}
+
+/// #1201 a version of a flow: DRAFT (editable, one per flow), PUBLISHED (one per flow) or ARCHIVED
+model FlowVersion {
+  tenantId          String    @map("tenant_id") @db.Uuid
+  id                String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  flowId            String    @map("flow_id") @db.Uuid
+  version           Int
+  /// DRAFT | PUBLISHED | ARCHIVED
+  status            String
+  document          Json
+  compiled          Json?
+  compilerVersion   Int?      @map("compiler_version")
+  note              String    @default("")
+  createdByUserId   String    @map("created_by_user_id") @db.Uuid
+  updatedByUserId   String    @map("updated_by_user_id") @db.Uuid
+  publishedByUserId String?   @map("published_by_user_id") @db.Uuid
+  publishedAt       DateTime? @map("published_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@id([tenantId, id])
+  @@unique([tenantId, flowId, version])
+  @@map("flow_versions")
+}
+
+/// #1201 the run of a flow for one piece of work; `state` is the interpreter state
+model FlowRun {
+  tenantId      String    @map("tenant_id") @db.Uuid
+  id            String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  interactionId String    @map("interaction_id") @db.Uuid
+  flowId        String    @map("flow_id") @db.Uuid
+  flowVersionId String    @map("flow_version_id") @db.Uuid
+  /// WEBCHAT_WIDGET | LINE_CHANNEL
+  entryKind     String    @map("entry_kind")
+  entryId       String    @map("entry_id") @db.Uuid
+  status        String
+  outcome       String?
+  wakeAt        DateTime? @map("wake_at") @db.Timestamptz(3)
+  state         Json
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+  endedAt       DateTime? @map("ended_at") @db.Timestamptz(3)
+
+  @@id([tenantId, id])
+  @@unique([tenantId, interactionId])
+  @@map("flow_runs")
+}
+
+/// #1201 audit of flow changes — append-only for the app role
+model FlowAuditEvent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  flowId        String   @map("flow_id") @db.Uuid
+  flowVersionId String?  @map("flow_version_id") @db.Uuid
+  actorUserId   String   @map("actor_user_id") @db.Uuid
+  action        String
+  detail        Json     @default("{}")
+  correlationId String   @map("correlation_id")
+  occurredAt    DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  @@index([tenantId, flowId, occurredAt(sort: Desc)], map: "flow_audit_events_flow_idx")
+  @@map("flow_audit_events")
 }

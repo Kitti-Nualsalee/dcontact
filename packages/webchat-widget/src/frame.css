@@ -287,6 +287,28 @@ button:disabled {
   border: 1px solid var(--dc-critical-border);
 }
 
+.dcw-quick-replies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-3);
+  align-self: flex-start;
+  max-width: 82%;
+}
+
+.dcw-quick-reply {
+  min-height: 36px;
+  padding: 0 var(--dc-space-5);
+  font-weight: var(--dc-weight-semibold);
+  color: var(--dc-text-brand);
+  background: var(--dc-surface-raised);
+  border: 1px solid var(--dc-border-brand);
+  border-radius: var(--dc-radius-pill);
+}
+
+.dcw-quick-reply:hover {
+  background: var(--dc-surface-hover);
+}
+
 .dcw-message-meta {
   display: flex;
   gap: var(--dc-space-4);
@@ -544,7 +566,8 @@ button:disabled {
   .dcw-input,
   .dcw-send,
   .dcw-primary,
-  .dcw-secondary {
+  .dcw-secondary,
+  .dcw-quick-reply {
     border: 1px solid CanvasText;
   }
 }

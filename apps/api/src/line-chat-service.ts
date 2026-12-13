@@ -260,7 +260,10 @@ export class LineChatService {
       });
       let opened = false;
       let autoReply: string | null = null;
+      const flows = this.chats.flowHost;
+      let bound = null;
       if (!work) {
+        bound = flows ? await flows.boundFlow(tx, tenantId, 'LINE_CHANNEL', channelId) : null;
         // Unlike a web visitor, a LINE customer cannot be told "try later" and waits anyway: the queue has
         // no cap, so no message is ever dropped.
         const conversation = await tx.conversation.findFirst({
@@ -276,7 +279,8 @@ export class LineChatService {
           : null;
         const id = await createLineInteraction(tx, {
           tenantId,
-          queueId: channel.queueId,
+          // #1201 a chat that enters a flow has no queue until the flow hands it over
+          queueId: bound ? null : channel.queueId,
           conversationId,
           contactId: head?.state === 'ACTIVE' ? conversation!.contactId : null,
           channelId,
@@ -285,7 +289,9 @@ export class LineChatService {
         });
         work = { id, agentId: null };
         opened = true;
+        // the flow answers instead of the "nobody is online" reply
         if (
+          !bound &&
           channel.autoReplyText &&
           message.replyToken &&
           !(await isWebchatQueueStaffed(tx, tenantId, channel.queueId))
@@ -305,6 +311,27 @@ export class LineChatService {
         unlimited: true,
         now,
       });
+      let flow = null;
+      if (bound && flows)
+        flow = await flows.start(
+          tx,
+          {
+            tenantId,
+            interactionId: work.id,
+            channel: 'LINE',
+            entryKind: 'LINE_CHANNEL',
+            entryId: channelId,
+            // LINE does not tell the customer's language; the tenant's default
+            language: 'th',
+            customerName: user.displayName || null,
+          },
+          bound,
+        );
+      else if (!opened && flows)
+        flow = await flows.input(tx, tenantId, work.id, {
+          inputId: message.messageId,
+          text: message.text ?? '',
+        });
       // Claim the profile read now, so a burst of messages before LINE answers asks for it once.
       const stale =
         !user.profileFetchedAt ||
@@ -321,11 +348,14 @@ export class LineChatService {
         autoReply,
         token: channel.accessTokenSealed,
         profileUserId: stale ? user.id : null,
+        flow,
       };
     });
     if (!result) return;
     this.hub.publish({ tenantId, agentIds: result.agentId ? [result.agentId] : [] });
-    if (result.opened) this.chats.kick(tenantId);
+    if (result.opened || result.flow?.queued) this.chats.kick(tenantId);
+    // the flow's replies are in the outbox
+    if (result.flow) this.kickDelivery(tenantId);
     const sealedToken = result.token;
     if (!sealedToken) return;
     if (result.autoReply && message.replyToken) {
@@ -460,12 +490,16 @@ export class LineChatService {
           interaction_id: string | null;
           channel_account_id: string;
           created_at: Date;
+          quick_replies: { id: string; label: string }[] | null;
         }[]
       >(Prisma.sql`
-        SELECT m.id, m.body, m.conversation_id, m.interaction_id, m.channel_account_id, m.created_at
+        SELECT m.id, m.body, m.conversation_id, m.interaction_id, m.channel_account_id, m.created_at,
+          m.quick_replies
         FROM messages m
         JOIN conversations c ON c.tenant_id = m.tenant_id AND c.id = m.conversation_id
-        WHERE m.tenant_id = ${tenantId}::uuid AND c.channel = 'LINE' AND m.sender_type = 'AGENT'
+        -- an Agent's message, or a flow's (#1201); system lines are never in the outbox
+        WHERE m.tenant_id = ${tenantId}::uuid AND c.channel = 'LINE'
+          AND m.sender_type::text IN ('AGENT', 'SYSTEM')
           AND ((m.status = 'QUEUED'
               AND (m.next_attempt_at IS NULL OR m.next_attempt_at <= ${now.toISOString()}::timestamp))
             OR (m.status = 'SENDING'
@@ -513,7 +547,7 @@ export class LineChatService {
       tx.message.count({
         where: {
           tenantId,
-          senderType: 'AGENT',
+          senderType: { in: ['AGENT', 'SYSTEM'] },
           status: { in: ['QUEUED', 'SENDING'] },
           conversation: { channel: 'LINE' },
         },
@@ -524,7 +558,13 @@ export class LineChatService {
 
   private async sendOne(
     tenantId: string,
-    message: { id: string; body: string; conversation_id: string; channel_account_id: string },
+    message: {
+      id: string;
+      body: string;
+      conversation_id: string;
+      channel_account_id: string;
+      quick_replies?: { id: string; label: string }[] | null;
+    },
   ) {
     const target = await this.tenant(tenantId, async (tx) => {
       const user = await tx.lineChatUser.findFirst({
@@ -552,7 +592,13 @@ export class LineChatService {
       return { kind: 'RETRY' as const, status: null, retryAfterSec: null };
     }
     // the message id is LINE's retry key: a push repeated after a crash is delivered once
-    return this.client.push(token, target.userId, message.body, message.id);
+    return this.client.push(
+      token,
+      target.userId,
+      message.body,
+      message.id,
+      message.quick_replies ?? [],
+    );
   }
 
   private async record(

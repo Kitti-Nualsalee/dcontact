@@ -11,6 +11,8 @@ export const END_REASONS = [
   'AGENT_ENDED',
   'IDLE_TIMEOUT',
   'CUSTOMER_LEFT',
+  // #1201 the automated flow finished the chat itself
+  'FLOW_ENDED',
 ] as const;
 export type EndReason = (typeof END_REASONS)[number];
 
@@ -23,6 +25,8 @@ export interface WorkTranscriptMessage {
   event?: string;
   /** #1054 a LINE customer's message that is not text: LINE's type (sticker, image, video, audio, file, location, …) */
   other?: string;
+  /** #1201 written by the tenant's automated flow, not by the Agent */
+  bot?: boolean;
 }
 
 export interface WorkTranscript {
@@ -57,7 +61,9 @@ export function isWorkTranscript(value: unknown): value is WorkTranscript {
 }
 
 /** who closed the chat, as the catalog key under `chat.closedBy` */
-export function closedByKey(endReason: EndReason | null): 'AGENT' | 'CUSTOMER' | 'IDLE' | null {
+export function closedByKey(
+  endReason: EndReason | null,
+): 'AGENT' | 'CUSTOMER' | 'IDLE' | 'FLOW' | null {
   switch (endReason) {
     case 'AGENT_ENDED':
       return 'AGENT';
@@ -66,19 +72,23 @@ export function closedByKey(endReason: EndReason | null): 'AGENT' | 'CUSTOMER' |
       return 'CUSTOMER';
     case 'IDLE_TIMEOUT':
       return 'IDLE';
+    case 'FLOW_ENDED':
+      return 'FLOW';
     default:
       return null;
   }
 }
 
-/** the number of lines a person wrote (system lines are not counted) */
+/** the number of lines a person wrote (system lines and the automated flow's are not counted) */
 export function writtenCount(transcript: Pick<WorkTranscript, 'messages'>): number {
-  return transcript.messages.filter((message) => message.from !== 'system').length;
+  return transcript.messages.filter((message) => message.from !== 'system' && !message.bot).length;
 }
 
 export interface TranscriptText {
   visitor: string;
   agent: string;
+  /** #1201 the author of the automated flow's lines; the Agent's label when not given */
+  bot?: string;
   /** text of a system line; the agent's name fills `{{agent}}` */
   system(event: string | undefined): string;
   /** placeholder for a customer's message that is not text; receives LINE's message type */
@@ -101,7 +111,12 @@ export function toTranscriptMessages(
     return {
       id: message.id,
       side: message.from === 'agent' ? 'self' : 'other',
-      author: message.from === 'agent' ? text.agent : text.visitor,
+      author:
+        message.from === 'agent'
+          ? message.bot
+            ? (text.bot ?? text.agent)
+            : text.agent
+          : text.visitor,
       time,
       text:
         message.text ?? (message.other !== undefined ? (text.other?.(message.other) ?? '') : ''),
