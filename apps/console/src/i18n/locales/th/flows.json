@@ -627,7 +627,6 @@
     "filterAll": "ทุกผลลัพธ์",
     "noRuns": "ไม่มีแชตที่ตรงเงื่อนไข",
     "more": "แสดงเพิ่ม",
-    "runLabel": "{{time}}, {{outcome}}, เวอร์ชัน {{version}}",
     "endedAt": "ที่ {{step}}",
     "waitingAt": "รออยู่ที่ {{step}}",
     "back": "กลับไปรายแชต",
@@ -664,8 +663,13 @@
       "QUEUE_STATUS_UNAVAILABLE": "อ่านสถานะคิวไม่ได้",
       "QUEUE_UNRESOLVED": "ไม่พบคิว",
       "TEXT_EMPTY": "ข้อความว่าง",
-      "FAILED": "ข้อผิดพลาด"
+      "FAILED": "ข้อผิดพลาด",
+      "FLOWS_OFF": "ปิดระบบผังอยู่"
     },
-    "notFound": "แชตนี้ไม่ได้เก็บไว้แล้ว"
+    "notFound": "แชตนี้ไม่ได้เก็บไว้แล้ว",
+    "outcomeHelpLine": "{{outcome}}: {{help}}",
+    "showAll": "แสดงทุกผลลัพธ์",
+    "shown": "แสดงครบ {{count}} แชต",
+    "shownMore": "แสดง {{count}} แชต ยังมีอีก"
   }
 }

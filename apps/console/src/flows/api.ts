@@ -83,7 +83,7 @@ export interface FlowRunSummary {
   total: number;
   inProgress: number;
   outcomes: Record<FlowRunOutcome, number>;
-  steps: { nodeId: string; runs: number; ports: Record<string, number> }[];
+  steps: { nodeId: string; runs: number; ports: Record<string, number>; failures: number }[];
   stoppedAt: { nodeId: string; outcome: 'ABANDONED' | 'FAILED'; runs: number }[];
 }
 

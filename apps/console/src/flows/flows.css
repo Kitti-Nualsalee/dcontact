@@ -732,6 +732,7 @@
 
 .flow-canvas-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--dc-space-2);
   padding: var(--dc-space-2) var(--dc-space-3);
   border-bottom: 1px solid var(--dc-border-subtle);
@@ -1267,5 +1268,36 @@ button.flow-sim-step:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: var(--dc-space-2);
+}
+
+.flow-runs {
+  scrollbar-gutter: stable;
+}
+
+.flow-runs-list,
+.flow-runs-rows {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.flow-runs .flow-sim-step {
+  gap: var(--dc-space-2);
+  max-width: 100%;
+}
+
+.flow-runs .flow-sim-step > span,
+.flow-runs-row > span,
+.flow-runs-row-top > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.flow-runs-row-top > :last-child {
+  flex-shrink: 0;
+}
+
+.flow-runs-empty {
+  display: grid;
+  justify-items: start;
   gap: var(--dc-space-2);
 }

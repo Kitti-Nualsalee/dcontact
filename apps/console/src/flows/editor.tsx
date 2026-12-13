@@ -128,6 +128,8 @@ export function FlowEditor({
   const { t } = useTranslation('flows');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [options, setOptions] = useState<OptionsState>({ status: 'loading' });
+  // a chat opened from the results of another version: the next editor shows it again
+  const carriedRun = useRef<string | null>(null);
 
   const load = useCallback(
     async (wanted?: string) => {
@@ -193,6 +195,14 @@ export function FlowEditor({
       loaded={state}
       options={options}
       onReload={(wanted) => load(wanted)}
+      takeCarriedRun={() => {
+        const runId = carriedRun.current;
+        carriedRun.current = null;
+        return runId;
+      }}
+      onCarryRun={(runId) => {
+        carriedRun.current = runId;
+      }}
       onRetryOptions={loadOptions}
       onBack={onBack}
       onOpenEntries={onOpenEntries}
@@ -209,6 +219,8 @@ function EditorBody({
   loaded,
   options,
   onReload,
+  takeCarriedRun,
+  onCarryRun,
   onRetryOptions,
   onBack,
   onOpenEntries,
@@ -219,6 +231,8 @@ function EditorBody({
   loaded: Loaded;
   options: OptionsState;
   onReload: (wanted?: string) => Promise<void>;
+  takeCarriedRun: () => string | null;
+  onCarryRun: (runId: string | null) => void;
   onRetryOptions: () => void;
   onBack: () => void;
   onOpenEntries: () => void;
@@ -282,7 +296,8 @@ function EditorBody({
     return () => window.clearTimeout(timer);
   }, [simOpen]);
   const [sim, setSim] = useState<{ session: SimSession; document: FlowDocumentV1 } | null>(null);
-  const [runsOpen, setRunsOpen] = useState(false);
+  const [initialRun] = useState(takeCarriedRun);
+  const [runsOpen, setRunsOpen] = useState(initialRun !== null);
   const runsButton = useRef<HTMLSpanElement>(null);
   const runsClosing = useRef(false);
   useEffect(() => {
@@ -814,7 +829,13 @@ function EditorBody({
             entries={flow.entries}
             onTrail={setRunTrail}
             onGoTo={selectAndReveal}
-            onOpenVersion={(versionId) => guard(() => void onReload(versionId))}
+            initialRunId={initialRun}
+            onOpenVersion={(versionId, runId) =>
+              guard(() => {
+                onCarryRun(runId);
+                void onReload(versionId);
+              })
+            }
             onClose={() => {
               runsClosing.current = true;
               setRunsOpen(false);

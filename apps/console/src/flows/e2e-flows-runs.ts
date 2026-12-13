@@ -1,7 +1,7 @@
 /**
  * #1201: sample runs of the review harness's "Main web chat" flow, and the summary the server would give
- * for them. Follows the rules of `apps/api/src/flow-runs.ts`: a step counts a run once, exits count every
- * time, and where runs stopped comes from the outcome's step.
+ * for them. Follows the rules of `apps/api/src/flow-runs.ts`: every count is of runs, and where runs
+ * stopped comes from the outcome's step.
  */
 import type { FlowTraceEntry } from '@d-contact/flow-engine';
 import type { FlowRunDetail, FlowRunOutcome, FlowRunSummary } from './api.js';
@@ -151,7 +151,10 @@ export function summarizeRuns(
   query: { days: number; since: string; versionId: string | null },
 ): FlowRunSummary {
   const outcomes: Record<FlowRunOutcome, number> = { QUEUED: 0, ENDED: 0, ABANDONED: 0, FAILED: 0 };
-  const steps = new Map<string, { nodeId: string; runs: number; ports: Record<string, number> }>();
+  const steps = new Map<
+    string,
+    { nodeId: string; runs: number; ports: Record<string, number>; failures: number }
+  >();
   const stopped = new Map<
     string,
     { nodeId: string; outcome: 'ABANDONED' | 'FAILED'; runs: number }
@@ -162,12 +165,20 @@ export function summarizeRuns(
     else inProgress += 1;
     const seen = new Set<string>();
     for (const entry of run.trace) {
-      const step = steps.get(entry.nodeId) ?? { nodeId: entry.nodeId, runs: 0, ports: {} };
-      if (entry.type !== 'EVENT' && !seen.has(entry.nodeId)) {
-        seen.add(entry.nodeId);
-        step.runs += 1;
-      }
-      if (entry.port) step.ports[entry.port] = (step.ports[entry.port] ?? 0) + 1;
+      const step = steps.get(entry.nodeId) ?? {
+        nodeId: entry.nodeId,
+        runs: 0,
+        ports: {},
+        failures: 0,
+      };
+      // every count is of runs, as on the server: a run counts once per step, port and failure
+      const once = (mark: string) =>
+        !seen.has(`${entry.nodeId}|${mark}`) && seen.add(`${entry.nodeId}|${mark}`);
+      if (entry.type !== 'EVENT' && once('')) step.runs += 1;
+      if (entry.port && once(entry.port))
+        step.ports[entry.port] = (step.ports[entry.port] ?? 0) + 1;
+      if (entry.type === 'EVENT' && entry.note?.startsWith('failed:') && once('!failed'))
+        step.failures += 1;
       steps.set(entry.nodeId, step);
     }
     if ((run.outcome === 'ABANDONED' || run.outcome === 'FAILED') && run.nodeId) {

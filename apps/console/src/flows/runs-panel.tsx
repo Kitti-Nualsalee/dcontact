@@ -69,6 +69,7 @@ export function RunsPanel({
   entries,
   onTrail,
   onGoTo,
+  initialRunId,
   onOpenVersion,
   onClose,
 }: {
@@ -80,7 +81,9 @@ export function RunsPanel({
   entries: FlowEntry[];
   onTrail: (trail: FlowTrail | null) => void;
   onGoTo: (nodeId: string) => void;
-  onOpenVersion: (versionId: string) => void;
+  /** a chat to show at once (it was open before the editor switched to its version) */
+  initialRunId?: string | null;
+  onOpenVersion: (versionId: string, runId: string) => void;
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation('flows');
@@ -91,7 +94,7 @@ export function RunsPanel({
     shownVersion.status !== 'DRAFT' ? shownVersion.id : ALL,
   );
   const versionId = scope === ALL ? undefined : scope;
-  const [tab, setTab] = useState<'summary' | 'runs'>('summary');
+  const [tab, setTab] = useState<'summary' | 'runs'>(initialRunId ? 'runs' : 'summary');
   const [summary, setSummary] = useState<Load<FlowRunSummary>>({ status: 'loading' });
   const [filter, setFilter] = useState<OutcomeFilter>(ALL);
   const [list, setList] = useState<
@@ -104,6 +107,9 @@ export function RunsPanel({
     gone?: boolean;
   } | null>(null);
   const backButton = useRef<HTMLDivElement>(null);
+  // after "Show more", focus moves to the first row that arrived
+  const firstNew = useRef<number | null>(null);
+  const rowsList = useRef<HTMLUListElement>(null);
   const pickedFrom = useRef<string | null>(null);
 
   const loadSummary = useCallback(() => {
@@ -116,9 +122,13 @@ export function RunsPanel({
 
   const loadList = useCallback(
     (cursor?: string) => {
-      setList((current) =>
-        cursor && current.status === 'ready' ? { ...current, more: true } : { status: 'loading' },
-      );
+      setList((current) => {
+        if (cursor && current.status === 'ready') {
+          firstNew.current = current.value.items.length;
+          return { ...current, more: true };
+        }
+        return { status: 'loading' };
+      });
       api
         .runs(flowId, {
           days,
@@ -145,7 +155,16 @@ export function RunsPanel({
   );
 
   useEffect(loadSummary, [loadSummary]);
+  useEffect(() => {
+    if (list.status !== 'ready' || list.more || firstNew.current === null) return;
+    const index = firstNew.current;
+    firstNew.current = null;
+    rowsList.current?.querySelectorAll<HTMLButtonElement>('.flow-runs-row')[index]?.focus();
+  }, [list]);
   useEffect(() => loadList(), [loadList]);
+  useEffect(() => {
+    if (initialRunId) openRun(initialRunId);
+  }, []); // the chat carried over opens once
 
   // the canvas draws the picked chat's path; nothing while none is picked
   useEffect(() => {
@@ -196,7 +215,7 @@ export function RunsPanel({
   const entryName = (id: string) => entries.find((entry) => entry.id === id)?.name ?? '—';
 
   const goToButton = (nodeId: string, children: React.ReactNode) => {
-    const known = nodeId === document.trigger.nodeId || findNode(document, nodeId);
+    const known = nodeId === document.trigger.nodeId || findNode(document, nodeId) !== undefined;
     return known ? (
       <button type="button" className="flow-sim-step" onClick={() => onGoTo(nodeId)}>
         {children}
@@ -264,8 +283,11 @@ export function RunsPanel({
           port,
           count: step.ports[port]!,
         })),
-        failed: s.stoppedAt.find((row) => row.nodeId === step.nodeId && row.outcome === 'FAILED')
-          ?.runs,
+        failed: Math.max(
+          step.failures ?? 0,
+          s.stoppedAt.find((row) => row.nodeId === step.nodeId && row.outcome === 'FAILED')?.runs ??
+            0,
+        ),
       }))
       .filter((row) => row.ports.length > 0 || row.failed);
     const visited = [...s.steps].filter((step) => step.runs > 0).sort((a, b) => b.runs - a.runs);
@@ -281,9 +303,6 @@ export function RunsPanel({
             <div key={row.key}>
               <dt>
                 <Badge tone={TONE[row.key]}>{t(`runs.outcome.${row.key}`)}</Badge>
-                {row.key === 'FAILED' ? (
-                  <span className="flows-muted">{t('runs.outcomeHelp.FAILED')}</span>
-                ) : null}
               </dt>
               <dd>
                 <strong>{row.count}</strong>{' '}
@@ -294,6 +313,14 @@ export function RunsPanel({
             </div>
           ))}
         </dl>
+        {s.outcomes.FAILED > 0 ? (
+          <p className="flows-muted">
+            {t('runs.outcomeHelpLine', {
+              outcome: t('runs.outcome.FAILED'),
+              help: t('runs.outcomeHelp.FAILED'),
+            })}
+          </p>
+        ) : null}
         <section aria-labelledby="flow-runs-left">
           <h3 id="flow-runs-left" className="flow-runs-heading">
             {t('runs.leftAt')}
@@ -400,10 +427,17 @@ export function RunsPanel({
       {list.status === 'loading' ? <p role="status">{t('runs.loading')}</p> : null}
       {list.status === 'error' ? failedBanner(() => loadList()) : null}
       {list.status === 'ready' && list.value.items.length === 0 ? (
-        <p className="flows-muted">{t('runs.noRuns')}</p>
+        <div className="flow-runs-empty">
+          <p className="flows-muted">{t('runs.noRuns')}</p>
+          {filter !== ALL ? (
+            <Button size="sm" variant="secondary" onPress={() => setFilter(ALL)}>
+              {t('runs.showAll')}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {list.status === 'ready' && list.value.items.length > 0 ? (
-        <ul className="flow-runs-rows">
+        <ul className="flow-runs-rows" ref={rowsList}>
           {list.value.items.map((run) => {
             const time = formatTime(run.startedAt, language);
             const where = stepName(t, document, run.nodeId);
@@ -413,11 +447,6 @@ export function RunsPanel({
                   type="button"
                   id={`flow-run-${run.id}`}
                   className="flow-runs-row"
-                  aria-label={t('runs.runLabel', {
-                    time,
-                    outcome: outcomeLabel(run.outcome),
-                    version: run.version,
-                  })}
                   onClick={() => openRun(run.id)}
                 >
                   <span className="flow-runs-row-top">
@@ -438,12 +467,23 @@ export function RunsPanel({
           })}
         </ul>
       ) : null}
+      {list.status === 'ready' && list.value.items.length > 0 ? (
+        <p className="flows-muted" role="status">
+          {list.more
+            ? t('runs.loading')
+            : t(list.value.nextCursor ? 'runs.shownMore' : 'runs.shown', {
+                count: list.value.items.length,
+              })}
+        </p>
+      ) : null}
       {list.status === 'ready' && list.value.nextCursor ? (
         <Button
           size="sm"
           variant="secondary"
-          isDisabled={list.more}
-          onPress={() => loadList(list.value.nextCursor!)}
+          aria-disabled={list.more || undefined}
+          onPress={() => {
+            if (!list.more) loadList(list.value.nextCursor!);
+          }}
         >
           {t('runs.more')}
         </Button>
@@ -455,7 +495,8 @@ export function RunsPanel({
     const back = (
       <div ref={backButton}>
         <Button size="sm" variant="ghost" onPress={() => setPicked(null)}>
-          ← {t('runs.back')}
+          <span aria-hidden="true">← </span>
+          {t('runs.back')}
         </Button>
       </div>
     );
@@ -507,16 +548,21 @@ export function RunsPanel({
           <div className="flows-banner" role="status">
             <span>{t('runs.otherVersion', { version: run.version })}</span>
             {versions.some((version) => version.id === run.versionId) ? (
-              <Button size="sm" variant="secondary" onPress={() => onOpenVersion(run.versionId)}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onPress={() => onOpenVersion(run.versionId, run.id)}
+              >
                 {t('runs.showVersion', { version: run.version })}
               </Button>
             ) : null}
           </div>
         ) : null}
         {run.valuesHidden ? <p className="flows-muted">{t('runs.valuesHidden')}</p> : null}
-        <h4 className="flow-runs-heading">{t('runs.path', { count: steps.length })}</h4>
+        <h4 className="flow-runs-heading">{t('runs.path', { count: steps.length + 1 })}</h4>
         {run.traceDropped > 0 ? <p className="flows-muted">{t('runs.dropped')}</p> : null}
         <ol className="flow-sim-path">
+          <li>{goToButton(document.trigger.nodeId, <span>{t('node.TRIGGER')}</span>)}</li>
           {steps.map((entry, index) => {
             const node = findNode(document, entry.nodeId);
             const port = node && entry.port ? portLabel(t, node, entry.port, language) : null;
@@ -534,9 +580,7 @@ export function RunsPanel({
                   <>
                     <span>{stepName(t, document, entry.nodeId)}</span>
                     {port ? <span className="flows-muted">→ {port}</span> : null}
-                    {note && entry.type === 'EVENT' ? (
-                      <span className="flows-muted">{note}</span>
-                    ) : null}
+                    {note && !port ? <span className="flows-muted">{note}</span> : null}
                     {value !== null ? (
                       <span className="flows-muted">{t('runs.answer', { value })}</span>
                     ) : null}
