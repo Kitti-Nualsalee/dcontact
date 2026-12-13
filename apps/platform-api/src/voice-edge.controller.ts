@@ -33,7 +33,11 @@ function objectBody(body: unknown): Record<string, unknown> {
   return body as Record<string, unknown>;
 }
 
-const subjectOf = (request: AuthenticatedPlatformRequest) => request.platformIdentity!.subject;
+/** the audit actor: `username (subject)` so people can read it while the subject stays the stable key */
+const subjectOf = (request: AuthenticatedPlatformRequest) => {
+  const { subject, username } = request.platformIdentity!;
+  return username ? `${username} (${subject})` : subject;
+};
 
 @Controller('api/v1/voice-edge')
 export class VoiceEdgeController {

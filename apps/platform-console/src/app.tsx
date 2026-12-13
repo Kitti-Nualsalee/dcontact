@@ -32,6 +32,7 @@ import {
   TableBody,
   TableHeader,
   TextField as UiTextField,
+  ToastRegion,
 } from '@d-contact/ui-react';
 import type { MessageKey } from './i18n/messages.js';
 import { usePlatformText } from './use-platform-text.js';
@@ -196,6 +197,7 @@ export function PlatformConsoleApp({
             />
           )}
         </main>
+        <ToastRegion />
       </div>
     </NavigationContext.Provider>
   );

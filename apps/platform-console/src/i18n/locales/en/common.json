@@ -577,6 +577,10 @@
       "otherTenantNumbers": "This trunk carries numbers of another tenant; move them first before giving the trunk to this tenant",
       "mustBeOff": "Turn it off before removing it",
       "hasNumbers": "Move or remove this trunk's numbers first"
-    }
+    },
+    "discardTitle": "Discard unsaved changes?",
+    "discardBody": "The editor that is open has changes that are not saved. Opening another item drops them.",
+    "keepEditing": "Keep editing",
+    "discard": "Discard changes"
   }
 }

@@ -96,6 +96,45 @@ async function findClient(token, clientId) {
   return client;
 }
 
+const CONSOLE_PROTOCOL_MAPPERS = [
+  {
+    name: 'dcontact-platform-api audience',
+    protocol: 'openid-connect',
+    protocolMapper: 'oidc-audience-mapper',
+    config: {
+      'included.client.audience': PLATFORM_API_CLIENT,
+      'access.token.claim': 'true',
+    },
+  },
+  {
+    name: 'authentication method reference',
+    protocol: 'openid-connect',
+    protocolMapper: 'oidc-amr-mapper',
+    config: { 'access.token.claim': 'true', 'id.token.claim': 'true' },
+  },
+  {
+    name: 'username',
+    protocol: 'openid-connect',
+    protocolMapper: 'oidc-usermodel-property-mapper',
+    config: {
+      'user.attribute': 'username',
+      'claim.name': 'preferred_username',
+      'jsonType.label': 'String',
+      'access.token.claim': 'true',
+      'id.token.claim': 'false',
+      'userinfo.token.claim': 'false',
+    },
+  },
+];
+
+/** Add the mappers a client is missing, by name (an existing mapper is left as it is) */
+async function ensureProtocolMappers(token, clientUuid, mappers) {
+  const path = `${realmPath}/clients/${clientUuid}/protocol-mappers/models`;
+  const existing = new Set((await request(path, { token })).map((mapper) => mapper.name));
+  for (const mapper of mappers.filter((candidate) => !existing.has(candidate.name)))
+    await request(path, { method: 'POST', token, body: mapper });
+}
+
 /** Create or update a client to match the representation (idempotent) and return the internal id */
 async function ensureClient(token, representation) {
   const existing = await findClient(token, representation.clientId);
@@ -339,27 +378,14 @@ export async function setupKeycloakPlatform({ withDevUsers = true } = {}) {
     // #515: the Platform Console login page uses a child theme that has the Internal · Platform Operations badge
     attributes: { 'pkce.code.challenge.method': 'S256', login_theme: 'dcontact-platform' },
     authenticationFlowBindingOverrides: { browser: flowId },
-    // no profile/email/organization/offline_access - the token has only the identity + the platform roles
+    // no profile/email/organization/offline_access - the token has only the identity, the username
+    // (#1194, so the voice edge audit says who changed what) and the platform roles
     defaultClientScopes: ['roles', 'acr', 'basic'],
     optionalClientScopes: [],
-    protocolMappers: [
-      {
-        name: 'dcontact-platform-api audience',
-        protocol: 'openid-connect',
-        protocolMapper: 'oidc-audience-mapper',
-        config: {
-          'included.client.audience': PLATFORM_API_CLIENT,
-          'access.token.claim': 'true',
-        },
-      },
-      {
-        name: 'authentication method reference',
-        protocol: 'openid-connect',
-        protocolMapper: 'oidc-amr-mapper',
-        config: { 'access.token.claim': 'true', 'id.token.claim': 'true' },
-      },
-    ],
+    protocolMappers: CONSOLE_PROTOCOL_MAPPERS,
   });
+  // a client PUT does not touch the mappers of an existing client: add the ones it is missing
+  await ensureProtocolMappers(token, consoleUuid, CONSOLE_PROTOCOL_MAPPERS);
   // fullScopeAllowed=false: the only roles that can go into the token are the platform roles of the API client
   await request(`${realmPath}/clients/${consoleUuid}/scope-mappings/clients/${apiClientUuid}`, {
     method: 'POST',

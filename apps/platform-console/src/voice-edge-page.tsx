@@ -24,6 +24,7 @@ import {
   Checkbox,
   Column,
   Dialog,
+  toastQueue,
   Row,
   SearchField,
   Select,
@@ -65,6 +66,7 @@ import {
   type VoiceEdgeTenant,
   type VoiceEdgeTenantRef,
   type VoiceEdgeTrunk,
+  actorName,
 } from './voice-edge-model.js';
 
 type Editor =
@@ -75,6 +77,15 @@ type Editor =
 type Saved = (next: VoiceEdgeOverview, message: string) => void;
 /** someone else saved first: the page reloads and the operator opens the row again */
 const StaleContext = createContext<() => void>(() => {});
+/** an editor reports whether its draft differs from what it opened with */
+const DirtyContext = createContext<(dirty: boolean) => void>(() => {});
+
+function useReportDirty(draft: unknown) {
+  const report = useContext(DirtyContext);
+  const [initial] = useState(() => JSON.stringify(draft));
+  const dirty = JSON.stringify(draft) !== initial;
+  useEffect(() => report(dirty), [dirty, report]);
+}
 type Errors = Partial<Record<string, MessageKey>>;
 
 const tenantLabel = (tenant: VoiceEdgeTenantRef | null, fallback: string) =>
@@ -86,6 +97,12 @@ export function VoiceEdgePage({ api, canMutate }: { api: PlatformApi; canMutate:
   const [loadError, setLoadError] = useState<ErrorEnvelope | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // opening another editor over a changed draft asks first
+  const [pending, setPending] = useState<Editor | null>(null);
+  const dirty = useRef(false);
+  const reportDirty = useCallback((next: boolean) => {
+    dirty.current = next;
+  }, []);
   const returnFocus = useRef<string | null>(null);
 
   const load = useCallback(async () => {
@@ -111,21 +128,27 @@ export function VoiceEdgePage({ api, canMutate }: { api: PlatformApi; canMutate:
     returnFocus.current = null;
   }, [editor, overview]);
 
+  const show = (next: Editor | null) => {
+    dirty.current = false;
+    setEditor(next);
+  };
   const open = (next: Editor) => {
     setNotice(null);
-    setEditor(next);
+    if (editor && dirty.current && editor.opener !== next.opener) setPending(next);
+    else if (editor?.opener !== next.opener) show(next);
   };
   const close = () => {
     returnFocus.current = editor?.opener ?? null;
-    setEditor(null);
+    show(null);
   };
   const saved: Saved = (next, message) => {
     setOverview(next);
-    setNotice(message);
+    toastQueue.add({ title: message, tone: 'success' }, { timeout: 5000 });
     close();
   };
   const stale = useCallback(() => {
     returnFocus.current = editor?.opener ?? null;
+    dirty.current = false;
     setEditor(null);
     setNotice(t('voiceEdge.conflict'));
     void load();
@@ -180,32 +203,67 @@ export function VoiceEdgePage({ api, canMutate }: { api: PlatformApi; canMutate:
       </p>
       {notice ? <p className="callout info">{notice}</p> : null}
 
+      <Dialog
+        isOpen={!!pending}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) setPending(null);
+        }}
+        title={t('voiceEdge.discardTitle')}
+        role="alertdialog"
+        describedBy="voice-edge-discard-body"
+        footer={(closeDialog) => (
+          <>
+            <Button autoFocus onPress={closeDialog}>
+              {t('voiceEdge.keepEditing')}
+            </Button>
+            <Button
+              variant="danger"
+              onPress={() => {
+                const next = pending;
+                closeDialog();
+                setPending(null);
+                if (next) show(next);
+              }}
+            >
+              {t('voiceEdge.discard')}
+            </Button>
+          </>
+        )}
+      >
+        <p id="voice-edge-discard-body">{t('voiceEdge.discardBody')}</p>
+      </Dialog>
+
       <StaleContext.Provider value={stale}>
-        {editor?.kind === 'tenant' ? (
-          <TenantEditor
-            api={api}
-            overview={overview}
-            tenant={editor.tenant}
-            onSaved={saved}
-            onCancel={close}
-          />
-        ) : editor?.kind === 'trunk' ? (
-          <TrunkEditor
-            api={api}
-            overview={overview}
-            trunk={editor.trunk}
-            onSaved={saved}
-            onCancel={close}
-          />
-        ) : editor?.kind === 'number' ? (
-          <NumberEditor
-            api={api}
-            overview={overview}
-            number={editor.number}
-            onSaved={saved}
-            onCancel={close}
-          />
-        ) : null}
+        <DirtyContext.Provider value={reportDirty}>
+          {editor?.kind === 'tenant' ? (
+            <TenantEditor
+              key={editor.opener}
+              api={api}
+              overview={overview}
+              tenant={editor.tenant}
+              onSaved={saved}
+              onCancel={close}
+            />
+          ) : editor?.kind === 'trunk' ? (
+            <TrunkEditor
+              key={editor.opener}
+              api={api}
+              overview={overview}
+              trunk={editor.trunk}
+              onSaved={saved}
+              onCancel={close}
+            />
+          ) : editor?.kind === 'number' ? (
+            <NumberEditor
+              key={editor.opener}
+              api={api}
+              overview={overview}
+              number={editor.number}
+              onSaved={saved}
+              onCancel={close}
+            />
+          ) : null}
+        </DirtyContext.Provider>
       </StaleContext.Provider>
 
       <TenantTable overview={overview} canMutate={canMutate} onEdit={open} />
@@ -594,7 +652,7 @@ function ChangeTable({ overview }: { overview: VoiceEdgeOverview }) {
                 </Cell>
                 <Cell>
                   <span className="truncate" title={change.actor}>
-                    {change.actor}
+                    {actorName(change.actor)}
                   </span>
                 </Cell>
                 <Cell>{change.reason}</Cell>
@@ -811,6 +869,7 @@ function TenantEditor({
 }) {
   const { t } = usePlatformText();
   const [draft, setDraft] = useState<EdgeTenantDraft>(() => edgeTenantDraft(tenant));
+  useReportDirty(draft);
   const { errors, saveError, saving, run, clear } = useEditorSave(TENANT_FIELDS);
   const change = <K extends keyof EdgeTenantDraft>(field: K, value: EdgeTenantDraft[K]) => {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -927,6 +986,7 @@ function TrunkEditor({
 }) {
   const { t } = usePlatformText();
   const [draft, setDraft] = useState<TrunkDraft>(() => (trunk ? trunkDraft(trunk) : EMPTY_TRUNK));
+  useReportDirty(draft);
   const { errors, saveError, saving, run, clear } = useEditorSave(TRUNK_FIELDS);
   const change = <K extends keyof TrunkDraft>(field: K, value: TrunkDraft[K]) => {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -1095,6 +1155,7 @@ function NumberEditor({
   const [draft, setDraft] = useState<NumberDraft>(() =>
     number ? numberDraft(number) : EMPTY_NUMBER,
   );
+  useReportDirty(draft);
   const { errors, saveError, saving, run, clear } = useEditorSave(NUMBER_FIELDS);
   const change = <K extends keyof NumberDraft>(field: K, value: NumberDraft[K]) => {
     setDraft((current) => ({ ...current, [field]: value }));

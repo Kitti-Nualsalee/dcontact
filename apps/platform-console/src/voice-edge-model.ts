@@ -403,3 +403,8 @@ export function voiceEdgeServerErrors(
 export function canRemoveTrunk(trunk: VoiceEdgeTrunk): boolean {
   return !trunk.enabled && trunk.numberCount === 0;
 }
+
+/** #1194 the audit actor is `username (subject)`: show the username; older and SQL actors stay as they are */
+export function actorName(actor: string): string {
+  return actor.match(/^(.+) \(([^()\s]+)\)$/)?.[1] ?? actor;
+}
