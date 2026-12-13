@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
-import { isLocalTime, minutesOfLocalTime } from './wfm-time.js';
+import { addDays, isLocalTime, localDateAt, minutesOfLocalTime } from './wfm-time.js';
 import {
   WfmError,
   fromDate,
@@ -150,17 +150,29 @@ export class WfmPlanningGroups {
         where: { groupId: { in: ids } },
         orderBy: { weekday: 'asc' },
       });
-      const today = toDate(fromDate(this.now()));
-      const members = await tx.wfmPlanningGroupMember.groupBy({
-        by: ['groupId'],
+      // "today" is the site's: the widest window is read, each group counted on its own date
+      const now = this.now();
+      const members = await tx.wfmPlanningGroupMember.findMany({
         where: {
           groupId: { in: ids },
-          startDate: { lte: today },
-          OR: [{ endDate: null }, { endDate: { gte: today } }],
+          startDate: { lte: toDate(addDays(fromDate(now), 1)) },
+          OR: [{ endDate: null }, { endDate: { gte: toDate(addDays(fromDate(now), -1)) } }],
         },
-        _count: { _all: true },
+        select: { groupId: true, startDate: true, endDate: true },
       });
-      const counts = new Map(members.map((item) => [item.groupId, item._count._all]));
+      const counts = new Map<string, number>();
+      for (const row of rows) {
+        const today = localDateAt(sites.get(row.siteId)?.timezone ?? 'UTC', now);
+        counts.set(
+          row.id,
+          members.filter(
+            (item) =>
+              item.groupId === row.id &&
+              fromDate(item.startDate) <= today &&
+              (item.endDate === null || fromDate(item.endDate) >= today),
+          ).length,
+        );
+      }
       return rows.map((row) => {
         const site = sites.get(row.siteId);
         return {
@@ -388,7 +400,10 @@ export class WfmPlanningGroups {
     }
   }
 
-  /** Ends a membership on a date, or removes it when it has not started. */
+  /**
+   * Ends a membership on a date (`endDate`), opens it again (`endDate: null`), or removes it when it has not
+   * started yet (a date before the start). A membership that has started is never deleted: it is history.
+   */
   async endMember(
     actor: WfmActor,
     id: string,
@@ -403,19 +418,31 @@ export class WfmPlanningGroups {
       const row = await tx.wfmPlanningGroupMember.findUnique({ where: { id: member } });
       if (!row || row.groupId !== groupId) throw new WfmError('MEMBER_NOT_FOUND');
       const startDate = fromDate(row.startDate);
-      if (endDate === null || endDate < startDate) {
+      const today = fromDate(this.now());
+      if (endDate !== null && endDate < startDate) {
+        if (startDate <= today) throw new WfmError('INVALID_INPUT', 'endDate');
         await tx.wfmPlanningGroupMember.delete({ where: { id: member } });
         return null;
       }
-      const updated = await tx.wfmPlanningGroupMember.update({
-        where: { id: member },
-        data: { endDate: toDate(endDate) },
-      });
-      const user = await tx.user.findUnique({
-        where: { id: row.userId },
-        select: { displayName: true, teamId: true },
-      });
-      return memberView(updated, user ?? undefined);
+      try {
+        const updated = await tx.wfmPlanningGroupMember.update({
+          where: { id: member },
+          data: { endDate: endDate === null ? null : toDate(endDate) },
+        });
+        const user = await tx.user.findUnique({
+          where: { id: row.userId },
+          select: { displayName: true, teamId: true },
+        });
+        return memberView(updated, user ?? undefined);
+      } catch (error) {
+        // opening a PRIMARY membership again may run into a later PRIMARY one
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.message.includes('wfm_planning_group_members_one_primary')
+        )
+          throw new WfmError('PRIMARY_GROUP_OVERLAP', 'endDate');
+        throw error;
+      }
     });
   }
 

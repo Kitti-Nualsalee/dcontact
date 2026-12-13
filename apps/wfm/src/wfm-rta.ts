@@ -377,7 +377,15 @@ export class WfmRta {
             });
       let userIds = people.map((person) => person.id);
       if (groupId !== undefined) {
-        const today = toDate(fromDate(now));
+        // "today" of the group's site, not of the server
+        const group = await tx.wfmPlanningGroup.findUnique({
+          where: { id: groupId },
+          select: { siteId: true },
+        });
+        const site = group
+          ? await tx.site.findUnique({ where: { id: group.siteId }, select: { timezone: true } })
+          : null;
+        const today = toDate(localDateAt(site?.timezone ?? 'UTC', now));
         const members = new Set(
           (
             await tx.wfmPlanningGroupMember.findMany({
@@ -395,6 +403,8 @@ export class WfmRta {
       const byId = new Map(people.map((person) => [person.id, person]));
       const rows = await tx.wfmRtaState.findMany({
         where: { userId: { in: userIds } },
+        // the rows out of adherence the longest come first, so a cut never hides them
+        orderBy: [{ outSince: { sort: 'asc', nulls: 'last' } }, { userId: 'asc' }],
         take: RTA_BOARD_MAX,
       });
       const openAlerts = await tx.wfmRtaAlert.count({
@@ -455,7 +465,8 @@ export class WfmRta {
         rows: view,
         summary: {
           total: view.length,
-          inAdherence: view.filter((row) => row.inAdherence).length,
+          // only people with a shift count as in adherence; the rest are off schedule or idle
+          inAdherence: view.filter((row) => row.inAdherence && row.shift).length,
           outOfAdherence: view.filter((row) => !row.inAdherence).length,
           offSchedule,
           byActivity,
@@ -657,6 +668,9 @@ export class WfmRta {
       if (!row) throw new WfmError('EXCEPTION_NOT_FOUND');
       const person = await this.visiblePerson(tx, actor, row.userId);
       if (row.userId === actor.userId) throw new WfmError('SELF_DECISION');
+      // a stretch recorded by hand has no computed counterpart: reopened it would silently vanish next round
+      if (status === 'OPEN' && row.source === 'MANUAL')
+        throw new WfmError('INVALID_INPUT', 'status');
       const updated = await tx.wfmAdherenceException.update({
         where: { id: exceptionId },
         data:
@@ -687,6 +701,7 @@ export class WfmRta {
     const reason = this.reason(body.reason, true);
     return this.run(actor.tenantId, async (tx) => {
       const person = await this.visiblePerson(tx, actor, userId);
+      if (userId === actor.userId) throw new WfmError('SELF_DECISION');
       const shift = await tx.wfmShiftInstance.findFirst({
         where: { userId, startUtc: { lt: new Date(endUtc) }, endUtc: { gt: new Date(startUtc) } },
         orderBy: { startUtc: 'asc' },

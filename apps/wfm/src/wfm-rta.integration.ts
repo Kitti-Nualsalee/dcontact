@@ -290,6 +290,22 @@ test('the board: late and on break where work is planned show as out; an excused
   });
   assert.equal(excused.status, 'EXCUSED');
   assert.equal(excused.source, 'MANUAL');
+  // nobody excuses themselves, and a stretch recorded by hand cannot be reopened (it would vanish next round)
+  assert.equal(
+    await code(
+      rta.createException(people.supervisor, {
+        userId: people.supervisor.userId,
+        startUtc: '2027-01-04T10:30:00+07:00',
+        endUtc: '2027-01-04T11:00:00+07:00',
+        reason: 'x',
+      }),
+    ),
+    'SELF_DECISION',
+  );
+  assert.equal(
+    await code(rta.decideException(people.admin, excused.id, { status: 'OPEN' })),
+    'INVALID_INPUT:status',
+  );
   await rta.tickTenant(people.tenantId);
   const after = await rta.board(people.supervisor, {});
   assert.equal(after.summary.total, 1);
@@ -409,6 +425,17 @@ test('a computed exception keeps its decision on the next round and an excused o
       expectedVersion: null,
     });
     assert.equal(settings.alertSec, 300);
+    // a W2 client that sends only the grace fields keeps the stored board settings
+    const kept = await adherence.saveSettings(people.admin, {
+      graceSec: 120,
+      exceptionMinSec: 300,
+      reasonMap: [],
+      expectedVersion: settings.version,
+    });
+    assert.deepEqual(
+      [kept.graceSec, kept.alertSec, kept.goodPct, kept.fairPct],
+      [120, 300, 95, 85],
+    );
     assert.equal(
       await code(
         adherence.saveSettings(people.admin, {
@@ -417,7 +444,7 @@ test('a computed exception keeps its decision on the next round and an excused o
           goodPct: 80,
           fairPct: 85,
           reasonMap: [],
-          expectedVersion: settings.version,
+          expectedVersion: kept.version,
         }),
       ),
       'INVALID_INPUT:fairPct',

@@ -505,7 +505,7 @@ export class WfmRtaController {
     return this.run(request, (actor) => this.groups.addMember(actor, groupId, body));
   }
 
-  /** `{ endDate }` ends the membership on that date; `{ endDate: null }` or a date before the start removes it */
+  /** `{ endDate }` ends the membership on that date; `{ endDate: null }` opens it again; a date before the start removes one not started yet */
   @Post('planning-groups/:groupId/members/:memberId/end')
   @HttpCode(200)
   @GatewayRoles('admin')

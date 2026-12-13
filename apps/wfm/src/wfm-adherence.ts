@@ -273,8 +273,13 @@ export class WfmAdherence {
         const fresh = new Set<number>();
         for (const item of day.exceptions) {
           fresh.add(item.startMs);
-          const found = known.find((row) => row.startUtc.getTime() === item.startMs);
+          // the key is (user, start): a shift moved to another site keeps the row, which follows the shift
+          const found = existing.find(
+            (row) => row.userId === day.userId && row.startUtc.getTime() === item.startMs,
+          );
           const shape = {
+            siteId: day.siteId,
+            dateLocal: toDate(day.dateLocal),
             endUtc: new Date(item.endMs),
             expectedActivity: item.expectedActivity,
             actualState: item.actualState,
@@ -287,8 +292,6 @@ export class WfmAdherence {
                 id: randomUUID(),
                 tenantId,
                 userId: day.userId,
-                siteId: day.siteId,
-                dateLocal: toDate(day.dateLocal),
                 startUtc: new Date(item.startMs),
                 ...shape,
               },
@@ -480,19 +483,22 @@ export class WfmAdherence {
     };
     const graceSec = whole(body.graceSec, 'graceSec', 0, 3600);
     const exceptionMinSec = whole(body.exceptionMinSec, 'exceptionMinSec', 60, 14_400);
-    // #1202 the board settings; a W2 client that does not send them keeps the defaults
-    const board: BoardSettings = {
-      alertSec: whole(body.alertSec ?? DEFAULT_BOARD_SETTINGS.alertSec, 'alertSec', 60, 14_400),
-      goodPct: whole(body.goodPct ?? DEFAULT_BOARD_SETTINGS.goodPct, 'goodPct', 1, 100),
-      fairPct: whole(body.fairPct ?? DEFAULT_BOARD_SETTINGS.fairPct, 'fairPct', 0, 100),
-      dailyTargetPct: whole(
-        body.dailyTargetPct ?? DEFAULT_BOARD_SETTINGS.dailyTargetPct,
-        'dailyTargetPct',
-        1,
-        100,
-      ),
+    // #1202 the board settings; a W2 client that does not send them keeps what is stored (merged below)
+    const boardOf = (fallback: BoardSettings): BoardSettings => {
+      const board = {
+        alertSec: whole(body.alertSec ?? fallback.alertSec, 'alertSec', 60, 14_400),
+        goodPct: whole(body.goodPct ?? fallback.goodPct, 'goodPct', 1, 100),
+        fairPct: whole(body.fairPct ?? fallback.fairPct, 'fairPct', 0, 100),
+        dailyTargetPct: whole(
+          body.dailyTargetPct ?? fallback.dailyTargetPct,
+          'dailyTargetPct',
+          1,
+          100,
+        ),
+      };
+      if (board.fairPct >= board.goodPct) throw new WfmError('INVALID_INPUT', 'fairPct');
+      return board;
     };
-    if (board.fairPct >= board.goodPct) throw new WfmError('INVALID_INPUT', 'fairPct');
     const expected = body.expectedVersion === null ? null : version(body.expectedVersion);
     if (!Array.isArray(body.reasonMap) || body.reasonMap.length > 100)
       throw new WfmError('INVALID_INPUT', 'reasonMap');
@@ -521,6 +527,7 @@ export class WfmAdherence {
           throw new WfmError('INVALID_INPUT', `reasonMap.${index}.activityCode`);
       });
       const current = await tx.wfmAdherenceSettings.findFirst();
+      const board = boardOf(current ?? DEFAULT_BOARD_SETTINGS);
       if (expected === null) {
         if (current) throw new WfmError('VERSION_CONFLICT');
         await tx.wfmAdherenceSettings.create({
