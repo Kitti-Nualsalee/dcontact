@@ -23,7 +23,7 @@ import {
   type QueueMetric,
   type ValueSource,
 } from './document.js';
-import { interpolate, localize, normalizeAnswer } from './text.js';
+import { interpolate, localize, normalizeAnswer, utf8Length } from './text.js';
 
 export const FLOW_RUN_SCHEMA = 1 as const;
 export const MASKED = '[MASKED]';
@@ -226,7 +226,7 @@ class Execution {
 
   assign(key: string, value: FlowScalar): void {
     (this.run.vars as Record<string, FlowScalar>)[key] = value;
-    if (Buffer.byteLength(JSON.stringify(this.run.vars), 'utf8') > FLOW_LIMITS.variablesBytes)
+    if (utf8Length(JSON.stringify(this.run.vars)) > FLOW_LIMITS.variablesBytes)
       throw new NodeFailure('VARIABLES_TOO_LARGE');
   }
 

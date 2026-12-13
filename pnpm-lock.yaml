@@ -169,6 +169,9 @@ importers:
       '@d-contact/dphone-embed':
         specifier: workspace:*
         version: link:../../packages/dphone-embed
+      '@d-contact/flow-engine':
+        specifier: workspace:*
+        version: link:../../packages/flow-engine
       '@d-contact/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n

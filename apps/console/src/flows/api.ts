@@ -1,0 +1,171 @@
+/**
+ * #1201 round 2: client of `/api/v1/flows` and `/api/v1/business-hours` (ADR-042).
+ *
+ * - tenant and actor come from the bearer token only
+ * - errors are a closed code; the message shown is translated from the code in the Console
+ * - a failed publish carries the diagnostics that blocked it
+ */
+import type {
+  FlowDiagnostic,
+  FlowDocumentV1,
+  FlowFamily,
+  WeeklyWindow,
+} from '@d-contact/flow-engine';
+
+export type FlowEntryKind = 'WEBCHAT_WIDGET' | 'LINE_CHANNEL';
+
+export interface FlowEntry {
+  kind: FlowEntryKind;
+  id: string;
+  name: string;
+  enabled: boolean;
+  flowId: string | null;
+  revision: number;
+}
+
+export interface FlowSummary {
+  id: string;
+  name: string;
+  description: string;
+  family: FlowFamily;
+  revision: number;
+  publishedVersion: number | null;
+  draftVersion: number | null;
+  updatedAt: string;
+  entries: FlowEntry[];
+}
+
+export type FlowVersionStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+
+export interface FlowVersionSummary {
+  id: string;
+  version: number;
+  status: FlowVersionStatus;
+  note: string;
+  updatedAt: string;
+  publishedAt: string | null;
+}
+
+export interface FlowVersionDetail extends FlowVersionSummary {
+  document: FlowDocumentV1;
+  diagnostics: FlowDiagnostic[];
+}
+
+export interface FlowOptions {
+  queues: { id: string; name: string }[];
+  businessHours: { id: string; name: string; status: 'DRAFT' | 'ACTIVE'; timezone: string }[];
+  entries: FlowEntry[];
+}
+
+export interface BusinessHoursSchedule {
+  id: string;
+  name: string;
+  timezone: string;
+  weekly: WeeklyWindow[];
+  status: 'DRAFT' | 'ACTIVE';
+  updatedAt: string;
+  usedBy: { id: string; name: string }[];
+}
+
+export class FlowApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | undefined,
+    readonly field: string | undefined = undefined,
+    readonly diagnostics: readonly FlowDiagnostic[] = [],
+  ) {
+    super(code ?? `Flow API failed with HTTP ${status}`);
+    this.name = 'FlowApiError';
+  }
+}
+
+export interface FlowApi {
+  list(): Promise<{ canEdit: boolean; flows: FlowSummary[] }>;
+  options(): Promise<FlowOptions>;
+  create(body: { name: string; description?: string; family: FlowFamily }): Promise<FlowSummary>;
+  detail(
+    flowId: string,
+  ): Promise<{ canEdit: boolean; flow: FlowSummary; versions: FlowVersionSummary[] }>;
+  update(
+    flowId: string,
+    body: { name?: string; description?: string; expectedRevision: number },
+  ): Promise<FlowSummary>;
+  version(flowId: string, versionId: string): Promise<FlowVersionDetail>;
+  saveDraft(
+    flowId: string,
+    body: { document: FlowDocumentV1; note?: string; expectedUpdatedAt?: string },
+  ): Promise<FlowVersionSummary & { diagnostics: FlowDiagnostic[] }>;
+  createDraft(flowId: string, fromVersionId: string): Promise<FlowVersionSummary>;
+  discardDraft(flowId: string): Promise<{ discarded: number }>;
+  publish(
+    flowId: string,
+    body: { note?: string; versionId?: string },
+  ): Promise<FlowVersionSummary & { diagnostics: FlowDiagnostic[] }>;
+  bindEntry(
+    kind: FlowEntryKind,
+    entryId: string,
+    body: { flowId: string | null; expectedRevision: number },
+  ): Promise<FlowEntry>;
+  businessHours(): Promise<{ canEdit: boolean; schedules: BusinessHoursSchedule[] }>;
+  saveBusinessHours(
+    id: string,
+    body: {
+      name?: string;
+      timezone: string;
+      weekly: WeeklyWindow[];
+      status: 'DRAFT' | 'ACTIVE';
+      expectedUpdatedAt?: string;
+    },
+  ): Promise<{ id: string; status: 'DRAFT' | 'ACTIVE'; updatedAt: string }>;
+}
+
+export function createFlowApi(input: {
+  baseUrl: string;
+  accessToken(): string | undefined;
+  fetch?: typeof globalThis.fetch;
+}): FlowApi {
+  const request = input.fetch ?? globalThis.fetch;
+  const call = async <T>(
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+    path: string,
+    body?: unknown,
+  ): Promise<T> => {
+    const token = input.accessToken();
+    if (!token) throw new FlowApiError(401, 'UNAUTHENTICATED');
+    const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const response = await request(`${input.baseUrl.replace(/\/$/, '')}/api/v1${path}`, {
+      method,
+      headers,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    const payload = (await response.json().catch(() => undefined)) as
+      Record<string, unknown> | undefined;
+    if (!response.ok)
+      throw new FlowApiError(
+        response.status,
+        typeof payload?.code === 'string' ? payload.code : undefined,
+        typeof payload?.field === 'string' ? payload.field : undefined,
+        Array.isArray(payload?.diagnostics) ? (payload.diagnostics as FlowDiagnostic[]) : [],
+      );
+    return payload as T;
+  };
+  const id = encodeURIComponent;
+  return {
+    list: () => call('GET', '/flows'),
+    options: () => call('GET', '/flows/options'),
+    create: (body) => call('POST', '/flows', body),
+    detail: (flowId) => call('GET', `/flows/${id(flowId)}`),
+    update: (flowId, body) => call('PATCH', `/flows/${id(flowId)}`, body),
+    version: (flowId, versionId) => call('GET', `/flows/${id(flowId)}/versions/${id(versionId)}`),
+    saveDraft: (flowId, body) => call('PUT', `/flows/${id(flowId)}/draft`, body),
+    createDraft: (flowId, fromVersionId) =>
+      call('POST', `/flows/${id(flowId)}/draft`, { fromVersionId }),
+    discardDraft: (flowId) => call('DELETE', `/flows/${id(flowId)}/draft`),
+    publish: (flowId, body) => call('POST', `/flows/${id(flowId)}/publish`, body),
+    bindEntry: (kind, entryId, body) =>
+      call('PUT', `/flows/entries/${id(kind)}/${id(entryId)}`, body),
+    businessHours: () => call('GET', '/business-hours'),
+    saveBusinessHours: (scheduleId, body) => call('PUT', `/business-hours/${id(scheduleId)}`, body),
+  };
+}
