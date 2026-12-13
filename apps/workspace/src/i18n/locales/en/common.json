@@ -47,7 +47,8 @@
       "wfmAdherence": "Adherence",
       "wfmRta": "Live adherence",
       "outboundPreview": "Preview campaigns",
-      "phone": "Phone"
+      "phone": "Phone",
+      "flows": "Flows"
     },
     "areas": {
       "internal-chat": "Chat",
@@ -108,6 +109,11 @@
         "organization": "Organization profile",
         "teams": "Teams",
         "notReadyReasons": "Not Ready reasons"
+      },
+      "flows": {
+        "flows": "Flows",
+        "entries": "Entry points",
+        "businessHours": "Business hours"
       }
     }
   },

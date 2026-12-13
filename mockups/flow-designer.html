@@ -1,0 +1,892 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D-Contact — Flow Designer รอบ 2a (ข้อเสนอ)</title>
+<link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.24.0/dist/tabler-icons.min.css" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/app.css">
+<style>
+/* Flow Designer 2a (docs/plans/flow-designer-ux.md) — variables are named after packages/ui tokens; the values belong to this mockup only */
+:root{
+  --dc-surface-page:#f8fafc;--dc-surface-raised:#fff;--dc-surface-sunken:#f1f5f9;--dc-surface-selected:#f0fdfa;--dc-surface-hover:#f8fafc;--dc-surface-brand:#0f766e;
+  --dc-border-subtle:#e2e8f0;--dc-border-default:#cbd5e1;--dc-border-strong:#94a3b8;--dc-border-brand:#0f766e;
+  --dc-text-primary:#1e293b;--dc-text-secondary:#475569;--dc-text-muted:#64748b;--dc-text-brand:#0f766e;--dc-text-on-brand:#fff;
+  --dc-success-bg:#dcfce7;--dc-success-fg:#15803d;--dc-neutral-bg:#f1f5f9;--dc-neutral-fg:#475569;
+  --dc-info-bg:#dbeafe;--dc-info-bg-subtle:#eff6ff;--dc-info-fg:#1d4ed8;
+  --dc-attention-bg-subtle:#fffbeb;--dc-attention-border:#fde68a;--dc-attention-fg:#b45309;
+  --dc-critical-bg-subtle:#fff1f2;--dc-critical-border:#fca5a5;--dc-critical-fg:#b91c1c;
+  --dc-channel-webchat-bg:#ccfbf1;--dc-channel-webchat-fg:#0f766e;--dc-channel-line-bg:#ecfccb;--dc-channel-line-fg:#3f6212;
+  --dc-shadow-floating:0 8px 24px rgba(15,23,42,.16);--dc-shadow-panel:0 -1px 0 #e2e8f0;
+  --dc-focus-ring:0 0 0 2px #fff,0 0 0 4px #0f766e;--dc-focus-ring-inset:inset 0 0 0 2px #0f766e;
+  --dc-control-md:32px;--dc-control-sm:26px;--dc-row-table:36px;--dc-row-subnav:36px;--dc-bar-top:44px;
+}
+html{font-size:16px}
+*,::before,::after{box-sizing:border-box}
+body{margin:0;font-size:14px;line-height:1.5;color:var(--dc-text-primary);background:var(--dc-surface-page);font-family:'Inter','Noto Sans Thai',system-ui,sans-serif}
+h1,h2,h3,p,ul,ol{margin:0;padding:0}ul,ol{list-style:none}
+button,input,select,textarea{font:inherit;color:inherit}
+:where(a,button,input,select,textarea,[tabindex]):focus-visible{outline:none;box-shadow:var(--dc-focus-ring)}
+.num{font-variant-numeric:tabular-nums}
+
+/* mockup control bar (hidden in screenshots: body.shot) */
+.mk-bar{position:sticky;top:0;z-index:90;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 12px;background:#0f172a;color:#e2e8f0;font-size:12px}
+.mk-bar button{border:1px solid #334155;border-radius:6px;padding:3px 9px;background:#1e293b;color:#e2e8f0;cursor:pointer}
+.mk-bar button.on{background:#0f766e;border-color:#0f766e}
+.mk-bar .sep{width:1px;height:18px;background:#334155;margin:0 4px}
+body.shot .mk-bar{display:none}
+
+/* shell */
+.shell{display:flex;height:calc(100vh - 34px)}
+body.shot .shell{height:100vh}
+.rail{height:100%;width:64px;flex-shrink:0;background:var(--dc-surface-brand);display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 0}
+.rail-btn{width:42px;height:42px;border-radius:7px;display:grid;place-items:center;color:#bfe5e0;border:0;background:none;cursor:pointer}
+.rail-btn i{font-size:22px}
+.rail-btn.active{background:rgba(255,255,255,.22);color:#fff}
+.ch{display:inline-flex;align-items:center;gap:4px;font-weight:600;border-radius:5px;padding:1px 6px;white-space:nowrap}
+.ch-webchat{background:var(--dc-channel-webchat-bg);color:var(--dc-channel-webchat-fg)}
+.subnav{width:240px;flex-shrink:0;background:var(--dc-surface-raised);border-right:1px solid var(--dc-border-subtle);padding:12px 8px}
+.subnav h2{font-size:13px;font-weight:600;color:var(--dc-text-secondary);padding:4px 8px 8px}
+.subnav a{display:flex;align-items:center;gap:8px;height:var(--dc-row-subnav);padding:0 10px;border-radius:4px;color:var(--dc-text-secondary);text-decoration:none;font-size:13px;cursor:pointer}
+.subnav a.on{background:var(--dc-surface-selected);color:var(--dc-text-brand);font-weight:500}
+.subnav a i{font-size:17px}
+body.v-editor .subnav{display:none}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{height:var(--dc-bar-top);flex-shrink:0;display:flex;align-items:center;gap:12px;padding:0 16px;background:var(--dc-surface-raised);border-bottom:1px solid var(--dc-border-subtle);font-size:13px;color:var(--dc-text-muted)}
+.topbar .crumb b{color:var(--dc-text-primary);font-weight:500}
+.topbar .who{margin-left:auto;display:flex;align-items:center;gap:8px}
+.avatar{width:26px;height:26px;border-radius:999px;background:var(--dc-surface-brand);color:#fff;display:grid;place-items:center;font-size:11px;font-weight:600}
+.content{flex:1;min-height:0;overflow:auto}
+.page{padding:24px}
+.view{display:none}.view.active{display:block}
+#v-editor.active{display:flex}
+
+/* basics */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--dc-control-md);padding:0 12px;border-radius:4px;font-size:13px;font-weight:500;border:1px solid var(--dc-border-default);background:var(--dc-surface-raised);color:var(--dc-text-primary);white-space:nowrap;cursor:pointer}
+.btn i{font-size:16px}
+.btn-primary{background:var(--dc-surface-brand);border-color:var(--dc-surface-brand);color:var(--dc-text-on-brand)}
+.btn-ghost{border-color:transparent;background:none}
+.btn-icon{width:var(--dc-control-md);padding:0}
+.btn-sm{height:var(--dc-control-sm);padding:0 8px;font-size:12px}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.link{color:var(--dc-text-brand);cursor:pointer;text-decoration:none;font-weight:500}
+.link:hover{text-decoration:underline}
+.chip{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
+.chip i{font-size:13px}
+.chip-success{background:var(--dc-success-bg);color:var(--dc-success-fg)}
+.chip-info{background:var(--dc-info-bg);color:var(--dc-info-fg)}
+.chip-neutral{background:var(--dc-neutral-bg);color:var(--dc-neutral-fg)}
+.chip-critical{background:var(--dc-critical-bg-subtle);color:var(--dc-critical-fg);border:1px solid var(--dc-critical-border)}
+.chip-attention{background:var(--dc-attention-bg-subtle);color:var(--dc-attention-fg);border:1px solid var(--dc-attention-border)}
+.ch{font-size:11px}
+.ch-line{background:var(--dc-channel-line-bg);color:var(--dc-channel-line-fg)}
+.muted{color:var(--dc-text-muted)}
+.small{font-size:12px}
+.ctl{width:100%;height:var(--dc-control-md);padding:0 10px;border:1px solid var(--dc-border-default);border-radius:4px;font-size:13px;background:var(--dc-surface-raised)}
+textarea.ctl{height:auto;padding:6px 10px;resize:vertical}
+select.ctl{padding-right:28px}
+.ctl.bad{border-color:var(--dc-critical-fg);box-shadow:inset 0 0 0 1px var(--dc-critical-fg)}
+.lbl{display:block;font-size:12px;font-weight:500;color:var(--dc-text-secondary);margin-bottom:4px}
+.fld{margin-bottom:12px}
+.help{font-size:12px;color:var(--dc-text-muted);margin-top:4px}
+.err{font-size:12px;color:var(--dc-critical-fg);margin-top:4px;display:flex;gap:4px;align-items:center}
+.row{display:flex;align-items:center;gap:8px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.note{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:4px;font-size:13px}
+.note-info{background:var(--dc-info-bg-subtle);color:var(--dc-text-primary);border:1px solid var(--dc-info-bg)}
+.note-info>i{color:var(--dc-info-fg)}
+.note-attn{background:var(--dc-attention-bg-subtle);border:1px solid var(--dc-attention-border)}
+.note-attn>i{color:var(--dc-attention-fg)}
+.card{background:var(--dc-surface-raised);border:1px solid var(--dc-border-subtle);border-radius:5px;padding:20px}
+.card h2{font-size:14px;font-weight:600}
+.card .sub{font-size:12px;color:var(--dc-text-muted);margin:2px 0 16px}
+
+/* page head + tables (reference: history.html) */
+.phead{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:16px}
+.phead h1{font-size:20px;font-weight:600}
+.phead p{font-size:13px;color:var(--dc-text-muted)}
+.filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:var(--dc-surface-raised);border:1px solid var(--dc-border-subtle);border-radius:5px;padding:12px;margin-bottom:16px}
+.search{position:relative;flex:1;min-width:200px;max-width:360px}
+.search i{position:absolute;left:9px;top:8px;color:var(--dc-text-muted)}
+.search input{padding-left:30px}
+.tbl-wrap{background:var(--dc-surface-raised);border:1px solid var(--dc-border-subtle);border-radius:5px;overflow:hidden}
+table.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl thead th{position:sticky;top:0;text-align:left;font-weight:500;color:var(--dc-text-muted);background:var(--dc-surface-sunken);padding:0 12px;height:var(--dc-row-table);border-bottom:1px solid var(--dc-border-subtle);white-space:nowrap}
+.tbl td{padding:8px 12px;border-bottom:1px solid var(--dc-border-subtle);vertical-align:top}
+.tbl tr:last-child td{border-bottom:0}
+.tbl .name{font-weight:500;color:var(--dc-text-brand);max-width:360px;overflow-wrap:anywhere}
+.tbl .desc{font-size:12px;color:var(--dc-text-muted);max-width:360px}
+.tfoot{display:flex;justify-content:space-between;align-items:center;padding:8px 16px;border-top:1px solid var(--dc-border-subtle);font-size:12px;color:var(--dc-text-muted)}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+
+/* ===== editor ===== */
+#v-editor{flex-direction:column;height:100%}
+.ed-head{height:52px;flex-shrink:0;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--dc-surface-raised);border-bottom:1px solid var(--dc-border-subtle)}
+.ed-head .back{display:inline-flex;align-items:center;gap:4px;font-size:13px;color:var(--dc-text-secondary);cursor:pointer;white-space:nowrap}
+.ed-head h1{font-size:16px;font-weight:600;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ed-head .vsel{width:auto;min-width:0;max-width:220px}
+.ed-head .grow{flex:1}
+.ed-head .saved{font-size:12px;color:var(--dc-text-muted);white-space:nowrap}
+.vbar{display:none;flex-shrink:0;align-items:center;gap:12px;padding:8px 12px;background:var(--dc-info-bg-subtle);border-bottom:1px solid var(--dc-info-bg);font-size:13px}
+.vbar i{color:var(--dc-info-fg);font-size:16px}
+body.ro .vbar{display:flex}
+body.ro .ed-edit{display:none!important}
+.ed-body{flex:1;min-height:0;display:grid;grid-template-columns:264px minmax(0,1fr) 336px}
+.pane{background:var(--dc-surface-raised);min-height:0;display:flex;flex-direction:column}
+.pane-left{border-right:1px solid var(--dc-border-subtle)}
+.pane-right{border-left:1px solid var(--dc-border-subtle)}
+.tabs{display:flex;gap:2px;padding:0 8px;border-bottom:1px solid var(--dc-border-subtle);flex-shrink:0}
+.tab{height:38px;padding:0 10px;border:0;background:none;font-size:13px;color:var(--dc-text-secondary);border-bottom:2px solid transparent;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.tab.on{color:var(--dc-text-brand);border-bottom-color:var(--dc-border-brand);font-weight:500}
+.tabpanel{display:none;flex:1;min-height:0;overflow:auto}
+.tabpanel.on{display:block}
+.pad{padding:12px}
+.cnt{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;font-size:11px;font-weight:600}
+.cnt-crit{background:var(--dc-critical-bg-subtle);color:var(--dc-critical-fg);border:1px solid var(--dc-critical-border)}
+
+/* outline */
+.ol{padding:4px 0}
+.ol li{position:relative}
+.ol .it{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:4px 12px;border:0;background:none;text-align:left;font-size:13px;cursor:pointer}
+.ol .it:hover{background:var(--dc-surface-hover)}
+.ol .it.sel{background:var(--dc-surface-selected);box-shadow:inset 3px 0 0 var(--dc-border-brand)}
+.ol .it:focus-visible{box-shadow:var(--dc-focus-ring-inset)}
+.ol .it i{font-size:16px;color:var(--dc-text-secondary);flex-shrink:0}
+.ol .it .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ol .exits{padding:0 12px 6px 36px;font-size:12px;color:var(--dc-text-muted)}
+.ol .exits div{display:flex;gap:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ol .exits .bad{color:var(--dc-critical-fg);font-weight:500}
+.ol .grp{padding:10px 12px 4px;font-size:11px;font-weight:600;color:var(--dc-text-muted);text-transform:uppercase;letter-spacing:.02em}
+.tagfb{font-size:11px;color:var(--dc-text-secondary);background:var(--dc-neutral-bg);border-radius:3px;padding:0 4px}
+
+/* palette */
+.palette{display:none;position:absolute;left:12px;top:84px;z-index:20;width:300px;background:var(--dc-surface-raised);border:1px solid var(--dc-border-default);border-radius:5px;box-shadow:var(--dc-shadow-floating)}
+.palette.open{display:block}
+.palette .ph{padding:8px;border-bottom:1px solid var(--dc-border-subtle)}
+.palette .grp{padding:8px 12px 2px;font-size:11px;font-weight:600;color:var(--dc-text-muted)}
+.palette button{display:flex;gap:10px;width:100%;padding:6px 12px;border:0;background:none;text-align:left;cursor:pointer}
+.palette button:hover,.palette button.hl{background:var(--dc-surface-selected)}
+.palette button i{font-size:18px;color:var(--dc-text-secondary);margin-top:2px}
+.palette b{display:block;font-size:13px;font-weight:500}
+.palette span{display:block;font-size:11px;color:var(--dc-text-muted)}
+
+/* canvas */
+.center{display:flex;flex-direction:column;min-width:0;min-height:0}
+.canvas{position:relative;flex:1;min-height:0;overflow:hidden;background-color:var(--dc-surface-sunken);background-image:radial-gradient(circle,#cbd5e1 1px,transparent 1px);background-size:20px 20px}
+.world{position:absolute;left:0;top:0;transform-origin:0 0}
+.world svg{position:absolute;left:0;top:0;overflow:visible}
+.node{position:absolute;width:184px;height:64px;background:var(--dc-surface-raised);border:1px solid var(--dc-border-default);border-radius:5px;padding:0;text-align:left;cursor:pointer;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+.node .nh{display:flex;align-items:center;gap:5px;height:20px;padding:0 8px;font-size:11px;color:var(--dc-text-secondary);border-bottom:1px solid var(--dc-border-subtle)}
+.node .nh i{font-size:13px}
+.node .nh .warn{margin-left:auto;color:var(--dc-critical-fg);font-weight:600;display:flex;align-items:center;gap:2px}
+.node .nt{padding:3px 8px 0;font-size:13px;font-weight:600;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node .ns{padding:0 8px;font-size:11px;color:var(--dc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node.sel{border:2px solid var(--dc-border-brand);background:var(--dc-surface-selected)}
+.node.bad{border-color:var(--dc-critical-border)}
+.node.sel.bad{border-color:var(--dc-border-brand)}
+.node.simhl{box-shadow:0 0 0 3px var(--dc-info-bg)}
+.node.fb{border-style:dashed}
+.edge{fill:none;stroke:var(--dc-border-strong);stroke-width:1.5}
+.edge.hot{stroke:var(--dc-text-brand);stroke-width:2}
+.edge.simp{stroke:var(--dc-info-fg);stroke-width:2.5}
+.edge.stub{stroke:var(--dc-critical-fg);stroke-dasharray:4 3}
+.plabel{font-size:10px;fill:var(--dc-text-secondary)}
+.plabel-bg{fill:var(--dc-surface-sunken)}
+.plabel.badp{fill:var(--dc-critical-fg);font-weight:600}
+.cv-tools{position:absolute;left:12px;top:12px;z-index:5;display:flex;align-items:center;gap:2px;background:var(--dc-surface-raised);border:1px solid var(--dc-border-default);border-radius:5px;padding:2px}
+.cv-tools .btn{height:28px;border:0}
+.cv-tools .zv{min-width:48px;font-size:12px}
+.cv-tools .sep{width:1px;height:18px;background:var(--dc-border-subtle);margin:0 2px}
+.minimap{position:absolute;right:12px;bottom:12px;z-index:5;width:160px;height:112px;background:var(--dc-surface-raised);border:1px solid var(--dc-border-default);border-radius:5px;box-shadow:var(--dc-shadow-floating);overflow:hidden}
+.minimap svg{width:100%;height:100%}
+.empty-hint{position:absolute;left:50%;top:60%;transform:translateX(-50%);display:none}
+
+/* dock */
+.dock{flex-shrink:0;background:var(--dc-surface-raised);border-top:1px solid var(--dc-border-subtle);display:flex;flex-direction:column;height:196px}
+.dock.collapsed{height:38px}
+.dock.collapsed .tabpanel{display:none}
+.dock.big{height:46%}
+.dock .tabs .right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.prob{display:flex;align-items:flex-start;gap:8px;width:100%;padding:7px 12px;border:0;border-bottom:1px solid var(--dc-border-subtle);background:none;text-align:left;font-size:13px;cursor:pointer}
+.prob:hover{background:var(--dc-surface-hover)}
+.prob:focus-visible{box-shadow:var(--dc-focus-ring-inset)}
+.prob .sev{display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:600;white-space:nowrap;min-width:92px}
+.prob .sev.e{color:var(--dc-critical-fg)}
+.prob .sev.w{color:var(--dc-attention-fg)}
+.prob .where{font-weight:500;white-space:nowrap}
+.prob .go{margin-left:auto;font-size:12px;color:var(--dc-text-brand);white-space:nowrap}
+.sim{display:grid;grid-template-columns:minmax(180px,1fr) minmax(200px,1.3fr) minmax(160px,1fr);height:100%}
+.sim>div{padding:10px 12px;overflow:auto;min-width:0}
+.sim>div+div{border-left:1px solid var(--dc-border-subtle)}
+.bub{max-width:85%;padding:6px 10px;border-radius:7px;font-size:13px;margin-bottom:6px}
+.bub.bot{background:var(--dc-surface-sunken)}
+.bub.me{background:var(--dc-surface-brand);color:#fff;margin-left:auto}
+.qr{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px}
+.qr span{border:1px solid var(--dc-border-brand);color:var(--dc-text-brand);border-radius:999px;padding:1px 8px;font-size:12px}
+.steps li{display:flex;gap:6px;font-size:12px;padding:3px 0;border-bottom:1px dashed var(--dc-border-subtle)}
+.steps li b{font-weight:500}
+
+/* inspector */
+.ins-head{padding:12px;border-bottom:1px solid var(--dc-border-subtle)}
+.ins-type{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dc-text-secondary);margin-bottom:6px}
+.exit{display:grid;grid-template-columns:1fr;gap:4px;padding:10px 12px;border-bottom:1px solid var(--dc-border-subtle)}
+.exit .en{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500}
+.exit .en .k{font-size:11px;font-weight:400;color:var(--dc-text-muted)}
+.opt{border:1px solid var(--dc-border-subtle);border-radius:4px;padding:8px;margin-bottom:6px}
+.opt .oh{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dc-text-muted);margin-bottom:6px}
+
+/* dialog */
+.scrim{display:none;position:fixed;inset:0;z-index:60;background:rgba(15,23,42,.45);align-items:center;justify-content:center}
+.scrim.open{display:flex}
+.dlg{width:560px;max-width:calc(100vw - 32px);background:var(--dc-surface-raised);border-radius:7px;box-shadow:var(--dc-shadow-floating)}
+.dlg h2{font-size:16px;font-weight:600;padding:16px 20px 0}
+.dlg .db{padding:12px 20px}
+.dlg .df{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px 16px;border-top:1px solid var(--dc-border-subtle)}
+.blk{border:1px solid var(--dc-critical-border);background:var(--dc-critical-bg-subtle);border-radius:4px;padding:10px 12px;margin:10px 0}
+.blk li{font-size:13px;display:flex;gap:6px;padding:2px 0}
+.okk{border:1px solid var(--dc-success-bg);background:#f0fdf4;border-radius:4px;padding:10px 12px;margin:10px 0;font-size:13px;display:flex;gap:6px;align-items:center}
+
+/* business hours (reference: people.html agent-form) */
+.form2{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;align-items:start}
+.days .d{display:grid;grid-template-columns:96px 72px 1fr;align-items:center;gap:8px;min-height:44px;border-bottom:1px solid var(--dc-border-subtle);padding:6px 0}
+.days .d:last-child{border-bottom:0}
+.days .d b{font-weight:500;font-size:13px}
+.win{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.win .ctl{width:72px;text-align:center}
+.sw{position:relative;display:inline-block;width:34px;height:20px;border-radius:999px;background:var(--dc-border-strong);vertical-align:middle;cursor:pointer;border:0}
+.sw::after{content:'';position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:999px;background:#fff;transition:left .1s}
+.sw.on{background:var(--dc-surface-brand)}.sw.on::after{left:17px}
+.sticky-col{position:sticky;top:0}
+.kv{display:flex;justify-content:space-between;font-size:13px;padding:4px 0}
+
+@media (max-width:1439.98px){
+  .ed-head h1{max-width:200px}
+  .ed-head .vsel{max-width:180px}
+  .ed-head .saved{display:none}
+}
+</style>
+</head>
+<body class="v-list">
+
+<div class="mk-bar" role="toolbar" aria-label="mockup">
+  <span>Mockup:</span>
+  <button data-go="list" class="on">รายการผัง</button>
+  <button data-go="editor">ตัวแก้ · ร่าง</button>
+  <button data-go="editor-ro">ตัวแก้ · เวอร์ชันใช้งาน</button>
+  <button data-go="publish">Dialog เผยแพร่ (บล็อก)</button>
+  <button data-go="publish-ok">Dialog เผยแพร่ (ผ่าน)</button>
+  <button data-go="entries">จุดเข้า</button>
+  <button data-go="hours">เวลาทำการ</button>
+  <button data-go="sim">ทดลองเดินผัง (2b)</button>
+  <span class="sep"></span>
+  <button data-go="list-empty">รายการว่าง</button>
+  <span class="sep"></span>
+  <button data-lang="th" class="on">TH</button><button data-lang="en">EN</button>
+  <span class="sep"></span>
+  <button onclick="document.body.classList.toggle('shot')">ซ่อนแถบนี้ (ภาพ)</button>
+</div>
+
+<div class="shell">
+  <nav class="rail" aria-label="แอป">
+    <button class="rail-btn" title="Home"><i class="ti ti-home"></i></button>
+    <button class="rail-btn" title="Customers"><i class="ti ti-users"></i></button>
+    <button class="rail-btn" title="Journeys"><i class="ti ti-route"></i></button>
+    <button class="rail-btn active" title="Flows" aria-current="page"><i class="ti ti-git-merge"></i></button>
+    <button class="rail-btn" title="Channels"><i class="ti ti-message-circle"></i></button>
+    <button class="rail-btn" title="People"><i class="ti ti-id-badge-2"></i></button>
+    <button class="rail-btn" title="Settings"><i class="ti ti-settings"></i></button>
+  </nav>
+
+  <nav class="subnav" aria-label="ผังการทำงาน">
+    <h2 data-en="Flows">ผังการทำงาน</h2>
+    <a data-nav="list" class="on"><i class="ti ti-git-merge"></i><span data-en="Flows">ผัง</span></a>
+    <a data-nav="entries"><i class="ti ti-plug-connected"></i><span data-en="Entry points">จุดเข้า</span></a>
+    <a data-nav="hours"><i class="ti ti-clock-hour-9"></i><span data-en="Business hours">เวลาทำการ</span></a>
+  </nav>
+
+  <div class="main">
+    <div class="topbar">
+      <span class="crumb"><span data-en="Console">Console</span> / <b id="crumb" data-en="Flows">ผังการทำงาน</b></span>
+      <span class="who"><span class="small">ร้านตัวอย่าง (demo)</span><span class="avatar">KN</span></span>
+    </div>
+    <div class="content" id="content">
+
+<!-- ===================== LIST ===================== -->
+<section class="view active page" id="v-list" aria-labelledby="list-h">
+  <div class="phead">
+    <div><h1 id="list-h" data-en="Flows">ผัง</h1>
+      <p data-en="A flow decides what a chat goes through before it reaches an agent">ผังกำหนดสิ่งที่แชตผ่านก่อนถึง Agent</p></div>
+    <button class="btn btn-primary" data-open="create"><i class="ti ti-plus"></i><span data-en="New flow">สร้างผัง</span></button>
+  </div>
+  <div class="filters">
+    <div class="search"><i class="ti ti-search"></i><input class="ctl" aria-label="ค้นหาผัง" placeholder="ค้นหาชื่อผัง" data-en-ph="Search flows"></div>
+    <select class="ctl" style="width:auto" aria-label="สถานะ"><option data-en="All statuses">ทุกสถานะ</option><option data-en="Live">ใช้งานอยู่</option><option data-en="Has draft">มีร่าง</option><option data-en="Never published">ยังไม่เคยเผยแพร่</option></select>
+    <span class="small muted" style="margin-left:auto" data-en="6 flows">6 ผัง</span>
+  </div>
+  <div id="list-filled" class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th data-en="Name">ชื่อ</th><th data-en="Channel">ช่องทาง</th><th data-en="Status">สถานะ</th><th data-en="Versions">เวอร์ชัน</th><th data-en="Entry points">จุดเข้า</th><th data-en="Last edited">แก้ล่าสุด</th></tr></thead>
+      <tbody>
+        <tr><td><a class="name link" data-go="editor">แชตเว็บหลัก</a><div class="desc">ทักทาย ตรวจเวลาทำการ แล้วแยกเมนู บิล / แจ้งปัญหา / สนใจบริการ</div></td>
+          <td><span class="chip chip-neutral" data-en="Chat">แชต</span></td>
+          <td><div class="chips"><span class="chip chip-success"><i class="ti ti-circle-check"></i><span data-en="Live v4">ใช้งาน v4</span></span><span class="chip chip-info"><i class="ti ti-pencil"></i><span data-en="Draft v5">มีร่าง v5</span></span></div></td>
+          <td class="num small">v4 · v5</td>
+          <td><div class="chips"><span class="ch ch-webchat">Web Chat · หน้าเว็บหลัก</span><span class="ch ch-line">LINE · @shopdemo</span></div></td>
+          <td class="small muted"><time title="13 ธ.ค. 2569 10:42" data-en="Today 10:42">วันนี้ 10:42</time></td></tr>
+        <tr><td><a class="name link" data-go="editor">แชตโปรโมชันปลายปี</a><div class="desc">ใช้กับ widget หน้าโปรโมชันเท่านั้น</div></td>
+          <td><span class="chip chip-neutral" data-en="Chat">แชต</span></td>
+          <td><span class="chip chip-success"><i class="ti ti-circle-check"></i><span data-en="Live v2">ใช้งาน v2</span></span></td>
+          <td class="num small">v2</td>
+          <td><span class="ch ch-webchat">Web Chat · หน้าโปรโมชัน</span></td>
+          <td class="small muted"><time data-en="9 Dec">9 ธ.ค.</time></td></tr>
+        <tr><td><a class="name link" data-go="editor">ผังทดสอบรับเรื่องร้องเรียนหลังการขายสำหรับลูกค้าองค์กรและตัวแทนจำหน่ายทั่วประเทศ ระยะที่ 2</a><div class="desc">ชื่อยาว 80 ตัวอักษร: wrap ในคอลัมน์ชื่อ</div></td>
+          <td><span class="chip chip-neutral" data-en="Chat">แชต</span></td>
+          <td><span class="chip chip-neutral"><i class="ti ti-file"></i><span data-en="Never published">ยังไม่เคยเผยแพร่</span></span></td>
+          <td class="num small">v1</td>
+          <td class="muted">—</td>
+          <td class="small muted"><time data-en="8 Dec">8 ธ.ค.</time></td></tr>
+        <tr><td><a class="name link" data-go="editor">LINE ลูกค้าเดิม</a><div class="desc"></div></td>
+          <td><span class="chip chip-neutral" data-en="Chat">แชต</span></td>
+          <td><span class="chip chip-success"><i class="ti ti-circle-check"></i><span data-en="Live v7">ใช้งาน v7</span></span></td>
+          <td class="num small">v7</td>
+          <td><div class="chips"><span class="ch ch-line">LINE · @shop_vip</span><span class="ch ch-line">LINE · @shop_b2b</span><span class="chip chip-neutral" title="LINE · @shop_north">+1</span></div></td>
+          <td class="small muted"><time data-en="2 Dec">2 ธ.ค.</time></td></tr>
+        <tr><td><a class="name link" data-go="editor">นอกเวลาทำการ</a><div class="desc">สำรองไว้ ยังไม่ผูกช่องทาง</div></td>
+          <td><span class="chip chip-neutral" data-en="Chat">แชต</span></td>
+          <td><span class="chip chip-success"><i class="ti ti-circle-check"></i><span data-en="Live v1">ใช้งาน v1</span></span></td>
+          <td class="num small">v1</td>
+          <td class="muted small" data-en="Not receiving chats">ยังไม่รับงาน</td>
+          <td class="small muted"><time data-en="30 Nov">30 พ.ย.</time></td></tr>
+        <tr><td><a class="name link" data-go="editor">แชตภาษาอังกฤษ</a><div class="desc">English-speaking customers</div></td>
+          <td><span class="chip chip-neutral" data-en="Chat">แชต</span></td>
+          <td><span class="chip chip-neutral"><i class="ti ti-file"></i><span data-en="Never published">ยังไม่เคยเผยแพร่</span></span></td>
+          <td class="num small">v1</td><td class="muted">—</td>
+          <td class="small muted"><time data-en="28 Nov">28 พ.ย.</time></td></tr>
+      </tbody>
+    </table>
+    <div class="tfoot"><span data-en="Showing 6 flows">แสดง 6 ผัง</span><span></span></div>
+  </div>
+  <div id="list-empty" class="card" style="display:none;text-align:center;padding:48px 20px">
+    <i class="ti ti-git-merge" style="font-size:32px;color:var(--dc-text-muted)"></i>
+    <h2 style="margin-top:8px" data-en="No flows yet">ยังไม่มีผัง</h2>
+    <p class="muted" style="margin:4px 0 16px" data-en="Chats go to the queue set on each channel">แชตทุกช่องทางเข้าคิวตามการตั้งค่าช่องทาง</p>
+    <button class="btn btn-primary" data-open="create"><i class="ti ti-plus"></i><span data-en="New flow">สร้างผัง</span></button>
+  </div>
+</section>
+
+<!-- ===================== EDITOR ===================== -->
+<section class="view" id="v-editor" aria-labelledby="ed-h">
+  <header class="ed-head">
+    <a class="back" data-go="list"><i class="ti ti-arrow-left"></i><span data-en="All flows">ผังทั้งหมด</span></a>
+    <span class="muted">/</span>
+    <h1 id="ed-h" title="แชตเว็บหลัก">แชตเว็บหลัก</h1>
+    <button class="btn btn-ghost btn-icon ed-edit" aria-label="แก้ชื่อและคำอธิบาย"><i class="ti ti-pencil"></i></button>
+    <span id="ed-chip" class="chip chip-info"><i class="ti ti-pencil"></i><span data-en="Draft">ร่าง</span></span>
+    <select id="ed-ver" class="ctl vsel" aria-label="เวอร์ชัน">
+      <option value="5" data-en="v5 · Draft · edited 10:42">v5 · ร่าง · แก้ 10:42</option>
+      <option value="4" data-en="v4 · Live · 9 Dec">v4 · ใช้งานอยู่ · 9 ธ.ค.</option>
+      <option value="3" data-en="v3 · Retired · Adjust greeting">v3 · เลิกใช้ · ปรับคำทักทาย</option>
+      <option value="2" data-en="v2 · Retired">v2 · เลิกใช้</option>
+    </select>
+    <button class="btn btn-ghost" title="หน้าเว็บหลัก (Web Chat), @shopdemo (LINE)"><i class="ti ti-plug-connected"></i><span data-en="Entry points 2">จุดเข้า 2</span></button>
+    <span class="grow"></span>
+    <span class="ed-edit row" style="gap:2px">
+      <button class="btn btn-ghost btn-icon" aria-label="เลิกทำ (Ctrl+Z)" title="เลิกทำ"><i class="ti ti-arrow-back-up"></i></button>
+      <button class="btn btn-ghost btn-icon" aria-label="ทำซ้ำ" title="ทำซ้ำ" disabled><i class="ti ti-arrow-forward-up"></i></button>
+    </span>
+    <span class="saved ed-edit" role="status" data-en="3 unsaved changes">ยังไม่บันทึก 3 การแก้</span>
+    <button class="btn ed-edit"><i class="ti ti-checklist"></i><span data-en="Check flow">ตรวจผัง</span></button>
+    <button class="btn ed-edit"><span data-en="Save">บันทึก</span></button>
+    <button class="btn btn-primary ed-edit" data-go="publish"><span data-en="Publish…">เผยแพร่…</span></button>
+    <button class="btn btn-ghost btn-icon" aria-label="เพิ่มเติม"><i class="ti ti-dots"></i></button>
+  </header>
+  <div class="vbar" role="note">
+    <i class="ti ti-lock"></i>
+    <span data-en="You are viewing v4, which is live. This version is read-only.">กำลังดู v4 ที่ใช้งานอยู่ เวอร์ชันนี้อ่านอย่างเดียว</span>
+    <span class="muted">·</span>
+    <span data-en="Draft v5 already exists">มีร่าง v5 อยู่แล้ว</span>
+    <button class="btn btn-sm" data-go="editor"><span data-en="Open draft">เปิดร่าง</span></button>
+    <span class="muted small" style="margin-left:auto" data-en="Older retired versions: Use this version again…">เวอร์ชันที่เลิกใช้มีปุ่ม "ใช้เวอร์ชันนี้อีกครั้ง…"</span>
+  </div>
+
+  <div class="ed-body">
+    <!-- left pane -->
+    <aside class="pane pane-left" aria-label="โครงผังและตัวแปร" style="position:relative">
+      <div class="tabs" role="tablist">
+        <button class="tab on" role="tab" data-tab="lt-outline"><span data-en="Outline">โครงผัง</span></button>
+        <button class="tab" role="tab" data-tab="lt-vars"><span data-en="Variables">ตัวแปร</span> <span class="muted small">4</span></button>
+        <button class="btn btn-ghost btn-icon" style="margin-left:auto;align-self:center" aria-label="ซ่อนแผงซ้าย"><i class="ti ti-layout-sidebar-left-collapse"></i></button>
+      </div>
+      <div class="tabpanel on" id="lt-outline">
+        <div class="pad" style="padding-bottom:4px">
+          <button class="btn ed-edit" style="width:100%;margin-bottom:8px" id="pal-btn"><i class="ti ti-plus"></i><span data-en="Add step">เพิ่มกล่อง</span><span class="muted small" style="margin-left:auto">A</span></button>
+          <div class="search" style="max-width:none"><i class="ti ti-search"></i><input class="ctl" aria-label="ค้นหากล่อง" placeholder="ค้นหากล่อง   /" data-en-ph="Find a step   /"></div>
+        </div>
+        <ol class="ol" id="outline" aria-label="กล่องตามลำดับ"></ol>
+      </div>
+      <div class="tabpanel" id="lt-vars">
+        <div class="pad">
+          <button class="btn ed-edit" style="width:100%;margin-bottom:10px"><i class="ti ti-plus"></i><span data-en="Add variable">เพิ่มตัวแปร</span></button>
+          <ul>
+            <li class="opt"><div class="row"><b class="small" style="font-family:ui-monospace,monospace">topic</b><span class="chip chip-neutral" style="margin-left:auto" data-en="Text">ข้อความ</span></div>
+              <div class="small muted" data-en="Agent sees · Reporting · used in 2 steps">Agent เห็น · ใช้ในรายงาน · ใช้ใน 2 กล่อง</div></li>
+            <li class="opt"><div class="row"><b class="small" style="font-family:ui-monospace,monospace">callback_phone</b><span class="chip chip-neutral" style="margin-left:auto" data-en="Text">ข้อความ</span></div>
+              <div class="small muted"><i class="ti ti-lock"></i> <span data-en="Sensitive · masked in trace · used in 1 step">ข้อมูลอ่อนไหว · ซ่อนใน trace · ใช้ใน 1 กล่อง</span></div></li>
+            <li class="opt"><div class="row"><b class="small" style="font-family:ui-monospace,monospace">menu_choice</b><span class="chip chip-neutral" style="margin-left:auto" data-en="Text">ข้อความ</span></div>
+              <div class="small muted" data-en="Reporting · used in 1 step">ใช้ในรายงาน · ใช้ใน 1 กล่อง</div></li>
+            <li class="opt"><div class="row"><b class="small" style="font-family:ui-monospace,monospace">vip</b><span class="chip chip-neutral" style="margin-left:auto" data-en="True/false">จริง/เท็จ</span></div>
+              <div class="small muted" data-en="Not used yet">ยังไม่ถูกใช้</div></li>
+          </ul>
+          <details style="margin-top:8px"><summary class="small" style="cursor:pointer" data-en="System values (read-only)">ค่าของระบบ (อ่านอย่างเดียว)</summary>
+            <div class="small muted" style="padding:6px 0;font-family:ui-monospace,monospace">system.channel · system.language · system.now · system.entryName</div></details>
+        </div>
+      </div>
+      <div class="palette" id="palette" role="dialog" aria-label="เพิ่มกล่อง">
+        <div class="ph"><input class="ctl" placeholder="ค้นหาชนิดกล่อง" data-en-ph="Search step types" aria-label="ค้นหาชนิดกล่อง"></div>
+        <div class="grp" data-en="Basic">พื้นฐาน</div>
+        <button class="hl"><i class="ti ti-message"></i><div><b data-en="Send message">ส่งข้อความ</b><span data-en="Exit: Next">ทางออก: ถัดไป</span></div></button>
+        <button><i class="ti ti-list-details"></i><div><b data-en="Ask with options">ถามแบบมีตัวเลือก</b><span data-en="Exits: one per option, No match, Timed out">ทางออก: ต่อตัวเลือก, ไม่ตรงตัวเลือก, หมดเวลารอ</span></div></button>
+        <button><i class="ti ti-forms"></i><div><b data-en="Ask for text">ถามแบบพิมพ์ตอบ</b><span data-en="Exits: Answered, No match, Timed out">ทางออก: ได้คำตอบ, ไม่ตรง, หมดเวลารอ</span></div></button>
+        <button><i class="ti ti-clock-hour-9"></i><div><b data-en="Business hours">เวลาทำการ</b><span data-en="Exits: Open, Closed">ทางออก: เปิด, ปิด</span></div></button>
+        <button><i class="ti ti-users-group"></i><div><b data-en="Send to queue">ส่งเข้าคิว</b><span data-en="Exit: Queueing failed">ทางออก: เข้าคิวไม่สำเร็จ</span></div></button>
+        <button><i class="ti ti-flag"></i><div><b data-en="End">จบงาน</b><span data-en="No exits">ไม่มีทางออก</span></div></button>
+        <div class="grp" data-en="Advanced">ขั้นสูง</div>
+        <button><i class="ti ti-arrows-split"></i><div><b data-en="Condition">เงื่อนไขจากตัวแปร</b><span data-en="Exits: one per branch, Otherwise">ทางออก: ต่อกิ่ง, นอกนั้น</span></div></button>
+        <button><i class="ti ti-chart-bar"></i><div><b data-en="Queue status">สถานะคิว</b><span data-en="Exits: Yes, No">ทางออก: ใช่, ไม่ใช่</span></div></button>
+        <button style="margin-bottom:6px"><i class="ti ti-variable"></i><div><b data-en="Set variables">ตั้งค่าตัวแปร</b><span data-en="Exit: Next">ทางออก: ถัดไป</span></div></button>
+      </div>
+    </aside>
+
+    <!-- center -->
+    <div class="center">
+      <div class="canvas" id="canvas" aria-label="canvas ของผัง">
+        <div class="cv-tools" role="toolbar" aria-label="เครื่องมือ canvas">
+          <button class="btn btn-ghost btn-icon" aria-label="ซูมออก (−)"><i class="ti ti-minus"></i></button>
+          <button class="btn btn-ghost zv num" aria-label="ซูม 80% กดเพื่อกลับ 100%">80%</button>
+          <button class="btn btn-ghost btn-icon" aria-label="ซูมเข้า (+)"><i class="ti ti-plus"></i></button>
+          <span class="sep"></span>
+          <button class="btn btn-ghost btn-sm" title="0"><i class="ti ti-arrows-maximize"></i><span data-en="Fit">พอดีจอ</span></button>
+          <button class="btn btn-ghost btn-sm ed-edit"><i class="ti ti-layout-distribute-horizontal"></i><span data-en="Auto layout">จัดเรียง</span></button>
+        </div>
+        <div class="world" id="world"></div>
+        <div class="minimap" aria-hidden="true"><svg id="mini"></svg></div>
+      </div>
+      <div class="dock" id="dock">
+        <div class="tabs" role="tablist">
+          <button class="tab on" role="tab" data-tab="dk-prob"><i class="ti ti-alert-triangle"></i><span data-en="Problems">ปัญหา</span>
+            <span class="cnt cnt-crit">2</span><span class="small muted">· 1</span></button>
+          <button class="tab sim-only" role="tab" data-tab="dk-sim" style="display:none"><i class="ti ti-player-play"></i><span data-en="Test run">ทดลองเดินผัง</span> <span class="chip chip-neutral">2b</span></button>
+          <span class="right"><span class="small muted" data-en="Checked at last save 10:42">ตรวจตอนบันทึกล่าสุด 10:42</span>
+            <button class="btn btn-ghost btn-icon" aria-label="พับแผงล่าง" id="dock-tg"><i class="ti ti-chevron-down"></i></button></span>
+        </div>
+        <div class="tabpanel on" id="dk-prob" role="list" aria-label="ปัญหา">
+          <button class="prob" data-sel="menu"><span class="sev e"><i class="ti ti-circle-x"></i><span data-en="Error">ข้อผิดพลาด</span></span>
+            <span class="where">เมนูหลัก</span><span data-en="Exit “No match” has no next step">ทางออก “ไม่ตรงตัวเลือก” ยังไม่ได้เลือกว่าจะไปไหน</span><span class="go" data-en="Go to step">ไปที่กล่อง →</span></button>
+          <button class="prob" data-sel="hours"><span class="sev e"><i class="ti ti-circle-x"></i><span data-en="Error">ข้อผิดพลาด</span></span>
+            <span class="where">เวลาทำการ</span><span data-en="Business hours “Main hours” is still a draft. Activate it first.">ตารางเวลาทำการ “เวลาทำการหลัก” ยังเป็นร่าง เปิดใช้ก่อนเผยแพร่</span><span class="go" data-en="Go to step">ไปที่กล่อง →</span></button>
+          <button class="prob" data-sel="after"><span class="sev w"><i class="ti ti-alert-triangle"></i><span data-en="Warning">คำเตือน</span></span>
+            <span class="where">แจ้งนอกเวลา</span><span data-en="English-speaking customers will get the Thai text">ลูกค้าภาษาอังกฤษจะได้ข้อความภาษาไทย</span><span class="go" data-en="Go to step">ไปที่กล่อง →</span></button>
+        </div>
+        <div class="tabpanel" id="dk-sim">
+          <div class="sim">
+            <div>
+              <div class="fld"><label class="lbl" data-en="Channel and entry point">ช่องทางและจุดเข้า</label><select class="ctl"><option>Web Chat · หน้าเว็บหลัก</option><option>LINE · @shopdemo</option></select></div>
+              <div class="grid2"><div class="fld"><label class="lbl" data-en="Language">ภาษา</label><select class="ctl"><option>ไทย</option><option>English</option></select></div>
+                <div class="fld"><label class="lbl" data-en="Time">เวลา</label><input class="ctl num" value="อ. 14:30"></div></div>
+              <div class="fld"><label class="lbl" data-en="Variables">ตัวแปรเริ่มต้น</label><input class="ctl" value="vip = false"></div>
+              <div class="row"><button class="btn btn-primary btn-sm"><i class="ti ti-player-play"></i><span data-en="Start">เริ่ม</span></button><button class="btn btn-sm" data-en="Next step">ขั้นถัดไป</button><button class="btn btn-sm" data-en="Restart">เริ่มใหม่</button></div>
+            </div>
+            <div aria-label="บทสนทนาทดลอง">
+              <div class="bub bot">สวัสดีค่ะ ยินดีต้อนรับสู่ร้านตัวอย่าง</div>
+              <div class="bub bot">ต้องการติดต่อเรื่องอะไรคะ</div>
+              <div class="qr"><span>สอบถามบิล</span><span>แจ้งปัญหา</span><span>สนใจบริการ</span></div>
+              <div class="bub me">แจ้งปัญหา</div>
+              <div class="small muted"><i class="ti ti-users-group"></i> <span data-en="Sent to queue “Problem reports”. The flow ends here.">ส่งเข้าคิว “แจ้งปัญหา” แล้ว ผังจบที่นี่</span></div>
+            </div>
+            <div><b class="small" data-en="Path">เส้นทาง</b>
+              <ol class="steps">
+                <li><span class="muted">1</span><b data-en="Start">เริ่ม</b></li>
+                <li><span class="muted">2</span><b>ทักทาย</b></li>
+                <li><span class="muted">3</span><b>เวลาทำการ</b><span class="muted">→ เปิด</span></li>
+                <li><span class="muted">4</span><b>เมนูหลัก</b><span class="muted">→ แจ้งปัญหา</span></li>
+                <li><span class="muted">5</span><b>คิวแจ้งปัญหา</b><span class="muted" data-en="queued">เข้าคิว</span></li>
+              </ol>
+              <div class="small muted" style="margin-top:6px">menu_choice = "problem"</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- right pane -->
+    <aside class="pane pane-right" aria-label="ค่าตั้งของกล่อง">
+      <div class="ins-head">
+        <div class="ins-type"><i class="ti ti-list-details"></i><span data-en="Ask with options">ถามแบบมีตัวเลือก</span>
+          <button class="btn btn-ghost btn-sm ed-edit" style="margin-left:auto;color:var(--dc-critical-fg)"><i class="ti ti-trash"></i><span data-en="Delete">ลบกล่อง</span></button></div>
+        <label class="lbl" for="nname" data-en="Step name">ชื่อกล่อง</label>
+        <input id="nname" class="ctl" value="เมนูหลัก">
+      </div>
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-tab="rt-set"><span data-en="Settings">ค่าตั้ง</span></button>
+        <button class="tab on" role="tab" data-tab="rt-exit"><span data-en="Exits">ทางออก</span> <span class="cnt cnt-crit" aria-label="1 ทางออกยังไม่ต่อ">1</span></button>
+      </div>
+      <div class="tabpanel" id="rt-set"><div class="pad">
+        <div class="fld"><label class="lbl" data-en="Question (Thai)">คำถาม (ไทย)</label><textarea class="ctl" rows="2">ต้องการติดต่อเรื่องอะไรคะ</textarea></div>
+        <div class="fld"><label class="lbl" data-en="Question (English)">คำถาม (English)</label><textarea class="ctl" rows="2">How can we help you today?</textarea></div>
+        <div class="lbl" data-en="Options (3 of 13)">ตัวเลือก (3 จาก 13)</div>
+        <div class="opt"><div class="oh"><span class="num">1</span><span data-en="Exit: bill">ทางออก: bill</span><span style="margin-left:auto"><i class="ti ti-arrow-up"></i> <i class="ti ti-arrow-down"></i> <i class="ti ti-x"></i></span></div>
+          <div class="grid2"><input class="ctl" value="สอบถามบิล" aria-label="ป้ายไทย"><input class="ctl" value="Billing" aria-label="ป้ายอังกฤษ"></div></div>
+        <div class="opt"><div class="oh"><span class="num">2</span><span data-en="Exit: problem">ทางออก: problem</span></div>
+          <div class="grid2"><input class="ctl" value="แจ้งปัญหา"><input class="ctl" value="Report a problem"></div></div>
+        <div class="opt"><div class="oh"><span class="num">3</span><span data-en="Exit: sales">ทางออก: sales</span></div>
+          <div class="grid2"><input class="ctl" value="สนใจบริการ"><input class="ctl" value="New service"></div></div>
+        <button class="btn btn-sm ed-edit" style="margin-bottom:12px"><i class="ti ti-plus"></i><span data-en="Add option">เพิ่มตัวเลือก</span></button>
+        <div class="fld"><label class="lbl" data-en="Save answer to">เก็บคำตอบลงตัวแปร</label><select class="ctl"><option>menu_choice</option></select></div>
+        <div class="grid2"><div class="fld"><label class="lbl" data-en="Wait (seconds)">รอ (วินาที)</label><input class="ctl num" value="300"><div class="help">10–1,800</div></div>
+          <div class="fld"><label class="lbl" data-en="Ask again">ถามซ้ำ (ครั้ง)</label><input class="ctl num" value="2"><div class="help">1–5</div></div></div>
+      </div></div>
+      <div class="tabpanel on" id="rt-exit">
+        <div class="pad small muted" style="padding-bottom:0" data-en="Every exit must go to a step or end the chat.">ทุกทางออกต้องไปกล่องถัดไปหรือจบงาน</div>
+        <div id="exits"></div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ===================== ENTRY POINTS ===================== -->
+<section class="view page" id="v-entries" aria-labelledby="en-h">
+  <div class="phead"><div><h1 id="en-h" data-en="Entry points">จุดเข้า</h1>
+    <p data-en="Choose which flow each chat channel runs before the queue. New chats use the flow's live version.">เลือกว่าแชตจากแต่ละช่องทางเข้าผังไหนก่อนถึงคิว แชตใหม่ใช้เวอร์ชันที่ใช้งานอยู่ของผัง</p></div></div>
+  <div class="filters">
+    <div class="search"><i class="ti ti-search"></i><input class="ctl" placeholder="ค้นหาจุดเข้า" data-en-ph="Search entry points" aria-label="ค้นหาจุดเข้า"></div>
+    <select class="ctl" style="width:auto" aria-label="ช่องทาง"><option data-en="All channels">ทุกช่องทาง</option><option>Web Chat</option><option>LINE</option></select>
+    <span class="small muted" style="margin-left:auto" data-en="5 entry points">5 จุดเข้า</span>
+  </div>
+  <div class="tbl-wrap"><table class="tbl">
+    <thead><tr><th data-en="Channel">ช่องทาง</th><th data-en="Name">ชื่อ</th><th data-en="Channel status">สถานะช่องทาง</th><th style="width:320px" data-en="Flow">ผังที่ใช้</th><th data-en="Version">เวอร์ชัน</th></tr></thead>
+    <tbody>
+      <tr><td><span class="ch ch-webchat">Web Chat</span></td><td><a class="link">หน้าเว็บหลัก</a></td><td><span class="chip chip-success" data-en="On">เปิด</span></td>
+        <td><select class="ctl" aria-label="ผังของ หน้าเว็บหลัก"><option data-en="No flow (use the channel's queue)">ไม่ใช้ผัง (เข้าคิวตามการตั้งค่าช่องทาง)</option><option selected>แชตเว็บหลัก</option><option>แชตโปรโมชันปลายปี</option><option>นอกเวลาทำการ</option><option disabled>แชตภาษาอังกฤษ (ยังไม่เผยแพร่)</option></select></td>
+        <td class="num"><a class="link" data-go="editor-ro">v4</a></td></tr>
+      <tr><td><span class="ch ch-webchat">Web Chat</span></td><td><a class="link">หน้าโปรโมชัน</a></td><td><span class="chip chip-success" data-en="On">เปิด</span></td>
+        <td><select class="ctl"><option>ไม่ใช้ผัง (เข้าคิวตามการตั้งค่าช่องทาง)</option><option selected>แชตโปรโมชันปลายปี</option></select></td><td class="num"><a class="link">v2</a></td></tr>
+      <tr><td><span class="ch ch-line">LINE</span></td><td><a class="link">@shopdemo</a></td><td><span class="chip chip-success" data-en="On">เปิด</span></td>
+        <td><select class="ctl bad" aria-describedby="conf1"><option>ไม่ใช้ผัง (เข้าคิวตามการตั้งค่าช่องทาง)</option><option selected>LINE ลูกค้าเดิม</option><option>แชตเว็บหลัก</option></select>
+          <div id="conf1" class="note note-attn" style="margin-top:6px;padding:6px 8px;font-size:12px"><i class="ti ti-alert-triangle"></i><span data-en="Someone changed this entry point meanwhile. It now uses “LINE existing customers”.">มีคนเปลี่ยนจุดเข้านี้ระหว่างนั้น ตอนนี้ใช้ “LINE ลูกค้าเดิม”</span><button class="btn btn-sm" style="margin-left:auto" data-en="Load latest">โหลดค่าล่าสุด</button></div></td>
+        <td class="num"><a class="link">v7</a></td></tr>
+      <tr><td><span class="ch ch-line">LINE</span></td><td><a class="link">@shop_vip</a></td><td><span class="chip chip-success" data-en="On">เปิด</span></td>
+        <td><select class="ctl"><option selected>LINE ลูกค้าเดิม</option></select></td><td class="num"><a class="link">v7</a></td></tr>
+      <tr><td><span class="ch ch-webchat">Web Chat</span></td><td><a class="link">ทดสอบภายใน</a></td><td><span class="chip chip-neutral" data-en="Off">ปิดใช้</span></td>
+        <td><select class="ctl"><option selected>ไม่ใช้ผัง (เข้าคิวตามการตั้งค่าช่องทาง)</option></select>
+          <div class="help" data-en="This channel is off; it receives no chats until it is turned on.">ช่องทางนี้ปิดอยู่ ยังไม่รับแชตจนกว่าจะเปิด</div></td><td class="muted">—</td></tr>
+    </tbody></table>
+    <div class="tfoot"><span data-en="Changing a flow asks for confirmation first. Chats already in progress are not affected.">เปลี่ยนผังจะถามยืนยันก่อน แชตที่คุยอยู่ไม่ถูกเปลี่ยน</span><span></span></div>
+  </div>
+</section>
+
+<!-- ===================== BUSINESS HOURS ===================== -->
+<section class="view page" id="v-hours" aria-labelledby="bh-h">
+  <div class="phead"><div><h1 id="bh-h" data-en="Business hours">เวลาทำการ</h1>
+    <p data-en="Flows read this schedule in the Business hours step">ผังอ่านตารางนี้ในกล่องเวลาทำการ</p></div></div>
+  <div class="form2">
+    <div style="display:grid;gap:16px">
+      <div class="note note-attn"><i class="ti ti-alert-triangle"></i><span data-en="This schedule was drafted when the tenant was created. Check it and set it to Active before publishing a flow that uses it.">ตารางนี้ระบบร่างไว้ตอนสร้าง tenant ตรวจแล้วตั้งเป็น ใช้งาน ก่อนเผยแพร่ผังที่ใช้ตารางนี้</span></div>
+      <div class="card">
+        <h2 data-en="Schedule">ข้อมูลตาราง</h2><p class="sub" data-en="Name and time zone">ชื่อและเขตเวลา</p>
+        <div class="grid2" style="gap:16px">
+          <div><label class="lbl" data-en="Name">ชื่อ</label><input class="ctl" value="เวลาทำการหลัก"></div>
+          <div><label class="lbl" data-en="Time zone">เขตเวลา</label><select class="ctl"><option>Asia/Bangkok (GMT+7)</option></select></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2 data-en="Weekly hours">ช่วงเวลาต่อสัปดาห์</h2>
+        <p class="sub" data-en="24:00 is allowed. A window that closes at or before it opens runs past midnight.">ปิด 24:00 ได้ ถ้าเวลาปิดไม่เกินเวลาเปิด ช่วงนั้นต่อข้ามเที่ยงคืน</p>
+        <div class="days">
+          <div class="d"><b data-en="Monday">จันทร์</b><button class="sw on" role="switch" aria-checked="true" aria-label="เปิดวันจันทร์"></button>
+            <div class="win"><input class="ctl num" value="08:30"><span>–</span><input class="ctl num" value="18:00"><button class="btn btn-ghost btn-icon" aria-label="ลบช่วง"><i class="ti ti-x"></i></button><button class="btn btn-ghost btn-sm"><i class="ti ti-plus"></i><span data-en="Add hours">เพิ่มช่วง</span></button><button class="btn btn-ghost btn-sm" data-en="Apply to all weekdays">ใช้กับวันทำงานทั้งหมด</button></div></div>
+          <div class="d"><b data-en="Tuesday">อังคาร</b><button class="sw on" role="switch" aria-checked="true"></button>
+            <div class="win"><input class="ctl num" value="08:30"><span>–</span><input class="ctl num" value="18:00"><button class="btn btn-ghost btn-icon"><i class="ti ti-x"></i></button><button class="btn btn-ghost btn-sm"><i class="ti ti-plus"></i><span data-en="Add hours">เพิ่มช่วง</span></button></div></div>
+          <div class="d"><b data-en="Wednesday">พุธ</b><button class="sw on" role="switch" aria-checked="true"></button>
+            <div class="win"><input class="ctl num" value="08:30"><span>–</span><input class="ctl num" value="12:00"><span class="muted">,</span><input class="ctl num" value="13:00"><span>–</span><input class="ctl num" value="18:00"><button class="btn btn-ghost btn-icon"><i class="ti ti-x"></i></button><button class="btn btn-ghost btn-sm"><i class="ti ti-plus"></i><span data-en="Add hours">เพิ่มช่วง</span></button></div></div>
+          <div class="d"><b data-en="Thursday">พฤหัสบดี</b><button class="sw on" role="switch" aria-checked="true"></button>
+            <div class="win"><input class="ctl num bad" value="18:00"><span>–</span><input class="ctl num bad" value="20:00"><span class="muted">,</span><input class="ctl num" value="08:30"><span>–</span><input class="ctl num bad" value="19:00">
+              <div class="err" style="flex-basis:100%"><i class="ti ti-circle-x"></i><span data-en="Hours overlap: 18:00–19:00">ช่วงเวลาซ้อนกัน: 18:00–19:00</span></div></div></div>
+          <div class="d"><b data-en="Friday">ศุกร์</b><button class="sw on" role="switch" aria-checked="true"></button>
+            <div class="win"><input class="ctl num" value="20:00"><span>–</span><input class="ctl num" value="02:00"><span class="chip chip-neutral"><i class="ti ti-moon"></i><span data-en="Until 02:00 the next day">ถึง 02:00 ของวันถัดไป</span></span></div></div>
+          <div class="d"><b data-en="Saturday">เสาร์</b><button class="sw on" role="switch" aria-checked="true"></button>
+            <div class="win"><input class="ctl num" value="09:00"><span>–</span><input class="ctl num" value="15:00"></div></div>
+          <div class="d"><b data-en="Sunday">อาทิตย์</b><button class="sw" role="switch" aria-checked="false"></button>
+            <div class="win muted small" data-en="Closed">ปิดทั้งวัน</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="sticky-col" style="display:grid;gap:16px">
+      <div class="card">
+        <h2 data-en="Status">สถานะ</h2>
+        <div style="display:grid;gap:8px;margin-top:10px;font-size:13px">
+          <label class="row"><input type="radio" name="st" checked> <span><b data-en="Draft">ร่าง</b><br><span class="muted small" data-en="Flows that use this schedule can't be published">ผังที่ใช้ตารางนี้เผยแพร่ไม่ได้</span></span></label>
+          <label class="row"><input type="radio" name="st"> <span><b data-en="Active">ใช้งาน</b><br><span class="muted small" data-en="Flows read these hours">ผังอ่านเวลานี้จริง</span></span></label>
+        </div>
+      </div>
+      <div class="card">
+        <h2 data-en="Right now">ตอนนี้</h2>
+        <div class="kv" style="margin-top:8px"><span class="chip chip-success"><i class="ti ti-door-enter"></i><span data-en="Open">เปิด</span></span><span class="small" data-en="closes 18:00 (Asia/Bangkok)">ปิด 18:00 (Asia/Bangkok)</span></div>
+      </div>
+      <div class="card">
+        <h2 data-en="Used by flows">ใช้ในผัง</h2>
+        <p class="small muted" style="margin:6px 0" data-en="No published flow uses this schedule yet. Draft: แชตเว็บหลัก v5">ยังไม่มีผังที่เผยแพร่ใช้ตารางนี้ (ร่าง: แชตเว็บหลัก v5)</p>
+      </div>
+      <button class="btn btn-primary" style="width:100%"><span data-en="Save">บันทึก</span></button>
+    </div>
+  </div>
+</section>
+
+    </div>
+  </div>
+</div>
+
+<!-- create dialog -->
+<div class="scrim" id="dlg-create" role="presentation">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="cr-h">
+    <h2 id="cr-h" data-en="New flow">สร้างผัง</h2>
+    <div class="db">
+      <div class="fld"><label class="lbl" data-en="Name">ชื่อ</label><input class="ctl bad" value="แชตเว็บหลัก"><div class="err"><i class="ti ti-circle-x"></i><span data-en="A flow with this name already exists">มีผังชื่อนี้แล้ว</span></div></div>
+      <div class="fld"><label class="lbl" data-en="Description (optional)">คำอธิบาย (ไม่บังคับ)</label><textarea class="ctl" rows="2"></textarea></div>
+      <div class="fld"><span class="lbl" data-en="Channel family">ตระกูลช่องทาง</span>
+        <label class="row small"><input type="radio" name="fam" checked><span data-en="Chat (Web Chat, LINE)">แชต (Web Chat, LINE)</span></label>
+        <label class="row small muted"><input type="radio" name="fam" disabled><span data-en="Voice: comes in a later release">เสียง: มาในรอบถัดไป</span></label></div>
+    </div>
+    <div class="df"><button class="btn" data-close data-en="Cancel">ยกเลิก</button><button class="btn btn-primary" data-en="Create">สร้าง</button></div>
+  </div>
+</div>
+
+<!-- publish dialog -->
+<div class="scrim" id="dlg-publish" role="presentation">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="pb-h">
+    <h2 id="pb-h" data-en="Publish แชตเว็บหลัก v5">เผยแพร่ แชตเว็บหลัก v5</h2>
+    <div class="db">
+      <p class="small" data-en="New chats from หน้าเว็บหลัก (Web Chat) and @shopdemo (LINE) use this version now. Chats in progress stay on v4 until they end.">งานใหม่จาก หน้าเว็บหลัก (Web Chat) และ @shopdemo (LINE) จะเข้าผังเวอร์ชันนี้ทันที งานที่กำลังเดินอยู่ใช้ v4 จนจบ</p>
+      <div class="blk pb-block"><b class="small" style="color:var(--dc-critical-fg)" data-en="Fix 2 errors before publishing">แก้ข้อผิดพลาด 2 ข้อก่อนเผยแพร่</b>
+        <ul style="margin-top:4px">
+          <li><i class="ti ti-circle-x" style="color:var(--dc-critical-fg)"></i><span><b>เมนูหลัก</b> · <span data-en="Exit “No match” has no next step">ทางออก “ไม่ตรงตัวเลือก” ยังไม่ได้เลือกว่าจะไปไหน</span></span></li>
+          <li><i class="ti ti-circle-x" style="color:var(--dc-critical-fg)"></i><span><b>เวลาทำการ</b> · <span data-en="Business hours “Main hours” is still a draft">ตารางเวลาทำการ “เวลาทำการหลัก” ยังเป็นร่าง</span></span></li>
+        </ul></div>
+      <div class="okk pb-ok"><i class="ti ti-circle-check" style="color:var(--dc-success-fg)"></i><span data-en="Checked: no errors. 1 warning.">ตรวจแล้ว ไม่พบข้อผิดพลาด · คำเตือน 1 รายการ</span></div>
+      <div class="fld"><label class="lbl" data-en="Release note (optional)">บันทึกการเผยแพร่ (ไม่บังคับ)</label><textarea class="ctl" rows="3">เพิ่มเมนูสนใจบริการ</textarea><div class="help num">18 / 500</div></div>
+    </div>
+    <div class="df"><button class="btn" data-close data-en="Cancel">ยกเลิก</button>
+      <button class="btn pb-block" data-close data-sel="menu" data-en="Go fix">ไปแก้</button>
+      <button class="btn btn-primary" id="pb-go" data-en="Save and publish">บันทึกและเผยแพร่</button></div>
+  </div>
+</div>
+
+<script>
+/* ---------- sample flow (top to bottom, world coordinates) ---------- */
+const W = 184, H = 64;
+const N = [
+  {id:'start', type:'start', x:330, y:10, t:'เริ่ม', en:'Start', s:'Web Chat · LINE', icon:'ti-player-play'},
+  {id:'greet', type:'PLAY', x:330, y:120, t:'ทักทาย', s:'สวัสดีค่ะ ยินดีต้อนรับสู่ร้านตัวอย่าง', icon:'ti-message'},
+  {id:'hours', type:'BH', x:330, y:230, t:'เวลาทำการ', s:'เวลาทำการหลัก (ร่าง)', icon:'ti-clock-hour-9', bad:1},
+  {id:'menu', type:'QR', x:40, y:360, t:'เมนูหลัก', s:'3 ตัวเลือก · รอ 5 นาที', icon:'ti-list-details', bad:1},
+  {id:'after', type:'PLAY', x:560, y:360, t:'แจ้งนอกเวลา', s:'ขณะนี้อยู่นอกเวลาทำการ…', icon:'ti-message'},
+  {id:'setbill', type:'SETVAR', x:-20, y:510, t:'ตั้งหัวข้อ: บิล', s:'topic = "billing"', icon:'ti-variable'},
+  {id:'qprob', type:'QUEUE', x:180, y:510, t:'คิวแจ้งปัญหา', s:'คิว: แจ้งปัญหา', icon:'ti-users-group'},
+  {id:'qsales', type:'QUEUE', x:380, y:510, t:'คิวงานขาย', s:'คิว: งานขาย', icon:'ti-users-group'},
+  {id:'phone', type:'TEXT', x:600, y:510, t:'ขอเบอร์ติดต่อกลับ', s:'เก็บลง callback_phone', icon:'ti-forms'},
+  {id:'qs', type:'QS', x:-20, y:650, t:'คิวบิลมี Agent ว่าง?', s:'Agent ที่รับได้ > 0', icon:'ti-chart-bar'},
+  {id:'end', type:'END', x:380, y:650, t:'จบงาน', s:'—', icon:'ti-flag'},
+  {id:'endafter', type:'END', x:600, y:650, t:'จบงาน นอกเวลา', s:'ขอบคุณค่ะ เราจะติดต่อกลับ', icon:'ti-flag'},
+  {id:'qbill', type:'QUEUE', x:-20, y:790, t:'คิวบิล', s:'คิว: บิล', icon:'ti-users-group'},
+  {id:'promo', type:'PLAY', x:180, y:790, t:'แจ้งเวลารอ', s:'ตอนนี้คิวบิลรอนาน…', icon:'ti-message'},
+  {id:'fallback', type:'QUEUE', x:380, y:790, t:'ทางสำรอง: คิวทั่วไป', s:'กล่องทางสำรองของผัง', icon:'ti-users-group', fb:1},
+];
+const TYPE = {start:['เริ่ม','Start'],PLAY:['ส่งข้อความ','Send message'],BH:['เวลาทำการ','Business hours'],QR:['ถามแบบมีตัวเลือก','Ask with options'],
+  SETVAR:['ตั้งค่าตัวแปร','Set variables'],QUEUE:['ส่งเข้าคิว','Send to queue'],TEXT:['ถามแบบพิมพ์ตอบ','Ask for text'],QS:['สถานะคิว','Queue status'],END:['จบงาน','End']};
+const PORTS = {start:['next'],PLAY:['next'],BH:['open','closed'],QR:['bill','problem','sales','noMatch','timeout'],SETVAR:['next'],QUEUE:['failed'],
+  TEXT:['done','noMatch','timeout'],QS:['yes','no'],END:[]};
+const PL = {next:['ถัดไป','Next'],open:['เปิด','Open'],closed:['ปิด','Closed'],bill:['สอบถามบิล','Billing'],problem:['แจ้งปัญหา','Problem'],sales:['สนใจบริการ','Sales'],
+  noMatch:['ไม่ตรงตัวเลือก','No match'],timeout:['หมดเวลารอ','Timed out'],failed:['เข้าคิวไม่สำเร็จ','Queueing failed'],done:['ได้คำตอบ','Answered'],yes:['ใช่','Yes'],no:['ไม่ใช่','No']};
+const E = [
+  ['start','next','greet'],['greet','next','hours'],['hours','open','menu'],['hours','closed','after'],
+  ['menu','bill','setbill'],['menu','problem','qprob'],['menu','sales','qsales'],['menu','timeout','end'],
+  ['after','next','phone'],['setbill','next','qs'],['qprob','failed','fallback'],['qsales','failed','fallback'],
+  ['phone','done','endafter'],['phone','noMatch','endafter'],['phone','timeout','endafter'],
+  ['qs','yes','qbill'],['qs','no','promo'],['qbill','failed','fallback'],['promo','next','qbill'],['fallback','failed','end'],
+];
+const byId = Object.fromEntries(N.map(n => [n.id, n]));
+let sel = 'menu', lang = 'th', simOn = false;
+const SIM = new Set(['start','greet','hours','menu','qprob']);
+const L = (pair) => lang === 'en' ? pair[1] : pair[0];
+
+function nw(n) { return PORTS[n.type].length > 3 ? 380 : W; }
+function portX(n, i) { const k = PORTS[n.type].length; return n.x + nw(n) * (i + 1) / (k + 1); }
+function draw() {
+  const ox = 60, oy = 0, z = 0.8;
+  const world = document.getElementById('world');
+  world.style.transform = `translate(${ox}px,${oy + 8}px) scale(${z})`;
+  let svg = '<svg width="1000" height="1000">';
+  N.forEach(n => PORTS[n.type].forEach((p, i) => {
+    const x1 = portX(n, i), y1 = n.y + H;
+    const e = E.find(e => e[0] === n.id && e[1] === p);
+    const hot = n.id === sel || (e && e[2] === sel);
+    const simp = simOn && e && SIM.has(n.id) && SIM.has(e[2]);
+    const showLabel = PORTS[n.type].length > 1;
+    if (!e) {
+      svg += `<path class="edge stub" d="M${x1} ${y1} L${x1} ${y1 + 34}"/>`;
+      svg += `<circle cx="${x1}" cy="${y1 + 36}" r="3" fill="var(--dc-critical-fg)"/>`;
+      svg += `<text class="plabel badp" text-anchor="middle" x="${x1}" y="${y1 + 50}">${L(PL[p])} · ${lang === 'en' ? 'not connected' : 'ยังไม่ต่อ'}</text>`;
+      return;
+    }
+    const t = byId[e[2]], x2 = t.x + nw(t) / 2, y2 = t.y;
+    let d;
+    if (y2 > y1) { const m = (y2 - y1) / 2; d = `M${x1} ${y1} C${x1} ${y1 + m} ${x2} ${y2 - m} ${x2} ${y2}`; }
+    else { const side = Math.max(n.x + nw(n), t.x + nw(t)) + 30; d = `M${x1} ${y1} C${x1} ${y1 + 30} ${side} ${y1 + 30} ${side} ${(y1 + y2) / 2} S${x2} ${y2 - 30} ${x2} ${y2}`; }
+    svg += `<path class="edge${hot ? ' hot' : ''}${simp ? ' simp' : ''}" d="${d}" marker-end="url(#ar)"/>`;
+    if (showLabel) {
+      const txt = L(PL[p]); const w = txt.length * 6 + 8; const dy = PORTS[n.type].length > 3 && i % 2 ? 16 : 0;
+      svg += `<rect class="plabel-bg" x="${x1 - w / 2}" y="${y1 + 6 + dy}" width="${w}" height="13" rx="3"/><text class="plabel" text-anchor="middle" x="${x1}" y="${y1 + 16 + dy}">${txt}</text>`;
+    }
+  }));
+  svg = svg.replace('<svg width="1000" height="1000">', '<svg width="1000" height="1000"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#94a3b8"/></marker></defs>');
+  svg += '</svg>';
+  let html = svg;
+  N.forEach(n => {
+    const ports = PORTS[n.type];
+    const cls = ['node', n.id === sel && 'sel', n.bad && 'bad', n.fb && 'fb', simOn && SIM.has(n.id) && 'simhl'].filter(Boolean).join(' ');
+    html += `<button class="${cls}" style="left:${n.x}px;top:${n.y}px;width:${nw(n)}px" data-sel="${n.id}" tabindex="${n.id === sel ? 0 : -1}"
+      aria-label="${L(TYPE[n.type])}: ${n.t}${n.bad ? ', 1 ปัญหา' : ''}">
+      <div class="nh"><i class="ti ${n.icon}"></i>${L(TYPE[n.type])}${n.bad ? '<span class="warn"><i class="ti ti-alert-triangle"></i>1</span>' : ''}</div>
+      <div class="nt">${n.en && lang === 'en' ? n.en : n.t}</div><div class="ns">${n.s}</div></button>`;
+    ports.forEach((p, i) => { html += `<span style="position:absolute;left:${portX(n, i) - 4}px;top:${n.y + H - 4}px;width:8px;height:8px;border-radius:9px;background:var(--dc-border-strong);border:2px solid #fff"></span>`; });
+  });
+  world.innerHTML = html;
+
+  // minimap
+  const mx = -40, my = 0, mw = 880, mh = 880;
+  let m = `<rect x="0" y="0" width="160" height="112" fill="var(--dc-surface-sunken)"/>`;
+  const sx = 160 / mw, sy = 112 / mh, s = Math.min(sx, sy);
+  N.forEach(n => { m += `<rect x="${(n.x - mx) * s + 12}" y="${(n.y - my) * s + 2}" width="${nw(n) * s}" height="${H * s}" rx="1" fill="${n.bad ? 'var(--dc-critical-fg)' : n.id === sel ? 'var(--dc-text-brand)' : 'var(--dc-border-strong)'}"/>`; });
+  const cv = document.getElementById('canvas');
+  const vw = cv.clientWidth / 0.8, vh = cv.clientHeight / 0.8;
+  m += `<rect x="${(-60 / 0.8 - mx) * s + 12}" y="${2}" width="${vw * s}" height="${vh * s}" fill="none" stroke="var(--dc-text-brand)" stroke-width="1.5"/>`;
+  document.getElementById('mini').innerHTML = m;
+
+  // outline
+  const order = ['start','greet','hours','menu','setbill','qs','qbill','promo','qprob','qsales','end','after','phone','endafter','fallback'];
+  let ol = '';
+  order.forEach(id => {
+    const n = byId[id];
+    ol += `<li><button class="it${id === sel ? ' sel' : ''}" data-sel="${id}" tabindex="${id === sel ? 0 : -1}"><i class="ti ${n.icon}"></i><span class="t">${n.en && lang === 'en' ? n.en : n.t}</span>${n.fb ? `<span class="tagfb">${lang === 'en' ? 'Fallback' : 'ทางสำรอง'}</span>` : ''}${n.bad ? '<span class="cnt cnt-crit" aria-label="1 ปัญหา">1</span>' : ''}</button>`;
+    if (id === sel) {
+      ol += '<div class="exits">';
+      PORTS[n.type].forEach(p => { const e = E.find(e => e[0] === id && e[1] === p);
+        ol += e ? `<div>${L(PL[p])} → ${byId[e[2]].t}</div>` : `<div class="bad">${L(PL[p])} → ${lang === 'en' ? 'not connected' : 'ยังไม่ต่อ'}</div>`; });
+      ol += '</div>';
+    }
+    ol += '</li>';
+  });
+  ol += `<li class="grp">${lang === 'en' ? 'Not reachable (0)' : 'ไปไม่ถึง (0)'}</li>`;
+  document.getElementById('outline').innerHTML = ol;
+
+  // exits of the selected node
+  const n = byId[sel];
+  let ex = '';
+  const opts = (cur) => {
+    const others = N.filter(o => o.id !== 'start' && o.id !== n.id);
+    return `<option ${cur ? '' : 'selected'}>— ${lang === 'en' ? 'Not connected' : 'ยังไม่ต่อ'} —</option>
+      <optgroup label="${lang === 'en' ? 'Continue' : 'ทำต่อ'}"><option>${lang === 'en' ? 'New step…' : 'สร้างกล่องใหม่…'}</option><option>${lang === 'en' ? 'End here' : 'จบงานที่นี่'}</option></optgroup>
+      <optgroup label="${lang === 'en' ? 'Existing steps' : 'กล่องที่มีอยู่'}">${others.map(o => `<option ${o.id === cur ? 'selected' : ''}>${o.t} · ${L(TYPE[o.type])}</option>`).join('')}</optgroup>`;
+  };
+  PORTS[n.type].forEach(p => {
+    const e = E.find(e => e[0] === sel && e[1] === p);
+    const optLabel = n.type === 'QR' && !['noMatch','timeout'].includes(p) ? `${lang === 'en' ? 'Option' : 'ตัวเลือก'}: ${L(PL[p])}` : L(PL[p]);
+    ex += `<div class="exit"><div class="en">${optLabel} <span class="k">${p}</span>${e ? '' : `<span class="chip chip-critical" style="margin-left:auto"><i class="ti ti-circle-x"></i>${lang === 'en' ? 'Required' : 'ต้องเลือก'}</span>`}</div>
+      <div class="row"><select class="ctl${e ? '' : ' bad'}" aria-label="${optLabel}: ${lang === 'en' ? 'go to' : 'ไปที่'}">${opts(e && e[2])}</select>
+      <button class="btn btn-ghost btn-icon" aria-label="ไปที่กล่องนี้" ${e ? `data-sel="${e[2]}"` : 'disabled'}><i class="ti ti-arrow-right"></i></button></div></div>`;
+  });
+  if (!PORTS[n.type].length) ex = `<div class="pad small muted">${lang === 'en' ? 'This step has no exits.' : 'กล่องนี้ไม่มีทางออก'}</div>`;
+  document.getElementById('exits').innerHTML = ex;
+  document.getElementById('nname').value = n.t;
+  document.querySelector('.ins-type span').textContent = L(TYPE[n.type]);
+  document.querySelector('.ins-type i').className = 'ti ' + n.icon;
+}
+
+/* ---------- views ---------- */
+function show(view) {
+  const ed = view.startsWith('editor') || view.startsWith('publish') || view === 'sim';
+  const base = ed ? 'editor' : view.replace('-empty', '');
+  document.body.className = document.body.className.replace(/\bv-\w+/g, '').trim() + ' v-' + base;
+  document.body.classList.toggle('ro', view === 'editor-ro');
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'v-' + base));
+  document.querySelectorAll('.subnav a').forEach(a => a.classList.toggle('on', a.dataset.nav === base));
+  document.querySelectorAll('.mk-bar [data-go]').forEach(b => b.classList.toggle('on', b.dataset.go === view));
+  document.getElementById('list-filled').style.display = view === 'list-empty' ? 'none' : '';
+  document.getElementById('list-empty').style.display = view === 'list-empty' ? '' : 'none';
+  const chip = document.getElementById('ed-chip'), ver = document.getElementById('ed-ver');
+  if (view === 'editor-ro') { chip.className = 'chip chip-success'; chip.innerHTML = `<i class="ti ti-circle-check"></i><span>${lang === 'en' ? 'Live' : 'ใช้งานอยู่'}</span>`; ver.value = '4'; }
+  else { chip.className = 'chip chip-info'; chip.innerHTML = `<i class="ti ti-pencil"></i><span>${lang === 'en' ? 'Draft' : 'ร่าง'}</span>`; ver.value = '5'; }
+  document.querySelectorAll('.pane input,.pane textarea,.pane-right select').forEach(i => { if (!i.closest('.search') ) i.disabled = view === 'editor-ro'; });
+  simOn = view === 'sim';
+  document.querySelector('.sim-only').style.display = simOn ? '' : 'none';
+  const dock = document.getElementById('dock');
+  dock.classList.toggle('big', simOn);
+  dock.classList.remove('collapsed');
+  activateTab(simOn ? 'dk-sim' : 'dk-prob');
+  document.getElementById('dlg-publish').classList.toggle('open', view.startsWith('publish'));
+  const blocked = view === 'publish';
+  document.querySelectorAll('.pb-block').forEach(e => e.style.display = blocked ? '' : 'none');
+  document.querySelectorAll('.pb-ok').forEach(e => e.style.display = blocked ? 'none' : '');
+  document.getElementById('pb-go').disabled = blocked;
+  const crumbs = {list:['ผังการทำงาน','Flows'], editor:['ผังการทำงาน / แชตเว็บหลัก','Flows / แชตเว็บหลัก'], entries:['จุดเข้า','Entry points'], hours:['เวลาทำการ','Business hours']};
+  document.getElementById('crumb').textContent = L(crumbs[base]);
+  if (ed) requestAnimationFrame(draw);
+}
+function activateTab(id) {
+  const panel = document.getElementById(id); if (!panel) return;
+  const pane = panel.parentElement;
+  pane.querySelectorAll(':scope > .tabpanel').forEach(p => p.classList.toggle('on', p.id === id));
+  pane.querySelectorAll(':scope > .tabs .tab').forEach(t => t.classList.toggle('on', t.dataset.tab === id));
+}
+function setLang(l) {
+  lang = l;
+  document.documentElement.lang = l;
+  document.querySelectorAll('[data-en]').forEach(el => {
+    if (el.dataset.th === undefined) el.dataset.th = el.textContent;
+    el.textContent = l === 'en' ? el.dataset.en : el.dataset.th;
+  });
+  document.querySelectorAll('[data-en-ph]').forEach(el => {
+    if (el.dataset.thPh === undefined) el.dataset.thPh = el.placeholder;
+    el.placeholder = l === 'en' ? el.dataset.enPh : el.dataset.thPh;
+  });
+  document.querySelectorAll('[data-lang]').forEach(b => b.classList.toggle('on', b.dataset.lang === l));
+  show(document.querySelector('.mk-bar [data-go].on')?.dataset.go || 'list');
+}
+
+document.addEventListener('click', (ev) => {
+  const go = ev.target.closest('[data-go]'); if (go) { show(go.dataset.go); return; }
+  const nav = ev.target.closest('[data-nav]'); if (nav) { show(nav.dataset.nav); return; }
+  const lg = ev.target.closest('[data-lang]'); if (lg) { setLang(lg.dataset.lang); return; }
+  const tab = ev.target.closest('.tab'); if (tab) { activateTab(tab.dataset.tab); return; }
+  const op = ev.target.closest('[data-open]'); if (op) { document.getElementById('dlg-' + op.dataset.open).classList.add('open'); return; }
+  if (ev.target.closest('[data-close]')) { ev.target.closest('.scrim').classList.remove('open'); }
+  const s = ev.target.closest('[data-sel]');
+  if (s) { sel = s.dataset.sel; draw(); if (s.classList.contains('prob')) activateTab('rt-exit'); }
+  if (ev.target.closest('#pal-btn')) document.getElementById('palette').classList.toggle('open');
+  else if (!ev.target.closest('#palette')) document.getElementById('palette').classList.remove('open');
+  if (ev.target.closest('#dock-tg')) document.getElementById('dock').classList.toggle('collapsed');
+  if (ev.target.classList.contains('scrim')) ev.target.classList.remove('open');
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') document.querySelectorAll('.scrim.open,.palette.open').forEach(e => e.classList.remove('open'));
+});
+window.addEventListener('resize', () => { if (document.body.classList.contains('v-editor')) draw(); });
+
+const q = new URLSearchParams(location.search);
+if (q.get('lang') === 'en') setLang('en');
+if (q.get('shot')) document.body.classList.add('shot');
+show(q.get('view') || 'list');
+</script>
+</body>
+</html>

@@ -1,0 +1,481 @@
+/**
+ * #1201 round 2: the Flows app in Console (ADR-042) — list, editor, entry points and business hours.
+ *
+ * - the section and the open flow live in the URL (`section`, `flow`); ids only, no customer data
+ * - the editor takes the full width: the shell leaves its submenu out and the editor links back
+ * - what the user may do comes from the server (`canEdit`); the API checks the role on every request
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from '@d-contact/i18n/react';
+import {
+  Badge,
+  Button,
+  Cell,
+  Column,
+  Dialog,
+  Row,
+  SearchField,
+  Select,
+  Table,
+  TableBody,
+  TableHeader,
+  TextField,
+  toastQueue,
+  useShellPageNav,
+} from '@d-contact/ui-react';
+import { ConsoleShell, type ConsoleShellProps } from '../shell/console-shell.js';
+import type { FlowApi, FlowSummary } from './api.js';
+import { BusinessHoursPage } from './business-hours.js';
+import { EntriesPage } from './entries.js';
+import { FlowEditor } from './editor.js';
+import { errorText, formatTime } from './labels.js';
+import './flows.css';
+
+type ShellProps = Omit<
+  ConsoleShellProps,
+  'appId' | 'pageId' | 'onPageSelect' | 'children' | 'hideSubNav'
+>;
+export type FlowsSection = 'flows' | 'entries' | 'business-hours';
+
+interface FlowsLocation {
+  section: FlowsSection;
+  flowId: string | null;
+}
+
+function readLocation(): FlowsLocation {
+  const params = new URL(window.location.href).searchParams;
+  const section = params.get('section');
+  return {
+    section: section === 'entries' || section === 'business-hours' ? section : 'flows',
+    flowId: section === 'entries' || section === 'business-hours' ? null : params.get('flow'),
+  };
+}
+
+export function flowsHref(location: FlowsLocation): string {
+  const url = new URL(window.location.href);
+  url.searchParams.set('view', 'flows');
+  if (location.section === 'flows') url.searchParams.delete('section');
+  else url.searchParams.set('section', location.section);
+  if (location.flowId) url.searchParams.set('flow', location.flowId);
+  else url.searchParams.delete('flow');
+  return `${url.pathname}${url.search}`;
+}
+
+export function FlowsPage({ shell, api }: { shell: ShellProps; api: FlowApi }) {
+  const [location, setLocation] = useState(readLocation);
+  useEffect(() => {
+    const onPop = () => setLocation(readLocation());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const go = useCallback((next: FlowsLocation) => {
+    window.history.pushState(null, '', flowsHref(next));
+    setLocation(next);
+    requestAnimationFrame(() => document.getElementById('flows-page-title')?.focus());
+  }, []);
+
+  return (
+    <ConsoleShell
+      {...shell}
+      appId="flows"
+      pageId={location.section}
+      hideSubNav={location.flowId !== null}
+      onPageSelect={(pageId) => {
+        if (pageId === 'flows' || pageId === 'entries' || pageId === 'business-hours')
+          go({ section: pageId, flowId: null });
+      }}
+    >
+      {location.flowId ? (
+        <FlowEditor
+          key={location.flowId}
+          api={api}
+          flowId={location.flowId}
+          onBack={() => go({ section: 'flows', flowId: null })}
+          onOpenEntries={() => go({ section: 'entries', flowId: null })}
+          onOpenHours={() => go({ section: 'business-hours', flowId: null })}
+        />
+      ) : (
+        <FlowsSectionContent location={location} api={api} go={go} />
+      )}
+    </ConsoleShell>
+  );
+}
+
+function FlowsSectionContent({
+  location,
+  api,
+  go,
+}: {
+  location: FlowsLocation;
+  api: FlowApi;
+  go: (next: FlowsLocation) => void;
+}) {
+  const inShell = useShellPageNav();
+  const { t } = useTranslation('flows');
+  return (
+    <main className="flows-page">
+      {inShell ? null : (
+        <nav className="flows-tabs" aria-label={t('list.title')}>
+          {(['flows', 'entries', 'business-hours'] as const).map((section) => (
+            <a
+              key={section}
+              href={flowsHref({ section, flowId: null })}
+              aria-current={location.section === section ? 'page' : undefined}
+              onClick={(event) => {
+                event.preventDefault();
+                go({ section, flowId: null });
+              }}
+            >
+              {section === 'flows'
+                ? t('list.title')
+                : section === 'entries'
+                  ? t('entries.title')
+                  : t('hours.title')}
+            </a>
+          ))}
+        </nav>
+      )}
+      {location.section === 'entries' ? (
+        <EntriesPage api={api} onOpenFlow={(flowId) => go({ section: 'flows', flowId })} />
+      ) : location.section === 'business-hours' ? (
+        <BusinessHoursPage api={api} onOpenFlow={(flowId) => go({ section: 'flows', flowId })} />
+      ) : (
+        <FlowList api={api} onOpen={(flowId) => go({ section: 'flows', flowId })} />
+      )}
+    </main>
+  );
+}
+
+type ListState =
+  | { status: 'loading' }
+  | { status: 'error'; forbidden: boolean }
+  | { status: 'ready'; canEdit: boolean; flows: FlowSummary[] };
+
+type StatusFilter = 'all' | 'live' | 'draft' | 'never';
+
+function FlowList({ api, onOpen }: { api: FlowApi; onOpen: (flowId: string) => void }) {
+  const { t, i18n } = useTranslation('flows');
+  const [state, setState] = useState<ListState>({ status: 'loading' });
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<StatusFilter>('all');
+  const [creating, setCreating] = useState(false);
+
+  const load = useCallback(() => {
+    setState({ status: 'loading' });
+    api.list().then(
+      (result) => setState({ status: 'ready', ...result }),
+      (error: { status?: number }) =>
+        setState({ status: 'error', forbidden: error.status === 403 }),
+    );
+  }, [api]);
+  useEffect(load, [load]);
+
+  const visible = useMemo(() => {
+    if (state.status !== 'ready') return [];
+    const needle = query.trim().toLocaleLowerCase();
+    return state.flows.filter(
+      (flow) =>
+        (!needle ||
+          flow.name.toLocaleLowerCase().includes(needle) ||
+          flow.description.toLocaleLowerCase().includes(needle)) &&
+        (filter === 'all' ||
+          (filter === 'live' && flow.publishedVersion !== null) ||
+          (filter === 'draft' && flow.draftVersion !== null) ||
+          (filter === 'never' && flow.publishedVersion === null)),
+    );
+  }, [state, query, filter]);
+
+  if (state.status === 'error' && state.forbidden)
+    return (
+      <section className="flows-notice" role="note">
+        <h1 id="flows-page-title" tabIndex={-1}>
+          {t('forbidden.title')}
+        </h1>
+        <p>{t('forbidden.body')}</p>
+      </section>
+    );
+
+  return (
+    <section className="flows-list" aria-busy={state.status === 'loading'}>
+      <header className="flows-head">
+        <div>
+          <h1 id="flows-page-title" tabIndex={-1}>
+            {t('list.title')}
+          </h1>
+          <p>{t('list.subtitle')}</p>
+        </div>
+        {state.status === 'ready' && state.canEdit ? (
+          <Button variant="primary" onPress={() => setCreating(true)}>
+            {t('list.create')}
+          </Button>
+        ) : null}
+      </header>
+      {state.status === 'ready' && !state.canEdit ? (
+        <p className="flows-banner" role="note">
+          {t('list.readOnly')}
+        </p>
+      ) : null}
+      {state.status === 'error' ? (
+        <div className="flows-banner flows-banner-critical" role="alert">
+          <span>{t('list.loadFailed')}</span>
+          <Button size="sm" onPress={load}>
+            {t('error.retry')}
+          </Button>
+        </div>
+      ) : null}
+      <div className="flows-filters">
+        <SearchField
+          aria-label={t('list.search')}
+          placeholder={t('list.search')}
+          value={query}
+          onChange={setQuery}
+        />
+        <Select
+          aria-label={t('list.statusFilter')}
+          selectedKey={filter}
+          onSelectionChange={(key) => setFilter(key as StatusFilter)}
+          options={(['all', 'live', 'draft', 'never'] as const).map((id) => ({
+            id,
+            label: t(`list.filter.${id}`),
+          }))}
+        />
+        {state.status === 'ready' ? (
+          <span className="flows-count">{t('list.count', { count: visible.length })}</span>
+        ) : null}
+      </div>
+      {state.status === 'loading' ? (
+        <div className="flows-skeleton" aria-label={t('list.loading')}>
+          {Array.from({ length: 6 }, (_, index) => (
+            <span key={index} />
+          ))}
+        </div>
+      ) : state.status === 'ready' && state.flows.length === 0 ? (
+        <div className="flows-empty">
+          <h2>{t('list.empty.title')}</h2>
+          <p>{t('list.empty.body')}</p>
+          {state.canEdit ? (
+            <Button variant="primary" onPress={() => setCreating(true)}>
+              {t('list.create')}
+            </Button>
+          ) : null}
+        </div>
+      ) : state.status === 'ready' ? (
+        <Table aria-label={t('list.title')} className="flows-table">
+          <TableHeader>
+            <Column isRowHeader>{t('list.col.name')}</Column>
+            <Column>{t('list.col.family')}</Column>
+            <Column>{t('list.col.status')}</Column>
+            <Column>{t('list.col.versions')}</Column>
+            <Column>{t('list.col.entries')}</Column>
+            <Column>{t('list.col.updated')}</Column>
+          </TableHeader>
+          <TableBody
+            renderEmptyState={() => (
+              <div className="flows-empty">
+                <p>{t('list.empty.filtered')}</p>
+                <Button
+                  size="sm"
+                  onPress={() => {
+                    setQuery('');
+                    setFilter('all');
+                  }}
+                >
+                  {t('list.empty.clear')}
+                </Button>
+              </div>
+            )}
+          >
+            {visible.map((flow) => (
+              <Row key={flow.id} id={flow.id}>
+                <Cell>
+                  <a
+                    className="flows-name"
+                    href={flowsHref({ section: 'flows', flowId: flow.id })}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      onOpen(flow.id);
+                    }}
+                  >
+                    {flow.name}
+                  </a>
+                  {flow.description ? (
+                    <span className="flows-description">{flow.description}</span>
+                  ) : null}
+                </Cell>
+                <Cell>
+                  <Badge>{t(`family.${flow.family}`)}</Badge>
+                </Cell>
+                <Cell>
+                  <span className="flows-status">
+                    {flow.publishedVersion !== null ? (
+                      <Badge tone="success">
+                        {t('status.published', { version: flow.publishedVersion })}
+                      </Badge>
+                    ) : null}
+                    {flow.draftVersion !== null ? (
+                      <Badge tone="info">{t('status.draft', { version: flow.draftVersion })}</Badge>
+                    ) : null}
+                    {flow.publishedVersion === null && flow.draftVersion === null ? (
+                      <Badge>{t('status.neverPublished')}</Badge>
+                    ) : null}
+                  </span>
+                </Cell>
+                <Cell>
+                  <span className="flows-numeric">
+                    {[
+                      flow.publishedVersion !== null
+                        ? t('versions.live', { version: flow.publishedVersion })
+                        : null,
+                      flow.draftVersion !== null
+                        ? t('versions.draft', { version: flow.draftVersion })
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || '—'}
+                  </span>
+                </Cell>
+                <Cell>
+                  <EntryChips entries={flow.entries} />
+                </Cell>
+                <Cell>
+                  <time dateTime={flow.updatedAt}>{formatTime(flow.updatedAt, i18n.language)}</time>
+                </Cell>
+              </Row>
+            ))}
+          </TableBody>
+        </Table>
+      ) : null}
+      {creating ? (
+        <CreateFlowDialog
+          api={api}
+          onClose={() => setCreating(false)}
+          onCreated={(flow) => {
+            setCreating(false);
+            onOpen(flow.id);
+          }}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+export function EntryChips({ entries }: { entries: FlowSummary['entries'] }) {
+  const { t } = useTranslation('flows');
+  if (entries.length === 0) return <span className="flows-muted">{t('list.noEntries')}</span>;
+  const full = entries.map((entry) => `${t(`entryKind.${entry.kind}`)} ${entry.name}`).join(', ');
+  return (
+    <span className="flows-chips" title={full}>
+      <span className="flows-visually-hidden">{full}</span>
+      {entries.slice(0, 2).map((entry) => (
+        <span
+          key={`${entry.kind}:${entry.id}`}
+          className={`flows-chip flows-chip-${entry.kind === 'LINE_CHANNEL' ? 'line' : 'webchat'}`}
+          aria-hidden="true"
+        >
+          {t(`entryKind.${entry.kind}`)} · {entry.name}
+        </span>
+      ))}
+      {entries.length > 2 ? (
+        <span className="flows-chip" aria-hidden="true">
+          {t('list.moreEntries', { count: entries.length - 2 })}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function CreateFlowDialog({
+  api,
+  onClose,
+  onCreated,
+}: {
+  api: FlowApi;
+  onClose: () => void;
+  onCreated: (flow: FlowSummary) => void;
+}) {
+  const { t } = useTranslation('flows');
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ field?: string; text: string } | null>(null);
+  const submit = () => {
+    if (!name.trim()) {
+      setError({ field: 'name', text: t('error.VALIDATION_FAILED') });
+      return;
+    }
+    setBusy(true);
+    api.create({ name: name.trim(), description: description.trim(), family: 'CHAT' }).then(
+      (flow) => {
+        toastQueue.add(
+          { title: t('create.done', { name: flow.name }), tone: 'success' },
+          { timeout: 4000 },
+        );
+        onCreated(flow);
+      },
+      (failure: { code?: string; field?: string }) => {
+        setBusy(false);
+        setError({
+          field: failure.code === 'NAME_TAKEN' ? 'name' : failure.field,
+          text: errorText(t, failure),
+        });
+      },
+    );
+  };
+  return (
+    <Dialog
+      isOpen
+      onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}
+      title={t('create.title')}
+      footer={() => (
+        <>
+          <Button onPress={onClose} isDisabled={busy}>
+            {t('create.cancel')}
+          </Button>
+          <Button variant="primary" onPress={submit} isDisabled={busy}>
+            {t('create.submit')}
+          </Button>
+        </>
+      )}
+    >
+      <form
+        className="flows-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        <TextField
+          label={t('create.name')}
+          value={name}
+          onChange={setName}
+          maxLength={80}
+          isRequired
+          autoFocus
+          isInvalid={error?.field === 'name'}
+          errorMessage={error?.field === 'name' ? error.text : undefined}
+        />
+        <TextField
+          label={t('create.description')}
+          value={description}
+          onChange={setDescription}
+          maxLength={500}
+          multiline
+        />
+        <Select
+          label={t('create.family')}
+          selectedKey="CHAT"
+          description={t('create.voiceLater')}
+          options={[
+            { id: 'CHAT', label: t('family.CHAT') },
+            { id: 'VOICE', label: t('family.VOICE'), isDisabled: true },
+          ]}
+        />
+        {error && error.field !== 'name' ? (
+          <p className="flows-error" role="alert">
+            {error.text}
+          </p>
+        ) : null}
+      </form>
+    </Dialog>
+  );
+}

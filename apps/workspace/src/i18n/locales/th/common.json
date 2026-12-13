@@ -47,7 +47,8 @@
       "wfmAdherence": "การทำงานตามตาราง",
       "wfmRta": "การทำงานตามตาราง (สด)",
       "outboundPreview": "โทรตามรายชื่อ",
-      "phone": "โทรศัพท์"
+      "phone": "โทรศัพท์",
+      "flows": "ผังการทำงาน"
     },
     "areas": {
       "internal-chat": "แชต",
@@ -108,6 +109,11 @@
         "organization": "ข้อมูลองค์กร",
         "teams": "ทีม",
         "notReadyReasons": "เหตุผล Not Ready"
+      },
+      "flows": {
+        "flows": "ผัง",
+        "entries": "จุดเข้า",
+        "businessHours": "เวลาทำการ"
       }
     }
   },

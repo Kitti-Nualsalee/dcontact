@@ -82,12 +82,14 @@
     "closedBy": {
       "AGENT": "Agent",
       "CUSTOMER": "Customer",
-      "IDLE": "System (customer did not reply)"
+      "IDLE": "System (customer did not reply)",
+      "FLOW": "Automated flow"
     },
     "sender": {
       "customer": "Visitor",
       "agent": "Agent",
-      "lineCustomer": "Customer"
+      "lineCustomer": "Customer",
+      "bot": "Automated assistant"
     },
     "system": {
       "AGENT_JOINED": "{{agent}} joined the chat",
@@ -95,7 +97,8 @@
       "CUSTOMER_ENDED": "The visitor ended the chat",
       "CUSTOMER_LEFT": "The customer left the chat",
       "IDLE_TIMEOUT": "Closed because the customer did not reply",
-      "unknown": "System event"
+      "unknown": "System event",
+      "FLOW_ENDED": "The automated flow ended the chat"
     },
     "started": "Started",
     "talk": "Talk time",

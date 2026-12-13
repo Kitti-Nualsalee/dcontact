@@ -19,6 +19,8 @@ import { agentPagesResources } from '@d-contact/agent-pages/i18n';
 import commonEn from './locales/en/common.json' with { type: 'json' };
 import commonTh from './locales/th/common.json' with { type: 'json' };
 import journeysEn from './locales/en/journeys.json' with { type: 'json' };
+import flowsEn from './locales/en/flows.json' with { type: 'json' };
+import flowsTh from './locales/th/flows.json' with { type: 'json' };
 import journeysTh from './locales/th/journeys.json' with { type: 'json' };
 import integrationsEn from './locales/en/integrations.json' with { type: 'json' };
 import integrationsTh from './locales/th/integrations.json' with { type: 'json' };
@@ -71,6 +73,7 @@ export const resources = {
     customerImport: customerImportTh,
     customerAccess: customerAccessTh,
     journeys: journeysTh,
+    flows: flowsTh,
     integrations: integrationsTh,
     account: accountTh,
     governance: governanceTh,
@@ -93,6 +96,7 @@ export const resources = {
     customerImport: customerImportEn,
     customerAccess: customerAccessEn,
     journeys: journeysEn,
+    flows: flowsEn,
     integrations: integrationsEn,
     account: accountEn,
     governance: governanceEn,

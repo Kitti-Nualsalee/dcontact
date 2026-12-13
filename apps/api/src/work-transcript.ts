@@ -20,6 +20,8 @@ export interface WorkTranscriptMessage {
   event?: string;
   /** #1054 a customer's LINE message that is not text: LINE's type (sticker, image, …) */
   other?: string;
+  /** #1201 written by the tenant's automated flow (shown on the business side, not as the customer) */
+  bot?: true;
 }
 
 export const WORK_TRANSCRIPT_LIMIT = 1000;
@@ -103,8 +105,9 @@ export async function readWorkTranscript(
           : {
               id: row.id,
               at: row.createdAt.toISOString(),
-              from: row.senderType === 'AGENT' ? 'agent' : 'visitor',
+              from: row.senderType === 'CONTACT' ? 'visitor' : 'agent',
               text: row.body,
+              ...(row.senderType === 'SYSTEM' ? { bot: true as const } : {}),
             },
     ),
   };

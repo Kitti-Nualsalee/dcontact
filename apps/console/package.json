@@ -24,6 +24,7 @@
   "dependencies": {
     "@d-contact/agent-pages": "workspace:*",
     "@d-contact/dphone-embed": "workspace:*",
+    "@d-contact/flow-engine": "workspace:*",
     "@d-contact/i18n": "workspace:*",
     "@d-contact/shared": "workspace:^",
     "@d-contact/ui": "workspace:*",

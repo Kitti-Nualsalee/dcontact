@@ -134,13 +134,15 @@ export function ChatTranscriptPanel({
       visitor: t(channel === 'LINE' ? 'chat.sender.lineCustomer' : 'chat.sender.customer'),
       other: (type) => t(`chat.other.${KNOWN_OTHER.has(type) ? type : 'unknown'}`),
       agent: agentName,
+      bot: t('chat.sender.bot'),
       time: (at) => time.format(new Date(at)),
       system: (event) =>
         event === 'AGENT_JOINED' ||
         event === 'AGENT_ENDED' ||
         event === 'CUSTOMER_ENDED' ||
         event === 'CUSTOMER_LEFT' ||
-        event === 'IDLE_TIMEOUT'
+        event === 'IDLE_TIMEOUT' ||
+        event === 'FLOW_ENDED'
           ? t(`chat.system.${event}`, { agent: agentName })
           : t('chat.system.unknown'),
     });

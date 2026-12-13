@@ -5,6 +5,14 @@
 
 > **อัปเดต (2026-08-09):** digital ขาเข้าย้ายไป `dc.channel.events` (เดิม `dc.fs.events`) ตาม [ADR-023](023-conversation-vs-interaction.md) ข้อ 6;
 > node taxonomy ขยายเป็น 18 ชนิดตาม [flow-engine.md §2](../flow-engine.md) และ [ADR-021](021-flow-expression-node.md)
+>
+> **อัปเดต (2026-12-13):** [ADR-042](042-flow-runtime-and-automation-participants.md) แทนห้าข้อ —
+> ข้อ 3: ตัวรันผังเป็น library ที่ `apps/api` (แชต) และ `apps/telephony` (เสียงแบบ managed) เรียก ไม่ได้อยู่ใน process ของ `apps/router` ·
+> ข้อ 4: สถานะของผังอยู่ใน Postgres (`flow_runs`) ไม่ใช้ Redis รวมถึง cache ของเนื้อผังในข้อ 2 ·
+> ข้อ 5: ไม่สร้าง `dc.channel.commands` ·
+> ข้อ 6: ผังผูกกับตระกูลช่องทาง (`VOICE` หรือ `CHAT`) ·
+> ข้อ 8: Designer ใช้โครง authoring ของ Journey ไม่ใช้ React Flow ·
+> ข้อ 1, 2 (ส่วนเวอร์ชัน) และ 7 คงเดิม
 
 
 ## บริบท

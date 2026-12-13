@@ -49,7 +49,8 @@
       "wfmAdherence": "Adherence",
       "wfmRta": "Live adherence",
       "outboundPreview": "Preview campaigns",
-      "phone": "Phone"
+      "phone": "Phone",
+      "flows": "Flows"
     },
     "areas": {
       "internal-chat": "Chat",
@@ -110,6 +111,11 @@
         "organization": "Organization profile",
         "teams": "Teams",
         "notReadyReasons": "Not Ready reasons"
+      },
+      "flows": {
+        "flows": "Flows",
+        "entries": "Entry points",
+        "businessHours": "Business hours"
       }
     }
   },
@@ -193,6 +199,10 @@
       "customerChannels": {
         "title": "Customer channels",
         "detail": "Sign in before managing customer channels"
+      },
+      "flows": {
+        "title": "Flows",
+        "detail": "Sign in to manage flows"
       }
     },
     "notFound": {

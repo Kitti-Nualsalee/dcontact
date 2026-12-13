@@ -184,3 +184,29 @@ test('a LINE conversation is accepted and a customer sticker reads as a placehol
   );
   assert.equal(writtenCount(line), 3);
 });
+
+test('#1201 a line of the automated flow is on the business side, named, and not counted as written', () => {
+  const transcript = {
+    messages: [
+      { id: '1', at: '2026-12-13T03:00:00.000Z', from: 'visitor' as const, text: 'hi' },
+      {
+        id: '2',
+        at: '2026-12-13T03:00:01.000Z',
+        from: 'agent' as const,
+        text: 'Pick one',
+        bot: true,
+      },
+    ],
+  };
+  assert.equal(writtenCount(transcript), 1);
+  const lines = toTranscriptMessages(transcript, {
+    visitor: 'Visitor',
+    agent: 'Ann',
+    bot: 'Assistant',
+    system: () => '',
+    time: () => '',
+  });
+  assert.equal(lines[1]!.side, 'self');
+  assert.equal(lines[1]!.author, 'Assistant');
+  assert.equal(closedByKey('FLOW_ENDED'), 'FLOW');
+});
