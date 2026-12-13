@@ -1032,3 +1032,123 @@ button.flow-problem:focus-visible {
   font-size: var(--dc-text-xs);
   font-weight: var(--dc-weight-semibold);
 }
+
+/* try the flow (2b) */
+
+.flow-sim {
+  display: flex;
+  flex-direction: column;
+}
+
+.flow-sim-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dc-space-2);
+}
+
+.flow-sim-head h2 {
+  margin: 0;
+  font-size: var(--dc-text-md);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.flow-sim-chat {
+  grid-template-rows: minmax(160px, 1fr) auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.flow-sim-transcript {
+  min-height: 160px;
+  max-height: 360px;
+}
+
+.flow-sim-ask,
+.flow-sim-reply {
+  display: grid;
+  gap: var(--dc-space-2);
+  padding: var(--dc-space-2);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-sunken);
+}
+
+.flow-sim-ask p {
+  margin: 0;
+}
+
+.flow-sim-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-2);
+}
+
+.flow-sim-footer {
+  padding-top: var(--dc-space-2);
+  border-top: 1px solid var(--dc-border-subtle);
+}
+
+.flow-sim-outcome {
+  margin: 0;
+  padding: var(--dc-space-2) var(--dc-space-3);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-info-bg-subtle);
+  color: var(--dc-info-fg);
+}
+
+.flow-sim-path {
+  margin: 0;
+  padding-left: var(--dc-space-6);
+  display: grid;
+  gap: var(--dc-space-1);
+}
+
+.flow-sim-step {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-1);
+  padding: var(--dc-space-1);
+  border: 0;
+  border-radius: var(--dc-radius-sm);
+  background: transparent;
+  color: var(--dc-text-primary);
+  font: inherit;
+  text-align: left;
+}
+
+button.flow-sim-step {
+  cursor: pointer;
+}
+
+button.flow-sim-step:hover {
+  background: var(--dc-surface-hover);
+}
+
+button.flow-sim-step:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+}
+
+.flow-sim-variable {
+  display: contents;
+}
+
+.flow-edge-trail {
+  stroke: var(--dc-text-brand);
+  stroke-width: 3;
+}
+
+.flow-node[data-visited] {
+  border-color: var(--dc-border-brand);
+}
+
+.flow-node[data-current] {
+  border: 2px dashed var(--dc-border-brand);
+}
+
+.flow-node[data-visited] .flow-node-type::after {
+  content: '✓';
+  margin-left: auto;
+  color: var(--dc-text-brand);
+}

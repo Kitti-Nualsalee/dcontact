@@ -66,6 +66,9 @@ import {
   problemSummary,
   type PlacedDiagnostic,
 } from './labels.js';
+import { flowsHref } from './flows-page.js';
+import { SimulatorPanel } from './simulator-panel.js';
+import { simTrail, type SimSession } from './simulator.js';
 import { PropertiesPanel, type OptionsState } from './properties.js';
 
 const RECOVERY_PREFIX = 'dc.flows.recovery';
@@ -255,6 +258,9 @@ function EditorBody({
   const [discarding, setDiscarding] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<PendingLeave>(null);
   const [announcement, setAnnouncement] = useState('');
+  const [simOpen, setSimOpen] = useState(false);
+  const [sim, setSim] = useState<{ session: SimSession; document: FlowDocumentV1 } | null>(null);
+  const trail = useMemo(() => (simOpen && sim ? simTrail(sim.session) : null), [simOpen, sim]);
   const canvas = useRef<CanvasHandle>(null);
   // a dialog that closes gives focus back to what opened it (a button, a step on the canvas, an outline row)
   const anyDialog =
@@ -448,7 +454,7 @@ function EditorBody({
       <header className="flow-editor-head">
         <div className="flow-editor-title">
           <a
-            href="?view=flows"
+            href={flowsHref({ section: 'flows', flowId: null })}
             className="flow-back"
             onClick={(event) => {
               event.preventDefault();
@@ -661,6 +667,14 @@ function EditorBody({
                 {t('panel.addNode')}
               </Button>
             ) : null}
+            <Button
+              size="sm"
+              variant={simOpen ? 'primary' : 'secondary'}
+              aria-pressed={simOpen}
+              onPress={() => setSimOpen(!simOpen)}
+            >
+              {t('sim.open')}
+            </Button>
             {!readOnly ? (
               <Button
                 size="sm"
@@ -685,6 +699,7 @@ function EditorBody({
             onSelect={(nodeId) => select(nodeId)}
             onCommand={command}
             onAddAfter={(nodeId) => setPalette({ nodeId })}
+            trail={trail}
           />
           <Problems
             open={dockOpen}
@@ -696,20 +711,36 @@ function EditorBody({
             onGoTo={(nodeId) => selectAndReveal(nodeId)}
           />
         </section>
-        <PropertiesPanel
-          key={selected?.nodeId ?? 'none'}
-          document={document}
-          node={selected}
-          readOnly={readOnly}
-          options={options}
-          entries={flow.entries}
-          problems={{ nodes: document.nodes.length + 1, errors }}
-          onCommand={command}
-          onSelect={selectAndReveal}
-          onAddAfter={(nodeId, portId) => setPalette({ nodeId, portId })}
-          onRetryOptions={onRetryOptions}
-          onOpenHours={() => guard(onOpenHours)}
-        />
+        {simOpen ? (
+          <SimulatorPanel
+            api={api}
+            document={document}
+            options={options}
+            errors={errors}
+            session={sim?.session ?? null}
+            startedWith={sim?.document ?? null}
+            onSession={(session, startedFrom) =>
+              setSim(session && startedFrom ? { session, document: startedFrom } : null)
+            }
+            onClose={() => setSimOpen(false)}
+            onGoTo={selectAndReveal}
+          />
+        ) : (
+          <PropertiesPanel
+            key={selected?.nodeId ?? 'none'}
+            document={document}
+            node={selected}
+            readOnly={readOnly}
+            options={options}
+            entries={flow.entries}
+            problems={{ nodes: document.nodes.length + 1, errors }}
+            onCommand={command}
+            onSelect={selectAndReveal}
+            onAddAfter={(nodeId, portId) => setPalette({ nodeId, portId })}
+            onRetryOptions={onRetryOptions}
+            onOpenHours={() => guard(onOpenHours)}
+          />
+        )}
       </div>
 
       {palette ? (

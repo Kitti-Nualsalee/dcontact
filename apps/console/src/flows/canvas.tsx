@@ -68,9 +68,15 @@ export const FlowCanvas = forwardRef<
     onSelect: (nodeId: string) => void;
     onCommand: (command: FlowCommand) => void;
     onAddAfter: (nodeId: string) => void;
+    /** path of a test run: steps passed, exits taken (`nodeId:portId`) and the step it waits on */
+    trail?: {
+      visited: ReadonlySet<string>;
+      taken: ReadonlySet<string>;
+      current: string | null;
+    } | null;
   }
 >(function FlowCanvas(
-  { document, selectedNodeId, readOnly, problems, onSelect, onCommand, onAddAfter },
+  { document, selectedNodeId, readOnly, problems, onSelect, onCommand, onAddAfter, trail },
   ref,
 ) {
   const { t, i18n } = useTranslation('flows');
@@ -424,9 +430,11 @@ export const FlowCanvas = forwardRef<
                   <path
                     d={edgePath(edge.from, edge.to)}
                     className={
-                      edge.node.nodeId === selectedNodeId
-                        ? 'flow-edge flow-edge-active'
-                        : 'flow-edge'
+                      trail?.taken.has(edge.key)
+                        ? 'flow-edge flow-edge-trail'
+                        : edge.node.nodeId === selectedNodeId
+                          ? 'flow-edge flow-edge-active'
+                          : 'flow-edge'
                     }
                   />
                 </g>
@@ -467,11 +475,18 @@ export const FlowCanvas = forwardRef<
                   className="flow-node"
                   data-selected={nodeId === selectedNodeId || undefined}
                   data-problem={count > 0 || undefined}
+                  data-visited={trail?.visited.has(nodeId) || undefined}
+                  data-current={trail?.current === nodeId || undefined}
                   tabIndex={nodeId === rovingId ? 0 : -1}
                   aria-pressed={nodeId === selectedNodeId}
                   aria-label={[
                     t('canvas.nodeLabel', { type, name }),
                     count > 0 ? t('canvas.nodeProblems', { count }) : '',
+                    trail?.current === nodeId
+                      ? t('sim.nodeCurrent')
+                      : trail?.visited.has(nodeId)
+                        ? t('sim.nodeVisited')
+                        : '',
                   ]
                     .filter(Boolean)
                     .join(', ')}
