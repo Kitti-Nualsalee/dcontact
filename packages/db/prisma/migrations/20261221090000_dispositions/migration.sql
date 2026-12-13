@@ -41,7 +41,7 @@ CREATE TABLE disposition_set_items (
     REFERENCES disposition_sets(tenant_id, id) ON DELETE CASCADE,
   CONSTRAINT disposition_set_items_disposition_fkey FOREIGN KEY (tenant_id, disposition_id)
     REFERENCES dispositions(tenant_id, id) ON DELETE RESTRICT,
-  CONSTRAINT disposition_set_items_position_key UNIQUE (set_id, position) DEFERRABLE INITIALLY DEFERRED
+  CONSTRAINT disposition_set_items_position_key UNIQUE (set_id, position)
 );
 CREATE INDEX disposition_set_items_disposition_idx ON disposition_set_items(tenant_id, disposition_id);
 
@@ -92,26 +92,6 @@ ALTER TABLE interaction_wrapup_results
     (disposition_id IS NULL AND disposition_code IS NULL AND disposition_name_th IS NULL AND disposition_name_en IS NULL)
     OR (disposition_id IS NOT NULL AND disposition_code IS NOT NULL AND disposition_name_th IS NOT NULL AND disposition_name_en IS NOT NULL));
 
-DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['dispositions', 'disposition_sets', 'disposition_set_items',
-                           'queue_disposition_settings', 'disposition_audit_events'] LOOP
-    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON %I USING (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)',
-      t);
-  END LOOP;
-END $$;
-
-DO $$ BEGIN
-  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'dcontact_app') THEN
-    GRANT SELECT, INSERT, UPDATE ON dispositions, disposition_sets, queue_disposition_settings TO dcontact_app;
-    GRANT SELECT, INSERT, UPDATE, DELETE ON disposition_set_items TO dcontact_app;
-    GRANT DELETE ON disposition_sets TO dcontact_app;
-    GRANT SELECT, INSERT ON disposition_audit_events TO dcontact_app;
-  END IF;
-END $$;
-
 -- Every existing tenant starts with the two outcomes it has today, in one default set: nothing changes
 -- for Agents until an Admin edits them. New tenants get the same rows the first time they are read.
 INSERT INTO dispositions (tenant_id, code, name_th, name_en, outcome_kind)
@@ -133,3 +113,24 @@ FROM disposition_sets s
 JOIN dispositions d ON d.tenant_id = s.tenant_id AND d.code IN ('CUSTOMER_ASSISTED', 'FOLLOW_UP_REQUIRED')
 WHERE s.is_default
 ON CONFLICT DO NOTHING;
+
+-- Row level security comes after the backfill above, which runs for every tenant at once.
+DO $$ DECLARE t text; BEGIN
+  FOREACH t IN ARRAY ARRAY['dispositions', 'disposition_sets', 'disposition_set_items',
+                           'queue_disposition_settings', 'disposition_audit_events'] LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
+    EXECUTE format(
+      'CREATE POLICY tenant_isolation ON %I USING (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)',
+      t);
+  END LOOP;
+END $$;
+
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'dcontact_app') THEN
+    GRANT SELECT, INSERT, UPDATE ON dispositions, disposition_sets, queue_disposition_settings TO dcontact_app;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON disposition_set_items TO dcontact_app;
+    GRANT DELETE ON disposition_sets TO dcontact_app;
+    GRANT SELECT, INSERT ON disposition_audit_events TO dcontact_app;
+  END IF;
+END $$;

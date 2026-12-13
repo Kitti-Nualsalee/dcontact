@@ -222,6 +222,7 @@ import {
   AGENT_WORKSPACE_MY_SHIFTS,
   AGENT_WORKSPACE_OUTBOUND_PREVIEW,
   AGENT_WORKSPACE_OUTCOME_EVENTS,
+  AGENT_WORKSPACE_DISPOSITIONS,
 } from './agent-workspace-api.js';
 import {
   AgentCasesController,
@@ -969,6 +970,7 @@ class WorkspaceSessionController {
     { provide: OUTBOUND_PREVIEW, useValue: outboundPreview },
     { provide: OUTBOUND_PREVIEW_DATABASE, useValue: prisma },
     { provide: OUTBOUND_PREVIEW_GOVERNANCE, useValue: contactGovernance },
+    { provide: AGENT_WORKSPACE_DISPOSITIONS, useValue: dispositionsEnabled },
     {
       provide: AGENT_WORKSPACE_OUTCOME_EVENTS,
       useValue: resolveInteractionOutcomeEvents(process.env),
