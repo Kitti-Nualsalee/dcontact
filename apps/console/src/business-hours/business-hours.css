@@ -1,0 +1,340 @@
+/* #1214 Business hours page in the Console — tokens only (`var(--dc-*)`), classes start with `bh-` */
+.bh-root {
+  padding: var(--dc-space-8);
+  color: var(--dc-text-primary);
+  font-size: var(--dc-text-base);
+}
+
+.bh-root h1,
+.bh-root h2,
+.bh-root h3,
+.bh-root p,
+.bh-root ul {
+  margin: 0;
+}
+
+.bh-root ul {
+  padding: 0;
+  list-style: none;
+}
+
+.bh-root h1 {
+  font-size: var(--dc-text-xl);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.bh-root h2 {
+  font-size: var(--dc-text-lg);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.bh-root h3 {
+  font-size: var(--dc-text-base);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.bh-root h1:focus-visible,
+.bh-root h2:focus-visible,
+.bh-error:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+  border-radius: var(--dc-radius-sm);
+}
+
+.bh-head {
+  display: grid;
+  gap: var(--dc-space-3);
+  margin-block-end: var(--dc-space-6);
+  max-inline-size: 60rem;
+}
+
+.bh-muted {
+  color: var(--dc-text-muted);
+  font-size: var(--dc-text-sm);
+}
+
+.bh-strong {
+  font-weight: var(--dc-weight-semibold);
+}
+
+.bh-wrap {
+  overflow-wrap: anywhere;
+}
+
+.bh-nowrap {
+  white-space: nowrap;
+}
+
+.bh-block {
+  display: block;
+}
+
+.bh-stack {
+  display: grid;
+  gap: var(--dc-space-1);
+}
+
+.bh-note {
+  margin-block-end: var(--dc-space-5);
+  padding: var(--dc-space-4) var(--dc-space-5);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-sunken);
+  color: var(--dc-text-secondary);
+}
+
+.bh-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-4);
+  margin-block-end: var(--dc-space-5);
+  color: var(--dc-critical-fg);
+}
+
+.bh-error {
+  color: var(--dc-critical-fg);
+  font-size: var(--dc-text-sm);
+}
+
+.bh-notice {
+  min-block-size: var(--dc-space-7);
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.bh-panel {
+  padding-block: var(--dc-space-6);
+}
+
+.bh-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dc-space-5);
+  margin-block-end: var(--dc-space-5);
+}
+
+.bh-toolbar > .bh-muted {
+  flex: 1 1 20rem;
+}
+
+.bh-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-3);
+}
+
+.bh-empty {
+  display: grid;
+  gap: var(--dc-space-2);
+  padding: var(--dc-space-8) var(--dc-space-6);
+  border: 1px dashed var(--dc-border-default);
+  border-radius: var(--dc-radius-lg);
+  text-align: center;
+}
+
+.bh-scroll {
+  overflow-x: auto;
+}
+
+/* keep the existing list while reloading so the page does not jump */
+.bh-scroll[data-stale] {
+  opacity: 0.6;
+}
+
+.bh-row-actions {
+  display: flex;
+  gap: var(--dc-space-2);
+  white-space: nowrap;
+}
+
+.bh-skeleton {
+  display: grid;
+  gap: var(--dc-space-2);
+  margin-block: var(--dc-space-10) var(--dc-space-4);
+}
+
+.bh-skeleton-row {
+  display: block;
+  block-size: var(--dc-row-table);
+  border-radius: var(--dc-radius-sm);
+  background: var(--dc-surface-sunken);
+}
+
+/* ───────────── editors ───────────── */
+.bh-editor {
+  display: grid;
+  gap: var(--dc-space-5);
+}
+
+.bh-editor-head {
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-3);
+}
+
+.bh-editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+  gap: var(--dc-space-6);
+  align-items: start;
+}
+
+.bh-editor-main {
+  display: grid;
+  gap: var(--dc-space-6);
+  min-inline-size: 0;
+}
+
+.bh-editor-side {
+  position: sticky;
+  inset-block-start: var(--dc-space-6);
+}
+
+.bh-card {
+  display: grid;
+  gap: var(--dc-space-5);
+  padding: var(--dc-space-6);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-lg);
+  background: var(--dc-surface-raised);
+}
+
+.bh-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--dc-space-5);
+  align-items: start;
+}
+
+.bh-switch {
+  display: grid;
+  gap: var(--dc-space-2);
+  align-content: start;
+  padding-block-start: var(--dc-space-6);
+}
+
+.bh-week {
+  display: grid;
+}
+
+.bh-day {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: var(--dc-space-5);
+  align-items: start;
+  padding-block: var(--dc-space-4);
+  border-block-start: 1px solid var(--dc-border-subtle);
+}
+
+/* the windows first, then what can be done with the day: beside them when there is room, below otherwise */
+.bh-day-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--dc-space-3) var(--dc-space-6);
+}
+
+.bh-day-name {
+  font-weight: var(--dc-weight-semibold);
+  line-height: var(--dc-control-md);
+}
+
+.bh-day-windows {
+  display: grid;
+  gap: var(--dc-space-3);
+}
+
+.bh-day-closed {
+  line-height: var(--dc-control-md);
+}
+
+.bh-window {
+  display: grid;
+  gap: var(--dc-space-2);
+}
+
+.bh-window-times {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-3);
+}
+
+.bh-window-times > :is(div, label) {
+  inline-size: 7.5rem;
+}
+
+.bh-day-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-2);
+  min-block-size: var(--dc-control-md);
+}
+
+.bh-lines {
+  display: grid;
+  gap: var(--dc-space-1);
+  overflow-wrap: anywhere;
+}
+
+.bh-saved-state {
+  display: grid;
+  gap: var(--dc-space-1);
+}
+
+.bh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-3);
+}
+
+.bh-danger {
+  padding-block-start: var(--dc-space-5);
+  border-block-start: 1px solid var(--dc-border-subtle);
+}
+
+.bh-form {
+  display: grid;
+  gap: var(--dc-space-5);
+}
+
+.bh-form-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--dc-space-5);
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .bh-editor-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bh-editor-side {
+    position: static;
+  }
+}
+
+@media (max-width: 760px) {
+  .bh-root {
+    padding: var(--dc-space-4);
+  }
+
+  .bh-fields,
+  .bh-form-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bh-switch {
+    padding-block-start: 0;
+  }
+
+  .bh-day {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--dc-space-3);
+  }
+}

@@ -45,6 +45,8 @@ import { appI18n } from './i18n/index.js';
 import { LocaleProbe } from './i18n/locale-probe.js';
 import { ConsoleHome } from './home/home.js';
 import { ConsoleShell } from './shell/console-shell.js';
+import { createBusinessHoursApi } from './business-hours/api.js';
+import { BusinessHoursPage } from './business-hours/business-hours.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createChatSettingsApi } from './customer-channels/api.js';
@@ -359,6 +361,24 @@ function ConsoleE2eRoot() {
         identityKey="e2e-customer-import"
       />
     );
+  if (view === 'business-hours') {
+    // #1214: browser-test harness — the test (or a local mock) answers `/api/v1/business-hours` itself
+    const baseUrl =
+      (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? window.location.origin;
+    return (
+      <ConsoleShell
+        {...e2eShellUser(url.searchParams.get('tenant') ?? undefined)}
+        apiBaseUrl={baseUrl}
+        accessToken={() => 'e2e-access-token'}
+        tenantAlias={url.searchParams.get('tenant') ?? 'demo'}
+        appId="business-hours"
+      >
+        <BusinessHoursPage
+          api={createBusinessHoursApi({ baseUrl, accessToken: () => 'e2e-access-token' })}
+        />
+      </ConsoleShell>
+    );
+  }
   if (view === 'dphone-embedding') {
     // the viewer from the query is usable only in the e2e harness; production reads the role from the token
     return (

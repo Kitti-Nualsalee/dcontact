@@ -64,6 +64,8 @@ import lineChannelTh from './locales/th/line-channel.json' with { type: 'json' }
 import lineChannelEn from './locales/en/line-channel.json' with { type: 'json' };
 import outboundTh from './locales/th/outbound.json' with { type: 'json' };
 import outboundEn from './locales/en/outbound.json' with { type: 'json' };
+import businessHoursTh from './locales/th/business-hours.json' with { type: 'json' };
+import businessHoursEn from './locales/en/business-hours.json' with { type: 'json' };
 
 export const DEFAULT_NAMESPACE = 'common';
 
@@ -95,6 +97,7 @@ export const resources = {
     customerChannels: customerChannelsTh,
     lineChannel: lineChannelTh,
     outbound: outboundTh,
+    businessHours: businessHoursTh,
     ...uiResources.th,
   },
   en: {
@@ -123,6 +126,7 @@ export const resources = {
     customerChannels: customerChannelsEn,
     lineChannel: lineChannelEn,
     outbound: outboundEn,
+    businessHours: businessHoursEn,
     ...uiResources.en,
   },
 } as const;

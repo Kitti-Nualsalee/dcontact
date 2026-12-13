@@ -1,0 +1,65 @@
+/** #1214 pieces shared by the Business hours list and its two editors */
+import { useEffect } from 'react';
+import { useTranslation } from '@d-contact/i18n/react';
+import type { Schedule } from './api.js';
+import { changeMoment, type WeeklyGroup } from './model.js';
+
+/** keys built at run time (a day number, an error code) cannot be checked against the catalog type */
+export type LooseText = (key: string, options?: Record<string, unknown>) => string;
+
+export function useText() {
+  const { t, i18n } = useTranslation('businessHours');
+  return {
+    t,
+    tx: t as unknown as LooseText,
+    locale: i18n.language === 'en' ? 'en-GB' : 'th-TH',
+  };
+}
+
+/** `Mon–Fri 09:00–18:00`, one line per run of days with the same windows */
+export function weeklyLines(groups: readonly WeeklyGroup[], tx: LooseText): string[] {
+  return groups.map((group) => {
+    const days =
+      group.from === group.to
+        ? tx(`daysShort.${group.from}`)
+        : `${tx(`daysShort.${group.from}`)}–${tx(`daysShort.${group.to}`)}`;
+    return `${days} ${group.windows.map((window) => `${window.open}–${window.close}`).join(', ')}`;
+  });
+}
+
+/** what a saved schedule answers now, and when that changes */
+export function nowText(schedule: Schedule, now: Date, tx: LooseText, locale: string) {
+  return {
+    state: tx(schedule.open ? 'schedules.open' : 'schedules.closed'),
+    detail: schedule.changesAt
+      ? tx(schedule.open ? 'schedules.untilClose' : 'schedules.untilOpen', {
+          when: changeMoment(schedule.changesAt, now, schedule.timezone, locale),
+        })
+      : tx('schedules.noChange'),
+  };
+}
+
+/** a local date (`YYYY-MM-DD`) as people read it; the year is left out for a date that recurs */
+export function dateText(date: string, locale: string, withYear: boolean): string {
+  const at = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(at.getTime())) return date;
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC',
+    day: 'numeric',
+    month: 'short',
+    ...(withYear ? { year: 'numeric' } : {}),
+  }).format(at);
+}
+
+/** asks before the browser leaves the page while a draft has changes that are not saved */
+export function useUnsavedGuard(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return;
+    const before = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', before);
+    return () => window.removeEventListener('beforeunload', before);
+  }, [dirty]);
+}

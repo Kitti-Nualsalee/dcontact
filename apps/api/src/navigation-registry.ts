@@ -19,6 +19,7 @@ import { resolveLineChat } from './line-chat-config.js';
 import { resolveWebchat } from './webchat-config.js';
 import { resolveWfmScheduling } from './wfm-config.js';
 import { resolveOutboundPreview } from './outbound-preview-config.js';
+import { resolveFlows } from './flow-config.js';
 
 export const MAX_PINS = 15;
 
@@ -227,6 +228,21 @@ export const OUTBOUND_PREVIEW_APPS: readonly NavigationAppDefinition[] = Object.
     roles: ['supervisor', 'admin'],
   },
 ]);
+
+/**
+ * #1214: business hours and closures. Flows are the only reader for now, so the page follows the same
+ * switch as flows (`FLOWS`). An Admin edits; a Supervisor reads (the API checks the role on every request).
+ */
+export const BUSINESS_HOURS_APP: NavigationAppDefinition = Object.freeze({
+  id: 'business-hours',
+  area: 'routing',
+  section: 'configuration',
+  group: 'settings',
+  labelKey: 'navigation.apps.businessHours',
+  hostApp: 'console',
+  path: '/?view=business-hours',
+  roles: ['admin', 'supervisor'],
+});
 
 const BASE_NAVIGATION_APPS: readonly NavigationAppDefinition[] = Object.freeze([
   {
@@ -537,6 +553,7 @@ export function navigationApps(
   lineChat = false,
   wfmScheduling = false,
   outboundPreview = false,
+  flows = false,
 ): readonly NavigationAppDefinition[] {
   const apps = [...BASE_NAVIGATION_APPS];
   if (recordingPlayback) {
@@ -550,6 +567,10 @@ export function navigationApps(
   }
   if (wfmScheduling) apps.push(...WFM_SCHEDULING_APPS);
   if (outboundPreview) apps.push(...OUTBOUND_PREVIEW_APPS);
+  if (flows) {
+    const after = apps.findIndex((app) => app.id === 'voice-routing') + 1;
+    apps.splice(after, 0, BUSINESS_HOURS_APP);
+  }
   return Object.freeze(apps);
 }
 
@@ -560,6 +581,7 @@ export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = navigationApp
   resolveLineChat(process.env),
   resolveWfmScheduling(process.env),
   resolveOutboundPreview(process.env),
+  resolveFlows(process.env),
 );
 
 export interface NavigationAreaItemView {

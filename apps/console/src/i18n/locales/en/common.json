@@ -30,6 +30,7 @@
       "dphoneEmbedding": "dphone embedding",
       "home": "Home",
       "voiceRouting": "Voice configuration",
+      "businessHours": "Business hours",
       "tenantPeople": "User accounts",
       "coreSettings": "Organization settings",
       "customers": "Customers",
@@ -172,6 +173,10 @@
       "governance": {
         "title": "Contact Governance",
         "detail": "Sign in to open Exceptions, Policies and Audit"
+      },
+      "businessHours": {
+        "title": "Business hours",
+        "detail": "Sign in to view business hours and closures"
       },
       "dphoneEmbedding": {
         "title": "dphone embedding",

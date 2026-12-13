@@ -21,6 +21,8 @@ import { AuthProvider, useAuth, type AuthContextProps } from 'react-oidc-context
 import { Button, shellUserFromClaims } from '@d-contact/ui-react';
 import { SessionLocaleProvider, useTranslation } from '@d-contact/i18n/react';
 import { appI18n } from './i18n/index.js';
+import { createBusinessHoursApi } from './business-hours/api.js';
+import { BusinessHoursPage } from './business-hours/business-hours.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
 import { AgentHistory } from './agent-history/agent-history.js';
 import { createAgentHistoryApi } from './agent-history/api.js';
@@ -150,6 +152,7 @@ type SignInSurface =
   | 'customerChannels'
   | 'lineInbound'
   | 'journeys'
+  | 'businessHours'
   | 'account';
 
 function SignInRequired({ surface, auth }: { surface: SignInSurface; auth: AuthContextProps }) {
@@ -271,6 +274,8 @@ export function ConsoleAuthRoot() {
   // #1044, #1054, #1095: Customer channels — Web Chat and LINE together (Admin edits, Supervisor reads)
   const channelsView = view === 'customer-channels';
   const routingView = view === 'voice-routing';
+  // #1214: business hours and closures (Admin edits, Supervisor reads)
+  const businessHoursView = view === 'business-hours';
   const peopleView = view === 'tenant-people';
   const coreSettingsView = view === 'core-settings';
   // Cus360 C2 (#792): Customers + profile (read-only)
@@ -370,6 +375,8 @@ export function ConsoleAuthRoot() {
               <JourneySurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : lineInboundView ? (
               <LineInboundSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
+            ) : businessHoursView ? (
+              <BusinessHoursSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : embeddingView ? (
               <DphoneEmbeddingSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : channelsView ? (
@@ -995,6 +1002,41 @@ function GovernanceSurface({
       viewer={viewer}
       initialLocation={parseGovernanceLocation(new URL(window.location.href))}
     />
+  );
+}
+
+/**
+ * #1214: Routing › Business hours — the API says whether this account may change anything
+ */
+function BusinessHoursSurface({
+  apiBaseUrl,
+  tenantAlias,
+}: {
+  apiBaseUrl: string;
+  tenantAlias: string;
+}) {
+  const auth = useAuth();
+  const accessToken = auth.user?.access_token;
+  // a renewed token must not rebuild the client: that would reload the list under an open editor
+  const latestToken = useRef(accessToken);
+  latestToken.current = auth.isAuthenticated ? accessToken : undefined;
+  const api = useMemo(
+    () => createBusinessHoursApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
+    [apiBaseUrl],
+  );
+  if (auth.activeNavigator === 'signinRedirect' || auth.isLoading) return <SigningIn />;
+  if (auth.error || !auth.isAuthenticated || !accessToken)
+    return <SignInRequired surface="businessHours" auth={auth} />;
+  return (
+    <ConsoleShell
+      {...shellUserProps(auth, tenantAlias)}
+      apiBaseUrl={apiBaseUrl}
+      accessToken={() => accessToken}
+      tenantAlias={tenantAlias}
+      appId="business-hours"
+    >
+      <BusinessHoursPage api={api} onSignIn={() => void signInFromCurrentPage(auth)} />
+    </ConsoleShell>
   );
 }
 

@@ -65,6 +65,7 @@ export const CONSOLE_PAGE_VIEWS: ReadonlySet<string> = new Set([
   'dphone-embedding',
   'customer-channels',
   'voice-routing',
+  'business-hours',
   'tenant-people',
   'core-settings',
   'customers',

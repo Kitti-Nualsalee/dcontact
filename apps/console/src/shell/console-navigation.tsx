@@ -31,6 +31,7 @@ export const CONSOLE_NAVIGATION_VIEWS: ReadonlySet<string> = new Set([
   'dphone-embedding',
   'customer-channels',
   'voice-routing',
+  'business-hours',
   'tenant-people',
   'customers',
   'customer-tags',
