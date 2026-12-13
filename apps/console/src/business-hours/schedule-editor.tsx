@@ -124,7 +124,11 @@ export function ScheduleEditor({
         : undefined;
   const stale = failure?.key === 'REVISION_CONFLICT' || failure?.key === 'NOT_FOUND';
   const message = invalid ? t('fixFirst') : failure ? tx(`errors.${failure.key}`) : undefined;
-  const summary = weeklyLines(weeklySummary(scheduleInput(draft).weekly), tx);
+  // a window that is still being typed has no place in the summary
+  const summary = weeklyLines(
+    weeklySummary(scheduleInput(draft).weekly.filter((window) => window.open && window.close)),
+    tx,
+  );
   const saved = schedule ? nowText(schedule, new Date(), tx, locale) : undefined;
 
   return (
@@ -134,7 +138,11 @@ export function ScheduleEditor({
           <span aria-hidden="true">←</span> {t('back')}
         </Button>
         <h2 id={headingId} ref={headingRef} tabIndex={-1}>
-          {schedule ? t('schedules.editTitle', { name: schedule.name }) : t('schedules.addTitle')}
+          {!schedule
+            ? t('schedules.addTitle')
+            : canEdit
+              ? t('schedules.editTitle', { name: schedule.name })
+              : schedule.name}
         </h2>
       </div>
       {!canEdit ? <p className="bh-note">{t('readOnly')}</p> : null}

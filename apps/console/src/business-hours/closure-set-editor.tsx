@@ -151,7 +151,11 @@ export function ClosureSetEditor({
           <span aria-hidden="true">←</span> {t('back')}
         </Button>
         <h2 id={headingId} ref={headingRef} tabIndex={-1}>
-          {set ? t('closures.editTitle', { name: set.name }) : t('closures.addTitle')}
+          {!set
+            ? t('closures.addTitle')
+            : canEdit
+              ? t('closures.editTitle', { name: set.name })
+              : set.name}
         </h2>
       </div>
       {!canEdit ? <p className="bh-note">{t('readOnly')}</p> : null}
@@ -178,7 +182,7 @@ export function ClosureSetEditor({
             <h3 id={`${headingId}-items`}>{t('closures.items')}</h3>
             <p className="bh-muted">{t('closures.itemsHint')}</p>
             {canEdit ? (
-              <div className="bh-toolbar">
+              <div className="bh-item-tools">
                 <div className="bh-toolbar-actions">
                   <Button
                     isDisabled={full}

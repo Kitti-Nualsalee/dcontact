@@ -270,6 +270,25 @@ test('the fixed-date Thai holidays are added once, as yearly whole days', () => 
   assert.equal(again.draft.closures.at(-1)!.startDate, '2028-05-01');
   // never more than the room the set has left
   assert.equal(withThaiHolidays({ name: 'TH', closures: [] }, 2027, name, 4).added, 4);
+  // a yearly closure that runs over the new year already covers both of its holidays
+  const overNewYear = closureSetDraft({
+    id: 'set',
+    name: 'TH',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    usedBy: [],
+    closures: [
+      closure({ startDate: '2026-12-31', endDate: '2027-01-01', recursYearly: true }),
+      // one that happens once, or only for part of a day, covers nothing
+      closure({ id: 'c-2', startDate: '2026-05-01', endDate: '2026-05-01' }),
+    ],
+  });
+  const rest = withThaiHolidays(overNewYear, 2027, name);
+  assert.equal(rest.added, 11);
+  assert.deepEqual(
+    rest.draft.closures.filter((c) => /newYear/.test(c.name)).map((c) => c.name),
+    [],
+  );
+  assert.ok(rest.draft.closures.some((c) => c.name === 'holiday:labour'));
 });
 
 test('the next closure is the nearest one that has not ended, yearly ones included', () => {

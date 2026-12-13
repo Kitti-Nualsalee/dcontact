@@ -338,7 +338,7 @@ const pad = (value: number) => String(value).padStart(2, '0');
 
 /**
  * Adds the fixed-date Thai holidays that the set does not have yet, as whole days that recur every year.
- * A holiday counts as there when a yearly whole-day closure starts on the same month and day.
+ * A holiday counts as there when yearly whole-day closures already cover each of its days.
  */
 export function withThaiHolidays(
   draft: ClosureSetDraft,
@@ -346,17 +346,22 @@ export function withThaiHolidays(
   nameOf: (id: ThaiHolidayId) => string,
   room = Number.POSITIVE_INFINITY,
 ): { draft: ClosureSetDraft; added: number } {
-  const taken = new Set(
-    draft.closures
-      .filter((closure) => closure.recursYearly && closure.allDay)
-      .map((closure) => closure.startDate.slice(5)),
-  );
+  const covered = new Set<string>();
+  for (const closure of draft.closures) {
+    if (!closure.recursYearly || !closure.allDay) continue;
+    if (!isCalendarDate(closure.startDate) || !isCalendarDate(closure.endDate)) continue;
+    // a yearly closure is shorter than a year, so the walk is bounded
+    for (let date = closure.startDate, n = 0; date <= closure.endDate && n < 366; n += 1) {
+      covered.add(date.slice(5));
+      date = addDays(date, 1);
+    }
+  }
   const added: ClosureDraft[] = [];
   for (const holiday of THAI_FIXED_HOLIDAYS) {
     if (added.length >= room) break;
-    const monthDay = `${pad(holiday.month)}-${pad(holiday.day)}`;
-    if (taken.has(monthDay)) continue;
-    const startDate = `${year}-${monthDay}`;
+    const startDate = `${year}-${pad(holiday.month)}-${pad(holiday.day)}`;
+    const days = Array.from({ length: holiday.days }, (_, n) => addDays(startDate, n).slice(5));
+    if (days.every((day) => covered.has(day))) continue;
     added.push({
       ...newClosureDraft(startDate),
       name: nameOf(holiday.id),
