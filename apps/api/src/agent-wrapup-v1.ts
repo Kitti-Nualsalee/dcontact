@@ -139,7 +139,14 @@ export async function saveAgentWrapup(
   resourceId: string,
   body: unknown,
   /** #1067: write the `interaction.outcome_recorded` outbox row with the result (deployment flag) */
-  options: { emitOutcome?: boolean } = {},
+  options: {
+    emitOutcome?: boolean;
+    /**
+     * #AM3: the event also names the tenant disposition (`DISPOSITIONS=on`). Off, it carries the kind
+     * only, so an outcome consumer built before AM3 never sees the new field.
+     */
+    dispositionCodes?: boolean;
+  } = {},
 ) {
   const interactionId = uuid(resourceId, 'interactionId');
   const input = inputFrom(body);
@@ -245,7 +252,9 @@ export async function saveAgentWrapup(
         interactionId,
         contactId: interaction.contactId,
         disposition: chosen.kind,
-        ...(chosen.snapshot ? { dispositionCode: chosen.snapshot.code } : {}),
+        ...(chosen.snapshot && options.dispositionCodes
+          ? { dispositionCode: chosen.snapshot.code }
+          : {}),
         commandId: input.commandId,
         recordedAt: new Date(result.recordedAt),
       });
@@ -284,8 +293,16 @@ async function resolveDisposition(
   queueId: string | null,
   input: ReturnType<typeof inputFrom>,
 ) {
-  if (input.disposition) return { kind: input.disposition, snapshot: null };
-  const choices = await dispositionChoices(transaction, tenantId, queueId);
+  // the legacy body writes nothing new for a tenant that has never had its dispositions seeded
+  const choices = await dispositionChoices(transaction, tenantId, queueId, !input.disposition);
+  if (input.disposition) {
+    // a client from before AM3 names the kind; it is recorded as the offered disposition of the same
+    // code when there is one, so reports by disposition do not split one outcome in two
+    const same = choices.dispositions.find(
+      (item) => item.code === input.disposition && item.outcomeKind === input.disposition,
+    );
+    return { kind: input.disposition, snapshot: same ?? null };
+  }
   const wanted = input.dispositionId ?? (choices.required ? null : choices.defaultDispositionId);
   if (!wanted) throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'dispositionId' });
   const snapshot = choices.dispositions.find((item) => item.id === wanted);

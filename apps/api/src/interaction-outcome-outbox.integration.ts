@@ -96,7 +96,7 @@ test('recording a disposition writes one outcome fact with the wrap-up result, a
   assert.equal(JSON.stringify(rows[0]).includes('call back'), false);
 });
 
-test('a tenant disposition keeps its kind as outcomeCode and adds dispositionCode (AM3)', async () => {
+test('a tenant disposition keeps its kind as outcomeCode and adds dispositionCode when the deployment has it on (AM3)', async () => {
   const f = await fixture();
   const work = await f.interaction();
   const choices = await readAgentDispositionChoices(application, f.actor, work.id);
@@ -106,7 +106,7 @@ test('a tenant disposition keeps its kind as outcomeCode and adds dispositionCod
     f.actor,
     work.id,
     { commandId: randomUUID(), dispositionId: followUp.id, note: 'call back' },
-    { emitOutcome: true },
+    { emitOutcome: true, dispositionCodes: true },
   );
   const [row] = await f.outbox();
   const payload = row!.payload as Record<string, unknown>;

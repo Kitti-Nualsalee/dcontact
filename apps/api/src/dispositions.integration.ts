@@ -17,6 +17,10 @@ import {
   updateDispositionSet,
 } from './dispositions.js';
 
+const BILLING_TH = 'สอบถามบิล'; // allow-thai: Thai disposition name fixture
+const REFUND_TH = 'รอคืนเงิน'; // allow-thai: Thai disposition name fixture
+const REFUNDED_TH = 'คืนเงินแล้ว'; // allow-thai: Thai disposition name fixture
+
 const owner = new PrismaClient();
 // The application role does not bypass RLS, as in production.
 const application = new PrismaClient({
@@ -123,17 +127,26 @@ test('a tenant starts with the two original outcomes in a default set, and Agent
   );
 });
 
-test('the legacy wrap-up body still records the outcome kind without a disposition', async () => {
+test('the legacy wrap-up body still records the outcome kind, as the disposition of the same code once seeded', async () => {
   const f = await fixture();
-  const interaction = await f.work();
-  const saved = await saveAgentWrapup(application, f.agent, interaction.id, {
+  const before = await saveAgentWrapup(application, f.agent, (await f.work()).id, {
+    commandId: randomUUID(),
+    disposition: 'CUSTOMER_ASSISTED',
+    note: 'done',
+  });
+  // nothing is seeded by the legacy path: the tenant has no dispositions yet
+  assert.equal(before.dispositionCode, null);
+  assert.equal(await owner.disposition.count({ where: { tenantId: f.tenantId } }), 0);
+  await listDispositions(application, f.admin);
+  const saved = await saveAgentWrapup(application, f.agent, (await f.work()).id, {
     commandId: randomUUID(),
     disposition: 'CUSTOMER_ASSISTED',
     note: 'done',
   });
   assert.equal(saved.disposition, 'CUSTOMER_ASSISTED');
-  assert.equal(saved.dispositionId, null);
-  assert.equal(saved.dispositionName, null);
+  // recorded as the offered disposition of the same code, so reports do not split it in two
+  assert.equal(saved.dispositionCode, 'CUSTOMER_ASSISTED');
+  assert.equal(saved.dispositionName?.en, 'Customer assisted');
 });
 
 test('an Admin builds category › disposition, a set bound to a queue, and the Agent records from it', async () => {
@@ -143,11 +156,11 @@ test('an Admin builds category › disposition, a set bound to a queue, and the 
     f.admin,
     {
       code: 'BILLING_QUESTION',
-      nameTh: 'สอบถามบิล',
+      nameTh: BILLING_TH,
       nameEn: 'Billing question',
       category: 'Billing',
       outcomeKind: 'CUSTOMER_ASSISTED',
-    }, // allow-thai: Thai disposition name fixture
+    },
     'c1',
   );
   const refund = await createDisposition(
@@ -155,11 +168,11 @@ test('an Admin builds category › disposition, a set bound to a queue, and the 
     f.admin,
     {
       code: 'REFUND_PENDING',
-      nameTh: 'รอคืนเงิน',
+      nameTh: REFUND_TH,
       nameEn: 'Refund pending',
       category: 'Billing',
       outcomeKind: 'FOLLOW_UP_REQUIRED',
-    }, // allow-thai: Thai disposition name fixture
+    },
     'c2',
   );
   await assert.rejects(
@@ -252,7 +265,7 @@ test('an Admin builds category › disposition, a set bound to a queue, and the 
   });
   assert.equal(saved.disposition, 'FOLLOW_UP_REQUIRED');
   assert.equal(saved.dispositionCode, 'REFUND_PENDING');
-  assert.deepEqual(saved.dispositionName, { th: 'รอคืนเงิน', en: 'Refund pending' }); // allow-thai: Thai disposition name fixture
+  assert.deepEqual(saved.dispositionName, { th: REFUND_TH, en: 'Refund pending' });
   // a replay of the same command answers the same result
   assert.equal(
     (
@@ -293,17 +306,17 @@ test('an Admin builds category › disposition, a set bound to a queue, and the 
     refund.id,
     {
       expectedUpdatedAt: refund.updatedAt,
-      nameTh: 'คืนเงินแล้ว',
+      nameTh: REFUNDED_TH,
       nameEn: 'Refunded',
       category: 'Billing',
       outcomeKind: 'FOLLOW_UP_REQUIRED',
       enabled: true,
-    }, // allow-thai: Thai disposition name fixture
+    },
     'c7',
   );
   const history = await readAgentHistory(application, f.agent, { limit: '10' });
   const row = history.items.find((item) => item.interactionId === interaction.id)!;
-  assert.deepEqual(row.dispositionName, { th: 'รอคืนเงิน', en: 'Refund pending' }); // allow-thai: Thai disposition name fixture
+  assert.deepEqual(row.dispositionName, { th: REFUND_TH, en: 'Refund pending' });
   assert.equal(row.disposition, 'FOLLOW_UP_REQUIRED');
 
   const audit = await owner.dispositionAuditEvent.findMany({
@@ -395,6 +408,7 @@ test('a disabled disposition is no longer offered, and a queue default cannot be
     ),
     code('DISPOSITION_IS_DEFAULT', 409),
   );
+  // a set that would offer nothing enabled is refused; so is dropping a queue's default
   await assert.rejects(
     updateDispositionSet(
       application,
@@ -403,7 +417,48 @@ test('a disabled disposition is no longer offered, and a queue default cannot be
       { expectedUpdatedAt: set.updatedAt, name: 'Two', items: [gone.id] },
       'c',
     ),
+    code('SET_WOULD_BE_EMPTY', 409),
+  );
+  const third = await createDisposition(
+    application,
+    f.admin,
+    { code: 'THIRD', nameTh: 't', nameEn: 'Third', outcomeKind: 'CUSTOMER_ASSISTED' },
+    'c',
+  );
+  await assert.rejects(
+    updateDispositionSet(
+      application,
+      f.admin,
+      set.id,
+      { expectedUpdatedAt: set.updatedAt, name: 'Two', items: [third.id] },
+      'c',
+    ),
     code('DISPOSITION_IS_DEFAULT', 409),
+  );
+  // the last enabled disposition of a set cannot be disabled
+  const lone = await createDispositionSet(
+    application,
+    f.admin,
+    { name: 'Lone', items: [third.id] },
+    'c',
+  );
+  assert.equal(lone.items.length, 1);
+  await assert.rejects(
+    updateDisposition(
+      application,
+      f.admin,
+      third.id,
+      {
+        expectedUpdatedAt: third.updatedAt,
+        nameTh: 't',
+        nameEn: 'Third',
+        category: null,
+        outcomeKind: 'CUSTOMER_ASSISTED',
+        enabled: false,
+      },
+      'c',
+    ),
+    code('SET_WOULD_BE_EMPTY', 409),
   );
   await assert.rejects(
     updateDisposition(
