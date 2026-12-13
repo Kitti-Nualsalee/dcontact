@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { FlowDocumentV1 } from '@d-contact/flow-engine';
+import { placeDiagnostics, type FlowT } from './flows/labels.js';
 import {
   applyCommand,
+  autoLayout,
   editorDocument,
   editorReducer,
   initialEditor,
+  layoutOf,
   localDiagnostics,
   outlineOrder,
 } from './flows/model.js';
@@ -93,4 +96,75 @@ test('#1201 the trigger cannot be removed or targeted, and a finished flow compi
     targetId: 'end',
   });
   assert.equal(localDiagnostics(document).errors, 0);
+});
+
+test('#1201 the automatic layout puts each step under the step that first reaches it', () => {
+  let document = applyCommand(starter, {
+    type: 'ADD_NODE',
+    nodeType: 'CONDITION',
+    after: { nodeId: 'start', portId: 'next' },
+  });
+  document = applyCommand(document, {
+    type: 'CONNECT',
+    nodeId: 'condition1',
+    portId: 'open',
+    targetId: 'end',
+  });
+  document = applyCommand(document, {
+    type: 'ADD_NODE',
+    nodeType: 'PLAY',
+    after: { nodeId: 'condition1', portId: 'closed' },
+  });
+  const layout = autoLayout(document);
+  const start = layout.get('start')!;
+  const condition = layout.get('condition1')!;
+  const end = layout.get('end')!;
+  const play = layout.get('play1')!;
+  assert.ok(condition.y > start.y);
+  assert.equal(end.y, play.y);
+  assert.ok(end.x < play.x, 'exits are laid out in port order');
+  // a step moved by hand keeps its place; the rest stay automatic
+  const moved = applyCommand(document, { type: 'MOVE', nodeId: 'play1', x: 900, y: 40 });
+  assert.deepEqual(layoutOf(moved).get('play1'), { x: 900, y: 40 });
+  assert.deepEqual(layoutOf(moved).get('end'), layoutOf(document).get('end'));
+});
+
+test('#1201 server reference problems land on the steps that use the queue', () => {
+  const t = ((key: string, options?: Record<string, unknown>) =>
+    options ? `${key}:${JSON.stringify(options)}` : key) as unknown as FlowT;
+  let document = applyCommand(starter, {
+    type: 'ADD_NODE',
+    nodeType: 'QUEUE',
+    after: { nodeId: 'start', portId: 'next' },
+  });
+  document = applyCommand(document, {
+    type: 'UPDATE_NODE',
+    nodeId: 'queue1',
+    node: { nodeId: 'queue1', type: 'QUEUE', config: { queue: { value: QUEUE } } },
+  });
+  const placed = placeDiagnostics(
+    t,
+    document,
+    [
+      {
+        code: 'CONFIG_INVALID',
+        severity: 'error',
+        message: 'x',
+        path: `references.queues.${QUEUE}`,
+      },
+      {
+        code: 'PORT_UNCONNECTED',
+        severity: 'error',
+        message: 'x',
+        nodeId: 'queue1',
+        portId: 'failed',
+      },
+      { code: 'FALLBACK_MISSING', severity: 'warning', message: 'x' },
+    ],
+    'en',
+  );
+  assert.deepEqual(placed[0]!.nodeIds, ['queue1']);
+  assert.equal(placed[0]!.text, 'diag.QUEUE_UNUSABLE');
+  assert.match(placed[1]!.text, /diag.PORT_UNCONNECTED.*port.failed/);
+  assert.deepEqual(placed.at(-1)!.nodeIds, []);
 });

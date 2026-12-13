@@ -48,7 +48,8 @@
       "wfmTimeOff": "คำขอลา",
       "wfmAdherence": "การทำงานตามตาราง",
       "outboundPreview": "โทรตามรายชื่อ",
-      "phone": "โทรศัพท์"
+      "phone": "โทรศัพท์",
+      "flows": "ผังการทำงาน"
     },
     "areas": {
       "internal-chat": "แชต",
@@ -109,6 +110,11 @@
         "organization": "ข้อมูลองค์กร",
         "teams": "ทีม",
         "notReadyReasons": "เหตุผล Not Ready"
+      },
+      "flows": {
+        "flows": "ผัง",
+        "entries": "จุดเข้า",
+        "businessHours": "เวลาทำการ"
       }
     }
   },
@@ -192,6 +198,10 @@
       "customerChannels": {
         "title": "ช่องทางลูกค้า",
         "detail": "เข้าสู่ระบบก่อนจัดการช่องทางลูกค้า"
+      },
+      "flows": {
+        "title": "ผังการทำงาน",
+        "detail": "เข้าสู่ระบบก่อนจัดการผังการทำงาน"
       }
     },
     "notFound": {

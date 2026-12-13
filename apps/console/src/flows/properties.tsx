@@ -1,0 +1,1151 @@
+/**
+ * #1201: the right panel of the Flow editor — Settings and Exits of the selected step.
+ * Every change is one reducer command, so the canvas and the outline follow at once and undo covers it.
+ * Exits are chosen here only (one dropdown per exit); the outline lists them read-only.
+ */
+import { useId, useState, type ReactNode } from 'react';
+import { useTranslation } from '@d-contact/i18n/react';
+import {
+  FLOW_LIMITS,
+  outputPorts,
+  type ExpressionBranch,
+  type FlowDocumentV1,
+  type FlowNode,
+  type FlowScalar,
+  type FlowStepNode,
+  type LocalizedText,
+  type QueueComparison,
+  type QueueMetric,
+  type QuickReplyOption,
+} from '@d-contact/flow-engine';
+import {
+  Button,
+  Select,
+  Switch,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+  TextField,
+} from '@d-contact/ui-react';
+import type { FlowEntry, FlowOptions } from './api.js';
+import { defaultNode, edgeFrom, findNode, outlineOrder, type FlowCommand } from './model.js';
+import { nodeName, nodeTypeLabel, openPorts, portLabel, type FlowT } from './labels.js';
+import { NodeIcon } from './canvas.js';
+
+const NEW = '__new__';
+const END = '__end__';
+const NONE = '__none__';
+
+export type OptionsState =
+  { status: 'loading' } | { status: 'error' } | { status: 'ready'; options: FlowOptions };
+
+type StepConfig<T extends FlowStepNode['type']> = Extract<FlowStepNode, { type: T }>['config'];
+
+export function PropertiesPanel({
+  document,
+  node,
+  readOnly,
+  options,
+  entries,
+  problems,
+  onCommand,
+  onSelect,
+  onAddAfter,
+  onRetryOptions,
+  onOpenHours,
+}: {
+  document: FlowDocumentV1;
+  node: FlowNode | null;
+  readOnly: boolean;
+  options: OptionsState;
+  entries: readonly FlowEntry[];
+  problems: { nodes: number; errors: number };
+  onCommand: (command: FlowCommand) => void;
+  onSelect: (nodeId: string) => void;
+  onAddAfter: (nodeId: string, portId: string) => void;
+  onRetryOptions: () => void;
+  onOpenHours: () => void;
+}) {
+  const { t } = useTranslation('flows');
+  if (!node)
+    return (
+      <aside className="flow-panel flow-panel-right" aria-label={t('panel.settings')}>
+        <p className="flow-panel-empty">{t('panel.noSelection')}</p>
+        <p className="flows-muted">{t('panel.summary', problems)}</p>
+      </aside>
+    );
+  const open = openPorts(document, node).length;
+  const update = (next: FlowStepNode) =>
+    onCommand({ type: 'UPDATE_NODE', nodeId: next.nodeId, node: next });
+  return (
+    <aside className="flow-panel flow-panel-right" aria-label={t('panel.settings')}>
+      <header className="flow-panel-head">
+        <span className="flow-panel-type">
+          <NodeIcon kind={node.type} />
+          {nodeTypeLabel(t, node)}
+        </span>
+        {node.type !== 'TRIGGER' ? (
+          <>
+            <TextField
+              label={t('panel.nodeName')}
+              value={node.label ?? ''}
+              maxLength={80}
+              isReadOnly={readOnly}
+              onChange={(label) => update({ ...node, label: label || undefined } as FlowStepNode)}
+            />
+            {!readOnly ? (
+              <Button
+                size="sm"
+                variant="danger"
+                onPress={() => onCommand({ type: 'REMOVE_NODE', nodeId: node.nodeId })}
+              >
+                {t('panel.deleteNode')}
+              </Button>
+            ) : null}
+          </>
+        ) : null}
+      </header>
+      <Tabs defaultSelectedKey="settings" className="flow-panel-tabs">
+        <TabList aria-label={nodeName(t, node)}>
+          <Tab id="settings">{t('panel.settings')}</Tab>
+          <Tab id="exits">
+            {open > 0 ? t('panel.exitsOpen', { count: open }) : t('panel.exits')}
+          </Tab>
+        </TabList>
+        <TabPanel id="settings" className="flow-panel-body">
+          <fieldset disabled={readOnly} className="flow-fieldset">
+            {options.status === 'error' ? (
+              <div className="flows-banner flows-banner-critical" role="alert">
+                <span>{t('settings.optionsFailed')}</span>
+                <Button size="sm" onPress={onRetryOptions}>
+                  {t('error.retry')}
+                </Button>
+              </div>
+            ) : null}
+            <NodeSettings
+              document={document}
+              node={node}
+              readOnly={readOnly}
+              options={options.status === 'ready' ? options.options : null}
+              entries={entries}
+              onCommand={onCommand}
+              update={update}
+              onOpenHours={onOpenHours}
+            />
+          </fieldset>
+        </TabPanel>
+        <TabPanel id="exits" className="flow-panel-body">
+          <ExitsTable
+            document={document}
+            node={node}
+            readOnly={readOnly}
+            onCommand={onCommand}
+            onSelect={onSelect}
+            onAddAfter={onAddAfter}
+          />
+        </TabPanel>
+      </Tabs>
+    </aside>
+  );
+}
+
+function ExitsTable({
+  document,
+  node,
+  readOnly,
+  onCommand,
+  onSelect,
+  onAddAfter,
+}: {
+  document: FlowDocumentV1;
+  node: FlowNode;
+  readOnly: boolean;
+  onCommand: (command: FlowCommand) => void;
+  onSelect: (nodeId: string) => void;
+  onAddAfter: (nodeId: string, portId: string) => void;
+}) {
+  const { t, i18n } = useTranslation('flows');
+  const ports = outputPorts(node);
+  if (ports.length === 0) return <p className="flows-muted">{t('exits.none')}</p>;
+  const targets = outlineOrder(document)
+    .filter((nodeId) => nodeId !== document.trigger.nodeId)
+    .map((nodeId) => findNode(document, nodeId)!);
+  const choose = (portId: string, key: string) => {
+    if (key === NEW) return onAddAfter(node.nodeId, portId);
+    if (key === NONE)
+      return onCommand({ type: 'CONNECT', nodeId: node.nodeId, portId, targetId: null });
+    if (key === END) {
+      const plainEnd = document.nodes.find(
+        (candidate) =>
+          candidate.type === 'END' && !candidate.config.text?.th && !candidate.config.text?.en,
+      );
+      return plainEnd
+        ? onCommand({ type: 'CONNECT', nodeId: node.nodeId, portId, targetId: plainEnd.nodeId })
+        : onCommand({ type: 'ADD_NODE', nodeType: 'END', after: { nodeId: node.nodeId, portId } });
+    }
+    onCommand({ type: 'CONNECT', nodeId: node.nodeId, portId, targetId: key });
+  };
+  return (
+    <ul className="flow-exits">
+      {ports.map((portId) => {
+        const target = edgeFrom(document, node.nodeId, portId)?.target.nodeId ?? null;
+        const label = portLabel(t, node, portId, i18n.language);
+        return (
+          <li key={portId} className="flow-exit">
+            {readOnly ? (
+              <>
+                <span className="flow-exit-name">{label}</span>
+                <span>
+                  {target ? nodeName(t, findNode(document, target)!) : t('exits.notConnected')}
+                </span>
+              </>
+            ) : (
+              <Select
+                label={label}
+                selectedKey={target ?? NONE}
+                isInvalid={!target}
+                errorMessage={!target ? t('exits.required') : undefined}
+                onSelectionChange={(key) => choose(portId, String(key))}
+                options={[
+                  { id: NEW, label: t('exits.newNode') },
+                  { id: END, label: t('exits.endHere') },
+                  { id: NONE, label: t('exits.notConnected') },
+                  ...targets.map((candidate) => ({
+                    id: candidate.nodeId,
+                    label: `${nodeName(t, candidate)} · ${nodeTypeLabel(t, candidate)}`,
+                  })),
+                ]}
+              />
+            )}
+            {target ? (
+              <Button size="sm" variant="ghost" onPress={() => onSelect(target)}>
+                {t('exits.jump')}
+              </Button>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function LocalizedFields({
+  value,
+  onChange,
+  labels,
+  multiline = true,
+  maxLength = FLOW_LIMITS.textLength,
+  warnMissingEnglish = true,
+}: {
+  value: LocalizedText | undefined;
+  onChange: (value: LocalizedText) => void;
+  labels: [string, string];
+  multiline?: boolean;
+  maxLength?: number;
+  warnMissingEnglish?: boolean;
+}) {
+  const { t } = useTranslation('flows');
+  const th = value?.th ?? '';
+  const en = value?.en ?? '';
+  return (
+    <>
+      <TextField
+        label={labels[0]}
+        value={th}
+        multiline={multiline}
+        maxLength={maxLength}
+        onChange={(next) => onChange({ ...value, th: next })}
+      />
+      <TextField
+        label={labels[1]}
+        value={en}
+        multiline={multiline}
+        maxLength={maxLength}
+        description={warnMissingEnglish && th && !en ? t('settings.missingLanguage') : undefined}
+        onChange={(next) => onChange({ ...value, en: next })}
+      />
+    </>
+  );
+}
+
+function NumberField({
+  label,
+  value,
+  onChange,
+  min,
+  max,
+  description,
+}: {
+  label: string;
+  value: number | undefined;
+  onChange: (value: number | undefined) => void;
+  min: number;
+  max: number;
+  description?: string;
+}) {
+  const [text, setText] = useState(value === undefined ? '' : String(value));
+  const parsed = text.trim() === '' ? undefined : Number(text);
+  const invalid =
+    parsed !== undefined && (!Number.isInteger(parsed) || parsed < min || parsed > max);
+  return (
+    <TextField
+      label={label}
+      value={text}
+      inputMode="numeric"
+      description={description}
+      isInvalid={invalid}
+      errorMessage={invalid ? description : undefined}
+      onChange={(next) => {
+        setText(next);
+        const number = next.trim() === '' ? undefined : Number(next);
+        if (number === undefined || (Number.isInteger(number) && number >= min && number <= max))
+          onChange(number);
+      }}
+    />
+  );
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section className="flow-group" aria-labelledby={id}>
+      <h3 id={id}>{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function NodeSettings({
+  document,
+  node,
+  readOnly,
+  options,
+  entries,
+  onCommand,
+  update,
+  onOpenHours,
+}: {
+  document: FlowDocumentV1;
+  node: FlowNode;
+  readOnly: boolean;
+  options: FlowOptions | null;
+  entries: readonly FlowEntry[];
+  onCommand: (command: FlowCommand) => void;
+  update: (node: FlowStepNode) => void;
+  onOpenHours: () => void;
+}) {
+  const { t } = useTranslation('flows');
+  const variables = document.variables;
+  const variableOptions = variables.map((variable) => ({
+    id: variable.key,
+    label: variable.label ? `${variable.label} (${variable.key})` : variable.key,
+  }));
+  const queueOptions = (selected: string | undefined) => {
+    const list = (options?.queues ?? []).map((queue) => ({ id: queue.id, label: queue.name }));
+    return selected && !list.some((queue) => queue.id === selected)
+      ? [...list, { id: selected, label: selected.slice(0, 8) }]
+      : list;
+  };
+
+  switch (node.type) {
+    case 'TRIGGER':
+      return (
+        <>
+          <dl className="flows-facts">
+            <dt>{t('settings.family')}</dt>
+            <dd>{t(`family.${document.family}`)}</dd>
+            <dt>{t('editor.entries.title')}</dt>
+            <dd>
+              {entries.length === 0
+                ? t('editor.entries.none')
+                : entries
+                    .map((entry) => `${t(`entryKind.${entry.kind}`)} ${entry.name}`)
+                    .join(', ')}
+            </dd>
+          </dl>
+          <Select
+            label={t('settings.fallback')}
+            description={t('settings.fallbackHelp')}
+            selectedKey={
+              document.nodes.some(
+                (candidate) => candidate.nodeId === document.settings.fallbackNodeId,
+              )
+                ? document.settings.fallbackNodeId
+                : null
+            }
+            isDisabled={readOnly}
+            onSelectionChange={(key) => onCommand({ type: 'SET_FALLBACK', nodeId: String(key) })}
+            options={document.nodes.map((candidate) => ({
+              id: candidate.nodeId,
+              label: `${nodeName(t, candidate)} · ${nodeTypeLabel(t, candidate)}`,
+            }))}
+          />
+        </>
+      );
+    case 'PLAY':
+      return (
+        <LocalizedFields
+          value={node.config.text}
+          labels={[t('settings.textTh'), t('settings.textEn')]}
+          onChange={(text) => update({ ...node, config: { text } })}
+        />
+      );
+    case 'END':
+      return (
+        <LocalizedFields
+          value={node.config.text}
+          labels={[t('settings.closingTh'), t('settings.closingEn')]}
+          warnMissingEnglish={false}
+          onChange={(text) => update({ ...node, config: text.th || text.en ? { text } : {} })}
+        />
+      );
+    case 'COLLECT':
+      return (
+        <CollectSettings
+          node={node}
+          variableOptions={variableOptions}
+          readOnly={readOnly}
+          update={update}
+        />
+      );
+    case 'CONDITION':
+      return (
+        <ConditionSettings
+          node={node}
+          options={options}
+          variableOptions={variableOptions}
+          queueOptions={queueOptions}
+          readOnly={readOnly}
+          update={update}
+          onOpenHours={onOpenHours}
+        />
+      );
+    case 'SETVAR':
+      return <SetvarSettings node={node} variableOptions={variableOptions} update={update} />;
+    case 'QUEUE': {
+      const config = node.config;
+      const fromVar = 'var' in config.queue;
+      const set = (next: Partial<StepConfig<'QUEUE'>>) =>
+        update({ ...node, config: { ...config, ...next } });
+      return (
+        <>
+          <Select
+            label={t('settings.queueSource')}
+            selectedKey={fromVar ? 'var' : 'value'}
+            isDisabled={readOnly}
+            onSelectionChange={(key) =>
+              set({ queue: key === 'var' ? { var: variables[0]?.key ?? '' } : { value: '' } })
+            }
+            options={[
+              { id: 'value', label: t('settings.queueFixed') },
+              { id: 'var', label: t('settings.queueVar'), isDisabled: variables.length === 0 },
+            ]}
+          />
+          {'var' in config.queue ? (
+            <Select
+              label={t('settings.queueVarName')}
+              selectedKey={config.queue.var || null}
+              isDisabled={readOnly}
+              onSelectionChange={(key) => set({ queue: { var: String(key) } })}
+              options={variableOptions}
+            />
+          ) : (
+            <Select
+              label={t('settings.queue')}
+              placeholder={t('settings.pick')}
+              selectedKey={config.queue.value || null}
+              isDisabled={readOnly || !options}
+              onSelectionChange={(key) => set({ queue: { value: String(key) } })}
+              options={queueOptions(config.queue.value)}
+            />
+          )}
+          <Select
+            label={t('settings.fallbackQueue')}
+            selectedKey={config.fallbackQueueId ?? NONE}
+            isDisabled={readOnly || !options}
+            onSelectionChange={(key) =>
+              set({ fallbackQueueId: key === NONE ? undefined : String(key) })
+            }
+            options={[
+              { id: NONE, label: t('settings.none') },
+              ...queueOptions(config.fallbackQueueId),
+            ]}
+          />
+          <NumberField
+            label={t('settings.priority')}
+            value={
+              config.priority && 'value' in config.priority ? config.priority.value : undefined
+            }
+            min={0}
+            max={100}
+            onChange={(value) => set({ priority: value === undefined ? undefined : { value } })}
+          />
+          <p className="flows-muted">{t('settings.queueNote')}</p>
+        </>
+      );
+    }
+  }
+}
+
+function CollectSettings({
+  node,
+  variableOptions,
+  readOnly,
+  update,
+}: {
+  node: Extract<FlowStepNode, { type: 'COLLECT' }>;
+  variableOptions: { id: string; label: string }[];
+  readOnly: boolean;
+  update: (node: FlowStepNode) => void;
+}) {
+  const { t } = useTranslation('flows');
+  const config = node.config;
+  const common = {
+    prompt: config.prompt,
+    retryPrompt: config.retryPrompt,
+    timeoutSec: config.timeoutSec,
+    maxAttempts: config.maxAttempts,
+  };
+  const switchMode = (mode: string) => {
+    if (mode === config.mode) return;
+    const fresh = defaultNode('COLLECT', node.nodeId);
+    if (fresh.type !== 'COLLECT' || fresh.config.mode !== 'QUICK_REPLY') return;
+    update(
+      mode === 'TEXT'
+        ? {
+            ...node,
+            config: { mode: 'TEXT', ...common, assign: variableOptions[0]?.id ?? '' },
+          }
+        : { ...node, config: { ...fresh.config, ...common } },
+    );
+  };
+  return (
+    <>
+      <Select
+        label={t('settings.mode')}
+        selectedKey={config.mode}
+        isDisabled={readOnly}
+        onSelectionChange={(key) => switchMode(String(key))}
+        options={[
+          { id: 'QUICK_REPLY', label: t('settings.modeQuick') },
+          { id: 'TEXT', label: t('settings.modeText') },
+        ]}
+      />
+      <LocalizedFields
+        value={config.prompt}
+        labels={[t('settings.promptTh'), t('settings.promptEn')]}
+        onChange={(prompt) => update({ ...node, config: { ...config, prompt } })}
+      />
+      {config.mode === 'QUICK_REPLY' ? (
+        <QuickReplyOptions
+          options={config.options}
+          readOnly={readOnly}
+          onChange={(options) => update({ ...node, config: { ...config, options } })}
+        />
+      ) : null}
+      <LocalizedFields
+        value={config.retryPrompt}
+        labels={[t('settings.retryTh'), t('settings.retryEn')]}
+        warnMissingEnglish={false}
+        onChange={(retryPrompt) =>
+          update({
+            ...node,
+            config: {
+              ...config,
+              retryPrompt: retryPrompt.th || retryPrompt.en ? retryPrompt : undefined,
+            },
+          } as FlowStepNode)
+        }
+      />
+      {config.mode === 'QUICK_REPLY' ? (
+        <Select
+          label={t('settings.assign')}
+          selectedKey={config.assign ?? NONE}
+          isDisabled={readOnly}
+          onSelectionChange={(key) =>
+            update({
+              ...node,
+              config: { ...config, assign: key === NONE ? undefined : String(key) },
+            })
+          }
+          options={[{ id: NONE, label: t('settings.assignNone') }, ...variableOptions]}
+        />
+      ) : (
+        <>
+          <Select
+            label={t('settings.assign')}
+            selectedKey={config.assign || null}
+            isDisabled={readOnly}
+            isInvalid={!config.assign}
+            onSelectionChange={(key) =>
+              update({ ...node, config: { ...config, assign: String(key) } })
+            }
+            options={variableOptions}
+          />
+          <div className="flows-grid-2">
+            <NumberField
+              label={t('settings.minLength')}
+              value={config.minLength}
+              min={0}
+              max={FLOW_LIMITS.textLength}
+              onChange={(minLength) => update({ ...node, config: { ...config, minLength } })}
+            />
+            <NumberField
+              label={t('settings.maxLength')}
+              value={config.maxLength}
+              min={1}
+              max={FLOW_LIMITS.textLength}
+              onChange={(maxLength) => update({ ...node, config: { ...config, maxLength } })}
+            />
+          </div>
+          <Switch
+            isSelected={config.mask ?? false}
+            isDisabled={readOnly}
+            onChange={(mask) => update({ ...node, config: { ...config, mask: mask || undefined } })}
+          >
+            {t('settings.mask')}
+          </Switch>
+        </>
+      )}
+      <div className="flows-grid-2">
+        <NumberField
+          label={t('settings.timeout')}
+          description={t('settings.timeoutHelp')}
+          value={config.timeoutSec}
+          min={FLOW_LIMITS.collectTimeoutSecMin}
+          max={FLOW_LIMITS.collectTimeoutSecMax}
+          onChange={(timeoutSec) =>
+            timeoutSec !== undefined && update({ ...node, config: { ...config, timeoutSec } })
+          }
+        />
+        <NumberField
+          label={t('settings.attempts')}
+          description={t('settings.attemptsHelp')}
+          value={config.maxAttempts}
+          min={1}
+          max={FLOW_LIMITS.collectAttemptsMax}
+          onChange={(maxAttempts) =>
+            maxAttempts !== undefined && update({ ...node, config: { ...config, maxAttempts } })
+          }
+        />
+      </div>
+    </>
+  );
+}
+
+/** a port id not used by another option or a reserved exit */
+function nextPortId(used: readonly string[], base: string) {
+  for (let index = used.length + 1; ; index++)
+    if (!used.includes(`${base}${index}`)) return `${base}${index}`;
+}
+
+function QuickReplyOptions({
+  options,
+  readOnly,
+  onChange,
+}: {
+  options: readonly QuickReplyOption[];
+  readOnly: boolean;
+  onChange: (options: QuickReplyOption[]) => void;
+}) {
+  const { t } = useTranslation('flows');
+  const move = (index: number, by: number) => {
+    const next = [...options];
+    const [item] = next.splice(index, 1);
+    next.splice(index + by, 0, item!);
+    onChange(next);
+  };
+  return (
+    <Group title={t('settings.options')}>
+      <ol className="flow-options">
+        {options.map((option, index) => (
+          <li key={option.portId} className="flow-option">
+            <span className="flow-option-title">{t('settings.optionN', { index: index + 1 })}</span>
+            <div className="flows-grid-2">
+              <TextField
+                label={t('settings.optionLabelTh')}
+                value={option.label.th ?? ''}
+                maxLength={FLOW_LIMITS.quickReplyLabelLength}
+                onChange={(th) =>
+                  onChange(
+                    options.map((o, i) => (i === index ? { ...o, label: { ...o.label, th } } : o)),
+                  )
+                }
+              />
+              <TextField
+                label={t('settings.optionLabelEn')}
+                value={option.label.en ?? ''}
+                maxLength={FLOW_LIMITS.quickReplyLabelLength}
+                onChange={(en) =>
+                  onChange(
+                    options.map((o, i) => (i === index ? { ...o, label: { ...o.label, en } } : o)),
+                  )
+                }
+              />
+            </div>
+            <TextField
+              label={t('settings.optionSynonyms')}
+              value={(option.synonyms ?? []).join(', ')}
+              onChange={(text) => {
+                const synonyms = text
+                  .split(',')
+                  .map((word) => word.trim())
+                  .filter(Boolean);
+                onChange(
+                  options.map((o, i) =>
+                    i === index ? { ...o, synonyms: synonyms.length ? synonyms : undefined } : o,
+                  ),
+                );
+              }}
+            />
+            {!readOnly ? (
+              <div className="flow-option-actions">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isDisabled={index === 0}
+                  onPress={() => move(index, -1)}
+                >
+                  {t('settings.moveUp')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isDisabled={index === options.length - 1}
+                  onPress={() => move(index, 1)}
+                >
+                  {t('settings.moveDown')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isDisabled={options.length <= 1}
+                  aria-label={t('settings.removeOption', { index: index + 1 })}
+                  onPress={() => onChange(options.filter((_, i) => i !== index))}
+                >
+                  ×
+                </Button>
+              </div>
+            ) : null}
+          </li>
+        ))}
+      </ol>
+      {!readOnly && options.length < FLOW_LIMITS.quickReplyOptions ? (
+        <Button
+          size="sm"
+          onPress={() =>
+            onChange([
+              ...options,
+              {
+                portId: nextPortId(
+                  options.map((o) => o.portId),
+                  'option',
+                ),
+                label: { th: '', en: '' },
+              },
+            ])
+          }
+        >
+          {t('settings.addOption')}
+        </Button>
+      ) : null}
+    </Group>
+  );
+}
+
+const METRICS: QueueMetric[] = ['AVAILABLE_AGENTS', 'WAITING', 'OLDEST_WAIT_SEC'];
+const QUEUE_OPERATORS: QueueComparison[] = ['gt', 'gte', 'lt', 'lte', 'eq'];
+const EXPRESSION_OPERATORS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'] as const;
+
+/** the simple branch shape the form edits: `vars.<key> <op> <literal>` */
+function simpleBranch(branch: ExpressionBranch) {
+  const node = branch.expression.expression;
+  if (
+    node.type === 'comparison' &&
+    node.left.type === 'ref' &&
+    node.left.path[0] === 'vars' &&
+    node.left.path.length === 2 &&
+    node.right.type === 'literal'
+  )
+    return { key: node.left.path[1]!, operator: node.operator, value: node.right.value };
+  return null;
+}
+
+function branchOf(
+  portId: string,
+  label: string | undefined,
+  key: string,
+  operator: (typeof EXPRESSION_OPERATORS)[number],
+  value: FlowScalar,
+): ExpressionBranch {
+  return {
+    portId,
+    ...(label ? { label } : {}),
+    expression: {
+      language: 'DC_EXPR',
+      version: 1,
+      expression: {
+        type: 'comparison',
+        operator,
+        left: { type: 'ref', path: ['vars', key] },
+        right: { type: 'literal', value },
+      },
+    },
+  };
+}
+
+function ConditionSettings({
+  node,
+  options,
+  variableOptions,
+  queueOptions,
+  readOnly,
+  update,
+  onOpenHours,
+}: {
+  node: Extract<FlowStepNode, { type: 'CONDITION' }>;
+  options: FlowOptions | null;
+  variableOptions: { id: string; label: string }[];
+  queueOptions: (selected: string | undefined) => { id: string; label: string }[];
+  readOnly: boolean;
+  update: (node: FlowStepNode) => void;
+  onOpenHours: () => void;
+}) {
+  const { t } = useTranslation('flows');
+  const config = node.config;
+  const setKind = (kind: string) => {
+    if (kind === config.kind) return;
+    update({
+      ...node,
+      config:
+        kind === 'BUSINESS_HOURS'
+          ? { kind, scheduleId: '' }
+          : kind === 'QUEUE_STATUS'
+            ? { kind, queueId: '', metric: 'AVAILABLE_AGENTS', operator: 'gt', value: 0 }
+            : {
+                kind: 'EXPRESSION',
+                branches: [
+                  branchOf('branch1', undefined, variableOptions[0]?.id ?? 'topic', 'eq', ''),
+                ],
+              },
+    });
+  };
+  return (
+    <>
+      <Select
+        label={t('settings.conditionKind')}
+        selectedKey={config.kind}
+        isDisabled={readOnly}
+        onSelectionChange={(key) => setKind(String(key))}
+        options={(['BUSINESS_HOURS', 'QUEUE_STATUS', 'EXPRESSION'] as const).map((kind) => ({
+          id: kind,
+          label: t(`node.CONDITION_${kind}`),
+        }))}
+      />
+      {config.kind === 'BUSINESS_HOURS' ? (
+        <>
+          <Select
+            label={t('settings.schedule')}
+            placeholder={t('settings.pick')}
+            selectedKey={config.scheduleId || null}
+            isDisabled={readOnly || !options}
+            onSelectionChange={(key) =>
+              update({ ...node, config: { ...config, scheduleId: String(key) } })
+            }
+            options={(options?.businessHours ?? []).map((schedule) => ({
+              id: schedule.id,
+              label:
+                schedule.status === 'DRAFT'
+                  ? t('settings.scheduleDraft', { name: schedule.name })
+                  : schedule.name,
+            }))}
+          />
+          <Button size="sm" variant="ghost" onPress={onOpenHours}>
+            {t('settings.openSchedule')}
+          </Button>
+        </>
+      ) : config.kind === 'QUEUE_STATUS' ? (
+        <>
+          <Select
+            label={t('settings.queue')}
+            placeholder={t('settings.pick')}
+            selectedKey={config.queueId || null}
+            isDisabled={readOnly || !options}
+            onSelectionChange={(key) =>
+              update({ ...node, config: { ...config, queueId: String(key) } })
+            }
+            options={queueOptions(config.queueId)}
+          />
+          <Select
+            label={t('settings.metric')}
+            selectedKey={config.metric}
+            isDisabled={readOnly}
+            onSelectionChange={(key) =>
+              update({ ...node, config: { ...config, metric: key as QueueMetric } })
+            }
+            options={METRICS.map((metric) => ({
+              id: metric,
+              label: t(`settings.metric${metric}`),
+            }))}
+          />
+          <div className="flows-grid-2">
+            <Select
+              label={t('settings.operator')}
+              selectedKey={config.operator}
+              isDisabled={readOnly}
+              onSelectionChange={(key) =>
+                update({ ...node, config: { ...config, operator: key as QueueComparison } })
+              }
+              options={QUEUE_OPERATORS.map((op) => ({ id: op, label: t(`settings.op_${op}`) }))}
+            />
+            <NumberField
+              label={t('settings.value')}
+              value={config.value}
+              min={0}
+              max={100_000}
+              onChange={(value) =>
+                value !== undefined && update({ ...node, config: { ...config, value } })
+              }
+            />
+          </div>
+        </>
+      ) : (
+        <Group title={t('settings.branches')}>
+          <ol className="flow-options">
+            {config.branches.map((branch, index) => {
+              const simple = simpleBranch(branch);
+              const replace = (next: ExpressionBranch) =>
+                update({
+                  ...node,
+                  config: {
+                    ...config,
+                    branches: config.branches.map((b, i) => (i === index ? next : b)),
+                  },
+                });
+              return (
+                <li key={branch.portId} className="flow-option">
+                  <span className="flow-option-title">
+                    {t('settings.branchN', { index: index + 1 })}
+                  </span>
+                  <TextField
+                    label={t('settings.branchLabel')}
+                    value={branch.label ?? ''}
+                    maxLength={40}
+                    onChange={(label) => replace({ ...branch, label: label || undefined })}
+                  />
+                  {simple ? (
+                    <div className="flows-grid-3">
+                      <Select
+                        label={t('settings.branchVar')}
+                        selectedKey={simple.key}
+                        isDisabled={readOnly}
+                        onSelectionChange={(key) =>
+                          replace(
+                            branchOf(
+                              branch.portId,
+                              branch.label,
+                              String(key),
+                              simple.operator,
+                              simple.value,
+                            ),
+                          )
+                        }
+                        options={
+                          variableOptions.some((option) => option.id === simple.key)
+                            ? variableOptions
+                            : [...variableOptions, { id: simple.key, label: simple.key }]
+                        }
+                      />
+                      <Select
+                        label={t('settings.operator')}
+                        selectedKey={simple.operator}
+                        isDisabled={readOnly}
+                        onSelectionChange={(key) =>
+                          replace(
+                            branchOf(
+                              branch.portId,
+                              branch.label,
+                              simple.key,
+                              key as (typeof EXPRESSION_OPERATORS)[number],
+                              simple.value,
+                            ),
+                          )
+                        }
+                        options={EXPRESSION_OPERATORS.map((op) => ({
+                          id: op,
+                          label: op === 'ne' ? '≠' : t(`settings.op_${op}`),
+                        }))}
+                      />
+                      <TextField
+                        label={t('settings.branchValue')}
+                        value={simple.value === null ? '' : String(simple.value)}
+                        onChange={(text) => {
+                          const value: FlowScalar =
+                            text === 'true'
+                              ? true
+                              : text === 'false'
+                                ? false
+                                : text !== '' && !Number.isNaN(Number(text))
+                                  ? Number(text)
+                                  : text;
+                          replace(
+                            branchOf(
+                              branch.portId,
+                              branch.label,
+                              simple.key,
+                              simple.operator,
+                              value,
+                            ),
+                          );
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <code className="flows-muted">
+                      {JSON.stringify(branch.expression.expression)}
+                    </code>
+                  )}
+                  {!readOnly ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      isDisabled={config.branches.length <= 1}
+                      aria-label={t('settings.removeBranch', { index: index + 1 })}
+                      onPress={() =>
+                        update({
+                          ...node,
+                          config: {
+                            ...config,
+                            branches: config.branches.filter((_, i) => i !== index),
+                          },
+                        })
+                      }
+                    >
+                      ×
+                    </Button>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ol>
+          {!readOnly ? (
+            <Button
+              size="sm"
+              onPress={() =>
+                update({
+                  ...node,
+                  config: {
+                    ...config,
+                    branches: [
+                      ...config.branches,
+                      branchOf(
+                        nextPortId(
+                          config.branches.map((b) => b.portId),
+                          'branch',
+                        ),
+                        undefined,
+                        variableOptions[0]?.id ?? 'topic',
+                        'eq',
+                        '',
+                      ),
+                    ],
+                  },
+                })
+              }
+            >
+              {t('settings.addBranch')}
+            </Button>
+          ) : null}
+          <p className="flows-muted">{t('settings.elseNote')}</p>
+        </Group>
+      )}
+    </>
+  );
+}
+
+function SetvarSettings({
+  node,
+  variableOptions,
+  update,
+}: {
+  node: Extract<FlowStepNode, { type: 'SETVAR' }>;
+  variableOptions: { id: string; label: string }[];
+  update: (node: FlowStepNode) => void;
+}) {
+  const { t } = useTranslation('flows');
+  const assignments = node.config.assignments;
+  const set = (next: typeof assignments) => update({ ...node, config: { assignments: next } });
+  return (
+    <Group title={t('settings.assignments')}>
+      <ol className="flow-options">
+        {assignments.map((assignment, index) => {
+          const fromVar = 'var' in assignment.value;
+          const replace = (next: (typeof assignments)[number]) =>
+            set(assignments.map((a, i) => (i === index ? next : a)));
+          return (
+            <li key={index} className="flow-option">
+              <div className="flows-grid-2">
+                <Select
+                  label={t('settings.assignVar')}
+                  selectedKey={assignment.var || null}
+                  onSelectionChange={(key) => replace({ ...assignment, var: String(key) })}
+                  options={variableOptions}
+                />
+                <Select
+                  label={t('settings.assignSource')}
+                  selectedKey={fromVar ? 'var' : 'value'}
+                  onSelectionChange={(key) =>
+                    replace({
+                      ...assignment,
+                      value: key === 'var' ? { var: variableOptions[0]?.id ?? '' } : { value: '' },
+                    })
+                  }
+                  options={[
+                    { id: 'value', label: t('settings.sourceValue') },
+                    { id: 'var', label: t('settings.sourceVar') },
+                  ]}
+                />
+              </div>
+              {'var' in assignment.value ? (
+                <Select
+                  label={t('settings.sourceVar')}
+                  selectedKey={assignment.value.var || null}
+                  onSelectionChange={(key) =>
+                    replace({ ...assignment, value: { var: String(key) } })
+                  }
+                  options={variableOptions}
+                />
+              ) : (
+                <TextField
+                  label={t('settings.sourceValue')}
+                  value={assignment.value.value === null ? '' : String(assignment.value.value)}
+                  onChange={(text) => replace({ ...assignment, value: { value: text } })}
+                />
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={t('settings.removeAssignment', { index: index + 1 })}
+                onPress={() => set(assignments.filter((_, i) => i !== index))}
+              >
+                ×
+              </Button>
+            </li>
+          );
+        })}
+      </ol>
+      <Button
+        size="sm"
+        isDisabled={variableOptions.length === 0}
+        onPress={() =>
+          set([...assignments, { var: variableOptions[0]?.id ?? '', value: { value: '' } }])
+        }
+      >
+        {t('settings.addAssignment')}
+      </Button>
+    </Group>
+  );
+}
+
+export type { FlowT };

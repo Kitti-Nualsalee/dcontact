@@ -26,6 +26,8 @@ export type FlowCommand =
   | {
       type: 'ADD_NODE';
       nodeType: FlowStepNodeType;
+      /** the variant of COLLECT (`TEXT`) or CONDITION (`EXPRESSION`, `QUEUE_STATUS`) to start from */
+      variant?: string;
       at?: { x: number; y: number };
       after?: { nodeId: string; portId: string };
     }
@@ -33,13 +35,19 @@ export type FlowCommand =
   | { type: 'UPDATE_NODE'; nodeId: string; node: FlowStepNode }
   | { type: 'CONNECT'; nodeId: string; portId: string; targetId: string | null }
   | { type: 'MOVE'; nodeId: string; x: number; y: number }
+  | { type: 'LAYOUT'; positions: Readonly<Record<string, { x: number; y: number }>> }
   | { type: 'SET_FALLBACK'; nodeId: string }
   | { type: 'UPSERT_VARIABLE'; previousKey?: string; variable: FlowVariableDeclaration }
   | { type: 'REMOVE_VARIABLE'; key: string };
 
 export const NODE_WIDTH = 224;
 export const NODE_HEIGHT = 80;
-const NEW_NODE_GAP = 140;
+/** room per exit on the bottom edge, so exit names do not run into each other */
+const PORT_SLOT = 76;
+const COLUMN_GAP = 48;
+const ROW_GAP = 96;
+const NEW_NODE_GAP = NODE_HEIGHT + ROW_GAP;
+const MARGIN = 40;
 
 /** the node types the palette offers for a family, grouped as the Designer shows them */
 export const PALETTE: Readonly<Record<'basic' | 'advanced', readonly FlowStepNodeType[]>> = {
@@ -56,7 +64,58 @@ export function paletteFor(family: FlowDocumentV1['family']) {
 }
 
 /** a new node of a type, ready to edit: every required field has a value the designer then changes */
-export function defaultNode(type: FlowStepNodeType, nodeId: string): FlowStepNode {
+export function defaultNode(
+  type: FlowStepNodeType,
+  nodeId: string,
+  variant?: string,
+): FlowStepNode {
+  if (type === 'COLLECT' && variant === 'TEXT')
+    return {
+      nodeId,
+      type,
+      config: {
+        mode: 'TEXT',
+        prompt: { th: '', en: '' },
+        assign: '',
+        timeoutSec: 300,
+        maxAttempts: 2,
+      },
+    };
+  if (type === 'CONDITION' && variant === 'QUEUE_STATUS')
+    return {
+      nodeId,
+      type,
+      config: {
+        kind: 'QUEUE_STATUS',
+        queueId: '',
+        metric: 'AVAILABLE_AGENTS',
+        operator: 'gt',
+        value: 0,
+      },
+    };
+  if (type === 'CONDITION' && variant === 'EXPRESSION')
+    return {
+      nodeId,
+      type,
+      config: {
+        kind: 'EXPRESSION',
+        branches: [
+          {
+            portId: 'branch1',
+            expression: {
+              language: 'DC_EXPR',
+              version: 1,
+              expression: {
+                type: 'comparison',
+                operator: 'eq',
+                left: { type: 'ref', path: ['vars', 'topic'] },
+                right: { type: 'literal', value: '' },
+              },
+            },
+          },
+        ],
+      },
+    };
   switch (type) {
     case 'PLAY':
       return { nodeId, type, config: { text: { th: '', en: '' } } };
@@ -140,11 +199,63 @@ export function outlineOrder(document: FlowDocumentV1): string[] {
   return order;
 }
 
+export function nodeWidth(node: FlowNode): number {
+  return Math.max(NODE_WIDTH, outputPorts(node).length * PORT_SLOT);
+}
+
+/**
+ * A tidy top-to-bottom layout: each step sits under the step that first reaches it (outline order), leaves
+ * take the next free column and a parent is centred over its children. Steps nothing reaches follow on the right.
+ */
+export function autoLayout(document: FlowDocumentV1): Map<string, { x: number; y: number }> {
+  const positions = new Map<string, { x: number; y: number }>();
+  const seen = new Set<string>();
+  let nextX = MARGIN;
+  const place = (nodeId: string, depth: number): { left: number; right: number } => {
+    const node = findNode(document, nodeId)!;
+    const children: string[] = [];
+    for (const portId of outputPorts(node)) {
+      const target = edgeFrom(document, nodeId, portId)?.target.nodeId;
+      if (target && !seen.has(target) && findNode(document, target)) {
+        seen.add(target);
+        children.push(target);
+      }
+    }
+    const width = nodeWidth(node);
+    const y = MARGIN + depth * NEW_NODE_GAP;
+    if (children.length === 0) {
+      positions.set(nodeId, { x: nextX, y });
+      nextX += width + COLUMN_GAP;
+      return { left: nextX - width - COLUMN_GAP, right: nextX - COLUMN_GAP };
+    }
+    const spans = children.map((child) => place(child, depth + 1));
+    const center = (spans[0]!.left + spans.at(-1)!.right) / 2;
+    const x = Math.max(MARGIN, Math.round(center - width / 2));
+    positions.set(nodeId, { x, y });
+    if (x + width + COLUMN_GAP > nextX) nextX = x + width + COLUMN_GAP;
+    return { left: Math.min(x, spans[0]!.left), right: Math.max(x + width, spans.at(-1)!.right) };
+  };
+  seen.add(document.trigger.nodeId);
+  place(document.trigger.nodeId, 0);
+  for (const node of document.nodes)
+    if (!seen.has(node.nodeId)) {
+      seen.add(node.nodeId);
+      place(node.nodeId, 0);
+    }
+  return positions;
+}
+
+/** where every step is drawn: the stored position, or the automatic layout for steps never moved */
+export function layoutOf(document: FlowDocumentV1): Map<string, { x: number; y: number }> {
+  const automatic = autoLayout(document);
+  const stored = document.layout?.nodes ?? {};
+  return new Map(
+    [...automatic].map(([nodeId, point]) => [nodeId, stored[nodeId] ?? point] as const),
+  );
+}
+
 export function positionOf(document: FlowDocumentV1, nodeId: string): { x: number; y: number } {
-  const stored = document.layout?.nodes?.[nodeId];
-  if (stored) return stored;
-  const index = outlineOrder(document).indexOf(nodeId);
-  return { x: 80, y: 40 + Math.max(index, 0) * NEW_NODE_GAP };
+  return layoutOf(document).get(nodeId) ?? { x: MARGIN, y: MARGIN };
 }
 
 function withLayout(
@@ -177,11 +288,10 @@ export function applyCommand(document: FlowDocumentV1, command: FlowCommand): Fl
     case 'ADD_NODE': {
       if (document.nodes.length >= FLOW_LIMITS.nodes) return document;
       const nodeId = nextNodeId(document, command.nodeType);
-      const node = defaultNode(command.nodeType, nodeId);
+      const node = defaultNode(command.nodeType, nodeId, command.variant);
       let next: FlowDocumentV1 = { ...document, nodes: [...document.nodes, node] };
-      const anchor = command.after ? positionOf(document, command.after.nodeId) : null;
-      const at = command.at ?? (anchor ? { x: anchor.x, y: anchor.y + NEW_NODE_GAP } : null);
-      if (at) next = { ...next, layout: withLayout(next, nodeId, at) };
+      // without an explicit point the automatic layout places it under the step it follows
+      if (command.at) next = { ...next, layout: withLayout(next, nodeId, command.at) };
       if (command.after)
         next = applyCommand(next, { type: 'CONNECT', ...command.after, targetId: nodeId });
       return next;
@@ -226,6 +336,11 @@ export function applyCommand(document: FlowDocumentV1, command: FlowCommand): Fl
     }
     case 'MOVE':
       return { ...document, layout: withLayout(document, command.nodeId, command) };
+    case 'LAYOUT':
+      return {
+        ...document,
+        layout: { ...(document.layout ?? {}), nodes: { ...command.positions } },
+      };
     case 'SET_FALLBACK':
       return { ...document, settings: { ...document.settings, fallbackNodeId: command.nodeId } };
     case 'UPSERT_VARIABLE': {
