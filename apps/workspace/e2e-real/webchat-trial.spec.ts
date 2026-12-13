@@ -35,7 +35,7 @@ const catalogs = {
   webchat: load('../../console/src/i18n/locales/th/webchat.json'),
   channels: load('../../console/src/i18n/locales/th/customer-channels.json'),
   history: load('../../../packages/agent-pages/src/locales/th/history.json'),
-  teamHistory: load('../../console/src/i18n/locales/th/team-history.json'),
+  teamHistory: load('../../../packages/agent-pages/src/locales/th/team-history.json'),
   common: load('../../console/src/i18n/locales/th/common.json'),
   widget: load('../../../packages/webchat-widget/src/locales/th/widget.json'),
 };

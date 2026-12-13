@@ -19,7 +19,8 @@
     "./history.css": "./dist/history/agent-history.css",
     "./cases.css": "./dist/cases/cases.css",
     "./quality.css": "./dist/quality/quality.css",
-    "./recordings.css": "./dist/recordings/team-recordings.css"
+    "./recordings.css": "./dist/recordings/team-recordings.css",
+    "./team-history.css": "./dist/team-history/team-history.css"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",

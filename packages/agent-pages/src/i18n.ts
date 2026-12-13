@@ -10,8 +10,22 @@ import qualityEn from './locales/en/quality.json' with { type: 'json' };
 import qualityTh from './locales/th/quality.json' with { type: 'json' };
 import recordingsEn from './locales/en/recordings.json' with { type: 'json' };
 import recordingsTh from './locales/th/recordings.json' with { type: 'json' };
+import teamHistoryEn from './locales/en/team-history.json' with { type: 'json' };
+import teamHistoryTh from './locales/th/team-history.json' with { type: 'json' };
 
 export const agentPagesResources = {
-  th: { history: historyTh, cases: casesTh, quality: qualityTh, recordings: recordingsTh },
-  en: { history: historyEn, cases: casesEn, quality: qualityEn, recordings: recordingsEn },
+  th: {
+    history: historyTh,
+    cases: casesTh,
+    quality: qualityTh,
+    recordings: recordingsTh,
+    teamHistory: teamHistoryTh,
+  },
+  en: {
+    history: historyEn,
+    cases: casesEn,
+    quality: qualityEn,
+    recordings: recordingsEn,
+    teamHistory: teamHistoryEn,
+  },
 } as const;

@@ -48,8 +48,6 @@ import customerAccessEn from './locales/en/customer-access.json' with { type: 'j
 
 import wfmTh from './locales/th/wfm.json' with { type: 'json' };
 import wfmEn from './locales/en/wfm.json' with { type: 'json' };
-import teamHistoryTh from './locales/th/team-history.json' with { type: 'json' };
-import teamHistoryEn from './locales/en/team-history.json' with { type: 'json' };
 import webchatTh from './locales/th/webchat.json' with { type: 'json' };
 import webchatEn from './locales/en/webchat.json' with { type: 'json' };
 import customerChannelsTh from './locales/th/customer-channels.json' with { type: 'json' };
@@ -77,7 +75,6 @@ export const resources = {
     customerImport: customerImportTh,
     customerAccess: customerAccessTh,
     wfm: wfmTh,
-    teamHistory: teamHistoryTh,
     journeys: journeysTh,
     integrations: integrationsTh,
     account: accountTh,
@@ -102,7 +99,6 @@ export const resources = {
     customerImport: customerImportEn,
     customerAccess: customerAccessEn,
     wfm: wfmEn,
-    teamHistory: teamHistoryEn,
     journeys: journeysEn,
     integrations: integrationsEn,
     account: accountEn,

@@ -30,15 +30,15 @@ import {
   createCasesApi,
   createQualityApi,
   createTeamCasesApi,
+  createTeamHistoryApi,
   createTeamRecordingsApi,
   MyQuality,
+  TeamHistory,
   TeamRecordings,
   queryCasesNavigation,
 } from '@d-contact/agent-pages';
 import { useShellTokens } from './shell/tokens.js';
 import { OversightCasePage } from './cases/oversight-page.js';
-import { createTeamHistoryApi } from './team-history/api.js';
-import { TeamHistory } from './team-history/team-history.js';
 import { QmForms } from './quality/qm-forms.js';
 import { TeamEvaluations } from './quality/team-evaluations.js';
 import { createWfmApi } from './wfm/api.js';
@@ -924,11 +924,13 @@ export function TeamHistorySurface({
       tenantAlias={tenantAlias}
       appId="team-history"
     >
-      <TeamHistory
-        api={api}
-        identityKey={identityKey}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
+      <TokensReady>
+        <TeamHistory
+          api={api}
+          identityKey={identityKey}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      </TokensReady>
     </ConsoleShell>
   );
 }

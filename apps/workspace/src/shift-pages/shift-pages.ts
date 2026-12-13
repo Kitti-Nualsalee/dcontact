@@ -31,6 +31,7 @@ export const SHIFT_PAGES = {
   'team-cases': () => import('./team-cases-page.js'),
   'my-quality': () => import('./my-quality-page.js'),
   'team-recordings': () => import('./team-recordings-page.js'),
+  'team-history': () => import('./team-history-page.js'),
 } as const satisfies Record<string, Loader>;
 
 export type ShiftPageId = keyof typeof SHIFT_PAGES;
@@ -39,7 +40,10 @@ export type ShiftPageId = keyof typeof SHIFT_PAGES;
  * #1185 U5: the Supervisor's pages open under the team button (`?view=supervisor#/team/<id>`), over the live team
  * view, which stays mounted and keeps updating; every other page is the Agent's (`#/work/<id>`)
  */
-const TEAM_PAGES: ReadonlySet<ShiftPageId> = new Set<ShiftPageId>(['team-recordings']);
+const TEAM_PAGES: ReadonlySet<ShiftPageId> = new Set<ShiftPageId>([
+  'team-recordings',
+  'team-history',
+]);
 
 export type ShiftArea = 'work' | 'team';
 

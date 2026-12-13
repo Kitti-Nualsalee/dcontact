@@ -1285,3 +1285,69 @@ test('#1185 U5.1 v3: a Supervisor listens to the team recordings in the Workspac
   expect(await handle!.evaluate((element) => element.isConnected)).toBe(true);
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
 });
+
+test('#1185 U5.2 v3: the team history opens under the team button and keeps its filters out of the URL', async ({
+  page,
+}) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await mockTeamPages(page, [
+    ['team-recordings', 'navigation.apps.teamRecordings', '/?view=team-recordings'],
+    ['team-history', 'navigation.apps.teamHistory', '/?view=team-history'],
+  ]);
+  const team = { id: '7a33ac96-d87d-4ca4-ab75-f27e40e94a01', name: 'Customer Care' };
+  const agent = { id: '7a33ac96-d87d-4ca4-ab75-f27e40e94b01', displayName: 'Somchai' };
+  const row = {
+    interactionId: '7a33ac96-d87d-4ca4-ab75-f27e40e94c01',
+    agent,
+    team,
+    startedAt: '2026-12-12T07:00:00.000Z',
+    endedAt: '2026-12-12T07:01:10.000Z',
+    talkSeconds: 70,
+    disposition: 'CUSTOMER_ASSISTED',
+    recordedAt: '2026-12-12T07:02:00.000Z',
+    recordedAtSource: 'SERVER_COMMIT',
+    legacy: false,
+  };
+  await page.route('**/api/v1/team-history/**', (route) => {
+    const path = new URL(route.request().url()).pathname.split('/team-history/')[1];
+    if (path === 'teams')
+      return route.fulfill({ json: { allTeams: false, items: [{ ...team, isActive: true }] } });
+    if (path === 'summary')
+      return route.fulfill({
+        json: {
+          teamId: team.id,
+          period: {
+            key: '7d',
+            from: '2026-12-06T17:00:00.000Z',
+            to: '2026-12-13T17:00:00.000Z',
+            timeZone: 'Asia/Bangkok',
+          },
+          completed: 1,
+          talk: { averageSeconds: 70, measuredCount: 1 },
+          byDisposition: [{ disposition: 'CUSTOMER_ASSISTED', count: 1 }],
+          byAgent: [{ agent, completed: 1, talk: { averageSeconds: 70, measuredCount: 1 } }],
+          channels: ['VOICE'],
+        },
+      });
+    if (path === 'items')
+      return route.fulfill({ json: { teamId: team.id, items: [row], nextCursor: null } });
+    return route.fulfill({ status: 404, json: { code: 'RESOURCE_NOT_FOUND' } });
+  });
+  await page.goto('/?authHarness=1&tenant=demo&view=supervisor#/team/live');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: th('supervisor:heading.title'), level: 1 }),
+  ).toBeVisible();
+
+  await teamMenu(page)
+    .getByRole('link', { name: thRegExp('common:navigation.apps.teamHistory') })
+    .click();
+  await expect(page).toHaveURL(/view=supervisor#\/team\/team-history$/);
+  await expect(
+    page.getByRole('heading', { name: th('teamHistory:title'), level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByText('Somchai').first()).toBeVisible();
+  await expect(page.getByRole('main')).toHaveCount(1);
+  // the Console keeps period and team in its query; inside the Workspace the route stays the page's own
+  await expect(page).not.toHaveURL(/[?&](period|team|agent|interaction)=/);
+});
