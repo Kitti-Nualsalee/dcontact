@@ -151,6 +151,15 @@ import {
 } from './tenant-queue-api.js';
 import { fanoutAgentOffer } from './agent-offer-fanout.js';
 import { resolveWebchat } from './webchat-config.js';
+import { resolveFlows } from './flow-config.js';
+import {
+  BUSINESS_HOURS_SETTINGS,
+  BusinessHoursController,
+  FLOW_AUTHORING,
+  FlowsController,
+} from './flow-api.js';
+import { FlowAuthoring } from './flow-authoring.js';
+import { BusinessHoursSettings } from './business-hours-settings.js';
 import { resolveLineApiBaseUrl, resolveLineChat } from './line-chat-config.js';
 import { LineChatClient } from './line-chat-client.js';
 import { LineChatService } from './line-chat-service.js';
@@ -637,6 +646,11 @@ console.log(
   JSON.stringify({ event: 'webchat.readiness', status: webchatEnabled ? 'ENABLED' : 'DISABLED' }),
 );
 const webchatHub = new WebchatHub();
+// #1201: off by default; when on, admins design flows and chats of a bound entry point go through them
+const flowsEnabled = resolveFlows(process.env);
+console.log(
+  JSON.stringify({ event: 'flows.readiness', status: flowsEnabled ? 'ENABLED' : 'DISABLED' }),
+);
 const lineChatEnabled = resolveLineChat(process.env);
 const chatChannels = [
   ...(webchatEnabled ? (['WEBCHAT'] as const) : []),
@@ -847,6 +861,7 @@ class WorkspaceSessionController {
       ? [LineChatWebhookController, LineChannelController, LineChannelsController]
       : []),
     ...(agentCallbacksEnabled ? [AgentCallbacksController] : []),
+    ...(flowsEnabled ? [FlowsController, BusinessHoursController] : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
     ...(outboundPreviewEnabled ? [OutboundPreviewCampaignsController, AgentPreviewController] : []),
   ],
@@ -954,6 +969,8 @@ class WorkspaceSessionController {
     },
     { provide: WEBCHAT_SERVICE, useValue: webchat },
     { provide: WEBCHAT_DATABASE, useValue: prisma },
+    { provide: FLOW_AUTHORING, useValue: new FlowAuthoring(prisma) },
+    { provide: BUSINESS_HOURS_SETTINGS, useValue: new BusinessHoursSettings(prisma) },
     { provide: WEBCHAT_WIDGET_DIR, useFactory: defaultWebchatWidgetDir },
     { provide: TEAM_SEGMENT_SCOPE_DATABASE, useValue: prisma },
     { provide: WORK_SESSION_LEASES, useValue: workSessionLeases },
