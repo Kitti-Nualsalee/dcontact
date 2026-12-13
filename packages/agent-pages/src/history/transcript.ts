@@ -4,7 +4,7 @@
  * kept free of React so the mapping can be unit tested
  */
 import type { ChatTranscriptMessage } from '@d-contact/ui-react';
-import { HISTORY_CHANNELS, type HistoryChannel } from '../agent-history/model.js';
+import { HISTORY_CHANNELS, type HistoryChannel } from './model.js';
 
 export const END_REASONS = [
   'CUSTOMER_ENDED',

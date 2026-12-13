@@ -5,13 +5,12 @@ import type { CaseActivity, CasePeople } from './api.js';
 import { CaseStatusChip, marker, renderTemplate, useDateFormat } from './common.js';
 import {
   TIMELINE_WINDOW,
-  historyHref,
   isLongNote,
   orderActivities,
   shortId,
   visibleActivities,
 } from './model.js';
-import { useConsoleNavigation } from '../shell/console-navigation.js';
+import { useCasesNavigation } from './navigation.js';
 
 interface Props {
   activities: readonly CaseActivity[];
@@ -60,7 +59,6 @@ export function CaseTimeline({ activities, people }: Props) {
 function TimelineItem({ activity, people }: { activity: CaseActivity; people: CasePeople }) {
   const { t } = useTranslation('cases');
   const format = useDateFormat();
-  const navigate = useConsoleNavigation();
   const name = (userId: string | null) =>
     userId ? (people[userId] ?? t('actor.unknown')) : t('actor.unknown');
   // a row without an actor was written by an automation (Journey), not by a person who left the team
@@ -112,7 +110,7 @@ function TimelineItem({ activity, people }: { activity: CaseActivity; people: Ca
             </code>
           ) : null}{' '}
           {activity.interactionMine && activity.interactionId ? (
-            <HistoryLink interactionId={activity.interactionId} navigate={navigate} />
+            <HistoryLink interactionId={activity.interactionId} />
           ) : null}
         </>
       );
@@ -174,23 +172,17 @@ function TimelineItem({ activity, people }: { activity: CaseActivity; people: Ca
   );
 }
 
-function HistoryLink({
-  interactionId,
-  navigate,
-}: {
-  interactionId: string;
-  navigate: ((href: string) => boolean) | undefined;
-}) {
+function HistoryLink({ interactionId }: { interactionId: string }) {
   const { t } = useTranslation('cases');
-  const href = historyHref(new URL(window.location.href), interactionId);
-  const relative = href.pathname + href.search;
+  const link = useCasesNavigation().historyLink(interactionId);
+  if (!link) return null;
   return (
     <a
       className="cs-link"
-      href={relative}
+      href={link.href}
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-        if (navigate?.(relative)) event.preventDefault();
+        if (link.navigate?.(link.href)) event.preventDefault();
       }}
     >
       {t('timeline.openHistory')}

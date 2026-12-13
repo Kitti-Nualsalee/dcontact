@@ -14,6 +14,8 @@ import voiceRoutingEn from './locales/en/voice-routing.json' with { type: 'json'
  */
 // subpath without CSS — resources can be imported in Node unit tests
 import { uiResources } from '@d-contact/ui-react/i18n';
+// #1184 U4: the history namespace belongs to the pages shared with the Workspace
+import { agentPagesResources } from '@d-contact/agent-pages/i18n';
 import commonEn from './locales/en/common.json' with { type: 'json' };
 import commonTh from './locales/th/common.json' with { type: 'json' };
 import journeysEn from './locales/en/journeys.json' with { type: 'json' };
@@ -27,8 +29,6 @@ import accountTh from './locales/th/account.json' with { type: 'json' };
 
 import homeEn from './locales/en/home.json' with { type: 'json' };
 import homeTh from './locales/th/home.json' with { type: 'json' };
-import historyEn from './locales/en/history.json' with { type: 'json' };
-import historyTh from './locales/th/history.json' with { type: 'json' };
 import customersEn from './locales/en/customers.json' with { type: 'json' };
 import customersTh from './locales/th/customers.json' with { type: 'json' };
 import customerTagsEn from './locales/en/customer-tags.json' with { type: 'json' };
@@ -46,12 +46,8 @@ import customerImportEn from './locales/en/customer-import.json' with { type: 'j
 import customerAccessTh from './locales/th/customer-access.json' with { type: 'json' };
 import customerAccessEn from './locales/en/customer-access.json' with { type: 'json' };
 
-import casesTh from './locales/th/cases.json' with { type: 'json' };
-import casesEn from './locales/en/cases.json' with { type: 'json' };
 import recordingsTh from './locales/th/recordings.json' with { type: 'json' };
 import recordingsEn from './locales/en/recordings.json' with { type: 'json' };
-import qualityTh from './locales/th/quality.json' with { type: 'json' };
-import qualityEn from './locales/en/quality.json' with { type: 'json' };
 import wfmTh from './locales/th/wfm.json' with { type: 'json' };
 import wfmEn from './locales/en/wfm.json' with { type: 'json' };
 import teamHistoryTh from './locales/th/team-history.json' with { type: 'json' };
@@ -75,16 +71,14 @@ export const resources = {
     voiceRouting: voiceRoutingTh,
     tenantPeople: tenantPeopleTh,
     home: homeTh,
-    history: historyTh,
+    ...agentPagesResources.th,
     customers: customersTh,
     customerTags: customerTagsTh,
     customerOverview: customerOverviewTh,
     customerActivity: customerActivityTh,
     customerImport: customerImportTh,
     customerAccess: customerAccessTh,
-    cases: casesTh,
     recordings: recordingsTh,
-    quality: qualityTh,
     wfm: wfmTh,
     teamHistory: teamHistoryTh,
     journeys: journeysTh,
@@ -103,16 +97,14 @@ export const resources = {
     voiceRouting: voiceRoutingEn,
     tenantPeople: tenantPeopleEn,
     home: homeEn,
-    history: historyEn,
+    ...agentPagesResources.en,
     customers: customersEn,
     customerTags: customerTagsEn,
     customerOverview: customerOverviewEn,
     customerActivity: customerActivityEn,
     customerImport: customerImportEn,
     customerAccess: customerAccessEn,
-    cases: casesEn,
     recordings: recordingsEn,
-    quality: qualityEn,
     wfm: wfmEn,
     teamHistory: teamHistoryEn,
     journeys: journeysEn,

@@ -16,7 +16,6 @@ import { CaseStatusChip, useDateFormat } from './common.js';
 import {
   DEFAULT_FILTER,
   FIRST_PAGE,
-  casesHref,
   currentCursor,
   goNext,
   goPrevious,
@@ -28,6 +27,7 @@ import {
   type CursorStack,
   type StatusFilterValue,
 } from './model.js';
+import { useCasesNavigation } from './navigation.js';
 
 interface Props {
   api: CasesApi;
@@ -246,15 +246,12 @@ function CaseRow({
   const assignee = item.assigneeUserId
     ? (page.people[item.assigneeUserId] ?? t('actor.unknown'))
     : t('unassigned');
-  const href = casesHref(new URL(window.location.href), {
-    ...filter,
-    caseId: item.id,
-  });
+  const href = useCasesNavigation().location.href({ ...filter, caseId: item.id });
   return (
     <Row id={item.id} onAction={() => onOpen(item.id)}>
       <Cell className="cs-trunc">
         <a
-          href={href.pathname + href.search}
+          href={href}
           title={subject}
           className="cs-link"
           onClick={(event) => {

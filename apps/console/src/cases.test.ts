@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CaseApiError, type CaseActivity } from './cases/api.js';
+import { CaseApiError, type CaseActivity } from '@d-contact/agent-pages/model';
 import {
   FIRST_PAGE,
   actionsFor,
@@ -18,7 +18,7 @@ import {
   toListFilter,
   validateNote,
   visibleActivities,
-} from './cases/model.js';
+} from '@d-contact/agent-pages/model';
 
 const base = 'https://console.example/?view=team-cases&tenant=demo';
 

@@ -688,3 +688,461 @@ test('#1158 U2 v3: with the menu kept open at 1440 and both panes at their wides
   expect(lines.caller).toBe(1);
   expect(lines.meta).toBeLessThanOrEqual(2);
 });
+
+/** #1184 U4.1: the server answers the page's own document with another build's entry */
+async function serveNewBuild(page: Page) {
+  await page.route(
+    (url) => url.pathname === '/',
+    (route) =>
+      route.request().resourceType() === 'fetch'
+        ? route.fulfill({
+            contentType: 'text/html',
+            body: '<!doctype html><script type="module" src="/src/main-NewBuild1.tsx"></script>',
+          })
+        : route.fallback(),
+  );
+}
+
+test('#1184 U4.1 v3: a new build shows a reload strip when no work is in hand', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await serveNewBuild(page);
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+  const strip = page.getByRole('status', { name: th('workspace:shellV3.newVersion.title') });
+  await expect(strip).toHaveCount(0);
+
+  await page.clock.fastForward(61_000);
+  await expect(strip).toBeVisible();
+  await expect(
+    strip.getByRole('button', { name: th('workspace:shellV3.newVersion.reload') }),
+  ).toBeVisible();
+});
+
+test('#1184 U4.1 v3: the reload strip waits while a call is in hand', async ({ page }) => {
+  await page.clock.install();
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: { voiceWrapupV1: 1 },
+        agent: {
+          id: 'agent-1000',
+          displayName: 'Somchai Jaidee',
+          extension: '1000',
+          state: 'BUSY',
+        },
+        interaction: {
+          id: '44444444-4444-4444-8444-444444444444',
+          state: 'ACTIVE',
+          direction: 'INBOUND',
+          voiceWrapupPolicy: 'VOICE_NOTE_V1',
+          version: '7',
+          caller: '1201',
+          callback: false,
+          queue: { id: 'queue-1', name: 'Customer care' },
+          offerExpiresAt: null,
+          answeredAt: new Date().toISOString(),
+          endedAt: null,
+        },
+      },
+    }),
+  );
+  await serveNewBuild(page);
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+
+  await page.clock.fastForward(61_000);
+  await expect(page.getByRole('region', { name: th('workspace:shellV3.workInHand') })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole('status', { name: th('workspace:shellV3.newVersion.title') }),
+  ).toHaveCount(0);
+});
+
+test('#1184 U4.1 v3: a menu page that fails to load says so and offers a reload while no work is in hand', async ({
+  page,
+}) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  const blocked = (url: URL) => url.pathname.endsWith('/src/internal-chat/internal-chat.tsx');
+  await page.route(blocked, (route) => route.abort());
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+
+  await rail(page)
+    .getByRole('link', { name: thRegExp('common:navigation.rail.chat') })
+    .click();
+  const failed = page.getByRole('alert').filter({ hasText: th('workspace:shellV3.page.failed') });
+  await expect(failed).toBeVisible();
+  await expect(
+    failed.getByRole('button', { name: th('workspace:shellV3.page.reload') }),
+  ).toBeVisible();
+  await expect(failed).toContainText(th('workspace:shellV3.page.failedIdle'));
+  // the live work underneath is still there
+  await rail(page)
+    .getByRole('link', { name: thRegExp('common:navigation.rail.work') })
+    .click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+});
+
+/** #1184 U4.2: the menu offers my history (a Console app); its API answers one finished call */
+async function mockHistory(page: Page) {
+  await page.route('**/api/v1/me/navigation', (route) => {
+    const body = navigation({ shellV2: false, shellV3: true });
+    body.apps.push({
+      id: 'agent-history',
+      groupId: 'live',
+      labelKey: 'navigation.apps.agentHistory',
+      hostApp: 'console',
+      path: '/?view=agent-history',
+    });
+    body.workspaceRail[0] = {
+      id: 'work',
+      labelKey: 'navigation.rail.work',
+      items: [{ appId: 'agent-workspace' }, { appId: 'agent-history' }],
+    };
+    return route.fulfill({ status: 200, json: body });
+  });
+  const calls: string[] = [];
+  await page.route('**/api/v1/workspace/agent/history/summary?*', (route) => {
+    calls.push(new URL(route.request().url()).search);
+    return route.fulfill({
+      json: {
+        period: { key: 'today', from: null, to: null, timeZone: 'Asia/Bangkok' },
+        completed: 1,
+        talk: { averageSeconds: 95, measuredCount: 1 },
+        byDisposition: [{ disposition: 'RESOLVED', count: 1 }],
+      },
+    });
+  });
+  await page.route('**/api/v1/workspace/agent/history?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            interactionId: '55555555-5555-4555-8555-555555555555',
+            channel: 'VOICE',
+            startedAt: '2026-12-13T02:00:00.000Z',
+            endedAt: '2026-12-13T02:01:35.000Z',
+            disposition: 'RESOLVED',
+            recordedAt: '2026-12-13T02:02:00.000Z',
+            recordedAtSource: 'SERVER_COMMIT',
+            legacy: false,
+          },
+        ],
+        nextCursor: null,
+      },
+    }),
+  );
+  return calls;
+}
+
+test('#1184 U4.2 v3: my history opens inside the Workspace, the live work stays mounted and the URL keeps no filters', async ({
+  page,
+}) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  const calls = await mockHistory(page);
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  const liveWork = page.getByRole('heading', { name: 'Agent Workspace', exact: true });
+  await expect(liveWork).toBeVisible();
+  const handle = await liveWork.elementHandle();
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+
+  const menuItem = workMenu(page).getByRole('link', {
+    name: thRegExp('common:navigation.apps.agentHistory'),
+  });
+  await expect(menuItem).not.toHaveAttribute('target', /.+/);
+  await menuItem.click();
+  await expect(page).toHaveURL(/\?authHarness=1&tenant=demo#\/work\/agent-history$/);
+  await expect(page.getByRole('heading', { name: th('history:title'), level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: th('history:summary.title') })).toBeVisible();
+  await expect(liveWork).toBeHidden();
+  // inside the shell the page has no landmark of its own
+  await expect(page.getByRole('main')).toHaveCount(1);
+
+  await page.getByRole('button', { name: th('history:summary.period.7d') }).click();
+  await expect.poll(() => calls.at(-1)).toContain('period=7d');
+  await expect(page).toHaveURL(/#\/work\/agent-history$/);
+
+  await workMenu(page)
+    .getByRole('link', { name: thRegExp('common:navigation.apps.agentWorkspace') })
+    .click();
+  await expect(page).toHaveURL(/#\/work$/);
+  await expect(liveWork).toBeVisible();
+  expect(await handle!.evaluate((element) => element.isConnected)).toBe(true);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+});
+
+test('#1184 U4.2 v3: during a call my history shows the way back to the call', async ({ page }) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await mockHistory(page);
+  await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: { voiceWrapupV1: 1 },
+        agent: {
+          id: 'agent-1000',
+          displayName: 'Somchai Jaidee',
+          extension: '1000',
+          state: 'BUSY',
+        },
+        interaction: {
+          id: '44444444-4444-4444-8444-444444444444',
+          state: 'ACTIVE',
+          direction: 'INBOUND',
+          voiceWrapupPolicy: 'VOICE_NOTE_V1',
+          version: '7',
+          caller: '1201',
+          callback: false,
+          queue: { id: 'queue-1', name: 'Customer care' },
+          offerExpiresAt: null,
+          answeredAt: new Date().toISOString(),
+          endedAt: null,
+        },
+      },
+    }),
+  );
+  await page.goto('/?authHarness=1&tenant=demo#/work/agent-history');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: th('history:title'), level: 1 })).toBeVisible();
+  const strip = page.getByRole('region', { name: th('workspace:shellV3.workInHand') });
+  await expect(strip).toBeVisible();
+  // the strip sits outside the scrolling content: a long page never scrolls the way back off screen
+  expect(await strip.evaluate((el) => el.closest('main') === null)).toBe(true);
+  await page.locator('main').evaluate((main) => {
+    main.append(Object.assign(document.createElement('div'), { style: 'height: 3000px' }));
+    main.scrollTop = 2000;
+  });
+  await expect(strip).toBeInViewport();
+  await strip.getByRole('button', { name: th('workspace:shellV3.backToWork') }).click();
+  await expect(page).toHaveURL(/#\/work$/);
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+});
+
+const CASE_ID = '7a33ac96-d87d-4ca4-ab75-f27e40e943be';
+const LINKED_WORK = '7f3c0000-0000-4000-8000-00000000a91e';
+const CASE_SUBJECT = 'X200 unit is damaged, replacement requested';
+
+/** #1184 U4.3: the menu also offers the team's cases; one open case, linked to one of my calls */
+async function mockCases(page: Page) {
+  await mockHistory(page);
+  await page.route('**/api/v1/me/navigation', (route) => {
+    const body = navigation({ shellV2: false, shellV3: true });
+    for (const [id, labelKey, path] of [
+      ['agent-history', 'navigation.apps.agentHistory', '/?view=agent-history'],
+      ['team-cases', 'navigation.apps.teamCases', '/?view=team-cases'],
+    ])
+      body.apps.push({ id, groupId: 'live', labelKey, hostApp: 'console', path });
+    body.workspaceRail[0] = {
+      id: 'work',
+      labelKey: 'navigation.rail.work',
+      items: [{ appId: 'agent-workspace' }, { appId: 'agent-history' }, { appId: 'team-cases' }],
+    };
+    return route.fulfill({ status: 200, json: body });
+  });
+  const summary = {
+    id: CASE_ID,
+    subject: CASE_SUBJECT,
+    contactId: 'c1',
+    contactDisplayName: 'Napa Chanphen',
+    status: 'OPEN',
+    assigneeUserId: 'agent-one',
+    version: 1,
+    linkedWorkCount: 1,
+    createdAt: '2026-11-18T10:02:00.000Z',
+    updatedAt: '2026-11-19T02:15:00.000Z',
+  };
+  const people = { 'agent-one': 'Somying Jaidee' };
+  const results: string[] = [];
+  await page.route('**/api/v1/workspace/agent/interactions/*/wrapup-result', (route) => {
+    results.push(route.request().url());
+    return route.fulfill({
+      json: {
+        interactionId: LINKED_WORK,
+        disposition: 'RESOLVED',
+        note: null,
+        recordedAt: '2026-11-18T10:05:00.000Z',
+        recordedAtSource: 'SERVER_COMMIT',
+        legacy: false,
+      },
+    });
+  });
+  await page.route('**/api/v1/workspace/agent/cases**', (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace('/api/v1/workspace/agent/cases', '');
+    if (path === '')
+      return route.fulfill({
+        json: { items: [summary], nextCursor: null, people, teamName: 'Retail Support' },
+      });
+    if (path === '/team-agents')
+      return route.fulfill({
+        json: { items: [{ userId: 'agent-one', displayName: 'Somying Jaidee' }] },
+      });
+    if (path === `/${CASE_ID}`)
+      return route.fulfill({
+        json: {
+          case: {
+            ...summary,
+            teamId: 't1',
+            assigneeInTeam: true,
+            reopenCount: 0,
+            createdByUserId: 'agent-one',
+            sourceInteractionId: null,
+            resolvedAt: null,
+            closedAt: null,
+            activities: [
+              {
+                id: 'a2',
+                kind: 'LINKED',
+                occurredAt: '2026-11-18T10:02:00.000Z',
+                actorUserId: 'agent-one',
+                interactionId: LINKED_WORK,
+                interactionMine: true,
+                interactionChannel: 'VOICE',
+                interactionDirection: 'INBOUND',
+                body: null,
+                fromStatus: null,
+                toStatus: null,
+                assigneeUserId: null,
+              },
+            ],
+          },
+          people,
+          teamName: 'Retail Support',
+          customer: { displayName: 'Napa Chanphen', company: 'Siam Retail Co.' },
+        },
+      });
+    return route.fulfill({ status: 404 });
+  });
+  return results;
+}
+
+test('#1184 U4.3 v3: team cases open in the Workspace, a case has its own route and its history link stays in the tab', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mockApis(page, { shellV2: false, shellV3: true });
+  const results = await mockCases(page);
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Sign in fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+
+  await workMenu(page)
+    .getByRole('link', { name: thRegExp('common:navigation.apps.teamCases') })
+    .click();
+  await expect(page).toHaveURL(/#\/work\/team-cases$/);
+  await expect(page.getByRole('heading', { name: th('cases:title'), level: 1 })).toBeVisible();
+  // at 1280 with the menu open the row action stays on screen (no hidden horizontal scroll)
+  await expect(
+    page.getByRole('button', { name: th('cases:openItem', { subject: CASE_SUBJECT }) }),
+  ).toBeInViewport({ ratio: 1 });
+
+  await page.getByRole('link', { name: CASE_SUBJECT }).click();
+  await expect(page).toHaveURL(new RegExp(`#/work/team-cases/${CASE_ID}$`));
+  await expect(page.getByRole('heading', { name: CASE_SUBJECT, level: 1 })).toBeVisible();
+  // an unsent note outlives a trip to another page: the hidden case page is not reset
+  const note = page.getByRole('textbox', { name: th('cases:note.label') });
+  await note.fill('Called back, waiting for the invoice');
+
+  await page.getByRole('link', { name: th('cases:timeline.openHistory') }).click();
+  await expect(page).toHaveURL(new RegExp(`#/work/agent-history/${LINKED_WORK}$`));
+  await expect(page.getByRole('heading', { name: th('history:title'), level: 1 })).toBeVisible();
+  await expect.poll(() => results.length).toBeGreaterThan(0);
+  // closing the work and following the same link again opens it again
+  await page.getByRole('button', { name: th('history:back'), exact: true }).click();
+  const opened = results.length;
+
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: CASE_SUBJECT, level: 1 })).toBeVisible();
+  await expect(note).toHaveValue('Called back, waiting for the invoice');
+  await page.getByRole('link', { name: th('cases:timeline.openHistory') }).click();
+  await expect(page).toHaveURL(new RegExp(`#/work/agent-history/${LINKED_WORK}$`));
+  await expect.poll(() => results.length).toBeGreaterThan(opened);
+  await expect(page.getByRole('button', { name: th('history:back'), exact: true })).toBeVisible();
+
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: CASE_SUBJECT, level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: th('cases:title'), level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+});
+
+test('#1184 U4.3 v3: a Supervisor still reads cases in the management tab', async ({ page }) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await mockCases(page);
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+  await expect(
+    workMenu(page).getByRole('link', { name: thRegExp('common:navigation.apps.teamCases') }),
+  ).toHaveAttribute('target', /.+/);
+  await expect(
+    workMenu(page).getByRole('link', { name: thRegExp('common:navigation.apps.agentHistory') }),
+  ).not.toHaveAttribute('target', /.+/);
+});
+
+test('#1184 U4.4 v3: my quality scores open inside the Workspace during a shift', async ({
+  page,
+}) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await page.route('**/api/v1/me/navigation', (route) => {
+    const body = navigation({ shellV2: false, shellV3: true });
+    body.apps.push({
+      id: 'my-quality',
+      groupId: 'live',
+      labelKey: 'navigation.apps.myQuality',
+      hostApp: 'console',
+      path: '/?view=my-quality',
+    });
+    body.workspaceRail[0] = {
+      id: 'work',
+      labelKey: 'navigation.rail.work',
+      items: [{ appId: 'agent-workspace' }, { appId: 'my-quality' }],
+    };
+    return route.fulfill({ status: 200, json: body });
+  });
+  await page.route('**/api/v1/qm/my-evaluations', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            evaluationId: '2c9a0000-0000-4000-8000-000000000001',
+            interactionId: '2c9a0000-0000-4000-8000-000000000002',
+            channel: 'VOICE',
+            interactionAt: '2026-12-12T03:00:00.000Z',
+            formName: 'Service standard',
+            formVersion: 1,
+            rawScore: 90,
+            finalScore: 90,
+            autoFailed: false,
+            publishedAt: '2026-12-12T05:00:00.000Z',
+          },
+        ],
+        nextCursor: null,
+      },
+    }),
+  );
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Sign in fixture', exact: true }).click();
+  const liveWork = page.getByRole('heading', { name: 'Agent Workspace', exact: true });
+  await expect(liveWork).toBeVisible();
+
+  await workMenu(page)
+    .getByRole('link', { name: thRegExp('common:navigation.apps.myQuality') })
+    .click();
+  await expect(page).toHaveURL(/#\/work\/my-quality$/);
+  await expect(
+    page.getByRole('heading', { name: th('quality:mine.title'), level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByRole('grid', { name: th('quality:mine.list') })).toContainText('90%');
+  await expect(liveWork).toBeHidden();
+  await expect(page.getByRole('main')).toHaveCount(1);
+});

@@ -1,4 +1,5 @@
 import { Button } from '@d-contact/ui-react';
+import { QmRoot } from './root.js';
 
 /** empty rows while the list loads, the same size as table rows */
 export function ListSkeleton({ label, rows = 5 }: { label: string; rows?: number }) {
@@ -25,7 +26,7 @@ export function EditorSkeleton({
   onBack: () => void;
 }) {
   return (
-    <main className="qm-root" aria-busy="true">
+    <QmRoot className="qm-root" aria-busy="true">
       <Button variant="ghost" onPress={onBack}>
         {backLabel}
       </Button>
@@ -42,6 +43,6 @@ export function EditorSkeleton({
           <section className="qm-card qm-skeleton-card" />
         </aside>
       </div>
-    </main>
+    </QmRoot>
   );
 }

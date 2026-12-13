@@ -18,10 +18,8 @@ import {
   ChatTranscriptPanel,
   channelOf,
   useChannelLabel,
-} from '../chat-history/chat-history.js';
-import { closedByKey } from '../chat-history/transcript.js';
-import { useTranscript } from '../chat-history/use-transcript.js';
-import {
+  closedByKey,
+  useTranscript,
   SUMMARY_PERIODS,
   channelFrom,
   channelsFrom,
@@ -32,7 +30,7 @@ import {
   periodFrom,
   type HistoryChannel,
   type SummaryPeriod,
-} from '../agent-history/model.js';
+} from '@d-contact/agent-pages';
 import {
   TeamHistoryApiError,
   type AgentRef,
@@ -42,7 +40,7 @@ import {
   type TeamHistorySummary,
   type TeamOption,
 } from './api.js';
-import '../agent-history/agent-history.css';
+import '@d-contact/agent-pages/history.css';
 import './team-history.css';
 
 interface Props {

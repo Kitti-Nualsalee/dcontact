@@ -11,8 +11,14 @@ import { useLiveChat } from '../internal-chat/live-chat.js';
 import { useEffect, useState, type ReactNode } from 'react';
 import { WorkspaceChatCallSlot } from './workspace-chat-call-slot.js';
 import { WorkspaceShellSlot, type WorkspaceWorkPage } from './workspace-shell-slots.js';
-import { InternalChat } from '../internal-chat/internal-chat.js';
-import { Phone } from '../phone/phone.js';
+import { LazySurface } from './lazy-surface.js';
+import { useNewBuild } from './app-version.js';
+import {
+  SHIFT_PAGES,
+  opensInShell,
+  type ShiftPageId,
+  type ShiftViewer,
+} from '../shift-pages/shift-pages.js';
 import { PhoneIncomingNotice } from '../phone/phone-incoming-notice.js';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
@@ -91,6 +97,11 @@ export function hostOrigins(): Partial<Record<HostApp, string>> {
   };
 }
 
+// #1184 U4.1: the pages of the menu load their code when they are first opened
+const loadInternalChat = () =>
+  import('../internal-chat/internal-chat.js').then((module) => ({ default: module.InternalChat }));
+const loadPhone = () => import('../phone/phone.js').then((module) => ({ default: module.Phone }));
+
 export interface WorkspaceShellProps {
   apiBaseUrl: string;
   accessToken: () => string | undefined;
@@ -100,6 +111,8 @@ export interface WorkspaceShellProps {
   account?: { user: ShellUser; onSignOut: () => Promise<void> };
   /** #588: a call or wrap-up is pending → ask for confirmation before signing out */
   workInHand?: boolean;
+  /** #1184 U4: the signed-in person the shift's pages are for; without it they open in the management tab */
+  viewer?: ShiftViewer;
   children: ReactNode;
 }
 
@@ -110,6 +123,7 @@ export function WorkspaceShell({
   appId,
   account,
   workInHand = false,
+  viewer,
   children,
 }: WorkspaceShellProps) {
   const { t } = useTranslation();
@@ -178,7 +192,6 @@ export function WorkspaceShell({
   // #1164: a Phone-only employee has no chat, whatever the route says
   const showChat = appId !== 'phone' && (chatSelected || appId === 'internal-chat');
   const showPhone = (phoneSelected || appId === 'phone') && !showChat;
-  const away = showChat || showPhone;
   const { locale, setLocale } = useLocale();
   const translate = t as unknown as (key: string) => string;
   const nav = useShellNavigation({
@@ -195,6 +208,34 @@ export function WorkspaceShell({
         { timeout: 6000 },
       ),
   });
+  // #1184 U4: a page of the shift (`#/work/agent-history`) shows over the live work, only when the menu offers it
+  const inShell = (id: string): id is ShiftPageId =>
+    Boolean(viewer) &&
+    opensInShell(id, viewer?.roles ?? []) &&
+    nav.status === 'ready' &&
+    nav.apps.some((app) => app.id === id);
+  const shiftPage: ShiftPageId | undefined =
+    nav.status === 'ready' &&
+    nav.version === 'v3' &&
+    !standalone &&
+    !showChat &&
+    !showPhone &&
+    route.view === 'agent' &&
+    route.page !== undefined &&
+    inShell(route.page)
+      ? route.page
+      : undefined;
+  const [shiftVisited, setShiftVisited] = useState<readonly ShiftPageId[]>([]);
+  useEffect(() => {
+    if (shiftPage)
+      setShiftVisited((pages) => (pages.includes(shiftPage) ? pages : [...pages, shiftPage]));
+  }, [shiftPage]);
+  const away = showChat || showPhone || Boolean(shiftPage);
+  /** the page's place in the management tab, as the menu built it (Console host, tenant) */
+  const shiftPageHref = (id: ShiftPageId) =>
+    nav.status === 'ready'
+      ? nav.apps.find((app) => app.id === id && app.external)?.href
+      : undefined;
   const chatInRail = nav.status === 'ready' && nav.apps.some((app) => app.id === 'internal-chat');
   const { updates, unread, attachmentsEnabled } = useLiveChat(
     chatInRail || showChat,
@@ -248,23 +289,78 @@ export function WorkspaceShell({
       {(showChat || chatVisited) && (
         <div className="internal-chat-surface" hidden={!showChat}>
           <div className="internal-chat-call-slot" ref={setChatCallSlot} />
-          <InternalChat
-            baseUrl={apiBaseUrl}
-            accessToken={accessToken}
-            active={showChat}
-            liveUpdates={updates}
-            attachmentsEnabled={attachmentsEnabled}
+          <LazySurface
+            load={loadInternalChat}
+            workInHand={workInHand}
+            props={{
+              baseUrl: apiBaseUrl,
+              accessToken,
+              active: showChat,
+              liveUpdates: updates,
+              attachmentsEnabled,
+            }}
           />
         </div>
       )}
+      {(viewer ? shiftVisited : []).map((id) => (
+        <div key={id} className="aw-shift-surface" hidden={shiftPage !== id}>
+          <LazySurface
+            load={SHIFT_PAGES[id]}
+            workInHand={workInHand}
+            managementHref={shiftPageHref(id)}
+            props={{
+              apiBaseUrl,
+              accessToken,
+              viewer: viewer as ShiftViewer,
+              item: shiftPage === id ? route.item : undefined,
+              hasPage: inShell,
+            }}
+          />
+        </div>
+      ))}
       {(showPhone || phoneVisited) && (
         <div className="phone-surface" hidden={!showPhone}>
-          <Phone baseUrl={apiBaseUrl} accessToken={accessToken} active={showPhone} />
+          <LazySurface
+            load={loadPhone}
+            workInHand={workInHand}
+            props={{ baseUrl: apiBaseUrl, accessToken, active: showPhone }}
+          />
         </div>
       )}
     </>
   );
   const tokensReady = useShellTokens(nav.status === 'ready');
+  const newBuild = useNewBuild(nav.status === 'ready' && nav.version === 'v3');
+  // #1184 U4.1: fetch the code of every page this menu offers once the browser is idle — a page opened after the
+  // next deploy then still opens from this build, instead of asking for files the new build no longer has
+  const preloadKey =
+    nav.status === 'ready'
+      ? nav.apps
+          .map((app) => app.id)
+          .filter((id) => id === 'internal-chat' || id === 'phone' || inShell(id))
+          .join(',')
+      : '';
+  useEffect(() => {
+    if (!preloadKey) return;
+    const loaders = preloadKey
+      .split(',')
+      .map((id) =>
+        id === 'internal-chat'
+          ? loadInternalChat
+          : id === 'phone'
+            ? loadPhone
+            : SHIFT_PAGES[id as ShiftPageId],
+      );
+    const preload = () => {
+      for (const load of loaders) void load().catch(() => undefined);
+    };
+    if ('requestIdleCallback' in window) {
+      const handle = window.requestIdleCallback(preload, { timeout: 10_000 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const handle = setTimeout(preload, 3_000);
+    return () => clearTimeout(handle);
+  }, [preloadKey]);
 
   const consoleOrigin = hostOrigins().console;
   const consoleAccountHref = consoleOrigin
@@ -353,7 +449,21 @@ export function WorkspaceShell({
   // #1158 U2: the agent's own pages (callbacks, preview dialling, shifts) follow "My work" in its menu
   const workPageHref = (id: string) =>
     workspaceRouteUrl(new URL(window.location.href), { view: 'agent', page: id });
-  const withWorkPages = railAreas?.map((area) =>
+  // #1184 U4: the shift's pages open here (`#/work/<id>`) instead of the management tab
+  const inShellAreas = v3
+    ? railAreas?.map((area) => ({
+        ...area,
+        sections: area.sections.map((section) => ({
+          ...section,
+          items: section.items.map((item) =>
+            inShell(item.id)
+              ? { ...item, href: workPageHref(item.id), external: false, hostApp: undefined }
+              : item,
+          ),
+        })),
+      }))
+    : railAreas;
+  const withWorkPages = inShellAreas?.map((area) =>
     area.id === 'work' && workPages.length > 0
       ? {
           ...area,
@@ -384,8 +494,9 @@ export function WorkspaceShell({
     ? (withWorkPages?.find((area) => area.id === currentRail) ?? withWorkPages?.[0])
     : undefined;
   const currentItemId = {
-    work:
-      route.page && workPages.some((page) => page.id === route.page)
+    work: shiftPage
+      ? shiftPage
+      : route.page && workPages.some((page) => page.id === route.page)
         ? `work-${route.page}`
         : 'agent-workspace',
     team: 'supervisor-workspace',
@@ -394,7 +505,11 @@ export function WorkspaceShell({
     more: undefined,
   }[currentRail];
   const currentPage =
-    currentRail === 'work' ? workPages.find((page) => page.id === route.page) : undefined;
+    currentRail !== 'work'
+      ? undefined
+      : shiftPage
+        ? nav.apps.find((app) => app.id === shiftPage)
+        : workPages.find((page) => page.id === route.page);
   const subNav = menuArea ? (
     <SubNav
       title={menuArea.label}
@@ -437,11 +552,20 @@ export function WorkspaceShell({
   ) : undefined;
   // #1158 U2 (v3): work in hand while another page is open — a way back on top of the content
   const liveStrip =
-    v3 && workInHand && (route.view === 'supervisor' || route.panel === 'phone') ? (
+    v3 && workInHand && (route.view === 'supervisor' || route.panel === 'phone' || shiftPage) ? (
       <LiveCallStrip
         title={workspaceText('shellV3.workInHand')}
         actionLabel={workspaceText('shellV3.backToWork')}
         onAction={() => navigateWorkspaceRoute({ view: 'agent' })}
+      />
+    ) : // #1184 U4.1 (ADR-026 point 5): a new build waits for the Agent — never offered while work is in hand
+    v3 && newBuild && !workInHand ? (
+      <LiveCallStrip
+        tone="info"
+        title={workspaceText('shellV3.newVersion.title')}
+        detail={workspaceText('shellV3.newVersion.detail')}
+        actionLabel={workspaceText('shellV3.newVersion.reload')}
+        onAction={() => window.location.reload()}
       />
     ) : undefined;
   return (
@@ -474,7 +598,7 @@ export function WorkspaceShell({
                 ? t('navigation.apps.agentWorkspace')
                 : t('navigation.apps.supervisorWorkspace'),
           // #1158 U2 (v3): a work menu page (callbacks, preview, shifts) is the last step of the trail
-          ...(v3 && !away && currentPage ? [currentPage.label] : []),
+          ...(v3 && (!away || shiftPage) && currentPage ? [currentPage.label] : []),
         ]}
         language={locale}
         onLanguageChange={(next) => {
