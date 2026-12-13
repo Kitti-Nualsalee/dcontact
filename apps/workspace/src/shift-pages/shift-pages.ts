@@ -20,6 +20,8 @@ export interface ShiftPageProps {
   viewer: ShiftViewer;
   /** one thing on the page from the route (`#/work/<page>/<item>`) */
   item?: string;
+  /** #1185 U5: whether the page is on screen — a page left stays mounted but hidden */
+  active: boolean;
   /** whether another shift page is in this Workspace's menu, so a link can open it in place */
   hasPage: (id: ShiftPageId) => boolean;
 }
@@ -30,9 +32,34 @@ export const SHIFT_PAGES = {
   'agent-history': () => import('./agent-history-page.js'),
   'team-cases': () => import('./team-cases-page.js'),
   'my-quality': () => import('./my-quality-page.js'),
+  'team-recordings': () => import('./team-recordings-page.js'),
+  'team-history': () => import('./team-history-page.js'),
+  'team-evaluations': () => import('./team-evaluations-page.js'),
+  'wfm-time-off': () => import('./wfm-time-off-page.js'),
+  'wfm-adherence': () => import('./wfm-adherence-page.js'),
+  'outbound-preview': () => import('./outbound-preview-page.js'),
 } as const satisfies Record<string, Loader>;
 
 export type ShiftPageId = keyof typeof SHIFT_PAGES;
+
+/**
+ * #1185 U5: the Supervisor's pages open under the team button (`?view=supervisor#/team/<id>`), over the live team
+ * view, which stays mounted and keeps updating; every other page is the Agent's (`#/work/<id>`)
+ */
+const TEAM_PAGES: ReadonlySet<ShiftPageId> = new Set<ShiftPageId>([
+  'team-recordings',
+  'team-history',
+  'team-evaluations',
+  'wfm-time-off',
+  'wfm-adherence',
+  'outbound-preview',
+]);
+
+export type ShiftArea = 'work' | 'team';
+
+export function shiftAreaOf(id: ShiftPageId): ShiftArea {
+  return TEAM_PAGES.has(id) ? 'team' : 'work';
+}
 
 export function isShiftPage(id: string | undefined): id is ShiftPageId {
   return id !== undefined && Object.prototype.hasOwnProperty.call(SHIFT_PAGES, id);

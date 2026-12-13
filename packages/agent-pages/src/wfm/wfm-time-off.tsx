@@ -18,8 +18,8 @@ import {
   TableHeader,
   TextField,
   toastQueue,
+  useInShell,
 } from '@d-contact/ui-react';
-import { useShellTokens } from '../shell/tokens.js';
 import {
   WfmApiError,
   type TimeOffDecisionItem,
@@ -50,7 +50,8 @@ const TOAST_MS = 5000;
 export function WfmTimeOffPage({ api, onSignIn }: Props) {
   const { t } = useTranslation('wfm');
   const { locale } = useLocale();
-  const ready = useShellTokens();
+  // #1185 U5: inside a shell the page is part of its main landmark
+  const Root = useInShell() ? 'div' : 'main';
   const [filter, setFilter] = useState<Filter>('PENDING');
   const [requests, reload] = useLoad(() => api.timeOffRequests(filter), `time-off:${filter}`);
   const [types] = useLoad(() => api.timeOffTypes(), 'time-off-types');
@@ -58,7 +59,6 @@ export function WfmTimeOffPage({ api, onSignIn }: Props) {
     item: TimeOffDecisionItem;
     decision: 'approve' | 'reject';
   } | null>(null);
-  if (!ready) return null;
 
   const typeName = (code: string) => {
     const type = types.data?.items.find((item: TimeOffType) => item.code === code);
@@ -99,7 +99,7 @@ export function WfmTimeOffPage({ api, onSignIn }: Props) {
     requests.error.status === 403;
   const items = requests.data?.items ?? [];
   return (
-    <main className="wfm-root">
+    <Root className="wfm-root">
       <header className="wfm-head">
         <h1 tabIndex={-1}>{t('timeOff.title')}</h1>
         <p className="wfm-muted">{t('timeOff.scope')}</p>
@@ -220,7 +220,7 @@ export function WfmTimeOffPage({ api, onSignIn }: Props) {
           onStale={reload}
         />
       ) : null}
-    </main>
+    </Root>
   );
 }
 

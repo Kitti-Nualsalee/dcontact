@@ -13,7 +13,7 @@ import {
   writtenCount,
   type WorkTranscript,
 } from '@d-contact/agent-pages/model';
-import { createTeamHistoryApi, teamListQuery } from './team-history/api.js';
+import { createTeamHistoryApi, teamListQuery } from '@d-contact/agent-pages/model';
 
 const transcript = (change: Partial<WorkTranscript> = {}): WorkTranscript => ({
   interactionId: '7f3c2e10-8b1d-4c2a-9e5f-a91e00000001',

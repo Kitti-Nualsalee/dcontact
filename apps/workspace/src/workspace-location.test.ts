@@ -105,6 +105,7 @@ test('#1158 U2 route URLs keep the tenant, write the base view into the query an
     { view: 'agent' as const, page: 'shifts' },
     { view: 'agent' as const, page: 'agent-history', item: 'abc-123' },
     { view: 'supervisor' as const, page: 'live' },
+    { view: 'supervisor' as const, page: 'team-recordings', item: 'rec-1' },
     { view: 'agent' as const, panel: 'phone' as const },
   ])
     assert.deepEqual(parseWorkspaceRoute(at(workspaceRouteUrl(here, route))), route);

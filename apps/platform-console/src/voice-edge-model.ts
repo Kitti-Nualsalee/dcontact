@@ -403,3 +403,12 @@ export function voiceEdgeServerErrors(
 export function canRemoveTrunk(trunk: VoiceEdgeTrunk): boolean {
   return !trunk.enabled && trunk.numberCount === 0;
 }
+
+/**
+ * #1194 the audit actor is the Keycloak subject (no names or emails in tokens or the audit, #387):
+ * the operator's own changes read "you", a subject is cut to its last 8 characters, other actors stay as they are
+ */
+export function actorLabel(actor: string, selfSubject: string): { self: boolean; short: string } {
+  if (actor === selfSubject) return { self: true, short: '' };
+  return { self: false, short: /^[0-9a-f-]{36}$/.test(actor) ? `…${actor.slice(-8)}` : actor };
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { WfmApiError, type Assignment, type BoardRow } from './wfm/api.js';
+import { WfmApiError, type Assignment, type BoardRow } from './api.js';
 import {
   adherenceByPerson,
   barGeometry,
@@ -27,7 +27,7 @@ import {
   weekday,
   wfmErrorKey,
   withChange,
-} from './wfm/model.js';
+} from './model.js';
 
 const assignment = (userId: string, dateLocal: string, templateId = 't-day'): Assignment => ({
   userId,

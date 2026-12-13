@@ -46,20 +46,12 @@ import customerImportEn from './locales/en/customer-import.json' with { type: 'j
 import customerAccessTh from './locales/th/customer-access.json' with { type: 'json' };
 import customerAccessEn from './locales/en/customer-access.json' with { type: 'json' };
 
-import recordingsTh from './locales/th/recordings.json' with { type: 'json' };
-import recordingsEn from './locales/en/recordings.json' with { type: 'json' };
-import wfmTh from './locales/th/wfm.json' with { type: 'json' };
-import wfmEn from './locales/en/wfm.json' with { type: 'json' };
-import teamHistoryTh from './locales/th/team-history.json' with { type: 'json' };
-import teamHistoryEn from './locales/en/team-history.json' with { type: 'json' };
 import webchatTh from './locales/th/webchat.json' with { type: 'json' };
 import webchatEn from './locales/en/webchat.json' with { type: 'json' };
 import customerChannelsTh from './locales/th/customer-channels.json' with { type: 'json' };
 import customerChannelsEn from './locales/en/customer-channels.json' with { type: 'json' };
 import lineChannelTh from './locales/th/line-channel.json' with { type: 'json' };
 import lineChannelEn from './locales/en/line-channel.json' with { type: 'json' };
-import outboundTh from './locales/th/outbound.json' with { type: 'json' };
-import outboundEn from './locales/en/outbound.json' with { type: 'json' };
 
 export const DEFAULT_NAMESPACE = 'common';
 
@@ -78,9 +70,6 @@ export const resources = {
     customerActivity: customerActivityTh,
     customerImport: customerImportTh,
     customerAccess: customerAccessTh,
-    recordings: recordingsTh,
-    wfm: wfmTh,
-    teamHistory: teamHistoryTh,
     journeys: journeysTh,
     integrations: integrationsTh,
     account: accountTh,
@@ -88,7 +77,6 @@ export const resources = {
     webchat: webchatTh,
     customerChannels: customerChannelsTh,
     lineChannel: lineChannelTh,
-    outbound: outboundTh,
     ...uiResources.th,
   },
   en: {
@@ -104,9 +92,6 @@ export const resources = {
     customerActivity: customerActivityEn,
     customerImport: customerImportEn,
     customerAccess: customerAccessEn,
-    recordings: recordingsEn,
-    wfm: wfmEn,
-    teamHistory: teamHistoryEn,
     journeys: journeysEn,
     integrations: integrationsEn,
     account: accountEn,
@@ -114,7 +99,6 @@ export const resources = {
     webchat: webchatEn,
     customerChannels: customerChannelsEn,
     lineChannel: lineChannelEn,
-    outbound: outboundEn,
     ...uiResources.en,
   },
 } as const;
