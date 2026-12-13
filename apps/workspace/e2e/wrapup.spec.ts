@@ -188,3 +188,176 @@ test('an Agent sends a disposition from WRAPUP and waits for the authoritative s
   expect(requestBody).toMatchObject({ disposition: 'CUSTOMER_ASSISTED' });
   expect(requestBody?.commandId).toEqual(expect.any(String));
 });
+
+// AM3 tenant dispositions
+const AM3_INTERACTION = '7a33ac96-d87d-4ca4-ab75-f27e40e943be';
+const choices = (patch: Record<string, unknown> = {}) => ({
+  required: true,
+  defaultDispositionId: null,
+  dispositions: [
+    ['d1', 'SOLD', 'Sales', 'CUSTOMER_ASSISTED'],
+    ['d2', 'CALL_BACK', 'Sales', 'FOLLOW_UP_REQUIRED'],
+    ['d3', 'NO_ANSWER', 'Service', 'FOLLOW_UP_REQUIRED'],
+  ].map(([id, code, category, outcomeKind]) => ({
+    id,
+    code,
+    name: { th: `TH ${code}`, en: code },
+    category,
+    outcomeKind,
+  })),
+  ...patch,
+});
+
+async function openAm3(
+  page: import('@playwright/test').Page,
+  options: {
+    dispositions?: () => unknown;
+    save: (
+      body: Record<string, unknown>,
+      attempt: number,
+    ) => 'abort' | { status: number; body: unknown } | 'ok';
+  },
+) {
+  const bodies: Record<string, unknown>[] = [];
+  await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: { voiceWrapupV1: 1 },
+        agent: { id: 'agent', displayName: 'Agent', extension: '1000', state: 'ACW' },
+        interaction: {
+          id: AM3_INTERACTION,
+          state: 'WRAPUP',
+          direction: 'INBOUND',
+          voiceWrapupPolicy: 'VOICE_NOTE_V1',
+          version: '20',
+          caller: null,
+          queue: null,
+          offerExpiresAt: null,
+          answeredAt: null,
+          endedAt: null,
+        },
+      },
+    }),
+  );
+  await page.route('**/interactions/*/dispositions', (route) => {
+    const body = options.dispositions?.();
+    return body
+      ? route.fulfill({ json: body })
+      : route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } });
+  });
+  await page.route('**/wrapup-v1', async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    bodies.push(body);
+    const answer = options.save(body, bodies.length);
+    if (answer === 'abort') return route.abort('connectionreset');
+    if (answer !== 'ok') return route.fulfill({ status: answer.status, json: answer.body });
+    return route.fulfill({
+      json: {
+        interactionId: AM3_INTERACTION,
+        policyVersion: 1,
+        state: 'COMPLETED',
+        disposition: 'FOLLOW_UP_REQUIRED',
+        ...(body.dispositionId
+          ? {
+              dispositionId: body.dispositionId,
+              dispositionCode: 'NO_ANSWER',
+              dispositionName: { th: 'TH NO_ANSWER', en: 'NO_ANSWER' },
+            }
+          : {}),
+        note: body.note,
+        recordedAt: '2026-12-14T03:00:00.000Z',
+        legacy: false,
+      },
+    });
+  });
+  await page.route('**/wrapup-result', (route) =>
+    route.fulfill({ status: 409, json: { code: 'RESULT_NOT_COMMITTED' } }),
+  );
+  await page.route('**/wrapup-commands/*', (route) =>
+    route.fulfill({ status: 404, json: { code: 'COMMAND_NOT_FOUND' } }),
+  );
+  await page.goto('/');
+  return bodies;
+}
+
+test('AM3 voice wrap-up lists results under categories, shows the follow-up hint, saves the id and the saved panel shows the name', async ({
+  page,
+}) => {
+  const bodies = await openAm3(page, { dispositions: () => choices(), save: () => 'ok' });
+  await expect(page.getByText('Sales', { exact: true })).toBeVisible();
+  await expect(page.getByText('Service', { exact: true })).toBeVisible();
+  await page.getByRole('textbox', { name: th('workspace:wrapup.note') }).fill('called');
+  await expect(page.getByRole('button', { name: th('workspace:wrapup.submit') })).toBeDisabled();
+  await page.getByRole('radio', { name: 'TH NO_ANSWER' }).check();
+  await page.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(page.getByRole('heading', { name: th('workspace:wrapup.saved') })).toBeVisible();
+  await expect(page.getByText('TH NO_ANSWER')).toBeVisible();
+  expect(bodies).toEqual([{ dispositionId: 'd3', note: 'called', commandId: expect.any(String) }]);
+});
+
+test('AM3 voice wrap-up without the endpoint keeps the two fixed results and the old body', async ({
+  page,
+}) => {
+  const bodies = await openAm3(page, { save: () => 'ok' });
+  await page.getByRole('button', { name: th('workspace:wrapup.followUp') }).click();
+  await page.getByRole('textbox', { name: th('workspace:wrapup.note') }).fill('later');
+  await page.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(page.getByRole('heading', { name: th('workspace:wrapup.saved') })).toBeVisible();
+  expect(bodies[0]).toMatchObject({ disposition: 'FOLLOW_UP_REQUIRED' });
+  expect(bodies[0]).not.toHaveProperty('dispositionId');
+});
+
+test('AM3 an optional queue shows the default that applies and saves without a choice', async ({
+  page,
+}) => {
+  const bodies = await openAm3(page, {
+    dispositions: () => choices({ required: false, defaultDispositionId: 'd1' }),
+    save: () => 'ok',
+  });
+  await expect(page.getByRole('radio', { name: 'TH SOLD' })).toBeChecked();
+  await expect(
+    page.getByText(th('workspace:wrapup.dispositionDefault', { name: 'TH SOLD' })),
+  ).toBeVisible();
+  await page.getByRole('textbox', { name: th('workspace:wrapup.note') }).fill('ok');
+  await page.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(page.getByRole('heading', { name: th('workspace:wrapup.saved') })).toBeVisible();
+  expect(bodies).toEqual([{ note: 'ok', commandId: expect.any(String) }]);
+});
+
+test('AM3 a lost answer retries the same dispositionId body', async ({ page }) => {
+  const bodies = await openAm3(page, {
+    dispositions: () => choices(),
+    save: (_body, attempt) => (attempt === 1 ? 'abort' : 'ok'),
+  });
+  await page.getByRole('radio', { name: 'TH NO_ANSWER' }).check();
+  await page.getByRole('textbox', { name: th('workspace:wrapup.note') }).fill('x');
+  await page.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(page.getByText(thRegExp('workspace:wrapup.unknown'))).toBeVisible();
+  await page.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(page.getByRole('heading', { name: th('workspace:wrapup.saved') })).toBeVisible();
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toEqual(bodies[0]);
+  expect(bodies[0]).toMatchObject({ dispositionId: 'd3' });
+});
+
+test('AM3 a result disabled meanwhile reloads the list and asks again', async ({ page }) => {
+  let list = choices();
+  const bodies = await openAm3(page, {
+    dispositions: () => list,
+    save: (_body, attempt) => {
+      if (attempt > 1) return 'ok';
+      list = choices({ dispositions: choices().dispositions.slice(0, 1) });
+      return { status: 422, body: { code: 'DISPOSITION_NOT_OFFERED', field: 'dispositionId' } };
+    },
+  });
+  await page.getByRole('radio', { name: 'TH NO_ANSWER' }).check();
+  await page.getByRole('textbox', { name: th('workspace:wrapup.note') }).fill('x');
+  await page.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(page.getByText(th('workspace:dispositionNotOffered'))).toBeVisible();
+  await expect(page.getByRole('radio')).toHaveCount(1);
+  await expect(page.getByRole('textbox', { name: th('workspace:wrapup.note') })).toHaveValue('x');
+  await page.getByRole('radio', { name: 'TH SOLD' }).check();
+  await page.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(page.getByRole('heading', { name: th('workspace:wrapup.saved') })).toBeVisible();
+  expect(bodies.map((body) => body.dispositionId)).toEqual(['d3', 'd1']);
+});

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AgentApiError, type WrapupIntentV1, type WrapupResultV1 } from '../agent-api.js';
+import {
+  AgentApiError,
+  type DispositionChoices,
+  type WrapupIntentV1,
+  type WrapupResultV1,
+} from '../agent-api.js';
 import type { WebchatApi, WebchatChat, WebchatMessage } from './webchat-api.js';
 import { WebchatStore, unreadOf, waitingSince } from './webchat-store.js';
 
@@ -41,6 +46,9 @@ function harness() {
     deliveries: new Map<string, 'SENDING' | 'SENT' | 'FAILED'>(),
     deliveryCalls: 0,
     wrapups: [] as WrapupIntentV1[],
+    /** the dispositions endpoint: null = flag off (404), an Error = the request fails */
+    choices: null as DispositionChoices | Error | null,
+    choiceLoads: 0,
   };
   let ids = 0;
   let visible = true;
@@ -110,11 +118,17 @@ function harness() {
         interactionId: intent.interactionId,
         policyVersion: 1,
         state: 'COMPLETED',
-        disposition: intent.disposition,
+        disposition: intent.disposition ?? 'CUSTOMER_ASSISTED',
+        ...(intent.dispositionId ? { dispositionId: intent.dispositionId } : {}),
         note: intent.note,
         recordedAt: at(59),
         legacy: false,
       } satisfies WrapupResultV1;
+    },
+    loadDispositions: async () => {
+      server.choiceLoads += 1;
+      if (server.choices instanceof Error) throw server.choices;
+      return server.choices;
     },
     newId: () => `c${++ids}`,
     now: () => new Date(at(20)),
@@ -405,4 +419,105 @@ test('a channel icon is read once per version, a changed version is read again a
     now: () => new Date(),
   });
   assert.equal(await bare.channelIcon('WEBCHAT', 'w1', null), null);
+});
+
+const choiceSet = (patch: Partial<DispositionChoices> = {}): DispositionChoices => ({
+  required: true,
+  defaultDispositionId: null,
+  dispositions: [
+    {
+      id: 'd1',
+      code: 'SOLD',
+      name: { th: 'TH', en: 'Sold' },
+      category: 'Sales',
+      outcomeKind: 'CUSTOMER_ASSISTED',
+    },
+    {
+      id: 'd2',
+      code: 'CALL_BACK',
+      name: { th: 'TH', en: 'Call back' },
+      category: 'Sales',
+      outcomeKind: 'FOLLOW_UP_REQUIRED',
+    },
+  ],
+  ...patch,
+});
+
+test('without a dispositions endpoint or when it fails, the two fixed outcomes and the old body apply', async () => {
+  for (const choices of [null, new Error('offline')]) {
+    const h = harness();
+    h.server.choices = choices;
+    h.server.chats = [chat('a', { state: 'WRAPUP', endReason: 'CUSTOMER_ENDED' })];
+    await h.store.refresh();
+    await h.store.loadChoices('a');
+    assert.equal(h.store.snapshot().rooms[0]!.wrapup.choices?.status, 'legacy');
+    h.store.setWrapup('a', { disposition: 'FOLLOW_UP_REQUIRED', note: 'x' });
+    assert.ok(await h.store.submitWrapup('a'));
+    assert.deepEqual(h.server.wrapups[0], {
+      interactionId: 'a',
+      disposition: 'FOLLOW_UP_REQUIRED',
+      note: 'x',
+      commandId: 'c1',
+    });
+  }
+});
+
+test('with choices the picked dispositionId is sent and never together with the kind', async () => {
+  const h = harness();
+  h.server.choices = choiceSet();
+  h.server.chats = [chat('a', { state: 'WRAPUP', endReason: 'CUSTOMER_ENDED' })];
+  await h.store.refresh();
+  await h.store.loadChoices('a');
+  await h.store.loadChoices('a');
+  assert.equal(h.server.choiceLoads, 1, 'loaded once');
+  h.store.setWrapup('a', { note: 'x' });
+  assert.equal(await h.store.submitWrapup('a'), null, 'required and nothing picked');
+  h.store.setWrapup('a', { dispositionId: 'd2' });
+  assert.ok(await h.store.submitWrapup('a'));
+  assert.deepEqual(h.server.wrapups[0], {
+    interactionId: 'a',
+    dispositionId: 'd2',
+    note: 'x',
+    commandId: 'c1',
+  });
+});
+
+test('a default is sent as the default when optional, as its id when required', async () => {
+  for (const required of [false, true]) {
+    const h = harness();
+    h.server.choices = choiceSet({ required, defaultDispositionId: 'd1' });
+    h.server.chats = [chat('a', { state: 'WRAPUP', endReason: 'CUSTOMER_ENDED' })];
+    await h.store.refresh();
+    await h.store.loadChoices('a');
+    h.store.setWrapup('a', { note: 'x' });
+    assert.ok(await h.store.submitWrapup('a'));
+    const intent = h.server.wrapups[0]!;
+    assert.equal(intent.disposition, undefined);
+    assert.equal(intent.dispositionId, required ? 'd1' : undefined);
+  }
+});
+
+test('a disposition that is no longer offered clears the pick and reloads the list', async () => {
+  const h = harness();
+  h.server.choices = choiceSet();
+  h.server.chats = [chat('a', { state: 'WRAPUP', endReason: 'CUSTOMER_ENDED' })];
+  await h.store.refresh();
+  await h.store.loadChoices('a');
+  h.store.setWrapup('a', { dispositionId: 'd2', note: 'x' });
+  h.server.fail.wrapup = new AgentApiError(422, 'DISPOSITION_NOT_OFFERED');
+  h.server.choices = choiceSet({ dispositions: choiceSet().dispositions.slice(0, 1) });
+  assert.equal(await h.store.submitWrapup('a'), null);
+  await new Promise((resolve) => setImmediate(resolve));
+  const wrapup = h.store.snapshot().rooms[0]!.wrapup;
+  assert.equal(wrapup.error, 'notOffered');
+  assert.equal(wrapup.dispositionId, undefined);
+  assert.equal(wrapup.choices?.status === 'ready' && wrapup.choices.choices.dispositions.length, 1);
+  assert.equal(wrapup.note, 'x', 'the note is kept');
+  h.server.fail.wrapup = undefined;
+  h.store.setWrapup('a', { dispositionId: 'd1' });
+  assert.ok(await h.store.submitWrapup('a'));
+  assert.deepEqual(
+    h.server.wrapups.map((intent) => intent.commandId),
+    ['c1', 'c2'],
+  );
 });

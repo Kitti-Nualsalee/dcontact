@@ -83,6 +83,13 @@ import {
   type ReactNode,
 } from 'react';
 import { WrapupRuntime } from './wrapup-runtime.js';
+import { DispositionPicker, useDispositionChoices } from './wrapup-dispositions.js';
+import {
+  choiceForSubmit,
+  effectiveChoice,
+  resultMatchesIntent,
+  savedDispositionName,
+} from './wrapup-choice.js';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
   Button,
@@ -391,15 +398,29 @@ function AgentWorkspace({
   const completed = wrapupState.result ? wrapupState : runtime.latestCompleted(identityKey);
   const savedWrapup = completed?.result;
   const wrapupAlreadyCompleted = completed?.alreadyCompleted;
+  const wrapupDispositionId = wrapupState.dispositionId;
   const setWrapupDisposition = (disposition?: string) => draft.update({ disposition });
+  const setWrapupDispositionId = (dispositionId?: string) => draft.update({ dispositionId });
   const setWrapupPending = (pending: boolean) => draft.update({ pending });
-  const setWrapupError = (error?: 'wrapupFailed') => draft.update({ error });
+  const setWrapupError = (error?: 'wrapupFailed' | 'dispositionNotOffered') =>
+    draft.update({ error });
   const setWrapupNote = (note: string) => draft.update({ note });
   const setWrapupUnknown = (unknown: boolean) => draft.update({ unknown });
   const setSavedWrapup = (result: WrapupResultV1) => draft.update({ result });
   const setWrapupAlreadyCompleted = (alreadyCompleted: boolean) =>
     draft.update({ alreadyCompleted });
   const wrapupTarget = wrapupState.interaction ?? snapshot?.interaction;
+  // AM3 the choices of the work's queue; absent (flag off) or failing means the two fixed outcomes
+  const choiceLoader =
+    wrapupTarget?.state === 'WRAPUP' &&
+    wrapupTarget.voiceWrapupPolicy === 'VOICE_NOTE_V1' &&
+    snapshot?.capabilities?.voiceWrapupV1 === 1
+      ? api?.dispositionChoices
+      : undefined;
+  const { state: choicesState, reload: reloadChoices } = useDispositionChoices(
+    choiceLoader,
+    wrapupTarget?.id,
+  );
   const [reconciledRevision, setReconciledRevision] = useState<number>();
   const [networkRevision, setNetworkRevision] = useState(0);
   const acceptingSession =
@@ -490,6 +511,7 @@ function AgentWorkspace({
     api: api?.webchat,
     enabled: webchatEnabled,
     submitWrapup: api?.submitWrapupV1,
+    loadDispositions: api?.dispositionChoices,
   });
   const webchatRef = useRef(webchat);
   webchatRef.current = webchat;
@@ -1870,6 +1892,7 @@ function AgentWorkspace({
     setWrapupUnknown(false);
     draft.update({ intent: undefined });
     setWrapupDisposition(undefined);
+    setWrapupDispositionId(undefined);
     setWrapupNote('');
     const interaction = draft.read().interaction;
     if (ownCommand && interaction?.id === result.interactionId && !draft.read().reported) {
@@ -1893,17 +1916,11 @@ function AgentWorkspace({
 
   async function submitWrapup() {
     const interaction = wrapupTarget;
-    if (
-      !sessionReady ||
-      !api ||
-      !interaction ||
-      interaction.state !== 'WRAPUP' ||
-      !wrapupDisposition
-    )
-      return;
+    if (!sessionReady || !api || !interaction || interaction.state !== 'WRAPUP') return;
     if (interaction.voiceWrapupPolicy === 'VOICE_NOTE_V1') {
       if (
         draft.read().inFlight ||
+        choicesState.status === 'loading' ||
         snapshot?.capabilities?.voiceWrapupV1 !== 1 ||
         !api.submitWrapupV1
       )
@@ -1915,9 +1932,15 @@ function AgentWorkspace({
         /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(note)
       )
         return;
-      const intent: WrapupIntentV1 = draft.read().intent ?? {
+      let outcome: { disposition?: string; dispositionId?: string } | null;
+      if (choicesState.status === 'ready')
+        outcome = choiceForSubmit(choicesState.choices, wrapupDispositionId);
+      else outcome = wrapupDisposition ? { disposition: wrapupDisposition } : null;
+      const existing = draft.read().intent;
+      if (!existing && !outcome) return;
+      const intent: WrapupIntentV1 = existing ?? {
         interactionId: interaction.id,
-        disposition: wrapupDisposition,
+        ...outcome,
         note,
         commandId: crypto.randomUUID(),
       };
@@ -1929,7 +1952,7 @@ function AgentWorkspace({
         if (
           result.interactionId !== intent.interactionId ||
           result.note !== intent.note ||
-          result.disposition !== intent.disposition
+          !resultMatchesIntent(result, intent)
         )
           throw new Error('Unexpected wrapup result');
         await acceptWrapupResult(result, true);
@@ -1943,7 +1966,12 @@ function AgentWorkspace({
         ) {
           draft.update({ intent: undefined });
           setWrapupUnknown(false);
-          setWrapupError('wrapupFailed');
+          if (error.code === 'DISPOSITION_NOT_OFFERED') {
+            // the choice was disabled meanwhile: reload the list and ask again
+            setWrapupDispositionId(undefined);
+            reloadChoices();
+            setWrapupError('dispositionNotOffered');
+          } else setWrapupError('wrapupFailed');
         } else {
           setWrapupUnknown(true);
         }
@@ -1953,6 +1981,7 @@ function AgentWorkspace({
       }
       return;
     }
+    if (!wrapupDisposition) return;
     setWrapupPending(true);
     setWrapupError(undefined);
     try {
@@ -2010,10 +2039,7 @@ function AgentWorkspace({
             throw error;
         }
       }
-      if (
-        commandCommitted &&
-        (result.note !== intent.note || result.disposition !== intent.disposition)
-      )
+      if (commandCommitted && (result.note !== intent.note || !resultMatchesIntent(result, intent)))
         throw new Error('Unexpected wrapup result');
       await acceptWrapupResult(result, commandCommitted);
     } catch {
@@ -2271,6 +2297,17 @@ function AgentWorkspace({
     !/\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(
       normalizedNote,
     );
+  // AM3 with choices the outcome is the picked (or default) disposition; else the legacy kind buttons
+  const choiceReady =
+    requiresWrapupV1 && choicesState.status === 'ready' ? choicesState : undefined;
+  const wrapupOutcomeKind = choiceReady
+    ? effectiveChoice(choiceReady.choices, wrapupDispositionId)?.outcomeKind
+    : wrapupDisposition;
+  const wrapupOutcomeChosen = choiceReady
+    ? choiceForSubmit(choiceReady.choices, wrapupDispositionId) !== null
+    : requiresWrapupV1 && choicesState.status === 'loading'
+      ? false
+      : Boolean(wrapupDisposition);
   const wrapupV1Supported = snapshot?.capabilities?.voiceWrapupV1 === 1 && !!api?.submitWrapupV1;
   const historyHref = (() => {
     if (!savedWrapup) return;
@@ -2297,9 +2334,10 @@ function AgentWorkspace({
       <h2>{t('wrapup.saved')}</h2>
       {wrapupAlreadyCompleted ? <p>{t('wrapup.alreadyCompleted')}</p> : null}
       <p>
-        {savedWrapup.disposition === 'CUSTOMER_ASSISTED'
-          ? t('wrapup.assisted')
-          : t('wrapup.followUp')}
+        {savedDispositionName(savedWrapup, locale) ??
+          (savedWrapup.disposition === 'CUSTOMER_ASSISTED'
+            ? t('wrapup.assisted')
+            : t('wrapup.followUp'))}
       </p>
       <p className="aw-wrapup-note">{savedWrapup.note}</p>
       <time dateTime={savedWrapup.recordedAt}>
@@ -2323,25 +2361,37 @@ function AgentWorkspace({
             <p>{t('wrapup.recoveringInteraction', { interactionId: wrapupTarget.id })}</p>
           ) : null}
         </div>
-        <div className="aw-segmented" role="group" aria-label={t('wrapup.choose')}>
-          <button
-            type="button"
-            aria-pressed={wrapupDisposition === 'CUSTOMER_ASSISTED'}
+        {requiresWrapupV1 && choicesState.status === 'loading' ? (
+          <p role="status">{t('wrapup.dispositionLoading')}</p>
+        ) : requiresWrapupV1 && choicesState.status === 'ready' ? (
+          <DispositionPicker
+            choices={choicesState.choices}
+            selectedId={wrapupDispositionId}
             disabled={wrapupPending || wrapupUnknown}
-            onClick={() => setWrapupDisposition('CUSTOMER_ASSISTED')}
-          >
-            {t('wrapup.assisted')}
-          </button>
-          <button
-            type="button"
-            aria-pressed={wrapupDisposition === 'FOLLOW_UP_REQUIRED'}
-            disabled={wrapupPending || wrapupUnknown}
-            onClick={() => setWrapupDisposition('FOLLOW_UP_REQUIRED')}
-          >
-            {t('wrapup.followUp')}
-          </button>
-        </div>
-        {wrapupDisposition === 'FOLLOW_UP_REQUIRED' &&
+            onSelect={setWrapupDispositionId}
+            idPrefix="wrapup-disposition"
+          />
+        ) : (
+          <div className="aw-segmented" role="group" aria-label={t('wrapup.choose')}>
+            <button
+              type="button"
+              aria-pressed={wrapupDisposition === 'CUSTOMER_ASSISTED'}
+              disabled={wrapupPending || wrapupUnknown}
+              onClick={() => setWrapupDisposition('CUSTOMER_ASSISTED')}
+            >
+              {t('wrapup.assisted')}
+            </button>
+            <button
+              type="button"
+              aria-pressed={wrapupDisposition === 'FOLLOW_UP_REQUIRED'}
+              disabled={wrapupPending || wrapupUnknown}
+              onClick={() => setWrapupDisposition('FOLLOW_UP_REQUIRED')}
+            >
+              {t('wrapup.followUp')}
+            </button>
+          </div>
+        )}
+        {wrapupOutcomeKind === 'FOLLOW_UP_REQUIRED' &&
         api?.openCase &&
         caseDrafts.get(wrapupTarget.id).phase !== 'created' ? (
           <div className="aw-case-banner" data-tone="brand" role="status">
@@ -2369,7 +2419,7 @@ function AgentWorkspace({
         <Button
           variant="primary"
           isDisabled={
-            !wrapupDisposition ||
+            !wrapupOutcomeChosen ||
             !sessionReady ||
             wrapupPending ||
             (requiresWrapupV1 && (!wrapupV1Supported || !validNote))

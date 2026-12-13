@@ -13,6 +13,7 @@ import {
   type AgentApi,
   type AgentSnapshot,
   type Disposition,
+  type DispositionChoices,
   type NotReadyReason,
 } from './agent-api';
 import { authorizedFetchFor } from './authorized-fetch';
@@ -52,7 +53,13 @@ export interface Work {
   stop(): Promise<boolean>;
   /** resolves true when the server took the change */
   setState(next: StateChange): Promise<boolean>;
-  wrapup(disposition: Disposition, note: string): Promise<boolean>;
+  /** the outcome is the legacy kind, a tenant disposition, or neither (the queue default applies) */
+  wrapup(
+    outcome: { disposition?: Disposition; dispositionId?: string },
+    note: string,
+  ): Promise<boolean>;
+  /** AM3: the results of this work's queue; null when the deployment has none */
+  dispositionChoices(interactionId: string): Promise<DispositionChoices | null>;
   /** gives the lease back when idle and stops; for sign-out and change of setup */
   close(): Promise<void>;
   tokenRefreshed(accessToken: string): void;
@@ -275,7 +282,11 @@ export function useWork(props: {
         () => true,
         () => false,
       ),
-    wrapup: async (disposition, note) => {
+    dispositionChoices: (interactionId) => {
+      if (!api.current) return Promise.resolve(null);
+      return api.current.dispositionChoices(interactionId);
+    },
+    wrapup: async (outcome, note) => {
       const interaction = snapshot?.interaction;
       if (!interaction || !api.current) return false;
       // one command id per call: a retry after a timeout is the same wrap-up, not a second one
@@ -286,7 +297,7 @@ export function useWork(props: {
         api.current!.wrapup({
           interactionId: interaction.id,
           policy: interaction.wrapupPolicy,
-          disposition,
+          ...outcome,
           note,
           commandId,
         }),

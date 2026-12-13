@@ -1878,3 +1878,41 @@ nav[data-collapsed='true'] .aw-device-dropped span {
   background: var(--dc-surface-sunken);
   cursor: default;
 }
+
+.aw-disposition-list {
+  display: grid;
+  gap: var(--dc-space-4);
+}
+
+.aw-disposition-list fieldset {
+  display: grid;
+  gap: var(--dc-space-2);
+  margin: 0;
+  padding: var(--dc-space-3) var(--dc-space-4);
+  border: 1px solid var(--dc-border-default);
+  border-radius: var(--dc-radius-md);
+}
+
+.aw-disposition-list legend {
+  padding: 0 var(--dc-space-2);
+  color: var(--dc-text-secondary);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.aw-disposition-list label {
+  display: flex;
+  align-items: center;
+  gap: var(--dc-space-3);
+  min-height: var(--dc-control-md);
+  cursor: pointer;
+}
+
+.aw-disposition-list input:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+}
+
+.aw-disposition-hint {
+  margin: 0;
+  color: var(--dc-text-secondary);
+}

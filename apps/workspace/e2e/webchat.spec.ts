@@ -75,7 +75,15 @@ function chat(id: string, label: string, patch: Record<string, unknown> = {}) {
 
 async function open(
   page: Page,
-  options: { line?: boolean; channel?: Record<string, unknown>; icon?: 'slow' } = {},
+  options: {
+    line?: boolean;
+    channel?: Record<string, unknown>;
+    icon?: 'slow';
+    /** AM3 the dispositions endpoint: absent = flag off (404) */
+    dispositions?: Record<string, unknown>;
+    /** answer the next save with DISPOSITION_NOT_OFFERED and use these choices afterwards */
+    notOfferedThen?: Record<string, unknown>;
+  } = {},
 ) {
   const messages = new Map<string, Message[]>([
     [
@@ -127,6 +135,7 @@ async function open(
           }),
         ],
     wrapups: [] as Record<string, unknown>[],
+    choiceReads: 0,
     iconReads,
   };
   const view = () =>
@@ -218,17 +227,40 @@ async function open(
     ]);
     return route.fulfill({ json: { interactionId: id, state: 'WRAPUP' } });
   });
+  let dispositions = options.dispositions;
+  await page.route('**/api/v1/workspace/agent/interactions/*/dispositions', (route) => {
+    server.choiceReads += 1;
+    return dispositions
+      ? route.fulfill({ json: dispositions })
+      : route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } });
+  });
+  let refuseNext = Boolean(options.notOfferedThen);
   await page.route('**/api/v1/workspace/agent/interactions/*/wrapup-v1', (route) => {
     const body = route.request().postDataJSON() as Record<string, string>;
     const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
     server.wrapups.push({ id, ...body });
+    if (refuseNext) {
+      refuseNext = false;
+      dispositions = options.notOfferedThen;
+      return route.fulfill({
+        status: 422,
+        json: { code: 'DISPOSITION_NOT_OFFERED', field: 'dispositionId' },
+      });
+    }
     server.chats = server.chats.filter((entry) => entry.interactionId !== id);
     return route.fulfill({
       json: {
         interactionId: id,
         policyVersion: 1,
         state: 'COMPLETED',
-        disposition: body.disposition,
+        disposition: body.disposition ?? 'CUSTOMER_ASSISTED',
+        ...(body.dispositionId
+          ? {
+              dispositionId: body.dispositionId,
+              dispositionCode: 'CODE',
+              dispositionName: { th: 'TH', en: 'Result name' },
+            }
+          : {}),
         note: body.note,
         recordedAt: new Date().toISOString(),
         recordedAtSource: 'SERVER_COMMIT',
@@ -476,4 +508,107 @@ test('incoming popup: one card at a time, and Alt+Shift+H hides it while typing'
   await expect(popup).toHaveCount(0);
   await expect(composer).toBeFocused();
   await expect(composer).toHaveValue('One moment');
+});
+
+const choiceList = (patch: Record<string, unknown> = {}) => ({
+  required: true,
+  defaultDispositionId: null,
+  dispositions: [
+    ['d1', 'SOLD', 'Sales', 'CUSTOMER_ASSISTED'],
+    ['d2', 'CALL_BACK', 'Sales', 'FOLLOW_UP_REQUIRED'],
+    ['d3', 'NO_ANSWER', 'Service', 'FOLLOW_UP_REQUIRED'],
+  ].map(([id, code, category, outcomeKind]) => ({
+    id,
+    code,
+    name: { th: `TH ${code}`, en: code },
+    category,
+    outcomeKind,
+  })),
+  ...patch,
+});
+
+async function endChat(page: Page) {
+  await page.getByRole('button', { name: th('workspace:chat.end') }).click();
+  await page.getByRole('button', { name: th('workspace:chat.end') }).click();
+  await page.getByRole('button', { name: th('workspace:chat.closed.goWrapup') }).click();
+  return page.getByRole('article', { name: th('workspace:chat.wrapup.title') });
+}
+
+test('AM3 chat close lists the queue results under their categories and saves the picked id', async ({
+  page,
+}) => {
+  const server = await open(page, { dispositions: choiceList() });
+  const wrapup = await endChat(page);
+  await expect(wrapup.getByRole('group', { name: th('workspace:wrapup.choose') })).toBeVisible();
+  await expect(wrapup.getByText('Sales', { exact: true })).toBeVisible();
+  await expect(wrapup.getByText('Service', { exact: true })).toBeVisible();
+  await expect(wrapup.getByRole('button', { name: th('workspace:wrapup.assisted') })).toHaveCount(
+    0,
+  );
+  await wrapup.getByLabel(th('workspace:wrapup.note')).fill('Called back');
+  await expect(wrapup.getByRole('button', { name: th('workspace:wrapup.submit') })).toBeDisabled();
+  await wrapup.getByRole('radio', { name: 'TH NO_ANSWER' }).check();
+  await wrapup.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(
+    page.getByText(th('workspace:chat.wrapup.saved', { visitor: visitor('A1B2') })),
+  ).toBeVisible();
+  expect(server.wrapups).toEqual([
+    expect.objectContaining({ id: ROOM, dispositionId: 'd3', note: 'Called back' }),
+  ]);
+  expect(server.wrapups[0]).not.toHaveProperty('disposition');
+});
+
+test('AM3 chat close without the dispositions endpoint keeps the two fixed results and the old body', async ({
+  page,
+}) => {
+  const server = await open(page);
+  const wrapup = await endChat(page);
+  await wrapup.getByRole('button', { name: th('workspace:wrapup.followUp') }).click();
+  await wrapup.getByLabel(th('workspace:wrapup.note')).fill('later');
+  await wrapup.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(
+    page.getByText(th('workspace:chat.wrapup.saved', { visitor: visitor('A1B2') })),
+  ).toBeVisible();
+  expect(server.wrapups[0]).toMatchObject({ disposition: 'FOLLOW_UP_REQUIRED' });
+  expect(server.wrapups[0]).not.toHaveProperty('dispositionId');
+});
+
+test('AM3 an optional queue with a default is preselected and saved without choosing', async ({
+  page,
+}) => {
+  const server = await open(page, {
+    dispositions: choiceList({ required: false, defaultDispositionId: 'd2' }),
+  });
+  const wrapup = await endChat(page);
+  await expect(wrapup.getByRole('radio', { name: 'TH CALL_BACK' })).toBeChecked();
+  await expect(
+    wrapup.getByText(th('workspace:wrapup.dispositionDefault', { name: 'TH CALL_BACK' })),
+  ).toBeVisible();
+  await wrapup.getByLabel(th('workspace:wrapup.note')).fill('ok');
+  await wrapup.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(
+    page.getByText(th('workspace:chat.wrapup.saved', { visitor: visitor('A1B2') })),
+  ).toBeVisible();
+  expect(server.wrapups[0]).not.toHaveProperty('dispositionId');
+  expect(server.wrapups[0]).not.toHaveProperty('disposition');
+});
+
+test('AM3 a result disabled meanwhile reloads the list and asks again', async ({ page }) => {
+  const server = await open(page, {
+    dispositions: choiceList(),
+    notOfferedThen: choiceList({ dispositions: choiceList().dispositions.slice(0, 1) }),
+  });
+  const wrapup = await endChat(page);
+  await wrapup.getByLabel(th('workspace:wrapup.note')).fill('x');
+  await wrapup.getByRole('radio', { name: 'TH CALL_BACK' }).check();
+  await wrapup.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(wrapup.getByText(th('workspace:dispositionNotOffered'))).toBeVisible();
+  await expect(wrapup.getByRole('radio')).toHaveCount(1);
+  await expect(wrapup.getByLabel(th('workspace:wrapup.note'))).toHaveValue('x');
+  await wrapup.getByRole('radio', { name: 'TH SOLD' }).check();
+  await wrapup.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(
+    page.getByText(th('workspace:chat.wrapup.saved', { visitor: visitor('A1B2') })),
+  ).toBeVisible();
+  expect(server.wrapups.map((entry) => entry.dispositionId)).toEqual(['d2', 'd1']);
 });

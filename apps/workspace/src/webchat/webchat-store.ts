@@ -1,4 +1,10 @@
-import { AgentApiError, type WrapupIntentV1, type WrapupResultV1 } from '../agent-api.js';
+import {
+  AgentApiError,
+  type DispositionChoices,
+  type WrapupIntentV1,
+  type WrapupResultV1,
+} from '../agent-api.js';
+import { choiceForSubmit } from '../wrapup-choice.js';
 import type { WebchatApi, WebchatChannel, WebchatChat, WebchatMessage } from './webchat-api.js';
 
 /**
@@ -21,10 +27,17 @@ export type WrapupDisposition = 'CUSTOMER_ASSISTED' | 'FOLLOW_UP_REQUIRED';
 
 export interface RoomWrapup {
   disposition?: WrapupDisposition;
+  /** AM3 the tenant disposition picked, when the queue offers choices */
+  dispositionId?: string;
+  /** AM3 `legacy` = no choices (flag off or the request failed): the two fixed outcomes */
+  choices?: { status: 'loading' | 'legacy' } | { status: 'ready'; choices: DispositionChoices };
   note: string;
   pending: boolean;
-  /** `failed` = the server refused it; `unknown` = no answer, so it may or may not have been saved */
-  error?: 'failed' | 'unknown';
+  /**
+   * `failed` = the server refused it; `unknown` = no answer, so it may or may not have been saved;
+   * `notOffered` = the chosen disposition is no longer offered, the list was reloaded
+   */
+  error?: 'failed' | 'unknown' | 'notOffered';
   /** kept across retries so a repeated save is the same command */
   commandId?: string;
 }
@@ -67,6 +80,8 @@ export interface WebchatState {
 export interface WebchatStoreDeps {
   api: WebchatApi;
   submitWrapup: (intent: WrapupIntentV1) => Promise<WrapupResultV1>;
+  /** AM3 the choices for an ended chat; null when the deployment has none */
+  loadDispositions?: (interactionId: string) => Promise<DispositionChoices | null>;
   newId: () => string;
   now: () => Date;
   /** whether the Agent is looking at this page; unseen messages stay unread otherwise */
@@ -466,7 +481,27 @@ export class WebchatStore {
     await this.refresh();
   }
 
-  setWrapup(interactionId: string, patch: Pick<Partial<RoomWrapup>, 'disposition' | 'note'>) {
+  /** Loads the choices of an ended chat once; failures and a missing endpoint mean the fixed outcomes */
+  async loadChoices(interactionId: string, force = false): Promise<void> {
+    const room = this.room(interactionId);
+    if (!room || (room.wrapup.choices && !force)) return;
+    const load = this.deps.loadDispositions;
+    const set = (choices: NonNullable<RoomWrapup['choices']>) =>
+      this.patchRoom(interactionId, (current) => ({ wrapup: { ...current.wrapup, choices } }));
+    if (!load) return set({ status: 'legacy' });
+    set({ status: 'loading' });
+    try {
+      const choices = await load(interactionId);
+      set(choices ? { status: 'ready', choices } : { status: 'legacy' });
+    } catch {
+      set({ status: 'legacy' });
+    }
+  }
+
+  setWrapup(
+    interactionId: string,
+    patch: Pick<Partial<RoomWrapup>, 'disposition' | 'dispositionId' | 'note'>,
+  ) {
     this.patchRoom(interactionId, (room) =>
       // while the result of a save is unknown the form is locked: a retry must be the same command
       room.wrapup.pending || room.wrapup.error === 'unknown'
@@ -483,15 +518,22 @@ export class WebchatStore {
       !room ||
       room.chat.state !== 'WRAPUP' ||
       room.wrapup.pending ||
-      !room.wrapup.disposition ||
+      room.wrapup.choices?.status === 'loading' ||
       [...note].length < 1 ||
       [...note].length > WEBCHAT_MAX_LENGTH
     )
       return null;
+    const outcome =
+      room.wrapup.choices?.status === 'ready'
+        ? choiceForSubmit(room.wrapup.choices.choices, room.wrapup.dispositionId)
+        : room.wrapup.disposition
+          ? { disposition: room.wrapup.disposition }
+          : null;
+    if (!outcome) return null;
     const commandId = room.wrapup.commandId ?? this.deps.newId();
     const intent: WrapupIntentV1 = {
       interactionId,
-      disposition: room.wrapup.disposition,
+      ...outcome,
       note,
       commandId,
     };
@@ -504,14 +546,17 @@ export class WebchatStore {
     } catch (error) {
       // an answer from the server is final for this command; silence may still mean it was saved
       const refused = error instanceof AgentApiError && error.status >= 400 && error.status < 500;
+      const notOffered = error instanceof AgentApiError && error.code === 'DISPOSITION_NOT_OFFERED';
       this.patchRoom(interactionId, (current) => ({
         wrapup: {
           ...current.wrapup,
           pending: false,
-          error: refused ? 'failed' : 'unknown',
+          error: notOffered ? 'notOffered' : refused ? 'failed' : 'unknown',
           commandId: refused ? undefined : commandId,
+          ...(notOffered ? { dispositionId: undefined } : {}),
         },
       }));
+      if (notOffered) void this.loadChoices(interactionId, true);
       if (refused) void this.refresh();
       return null;
     }
