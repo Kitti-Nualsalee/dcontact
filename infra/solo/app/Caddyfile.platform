@@ -1,0 +1,44 @@
+# #1194: Platform Console on the app VM of UAT Solo (compose profile platform). TLS ends at nginx on the voice VM
+# (https://SOLO_CONSOLE_HOST:8443), which forwards here over HTTP; only the voice VM IP is accepted
+{
+	admin off
+	persist_config off
+	auto_https off
+	servers {
+		trusted_proxies static {$SOLO_VOICE_IP}/32
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+:8081 {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+		-Server
+	}
+	route {
+		@notEdge not remote_ip {$SOLO_VOICE_IP}/32
+		respond @notEdge 403
+
+		@private path /auth /auth/* /mail /mail/* /metrics /metrics/* /health /health/*
+		respond @private 404
+
+		handle /api/* {
+			reverse_proxy platform-api:3010
+		}
+		# hashed assets are cached long; index.html and SPA routes revalidate every time (#901)
+		handle /assets/* {
+			root * /srv/platform-console
+			@hashedAsset file
+			header @hashedAsset Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+		handle {
+			header Cache-Control "no-cache"
+			root * /srv/platform-console
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
