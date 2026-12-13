@@ -382,6 +382,197 @@ export interface CatalogEntry {
   name: string;
 }
 
+// ───────────────────────── #1222 W4 forecasting ─────────────────────────
+
+export const FORECAST_CHANNELS = [
+  'VOICE',
+  'WEBCHAT',
+  'LINE',
+  'FACEBOOK',
+  'WHATSAPP',
+  'EMAIL',
+] as const;
+export type ForecastChannel = (typeof FORECAST_CHANNELS)[number];
+export type ForecastStatus = 'DRAFT' | 'RUNNING' | 'READY' | 'IN_USE' | 'ARCHIVED' | 'FAILED';
+export type ForecastIntervalSource = 'MODEL' | 'MANUAL' | 'IMPORT';
+
+export interface StaffingTargets {
+  slTargetPct: number;
+  slThresholdSec: number;
+  maxOccupancyPct: number;
+  shrinkagePct: number;
+  chatConcurrency: number;
+  chatSlowdownPct: number;
+  deferrableSlaHours: number;
+}
+
+export interface ForecastProfile extends Omit<StaffingTargets, 'chatConcurrency'> {
+  id: string;
+  name: string;
+  /** null = the planning group's chat concurrency */
+  chatConcurrency: number | null;
+  version: number;
+}
+
+export type ForecastProfileInput = Partial<Omit<ForecastProfile, 'id' | 'version'>> & {
+  name: string;
+};
+
+export interface SpecialDay {
+  id: string;
+  /** null = every planning group */
+  groupId: string | null;
+  dateLocal: string;
+  name: string;
+  volumeFactor: number;
+  ahtFactor: number;
+  excludeFromHistory: boolean;
+  version: number;
+}
+
+export interface SpecialDayInput {
+  groupId: string | null;
+  dateLocal: string;
+  name: string;
+  volumeFactor?: number;
+  ahtFactor?: number;
+  excludeFromHistory?: boolean;
+}
+
+export interface HistoryImport {
+  id: string;
+  groupId: string;
+  createdAt: string;
+  status: 'COMPLETED' | 'REJECTED';
+  rowCount: number;
+  acceptedCount: number;
+  skippedCount: number;
+  errorCount: number;
+  errors: { line: number; field: string; code: string }[];
+  firstInterval: string | null;
+  lastInterval: string | null;
+}
+
+export interface Forecast extends StaffingTargets {
+  id: string;
+  groupId: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  weeks: number;
+  channels: ForecastChannel[];
+  historyWeeks: number;
+  historyDays: number;
+  status: ForecastStatus;
+  profileId: string | null;
+  lastRunAt: string | null;
+  version: number;
+}
+
+export interface ForecastInterval {
+  channel: ForecastChannel;
+  intervalStart: string;
+  dateLocal: string;
+  /** wall clock of the group's site, minutes from midnight */
+  minuteLocal: number;
+  volume: number;
+  ahtSec: number;
+  source: ForecastIntervalSource;
+  modelVolume: number | null;
+  modelAhtSec: number | null;
+}
+
+export interface StaffingRequirement {
+  channel: ForecastChannel;
+  intervalStart: string;
+  workloadErlangs: number;
+  onFloor: number;
+  scheduled: number;
+  expectedSlPct: number | null;
+  expectedAsaSec: number | null;
+  occupancyPct: number | null;
+}
+
+export interface ForecastDetail {
+  forecast: Forecast;
+  timezone: string;
+  intervals: ForecastInterval[];
+  requirements: StaffingRequirement[];
+  accuracy: {
+    byDay: {
+      dateLocal: string;
+      channel: ForecastChannel;
+      actual: number;
+      forecast: number;
+      wapePct: number | null;
+    }[];
+    byChannel: {
+      channel: ForecastChannel;
+      actual: number;
+      forecast: number;
+      wapePct: number | null;
+    }[];
+  };
+}
+
+export interface ForecastInput extends Partial<StaffingTargets> {
+  groupId: string;
+  name: string;
+  startDate: string;
+  weeks: number;
+  channels: ForecastChannel[];
+  historyWeeks?: number;
+  profileId?: string | null;
+}
+
+export interface BulkSelectionInput {
+  channels?: ForecastChannel[];
+  fromDate: string;
+  toDate: string;
+  fromMinute: number;
+  toMinute: number;
+  /** 0 = Sunday; empty = every weekday */
+  weekdays: number[];
+}
+
+export type BulkEditInput =
+  | { kind: 'SCALE'; volumePct?: number; ahtPct?: number; selection: BulkSelectionInput }
+  | { kind: 'SET'; volume?: number; ahtSec?: number; selection: BulkSelectionInput }
+  | { kind: 'RESET'; selection: BulkSelectionInput };
+
+export interface IntervalEdit {
+  channel: ForecastChannel;
+  intervalStart: string;
+  volume?: number;
+  ahtSec?: number;
+}
+
+export interface ScheduleStaffingInterval {
+  intervalStart: string;
+  minuteLocal: number;
+  required: number;
+  planned: number;
+}
+
+export interface ScheduleStaffingDay {
+  dateLocal: string;
+  requiredPeak: number;
+  requiredIntervals: number;
+  shortIntervals: number;
+  coveragePct: number | null;
+  minNet: number | null;
+  projectedSlPct: number | null;
+  intervals: ScheduleStaffingInterval[];
+}
+
+export interface ScheduleStaffing {
+  scheduleId: string;
+  timezone: string;
+  forecasts: { id: string; name: string; groupId: string }[];
+  groupsWithoutForecast: { id: string; name: string }[];
+  days: ScheduleStaffingDay[];
+}
+
 export class WfmApiError extends Error {
   constructor(
     readonly status: number,
@@ -494,6 +685,43 @@ export interface WfmApi {
     exceptionId: string,
     input: { status: ExceptionStatus; reason?: string },
   ): Promise<ExceptionView>;
+  forecastProfiles(): Promise<{ items: ForecastProfile[] }>;
+  createForecastProfile(input: ForecastProfileInput): Promise<ForecastProfile>;
+  updateForecastProfile(
+    id: string,
+    input: Partial<ForecastProfileInput> & { expectedVersion: number },
+  ): Promise<ForecastProfile>;
+  specialDays(groupId?: string): Promise<{ items: SpecialDay[] }>;
+  createSpecialDay(input: SpecialDayInput): Promise<SpecialDay>;
+  updateSpecialDay(
+    id: string,
+    input: Partial<Omit<SpecialDayInput, 'groupId' | 'dateLocal'>> & { expectedVersion: number },
+  ): Promise<SpecialDay>;
+  deleteSpecialDay(id: string, expectedVersion: number): Promise<{ id: string }>;
+  historyImports(groupId: string): Promise<{ items: HistoryImport[] }>;
+  /** the file goes as text/csv; the server keeps a record even when it refuses the file */
+  importHistory(groupId: string, file: Blob): Promise<HistoryImport>;
+  forecasts(groupId?: string): Promise<{ items: Forecast[] }>;
+  createForecast(input: ForecastInput): Promise<ForecastDetail>;
+  forecast(id: string): Promise<ForecastDetail>;
+  updateForecast(
+    id: string,
+    input: Partial<StaffingTargets> & { name?: string; expectedVersion: number },
+  ): Promise<ForecastDetail>;
+  rerunForecast(id: string, expectedVersion: number): Promise<ForecastDetail>;
+  editForecastIntervals(
+    id: string,
+    input: { expectedVersion: number; changes: IntervalEdit[] },
+  ): Promise<ForecastDetail>;
+  bulkEditForecast(
+    id: string,
+    input: BulkEditInput & { expectedVersion: number },
+  ): Promise<ForecastDetail>;
+  setForecastStatus(
+    id: string,
+    input: { expectedVersion: number; status: 'READY' | 'IN_USE' | 'ARCHIVED' },
+  ): Promise<Forecast>;
+  scheduleStaffing(scheduleId: string): Promise<ScheduleStaffing>;
 }
 
 export function createWfmApi(options: {
@@ -503,7 +731,7 @@ export function createWfmApi(options: {
   const root = `${options.baseUrl.replace(/\/$/, '')}/api/v1/wfm`;
   const catalogRoot = `${options.baseUrl.replace(/\/$/, '')}/api/v1/tenant-voice`;
   async function call<T>(
-    method: 'GET' | 'POST' | 'PUT' | 'PATCH',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
     base: string = root,
@@ -519,6 +747,9 @@ export function createWfmApi(options: {
       },
       ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
     });
+    return read<T>(response);
+  }
+  async function read<T>(response: Response): Promise<T> {
     if (!response.ok) {
       const failure = (await response.json().catch(() => undefined)) as
         { code?: unknown; field?: unknown; violations?: unknown } | undefined;
@@ -613,5 +844,40 @@ export function createWfmApi(options: {
     createException: (input) => call('POST', '/rta/exceptions', input),
     decideException: (exceptionId, input) =>
       call('POST', `/rta/exceptions/${id(exceptionId)}/decide`, input),
+    forecastProfiles: () => call('GET', '/forecast-profiles'),
+    createForecastProfile: (input) => call('POST', '/forecast-profiles', input),
+    updateForecastProfile: (profileId, input) =>
+      call('PATCH', `/forecast-profiles/${id(profileId)}`, input),
+    specialDays: (groupId) =>
+      call('GET', `/special-days${groupId ? `?groupId=${id(groupId)}` : ''}`),
+    createSpecialDay: (input) => call('POST', '/special-days', input),
+    updateSpecialDay: (dayId, input) => call('PATCH', `/special-days/${id(dayId)}`, input),
+    deleteSpecialDay: (dayId, expectedVersion) =>
+      call('DELETE', `/special-days/${id(dayId)}`, { expectedVersion }),
+    historyImports: (groupId) => call('GET', `/history-imports?groupId=${id(groupId)}`),
+    importHistory: async (groupId, file) => {
+      const token = options.accessToken();
+      if (!token) throw new WfmApiError(401);
+      const response = await fetch(`${root}/history-imports?groupId=${id(groupId)}`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'text/csv' },
+        body: file,
+      });
+      return read<HistoryImport>(response);
+    },
+    forecasts: (groupId) => call('GET', `/forecasts${groupId ? `?groupId=${id(groupId)}` : ''}`),
+    createForecast: (input) => call('POST', '/forecasts', input),
+    forecast: (forecastId) => call('GET', `/forecasts/${id(forecastId)}`),
+    updateForecast: (forecastId, input) => call('PATCH', `/forecasts/${id(forecastId)}`, input),
+    rerunForecast: (forecastId, expectedVersion) =>
+      call('POST', `/forecasts/${id(forecastId)}/run`, { expectedVersion }),
+    editForecastIntervals: (forecastId, input) =>
+      call('POST', `/forecasts/${id(forecastId)}/intervals`, input),
+    bulkEditForecast: (forecastId, input) =>
+      call('POST', `/forecasts/${id(forecastId)}/bulk-edit`, input),
+    setForecastStatus: (forecastId, input) =>
+      call('POST', `/forecasts/${id(forecastId)}/status`, input),
+    scheduleStaffing: (scheduleId) => call('GET', `/schedules/${id(scheduleId)}/staffing`),
   };
 }

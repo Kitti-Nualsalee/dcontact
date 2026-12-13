@@ -46,6 +46,7 @@ import { WfmSchedulesPage } from './wfm/wfm-schedules.js';
 import { WfmSetupPage } from './wfm/wfm-setup.js';
 import { WfmAdherencePage, WfmTimeOffPage } from '@d-contact/agent-pages/wfm';
 import { WfmRtaPage } from './wfm/wfm-rta.js';
+import { WfmForecastsPage } from './wfm/wfm-forecasts.js';
 import { createOutboundApi } from '@d-contact/agent-pages/outbound/model';
 import { OutboundPreviewPage } from '@d-contact/agent-pages/outbound';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
@@ -666,6 +667,7 @@ export const WFM_APPS = [
   'wfm-time-off',
   'wfm-adherence',
   'wfm-rta',
+  'wfm-forecasts',
   'wfm-setup',
 ] as const;
 export type WfmApp = (typeof WFM_APPS)[number];
@@ -726,7 +728,9 @@ export function WfmSurface({
           ? WfmAdherencePage
           : app === 'wfm-rta'
             ? WfmRtaPage
-            : WfmSetupPage;
+            : app === 'wfm-forecasts'
+              ? WfmForecastsPage
+              : WfmSetupPage;
   return (
     <ConsoleShell
       key={identityKey}
