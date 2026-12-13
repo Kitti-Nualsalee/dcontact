@@ -212,6 +212,50 @@ test('a timezone with daylight saving keeps local times across the clock change'
   });
 });
 
+test('the next change is right on the days the clock changes', () => {
+  // the clocks jump 02:00 → 03:00 on Sunday 2026-03-08: Sunday's window opens at the jump
+  const early = {
+    timezone: 'America/New_York',
+    weekly: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, open: '02:00', close: '08:00' })),
+  };
+  assert.deepEqual(businessHoursOpenState(early, new Date('2026-03-07T20:00:00Z')), {
+    open: false,
+    changesAt: new Date('2026-03-08T07:00:00Z'),
+  });
+  // the clocks go back 02:00 → 01:00 on Sunday 2026-10-25: 01:45 first happens at 00:45 UTC
+  const london = {
+    timezone: 'Europe/London',
+    weekly: [
+      { day: 0, open: '01:45', close: '07:15' },
+      { day: 1, open: '12:45', close: '24:00' },
+    ],
+  };
+  assert.deepEqual(businessHoursOpenState(london, new Date('2026-10-24T03:41:00Z')), {
+    open: false,
+    changesAt: new Date('2026-10-25T00:45:00Z'),
+  });
+});
+
+test('the next change stays quick at the limits', () => {
+  // 200 closures with times, none of them near: every day still has to be looked at
+  const closures = Array.from({ length: 200 }, (_, index) => ({
+    startDate: `2030-01-${String((index % 28) + 1).padStart(2, '0')}`,
+    endDate: `2030-01-${String((index % 28) + 1).padStart(2, '0')}`,
+    startTime: `${String(index % 24).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}`,
+    endTime: '24:00',
+  }));
+  const always = {
+    timezone: 'Asia/Bangkok',
+    weekly: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, open: '00:00', close: '24:00' })),
+    closures,
+  };
+  const started = performance.now();
+  for (let run = 0; run < 50; run += 1)
+    assert.equal(businessHoursOpenState(always, bangkok('2026-12-14T10:00:00')).changesAt, null);
+  // 50 schedules on one page; the old way took seconds per schedule
+  assert.ok(performance.now() - started < 2000);
+});
+
 test('the next change skips closed days and reports nothing when it never changes', () => {
   // Monday morning before opening
   assert.deepEqual(businessHoursOpenState(office, bangkok('2026-12-14T08:15:30')), {

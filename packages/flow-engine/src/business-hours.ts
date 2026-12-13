@@ -63,6 +63,8 @@ function minutes(time: string): number {
 
 // one formatter per timezone: building one costs far more than using it
 const FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+/** `Asia/Bangkok` and `asia/bangkok` are the same zone under two keys, so the cache has a ceiling */
+const FORMATTERS_MAX = 128;
 
 function formatter(timezone: string): Intl.DateTimeFormat {
   let found = FORMATTERS.get(timezone);
@@ -77,6 +79,7 @@ function formatter(timezone: string): Intl.DateTimeFormat {
       minute: '2-digit',
       hourCycle: 'h23',
     });
+    if (FORMATTERS.size >= FORMATTERS_MAX) FORMATTERS.clear();
     FORMATTERS.set(timezone, found);
   }
   return found;
@@ -213,35 +216,125 @@ function localTime(at: Date, timezone: string): LocalTime {
   };
 }
 
-/** A whole business day closed by a holiday or by a closure without times. */
-function isClosedDay(schedule: BusinessHoursSchedule, date: string): boolean {
-  if (schedule.holidays?.includes(date)) return true;
+/** A date range to compare as text: whole dates, or `MM-DD` when it recurs yearly. */
+interface PreparedRange {
+  readonly yearly: boolean;
+  readonly from: string;
+  readonly to: string;
+}
+
+/** The schedule with everything that does not depend on the moment worked out once. */
+interface Prepared {
+  readonly timezone: string;
+  readonly windows: readonly {
+    readonly day: number;
+    readonly open: number;
+    readonly close: number;
+    readonly overnight: boolean;
+  }[];
+  readonly holidays: ReadonlySet<string>;
+  /** closures without times: `from` and `to` are dates */
+  readonly closedDays: readonly PreparedRange[];
+  /** closures with times: `from` and `to` are `date HH:mm` */
+  readonly closedTimes: readonly PreparedRange[];
+  /** local minutes at which a closure with times starts or ends, by date (or `MM-DD` when yearly) */
+  readonly closureEdges: ReadonlyMap<string, readonly number[]>;
+}
+
+function prepare(schedule: BusinessHoursSchedule): Prepared {
+  const closedDays: PreparedRange[] = [];
+  const closedTimes: PreparedRange[] = [];
+  const closureEdges = new Map<string, number[]>();
+  const edge = (day: string, time: string) => {
+    // 24:00 is midnight of the next day, which every day checks anyway
+    if (time !== '24:00') closureEdges.set(day, [...(closureEdges.get(day) ?? []), minutes(time)]);
+  };
   for (const closure of schedule.closures ?? []) {
-    if (closure.startTime !== undefined) continue;
-    if (!closure.recursYearly) {
-      if (date >= closure.startDate && date <= closure.endDate) return true;
+    const yearly = closure.recursYearly === true;
+    const from = yearly ? closure.startDate.slice(5) : closure.startDate;
+    const to = yearly ? closure.endDate.slice(5) : closure.endDate;
+    if (closure.startTime === undefined || closure.endTime === undefined) {
+      closedDays.push({ yearly, from, to });
       continue;
     }
-    const day = date.slice(5);
-    const from = closure.startDate.slice(5);
-    const to = closure.endDate.slice(5);
+    closedTimes.push({
+      yearly,
+      from: `${from} ${closure.startTime}`,
+      to: `${to} ${closure.endTime}`,
+    });
+    edge(from, closure.startTime);
+    edge(to, closure.endTime);
+  }
+  return {
+    timezone: schedule.timezone,
+    windows: schedule.weekly.map((window) => {
+      const open = minutes(window.open);
+      const close = window.close === '24:00' ? MINUTES_PER_DAY : minutes(window.close);
+      return { day: window.day, open, close, overnight: close <= open };
+    }),
+    holidays: new Set(schedule.holidays ?? []),
+    closedDays,
+    closedTimes,
+    closureEdges,
+  };
+}
+
+/** A whole business day closed by a holiday or by a closure without times. */
+function isClosedDay(plan: Prepared, date: string): boolean {
+  if (plan.holidays.has(date)) return true;
+  const day = date.slice(5);
+  for (const closure of plan.closedDays) {
+    if (!closure.yearly) {
+      if (date >= closure.from && date <= closure.to) return true;
+      continue;
+    }
     // a yearly closure that starts late in the year may run into January
-    if (from <= to ? day >= from && day <= to : day >= from || day <= to) return true;
+    if (
+      closure.from <= closure.to
+        ? day >= closure.from && day <= closure.to
+        : day >= closure.from || day <= closure.to
+    )
+      return true;
   }
   return false;
 }
 
 /** Inside the local interval of a closure that has times. */
-function isInTimedClosure(schedule: BusinessHoursSchedule, local: LocalTime): boolean {
+function isInTimedClosure(plan: Prepared, local: LocalTime): boolean {
+  if (plan.closedTimes.length === 0) return false;
   const time = `${String(Math.floor(local.minute / 60)).padStart(2, '0')}:${String(local.minute % 60).padStart(2, '0')}`;
-  for (const closure of schedule.closures ?? []) {
-    if (closure.startTime === undefined || closure.endTime === undefined) continue;
-    const yearly = closure.recursYearly === true;
-    const key = (date: string, at: string) => `${yearly ? date.slice(5) : date} ${at}`;
-    const now = key(local.date, time);
-    const from = key(closure.startDate, closure.startTime);
-    const to = key(closure.endDate, closure.endTime);
-    if (from < to ? now >= from && now < to : yearly && (now >= from || now < to)) return true;
+  const dated = `${local.date} ${time}`;
+  const everyYear = `${local.date.slice(5)} ${time}`;
+  for (const closure of plan.closedTimes) {
+    const now = closure.yearly ? everyYear : dated;
+    if (
+      closure.from < closure.to
+        ? now >= closure.from && now < closure.to
+        : closure.yearly && (now >= closure.from || now < closure.to)
+    )
+      return true;
+  }
+  return false;
+}
+
+function isOpenAt(plan: Prepared, local: LocalTime): boolean {
+  if (isInTimedClosure(plan, local)) return false;
+  const yesterday = (local.weekday + 6) % 7;
+  let todayClosed: boolean | undefined;
+  let yesterdayClosed: boolean | undefined;
+  for (const window of plan.windows) {
+    if (
+      window.day === local.weekday &&
+      local.minute >= window.open &&
+      (window.overnight || local.minute < window.close)
+    ) {
+      todayClosed ??= isClosedDay(plan, local.date);
+      if (!todayClosed) return true;
+    }
+    if (window.overnight && window.day === yesterday && local.minute < window.close) {
+      yesterdayClosed ??= isClosedDay(plan, local.previousDate);
+      if (!yesterdayClosed) return true;
+    }
   }
   return false;
 }
@@ -251,29 +344,7 @@ function isInTimedClosure(schedule: BusinessHoursSchedule, local: LocalTime): bo
  * day it opens, so a holiday closes the part of that window after midnight as well.
  */
 export function isWithinBusinessHours(schedule: BusinessHoursSchedule, at: Date): boolean {
-  const local = localTime(at, schedule.timezone);
-  if (isInTimedClosure(schedule, local)) return false;
-  const yesterday = (local.weekday + 6) % 7;
-  let todayClosed: boolean | undefined;
-  let yesterdayClosed: boolean | undefined;
-  for (const window of schedule.weekly) {
-    const open = minutes(window.open);
-    const close = window.close === '24:00' ? MINUTES_PER_DAY : minutes(window.close);
-    const overnight = close <= open;
-    if (
-      window.day === local.weekday &&
-      local.minute >= open &&
-      (overnight || local.minute < close)
-    ) {
-      todayClosed ??= isClosedDay(schedule, local.date);
-      if (!todayClosed) return true;
-    }
-    if (overnight && window.day === yesterday && local.minute < close) {
-      yesterdayClosed ??= isClosedDay(schedule, local.previousDate);
-      if (!yesterdayClosed) return true;
-    }
-  }
-  return false;
+  return isOpenAt(prepare(schedule), localTime(at, schedule.timezone));
 }
 
 /** Minutes the zone's clock is ahead of UTC at that moment. */
@@ -283,63 +354,93 @@ function offsetMinutes(utcMinute: number, timezone: string): number {
   return Date.UTC(y!, m! - 1, d!, 0, local.minute) / MINUTE_MS - utcMinute;
 }
 
-/** The UTC minute at which the zone's clock shows that date and time; inside a skipped hour, a moment next to it. */
-function zonedMinute(date: string, minute: number, timezone: string): number {
-  const [y, m, d] = date.split('-').map(Number);
-  const wall = Date.UTC(y!, m! - 1, d!, 0, minute) / MINUTE_MS;
-  let guess = wall;
-  for (let pass = 0; pass < 2; pass += 1) guess = wall - offsetMinutes(guess, timezone);
-  return guess;
+/** The local minutes of that date at which the answer can change: midnight, window edges, closure edges. */
+function edgesOn(plan: Prepared, date: string, weekday: number): number[] {
+  const edges = new Set<number>([0]);
+  const yesterday = (weekday + 6) % 7;
+  for (const window of plan.windows) {
+    if (window.day === weekday) {
+      edges.add(window.open);
+      if (!window.overnight && window.close < MINUTES_PER_DAY) edges.add(window.close);
+    }
+    if (window.overnight && window.day === yesterday) edges.add(window.close);
+  }
+  for (const minute of plan.closureEdges.get(date) ?? []) edges.add(minute);
+  for (const minute of plan.closureEdges.get(date.slice(5)) ?? []) edges.add(minute);
+  return [...edges].sort((a, b) => a - b);
 }
 
 /**
  * Whether the schedule is open at `at` and the next moment that answer changes, for showing
  * "open until 18:00" or "opens Monday 09:00". Looks `horizonDays` ahead.
+ *
+ * The answer can only change at midnight, at a window edge, at the start or end of a closure with times,
+ * or when the zone's clock changes, so only those moments are checked.
  */
 export function businessHoursOpenState(
   schedule: BusinessHoursSchedule,
   at: Date,
   horizonDays = 60,
 ): BusinessHoursOpenState {
-  const open = isWithinBusinessHours(schedule, at);
-  if (schedule.weekly.length === 0) return { open, changesAt: null };
-  // the answer can only change at a window edge, a closure edge or midnight
-  const edges = new Set<number>([0]);
-  const edge = (time: string) => edges.add(time === '24:00' ? 0 : minutes(time));
-  for (const window of schedule.weekly) {
-    edge(window.open);
-    edge(window.close);
-  }
-  for (const closure of schedule.closures ?? []) {
-    if (closure.startTime === undefined || closure.endTime === undefined) continue;
-    edge(closure.startTime);
-    edge(closure.endTime);
-  }
-  const stateAt = (minute: number) => isWithinBusinessHours(schedule, new Date(minute * MINUTE_MS));
-  // the last minute known to have the same answer as `at`
-  let known = Math.floor(at.getTime() / MINUTE_MS);
-  const today = localTime(at, schedule.timezone).date;
-  for (let day = 0; day <= horizonDays; day += 1) {
-    const date = addDays(today, day);
-    const candidates = [...edges]
-      .map((minute) => zonedMinute(date, minute, schedule.timezone))
-      .filter((minute) => minute > known)
-      .sort((a, b) => a - b);
-    for (const candidate of candidates) {
-      if (stateAt(candidate) === open) {
-        known = candidate;
-        continue;
+  const zone = schedule.timezone;
+  const plan = prepare(schedule);
+  const here = localTime(at, zone);
+  const open = isOpenAt(plan, here);
+  if (plan.windows.length === 0) return { open, changesAt: null };
+  const now = Math.floor(at.getTime() / MINUTE_MS);
+  const change = (minute: number) => ({ open, changesAt: new Date(minute * MINUTE_MS) });
+  // the zone's offset at each UTC midnight around the days that are looked at
+  const offsets = new Map<number, number>();
+  const offsetAt = (minute: number) => {
+    let found = offsets.get(minute);
+    if (found === undefined) {
+      found = offsetMinutes(minute, zone);
+      offsets.set(minute, found);
+    }
+    return found;
+  };
+  for (let index = 0; index <= horizonDays; index += 1) {
+    const date = addDays(here.date, index);
+    const [y, m, d] = date.split('-').map(Number);
+    const wall = Date.UTC(y!, m! - 1, d!) / MINUTE_MS;
+    const weekday = new Date(wall * MINUTE_MS).getUTCDay();
+    const edges = edgesOn(plan, date, weekday);
+    // every moment of the local day lies between these four UTC midnights, whatever the zone
+    const grid = [wall - MINUTES_PER_DAY, wall, wall + MINUTES_PER_DAY, wall + 2 * MINUTES_PER_DAY];
+    const around = new Set(grid.map(offsetAt));
+    if (around.size === 1) {
+      // no clock change near this day: the local time of each moment is known without asking the zone
+      const offset = offsetAt(wall);
+      const previousDate = addDays(date, -1);
+      for (const minute of edges) {
+        const moment = wall + minute - offset;
+        if (moment > now && isOpenAt(plan, { date, previousDate, weekday, minute }) !== open)
+          return change(moment);
       }
-      // the answer changed in (known, candidate]; a clock change can put it before the candidate
-      let before = known;
-      let after = candidate;
+      continue;
+    }
+    // a clock change nearby: a local time may happen twice or not at all, and the change itself is an edge
+    const moments = new Set<number>();
+    for (const minute of edges)
+      for (const offset of around) {
+        const moment = wall + minute - offset;
+        if (offsetMinutes(moment, zone) === offset) moments.add(moment);
+      }
+    for (let point = 0; point < grid.length - 1; point += 1) {
+      let before = grid[point]!;
+      let after = grid[point + 1]!;
+      if (offsetAt(before) === offsetAt(after)) continue;
+      const old = offsetAt(before);
       while (after - before > 1) {
         const middle = Math.floor((before + after) / 2);
-        if (stateAt(middle) === open) before = middle;
+        if (offsetMinutes(middle, zone) === old) before = middle;
         else after = middle;
       }
-      return { open, changesAt: new Date(after * MINUTE_MS) };
+      if (localTime(new Date(after * MINUTE_MS), zone).date === date) moments.add(after);
     }
+    for (const moment of [...moments].sort((a, b) => a - b))
+      if (moment > now && isOpenAt(plan, localTime(new Date(moment * MINUTE_MS), zone)) !== open)
+        return change(moment);
   }
   return { open, changesAt: null };
 }
