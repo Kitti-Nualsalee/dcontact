@@ -27,8 +27,6 @@ export type PlatformCapability = keyof typeof PLATFORM_CAPABILITIES;
 
 export interface VerifiedPlatformIdentity {
   subject: string;
-  /** #1194 Keycloak username, for audit entries people read; absent on tokens from before the mapper */
-  username?: string;
   sessionId: string;
   roles: PlatformRole[];
   capabilities: PlatformCapability[];
@@ -99,17 +97,5 @@ export function toVerifiedPlatformIdentity(
         roles.includes(role),
       ),
   );
-  const username =
-    typeof claims.preferred_username === 'string' &&
-    /^[A-Za-z0-9._@+-]{1,128}$/.test(claims.preferred_username)
-      ? claims.preferred_username
-      : undefined;
-  return {
-    subject: claims.sub,
-    ...(username ? { username } : {}),
-    sessionId: claims.sid,
-    roles,
-    capabilities,
-    expiresAt,
-  };
+  return { subject: claims.sub, sessionId: claims.sid, roles, capabilities, expiresAt };
 }

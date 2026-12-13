@@ -115,21 +115,6 @@ describe('toVerifiedPlatformIdentity — token matrix (#387 invariants)', () => 
     test(`rejected: ${name} → ${reason}`, () => assert.equal(rejection(claims), reason));
   }
 
-  test('#1194 username: a plain preferred_username is kept, anything else is dropped', () => {
-    const named = toVerifiedPlatformIdentity(
-      platformClaims('platform_operator', { preferred_username: 'trunk-operator' }),
-      TEST_NOW,
-    );
-    assert.equal(named.username, 'trunk-operator');
-    for (const value of ['has space', 'a'.repeat(129), 42, '']) {
-      const identity = toVerifiedPlatformIdentity(
-        platformClaims('platform_operator', { preferred_username: value }),
-        TEST_NOW,
-      );
-      assert.equal('username' in identity, false, `kept ${String(value)}`);
-    }
-  });
-
   test('an unknown role mixed with a real role is dropped and grants no extra capability', () => {
     const identity = toVerifiedPlatformIdentity(
       platformClaims('platform_auditor', {

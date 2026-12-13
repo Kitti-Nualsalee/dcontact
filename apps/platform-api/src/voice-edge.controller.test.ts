@@ -43,9 +43,6 @@ before(async () => {
   baseUrl = await app.getUrl();
   for (const role of ['platform_operator', 'platform_auditor'] as const)
     tokens[role] = await signer.sign(platformClaims(role));
-  tokens.named = await signer.sign(
-    platformClaims('platform_operator', { preferred_username: 'trunk-operator' }),
-  );
 });
 after(() => app.close());
 
@@ -86,14 +83,6 @@ test('an operator creates a trunk with the subject from the token as the actor',
   assert.equal(id, 'carrier-a');
   assert.equal((input as { provider: string }).provider, 'Carrier A');
   assert.equal(actor, 'sub-platform_operator');
-});
-
-test('the actor names the operator when the token carries a username, keeping the subject', async () => {
-  calls.length = 0;
-  const response = await call('named', 'POST', '/trunks', trunk);
-  assert.equal(response.status, 201);
-  const [, , , actor] = calls.find(([name]) => name === 'createTrunk')!;
-  assert.equal(actor, 'trunk-operator (sub-platform_operator)');
 });
 
 test('field errors come back together and nothing is written', async () => {

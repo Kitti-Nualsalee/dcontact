@@ -66,7 +66,7 @@ import {
   type VoiceEdgeTenant,
   type VoiceEdgeTenantRef,
   type VoiceEdgeTrunk,
-  actorName,
+  actorLabel,
 } from './voice-edge-model.js';
 
 type Editor =
@@ -77,6 +77,8 @@ type Editor =
 type Saved = (next: VoiceEdgeOverview, message: string) => void;
 /** someone else saved first: the page reloads and the operator opens the row again */
 const StaleContext = createContext<() => void>(() => {});
+/** a save that finishes after its editor was replaced still refreshes the tables, without closing the new editor */
+const RefreshContext = createContext<(next: VoiceEdgeOverview) => void>(() => {});
 /** an editor reports whether its draft differs from what it opened with */
 const DirtyContext = createContext<(dirty: boolean) => void>(() => {});
 
@@ -91,7 +93,16 @@ type Errors = Partial<Record<string, MessageKey>>;
 const tenantLabel = (tenant: VoiceEdgeTenantRef | null, fallback: string) =>
   tenant ? `${tenant.tenantName} (${tenant.tenantSlug})` : fallback;
 
-export function VoiceEdgePage({ api, canMutate }: { api: PlatformApi; canMutate: boolean }) {
+export function VoiceEdgePage({
+  api,
+  canMutate,
+  selfSubject,
+}: {
+  api: PlatformApi;
+  canMutate: boolean;
+  /** the signed-in operator, so the change list can say "you" */
+  selfSubject: string;
+}) {
   const { t } = usePlatformText();
   const [overview, setOverview] = useState<VoiceEdgeOverview | null>(null);
   const [loadError, setLoadError] = useState<ErrorEnvelope | null>(null);
@@ -206,7 +217,10 @@ export function VoiceEdgePage({ api, canMutate }: { api: PlatformApi; canMutate:
       <Dialog
         isOpen={!!pending}
         onOpenChange={(isOpen) => {
-          if (!isOpen) setPending(null);
+          if (isOpen) return;
+          setPending(null);
+          // keep editing: back to the editor that holds the draft, not the row button just pressed
+          requestAnimationFrame(() => document.getElementById('voice-edge-editor-title')?.focus());
         }}
         title={t('voiceEdge.discardTitle')}
         role="alertdialog"
@@ -234,42 +248,44 @@ export function VoiceEdgePage({ api, canMutate }: { api: PlatformApi; canMutate:
       </Dialog>
 
       <StaleContext.Provider value={stale}>
-        <DirtyContext.Provider value={reportDirty}>
-          {editor?.kind === 'tenant' ? (
-            <TenantEditor
-              key={editor.opener}
-              api={api}
-              overview={overview}
-              tenant={editor.tenant}
-              onSaved={saved}
-              onCancel={close}
-            />
-          ) : editor?.kind === 'trunk' ? (
-            <TrunkEditor
-              key={editor.opener}
-              api={api}
-              overview={overview}
-              trunk={editor.trunk}
-              onSaved={saved}
-              onCancel={close}
-            />
-          ) : editor?.kind === 'number' ? (
-            <NumberEditor
-              key={editor.opener}
-              api={api}
-              overview={overview}
-              number={editor.number}
-              onSaved={saved}
-              onCancel={close}
-            />
-          ) : null}
-        </DirtyContext.Provider>
+        <RefreshContext.Provider value={setOverview}>
+          <DirtyContext.Provider value={reportDirty}>
+            {editor?.kind === 'tenant' ? (
+              <TenantEditor
+                key={editor.opener}
+                api={api}
+                overview={overview}
+                tenant={editor.tenant}
+                onSaved={saved}
+                onCancel={close}
+              />
+            ) : editor?.kind === 'trunk' ? (
+              <TrunkEditor
+                key={editor.opener}
+                api={api}
+                overview={overview}
+                trunk={editor.trunk}
+                onSaved={saved}
+                onCancel={close}
+              />
+            ) : editor?.kind === 'number' ? (
+              <NumberEditor
+                key={editor.opener}
+                api={api}
+                overview={overview}
+                number={editor.number}
+                onSaved={saved}
+                onCancel={close}
+              />
+            ) : null}
+          </DirtyContext.Provider>
+        </RefreshContext.Provider>
       </StaleContext.Provider>
 
       <TenantTable overview={overview} canMutate={canMutate} onEdit={open} />
       <TrunkTable overview={overview} canMutate={canMutate} onEdit={open} />
       <NumberTable overview={overview} canMutate={canMutate} onEdit={open} />
-      <ChangeTable overview={overview} />
+      <ChangeTable overview={overview} selfSubject={selfSubject} />
     </PageHeading>
   );
 }
@@ -619,7 +635,13 @@ function TenantTable({
   );
 }
 
-function ChangeTable({ overview }: { overview: VoiceEdgeOverview }) {
+function ChangeTable({
+  overview,
+  selfSubject,
+}: {
+  overview: VoiceEdgeOverview;
+  selfSubject: string;
+}) {
   const { t, formatTime } = usePlatformText();
   return (
     <div className="card">
@@ -651,9 +673,16 @@ function ChangeTable({ overview }: { overview: VoiceEdgeOverview }) {
                   {change.changedFields.map((field) => changeFieldLabel(field, t)).join(', ')}
                 </Cell>
                 <Cell>
-                  <span className="truncate" title={change.actor}>
-                    {actorName(change.actor)}
-                  </span>
+                  {(() => {
+                    const actor = actorLabel(change.actor, selfSubject);
+                    return (
+                      <span className="truncate" title={change.actor} aria-label={change.actor}>
+                        {actor.self ? t('voiceEdge.changes.you') : null}
+                        {actor.self && actor.short ? ' ' : null}
+                        {actor.short ? <span className="code">{actor.short}</span> : null}
+                      </span>
+                    );
+                  })()}
                 </Cell>
                 <Cell>{change.reason}</Cell>
               </Row>
@@ -673,6 +702,15 @@ function useEditorSave<F extends string>(fieldIds: Record<F, string>) {
   const [saveError, setSaveError] = useState<ErrorEnvelope | null>(null);
   const [saving, setSaving] = useState(false);
   const onStale = useContext(StaleContext);
+  const refresh = useContext(RefreshContext);
+  const alive = useRef(true);
+  // set on every mount: StrictMode mounts, cleans up and mounts again
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const pendingFocus = useRef<Errors | null>(null);
   // fields are disabled while saving, so focus moves only after they are enabled again
   useEffect(() => {
@@ -696,8 +734,12 @@ function useEditorSave<F extends string>(fieldIds: Record<F, string>) {
     if (focusFirst(found)) return;
     setSaving(true);
     try {
-      onDone(await send());
+      const next = await send();
+      if (alive.current) onDone(next);
+      else refresh(next);
     } catch (caught) {
+      // the editor was replaced while saving: its errors and conflicts belong to nobody now
+      if (!alive.current) return;
       const envelope = asEnvelope(caught);
       if (
         envelope.code === 'REVISION_CONFLICT' ||

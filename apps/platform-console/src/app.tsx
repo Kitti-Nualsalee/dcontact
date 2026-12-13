@@ -176,7 +176,7 @@ export function PlatformConsoleApp({
               </PageHeading>
             )
           ) : route.name === 'voiceEdge' ? (
-            <VoiceEdgePage api={api} canMutate={mutate} />
+            <VoiceEdgePage api={api} canMutate={mutate} selfSubject={session.subject} />
           ) : route.name === 'outboundVoice' ? (
             <OutboundVoicePage
               key={route.tenantId}
