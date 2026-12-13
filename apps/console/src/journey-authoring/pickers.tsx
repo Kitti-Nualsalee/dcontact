@@ -37,6 +37,14 @@ const AuthoringOptionsContext = createContext<AuthoringOptionsValue>({
   retry: () => undefined,
 });
 
+function isAuthoringOptions(value: unknown): value is AuthoringOptions {
+  if (typeof value !== 'object' || value === null) return false;
+  const options = value as Record<string, unknown>;
+  return (['ownerTeams', 'targetTeams', 'caseTypes', 'routingPolicies'] as const).every((key) =>
+    Array.isArray(options[key]),
+  );
+}
+
 export function AuthoringOptionsProvider({
   api,
   children,
@@ -51,7 +59,11 @@ export function AuthoringOptionsProvider({
     setState({ status: 'loading' });
     api.authoringOptions().then(
       (options) => {
-        if (live) setState({ status: 'ready', options });
+        // a body without the four lists (older server, proxy page) is a failed load, not a crash
+        if (live)
+          setState(
+            isAuthoringOptions(options) ? { status: 'ready', options } : { status: 'failed' },
+          );
       },
       () => {
         if (live) setState({ status: 'failed' });
