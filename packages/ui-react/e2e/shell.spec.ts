@@ -422,3 +422,34 @@ test('#861: focus on a breakpoint change, and Escape in the launcher does not cl
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await expect(trigger).toBeFocused();
 });
+
+// #1184: `LiveCallStrip` on top of the content — a live call (`?strip=live`) and news about the page (`?strip=info`)
+for (const lang of ['th', 'en'] as const) {
+  const tx = lang === 'th' ? pth : pen;
+  test(`live strip: stays on top of the content, its button acts, axe 0 serious/critical (${lang})`, async ({
+    page,
+  }) => {
+    await page.goto(`/?view=shell&lang=${lang}&strip=live`);
+    const strip = page.getByRole('region', { name: tx('shellDemo.strip.liveTitle') });
+    await expect(strip).toBeVisible();
+    await expect(strip).toContainText(tx('shellDemo.strip.liveDetail'));
+    // outside the scrolling <main>: the strip is not inside the content region
+    expect(await page.getByRole('main').getByRole('region').count()).toBe(0);
+    await strip.getByRole('button', { name: tx('shellDemo.strip.liveAction') }).click();
+    expect(await page.evaluate(() => (window as { __stripActions?: number }).__stripActions)).toBe(
+      1,
+    );
+    expect(await seriousViolations(page)).toEqual([]);
+  });
+
+  test(`info strip: announced as a status with no icon (${lang})`, async ({ page }) => {
+    await page.goto(`/?view=shell&lang=${lang}&strip=info`);
+    const strip = page.getByRole('status', { name: tx('shellDemo.strip.infoTitle') });
+    await expect(strip).toBeVisible();
+    await expect(strip.locator('svg')).toHaveCount(0);
+    await expect(
+      strip.getByRole('button', { name: tx('shellDemo.strip.infoAction') }),
+    ).toBeVisible();
+    expect(await seriousViolations(page)).toEqual([]);
+  });
+}
