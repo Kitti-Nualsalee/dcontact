@@ -58,6 +58,7 @@ export type ConsoleShellApp =
   | 'wfm-schedules'
   | 'wfm-time-off'
   | 'wfm-adherence'
+  | 'wfm-rta'
   | 'wfm-setup'
   | 'outbound-preview'
   | 'journeys'

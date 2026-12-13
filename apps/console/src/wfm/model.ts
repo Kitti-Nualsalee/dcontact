@@ -2,7 +2,17 @@
  * #1073 pure rules of the WFM Console pages: the days of a schedule, the grid of assignments, which cells
  * break a rule, and how an API error reads to the Admin. No React here.
  */
-import { WfmApiError, type Assignment, type ScheduleDetail, type Violation } from './api.js';
+import {
+  WfmApiError,
+  type AgentState,
+  type Assignment,
+  type BoardRow,
+  type BoardSettings,
+  type PlanningGroupHours,
+  type ScheduleDetail,
+  type TimelineView,
+  type Violation,
+} from './api.js';
 
 const DAY_MS = 24 * 60 * 60_000;
 const dayNumber = (date: string) => Math.round(Date.parse(`${date}T00:00:00Z`) / DAY_MS);
@@ -125,6 +135,12 @@ export type WfmErrorKey =
   | 'agentGone'
   | 'forbidden'
   | 'signedOut'
+  | 'builtInType'
+  | 'groupInactive'
+  | 'queueNotFound'
+  | 'queueInOtherGroup'
+  | 'primaryOverlap'
+  | 'exceptionOutsideShift'
   | 'failed';
 
 /** what the Admin is told about a refused request; `field` is the input to point at, when there is one */
@@ -161,6 +177,23 @@ export function wfmErrorKey(error: unknown): { key: WfmErrorKey; field?: string 
       return { key: 'templateInactive', field };
     case 'AGENT_NOT_FOUND':
       return { key: 'agentGone', field };
+    case 'ACTIVITY_TYPE_BUILT_IN':
+      return { key: 'builtInType', field };
+    case 'PLANNING_GROUP_INACTIVE':
+      return { key: 'groupInactive', field };
+    case 'QUEUE_NOT_FOUND':
+      return { key: 'queueNotFound', field };
+    case 'QUEUE_IN_OTHER_GROUP':
+      return { key: 'queueInOtherGroup', field };
+    case 'PRIMARY_GROUP_OVERLAP':
+      return { key: 'primaryOverlap', field };
+    case 'EXCEPTION_OUTSIDE_SHIFT':
+      return { key: 'exceptionOutsideShift', field };
+    case 'ACTIVITY_TYPE_NOT_FOUND':
+    case 'PLANNING_GROUP_NOT_FOUND':
+    case 'MEMBER_NOT_FOUND':
+    case 'EXCEPTION_NOT_FOUND':
+    case 'ALERT_NOT_FOUND':
     case 'SITE_NOT_FOUND':
     case 'SCHEDULE_NOT_FOUND':
     case 'TEMPLATE_NOT_FOUND':
@@ -272,4 +305,231 @@ export function adherenceByPerson<
         (left.adherencePct ?? 101) - (right.adherencePct ?? 101) ||
         left.userName.localeCompare(right.userName),
     );
+}
+
+// ───────────────────────────── #1202 live board ─────────────────────────────
+
+/** seconds as "mm:ss", or "h:mm:ss" from one hour on */
+export function outDurationText(totalSec: number): string {
+  const sec = Math.max(0, Math.floor(totalSec));
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const hours = Math.floor(sec / 3600);
+  const minutes = Math.floor((sec % 3600) / 60);
+  return hours > 0
+    ? `${hours}:${pad(minutes)}:${pad(sec % 60)}`
+    : `${pad(minutes)}:${pad(sec % 60)}`;
+}
+
+/** how long a person has been out, ticking from `outSince`; 0 while in adherence */
+export function liveOutSec(row: Pick<BoardRow, 'outSince' | 'inAdherence'>, nowMs: number): number {
+  if (row.inAdherence || !row.outSince) return 0;
+  return Math.max(0, Math.floor((nowMs - Date.parse(row.outSince)) / 1000));
+}
+
+export type PctBand = 'good' | 'fair' | 'low' | 'none';
+
+/** the word next to a percentage: good from `goodPct`, fair from `fairPct`, low below */
+export function pctBand(
+  pct: number | null,
+  settings: Pick<BoardSettings, 'goodPct' | 'fairPct'>,
+): PctBand {
+  if (pct === null) return 'none';
+  if (pct >= settings.goodPct) return 'good';
+  if (pct >= settings.fairPct) return 'fair';
+  return 'low';
+}
+
+export const BOARD_PAGE_SIZE = 50;
+
+export function boardPage<T>(rows: readonly T[], page: number, size = BOARD_PAGE_SIZE) {
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const current = Math.min(Math.max(1, page), pages);
+  return { page: current, pages, rows: rows.slice((current - 1) * size, current * size) };
+}
+
+export type BoardStateFilter = 'ALL' | 'OUT' | 'IN' | 'OFF_SCHEDULE' | AgentState | 'NONE';
+
+/** rows of the board for the state filter; the server's order (longest out first) is kept */
+export function filterBoardRows(rows: readonly BoardRow[], filter: BoardStateFilter): BoardRow[] {
+  switch (filter) {
+    case 'ALL':
+      return [...rows];
+    case 'OUT':
+      return rows.filter((row) => !row.inAdherence && row.shift !== null);
+    case 'IN':
+      return rows.filter((row) => row.inAdherence && row.shift !== null);
+    case 'OFF_SCHEDULE':
+      return rows.filter((row) => row.shift === null && row.state !== null);
+    case 'NONE':
+      return rows.filter((row) => row.state === null);
+    default:
+      return rows.filter((row) => row.state === filter);
+  }
+}
+
+const BUILT_IN_COLOR: Record<string, string> = {
+  WORK: 'var(--dc-activity-work)',
+  BREAK: 'var(--dc-activity-break)',
+  LUNCH: 'var(--dc-activity-lunch)',
+  TRAINING: 'var(--dc-activity-training)',
+  MEETING: 'var(--dc-activity-meeting)',
+  OFFLINE: 'var(--dc-activity-off)',
+};
+
+/** a built-in activity is a design token; a custom one its own `#rrggbb`, or the neutral token */
+export function activityColor(code: string, customColors: ReadonlyMap<string, string | null>) {
+  return BUILT_IN_COLOR[code] ?? customColors.get(code) ?? 'var(--dc-activity-off)';
+}
+
+/** the colour of an agent state in the actual-state bar */
+export function stateColor(state: AgentState): string {
+  switch (state) {
+    case 'BREAK':
+      return 'var(--dc-activity-break)';
+    case 'OFFLINE':
+      return 'var(--dc-activity-off)';
+    default:
+      return 'var(--dc-activity-work)';
+  }
+}
+
+export interface BarSpan {
+  startMs: number;
+  endMs: number;
+}
+
+/** position of a span inside a window as percentages; null when it lies outside */
+export function barGeometry(
+  span: BarSpan,
+  windowStartMs: number,
+  windowEndMs: number,
+): { left: number; width: number } | null {
+  const total = windowEndMs - windowStartMs;
+  if (total <= 0) return null;
+  const start = Math.max(span.startMs, windowStartMs);
+  const end = Math.min(span.endMs, windowEndMs);
+  if (end <= start) return null;
+  const round = (value: number) => Math.round(value * 1000) / 1000;
+  return {
+    left: round(((start - windowStartMs) / total) * 100),
+    width: round(((end - start) / total) * 100),
+  };
+}
+
+const HOUR_MS = 60 * 60_000;
+
+/** the hours a day's bars cover: every shift and state of the view, whole hours, at least two */
+export function timelineWindow(
+  view: Pick<TimelineView, 'shifts' | 'states'>,
+  nowMs: number,
+): { startMs: number; endMs: number } | null {
+  const starts: number[] = [];
+  const ends: number[] = [];
+  for (const shift of view.shifts) {
+    starts.push(Date.parse(shift.startUtc));
+    ends.push(Date.parse(shift.endUtc));
+  }
+  for (const state of view.states) {
+    starts.push(Date.parse(state.startUtc));
+    ends.push(state.endUtc ? Date.parse(state.endUtc) : nowMs);
+  }
+  if (!starts.length) return null;
+  const startMs = Math.floor(Math.min(...starts) / HOUR_MS) * HOUR_MS;
+  const endMs = Math.max(Math.ceil(Math.max(...ends) / HOUR_MS) * HOUR_MS, startMs + 2 * HOUR_MS);
+  return { startMs, endMs };
+}
+
+/** whole-hour marks inside a window, thinned so that at most `max` show */
+export function hourTicks(startMs: number, endMs: number, max = 12): number[] {
+  const all: number[] = [];
+  for (let at = startMs; at <= endMs; at += HOUR_MS) all.push(at);
+  const step = Math.max(1, Math.ceil(all.length / max));
+  return all.filter((_, index) => index % step === 0);
+}
+
+/** offset in ms of a zone from UTC at an instant */
+function zoneOffsetMs(timeZone: string, atMs: number): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(new Date(atMs));
+  const get = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  const asUtc = Date.UTC(
+    get('year'),
+    get('month') - 1,
+    get('day'),
+    get('hour'),
+    get('minute'),
+    get('second'),
+  );
+  return asUtc - Math.floor(atMs / 1000) * 1000;
+}
+
+/** "2027-01-04T09:30" on the wall clock of a zone as an ISO instant; null when it is not a valid time */
+export function zonedToUtcIso(local: string, timeZone: string | null): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d)$/.exec(local);
+  if (!match) return null;
+  const [, year, month, day, hour, minute] = match.map(Number) as number[];
+  const wall = Date.UTC(year!, month! - 1, day!, hour!, minute!);
+  if (new Date(wall).getUTCDate() !== day) return null;
+  const zone = timeZone ?? 'UTC';
+  try {
+    // the offset at the guess, then at the corrected instant (crosses a DST change at most once)
+    let at = wall - zoneOffsetMs(zone, wall);
+    at = wall - zoneOffsetMs(zone, at);
+    return new Date(at).toISOString();
+  } catch {
+    return null;
+  }
+}
+
+// ───────────────────────────── #1202 planning groups and activity types ─────────────────────────────
+
+export const HEX_COLOR = /^#[0-9a-f]{6}$/;
+export const isHexColor = (value: string) => HEX_COLOR.test(value);
+
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export interface HoursDraftRow {
+  weekday: number;
+  open: boolean;
+  openLocal: string;
+  closeLocal: string;
+}
+
+/** seven rows Sunday … Saturday from what is saved; a day without an entry is closed */
+export function hoursDraft(hours: readonly PlanningGroupHours[]): HoursDraftRow[] {
+  return Array.from({ length: 7 }, (_, weekday) => {
+    const found = hours.find((item) => item.weekday === weekday);
+    return {
+      weekday,
+      open: found !== undefined,
+      openLocal: found?.openLocal ?? '08:00',
+      closeLocal: found?.closeLocal ?? '17:00',
+    };
+  });
+}
+
+/** the weekdays that are open, or the index of the first row that cannot be saved */
+export function hoursPayload(
+  rows: readonly HoursDraftRow[],
+): { ok: true; hours: PlanningGroupHours[] } | { ok: false; index: number; field: string } {
+  const hours: PlanningGroupHours[] = [];
+  for (const [index, row] of rows.entries()) {
+    if (!row.open) continue;
+    if (!CLOCK.test(row.openLocal)) return { ok: false, index, field: 'openLocal' };
+    if (
+      !(CLOCK.test(row.closeLocal) || row.closeLocal === '24:00') ||
+      row.closeLocal <= row.openLocal
+    )
+      return { ok: false, index, field: 'closeLocal' };
+    hours.push({ weekday: row.weekday, openLocal: row.openLocal, closeLocal: row.closeLocal });
+  }
+  return { ok: true, hours };
 }
