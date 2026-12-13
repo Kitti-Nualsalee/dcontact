@@ -579,11 +579,6 @@ export const FLOWS_APP: NavigationAppDefinition = Object.freeze({
       labelKey: 'navigation.pages.flows.entries',
       path: '/?view=flows&section=entries',
     },
-    {
-      id: 'business-hours',
-      labelKey: 'navigation.pages.flows.businessHours',
-      path: '/?view=flows&section=business-hours',
-    },
   ],
 });
 

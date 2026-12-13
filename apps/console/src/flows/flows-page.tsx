@@ -1,5 +1,6 @@
 /**
- * #1201 round 2: the Flows app in Console (ADR-042) — list, editor, entry points and business hours.
+ * #1201 round 2: the Flows app in Console (ADR-042) — list, editor and entry points.
+ * Business hours have their own page (`?view=business-hours`, #1214); the editor links there.
  *
  * - the section and the open flow live in the URL (`section`, `flow`); ids only, no customer data
  * - the editor takes the full width: the shell leaves its submenu out and the editor links back
@@ -25,7 +26,6 @@ import {
 } from '@d-contact/ui-react';
 import { ConsoleShell, type ConsoleShellProps } from '../shell/console-shell.js';
 import type { FlowApi, FlowSummary } from './api.js';
-import { BusinessHoursPage } from './business-hours.js';
 import { EntriesPage } from './entries.js';
 import { FlowEditor } from './editor.js';
 import { errorText, formatTime } from './labels.js';
@@ -36,7 +36,7 @@ type ShellProps = Omit<
   ConsoleShellProps,
   'appId' | 'pageId' | 'onPageSelect' | 'children' | 'hideSubNav'
 >;
-export type FlowsSection = 'flows' | 'entries' | 'business-hours';
+export type FlowsSection = 'flows' | 'entries';
 
 interface FlowsLocation {
   section: FlowsSection;
@@ -47,9 +47,23 @@ function readLocation(): FlowsLocation {
   const params = new URL(window.location.href).searchParams;
   const section = params.get('section');
   return {
-    section: section === 'entries' || section === 'business-hours' ? section : 'flows',
-    flowId: section === 'entries' || section === 'business-hours' ? null : params.get('flow'),
+    section: section === 'entries' ? section : 'flows',
+    flowId: section === 'entries' ? null : params.get('flow'),
   };
+}
+
+/** the business hours page (#1214), keeping the tenant and other query values */
+export function businessHoursHref(): string {
+  const url = new URL(window.location.href);
+  url.searchParams.set('view', 'business-hours');
+  url.searchParams.delete('section');
+  url.searchParams.delete('flow');
+  return `${url.pathname}${url.search}`;
+}
+
+/** an old link to the former Flows › business hours section */
+function isOldHoursLink(): boolean {
+  return new URL(window.location.href).searchParams.get('section') === 'business-hours';
 }
 
 export function flowsHref(location: FlowsLocation): string {
@@ -64,6 +78,9 @@ export function flowsHref(location: FlowsLocation): string {
 
 export function FlowsPage({ shell, api }: { shell: ShellProps; api: FlowApi }) {
   const [location, setLocation] = useState(readLocation);
+  useEffect(() => {
+    if (isOldHoursLink()) window.location.replace(businessHoursHref());
+  }, []);
   useEffect(() => {
     const onPop = () => setLocation(readLocation());
     window.addEventListener('popstate', onPop);
@@ -82,8 +99,7 @@ export function FlowsPage({ shell, api }: { shell: ShellProps; api: FlowApi }) {
       pageId={location.section}
       hideSubNav={location.flowId !== null}
       onPageSelect={(pageId) => {
-        if (pageId === 'flows' || pageId === 'entries' || pageId === 'business-hours')
-          go({ section: pageId, flowId: null });
+        if (pageId === 'flows' || pageId === 'entries') go({ section: pageId, flowId: null });
       }}
     >
       {location.flowId ? (
@@ -93,7 +109,7 @@ export function FlowsPage({ shell, api }: { shell: ShellProps; api: FlowApi }) {
           flowId={location.flowId}
           onBack={() => go({ section: 'flows', flowId: null })}
           onOpenEntries={() => go({ section: 'entries', flowId: null })}
-          onOpenHours={() => go({ section: 'business-hours', flowId: null })}
+          onOpenHours={() => window.location.assign(businessHoursHref())}
           onOpenFlow={(flowId) => go({ section: 'flows', flowId })}
         />
       ) : (
@@ -118,7 +134,7 @@ function FlowsSectionContent({
     <main className="flows-page">
       {inShell ? null : (
         <nav className="flows-tabs" aria-label={t('list.title')}>
-          {(['flows', 'entries', 'business-hours'] as const).map((section) => (
+          {(['flows', 'entries'] as const).map((section) => (
             <a
               key={section}
               href={flowsHref({ section, flowId: null })}
@@ -128,19 +144,13 @@ function FlowsSectionContent({
                 go({ section, flowId: null });
               }}
             >
-              {section === 'flows'
-                ? t('list.title')
-                : section === 'entries'
-                  ? t('entries.title')
-                  : t('hours.title')}
+              {section === 'flows' ? t('list.title') : t('entries.title')}
             </a>
           ))}
         </nav>
       )}
       {location.section === 'entries' ? (
         <EntriesPage api={api} onOpenFlow={(flowId) => go({ section: 'flows', flowId })} />
-      ) : location.section === 'business-hours' ? (
-        <BusinessHoursPage api={api} onOpenFlow={(flowId) => go({ section: 'flows', flowId })} />
       ) : (
         <FlowList api={api} onOpen={(flowId) => go({ section: 'flows', flowId })} />
       )}
