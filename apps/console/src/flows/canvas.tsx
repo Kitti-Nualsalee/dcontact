@@ -432,7 +432,7 @@ export const FlowCanvas = forwardRef<
                     className={
                       trail?.taken.has(edge.key)
                         ? 'flow-edge flow-edge-trail'
-                        : edge.node.nodeId === selectedNodeId
+                        : !trail && edge.node.nodeId === selectedNodeId
                           ? 'flow-edge flow-edge-active'
                           : 'flow-edge'
                     }

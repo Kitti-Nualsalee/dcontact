@@ -259,6 +259,15 @@ function EditorBody({
   const [pendingLeave, setPendingLeave] = useState<PendingLeave>(null);
   const [announcement, setAnnouncement] = useState('');
   const [simOpen, setSimOpen] = useState(false);
+  const simButton = useRef<HTMLSpanElement>(null);
+  const simClosing = useRef(false);
+  // closing the panel gives focus back to the button that opened it
+  useEffect(() => {
+    if (simOpen || !simClosing.current) return;
+    simClosing.current = false;
+    const timer = window.setTimeout(() => simButton.current?.querySelector('button')?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [simOpen]);
   const [sim, setSim] = useState<{ session: SimSession; document: FlowDocumentV1 } | null>(null);
   const trail = useMemo(() => (simOpen && sim ? simTrail(sim.session) : null), [simOpen, sim]);
   const canvas = useRef<CanvasHandle>(null);
@@ -667,14 +676,16 @@ function EditorBody({
                 {t('panel.addNode')}
               </Button>
             ) : null}
-            <Button
-              size="sm"
-              variant={simOpen ? 'primary' : 'secondary'}
-              aria-pressed={simOpen}
-              onPress={() => setSimOpen(!simOpen)}
-            >
-              {t('sim.open')}
-            </Button>
+            <span ref={simButton} className="flow-sim-toggle">
+              <Button
+                size="sm"
+                variant={simOpen ? 'primary' : 'secondary'}
+                aria-pressed={simOpen}
+                onPress={() => setSimOpen(!simOpen)}
+              >
+                {t('sim.open')}
+              </Button>
+            </span>
             {!readOnly ? (
               <Button
                 size="sm"
@@ -717,13 +728,18 @@ function EditorBody({
             document={document}
             options={options}
             errors={errors}
+            readOnly={readOnly}
             session={sim?.session ?? null}
             startedWith={sim?.document ?? null}
             onSession={(session, startedFrom) =>
               setSim(session && startedFrom ? { session, document: startedFrom } : null)
             }
-            onClose={() => setSimOpen(false)}
+            onClose={() => {
+              simClosing.current = true;
+              setSimOpen(false);
+            }}
             onGoTo={selectAndReveal}
+            onShowProblems={() => setDockOpen(true)}
           />
         ) : (
           <PropertiesPanel

@@ -532,7 +532,7 @@
     "send": "Send",
     "silent": "Customer stays silent until timeout",
     "outcome": {
-      "QUEUED": "Test finished: the work is queued",
+      "QUEUED": "Test finished: queued in {{queue}}",
       "ENDED": "Test finished: the flow ended the work",
       "ABANDONED": "Test finished: the customer left",
       "FAILED": "Test finished: the flow failed; real work goes to the entry point's queue"
@@ -541,7 +541,7 @@
     "noVariables": "This flow has no variables",
     "masked": "Hidden (sensitive)",
     "empty": "(empty)",
-    "restart": "Restart",
+    "restart": "New test",
     "abandon": "Customer leaves",
     "unknownQueue": "Unknown queue",
     "line": {
@@ -564,6 +564,9 @@
       "TEXT_EMPTY": "empty message"
     },
     "nodeCurrent": "the test is here",
-    "nodeVisited": "the test passed here"
+    "nodeVisited": "the test passed here",
+    "fixFirstViewer_one": "This flow has {{count}} error. A tenant Admin must fix it before it can be tried.",
+    "fixFirstViewer_other": "This flow has {{count}} errors. A tenant Admin must fix them before it can be tried.",
+    "showProblems": "Show problems"
   }
 }

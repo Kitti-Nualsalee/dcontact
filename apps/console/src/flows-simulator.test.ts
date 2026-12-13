@@ -76,6 +76,9 @@ test('#1201 2b: out of hours the flow takes the closed branch and ends', () => {
   assert.equal(session.run.outcome?.kind, 'ENDED');
   assert.equal(session.lines.at(-1)?.kind, 'closed');
   assert.ok(simTrail(session).taken.has('hours:closed'));
+  // the path starts at the trigger, and a finished test waits nowhere
+  assert.ok(simTrail(session).taken.has('start:next'));
+  assert.equal(simTrail(session).current, null);
 });
 
 test('#1201 2b: a queue that refuses the work follows the failed exit; silence times out', () => {

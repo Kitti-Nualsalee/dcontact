@@ -1061,7 +1061,10 @@ button.flow-problem:focus-visible {
 
 .flow-sim-transcript {
   min-height: 160px;
-  max-height: 360px;
+}
+
+.flow-sim-toggle {
+  display: inline-flex;
 }
 
 .flow-sim-ask,
@@ -1137,9 +1140,10 @@ button.flow-sim-step:focus-visible {
 .flow-edge-trail {
   stroke: var(--dc-text-brand);
   stroke-width: 3;
+  stroke-dasharray: 8 3;
 }
 
-.flow-node[data-visited] {
+.flow-node[data-visited]:not([data-problem]) {
   border-color: var(--dc-border-brand);
 }
 

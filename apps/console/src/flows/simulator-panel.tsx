@@ -2,7 +2,7 @@
  * #1201 round 2b: the "Try the flow" panel. It replaces the step settings while open; the canvas
  * highlights the path the run took. Nothing here reaches the server except reading the schedules.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import type { FlowDocumentV1 } from '@d-contact/flow-engine';
 import {
@@ -67,28 +67,38 @@ function lineText(t: FlowT, line: SimLine, queueName: (id: string) => string): s
   }
 }
 
+/** what the run depends on: the document without step positions, so arranging steps is not a change */
+function logicKey(document: FlowDocumentV1): string {
+  return JSON.stringify({ ...document, layout: undefined });
+}
+
 export function SimulatorPanel({
   api,
   document,
   options,
   errors,
+  readOnly,
   session,
   startedWith,
   onSession,
   onClose,
   onGoTo,
+  onShowProblems,
 }: {
   api: FlowApi;
   document: FlowDocumentV1;
   options: OptionsState;
   /** errors of the current document; the run needs a flow that compiles */
   errors: number;
+  /** a viewer cannot fix the flow, so the blocked message tells them who can */
+  readOnly: boolean;
   session: SimSession | null;
   /** the document the running session started from, to tell the tester the flow changed since */
   startedWith: FlowDocumentV1 | null;
   onSession: (session: SimSession | null, document: FlowDocumentV1 | null) => void;
   onClose: () => void;
   onGoTo: (nodeId: string) => void;
+  onShowProblems: () => void;
 }) {
   const { t, i18n } = useTranslation('flows');
   const ready = options.status === 'ready' ? options.options : null;
@@ -119,10 +129,68 @@ export function SimulatorPanel({
   const [reply, setReply] = useState('');
   const [startProblem, setStartProblem] = useState<string | null>(null);
   const [tab, setTab] = useState<'chat' | 'path' | 'variables'>('chat');
+  const root = useRef<HTMLElement>(null);
+  // a button that answers removes itself, so focus moves to what the tester does next (never to <body>)
+  const [focusTarget, setFocusTarget] = useState<'start' | 'next' | null>(null);
+  // one region that stays in the panel announces what the flow said after Start and how the test ended;
+  // a live region created together with its first content is often not read out
+  const [announcement, setAnnouncement] = useState('');
+  const announced = useRef(0);
 
   const queueName = (id: string) =>
     ready?.queues.find((queue) => queue.id.toLowerCase() === id.toLowerCase())?.name ??
     t('sim.unknownQueue');
+
+  const nextFocus = (next: SimSession | null) => {
+    setFocusTarget(next ? 'next' : 'start');
+  };
+  const update = (next: SimSession | null, from: FlowDocumentV1 | null = startedWith) => {
+    onSession(next, from);
+    nextFocus(next);
+  };
+
+  useEffect(() => {
+    if (!session) {
+      announced.current = 0;
+      return;
+    }
+    const fresh = session.lines.slice(announced.current);
+    announced.current = session.lines.length;
+    // lines added after the first batch are read by the transcript's own log
+    const first = fresh.length === session.lines.length;
+    const parts = first
+      ? fresh.filter((line) => line.kind === 'bot').map((line) => lineText(t, line, queueName))
+      : [];
+    if (session.run.outcome) parts.push(outcomeText(session));
+    if (parts.length) setAnnouncement(parts.join('. '));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    setFocusTarget(null);
+    const panel = root.current;
+    if (!panel) return;
+    const pick =
+      focusTarget === 'start'
+        ? panel.querySelector<HTMLElement>('[data-sim-focus="start"] button')
+        : (panel.querySelector<HTMLElement>('[data-sim-focus="queue"] button') ??
+          panel.querySelector<HTMLElement>('[data-sim-focus="quick"] button') ??
+          panel.querySelector<HTMLElement>('[data-sim-focus="reply"] input') ??
+          panel.querySelector<HTMLElement>('[data-sim-focus="outcome"]'));
+    pick?.focus();
+  }, [focusTarget, session]);
+
+  const outcomeText = (current: SimSession) => {
+    const outcome = current.run.outcome!;
+    const detail = [...current.lines]
+      .reverse()
+      .find((line) => ['queued', 'failed', 'abandoned', 'closed'].includes(line.kind));
+    if (outcome.kind === 'QUEUED')
+      return t('sim.outcome.QUEUED', { queue: queueName(outcome.queueId) });
+    const head = t(`sim.outcome.${outcome.kind}`);
+    return detail?.kind === 'failed' ? `${head} (${lineText(t, detail, queueName)})` : head;
+  };
 
   const start = () => {
     if (schedules.status !== 'ready') return;
@@ -155,7 +223,7 @@ export function SimulatorPanel({
     setStartProblem(null);
     setFirstMessage('');
     setTab('chat');
-    onSession(result.session, document);
+    update(result.session, document);
   };
 
   const heading = (
@@ -170,13 +238,29 @@ export function SimulatorPanel({
   if (!session) {
     const blocked = errors > 0;
     return (
-      <aside className="flow-panel flow-panel-right flow-sim" aria-labelledby="flow-sim-title">
+      <aside
+        ref={root}
+        className="flow-panel flow-panel-right flow-sim"
+        aria-labelledby="flow-sim-title"
+      >
+        <div className="flows-visually-hidden" role="status" aria-live="polite">
+          {announcement}
+        </div>
         {heading}
         <p className="flows-muted">{t('sim.intro')}</p>
         {blocked ? (
-          <p className="flows-banner flows-banner-critical" role="alert">
-            {t('sim.fixFirst', { count: errors })}
-          </p>
+          <div className="flows-banner flows-banner-critical" role="alert">
+            <span>
+              {readOnly
+                ? t('sim.fixFirstViewer', { count: errors })
+                : t('sim.fixFirst', { count: errors })}
+            </span>
+            {!readOnly ? (
+              <Button size="sm" variant="secondary" onPress={onShowProblems}>
+                {t('sim.showProblems')}
+              </Button>
+            ) : null}
+          </div>
         ) : null}
         {schedules.status === 'error' ? (
           <div className="flows-banner flows-banner-critical" role="alert">
@@ -269,13 +353,15 @@ export function SimulatorPanel({
             {startProblem}
           </p>
         ) : null}
-        <Button
-          variant="primary"
-          isDisabled={blocked || schedules.status !== 'ready'}
-          onPress={start}
-        >
-          {t('sim.start')}
-        </Button>
+        <div data-sim-focus="start" className="flow-sim-buttons">
+          <Button
+            variant="primary"
+            isDisabled={blocked || schedules.status !== 'ready'}
+            onPress={start}
+          >
+            {t('sim.start')}
+          </Button>
+        </div>
       </aside>
     );
   }
@@ -284,7 +370,11 @@ export function SimulatorPanel({
   const waitingInput = canAnswer(session);
   const lastBot = [...session.lines].reverse().find((line) => line.kind === 'bot');
   const quickReplies = waitingInput && lastBot?.kind === 'bot' ? lastBot.quickReplies : [];
-  const messages: ChatTranscriptMessage[] = session.lines.map((line) => ({
+  // the end of the test is said once, in the outcome line under the transcript
+  const shown = session.lines.filter(
+    (line) => !['queued', 'closed', 'abandoned', 'failed'].includes(line.kind),
+  );
+  const messages: ChatTranscriptMessage[] = shown.map((line) => ({
     id: line.id,
     side: line.kind === 'bot' ? 'other' : line.kind === 'customer' ? 'self' : 'system',
     ...(line.kind === 'bot'
@@ -296,15 +386,22 @@ export function SimulatorPanel({
   }));
   const send = (text: string, optionId?: string) => {
     if (!text.trim()) return;
-    onSession(simAnswer(session, text.trim(), optionId), startedWith);
+    update(simAnswer(session, text.trim(), optionId));
     setReply('');
   };
   const trace = session.run.trace.filter((entry) => entry.type !== 'EVENT');
 
   return (
-    <aside className="flow-panel flow-panel-right flow-sim" aria-labelledby="flow-sim-title">
+    <aside
+      ref={root}
+      className="flow-panel flow-panel-right flow-sim"
+      aria-labelledby="flow-sim-title"
+    >
+      <div className="flows-visually-hidden" role="status" aria-live="polite">
+        {announcement}
+      </div>
       {heading}
-      {startedWith && startedWith !== document ? (
+      {startedWith && logicKey(startedWith) !== logicKey(document) ? (
         <div className="flows-banner" role="status">
           <span>{t('sim.changed')}</span>
         </div>
@@ -328,22 +425,24 @@ export function SimulatorPanel({
             className="flow-sim-transcript"
           />
           {session.enqueue ? (
-            <div className="flow-sim-ask" role="group" aria-labelledby="flow-sim-ask">
+            <div
+              className="flow-sim-ask"
+              role="group"
+              aria-labelledby="flow-sim-ask"
+              data-sim-focus="queue"
+            >
               <p id="flow-sim-ask">
                 {t('sim.queueAsk', { queue: queueName(session.enqueue.queueId) })}
               </p>
               <div className="flow-sim-buttons">
-                <Button
-                  size="sm"
-                  onPress={() => onSession(simQueueAnswer(session, 'primary'), startedWith)}
-                >
+                <Button size="sm" onPress={() => update(simQueueAnswer(session, 'primary'))}>
                   {t('sim.queueAccept')}
                 </Button>
                 {session.enqueue.fallbackQueueId ? (
                   <Button
                     size="sm"
                     variant="secondary"
-                    onPress={() => onSession(simQueueAnswer(session, 'fallback'), startedWith)}
+                    onPress={() => update(simQueueAnswer(session, 'fallback'))}
                   >
                     {t('sim.queueFallback', { queue: queueName(session.enqueue.fallbackQueueId) })}
                   </Button>
@@ -351,7 +450,7 @@ export function SimulatorPanel({
                 <Button
                   size="sm"
                   variant="secondary"
-                  onPress={() => onSession(simQueueAnswer(session, 'failed'), startedWith)}
+                  onPress={() => update(simQueueAnswer(session, 'failed'))}
                 >
                   {t('sim.queueRefuse')}
                 </Button>
@@ -367,7 +466,12 @@ export function SimulatorPanel({
               }}
             >
               {quickReplies.length > 0 ? (
-                <div className="flow-sim-buttons" role="group" aria-label={t('sim.quickReplies')}>
+                <div
+                  className="flow-sim-buttons"
+                  role="group"
+                  aria-label={t('sim.quickReplies')}
+                  data-sim-focus="quick"
+                >
                   {quickReplies.map((option) => (
                     <Button
                       key={option.optionId}
@@ -380,24 +484,22 @@ export function SimulatorPanel({
                   ))}
                 </div>
               ) : null}
-              <TextField label={t('sim.reply')} value={reply} onChange={setReply} />
+              <div data-sim-focus="reply">
+                <TextField label={t('sim.reply')} value={reply} onChange={setReply} />
+              </div>
               <div className="flow-sim-buttons">
                 <Button size="sm" type="submit" isDisabled={!reply.trim()}>
                   {t('sim.send')}
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => onSession(simTimeout(session), startedWith)}
-                >
+                <Button size="sm" variant="ghost" onPress={() => update(simTimeout(session))}>
                   {t('sim.silent')}
                 </Button>
               </div>
             </form>
           ) : null}
           {ended ? (
-            <p className="flow-sim-outcome" role="status">
-              {t(`sim.outcome.${session.run.outcome!.kind}`)}
+            <p className="flow-sim-outcome" tabIndex={-1} data-sim-focus="outcome">
+              {outcomeText(session)}
             </p>
           ) : null}
         </TabPanel>
@@ -452,15 +554,11 @@ export function SimulatorPanel({
         </TabPanel>
       </Tabs>
       <div className="flow-sim-buttons flow-sim-footer">
-        <Button size="sm" variant="secondary" onPress={() => onSession(null, null)}>
+        <Button size="sm" variant="secondary" onPress={() => update(null, null)}>
           {t('sim.restart')}
         </Button>
         {!ended ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onPress={() => onSession(simAbandon(session), startedWith)}
-          >
+          <Button size="sm" variant="ghost" onPress={() => update(simAbandon(session))}>
             {t('sim.abandon')}
           </Button>
         ) : null}

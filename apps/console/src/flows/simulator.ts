@@ -44,6 +44,8 @@ export type SimLine =
 export interface SimSession {
   compiled: CompiledFlowV1;
   settings: SimSettings;
+  /** the trigger step and its exit, drawn as passed once the run started */
+  trigger: { nodeId: string; portId: string | null };
   /** time of the simulated clock; moves forward when the tester lets a wait time out */
   clock: Date;
   run: FlowRunState;
@@ -65,6 +67,13 @@ export function queueStatusQueues(document: FlowDocumentV1): string[] {
     if (node.type === 'CONDITION' && node.config.kind === 'QUEUE_STATUS')
       ids.add(node.config.queueId);
   return [...ids];
+}
+
+function edgesFromTrigger(document: FlowDocumentV1): string | null {
+  return (
+    document.edges.find((edge) => edge.source.nodeId === document.trigger.nodeId)?.source.portId ??
+    null
+  );
 }
 
 function environment(
@@ -131,7 +140,13 @@ export function simStart(
   if (!compiled.ok) return { ok: false, reason: 'NOT_COMPILABLE' };
   const map = scheduleMap(compiled.compiled, schedules);
   if (!map) return { ok: false, reason: 'SCHEDULE_MISSING' };
-  const base = { compiled: compiled.compiled, settings, schedules: map };
+  const triggerPort = edgesFromTrigger(document);
+  const base = {
+    compiled: compiled.compiled,
+    settings,
+    schedules: map,
+    trigger: { nodeId: document.trigger.nodeId, portId: triggerPort },
+  };
   const result = startRun(
     compiled.compiled,
     {
@@ -229,12 +244,15 @@ export function simTrail(session: SimSession | null): {
   const visited = new Set<string>();
   const taken = new Set<string>();
   if (!session) return { visited, taken, current: null };
+  visited.add(session.trigger.nodeId);
+  if (session.trigger.portId) taken.add(`${session.trigger.nodeId}:${session.trigger.portId}`);
   for (const entry of session.run.trace) {
     if (entry.type === 'EVENT') continue;
     visited.add(entry.nodeId);
     if (entry.port) taken.add(`${entry.nodeId}:${entry.port}`);
   }
-  return { visited, taken, current: session.run.nodeId };
+  // a finished test waits nowhere
+  return { visited, taken, current: session.run.outcome ? null : session.run.nodeId };
 }
 
 /** current values with sensitive ones hidden */
