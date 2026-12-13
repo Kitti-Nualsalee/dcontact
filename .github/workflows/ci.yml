@@ -42,6 +42,7 @@ jobs:
       core: ${{ steps.impact.outputs.core }}
       people: ${{ steps.impact.outputs.people }}
       voice: ${{ steps.impact.outputs.voice }}
+      console: ${{ steps.impact.outputs.console }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -581,6 +582,35 @@ jobs:
           path: packages/ui-react/test-results
           retention-days: 7
 
+  console-e2e:
+    needs: integration-impact
+    # Console mocked-harness e2e on push/PR when the diff touches Console or what it builds from
+    # (scripts/ci-impact.mjs); a browser/all dispatch runs the same specs in d1-i18n-browser
+    if: always() && !cancelled() && github.event_name != 'workflow_dispatch' && needs.integration-impact.outputs.console != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build Console dependencies
+        run: pnpm --filter "@d-contact/console^..." build
+      - name: Install Playwright browser
+        run: pnpm --filter @d-contact/console exec playwright install --with-deps chromium
+      - name: Console i18n + shell e2e
+        run: pnpm --filter @d-contact/console run test:e2e:ci
+      - name: Upload Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: console-e2e-playwright
+          path: apps/console/test-results
+          retention-days: 7
+
   d1-i18n-browser:
     # D1.11 (#450): switching language does not reload (performance/marker of the same page) and the formatter on real Chromium
     # D1.13 (#452): flag ui.shell.v2 — shell/legacy, shell axe, WorkspaceApp is not remounted
@@ -608,7 +638,7 @@ jobs:
         run: pnpm --filter @d-contact/console exec playwright install --with-deps chromium
 
       - name: Console i18n + shell e2e
-        run: pnpm --filter @d-contact/console exec playwright test e2e/i18n.spec.ts e2e/shell.spec.ts e2e/journey-authoring.spec.ts e2e/home.spec.ts e2e/agent-history.spec.ts e2e/team-cases.spec.ts e2e/quality.spec.ts e2e/qm-review.spec.ts e2e/voice-routing.spec.ts e2e/voice-configuration.spec.ts e2e/tenant-people.spec.ts e2e/tenant-people-directory.spec.ts e2e/tenant-people-invitation.spec.ts e2e/tenant-people-disable.spec.ts e2e/tenant-people-account.spec.ts
+        run: pnpm --filter @d-contact/console run test:e2e:ci
 
       - name: Workspace shell e2e
         run: pnpm --filter @d-contact/workspace exec playwright test e2e/shell.spec.ts e2e/shell-v3.spec.ts e2e/dphone.spec.ts e2e/dphone-embed.spec.ts e2e/dphone-host-reference.spec.ts e2e/agent-availability.spec.ts e2e/dphone-owner.spec.ts e2e/wrapup.spec.ts e2e/wrapup-recovery.spec.ts

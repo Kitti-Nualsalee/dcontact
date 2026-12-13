@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { homeNavigation } from './support/home-navigation.js';
+import { mockEmptyJourneyList } from './support/journey-list-mock.js';
 import { th } from './support/catalog';
 
 function escapeRegExp(text: string) {
@@ -100,9 +101,7 @@ test('Home is the default, rail active, sidebar and the menu open the destinatio
     ).toEqual([]);
   }
   // a deep link to Journeys is not intercepted by Home and can go back
-  await page.route('**/api/v1/journey-authoring/**', (route) =>
-    route.fulfill({ json: { items: [], nextCursor: null } }),
-  );
+  await mockEmptyJourneyList(page);
   await journey.click();
   await expect(page).toHaveURL(/view=journeys/);
   await expect(page.locator('a[data-area=journeys]')).toHaveAttribute('aria-current', 'page');
@@ -147,14 +146,17 @@ test('a plan that disables modules still keeps the Voice catalog per the registr
   await expect(page.getByRole('heading', { name: th('home:manage'), exact: true })).toHaveCount(1);
 });
 
+/** Home lists every app the registry gives the role except Home itself; the count follows the registry */
+const agentEntryCount = (nav: ReturnType<typeof homeNavigation>) =>
+  nav.apps.filter((app) => app.id !== 'home').length;
+
 test('with the shell flag off the menu the server allows still shows, with language and account switching', async ({
   page,
 }) => {
-  await page.route('**/api/v1/me/navigation', (route) =>
-    route.fulfill({ json: homeNavigation(['agent'], false) }),
-  );
+  const nav = homeNavigation(['agent'], false);
+  await page.route('**/api/v1/me/navigation', (route) => route.fulfill({ json: nav }));
   await page.goto('/?tenant=demo');
-  await expect(page.locator('.home__entry')).toHaveCount(2);
+  await expect(page.locator('.home__entry')).toHaveCount(agentEntryCount(nav));
   await expect(page.getByRole('navigation', { name: th('ui:shell.mainNav') })).toHaveCount(0);
   await expect(
     page.locator('header').getByRole('navigation', { name: th('ui:shell.breadcrumb') }),
@@ -170,15 +172,16 @@ test('with the shell flag off the menu the server allows still shows, with langu
 
 test('an API failure does not guess the menu, try again recovers', async ({ page }) => {
   let fail = true;
+  const nav = homeNavigation(['agent']);
   await page.route('**/api/v1/me/navigation', (route) =>
-    route.fulfill(fail ? { status: 503, json: {} } : { json: homeNavigation(['agent']) }),
+    route.fulfill(fail ? { status: 503, json: {} } : { json: nav }),
   );
   await page.goto('/?tenant=demo');
   await expect(page.getByRole('heading', { name: th('home:error') })).toBeVisible();
   await expect(page.locator('.home__entry')).toHaveCount(0);
   fail = false;
   await page.getByRole('button', { name: th('home:retry') }).click();
-  await expect(page.locator('.home__entry')).toHaveCount(2);
+  await expect(page.locator('.home__entry')).toHaveCount(agentEntryCount(nav));
 });
 
 test('an empty list shows how to request permission, with no empty category or guessed menu', async ({
