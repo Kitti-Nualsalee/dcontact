@@ -494,6 +494,8 @@ test('schedule staffing: IN_USE forecast against the planned people, lunch and S
       passwordHash: 'unused',
     })),
   });
+  for (const userId of agents)
+    await groups.addMember(admin, group.id, { userId, role: 'PRIMARY', startDate: '2027-01-01' });
   const schedule = await wfm.createSchedule(admin, {
     siteId: group.siteId,
     name: 'Week 1',
@@ -552,6 +554,127 @@ test('schedule staffing: IN_USE forecast against the planned people, lunch and S
   assert.equal(tuesday.projectedSlPct, null);
   assert.equal(
     await code(forecasting.scheduleStaffing(admin, randomUUID())),
+    'SCHEDULE_NOT_FOUND:scheduleId',
+  );
+});
+
+test('schedule staffing: forecasts per channel add up, night shifts cross in, only the forecast groups count', async () => {
+  const { tenantId, group, admin } = await setup();
+  await forecasting.importHistory(
+    admin,
+    group.id,
+    Buffer.from(
+      [
+        'interval_start,channel,offered,handled,abandoned,aht_sec',
+        '2026-12-21 09:00,VOICE,50,50,0,180',
+        '2026-12-28 09:00,VOICE,50,50,0,180',
+        '2026-12-21 09:00,FACEBOOK,20,20,0,300',
+        '2026-12-28 09:00,FACEBOOK,20,20,0,300',
+      ].join('\n'),
+    ),
+  );
+  const voice = await forecasting.create(admin, {
+    groupId: group.id,
+    name: 'Voice',
+    startDate: '2027-01-04',
+    weeks: 1,
+    channels: ['VOICE'],
+  });
+  await forecasting.setStatus(admin, voice.forecast.id, {
+    expectedVersion: voice.forecast.version,
+    status: 'IN_USE',
+  });
+  now = new Date(now.getTime() + 1_000);
+  const chat = await forecasting.create(admin, {
+    groupId: group.id,
+    name: 'Messaging',
+    startDate: '2027-01-04',
+    weeks: 1,
+    channels: ['FACEBOOK'],
+  });
+  await forecasting.setStatus(admin, chat.forecast.id, {
+    expectedVersion: chat.forecast.version,
+    status: 'IN_USE',
+  });
+  const at = (rows: { intervalStart: string; scheduled: number }[]) =>
+    rows.find((row) => row.intervalStart === '2027-01-04T02:00:00.000Z')!.scheduled;
+  const required = at(voice.requirements) + at(chat.requirements);
+  assert.ok(at(chat.requirements) > 0);
+
+  const people = Array.from({ length: 4 }, () => randomUUID());
+  await owner.user.createMany({
+    data: people.map((id, index) => ({
+      id,
+      tenantId,
+      role: 'AGENT' as const,
+      displayName: `Person ${index}`,
+      email: `${id}@test.invalid`,
+      passwordHash: 'unused',
+    })),
+  });
+  // the last person belongs to no group with a forecast
+  for (const userId of people.slice(0, 3))
+    await groups.addMember(admin, group.id, { userId, role: 'PRIMARY', startDate: '2027-01-01' });
+  const day = await wfm.createShiftTemplate(admin, {
+    siteId: group.siteId,
+    code: 'D1',
+    name: 'Day',
+    startLocal: '09:00',
+    durationMin: 480,
+    segments: [],
+  });
+  const night = await wfm.createShiftTemplate(admin, {
+    siteId: group.siteId,
+    code: 'N1',
+    name: 'Night',
+    startLocal: '22:00',
+    durationMin: 540,
+    segments: [],
+  });
+  const previous = await wfm.createSchedule(admin, {
+    siteId: group.siteId,
+    name: 'Week 0',
+    periodStart: '2026-12-28',
+    periodEnd: '2027-01-03',
+  });
+  await wfm.setAssignments(admin, previous.id, {
+    changes: [{ userId: people[0]!, dateLocal: '2027-01-03', templateId: night.id }],
+  });
+  const schedule = await wfm.createSchedule(admin, {
+    siteId: group.siteId,
+    name: 'Week 1',
+    periodStart: '2027-01-04',
+    periodEnd: '2027-01-10',
+  });
+  await wfm.setAssignments(admin, schedule.id, {
+    changes: people
+      .slice(1)
+      .map((userId) => ({ userId, dateLocal: '2027-01-04', templateId: day.id })),
+  });
+
+  const staffing = await forecasting.scheduleStaffing(admin, schedule.id);
+  assert.deepEqual(
+    staffing.forecasts.map((forecast) => forecast.name),
+    ['Messaging', 'Voice'],
+  );
+  const monday = staffing.days[0]!;
+  const slot = (minute: number) => monday.intervals.find((row) => row.minuteLocal === minute);
+  // both channels count; two members are planned, the person outside the group is not
+  assert.deepEqual(slot(540), {
+    intervalStart: '2027-01-04T02:00:00.000Z',
+    minuteLocal: 540,
+    required,
+    planned: 2,
+  });
+  assert.notEqual(monday.projectedSlPct, null);
+  // the night shift of the previous schedule covers 00:00–07:00
+  assert.equal(slot(0)!.planned, 1);
+  assert.equal(slot(405)!.planned, 1);
+  assert.equal(slot(420), undefined);
+
+  const stranger = await setup();
+  assert.equal(
+    await code(forecasting.scheduleStaffing(stranger.admin, schedule.id)),
     'SCHEDULE_NOT_FOUND:scheduleId',
   );
 });

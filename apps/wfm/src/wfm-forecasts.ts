@@ -173,6 +173,9 @@ export interface ForecastDetail {
   accuracy: ForecastAccuracy;
 }
 
+/** a site of several groups over four weeks reads tens of thousands of interval rows */
+const STAFFING_TIMEOUT_MS = 20_000;
+
 export interface ScheduleStaffingInterval {
   intervalStart: string;
   /** wall clock of the site, minutes from midnight */
@@ -1373,181 +1376,240 @@ export class WfmForecasting {
    */
   scheduleStaffing(actor: WfmActor, scheduleIdInput: string): Promise<ScheduleStaffingView> {
     const scheduleId = uuid(scheduleIdInput, 'scheduleId');
-    return this.run(actor.tenantId, async (tx) => {
-      const schedule = await tx.wfmSchedule.findUnique({ where: { id: scheduleId } });
-      if (!schedule) throw new WfmError('SCHEDULE_NOT_FOUND', 'scheduleId');
-      const site = await tx.site.findUnique({
-        where: { id: schedule.siteId },
-        select: { timezone: true },
-      });
-      const timezone = site?.timezone ?? 'UTC';
-      const from = fromDate(schedule.periodStart);
-      const to = fromDate(schedule.periodEnd);
-      const windowStart = wallClockToUtc(timezone, from, 0);
-      const windowEnd = wallClockToUtc(timezone, addDays(to, 1), 0);
-      const groups = await tx.wfmPlanningGroup.findMany({
-        where: { siteId: schedule.siteId, isActive: true },
-        select: { id: true, name: true },
-        orderBy: [{ name: 'asc' }, { id: 'asc' }],
-      });
-      const forecasts = groups.length
-        ? await tx.wfmForecast.findMany({
-            where: {
-              groupId: { in: groups.map((group) => group.id) },
-              status: 'IN_USE',
-              startDate: { lte: schedule.periodEnd },
-              endDate: { gte: schedule.periodStart },
-            },
-            orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
-          })
-        : [];
-      const ids = forecasts.map((forecast) => forecast.id);
-      const [requirements, voice] = ids.length
-        ? await Promise.all([
-            tx.wfmStaffingRequirement.findMany({
-              where: {
-                forecastId: { in: ids },
-                intervalStart: { gte: windowStart, lt: windowEnd },
-              },
-              select: {
-                forecastId: true,
-                channel: true,
-                intervalStart: true,
-                onFloor: true,
-                scheduled: true,
-              },
-            }),
-            tx.wfmForecastInterval.findMany({
-              where: {
-                forecastId: { in: ids },
-                channel: 'VOICE',
-                intervalStart: { gte: windowStart, lt: windowEnd },
-              },
-              select: { forecastId: true, intervalStart: true, volume: true, ahtSec: true },
-            }),
-          ])
-        : [[], []];
-      // the forecast that speaks for a group in an interval: the first (latest changed) that has a row there
-      const owner = new Map<string, string>();
-      const byForecast = new Map(forecasts.map((forecast) => [forecast.id, forecast]));
-      const rank = new Map(ids.map((id, index) => [id, index]));
-      for (const row of requirements) {
-        const forecast = byForecast.get(row.forecastId)!;
-        const key = `${forecast.groupId}|${row.intervalStart.getTime()}`;
-        const current = owner.get(key);
-        if (current === undefined || rank.get(row.forecastId)! < rank.get(current)!)
-          owner.set(key, row.forecastId);
-      }
-      const needs = new Map<number, Map<string, GroupIntervalNeed>>();
-      const need = (forecastId: string, at: number) => {
-        const forecast = byForecast.get(forecastId)!;
-        if (owner.get(`${forecast.groupId}|${at}`) !== forecastId) return undefined;
-        let slot = needs.get(at);
-        if (!slot) needs.set(at, (slot = new Map()));
-        let entry = slot.get(forecastId);
-        if (!entry)
-          slot.set(
-            forecastId,
-            (entry = {
-              scheduled: 0,
-              onFloor: 0,
-              voiceOnFloor: 0,
-              voiceVolume: 0,
-              voiceAhtSec: 0,
-              slThresholdSec: forecast.slThresholdSec,
-            }),
-          );
-        return entry;
-      };
-      for (const row of requirements) {
-        const entry = need(row.forecastId, row.intervalStart.getTime());
-        if (!entry) continue;
-        entry.scheduled += row.scheduled;
-        entry.onFloor += row.onFloor;
-        if (row.channel === 'VOICE') entry.voiceOnFloor += row.onFloor;
-      }
-      for (const row of voice) {
-        const entry = need(row.forecastId, row.intervalStart.getTime());
-        if (!entry) continue;
-        entry.voiceVolume = Number(row.volume);
-        entry.voiceAhtSec = row.ahtSec;
-      }
-      const planned = plannedByInterval(await this.coverageShifts(tx, scheduleId, timezone));
-      const used = new Set([...owner.values()]);
-      const days: ScheduleStaffingDay[] = [];
-      for (let date = from; date <= to; date = addDays(date, 1)) {
-        let requiredSum = 0;
-        let coveredSum = 0;
-        let offered = 0;
-        let withinSl = 0;
-        let shortIntervals = 0;
-        let requiredIntervals = 0;
-        let requiredPeak = 0;
-        let minNet: number | null = null;
-        const intervals: ScheduleStaffingInterval[] = [];
-        for (const start of intervalsOfDay(timezone, date)) {
-          const at = start.getTime();
-          const groupNeeds = [...(needs.get(at)?.values() ?? [])];
-          const required = groupNeeds.reduce((sum, entry) => sum + entry.scheduled, 0);
-          const people = planned.get(at) ?? 0;
-          if (required > 0 || people > 0)
-            intervals.push({
-              intervalStart: start.toISOString(),
-              minuteLocal: localMinutesAt(timezone, start),
-              required,
-              planned: people,
-            });
-          if (groupNeeds.length) minNet = Math.min(minNet ?? Infinity, people - required);
-          if (required > 0) {
-            requiredIntervals += 1;
-            requiredSum += required;
-            coveredSum += Math.min(required, people);
-            requiredPeak = Math.max(requiredPeak, required);
-            if (people < required) shortIntervals += 1;
-          }
-          const outcome = projectedVoice(people, groupNeeds);
-          offered += outcome.offered;
-          withinSl += outcome.withinSl;
-        }
-        days.push({
-          dateLocal: date,
-          requiredPeak,
-          requiredIntervals,
-          shortIntervals,
-          coveragePct: requiredSum > 0 ? round2((coveredSum / requiredSum) * 100) : null,
-          minNet,
-          projectedSlPct: offered > 0 ? round2((withinSl / offered) * 100) : null,
-          intervals,
+    return this.run(
+      actor.tenantId,
+      async (tx) => {
+        const schedule = await tx.wfmSchedule.findUnique({ where: { id: scheduleId } });
+        if (!schedule) throw new WfmError('SCHEDULE_NOT_FOUND', 'scheduleId');
+        const site = await tx.site.findUnique({
+          where: { id: schedule.siteId },
+          select: { timezone: true },
         });
-      }
-      return {
-        scheduleId,
-        timezone,
-        forecasts: forecasts
-          .filter((forecast) => used.has(forecast.id))
-          .map((forecast) => ({ id: forecast.id, name: forecast.name, groupId: forecast.groupId })),
-        groupsWithoutForecast: groups.filter(
-          (group) =>
-            !forecasts.some((forecast) => forecast.groupId === group.id && used.has(forecast.id)),
-        ),
-        days,
-      };
-    });
+        const timezone = site?.timezone ?? 'UTC';
+        const from = fromDate(schedule.periodStart);
+        const to = fromDate(schedule.periodEnd);
+        const windowStart = wallClockToUtc(timezone, from, 0);
+        const windowEnd = wallClockToUtc(timezone, addDays(to, 1), 0);
+        const groups = await tx.wfmPlanningGroup.findMany({
+          where: { siteId: schedule.siteId, isActive: true },
+          select: { id: true, name: true },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        });
+        const forecasts = groups.length
+          ? await tx.wfmForecast.findMany({
+              where: {
+                groupId: { in: groups.map((group) => group.id) },
+                status: 'IN_USE',
+                startDate: { lte: schedule.periodEnd },
+                endDate: { gte: schedule.periodStart },
+              },
+              orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+            })
+          : [];
+        const ids = forecasts.map((forecast) => forecast.id);
+        const [requirements, voice] = ids.length
+          ? await Promise.all([
+              tx.wfmStaffingRequirement.findMany({
+                where: {
+                  forecastId: { in: ids },
+                  intervalStart: { gte: windowStart, lt: windowEnd },
+                },
+                select: {
+                  forecastId: true,
+                  channel: true,
+                  intervalStart: true,
+                  onFloor: true,
+                  scheduled: true,
+                },
+              }),
+              tx.wfmForecastInterval.findMany({
+                where: {
+                  forecastId: { in: ids },
+                  channel: 'VOICE',
+                  intervalStart: { gte: windowStart, lt: windowEnd },
+                },
+                select: { forecastId: true, intervalStart: true, volume: true, ahtSec: true },
+              }),
+            ])
+          : [[], []];
+        // per (group, channel, interval) the latest changed IN_USE forecast with a row there speaks;
+        // channels of other forecasts of the group still count
+        const owner = new Map<string, string>();
+        const byForecast = new Map(forecasts.map((forecast) => [forecast.id, forecast]));
+        const rank = new Map(ids.map((id, index) => [id, index]));
+        const ownerKey = (forecastId: string, channel: string, at: number) =>
+          `${byForecast.get(forecastId)!.groupId}|${channel}|${at}`;
+        for (const row of requirements) {
+          const key = ownerKey(row.forecastId, row.channel, row.intervalStart.getTime());
+          const current = owner.get(key);
+          if (current === undefined || rank.get(row.forecastId)! < rank.get(current)!)
+            owner.set(key, row.forecastId);
+        }
+        const needs = new Map<number, Map<string, GroupIntervalNeed>>();
+        const need = (forecastId: string, at: number) => {
+          const forecast = byForecast.get(forecastId)!;
+          let slot = needs.get(at);
+          if (!slot) needs.set(at, (slot = new Map()));
+          let entry = slot.get(forecast.groupId);
+          if (!entry)
+            slot.set(
+              forecast.groupId,
+              (entry = {
+                scheduled: 0,
+                onFloor: 0,
+                voiceOnFloor: 0,
+                voiceVolume: 0,
+                voiceAhtSec: 0,
+                slThresholdSec: forecast.slThresholdSec,
+              }),
+            );
+          return entry;
+        };
+        for (const row of requirements) {
+          const at = row.intervalStart.getTime();
+          if (owner.get(ownerKey(row.forecastId, row.channel, at)) !== row.forecastId) continue;
+          const entry = need(row.forecastId, at);
+          entry.scheduled += row.scheduled;
+          entry.onFloor += row.onFloor;
+          if (row.channel === 'VOICE') {
+            entry.voiceOnFloor += row.onFloor;
+            entry.slThresholdSec = byForecast.get(row.forecastId)!.slThresholdSec;
+          }
+        }
+        for (const row of voice) {
+          const at = row.intervalStart.getTime();
+          if (owner.get(ownerKey(row.forecastId, 'VOICE', at)) !== row.forecastId) continue;
+          const entry = need(row.forecastId, at);
+          entry.voiceVolume = Number(row.volume);
+          entry.voiceAhtSec = row.ahtSec;
+        }
+        const used = new Set([...owner.values()]);
+        const forecastGroups = new Set(
+          forecasts.filter((forecast) => used.has(forecast.id)).map((forecast) => forecast.groupId),
+        );
+        const planned = plannedByInterval(
+          await this.coverageShifts(tx, schedule, timezone, [...forecastGroups]),
+        );
+        const days: ScheduleStaffingDay[] = [];
+        for (let date = from; date <= to; date = addDays(date, 1)) {
+          let requiredSum = 0;
+          let coveredSum = 0;
+          let offered = 0;
+          let withinSl = 0;
+          let shortIntervals = 0;
+          let requiredIntervals = 0;
+          let requiredPeak = 0;
+          let minNet: number | null = null;
+          const intervals: ScheduleStaffingInterval[] = [];
+          for (const start of intervalsOfDay(timezone, date)) {
+            const at = start.getTime();
+            const groupNeeds = [...(needs.get(at)?.values() ?? [])];
+            const required = groupNeeds.reduce((sum, entry) => sum + entry.scheduled, 0);
+            const people = planned.get(at) ?? 0;
+            if (required > 0 || people > 0)
+              intervals.push({
+                intervalStart: start.toISOString(),
+                minuteLocal: localMinutesAt(timezone, start),
+                required,
+                planned: people,
+              });
+            if (groupNeeds.length) minNet = Math.min(minNet ?? Infinity, people - required);
+            if (required > 0) {
+              requiredIntervals += 1;
+              requiredSum += required;
+              coveredSum += Math.min(required, people);
+              requiredPeak = Math.max(requiredPeak, required);
+              if (people < required) shortIntervals += 1;
+            }
+            const outcome = projectedVoice(people, groupNeeds);
+            offered += outcome.offered;
+            withinSl += outcome.withinSl;
+          }
+          days.push({
+            dateLocal: date,
+            requiredPeak,
+            requiredIntervals,
+            shortIntervals,
+            coveragePct: requiredSum > 0 ? round2((coveredSum / requiredSum) * 100) : null,
+            minNet,
+            projectedSlPct: offered > 0 ? round2((withinSl / offered) * 100) : null,
+            intervals,
+          });
+        }
+        return {
+          scheduleId,
+          timezone,
+          forecasts: forecasts
+            .filter((forecast) => used.has(forecast.id))
+            .map((forecast) => ({
+              id: forecast.id,
+              name: forecast.name,
+              groupId: forecast.groupId,
+            })),
+          groupsWithoutForecast: groups.filter(
+            (group) =>
+              !forecasts.some((forecast) => forecast.groupId === group.id && used.has(forecast.id)),
+          ),
+          days,
+        };
+      },
+      STAFFING_TIMEOUT_MS,
+    );
   }
 
-  /** the schedule's working copy as coverage reads it: time outside a segment is WORK */
+  /**
+   * The schedule's working copy as coverage reads it (time outside a segment is WORK), plus the last day of the
+   * site's other schedules so a night shift that runs into the first day counts. When some groups have a forecast,
+   * only their PRIMARY members on the shift's day are counted, so people of a group without one do not cover it.
+   */
   private async coverageShifts(
     tx: Tx,
-    scheduleId: string,
+    schedule: { id: string; siteId: string; periodStart: Date },
     timezone: string,
+    groupIds: readonly string[],
   ): Promise<CoverageShift[]> {
-    const [assignments, activities] = await Promise.all([
-      tx.wfmShiftAssignment.findMany({
-        where: { scheduleId },
-        select: { dateLocal: true, startLocal: true, durationMin: true, segments: true },
-      }),
+    const dayBefore = toDate(addDays(fromDate(schedule.periodStart), -1));
+    const neighbours = await tx.wfmSchedule.findMany({
+      where: {
+        siteId: schedule.siteId,
+        id: { not: schedule.id },
+        periodStart: { lte: dayBefore },
+        periodEnd: { gte: dayBefore },
+      },
+      select: { id: true },
+    });
+    const select = {
+      userId: true,
+      dateLocal: true,
+      startLocal: true,
+      durationMin: true,
+      segments: true,
+    };
+    const [own, before, activities, members] = await Promise.all([
+      tx.wfmShiftAssignment.findMany({ where: { scheduleId: schedule.id }, select }),
+      neighbours.length
+        ? tx.wfmShiftAssignment.findMany({
+            where: { scheduleId: { in: neighbours.map((row) => row.id) }, dateLocal: dayBefore },
+            select,
+          })
+        : Promise.resolve([]),
       tx.wfmActivityType.findMany({ select: { code: true, category: true } }),
+      groupIds.length
+        ? tx.wfmPlanningGroupMember.findMany({
+            where: { groupId: { in: [...groupIds] }, role: 'PRIMARY' },
+            select: { userId: true, startDate: true, endDate: true },
+          })
+        : Promise.resolve(null),
     ]);
+    const member = (userId: string, day: Date) =>
+      members === null ||
+      members.some(
+        (row) =>
+          row.userId === userId &&
+          row.startDate.getTime() <= day.getTime() &&
+          (row.endDate === null || row.endDate.getTime() >= day.getTime()),
+      );
+    const assignments = [...before, ...own].filter((row) => member(row.userId, row.dateLocal));
     const productive = new Set(
       activities.filter((activity) => activity.category === 'PRODUCTIVE').map((a) => a.code),
     );

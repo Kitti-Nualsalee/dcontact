@@ -58,6 +58,7 @@ import {
   periodDays,
   shiftBand,
   shiftWindow,
+  staffingHidden,
   timeOffOn,
   violationsByCell,
   weekday,
@@ -414,8 +415,9 @@ function ScheduleEditor({
   const [focus, setFocus] = useState<{ row: number; col: number }>({ row: 0, col: 0 });
   const gridRef = useRef<HTMLTableElement>(null);
   // #1222 staffing rows: absent (null) when forecasts are switched off or the caller may not read them
-  const [staffing, setStaffing] = useState<ScheduleStaffing | null>(null);
+  const [staffing, setStaffing] = useState<ScheduleStaffing | 'failed' | null>(null);
   const [staffingDay, setStaffingDay] = useState<ScheduleStaffingDay | null>(null);
+  const [staffingAttempt, setStaffingAttempt] = useState(0);
   const savedVersion = detail?.version;
   useEffect(() => {
     if (savedVersion === undefined) return;
@@ -424,14 +426,14 @@ function ScheduleEditor({
       (value) => {
         if (active) setStaffing(value);
       },
-      () => {
-        if (active) setStaffing(null);
+      (error: unknown) => {
+        if (active) setStaffing(staffingHidden(error) ? null : 'failed');
       },
     );
     return () => {
       active = false;
     };
-  }, [api, scheduleId, savedVersion]);
+  }, [api, scheduleId, savedVersion, staffingAttempt]);
 
   useEffect(() => {
     let active = true;
@@ -794,7 +796,9 @@ function ScheduleEditor({
               className="wfm-grid"
               role="grid"
               aria-label={t('schedules.gridLabel', { brush: brushLabel })}
-              aria-rowcount={rows.length + 1 + (staffing ? STAFFING_ROWS : 0)}
+              aria-rowcount={
+                rows.length + 1 + (staffing === 'failed' ? 1 : staffing ? STAFFING_ROWS : 0)
+              }
               aria-colcount={days.length + 1}
               aria-busy={busy === 'saving' || undefined}
             >
@@ -892,7 +896,25 @@ function ScheduleEditor({
                   </tr>
                 ))}
               </tbody>
-              {staffing ? (
+              {staffing === 'failed' ? (
+                <tfoot>
+                  <tr>
+                    <th scope="row" className="wfm-grid-agent">
+                      {t('schedules.staffing.title')}
+                    </th>
+                    <td colSpan={days.length}>
+                      <span role="alert">{t('schedules.staffing.loadFailed')}</span>{' '}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onPress={() => setStaffingAttempt((value) => value + 1)}
+                      >
+                        {t('retry')}
+                      </Button>
+                    </td>
+                  </tr>
+                </tfoot>
+              ) : staffing ? (
                 <StaffingRows
                   staffing={staffing}
                   days={days}
@@ -932,7 +954,7 @@ function ScheduleEditor({
               })}
             </ul>
           )}
-          {staffing ? (
+          {staffing && staffing !== 'failed' ? (
             <div className="wfm-section">
               <h2>{t('schedules.staffing.sourceTitle')}</h2>
               <p className="wfm-muted">

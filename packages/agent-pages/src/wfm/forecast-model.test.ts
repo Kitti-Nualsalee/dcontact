@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { WfmApiError } from './api.js';
 import type { ForecastDetail, ForecastInterval } from './api.js';
 import {
   ahtOf,
   ahtText,
   coverageTone,
+  staffingHidden,
   dayStaffing,
   daySl,
   forecastDates,
@@ -137,4 +139,11 @@ test('#1222 a day of the schedule reads none, ok, short or critical', () => {
   assert.equal(coverageTone(day(100, 0, 40)), 'ok');
   assert.equal(coverageTone(day(97, 4, 40)), 'short');
   assert.equal(coverageTone(day(80, 5, 40)), 'critical');
+});
+
+test('#1222 staffing rows hide only when forecasts are off or not allowed', () => {
+  assert.equal(staffingHidden(new WfmApiError(404)), true);
+  assert.equal(staffingHidden(new WfmApiError(403, 'FORBIDDEN')), true);
+  assert.equal(staffingHidden(new WfmApiError(500)), false);
+  assert.equal(staffingHidden(new TypeError('network')), false);
 });

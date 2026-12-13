@@ -714,7 +714,12 @@ export function projectedVoice(
   for (const need of needs) {
     if (need.voiceVolume <= 0) continue;
     offered += need.voiceVolume;
-    if (required <= 0 || need.voiceAhtSec <= 0) continue;
+    // calls that take no time are answered at once, as queueOutcome says for zero Erlangs
+    if (need.voiceAhtSec <= 0) {
+      withinSl += need.voiceVolume;
+      continue;
+    }
+    if (required <= 0) continue;
     const agents = Math.min(
       STAFF_MAX,
       Math.floor((planned * need.voiceOnFloor) / required + EPSILON),

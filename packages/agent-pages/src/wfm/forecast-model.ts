@@ -10,6 +10,7 @@ import type {
   ScheduleStaffingDay,
   StaffingRequirement,
 } from './api.js';
+import { WfmApiError } from './api.js';
 
 /** below this much history the model is a rough start (plan §5.1: six weeks) */
 export const MODEL_HISTORY_DAYS = 42;
@@ -252,4 +253,9 @@ export function coverageTone(day: ScheduleStaffingDay): 'none' | 'ok' | 'short' 
   if (day.coveragePct === null) return 'none';
   if (day.shortIntervals === 0) return 'ok';
   return day.shortIntervals * 10 > day.requiredIntervals ? 'critical' : 'short';
+}
+
+/** staffing rows stay away when forecasts are off (404) or the caller may not read them (403); other failures show */
+export function staffingHidden(error: unknown): boolean {
+  return error instanceof WfmApiError && (error.status === 403 || error.status === 404);
 }

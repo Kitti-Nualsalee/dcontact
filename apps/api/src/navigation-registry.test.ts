@@ -510,6 +510,7 @@ test('#1222 forecasts need all three WFM switches and are for admins and planner
   const has = (apps: readonly { id: string }[]) => apps.some((app) => app.id === 'wfm-forecasts');
   assert.equal(has(navigationApps(false, false, false, false, true, false, true)), false);
   assert.equal(has(navigationApps(false, false, false, false, true, false, false, true)), false);
+  assert.equal(has(navigationApps(false, false, false, false, false, false, true, true)), false);
   const enabled = navigationApps(false, false, false, false, true, false, true, true);
   assert.equal(has(enabled), true);
   const visibleTo = (roles: string[]) =>

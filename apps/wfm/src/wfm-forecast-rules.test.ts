@@ -404,4 +404,9 @@ test('#1222 projected voice SL takes shrinkage off the planned people and shares
   assert.equal(shared.offered, 50);
   assert.equal(shared.withinSl, 0);
   assert.deepEqual(projectedVoice(0, []), { offered: 0, withinSl: 0 });
+  // calls typed with no handle time are answered at once, like queueOutcome at zero Erlangs
+  assert.deepEqual(projectedVoice(0, [{ ...voice, voiceAhtSec: 0 }]), {
+    offered: 50,
+    withinSl: 50,
+  });
 });

@@ -366,7 +366,8 @@
       "close": "Close",
       "sourceTitle": "Staffing rows",
       "from": "From the forecasts in use: {{names}}. The rows follow the saved schedule.",
-      "missing": "No forecast in use yet for: {{names}}."
+      "missing": "No forecast in use yet for: {{names}}.",
+      "loadFailed": "Couldn't load the staffing rows."
     }
   },
   "timeOff": {
