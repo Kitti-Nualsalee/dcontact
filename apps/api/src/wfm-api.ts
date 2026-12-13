@@ -6,12 +6,14 @@
  * shifts. All rules live in `WfmScheduling` of `@d-contact/wfm`; this file turns HTTP into calls and maps
  * errors to a status. A refused publish answers 409 with the violations that block it.
  * #1202 `WfmRtaController` below adds W3 (planning groups, live board, exceptions) behind `WFM_RTA=on`.
+ * #1222 `WfmForecastController` adds W4 (history, special days, profiles, forecasts) behind `WFM_FORECAST=on`.
  */
 import {
   BadRequestException,
   Body,
   ConflictException,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Header,
@@ -29,15 +31,18 @@ import {
   Req,
 } from '@nestjs/common';
 import {
+  HISTORY_IMPORT_MAX_BYTES,
   WFM_PLANNER_ROLE,
   WfmError,
   type WfmActor,
   type WfmAdherence,
+  type WfmForecasting,
   type WfmPlanningGroups,
   type WfmRta,
   type WfmScheduling,
   type WfmTimeOff,
 } from '@d-contact/wfm';
+import type { IncomingMessage } from 'node:http';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 
 export const WFM_SCHEDULING = Symbol('WFM_SCHEDULING');
@@ -45,6 +50,7 @@ export const WFM_TIME_OFF = Symbol('WFM_TIME_OFF');
 export const WFM_ADHERENCE = Symbol('WFM_ADHERENCE');
 export const WFM_PLANNING_GROUPS = Symbol('WFM_PLANNING_GROUPS');
 export const WFM_RTA = Symbol('WFM_RTA');
+export const WFM_FORECASTING = Symbol('WFM_FORECASTING');
 
 const logger = new Logger('WfmScheduling');
 
@@ -597,6 +603,265 @@ export class WfmRtaController {
     @Body() body: unknown,
   ) {
     return this.run(request, (actor) => this.rta.decideException(actor, exceptionId, body));
+  }
+
+  private async run<T>(
+    request: AuthenticatedGatewayRequest,
+    work: (actor: WfmActor) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await work(actorOf(request));
+    } catch (error) {
+      throw wfmHttpError(error, request.correlationId);
+    }
+  }
+}
+
+/**
+ * #1222 the body of a history import, read from the request stream: `text/csv` only, at most 2 MiB. No parser
+ * of the application reads this content type, so the stream is still whole here.
+ */
+export async function readCsvBody(
+  request: IncomingMessage,
+  maxBytes = HISTORY_IMPORT_MAX_BYTES,
+): Promise<Buffer> {
+  const type = String(request.headers['content-type'] ?? '')
+    .split(';')[0]!
+    .trim()
+    .toLowerCase();
+  if (type !== 'text/csv') throw new WfmError('HISTORY_FILE_INVALID', 'contentType');
+  const declared = Number(request.headers['content-length'] ?? 0);
+  if (declared > maxBytes) throw new WfmError('HISTORY_FILE_INVALID', 'size');
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
+    size += buffer.length;
+    if (size > maxBytes) {
+      request.destroy();
+      throw new WfmError('HISTORY_FILE_INVALID', 'size');
+    }
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * #1222 — WFM W4 (`WFM_FORECAST=on`): interval statistics, history imports, special days, forecast profiles,
+ * forecasts and their staffing. Creating and changing forecasts is for planners and admins (plan §3).
+ */
+@Controller('api/v1/wfm')
+export class WfmForecastController {
+  constructor(@Inject(WFM_FORECASTING) private readonly forecasting: WfmForecasting) {}
+
+  // ───────── history ─────────
+
+  @Get('interval-stats')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async intervalStats(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Query('groupId') groupId?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.run(request, (actor) =>
+      this.forecasting.listIntervalStats(actor, { groupId, from, to }),
+    );
+  }
+
+  /** `Content-Type: text/csv`, `?groupId=` */
+  @Post('history-imports')
+  @HttpCode(201)
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  async importHistory(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Query('groupId') groupId?: string,
+  ) {
+    return this.run(request, async (actor) =>
+      this.forecasting.importHistory(actor, groupId, await readCsvBody(request)),
+    );
+  }
+
+  @Get('history-imports')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async historyImports(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Query('groupId') groupId?: string,
+  ) {
+    return this.run(request, async (actor) => ({
+      items: await this.forecasting.listImports(actor, groupId),
+    }));
+  }
+
+  // ───────── special days ─────────
+
+  @Get('special-days')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async specialDays(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Query('groupId') groupId?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.run(request, async (actor) => ({
+      items: await this.forecasting.listSpecialDays(actor, { groupId, from, to }),
+    }));
+  }
+
+  @Post('special-days')
+  @HttpCode(201)
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  async createSpecialDay(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
+    return this.run(request, (actor) => this.forecasting.createSpecialDay(actor, body));
+  }
+
+  @Patch('special-days/:specialDayId')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  async updateSpecialDay(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('specialDayId') specialDayId: string,
+    @Body() body: unknown,
+  ) {
+    return this.run(request, (actor) =>
+      this.forecasting.updateSpecialDay(actor, specialDayId, body),
+    );
+  }
+
+  /** `{ expectedVersion }` in the body */
+  @Delete('special-days/:specialDayId')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  async deleteSpecialDay(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('specialDayId') specialDayId: string,
+    @Body() body: unknown,
+  ) {
+    return this.run(request, (actor) =>
+      this.forecasting.deleteSpecialDay(actor, specialDayId, body),
+    );
+  }
+
+  // ───────── profiles ─────────
+
+  @Get('forecast-profiles')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async profiles(@Req() request: AuthenticatedGatewayRequest) {
+    return this.run(request, async (actor) => ({
+      items: await this.forecasting.listProfiles(actor),
+    }));
+  }
+
+  @Post('forecast-profiles')
+  @HttpCode(201)
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  async createProfile(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
+    return this.run(request, (actor) => this.forecasting.createProfile(actor, body));
+  }
+
+  @Patch('forecast-profiles/:profileId')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  async updateProfile(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('profileId') profileId: string,
+    @Body() body: unknown,
+  ) {
+    return this.run(request, (actor) => this.forecasting.updateProfile(actor, profileId, body));
+  }
+
+  // ───────── forecasts ─────────
+
+  @Get('forecasts')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async forecasts(@Req() request: AuthenticatedGatewayRequest, @Query('groupId') groupId?: string) {
+    return this.run(request, async (actor) => ({
+      items: await this.forecasting.list(actor, { groupId }),
+    }));
+  }
+
+  @Post('forecasts')
+  @HttpCode(201)
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  async createForecast(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
+    return this.run(request, (actor) => this.forecasting.create(actor, body));
+  }
+
+  @Get('forecasts/:forecastId')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async forecast(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('forecastId') forecastId: string,
+  ) {
+    return this.run(request, (actor) => this.forecasting.get(actor, forecastId));
+  }
+
+  @Get('forecasts/:forecastId/requirements')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async requirements(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('forecastId') forecastId: string,
+  ) {
+    return this.run(request, (actor) => this.forecasting.requirements(actor, forecastId));
+  }
+
+  @Patch('forecasts/:forecastId')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  async updateForecast(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('forecastId') forecastId: string,
+    @Body() body: unknown,
+  ) {
+    return this.run(request, (actor) => this.forecasting.update(actor, forecastId, body));
+  }
+
+  @Post('forecasts/:forecastId/run')
+  @HttpCode(200)
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  async runForecast(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('forecastId') forecastId: string,
+    @Body() body: unknown,
+  ) {
+    return this.run(request, (actor) => this.forecasting.rerun(actor, forecastId, body));
+  }
+
+  @Post('forecasts/:forecastId/intervals')
+  @HttpCode(200)
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  async editIntervals(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('forecastId') forecastId: string,
+    @Body() body: unknown,
+  ) {
+    return this.run(request, (actor) => this.forecasting.editIntervals(actor, forecastId, body));
+  }
+
+  @Post('forecasts/:forecastId/bulk-edit')
+  @HttpCode(200)
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  async bulkEdit(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('forecastId') forecastId: string,
+    @Body() body: unknown,
+  ) {
+    return this.run(request, (actor) => this.forecasting.bulkEdit(actor, forecastId, body));
+  }
+
+  /** `{ expectedVersion, status: READY | IN_USE | ARCHIVED }` */
+  @Post('forecasts/:forecastId/status')
+  @HttpCode(200)
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  async setStatus(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('forecastId') forecastId: string,
+    @Body() body: unknown,
+  ) {
+    return this.run(request, (actor) => this.forecasting.setStatus(actor, forecastId, body));
   }
 
   private async run<T>(

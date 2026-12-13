@@ -17,6 +17,16 @@ export function resolveWfmRta(env: NodeJS.ProcessEnv): boolean {
   return on;
 }
 
+/**
+ * #1222: the switch for forecasts and staffing (W4). Needs WFM_RTA too: a forecast belongs to a planning group.
+ * The WFM service process reads the same variable to roll interval statistics up.
+ */
+export function resolveWfmForecast(env: NodeJS.ProcessEnv): boolean {
+  const on = onOff(env, 'WFM_FORECAST');
+  if (on && !resolveWfmRta(env)) throw new Error('WFM_FORECAST=on needs WFM_RTA=on');
+  return on;
+}
+
 function onOff(env: NodeJS.ProcessEnv, name: string): boolean {
   const value = env[name];
   if (value === undefined || value === '' || value === 'off') return false;

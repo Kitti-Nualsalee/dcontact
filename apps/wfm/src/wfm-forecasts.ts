@@ -1,0 +1,1374 @@
+/**
+ * #1222 — W4 round one (plan §5.1, §6.2, §8): interval statistics, history imports, special days, forecast
+ * profiles, forecasts and staffing requirements. The arithmetic lives in `wfm-forecast-rules.ts`; this module
+ * reads and writes the rows.
+ *
+ * - Forecasts read `wfm_interval_stats` only (ADR-008 item 6). The WFM service rolls the work of each planning
+ *   group's queues up into it (`rollupAll`); a history file fills the past the system never saw. A measured
+ *   (ACTUAL) interval always wins over an imported one.
+ * - A run is synchronous in round one: four weeks of six channels is ~16k intervals and a few hundred
+ *   milliseconds of arithmetic, so `wfm_jobs` waits for the solver of W5. A run keeps every interval the planner
+ *   typed or imported and only refreshes the model value kept under it.
+ * - Roles are checked at the API (admin or `wfm_planner`), like the rest of the planning pages.
+ */
+import { randomUUID } from 'node:crypto';
+import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import {
+  HISTORY_IMPORT_MAX_BYTES,
+  HistoryFileError,
+  INTERVAL_MS,
+  WFM_CHANNELS,
+  forecastModel,
+  isWfmChannel,
+  parseHistoryCsv,
+  selects,
+  staffChannel,
+  wape,
+  type BulkSelection,
+  type HistoryInterval,
+  type HistoryRowError,
+  type IntervalStaffing,
+  type StaffingTargets,
+  type WfmChannel,
+} from './wfm-forecast-rules.js';
+import {
+  addDays,
+  isLocalTime,
+  localDateAt,
+  localMinutesAt,
+  minutesOfLocalTime,
+  wallClockToUtc,
+} from './wfm-time.js';
+import {
+  WfmError,
+  fromDate,
+  localDate,
+  name,
+  record,
+  toDate,
+  uniqueViolation,
+  uuid,
+  version,
+  type WfmActor,
+} from './wfm-scheduling.js';
+
+type Tx = Prisma.TransactionClient;
+
+export type ForecastStatus = 'DRAFT' | 'RUNNING' | 'READY' | 'IN_USE' | 'ARCHIVED' | 'FAILED';
+export type ForecastIntervalSource = 'MODEL' | 'MANUAL' | 'IMPORT';
+
+export interface ForecastProfileView extends StaffingTargetsView {
+  id: string;
+  name: string;
+  /** null = the planning group's chat concurrency */
+  chatConcurrency: number | null;
+  version: number;
+}
+
+interface StaffingTargetsView {
+  slTargetPct: number;
+  slThresholdSec: number;
+  maxOccupancyPct: number;
+  shrinkagePct: number;
+  chatSlowdownPct: number;
+  deferrableSlaHours: number;
+}
+
+export interface SpecialDayView {
+  id: string;
+  /** null = every planning group */
+  groupId: string | null;
+  dateLocal: string;
+  name: string;
+  volumeFactor: number;
+  ahtFactor: number;
+  excludeFromHistory: boolean;
+  version: number;
+}
+
+export interface HistoryImportView {
+  id: string;
+  groupId: string;
+  createdAt: string;
+  status: 'COMPLETED' | 'REJECTED';
+  rowCount: number;
+  acceptedCount: number;
+  skippedCount: number;
+  errorCount: number;
+  errors: HistoryRowError[];
+  firstInterval: string | null;
+  lastInterval: string | null;
+}
+
+export interface IntervalStatView {
+  channel: WfmChannel;
+  intervalStart: string;
+  offered: number;
+  handled: number;
+  abandoned: number;
+  answeredInSl: number;
+  ahtSec: number;
+  source: 'ACTUAL' | 'IMPORT';
+}
+
+export interface ForecastView extends StaffingTargets {
+  id: string;
+  groupId: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  weeks: number;
+  channels: WfmChannel[];
+  historyWeeks: number;
+  historyDays: number;
+  status: ForecastStatus;
+  profileId: string | null;
+  lastRunAt: string | null;
+  version: number;
+}
+
+export interface ForecastIntervalView {
+  channel: WfmChannel;
+  intervalStart: string;
+  dateLocal: string;
+  /** wall clock of the group's site, minutes from midnight */
+  minuteLocal: number;
+  volume: number;
+  ahtSec: number;
+  source: ForecastIntervalSource;
+  modelVolume: number | null;
+  modelAhtSec: number | null;
+}
+
+export interface StaffingRequirementView extends IntervalStaffing {
+  channel: WfmChannel;
+  intervalStart: string;
+}
+
+export interface ForecastAccuracy {
+  /** per local date and channel, only for days that have passed */
+  byDay: {
+    dateLocal: string;
+    channel: WfmChannel;
+    actual: number;
+    forecast: number;
+    wapePct: number | null;
+  }[];
+  byChannel: { channel: WfmChannel; actual: number; forecast: number; wapePct: number | null }[];
+}
+
+export interface ForecastDetail {
+  forecast: ForecastView;
+  timezone: string;
+  intervals: ForecastIntervalView[];
+  requirements: StaffingRequirementView[];
+  accuracy: ForecastAccuracy;
+}
+
+export const FORECAST_EDIT_MAX = 2000;
+export const FORECAST_VOLUME_MAX = 100_000;
+export const INTERVAL_STATS_DAYS_MAX = 31;
+export const HISTORY_ERRORS_KEPT = 50;
+/** the service re-reads this much of the past every round: work queued then may still be answered or end */
+export const ROLLUP_REREAD_MS = 26 * 3600_000;
+/** how far back the first rollup of a group reaches: the longest history a forecast reads (13 weeks) */
+export const ROLLUP_BACKFILL_MS = 13 * 7 * 86_400_000;
+
+const DEFAULT_TARGETS = {
+  slTargetPct: 80,
+  slThresholdSec: 20,
+  maxOccupancyPct: 85,
+  chatSlowdownPct: 20,
+  deferrableSlaHours: 24,
+};
+
+// ───────────────────────────── input helpers ─────────────────────────────
+
+function integer(value: unknown, field: string, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max)
+    throw new WfmError('INVALID_INPUT', field);
+  return value;
+}
+
+function decimal(value: unknown, field: string, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max)
+    throw new WfmError('INVALID_INPUT', field);
+  return Math.round(value * 100) / 100;
+}
+
+function optional<T>(
+  body: Record<string, unknown>,
+  key: string,
+  read: (value: unknown) => T,
+): T | undefined {
+  return body[key] === undefined ? undefined : read(body[key]);
+}
+
+function channelList(value: unknown, field = 'channels'): WfmChannel[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > WFM_CHANNELS.length)
+    throw new WfmError('INVALID_INPUT', field);
+  const out: WfmChannel[] = [];
+  for (const item of value) {
+    if (!isWfmChannel(item) || out.includes(item)) throw new WfmError('INVALID_INPUT', field);
+    out.push(item);
+  }
+  // a stable order, whatever the client sent
+  return WFM_CHANNELS.filter((channel) => out.includes(channel));
+}
+
+/** the target fields a profile and a forecast share; `partial` = only the ones present */
+function targetFields(
+  body: Record<string, unknown>,
+): Partial<StaffingTargetsView> & { chatConcurrency?: number | null } {
+  return {
+    slTargetPct: optional(body, 'slTargetPct', (v) => integer(v, 'slTargetPct', 1, 100)),
+    slThresholdSec: optional(body, 'slThresholdSec', (v) => integer(v, 'slThresholdSec', 1, 3600)),
+    maxOccupancyPct: optional(body, 'maxOccupancyPct', (v) =>
+      integer(v, 'maxOccupancyPct', 50, 100),
+    ),
+    shrinkagePct: optional(body, 'shrinkagePct', (v) => integer(v, 'shrinkagePct', 0, 90)),
+    chatConcurrency: optional(body, 'chatConcurrency', (v) =>
+      v === null ? null : integer(v, 'chatConcurrency', 1, 20),
+    ),
+    chatSlowdownPct: optional(body, 'chatSlowdownPct', (v) =>
+      integer(v, 'chatSlowdownPct', 0, 100),
+    ),
+    deferrableSlaHours: optional(body, 'deferrableSlaHours', (v) =>
+      integer(v, 'deferrableSlaHours', 1, 168),
+    ),
+  };
+}
+
+function defined<T extends object>(value: T): Partial<T> {
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
+// ───────────────────────────── row mapping ─────────────────────────────
+
+type ProfileRow = Prisma.WfmForecastProfileGetPayload<object>;
+type SpecialDayRow = Prisma.WfmSpecialDayGetPayload<object>;
+type ImportRow = Prisma.WfmHistoryImportGetPayload<object>;
+type ForecastRow = Prisma.WfmForecastGetPayload<object>;
+
+function profileView(row: ProfileRow): ForecastProfileView {
+  return {
+    id: row.id,
+    name: row.name,
+    slTargetPct: row.slTargetPct,
+    slThresholdSec: row.slThresholdSec,
+    maxOccupancyPct: row.maxOccupancyPct,
+    shrinkagePct: row.shrinkagePct,
+    chatConcurrency: row.chatConcurrency,
+    chatSlowdownPct: row.chatSlowdownPct,
+    deferrableSlaHours: row.deferrableSlaHours,
+    version: row.version,
+  };
+}
+
+function specialDayView(row: SpecialDayRow): SpecialDayView {
+  return {
+    id: row.id,
+    groupId: row.groupId,
+    dateLocal: fromDate(row.dateLocal),
+    name: row.name,
+    volumeFactor: Number(row.volumeFactor),
+    ahtFactor: Number(row.ahtFactor),
+    excludeFromHistory: row.excludeFromHistory,
+    version: row.version,
+  };
+}
+
+function importView(row: ImportRow): HistoryImportView {
+  return {
+    id: row.id,
+    groupId: row.groupId,
+    createdAt: row.createdAt.toISOString(),
+    status: row.status as HistoryImportView['status'],
+    rowCount: row.rowCount,
+    acceptedCount: row.acceptedCount,
+    skippedCount: row.skippedCount,
+    errorCount: row.errorCount,
+    errors: row.errors as unknown as HistoryRowError[],
+    firstInterval: row.firstInterval?.toISOString() ?? null,
+    lastInterval: row.lastInterval?.toISOString() ?? null,
+  };
+}
+
+function forecastView(row: ForecastRow): ForecastView {
+  return {
+    id: row.id,
+    groupId: row.groupId,
+    name: row.name,
+    startDate: fromDate(row.startDate),
+    endDate: fromDate(row.endDate),
+    weeks: row.weeks,
+    channels: row.channels.filter(isWfmChannel),
+    historyWeeks: row.historyWeeks,
+    historyDays: row.historyDays,
+    status: row.status as ForecastStatus,
+    slTargetPct: row.slTargetPct,
+    slThresholdSec: row.slThresholdSec,
+    maxOccupancyPct: row.maxOccupancyPct,
+    shrinkagePct: row.shrinkagePct,
+    chatConcurrency: row.chatConcurrency,
+    chatSlowdownPct: row.chatSlowdownPct,
+    deferrableSlaHours: row.deferrableSlaHours,
+    profileId: row.profileId,
+    lastRunAt: row.lastRunAt?.toISOString() ?? null,
+    version: row.version,
+  };
+}
+
+function targetsOf(row: ForecastRow): StaffingTargets {
+  return {
+    slTargetPct: row.slTargetPct,
+    slThresholdSec: row.slThresholdSec,
+    maxOccupancyPct: row.maxOccupancyPct,
+    shrinkagePct: row.shrinkagePct,
+    chatConcurrency: row.chatConcurrency,
+    chatSlowdownPct: row.chatSlowdownPct,
+    deferrableSlaHours: row.deferrableSlaHours,
+  };
+}
+
+/** the working copy of one interval while a forecast is computed or edited */
+interface Slot {
+  channel: WfmChannel;
+  intervalStart: Date;
+  dateLocal: string;
+  volume: number;
+  ahtSec: number;
+  source: ForecastIntervalSource;
+  modelVolume: number | null;
+  modelAhtSec: number | null;
+}
+
+const slotKey = (channel: string, instant: Date) => `${channel}|${instant.getTime()}`;
+
+export class WfmForecasting {
+  constructor(
+    private readonly database: PrismaClient,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  private run<T>(tenantId: string, work: (tx: Tx) => Promise<T>, timeout?: number): Promise<T> {
+    return withTenantDatabaseTransaction(
+      this.database,
+      tenantId,
+      work,
+      timeout ? { timeout } : undefined,
+    );
+  }
+
+  private async group(tx: Tx, groupId: string) {
+    const group = await tx.wfmPlanningGroup.findUnique({ where: { id: groupId } });
+    if (!group) throw new WfmError('PLANNING_GROUP_NOT_FOUND', 'groupId');
+    const site = await tx.site.findUnique({
+      where: { id: group.siteId },
+      select: { timezone: true },
+    });
+    return { ...group, timezone: site?.timezone ?? 'UTC' };
+  }
+
+  // ───────────────────────────── profiles ─────────────────────────────
+
+  listProfiles(actor: WfmActor): Promise<ForecastProfileView[]> {
+    return this.run(actor.tenantId, async (tx) =>
+      (await tx.wfmForecastProfile.findMany({ orderBy: [{ name: 'asc' }, { id: 'asc' }] })).map(
+        profileView,
+      ),
+    );
+  }
+
+  createProfile(actor: WfmActor, input: unknown): Promise<ForecastProfileView> {
+    const body = record(input);
+    const data = { name: name(body.name), ...defined(targetFields(body)) };
+    return this.run(actor.tenantId, async (tx) => {
+      try {
+        return profileView(
+          await tx.wfmForecastProfile.create({
+            data: { id: randomUUID(), tenantId: actor.tenantId, ...data },
+          }),
+        );
+      } catch (error) {
+        if (uniqueViolation(error)) throw new WfmError('NAME_TAKEN', 'name');
+        throw error;
+      }
+    });
+  }
+
+  updateProfile(actor: WfmActor, profileId: string, input: unknown): Promise<ForecastProfileView> {
+    const id = uuid(profileId, 'profileId');
+    const body = record(input);
+    const expected = version(body.expectedVersion);
+    const data = defined({ name: optional(body, 'name', (v) => name(v)), ...targetFields(body) });
+    return this.run(actor.tenantId, async (tx) => {
+      try {
+        const updated = await tx.wfmForecastProfile.updateMany({
+          where: { id, version: expected },
+          data: { ...data, version: { increment: 1 }, updatedAt: this.now() },
+        });
+        if (!updated.count) {
+          const exists = await tx.wfmForecastProfile.count({ where: { id } });
+          throw new WfmError(
+            exists ? 'VERSION_CONFLICT' : 'PROFILE_NOT_FOUND',
+            exists ? undefined : 'profileId',
+          );
+        }
+      } catch (error) {
+        if (uniqueViolation(error)) throw new WfmError('NAME_TAKEN', 'name');
+        throw error;
+      }
+      return profileView(await tx.wfmForecastProfile.findUniqueOrThrow({ where: { id } }));
+    });
+  }
+
+  // ───────────────────────────── special days ─────────────────────────────
+
+  listSpecialDays(
+    actor: WfmActor,
+    query: { groupId?: unknown; from?: unknown; to?: unknown },
+  ): Promise<SpecialDayView[]> {
+    const groupId = query.groupId === undefined ? undefined : uuid(query.groupId, 'groupId');
+    const from = query.from === undefined ? undefined : localDate(query.from, 'from');
+    const to = query.to === undefined ? undefined : localDate(query.to, 'to');
+    return this.run(actor.tenantId, async (tx) =>
+      (
+        await tx.wfmSpecialDay.findMany({
+          where: {
+            ...(groupId ? { OR: [{ groupId }, { groupId: null }] } : {}),
+            ...(from || to
+              ? {
+                  dateLocal: {
+                    ...(from ? { gte: toDate(from) } : {}),
+                    ...(to ? { lte: toDate(to) } : {}),
+                  },
+                }
+              : {}),
+          },
+          orderBy: [{ dateLocal: 'asc' }, { id: 'asc' }],
+          take: 1000,
+        })
+      ).map(specialDayView),
+    );
+  }
+
+  createSpecialDay(actor: WfmActor, input: unknown): Promise<SpecialDayView> {
+    const body = record(input);
+    const groupId =
+      body.groupId === undefined || body.groupId === null ? null : uuid(body.groupId, 'groupId');
+    const data = {
+      groupId,
+      dateLocal: toDate(localDate(body.dateLocal, 'dateLocal')),
+      name: name(body.name),
+      ...defined({
+        volumeFactor: optional(body, 'volumeFactor', (v) => decimal(v, 'volumeFactor', 0, 10)),
+        ahtFactor: optional(body, 'ahtFactor', (v) => decimal(v, 'ahtFactor', 0.1, 5)),
+        excludeFromHistory: optional(body, 'excludeFromHistory', (v) => {
+          if (typeof v !== 'boolean') throw new WfmError('INVALID_INPUT', 'excludeFromHistory');
+          return v;
+        }),
+      }),
+    };
+    return this.run(actor.tenantId, async (tx) => {
+      if (groupId) await this.group(tx, groupId);
+      try {
+        return specialDayView(
+          await tx.wfmSpecialDay.create({
+            data: { id: randomUUID(), tenantId: actor.tenantId, ...data },
+          }),
+        );
+      } catch (error) {
+        if (uniqueViolation(error)) throw new WfmError('SPECIAL_DAY_TAKEN', 'dateLocal');
+        throw error;
+      }
+    });
+  }
+
+  updateSpecialDay(actor: WfmActor, specialDayId: string, input: unknown): Promise<SpecialDayView> {
+    const id = uuid(specialDayId, 'specialDayId');
+    const body = record(input);
+    const expected = version(body.expectedVersion);
+    const data = defined({
+      name: optional(body, 'name', (v) => name(v)),
+      volumeFactor: optional(body, 'volumeFactor', (v) => decimal(v, 'volumeFactor', 0, 10)),
+      ahtFactor: optional(body, 'ahtFactor', (v) => decimal(v, 'ahtFactor', 0.1, 5)),
+      excludeFromHistory: optional(body, 'excludeFromHistory', (v) => {
+        if (typeof v !== 'boolean') throw new WfmError('INVALID_INPUT', 'excludeFromHistory');
+        return v;
+      }),
+    });
+    return this.run(actor.tenantId, async (tx) => {
+      const updated = await tx.wfmSpecialDay.updateMany({
+        where: { id, version: expected },
+        data: { ...data, version: { increment: 1 }, updatedAt: this.now() },
+      });
+      if (!updated.count) await this.missingSpecialDay(tx, id);
+      return specialDayView(await tx.wfmSpecialDay.findUniqueOrThrow({ where: { id } }));
+    });
+  }
+
+  deleteSpecialDay(actor: WfmActor, specialDayId: string, input: unknown): Promise<{ id: string }> {
+    const id = uuid(specialDayId, 'specialDayId');
+    const expected = version(record(input).expectedVersion);
+    return this.run(actor.tenantId, async (tx) => {
+      const deleted = await tx.wfmSpecialDay.deleteMany({ where: { id, version: expected } });
+      if (!deleted.count) await this.missingSpecialDay(tx, id);
+      return { id };
+    });
+  }
+
+  private async missingSpecialDay(tx: Tx, id: string): Promise<never> {
+    const exists = await tx.wfmSpecialDay.count({ where: { id } });
+    throw new WfmError(
+      exists ? 'VERSION_CONFLICT' : 'SPECIAL_DAY_NOT_FOUND',
+      exists ? undefined : 'specialDayId',
+    );
+  }
+
+  // ───────────────────────────── history ─────────────────────────────
+
+  /**
+   * Loads a history file into the group's interval statistics. A file whose header is wrong is rejected whole
+   * (and recorded as REJECTED); bad rows are skipped and reported by line and field; an interval the system
+   * measured itself is never overwritten.
+   */
+  importHistory(actor: WfmActor, groupIdInput: unknown, bytes: Buffer): Promise<HistoryImportView> {
+    const groupId = uuid(groupIdInput, 'groupId');
+    if (bytes.length === 0) throw new WfmError('HISTORY_FILE_INVALID', 'file');
+    if (bytes.length > HISTORY_IMPORT_MAX_BYTES) throw new WfmError('HISTORY_FILE_INVALID', 'size');
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new WfmError('HISTORY_FILE_INVALID', 'encoding');
+    }
+    return this.run(
+      actor.tenantId,
+      async (tx) => {
+        const group = await this.group(tx, groupId);
+        const id = randomUUID();
+        let parsed;
+        try {
+          parsed = parseHistoryCsv(text, group.timezone, this.now());
+        } catch (error) {
+          if (error instanceof HistoryFileError)
+            throw new WfmError('HISTORY_FILE_INVALID', error.field);
+          throw error;
+        }
+        const measured = new Set<string>();
+        if (parsed.rows.length) {
+          const times = parsed.rows.map((row) => row.intervalStart.getTime());
+          const actual = await tx.wfmIntervalStat.findMany({
+            where: {
+              groupId,
+              source: 'ACTUAL',
+              intervalStart: {
+                gte: new Date(Math.min(...times)),
+                lte: new Date(Math.max(...times)),
+              },
+            },
+            select: { channel: true, intervalStart: true },
+          });
+          for (const row of actual) measured.add(slotKey(row.channel, row.intervalStart));
+        }
+        const accepted = parsed.rows.filter(
+          (row) => !measured.has(slotKey(row.channel, row.intervalStart)),
+        );
+        const times = accepted.map((row) => row.intervalStart.getTime());
+        const created = await tx.wfmHistoryImport.create({
+          data: {
+            id,
+            tenantId: actor.tenantId,
+            groupId,
+            uploadedByUserId: actor.userId,
+            status: 'COMPLETED',
+            rowCount: parsed.rowCount,
+            acceptedCount: accepted.length,
+            skippedCount: parsed.rows.length - accepted.length,
+            errorCount: parsed.errors.length,
+            errors: parsed.errors.slice(0, HISTORY_ERRORS_KEPT) as unknown as Prisma.InputJsonValue,
+            firstInterval: times.length ? new Date(Math.min(...times)) : null,
+            lastInterval: times.length ? new Date(Math.max(...times)) : null,
+          },
+        });
+        // one statement per 1000 rows; an IMPORT row replaces an earlier IMPORT row, never an ACTUAL one
+        for (let i = 0; i < accepted.length; i += 1000) {
+          const chunk = accepted.slice(i, i + 1000);
+          const values = chunk.map(
+            (
+              row,
+            ) => Prisma.sql`(${actor.tenantId}::uuid, ${groupId}::uuid, ${row.channel}, ${row.intervalStart},
+              ${row.offered}, ${row.handled}, ${row.abandoned}, ${row.answeredInSl}, ${row.ahtSec}, ${row.acwSec},
+              'IMPORT', ${id}::uuid)`,
+          );
+          await tx.$executeRaw`
+            INSERT INTO wfm_interval_stats (tenant_id, group_id, channel, interval_start, offered, handled,
+              abandoned, answered_in_sl, aht_sec, acw_sec, source, import_id)
+            VALUES ${Prisma.join(values)}
+            ON CONFLICT (tenant_id, group_id, channel, interval_start) DO UPDATE SET
+              offered = EXCLUDED.offered, handled = EXCLUDED.handled, abandoned = EXCLUDED.abandoned,
+              answered_in_sl = EXCLUDED.answered_in_sl, aht_sec = EXCLUDED.aht_sec, acw_sec = EXCLUDED.acw_sec,
+              import_id = EXCLUDED.import_id, updated_at = clock_timestamp()
+            WHERE wfm_interval_stats.source = 'IMPORT'`;
+        }
+        return importView(created);
+      },
+      60_000,
+    );
+  }
+
+  listImports(actor: WfmActor, groupIdInput: unknown): Promise<HistoryImportView[]> {
+    const groupId = uuid(groupIdInput, 'groupId');
+    return this.run(actor.tenantId, async (tx) =>
+      (
+        await tx.wfmHistoryImport.findMany({
+          where: { groupId },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+        })
+      ).map(importView),
+    );
+  }
+
+  /** The measured and imported intervals of a group over at most 31 local days, for the history chart */
+  listIntervalStats(
+    actor: WfmActor,
+    query: { groupId?: unknown; from?: unknown; to?: unknown },
+  ): Promise<{ timezone: string; items: IntervalStatView[] }> {
+    const groupId = uuid(query.groupId, 'groupId');
+    const from = localDate(query.from, 'from');
+    const to = localDate(query.to, 'to');
+    if (to < from || addDays(from, INTERVAL_STATS_DAYS_MAX - 1) < to)
+      throw new WfmError('INVALID_INPUT', 'to');
+    return this.run(actor.tenantId, async (tx) => {
+      const group = await this.group(tx, groupId);
+      const rows = await tx.wfmIntervalStat.findMany({
+        where: {
+          groupId,
+          intervalStart: {
+            gte: wallClockToUtc(group.timezone, from, 0),
+            lt: wallClockToUtc(group.timezone, addDays(to, 1), 0),
+          },
+        },
+        orderBy: [{ intervalStart: 'asc' }, { channel: 'asc' }],
+      });
+      return {
+        timezone: group.timezone,
+        items: rows.map((row) => ({
+          channel: row.channel as WfmChannel,
+          intervalStart: row.intervalStart.toISOString(),
+          offered: row.offered,
+          handled: row.handled,
+          abandoned: row.abandoned,
+          answeredInSl: row.answeredInSl,
+          ahtSec: row.ahtSec,
+          source: row.source as IntervalStatView['source'],
+        })),
+      };
+    });
+  }
+
+  // ───────────────────────────── forecasts ─────────────────────────────
+
+  list(actor: WfmActor, query: { groupId?: unknown } = {}): Promise<ForecastView[]> {
+    const groupId = query.groupId === undefined ? undefined : uuid(query.groupId, 'groupId');
+    return this.run(actor.tenantId, async (tx) =>
+      (
+        await tx.wfmForecast.findMany({
+          where: groupId ? { groupId } : {},
+          orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }],
+          take: 200,
+        })
+      ).map(forecastView),
+    );
+  }
+
+  /**
+   * Creates a forecast and runs the model at once (step 1 of the wizard): the targets come from the profile,
+   * then from the group (shrinkage, chat concurrency), then the defaults; any field in the body wins.
+   */
+  create(actor: WfmActor, input: unknown): Promise<ForecastDetail> {
+    const body = record(input);
+    const groupId = uuid(body.groupId, 'groupId');
+    const forecastName = name(body.name);
+    const startDate = localDate(body.startDate, 'startDate');
+    const weeks = integer(body.weeks, 'weeks', 1, 4);
+    const channels = channelList(body.channels);
+    const historyWeeks =
+      body.historyWeeks === undefined ? 8 : integer(body.historyWeeks, 'historyWeeks', 4, 13);
+    const profileId =
+      body.profileId === undefined || body.profileId === null
+        ? null
+        : uuid(body.profileId, 'profileId');
+    const overrides = defined(targetFields(body));
+    if (overrides.chatConcurrency === null) delete overrides.chatConcurrency;
+    return this.run(
+      actor.tenantId,
+      async (tx) => {
+        const group = await this.group(tx, groupId);
+        if (!group.isActive) throw new WfmError('PLANNING_GROUP_INACTIVE', 'groupId');
+        const profile = profileId
+          ? await tx.wfmForecastProfile.findUnique({ where: { id: profileId } })
+          : null;
+        if (profileId && !profile) throw new WfmError('PROFILE_NOT_FOUND', 'profileId');
+        const id = randomUUID();
+        const row = await tx.wfmForecast.create({
+          data: {
+            id,
+            tenantId: actor.tenantId,
+            groupId,
+            name: forecastName,
+            startDate: toDate(startDate),
+            weeks,
+            endDate: toDate(addDays(startDate, weeks * 7 - 1)),
+            channels,
+            historyWeeks,
+            status: 'READY',
+            slTargetPct:
+              overrides.slTargetPct ?? profile?.slTargetPct ?? DEFAULT_TARGETS.slTargetPct,
+            slThresholdSec:
+              overrides.slThresholdSec ?? profile?.slThresholdSec ?? DEFAULT_TARGETS.slThresholdSec,
+            maxOccupancyPct:
+              overrides.maxOccupancyPct ??
+              profile?.maxOccupancyPct ??
+              DEFAULT_TARGETS.maxOccupancyPct,
+            shrinkagePct:
+              overrides.shrinkagePct ?? profile?.shrinkagePct ?? group.defaultShrinkagePct,
+            chatConcurrency:
+              overrides.chatConcurrency ?? profile?.chatConcurrency ?? group.chatConcurrency,
+            chatSlowdownPct:
+              overrides.chatSlowdownPct ??
+              profile?.chatSlowdownPct ??
+              DEFAULT_TARGETS.chatSlowdownPct,
+            deferrableSlaHours:
+              overrides.deferrableSlaHours ??
+              profile?.deferrableSlaHours ??
+              DEFAULT_TARGETS.deferrableSlaHours,
+            profileId,
+            createdByUserId: actor.userId,
+          },
+        });
+        const ran = await this.runModel(tx, row, group.timezone, new Map());
+        return this.detail(tx, ran, group.timezone);
+      },
+      30_000,
+    );
+  }
+
+  get(actor: WfmActor, forecastId: string): Promise<ForecastDetail> {
+    const id = uuid(forecastId, 'forecastId');
+    return this.run(actor.tenantId, async (tx) => {
+      const row = await this.forecast(tx, id);
+      const group = await this.group(tx, row.groupId);
+      return this.detail(tx, row, group.timezone);
+    });
+  }
+
+  /** The staffing rows only, with a total per local day (the "people needed" row of the schedule) */
+  requirements(
+    actor: WfmActor,
+    forecastId: string,
+  ): Promise<{ forecast: ForecastView; timezone: string; items: StaffingRequirementView[] }> {
+    const id = uuid(forecastId, 'forecastId');
+    return this.run(actor.tenantId, async (tx) => {
+      const row = await this.forecast(tx, id);
+      const group = await this.group(tx, row.groupId);
+      return {
+        forecast: forecastView(row),
+        timezone: group.timezone,
+        items: await this.requirementRows(tx, id),
+      };
+    });
+  }
+
+  /** Renames or changes the targets; the staffing is recomputed from the same intervals */
+  update(actor: WfmActor, forecastId: string, input: unknown): Promise<ForecastDetail> {
+    const id = uuid(forecastId, 'forecastId');
+    const body = record(input);
+    const expected = version(body.expectedVersion);
+    const fields = defined({ name: optional(body, 'name', (v) => name(v)), ...targetFields(body) });
+    if (fields.chatConcurrency === null) throw new WfmError('INVALID_INPUT', 'chatConcurrency');
+    return this.edit(actor, id, expected, async (tx, row, timezone) => {
+      const updated = await tx.wfmForecast.update({
+        where: { id },
+        data: { ...(fields as Prisma.WfmForecastUpdateInput) },
+      });
+      if (Object.keys(fields).some((key) => key !== 'name')) {
+        await this.restaff(tx, updated, await this.slots(tx, updated));
+      }
+      return updated ?? row;
+    });
+  }
+
+  /** Runs the model again over fresh history; typed and imported intervals stay, their model value is refreshed */
+  rerun(actor: WfmActor, forecastId: string, input: unknown): Promise<ForecastDetail> {
+    const id = uuid(forecastId, 'forecastId');
+    const expected = version(record(input).expectedVersion);
+    return this.edit(actor, id, expected, async (tx, row, timezone) => {
+      const kept = new Map(
+        (await this.slots(tx, row))
+          .filter((slot) => slot.source !== 'MODEL')
+          .map((slot) => [slotKey(slot.channel, slot.intervalStart), slot]),
+      );
+      return this.runModel(tx, row, timezone, kept);
+    });
+  }
+
+  /** Sets the volume and/or AHT of single intervals (at most 2000 at once); they become MANUAL */
+  editIntervals(actor: WfmActor, forecastId: string, input: unknown): Promise<ForecastDetail> {
+    const id = uuid(forecastId, 'forecastId');
+    const body = record(input);
+    const expected = version(body.expectedVersion);
+    if (
+      !Array.isArray(body.changes) ||
+      body.changes.length === 0 ||
+      body.changes.length > FORECAST_EDIT_MAX
+    )
+      throw new WfmError('INVALID_INPUT', 'changes');
+    const changes = body.changes.map((value, index) => {
+      const change = record(value);
+      const field = `changes[${index}]`;
+      if (!isWfmChannel(change.channel)) throw new WfmError('INVALID_INPUT', `${field}.channel`);
+      const instant =
+        typeof change.intervalStart === 'string' ? new Date(change.intervalStart) : null;
+      if (!instant || Number.isNaN(instant.getTime()))
+        throw new WfmError('INVALID_INPUT', `${field}.intervalStart`);
+      const volume = optional(change, 'volume', (v) =>
+        decimal(v, `${field}.volume`, 0, FORECAST_VOLUME_MAX),
+      );
+      const ahtSec = optional(change, 'ahtSec', (v) => integer(v, `${field}.ahtSec`, 0, 86_400));
+      if (volume === undefined && ahtSec === undefined) throw new WfmError('INVALID_INPUT', field);
+      return { key: slotKey(change.channel, instant), field, volume, ahtSec };
+    });
+    return this.edit(actor, id, expected, async (tx, row, timezone) => {
+      const slots = await this.slots(tx, row);
+      const byKey = new Map(slots.map((slot) => [slotKey(slot.channel, slot.intervalStart), slot]));
+      const touched: Slot[] = [];
+      for (const change of changes) {
+        const slot = byKey.get(change.key);
+        if (!slot) throw new WfmError('INVALID_INPUT', `${change.field}.intervalStart`);
+        if (change.volume !== undefined) slot.volume = change.volume;
+        if (change.ahtSec !== undefined) slot.ahtSec = change.ahtSec;
+        slot.source = 'MANUAL';
+        touched.push(slot);
+      }
+      await this.writeSlots(tx, row, touched);
+      await this.restaff(tx, row, slots);
+      return row;
+    });
+  }
+
+  /**
+   * Changes many intervals at once (plan §6.2): SCALE by a percentage, SET a value, or RESET to what the model
+   * said. The selection is channels × local dates × a wall-clock range × weekdays.
+   */
+  bulkEdit(
+    actor: WfmActor,
+    forecastId: string,
+    input: unknown,
+  ): Promise<ForecastDetail & { changed: number }> {
+    const id = uuid(forecastId, 'forecastId');
+    const body = record(input);
+    const expected = version(body.expectedVersion);
+    const kind = body.kind;
+    if (kind !== 'SCALE' && kind !== 'SET' && kind !== 'RESET')
+      throw new WfmError('INVALID_INPUT', 'kind');
+    const volumePct =
+      kind === 'SCALE'
+        ? optional(body, 'volumePct', (v) => decimal(v, 'volumePct', -100, 1000))
+        : undefined;
+    const ahtPct =
+      kind === 'SCALE'
+        ? optional(body, 'ahtPct', (v) => decimal(v, 'ahtPct', -90, 1000))
+        : undefined;
+    const volume =
+      kind === 'SET'
+        ? optional(body, 'volume', (v) => decimal(v, 'volume', 0, FORECAST_VOLUME_MAX))
+        : undefined;
+    const ahtSec =
+      kind === 'SET' ? optional(body, 'ahtSec', (v) => integer(v, 'ahtSec', 0, 86_400)) : undefined;
+    if (kind === 'SCALE' && volumePct === undefined && ahtPct === undefined)
+      throw new WfmError('INVALID_INPUT', 'volumePct');
+    if (kind === 'SET' && volume === undefined && ahtSec === undefined)
+      throw new WfmError('INVALID_INPUT', 'volume');
+    const selectionInput = record(body.selection);
+    let changed = 0;
+    return this.edit(actor, id, expected, async (tx, row, timezone) => {
+      const selection = this.selection(selectionInput, row);
+      const slots = await this.slots(tx, row);
+      const touched: Slot[] = [];
+      for (const slot of slots) {
+        const minuteLocal = localMinutesAt(timezone, slot.intervalStart);
+        if (!selects(selection, { channel: slot.channel, dateLocal: slot.dateLocal, minuteLocal }))
+          continue;
+        if (kind === 'RESET') {
+          if (slot.source === 'MODEL' || slot.modelVolume === null || slot.modelAhtSec === null)
+            continue;
+          slot.volume = slot.modelVolume;
+          slot.ahtSec = slot.modelAhtSec;
+          slot.source = 'MODEL';
+        } else {
+          if (kind === 'SCALE') {
+            if (volumePct !== undefined)
+              slot.volume = Math.min(
+                FORECAST_VOLUME_MAX,
+                Math.round(slot.volume * (100 + volumePct)) / 100,
+              );
+            if (ahtPct !== undefined)
+              slot.ahtSec = Math.min(86_400, Math.round((slot.ahtSec * (100 + ahtPct)) / 100));
+          } else {
+            if (volume !== undefined) slot.volume = volume;
+            if (ahtSec !== undefined) slot.ahtSec = ahtSec;
+          }
+          slot.source = 'MANUAL';
+        }
+        touched.push(slot);
+      }
+      changed = touched.length;
+      if (touched.length) {
+        await this.writeSlots(tx, row, touched);
+        await this.restaff(tx, row, slots);
+      }
+      return row;
+    }).then((detail) => ({ ...detail, changed }));
+  }
+
+  /**
+   * Step 4 of the wizard and after: READY ↔ IN_USE, and any status → ARCHIVED, which freezes the forecast.
+   */
+  setStatus(actor: WfmActor, forecastId: string, input: unknown): Promise<ForecastView> {
+    const id = uuid(forecastId, 'forecastId');
+    const body = record(input);
+    const expected = version(body.expectedVersion);
+    const status = body.status;
+    if (status !== 'READY' && status !== 'IN_USE' && status !== 'ARCHIVED')
+      throw new WfmError('INVALID_INPUT', 'status');
+    return this.run(actor.tenantId, async (tx) => {
+      const row = await this.forecast(tx, id);
+      if (row.version !== expected) throw new WfmError('VERSION_CONFLICT');
+      if (row.status === 'ARCHIVED') throw new WfmError('FORECAST_ARCHIVED', 'forecastId');
+      if (status !== 'ARCHIVED' && row.status !== 'READY' && row.status !== 'IN_USE')
+        throw new WfmError('FORECAST_STATUS', 'status');
+      const updated = await tx.wfmForecast.updateMany({
+        where: { id, version: expected },
+        data: { status, version: { increment: 1 }, updatedAt: this.now() },
+      });
+      if (!updated.count) throw new WfmError('VERSION_CONFLICT');
+      return forecastView(await tx.wfmForecast.findUniqueOrThrow({ where: { id } }));
+    });
+  }
+
+  // ───────────────────────────── forecast internals ─────────────────────────────
+
+  private async forecast(tx: Tx, id: string): Promise<ForecastRow> {
+    const row = await tx.wfmForecast.findUnique({ where: { id } });
+    if (!row) throw new WfmError('FORECAST_NOT_FOUND', 'forecastId');
+    return row;
+  }
+
+  /** an edit of a forecast: version checked and bumped in the same transaction, archived ones refused */
+  private edit(
+    actor: WfmActor,
+    id: string,
+    expected: number,
+    work: (tx: Tx, row: ForecastRow, timezone: string) => Promise<ForecastRow>,
+  ): Promise<ForecastDetail> {
+    return this.run(
+      actor.tenantId,
+      async (tx) => {
+        const bumped = await tx.wfmForecast.updateMany({
+          where: { id, version: expected, status: { not: 'ARCHIVED' } },
+          data: { version: { increment: 1 }, updatedAt: this.now() },
+        });
+        if (!bumped.count) {
+          const row = await tx.wfmForecast.findUnique({ where: { id }, select: { status: true } });
+          if (!row) throw new WfmError('FORECAST_NOT_FOUND', 'forecastId');
+          if (row.status === 'ARCHIVED') throw new WfmError('FORECAST_ARCHIVED', 'forecastId');
+          throw new WfmError('VERSION_CONFLICT');
+        }
+        const row = await this.forecast(tx, id);
+        const group = await this.group(tx, row.groupId);
+        await work(tx, row, group.timezone);
+        return this.detail(tx, await this.forecast(tx, id), group.timezone);
+      },
+      30_000,
+    );
+  }
+
+  private selection(input: Record<string, unknown>, row: ForecastRow): BulkSelection {
+    const channels =
+      input.channels === undefined
+        ? forecastView(row).channels
+        : channelList(input.channels, 'selection.channels');
+    for (const channel of channels)
+      if (!row.channels.includes(channel))
+        throw new WfmError('INVALID_INPUT', 'selection.channels');
+    const start = fromDate(row.startDate);
+    const end = fromDate(row.endDate);
+    const fromDateValue =
+      input.fromDate === undefined ? start : localDate(input.fromDate, 'selection.fromDate');
+    const toDateValue =
+      input.toDate === undefined ? end : localDate(input.toDate, 'selection.toDate');
+    if (fromDateValue < start || toDateValue > end || toDateValue < fromDateValue)
+      throw new WfmError('INVALID_INPUT', 'selection.toDate');
+    const minute = (value: unknown, field: string, fallback: number) => {
+      if (value === undefined) return fallback;
+      if (value === '24:00') return 1440;
+      if (!isLocalTime(value)) throw new WfmError('INVALID_INPUT', field);
+      const minutes = minutesOfLocalTime(value);
+      if (minutes % 15 !== 0) throw new WfmError('INVALID_INPUT', field);
+      return minutes;
+    };
+    const fromMinute = minute(input.fromLocal, 'selection.fromLocal', 0);
+    const toMinute = minute(input.toLocal, 'selection.toLocal', 1440);
+    if (toMinute <= fromMinute) throw new WfmError('INVALID_INPUT', 'selection.toLocal');
+    let weekdays: number[] = [];
+    if (input.weekdays !== undefined) {
+      if (!Array.isArray(input.weekdays) || input.weekdays.length > 7)
+        throw new WfmError('INVALID_INPUT', 'selection.weekdays');
+      weekdays = input.weekdays.map((value) => integer(value, 'selection.weekdays', 0, 6));
+    }
+    return {
+      channels,
+      fromDate: fromDateValue,
+      toDate: toDateValue,
+      fromMinute,
+      toMinute,
+      weekdays,
+    };
+  }
+
+  /** runs the model and rewrites intervals and staffing; `kept` = intervals the planner typed or imported */
+  private async runModel(
+    tx: Tx,
+    row: ForecastRow,
+    timezone: string,
+    kept: Map<string, Slot>,
+  ): Promise<ForecastRow> {
+    const startDate = fromDate(row.startDate);
+    const today = localDateAt(timezone, this.now());
+    // never today (it is still running) and never the forecast's own days
+    const historyEndDate = addDays(startDate <= today ? startDate : today, -1);
+    const historyStart = addDays(historyEndDate, -(row.historyWeeks * 7 - 1));
+    const channels = forecastView(row).channels;
+    const stats = await tx.wfmIntervalStat.findMany({
+      where: {
+        groupId: row.groupId,
+        channel: { in: channels },
+        intervalStart: {
+          gte: wallClockToUtc(timezone, historyStart, 0),
+          lt: wallClockToUtc(timezone, addDays(historyEndDate, 1), 0),
+        },
+      },
+      select: { channel: true, intervalStart: true, offered: true, handled: true, ahtSec: true },
+    });
+    const history: HistoryInterval[] = stats.map((stat) => ({
+      channel: stat.channel as WfmChannel,
+      dateLocal: localDateAt(timezone, stat.intervalStart),
+      minuteLocal: localMinutesAt(timezone, stat.intervalStart),
+      offered: stat.offered,
+      handled: stat.handled,
+      ahtSec: stat.ahtSec,
+    }));
+    const specialDays = (
+      await tx.wfmSpecialDay.findMany({
+        where: {
+          OR: [{ groupId: row.groupId }, { groupId: null }],
+          dateLocal: { gte: toDate(historyStart), lte: row.endDate },
+        },
+      })
+    )
+      // a group's own entry wins over the tenant-wide one of the same day
+      .sort((a, b) => (a.groupId === null ? 0 : 1) - (b.groupId === null ? 0 : 1))
+      .map((day) => ({
+        dateLocal: fromDate(day.dateLocal),
+        volumeFactor: Number(day.volumeFactor),
+        ahtFactor: Number(day.ahtFactor),
+        excludeFromHistory: day.excludeFromHistory,
+      }));
+    const model = forecastModel({
+      timeZone: timezone,
+      startDate,
+      weeks: row.weeks,
+      channels,
+      historyWeeks: row.historyWeeks,
+      historyEndDate,
+      history,
+      specialDays: [...new Map(specialDays.map((day) => [day.dateLocal, day])).values()],
+    });
+    const slots: Slot[] = model.slots.map((slot) => {
+      const previous = kept.get(slotKey(slot.channel, slot.intervalStart));
+      return {
+        ...slot,
+        volume: previous?.volume ?? slot.volume,
+        ahtSec: previous?.ahtSec ?? slot.ahtSec,
+        source: previous?.source ?? 'MODEL',
+        modelVolume: slot.volume,
+        modelAhtSec: slot.ahtSec,
+      };
+    });
+    await tx.wfmForecastInterval.deleteMany({ where: { forecastId: row.id } });
+    for (let i = 0; i < slots.length; i += 5000) {
+      await tx.wfmForecastInterval.createMany({
+        data: slots.slice(i, i + 5000).map((slot) => ({
+          tenantId: row.tenantId,
+          forecastId: row.id,
+          channel: slot.channel,
+          intervalStart: slot.intervalStart,
+          dateLocal: toDate(slot.dateLocal),
+          volume: slot.volume,
+          ahtSec: slot.ahtSec,
+          source: slot.source,
+          modelVolume: slot.modelVolume,
+          modelAhtSec: slot.modelAhtSec,
+        })),
+      });
+    }
+    await this.restaff(tx, row, slots);
+    return tx.wfmForecast.update({
+      where: { id: row.id },
+      data: { historyDays: model.historyDays, lastRunAt: this.now() },
+    });
+  }
+
+  private async slots(tx: Tx, row: ForecastRow): Promise<Slot[]> {
+    const rows = await tx.wfmForecastInterval.findMany({
+      where: { forecastId: row.id },
+      orderBy: [{ channel: 'asc' }, { intervalStart: 'asc' }],
+    });
+    return rows.map((interval) => ({
+      channel: interval.channel as WfmChannel,
+      intervalStart: interval.intervalStart,
+      dateLocal: fromDate(interval.dateLocal),
+      volume: Number(interval.volume),
+      ahtSec: interval.ahtSec,
+      source: interval.source as ForecastIntervalSource,
+      modelVolume: interval.modelVolume === null ? null : Number(interval.modelVolume),
+      modelAhtSec: interval.modelAhtSec,
+    }));
+  }
+
+  /** writes changed intervals back in one statement per 1000 */
+  private async writeSlots(tx: Tx, row: ForecastRow, slots: readonly Slot[]): Promise<void> {
+    for (let i = 0; i < slots.length; i += 1000) {
+      const values = slots
+        .slice(i, i + 1000)
+        .map(
+          (slot) =>
+            Prisma.sql`(${slot.channel}, ${slot.intervalStart}, ${slot.volume}::numeric, ${slot.ahtSec}::int, ${slot.source})`,
+        );
+      await tx.$executeRaw`
+        UPDATE wfm_forecast_intervals AS f SET volume = v.volume, aht_sec = v.aht_sec, source = v.source
+        FROM (VALUES ${Prisma.join(values)}) AS v(channel, interval_start, volume, aht_sec, source)
+        WHERE f.tenant_id = ${row.tenantId}::uuid AND f.forecast_id = ${row.id}::uuid
+          AND f.channel = v.channel AND f.interval_start = v.interval_start::timestamptz`;
+    }
+  }
+
+  /** recomputes every staffing row of the forecast from its intervals */
+  private async restaff(tx: Tx, row: ForecastRow, slots: readonly Slot[]): Promise<void> {
+    const targets = targetsOf(row);
+    const byChannel = new Map<WfmChannel, Slot[]>();
+    for (const slot of slots) {
+      let list = byChannel.get(slot.channel);
+      if (!list) byChannel.set(slot.channel, (list = []));
+      list.push(slot);
+    }
+    const data: Prisma.WfmStaffingRequirementCreateManyInput[] = [];
+    for (const [channel, list] of byChannel) {
+      list.sort((a, b) => a.intervalStart.getTime() - b.intervalStart.getTime());
+      const staffing = staffChannel(channel, list, targets);
+      list.forEach((slot, index) => {
+        const result = staffing[index]!;
+        data.push({
+          tenantId: row.tenantId,
+          forecastId: row.id,
+          channel,
+          intervalStart: slot.intervalStart,
+          workloadErlangs: result.workloadErlangs,
+          onFloor: result.onFloor,
+          scheduled: result.scheduled,
+          expectedSlPct: result.expectedSlPct,
+          expectedAsaSec: result.expectedAsaSec,
+          occupancyPct: result.occupancyPct,
+        });
+      });
+    }
+    await tx.wfmStaffingRequirement.deleteMany({ where: { forecastId: row.id } });
+    for (let i = 0; i < data.length; i += 5000)
+      await tx.wfmStaffingRequirement.createMany({ data: data.slice(i, i + 5000) });
+  }
+
+  private async requirementRows(tx: Tx, forecastId: string): Promise<StaffingRequirementView[]> {
+    const rows = await tx.wfmStaffingRequirement.findMany({
+      where: { forecastId },
+      orderBy: [{ channel: 'asc' }, { intervalStart: 'asc' }],
+    });
+    return rows.map((req) => ({
+      channel: req.channel as WfmChannel,
+      intervalStart: req.intervalStart.toISOString(),
+      workloadErlangs: Number(req.workloadErlangs),
+      onFloor: req.onFloor,
+      scheduled: req.scheduled,
+      expectedSlPct: req.expectedSlPct === null ? null : Number(req.expectedSlPct),
+      expectedAsaSec: req.expectedAsaSec === null ? null : Number(req.expectedAsaSec),
+      occupancyPct: req.occupancyPct === null ? null : Number(req.occupancyPct),
+    }));
+  }
+
+  private async detail(tx: Tx, row: ForecastRow, timezone: string): Promise<ForecastDetail> {
+    const slots = await this.slots(tx, row);
+    const requirements = await this.requirementRows(tx, row.id);
+    // accuracy over the days that have passed: actual offered against the forecast volume
+    const today = localDateAt(timezone, this.now());
+    const passedEnd = fromDate(row.endDate) < today ? fromDate(row.endDate) : addDays(today, -1);
+    const byDay: ForecastAccuracy['byDay'] = [];
+    const byChannel: ForecastAccuracy['byChannel'] = [];
+    if (passedEnd >= fromDate(row.startDate)) {
+      const actual = await tx.wfmIntervalStat.findMany({
+        where: {
+          groupId: row.groupId,
+          channel: { in: row.channels },
+          intervalStart: {
+            gte: wallClockToUtc(timezone, fromDate(row.startDate), 0),
+            lt: wallClockToUtc(timezone, addDays(passedEnd, 1), 0),
+          },
+        },
+        select: { channel: true, intervalStart: true, offered: true },
+      });
+      const actualByKey = new Map(
+        actual.map((stat) => [slotKey(stat.channel, stat.intervalStart), stat.offered]),
+      );
+      const days = new Map<string, { actual: number; forecast: number }[]>();
+      const channels = new Map<WfmChannel, { actual: number; forecast: number }[]>();
+      for (const slot of slots) {
+        if (slot.dateLocal > passedEnd) continue;
+        const pair = {
+          actual: actualByKey.get(slotKey(slot.channel, slot.intervalStart)) ?? 0,
+          forecast: slot.volume,
+        };
+        const dayKey = `${slot.dateLocal}|${slot.channel}`;
+        if (!days.has(dayKey)) days.set(dayKey, []);
+        days.get(dayKey)!.push(pair);
+        if (!channels.has(slot.channel)) channels.set(slot.channel, []);
+        channels.get(slot.channel)!.push(pair);
+      }
+      const total = (pairs: { actual: number; forecast: number }[]) => ({
+        actual: pairs.reduce((sum, pair) => sum + pair.actual, 0),
+        forecast: Math.round(pairs.reduce((sum, pair) => sum + pair.forecast, 0) * 100) / 100,
+        wapePct: wape(pairs),
+      });
+      for (const [key, pairs] of [...days].sort(([a], [b]) => a.localeCompare(b))) {
+        const [dateLocal, channel] = key.split('|') as [string, WfmChannel];
+        byDay.push({ dateLocal, channel, ...total(pairs) });
+      }
+      for (const [channel, pairs] of channels) byChannel.push({ channel, ...total(pairs) });
+    }
+    return {
+      forecast: forecastView(row),
+      timezone,
+      intervals: slots.map((slot) => ({
+        channel: slot.channel,
+        intervalStart: slot.intervalStart.toISOString(),
+        dateLocal: slot.dateLocal,
+        minuteLocal: localMinutesAt(timezone, slot.intervalStart),
+        volume: slot.volume,
+        ahtSec: slot.ahtSec,
+        source: slot.source,
+        modelVolume: slot.modelVolume,
+        modelAhtSec: slot.modelAhtSec,
+      })),
+      requirements,
+      accuracy: { byDay, byChannel },
+    };
+  }
+
+  // ───────────────────────────── rollup (WFM service) ─────────────────────────────
+
+  /** Rolls the work of every active tenant's planning-group queues up into interval statistics */
+  async rollupAll(
+    log: (event: Record<string, unknown>) => void = () => undefined,
+  ): Promise<{ tenants: number; groups: number; rows: number; failed: number }> {
+    const tenants = await this.database.$queryRaw<{ id: string }[]>`
+      SELECT id FROM tenants WHERE lifecycle_status = 'ACTIVE' ORDER BY id`;
+    let groups = 0;
+    let rows = 0;
+    let failed = 0;
+    for (const tenant of tenants) {
+      try {
+        const result = await this.rollupTenant(tenant.id);
+        groups += result.groups;
+        rows += result.rows;
+      } catch (error) {
+        failed += 1;
+        const code = (error as { code?: unknown } | null)?.code;
+        log({
+          event: 'wfm.forecast.rollup_tenant_failed',
+          tenantId: tenant.id,
+          error: error instanceof Error ? error.name : 'Unknown',
+          ...(typeof code === 'string' ? { code } : {}),
+        });
+      }
+    }
+    return { tenants: tenants.length, groups, rows, failed };
+  }
+
+  /**
+   * One tenant: for each group with queues, the closed 15-minute intervals since the group's latest measured
+   * interval minus 26 hours (work queued then may have been answered or ended since), or the last 13 weeks the
+   * first time. Inbound work only, bucketed by when it was queued. AHT = answered to ended; ACW is not measured
+   * separately yet and stays 0. An interval with no work writes no row: inside a day with work it reads as 0.
+   */
+  rollupTenant(tenantId: string): Promise<{ groups: number; rows: number }> {
+    const now = this.now();
+    const to = new Date(Math.floor(now.getTime() / INTERVAL_MS) * INTERVAL_MS);
+    return this.run(
+      tenantId,
+      async (tx) => {
+        const groups = await tx.$queryRaw<{ group_id: string; latest: Date | null }[]>`
+          SELECT g.id AS group_id,
+            (SELECT max(s.interval_start) FROM wfm_interval_stats s
+              WHERE s.tenant_id = g.tenant_id AND s.group_id = g.id AND s.source = 'ACTUAL') AS latest
+          FROM wfm_planning_groups g
+          WHERE g.tenant_id = ${tenantId}::uuid
+            AND EXISTS (SELECT 1 FROM wfm_planning_group_queues q WHERE q.tenant_id = g.tenant_id AND q.group_id = g.id)`;
+        let rows = 0;
+        for (const group of groups) {
+          const from = new Date(
+            group.latest
+              ? Math.min(group.latest.getTime(), to.getTime()) - ROLLUP_REREAD_MS
+              : to.getTime() - ROLLUP_BACKFILL_MS,
+          );
+          rows += await tx.$executeRaw`
+            INSERT INTO wfm_interval_stats (tenant_id, group_id, channel, interval_start, offered, handled,
+              abandoned, answered_in_sl, aht_sec, acw_sec, source, import_id)
+            SELECT ${tenantId}::uuid, ${group.group_id}::uuid, i.channel::text,
+              to_timestamp(floor(extract(epoch FROM i.queued_at) / 900) * 900) AS interval_start,
+              count(*)::int,
+              count(*) FILTER (WHERE i.answered_at IS NOT NULL)::int,
+              count(*) FILTER (WHERE i.answered_at IS NULL AND i.state IN ('ABANDONED', 'COMPLETED'))::int,
+              count(*) FILTER (
+                WHERE i.answered_at IS NOT NULL
+                  AND i.answered_at - i.queued_at <= make_interval(secs => q.sla_threshold_sec))::int,
+              LEAST(86400, COALESCE(round(avg(extract(epoch FROM (i.ended_at - i.answered_at)))
+                FILTER (WHERE i.answered_at IS NOT NULL AND i.ended_at IS NOT NULL AND i.ended_at >= i.answered_at)), 0))::int,
+              0, 'ACTUAL', NULL
+            FROM interactions i
+            JOIN wfm_planning_group_queues gq
+              ON gq.tenant_id = i.tenant_id AND gq.queue_id = i.queue_id AND gq.group_id = ${group.group_id}::uuid
+            JOIN queues q ON q.tenant_id = i.tenant_id AND q.id = i.queue_id
+            WHERE i.tenant_id = ${tenantId}::uuid AND i.direction = 'INBOUND'
+              AND i.queued_at >= ${from} AND i.queued_at < ${to}
+            GROUP BY i.channel, 4
+            ON CONFLICT (tenant_id, group_id, channel, interval_start) DO UPDATE SET
+              offered = EXCLUDED.offered, handled = EXCLUDED.handled, abandoned = EXCLUDED.abandoned,
+              answered_in_sl = EXCLUDED.answered_in_sl, aht_sec = EXCLUDED.aht_sec, acw_sec = EXCLUDED.acw_sec,
+              source = 'ACTUAL', import_id = NULL, updated_at = clock_timestamp()`;
+        }
+        return { groups: groups.length, rows };
+      },
+      60_000,
+    );
+  }
+}

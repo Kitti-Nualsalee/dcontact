@@ -242,13 +242,22 @@ import {
   WFM_ADHERENCE,
   WFM_PLANNING_GROUPS,
   WFM_RTA,
+  WFM_FORECASTING,
+  WfmForecastController,
   WFM_SCHEDULING,
   WFM_TIME_OFF,
   WfmController,
   WfmRtaController,
 } from './wfm-api.js';
-import { resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
-import { WfmAdherence, WfmPlanningGroups, WfmRta, WfmScheduling, WfmTimeOff } from '@d-contact/wfm';
+import { resolveWfmForecast, resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
+import {
+  WfmAdherence,
+  WfmForecasting,
+  WfmPlanningGroups,
+  WfmRta,
+  WfmScheduling,
+  WfmTimeOff,
+} from '@d-contact/wfm';
 import { AgentCallbacks, PreviewCampaigns } from '@d-contact/dialer';
 import {
   AgentPreviewController,
@@ -744,6 +753,15 @@ console.log(
 );
 const wfmPlanningGroups = new WfmPlanningGroups(prisma);
 const wfmRta = new WfmRta(prisma);
+// #1222 W4: forecasts and staffing (the service process rolls `wfm_interval_stats` up; the API reads and plans)
+const wfmForecastEnabled = resolveWfmForecast(process.env);
+console.log(
+  JSON.stringify({
+    event: 'wfm_forecast.readiness',
+    status: wfmForecastEnabled ? 'ENABLED' : 'DISABLED',
+  }),
+);
+const wfmForecasting = new WfmForecasting(prisma);
 const lineChatClient = new LineChatClient(resolveLineApiBaseUrl(process.env));
 const lineChat = new LineChatService(prisma, lineChatBox, lineChatClient, webchat, webchatHub);
 if (lineChatEnabled) {
@@ -864,6 +882,7 @@ class WorkspaceSessionController {
     ...(agentCallbacksEnabled ? [AgentCallbacksController] : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
     ...(wfmRtaEnabled ? [WfmRtaController] : []),
+    ...(wfmForecastEnabled ? [WfmForecastController] : []),
     ...(outboundPreviewEnabled ? [OutboundPreviewCampaignsController, AgentPreviewController] : []),
   ],
   providers: [
@@ -951,6 +970,7 @@ class WorkspaceSessionController {
     { provide: WFM_ADHERENCE, useValue: wfmAdherence },
     { provide: WFM_PLANNING_GROUPS, useValue: wfmPlanningGroups },
     { provide: WFM_RTA, useValue: wfmRta },
+    { provide: WFM_FORECASTING, useValue: wfmForecasting },
     { provide: AGENT_CALLBACKS_DATABASE, useValue: prisma },
     { provide: AGENT_CALLBACKS_GOVERNANCE, useValue: contactGovernance },
     { provide: AGENT_WORKSPACE_WEBCHAT, useValue: chatChannels },
