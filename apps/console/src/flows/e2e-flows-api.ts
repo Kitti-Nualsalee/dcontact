@@ -10,8 +10,10 @@ import {
   type FlowApi,
   type FlowEntry,
   type FlowSummary,
+  type FlowRunDetail,
   type FlowVersionDetail,
 } from './api.js';
+import { sampleRuns, summarizeRuns } from './e2e-flows-runs.js';
 
 const QUEUE_GENERAL = '11111111-1111-4111-8111-111111111111';
 const QUEUE_BILLING = '22222222-2222-4222-8222-222222222222';
@@ -188,6 +190,23 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
   );
   flows.push(sample);
   entries[0]!.flowId = sample.summary.id;
+  const published = sample.versions.find((v) => v.status === 'PUBLISHED')!;
+  const runs: FlowRunDetail[] = sampleRuns({
+    flowId: sample.summary.id,
+    versionId: published.id,
+    version: published.version,
+    entryId: entries[0]!.id,
+    newest: Date.now() - 5 * 60_000,
+  });
+  const runsOf = (flowId: string, query: { days?: number; versionId?: string }) => {
+    const days = query.days ?? 7;
+    if (!Number.isInteger(days) || days < 1 || days > 30) fail(400, 'VALIDATION_FAILED');
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    const items = (flowId === sample.summary.id ? runs : []).filter(
+      (run) => run.startedAt >= since && (!query.versionId || run.versionId === query.versionId),
+    );
+    return { days, since, items };
+  };
 
   const fail = (status: number, code: string, diagnostics?: FlowVersionDetail['diagnostics']) => {
     throw new FlowApiError(status, code, undefined, diagnostics);
@@ -372,6 +391,38 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
         entry.flowId = body.flowId;
         entry.revision += 1;
         return entry;
+      }),
+    runSummary: (flowId, query) =>
+      delay(() => {
+        find(flowId);
+        const { days, since, items } = runsOf(flowId, query);
+        return summarizeRuns(items, { days, since, versionId: query.versionId ?? null });
+      }),
+    runs: (flowId, query) =>
+      delay(() => {
+        find(flowId);
+        const matching = runsOf(flowId, query).items.filter((run) =>
+          query.outcome === 'IN_PROGRESS'
+            ? run.outcome === null
+            : !query.outcome || run.outcome === query.outcome,
+        );
+        const start = query.cursor ? Number(query.cursor) : 0;
+        const page = matching.slice(start, start + 25);
+        return {
+          items: page.map(({ trace: _t, traceDropped: _d, valuesHidden: _v, ...item }) => item),
+          nextCursor: start + 25 < matching.length ? String(start + 25) : null,
+        };
+      }),
+    run: (flowId, runId) =>
+      delay(() => {
+        find(flowId);
+        const run = runs.find((item) => item.id === runId) ?? fail(404, 'NOT_FOUND');
+        if (canEdit) return run;
+        return {
+          ...run,
+          trace: run.trace.map(({ value: _value, ...entry }) => entry),
+          valuesHidden: run.trace.some((entry) => entry.value !== undefined),
+        };
       }),
     businessHours: () => delay(() => ({ canEdit, schedules })),
     saveBusinessHours: (scheduleId, body) =>

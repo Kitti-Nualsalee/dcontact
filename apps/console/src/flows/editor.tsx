@@ -67,8 +67,9 @@ import {
   type PlacedDiagnostic,
 } from './labels.js';
 import { flowsHref } from './flows-page.js';
+import { RunsPanel } from './runs-panel.js';
 import { SimulatorPanel } from './simulator-panel.js';
-import { simTrail, type SimSession } from './simulator.js';
+import { simTrail, type FlowTrail, type SimSession } from './simulator.js';
 import { PropertiesPanel, type OptionsState } from './properties.js';
 import { DuplicateFlowDialog } from './transfer-dialogs.js';
 import { buildExport, exportFileName } from './transfer.js';
@@ -281,7 +282,18 @@ function EditorBody({
     return () => window.clearTimeout(timer);
   }, [simOpen]);
   const [sim, setSim] = useState<{ session: SimSession; document: FlowDocumentV1 } | null>(null);
-  const trail = useMemo(() => (simOpen && sim ? simTrail(sim.session) : null), [simOpen, sim]);
+  const [runsOpen, setRunsOpen] = useState(false);
+  const runsButton = useRef<HTMLSpanElement>(null);
+  const runsClosing = useRef(false);
+  useEffect(() => {
+    if (runsOpen || !runsClosing.current) return;
+    runsClosing.current = false;
+    const timer = window.setTimeout(() => runsButton.current?.querySelector('button')?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [runsOpen]);
+  const [runTrail, setRunTrail] = useState<FlowTrail | null>(null);
+  const simulated = useMemo(() => (simOpen && sim ? simTrail(sim.session) : null), [simOpen, sim]);
+  const trail = simOpen ? simulated : runsOpen ? runTrail : null;
   const canvas = useRef<CanvasHandle>(null);
   const [duplicating, setDuplicating] = useState(false);
   // a dialog that closes gives focus back to what opened it (a button, a step on the canvas, an outline row)
@@ -735,9 +747,25 @@ function EditorBody({
                 size="sm"
                 variant={simOpen ? 'primary' : 'secondary'}
                 aria-pressed={simOpen}
-                onPress={() => setSimOpen(!simOpen)}
+                onPress={() => {
+                  setRunsOpen(false);
+                  setSimOpen(!simOpen);
+                }}
               >
                 {t('sim.open')}
+              </Button>
+            </span>
+            <span ref={runsButton} className="flow-sim-toggle">
+              <Button
+                size="sm"
+                variant={runsOpen ? 'primary' : 'secondary'}
+                aria-pressed={runsOpen}
+                onPress={() => {
+                  setSimOpen(false);
+                  setRunsOpen(!runsOpen);
+                }}
+              >
+                {t('runs.open')}
               </Button>
             </span>
             {!readOnly ? (
@@ -776,7 +804,23 @@ function EditorBody({
             onGoTo={(nodeId) => selectAndReveal(nodeId)}
           />
         </section>
-        {simOpen ? (
+        {runsOpen && !simOpen ? (
+          <RunsPanel
+            api={api}
+            flowId={flowId}
+            document={document}
+            shownVersion={version}
+            versions={versions}
+            entries={flow.entries}
+            onTrail={setRunTrail}
+            onGoTo={selectAndReveal}
+            onOpenVersion={(versionId) => guard(() => void onReload(versionId))}
+            onClose={() => {
+              runsClosing.current = true;
+              setRunsOpen(false);
+            }}
+          />
+        ) : simOpen ? (
           <SimulatorPanel
             api={api}
             document={document}

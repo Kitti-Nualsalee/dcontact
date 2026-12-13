@@ -12,6 +12,7 @@ import {
   type FlowDocumentV1,
   type FlowEffect,
   type FlowEnvironment,
+  type FlowTraceEntry,
   type FlowEvent,
   type FlowLanguage,
   type FlowRunState,
@@ -236,23 +237,49 @@ export function simAbandon(session: SimSession): SimSession {
 }
 
 /** steps the run went through and the exit taken from each, for the canvas highlight */
-export function simTrail(session: SimSession | null): {
+export interface FlowTrail {
   visited: ReadonlySet<string>;
   taken: ReadonlySet<string>;
   current: string | null;
-} {
-  const visited = new Set<string>();
+}
+
+function trailOf(
+  trigger: { nodeId: string; portId: string | null },
+  trace: readonly FlowTraceEntry[],
+  current: string | null,
+): FlowTrail {
+  const visited = new Set<string>([trigger.nodeId]);
   const taken = new Set<string>();
-  if (!session) return { visited, taken, current: null };
-  visited.add(session.trigger.nodeId);
-  if (session.trigger.portId) taken.add(`${session.trigger.nodeId}:${session.trigger.portId}`);
-  for (const entry of session.run.trace) {
+  if (trigger.portId) taken.add(`${trigger.nodeId}:${trigger.portId}`);
+  for (const entry of trace) {
     if (entry.type === 'EVENT') continue;
     visited.add(entry.nodeId);
     if (entry.port) taken.add(`${entry.nodeId}:${entry.port}`);
   }
+  return { visited, taken, current };
+}
+
+/** The steps and exits a real run passed, drawn on the document shown. */
+export function traceTrail(
+  document: FlowDocumentV1,
+  trace: readonly FlowTraceEntry[],
+  current: string | null,
+): FlowTrail {
+  return trailOf(
+    { nodeId: document.trigger.nodeId, portId: edgesFromTrigger(document) },
+    trace,
+    current,
+  );
+}
+
+export function simTrail(session: SimSession | null): FlowTrail {
+  if (!session) return { visited: new Set(), taken: new Set(), current: null };
   // a finished test waits nowhere
-  return { visited, taken, current: session.run.outcome ? null : session.run.nodeId };
+  return trailOf(
+    session.trigger,
+    session.run.trace,
+    session.run.outcome ? null : session.run.nodeId,
+  );
 }
 
 /** current values with sensitive ones hidden */

@@ -583,5 +583,89 @@
     "fallbackName": "ผังที่นำเข้า",
     "copySuffix": " (สำเนา)",
     "duplicateUnsaved": "สำเนาจะรวมส่วนที่ยังไม่บันทึกด้วย ผังนี้ยังคงร่างที่บันทึกล่าสุดไว้"
+  },
+  "runs": {
+    "open": "ผลการทำงาน",
+    "title": "ผลการทำงาน",
+    "close": "ปิด",
+    "intro": "สิ่งที่ผังนี้ทำกับแชตจริง เก็บไว้ 30 วันหลังแชตจบ",
+    "period": "ช่วงเวลา",
+    "days": "{{count}} วันล่าสุด",
+    "scope": "เวอร์ชัน",
+    "allVersions": "ทุกเวอร์ชัน",
+    "versionOption": "เวอร์ชัน {{version}}",
+    "loading": "กำลังโหลดผล…",
+    "failed": "โหลดผลไม่ได้",
+    "retry": "ลองอีกครั้ง",
+    "tab": {
+      "summary": "สรุป",
+      "runs": "รายแชต"
+    },
+    "empty": "ช่วงเวลานี้ยังไม่มีแชตผ่านผังนี้",
+    "total": "{{count}} แชต",
+    "outcome": {
+      "QUEUED": "ถึงคิว",
+      "ENDED": "จบในผัง",
+      "ABANDONED": "ลูกค้าออกไปก่อน",
+      "FAILED": "ผังขัดข้อง",
+      "IN_PROGRESS": "ยังอยู่ในผัง"
+    },
+    "outcomeHelp": {
+      "FAILED": "ส่งเข้าคิวของจุดเข้าแทน"
+    },
+    "share": "{{percent}}%",
+    "leftAt": "จุดที่ลูกค้าออกไป",
+    "leftAtNone": "ไม่มีลูกค้าออกไปกลางผัง",
+    "errors": "ทางออกที่ผิดพลาด",
+    "errorsNone": "ไม่มีกล่องที่ออกทางผิดพลาด",
+    "errorLine": "{{port}}: {{count}}",
+    "stepsHeading": "จำนวนแชตต่อกล่อง",
+    "stepRuns": "{{count}} แชต",
+    "removedStep": "กล่องนี้ไม่มีในเวอร์ชันที่เปิดอยู่",
+    "goTo": "แสดง {{name}} บน canvas",
+    "filter": "แสดง",
+    "filterAll": "ทุกผลลัพธ์",
+    "noRuns": "ไม่มีแชตที่ตรงเงื่อนไข",
+    "more": "แสดงเพิ่ม",
+    "runLabel": "{{time}}, {{outcome}}, เวอร์ชัน {{version}}",
+    "endedAt": "ที่ {{step}}",
+    "waitingAt": "รออยู่ที่ {{step}}",
+    "back": "กลับไปรายแชต",
+    "runTitle": "แชตเมื่อ {{time}}",
+    "facts": {
+      "started": "เริ่ม",
+      "ended": "จบ",
+      "version": "เวอร์ชัน",
+      "entry": "จุดเข้า",
+      "reason": "ข้อผิดพลาด"
+    },
+    "otherVersion": "แชตนี้เดินบนเวอร์ชัน {{version}} แต่ canvas แสดงเวอร์ชันอื่น บางกล่องอาจไม่ตรงกัน",
+    "showVersion": "เปิดเวอร์ชัน {{version}}",
+    "path": "เส้นทาง ({{count}} ขั้น)",
+    "dropped": "ขั้นแรก ๆ ของแชตนี้ไม่ได้เก็บไว้",
+    "valuesHidden": "คำตอบของลูกค้าแสดงเฉพาะ Admin",
+    "answer": "คำตอบ: {{value}}",
+    "masked": "ซ่อนไว้",
+    "event": {
+      "abandoned": "ลูกค้าออกไป",
+      "failed": "ผังขัดข้อง: {{reason}}",
+      "prompt": "ถามลูกค้า",
+      "queued": "เข้าคิวแล้ว",
+      "enqueue-failed": "เข้าคิวไม่สำเร็จ",
+      "queue-unresolved": "ไม่พบคิว",
+      "retry": "ถามซ้ำ"
+    },
+    "reason": {
+      "NODE_MISSING": "ไม่พบกล่อง",
+      "STEP_LIMIT": "เดินเกินจำนวนขั้นที่กำหนด",
+      "VARIABLES_TOO_LARGE": "ตัวแปรใหญ่เกิน",
+      "EXPRESSION_FAILED": "คำนวณเงื่อนไขไม่ได้",
+      "BUSINESS_HOURS_UNAVAILABLE": "อ่านเวลาทำการไม่ได้",
+      "QUEUE_STATUS_UNAVAILABLE": "อ่านสถานะคิวไม่ได้",
+      "QUEUE_UNRESOLVED": "ไม่พบคิว",
+      "TEXT_EMPTY": "ข้อความว่าง",
+      "FAILED": "ข้อผิดพลาด"
+    },
+    "notFound": "แชตนี้ไม่ได้เก็บไว้แล้ว"
   }
 }

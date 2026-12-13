@@ -28,7 +28,7 @@ after(async () => {
 async function user(
   tenantId: string,
   teamId: string | null,
-  role: 'AGENT' | 'ADMIN',
+  role: 'AGENT' | 'ADMIN' | 'SUPERVISOR',
   online = true,
 ) {
   const id = randomUUID();
@@ -407,4 +407,70 @@ test('a web chat is not handed to a queue nobody answers: the flow takes its fai
   assert.equal(state.endReason, 'FLOW_ENDED');
   assert.equal(state.messages.filter((m) => m.bot).at(-1)?.text, 'We are closed');
   assert.equal((await f.interaction()).queueId, null);
+});
+
+test('run results: the summary counts outcomes and exits per step; only an Admin sees answers', async () => {
+  const f = await fixture({ open: true });
+  await f.visitor.send('hi');
+  await f.visitor.send('Billing', 'billing');
+  const other = await f.service.startSession(f.tenantId, f.widgetId, {
+    origin: 'https://shop.test',
+    locale: 'en',
+  });
+  await f.service.visitorSend(f.tenantId, other.sessionId, other.token, {
+    clientMessageId: randomUUID(),
+    text: 'hi',
+  });
+  await f.service.settled();
+  await f.service.visitorEnd(f.tenantId, other.sessionId, other.token);
+
+  const summary = await f.authoring.runSummary(f.admin, f.flowId, {});
+  assert.equal(summary.days, 7);
+  assert.equal(summary.total, 2);
+  assert.equal(summary.inProgress, 0);
+  assert.deepEqual(summary.outcomes, { QUEUED: 1, ENDED: 0, ABANDONED: 1, FAILED: 0 });
+  const ask = summary.steps.find((s) => s.nodeId === 'ask');
+  assert.equal(ask?.runs, 2);
+  assert.equal(ask?.ports.billing, 1);
+  assert.equal(summary.steps.find((s) => s.nodeId === 'hours')?.ports.open, 2);
+  assert.deepEqual(summary.stoppedAt, [{ nodeId: 'ask', outcome: 'ABANDONED', runs: 1 }]);
+
+  const page = await f.authoring.runs(f.admin, f.flowId, {});
+  assert.equal(page.items.length, 2);
+  assert.equal(page.nextCursor, null);
+  assert.deepEqual(
+    page.items.map((item) => item.outcome),
+    ['ABANDONED', 'QUEUED'],
+  );
+  assert.equal(page.items[0]!.nodeId, 'ask');
+  assert.equal(page.items[1]!.version, 1);
+  const queued = await f.authoring.runs(f.admin, f.flowId, { outcome: 'QUEUED' });
+  assert.deepEqual(
+    queued.items.map((item) => item.id),
+    [page.items[1]!.id],
+  );
+
+  const handed = page.items[1]!;
+  const forAdmin = await f.authoring.run(f.admin, f.flowId, handed.id);
+  assert.ok(forAdmin.trace.some((entry) => entry.nodeId === 'ask' && entry.port === 'billing'));
+  assert.ok(forAdmin.trace.some((entry) => entry.value !== undefined));
+  assert.equal(forAdmin.valuesHidden, false);
+  const supervisor = await user(f.tenantId, null, 'SUPERVISOR');
+  const forSupervisor = await f.authoring.run(supervisor, f.flowId, handed.id);
+  assert.equal(forSupervisor.trace.length, forAdmin.trace.length);
+  assert.ok(forSupervisor.trace.every((entry) => entry.value === undefined));
+  assert.equal(forSupervisor.valuesHidden, true);
+  // a Supervisor reads the summary too
+  assert.equal((await f.authoring.runSummary(supervisor, f.flowId, { days: '1' })).total, 2);
+
+  await assert.rejects(f.authoring.runSummary(f.admin, f.flowId, { days: '31' }), {
+    code: 'VALIDATION_FAILED',
+  });
+  await assert.rejects(f.authoring.runs(f.admin, f.flowId, { outcome: 'LOST' }), {
+    code: 'VALIDATION_FAILED',
+  });
+  // another tenant does not find the flow or the run
+  const b = await fixture({ open: true });
+  await assert.rejects(f.authoring.run(b.admin, f.flowId, handed.id), { code: 'NOT_FOUND' });
+  await assert.rejects(f.authoring.runSummary(b.admin, f.flowId, {}), { code: 'NOT_FOUND' });
 });
