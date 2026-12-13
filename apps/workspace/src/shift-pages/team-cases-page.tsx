@@ -22,6 +22,15 @@ const here = () => new URL(window.location.href);
  */
 export function workspaceCasesLocation(): CasesLocation {
   let filter: CaseFilterState = DEFAULT_FILTER;
+  // the page stays mounted while another page of the shell is open: it keeps the case it showed last
+  // (and an unsent note) until the route is the cases page again
+  const caseOf = () => {
+    const route = parseWorkspaceRoute(here());
+    return route.view === 'agent' && route.page === 'team-cases' && !route.panel
+      ? { here: true, caseId: route.item ?? null }
+      : { here: false, caseId: null };
+  };
+  let lastCase: string | null = caseOf().caseId;
   const caseHref = (caseId: string | null) =>
     workspaceRouteUrl(here(), {
       view: 'agent',
@@ -30,22 +39,27 @@ export function workspaceCasesLocation(): CasesLocation {
     });
   return {
     current() {
-      const route = parseWorkspaceRoute(here());
-      return { ...filter, caseId: route.page === 'team-cases' ? (route.item ?? null) : null };
+      const now = caseOf();
+      if (now.here) lastCase = now.caseId;
+      return { ...filter, caseId: lastCase };
     },
     href: (route) => caseHref(route.caseId),
     go(route, mode) {
       filter = { status: route.status, assignee: route.assignee };
+      lastCase = route.caseId;
       const next = caseHref(route.caseId);
       if (mode === 'push') navigateWorkspace(next);
       else window.history.replaceState(null, '', next);
     },
     subscribe(onChange) {
-      window.addEventListener('popstate', onChange);
-      window.addEventListener('hashchange', onChange);
+      const onRoute = () => {
+        if (caseOf().here) onChange();
+      };
+      window.addEventListener('popstate', onRoute);
+      window.addEventListener('hashchange', onRoute);
       return () => {
-        window.removeEventListener('popstate', onChange);
-        window.removeEventListener('hashchange', onChange);
+        window.removeEventListener('popstate', onRoute);
+        window.removeEventListener('hashchange', onRoute);
       };
     },
   };
@@ -64,9 +78,10 @@ export default function TeamCasesPage({
     [apiBaseUrl],
   );
   const historyInShell = hasPage('agent-history');
+  const location = useMemo(() => workspaceCasesLocation(), []);
   const navigation = useMemo<CasesNavigation>(
     () => ({
-      location: workspaceCasesLocation(),
+      location,
       historyLink: (interactionId) => {
         if (!historyInShell) return undefined;
         const href = workspaceRouteUrl(here(), {
@@ -83,7 +98,7 @@ export default function TeamCasesPage({
         };
       },
     }),
-    [historyInShell],
+    [historyInShell, location],
   );
   return (
     <CasesNavigationProvider value={navigation}>

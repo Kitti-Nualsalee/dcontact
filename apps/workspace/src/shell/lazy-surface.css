@@ -1,7 +1,13 @@
 /* #1184 U4.1: a menu page while its code loads, and when it cannot be loaded */
 .aw-lazy-surface {
-  padding: var(--dc-space-6);
   color: var(--dc-text-secondary);
+}
+
+/* the content area already has the page margin: a shared page drops its own (it keeps it in the Console) */
+.aw-shift-surface > .ah-root,
+.aw-shift-surface > .cs-root,
+.aw-shift-surface > .qm-root {
+  padding: 0;
 }
 
 .aw-lazy-surface-failed {
@@ -15,7 +21,9 @@
   margin: 0;
 }
 
-.aw-lazy-surface-title {
+.aw-lazy-surface-failed h1 {
+  margin: 0;
+  font-size: var(--dc-text-xl);
   font-weight: var(--dc-weight-semibold);
 }
 

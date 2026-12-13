@@ -13,3 +13,5 @@ export * from './history/model.js';
 export * from './history/transcript.js';
 export * from './cases/api.js';
 export * from './cases/model.js';
+export * from './quality/api.js';
+export * from './quality/model.js';

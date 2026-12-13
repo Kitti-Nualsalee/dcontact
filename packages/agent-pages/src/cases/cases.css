@@ -146,7 +146,8 @@
 
 .cs-scroll table {
   table-layout: fixed;
-  min-inline-size: 60rem;
+  /* fits the content area at 1280 with the menu open (Workspace and Console), so the row action stays in view */
+  min-inline-size: 52rem;
 }
 
 .cs-scroll th {

@@ -18,18 +18,22 @@ export default function AgentHistoryPage({
     () => createAgentHistoryApi({ baseUrl: apiBaseUrl, accessToken: () => token.current() }),
     [apiBaseUrl],
   );
-  // the page stays mounted while hidden: only a new item opens another work, leaving does not reset it
-  const [opened, setOpened] = useState(item);
+  // the page stays mounted while hidden: leaving does not reset it, but every arrival on
+  // `#/work/agent-history/<interaction>` opens that work again, even the one opened before
+  const [opened, setOpened] = useState({ item, visit: 0 });
+  const previous = useRef(item);
   useEffect(() => {
-    if (item) setOpened(item);
+    const arrived = item !== undefined && item !== previous.current;
+    previous.current = item;
+    if (arrived) setOpened((last) => ({ item, visit: last.visit + 1 }));
   }, [item]);
   return (
     <AgentHistory
-      key={opened ?? ''}
+      key={opened.visit}
       api={api}
       identityKey={viewer.identityKey}
       syncUrl={false}
-      initialInteraction={opened}
+      initialInteraction={opened.item}
     />
   );
 }

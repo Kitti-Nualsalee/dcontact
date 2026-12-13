@@ -29,6 +29,7 @@ type Loader = () => Promise<{ default: ComponentType<ShiftPageProps> }>;
 export const SHIFT_PAGES = {
   'agent-history': () => import('./agent-history-page.js'),
   'team-cases': () => import('./team-cases-page.js'),
+  'my-quality': () => import('./my-quality-page.js'),
 } as const satisfies Record<string, Loader>;
 
 export type ShiftPageId = keyof typeof SHIFT_PAGES;

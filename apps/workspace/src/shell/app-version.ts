@@ -10,17 +10,23 @@ const MODULE_SCRIPT = /<script\b[^>]*\btype=["']module["'][^>]*>/gi;
 const SRC = /\bsrc=["']([^"']+)["']/i;
 const DEV_CLIENT = '/@vite/client';
 
-/** the entry module named by a document's HTML; undefined when it has none */
+/**
+ * the entry module named by a document's HTML; undefined when it has none. Only a script of the page's own origin
+ * counts, so a module a browser extension adds to the page is never taken for the app's entry.
+ */
 export function entryScriptOf(html: string, base: string): string | undefined {
+  const origin = new URL(base).origin;
   for (const tag of html.match(MODULE_SCRIPT) ?? []) {
     const src = SRC.exec(tag)?.[1];
     if (!src) continue;
     const url = new URL(src, base);
-    if (url.pathname.endsWith(DEV_CLIENT)) continue;
+    if (url.origin !== origin || url.pathname.endsWith(DEV_CLIENT)) continue;
     return url.pathname;
   }
   return undefined;
 }
+
+const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
 
 /** the entry module of the page that is running */
 export function loadedEntryScript(doc: Document): string | undefined {
@@ -32,9 +38,12 @@ export function loadedEntryScript(doc: Document): string | undefined {
   );
 }
 
-/** a new build is out when both documents name an entry and the entries differ */
+/**
+ * a new build is out when both documents name an entry in the same folder and the entries differ — a maintenance
+ * or proxy page answering 200 with scripts of its own elsewhere is not a build of this app
+ */
 export function isNewBuild(loaded: string | undefined, served: string | undefined): boolean {
-  return Boolean(loaded && served && loaded !== served);
+  return Boolean(loaded && served && loaded !== served && folderOf(loaded) === folderOf(served));
 }
 
 export const VERSION_CHECK_FIRST_MS = 60_000;

@@ -29,6 +29,8 @@ export function LiveCallStrip({
     <section
       className={tone === 'info' ? `${styles.strip} ${styles.info}` : styles.strip}
       aria-label={title}
+      // a new version appears on its own after the page loaded: announce it (a live call is announced by the call)
+      role={tone === 'info' ? 'status' : undefined}
     >
       {tone === 'live' ? (
         <span className={styles.icon}>

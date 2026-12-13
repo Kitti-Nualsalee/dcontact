@@ -48,8 +48,6 @@ import customerAccessEn from './locales/en/customer-access.json' with { type: 'j
 
 import recordingsTh from './locales/th/recordings.json' with { type: 'json' };
 import recordingsEn from './locales/en/recordings.json' with { type: 'json' };
-import qualityTh from './locales/th/quality.json' with { type: 'json' };
-import qualityEn from './locales/en/quality.json' with { type: 'json' };
 import wfmTh from './locales/th/wfm.json' with { type: 'json' };
 import wfmEn from './locales/en/wfm.json' with { type: 'json' };
 import teamHistoryTh from './locales/th/team-history.json' with { type: 'json' };
@@ -81,7 +79,6 @@ export const resources = {
     customerImport: customerImportTh,
     customerAccess: customerAccessTh,
     recordings: recordingsTh,
-    quality: qualityTh,
     wfm: wfmTh,
     teamHistory: teamHistoryTh,
     journeys: journeysTh,
@@ -108,7 +105,6 @@ export const resources = {
     customerImport: customerImportEn,
     customerAccess: customerAccessEn,
     recordings: recordingsEn,
-    quality: qualityEn,
     wfm: wfmEn,
     teamHistory: teamHistoryEn,
     journeys: journeysEn,

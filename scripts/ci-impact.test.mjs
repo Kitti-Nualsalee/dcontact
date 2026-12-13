@@ -19,6 +19,7 @@ test('docs, frontend and isolated Customer 360 tests leave the four external sea
         'apps/workspace/src/agent-workspace.tsx',
         'packages/ui/src/tokens.css',
         'packages/ui-react/src/button.tsx',
+        'packages/agent-pages/src/cases/cases-page.tsx',
         'packages/i18n/src/catalog.ts',
         'apps/api/src/customer-360-work.integration.ts',
         'apps/api/src/customer-overview.test.ts',

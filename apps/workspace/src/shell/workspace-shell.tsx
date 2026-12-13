@@ -331,6 +331,36 @@ export function WorkspaceShell({
   );
   const tokensReady = useShellTokens(nav.status === 'ready');
   const newBuild = useNewBuild(nav.status === 'ready' && nav.version === 'v3');
+  // #1184 U4.1: fetch the code of every page this menu offers once the browser is idle — a page opened after the
+  // next deploy then still opens from this build, instead of asking for files the new build no longer has
+  const preloadKey =
+    nav.status === 'ready'
+      ? nav.apps
+          .map((app) => app.id)
+          .filter((id) => id === 'internal-chat' || id === 'phone' || inShell(id))
+          .join(',')
+      : '';
+  useEffect(() => {
+    if (!preloadKey) return;
+    const loaders = preloadKey
+      .split(',')
+      .map((id) =>
+        id === 'internal-chat'
+          ? loadInternalChat
+          : id === 'phone'
+            ? loadPhone
+            : SHIFT_PAGES[id as ShiftPageId],
+      );
+    const preload = () => {
+      for (const load of loaders) void load().catch(() => undefined);
+    };
+    if ('requestIdleCallback' in window) {
+      const handle = window.requestIdleCallback(preload, { timeout: 10_000 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const handle = setTimeout(preload, 3_000);
+    return () => clearTimeout(handle);
+  }, [preloadKey]);
 
   const consoleOrigin = hostOrigins().console;
   const consoleAccountHref = consoleOrigin

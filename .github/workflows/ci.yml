@@ -607,10 +607,10 @@ jobs:
         run: pnpm --filter @d-contact/console exec playwright install --with-deps chromium
 
       - name: Console i18n + shell e2e
-        run: pnpm --filter @d-contact/console exec playwright test e2e/i18n.spec.ts e2e/shell.spec.ts e2e/journey-authoring.spec.ts e2e/home.spec.ts e2e/agent-history.spec.ts e2e/voice-routing.spec.ts e2e/voice-configuration.spec.ts e2e/tenant-people.spec.ts e2e/tenant-people-directory.spec.ts e2e/tenant-people-invitation.spec.ts e2e/tenant-people-disable.spec.ts e2e/tenant-people-account.spec.ts
+        run: pnpm --filter @d-contact/console exec playwright test e2e/i18n.spec.ts e2e/shell.spec.ts e2e/journey-authoring.spec.ts e2e/home.spec.ts e2e/agent-history.spec.ts e2e/team-cases.spec.ts e2e/quality.spec.ts e2e/qm-review.spec.ts e2e/voice-routing.spec.ts e2e/voice-configuration.spec.ts e2e/tenant-people.spec.ts e2e/tenant-people-directory.spec.ts e2e/tenant-people-invitation.spec.ts e2e/tenant-people-disable.spec.ts e2e/tenant-people-account.spec.ts
 
       - name: Workspace shell e2e
-        run: pnpm --filter @d-contact/workspace exec playwright test e2e/shell.spec.ts e2e/dphone.spec.ts e2e/dphone-embed.spec.ts e2e/dphone-host-reference.spec.ts e2e/agent-availability.spec.ts e2e/dphone-owner.spec.ts e2e/wrapup.spec.ts e2e/wrapup-recovery.spec.ts
+        run: pnpm --filter @d-contact/workspace exec playwright test e2e/shell.spec.ts e2e/shell-v3.spec.ts e2e/dphone.spec.ts e2e/dphone-embed.spec.ts e2e/dphone-host-reference.spec.ts e2e/agent-availability.spec.ts e2e/dphone-owner.spec.ts e2e/wrapup.spec.ts e2e/wrapup-recovery.spec.ts
 
       - name: Upload Playwright traces
         if: failure()

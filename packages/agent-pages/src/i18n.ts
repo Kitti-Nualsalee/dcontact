@@ -6,8 +6,10 @@ import casesEn from './locales/en/cases.json' with { type: 'json' };
 import casesTh from './locales/th/cases.json' with { type: 'json' };
 import historyEn from './locales/en/history.json' with { type: 'json' };
 import historyTh from './locales/th/history.json' with { type: 'json' };
+import qualityEn from './locales/en/quality.json' with { type: 'json' };
+import qualityTh from './locales/th/quality.json' with { type: 'json' };
 
 export const agentPagesResources = {
-  th: { history: historyTh, cases: casesTh },
-  en: { history: historyEn, cases: casesEn },
+  th: { history: historyTh, cases: casesTh, quality: qualityTh },
+  en: { history: historyEn, cases: casesEn, quality: qualityEn },
 } as const;

@@ -22,6 +22,18 @@ test('a document without a module script has no entry', () => {
   assert.equal(entryScriptOf('<script src="/legacy.js"></script>', base), undefined);
 });
 
+test('a module script of another origin, such as an extension, is not the entry', () => {
+  const html =
+    '<script type="module" src="chrome-extension://abc/inject.js"></script>' +
+    '<script type="module" src="https://cdn.example.test/x.js"></script>' +
+    '<script type="module" src="/assets/index-AbC123.js"></script>';
+  assert.equal(entryScriptOf(html, base), '/assets/index-AbC123.js');
+});
+
+test('an entry in another folder (a maintenance page) is not a new build', () => {
+  assert.equal(isNewBuild('/assets/index-a.js', '/maintenance/app.js'), false);
+});
+
 test('only two known, different entries mean a new build', () => {
   assert.equal(isNewBuild('/assets/index-a.js', '/assets/index-b.js'), true);
   assert.equal(isNewBuild('/assets/index-a.js', '/assets/index-a.js'), false);

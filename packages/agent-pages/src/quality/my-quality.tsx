@@ -10,13 +10,13 @@ import {
   TableBody,
   TableHeader,
 } from '@d-contact/ui-react';
-import { useShellTokens } from '../shell/tokens.js';
 import { QualityApiError, type Evaluation, type MyEvaluationItem, type QualityApi } from './api.js';
 import { EvaluationForm } from './evaluation-form.js';
 import { formatScore } from './model.js';
 import { ScoreSummary } from './score-summary.js';
 import { ListSkeleton } from './skeleton.js';
 import './quality.css';
+import { QmRoot } from './root.js';
 
 interface Props {
   api: QualityApi;
@@ -27,6 +27,7 @@ interface Props {
 const statusOf = (failure: unknown) => (failure instanceof QualityApiError ? failure.status : 500);
 
 /** an Agent sees all of their own published evaluation results (there is no secret evaluation mode) */
+export type MyQualityProps = Props;
 export function MyQuality(props: Props) {
   return <MyQualitySession key={props.identityKey} {...props} />;
 }
@@ -34,7 +35,6 @@ export function MyQuality(props: Props) {
 function MyQualitySession({ api, onSignIn }: Props) {
   const { t } = useTranslation('quality');
   const { locale } = useLocale();
-  const ready = useShellTokens();
   const openId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [items, setItems] = useState<MyEvaluationItem[]>([]);
@@ -71,7 +71,6 @@ function MyQualitySession({ api, onSignIn }: Props) {
     };
   }, [api, pageCursor, reload]);
 
-  if (!ready) return null;
   if (selected) {
     return (
       <MyEvaluationDetail
@@ -90,7 +89,7 @@ function MyQualitySession({ api, onSignIn }: Props) {
   const errorKey =
     error === 401 ? 'unauthorized' : error === 403 ? 'forbidden' : error ? 'failed' : undefined;
   return (
-    <main className="qm-root">
+    <QmRoot className="qm-root">
       <header className="qm-head">
         <h1 ref={heading} tabIndex={-1}>
           {t('mine.title')}
@@ -172,7 +171,7 @@ function MyQualitySession({ api, onSignIn }: Props) {
           ) : null}
         </>
       ) : null}
-    </main>
+    </QmRoot>
   );
 }
 
@@ -221,7 +220,7 @@ function MyEvaluationDetail({
   }, [api, evaluationId, reload]);
 
   return (
-    <main className="qm-root">
+    <QmRoot className="qm-root">
       <Button variant="ghost" onPress={onBack}>
         {t('mine.back')}
       </Button>
@@ -277,6 +276,6 @@ function MyEvaluationDetail({
           </div>
         </>
       )}
-    </main>
+    </QmRoot>
   );
 }

@@ -26,13 +26,19 @@ import {
   type QualityApi,
   type TeamInteraction,
   type TeamInteractionItem,
-} from './api.js';
-import { EvaluationForm } from './evaluation-form.js';
-import { cleanAnswers, errorMap, formatScore, scoredQuestions, unanswered } from './model.js';
-import { ScoreSummary } from './score-summary.js';
-import { EditorSkeleton, ListSkeleton } from './skeleton.js';
-import { TranscriptCard } from './transcript-card.js';
-import './quality.css';
+} from '@d-contact/agent-pages/model';
+import { EvaluationForm } from '@d-contact/agent-pages';
+import {
+  cleanAnswers,
+  errorMap,
+  formatScore,
+  scoredQuestions,
+  unanswered,
+} from '@d-contact/agent-pages/model';
+import { ScoreSummary } from '@d-contact/agent-pages';
+import { EditorSkeleton, ListSkeleton } from '@d-contact/agent-pages';
+import { TranscriptCard } from '@d-contact/agent-pages';
+import '@d-contact/agent-pages/quality.css';
 
 interface Props {
   api: QualityApi;
