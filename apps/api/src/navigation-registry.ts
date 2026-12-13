@@ -563,7 +563,9 @@ export function withDispositionsApp(
 ): readonly NavigationAppDefinition[] {
   if (!enabled) return apps;
   const list = [...apps];
-  list.splice(list.findIndex((app) => app.id === 'voice-routing') + 1, 0, DISPOSITIONS_APP);
+  const routing = list.findIndex((app) => app.id === 'voice-routing');
+  // without routing settings the page goes last rather than silently first
+  list.splice(routing === -1 ? list.length : routing + 1, 0, DISPOSITIONS_APP);
   return Object.freeze(list);
 }
 
