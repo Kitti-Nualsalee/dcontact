@@ -29,5 +29,6 @@ export { EvaluationForm } from './quality/evaluation-form.js';
 export { ScoreSummary } from './quality/score-summary.js';
 export { EditorSkeleton, ListSkeleton } from './quality/skeleton.js';
 export { TranscriptCard } from './quality/transcript-card.js';
+export { TeamEvaluations, type TeamEvaluationsProps } from './quality/team-evaluations.js';
 export { TeamRecordings } from './recordings/team-recordings.js';
 export { TeamHistory, type TeamHistoryProps } from './team-history/team-history.js';

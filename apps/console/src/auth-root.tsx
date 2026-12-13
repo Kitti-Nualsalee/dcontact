@@ -33,6 +33,7 @@ import {
   createTeamHistoryApi,
   createTeamRecordingsApi,
   MyQuality,
+  TeamEvaluations,
   TeamHistory,
   TeamRecordings,
   queryCasesNavigation,
@@ -40,7 +41,6 @@ import {
 import { useShellTokens } from './shell/tokens.js';
 import { OversightCasePage } from './cases/oversight-page.js';
 import { QmForms } from './quality/qm-forms.js';
-import { TeamEvaluations } from './quality/team-evaluations.js';
 import { createWfmApi } from './wfm/api.js';
 import { WfmSchedulesPage } from './wfm/wfm-schedules.js';
 import { WfmSetupPage } from './wfm/wfm-setup.js';
