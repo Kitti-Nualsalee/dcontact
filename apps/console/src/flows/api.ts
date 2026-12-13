@@ -82,7 +82,13 @@ export class FlowApiError extends Error {
 export interface FlowApi {
   list(): Promise<{ canEdit: boolean; flows: FlowSummary[] }>;
   options(): Promise<FlowOptions>;
-  create(body: { name: string; description?: string; family: FlowFamily }): Promise<FlowSummary>;
+  create(body: {
+    name: string;
+    description?: string;
+    family: FlowFamily;
+    /** imported or duplicated: the first draft; otherwise the server's starter document */
+    document?: FlowDocumentV1;
+  }): Promise<FlowSummary>;
   detail(
     flowId: string,
   ): Promise<{ canEdit: boolean; flow: FlowSummary; versions: FlowVersionSummary[] }>;

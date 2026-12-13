@@ -1,0 +1,243 @@
+/**
+ * #1201 round 2: moving a flow between tenants or keeping a copy outside D-Contact.
+ *
+ * - export: a published or archived version as a JSON file, with the names of the queues and schedules
+ *   it points at so another tenant can map them
+ * - import: always a new flow with the document as its draft; references the tenant does not have are
+ *   mapped by the Admin (matched by name first) or left for the draft's problems list to show
+ * - duplicate: the same document in a new flow; entry points stay with the original
+ */
+import { FLOW_SCHEMA_VERSION, type FlowDocumentV1 } from '@d-contact/flow-engine';
+
+export const FLOW_EXPORT_FORMAT = 'D_CONTACT_FLOW_EXPORT_V1';
+/** the server refuses documents above 512 KiB; a file with its wrapper may be a little larger */
+export const FLOW_IMPORT_MAX_BYTES = 600 * 1024;
+
+export type ReferenceKind = 'queue' | 'businessHours';
+
+export interface FlowReference {
+  kind: ReferenceKind;
+  /** lower-case uuid as the document has it */
+  id: string;
+  /** the name in the exporting tenant, when the file says */
+  name: string | null;
+  nodeIds: string[];
+}
+
+export interface FlowExportFile {
+  format: typeof FLOW_EXPORT_FORMAT;
+  exportedAt: string;
+  flow: { name: string; description: string; family: string; version: number };
+  references: { kind: ReferenceKind; id: string; name: string }[];
+  document: FlowDocumentV1;
+}
+
+type Slot = {
+  kind: ReferenceKind;
+  nodeId: string;
+  get(): string | undefined;
+  set(id: string): void;
+};
+
+/** Every place a node points at a queue or a schedule; `set` writes into the given (copied) node. */
+function slots(document: FlowDocumentV1): Slot[] {
+  const out: Slot[] = [];
+  for (const node of document.nodes) {
+    const config = node.config as Record<string, unknown>;
+    if (node.type === 'QUEUE') {
+      const queue = config.queue as Record<string, unknown> | undefined;
+      if (queue && typeof queue.value === 'string')
+        out.push({
+          kind: 'queue',
+          nodeId: node.nodeId,
+          get: () => queue.value as string,
+          set: (id) => (queue.value = id),
+        });
+      if (typeof config.fallbackQueueId === 'string')
+        out.push({
+          kind: 'queue',
+          nodeId: node.nodeId,
+          get: () => config.fallbackQueueId as string,
+          set: (id) => (config.fallbackQueueId = id),
+        });
+    }
+    if (node.type === 'CONDITION' && config.kind === 'BUSINESS_HOURS')
+      out.push({
+        kind: 'businessHours',
+        nodeId: node.nodeId,
+        get: () => config.scheduleId as string,
+        set: (id) => (config.scheduleId = id),
+      });
+    if (node.type === 'CONDITION' && config.kind === 'QUEUE_STATUS')
+      out.push({
+        kind: 'queue',
+        nodeId: node.nodeId,
+        get: () => config.queueId as string,
+        set: (id) => (config.queueId = id),
+      });
+  }
+  return out;
+}
+
+/** The queues and schedules a document points at, one entry per distinct id. */
+export function flowReferences(
+  document: FlowDocumentV1,
+  names: { kind: ReferenceKind; id: string; name: string }[] = [],
+): FlowReference[] {
+  const found = new Map<string, FlowReference>();
+  for (const slot of slots(document)) {
+    const id = slot.get()?.toLowerCase();
+    if (!id) continue;
+    const key = `${slot.kind}:${id}`;
+    const entry = found.get(key) ?? {
+      kind: slot.kind,
+      id,
+      name: names.find((n) => n.kind === slot.kind && n.id.toLowerCase() === id)?.name ?? null,
+      nodeIds: [],
+    };
+    if (!entry.nodeIds.includes(slot.nodeId)) entry.nodeIds.push(slot.nodeId);
+    found.set(key, entry);
+  }
+  return [...found.values()];
+}
+
+/** A copy of the document with references replaced (`kind:oldId` → new id); unmapped ones stay. */
+export function remapReferences(
+  document: FlowDocumentV1,
+  mapping: ReadonlyMap<string, string>,
+): FlowDocumentV1 {
+  const copy = structuredClone(document) as FlowDocumentV1;
+  for (const slot of slots(copy)) {
+    const id = slot.get()?.toLowerCase();
+    const target = id ? mapping.get(`${slot.kind}:${id}`) : undefined;
+    if (target) slot.set(target);
+  }
+  return copy;
+}
+
+export function buildExport(input: {
+  name: string;
+  description: string;
+  version: number;
+  document: FlowDocumentV1;
+  queues: { id: string; name: string }[];
+  businessHours: { id: string; name: string }[];
+  now?: Date;
+}): FlowExportFile {
+  const known = [
+    ...input.queues.map((q) => ({ kind: 'queue' as const, id: q.id, name: q.name })),
+    ...input.businessHours.map((s) => ({ kind: 'businessHours' as const, id: s.id, name: s.name })),
+  ];
+  return {
+    format: FLOW_EXPORT_FORMAT,
+    exportedAt: (input.now ?? new Date()).toISOString(),
+    flow: {
+      name: input.name,
+      description: input.description,
+      family: input.document.family,
+      version: input.version,
+    },
+    references: flowReferences(input.document, known)
+      .filter((ref) => ref.name !== null)
+      .map((ref) => ({ kind: ref.kind, id: ref.id, name: ref.name! })),
+    document: input.document,
+  };
+}
+
+/** `flow-<name>-v<version>.json`, keeping letters of any script and dropping what file systems refuse. */
+export function exportFileName(name: string, version: number): string {
+  const base =
+    name
+      .normalize('NFC')
+      .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
+      .trim()
+      .replace(/\s+/g, '-')
+      .slice(0, 60) || 'flow';
+  return `flow-${base}-v${version}.json`;
+}
+
+export type ImportProblem = 'tooLarge' | 'notJson' | 'format' | 'family' | 'schema';
+
+export function parseImport(
+  text: string,
+  size: number,
+): { ok: true; file: FlowExportFile } | { ok: false; problem: ImportProblem } {
+  if (size > FLOW_IMPORT_MAX_BYTES) return { ok: false, problem: 'tooLarge' };
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { ok: false, problem: 'notJson' };
+  }
+  const file = value as Partial<FlowExportFile> | null;
+  if (!file || typeof file !== 'object' || file.format !== FLOW_EXPORT_FORMAT)
+    return { ok: false, problem: 'format' };
+  const document = file.document as Partial<FlowDocumentV1> | undefined;
+  if (!document || typeof document !== 'object' || document.schemaVersion !== FLOW_SCHEMA_VERSION)
+    return { ok: false, problem: 'schema' };
+  if (document.family !== 'CHAT') return { ok: false, problem: 'family' };
+  if (!Array.isArray(document.nodes) || !Array.isArray(document.edges) || !document.trigger)
+    return { ok: false, problem: 'schema' };
+  const flow = (file.flow ?? {}) as Partial<FlowExportFile['flow']>;
+  return {
+    ok: true,
+    file: {
+      format: FLOW_EXPORT_FORMAT,
+      exportedAt: typeof file.exportedAt === 'string' ? file.exportedAt : '',
+      flow: {
+        name: typeof flow.name === 'string' ? flow.name : '',
+        description: typeof flow.description === 'string' ? flow.description : '',
+        family: 'CHAT',
+        version: typeof flow.version === 'number' ? flow.version : 0,
+      },
+      references: Array.isArray(file.references)
+        ? file.references.filter(
+            (ref): ref is FlowExportFile['references'][number] =>
+              !!ref &&
+              (ref.kind === 'queue' || ref.kind === 'businessHours') &&
+              typeof ref.id === 'string' &&
+              typeof ref.name === 'string',
+          )
+        : [],
+      document: document as FlowDocumentV1,
+    },
+  };
+}
+
+/**
+ * The starting mapping for an import: a reference the tenant has keeps its id; otherwise one option
+ * with the same name (case and spacing ignored) is picked; anything else is left unmapped.
+ */
+export function suggestMapping(
+  references: FlowReference[],
+  options: {
+    queues: { id: string; name: string }[];
+    businessHours: { id: string; name: string }[];
+  },
+): Map<string, string | null> {
+  const norm = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+  const result = new Map<string, string | null>();
+  for (const ref of references) {
+    const pool = ref.kind === 'queue' ? options.queues : options.businessHours;
+    const same = pool.find((option) => option.id.toLowerCase() === ref.id);
+    const byName = ref.name ? pool.filter((option) => norm(option.name) === norm(ref.name!)) : [];
+    result.set(
+      `${ref.kind}:${ref.id}`,
+      same ? same.id : byName.length === 1 ? byName[0]!.id : null,
+    );
+  }
+  return result;
+}
+
+/** A name not used by `taken`: `base`, then `base (2)`, `base (3)` … within 80 characters. */
+export function freeName(base: string, taken: readonly string[]): string {
+  const used = new Set(taken.map((name) => name.toLocaleLowerCase()));
+  const clean = base.trim().slice(0, 80) || 'Flow';
+  if (!used.has(clean.toLocaleLowerCase())) return clean;
+  for (let n = 2; n < 1000; n += 1) {
+    const suffix = ` (${n})`;
+    const candidate = clean.slice(0, 80 - suffix.length) + suffix;
+    if (!used.has(candidate.toLocaleLowerCase())) return candidate;
+  }
+  return clean;
+}

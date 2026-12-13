@@ -192,6 +192,42 @@
   min-width: 360px;
 }
 
+.flows-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-2);
+}
+
+/* import: the file button and the chosen file's name on one line */
+.flow-import-file {
+  display: flex;
+  align-items: center;
+  gap: var(--dc-space-3);
+  min-width: 0;
+}
+
+.flow-import-file > span {
+  overflow-wrap: anywhere;
+}
+
+.flow-import-map {
+  display: grid;
+  gap: var(--dc-space-3);
+  margin: 0;
+  padding: var(--dc-space-3);
+  border: 1px solid var(--dc-color-border);
+  border-radius: var(--dc-radius-md);
+}
+
+.flow-import-map legend {
+  padding: 0 var(--dc-space-1);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.flow-import-map p {
+  margin: 0;
+}
+
 .flows-error,
 .flows-error-text,
 .flows-row-error {
