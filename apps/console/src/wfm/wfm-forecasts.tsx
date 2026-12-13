@@ -4,7 +4,7 @@
  * 15 minutes, the people it needs, and putting it to use. Every number is checked again by the API; this page shows
  * what it answers. A forecast in use feeds the staffing rows of the schedules of its group's site.
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
   Badge,
@@ -77,6 +77,13 @@ export function WfmForecastsPage({ api, onSignIn }: Props) {
   const ready = useShellTokens();
   const [tab, setTab] = useState<ForecastTab>('list');
   const [open, setOpen] = useState<{ id: string | null } | null>(null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const returning = useRef(false);
+  useEffect(() => {
+    if (open || !returning.current) return;
+    returning.current = false;
+    requestAnimationFrame(() => listHeading.current?.focus());
+  }, [open]);
   const [groups, reloadGroups] = useLoad(() => api.planningGroups(), 'groups');
   const [forecasts, reloadForecasts] = useLoad(() => api.forecasts(), 'forecasts');
   if (!ready) return null;
@@ -91,6 +98,7 @@ export function WfmForecastsPage({ api, onSignIn }: Props) {
         onSignIn={onSignIn}
         onCreated={(id) => setOpen({ id })}
         onClose={() => {
+          returning.current = true;
           setOpen(null);
           reloadForecasts();
         }}
@@ -101,7 +109,9 @@ export function WfmForecastsPage({ api, onSignIn }: Props) {
     <main className="wfm-root">
       <header className="wfm-editor-head">
         <div className="wfm-head">
-          <h1 tabIndex={-1}>{t('forecasts.title')}</h1>
+          <h1 ref={listHeading} tabIndex={-1}>
+            {t('forecasts.title')}
+          </h1>
           <p className="wfm-muted">{t('forecasts.scope')}</p>
         </div>
         <Button
@@ -134,7 +144,10 @@ export function WfmForecastsPage({ api, onSignIn }: Props) {
             onSignIn={onSignIn}
           >
             {(items) => (
-              <ForecastTable items={items} groups={groupList} onOpen={(id) => setOpen({ id })} />
+              <>
+                <ForecastTable items={items} groups={groupList} onOpen={(id) => setOpen({ id })} />
+                <p className="wfm-muted">{t('forecasts.list.count', { count: items.length })}</p>
+              </>
             )}
           </ListFrame>
         </TabPanel>
@@ -166,12 +179,20 @@ function useFormat() {
       timeZone: 'UTC',
     });
     const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+    const dated = new Intl.DateTimeFormat(locale, {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
     const stamp = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
     return {
       number: (value: number) => number.format(value),
       whole: (value: number) => whole.format(value),
       day: (dateLocal: string) => day.format(new Date(`${dateLocal}T00:00:00Z`)),
       date: (dateLocal: string) => date.format(new Date(`${dateLocal}T00:00:00Z`)),
+      dated: (dateLocal: string) => dated.format(new Date(`${dateLocal}T00:00:00Z`)),
       stamp: (iso: string) => stamp.format(new Date(iso)),
     };
   }, [locale]);
@@ -347,69 +368,95 @@ function TargetFields({
   );
 }
 
-/** one series of bars over the wall clock of a day; the table beside it carries the same numbers */
+/**
+ * One series of bars over the wall clock of a day; the table beside it carries the same numbers. The axis labels
+ * are HTML at the type scale, so they keep their size however wide the plot is drawn.
+ */
 function IntervalBars({
   points,
+  title,
   caption,
   valueText,
 }: {
   points: { minuteLocal: number; value: number }[];
+  title: string;
   caption: string;
   valueText(value: number): string;
 }) {
+  const { t } = useTranslation('wfm');
+  const captionId = useId();
   const width = 960;
   const height = 160;
-  const top = 12;
-  const bottom = 22;
-  const left = 36;
   const max = Math.max(1, ...points.map((point) => point.value));
   const step = niceStep(max);
   const ceiling = Math.ceil(max / step) * step;
-  const plotWidth = width - left;
-  const plotHeight = height - top - bottom;
-  const x = (minute: number) => left + (minute / 1440) * plotWidth;
-  const y = (value: number) => top + plotHeight - (value / ceiling) * plotHeight;
-  const barWidth = plotWidth / 96 - 2;
+  const x = (minute: number) => (minute / 1440) * width;
+  const y = (value: number) => height - (value / ceiling) * height;
+  const barWidth = width / 96 - 2;
   const ticks = Array.from({ length: Math.round(ceiling / step) + 1 }, (_, index) => index * step);
+  const peak = points.reduce<{ minuteLocal: number; value: number } | undefined>(
+    (best, point) => (point.value > (best?.value ?? 0) ? point : best),
+    undefined,
+  );
+  const label = peak
+    ? t('forecasts.chartPeak', {
+        title,
+        value: valueText(peak.value),
+        time: minuteLabel(peak.minuteLocal),
+      })
+    : t('forecasts.chartEmpty', { title });
   return (
     <figure className="wfm-chart">
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={caption}>
-        {ticks.map((tick) => (
-          <g key={tick}>
-            <line className="wfm-chart-grid" x1={left} x2={width} y1={y(tick)} y2={y(tick)} />
-            <text className="wfm-chart-label" x={left - 6} y={y(tick) + 4} textAnchor="end">
+      <div className="wfm-chart-plot">
+        <ul className="wfm-chart-y" aria-hidden="true">
+          {ticks.map((tick) => (
+            <li key={tick} style={{ insetBlockEnd: `${(tick / ceiling) * 100}%` }}>
               {valueText(tick)}
-            </text>
-          </g>
-        ))}
+            </li>
+          ))}
+        </ul>
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={label}
+          aria-describedby={captionId}
+        >
+          {ticks.map((tick) => (
+            <line
+              key={tick}
+              className="wfm-chart-grid"
+              x1={0}
+              x2={width}
+              y1={y(tick)}
+              y2={y(tick)}
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+          {points.map((point) =>
+            point.value > 0 ? (
+              <rect
+                key={`${point.minuteLocal}-${point.value}`}
+                className="wfm-chart-bar"
+                x={x(point.minuteLocal) + 1}
+                y={y(point.value)}
+                width={barWidth}
+                height={height - y(point.value)}
+              >
+                <title>{`${minuteLabel(point.minuteLocal)} · ${valueText(point.value)}`}</title>
+              </rect>
+            ) : null,
+          )}
+        </svg>
+      </div>
+      <ol className="wfm-chart-x" aria-hidden="true">
         {[0, 180, 360, 540, 720, 900, 1080, 1260].map((minute) => (
-          <text
-            key={minute}
-            className="wfm-chart-label"
-            x={x(minute)}
-            y={height - 6}
-            textAnchor="start"
-          >
-            {minuteLabel(minute)}
-          </text>
+          <li key={minute}>{minuteLabel(minute)}</li>
         ))}
-        {points.map((point) =>
-          point.value > 0 ? (
-            <rect
-              key={`${point.minuteLocal}-${point.value}`}
-              className="wfm-chart-bar"
-              x={x(point.minuteLocal) + 1}
-              y={y(point.value)}
-              width={barWidth}
-              height={top + plotHeight - y(point.value)}
-              rx={2}
-            >
-              <title>{`${minuteLabel(point.minuteLocal)} · ${valueText(point.value)}`}</title>
-            </rect>
-          ) : null,
-        )}
-      </svg>
-      <figcaption className="wfm-muted">{caption}</figcaption>
+      </ol>
+      <figcaption id={captionId} className="wfm-muted">
+        {caption}
+      </figcaption>
     </figure>
   );
 }
@@ -480,7 +527,7 @@ function HistoryTab({
             if (file) void send(file);
           }}
         >
-          <Button variant="primary" isDisabled={sending || !selected}>
+          <Button variant="secondary" isDisabled={sending || !selected}>
             {sending ? t('forecasts.history.sending') : t('forecasts.history.upload')}
           </Button>
         </FileTrigger>
@@ -599,7 +646,7 @@ function SpecialDaysTab({
     <>
       <div className="wfm-toolbar">
         <p className="wfm-muted">{t('forecasts.special.hint')}</p>
-        <Button variant="primary" onPress={() => setEditing('new')}>
+        <Button variant="secondary" onPress={() => setEditing('new')}>
           {t('forecasts.special.add')}
         </Button>
       </div>
@@ -625,7 +672,7 @@ function SpecialDaysTab({
               {items.map((day) => (
                 <Row key={day.id} id={day.id}>
                   <Cell>
-                    <span className="wfm-nowrap">{format.day(day.dateLocal)}</span>
+                    <span className="wfm-nowrap">{format.dated(day.dateLocal)}</span>
                   </Cell>
                   <Cell>
                     <span className="wfm-wrap">{day.name}</span>
@@ -808,6 +855,7 @@ function SpecialDayDialog({
             type="date"
             value={date}
             isDisabled={day !== null}
+            description={day !== null ? t('forecasts.special.fixedHint') : undefined}
             onChange={setDate}
             errorMessage={error?.field === 'dateLocal' ? message : undefined}
             isInvalid={error?.field === 'dateLocal'}
@@ -815,6 +863,7 @@ function SpecialDayDialog({
           <Select
             label={t('forecasts.group')}
             isDisabled={day !== null}
+            description={day !== null ? t('forecasts.special.fixedHint') : undefined}
             options={[
               { id: ALL, label: t('forecasts.special.allGroups') },
               ...groups.map((group) => ({ id: group.id, label: group.name })),
@@ -871,7 +920,7 @@ function ProfilesTab({ api, onSignIn }: { api: WfmApi; onSignIn?: () => void }) 
     <>
       <div className="wfm-toolbar">
         <p className="wfm-muted">{t('forecasts.profiles.hint')}</p>
-        <Button variant="primary" onPress={() => setEditing('new')}>
+        <Button variant="secondary" onPress={() => setEditing('new')}>
           {t('forecasts.profiles.add')}
         </Button>
       </div>
@@ -1058,6 +1107,14 @@ function ForecastWizard({
   const [loadError, setLoadError] = useState<unknown>();
   const [round, setRound] = useState(0);
   const [dirty, setDirty] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // a new step replaces the page content: the heading takes focus so the move is announced
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => heading.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [step]);
+  const leave = () => (dirty ? setLeaving(true) : onClose());
   useEffect(() => {
     if (!forecastId) return;
     let active = true;
@@ -1088,15 +1145,22 @@ function ForecastWizard({
     setStep(next);
   };
   return (
-    <main className="wfm-root">
-      <nav aria-label={t('forecasts.breadcrumb')} className="wfm-breadcrumb">
-        <Button variant="ghost" size="sm" onPress={onClose}>
-          {t('forecasts.back')}
-        </Button>
+    <main className="wfm-root wfm-wizard">
+      <nav aria-label={t('forecasts.breadcrumb')}>
+        <ol className="wfm-breadcrumb">
+          <li>
+            <Button variant="ghost" size="sm" onPress={leave}>
+              {t('forecasts.title')}
+            </Button>
+          </li>
+          <li aria-current="page">{forecast?.name ?? t('forecasts.newTitle')}</li>
+        </ol>
       </nav>
       <header className="wfm-editor-head">
         <div className="wfm-head">
-          <h1 tabIndex={-1}>{forecast?.name ?? t('forecasts.newTitle')}</h1>
+          <h1 ref={heading} tabIndex={-1}>
+            {forecast?.name ?? t('forecasts.newTitle')}
+          </h1>
           {forecast ? (
             <div className="wfm-chips">
               <StatusBadge status={forecast.status} />
@@ -1151,7 +1215,7 @@ function ForecastWizard({
             setDetail(saved);
             setStep(2);
           }}
-          onCancel={onClose}
+          onCancel={leave}
         />
       ) : null}
       {step === 2 && detail ? (
@@ -1182,6 +1246,31 @@ function ForecastWizard({
           onClose={onClose}
         />
       ) : null}
+      <Dialog
+        isOpen={leaving}
+        role="alertdialog"
+        describedBy="wfm-fc-leave-what"
+        onOpenChange={setLeaving}
+        title={t('forecasts.leave.title')}
+        footer={(close) => (
+          <>
+            <Button variant="secondary" onPress={close}>
+              {t('forecasts.leave.stay')}
+            </Button>
+            <Button
+              variant="danger"
+              onPress={() => {
+                setLeaving(false);
+                onClose();
+              }}
+            >
+              {t('forecasts.leave.discard')}
+            </Button>
+          </>
+        )}
+      >
+        <p id="wfm-fc-leave-what">{t('forecasts.leave.body')}</p>
+      </Dialog>
     </main>
   );
 }
@@ -1275,6 +1364,21 @@ function SetupStep({
     /^\d{4}-\d{2}-\d{2}$/.test(startDate) &&
     channels.length > 0 &&
     invalid === undefined;
+  // the buttons stay pressable: a press with a field missing says which one under it
+  const [tried, setTried] = useState(false);
+  const missing = {
+    name: tried && !name.trim(),
+    groupId: tried && !groupId,
+    startDate: tried && !/^\d{4}-\d{2}-\d{2}$/.test(startDate),
+    channels: tried && channels.length === 0,
+  };
+  const attempt = (work: () => Promise<void>) => () => {
+    if (!valid) {
+      setTried(true);
+      return;
+    }
+    void work();
+  };
   const thin = forecast && forecast.historyDays < MODEL_HISTORY_DAYS;
   return (
     <div className="wfm-forecast-body">
@@ -1288,9 +1392,10 @@ function SetupStep({
               label={t('forecasts.list.name')}
               value={name}
               onChange={setName}
+              isRequired
               isDisabled={!editable}
-              isInvalid={error?.field === 'name'}
-              errorMessage={at('name')}
+              isInvalid={missing.name || error?.field === 'name'}
+              errorMessage={missing.name ? t('forecasts.setup.nameRequired') : at('name')}
             />
             <Select
               label={t('forecasts.group')}
@@ -1302,16 +1407,21 @@ function SetupStep({
               }))}
               selectedKey={groupId || null}
               onSelectionChange={(key) => setGroupId(String(key))}
-              errorMessage={at('groupId')}
+              isRequired
+              isInvalid={missing.groupId || error?.field === 'groupId'}
+              errorMessage={missing.groupId ? t('forecasts.setup.groupRequired') : at('groupId')}
             />
             <TextField
               label={t('forecasts.setup.start')}
               type="date"
               value={startDate}
               onChange={setStartDate}
+              isRequired
               isDisabled={!!forecast}
-              isInvalid={error?.field === 'startDate'}
-              errorMessage={at('startDate')}
+              isInvalid={missing.startDate || error?.field === 'startDate'}
+              errorMessage={
+                missing.startDate ? t('forecasts.setup.startRequired') : at('startDate')
+              }
             />
             <Select
               label={t('forecasts.setup.weeks')}
@@ -1341,9 +1451,9 @@ function SetupStep({
               </Checkbox>
             ))}
           </fieldset>
-          {at('channels') ? (
+          {missing.channels || at('channels') ? (
             <p role="alert" className="wfm-error">
-              {at('channels')}
+              {missing.channels ? t('forecasts.setup.channelsRequired') : at('channels')}
             </p>
           ) : null}
         </section>
@@ -1407,21 +1517,21 @@ function SetupStep({
             <>
               <Button
                 variant="secondary"
-                isDisabled={saving || !editable || !valid}
-                onPress={() => void save(true)}
+                isDisabled={saving || !editable}
+                onPress={attempt(() => save(true))}
               >
                 {t('forecasts.setup.rerunButton')}
               </Button>
               <Button
                 variant="primary"
-                isDisabled={saving || !editable || !valid}
-                onPress={() => void save(false)}
+                isDisabled={saving || !editable}
+                onPress={attempt(() => save(false))}
               >
                 {t('forecasts.setup.saveNext')}
               </Button>
             </>
           ) : (
-            <Button variant="primary" isDisabled={saving || !valid} onPress={() => void create()}>
+            <Button variant="primary" isDisabled={saving} onPress={attempt(create)}>
               {saving ? t('forecasts.setup.running') : t('forecasts.setup.run')}
             </Button>
           )}
@@ -1545,7 +1655,7 @@ function VolumeStep({
   return (
     <div className="wfm-forecast-body">
       <div className="wfm-form">
-        <div className="wfm-toolbar wfm-toolbar-start">
+        <div className="wfm-toolbar wfm-toolbar-start wfm-toolbar-compact">
           <Select
             className="wfm-filter-select"
             label={t('forecasts.volume.channel')}
@@ -1574,6 +1684,14 @@ function VolumeStep({
             onSelectionChange={(key) => setMetric(key as 'volume' | 'aht')}
           />
         </div>
+        <StepNav>
+          <Button variant="secondary" onPress={onBack}>
+            {t('forecasts.volume.backToSetup')}
+          </Button>
+          <Button variant="primary" onPress={onNext}>
+            {t('forecasts.volume.next')}
+          </Button>
+        </StepNav>
         <section className="wfm-card">
           <h2 className="wfm-subhead">
             {metric === 'volume'
@@ -1594,6 +1712,17 @@ function VolumeStep({
             })}
           </p>
           <IntervalBars
+            title={
+              metric === 'volume'
+                ? t('forecasts.volume.chartVolume', {
+                    channel: t(`forecasts.channel.${channel}`),
+                    day: format.day(date),
+                  })
+                : t('forecasts.volume.chartAht', {
+                    channel: t(`forecasts.channel.${channel}`),
+                    day: format.day(date),
+                  })
+            }
             caption={t('forecasts.volume.chartCaption')}
             points={slots.map((slot) => ({
               minuteLocal: slot.minuteLocal,
@@ -1634,6 +1763,18 @@ function VolumeStep({
             <p role="alert" className="wfm-error">
               {error}
             </p>
+          ) : null}
+          {editable ? (
+            <a
+              className="wfm-skip"
+              href="#wfm-fc-after-table"
+              onClick={(event) => {
+                event.preventDefault();
+                document.getElementById('wfm-fc-after-table')?.focus();
+              }}
+            >
+              {t('forecasts.volume.skipTable')}
+            </a>
           ) : null}
           <div className="wfm-interval-scroll">
             <table className="wfm-interval-table">
@@ -1705,16 +1846,11 @@ function VolumeStep({
             </table>
           </div>
         </section>
-        <StepNav>
-          <Button variant="secondary" onPress={onBack}>
-            {t('forecasts.back')}
-          </Button>
-          <Button variant="primary" onPress={onNext}>
-            {t('forecasts.volume.next')}
-          </Button>
-        </StepNav>
       </div>
       <aside className="wfm-side">
+        <span id="wfm-fc-after-table" tabIndex={-1} className="wfm-visually-hidden">
+          {t('forecasts.volume.sideStart')}
+        </span>
         {editable ? (
           <BulkEditCard
             api={api}
@@ -1999,6 +2135,7 @@ function StaffingStep({
           </h2>
           <p className="wfm-muted">{t('forecasts.staffing.meaning')}</p>
           <IntervalBars
+            title={t('forecasts.staffing.chartTitle', { day: format.day(date) })}
             caption={t('forecasts.staffing.chartCaption')}
             points={points.map((point) => ({
               minuteLocal: point.minuteLocal,
@@ -2045,9 +2182,15 @@ function StaffingStep({
                 <thead>
                   <tr>
                     <th scope="col">{t('forecasts.volume.time')}</th>
-                    <th scope="col">{t('forecasts.staffing.volumeAll')}</th>
-                    <th scope="col">{t('forecasts.staffing.onFloor')}</th>
-                    <th scope="col">{t('forecasts.staffing.scheduled')}</th>
+                    <th scope="col" className="wfm-num-col">
+                      {t('forecasts.staffing.volumeAll')}
+                    </th>
+                    <th scope="col" className="wfm-num-col">
+                      {t('forecasts.staffing.onFloor')}
+                    </th>
+                    <th scope="col" className="wfm-num-col">
+                      {t('forecasts.staffing.scheduled')}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2077,11 +2220,21 @@ function StaffingStep({
               <thead>
                 <tr>
                   <th scope="col">{t('forecasts.volume.day')}</th>
-                  <th scope="col">{t('forecasts.staffing.volumeAll')}</th>
-                  <th scope="col">{t('forecasts.staffing.peakFloor')}</th>
-                  <th scope="col">{t('forecasts.staffing.peakScheduled')}</th>
-                  <th scope="col">{t('forecasts.staffing.hours')}</th>
-                  <th scope="col">{t('forecasts.staffing.expectedSl')}</th>
+                  <th scope="col" className="wfm-num-col">
+                    {t('forecasts.staffing.volumeAll')}
+                  </th>
+                  <th scope="col" className="wfm-num-col">
+                    {t('forecasts.staffing.peakFloor')}
+                  </th>
+                  <th scope="col" className="wfm-num-col">
+                    {t('forecasts.staffing.peakScheduled')}
+                  </th>
+                  <th scope="col" className="wfm-num-col">
+                    {t('forecasts.staffing.hours')}
+                  </th>
+                  <th scope="col" className="wfm-num-col">
+                    {t('forecasts.staffing.expectedSl')}
+                  </th>
                 </tr>
               </thead>
               <tbody>

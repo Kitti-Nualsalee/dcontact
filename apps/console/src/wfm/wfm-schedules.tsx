@@ -915,12 +915,7 @@ function ScheduleEditor({
                   </tr>
                 </tfoot>
               ) : staffing ? (
-                <StaffingRows
-                  staffing={staffing}
-                  days={days}
-                  unsaved={pending.size > 0}
-                  onOpenDay={setStaffingDay}
-                />
+                <StaffingRows staffing={staffing} days={days} unsaved={pending.size > 0} />
               ) : null}
             </table>
           )}
@@ -970,6 +965,50 @@ function ScheduleEditor({
                     names: staffing.groupsWithoutForecast.map((item) => item.name).join(', '),
                   })}
                 </p>
+              ) : null}
+              {pending.size > 0 && staffing.forecasts.length ? (
+                <p className="wfm-muted">{t('schedules.staffing.savedOnly')}</p>
+              ) : null}
+              {staffing.forecasts.length ? (
+                shortDays(staffing).length ? (
+                  <>
+                    <h3 className="wfm-subhead">{t('schedules.staffing.shortDaysTitle')}</h3>
+                    <ul className="wfm-short-days">
+                      {shortDays(staffing).map((day) => {
+                        const tone = coverageTone(day);
+                        return (
+                          <li key={day.dateLocal}>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={t('schedules.staffing.openDay', {
+                                date: staffingDayName(locale)(day.dateLocal),
+                                short: day.shortIntervals,
+                                of: day.requiredIntervals,
+                              })}
+                              onPress={() => setStaffingDay(day)}
+                            >
+                              {t('schedules.staffing.dayLink', {
+                                date: staffingDayName(locale)(day.dateLocal),
+                                short: day.shortIntervals,
+                                of: day.requiredIntervals,
+                              })}
+                            </Button>
+                            <Badge tone={tone === 'critical' ? 'critical' : 'attention'}>
+                              {t(
+                                tone === 'critical'
+                                  ? 'schedules.staffing.tone.critical'
+                                  : 'schedules.staffing.tone.short',
+                              )}
+                            </Badge>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
+                ) : (
+                  <p className="wfm-muted">{t('schedules.staffing.noShortDays')}</p>
+                )
               ) : null}
             </div>
           ) : null}
@@ -1064,23 +1103,27 @@ const STAFFING_ROWS = 3;
  * how many 15-minute intervals are short, and the voice service level those people would give. Numbers are per day;
  * the short count opens the day's intervals.
  */
+/** short days first by how badly; the grid shows the numbers, this list opens a day */
+function shortDays(staffing: ScheduleStaffing): ScheduleStaffingDay[] {
+  return staffing.days.filter((day) => {
+    const tone = coverageTone(day);
+    return tone === 'short' || tone === 'critical';
+  });
+}
+
 function StaffingRows({
   staffing,
   days,
   unsaved,
-  onOpenDay,
 }: {
   staffing: ScheduleStaffing;
   days: string[];
   unsaved: boolean;
-  onOpenDay(day: ScheduleStaffingDay): void;
 }) {
   const { t } = useTranslation('wfm');
   const { locale } = useLocale();
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-  const dayName = staffingDayName(locale);
   const byDate = new Map(staffing.days.map((day) => [day.dateLocal, day]));
-  const caption = unsaved ? t('schedules.staffing.savedOnly') : undefined;
   if (staffing.forecasts.length === 0)
     return (
       <tfoot>
@@ -1094,18 +1137,26 @@ function StaffingRows({
         </tr>
       </tfoot>
     );
-  const cells = (render: (day: ScheduleStaffingDay | undefined, date: string) => ReactNode) =>
+  const cells = (render: (day: ScheduleStaffingDay | undefined) => ReactNode) =>
     days.map((date) => (
       <td key={date} data-weekend={weekday(date) >= 5 || undefined}>
-        {render(byDate.get(date), date)}
+        {render(byDate.get(date))}
       </td>
     ));
   return (
     <tfoot>
       <tr>
-        <th scope="row" className="wfm-grid-agent" title={caption}>
+        <th scope="row" className="wfm-grid-agent">
           {t('schedules.staffing.coverage')}
-          {unsaved ? <span className="wfm-muted"> *</span> : null}
+          {unsaved ? (
+            <>
+              <span aria-hidden="true" className="wfm-muted">
+                {' '}
+                *
+              </span>
+              <span className="wfm-visually-hidden"> ({t('schedules.staffing.savedOnly')})</span>
+            </>
+          ) : null}
         </th>
         {cells((day) =>
           day?.coveragePct === null || day?.coveragePct === undefined
@@ -1123,21 +1174,19 @@ function StaffingRows({
           return (
             <td key={date} data-tone={tone} data-weekend={weekday(date) >= 5 || undefined}>
               {day && tone !== 'none' ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={t('schedules.staffing.openDay', {
-                    date: dayName(date),
-                    short: day.shortIntervals,
-                    of: day.requiredIntervals,
-                  })}
-                  onPress={() => onOpenDay(day)}
-                >
+                <>
+                  {tone === 'critical' ? <span aria-hidden="true">! </span> : null}
                   {t('schedules.staffing.shortOf', {
                     short: day.shortIntervals,
                     of: day.requiredIntervals,
                   })}
-                </Button>
+                  {tone === 'ok' ? null : (
+                    <span className="wfm-visually-hidden">
+                      {' '}
+                      ({t(`schedules.staffing.tone.${tone === 'critical' ? 'critical' : 'short'}`)})
+                    </span>
+                  )}
+                </>
               ) : (
                 '—'
               )}
@@ -1171,14 +1220,27 @@ function StaffingDayDialog({ day, onClose }: { day: ScheduleStaffingDay; onClose
       footer={(close) => <Button onPress={close}>{t('schedules.staffing.close')}</Button>}
     >
       <p className="wfm-muted">{t('schedules.staffing.dayHint')}</p>
-      <div className="wfm-interval-scroll">
+      <div
+        className="wfm-interval-scroll"
+        role="region"
+        tabIndex={0}
+        aria-label={t('schedules.staffing.dayTitle', {
+          date: staffingDayName(locale)(day.dateLocal),
+        })}
+      >
         <table className="wfm-interval-table">
           <thead>
             <tr>
               <th scope="col">{t('forecasts.volume.time')}</th>
-              <th scope="col">{t('schedules.staffing.required')}</th>
-              <th scope="col">{t('schedules.staffing.planned')}</th>
-              <th scope="col">{t('schedules.staffing.net')}</th>
+              <th scope="col" className="wfm-num-col">
+                {t('schedules.staffing.required')}
+              </th>
+              <th scope="col" className="wfm-num-col">
+                {t('schedules.staffing.planned')}
+              </th>
+              <th scope="col" className="wfm-num-col">
+                {t('schedules.staffing.net')}
+              </th>
             </tr>
           </thead>
           <tbody>

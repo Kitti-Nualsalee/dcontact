@@ -354,7 +354,7 @@
       "coverage": "Coverage of the day",
       "short": "Short intervals",
       "sl": "Expected voice SL",
-      "shortOf": "{{short}} of {{of}}",
+      "shortOf": "{{short}}/{{of}}",
       "openDay": "{{date}}: short in {{short}} of {{of}} intervals, show the day",
       "noForecast": "No forecast in use for this site's planning groups in these dates. Put one to use on the Forecasts page to see the staffing rows.",
       "savedOnly": "The rows follow the saved schedule; save your changes to update them.",
@@ -367,7 +367,15 @@
       "sourceTitle": "Staffing rows",
       "from": "From the forecasts in use: {{names}}. The rows follow the saved schedule.",
       "missing": "No forecast in use yet for: {{names}}.",
-      "loadFailed": "Couldn't load the staffing rows."
+      "loadFailed": "Couldn't load the staffing rows.",
+      "tone": {
+        "ok": "Covered",
+        "short": "Short",
+        "critical": "Badly short"
+      },
+      "shortDaysTitle": "Days with short intervals",
+      "noShortDays": "No day is short of people.",
+      "dayLink": "{{date}} · {{short}}/{{of}}"
     }
   },
   "timeOff": {
@@ -612,7 +620,9 @@
       "lastRun": "Last calculated",
       "range": "{{from}} – {{to}}",
       "open": "Open",
-      "openNamed": "Open {{name}}"
+      "openNamed": "Open {{name}}",
+      "count_one": "{{count}} forecast",
+      "count_other": "{{count}} forecasts"
     },
     "status": {
       "DRAFT": "Draft",
@@ -682,7 +692,8 @@
       "pctHint": "For example −35 for 35% less, 0 for no change",
       "volumeRange": "Use a whole number from −100 to 900.",
       "ahtRange": "Use a whole number from −90 to 400.",
-      "excludeLabel": "Leave this day out of the history base"
+      "excludeLabel": "Leave this day out of the history base",
+      "fixedHint": "Can't be changed here: delete the day and add it again."
     },
     "profiles": {
       "tab": "Target profiles",
@@ -749,7 +760,11 @@
       "enough": "Enough history for the model",
       "lastRun": "Last calculated {{when}}",
       "noHistoryTitle": "No history yet?",
-      "noHistory": "A new organization can import a file from its old system in History data, or calculate now and type the values in step 2."
+      "noHistory": "A new organization can import a file from its old system in History data, or calculate now and type the values in step 2.",
+      "nameRequired": "Enter a name.",
+      "groupRequired": "Choose a planning group.",
+      "startRequired": "Choose the first day.",
+      "channelsRequired": "Choose at least one channel."
     },
     "volume": {
       "channel": "Channel",
@@ -789,7 +804,10 @@
       "history": "History used",
       "accuracy": "Accuracy so far",
       "wape": "WAPE {{pct}}% over the days that have passed",
-      "noAccuracy": "Shows once days of this forecast have passed"
+      "noAccuracy": "Shows once days of this forecast have passed",
+      "backToSetup": "Back to setup",
+      "skipTable": "Skip the table to the side panel",
+      "sideStart": "Side panel: change many at once and summary"
     },
     "bulk": {
       "title": "Change many at once",
@@ -879,6 +897,14 @@
         "IN_USE": "The forecast is now used by the schedules of its site.",
         "ARCHIVED": "Forecast archived."
       }
+    },
+    "chartPeak": "{{title}}: highest {{value}} at {{time}}",
+    "chartEmpty": "{{title}}: nothing in this day",
+    "leave": {
+      "title": "Leave this forecast?",
+      "body": "The values you changed in the table are not saved yet.",
+      "stay": "Keep editing",
+      "discard": "Discard and leave"
     }
   }
 }
