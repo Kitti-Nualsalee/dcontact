@@ -54,6 +54,8 @@ import customerChannelsTh from './locales/th/customer-channels.json' with { type
 import customerChannelsEn from './locales/en/customer-channels.json' with { type: 'json' };
 import lineChannelTh from './locales/th/line-channel.json' with { type: 'json' };
 import lineChannelEn from './locales/en/line-channel.json' with { type: 'json' };
+import businessHoursTh from './locales/th/business-hours.json' with { type: 'json' };
+import businessHoursEn from './locales/en/business-hours.json' with { type: 'json' };
 
 export const DEFAULT_NAMESPACE = 'common';
 
@@ -80,6 +82,7 @@ export const resources = {
     webchat: webchatTh,
     customerChannels: customerChannelsTh,
     lineChannel: lineChannelTh,
+    businessHours: businessHoursTh,
     ...uiResources.th,
   },
   en: {
@@ -103,6 +106,7 @@ export const resources = {
     webchat: webchatEn,
     customerChannels: customerChannelsEn,
     lineChannel: lineChannelEn,
+    businessHours: businessHoursEn,
     ...uiResources.en,
   },
 } as const;

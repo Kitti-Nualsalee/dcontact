@@ -12,7 +12,10 @@ export type FlowErrorCode =
   | 'NO_DRAFT'
   | 'NOT_PUBLISHABLE'
   | 'NOT_PUBLISHED'
-  | 'FAMILY_MISMATCH';
+  | 'FAMILY_MISMATCH'
+  // #1214: business hours and closures
+  | 'IN_USE'
+  | 'LIMIT_REACHED';
 
 const STATUS: Record<FlowErrorCode, number> = {
   VALIDATION_FAILED: 400,
@@ -25,6 +28,8 @@ const STATUS: Record<FlowErrorCode, number> = {
   NOT_PUBLISHABLE: 422,
   NOT_PUBLISHED: 409,
   FAMILY_MISMATCH: 422,
+  IN_USE: 409,
+  LIMIT_REACHED: 409,
 };
 
 export class FlowError extends Error {

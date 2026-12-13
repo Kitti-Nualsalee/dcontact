@@ -39,6 +39,7 @@ import {
   WEBCHAT_MAX_WAITING,
   webchatQueueStatus,
 } from '@d-contact/router';
+import { closuresForEvaluation } from './business-hours-settings.js';
 import type { FlowEntryKind } from './flow-authoring.js';
 
 type Tx = Prisma.TransactionClient;
@@ -265,12 +266,19 @@ export class FlowChatHost {
       // a schedule switched back to DRAFT is not read: the condition fails and the fallback runs
       const rows = await tx.businessHours.findMany({
         where: { tenantId, id: { in: [...ids] }, status: 'ACTIVE' },
-        select: { id: true, timezone: true, weekly: true },
+        select: {
+          id: true,
+          timezone: true,
+          weekly: true,
+          // #1214: the closures the schedule observes close it on top of the weekly windows
+          closureSet: { select: { closures: true } },
+        },
       });
       for (const row of rows)
         businessHours[row.id.toLowerCase()] = {
           timezone: row.timezone,
           weekly: (Array.isArray(row.weekly) ? row.weekly : []) as unknown as WeeklyWindow[],
+          closures: closuresForEvaluation(row.closureSet?.closures ?? []),
         };
     }
     const queueStatus: Record<string, QueueStatusSnapshot> = {};

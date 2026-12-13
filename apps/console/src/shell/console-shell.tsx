@@ -41,6 +41,8 @@ export type ConsoleShellApp =
   | 'flows'
   | 'core-settings'
   | 'voice-routing'
+  // #1214: schedules and closures that flows read
+  | 'business-hours'
   | 'tenant-people'
   | 'customers'
   | 'customer-tags'

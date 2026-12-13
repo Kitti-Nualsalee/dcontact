@@ -30,6 +30,7 @@
       "dphoneEmbedding": "ฝัง dphone",
       "home": "หน้าแรก",
       "voiceRouting": "ตั้งค่า Voice",
+      "businessHours": "เวลาทำการ",
       "tenantPeople": "บัญชีผู้ใช้",
       "coreSettings": "ตั้งค่าองค์กร",
       "customers": "ลูกค้า",
@@ -179,6 +180,10 @@
       "governance": {
         "title": "Contact Governance",
         "detail": "เข้าสู่ระบบก่อนเปิด Exceptions, Policies และ Audit"
+      },
+      "businessHours": {
+        "title": "เวลาทำการ",
+        "detail": "เข้าสู่ระบบก่อนดูเวลาทำการและวันปิด"
       },
       "dphoneEmbedding": {
         "title": "dphone embedding",

@@ -170,6 +170,40 @@ export class BusinessHoursController {
     return flowMapped(() => this.hours.list(actorOf(request)));
   }
 
+  @Post()
+  @GatewayRoles('admin')
+  create(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
+    return flowMapped(() => this.hours.create(actorOf(request), body));
+  }
+
+  // #1214: closure sets; declared before `:id` so that `closure-sets` is never read as a schedule id
+  @Post('closure-sets')
+  @GatewayRoles('admin')
+  createClosureSet(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
+    return flowMapped(() => this.hours.createClosureSet(actorOf(request), body));
+  }
+
+  @Put('closure-sets/:id')
+  @GatewayRoles('admin')
+  saveClosureSet(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return flowMapped(() => this.hours.saveClosureSet(actorOf(request), id, body));
+  }
+
+  @Delete('closure-sets/:id')
+  @GatewayRoles('admin')
+  @HttpCode(200)
+  removeClosureSet(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return flowMapped(() => this.hours.removeClosureSet(actorOf(request), id, body));
+  }
+
   @Put(':id')
   @GatewayRoles('admin')
   save(
@@ -178,5 +212,16 @@ export class BusinessHoursController {
     @Body() body: unknown,
   ) {
     return flowMapped(() => this.hours.save(actorOf(request), id, body));
+  }
+
+  @Delete(':id')
+  @GatewayRoles('admin')
+  @HttpCode(200)
+  remove(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return flowMapped(() => this.hours.remove(actorOf(request), id, body));
   }
 }

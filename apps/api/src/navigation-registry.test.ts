@@ -444,6 +444,28 @@ test('#1086 preview campaigns are listed only when the deployment turns them on'
   assert.equal(enabled.find((app) => app.id === 'outbound-preview')?.area, 'outbound');
 });
 
+test('#1214 business hours are listed only where flows are on, right after voice routing', () => {
+  assert.equal(
+    navigationApps(true, true, true, true, true, true).some((app) => app.id === 'business-hours'),
+    false,
+  );
+  const enabled = navigationApps(false, false, false, false, false, false, false, true);
+  const visibleTo = (roles: string[]) =>
+    ids(visibleApps({ roles, entitlements: FULL }, enabled)).filter(
+      (id) => id === 'business-hours',
+    );
+  assert.deepEqual(visibleTo(['admin']), ['business-hours']);
+  assert.deepEqual(visibleTo(['supervisor']), ['business-hours']);
+  assert.deepEqual(visibleTo(['agent']), []);
+  const list = enabled.map((app) => app.id);
+  assert.equal(list.indexOf('business-hours'), list.indexOf('voice-routing') + 1);
+  const app = enabled.find((candidate) => candidate.id === 'business-hours');
+  assert.deepEqual(
+    [app?.area, app?.section, app?.hostApp],
+    ['routing', 'configuration', 'console'],
+  );
+});
+
 test('#1095 one Customer channels item appears when either chat flag is on, once, after dphone-embedding', () => {
   const ids = (webchat: boolean, line: boolean) =>
     navigationApps(false, false, webchat, line).map((app) => app.id);

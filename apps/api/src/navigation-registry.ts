@@ -246,6 +246,21 @@ export const OUTBOUND_PREVIEW_APPS: readonly NavigationAppDefinition[] = Object.
   },
 ]);
 
+/**
+ * #1214: business hours and closures. Flows are the only reader for now, so the page follows the same
+ * switch as flows (`FLOWS`). An Admin edits; a Supervisor reads (the API checks the role on every request).
+ */
+export const BUSINESS_HOURS_APP: NavigationAppDefinition = Object.freeze({
+  id: 'business-hours',
+  area: 'routing',
+  section: 'configuration',
+  group: 'settings',
+  labelKey: 'navigation.apps.businessHours',
+  hostApp: 'console',
+  path: '/?view=business-hours',
+  roles: ['admin', 'supervisor'],
+});
+
 const BASE_NAVIGATION_APPS: readonly NavigationAppDefinition[] = Object.freeze([
   {
     id: 'home',
@@ -603,6 +618,10 @@ export function navigationApps(
   if (wfmScheduling) apps.push(...WFM_SCHEDULING_APPS);
   if (wfmScheduling && wfmRta) apps.push(...WFM_RTA_APPS);
   if (outboundPreview) apps.push(...OUTBOUND_PREVIEW_APPS);
+  if (flows) {
+    const after = apps.findIndex((app) => app.id === 'voice-routing') + 1;
+    apps.splice(after, 0, BUSINESS_HOURS_APP);
+  }
   return Object.freeze(apps);
 }
 
