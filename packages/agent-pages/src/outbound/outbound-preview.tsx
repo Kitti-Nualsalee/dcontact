@@ -20,16 +20,17 @@ import {
   TableHeader,
   TextField,
   toastQueue,
+  useInShell,
 } from '@d-contact/ui-react';
-import type { CustomerListItem, CustomersApi } from '../customers/api.js';
-import { useShellTokens } from '../shell/tokens.js';
-import { useLoad } from '@d-contact/agent-pages/wfm';
+import { useLoad } from '../wfm/common.js';
 import {
   OutboundApiError,
   type Campaign,
   type CampaignOptions,
   type CampaignStatus,
   type OutboundApi,
+  type OutboundCustomer,
+  type OutboundCustomerSearch,
   type Purpose,
   type RecordStatus,
 } from './api.js';
@@ -46,7 +47,7 @@ import './outbound.css';
 
 interface Props {
   api: OutboundApi;
-  customers: CustomersApi;
+  customers: OutboundCustomerSearch;
   onSignIn?: () => void;
 }
 
@@ -80,7 +81,8 @@ const TOAST_MS = 5000;
 
 export function OutboundPreviewPage({ api, customers, onSignIn }: Props) {
   const { t } = useTranslation('outbound');
-  const ready = useShellTokens();
+  // #1185 U5: inside a shell the page is part of its main landmark
+  const Root = useInShell() ? 'div' : 'main';
   const [list, reload] = useLoad(() => api.campaigns(), 'campaigns');
   const [options] = useLoad(() => api.options(), 'options');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -102,7 +104,6 @@ export function OutboundPreviewPage({ api, customers, onSignIn }: Props) {
           ?.focus();
     });
   }, [focusNext, list.data]);
-  if (!ready) return null;
 
   const items = list.data?.items ?? [];
   const teamName = (id: string) =>
@@ -111,16 +112,16 @@ export function OutboundPreviewPage({ api, customers, onSignIn }: Props) {
 
   if (list.status === 'failed' && !list.data)
     return (
-      <main className="ob-root">
+      <Root className="ob-root">
         <header className="ob-head">
           <h1 tabIndex={-1}>{t('title')}</h1>
         </header>
         <LoadError error={list.error} onRetry={reload} onSignIn={onSignIn} />
-      </main>
+      </Root>
     );
 
   return (
-    <main className="ob-root">
+    <Root className="ob-root">
       <header className="ob-head">
         <div className="ob-head-row">
           <h1 tabIndex={-1} ref={headingRef}>
@@ -228,7 +229,7 @@ export function OutboundPreviewPage({ api, customers, onSignIn }: Props) {
           }}
         />
       ) : null}
-    </main>
+    </Root>
   );
 }
 
@@ -279,7 +280,7 @@ function CampaignDetail({
   onChanged,
 }: {
   api: OutboundApi;
-  customers: CustomersApi;
+  customers: OutboundCustomerSearch;
   campaign: Campaign;
   options?: CampaignOptions;
   onBack(): void;
@@ -773,14 +774,14 @@ function AddCustomersDialog({
   onClose,
 }: {
   api: OutboundApi;
-  customers: CustomersApi;
+  customers: OutboundCustomerSearch;
   campaign: Campaign;
   limit: number;
   onClose(added: boolean): void;
 }) {
   const { t } = useTranslation('outbound');
   const [query, setQuery] = useState('');
-  const [found, setFound] = useState<CustomerListItem[] | null>(null);
+  const [found, setFound] = useState<OutboundCustomer[] | null>(null);
   const [more, setMore] = useState<{
     cursor: string;
     type: 'NAME' | 'DIRECTORY';
@@ -820,7 +821,7 @@ function AddCustomersDialog({
     }
   };
 
-  const toggle = (item: CustomerListItem, selected: boolean) =>
+  const toggle = (item: OutboundCustomer, selected: boolean) =>
     setPicked((current) => {
       const next = new Map(current);
       if (selected) next.set(item.contactId, item.displayName ?? t('records.noName'));

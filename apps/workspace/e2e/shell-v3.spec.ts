@@ -1441,3 +1441,39 @@ test('#1185 U5.4–5.5 v3: leave requests and adherence open under the team butt
   expect(asked.some((path) => path.startsWith('/time-off-requests'))).toBe(true);
   expect(asked.some((path) => path.startsWith('/adherence'))).toBe(true);
 });
+
+test('#1185 U5.6 v3: the preview campaigns open under the team button', async ({ page }) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await mockTeamPages(page, [
+    ['outbound-preview', 'navigation.apps.outboundPreview', '/?view=outbound-preview'],
+  ]);
+  await page.route('**/api/v1/outbound/preview-campaigns**', (route) => {
+    const path = new URL(route.request().url()).pathname.replace(
+      '/api/v1/outbound/preview-campaigns',
+      '',
+    );
+    if (path === '/options')
+      return route.fulfill({
+        json: {
+          role: 'SUPERVISOR',
+          teams: [{ id: 'team-1', name: 'Care', queues: [{ id: 'queue-1', name: 'Care voice' }] }],
+          purposes: ['SERVICE', 'COLLECTION', 'MARKETING'],
+          limits: { addMax: 500, nameMax: 80 },
+        },
+      });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('/?authHarness=1&tenant=demo&view=supervisor#/team/live');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: th('supervisor:heading.title'), level: 1 }),
+  ).toBeVisible();
+
+  await teamMenu(page)
+    .getByRole('link', { name: thRegExp('common:navigation.apps.outboundPreview') })
+    .click();
+  await expect(page).toHaveURL(/view=supervisor#\/team\/outbound-preview$/);
+  await expect(page.getByRole('heading', { name: th('outbound:title'), level: 1 })).toBeVisible();
+  await expect(page.getByText(th('outbound:empty'))).toBeVisible();
+  await expect(page.getByRole('main')).toHaveCount(1);
+});

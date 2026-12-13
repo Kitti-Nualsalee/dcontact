@@ -83,8 +83,14 @@ function navigation(shellV2: boolean) {
 
 async function mockNavigation(page: Page, response: { status: number; body?: unknown }) {
   // the Journeys page must get a (empty) list, otherwise the page content errors by itself — unrelated to the shell
+  // (#1071 the blank form also reads the reference lists, so `/options` gets empty lists of its own shape)
   await page.route('**/api/v1/journey-authoring/**', (route) =>
-    route.fulfill({ status: 200, json: { items: [], nextCursor: null } }),
+    route.fulfill({
+      status: 200,
+      json: new URL(route.request().url()).pathname.endsWith('/options')
+        ? { ownerTeams: [], targetTeams: [], caseTypes: [], routingPolicies: [] }
+        : { items: [], nextCursor: null },
+    }),
   );
   await page.route('**/api/v1/me/navigation', (route) =>
     route.fulfill({ status: response.status, json: response.body ?? { code: 'INTERNAL' } }),

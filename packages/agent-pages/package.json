@@ -29,7 +29,16 @@
       "types": "./dist/wfm/public-model.d.ts",
       "default": "./dist/wfm/public-model.js"
     },
-    "./wfm.css": "./dist/wfm/wfm.css"
+    "./wfm.css": "./dist/wfm/wfm.css",
+    "./outbound": {
+      "types": "./dist/outbound/index.d.ts",
+      "default": "./dist/outbound/index.js"
+    },
+    "./outbound/model": {
+      "types": "./dist/outbound/public-model.d.ts",
+      "default": "./dist/outbound/public-model.js"
+    },
+    "./outbound.css": "./dist/outbound/outbound.css"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",

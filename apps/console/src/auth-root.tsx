@@ -46,8 +46,8 @@ import { WfmSchedulesPage } from './wfm/wfm-schedules.js';
 import { WfmSetupPage } from './wfm/wfm-setup.js';
 import { WfmAdherencePage, WfmTimeOffPage } from '@d-contact/agent-pages/wfm';
 import { WfmRtaPage } from './wfm/wfm-rta.js';
-import { createOutboundApi } from './outbound/api.js';
-import { OutboundPreviewPage } from './outbound/outbound-preview.js';
+import { createOutboundApi } from '@d-contact/agent-pages/outbound/model';
+import { OutboundPreviewPage } from '@d-contact/agent-pages/outbound';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createChatSettingsApi } from './customer-channels/api.js';
 import { CustomerChannelsPage } from './customer-channels/customer-channels-page.js';
@@ -800,12 +800,14 @@ export function OutboundSurface({
       tenantAlias={tenantAlias}
       appId="outbound-preview"
     >
-      <OutboundPreviewPage
-        key={identityKey}
-        api={api}
-        customers={customers}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
+      <TokensReady>
+        <OutboundPreviewPage
+          key={identityKey}
+          api={api}
+          customers={customers}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      </TokensReady>
     </ConsoleShell>
   );
 }

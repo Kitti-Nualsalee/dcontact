@@ -51,6 +51,53 @@ export interface CampaignOptions {
 
 export type CampaignInput = CampaignSettings & { queueId: string; ownerTeamId?: string };
 
+/** #1185 U5: the one Customer 360 call the page needs — the Console passes its customers client, the Workspace this one */
+export interface OutboundCustomer {
+  contactId: string;
+  displayName: string | null;
+  company: string | null;
+  vip: boolean;
+  identity: 'ACTIVE' | 'AMBIGUOUS' | 'LEGACY_MISSING_HEAD';
+  reviewRequired: boolean;
+  matchedChannel?: { kind: 'PHONE' | 'EMAIL'; masked: string };
+}
+
+export interface OutboundCustomerSearch {
+  search(input: {
+    type: 'DIRECTORY' | 'NAME';
+    query?: string;
+    cursor?: string;
+  }): Promise<{ items: OutboundCustomer[]; nextCursor: string | null }>;
+}
+
+/** `POST /api/v1/customer-360/contacts/search`, the same request the Console's customers client sends */
+export function createOutboundCustomerSearch(options: {
+  baseUrl: string;
+  accessToken(): string | undefined;
+}): OutboundCustomerSearch {
+  return {
+    async search({ type, query, cursor }) {
+      const token = options.accessToken();
+      if (!token) throw new OutboundApiError(401);
+      const response = await fetch(
+        `${options.baseUrl.replace(/\/$/, '')}/api/v1/customer-360/contacts/search`,
+        {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            type,
+            ...(type !== 'DIRECTORY' && query !== undefined ? { query } : {}),
+            ...(cursor ? { cursor } : {}),
+          }),
+        },
+      );
+      if (!response.ok) throw new OutboundApiError(response.status);
+      return (await response.json()) as { items: OutboundCustomer[]; nextCursor: string | null };
+    },
+  };
+}
+
 export class OutboundApiError extends Error {
   constructor(
     readonly status: number,

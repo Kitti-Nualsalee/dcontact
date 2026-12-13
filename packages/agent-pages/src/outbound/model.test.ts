@@ -1,13 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { OutboundApiError } from './outbound/api.js';
-import {
-  DEFAULT_FORM,
-  editable,
-  nextStatuses,
-  outboundErrorKey,
-  readForm,
-} from './outbound/model.js';
+import { OutboundApiError } from './api.js';
+import { DEFAULT_FORM, editable, nextStatuses, outboundErrorKey, readForm } from './model.js';
 
 test('#1086 the campaign form names every field to fix and sends sorted days', () => {
   assert.deepEqual(readForm({ ...DEFAULT_FORM, maxAttempts: '0', windowTo: '08:00' }, 80), {

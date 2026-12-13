@@ -35,6 +35,7 @@ export const SHIFT_PAGES = {
   'team-evaluations': () => import('./team-evaluations-page.js'),
   'wfm-time-off': () => import('./wfm-time-off-page.js'),
   'wfm-adherence': () => import('./wfm-adherence-page.js'),
+  'outbound-preview': () => import('./outbound-preview-page.js'),
 } as const satisfies Record<string, Loader>;
 
 export type ShiftPageId = keyof typeof SHIFT_PAGES;
@@ -49,6 +50,7 @@ const TEAM_PAGES: ReadonlySet<ShiftPageId> = new Set<ShiftPageId>([
   'team-evaluations',
   'wfm-time-off',
   'wfm-adherence',
+  'outbound-preview',
 ]);
 
 export type ShiftArea = 'work' | 'team';
