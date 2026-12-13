@@ -11,8 +11,8 @@ import { useLiveChat } from '../internal-chat/live-chat.js';
 import { useEffect, useState, type ReactNode } from 'react';
 import { WorkspaceChatCallSlot } from './workspace-chat-call-slot.js';
 import { WorkspaceShellSlot, type WorkspaceWorkPage } from './workspace-shell-slots.js';
-import { InternalChat } from '../internal-chat/internal-chat.js';
-import { Phone } from '../phone/phone.js';
+import { LazySurface } from './lazy-surface.js';
+import { useNewBuild } from './app-version.js';
 import { PhoneIncomingNotice } from '../phone/phone-incoming-notice.js';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
@@ -90,6 +90,11 @@ export function hostOrigins(): Partial<Record<HostApp, string>> {
     workspace: env.VITE_WORKSPACE_URL ?? window.location.origin,
   };
 }
+
+// #1184 U4.1: the pages of the menu load their code when they are first opened
+const loadInternalChat = () =>
+  import('../internal-chat/internal-chat.js').then((module) => ({ default: module.InternalChat }));
+const loadPhone = () => import('../phone/phone.js').then((module) => ({ default: module.Phone }));
 
 export interface WorkspaceShellProps {
   apiBaseUrl: string;
@@ -248,23 +253,32 @@ export function WorkspaceShell({
       {(showChat || chatVisited) && (
         <div className="internal-chat-surface" hidden={!showChat}>
           <div className="internal-chat-call-slot" ref={setChatCallSlot} />
-          <InternalChat
-            baseUrl={apiBaseUrl}
-            accessToken={accessToken}
-            active={showChat}
-            liveUpdates={updates}
-            attachmentsEnabled={attachmentsEnabled}
+          <LazySurface
+            load={loadInternalChat}
+            workInHand={workInHand}
+            props={{
+              baseUrl: apiBaseUrl,
+              accessToken,
+              active: showChat,
+              liveUpdates: updates,
+              attachmentsEnabled,
+            }}
           />
         </div>
       )}
       {(showPhone || phoneVisited) && (
         <div className="phone-surface" hidden={!showPhone}>
-          <Phone baseUrl={apiBaseUrl} accessToken={accessToken} active={showPhone} />
+          <LazySurface
+            load={loadPhone}
+            workInHand={workInHand}
+            props={{ baseUrl: apiBaseUrl, accessToken, active: showPhone }}
+          />
         </div>
       )}
     </>
   );
   const tokensReady = useShellTokens(nav.status === 'ready');
+  const newBuild = useNewBuild(nav.status === 'ready' && nav.version === 'v3');
 
   const consoleOrigin = hostOrigins().console;
   const consoleAccountHref = consoleOrigin
@@ -442,6 +456,15 @@ export function WorkspaceShell({
         title={workspaceText('shellV3.workInHand')}
         actionLabel={workspaceText('shellV3.backToWork')}
         onAction={() => navigateWorkspaceRoute({ view: 'agent' })}
+      />
+    ) : // #1184 U4.1 (ADR-026 point 5): a new build waits for the Agent — never offered while work is in hand
+    v3 && newBuild && !workInHand ? (
+      <LiveCallStrip
+        tone="info"
+        title={workspaceText('shellV3.newVersion.title')}
+        detail={workspaceText('shellV3.newVersion.detail')}
+        actionLabel={workspaceText('shellV3.newVersion.reload')}
+        onAction={() => window.location.reload()}
       />
     ) : undefined;
   return (

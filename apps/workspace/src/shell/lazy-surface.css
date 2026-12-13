@@ -1,0 +1,31 @@
+/* #1184 U4.1: a menu page while its code loads, and when it cannot be loaded */
+.aw-lazy-surface {
+  padding: var(--dc-space-6);
+  color: var(--dc-text-secondary);
+}
+
+.aw-lazy-surface-failed {
+  display: grid;
+  gap: var(--dc-space-3);
+  max-width: 40rem;
+  color: var(--dc-text-primary);
+}
+
+.aw-lazy-surface-failed p {
+  margin: 0;
+}
+
+.aw-lazy-surface-title {
+  font-weight: var(--dc-weight-semibold);
+}
+
+.aw-lazy-surface-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-3);
+  align-items: center;
+}
+
+.aw-lazy-surface-link {
+  color: var(--dc-text-brand);
+}

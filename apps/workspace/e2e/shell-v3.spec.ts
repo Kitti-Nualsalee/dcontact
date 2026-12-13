@@ -688,3 +688,105 @@ test('#1158 U2 v3: with the menu kept open at 1440 and both panes at their wides
   expect(lines.caller).toBe(1);
   expect(lines.meta).toBeLessThanOrEqual(2);
 });
+
+/** #1184 U4.1: the server answers the page's own document with another build's entry */
+async function serveNewBuild(page: Page) {
+  await page.route(
+    (url) => url.pathname === '/',
+    (route) =>
+      route.request().resourceType() === 'fetch'
+        ? route.fulfill({
+            contentType: 'text/html',
+            body: '<!doctype html><script type="module" src="/assets/index-NewBuild1.js"></script>',
+          })
+        : route.fallback(),
+  );
+}
+
+test('#1184 U4.1 v3: a new build shows a reload strip when no work is in hand', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await serveNewBuild(page);
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+  const strip = page.getByRole('region', { name: th('workspace:shellV3.newVersion.title') });
+  await expect(strip).toHaveCount(0);
+
+  await page.clock.runFor(61_000);
+  await expect(strip).toBeVisible();
+  await expect(
+    strip.getByRole('button', { name: th('workspace:shellV3.newVersion.reload') }),
+  ).toBeVisible();
+});
+
+test('#1184 U4.1 v3: the reload strip waits while a call is in hand', async ({ page }) => {
+  await page.clock.install();
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: { voiceWrapupV1: 1 },
+        agent: {
+          id: 'agent-1000',
+          displayName: 'Somchai Jaidee',
+          extension: '1000',
+          state: 'BUSY',
+        },
+        interaction: {
+          id: '44444444-4444-4444-8444-444444444444',
+          state: 'ACTIVE',
+          direction: 'INBOUND',
+          voiceWrapupPolicy: 'VOICE_NOTE_V1',
+          version: '7',
+          caller: '1201',
+          callback: false,
+          queue: { id: 'queue-1', name: 'Customer care' },
+          offerExpiresAt: null,
+          answeredAt: new Date().toISOString(),
+          endedAt: null,
+        },
+      },
+    }),
+  );
+  await serveNewBuild(page);
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+
+  await page.clock.runFor(61_000);
+  await expect(page.getByRole('region', { name: th('workspace:shellV3.workInHand') })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole('region', { name: th('workspace:shellV3.newVersion.title') }),
+  ).toHaveCount(0);
+});
+
+test('#1184 U4.1 v3: a menu page that fails to load says so and offers a reload while no work is in hand', async ({
+  page,
+}) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  const blocked = (url: URL) => url.pathname.endsWith('/src/internal-chat/internal-chat.tsx');
+  await page.route(blocked, (route) => route.abort());
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+
+  await rail(page)
+    .getByRole('link', { name: thRegExp('common:navigation.rail.chat') })
+    .click();
+  const failed = page.getByRole('alert').filter({ hasText: th('workspace:shellV3.page.failed') });
+  await expect(failed).toBeVisible();
+  await expect(
+    failed.getByRole('button', { name: th('workspace:shellV3.page.reload') }),
+  ).toBeVisible();
+  await expect(failed).toContainText(th('workspace:shellV3.page.failedIdle'));
+  // the live work underneath is still there
+  await rail(page)
+    .getByRole('link', { name: thRegExp('common:navigation.rail.work') })
+    .click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+});

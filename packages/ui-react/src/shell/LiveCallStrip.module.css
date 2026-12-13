@@ -8,6 +8,11 @@
   color: var(--dc-success-fg);
 }
 
+.info {
+  background: var(--dc-info-bg);
+  color: var(--dc-info-fg);
+}
+
 .icon {
   display: inline-flex;
   flex: none;
