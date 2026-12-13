@@ -8,7 +8,7 @@ import {
   nextChunk,
   playbackFailure,
   shouldFetch,
-} from './team-recordings/model.js';
+} from './model.js';
 
 const format = { sampleRate: 8000, channels: 2, totalFrames: 40_000, maxChunkFrames: 16_000 };
 

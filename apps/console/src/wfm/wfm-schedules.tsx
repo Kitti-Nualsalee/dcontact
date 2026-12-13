@@ -33,8 +33,8 @@ import {
   type Site,
   type Violation,
   type WfmApi,
-} from './api.js';
-import { ListSkeleton, LoadAlert, useLoad } from './common.js';
+} from '@d-contact/agent-pages/wfm/model';
+import { ListSkeleton, LoadAlert, useLoad } from '@d-contact/agent-pages/wfm';
 import {
   ASSIGNMENT_BATCH_MAX,
   SCHEDULE_MAX_DAYS,
@@ -53,8 +53,8 @@ import {
   withChange,
   type PendingChanges,
   type WfmErrorKey,
-} from './model.js';
-import './wfm.css';
+} from '@d-contact/agent-pages/wfm/model';
+import '@d-contact/agent-pages/wfm.css';
 
 interface Props {
   api: WfmApi;

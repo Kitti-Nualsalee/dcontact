@@ -18,7 +18,27 @@
     },
     "./history.css": "./dist/history/agent-history.css",
     "./cases.css": "./dist/cases/cases.css",
-    "./quality.css": "./dist/quality/quality.css"
+    "./quality.css": "./dist/quality/quality.css",
+    "./recordings.css": "./dist/recordings/team-recordings.css",
+    "./team-history.css": "./dist/team-history/team-history.css",
+    "./wfm": {
+      "types": "./dist/wfm/index.d.ts",
+      "default": "./dist/wfm/index.js"
+    },
+    "./wfm/model": {
+      "types": "./dist/wfm/public-model.d.ts",
+      "default": "./dist/wfm/public-model.js"
+    },
+    "./wfm.css": "./dist/wfm/wfm.css",
+    "./outbound": {
+      "types": "./dist/outbound/index.d.ts",
+      "default": "./dist/outbound/index.js"
+    },
+    "./outbound/model": {
+      "types": "./dist/outbound/public-model.d.ts",
+      "default": "./dist/outbound/public-model.js"
+    },
+    "./outbound.css": "./dist/outbound/outbound.css"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",

@@ -9,18 +9,24 @@ import {
   Table,
   TableBody,
   TableHeader,
+  useInShell,
 } from '@d-contact/ui-react';
-import { useShellTokens } from '../shell/tokens.js';
 import { RecordingApiError, type RecordingItem, type TeamRecordingsApi } from './api.js';
 import { dateRange, defaultDates, formatClock, playbackFailure } from './model.js';
 import { ChunkPlayer, type PlayerState } from './player.js';
 import './team-recordings.css';
 
-interface Props {
+export interface TeamRecordingsProps {
   api: TeamRecordingsApi;
   identityKey: string;
   onSignIn?: () => void;
+  /**
+   * #1185 U5: whether the page is on screen. The Workspace keeps a page it left mounted but hidden, so playback
+   * pauses when it goes away (the Console unmounts the page instead)
+   */
+  active?: boolean;
 }
+type Props = TeamRecordingsProps;
 
 /** on a user change, drop all of the previous user's state and open listening sessions */
 export function TeamRecordings(props: Props) {
@@ -30,13 +36,14 @@ export function TeamRecordings(props: Props) {
 const statusOf = (failure: unknown) =>
   failure instanceof RecordingApiError ? failure.status : 500;
 
-function RecordingsSession({ api, onSignIn }: Props) {
+function RecordingsSession({ api, onSignIn, active = true }: Props) {
   const { t } = useTranslation('recordings');
   const { locale } = useLocale();
-  const ready = useShellTokens();
   const fromId = useId();
   const listenId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  // #1185 U5: inside a shell the page is part of its main landmark
+  const Root = useInShell() ? 'div' : 'main';
   const toId = useId();
   const [dates, setDates] = useState(() => defaultDates(new Date()));
   const [applied, setApplied] = useState(dates);
@@ -78,13 +85,12 @@ function RecordingsSession({ api, onSignIn }: Props) {
     };
   }, [api, applied, pageCursor, revision]);
 
-  if (!ready) return null;
   const errorKey =
     error === 401 ? 'unauthorized' : error === 403 ? 'forbidden' : error ? 'failed' : undefined;
   const title = (item: RecordingItem) =>
     t('itemTitle', { time: format(item.startedAt), agent: item.agentName ?? t('unknownAgent') });
   return (
-    <main className="tr-root">
+    <Root className="tr-root">
       <header className="tr-head">
         <h1 ref={heading} tabIndex={-1}>
           {t('title')}
@@ -140,6 +146,7 @@ function RecordingsSession({ api, onSignIn }: Props) {
           api={api}
           item={selected}
           title={title(selected)}
+          visible={active}
           onSignIn={onSignIn}
           onClose={() => {
             // return focus to the listen button of the open row; if the row no longer exists go to the page heading
@@ -217,7 +224,7 @@ function RecordingsSession({ api, onSignIn }: Props) {
           {t('more')}
         </Button>
       ) : null}
-    </main>
+    </Root>
   );
 }
 
@@ -225,12 +232,14 @@ function Player({
   api,
   item,
   title,
+  visible,
   onSignIn,
   onClose,
 }: {
   api: TeamRecordingsApi;
   item: RecordingItem;
   title: string;
+  visible: boolean;
   onSignIn?: () => void;
   onClose: () => void;
 }) {
@@ -258,6 +267,11 @@ function Player({
       created.dispose();
     };
   }, [api, item.recordingId, item.durationSec]);
+
+  // #1185 U5: a page the Workspace hides (the Supervisor went back to the live team, or a call came in) stops talking
+  useEffect(() => {
+    if (!visible) player.current?.pause();
+  }, [visible]);
 
   /** use the position the user left scrubbed before doing anything else, so playback does not start from the old position */
   const commitScrub = (target = scrub) => {
