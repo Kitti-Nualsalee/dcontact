@@ -54,7 +54,7 @@ function useCreate(api: FlowApi, onCreated: (flow: FlowSummary) => void) {
   const [error, setError] = useState<{ field?: string; text: string } | null>(null);
   const create = (input: { name: string; description: string; document: FlowDocumentV1 }) => {
     if (!input.name.trim()) {
-      setError({ field: 'name', text: t('error.VALIDATION_FAILED') });
+      setError({ field: 'name', text: t('transfer.nameRequired') });
       return;
     }
     setBusy(true);
@@ -83,7 +83,9 @@ function useCreate(api: FlowApi, onCreated: (flow: FlowSummary) => void) {
         },
       );
   };
-  return { busy, error, create };
+  // typing again clears a name error so Enter submits the form again
+  const nameChanged = () => setError((current) => (current?.field === 'name' ? null : current));
+  return { busy, error, create, nameChanged };
 }
 
 export function ImportFlowDialog({
@@ -101,7 +103,8 @@ export function ImportFlowDialog({
   const [problem, setProblem] = useState<ImportProblem | null>(null);
   const [name, setName] = useState('');
   const [mapping, setMapping] = useState<Map<string, string | null>>(new Map());
-  const { busy, error, create } = useCreate(api, onCreated);
+  const { busy, error, create, nameChanged } = useCreate(api, onCreated);
+  const [failedFile, setFailedFile] = useState<string | null>(null);
 
   const references = useMemo<FlowReference[]>(
     () => (picked ? flowReferences(picked.file.document, picked.file.references) : []),
@@ -123,13 +126,19 @@ export function ImportFlowDialog({
     );
     if (!result.ok) {
       setProblem(result.problem);
+      setFailedFile(file.name);
       setPicked(null);
       return;
     }
     setProblem(null);
+    setFailedFile(null);
     setPicked({ fileName: file.name, file: result.file });
     if (ready) {
-      setName(freeName(result.file.flow.name || file.name.replace(/\.json$/i, ''), ready.names));
+      setName(
+        freeName(result.file.flow.name || file.name.replace(/\.json$/i, ''), ready.names, {
+          fallback: t('transfer.fallbackName'),
+        }),
+      );
       setMapping(
         suggestMapping(flowReferences(result.file.document, result.file.references), ready.options),
       );
@@ -198,7 +207,7 @@ export function ImportFlowDialog({
             </Button>
           </FileTrigger>
           <span className="flows-muted" aria-live="polite">
-            {picked ? picked.fileName : t('transfer.noFile')}
+            {picked ? picked.fileName : (failedFile ?? t('transfer.noFile'))}
           </span>
         </div>
         {problem ? (
@@ -212,7 +221,11 @@ export function ImportFlowDialog({
               autoFocus
               label={t('create.name')}
               value={name}
-              onChange={setName}
+              onChange={(value) => {
+                setName(value);
+                nameChanged();
+              }}
+              validationBehavior="aria"
               maxLength={80}
               isRequired
               isInvalid={error?.field === 'name'}
@@ -274,22 +287,30 @@ export function DuplicateFlowDialog({
   api,
   source,
   document,
+  unsaved = false,
   onClose,
   onCreated,
 }: {
   api: FlowApi;
   source: { name: string; description: string };
   document: FlowDocumentV1;
+  /** the editor has changes not saved yet: the copy takes them, this flow keeps its saved draft */
+  unsaved?: boolean;
   onClose: () => void;
   onCreated: (flow: FlowSummary) => void;
 }) {
   const { t } = useTranslation('flows');
   const lists = useTenantLists(api);
   const [name, setName] = useState<string | null>(null);
-  const { busy, error, create } = useCreate(api, onCreated);
+  const { busy, error, create, nameChanged } = useCreate(api, onCreated);
   const ready = lists.state.status === 'ready' ? lists.state : null;
+  // the field is usable at once; the suggestion becomes unique when the list of names arrives
   const shown =
-    name ?? (ready ? freeName(t('transfer.copyName', { name: source.name }), ready.names) : '');
+    name ??
+    freeName(source.name, ready?.names ?? [], {
+      suffix: t('transfer.copySuffix'),
+      fallback: t('transfer.fallbackName'),
+    });
   const submit = () =>
     create({ name: shown, description: source.description, document: structuredClone(document) });
   return (
@@ -316,6 +337,7 @@ export function DuplicateFlowDialog({
         }}
       >
         <p className="flows-muted">{t('transfer.duplicateIntro')}</p>
+        {unsaved ? <p className="flows-muted">{t('transfer.duplicateUnsaved')}</p> : null}
         {lists.state.status === 'error' ? (
           <div className="flows-banner flows-banner-critical" role="alert">
             <span>{t('transfer.listsFailed')}</span>
@@ -327,11 +349,14 @@ export function DuplicateFlowDialog({
         <TextField
           label={t('create.name')}
           value={shown}
-          onChange={setName}
+          onChange={(value) => {
+            setName(value);
+            nameChanged();
+          }}
           maxLength={80}
           isRequired
           autoFocus
-          isDisabled={!ready}
+          validationBehavior="aria"
           isInvalid={error?.field === 'name'}
           errorMessage={error?.field === 'name' ? error.text : undefined}
         />

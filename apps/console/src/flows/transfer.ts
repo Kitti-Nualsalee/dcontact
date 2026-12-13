@@ -229,15 +229,40 @@ export function suggestMapping(
   return result;
 }
 
-/** A name not used by `taken`: `base`, then `base (2)`, `base (3)` … within 80 characters. */
-export function freeName(base: string, taken: readonly string[]): string {
+/** `text` cut to `max` characters at the end of a word (Thai has no spaces), never mid-word if avoidable. */
+export function clipName(text: string, max: number): string {
+  const clean = text.trim();
+  if (clean.length <= max) return clean;
+  let end = 0;
+  for (const part of new Intl.Segmenter(undefined, { granularity: 'word' }).segment(clean)) {
+    const next = part.index + part.segment.length;
+    if (next > max) break;
+    end = next;
+  }
+  return (end > 0 ? clean.slice(0, end) : clean.slice(0, max)).trim();
+}
+
+/**
+ * A name not used by `taken`: `base`, then `base (2)`, `base (3)` … within 80 characters. A suffix such
+ * as " (copy)" is kept whole and the base is cut at a word end to make room for it.
+ */
+export function freeName(
+  base: string,
+  taken: readonly string[],
+  options: { suffix?: string; fallback: string },
+): string {
   const used = new Set(taken.map((name) => name.toLocaleLowerCase()));
-  const clean = base.trim().slice(0, 80) || 'Flow';
-  if (!used.has(clean.toLocaleLowerCase())) return clean;
+  const tail = options.suffix ?? '';
+  const make = (counter: string) => {
+    const room = 80 - tail.length - counter.length;
+    const head = clipName(base, room) || clipName(options.fallback, room);
+    return `${head}${tail}${counter}`;
+  };
+  const first = make('');
+  if (!used.has(first.toLocaleLowerCase())) return first;
   for (let n = 2; n < 1000; n += 1) {
-    const suffix = ` (${n})`;
-    const candidate = clean.slice(0, 80 - suffix.length) + suffix;
+    const candidate = make(` (${n})`);
     if (!used.has(candidate.toLocaleLowerCase())) return candidate;
   }
-  return clean;
+  return first;
 }

@@ -215,7 +215,7 @@
   gap: var(--dc-space-3);
   margin: 0;
   padding: var(--dc-space-3);
-  border: 1px solid var(--dc-color-border);
+  border: 1px solid var(--dc-border-subtle);
   border-radius: var(--dc-radius-md);
 }
 

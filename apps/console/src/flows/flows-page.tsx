@@ -463,10 +463,14 @@ function CreateFlowDialog({
         <TextField
           label={t('create.name')}
           value={name}
-          onChange={setName}
+          onChange={(value) => {
+            setName(value);
+            setError((current) => (current?.field === 'name' ? null : current));
+          }}
           maxLength={80}
           isRequired
           autoFocus
+          validationBehavior="aria"
           isInvalid={error?.field === 'name'}
           errorMessage={error?.field === 'name' ? error.text : undefined}
         />

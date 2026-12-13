@@ -265,6 +265,11 @@ function EditorBody({
   const [discarding, setDiscarding] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<PendingLeave>(null);
   const [announcement, setAnnouncement] = useState('');
+  // opened from a link, an import or a copy while still loading: focus was lost, so start at the title
+  useEffect(() => {
+    if (window.document.activeElement === window.document.body)
+      window.document.getElementById('flows-page-title')?.focus();
+  }, []);
   const [simOpen, setSimOpen] = useState(false);
   const simButton = useRef<HTMLSpanElement>(null);
   const simClosing = useRef(false);
@@ -417,14 +422,16 @@ function EditorBody({
 
   const guard = (run: () => void) => (dirty ? setPendingLeave({ run }) : run());
   const exportVersion = () => {
-    if (options.status !== 'ready') return;
+    if (options.status === 'loading') return;
+    // without the tenant's lists the file still works; it only lacks the names of what it points at
+    const lists = options.status === 'ready' ? options.options : { queues: [], businessHours: [] };
     const file = buildExport({
       name: flow.name,
       description: flow.description,
       version: version.version,
       document: version.document,
-      queues: options.options.queues,
-      businessHours: options.options.businessHours,
+      queues: lists.queues,
+      businessHours: lists.businessHours,
     });
     const url = URL.createObjectURL(
       new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }),
@@ -542,7 +549,7 @@ function EditorBody({
             <Button
               size="sm"
               variant="ghost"
-              isDisabled={options.status !== 'ready'}
+              isDisabled={options.status === 'loading'}
               onPress={exportVersion}
             >
               {t('transfer.export')}
@@ -872,6 +879,7 @@ function EditorBody({
           api={api}
           source={{ name: flow.name, description: flow.description }}
           document={document}
+          unsaved={dirty}
           onClose={() => setDuplicating(false)}
           onCreated={(created) => {
             setDuplicating(false);
