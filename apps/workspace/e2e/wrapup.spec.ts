@@ -2,6 +2,13 @@ import { expect, test } from '@playwright/test';
 import { th } from './catalog';
 import { thRegExp } from './locale-match';
 
+// a deployment without dispositions (flag off): the two fixed outcomes
+test.beforeEach(async ({ page }) => {
+  await page.route('**/interactions/*/dispositions', (route) =>
+    route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } }),
+  );
+});
+
 for (const outcome of ['success', 'unknown'] as const) {
   test(`V1 ${outcome}: shows the committed result even when the snapshot after saving cannot be read`, async ({
     page,
@@ -212,6 +219,8 @@ async function openAm3(
   page: import('@playwright/test').Page,
   options: {
     dispositions?: () => unknown;
+    /** the first N reads of the choices fail with HTTP 500 */
+    choiceFailures?: number;
     save: (
       body: Record<string, unknown>,
       attempt: number,
@@ -239,7 +248,12 @@ async function openAm3(
       },
     }),
   );
+  let choiceFailures = options.choiceFailures ?? 0;
   await page.route('**/interactions/*/dispositions', (route) => {
+    if (choiceFailures > 0) {
+      choiceFailures -= 1;
+      return route.fulfill({ status: 500, json: { code: 'INTERNAL' } });
+    }
     const body = options.dispositions?.();
     return body
       ? route.fulfill({ json: body })
@@ -355,9 +369,56 @@ test('AM3 a result disabled meanwhile reloads the list and asks again', async ({
   await page.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
   await expect(page.getByText(th('workspace:dispositionNotOffered'))).toBeVisible();
   await expect(page.getByRole('radio')).toHaveCount(1);
+  await expect(page.getByRole('radio').first()).toBeFocused();
+  await expect(
+    page.getByRole('group', { name: th('workspace:wrapup.choose') }),
+  ).toHaveAccessibleDescription(th('workspace:dispositionNotOffered'));
   await expect(page.getByRole('textbox', { name: th('workspace:wrapup.note') })).toHaveValue('x');
   await page.getByRole('radio', { name: 'TH SOLD' }).check();
   await page.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
   await expect(page.getByRole('heading', { name: th('workspace:wrapup.saved') })).toBeVisible();
   expect(bodies.map((body) => body.dispositionId)).toEqual(['d3', 'd1']);
+});
+
+test('AM3 a failed read of the results shows an error with Retry and keeps Save off until it loads', async ({
+  page,
+}) => {
+  const bodies = await openAm3(page, {
+    dispositions: () => choices(),
+    choiceFailures: 1,
+    save: () => 'ok',
+  });
+  await expect(page.getByText(th('workspace:wrapup.dispositionLoadFailed'))).toBeVisible();
+  await expect(page.getByRole('button', { name: th('workspace:wrapup.assisted') })).toHaveCount(0);
+  await page.getByRole('textbox', { name: th('workspace:wrapup.note') }).fill('kept');
+  await expect(page.getByRole('button', { name: th('workspace:wrapup.submit') })).toBeDisabled();
+  await page.getByRole('button', { name: th('workspace:wrapup.dispositionRetry') }).click();
+  await page.getByRole('radio', { name: 'TH NO_ANSWER' }).check();
+  await expect(page.getByRole('textbox', { name: th('workspace:wrapup.note') })).toHaveValue(
+    'kept',
+  );
+  await page.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(page.getByRole('heading', { name: th('workspace:wrapup.saved') })).toBeVisible();
+  expect(bodies).toHaveLength(1);
+});
+
+test('AM3 a short flat set is a radio group of buttons, with arrow keys moving the choice', async ({
+  page,
+}) => {
+  const flat = choices({
+    dispositions: choices()
+      .dispositions.slice(0, 2)
+      .map((item) => ({ ...item, category: null })),
+  });
+  const bodies = await openAm3(page, { dispositions: () => flat, save: () => 'ok' });
+  const group = page.getByRole('radiogroup', { name: th('workspace:wrapup.choose') });
+  await expect(group.getByRole('radio')).toHaveCount(2);
+  await group.getByRole('radio').first().click();
+  await expect(group.getByRole('radio').first()).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('ArrowRight');
+  await expect(group.getByRole('radio').nth(1)).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('textbox', { name: th('workspace:wrapup.note') }).fill('k');
+  await page.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(page.getByRole('heading', { name: th('workspace:wrapup.saved') })).toBeVisible();
+  expect(bodies[0]).toMatchObject({ dispositionId: 'd2' });
 });

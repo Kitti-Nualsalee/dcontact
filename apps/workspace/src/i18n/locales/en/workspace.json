@@ -88,6 +88,8 @@
     "categoryOther": "Other",
     "dispositionDefault": "If you do not choose, \"{{name}}\" is applied",
     "dispositionLoading": "Loading results…",
+    "dispositionLoadFailed": "Could not load the results. Your note is kept.",
+    "dispositionRetry": "Retry",
     "assisted": "Customer assisted",
     "followUp": "Follow-up required",
     "submit": "Save result",

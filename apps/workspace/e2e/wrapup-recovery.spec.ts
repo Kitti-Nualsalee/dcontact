@@ -3,6 +3,13 @@ import type { Page } from '@playwright/test';
 import { th } from './catalog';
 import { thRegExp } from './locale-match';
 
+// a deployment without dispositions (flag off): the two fixed outcomes
+test.beforeEach(async ({ page }) => {
+  await page.route('**/interactions/*/dispositions', (route) =>
+    route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } }),
+  );
+});
+
 const originalId = '7a33ac96-d87d-4ca4-ab75-f27e40e943be';
 const nextId = '7a33ac96-d87d-4ca4-ab75-f27e40e943bf';
 

@@ -83,7 +83,11 @@ import {
   type ReactNode,
 } from 'react';
 import { WrapupRuntime } from './wrapup-runtime.js';
-import { DispositionPicker, useDispositionChoices } from './wrapup-dispositions.js';
+import {
+  DispositionPicker,
+  DispositionPlaceholder,
+  useDispositionChoices,
+} from './wrapup-dispositions.js';
 import {
   choiceForSubmit,
   effectiveChoice,
@@ -421,6 +425,15 @@ function AgentWorkspace({
     choiceLoader,
     wrapupTarget?.id,
   );
+  const dispositionFirst = useRef<HTMLButtonElement & HTMLInputElement>(null);
+  const refocusDisposition = useRef(false);
+  useEffect(() => {
+    // after a refused choice the reloaded list takes focus, so the Agent is not left on <body>
+    if (choicesState.status === 'ready' && refocusDisposition.current) {
+      refocusDisposition.current = false;
+      dispositionFirst.current?.focus();
+    }
+  }, [choicesState.status]);
   const [reconciledRevision, setReconciledRevision] = useState<number>();
   const [networkRevision, setNetworkRevision] = useState(0);
   const acceptingSession =
@@ -1921,6 +1934,7 @@ function AgentWorkspace({
       if (
         draft.read().inFlight ||
         choicesState.status === 'loading' ||
+        choicesState.status === 'error' ||
         snapshot?.capabilities?.voiceWrapupV1 !== 1 ||
         !api.submitWrapupV1
       )
@@ -1969,6 +1983,7 @@ function AgentWorkspace({
           if (error.code === 'DISPOSITION_NOT_OFFERED') {
             // the choice was disabled meanwhile: reload the list and ask again
             setWrapupDispositionId(undefined);
+            refocusDisposition.current = true;
             reloadChoices();
             setWrapupError('dispositionNotOffered');
           } else setWrapupError('wrapupFailed');
@@ -2305,7 +2320,7 @@ function AgentWorkspace({
     : wrapupDisposition;
   const wrapupOutcomeChosen = choiceReady
     ? choiceForSubmit(choiceReady.choices, wrapupDispositionId) !== null
-    : requiresWrapupV1 && choicesState.status === 'loading'
+    : requiresWrapupV1 && (choicesState.status === 'loading' || choicesState.status === 'error')
       ? false
       : Boolean(wrapupDisposition);
   const wrapupV1Supported = snapshot?.capabilities?.voiceWrapupV1 === 1 && !!api?.submitWrapupV1;
@@ -2361,15 +2376,32 @@ function AgentWorkspace({
             <p>{t('wrapup.recoveringInteraction', { interactionId: wrapupTarget.id })}</p>
           ) : null}
         </div>
-        {requiresWrapupV1 && choicesState.status === 'loading' ? (
-          <p role="status">{t('wrapup.dispositionLoading')}</p>
+        {requiresWrapupV1 &&
+        (choicesState.status === 'error' || choicesState.status === 'loading') ? (
+          choicesState.status === 'loading' && choicesState.previous ? (
+            <DispositionPicker
+              choices={choicesState.previous}
+              selectedId={undefined}
+              disabled
+              onSelect={setWrapupDispositionId}
+              idPrefix="wrapup-disposition"
+              notOffered={wrapupError === 'dispositionNotOffered'}
+            />
+          ) : (
+            <DispositionPlaceholder state={choicesState} onRetry={reloadChoices} />
+          )
         ) : requiresWrapupV1 && choicesState.status === 'ready' ? (
           <DispositionPicker
             choices={choicesState.choices}
             selectedId={wrapupDispositionId}
             disabled={wrapupPending || wrapupUnknown}
-            onSelect={setWrapupDispositionId}
+            onSelect={(id) => {
+              setWrapupDispositionId(id);
+              if (wrapupError === 'dispositionNotOffered') setWrapupError(undefined);
+            }}
+            firstRef={dispositionFirst}
             idPrefix="wrapup-disposition"
+            notOffered={wrapupError === 'dispositionNotOffered'}
           />
         ) : (
           <div className="aw-segmented" role="group" aria-label={t('wrapup.choose')}>
@@ -2438,7 +2470,7 @@ function AgentWorkspace({
             {t('wrapup.checkResult')}
           </Button>
         ) : null}
-        {wrapupError ? (
+        {wrapupError && wrapupError !== 'dispositionNotOffered' ? (
           <p role="alert" className="aw-error">
             {t(wrapupError)}
           </p>

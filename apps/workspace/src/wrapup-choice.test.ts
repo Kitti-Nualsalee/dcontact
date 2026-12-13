@@ -13,7 +13,7 @@ import {
 const item = (id: string, category: string | null): DispositionChoice => ({
   id,
   code: id.toUpperCase(),
-  name: { th: `ไทย ${id}`, en: `En ${id}` },
+  name: { th: `TH ${id}`, en: `En ${id}` },
   category,
   outcomeKind: 'CUSTOMER_ASSISTED',
 });
@@ -63,8 +63,8 @@ test('a saved result matches its intent by id, by kind, or accepts the default',
 });
 
 test('the saved name follows the UI language and is absent for legacy results', () => {
-  const named = { dispositionName: { th: 'โทรกลับ', en: 'Call back' } };
-  assert.equal(savedDispositionName(named, 'th'), 'โทรกลับ');
+  const named = { dispositionName: { th: 'TH', en: 'Call back' } };
+  assert.equal(savedDispositionName(named, 'th'), 'TH');
   assert.equal(savedDispositionName(named, 'en'), 'Call back');
   assert.equal(savedDispositionName({ dispositionName: null }, 'en'), null);
   assert.equal(savedDispositionName({}, 'en'), null);

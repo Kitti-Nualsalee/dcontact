@@ -6,7 +6,7 @@ import { choiceForSubmit, choiceName, effectiveChoice, groupChoices } from './di
 const item = (id: string, category: string | null): DispositionChoice => ({
   id,
   code: id.toUpperCase(),
-  name: { th: `ไทย ${id}`, en: `En ${id}` },
+  name: { th: `TH ${id}`, en: `En ${id}` },
   category,
   outcomeKind: 'CUSTOMER_ASSISTED',
 });
@@ -43,6 +43,6 @@ test('the default is preselected and decides what is sent', () => {
 });
 
 test('names follow the UI language', () => {
-  assert.equal(choiceName({ th: 'ก', en: 'A' }, 'th-TH'), 'ก');
-  assert.equal(choiceName({ th: 'ก', en: 'A' }, 'en'), 'A');
+  assert.equal(choiceName({ th: 'TH', en: 'A' }, 'th-TH'), 'TH');
+  assert.equal(choiceName({ th: 'TH', en: 'A' }, 'en'), 'A');
 });

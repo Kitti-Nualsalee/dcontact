@@ -443,23 +443,40 @@ const choiceSet = (patch: Partial<DispositionChoices> = {}): DispositionChoices 
   ...patch,
 });
 
-test('without a dispositions endpoint or when it fails, the two fixed outcomes and the old body apply', async () => {
-  for (const choices of [null, new Error('offline')]) {
-    const h = harness();
-    h.server.choices = choices;
-    h.server.chats = [chat('a', { state: 'WRAPUP', endReason: 'CUSTOMER_ENDED' })];
-    await h.store.refresh();
-    await h.store.loadChoices('a');
-    assert.equal(h.store.snapshot().rooms[0]!.wrapup.choices?.status, 'legacy');
-    h.store.setWrapup('a', { disposition: 'FOLLOW_UP_REQUIRED', note: 'x' });
-    assert.ok(await h.store.submitWrapup('a'));
-    assert.deepEqual(h.server.wrapups[0], {
-      interactionId: 'a',
-      disposition: 'FOLLOW_UP_REQUIRED',
-      note: 'x',
-      commandId: 'c1',
-    });
-  }
+test('without a dispositions endpoint the two fixed outcomes and the old body apply', async () => {
+  const h = harness();
+  h.server.choices = null;
+  h.server.chats = [chat('a', { state: 'WRAPUP', endReason: 'CUSTOMER_ENDED' })];
+  await h.store.refresh();
+  await h.store.loadChoices('a');
+  assert.equal(h.store.snapshot().rooms[0]!.wrapup.choices?.status, 'legacy');
+  h.store.setWrapup('a', { disposition: 'FOLLOW_UP_REQUIRED', note: 'x' });
+  assert.ok(await h.store.submitWrapup('a'));
+  assert.deepEqual(h.server.wrapups[0], {
+    interactionId: 'a',
+    disposition: 'FOLLOW_UP_REQUIRED',
+    note: 'x',
+    commandId: 'c1',
+  });
+});
+
+test('a failed read is an error, not the fixed outcomes: nothing is saved until a retry loads the list', async () => {
+  const h = harness();
+  h.server.choices = new Error('offline');
+  h.server.chats = [chat('a', { state: 'WRAPUP', endReason: 'CUSTOMER_ENDED' })];
+  await h.store.refresh();
+  await h.store.loadChoices('a');
+  assert.equal(h.store.snapshot().rooms[0]!.wrapup.choices?.status, 'error');
+  h.store.setWrapup('a', { disposition: 'FOLLOW_UP_REQUIRED', note: 'x' });
+  assert.equal(await h.store.submitWrapup('a'), null);
+  assert.equal(h.server.wrapups.length, 0);
+  h.server.choices = choiceSet();
+  await h.store.loadChoices('a', true);
+  const wrapup = h.store.snapshot().rooms[0]!.wrapup;
+  assert.equal(wrapup.choices?.status, 'ready');
+  assert.equal(wrapup.note, 'x', 'the note is kept');
+  h.store.setWrapup('a', { dispositionId: 'd1' });
+  assert.ok(await h.store.submitWrapup('a'));
 });
 
 test('with choices the picked dispositionId is sent and never together with the kind', async () => {

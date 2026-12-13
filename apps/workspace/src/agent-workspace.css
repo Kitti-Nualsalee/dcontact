@@ -984,7 +984,8 @@
   cursor: pointer;
 }
 
-.aw-segmented button[aria-pressed='true'] {
+.aw-segmented button[aria-pressed='true'],
+.aw-segmented button[aria-checked='true'] {
   border-color: var(--dc-border-brand);
   background: var(--dc-surface-selected);
   color: var(--dc-text-brand-strong);
@@ -1608,6 +1609,7 @@
    (forced-color-adjust is turned off, otherwise the Canvas plate behind the text hides the text); the focus outline is outside on Canvas so the original color works */
 @media (forced-colors: active) {
   .aw-segmented button[aria-pressed='true'],
+  .aw-segmented button[aria-checked='true'],
   .aw-v3-utility button[aria-pressed='true'] {
     forced-color-adjust: none;
     border-color: Highlight;
@@ -1879,16 +1881,31 @@ nav[data-collapsed='true'] .aw-device-dropped span {
   cursor: default;
 }
 
+.aw-disposition {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--dc-space-2);
+}
+
 .aw-disposition-list {
   display: grid;
-  gap: var(--dc-space-4);
+  gap: var(--dc-space-3);
+}
+
+/* a long list lays its groups in two columns once the panel is wide enough, so Save stays reachable */
+@container (min-width: 640px) {
+  .aw-disposition-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
 }
 
 .aw-disposition-list fieldset {
   display: grid;
-  gap: var(--dc-space-2);
+  gap: 0;
+  min-width: 0;
   margin: 0;
-  padding: var(--dc-space-3) var(--dc-space-4);
+  padding: var(--dc-space-2) var(--dc-space-3);
   border: 1px solid var(--dc-border-default);
   border-radius: var(--dc-radius-md);
 }
@@ -1903,13 +1920,39 @@ nav[data-collapsed='true'] .aw-device-dropped span {
   display: flex;
   align-items: center;
   gap: var(--dc-space-3);
-  min-height: var(--dc-control-md);
+  min-height: var(--dc-control-sm, 2rem);
   cursor: pointer;
+}
+
+.aw-disposition-list fieldset:disabled label {
+  cursor: default;
+}
+
+.aw-disposition-list input {
+  accent-color: var(--dc-border-brand);
 }
 
 .aw-disposition-list input:focus-visible {
   outline: none;
   box-shadow: var(--dc-focus-ring);
+}
+
+.aw-disposition-skeleton {
+  display: grid;
+  gap: var(--dc-space-3);
+  min-height: 9rem;
+}
+
+.aw-disposition-skeleton span:not(.aw-visually-hidden) {
+  min-height: 2.5rem;
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-sunken);
+}
+
+.aw-disposition-error {
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-2);
 }
 
 .aw-disposition-hint {

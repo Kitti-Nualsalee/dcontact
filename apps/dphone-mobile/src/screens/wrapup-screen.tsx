@@ -42,7 +42,7 @@ export function WrapupScreen(props: {
   const [dispositionId, setDispositionId] = useState<string>();
   const [notOffered, setNotOffered] = useState(false);
   // a LEGACY queue has no choices: its outcome is the two fixed kinds and nothing is loaded
-  const [choices, setChoices] = useState<'loading' | 'legacy' | DispositionChoices>(
+  const [choices, setChoices] = useState<'loading' | 'legacy' | 'error' | DispositionChoices>(
     props.policy === 'VOICE_NOTE_V1' && props.loadChoices ? 'loading' : 'legacy',
   );
   const { loadChoices } = props;
@@ -51,7 +51,7 @@ export function WrapupScreen(props: {
     let current = true;
     loadChoices().then(
       (result) => current && setChoices(result ?? 'legacy'),
-      () => current && setChoices('legacy'),
+      () => current && setChoices('error'),
     );
     return () => {
       current = false;
@@ -72,11 +72,15 @@ export function WrapupScreen(props: {
     return load();
   }, [props.error, load]);
   const choiceSet = typeof choices === 'object' ? choices : undefined;
-  const outcome = choiceSet
-    ? choiceForSubmit(choiceSet, dispositionId)
-    : disposition
-      ? { disposition }
-      : null;
+  // only a missing endpoint means the two fixed outcomes; a failed read blocks saving until it loads
+  const outcome =
+    choices === 'error'
+      ? null
+      : choiceSet
+        ? choiceForSubmit(choiceSet, dispositionId)
+        : disposition
+          ? { disposition }
+          : null;
   const shown = choiceSet ? effectiveChoice(choiceSet, dispositionId) : undefined;
   const [note, setNote] = useState('');
   const [failed, setFailed] = useState(false);
@@ -113,6 +117,22 @@ export function WrapupScreen(props: {
           <Text accessibilityLiveRegion="polite" style={{ fontSize: font.md, color: c.muted }}>
             {t('wrapup.loadingChoices')}
           </Text>
+        ) : choices === 'error' ? (
+          <View style={{ gap: 8 }}>
+            <Text
+              accessibilityLiveRegion="assertive"
+              style={{ fontSize: font.md, color: c.danger }}
+            >
+              {t('wrapup.loadChoicesFailed')}
+            </Text>
+            <Button
+              label={t('wrapup.retry')}
+              onPress={() => {
+                setChoices('loading');
+                load();
+              }}
+            />
+          </View>
         ) : choiceSet ? (
           <View
             accessibilityRole="radiogroup"

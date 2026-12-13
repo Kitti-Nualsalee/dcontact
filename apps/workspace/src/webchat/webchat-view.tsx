@@ -25,7 +25,7 @@ import {
   type ChatTranscriptMessage,
 } from '@d-contact/ui-react';
 import type { DispositionChoices, WrapupIntentV1, WrapupResultV1 } from '../agent-api.js';
-import { DispositionPicker } from '../wrapup-dispositions.js';
+import { DispositionPicker, DispositionPlaceholder } from '../wrapup-dispositions.js';
 import { effectiveChoice, savedDispositionName } from '../wrapup-choice.js';
 import { PaneIcon } from '../workspace-pane.js';
 import type { WebchatApi, WebchatChannel, WebchatChat, WebchatMessage } from './webchat-api.js';
@@ -817,10 +817,19 @@ export function WebchatWrapupPanel({
     // the first outcome exists once the choices are known
     if (focusToken > 0 && !choicesPending) first.current?.focus();
   }, [focusToken, choicesPending]);
+  const refocus = useRef(false);
+  useEffect(() => {
+    // after a refused choice the reloaded list takes focus, so the Agent is not left on <body>
+    if (choices?.status === 'loading' && wrapup.error === 'notOffered') refocus.current = true;
+    if (choices?.status === 'ready' && refocus.current) {
+      refocus.current = false;
+      first.current?.focus();
+    }
+  }, [choices?.status, wrapup.error]);
   const outcomeChosen =
     choices?.status === 'ready'
       ? effectiveChoice(choices.choices, wrapup.dispositionId) !== undefined
-      : choices?.status === 'loading'
+      : choices?.status === 'loading' || choices?.status === 'error'
         ? false
         : Boolean(wrapup.disposition);
   const noteLength = [...wrapup.note.replace(/\r\n/g, '\n').trim()].length;
@@ -877,8 +886,20 @@ export function WebchatWrapupPanel({
         <h2 id="aw-chat-wrapup-title">{t('chat.wrapup.title')}</h2>
         <p className="aw-copy">{t('chat.wrapup.copy')}</p>
       </div>
-      {choices?.status === 'loading' ? (
-        <p role="status">{t('wrapup.dispositionLoading')}</p>
+      {choices?.status === 'loading' && choices.previous ? (
+        <DispositionPicker
+          choices={choices.previous}
+          selectedId={undefined}
+          disabled
+          onSelect={() => undefined}
+          idPrefix="aw-chat-disposition"
+          notOffered={wrapup.error === 'notOffered'}
+        />
+      ) : choices?.status === 'loading' || choices?.status === 'error' ? (
+        <DispositionPlaceholder
+          state={choices}
+          onRetry={() => void store.loadChoices(chat.interactionId, true)}
+        />
       ) : choices?.status === 'ready' ? (
         <DispositionPicker
           choices={choices.choices}
@@ -887,6 +908,7 @@ export function WebchatWrapupPanel({
           onSelect={(id) => store.setWrapup(chat.interactionId, { dispositionId: id })}
           firstRef={first}
           idPrefix="aw-chat-disposition"
+          notOffered={wrapup.error === 'notOffered'}
         />
       ) : (
         <div className="aw-segmented" role="group" aria-label={t('wrapup.choose')}>
@@ -933,11 +955,6 @@ export function WebchatWrapupPanel({
       </Button>
       {wrapup.pending ? <p role="status">{t('wrapup.pending')}</p> : null}
       {wrapup.error === 'unknown' ? <p role="status">{t('wrapup.unknown')}</p> : null}
-      {wrapup.error === 'notOffered' ? (
-        <p role="alert" className="aw-error">
-          {t('dispositionNotOffered')}
-        </p>
-      ) : null}
       {wrapup.error === 'failed' ? (
         <p role="alert" className="aw-error">
           {t('chat.wrapup.failed')}

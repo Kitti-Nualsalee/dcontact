@@ -4,7 +4,7 @@ import {
   type WrapupIntentV1,
   type WrapupResultV1,
 } from '../agent-api.js';
-import { choiceForSubmit } from '../wrapup-choice.js';
+import { choiceForSubmit, type ChoicesState } from '../wrapup-choice.js';
 import type { WebchatApi, WebchatChannel, WebchatChat, WebchatMessage } from './webchat-api.js';
 
 /**
@@ -29,8 +29,8 @@ export interface RoomWrapup {
   disposition?: WrapupDisposition;
   /** AM3 the tenant disposition picked, when the queue offers choices */
   dispositionId?: string;
-  /** AM3 `legacy` = no choices (flag off or the request failed): the two fixed outcomes */
-  choices?: { status: 'loading' | 'legacy' } | { status: 'ready'; choices: DispositionChoices };
+  /** AM3 `legacy` = no dispositions on this deployment (404); `error` = the list could not be read */
+  choices?: ChoicesState;
   note: string;
   pending: boolean;
   /**
@@ -481,20 +481,31 @@ export class WebchatStore {
     await this.refresh();
   }
 
-  /** Loads the choices of an ended chat once; failures and a missing endpoint mean the fixed outcomes */
+  /**
+   * Loads the choices of an ended chat once (or again with `force`: a retry, or after a refused choice).
+   * Only a missing endpoint means the fixed outcomes; a failed read is an error the Agent can retry.
+   */
   async loadChoices(interactionId: string, force = false): Promise<void> {
     const room = this.room(interactionId);
     if (!room || (room.wrapup.choices && !force)) return;
     const load = this.deps.loadDispositions;
-    const set = (choices: NonNullable<RoomWrapup['choices']>) =>
+    const set = (choices: ChoicesState) =>
       this.patchRoom(interactionId, (current) => ({ wrapup: { ...current.wrapup, choices } }));
     if (!load) return set({ status: 'legacy' });
-    set({ status: 'loading' });
+    const shown = room.wrapup.choices;
+    set({
+      status: 'loading',
+      ...(shown?.status === 'ready'
+        ? { previous: shown.choices }
+        : shown?.status === 'loading' && shown.previous
+          ? { previous: shown.previous }
+          : {}),
+    });
     try {
       const choices = await load(interactionId);
       set(choices ? { status: 'ready', choices } : { status: 'legacy' });
     } catch {
-      set({ status: 'legacy' });
+      set({ status: 'error' });
     }
   }
 
@@ -519,6 +530,7 @@ export class WebchatStore {
       room.chat.state !== 'WRAPUP' ||
       room.wrapup.pending ||
       room.wrapup.choices?.status === 'loading' ||
+      room.wrapup.choices?.status === 'error' ||
       [...note].length < 1 ||
       [...note].length > WEBCHAT_MAX_LENGTH
     )

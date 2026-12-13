@@ -73,3 +73,13 @@ export function savedDispositionName(
 ): string | null {
   return result.dispositionName ? dispositionName(result.dispositionName, locale) : null;
 }
+
+/**
+ * `loading` keeps the list that was on screen (a reload) so the form does not jump; `legacy` = the
+ * deployment has no dispositions (404); `error` = the list could not be read, Save stays off until it can.
+ */
+export type ChoicesState =
+  | { status: 'loading'; previous?: DispositionChoices }
+  | { status: 'legacy' }
+  | { status: 'error' }
+  | { status: 'ready'; choices: DispositionChoices };

@@ -83,6 +83,8 @@ async function open(
     dispositions?: Record<string, unknown>;
     /** answer the next save with DISPOSITION_NOT_OFFERED and use these choices afterwards */
     notOfferedThen?: Record<string, unknown>;
+    /** the first N reads of the choices fail with HTTP 500 */
+    choiceFailures?: number;
   } = {},
 ) {
   const messages = new Map<string, Message[]>([
@@ -228,8 +230,13 @@ async function open(
     return route.fulfill({ json: { interactionId: id, state: 'WRAPUP' } });
   });
   let dispositions = options.dispositions;
+  let choiceFailures = options.choiceFailures ?? 0;
   await page.route('**/api/v1/workspace/agent/interactions/*/dispositions', (route) => {
     server.choiceReads += 1;
+    if (choiceFailures > 0) {
+      choiceFailures -= 1;
+      return route.fulfill({ status: 500, json: { code: 'INTERNAL' } });
+    }
     return dispositions
       ? route.fulfill({ json: dispositions })
       : route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } });
@@ -604,6 +611,10 @@ test('AM3 a result disabled meanwhile reloads the list and asks again', async ({
   await wrapup.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
   await expect(wrapup.getByText(th('workspace:dispositionNotOffered'))).toBeVisible();
   await expect(wrapup.getByRole('radio')).toHaveCount(1);
+  await expect(wrapup.getByRole('radio').first()).toBeFocused();
+  await expect(
+    wrapup.getByRole('group', { name: th('workspace:wrapup.choose') }),
+  ).toHaveAccessibleDescription(th('workspace:dispositionNotOffered'));
   await expect(wrapup.getByLabel(th('workspace:wrapup.note'))).toHaveValue('x');
   await wrapup.getByRole('radio', { name: 'TH SOLD' }).check();
   await wrapup.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
@@ -611,4 +622,26 @@ test('AM3 a result disabled meanwhile reloads the list and asks again', async ({
     page.getByText(th('workspace:chat.wrapup.saved', { visitor: visitor('A1B2') })),
   ).toBeVisible();
   expect(server.wrapups.map((entry) => entry.dispositionId)).toEqual(['d2', 'd1']);
+});
+
+test('AM3 a failed read of the results shows an error with Retry, keeps the note and blocks Save until it loads', async ({
+  page,
+}) => {
+  const server = await open(page, { dispositions: choiceList(), choiceFailures: 1 });
+  const wrapup = await endChat(page);
+  await expect(wrapup.getByText(th('workspace:wrapup.dispositionLoadFailed'))).toBeVisible();
+  await expect(wrapup.getByRole('button', { name: th('workspace:wrapup.assisted') })).toHaveCount(
+    0,
+  );
+  await wrapup.getByLabel(th('workspace:wrapup.note')).fill('kept');
+  await expect(wrapup.getByRole('button', { name: th('workspace:wrapup.submit') })).toBeDisabled();
+  await wrapup.getByRole('button', { name: th('workspace:wrapup.dispositionRetry') }).click();
+  await wrapup.getByRole('radio', { name: 'TH NO_ANSWER' }).check();
+  await expect(wrapup.getByLabel(th('workspace:wrapup.note'))).toHaveValue('kept');
+  await wrapup.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect(
+    page.getByText(th('workspace:chat.wrapup.saved', { visitor: visitor('A1B2') })),
+  ).toBeVisible();
+  expect(server.choiceReads).toBe(2);
+  expect(server.wrapups).toHaveLength(1);
 });
