@@ -17,7 +17,7 @@ import { resolveQmHumanEvaluation } from './qm-evaluation-config.js';
 import { resolveRecordingSupervisorPlayback } from './recording-playback-config.js';
 import { resolveLineChat } from './line-chat-config.js';
 import { resolveWebchat } from './webchat-config.js';
-import { resolveWfmScheduling } from './wfm-config.js';
+import { resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
 import { resolveOutboundPreview } from './outbound-preview-config.js';
 
 export const MAX_PINS = 15;
@@ -208,6 +208,23 @@ export const WFM_SCHEDULING_APPS: readonly NavigationAppDefinition[] = Object.fr
     hostApp: 'console',
     path: '/?view=wfm-setup',
     roles: ['admin'],
+  },
+]);
+
+/**
+ * #1202 WFM W3 live board — in the menu only for deployments that set `WFM_RTA=on` (with scheduling on);
+ * the team's Supervisor, an Admin or a planner (realm role `wfm_planner`, plan §3)
+ */
+export const WFM_RTA_APPS: readonly NavigationAppDefinition[] = Object.freeze([
+  {
+    id: 'wfm-rta',
+    area: 'wfm',
+    section: 'work',
+    group: 'live',
+    labelKey: 'navigation.apps.wfmRta',
+    hostApp: 'console',
+    path: '/?view=wfm-rta',
+    roles: ['supervisor', 'admin', 'wfm_planner'],
   },
 ]);
 
@@ -537,6 +554,7 @@ export function navigationApps(
   lineChat = false,
   wfmScheduling = false,
   outboundPreview = false,
+  wfmRta = false,
 ): readonly NavigationAppDefinition[] {
   const apps = [...BASE_NAVIGATION_APPS];
   if (recordingPlayback) {
@@ -549,6 +567,7 @@ export function navigationApps(
     apps.splice(after, 0, CUSTOMER_CHANNELS_APP);
   }
   if (wfmScheduling) apps.push(...WFM_SCHEDULING_APPS);
+  if (wfmScheduling && wfmRta) apps.push(...WFM_RTA_APPS);
   if (outboundPreview) apps.push(...OUTBOUND_PREVIEW_APPS);
   return Object.freeze(apps);
 }
@@ -560,6 +579,7 @@ export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = navigationApp
   resolveLineChat(process.env),
   resolveWfmScheduling(process.env),
   resolveOutboundPreview(process.env),
+  resolveWfmRta(process.env),
 );
 
 export interface NavigationAreaItemView {

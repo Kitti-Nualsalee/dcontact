@@ -235,6 +235,7 @@ jobs:
           pnpm --filter @d-contact/wfm exec tsx --test --test-concurrency=1 src/wfm-scheduling.integration.ts
           pnpm --filter @d-contact/wfm exec tsx --test --test-concurrency=1 src/wfm-time-off.integration.ts
           pnpm --filter @d-contact/wfm exec tsx --test --test-concurrency=1 src/wfm-adherence.integration.ts
+          pnpm --filter @d-contact/wfm exec tsx --test --test-concurrency=1 src/wfm-rta.integration.ts
           pnpm --filter @d-contact/api exec tsx --test src/wfm-api.integration.ts
 
       - name: Check B1 catalog, command, quota and cross-tenant/team permissions over HTTP with real RLS

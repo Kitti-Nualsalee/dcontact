@@ -12,7 +12,9 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import {
+  ACTIVITY_CATEGORIES,
   ACTIVITY_CODE,
+  ACTIVITY_COLOR,
   BUILT_IN_ACTIVITY_TYPES,
   SCHEDULE_MAX_DAYS,
   SHIFT_MAX_MINUTES,
@@ -25,6 +27,7 @@ import {
   parseSegments,
   planShift,
   timeOffViolations,
+  type ActivityCategory,
   type ActivityType,
   type LaborRules,
   type PlannedShift,
@@ -67,7 +70,19 @@ export type WfmErrorCode =
   | 'TIME_OFF_OVERLAP'
   | 'TIME_OFF_TOO_FAR_BACK'
   | 'TIME_OFF_NOT_OPEN'
-  | 'SELF_DECISION';
+  | 'SELF_DECISION'
+  // #1202 planning groups, activity types and the live board
+  | 'ACTIVITY_TYPE_NOT_FOUND'
+  | 'ACTIVITY_TYPE_BUILT_IN'
+  | 'PLANNING_GROUP_NOT_FOUND'
+  | 'PLANNING_GROUP_INACTIVE'
+  | 'QUEUE_NOT_FOUND'
+  | 'QUEUE_IN_OTHER_GROUP'
+  | 'PRIMARY_GROUP_OVERLAP'
+  | 'MEMBER_NOT_FOUND'
+  | 'EXCEPTION_NOT_FOUND'
+  | 'EXCEPTION_OUTSIDE_SHIFT'
+  | 'ALERT_NOT_FOUND';
 
 export type WfmErrorKind = 'INVALID' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT';
 
@@ -96,6 +111,17 @@ const ERROR_KIND: Record<WfmErrorCode, WfmErrorKind> = {
   TIME_OFF_TOO_FAR_BACK: 'INVALID',
   TIME_OFF_NOT_OPEN: 'CONFLICT',
   SELF_DECISION: 'FORBIDDEN',
+  ACTIVITY_TYPE_NOT_FOUND: 'NOT_FOUND',
+  ACTIVITY_TYPE_BUILT_IN: 'CONFLICT',
+  PLANNING_GROUP_NOT_FOUND: 'NOT_FOUND',
+  PLANNING_GROUP_INACTIVE: 'CONFLICT',
+  QUEUE_NOT_FOUND: 'INVALID',
+  QUEUE_IN_OTHER_GROUP: 'CONFLICT',
+  PRIMARY_GROUP_OVERLAP: 'CONFLICT',
+  MEMBER_NOT_FOUND: 'NOT_FOUND',
+  EXCEPTION_NOT_FOUND: 'NOT_FOUND',
+  EXCEPTION_OUTSIDE_SHIFT: 'INVALID',
+  ALERT_NOT_FOUND: 'NOT_FOUND',
 };
 
 export class WfmError extends Error {
@@ -116,7 +142,12 @@ export class WfmError extends Error {
 export interface WfmActor {
   tenantId: string;
   userId: string;
+  /** #1202 realm roles of the token, for the `wfm_planner` role that `users.role` does not know */
+  roles?: readonly string[];
 }
+
+/** #1202 realm role of the planner (plan §3): every group on the board and the planning pages */
+export const WFM_PLANNER_ROLE = 'wfm_planner';
 
 export interface SiteView {
   id: string;
@@ -189,6 +220,24 @@ export interface AssignableAgent {
   userId: string;
   displayName: string;
   teamId: string | null;
+}
+
+/** #1202 one publish of a schedule */
+export interface PublishHistoryEntry {
+  id: string;
+  scheduleId: string;
+  version: number;
+  publishedAt: string;
+  publishedByUserId: string;
+  publishedByName: string;
+  shiftCount: number;
+  /** shifts added or moved plus shifts taken away, against the publish before */
+  changedCount: number;
+}
+
+/** a published shift is referred to by who, when and which template: its id changes on every publish */
+function shiftKey(item: { userId: string; startUtc: Date; endUtc: Date; templateCode: string }) {
+  return `${item.userId}|${item.startUtc.toISOString()}|${item.endUtc.toISOString()}|${item.templateCode}`;
 }
 
 /** One cell of the schedule grid: a template puts a shift there, `null` clears it. */
@@ -278,6 +327,69 @@ function siteView(row: {
     isActive: row.isActive,
     version: row.version,
   };
+}
+
+function activityTypeView(row: {
+  code: string;
+  name: string;
+  isPaid: boolean;
+  category: string;
+  color: string | null;
+  countsAdherence: boolean;
+  agentEditable: boolean;
+  payrollCode: string | null;
+  version: number;
+}): ActivityType {
+  return {
+    code: row.code,
+    name: row.name,
+    isPaid: row.isPaid,
+    isProductive: row.category === 'PRODUCTIVE',
+    builtIn: false,
+    category: row.category as ActivityCategory,
+    color: row.color,
+    countsAdherence: row.countsAdherence,
+    agentEditable: row.agentEditable,
+    payrollCode: row.payrollCode,
+    version: row.version,
+  };
+}
+
+function activityCategory(value: unknown): ActivityCategory {
+  if (typeof value !== 'string' || !(ACTIVITY_CATEGORIES as readonly string[]).includes(value))
+    throw new WfmError('INVALID_INPUT', 'category');
+  return value as ActivityCategory;
+}
+
+/** the optional columns of an activity type as sent; `undefined` = not sent */
+function activityShape(body: Record<string, unknown>): {
+  color?: string | null;
+  countsAdherence?: boolean;
+  agentEditable?: boolean;
+  payrollCode?: string | null;
+} {
+  const shape: ReturnType<typeof activityShape> = {};
+  if (body.color !== undefined) {
+    if (body.color !== null && (typeof body.color !== 'string' || !ACTIVITY_COLOR.test(body.color)))
+      throw new WfmError('INVALID_INPUT', 'color');
+    shape.color = body.color as string | null;
+  }
+  for (const flag of ['countsAdherence', 'agentEditable'] as const) {
+    if (body[flag] === undefined) continue;
+    if (typeof body[flag] !== 'boolean') throw new WfmError('INVALID_INPUT', flag);
+    shape[flag] = body[flag] as boolean;
+  }
+  if (body.payrollCode !== undefined) {
+    if (body.payrollCode === null || body.payrollCode === '') shape.payrollCode = null;
+    else if (
+      typeof body.payrollCode !== 'string' ||
+      !body.payrollCode.trim() ||
+      body.payrollCode.length > 32
+    )
+      throw new WfmError('INVALID_INPUT', 'payrollCode');
+    else shape.payrollCode = body.payrollCode.trim();
+  }
+  return shape;
 }
 
 function templateView(row: {
@@ -515,18 +627,13 @@ export class WfmScheduling {
 
   private async activityTypes(tx: Tx): Promise<ActivityType[]> {
     const custom = await tx.wfmActivityType.findMany({ orderBy: { code: 'asc' } });
-    return [
-      ...BUILT_IN_ACTIVITY_TYPES,
-      ...custom.map((row) => ({
-        code: row.code,
-        name: row.name,
-        isPaid: row.isPaid,
-        isProductive: row.isProductive,
-        builtIn: false,
-      })),
-    ];
+    return [...BUILT_IN_ACTIVITY_TYPES, ...custom.map(activityTypeView)];
   }
 
+  /**
+   * A tenant's own type. `category` decides staffing and colour (#1202); `isProductive` is still accepted for
+   * the W1 clients and means PRODUCTIVE when no category is sent.
+   */
   async createActivityType(actor: WfmActor, input: unknown): Promise<ActivityType> {
     const body = record(input);
     if (typeof body.code !== 'string' || !ACTIVITY_CODE.test(body.code))
@@ -536,26 +643,73 @@ export class WfmScheduling {
       throw new WfmError('CODE_TAKEN', 'code');
     const typeName = name(body.name);
     if (typeof body.isPaid !== 'boolean') throw new WfmError('INVALID_INPUT', 'isPaid');
-    if (typeof body.isProductive !== 'boolean') throw new WfmError('INVALID_INPUT', 'isProductive');
-    const { isPaid, isProductive } = body;
+    const category =
+      body.category === undefined
+        ? body.isProductive === true
+          ? 'PRODUCTIVE'
+          : 'NON_PRODUCTIVE'
+        : activityCategory(body.category);
+    const shape = activityShape(body);
     try {
-      await this.run(actor, (tx) =>
+      const row = await this.run(actor, (tx) =>
         tx.wfmActivityType.create({
           data: {
             id: randomUUID(),
             tenantId: actor.tenantId,
             code,
             name: typeName,
-            isPaid,
-            isProductive,
+            isPaid: body.isPaid as boolean,
+            isProductive: category === 'PRODUCTIVE',
+            category,
+            color: shape.color ?? null,
+            countsAdherence: shape.countsAdherence ?? true,
+            agentEditable: shape.agentEditable ?? false,
+            payrollCode: shape.payrollCode ?? null,
           },
         }),
       );
+      return activityTypeView(row);
     } catch (error) {
       if (uniqueViolation(error)) throw new WfmError('CODE_TAKEN', 'code');
       throw error;
     }
-    return { code, name: typeName, isPaid, isProductive, builtIn: false };
+  }
+
+  /** #1202 name, category, colour and flags of a tenant's own type; a built-in cannot be changed */
+  async updateActivityType(actor: WfmActor, code: string, input: unknown): Promise<ActivityType> {
+    const body = record(input);
+    if (typeof code !== 'string' || !ACTIVITY_CODE.test(code))
+      throw new WfmError('INVALID_INPUT', 'code');
+    if (BUILT_IN_ACTIVITY_TYPES.some((type) => type.code === code))
+      throw new WfmError('ACTIVITY_TYPE_BUILT_IN', 'code');
+    const expected = version(body.expectedVersion);
+    const typeName = body.name === undefined ? undefined : name(body.name);
+    if (body.isPaid !== undefined && typeof body.isPaid !== 'boolean')
+      throw new WfmError('INVALID_INPUT', 'isPaid');
+    const category = body.category === undefined ? undefined : activityCategory(body.category);
+    const shape = activityShape(body);
+    return this.run(actor, async (tx) => {
+      const changed = await tx.wfmActivityType.updateMany({
+        where: { code, version: expected },
+        data: {
+          ...(typeName !== undefined ? { name: typeName } : {}),
+          ...(body.isPaid !== undefined ? { isPaid: body.isPaid as boolean } : {}),
+          ...(category !== undefined ? { category, isProductive: category === 'PRODUCTIVE' } : {}),
+          ...(shape.color !== undefined ? { color: shape.color } : {}),
+          ...(shape.countsAdherence !== undefined
+            ? { countsAdherence: shape.countsAdherence }
+            : {}),
+          ...(shape.agentEditable !== undefined ? { agentEditable: shape.agentEditable } : {}),
+          ...(shape.payrollCode !== undefined ? { payrollCode: shape.payrollCode } : {}),
+          version: { increment: 1 },
+          updatedAt: this.now(),
+        },
+      });
+      const row = await tx.wfmActivityType.findFirst({ where: { code } });
+      if (!row) throw new WfmError('ACTIVITY_TYPE_NOT_FOUND');
+      if (changed.count !== 1) throw new WfmError('VERSION_CONFLICT');
+      return activityTypeView(row);
+    });
   }
 
   // ───────────────────────────── shift templates ─────────────────────────────
@@ -855,6 +1009,15 @@ export class WfmScheduling {
         if (detail.violations.length)
           throw new WfmError('SCHEDULE_HAS_VIOLATIONS', undefined, detail.violations);
 
+        // #1202 what agents saw until now, to count the shifts this publish changes
+        const before = new Set(
+          (
+            await tx.wfmShiftInstance.findMany({
+              where: { scheduleId },
+              select: { userId: true, startUtc: true, endUtc: true, templateCode: true },
+            })
+          ).map(shiftKey),
+        );
         await tx.wfmShiftInstance.deleteMany({ where: { scheduleId } });
         const instances: Prisma.WfmShiftInstanceCreateManyInput[] = [];
         const segments: Prisma.WfmShiftSegmentCreateManyInput[] = [];
@@ -902,10 +1065,71 @@ export class WfmScheduling {
             updatedAt: this.now(),
           },
         });
+        // #1202 publish history: shifts added or moved plus shifts taken away
+        const after = new Set(
+          instances.map((item) =>
+            shiftKey({
+              userId: item.userId,
+              startUtc: item.startUtc as Date,
+              endUtc: item.endUtc as Date,
+              templateCode: item.templateCode,
+            }),
+          ),
+        );
+        let changedCount = 0;
+        for (const key of after) if (!before.has(key)) changedCount += 1;
+        for (const key of before) if (!after.has(key)) changedCount += 1;
+        await tx.wfmPublishHistory.create({
+          data: {
+            id: randomUUID(),
+            tenantId: actor.tenantId,
+            scheduleId,
+            version: schedule.version,
+            publishedByUserId: actor.userId,
+            publishedAt: this.now(),
+            shiftCount: instances.length,
+            changedCount,
+          },
+        });
         return this.detail(tx, scheduleId);
       },
       HEAVY,
     );
+  }
+
+  /** #1202 who published which version of a schedule, newest first */
+  publishHistory(actor: WfmActor, id: string): Promise<PublishHistoryEntry[]> {
+    const scheduleId = uuid(id, 'scheduleId');
+    return this.run(actor, async (tx) => {
+      const schedule = await tx.wfmSchedule.findUnique({
+        where: { id: scheduleId },
+        select: { id: true },
+      });
+      if (!schedule) throw new WfmError('SCHEDULE_NOT_FOUND');
+      const rows = await tx.wfmPublishHistory.findMany({
+        where: { scheduleId },
+        orderBy: [{ publishedAt: 'desc' }, { id: 'asc' }],
+        take: 100,
+      });
+      const names = new Map(
+        (
+          await tx.user.findMany({
+            where: { id: { in: [...new Set(rows.map((row) => row.publishedByUserId))] } },
+            select: { id: true, displayName: true },
+          })
+        ).map((user) => [user.id, user.displayName]),
+      );
+      return rows.map((row) => ({
+        id: row.id,
+        scheduleId: row.scheduleId,
+        version: row.version,
+        publishedAt: row.publishedAt.toISOString(),
+        publishedByUserId: row.publishedByUserId,
+        publishedByName: names.get(row.publishedByUserId) ?? '',
+        shiftCount: row.shiftCount,
+        changedCount: row.changedCount,
+      }));
+    });
   }
 
   private async lockSchedule(tx: Tx, scheduleId: string) {
