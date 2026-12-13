@@ -4,9 +4,10 @@ import {
   type HistoryChannel,
   type HistoryFilter,
   type SummaryPeriod,
-} from '../agent-history/model.js';
-import { isWorkTranscript, type WorkTranscript } from '../chat-history/transcript.js';
-import type { RecordedAtSource } from '../agent-history/api.js';
+  isWorkTranscript,
+  type WorkTranscript,
+  type RecordedAtSource,
+} from '@d-contact/agent-pages/model';
 
 /** #986 team work history and summary — the API checks permission and team scope itself on every request */
 export interface TeamRef {

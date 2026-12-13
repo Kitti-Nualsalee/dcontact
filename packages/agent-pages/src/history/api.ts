@@ -5,7 +5,7 @@ import {
   type HistoryFilter,
   type SummaryPeriod,
 } from './model.js';
-import { isWorkTranscript, type WorkTranscript } from '../chat-history/transcript.js';
+import { isWorkTranscript, type WorkTranscript } from './transcript.js';
 
 export type RecordedAtSource = 'SERVER_COMMIT' | 'LEGACY_EVENT' | 'LEGACY_FALLBACK';
 export interface HistoryItem {

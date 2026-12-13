@@ -8,6 +8,8 @@
  */
 // subpath without CSS — resources can be imported in Node unit tests
 import { uiResources } from '@d-contact/ui-react/i18n';
+// #1184 U4: the catalogs of the pages shared with the Console
+import { agentPagesResources } from '@d-contact/agent-pages/i18n';
 import commonEn from './locales/en/common.json' with { type: 'json' };
 import commonTh from './locales/th/common.json' with { type: 'json' };
 import dphoneEn from './locales/en/dphone.json' with { type: 'json' };
@@ -27,6 +29,7 @@ export const resources = {
     dphone: dphoneTh,
     supervisor: supervisorTh,
     ...uiResources.th,
+    ...agentPagesResources.th,
   },
   en: {
     common: commonEn,
@@ -34,5 +37,6 @@ export const resources = {
     dphone: dphoneEn,
     supervisor: supervisorEn,
     ...uiResources.en,
+    ...agentPagesResources.en,
   },
 } as const;

@@ -1,0 +1,15 @@
+/**
+ * #1184 U4 (ADR-041): pages an Agent reads during the shift, shown by both the Console and the Workspace
+ * from one source. Each page takes its API client from the host; the API checks every permission itself.
+ */
+export { AgentHistory, type AgentHistoryProps } from './history/agent-history.js';
+export * from './model.js';
+export {
+  ChannelBadge,
+  ChannelFilter,
+  ChatResultPanel,
+  ChatTranscriptPanel,
+  channelOf,
+  useChannelLabel,
+} from './history/chat-history.js';
+export { useTranscript, type TranscriptState } from './history/use-transcript.js';

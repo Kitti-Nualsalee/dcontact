@@ -790,3 +790,131 @@ test('#1184 U4.1 v3: a menu page that fails to load says so and offers a reload 
     .click();
   await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
 });
+
+/** #1184 U4.2: the menu offers my history (a Console app); its API answers one finished call */
+async function mockHistory(page: Page) {
+  await page.route('**/api/v1/me/navigation', (route) => {
+    const body = navigation({ shellV2: false, shellV3: true });
+    body.apps.push({
+      id: 'agent-history',
+      groupId: 'live',
+      labelKey: 'navigation.apps.agentHistory',
+      hostApp: 'console',
+      path: '/?view=agent-history',
+    });
+    body.workspaceRail[0] = {
+      id: 'work',
+      labelKey: 'navigation.rail.work',
+      items: [{ appId: 'agent-workspace' }, { appId: 'agent-history' }],
+    };
+    return route.fulfill({ status: 200, json: body });
+  });
+  const calls: string[] = [];
+  await page.route('**/api/v1/workspace/agent/history/summary?*', (route) => {
+    calls.push(new URL(route.request().url()).search);
+    return route.fulfill({
+      json: {
+        period: { key: 'today', from: null, to: null, timeZone: 'Asia/Bangkok' },
+        completed: 1,
+        talk: { averageSeconds: 95, measuredCount: 1 },
+        byDisposition: [{ disposition: 'RESOLVED', count: 1 }],
+      },
+    });
+  });
+  await page.route('**/api/v1/workspace/agent/history?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            interactionId: '55555555-5555-4555-8555-555555555555',
+            channel: 'VOICE',
+            startedAt: '2026-12-13T02:00:00.000Z',
+            endedAt: '2026-12-13T02:01:35.000Z',
+            disposition: 'RESOLVED',
+            recordedAt: '2026-12-13T02:02:00.000Z',
+            recordedAtSource: 'SERVER_COMMIT',
+            legacy: false,
+          },
+        ],
+        nextCursor: null,
+      },
+    }),
+  );
+  return calls;
+}
+
+test('#1184 U4.2 v3: my history opens inside the Workspace, the live work stays mounted and the URL keeps no filters', async ({
+  page,
+}) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  const calls = await mockHistory(page);
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  const liveWork = page.getByRole('heading', { name: 'Agent Workspace', exact: true });
+  await expect(liveWork).toBeVisible();
+  const handle = await liveWork.elementHandle();
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+
+  const menuItem = workMenu(page).getByRole('link', {
+    name: thRegExp('common:navigation.apps.agentHistory'),
+  });
+  await expect(menuItem).not.toHaveAttribute('target', /.+/);
+  await menuItem.click();
+  await expect(page).toHaveURL(/\?authHarness=1&tenant=demo#\/work\/agent-history$/);
+  await expect(page.getByRole('heading', { name: th('history:title'), level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: th('history:summary.title') })).toBeVisible();
+  await expect(liveWork).toBeHidden();
+  // inside the shell the page has no landmark of its own
+  await expect(page.getByRole('main')).toHaveCount(1);
+
+  await page.getByRole('button', { name: th('history:summary.period.7d') }).click();
+  await expect.poll(() => calls.at(-1)).toContain('period=7d');
+  await expect(page).toHaveURL(/#\/work\/agent-history$/);
+
+  await workMenu(page)
+    .getByRole('link', { name: thRegExp('common:navigation.apps.agentWorkspace') })
+    .click();
+  await expect(page).toHaveURL(/#\/work$/);
+  await expect(liveWork).toBeVisible();
+  expect(await handle!.evaluate((element) => element.isConnected)).toBe(true);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+});
+
+test('#1184 U4.2 v3: during a call my history shows the way back to the call', async ({ page }) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await mockHistory(page);
+  await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: { voiceWrapupV1: 1 },
+        agent: {
+          id: 'agent-1000',
+          displayName: 'Somchai Jaidee',
+          extension: '1000',
+          state: 'BUSY',
+        },
+        interaction: {
+          id: '44444444-4444-4444-8444-444444444444',
+          state: 'ACTIVE',
+          direction: 'INBOUND',
+          voiceWrapupPolicy: 'VOICE_NOTE_V1',
+          version: '7',
+          caller: '1201',
+          callback: false,
+          queue: { id: 'queue-1', name: 'Customer care' },
+          offerExpiresAt: null,
+          answeredAt: new Date().toISOString(),
+          endedAt: null,
+        },
+      },
+    }),
+  );
+  await page.goto('/?authHarness=1&tenant=demo#/work/agent-history');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: th('history:title'), level: 1 })).toBeVisible();
+  const strip = page.getByRole('region', { name: th('workspace:shellV3.workInHand') });
+  await expect(strip).toBeVisible();
+  await strip.getByRole('button', { name: th('workspace:shellV3.backToWork') }).click();
+  await expect(page).toHaveURL(/#\/work$/);
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+});

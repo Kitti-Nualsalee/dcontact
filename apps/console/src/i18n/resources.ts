@@ -14,6 +14,8 @@ import voiceRoutingEn from './locales/en/voice-routing.json' with { type: 'json'
  */
 // subpath without CSS — resources can be imported in Node unit tests
 import { uiResources } from '@d-contact/ui-react/i18n';
+// #1184 U4: the history namespace belongs to the pages shared with the Workspace
+import { agentPagesResources } from '@d-contact/agent-pages/i18n';
 import commonEn from './locales/en/common.json' with { type: 'json' };
 import commonTh from './locales/th/common.json' with { type: 'json' };
 import journeysEn from './locales/en/journeys.json' with { type: 'json' };
@@ -27,8 +29,6 @@ import accountTh from './locales/th/account.json' with { type: 'json' };
 
 import homeEn from './locales/en/home.json' with { type: 'json' };
 import homeTh from './locales/th/home.json' with { type: 'json' };
-import historyEn from './locales/en/history.json' with { type: 'json' };
-import historyTh from './locales/th/history.json' with { type: 'json' };
 import customersEn from './locales/en/customers.json' with { type: 'json' };
 import customersTh from './locales/th/customers.json' with { type: 'json' };
 import customerTagsEn from './locales/en/customer-tags.json' with { type: 'json' };
@@ -75,7 +75,7 @@ export const resources = {
     voiceRouting: voiceRoutingTh,
     tenantPeople: tenantPeopleTh,
     home: homeTh,
-    history: historyTh,
+    ...agentPagesResources.th,
     customers: customersTh,
     customerTags: customerTagsTh,
     customerOverview: customerOverviewTh,
@@ -103,7 +103,7 @@ export const resources = {
     voiceRouting: voiceRoutingEn,
     tenantPeople: tenantPeopleEn,
     home: homeEn,
-    history: historyEn,
+    ...agentPagesResources.en,
     customers: customersEn,
     customerTags: customerTagsEn,
     customerOverview: customerOverviewEn,

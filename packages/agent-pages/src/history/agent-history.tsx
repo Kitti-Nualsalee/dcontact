@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
-import { Button, Table, TableHeader, Column, TableBody, Row, Cell } from '@d-contact/ui-react';
-import { useShellTokens } from '../shell/tokens.js';
+import {
+  Button,
+  Table,
+  TableHeader,
+  Column,
+  TableBody,
+  Row,
+  Cell,
+  useInShell,
+} from '@d-contact/ui-react';
 import {
   HistoryApiError,
   type AgentHistoryApi,
@@ -16,9 +24,9 @@ import {
   ChatTranscriptPanel,
   useChannelLabel,
   channelOf,
-} from '../chat-history/chat-history.js';
-import { closedByKey } from '../chat-history/transcript.js';
-import { useTranscript } from '../chat-history/use-transcript.js';
+} from './chat-history.js';
+import { closedByKey } from './transcript.js';
+import { useTranscript } from './use-transcript.js';
 import {
   SUMMARY_PERIODS,
   channelFrom,
@@ -34,11 +42,17 @@ import {
 } from './model.js';
 import './agent-history.css';
 
-interface Props {
+export interface AgentHistoryProps {
   api: AgentHistoryApi;
   identityKey: string;
   onSignIn?: () => void;
+  /**
+   * #1184 U4.2: keep the filters and the open item in the page's query (Console, default) — a host that
+   * routes by its own URL (the Workspace) keeps them in memory instead
+   */
+  syncUrl?: boolean;
 }
+type Props = AgentHistoryProps;
 
 type SummaryState =
   | { phase: 'loading'; summary?: HistorySummary }
@@ -64,7 +78,7 @@ export function AgentHistory(props: Props) {
   return <HistorySession key={props.identityKey} {...props} />;
 }
 
-function HistorySession({ api, onSignIn }: Props) {
+function HistorySession({ api, onSignIn, syncUrl = true }: Props) {
   const { t } = useTranslation('history');
   const channelName = useChannelLabel();
   // #1044 with web chat off the page looks exactly as before: no channel filter, column or wording
@@ -72,8 +86,9 @@ function HistorySession({ api, onSignIn }: Props) {
   const [offered, setOffered] = useState<HistoryChannel[]>([]);
   const ck = <K extends string>(key: K) => (channelsOn ? (`${key}Channels` as K) : key);
   const { locale } = useLocale();
-  const ready = useShellTokens();
-  const initial = new URL(window.location.href).searchParams;
+  // inside a shell the shell owns the <main> landmark
+  const Root = useInShell() ? 'div' : 'main';
+  const initial = syncUrl ? new URL(window.location.href).searchParams : new URLSearchParams();
   const [period, setPeriod] = useState<SummaryPeriod>(() => periodFrom(initial.get('period')));
   const [disposition, setDisposition] = useState<string | null | undefined>(() =>
     dispositionFrom(initial.get('disposition')),
@@ -189,10 +204,12 @@ function HistorySession({ api, onSignIn }: Props) {
   );
 
   function open(interactionId?: string) {
-    const url = new URL(window.location.href);
-    if (interactionId) url.searchParams.set('interaction', interactionId);
-    else url.searchParams.delete('interaction');
-    window.history.replaceState(null, '', url);
+    if (syncUrl) {
+      const url = new URL(window.location.href);
+      if (interactionId) url.searchParams.set('interaction', interactionId);
+      else url.searchParams.delete('interaction');
+      window.history.replaceState(null, '', url);
+    }
     setSelected(interactionId ?? null);
     setPageCursor(undefined);
   }
@@ -203,17 +220,17 @@ function HistorySession({ api, onSignIn }: Props) {
     change?: { channel: HistoryChannel | undefined },
   ) {
     const nextChannel = change ? change.channel : channel;
-    window.history.replaceState(
-      null,
-      '',
-      filterHref(window.location.href, nextPeriod, nextDisposition, nextChannel),
-    );
+    if (syncUrl)
+      window.history.replaceState(
+        null,
+        '',
+        filterHref(window.location.href, nextPeriod, nextDisposition, nextChannel),
+      );
     setPeriod(nextPeriod);
     setDisposition(nextDisposition);
     setChannel(nextChannel);
     setPageCursor(undefined);
   }
-  if (!ready) return null;
   const failure = summaryState.phase === 'error' ? summaryState.status : error;
   const errorKey =
     failure === 401
@@ -246,7 +263,7 @@ function HistorySession({ api, onSignIn }: Props) {
     ? dispositionCount(shownSummary.byDisposition, shownSummary.completed, disposition)
     : undefined;
   return (
-    <main className="ah-root">
+    <Root className="ah-root">
       <h1>{t('title')}</h1>
       <p>{t(ck('readOnly'))}</p>
       {selected ? (
@@ -501,6 +518,6 @@ function HistorySession({ api, onSignIn }: Props) {
           <p className="ah-note">{detail.note ?? t('noNote')}</p>
         </article>
       ) : null}
-    </main>
+    </Root>
   );
 }
