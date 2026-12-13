@@ -13,7 +13,12 @@ import { WorkspaceChatCallSlot } from './workspace-chat-call-slot.js';
 import { WorkspaceShellSlot, type WorkspaceWorkPage } from './workspace-shell-slots.js';
 import { LazySurface } from './lazy-surface.js';
 import { useNewBuild } from './app-version.js';
-import { SHIFT_PAGES, isShiftPage, type ShiftPageId } from '../shift-pages/shift-pages.js';
+import {
+  SHIFT_PAGES,
+  opensInShell,
+  type ShiftPageId,
+  type ShiftViewer,
+} from '../shift-pages/shift-pages.js';
 import { PhoneIncomingNotice } from '../phone/phone-incoming-notice.js';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
@@ -106,6 +111,8 @@ export interface WorkspaceShellProps {
   account?: { user: ShellUser; onSignOut: () => Promise<void> };
   /** #588: a call or wrap-up is pending → ask for confirmation before signing out */
   workInHand?: boolean;
+  /** #1184 U4: the signed-in person the shift's pages are for; without it they open in the management tab */
+  viewer?: ShiftViewer;
   children: ReactNode;
 }
 
@@ -116,6 +123,7 @@ export function WorkspaceShell({
   appId,
   account,
   workInHand = false,
+  viewer,
   children,
 }: WorkspaceShellProps) {
   const { t } = useTranslation();
@@ -201,6 +209,11 @@ export function WorkspaceShell({
       ),
   });
   // #1184 U4: a page of the shift (`#/work/agent-history`) shows over the live work, only when the menu offers it
+  const inShell = (id: string): id is ShiftPageId =>
+    Boolean(viewer) &&
+    opensInShell(id, viewer?.roles ?? []) &&
+    nav.status === 'ready' &&
+    nav.apps.some((app) => app.id === id);
   const shiftPage: ShiftPageId | undefined =
     nav.status === 'ready' &&
     nav.version === 'v3' &&
@@ -208,8 +221,8 @@ export function WorkspaceShell({
     !showChat &&
     !showPhone &&
     route.view === 'agent' &&
-    isShiftPage(route.page) &&
-    nav.apps.some((app) => app.id === route.page)
+    route.page !== undefined &&
+    inShell(route.page)
       ? route.page
       : undefined;
   const [shiftVisited, setShiftVisited] = useState<readonly ShiftPageId[]>([]);
@@ -289,13 +302,19 @@ export function WorkspaceShell({
           />
         </div>
       )}
-      {shiftVisited.map((id) => (
+      {(viewer ? shiftVisited : []).map((id) => (
         <div key={id} className="aw-shift-surface" hidden={shiftPage !== id}>
           <LazySurface
             load={SHIFT_PAGES[id]}
             workInHand={workInHand}
             managementHref={shiftPageHref(id)}
-            props={{ apiBaseUrl, accessToken, identityKey: tenantAlias ?? '' }}
+            props={{
+              apiBaseUrl,
+              accessToken,
+              viewer: viewer as ShiftViewer,
+              item: shiftPage === id ? route.item : undefined,
+              hasPage: inShell,
+            }}
           />
         </div>
       ))}
@@ -407,7 +426,7 @@ export function WorkspaceShell({
         sections: area.sections.map((section) => ({
           ...section,
           items: section.items.map((item) =>
-            isShiftPage(item.id)
+            inShell(item.id)
               ? { ...item, href: workPageHref(item.id), external: false, hostApp: undefined }
               : item,
           ),

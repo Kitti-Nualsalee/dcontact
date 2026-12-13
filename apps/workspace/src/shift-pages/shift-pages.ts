@@ -5,21 +5,44 @@ import type { ComponentType } from 'react';
  * the management tab. The id is the navigation app id, so the API still decides who sees the menu item, and the
  * page's own API checks every request. Each page loads its code when it is first opened.
  */
+export interface ShiftViewer {
+  /** remounts a page when the signed-in identity changes */
+  identityKey: string;
+  /** `dc_user_id`, to label "You" */
+  userId: string;
+  /** realm roles of the access token; they only pick a page, the API checks every request */
+  roles: readonly string[];
+}
+
 export interface ShiftPageProps {
   apiBaseUrl: string;
   accessToken: () => string | undefined;
-  /** remounts the page when the signed-in identity changes */
-  identityKey: string;
+  viewer: ShiftViewer;
+  /** one thing on the page from the route (`#/work/<page>/<item>`) */
+  item?: string;
+  /** whether another shift page is in this Workspace's menu, so a link can open it in place */
+  hasPage: (id: ShiftPageId) => boolean;
 }
 
 type Loader = () => Promise<{ default: ComponentType<ShiftPageProps> }>;
 
 export const SHIFT_PAGES = {
   'agent-history': () => import('./agent-history-page.js'),
+  'team-cases': () => import('./team-cases-page.js'),
 } as const satisfies Record<string, Loader>;
 
 export type ShiftPageId = keyof typeof SHIFT_PAGES;
 
 export function isShiftPage(id: string | undefined): id is ShiftPageId {
   return id !== undefined && Object.prototype.hasOwnProperty.call(SHIFT_PAGES, id);
+}
+
+/**
+ * a page this viewer reads in the Workspace; otherwise its menu item still opens the management tab.
+ * #1075: an Admin or Supervisor only reads one case from a link there (realm roles are composite, so they also hold `agent`)
+ */
+export function opensInShell(id: string, roles: readonly string[]): id is ShiftPageId {
+  if (!isShiftPage(id)) return false;
+  if (id === 'team-cases') return !roles.includes('admin') && !roles.includes('supervisor');
+  return true;
 }

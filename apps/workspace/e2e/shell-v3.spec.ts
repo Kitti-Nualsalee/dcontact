@@ -918,3 +918,147 @@ test('#1184 U4.2 v3: during a call my history shows the way back to the call', a
   await expect(page).toHaveURL(/#\/work$/);
   await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
 });
+
+const CASE_ID = '7a33ac96-d87d-4ca4-ab75-f27e40e943be';
+const LINKED_WORK = '7f3c0000-0000-4000-8000-00000000a91e';
+const CASE_SUBJECT = 'X200 unit is damaged, replacement requested';
+
+/** #1184 U4.3: the menu also offers the team's cases; one open case, linked to one of my calls */
+async function mockCases(page: Page) {
+  await mockHistory(page);
+  await page.route('**/api/v1/me/navigation', (route) => {
+    const body = navigation({ shellV2: false, shellV3: true });
+    for (const [id, labelKey, path] of [
+      ['agent-history', 'navigation.apps.agentHistory', '/?view=agent-history'],
+      ['team-cases', 'navigation.apps.teamCases', '/?view=team-cases'],
+    ])
+      body.apps.push({ id, groupId: 'live', labelKey, hostApp: 'console', path });
+    body.workspaceRail[0] = {
+      id: 'work',
+      labelKey: 'navigation.rail.work',
+      items: [{ appId: 'agent-workspace' }, { appId: 'agent-history' }, { appId: 'team-cases' }],
+    };
+    return route.fulfill({ status: 200, json: body });
+  });
+  const summary = {
+    id: CASE_ID,
+    subject: CASE_SUBJECT,
+    contactId: 'c1',
+    contactDisplayName: 'Napa Chanphen',
+    status: 'OPEN',
+    assigneeUserId: 'agent-one',
+    version: 1,
+    linkedWorkCount: 1,
+    createdAt: '2026-11-18T10:02:00.000Z',
+    updatedAt: '2026-11-19T02:15:00.000Z',
+  };
+  const people = { 'agent-one': 'Somying Jaidee' };
+  const results: string[] = [];
+  await page.route('**/api/v1/workspace/agent/interactions/*/wrapup-result', (route) => {
+    results.push(route.request().url());
+    return route.fulfill({
+      json: {
+        interactionId: LINKED_WORK,
+        disposition: 'RESOLVED',
+        note: null,
+        recordedAt: '2026-11-18T10:05:00.000Z',
+        recordedAtSource: 'SERVER_COMMIT',
+        legacy: false,
+      },
+    });
+  });
+  await page.route('**/api/v1/workspace/agent/cases**', (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace('/api/v1/workspace/agent/cases', '');
+    if (path === '')
+      return route.fulfill({
+        json: { items: [summary], nextCursor: null, people, teamName: 'Retail Support' },
+      });
+    if (path === '/team-agents')
+      return route.fulfill({
+        json: { items: [{ userId: 'agent-one', displayName: 'Somying Jaidee' }] },
+      });
+    if (path === `/${CASE_ID}`)
+      return route.fulfill({
+        json: {
+          case: {
+            ...summary,
+            teamId: 't1',
+            assigneeInTeam: true,
+            reopenCount: 0,
+            createdByUserId: 'agent-one',
+            sourceInteractionId: null,
+            resolvedAt: null,
+            closedAt: null,
+            activities: [
+              {
+                id: 'a2',
+                kind: 'LINKED',
+                occurredAt: '2026-11-18T10:02:00.000Z',
+                actorUserId: 'agent-one',
+                interactionId: LINKED_WORK,
+                interactionMine: true,
+                interactionChannel: 'VOICE',
+                interactionDirection: 'INBOUND',
+                body: null,
+                fromStatus: null,
+                toStatus: null,
+                assigneeUserId: null,
+              },
+            ],
+          },
+          people,
+          teamName: 'Retail Support',
+          customer: { displayName: 'Napa Chanphen', company: 'Siam Retail Co.' },
+        },
+      });
+    return route.fulfill({ status: 404 });
+  });
+  return results;
+}
+
+test('#1184 U4.3 v3: team cases open in the Workspace, a case has its own route and its history link stays in the tab', async ({
+  page,
+}) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  const results = await mockCases(page);
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Sign in fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+
+  await workMenu(page)
+    .getByRole('link', { name: thRegExp('common:navigation.apps.teamCases') })
+    .click();
+  await expect(page).toHaveURL(/#\/work\/team-cases$/);
+  await expect(page.getByRole('heading', { name: th('cases:title'), level: 1 })).toBeVisible();
+
+  await page.getByRole('link', { name: CASE_SUBJECT }).click();
+  await expect(page).toHaveURL(new RegExp(`#/work/team-cases/${CASE_ID}$`));
+  await expect(page.getByRole('heading', { name: CASE_SUBJECT, level: 1 })).toBeVisible();
+
+  await page.getByRole('link', { name: th('cases:timeline.openHistory') }).click();
+  await expect(page).toHaveURL(new RegExp(`#/work/agent-history/${LINKED_WORK}$`));
+  await expect(page.getByRole('heading', { name: th('history:title'), level: 1 })).toBeVisible();
+  await expect.poll(() => results.length).toBeGreaterThan(0);
+
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: CASE_SUBJECT, level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: th('cases:title'), level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+});
+
+test('#1184 U4.3 v3: a Supervisor still reads cases in the management tab', async ({ page }) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await mockCases(page);
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
+  await expect(
+    workMenu(page).getByRole('link', { name: thRegExp('common:navigation.apps.teamCases') }),
+  ).toHaveAttribute('target', /.+/);
+  await expect(
+    workMenu(page).getByRole('link', { name: thRegExp('common:navigation.apps.agentHistory') }),
+  ).not.toHaveAttribute('target', /.+/);
+});

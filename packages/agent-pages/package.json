@@ -16,7 +16,8 @@
       "types": "./dist/i18n.d.ts",
       "default": "./dist/i18n.js"
     },
-    "./history.css": "./dist/history/agent-history.css"
+    "./history.css": "./dist/history/agent-history.css",
+    "./cases.css": "./dist/cases/cases.css"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
