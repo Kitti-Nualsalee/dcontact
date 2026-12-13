@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useShellTokens } from '../shell/tokens.js';
+import { useInShell } from '@d-contact/ui-react';
 import type { CasesApi } from './api.js';
 import { CaseDetailView } from './case-detail.js';
 import { CaseList } from './case-list.js';
-import { casesHref, parseCasesRoute, type CaseFilterState, type CasesRoute } from './model.js';
+import type { CaseFilterState, CasesRoute } from './model.js';
+import { useCasesNavigation } from './navigation.js';
 import './cases.css';
 
 export interface CasesPageProps {
@@ -20,28 +21,25 @@ export function CasesPage(props: CasesPageProps) {
 }
 
 function CasesSession({ api, viewerUserId, onSignIn }: CasesPageProps) {
-  const ready = useShellTokens();
-  const [route, setRoute] = useState<CasesRoute>(() =>
-    parseCasesRoute(new URL(window.location.href)),
-  );
+  const { location } = useCasesNavigation();
+  // inside a shell the shell owns the <main> landmark
+  const Root = useInShell() ? 'div' : 'main';
+  const [route, setRoute] = useState<CasesRoute>(() => location.current());
   // opening a detail from the list (pushState) → the browser Back returns to the original filter; a deep link must walk the route itself
   const pushedFromList = useRef(false);
   const lastOpened = useRef<string | undefined>(undefined);
 
-  useEffect(() => {
-    const onPop = () => setRoute(parseCasesRoute(new URL(window.location.href)));
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  useEffect(() => location.subscribe(() => setRoute(location.current())), [location]);
 
   const routeRef = useRef(route);
   routeRef.current = route;
-  const go = useCallback((next: CasesRoute, mode: 'push' | 'replace') => {
-    const url = casesHref(new URL(window.location.href), next);
-    if (mode === 'push') window.history.pushState(null, '', url);
-    else window.history.replaceState(null, '', url);
-    setRoute(next);
-  }, []);
+  const go = useCallback(
+    (next: CasesRoute, mode: 'push' | 'replace') => {
+      location.go(next, mode);
+      setRoute(next);
+    },
+    [location],
+  );
 
   const changeFilter = useCallback(
     (filter: CaseFilterState) => go({ ...filter, caseId: null }, 'replace'),
@@ -66,9 +64,8 @@ function CasesSession({ api, viewerUserId, onSignIn }: CasesPageProps) {
     go({ ...routeRef.current, caseId: null }, 'push');
   }, [go]);
 
-  if (!ready) return null;
   return (
-    <main className="cs-root">
+    <Root className="cs-root">
       {route.caseId ? (
         <CaseDetailView
           key={route.caseId}
@@ -89,6 +86,6 @@ function CasesSession({ api, viewerUserId, onSignIn }: CasesPageProps) {
           onSignIn={onSignIn}
         />
       )}
-    </main>
+    </Root>
   );
 }

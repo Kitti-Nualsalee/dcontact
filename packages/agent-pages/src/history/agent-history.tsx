@@ -51,6 +51,8 @@ export interface AgentHistoryProps {
    * routes by its own URL (the Workspace) keeps them in memory instead
    */
   syncUrl?: boolean;
+  /** the work to open first when the host keeps the URL to itself (`syncUrl: false`) */
+  initialInteraction?: string;
 }
 type Props = AgentHistoryProps;
 
@@ -78,7 +80,7 @@ export function AgentHistory(props: Props) {
   return <HistorySession key={props.identityKey} {...props} />;
 }
 
-function HistorySession({ api, onSignIn, syncUrl = true }: Props) {
+function HistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: Props) {
   const { t } = useTranslation('history');
   const channelName = useChannelLabel();
   // #1044 with web chat off the page looks exactly as before: no channel filter, column or wording
@@ -99,7 +101,9 @@ function HistorySession({ api, onSignIn, syncUrl = true }: Props) {
   const [summaryState, setSummaryState] = useState<SummaryState>({ phase: 'loading' });
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [selected, setSelected] = useState(() => initial.get('interaction'));
+  const [selected, setSelected] = useState(() =>
+    syncUrl ? initial.get('interaction') : (initialInteraction ?? null),
+  );
   const [detail, setDetail] = useState<HistoryDetail>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<number>();

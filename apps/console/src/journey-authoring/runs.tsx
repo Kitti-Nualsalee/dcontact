@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import { Button, Cell, Column, Row, Table, TableBody, TableHeader } from '@d-contact/ui-react';
-import { casesHref } from '../cases/model.js';
+import { casesHref } from '@d-contact/agent-pages/model';
 import { useConsoleNavigation } from '../shell/console-navigation.js';
 import { JourneyAuthoringApiError, type JourneyAuthoringApi, type JourneyRun } from './api.js';
 import { errorMessage } from './model.js';

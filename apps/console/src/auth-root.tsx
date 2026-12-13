@@ -22,9 +22,16 @@ import { Button, shellUserFromClaims } from '@d-contact/ui-react';
 import { SessionLocaleProvider, useTranslation } from '@d-contact/i18n/react';
 import { appI18n } from './i18n/index.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
-import { AgentHistory, createAgentHistoryApi } from '@d-contact/agent-pages';
+import {
+  AgentHistory,
+  CasesNavigationProvider,
+  CasesPage,
+  createAgentHistoryApi,
+  createCasesApi,
+  createTeamCasesApi,
+  queryCasesNavigation,
+} from '@d-contact/agent-pages';
 import { useShellTokens } from './shell/tokens.js';
-import { CasesPage } from './cases/cases-page.js';
 import { OversightCasePage } from './cases/oversight-page.js';
 import { createTeamRecordingsApi } from './team-recordings/api.js';
 import { TeamRecordings } from './team-recordings/team-recordings.js';
@@ -41,7 +48,6 @@ import { WfmTimeOffPage } from './wfm/wfm-time-off.js';
 import { WfmAdherencePage } from './wfm/wfm-adherence.js';
 import { createOutboundApi } from './outbound/api.js';
 import { OutboundPreviewPage } from './outbound/outbound-preview.js';
-import { createCasesApi, createTeamCasesApi } from './cases/api.js';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createChatSettingsApi } from './customer-channels/api.js';
 import { CustomerChannelsPage } from './customer-channels/customer-channels-page.js';
@@ -51,7 +57,11 @@ import { AccountPage, AccountPolicyPage } from './account/account.js';
 import { createTeamScopeApi } from './team-scopes/api.js';
 import { ConsoleHome } from './home/home.js';
 import { ConsoleShell } from './shell/console-shell.js';
-import { ConsoleNavigationProvider, useConsoleRouter } from './shell/console-navigation.js';
+import {
+  ConsoleNavigationProvider,
+  useConsoleNavigation,
+  useConsoleRouter,
+} from './shell/console-navigation.js';
 import { ConsoleApp } from './console-app.js';
 import { createConsoleApi } from './console-api.js';
 import { GovernancePage } from './governance-page.js';
@@ -492,6 +502,13 @@ function TokensReady({ children }: { children: ReactNode }) {
   return useShellTokens() ? children : null;
 }
 
+/** #1184 U4.3: in the Console the cases page keeps its route in the query and opens my history in place */
+function ConsoleCasesNavigation({ children }: { children: ReactNode }) {
+  const navigate = useConsoleNavigation();
+  const value = useMemo(() => queryCasesNavigation(navigate), [navigate]);
+  return <CasesNavigationProvider value={value}>{children}</CasesNavigationProvider>;
+}
+
 export function CasesSurface({
   apiBaseUrl,
   tenantAlias,
@@ -553,21 +570,25 @@ export function CasesSurface({
       tenantAlias={tenantAlias}
       appId="team-cases"
     >
-      {oversight ? (
-        <OversightCasePage
-          key={identityKey}
-          api={api}
-          viewerUserId={profile.dc_user_id as string}
-          onSignIn={() => void signInFromCurrentPage(auth)}
-        />
-      ) : (
-        <CasesPage
-          api={api}
-          identityKey={identityKey}
-          viewerUserId={profile.dc_user_id as string}
-          onSignIn={() => void signInFromCurrentPage(auth)}
-        />
-      )}
+      <ConsoleCasesNavigation>
+        {oversight ? (
+          <OversightCasePage
+            key={identityKey}
+            api={api}
+            viewerUserId={profile.dc_user_id as string}
+            onSignIn={() => void signInFromCurrentPage(auth)}
+          />
+        ) : (
+          <TokensReady>
+            <CasesPage
+              api={api}
+              identityKey={identityKey}
+              viewerUserId={profile.dc_user_id as string}
+              onSignIn={() => void signInFromCurrentPage(auth)}
+            />
+          </TokensReady>
+        )}
+      </ConsoleCasesNavigation>
     </ConsoleShell>
   );
 }
