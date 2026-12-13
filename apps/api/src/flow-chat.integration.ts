@@ -397,3 +397,14 @@ test('another tenant sees no flow run, and the application role cannot change au
     ),
   );
 });
+
+test('a web chat is not handed to a queue nobody answers: the flow takes its failed exit', async () => {
+  const f = await fixture({ open: true, agentOnline: false });
+  await f.visitor.send('hi');
+  await f.visitor.send('Billing', 'billing');
+  const state = await f.visitor.state();
+  assert.equal(state.status, 'ENDED');
+  assert.equal(state.endReason, 'FLOW_ENDED');
+  assert.equal(state.messages.filter((m) => m.bot).at(-1)?.text, 'We are closed');
+  assert.equal((await f.interaction()).queueId, null);
+});

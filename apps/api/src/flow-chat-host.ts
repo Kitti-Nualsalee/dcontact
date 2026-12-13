@@ -32,7 +32,13 @@ import {
   type QueueStatusSnapshot,
   type WeeklyWindow,
 } from '@d-contact/flow-engine';
-import { completeChatInFlow, routeChatFromFlow, webchatQueueStatus } from '@d-contact/router';
+import {
+  completeChatInFlow,
+  isWebchatQueueStaffed,
+  routeChatFromFlow,
+  WEBCHAT_MAX_WAITING,
+  webchatQueueStatus,
+} from '@d-contact/router';
 import type { FlowEntryKind } from './flow-authoring.js';
 
 type Tx = Prisma.TransactionClient;
@@ -278,13 +284,34 @@ export class FlowChatHost {
     return { now, businessHours, queueStatus };
   }
 
-  private async usableQueue(tx: Tx, tenantId: string, queueId: string | undefined) {
+  /**
+   * A queue the flow may hand the chat to: active and, for web chat, with an Agent signed in and room to
+   * wait — the checks a chat without a flow meets when it opens. A web visitor is never left waiting in a
+   * queue nobody answers; the flow takes its `failed` exit instead. A LINE customer waits anyway, as today.
+   */
+  private async usableQueue(
+    tx: Tx,
+    tenantId: string,
+    queueId: string | undefined,
+    channel: string,
+  ) {
     if (!queueId) return null;
     const queue = await tx.queue.findFirst({
       where: { tenantId, id: queueId, isActive: true },
       select: { id: true },
     });
-    return queue?.id ?? null;
+    if (!queue) return null;
+    if (channel !== 'WEBCHAT') return queue.id;
+    if (!(await isWebchatQueueStaffed(tx, tenantId, queue.id))) return null;
+    const waiting = await tx.interaction.count({
+      where: {
+        tenantId,
+        channel: 'WEBCHAT',
+        queueId: queue.id,
+        state: { in: ['QUEUED', 'ASSIGNED'] },
+      },
+    });
+    return waiting < WEBCHAT_MAX_WAITING ? queue.id : null;
   }
 
   /** Carries out the effects in order, then stores the run. */
@@ -332,8 +359,8 @@ export class FlowChatHost {
         });
       } else if (effect.type === 'enqueue') {
         const queueId =
-          (await this.usableQueue(tx, tenantId, effect.queueId)) ??
-          (await this.usableQueue(tx, tenantId, effect.fallbackQueueId));
+          (await this.usableQueue(tx, tenantId, effect.queueId, interaction.channel)) ??
+          (await this.usableQueue(tx, tenantId, effect.fallbackQueueId, interaction.channel));
         const routed =
           queueId !== null &&
           (await routeChatFromFlow(tx, {

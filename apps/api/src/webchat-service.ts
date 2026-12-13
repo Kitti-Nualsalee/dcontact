@@ -11,6 +11,7 @@ import {
   offerQueuedWebchat,
   releaseWebchatOffer,
   webchatIdleDeadline,
+  WEBCHAT_MAX_WAITING,
   type WebchatEndReason,
 } from '@d-contact/router';
 import { findActiveAgent } from './active-agent.js';
@@ -50,8 +51,7 @@ export const LINE_OTHER_CONTENT_TYPE = 'application/vnd.dcontact.line-message';
 /** a waiting visitor whose page stopped asking for this long has left */
 export const WEBCHAT_VISITOR_GONE_MS = 120_000;
 export const WEBCHAT_MAX_MESSAGES = 500;
-/** chats of one widget that may wait for an Agent at once */
-export const WEBCHAT_MAX_WAITING = 200;
+export { WEBCHAT_MAX_WAITING };
 const SEEN_REFRESH_MS = 10_000;
 
 export type WebchatSystemEvent = 'AGENT_JOINED' | WebchatEndReason;

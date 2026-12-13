@@ -40,6 +40,9 @@ export type WebchatEndReason =
   | 'CUSTOMER_LEFT'
   // #1201 the flow finished the work itself (END node); no Agent was involved
   | 'FLOW_ENDED';
+/** chats of one queue that may wait for an Agent at once on web chat (a LINE queue has no cap) */
+export const WEBCHAT_MAX_WAITING = 200;
+
 export type WebchatAgentState = 'RESERVED' | 'BUSY' | 'ACW';
 
 const OPEN_STATES = Prisma.sql`('ASSIGNED','ACTIVE','WRAPUP')`;
