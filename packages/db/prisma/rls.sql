@@ -117,7 +117,9 @@ BEGIN
     -- #1129: outside-number dialing per tenant (platform operator writes)
     'tenant_outbound_voice_settings', 'tenant_outbound_voice_setting_audit_events',
     -- #1201: flows, their versions, runs and audit (ADR-042)
-    'flows', 'flow_versions', 'flow_runs', 'flow_audit_events'
+    'flows', 'flow_versions', 'flow_runs', 'flow_audit_events',
+    -- #1214: closures of business hours and the audit of schedules and closures
+    'business_closure_sets', 'business_closures', 'business_hours_audit_events'
   ]
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
@@ -175,6 +177,8 @@ REVOKE DELETE ON interaction_outcome_outbox FROM dcontact_app;
 -- run only after its retention (restrictive policies in the migration)
 REVOKE DELETE ON flows FROM dcontact_app;
 REVOKE UPDATE, DELETE ON flow_audit_events FROM dcontact_app;
+-- #1214: the audit of business hours is append-only
+REVOKE UPDATE, DELETE ON business_hours_audit_events FROM dcontact_app;
 -- E1.9 (#483): a lease is released only by UPDATE, never deleted; audit is append-only
 REVOKE DELETE ON agent_work_session_leases FROM dcontact_app;
 REVOKE DELETE ON agent_sip_credentials FROM dcontact_app;

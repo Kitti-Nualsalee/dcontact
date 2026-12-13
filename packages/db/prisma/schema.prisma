@@ -6863,20 +6863,82 @@ model TenantUiFlagAuditEvent {
 
 /// business hours of a tenant — the baseline is DRAFT until the Tenant Admin reviews/activates it
 model BusinessHours {
-  id        String              @id @db.Uuid
-  tenantId  String              @map("tenant_id") @db.Uuid
-  name      String
-  timezone  String
-  weekly    Json
-  status    BusinessHoursStatus @default(DRAFT)
-  createdAt DateTime            @default(now()) @map("created_at")
-  updatedAt DateTime            @updatedAt @map("updated_at")
+  id           String              @id @db.Uuid
+  tenantId     String              @map("tenant_id") @db.Uuid
+  name         String
+  timezone     String
+  weekly       Json
+  status       BusinessHoursStatus @default(DRAFT)
+  /// #1214: the closures this schedule observes; NULL = none
+  closureSetId String?             @map("closure_set_id") @db.Uuid
+  createdAt    DateTime            @default(now()) @map("created_at")
+  updatedAt    DateTime            @updatedAt @map("updated_at")
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  closureSet BusinessClosureSet? @relation(fields: [tenantId, closureSetId], references: [tenantId, id], onDelete: Restrict)
 
   @@unique([tenantId, name])
   @@unique([tenantId, id])
+  @@index([tenantId, closureSetId], map: "business_hours_closure_set_idx")
   @@map("business_hours")
+}
+
+/// #1214: a named list of closures (public holidays, a company event) that schedules share
+model BusinessClosureSet {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  id        String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  closures  BusinessClosure[]
+  schedules BusinessHours[]
+
+  @@id([tenantId, id])
+  @@map("business_closure_sets")
+}
+
+/// #1214: one closure, in the local time of the schedule that reads it. Without times it closes whole
+/// business days (`startDate`..`endDate`); with times it closes that local interval.
+model BusinessClosure {
+  tenantId     String   @map("tenant_id") @db.Uuid
+  id           String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  setId        String   @map("set_id") @db.Uuid
+  name         String
+  startDate    DateTime @map("start_date") @db.Date
+  endDate      DateTime @map("end_date") @db.Date
+  /// HH:mm; NULL together with `endTime` = whole days
+  startTime    String?  @map("start_time")
+  /// HH:mm or 24:00
+  endTime      String?  @map("end_time")
+  recursYearly Boolean  @default(false) @map("recurs_yearly")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  set BusinessClosureSet @relation(fields: [tenantId, setId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, id])
+  @@index([tenantId, setId, startDate], map: "business_closures_set_idx")
+  @@map("business_closures")
+}
+
+/// #1214: every change to a schedule or a closure set, append-only
+model BusinessHoursAuditEvent {
+  tenantId      String   @map("tenant_id") @db.Uuid
+  id            String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorUserId   String   @map("actor_user_id") @db.Uuid
+  /// SCHEDULE_CREATED | SCHEDULE_UPDATED | SCHEDULE_DELETED | CLOSURE_SET_CREATED | CLOSURE_SET_UPDATED | CLOSURE_SET_DELETED
+  action        String
+  /// SCHEDULE | CLOSURE_SET
+  targetType    String   @map("target_type")
+  targetId      String   @map("target_id") @db.Uuid
+  before        Json?
+  after         Json?
+  correlationId String   @map("correlation_id")
+  occurredAt    DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  @@id([tenantId, id])
+  @@index([tenantId, occurredAt(sort: Desc)], map: "business_hours_audit_events_tenant_idx")
+  @@map("business_hours_audit_events")
 }
 
 /// E1.9 (#483): work-session lease — a single work intake point per agent per tenant across every surface

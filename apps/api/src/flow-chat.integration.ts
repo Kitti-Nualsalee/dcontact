@@ -127,7 +127,7 @@ function supportFlow(ids: { support: string; billing: string; schedule: string }
   };
 }
 
-async function fixture(options: { open: boolean; agentOnline?: boolean }) {
+async function fixture(options: { open: boolean; agentOnline?: boolean; closedToday?: boolean }) {
   const tenantId = randomUUID();
   const teamId = randomUUID();
   const defaultQueue = randomUUID();
@@ -162,6 +162,15 @@ async function fixture(options: { open: boolean; agentOnline?: boolean }) {
         : [],
     },
   });
+  if (options.closedToday) {
+    // #1214: the schedule observes a closure set whose closure covers today
+    const day = (offset: number) => new Date(Date.now() + offset * 86_400_000);
+    const set = await owner.businessClosureSet.create({ data: { tenantId, name: 'Closures' } });
+    await owner.businessClosure.create({
+      data: { tenantId, setId: set.id, name: 'Event', startDate: day(-2), endDate: day(2) },
+    });
+    await owner.businessHours.update({ where: { id: schedule }, data: { closureSetId: set.id } });
+  }
   const admin = await user(tenantId, null, 'ADMIN');
   const agent = await user(tenantId, teamId, 'AGENT', options.agentOnline ?? true);
   const saved = await saveWebchatWidget(
@@ -279,6 +288,17 @@ test('in hours: the flow greets, asks, and hands the chat to the queue the custo
   // the round offers it to the Agent now that it has a queue
   await f.service.tick(f.tenantId);
   assert.equal((await f.service.agentChats(f.agent)).chats.length, 1);
+});
+
+test('a closure closes a schedule that is otherwise open (#1214)', async () => {
+  const f = await fixture({ open: true, closedToday: true });
+  await f.visitor.send('hi');
+  const state = await f.visitor.state();
+  assert.equal(state.status, 'ENDED');
+  assert.deepEqual(
+    state.messages.filter((m) => m.bot).map((m) => m.text),
+    ['We are closed'],
+  );
 });
 
 test('out of hours: the flow answers with no Agent online and finishes the chat itself', async () => {
