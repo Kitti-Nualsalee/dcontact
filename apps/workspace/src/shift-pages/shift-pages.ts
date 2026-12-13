@@ -20,6 +20,8 @@ export interface ShiftPageProps {
   viewer: ShiftViewer;
   /** one thing on the page from the route (`#/work/<page>/<item>`) */
   item?: string;
+  /** #1185 U5: whether the page is on screen — a page left stays mounted but hidden */
+  active: boolean;
   /** whether another shift page is in this Workspace's menu, so a link can open it in place */
   hasPage: (id: ShiftPageId) => boolean;
 }

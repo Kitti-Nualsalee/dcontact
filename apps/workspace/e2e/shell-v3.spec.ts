@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { th } from './catalog';
 import { thRegExp } from './locale-match';
 import { bothLocales } from './locale-match';
@@ -1219,8 +1219,9 @@ test('#1185 U5.1 v3: a Supervisor listens to the team recordings in the Workspac
               interactionId: RECORDING,
               status: 'READY',
               startedAt: '2026-12-12T03:00:00.000Z',
-              endedAt: '2026-12-12T03:00:04.000Z',
-              durationSec: 4,
+              endedAt: '2026-12-12T03:10:00.000Z',
+              // long enough to still be playing when the page is left
+              durationSec: 600,
               channelLayout: 'STEREO',
               queueName: 'Support',
               agentName: 'Somying Jaidee',
@@ -1241,7 +1242,7 @@ test('#1185 U5.1 v3: a Supervisor listens to the team recordings in the Workspac
             sampleRate: 8000,
             channels: 1,
             bitsPerSample: 16,
-            totalFrames: 32000,
+            totalFrames: 4_800_000,
             maxChunkFrames: 16000,
           },
         },
@@ -1266,6 +1267,10 @@ test('#1185 U5.1 v3: a Supervisor listens to the team recordings in the Workspac
   await expect(page).toHaveURL(/view=supervisor#\/team\/team-recordings$/);
   await expect(page.getByRole('heading', { name: th('recordings:title'), level: 1 })).toBeVisible();
   await expect(liveTeam).toBeHidden();
+  await expectOnShellMargin(
+    page,
+    page.getByRole('heading', { name: th('recordings:title'), level: 1 }),
+  );
   await expect(page.getByRole('main')).toHaveCount(1);
   await expect(
     teamMenu(page).getByRole('link', { name: thRegExp('common:navigation.apps.teamRecordings') }),
@@ -1279,9 +1284,21 @@ test('#1185 U5.1 v3: a Supervisor listens to the team recordings in the Workspac
   await player.getByRole('button', { name: th('recordings:player.play'), exact: true }).click();
   await expect.poll(() => chunks.length).toBeGreaterThan(0);
 
+  await expect(
+    player.getByRole('button', { name: th('recordings:player.pause'), exact: true }),
+  ).toBeVisible();
+
   await page.goBack();
   await expect(page).toHaveURL(/#\/team\/live$/);
   await expect(liveTeam).toBeVisible();
+  // the hidden page stops talking: its player is back on "play"
+  await expect(
+    page.getByRole('region', { name: /Somying Jaidee/, includeHidden: true }).getByRole('button', {
+      name: th('recordings:player.play'),
+      exact: true,
+      includeHidden: true,
+    }),
+  ).toHaveCount(1);
   expect(await handle!.evaluate((element) => element.isConnected)).toBe(true);
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
 });
@@ -1331,6 +1348,8 @@ test('#1185 U5.2 v3: the team history opens under the team button and keeps its 
       });
     if (path === 'items')
       return route.fulfill({ json: { teamId: team.id, items: [row], nextCursor: null } });
+    if (path === `items/${row.interactionId}`)
+      return route.fulfill({ json: { ...row, note: 'Call back tomorrow morning' } });
     return route.fulfill({ status: 404, json: { code: 'RESOURCE_NOT_FOUND' } });
   });
   await page.goto('/?authHarness=1&tenant=demo&view=supervisor#/team/live');
@@ -1350,6 +1369,18 @@ test('#1185 U5.2 v3: the team history opens under the team button and keeps its 
   await expect(page.getByRole('main')).toHaveCount(1);
   // the Console keeps period and team in its query; inside the Workspace the route stays the page's own
   await expect(page).not.toHaveURL(/[?&](period|team|agent|interaction)=/);
+
+  // a link to one piece of work (`#/team/team-history/<interaction>`) opens it in place
+  await page.evaluate((id) => {
+    window.location.hash = `#/team/team-history/${id}`;
+  }, row.interactionId);
+  await expect(page.getByText('Call back tomorrow morning')).toBeVisible();
+
+  // a team page never opens under my work, even with the Supervisor view in the query
+  await page.evaluate(() => {
+    window.location.hash = '#/work/team-history';
+  });
+  await expect(page.getByRole('heading', { name: th('teamHistory:title'), level: 1 })).toBeHidden();
 });
 
 test('#1185 U5.3 v3: the team call evaluations open under the team button', async ({ page }) => {
@@ -1401,6 +1432,17 @@ test('#1185 U5.3 v3: the team call evaluations open under the team button', asyn
   await expect(page.getByRole('main')).toHaveCount(1);
 });
 
+/** #1185 U5: a shared page sits on the shell's own margin, so its title starts where the content area does */
+async function expectOnShellMargin(page: Page, heading: Locator) {
+  const main = page.getByRole('main');
+  const [mainBox, headingBox, paddingLeft] = await Promise.all([
+    main.boundingBox(),
+    heading.boundingBox(),
+    main.evaluate((element) => parseFloat(getComputedStyle(element).paddingLeft)),
+  ]);
+  expect(Math.round(headingBox!.x)).toBe(Math.round(mainBox!.x + paddingLeft));
+}
+
 test('#1185 U5.4–5.5 v3: leave requests and adherence open under the team button', async ({
   page,
 }) => {
@@ -1428,6 +1470,10 @@ test('#1185 U5.4–5.5 v3: leave requests and adherence open under the team butt
     page.getByRole('heading', { name: th('wfm:timeOff.title'), level: 1 }),
   ).toBeVisible();
   await expect(page.getByText(th('wfm:timeOff.emptyPending'))).toBeVisible();
+  await expectOnShellMargin(
+    page,
+    page.getByRole('heading', { name: th('wfm:timeOff.title'), level: 1 }),
+  );
   await expect(liveTeam).toBeHidden();
 
   await teamMenu(page)
@@ -1475,5 +1521,9 @@ test('#1185 U5.6 v3: the preview campaigns open under the team button', async ({
   await expect(page).toHaveURL(/view=supervisor#\/team\/outbound-preview$/);
   await expect(page.getByRole('heading', { name: th('outbound:title'), level: 1 })).toBeVisible();
   await expect(page.getByText(th('outbound:empty'))).toBeVisible();
+  await expectOnShellMargin(
+    page,
+    page.getByRole('heading', { name: th('outbound:title'), level: 1 }),
+  );
   await expect(page.getByRole('main')).toHaveCount(1);
 });
