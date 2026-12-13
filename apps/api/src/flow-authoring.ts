@@ -21,6 +21,7 @@ import {
   type FlowFamily,
 } from '@d-contact/flow-engine';
 import { FlowError, flowUuid } from './flow-errors.js';
+import { runDetail, runList, runSummary } from './flow-runs.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -419,6 +420,29 @@ export class FlowAuthoring {
           ? await diagnose(tx, actor.tenantId, row.document)
           : { diagnostics: [] as FlowDiagnostic[] };
       return { ...versionView(row), document: row.document, diagnostics };
+    });
+  }
+
+  /** What the flow did with real work: counts for the period and per step (Admin and Supervisor). */
+  async runSummary(actor: FlowActor, flowValue: string, query: Record<string, unknown>) {
+    return this.tenant(actor.tenantId, async (tx) => {
+      await roleOf(tx, actor);
+      return runSummary(tx, actor.tenantId, flowValue, query);
+    });
+  }
+
+  async runs(actor: FlowActor, flowValue: string, query: Record<string, unknown>) {
+    return this.tenant(actor.tenantId, async (tx) => {
+      await roleOf(tx, actor);
+      return runList(tx, actor.tenantId, flowValue, query);
+    });
+  }
+
+  /** One run with its path; what the customer typed only for an Admin. */
+  async run(actor: FlowActor, flowValue: string, runValue: string) {
+    return this.tenant(actor.tenantId, async (tx) => {
+      const role = await roleOf(tx, actor);
+      return runDetail(tx, actor.tenantId, flowValue, runValue, role === 'ADMIN');
     });
   }
 

@@ -28,7 +28,7 @@ after(async () => {
 async function user(
   tenantId: string,
   teamId: string | null,
-  role: 'AGENT' | 'ADMIN',
+  role: 'AGENT' | 'ADMIN' | 'SUPERVISOR',
   online = true,
 ) {
   const id = randomUUID();
@@ -345,6 +345,13 @@ test("flows switched off: a chat left in a flow goes to the entry point's own qu
   assert.equal(run.status, 'FAILED');
   assert.equal(run.wakeAt, null);
   assert.equal((released.metadata as { flow: { failed: string } }).flow.failed, 'FLOWS_OFF');
+  // the results show where it stood and why
+  const summary = await f.authoring.runSummary(f.admin, f.flowId, {});
+  assert.deepEqual(summary.stoppedAt, [{ nodeId: 'ask', outcome: 'FAILED', runs: 1 }]);
+  assert.ok(summary.steps.some((step) => step.nodeId === 'ask'));
+  const [item] = (await f.authoring.runs(f.admin, f.flowId, {})).items;
+  assert.equal(item!.failureReason, 'FLOWS_OFF');
+  assert.equal(item!.nodeId, 'ask');
 });
 
 test('a run keeps the version it started with when a new one is published', async () => {
@@ -407,4 +414,101 @@ test('a web chat is not handed to a queue nobody answers: the flow takes its fai
   assert.equal(state.endReason, 'FLOW_ENDED');
   assert.equal(state.messages.filter((m) => m.bot).at(-1)?.text, 'We are closed');
   assert.equal((await f.interaction()).queueId, null);
+});
+
+test('run results: the summary counts outcomes and exits per step; only an Admin sees answers', async () => {
+  const f = await fixture({ open: true });
+  await f.visitor.send('hi');
+  await f.visitor.send('Billing', 'billing');
+  const other = await f.service.startSession(f.tenantId, f.widgetId, {
+    origin: 'https://shop.test',
+    locale: 'en',
+  });
+  await f.service.visitorSend(f.tenantId, other.sessionId, other.token, {
+    clientMessageId: randomUUID(),
+    text: 'hi',
+  });
+  await f.service.settled();
+  await f.service.visitorEnd(f.tenantId, other.sessionId, other.token);
+
+  const summary = await f.authoring.runSummary(f.admin, f.flowId, {});
+  assert.equal(summary.days, 7);
+  assert.equal(summary.total, 2);
+  assert.equal(summary.inProgress, 0);
+  assert.deepEqual(summary.outcomes, { QUEUED: 1, ENDED: 0, ABANDONED: 1, FAILED: 0 });
+  const ask = summary.steps.find((s) => s.nodeId === 'ask');
+  assert.equal(ask?.runs, 2);
+  assert.equal(ask?.ports.billing, 1);
+  assert.equal(summary.steps.find((s) => s.nodeId === 'hours')?.ports.open, 2);
+  assert.deepEqual(summary.stoppedAt, [{ nodeId: 'ask', outcome: 'ABANDONED', runs: 1 }]);
+
+  const page = await f.authoring.runs(f.admin, f.flowId, {});
+  assert.equal(page.items.length, 2);
+  assert.equal(page.nextCursor, null);
+  assert.deepEqual(
+    page.items.map((item) => item.outcome),
+    ['ABANDONED', 'QUEUED'],
+  );
+  assert.equal(page.items[0]!.nodeId, 'ask');
+  assert.equal(page.items[1]!.version, 1);
+  const queued = await f.authoring.runs(f.admin, f.flowId, { outcome: 'QUEUED' });
+  assert.deepEqual(
+    queued.items.map((item) => item.id),
+    [page.items[1]!.id],
+  );
+
+  const handed = page.items[1]!;
+  const forAdmin = await f.authoring.run(f.admin, f.flowId, handed.id);
+  assert.ok(forAdmin.trace.some((entry) => entry.nodeId === 'ask' && entry.port === 'billing'));
+  assert.ok(forAdmin.trace.some((entry) => entry.value !== undefined));
+  assert.equal(forAdmin.valuesHidden, false);
+  const supervisor = await user(f.tenantId, null, 'SUPERVISOR');
+  const forSupervisor = await f.authoring.run(supervisor, f.flowId, handed.id);
+  assert.equal(forSupervisor.trace.length, forAdmin.trace.length);
+  assert.ok(forSupervisor.trace.every((entry) => entry.value === undefined));
+  assert.equal(forSupervisor.valuesHidden, true);
+  // a field the trace gains later does not reach a Supervisor until it is allowed
+  await owner.$executeRaw`
+    UPDATE flow_runs SET state = jsonb_set(state, '{trace,0,botText}', '"said something"')
+    WHERE tenant_id = ${f.tenantId}::uuid AND id = ${handed.id}::uuid`;
+  const later = await f.authoring.run(supervisor, f.flowId, handed.id);
+  assert.ok(later.trace.every((entry) => !('botText' in entry)));
+  // a Supervisor reads the summary too
+  assert.equal((await f.authoring.runSummary(supervisor, f.flowId, { days: '1' })).total, 2);
+
+  await assert.rejects(f.authoring.runSummary(f.admin, f.flowId, { days: '31' }), {
+    code: 'VALIDATION_FAILED',
+  });
+  await assert.rejects(f.authoring.runs(f.admin, f.flowId, { outcome: 'LOST' }), {
+    code: 'VALIDATION_FAILED',
+  });
+  // keyset pages: after the newest run comes the older one
+  const next = await f.authoring.runs(f.admin, f.flowId, {
+    cursor: `${page.items[0]!.startedAt}_${page.items[0]!.id}`,
+  });
+  assert.deepEqual(
+    next.items.map((item) => item.id),
+    [handed.id],
+  );
+  for (const cursor of ['nope', '+010000-01-01T00:00:00.000Z_x', `2026-12-13_${handed.id}_x`])
+    await assert.rejects(f.authoring.runs(f.admin, f.flowId, { cursor }), {
+      code: 'VALIDATION_FAILED',
+    });
+  assert.equal(
+    (await f.authoring.runs(f.admin, f.flowId, { outcome: 'IN_PROGRESS' })).items.length,
+    0,
+  );
+  const live = (await f.authoring.detail(f.admin, f.flowId)).versions[0]!;
+  assert.equal((await f.authoring.runSummary(f.admin, f.flowId, { versionId: live.id })).total, 2);
+  const agent = await user(f.tenantId, null, 'AGENT');
+  await assert.rejects(f.authoring.runs(agent, f.flowId, {}), { code: 'FORBIDDEN' });
+  // another tenant does not find the flow or the run
+  const b = await fixture({ open: true });
+  const otherVersion = (await b.authoring.detail(b.admin, b.flowId)).versions[0]!;
+  await assert.rejects(f.authoring.runs(f.admin, f.flowId, { versionId: otherVersion.id }), {
+    code: 'NOT_FOUND',
+  });
+  await assert.rejects(f.authoring.runs(b.admin, f.flowId, {}), { code: 'NOT_FOUND' });
+  await assert.rejects(f.authoring.run(b.admin, f.flowId, handed.id), { code: 'NOT_FOUND' });
+  await assert.rejects(f.authoring.runSummary(b.admin, f.flowId, {}), { code: 'NOT_FOUND' });
 });

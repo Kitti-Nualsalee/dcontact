@@ -15,6 +15,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   Req,
 } from '@nestjs/common';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
@@ -68,6 +69,36 @@ export class FlowsController {
   @Header('Cache-Control', 'no-store')
   detail(@Req() request: AuthenticatedGatewayRequest, @Param('flowId') flowId: string) {
     return flowMapped(() => this.flows.detail(actorOf(request), flowId));
+  }
+
+  @Get(':flowId/runs/summary')
+  @Header('Cache-Control', 'no-store')
+  runSummary(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('flowId') flowId: string,
+    @Query() query: Record<string, unknown>,
+  ) {
+    return flowMapped(() => this.flows.runSummary(actorOf(request), flowId, query));
+  }
+
+  @Get(':flowId/runs')
+  @Header('Cache-Control', 'no-store')
+  runs(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('flowId') flowId: string,
+    @Query() query: Record<string, unknown>,
+  ) {
+    return flowMapped(() => this.flows.runs(actorOf(request), flowId, query));
+  }
+
+  @Get(':flowId/runs/:runId')
+  @Header('Cache-Control', 'no-store')
+  run(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('flowId') flowId: string,
+    @Param('runId') runId: string,
+  ) {
+    return flowMapped(() => this.flows.run(actorOf(request), flowId, runId));
   }
 
   @Patch(':flowId')

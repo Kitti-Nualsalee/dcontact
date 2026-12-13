@@ -9,6 +9,7 @@ import type {
   FlowDiagnostic,
   FlowDocumentV1,
   FlowFamily,
+  FlowTraceEntry,
   WeeklyWindow,
 } from '@d-contact/flow-engine';
 
@@ -67,6 +68,46 @@ export interface BusinessHoursSchedule {
   usedBy: { id: string; name: string }[];
 }
 
+export type FlowRunOutcome = 'QUEUED' | 'ENDED' | 'ABANDONED' | 'FAILED';
+
+export interface FlowRunQuery {
+  days?: number;
+  versionId?: string;
+}
+
+/** What a flow did with real work in a period (runs are kept 30 days after they end). */
+export interface FlowRunSummary {
+  days: number;
+  since: string;
+  versionId: string | null;
+  total: number;
+  inProgress: number;
+  outcomes: Record<FlowRunOutcome, number>;
+  steps: { nodeId: string; runs: number; ports: Record<string, number>; failures: number }[];
+  stoppedAt: { nodeId: string; outcome: 'ABANDONED' | 'FAILED'; runs: number }[];
+}
+
+export interface FlowRunItem {
+  id: string;
+  versionId: string;
+  version: number;
+  entryKind: string;
+  entryId: string;
+  status: string;
+  outcome: FlowRunOutcome | null;
+  nodeId: string | null;
+  failureReason: string | null;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export interface FlowRunDetail extends FlowRunItem {
+  trace: FlowTraceEntry[];
+  traceDropped: number;
+  /** the server left out what the customer typed (only an Admin sees it) */
+  valuesHidden: boolean;
+}
+
 export class FlowApiError extends Error {
   constructor(
     readonly status: number,
@@ -112,6 +153,12 @@ export interface FlowApi {
     entryId: string,
     body: { flowId: string | null; expectedRevision: number },
   ): Promise<FlowEntry>;
+  runSummary(flowId: string, query: FlowRunQuery): Promise<FlowRunSummary>;
+  runs(
+    flowId: string,
+    query: FlowRunQuery & { outcome?: FlowRunOutcome | 'IN_PROGRESS'; cursor?: string },
+  ): Promise<{ items: FlowRunItem[]; nextCursor: string | null }>;
+  run(flowId: string, runId: string): Promise<FlowRunDetail>;
   businessHours(): Promise<{ canEdit: boolean; schedules: BusinessHoursSchedule[] }>;
   saveBusinessHours(
     id: string,
@@ -157,6 +204,13 @@ export function createFlowApi(input: {
     return payload as T;
   };
   const id = encodeURIComponent;
+  const search = (query: Record<string, string | number | undefined>) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query))
+      if (value !== undefined && value !== '') params.set(key, String(value));
+    const text = params.toString();
+    return text ? `?${text}` : '';
+  };
   return {
     list: () => call('GET', '/flows'),
     options: () => call('GET', '/flows/options'),
@@ -171,6 +225,10 @@ export function createFlowApi(input: {
     publish: (flowId, body) => call('POST', `/flows/${id(flowId)}/publish`, body),
     bindEntry: (kind, entryId, body) =>
       call('PUT', `/flows/entries/${id(kind)}/${id(entryId)}`, body),
+    runSummary: (flowId, query) =>
+      call('GET', `/flows/${id(flowId)}/runs/summary${search({ ...query })}`),
+    runs: (flowId, query) => call('GET', `/flows/${id(flowId)}/runs${search({ ...query })}`),
+    run: (flowId, runId) => call('GET', `/flows/${id(flowId)}/runs/${id(runId)}`),
     businessHours: () => call('GET', '/business-hours'),
     saveBusinessHours: (scheduleId, body) => call('PUT', `/business-hours/${id(scheduleId)}`, body),
   };

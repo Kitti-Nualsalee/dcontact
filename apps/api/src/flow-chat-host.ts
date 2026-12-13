@@ -504,7 +504,10 @@ export async function releaseFlowRun(
   await tx.$executeRaw(Prisma.sql`
     UPDATE flow_runs SET status = 'FAILED', outcome = 'FAILED', wake_at = NULL,
       ended_at = ${now.toISOString()}::timestamptz, updated_at = ${now.toISOString()}::timestamptz,
-      state = jsonb_set(jsonb_set(state, '{status}', '"FAILED"'), '{vars}', '{}'::jsonb)
+      state = jsonb_set(
+        jsonb_set(jsonb_set(state, '{status}', '"FAILED"'), '{vars}', '{}'::jsonb),
+        '{outcome}',
+        jsonb_build_object('kind', 'FAILED', 'nodeId', state->'nodeId', 'reason', ${reason}::text))
     WHERE tenant_id = ${tenantId}::uuid AND id = ${run.id}::uuid`);
   return routed;
 }

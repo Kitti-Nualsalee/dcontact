@@ -67,8 +67,9 @@ import {
   type PlacedDiagnostic,
 } from './labels.js';
 import { flowsHref } from './flows-page.js';
+import { RunsPanel } from './runs-panel.js';
 import { SimulatorPanel } from './simulator-panel.js';
-import { simTrail, type SimSession } from './simulator.js';
+import { simTrail, type FlowTrail, type SimSession } from './simulator.js';
 import { PropertiesPanel, type OptionsState } from './properties.js';
 import { DuplicateFlowDialog } from './transfer-dialogs.js';
 import { buildExport, exportFileName } from './transfer.js';
@@ -127,6 +128,8 @@ export function FlowEditor({
   const { t } = useTranslation('flows');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [options, setOptions] = useState<OptionsState>({ status: 'loading' });
+  // a chat opened from the results of another version: the next editor shows it again
+  const carriedRun = useRef<string | null>(null);
 
   const load = useCallback(
     async (wanted?: string) => {
@@ -192,6 +195,14 @@ export function FlowEditor({
       loaded={state}
       options={options}
       onReload={(wanted) => load(wanted)}
+      takeCarriedRun={() => {
+        const runId = carriedRun.current;
+        carriedRun.current = null;
+        return runId;
+      }}
+      onCarryRun={(runId) => {
+        carriedRun.current = runId;
+      }}
       onRetryOptions={loadOptions}
       onBack={onBack}
       onOpenEntries={onOpenEntries}
@@ -208,6 +219,8 @@ function EditorBody({
   loaded,
   options,
   onReload,
+  takeCarriedRun,
+  onCarryRun,
   onRetryOptions,
   onBack,
   onOpenEntries,
@@ -218,6 +231,8 @@ function EditorBody({
   loaded: Loaded;
   options: OptionsState;
   onReload: (wanted?: string) => Promise<void>;
+  takeCarriedRun: () => string | null;
+  onCarryRun: (runId: string | null) => void;
   onRetryOptions: () => void;
   onBack: () => void;
   onOpenEntries: () => void;
@@ -281,7 +296,19 @@ function EditorBody({
     return () => window.clearTimeout(timer);
   }, [simOpen]);
   const [sim, setSim] = useState<{ session: SimSession; document: FlowDocumentV1 } | null>(null);
-  const trail = useMemo(() => (simOpen && sim ? simTrail(sim.session) : null), [simOpen, sim]);
+  const [initialRun] = useState(takeCarriedRun);
+  const [runsOpen, setRunsOpen] = useState(initialRun !== null);
+  const runsButton = useRef<HTMLSpanElement>(null);
+  const runsClosing = useRef(false);
+  useEffect(() => {
+    if (runsOpen || !runsClosing.current) return;
+    runsClosing.current = false;
+    const timer = window.setTimeout(() => runsButton.current?.querySelector('button')?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [runsOpen]);
+  const [runTrail, setRunTrail] = useState<FlowTrail | null>(null);
+  const simulated = useMemo(() => (simOpen && sim ? simTrail(sim.session) : null), [simOpen, sim]);
+  const trail = simOpen ? simulated : runsOpen ? runTrail : null;
   const canvas = useRef<CanvasHandle>(null);
   const [duplicating, setDuplicating] = useState(false);
   // a dialog that closes gives focus back to what opened it (a button, a step on the canvas, an outline row)
@@ -735,9 +762,25 @@ function EditorBody({
                 size="sm"
                 variant={simOpen ? 'primary' : 'secondary'}
                 aria-pressed={simOpen}
-                onPress={() => setSimOpen(!simOpen)}
+                onPress={() => {
+                  setRunsOpen(false);
+                  setSimOpen(!simOpen);
+                }}
               >
                 {t('sim.open')}
+              </Button>
+            </span>
+            <span ref={runsButton} className="flow-sim-toggle">
+              <Button
+                size="sm"
+                variant={runsOpen ? 'primary' : 'secondary'}
+                aria-pressed={runsOpen}
+                onPress={() => {
+                  setSimOpen(false);
+                  setRunsOpen(!runsOpen);
+                }}
+              >
+                {t('runs.open')}
               </Button>
             </span>
             {!readOnly ? (
@@ -776,7 +819,29 @@ function EditorBody({
             onGoTo={(nodeId) => selectAndReveal(nodeId)}
           />
         </section>
-        {simOpen ? (
+        {runsOpen && !simOpen ? (
+          <RunsPanel
+            api={api}
+            flowId={flowId}
+            document={document}
+            shownVersion={version}
+            versions={versions}
+            entries={flow.entries}
+            onTrail={setRunTrail}
+            onGoTo={selectAndReveal}
+            initialRunId={initialRun}
+            onOpenVersion={(versionId, runId) =>
+              guard(() => {
+                onCarryRun(runId);
+                void onReload(versionId);
+              })
+            }
+            onClose={() => {
+              runsClosing.current = true;
+              setRunsOpen(false);
+            }}
+          />
+        ) : simOpen ? (
           <SimulatorPanel
             api={api}
             document={document}

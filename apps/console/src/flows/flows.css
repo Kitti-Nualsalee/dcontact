@@ -732,6 +732,7 @@
 
 .flow-canvas-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--dc-space-2);
   padding: var(--dc-space-2) var(--dc-space-3);
   border-bottom: 1px solid var(--dc-border-subtle);
@@ -1191,4 +1192,112 @@ button.flow-sim-step:focus-visible {
   content: '✓';
   margin-left: auto;
   color: var(--dc-text-brand);
+}
+
+.flow-runs-total {
+  margin: 0;
+  font-size: var(--dc-text-md);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.flow-runs-outcomes {
+  display: grid;
+  gap: var(--dc-space-1);
+  margin: 0;
+}
+
+.flow-runs-outcomes > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--dc-space-2);
+}
+
+.flow-runs-outcomes dt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-1);
+}
+
+.flow-runs-outcomes dd {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.flow-runs-heading {
+  margin: var(--dc-space-2) 0 var(--dc-space-1);
+  font-size: var(--dc-text-sm);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.flow-runs-list,
+.flow-runs-rows {
+  display: grid;
+  gap: var(--dc-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-runs-row {
+  display: grid;
+  gap: var(--dc-space-1);
+  width: 100%;
+  padding: var(--dc-space-2);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-raised);
+  color: var(--dc-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.flow-runs-row:hover {
+  background: var(--dc-surface-hover);
+}
+
+.flow-runs-row:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+}
+
+.flow-runs-row-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dc-space-2);
+}
+
+.flow-runs {
+  scrollbar-gutter: stable;
+}
+
+.flow-runs-list,
+.flow-runs-rows {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.flow-runs .flow-sim-step {
+  gap: var(--dc-space-2);
+  max-width: 100%;
+}
+
+.flow-runs .flow-sim-step > span,
+.flow-runs-row > span,
+.flow-runs-row-top > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.flow-runs-row-top > :last-child {
+  flex-shrink: 0;
+}
+
+.flow-runs-empty {
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-2);
 }
