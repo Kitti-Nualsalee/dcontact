@@ -12,6 +12,8 @@ import { readTeamHistoryTranscript } from './team-history.js';
 import { WebchatError } from './webchat-errors.js';
 import { WebchatHub } from './webchat-hub.js';
 import { WebchatService } from './webchat-service.js';
+import { FlowAuthoring } from './flow-authoring.js';
+import { createChatFlowHost } from './flow-chat-wiring.js';
 import { saveWebchatWidget } from './webchat-widget.js';
 
 /** #1054 LINE chat from the webhook to the history, against a fake LINE. */
@@ -38,7 +40,12 @@ const BOT = `U${'b'.repeat(32)}`;
 
 /** a LINE that records what it was asked and answers what the test says */
 class FakeLine {
-  pushes: { to: string; text: string; retryKey: string }[] = [];
+  pushes: {
+    to: string;
+    text: string;
+    retryKey: string;
+    quickReplies?: readonly { id: string; label: string }[];
+  }[] = [];
   replies: { replyToken: string; text: string }[] = [];
   pushOutcome: LineCallOutcome = { kind: 'OK', body: {} };
   tokenAccepted = true;
@@ -48,8 +55,14 @@ class FakeLine {
   async profile(_token: string, userId: string) {
     return { displayName: `Khun ${userId.slice(1, 5)}` };
   }
-  async push(_token: string, to: string, text: string, retryKey: string) {
-    this.pushes.push({ to, text, retryKey });
+  async push(
+    _token: string,
+    to: string,
+    text: string,
+    retryKey: string,
+    quickReplies: readonly { id: string; label: string }[] = [],
+  ) {
+    this.pushes.push({ to, text, retryKey, ...(quickReplies.length ? { quickReplies } : {}) });
     return this.pushOutcome;
   }
   async reply(_token: string, replyToken: string, text: string) {
@@ -80,7 +93,9 @@ async function user(
   return { tenantId, userId: id };
 }
 
-async function fixture(options: { agentState?: 'AVAILABLE' | 'OFFLINE'; autoReply?: string } = {}) {
+async function fixture(
+  options: { agentState?: 'AVAILABLE' | 'OFFLINE'; autoReply?: string; flows?: boolean } = {},
+) {
   const tenantId = randomUUID();
   const teamId = randomUUID();
   const queueId = randomUUID();
@@ -120,7 +135,10 @@ async function fixture(options: { agentState?: 'AVAILABLE' | 'OFFLINE'; autoRepl
   const channelId = saved.channel.id!;
   let now = new Date();
   const hub = new WebchatHub();
-  const chats = new WebchatService(application, hub, { now: () => now });
+  const chats = new WebchatService(application, hub, {
+    now: () => now,
+    ...(options.flows ? { flows: createChatFlowHost(() => now) } : {}),
+  });
   const service = new LineChatService(application, box, client, chats, hub, { now: () => now });
   chats.onOutbox((tenant) => service.kickDelivery(tenant));
   const advance = (ms: number) => {
@@ -551,4 +569,79 @@ test('a message to a channel the Admin turned off is not sent; with only web cha
     webOnly.agentSend(f.agent, chat.interactionId, { commandId: randomUUID(), text: 'x' }),
     code('NOT_FOUND'),
   );
+});
+
+test('#1201 a LINE channel bound to a flow: the flow asks with quick replies and hands the chat over', async () => {
+  const f = await fixture({ flows: true, agentState: 'OFFLINE', autoReply: 'nobody here' });
+  const authoring = new FlowAuthoring(application);
+  const flow = await authoring.create(f.admin, {
+    name: 'LINE entry',
+    family: 'CHAT',
+    document: {
+      schemaVersion: 'FLOW_AUTHORING_V1',
+      family: 'CHAT',
+      variables: [{ key: 'topic', type: 'string', showToAgent: true }],
+      trigger: { nodeId: 'start', type: 'TRIGGER' },
+      nodes: [
+        {
+          nodeId: 'ask',
+          type: 'COLLECT',
+          config: {
+            mode: 'QUICK_REPLY',
+            prompt: { th: 'Pick one', en: 'Pick one' },
+            options: [
+              { portId: 'order', label: { th: 'Order', en: 'Order' } },
+              { portId: 'other', label: { th: 'Other', en: 'Other' } },
+            ],
+            assign: 'topic',
+            timeoutSec: 300,
+            maxAttempts: 2,
+          },
+        },
+        { nodeId: 'queue', type: 'QUEUE', config: { queue: { value: f.queueId } } },
+        { nodeId: 'sorry', type: 'END', config: { text: { th: 'Sorry', en: 'Sorry' } } },
+      ],
+      edges: [
+        { edgeId: 'a', source: { nodeId: 'start', portId: 'next' }, target: { nodeId: 'ask' } },
+        { edgeId: 'b', source: { nodeId: 'ask', portId: 'order' }, target: { nodeId: 'queue' } },
+        { edgeId: 'c', source: { nodeId: 'ask', portId: 'other' }, target: { nodeId: 'queue' } },
+        { edgeId: 'd', source: { nodeId: 'ask', portId: 'noMatch' }, target: { nodeId: 'queue' } },
+        { edgeId: 'e', source: { nodeId: 'ask', portId: 'timeout' }, target: { nodeId: 'queue' } },
+        { edgeId: 'f', source: { nodeId: 'queue', portId: 'failed' }, target: { nodeId: 'sorry' } },
+      ],
+      settings: { fallbackNodeId: 'queue' },
+    },
+  });
+  await authoring.publish(f.admin, flow.id, {});
+  const channel = await owner.lineChannel.findFirstOrThrow({ where: { tenantId: f.tenantId } });
+  await authoring.bindEntry(f.admin, 'LINE_CHANNEL', f.channelId, {
+    flowId: flow.id,
+    expectedRevision: channel.revision,
+  });
+
+  await f.write('hello');
+  // the flow answers instead of the "nobody is online" auto reply
+  assert.deepEqual(f.line.replies, []);
+  assert.deepEqual(
+    f.line.pushes.map((p) => [p.text, p.quickReplies]),
+    [
+      [
+        'Pick one',
+        [
+          { id: 'order', label: 'Order' },
+          { id: 'other', label: 'Other' },
+        ],
+      ],
+    ],
+  );
+  const inFlow = await owner.interaction.findFirstOrThrow({ where: { tenantId: f.tenantId } });
+  assert.equal(inFlow.queueId, null);
+
+  // a LINE quick reply sends its label back as the customer's message
+  await f.write('Order');
+  const handed = await owner.interaction.findFirstOrThrow({ where: { tenantId: f.tenantId } });
+  assert.equal(handed.queueId, f.queueId);
+  assert.equal(handed.state, 'QUEUED');
+  const run = await owner.flowRun.findFirstOrThrow({ where: { tenantId: f.tenantId } });
+  assert.equal(run.outcome, 'QUEUED');
 });

@@ -1,0 +1,328 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test, { after } from 'node:test';
+import { PrismaClient } from '@d-contact/db';
+import type { FlowDocumentV1 } from '@d-contact/flow-engine';
+import { FlowAuthoring } from './flow-authoring.js';
+import { createChatFlowHost } from './flow-chat-wiring.js';
+import { WebchatHub } from './webchat-hub.js';
+import { WebchatService } from './webchat-service.js';
+import { saveWebchatWidget } from './webchat-widget.js';
+
+const owner = new PrismaClient();
+// The application role does not bypass RLS, as in production.
+const application = new PrismaClient({
+  datasources: {
+    db: {
+      url:
+        process.env.APPLICATION_DATABASE_URL ??
+        'postgresql://dcontact_app:dcontact_app@localhost:5433/dcontact?schema=public',
+    },
+  },
+});
+after(async () => {
+  await Promise.all([owner.$disconnect(), application.$disconnect()]);
+});
+
+async function user(
+  tenantId: string,
+  teamId: string | null,
+  role: 'AGENT' | 'ADMIN',
+  online = true,
+) {
+  const id = randomUUID();
+  await owner.user.create({
+    data: {
+      id,
+      tenantId,
+      teamId,
+      role,
+      displayName: `${role} ${id.slice(0, 4)}`,
+      email: `${id}@test.invalid`,
+      passwordHash: 'unused',
+    },
+  });
+  if (role === 'AGENT' && online)
+    await owner.agentStateLog.create({ data: { tenantId, userId: id, state: 'AVAILABLE' } });
+  return { tenantId, userId: id };
+}
+
+/** A support flow: greet, ask a topic, queue the work by topic; out of hours it says so and ends. */
+function supportFlow(ids: { support: string; billing: string; schedule: string }): FlowDocumentV1 {
+  return {
+    schemaVersion: 'FLOW_AUTHORING_V1',
+    family: 'CHAT',
+    variables: [
+      { key: 'topic', type: 'string', label: 'Topic', showToAgent: true, reportable: true },
+    ],
+    trigger: { nodeId: 'start', type: 'TRIGGER' },
+    nodes: [
+      {
+        nodeId: 'hours',
+        type: 'CONDITION',
+        config: { kind: 'BUSINESS_HOURS', scheduleId: ids.schedule },
+      },
+      { nodeId: 'hello', type: 'PLAY', config: { text: { en: 'Hello', th: 'Hello' } } },
+      {
+        nodeId: 'ask',
+        type: 'COLLECT',
+        config: {
+          mode: 'QUICK_REPLY',
+          prompt: { en: 'What do you need?', th: 'What do you need?' },
+          options: [
+            { portId: 'support', label: { en: 'Support', th: 'Support' } },
+            { portId: 'billing', label: { en: 'Billing', th: 'Billing' } },
+          ],
+          assign: 'topic',
+          timeoutSec: 60,
+          maxAttempts: 2,
+        },
+      },
+      { nodeId: 'toSupport', type: 'QUEUE', config: { queue: { value: ids.support } } },
+      { nodeId: 'toBilling', type: 'QUEUE', config: { queue: { value: ids.billing } } },
+      {
+        nodeId: 'closed',
+        type: 'END',
+        config: { text: { en: 'We are closed', th: 'We are closed' } },
+      },
+    ],
+    edges: [
+      { edgeId: 'e1', source: { nodeId: 'start', portId: 'next' }, target: { nodeId: 'hours' } },
+      { edgeId: 'e2', source: { nodeId: 'hours', portId: 'open' }, target: { nodeId: 'hello' } },
+      { edgeId: 'e3', source: { nodeId: 'hours', portId: 'closed' }, target: { nodeId: 'closed' } },
+      { edgeId: 'e4', source: { nodeId: 'hello', portId: 'next' }, target: { nodeId: 'ask' } },
+      {
+        edgeId: 'e5',
+        source: { nodeId: 'ask', portId: 'support' },
+        target: { nodeId: 'toSupport' },
+      },
+      {
+        edgeId: 'e6',
+        source: { nodeId: 'ask', portId: 'billing' },
+        target: { nodeId: 'toBilling' },
+      },
+      {
+        edgeId: 'e7',
+        source: { nodeId: 'ask', portId: 'noMatch' },
+        target: { nodeId: 'toSupport' },
+      },
+      {
+        edgeId: 'e8',
+        source: { nodeId: 'ask', portId: 'timeout' },
+        target: { nodeId: 'toSupport' },
+      },
+      {
+        edgeId: 'e9',
+        source: { nodeId: 'toSupport', portId: 'failed' },
+        target: { nodeId: 'closed' },
+      },
+      {
+        edgeId: 'e10',
+        source: { nodeId: 'toBilling', portId: 'failed' },
+        target: { nodeId: 'closed' },
+      },
+    ],
+    settings: { fallbackNodeId: 'toSupport' },
+  };
+}
+
+async function fixture(options: { open: boolean; agentOnline?: boolean }) {
+  const tenantId = randomUUID();
+  const teamId = randomUUID();
+  const defaultQueue = randomUUID();
+  const support = randomUUID();
+  const billing = randomUUID();
+  const schedule = randomUUID();
+  await owner.tenant.create({
+    data: {
+      id: tenantId,
+      name: 'Flow Shop',
+      slug: `flowchat-${tenantId}`,
+      sipDomain: `${tenantId}.test`,
+    },
+  });
+  await owner.team.create({ data: { id: teamId, tenantId, name: 'Chat' } });
+  for (const [id, name] of [
+    [defaultQueue, 'Default'],
+    [support, 'Support'],
+    [billing, 'Billing'],
+  ] as const)
+    await owner.queue.create({ data: { id, tenantId, teamId, name, channels: ['WEBCHAT'] } });
+  // open every day all day, or never
+  await owner.businessHours.create({
+    data: {
+      id: schedule,
+      tenantId,
+      name: 'Hours',
+      timezone: 'Asia/Bangkok',
+      status: 'ACTIVE',
+      weekly: options.open
+        ? [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, open: '00:00', close: '24:00' }))
+        : [],
+    },
+  });
+  const admin = await user(tenantId, null, 'ADMIN');
+  const agent = await user(tenantId, teamId, 'AGENT', options.agentOnline ?? true);
+  const saved = await saveWebchatWidget(
+    application,
+    admin,
+    {
+      expectedRevision: 0,
+      enabled: true,
+      queueId: defaultQueue,
+      allowedOrigins: ['https://shop.test/'],
+      greetingTh: 'hello th',
+      greetingEn: 'hello en',
+      maxChatsPerAgent: 2,
+      idleTimeoutSec: 600,
+    },
+    'test',
+  );
+  const widgetId = saved.widget.id!;
+  const authoring = new FlowAuthoring(application);
+  const flow = await authoring.create(admin, {
+    name: 'Support',
+    family: 'CHAT',
+    document: supportFlow({ support, billing, schedule }),
+  });
+  await authoring.publish(admin, flow.id, {});
+  await authoring.bindEntry(admin, 'WEBCHAT_WIDGET', widgetId, {
+    flowId: flow.id,
+    expectedRevision: 1,
+  });
+
+  let now = new Date();
+  const clock = () => now;
+  const service = new WebchatService(application, new WebchatHub(), {
+    now: clock,
+    flows: createChatFlowHost(clock),
+  });
+  const session = await service.startSession(tenantId, widgetId, {
+    origin: 'https://shop.test',
+    locale: 'en',
+  });
+  const visitor = {
+    send: async (text: string, quickReplyId?: string) => {
+      const sent = await service.visitorSend(tenantId, session.sessionId, session.token, {
+        clientMessageId: randomUUID(),
+        text,
+        ...(quickReplyId ? { quickReplyId } : {}),
+      });
+      await service.settled();
+      return sent;
+    },
+    state: () => service.sessionState(tenantId, session.sessionId, session.token),
+    end: () => service.visitorEnd(tenantId, session.sessionId, session.token),
+  };
+  const interaction = async () =>
+    owner.interaction.findFirstOrThrow({
+      where: { tenantId, metadata: { path: ['webchat', 'sessionId'], equals: session.sessionId } },
+    });
+  const run = async () =>
+    owner.flowRun.findFirstOrThrow({
+      where: { tenantId, interactionId: (await interaction()).id },
+    });
+  return {
+    tenantId,
+    widgetId,
+    support,
+    billing,
+    defaultQueue,
+    agent,
+    service,
+    visitor,
+    interaction,
+    run,
+    advance: (ms: number) => {
+      now = new Date(now.getTime() + ms);
+    },
+  };
+}
+
+test('in hours: the flow greets, asks, and hands the chat to the queue the customer picked', async () => {
+  const f = await fixture({ open: true });
+  await f.visitor.send('hi');
+  let state = await f.visitor.state();
+  assert.equal(state.status, 'BOT');
+  const bot = state.messages.filter((m) => m.bot);
+  assert.deepEqual(
+    bot.map((m) => m.text),
+    ['Hello', 'What do you need?'],
+  );
+  assert.deepEqual(bot[1]!.quickReplies, [
+    { id: 'support', label: 'Support' },
+    { id: 'billing', label: 'Billing' },
+  ]);
+  // in the flow the work has no queue: nobody is offered it
+  const waiting = await f.interaction();
+  assert.equal(waiting.state, 'QUEUED');
+  assert.equal(waiting.queueId, null);
+  assert.equal((await f.service.agentChats(f.agent)).chats.length, 0);
+
+  await f.visitor.send('Billing', 'billing');
+  state = await f.visitor.state();
+  assert.equal(state.status, 'WAITING');
+  const handed = await f.interaction();
+  assert.equal(handed.queueId, f.billing);
+  const flow = (handed.metadata as { flow: { attached: { variables: unknown[] } } }).flow;
+  assert.deepEqual(flow.attached.variables, [{ key: 'topic', label: 'Topic', value: 'billing' }]);
+  const run = await f.run();
+  assert.equal(run.status, 'HANDED_OFF');
+  assert.equal(run.outcome, 'QUEUED');
+  assert.ok(run.endedAt);
+  // the round offers it to the Agent now that it has a queue
+  await f.service.tick(f.tenantId);
+  assert.equal((await f.service.agentChats(f.agent)).chats.length, 1);
+});
+
+test('out of hours: the flow answers with no Agent online and finishes the chat itself', async () => {
+  const f = await fixture({ open: false, agentOnline: false });
+  // a widget bound to a flow takes chats even when no Agent is signed in
+  const boot = await f.service.bootstrap(f.tenantId, f.widgetId);
+  assert.equal(boot.staffed, true);
+  await f.visitor.send('hi');
+  const state = await f.visitor.state();
+  assert.equal(state.status, 'ENDED');
+  assert.equal(state.endReason, 'FLOW_ENDED');
+  assert.deepEqual(
+    state.messages.filter((m) => m.bot).map((m) => m.text),
+    ['We are closed'],
+  );
+  const done = await f.interaction();
+  assert.equal(done.state, 'COMPLETED');
+  assert.equal((done.metadata as { flow: { resolvedBy: string } }).flow.resolvedBy, 'AUTOMATION');
+  assert.equal((await f.run()).outcome, 'ENDED');
+});
+
+test('a prompt that times out follows its timeout exit on the next round', async () => {
+  const f = await fixture({ open: true });
+  await f.visitor.send('hi');
+  assert.ok((await f.run()).wakeAt);
+  f.advance(61_000);
+  // the visitor's page still asks for news
+  await f.visitor.state();
+  await f.service.tick(f.tenantId);
+  const handed = await f.interaction();
+  assert.equal(handed.queueId, f.support);
+  assert.equal((await f.run()).wakeAt, null);
+});
+
+test('a visitor who ends the chat in the flow abandons the run', async () => {
+  const f = await fixture({ open: true });
+  await f.visitor.send('hi');
+  await f.visitor.end();
+  assert.equal((await f.interaction()).state, 'ABANDONED');
+  const run = await f.run();
+  assert.equal(run.status, 'ENDED');
+  assert.equal(run.outcome, 'ABANDONED');
+  assert.equal(run.wakeAt, null);
+});
+
+test('a flow message does not start the silence timeout of the chat an Agent takes later', async () => {
+  const f = await fixture({ open: true });
+  await f.visitor.send('hi');
+  const conversation = await owner.conversation.findFirstOrThrow({
+    where: { id: (await f.interaction()).conversationId! },
+  });
+  assert.equal(conversation.lastAgentMessageAt, null);
+});

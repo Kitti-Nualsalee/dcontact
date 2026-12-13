@@ -159,6 +159,7 @@ import {
   FlowsController,
 } from './flow-api.js';
 import { FlowAuthoring } from './flow-authoring.js';
+import { createChatFlowHost } from './flow-chat-wiring.js';
 import { BusinessHoursSettings } from './business-hours-settings.js';
 import { resolveLineApiBaseUrl, resolveLineChat } from './line-chat-config.js';
 import { LineChatClient } from './line-chat-client.js';
@@ -656,7 +657,10 @@ const chatChannels = [
   ...(webchatEnabled ? (['WEBCHAT'] as const) : []),
   ...(lineChatEnabled ? (['LINE'] as const) : []),
 ];
-const webchat = new WebchatService(prisma, webchatHub, { channels: chatChannels });
+const webchat = new WebchatService(prisma, webchatHub, {
+  channels: chatChannels,
+  ...(flowsEnabled ? { flows: createChatFlowHost() } : {}),
+});
 if (webchatEnabled) {
   // the socket carries only "your chats changed"; the Workspace reads them again over HTTP
   webchatHub.onAgents((tenantId, agentIds) => {

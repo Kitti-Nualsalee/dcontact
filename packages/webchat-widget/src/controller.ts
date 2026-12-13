@@ -53,6 +53,8 @@ export interface ChatControllerDeps {
 
 const PHASE: Record<ServerState['status'], ChatPhase> = {
   NEW: 'ready',
+  // the flow answers right away: the visitor is in a conversation, not waiting for an Agent
+  BOT: 'active',
   WAITING: 'waiting',
   ACTIVE: 'active',
   ENDED: 'ended',
@@ -222,7 +224,8 @@ export class ChatController {
     this.set({ phase, endReason: null, messages: [], reconnecting: false });
   }
 
-  async send(text: string): Promise<void> {
+  /** `quickReplyId`: the visitor tapped a choice of a flow prompt; `text` is its label */
+  async send(text: string, quickReplyId?: string): Promise<void> {
     const body = text.replace(/\r\n?/g, '\n').trim();
     if (!body || [...body].length > 2000) return;
     if (!['ready', 'waiting', 'active'].includes(this.view.phase)) return;
@@ -236,7 +239,7 @@ export class ChatController {
       pending: 'sending',
     };
     this.set({ messages: [...this.view.messages, pending], notice: null });
-    await this.deliver(clientId, body);
+    await this.deliver(clientId, body, quickReplyId);
   }
 
   async retry(localId: string): Promise<void> {
@@ -254,7 +257,7 @@ export class ChatController {
     });
   }
 
-  private async deliver(clientId: string, text: string) {
+  private async deliver(clientId: string, text: string, quickReplyId?: string) {
     try {
       if (!this.session) {
         // Two messages sent before the session exists must share it: otherwise each opens its own chat.
@@ -270,7 +273,11 @@ export class ChatController {
           });
         await this.creating;
       }
-      const sent = await this.deps.api.send(this.session!, { clientMessageId: clientId, text });
+      const sent = await this.deps.api.send(this.session!, {
+        clientMessageId: clientId,
+        text,
+        ...(quickReplyId ? { quickReplyId } : {}),
+      });
       const exists = this.view.messages.some((message) => message.id === sent.id);
       this.set({
         messages: this.view.messages.flatMap((message) =>

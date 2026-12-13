@@ -160,3 +160,16 @@ test('LINE chat is off unless the deployment turns it on; the API base can be a 
     'http://line-simulator:8890',
   );
 });
+
+test('#1201 a push with quick replies sends LINE quick reply buttons that answer with their label', async () => {
+  const ok = fakeFetch(200);
+  const client = new LineChatClient('http://line.test', ok.fetcher);
+  await client.push('t', 'U1', 'Pick one', 'k', [{ id: 'order', label: 'Order status please' }]);
+  const message = JSON.parse(String(ok.calls[0]!.init.body)).messages[0];
+  assert.deepEqual(message.quickReply.items, [
+    {
+      type: 'action',
+      action: { type: 'message', label: 'Order status please', text: 'Order status please' },
+    },
+  ]);
+});

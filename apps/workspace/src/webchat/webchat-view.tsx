@@ -413,6 +413,7 @@ function transcriptOf(
   texts: {
     visitor: string;
     self: string;
+    bot: string;
     sending: string;
     failed: string;
     deliverySending: string;
@@ -443,7 +444,7 @@ function transcriptOf(
       messages.push({
         id: message.id,
         side: message.from === 'agent' ? 'self' : 'other',
-        author: message.from === 'agent' ? texts.self : texts.visitor,
+        author: message.bot ? texts.bot : message.from === 'agent' ? texts.self : texts.visitor,
         time: message.pending ? undefined : clock(message.at),
         text: message.other ? texts.other(message.other) : (message.text ?? ''),
         ...(message.other ? { placeholder: true } : {}),
@@ -539,6 +540,7 @@ export function WebchatRoomView({
     {
       visitor: line ? t('chat.sender.customerLine') : t('chat.sender.customer'),
       self: t('chat.sender.self'),
+      bot: t('chat.sender.bot'),
       sending: t('chat.sending'),
       failed: t('chat.sendFailed'),
       deliverySending: t('chat.delivery.sending'),
@@ -569,8 +571,22 @@ export function WebchatRoomView({
     void store.send(chat.interactionId);
   }
 
+  const flowData = chat.flowData ?? [];
   const conversation = (
     <div className="aw-chat-conversation">
+      {flowData.length ? (
+        <section className="aw-chat-flow" aria-label={t('chat.flow.title')}>
+          <strong>{t('chat.flow.title')}</strong>
+          <dl>
+            {flowData.map((item) => (
+              <div key={item.key}>
+                <dt>{item.label}</dt>
+                <dd>{String(item.value)}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ) : null}
       {room.historyFailed ? (
         <div className="aw-chat-banner" data-tone="critical" role="alert">
           <span>{t('chat.historyFailed')}</span>

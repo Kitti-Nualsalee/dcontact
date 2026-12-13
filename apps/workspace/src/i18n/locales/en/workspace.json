@@ -630,7 +630,8 @@
     "sender": {
       "customer": "Visitor",
       "self": "You",
-      "customerLine": "Customer"
+      "customerLine": "Customer",
+      "bot": "Automated assistant"
     },
     "system": {
       "started": "Visitor started the chat from {{origin}}",
@@ -717,6 +718,9 @@
       "file": "Customer sent a file (cannot be shown here)",
       "location": "Customer sent a location (cannot be shown here)",
       "unknown": "Customer sent a message that cannot be shown here"
+    },
+    "flow": {
+      "title": "From the automated flow"
     }
   },
   "callback": {

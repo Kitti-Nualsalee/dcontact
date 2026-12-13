@@ -121,6 +121,46 @@ ALTER TABLE messages ADD COLUMN quick_replies jsonb;
 ALTER TABLE messages ADD CONSTRAINT messages_quick_replies_check CHECK (
   quick_replies IS NULL OR (jsonb_typeof(quick_replies) = 'array' AND jsonb_array_length(quick_replies) BETWEEN 1 AND 13));
 
+-- A web chat the flow finished itself (END node) closes with its own reason.
+ALTER TABLE webchat_sessions DROP CONSTRAINT webchat_sessions_end_reason_check;
+ALTER TABLE webchat_sessions ADD CONSTRAINT webchat_sessions_end_reason_check CHECK (end_reason IN
+  ('CUSTOMER_ENDED', 'AGENT_ENDED', 'IDLE_TIMEOUT', 'CUSTOMER_LEFT', 'FLOW_ENDED'));
+
+-- A chat the flow finished (COMPLETED, no Agent, resolved by automation) has no wrap-up result.
+CREATE OR REPLACE FUNCTION check_voice_wrapup_result() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE target_id UUID;
+DECLARE target_tenant UUID;
+DECLARE interaction_row interactions%ROWTYPE;
+DECLARE result_row interaction_wrapup_results%ROWTYPE;
+BEGIN
+  IF TG_TABLE_NAME = 'interactions' THEN
+    target_id := NEW.id;
+    target_tenant := NEW.tenant_id;
+  ELSE
+    target_id := NEW.interaction_id;
+    target_tenant := NEW.tenant_id;
+  END IF;
+  SELECT * INTO interaction_row FROM interactions WHERE id = target_id AND tenant_id = target_tenant;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT * INTO result_row FROM interaction_wrapup_results
+    WHERE interaction_id = target_id AND tenant_id = target_tenant;
+  IF FOUND THEN
+    IF interaction_row.channel NOT IN ('VOICE', 'WEBCHAT', 'LINE')
+      OR interaction_row.voice_wrapup_policy <> 'VOICE_NOTE_V1'
+      OR interaction_row.state <> 'COMPLETED'
+      OR interaction_row.agent_id IS DISTINCT FROM result_row.owner_agent_id
+      OR interaction_row.wrap_up_code IS DISTINCT FROM result_row.disposition THEN
+      RAISE EXCEPTION 'WRAPUP_RESULT_MISMATCH' USING ERRCODE = '23514';
+    END IF;
+  ELSIF interaction_row.voice_wrapup_policy = 'VOICE_NOTE_V1' AND interaction_row.state = 'COMPLETED'
+    -- #1201 a chat a flow finished itself never reached an Agent: there is no result to record
+    AND NOT (interaction_row.agent_id IS NULL
+      AND interaction_row.metadata -> 'flow' ->> 'resolvedBy' = 'AUTOMATION') THEN
+    RAISE EXCEPTION 'WRAPUP_V1_REQUIRED' USING ERRCODE = '23514';
+  END IF;
+  RETURN NULL;
+END $$;
+
 -- Row level security: forced, and an unset tenant sees nothing.
 DO $$ DECLARE t text; BEGIN
   FOREACH t IN ARRAY ARRAY['flows', 'flow_versions', 'flow_runs', 'flow_audit_events'] LOOP

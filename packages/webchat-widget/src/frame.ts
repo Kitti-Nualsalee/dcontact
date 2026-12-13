@@ -239,6 +239,8 @@ function start(root: HTMLElement) {
         return t('system.youEnded');
       case 'IDLE_TIMEOUT':
         return t('system.idleClosed', { minutes: Math.round(view.idleTimeoutSec / 60) });
+      case 'FLOW_ENDED':
+        return t('system.flowEnded');
       default:
         return t('system.left');
     }
@@ -265,15 +267,36 @@ function start(root: HTMLElement) {
     } else if (message.pending === 'sending') {
       metaLine.append(el('span', undefined, t('sending')));
     } else {
+      const who = message.bot ? t('assistant') : t('agent');
       metaLine.append(
-        el('span', undefined, mine ? time(message.at) : `${t('agent')} · ${time(message.at)}`),
+        el('span', undefined, mine ? time(message.at) : `${who} · ${time(message.at)}`),
       );
     }
     // screen readers hear who spoke; sighted users read it from the side and colour of the bubble
-    const speaker = el('span', 'dcw-sr', `${mine ? t('you') : t('agent')}: `);
+    const speaker = el(
+      'span',
+      'dcw-sr',
+      `${mine ? t('you') : message.bot ? t('assistant') : t('agent')}: `,
+    );
     item.prepend(speaker);
     item.append(metaLine);
     return item;
+  }
+
+  /** #1201 the choices of the latest flow prompt, while the visitor can still answer it */
+  function quickRepliesNode(): HTMLElement | null {
+    const last = view.messages.at(-1);
+    if (!last?.bot || !last.quickReplies?.length || view.phase !== 'active') return null;
+    const group = el('div', 'dcw-quick-replies');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', t('quickReplies'));
+    for (const reply of last.quickReplies) {
+      const choice = el('button', 'dcw-quick-reply', reply.label);
+      choice.type = 'button';
+      choice.addEventListener('click', () => void controller.send(reply.label, reply.id));
+      group.append(choice);
+    }
+    return group;
   }
 
   function greetingNode(): HTMLElement {
@@ -374,7 +397,12 @@ function start(root: HTMLElement) {
     else if (loading) fullState('loading');
 
     if (!log.hidden) {
-      const nodes: HTMLElement[] = [greetingNode(), ...view.messages.map(messageNode)];
+      const choices = quickRepliesNode();
+      const nodes: HTMLElement[] = [
+        greetingNode(),
+        ...view.messages.map(messageNode),
+        ...(choices ? [choices] : []),
+      ];
       log.replaceChildren(...nodes);
       const arrived = view.messages.filter(
         (message) => !message.pending && message.from !== 'visitor',
@@ -394,7 +422,13 @@ function start(root: HTMLElement) {
     const ended = view.phase === 'ended';
     composer.hidden = ended || view.phase === 'unavailable';
     endedBox.hidden = !ended;
-    endedText.textContent = t(view.endReason === 'IDLE_TIMEOUT' ? 'ended.idle' : 'ended.agent');
+    endedText.textContent = t(
+      view.endReason === 'IDLE_TIMEOUT'
+        ? 'ended.idle'
+        : view.endReason === 'FLOW_ENDED'
+          ? 'ended.flow'
+          : 'ended.agent',
+    );
     notice.textContent = view.notice ? t(`error.${view.notice}`) : '';
     notice.hidden = !view.notice;
     updateComposer();
