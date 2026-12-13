@@ -330,6 +330,11 @@ export function dispositionsError(error: unknown): DispositionsError {
   return { key: 'UNKNOWN' };
 }
 
+/** the message for an error that comes from the sets tab, where a default is about a set and not one disposition */
+export function setErrorKey(key: DispositionsErrorKey): string {
+  return key === 'DISPOSITION_IS_DEFAULT' ? 'SET_ITEM_IS_DEFAULT' : key;
+}
+
 /** a copy that is out of date, or an item someone else removed: the list has to be read again */
 export function needsReload(key: DispositionsErrorKey): boolean {
   return key === 'STALE' || key === 'NOT_FOUND';

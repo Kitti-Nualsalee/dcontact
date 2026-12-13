@@ -30,6 +30,13 @@ export function DispositionsPage({
   const [state, reload] = useLoad(() => api.list(), 'dispositions');
   const [tab, setTab] = useState<TabId>('items');
   const data = state.data;
+  /** the button that asked for the queues tab is hidden with its panel, so the focus follows to the tab */
+  const openQueues = () => {
+    setTab('queues');
+    window.requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>('[role="tab"][id$="-tab-queues"]')?.focus(),
+    );
+  };
 
   if (!ready)
     return (
@@ -51,7 +58,7 @@ export function DispositionsPage({
 
       {failure ? (
         <section role="alert" className="dp-alert">
-          <p>{tx(`errors.${failure.key}`, { name: '' })}</p>
+          <p>{tx(`errors.${failure.key === 'FORBIDDEN' ? 'VIEW_FORBIDDEN' : failure.key}`)}</p>
           {failure.key === 'SIGNED_OUT' && onSignIn ? (
             <Button onPress={onSignIn}>{t('signIn')}</Button>
           ) : null}
@@ -72,13 +79,26 @@ export function DispositionsPage({
               <Tab id="sets">{t('tabs.sets')}</Tab>
               <Tab id="queues">{t('tabs.queues')}</Tab>
             </TabList>
-            <TabPanel id="items" className="dp-panel">
-              <DispositionsTab api={api} data={data} stale={stale} onChanged={reload} />
+            {/* every panel stays mounted, so a draft in one tab survives a look at another */}
+            <TabPanel id="items" className="dp-panel" shouldForceMount>
+              <DispositionsTab
+                api={api}
+                data={data}
+                stale={stale}
+                onChanged={reload}
+                onOpenQueues={openQueues}
+              />
             </TabPanel>
-            <TabPanel id="sets" className="dp-panel">
-              <SetsTab api={api} data={data} stale={stale} onChanged={reload} />
+            <TabPanel id="sets" className="dp-panel" shouldForceMount>
+              <SetsTab
+                api={api}
+                data={data}
+                stale={stale}
+                onChanged={reload}
+                onOpenQueues={openQueues}
+              />
             </TabPanel>
-            <TabPanel id="queues" className="dp-panel">
+            <TabPanel id="queues" className="dp-panel" shouldForceMount>
               <QueuesTab api={api} data={data} stale={stale} onChanged={reload} />
             </TabPanel>
           </Tabs>

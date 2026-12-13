@@ -27,7 +27,7 @@
     "FOLLOW_UP_REQUIRED": "Follow-up required"
   },
   "items": {
-    "hint": "The results an Agent picks when finishing work, grouped by category. They cannot be deleted; disable them instead.",
+    "hint": "Sorted by category, then name. They cannot be deleted; disable them instead.",
     "limit": "You have all {{limit}} dispositions. Disabling one does not free a place; ask for a higher limit.",
     "add": "Add disposition",
     "empty": "No dispositions yet",
@@ -73,7 +73,12 @@
       "nameThRequired": "Enter the Thai name",
       "nameEnRequired": "Enter the English name",
       "tooLong": "Longer than 80 characters"
-    }
+    },
+    "hintReadOnly": "Sorted by category, then name.",
+    "search": "Search dispositions",
+    "searchPlaceholder": "Search name, code or category",
+    "count": "Showing {{shown}} of {{total}} (limit {{limit}})",
+    "noMatch": "No disposition matches the search."
   },
   "sets": {
     "hint": "A set is the list an Agent sees, in order. The default set serves every queue that has no set of its own.",
@@ -90,7 +95,7 @@
     "defaultBadge": "Default set",
     "count": "{{count}} dispositions",
     "notBound": "No queue picked this set directly",
-    "serveUnbound": "and every queue with no set chosen",
+    "serveUnbound": "It also serves every queue with no set chosen.",
     "editItem": "Edit {{name}}",
     "viewItem": "View {{name}}",
     "makeDefault": "Make default",
@@ -130,8 +135,10 @@
       "nameRequired": "Enter a set name",
       "nameTooLong": "The name is longer than 80 characters",
       "itemsRequired": "A set needs at least one disposition",
-      "itemsTooMany": "Too many dispositions in the set"
-    }
+      "itemsTooMany": "Too many dispositions in the set",
+      "noEnabled": "A set needs at least one enabled disposition"
+    },
+    "serveAll": "Serves every queue with no set chosen"
   },
   "queues": {
     "hint": "Pick the set each queue uses and whether Agents must choose a result before closing work. When it is not required, a default result is recorded when the Agent picks none.",
@@ -159,7 +166,8 @@
     "problems": {
       "defaultRequired": "A queue that is not required needs a default result",
       "defaultNotInSet": "The default must be enabled and in the queue's set"
-    }
+    },
+    "requiredToggle": "Required"
   },
   "errors": {
     "VALIDATION_FAILED": "The data is not valid. Check the fields and try again.",
@@ -169,13 +177,19 @@
     "STALE": "Someone else changed this. Load the latest and try again.",
     "NOT_FOUND": "This item is gone; someone may have deleted it. Load the latest.",
     "FORBIDDEN": "This account cannot make changes. Only an administrator can.",
-    "DISPOSITION_IS_DEFAULT": "This cannot be done because the disposition is the default of the queues below. Change the default of those queues first.",
+    "DISPOSITION_IS_DEFAULT": "{{name}} cannot be disabled because it is the default of the queues below. Change the default of those queues first.",
     "DEFAULT_SET": "The default set cannot be deleted. Make another set the default first.",
     "SET_IN_USE": "These queues still use the set. Move them to another set first.",
     "NETWORK": "Cannot connect. Check the connection and try again.",
     "SIGNED_OUT": "Your session ended. Sign in again.",
     "UNAVAILABLE": "This page is not turned on in your system.",
     "UNKNOWN": "Something went wrong. Try again.",
-    "SET_WOULD_BE_EMPTY": "This cannot be done because the sets below would be left with no enabled disposition. Add another enabled disposition to those sets first."
-  }
+    "SET_WOULD_BE_EMPTY": "{{name}} cannot be disabled because the sets below would be left with no enabled disposition. Add another enabled disposition to those sets first.",
+    "SET_ITEM_IS_DEFAULT": "This cannot be done because some dispositions are the default of the queues below and would no longer be in the set those queues use. Change the default of those queues first.",
+    "goToQueues": "Go to the Queues tab",
+    "VIEW_FORBIDDEN": "You can't view this page. Ask an administrator for access."
+  },
+  "keepEditing": "Keep editing",
+  "discardAction": "Discard changes",
+  "discardBody": "The changes that are not saved will be lost."
 }

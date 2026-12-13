@@ -14,7 +14,7 @@ import {
   toastQueue,
 } from '@d-contact/ui-react';
 import type { DispositionsApi, DispositionsList, QueueBindingView } from './api.js';
-import { useText } from './common.js';
+import { focusFirst, focusLater, useText } from './common.js';
 import {
   dispositionPath,
   dispositionsError,
@@ -35,6 +35,8 @@ const DEFAULT_SET = '__default__';
 const NO_DEFAULT = '__none__';
 
 interface RowState {
+  /** the revision the draft started from: a saved queue has a new one, and its draft is dropped */
+  base: string | null;
   draft: QueueDraft;
   attempted: boolean;
   saving: boolean;
@@ -55,12 +57,19 @@ export function QueuesTab({
   const { t, tx, language } = useText();
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const lastData = useRef(data);
-  // a fresh list replaces the drafts: what was saved is what the API now says
+  // a fresh list replaces the drafts of queues that changed since: what was saved is what the API now says,
+  // and a draft of another queue stays where it is
   useEffect(() => {
-    if (lastData.current !== data) {
-      lastData.current = data;
-      setRows({});
-    }
+    if (lastData.current === data) return;
+    lastData.current = data;
+    setRows((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(
+          ([queueId, row]) =>
+            data.queues.find((binding) => binding.queueId === queueId)?.updatedAt === row.base,
+        ),
+      ),
+    );
   }, [data]);
 
   if (data.queues.length === 0)
@@ -74,7 +83,12 @@ export function QueuesTab({
     );
 
   const stateOf = (binding: QueueBindingView): RowState =>
-    rows[binding.queueId] ?? { draft: queueDraft(binding), attempted: false, saving: false };
+    rows[binding.queueId] ?? {
+      base: binding.updatedAt,
+      draft: queueDraft(binding),
+      attempted: false,
+      saving: false,
+    };
   const patch = (binding: QueueBindingView, next: Partial<RowState>) =>
     setRows((current) => ({
       ...current,
@@ -101,10 +115,13 @@ export function QueuesTab({
           { timeout: TOAST_MS },
         );
         onChanged();
+        // the Save button turns off once the queue is saved: continue on the row's first control
+        focusFirst(`[data-dp-queue-set="${binding.queueId}"] button`);
       },
       (error: unknown) => {
         const failure = dispositionsError(error);
         patch(binding, { saving: false, failure });
+        focusLater(() => document.getElementById(`dp-queue-error-${binding.queueId}`));
       },
     );
   };
@@ -121,7 +138,7 @@ export function QueuesTab({
             <Column>{t('queues.set')}</Column>
             <Column>{t('queues.required')}</Column>
             <Column>{t('queues.default')}</Column>
-            <Column>{t('queues.action')}</Column>
+            {data.canEdit ? <Column>{t('queues.action')}</Column> : null}
           </TableHeader>
           <TableBody>
             {data.queues.map((binding) => {
@@ -190,7 +207,7 @@ export function QueuesTab({
                           patch(binding, { draft: { ...draft, required }, failure: undefined })
                         }
                       >
-                        {t(draft.required ? 'queues.requiredYes' : 'queues.requiredNo')}
+                        {t('queues.requiredToggle')}
                       </Switch>
                     ) : (
                       <Badge tone={draft.required ? 'info' : 'neutral'}>
@@ -202,12 +219,13 @@ export function QueuesTab({
                     {draft.required ? (
                       <span className="dp-muted">{t('queues.noDefaultNeeded')}</span>
                     ) : data.canEdit ? (
-                      <span className="dp-stack">
+                      <span className="dp-cell-stack">
                         <Select
                           aria-label={t('queues.defaultOf', { name: setName })}
                           data-dp-queue-default={binding.queueId}
                           placeholder={t('queues.defaultPlaceholder')}
                           isInvalid={!!problem}
+                          errorMessage={problem ? tx(`queues.problems.${problem}`) : undefined}
                           options={[
                             { id: NO_DEFAULT, label: t('queues.defaultPlaceholder') },
                             ...choices.map((item) => ({
@@ -226,11 +244,6 @@ export function QueuesTab({
                             })
                           }
                         />
-                        {problem ? (
-                          <span className="dp-error" role="alert">
-                            {tx(`queues.problems.${problem}`)}
-                          </span>
-                        ) : null}
                       </span>
                     ) : (
                       <span className="dp-wrap">
@@ -243,33 +256,51 @@ export function QueuesTab({
                       </span>
                     )}
                   </Cell>
-                  <Cell>
-                    {data.canEdit ? (
+                  {data.canEdit ? (
+                    <Cell>
                       <span className="dp-stack">
                         <Button
                           size="sm"
                           variant="primary"
-                          isDisabled={!dirty || row.saving}
+                          isDisabled={!dirty && !row.saving}
+                          isPending={row.saving}
                           aria-label={t('queues.saveOf', { name: setName })}
                           onPress={() => save(binding)}
                         >
-                          {row.saving ? t('saving') : t('save')}
+                          {t('save')}
                         </Button>
                         {row.failure ? (
                           <span className="dp-stack">
-                            <span className="dp-error" role="alert">
+                            <span
+                              className="dp-error"
+                              role="alert"
+                              id={`dp-queue-error-${binding.queueId}`}
+                              tabIndex={-1}
+                            >
                               {tx(`errors.${row.failure.key}`, { name: '' })}
                             </span>
                             {needsReload(row.failure.key) ? (
-                              <Button size="sm" onPress={onChanged}>
+                              <Button
+                                size="sm"
+                                onPress={() => {
+                                  setRows((current) =>
+                                    Object.fromEntries(
+                                      Object.entries(current).filter(
+                                        ([queueId]) => queueId !== binding.queueId,
+                                      ),
+                                    ),
+                                  );
+                                  onChanged();
+                                }}
+                              >
                                 {t('loadLatest')}
                               </Button>
                             ) : null}
                           </span>
                         ) : null}
                       </span>
-                    ) : null}
-                  </Cell>
+                    </Cell>
+                  ) : null}
                 </Row>
               );
             })}

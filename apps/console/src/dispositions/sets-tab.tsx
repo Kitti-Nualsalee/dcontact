@@ -20,7 +20,16 @@ import type {
   DispositionsList,
   DispositionView,
 } from './api.js';
-import { focusFirstInvalid, focusLater, QueueList, useText, useUnsavedGuard } from './common.js';
+import {
+  DiscardDialog,
+  focusFirst,
+  focusFirstInvalid,
+  focusLater,
+  focusWhenPresent,
+  QueueList,
+  useText,
+  useUnsavedGuard,
+} from './common.js';
 import {
   availableToAdd,
   dispositionName,
@@ -31,6 +40,7 @@ import {
   needsReload,
   removeItem,
   sameItems,
+  setErrorKey,
   setProblems,
   type DispositionsError,
 } from './model.js';
@@ -43,11 +53,14 @@ export function SetsTab({
   data,
   stale,
   onChanged,
+  onOpenQueues,
 }: {
   api: DispositionsApi;
   data: DispositionsList;
   stale: boolean;
   onChanged(): void;
+  /** shows the queues tab, where a queue's default is changed */
+  onOpenQueues(): void;
 }) {
   const { t, tx } = useText();
   const [editing, setEditing] = useState<{ set: DispositionSetView | null } | null>(null);
@@ -55,6 +68,7 @@ export function SetsTab({
   const [busy, setBusy] = useState<string>();
   const [conflict, setConflict] = useState<DispositionsError>();
   const opener = useRef('');
+  const alertRef = useRef<HTMLElement>(null);
   const full = data.sets.length >= data.limits.sets;
 
   const open = (set: DispositionSetView | null) => {
@@ -62,12 +76,12 @@ export function SetsTab({
     setConflict(undefined);
     setEditing({ set });
   };
-  const closeEditor = (changed: boolean) => {
-    // a new or deleted set has no row to come back to
-    if (changed && !editing?.set) opener.current = '';
+  /** `savedId` = the set that was just created: its row is where the focus goes once it is listed */
+  const closeEditor = (changed: boolean, savedId?: string) => {
     setEditing(null);
     if (changed) onChanged();
-    focusLater(() => (opener.current ? document.querySelector<HTMLElement>(opener.current) : null));
+    if (savedId) focusWhenPresent(`[data-dp-open-set="${savedId}"]`, '[data-dp-add="set"]');
+    else focusFirst(opener.current, '[data-dp-add="set"]');
   };
   const makeDefault = (set: DispositionSetView) => {
     setBusy(set.id);
@@ -80,12 +94,15 @@ export function SetsTab({
         );
         setBusy(undefined);
         onChanged();
+        // the make-default button goes away with the row's new state: continue on the row's edit button
+        focusFirst(`[data-dp-open-set="${set.id}"]`);
       },
       (error: unknown) => {
         const failure = dispositionsError(error);
         setBusy(undefined);
         setConflict(failure);
         if (needsReload(failure.key)) onChanged();
+        focusLater(() => alertRef.current);
       },
     );
   };
@@ -131,9 +148,14 @@ export function SetsTab({
         ) : null}
       </div>
       {conflict ? (
-        <section role="alert" className="dp-alert dp-alert-block">
-          <p>{tx(`errors.${conflict.key}`, { name: '' })}</p>
+        <section ref={alertRef} role="alert" tabIndex={-1} className="dp-alert dp-alert-block">
+          <p>{tx(`errors.${setErrorKey(conflict.key)}`)}</p>
           {conflict.queues?.length ? <QueueList queues={conflict.queues} /> : null}
+          {conflict.key === 'DISPOSITION_IS_DEFAULT' ? (
+            <Button size="sm" onPress={onOpenQueues}>
+              {t('errors.goToQueues')}
+            </Button>
+          ) : null}
         </section>
       ) : null}
       {data.sets.length === 0 ? (
@@ -168,11 +190,17 @@ export function SetsTab({
                         <span className="dp-wrap">
                           {set.queues.map((queue) => queue.name).join(', ')}
                         </span>
-                      ) : (
-                        <span className="dp-muted">{t('sets.notBound')}</span>
-                      )}
-                      {set.isDefault ? (
-                        <span className="dp-muted">{t('sets.serveUnbound')}</span>
+                      ) : null}
+                      {set.isDefault || !set.queues.length ? (
+                        <span className="dp-muted">
+                          {t(
+                            set.isDefault
+                              ? set.queues.length
+                                ? 'sets.serveUnbound'
+                                : 'sets.serveAll'
+                              : 'sets.notBound',
+                          )}
+                        </span>
                       ) : null}
                     </span>
                   </Cell>
@@ -193,7 +221,7 @@ export function SetsTab({
                           <Button
                             variant="ghost"
                             size="sm"
-                            isDisabled={busy === set.id}
+                            isPending={busy === set.id}
                             aria-label={t('sets.makeDefaultItem', { name: set.name })}
                             onPress={() => makeDefault(set)}
                           >
@@ -227,13 +255,12 @@ export function SetsTab({
           set={removing}
           onClose={(removed) => {
             setRemoving(null);
+            // the row of a deleted set is gone: continue on the add button
             if (removed) {
               opener.current = '';
               onChanged();
             }
-            focusLater(() =>
-              opener.current ? document.querySelector<HTMLElement>(opener.current) : null,
-            );
+            focusFirst(opener.current, '[data-dp-add="set"]');
           }}
           onStale={onChanged}
         />
@@ -254,7 +281,8 @@ function SetEditor({
   data: DispositionsList;
   /** `null` = a new set */
   set: DispositionSetView | null;
-  onClose(changed: boolean): void;
+  /** `savedId` = the set a save has just created */
+  onClose(changed: boolean, savedId?: string): void;
   onDelete(set: DispositionSetView): void;
   removeDialog: ReactNode;
 }) {
@@ -271,6 +299,7 @@ function SetEditor({
   const [failed, setFailed] = useState(0);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<DispositionsError>();
+  const [leaving, setLeaving] = useState(false);
   const canEdit = data.canEdit;
   const byId = new Map(data.dispositions.map((item) => [item.id, item]));
   const problems = setProblems(name, items, data.limits.itemsPerSet);
@@ -279,10 +308,10 @@ function SetEditor({
   useEffect(() => headingRef.current?.focus(), []);
   useEffect(() => {
     if (failed === 0) return;
-    // a set with no enabled disposition is fixed by choosing items: land on the control that adds them
-    const addButton = document.querySelector<HTMLElement>('#dp-add-select button');
-    if (failure?.key === 'SET_WOULD_BE_EMPTY' && addButton) addButton.focus();
-    else if (!focusFirstInvalid(rootRef.current)) alertRef.current?.focus();
+    // an invalid field or select takes the focus; otherwise the message, or the list when it is the list that is wrong
+    if (focusFirstInvalid(rootRef.current)) return;
+    if (failure?.key === 'SET_WOULD_BE_EMPTY') focusAddOrList();
+    else alertRef.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [failed]);
 
@@ -295,14 +324,22 @@ function SetEditor({
     if (next.items !== undefined) setItems(next.items);
     setFailure(undefined);
   };
+  /** the control that adds a disposition, or the list heading when that control is switched off */
+  const focusAddOrList = () => {
+    const select = document.getElementById('dp-add-select');
+    const usable =
+      select && !select.hasAttribute('disabled') && select.getAttribute('aria-disabled') !== 'true';
+    (usable ? select : document.getElementById(`${headingId}-items`))?.focus();
+  };
   const leave = () => {
-    if (!dirty || window.confirm(t('discard'))) onClose(false);
+    if (dirty) setLeaving(true);
+    else onClose(false);
   };
   const add = () => {
     if (picked === NONE) return;
     change({ items: [...items, picked] });
     setPicked(NONE);
-    focusLater(() => document.getElementById(`dp-add-select`)?.querySelector('button'));
+    window.requestAnimationFrame(focusAddOrList);
   };
   const save = () => {
     setAttempted(true);
@@ -311,12 +348,12 @@ function SetEditor({
     setSaving(true);
     const input = { name: name.trim(), items };
     (set ? api.saveSet(set, input) : api.createSet(input)).then(
-      () => {
+      (saved) => {
         toastQueue.add(
           { title: t('sets.saved', { name: input.name }), tone: 'success' },
           { timeout: TOAST_MS },
         );
-        onClose(true);
+        onClose(true, set ? undefined : saved?.id);
       },
       (error: unknown) => {
         setSaving(false);
@@ -333,13 +370,17 @@ function SetEditor({
         ? t('errors.NAME_TAKEN')
         : undefined;
   const itemsError =
-    attempted && problems.items ? tx(`sets.problems.${problems.items}`) : undefined;
+    failure?.key === 'SET_WOULD_BE_EMPTY'
+      ? t('sets.problems.noEnabled')
+      : attempted && problems.items
+        ? tx(`sets.problems.${problems.items}`)
+        : undefined;
   const stale = failure ? needsReload(failure.key) : false;
   const message =
     attempted && Object.keys(problems).length
       ? t('fixFirst')
-      : failure && failure.key !== 'NAME_TAKEN'
-        ? tx(`errors.${failure.key}`, { name: '' })
+      : failure && failure.key !== 'NAME_TAKEN' && failure.key !== 'SET_WOULD_BE_EMPTY'
+        ? tx(`errors.${setErrorKey(failure.key)}`)
         : undefined;
   const disabledCount = items.filter((id) => byId.get(id)?.enabled === false).length;
 
@@ -358,7 +399,7 @@ function SetEditor({
       <section className="dp-card" aria-label={t('sets.general')}>
         <TextField
           label={t('sets.nameLabel')}
-          description={t('sets.nameHint')}
+          description={canEdit ? t('sets.nameHint') : undefined}
           value={name}
           maxLength={NAME_MAX}
           isReadOnly={!canEdit}
@@ -373,16 +414,18 @@ function SetEditor({
             <p className="dp-muted">
               {set.queues.length
                 ? t('sets.usedByList', { list: set.queues.map((queue) => queue.name).join(', ') })
-                : t('sets.notBound')}
-              {set.isDefault ? ` ${t('sets.serveUnbound')}` : ''}
+                : t(set.isDefault ? 'sets.serveAll' : 'sets.notBound')}
+              {set.isDefault && set.queues.length ? ` ${t('sets.serveUnbound')}` : ''}
             </p>
           </div>
         ) : null}
       </section>
 
       <section className="dp-card" aria-labelledby={`${headingId}-items`}>
-        <h3 id={`${headingId}-items`}>{t('sets.itemsTitle')}</h3>
-        <p className="dp-muted">{t('sets.itemsHint')}</p>
+        <h3 id={`${headingId}-items`} tabIndex={-1}>
+          {t('sets.itemsTitle')}
+        </h3>
+        {canEdit ? <p className="dp-muted">{t('sets.itemsHint')}</p> : null}
         {disabledCount > 0 ? <p className="dp-muted">{t('sets.disabledNote')}</p> : null}
         {items.length === 0 ? (
           <p className="dp-muted">{t('sets.itemsEmpty')}</p>
@@ -444,9 +487,7 @@ function SetEditor({
                         aria-label={t('sets.removeItem', { name: label })}
                         onPress={() => {
                           change({ items: removeItem(items, index) });
-                          focusLater(() =>
-                            document.querySelector<HTMLElement>('#dp-add-select button'),
-                          );
+                          window.requestAnimationFrame(focusAddOrList);
                         }}
                       >
                         {t('sets.remove')}
@@ -458,11 +499,6 @@ function SetEditor({
             })}
           </ol>
         )}
-        {itemsError ? (
-          <p className="dp-error" role="alert">
-            {itemsError}
-          </p>
-        ) : null}
         {canEdit ? (
           <div className="dp-add-row">
             <Select
@@ -471,6 +507,7 @@ function SetEditor({
               placeholder={t('sets.addItemPlaceholder')}
               isDisabled={full || choices.length === 0}
               isInvalid={!!itemsError}
+              errorMessage={itemsError}
               options={[
                 { id: NONE, label: t('sets.addItemPlaceholder') },
                 ...choices.map((item) => ({ id: item.id, label: itemLabel(item) })),
@@ -517,6 +554,9 @@ function SetEditor({
             {t('sets.deleteThis')}
           </Button>
         </div>
+      ) : null}
+      {leaving ? (
+        <DiscardDialog onKeep={() => setLeaving(false)} onDiscard={() => onClose(false)} />
       ) : null}
       {removeDialog}
     </section>

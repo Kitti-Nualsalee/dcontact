@@ -7,6 +7,7 @@ import {
   Column,
   Dialog,
   Row,
+  SearchField,
   Select,
   Switch,
   Table,
@@ -16,7 +17,14 @@ import {
   toastQueue,
 } from '@d-contact/ui-react';
 import type { DispositionsApi, DispositionsList, DispositionView, QueueRef } from './api.js';
-import { focusFirstInvalid, focusLater, QueueList, useText } from './common.js';
+import {
+  DiscardDialog,
+  focusFirst,
+  focusFirstInvalid,
+  focusLater,
+  QueueList,
+  useText,
+} from './common.js';
 import {
   dispositionDraft,
   dispositionInput,
@@ -41,20 +49,33 @@ export function DispositionsTab({
   data,
   stale,
   onChanged,
+  onOpenQueues,
 }: {
   api: DispositionsApi;
   data: DispositionsList;
   stale: boolean;
   /** the list must be read again */
   onChanged(): void;
+  /** shows the queues tab, where a queue's default is changed */
+  onOpenQueues(): void;
 }) {
   const { t, tx, language } = useText();
   const [editing, setEditing] = useState<{ item: DispositionView | null } | null>(null);
   const [toggling, setToggling] = useState<string>();
   const [conflict, setConflict] = useState<{ name: string; failure: DispositionsError }>();
+  const [search, setSearch] = useState('');
   const opener = useRef<string>('');
+  const alertRef = useRef<HTMLElement>(null);
   const full = data.dispositions.length >= data.limits.dispositions;
-  const groups = groupByCategory(data.dispositions, language);
+  const needle = search.trim().toLowerCase();
+  const shown = needle
+    ? data.dispositions.filter((item) =>
+        [item.code, item.nameTh, item.nameEn, item.category ?? ''].some((text) =>
+          text.toLowerCase().includes(needle),
+        ),
+      )
+    : data.dispositions;
+  const groups = groupByCategory(shown, language);
 
   const open = (item: DispositionView | null) => {
     opener.current = item ? `[data-dp-open="${item.id}"]` : '[data-dp-add="disposition"]';
@@ -63,7 +84,7 @@ export function DispositionsTab({
   const closeEditor = (changed: boolean) => {
     setEditing(null);
     if (changed) onChanged();
-    focusLater(() => document.querySelector<HTMLElement>(opener.current));
+    focusFirst(opener.current, '[data-dp-add="disposition"]');
   };
   const toggle = (item: DispositionView) => {
     setToggling(item.id);
@@ -88,11 +109,14 @@ export function DispositionsTab({
           );
           setToggling(undefined);
           onChanged();
+          // the row stays, so the pressed button keeps the focus; this puts it back if it was lost
+          focusFirst(`[data-dp-toggle="${item.id}"]`);
         },
         (error: unknown) => {
           setToggling(undefined);
           setConflict({ name, failure: dispositionsError(error) });
           if (needsReload(dispositionsError(error).key)) onChanged();
+          focusLater(() => alertRef.current);
         },
       );
   };
@@ -103,7 +127,7 @@ export function DispositionsTab({
         <p className="dp-muted">
           {full && data.canEdit
             ? t('items.limit', { limit: data.limits.dispositions })
-            : t('items.hint')}
+            : t(data.canEdit ? 'items.hint' : 'items.hintReadOnly')}
         </p>
         {data.canEdit ? (
           <Button
@@ -118,10 +142,15 @@ export function DispositionsTab({
       </div>
 
       {conflict ? (
-        <section role="alert" className="dp-alert dp-alert-block">
+        <section ref={alertRef} role="alert" tabIndex={-1} className="dp-alert dp-alert-block">
           <p>{tx(`errors.${conflict.failure.key}`, { name: conflict.name })}</p>
           {conflict.failure.queues?.length ? <QueueList queues={conflict.failure.queues} /> : null}
           {conflict.failure.sets?.length ? <QueueList queues={conflict.failure.sets} /> : null}
+          {conflict.failure.key === 'DISPOSITION_IS_DEFAULT' ? (
+            <Button size="sm" onPress={onOpenQueues}>
+              {t('errors.goToQueues')}
+            </Button>
+          ) : null}
         </section>
       ) : null}
 
@@ -135,89 +164,111 @@ export function DispositionsTab({
           </p>
         </div>
       ) : (
-        <div className="dp-scroll" data-stale={stale || undefined}>
-          <Table aria-label={t('items.list')}>
-            <TableHeader>
-              <Column isRowHeader>{t('items.name')}</Column>
-              <Column>{t('items.category')}</Column>
-              <Column>{t('items.code')}</Column>
-              <Column>{t('items.outcomeKind')}</Column>
-              <Column>{t('items.status')}</Column>
-              <Column>{t('items.action')}</Column>
-            </TableHeader>
-            <TableBody>
-              {groups.flatMap((group) =>
-                group.items.map((item) => {
-                  const name = dispositionName(item, language);
-                  const other = language === 'en' ? item.nameTh : item.nameEn;
-                  return (
-                    <Row key={item.id} id={item.id}>
-                      <Cell>
-                        <span className="dp-stack">
-                          <span className="dp-name dp-strong">{name}</span>
-                          {other.trim() && other !== name ? (
-                            <span className="dp-muted dp-wrap">{other}</span>
-                          ) : null}
-                        </span>
-                      </Cell>
-                      <Cell>
-                        {item.category ? (
-                          <span className="dp-wrap">{item.category}</span>
-                        ) : (
-                          <span className="dp-muted">{t('items.noCategory')}</span>
-                        )}
-                      </Cell>
-                      <Cell>
-                        <code className="dp-code">{item.code}</code>
-                      </Cell>
-                      <Cell>
-                        <Badge tone={item.outcomeKind === 'CUSTOMER_ASSISTED' ? 'success' : 'info'}>
-                          {tx(`outcomeKind.${item.outcomeKind}`)}
-                        </Badge>
-                      </Cell>
-                      <Cell>
-                        <Badge tone={item.enabled ? 'success' : 'neutral'}>
-                          {t(item.enabled ? 'items.statusEnabled' : 'items.statusDisabled')}
-                        </Badge>
-                      </Cell>
-                      <Cell>
-                        <span className="dp-row-actions">
-                          <Button
-                            size="sm"
-                            data-dp-open={item.id}
-                            aria-label={t(data.canEdit ? 'items.editItem' : 'items.viewItem', {
-                              name,
-                            })}
-                            onPress={() => open(item)}
-                          >
-                            {data.canEdit ? t('edit') : t('view')}
-                          </Button>
-                          {data.canEdit ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              data-dp-toggle={item.id}
-                              isDisabled={toggling === item.id}
-                              aria-label={t(
-                                item.enabled ? 'items.disableItem' : 'items.enableItem',
-                                {
-                                  name,
-                                },
-                              )}
-                              onPress={() => toggle(item)}
+        <>
+          <SearchField
+            className="dp-search"
+            aria-label={t('items.search')}
+            placeholder={t('items.searchPlaceholder')}
+            value={search}
+            onChange={setSearch}
+          />
+          <p className="dp-muted dp-count" role="status">
+            {t('items.count', {
+              shown: shown.length,
+              total: data.dispositions.length,
+              limit: data.limits.dispositions,
+            })}
+          </p>
+          {shown.length === 0 ? (
+            <p className="dp-muted">{t('items.noMatch')}</p>
+          ) : (
+            <div className="dp-scroll" data-stale={stale || undefined}>
+              <Table aria-label={t('items.list')}>
+                <TableHeader>
+                  <Column isRowHeader>{t('items.name')}</Column>
+                  <Column>{t('items.category')}</Column>
+                  <Column>{t('items.code')}</Column>
+                  <Column>{t('items.outcomeKind')}</Column>
+                  <Column>{t('items.status')}</Column>
+                  <Column>{t('items.action')}</Column>
+                </TableHeader>
+                <TableBody>
+                  {groups.flatMap((group) =>
+                    group.items.map((item) => {
+                      const name = dispositionName(item, language);
+                      const other = language === 'en' ? item.nameTh : item.nameEn;
+                      return (
+                        <Row key={item.id} id={item.id}>
+                          <Cell>
+                            <span className="dp-stack">
+                              <span className="dp-name dp-strong">{name}</span>
+                              {other.trim() && other !== name ? (
+                                <span className="dp-muted dp-wrap">{other}</span>
+                              ) : null}
+                            </span>
+                          </Cell>
+                          <Cell>
+                            {item.category ? (
+                              <span className="dp-wrap">{item.category}</span>
+                            ) : (
+                              <span className="dp-muted">{t('items.noCategory')}</span>
+                            )}
+                          </Cell>
+                          <Cell>
+                            <code className="dp-code">{item.code}</code>
+                          </Cell>
+                          <Cell>
+                            <Badge
+                              tone={item.outcomeKind === 'CUSTOMER_ASSISTED' ? 'neutral' : 'info'}
                             >
-                              {t(item.enabled ? 'items.disable' : 'items.enable')}
-                            </Button>
-                          ) : null}
-                        </span>
-                      </Cell>
-                    </Row>
-                  );
-                }),
-              )}
-            </TableBody>
-          </Table>
-        </div>
+                              {tx(`outcomeKind.${item.outcomeKind}`)}
+                            </Badge>
+                          </Cell>
+                          <Cell>
+                            <Badge tone={item.enabled ? 'success' : 'neutral'}>
+                              {t(item.enabled ? 'items.statusEnabled' : 'items.statusDisabled')}
+                            </Badge>
+                          </Cell>
+                          <Cell>
+                            <span className="dp-row-actions">
+                              <Button
+                                size="sm"
+                                data-dp-open={item.id}
+                                aria-label={t(data.canEdit ? 'items.editItem' : 'items.viewItem', {
+                                  name,
+                                })}
+                                onPress={() => open(item)}
+                              >
+                                {data.canEdit ? t('edit') : t('view')}
+                              </Button>
+                              {data.canEdit ? (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  data-dp-toggle={item.id}
+                                  isPending={toggling === item.id}
+                                  aria-label={t(
+                                    item.enabled ? 'items.disableItem' : 'items.enableItem',
+                                    {
+                                      name,
+                                    },
+                                  )}
+                                  onPress={() => toggle(item)}
+                                >
+                                  {t(item.enabled ? 'items.disable' : 'items.enable')}
+                                </Button>
+                              ) : null}
+                            </span>
+                          </Cell>
+                        </Row>
+                      );
+                    }),
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </>
       )}
       <p className="dp-muted dp-foot">{t('items.noDelete')}</p>
 
@@ -253,6 +304,7 @@ function DispositionDialog({
   const [draft, setDraft] = useState(baseline);
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [failure, setFailure] = useState<DispositionsError>();
   const problems = dispositionProblems(draft, !item);
   const dirty = canEdit && !sameDisposition(draft, baseline);
@@ -312,8 +364,8 @@ function DispositionDialog({
       isOpen
       onOpenChange={(isOpen) => {
         if (isOpen) return;
-        if (dirty && !window.confirm(t('discard'))) return;
-        onClose(false);
+        if (dirty) setConfirming(true);
+        else onClose(false);
       }}
       title={
         !item
@@ -346,10 +398,13 @@ function DispositionDialog({
       )}
     >
       <div ref={formRef} className="dp-form">
+        {confirming ? (
+          <DiscardDialog onKeep={() => setConfirming(false)} onDiscard={() => onClose(false)} />
+        ) : null}
         {!canEdit ? <p className="dp-note">{t('readOnly')}</p> : null}
         <TextField
           label={t('items.codeLabel')}
-          description={item ? t('items.codeLocked') : t('items.codeHint')}
+          description={canEdit ? (item ? t('items.codeLocked') : t('items.codeHint')) : undefined}
           value={draft.code}
           isReadOnly={!!item || !canEdit}
           isRequired={!item}
@@ -383,9 +438,11 @@ function DispositionDialog({
         <TextField
           label={t('items.categoryLabel')}
           description={
-            categories.length
-              ? t('items.categoryHintExisting', { list: categories.join(', ') })
-              : t('items.categoryHint')
+            !canEdit
+              ? undefined
+              : categories.length
+                ? t('items.categoryHintExisting', { list: categories.join(', ') })
+                : t('items.categoryHint')
           }
           value={draft.category}
           maxLength={CATEGORY_MAX}
@@ -423,7 +480,7 @@ function DispositionDialog({
             >
               {t('items.enabledLabel')}
             </Switch>
-            <p className="dp-muted">{t('items.enabledHint')}</p>
+            {canEdit ? <p className="dp-muted">{t('items.enabledHint')}</p> : null}
           </div>
         ) : null}
         {message ? (

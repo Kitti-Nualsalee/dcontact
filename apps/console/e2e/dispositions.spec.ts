@@ -55,8 +55,6 @@ test.describe('English', () => {
     page,
   }) => {
     const mock = await open(page);
-    // leaving a form with typed values asks first
-    page.on('dialog', (dialog) => void dialog.accept());
     await expect(
       page.getByRole('heading', { level: 1, name: en('dispositions:title') }),
     ).toBeVisible();
@@ -104,7 +102,9 @@ test.describe('English', () => {
     await expect(page.getByLabel(en('dispositions:items.codeLabel'))).toHaveAccessibleDescription(
       new RegExp(en('dispositions:errors.CODE_TAKEN')),
     );
+    // leaving a form with typed values asks first
     await page.getByRole('button', { name: en('dispositions:cancel') }).click();
+    await page.getByRole('button', { name: en('dispositions:discardAction') }).click();
 
     // 2. a set with the new disposition first
     await page.getByRole('tab', { name: en('dispositions:tabs.sets') }).click();
@@ -145,6 +145,10 @@ test.describe('English', () => {
     await expect(
       page.getByText(en('dispositions:sets.saved', { name: 'Billing set' })),
     ).toBeVisible();
+    // the new set's row takes the focus once it is listed
+    await expect(
+      page.getByRole('button', { name: en('dispositions:sets.editItem', { name: 'Billing set' }) }),
+    ).toBeFocused();
     const created = mock.state.sets.find((set) => set.name === 'Billing set')!;
     expect(created.items).toEqual([
       mock.state.dispositions.find((item) => item.code === 'REFUNDED')!.id,
@@ -195,6 +199,12 @@ test.describe('English', () => {
     await expect(
       page.getByText(en('dispositions:queues.saved', { name: 'Support' })),
     ).toBeVisible();
+    // the Save button turns off with the saved draft, so the focus continues on the row's first control
+    await expect(
+      support.getByRole('button', {
+        name: new RegExp(en('dispositions:queues.setOf', { name: 'Support' })),
+      }),
+    ).toBeFocused();
     expect(mock.state.queues.find((queue) => queue.queueId === IDS.support)).toMatchObject({
       setId: created.id,
       required: false,
@@ -225,7 +235,7 @@ test.describe('English', () => {
       })
       .click();
     const alert = page.getByRole('alert').filter({
-      hasText: en('dispositions:errors.DISPOSITION_IS_DEFAULT'),
+      hasText: en('dispositions:errors.DISPOSITION_IS_DEFAULT', { name: 'Customer assisted' }),
     });
     await expect(alert).toBeVisible();
     await expect(alert).toContainText('Support');
@@ -245,7 +255,48 @@ test.describe('English', () => {
       page.getByRole('button', {
         name: en('dispositions:items.enableItem', { name: 'Follow-up required' }),
       }),
-    ).toBeVisible();
+    ).toBeFocused();
+  });
+
+  test('a set with no enabled disposition lands on the add control with its own message', async ({
+    page,
+  }) => {
+    const mock = await open(page);
+    await page.getByRole('tab', { name: en('dispositions:tabs.sets') }).click();
+    await page
+      .getByRole('button', { name: en('dispositions:sets.editItem', { name: 'Sales results' }) })
+      .click();
+    // only the disabled disposition is left in the set
+    await page
+      .getByRole('button', {
+        name: en('dispositions:sets.removeItem', { name: 'Customer assisted' }),
+      })
+      .click();
+    await page.getByRole('button', { name: en('dispositions:save'), exact: true }).click();
+    await expect(page.getByText(en('dispositions:sets.problems.noEnabled'))).toBeVisible();
+    await expect(
+      page.getByText(en('dispositions:errors.SET_WOULD_BE_EMPTY', { name: '' })),
+    ).toHaveCount(0);
+    await expect(page.locator('#dp-add-select')).toBeFocused();
+    expect(mock.writes.at(-1)).toMatchObject({ method: 'PUT', path: `/sets/${IDS.sales}` });
+  });
+
+  test('a draft survives a look at another tab, and leaving asks in a dialog', async ({ page }) => {
+    await open(page);
+    await page.getByRole('tab', { name: en('dispositions:tabs.sets') }).click();
+    await page.getByRole('button', { name: en('dispositions:sets.add') }).click();
+    await page.getByLabel(en('dispositions:sets.nameLabel')).fill('Draft set');
+    await page.getByRole('tab', { name: en('dispositions:tabs.queues') }).click();
+    await page.getByRole('tab', { name: en('dispositions:tabs.sets') }).click();
+    await expect(page.getByLabel(en('dispositions:sets.nameLabel'))).toHaveValue('Draft set');
+    await page.getByRole('button', { name: en('dispositions:back') }).click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText(en('dispositions:discard'));
+    await dialog.getByRole('button', { name: en('dispositions:keepEditing') }).click();
+    await expect(page.getByLabel(en('dispositions:sets.nameLabel'))).toHaveValue('Draft set');
+    await page.getByRole('button', { name: en('dispositions:back') }).click();
+    await page.getByRole('button', { name: en('dispositions:discardAction') }).click();
+    await expect(page.getByRole('button', { name: en('dispositions:sets.add') })).toBeFocused();
   });
 
   test('disabling the only enabled disposition of a set names the set', async ({ page }) => {
@@ -260,7 +311,7 @@ test.describe('English', () => {
       })
       .click();
     const alert = page.getByRole('alert').filter({
-      hasText: en('dispositions:errors.SET_WOULD_BE_EMPTY'),
+      hasText: en('dispositions:errors.SET_WOULD_BE_EMPTY', { name: 'Customer assisted' }),
     });
     await expect(alert).toBeVisible();
     await expect(alert).toContainText('Sales results');
@@ -305,7 +356,7 @@ test.describe('English', () => {
       .getByRole('grid', { name: en('dispositions:queues.list') })
       .getByRole('row')
       .filter({ hasText: 'Sales line' });
-    await sales.getByText(en('dispositions:queues.requiredYes')).click();
+    await sales.getByText(en('dispositions:queues.requiredToggle')).click();
     // someone else saves the queue first
     mock.state.queues.find((queue) => queue.queueId === IDS.salesLine)!.updatedAt =
       '2026-12-15T00:00:00.000Z';
@@ -322,7 +373,7 @@ test.describe('English', () => {
     await expect(sales.getByText(en('dispositions:errors.STALE'))).toBeVisible();
     await sales.getByRole('button', { name: en('dispositions:loadLatest') }).click();
     await expect(sales.getByText(en('dispositions:errors.STALE'))).toHaveCount(0);
-    await expect(sales.getByText(en('dispositions:queues.requiredYes'))).toBeVisible();
+    await expect(sales.getByRole('switch')).toBeChecked();
     expect(mock.writes.at(-1)).toMatchObject({ method: 'PUT' });
   });
 

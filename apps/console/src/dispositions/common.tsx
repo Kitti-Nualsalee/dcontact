@@ -1,5 +1,6 @@
 /** AM3 pieces shared by the three tabs of the Dispositions page */
 import { useCallback, useEffect, useState } from 'react';
+import { Button, Dialog } from '@d-contact/ui-react';
 import { useTranslation } from '@d-contact/i18n/react';
 import type { QueueRef } from './api.js';
 
@@ -47,7 +48,8 @@ export function useText() {
 
 /** moves to the first field marked as wrong inside `root`; `false` when there is none */
 export function focusFirstInvalid(root: HTMLElement | null): boolean {
-  const field = root?.querySelector<HTMLElement>('[aria-invalid="true"]');
+  // a text field marks its input; a select marks its wrapper, whose trigger takes the focus
+  const field = root?.querySelector<HTMLElement>('[aria-invalid="true"], [data-invalid] button');
   field?.focus();
   return !!field;
 }
@@ -55,6 +57,60 @@ export function focusFirstInvalid(root: HTMLElement | null): boolean {
 /** focuses what `find` returns once the next paint has put it on the page */
 export function focusLater(find: () => HTMLElement | null | undefined) {
   window.requestAnimationFrame(() => find()?.focus());
+}
+
+/** focuses the first match among `selectors` once the next paint has put it on the page */
+export function focusFirst(...selectors: string[]) {
+  focusLater(() => {
+    for (const selector of selectors) {
+      if (!selector) continue;
+      const found = document.querySelector<HTMLElement>(selector);
+      if (
+        found &&
+        found.getAttribute('aria-disabled') !== 'true' &&
+        !found.hasAttribute('disabled')
+      )
+        return found;
+    }
+    return null;
+  });
+}
+
+/** focuses `selector` as soon as it is on the page (a row that is not listed until the next read), else `fallback` */
+export function focusWhenPresent(selector: string, fallback: string, frames = 120) {
+  let left = frames;
+  const tick = () => {
+    const found = document.querySelector<HTMLElement>(selector);
+    if (found) return found.focus();
+    if ((left -= 1) > 0) return void window.requestAnimationFrame(tick);
+    document.querySelector<HTMLElement>(fallback)?.focus();
+  };
+  window.requestAnimationFrame(tick);
+}
+
+/** asks, in a dialog, whether to throw away changes that are not saved */
+export function DiscardDialog({ onKeep, onDiscard }: { onKeep(): void; onDiscard(): void }) {
+  const { t } = useText();
+  return (
+    <Dialog
+      isOpen
+      role="alertdialog"
+      onOpenChange={(open) => (open ? undefined : onKeep())}
+      title={t('discard')}
+      footer={() => (
+        <>
+          <Button variant="ghost" onPress={onKeep}>
+            {t('keepEditing')}
+          </Button>
+          <Button variant="danger" onPress={onDiscard}>
+            {t('discardAction')}
+          </Button>
+        </>
+      )}
+    >
+      <p className="dp-form">{t('discardBody')}</p>
+    </Dialog>
+  );
 }
 
 /** asks before the browser leaves the page while a draft has changes that are not saved */

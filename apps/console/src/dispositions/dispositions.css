@@ -89,7 +89,34 @@
 
 .dp-stack {
   display: grid;
+  justify-items: start;
   gap: var(--dc-space-1);
+}
+
+/* a cell that holds a field keeps the field's full width */
+.dp-cell-stack {
+  display: grid;
+  gap: var(--dc-space-1);
+}
+
+.dp-root [data-pending] {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.dp-count {
+  margin-block-end: var(--dc-space-3);
+}
+
+.dp-search {
+  max-inline-size: 24rem;
+  margin-block-end: var(--dc-space-3);
+}
+
+.dp-alert-block:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+  border-radius: var(--dc-radius-sm);
 }
 
 .dp-root .dp-note {
@@ -217,7 +244,7 @@
   overflow-wrap: anywhere;
 }
 
-.dp-foot {
+.dp-root .dp-foot {
   margin-block-start: var(--dc-space-4);
 }
 
