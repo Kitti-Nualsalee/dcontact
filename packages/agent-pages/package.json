@@ -17,7 +17,8 @@
       "default": "./dist/i18n.js"
     },
     "./history.css": "./dist/history/agent-history.css",
-    "./cases.css": "./dist/cases/cases.css"
+    "./cases.css": "./dist/cases/cases.css",
+    "./quality.css": "./dist/quality/quality.css"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",

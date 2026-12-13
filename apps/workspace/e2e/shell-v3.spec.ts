@@ -1062,3 +1062,61 @@ test('#1184 U4.3 v3: a Supervisor still reads cases in the management tab', asyn
     workMenu(page).getByRole('link', { name: thRegExp('common:navigation.apps.agentHistory') }),
   ).not.toHaveAttribute('target', /.+/);
 });
+
+test('#1184 U4.4 v3: my quality scores open inside the Workspace during a shift', async ({
+  page,
+}) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await page.route('**/api/v1/me/navigation', (route) => {
+    const body = navigation({ shellV2: false, shellV3: true });
+    body.apps.push({
+      id: 'my-quality',
+      groupId: 'live',
+      labelKey: 'navigation.apps.myQuality',
+      hostApp: 'console',
+      path: '/?view=my-quality',
+    });
+    body.workspaceRail[0] = {
+      id: 'work',
+      labelKey: 'navigation.rail.work',
+      items: [{ appId: 'agent-workspace' }, { appId: 'my-quality' }],
+    };
+    return route.fulfill({ status: 200, json: body });
+  });
+  await page.route('**/api/v1/qm/my-evaluations', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            evaluationId: '2c9a0000-0000-4000-8000-000000000001',
+            interactionId: '2c9a0000-0000-4000-8000-000000000002',
+            channel: 'VOICE',
+            interactionAt: '2026-12-12T03:00:00.000Z',
+            formName: 'Service standard',
+            formVersion: 1,
+            rawScore: 90,
+            finalScore: 90,
+            autoFailed: false,
+            publishedAt: '2026-12-12T05:00:00.000Z',
+          },
+        ],
+        nextCursor: null,
+      },
+    }),
+  );
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Sign in fixture', exact: true }).click();
+  const liveWork = page.getByRole('heading', { name: 'Agent Workspace', exact: true });
+  await expect(liveWork).toBeVisible();
+
+  await workMenu(page)
+    .getByRole('link', { name: thRegExp('common:navigation.apps.myQuality') })
+    .click();
+  await expect(page).toHaveURL(/#\/work\/my-quality$/);
+  await expect(
+    page.getByRole('heading', { name: th('quality:mine.title'), level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByRole('grid', { name: th('quality:mine.list') })).toContainText('90%');
+  await expect(liveWork).toBeHidden();
+  await expect(page.getByRole('main')).toHaveCount(1);
+});

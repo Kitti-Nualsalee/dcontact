@@ -28,7 +28,9 @@ import {
   CasesPage,
   createAgentHistoryApi,
   createCasesApi,
+  createQualityApi,
   createTeamCasesApi,
+  MyQuality,
   queryCasesNavigation,
 } from '@d-contact/agent-pages';
 import { useShellTokens } from './shell/tokens.js';
@@ -37,8 +39,6 @@ import { createTeamRecordingsApi } from './team-recordings/api.js';
 import { TeamRecordings } from './team-recordings/team-recordings.js';
 import { createTeamHistoryApi } from './team-history/api.js';
 import { TeamHistory } from './team-history/team-history.js';
-import { createQualityApi } from './quality/api.js';
-import { MyQuality } from './quality/my-quality.js';
 import { QmForms } from './quality/qm-forms.js';
 import { TeamEvaluations } from './quality/team-evaluations.js';
 import { createWfmApi } from './wfm/api.js';
@@ -654,7 +654,9 @@ export function QualitySurface({
       tenantAlias={tenantAlias}
       appId={app}
     >
-      <Page api={api} identityKey={identityKey} onSignIn={onSignIn} />
+      <TokensReady>
+        <Page api={api} identityKey={identityKey} onSignIn={onSignIn} />
+      </TokensReady>
     </ConsoleShell>
   );
 }

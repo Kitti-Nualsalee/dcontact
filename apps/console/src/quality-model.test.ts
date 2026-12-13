@@ -13,7 +13,7 @@ import {
   scaleValues,
   setAnswer,
   unanswered,
-} from './quality/model.js';
+} from '@d-contact/agent-pages/model';
 
 test('#971 adding a category and a question gives a non-duplicate id even after delete then add again', () => {
   let form = addSection(emptyDefinition(), 'Category 1');
