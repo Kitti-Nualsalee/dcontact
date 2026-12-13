@@ -15,8 +15,8 @@ import {
   TableBody,
   TableHeader,
   TextField,
+  useInShell,
 } from '@d-contact/ui-react';
-import { useShellTokens } from '../shell/tokens.js';
 import { WfmApiError, type AdherenceDay, type WfmApi } from './api.js';
 import { ListSkeleton, LoadAlert, useLoad } from './common.js';
 import { addDays, adherenceByPerson } from './model.js';
@@ -38,7 +38,8 @@ function todayLocal(): string {
 export function WfmAdherencePage({ api, onSignIn }: Props) {
   const { t } = useTranslation('wfm');
   const { locale } = useLocale();
-  const ready = useShellTokens();
+  // #1185 U5: inside a shell the page is part of its main landmark
+  const Root = useInShell() ? 'div' : 'main';
   const today = todayLocal();
   const [range, setRange] = useState({ from: addDays(today, -6), to: today });
   const [draft, setDraft] = useState(range);
@@ -49,7 +50,6 @@ export function WfmAdherencePage({ api, onSignIn }: Props) {
   const [opened, setOpened] = useState<AdherenceDay | null>(null);
   const items = days.data?.items ?? [];
   const people = useMemo(() => adherenceByPerson(items), [items]);
-  if (!ready) return null;
 
   const pct = (value: number | null) => (value === null ? '—' : t('adherence.pct', { value }));
   const day = (date: string) =>
@@ -64,7 +64,7 @@ export function WfmAdherencePage({ api, onSignIn }: Props) {
   const rangeInvalid = draft.from > draft.to || addDays(draft.from, 30) < draft.to;
 
   return (
-    <main className="wfm-root">
+    <Root className="wfm-root">
       <header className="wfm-head">
         <h1 tabIndex={-1}>{t('adherence.title')}</h1>
         <p className="wfm-muted">{t('adherence.scope')}</p>
@@ -254,6 +254,6 @@ export function WfmAdherencePage({ api, onSignIn }: Props) {
           </ul>
         </Dialog>
       ) : null}
-    </main>
+    </Root>
   );
 }

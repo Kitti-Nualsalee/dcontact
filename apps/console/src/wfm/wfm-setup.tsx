@@ -40,7 +40,7 @@ import {
   type ShiftTemplate,
   type Site,
   type WfmApi,
-} from './api.js';
+} from '@d-contact/agent-pages/wfm/model';
 import {
   ListFrame,
   ListSkeleton,
@@ -49,9 +49,15 @@ import {
   useFormError,
   useLoad,
   type Loaded,
-} from './common.js';
-import { isIanaTimezone, shiftWindow, timezoneOptions, isHexColor, wfmErrorKey } from './model.js';
-import './wfm.css';
+} from '@d-contact/agent-pages/wfm';
+import {
+  isIanaTimezone,
+  shiftWindow,
+  timezoneOptions,
+  isHexColor,
+  wfmErrorKey,
+} from '@d-contact/agent-pages/wfm/model';
+import '@d-contact/agent-pages/wfm.css';
 
 interface Props {
   api: WfmApi;
