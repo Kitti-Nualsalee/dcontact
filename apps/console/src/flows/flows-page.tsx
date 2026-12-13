@@ -29,6 +29,7 @@ import { BusinessHoursPage } from './business-hours.js';
 import { EntriesPage } from './entries.js';
 import { FlowEditor } from './editor.js';
 import { errorText, formatTime } from './labels.js';
+import { ImportFlowDialog } from './transfer-dialogs.js';
 import './flows.css';
 
 type ShellProps = Omit<
@@ -93,6 +94,7 @@ export function FlowsPage({ shell, api }: { shell: ShellProps; api: FlowApi }) {
           onBack={() => go({ section: 'flows', flowId: null })}
           onOpenEntries={() => go({ section: 'entries', flowId: null })}
           onOpenHours={() => go({ section: 'business-hours', flowId: null })}
+          onOpenFlow={(flowId) => go({ section: 'flows', flowId })}
         />
       ) : (
         <FlowsSectionContent location={location} api={api} go={go} />
@@ -159,6 +161,7 @@ function FlowList({ api, onOpen }: { api: FlowApi; onOpen: (flowId: string) => v
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
 
   const load = useCallback(() => {
     setState({ status: 'loading' });
@@ -205,9 +208,12 @@ function FlowList({ api, onOpen }: { api: FlowApi; onOpen: (flowId: string) => v
           <p>{t('list.subtitle')}</p>
         </div>
         {state.status === 'ready' && state.canEdit ? (
-          <Button variant="primary" onPress={() => setCreating(true)}>
-            {t('list.create')}
-          </Button>
+          <div className="flows-head-actions">
+            <Button onPress={() => setImporting(true)}>{t('transfer.import')}</Button>
+            <Button variant="primary" onPress={() => setCreating(true)}>
+              {t('list.create')}
+            </Button>
+          </div>
         ) : null}
       </header>
       {state.status === 'ready' && !state.canEdit ? (
@@ -345,6 +351,16 @@ function FlowList({ api, onOpen }: { api: FlowApi; onOpen: (flowId: string) => v
           </TableBody>
         </Table>
       ) : null}
+      {importing ? (
+        <ImportFlowDialog
+          api={api}
+          onClose={() => setImporting(false)}
+          onCreated={(flow) => {
+            setImporting(false);
+            onOpen(flow.id);
+          }}
+        />
+      ) : null}
       {creating ? (
         <CreateFlowDialog
           api={api}
@@ -447,10 +463,14 @@ function CreateFlowDialog({
         <TextField
           label={t('create.name')}
           value={name}
-          onChange={setName}
+          onChange={(value) => {
+            setName(value);
+            setError((current) => (current?.field === 'name' ? null : current));
+          }}
           maxLength={80}
           isRequired
           autoFocus
+          validationBehavior="aria"
           isInvalid={error?.field === 'name'}
           errorMessage={error?.field === 'name' ? error.text : undefined}
         />

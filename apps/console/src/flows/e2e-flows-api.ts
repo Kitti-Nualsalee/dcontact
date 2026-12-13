@@ -261,7 +261,7 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
               note: '',
               updatedAt: now(),
               publishedAt: null,
-              document: starter,
+              document: body.document ?? starter,
               diagnostics: [],
             },
           ],

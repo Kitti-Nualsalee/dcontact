@@ -70,6 +70,8 @@ import { flowsHref } from './flows-page.js';
 import { SimulatorPanel } from './simulator-panel.js';
 import { simTrail, type SimSession } from './simulator.js';
 import { PropertiesPanel, type OptionsState } from './properties.js';
+import { DuplicateFlowDialog } from './transfer-dialogs.js';
+import { buildExport, exportFileName } from './transfer.js';
 
 const RECOVERY_PREFIX = 'dc.flows.recovery';
 const VARIABLE_KEY = /^[a-z][A-Za-z0-9_]{0,39}$/;
@@ -113,12 +115,14 @@ export function FlowEditor({
   onBack,
   onOpenEntries,
   onOpenHours,
+  onOpenFlow,
 }: {
   api: FlowApi;
   flowId: string;
   onBack: () => void;
   onOpenEntries: () => void;
   onOpenHours: () => void;
+  onOpenFlow: (flowId: string) => void;
 }) {
   const { t } = useTranslation('flows');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
@@ -192,6 +196,7 @@ export function FlowEditor({
       onBack={onBack}
       onOpenEntries={onOpenEntries}
       onOpenHours={onOpenHours}
+      onOpenFlow={onOpenFlow}
     />
   );
 }
@@ -207,6 +212,7 @@ function EditorBody({
   onBack,
   onOpenEntries,
   onOpenHours,
+  onOpenFlow,
 }: {
   api: FlowApi;
   loaded: Loaded;
@@ -216,6 +222,7 @@ function EditorBody({
   onBack: () => void;
   onOpenEntries: () => void;
   onOpenHours: () => void;
+  onOpenFlow: (flowId: string) => void;
 }) {
   const { t, i18n } = useTranslation('flows');
   const { flow, versions, version, canEdit } = loaded;
@@ -258,6 +265,11 @@ function EditorBody({
   const [discarding, setDiscarding] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<PendingLeave>(null);
   const [announcement, setAnnouncement] = useState('');
+  // opened from a link, an import or a copy while still loading: focus was lost, so start at the title
+  useEffect(() => {
+    if (window.document.activeElement === window.document.body)
+      window.document.getElementById('flows-page-title')?.focus();
+  }, []);
   const [simOpen, setSimOpen] = useState(false);
   const simButton = useRef<HTMLSpanElement>(null);
   const simClosing = useRef(false);
@@ -271,8 +283,10 @@ function EditorBody({
   const [sim, setSim] = useState<{ session: SimSession; document: FlowDocumentV1 } | null>(null);
   const trail = useMemo(() => (simOpen && sim ? simTrail(sim.session) : null), [simOpen, sim]);
   const canvas = useRef<CanvasHandle>(null);
+  const [duplicating, setDuplicating] = useState(false);
   // a dialog that closes gives focus back to what opened it (a button, a step on the canvas, an outline row)
   const anyDialog =
+    duplicating ||
     palette !== null ||
     publishing !== null ||
     renaming ||
@@ -407,6 +421,31 @@ function EditorBody({
   }, [api, document, flowId, readOnly, saving, updatedAt]);
 
   const guard = (run: () => void) => (dirty ? setPendingLeave({ run }) : run());
+  const exportVersion = () => {
+    if (options.status === 'loading') return;
+    // without the tenant's lists the file still works; it only lacks the names of what it points at
+    const lists = options.status === 'ready' ? options.options : { queues: [], businessHours: [] };
+    const file = buildExport({
+      name: flow.name,
+      description: flow.description,
+      version: version.version,
+      document: version.document,
+      queues: lists.queues,
+      businessHours: lists.businessHours,
+    });
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }),
+    );
+    const link = window.document.createElement('a');
+    link.href = url;
+    link.download = exportFileName(flow.name, version.version);
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    toastQueue.add(
+      { title: t('transfer.exported', { version: version.version }), tone: 'success' },
+      { timeout: 4000 },
+    );
+  };
 
   // editor-wide keys: save, undo, redo
   useEffect(() => {
@@ -506,6 +545,21 @@ function EditorBody({
               ? t('editor.entries.count', { count: flow.entries.length })
               : t('editor.entries.none')}
           </Button>
+          {!isDraft ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              isDisabled={options.status === 'loading'}
+              onPress={exportVersion}
+            >
+              {t('transfer.export')}
+            </Button>
+          ) : null}
+          {canEdit ? (
+            <Button size="sm" variant="ghost" onPress={() => setDuplicating(true)}>
+              {t('transfer.duplicate')}
+            </Button>
+          ) : null}
         </div>
         {!readOnly ? (
           <div className="flow-editor-actions">
@@ -818,6 +872,19 @@ function EditorBody({
           flow={flow}
           onClose={() => setRenaming(false)}
           onDone={() => void onReload(version.id)}
+        />
+      ) : null}
+      {duplicating ? (
+        <DuplicateFlowDialog
+          api={api}
+          source={{ name: flow.name, description: flow.description }}
+          document={document}
+          unsaved={dirty}
+          onClose={() => setDuplicating(false)}
+          onCreated={(created) => {
+            setDuplicating(false);
+            guard(() => onOpenFlow(created.id));
+          }}
         />
       ) : null}
       {entriesOpen ? (
