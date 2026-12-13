@@ -269,7 +269,16 @@ async function mock(page: Page, server: Server) {
       });
     if (path === '/adherence-settings' && method === 'GET')
       return route.fulfill({
-        json: { graceSec: 180, exceptionMinSec: 300, version: null, reasonMap: [] },
+        json: {
+          graceSec: 180,
+          exceptionMinSec: 300,
+          alertSec: 600,
+          goodPct: 90,
+          fairPct: 75,
+          dailyTargetPct: 85,
+          version: null,
+          reasonMap: [],
+        },
       });
     if (path === '/adherence-settings' && method === 'PUT')
       return route.fulfill({ json: { ...body, version: 1 } });
@@ -648,6 +657,10 @@ test('adherence lists the person furthest off first and shows their stretches; s
       expectedVersion: null,
       graceSec: 120,
       exceptionMinSec: 300,
+      alertSec: 600,
+      goodPct: 90,
+      fairPct: 75,
+      dailyTargetPct: 85,
       reasonMap: [{ reasonCode: 'COFFEE', activityCode: 'BREAK' }],
     },
   });

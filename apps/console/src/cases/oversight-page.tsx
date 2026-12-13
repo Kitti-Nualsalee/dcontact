@@ -5,10 +5,9 @@
 import { useTranslation } from '@d-contact/i18n/react';
 import { hasConsoleHistory } from '../shell/console-navigation.js';
 import { useShellTokens } from '../shell/tokens.js';
-import type { CasesApi } from './api.js';
-import { CaseDetailView } from './case-detail.js';
-import { parseCasesRoute } from './model.js';
-import './cases.css';
+import { CaseDetailView } from '@d-contact/agent-pages';
+import { parseCasesRoute, type CasesApi } from '@d-contact/agent-pages/model';
+import '@d-contact/agent-pages/cases.css';
 
 /** the Journeys page of the same tenant — where the case links come from */
 function journeysHref(): string {

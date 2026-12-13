@@ -6,22 +6,65 @@
  */
 import { addDays, dayNumber, minutesOfLocalTime, wallClockToUtc, weekStart } from './wfm-time.js';
 
+/** #1202 how staffing counts an activity and how the board colours it (plan §5.1) */
+export const ACTIVITY_CATEGORIES = [
+  'PRODUCTIVE',
+  'NON_PRODUCTIVE',
+  'BREAK',
+  'MEAL',
+  'OUT_OF_OFFICE',
+  'EXCEPTION',
+] as const;
+export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number];
+export const ACTIVITY_COLOR = /^#[0-9a-f]{6}$/;
+
 export interface ActivityType {
   code: string;
   name: string;
   isPaid: boolean;
+  /** true exactly when `category` is PRODUCTIVE; kept for the staffing rules of W1 */
   isProductive: boolean;
   builtIn: boolean;
+  category: ActivityCategory;
+  /** `#rrggbb`; a built-in type's colour is the design token of the same name in the screens */
+  color: string | null;
+  /** false: time in this activity is neither adherent nor missed (e.g. an excused outage) */
+  countsAdherence: boolean;
+  /** W6: an agent may move or add this activity in their own day */
+  agentEditable: boolean;
+  payrollCode: string | null;
+  /** optimistic lock of a tenant's own type; a built-in has none */
+  version: number | null;
 }
+
+const builtIn = (
+  code: string,
+  name: string,
+  isPaid: boolean,
+  category: ActivityCategory,
+  color: string,
+): ActivityType => ({
+  code,
+  name,
+  isPaid,
+  isProductive: category === 'PRODUCTIVE',
+  builtIn: true,
+  category,
+  color,
+  countsAdherence: true,
+  agentEditable: false,
+  payrollCode: null,
+  version: null,
+});
 
 /** The set every tenant has; a tenant adds its own on top and cannot redefine these. */
 export const BUILT_IN_ACTIVITY_TYPES: readonly ActivityType[] = [
-  { code: 'WORK', name: 'Work', isPaid: true, isProductive: true, builtIn: true },
-  { code: 'BREAK', name: 'Break', isPaid: true, isProductive: false, builtIn: true },
-  { code: 'LUNCH', name: 'Lunch', isPaid: false, isProductive: false, builtIn: true },
-  { code: 'TRAINING', name: 'Training', isPaid: true, isProductive: false, builtIn: true },
-  { code: 'MEETING', name: 'Meeting', isPaid: true, isProductive: false, builtIn: true },
-  { code: 'OFFLINE', name: 'Offline work', isPaid: true, isProductive: false, builtIn: true },
+  builtIn('WORK', 'Work', true, 'PRODUCTIVE', '#0f766e'),
+  builtIn('BREAK', 'Break', true, 'BREAK', '#94a3b8'),
+  builtIn('LUNCH', 'Lunch', false, 'MEAL', '#f59e0b'),
+  builtIn('TRAINING', 'Training', true, 'NON_PRODUCTIVE', '#8b5cf6'),
+  builtIn('MEETING', 'Meeting', true, 'NON_PRODUCTIVE', '#0ea5e9'),
+  builtIn('OFFLINE', 'Offline work', true, 'OUT_OF_OFFICE', '#e2e8f0'),
 ];
 
 /** Activities that count as rest for the break rule. */

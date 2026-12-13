@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { classifyPaths, detectImpact, suites } from './ci-impact.mjs';
+import { classifyConsoleE2e, classifyPaths, detectImpact, suites } from './ci-impact.mjs';
 
 const enabled = (result) => suites.filter((suite) => result[suite]);
 
@@ -19,6 +19,7 @@ test('docs, frontend and isolated Customer 360 tests leave the four external sea
         'apps/workspace/src/agent-workspace.tsx',
         'packages/ui/src/tokens.css',
         'packages/ui-react/src/button.tsx',
+        'packages/agent-pages/src/cases/cases-page.tsx',
         'packages/i18n/src/catalog.ts',
         'apps/api/src/customer-360-work.integration.ts',
         'apps/api/src/customer-overview.test.ts',
@@ -82,6 +83,36 @@ test('mixed diffs take the union; Console toolchain keeps the real onboarding br
   );
 });
 
+test('Console e2e runs only for Console, its packages, the navigation registry and build inputs', () => {
+  for (const path of [
+    'apps/console/src/home/home.tsx',
+    'apps/console/e2e/shell.spec.ts',
+    'apps/console/package.json',
+    'packages/ui-react/src/button.tsx',
+    'packages/agent-pages/src/cases/cases-page.tsx',
+    'packages/i18n/src/catalog.ts',
+    'packages/cxa-contracts/src/journey-authoring-v1.ts',
+    'apps/api/src/navigation-registry.ts',
+    'pnpm-lock.yaml',
+    '.github/workflows/ci.yml',
+  ])
+    assert.equal(classifyConsoleE2e([path]), true, path);
+  for (const path of [
+    'docs/agents/work-stage.md',
+    'apps/console/CONTEXT.md',
+    'apps/workspace/src/agent-workspace.tsx',
+    'apps/api/src/gateway-auth.ts',
+    'apps/router/src/routing.ts',
+    'packages/db/prisma/rls.sql',
+    'packages/webchat-widget/src/widget.ts',
+  ])
+    assert.equal(classifyConsoleE2e([path]), false, path);
+  assert.equal(
+    classifyConsoleE2e(['apps/router/src/routing.ts', 'apps/console/src/app.tsx']),
+    true,
+  );
+});
+
 test('manual integration/all run every suite while unit and ADR-032 chain stay independent', () => {
   for (const acceptance of ['integration', 'all', 'unit', 'chain', 'j2']) {
     const result = detectImpact({
@@ -91,6 +122,7 @@ test('manual integration/all run every suite while unit and ADR-032 chain stay i
       enabled(result.affected),
       ['integration', 'all'].includes(acceptance) ? suites : [],
     );
+    assert.equal(result.consoleE2e, false);
   }
 });
 
@@ -106,6 +138,7 @@ test('invalid, missing and unavailable bases fail safe instead of suppressing in
     const result = detectImpact({ env: { BASE_SHA: base }, cwd: tmpdir() });
     assert.equal(result.reason, 'fallback-all');
     assert.deepEqual(enabled(result.affected), suites);
+    assert.equal(result.consoleE2e, true);
   }
 });
 
@@ -138,6 +171,7 @@ test('real git diff covers deleted and renamed old paths with NUL-safe filenames
     assert.ok(result.paths.includes('apps/router/src/managed-runtime.ts'));
     assert.ok(result.paths.includes('docs/unusual\nfilename.md'));
     assert.deepEqual(enabled(result.affected), ['managed', 'voice']);
+    assert.equal(result.consoleE2e, false);
 
     const future = git('rev-parse', 'HEAD');
     git('checkout', '-q', base);

@@ -22,26 +22,32 @@ import { Button, shellUserFromClaims } from '@d-contact/ui-react';
 import { SessionLocaleProvider, useTranslation } from '@d-contact/i18n/react';
 import { appI18n } from './i18n/index.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
-import { AgentHistory } from './agent-history/agent-history.js';
-import { createAgentHistoryApi } from './agent-history/api.js';
-import { CasesPage } from './cases/cases-page.js';
+import {
+  AgentHistory,
+  CasesNavigationProvider,
+  CasesPage,
+  createAgentHistoryApi,
+  createCasesApi,
+  createQualityApi,
+  createTeamCasesApi,
+  createTeamHistoryApi,
+  createTeamRecordingsApi,
+  MyQuality,
+  TeamEvaluations,
+  TeamHistory,
+  TeamRecordings,
+  queryCasesNavigation,
+} from '@d-contact/agent-pages';
+import { useShellTokens } from './shell/tokens.js';
 import { OversightCasePage } from './cases/oversight-page.js';
-import { createTeamRecordingsApi } from './team-recordings/api.js';
-import { TeamRecordings } from './team-recordings/team-recordings.js';
-import { createTeamHistoryApi } from './team-history/api.js';
-import { TeamHistory } from './team-history/team-history.js';
-import { createQualityApi } from './quality/api.js';
-import { MyQuality } from './quality/my-quality.js';
 import { QmForms } from './quality/qm-forms.js';
-import { TeamEvaluations } from './quality/team-evaluations.js';
-import { createWfmApi } from './wfm/api.js';
+import { createWfmApi } from '@d-contact/agent-pages/wfm/model';
 import { WfmSchedulesPage } from './wfm/wfm-schedules.js';
 import { WfmSetupPage } from './wfm/wfm-setup.js';
-import { WfmTimeOffPage } from './wfm/wfm-time-off.js';
-import { WfmAdherencePage } from './wfm/wfm-adherence.js';
-import { createOutboundApi } from './outbound/api.js';
-import { OutboundPreviewPage } from './outbound/outbound-preview.js';
-import { createCasesApi, createTeamCasesApi } from './cases/api.js';
+import { WfmAdherencePage, WfmTimeOffPage } from '@d-contact/agent-pages/wfm';
+import { WfmRtaPage } from './wfm/wfm-rta.js';
+import { createOutboundApi } from '@d-contact/agent-pages/outbound/model';
+import { OutboundPreviewPage } from '@d-contact/agent-pages/outbound';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createChatSettingsApi } from './customer-channels/api.js';
 import { CustomerChannelsPage } from './customer-channels/customer-channels-page.js';
@@ -53,7 +59,11 @@ import { AccountPage, AccountPolicyPage } from './account/account.js';
 import { createTeamScopeApi } from './team-scopes/api.js';
 import { ConsoleHome } from './home/home.js';
 import { ConsoleShell } from './shell/console-shell.js';
-import { ConsoleNavigationProvider, useConsoleRouter } from './shell/console-navigation.js';
+import {
+  ConsoleNavigationProvider,
+  useConsoleNavigation,
+  useConsoleRouter,
+} from './shell/console-navigation.js';
 import { ConsoleApp } from './console-app.js';
 import { createConsoleApi } from './console-api.js';
 import { GovernancePage } from './governance-page.js';
@@ -483,13 +493,27 @@ export function HistorySurface({
       tenantAlias={tenantAlias}
       appId="agent-history"
     >
-      <AgentHistory
-        api={api}
-        identityKey={identityKey}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
+      <TokensReady>
+        <AgentHistory
+          api={api}
+          identityKey={identityKey}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      </TokensReady>
     </ConsoleShell>
   );
+}
+
+/** #1184 U4: a page from `@d-contact/agent-pages` waits for the shell tokens, as the Console's own pages do */
+function TokensReady({ children }: { children: ReactNode }) {
+  return useShellTokens() ? children : null;
+}
+
+/** #1184 U4.3: in the Console the cases page keeps its route in the query and opens my history in place */
+function ConsoleCasesNavigation({ children }: { children: ReactNode }) {
+  const navigate = useConsoleNavigation();
+  const value = useMemo(() => queryCasesNavigation(navigate), [navigate]);
+  return <CasesNavigationProvider value={value}>{children}</CasesNavigationProvider>;
 }
 
 export function CasesSurface({
@@ -553,21 +577,25 @@ export function CasesSurface({
       tenantAlias={tenantAlias}
       appId="team-cases"
     >
-      {oversight ? (
-        <OversightCasePage
-          key={identityKey}
-          api={api}
-          viewerUserId={profile.dc_user_id as string}
-          onSignIn={() => void signInFromCurrentPage(auth)}
-        />
-      ) : (
-        <CasesPage
-          api={api}
-          identityKey={identityKey}
-          viewerUserId={profile.dc_user_id as string}
-          onSignIn={() => void signInFromCurrentPage(auth)}
-        />
-      )}
+      <ConsoleCasesNavigation>
+        {oversight ? (
+          <OversightCasePage
+            key={identityKey}
+            api={api}
+            viewerUserId={profile.dc_user_id as string}
+            onSignIn={() => void signInFromCurrentPage(auth)}
+          />
+        ) : (
+          <TokensReady>
+            <CasesPage
+              api={api}
+              identityKey={identityKey}
+              viewerUserId={profile.dc_user_id as string}
+              onSignIn={() => void signInFromCurrentPage(auth)}
+            />
+          </TokensReady>
+        )}
+      </ConsoleCasesNavigation>
     </ConsoleShell>
   );
 }
@@ -633,12 +661,20 @@ export function QualitySurface({
       tenantAlias={tenantAlias}
       appId={app}
     >
-      <Page api={api} identityKey={identityKey} onSignIn={onSignIn} />
+      <TokensReady>
+        <Page api={api} identityKey={identityKey} onSignIn={onSignIn} />
+      </TokensReady>
     </ConsoleShell>
   );
 }
 
-export const WFM_APPS = ['wfm-schedules', 'wfm-time-off', 'wfm-adherence', 'wfm-setup'] as const;
+export const WFM_APPS = [
+  'wfm-schedules',
+  'wfm-time-off',
+  'wfm-adherence',
+  'wfm-rta',
+  'wfm-setup',
+] as const;
 export type WfmApp = (typeof WFM_APPS)[number];
 
 /** #1073: the two WFM pages share one client and the same identity check; real permission is checked at the API */
@@ -695,7 +731,9 @@ export function WfmSurface({
         ? WfmTimeOffPage
         : app === 'wfm-adherence'
           ? WfmAdherencePage
-          : WfmSetupPage;
+          : app === 'wfm-rta'
+            ? WfmRtaPage
+            : WfmSetupPage;
   return (
     <ConsoleShell
       key={identityKey}
@@ -705,7 +743,9 @@ export function WfmSurface({
       tenantAlias={tenantAlias}
       appId={app}
     >
-      <Page key={identityKey} api={api} onSignIn={onSignIn} />
+      <TokensReady>
+        <Page key={identityKey} api={api} onSignIn={onSignIn} />
+      </TokensReady>
     </ConsoleShell>
   );
 }
@@ -767,12 +807,14 @@ export function OutboundSurface({
       tenantAlias={tenantAlias}
       appId="outbound-preview"
     >
-      <OutboundPreviewPage
-        key={identityKey}
-        api={api}
-        customers={customers}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
+      <TokensReady>
+        <OutboundPreviewPage
+          key={identityKey}
+          api={api}
+          customers={customers}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      </TokensReady>
     </ConsoleShell>
   );
 }
@@ -829,11 +871,13 @@ export function RecordingsSurface({
       tenantAlias={tenantAlias}
       appId="team-recordings"
     >
-      <TeamRecordings
-        api={api}
-        identityKey={identityKey}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
+      <TokensReady>
+        <TeamRecordings
+          api={api}
+          identityKey={identityKey}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      </TokensReady>
     </ConsoleShell>
   );
 }
@@ -890,11 +934,13 @@ export function TeamHistorySurface({
       tenantAlias={tenantAlias}
       appId="team-history"
     >
-      <TeamHistory
-        api={api}
-        identityKey={identityKey}
-        onSignIn={() => void signInFromCurrentPage(auth)}
-      />
+      <TokensReady>
+        <TeamHistory
+          api={api}
+          identityKey={identityKey}
+          onSignIn={() => void signInFromCurrentPage(auth)}
+        />
+      </TokensReady>
     </ConsoleShell>
   );
 }

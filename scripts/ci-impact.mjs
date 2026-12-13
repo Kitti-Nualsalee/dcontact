@@ -13,7 +13,7 @@ export function classifyPaths(paths) {
     if (
       /^docs\//.test(path) ||
       /\.md$/.test(path) ||
-      /^packages\/(ui|ui-react|i18n|webchat-widget)\//.test(path) ||
+      /^packages\/(ui|ui-react|i18n|webchat-widget|agent-pages)\//.test(path) ||
       /^apps\/api\/src\/customer-(360|overview|activity).*\.(test|integration)\.ts$/.test(path) ||
       /^apps\/api\/scripts\/cus360-[^/]+\.(mjs|mts)$/.test(path)
     )
@@ -37,11 +37,30 @@ export function classifyPaths(paths) {
   return affected;
 }
 
+// Console mocked-harness e2e: the Console app, the workspace packages it builds from,
+// the navigation registry its Home/shell fixture reads, and the shared build/CI inputs.
+const CONSOLE_E2E_PATHS = [
+  /^apps\/console\//,
+  /^packages\/(agent-pages|cxa-contracts|dphone-embed|i18n|shared|ui|ui-react)\//,
+  /^apps\/api\/src\/navigation-registry\.ts$/,
+  /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$/,
+  /^\.github\/workflows\/ci\.yml$/,
+  /^scripts\/ci-impact\.mjs$/,
+];
+
+export function classifyConsoleE2e(paths) {
+  return paths.some(
+    (path) => !/\.md$/.test(path) && CONSOLE_E2E_PATHS.some((pattern) => pattern.test(path)),
+  );
+}
+
 export function detectImpact({ env = process.env, cwd = process.cwd() } = {}) {
   if (env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
     const enabled = ['all', 'integration'].includes(env.ACCEPTANCE);
     return {
       affected: Object.fromEntries(suites.map((suite) => [suite, enabled])),
+      // the d1-i18n-browser job already runs the Console e2e on a browser/all dispatch
+      consoleE2e: false,
       reason: 'manual',
     };
   }
@@ -63,9 +82,14 @@ export function detectImpact({ env = process.env, cwd = process.cwd() } = {}) {
     const paths = git(['diff', '--name-only', '-z', '--no-renames', base, 'HEAD', '--'])
       .split('\0')
       .filter(Boolean);
-    return { affected: classifyPaths(paths), reason: 'diff', paths };
+    return {
+      affected: classifyPaths(paths),
+      consoleE2e: classifyConsoleE2e(paths),
+      reason: 'diff',
+      paths,
+    };
   } catch {
-    return { affected: all(), reason: 'fallback-all' };
+    return { affected: all(), consoleE2e: true, reason: 'fallback-all' };
   }
 }
 
@@ -74,7 +98,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(
       process.env.GITHUB_OUTPUT,
-      suites.map((suite) => `${suite}=${result.affected[suite]}\n`).join(''),
+      suites.map((suite) => `${suite}=${result.affected[suite]}\n`).join('') +
+        `console=${result.consoleE2e}\n`,
     );
   }
   process.stdout.write(`integration impact check result: ${JSON.stringify(result)}\n`);

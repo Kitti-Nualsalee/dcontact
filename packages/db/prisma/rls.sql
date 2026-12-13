@@ -112,6 +112,9 @@ BEGIN
     'wfm_time_off_types', 'wfm_time_off_requests',
     -- #1080: WFM daily adherence
     'wfm_adherence_settings', 'wfm_state_activity_map', 'wfm_adherence_daily', 'wfm_adherence_exceptions',
+    -- #1202: WFM W3 planning groups, live board and publish history
+    'wfm_planning_groups', 'wfm_planning_group_queues', 'wfm_planning_group_members', 'wfm_planning_group_hours',
+    'wfm_rta_state', 'wfm_rta_alerts', 'wfm_publish_history',
     -- #1086: outbound preview dialing
     'ob_preview_campaigns', 'ob_preview_records', 'ob_preview_events',
     -- #1129: outside-number dialing per tenant (platform operator writes)
@@ -166,6 +169,9 @@ REVOKE DELETE ON wfm_labor_rule_sets, sites, wfm_activity_types, wfm_shift_templ
 -- #1080: a time-off request is cancelled or decided, never deleted
 REVOKE DELETE ON wfm_time_off_types, wfm_time_off_requests FROM dcontact_app;
 REVOKE DELETE ON wfm_adherence_settings FROM dcontact_app;
+-- #1202: a planning group is switched off, an alert acknowledged, never deleted; publish history is append-only
+REVOKE DELETE ON wfm_planning_groups, wfm_rta_alerts FROM dcontact_app;
+REVOKE UPDATE, DELETE ON wfm_publish_history FROM dcontact_app;
 -- #1086: preview campaigns and records change state, never deleted; their timeline is append-only
 REVOKE DELETE ON ob_preview_campaigns, ob_preview_records FROM dcontact_app;
 REVOKE UPDATE, DELETE ON ob_preview_events FROM dcontact_app;

@@ -47,6 +47,7 @@
       "wfmSetup": "Shift setup",
       "wfmTimeOff": "Time-off requests",
       "wfmAdherence": "Adherence",
+      "wfmRta": "Live adherence",
       "outboundPreview": "Preview campaigns",
       "phone": "Phone",
       "flows": "Flows"

@@ -115,6 +115,14 @@
       "title": "Sign out during a call?",
       "description": "The current call will be disconnected and unsaved work will be lost.",
       "confirm": "Sign out"
+    },
+    "strip": {
+      "liveTitle": "Call in progress",
+      "liveDetail": "Somying · 02:14",
+      "liveAction": "Back to the work",
+      "infoTitle": "A new Workspace version is out",
+      "infoDetail": "Reload when no work is in hand",
+      "infoAction": "Reload"
     }
   },
   "chat": {

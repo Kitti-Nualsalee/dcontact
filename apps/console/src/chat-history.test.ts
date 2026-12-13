@@ -1,21 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createAgentHistoryApi } from './agent-history/api.js';
 import {
+  createAgentHistoryApi,
   channelFrom,
   channelsFrom,
   filterHref,
   isChatChannel,
   listQuery,
-} from './agent-history/model.js';
-import {
   closedByKey,
   isWorkTranscript,
   toTranscriptMessages,
   writtenCount,
   type WorkTranscript,
-} from './chat-history/transcript.js';
-import { createTeamHistoryApi, teamListQuery } from './team-history/api.js';
+} from '@d-contact/agent-pages/model';
+import { createTeamHistoryApi, teamListQuery } from '@d-contact/agent-pages/model';
 
 const transcript = (change: Partial<WorkTranscript> = {}): WorkTranscript => ({
   interactionId: '7f3c2e10-8b1d-4c2a-9e5f-a91e00000001',

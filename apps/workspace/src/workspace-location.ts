@@ -18,9 +18,12 @@ export interface WorkspaceRoute {
   panel?: WorkspacePanel;
   /** a page inside the view (`#/work/callbacks`, `#/team/live`) */
   page?: string;
+  /** #1184 U4: one thing on that page (`#/work/team-cases/<case id>`); an opaque id the page checks itself */
+  item?: string;
 }
 
 const PAGE = /^[a-z][a-z0-9-]{0,31}$/;
+const ITEM = /^[A-Za-z0-9-]{1,64}$/;
 
 function queryView(url: URL): WorkspaceView {
   return url.searchParams.get('view') === 'supervisor' ? 'supervisor' : 'agent';
@@ -33,9 +36,11 @@ export function parseWorkspaceRoute(url: URL): WorkspaceRoute {
     if (url.hash === '#phone') return { view, panel: 'phone' };
     return { view };
   }
-  const [area, page] = url.hash.slice(2).split('/');
+  const [area, page, item] = url.hash.slice(2).split('/');
   const withPage = (route: WorkspaceRoute): WorkspaceRoute =>
-    page && PAGE.test(page) ? { ...route, page } : route;
+    page && PAGE.test(page)
+      ? { ...route, page, ...(item && ITEM.test(item) ? { item } : {}) }
+      : route;
   if (area === 'chat' || area === 'phone') return { view, panel: area };
   if (area === 'team') return withPage({ view: 'supervisor' });
   if (area === 'work') return withPage({ view: 'agent' });
@@ -47,9 +52,11 @@ export function workspaceRouteUrl(current: URL, route: WorkspaceRoute): string {
   const url = new URL(current.href);
   if (route.view === 'supervisor') url.searchParams.set('view', 'supervisor');
   else url.searchParams.delete('view');
+  const item = route.item ? `/${encodeURIComponent(route.item)}` : '';
   if (route.panel) url.hash = `#/${route.panel}`;
-  else if (route.view === 'supervisor') url.hash = `#/team/${route.page ?? 'live'}`;
-  else url.hash = route.page ? `#/work/${route.page}` : '#/work';
+  else if (route.view === 'supervisor')
+    url.hash = `#/team/${route.page ?? 'live'}${route.page ? item : ''}`;
+  else url.hash = route.page ? `#/work/${route.page}${item}` : '#/work';
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
