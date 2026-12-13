@@ -747,8 +747,7 @@ div.wfm-dialog-wide {
 
 .wfm-kv {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--dc-space-2) var(--dc-space-4);
+  gap: var(--dc-space-1);
   margin: 0;
   font-size: var(--dc-text-sm);
 }
@@ -758,8 +757,12 @@ div.wfm-dialog-wide {
 }
 
 .wfm-kv dd {
-  margin: 0;
-  text-align: end;
+  margin: 0 0 var(--dc-space-2);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.wfm-kv dd.wfm-plain {
+  font-weight: var(--dc-weight-regular);
 }
 
 .wfm-checks {
@@ -850,15 +853,24 @@ div.wfm-dialog-wide {
 }
 
 /* ───── #1222 staffing rows under the schedule grid ───── */
+/* the rows stay in view at the bottom of the scrolling grid */
+.wfm-grid tfoot {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 2;
+}
+
 .wfm-grid tfoot th,
 .wfm-grid tfoot td {
   padding: var(--dc-space-2);
+  border-block-start: 1px solid var(--dc-border-strong);
   background: var(--dc-surface-sunken);
   font-size: var(--dc-text-sm);
   text-align: center;
 }
 
 .wfm-grid tfoot .wfm-grid-agent {
+  z-index: 3;
   background: var(--dc-surface-sunken);
   font-weight: var(--dc-weight-semibold);
 }

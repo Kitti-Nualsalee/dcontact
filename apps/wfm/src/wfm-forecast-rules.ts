@@ -699,7 +699,7 @@ export interface GroupIntervalNeed {
 }
 
 /**
- * Projected voice service level of one interval from the people planned (plan §8 "SL คาดการณ์"): the planned
+ * Projected voice service level of one interval from the people planned (plan §8, projected SL): the planned
  * people are shared between the groups and channels in proportion to what each asks for, the share of the
  * floor that a schedule loses to shrinkage is taken off the same way it was added, and Erlang C answers
  * for the voice share. Answers the calls offered and the calls answered within the threshold, so days add up.

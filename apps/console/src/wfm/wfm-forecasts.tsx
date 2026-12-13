@@ -1545,36 +1545,34 @@ function VolumeStep({
   return (
     <div className="wfm-forecast-body">
       <div className="wfm-form">
-        <div className="wfm-toolbar">
-          <div className="wfm-toolbar-start">
-            <Select
-              className="wfm-filter-select"
-              label={t('forecasts.volume.channel')}
-              options={forecast.channels.map((value) => ({
-                id: value,
-                label: t(`forecasts.channel.${value}`),
-              }))}
-              selectedKey={channel}
-              onSelectionChange={(key) => setChannel(key as ForecastChannel)}
-            />
-            <Select
-              className="wfm-filter-select"
-              label={t('forecasts.volume.day')}
-              options={dates.map((value) => ({ id: value, label: format.day(value) }))}
-              selectedKey={date}
-              onSelectionChange={(key) => setDate(String(key))}
-            />
-            <Select
-              className="wfm-filter-select"
-              label={t('forecasts.volume.show')}
-              options={[
-                { id: 'volume', label: t('forecasts.volume.volume') },
-                { id: 'aht', label: t('forecasts.volume.aht') },
-              ]}
-              selectedKey={metric}
-              onSelectionChange={(key) => setMetric(key as 'volume' | 'aht')}
-            />
-          </div>
+        <div className="wfm-toolbar wfm-toolbar-start">
+          <Select
+            className="wfm-filter-select"
+            label={t('forecasts.volume.channel')}
+            options={forecast.channels.map((value) => ({
+              id: value,
+              label: t(`forecasts.channel.${value}`),
+            }))}
+            selectedKey={channel}
+            onSelectionChange={(key) => setChannel(key as ForecastChannel)}
+          />
+          <Select
+            className="wfm-filter-select"
+            label={t('forecasts.volume.day')}
+            options={dates.map((value) => ({ id: value, label: format.day(value) }))}
+            selectedKey={date}
+            onSelectionChange={(key) => setDate(String(key))}
+          />
+          <Select
+            className="wfm-filter-select"
+            label={t('forecasts.volume.show')}
+            options={[
+              { id: 'volume', label: t('forecasts.volume.volume') },
+              { id: 'aht', label: t('forecasts.volume.aht') },
+            ]}
+            selectedKey={metric}
+            onSelectionChange={(key) => setMetric(key as 'volume' | 'aht')}
+          />
         </div>
         <section className="wfm-card">
           <h2 className="wfm-subhead">
@@ -2148,22 +2146,18 @@ function StaffingStep({
         </section>
         <section className="wfm-card">
           <h2 className="wfm-subhead">{t('forecasts.staffing.methodTitle')}</h2>
-          <ul className="wfm-legend">
-            <li>
-              <strong>{t('forecasts.staffing.methodVoiceTitle')}</strong>
-              <span>{t('forecasts.staffing.methodVoice')}</span>
-            </li>
-            <li>
-              <strong>{t('forecasts.staffing.methodChatTitle')}</strong>
-              <span>{t('forecasts.staffing.methodChat', { count: forecast.chatConcurrency })}</span>
-            </li>
-            <li>
-              <strong>{t('forecasts.staffing.methodEmailTitle')}</strong>
-              <span>
-                {t('forecasts.staffing.methodEmail', { hours: forecast.deferrableSlaHours })}
-              </span>
-            </li>
-          </ul>
+          <dl className="wfm-kv">
+            <dt>{t('forecasts.staffing.methodVoiceTitle')}</dt>
+            <dd className="wfm-plain">{t('forecasts.staffing.methodVoice')}</dd>
+            <dt>{t('forecasts.staffing.methodChatTitle')}</dt>
+            <dd className="wfm-plain">
+              {t('forecasts.staffing.methodChat', { count: forecast.chatConcurrency })}
+            </dd>
+            <dt>{t('forecasts.staffing.methodEmailTitle')}</dt>
+            <dd className="wfm-plain">
+              {t('forecasts.staffing.methodEmail', { hours: forecast.deferrableSlaHours })}
+            </dd>
+          </dl>
         </section>
       </aside>
     </div>

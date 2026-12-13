@@ -932,10 +932,9 @@ function ScheduleEditor({
               })}
             </ul>
           )}
-          <h2>{t('schedules.legendTitle')}</h2>
           {staffing ? (
             <div className="wfm-section">
-              <h3 className="wfm-subhead">{t('schedules.staffing.sourceTitle')}</h3>
+              <h2>{t('schedules.staffing.sourceTitle')}</h2>
               <p className="wfm-muted">
                 {staffing.forecasts.length
                   ? t('schedules.staffing.from', {
@@ -952,6 +951,7 @@ function ScheduleEditor({
               ) : null}
             </div>
           ) : null}
+          <h2>{t('schedules.legendTitle')}</h2>
           <ul className="wfm-legend">
             {templates.map((item) => (
               <li key={item.id}>
