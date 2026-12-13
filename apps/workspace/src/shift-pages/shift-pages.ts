@@ -32,6 +32,7 @@ export const SHIFT_PAGES = {
   'my-quality': () => import('./my-quality-page.js'),
   'team-recordings': () => import('./team-recordings-page.js'),
   'team-history': () => import('./team-history-page.js'),
+  'team-evaluations': () => import('./team-evaluations-page.js'),
 } as const satisfies Record<string, Loader>;
 
 export type ShiftPageId = keyof typeof SHIFT_PAGES;
@@ -43,6 +44,7 @@ export type ShiftPageId = keyof typeof SHIFT_PAGES;
 const TEAM_PAGES: ReadonlySet<ShiftPageId> = new Set<ShiftPageId>([
   'team-recordings',
   'team-history',
+  'team-evaluations',
 ]);
 
 export type ShiftArea = 'work' | 'team';

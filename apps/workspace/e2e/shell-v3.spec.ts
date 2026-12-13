@@ -1351,3 +1351,52 @@ test('#1185 U5.2 v3: the team history opens under the team button and keeps its 
   // the Console keeps period and team in its query; inside the Workspace the route stays the page's own
   await expect(page).not.toHaveURL(/[?&](period|team|agent|interaction)=/);
 });
+
+test('#1185 U5.3 v3: the team call evaluations open under the team button', async ({ page }) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await mockTeamPages(page, [
+    ['team-evaluations', 'navigation.apps.teamEvaluations', '/?view=team-evaluations'],
+  ]);
+  await page.route('**/api/v1/qm/**', (route) => {
+    const path = new URL(route.request().url()).pathname.replace('/api/v1/qm', '');
+    if (path === '/team-interactions')
+      return route.fulfill({
+        json: {
+          asOf: '2026-12-13T00:00:00.000Z',
+          items: [
+            {
+              interactionId: '0b7f8f0e-6a4f-4a7e-9a3e-0f5d6f2a9c11',
+              agentId: 'agent-1',
+              agentName: 'Somying Jaidee',
+              queueName: 'Support',
+              channel: 'VOICE',
+              acceptedAt: '2026-12-12T03:00:00.000Z',
+              endedAt: '2026-12-12T03:05:00.000Z',
+              hasRecording: true,
+              evaluation: null,
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+    if (path === '/forms') return route.fulfill({ json: { items: [] } });
+    return route.fulfill({ status: 404, json: { code: 'RESOURCE_NOT_FOUND' } });
+  });
+  await page.goto('/?authHarness=1&tenant=demo&view=supervisor#/team/live');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: th('supervisor:heading.title'), level: 1 }),
+  ).toBeVisible();
+
+  await teamMenu(page)
+    .getByRole('link', { name: thRegExp('common:navigation.apps.teamEvaluations') })
+    .click();
+  await expect(page).toHaveURL(/view=supervisor#\/team\/team-evaluations$/);
+  await expect(
+    page.getByRole('heading', { name: th('quality:team.title'), level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByRole('grid', { name: th('quality:team.list') })).toContainText(
+    'Somying Jaidee',
+  );
+  await expect(page.getByRole('main')).toHaveCount(1);
+});
