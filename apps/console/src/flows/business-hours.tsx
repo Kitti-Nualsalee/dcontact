@@ -8,6 +8,7 @@ import { useTranslation } from '@d-contact/i18n/react';
 import { isWithinBusinessHours, type WeeklyWindow } from '@d-contact/flow-engine';
 import { Badge, Button, Dialog, Select, Switch, TextField, toastQueue } from '@d-contact/ui-react';
 import type { BusinessHoursSchedule, FlowApi } from './api.js';
+import { flowsHref } from './flows-page.js';
 import { errorText } from './labels.js';
 
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)$|^24:00$/;
@@ -374,6 +375,7 @@ function ScheduleForm({
                       <Button
                         size="sm"
                         variant="ghost"
+                        aria-label={t('hours.addWindowOf', { day: dayName(day) })}
                         onPress={() => setDay(day, [...windows, { open: '13:00', close: '17:00' }])}
                       >
                         {t('hours.addWindow')}
@@ -438,7 +440,7 @@ function ScheduleForm({
                 {schedule.usedBy.map((flow) => (
                   <li key={flow.id}>
                     <a
-                      href={`?view=flows&flow=${encodeURIComponent(flow.id)}`}
+                      href={flowsHref({ section: 'flows', flowId: flow.id })}
                       onClick={(event) => {
                         event.preventDefault();
                         onOpenFlow(flow.id);

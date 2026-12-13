@@ -63,6 +63,7 @@ import {
   openPorts,
   placeDiagnostics,
   portLabel,
+  problemSummary,
   type PlacedDiagnostic,
 } from './labels.js';
 import { PropertiesPanel, type OptionsState } from './properties.js';
@@ -255,6 +256,34 @@ function EditorBody({
   const [pendingLeave, setPendingLeave] = useState<PendingLeave>(null);
   const [announcement, setAnnouncement] = useState('');
   const canvas = useRef<CanvasHandle>(null);
+  // a dialog that closes gives focus back to what opened it (a button, a step on the canvas, an outline row)
+  const anyDialog =
+    palette !== null ||
+    publishing !== null ||
+    renaming ||
+    entriesOpen ||
+    discarding ||
+    pendingLeave !== null;
+  const opener = useRef<HTMLElement | null>(null);
+  const selectedRef = useRef<string | null>(null);
+  const dialogWasOpen = useRef(false);
+  useEffect(() => {
+    if (anyDialog && !dialogWasOpen.current) {
+      const active = window.document.activeElement;
+      opener.current =
+        active instanceof HTMLElement && active !== window.document.body ? active : null;
+    }
+    if (!anyDialog && dialogWasOpen.current) {
+      const target = opener.current;
+      requestAnimationFrame(() => {
+        const active = window.document.activeElement;
+        if (active && active !== window.document.body) return;
+        if (target?.isConnected) target.focus();
+        else if (selectedRef.current) canvas.current?.focusNode(selectedRef.current);
+      });
+    }
+    dialogWasOpen.current = anyDialog;
+  }, [anyDialog]);
   const root = useRef<HTMLElement>(null);
   const [height, setHeight] = useState<number | null>(null);
   // the editor fills the window below wherever the shell places it (top bar, breadcrumb)
@@ -311,9 +340,10 @@ function EditorBody({
   }, [placed]);
   const previousErrors = useRef(errors);
   useEffect(() => {
-    setAnnouncement(t('problems.summary', { errors, warnings }));
+    setAnnouncement(problemSummary(t, errors, warnings));
   }, [errors, warnings, t]);
 
+  selectedRef.current = editor.selectedNodeId;
   const selected = editor.selectedNodeId
     ? (findNode(document, editor.selectedNodeId) ?? null)
     : null;
@@ -943,8 +973,9 @@ function Outline({
             <Badge>{t('panel.fallbackTag')}</Badge>
           ) : null}
           {count > 0 ? (
-            <span className="flow-outline-problem" aria-label={t('panel.problemCount', { count })}>
+            <span className="flow-outline-problem">
               <span aria-hidden="true">⚠ {count}</span>
+              <span className="flows-visually-hidden">{t('panel.problemCount', { count })}</span>
             </span>
           ) : null}
         </button>
@@ -1313,7 +1344,7 @@ function Problems({
       <button type="button" className="flow-dock-head" aria-expanded={open} onClick={onToggle}>
         <span id="flow-dock-title">{t('problems.title')}</span>
         <span className={errors ? 'flows-error-text' : 'flows-muted'}>
-          {errors || warnings ? t('problems.summary', { errors, warnings }) : t('problems.none')}
+          {errors || warnings ? problemSummary(t, errors, warnings) : t('problems.none')}
         </span>
         <span aria-hidden="true">{open ? '▾' : '▴'}</span>
       </button>

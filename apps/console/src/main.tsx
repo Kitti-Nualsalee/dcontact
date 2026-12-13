@@ -36,7 +36,7 @@ import { createCg5ConsoleApi } from './cg5-console-api.js';
 import { parseGovernanceLocation, type GovernanceViewer } from './governance-model.js';
 import { PreferenceCenter } from './preference-center.js';
 import { createJourneyAuthoringApi } from './journey-authoring/api.js';
-import { harnessFlowApi, installFlowsHarnessNavigation } from './flows/fake-api.js';
+import { harnessFlowApi, installFlowsHarnessNavigation } from './flows/e2e-flows-api.js';
 import { FlowsPage } from './flows/flows-page.js';
 import { createUatApi } from './journey-authoring/uat-api.js';
 import { resolveConsoleView } from './auth-session.js';

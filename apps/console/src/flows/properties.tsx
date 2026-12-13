@@ -3,7 +3,7 @@
  * Every change is one reducer command, so the canvas and the outline follow at once and undo covers it.
  * Exits are chosen here only (one dropdown per exit); the outline lists them read-only.
  */
-import { useId, useState, type ReactNode } from 'react';
+import { createContext, useContext, useId, useState, type ReactNode } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import {
   FLOW_LIMITS,
@@ -72,7 +72,7 @@ export function PropertiesPanel({
     return (
       <aside className="flow-panel flow-panel-right" aria-label={t('panel.settings')}>
         <p className="flow-panel-empty">{t('panel.noSelection')}</p>
-        <p className="flows-muted">{t('panel.summary', problems)}</p>
+        <p className="flows-muted">{`${t('count.steps', { count: problems.nodes })} · ${t('count.errors', { count: problems.errors })}`}</p>
       </aside>
     );
   const open = openPorts(document, node).length;
@@ -114,26 +114,28 @@ export function PropertiesPanel({
           </Tab>
         </TabList>
         <TabPanel id="settings" className="flow-panel-body">
-          <fieldset disabled={readOnly} className="flow-fieldset">
-            {options.status === 'error' ? (
-              <div className="flows-banner flows-banner-critical" role="alert">
-                <span>{t('settings.optionsFailed')}</span>
-                <Button size="sm" onPress={onRetryOptions}>
-                  {t('error.retry')}
-                </Button>
-              </div>
-            ) : null}
-            <NodeSettings
-              document={document}
-              node={node}
-              readOnly={readOnly}
-              options={options.status === 'ready' ? options.options : null}
-              entries={entries}
-              onCommand={onCommand}
-              update={update}
-              onOpenHours={onOpenHours}
-            />
-          </fieldset>
+          <ReadOnly.Provider value={readOnly}>
+            <fieldset disabled={readOnly} className="flow-fieldset">
+              {options.status === 'error' ? (
+                <div className="flows-banner flows-banner-critical" role="alert">
+                  <span>{t('settings.optionsFailed')}</span>
+                  <Button size="sm" onPress={onRetryOptions}>
+                    {t('error.retry')}
+                  </Button>
+                </div>
+              ) : null}
+              <NodeSettings
+                document={document}
+                node={node}
+                readOnly={readOnly}
+                options={options.status === 'ready' ? options.options : null}
+                entries={entries}
+                onCommand={onCommand}
+                update={update}
+                onOpenHours={onOpenHours}
+              />
+            </fieldset>
+          </ReadOnly.Provider>
         </TabPanel>
         <TabPanel id="exits" className="flow-panel-body">
           <ExitsTable
@@ -269,6 +271,9 @@ function LocalizedFields({
   );
 }
 
+/** settings of a version that cannot be edited render as read-only fields, not as fields that ignore typing */
+const ReadOnly = createContext(false);
+
 function NumberField({
   label,
   value,
@@ -284,6 +289,8 @@ function NumberField({
   max: number;
   description?: string;
 }) {
+  const { t } = useTranslation('flows');
+  const readOnly = useContext(ReadOnly);
   const [text, setText] = useState(value === undefined ? '' : String(value));
   const parsed = text.trim() === '' ? undefined : Number(text);
   const invalid =
@@ -294,8 +301,9 @@ function NumberField({
       value={text}
       inputMode="numeric"
       description={description}
+      isReadOnly={readOnly}
       isInvalid={invalid}
-      errorMessage={invalid ? description : undefined}
+      errorMessage={invalid ? t('settings.numberRange', { min, max }) : undefined}
       onChange={(next) => {
         setText(next);
         const number = next.trim() === '' ? undefined : Number(next);

@@ -59,7 +59,8 @@
     "family": "ช่องทาง",
     "voiceLater": "ผังเสียงมาในรอบถัดไป",
     "submit": "สร้าง",
-    "cancel": "ยกเลิก"
+    "cancel": "ยกเลิก",
+    "done": "สร้างผัง {{name}} แล้ว"
   },
   "error": {
     "NAME_TAKEN": "มีผังชื่อนี้แล้ว",
@@ -100,7 +101,7 @@
       "published": "เวอร์ชันนี้อ่านอย่างเดียว",
       "hasDraft": "มีร่าง v{{version}} อยู่แล้ว",
       "archived": "เวอร์ชันนี้เลิกใช้แล้ว",
-      "viewer": "คุณดูได้อย่างเดียว"
+      "viewer": "ดูได้อย่างเดียว ถ้าต้องแก้ผังให้ติดต่อ Admin ของ tenant"
     },
     "createDraftFrom": "สร้างร่างจากเวอร์ชันนี้",
     "draftCreated": "สร้างร่าง v{{version}} แล้ว",
@@ -143,7 +144,6 @@
     "exits": "ทางออก",
     "exitsOpen": "ทางออก ({{count}} ยังไม่ต่อ)",
     "noSelection": "เลือกกล่องจากโครงผังหรือ canvas",
-    "summary": "{{nodes}} กล่อง · ข้อผิดพลาด {{errors}}",
     "deleteNode": "ลบกล่อง",
     "nodeName": "ชื่อกล่อง",
     "outlineLabel": "รายการกล่องของผัง"
@@ -302,7 +302,8 @@
     "addAssignment": "เพิ่มค่า",
     "removeAssignment": "ลบค่า {{index}}",
     "optionsFailed": "โหลดรายการคิวและตารางไม่สำเร็จ",
-    "pick": "เลือก…"
+    "pick": "เลือก…",
+    "numberRange": "ใส่จำนวนเต็ม {{min}}–{{max}}"
   },
   "variables": {
     "add": "เพิ่มตัวแปร",
@@ -329,7 +330,6 @@
   },
   "problems": {
     "title": "ปัญหา",
-    "summary": "ข้อผิดพลาด {{errors}} · คำเตือน {{warnings}}",
     "none": "ไม่พบปัญหา",
     "error": "ข้อผิดพลาด",
     "warning": "คำเตือน",
@@ -400,7 +400,9 @@
     "noFlows": "ยังไม่มีผังที่เผยแพร่ เผยแพร่ผังก่อนจึงจะผูกได้",
     "loadFailed": "โหลดจุดเข้าไม่สำเร็จ",
     "readOnly": "คุณดูได้อย่างเดียว การเปลี่ยนต้องเป็น Admin ของ tenant",
-    "unknownFlow": "ผัง (โหลดชื่อไม่สำเร็จ)"
+    "unknownFlow": "ผัง (โหลดชื่อไม่สำเร็จ)",
+    "versionShort": "v{{version}}",
+    "versionLink": "เปิด {{name}} เวอร์ชัน {{version}}"
   },
   "hours": {
     "title": "เวลาทำการ",
@@ -457,6 +459,12 @@
       "status": "สถานะ",
       "usedBy": "ใช้ในผัง"
     },
-    "info": "ข้อมูลตาราง"
+    "info": "ข้อมูลตาราง",
+    "addWindowOf": "เพิ่มช่วงของวัน{{day}}"
+  },
+  "count": {
+    "steps": "{{count}} กล่อง",
+    "errors": "ข้อผิดพลาด {{count}}",
+    "warnings": "คำเตือน {{count}}"
   }
 }

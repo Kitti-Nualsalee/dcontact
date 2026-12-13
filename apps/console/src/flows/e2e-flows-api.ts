@@ -29,8 +29,13 @@ const sampleDocument: FlowDocumentV1 = {
       nodeId: 'greet',
       type: 'PLAY',
       label: 'Greeting',
-      config: { text: { th: 'สวัสดีค่ะ', en: 'Hello' } },
-    }, // allow-thai: sample greeting in the review harness
+      config: {
+        text: {
+          th: 'สวัสดีค่ะ', // allow-thai: sample greeting in the review harness
+          en: 'Hello',
+        },
+      },
+    },
     {
       nodeId: 'hours',
       type: 'CONDITION',
@@ -69,8 +74,13 @@ const sampleDocument: FlowDocumentV1 = {
       nodeId: 'closed',
       type: 'END',
       label: 'Closed',
-      config: { text: { th: 'ขณะนี้อยู่นอกเวลาทำการ', en: 'We are closed' } },
-    }, // allow-thai: sample closing text in the review harness
+      config: {
+        text: {
+          th: 'ขณะนี้อยู่นอกเวลาทำการ', // allow-thai: sample closing text in the review harness
+          en: 'We are closed',
+        },
+      },
+    },
     { nodeId: 'end', type: 'END', config: {} },
   ],
   edges: [

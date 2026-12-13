@@ -16,6 +16,10 @@ import { allNodes, outlineOrder } from './model.js';
 export type FlowT = TFunction<'flows'>;
 
 /** the label key of a step: COLLECT and CONDITION are named by their mode */
+export function problemSummary(t: FlowT, errors: number, warnings: number): string {
+  return `${t('count.errors', { count: errors })} · ${t('count.warnings', { count: warnings })}`;
+}
+
 export function nodeKind(node: FlowNode): string {
   if (node.type === 'COLLECT') return `COLLECT_${node.config.mode}`;
   if (node.type === 'CONDITION') return `CONDITION_${node.config.kind}`;

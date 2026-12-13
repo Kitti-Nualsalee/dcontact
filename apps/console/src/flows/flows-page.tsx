@@ -364,7 +364,8 @@ export function EntryChips({ entries }: { entries: FlowSummary['entries'] }) {
   if (entries.length === 0) return <span className="flows-muted">{t('list.noEntries')}</span>;
   const full = entries.map((entry) => `${t(`entryKind.${entry.kind}`)} ${entry.name}`).join(', ');
   return (
-    <span className="flows-chips" title={full} aria-label={full}>
+    <span className="flows-chips" title={full}>
+      <span className="flows-visually-hidden">{full}</span>
       {entries.slice(0, 2).map((entry) => (
         <span
           key={`${entry.kind}:${entry.id}`}
@@ -405,7 +406,10 @@ function CreateFlowDialog({
     setBusy(true);
     api.create({ name: name.trim(), description: description.trim(), family: 'CHAT' }).then(
       (flow) => {
-        toastQueue.add({ title: flow.name, tone: 'success' }, { timeout: 4000 });
+        toastQueue.add(
+          { title: t('create.done', { name: flow.name }), tone: 'success' },
+          { timeout: 4000 },
+        );
         onCreated(flow);
       },
       (failure: { code?: string; field?: string }) => {

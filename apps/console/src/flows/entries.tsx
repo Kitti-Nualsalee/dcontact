@@ -18,6 +18,7 @@ import {
   toastQueue,
 } from '@d-contact/ui-react';
 import type { FlowApi, FlowEntry, FlowSummary } from './api.js';
+import { flowsHref } from './flows-page.js';
 import { errorText } from './labels.js';
 
 type State =
@@ -227,13 +228,17 @@ export function EntriesPage({
                   <Cell>
                     {bound && bound.publishedVersion !== null ? (
                       <a
-                        href={`?view=flows&flow=${encodeURIComponent(bound.id)}`}
+                        href={flowsHref({ section: 'flows', flowId: bound.id })}
+                        aria-label={t('entries.versionLink', {
+                          name: bound.name,
+                          version: bound.publishedVersion,
+                        })}
                         onClick={(event) => {
                           event.preventDefault();
                           onOpenFlow(bound.id);
                         }}
                       >
-                        v{bound.publishedVersion}
+                        {t('entries.versionShort', { version: bound.publishedVersion })}
                       </a>
                     ) : (
                       <span className="flows-muted">—</span>

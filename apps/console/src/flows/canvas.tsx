@@ -17,7 +17,6 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
-  type WheelEvent,
 } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import { outputPorts, type FlowDocumentV1 } from '@d-contact/flow-engine';
@@ -87,10 +86,11 @@ export const FlowCanvas = forwardRef<
     | null
   >(null);
 
-  const rovingId = order.includes(selectedNodeId ?? '')
-    ? selectedNodeId!
-    : order.includes(focusId)
-      ? focusId
+  // the tab stop follows the step that last had focus, so Tab out and back returns there
+  const rovingId = order.includes(focusId)
+    ? focusId
+    : order.includes(selectedNodeId ?? '')
+      ? selectedNodeId!
       : order[0]!;
   const point = (nodeId: string) =>
     dragPoint?.nodeId === nodeId ? dragPoint : (layout.get(nodeId) ?? { x: 0, y: 0 });
@@ -181,7 +181,8 @@ export const FlowCanvas = forwardRef<
     });
   };
 
-  const onWheel = (event: WheelEvent<HTMLDivElement>) => {
+  const onWheel = (event: globalThis.WheelEvent) => {
+    event.preventDefault();
     if (event.ctrlKey || event.metaKey) {
       const box = viewport.current!.getBoundingClientRect();
       zoomTo(view.zoom * (event.deltaY < 0 ? 1.1 : 0.9), {
@@ -196,6 +197,20 @@ export const FlowCanvas = forwardRef<
       }));
     }
   };
+
+  // React's wheel listener is passive, so Ctrl/Cmd+wheel would zoom the whole page too
+  const wheelHandler = useRef(onWheel);
+  wheelHandler.current = onWheel;
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    const listener = (event: globalThis.WheelEvent) => wheelHandler.current(event);
+    element.addEventListener('wheel', listener, { passive: false });
+    return () => element.removeEventListener('wheel', listener);
+  }, []);
+  useEffect(() => {
+    if (selectedNodeId) setFocusId(selectedNodeId);
+  }, [selectedNodeId]);
 
   const onBackgroundDown = (event: PointerEvent<HTMLDivElement>) => {
     if ((event.target as Element).closest('.flow-node')) return;
@@ -325,10 +340,13 @@ export const FlowCanvas = forwardRef<
       const edge = edgeFrom(document, node.nodeId, portId);
       const target = edge ? findNode(document, edge.target.nodeId) : undefined;
       const label = portLabel(t, node, portId, i18n.language);
-      if (!edge || !target) return { key: `${node.nodeId}:${portId}`, from, to: null, label, node };
+      // each exit's label gets its share of the step's width so neighbouring labels never overlap
+      const room = Math.floor(nodeWidth(node) / (ports.length + 1)) - 4;
+      if (!edge || !target)
+        return { key: `${node.nodeId}:${portId}`, from, to: null, label, node, room };
       const tp = point(target.nodeId);
       const to = { x: tp.x + nodeWidth(target) / 2, y: tp.y };
-      return { key: `${node.nodeId}:${portId}`, from, to, label, node };
+      return { key: `${node.nodeId}:${portId}`, from, to, label, node, room };
     });
   });
 
@@ -381,7 +399,6 @@ export const FlowCanvas = forwardRef<
       <div
         ref={viewport}
         className="flow-canvas-viewport"
-        onWheel={onWheel}
         onPointerDown={onBackgroundDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -428,7 +445,8 @@ export const FlowCanvas = forwardRef<
               key={`label:${edge.key}`}
               aria-hidden="true"
               className={edge.to ? 'flow-port-label' : 'flow-port-label flow-port-open'}
-              style={{ left: edge.from.x, top: edge.from.y + 4 }}
+              style={{ left: edge.from.x, top: edge.from.y + 4, maxWidth: Math.max(48, edge.room) }}
+              title={edge.to ? edge.label : `${edge.label} · ${t('canvas.notConnected')}`}
             >
               {edge.to ? edge.label : `${edge.label} · ${t('canvas.notConnected')}`}
             </span>
