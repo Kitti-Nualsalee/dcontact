@@ -147,6 +147,25 @@ test('rollup: the group queues work lands per 15 minutes with SL and AHT; other 
   assert.equal(again.items.length, 2);
 });
 
+test('rollup: a queue added later is backfilled over 13 weeks, not only the re-read window', async () => {
+  const { tenantId, queueId, otherQueue, group, admin } = await setup();
+  await interaction(tenantId, queueId, '2026-12-28T09:01:00', 10, 200);
+  await forecasting.rollupTenant(tenantId);
+  // the other queue had work six weeks ago; it joins the group now
+  await interaction(tenantId, otherQueue, '2026-11-23T10:00:00', 5, 100);
+  await groups.setQueues(admin, group.id, { queueIds: [queueId, otherQueue] });
+  await forecasting.rollupTenant(tenantId);
+  const stats = await forecasting.listIntervalStats(admin, {
+    groupId: group.id,
+    from: '2026-11-23',
+    to: '2026-11-23',
+  });
+  assert.deepEqual(
+    stats.items.map((row) => [row.intervalStart, row.offered]),
+    [['2026-11-23T03:00:00.000Z', 1]],
+  );
+});
+
 test('history import: good rows land, bad rows are reported, measured intervals win', async () => {
   const { tenantId, queueId, group, admin } = await setup();
   await interaction(tenantId, queueId, '2026-12-28T09:01:00', 10, 200);
@@ -182,7 +201,15 @@ test('history import: good rows land, bad rows are reported, measured intervals 
     await code(forecasting.importHistory(admin, group.id, Buffer.from('channel,offered\n'))),
     'HISTORY_FILE_INVALID:interval_start',
   );
-  assert.equal((await forecasting.listImports(admin, group.id)).length, 1);
+  // the rejected file is on record too
+  const imports = await forecasting.listImports(admin, group.id);
+  assert.deepEqual(
+    imports.map((item) => [item.status, item.errors]),
+    [
+      ['REJECTED', [{ line: 1, field: 'interval_start', code: 'INVALID' }]],
+      ['COMPLETED', [{ line: 4, field: 'interval_start', code: 'NOT_ON_INTERVAL' }]],
+    ],
+  );
 });
 
 test('forecast: built from history, staffed, edited, bulk edited, reset and archived', async () => {

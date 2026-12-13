@@ -59,6 +59,10 @@ CREATE TABLE wfm_interval_stats (
 );
 CREATE INDEX wfm_interval_stats_group_time_idx ON wfm_interval_stats (tenant_id, group_id, interval_start);
 
+-- When the service last rolled a queue's work up. Null = never: the group's next rollup reaches 13 weeks back.
+-- `setQueues` rewrites the rows of a group, so a change of queues backfills the whole group again.
+ALTER TABLE wfm_planning_group_queues ADD COLUMN rolled_up_at timestamptz;
+
 -- ───────────────────────────── special days ─────────────────────────────
 
 -- A day that does not look like the others (a holiday, a campaign): its history is left out of the averages and
@@ -85,7 +89,7 @@ CREATE UNIQUE INDEX wfm_special_days_once ON wfm_special_days (
 
 -- ───────────────────────────── forecasts ─────────────────────────────
 
--- Targets a planner reuses (service level, occupancy ceiling, shrinkage, chat and deferrable assumptions)
+-- Targets a planner reuses, never deleted (service level, occupancy ceiling, shrinkage, chat and deferrable assumptions)
 CREATE TABLE wfm_forecast_profiles (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES tenants(id),
@@ -165,7 +169,7 @@ CREATE TABLE wfm_staffing_requirements (
   tenant_id uuid NOT NULL REFERENCES tenants(id),
   forecast_id uuid NOT NULL,
   channel text NOT NULL CHECK (channel IN ('VOICE', 'WEBCHAT', 'LINE', 'FACEBOOK', 'WHATSAPP', 'EMAIL')),
-  interval_start timestamptz NOT NULL,
+  interval_start timestamptz NOT NULL CHECK (extract(epoch FROM interval_start)::bigint % 900 = 0),
   workload_erlangs numeric(10, 3) NOT NULL CHECK (workload_erlangs >= 0),
   on_floor integer NOT NULL CHECK (on_floor >= 0),
   scheduled integer NOT NULL CHECK (scheduled >= on_floor),
@@ -201,7 +205,7 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE ON wfm_interval_stats TO dcontact_app;
     GRANT SELECT, INSERT, UPDATE, DELETE ON wfm_special_days, wfm_forecast_intervals,
       wfm_staffing_requirements TO dcontact_app;
-    -- profiles and forecasts are archived, never deleted
+    -- profiles are kept and forecasts archived; neither is deleted
     GRANT SELECT, INSERT, UPDATE ON wfm_forecast_profiles, wfm_forecasts TO dcontact_app;
   END IF;
 END $$;

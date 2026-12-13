@@ -4,7 +4,7 @@
  * work, shrinkage, the weighted same-weekday forecast and WAPE. Every function is pure so it can be tested on
  * numbers worked out by hand.
  */
-import { addDays, dayNumber, wallClockToUtc, localMinutesAt } from './wfm-time.js';
+import { addDays, dayNumber, isLocalDate, localMinutesAt, wallClockToUtc } from './wfm-time.js';
 
 export const WFM_CHANNELS = ['VOICE', 'WEBCHAT', 'LINE', 'FACEBOOK', 'WHATSAPP', 'EMAIL'] as const;
 export type WfmChannel = (typeof WFM_CHANNELS)[number];
@@ -29,6 +29,9 @@ export const INTERVAL_SEC = 900;
 export const INTERVAL_MS = INTERVAL_SEC * 1000;
 /** no interval needs more people than this; the search stops here instead of looping on bad input */
 export const STAFF_MAX = 5000;
+/** the column limits of an interval: volume per 15 minutes and handle time */
+export const FORECAST_VOLUME_LIMIT = 10_000;
+export const AHT_LIMIT_SEC = 86_400;
 
 // ───────────────────────────── Erlang C ─────────────────────────────
 
@@ -115,11 +118,17 @@ export function serversFor(erlangs: number, ahtSec: number, targets: StaffingTar
   if (erlangs <= 0 || ahtSec <= 0) return 0;
   const target = targets.slTargetPct / 100;
   const ceiling = targets.maxOccupancyPct / 100;
+  if (erlangs >= STAFF_MAX) return STAFF_MAX;
   // occupancy ≤ ceiling gives a floor without searching
-  let n = Math.max(Math.floor(erlangs) + 1, Math.ceil(erlangs / ceiling - EPSILON));
-  for (; n <= STAFF_MAX; n += 1) {
-    if (queueOutcome(n, erlangs, ahtSec, targets.slThresholdSec).serviceLevel >= target - EPSILON)
-      return n;
+  const start = Math.max(Math.floor(erlangs) + 1, Math.ceil(erlangs / ceiling - EPSILON));
+  // Erlang B carried forward from n − 1: one step per candidate, so the search is O(N), never O(N²)
+  let b = 1;
+  for (let n = 1; n <= STAFF_MAX; n += 1) {
+    b = (erlangs * b) / (n + erlangs * b);
+    if (n < start) continue;
+    const c = b / (1 - (erlangs / n) * (1 - b));
+    const sl = 1 - c * Math.exp((-(n - erlangs) * targets.slThresholdSec) / ahtSec);
+    if (sl >= target - EPSILON) return n;
   }
   return STAFF_MAX;
 }
@@ -205,7 +214,8 @@ export function deferrableStaffing(
   for (let i = 0; i < Math.min(window, load.length); i += 1) sum += load[i]!;
   for (let i = 0; i < load.length; i += 1) {
     const erlangs = load[i]!;
-    const average = sum / window;
+    // near the end of the horizon the window is shorter: average over what is left, not over the full window
+    const average = sum / Math.min(window, load.length - i);
     const onFloor =
       average <= EPSILON ? 0 : Math.min(STAFF_MAX, Math.ceil(average / ceiling - EPSILON));
     rows.push({
@@ -280,7 +290,7 @@ export interface ForecastModelInput {
 
 export interface ForecastModelResult {
   slots: ForecastSlot[];
-  /** distinct days of history behind the forecast: 0 = no history, the planner fills it in or imports */
+  /** days of history behind the channel with the least: 0 = a channel has none, fill it in or import */
   historyDays: number;
 }
 
@@ -311,7 +321,8 @@ export function forecastModel(input: ForecastModelInput): ForecastModelResult {
 
   // channel → date → minute → interval
   const byDay = new Map<string, Map<string, Map<number, HistoryInterval>>>();
-  const daysWithData = new Set<string>();
+  // per channel: a channel opened two weeks ago is averaged over its own two weeks, not over the group's eight
+  const daysWithData = new Map<string, Set<string>>();
   for (const row of input.history) {
     if (
       row.dateLocal < historyStart ||
@@ -319,7 +330,9 @@ export function forecastModel(input: ForecastModelInput): ForecastModelResult {
       excluded.has(row.dateLocal)
     )
       continue;
-    daysWithData.add(row.dateLocal);
+    let days = daysWithData.get(row.channel);
+    if (!days) daysWithData.set(row.channel, (days = new Set()));
+    days.add(row.dateLocal);
     let channel = byDay.get(row.channel);
     if (!channel) byDay.set(row.channel, (channel = new Map()));
     let day = channel.get(row.dateLocal);
@@ -327,22 +340,26 @@ export function forecastModel(input: ForecastModelInput): ForecastModelResult {
     day.set(row.minuteLocal, row);
   }
 
-  // base days per weekday, newest first, with their weights
-  const baseDays = new Map<number, { date: string; weight: number }[]>();
-  for (let w = 0; w < 7; w += 1) baseDays.set(w, []);
-  const sortedDays = [...daysWithData].sort().reverse();
-  for (const date of sortedDays) baseDays.get(weekday(date))!.push({ date, weight: 0 });
-  for (const list of baseDays.values())
-    list.forEach((entry, index) => (entry.weight = list.length - index));
+  // base days per channel and weekday, newest first, with their weights
+  const baseDays = new Map<string, Map<number, { date: string; weight: number }[]>>();
+  for (const channel of input.channels) {
+    const perWeekday = new Map<number, { date: string; weight: number }[]>();
+    for (let w = 0; w < 7; w += 1) perWeekday.set(w, []);
+    for (const date of [...(daysWithData.get(channel) ?? [])].sort().reverse())
+      perWeekday.get(weekday(date))!.push({ date, weight: 0 });
+    for (const list of perWeekday.values())
+      list.forEach((entry, index) => (entry.weight = list.length - index));
+    baseDays.set(channel, perWeekday);
+  }
 
   const slots: ForecastSlot[] = [];
   const days = input.weeks * 7;
   for (let d = 0; d < days; d += 1) {
     const dateLocal = addDays(input.startDate, d);
-    const base = baseDays.get(weekday(dateLocal))!;
     const factor = factors.get(dateLocal);
     const instants = intervalsOfDay(input.timeZone, dateLocal);
     for (const channel of input.channels) {
+      const base = baseDays.get(channel)!.get(weekday(dateLocal))!;
       const history = byDay.get(channel);
       const ahtFallback = dayAht(base, history);
       for (const intervalStart of instants) {
@@ -365,13 +382,20 @@ export function forecastModel(input: ForecastModelInput): ForecastModelResult {
           channel,
           intervalStart,
           dateLocal,
-          volume: round(baseVolume * (factor?.volumeFactor ?? 1), 2),
-          ahtSec: Math.round(baseAht * (factor?.ahtFactor ?? 1)),
+          volume: Math.min(
+            FORECAST_VOLUME_LIMIT,
+            round(baseVolume * (factor?.volumeFactor ?? 1), 2),
+          ),
+          ahtSec: Math.min(AHT_LIMIT_SEC, Math.round(baseAht * (factor?.ahtFactor ?? 1))),
         });
       }
     }
   }
-  return { slots, historyDays: daysWithData.size };
+  // the weakest channel decides: a forecast with one channel lacking history must say so
+  const historyDays = Math.min(
+    ...input.channels.map((channel) => daysWithData.get(channel)?.size ?? 0),
+  );
+  return { slots, historyDays };
 }
 
 /** AHT of the base days as a whole, for an interval that handled nothing in the base */
@@ -440,8 +464,9 @@ const HISTORY_REQUIRED = [
   'aht_sec',
 ] as const;
 const HISTORY_OPTIONAL = ['answered_in_sl', 'acw_sec'] as const;
-const LOCAL_STAMP = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::00)?$/;
-const ZONED_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const LOCAL_STAMP = /^(\d{4}-\d{2}-\d{2})[ T]([01]\d|2[0-3]):([0-5]\d)(?::00)?$/;
+const ZONED_STAMP =
+  /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 
 export class HistoryFileError extends Error {
   constructor(readonly field: string) {
@@ -490,7 +515,8 @@ export function parseHistoryCsv(text: string, timeZone: string, now: Date): Pars
   for (const required of HISTORY_REQUIRED)
     if (!header.includes(required)) throw new HistoryFileError(required);
   const known = new Set<string>([...HISTORY_REQUIRED, ...HISTORY_OPTIONAL]);
-  for (const name of header) if (!known.has(name)) throw new HistoryFileError(name || 'header');
+  // an unknown column is reported as `header`: the client's text is not echoed back
+  for (const name of header) if (!known.has(name)) throw new HistoryFileError('header');
   if (new Set(header).size !== header.length) throw new HistoryFileError('header');
   const at = (cells: string[], name: string) => {
     const index = header.indexOf(name);
@@ -513,10 +539,12 @@ export function parseHistoryCsv(text: string, timeZone: string, now: Date): Pars
 
     const stamp = at(cells, 'interval_start') ?? '';
     let instant: Date | null = null;
+    // the date part must exist: Date and wallClockToUtc both roll 31 February over into March
     const local = LOCAL_STAMP.exec(stamp);
-    if (local)
+    const zoned = local ? null : ZONED_STAMP.exec(stamp);
+    if (local && isLocalDate(local[1]))
       instant = wallClockToUtc(timeZone, local[1]!, Number(local[2]) * 60 + Number(local[3]));
-    else if (ZONED_STAMP.test(stamp)) instant = new Date(stamp);
+    else if (zoned && isLocalDate(zoned[1])) instant = new Date(stamp);
     if (!stamp) {
       fail('interval_start', 'REQUIRED');
       continue;
@@ -550,7 +578,8 @@ export function parseHistoryCsv(text: string, timeZone: string, now: Date): Pars
         break;
       } else if (
         Number.isNaN(parsed) ||
-        ((name === 'aht_sec' || name === 'acw_sec') && parsed > 86_400)
+        ((name === 'aht_sec' || name === 'acw_sec') && parsed > AHT_LIMIT_SEC) ||
+        parsed > FORECAST_VOLUME_LIMIT
       ) {
         fail(name, 'INVALID');
         bad = true;

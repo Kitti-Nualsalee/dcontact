@@ -249,7 +249,7 @@ test('history file: a missing or unknown column rejects the file', () => {
         'Asia/Bangkok',
         now,
       ),
-    /name/,
+    /header/,
   );
 });
 
@@ -278,4 +278,89 @@ test('a bulk selection matches channel, dates, wall-clock range and weekdays', (
     selects(selection, { channel: 'LINE', dateLocal: '2027-01-04', minuteLocal: 600 }),
     false,
   );
+});
+
+test('forecast: each channel is averaged over its own history, and the shortest history is reported', () => {
+  // VOICE has four Mondays, LINE only the last one, both at 100 per interval
+  const mondays = ['2026-12-07', '2026-12-14', '2026-12-21', '2026-12-28'];
+  const result = forecastModel({
+    timeZone: 'Asia/Bangkok',
+    startDate: '2027-01-04',
+    weeks: 1,
+    channels: ['VOICE', 'LINE'],
+    historyWeeks: 8,
+    historyEndDate: '2027-01-03',
+    history: [
+      ...mondays.map((date) => history(date, 540, 100)),
+      { ...history('2026-12-28', 540, 100), channel: 'LINE' as const },
+    ],
+    specialDays: [],
+  });
+  const at = (channel: string) =>
+    result.slots.find(
+      (slot) =>
+        slot.channel === channel && slot.intervalStart.toISOString() === '2027-01-04T02:00:00.000Z',
+    )!;
+  assert.equal(at('VOICE').volume, 100);
+  assert.equal(at('LINE').volume, 100);
+  assert.equal(result.historyDays, 1);
+});
+
+test('forecast: volume and AHT stay inside the column limits', () => {
+  const result = forecastModel({
+    timeZone: 'Asia/Bangkok',
+    startDate: '2027-01-04',
+    weeks: 1,
+    channels: ['EMAIL'],
+    historyWeeks: 4,
+    historyEndDate: '2027-01-03',
+    history: [{ ...history('2026-12-28', 540, 9000, 50_000), channel: 'EMAIL' as const }],
+    specialDays: [
+      { dateLocal: '2027-01-04', volumeFactor: 2, ahtFactor: 2, excludeFromHistory: true },
+    ],
+  });
+  const nine = result.slots.find(
+    (slot) => slot.intervalStart.toISOString() === '2027-01-04T02:00:00.000Z',
+  )!;
+  assert.equal(nine.volume, 10_000);
+  assert.equal(nine.ahtSec, 86_400);
+});
+
+test('email: the last day of the horizon is staffed like the others', () => {
+  // a constant 30 emails of 300 s per interval for two days, 24-hour SLA
+  const demands = Array.from({ length: 192 }, () => ({ volume: 30, ahtSec: 300 }));
+  const rows = deferrableStaffing(demands, { ...targets, deferrableSlaHours: 24 });
+  assert.ok(rows.every((row) => row.onFloor === 10));
+});
+
+test('Erlang search stays fast at extreme targets and volume', () => {
+  const started = Date.now();
+  for (let i = 0; i < 2688; i += 1)
+    immediateStaffing(
+      { volume: 10_000, ahtSec: 600 },
+      { ...targets, slTargetPct: 100, slThresholdSec: 1 },
+    );
+  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
+});
+
+test('history file: dates and times that do not exist are refused, not rolled over', () => {
+  const now = new Date('2027-01-10T00:00:00Z');
+  const parsed = parseHistoryCsv(
+    [
+      'interval_start,channel,offered,handled,abandoned,aht_sec',
+      '2026-02-31 08:15,VOICE,1,1,0,1',
+      '2026-11-02 99:75,VOICE,1,1,0,1',
+      '2026-02-31T08:15:00+07:00,VOICE,1,1,0,1',
+      '2026-11-02 08:15,VOICE,20000,1,0,1',
+    ].join('\n'),
+    'Asia/Bangkok',
+    now,
+  );
+  assert.deepEqual(parsed.rows, []);
+  assert.deepEqual(parsed.errors, [
+    { line: 2, field: 'interval_start', code: 'INVALID' },
+    { line: 3, field: 'interval_start', code: 'INVALID' },
+    { line: 4, field: 'interval_start', code: 'INVALID' },
+    { line: 5, field: 'offered', code: 'INVALID' },
+  ]);
 });

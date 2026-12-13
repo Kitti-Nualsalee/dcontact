@@ -14,6 +14,8 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import {
+  AHT_LIMIT_SEC,
+  FORECAST_VOLUME_LIMIT,
   HISTORY_IMPORT_MAX_BYTES,
   HistoryFileError,
   INTERVAL_MS,
@@ -166,11 +168,13 @@ export interface ForecastDetail {
 }
 
 export const FORECAST_EDIT_MAX = 2000;
-export const FORECAST_VOLUME_MAX = 100_000;
 export const INTERVAL_STATS_DAYS_MAX = 31;
 export const HISTORY_ERRORS_KEPT = 50;
-/** the service re-reads this much of the past every round: work queued then may still be answered or end */
-export const ROLLUP_REREAD_MS = 26 * 3600_000;
+/** the service re-reads this much of the past every round: work queued then may still be answered or end (8 days
+ * covers the longest deferrable SLA, 168 hours) */
+export const ROLLUP_REREAD_MS = 8 * 86_400_000;
+/** one transaction of a rollup covers at most a week */
+export const ROLLUP_CHUNK_MS = 7 * 86_400_000;
 /** how far back the first rollup of a group reaches: the longest history a forecast reads (13 weeks) */
 export const ROLLUP_BACKFILL_MS = 13 * 7 * 86_400_000;
 
@@ -530,10 +534,14 @@ export class WfmForecasting {
 
   /**
    * Loads a history file into the group's interval statistics. A file whose header is wrong is rejected whole
-   * (and recorded as REJECTED); bad rows are skipped and reported by line and field; an interval the system
+   * (recorded as REJECTED, answered 400); bad rows are skipped and reported by line and field; an interval the system
    * measured itself is never overwritten.
    */
-  importHistory(actor: WfmActor, groupIdInput: unknown, bytes: Buffer): Promise<HistoryImportView> {
+  async importHistory(
+    actor: WfmActor,
+    groupIdInput: unknown,
+    bytes: Buffer,
+  ): Promise<HistoryImportView> {
     const groupId = uuid(groupIdInput, 'groupId');
     if (bytes.length === 0) throw new WfmError('HISTORY_FILE_INVALID', 'file');
     if (bytes.length > HISTORY_IMPORT_MAX_BYTES) throw new WfmError('HISTORY_FILE_INVALID', 'size');
@@ -543,18 +551,33 @@ export class WfmForecasting {
     } catch {
       throw new WfmError('HISTORY_FILE_INVALID', 'encoding');
     }
-    return this.run(
+    const outcome = await this.run(
       actor.tenantId,
-      async (tx) => {
+      async (tx): Promise<HistoryImportView | { rejected: string }> => {
         const group = await this.group(tx, groupId);
         const id = randomUUID();
         let parsed;
         try {
           parsed = parseHistoryCsv(text, group.timezone, this.now());
         } catch (error) {
-          if (error instanceof HistoryFileError)
-            throw new WfmError('HISTORY_FILE_INVALID', error.field);
-          throw error;
+          if (!(error instanceof HistoryFileError)) throw error;
+          // the file is recorded as REJECTED (committed), then the caller gets the reason
+          await tx.wfmHistoryImport.create({
+            data: {
+              id,
+              tenantId: actor.tenantId,
+              groupId,
+              uploadedByUserId: actor.userId,
+              status: 'REJECTED',
+              rowCount: 0,
+              acceptedCount: 0,
+              skippedCount: 0,
+              // no row was read: the counts stay 0, the reason is in `errors`
+              errorCount: 0,
+              errors: [{ line: 1, field: error.field, code: 'INVALID' }],
+            },
+          });
+          return { rejected: error.field };
         }
         const measured = new Set<string>();
         if (parsed.rows.length) {
@@ -616,6 +639,8 @@ export class WfmForecasting {
       },
       60_000,
     );
+    if ('rejected' in outcome) throw new WfmError('HISTORY_FILE_INVALID', outcome.rejected);
+    return outcome;
   }
 
   listImports(actor: WfmActor, groupIdInput: unknown): Promise<HistoryImportView[]> {
@@ -835,7 +860,7 @@ export class WfmForecasting {
       if (!instant || Number.isNaN(instant.getTime()))
         throw new WfmError('INVALID_INPUT', `${field}.intervalStart`);
       const volume = optional(change, 'volume', (v) =>
-        decimal(v, `${field}.volume`, 0, FORECAST_VOLUME_MAX),
+        decimal(v, `${field}.volume`, 0, FORECAST_VOLUME_LIMIT),
       );
       const ahtSec = optional(change, 'ahtSec', (v) => integer(v, `${field}.ahtSec`, 0, 86_400));
       if (volume === undefined && ahtSec === undefined) throw new WfmError('INVALID_INPUT', field);
@@ -884,7 +909,7 @@ export class WfmForecasting {
         : undefined;
     const volume =
       kind === 'SET'
-        ? optional(body, 'volume', (v) => decimal(v, 'volume', 0, FORECAST_VOLUME_MAX))
+        ? optional(body, 'volume', (v) => decimal(v, 'volume', 0, FORECAST_VOLUME_LIMIT))
         : undefined;
     const ahtSec =
       kind === 'SET' ? optional(body, 'ahtSec', (v) => integer(v, 'ahtSec', 0, 86_400)) : undefined;
@@ -912,7 +937,7 @@ export class WfmForecasting {
           if (kind === 'SCALE') {
             if (volumePct !== undefined)
               slot.volume = Math.min(
-                FORECAST_VOLUME_MAX,
+                FORECAST_VOLUME_LIMIT,
                 Math.round(slot.volume * (100 + volumePct)) / 100,
               );
             if (ahtPct !== undefined)
@@ -1061,7 +1086,14 @@ export class WfmForecasting {
           lt: wallClockToUtc(timezone, addDays(historyEndDate, 1), 0),
         },
       },
-      select: { channel: true, intervalStart: true, offered: true, handled: true, ahtSec: true },
+      select: {
+        channel: true,
+        intervalStart: true,
+        offered: true,
+        handled: true,
+        ahtSec: true,
+        acwSec: true,
+      },
     });
     const history: HistoryInterval[] = stats.map((stat) => ({
       channel: stat.channel as WfmChannel,
@@ -1069,7 +1101,8 @@ export class WfmForecasting {
       minuteLocal: localMinutesAt(timezone, stat.intervalStart),
       offered: stat.offered,
       handled: stat.handled,
-      ahtSec: stat.ahtSec,
+      // handle time = talk + after-call work (§6.1); measured rows carry ACW 0 until it is measured apart
+      ahtSec: Math.min(AHT_LIMIT_SEC, stat.ahtSec + stat.acwSec),
     }));
     const specialDays = (
       await tx.wfmSpecialDay.findMany({
@@ -1315,60 +1348,78 @@ export class WfmForecasting {
   }
 
   /**
-   * One tenant: for each group with queues, the closed 15-minute intervals since the group's latest measured
-   * interval minus 26 hours (work queued then may have been answered or ended since), or the last 13 weeks the
-   * first time. Inbound work only, bucketed by when it was queued. AHT = answered to ended; ACW is not measured
-   * separately yet and stays 0. An interval with no work writes no row: inside a day with work it reads as 0.
+   * One tenant: for each group with queues, the closed 15-minute intervals of the last 8 days (an email queued on
+   * Friday may be answered the next week; SLA goes up to 168 hours), or of the last 13 weeks when a queue of the
+   * group has never been rolled up (a new group, or queues changed: `setQueues` rewrites the rows). Inbound work
+   * only, bucketed by when it was queued; AHT = answered to ended (ACW is not measured separately yet). An
+   * interval with no work writes no row: inside a day with work it reads as 0. Each group and each week of a
+   * backfill is its own transaction, so a large first backfill makes progress instead of timing out whole.
    */
-  rollupTenant(tenantId: string): Promise<{ groups: number; rows: number }> {
+  async rollupTenant(tenantId: string): Promise<{ groups: number; rows: number }> {
     const now = this.now();
-    const to = new Date(Math.floor(now.getTime() / INTERVAL_MS) * INTERVAL_MS);
-    return this.run(
+    const to = Math.floor(now.getTime() / INTERVAL_MS) * INTERVAL_MS;
+    const groups = await this.run(
       tenantId,
-      async (tx) => {
-        const groups = await tx.$queryRaw<{ group_id: string; latest: Date | null }[]>`
-          SELECT g.id AS group_id,
-            (SELECT max(s.interval_start) FROM wfm_interval_stats s
-              WHERE s.tenant_id = g.tenant_id AND s.group_id = g.id AND s.source = 'ACTUAL') AS latest
-          FROM wfm_planning_groups g
-          WHERE g.tenant_id = ${tenantId}::uuid
-            AND EXISTS (SELECT 1 FROM wfm_planning_group_queues q WHERE q.tenant_id = g.tenant_id AND q.group_id = g.id)`;
-        let rows = 0;
-        for (const group of groups) {
-          const from = new Date(
-            group.latest
-              ? Math.min(group.latest.getTime(), to.getTime()) - ROLLUP_REREAD_MS
-              : to.getTime() - ROLLUP_BACKFILL_MS,
-          );
-          rows += await tx.$executeRaw`
-            INSERT INTO wfm_interval_stats (tenant_id, group_id, channel, interval_start, offered, handled,
-              abandoned, answered_in_sl, aht_sec, acw_sec, source, import_id)
-            SELECT ${tenantId}::uuid, ${group.group_id}::uuid, i.channel::text,
-              to_timestamp(floor(extract(epoch FROM i.queued_at) / 900) * 900) AS interval_start,
-              count(*)::int,
-              count(*) FILTER (WHERE i.answered_at IS NOT NULL)::int,
-              count(*) FILTER (WHERE i.answered_at IS NULL AND i.state IN ('ABANDONED', 'COMPLETED'))::int,
-              count(*) FILTER (
-                WHERE i.answered_at IS NOT NULL
-                  AND i.answered_at - i.queued_at <= make_interval(secs => q.sla_threshold_sec))::int,
-              LEAST(86400, COALESCE(round(avg(extract(epoch FROM (i.ended_at - i.answered_at)))
-                FILTER (WHERE i.answered_at IS NOT NULL AND i.ended_at IS NOT NULL AND i.ended_at >= i.answered_at)), 0))::int,
-              0, 'ACTUAL', NULL
-            FROM interactions i
-            JOIN wfm_planning_group_queues gq
-              ON gq.tenant_id = i.tenant_id AND gq.queue_id = i.queue_id AND gq.group_id = ${group.group_id}::uuid
-            JOIN queues q ON q.tenant_id = i.tenant_id AND q.id = i.queue_id
-            WHERE i.tenant_id = ${tenantId}::uuid AND i.direction = 'INBOUND'
-              AND i.queued_at >= ${from} AND i.queued_at < ${to}
-            GROUP BY i.channel, 4
-            ON CONFLICT (tenant_id, group_id, channel, interval_start) DO UPDATE SET
-              offered = EXCLUDED.offered, handled = EXCLUDED.handled, abandoned = EXCLUDED.abandoned,
-              answered_in_sl = EXCLUDED.answered_in_sl, aht_sec = EXCLUDED.aht_sec, acw_sec = EXCLUDED.acw_sec,
-              source = 'ACTUAL', import_id = NULL, updated_at = clock_timestamp()`;
-        }
-        return { groups: groups.length, rows };
-      },
-      60_000,
+      (tx) => tx.$queryRaw<{ group_id: string; backfill: boolean }[]>`
+        SELECT gq.group_id, bool_or(gq.rolled_up_at IS NULL) AS backfill
+        FROM wfm_planning_group_queues gq
+        WHERE gq.tenant_id = ${tenantId}::uuid
+        GROUP BY gq.group_id
+        ORDER BY gq.group_id`,
     );
+    let rows = 0;
+    for (const group of groups) {
+      const from = to - (group.backfill ? ROLLUP_BACKFILL_MS : ROLLUP_REREAD_MS);
+      for (let chunk = from; chunk < to; chunk += ROLLUP_CHUNK_MS) {
+        const chunkEnd = Math.min(to, chunk + ROLLUP_CHUNK_MS);
+        rows += await this.run(
+          tenantId,
+          (tx) => this.rollupWindow(tx, tenantId, group.group_id, chunk, chunkEnd),
+          60_000,
+        );
+      }
+      if (group.backfill)
+        await this.run(
+          tenantId,
+          (tx) => tx.$executeRaw`
+            UPDATE wfm_planning_group_queues SET rolled_up_at = clock_timestamp()
+            WHERE tenant_id = ${tenantId}::uuid AND group_id = ${group.group_id}::uuid AND rolled_up_at IS NULL`,
+        );
+    }
+    return { groups: groups.length, rows };
+  }
+
+  private rollupWindow(
+    tx: Tx,
+    tenantId: string,
+    groupId: string,
+    fromMs: number,
+    toMs: number,
+  ): Promise<number> {
+    return tx.$executeRaw`
+      INSERT INTO wfm_interval_stats (tenant_id, group_id, channel, interval_start, offered, handled,
+        abandoned, answered_in_sl, aht_sec, acw_sec, source, import_id)
+      SELECT ${tenantId}::uuid, ${groupId}::uuid, i.channel::text,
+        to_timestamp(floor(extract(epoch FROM i.queued_at) / 900) * 900) AS interval_start,
+        count(*)::int,
+        count(*) FILTER (WHERE i.answered_at IS NOT NULL)::int,
+        count(*) FILTER (WHERE i.answered_at IS NULL AND i.state IN ('ABANDONED', 'COMPLETED'))::int,
+        count(*) FILTER (
+          WHERE i.answered_at IS NOT NULL
+            AND i.answered_at - i.queued_at <= make_interval(secs => q.sla_threshold_sec))::int,
+        LEAST(86400, COALESCE(round(avg(extract(epoch FROM (i.ended_at - i.answered_at)))
+          FILTER (WHERE i.answered_at IS NOT NULL AND i.ended_at IS NOT NULL AND i.ended_at >= i.answered_at)), 0))::int,
+        0, 'ACTUAL', NULL
+      FROM interactions i
+      JOIN wfm_planning_group_queues gq
+        ON gq.tenant_id = i.tenant_id AND gq.queue_id = i.queue_id AND gq.group_id = ${groupId}::uuid
+      JOIN queues q ON q.tenant_id = i.tenant_id AND q.id = i.queue_id
+      WHERE i.tenant_id = ${tenantId}::uuid AND i.direction = 'INBOUND'
+        AND i.queued_at >= ${new Date(fromMs)} AND i.queued_at < ${new Date(toMs)}
+      GROUP BY i.channel, 4
+      ON CONFLICT (tenant_id, group_id, channel, interval_start) DO UPDATE SET
+        offered = EXCLUDED.offered, handled = EXCLUDED.handled, abandoned = EXCLUDED.abandoned,
+        answered_in_sl = EXCLUDED.answered_in_sl, aht_sec = EXCLUDED.aht_sec, acw_sec = EXCLUDED.acw_sec,
+        source = 'ACTUAL', import_id = NULL, updated_at = clock_timestamp()`;
   }
 }

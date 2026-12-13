@@ -7619,9 +7619,11 @@ model WfmPlanningGroup {
 
 /// A queue belongs to at most one planning group
 model WfmPlanningGroupQueue {
-  tenantId String @map("tenant_id") @db.Uuid
-  groupId  String @map("group_id") @db.Uuid
-  queueId  String @map("queue_id") @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  groupId    String    @map("group_id") @db.Uuid
+  queueId    String    @map("queue_id") @db.Uuid
+  /// #1222 when the WFM service last rolled the queue's work up; null = backfill the group
+  rolledUpAt DateTime? @map("rolled_up_at") @db.Timestamptz
 
   @@id([tenantId, queueId])
   @@index([tenantId, groupId], map: "wfm_planning_group_queues_group_idx")

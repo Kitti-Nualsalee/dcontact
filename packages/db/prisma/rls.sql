@@ -174,6 +174,7 @@ REVOKE DELETE ON wfm_adherence_settings FROM dcontact_app;
 REVOKE DELETE ON wfm_planning_groups, wfm_rta_alerts FROM dcontact_app;
 REVOKE UPDATE, DELETE ON wfm_publish_history FROM dcontact_app;
 -- #1222: an import is a record of what was loaded; statistics, profiles and forecasts are never deleted
+-- (profiles are kept, forecasts archived)
 REVOKE UPDATE, DELETE ON wfm_history_imports FROM dcontact_app;
 REVOKE DELETE ON wfm_interval_stats, wfm_forecast_profiles, wfm_forecasts FROM dcontact_app;
 -- #1086: preview campaigns and records change state, never deleted; their timeline is append-only
