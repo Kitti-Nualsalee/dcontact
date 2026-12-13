@@ -41,11 +41,10 @@ import {
 import { useShellTokens } from './shell/tokens.js';
 import { OversightCasePage } from './cases/oversight-page.js';
 import { QmForms } from './quality/qm-forms.js';
-import { createWfmApi } from './wfm/api.js';
+import { createWfmApi } from '@d-contact/agent-pages/wfm/model';
 import { WfmSchedulesPage } from './wfm/wfm-schedules.js';
 import { WfmSetupPage } from './wfm/wfm-setup.js';
-import { WfmTimeOffPage } from './wfm/wfm-time-off.js';
-import { WfmAdherencePage } from './wfm/wfm-adherence.js';
+import { WfmAdherencePage, WfmTimeOffPage } from '@d-contact/agent-pages/wfm';
 import { WfmRtaPage } from './wfm/wfm-rta.js';
 import { createOutboundApi } from './outbound/api.js';
 import { OutboundPreviewPage } from './outbound/outbound-preview.js';
@@ -737,7 +736,9 @@ export function WfmSurface({
       tenantAlias={tenantAlias}
       appId={app}
     >
-      <Page key={identityKey} api={api} onSignIn={onSignIn} />
+      <TokensReady>
+        <Page key={identityKey} api={api} onSignIn={onSignIn} />
+      </TokensReady>
     </ConsoleShell>
   );
 }

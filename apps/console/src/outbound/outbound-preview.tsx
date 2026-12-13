@@ -23,7 +23,7 @@ import {
 } from '@d-contact/ui-react';
 import type { CustomerListItem, CustomersApi } from '../customers/api.js';
 import { useShellTokens } from '../shell/tokens.js';
-import { useLoad } from '../wfm/common.js';
+import { useLoad } from '@d-contact/agent-pages/wfm';
 import {
   OutboundApiError,
   type Campaign,

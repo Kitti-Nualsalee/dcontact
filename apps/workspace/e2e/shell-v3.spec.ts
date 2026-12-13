@@ -1400,3 +1400,44 @@ test('#1185 U5.3 v3: the team call evaluations open under the team button', asyn
   );
   await expect(page.getByRole('main')).toHaveCount(1);
 });
+
+test('#1185 U5.4–5.5 v3: leave requests and adherence open under the team button', async ({
+  page,
+}) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await mockTeamPages(page, [
+    ['wfm-time-off', 'navigation.apps.wfmTimeOff', '/?view=wfm-time-off'],
+    ['wfm-adherence', 'navigation.apps.wfmAdherence', '/?view=wfm-adherence'],
+  ]);
+  const asked: string[] = [];
+  await page.route('**/api/v1/wfm/**', (route) => {
+    const path = new URL(route.request().url()).pathname.replace('/api/v1/wfm', '');
+    asked.push(path);
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('/?authHarness=1&tenant=demo&view=supervisor#/team/live');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  const liveTeam = page.getByRole('heading', { name: th('supervisor:heading.title'), level: 1 });
+  await expect(liveTeam).toBeVisible();
+
+  await teamMenu(page)
+    .getByRole('link', { name: thRegExp('common:navigation.apps.wfmTimeOff') })
+    .click();
+  await expect(page).toHaveURL(/view=supervisor#\/team\/wfm-time-off$/);
+  await expect(
+    page.getByRole('heading', { name: th('wfm:timeOff.title'), level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByText(th('wfm:timeOff.emptyPending'))).toBeVisible();
+  await expect(liveTeam).toBeHidden();
+
+  await teamMenu(page)
+    .getByRole('link', { name: thRegExp('common:navigation.apps.wfmAdherence') })
+    .click();
+  await expect(page).toHaveURL(/view=supervisor#\/team\/wfm-adherence$/);
+  await expect(
+    page.getByRole('heading', { name: th('wfm:adherence.title'), level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByRole('main')).toHaveCount(1);
+  expect(asked.some((path) => path.startsWith('/time-off-requests'))).toBe(true);
+  expect(asked.some((path) => path.startsWith('/adherence'))).toBe(true);
+});

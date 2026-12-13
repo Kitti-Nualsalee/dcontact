@@ -20,7 +20,16 @@
     "./cases.css": "./dist/cases/cases.css",
     "./quality.css": "./dist/quality/quality.css",
     "./recordings.css": "./dist/recordings/team-recordings.css",
-    "./team-history.css": "./dist/team-history/team-history.css"
+    "./team-history.css": "./dist/team-history/team-history.css",
+    "./wfm": {
+      "types": "./dist/wfm/index.d.ts",
+      "default": "./dist/wfm/index.js"
+    },
+    "./wfm/model": {
+      "types": "./dist/wfm/public-model.d.ts",
+      "default": "./dist/wfm/public-model.js"
+    },
+    "./wfm.css": "./dist/wfm/wfm.css"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
