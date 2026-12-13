@@ -27,6 +27,7 @@ import {
   channelsFrom,
   isChatChannel,
   dispositionFrom,
+  recordedDispositionName,
   filterHref,
   formatTalk,
   periodFrom,
@@ -145,6 +146,10 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
       : value === 'FOLLOW_UP_REQUIRED'
         ? t('followUp')
         : (value ?? t('unavailable'));
+  const rowLabel = (row: {
+    disposition: string | null;
+    dispositionName?: { th: string; en: string } | null;
+  }) => recordedDispositionName(row, locale) ?? dispositionLabel(row.disposition);
   const groupLabel = (value: string | null) =>
     value === null ? t('summary.noDisposition') : dispositionLabel(value);
   const agentName = (agent: AgentRef) => agent.displayName ?? t('unknownAgent');
@@ -590,7 +595,7 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
                   <Cell>
                     {item.talkSeconds === null ? t('unavailable') : formatTalk(item.talkSeconds)}
                   </Cell>
-                  <Cell>{dispositionLabel(item.disposition)}</Cell>
+                  <Cell>{rowLabel(item)}</Cell>
                   <Cell>{format(item.recordedAt)}</Cell>
                   <Cell>
                     <Button
@@ -643,7 +648,7 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
             />
             <ChatResultPanel
               rows={[
-                { label: t('disposition'), value: dispositionLabel(detail.disposition) },
+                { label: t('disposition'), value: rowLabel(detail) },
                 ...(transcript
                   ? [
                       {
@@ -685,7 +690,7 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
             {t('agent')}: {agentName(detail.agent)} · {t('team')}:{' '}
             {detail.team.name ?? t('unavailable')}
           </p>
-          <p>{dispositionLabel(detail.disposition)}</p>
+          <p>{rowLabel(detail)}</p>
           <p>
             {t('talk')}:{' '}
             {detail.talkSeconds === null ? t('unavailable') : formatTalk(detail.talkSeconds)}
