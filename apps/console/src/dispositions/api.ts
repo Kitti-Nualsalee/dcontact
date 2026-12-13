@@ -85,6 +85,7 @@ export class DispositionsApiError extends Error {
     readonly code: string | undefined,
     readonly field?: string,
     readonly queues?: QueueRef[],
+    readonly sets?: QueueRef[],
   ) {
     super(code ?? `dispositions API failed with HTTP ${status}`);
     this.name = 'DispositionsApiError';
@@ -133,12 +134,13 @@ export function createDispositionsApi(input: {
     }
     if (!response.ok) {
       const payload = (await response.json().catch(() => undefined)) as
-        { code?: string; field?: string; queues?: QueueRef[] } | undefined;
+        { code?: string; field?: string; queues?: QueueRef[]; sets?: QueueRef[] } | undefined;
       throw new DispositionsApiError(
         response.status,
         payload?.code,
         payload?.field,
         payload?.queues,
+        payload?.sets,
       );
     }
     return (await response.json().catch(() => undefined)) as T;

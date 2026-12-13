@@ -181,6 +181,8 @@ export function createDispositionsMock(state: MockState) {
           (entry) =>
             entry.id !== except && entry.name.toLowerCase() === String(name).trim().toLowerCase(),
         );
+      const enabledIn = (items: string[]) =>
+        items.some((id) => state.dispositions.find((entry) => entry.id === id)?.enabled);
       const itemsOk = (items: unknown) =>
         Array.isArray(items) &&
         items.length > 0 &&
@@ -190,6 +192,8 @@ export function createDispositionsMock(state: MockState) {
         if (state.sets.length >= LIMITS.sets) return fail(422, { code: 'LIMIT_REACHED' });
         if (!itemsOk(input.items)) return fail(400, { code: 'VALIDATION_FAILED', field: 'items' });
         if (nameTaken(input.name)) return fail(409, { code: 'NAME_TAKEN', field: 'name' });
+        if (!enabledIn(input.items))
+          return fail(409, { code: 'SET_WOULD_BE_EMPTY', field: 'items' });
         const created = {
           id: nextId(),
           name: String(input.name),
@@ -215,6 +219,7 @@ export function createDispositionsMock(state: MockState) {
       if (input.expectedUpdatedAt !== set.updatedAt) return fail(409, { code: 'STALE' });
       if (!itemsOk(input.items)) return fail(400, { code: 'VALIDATION_FAILED', field: 'items' });
       if (nameTaken(input.name, set.id)) return fail(409, { code: 'NAME_TAKEN', field: 'name' });
+      if (!enabledIn(input.items)) return fail(409, { code: 'SET_WOULD_BE_EMPTY', field: 'items' });
       const blocked = state.queues.filter(
         (queue) =>
           queue.defaultDispositionId &&
@@ -257,6 +262,17 @@ export function createDispositionsMock(state: MockState) {
     if (!input.enabled && item.enabled) {
       const queues = defaultOf(item.id);
       if (queues.length) return fail(409, { code: 'DISPOSITION_IS_DEFAULT', queues });
+      const emptied = state.sets
+        .filter(
+          (set) =>
+            set.items.includes(item.id) &&
+            !set.items.some(
+              (id) =>
+                id !== item.id && state.dispositions.find((entry) => entry.id === id)?.enabled,
+            ),
+        )
+        .map((set) => ({ id: set.id, name: set.name }));
+      if (emptied.length) return fail(409, { code: 'SET_WOULD_BE_EMPTY', sets: emptied });
     }
     Object.assign(item, {
       nameTh: input.nameTh,

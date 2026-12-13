@@ -284,6 +284,7 @@ const API_ERRORS: ReadonlySet<string> = new Set([
   'DISPOSITION_IS_DEFAULT',
   'DEFAULT_SET',
   'SET_IN_USE',
+  'SET_WOULD_BE_EMPTY',
   'NETWORK',
 ]);
 
@@ -298,6 +299,7 @@ export type DispositionsErrorKey =
   | 'DISPOSITION_IS_DEFAULT'
   | 'DEFAULT_SET'
   | 'SET_IN_USE'
+  | 'SET_WOULD_BE_EMPTY'
   | 'NETWORK'
   | 'SIGNED_OUT'
   | 'UNAVAILABLE'
@@ -307,6 +309,8 @@ export interface DispositionsError {
   key: DispositionsErrorKey;
   field?: string;
   queues?: QueueRef[];
+  /** sets that would be left with no enabled disposition */
+  sets?: QueueRef[];
 }
 
 /** which message explains a failed call, the field it is about and the queues that block it */
@@ -315,6 +319,7 @@ export function dispositionsError(error: unknown): DispositionsError {
   const extra = {
     ...(error.field ? { field: error.field } : {}),
     ...(error.queues ? { queues: error.queues } : {}),
+    ...(error.sets ? { sets: error.sets } : {}),
   };
   if (error.status === 401) return { key: 'SIGNED_OUT' };
   if (error.code && API_ERRORS.has(error.code))

@@ -248,6 +248,25 @@ test.describe('English', () => {
     ).toBeVisible();
   });
 
+  test('disabling the only enabled disposition of a set names the set', async ({ page }) => {
+    const state = sampleState();
+    // no queue default blocks it, so the set check is what answers
+    state.queues[0]!.required = true;
+    state.queues[0]!.defaultDispositionId = null;
+    const mock = await open(page, state);
+    await page
+      .getByRole('button', {
+        name: en('dispositions:items.disableItem', { name: 'Customer assisted' }),
+      })
+      .click();
+    const alert = page.getByRole('alert').filter({
+      hasText: en('dispositions:errors.SET_WOULD_BE_EMPTY'),
+    });
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText('Sales results');
+    expect(mock.state.dispositions.find((item) => item.id === IDS.resolved)!.enabled).toBe(true);
+  });
+
   test('a set that queues use cannot be deleted, and a set nobody uses can', async ({ page }) => {
     const mock = await open(page);
     await page.getByRole('tab', { name: en('dispositions:tabs.sets') }).click();

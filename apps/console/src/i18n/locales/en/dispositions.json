@@ -175,6 +175,7 @@
     "NETWORK": "Cannot connect. Check the connection and try again.",
     "SIGNED_OUT": "Your session ended. Sign in again.",
     "UNAVAILABLE": "This page is not turned on in your system.",
-    "UNKNOWN": "Something went wrong. Try again."
+    "UNKNOWN": "Something went wrong. Try again.",
+    "SET_WOULD_BE_EMPTY": "This cannot be done because the sets below would be left with no enabled disposition. Add another enabled disposition to those sets first."
   }
 }

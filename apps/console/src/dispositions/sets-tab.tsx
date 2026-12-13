@@ -278,7 +278,12 @@ function SetEditor({
   useUnsavedGuard(dirty);
   useEffect(() => headingRef.current?.focus(), []);
   useEffect(() => {
-    if (failed > 0 && !focusFirstInvalid(rootRef.current)) alertRef.current?.focus();
+    if (failed === 0) return;
+    // a set with no enabled disposition is fixed by choosing items: land on the control that adds them
+    const addButton = document.querySelector<HTMLElement>('#dp-add-select button');
+    if (failure?.key === 'SET_WOULD_BE_EMPTY' && addButton) addButton.focus();
+    else if (!focusFirstInvalid(rootRef.current)) alertRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [failed]);
 
   const choices = availableToAdd(data.dispositions, items);

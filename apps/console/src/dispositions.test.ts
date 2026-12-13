@@ -221,3 +221,20 @@ test('the client sends the revision it read and reads the error body', async () 
   assert.equal(calls[1]!.url, 'https://api.example/api/v1/dispositions/queues/q1');
   assert.equal(JSON.parse(String(calls[1]!.init.body)).expectedUpdatedAt, null);
 });
+
+test('dispositionsError keeps the sets that would be left without an enabled disposition', () => {
+  const sets = [{ id: 's1', name: 'Standard' }];
+  assert.deepEqual(
+    dispositionsError(
+      new DispositionsApiError(409, 'SET_WOULD_BE_EMPTY', undefined, undefined, sets),
+    ),
+    { key: 'SET_WOULD_BE_EMPTY', sets },
+  );
+  assert.deepEqual(
+    dispositionsError(new DispositionsApiError(409, 'SET_WOULD_BE_EMPTY', 'items')),
+    {
+      key: 'SET_WOULD_BE_EMPTY',
+      field: 'items',
+    },
+  );
+});

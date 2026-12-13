@@ -121,6 +121,7 @@ export function DispositionsTab({
         <section role="alert" className="dp-alert dp-alert-block">
           <p>{tx(`errors.${conflict.failure.key}`, { name: conflict.name })}</p>
           {conflict.failure.queues?.length ? <QueueList queues={conflict.failure.queues} /> : null}
+          {conflict.failure.sets?.length ? <QueueList queues={conflict.failure.sets} /> : null}
         </section>
       ) : null}
 
@@ -431,6 +432,7 @@ function DispositionDialog({
           </p>
         ) : null}
         {failure?.queues?.length ? <QueueList queues={failure.queues as QueueRef[]} /> : null}
+        {failure?.sets?.length ? <QueueList queues={failure.sets} /> : null}
       </div>
     </Dialog>
   );
