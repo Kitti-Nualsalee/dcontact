@@ -345,6 +345,13 @@ test("flows switched off: a chat left in a flow goes to the entry point's own qu
   assert.equal(run.status, 'FAILED');
   assert.equal(run.wakeAt, null);
   assert.equal((released.metadata as { flow: { failed: string } }).flow.failed, 'FLOWS_OFF');
+  // the results show where it stood and why
+  const summary = await f.authoring.runSummary(f.admin, f.flowId, {});
+  assert.deepEqual(summary.stoppedAt, [{ nodeId: 'ask', outcome: 'FAILED', runs: 1 }]);
+  assert.ok(summary.steps.some((step) => step.nodeId === 'ask'));
+  const [item] = (await f.authoring.runs(f.admin, f.flowId, {})).items;
+  assert.equal(item!.failureReason, 'FLOWS_OFF');
+  assert.equal(item!.nodeId, 'ask');
 });
 
 test('a run keeps the version it started with when a new one is published', async () => {
@@ -460,6 +467,12 @@ test('run results: the summary counts outcomes and exits per step; only an Admin
   assert.equal(forSupervisor.trace.length, forAdmin.trace.length);
   assert.ok(forSupervisor.trace.every((entry) => entry.value === undefined));
   assert.equal(forSupervisor.valuesHidden, true);
+  // a field the trace gains later does not reach a Supervisor until it is allowed
+  await owner.$executeRaw`
+    UPDATE flow_runs SET state = jsonb_set(state, '{trace,0,botText}', '"said something"')
+    WHERE tenant_id = ${f.tenantId}::uuid AND id = ${handed.id}::uuid`;
+  const later = await f.authoring.run(supervisor, f.flowId, handed.id);
+  assert.ok(later.trace.every((entry) => !('botText' in entry)));
   // a Supervisor reads the summary too
   assert.equal((await f.authoring.runSummary(supervisor, f.flowId, { days: '1' })).total, 2);
 
@@ -469,8 +482,33 @@ test('run results: the summary counts outcomes and exits per step; only an Admin
   await assert.rejects(f.authoring.runs(f.admin, f.flowId, { outcome: 'LOST' }), {
     code: 'VALIDATION_FAILED',
   });
+  // keyset pages: after the newest run comes the older one
+  const next = await f.authoring.runs(f.admin, f.flowId, {
+    cursor: `${page.items[0]!.startedAt}_${page.items[0]!.id}`,
+  });
+  assert.deepEqual(
+    next.items.map((item) => item.id),
+    [handed.id],
+  );
+  for (const cursor of ['nope', '+010000-01-01T00:00:00.000Z_x', `2026-12-13_${handed.id}_x`])
+    await assert.rejects(f.authoring.runs(f.admin, f.flowId, { cursor }), {
+      code: 'VALIDATION_FAILED',
+    });
+  assert.equal(
+    (await f.authoring.runs(f.admin, f.flowId, { outcome: 'IN_PROGRESS' })).items.length,
+    0,
+  );
+  const live = (await f.authoring.detail(f.admin, f.flowId)).versions[0]!;
+  assert.equal((await f.authoring.runSummary(f.admin, f.flowId, { versionId: live.id })).total, 2);
+  const agent = await user(f.tenantId, null, 'AGENT');
+  await assert.rejects(f.authoring.runs(agent, f.flowId, {}), { code: 'FORBIDDEN' });
   // another tenant does not find the flow or the run
   const b = await fixture({ open: true });
+  const otherVersion = (await b.authoring.detail(b.admin, b.flowId)).versions[0]!;
+  await assert.rejects(f.authoring.runs(f.admin, f.flowId, { versionId: otherVersion.id }), {
+    code: 'NOT_FOUND',
+  });
+  await assert.rejects(f.authoring.runs(b.admin, f.flowId, {}), { code: 'NOT_FOUND' });
   await assert.rejects(f.authoring.run(b.admin, f.flowId, handed.id), { code: 'NOT_FOUND' });
   await assert.rejects(f.authoring.runSummary(b.admin, f.flowId, {}), { code: 'NOT_FOUND' });
 });

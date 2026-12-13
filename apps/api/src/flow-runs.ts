@@ -2,7 +2,8 @@
  * #1201 round 2: what a flow did with real work (ADR-042 §5.11, §5.12), read from `flow_runs`.
  *
  * - Runs are kept 30 days after they end, so the summary reaches back at most 30 days.
- * - Counts per step come from each run's trace (the last 200 entries of a run); a step counts a run once.
+ * - Counts per step come from each run's trace (the last 200 entries of a run); every count is of runs,
+ *   so a run that loops through a step counts once for it and once for each port it took.
  * - Values in the trace are already masked when the variable is sensitive. Only an Admin gets values back;
  *   a Supervisor sees the path without what the customer typed.
  */
@@ -27,7 +28,11 @@ export interface FlowRunSummaryView {
   inProgress: number;
   outcomes: Record<FlowRunOutcomeKind, number>;
   /** runs that passed each step, and how many left it by each port */
-  steps: { nodeId: string; runs: number; ports: Record<string, number> }[];
+  /**
+   * runs that passed each step, how many left it by each port, and how many failed in it (a failing step
+   * may leave no port: the flow went on to its fallback)
+   */
+  steps: { nodeId: string; runs: number; ports: Record<string, number>; failures: number }[];
   /** where runs stopped: the step a customer left at, or the step that failed */
   stoppedAt: { nodeId: string; outcome: 'ABANDONED' | 'FAILED'; runs: number }[];
 }
@@ -78,12 +83,15 @@ function parseOutcome(value: unknown): FlowRunOutcomeKind | 'IN_PROGRESS' | null
   throw new FlowError('VALIDATION_FAILED', { field: 'outcome' });
 }
 
+const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
 /** `<created_at ISO>_<id>` of the last row of the previous page */
 function parseCursor(value: unknown): { at: string; id: string } | null {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string') throw new FlowError('VALIDATION_FAILED', { field: 'cursor' });
-  const [at, id] = value.split('_');
-  if (!at || !id || Number.isNaN(Date.parse(at)))
+  const parts = value.split('_');
+  const [at, id] = parts;
+  if (parts.length !== 2 || !at || !id || !CURSOR_TIME.test(at))
     throw new FlowError('VALIDATION_FAILED', { field: 'cursor' });
   return { at: new Date(at).toISOString(), id: parseOptionalUuid(id, 'cursor')! };
 }
@@ -142,15 +150,22 @@ export async function runSummary(
       count(*) FILTER (WHERE outcome = 'FAILED')::int AS failed
     FROM flow_runs WHERE ${scope}`);
 
-  const visits = await tx.$queryRaw<{ node_id: string; runs: number }[]>(Prisma.sql`
-    SELECT entry->>'nodeId' AS node_id, count(DISTINCT r.id)::int AS runs
-    FROM flow_runs r CROSS JOIN LATERAL jsonb_array_elements(r.state->'trace') AS entry
-    WHERE ${scope} AND entry->>'type' <> 'EVENT'
-    GROUP BY 1`);
-  const exits = await tx.$queryRaw<{ node_id: string; port: string; taken: number }[]>(Prisma.sql`
-    SELECT entry->>'nodeId' AS node_id, entry->>'port' AS port, count(*)::int AS taken
-    FROM flow_runs r CROSS JOIN LATERAL jsonb_array_elements(r.state->'trace') AS entry
-    WHERE ${scope} AND entry->>'port' IS NOT NULL
+  // a summary over a busy month reads many traces: give up rather than hold the connection
+  await tx.$executeRaw(Prisma.sql`SET LOCAL statement_timeout = '15s'`);
+  // one pass over the traces: '' marks a visit, '!failed' a failure, anything else is a port id
+  const marks = await tx.$queryRaw<{ node_id: string; mark: string; runs: number }[]>(Prisma.sql`
+    SELECT e.node_id, e.mark, count(DISTINCT e.id)::int AS runs
+    FROM (
+      SELECT r.id, entry->>'nodeId' AS node_id, m.mark
+      FROM flow_runs r
+      CROSS JOIN LATERAL jsonb_array_elements(r.state->'trace') AS entry
+      CROSS JOIN LATERAL (VALUES
+        (CASE WHEN entry->>'type' <> 'EVENT' THEN '' END),
+        (entry->>'port'),
+        (CASE WHEN entry->>'type' = 'EVENT' AND entry->>'note' LIKE 'failed:%' THEN '!failed' END)
+      ) AS m(mark)
+      WHERE ${scope} AND m.mark IS NOT NULL
+    ) e
     GROUP BY 1, 2`);
   const stopped = await tx.$queryRaw<
     { node_id: string; outcome: 'ABANDONED' | 'FAILED'; runs: number }[]
@@ -163,14 +178,21 @@ export async function runSummary(
     ORDER BY runs DESC, node_id
     LIMIT 50`);
 
-  const steps = new Map<string, { nodeId: string; runs: number; ports: Record<string, number> }>();
-  for (const row of visits)
-    steps.set(row.node_id, { nodeId: row.node_id, runs: row.runs, ports: {} });
-  for (const row of exits) {
-    const step = steps.get(row.node_id) ?? { nodeId: row.node_id, runs: 0, ports: {} };
-    step.ports[row.port] = row.taken;
-    steps.set(row.node_id, step);
+  type Step = FlowRunSummaryView['steps'][number];
+  const steps = new Map<string, Step>();
+  const stepOf = (nodeId: string) => {
+    const step = steps.get(nodeId) ?? { nodeId, runs: 0, ports: {}, failures: 0 };
+    steps.set(nodeId, step);
+    return step;
+  };
+  for (const row of marks) {
+    const step = stepOf(row.node_id);
+    if (row.mark === '') step.runs = row.runs;
+    else if (row.mark === '!failed') step.failures = row.runs;
+    else step.ports[row.mark] = row.runs;
   }
+  // a run the host released (flows switched off) failed where it stood, with no trace entry for it
+  for (const row of stopped) if (row.outcome === 'FAILED') stepOf(row.node_id);
   const c = counts ?? { total: 0, in_progress: 0, queued: 0, ended: 0, abandoned: 0, failed: 0 };
   return {
     days,
@@ -196,13 +218,14 @@ interface RunRow {
   entry_id: string;
   status: string;
   outcome: FlowRunOutcomeKind | null;
-  state: FlowRunState;
+  /** only the parts of the run state the query selected */
+  state: Partial<Pick<FlowRunState, 'outcome' | 'nodeId' | 'trace' | 'traceDropped'>>;
   created_at: Date;
   ended_at: Date | null;
 }
 
 function itemView(row: RunRow): FlowRunItemView {
-  const outcome = row.state.outcome;
+  const outcome = row.state.outcome ?? null;
   return {
     id: row.id,
     versionId: row.flow_version_id,
@@ -219,7 +242,11 @@ function itemView(row: RunRow): FlowRunItemView {
 }
 
 const ROW_COLUMNS = Prisma.sql`r.id, r.flow_version_id, v.version, r.entry_kind, r.entry_id, r.status,
-  r.outcome, r.state, r.created_at, r.ended_at`;
+  r.outcome, r.created_at, r.ended_at`;
+/** what a list row needs of the run state; variables and the trace stay in the database */
+const LIST_STATE = Prisma.sql`jsonb_build_object('outcome', r.state->'outcome', 'nodeId', r.state->'nodeId')`;
+const DETAIL_STATE = Prisma.sql`jsonb_build_object('outcome', r.state->'outcome', 'nodeId', r.state->'nodeId',
+  'trace', r.state->'trace', 'traceDropped', r.state->'traceDropped')`;
 
 export async function runList(
   tx: Tx,
@@ -248,7 +275,7 @@ export async function runList(
       : Prisma.empty,
   ];
   const rows = await tx.$queryRaw<RunRow[]>(Prisma.sql`
-    SELECT ${ROW_COLUMNS}
+    SELECT ${ROW_COLUMNS}, ${LIST_STATE} AS state
     FROM flow_runs r
     JOIN flow_versions v ON v.tenant_id = r.tenant_id AND v.id = r.flow_version_id
     WHERE r.tenant_id = ${tenantId}::uuid AND r.flow_id = ${flowId}::uuid
@@ -265,10 +292,15 @@ export async function runList(
   };
 }
 
-function hideValue(entry: FlowTraceEntry): FlowTraceEntry {
-  if (entry.value === undefined) return entry;
-  const { value: _value, ...rest } = entry;
-  return rest;
+/** For a Supervisor: the path only, field by field, so a field added to the trace later stays out. */
+function pathOnly(entry: FlowTraceEntry): FlowTraceEntry {
+  return {
+    at: entry.at,
+    nodeId: entry.nodeId,
+    type: entry.type,
+    ...(entry.port !== undefined ? { port: entry.port } : {}),
+    ...(entry.note !== undefined ? { note: entry.note } : {}),
+  };
 }
 
 export async function runDetail(
@@ -281,7 +313,7 @@ export async function runDetail(
   const flowId = flowUuid(flowValue);
   const runId = flowUuid(runValue, 'runId');
   const [row] = await tx.$queryRaw<RunRow[]>(Prisma.sql`
-    SELECT ${ROW_COLUMNS}
+    SELECT ${ROW_COLUMNS}, ${DETAIL_STATE} AS state
     FROM flow_runs r
     JOIN flow_versions v ON v.tenant_id = r.tenant_id AND v.id = r.flow_version_id
     WHERE r.tenant_id = ${tenantId}::uuid AND r.flow_id = ${flowId}::uuid AND r.id = ${runId}::uuid`);
@@ -289,7 +321,7 @@ export async function runDetail(
   const trace = (row.state.trace ?? []) as FlowTraceEntry[];
   return {
     ...itemView(row),
-    trace: showValues ? trace : trace.map(hideValue),
+    trace: showValues ? trace : trace.map(pathOnly),
     traceDropped: row.state.traceDropped ?? 0,
     valuesHidden: !showValues && trace.some((entry) => entry.value !== undefined),
   };
