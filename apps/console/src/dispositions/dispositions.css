@@ -1,0 +1,333 @@
+/* AM3 Dispositions page in the Console — tokens only (`var(--dc-*)`), classes start with `dp-` */
+.dp-root {
+  padding: var(--dc-space-8);
+  color: var(--dc-text-primary);
+  font-size: var(--dc-text-base);
+}
+
+.dp-root h1,
+.dp-root h2,
+.dp-root h3,
+.dp-root p,
+.dp-root ul {
+  margin: 0;
+}
+
+.dp-root ul {
+  padding: 0;
+  list-style: none;
+}
+
+/* a dialog is drawn outside `.dp-root`, so what it shows resets itself */
+.dp-form p,
+.dp-lines {
+  margin: 0;
+}
+
+.dp-lines {
+  padding: 0;
+  list-style: none;
+}
+
+.dp-root h1 {
+  font-size: var(--dc-text-xl);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.dp-root h2 {
+  font-size: var(--dc-text-lg);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.dp-root h3 {
+  font-size: var(--dc-text-base);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.dp-root h1:focus-visible,
+.dp-root h2:focus-visible,
+.dp-error:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+  border-radius: var(--dc-radius-sm);
+}
+
+.dp-head {
+  display: grid;
+  gap: var(--dc-space-3);
+  margin-block-end: var(--dc-space-6);
+  max-inline-size: 60rem;
+}
+
+.dp-muted {
+  color: var(--dc-text-muted);
+  font-size: var(--dc-text-sm);
+}
+
+.dp-strong {
+  font-weight: var(--dc-weight-semibold);
+}
+
+.dp-wrap {
+  overflow-wrap: anywhere;
+}
+
+/* a long name wraps inside its own column instead of squeezing the others */
+.dp-name {
+  display: inline-block;
+  max-inline-size: 18rem;
+  overflow-wrap: anywhere;
+}
+
+.dp-nowrap {
+  white-space: nowrap;
+}
+
+.dp-block {
+  display: block;
+}
+
+.dp-stack {
+  display: grid;
+  gap: var(--dc-space-1);
+}
+
+.dp-root .dp-note {
+  margin-block-end: var(--dc-space-5);
+  padding: var(--dc-space-4) var(--dc-space-5);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-sunken);
+  color: var(--dc-text-secondary);
+}
+
+.dp-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-4);
+  margin-block-end: var(--dc-space-5);
+  color: var(--dc-critical-fg);
+}
+
+.dp-error {
+  color: var(--dc-critical-fg);
+  font-size: var(--dc-text-sm);
+}
+
+.dp-notice {
+  min-block-size: var(--dc-space-7);
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.dp-panel {
+  padding-block: var(--dc-space-6);
+}
+
+.dp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dc-space-5);
+  margin-block-end: var(--dc-space-5);
+}
+
+.dp-toolbar > .dp-muted {
+  flex: 1 1 20rem;
+}
+
+.dp-item-tools {
+  display: grid;
+  gap: var(--dc-space-3);
+  margin-block-end: var(--dc-space-5);
+}
+
+.dp-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-3);
+}
+
+.dp-empty {
+  display: grid;
+  gap: var(--dc-space-2);
+  padding: var(--dc-space-8) var(--dc-space-6);
+  border: 1px dashed var(--dc-border-default);
+  border-radius: var(--dc-radius-lg);
+  text-align: center;
+}
+
+.dp-scroll {
+  overflow-x: auto;
+}
+
+/* keep the existing list while reloading so the page does not jump */
+.dp-scroll[data-stale] {
+  opacity: 0.6;
+}
+
+.dp-row-actions {
+  display: flex;
+  gap: var(--dc-space-2);
+  white-space: nowrap;
+}
+
+.dp-skeleton {
+  display: grid;
+  gap: var(--dc-space-2);
+  margin-block-end: var(--dc-space-4);
+}
+
+.dp-skeleton-tabs,
+.dp-skeleton-bar {
+  display: block;
+  border-radius: var(--dc-radius-sm);
+  background: var(--dc-surface-sunken);
+}
+
+.dp-skeleton-tabs {
+  inline-size: 14rem;
+  block-size: var(--dc-control-md);
+  margin-block-end: var(--dc-space-6);
+}
+
+.dp-skeleton-bar {
+  block-size: var(--dc-control-md);
+  margin-block-end: var(--dc-space-3);
+}
+
+.dp-skeleton-row {
+  display: block;
+  block-size: var(--dc-row-table);
+  border-radius: var(--dc-radius-sm);
+  background: var(--dc-surface-sunken);
+}
+
+.dp-alert-block {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--dc-space-2);
+}
+
+.dp-code {
+  font-family: var(--dc-font-mono, monospace);
+  font-size: var(--dc-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.dp-foot {
+  margin-block-start: var(--dc-space-4);
+}
+
+.dp-switch-row {
+  display: grid;
+  gap: var(--dc-space-2);
+}
+
+.dp-form-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--dc-space-5);
+  align-items: start;
+}
+
+.dp-form {
+  display: grid;
+  gap: var(--dc-space-5);
+}
+
+.dp-form .dp-note {
+  padding: var(--dc-space-4) var(--dc-space-5);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-sunken);
+  color: var(--dc-text-secondary);
+}
+
+.dp-form .dp-error:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+  border-radius: var(--dc-radius-sm);
+}
+
+/* ───────────── set editor ───────────── */
+.dp-editor {
+  display: grid;
+  gap: var(--dc-space-5);
+  max-inline-size: 60rem;
+}
+
+.dp-editor-head {
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-3);
+}
+
+.dp-card {
+  display: grid;
+  gap: var(--dc-space-5);
+  padding: var(--dc-space-6);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-lg);
+  background: var(--dc-surface-raised);
+}
+
+.dp-items {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dp-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-3);
+  padding-block: var(--dc-space-3);
+  border-block-start: 1px solid var(--dc-border-subtle);
+}
+
+.dp-item-pos {
+  min-inline-size: var(--dc-space-6);
+  color: var(--dc-text-muted);
+  font-size: var(--dc-text-sm);
+}
+
+.dp-item-name {
+  flex: 1 1 14rem;
+}
+
+.dp-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--dc-space-4);
+}
+
+.dp-add-row > :first-child {
+  flex: 1 1 18rem;
+}
+
+.dp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-3);
+}
+
+.dp-danger {
+  padding-block-start: var(--dc-space-5);
+  border-block-start: 1px solid var(--dc-border-subtle);
+}
+
+@media (max-width: 760px) {
+  .dp-root {
+    padding: var(--dc-space-4);
+  }
+
+  .dp-form-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
