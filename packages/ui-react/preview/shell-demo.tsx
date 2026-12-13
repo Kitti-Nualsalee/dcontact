@@ -7,6 +7,7 @@ import {
   AppLauncher,
   AppShell,
   LanguageSwitch,
+  LiveCallStrip,
   Rail,
   RailLink,
   SubNav,
@@ -96,6 +97,11 @@ const demoUser = shellUserFromClaims(
   'demo',
 );
 
+function recordStripAction() {
+  const w = window as unknown as { __stripActions?: number };
+  w.__stripActions = (w.__stripActions ?? 0) + 1;
+}
+
 function recordSignOut() {
   const w = window as unknown as { __signOuts?: number };
   w.__signOuts = (w.__signOuts ?? 0) + 1;
@@ -119,9 +125,29 @@ export function ShellDemo() {
   const language = i18n.language === 'en' ? 'en' : 'th';
   // `?signout=confirm` = simulates Workspace during a call (asks for confirmation before leaving)
   const confirmSignOut = new URL(window.location.href).searchParams.get('signout') === 'confirm';
+  // #1184: `?strip=live` = a call is live while this page is open; `?strip=info` = a new version is out (ADR-026 item 5)
+  const strip = new URL(window.location.href).searchParams.get('strip');
+  const liveStrip =
+    strip === 'live' ? (
+      <LiveCallStrip
+        title={t('shellDemo.strip.liveTitle')}
+        detail={t('shellDemo.strip.liveDetail')}
+        actionLabel={t('shellDemo.strip.liveAction')}
+        onAction={recordStripAction}
+      />
+    ) : strip === 'info' ? (
+      <LiveCallStrip
+        tone="info"
+        title={t('shellDemo.strip.infoTitle')}
+        detail={t('shellDemo.strip.infoDetail')}
+        actionLabel={t('shellDemo.strip.infoAction')}
+        onAction={recordStripAction}
+      />
+    ) : undefined;
 
   return (
     <AppShell
+      banner={liveStrip}
       rail={
         <Rail
           pinnedApps={pinnedApps}

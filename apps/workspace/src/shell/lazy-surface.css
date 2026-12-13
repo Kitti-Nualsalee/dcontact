@@ -10,6 +10,44 @@
   padding: 0;
 }
 
+/* the page's shape while its code loads: no motion, the rows just sit there (prefers-reduced-motion safe) */
+.aw-lazy-surface-skeleton {
+  display: grid;
+  gap: var(--dc-space-3);
+  max-width: 64rem;
+}
+
+.aw-lazy-surface-skeleton-title,
+.aw-lazy-surface-skeleton-row {
+  display: block;
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-sunken);
+}
+
+.aw-lazy-surface-skeleton-title {
+  inline-size: 40%;
+  block-size: 1.75rem;
+  margin-block-end: var(--dc-space-2);
+}
+
+.aw-lazy-surface-skeleton-row {
+  block-size: 3.5rem;
+}
+
+/* the chat and phone pages keep their own page padding (#1184 ui-review): the skeleton stands where their content will */
+.internal-chat-surface > .aw-lazy-surface-skeleton,
+.phone-surface > .aw-lazy-surface-skeleton {
+  padding: var(--dc-space-5);
+}
+
+/* forced colors drop the background: a border keeps the shape visible (#968) */
+@media (forced-colors: active) {
+  .aw-lazy-surface-skeleton-title,
+  .aw-lazy-surface-skeleton-row {
+    border: 1px solid transparent;
+  }
+}
+
 .aw-lazy-surface-failed {
   display: grid;
   gap: var(--dc-space-3);

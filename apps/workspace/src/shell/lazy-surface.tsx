@@ -74,9 +74,18 @@ export function LazySurface<P extends object>({
       ),
     [load],
   );
+  // a skeleton of a page: a title and a few rows, so the content area does not jump when the page arrives
   const loading = (
-    <div className="aw-lazy-surface" role="status" aria-busy="true">
-      {t('shellV3.page.loading')}
+    <div
+      className="aw-lazy-surface aw-lazy-surface-skeleton"
+      role="status"
+      aria-busy="true"
+      aria-label={t('shellV3.page.loading')}
+    >
+      <span className="aw-lazy-surface-skeleton-title" aria-hidden="true" />
+      {[0, 1, 2].map((row) => (
+        <span key={row} className="aw-lazy-surface-skeleton-row" aria-hidden="true" />
+      ))}
     </div>
   );
   return (

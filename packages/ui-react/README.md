@@ -86,6 +86,8 @@ pnpm --filter @d-contact/ui-react test:e2e   # axe TH/EN + keyboard ของท
 - `tone="live"` (ค่าเริ่มต้น): มีงานสดอยู่ระหว่างผู้ใช้เปิดหน้าอื่น พร้อมปุ่มกลับไปที่งาน
 - `tone="info"`: แจ้งสถานะใหม่ที่ไม่เร่งด่วน เช่น มีเวอร์ชันใหม่ ไม่มี icon และประกาศด้วย `role="status"`
 
+ดูตัวอย่างในหน้า preview: `pnpm --filter @d-contact/ui-react dev` แล้วเปิด `/?view=shell&strip=live` หรือ `&strip=info`
+
 ## Shell บนจอแคบ (#861)
 
 ที่ viewport ไม่เกิน 768px `AppShell` เก็บ rail และ SubNav ไว้ในเมนูนำทางแบบ nonmodal

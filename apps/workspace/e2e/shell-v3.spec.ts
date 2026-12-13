@@ -1130,6 +1130,15 @@ test('#1184 U4.4 v3: my quality scores open inside the Workspace during a shift'
       },
     }),
   );
+  // hold the page's code so the skeleton (role status, named by its label) is on screen until it arrives
+  let releaseChunk: () => void = () => undefined;
+  const chunkHeld = new Promise<void>((resolve) => {
+    releaseChunk = resolve;
+  });
+  await page.route('**/shift-pages/my-quality-page*', async (route) => {
+    await chunkHeld;
+    await route.continue();
+  });
   await page.goto('/?authHarness=1&tenant=demo');
   await page.getByRole('button', { name: 'Sign in fixture', exact: true }).click();
   const liveWork = page.getByRole('heading', { name: 'Agent Workspace', exact: true });
@@ -1139,6 +1148,10 @@ test('#1184 U4.4 v3: my quality scores open inside the Workspace during a shift'
     .getByRole('link', { name: thRegExp('common:navigation.apps.myQuality') })
     .click();
   await expect(page).toHaveURL(/#\/work\/my-quality$/);
+  await expect(
+    page.getByRole('status', { name: th('workspace:shellV3.page.loading') }),
+  ).toBeVisible();
+  releaseChunk();
   await expect(
     page.getByRole('heading', { name: th('quality:mine.title'), level: 1 }),
   ).toBeVisible();
