@@ -122,10 +122,13 @@ test('a window needs both times, and two windows of one day must not share a min
     { key: 'g', open: '12:00', close: '00:00' },
   ];
   draft.days[4] = [{ key: 'h', open: '00:00', close: '00:00' }];
+  // any other window that opens and closes at the same minute is refused, as at the API
+  draft.days[5] = [{ key: 'i', open: '09:00', close: '09:00' }];
   assert.deepEqual(scheduleProblems(draft).windows, {
     b: 'overlap',
     c: 'timeRequired',
     e: 'overlap',
+    i: 'sameTime',
   });
 });
 
@@ -325,6 +328,27 @@ test('the next closure is the nearest one that has not ended, yearly ones includ
   assert.deepEqual(pick(nextClosure(list, '2027-01-01')), ['newyear', '2027-01-01']);
   assert.deepEqual(pick(nextClosure(list, '2027-01-02')), ['labour', '2027-05-01']);
   assert.equal(nextClosure([list[0]!], '2026-12-14'), undefined);
+
+  // 29 February only exists in a leap year: a yearly closure on that day alone waits for one,
+  // and one that runs on into March starts on 1 March in other years, as the flow reads it
+  const leap = closure({
+    id: 'leap',
+    name: 'Leap',
+    startDate: '2024-02-29',
+    endDate: '2024-02-29',
+    recursYearly: true,
+  });
+  const into = closure({
+    id: 'into',
+    name: 'Into March',
+    startDate: '2024-02-29',
+    endDate: '2024-03-02',
+    recursYearly: true,
+  });
+  // from March 2026 the next 29 February is too far to count as next
+  assert.equal(nextClosure([leap], '2026-03-10'), undefined);
+  assert.deepEqual(pick(nextClosure([leap], '2027-12-10')), ['leap', '2028-02-29']);
+  assert.deepEqual(pick(nextClosure([into], '2027-01-10')), ['into', '2027-03-01']);
 });
 const pick = (found: ReturnType<typeof nextClosure>) => [found?.closure.id, found?.date];
 

@@ -36,7 +36,9 @@ CREATE TABLE business_closures (
   CONSTRAINT business_closures_times_check CHECK (
     (start_time IS NULL AND end_time IS NULL)
     OR (
-      start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+      -- both times or neither: a NULL on one side would otherwise let the check pass
+      start_time IS NOT NULL AND end_time IS NOT NULL
+      AND start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
       AND end_time ~ '^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$'
       AND (end_date > start_date OR end_time > start_time)))
 );

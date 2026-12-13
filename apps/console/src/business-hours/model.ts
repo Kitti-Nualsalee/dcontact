@@ -98,7 +98,7 @@ export function scheduleInput(draft: ScheduleDraft): ScheduleInput {
 export const sameSchedule = (a: ScheduleDraft, b: ScheduleDraft) =>
   JSON.stringify(scheduleInput(a)) === JSON.stringify(scheduleInput(b));
 
-export type WindowProblem = 'timeRequired' | 'overlap';
+export type WindowProblem = 'timeRequired' | 'sameTime' | 'overlap';
 
 export interface ScheduleProblems {
   name?: 'nameRequired';
@@ -121,8 +121,12 @@ export function scheduleProblems(draft: ScheduleDraft): ScheduleProblems {
     const windows = draft.days[day] ?? [];
     const complete: WindowDraft[] = [];
     for (const window of windows) {
-      if (TIME.test(window.open) && TIME.test(window.close)) complete.push(window);
-      else problems.windows[window.key] = 'timeRequired';
+      if (!TIME.test(window.open) || !TIME.test(window.close))
+        problems.windows[window.key] = 'timeRequired';
+      // 00:00–00:00 is the whole day (the closing 00:00 is sent as 24:00); any other equal pair is refused
+      else if (window.open === window.close && window.open !== MIDNIGHT)
+        problems.windows[window.key] = 'sameTime';
+      else complete.push(window);
     }
     // two windows of the same day that share a minute are almost always a typing mistake
     const sorted = [...complete].sort((a, b) => span(a)[0] - span(b)[0]);
@@ -398,14 +402,15 @@ export function nextClosure(
       // one that has started and not ended yet counts as today
       if (closure.endDate >= today) date = closure.startDate < today ? today : closure.startDate;
     } else {
-      const length =
-        (Date.parse(`${closure.endDate}T00:00:00Z`) -
-          Date.parse(`${closure.startDate}T00:00:00Z`)) /
-        86_400_000;
+      // read by month and day, as the flow reads it: 29 February only exists in a leap year
+      const from = closure.startDate.slice(5);
+      const to = closure.endDate.slice(5);
       for (const candidate of [year - 1, year, year + 1]) {
-        const start = shiftToYear(closure.startDate, candidate);
-        const end = addDays(start, length);
-        if (end < today) continue;
+        let start = `${candidate}-${from}`;
+        if (!isDate(start)) start = `${candidate}-03-01`;
+        let end = `${to < from ? candidate + 1 : candidate}-${to}`;
+        if (!isDate(end)) end = shiftToYear(end, Number(end.slice(0, 4)));
+        if (end < today || end < start) continue;
         date = start < today ? today : start;
         break;
       }
@@ -413,6 +418,11 @@ export function nextClosure(
     if (date !== undefined && (!best || date < best.date)) best = { closure, date };
   }
   return best;
+}
+
+function isDate(value: string): boolean {
+  const [y, m, d] = value.split('-').map(Number);
+  return new Date(Date.UTC(y!, m! - 1, d!)).getUTCDate() === d;
 }
 
 function shiftToYear(date: string, year: number): string {

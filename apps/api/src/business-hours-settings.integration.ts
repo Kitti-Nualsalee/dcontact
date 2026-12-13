@@ -335,6 +335,22 @@ test('what is in use cannot be deleted; deleting and unlinking are audited', asy
   });
   await flows.publish(f.admin, flow.id, {});
 
+  // changing the closures changes what the published flow answers: its own history shows it,
+  // under the same correlation id as the closure set's audit
+  const current = (await hours.list(f.admin)).closureSets[0]!;
+  await hours.saveClosureSet(f.admin, set.id, {
+    name: 'Holidays',
+    closures: [{ name: 'Stock count', startDate: '2026-12-24', endDate: '2026-12-24' }],
+    expectedUpdatedAt: current.updatedAt,
+  });
+  const setAudit = await owner.businessHoursAuditEvent.findFirstOrThrow({
+    where: { tenantId: f.tenantId, action: 'CLOSURE_SET_UPDATED' },
+  });
+  const flowAudit = await owner.flowAuditEvent.findFirstOrThrow({
+    where: { tenantId: f.tenantId, flowId: flow.id, correlationId: setAudit.correlationId },
+  });
+  assert.deepEqual(flowAudit.detail, { closureSetId: set.id, businessHoursIds: [schedule.id] });
+
   // a schedule that a published flow reads, and a set that a schedule observes, stay
   await rejects(hours.remove(f.admin, schedule.id, {}), 'IN_USE');
   await rejects(hours.removeClosureSet(f.admin, set.id, {}), 'IN_USE');
@@ -356,6 +372,14 @@ test('what is in use cannot be deleted; deleting and unlinking are audited', asy
     expectedUpdatedAt: unlinked.updatedAt,
   });
   assert.equal((await hours.list(f.admin)).schedules[0]!.closureSetId, null);
+  const scheduleAudit = await owner.businessHoursAuditEvent.findFirstOrThrow({
+    where: { tenantId: f.tenantId, action: 'SCHEDULE_UPDATED' },
+    orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }],
+  });
+  const scheduleFlowAudit = await owner.flowAuditEvent.findFirstOrThrow({
+    where: { tenantId: f.tenantId, flowId: flow.id, correlationId: scheduleAudit.correlationId },
+  });
+  assert.equal((scheduleFlowAudit.detail as { closureSetId: unknown }).closureSetId, null);
   await hours.removeClosureSet(f.admin, set.id, {});
   assert.equal((await hours.list(f.admin)).closureSets.length, 0);
 
@@ -374,6 +398,7 @@ test('what is in use cannot be deleted; deleting and unlinking are audited', asy
   assert.deepEqual(await auditActions(f.tenantId), [
     'CLOSURE_SET_CREATED',
     'CLOSURE_SET_DELETED',
+    'CLOSURE_SET_UPDATED',
     'SCHEDULE_CREATED',
     'SCHEDULE_CREATED',
     'SCHEDULE_DELETED',

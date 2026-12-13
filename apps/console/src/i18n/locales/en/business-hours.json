@@ -84,6 +84,7 @@
     "activeLocked": "This schedule cannot be switched off because a published flow uses it",
     "weekly": "Weekly hours",
     "weeklyHint": "Closing at 00:00 means midnight. A closing time that is not after the opening time runs overnight into the next day.",
+    "windowLimit": "This schedule has all {{limit}} windows. Remove one before adding another.",
     "dayClosed": "Closed all day",
     "windowOpen": "Opens",
     "windowClose": "Closes",
@@ -105,6 +106,7 @@
     "problems": {
       "nameRequired": "Enter a name of 1–80 characters",
       "timeRequired": "Enter both the opening and the closing time",
+      "sameTime": "The opening and closing times must differ. For the whole day, enter 00:00 to 00:00",
       "overlap": "This window overlaps the one before it on the same day"
     }
   },

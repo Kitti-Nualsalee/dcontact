@@ -258,6 +258,7 @@ async function audit(
   targetId: string,
   before: Prisma.InputJsonObject | null,
   after: Prisma.InputJsonObject | null,
+  correlationId: string = randomUUID(),
 ): Promise<void> {
   await tx.businessHoursAuditEvent.create({
     data: {
@@ -268,7 +269,7 @@ async function audit(
       targetId,
       before: before ?? Prisma.JsonNull,
       after: after ?? Prisma.JsonNull,
-      correlationId: randomUUID(),
+      correlationId,
     },
   });
 }
@@ -313,65 +314,79 @@ export class BusinessHoursSettings {
   }
 
   async list(actor: FlowActor) {
-    return this.tenant(actor.tenantId, async (tx) => {
-      const current = await role(tx, actor);
-      const used = await usage(tx, actor.tenantId);
-      const [rows, sets, settings] = await Promise.all([
-        tx.businessHours.findMany({
-          where: { tenantId: actor.tenantId },
-          orderBy: [{ name: 'asc' }, { id: 'asc' }],
-        }),
-        tx.businessClosureSet.findMany({
-          where: { tenantId: actor.tenantId },
-          orderBy: [{ name: 'asc' }, { id: 'asc' }],
-          include: { closures: { orderBy: [{ startDate: 'asc' }, { id: 'asc' }] } },
-        }),
-        tx.tenantSettings.findFirst({
-          where: { tenantId: actor.tenantId },
-          select: { timezone: true },
-        }),
-      ]);
-      const now = this.now();
-      const setById = new Map(sets.map((set) => [set.id, set]));
-      return {
-        canEdit: current === 'ADMIN',
-        defaultTimezone: settings?.timezone ?? DEFAULT_TIMEZONE,
-        limits: BUSINESS_HOURS_LIMITS,
-        schedules: rows.map((row): BusinessHoursView => {
-          const weekly = weeklyOf(row.weekly);
-          const closures = closuresForEvaluation(
-            (row.closureSetId && setById.get(row.closureSetId)?.closures) || [],
-          );
-          // a stored schedule that fails validation (edited outside the API) is shown as closed
-          const readable =
-            validateBusinessHours({ timezone: row.timezone, weekly, closures }).length === 0;
-          const state = readable
-            ? businessHoursOpenState({ timezone: row.timezone, weekly, closures }, now)
+    const { current, used, rows, sets, settings } = await this.tenant(
+      actor.tenantId,
+      async (tx) => {
+        const current = await role(tx, actor);
+        const used = await usage(tx, actor.tenantId);
+        const [rows, sets, settings] = await Promise.all([
+          tx.businessHours.findMany({
+            where: { tenantId: actor.tenantId },
+            orderBy: [{ name: 'asc' }, { id: 'asc' }],
+          }),
+          tx.businessClosureSet.findMany({
+            where: { tenantId: actor.tenantId },
+            orderBy: [{ name: 'asc' }, { id: 'asc' }],
+            include: { closures: { orderBy: [{ startDate: 'asc' }, { id: 'asc' }] } },
+          }),
+          tx.tenantSettings.findFirst({
+            where: { tenantId: actor.tenantId },
+            select: { timezone: true },
+          }),
+        ]);
+        return { current, used, rows, sets, settings };
+      },
+    );
+    // worked out after the transaction ends, once per distinct schedule: it holds no connection while it runs
+    const now = this.now();
+    const setById = new Map(sets.map((set) => [set.id, set]));
+    const states = new Map<string, { open: boolean; changesAt: Date | null }>();
+    const stateOf = (timezone: string, weekly: WeeklyWindow[], closureSetId: string | null) => {
+      const key = JSON.stringify([timezone, weekly, closureSetId]);
+      let found = states.get(key);
+      if (!found) {
+        const closures = closuresForEvaluation(
+          (closureSetId && setById.get(closureSetId)?.closures) || [],
+        );
+        // a stored schedule that fails validation (edited outside the API) is shown as closed
+        found =
+          validateBusinessHours({ timezone, weekly, closures }).length === 0
+            ? businessHoursOpenState({ timezone, weekly, closures }, now)
             : { open: false, changesAt: null };
-          return {
-            id: row.id,
-            name: row.name,
-            timezone: row.timezone,
-            weekly,
-            status: row.status,
-            closureSetId: row.closureSetId,
-            updatedAt: row.updatedAt.toISOString(),
-            usedBy: used.get(row.id) ?? [],
-            open: state.open,
-            changesAt: state.changesAt?.toISOString() ?? null,
-          };
-        }),
-        closureSets: sets.map((set): BusinessClosureSetView => ({
-          id: set.id,
-          name: set.name,
-          updatedAt: set.updatedAt.toISOString(),
-          closures: set.closures.map(closureView),
-          usedBy: rows
-            .filter((row) => row.closureSetId === set.id)
-            .map((row) => ({ id: row.id, name: row.name })),
-        })),
-      };
-    });
+        states.set(key, found);
+      }
+      return found;
+    };
+    return {
+      canEdit: current === 'ADMIN',
+      defaultTimezone: settings?.timezone ?? DEFAULT_TIMEZONE,
+      limits: BUSINESS_HOURS_LIMITS,
+      schedules: rows.map((row): BusinessHoursView => {
+        const weekly = weeklyOf(row.weekly);
+        const state = stateOf(row.timezone, weekly, row.closureSetId);
+        return {
+          id: row.id,
+          name: row.name,
+          timezone: row.timezone,
+          weekly,
+          status: row.status,
+          closureSetId: row.closureSetId,
+          updatedAt: row.updatedAt.toISOString(),
+          usedBy: used.get(row.id) ?? [],
+          open: state.open,
+          changesAt: state.changesAt?.toISOString() ?? null,
+        };
+      }),
+      closureSets: sets.map((set): BusinessClosureSetView => ({
+        id: set.id,
+        name: set.name,
+        updatedAt: set.updatedAt.toISOString(),
+        closures: set.closures.map(closureView),
+        usedBy: rows
+          .filter((row) => row.closureSetId === set.id)
+          .map((row) => ({ id: row.id, name: row.name })),
+      })),
+    };
   }
 
   private async closureSetExists(tx: Tx, tenantId: string, id: string): Promise<void> {
@@ -417,6 +432,9 @@ export class BusinessHoursSettings {
       });
     } catch (error) {
       if (isUniqueViolation(error)) throw new FlowError('NAME_TAKEN');
+      // the closure set was deleted while this schedule was being written
+      if (isForeignKeyViolation(error))
+        throw new FlowError('VALIDATION_FAILED', { field: 'closureSetId' });
       throw error;
     }
   }
@@ -455,6 +473,8 @@ export class BusinessHoursSettings {
             ...(closureSetId !== undefined ? { closureSetId } : {}),
           },
         });
+        // one change, one correlation id in both histories
+        const correlationId = randomUUID();
         await audit(
           tx,
           actor,
@@ -462,6 +482,7 @@ export class BusinessHoursSettings {
           id,
           scheduleSnapshot(current),
           scheduleSnapshot(saved),
+          correlationId,
         );
         // a flow's own history also shows that a schedule it reads changed
         for (const flow of flows)
@@ -475,14 +496,17 @@ export class BusinessHoursSettings {
                 businessHoursId: id,
                 timezone: saved.timezone,
                 weekly,
+                closureSetId: saved.closureSetId,
               } as unknown as Prisma.InputJsonObject,
-              correlationId: randomUUID(),
+              correlationId,
             },
           });
         return { id: saved.id, status: saved.status, updatedAt: saved.updatedAt.toISOString() };
       });
     } catch (error) {
       if (isUniqueViolation(error)) throw new FlowError('NAME_TAKEN');
+      if (isForeignKeyViolation(error))
+        throw new FlowError('VALIDATION_FAILED', { field: 'closureSetId' });
       throw error;
     }
   }
@@ -575,6 +599,7 @@ export class BusinessHoursSettings {
         await tx.businessClosure.deleteMany({ where: { tenantId: actor.tenantId, setId: id } });
         if (closures.length)
           await tx.businessClosure.createMany({ data: closureRows(actor.tenantId, id, closures) });
+        const correlationId = randomUUID();
         await audit(
           tx,
           actor,
@@ -582,7 +607,31 @@ export class BusinessHoursSettings {
           id,
           closureSetSnapshot(current.name, current.closures.map(closureView)),
           closureSetSnapshot(name, closures),
+          correlationId,
         );
+        // closures change what a published flow answers, so its own history shows the change too
+        const observers = await tx.businessHours.findMany({
+          where: { tenantId: actor.tenantId, closureSetId: id },
+          select: { id: true },
+        });
+        if (observers.length) {
+          const used = await usage(tx, actor.tenantId);
+          const flows = new Map<string, string[]>();
+          for (const schedule of observers)
+            for (const flow of used.get(schedule.id) ?? [])
+              flows.set(flow.id, [...(flows.get(flow.id) ?? []), schedule.id]);
+          for (const [flowId, businessHoursIds] of flows)
+            await tx.flowAuditEvent.create({
+              data: {
+                tenantId: actor.tenantId,
+                flowId,
+                actorUserId: actor.userId,
+                action: 'UPDATED',
+                detail: { closureSetId: id, businessHoursIds },
+                correlationId,
+              },
+            });
+        }
         return { id: saved.id, updatedAt: saved.updatedAt.toISOString() };
       });
     } catch (error) {

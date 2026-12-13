@@ -57,7 +57,12 @@ export interface ClosureSet {
 export interface BusinessHoursList {
   canEdit: boolean;
   defaultTimezone: string;
-  limits: { schedules: number; closureSets: number; closuresPerSet: number };
+  limits: {
+    schedules: number;
+    closureSets: number;
+    closuresPerSet: number;
+    windowsPerSchedule: number;
+  };
   schedules: Schedule[];
   closureSets: ClosureSet[];
 }

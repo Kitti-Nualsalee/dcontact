@@ -65,6 +65,9 @@ export function ScheduleEditor({
   const [failure, setFailure] = useState<{ key: BusinessHoursErrorKey; field?: string }>();
   const canEdit = data.canEdit;
   const problems = scheduleProblems(draft);
+  const windowsFull =
+    Object.values(draft.days).reduce((total, windows) => total + (windows?.length ?? 0), 0) >=
+    data.limits.windowsPerSchedule;
   const invalid = attempted && hasScheduleProblems(problems);
   const dirty = canEdit && !sameSchedule(draft, baseline);
   useUnsavedGuard(dirty);
@@ -227,6 +230,11 @@ export function ScheduleEditor({
           <section className="bh-card" aria-labelledby={`${headingId}-weekly`}>
             <h3 id={`${headingId}-weekly`}>{t('schedules.weekly')}</h3>
             <p className="bh-muted">{t('schedules.weeklyHint')}</p>
+            {canEdit && windowsFull ? (
+              <p className="bh-muted">
+                {t('schedules.windowLimit', { limit: data.limits.windowsPerSchedule })}
+              </p>
+            ) : null}
             <ul className="bh-week">
               {DAY_ORDER.map((day) => {
                 const windows = draft.days[day] ?? [];
@@ -314,6 +322,7 @@ export function ScheduleEditor({
                             id={`bh-add-${day}`}
                             size="sm"
                             aria-label={t('schedules.addWindowOf', { day: dayName })}
+                            isDisabled={windowsFull}
                             onPress={() => addWindow(day)}
                           >
                             {t('schedules.addWindow')}

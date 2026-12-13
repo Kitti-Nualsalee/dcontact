@@ -30,7 +30,7 @@ export interface MockAnswer {
   json: unknown;
 }
 
-const LIMITS = { schedules: 50, closureSets: 20, closuresPerSet: 200 };
+const LIMITS = { schedules: 50, closureSets: 20, closuresPerSet: 200, windowsPerSchedule: 42 };
 const BASE = '/api/v1/business-hours';
 
 const WEEKDAYS = [1, 2, 3, 4, 5].map((day) => ({ day, open: '09:00', close: '18:00' }));
@@ -124,10 +124,16 @@ export function createBusinessHoursMock(state: MockState) {
   const nextId = () => `00000000-0000-4000-8000-${String((sequence += 1)).padStart(12, '0')}`;
   const stamp = () => new Date(Date.parse('2026-12-14T03:00:00.000Z') + sequence * 1000);
   const limits = () => state.limits ?? LIMITS;
-  const taken = (list: { id: string; name: string }[], name: string, except?: string) =>
-    list.some(
-      (item) => item.id !== except && item.name.trim().toLowerCase() === name.trim().toLowerCase(),
-    );
+  // as in the database: closure set names ignore case, schedule names (an older table) match exactly
+  const taken = (
+    list: { id: string; name: string }[],
+    name: string,
+    except?: string,
+    ignoreCase = true,
+  ) => {
+    const key = (value: string) => (ignoreCase ? value.trim().toLowerCase() : value.trim());
+    return list.some((item) => item.id !== except && key(item.name) === key(name));
+  };
   // a set knows the schedules that observe it
   const link = () => {
     for (const set of state.closureSets)
@@ -193,7 +199,7 @@ export function createBusinessHoursMock(state: MockState) {
     if (method === 'POST') {
       const create = input as unknown as ScheduleInput;
       if (state.schedules.length >= limits().schedules) return fail(409, 'LIMIT_REACHED');
-      if (taken(state.schedules, create.name)) return fail(409, 'NAME_TAKEN');
+      if (taken(state.schedules, create.name, undefined, false)) return fail(409, 'NAME_TAKEN');
       const created: Schedule = {
         id: nextId(),
         name: create.name,
@@ -214,7 +220,7 @@ export function createBusinessHoursMock(state: MockState) {
       return fail(409, 'REVISION_CONFLICT');
     if (method === 'PUT') {
       const save = input as unknown as ScheduleInput;
-      if (save.name !== undefined && taken(state.schedules, save.name, schedule.id))
+      if (save.name !== undefined && taken(state.schedules, save.name, schedule.id, false))
         return fail(409, 'NAME_TAKEN');
       if (save.status === 'DRAFT' && schedule.usedBy.length)
         return fail(400, 'VALIDATION_FAILED', 'status');
