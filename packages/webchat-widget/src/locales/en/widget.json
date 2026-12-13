@@ -4,7 +4,7 @@
   "launcherUnread": "Open chat, {{count}} new messages",
   "dialogLabel": "Chat with {{tenant}}",
   "status": {
-    "ready": "Chat with an agent",
+    "ready": "Start a chat",
     "waiting": "Looking for an agent",
     "chatting": "Chatting with an agent",
     "ended": "Chat ended",
@@ -19,7 +19,7 @@
   "endBody": "The agent won't see new messages from you. You can start a new chat anytime",
   "endConfirm": "End chat",
   "endCancel": "Keep chatting",
-  "welcomeDefault": "Hello. Type your question and an agent will help you",
+  "welcomeDefault": "Hello. How can we help? Type your question below",
   "safety": "Never send passwords, OTP codes or card numbers in this chat",
   "waiting": "Finding an agent for you. You can add details while you wait; keep this page open",
   "agent": "Agent",
@@ -72,5 +72,5 @@
   },
   "assistant": "Automated assistant",
   "quickReplies": "Choices",
-  "endBodyAutomated": "This chat will end. You can start a new chat anytime"
+  "endBodyAutomated": "You can start a new chat anytime"
 }
