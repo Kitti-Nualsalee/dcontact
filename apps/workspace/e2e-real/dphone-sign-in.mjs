@@ -31,11 +31,8 @@ if (await cancel.count()) {
   await page.waitForTimeout(800);
 }
 const before = readFileSync(log, 'utf8').length;
-await page
-  .getByRole('button')
-  .filter({ hasText: /sign in|เข้าสู่ระบบ/i })
-  .first()
-  .click(); // allow-thai: the app's own button text
+const signInLabel = /sign in|เข้าสู่ระบบ/i; // allow-thai: the app's own button text
+await page.getByRole('button').filter({ hasText: signInLabel }).first().click();
 let url;
 for (let i = 0; i < 40 && !url; i += 1) {
   await page.waitForTimeout(250);
