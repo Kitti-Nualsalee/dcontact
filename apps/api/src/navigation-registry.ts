@@ -18,8 +18,8 @@ import { resolveRecordingSupervisorPlayback } from './recording-playback-config.
 import { resolveLineChat } from './line-chat-config.js';
 import { resolveWebchat } from './webchat-config.js';
 import { resolveWfmScheduling } from './wfm-config.js';
-import { resolveOutboundPreview } from './outbound-preview-config.js';
 import { resolveFlows } from './flow-config.js';
+import { resolveOutboundPreview } from './outbound-preview-config.js';
 
 export const MAX_PINS = 15;
 
@@ -543,6 +543,34 @@ const BASE_NAVIGATION_APPS: readonly NavigationAppDefinition[] = Object.freeze([
 ]);
 
 /**
+ * #1201 Flow Designer (ADR-042) — in the menu only for deployments that set `FLOWS=on`; Admin edits,
+ * Supervisor reads, and the Flow API checks the role on every request
+ */
+export const FLOWS_APP: NavigationAppDefinition = Object.freeze({
+  id: 'flows',
+  area: 'journeys',
+  section: 'work',
+  group: 'automation',
+  labelKey: 'navigation.apps.flows',
+  hostApp: 'console',
+  path: '/?view=flows',
+  roles: ['admin', 'supervisor'],
+  pages: [
+    { id: 'flows', labelKey: 'navigation.pages.flows.flows', path: '/?view=flows' },
+    {
+      id: 'entries',
+      labelKey: 'navigation.pages.flows.entries',
+      path: '/?view=flows&section=entries',
+    },
+    {
+      id: 'business-hours',
+      labelKey: 'navigation.pages.flows.businessHours',
+      path: '/?view=flows&section=business-hours',
+    },
+  ],
+});
+
+/**
  * the deployment's app list: adds team recordings after "live team" and the quality evaluation app
  * at the end of the list when enabled (area `qm` is already in the order of `NAVIGATION_AREAS`)
  */
@@ -556,6 +584,10 @@ export function navigationApps(
   flows = false,
 ): readonly NavigationAppDefinition[] {
   const apps = [...BASE_NAVIGATION_APPS];
+  if (flows) {
+    const after = apps.findIndex((app) => app.id === 'journeys') + 1;
+    apps.splice(after, 0, FLOWS_APP);
+  }
   if (recordingPlayback) {
     const after = apps.findIndex((app) => app.id === 'supervisor-workspace') + 1;
     apps.splice(after, 0, TEAM_RECORDINGS_APP);

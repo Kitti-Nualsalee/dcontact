@@ -47,6 +47,8 @@ import { createCasesApi, createTeamCasesApi } from './cases/api.js';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createChatSettingsApi } from './customer-channels/api.js';
 import { CustomerChannelsPage } from './customer-channels/customer-channels-page.js';
+import { createFlowApi } from './flows/api.js';
+import { LazyFlowsPage } from './flows/lazy.js';
 import { createChannelTypes } from './customer-channels/registry.js';
 import { createAccountApi, createAccountPolicyApi } from './account/api.js';
 import { AccountPage, AccountPolicyPage } from './account/account.js';
@@ -153,6 +155,7 @@ type SignInSurface =
   | 'lineInbound'
   | 'journeys'
   | 'businessHours'
+  | 'flows'
   | 'account';
 
 function SignInRequired({ surface, auth }: { surface: SignInSurface; auth: AuthContextProps }) {
@@ -270,6 +273,8 @@ export function ConsoleAuthRoot() {
   const preferenceView = view === 'preferences';
   const governanceView = view === 'governance';
   const journeyView = view === 'journeys';
+  // #1201: Flow Designer (ADR-042) — Admin edits, Supervisor reads; the API checks the role on every request
+  const flowsView = view === 'flows';
   const embeddingView = view === 'dphone-embedding';
   // #1044, #1054, #1095: Customer channels — Web Chat and LINE together (Admin edits, Supervisor reads)
   const channelsView = view === 'customer-channels';
@@ -373,6 +378,8 @@ export function ConsoleAuthRoot() {
               />
             ) : journeyView ? (
               <JourneySurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
+            ) : flowsView ? (
+              <FlowsSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : lineInboundView ? (
               <LineInboundSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : businessHoursView ? (
@@ -1082,6 +1089,32 @@ function DphoneEmbeddingSurface({
         teamScopes={teamScopes}
       />
     </ConsoleShell>
+  );
+}
+
+/** #1201: Flows — the client reads the latest token on every call, so a refresh does not remount the editor */
+function FlowsSurface({ apiBaseUrl, tenantAlias }: { apiBaseUrl: string; tenantAlias: string }) {
+  const auth = useAuth();
+  const accessToken = auth.user?.access_token;
+  const latestToken = useRef(accessToken);
+  latestToken.current = auth.isAuthenticated ? accessToken : undefined;
+  const api = useMemo(
+    () => createFlowApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
+    [apiBaseUrl],
+  );
+  if (auth.activeNavigator === 'signinRedirect' || auth.isLoading) return <SigningIn />;
+  if (auth.error || !auth.isAuthenticated || !accessToken)
+    return <SignInRequired surface="flows" auth={auth} />;
+  return (
+    <LazyFlowsPage
+      api={api}
+      shell={{
+        ...shellUserProps(auth, tenantAlias),
+        apiBaseUrl,
+        accessToken: () => latestToken.current,
+        tenantAlias,
+      }}
+    />
   );
 }
 

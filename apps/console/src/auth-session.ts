@@ -62,6 +62,7 @@ export const CONSOLE_PAGE_VIEWS: ReadonlySet<string> = new Set([
   'preferences',
   'governance',
   'journeys',
+  'flows',
   'dphone-embedding',
   'customer-channels',
   'voice-routing',
