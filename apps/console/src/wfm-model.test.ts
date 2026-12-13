@@ -206,8 +206,8 @@ test('the board pages by 50 and filters without reordering', () => {
   const people = [
     boardRow({ userId: 'a', inAdherence: false, outSince: '2027-01-04T05:00:00Z' }),
     boardRow({ userId: 'b' }),
-    boardRow({ userId: 'c', shift: null, state: 'BUSY' }),
-    boardRow({ userId: 'd', shift: null, state: null, inAdherence: false }),
+    boardRow({ userId: 'c', scheduledActivity: null, state: 'BUSY' }),
+    boardRow({ userId: 'd', scheduledActivity: null, state: null, inAdherence: false }),
   ];
   assert.deepEqual(
     filterBoardRows(people, 'OUT').map((row) => row.userId),
@@ -302,6 +302,17 @@ test('opening hours: seven rows, only open days are sent, bad times point at the
     row.weekday === 2 ? { ...row, open: true, openLocal: '8:00' } : row,
   );
   assert.deepEqual(hoursPayload(worse), { ok: false, index: 2, field: 'openLocal' });
+});
+
+test('a bad colour or a fair level above good points at its own words', () => {
+  assert.deepEqual(wfmErrorKey(new WfmApiError(400, 'INVALID_INPUT', 'color')), {
+    key: 'invalidColor',
+    field: 'color',
+  });
+  assert.deepEqual(wfmErrorKey(new WfmApiError(400, 'INVALID_INPUT', 'fairPct')), {
+    key: 'fairAboveGood',
+    field: 'fairPct',
+  });
 });
 
 test('the new refusals of planning groups and exceptions read in plain words', () => {

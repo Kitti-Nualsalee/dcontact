@@ -114,6 +114,8 @@ export function hoursText(minutes: number): string {
 }
 
 export type WfmErrorKey =
+  | 'invalidColor'
+  | 'fairAboveGood'
   | 'nameTaken'
   | 'codeTaken'
   | 'timezoneLocked'
@@ -201,6 +203,8 @@ export function wfmErrorKey(error: unknown): { key: WfmErrorKey; field?: string 
       return { key: 'notFound', field };
     case 'INVALID_INPUT':
       if (field === 'timezone') return { key: 'invalidTimezone', field };
+      if (field === 'color') return { key: 'invalidColor', field };
+      if (field === 'fairPct') return { key: 'fairAboveGood', field };
       if (field === 'periodEnd') return { key: 'periodTooLong', field };
       return { key: 'invalidInput', field };
     default:
@@ -349,17 +353,21 @@ export function boardPage<T>(rows: readonly T[], page: number, size = BOARD_PAGE
 
 export type BoardStateFilter = 'ALL' | 'OUT' | 'IN' | 'OFF_SCHEDULE' | AgentState | 'NONE';
 
+/** the one rule for "off schedule": the service found no scheduled activity right now (checked before inAdherence) */
+export const isOffSchedule = (row: Pick<BoardRow, 'scheduledActivity'>) =>
+  row.scheduledActivity === null;
+
 /** rows of the board for the state filter; the server's order (longest out first) is kept */
 export function filterBoardRows(rows: readonly BoardRow[], filter: BoardStateFilter): BoardRow[] {
   switch (filter) {
     case 'ALL':
       return [...rows];
     case 'OUT':
-      return rows.filter((row) => !row.inAdherence && row.shift !== null);
+      return rows.filter((row) => !isOffSchedule(row) && !row.inAdherence);
     case 'IN':
-      return rows.filter((row) => row.inAdherence && row.shift !== null);
+      return rows.filter((row) => !isOffSchedule(row) && row.inAdherence);
     case 'OFF_SCHEDULE':
-      return rows.filter((row) => row.shift === null && row.state !== null);
+      return rows.filter((row) => isOffSchedule(row) && row.state !== null);
     case 'NONE':
       return rows.filter((row) => row.state === null);
     default:
@@ -384,6 +392,14 @@ export function activityColor(code: string, customColors: ReadonlyMap<string, st
 /** the colour of an agent state in the actual-state bar */
 export function stateColor(state: AgentState): string {
   switch (state) {
+    case 'AVAILABLE':
+      return 'var(--dc-activity-work)';
+    case 'RESERVED':
+      return 'var(--dc-activity-lunch)';
+    case 'BUSY':
+      return 'var(--dc-activity-meeting)';
+    case 'ACW':
+      return 'var(--dc-activity-training)';
     case 'BREAK':
       return 'var(--dc-activity-break)';
     case 'OFFLINE':

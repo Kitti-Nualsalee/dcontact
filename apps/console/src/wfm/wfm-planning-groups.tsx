@@ -3,7 +3,7 @@
  * colour, shrinkage, chat concurrency and opening hours. A group is switched off, never deleted.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { useTranslation } from '@d-contact/i18n/react';
+import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
   Badge,
   Button,
@@ -33,6 +33,8 @@ import { ListFrame, ListSkeleton, LoadAlert, numberOf, useFormError, useLoad } f
 import { hoursDraft, hoursPayload, isHexColor, wfmErrorKey, type HoursDraftRow } from './model.js';
 import './wfm.css';
 
+/** the work colour of the design tokens (`--dc-activity-work`), the starting point for a new group */
+const DEFAULT_GROUP_COLOR = '#0f766e';
 const TOAST_MS = 5000;
 const saved = (title: string) => toastQueue.add({ title, tone: 'success' }, { timeout: TOAST_MS });
 const failed = (message: string) =>
@@ -176,7 +178,7 @@ function GroupDialog({
   const activeSites = sites.filter((site) => site.isActive);
   const [siteId, setSiteId] = useState(group?.siteId ?? activeSites[0]?.id ?? '');
   const [name, setName] = useState(group?.name ?? '');
-  const [color, setColor] = useState(group?.color ?? '#0f766e');
+  const [color, setColor] = useState(group?.color ?? DEFAULT_GROUP_COLOR);
   const [shrinkage, setShrinkage] = useState(String(group?.defaultShrinkagePct ?? 0));
   const [concurrency, setConcurrency] = useState(String(group?.chatConcurrency ?? 1));
   const [isActive, setIsActive] = useState(group?.isActive ?? true);
@@ -346,6 +348,14 @@ function MembersSection({
   onChanged(): void;
 }) {
   const { t } = useTranslation('wfm');
+  const { locale } = useLocale();
+  const day = (date: string) =>
+    new Date(`${date}T00:00:00Z`).toLocaleDateString(locale, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
   const [members, reloadMembers] = useLoad(() => api.groupMembers(group.id), `members:${group.id}`);
   const [agents] = useLoad(() => api.agents(), 'group-agents');
   const [userId, setUserId] = useState('');
@@ -421,10 +431,10 @@ function MembersSection({
                   </Cell>
                   <Cell>{t(`setup.groups.roles.${member.role}`)}</Cell>
                   <Cell>
-                    <span className="wfm-nowrap">{member.startDate}</span>
+                    <span className="wfm-nowrap">{day(member.startDate)}</span>
                   </Cell>
                   <Cell>
-                    <span className="wfm-nowrap">{member.endDate ?? '—'}</span>
+                    <span className="wfm-nowrap">{member.endDate ? day(member.endDate) : '—'}</span>
                   </Cell>
                   <Cell>
                     <span className="wfm-chips">
@@ -663,6 +673,7 @@ function HoursSection({
       <legend>{t('setup.groups.hoursTitle')}</legend>
       <p className="wfm-muted">{t('setup.groups.hoursHint', { zone: group.timezone })}</p>
       {rows.map((row) => {
+        const dayName = t(`setup.groups.weekday.${row.weekday as 0 | 1 | 2 | 3 | 4 | 5 | 6}`);
         const bad = problem?.index === row.weekday ? problem.field : undefined;
         return (
           <div key={row.weekday} className="wfm-hours-row">
@@ -672,6 +683,7 @@ function HoursSection({
             {row.open ? (
               <>
                 <TextField
+                  aria-label={t('setup.groups.opensOn', { day: dayName })}
                   label={t('setup.groups.opens')}
                   placeholder="08:00"
                   value={row.openLocal}
@@ -681,6 +693,7 @@ function HoursSection({
                   onChange={(openLocal) => patch(row.weekday, { openLocal })}
                 />
                 <TextField
+                  aria-label={t('setup.groups.closesOn', { day: dayName })}
                   label={t('setup.groups.closes')}
                   placeholder="17:00"
                   value={row.closeLocal}

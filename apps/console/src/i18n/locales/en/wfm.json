@@ -43,7 +43,8 @@
     "queueInOtherGroup": "This queue already belongs to another planning group. A queue can be in one group only.",
     "primaryOverlap": "This person is already a primary member of another group in these dates.",
     "exceptionOutsideShift": "The stretch must be inside that day's shift.",
-    "invalidColor": "Use a 6-digit colour code like #0f766e."
+    "invalidColor": "Use a 6-digit colour code like #0f766e.",
+    "fairAboveGood": "The fair level must not be higher than the good level."
   },
   "violation": {
     "SHIFT_OVERLAP": "Overlaps another shift of the same person",
@@ -172,7 +173,7 @@
       "categoryHint": "Decides whether this time counts as handling time, and its colour on the board.",
       "categories": {
         "PRODUCTIVE": "Productive",
-        "NON_PRODUCTIVE": "Non-productive",
+        "NON_PRODUCTIVE": "Other work",
         "BREAK": "Break",
         "MEAL": "Meal",
         "OUT_OF_OFFICE": "Out of office",
@@ -183,7 +184,8 @@
       "countsAdherence": "Counts in adherence",
       "agentEditable": "Agents can move or add it in their own day",
       "payrollCode": "Payroll code",
-      "editTitle": "Edit activity type {{name}}"
+      "editTitle": "Edit activity type {{name}}",
+      "updated": "Saved activity type {{code}}"
     },
     "timeOffTypes": {
       "tab": "Time-off types",
@@ -259,7 +261,7 @@
       "hoursSaved": "Saved the opening hours",
       "opens": "Opens",
       "closes": "Closes",
-      "closed": "Closed",
+      "closed": "Closed all day",
       "weekday": {
         "0": "Sunday",
         "1": "Monday",
@@ -268,7 +270,9 @@
         "4": "Thursday",
         "5": "Friday",
         "6": "Saturday"
-      }
+      },
+      "opensOn": "Opening time, {{day}}",
+      "closesOn": "Closing time, {{day}}"
     }
   },
   "schedules": {
@@ -448,7 +452,7 @@
   "rta": {
     "title": "Live adherence",
     "scope": "Each person's state against the published shift right now, refreshed every 15 seconds. A Supervisor sees their team; a planner or an Admin sees everyone.",
-    "forbidden": "This board is for a Supervisor, a planner or an Admin.",
+    "forbidden": "This board is for a Supervisor, a planner or an Admin. Ask your organization's administrator for access.",
     "updatedAt": "Data as of {{time}}",
     "notTicked": "The service has not computed live data yet.",
     "stoppedAt": "Live data stopped at {{time}}. The table below is old.",
@@ -518,7 +522,7 @@
       "acknowledged": "Acknowledged the alert of {{name}}"
     },
     "person": {
-      "title": "Today of {{name}}",
+      "title": "{{name}}'s day",
       "close": "Close",
       "summary": "State {{state}} · out for {{out}} · today {{pct}}",
       "notOut": "not out",
@@ -526,7 +530,9 @@
       "timeline": "Schedule and actual state",
       "planned": "Scheduled shift",
       "actual": "Actual state",
-      "asText": "View as text"
+      "asText": "View as text",
+      "shiftLine": "Shift {{code}}",
+      "outMark": "Out of adherence"
     },
     "exceptions": {
       "title": "Stretches out and exceptions",
@@ -540,11 +546,11 @@
       },
       "action": {
         "EXCUSED": "Excuse",
-        "CONFIRMED": "Confirm",
+        "CONFIRMED": "Confirm out",
         "OPEN": "Reopen"
       },
       "decided": "Saved: {{status}}",
-      "manual": "added by a person",
+      "manual": "added by hand",
       "reasonLine": "Reason: {{reason}} (by {{by}})",
       "addTitle": "Record an exception",
       "addHint": "The stretch that does not count as out, in site time ({{zone}}); it must be inside the shift.",
@@ -556,6 +562,7 @@
       "invalidTime": "Enter the start date and time.",
       "invalidRange": "The end must be after the start.",
       "reasonRequired": "A reason is required."
-    }
+    },
+    "unknownState": "Unknown state"
   }
 }

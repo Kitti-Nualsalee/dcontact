@@ -39,7 +39,12 @@
 }
 
 .wfm-wrap {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+
+/* a table that is too narrow scrolls instead of breaking Thai words */
+.wfm-scroll table {
+  min-inline-size: 48rem;
 }
 
 .wfm-nowrap {
@@ -586,7 +591,63 @@ div.wfm-dialog-wide {
 .wfm-bar-seg {
   position: absolute;
   inset-block: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
   border-inline-start: 1px solid var(--dc-surface-raised);
+}
+
+.wfm-bar-label {
+  margin-inline: var(--dc-space-1);
+  padding-inline: var(--dc-space-1);
+  border-radius: var(--dc-radius-sm);
+  background: var(--dc-surface-raised);
+  color: var(--dc-text-primary);
+  font-size: var(--dc-text-xs);
+  white-space: nowrap;
+}
+
+/* a stretch out of adherence: critical frame and a hatch, so it does not rely on colour */
+.wfm-bar-seg[data-out],
+.wfm-swatch-out {
+  border: 2px solid var(--dc-critical-fg);
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 5px,
+    var(--dc-critical-fg) 5px 6px
+  );
+}
+
+.wfm-swatch-out {
+  background-color: var(--dc-surface-raised);
+}
+
+.wfm-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-2) var(--dc-space-4);
+  margin: var(--dc-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-xs);
+}
+
+.wfm-key li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dc-space-2);
+}
+
+.wfm-cards[data-stale] {
+  opacity: 0.6;
+}
+
+@media (forced-colors: active) {
+  .wfm-bar-seg {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
 }
 
 .wfm-timeline-axis {

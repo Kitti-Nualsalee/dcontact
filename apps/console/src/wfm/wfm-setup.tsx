@@ -1166,7 +1166,11 @@ function ActivityDialog({
         : api.createActivityType({ code: code.trim().toUpperCase(), name, ...shape });
     request.then(
       (result) => {
-        saved(t('setup.activities.saved', { code: result.code }));
+        saved(
+          t(activity ? 'setup.activities.updated' : 'setup.activities.saved', {
+            code: result.code,
+          }),
+        );
         onClose(true);
       },
       (failure: unknown) => {

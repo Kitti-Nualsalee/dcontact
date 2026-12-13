@@ -37,6 +37,7 @@ import {
   barGeometry,
   boardPage,
   filterBoardRows,
+  isOffSchedule,
   hourTicks,
   liveOutSec,
   outDurationText,
@@ -99,7 +100,14 @@ interface Polled {
   alerts: AlertView[];
 }
 
-type PollState = { data?: Polled; okAt?: number; error?: unknown; loaded: boolean };
+type PollState = {
+  data?: Polled;
+  okAt?: number;
+  error?: unknown;
+  loaded: boolean;
+  /** the filters changed and the table shown is still the old one */
+  stale?: boolean;
+};
 
 /** the board and the open alerts, polled; a failed poll keeps what was shown and says since when */
 function useBoardPoll(api: WfmApi, groupId?: string, teamId?: string) {
@@ -110,7 +118,9 @@ function useBoardPoll(api: WfmApi, groupId?: string, teamId?: string) {
   useEffect(() => {
     if (lastKey.current !== filterKey) {
       lastKey.current = filterKey;
-      setState({ loaded: false });
+      setState((current) =>
+        current.data ? { ...current, stale: true, error: undefined } : { loaded: false },
+      );
     }
     let active = true;
     let inflight = false;
@@ -121,10 +131,14 @@ function useBoardPoll(api: WfmApi, groupId?: string, teamId?: string) {
         .then(
           ([board, alerts]) => {
             if (active)
-              setState({ data: { board, alerts: alerts.items }, okAt: Date.now(), loaded: true });
+              setState({
+                data: { board, alerts: alerts.items },
+                okAt: Date.now(),
+                loaded: true,
+              });
           },
           (error: unknown) => {
-            if (active) setState((current) => ({ ...current, error, loaded: true }));
+            if (active) setState((current) => ({ ...current, error, loaded: true, stale: false }));
           },
         )
         .finally(() => {
@@ -164,13 +178,19 @@ export function WfmRtaPage({ api, onSignIn }: Props) {
   const [groups] = useLoad(() => api.planningGroups(), 'rta-groups');
   // the catalog of teams is for an Admin or a planner; a Supervisor's team is chosen by the server
   const [teams, setTeams] = useState<CatalogEntry[]>([]);
+  const [teamsLoaded, setTeamsLoaded] = useState(false);
   useEffect(() => {
     let active = true;
     api.catalogTeams().then(
       (items) => {
-        if (active) setTeams(items);
+        if (active) {
+          setTeams(items);
+          setTeamsLoaded(true);
+        }
       },
-      () => undefined,
+      () => {
+        if (active) setTeamsLoaded(true);
+      },
     );
     return () => {
       active = false;
@@ -183,6 +203,7 @@ export function WfmRtaPage({ api, onSignIn }: Props) {
   );
   const now = useNow(1000);
   const [acking, setAcking] = useState<string | null>(null);
+  const alertsHeading = useRef<HTMLHeadingElement>(null);
   const board = poll.data?.board;
   const settings = board?.settings;
   const filtered = useMemo(
@@ -210,9 +231,11 @@ export function WfmRtaPage({ api, onSignIn }: Props) {
         ? t(`activity.${code as (typeof BUILT_IN_ACTIVITIES)[number]}`)
         : code;
   const stateName = (state: string | null) =>
-    state && (STATES as readonly string[]).includes(state)
-      ? t(`adherence.state.${state as (typeof STATES)[number]}`)
-      : t('adherence.state.NONE');
+    state === null
+      ? t('adherence.state.NONE')
+      : (STATES as readonly string[]).includes(state)
+        ? t(`adherence.state.${state as (typeof STATES)[number]}`)
+        : t('rta.unknownState');
   const forbidden =
     poll.loaded && !poll.data && poll.error instanceof WfmApiError && poll.error.status === 403;
 
@@ -222,6 +245,8 @@ export function WfmRtaPage({ api, onSignIn }: Props) {
       () => {
         setAcking(null);
         toast(t('rta.alerts.acknowledged', { name: alert.userName }));
+        // the pressed button leaves the list; keep the keyboard place at its heading
+        alertsHeading.current?.focus();
         refresh();
       },
       (failure: unknown) => {
@@ -268,7 +293,9 @@ export function WfmRtaPage({ api, onSignIn }: Props) {
                 setPageNumber(1);
               }}
             />
-            {teams.length ? (
+            {!teamsLoaded ? (
+              <div className="wfm-filter-select" aria-hidden="true" />
+            ) : teams.length ? (
               <Select
                 className="wfm-filter-select"
                 label={t('rta.filter.team')}
@@ -290,7 +317,7 @@ export function WfmRtaPage({ api, onSignIn }: Props) {
                 setPageNumber(1);
               }}
             />
-            <p className="wfm-muted wfm-live" role="status">
+            <p className="wfm-muted wfm-live">
               {board?.computedAt
                 ? t('rta.updatedAt', { time: clock(board.computedAt) })
                 : poll.loaded
@@ -307,10 +334,25 @@ export function WfmRtaPage({ api, onSignIn }: Props) {
           {poll.error && !poll.data ? (
             <LoadAlert error={poll.error} onRetry={refresh} onSignIn={onSignIn} />
           ) : null}
-          {!poll.loaded ? <ListSkeleton label={t('loading')} /> : null}
+          {!poll.loaded ? (
+            <>
+              <ul className="wfm-cards" aria-hidden="true">
+                {Array.from({ length: 5 }, (_, index) => (
+                  <li key={index} className="wfm-card">
+                    <span className="wfm-skeleton-row" />
+                  </li>
+                ))}
+              </ul>
+              <ListSkeleton label={t('loading')} rows={8} />
+            </>
+          ) : null}
           {board ? (
             <>
-              <ul className="wfm-cards" aria-label={t('rta.summary.title')}>
+              <ul
+                className="wfm-cards"
+                aria-label={t('rta.summary.title')}
+                data-stale={poll.stale || undefined}
+              >
                 <SummaryCard label={t('rta.summary.total')} value={board.summary.total} />
                 <SummaryCard label={t('rta.summary.in')} value={board.summary.inAdherence} />
                 <SummaryCard
@@ -334,7 +376,7 @@ export function WfmRtaPage({ api, onSignIn }: Props) {
               ) : (
                 <section className="wfm-section" aria-labelledby="wfm-rta-board">
                   <h2 id="wfm-rta-board">{t('rta.boardTitle')}</h2>
-                  <div className="wfm-scroll">
+                  <div className="wfm-scroll" data-stale={poll.stale || undefined}>
                     <Table aria-label={t('rta.boardTitle')}>
                       <TableHeader>
                         <Column isRowHeader>{t('rta.col.person')}</Column>
@@ -364,15 +406,15 @@ export function WfmRtaPage({ api, onSignIn }: Props) {
                               </Cell>
                               <Cell>{activityName(row.scheduledActivity)}</Cell>
                               <Cell>
-                                {row.inAdherence ? (
+                                {isOffSchedule(row) ? (
+                                  <Badge tone="neutral">{t('rta.offSchedule')}</Badge>
+                                ) : row.inAdherence ? (
                                   <Badge tone="success">{t('rta.inAdherence')}</Badge>
-                                ) : row.shift ? (
+                                ) : (
                                   <span className="wfm-num wfm-out" data-out>
                                     {outDurationText(out)}
                                     <span className="wfm-low"> · {t('rta.outLabel')}</span>
                                   </span>
-                                ) : (
-                                  <Badge tone="neutral">{t('rta.offSchedule')}</Badge>
                                 )}
                               </Cell>
                               <Cell>
@@ -443,7 +485,9 @@ export function WfmRtaPage({ api, onSignIn }: Props) {
                 </section>
               )}
               <section className="wfm-section" aria-labelledby="wfm-rta-alerts">
-                <h2 id="wfm-rta-alerts">{t('rta.alerts.title')}</h2>
+                <h2 id="wfm-rta-alerts" ref={alertsHeading} tabIndex={-1}>
+                  {t('rta.alerts.title')}
+                </h2>
                 {poll.data && poll.data.alerts.length === 0 ? (
                   <p className="wfm-muted">{t('rta.alerts.empty')}</p>
                 ) : (
@@ -541,9 +585,11 @@ function PersonDialog({
       ? t(`activity.${code as (typeof BUILT_IN_ACTIVITIES)[number]}`)
       : code;
   const stateName = (state: string | null) =>
-    state && (STATES as readonly string[]).includes(state)
-      ? t(`adherence.state.${state as (typeof STATES)[number]}`)
-      : t('adherence.state.NONE');
+    state === null
+      ? t('adherence.state.NONE')
+      : (STATES as readonly string[]).includes(state)
+        ? t(`adherence.state.${state as (typeof STATES)[number]}`)
+        : t('rta.unknownState');
   const band = settings ? pctBand(row.adherencePctToday, settings) : 'none';
   const out = liveOutSec(row, now);
   return (
@@ -558,7 +604,8 @@ function PersonDialog({
         <p className="wfm-muted">
           {t('rta.person.summary', {
             state: stateName(row.state),
-            out: row.inAdherence || !row.shift ? t('rta.person.notOut') : outDurationText(out),
+            out:
+              isOffSchedule(row) || row.inAdherence ? t('rta.person.notOut') : outDurationText(out),
             pct:
               row.adherencePctToday === null
                 ? '—'
@@ -596,6 +643,19 @@ function PersonDialog({
   );
 }
 
+interface BarSegment {
+  key: string;
+  label: string;
+  startUtc: string;
+  endUtc: string;
+  color: string;
+  /** the stretch is out of adherence and not excused */
+  out?: boolean;
+}
+
+/** a segment this wide (percent of the day) has room for its own name */
+const LABEL_MIN_WIDTH = 9;
+
 function TimelineBars({
   view,
   now,
@@ -615,55 +675,95 @@ function TimelineBars({
   const window = timelineWindow(view, now);
   if (!window) return <p className="wfm-empty">{t('rta.person.noDay')}</p>;
   const ticks = hourTicks(window.startMs, window.endMs);
-  const shiftSegments = view.shifts.flatMap((shift) =>
-    shift.segments.map((segment) => ({
+  const workColor = activityColor('WORK', customColors);
+  // the shift itself is a WORK stretch; the activities inside it are drawn over it
+  const shiftSegments: BarSegment[] = view.shifts.flatMap((shift) => [
+    {
+      key: `${shift.instanceId}|shift`,
+      label: t('rta.person.shiftLine', { code: shift.templateCode }),
+      startUtc: shift.startUtc,
+      endUtc: shift.endUtc,
+      color: workColor,
+    },
+    ...shift.segments.map((segment) => ({
       key: `${shift.instanceId}|${segment.startUtc}`,
       label: activityName(segment.activity),
       startUtc: segment.startUtc,
       endUtc: segment.endUtc,
       color: activityColor(segment.activity, customColors),
     })),
-  );
-  const stateSegments = view.states.map((span) => ({
-    key: `${span.startUtc}|${span.state}`,
-    label: `${stateName(span.state)}${span.reasonCode ? ` (${span.reasonCode})` : ''}`,
-    startUtc: span.startUtc,
-    endUtc: span.endUtc ?? new Date(now).toISOString(),
-    color: stateColor(span.state),
-  }));
-  const bar = (
-    caption: string,
-    segments: { key: string; label: string; startUtc: string; endUtc: string; color: string }[],
-  ) => (
+  ]);
+  const openExceptions = view.exceptions.filter((item) => item.status !== 'EXCUSED');
+  const stateSegments: BarSegment[] = view.states.map((span) => {
+    const endUtc = span.endUtc ?? new Date(now).toISOString();
+    const out = openExceptions.some(
+      (item) =>
+        Date.parse(item.startUtc) < Date.parse(endUtc) &&
+        Date.parse(item.endUtc) > Date.parse(span.startUtc),
+    );
+    return {
+      key: `${span.startUtc}|${span.state}`,
+      label: `${stateName(span.state)}${span.reasonCode ? ` (${span.reasonCode})` : ''}`,
+      startUtc: span.startUtc,
+      endUtc,
+      color: stateColor(span.state),
+      out,
+    };
+  });
+  const legendOf = (segments: BarSegment[]) => {
+    const seen = new Map<string, string>();
+    for (const segment of segments) seen.set(segment.label, segment.color);
+    return [...seen];
+  };
+  const bar = (caption: string, segments: BarSegment[]) => (
     <div className="wfm-timeline-row">
       <span className="wfm-timeline-caption">{caption}</span>
-      <div className="wfm-bar" role="img" aria-label={caption}>
-        {segments.map((segment) => {
-          const geometry = barGeometry(
-            { startMs: Date.parse(segment.startUtc), endMs: Date.parse(segment.endUtc) },
-            window.startMs,
-            window.endMs,
-          );
-          if (!geometry) return null;
-          return (
-            <span
-              key={segment.key}
-              className="wfm-bar-seg"
-              title={`${segment.label} ${hm(segment.startUtc)}–${hm(segment.endUtc)}`}
-              style={{
-                insetInlineStart: `${geometry.left}%`,
-                inlineSize: `${geometry.width}%`,
-                background: segment.color,
-              }}
-            />
-          );
-        })}
+      <div>
+        <div className="wfm-bar" role="img" aria-label={caption}>
+          {segments.map((segment) => {
+            const geometry = barGeometry(
+              { startMs: Date.parse(segment.startUtc), endMs: Date.parse(segment.endUtc) },
+              window.startMs,
+              window.endMs,
+            );
+            if (!geometry) return null;
+            return (
+              <span
+                key={segment.key}
+                className="wfm-bar-seg"
+                data-out={segment.out || undefined}
+                title={`${segment.label} ${hm(segment.startUtc)}–${hm(segment.endUtc)}`}
+                style={{
+                  insetInlineStart: `${geometry.left}%`,
+                  inlineSize: `${geometry.width}%`,
+                  backgroundColor: segment.color,
+                }}
+              >
+                {geometry.width >= LABEL_MIN_WIDTH ? (
+                  <span className="wfm-bar-label">{segment.label}</span>
+                ) : null}
+              </span>
+            );
+          })}
+        </div>
+        <ul className="wfm-key">
+          {legendOf(segments).map(([label, color]) => (
+            <li key={label}>
+              <span className="wfm-swatch" style={{ background: color }} aria-hidden="true" />
+              {label}
+            </li>
+          ))}
+          {segments.some((segment) => segment.out) ? (
+            <li>
+              <span className="wfm-swatch wfm-swatch-out" aria-hidden="true" />
+              {t('rta.person.outMark')}
+            </li>
+          ) : null}
+        </ul>
       </div>
     </div>
   );
-  const text = (
-    segments: { key: string; label: string; startUtc: string; endUtc: string; color: string }[],
-  ) => (
+  const text = (segments: BarSegment[]) => (
     <ul className="wfm-legend wfm-timeline-list">
       {segments.map((segment) => (
         <li key={segment.key}>
@@ -671,6 +771,7 @@ function TimelineBars({
           <span>
             {t('adherence.window', { from: hm(segment.startUtc), to: hm(segment.endUtc) })}{' '}
             {segment.label}
+            {segment.out ? ` · ${t('rta.person.outMark')}` : ''}
           </span>
         </li>
       ))}
@@ -698,7 +799,7 @@ function TimelineBars({
           </div>
         </div>
       </div>
-      <details>
+      <details open>
         <summary>{t('rta.person.asText')}</summary>
         <h3 className="wfm-subhead">{t('rta.person.planned')}</h3>
         {shiftSegments.length ? text(shiftSegments) : <p className="wfm-muted">—</p>}
@@ -709,11 +810,7 @@ function TimelineBars({
   );
 }
 
-const DECISIONS: readonly { to: ExceptionStatus; from: readonly ExceptionStatus[] }[] = [
-  { to: 'EXCUSED', from: ['OPEN', 'CONFIRMED'] },
-  { to: 'CONFIRMED', from: ['OPEN', 'EXCUSED'] },
-  { to: 'OPEN', from: ['EXCUSED', 'CONFIRMED'] },
-];
+const DECISIONS: readonly ExceptionStatus[] = ['EXCUSED', 'CONFIRMED', 'OPEN'];
 
 function ExceptionsPanel({
   api,
@@ -734,13 +831,32 @@ function ExceptionsPanel({
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string>();
-  const [adding, setAdding] = useState({
-    start: '',
-    end: '',
-    reason: '',
+  // the form starts on the day's own shift, in the site's time
+  const [adding, setAdding] = useState(() => {
+    const first = view.shifts[0];
+    const local = (iso: string | undefined, fallback: string) =>
+      iso
+        ? new Intl.DateTimeFormat('sv-SE', {
+            timeZone: view.timezone ?? 'UTC',
+            dateStyle: 'short',
+            timeStyle: 'short',
+          })
+            .format(new Date(iso))
+            .replace(' ', 'T')
+        : `${view.dateLocal}T${fallback}`;
+    return {
+      start: local(first?.startUtc, '00:00'),
+      end: local(first?.endUtc, '23:59'),
+      reason: '',
+    };
   });
+  const formRef = useRef<HTMLFormElement>(null);
   const [addError, setAddError] = useState<{ field?: string; message: string }>();
   const [saving, setSaving] = useState(false);
+  // a refused form puts the keyboard on the first field it points at
+  useEffect(() => {
+    if (addError) formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [addError]);
 
   const decide = (item: ExceptionView, status: ExceptionStatus) => {
     setBusy(`${item.id}|${status}`);
@@ -834,19 +950,17 @@ function ExceptionsPanel({
                   </span>
                 ) : null}
                 <span className="wfm-chips">
-                  {DECISIONS.filter((decision) => decision.from.includes(item.status)).map(
-                    (decision) => (
-                      <Button
-                        key={decision.to}
-                        size="sm"
-                        variant="secondary"
-                        isDisabled={busy !== null}
-                        onPress={() => decide(item, decision.to)}
-                      >
-                        {t(`rta.exceptions.action.${decision.to}`)}
-                      </Button>
-                    ),
-                  )}
+                  {DECISIONS.map((decision) => (
+                    <Button
+                      key={decision}
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={busy !== null || item.status === decision}
+                      onPress={() => decide(item, decision)}
+                    >
+                      {t(`rta.exceptions.action.${decision}`)}
+                    </Button>
+                  ))}
                 </span>
               </li>
             ))}
@@ -859,6 +973,7 @@ function ExceptionsPanel({
         </p>
       ) : null}
       <form
+        ref={formRef}
         className="wfm-fieldset wfm-exception-form"
         noValidate
         onSubmit={(event) => {
