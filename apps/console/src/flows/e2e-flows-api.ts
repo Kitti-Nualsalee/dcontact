@@ -468,11 +468,6 @@ export function installFlowsHarnessNavigation() {
       labelKey: 'navigation.pages.flows.entries',
       path: '/?view=flows&section=entries',
     },
-    {
-      id: 'business-hours',
-      labelKey: 'navigation.pages.flows.businessHours',
-      path: '/?view=flows&section=business-hours',
-    },
   ];
   const navigation = {
     groups: [{ id: 'automation', labelKey: 'navigation.groups.automation' }],
