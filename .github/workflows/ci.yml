@@ -225,6 +225,10 @@ jobs:
         run: |
           pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/business-hours-settings.integration.ts
           pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/flow-chat.integration.ts
+      - name: Check tenant dispositions (AM3) sets, queue binding, wrap-up choice and isolation under real RLS
+        run: |
+          pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/dispositions.integration.ts
+          pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/interaction-outcome-outbox.integration.ts
 
       - name: Check the Device Hub (#1100) voice devices, attach rules, commands and isolation under real RLS
         run: |

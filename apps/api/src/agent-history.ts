@@ -13,6 +13,7 @@ import {
   channelFrom,
   type WorkActor,
   type WorkChannel,
+  dispositionSnapshot,
 } from './agent-work-metrics.js';
 import { readWorkTranscript } from './work-transcript.js';
 
@@ -105,6 +106,9 @@ export async function readAgentHistory(
         started_at: Date;
         ended_at: Date | null;
         disposition: string | null;
+        disposition_code: string | null;
+        disposition_name_th: string | null;
+        disposition_name_en: string | null;
         recorded_at: Date;
         recorded_at_source: 'SERVER_COMMIT' | 'LEGACY_EVENT' | 'LEGACY_FALLBACK';
         legacy: boolean;
@@ -120,6 +124,7 @@ export async function readAgentHistory(
       startedAt: row.started_at.toISOString(),
       endedAt: row.ended_at?.toISOString() ?? null,
       disposition: row.disposition,
+      ...dispositionSnapshot(row),
       recordedAt: row.recorded_at.toISOString(),
       recordedAtSource: row.recorded_at_source,
       legacy: row.legacy,

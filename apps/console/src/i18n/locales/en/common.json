@@ -31,6 +31,7 @@
       "home": "Home",
       "voiceRouting": "Voice configuration",
       "businessHours": "Business hours",
+      "dispositions": "Dispositions",
       "tenantPeople": "User accounts",
       "coreSettings": "Organization settings",
       "customers": "Customers",
@@ -199,6 +200,10 @@
       "account": {
         "title": "D-Contact",
         "detail": "Sign in to manage your account"
+      },
+      "dispositions": {
+        "title": "Dispositions",
+        "detail": "Sign in before managing dispositions"
       },
       "customerChannels": {
         "title": "Customer channels",

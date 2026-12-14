@@ -439,7 +439,7 @@
       "enabled": "รับและส่งสายของ tenant นี้",
       "noneAvailable": "Tenant ที่พร้อมใช้งานทุกรายอยู่ที่ขอบ SIP แล้ว",
       "unknown": "ไม่พบ tenant ในระบบ",
-      "saved": "บันทึก tenant ที่ขอบ SIP แล้ว"
+      "saved": "บันทึก tenant {{name}} ที่ขอบ SIP แล้ว"
     },
     "trunks": {
       "title": "Trunk",
@@ -551,7 +551,8 @@
         "e164": "เบอร์",
         "trunk_id": "trunk",
         "route_to": "ปลายทางในระบบ"
-      }
+      },
+      "you": "คุณ"
     },
     "invalid": {
       "reason": "กรอกเหตุผล 3–500 ตัวอักษร",
@@ -577,6 +578,10 @@
       "otherTenantNumbers": "trunk นี้มีเบอร์ของ tenant อื่น ย้ายเบอร์ออกก่อนจึงจะกำหนดเป็นของ tenant นี้ได้",
       "mustBeOff": "ปิดก่อนจึงจะลบได้",
       "hasNumbers": "ย้ายหรือลบเบอร์ของ trunk นี้ก่อน"
-    }
+    },
+    "discardTitle": "ทิ้งการแก้ไขที่ยังไม่บันทึก?",
+    "discardBody": "การแก้ไขใน “{{item}}” ยังไม่ได้บันทึก เปิดรายการอื่นแล้วการแก้ไขนี้จะหายไป",
+    "keepEditing": "แก้ไขต่อ",
+    "discard": "ทิ้งการแก้ไข"
   }
 }

@@ -33,6 +33,7 @@ export const CONSOLE_NAVIGATION_VIEWS: ReadonlySet<string> = new Set([
   'customer-channels',
   'voice-routing',
   'business-hours',
+  'dispositions',
   'tenant-people',
   'customers',
   'customer-tags',

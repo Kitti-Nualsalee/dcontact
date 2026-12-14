@@ -24,7 +24,9 @@ import {
   toastQueue,
   type ChatTranscriptMessage,
 } from '@d-contact/ui-react';
-import type { WrapupIntentV1, WrapupResultV1 } from '../agent-api.js';
+import type { DispositionChoices, WrapupIntentV1, WrapupResultV1 } from '../agent-api.js';
+import { DispositionPicker, DispositionPlaceholder } from '../wrapup-dispositions.js';
+import { effectiveChoice, savedDispositionName } from '../wrapup-choice.js';
 import { PaneIcon } from '../workspace-pane.js';
 import type { WebchatApi, WebchatChannel, WebchatChat, WebchatMessage } from './webchat-api.js';
 import {
@@ -55,20 +57,22 @@ export function useWebchat(options: {
   api?: WebchatApi;
   enabled: boolean;
   submitWrapup?: (intent: WrapupIntentV1) => Promise<WrapupResultV1>;
+  loadDispositions?: (interactionId: string) => Promise<DispositionChoices | null>;
 }): { store: WebchatStore; state: WebchatState } | undefined {
-  const { api, enabled, submitWrapup } = options;
+  const { api, enabled, submitWrapup, loadDispositions } = options;
   const store = useMemo(
     () =>
       enabled && api && submitWrapup
         ? new WebchatStore({
             api,
             submitWrapup,
+            loadDispositions,
             newId: () => crypto.randomUUID(),
             now: () => new Date(),
             visible: () => document.visibilityState === 'visible' && document.hasFocus(),
           })
         : undefined,
-    [api, enabled, submitWrapup],
+    [api, enabled, submitWrapup, loadDispositions],
   );
   useEffect(() => {
     if (!store) return;
@@ -819,10 +823,33 @@ export function WebchatWrapupPanel({
   const visitor = useVisitorName();
   const { chat, wrapup } = room;
   const name = visitor(chat.visitorLabel, chat.channel);
-  const first = useRef<HTMLButtonElement>(null);
+  const first = useRef<HTMLButtonElement & HTMLInputElement>(null);
+  const { locale } = useLocale();
+  const wrapupOpen = chat.state === 'WRAPUP';
   useEffect(() => {
-    if (focusToken > 0) first.current?.focus();
-  }, [focusToken]);
+    if (wrapupOpen) void store.loadChoices(chat.interactionId);
+  }, [store, chat.interactionId, wrapupOpen]);
+  const choices = wrapup.choices;
+  const choicesPending = !choices || choices.status === 'loading';
+  useEffect(() => {
+    // the first outcome exists once the choices are known
+    if (focusToken > 0 && !choicesPending) first.current?.focus();
+  }, [focusToken, choicesPending]);
+  const refocus = useRef(false);
+  useEffect(() => {
+    // after a refused choice the reloaded list takes focus, so the Agent is not left on <body>
+    if (choices?.status === 'loading' && wrapup.error === 'notOffered') refocus.current = true;
+    if (choices?.status === 'ready' && refocus.current) {
+      refocus.current = false;
+      first.current?.focus();
+    }
+  }, [choices?.status, wrapup.error]);
+  const outcomeChosen =
+    choices?.status === 'ready'
+      ? effectiveChoice(choices.choices, wrapup.dispositionId) !== undefined
+      : choices?.status === 'loading' || choices?.status === 'error'
+        ? false
+        : Boolean(wrapup.disposition);
   const noteLength = [...wrapup.note.replace(/\r\n/g, '\n').trim()].length;
   const validNote = noteLength >= 1 && noteLength <= WEBCHAT_MAX_LENGTH;
   const locked = wrapup.pending || wrapup.error === 'unknown';
@@ -877,25 +904,55 @@ export function WebchatWrapupPanel({
         <h2 id="aw-chat-wrapup-title">{t('chat.wrapup.title')}</h2>
         <p className="aw-copy">{t('chat.wrapup.copy')}</p>
       </div>
-      <div className="aw-segmented" role="group" aria-label={t('wrapup.choose')}>
-        <button
-          ref={first}
-          type="button"
-          aria-pressed={wrapup.disposition === 'CUSTOMER_ASSISTED'}
+      {choices?.status === 'loading' && choices.previous ? (
+        <DispositionPicker
+          choices={choices.previous}
+          selectedId={undefined}
+          disabled
+          onSelect={() => undefined}
+          idPrefix="aw-chat-disposition"
+          notOffered={wrapup.error === 'notOffered'}
+        />
+      ) : choices?.status === 'loading' || choices?.status === 'error' ? (
+        <DispositionPlaceholder
+          state={choices}
+          onRetry={() => void store.loadChoices(chat.interactionId, true)}
+        />
+      ) : choices?.status === 'ready' ? (
+        <DispositionPicker
+          choices={choices.choices}
+          selectedId={wrapup.dispositionId}
           disabled={locked}
-          onClick={() => store.setWrapup(chat.interactionId, { disposition: 'CUSTOMER_ASSISTED' })}
-        >
-          {t('wrapup.assisted')}
-        </button>
-        <button
-          type="button"
-          aria-pressed={wrapup.disposition === 'FOLLOW_UP_REQUIRED'}
-          disabled={locked}
-          onClick={() => store.setWrapup(chat.interactionId, { disposition: 'FOLLOW_UP_REQUIRED' })}
-        >
-          {t('wrapup.followUp')}
-        </button>
-      </div>
+          onSelect={(id) => store.setWrapup(chat.interactionId, { dispositionId: id })}
+          firstRef={first}
+          idPrefix="aw-chat-disposition"
+          notOffered={wrapup.error === 'notOffered'}
+        />
+      ) : (
+        <div className="aw-segmented" role="group" aria-label={t('wrapup.choose')}>
+          <button
+            ref={first}
+            type="button"
+            aria-pressed={wrapup.disposition === 'CUSTOMER_ASSISTED'}
+            disabled={locked}
+            onClick={() =>
+              store.setWrapup(chat.interactionId, { disposition: 'CUSTOMER_ASSISTED' })
+            }
+          >
+            {t('wrapup.assisted')}
+          </button>
+          <button
+            type="button"
+            aria-pressed={wrapup.disposition === 'FOLLOW_UP_REQUIRED'}
+            disabled={locked}
+            onClick={() =>
+              store.setWrapup(chat.interactionId, { disposition: 'FOLLOW_UP_REQUIRED' })
+            }
+          >
+            {t('wrapup.followUp')}
+          </button>
+        </div>
+      )}
       <label htmlFor="aw-chat-wrapup-note">{t('wrapup.note')}</label>
       <textarea
         id="aw-chat-wrapup-note"
@@ -909,7 +966,7 @@ export function WebchatWrapupPanel({
       {!validNote && wrapup.note ? <p>{t('wrapup.noteRequired')}</p> : null}
       <Button
         variant="primary"
-        isDisabled={!wrapup.disposition || !validNote || !sessionReady || wrapup.pending}
+        isDisabled={!outcomeChosen || !validNote || !sessionReady || wrapup.pending}
         onPress={() => void save()}
       >
         {wrapup.error === 'unknown' ? t('chat.wrapup.retry') : t('wrapup.submit')}
@@ -933,9 +990,10 @@ export function WebchatClosedPanel({ closed }: { closed: ClosedChat }) {
     <article className="aw-panel" aria-live="polite">
       <h2>{t('wrapup.saved')}</h2>
       <p>
-        {closed.result.disposition === 'CUSTOMER_ASSISTED'
-          ? t('wrapup.assisted')
-          : t('wrapup.followUp')}
+        {savedDispositionName(closed.result, locale) ??
+          (closed.result.disposition === 'CUSTOMER_ASSISTED'
+            ? t('wrapup.assisted')
+            : t('wrapup.followUp'))}
       </p>
       <p className="aw-wrapup-note">{closed.result.note}</p>
       <time dateTime={closed.result.recordedAt}>

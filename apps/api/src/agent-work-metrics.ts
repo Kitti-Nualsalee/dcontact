@@ -195,6 +195,7 @@ export function completedScopeWorkSql(tenantId: string, scope: WorkScope): Prism
       ${team ? Prisma.sql`attribution.team_id` : Prisma.sql`NULL::uuid`} AS team_id,
       COALESCE(interaction.answered_at, interaction.queued_at) AS started_at,
       interaction.answered_at, interaction.ended_at, interaction.wrap_up_code AS disposition,
+      result.disposition_code, result.disposition_name_th, result.disposition_name_en,
       COALESCE(result.recorded_at, completion.created_at AT TIME ZONE 'UTC',
         interaction.ended_at AT TIME ZONE 'UTC', interaction.queued_at AT TIME ZONE 'UTC') AS recorded_at,
       CASE WHEN result.interaction_id IS NOT NULL THEN 'SERVER_COMMIT'
@@ -234,6 +235,23 @@ export function workFilterSql(filter: WorkFilter): Prisma.Sql[] {
   if (filter.agentId) conditions.push(Prisma.sql`agent_id = ${filter.agentId}::uuid`);
   if (filter.channel) conditions.push(Prisma.sql`channel = ${filter.channel}`);
   return conditions;
+}
+
+/** #AM3 the tenant disposition a result was recorded with, as it read then; null on legacy results */
+export interface DispositionSnapshotRow {
+  disposition_code: string | null;
+  disposition_name_th: string | null;
+  disposition_name_en: string | null;
+}
+
+export function dispositionSnapshot(row: DispositionSnapshotRow) {
+  return {
+    dispositionCode: row.disposition_code,
+    dispositionName:
+      row.disposition_name_th !== null && row.disposition_name_en !== null
+        ? { th: row.disposition_name_th, en: row.disposition_name_en }
+        : null,
+  };
 }
 
 export function whereSql(conditions: Prisma.Sql[]): Prisma.Sql {

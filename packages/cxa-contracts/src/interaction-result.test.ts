@@ -75,6 +75,29 @@ const commandDraft: J2OwnerCommandDraftV1 = {
   intent: { campaignId: campaignId('campaign-a') },
 };
 
+test('a disposition outcome may name the tenant disposition behind its kind without changing the kind hash', () => {
+  const withCode = { ...outcome, dispositionCode: 'BILLING_QUESTION' };
+  assert.deepEqual(validateInteractionOutcomePayload(withCode), withCode);
+  assert.equal(validateInteractionOutcomePayload(outcome).outcomeCode, withCode.outcomeCode);
+  assert.notEqual(
+    canonicalInteractionOutcomeHash(withCode),
+    canonicalInteractionOutcomeHash(outcome),
+  );
+  assert.throws(
+    () => validateInteractionOutcomePayload({ ...outcome, dispositionCode: 'lower case' }),
+    (error: unknown) =>
+      error instanceof J2PayloadContractError && error.code === 'PAYLOAD_VALIDATION_FAILED',
+  );
+  assert.throws(() =>
+    validateInteractionOutcomePayload({
+      ...outcome,
+      outcomeType: 'INTERACTION_ABANDONED',
+      outcomeCode: 'ABANDONED',
+      dispositionCode: 'BILLING_QUESTION',
+    }),
+  );
+});
+
 test('validates the closed outcome allowlist and canonical correction lineage', () => {
   assert.deepEqual(validateInteractionOutcomePayload(outcome), outcome);
   assert.throws(
