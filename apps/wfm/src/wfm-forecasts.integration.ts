@@ -1,0 +1,470 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test, { after } from 'node:test';
+import { PrismaClient } from '@d-contact/db';
+import { WfmForecasting } from './wfm-forecasts.js';
+import { WfmPlanningGroups } from './wfm-planning-groups.js';
+import { WfmError, WfmScheduling, type WfmActor } from './wfm-scheduling.js';
+
+/** #1222 rollup, history imports, special days and forecasts against a real database through the application role */
+
+const owner = new PrismaClient();
+const application = new PrismaClient({
+  datasources: {
+    db: {
+      url:
+        process.env.APPLICATION_DATABASE_URL ??
+        'postgresql://dcontact_app:dcontact_app@localhost:5433/dcontact?schema=public',
+    },
+  },
+});
+after(async () => {
+  await Promise.all([owner.$disconnect(), application.$disconnect()]);
+});
+
+// Sunday 3 January 2027, 12:00 Bangkok: the forecast starts tomorrow
+let now = new Date('2027-01-03T05:00:00Z');
+const clock = () => now;
+const wfm = new WfmScheduling(application, clock);
+const groups = new WfmPlanningGroups(application, clock);
+const forecasting = new WfmForecasting(application, clock);
+
+/** the error code of a call; validation may throw before the promise exists, so the call is wrapped */
+async function code(work: Promise<unknown> | (() => Promise<unknown>)): Promise<string> {
+  try {
+    await (typeof work === 'function' ? work() : work);
+  } catch (error) {
+    if (error instanceof WfmError) return error.field ? `${error.code}:${error.field}` : error.code;
+    throw error;
+  }
+  return 'OK';
+}
+
+async function setup() {
+  const tenantId = randomUUID();
+  await owner.tenant.create({
+    data: { id: tenantId, name: 'Demo', slug: `fc-${tenantId}`, sipDomain: `${tenantId}.test` },
+  });
+  const adminId = randomUUID();
+  await owner.user.create({
+    data: {
+      id: adminId,
+      tenantId,
+      role: 'ADMIN',
+      displayName: 'Admin',
+      email: `${adminId}@test.invalid`,
+      passwordHash: 'unused',
+    },
+  });
+  const admin: WfmActor = { tenantId, userId: adminId };
+  const queueId = randomUUID();
+  const otherQueue = randomUUID();
+  await owner.queue.createMany({
+    data: [
+      { id: queueId, tenantId, name: 'Care', channels: ['VOICE', 'FACEBOOK'], slaThresholdSec: 20 },
+      { id: otherQueue, tenantId, name: 'Elsewhere', channels: ['VOICE'] },
+    ],
+  });
+  const site = await wfm.createSite(admin, { name: 'HQ', timezone: 'Asia/Bangkok' });
+  const group = await groups.create(admin, {
+    siteId: site.id,
+    name: 'Care',
+    color: '#336699',
+    defaultShrinkagePct: 20,
+    chatConcurrency: 2,
+  });
+  await groups.setQueues(admin, group.id, { queueIds: [queueId] });
+  return { tenantId, admin, queueId, otherQueue, group };
+}
+
+/** an inbound interaction queued at a Bangkok wall clock */
+async function interaction(
+  tenantId: string,
+  queueId: string,
+  queued: string,
+  answeredAfterSec: number | null,
+  talkSec: number,
+  channel: 'VOICE' | 'FACEBOOK' = 'VOICE',
+) {
+  const queuedAt = new Date(`${queued}+07:00`);
+  const answeredAt =
+    answeredAfterSec === null ? null : new Date(queuedAt.getTime() + answeredAfterSec * 1000);
+  await owner.interaction.create({
+    data: {
+      tenantId,
+      queueId,
+      channel,
+      direction: 'INBOUND',
+      state: answeredAt ? 'COMPLETED' : 'ABANDONED',
+      queuedAt,
+      answeredAt,
+      endedAt: answeredAt
+        ? new Date(answeredAt.getTime() + talkSec * 1000)
+        : new Date(queuedAt.getTime() + 60_000),
+    },
+  });
+}
+
+test('rollup: the group queues work lands per 15 minutes with SL and AHT; other queues stay out', async () => {
+  const { tenantId, queueId, otherQueue, group, admin } = await setup();
+  await interaction(tenantId, queueId, '2026-12-28T09:01:00', 10, 200);
+  await interaction(tenantId, queueId, '2026-12-28T09:14:00', 40, 400);
+  await interaction(tenantId, queueId, '2026-12-28T09:05:00', null, 0);
+  // a completed LINE chat needs a wrap-up result (trigger); a Facebook one does not
+  await interaction(tenantId, queueId, '2026-12-28T09:20:00', 5, 100, 'FACEBOOK');
+  await interaction(tenantId, otherQueue, '2026-12-28T09:02:00', 5, 100);
+  const result = await forecasting.rollupTenant(tenantId);
+  assert.equal(result.groups, 1);
+  assert.equal(result.rows, 2);
+  const stats = await forecasting.listIntervalStats(admin, {
+    groupId: group.id,
+    from: '2026-12-28',
+    to: '2026-12-28',
+  });
+  assert.deepEqual(
+    stats.items.map((row) => [
+      row.channel,
+      row.intervalStart,
+      row.offered,
+      row.handled,
+      row.abandoned,
+      row.answeredInSl,
+      row.ahtSec,
+      row.source,
+    ]),
+    [
+      ['VOICE', '2026-12-28T02:00:00.000Z', 3, 2, 1, 1, 300, 'ACTUAL'],
+      ['FACEBOOK', '2026-12-28T02:15:00.000Z', 1, 1, 0, 1, 100, 'ACTUAL'],
+    ],
+  );
+  // a second round finds the same and changes nothing
+  await forecasting.rollupTenant(tenantId);
+  const again = await forecasting.listIntervalStats(admin, {
+    groupId: group.id,
+    from: '2026-12-28',
+    to: '2026-12-28',
+  });
+  assert.equal(again.items.length, 2);
+});
+
+test('rollup: a queue added later is backfilled over 13 weeks, not only the re-read window', async () => {
+  const { tenantId, queueId, otherQueue, group, admin } = await setup();
+  await interaction(tenantId, queueId, '2026-12-28T09:01:00', 10, 200);
+  await forecasting.rollupTenant(tenantId);
+  // the other queue had work six weeks ago; it joins the group now
+  await interaction(tenantId, otherQueue, '2026-11-23T10:00:00', 5, 100);
+  await groups.setQueues(admin, group.id, { queueIds: [queueId, otherQueue] });
+  await forecasting.rollupTenant(tenantId);
+  const stats = await forecasting.listIntervalStats(admin, {
+    groupId: group.id,
+    from: '2026-11-23',
+    to: '2026-11-23',
+  });
+  assert.deepEqual(
+    stats.items.map((row) => [row.intervalStart, row.offered]),
+    [['2026-11-23T03:00:00.000Z', 1]],
+  );
+});
+
+test('history import: good rows land, bad rows are reported, measured intervals win', async () => {
+  const { tenantId, queueId, group, admin } = await setup();
+  await interaction(tenantId, queueId, '2026-12-28T09:01:00', 10, 200);
+  await forecasting.rollupTenant(tenantId);
+  const csv = [
+    'interval_start,channel,offered,handled,abandoned,aht_sec',
+    '2026-12-28 09:00,VOICE,99,99,0,999',
+    '2026-12-21 09:00,VOICE,20,18,2,240',
+    '2026-12-21 09:07,VOICE,1,1,0,1',
+  ].join('\n');
+  const imported = await forecasting.importHistory(admin, group.id, Buffer.from(csv));
+  assert.equal(imported.status, 'COMPLETED');
+  assert.deepEqual(
+    [imported.rowCount, imported.acceptedCount, imported.skippedCount, imported.errorCount],
+    [3, 1, 1, 1],
+  );
+  assert.deepEqual(imported.errors, [
+    { line: 4, field: 'interval_start', code: 'NOT_ON_INTERVAL' },
+  ]);
+  const stats = await forecasting.listIntervalStats(admin, {
+    groupId: group.id,
+    from: '2026-12-21',
+    to: '2026-12-28',
+  });
+  assert.deepEqual(
+    stats.items.map((row) => [row.intervalStart, row.offered, row.source]),
+    [
+      ['2026-12-21T02:00:00.000Z', 20, 'IMPORT'],
+      ['2026-12-28T02:00:00.000Z', 1, 'ACTUAL'],
+    ],
+  );
+  assert.equal(
+    await code(forecasting.importHistory(admin, group.id, Buffer.from('channel,offered\n'))),
+    'HISTORY_FILE_INVALID:interval_start',
+  );
+  // the rejected file is on record too
+  const imports = await forecasting.listImports(admin, group.id);
+  assert.deepEqual(
+    imports.map((item) => [item.status, item.errors]),
+    [
+      ['REJECTED', [{ line: 1, field: 'interval_start', code: 'INVALID' }]],
+      ['COMPLETED', [{ line: 4, field: 'interval_start', code: 'NOT_ON_INTERVAL' }]],
+    ],
+  );
+});
+
+test('forecast: built from history, staffed, edited, bulk edited, reset and archived', async () => {
+  const { tenantId, group, admin } = await setup();
+  // two Mondays of history at 09:00: 20 then 40 calls of 180 s
+  await forecasting.importHistory(
+    admin,
+    group.id,
+    Buffer.from(
+      [
+        'interval_start,channel,offered,handled,abandoned,aht_sec',
+        '2026-12-21 09:00,VOICE,20,20,0,180',
+        '2026-12-28 09:00,VOICE,40,40,0,180',
+      ].join('\n'),
+    ),
+  );
+  const profile = await forecasting.createProfile(admin, {
+    name: 'Standard',
+    slTargetPct: 80,
+    maxOccupancyPct: 100,
+  });
+  const created = await forecasting.create(admin, {
+    groupId: group.id,
+    name: 'January',
+    startDate: '2027-01-04',
+    weeks: 1,
+    channels: ['VOICE'],
+    profileId: profile.id,
+  });
+  assert.equal(created.forecast.status, 'READY');
+  assert.equal(created.forecast.historyDays, 2);
+  // shrinkage from the group (no value in the profile body → profile default 30)
+  assert.equal(created.forecast.shrinkagePct, 30);
+  assert.equal(created.intervals.length, 7 * 96);
+  const nine = (detail: typeof created) =>
+    detail.intervals.find((slot) => slot.intervalStart === '2027-01-04T02:00:00.000Z')!;
+  const nineStaff = (detail: typeof created) =>
+    detail.requirements.find((row) => row.intervalStart === '2027-01-04T02:00:00.000Z')!;
+  // weights 2 (12-28) and 1 (12-21): (80 + 20) / 3 = 33.33 calls
+  assert.equal(nine(created).volume, 33.33);
+  assert.equal(nine(created).ahtSec, 180);
+  assert.equal(nine(created).minuteLocal, 540);
+  assert.ok(nineStaff(created).onFloor > 0);
+  assert.equal(nineStaff(created).scheduled, Math.ceil(nineStaff(created).onFloor / 0.7 - 1e-9));
+
+  // a typed interval becomes MANUAL and its staffing follows
+  const edited = await forecasting.editIntervals(admin, created.forecast.id, {
+    expectedVersion: created.forecast.version,
+    changes: [
+      { channel: 'VOICE', intervalStart: '2027-01-04T02:00:00.000Z', volume: 50, ahtSec: 180 },
+    ],
+  });
+  assert.equal(nine(edited).source, 'MANUAL');
+  assert.equal(nine(edited).modelVolume, 33.33);
+  assert.equal(nineStaff(edited).onFloor, 14);
+  assert.equal(
+    await code(
+      forecasting.editIntervals(admin, created.forecast.id, {
+        expectedVersion: created.forecast.version,
+        changes: [{ channel: 'VOICE', intervalStart: '2027-01-04T02:00:00.000Z', volume: 1 }],
+      }),
+    ),
+    'VERSION_CONFLICT',
+  );
+
+  // a rerun keeps the typed value
+  const rerun = await forecasting.rerun(admin, created.forecast.id, {
+    expectedVersion: edited.forecast.version,
+  });
+  assert.equal(nine(rerun).volume, 50);
+  assert.equal(nine(rerun).source, 'MANUAL');
+
+  // +10% on Monday mornings 08:00–12:00
+  const scaled = await forecasting.bulkEdit(admin, created.forecast.id, {
+    expectedVersion: rerun.forecast.version,
+    kind: 'SCALE',
+    volumePct: 10,
+    selection: {
+      fromDate: '2027-01-04',
+      toDate: '2027-01-04',
+      fromLocal: '08:00',
+      toLocal: '12:00',
+    },
+  });
+  assert.equal(scaled.changed, 16);
+  assert.equal(nine(scaled).volume, 55);
+
+  // reset the morning back to the model
+  const reset = await forecasting.bulkEdit(admin, created.forecast.id, {
+    expectedVersion: scaled.forecast.version,
+    kind: 'RESET',
+    selection: {
+      fromDate: '2027-01-04',
+      toDate: '2027-01-04',
+      fromLocal: '08:00',
+      toLocal: '12:00',
+    },
+  });
+  assert.equal(nine(reset).volume, 33.33);
+  assert.equal(nine(reset).source, 'MODEL');
+
+  // targets change → staffing recomputed from the same intervals
+  const stricter = await forecasting.update(admin, created.forecast.id, {
+    expectedVersion: reset.forecast.version,
+    slTargetPct: 95,
+  });
+  assert.ok(nineStaff(stricter).onFloor > nineStaff(reset).onFloor);
+
+  const inUse = await forecasting.setStatus(admin, created.forecast.id, {
+    expectedVersion: stricter.forecast.version,
+    status: 'IN_USE',
+  });
+  assert.equal(inUse.status, 'IN_USE');
+  const archived = await forecasting.setStatus(admin, created.forecast.id, {
+    expectedVersion: inUse.version,
+    status: 'ARCHIVED',
+  });
+  assert.equal(
+    await code(
+      forecasting.rerun(admin, created.forecast.id, { expectedVersion: archived.version }),
+    ),
+    'FORECAST_ARCHIVED:forecastId',
+  );
+  assert.equal((await forecasting.list(admin, { groupId: group.id })).length, 1);
+});
+
+test('forecast: special days leave the base and scale their own day; accuracy once days pass', async () => {
+  const { group, admin } = await setup();
+  await forecasting.importHistory(
+    admin,
+    group.id,
+    Buffer.from(
+      [
+        'interval_start,channel,offered,handled,abandoned,aht_sec',
+        '2026-12-21 09:00,VOICE,10,10,0,180',
+        '2026-12-28 09:00,VOICE,1000,1000,0,180',
+      ].join('\n'),
+    ),
+  );
+  await forecasting.createSpecialDay(admin, { dateLocal: '2026-12-28', name: 'Year end' });
+  await forecasting.createSpecialDay(admin, {
+    groupId: group.id,
+    dateLocal: '2027-01-04',
+    name: 'Campaign',
+    volumeFactor: 2,
+  });
+  assert.equal(
+    await code(forecasting.createSpecialDay(admin, { dateLocal: '2026-12-28', name: 'Again' })),
+    'SPECIAL_DAY_TAKEN:dateLocal',
+  );
+  const created = await forecasting.create(admin, {
+    groupId: group.id,
+    name: 'Campaign week',
+    startDate: '2027-01-04',
+    weeks: 1,
+    channels: ['VOICE'],
+  });
+  const nine = created.intervals.find((slot) => slot.intervalStart === '2027-01-04T02:00:00.000Z')!;
+  // the year-end Monday is out of the base; the campaign doubles the one Monday left
+  assert.equal(nine.volume, 20);
+  assert.equal(created.forecast.historyDays, 1);
+  assert.deepEqual(created.accuracy.byDay, []);
+
+  // a day later the Monday has actuals: 15 calls at 09:00 against a forecast of 20
+  now = new Date('2027-01-05T05:00:00Z');
+  try {
+    await forecasting.importHistory(
+      admin,
+      group.id,
+      Buffer.from(
+        [
+          'interval_start,channel,offered,handled,abandoned,aht_sec',
+          '2027-01-04 09:00,VOICE,15,15,0,180',
+        ].join('\n'),
+      ),
+    );
+    const later = await forecasting.get(admin, created.forecast.id);
+    const monday = later.accuracy.byDay.find((day) => day.dateLocal === '2027-01-04')!;
+    assert.equal(monday.actual, 15);
+    assert.equal(monday.forecast, 20);
+    // |15 − 20| / 15
+    assert.equal(monday.wapePct, 33.33);
+  } finally {
+    now = new Date('2027-01-03T05:00:00Z');
+  }
+});
+
+test('forecast: no history still gives a forecast to fill in by hand; bad input is refused', async () => {
+  const { group, admin } = await setup();
+  const empty = await forecasting.create(admin, {
+    groupId: group.id,
+    name: 'Fresh',
+    startDate: '2027-01-04',
+    weeks: 2,
+    channels: ['LINE', 'VOICE'],
+  });
+  assert.equal(empty.forecast.historyDays, 0);
+  assert.deepEqual(empty.forecast.channels, ['VOICE', 'LINE']);
+  assert.equal(empty.forecast.chatConcurrency, 2);
+  assert.equal(empty.forecast.shrinkagePct, 20);
+  assert.ok(empty.requirements.every((row) => row.onFloor === 0));
+  assert.equal(
+    await code(() =>
+      forecasting.create(admin, {
+        groupId: group.id,
+        name: 'X',
+        startDate: '2027-01-04',
+        weeks: 5,
+        channels: ['VOICE'],
+      }),
+    ),
+    'INVALID_INPUT:weeks',
+  );
+  assert.equal(
+    await code(() =>
+      forecasting.create(admin, {
+        groupId: group.id,
+        name: 'X',
+        startDate: '2027-01-04',
+        weeks: 1,
+        channels: ['FAX'],
+      }),
+    ),
+    'INVALID_INPUT:channels',
+  );
+  assert.equal(
+    await code(
+      forecasting.bulkEdit(admin, empty.forecast.id, {
+        expectedVersion: empty.forecast.version,
+        kind: 'SET',
+        volume: 5,
+        selection: { channels: ['EMAIL'] },
+      }),
+    ),
+    'INVALID_INPUT:selection.channels',
+  );
+});
+
+test('another tenant sees none of it', async () => {
+  const first = await setup();
+  const second = await setup();
+  const created = await forecasting.create(first.admin, {
+    groupId: first.group.id,
+    name: 'Mine',
+    startDate: '2027-01-04',
+    weeks: 1,
+    channels: ['VOICE'],
+  });
+  assert.equal(
+    await code(forecasting.get(second.admin, created.forecast.id)),
+    'FORECAST_NOT_FOUND:forecastId',
+  );
+  assert.deepEqual(await forecasting.list(second.admin), []);
+  assert.equal(
+    await code(forecasting.importHistory(second.admin, first.group.id, Buffer.from('x'))),
+    'PLANNING_GROUP_NOT_FOUND:groupId',
+  );
+});

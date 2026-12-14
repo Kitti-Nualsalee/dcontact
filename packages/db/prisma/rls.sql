@@ -118,6 +118,9 @@ BEGIN
     -- #1202: WFM W3 planning groups, live board and publish history
     'wfm_planning_groups', 'wfm_planning_group_queues', 'wfm_planning_group_members', 'wfm_planning_group_hours',
     'wfm_rta_state', 'wfm_rta_alerts', 'wfm_publish_history',
+    -- #1222: WFM W4 interval statistics, special days, forecasts and staffing requirements
+    'wfm_history_imports', 'wfm_interval_stats', 'wfm_special_days', 'wfm_forecast_profiles', 'wfm_forecasts',
+    'wfm_forecast_intervals', 'wfm_staffing_requirements',
     -- #1086: outbound preview dialing
     'ob_preview_campaigns', 'ob_preview_records', 'ob_preview_events',
     -- #1129: outside-number dialing per tenant (platform operator writes)
@@ -176,6 +179,10 @@ REVOKE DELETE ON wfm_adherence_settings FROM dcontact_app;
 -- #1202: a planning group is switched off, an alert acknowledged, never deleted; publish history is append-only
 REVOKE DELETE ON wfm_planning_groups, wfm_rta_alerts FROM dcontact_app;
 REVOKE UPDATE, DELETE ON wfm_publish_history FROM dcontact_app;
+-- #1222: an import is a record of what was loaded; statistics, profiles and forecasts are never deleted
+-- (profiles are kept, forecasts archived)
+REVOKE UPDATE, DELETE ON wfm_history_imports FROM dcontact_app;
+REVOKE DELETE ON wfm_interval_stats, wfm_forecast_profiles, wfm_forecasts FROM dcontact_app;
 -- #1086: preview campaigns and records change state, never deleted; their timeline is append-only
 REVOKE DELETE ON ob_preview_campaigns, ob_preview_records FROM dcontact_app;
 REVOKE UPDATE, DELETE ON ob_preview_events FROM dcontact_app;
