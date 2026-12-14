@@ -5,7 +5,15 @@
  * Painting is local until "Save changes" sends one batch; the API stores the shape of each template with the
  * assignment and answers the rules that break now. Publishing is refused while any rule breaks.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
   Badge,
@@ -29,6 +37,8 @@ import {
   type AssignableAgent,
   type Schedule,
   type ScheduleDetail,
+  type ScheduleStaffing,
+  type ScheduleStaffingDay,
   type ShiftTemplate,
   type Site,
   type Violation,
@@ -41,11 +51,14 @@ import {
   addDays,
   assignmentGrid,
   cellKey,
+  coverageTone,
   hoursText,
+  minuteLabel,
   pendingList,
   periodDays,
   shiftBand,
   shiftWindow,
+  staffingHidden,
   timeOffOn,
   violationsByCell,
   weekday,
@@ -401,6 +414,26 @@ function ScheduleEditor({
   const [leaving, setLeaving] = useState(false);
   const [focus, setFocus] = useState<{ row: number; col: number }>({ row: 0, col: 0 });
   const gridRef = useRef<HTMLTableElement>(null);
+  // #1222 staffing rows: absent (null) when forecasts are switched off or the caller may not read them
+  const [staffing, setStaffing] = useState<ScheduleStaffing | 'failed' | null>(null);
+  const [staffingDay, setStaffingDay] = useState<ScheduleStaffingDay | null>(null);
+  const [staffingAttempt, setStaffingAttempt] = useState(0);
+  const savedVersion = detail?.version;
+  useEffect(() => {
+    if (savedVersion === undefined) return;
+    let active = true;
+    api.scheduleStaffing(scheduleId).then(
+      (value) => {
+        if (active) setStaffing(value);
+      },
+      (error: unknown) => {
+        if (active) setStaffing(staffingHidden(error) ? null : 'failed');
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, scheduleId, savedVersion, staffingAttempt]);
 
   useEffect(() => {
     let active = true;
@@ -763,7 +796,9 @@ function ScheduleEditor({
               className="wfm-grid"
               role="grid"
               aria-label={t('schedules.gridLabel', { brush: brushLabel })}
-              aria-rowcount={rows.length + 1}
+              aria-rowcount={
+                rows.length + 1 + (staffing === 'failed' ? 1 : staffing ? STAFFING_ROWS : 0)
+              }
               aria-colcount={days.length + 1}
               aria-busy={busy === 'saving' || undefined}
             >
@@ -861,6 +896,27 @@ function ScheduleEditor({
                   </tr>
                 ))}
               </tbody>
+              {staffing === 'failed' ? (
+                <tfoot>
+                  <tr>
+                    <th scope="row" className="wfm-grid-agent">
+                      {t('schedules.staffing.title')}
+                    </th>
+                    <td colSpan={days.length}>
+                      <span role="alert">{t('schedules.staffing.loadFailed')}</span>{' '}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onPress={() => setStaffingAttempt((value) => value + 1)}
+                      >
+                        {t('retry')}
+                      </Button>
+                    </td>
+                  </tr>
+                </tfoot>
+              ) : staffing ? (
+                <StaffingRows staffing={staffing} days={days} unsaved={pending.size > 0} />
+              ) : null}
             </table>
           )}
         </div>
@@ -893,6 +949,69 @@ function ScheduleEditor({
               })}
             </ul>
           )}
+          {staffing && staffing !== 'failed' ? (
+            <div className="wfm-section">
+              <h2>{t('schedules.staffing.sourceTitle')}</h2>
+              <p className="wfm-muted">
+                {staffing.forecasts.length
+                  ? t('schedules.staffing.from', {
+                      names: staffing.forecasts.map((item) => item.name).join(', '),
+                    })
+                  : t('schedules.staffing.noForecast')}
+              </p>
+              {staffing.forecasts.length && staffing.groupsWithoutForecast.length ? (
+                <p className="wfm-muted">
+                  {t('schedules.staffing.missing', {
+                    names: staffing.groupsWithoutForecast.map((item) => item.name).join(', '),
+                  })}
+                </p>
+              ) : null}
+              {pending.size > 0 && staffing.forecasts.length ? (
+                <p className="wfm-muted">{t('schedules.staffing.savedOnly')}</p>
+              ) : null}
+              {staffing.forecasts.length ? (
+                shortDays(staffing).length ? (
+                  <>
+                    <h3 className="wfm-subhead">{t('schedules.staffing.shortDaysTitle')}</h3>
+                    <ul className="wfm-short-days">
+                      {shortDays(staffing).map((day) => {
+                        const tone = coverageTone(day);
+                        return (
+                          <li key={day.dateLocal}>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={t('schedules.staffing.openDay', {
+                                date: staffingDayName(locale)(day.dateLocal),
+                                short: day.shortIntervals,
+                                of: day.requiredIntervals,
+                              })}
+                              onPress={() => setStaffingDay(day)}
+                            >
+                              {t('schedules.staffing.dayLink', {
+                                date: staffingDayName(locale)(day.dateLocal),
+                                short: day.shortIntervals,
+                                of: day.requiredIntervals,
+                              })}
+                            </Button>
+                            <Badge tone={tone === 'critical' ? 'critical' : 'attention'}>
+                              {t(
+                                tone === 'critical'
+                                  ? 'schedules.staffing.tone.critical'
+                                  : 'schedules.staffing.tone.short',
+                              )}
+                            </Badge>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
+                ) : (
+                  <p className="wfm-muted">{t('schedules.staffing.noShortDays')}</p>
+                )
+              ) : null}
+            </div>
+          ) : null}
           <h2>{t('schedules.legendTitle')}</h2>
           <ul className="wfm-legend">
             {templates.map((item) => (
@@ -914,6 +1033,9 @@ function ScheduleEditor({
         </aside>
       </div>
 
+      {staffingDay ? (
+        <StaffingDayDialog day={staffingDay} onClose={() => setStaffingDay(null)} />
+      ) : null}
       <Dialog
         isOpen={leaving}
         role="alertdialog"
@@ -970,4 +1092,186 @@ function ScheduleEditor({
       </Dialog>
     </main>
   );
+}
+
+// ───────────────────────────── #1222 staffing rows ─────────────────────────────
+
+const STAFFING_ROWS = 3;
+
+/**
+ * Three rows under the grid from the forecasts in use: how much of the required staffing the saved schedule covers,
+ * how many 15-minute intervals are short, and the voice service level those people would give. Numbers are per day;
+ * the short count opens the day's intervals.
+ */
+/** short days first by how badly; the grid shows the numbers, this list opens a day */
+function shortDays(staffing: ScheduleStaffing): ScheduleStaffingDay[] {
+  return staffing.days.filter((day) => {
+    const tone = coverageTone(day);
+    return tone === 'short' || tone === 'critical';
+  });
+}
+
+function StaffingRows({
+  staffing,
+  days,
+  unsaved,
+}: {
+  staffing: ScheduleStaffing;
+  days: string[];
+  unsaved: boolean;
+}) {
+  const { t } = useTranslation('wfm');
+  const { locale } = useLocale();
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const byDate = new Map(staffing.days.map((day) => [day.dateLocal, day]));
+  if (staffing.forecasts.length === 0)
+    return (
+      <tfoot>
+        <tr>
+          <th scope="row" className="wfm-grid-agent">
+            {t('schedules.staffing.title')}
+          </th>
+          <td colSpan={days.length} className="wfm-muted">
+            {t('schedules.staffing.noForecast')}
+          </td>
+        </tr>
+      </tfoot>
+    );
+  const cells = (render: (day: ScheduleStaffingDay | undefined) => ReactNode) =>
+    days.map((date) => (
+      <td key={date} data-weekend={weekday(date) >= 5 || undefined}>
+        {render(byDate.get(date))}
+      </td>
+    ));
+  return (
+    <tfoot>
+      <tr>
+        <th scope="row" className="wfm-grid-agent">
+          {t('schedules.staffing.coverage')}
+          {unsaved ? (
+            <>
+              <span aria-hidden="true" className="wfm-muted">
+                {' '}
+                *
+              </span>
+              <span className="wfm-visually-hidden"> ({t('schedules.staffing.savedOnly')})</span>
+            </>
+          ) : null}
+        </th>
+        {cells((day) =>
+          day?.coveragePct === null || day?.coveragePct === undefined
+            ? '—'
+            : `${number.format(day.coveragePct)}%`,
+        )}
+      </tr>
+      <tr>
+        <th scope="row" className="wfm-grid-agent">
+          {t('schedules.staffing.short')}
+        </th>
+        {days.map((date) => {
+          const day = byDate.get(date);
+          const tone = day ? coverageTone(day) : 'none';
+          return (
+            <td key={date} data-tone={tone} data-weekend={weekday(date) >= 5 || undefined}>
+              {day && tone !== 'none' ? (
+                <>
+                  {tone === 'critical' ? <span aria-hidden="true">! </span> : null}
+                  {t('schedules.staffing.shortOf', {
+                    short: day.shortIntervals,
+                    of: day.requiredIntervals,
+                  })}
+                  {tone === 'ok' ? null : (
+                    <span className="wfm-visually-hidden">
+                      {' '}
+                      ({t(`schedules.staffing.tone.${tone === 'critical' ? 'critical' : 'short'}`)})
+                    </span>
+                  )}
+                </>
+              ) : (
+                '—'
+              )}
+            </td>
+          );
+        })}
+      </tr>
+      <tr>
+        <th scope="row" className="wfm-grid-agent">
+          {t('schedules.staffing.sl')}
+        </th>
+        {cells((day) =>
+          day?.projectedSlPct === null || day?.projectedSlPct === undefined
+            ? '—'
+            : `${number.format(day.projectedSlPct)}%`,
+        )}
+      </tr>
+    </tfoot>
+  );
+}
+
+function StaffingDayDialog({ day, onClose }: { day: ScheduleStaffingDay; onClose(): void }) {
+  const { t } = useTranslation('wfm');
+  const { locale } = useLocale();
+  const rows = day.intervals.filter((slot) => slot.required > 0);
+  return (
+    <Dialog
+      isOpen
+      onOpenChange={(open) => (open ? undefined : onClose())}
+      title={t('schedules.staffing.dayTitle', { date: staffingDayName(locale)(day.dateLocal) })}
+      footer={(close) => <Button onPress={close}>{t('schedules.staffing.close')}</Button>}
+    >
+      <p className="wfm-muted">{t('schedules.staffing.dayHint')}</p>
+      <div
+        className="wfm-interval-scroll"
+        role="region"
+        tabIndex={0}
+        aria-label={t('schedules.staffing.dayTitle', {
+          date: staffingDayName(locale)(day.dateLocal),
+        })}
+      >
+        <table className="wfm-interval-table">
+          <thead>
+            <tr>
+              <th scope="col">{t('forecasts.volume.time')}</th>
+              <th scope="col" className="wfm-num-col">
+                {t('schedules.staffing.required')}
+              </th>
+              <th scope="col" className="wfm-num-col">
+                {t('schedules.staffing.planned')}
+              </th>
+              <th scope="col" className="wfm-num-col">
+                {t('schedules.staffing.net')}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((slot) => {
+              const net = slot.planned - slot.required;
+              return (
+                <tr key={slot.intervalStart}>
+                  <th scope="row" className="wfm-num">
+                    {minuteLabel(slot.minuteLocal)}
+                  </th>
+                  <td className="wfm-num">{slot.required}</td>
+                  <td className="wfm-num">{slot.planned}</td>
+                  <td className="wfm-num" data-low={net < 0 || undefined}>
+                    {net > 0 ? `+${net}` : net < 0 ? `−${-net}` : '0'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Dialog>
+  );
+}
+
+function staffingDayName(locale: string) {
+  const format = new Intl.DateTimeFormat(locale, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
+  return (date: string) => format.format(new Date(`${date}T00:00:00Z`));
 }

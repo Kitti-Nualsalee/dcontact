@@ -7693,9 +7693,11 @@ model WfmPlanningGroup {
 
 /// A queue belongs to at most one planning group
 model WfmPlanningGroupQueue {
-  tenantId String @map("tenant_id") @db.Uuid
-  groupId  String @map("group_id") @db.Uuid
-  queueId  String @map("queue_id") @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  groupId    String    @map("group_id") @db.Uuid
+  queueId    String    @map("queue_id") @db.Uuid
+  /// #1222 when the WFM service last rolled the queue's work up; null = backfill the group
+  rolledUpAt DateTime? @map("rolled_up_at") @db.Timestamptz
 
   @@id([tenantId, queueId])
   @@index([tenantId, groupId], map: "wfm_planning_group_queues_group_idx")
@@ -7784,6 +7786,152 @@ model WfmPublishHistory {
 
   @@index([tenantId, scheduleId, publishedAt(sort: Desc)], map: "wfm_publish_history_schedule_idx")
   @@map("wfm_publish_history")
+}
+
+/// One history import (one CSV chunk) for a planning group; errors keep only line, field and code (#1222)
+model WfmHistoryImport {
+  id               String    @id @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  groupId          String    @map("group_id") @db.Uuid
+  uploadedByUserId String    @map("uploaded_by_user_id") @db.Uuid
+  createdAt        DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  status           String
+  rowCount         Int       @map("row_count")
+  acceptedCount    Int       @map("accepted_count")
+  skippedCount     Int       @map("skipped_count")
+  errorCount       Int       @map("error_count")
+  errors           Json      @default("[]")
+  firstInterval    DateTime? @map("first_interval") @db.Timestamptz
+  lastInterval     DateTime? @map("last_interval") @db.Timestamptz
+
+  @@unique([tenantId, id], map: "wfm_history_imports_tenant_id_id_key")
+  @@index([tenantId, groupId, createdAt(sort: Desc)], map: "wfm_history_imports_group_idx")
+  @@map("wfm_history_imports")
+}
+
+/// What happened in each 15 minutes per planning group and channel: ACTUAL (rolled up) or IMPORT (#1222)
+model WfmIntervalStat {
+  tenantId       String   @map("tenant_id") @db.Uuid
+  groupId        String   @map("group_id") @db.Uuid
+  channel        String
+  intervalStart  DateTime @map("interval_start") @db.Timestamptz
+  offered        Int
+  handled        Int
+  abandoned      Int
+  answeredInSl   Int      @default(0) @map("answered_in_sl")
+  ahtSec         Int      @default(0) @map("aht_sec")
+  acwSec         Int      @default(0) @map("acw_sec")
+  concurrencyAvg Decimal? @map("concurrency_avg") @db.Decimal(5, 2)
+  source         String
+  importId       String?  @map("import_id") @db.Uuid
+  updatedAt      DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@id([tenantId, groupId, channel, intervalStart])
+  @@index([tenantId, groupId, intervalStart], map: "wfm_interval_stats_group_time_idx")
+  @@map("wfm_interval_stats")
+}
+
+/// A day left out of the averages and scaled in the forecast; groupId null = every group (#1222)
+model WfmSpecialDay {
+  id                 String   @id @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  groupId            String?  @map("group_id") @db.Uuid
+  dateLocal          DateTime @map("date_local") @db.Date
+  name               String
+  volumeFactor       Decimal  @default(1) @map("volume_factor") @db.Decimal(5, 2)
+  ahtFactor          Decimal  @default(1) @map("aht_factor") @db.Decimal(5, 2)
+  excludeFromHistory Boolean  @default(true) @map("exclude_from_history")
+  version            Int      @default(1)
+  createdAt          DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@map("wfm_special_days")
+}
+
+/// Targets a planner reuses for forecasts (#1222)
+model WfmForecastProfile {
+  id                 String   @id @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  name               String
+  slTargetPct        Int      @default(80) @map("sl_target_pct")
+  slThresholdSec     Int      @default(20) @map("sl_threshold_sec")
+  maxOccupancyPct    Int      @default(85) @map("max_occupancy_pct")
+  shrinkagePct       Int      @default(30) @map("shrinkage_pct")
+  chatConcurrency    Int?     @map("chat_concurrency")
+  chatSlowdownPct    Int      @default(20) @map("chat_slowdown_pct")
+  deferrableSlaHours Int      @default(24) @map("deferrable_sla_hours")
+  version            Int      @default(1)
+  createdAt          DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@unique([tenantId, name], map: "wfm_forecast_profiles_tenant_id_name_key")
+  @@map("wfm_forecast_profiles")
+}
+
+/// A forecast of one planning group for 1–4 weeks; targets are copied from the profile at creation (#1222)
+model WfmForecast {
+  id                 String    @id @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  groupId            String    @map("group_id") @db.Uuid
+  name               String
+  startDate          DateTime  @map("start_date") @db.Date
+  weeks              Int
+  endDate            DateTime  @map("end_date") @db.Date
+  channels           String[]
+  historyWeeks       Int       @default(8) @map("history_weeks")
+  historyDays        Int       @default(0) @map("history_days")
+  status             String    @default("DRAFT")
+  slTargetPct        Int       @map("sl_target_pct")
+  slThresholdSec     Int       @map("sl_threshold_sec")
+  maxOccupancyPct    Int       @map("max_occupancy_pct")
+  shrinkagePct       Int       @map("shrinkage_pct")
+  chatConcurrency    Int       @map("chat_concurrency")
+  chatSlowdownPct    Int       @map("chat_slowdown_pct")
+  deferrableSlaHours Int       @map("deferrable_sla_hours")
+  profileId          String?   @map("profile_id") @db.Uuid
+  createdByUserId    String    @map("created_by_user_id") @db.Uuid
+  lastRunAt          DateTime? @map("last_run_at") @db.Timestamptz
+  version            Int       @default(1)
+  createdAt          DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+
+  @@unique([tenantId, id], map: "wfm_forecasts_tenant_id_id_key")
+  @@index([tenantId, groupId, startDate(sort: Desc)], map: "wfm_forecasts_group_idx")
+  @@map("wfm_forecasts")
+}
+
+/// Volume and AHT per 15 minutes; model_* keep the model's value under a planner's edit (#1222)
+model WfmForecastInterval {
+  tenantId      String   @map("tenant_id") @db.Uuid
+  forecastId    String   @map("forecast_id") @db.Uuid
+  channel       String
+  intervalStart DateTime @map("interval_start") @db.Timestamptz
+  dateLocal     DateTime @map("date_local") @db.Date
+  volume        Decimal  @db.Decimal(10, 2)
+  ahtSec        Int      @map("aht_sec")
+  source        String
+  modelVolume   Decimal? @map("model_volume") @db.Decimal(10, 2)
+  modelAhtSec   Int?     @map("model_aht_sec")
+
+  @@id([tenantId, forecastId, channel, intervalStart])
+  @@map("wfm_forecast_intervals")
+}
+
+/// People needed per 15 minutes: on the floor and to schedule, with expected SL, ASA and occupancy (#1222)
+model WfmStaffingRequirement {
+  tenantId        String   @map("tenant_id") @db.Uuid
+  forecastId      String   @map("forecast_id") @db.Uuid
+  channel         String
+  intervalStart   DateTime @map("interval_start") @db.Timestamptz
+  workloadErlangs Decimal  @map("workload_erlangs") @db.Decimal(10, 3)
+  onFloor         Int      @map("on_floor")
+  scheduled       Int
+  expectedSlPct   Decimal? @map("expected_sl_pct") @db.Decimal(5, 2)
+  expectedAsaSec  Decimal? @map("expected_asa_sec") @db.Decimal(10, 2)
+  occupancyPct    Decimal? @map("occupancy_pct") @db.Decimal(5, 2)
+
+  @@id([tenantId, forecastId, channel, intervalStart])
+  @@map("wfm_staffing_requirements")
 }
 
 model WfmShiftTemplate {

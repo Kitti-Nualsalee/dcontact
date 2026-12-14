@@ -8,3 +8,5 @@ export * from './wfm-adherence.js';
 export * from './wfm-planning-groups.js';
 export * from './wfm-rta-rules.js';
 export * from './wfm-rta.js';
+export * from './wfm-forecast-rules.js';
+export * from './wfm-forecasts.js';

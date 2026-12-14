@@ -5,7 +5,14 @@ import test from 'node:test';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { PrismaClient } from '@d-contact/db';
-import { WfmAdherence, WfmPlanningGroups, WfmRta, WfmScheduling, WfmTimeOff } from '@d-contact/wfm';
+import {
+  WfmAdherence,
+  WfmForecasting,
+  WfmPlanningGroups,
+  WfmRta,
+  WfmScheduling,
+  WfmTimeOff,
+} from '@d-contact/wfm';
 import {
   GATEWAY_DIAGNOSTICS,
   OIDC_ACCESS_TOKEN_VERIFIER,
@@ -14,11 +21,13 @@ import {
 } from './gateway-auth.js';
 import {
   WFM_ADHERENCE,
+  WFM_FORECASTING,
   WFM_PLANNING_GROUPS,
   WFM_RTA,
   WFM_SCHEDULING,
   WFM_TIME_OFF,
   WfmController,
+  WfmForecastController,
   WfmRtaController,
 } from './wfm-api.js';
 
@@ -570,6 +579,196 @@ test('planners and supervisors read the board; admins configure groups; publish 
   );
   assert.equal(
     (await call('agent', 'GET', `rta/users/${people.agent.userId}/timeline`)).status,
+    403,
+  );
+});
+
+test('#1222 planners and admins forecast; supervisors and agents cannot; history arrives as text/csv', async (context) => {
+  const owner = new PrismaClient();
+  const application = new PrismaClient({
+    datasources: {
+      db: {
+        url:
+          process.env.APPLICATION_DATABASE_URL ??
+          'postgresql://dcontact_app:dcontact_app@localhost:5433/dcontact?schema=public',
+      },
+    },
+  });
+  const tenantId = randomUUID();
+  await owner.tenant.create({
+    data: {
+      id: tenantId,
+      name: `WFM ${tenantId}`,
+      slug: `wfm-${tenantId}`,
+      sipDomain: `${tenantId}.wfm.test`,
+    },
+  });
+  const people = {
+    admin: { userId: randomUUID(), role: 'ADMIN' as const, realm: 'admin' },
+    supervisor: { userId: randomUUID(), role: 'SUPERVISOR' as const, realm: 'supervisor' },
+    planner: { userId: randomUUID(), role: 'AGENT' as const, realm: 'wfm_planner' },
+    agent: { userId: randomUUID(), role: 'AGENT' as const, realm: 'agent' },
+  };
+  await owner.user.createMany({
+    data: Object.values(people).map((person) => ({
+      id: person.userId,
+      tenantId,
+      email: `${person.userId}@example.invalid`,
+      displayName: `WFM ${person.realm}`,
+      passwordHash: '!TEST_ONLY',
+      role: person.role,
+    })),
+  });
+  // Sunday 3 January 2027, noon Bangkok
+  const now = () => new Date('2027-01-03T05:00:00Z');
+
+  @Module({
+    controllers: [WfmController, WfmRtaController, WfmForecastController],
+    providers: [
+      { provide: WFM_SCHEDULING, useValue: new WfmScheduling(application, now) },
+      { provide: WFM_TIME_OFF, useValue: new WfmTimeOff(application, now) },
+      { provide: WFM_ADHERENCE, useValue: new WfmAdherence(application, now) },
+      { provide: WFM_PLANNING_GROUPS, useValue: new WfmPlanningGroups(application, now) },
+      { provide: WFM_RTA, useValue: new WfmRta(application, now) },
+      { provide: WFM_FORECASTING, useValue: new WfmForecasting(application, now) },
+      {
+        provide: OIDC_ACCESS_TOKEN_VERIFIER,
+        useValue: {
+          verifyAccessToken: async (token: string) => {
+            const person = people[token as keyof typeof people];
+            if (!person) throw new Error('invalid token');
+            return {
+              sub: person.userId,
+              tenant_id: tenantId,
+              tenant_slug: `wfm-${tenantId}`,
+              organization: { [`wfm-${tenantId}`]: { tenant_id: [tenantId] } },
+              dc_user_id: person.userId,
+              sid: `session-${person.userId}`,
+              exp: 2_000_000_000,
+              realm_access: { roles: [person.realm] },
+            };
+          },
+        },
+      },
+      { provide: TENANT_LIFECYCLE, useValue: { isActive: async () => true } },
+      { provide: GATEWAY_DIAGNOSTICS, useValue: { write() {} } },
+      OidcGlobalGuard,
+    ],
+  })
+  class WfmForecastModule {}
+  // the same options as the API: rawBody on, so only JSON and form bodies are parsed by Nest
+  const app = await NestFactory.create(WfmForecastModule, { logger: false, rawBody: true });
+  app.useGlobalGuards(app.get(OidcGlobalGuard));
+  await app.listen(0, '127.0.0.1');
+  const baseUrl = await app.getUrl();
+  context.after(async () => {
+    await app.close();
+    await Promise.all([owner.$disconnect(), application.$disconnect()]);
+  });
+  const call = async (
+    token: string | null,
+    method: string,
+    path: string,
+    body?: unknown,
+    contentType = 'application/json',
+  ) => {
+    const response = await fetch(`${baseUrl}/api/v1/wfm/${path}`, {
+      method,
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(body === undefined ? {} : { 'content-type': contentType }),
+      },
+      ...(body === undefined
+        ? {}
+        : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return { status: response.status, body: (await response.json().catch(() => null)) as any };
+  };
+
+  const site = await call('admin', 'POST', 'sites', { name: 'HQ', timezone: 'Asia/Bangkok' });
+  const group = await call('admin', 'POST', 'planning-groups', {
+    siteId: site.body.id,
+    name: 'Care',
+    color: '#336699',
+  });
+  assert.equal(group.status, 201);
+
+  const csv =
+    'interval_start,channel,offered,handled,abandoned,aht_sec\n2026-12-28 09:00,VOICE,40,40,0,180\n';
+  assert.equal(
+    (await call('supervisor', 'POST', `history-imports?groupId=${group.body.id}`, csv, 'text/csv'))
+      .status,
+    403,
+  );
+  const imported = await call(
+    'planner',
+    'POST',
+    `history-imports?groupId=${group.body.id}`,
+    csv,
+    'text/csv',
+  );
+  assert.equal(imported.status, 201);
+  assert.equal(imported.body.acceptedCount, 1);
+  const wrongType = await call('planner', 'POST', `history-imports?groupId=${group.body.id}`, {
+    csv,
+  });
+  assert.deepEqual(
+    [wrongType.status, wrongType.body.code, wrongType.body.field],
+    [400, 'HISTORY_FILE_INVALID', 'contentType'],
+  );
+
+  assert.equal((await call('agent', 'GET', 'forecasts')).status, 403);
+  assert.equal((await call('supervisor', 'GET', 'forecasts')).status, 403);
+  const created = await call('planner', 'POST', 'forecasts', {
+    groupId: group.body.id,
+    name: 'January',
+    startDate: '2027-01-04',
+    weeks: 1,
+    channels: ['VOICE'],
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.forecast.historyDays, 1);
+  const requirements = await call(
+    'admin',
+    'GET',
+    `forecasts/${created.body.forecast.id}/requirements`,
+  );
+  assert.equal(requirements.status, 200);
+  const nine = requirements.body.items.find(
+    (row: { intervalStart: string }) => row.intervalStart === '2027-01-04T02:00:00.000Z',
+  );
+  // 40 calls of 180 s = 8 erlangs
+  assert.equal(nine.workloadErlangs, 8);
+  assert.ok(nine.onFloor > 8);
+
+  const special = await call('planner', 'POST', 'special-days', {
+    dateLocal: '2027-01-05',
+    name: 'Holiday',
+  });
+  assert.equal(special.status, 201);
+  const removed = await call('planner', 'DELETE', `special-days/${special.body.id}`, {
+    expectedVersion: 1,
+  });
+  assert.equal(removed.status, 200);
+  const stale = await call('planner', 'POST', `forecasts/${created.body.forecast.id}/status`, {
+    expectedVersion: 99,
+    status: 'IN_USE',
+  });
+  assert.deepEqual([stale.status, stale.body.code], [409, 'VERSION_CONFLICT']);
+
+  const schedule = await call('admin', 'POST', 'schedules', {
+    siteId: group.body.siteId,
+    name: 'Week 1',
+    periodStart: '2027-01-04',
+    periodEnd: '2027-01-10',
+  });
+  assert.equal(schedule.status, 201);
+  const staffing = await call('planner', 'GET', `schedules/${schedule.body.id}/staffing`);
+  assert.equal(staffing.status, 200);
+  assert.equal(staffing.body.days.length, 7);
+  assert.equal(
+    (await call('supervisor', 'GET', `schedules/${schedule.body.id}/staffing`)).status,
     403,
   );
 });
