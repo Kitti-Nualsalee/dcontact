@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { resolveDispositions } from './dispositions-config.js';
 import test from 'node:test';
 import {
   MAX_PINS,
@@ -7,6 +8,7 @@ import {
   NAVIGATION_GROUPS,
   effectivePins,
   navigationApps,
+  withDispositionsApp,
   pinValidationError,
   tenantAvailableApps,
   visibleApps,
@@ -519,4 +521,23 @@ test('#1222 forecasts need all three WFM switches and are for admins and planner
   assert.deepEqual(visibleTo(['wfm_planner']), ['wfm-forecasts']);
   assert.deepEqual(visibleTo(['supervisor']), []);
   assert.deepEqual(visibleTo(['agent']), []);
+});
+
+test('AM3: the dispositions page follows routing settings only when the deployment has it on', () => {
+  const base = navigationApps(false);
+  assert.equal(withDispositionsApp(base, false), base);
+  const ids = withDispositionsApp(base, true).map((app) => app.id);
+  assert.equal(ids[ids.indexOf('voice-routing') + 1], 'dispositions');
+  const app = withDispositionsApp(base, true).find((item) => item.id === 'dispositions')!;
+  assert.deepEqual(app.roles, ['admin', 'supervisor']);
+  assert.equal(app.area, 'routing');
+  const withoutRouting = base.filter((item) => item.id !== 'voice-routing');
+  assert.equal(withDispositionsApp(withoutRouting, true).at(-1)!.id, 'dispositions');
+});
+
+test('AM3: DISPOSITIONS is on or off, never guessed', () => {
+  assert.equal(resolveDispositions({}), false);
+  assert.equal(resolveDispositions({ DISPOSITIONS: 'off' }), false);
+  assert.equal(resolveDispositions({ DISPOSITIONS: 'on' }), true);
+  assert.throws(() => resolveDispositions({ DISPOSITIONS: 'yes' }), /DISPOSITIONS/);
 });

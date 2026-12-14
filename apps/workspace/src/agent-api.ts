@@ -60,11 +60,30 @@ export interface NotReadyReason {
   labelEn: string;
 }
 
+/** AM3 a tenant disposition the Agent may choose for the work, as the queue's set lists it */
+export interface DispositionChoice {
+  id: string;
+  code: string;
+  name: { th: string; en: string };
+  category: string | null;
+  outcomeKind: 'CUSTOMER_ASSISTED' | 'FOLLOW_UP_REQUIRED';
+}
+
+export interface DispositionChoices {
+  required: boolean;
+  defaultDispositionId: string | null;
+  dispositions: DispositionChoice[];
+}
+
 export interface WrapupResultV1 {
   interactionId: string;
   policyVersion: 1;
   state: 'COMPLETED';
   disposition: string;
+  /** AM3 present when a tenant disposition was chosen; `disposition` stays the outcome kind */
+  dispositionId?: string | null;
+  dispositionCode?: string | null;
+  dispositionName?: { th: string; en: string } | null;
   note: string;
   recordedAt: string;
   legacy: false;
@@ -72,7 +91,9 @@ export interface WrapupResultV1 {
 
 export interface WrapupIntentV1 {
   interactionId: string;
-  disposition: string;
+  /** legacy outcome kind; never set together with `dispositionId` (neither = the queue default applies) */
+  disposition?: string;
+  dispositionId?: string;
   note: string;
   commandId: string;
 }
@@ -94,6 +115,42 @@ export interface OpenedCase {
 export interface CaseTeamAgent {
   userId: string;
   displayName: string;
+}
+
+const outcomeKinds = ['CUSTOMER_ASSISTED', 'FOLLOW_UP_REQUIRED'];
+
+function parseDispositionChoices(body: unknown): DispositionChoices {
+  const record = body as Record<string, unknown> | null;
+  const list = record?.dispositions;
+  if (!record || typeof record.required !== 'boolean' || !Array.isArray(list))
+    throw new Error('Invalid dispositions');
+  const dispositions: DispositionChoice[] = list.map((item: unknown) => {
+    const entry = item as Record<string, unknown> | null;
+    const name = entry?.name as Record<string, unknown> | undefined;
+    if (
+      !entry ||
+      typeof entry.id !== 'string' ||
+      typeof entry.code !== 'string' ||
+      typeof name?.th !== 'string' ||
+      typeof name.en !== 'string' ||
+      !outcomeKinds.includes(String(entry.outcomeKind))
+    )
+      throw new Error('Invalid dispositions');
+    return {
+      id: entry.id,
+      code: entry.code,
+      name: { th: name.th, en: name.en },
+      category: typeof entry.category === 'string' && entry.category ? entry.category : null,
+      outcomeKind: entry.outcomeKind as DispositionChoice['outcomeKind'],
+    };
+  });
+  const defaultId =
+    typeof record.defaultDispositionId === 'string' ? record.defaultDispositionId : null;
+  return {
+    required: record.required,
+    defaultDispositionId: dispositions.some((item) => item.id === defaultId) ? defaultId : null,
+    dispositions,
+  };
 }
 
 // in its own module so clients this file imports (callbacks) can extend it without an import cycle
@@ -127,6 +184,8 @@ export interface AgentWorkspaceApi {
     commandId: string;
   }): Promise<void>;
   submitWrapupV1?(input: WrapupIntentV1): Promise<WrapupResultV1>;
+  /** AM3 the choices for this work; null when the deployment has no dispositions (flag off) */
+  dispositionChoices?(interactionId: string): Promise<DispositionChoices | null>;
   /** #956 */
   openCase?(input: OpenCaseIntent): Promise<OpenedCase>;
   caseTeamAgents?(): Promise<CaseTeamAgent[]>;
@@ -327,12 +386,25 @@ export function createAgentWorkspaceApi(options: AgentWorkspaceApiOptions): Agen
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
-            disposition: input.disposition,
+            ...(input.dispositionId
+              ? { dispositionId: input.dispositionId }
+              : input.disposition
+                ? { disposition: input.disposition }
+                : {}),
             note: input.note,
             commandId: input.commandId,
           }),
         },
       );
+    },
+    async dispositionChoices(interactionId) {
+      const response = await send(
+        `/api/v1/workspace/agent/interactions/${encodeURIComponent(interactionId)}/dispositions`,
+        { cache: 'no-store' },
+      );
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`dispositions failed with HTTP ${response.status}`);
+      return parseDispositionChoices(await response.json());
     },
     wrapupResult(interactionId) {
       return resultRequest(

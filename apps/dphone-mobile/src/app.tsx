@@ -702,6 +702,7 @@ function Phone(props: {
         policy={waiting.wrapupPolicy}
         pending={work.pending}
         onSave={work.wrapup}
+        loadChoices={() => work.dispositionChoices(waiting.id)}
         callback={
           work.snapshot?.features.callbacks ? (
             <WrapupCallback interactionId={waiting.id} caller={waiting.caller} tasks={tasks} />

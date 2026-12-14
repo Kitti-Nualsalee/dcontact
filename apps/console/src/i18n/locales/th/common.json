@@ -30,6 +30,7 @@
       "dphoneEmbedding": "ฝัง dphone",
       "home": "หน้าแรก",
       "voiceRouting": "ตั้งค่า Voice",
+      "dispositions": "ผลการติดต่อ",
       "tenantPeople": "บัญชีผู้ใช้",
       "coreSettings": "ตั้งค่าองค์กร",
       "customers": "ลูกค้า",
@@ -190,6 +191,10 @@
       "account": {
         "title": "D-Contact",
         "detail": "เข้าสู่ระบบก่อนจัดการบัญชีของคุณ"
+      },
+      "dispositions": {
+        "title": "ผลการติดต่อ",
+        "detail": "เข้าสู่ระบบก่อนจัดการผลการติดต่อ"
       },
       "customerChannels": {
         "title": "ช่องทางลูกค้า",

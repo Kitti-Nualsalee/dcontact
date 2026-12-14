@@ -393,7 +393,12 @@
     "failed": "Could not save. Try again.",
     "notice": "No new call comes until you save",
     "saved": "Wrap-up saved",
-    "pickOutcome": "Choose an outcome before saving"
+    "pickOutcome": "Choose an outcome before saving",
+    "loadingChoices": "Loading outcomes",
+    "defaultApplies": "If you do not choose, \"{{name}}\" is saved",
+    "notOffered": "That outcome is no longer offered. The list was refreshed; choose again.",
+    "loadChoicesFailed": "Could not load the outcomes. Your note is kept.",
+    "retry": "Retry"
   },
   "push": {
     "phoneCallTitle": "Incoming Phone call",
