@@ -671,3 +671,315 @@ div.wfm-dialog-wide {
 .wfm-exception-form {
   margin-block-start: var(--dc-space-4);
 }
+
+/* ───── #1222 forecasts ───── */
+.wfm-visually-hidden {
+  position: absolute;
+  overflow: hidden;
+  inline-size: 1px;
+  block-size: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.wfm-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-3);
+  margin: 0 0 var(--dc-space-2);
+  padding: 0;
+  list-style: none;
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-breadcrumb li + li::before {
+  content: '/';
+  margin-inline-end: var(--dc-space-3);
+  color: var(--dc-text-secondary);
+}
+
+.wfm-breadcrumb [aria-current] {
+  font-weight: var(--dc-weight-semibold);
+}
+
+.wfm-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-3);
+  margin: 0 0 var(--dc-space-6);
+  padding: 0;
+  list-style: none;
+}
+
+.wfm-forecast-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20rem;
+  align-items: start;
+  gap: var(--dc-space-6);
+}
+
+/* the wizard measures its own width: the shell's side panels take part of the window */
+.wfm-wizard {
+  container-type: inline-size;
+}
+
+@container (width < 56rem) {
+  .wfm-forecast-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.wfm-toolbar-compact {
+  gap: var(--dc-space-3);
+}
+
+.wfm-toolbar-compact .wfm-filter-select {
+  flex: 1 1 9rem;
+  min-inline-size: 9rem;
+}
+
+.wfm-forecast-body .wfm-cards {
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+}
+
+.wfm-skip {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.wfm-skip:focus-visible {
+  position: static;
+  inline-size: auto;
+  block-size: auto;
+  clip-path: none;
+  align-self: flex-start;
+  padding: var(--dc-space-1) var(--dc-space-2);
+  border-radius: var(--dc-radius-sm);
+  background: var(--dc-surface-raised);
+  color: var(--dc-accent-fg);
+}
+
+.wfm-forecast-body > .wfm-card,
+.wfm-forecast-body .wfm-form > .wfm-card,
+.wfm-side > .wfm-card {
+  gap: var(--dc-space-3);
+}
+
+.wfm-step-nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--dc-space-3);
+  grid-column: 1 / -1;
+}
+
+.wfm-checkrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-3) var(--dc-space-5);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.wfm-checkrow legend {
+  margin-block-end: var(--dc-space-2);
+  padding: 0;
+  font-size: var(--dc-text-sm);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.wfm-more summary {
+  cursor: pointer;
+  margin-block-end: var(--dc-space-3);
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-kv {
+  display: grid;
+  gap: var(--dc-space-1);
+  margin: 0;
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-kv dt {
+  color: var(--dc-text-secondary);
+}
+
+.wfm-kv dd {
+  margin: 0 0 var(--dc-space-2);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.wfm-kv dd.wfm-plain {
+  font-weight: var(--dc-weight-regular);
+}
+
+.wfm-checks {
+  display: grid;
+  gap: var(--dc-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wfm-checks li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dc-space-3);
+}
+
+.wfm-chart {
+  margin: 0;
+}
+
+.wfm-chart-plot {
+  position: relative;
+  block-size: 10rem;
+  margin-inline-start: var(--dc-space-10);
+}
+
+.wfm-chart-plot svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+
+.wfm-chart-y,
+.wfm-chart-x {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--dc-text-secondary);
+  font-family: var(--dc-font-numeric);
+  font-size: var(--dc-text-xs);
+}
+
+.wfm-chart-y li {
+  position: absolute;
+  inset-inline-end: calc(100% + var(--dc-space-2));
+  transform: translateY(50%);
+  white-space: nowrap;
+}
+
+.wfm-chart-x {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  margin-inline-start: var(--dc-space-10);
+  margin-block: var(--dc-space-1) var(--dc-space-2);
+}
+
+.wfm-chart-grid {
+  stroke: var(--dc-border-subtle);
+  stroke-width: 1;
+}
+
+.wfm-chart-bar {
+  fill: var(--dc-accent-solid);
+}
+
+.wfm-chart-bar:hover {
+  fill: var(--dc-accent-fg);
+}
+
+.wfm-interval-scroll {
+  overflow: auto;
+  max-block-size: 28rem;
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+}
+
+.wfm-interval-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-interval-table th,
+.wfm-interval-table td {
+  padding: var(--dc-space-1) var(--dc-space-3);
+  border-block-end: 1px solid var(--dc-border-subtle);
+  text-align: start;
+}
+
+.wfm-interval-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--dc-surface-raised);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.wfm-interval-table td.wfm-num,
+.wfm-interval-table th.wfm-num-col {
+  text-align: end;
+}
+
+.wfm-interval-table tr[data-edited] {
+  background: var(--dc-attention-bg-subtle);
+}
+
+.wfm-interval-table tr[aria-current] {
+  background: var(--dc-surface-sunken);
+}
+
+.wfm-cell-input {
+  max-inline-size: 8rem;
+}
+
+/* ───── #1222 staffing rows under the schedule grid ───── */
+/* the rows stay in view at the bottom of the scrolling grid */
+.wfm-grid tfoot {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 2;
+}
+
+.wfm-grid tfoot th,
+.wfm-grid tfoot td {
+  padding: var(--dc-space-2);
+  border-block-start: 1px solid var(--dc-border-strong);
+  background: var(--dc-surface-sunken);
+  font-size: var(--dc-text-sm);
+  text-align: center;
+}
+
+.wfm-grid tfoot .wfm-grid-agent {
+  z-index: 3;
+  background: var(--dc-surface-sunken);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.wfm-grid tfoot [data-tone='critical'] {
+  color: var(--dc-critical-fg);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.wfm-grid tfoot [data-tone='short'] {
+  color: var(--dc-attention-fg-strong);
+}
+
+.wfm-grid tfoot th.wfm-grid-agent {
+  white-space: normal;
+}
+
+.wfm-short-days {
+  display: grid;
+  gap: var(--dc-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wfm-short-days li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-2);
+}

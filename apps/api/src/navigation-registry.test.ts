@@ -451,7 +451,7 @@ test('#1214 business hours are listed only where flows are on, right after voice
     navigationApps(true, true, true, true, true, true).some((app) => app.id === 'business-hours'),
     false,
   );
-  const enabled = navigationApps(false, false, false, false, false, false, false, true);
+  const enabled = navigationApps(false, false, false, false, false, false, false, false, true);
   const visibleTo = (roles: string[]) =>
     ids(visibleApps({ roles, entitlements: FULL }, enabled)).filter(
       (id) => id === 'business-hours',
@@ -528,6 +528,21 @@ test('#1158 workspace rail: an agent sees work only; buttons with nothing visibl
     },
   ]);
   assert.deepEqual(workspaceRail([]), []);
+});
+
+test('#1222 forecasts need all three WFM switches and are for admins and planners', () => {
+  const has = (apps: readonly { id: string }[]) => apps.some((app) => app.id === 'wfm-forecasts');
+  assert.equal(has(navigationApps(false, false, false, false, true, false, true)), false);
+  assert.equal(has(navigationApps(false, false, false, false, true, false, false, true)), false);
+  assert.equal(has(navigationApps(false, false, false, false, false, false, true, true)), false);
+  const enabled = navigationApps(false, false, false, false, true, false, true, true);
+  assert.equal(has(enabled), true);
+  const visibleTo = (roles: string[]) =>
+    ids(visibleApps({ roles, entitlements: FULL }, enabled)).filter((id) => id === 'wfm-forecasts');
+  assert.deepEqual(visibleTo(['admin']), ['wfm-forecasts']);
+  assert.deepEqual(visibleTo(['wfm_planner']), ['wfm-forecasts']);
+  assert.deepEqual(visibleTo(['supervisor']), []);
+  assert.deepEqual(visibleTo(['agent']), []);
 });
 
 test('AM3: the dispositions page follows routing settings only when the deployment has it on', () => {

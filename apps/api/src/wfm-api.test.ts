@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import type { IncomingMessage } from 'node:http';
+import { Readable } from 'node:stream';
 import test from 'node:test';
 import { WfmError, type WfmScheduling } from '@d-contact/wfm';
 import type { AuthenticatedGatewayRequest } from './gateway-auth.js';
-import { WfmController, wfmHttpError } from './wfm-api.js';
-import { resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
+import { WfmController, readCsvBody, wfmHttpError } from './wfm-api.js';
+import { resolveWfmForecast, resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
 
 test('WFM_SCHEDULING is off unless it says on, and a misspelling stops the start', () => {
   assert.equal(resolveWfmScheduling({}), false);
@@ -18,6 +20,44 @@ test('#1202 WFM_RTA is off by default, needs scheduling on, and refuses a misspe
   assert.equal(resolveWfmRta({ WFM_SCHEDULING: 'on', WFM_RTA: 'on' }), true);
   assert.throws(() => resolveWfmRta({ WFM_RTA: 'on' }));
   assert.throws(() => resolveWfmRta({ WFM_SCHEDULING: 'on', WFM_RTA: 'yes' }));
+});
+
+test('#1222 WFM_FORECAST is off by default and needs the live board (planning groups) on', () => {
+  const rta = { WFM_SCHEDULING: 'on', WFM_RTA: 'on' };
+  assert.equal(resolveWfmForecast(rta), false);
+  assert.equal(resolveWfmForecast({ ...rta, WFM_FORECAST: 'on' }), true);
+  assert.throws(() => resolveWfmForecast({ WFM_SCHEDULING: 'on', WFM_FORECAST: 'on' }));
+  assert.throws(() => resolveWfmForecast({ ...rta, WFM_FORECAST: '1' }));
+});
+
+/** a request stream with headers, as Node hands it to the controller */
+function csvRequest(body: string, headers: Record<string, string>) {
+  const stream = Readable.from([Buffer.from(body)]) as Readable & {
+    headers: Record<string, string>;
+  };
+  stream.headers = headers;
+  return stream as unknown as IncomingMessage;
+}
+
+test('#1222 a history import reads text/csv up to the limit and refuses anything else', async () => {
+  const body = await readCsvBody(
+    csvRequest('a,b\n1,2\n', { 'content-type': 'text/csv; charset=utf-8' }),
+  );
+  assert.equal(body.toString(), 'a,b\n1,2\n');
+  await assert.rejects(
+    readCsvBody(csvRequest('{}', { 'content-type': 'application/json' })),
+    /contentType/,
+  );
+  await assert.rejects(
+    readCsvBody(csvRequest('x'.repeat(11), { 'content-type': 'text/csv' }), 10),
+    /size/,
+  );
+  await assert.rejects(
+    readCsvBody(csvRequest('x', { 'content-type': 'text/csv', 'content-length': '11' }), 10),
+    /size/,
+  );
+  assert.equal(wfmHttpError(new WfmError('HISTORY_FILE_INVALID', 'size')).getStatus(), 400);
+  assert.equal(wfmHttpError(new WfmError('FORECAST_ARCHIVED')).getStatus(), 409);
 });
 
 test('WFM errors map to a status with their code, field and violations', () => {

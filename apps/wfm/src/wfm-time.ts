@@ -136,6 +136,12 @@ function transitionBetween(timeZone: string, from: number, to: number): number {
   return high;
 }
 
+/** #1222 the wall clock a zone shows at an instant, as minutes from local midnight (0–1439). */
+export function localMinutesAt(timeZone: string, instant: Date): number {
+  const wall = instant.getTime() + offsetMs(timeZone, instant.getTime());
+  return Math.floor((((wall % DAY_MS) + DAY_MS) % DAY_MS) / 60_000);
+}
+
 /** The calendar date a zone shows at an instant. */
 export function localDateAt(timeZone: string, instant: Date): string {
   return new Date(instant.getTime() + offsetMs(timeZone, instant.getTime()))
