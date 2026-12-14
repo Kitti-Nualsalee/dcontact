@@ -68,6 +68,7 @@ export const CONSOLE_PAGE_VIEWS: ReadonlySet<string> = new Set([
   'customer-channels',
   'voice-routing',
   'business-hours',
+  'dispositions',
   'tenant-people',
   'core-settings',
   'customers',

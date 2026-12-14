@@ -158,3 +158,93 @@ test('#956 opening a case sends commandId and the draft to the case API, and an 
     'https://api.example/api/v1/workspace/agent/cases/team-agents',
   );
 });
+
+function dispositionApi(respond: (url: string, init?: RequestInit) => Response) {
+  const requests: { url: string; body?: unknown }[] = [];
+  const api = createAgentWorkspaceApi({
+    baseUrl: 'https://api.example',
+    accessToken: () => 'token',
+    fetch: async (input, init) => {
+      const url = input.toString();
+      requests.push({ url, body: init?.body ? JSON.parse(init.body as string) : undefined });
+      return respond(url, init);
+    },
+  });
+  return { api, requests };
+}
+
+const resultJson = {
+  interactionId: 'i1',
+  policyVersion: 1,
+  state: 'COMPLETED',
+  disposition: 'FOLLOW_UP_REQUIRED',
+  dispositionId: 'd1',
+  dispositionCode: 'CALL_BACK',
+  dispositionName: { th: 'TH', en: 'Call back' },
+  note: 'n',
+  recordedAt: '2026-12-14T03:00:00.000Z',
+  legacy: false,
+};
+
+test('AM3 dispositions: 404 means the flag is off, a body is validated and a bad one is refused', async () => {
+  const off = dispositionApi(() => new Response('{}', { status: 404 }));
+  assert.equal(await off.api.dispositionChoices!('i1'), null);
+  assert.equal(
+    off.requests[0]?.url,
+    'https://api.example/api/v1/workspace/agent/interactions/i1/dispositions',
+  );
+  const down = dispositionApi(() => new Response('{}', { status: 500 }));
+  await assert.rejects(down.api.dispositionChoices!('i1'));
+  const ok = dispositionApi(
+    () =>
+      new Response(
+        JSON.stringify({
+          required: false,
+          defaultDispositionId: 'gone',
+          dispositions: [
+            {
+              id: 'd1',
+              code: 'X',
+              name: { th: 'TH', en: 'A' },
+              category: null,
+              outcomeKind: 'CUSTOMER_ASSISTED',
+              extra: 1,
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+  );
+  const choices = await ok.api.dispositionChoices!('i1');
+  assert.equal(choices?.dispositions[0]?.id, 'd1');
+  assert.equal(choices?.defaultDispositionId, null, 'a default that is not listed is ignored');
+  const bad = dispositionApi(
+    () => new Response(JSON.stringify({ required: true, dispositions: [{ id: 1 }] })),
+  );
+  await assert.rejects(bad.api.dispositionChoices!('i1'));
+});
+
+test('AM3 wrap-up v1 body carries exactly one of kind, dispositionId or neither, and results keep the new fields', async () => {
+  const { api, requests } = dispositionApi(() => new Response(JSON.stringify(resultJson)));
+  const base = { interactionId: 'i1', note: 'n', commandId: 'c1' };
+  const result = await api.submitWrapupV1!({ ...base, dispositionId: 'd1' });
+  await api.submitWrapupV1!({ ...base, disposition: 'FOLLOW_UP_REQUIRED' });
+  await api.submitWrapupV1!(base);
+  assert.deepEqual(
+    requests.map((entry) => entry.body),
+    [
+      { dispositionId: 'd1', note: 'n', commandId: 'c1' },
+      { disposition: 'FOLLOW_UP_REQUIRED', note: 'n', commandId: 'c1' },
+      { note: 'n', commandId: 'c1' },
+    ],
+  );
+  assert.equal(result.dispositionName?.en, 'Call back');
+});
+
+test('AM3 the saved result is read without the new fields too (older server)', async () => {
+  const { dispositionId, dispositionCode, dispositionName, ...old } = resultJson;
+  void [dispositionId, dispositionCode, dispositionName];
+  const { api } = dispositionApi(() => new Response(JSON.stringify(old)));
+  const result = await api.wrapupResult!('i1');
+  assert.equal(result.dispositionName, undefined);
+});

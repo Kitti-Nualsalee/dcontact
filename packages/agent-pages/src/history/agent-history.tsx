@@ -34,6 +34,7 @@ import {
   isChatChannel,
   dispositionCount,
   dispositionFrom,
+  recordedDispositionName,
   filterHref,
   formatTalk,
   periodFrom,
@@ -124,6 +125,10 @@ function HistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: P
       : value === 'FOLLOW_UP_REQUIRED'
         ? t('followUp')
         : (value ?? t('unavailable'));
+  const rowLabel = (row: {
+    disposition: string | null;
+    dispositionName?: { th: string; en: string } | null;
+  }) => recordedDispositionName(row, locale) ?? dispositionLabel(row.disposition);
   const groupLabel = (value: string | null) =>
     value === null ? t('summary.noDisposition') : dispositionLabel(value);
 
@@ -438,7 +443,7 @@ function HistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: P
                   ) : null}
                   <Cell>{format(item.startedAt)}</Cell>
                   <Cell>{format(item.endedAt)}</Cell>
-                  <Cell>{dispositionLabel(item.disposition)}</Cell>
+                  <Cell>{rowLabel(item)}</Cell>
                   <Cell>{format(item.recordedAt)}</Cell>
                   <Cell>{t(item.recordedAtSource)}</Cell>
                   <Cell>
@@ -486,7 +491,7 @@ function HistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: P
             />
             <ChatResultPanel
               rows={[
-                { label: t('disposition'), value: dispositionLabel(detail.disposition) },
+                { label: t('disposition'), value: rowLabel(detail) },
                 ...(transcript
                   ? [
                       {
@@ -514,7 +519,7 @@ function HistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: P
         <article>
           <h2>{t('detail')}</h2>
           <p>{detail.interactionId}</p>
-          <p>{dispositionLabel(detail.disposition)}</p>
+          <p>{rowLabel(detail)}</p>
           <time dateTime={detail.recordedAt}>{format(detail.recordedAt)}</time>
           <p>{t(detail.recordedAtSource)}</p>
           {detail.legacy ? <p>{t('legacy')}</p> : null}

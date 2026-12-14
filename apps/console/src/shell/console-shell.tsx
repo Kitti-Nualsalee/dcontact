@@ -43,6 +43,8 @@ export type ConsoleShellApp =
   | 'voice-routing'
   // #1214: schedules and closures that flows read
   | 'business-hours'
+  // AM3: contact results, sets and queue bindings
+  | 'dispositions'
   | 'tenant-people'
   | 'customers'
   | 'customer-tags'

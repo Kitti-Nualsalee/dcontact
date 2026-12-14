@@ -3,7 +3,7 @@
  * outcome only (`LEGACY`), like Workspace. Until it is saved the server routes no new call to this Agent, so it
  * takes the whole screen.
  */
-import { useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import {
@@ -11,8 +11,10 @@ import {
   NOTE_MAX,
   wrapupNote,
   type Disposition,
+  type DispositionChoices,
   type WrapupPolicy,
 } from '../agent-api';
+import { choiceForSubmit, choiceName, effectiveChoice, groupChoices } from '../dispositions';
 import type { CallContext } from '../call-context';
 import { CallDetails } from './call-details';
 import { Button, Card, font, TOUCH, usePalette } from '../ui/kit';
@@ -23,21 +25,69 @@ export function WrapupScreen(props: {
   context?: CallContext;
   policy: WrapupPolicy;
   pending: boolean;
-  onSave(disposition: Disposition, note: string): Promise<boolean>;
+  onSave(
+    outcome: { disposition?: Disposition; dispositionId?: string },
+    note: string,
+  ): Promise<boolean>;
+  /** AM3: the results of the queue; resolves null when the deployment has none, rejects when it cannot be read */
+  loadChoices?(): Promise<DispositionChoices | null>;
   /** shown above save: a callback for this customer */
   callback?: ReactNode;
   /** the server code of the last failure */
   error?: string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const c = usePalette();
   const [disposition, setDisposition] = useState<Disposition>();
+  const [dispositionId, setDispositionId] = useState<string>();
+  const [notOffered, setNotOffered] = useState(false);
+  // a LEGACY queue has no choices: its outcome is the two fixed kinds and nothing is loaded
+  const [choices, setChoices] = useState<'loading' | 'legacy' | 'error' | DispositionChoices>(
+    props.policy === 'VOICE_NOTE_V1' && props.loadChoices ? 'loading' : 'legacy',
+  );
+  const { loadChoices } = props;
+  const load = useCallback(() => {
+    if (!loadChoices) return () => undefined;
+    let current = true;
+    loadChoices().then(
+      (result) => current && setChoices(result ?? 'legacy'),
+      () => current && setChoices('error'),
+    );
+    return () => {
+      current = false;
+    };
+  }, [loadChoices]);
+  useEffect(() => {
+    if (props.policy !== 'VOICE_NOTE_V1') return;
+    return load();
+    // once per wrap-up: the screen is keyed by the interaction
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (props.error !== 'DISPOSITION_NOT_OFFERED') return;
+    // disabled meanwhile: read the list again and ask again
+    setDispositionId(undefined);
+    setNotOffered(true);
+    setChoices('loading');
+    return load();
+  }, [props.error, load]);
+  const choiceSet = typeof choices === 'object' ? choices : undefined;
+  // only a missing endpoint means the two fixed outcomes; a failed read blocks saving until it loads
+  const outcome =
+    choices === 'error'
+      ? null
+      : choiceSet
+        ? choiceForSubmit(choiceSet, dispositionId)
+        : disposition
+          ? { disposition }
+          : null;
+  const shown = choiceSet ? effectiveChoice(choiceSet, dispositionId) : undefined;
   const [note, setNote] = useState('');
   const [failed, setFailed] = useState(false);
   const peer = props.context?.peer;
   const who = peer ? [peer.name, peer.number].filter(Boolean).join(' · ') : props.caller;
   const withNote = props.policy === 'VOICE_NOTE_V1';
-  const valid = disposition !== undefined && (!withNote || wrapupNote(note) !== undefined);
+  const valid = outcome !== null && (!withNote || wrapupNote(note) !== undefined);
   const count = Array.from(note.trim()).length;
 
   return (
@@ -63,37 +113,111 @@ export function WrapupScreen(props: {
         <Text style={{ fontSize: font.md, fontWeight: '600', color: c.text }}>
           {t('wrapup.outcome')}
         </Text>
-        <View
-          accessibilityRole="radiogroup"
-          accessibilityLabel={t('wrapup.outcome')}
-          style={{ gap: 8 }}
-        >
-          {DISPOSITIONS.map((item) => {
-            const selected = item === disposition;
-            return (
-              <Pressable
-                key={item}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: selected, disabled: props.pending }}
-                disabled={props.pending}
-                onPress={() => setDisposition(item)}
-                style={{
-                  minHeight: TOUCH,
-                  justifyContent: 'center',
-                  paddingHorizontal: 16,
-                  borderRadius: 12,
-                  borderWidth: 1,
-                  borderColor: selected ? c.primaryBg : c.line,
-                  backgroundColor: selected ? c.primaryBg : 'transparent',
-                }}
-              >
-                <Text style={{ fontSize: font.md, color: selected ? c.primaryFg : c.text }}>
-                  {t(`wrapup.${item}`)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        {choices === 'loading' ? (
+          <Text accessibilityLiveRegion="polite" style={{ fontSize: font.md, color: c.muted }}>
+            {t('wrapup.loadingChoices')}
+          </Text>
+        ) : choices === 'error' ? (
+          <View style={{ gap: 8 }}>
+            <Text
+              accessibilityLiveRegion="assertive"
+              style={{ fontSize: font.md, color: c.danger }}
+            >
+              {t('wrapup.loadChoicesFailed')}
+            </Text>
+            <Button
+              label={t('wrapup.retry')}
+              onPress={() => {
+                setChoices('loading');
+                load();
+              }}
+            />
+          </View>
+        ) : choiceSet ? (
+          <View
+            accessibilityRole="radiogroup"
+            accessibilityLabel={t('wrapup.outcome')}
+            style={{ gap: 8 }}
+          >
+            {groupChoices(choiceSet).map((group) => (
+              <View key={group.category ?? '-'} style={{ gap: 8 }}>
+                {group.category ? (
+                  <Text
+                    accessibilityRole="header"
+                    style={{ fontSize: font.base, fontWeight: '600', color: c.muted }}
+                  >
+                    {group.category}
+                  </Text>
+                ) : null}
+                {group.items.map((item) => {
+                  const selected = item.id === shown?.id;
+                  return (
+                    <Pressable
+                      key={item.id}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: selected, disabled: props.pending }}
+                      disabled={props.pending}
+                      onPress={() => {
+                        setDispositionId(item.id);
+                        setNotOffered(false);
+                      }}
+                      style={{
+                        minHeight: TOUCH,
+                        justifyContent: 'center',
+                        paddingHorizontal: 16,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: selected ? c.primaryBg : c.line,
+                        backgroundColor: selected ? c.primaryBg : 'transparent',
+                      }}
+                    >
+                      <Text style={{ fontSize: font.md, color: selected ? c.primaryFg : c.text }}>
+                        {choiceName(item.name, i18n.language)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
+            {!choiceSet.required && choiceSet.defaultDispositionId && !dispositionId && shown ? (
+              <Text style={{ fontSize: font.sm, color: c.muted }}>
+                {t('wrapup.defaultApplies', { name: choiceName(shown.name, i18n.language) })}
+              </Text>
+            ) : null}
+          </View>
+        ) : (
+          <View
+            accessibilityRole="radiogroup"
+            accessibilityLabel={t('wrapup.outcome')}
+            style={{ gap: 8 }}
+          >
+            {DISPOSITIONS.map((item) => {
+              const selected = item === disposition;
+              return (
+                <Pressable
+                  key={item}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected, disabled: props.pending }}
+                  disabled={props.pending}
+                  onPress={() => setDisposition(item)}
+                  style={{
+                    minHeight: TOUCH,
+                    justifyContent: 'center',
+                    paddingHorizontal: 16,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: selected ? c.primaryBg : c.line,
+                    backgroundColor: selected ? c.primaryBg : 'transparent',
+                  }}
+                >
+                  <Text style={{ fontSize: font.md, color: selected ? c.primaryFg : c.text }}>
+                    {t(`wrapup.${item}`)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
       </Card>
 
       {withNote ? (
@@ -135,7 +259,11 @@ export function WrapupScreen(props: {
 
       {props.callback}
 
-      {failed ? (
+      {notOffered ? (
+        <Text accessibilityLiveRegion="assertive" style={{ fontSize: font.md, color: c.danger }}>
+          {t('wrapup.notOffered')}
+        </Text>
+      ) : failed ? (
         <Text accessibilityLiveRegion="assertive" style={{ fontSize: font.md, color: c.danger }}>
           {props.error ? `${t('wrapup.failed')} ${t(errorKey(props.error))}` : t('wrapup.failed')}
         </Text>
@@ -146,8 +274,8 @@ export function WrapupScreen(props: {
         disabled={!valid || props.pending}
         label={props.pending ? t('wrapup.saving') : t('wrapup.save')}
         onPress={async () => {
-          if (!disposition) return;
-          const saved = await props.onSave(disposition, note);
+          if (!outcome) return;
+          const saved = await props.onSave(outcome, note);
           setFailed(!saved);
           // the screen goes away on success: say so for TalkBack
           if (saved) AccessibilityInfo.announceForAccessibility(t('wrapup.saved'));
@@ -155,7 +283,7 @@ export function WrapupScreen(props: {
       />
       {!valid && !props.pending ? (
         <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>
-          {disposition === undefined ? t('wrapup.pickOutcome') : t('wrapup.noteRule')}
+          {outcome === null ? t('wrapup.pickOutcome') : t('wrapup.noteRule')}
         </Text>
       ) : null}
       <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>

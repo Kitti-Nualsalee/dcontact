@@ -9,6 +9,7 @@ import {
   formatTalk,
   listQuery,
   periodFrom,
+  recordedDispositionName,
 } from './model.js';
 
 test('period from the URL uses a supported value, otherwise 7 days', () => {
@@ -79,4 +80,18 @@ test('validates the summary shape from the server before showing it', () => {
     isHistorySummary({ ...summary, byDisposition: [{ disposition: NO_DISPOSITION, count: 1 }] }),
     false,
   );
+});
+
+test('AM3 a row shows the recorded disposition name in the UI language, else the caller falls back to the kind', () => {
+  const row = {
+    disposition: 'FOLLOW_UP_REQUIRED',
+    dispositionCode: 'CALL_BACK',
+    dispositionName: { th: 'TH', en: 'Call back' },
+  };
+  assert.equal(recordedDispositionName(row, 'th'), 'TH');
+  assert.equal(recordedDispositionName(row, 'th-TH'), 'TH');
+  assert.equal(recordedDispositionName(row, 'en'), 'Call back');
+  assert.equal(recordedDispositionName({ dispositionName: null }, 'en'), null);
+  // an older server sends no field at all
+  assert.equal(recordedDispositionName({}, 'en'), null);
 });

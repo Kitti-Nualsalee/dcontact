@@ -2,6 +2,16 @@
 export const SUMMARY_PERIODS = ['today', '7d', '30d', 'all'] as const;
 export type SummaryPeriod = (typeof SUMMARY_PERIODS)[number];
 export const DEFAULT_PERIOD: SummaryPeriod = '7d';
+/** the tenant disposition name in the UI language, or null when the row has none (callers show the kind) */
+export function recordedDispositionName(
+  row: { dispositionName?: { th: string; en: string } | null },
+  locale: string,
+): string | null {
+  const name = row.dispositionName;
+  if (!name) return null;
+  return (locale.startsWith('th') ? name.th : name.en) || null;
+}
+
 /** value in the URL/API for work with no disposition */
 export const NO_DISPOSITION = '__none__';
 

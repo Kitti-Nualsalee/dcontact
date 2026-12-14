@@ -439,7 +439,7 @@
       "enabled": "Carry this tenant's calls",
       "noneAvailable": "Every active tenant is already on the SIP edge",
       "unknown": "Tenant not found",
-      "saved": "Tenant on the SIP edge saved"
+      "saved": "Tenant {{name}} saved on the SIP edge"
     },
     "trunks": {
       "title": "Trunks",
@@ -551,7 +551,8 @@
         "e164": "number",
         "trunk_id": "trunk",
         "route_to": "destination"
-      }
+      },
+      "you": "You"
     },
     "invalid": {
       "reason": "Enter a reason of 3–500 characters",
@@ -577,6 +578,10 @@
       "otherTenantNumbers": "This trunk carries numbers of another tenant; move them first before giving the trunk to this tenant",
       "mustBeOff": "Turn it off before removing it",
       "hasNumbers": "Move or remove this trunk's numbers first"
-    }
+    },
+    "discardTitle": "Discard unsaved changes?",
+    "discardBody": "Your changes in “{{item}}” are not saved. Opening another item drops them.",
+    "keepEditing": "Keep editing",
+    "discard": "Discard changes"
   }
 }

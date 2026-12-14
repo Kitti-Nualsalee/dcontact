@@ -14,6 +14,8 @@ export interface HistoryItem {
   startedAt: string;
   endedAt: string | null;
   disposition: string | null;
+  /** AM3 the tenant disposition recorded with the result (name as saved); absent on older servers */
+  dispositionName?: { th: string; en: string } | null;
   recordedAt: string;
   recordedAtSource: RecordedAtSource;
   legacy: boolean;
@@ -21,6 +23,8 @@ export interface HistoryItem {
 export interface HistoryDetail {
   interactionId: string;
   disposition: string | null;
+  /** AM3 the tenant disposition recorded with the result (name as saved); absent on older servers */
+  dispositionName?: { th: string; en: string } | null;
   note: string | null;
   recordedAt: string;
   recordedAtSource: RecordedAtSource;

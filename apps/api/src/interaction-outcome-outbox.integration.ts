@@ -6,6 +6,7 @@ import { assertInteractionOutcomeEnvelope } from '@d-contact/cxa-contracts';
 import { KAFKA_TOPICS } from '@d-contact/shared';
 import { saveAgentWrapup } from './agent-wrapup-v1.js';
 import { InteractionOutcomeRelay } from './interaction-outcome-outbox.js';
+import { readAgentDispositionChoices } from './dispositions.js';
 
 const owner = new PrismaClient();
 // The application role does not bypass RLS, as in production.
@@ -93,6 +94,24 @@ test('recording a disposition writes one outcome fact with the wrap-up result, a
   });
   // the note is free text of the Agent and never leaves with the outcome fact
   assert.equal(JSON.stringify(rows[0]).includes('call back'), false);
+});
+
+test('a tenant disposition keeps its kind as outcomeCode and adds dispositionCode when the deployment has it on (AM3)', async () => {
+  const f = await fixture();
+  const work = await f.interaction();
+  const choices = await readAgentDispositionChoices(application, f.actor, work.id);
+  const followUp = choices.dispositions.find((item) => item.outcomeKind === 'FOLLOW_UP_REQUIRED')!;
+  await saveAgentWrapup(
+    application,
+    f.actor,
+    work.id,
+    { commandId: randomUUID(), dispositionId: followUp.id, note: 'call back' },
+    { emitOutcome: true, dispositionCodes: true },
+  );
+  const [row] = await f.outbox();
+  const payload = row!.payload as Record<string, unknown>;
+  assert.equal(payload.outcomeCode, 'FOLLOW_UP_REQUIRED');
+  assert.equal(payload.dispositionCode, followUp.code);
 });
 
 test('nothing is written while the deployment flag is off', async () => {

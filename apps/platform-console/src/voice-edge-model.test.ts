@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  actorLabel,
   EMPTY_NUMBER,
   EMPTY_TRUNK,
   canRemoveTrunk,
@@ -161,4 +162,14 @@ test('a trunk can be removed only when it is off and has no numbers', () => {
   assert.equal(canRemoveTrunk(trunk('x', null)), false);
   assert.equal(canRemoveTrunk(trunk('x', null, { enabled: false, numberCount: 1 })), false);
   assert.equal(canRemoveTrunk(trunk('x', null, { enabled: false })), true);
+});
+
+test('#1194 the change list says "you" for the operator and shortens other subjects', () => {
+  const me = 'd6aa814d-b65b-4a4b-880b-b3fa11d06b06';
+  assert.deepEqual(actorLabel(me, me), { self: true, short: '' });
+  assert.deepEqual(actorLabel('ed73b1c8-c0d5-4b9b-89dc-07c82a1c9d33', me), {
+    self: false,
+    short: '…2a1c9d33',
+  });
+  assert.deepEqual(actorLabel('voice_edge_owner', me), { self: false, short: 'voice_edge_owner' });
 });

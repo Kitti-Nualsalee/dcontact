@@ -19,6 +19,7 @@ import { resolveLineChat } from './line-chat-config.js';
 import { resolveWebchat } from './webchat-config.js';
 import { resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
 import { resolveFlows } from './flow-config.js';
+import { resolveDispositions } from './dispositions-config.js';
 import { resolveOutboundPreview } from './outbound-preview-config.js';
 
 export const MAX_PINS = 15;
@@ -559,6 +560,31 @@ const BASE_NAVIGATION_APPS: readonly NavigationAppDefinition[] = Object.freeze([
   },
 ]);
 
+/** #AM3 the tenant's dispositions and sets, right after routing settings */
+const DISPOSITIONS_APP: NavigationAppDefinition = Object.freeze({
+  id: 'dispositions',
+  area: 'routing',
+  section: 'configuration',
+  group: 'settings',
+  labelKey: 'navigation.apps.dispositions',
+  hostApp: 'console',
+  path: '/?view=dispositions',
+  roles: ['admin', 'supervisor'],
+});
+
+/** #AM3 adds the dispositions page after routing settings when the deployment has it on */
+export function withDispositionsApp(
+  apps: readonly NavigationAppDefinition[],
+  enabled: boolean,
+): readonly NavigationAppDefinition[] {
+  if (!enabled) return apps;
+  const list = [...apps];
+  const routing = list.findIndex((app) => app.id === 'voice-routing');
+  // without routing settings the page goes last rather than silently first
+  list.splice(routing === -1 ? list.length : routing + 1, 0, DISPOSITIONS_APP);
+  return Object.freeze(list);
+}
+
 /**
  * #1201 Flow Designer (ADR-042) — in the menu only for deployments that set `FLOWS=on`; Admin edits,
  * Supervisor reads, and the Flow API checks the role on every request
@@ -620,15 +646,18 @@ export function navigationApps(
   return Object.freeze(apps);
 }
 
-export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = navigationApps(
-  resolveRecordingSupervisorPlayback(process.env),
-  resolveQmHumanEvaluation(process.env),
-  resolveWebchat(process.env),
-  resolveLineChat(process.env),
-  resolveWfmScheduling(process.env),
-  resolveOutboundPreview(process.env),
-  resolveWfmRta(process.env),
-  resolveFlows(process.env),
+export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = withDispositionsApp(
+  navigationApps(
+    resolveRecordingSupervisorPlayback(process.env),
+    resolveQmHumanEvaluation(process.env),
+    resolveWebchat(process.env),
+    resolveLineChat(process.env),
+    resolveWfmScheduling(process.env),
+    resolveOutboundPreview(process.env),
+    resolveWfmRta(process.env),
+    resolveFlows(process.env),
+  ),
+  resolveDispositions(process.env),
 );
 
 export interface NavigationAreaItemView {

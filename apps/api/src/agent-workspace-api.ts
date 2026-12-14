@@ -62,6 +62,8 @@ export const AGENT_WORKSPACE_MY_SHIFTS = Symbol('AGENT_WORKSPACE_MY_SHIFTS');
 export const AGENT_WORKSPACE_OUTBOUND_PREVIEW = Symbol('AGENT_WORKSPACE_OUTBOUND_PREVIEW');
 /** #1067: the deployment emits `interaction.outcome_recorded` when a disposition is recorded */
 export const AGENT_WORKSPACE_OUTCOME_EVENTS = Symbol('AGENT_WORKSPACE_OUTCOME_EVENTS');
+/** #AM3: the deployment has tenant dispositions on — the outcome event may then carry `dispositionCode` */
+export const AGENT_WORKSPACE_DISPOSITIONS = Symbol('AGENT_WORKSPACE_DISPOSITIONS');
 
 const logger = new Logger('AgentWorkspace');
 
@@ -162,6 +164,9 @@ export class AgentWorkspaceController {
     @Optional()
     @Inject(AGENT_WORKSPACE_OUTCOME_EVENTS)
     private readonly outcomeEvents = false,
+    @Optional()
+    @Inject(AGENT_WORKSPACE_DISPOSITIONS)
+    private readonly dispositionsEnabled = false,
     @Optional()
     @Inject(AGENT_WORKSPACE_MY_SHIFTS)
     private readonly myShiftsAvailable = false,
@@ -651,6 +656,7 @@ export class AgentWorkspaceController {
     return wrapupOperation(request, () =>
       saveAgentWrapup(this.database, identity(request), interactionId, body, {
         emitOutcome: this.outcomeEvents,
+        dispositionCodes: this.dispositionsEnabled,
       }),
     );
   }
