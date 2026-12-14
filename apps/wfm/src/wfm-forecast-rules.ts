@@ -647,3 +647,87 @@ export function selects(
 }
 
 export { weekday as weekdayOf };
+
+// ───────────────────────────── schedule coverage ─────────────────────────────
+
+/** an interval counts a person as planned when they do productive work for at least this share of it (plan §8) */
+export const PLANNED_SHARE = 0.6;
+
+/** One shift as coverage sees it: its span and the stretches inside it that are not productive work */
+export interface CoverageShift {
+  startMs: number;
+  endMs: number;
+  away: readonly { startMs: number; endMs: number }[];
+}
+
+const overlap = (aStart: number, aEnd: number, bStart: number, bEnd: number) =>
+  Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart));
+
+/**
+ * People planned per 15 minutes, keyed by the interval's start in epoch milliseconds: a person counts in an
+ * interval when productive time covers at least {@link PLANNED_SHARE} of it. Intervals are UTC quarter hours,
+ * which are also the quarter hours of every real time zone.
+ */
+export function plannedByInterval(shifts: readonly CoverageShift[]): Map<number, number> {
+  const planned = new Map<number, number>();
+  const needed = PLANNED_SHARE * INTERVAL_MS;
+  for (const shift of shifts) {
+    if (shift.endMs <= shift.startMs) continue;
+    const first = Math.floor(shift.startMs / INTERVAL_MS) * INTERVAL_MS;
+    for (let start = first; start < shift.endMs; start += INTERVAL_MS) {
+      const end = start + INTERVAL_MS;
+      let productive = overlap(start, end, shift.startMs, shift.endMs);
+      for (const away of shift.away)
+        productive -= overlap(start, end, Math.max(away.startMs, shift.startMs), away.endMs);
+      if (productive >= needed - EPSILON) planned.set(start, (planned.get(start) ?? 0) + 1);
+    }
+  }
+  return planned;
+}
+
+/** What one planning group's forecast asks for in one interval, as the projected SL reads it */
+export interface GroupIntervalNeed {
+  /** people to schedule, all channels */
+  scheduled: number;
+  /** people on the floor, all channels */
+  onFloor: number;
+  /** people on the floor for voice */
+  voiceOnFloor: number;
+  voiceVolume: number;
+  voiceAhtSec: number;
+  slThresholdSec: number;
+}
+
+/**
+ * Projected voice service level of one interval from the people planned (plan §8, projected SL): the planned
+ * people are shared between the groups and channels in proportion to what each asks for, the share of the
+ * floor that a schedule loses to shrinkage is taken off the same way it was added, and Erlang C answers
+ * for the voice share. Answers the calls offered and the calls answered within the threshold, so days add up.
+ */
+export function projectedVoice(
+  planned: number,
+  needs: readonly GroupIntervalNeed[],
+): { offered: number; withinSl: number } {
+  const required = needs.reduce((sum, need) => sum + need.scheduled, 0);
+  let offered = 0;
+  let withinSl = 0;
+  for (const need of needs) {
+    if (need.voiceVolume <= 0) continue;
+    offered += need.voiceVolume;
+    // calls that take no time are answered at once, as queueOutcome says for zero Erlangs
+    if (need.voiceAhtSec <= 0) {
+      withinSl += need.voiceVolume;
+      continue;
+    }
+    if (required <= 0) continue;
+    const agents = Math.min(
+      STAFF_MAX,
+      Math.floor((planned * need.voiceOnFloor) / required + EPSILON),
+    );
+    const erlangs = (need.voiceVolume * need.voiceAhtSec) / INTERVAL_SEC;
+    withinSl +=
+      need.voiceVolume *
+      queueOutcome(agents, erlangs, need.voiceAhtSec, need.slThresholdSec).serviceLevel;
+  }
+  return { offered, withinSl };
+}

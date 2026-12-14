@@ -756,4 +756,19 @@ test('#1222 planners and admins forecast; supervisors and agents cannot; history
     status: 'IN_USE',
   });
   assert.deepEqual([stale.status, stale.body.code], [409, 'VERSION_CONFLICT']);
+
+  const schedule = await call('admin', 'POST', 'schedules', {
+    siteId: group.body.siteId,
+    name: 'Week 1',
+    periodStart: '2027-01-04',
+    periodEnd: '2027-01-10',
+  });
+  assert.equal(schedule.status, 201);
+  const staffing = await call('planner', 'GET', `schedules/${schedule.body.id}/staffing`);
+  assert.equal(staffing.status, 200);
+  assert.equal(staffing.body.days.length, 7);
+  assert.equal(
+    (await call('supervisor', 'GET', `schedules/${schedule.body.id}/staffing`)).status,
+    403,
+  );
 });

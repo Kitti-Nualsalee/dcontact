@@ -143,6 +143,10 @@ export type WfmErrorKey =
   | 'queueInOtherGroup'
   | 'primaryOverlap'
   | 'exceptionOutsideShift'
+  | 'specialDayTaken'
+  | 'forecastArchived'
+  | 'forecastStatus'
+  | 'historyFile'
   | 'failed';
 
 /** what the Admin is told about a refused request; `field` is the input to point at, when there is one */
@@ -191,6 +195,17 @@ export function wfmErrorKey(error: unknown): { key: WfmErrorKey; field?: string 
       return { key: 'primaryOverlap', field };
     case 'EXCEPTION_OUTSIDE_SHIFT':
       return { key: 'exceptionOutsideShift', field };
+    case 'SPECIAL_DAY_TAKEN':
+      return { key: 'specialDayTaken', field };
+    case 'FORECAST_ARCHIVED':
+      return { key: 'forecastArchived' };
+    case 'FORECAST_STATUS':
+      return { key: 'forecastStatus' };
+    case 'HISTORY_FILE_INVALID':
+      return { key: 'historyFile', field };
+    case 'PROFILE_NOT_FOUND':
+    case 'SPECIAL_DAY_NOT_FOUND':
+    case 'FORECAST_NOT_FOUND':
     case 'ACTIVITY_TYPE_NOT_FOUND':
     case 'PLANNING_GROUP_NOT_FOUND':
     case 'MEMBER_NOT_FOUND':

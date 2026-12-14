@@ -17,7 +17,7 @@ import { resolveQmHumanEvaluation } from './qm-evaluation-config.js';
 import { resolveRecordingSupervisorPlayback } from './recording-playback-config.js';
 import { resolveLineChat } from './line-chat-config.js';
 import { resolveWebchat } from './webchat-config.js';
-import { resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
+import { resolveWfmForecast, resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
 import { resolveDispositions } from './dispositions-config.js';
 import { resolveOutboundPreview } from './outbound-preview-config.js';
 
@@ -226,6 +226,23 @@ export const WFM_RTA_APPS: readonly NavigationAppDefinition[] = Object.freeze([
     hostApp: 'console',
     path: '/?view=wfm-rta',
     roles: ['supervisor', 'admin', 'wfm_planner'],
+  },
+]);
+
+/**
+ * #1222 WFM W4 forecasts — in the menu only for deployments that set `WFM_FORECAST=on` (with scheduling and the live
+ * board on); for an Admin or a planner (realm role `wfm_planner`), like the API
+ */
+export const WFM_FORECAST_APPS: readonly NavigationAppDefinition[] = Object.freeze([
+  {
+    id: 'wfm-forecasts',
+    area: 'wfm',
+    section: 'work',
+    group: 'operations',
+    labelKey: 'navigation.apps.wfmForecasts',
+    hostApp: 'console',
+    path: '/?view=wfm-forecasts',
+    roles: ['admin', 'wfm_planner'],
   },
 ]);
 
@@ -581,6 +598,7 @@ export function navigationApps(
   wfmScheduling = false,
   outboundPreview = false,
   wfmRta = false,
+  wfmForecast = false,
 ): readonly NavigationAppDefinition[] {
   const apps = [...BASE_NAVIGATION_APPS];
   if (recordingPlayback) {
@@ -594,6 +612,7 @@ export function navigationApps(
   }
   if (wfmScheduling) apps.push(...WFM_SCHEDULING_APPS);
   if (wfmScheduling && wfmRta) apps.push(...WFM_RTA_APPS);
+  if (wfmScheduling && wfmRta && wfmForecast) apps.push(...WFM_FORECAST_APPS);
   if (outboundPreview) apps.push(...OUTBOUND_PREVIEW_APPS);
   return Object.freeze(apps);
 }
@@ -607,6 +626,7 @@ export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = withDispositi
     resolveWfmScheduling(process.env),
     resolveOutboundPreview(process.env),
     resolveWfmRta(process.env),
+    resolveWfmForecast(process.env),
   ),
   resolveDispositions(process.env),
 );

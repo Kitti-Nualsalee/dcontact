@@ -14,6 +14,8 @@ import {
   wape,
   type HistoryInterval,
   type StaffingTargets,
+  plannedByInterval,
+  projectedVoice,
 } from './wfm-forecast-rules.js';
 
 const targets: StaffingTargets = {
@@ -363,4 +365,48 @@ test('history file: dates and times that do not exist are refused, not rolled ov
     { line: 4, field: 'interval_start', code: 'INVALID' },
     { line: 5, field: 'offered', code: 'INVALID' },
   ]);
+});
+
+test('#1222 a person counts in an interval with at least 60% productive time', () => {
+  const at = (minute: number) => Date.UTC(2027, 0, 4, 2, 0) + minute * 60_000;
+  const planned = plannedByInterval([
+    // 09:00–10:00 with a break 09:20–09:30: the second quarter has 5 of 15 productive minutes
+    { startMs: at(0), endMs: at(60), away: [{ startMs: at(20), endMs: at(30) }] },
+    // starts at 09:05: 10 of 15 minutes (66%) counts, a start at 09:07 (53%) would not
+    { startMs: at(5), endMs: at(30), away: [] },
+    { startMs: at(7), endMs: at(15), away: [] },
+  ]);
+  assert.equal(planned.get(at(0)), 2);
+  assert.equal(planned.get(at(15)), 1);
+  assert.equal(planned.get(at(30)), 1);
+  assert.equal(planned.get(at(45)), 1);
+  assert.equal(planned.has(at(60)), false);
+});
+
+test('#1222 projected voice SL takes shrinkage off the planned people and shares them by need', () => {
+  // 50 calls × 180 s = 10 Erlangs; 14 on the floor at 20% shrinkage = 18 to schedule
+  const voice = {
+    scheduled: 18,
+    onFloor: 14,
+    voiceOnFloor: 14,
+    voiceVolume: 50,
+    voiceAhtSec: 180,
+    slThresholdSec: 20,
+  };
+  const full = projectedVoice(18, [voice]);
+  assert.equal(full.offered, 50);
+  assert.ok(Math.abs(full.withinSl / 50 - queueOutcome(14, 10, 180, 20).serviceLevel) < 1e-9);
+  // planned 13 → 13 × 14/18 = 10.1 → 10 agents for 10 Erlangs: nothing answered in time
+  assert.equal(projectedVoice(13, [voice]).withinSl, 0);
+  // a chat group asks for as many again: the same 18 people split, voice gets half
+  const chat = { ...voice, voiceOnFloor: 0, voiceVolume: 0 };
+  const shared = projectedVoice(18, [voice, chat]);
+  assert.equal(shared.offered, 50);
+  assert.equal(shared.withinSl, 0);
+  assert.deepEqual(projectedVoice(0, []), { offered: 0, withinSl: 0 });
+  // calls typed with no handle time are answered at once, like queueOutcome at zero Erlangs
+  assert.deepEqual(projectedVoice(0, [{ ...voice, voiceAhtSec: 0 }]), {
+    offered: 50,
+    withinSl: 50,
+  });
 });
