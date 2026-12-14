@@ -138,6 +138,8 @@ function start(root: HTMLElement) {
   const titles = el('div', 'dcw-titles');
   const title = el('strong', 'dcw-title');
   const status = el('span', 'dcw-status');
+  // announces the header status (automated, waiting, with an agent) to screen readers
+  status.setAttribute('role', 'status');
   titles.append(title, status);
   // #1095 the widget's icon beside the name; hidden until it has loaded, and for good if it fails
   const picture = el('img', 'dcw-avatar');
@@ -375,7 +377,8 @@ function start(root: HTMLElement) {
               : view.phase === 'loading'
                 ? 'loading'
                 : 'ready';
-    status.textContent = t(`status.${statusKey}`);
+    const statusText = t(`status.${statusKey}`);
+    if (status.textContent !== statusText) status.textContent = statusText;
     sheetBody.textContent = t(view.automated ? 'endBodyAutomated' : 'endBody');
     endButton.hidden = !['waiting', 'active'].includes(view.phase);
     if (endButton.hidden) sheet.hidden = true;
