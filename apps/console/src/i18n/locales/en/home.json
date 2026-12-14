@@ -23,7 +23,8 @@
     "journeys": "Design customer journeys and automation",
     "contact-governance": "Manage policies, exceptions and audit evidence",
     "dphone-embedding": "Manage sites allowed to embed dphone",
-    "voice-routing": "Create queues and skills for inbound calls"
+    "voice-routing": "Create queues and skills for inbound calls",
+    "dispositions": "Set the results Agents pick when finishing work, and the set of each queue"
   },
   "descriptionFallback": "Open this workspace",
   "names": {
@@ -32,6 +33,7 @@
     "journeys": "Journeys",
     "contact-governance": "Contact Governance",
     "dphone-embedding": "dphone embedding",
-    "voice-routing": "Voice configuration"
+    "voice-routing": "Voice configuration",
+    "dispositions": "Dispositions"
   }
 }

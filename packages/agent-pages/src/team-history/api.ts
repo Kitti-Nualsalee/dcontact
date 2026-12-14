@@ -31,6 +31,8 @@ export interface TeamHistoryItem {
   endedAt: string | null;
   talkSeconds: number | null;
   disposition: string | null;
+  /** AM3 the tenant disposition recorded with the result (name as saved); absent on older servers */
+  dispositionName?: { th: string; en: string } | null;
   recordedAt: string;
   recordedAtSource: RecordedAtSource;
   legacy: boolean;
@@ -44,6 +46,8 @@ export interface TeamHistoryDetail {
   endedAt: string | null;
   talkSeconds: number | null;
   disposition: string | null;
+  /** AM3 the tenant disposition recorded with the result (name as saved); absent on older servers */
+  dispositionName?: { th: string; en: string } | null;
   note: string | null;
   recordedAt: string;
   recordedAtSource: RecordedAtSource;

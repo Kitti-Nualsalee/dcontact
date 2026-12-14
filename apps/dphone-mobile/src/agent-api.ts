@@ -37,6 +37,54 @@ export interface NotReadyReason {
 
 export type Disposition = 'CUSTOMER_ASSISTED' | 'FOLLOW_UP_REQUIRED';
 export const DISPOSITIONS: readonly Disposition[] = ['CUSTOMER_ASSISTED', 'FOLLOW_UP_REQUIRED'];
+
+/** AM3: a tenant disposition the Agent may choose, from the set the work's queue uses */
+export interface DispositionChoice {
+  id: string;
+  code: string;
+  name: { th: string; en: string };
+  category: string | null;
+  outcomeKind: Disposition;
+}
+
+export interface DispositionChoices {
+  required: boolean;
+  defaultDispositionId: string | null;
+  dispositions: DispositionChoice[];
+}
+
+export function parseDispositionChoices(value: unknown): DispositionChoices {
+  const body = value as
+    { required?: unknown; defaultDispositionId?: unknown; dispositions?: unknown } | undefined;
+  if (!body || typeof body.required !== 'boolean' || !Array.isArray(body.dispositions))
+    throw new AgentApiError(502, 'MALFORMED_DISPOSITIONS');
+  const dispositions = body.dispositions.map((item: unknown): DispositionChoice => {
+    const entry = item as Record<string, unknown> | null;
+    const name = entry?.name as { th?: unknown; en?: unknown } | undefined;
+    if (
+      !entry ||
+      typeof entry.id !== 'string' ||
+      typeof entry.code !== 'string' ||
+      typeof name?.th !== 'string' ||
+      typeof name.en !== 'string' ||
+      !DISPOSITIONS.includes(entry.outcomeKind as Disposition)
+    )
+      throw new AgentApiError(502, 'MALFORMED_DISPOSITIONS');
+    return {
+      id: entry.id,
+      code: entry.code,
+      name: { th: name.th, en: name.en },
+      category: typeof entry.category === 'string' && entry.category ? entry.category : null,
+      outcomeKind: entry.outcomeKind as Disposition,
+    };
+  });
+  const wanted = typeof body.defaultDispositionId === 'string' ? body.defaultDispositionId : null;
+  return {
+    required: body.required,
+    defaultDispositionId: dispositions.some((item) => item.id === wanted) ? wanted : null,
+    dispositions,
+  };
+}
 export const NOTE_MAX = 2000;
 
 export class AgentApiError extends Error {
@@ -175,11 +223,18 @@ export function createAgentApi(options: AgentApiOptions) {
     async wrapup(input: {
       interactionId: string;
       policy: WrapupPolicy;
-      disposition: Disposition;
+      /** the outcome kind (LEGACY, or no dispositions on this deployment); never with `dispositionId` */
+      disposition?: Disposition;
+      /** AM3: a tenant disposition; neither field = the queue default applies (wrapup-v1 only) */
+      dispositionId?: string;
       note: string;
       commandId: string;
     }): Promise<void> {
-      if (!DISPOSITIONS.includes(input.disposition))
+      if (input.disposition && input.dispositionId)
+        throw new AgentApiError(400, 'VALIDATION_FAILED');
+      if (input.disposition && !DISPOSITIONS.includes(input.disposition))
+        throw new AgentApiError(400, 'VALIDATION_FAILED');
+      if (input.policy === 'LEGACY' && !input.disposition)
         throw new AgentApiError(400, 'VALIDATION_FAILED');
       const path = `/api/v1/workspace/agent/interactions/${encodeURIComponent(input.interactionId)}`;
       if (input.policy === 'LEGACY') {
@@ -194,11 +249,28 @@ export function createAgentApi(options: AgentApiOptions) {
       await call(
         `${path}/wrapup-v1`,
         json('POST', undefined, {
-          disposition: input.disposition,
+          ...(input.dispositionId
+            ? { dispositionId: input.dispositionId }
+            : input.disposition
+              ? { disposition: input.disposition }
+              : {}),
           note,
           commandId: input.commandId,
         }),
       );
+    },
+    /** AM3: the results this work may be saved with; null when the deployment has none (404) */
+    async dispositionChoices(interactionId: string): Promise<DispositionChoices | null> {
+      try {
+        return parseDispositionChoices(
+          await call(
+            `/api/v1/workspace/agent/interactions/${encodeURIComponent(interactionId)}/dispositions`,
+          ),
+        );
+      } catch (error) {
+        if (error instanceof AgentApiError && error.status === 404) return null;
+        throw error;
+      }
     },
   };
 }

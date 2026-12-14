@@ -36,6 +36,8 @@ export interface DispositionOutcomeInput {
   interactionId: string;
   contactId: string | null;
   disposition: string;
+  /** #AM3: the tenant disposition behind the outcome kind, when one was chosen */
+  dispositionCode?: string;
   /** the wrap-up command that recorded the disposition — the root correlation of everything that follows */
   commandId: string;
   recordedAt: Date;
@@ -62,6 +64,7 @@ export async function recordDispositionOutcome(
     interactionId: input.interactionId,
     contactId: input.contactId,
     outcomeCode: input.disposition,
+    ...(input.dispositionCode ? { dispositionCode: input.dispositionCode } : {}),
     effectiveAt: input.recordedAt.toISOString(),
   });
   await transaction.interactionOutcomeOutbox.create({

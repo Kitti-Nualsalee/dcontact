@@ -5,10 +5,12 @@ type Interaction = NonNullable<AgentWorkspaceSnapshot['interaction']>;
 export interface WrapupDraft {
   note: string;
   disposition?: string;
+  /** AM3 the tenant disposition picked (voice VOICE_NOTE_V1 work with choices) */
+  dispositionId?: string;
   pending: boolean;
   unknown: boolean;
   reconciling: boolean;
-  error?: 'wrapupFailed';
+  error?: 'wrapupFailed' | 'dispositionNotOffered';
   result?: WrapupResultV1;
   alreadyCompleted: boolean;
   intent?: WrapupIntentV1;
@@ -78,7 +80,10 @@ export class WrapupRuntime {
   hasUnsavedWork(): boolean {
     return [...this.drafts.values()].some(
       (draft) =>
-        !draft.result && Boolean(draft.note || draft.disposition || draft.pending || draft.unknown),
+        !draft.result &&
+        Boolean(
+          draft.note || draft.disposition || draft.dispositionId || draft.pending || draft.unknown,
+        ),
     );
   }
 
