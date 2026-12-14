@@ -40,6 +40,8 @@ export type ConsoleShellApp =
   | 'home'
   | 'core-settings'
   | 'voice-routing'
+  // AM3: contact results, sets and queue bindings
+  | 'dispositions'
   | 'tenant-people'
   | 'customers'
   | 'customer-tags'

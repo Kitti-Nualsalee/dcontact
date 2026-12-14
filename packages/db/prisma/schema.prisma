@@ -4690,6 +4690,11 @@ model InteractionWrapupResult {
   note          String
   recordedAt    DateTime    @default(now()) @map("recorded_at") @db.Timestamptz(3)
   commandId     String      @map("command_id") @db.Uuid
+  /// the tenant disposition chosen, as it read when recorded (#AM3); null on the legacy path
+  dispositionId     String?     @map("disposition_id") @db.Uuid
+  dispositionCode   String?     @map("disposition_code")
+  dispositionNameTh String?     @map("disposition_name_th")
+  dispositionNameEn String?     @map("disposition_name_en")
   interaction   Interaction @relation(fields: [tenantId, interactionId, ownerAgentId], references: [tenantId, id, agentId], onDelete: NoAction, onUpdate: NoAction, map: "interaction_wrapup_results_owner_fkey")
 
   @@index([tenantId, ownerAgentId, recordedAt(sort: Desc), interactionId(sort: Desc)], map: "interaction_wrapup_results_owner_recorded_idx")
@@ -8343,4 +8348,76 @@ model PhoneInboundRoute {
   @@id([tenantId, routeCode])
   @@index([tenantId, userId], map: "phone_inbound_routes_user_idx")
   @@map("phone_inbound_routes")
+}
+
+/// #AM3 tenant-defined dispositions; `outcomeKind` is the platform code the result and event carry
+model Disposition {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  code        String
+  nameTh      String   @map("name_th")
+  nameEn      String   @map("name_en")
+  category    String?
+  /// CUSTOMER_ASSISTED | FOLLOW_UP_REQUIRED
+  outcomeKind String   @map("outcome_kind")
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, code], map: "dispositions_tenant_code_key")
+  @@unique([tenantId, id], map: "dispositions_tenant_id_id_key")
+  @@map("dispositions")
+}
+
+model DispositionSet {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  isDefault Boolean  @default(false) @map("is_default")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, name], map: "disposition_sets_tenant_name_key")
+  @@unique([tenantId, id], map: "disposition_sets_tenant_id_id_key")
+  @@map("disposition_sets")
+}
+
+model DispositionSetItem {
+  tenantId      String @map("tenant_id") @db.Uuid
+  setId         String @map("set_id") @db.Uuid
+  dispositionId String @map("disposition_id") @db.Uuid
+  position      Int
+
+  @@id([setId, dispositionId])
+  @@unique([setId, position], map: "disposition_set_items_position_key")
+  @@index([tenantId, dispositionId], map: "disposition_set_items_disposition_idx")
+  @@map("disposition_set_items")
+}
+
+/// a queue without a row offers the tenant default set, choice required, no default
+model QueueDispositionSettings {
+  queueId              String   @id @map("queue_id") @db.Uuid
+  tenantId             String   @map("tenant_id") @db.Uuid
+  setId                String?  @map("set_id") @db.Uuid
+  required             Boolean  @default(true)
+  defaultDispositionId String?  @map("default_disposition_id") @db.Uuid
+  updatedAt            DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@index([tenantId, setId], map: "queue_disposition_settings_set_idx")
+  @@map("queue_disposition_settings")
+}
+
+model DispositionAuditEvent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  actorUserId   String   @map("actor_user_id") @db.Uuid
+  action        String
+  targetId      String   @map("target_id") @db.Uuid
+  before        Json?
+  after         Json?
+  correlationId String   @map("correlation_id")
+  occurredAt    DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  @@index([tenantId, occurredAt(sort: Desc)], map: "disposition_audit_events_tenant_idx")
+  @@map("disposition_audit_events")
 }

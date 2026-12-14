@@ -193,3 +193,75 @@ test('a LEGACY wrap-up sends the outcome only, to wrapup', async () => {
     commandId: '0c0d0e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f',
   });
 });
+
+test('AM3 a wrap-up body carries the dispositionId, the kind, or neither, never both', async () => {
+  const { api, calls } = fakeApi(() => ({ status: 200, body: {} }));
+  const base = {
+    interactionId: 'i-1',
+    policy: 'VOICE_NOTE_V1' as const,
+    note: 'n',
+    commandId: 'c',
+  };
+  await api.wrapup({ ...base, dispositionId: 'd-1' });
+  await api.wrapup({ ...base, disposition: 'FOLLOW_UP_REQUIRED' });
+  await api.wrapup(base);
+  assert.deepEqual(
+    calls.map((call) => JSON.parse(String(call.init.body))),
+    [
+      { dispositionId: 'd-1', note: 'n', commandId: 'c' },
+      { disposition: 'FOLLOW_UP_REQUIRED', note: 'n', commandId: 'c' },
+      { note: 'n', commandId: 'c' },
+    ],
+  );
+  await assert.rejects(
+    api.wrapup({ ...base, disposition: 'CUSTOMER_ASSISTED', dispositionId: 'd' }),
+    {
+      code: 'VALIDATION_FAILED',
+    },
+  );
+  // a LEGACY queue always needs the kind
+  await assert.rejects(api.wrapup({ ...base, policy: 'LEGACY' }), { code: 'VALIDATION_FAILED' });
+  assert.equal(calls.length, 3);
+});
+
+test('AM3 dispositions: 404 means none on this deployment, a list is parsed, other failures throw', async () => {
+  const off = fakeApi(() => ({ status: 404, body: { code: 'NOT_FOUND' } }));
+  assert.equal(await off.api.dispositionChoices('i/1'), null);
+  assert.equal(
+    off.calls[0]!.url,
+    'https://api.example.test/api/v1/workspace/agent/interactions/i%2F1/dispositions',
+  );
+  const on = fakeApi(() => ({
+    status: 200,
+    body: {
+      required: false,
+      defaultDispositionId: 'd-2',
+      dispositions: [
+        {
+          id: 'd-1',
+          code: 'SOLD',
+          name: { th: 'TH', en: 'Sold' },
+          category: 'Sales',
+          outcomeKind: 'CUSTOMER_ASSISTED',
+        },
+        {
+          id: 'd-2',
+          code: 'CALL_BACK',
+          name: { th: 'TH', en: 'Call back' },
+          category: null,
+          outcomeKind: 'FOLLOW_UP_REQUIRED',
+        },
+      ],
+    },
+  }));
+  const choices = await on.api.dispositionChoices('i-1');
+  assert.equal(choices?.defaultDispositionId, 'd-2');
+  assert.deepEqual(
+    choices?.dispositions.map((item) => item.category),
+    ['Sales', null],
+  );
+  const down = fakeApi(() => ({ status: 500, body: {} }));
+  await assert.rejects(down.api.dispositionChoices('i-1'), { status: 500 });
+  const bad = fakeApi(() => ({ status: 200, body: { required: true, dispositions: [{}] } }));
+  await assert.rejects(bad.api.dispositionChoices('i-1'), { code: 'MALFORMED_DISPOSITIONS' });
+});

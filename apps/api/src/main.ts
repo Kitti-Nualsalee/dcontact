@@ -222,6 +222,7 @@ import {
   AGENT_WORKSPACE_MY_SHIFTS,
   AGENT_WORKSPACE_OUTBOUND_PREVIEW,
   AGENT_WORKSPACE_OUTCOME_EVENTS,
+  AGENT_WORKSPACE_DISPOSITIONS,
 } from './agent-workspace-api.js';
 import {
   AgentCasesController,
@@ -250,6 +251,12 @@ import {
   WfmRtaController,
 } from './wfm-api.js';
 import { resolveWfmForecast, resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
+import { resolveDispositions } from './dispositions-config.js';
+import {
+  AgentDispositionsController,
+  DISPOSITIONS_DATABASE,
+  DispositionsController,
+} from './dispositions-api.js';
 import {
   WfmAdherence,
   WfmForecasting,
@@ -748,6 +755,8 @@ const wfmTimeOff = new WfmTimeOff(prisma);
 const wfmAdherence = new WfmAdherence(prisma);
 // #1202 W3: planning groups and the live board (the service process ticks `wfm_rta_state`; the API reads it)
 const wfmRtaEnabled = resolveWfmRta(process.env);
+// #AM3 tenant dispositions (Console page and the Agent's choice list)
+const dispositionsEnabled = resolveDispositions(process.env);
 console.log(
   JSON.stringify({ event: 'wfm_rta.readiness', status: wfmRtaEnabled ? 'ENABLED' : 'DISABLED' }),
 );
@@ -883,6 +892,7 @@ class WorkspaceSessionController {
     ...(wfmSchedulingEnabled ? [WfmController] : []),
     ...(wfmRtaEnabled ? [WfmRtaController] : []),
     ...(wfmForecastEnabled ? [WfmForecastController] : []),
+    ...(dispositionsEnabled ? [DispositionsController, AgentDispositionsController] : []),
     ...(outboundPreviewEnabled ? [OutboundPreviewCampaignsController, AgentPreviewController] : []),
   ],
   providers: [
@@ -980,6 +990,7 @@ class WorkspaceSessionController {
     { provide: OUTBOUND_PREVIEW, useValue: outboundPreview },
     { provide: OUTBOUND_PREVIEW_DATABASE, useValue: prisma },
     { provide: OUTBOUND_PREVIEW_GOVERNANCE, useValue: contactGovernance },
+    { provide: AGENT_WORKSPACE_DISPOSITIONS, useValue: dispositionsEnabled },
     {
       provide: AGENT_WORKSPACE_OUTCOME_EVENTS,
       useValue: resolveInteractionOutcomeEvents(process.env),
@@ -992,6 +1003,7 @@ class WorkspaceSessionController {
     },
     { provide: WEBCHAT_SERVICE, useValue: webchat },
     { provide: WEBCHAT_DATABASE, useValue: prisma },
+    { provide: DISPOSITIONS_DATABASE, useValue: prisma },
     { provide: WEBCHAT_WIDGET_DIR, useFactory: defaultWebchatWidgetDir },
     { provide: TEAM_SEGMENT_SCOPE_DATABASE, useValue: prisma },
     { provide: WORK_SESSION_LEASES, useValue: workSessionLeases },

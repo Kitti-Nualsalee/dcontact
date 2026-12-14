@@ -53,6 +53,9 @@ import customerChannelsEn from './locales/en/customer-channels.json' with { type
 import lineChannelTh from './locales/th/line-channel.json' with { type: 'json' };
 import lineChannelEn from './locales/en/line-channel.json' with { type: 'json' };
 
+import dispositionsTh from './locales/th/dispositions.json' with { type: 'json' };
+import dispositionsEn from './locales/en/dispositions.json' with { type: 'json' };
+
 export const DEFAULT_NAMESPACE = 'common';
 
 // the component layer's `ui` namespace (ADR-028) loads together, so the language switches across the whole screen at once
@@ -77,6 +80,7 @@ export const resources = {
     webchat: webchatTh,
     customerChannels: customerChannelsTh,
     lineChannel: lineChannelTh,
+    dispositions: dispositionsTh,
     ...uiResources.th,
   },
   en: {
@@ -99,6 +103,7 @@ export const resources = {
     webchat: webchatEn,
     customerChannels: customerChannelsEn,
     lineChannel: lineChannelEn,
+    dispositions: dispositionsEn,
     ...uiResources.en,
   },
 } as const;
