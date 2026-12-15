@@ -1,6 +1,6 @@
 # ADR 043: โอนสายด้วยงานใหม่ต่อช่วง ลูกค้าอยู่ที่ FreeSWITCH และ Router เป็นผู้ตัดสิน
 
-- สถานะ: Proposed (16 ธันวาคม 2569) รอ owner ยืนยัน
+- สถานะ: Accepted — owner เลือกตัวเลือกที่แนะนำทั้งห้าข้อ 16 ธันวาคม 2569 (ยังไม่เริ่มงานโค้ด)
 - ขยาย [ADR-001](001-unified-interaction-model.md) (สถานะโอนบนงานเสียง) และใช้หลักงานต่อกันเป็นสายของ [ADR-023](023-conversation-vs-interaction.md)
 - ทำตาม [ADR-039](039-dphone-device-hub.md) ข้อ 3: พักและโอนสั่งที่ server ไม่ใช่ที่เครื่องของ Agent
 - แบบหน้าจอ แผนแบ่ง PR และผลทดลอง: [call-transfer.md](../plans/call-transfer.md) · issue #1267
