@@ -71,7 +71,9 @@ function lineText(t: FlowT, line: SimLine, names: Names): string {
     case 'customer':
       return line.text;
     case 'enqueue': {
-      const head = t('sim.line.enqueue', { queue: names.queue(line.queueId) });
+      const head = t(names.voice ? 'sim.voice.enqueue' : 'sim.line.enqueue', {
+        queue: names.queue(line.queueId),
+      });
       if (!line.waiting) return head;
       const { clips, timeoutClips, maxWaitSec } = line.waiting;
       return [
@@ -82,16 +84,18 @@ function lineText(t: FlowT, line: SimLine, names: Names): string {
         timeoutClips.length
           ? t('sim.line.waitLimitAudio', { count: maxWaitSec, files: names.clips(timeoutClips) })
           : t('sim.line.waitLimit', { count: maxWaitSec }),
-      ].join('. ');
+      ].join(' · ');
     }
     case 'queued':
-      return t('sim.line.queued', { queue: names.queue(line.queueId) });
+      return t(names.voice ? 'sim.voice.queued' : 'sim.line.queued', {
+        queue: names.queue(line.queueId),
+      });
     case 'queueFailed':
       return t('sim.line.queueFailed');
     case 'timeout':
       return t(names.voice ? 'sim.voice.timeout' : 'sim.line.timeout');
     case 'closed':
-      return t('sim.line.closed');
+      return t(names.voice ? 'sim.voice.closed' : 'sim.line.closed');
     case 'abandoned':
       return t(names.voice ? 'sim.voice.abandoned' : 'sim.line.abandoned');
     case 'failed':
@@ -168,6 +172,7 @@ export function SimulatorPanel({
   const [startProblem, setStartProblem] = useState<string | null>(null);
   const [tab, setTab] = useState<'chat' | 'path' | 'variables'>('chat');
   const root = useRef<HTMLElement>(null);
+  useEffect(() => library.player.stop, [library.player.stop]);
   // a button that answers removes itself, so focus moves to what the tester does next (never to <body>)
   const [focusTarget, setFocusTarget] = useState<'start' | 'next' | null>(null);
   // one region that stays in the panel announces what the flow said after Start and how the test ended;
@@ -180,7 +185,7 @@ export function SimulatorPanel({
     t('sim.unknownQueue');
   const names: Names = {
     queue: queueName,
-    clips: (ids) => ids.map((id) => library.name(id) ?? String(t('voice.unnamedFile'))).join(' + '),
+    clips: (ids) => ids.map(library.name).join(' + '),
     voice,
   };
 
@@ -207,7 +212,8 @@ export function SimulatorPanel({
           .map((line) => lineText(t, line, names))
       : [];
     if (session.run.outcome) parts.push(outcomeText(session));
-    if (parts.length) setAnnouncement(parts.join('. '));
+    else if (simCallState(session)) parts.push(callText(session));
+    if (parts.length) setAnnouncement(parts.join('\n'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
 
@@ -236,12 +242,18 @@ export function SimulatorPanel({
       .reverse()
       .find((line) => ['queued', 'failed', 'abandoned', 'closed'].includes(line.kind));
     if (outcome.kind === 'QUEUED')
-      return t('sim.outcome.QUEUED', { queue: queueName(outcome.queueId) });
-    const head =
-      voice && outcome.kind !== 'FAILED'
-        ? t(`sim.voice.outcome.${outcome.kind}`)
-        : t(`sim.outcome.${outcome.kind}`);
+      return t(voice ? 'sim.voice.outcome.QUEUED' : 'sim.outcome.QUEUED', {
+        queue: queueName(outcome.queueId),
+      });
+    const head = t(voice ? `sim.voice.outcome.${outcome.kind}` : `sim.outcome.${outcome.kind}`);
     return detail?.kind === 'failed' ? `${head} (${lineText(t, detail, names)})` : head;
+  };
+
+  const callText = (current: SimSession) => {
+    const wait = current.run.wait;
+    const count = wait?.kind === 'INPUT' ? (wait.digits?.length ?? 0) : 0;
+    if (count) return t('sim.voice.typed', { count });
+    return t(simCallState(current) === 'PROMPT' ? 'sim.voice.prompt' : 'sim.voice.waiting');
   };
 
   const start = () => {
@@ -335,7 +347,7 @@ export function SimulatorPanel({
           <legend className="flows-visually-hidden">{t('sim.settings')}</legend>
           <div className="flows-grid-2">
             <Select
-              label={t('sim.language')}
+              label={t(voice ? 'sim.voice.language' : 'sim.language')}
               selectedKey={language}
               onSelectionChange={(key) => setLanguage(key === 'en' ? 'en' : 'th')}
               options={[
@@ -466,7 +478,7 @@ export function SimulatorPanel({
     ...(line.kind === 'bot' || line.kind === 'play'
       ? { author: t('sim.bot') }
       : line.kind === 'customer' || line.kind === 'key'
-        ? { author: t('sim.customer') }
+        ? { author: t(voice ? 'sim.voice.customer' : 'sim.customer') }
         : {}),
     text: lineText(t, line, names),
   }));
@@ -475,7 +487,10 @@ export function SimulatorPanel({
     update(simAnswer(session, text.trim(), optionId));
     setReply('');
   };
-  const trace = session.run.trace.filter((entry) => entry.type !== 'EVENT');
+  // a step that waited has one entry when it started and one when it was left; show it once
+  const trace = session.run.trace
+    .filter((entry) => entry.type !== 'EVENT')
+    .filter((entry, index, all) => entry.port || all[index + 1]?.nodeId !== entry.nodeId);
 
   return (
     <aside
@@ -547,7 +562,7 @@ export function SimulatorPanel({
           ) : null}
           {call ? (
             <div className="flow-sim-reply" role="group" aria-label={t('sim.voice.keypad')}>
-              <p>{t(call === 'PROMPT' ? 'sim.voice.prompt' : 'sim.voice.waiting')}</p>
+              <p>{callText(session)}</p>
               <div className="flow-sim-keypad" data-sim-focus="keys">
                 {KEYPAD.map((key) => (
                   <Button

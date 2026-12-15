@@ -21,7 +21,14 @@ export function usePlayer(onFailed: (error: unknown) => void): PromptPlayer {
     current.current = null;
     setActive(null);
   }, []);
-  useEffect(() => () => current.current?.stop(), []);
+  useEffect(
+    () => () => {
+      current.current?.stop();
+      // a file still loading must not start after the page is gone
+      current.current = null;
+    },
+    [],
+  );
 
   const play = useCallback(
     async (id: string, load: Load | readonly Load[]) => {

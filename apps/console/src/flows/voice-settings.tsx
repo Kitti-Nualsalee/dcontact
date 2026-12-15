@@ -2,7 +2,7 @@
  * #1248: settings of the steps of a voice flow — the files a caller hears, the keys a caller presses and
  * what happens while the caller waits in the queue.
  */
-import { useContext, useId } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import {
   DTMF_KEYS,
@@ -17,7 +17,7 @@ import {
   type VoiceMenuOption,
   type VoiceQueueWaiting,
 } from '@d-contact/flow-engine';
-import { Button, Select, Switch, TextField } from '@d-contact/ui-react';
+import { Badge, Button, Select, Switch, TextField, toastQueue } from '@d-contact/ui-react';
 import { Group, NONE, NumberField, ReadOnly, nextPortId } from './fields.js';
 import { defaultNode, type FlowCommand } from './model.js';
 import { promptDuration } from './prompt-audio.js';
@@ -29,6 +29,25 @@ type OptionalChange = {
   value: LocalizedAudio | undefined;
   onChange: (value: LocalizedAudio | undefined) => void;
 };
+
+/**
+ * Moving or removing a row takes the pressed button away or disables it. This puts focus on the first of the
+ * selectors that can take it once the new list is drawn, so a keyboard user stays where they were.
+ */
+function useFocusAfter<T extends HTMLElement>() {
+  const root = useRef<T>(null);
+  const wanted = useRef<readonly string[] | null>(null);
+  useLayoutEffect(() => {
+    if (!wanted.current) return;
+    const selectors = wanted.current;
+    wanted.current = null;
+    for (const selector of selectors) {
+      const target = root.current?.querySelector<HTMLElement>(`${selector} button:not(:disabled)`);
+      if (target) return target.focus();
+    }
+  });
+  return { root, focusAfter: (...selectors: string[]) => (wanted.current = selectors) };
+}
 
 /** The files of one prompt: an ordered list per language. */
 export function AudioFields(
@@ -50,6 +69,9 @@ export function AudioFields(
   return (
     <Group title={props.title}>
       {props.description ? <p className="flows-muted">{props.description}</p> : null}
+      {!props.optional && !readOnly && !has('th') && !has('en') ? (
+        <p className="flows-error">{t('voice.audioRequired')}</p>
+      ) : null}
       {library.status === 'error' ? (
         <div className="flows-banner flows-banner-critical" role="alert">
           <span>{t('prompts.loadFailed')}</span>
@@ -97,7 +119,26 @@ function Clips({
   const readOnly = useContext(ReadOnly);
   const id = useId();
   const { active, play, stop } = library.player;
-  const move = (index: number, by: number) => {
+  const { root, focusAfter } = useFocusAfter<HTMLDivElement>();
+  const [moved, setMoved] = useState('');
+  // what plays belongs to a place in this list: it stops when the list changes or leaves the screen
+  const playingHere = useRef(false);
+  playingHere.current = active?.id.startsWith(`${id}-`) ?? false;
+  const stopHere = () => {
+    if (playingHere.current) stop();
+  };
+  useEffect(
+    () => () => {
+      if (playingHere.current) stop();
+    },
+    [stop],
+  );
+  const move = (index: number, by: 1 | -1, name: string) => {
+    stopHere();
+    const row = `[data-clip="${index + by}"]`;
+    const [up, down] = [`${row} [data-move="up"]`, `${row} [data-move="down"]`];
+    focusAfter(...(by < 0 ? [up, down] : [down, up]));
+    setMoved(t('voice.movedTo', { name, position: index + by + 1 }));
     const next = [...clips];
     const [item] = next.splice(index, 1);
     next.splice(index + by, 0, item!);
@@ -128,7 +169,10 @@ function Clips({
     }`,
   }));
   return (
-    <div className="flow-clips" role="group" aria-label={`${title} · ${languageName}`}>
+    <div ref={root} className="flow-clips" role="group" aria-label={`${title} · ${languageName}`}>
+      <p className="flows-visually-hidden" aria-live="polite">
+        {moved}
+      </p>
       <div className="flow-clips-head">
         <span className="flow-option-title">{languageName}</span>
         {clips.length > 1
@@ -139,13 +183,15 @@ function Clips({
         <ol className="flow-clip-list">
           {clips.map((clip, index) => {
             const prompt = library.find(clip);
-            const name =
-              prompt?.name ??
-              (library.status === 'ready' ? t('voice.missingFile') : t('voice.unnamedFile'));
+            const name = library.name(clip);
             return (
-              <li key={`${clip}-${index}`} className="flow-clip">
+              <li key={`${clip}-${index}`} className="flow-clip" data-clip={index}>
                 <span className="flow-clip-name">
-                  {name}
+                  {!prompt && library.status === 'ready' ? (
+                    <Badge tone="critical">{name}</Badge>
+                  ) : (
+                    name
+                  )}
                   {prompt ? (
                     <span className="flows-muted"> {promptDuration(prompt.durationMs)}</span>
                   ) : null}
@@ -154,38 +200,49 @@ function Clips({
                   {prompt ? listen(`${id}-${index}`, name, [clip], t('prompts.play')) : null}
                   {!readOnly && clips.length > 1 ? (
                     <>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        isDisabled={index === 0}
-                        aria-label={t('voice.moveUpNamed', { name })}
-                        onPress={() => move(index, -1)}
-                      >
-                        ↑
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        isDisabled={index === clips.length - 1}
-                        aria-label={t('voice.moveDownNamed', { name })}
-                        onPress={() => move(index, 1)}
-                      >
-                        ↓
-                      </Button>
+                      <span data-move="up">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          isDisabled={index === 0}
+                          aria-label={t('voice.moveUpNamed', { name })}
+                          onPress={() => move(index, -1, name)}
+                        >
+                          ↑
+                        </Button>
+                      </span>
+                      <span data-move="down">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          isDisabled={index === clips.length - 1}
+                          aria-label={t('voice.moveDownNamed', { name })}
+                          onPress={() => move(index, 1, name)}
+                        >
+                          ↓
+                        </Button>
+                      </span>
                     </>
                   ) : null}
                   {!readOnly ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={t('voice.removeNamed', { name })}
-                      onPress={() => {
-                        stop();
-                        onChange(clips.filter((_, i) => i !== index));
-                      }}
-                    >
-                      ×
-                    </Button>
+                    <span data-remove>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={t('voice.removeNamed', { name })}
+                        onPress={() => {
+                          stopHere();
+                          focusAfter(
+                            `[data-clip="${index}"] [data-remove]`,
+                            `[data-clip="${index - 1}"] [data-remove]`,
+                            '[data-add]',
+                          );
+                          onChange(clips.filter((_, i) => i !== index));
+                        }}
+                      >
+                        ×
+                      </Button>
+                    </span>
                   ) : null}
                 </span>
               </li>
@@ -196,15 +253,16 @@ function Clips({
         <p className="flows-muted">{note ?? t('voice.noClips')}</p>
       )}
       {!readOnly && clips.length < FLOW_LIMITS.audioClips && choices.length > 0 ? (
-        <Select
-          // a fresh control after each choice: it adds to the list, it does not hold a value
-          key={clips.length}
-          aria-label={t('voice.addTo', { name: `${title} · ${languageName}` })}
-          placeholder={clips.length ? t('voice.addNext') : t('voice.choose')}
-          selectedKey={null}
-          onSelectionChange={(key) => onChange([...clips, String(key)])}
-          options={choices}
-        />
+        // it adds to the list, it does not hold a value
+        <div data-add>
+          <Select
+            aria-label={t('voice.addTo', { name: `${title} · ${languageName}` })}
+            placeholder={clips.length ? t('voice.addNext') : t('voice.choose')}
+            selectedKey={null}
+            onSelectionChange={(key) => onChange([...clips, String(key)])}
+            options={choices}
+          />
+        </div>
       ) : null}
     </div>
   );
@@ -215,6 +273,7 @@ export function VoiceCollectSettings({
   config,
   variables,
   readOnly,
+  connected,
   update,
   onCommand,
 }: {
@@ -222,6 +281,8 @@ export function VoiceCollectSettings({
   config: VoiceCollectConfig;
   variables: readonly FlowVariableDeclaration[];
   readOnly: boolean;
+  /** exits of this step lead somewhere; another question type has other exits */
+  connected: boolean;
   update: (node: FlowStepNode) => void;
   onCommand: (command: FlowCommand) => void;
 }) {
@@ -238,6 +299,15 @@ export function VoiceCollectSettings({
     if (mode === config.mode) return;
     const fresh = defaultNode('COLLECT', node.nodeId, mode, 'VOICE');
     if (fresh.type !== 'COLLECT') return;
+    if (connected)
+      toastQueue.add(
+        {
+          title: t('voice.modeChanged'),
+          description: t('voice.modeChangedHelp'),
+          tone: 'attention',
+        },
+        { timeout: 8000 },
+      );
     set({
       ...(fresh.config as VoiceCollectConfig),
       audio: config.audio,
@@ -304,6 +374,7 @@ export function VoiceCollectSettings({
       ) : null}
       <div className="flows-grid-2">
         <NumberField
+          isRequired
           label={t('voice.timeout')}
           description={t('voice.timeoutHelp')}
           value={config.timeoutSec}
@@ -312,6 +383,7 @@ export function VoiceCollectSettings({
           onChange={(timeoutSec) => timeoutSec !== undefined && set({ ...config, timeoutSec })}
         />
         <NumberField
+          isRequired
           label={t('voice.attempts')}
           description={t('settings.attemptsHelp')}
           value={config.maxAttempts}
@@ -348,89 +420,100 @@ function MenuOptions({
 }) {
   const { t } = useTranslation('flows');
   const used = new Set(options.map((option) => option.key));
+  const { root, focusAfter } = useFocusAfter<HTMLDivElement>();
   const free = DTMF_KEYS.filter((key) => !used.has(key));
   const replace = (index: number, next: VoiceMenuOption) =>
     onChange(options.map((option, i) => (i === index ? next : option)));
   return (
     <Group title={t('voice.keys')}>
-      <ol className="flow-options">
-        {options.map((option, index) => (
-          <li key={option.portId} className="flow-option">
-            <div className="flow-key-row">
-              <Select
-                label={t('voice.key')}
-                selectedKey={option.key}
-                isDisabled={readOnly}
-                onSelectionChange={(key) => replace(index, { ...option, key: key as DtmfKey })}
-                options={DTMF_KEYS.filter((key) => key === option.key || !used.has(key)).map(
-                  (key) => ({ id: key, label: key }),
-                )}
-              />
-              <TextField
-                label={t('voice.keyLabel')}
-                value={option.label ?? ''}
-                maxLength={40}
-                isReadOnly={readOnly}
-                onChange={(label) => replace(index, { ...option, label: label || undefined })}
-              />
-            </div>
-            <Select
-              label={t('voice.keyLanguage')}
-              selectedKey={option.language ?? NONE}
-              isDisabled={readOnly}
-              onSelectionChange={(key) =>
-                replace(index, {
-                  ...option,
-                  language: key === NONE ? undefined : (key as FlowLanguage),
-                })
-              }
-              options={[
-                { id: NONE, label: t('voice.keepLanguage') },
-                ...FLOW_LANGUAGES.map((language) => ({
-                  id: language,
-                  label: t(`prompts.languages.${language}`),
-                })),
-              ]}
-            />
-            {stored ? (
-              <p className="flows-muted">{t('voice.storedValue', { value: option.portId })}</p>
-            ) : null}
-            {!readOnly ? (
-              <div className="flow-option-actions">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  isDisabled={options.length <= 1}
-                  aria-label={t('voice.removeKey', { key: option.key })}
-                  onPress={() => onChange(options.filter((_, i) => i !== index))}
-                >
-                  {t('voice.removeKeyShort')}
-                </Button>
+      <div ref={root} className="flow-keys">
+        <ol className="flow-options">
+          {options.map((option, index) => (
+            <li key={option.portId} className="flow-option" data-key={index}>
+              <div className="flow-key-row">
+                <Select
+                  label={t('voice.key')}
+                  selectedKey={option.key}
+                  isDisabled={readOnly}
+                  onSelectionChange={(key) => replace(index, { ...option, key: key as DtmfKey })}
+                  options={DTMF_KEYS.filter((key) => key === option.key || !used.has(key)).map(
+                    (key) => ({ id: key, label: key }),
+                  )}
+                />
+                <TextField
+                  label={t('voice.keyLabel')}
+                  value={option.label ?? ''}
+                  maxLength={40}
+                  isReadOnly={readOnly}
+                  onChange={(label) => replace(index, { ...option, label: label || undefined })}
+                />
               </div>
-            ) : null}
-          </li>
-        ))}
-      </ol>
-      {!readOnly && free.length > 0 ? (
-        <Button
-          size="sm"
-          onPress={() =>
-            onChange([
-              ...options,
-              {
-                portId: nextPortId(
-                  options.map((option) => option.portId),
-                  'option',
-                ),
-                // menus are usually spoken 1, 2, 3 … 9, 0
-                key: [...'1234567890*#'].find((key) => !used.has(key as DtmfKey)) as DtmfKey,
-              },
-            ])
-          }
-        >
-          {t('voice.addKey')}
-        </Button>
-      ) : null}
+              <Select
+                label={t('voice.keyLanguage')}
+                selectedKey={option.language ?? NONE}
+                isDisabled={readOnly}
+                onSelectionChange={(key) =>
+                  replace(index, {
+                    ...option,
+                    language: key === NONE ? undefined : (key as FlowLanguage),
+                  })
+                }
+                options={[
+                  { id: NONE, label: t('voice.keepLanguage') },
+                  ...FLOW_LANGUAGES.map((language) => ({
+                    id: language,
+                    label: t(`prompts.languages.${language}`),
+                  })),
+                ]}
+              />
+              {stored ? (
+                <p className="flows-muted">{t('voice.storedValue', { value: option.portId })}</p>
+              ) : null}
+              {!readOnly ? (
+                <div className="flow-option-actions">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isDisabled={options.length <= 1}
+                    aria-label={t('voice.removeKey', { key: option.key })}
+                    onPress={() => {
+                      focusAfter(
+                        `[data-key="${Math.min(index, options.length - 2)}"] .flow-option-actions`,
+                        '[data-add]',
+                      );
+                      onChange(options.filter((_, i) => i !== index));
+                    }}
+                  >
+                    {t('voice.removeKeyShort')}
+                  </Button>
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+        {!readOnly && free.length > 0 ? (
+          <div data-add>
+            <Button
+              size="sm"
+              onPress={() =>
+                onChange([
+                  ...options,
+                  {
+                    portId: nextPortId(
+                      options.map((option) => option.portId),
+                      'option',
+                    ),
+                    // menus are usually spoken 1, 2, 3 … 9, 0
+                    key: [...'1234567890*#'].find((key) => !used.has(key as DtmfKey)) as DtmfKey,
+                  },
+                ])
+              }
+            >
+              {t('voice.addKey')}
+            </Button>
+          </div>
+        ) : null}
+      </div>
     </Group>
   );
 }
@@ -475,11 +558,14 @@ function DigitsFields({
             isDisabled={readOnly}
             // the variable carries the flag: masking only this step would still store the number and show it
             onChange={(sensitive) => {
-              const { sensitive: _, ...rest } = variable;
+              // a sensitive value is never shown to the agent
+              const { sensitive: _, showToAgent, ...rest } = variable;
               onCommand({
                 type: 'UPSERT_VARIABLE',
                 previousKey: variable.key,
-                variable: sensitive ? { ...rest, sensitive: true } : rest,
+                variable: sensitive
+                  ? { ...rest, sensitive: true }
+                  : { ...rest, ...(showToAgent ? { showToAgent } : {}) },
               });
             }}
           >
@@ -490,6 +576,7 @@ function DigitsFields({
       ) : null}
       <div className="flows-grid-2">
         <NumberField
+          isRequired
           label={t('voice.minDigits')}
           value={config.minDigits}
           min={1}
@@ -497,6 +584,7 @@ function DigitsFields({
           onChange={(minDigits) => minDigits !== undefined && set({ ...config, minDigits })}
         />
         <NumberField
+          isRequired
           label={t('voice.maxDigits')}
           value={config.maxDigits}
           min={1}
@@ -525,6 +613,7 @@ function DigitsFields({
           ]}
         />
         <NumberField
+          isRequired
           label={t('voice.interDigit')}
           value={config.interDigitSec}
           min={1}
@@ -554,6 +643,7 @@ export function VoiceWaitingSettings({
   return (
     <>
       <NumberField
+        isRequired
         label={t('voice.maxWait')}
         description={t('voice.maxWaitHelp')}
         value={value?.maxWaitSec}

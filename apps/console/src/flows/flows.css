@@ -114,6 +114,10 @@
   overflow-wrap: anywhere;
 }
 
+.flows-number {
+  white-space: nowrap;
+}
+
 .flows-description {
   display: block;
   color: var(--dc-text-muted);
@@ -523,12 +527,13 @@
   flex-direction: column;
   min-height: 0;
   overflow: auto;
+  /* holds the hidden inputs of switches, which would stretch the page otherwise */
+  position: relative;
   background: var(--dc-surface-raised);
 }
 
 .flow-panel-left {
   border-right: 1px solid var(--dc-border-subtle);
-  position: relative;
 }
 
 .flow-left-toggle {
@@ -1384,5 +1389,10 @@ button.flow-sim-step:focus-visible {
 .flow-runs-empty {
   display: grid;
   justify-items: start;
+  gap: var(--dc-space-2);
+}
+
+.flow-keys {
+  display: grid;
   gap: var(--dc-space-2);
 }

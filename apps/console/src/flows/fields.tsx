@@ -1,5 +1,5 @@
 /** Form pieces shared by the settings of every step of the Flow editor. */
-import { createContext, useContext, useId, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import { FLOW_LIMITS, type LocalizedText } from '@d-contact/flow-engine';
 import { TextField } from '@d-contact/ui-react';
@@ -56,6 +56,7 @@ export function NumberField({
   min,
   max,
   description,
+  isRequired = false,
 }: {
   label: string;
   value: number | undefined;
@@ -63,13 +64,27 @@ export function NumberField({
   min: number;
   max: number;
   description?: string;
+  /** an empty field is an error; the value stays as it was */
+  isRequired?: boolean;
 }) {
   const { t } = useTranslation('flows');
   const readOnly = useContext(ReadOnly);
   const [text, setText] = useState(value === undefined ? '' : String(value));
   const parsed = text.trim() === '' ? undefined : Number(text);
+  // undo, redo and other settings change the value too
+  useEffect(() => {
+    setText((current) =>
+      (current.trim() === '' ? undefined : Number(current)) === value
+        ? current
+        : value === undefined
+          ? ''
+          : String(value),
+    );
+  }, [value]);
   const invalid =
-    parsed !== undefined && (!Number.isInteger(parsed) || parsed < min || parsed > max);
+    parsed === undefined
+      ? isRequired && !readOnly
+      : !Number.isInteger(parsed) || parsed < min || parsed > max;
   return (
     <TextField
       label={label}

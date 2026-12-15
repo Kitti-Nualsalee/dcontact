@@ -56,6 +56,8 @@ export function portLabel(t: FlowT, node: FlowNode, portId: string, language: st
         ? t('port.key', { key: option.key, label: option.label.trim() })
         : t('port.keyOnly', { key: option.key });
   }
+  if (node.type === 'COLLECT' && node.config.mode === 'DIGITS' && portId === 'noMatch')
+    return t('port.digitsInvalid');
   if (node.type === 'CONDITION' && node.config.kind === 'EXPRESSION') {
     const branch = node.config.branches.find((candidate) => candidate.portId === portId);
     if (branch) return t('port.branch', { label: branch.label?.trim() || portId });
@@ -69,17 +71,17 @@ export function portLabel(t: FlowT, node: FlowNode, portId: string, language: st
 function audioSummary(
   audio: LocalizedAudio | undefined,
   language: string,
-  promptName: (id: string) => string | undefined,
+  promptName: (id: string) => string,
 ): string {
   const clips = localizeAudio(audio, language.startsWith('en') ? 'en' : 'th');
-  return clips.map((id) => promptName(id) ?? id.slice(0, 8)).join(' + ');
+  return clips.map((id) => promptName(id)).join(' + ');
 }
 
 export function nodeSummary(
   t: FlowT,
   node: FlowNode,
   language: string,
-  promptName: (id: string) => string | undefined = () => undefined,
+  promptName: (id: string) => string = () => '',
 ): string {
   switch (node.type) {
     case 'TRIGGER':
@@ -91,7 +93,7 @@ export function nodeSummary(
     case 'COLLECT':
       if (node.config.mode === 'MENU')
         return t('nodeSummary.menu', {
-          keys: node.config.options.map((option) => option.key).join(' '),
+          keys: node.config.options.map((option) => option.key).join(', '),
           seconds: node.config.timeoutSec,
         });
       if (node.config.mode === 'DIGITS' && !node.config.assign) return t('nodeSummary.noVariable');
@@ -198,6 +200,19 @@ export function placeDiagnostics(
         ),
       };
     }
+    const variable =
+      document.variables[Number(/^variables\[(\d+)\]/.exec(diagnostic.path ?? '')?.[1] ?? -1)];
+    if (diagnostic.code === 'VARIABLE_INVALID' && variable)
+      return {
+        diagnostic,
+        nodeIds: [],
+        text: t(
+          variable.sensitive && variable.showToAgent
+            ? 'diag.VARIABLE_SENSITIVE_SHOWN'
+            : 'diag.VARIABLE_INVALID',
+          { name: variable.label?.trim() || variable.key },
+        ),
+      };
     const node = diagnostic.nodeId
       ? nodes.find((candidate) => candidate.nodeId === diagnostic.nodeId)
       : undefined;

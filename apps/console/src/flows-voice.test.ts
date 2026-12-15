@@ -4,7 +4,7 @@ import test from 'node:test';
 import type { DtmfKey, FlowDocumentV1 } from '@d-contact/flow-engine';
 import { sampleVoiceDocument } from './flows/e2e-flows-api.js';
 import { PROMPT_GREETING_TH, PROMPT_MENU_TH } from './flows/e2e-prompts-api.js';
-import { nodeKind } from './flows/labels.js';
+import { nodeKind, placeDiagnostics, type FlowT } from './flows/labels.js';
 import { applyCommand, localDiagnostics } from './flows/model.js';
 import {
   simAbandon,
@@ -184,4 +184,20 @@ test('import refuses an unknown family and a step without settings', () => {
     problem({ ...sampleVoiceDocument, nodes: [{ nodeId: 'a', type: 'PLAY' }] }),
     'schema',
   );
+});
+
+test('a sensitive variable shown to the agent is named as the problem', () => {
+  const document = {
+    ...sampleVoiceDocument,
+    variables: sampleVoiceDocument.variables.map((variable) =>
+      variable.key === 'memberNo' ? { ...variable, sensitive: true, showToAgent: true } : variable,
+    ),
+  };
+  const t = ((key: string, values?: { name?: string }) =>
+    `${key}|${values?.name ?? ''}`) as unknown as FlowT;
+  const texts = placeDiagnostics(t, document, localDiagnostics(document).diagnostics, 'en').map(
+    ({ text }) => text,
+  );
+  const { label, key } = document.variables.find((variable) => variable.key === 'memberNo')!;
+  assert.deepEqual(texts, [`diag.VARIABLE_SENSITIVE_SHOWN|${label ?? key}`]);
 });

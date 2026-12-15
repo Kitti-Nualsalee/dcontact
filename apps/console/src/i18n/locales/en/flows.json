@@ -196,8 +196,9 @@
     "failed": "Queueing failed",
     "option": "Option: {{label}}",
     "branch": "Branch: {{label}}",
-    "key": "Key {{key}} · {{label}}",
-    "keyOnly": "Key {{key}}"
+    "key": "{{key}} · {{label}}",
+    "keyOnly": "Key {{key}}",
+    "digitsInvalid": "Wrong number of digits"
   },
   "node": {
     "TRIGGER": "Start",
@@ -254,7 +255,8 @@
     "exits": "Exits: {{ports}}",
     "search": "Search step types",
     "full_one": "The flow already has {{count}} step",
-    "full_other": "The flow already has {{count}} steps"
+    "full_other": "The flow already has {{count}} steps",
+    "perKey": "one per key"
   },
   "settings": {
     "family": "Channel",
@@ -381,11 +383,13 @@
     "SCHEDULE_UNUSABLE": "The business hours schedule is a draft or gone",
     "generic": "This step has a problem",
     "QUEUE_UNUSABLE_VOICE": "The queue can't take calls yet. Choose another or finish its voice settings.",
-    "PROMPT_UNUSABLE": "A voice prompt was deleted. Choose another.",
+    "PROMPT_UNUSABLE": "A voice prompt can’t be found. Choose another.",
     "AUDIO_MISSING": "Add a voice prompt in at least one language",
     "KEY_DUPLICATE": "A key is used twice in the menu",
     "PROMPT_LANGUAGE": "A voice prompt is in a different language from where it is used",
-    "VARIABLE_TYPE_MISMATCH": "The variable's type can't be used here"
+    "VARIABLE_TYPE_MISMATCH": "The variable's type can't be used here",
+    "VARIABLE_SENSITIVE_SHOWN": "“{{name}}” is sensitive, so it can’t be shown to the agent. Turn one of them off in the Variables tab.",
+    "VARIABLE_INVALID": "The settings of variable “{{name}}” are invalid. Fix them in the Variables tab."
   },
   "publish": {
     "title": "Publish {{name}} v{{version}}",
@@ -571,8 +575,16 @@
       "outcome": {
         "QUEUED": "Test ended: the call is in {{queue}}",
         "ENDED": "Test ended: the system hung up",
-        "ABANDONED": "Test ended: the caller hung up"
-      }
+        "ABANDONED": "Test ended: the caller hung up",
+        "FAILED": "Test ended: the flow failed; a real call goes to the queue of this number"
+      },
+      "enqueue": "Sending the call to {{queue}}",
+      "queued": "The call is in {{queue}}",
+      "closed": "The system hung up",
+      "customer": "Caller",
+      "language": "Caller's language",
+      "typed_one": "{{count}} digit entered. Press more keys or let the time run out.",
+      "typed_other": "{{count}} digits entered. Press more keys or let the time run out."
     }
   },
   "transfer": {
@@ -824,7 +836,7 @@
     "maxDigits": "Maximum digits",
     "digitsOrder": "The minimum can't be more than the maximum",
     "terminator": "End key",
-    "interDigit": "Wait between keys (seconds)",
+    "interDigit": "Between keys (seconds)",
     "timeout": "Wait for a key (seconds)",
     "timeoutHelp": "1–60 seconds, after the audio ends",
     "attempts": "Times to ask",
@@ -843,13 +855,17 @@
     "noFiles": "This tenant has no voice prompts yet. Add one to choose it here.",
     "manage": "Manage voice prompts",
     "playAll": "Play all",
-    "missingFile": "Deleted file",
+    "missingFile": "File not found",
     "unnamedFile": "Voice prompt",
     "choose": "Choose a voice prompt",
     "addNext": "Add another voice prompt",
     "addTo": "Choose a file for {{name}}",
     "moveUpNamed": "Move {{name}} up",
     "moveDownNamed": "Move {{name}} down",
-    "removeNamed": "Remove {{name}}"
+    "removeNamed": "Remove {{name}}",
+    "audioRequired": "Choose a voice prompt in at least one language",
+    "movedTo": "Moved {{name}} to position {{position}}",
+    "modeChanged": "Question type changed",
+    "modeChangedHelp": "The connections of the previous exits were removed. Use Undo to bring them back."
   }
 }

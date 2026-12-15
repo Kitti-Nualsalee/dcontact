@@ -396,6 +396,7 @@ function NodeSettings({
             config={node.config}
             variables={variables}
             readOnly={readOnly}
+            connected={document.edges.some((edge) => edge.source.nodeId === node.nodeId)}
             update={update}
             onCommand={onCommand}
           />
@@ -590,6 +591,7 @@ function CollectSettings({
           />
           <div className="flows-grid-2">
             <NumberField
+              isRequired
               label={t('settings.minLength')}
               value={config.minLength}
               min={0}
@@ -597,6 +599,7 @@ function CollectSettings({
               onChange={(minLength) => update({ ...node, config: { ...config, minLength } })}
             />
             <NumberField
+              isRequired
               label={t('settings.maxLength')}
               value={config.maxLength}
               min={1}
@@ -615,6 +618,7 @@ function CollectSettings({
       )}
       <div className="flows-grid-2">
         <NumberField
+          isRequired
           label={t('settings.timeout')}
           description={t('settings.timeoutHelp')}
           value={config.timeoutSec}
@@ -625,6 +629,7 @@ function CollectSettings({
           }
         />
         <NumberField
+          isRequired
           label={t('settings.attempts')}
           description={t('settings.attemptsHelp')}
           value={config.maxAttempts}
@@ -899,6 +904,7 @@ function ConditionSettings({
               options={QUEUE_OPERATORS.map((op) => ({ id: op, label: t(`settings.op_${op}`) }))}
             />
             <NumberField
+              isRequired
               label={t('settings.value')}
               value={config.value}
               min={0}

@@ -1523,9 +1523,16 @@ function Palette({
                     {PALETTE_PORTS[item.kind]!.length ? (
                       <span className="flows-muted">
                         {t('palette.exits', {
-                          ports: PALETTE_PORTS[item.kind]!.map((port) =>
-                            t(`port.${port}` as never),
-                          ).join(', '),
+                          ports: [
+                            ...(item.kind === 'COLLECT_MENU' ? [t('palette.perKey')] : []),
+                            ...PALETTE_PORTS[item.kind]!.map((port) =>
+                              t(
+                                (item.kind === 'COLLECT_DIGITS' && port === 'noMatch'
+                                  ? 'port.digitsInvalid'
+                                  : `port.${port}`) as never,
+                              ),
+                            ),
+                          ].join(', '),
                         })}
                       </span>
                     ) : null}

@@ -58,6 +58,16 @@ export function EntriesPage({
     );
   }, [api]);
   useEffect(load, [load]);
+  // the confirm button is disabled while it saves, which loses focus: go back to the choice it was about
+  const [settled, setSettled] = useState<string | null>(null);
+  useEffect(() => {
+    if (!settled) return;
+    const frame = requestAnimationFrame(() => {
+      window.document.querySelector<HTMLElement>(`[data-entry="${settled}"] button`)?.focus();
+      setSettled(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [settled]);
 
   if (state.status === 'loading')
     return (
@@ -103,6 +113,7 @@ export function EntriesPage({
       (updated) => {
         setBusy(false);
         setPending(null);
+        setSettled(entryKey(entry));
         setRowErrors(({ [entryKey(entry)]: _, ...rest }) => rest);
         setState((current) =>
           current.status === 'ready'
@@ -122,6 +133,7 @@ export function EntriesPage({
       (error: { code?: string }) => {
         setBusy(false);
         setPending(null);
+        setSettled(entryKey(entry));
         setRowErrors((current) => ({
           ...current,
           [entryKey(entry)]: {
@@ -181,7 +193,13 @@ export function EntriesPage({
                     </span>
                   </Cell>
                   <Cell>
-                    <span className="flows-name-text">{entry.name}</span>
+                    <span
+                      className={
+                        entry.kind === 'VOICE_DESTINATION' ? 'flows-number' : 'flows-name-text'
+                      }
+                    >
+                      {entry.name}
+                    </span>
                   </Cell>
                   <Cell>
                     <Badge tone={entry.enabled ? 'success' : 'neutral'}>
@@ -195,27 +213,29 @@ export function EntriesPage({
                   </Cell>
                   <Cell>
                     {state.canEdit && state.flows !== null ? (
-                      <Select
-                        aria-label={t('entries.flowLabel', { entry: entry.name })}
-                        selectedKey={entry.flowId ?? NO_FLOW}
-                        onSelectionChange={(key) => {
-                          const flowId = key === NO_FLOW ? null : String(key);
-                          if (flowId !== entry.flowId) setPending({ entry, flowId });
-                        }}
-                        options={[
-                          { id: NO_FLOW, label: t('entries.noFlow') },
-                          ...flows
-                            .filter((flow) => flow.family === entryFamily(entry.kind))
-                            .map((flow) => ({
-                              id: flow.id,
-                              label:
-                                flow.publishedVersion === null
-                                  ? t('entries.notPublished', { name: flow.name })
-                                  : flow.name,
-                              isDisabled: flow.publishedVersion === null,
-                            })),
-                        ]}
-                      />
+                      <div data-entry={entryKey(entry)}>
+                        <Select
+                          aria-label={t('entries.flowLabel', { entry: entry.name })}
+                          selectedKey={entry.flowId ?? NO_FLOW}
+                          onSelectionChange={(key) => {
+                            const flowId = key === NO_FLOW ? null : String(key);
+                            if (flowId !== entry.flowId) setPending({ entry, flowId });
+                          }}
+                          options={[
+                            { id: NO_FLOW, label: t('entries.noFlow') },
+                            ...flows
+                              .filter((flow) => flow.family === entryFamily(entry.kind))
+                              .map((flow) => ({
+                                id: flow.id,
+                                label:
+                                  flow.publishedVersion === null
+                                    ? t('entries.notPublished', { name: flow.name })
+                                    : flow.name,
+                                isDisabled: flow.publishedVersion === null,
+                              })),
+                          ]}
+                        />
+                      </div>
                     ) : (
                       <span>{flowName(entry.flowId)}</span>
                     )}

@@ -13,7 +13,8 @@ export interface PromptLibrary {
   status: 'off' | 'loading' | 'error' | 'ready';
   prompts: readonly VoicePrompt[];
   find(id: string): VoicePrompt | undefined;
-  name(id: string): string | undefined;
+  /** the name of a file for the screen, also when it is not in the list */
+  name(id: string): string;
   retry(): void;
   player: Pick<PromptPlayer, 'active' | 'stop'> & {
     /** plays the files in order; `key` names what is playing */
@@ -25,7 +26,7 @@ const off: PromptLibrary = {
   status: 'off',
   prompts: [],
   find: () => undefined,
-  name: () => undefined,
+  name: () => '',
   retry: () => undefined,
   player: { active: null, stop: () => undefined, play: () => undefined },
 };
@@ -79,10 +80,11 @@ export function PromptLibraryProvider({
     return {
       ...state,
       find,
-      name: (id) => find(id)?.name,
+      name: (id) =>
+        find(id)?.name ?? t(state.status === 'ready' ? 'voice.missingFile' : 'voice.unnamedFile'),
       retry: () => setAttempt((n) => n + 1),
       player: { active, stop, play: playIds },
     };
-  }, [state, active, stop, playIds]);
+  }, [state, active, stop, playIds, t]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
