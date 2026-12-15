@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { Module } from '@nestjs/common';
 import { NestFactory, APP_GUARD } from '@nestjs/core';
 import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import { BusinessHoursSettings } from './business-hours-settings.js';
 import { TenantVoiceCatalogController, TENANT_VOICE_DATABASE } from './tenant-voice-catalog-api.js';
 import {
   OidcGlobalGuard,
@@ -27,6 +28,7 @@ interface Payload {
   managedRouting: { ready: boolean; reasons: string[] };
   ready: boolean;
   distribution: Record<string, unknown>;
+  hours: Record<string, unknown> | null;
   policy: {
     version: number;
     offerTimeoutSec: number;
@@ -435,6 +437,107 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
       ),
       /VOICE_CONFIG_V1_REQUIRED/,
     );
+  });
+  await context.test('AM2.3 an Admin sets when a queue takes calls', async () => {
+    const own = await create('queues');
+    const night = await create('queues');
+    const schedule = (status: 'ACTIVE' | 'DRAFT', tenant = tenantId) =>
+      owner.businessHours.create({
+        data: {
+          id: randomUUID(),
+          tenantId: tenant,
+          name: randomUUID(),
+          timezone: 'Asia/Bangkok',
+          weekly: [{ day: 1, open: '09:00', close: '18:00' }],
+          status,
+        },
+      });
+    const office = await schedule('ACTIVE');
+    const draft = await schedule('DRAFT');
+    const always = { businessHoursId: null, closedAction: 'HANGUP', closedQueueId: null };
+    const read = async () => (await request(`/queues/${own.id}`)).json();
+    assert.deepEqual((await read()).hours, always);
+    const hours = {
+      businessHoursId: office.id,
+      closedAction: 'OVERFLOW_QUEUE',
+      closedQueueId: night.id,
+    };
+    const patch = (body: object, revision = 1, token = 'admin') =>
+      request(`/queues/${own.id}`, 'PATCH', { ...envelope(revision), hours: body }, token);
+    const codeOf = async (response: TestResponse) => (await response.json()).code;
+    for (const wrong of [
+      { businessHoursId: 'office' },
+      { businessHoursId: randomUUID() },
+      { businessHoursId: draft.id },
+      { businessHoursId: null },
+      { closedAction: 'VOICEMAIL' },
+      { closedAction: 'HANGUP' },
+      { closedQueueId: null },
+      { closedQueueId: own.id },
+      { extra: 1 },
+    ])
+      assert.equal(
+        await codeOf(await patch({ ...hours, ...wrong })),
+        'VALIDATION_FAILED',
+        JSON.stringify(wrong),
+      );
+    assert.equal((await patch(hours, 1, 'supervisor')).status, 403);
+    const elsewhere = randomUUID();
+    await owner.tenant.create({
+      data: { id: elsewhere, name: 'Other', slug: elsewhere, sipDomain: `${elsewhere}.test` },
+    });
+    const foreign = await schedule('ACTIVE', elsewhere);
+    assert.equal(
+      await codeOf(await patch({ ...hours, businessHoursId: foreign.id })),
+      'VALIDATION_FAILED',
+    );
+    const legacy = await owner.queue.create({
+      data: { tenantId, name: randomUUID(), teamId, channels: ['VOICE'] },
+    });
+    assert.equal(
+      await codeOf(await patch({ ...hours, closedQueueId: legacy.id })),
+      'VOICE_CONFIG_V1_REQUIRED',
+    );
+    assert.deepEqual((await read()).hours, always);
+    const saved = await patch(hours);
+    assert.equal(saved.status, 200, await saved.clone().text());
+    assert.deepEqual((await saved.json()).hours, hours);
+    assert.deepEqual((await read()).hours, hours);
+    // the rest of the queue is as it was, and saving the rest keeps the hours
+    const { distribution } = await read();
+    const other = await request(`/queues/${own.id}`, 'PATCH', { ...envelope(2), distribution });
+    assert.equal(other.status, 200);
+    assert.deepEqual((await read()).hours, hours);
+    const settings = new BusinessHoursSettings(db);
+    const actor = { tenantId, userId: admin };
+    const listed = (await settings.list(actor)).schedules.find((row) => row.id === office.id)!;
+    assert.deepEqual(listed.usedBy, [{ id: own.id, name: (await read()).name, kind: 'QUEUE' }]);
+    // a Supervisor does not see the queues of another team
+    await owner.user.update({ where: { id: supervisor }, data: { teamId: otherTeam } });
+    const seen = await settings.list({ tenantId, userId: supervisor });
+    assert.deepEqual(seen.schedules.find((row) => row.id === office.id)!.usedBy, []);
+    await owner.user.update({ where: { id: supervisor }, data: { teamId } });
+    // an Admin who is saving the schedule makes the queue wait or report busy, never a deadlock
+    let finished: Promise<{ status: number }> | undefined;
+    await owner.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM business_hours WHERE id=${office.id}::uuid FOR NO KEY UPDATE`;
+      finished = patch(hours, 3);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR KEY SHARE`;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    assert.equal((await finished!).status, 409);
+    await assert.rejects(settings.remove(actor, office.id, {}), { code: 'IN_USE' });
+    await assert.rejects(
+      settings.save(actor, office.id, {
+        timezone: office.timezone,
+        weekly: office.weekly,
+        status: 'DRAFT',
+      }),
+      { code: 'VALIDATION_FAILED' },
+    );
+    assert.equal((await patch(always, 3)).status, 200);
+    await settings.remove(actor, office.id, {});
   });
   await context.test(
     'legacy queued/assigned/active/wrapup and target agent protect replacement',

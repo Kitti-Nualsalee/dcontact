@@ -19,6 +19,7 @@
       "AGENT_HANGUP": "The conversation ended",
       "NO_ELIGIBLE_AGENT": "No eligible Agent",
       "QUEUE_WAIT_EXCEEDED": "The caller reached the longest queue wait set in the flow",
+      "QUEUE_CLOSED": "The call arrived outside the hours of the queue",
       "FLOW_ENDED": "The flow ended the call",
       "FLOW_FAILED": "The flow could not continue",
       "FLOW_TIME_LIMIT": "The call stayed in the flow too long",
@@ -126,6 +127,7 @@
     "label": "Queue settings",
     "general": "General",
     "distribution": "Distribution",
+    "hours": "Hours",
     "afterWork": "After work"
   },
   "distribution": {
@@ -213,6 +215,53 @@
     "kept": "Someone changed this queue while you were typing. The fields below still hold what you typed; saving replaces the latest values.",
     "useSaved": "Use the latest values instead",
     "unchanged": "Nothing has changed yet"
+  },
+  "hours": {
+    "title": "Queue hours",
+    "scope": "Applies to new calls only. Calls already waiting when the queue closes are still offered to Agents. A number connected to a flow uses the hours of the flow.",
+    "openGroup": "When the queue takes calls",
+    "closedGroup": "Calls that arrive outside the hours",
+    "schedule": {
+      "label": "Takes calls",
+      "always": "At any time",
+      "hint": "Only active schedules are listed. Change hours and closures on the Business hours page",
+      "none": "There is no active schedule yet. Create one on the Business hours page",
+      "unlisted": "Schedule not in the list",
+      "unlistedHint": "This queue uses a schedule that is not in the list yet. Reload the schedules to see its hours.",
+      "inactive": "This schedule is no longer active. Choose another one, or activate it on the Business hours page.",
+      "fullName": "Full schedule name"
+    },
+    "now": "Now",
+    "week": "Open",
+    "closures": "Closures",
+    "noClosures": "None",
+    "reload": "Reload schedules",
+    "neverOpen": "Warning: this schedule has no open hours. The queue will not take new calls.",
+    "closedAction": {
+      "label": "Calls outside the hours",
+      "hint": "A message before hanging up is not available yet. To play one, connect the number to a flow",
+      "none": "Create another voice queue first to send calls to another queue",
+      "HANGUP": "Hang up",
+      "OVERFLOW_QUEUE": "Send to another queue"
+    },
+    "closedQueue": {
+      "label": "Send to queue",
+      "choose": "Choose a queue",
+      "required": "Choose a queue",
+      "hint": "The call follows the wait of that queue and does not move on to its backup queue. If that queue is closed or cannot take calls, the call hangs up",
+      "inactive": "Warning: this queue is inactive. Calls outside the hours are hung up until it is active.",
+      "sameHours": "Warning: this queue uses the same schedule, so it closes at the same time. Calls outside the hours are hung up.",
+      "fullName": "Full queue name"
+    },
+    "save": "Save queue hours",
+    "saved": "Queue hours saved. They apply to new calls from now on.",
+    "loadFailed": "The latest schedules could not be loaded. Please retry.",
+    "busy": "It cannot be saved while the queue or its Agents have a call in progress.",
+    "reloaded": "The latest schedules are loaded",
+    "errors": {
+      "VALIDATION_FAILED": "One of the values was not accepted. The schedule may have been switched off or deleted. Reload the schedules and check the values.",
+      "RESOURCE_NOT_FOUND": "This queue or the queue to send calls to no longer exists. Choose another queue or go back to the list."
+    }
   },
   "afterWork": {
     "title": "After work",

@@ -9,6 +9,7 @@ import {
 import type { ConfigurationKind } from './tenant-voice-configuration.js';
 import { managedRuntimeReady } from './tenant-voice-runtime-readiness.js';
 import { policyView, readDistributions } from './voice-queue-distribution.js';
+import { readQueueHours } from './voice-queue-hours.js';
 type Tx = Prisma.TransactionClient;
 export function configurationRuntime(db: PrismaClient, identity: VoiceActor, rawId: string) {
   const id = voiceUuid(rawId, 'queueId');
@@ -41,6 +42,7 @@ export function configurationRuntime(db: PrismaClient, identity: VoiceActor, raw
       'TOTAL_PREANSWER_TIMEOUT',
       'NO_ELIGIBLE_AGENT',
       'QUEUE_WAIT_EXCEEDED',
+      'QUEUE_CLOSED',
       'FLOW_ENDED',
       'FLOW_FAILED',
       'FLOW_TIME_LIMIT',
@@ -150,6 +152,7 @@ export async function configurationRead(
       legacy: queue.voiceConfigVersion !== 1,
       policy: policyView(distribution),
       distribution: distribution ?? null,
+      hours: (await readQueueHours(tx, identity.tenantId, [id])).get(id) ?? null,
     };
   }
   if (kind === 'requirements') {

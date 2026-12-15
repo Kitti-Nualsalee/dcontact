@@ -907,3 +907,125 @@ test('AM2.1 a waiting call of a queue with higher priority is offered first', as
   assert.equal(waiting.state, 'QUEUED');
   assert.equal(waiting.queueId, queueId);
 });
+
+const OPEN_ALWAYS = [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, open: '00:00', close: '24:00' }));
+
+/** AM2.3: puts a queue on a schedule that is open all week, or never */
+async function schedule(
+  context: { owner: PrismaClient; tenantId: string },
+  queueId: string,
+  values: { weekly?: unknown[]; status?: 'ACTIVE' | 'DRAFT'; closedQueueId?: string } = {},
+) {
+  const id = randomUUID();
+  await context.owner.businessHours.create({
+    data: {
+      id,
+      tenantId: context.tenantId,
+      name: id,
+      timezone: 'Asia/Bangkok',
+      weekly: (values.weekly ?? []) as never,
+      status: values.status ?? 'ACTIVE',
+    },
+  });
+  await context.owner
+    .$executeRaw`UPDATE voice_managed_queue_policies SET business_hours_id=${id}::uuid,
+    closed_action=${values.closedQueueId ? 'OVERFLOW_QUEUE' : 'HANGUP'},closed_queue_id=${values.closedQueueId ?? null}::uuid
+    WHERE tenant_id=${context.tenantId}::uuid AND queue_id=${queueId}::uuid`;
+  return id;
+}
+
+test('AM2.3 a call outside the hours of its queue ends without an offer', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  const { owner, tenantId, runtime, event, queueId, commands } = context;
+  await schedule(context, queueId);
+  const result = await runtime.handle(event);
+  assert.equal(result?.status, 'ABANDONED');
+  await runtime.flushCommands(tenantId, 'fs-test');
+  // the event may be delivered twice
+  await handleAndFlush(runtime, event);
+  const call = await waitOf(context, event.callUuid);
+  assert.equal(call.state, 'ABANDONED');
+  assert.equal(call.reason, 'QUEUE_CLOSED');
+  assert.equal(call.offerSec, null);
+  assert.deepEqual(
+    commands.map((command) => command.type),
+    ['call.hangup'],
+  );
+  const notes = await owner.interactionEvent.findMany({
+    where: { tenantId, type: 'interaction.queue_closed' },
+  });
+  assert.deepEqual(
+    notes.map((note) => note.payload),
+    [{ queueId }],
+  );
+});
+
+test('AM2.3 a closed queue hands its call to the queue for closed hours', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  const { runtime, event, queueId, commands } = context;
+  const night = await addQueue(context);
+  await distribute(context, night, { wait: 30, overflow: queueId });
+  await schedule(context, queueId, { closedQueueId: night });
+  await handleAndFlush(runtime, event);
+  const call = await waitOf(context, event.callUuid);
+  assert.equal(call.queueId, night);
+  assert.equal(call.state, 'ASSIGNED');
+  assert.equal(call.waitSec, 30);
+  assert.deepEqual(
+    commands.map((command) => command.type),
+    ['offer.create'],
+  );
+});
+
+test('AM2.3 a queue that is closed itself takes no call from another queue', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  const { tenantId, runtime, event, queueId } = context;
+  const night = await addQueue(context);
+  await schedule(context, night);
+  await schedule(context, queueId, { closedQueueId: night });
+  await handleAndFlush(runtime, event);
+  assert.equal((await waitOf(context, event.callUuid)).reason, 'QUEUE_CLOSED');
+  // nor when the wait of an open queue ends
+  const open = await fixture(0, 1);
+  testContext.after(open.close);
+  const backup = await addQueue(open);
+  await schedule(open, backup);
+  await distribute(open, open.queueId, { offer: 15, wait: 15, overflow: backup });
+  await handleAndFlush(open.runtime, open.event);
+  await age(open, open.event.callUuid, 15);
+  await tickAndFlush(open.runtime, open.tenantId, 'fs-test');
+  const ended = await waitOf(open, open.event.callUuid);
+  assert.equal(ended.reason, 'PREANSWER_DEADLINE_EXCEEDED');
+  assert.equal(ended.queueId, open.queueId);
+  assert.notEqual(tenantId, open.tenantId);
+});
+
+test('AM2.3 a call waits on when its queue closes; hours that cannot be read keep it open', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  const { owner, tenantId, runtime, event, queueId } = context;
+  const id = await schedule(context, queueId, { weekly: OPEN_ALWAYS });
+  await handleAndFlush(runtime, event);
+  assert.equal((await waitOf(context, event.callUuid)).state, 'ASSIGNED');
+  await owner.businessHours.update({ where: { id }, data: { weekly: [] } });
+  await age(context, event.callUuid, 20);
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  assert.equal((await waitOf(context, event.callUuid)).state, 'QUEUED');
+  const draft = await fixture(0, 1);
+  testContext.after(draft.close);
+  await schedule(draft, draft.queueId, { status: 'DRAFT' });
+  await handleAndFlush(draft.runtime, draft.event);
+  assert.equal((await waitOf(draft, draft.event.callUuid)).state, 'ASSIGNED');
+  const unknownZone = await fixture(0, 1);
+  testContext.after(unknownZone.close);
+  const broken = await schedule(unknownZone, unknownZone.queueId);
+  await unknownZone.owner.businessHours.update({
+    where: { id: broken },
+    data: { timezone: 'Nowhere/Nothing' },
+  });
+  await handleAndFlush(unknownZone.runtime, unknownZone.event);
+  assert.equal((await waitOf(unknownZone, unknownZone.event.callUuid)).state, 'ASSIGNED');
+});

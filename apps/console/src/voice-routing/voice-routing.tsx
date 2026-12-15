@@ -28,6 +28,8 @@ import './voice-routing.css';
 import { ConfigPanel } from './config-panel.js';
 import { DistributionPanel } from './distribution-panel.js';
 import { AfterWorkPanel } from './after-work-panel.js';
+import { HoursPanel } from './hours-panel.js';
+import { businessHoursError } from '../business-hours/model.js';
 import { useLoad } from '../dispositions/common.js';
 import { dispositionsError } from '../dispositions/model.js';
 interface Props {
@@ -76,9 +78,23 @@ function CatalogSession({
     managedQueue ?? '',
   );
   const binding = afterWork.data?.queues.find((entry) => entry.queueId === managedQueue);
+  // a tab that offered to retry stays while it loads, or the page would jump to the first tab
+  const retriedAfterWork = useRef(false);
   const showAfterWork =
     !!binding ||
+    (afterWork.status === 'loading' && retriedAfterWork.current) ||
     (afterWork.status === 'failed' && dispositionsError(afterWork.error).key !== 'UNAVAILABLE');
+  // AM2.3: the schedules the queue may follow; an API without queue hours or business hours has no such tab
+  const [schedules, reloadSchedules] = useLoad(
+    async () => (managedQueue ? await api.businessHours?.list() : undefined),
+    managedQueue ?? '',
+  );
+  const retriedSchedules = useRef(false);
+  const showHours =
+    !!detail?.hours &&
+    (!!schedules.data ||
+      (schedules.status === 'loading' && retriedSchedules.current) ||
+      (schedules.status === 'failed' && businessHoursError(schedules.error).key !== 'UNAVAILABLE'));
   const [name, setName] = useState(''),
     [teamId, setTeamId] = useState(''),
     [code, setCode] = useState('');
@@ -334,6 +350,7 @@ function CatalogSession({
               <TabList aria-label={t('tabs.label')}>
                 <Tab id="general">{t('tabs.general')}</Tab>
                 {detail.distribution ? <Tab id="distribution">{t('tabs.distribution')}</Tab> : null}
+                {showHours ? <Tab id="hours">{t('tabs.hours')}</Tab> : null}
                 {showAfterWork ? <Tab id="after-work">{t('tabs.afterWork')}</Tab> : null}
               </TabList>
               {/* both panels stay mounted, so a draft in one tab survives a look at the other */}
@@ -363,6 +380,41 @@ function CatalogSession({
                   />
                 </TabPanel>
               ) : null}
+              {showHours && detail.hours ? (
+                <TabPanel id="hours" className="vr-panel" shouldForceMount>
+                  {schedules.data ? (
+                    <HoursPanel
+                      api={api.config}
+                      identityKey={identityKey}
+                      queue={detail}
+                      hours={detail.hours}
+                      list={schedules.data}
+                      listStatus={schedules.status}
+                      focusOnMount={retriedSchedules.current}
+                      reloadSchedules={reloadSchedules}
+                      onSaved={(queue, from) => {
+                        setDetail(queue);
+                        if (queue.configRevision)
+                          setRevisionMoved({ from, to: queue.configRevision });
+                      }}
+                      onRead={setDetail}
+                    />
+                  ) : (
+                    <div className="vr-error" role="alert">
+                      <p>{t('hours.loadFailed')}</p>
+                      <Button
+                        onPress={() => {
+                          retriedSchedules.current = true;
+                          reloadSchedules();
+                        }}
+                        isPending={schedules.status === 'loading'}
+                      >
+                        {t('retry')}
+                      </Button>
+                    </div>
+                  )}
+                </TabPanel>
+              ) : null}
               {showAfterWork ? (
                 <TabPanel id="after-work" className="vr-panel" shouldForceMount>
                   {api.dispositions && afterWork.data && binding ? (
@@ -378,7 +430,15 @@ function CatalogSession({
                   ) : (
                     <div className="vr-error" role="alert">
                       <p>{t('afterWork.loadFailed')}</p>
-                      <Button onPress={reloadAfterWork}>{t('retry')}</Button>
+                      <Button
+                        onPress={() => {
+                          retriedAfterWork.current = true;
+                          reloadAfterWork();
+                        }}
+                        isPending={afterWork.status === 'loading'}
+                      >
+                        {t('retry')}
+                      </Button>
                     </div>
                   )}
                 </TabPanel>

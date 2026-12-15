@@ -1,3 +1,4 @@
+import { createBusinessHoursApi, type BusinessHoursApi } from '../business-hours/api.js';
 import { createDispositionsApi, type DispositionsApi } from '../dispositions/api.js';
 import { createConfigApi, type ConfigApi } from './config-api.js';
 export type CatalogKind = 'queues' | 'skills';
@@ -13,6 +14,13 @@ export interface QueueDistribution {
   slaThresholdSec: number;
   slaTargetPct: number;
 }
+/** AM2.3: when a managed queue takes calls, and what a call meets that arrives outside those hours. */
+export interface QueueHours {
+  /** `null` = at any time */
+  businessHoursId: string | null;
+  closedAction: 'HANGUP' | 'OVERFLOW_QUEUE';
+  closedQueueId: string | null;
+}
 export interface CatalogItem {
   id: string;
   name: string;
@@ -27,6 +35,8 @@ export interface CatalogItem {
   policy?: { offerTimeoutSec: number; maxTotalPreanswerSec: number; terminalAction: string } | null;
   /** absent from an API before AM2.1, null for a legacy queue */
   distribution?: QueueDistribution | null;
+  /** absent from an API before AM2.3, null for a legacy queue */
+  hours?: QueueHours | null;
 }
 export interface Capabilities {
   version: number;
@@ -49,6 +59,8 @@ export interface CatalogApi {
   config?: ConfigApi;
   /** AM2.2: what Agents record after the calls of a queue */
   dispositions?: DispositionsApi;
+  /** AM2.3: the schedules a queue may follow */
+  businessHours?: BusinessHoursApi;
   capabilities(): Promise<Capabilities>;
   teams(): Promise<{ items: { id: string; name: string }[] }>;
   list(
@@ -95,6 +107,7 @@ export function createCatalogApi(options: {
   return {
     config: createConfigApi(options),
     dispositions: createDispositionsApi(options),
+    businessHours: createBusinessHoursApi(options),
     capabilities: () => request('capabilities'),
     teams: () => request('teams'),
     list: (kind, cursor) =>
