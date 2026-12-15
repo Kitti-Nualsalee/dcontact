@@ -8,6 +8,7 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
+import org.keycloak.sessions.AuthenticationSessionModel;
 
 /**
  * #1187 U7.3 (ADR-041): the last step of the browser forms — signing in again with every credential
@@ -15,7 +16,9 @@ import org.keycloak.models.UserSessionModel;
  *
  * <p>Keycloak keeps the start time of an existing session even for {@code prompt=login}, so a user
  * who renews before the maximum lifespan ends would still be cut off at the same minute. This step
- * must stay behind the password (and OTP) forms of the same flow, so a cookie alone never renews.
+ * must stay behind the password (and OTP) forms of the same flow; it checks the password form itself,
+ * so a cookie alone never renews. With a required action waiting (a new password, OTP set-up) nothing
+ * is renewed: those pages come after this step and the user may leave them unfinished.
  *
  * <p>Keycloak refuses refresh tokens issued before the session started, so the other apps on this
  * SSO session (Console, D-Phone on this computer) must sign in again — silently, from the cookie. They
@@ -23,12 +26,29 @@ import org.keycloak.models.UserSessionModel;
  */
 public class ReauthenticationRenewsSession implements Authenticator {
 
+  private static final String PASSWORD_FORM = "auth-username-password-form";
+
   static final ReauthenticationRenewsSession SINGLETON = new ReauthenticationRenewsSession();
 
   @Override
   public void authenticate(AuthenticationFlowContext context) {
-    renew(context);
+    if (passwordGiven(context) && !actionsWaiting(context)) renew(context);
     context.success();
+  }
+
+  private static boolean passwordGiven(AuthenticationFlowContext context) {
+    RealmModel realm = context.getRealm();
+    return context.getAuthenticationSession().getExecutionStatus().entrySet().stream()
+        .filter(
+            entry -> entry.getValue() == AuthenticationSessionModel.ExecutionStatus.SUCCESS)
+        .map(entry -> realm.getAuthenticationExecutionById(entry.getKey()))
+        .anyMatch(
+            execution -> execution != null && PASSWORD_FORM.equals(execution.getAuthenticator()));
+  }
+
+  private static boolean actionsWaiting(AuthenticationFlowContext context) {
+    return context.getUser().getRequiredActionsStream().findAny().isPresent()
+        || !context.getAuthenticationSession().getRequiredActions().isEmpty();
   }
 
   private static void renew(AuthenticationFlowContext context) {

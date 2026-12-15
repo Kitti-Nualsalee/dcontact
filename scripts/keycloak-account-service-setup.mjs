@@ -471,6 +471,9 @@ export function browserFlowFailures(
   if (bindRealm && realmRepresentation.browserFlow !== TENANT_BROWSER_FLOW) {
     failures.push(`the realm browser flow must be ${TENANT_BROWSER_FLOW}`);
   }
+  // the step does nothing in a flow the realm does not use
+  if (renewSession && !bindRealm && realmRepresentation.browserFlow !== TENANT_BROWSER_FLOW)
+    failures.push(`${RENEW_SESSION} needs ${TENANT_BROWSER_FLOW} as the realm browser flow`);
   const { forms, twoFactor, orgMfa } = locateBrowserSubflows(executions);
   const formSteps = forms ? childrenOf(executions, forms.position) : [];
   const renewAt = formSteps.findIndex((child) => child.providerId === RENEW_SESSION);

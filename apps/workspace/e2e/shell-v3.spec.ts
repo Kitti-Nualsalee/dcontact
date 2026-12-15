@@ -1597,10 +1597,12 @@ async function mockSignIn(page: Page, lifetime: number) {
     `${Buffer.from('{"alg":"RS256"}').toString('base64url')}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.synthetic`;
   await context.route('**/oidc/token', (route) => {
     const now = Math.floor(Date.now() / 1000);
+    // a refresh never moves the end of the session, only signing in again does
+    const refreshed = route.request().postData()?.includes('grant_type=refresh_token');
     return route.fulfill({
       json: {
         access_token: unsigned({ realm_access: { roles: ['agent', 'supervisor'] } }),
-        refresh_token: unsigned({ iat: now, exp: now + lifetime }),
+        refresh_token: unsigned({ iat: now, exp: now + (refreshed ? 600 : lifetime) }),
         token_type: 'Bearer',
         expires_in: 300,
         id_token: unsigned({

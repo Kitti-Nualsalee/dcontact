@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /**
  * #1187 U7.3 (ADR-026 point 4, ADR-041 point 3): the Workspace knows when the sign-in itself ends.
@@ -50,9 +50,32 @@ export function wasSessionExtended(before: number | undefined, after: number | u
   return before === undefined || after - before >= EXTENDED_BY_AT_LEAST_MS;
 }
 
+export interface SessionDeadline {
+  refreshToken: string | undefined;
+  endsAt: number | undefined;
+  /** this token moved the end forward: the idle timeout, which every refresh extends, and not the end itself */
+  rolling: boolean;
+}
+
+export function nextDeadline(
+  previous: SessionDeadline | undefined,
+  refreshToken: string | undefined,
+  now: number,
+): SessionDeadline {
+  if (previous && previous.refreshToken === refreshToken) return previous;
+  const endsAt = sessionEndsAt(refreshToken, now);
+  return {
+    refreshToken,
+    endsAt,
+    rolling: previous?.endsAt !== undefined && wasSessionExtended(previous.endsAt, endsAt),
+  };
+}
+
 /** the end of the sign-in while it is close (undefined the rest of the time) */
 export function useSessionEnding(refreshToken: string | undefined): number | undefined {
-  const endsAt = useMemo(() => sessionEndsAt(refreshToken, Date.now()), [refreshToken]);
+  const deadline = useRef<SessionDeadline | undefined>(undefined);
+  deadline.current = nextDeadline(deadline.current, refreshToken, Date.now());
+  const { endsAt, rolling } = deadline.current;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());
@@ -73,5 +96,5 @@ export function useSessionEnding(refreshToken: string | undefined): number | und
       document.removeEventListener('visibilitychange', schedule);
     };
   }, [endsAt]);
-  return isSessionEnding(endsAt, now) ? endsAt : undefined;
+  return !rolling && isSessionEnding(endsAt, now) ? endsAt : undefined;
 }

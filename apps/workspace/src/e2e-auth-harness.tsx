@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import { AuthProvider } from 'react-oidc-context';
 import { User, UserManager } from 'oidc-client-ts';
-import { AuthenticatedWorkspace, WorkspacePopupCallback, renewInPopup } from './auth-root.js';
+import { AuthenticatedWorkspace, WorkspacePopupCallback } from './auth-root.js';
+import { renewInPopup } from './session-renewal.js';
 import { createOidcSettings } from './auth-session.js';
 import { createDeterministicDphone, type DphoneFactory } from './workspace-app.js';
 import { useLocale } from '@d-contact/i18n/react';

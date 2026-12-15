@@ -226,6 +226,13 @@ test('#1187 U7.3: the session renewal step is opt-in and must be the last step o
     `the forms must have ${RENEW_SESSION} as REQUIRED`,
   ]);
   assert.deepEqual(browserFlowFailures(realm, [...configuredFlow, step], renewing), []);
+  assert.deepEqual(
+    browserFlowFailures({ browserFlow: 'another flow' }, [...configuredFlow, step], {
+      ...renewing,
+      bindRealm: false,
+    }),
+    [`${RENEW_SESSION} needs ${TENANT_BROWSER_FLOW} as the realm browser flow`],
+  );
   // right after the password form: the OTP steps have not run yet
   const early = [...configuredFlow.slice(0, 7), step, ...configuredFlow.slice(7)];
   assert.deepEqual(browserFlowFailures(realm, early), [

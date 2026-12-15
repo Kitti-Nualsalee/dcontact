@@ -7,6 +7,7 @@ import { SessionLocaleProvider } from '@d-contact/i18n/react';
 import { Button, shellUserFromClaims } from '@d-contact/ui-react';
 import { appI18n } from './i18n/index.js';
 import { WorkspaceShell, type SessionRenewal } from './shell/workspace-shell.js';
+import { RenewalIncomplete, renewInPopup, type RenewSession } from './session-renewal.js';
 import { sessionEndsAt, useSessionEnding, wasSessionExtended } from './session-expiry.js';
 import { createAgentWorkspaceApi } from './agent-api.js';
 import {
@@ -32,7 +33,7 @@ import { SupervisorWorkspace } from './supervisor-workspace.js';
 import { WorkspaceApp, type DphoneFactory } from './workspace-app.js';
 import { createWorkSessionApi } from './work-session.js';
 import { WrapupRuntime } from './wrapup-runtime.js';
-import { UserManager, type User, type UserManagerSettings } from 'oidc-client-ts';
+import { UserManager, type UserManagerSettings } from 'oidc-client-ts';
 import { mobileSetupFrom } from './devices/mobile-setup.js';
 import {
   isWorkspaceViewSwitch,
@@ -352,12 +353,19 @@ export function AuthenticatedWorkspace({
   const renew = async (): Promise<SessionRenewal> => {
     try {
       const renewed = await renewSession?.(workspaceReturnUrl(new URL(window.location.href)));
+      // someone else signed in: the sign-in notice says so, nothing was renewed
+      if (
+        renewed &&
+        workspaceIdentityKey(renewed.profile, auth.settings.authority, tenantAlias) !==
+          owner.current
+      )
+        return { status: 'otherUser' };
       const endsAt = sessionEndsAt(renewed?.refresh_token, Date.now());
       return endsAt !== undefined && wasSessionExtended(sessionEnding, endsAt)
         ? { status: 'renewed', endsAt }
         : { status: 'unchanged' };
-    } catch {
-      return { status: 'failed' };
+    } catch (error) {
+      return { status: error instanceof RenewalIncomplete ? 'incomplete' : 'failed' };
     }
   };
   const shellProps = {
@@ -527,19 +535,6 @@ interface AuthenticatedWorkspaceProps {
    * become `auth.error` and stop the work in hand although the current sign-in is still good.
    */
   renewSession?: RenewSession;
-}
-
-type RenewSession = (returnUrl: string) => Promise<User>;
-
-/** `prompt=login`: the identity provider extends a session only after the credentials were given again */
-export function renewInPopup(manager: UserManager): RenewSession {
-  return (returnUrl) =>
-    manager.signinPopup({
-      prompt: 'login',
-      popupAbortOnClose: true,
-      nonce: crypto.randomUUID(),
-      state: returnUrl,
-    });
 }
 
 export function WorkspacePopupCallback({ settings }: { settings: UserManagerSettings }) {

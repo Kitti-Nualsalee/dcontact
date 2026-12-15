@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   SESSION_WARNING_MS,
   isSessionEnding,
+  nextDeadline,
   refreshTokenLifetimeMs,
   sessionEndsAt,
   wasSessionExtended,
@@ -49,4 +50,15 @@ test('#1187 U7.3: a sign-in that kept the old end is not a renewal', () => {
   assert.equal(wasSessionExtended(1_000_000, 2_000_000), true);
   assert.equal(wasSessionExtended(undefined, 2_000_000), true);
   assert.equal(wasSessionExtended(1_000_000, undefined), false);
+});
+
+test('an end that every refresh moves is the idle timeout, not the end of the sign-in', () => {
+  const issued = (n: number) =>
+    `h.${Buffer.from(JSON.stringify({ iat: 1000, exp: 1900, n })).toString('base64url')}.s`;
+  const first = nextDeadline(undefined, issued(1), 0);
+  assert.deepEqual([first.endsAt, first.rolling], [900_000, false]);
+  assert.equal(nextDeadline(first, issued(1), 240_000), first);
+  assert.equal(nextDeadline(first, issued(2), 240_000).rolling, true);
+  // the same end measured again some milliseconds later
+  assert.equal(nextDeadline(first, issued(3), 40).rolling, false);
 });

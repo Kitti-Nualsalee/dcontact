@@ -112,7 +112,8 @@ export interface SessionEndingNotice {
 }
 
 export type SessionRenewal =
-  { status: 'renewed'; endsAt: number } | { status: 'unchanged' } | { status: 'failed' };
+  | { status: 'renewed'; endsAt: number }
+  | { status: 'unchanged' | 'failed' | 'incomplete' | 'otherUser' };
 
 export interface WorkspaceShellProps {
   apiBaseUrl: string;
@@ -154,6 +155,7 @@ export function WorkspaceShell({
     setRenewing(true);
     const result = await renew();
     setRenewing(false);
+    if (result.status === 'otherUser') return;
     toastQueue.add(
       result.status === 'renewed'
         ? {
