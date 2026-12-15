@@ -41,7 +41,7 @@ PUT required-skills, Agent skills และ binding ใช้ `commandId`, `expe
 PATCH คิว (`/api/v1/tenant-voice/queues/:id`) รับ `name`, `isActive` และ `recordingEnabled` (boolean, #991)
 อย่างน้อยหนึ่งฟิลด์ `recordingEnabled` ผ่าน command/revision/receipt/audit เดียวกัน (`changedKeys` มี `recordingEnabled`)
 และ GET คิวทั้ง catalog และ detail คืน `recordingEnabled` DB guard ยอมให้แก้คอลัมน์ `recording_enabled` ในคำสั่ง `QUEUE_UPDATE`
-คิว managed เปิดใช้ได้เมื่อ auto QM และ transcription ปิด (recording เปิดได้) ไม่เช่นนั้นได้ `RESOURCE_POLICY_NOT_READY` (503)
+คิว managed เปิดใช้ได้เมื่อ auto QM ปิดและโหมดถอดความไม่ใช่ `MANUAL` (ดู AM2.4 ด้านล่าง) ไม่เช่นนั้นได้ `RESOURCE_POLICY_NOT_READY` (503)
 
 PUT ทักษะของ Agent แทนเฉพาะทักษะ v1 (#977) ทักษะ legacy ของ Agent (เช่นจาก seed) คงอยู่และใช้กับคิว legacy ต่อ
 GET ยังคืนทักษะ legacy ใน `items` ด้วย client ต้องส่งเฉพาะทักษะ v1 ของทีม ถ้าส่งทักษะ legacy กลับไปจะได้ `REFERENCE_SCOPE_MISMATCH`
@@ -161,3 +161,23 @@ VOICE_SKILL_TEST_CONTAINER=<sandbox-container> VOICE_SKILL_TEST_USER=postgres \
   router รุ่นเดิมไม่ตรวจเวลาทำการ ส่วน API รุ่นเดิมยอมปิดใช้งานชุดที่คิวใช้อยู่ และตอบ 500 เมื่อลบชุดนั้น
 - สถิติ: สายที่ถูกวางเพราะคิวปิดจบเป็น `ABANDONED` ของคิวที่ปิด ประวัติของ WFM จึงนับเป็นสายเข้าและสายทิ้ง แยกได้จาก `terminal_reason='QUEUE_CLOSED'`
 - การย้ายเพราะคิวปิดนับเป็นการย้ายครั้งเดียวของสายเหมือน AM2.1 (`overflow_from_queue_id`, event `interaction.overflowed`) สายจึงไม่ย้ายต่อไปคิวสำรองของคิวปลายทาง
+
+## บันทึกเสียงและถอดความ (AM2.4, #1259)
+
+แท็บ "บันทึกเสียง" ของคิว managed ตั้งสองอย่าง มีผลกับสายถัดไป และบันทึกผ่านคำสั่ง `QUEUE_UPDATE` เดิม (ต้องมีเหตุผล และแก้ไม่ได้ขณะมีสาย)
+
+| ค่า | field ใน PATCH คิว | กติกา |
+| --- | --- | --- |
+| บันทึกเสียงสาย | `recordingEnabled` | ย้ายมาจากแท็บ "ทั่วไป" |
+| ถอดความทุกสายอัตโนมัติ | `transcription: { mode: 'OFF' \| 'AUTOMATIC', language: 'th-TH' \| 'en-US' }` | ต้องบันทึกเสียงด้วย ไม่งั้นตอบ `VALIDATION_FAILED`; เปิดได้เมื่อ API ตั้ง `QM_TRANSCRIPTION=on` ไม่งั้นตอบ `CAPABILITY_NOT_READY` |
+
+- เปิด `QM_TRANSCRIPTION=on` เฉพาะระบบที่รัน QM worker (`apps/qm`) คิวที่เปิดถอดความไว้แล้วแก้ภาษาหรือปิดได้เสมอ
+- คิว managed ไม่ส่ง `interaction.ended` เข้า Kafka router จึงเขียน `transcription: 'AUTOMATIC'` ลง `interaction_events` ใน transaction ที่จบสาย
+  แล้ว QM worker กวาดทุก 15 วินาที (`apps/qm/src/managed-call-sweep.ts`) รอบแรกหลังเริ่มย้อนหลัง 24 ชั่วโมง รอบถัดไปซ้อนกัน 15 นาที หนึ่งสายมี job เดียว
+- ถ้า worker หยุดเกิน 24 ชั่วโมง สายที่จบก่อนหน้านั้นไม่ถูกถอดความและไม่มีแจ้งเตือน `QM_TRANSCRIPTION=off` กันเฉพาะการเปิดใหม่ ไม่หยุดคิวที่เปิดไว้แล้ว
+- ถ้าปิดถอดความก่อน worker กวาดถึง สายนั้นไม่ถูกถอดความ เว้นแต่เปิดกลับภายในช่วงที่ยังกวาดอยู่ ส่วน job ที่สร้างแล้วทำงานต่อจนจบ
+- สายนัดโทรกลับของคิวถูกบันทึกและถอดความเหมือนสายเข้า สายที่จบในผังก่อนถึง Agent ไม่ถูกถอดความ
+- auto QM และโหมด `MANUAL` ยังใช้กับคิว managed ไม่ได้
+- ลำดับ deploy: migration → router และ telephony → QM worker → API → Console
+  router รุ่นเดิมไม่รับสายของคิวที่เปิดถอดความ ก่อนถอย router จึงต้องปิดถอดความทุกคิว
+- ยังไม่อยู่ในหน้าจอเพราะยังไม่มีผลกับคิว managed: ประกาศแจ้งการบันทึก (รอคลังเสียง AM10), อายุการเก็บ (รอ AM7), Agent ฟังหรือดาวน์โหลดของตัวเอง และปุ่มหยุดบันทึกใน Workspace

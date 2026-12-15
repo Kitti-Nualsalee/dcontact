@@ -15,6 +15,7 @@ import {
 import { jobRebalanceTimeoutMs, whileHeartbeating } from './kafka-heartbeat.js';
 import { S3QmMediaSource } from './s3-qm-media-source.js';
 import { createQmJobPublisher } from './qm-kafka.js';
+import { ManagedCallSweep } from './managed-call-sweep.js';
 import { QmRetryDispatcher } from './qm-retry-dispatcher.js';
 import { QmTranscriptionWorker } from './qm-transcription-worker.js';
 import { QmTranscriptionWorkflow } from './qm-transcription-workflow.js';
@@ -105,9 +106,24 @@ async function main(): Promise<void> {
     });
   }, 5_000);
   retryTimer.unref();
+  // the calls of managed queues; one pass at a time
+  const managedCalls = new ManagedCallSweep(database, workflow);
+  let sweeping = false;
+  const sweepTimer = setInterval(() => {
+    if (sweeping) return;
+    sweeping = true;
+    void managedCalls
+      .sweep()
+      .catch((error: unknown) => console.error('[qm] managed call sweep failed', error))
+      .finally(() => {
+        sweeping = false;
+      });
+  }, 15_000);
+  sweepTimer.unref();
 
   const shutdown = async () => {
     clearInterval(retryTimer);
+    clearInterval(sweepTimer);
     await Promise.all([
       interactionConsumer.disconnect(),
       jobConsumer.disconnect(),

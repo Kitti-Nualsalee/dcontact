@@ -218,6 +218,7 @@ import {
 } from './team-segment-scope-api.js';
 import { S3RecordingStorage } from './s3-recording-storage.js';
 import { S3GovernanceExportStorage } from './s3-governance-export-storage.js';
+import { resolveQmTranscription } from './voice-queue-transcription.js';
 import { QmController, QM_DATABASE, QM_JOB_PUBLISHER } from './qm-api.js';
 import {
   QmEvaluationController,
@@ -435,6 +436,8 @@ const recordingStorage = new S3RecordingStorage();
 const recordingSupervisorPlayback = resolveRecordingSupervisorPlayback(process.env);
 // #971: off by default; when on, human evaluation forms/results and the Admin, Supervisor, Agent menus exist
 const qmHumanEvaluation = resolveQmHumanEvaluation(process.env);
+// AM2.4: off by default; read again by the voice catalog, here only so that a misspelled value stops the start
+resolveQmTranscription(process.env);
 console.log(
   JSON.stringify({
     event: 'qm.human_evaluation.readiness',

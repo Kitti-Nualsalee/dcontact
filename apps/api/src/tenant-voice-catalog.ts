@@ -16,6 +16,11 @@ import {
   type QueueDistribution,
 } from './voice-queue-distribution.js';
 import { readQueueHours, type QueueHours } from './voice-queue-hours.js';
+import {
+  resolveQmTranscription,
+  TRANSCRIPTION_LANGUAGES,
+  type QueueTranscription,
+} from './voice-queue-transcription.js';
 type Tx = Prisma.TransactionClient;
 export type CatalogKind = 'queues' | 'skills';
 export interface VoiceActor {
@@ -51,6 +56,8 @@ interface CatalogRow {
   isActive?: boolean;
   voiceWrapupPolicy?: string;
   recordingEnabled?: boolean;
+  transcriptionMode?: QueueTranscription['mode'];
+  transcriptionLanguage?: string;
 }
 export function voiceFail(
   code: string,
@@ -142,6 +149,7 @@ export function catalogCapabilities(db: PrismaClient, identity: VoiceActor) {
         (rows) => rows[0].count,
       ),
     ]);
+    const transcribes = resolveQmTranscription(process.env);
     return {
       version: 1,
       canWrite: actor.role === 'ADMIN',
@@ -150,6 +158,11 @@ export function catalogCapabilities(db: PrismaClient, identity: VoiceActor) {
       managedRouting: {
         ready: runtimeReady,
         reasons: runtimeReady ? [] : ['CAPABILITY_NOT_READY'],
+      },
+      /** AM2.4: whether calls can be transcribed here, which needs the QM worker */
+      transcription: {
+        ready: transcribes,
+        reasons: transcribes ? [] : ['CAPABILITY_NOT_READY'],
       },
       peopleProvisioning: { ready: false, reasons: ['CAPABILITY_NOT_READY'] },
       invitation: { ready: false, reasons: ['CAPABILITY_NOT_READY'] },
@@ -216,6 +229,10 @@ function dto(
           isActive: row.isActive,
           voiceWrapupPolicy: row.voiceWrapupPolicy ?? 'LEGACY',
           recordingEnabled: row.recordingEnabled ?? false,
+          transcription: {
+            mode: row.transcriptionMode ?? 'OFF',
+            language: row.transcriptionLanguage ?? TRANSCRIPTION_LANGUAGES[0],
+          },
           policy: policyView(distribution),
           distribution: distribution ?? null,
           hours: hours ?? null,
@@ -308,6 +325,8 @@ export function readCatalog(
                 isActive: true,
                 voiceWrapupPolicy: true,
                 recordingEnabled: true,
+                transcriptionMode: true,
+                transcriptionLanguage: true,
               },
               orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
               take: id ? 1 : limit + 1,
@@ -499,7 +518,14 @@ export async function createCatalog(
             transcriptionMode: 'OFF',
             autoQmEnabled: false,
           },
-          select: { ...selection, configRevision: true, isActive: true, voiceWrapupPolicy: true },
+          select: {
+            ...selection,
+            configRevision: true,
+            isActive: true,
+            voiceWrapupPolicy: true,
+            transcriptionMode: true,
+            transcriptionLanguage: true,
+          },
         });
         row = { ...q, revision: q.configRevision };
         await tx.$executeRaw`INSERT INTO voice_managed_queue_policies(tenant_id,queue_id) VALUES(${identity.tenantId}::uuid,${resourceId}::uuid)`;

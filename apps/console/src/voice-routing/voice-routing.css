@@ -14,11 +14,6 @@
   background: var(--dc-bg-surface);
   overflow-wrap: anywhere;
 }
-.vr-recording {
-  flex-basis: 100%;
-  max-inline-size: 72ch;
-}
-
 /* panels stay mounted; only the selected one is drawn */
 .vr-panel[data-inert='true'] {
   display: none;
@@ -150,4 +145,12 @@
   display: grid;
   justify-items: start;
   gap: var(--dc-space-2);
+}
+
+.vr-announce {
+  grid-column: 1 / -1;
+}
+
+.vr-announce:empty {
+  display: none;
 }

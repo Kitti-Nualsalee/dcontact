@@ -133,7 +133,7 @@ export async function configurationRead(
     return result;
   }
   if (kind === 'queue') {
-    const queue = await tx.queue.findFirstOrThrow({
+    const { transcriptionMode, transcriptionLanguage, ...queue } = await tx.queue.findFirstOrThrow({
       where: { tenantId: identity.tenantId, id },
       select: {
         id: true,
@@ -144,6 +144,8 @@ export async function configurationRead(
         voiceConfigVersion: true,
         voiceWrapupPolicy: true,
         recordingEnabled: true,
+        transcriptionMode: true,
+        transcriptionLanguage: true,
       },
     });
     const distribution = (await readDistributions(tx, identity.tenantId, [id])).get(id);
@@ -151,6 +153,7 @@ export async function configurationRead(
       ...queue,
       legacy: queue.voiceConfigVersion !== 1,
       policy: policyView(distribution),
+      transcription: { mode: transcriptionMode, language: transcriptionLanguage },
       distribution: distribution ?? null,
       hours: (await readQueueHours(tx, identity.tenantId, [id])).get(id) ?? null,
     };

@@ -21,6 +21,11 @@ export interface QueueHours {
   closedAction: 'HANGUP' | 'OVERFLOW_QUEUE';
   closedQueueId: string | null;
 }
+/** AM2.4: whether the recorded calls of a managed queue are transcribed. */
+export interface QueueTranscription {
+  mode: 'OFF' | 'AUTOMATIC' | 'MANUAL';
+  language: string;
+}
 export interface CatalogItem {
   id: string;
   name: string;
@@ -32,6 +37,8 @@ export interface CatalogItem {
   code?: string | null;
   isActive?: boolean;
   recordingEnabled?: boolean;
+  /** absent from an API before AM2.4 */
+  transcription?: QueueTranscription;
   policy?: { offerTimeoutSec: number; maxTotalPreanswerSec: number; terminalAction: string } | null;
   /** absent from an API before AM2.1, null for a legacy queue */
   distribution?: QueueDistribution | null;
@@ -43,6 +50,8 @@ export interface Capabilities {
   canWrite: boolean;
   configuration: { ready: boolean; reasons: string[] };
   managedRouting: { ready: boolean; reasons: string[] };
+  /** AM2.4: whether calls can be transcribed here; absent from an older API */
+  transcription?: { ready: boolean; reasons: string[] };
   policyRevision: number | null;
   sourceKind: string | null;
   limits: Record<string, { used: number; limit: number }> | null;

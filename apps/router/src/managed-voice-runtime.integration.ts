@@ -186,6 +186,15 @@ test('managed answer correlation, duplicate events, caller cancel and ACTIVE tim
   // The customer hangs up after bridge: the reason is CALLER_HANGUP, and a later hangup does not change it
   await handleAndFlush(runtime, { ...event, type: 'call.hangup', hangupInitiator: 'caller' });
   await handleAndFlush(runtime, { ...event, type: 'call.hangup', hangupInitiator: 'agent' });
+  // AM2.4: the queue does not transcribe, so the call asks for nothing
+  assert.deepEqual(
+    (
+      await owner.interactionEvent.findFirstOrThrow({
+        where: { tenantId: event.tenantId, type: 'interaction.ended' },
+      })
+    ).payload,
+    { agentId: answer.agentId },
+  );
   assert.equal(
     await owner.interactionEvent.count({ where: { tenantId, type: 'interaction.ended' } }),
     1,
@@ -1028,4 +1037,32 @@ test('AM2.3 a call waits on when its queue closes; hours that cannot be read kee
   });
   await handleAndFlush(unknownZone.runtime, unknownZone.event);
   assert.equal((await waitOf(unknownZone, unknownZone.event.callUuid)).state, 'ASSIGNED');
+});
+
+test('AM2.4 a queue that transcribes takes calls, and the end of a call asks for the transcript', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  await context.owner.queue.update({
+    where: { id: context.queueId },
+    data: { recordingEnabled: true, transcriptionMode: 'AUTOMATIC' },
+  });
+  await handleAndFlush(context.runtime, context.event);
+  const offer = context.commands.find((command) => command.type === 'offer.create')!;
+  const answer = {
+    ...context.event,
+    type: 'call.answered' as const,
+    offerId: offer.offerId!,
+    agentId: offer.agentId,
+    blegUuid: offer.blegUuid,
+  };
+  await handleAndFlush(context.runtime, answer);
+  await handleAndFlush(context.runtime, {
+    ...context.event,
+    type: 'call.hangup',
+    hangupInitiator: 'caller',
+  });
+  const ended = await context.owner.interactionEvent.findFirstOrThrow({
+    where: { tenantId: context.event.tenantId, type: 'interaction.ended' },
+  });
+  assert.deepEqual(ended.payload, { agentId: offer.agentId, transcription: 'AUTOMATIC' });
 });

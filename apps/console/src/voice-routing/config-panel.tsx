@@ -197,7 +197,7 @@ function ConfigSession({ api, identityKey, mode, queue, onQueueRead, revisionMov
   const editableSkillIds = new Set(
     skills.filter((skill) => skill.teamId === teamId && !skill.legacy).map((skill) => skill.id),
   );
-  async function save(action: 'skills' | 'activation' | 'recording' = 'skills') {
+  async function save(action: 'skills' | 'activation' = 'skills') {
     const activation = action === 'activation';
     if (disabled || locked.current || !target) return;
     if (activation && !currentQueue?.isActive && !caps?.managedRouting.ready) return;
@@ -224,9 +224,6 @@ function ConfigSession({ api, identityKey, mode, queue, onQueueRead, revisionMov
         await api.bind(target, { ...envelope, queueId: bindingQueue, isActive: bindingActive });
       else if (activation)
         await api.queue(target, { ...envelope, isActive: !currentQueue?.isActive });
-      else if (action === 'recording')
-        // #991: turn call recording of a managed queue on/off through the same edit-queue command as opening a queue
-        await api.queue(target, { ...envelope, recordingEnabled: !currentQueue?.recordingEnabled });
       else
         await api.replace(kind, target, {
           ...envelope,
@@ -446,24 +443,6 @@ function ConfigSession({ api, identityKey, mode, queue, onQueueRead, revisionMov
                         : 'activation.activateQueue',
                     )}
                   </Button>
-                  {!currentQueue.legacy && currentQueue.voiceConfigVersion === 1 ? (
-                    <section className="vr-recording" aria-label={t('recording.title')}>
-                      <h3>{t('recording.title')}</h3>
-                      <p>{t('recording.scope')}</p>
-                      <p role="status">
-                        {t(currentQueue.recordingEnabled ? 'recording.on' : 'recording.off')}
-                      </p>
-                      {!reason.trim() ? <p>{t('recording.reasonHint')}</p> : null}
-                      <Button
-                        onPress={() => void save('recording')}
-                        isDisabled={disabled || !reason.trim() || !currentQueue.configRevision}
-                      >
-                        {t(
-                          currentQueue.recordingEnabled ? 'recording.disable' : 'recording.enable',
-                        )}
-                      </Button>
-                    </section>
-                  ) : null}
                 </>
               ) : null}
             </>

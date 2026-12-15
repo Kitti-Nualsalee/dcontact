@@ -4,6 +4,7 @@ import {
   type CatalogItem,
   type QueueDistribution,
   type QueueHours,
+  type QueueTranscription,
 } from './api.js';
 
 export async function allPages<Item>(
@@ -99,6 +100,7 @@ export interface ConfigApi {
       name?: string;
       isActive?: boolean;
       recordingEnabled?: boolean;
+      transcription?: QueueTranscription;
       distribution?: QueueDistribution;
       hours?: QueueHours;
     },
