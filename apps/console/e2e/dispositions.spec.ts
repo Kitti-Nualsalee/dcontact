@@ -227,6 +227,20 @@ test.describe('English', () => {
     ).toContainText('Support');
   });
 
+  test('only the selected tab shows its panel', async ({ page }) => {
+    await open(page);
+    const tabs = [
+      ['items', page.locator('.dp-panel').nth(0)],
+      ['sets', page.locator('.dp-panel').nth(1)],
+      ['queues', page.locator('.dp-panel').nth(2)],
+    ] as const;
+    for (const [selected] of tabs) {
+      await page.getByRole('tab', { name: en(`dispositions:tabs.${selected}`) }).click();
+      for (const [key, panel] of tabs)
+        await (key === selected ? expect(panel).toBeVisible() : expect(panel).toBeHidden());
+    }
+  });
+
   test('disabling a disposition that is a queue default names the queue', async ({ page }) => {
     const mock = await open(page);
     await page

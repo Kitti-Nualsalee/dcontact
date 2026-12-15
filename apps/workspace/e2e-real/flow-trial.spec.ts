@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { th } from '../e2e/catalog';
+import { outcome } from './wrapup-outcome';
 import { escapeRegExp } from '../e2e/locale-match';
 
 /**
@@ -378,7 +379,7 @@ test('chat flow: published flow greets, asks and hands the web chat to an Agent'
     });
     await agent.getByRole('button', { name: th('workspace:chat.closed.goWrapup') }).click();
     const wrapup = agent.getByRole('article', { name: th('workspace:chat.wrapup.title') });
-    await wrapup.getByRole('button', { name: th('workspace:wrapup.assisted') }).click();
+    await outcome(wrapup, 'assisted').click();
     await wrapup.getByLabel(th('workspace:wrapup.note')).fill(`Flow trial ${stamp}`);
     await wrapup.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
     await expect(agent.getByText(th('workspace:chat.capacity', { count: 0, max: 3 }))).toBeVisible({

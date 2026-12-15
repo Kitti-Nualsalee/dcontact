@@ -152,6 +152,11 @@
   padding-block: var(--dc-space-6);
 }
 
+/* panels stay mounted so a draft survives a tab switch; the unselected ones are inert and must not show */
+.dp-panel[data-inert='true'] {
+  display: none;
+}
+
 .dp-toolbar {
   display: flex;
   flex-wrap: wrap;
