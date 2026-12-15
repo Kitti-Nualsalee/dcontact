@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WfmApiError } from './api.js';
-import type { ForecastDetail, ForecastInterval } from './api.js';
+import type { ChannelAccuracy, Forecast, ForecastDetail, ForecastInterval } from './api.js';
 import {
   ahtOf,
   ahtText,
@@ -9,6 +9,10 @@ import {
   coverageTone,
   staffingHidden,
   dayStaffing,
+  differencePct,
+  furthestDay,
+  regularMiss,
+  reportForecasts,
   daySl,
   forecastDates,
   minuteLabel,
@@ -158,4 +162,70 @@ test('a bulk edit names its hours the way the API reads them', () => {
     toLocal: '24:00',
     weekdays: [],
   });
+});
+
+const measuredDay = (dateLocal: string, actual: number, forecast: number, measured = true) => ({
+  dateLocal,
+  measured,
+  actual,
+  forecast,
+  wapePct: null,
+  actualAhtSec: null,
+  forecastAhtSec: null,
+});
+const accuracyReport = (
+  days: ChannelAccuracy['days'],
+  hours: ChannelAccuracy['hours'] = [],
+): ChannelAccuracy => ({
+  channel: 'VOICE',
+  days,
+  weeks: [],
+  hours,
+  total: {
+    ...measuredDay('', 0, 0),
+    measuredDays: days.filter((day) => day.measured).length,
+    missingDays: days.filter((day) => !day.measured).length,
+  },
+});
+
+test('#1222 the report offers started forecasts, the one in use first', () => {
+  const forecast = (name: string, startDate: string, status: Forecast['status']) =>
+    ({ name, startDate, status }) as Forecast;
+  const items = [
+    forecast('old', '2026-12-07', 'ARCHIVED'),
+    forecast('used', '2026-12-14', 'IN_USE'),
+    forecast('newer', '2026-12-21', 'READY'),
+    forecast('starts today', '2026-12-28', 'IN_USE'),
+  ];
+  assert.deepEqual(
+    reportForecasts(items, '2026-12-28').map((item) => item.name),
+    ['used', 'newer', 'old'],
+  );
+});
+
+test('#1222 differences read against the forecast; an unmeasured day is never the furthest off', () => {
+  assert.equal(differencePct({ actual: 15, forecast: 20 }), -25);
+  assert.equal(differencePct({ actual: 5, forecast: 0 }), null);
+  const report = accuracyReport([
+    measuredDay('2027-01-04', 110, 100),
+    measuredDay('2027-01-05', 70, 100),
+    measuredDay('2027-01-06', 0, 100, false),
+  ]);
+  assert.equal(furthestDay(report)?.dateLocal, '2027-01-05');
+  assert.equal(furthestDay(accuracyReport([measuredDay('2027-01-04', 10, 10)])), undefined);
+});
+
+test('#1222 an hour misses regularly only when most of enough days agree', () => {
+  const days = ['04', '05', '06', '07'].map((day) => measuredDay(`2027-01-${day}`, 1, 1));
+  const hours = [
+    { hour: 9, actual: 50, forecast: 10, daysOver: 2, daysUnder: 2 },
+    { hour: 13, actual: 48, forecast: 40, daysOver: 3, daysUnder: 1 },
+    { hour: 14, actual: 37, forecast: 40, daysOver: 0, daysUnder: 4 },
+  ];
+  assert.deepEqual(regularMiss(accuracyReport(days, hours)), {
+    hour: 13,
+    direction: 'over',
+    days: 3,
+  });
+  assert.equal(regularMiss(accuracyReport(days.slice(0, 2), hours)), undefined);
 });

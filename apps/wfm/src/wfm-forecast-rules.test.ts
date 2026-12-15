@@ -12,6 +12,8 @@ import {
   queueOutcome,
   scheduledFor,
   selects,
+  channelAccuracy,
+  type AccuracySlot,
   wape,
   type HistoryInterval,
   type StaffingTargets,
@@ -452,4 +454,48 @@ test('forecast: history is counted in weeks, so a centre closed at weekends is n
   // days measured without any work are still days of history
   assert.equal(weeks(six, 0), 6);
   assert.equal(weeks([]), 0);
+});
+
+test('channelAccuracy: days without a measured interval are missing and in no total', () => {
+  const slot = (
+    dateLocal: string,
+    minuteLocal: number,
+    volume: number,
+    actual?: AccuracySlot['actual'],
+  ): AccuracySlot => ({ dateLocal, minuteLocal, volume, ahtSec: 200, actual });
+  const report = channelAccuracy('2027-01-04', [
+    slot('2027-01-04', 540, 10, { offered: 12, handled: 10, ahtSec: 100 }),
+    slot('2027-01-04', 555, 10, { offered: 8, handled: 5, ahtSec: 400 }),
+    slot('2027-01-05', 540, 10),
+    slot('2027-01-11', 540, 10, { offered: 10, handled: 0, ahtSec: 0 }),
+  ]);
+  assert.deepEqual(
+    report.days.map((day) => [day.dateLocal, day.measured, day.actual, day.wapePct]),
+    [
+      ['2027-01-04', true, 20, 20],
+      ['2027-01-05', false, 0, null],
+      ['2027-01-11', true, 10, 0],
+    ],
+  );
+  assert.deepEqual(
+    report.weeks.map((week) => [week.startDate, week.measuredDays, week.wapePct]),
+    [
+      ['2027-01-04', 1, 20],
+      ['2027-01-11', 1, 0],
+    ],
+  );
+  // (2 + 2 + 0) / 30; AHT is weighted by what was handled
+  assert.equal(report.total.wapePct, 13.33);
+  assert.equal(report.total.forecast, 30);
+  assert.equal(report.total.actualAhtSec, 200);
+  assert.equal(report.total.forecastAhtSec, 200);
+  assert.equal(report.total.missingDays, 1);
+  // misses inside one hour cancel out: the hour as a whole was right
+  assert.deepEqual(report.hours[9], {
+    hour: 9,
+    actual: 30,
+    forecast: 30,
+    daysOver: 0,
+    daysUnder: 0,
+  });
 });

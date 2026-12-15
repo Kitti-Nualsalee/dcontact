@@ -788,6 +788,12 @@ test('#1222 planners and admins forecast; supervisors and agents cannot; history
   const nine = requirements.body.items.find(
     (row: { intervalStart: string }) => row.intervalStart === '2027-01-04T02:00:00.000Z',
   );
+  const accuracyPath = `forecasts/${created.body.forecast.id}/accuracy`;
+  const accuracy = await call('planner', 'GET', accuracyPath);
+  assert.equal(accuracy.status, 200);
+  assert.deepEqual([accuracy.body.passedEnd, accuracy.body.channels], [null, []]);
+  assert.equal((await call('supervisor', 'GET', accuracyPath)).status, 403);
+  assert.equal((await call('agent', 'GET', accuracyPath)).status, 403);
   // 40 calls of 180 s = 8 erlangs
   assert.equal(nine.workloadErlangs, 8);
   assert.ok(nine.onFloor > 8);
