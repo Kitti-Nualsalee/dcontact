@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { en, th } from '../e2e/catalog';
+import { outcome } from './wrapup-outcome';
 import { escapeRegExp, thRegExp } from '../e2e/locale-match';
 
 /**
@@ -177,13 +178,7 @@ test('outside numbers: inbound, callback and preview', async ({ page, browser })
       .click({ timeout: 5_000 })
       .catch(() => undefined);
     await expect(page.getByRole('heading', { name: th('workspace:wrapup.title') })).toBeVisible();
-    await page
-      .getByRole('button', {
-        name: th(
-          text.includes('left by') ? 'workspace:wrapup.followUp' : 'workspace:wrapup.assisted',
-        ),
-      })
-      .click();
+    await outcome(page, text.includes('left by') ? 'followUp' : 'assisted').click();
     await page.getByRole('textbox', { name: th('workspace:wrapup.note') }).fill(text);
     await page.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
     await expect(page.getByRole('heading', { name: th('workspace:wrapup.saved') })).toBeVisible();
@@ -225,7 +220,7 @@ test('outside numbers: inbound, callback and preview', async ({ page, browser })
     note('callback.scheduled', true);
   }
   // work a failed run left behind
-  const left = page.getByRole('button', { name: th('workspace:wrapup.assisted') });
+  const left = outcome(page, 'assisted');
   await page
     .getByRole('tab', { name: th('workspace:layout.inspector.tabs.wrapup'), exact: true })
     .click({ timeout: 4_000 })
