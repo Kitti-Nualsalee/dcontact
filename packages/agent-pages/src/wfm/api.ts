@@ -462,7 +462,10 @@ export interface Forecast extends StaffingTargets {
   weeks: number;
   channels: ForecastChannel[];
   historyWeeks: number;
+  /** days that had work, of the channel with the least */
   historyDays: number;
+  /** same-weekday samples behind the model, in weeks (a centre closed at weekends still counts full weeks) */
+  historyWeeksUsed: number;
   status: ForecastStatus;
   profileId: string | null;
   lastRunAt: string | null;

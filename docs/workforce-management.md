@@ -423,8 +423,8 @@ v1 เป็น **read-only + ยื่นลา** เท่านั้น ([AD
 | generate / publish ตาราง | — | — | ✓ |
 | แก้ site, กฎแรงงาน, planning group | — | — | ✓ |
 
-บทบาท `WFM_PLANNER` แยกออกจาก ADMIN ทำได้ใน custom role ต่อ tenant
-ตามที่ [iam-architecture §การกำหนดสิทธิ์](iam-architecture.md) เปิดทางไว้ (ยังไม่ทำใน v1)
+realm role `wfm_planner` ทำ forecast และสร้าง แก้ ประกาศตารางได้เหมือน ADMIN แต่แก้ไซต์ กฎแรงงาน และ planning group ไม่ได้
+ตารางสิทธิ์ล่าสุดอยู่ที่ [แผน WFM ข้อ 3](plans/workforce-management-full.md)
 
 ## 14. UI (`mockups/wfm.html`)
 
