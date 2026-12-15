@@ -9,6 +9,7 @@
 import type { ExpressionDocument, ExpressionNode } from '@d-contact/cxa-contracts';
 import { DcExprEvaluator } from '@d-contact/expression';
 import {
+  DTMF_KEYS,
   FLOW_COMPILER_VERSION,
   FLOW_FAMILIES,
   FLOW_LANGUAGES,
@@ -32,7 +33,6 @@ import { placeholders, utf8Length } from './text.js';
 export type FlowDiagnosticCode =
   | 'DOCUMENT_INVALID'
   | 'DOCUMENT_TOO_LARGE'
-  | 'FAMILY_UNSUPPORTED'
   | 'NODE_ID_INVALID'
   | 'NODE_ID_DUPLICATE'
   | 'NODE_TYPE_UNKNOWN'
@@ -41,6 +41,8 @@ export type FlowDiagnosticCode =
   | 'CONFIG_INVALID'
   | 'TEXT_MISSING'
   | 'TEXT_TOO_LONG'
+  | 'AUDIO_MISSING'
+  | 'KEY_DUPLICATE'
   | 'PORT_ID_INVALID'
   | 'PORT_ID_DUPLICATE'
   | 'PORT_UNCONNECTED'
@@ -90,6 +92,8 @@ export interface CompiledFlowV1 {
   readonly references: {
     readonly queueIds: readonly string[];
     readonly businessHoursIds: readonly string[];
+    /** VOICE only: prompt files the host must be able to play */
+    readonly promptAssetIds?: readonly string[];
   };
 }
 
@@ -151,6 +155,7 @@ interface Scope {
   readonly variables: Map<string, FlowVariableDeclaration>;
   readonly queueIds: Set<string>;
   readonly businessHoursIds: Set<string>;
+  readonly promptAssetIds: Set<string>;
   readonly out: Collector;
 }
 
@@ -190,6 +195,142 @@ function checkText(
     return false;
   }
   return true;
+}
+
+/** VOICE: uploaded prompt files per language; the API checks that they exist and are ready. */
+function checkAudio(
+  scope: Scope,
+  value: unknown,
+  at: { nodeId: string; path: string },
+  required: boolean,
+): void {
+  if (value === undefined && !required) return;
+  if (!isRecord(value)) {
+    scope.out.error('AUDIO_MISSING', 'audio must list prompt files by language', at);
+    return;
+  }
+  let present = 0;
+  for (const [language, clips] of Object.entries(value)) {
+    if (!(FLOW_LANGUAGES as readonly string[]).includes(language)) {
+      scope.out.error('CONFIG_INVALID', `unsupported language ${language}`, at);
+      continue;
+    }
+    if (
+      !Array.isArray(clips) ||
+      clips.length > FLOW_LIMITS.audioClips ||
+      clips.some((id: unknown) => typeof id !== 'string' || !UUID.test(id))
+    ) {
+      scope.out.error(
+        'CONFIG_INVALID',
+        `audio must be at most ${FLOW_LIMITS.audioClips} prompt file ids`,
+        at,
+      );
+      continue;
+    }
+    present += clips.length;
+    for (const id of clips as string[]) scope.promptAssetIds.add(id.toLowerCase());
+  }
+  if (required && present === 0)
+    scope.out.error('AUDIO_MISSING', 'a prompt file is required in at least one language', at);
+}
+
+/** A setting of the other channel family would be ignored at run time, so it is refused here. */
+function refuseKeys(
+  scope: Scope,
+  config: Record<string, unknown>,
+  keys: readonly string[],
+  at: { nodeId: string; path: string },
+): void {
+  for (const key of keys)
+    if (config[key] !== undefined)
+      scope.out.error('CONFIG_INVALID', `${key} is not available in ${scope.family}`, {
+        nodeId: at.nodeId,
+        path: `${at.path}.${key}`,
+      });
+}
+
+function checkVoiceCollect(
+  scope: Scope,
+  config: Record<string, unknown>,
+  at: { nodeId: string; path: string },
+): void {
+  const { nodeId, path } = at;
+  const range = (key: string, min: number, max: number) => {
+    if (!isPositiveInteger(config[key], min, max))
+      scope.out.error('CONFIG_INVALID', `${key} must be ${min}-${max}`, {
+        nodeId,
+        path: `${path}.${key}`,
+      });
+  };
+  refuseKeys(scope, config, ['prompt', 'retryPrompt'], at);
+  checkAudio(scope, config.audio, { nodeId, path: `${path}.audio` }, true);
+  checkAudio(scope, config.retryAudio, { nodeId, path: `${path}.retryAudio` }, false);
+  range('timeoutSec', FLOW_LIMITS.voiceTimeoutSecMin, FLOW_LIMITS.voiceTimeoutSecMax);
+  range('maxAttempts', 1, FLOW_LIMITS.collectAttemptsMax);
+  if (config.interruptible !== undefined && typeof config.interruptible !== 'boolean')
+    scope.out.error('CONFIG_INVALID', 'interruptible must be boolean', at);
+  if (config.mode === 'MENU') {
+    if (
+      !Array.isArray(config.options) ||
+      config.options.length < 1 ||
+      config.options.length > DTMF_KEYS.length
+    ) {
+      scope.out.error('CONFIG_INVALID', `options must have 1-${DTMF_KEYS.length} entries`, {
+        nodeId,
+        path: `${path}.options`,
+      });
+      return;
+    }
+    const ports = new Set<string>();
+    const keys = new Set<string>();
+    config.options.forEach((option: unknown, i: number) => {
+      const optionAt = { nodeId, path: `${path}.options[${i}]` };
+      if (!isRecord(option)) {
+        scope.out.error('CONFIG_INVALID', 'option must be an object', optionAt);
+        return;
+      }
+      checkCustomPortId(scope, option.portId, ports, optionAt);
+      if (!(DTMF_KEYS as readonly unknown[]).includes(option.key))
+        scope.out.error('CONFIG_INVALID', 'key must be 0-9, * or #', {
+          nodeId,
+          path: `${optionAt.path}.key`,
+        });
+      else if (keys.has(option.key as string))
+        scope.out.error('KEY_DUPLICATE', `key ${option.key} is used twice`, {
+          nodeId,
+          path: `${optionAt.path}.key`,
+        });
+      keys.add(option.key as string);
+      if (option.label !== undefined && typeof option.label !== 'string')
+        scope.out.error('CONFIG_INVALID', 'label must be a string', optionAt);
+      if (
+        option.language !== undefined &&
+        !(FLOW_LANGUAGES as readonly unknown[]).includes(option.language)
+      )
+        scope.out.error('CONFIG_INVALID', 'language is not supported', optionAt);
+    });
+    if (config.assign !== undefined)
+      checkAssignTarget(scope, config.assign, 'string', { nodeId, path: `${path}.assign` });
+  } else if (config.mode === 'DIGITS') {
+    checkAssignTarget(scope, config.assign, 'string', { nodeId, path: `${path}.assign` });
+    range('minDigits', 1, FLOW_LIMITS.digitsMax);
+    range('maxDigits', 1, FLOW_LIMITS.digitsMax);
+    range('interDigitSec', 1, FLOW_LIMITS.interDigitSecMax);
+    if (Number(config.minDigits) > Number(config.maxDigits))
+      scope.out.error('CONFIG_INVALID', 'minDigits is more than maxDigits', at);
+    if (config.terminator !== undefined && !['#', '*'].includes(config.terminator as string))
+      scope.out.error('CONFIG_INVALID', 'terminator must be # or *', {
+        nodeId,
+        path: `${path}.terminator`,
+      });
+    if (config.mask !== undefined && typeof config.mask !== 'boolean')
+      scope.out.error('CONFIG_INVALID', 'mask must be boolean', at);
+  } else {
+    scope.out.error('CONFIG_INVALID', 'mode must be MENU or DIGITS', {
+      nodeId,
+      path: `${path}.mode`,
+    });
+  }
 }
 
 function checkAssignTarget(
@@ -330,9 +471,21 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
   }
   switch (node.type) {
     case 'PLAY':
+      if (scope.family === 'VOICE') {
+        refuseKeys(scope, config, ['text'], at);
+        checkAudio(scope, config.audio, { nodeId, path: `${path}.audio` }, true);
+        if (config.interruptible !== undefined && typeof config.interruptible !== 'boolean')
+          scope.out.error('CONFIG_INVALID', 'interruptible must be boolean', at);
+        break;
+      }
+      refuseKeys(scope, config, ['audio'], at);
       checkText(scope, config.text, { nodeId, path: `${path}.text` }, true);
       break;
     case 'COLLECT': {
+      if (scope.family === 'VOICE') {
+        checkVoiceCollect(scope, config, at);
+        break;
+      }
       checkText(scope, config.prompt, { nodeId, path: `${path}.prompt` }, true);
       checkText(scope, config.retryPrompt, { nodeId, path: `${path}.retryPrompt` }, false);
       if (
@@ -524,9 +677,37 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
             path: `${path}.priority`,
           });
       }
+      if (scope.family !== 'VOICE') {
+        refuseKeys(scope, config, ['waiting'], at);
+        break;
+      }
+      const waitingAt = { nodeId, path: `${path}.waiting` };
+      if (
+        !isRecord(config.waiting) ||
+        !isPositiveInteger(
+          config.waiting.maxWaitSec,
+          FLOW_LIMITS.queueWaitSecMin,
+          FLOW_LIMITS.queueWaitSecMax,
+        )
+      ) {
+        scope.out.error(
+          'CONFIG_INVALID',
+          `waiting.maxWaitSec must be ${FLOW_LIMITS.queueWaitSecMin}-${FLOW_LIMITS.queueWaitSecMax}`,
+          { nodeId, path: `${waitingAt.path}.maxWaitSec` },
+        );
+        break;
+      }
+      for (const key of ['audio', 'timeoutAudio'] as const)
+        checkAudio(scope, config.waiting[key], { nodeId, path: `${waitingAt.path}.${key}` }, false);
       break;
     }
     case 'END':
+      if (scope.family === 'VOICE') {
+        refuseKeys(scope, config, ['text'], at);
+        checkAudio(scope, config.audio, { nodeId, path: `${path}.audio` }, false);
+        break;
+      }
+      refuseKeys(scope, config, ['audio'], at);
       checkText(scope, config.text, { nodeId, path: `${path}.text` }, false);
       break;
   }
@@ -624,16 +805,13 @@ export function compileFlow(input: unknown): CompileFlowResult {
     return { ok: false, diagnostics: out.diagnostics };
   }
   const family = input.family as FlowFamily;
-  if (FLOW_NODE_TYPES_BY_FAMILY[family].length === 0) {
-    out.error('FAMILY_UNSUPPORTED', `${family} flows are not available yet`, { path: 'family' });
-    return { ok: false, diagnostics: out.diagnostics };
-  }
 
   const scope: Scope = {
     family,
     variables: checkVariables(input.variables, out),
     queueIds: new Set(),
     businessHoursIds: new Set(),
+    promptAssetIds: new Set(),
     out,
   };
 
@@ -819,6 +997,7 @@ export function compileFlow(input: unknown): CompileFlowResult {
       references: {
         queueIds: [...scope.queueIds].sort(),
         businessHoursIds: [...scope.businessHoursIds].sort(),
+        ...(family === 'VOICE' ? { promptAssetIds: [...scope.promptAssetIds].sort() } : {}),
       },
     },
   };

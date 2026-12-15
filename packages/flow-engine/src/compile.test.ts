@@ -201,10 +201,10 @@ test('quick reply options cannot reuse reserved or duplicate ports', () => {
   assert.ok(codes(duplicate).includes('PORT_ID_DUPLICATE'));
 });
 
-test('voice flows are refused until round 3', () => {
+test('chat texts are refused in a voice flow', () => {
   const doc = mutable(supportFlow()) as { family: string };
   doc.family = 'VOICE';
-  assert.deepEqual(codes(doc), ['FAMILY_UNSUPPORTED']);
+  assert.ok(codes(doc).includes('AUDIO_MISSING'));
 });
 
 test('rejects malformed documents without throwing', () => {
