@@ -16,13 +16,12 @@
  */
 import { Prisma } from '@d-contact/db';
 import {
-  MASKED,
   attachedData,
   isTerminal,
+  maskSensitive,
   nextWakeAt,
   startRun,
   step,
-  type BusinessHoursSchedule,
   type CompiledFlowV1,
   type FlowEnvironment,
   type FlowEvent,
@@ -30,16 +29,15 @@ import {
   type FlowRunState,
   type FlowStepResult,
   type QueueStatusSnapshot,
-  type WeeklyWindow,
 } from '@d-contact/flow-engine';
 import {
   completeChatInFlow,
   isWebchatQueueStaffed,
+  loadFlowBusinessHours,
   routeChatFromFlow,
   WEBCHAT_MAX_WAITING,
   webchatQueueStatus,
 } from '@d-contact/router';
-import { closuresForEvaluation } from './business-hours-settings.js';
 import type { FlowEntryKind } from './flow-authoring.js';
 
 type Tx = Prisma.TransactionClient;
@@ -207,7 +205,7 @@ export class FlowChatHost {
     await this.deliver(tx, tenantId, run, { type: 'abandon' });
   }
 
-  /** Runs whose prompt timed out, oldest first. */
+  /** Chat runs whose prompt timed out, oldest first. */
   async due(
     tx: Tx,
     tenantId: string,
@@ -216,6 +214,7 @@ export class FlowChatHost {
     const rows = await tx.$queryRaw<{ id: string; interaction_id: string }[]>(Prisma.sql`
       SELECT id, interaction_id FROM flow_runs
       WHERE tenant_id = ${tenantId}::uuid AND wake_at IS NOT NULL
+        AND entry_kind <> 'VOICE_DESTINATION' -- calls belong to their telephony node
         AND wake_at <= ${this.deps.now().toISOString()}::timestamptz
       ORDER BY wake_at, id LIMIT ${limit}`);
     return rows.map((row) => ({ id: row.id, interactionId: row.interaction_id }));
@@ -260,27 +259,11 @@ export class FlowChatHost {
     compiled: CompiledFlowV1,
   ): Promise<FlowEnvironment> {
     const now = this.deps.now();
-    const businessHours: Record<string, BusinessHoursSchedule> = {};
-    const ids = compiled.references.businessHoursIds;
-    if (ids.length) {
-      // a schedule switched back to DRAFT is not read: the condition fails and the fallback runs
-      const rows = await tx.businessHours.findMany({
-        where: { tenantId, id: { in: [...ids] }, status: 'ACTIVE' },
-        select: {
-          id: true,
-          timezone: true,
-          weekly: true,
-          // #1214: the closures the schedule observes close it on top of the weekly windows
-          closureSet: { select: { closures: true } },
-        },
-      });
-      for (const row of rows)
-        businessHours[row.id.toLowerCase()] = {
-          timezone: row.timezone,
-          weekly: (Array.isArray(row.weekly) ? row.weekly : []) as unknown as WeeklyWindow[],
-          closures: closuresForEvaluation(row.closureSet?.closures ?? []),
-        };
-    }
+    const businessHours = await loadFlowBusinessHours(
+      tx,
+      tenantId,
+      compiled.references.businessHoursIds,
+    );
     const queueStatus: Record<string, QueueStatusSnapshot> = {};
     for (const node of Object.values(compiled.nodes)) {
       const config = record(node.config);
@@ -428,17 +411,7 @@ export class FlowChatHost {
     const terminal = isTerminal(state);
     const wakeAt = terminal ? null : nextWakeAt(state);
     // what the customer typed into a sensitive variable is not kept once the flow no longer needs it
-    if (terminal) {
-      const vars = { ...state.vars };
-      for (const declaration of Object.values(compiled.variables))
-        if (
-          declaration.sensitive &&
-          vars[declaration.key] !== null &&
-          vars[declaration.key] !== undefined
-        )
-          vars[declaration.key] = MASKED;
-      state = { ...state, vars };
-    }
+    if (terminal) state = { ...state, vars: maskSensitive(compiled, state) };
     await tx.$executeRaw(Prisma.sql`
       UPDATE flow_runs SET state = ${JSON.stringify(state)}::jsonb, status = ${state.status},
         outcome = ${state.outcome?.kind ?? null},
@@ -520,11 +493,11 @@ export async function releaseFlowRun(
   return routed;
 }
 
-/** Open runs whose work waits in a flow, oldest first (to release them when flows are off). */
+/** Open chat runs whose work waits in a flow, oldest first (to release them when flows are off). */
 export async function openFlowRuns(tx: Tx, tenantId: string, limit = 50): Promise<string[]> {
   const rows = await tx.$queryRaw<{ interaction_id: string }[]>(Prisma.sql`
     SELECT interaction_id FROM flow_runs
-    WHERE tenant_id = ${tenantId}::uuid AND ended_at IS NULL
+    WHERE tenant_id = ${tenantId}::uuid AND ended_at IS NULL AND entry_kind <> 'VOICE_DESTINATION'
     ORDER BY created_at, id LIMIT ${limit}`);
   return rows.map((row) => row.interaction_id);
 }

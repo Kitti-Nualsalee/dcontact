@@ -331,6 +331,8 @@ model VoiceDestination {
   entryMode   VoiceDestinationEntryMode @default(DIRECT_QUEUE) @map("entry_mode")
   queueId     String                    @map("queue_id") @db.Uuid
   ivrConfig   Json?                     @map("ivr_config")
+  /// #1248 the voice flow a call enters first; NULL = straight to the queue, which also takes calls of a failed flow
+  flowId      String?                   @map("flow_id") @db.Uuid
   isActive    Boolean                   @default(true) @map("is_active")
   createdAt   DateTime                  @default(now()) @map("created_at")
   updatedAt   DateTime                  @updatedAt @map("updated_at")
@@ -7313,6 +7315,10 @@ model VoiceManagedCall {
   /// #1061: INBOUND or CALLBACK (Agent leg first, then the customer's internal number)
   kind                String   @default("INBOUND")
   destination         String?
+  /// #1248: NULL = never in a flow, FLOW = the flow holds the answered call, QUEUED = handed to a queue
+  flowPhase           String?  @map("flow_phase")
+  /// #1248: files heard while waiting and when the wait ends
+  queueAudio          Json?    @map("queue_audio")
 
   @@id([tenantId, interactionId])
   @@unique([tenantId, telephonyNodeId, callUuid])

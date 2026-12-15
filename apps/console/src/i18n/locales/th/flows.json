@@ -50,7 +50,8 @@
   },
   "entryKind": {
     "WEBCHAT_WIDGET": "Web Chat",
-    "LINE_CHANNEL": "LINE"
+    "LINE_CHANNEL": "LINE",
+    "VOICE_DESTINATION": "เบอร์โทร"
   },
   "create": {
     "title": "สร้างผัง",

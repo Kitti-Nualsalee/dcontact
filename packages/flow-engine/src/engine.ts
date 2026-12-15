@@ -703,6 +703,17 @@ export function attachedData(
   return { variables, reportable };
 }
 
+/** The variables to keep once a run has ended: what the customer gave in confidence is no longer needed. */
+export function maskSensitive(
+  compiled: CompiledFlowV1,
+  run: Pick<FlowRunState, 'vars'>,
+): Record<string, FlowScalar> {
+  const vars: Record<string, FlowScalar> = { ...run.vars };
+  for (const { key, sensitive } of Object.values(compiled.variables))
+    if (sensitive && vars[key] !== null && vars[key] !== undefined) vars[key] = MASKED;
+  return vars;
+}
+
 /** When the host must deliver a `timer` event for this run, if any. */
 export function nextWakeAt(run: FlowRunState): Date | null {
   return run.wait?.kind === 'INPUT' || run.wait?.kind === 'PLAYBACK'
