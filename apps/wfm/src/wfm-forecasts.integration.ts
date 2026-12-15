@@ -242,6 +242,7 @@ test('forecast: built from history, staffed, edited, bulk edited, reset and arch
   });
   assert.equal(created.forecast.status, 'READY');
   assert.equal(created.forecast.historyDays, 2);
+  assert.equal(created.forecast.historyWeeksUsed, 2);
   // shrinkage from the group (no value in the profile body → profile default 30)
   assert.equal(created.forecast.shrinkagePct, 30);
   assert.equal(created.intervals.length, 7 * 96);

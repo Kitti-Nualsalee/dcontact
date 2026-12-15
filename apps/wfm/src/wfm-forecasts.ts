@@ -129,6 +129,7 @@ export interface ForecastView extends StaffingTargets {
   channels: WfmChannel[];
   historyWeeks: number;
   historyDays: number;
+  historyWeeksUsed: number;
   status: ForecastStatus;
   profileId: string | null;
   lastRunAt: string | null;
@@ -366,6 +367,8 @@ function forecastView(row: ForecastRow): ForecastView {
     channels: row.channels.filter(isWfmChannel),
     historyWeeks: row.historyWeeks,
     historyDays: row.historyDays,
+    // calculated before the column existed: the days are all there is until the next run
+    historyWeeksUsed: row.historyWeeksUsed ?? Math.floor(row.historyDays / 7),
     status: row.status as ForecastStatus,
     slTargetPct: row.slTargetPct,
     slThresholdSec: row.slThresholdSec,
@@ -1221,7 +1224,11 @@ export class WfmForecasting {
     await this.restaff(tx, row, slots);
     return tx.wfmForecast.update({
       where: { id: row.id },
-      data: { historyDays: model.historyDays, lastRunAt: this.now() },
+      data: {
+        historyDays: model.historyDays,
+        historyWeeksUsed: model.historyWeeksUsed,
+        lastRunAt: this.now(),
+      },
     });
   }
 

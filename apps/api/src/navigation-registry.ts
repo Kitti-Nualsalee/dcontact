@@ -166,7 +166,8 @@ export const QM_HUMAN_EVALUATION_APPS: readonly NavigationAppDefinition[] = Obje
 
 /**
  * #1073 WFM scheduling — in the menu only for deployments that set `WFM_SCHEDULING=on`
- * planning is for admins (docs/workforce-management.md §13); agents see their shifts in the Workspace
+ * schedules are for admins and planners (realm role `wfm_planner`), the setup for admins
+ * (docs/plans/workforce-management-full.md §3); agents see their shifts in the Workspace
  */
 export const WFM_SCHEDULING_APPS: readonly NavigationAppDefinition[] = Object.freeze([
   {
@@ -177,7 +178,7 @@ export const WFM_SCHEDULING_APPS: readonly NavigationAppDefinition[] = Object.fr
     labelKey: 'navigation.apps.wfmSchedules',
     hostApp: 'console',
     path: '/?view=wfm-schedules',
-    roles: ['admin'],
+    roles: ['admin', 'wfm_planner'],
   },
   // #1080 time off: the team's Supervisor or an Admin decides (the API checks the team on every request)
   {
