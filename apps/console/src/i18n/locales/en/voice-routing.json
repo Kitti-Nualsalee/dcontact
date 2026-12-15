@@ -125,7 +125,8 @@
   "tabs": {
     "label": "Queue settings",
     "general": "General",
-    "distribution": "Distribution"
+    "distribution": "Distribution",
+    "afterWork": "After work"
   },
   "distribution": {
     "title": "Distribution and waiting",
@@ -212,5 +213,50 @@
     "kept": "Someone changed this queue while you were typing. The fields below still hold what you typed; saving replaces the latest values.",
     "useSaved": "Use the latest values instead",
     "unchanged": "Nothing has changed yet"
+  },
+  "afterWork": {
+    "title": "After work",
+    "scope": "The time limit applies to calls that end after you save. The set and the note template apply at once. Create dispositions and sets on the Dispositions page.",
+    "outcome": "Disposition",
+    "time": "Time to record",
+    "note": "Summary note",
+    "none": "None",
+    "save": "Save after-work settings",
+    "saved": "Saved. The time limit applies to calls that end from now on",
+    "set": {
+      "label": "Disposition set",
+      "hint": "What Agents of this queue can choose",
+      "tenantDefault": "Default set ({{name}})"
+    },
+    "required": {
+      "label": "Agents must choose a disposition",
+      "yes": "Yes",
+      "no": "Optional",
+      "yesHint": "Work cannot be saved without a choice. The default is selected beforehand",
+      "noHint": "The default is used when the Agent chooses nothing",
+      "yesNoDefaultHint": "Work cannot be saved without a choice. No default is selected"
+    },
+    "default": {
+      "label": "Default disposition",
+      "choose": "Choose a default",
+      "required": "Choose a default from the set of this queue",
+      "hint": "Used when the Agent chooses nothing",
+      "limitHint": "Used when the time is up and the Agent chose nothing"
+    },
+    "limit": {
+      "label": "Time to record",
+      "toggle": "Close work when the time is up",
+      "hint": "Counted from the end of the call. What the Agent entered is saved, and the next call can come. Phone calls only",
+      "seconds": "Time to record (seconds)",
+      "range": "{{least}}–{{most}} seconds",
+      "value": "{{seconds}} seconds",
+      "off": "No limit"
+    },
+    "template": {
+      "label": "Note template",
+      "hint": "Text the note after a call starts with. Optional. {{count}} / {{most}} characters",
+      "tooLong": "Longer than {{most}} characters"
+    },
+    "loadFailed": "The after-work settings could not be loaded"
   }
 }

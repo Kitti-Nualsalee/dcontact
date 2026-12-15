@@ -3,7 +3,7 @@
  * outcome only (`LEGACY`), like Workspace. Until it is saved the server routes no new call to this Agent, so it
  * takes the whole screen.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import {
@@ -20,6 +20,14 @@ import { CallDetails } from './call-details';
 import { Button, Card, font, TOUCH, usePalette } from '../ui/kit';
 import { errorKey } from './work-card';
 
+/** how often a save at the end of the time limit is tried again */
+const RETRY_MS = 15_000;
+
+/** seconds left at which a screen reader hears the time */
+const SPOKEN = [60, 30, 10];
+
+const clock = (left: number) => `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+
 export function WrapupScreen(props: {
   caller: string | null;
   context?: CallContext;
@@ -28,7 +36,11 @@ export function WrapupScreen(props: {
   onSave(
     outcome: { disposition?: Disposition; dispositionId?: string },
     note: string,
+    /** AM2.2: the queue's time limit passed */
+    timedOut?: boolean,
   ): Promise<boolean>;
+  /** the screen went away with a note that was not saved */
+  onUnsaved?(note: string): void;
   /** AM3: the results of the queue; resolves null when the deployment has none, rejects when it cannot be read */
   loadChoices?(): Promise<DispositionChoices | null>;
   /** shown above save: a callback for this customer */
@@ -71,6 +83,10 @@ export function WrapupScreen(props: {
     setChoices('loading');
     return load();
   }, [props.error, load]);
+  useEffect(() => {
+    // an Admin changed the limit meanwhile: read what is left
+    return props.error === 'WRAPUP_LIMIT_NOT_REACHED' ? load() : undefined;
+  }, [props.error, load]);
   const choiceSet = typeof choices === 'object' ? choices : undefined;
   // only a missing endpoint means the two fixed outcomes; a failed read blocks saving until it loads
   const outcome =
@@ -82,13 +98,80 @@ export function WrapupScreen(props: {
           ? { disposition }
           : null;
   const shown = choiceSet ? effectiveChoice(choiceSet, dispositionId) : undefined;
-  const [note, setNote] = useState('');
+  // AM2.2: the queue's note template; as it came, it is not a note yet
+  const template = choiceSet?.noteTemplate;
+  const [typed, setNote] = useState<string>();
+  const note = typed ?? template ?? '';
+  const unfilled = template !== undefined && note.trim() === template;
   const [failed, setFailed] = useState(false);
   const peer = props.context?.peer;
   const who = peer ? [peer.name, peer.number].filter(Boolean).join(' · ') : props.caller;
   const withNote = props.policy === 'VOICE_NOTE_V1';
-  const valid = outcome !== null && (!withNote || wrapupNote(note) !== undefined);
+  const valid = outcome !== null && (!withNote || (wrapupNote(note) !== undefined && !unfilled));
   const count = Array.from(note.trim()).length;
+
+  const closesAt = choiceSet?.closesAt;
+  const [now, setNow] = useState(() => Date.now());
+  const left = closesAt === undefined ? undefined : Math.max(0, Math.ceil((closesAt - now) / 1000));
+  const timeUp = left === 0;
+  const mark = left === undefined ? undefined : SPOKEN.filter((seconds) => left <= seconds).at(-1);
+  useEffect(() => {
+    if (timeUp) AccessibilityInfo.announceForAccessibility(t('wrapup.timeUp'));
+    else if (mark)
+      AccessibilityInfo.announceForAccessibility(t('wrapup.timeSpoken', { count: mark }));
+  }, [timeUp, mark, t]);
+  useEffect(() => {
+    if (closesAt === undefined || timeUp) return;
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [closesAt, timeUp]);
+  // what the Agent wrote and nothing has saved yet
+  const written = withNote && !unfilled ? note.trim() : '';
+  const unsaved = useRef('');
+  useEffect(() => {
+    unsaved.current = written;
+  }, [written]);
+  const reportUnsaved = useRef(props.onUnsaved);
+  reportUnsaved.current = props.onUnsaved;
+  const shownRef = useRef(true);
+  const saving = useRef(false);
+  // closed elsewhere, for example by the server while the phone was locked: the text is not lost
+  const leave = () => {
+    if (unsaved.current) reportUnsaved.current?.(unsaved.current);
+  };
+  const leaveNow = useRef(leave);
+  leaveNow.current = leave;
+  const save = async (timedOut = false) => {
+    if (!outcome || props.pending || saving.current) return;
+    saving.current = true;
+    const saved = await props.onSave(
+      outcome,
+      // at the end of the time, as much as the server takes
+      timedOut ? Array.from(written).slice(0, NOTE_MAX).join('').trim() : note,
+      timedOut || undefined,
+    );
+    saving.current = false;
+    // a saved wrap-up takes this screen away before the answer gets here
+    if (saved) AccessibilityInfo.announceForAccessibility(t('wrapup.saved'));
+    else if (!shownRef.current) leaveNow.current();
+    if (shownRef.current) setFailed(!saved);
+  };
+  const saveNow = useRef(save);
+  saveNow.current = save;
+  useEffect(() => {
+    shownRef.current = true;
+    return () => {
+      shownRef.current = false;
+      if (!saving.current) leaveNow.current();
+    };
+  }, []);
+  useEffect(() => {
+    if (!timeUp) return;
+    // what is there is saved, and tried again while the server still waits for it
+    void saveNow.current(true);
+    const retry = setInterval(() => void saveNow.current(true), RETRY_MS);
+    return () => clearInterval(retry);
+  }, [timeUp]);
 
   return (
     <ScrollView
@@ -107,6 +190,22 @@ export function WrapupScreen(props: {
         </Text>
         {who ? <Text style={{ fontSize: font.md, color: c.muted }}>{who}</Text> : null}
         {props.context ? <CallDetails context={props.context} align="left" /> : null}
+        {left !== undefined ? (
+          <Text
+            style={{
+              fontSize: font.md,
+              fontWeight: '600',
+              fontVariant: ['tabular-nums'],
+              color: left <= 30 ? c.danger : c.muted,
+            }}
+          >
+            {timeUp
+              ? t(failed ? 'wrapup.timeUpFailed' : 'wrapup.timeUp')
+              : t('wrapup.timeLeft', {
+                  time: clock(left),
+                })}
+          </Text>
+        ) : null}
       </View>
 
       <Card>
@@ -253,6 +352,7 @@ export function WrapupScreen(props: {
           />
           <Text style={{ fontSize: font.sm, color: count > NOTE_MAX ? c.danger : c.muted }}>
             {t('wrapup.noteCount', { count: count.toLocaleString() })} · {t('wrapup.noteRule')}
+            {left === undefined ? '' : ` · ${clock(left)}`}
           </Text>
         </Card>
       ) : null}
@@ -273,21 +373,19 @@ export function WrapupScreen(props: {
         block
         disabled={!valid || props.pending}
         label={props.pending ? t('wrapup.saving') : t('wrapup.save')}
-        onPress={async () => {
-          if (!outcome) return;
-          const saved = await props.onSave(outcome, note);
-          setFailed(!saved);
-          // the screen goes away on success: say so for TalkBack
-          if (saved) AccessibilityInfo.announceForAccessibility(t('wrapup.saved'));
-        }}
+        onPress={() => void save()}
       />
       {!valid && !props.pending ? (
         <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>
-          {outcome === null ? t('wrapup.pickOutcome') : t('wrapup.noteRule')}
+          {outcome === null
+            ? t('wrapup.pickOutcome')
+            : unfilled
+              ? t('wrapup.templateUnfilled')
+              : t('wrapup.noteRule')}
         </Text>
       ) : null}
       <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>
-        {t('wrapup.notice')}
+        {t(closesAt === undefined ? 'wrapup.notice' : 'wrapup.noticeLimit')}
       </Text>
     </ScrollView>
   );

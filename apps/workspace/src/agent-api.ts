@@ -76,6 +76,10 @@ export interface DispositionChoices {
   required: boolean;
   defaultDispositionId: string | null;
   dispositions: DispositionChoice[];
+  /** AM2.2 the note the queue starts its Agents with */
+  noteTemplate?: string;
+  /** AM2.2 when the queue's time limit closes this call, on this computer's clock */
+  closesAt?: number;
 }
 
 export interface WrapupResultV1 {
@@ -87,6 +91,8 @@ export interface WrapupResultV1 {
   dispositionId?: string | null;
   dispositionCode?: string | null;
   dispositionName?: { th: string; en: string } | null;
+  /** AM2.2 the queue's time limit closed the call; the note may then be empty */
+  autoClosed?: true;
   note: string;
   recordedAt: string;
   legacy: false;
@@ -99,6 +105,8 @@ export interface WrapupIntentV1 {
   dispositionId?: string;
   note: string;
   commandId: string;
+  /** AM2.2 the time limit passed: what the Agent had is saved, also without a note */
+  timedOut?: true;
 }
 
 /** #956 open a case from the current work */
@@ -147,12 +155,19 @@ function parseDispositionChoices(body: unknown): DispositionChoices {
       outcomeKind: entry.outcomeKind as DispositionChoice['outcomeKind'],
     };
   });
+  const afterWork = record.afterWork as Record<string, unknown> | undefined;
   const defaultId =
     typeof record.defaultDispositionId === 'string' ? record.defaultDispositionId : null;
   return {
     required: record.required,
     defaultDispositionId: dispositions.some((item) => item.id === defaultId) ? defaultId : null,
     dispositions,
+    ...(typeof afterWork?.noteTemplate === 'string' && afterWork.noteTemplate
+      ? { noteTemplate: afterWork.noteTemplate }
+      : {}),
+    ...(typeof afterWork?.closesInSec === 'number'
+      ? { closesAt: Date.now() + afterWork.closesInSec * 1000 }
+      : {}),
   };
 }
 
@@ -396,6 +411,7 @@ export function createAgentWorkspaceApi(options: AgentWorkspaceApiOptions): Agen
                 : {}),
             note: input.note,
             commandId: input.commandId,
+            ...(input.timedOut ? { timedOut: true } : {}),
           }),
         },
       );

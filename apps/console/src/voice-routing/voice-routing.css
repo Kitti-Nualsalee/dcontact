@@ -67,7 +67,7 @@
   inline-size: min(100%, 36rem);
 }
 
-.vr-save > :first-child {
+.vr-save > :first-child:not(button) {
   inline-size: 100%;
 }
 
@@ -127,4 +127,20 @@
   outline: none;
   box-shadow: var(--dc-focus-ring);
   border-radius: var(--dc-radius-sm);
+}
+
+.vr-switch {
+  display: grid;
+  align-content: start;
+  gap: var(--dc-space-2);
+}
+
+.vr-readings {
+  display: grid;
+  gap: var(--dc-space-5);
+}
+
+.vr-readings dd {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }

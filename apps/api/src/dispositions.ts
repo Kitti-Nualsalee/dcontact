@@ -33,6 +33,10 @@ export const DISPOSITION_LIMITS = Object.freeze({
   itemsPerSet: 50,
 });
 
+/** AM2.2: how long an Agent may take to record a call, and the note they start from */
+export const WRAPUP_LIMIT_SEC = Object.freeze({ least: 15, most: 1800 });
+export const NOTE_TEMPLATE_MAX = 1000;
+
 const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -65,6 +69,9 @@ export interface QueueBindingView {
   setId: string | null;
   required: boolean;
   defaultDispositionId: string | null;
+  /** AM2.2: a call is closed this long after it ended; `null` = no limit */
+  wrapupLimitSec: number | null;
+  noteTemplate: string | null;
   /** `null` until the first save */
   updatedAt: string | null;
 }
@@ -81,6 +88,13 @@ export interface AgentDispositionChoices {
   required: boolean;
   defaultDispositionId: string | null;
   dispositions: AgentDispositionOption[];
+}
+
+/** AM2.2: what the queue asks of the Agent besides the choice */
+export interface AgentAfterWork {
+  noteTemplate: string | null;
+  /** seconds until the limit of the queue closes this call, never below 0; `null` = no limit */
+  closesInSec: number | null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -129,6 +143,34 @@ function timestamp(value: unknown, field: string): Date {
 function bool(value: unknown, field: string): boolean {
   if (typeof value !== 'boolean') throw invalid(field);
   return value;
+}
+
+/** AM2.2: seconds, `null` for no limit, `undefined` when the client did not send it */
+function wrapupLimit(value: unknown): number | null | undefined {
+  if (value === undefined || value === null) return value;
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < WRAPUP_LIMIT_SEC.least ||
+    value > WRAPUP_LIMIT_SEC.most
+  )
+    throw invalid('wrapupLimitSec');
+  return value;
+}
+
+/** AM2.2: may hold several lines; an empty one is no template */
+function noteTemplate(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return value;
+  if (typeof value !== 'string') throw invalid('noteTemplate');
+  const template = value.replace(/\r\n/g, '\n').trim();
+  if (
+    [...template].length > NOTE_TEMPLATE_MAX ||
+    /[\u0000-\u0009\u000b-\u001f]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(
+      template,
+    )
+  )
+    throw invalid('noteTemplate');
+  return template || null;
 }
 
 function idList(value: unknown, field: string): string[] {
@@ -268,6 +310,8 @@ async function readAll(tx: Tx, tenantId: string, canEdit: boolean) {
       setId: binding?.setId ?? null,
       required: binding?.required ?? true,
       defaultDispositionId: binding?.defaultDispositionId ?? null,
+      wrapupLimitSec: binding?.wrapupLimitSec ?? null,
+      noteTemplate: binding?.noteTemplate ?? null,
       updatedAt: binding?.updatedAt.toISOString() ?? null,
     };
   });
@@ -674,6 +718,8 @@ export async function saveQueueDispositions(
     'setId',
     'required',
     'defaultDispositionId',
+    'wrapupLimitSec',
+    'noteTemplate',
   ]);
   const expected =
     input.expectedUpdatedAt === null
@@ -686,6 +732,9 @@ export async function saveQueueDispositions(
       ? null
       : dispositionUuid(input.defaultDispositionId, 'defaultDispositionId');
   if (!required && !defaultDispositionId) throw invalid('defaultDispositionId');
+  // a client from before AM2.2 sends neither: what is stored stays
+  const sentLimit = wrapupLimit(input.wrapupLimitSec);
+  const sentTemplate = noteTemplate(input.noteTemplate);
   return write(database, actor, async (tx) => {
     const queue = await tx.queue.findFirst({
       where: { tenantId: actor.tenantId, id: queueId },
@@ -716,7 +765,18 @@ export async function saveQueueDispositions(
       });
       if (!offered || !inSet) throw invalid('defaultDispositionId');
     }
-    const data = { setId, required, defaultDispositionId, updatedAt: new Date() };
+    const wrapupLimitSec = sentLimit === undefined ? (current?.wrapupLimitSec ?? null) : sentLimit;
+    const template = sentTemplate === undefined ? (current?.noteTemplate ?? null) : sentTemplate;
+    // work the limit closes is recorded with the default when the Agent chose nothing
+    if (wrapupLimitSec !== null && !defaultDispositionId) throw invalid('defaultDispositionId');
+    const data = {
+      setId,
+      required,
+      defaultDispositionId,
+      wrapupLimitSec,
+      noteTemplate: template,
+      updatedAt: new Date(),
+    };
     const saved = current
       ? await tx.queueDispositionSettings.update({ where: { queueId }, data })
       : await tx.queueDispositionSettings.create({
@@ -727,12 +787,16 @@ export async function saveQueueDispositions(
           setId: current.setId,
           required: current.required,
           defaultDispositionId: current.defaultDispositionId,
+          wrapupLimitSec: current.wrapupLimitSec,
+          noteTemplate: current.noteTemplate,
         }
       : null;
     await audit(tx, actor, correlationId, 'QUEUE_BINDING_SAVED', queueId, before, {
       setId,
       required,
       defaultDispositionId,
+      wrapupLimitSec,
+      noteTemplate: template,
     });
     return {
       queueId,
@@ -740,6 +804,8 @@ export async function saveQueueDispositions(
       setId: saved.setId,
       required: saved.required,
       defaultDispositionId: saved.defaultDispositionId,
+      wrapupLimitSec: saved.wrapupLimitSec,
+      noteTemplate: saved.noteTemplate,
       updatedAt: saved.updatedAt.toISOString(),
     };
   });
@@ -810,20 +876,57 @@ export async function dispositionChoices(
   };
 }
 
+/**
+ * AM2.2: when the limit of its queue closes this call; `null` = never. Calls that ended before an Admin
+ * last saved the queue keep no limit: the Agent recording one was not told about it.
+ */
+export async function wrapupClosesAt(
+  tx: Tx,
+  tenantId: string,
+  interaction: { channel: string; queueId: string | null; endedAt: Date | null },
+): Promise<Date | null> {
+  if (interaction.channel !== 'VOICE' || !interaction.queueId || !interaction.endedAt) return null;
+  const settings = await tx.queueDispositionSettings.findFirst({
+    where: { tenantId, queueId: interaction.queueId },
+    select: { wrapupLimitSec: true, updatedAt: true },
+  });
+  return settings?.wrapupLimitSec && interaction.endedAt >= settings.updatedAt
+    ? new Date(interaction.endedAt.getTime() + settings.wrapupLimitSec * 1000)
+    : null;
+}
+
 export async function readAgentDispositionChoices(
   database: PrismaClient,
   actor: DispositionActor,
   interactionValue: string,
-): Promise<AgentDispositionChoices> {
+): Promise<AgentDispositionChoices & { afterWork: AgentAfterWork }> {
   const interactionId = dispositionUuid(interactionValue, 'interactionId');
   return withTenantDatabaseTransaction(database, actor.tenantId, async (tx) => {
     if (!(await findActiveAgent(tx, actor)))
       throw new ForbiddenException({ code: 'AGENT_REQUIRED' });
     const interaction = await tx.interaction.findFirst({
       where: { id: interactionId, tenantId: actor.tenantId, agentId: actor.userId },
-      select: { queueId: true },
+      select: { queueId: true, state: true, channel: true, endedAt: true },
     });
     if (!interaction) throw new NotFoundException({ code: 'INTERACTION_NOT_FOUND' });
-    return dispositionChoices(tx, actor.tenantId, interaction.queueId);
+    const choices = await dispositionChoices(tx, actor.tenantId, interaction.queueId);
+    const settings = interaction.queueId
+      ? await tx.queueDispositionSettings.findFirst({
+          where: { tenantId: actor.tenantId, queueId: interaction.queueId },
+          select: { noteTemplate: true },
+        })
+      : null;
+    const closesAt =
+      interaction.state === 'WRAPUP' ? await wrapupClosesAt(tx, actor.tenantId, interaction) : null;
+    return {
+      ...choices,
+      afterWork: {
+        noteTemplate: settings?.noteTemplate ?? null,
+        // seconds left, not a time: the clock of the Agent's computer may be wrong
+        closesInSec: closesAt
+          ? Math.max(0, Math.ceil((closesAt.getTime() - Date.now()) / 1000))
+          : null,
+      },
+    };
   });
 }
