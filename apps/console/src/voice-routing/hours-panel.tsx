@@ -12,6 +12,7 @@ import {
   useQueueCommand,
   type QueuePanelProps,
 } from './queue-command.js';
+import { useFocusAfterRender } from './use-focus-after-render.js';
 
 const ALWAYS = '__always__';
 /** a longer name may be cut off in the closed select, so it is also written out */
@@ -54,6 +55,7 @@ export function HoursPanel({
   const [draft, setDraft] = useState(hours);
   const [reason, setReason] = useState('');
   const [attempted, setAttempted] = useState(false);
+  const focusLater = useFocusAfterRender();
   const [kept, setKept] = useState(false);
   const form = useRef<HTMLElement>(null);
   const command = useQueueCommand({
@@ -110,10 +112,8 @@ export function HoursPanel({
   function save() {
     setAttempted(true);
     if (inactive || queueMissing || !reasonIsValid(reason)) {
-      window.requestAnimationFrame(() =>
-        form.current
-          ?.querySelector<HTMLElement>('[data-invalid] input, [data-invalid] button')
-          ?.focus(),
+      focusLater(() =>
+        form.current?.querySelector<HTMLElement>('[data-invalid] input, [data-invalid] button'),
       );
       return;
     }

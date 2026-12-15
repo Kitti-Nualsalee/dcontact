@@ -428,7 +428,10 @@ export async function mutateConfiguration(
             configRevision: { increment: 1 },
           },
         });
-      if (command.distribution) await writePolicy(tx, identity.tenantId, id, command.distribution);
+      if (command.distribution)
+        await writePolicy(tx, identity.tenantId, id, command.distribution, (field) =>
+          voiceFail('VALIDATION_FAILED', 400, { field }),
+        );
       if (command.hours) await writeQueueHours(tx, identity.tenantId, id, command.hours);
       if (kind === 'agent-skills')
         await tx.user.update({ where: { id }, data: { configRevision: { increment: 1 } } });

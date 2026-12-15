@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { th } from './support/catalog';
 import { homeNavigation } from './support/home-navigation.js';
 
@@ -42,6 +42,8 @@ async function harness(
     legacyAgentSkill?: boolean;
     busy?: boolean;
     noBackup?: boolean;
+    /** an API that can relax the required skills */
+    relax?: boolean;
     /** someone else saved the queue first */
     taken?: boolean;
     takenHours?: typeof always;
@@ -72,7 +74,9 @@ async function harness(
     recordingPauseEnabled: false,
     transcription: (options.transcription ?? { mode: 'OFF', language: 'th-TH' }) as
       { mode: string; language: string } | undefined,
-    distribution,
+    distribution: options.relax
+      ? { ...distribution, skillRelaxAfterSec: 0, skillRelaxBy: 1 }
+      : distribution,
     hours: always as typeof always | undefined,
   };
   const backup = {
@@ -680,6 +684,41 @@ test('AM2.1 an Admin sets how a queue offers calls and what follows the wait', a
   expect(data.writes[1]).toMatchObject({ expectedRevision: 5 });
 });
 
+test('AM2.6 an Admin relaxes the required skills after a wait; an older API has no such fields', async ({
+  page,
+}) => {
+  const data = await harness(page, { ready: true, relax: true });
+  const panel = await openDistribution(page);
+  const after = panel.getByLabel('Accept lower levels after waiting (seconds)');
+  const by = panel.getByLabel('How many levels lower');
+  await expect(after).toHaveValue('0');
+  await expect(by).toBeDisabled();
+  await after.fill('60');
+  await by.fill('2');
+  await panel.getByLabel('Reason (1–500 characters)').fill('Shorter waits');
+  await panel.getByRole('button', { name: 'Save distribution', exact: true }).click();
+  await expect(panel.getByText('Must be less than the longest wait', { exact: false })).toHaveCount(
+    2,
+  );
+  expect(data.writes).toEqual([]);
+  await after.fill('30');
+  await panel.getByRole('button', { name: 'Save distribution', exact: true }).click();
+  await expect(page.getByText('Distribution saved.', { exact: false })).toBeVisible();
+  expect(data.writes[0]).toMatchObject({
+    distribution: { ...distribution, skillRelaxAfterSec: 30, skillRelaxBy: 2 },
+  });
+
+  await page.unrouteAll();
+  const older = await harness(page, { ready: true });
+  await openDistribution(page);
+  await expect(after).toHaveCount(0);
+  await panel.getByLabel('Queue priority').fill('5');
+  await panel.getByLabel('Reason (1–500 characters)').fill('Urgent queue');
+  await panel.getByRole('button', { name: 'Save distribution', exact: true }).click();
+  await expect(page.getByText('Distribution saved.', { exact: false })).toBeVisible();
+  expect(older.writes[0]!.distribution).toEqual({ ...distribution, priority: 5 });
+});
+
 test('AM2.1 a save with an unknown outcome is checked, also after a reload', async ({ page }) => {
   const data = await harness(page, { ready: true, lost: true });
   const panel = await openDistribution(page);
@@ -1209,4 +1248,301 @@ test('AM2.4 a queue that transcribes while the service is off warns, also a Supe
   options.readOnly = true;
   await openRecording(page);
   await expect(panel.getByText(/may not be transcribed/)).toBeVisible();
+});
+
+// ---------------------------------------------------------------------------------------------
+// AM2.6 copying a queue
+
+const copyId = '7a33ac96-d87d-4ca4-ab75-f27e40e943c1';
+
+/** Answers for the copy of the queue of `harness`; `fail` refuses or loses one command, once */
+async function copyServer(
+  page: Page,
+  fail: { path?: string; lost?: boolean; code?: string; status?: number } = {},
+) {
+  const copy: Record<string, unknown> = {
+    id: copyId,
+    teamId,
+    legacy: false,
+    voiceConfigVersion: 1,
+    configRevision: 1,
+    isActive: false,
+    recordingEnabled: false,
+    recordingPauseEnabled: false,
+    transcription: { mode: 'OFF', language: 'th-TH' },
+    distribution,
+    hours: always,
+  };
+  const sent: { path: string; body: Record<string, unknown> }[] = [];
+  const committed = new Map<unknown, unknown>();
+  let failed = false;
+  const answer = async (
+    route: Parameters<Parameters<Page['route']>[1]>[0],
+    path: string,
+    apply: (body: Record<string, unknown>) => unknown,
+  ) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    sent.push({ path, body });
+    if (committed.has(body.commandId))
+      return route.fulfill({ json: committed.get(body.commandId) });
+    const failing = fail.path === path && !failed;
+    if (failing) failed = true;
+    if (failing && fail.code)
+      return route.fulfill({ status: fail.status ?? 409, json: { code: fail.code } });
+    const result = apply(body);
+    committed.set(body.commandId, result);
+    return failing && fail.lost ? route.abort('failed') : route.fulfill({ json: result });
+  };
+  await page.route('**/api/v1/tenant-voice/queues', (route) =>
+    route.request().method() === 'POST'
+      ? answer(route, 'create', (body) => ({
+          ...Object.assign(copy, { name: body.name, teamId: body.teamId }),
+        }))
+      : route.fallback(),
+  );
+  await page.route(`**/api/v1/tenant-voice/queues/${copyId}`, (route) =>
+    route.request().method() === 'PATCH'
+      ? answer(
+          route,
+          'settings',
+          ({ commandId: _, expectedRevision, reason, reasonCode, ...values }) => ({
+            ...Object.assign(copy, values, {
+              configRevision: Number(expectedRevision) + 1,
+              ...(reason && reasonCode ? {} : { configRevision: -1 }),
+            }),
+          }),
+        )
+      : route.fulfill({ json: copy }),
+  );
+  await page.route(`**/api/v1/tenant-voice/queues/${copyId}/required-skills`, (route) =>
+    route.request().method() === 'PUT'
+      ? answer(route, 'skills', (body) => {
+          copy.configRevision = Number(copy.configRevision) + 1;
+          return { configRevision: copy.configRevision, items: body.items };
+        })
+      : route.fulfill({ json: { configRevision: copy.configRevision, items: [] } }),
+  );
+  return sent;
+}
+async function openCopy(page: Page) {
+  await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
+  // the button moves down while what stands above it loads, and a click on a moving button is lost
+  await expect(page.getByText('No eligible available Agent.', { exact: false })).toBeVisible();
+  await expect(
+    page.getByText('Latest terminal reason from server', { exact: false }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Copy this queue', exact: true }).click();
+  const form = page.getByRole('region', { name: 'Copy the queue' });
+  await expect(form.getByRole('heading')).toBeFocused();
+  return form;
+}
+
+const startCopy = (form: Locator) =>
+  form.getByRole('button', { name: 'Create the copy', exact: true }).click();
+const goOn = (form: Locator) => form.getByRole('button', { name: 'Continue', exact: true }).click();
+const copied = (page: Page) => page.getByRole('status').filter({ hasText: 'Copied to queue' });
+
+test('AM2.6 an Admin copies a queue with its settings and skills', async ({ page }) => {
+  await harness(page, { ready: true, transcription: { mode: 'AUTOMATIC', language: 'en-US' } });
+  const sent = await copyServer(page);
+  // typed in a tab but never saved
+  const distributionTab = await openDistribution(page);
+  await distributionTab.getByLabel('Queue priority').fill('7');
+  await page.getByRole('button', { name: 'Copy this queue', exact: true }).click();
+  const form = page.getByRole('region', { name: 'Copy the queue' });
+  const name = form.getByLabel('Name of the new queue');
+  await expect(name).toHaveValue('Voice queue (copy)');
+  // this system has no transcription service: said before the copy is made
+  await expect(form.getByText(/Transcription is off in the new queue/)).toBeVisible();
+  const axe = await new AxeBuilder({ page }).include('.vr-copy').analyze();
+  expect(axe.violations.map((violation) => violation.id)).toEqual([]);
+  await name.fill(' ');
+  await startCopy(form);
+  await expect(form.getByText('Enter a name of 1–120 characters')).toBeVisible();
+  await expect(name).toBeFocused();
+  expect(sent).toEqual([]);
+  await name.fill('Branch two');
+  await startCopy(form);
+  const done = copied(page);
+  await expect(done).toBeFocused();
+  await expect(done).toContainText('Branch two');
+  await expect(done).toContainText('Transcription is off in the new queue');
+  expect(sent.map(({ path }) => path)).toEqual(['create', 'settings', 'skills']);
+  expect(sent[1]!.body).toMatchObject({
+    expectedRevision: 1,
+    reason: 'Copied from queue Voice queue',
+    recordingEnabled: true,
+    recordingPauseEnabled: false,
+    transcription: { mode: 'OFF', language: 'en-US' },
+    distribution,
+    hours: always,
+  });
+  expect(sent[1]!.body).not.toHaveProperty('isActive');
+  expect(sent[2]!.body).toMatchObject({ expectedRevision: 2, items: [{ skillId, minLevel: 2 }] });
+  // the page is still the one of the original, with what was typed
+  await expect(distributionTab.getByLabel('Queue priority')).toHaveValue('7');
+  await done.getByRole('button', { name: 'Open the new queue', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Branch two' })).toBeFocused();
+  expect(page.url()).toContain(copyId);
+  await expect(page.getByText(/This queue is a copy that is not finished/)).toHaveCount(0);
+});
+
+test('AM2.6 a copy that stops half way continues without doing a part twice', async ({ page }) => {
+  for (const [fail, says] of [
+    [{ path: 'settings', lost: true }, 'Check the connection'],
+    [{ path: 'settings', code: 'CONFIG_BUSY' }, 'when the call ends'],
+    [{ path: 'settings', code: 'UNAUTHORIZED', status: 401 }, 'Your session ended'],
+    [{ path: 'create', lost: true }, 'We are not sure whether the new queue was created'],
+  ] as const) {
+    await page.unrouteAll();
+    await harness(page, { ready: true });
+    const sent = await copyServer(page, fail);
+    const form = await openCopy(page);
+    await startCopy(form);
+    const alert = form.getByRole('alert');
+    await expect(alert).toBeFocused();
+    await expect(alert).toContainText(says);
+    await expect(form.getByLabel('Name of the new queue')).toBeDisabled();
+    if (fail.path === 'settings') await expect(alert).toContainText('not everything is copied yet');
+    await goOn(form);
+    await expect(copied(page)).toBeFocused();
+    const tries = sent.filter(({ path }) => path === fail.path).map(({ body }) => body.commandId);
+    expect(tries).toHaveLength(2);
+    // a lost answer is asked for again; a refused command is a new one
+    expect(new Set(tries).size).toBe('lost' in fail ? 1 : 2);
+    expect(sent.filter(({ path }) => path === 'create').length).toBe(
+      fail.path === 'create' ? 2 : 1,
+    );
+  }
+});
+
+test('AM2.6 a copy that was left half made says so on its page and can be finished there', async ({
+  page,
+}) => {
+  await harness(page, { ready: true });
+  const sent = await copyServer(page, { path: 'skills', code: 'CONFIG_BUSY' });
+  const form = await openCopy(page);
+  await startCopy(form);
+  await expect(form.getByRole('alert')).toContainText('required skills were not copied');
+  await form.getByRole('button', { name: 'Open the new queue', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Voice queue (copy)' })).toBeFocused();
+  const notice = page.getByText(/This queue is a copy that is not finished/);
+  await expect(notice).toContainText('Still missing: required skills, after work');
+  await page.reload();
+  await expect(notice).toBeVisible();
+  await page.getByRole('button', { name: 'Copy the rest', exact: true }).click();
+  const rest = page.getByRole('region', { name: 'Copy the rest' });
+  await expect(rest.getByRole('heading')).toBeFocused();
+  await goOn(rest);
+  await expect(copied(page)).toBeFocused();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Copy this queue', exact: true })).toBeFocused();
+  await expect(notice).toHaveCount(0);
+  expect(sent.map(({ path }) => path)).toEqual(['create', 'settings', 'skills', 'skills']);
+
+  // the Admin may also set the rest without the copy
+  await page.unrouteAll();
+  await harness(page, { ready: true });
+  await copyServer(page, { path: 'settings', code: 'VALIDATION_FAILED', status: 400 });
+  const again = await openCopy(page);
+  await startCopy(again);
+  await expect(again.getByRole('alert')).toContainText('set this part yourself');
+  await again.getByRole('button', { name: 'Open the new queue', exact: true }).click();
+  await page.getByRole('button', { name: 'Set the rest myself', exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Voice queue (copy)' })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test('AM2.6 the after-work settings are copied; a default that is switched off is left out', async ({
+  page,
+}) => {
+  for (const enabled of [true, false]) {
+    await page.unrouteAll();
+    await harness(page, { ready: true });
+    await copyServer(page);
+    const saved: unknown[] = [];
+    const entry = {
+      queueId,
+      queueName: 'Voice queue',
+      setId: null,
+      required: true,
+      defaultDispositionId: assistedId,
+      wrapupLimitSec: 90,
+      noteTemplate: 'Reason:',
+      updatedAt: '2026-12-15T01:00:00.000Z',
+    };
+    const target = {
+      ...entry,
+      queueId: copyId,
+      defaultDispositionId: null,
+      wrapupLimitSec: null,
+      noteTemplate: null,
+      updatedAt: null,
+    };
+    await page.route('**/api/v1/dispositions**', (route) => {
+      if (route.request().method() !== 'GET') {
+        expect(route.request().url()).toContain(copyId);
+        saved.push(route.request().postDataJSON());
+        return route.fulfill({ json: { ...target, updatedAt: '2026-12-16T01:00:00.000Z' } });
+      }
+      return route.fulfill({
+        json: {
+          canEdit: true,
+          limits: { dispositions: 200, sets: 50, itemsPerSet: 50 },
+          dispositions: [
+            {
+              id: assistedId,
+              code: 'ASSISTED',
+              nameTh: 'Assisted',
+              nameEn: 'Assisted',
+              category: null,
+              outcomeKind: 'ASSISTED',
+              enabled,
+              updatedAt: '2026-12-15T00:00:00.000Z',
+            },
+          ],
+          sets: [],
+          queues: [entry, target],
+        },
+      });
+    });
+    const form = await openCopy(page);
+    await startCopy(form);
+    await expect(copied(page)).toBeFocused();
+    expect(saved).toEqual([
+      expect.objectContaining({
+        expectedUpdatedAt: null,
+        required: true,
+        defaultDispositionId: enabled ? assistedId : null,
+        wrapupLimitSec: enabled ? 90 : null,
+        noteTemplate: 'Reason:',
+      }),
+    ]);
+    await expect(page.getByText(/default disposition and the after-work/)).toHaveCount(
+      enabled ? 0 : 1,
+    );
+  }
+});
+
+test('AM2.6 a name that is taken can be changed; a Supervisor cannot copy', async ({ page }) => {
+  await harness(page, { ready: true });
+  const sent = await copyServer(page, { path: 'create', code: 'IDENTITY_CONFLICT' });
+  const form = await openCopy(page);
+  const name = form.getByLabel('Name of the new queue');
+  await startCopy(form);
+  await expect(form.getByText('A queue with this name exists. Use another name.')).toBeVisible();
+  await expect(name).toBeFocused();
+  await name.fill('Another name');
+  await expect(form.getByText('A queue with this name exists. Use another name.')).toHaveCount(0);
+  await startCopy(form);
+  await expect(copied(page)).toContainText('Another name');
+  expect(sent.filter(({ path }) => path === 'create')[1]!.body.name).toBe('Another name');
+
+  await page.unrouteAll();
+  await harness(page, { ready: true, readOnly: true });
+  await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
+  await expect(page.getByRole('heading', { name: 'Voice queue', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy this queue' })).toHaveCount(0);
 });

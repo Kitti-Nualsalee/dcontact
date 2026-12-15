@@ -1066,3 +1066,93 @@ test('AM2.4 a queue that transcribes takes calls, and the end of a call asks for
   });
   assert.deepEqual(ended.payload, { agentId: offer.agentId, transcription: 'AUTOMATIC' });
 });
+
+test('AM2.6 a queue accepts a lower skill level after the wait it sets, but never no skill', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  const { owner, tenantId, runtime, event, queueId } = context;
+  const agent = await owner.user.findFirstOrThrow({ where: { tenantId, role: 'AGENT' } });
+  const { skillId } = await owner.queueSkill.findFirstOrThrow({ where: { tenantId, queueId } });
+  await owner.queueSkill.updateMany({ where: { tenantId, queueId }, data: { minLevel: 4 } });
+  const level = (value: number) =>
+    owner.agentSkill.updateMany({
+      where: { tenantId, userId: agent.id, skillId },
+      data: { level: value },
+    });
+  const relax = (after: number, by: number) =>
+    owner.$executeRaw`UPDATE voice_managed_queue_policies SET skill_relax_after_sec=${after},skill_relax_by=${by}
+      WHERE tenant_id=${tenantId}::uuid AND queue_id=${queueId}::uuid`;
+  const offered = async () => (await waitOf(context, event.callUuid)).offerSec !== null;
+  await level(2);
+  await handleAndFlush(runtime, event);
+  await age(context, event.callUuid, 25);
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  assert.equal(await offered(), false, 'a queue that never relaxes');
+  await relax(30, 2);
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  assert.equal(await offered(), false, 'too early');
+  await relax(20, 1);
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  assert.equal(await offered(), false, 'level 3 is still needed');
+  // relaxed below level 1, level 1 is still needed: an Agent without the skill gets nothing
+  await relax(20, 4);
+  const { level: kept } = await owner.agentSkill.findFirstOrThrow({
+    where: { tenantId, userId: agent.id, skillId },
+  });
+  await owner.agentSkill.deleteMany({ where: { tenantId, userId: agent.id, skillId } });
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  assert.equal(await offered(), false, 'no skill');
+  await owner.agentSkill.create({ data: { tenantId, userId: agent.id, skillId, level: kept } });
+  await relax(20, 2);
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  assert.equal(await offered(), true);
+  const assigned = await owner.interactionEvent.findFirstOrThrow({
+    where: { tenantId, type: 'interaction.assigned' },
+  });
+  assert.equal((assigned.payload as { skillsRelaxedBy?: number }).skillsRelaxedBy, 2);
+});
+
+test('AM2.6 an Agent with every required level still comes before one who is only good enough after the wait', async (testContext) => {
+  const context = await fixture(0, 2);
+  testContext.after(context.close);
+  const { owner, tenantId, runtime, event, queueId, commands } = context;
+  const [first, second] = await owner.user.findMany({
+    where: { tenantId, role: 'AGENT' },
+    orderBy: { extension: 'asc' },
+  });
+  await handleAndFlush(runtime, event);
+  // by the order of the queue alone this Agent is asked first
+  const usual = commands.find((command) => command.type === 'offer.create')!.agentId;
+  await handleAndFlush(runtime, { ...event, type: 'call.hangup' });
+  const qualified = usual === first!.id ? second! : first!;
+  await owner.queueSkill.updateMany({ where: { tenantId, queueId }, data: { minLevel: 4 } });
+  await owner.agentSkill.updateMany({ where: { tenantId }, data: { level: 2 } });
+  await owner.agentSkill.updateMany({
+    where: { tenantId, userId: qualified.id },
+    data: { level: 5 },
+  });
+  await owner.$executeRaw`UPDATE voice_managed_queue_policies SET skill_relax_after_sec=20,skill_relax_by=2
+    WHERE tenant_id=${tenantId}::uuid AND queue_id=${queueId}::uuid`;
+  const enter = async (state: 'BREAK' | 'AVAILABLE') => {
+    for (const agent of [first!, second!])
+      await owner.agentStateLog.create({ data: { tenantId, userId: agent.id, state } });
+  };
+  await enter('BREAK');
+  const next = { ...event, callUuid: randomUUID() };
+  await handleAndFlush(runtime, next);
+  await age(context, next.callUuid, 25);
+  // the one with the lower level has been Ready for longer
+  await owner.agentStateLog.create({ data: { tenantId, userId: usual!, state: 'AVAILABLE' } });
+  await owner.agentStateLog.create({
+    data: { tenantId, userId: qualified.id, state: 'AVAILABLE' },
+  });
+  commands.length = 0;
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  assert.equal(commands.find((command) => command.type === 'offer.create')!.agentId, qualified.id);
+  const assigned = await owner.interactionEvent.findFirstOrThrow({
+    where: { tenantId, type: 'interaction.assigned' },
+    orderBy: { createdAt: 'desc' },
+  });
+  // the wait did not matter for this Agent
+  assert.equal('skillsRelaxedBy' in (assigned.payload as object), false);
+});

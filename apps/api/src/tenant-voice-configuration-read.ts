@@ -308,24 +308,32 @@ export function configurationEligibility(
     const skills = await tx.$queryRaw<
       { userId: string; skillId: string; level: number }[]
     >`SELECT a.user_id AS "userId",a.skill_id AS "skillId",a.level FROM agent_skills a JOIN users u ON u.tenant_id=a.tenant_id AND u.id=a.user_id WHERE a.tenant_id=${identity.tenantId}::uuid AND u.team_id=${queue.teamId}::uuid`;
+    // AM2.6: after this wait the router takes a lower level of the required skills
+    const distribution = (await readDistributions(tx, identity.tenantId, [id])).get(id);
+    const relaxAfterSec = distribution?.skillRelaxAfterSec ?? 0;
+    const reaches = (userId: string, lowerBy: number) =>
+      requirements.every((required) =>
+        skills.some(
+          (skill) =>
+            skill.userId === userId &&
+            skill.skillId === required.skillId &&
+            skill.level >= Math.max(1, required.minLevel - lowerBy),
+        ),
+      );
     const candidates = agents.map((agent) => {
       const reasons: string[] = [];
       if (!agent.isActive || (agent.account !== null && agent.account !== 'ACTIVE'))
         reasons.push('INACTIVE_AGENT');
       if (!agent.extension) reasons.push('EXTENSION_REQUIRED');
       if (!requirements.length) reasons.push('NO_REQUIRED_SKILLS');
-      if (
-        requirements.some(
-          (required) =>
-            !skills.some(
-              (skill) =>
-                skill.userId === agent.userId &&
-                skill.skillId === required.skillId &&
-                skill.level >= required.minLevel,
-            ),
-        )
-      )
-        reasons.push('SKILL_LEVEL_INSUFFICIENT');
+      const eligibleAfterSec =
+        !reasons.length &&
+        relaxAfterSec > 0 &&
+        !reaches(agent.userId, 0) &&
+        reaches(agent.userId, distribution?.skillRelaxBy ?? 0)
+          ? relaxAfterSec
+          : undefined;
+      if (!reaches(agent.userId, 0)) reasons.push('SKILL_LEVEL_INSUFFICIENT');
       const eligible = reasons.length === 0;
       if (agent.state !== 'AVAILABLE') reasons.push('NOT_AVAILABLE');
       return {
@@ -333,6 +341,7 @@ export function configurationEligibility(
         displayName: agent.displayName,
         eligible,
         available: eligible && agent.state === 'AVAILABLE',
+        ...(eligibleAfterSec === undefined ? {} : { eligibleAfterSec }),
         reasons,
       };
     });

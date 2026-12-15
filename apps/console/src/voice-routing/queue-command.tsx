@@ -3,6 +3,7 @@ import { useTranslation } from '@d-contact/i18n/react';
 import { Button, TextField } from '@d-contact/ui-react';
 import { CatalogApiError, type Capabilities, type CatalogItem } from './api.js';
 import { allPages, type ConfigApi } from './config-api.js';
+import { useFocusAfterRender } from './use-focus-after-render.js';
 
 type Command = NonNullable<Parameters<ConfigApi['queue']>[1]>;
 type Values = Pick<
@@ -20,7 +21,7 @@ function storedCommand(key: string): string | undefined {
 }
 
 /** What a failed save means: the server refused it, or nobody knows whether it was saved. */
-const refused = (error: unknown) =>
+export const refused = (error: unknown) =>
   error instanceof CatalogApiError &&
   error.code !== 'COMMAND_PAYLOAD_MISMATCH' &&
   ((error.status >= 400 && error.status < 500 && error.status !== 408) ||
@@ -63,6 +64,7 @@ export function useQueueCommand({
   const [error, setError] = useState<string>();
   const [saved, setSaved] = useState(false);
   const alive = useRef(true);
+  const focusLater = useFocusAfterRender();
   const alert = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const confirmation = useRef<HTMLParagraphElement>(null);
@@ -103,14 +105,14 @@ export function useQueueCommand({
 
   function failed(code: string) {
     setError(code);
-    window.requestAnimationFrame(() => alert.current?.focus());
+    focusLater(() => alert.current);
   }
   function succeeded(result: CatalogItem, from: number) {
     remember(undefined);
     setSaved(true);
     onSaved(result, from);
     // the Save button turns off once the queue is saved, so the keyboard needs somewhere to continue
-    window.requestAnimationFrame(() => confirmation.current?.focus());
+    focusLater(() => confirmation.current);
   }
   function settle() {
     if (alive.current) setSaving(false);
@@ -175,7 +177,7 @@ export function useQueueCommand({
           if (!alive.current) return;
           setError(undefined);
           onRead(result);
-          window.requestAnimationFrame(() => heading.current?.focus());
+          focusLater(() => heading.current);
         },
         (failure: unknown) => {
           if (alive.current) failed(codeOf(failure));
@@ -224,6 +226,7 @@ export function QueuePanelNotes({
   onUseSaved(): void;
 }) {
   const { t } = useTranslation('voiceRouting');
+  const focusLater = useFocusAfterRender();
   return (
     <>
       {command.readOnly ? (
@@ -240,7 +243,7 @@ export function QueuePanelNotes({
             onPress={() => {
               onUseSaved();
               // this button goes away with the note
-              window.requestAnimationFrame(() => command.heading.current?.focus());
+              focusLater(() => command.heading.current);
             }}
             isDisabled={command.saving}
           >
