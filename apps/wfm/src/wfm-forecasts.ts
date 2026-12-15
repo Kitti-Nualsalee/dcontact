@@ -176,6 +176,15 @@ export interface ForecastDetail {
 /** a site of several groups over four weeks reads tens of thousands of interval rows */
 const STAFFING_TIMEOUT_MS = 20_000;
 
+const SELECTION_FIELDS = new Set([
+  'channels',
+  'fromDate',
+  'toDate',
+  'fromLocal',
+  'toLocal',
+  'weekdays',
+]);
+
 export interface ScheduleStaffingInterval {
   intervalStart: string;
   /** wall clock of the site, minutes from midnight */
@@ -1070,6 +1079,9 @@ export class WfmForecasting {
   }
 
   private selection(input: Record<string, unknown>, row: ForecastRow): BulkSelection {
+    // a misspelled limit must not silently widen the edit to the whole day or period
+    for (const key of Object.keys(input))
+      if (!SELECTION_FIELDS.has(key)) throw new WfmError('INVALID_INPUT', 'selection');
     const channels =
       input.channels === undefined
         ? forecastView(row).channels

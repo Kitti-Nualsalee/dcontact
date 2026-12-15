@@ -3,6 +3,7 @@
  * planner types and the bulk edit selection. No React here; the server checks every value again.
  */
 import type {
+  BulkSelectionInput,
   Forecast,
   ForecastChannel,
   ForecastDetail,
@@ -31,6 +32,21 @@ export function minuteOf(text: string): number | undefined {
   const minutes = Number(match[2]);
   if (minutes > 59 || hours > 24 || (hours === 24 && minutes > 0)) return undefined;
   return hours * 60 + minutes;
+}
+
+/** the days and hours of a bulk edit as the API reads them */
+export function bulkSelection(
+  channel: ForecastChannel,
+  days: { fromDate: string; toDate: string },
+  hours: { fromMinute: number; toMinute: number },
+): BulkSelectionInput {
+  return {
+    channels: [channel],
+    ...days,
+    fromLocal: minuteLabel(hours.fromMinute),
+    toLocal: minuteLabel(hours.toMinute),
+    weekdays: [],
+  };
 }
 
 /** seconds as `m:ss`, e.g. 302 → "5:02" */

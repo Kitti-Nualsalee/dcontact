@@ -529,8 +529,10 @@ export interface BulkSelectionInput {
   channels?: ForecastChannel[];
   fromDate: string;
   toDate: string;
-  fromMinute: number;
-  toMinute: number;
+  /** `HH:MM` in the site's time zone, on a quarter hour */
+  fromLocal: string;
+  /** exclusive; `24:00` is the end of the day */
+  toLocal: string;
   /** 0 = Sunday; empty = every weekday */
   weekdays: number[];
 }

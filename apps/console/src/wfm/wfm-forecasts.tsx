@@ -39,6 +39,7 @@ import {
   forecastEditable,
   forecastTone,
   minuteLabel,
+  bulkSelection,
   minuteOf,
   nextMonday,
   staffingSummary,
@@ -1953,14 +1954,11 @@ function BulkEditCard({
     !badAht &&
     (kind === 'RESET' || volumeValue !== undefined || ahtValue !== undefined);
   async function apply() {
-    const selection = {
-      channels: [channel],
-      fromDate,
-      toDate,
-      fromMinute: fromMinute!,
-      toMinute: toMinute!,
-      weekdays: [],
-    };
+    const selection = bulkSelection(
+      channel,
+      { fromDate, toDate },
+      { fromMinute: fromMinute!, toMinute: toMinute! },
+    );
     const input: BulkEditInput =
       kind === 'SCALE'
         ? { kind, selection, volumePct: volumeValue, ahtPct: ahtValue }
