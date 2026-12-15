@@ -291,7 +291,6 @@ export interface ForecastModelInput {
 export interface ForecastModelResult {
   slots: ForecastSlot[];
   /** days of history behind the channel with the least: 0 = a channel has none, fill it in or import */
-  /** days that had work */
   historyDays: number;
   /** weeks of history behind those days, see `weeksOfHistory` */
   historyWeeksUsed: number;
@@ -311,7 +310,9 @@ const weekday = (dateLocal: string) => (((dayNumber(dateLocal) + 4) % 7) + 7) % 
 /**
  * Weeks of history behind a set of days: how many times the typical weekday occurs (the lower median over the
  * weekdays that have any). The model averages same weekdays, so this is how many samples it has; a centre closed at
- * weekends is not short of history, and neither a one-off Saturday nor a holiday moves the figure.
+ * weekends is not short of history, and neither a one-off Saturday nor a holiday moves the figure. A weekday that
+ * repeats but has at most half of that is a working day opened later: its own samples decide, because its forecast
+ * rests on them alone.
  */
 export function weeksOfHistory(days: readonly string[]): number {
   const perWeekday = new Map<number, number>();
@@ -320,7 +321,8 @@ export function weeksOfHistory(days: readonly string[]): number {
     perWeekday.set(key, (perWeekday.get(key) ?? 0) + 1);
   }
   const counts = [...perWeekday.values()].sort((x, y) => x - y);
-  return counts[Math.floor((counts.length - 1) / 2)] ?? 0;
+  const typical = counts[Math.floor((counts.length - 1) / 2)] ?? 0;
+  return counts.find((count) => count >= 2 && count <= typical / 2) ?? typical;
 }
 
 /**

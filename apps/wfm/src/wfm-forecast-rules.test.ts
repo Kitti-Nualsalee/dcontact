@@ -427,5 +427,7 @@ test('forecast: history is counted in weeks, so a centre closed at weekends is n
   assert.equal(weeksOfHistory([...six, '2026-11-07']), 6);
   assert.equal(weeksOfHistory(six.filter((day) => day !== '2026-12-10')), 6);
   assert.equal(weeksOfHistory(['2026-11-02', '2026-12-14']), 2);
+  // Saturdays opened three weeks ago: their forecast has three samples, so the history is short
+  assert.equal(weeksOfHistory([...six, '2026-11-28', '2026-12-05', '2026-12-12']), 3);
   assert.equal(weeksOfHistory([]), 0);
 });
