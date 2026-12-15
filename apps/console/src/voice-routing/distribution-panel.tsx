@@ -18,9 +18,13 @@ const RANGES = {
   priority: [0, 10],
   slaThresholdSec: [5, 300],
   slaTargetPct: [1, 100],
+  skillRelaxAfterSec: [0, 170],
+  skillRelaxBy: [1, 4],
 } as const;
 type NumberField = keyof typeof RANGES;
-const NUMBER_FIELDS = Object.keys(RANGES) as NumberField[];
+const ALL_NUMBER_FIELDS = Object.keys(RANGES) as NumberField[];
+/** an API before AM2.6 does not know the two skill fields, and refuses them */
+const fieldsOf = (values: object) => ALL_NUMBER_FIELDS.filter((field) => field in values);
 const STRATEGIES = [
   'LONGEST_AVAILABLE_IDLE',
   'LONGEST_SINCE_LAST_INTERACTION',
@@ -29,20 +33,30 @@ const STRATEGIES = [
 
 type Draft = Omit<QueueDistribution, NumberField> & Record<NumberField, string>;
 type Field = NumberField | 'overflowQueueId' | 'reason';
-type Problem = 'range' | 'shorterThanOffer' | 'required' | 'reason';
+type Problem = 'range' | 'shorterThanOffer' | 'longerThanWait' | 'required' | 'reason';
 const draftOf = (distribution: QueueDistribution): Draft => ({
   ...distribution,
   ...(Object.fromEntries(
-    NUMBER_FIELDS.map((field) => [field, String(distribution[field])]),
+    fieldsOf(distribution).map((field) => [field, String(distribution[field])]),
   ) as Record<NumberField, string>),
 });
 
+/** while skills are never relaxed, the number of levels is not shown and cannot be wrong */
+const neverRelaxes = (draft: Draft) => Number(draft.skillRelaxAfterSec) === 0;
+const inRange = (field: NumberField, text: string) =>
+  /^\d{1,4}$/.test(text.trim()) &&
+  Number(text) >= RANGES[field][0] &&
+  Number(text) <= RANGES[field][1];
+
 const valueOf = (draft: Draft): QueueDistribution => ({
   ...draft,
-  ...(Object.fromEntries(NUMBER_FIELDS.map((field) => [field, Number(draft[field])])) as Record<
+  ...(Object.fromEntries(fieldsOf(draft).map((field) => [field, Number(draft[field])])) as Record<
     NumberField,
     number
   >),
+  ...('skillRelaxBy' in draft && neverRelaxes(draft) && !inRange('skillRelaxBy', draft.skillRelaxBy)
+    ? { skillRelaxBy: 1 }
+    : {}),
   overflowQueueId: draft.limitAction === 'OVERFLOW_QUEUE' ? draft.overflowQueueId : null,
 });
 
@@ -51,11 +65,9 @@ const same = (left: QueueDistribution, right: QueueDistribution) =>
 
 function problemsOf(draft: Draft, reason: string): Partial<Record<Field, Problem>> {
   const problems: Partial<Record<Field, Problem>> = {};
-  for (const field of NUMBER_FIELDS) {
-    const [least, most] = RANGES[field];
-    const value = Number(draft[field]);
-    if (!/^\d{1,4}$/.test(draft[field].trim()) || value < least || value > most)
-      problems[field] = 'range';
+  for (const field of fieldsOf(draft)) {
+    if (field === 'skillRelaxBy' && neverRelaxes(draft)) continue;
+    if (!inRange(field, draft[field])) problems[field] = 'range';
   }
   if (
     !problems.maxWaitSec &&
@@ -63,6 +75,12 @@ function problemsOf(draft: Draft, reason: string): Partial<Record<Field, Problem
     Number(draft.maxWaitSec) < Number(draft.offerTimeoutSec)
   )
     problems.maxWaitSec = 'shorterThanOffer';
+  if (
+    !problems.maxWaitSec &&
+    !problems.skillRelaxAfterSec &&
+    Number(draft.skillRelaxAfterSec) >= Number(draft.maxWaitSec)
+  )
+    problems.skillRelaxAfterSec = 'longerThanWait';
   if (draft.limitAction === 'OVERFLOW_QUEUE' && !draft.overflowQueueId)
     problems.overflowQueueId = 'required';
   if (!reasonIsValid(reason)) problems.reason = 'reason';
@@ -113,7 +131,7 @@ export function DistributionPanel({
   };
   const problems = problemsOf(draft, reason);
   const dirty =
-    NUMBER_FIELDS.some((field) => draft[field].trim() !== String(distribution[field])) ||
+    fieldsOf(draft).some((field) => draft[field].trim() !== String(distribution[field])) ||
     !same({ ...valueOf(draft) }, distribution);
 
   function save() {
@@ -280,6 +298,14 @@ export function DistributionPanel({
           <p className="vr-warning">{t('distribution.overflowQueueId.inactive')}</p>
         ) : null}
       </fieldset>
+
+      {distribution.skillRelaxAfterSec === undefined ? null : (
+        <fieldset className="vr-group">
+          <legend>{t('distribution.skillGroup')}</legend>
+          {number('skillRelaxAfterSec')}
+          {!neverRelaxes(draft) ? number('skillRelaxBy') : null}
+        </fieldset>
+      )}
 
       <fieldset className="vr-group">
         <legend>{t('distribution.serviceGroup')}</legend>

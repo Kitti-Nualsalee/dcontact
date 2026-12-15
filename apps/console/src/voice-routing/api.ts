@@ -13,6 +13,9 @@ export interface QueueDistribution {
   priority: number;
   slaThresholdSec: number;
   slaTargetPct: number;
+  /** AM2.6: waiting after which `skillRelaxBy` lower skill levels are enough, 0 = never; absent from an older API */
+  skillRelaxAfterSec?: number;
+  skillRelaxBy?: number;
 }
 /** AM2.3: when a managed queue takes calls, and what a call meets that arrives outside those hours. */
 export interface QueueHours {

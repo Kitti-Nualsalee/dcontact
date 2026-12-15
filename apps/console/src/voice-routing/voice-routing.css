@@ -154,3 +154,22 @@
 .vr-announce:empty {
   display: none;
 }
+
+/* AM2.6 copying a queue */
+.vr-copy {
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-4);
+  max-inline-size: 36rem;
+  margin-block: var(--dc-space-5);
+}
+
+.vr-copy h4 {
+  margin: 0;
+}
+
+.vr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-3);
+}

@@ -7382,6 +7382,9 @@ model VoiceManagedQueuePolicy {
   noAnswerRestSec      Int     @default(0) @map("no_answer_rest_sec")
   /// AM2.1 where a call goes when its wait ends, with terminalAction = OVERFLOW_QUEUE
   overflowQueueId      String? @map("overflow_queue_id") @db.Uuid
+  /// AM2.6 seconds of waiting after which skill_relax_by lower levels are enough; 0 = never
+  skillRelaxAfterSec   Int     @default(0) @map("skill_relax_after_sec")
+  skillRelaxBy         Int     @default(1) @map("skill_relax_by")
   /// AM2.3 the schedule the queue takes calls in; NULL = at any time
   businessHoursId      String? @map("business_hours_id") @db.Uuid
   /// AM2.3 what a call meets outside the schedule: HANGUP | OVERFLOW_QUEUE

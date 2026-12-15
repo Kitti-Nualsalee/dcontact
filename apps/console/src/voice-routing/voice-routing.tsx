@@ -26,6 +26,7 @@ import {
 } from './api.js';
 import './voice-routing.css';
 import { ConfigPanel } from './config-panel.js';
+import { CopyQueue, type NotCopied } from './copy-queue.js';
 import { DistributionPanel } from './distribution-panel.js';
 import { AfterWorkPanel } from './after-work-panel.js';
 import { HoursPanel } from './hours-panel.js';
@@ -70,6 +71,9 @@ function CatalogSession({
     [saved, setSaved] = useState(false);
   const [revisionMoved, setRevisionMoved] = useState<{ from: number; to: number }>();
   // AM2.2: what Agents record after the calls of this queue; a deployment without dispositions has no such tab
+  const [copying, setCopying] = useState(false);
+  const [copied, setCopied] = useState<{ id: string; notCopied: NotCopied[] }>();
+  const copyButton = useRef<HTMLDivElement>(null);
   const managedQueue =
     kind === 'queues' && detail && !detail.legacy && detail.voiceConfigVersion === 1
       ? detail.id
@@ -178,6 +182,11 @@ function CatalogSession({
       ++generation.current;
     };
   }, [load]);
+  // the form went away with the queue it copied: continue at the name of the copy
+  const copyShown = !!copied && detail?.id === copied.id;
+  useEffect(() => {
+    if (copyShown) document.getElementById('voice-queue-name')?.focus();
+  }, [copyShown]);
   function open(id?: string) {
     const url = new URL(window.location.href);
     if (id) url.searchParams.set('resource', id);
@@ -185,6 +194,7 @@ function CatalogSession({
     window.history.replaceState(null, '', url);
     setDetailId(id ?? null);
     setDetail(undefined);
+    setCopying(false);
   }
   async function readback(item: CatalogItem) {
     if (!active.current) return;
@@ -326,7 +336,17 @@ function CatalogSession({
       {saved ? <p role="status">{t('saved')}</p> : null}
       {detail ? (
         <article>
-          <h3>{detail.name}</h3>
+          <h3 id="voice-queue-name" tabIndex={-1}>
+            {detail.name}
+          </h3>
+          {copied?.id === detail.id ? (
+            <div className="vr-note" role="status">
+              <p>{t('copy.done')}</p>
+              {copied.notCopied.map((part) => (
+                <p key={part}>{t(`copy.notCopied.${part}`)}</p>
+              ))}
+            </div>
+          ) : null}
           <div className="vr-meta">
             <p>
               {t('resourceId')}: {detail.id}
@@ -459,7 +479,36 @@ function CatalogSession({
               ) : null}
             </Tabs>
           ) : null}
-          <Button onPress={() => open()}>{t('back')}</Button>
+          {copying && managedQueue && api.config && caps ? (
+            <CopyQueue
+              api={api}
+              config={api.config}
+              source={detail}
+              teams={teams}
+              capabilities={caps}
+              onDone={(copy, notCopied) => {
+                setCopied(notCopied ? { id: copy.id, notCopied } : undefined);
+                open(copy.id);
+              }}
+              onClose={() => {
+                setCopying(false);
+                window.requestAnimationFrame(() =>
+                  copyButton.current?.querySelector('button')?.focus(),
+                );
+              }}
+            />
+          ) : null}
+          <div ref={copyButton} className="vr-actions">
+            {managedQueue && api.config && caps?.canWrite && !copying ? (
+              <Button
+                onPress={() => setCopying(true)}
+                isDisabled={!caps.configuration.ready || (!!quota && quota.used >= quota.limit)}
+              >
+                {t('copy.open')}
+              </Button>
+            ) : null}
+            <Button onPress={() => open()}>{t('back')}</Button>
+          </div>
         </article>
       ) : null}
       {!detailId ? (

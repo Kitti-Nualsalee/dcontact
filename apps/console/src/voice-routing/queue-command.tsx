@@ -20,7 +20,7 @@ function storedCommand(key: string): string | undefined {
 }
 
 /** What a failed save means: the server refused it, or nobody knows whether it was saved. */
-const refused = (error: unknown) =>
+export const refused = (error: unknown) =>
   error instanceof CatalogApiError &&
   error.code !== 'COMMAND_PAYLOAD_MISMATCH' &&
   ((error.status >= 400 && error.status < 500 && error.status !== 408) ||

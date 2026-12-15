@@ -231,7 +231,8 @@
       "range": "Enter a number from {{least}} to {{most}}",
       "shorterThanOffer": "Must not be shorter than the time for each Agent to answer",
       "required": "Choose a backup queue",
-      "reason": "Enter a reason of 1–500 characters"
+      "reason": "Enter a reason of 1–500 characters",
+      "longerThanWait": "Must be less than the longest wait, or it never applies"
     },
     "errors": {
       "CONFIG_BUSY": "The queue or one of its Agents has a call in progress. Your values are still here; save again when it ends.",
@@ -248,7 +249,16 @@
     "readLatest": "Load the latest values",
     "kept": "Someone changed this queue while you were typing. The fields below still hold what you typed; saving replaces the latest values.",
     "useSaved": "Use the latest values instead",
-    "unchanged": "Nothing has changed yet"
+    "unchanged": "Nothing has changed yet",
+    "skillGroup": "Relaxed skills",
+    "skillRelaxAfterSec": {
+      "label": "Relax after waiting (seconds)",
+      "hint": "{{least}}–{{most}} seconds, 0 = never. Must be less than the longest wait."
+    },
+    "skillRelaxBy": {
+      "label": "Lower the required level by",
+      "hint": "{{least}}–{{most}} levels, down to level 1. Agents without the skill still get no calls."
+    }
   },
   "hours": {
     "title": "Queue hours",
@@ -341,5 +351,38 @@
       "tooLong": "Longer than {{most}} characters"
     },
     "loadFailed": "The after-work settings could not be loaded"
+  },
+  "copy": {
+    "open": "Copy this queue",
+    "title": "Copy the queue",
+    "scope": "The new queue gets the saved values of every tab of this queue and stays off until you turn it on. Phone numbers are not copied.",
+    "name": "Name of the new queue",
+    "defaultName": "{{name}} (copy)",
+    "nameInvalid": "Enter a name of 1–120 characters",
+    "sameTeam": "The required skills are copied too",
+    "otherTeam": "Skills belong to a team, so the new queue starts without required skills",
+    "reason": "Copied from queue {{name}}",
+    "start": "Create the copy",
+    "resume": "Continue",
+    "cancel": "Cancel",
+    "openCopy": "Open the new queue",
+    "halfMade": "The new queue exists, but not everything is copied yet. It is off, so it takes no calls.",
+    "done": "Queue copied. The new queue is off: check its values, then connect a number and turn it on.",
+    "notCopied": {
+      "skills": "It has no required skills, because it belongs to another team. Set them before you turn it on.",
+      "transcription": "Transcription is off in the new queue, because this system has no transcription service switched on."
+    },
+    "steps": {
+      "create": "Creating the queue",
+      "settings": "Copying the settings",
+      "skills": "Copying the required skills",
+      "afterWork": "Copying the after-work settings"
+    },
+    "failed": {
+      "create": "The queue was not created",
+      "settings": "The settings were not copied",
+      "skills": "The required skills were not copied",
+      "afterWork": "The after-work settings were not copied"
+    }
   }
 }

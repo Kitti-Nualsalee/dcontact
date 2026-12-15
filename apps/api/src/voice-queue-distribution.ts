@@ -14,6 +14,12 @@ export interface QueueDistribution {
   priority: number;
   slaThresholdSec: number;
   slaTargetPct: number;
+  /**
+   * AM2.6: seconds of waiting after which `skillRelaxBy` lower skill levels are enough; 0 = never.
+   * Both are absent in a command of an older Console: what is stored stays.
+   */
+  skillRelaxAfterSec?: number;
+  skillRelaxBy?: number;
 }
 
 const STRATEGIES = [
@@ -30,6 +36,8 @@ export const DISTRIBUTION_RANGES = {
   priority: [0, 10],
   slaThresholdSec: [5, 300],
   slaTargetPct: [1, 100],
+  skillRelaxAfterSec: [0, 170],
+  skillRelaxBy: [1, 4],
 } as const;
 
 const FIELDS = [
@@ -69,6 +77,16 @@ export function parseDistribution(
     return invalid('overflowQueueId');
   const routingStrategy = STRATEGIES.find((strategy) => strategy === body.routingStrategy);
   if (!routingStrategy) return invalid('routingStrategy');
+  const relax =
+    body.skillRelaxAfterSec === undefined && body.skillRelaxBy === undefined
+      ? {}
+      : {
+          skillRelaxAfterSec: number('skillRelaxAfterSec'),
+          skillRelaxBy: number('skillRelaxBy'),
+        };
+  // it would never happen
+  if (relax.skillRelaxAfterSec && relax.skillRelaxAfterSec >= maxWaitSec)
+    return invalid('skillRelaxAfterSec');
   return {
     offerTimeoutSec,
     noAnswerRestSec: number('noAnswerRestSec'),
@@ -79,6 +97,7 @@ export function parseDistribution(
     priority: number('priority'),
     slaThresholdSec: number('slaThresholdSec'),
     slaTargetPct: number('slaTargetPct'),
+    ...relax,
   };
 }
 
@@ -93,7 +112,8 @@ export async function readDistributions(
     SELECT q.id AS "queueId",p.offer_timeout_sec AS "offerTimeoutSec",p.no_answer_rest_sec AS "noAnswerRestSec",
       p.max_total_preanswer_sec AS "maxWaitSec",p.terminal_action AS "limitAction",
       p.overflow_queue_id AS "overflowQueueId",q.routing_strategy AS "routingStrategy",q.priority,
-      q.sla_threshold_sec AS "slaThresholdSec",q.sla_target_pct AS "slaTargetPct"
+      q.sla_threshold_sec AS "slaThresholdSec",q.sla_target_pct AS "slaTargetPct",
+      p.skill_relax_after_sec AS "skillRelaxAfterSec",p.skill_relax_by AS "skillRelaxBy"
     FROM queues q JOIN voice_managed_queue_policies p ON p.tenant_id=q.tenant_id AND p.queue_id=q.id
     WHERE q.tenant_id=${tenantId}::uuid AND q.voice_config_version=1 AND q.id=ANY(${queueIds}::uuid[])`;
   return new Map(rows.map(({ queueId, ...distribution }) => [queueId, distribution]));
@@ -121,6 +141,8 @@ export async function writePolicy(
 ): Promise<void> {
   await tx.$executeRaw`UPDATE voice_managed_queue_policies SET offer_timeout_sec=${distribution.offerTimeoutSec},
     no_answer_rest_sec=${distribution.noAnswerRestSec},max_total_preanswer_sec=${distribution.maxWaitSec},
-    terminal_action=${distribution.limitAction},overflow_queue_id=${distribution.overflowQueueId}::uuid
+    terminal_action=${distribution.limitAction},overflow_queue_id=${distribution.overflowQueueId}::uuid,
+    skill_relax_after_sec=COALESCE(${distribution.skillRelaxAfterSec ?? null}::int,skill_relax_after_sec),
+    skill_relax_by=COALESCE(${distribution.skillRelaxBy ?? null}::int,skill_relax_by)
     WHERE tenant_id=${tenantId}::uuid AND queue_id=${queueId}::uuid`;
 }

@@ -65,6 +65,9 @@ interface QueueDistribution {
   noAnswerRestSec: number;
   overflowQueueId: string | null;
   routingStrategy: QueueRoutingStrategy;
+  /** AM2.6: seconds of waiting after which `skillRelaxBy` lower skill levels are enough; 0 = never */
+  skillRelaxAfterSec: number;
+  skillRelaxBy: number;
 }
 
 /** AM2.3: whether a queue takes calls now, and where a call goes that it does not take. */
@@ -750,6 +753,10 @@ export class ManagedVoiceRuntime {
       await this.timeOut(transaction, tenantId, call, current);
     }
     const distribution = await this.distribution(transaction, tenantId, call.queueId);
+    // AM2.6: after a while a lower level of the required skills is enough, but never none
+    const relaxed =
+      distribution.skillRelaxAfterSec > 0 &&
+      now.getTime() - call.firstQueueEnteredAt.getTime() >= distribution.skillRelaxAfterSec * 1000;
     const [agent] = await transaction.$queryRaw<
       { id: string; extension: string }[]
     >`SELECT u.id,u.extension FROM users u
@@ -767,7 +774,7 @@ export class ManagedVoiceRuntime {
       AND NOT EXISTS(SELECT 1 FROM voice_managed_offers missed WHERE missed.tenant_id=u.tenant_id AND missed.agent_id=u.id AND missed.outcome='TIMED_OUT'
         AND missed.expires_at>clock_timestamp()-${distribution.noAnswerRestSec}*interval '1 second')
       AND NOT EXISTS(SELECT 1 FROM queue_skills qs LEFT JOIN agent_skills a ON a.tenant_id=qs.tenant_id AND a.skill_id=qs.skill_id AND a.user_id=u.id
-        WHERE qs.tenant_id=u.tenant_id AND qs.queue_id=q.id AND (a.user_id IS NULL OR a.level<qs.min_level))
+        WHERE qs.tenant_id=u.tenant_id AND qs.queue_id=q.id AND (a.user_id IS NULL OR a.level<GREATEST(1,qs.min_level-${relaxed ? distribution.skillRelaxBy : 0}::int)))
       ORDER BY ${AGENT_ORDER[distribution.routingStrategy]},u.id FOR UPDATE OF u SKIP LOCKED LIMIT 1`;
     if (!agent) return;
     const assignedAt = await this.now(transaction);
@@ -801,6 +808,7 @@ export class ManagedVoiceRuntime {
       agentId: agent.id,
       offerId: offer.id,
       expiresAt: offer.expiresAt.toISOString(),
+      ...(relaxed ? { skillsRelaxedBy: distribution.skillRelaxBy } : {}),
     });
     await this.intent(transaction, tenantId, call, offer, 'offer.create');
   }
@@ -833,7 +841,8 @@ export class ManagedVoiceRuntime {
   ): Promise<QueueDistribution> {
     const [row] = await transaction.$queryRaw<QueueDistribution[]>`
       SELECT p.offer_timeout_sec AS "offerTimeoutSec",p.no_answer_rest_sec AS "noAnswerRestSec",
-        p.overflow_queue_id AS "overflowQueueId",q.routing_strategy AS "routingStrategy"
+        p.overflow_queue_id AS "overflowQueueId",q.routing_strategy AS "routingStrategy",
+        p.skill_relax_after_sec AS "skillRelaxAfterSec",p.skill_relax_by AS "skillRelaxBy"
       FROM voice_managed_queue_policies p JOIN queues q ON q.tenant_id=p.tenant_id AND q.id=p.queue_id
       WHERE p.tenant_id=${tenantId}::uuid AND p.queue_id=${queueId}::uuid`;
     // a managed queue always has a policy; without one its calls still end at their deadline
@@ -843,6 +852,8 @@ export class ManagedVoiceRuntime {
         noAnswerRestSec: 0,
         overflowQueueId: null,
         routingStrategy: 'LONGEST_AVAILABLE_IDLE',
+        skillRelaxAfterSec: 0,
+        skillRelaxBy: 1,
       }
     );
   }

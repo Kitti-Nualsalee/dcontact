@@ -370,6 +370,8 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
       priority: 0,
       slaThresholdSec: 20,
       slaTargetPct: 80,
+      skillRelaxAfterSec: 0,
+      skillRelaxBy: 1,
     };
     const read = async () => (await request(`/queues/${own.id}`)).json();
     assert.deepEqual((await read()).distribution, defaults);
@@ -384,6 +386,8 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
       priority: 3,
       slaThresholdSec: 30,
       slaTargetPct: 90,
+      skillRelaxAfterSec: 25,
+      skillRelaxBy: 2,
     };
     const patch = (body: object, revision = 1, token = 'admin') =>
       request(`/queues/${own.id}`, 'PATCH', { ...envelope(revision), distribution: body }, token);
@@ -397,6 +401,10 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
       { noAnswerRestSec: 601 },
       { priority: 11 },
       { slaTargetPct: 0 },
+      { skillRelaxAfterSec: 171 },
+      { skillRelaxAfterSec: 45 },
+      { skillRelaxBy: 5 },
+      { skillRelaxBy: undefined },
       { routingStrategy: 'RANDOM' },
       { limitAction: 'VOICEMAIL' },
       { overflowQueueId: null },
@@ -426,10 +434,14 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
     assert.equal(result.policy.maxTotalPreanswerSec, 45);
     assert.deepEqual((await read()).distribution, distribution);
     assert.equal(await codeOf(await patch(defaults)), 'REVISION_CONFLICT');
+    // a Console from before AM2.6 does not send the skill fields: what is stored stays
+    const { skillRelaxAfterSec: _after, skillRelaxBy: _by, ...older } = distribution;
+    assert.equal((await patch({ ...older, priority: 4 }, 2)).status, 200);
+    assert.deepEqual((await read()).distribution, { ...distribution, priority: 4 });
     const audits = await owner.$queryRaw<{ keys: string[] }[]>`
       SELECT changed_keys AS keys FROM voice_config_audit WHERE tenant_id=${tenantId}::uuid
         AND resource_id=${own.id}::uuid AND action='QUEUE_UPDATE' AND outcome='SUCCEEDED'`;
-    assert.deepEqual(audits, [{ keys: ['distribution'] }]);
+    assert.deepEqual(audits, [{ keys: ['distribution'] }, { keys: ['distribution'] }]);
     // the app cannot write a policy outside such a command, whatever its SQL says
     await assert.rejects(
       withTenantDatabaseTransaction(
@@ -830,10 +842,11 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
         });
         assert.equal(changed.status, 200, await changed.clone().text());
       }
-      assert.deepEqual(
-        (await (await request(`/queues/${tuned.id}`)).json()).distribution,
-        tunedDistribution,
-      );
+      assert.deepEqual((await (await request(`/queues/${tuned.id}`)).json()).distribution, {
+        ...tunedDistribution,
+        skillRelaxAfterSec: 0,
+        skillRelaxBy: 1,
+      });
       const destinationId = randomUUID();
       await owner.voiceDestination.create({
         data: {
