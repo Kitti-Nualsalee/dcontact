@@ -30,6 +30,8 @@ type Tx = Prisma.TransactionClient;
 
 /** A call may stay inside its flow this long; the line is then ended. */
 export const VOICE_FLOW_MAX_SEC = 3_600;
+/** A call whose own node has not ended it this long after its limit is closed by any node of the tenant. */
+export const VOICE_FLOW_ORPHAN_SEC = 300;
 /** Wait of a call a failed flow left to the number's own queue: the total wait of a managed v1 queue. */
 export const VOICE_FLOW_FALLBACK_WAIT_SEC = 60;
 /** An Agent who did not answer an offer of a waiting flow call is asked again after this time. */
@@ -221,24 +223,49 @@ export class ManagedVoiceFlow {
 
   /** The caller hung up, or the runtime ended the call, while the flow held it; the runtime ends the work. */
   async abandon(tx: Tx, tenantId: string, interactionId: string, now: Date): Promise<void> {
-    await this.deliver(tx, tenantId, interactionId, now, { type: 'abandon' });
+    await tx.$executeRaw`SAVEPOINT voice_flow_abandon`;
+    try {
+      await this.deliver(tx, tenantId, interactionId, now, { type: 'abandon' });
+    } catch {
+      // a run that cannot be stepped any more must not keep the call open
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_abandon`;
+      const run = await this.openRun(tx, tenantId, interactionId);
+      if (run) await this.discard(tx, tenantId, run.id, now, 'STEP_FAILED');
+    }
   }
 
   /**
    * Gives the call to the number's own queue without running the flow: flows were switched off while the call
-   * was in one. Returns false when that queue cannot take it.
+   * was in one, or its step breaks every time. Returns false when that queue cannot take it.
    */
-  async release(tx: Tx, tenantId: string, interactionId: string, now: Date): Promise<boolean> {
+  async release(
+    tx: Tx,
+    tenantId: string,
+    interactionId: string,
+    now: Date,
+    reason: 'FLOWS_OFF' | 'STEP_FAILED',
+  ): Promise<boolean> {
     const run = await this.openRun(tx, tenantId, interactionId);
-    const routed = run !== null && (await this.fallback(tx, tenantId, run, now, 'FLOWS_OFF', null));
-    if (run)
-      await tx.$executeRaw`
-        UPDATE flow_runs SET status='FAILED',outcome='FAILED',wake_at=NULL,ended_at=${now},updated_at=${now},
-          state=jsonb_set(jsonb_set(jsonb_set(jsonb_set(state,'{status}','"FAILED"'),'{vars}','{}'::jsonb),
-            '{wait}','null'::jsonb),'{outcome}',
-            jsonb_build_object('kind','FAILED','nodeId',state->'nodeId','reason','FLOWS_OFF'))
-        WHERE tenant_id=${tenantId}::uuid AND id=${run.id}::uuid`;
+    if (!run) return false;
+    const routed = await this.fallback(tx, tenantId, run, now, reason, null);
+    await this.discard(tx, tenantId, run.id, now, reason);
     return routed;
+  }
+
+  /** Ends a run without the engine; what the caller entered is dropped, as it cannot be masked by the flow. */
+  private async discard(
+    tx: Tx,
+    tenantId: string,
+    runId: string,
+    now: Date,
+    reason: string,
+  ): Promise<void> {
+    await tx.$executeRaw`
+      UPDATE flow_runs SET status='FAILED',outcome='FAILED',wake_at=NULL,ended_at=${now},updated_at=${now},
+        state=jsonb_set(jsonb_set(jsonb_set(jsonb_set(state,'{status}','"FAILED"'),'{vars}','{}'::jsonb),
+          '{wait}','null'::jsonb),'{outcome}',
+          jsonb_build_object('kind','FAILED','nodeId',state->'nodeId','reason',${reason}::text))
+      WHERE tenant_id=${tenantId}::uuid AND id=${runId}::uuid`;
   }
 
   /** Calls of this node whose flow waits for a key or a playback past its time. */

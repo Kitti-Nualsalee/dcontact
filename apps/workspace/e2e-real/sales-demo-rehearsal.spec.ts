@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { th } from '../e2e/catalog';
+import { outcome } from './wrapup-outcome';
 import { thRegExp, escapeRegExp } from '../e2e/locale-match';
 
 /**
@@ -210,7 +211,7 @@ test('Demo rehearsal: answer, link the customer, edit data, save the outcome, an
       await page
         .getByRole('tab', { name: th('workspace:layout.inspector.tabs.wrapup'), exact: true })
         .click();
-      const pending = page.getByRole('button', { name: th('workspace:wrapup.assisted') });
+      const pending = outcome(page, 'assisted');
       if (await pending.isVisible({ timeout: 3_000 }).catch(() => false)) {
         await pending.click();
         await page
