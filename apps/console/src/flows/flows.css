@@ -153,6 +153,11 @@
   color: var(--dc-channel-line-fg);
 }
 
+.flows-chip-voice {
+  background: var(--dc-channel-voice-bg);
+  color: var(--dc-channel-voice-fg);
+}
+
 .flows-empty,
 .flows-notice {
   display: grid;
@@ -618,6 +623,50 @@
   padding: var(--dc-space-2);
   border: 1px solid var(--dc-border-subtle);
   border-radius: var(--dc-radius-md);
+}
+
+.flow-key-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: var(--dc-space-2);
+}
+
+.flow-clips {
+  display: grid;
+  gap: var(--dc-space-2);
+  padding: var(--dc-space-2);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+}
+
+.flow-clips-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dc-space-2);
+}
+
+.flow-clip-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--dc-space-1);
+}
+
+.flow-clip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dc-space-1);
+}
+
+.flow-clip-name {
+  flex: 1 1 96px;
+  min-width: 0;
+  font-size: var(--dc-text-sm);
+  overflow-wrap: anywhere;
 }
 
 .flow-option-title {
@@ -1151,6 +1200,13 @@ button.flow-problem:focus-visible {
   display: flex;
   flex-wrap: wrap;
   gap: var(--dc-space-2);
+}
+
+.flow-sim-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--dc-space-2);
+  max-width: 220px;
 }
 
 .flow-sim-footer {

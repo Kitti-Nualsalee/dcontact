@@ -1,5 +1,5 @@
 /**
- * #1201: Entry points — which flow each Web Chat widget and LINE channel runs before queueing.
+ * #1201: Entry points — which flow each Web Chat widget, LINE channel and phone number runs before queueing.
  * Binding is confirmed first, sends the row's revision, and a conflict shows on the row with a reload.
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -17,9 +17,9 @@ import {
   TableHeader,
   toastQueue,
 } from '@d-contact/ui-react';
-import type { FlowApi, FlowEntry, FlowSummary } from './api.js';
+import { entryFamily, type FlowApi, type FlowEntry, type FlowSummary } from './api.js';
 import { flowsHref } from './flows-page.js';
-import { errorText } from './labels.js';
+import { ENTRY_CHIP, errorText } from './labels.js';
 
 type State =
   | { status: 'loading' }
@@ -88,8 +88,11 @@ export function EntriesPage({
     flowId === null
       ? t('entries.noFlow')
       : (flows.find((flow) => flow.id === flowId)?.name ?? t('entries.unknownFlow'));
-  const published = flows.filter(
-    (flow) => flow.family === 'CHAT' && flow.publishedVersion !== null,
+  // a channel with no published flow of its family has nothing to choose yet
+  const waiting = (['CHAT', 'VOICE'] as const).filter(
+    (family) =>
+      state.entries.some((entry) => entryFamily(entry.kind) === family) &&
+      !flows.some((flow) => flow.family === family && flow.publishedVersion !== null),
   );
 
   const confirm = () => {
@@ -138,11 +141,13 @@ export function EntriesPage({
           {t('entries.readOnly')}
         </p>
       ) : null}
-      {state.canEdit && published.length === 0 ? (
-        <p className="flows-banner" role="note">
-          {t('entries.noFlows')}
-        </p>
-      ) : null}
+      {state.canEdit && state.flows !== null
+        ? waiting.map((family) => (
+            <p key={family} className="flows-banner" role="note">
+              {t(`entries.noFlows.${family}`)}
+            </p>
+          ))
+        : null}
       {state.flows === null ? (
         <div className="flows-banner flows-banner-critical" role="alert">
           <span>{t('list.loadFailed')}</span>
@@ -171,9 +176,7 @@ export function EntriesPage({
               return (
                 <Row key={entryKey(entry)} id={entryKey(entry)}>
                   <Cell>
-                    <span
-                      className={`flows-chip flows-chip-${entry.kind === 'LINE_CHANNEL' ? 'line' : 'webchat'}`}
-                    >
+                    <span className={`flows-chip ${ENTRY_CHIP[entry.kind]}`}>
                       {t(`entryKind.${entry.kind}`)}
                     </span>
                   </Cell>
@@ -185,7 +188,9 @@ export function EntriesPage({
                       {entry.enabled ? t('entries.enabled') : t('entries.disabled')}
                     </Badge>
                     {!entry.enabled && entry.flowId ? (
-                      <span className="flows-description">{t('entries.disabledNote')}</span>
+                      <span className="flows-description">
+                        {t(`entries.disabledNote.${entryFamily(entry.kind)}`)}
+                      </span>
                     ) : null}
                   </Cell>
                   <Cell>
@@ -200,7 +205,7 @@ export function EntriesPage({
                         options={[
                           { id: NO_FLOW, label: t('entries.noFlow') },
                           ...flows
-                            .filter((flow) => flow.family === 'CHAT')
+                            .filter((flow) => flow.family === entryFamily(entry.kind))
                             .map((flow) => ({
                               id: flow.id,
                               label:
@@ -269,7 +274,7 @@ export function EntriesPage({
           )}
         >
           <p id="flows-entry-confirm">
-            {t('entries.confirm', {
+            {t(`entries.confirm.${entryFamily(pending.entry.kind)}`, {
               from: flowName(pending.entry.flowId),
               to: flowName(pending.flowId),
             })}

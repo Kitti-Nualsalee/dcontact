@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
-import type { FlowDocumentV1 } from '@d-contact/flow-engine';
+import { DTMF_KEYS, type DtmfKey, type FlowDocumentV1 } from '@d-contact/flow-engine';
 import {
   Button,
   ChatTranscript,
@@ -20,11 +20,15 @@ import type { BusinessHoursSchedule, FlowApi } from './api.js';
 import { nodeName, portLabel, type FlowT } from './labels.js';
 import { findNode } from './model.js';
 import type { OptionsState } from './properties.js';
+import { usePromptLibrary } from './prompt-library.js';
 import {
   canAnswer,
   queueStatusQueues,
   simAbandon,
   simAnswer,
+  simCallState,
+  simHearPrompt,
+  simKey,
   simQueueAnswer,
   simStart,
   simTimeout,
@@ -45,23 +49,51 @@ function localInput(date: Date): string {
   )}:${pad(date.getMinutes())}`;
 }
 
-function lineText(t: FlowT, line: SimLine, queueName: (id: string) => string): string {
+const SIM_PLAYER = 'simulator';
+
+/** the keys in the order a phone shows them */
+const KEYPAD = [...DTMF_KEYS.slice(1, 10), '*', '0', '#'] as DtmfKey[];
+
+interface Names {
+  queue(id: string): string;
+  /** the files of a prompt, in order */
+  clips(ids: readonly string[]): string;
+  voice: boolean;
+}
+
+function lineText(t: FlowT, line: SimLine, names: Names): string {
   switch (line.kind) {
+    case 'play':
+      return t('sim.line.play', { files: names.clips(line.clips) });
+    case 'key':
+      return t('sim.line.key', { digit: line.key });
     case 'bot':
     case 'customer':
       return line.text;
-    case 'enqueue':
-      return t('sim.line.enqueue', { queue: queueName(line.queueId) });
+    case 'enqueue': {
+      const head = t('sim.line.enqueue', { queue: names.queue(line.queueId) });
+      if (!line.waiting) return head;
+      const { clips, timeoutClips, maxWaitSec } = line.waiting;
+      return [
+        head,
+        clips.length
+          ? t('sim.line.waiting', { files: names.clips(clips) })
+          : t('sim.line.waitingRing'),
+        timeoutClips.length
+          ? t('sim.line.waitLimitAudio', { count: maxWaitSec, files: names.clips(timeoutClips) })
+          : t('sim.line.waitLimit', { count: maxWaitSec }),
+      ].join('. ');
+    }
     case 'queued':
-      return t('sim.line.queued', { queue: queueName(line.queueId) });
+      return t('sim.line.queued', { queue: names.queue(line.queueId) });
     case 'queueFailed':
       return t('sim.line.queueFailed');
     case 'timeout':
-      return t('sim.line.timeout');
+      return t(names.voice ? 'sim.voice.timeout' : 'sim.line.timeout');
     case 'closed':
       return t('sim.line.closed');
     case 'abandoned':
-      return t('sim.line.abandoned');
+      return t(names.voice ? 'sim.voice.abandoned' : 'sim.line.abandoned');
     case 'failed':
       return t('sim.line.failed', { reason: t(`sim.reason.${line.reason}`, line.reason) });
   }
@@ -102,6 +134,8 @@ export function SimulatorPanel({
 }) {
   const { t, i18n } = useTranslation('flows');
   const ready = options.status === 'ready' ? options.options : null;
+  const voice = document.family === 'VOICE';
+  const library = usePromptLibrary();
   const [schedules, setSchedules] = useState<Schedules>({ status: 'loading' });
   const loadSchedules = useCallback(() => {
     setSchedules({ status: 'loading' });
@@ -114,12 +148,16 @@ export function SimulatorPanel({
 
   const [language, setLanguage] = useState<'th' | 'en'>(i18n.language === 'en' ? 'en' : 'th');
   const [channel, setChannel] = useState<'WEBCHAT' | 'LINE'>('WEBCHAT');
-  const entries = (ready?.entries ?? []).filter((entry) =>
-    channel === 'LINE' ? entry.kind === 'LINE_CHANNEL' : entry.kind !== 'LINE_CHANNEL',
-  );
+  const entryKind = voice
+    ? 'VOICE_DESTINATION'
+    : channel === 'LINE'
+      ? 'LINE_CHANNEL'
+      : 'WEBCHAT_WIDGET';
+  const entries = (ready?.entries ?? []).filter((entry) => entry.kind === entryKind);
   const [entryId, setEntryId] = useState<string>('');
   const entry = entries.find((item) => item.id === entryId) ?? entries[0];
   const [customerName, setCustomerName] = useState(String(t('sim.defaultCustomer')));
+  const [callerNumber, setCallerNumber] = useState('0812345678');
   const [at, setAt] = useState(() => localInput(new Date()));
   const statusQueues = useMemo(() => queueStatusQueues(document), [document]);
   const [queueStatus, setQueueStatus] = useState<
@@ -140,6 +178,11 @@ export function SimulatorPanel({
   const queueName = (id: string) =>
     ready?.queues.find((queue) => queue.id.toLowerCase() === id.toLowerCase())?.name ??
     t('sim.unknownQueue');
+  const names: Names = {
+    queue: queueName,
+    clips: (ids) => ids.map((id) => library.name(id) ?? String(t('voice.unnamedFile'))).join(' + '),
+    voice,
+  };
 
   const nextFocus = (next: SimSession | null) => {
     setFocusTarget(next ? 'next' : 'start');
@@ -159,7 +202,9 @@ export function SimulatorPanel({
     // lines added after the first batch are read by the transcript's own log
     const first = fresh.length === session.lines.length;
     const parts = first
-      ? fresh.filter((line) => line.kind === 'bot').map((line) => lineText(t, line, queueName))
+      ? fresh
+          .filter((line) => line.kind === 'bot' || line.kind === 'play')
+          .map((line) => lineText(t, line, names))
       : [];
     if (session.run.outcome) parts.push(outcomeText(session));
     if (parts.length) setAnnouncement(parts.join('. '));
@@ -171,10 +216,14 @@ export function SimulatorPanel({
     setFocusTarget(null);
     const panel = root.current;
     if (!panel) return;
+    // the next key of a number is pressed from where the last one was
+    const keys = panel.querySelector('[data-sim-focus="keys"]');
+    if (keys?.contains(window.document.activeElement)) return;
     const pick =
       focusTarget === 'start'
         ? panel.querySelector<HTMLElement>('[data-sim-focus="start"] button')
         : (panel.querySelector<HTMLElement>('[data-sim-focus="queue"] button') ??
+          panel.querySelector<HTMLElement>('[data-sim-focus="keys"] button') ??
           panel.querySelector<HTMLElement>('[data-sim-focus="quick"] button') ??
           panel.querySelector<HTMLElement>('[data-sim-focus="reply"] input') ??
           panel.querySelector<HTMLElement>('[data-sim-focus="outcome"]'));
@@ -188,8 +237,11 @@ export function SimulatorPanel({
       .find((line) => ['queued', 'failed', 'abandoned', 'closed'].includes(line.kind));
     if (outcome.kind === 'QUEUED')
       return t('sim.outcome.QUEUED', { queue: queueName(outcome.queueId) });
-    const head = t(`sim.outcome.${outcome.kind}`);
-    return detail?.kind === 'failed' ? `${head} (${lineText(t, detail, queueName)})` : head;
+    const head =
+      voice && outcome.kind !== 'FAILED'
+        ? t(`sim.voice.outcome.${outcome.kind}`)
+        : t(`sim.outcome.${outcome.kind}`);
+    return detail?.kind === 'failed' ? `${head} (${lineText(t, detail, names)})` : head;
   };
 
   const start = () => {
@@ -197,9 +249,18 @@ export function SimulatorPanel({
     const when = new Date(at);
     const settings: SimSettings = {
       language,
-      channel,
+      channel: voice ? 'VOICE' : channel,
       entryPointId: entry?.id ?? '',
       customerName,
+      ...(voice
+        ? {
+            callerNumber,
+            dialedNumber: entry?.name ?? '',
+            promptDurationSec: Object.fromEntries(
+              library.prompts.map((prompt) => [prompt.id.toLowerCase(), prompt.durationMs / 1000]),
+            ),
+          }
+        : {}),
       at: Number.isNaN(when.getTime()) ? new Date() : when,
       queueStatus: Object.fromEntries(
         statusQueues.map((id) => {
@@ -215,7 +276,7 @@ export function SimulatorPanel({
         }),
       ),
     };
-    const result = simStart(document, settings, schedules.list, firstMessage);
+    const result = simStart(document, settings, schedules.list, voice ? '' : firstMessage);
     if (!result.ok) {
       setStartProblem(t(`sim.cannotStart.${result.reason}`));
       return;
@@ -247,7 +308,7 @@ export function SimulatorPanel({
           {announcement}
         </div>
         {heading}
-        <p className="flows-muted">{t('sim.intro')}</p>
+        <p className="flows-muted">{t(voice ? 'sim.voice.intro' : 'sim.intro')}</p>
         {blocked ? (
           <div className="flows-banner flows-banner-critical" role="alert">
             <span>
@@ -282,32 +343,43 @@ export function SimulatorPanel({
                 { id: 'en', label: t('sim.languageEn') },
               ]}
             />
-            <Select
-              label={t('sim.channel')}
-              selectedKey={channel}
-              onSelectionChange={(key) => {
-                setChannel(key === 'LINE' ? 'LINE' : 'WEBCHAT');
-                setEntryId('');
-              }}
-              options={[
-                { id: 'WEBCHAT', label: t('entryKind.WEBCHAT_WIDGET') },
-                { id: 'LINE', label: t('entryKind.LINE_CHANNEL') },
-              ]}
-            />
+            {voice ? (
+              <TextField
+                label={t('sim.voice.caller')}
+                value={callerNumber}
+                inputMode="tel"
+                onChange={setCallerNumber}
+              />
+            ) : (
+              <Select
+                label={t('sim.channel')}
+                selectedKey={channel}
+                onSelectionChange={(key) => {
+                  setChannel(key === 'LINE' ? 'LINE' : 'WEBCHAT');
+                  setEntryId('');
+                }}
+                options={[
+                  { id: 'WEBCHAT', label: t('entryKind.WEBCHAT_WIDGET') },
+                  { id: 'LINE', label: t('entryKind.LINE_CHANNEL') },
+                ]}
+              />
+            )}
           </div>
           {entries.length > 0 ? (
             <Select
-              label={t('sim.entry')}
+              label={t(voice ? 'sim.voice.number' : 'sim.entry')}
               selectedKey={entry?.id ?? null}
               onSelectionChange={(key) => setEntryId(String(key))}
               options={entries.map((item) => ({ id: item.id, label: item.name }))}
             />
           ) : null}
-          <TextField
-            label={t('sim.customerName')}
-            value={customerName}
-            onChange={setCustomerName}
-          />
+          {voice ? null : (
+            <TextField
+              label={t('sim.customerName')}
+              value={customerName}
+              onChange={setCustomerName}
+            />
+          )}
           <TextField
             label={t('sim.at')}
             type="datetime-local"
@@ -341,12 +413,14 @@ export function SimulatorPanel({
               />
             </div>
           ))}
-          <TextField
-            label={t('sim.firstMessage')}
-            value={firstMessage}
-            onChange={setFirstMessage}
-            description={t('sim.firstMessageHelp')}
-          />
+          {voice ? null : (
+            <TextField
+              label={t('sim.firstMessage')}
+              value={firstMessage}
+              onChange={setFirstMessage}
+              description={t('sim.firstMessageHelp')}
+            />
+          )}
         </fieldset>
         {startProblem ? (
           <p className="flows-error" role="alert">
@@ -368,6 +442,13 @@ export function SimulatorPanel({
 
   const ended = session.run.outcome !== null;
   const waitingInput = canAnswer(session);
+  const call = simCallState(session);
+  const lastPlay = [...session.lines].reverse().find((line) => line.kind === 'play');
+  const listening = library.player.active?.id === SIM_PLAYER;
+  const press = (next: SimSession) => {
+    library.player.stop();
+    update(next);
+  };
   const lastBot = [...session.lines].reverse().find((line) => line.kind === 'bot');
   const quickReplies = waitingInput && lastBot?.kind === 'bot' ? lastBot.quickReplies : [];
   // the end of the test is said once, in the outcome line under the transcript
@@ -376,13 +457,18 @@ export function SimulatorPanel({
   );
   const messages: ChatTranscriptMessage[] = shown.map((line) => ({
     id: line.id,
-    side: line.kind === 'bot' ? 'other' : line.kind === 'customer' ? 'self' : 'system',
-    ...(line.kind === 'bot'
+    side:
+      line.kind === 'bot' || line.kind === 'play'
+        ? 'other'
+        : line.kind === 'customer' || line.kind === 'key'
+          ? 'self'
+          : 'system',
+    ...(line.kind === 'bot' || line.kind === 'play'
       ? { author: t('sim.bot') }
-      : line.kind === 'customer'
+      : line.kind === 'customer' || line.kind === 'key'
         ? { author: t('sim.customer') }
         : {}),
-    text: lineText(t, line, queueName),
+    text: lineText(t, line, names),
   }));
   const send = (text: string, optionId?: string) => {
     if (!text.trim()) return;
@@ -412,7 +498,7 @@ export function SimulatorPanel({
         className="flow-panel-tabs"
       >
         <TabList aria-label={t('sim.title')}>
-          <Tab id="chat">{t('sim.tab.chat')}</Tab>
+          <Tab id="chat">{t(voice ? 'sim.voice.tab' : 'sim.tab.chat')}</Tab>
           <Tab id="path">{t('sim.tab.path', { count: trace.length })}</Tab>
           <Tab id="variables">{t('sim.tab.variables')}</Tab>
         </TabList>
@@ -432,7 +518,9 @@ export function SimulatorPanel({
               data-sim-focus="queue"
             >
               <p id="flow-sim-ask">
-                {t('sim.queueAsk', { queue: queueName(session.enqueue.queueId) })}
+                {t(voice ? 'sim.voice.queueAsk' : 'sim.queueAsk', {
+                  queue: queueName(session.enqueue.queueId),
+                })}
               </p>
               <div className="flow-sim-buttons">
                 <Button size="sm" onPress={() => update(simQueueAnswer(session, 'primary'))}>
@@ -453,6 +541,47 @@ export function SimulatorPanel({
                   onPress={() => update(simQueueAnswer(session, 'failed'))}
                 >
                   {t('sim.queueRefuse')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {call ? (
+            <div className="flow-sim-reply" role="group" aria-label={t('sim.voice.keypad')}>
+              <p>{t(call === 'PROMPT' ? 'sim.voice.prompt' : 'sim.voice.waiting')}</p>
+              <div className="flow-sim-keypad" data-sim-focus="keys">
+                {KEYPAD.map((key) => (
+                  <Button
+                    key={key}
+                    size="sm"
+                    variant="secondary"
+                    aria-label={t('sim.voice.press', { digit: key })}
+                    onPress={() => press(simKey(session, key))}
+                  >
+                    {key}
+                  </Button>
+                ))}
+              </div>
+              <div className="flow-sim-buttons">
+                {lastPlay?.kind === 'play' ? (
+                  <Button
+                    size="sm"
+                    onPress={() =>
+                      listening
+                        ? library.player.stop()
+                        : library.player.play(SIM_PLAYER, lastPlay.clips)
+                    }
+                  >
+                    {t(listening ? 'prompts.stop' : 'sim.voice.listen')}
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() =>
+                    press(call === 'PROMPT' ? simHearPrompt(session) : simTimeout(session))
+                  }
+                >
+                  {t(call === 'PROMPT' ? 'sim.voice.heard' : 'sim.voice.silent')}
                 </Button>
               </div>
             </div>
@@ -554,12 +683,19 @@ export function SimulatorPanel({
         </TabPanel>
       </Tabs>
       <div className="flow-sim-buttons flow-sim-footer">
-        <Button size="sm" variant="secondary" onPress={() => update(null, null)}>
+        <Button
+          size="sm"
+          variant="secondary"
+          onPress={() => {
+            library.player.stop();
+            update(null, null);
+          }}
+        >
           {t('sim.restart')}
         </Button>
         {!ended ? (
-          <Button size="sm" variant="ghost" onPress={() => update(simAbandon(session))}>
-            {t('sim.abandon')}
+          <Button size="sm" variant="ghost" onPress={() => press(simAbandon(session))}>
+            {t(voice ? 'sim.voice.abandon' : 'sim.abandon')}
           </Button>
         ) : null}
       </div>

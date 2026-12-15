@@ -3,6 +3,12 @@ import { FlowApiError } from './api.js';
 import { encodePromptWav } from './prompt-audio.js';
 import type { VoicePrompt, VoicePromptApi } from './prompts-api.js';
 
+const idOf = (n: number) => `77777777-7777-4777-8777-${String(n).padStart(12, '0')}`;
+/** the files the sample voice flow plays */
+export const PROMPT_GREETING_TH = idOf(1);
+export const PROMPT_GREETING_EN = idOf(2);
+export const PROMPT_MENU_TH = idOf(3);
+
 export function createFakePromptApi(canEdit: boolean): VoicePromptApi {
   const at = '2026-12-13T09:00:00.000Z';
   const tone = (seconds: number) =>
@@ -23,7 +29,7 @@ export function createFakePromptApi(canEdit: boolean): VoicePromptApi {
     prompt: Pick<VoicePrompt, 'name' | 'language'> & Partial<VoicePrompt>,
     wav: Blob,
   ) => {
-    const id = `77777777-7777-4777-8777-${String(next++).padStart(12, '0')}`;
+    const id = idOf(next++);
     files.set(id, wav);
     return {
       id,

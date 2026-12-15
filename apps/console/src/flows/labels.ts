@@ -5,12 +5,15 @@
 import type { TFunction } from 'i18next';
 import {
   outputPorts,
+  localizeAudio,
   RESERVED_PORT_IDS,
   type FlowDiagnostic,
   type FlowDocumentV1,
   type FlowNode,
+  type LocalizedAudio,
   type LocalizedText,
 } from '@d-contact/flow-engine';
+import type { FlowEntryKind } from './api.js';
 import { allNodes, outlineOrder } from './model.js';
 
 export type FlowT = TFunction<'flows'>;
@@ -23,6 +26,7 @@ export function problemSummary(t: FlowT, errors: number, warnings: number): stri
 export function nodeKind(node: FlowNode): string {
   if (node.type === 'COLLECT') return `COLLECT_${node.config.mode}`;
   if (node.type === 'CONDITION') return `CONDITION_${node.config.kind}`;
+  if (node.type === 'PLAY' && node.config.audio) return 'PLAY_AUDIO';
   return node.type;
 }
 
@@ -45,6 +49,13 @@ export function portLabel(t: FlowT, node: FlowNode, portId: string, language: st
     const option = node.config.options.find((candidate) => candidate.portId === portId);
     if (option) return t('port.option', { label: localized(option.label, language) || portId });
   }
+  if (node.type === 'COLLECT' && node.config.mode === 'MENU') {
+    const option = node.config.options.find((candidate) => candidate.portId === portId);
+    if (option)
+      return option.label?.trim()
+        ? t('port.key', { key: option.key, label: option.label.trim() })
+        : t('port.keyOnly', { key: option.key });
+  }
   if (node.type === 'CONDITION' && node.config.kind === 'EXPRESSION') {
     const branch = node.config.branches.find((candidate) => candidate.portId === portId);
     if (branch) return t('port.branch', { label: branch.label?.trim() || portId });
@@ -54,13 +65,36 @@ export function portLabel(t: FlowT, node: FlowNode, portId: string, language: st
     : portId;
 }
 
-export function nodeSummary(t: FlowT, node: FlowNode, language: string): string {
+/** the names of the files a caller of this language hears, in order */
+function audioSummary(
+  audio: LocalizedAudio | undefined,
+  language: string,
+  promptName: (id: string) => string | undefined,
+): string {
+  const clips = localizeAudio(audio, language.startsWith('en') ? 'en' : 'th');
+  return clips.map((id) => promptName(id) ?? id.slice(0, 8)).join(' + ');
+}
+
+export function nodeSummary(
+  t: FlowT,
+  node: FlowNode,
+  language: string,
+  promptName: (id: string) => string | undefined = () => undefined,
+): string {
   switch (node.type) {
     case 'TRIGGER':
       return '';
     case 'PLAY':
+      if (node.config.audio)
+        return audioSummary(node.config.audio, language, promptName) || t('nodeSummary.noAudio');
       return localized(node.config.text, language) || t('nodeSummary.noText');
     case 'COLLECT':
+      if (node.config.mode === 'MENU')
+        return t('nodeSummary.menu', {
+          keys: node.config.options.map((option) => option.key).join(' '),
+          seconds: node.config.timeoutSec,
+        });
+      if (node.config.mode === 'DIGITS' && !node.config.assign) return t('nodeSummary.noVariable');
       return node.config.mode === 'QUICK_REPLY'
         ? t('nodeSummary.options', {
             count: node.config.options.length,
@@ -80,8 +114,32 @@ export function nodeSummary(t: FlowT, node: FlowNode, language: string): string 
         ? t('nodeSummary.noQueue')
         : '';
     case 'END':
+      if (node.config.audio) return audioSummary(node.config.audio, language, promptName);
       return localized(node.config.text, language);
   }
+}
+
+/** every audio setting of a step; a file can be used more than once */
+export function nodeAudio(node: FlowNode): LocalizedAudio[] {
+  const of = (...values: (LocalizedAudio | undefined)[]) =>
+    values.filter((value): value is LocalizedAudio => typeof value === 'object' && value !== null);
+  switch (node.type) {
+    case 'PLAY':
+    case 'END':
+      return of(node.config.audio);
+    case 'COLLECT':
+      return node.config.mode === 'MENU' || node.config.mode === 'DIGITS'
+        ? of(node.config.audio, node.config.retryAudio)
+        : [];
+    case 'QUEUE':
+      return of(node.config.waiting?.audio, node.config.waiting?.timeoutAudio);
+    default:
+      return [];
+  }
+}
+
+function nodePrompts(node: FlowNode): string[] {
+  return nodeAudio(node).flatMap((audio) => [...(audio.th ?? []), ...(audio.en ?? [])]);
 }
 
 export interface PlacedDiagnostic {
@@ -93,7 +151,8 @@ export interface PlacedDiagnostic {
 
 /**
  * Translates diagnostics and places them on steps. Reference problems the server adds
- * (`references.queues.<id>`, `references.businessHours.<id>`) land on every step that uses that queue or schedule.
+ * (`references.queues.<id>`, `references.businessHours.<id>`, `references.prompts.<id>`) land on every step that
+ * uses that queue, schedule or prompt file.
  */
 export function placeDiagnostics(
   t: FlowT,
@@ -104,27 +163,39 @@ export function placeDiagnostics(
   const order = outlineOrder(document);
   const nodes = allNodes(document);
   const placed = diagnostics.map((diagnostic): PlacedDiagnostic => {
-    const reference = /^references\.(queues|businessHours)\.(.+)$/.exec(diagnostic.path ?? '');
+    const reference = /^references\.(queues|businessHours|prompts)\.(.+)$/.exec(
+      diagnostic.path ?? '',
+    );
     if (reference) {
       const [, kind, id] = reference;
       const nodeIds = nodes
         .filter((node) =>
-          kind === 'queues'
-            ? (node.type === 'QUEUE' &&
-                (('value' in node.config.queue && node.config.queue.value === id) ||
-                  node.config.fallbackQueueId === id)) ||
-              (node.type === 'CONDITION' &&
-                node.config.kind === 'QUEUE_STATUS' &&
-                node.config.queueId === id)
-            : node.type === 'CONDITION' &&
-              node.config.kind === 'BUSINESS_HOURS' &&
-              node.config.scheduleId === id,
+          kind === 'prompts'
+            ? nodePrompts(node).some((prompt) => prompt.toLowerCase() === id!.toLowerCase())
+            : kind === 'queues'
+              ? (node.type === 'QUEUE' &&
+                  (('value' in node.config.queue && node.config.queue.value === id) ||
+                    node.config.fallbackQueueId === id)) ||
+                (node.type === 'CONDITION' &&
+                  node.config.kind === 'QUEUE_STATUS' &&
+                  node.config.queueId === id)
+              : node.type === 'CONDITION' &&
+                node.config.kind === 'BUSINESS_HOURS' &&
+                node.config.scheduleId === id,
         )
         .map((node) => node.nodeId);
       return {
         diagnostic,
         nodeIds,
-        text: t(kind === 'queues' ? 'diag.QUEUE_UNUSABLE' : 'diag.SCHEDULE_UNUSABLE'),
+        text: t(
+          kind === 'queues'
+            ? document.family === 'VOICE'
+              ? 'diag.QUEUE_UNUSABLE_VOICE'
+              : 'diag.QUEUE_UNUSABLE'
+            : kind === 'prompts'
+              ? 'diag.PROMPT_UNUSABLE'
+              : 'diag.SCHEDULE_UNUSABLE',
+        ),
       };
     }
     const node = diagnostic.nodeId
@@ -138,6 +209,10 @@ export function placeDiagnostics(
       'TEXT_MISSING',
       'VARIABLE_UNDECLARED',
       'CONFIG_INVALID',
+      'AUDIO_MISSING',
+      'KEY_DUPLICATE',
+      'PROMPT_LANGUAGE',
+      'VARIABLE_TYPE_MISMATCH',
     ];
     const text =
       diagnostic.code === 'PORT_UNCONNECTED' && node && diagnostic.portId
@@ -163,6 +238,13 @@ export function openPorts(document: FlowDocumentV1, node: FlowNode): string[] {
   );
 }
 
+/** the colour of a channel on entry point chips */
+export const ENTRY_CHIP: Readonly<Record<FlowEntryKind, string>> = {
+  WEBCHAT_WIDGET: 'flows-chip-webchat',
+  LINE_CHANNEL: 'flows-chip-line',
+  VOICE_DESTINATION: 'flows-chip-voice',
+};
+
 export function formatTime(iso: string, language: string): string {
   return new Intl.DateTimeFormat(language.startsWith('en') ? 'en-GB' : 'th-TH', {
     dateStyle: 'medium',
@@ -183,6 +265,7 @@ export function errorText(t: FlowT, error: unknown): string {
     'FORBIDDEN',
     'NOT_FOUND',
     'VALIDATION_FAILED',
+    'CONFIG_BUSY',
   ];
   return code && known.includes(code) ? t(`error.${code}` as never) : t('error.generic');
 }

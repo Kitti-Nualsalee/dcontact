@@ -58,6 +58,7 @@ import {
 import {
   errorText,
   formatTime,
+  nodeKind,
   nodeName,
   nodeTypeLabel,
   openPorts,
@@ -70,6 +71,7 @@ import { flowsHref } from './flows-page.js';
 import { RunsPanel } from './runs-panel.js';
 import { SimulatorPanel } from './simulator-panel.js';
 import { simTrail, type FlowTrail, type SimSession } from './simulator.js';
+import { PromptLibraryProvider, usePromptLibrary } from './prompt-library.js';
 import { PropertiesPanel, type OptionsState } from './properties.js';
 import { DuplicateFlowDialog } from './transfer-dialogs.js';
 import { buildExport, exportFileName } from './transfer.js';
@@ -116,6 +118,7 @@ export function FlowEditor({
   onBack,
   onOpenEntries,
   onOpenHours,
+  onOpenPrompts,
   onOpenFlow,
 }: {
   api: FlowApi;
@@ -123,6 +126,7 @@ export function FlowEditor({
   onBack: () => void;
   onOpenEntries: () => void;
   onOpenHours: () => void;
+  onOpenPrompts: () => void;
   onOpenFlow: (flowId: string) => void;
 }) {
   const { t } = useTranslation('flows');
@@ -189,26 +193,29 @@ export function FlowEditor({
       </main>
     );
   return (
-    <EditorBody
-      key={`${state.version.id}:${state.version.updatedAt}`}
-      api={api}
-      loaded={state}
-      options={options}
-      onReload={(wanted) => load(wanted)}
-      takeCarriedRun={() => {
-        const runId = carriedRun.current;
-        carriedRun.current = null;
-        return runId;
-      }}
-      onCarryRun={(runId) => {
-        carriedRun.current = runId;
-      }}
-      onRetryOptions={loadOptions}
-      onBack={onBack}
-      onOpenEntries={onOpenEntries}
-      onOpenHours={onOpenHours}
-      onOpenFlow={onOpenFlow}
-    />
+    <PromptLibraryProvider api={api.prompts} enabled={state.flow.family === 'VOICE'}>
+      <EditorBody
+        key={`${state.version.id}:${state.version.updatedAt}`}
+        api={api}
+        loaded={state}
+        options={options}
+        onReload={(wanted) => load(wanted)}
+        takeCarriedRun={() => {
+          const runId = carriedRun.current;
+          carriedRun.current = null;
+          return runId;
+        }}
+        onCarryRun={(runId) => {
+          carriedRun.current = runId;
+        }}
+        onRetryOptions={loadOptions}
+        onBack={onBack}
+        onOpenEntries={onOpenEntries}
+        onOpenHours={onOpenHours}
+        onOpenPrompts={onOpenPrompts}
+        onOpenFlow={onOpenFlow}
+      />
+    </PromptLibraryProvider>
   );
 }
 
@@ -225,6 +232,7 @@ function EditorBody({
   onBack,
   onOpenEntries,
   onOpenHours,
+  onOpenPrompts,
   onOpenFlow,
 }: {
   api: FlowApi;
@@ -237,9 +245,11 @@ function EditorBody({
   onBack: () => void;
   onOpenEntries: () => void;
   onOpenHours: () => void;
+  onOpenPrompts: () => void;
   onOpenFlow: (flowId: string) => void;
 }) {
   const { t, i18n } = useTranslation('flows');
+  const library = usePromptLibrary();
   const { flow, versions, version, canEdit } = loaded;
   const flowId = flow.id;
   const isDraft = version.status === 'DRAFT';
@@ -459,6 +469,7 @@ function EditorBody({
       document: version.document,
       queues: lists.queues,
       businessHours: lists.businessHours,
+      prompts: library.prompts,
     });
     const url = URL.createObjectURL(
       new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }),
@@ -874,6 +885,7 @@ function EditorBody({
             onAddAfter={(nodeId, portId) => setPalette({ nodeId, portId })}
             onRetryOptions={onRetryOptions}
             onOpenHours={() => guard(onOpenHours)}
+            onOpenPrompts={() => guard(onOpenPrompts)}
           />
         )}
       </div>
@@ -1146,7 +1158,7 @@ function Outline({
             }
           }}
         >
-          <NodeIcon kind={node.type} />
+          <NodeIcon kind={nodeKind(node)} />
           <span className="flow-outline-name">{nodeName(t, node)}</span>
           {document.settings.fallbackNodeId === nodeId ? (
             <Badge>{t('panel.fallbackTag')}</Badge>
@@ -1387,29 +1399,56 @@ function VariableDialog({
   );
 }
 
+interface PaletteItem {
+  type: FlowStepNodeType;
+  variant?: string;
+  kind: string;
+}
+
+const CONDITIONS: PaletteItem[] = [
+  { type: 'CONDITION', variant: 'EXPRESSION', kind: 'CONDITION_EXPRESSION' },
+  { type: 'CONDITION', variant: 'QUEUE_STATUS', kind: 'CONDITION_QUEUE_STATUS' },
+  { type: 'SETVAR', kind: 'SETVAR' },
+];
+
 const PALETTE_KINDS: Record<
-  'basic' | 'advanced',
-  { type: FlowStepNodeType; variant?: string; kind: string }[]
+  FlowDocumentV1['family'],
+  Record<'basic' | 'advanced', PaletteItem[]>
 > = {
-  basic: [
-    { type: 'PLAY', kind: 'PLAY' },
-    { type: 'COLLECT', kind: 'COLLECT_QUICK_REPLY' },
-    { type: 'COLLECT', variant: 'TEXT', kind: 'COLLECT_TEXT' },
-    { type: 'CONDITION', kind: 'CONDITION_BUSINESS_HOURS' },
-    { type: 'QUEUE', kind: 'QUEUE' },
-    { type: 'END', kind: 'END' },
-  ],
-  advanced: [
-    { type: 'CONDITION', variant: 'EXPRESSION', kind: 'CONDITION_EXPRESSION' },
-    { type: 'CONDITION', variant: 'QUEUE_STATUS', kind: 'CONDITION_QUEUE_STATUS' },
-    { type: 'SETVAR', kind: 'SETVAR' },
-  ],
+  CHAT: {
+    basic: [
+      { type: 'PLAY', kind: 'PLAY' },
+      { type: 'COLLECT', kind: 'COLLECT_QUICK_REPLY' },
+      { type: 'COLLECT', variant: 'TEXT', kind: 'COLLECT_TEXT' },
+      { type: 'CONDITION', kind: 'CONDITION_BUSINESS_HOURS' },
+      { type: 'QUEUE', kind: 'QUEUE' },
+      { type: 'END', kind: 'END' },
+    ],
+    advanced: CONDITIONS,
+  },
+  VOICE: {
+    basic: [
+      { type: 'PLAY', kind: 'PLAY_AUDIO' },
+      { type: 'COLLECT', variant: 'MENU', kind: 'COLLECT_MENU' },
+      { type: 'COLLECT', variant: 'DIGITS', kind: 'COLLECT_DIGITS' },
+      { type: 'CONDITION', kind: 'CONDITION_BUSINESS_HOURS' },
+      { type: 'QUEUE', kind: 'QUEUE' },
+      { type: 'END', kind: 'END' },
+    ],
+    advanced: CONDITIONS,
+  },
 };
+
+/** what a step does on a call, where the words for a chat would be wrong */
+const VOICE_HELP: Readonly<Record<string, string>> = { QUEUE: 'QUEUE_VOICE', END: 'END_VOICE' };
 
 const PALETTE_PORTS: Record<string, string[]> = {
   PLAY: ['next'],
+  PLAY_AUDIO: ['next'],
   COLLECT_QUICK_REPLY: ['noMatch', 'timeout'],
   COLLECT_TEXT: ['done', 'noMatch', 'timeout'],
+  COLLECT_MENU: ['noMatch', 'timeout'],
+  COLLECT_DIGITS: ['done', 'noMatch', 'timeout'],
   CONDITION_BUSINESS_HOURS: ['open', 'closed'],
   CONDITION_EXPRESSION: ['else'],
   CONDITION_QUEUE_STATUS: ['yes', 'no'],
@@ -1447,7 +1486,7 @@ function Palette({
         autoFocus
       />
       {(['basic', 'advanced'] as const).map((group) => {
-        const items = PALETTE_KINDS[group].filter(
+        const items = PALETTE_KINDS[document.family][group].filter(
           (item) =>
             (allowed.basic.includes(item.type) || allowed.advanced.includes(item.type)) &&
             (!needle ||
@@ -1473,10 +1512,14 @@ function Palette({
                     onClick={() => onPick(item.type, item.variant)}
                   >
                     <span className="flow-palette-name">
-                      <NodeIcon kind={item.type} />
+                      <NodeIcon kind={item.kind} />
                       {t(`node.${item.kind}` as never)}
                     </span>
-                    <span className="flows-muted">{t(`nodeHelp.${item.kind}` as never)}</span>
+                    <span className="flows-muted">
+                      {t(
+                        `nodeHelp.${(document.family === 'VOICE' && VOICE_HELP[item.kind]) || item.kind}` as never,
+                      )}
+                    </span>
                     {PALETTE_PORTS[item.kind]!.length ? (
                       <span className="flows-muted">
                         {t('palette.exits', {

@@ -15,7 +15,12 @@ import type {
 
 import { createVoicePromptApi, type VoicePromptApi } from './prompts-api.js';
 
-export type FlowEntryKind = 'WEBCHAT_WIDGET' | 'LINE_CHANNEL';
+export type FlowEntryKind = 'WEBCHAT_WIDGET' | 'LINE_CHANNEL' | 'VOICE_DESTINATION';
+
+/** which flows an entry point can run */
+export function entryFamily(kind: FlowEntryKind): FlowFamily {
+  return kind === 'VOICE_DESTINATION' ? 'VOICE' : 'CHAT';
+}
 
 export interface FlowEntry {
   kind: FlowEntryKind;
@@ -55,7 +60,8 @@ export interface FlowVersionDetail extends FlowVersionSummary {
 }
 
 export interface FlowOptions {
-  queues: { id: string; name: string }[];
+  /** `voice`: the queue is ready to take calls from a voice flow */
+  queues: { id: string; name: string; voice: boolean }[];
   businessHours: { id: string; name: string; status: 'DRAFT' | 'ACTIVE'; timezone: string }[];
   entries: FlowEntry[];
 }

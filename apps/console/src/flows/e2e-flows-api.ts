@@ -6,6 +6,7 @@
 import { compileFlow, type FlowDocumentV1 } from '@d-contact/flow-engine';
 import {
   FlowApiError,
+  entryFamily,
   type BusinessHoursSchedule,
   type FlowApi,
   type FlowEntry,
@@ -13,7 +14,12 @@ import {
   type FlowRunDetail,
   type FlowVersionDetail,
 } from './api.js';
-import { createFakePromptApi } from './e2e-prompts-api.js';
+import {
+  PROMPT_GREETING_EN,
+  PROMPT_GREETING_TH,
+  PROMPT_MENU_TH,
+  createFakePromptApi,
+} from './e2e-prompts-api.js';
 import { sampleRuns, summarizeRuns } from './e2e-flows-runs.js';
 
 const QUEUE_GENERAL = '11111111-1111-4111-8111-111111111111';
@@ -112,6 +118,84 @@ export const sampleDocument: FlowDocumentV1 = {
   settings: { fallbackNodeId: 'toGeneral' },
 };
 
+/** a voice flow with every step of a call, using the sample files of the prompt library */
+export const sampleVoiceDocument: FlowDocumentV1 = {
+  schemaVersion: 'FLOW_AUTHORING_V1',
+  family: 'VOICE',
+  variables: [{ key: 'memberNo', type: 'string', label: 'Member number', showToAgent: true }],
+  trigger: { nodeId: 'start', type: 'TRIGGER' },
+  nodes: [
+    {
+      nodeId: 'greet',
+      type: 'PLAY',
+      label: 'Greeting',
+      config: { audio: { th: [PROMPT_GREETING_TH], en: [PROMPT_GREETING_EN] } },
+    },
+    {
+      nodeId: 'menu',
+      type: 'COLLECT',
+      label: 'Main menu',
+      config: {
+        mode: 'MENU',
+        audio: { th: [PROMPT_MENU_TH] },
+        options: [
+          { portId: 'member', key: '1', label: 'Members' },
+          { portId: 'other', key: '0', label: 'Talk to an agent' },
+        ],
+        timeoutSec: 5,
+        maxAttempts: 2,
+      },
+    },
+    {
+      nodeId: 'number',
+      type: 'COLLECT',
+      label: 'Member number',
+      config: {
+        mode: 'DIGITS',
+        audio: { th: [PROMPT_MENU_TH] },
+        assign: 'memberNo',
+        minDigits: 4,
+        maxDigits: 6,
+        terminator: '#',
+        interDigitSec: 3,
+        timeoutSec: 5,
+        maxAttempts: 2,
+      },
+    },
+    {
+      nodeId: 'toAgent',
+      type: 'QUEUE',
+      label: 'Service queue',
+      config: {
+        queue: { value: QUEUE_GENERAL },
+        waiting: { maxWaitSec: 300, timeoutAudio: { en: [PROMPT_GREETING_EN] } },
+      },
+    },
+    { nodeId: 'end', type: 'END', config: {} },
+  ],
+  edges: [
+    { edgeId: 'e1', source: { nodeId: 'start', portId: 'next' }, target: { nodeId: 'greet' } },
+    { edgeId: 'e2', source: { nodeId: 'greet', portId: 'next' }, target: { nodeId: 'menu' } },
+    { edgeId: 'e3', source: { nodeId: 'menu', portId: 'member' }, target: { nodeId: 'number' } },
+    { edgeId: 'e4', source: { nodeId: 'menu', portId: 'other' }, target: { nodeId: 'toAgent' } },
+    { edgeId: 'e5', source: { nodeId: 'menu', portId: 'noMatch' }, target: { nodeId: 'toAgent' } },
+    { edgeId: 'e6', source: { nodeId: 'menu', portId: 'timeout' }, target: { nodeId: 'end' } },
+    { edgeId: 'e7', source: { nodeId: 'number', portId: 'done' }, target: { nodeId: 'toAgent' } },
+    {
+      edgeId: 'e8',
+      source: { nodeId: 'number', portId: 'noMatch' },
+      target: { nodeId: 'toAgent' },
+    },
+    {
+      edgeId: 'e9',
+      source: { nodeId: 'number', portId: 'timeout' },
+      target: { nodeId: 'toAgent' },
+    },
+    { edgeId: 'e10', source: { nodeId: 'toAgent', portId: 'failed' }, target: { nodeId: 'end' } },
+  ],
+  settings: { fallbackNodeId: 'toAgent' },
+};
+
 const starter: FlowDocumentV1 = {
   schemaVersion: 'FLOW_AUTHORING_V1',
   family: 'CHAT',
@@ -140,6 +224,14 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
       kind: 'LINE_CHANNEL',
       id: id(),
       name: 'LINE @shop',
+      enabled: true,
+      flowId: null,
+      revision: 1,
+    },
+    {
+      kind: 'VOICE_DESTINATION',
+      id: id(),
+      name: '021000011',
       enabled: true,
       flowId: null,
       revision: 1,
@@ -190,6 +282,28 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
     },
   );
   flows.push(sample);
+  flows.push({
+    summary: {
+      id: id(),
+      name: 'Main line',
+      description: 'Greets, offers a menu and takes a member number',
+      family: 'VOICE',
+      revision: 1,
+      updatedAt: now(),
+    },
+    versions: [
+      {
+        id: id(),
+        version: 1,
+        status: 'DRAFT',
+        note: '',
+        updatedAt: now(),
+        publishedAt: null,
+        document: sampleVoiceDocument,
+        diagnostics: [],
+      },
+    ],
+  });
   entries[0]!.flowId = sample.summary.id;
   const published = sample.versions.find((v) => v.status === 'PUBLISHED')!;
   const runs: FlowRunDetail[] = sampleRuns({
@@ -249,8 +363,8 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
     options: () =>
       delay(() => ({
         queues: [
-          { id: QUEUE_GENERAL, name: 'General' },
-          { id: QUEUE_BILLING, name: 'Billing' },
+          { id: QUEUE_GENERAL, name: 'General', voice: true },
+          { id: QUEUE_BILLING, name: 'Billing', voice: false },
         ],
         businessHours: schedules.map(({ id: scheduleId, name, status, timezone }) => ({
           id: scheduleId,
@@ -281,7 +395,7 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
               note: '',
               updatedAt: now(),
               publishedAt: null,
-              document: body.document ?? starter,
+              document: body.document ?? { ...starter, family: body.family },
               diagnostics: [],
             },
           ],
@@ -387,6 +501,7 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
         if (entry.revision !== body.expectedRevision) fail(409, 'REVISION_CONFLICT');
         if (body.flowId) {
           const flow = find(body.flowId);
+          if (flow.summary.family !== entryFamily(kind)) fail(409, 'FAMILY_MISMATCH');
           if (!flow.versions.some((v) => v.status === 'PUBLISHED')) fail(409, 'NOT_PUBLISHED');
         }
         entry.flowId = body.flowId;
