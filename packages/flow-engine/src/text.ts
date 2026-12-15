@@ -1,9 +1,17 @@
-import type { FlowLanguage, FlowScalar, LocalizedText } from './document.js';
+import type { FlowLanguage, FlowScalar, LocalizedAudio, LocalizedText } from './document.js';
 
 /** Picks the text for the run language, falling back to the other supported language. */
 export function localize(text: LocalizedText | undefined, language: FlowLanguage): string {
   if (!text) return '';
   return text[language] ?? text.th ?? text.en ?? '';
+}
+
+/** Picks the prompt files for the run language, falling back to the other supported language. */
+export function localizeAudio(
+  audio: LocalizedAudio | undefined,
+  language: FlowLanguage,
+): readonly string[] {
+  return [audio?.[language], audio?.th, audio?.en].find((clips) => clips && clips.length > 0) ?? [];
 }
 
 const PLACEHOLDER = /\{\{\s*(vars|system)\.([A-Za-z][A-Za-z0-9_]*)\s*\}\}/g;

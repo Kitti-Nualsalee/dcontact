@@ -32,9 +32,29 @@ export const FLOW_LIMITS = Object.freeze({
   collectAttemptsMax: 5,
   traceEntries: 200,
   documentBytes: 512 * 1024,
+  /** VOICE: clips played one after another in one prompt, per language */
+  audioClips: 10,
+  /** VOICE: seconds a caller has to press a key once the prompt has ended */
+  voiceTimeoutSecMin: 1,
+  voiceTimeoutSecMax: 60,
+  interDigitSecMax: 20,
+  digitsMax: 32,
+  /** VOICE: how long a playback may stay unconfirmed when the host does not know its length */
+  playbackGuardSec: 600,
+  /** VOICE: added to a known length before a playback counts as lost */
+  playbackMarginSec: 10,
+  queueWaitSecMin: 30,
+  queueWaitSecMax: 3_600,
 } as const);
 
 export type LocalizedText = Partial<Record<FlowLanguage, string>>;
+
+/** VOICE: ids of uploaded prompt files, played in order (ADR-042 §11) */
+export type LocalizedAudio = Partial<Record<FlowLanguage, readonly string[]>>;
+
+/** the twelve keys of a phone */
+export const DTMF_KEYS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '#'] as const;
+export type DtmfKey = (typeof DTMF_KEYS)[number];
 
 export type FlowScalar = string | number | boolean | null;
 
@@ -63,6 +83,54 @@ export interface QuickReplyOption {
   readonly synonyms?: readonly string[];
 }
 
+export interface VoiceMenuOption {
+  readonly portId: string;
+  readonly key: DtmfKey;
+  /** for people reading the flow; never spoken */
+  readonly label?: string;
+  /** continues the call in this language */
+  readonly language?: FlowLanguage;
+}
+
+interface VoiceCollectBase {
+  readonly audio: LocalizedAudio;
+  readonly retryAudio?: LocalizedAudio;
+  /** counted from the end of the prompt */
+  readonly timeoutSec: number;
+  readonly maxAttempts: number;
+  /** false = keys pressed while the prompt plays are not taken; default true */
+  readonly interruptible?: boolean;
+}
+
+export interface VoiceMenuConfig extends VoiceCollectBase {
+  readonly mode: 'MENU';
+  readonly options: readonly VoiceMenuOption[];
+  readonly assign?: string;
+}
+
+export interface VoiceDigitsConfig extends VoiceCollectBase {
+  readonly mode: 'DIGITS';
+  readonly assign: string;
+  readonly minDigits: number;
+  readonly maxDigits: number;
+  /** key that ends the number early; it is not part of the answer */
+  readonly terminator?: '#' | '*';
+  readonly interDigitSec: number;
+  /** masks the answer in trace regardless of the variable flag */
+  readonly mask?: boolean;
+}
+
+export type VoiceCollectConfig = VoiceMenuConfig | VoiceDigitsConfig;
+
+/** VOICE: what an answered caller hears in the queue and for how long */
+export interface VoiceQueueWaiting {
+  readonly maxWaitSec: number;
+  /** repeated until an agent answers */
+  readonly audio?: LocalizedAudio;
+  /** played before the call is hung up when nobody answered within `maxWaitSec` */
+  readonly timeoutAudio?: LocalizedAudio;
+}
+
 export interface ExpressionBranch {
   readonly portId: string;
   readonly label?: string;
@@ -85,7 +153,17 @@ interface NodeBase {
 
 export type FlowStepNode = NodeBase &
   (
-    | { readonly type: 'PLAY'; readonly config: { readonly text: LocalizedText } }
+    | {
+        readonly type: 'PLAY';
+        readonly config:
+          | { readonly text: LocalizedText; readonly audio?: undefined }
+          /** VOICE; a key pressed during an interruptible prompt (default false) skips it and answers the next menu */
+          | {
+              readonly audio: LocalizedAudio;
+              readonly interruptible?: boolean;
+              readonly text?: undefined;
+            };
+      }
     | {
         readonly type: 'COLLECT';
         readonly config:
@@ -109,7 +187,8 @@ export type FlowStepNode = NodeBase &
               readonly maxAttempts: number;
               /** masks the answer in trace regardless of the variable flag */
               readonly mask?: boolean;
-            };
+            }
+          | VoiceCollectConfig;
       }
     | {
         readonly type: 'CONDITION';
@@ -139,9 +218,18 @@ export type FlowStepNode = NodeBase &
           readonly queue: ValueSource<string>;
           readonly fallbackQueueId?: string;
           readonly priority?: ValueSource<number>;
+          /** VOICE only, required there */
+          readonly waiting?: VoiceQueueWaiting;
         };
       }
-    | { readonly type: 'END'; readonly config: { readonly text?: LocalizedText } }
+    | {
+        readonly type: 'END';
+        readonly config: {
+          readonly text?: LocalizedText;
+          /** VOICE: played before the call is hung up */
+          readonly audio?: LocalizedAudio;
+        };
+      }
   );
 
 export type FlowStepNodeType = FlowStepNode['type'];
@@ -170,8 +258,7 @@ export interface FlowDocumentV1 {
 export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly FlowStepNodeType[]>> =
   Object.freeze({
     CHAT: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'QUEUE', 'END'],
-    // round 3 adds voice playback, DTMF collection and managed queueing
-    VOICE: [],
+    VOICE: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'QUEUE', 'END'],
   });
 
 /** Output ports of a node, derived from its type and config. */
@@ -182,7 +269,7 @@ export function outputPorts(node: FlowNode): readonly string[] {
     case 'SETVAR':
       return ['next'];
     case 'COLLECT':
-      return node.config.mode === 'QUICK_REPLY'
+      return node.config.mode === 'QUICK_REPLY' || node.config.mode === 'MENU'
         ? [...node.config.options.map((option) => option.portId), 'noMatch', 'timeout']
         : ['done', 'noMatch', 'timeout'];
     case 'CONDITION':

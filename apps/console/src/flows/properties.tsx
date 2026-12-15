@@ -509,6 +509,8 @@ function CollectSettings({
 }) {
   const { t } = useTranslation('flows');
   const config = node.config;
+  // keys on a call: voice flows cannot be opened here yet (the API creates chat flows only)
+  if (config.mode === 'MENU' || config.mode === 'DIGITS') return null;
   const common = {
     prompt: config.prompt,
     retryPrompt: config.retryPrompt,
