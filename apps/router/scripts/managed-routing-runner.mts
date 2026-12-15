@@ -317,6 +317,40 @@ async function seed(destination: string, count: number, delayAnswer = false): Pr
   return { tenantId, destination, agents, delayAnswer };
 }
 
+async function backupQueue(fixture: Fixture, maxTotalPreanswerSec: number): Promise<string> {
+  const source = await owner.queue.findFirstOrThrow({
+    where: { tenantId: fixture.tenantId },
+    include: { skills: true },
+  });
+  const backup = await owner.queue.create({
+    data: {
+      tenantId: fixture.tenantId,
+      name: 'Backup queue',
+      teamId: source.teamId,
+      channels: ['VOICE'],
+      voiceConfigVersion: 1,
+      voiceWrapupPolicy: 'VOICE_NOTE_V1',
+    },
+  });
+  await owner.queueSkill.create({
+    data: {
+      tenantId: fixture.tenantId,
+      queueId: backup.id,
+      skillId: source.skills[0]!.skillId,
+      minLevel: 2,
+    },
+  });
+  await owner.voiceManagedQueuePolicy.create({
+    data: {
+      tenantId: fixture.tenantId,
+      queueId: backup.id,
+      offerTimeoutSec: 15,
+      maxTotalPreanswerSec,
+    },
+  });
+  return backup.id;
+}
+
 function docker(...args: string[]) {
   const result = spawnSync('docker', args, { encoding: 'utf8', timeout: 15000 });
   assert.equal(result.status, 0, `${args.join(' ')} ${result.stderr}`);
@@ -330,7 +364,25 @@ async function suite() {
     await seed('2002', 3),
     await seed('2003', 2, true),
   ];
-  writeFileSync(fixturesPath, JSON.stringify(fixtures));
+  // AM2.1: queues with their own values. The first tries two Agents for 15 seconds each within 45 seconds; the
+  // second rings one Agent for 30 seconds, longer than the old fixed 20, then waits 15 more in a backup queue
+  const tuned = await seed('2004', 2);
+  const overflowing = await seed('2005', 1);
+  await owner.voiceManagedQueuePolicy.updateMany({
+    where: { tenantId: tuned.tenantId },
+    data: { offerTimeoutSec: 15, maxTotalPreanswerSec: 45 },
+  });
+  const backupQueueId = await backupQueue(overflowing, 15);
+  await owner.voiceManagedQueuePolicy.updateMany({
+    where: { tenantId: overflowing.tenantId, queueId: { not: backupQueueId } },
+    data: {
+      offerTimeoutSec: 30,
+      maxTotalPreanswerSec: 30,
+      terminalAction: 'OVERFLOW_QUEUE',
+      overflowQueueId: backupQueueId,
+    },
+  });
+  writeFileSync(fixturesPath, JSON.stringify([...fixtures, tuned, overflowing]));
   writeFileSync(resolve(evidence, 'hold-dispatch'), 'commit-before-dispatch');
   let worker: ChildProcess | undefined;
   const callers: string[] = [];
@@ -390,7 +442,7 @@ async function suite() {
       `cd /evidence && exec sipp freeswitch:5060 -sf /fixtures/${fixture.delayAnswer ? 'managed-caller-hangup.xml' : 'managed-caller.xml'} -s ${fixture.destination} -i $(hostname -i) -p 5060 -m 1 -nostdin -trace_msg -trace_err -message_file caller-${fixture.destination}-messages.log -error_file caller-${fixture.destination}-errors.log`,
     );
   }
-  async function callerPassed(fixture: Fixture) {
+  async function callerPassed(fixture: Fixture, [least, most] = [60, 80]) {
     await until(
       async () =>
         docker(
@@ -425,7 +477,7 @@ async function suite() {
     const call = await state(fixture);
     const actualSipSeconds = (byeAt.getTime() - call.first_queue_entered_at.getTime()) / 1000;
     assert.ok(
-      actualSipSeconds >= 60 && actualSipSeconds < 80,
+      actualSipSeconds >= least && actualSipSeconds < most,
       `SIP BYE timing: ${actualSipSeconds}`,
     );
     return { byeAt, actualSipSeconds };
@@ -438,7 +490,7 @@ async function suite() {
       (value) => Boolean(value),
     );
     await wait(1500);
-    for (const fixture of fixtures.slice(0, 2)) caller(fixture);
+    for (const fixture of [...fixtures.slice(0, 2), tuned, overflowing]) caller(fixture);
     for (const fixture of [fixtures[0], fixtures[2]]) {
       const initial = await until(
         () => offers(fixture),
@@ -542,6 +594,50 @@ async function suite() {
         ...sip,
       });
     }
+    const tunedOffers = await offers(tuned);
+    assert.equal(tunedOffers.length, 2);
+    const offerSeconds = tunedOffers.map(
+      (offer) => (offer.expires_at.getTime() - offer.assigned_at.getTime()) / 1000,
+    );
+    assert.deepEqual(offerSeconds, [15, 15]);
+    const nextAfter = tunedOffers[1].assigned_at.getTime() - tunedOffers[0].assigned_at.getTime();
+    assert.ok(nextAfter >= 15000 && nextAfter < 18000, `15s: ${nextAfter}`);
+    cases.push({
+      name: 'am2-offer15s-wait45s-real-hangup',
+      nextAfter,
+      ...(await callerPassed(tuned, [45, 60])),
+    });
+    const overflowed = await state(overflowing);
+    const [rang] = await offers(overflowing);
+    // the offer ends with the wait, which began a moment before it
+    const offered = rang.expires_at.getTime() - rang.assigned_at.getTime();
+    assert.ok(offered > 29000 && offered <= 30000, `30s: ${offered}`);
+    assert.equal(
+      (await owner.interaction.findUniqueOrThrow({ where: { id: overflowed.interaction_id } }))
+        .queueId,
+      backupQueueId,
+    );
+    // Telephony let the Agent's phone ring for the whole offer, not for the old 20 seconds
+    const rings = readFileSync(resolve(evidence, 'runtime.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    const ringEnd = rings.find(
+      (entry) =>
+        entry.event?.offerId === rang.id &&
+        ['call.hangup', 'call.bleg_hangup', 'offer.hangup'].includes(entry.event.type),
+    );
+    const cancelled = rings.find(
+      (entry) => entry.command?.type === 'offer.cancel' && entry.command.offerId === rang.id,
+    );
+    const rangSeconds = (Date.parse((ringEnd ?? cancelled).at) - rang.assigned_at.getTime()) / 1000;
+    assert.ok(rangSeconds >= 28 && rangSeconds < 34, `ring: ${rangSeconds}`);
+    // its clock starts again when it enters the backup queue
+    cases.push({
+      name: 'am2-overflow-once-then-real-hangup',
+      rangSeconds,
+      ...(await callerPassed(overflowing, [15, 30])),
+    });
     for (const index of [1, 2]) {
       docker('rm', '-f', `${prefix}-agent${index}`);
       docker(

@@ -53,8 +53,24 @@ GET ยังคืนทักษะ legacy ใน `items` ด้วย client 
 
 ## Managed runtime
 
-เฉพาะคิว `voiceConfigVersion=1` ที่มี policy version 1 ใช้ offer 20 วินาที
-และ absolute preanswer budget 60 วินาที เวลาเริ่มคิว, offer ID, deadline และ Agent
+คิว `voiceConfigVersion=1` ที่มี policy version 1 มีค่าการกระจายงานของตัวเอง (AM2.1, #1259) แก้ได้จากแท็บ
+"การกระจายงาน" หรือ `PATCH /api/v1/tenant-voice/queues/:id` ด้วย field `distribution` (ส่งครบทุกค่า)
+
+| field | ช่วง | ค่าเริ่มต้น |
+| --- | --- | --- |
+| `offerTimeoutSec` | 10–60 | 20 |
+| `noAnswerRestSec` | 0–600 | 0 |
+| `maxWaitSec` (ไม่สั้นกว่า offer) | 15–180 | 60 |
+| `limitAction` + `overflowQueueId` | `HANGUP`, `OVERFLOW_QUEUE` | `HANGUP` |
+| `routingStrategy` | `LONGEST_AVAILABLE_IDLE`, `LONGEST_SINCE_LAST_INTERACTION`, `ROUND_ROBIN` | `LONGEST_AVAILABLE_IDLE` |
+| `priority` | 0–10 มากกว่าได้ก่อน | 0 |
+| `slaThresholdSec`, `slaTargetPct` | 5–300, 1–100 | 20, 80 |
+
+สายที่รอครบเวลาย้ายไปคิวสำรองได้ครั้งเดียว แล้วเริ่มนับเวลารอของคิวสำรอง ถ้าคิวสำรองรับสายไม่ได้ สายจะถูกวาง
+สายที่เข้าผ่านผังใช้เวลารอและสิ่งที่ทำเมื่อครบเวลาของผัง ส่วนนัดโทรกลับยังใช้ 20/60 วินาที
+API และ telephony รุ่นก่อน AM2.1 รับสายเฉพาะคิวที่เป็นค่าเริ่มต้น ต้องตั้งค่าคิวกลับก่อนถอย image
+
+เวลาเริ่มคิว, offer ID, deadline และ Agent
 ที่หมดเวลาแล้วถูกบันทึกในฐานข้อมูล การ requeue หรือ restart จึงไม่เริ่ม budget ใหม่
 เมื่อรับสายสำเร็จ timer ของคิวไม่ตัดสาย ACTIVE
 
@@ -63,7 +79,7 @@ worker ตรวจ correlation ของ tenant/node/call/offer และยื
 ก่อนยืนยันคำสั่ง ไม่ถือว่า DB ABANDONED หรือ ESL ตอบรับเท่ากับตัดสายจริงแล้ว
 เส้นทาง managed นี้ไม่ต้องใช้ Kafka/Redis ส่วน legacy routing คง policy เดิม
 
-`GET /api/v1/tenant-voice/queues/:id/runtime` คืน scoped readiness, fixed policy
+`GET /api/v1/tenant-voice/queues/:id/runtime` คืน scoped readiness, policy ของคิว
 และ terminal reason ล่าสุดโดยไม่มีเบอร์ผู้โทรหรือ SIP credentials
 
 dev SIP acceptance แบบ isolated ใช้ `pnpm voice:managed-routing:acceptance`
