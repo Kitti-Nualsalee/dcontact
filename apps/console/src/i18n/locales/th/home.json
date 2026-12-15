@@ -24,6 +24,7 @@
     "contact-governance": "จัดการนโยบาย ข้อยกเว้น และ Audit",
     "dphone-embedding": "ตั้งค่าเว็บไซต์ที่อนุญาตให้ฝัง dphone",
     "voice-routing": "สร้างคิวและทักษะสำหรับรับสาย",
+    "business-hours": "กำหนดเวลาเปิดรับงานและวันปิด",
     "dispositions": "กำหนดผลที่ Agent เลือกตอนจบงานและชุดผลของแต่ละคิว"
   },
   "descriptionFallback": "เปิดพื้นที่ทำงานนี้",
@@ -34,6 +35,7 @@
     "contact-governance": "Contact Governance",
     "dphone-embedding": "การฝัง dphone",
     "voice-routing": "ตั้งค่า Voice",
+    "business-hours": "เวลาทำการ",
     "dispositions": "ผลการติดต่อ"
   }
 }

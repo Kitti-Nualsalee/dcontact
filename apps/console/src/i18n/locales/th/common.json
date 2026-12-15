@@ -30,6 +30,7 @@
       "dphoneEmbedding": "ฝัง dphone",
       "home": "หน้าแรก",
       "voiceRouting": "ตั้งค่า Voice",
+      "businessHours": "เวลาทำการ",
       "dispositions": "ผลการติดต่อ",
       "tenantPeople": "บัญชีผู้ใช้",
       "coreSettings": "ตั้งค่าองค์กร",
@@ -51,7 +52,8 @@
       "wfmRta": "การทำงานตามตาราง (สด)",
       "wfmForecasts": "พยากรณ์",
       "outboundPreview": "โทรตามรายชื่อ",
-      "phone": "โทรศัพท์"
+      "phone": "โทรศัพท์",
+      "flows": "ผังการทำงาน"
     },
     "areas": {
       "internal-chat": "แชต",
@@ -112,6 +114,10 @@
         "organization": "ข้อมูลองค์กร",
         "teams": "ทีม",
         "notReadyReasons": "เหตุผล Not Ready"
+      },
+      "flows": {
+        "flows": "ผัง",
+        "entries": "จุดเข้า"
       }
     }
   },
@@ -176,6 +182,10 @@
         "title": "Contact Governance",
         "detail": "เข้าสู่ระบบก่อนเปิด Exceptions, Policies และ Audit"
       },
+      "businessHours": {
+        "title": "เวลาทำการ",
+        "detail": "เข้าสู่ระบบก่อนดูเวลาทำการและวันปิด"
+      },
       "dphoneEmbedding": {
         "title": "dphone embedding",
         "detail": "เข้าสู่ระบบก่อนจัดการ origin ที่ฝัง dphone"
@@ -199,6 +209,10 @@
       "customerChannels": {
         "title": "ช่องทางลูกค้า",
         "detail": "เข้าสู่ระบบก่อนจัดการช่องทางลูกค้า"
+      },
+      "flows": {
+        "title": "ผังการทำงาน",
+        "detail": "เข้าสู่ระบบก่อนจัดการผังการทำงาน"
       }
     },
     "notFound": {

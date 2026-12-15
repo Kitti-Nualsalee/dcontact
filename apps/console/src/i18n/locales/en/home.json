@@ -24,6 +24,7 @@
     "contact-governance": "Manage policies, exceptions and audit evidence",
     "dphone-embedding": "Manage sites allowed to embed dphone",
     "voice-routing": "Create queues and skills for inbound calls",
+    "business-hours": "Set open hours and closures",
     "dispositions": "Set the results Agents pick when finishing work, and the set of each queue"
   },
   "descriptionFallback": "Open this workspace",
@@ -34,6 +35,7 @@
     "contact-governance": "Contact Governance",
     "dphone-embedding": "dphone embedding",
     "voice-routing": "Voice configuration",
+    "business-hours": "Business hours",
     "dispositions": "Dispositions"
   }
 }

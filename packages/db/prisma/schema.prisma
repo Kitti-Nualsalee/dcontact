@@ -4835,6 +4835,8 @@ model Message {
   deliveredAt DateTime? @map("delivered_at")
   readAt      DateTime? @map("read_at")
   createdAt   DateTime  @default(now()) @map("created_at")
+  /// #1201 quick reply choices of a flow prompt: [{ id, label }]; the body keeps the plain text
+  quickReplies Json?    @map("quick_replies")
 
   conversation Conversation        @relation(fields: [conversationId], references: [id])
   interaction  Interaction?        @relation(fields: [interactionId], references: [id])
@@ -4906,6 +4908,8 @@ model WebchatWidget {
   updatedByUserId  String?  @map("updated_by_user_id") @db.Uuid
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  /// #1201 the published flow chats of this widget go through before the queue; null = straight to the queue
+  flowId           String?  @map("flow_id") @db.Uuid
 
   @@id([tenantId, id])
   @@map("webchat_widgets")
@@ -5006,6 +5010,9 @@ model LineChannel {
   updatedByUserId       String?   @map("updated_by_user_id") @db.Uuid
   createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  /// #1201 the published flow chats of this Official Account go through before the queue
+  flowId                String?   @map("flow_id") @db.Uuid
 
   @@id([tenantId, id])
   @@map("line_channels")
@@ -6861,20 +6868,82 @@ model TenantUiFlagAuditEvent {
 
 /// business hours of a tenant — the baseline is DRAFT until the Tenant Admin reviews/activates it
 model BusinessHours {
-  id        String              @id @db.Uuid
-  tenantId  String              @map("tenant_id") @db.Uuid
-  name      String
-  timezone  String
-  weekly    Json
-  status    BusinessHoursStatus @default(DRAFT)
-  createdAt DateTime            @default(now()) @map("created_at")
-  updatedAt DateTime            @updatedAt @map("updated_at")
+  id           String              @id @db.Uuid
+  tenantId     String              @map("tenant_id") @db.Uuid
+  name         String
+  timezone     String
+  weekly       Json
+  status       BusinessHoursStatus @default(DRAFT)
+  /// #1214: the closures this schedule observes; NULL = none
+  closureSetId String?             @map("closure_set_id") @db.Uuid
+  createdAt    DateTime            @default(now()) @map("created_at")
+  updatedAt    DateTime            @updatedAt @map("updated_at")
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  closureSet BusinessClosureSet? @relation(fields: [tenantId, closureSetId], references: [tenantId, id], onDelete: Restrict)
 
   @@unique([tenantId, name])
   @@unique([tenantId, id])
+  @@index([tenantId, closureSetId], map: "business_hours_closure_set_idx")
   @@map("business_hours")
+}
+
+/// #1214: a named list of closures (public holidays, a company event) that schedules share
+model BusinessClosureSet {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  id        String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  closures  BusinessClosure[]
+  schedules BusinessHours[]
+
+  @@id([tenantId, id])
+  @@map("business_closure_sets")
+}
+
+/// #1214: one closure, in the local time of the schedule that reads it. Without times it closes whole
+/// business days (`startDate`..`endDate`); with times it closes that local interval.
+model BusinessClosure {
+  tenantId     String   @map("tenant_id") @db.Uuid
+  id           String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  setId        String   @map("set_id") @db.Uuid
+  name         String
+  startDate    DateTime @map("start_date") @db.Date
+  endDate      DateTime @map("end_date") @db.Date
+  /// HH:mm; NULL together with `endTime` = whole days
+  startTime    String?  @map("start_time")
+  /// HH:mm or 24:00
+  endTime      String?  @map("end_time")
+  recursYearly Boolean  @default(false) @map("recurs_yearly")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  set BusinessClosureSet @relation(fields: [tenantId, setId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, id])
+  @@index([tenantId, setId, startDate], map: "business_closures_set_idx")
+  @@map("business_closures")
+}
+
+/// #1214: every change to a schedule or a closure set, append-only
+model BusinessHoursAuditEvent {
+  tenantId      String   @map("tenant_id") @db.Uuid
+  id            String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorUserId   String   @map("actor_user_id") @db.Uuid
+  /// SCHEDULE_CREATED | SCHEDULE_UPDATED | SCHEDULE_DELETED | CLOSURE_SET_CREATED | CLOSURE_SET_UPDATED | CLOSURE_SET_DELETED
+  action        String
+  /// SCHEDULE | CLOSURE_SET
+  targetType    String   @map("target_type")
+  targetId      String   @map("target_id") @db.Uuid
+  before        Json?
+  after         Json?
+  correlationId String   @map("correlation_id")
+  occurredAt    DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  @@id([tenantId, id])
+  @@index([tenantId, occurredAt(sort: Desc)], map: "business_hours_audit_events_tenant_idx")
+  @@map("business_hours_audit_events")
 }
 
 /// E1.9 (#483): work-session lease — a single work intake point per agent per tenant across every surface
@@ -8348,6 +8417,88 @@ model PhoneInboundRoute {
   @@id([tenantId, routeCode])
   @@index([tenantId, userId], map: "phone_inbound_routes_user_idx")
   @@map("phone_inbound_routes")
+}
+
+/// #1201 a flow a tenant admin designs (ADR-042). FKs and checks are declared in the migration
+model Flow {
+  tenantId           String   @map("tenant_id") @db.Uuid
+  id                 String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name               String
+  description        String   @default("")
+  /// CHAT | VOICE
+  family             String
+  publishedVersionId String?  @map("published_version_id") @db.Uuid
+  revision           Int      @default(1)
+  createdByUserId    String   @map("created_by_user_id") @db.Uuid
+  updatedByUserId    String   @map("updated_by_user_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@id([tenantId, id])
+  @@map("flows")
+}
+
+/// #1201 a version of a flow: DRAFT (editable, one per flow), PUBLISHED (one per flow) or ARCHIVED
+model FlowVersion {
+  tenantId          String    @map("tenant_id") @db.Uuid
+  id                String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  flowId            String    @map("flow_id") @db.Uuid
+  version           Int
+  /// DRAFT | PUBLISHED | ARCHIVED
+  status            String
+  document          Json
+  compiled          Json?
+  compilerVersion   Int?      @map("compiler_version")
+  note              String    @default("")
+  createdByUserId   String    @map("created_by_user_id") @db.Uuid
+  updatedByUserId   String    @map("updated_by_user_id") @db.Uuid
+  publishedByUserId String?   @map("published_by_user_id") @db.Uuid
+  publishedAt       DateTime? @map("published_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@id([tenantId, id])
+  @@unique([tenantId, flowId, version])
+  @@map("flow_versions")
+}
+
+/// #1201 the run of a flow for one piece of work; `state` is the interpreter state
+model FlowRun {
+  tenantId      String    @map("tenant_id") @db.Uuid
+  id            String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  interactionId String    @map("interaction_id") @db.Uuid
+  flowId        String    @map("flow_id") @db.Uuid
+  flowVersionId String    @map("flow_version_id") @db.Uuid
+  /// WEBCHAT_WIDGET | LINE_CHANNEL
+  entryKind     String    @map("entry_kind")
+  entryId       String    @map("entry_id") @db.Uuid
+  status        String
+  outcome       String?
+  wakeAt        DateTime? @map("wake_at") @db.Timestamptz(3)
+  state         Json
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+  endedAt       DateTime? @map("ended_at") @db.Timestamptz(3)
+
+  @@id([tenantId, id])
+  @@unique([tenantId, interactionId])
+  @@map("flow_runs")
+}
+
+/// #1201 audit of flow changes — append-only for the app role
+model FlowAuditEvent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  flowId        String   @map("flow_id") @db.Uuid
+  flowVersionId String?  @map("flow_version_id") @db.Uuid
+  actorUserId   String   @map("actor_user_id") @db.Uuid
+  action        String
+  detail        Json     @default("{}")
+  correlationId String   @map("correlation_id")
+  occurredAt    DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  @@index([tenantId, flowId, occurredAt(sort: Desc)], map: "flow_audit_events_flow_idx")
+  @@map("flow_audit_events")
 }
 
 /// #AM3 tenant-defined dispositions; `outcomeKind` is the platform code the result and event carry

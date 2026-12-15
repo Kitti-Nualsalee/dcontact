@@ -138,6 +138,8 @@ function start(root: HTMLElement) {
   const titles = el('div', 'dcw-titles');
   const title = el('strong', 'dcw-title');
   const status = el('span', 'dcw-status');
+  // announces the header status (automated, waiting, with an agent) to screen readers
+  status.setAttribute('role', 'status');
   titles.append(title, status);
   // #1095 the widget's icon beside the name; hidden until it has loaded, and for good if it fails
   const picture = el('img', 'dcw-avatar');
@@ -205,7 +207,7 @@ function start(root: HTMLElement) {
   const sheetTitle = el('strong', 'dcw-sheet-title', t('endTitle'));
   sheetTitle.id = 'dcw-end-title';
   sheetCard.setAttribute('aria-labelledby', sheetTitle.id);
-  const sheetBody = el('p', 'dcw-sheet-body', t('endBody'));
+  const sheetBody = el('p', 'dcw-sheet-body', '');
   const confirmEnd = el('button', 'dcw-primary', t('endConfirm'));
   confirmEnd.type = 'button';
   const cancelEnd = el('button', 'dcw-secondary', t('endCancel'));
@@ -239,6 +241,8 @@ function start(root: HTMLElement) {
         return t('system.youEnded');
       case 'IDLE_TIMEOUT':
         return t('system.idleClosed', { minutes: Math.round(view.idleTimeoutSec / 60) });
+      case 'FLOW_ENDED':
+        return t('system.flowEnded');
       default:
         return t('system.left');
     }
@@ -265,15 +269,36 @@ function start(root: HTMLElement) {
     } else if (message.pending === 'sending') {
       metaLine.append(el('span', undefined, t('sending')));
     } else {
+      const who = message.bot ? t('assistant') : t('agent');
       metaLine.append(
-        el('span', undefined, mine ? time(message.at) : `${t('agent')} · ${time(message.at)}`),
+        el('span', undefined, mine ? time(message.at) : `${who} · ${time(message.at)}`),
       );
     }
     // screen readers hear who spoke; sighted users read it from the side and colour of the bubble
-    const speaker = el('span', 'dcw-sr', `${mine ? t('you') : t('agent')}: `);
+    const speaker = el(
+      'span',
+      'dcw-sr',
+      `${mine ? t('you') : message.bot ? t('assistant') : t('agent')}: `,
+    );
     item.prepend(speaker);
     item.append(metaLine);
     return item;
+  }
+
+  /** #1201 the choices of the latest flow prompt, while the visitor can still answer it */
+  function quickRepliesNode(): HTMLElement | null {
+    const last = view.messages.at(-1);
+    if (!last?.bot || !last.quickReplies?.length || view.phase !== 'active') return null;
+    const group = el('div', 'dcw-quick-replies');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', t('quickReplies'));
+    for (const reply of last.quickReplies) {
+      const choice = el('button', 'dcw-quick-reply', reply.label);
+      choice.type = 'button';
+      choice.addEventListener('click', () => void controller.send(reply.label, reply.id));
+      group.append(choice);
+    }
+    return group;
   }
 
   function greetingNode(): HTMLElement {
@@ -342,7 +367,9 @@ function start(root: HTMLElement) {
       : view.phase === 'waiting'
         ? 'waiting'
         : view.phase === 'active'
-          ? 'chatting'
+          ? view.automated
+            ? 'automated'
+            : 'chatting'
           : view.phase === 'ended' || view.phase === 'unavailable'
             ? 'ended'
             : view.phase === 'offline'
@@ -350,7 +377,9 @@ function start(root: HTMLElement) {
               : view.phase === 'loading'
                 ? 'loading'
                 : 'ready';
-    status.textContent = t(`status.${statusKey}`);
+    const statusText = t(`status.${statusKey}`);
+    if (status.textContent !== statusText) status.textContent = statusText;
+    sheetBody.textContent = t(view.automated ? 'endBodyAutomated' : 'endBody');
     endButton.hidden = !['waiting', 'active'].includes(view.phase);
     if (endButton.hidden) sheet.hidden = true;
 
@@ -374,7 +403,12 @@ function start(root: HTMLElement) {
     else if (loading) fullState('loading');
 
     if (!log.hidden) {
-      const nodes: HTMLElement[] = [greetingNode(), ...view.messages.map(messageNode)];
+      const choices = quickRepliesNode();
+      const nodes: HTMLElement[] = [
+        greetingNode(),
+        ...view.messages.map(messageNode),
+        ...(choices ? [choices] : []),
+      ];
       log.replaceChildren(...nodes);
       const arrived = view.messages.filter(
         (message) => !message.pending && message.from !== 'visitor',
@@ -394,7 +428,13 @@ function start(root: HTMLElement) {
     const ended = view.phase === 'ended';
     composer.hidden = ended || view.phase === 'unavailable';
     endedBox.hidden = !ended;
-    endedText.textContent = t(view.endReason === 'IDLE_TIMEOUT' ? 'ended.idle' : 'ended.agent');
+    endedText.textContent = t(
+      view.endReason === 'IDLE_TIMEOUT'
+        ? 'ended.idle'
+        : view.endReason === 'FLOW_ENDED'
+          ? 'ended.flow'
+          : 'ended.agent',
+    );
     notice.textContent = view.notice ? t(`error.${view.notice}`) : '';
     notice.hidden = !view.notice;
     updateComposer();

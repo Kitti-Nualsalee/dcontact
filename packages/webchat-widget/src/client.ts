@@ -6,9 +6,14 @@ export interface ChatMessage {
   text?: string;
   event?: string;
   clientId?: string;
+  /** #1201 written by the tenant's automated flow, not by an Agent */
+  bot?: boolean;
+  /** #1201 the choices a flow prompt offers */
+  quickReplies?: { id: string; label: string }[];
 }
 
-export type ServerStatus = 'NEW' | 'WAITING' | 'ACTIVE' | 'ENDED';
+/** #1201 BOT: the chat is in the tenant's automated flow, before an Agent */
+export type ServerStatus = 'NEW' | 'BOT' | 'WAITING' | 'ACTIVE' | 'ENDED';
 
 export interface ServerState {
   status: ServerStatus;
@@ -51,7 +56,7 @@ export interface ChatApi {
   ): Promise<ServerState>;
   send(
     session: StoredSession,
-    input: { clientMessageId: string; text: string },
+    input: { clientMessageId: string; text: string; quickReplyId?: string },
   ): Promise<ChatMessage>;
   end(session: StoredSession): Promise<void>;
 }

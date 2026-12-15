@@ -35,6 +35,7 @@
     "@d-contact/dialer": "workspace:*",
     "@d-contact/dphone-embed": "workspace:*",
     "@d-contact/expression": "workspace:*",
+    "@d-contact/flow-engine": "workspace:*",
     "@d-contact/iam": "workspace:*",
     "@d-contact/journey": "workspace:*",
     "@d-contact/kafka": "workspace:*",

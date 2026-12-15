@@ -30,6 +30,7 @@
       "dphoneEmbedding": "ฝัง dphone",
       "home": "หน้าแรก",
       "voiceRouting": "ตั้งค่า Voice",
+      "businessHours": "เวลาทำการ",
       "tenantPeople": "บัญชีผู้ใช้",
       "coreSettings": "ตั้งค่าองค์กร",
       "customers": "ลูกค้า",
@@ -49,7 +50,8 @@
       "wfmForecasts": "พยากรณ์",
       "dispositions": "ผลการติดต่อ",
       "outboundPreview": "โทรตามรายชื่อ",
-      "phone": "โทรศัพท์"
+      "phone": "โทรศัพท์",
+      "flows": "ผังการทำงาน"
     },
     "areas": {
       "internal-chat": "แชต",
@@ -110,6 +112,10 @@
         "organization": "ข้อมูลองค์กร",
         "teams": "ทีม",
         "notReadyReasons": "เหตุผล Not Ready"
+      },
+      "flows": {
+        "flows": "ผัง",
+        "entries": "จุดเข้า"
       }
     }
   },

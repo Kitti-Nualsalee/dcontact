@@ -38,8 +38,11 @@ let liveWindowNotice: string | undefined;
 
 export type ConsoleShellApp =
   | 'home'
+  | 'flows'
   | 'core-settings'
   | 'voice-routing'
+  // #1214: schedules and closures that flows read
+  | 'business-hours'
   // AM3: contact results, sets and queue bindings
   | 'dispositions'
   | 'tenant-people'
@@ -151,6 +154,8 @@ export interface ConsoleShellProps {
    */
   pageId?: string;
   onPageSelect?: (pageId: string) => void;
+  /** #1201: a full-width tool (the Flow editor) leaves the submenu out; its own header links back */
+  hideSubNav?: boolean;
   /** Home uses a render function to read the same Navigation API request as the shell, including the legacy fallback */
   children: ReactNode | ((navigation: ShellNavigationState) => ReactNode);
 }
@@ -163,6 +168,7 @@ export function ConsoleShell({
   account,
   pageId,
   onPageSelect,
+  hideSubNav = false,
   children,
 }: ConsoleShellProps) {
   const { t } = useTranslation();
@@ -452,7 +458,13 @@ export function ConsoleShell({
         }
         language={locale}
         onLanguageChange={onLanguageChange}
-        subNav={appId === 'home' ? <div className="home-sidebar">{subNav}</div> : subNav}
+        subNav={
+          hideSubNav ? undefined : appId === 'home' ? (
+            <div className="home-sidebar">{subNav}</div>
+          ) : (
+            subNav
+          )
+        }
         user={account ? userMenu(account) : undefined}
         createActions={
           journeysVisible

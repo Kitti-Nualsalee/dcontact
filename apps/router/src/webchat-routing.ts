@@ -33,7 +33,16 @@ export const WEBCHAT_REOFFER_COOLDOWN_MS = 60_000;
 /** used when neither the queue nor the tenant sets an offer timeout */
 export const WEBCHAT_DEFAULT_OFFER_TIMEOUT_SEC = 30;
 
-export type WebchatEndReason = 'CUSTOMER_ENDED' | 'AGENT_ENDED' | 'IDLE_TIMEOUT' | 'CUSTOMER_LEFT';
+export type WebchatEndReason =
+  | 'CUSTOMER_ENDED'
+  | 'AGENT_ENDED'
+  | 'IDLE_TIMEOUT'
+  | 'CUSTOMER_LEFT'
+  // #1201 the flow finished the work itself (END node); no Agent was involved
+  | 'FLOW_ENDED';
+/** chats of one queue that may wait for an Agent at once on web chat (a LINE queue has no cap) */
+export const WEBCHAT_MAX_WAITING = 200;
+
 export type WebchatAgentState = 'RESERVED' | 'BUSY' | 'ACW';
 
 const OPEN_STATES = Prisma.sql`('ASSIGNED','ACTIVE','WRAPUP')`;
@@ -142,6 +151,106 @@ async function lockInteraction(tx: Tx, tenantId: string, interactionId: string) 
 }
 
 /**
+ * #1201 a flow hands its chat to a queue: the work, still waiting without a queue, gets one and from now
+ * on is offered like any other. Returns false when the chat is no longer waiting in the flow.
+ */
+export async function routeChatFromFlow(
+  tx: Tx,
+  input: {
+    tenantId: string;
+    interactionId: string;
+    queueId: string;
+    now: Date;
+    /** what the flow gathered, kept on the work for the Agent and for reports */
+    flow: Prisma.InputJsonObject;
+  },
+): Promise<boolean> {
+  const { tenantId, interactionId, now } = input;
+  const interaction = await lockInteraction(tx, tenantId, interactionId);
+  if (!interaction || interaction.state !== 'QUEUED' || interaction.queue_id) return false;
+  const current = await tx.interaction.findFirst({
+    where: { tenantId, id: interactionId },
+    select: { metadata: true },
+  });
+  const metadata =
+    current?.metadata && typeof current.metadata === 'object' && !Array.isArray(current.metadata)
+      ? (current.metadata as Prisma.JsonObject)
+      : {};
+  await tx.interaction.update({
+    where: { id: interactionId },
+    data: { queueId: input.queueId, queuedAt: now, metadata: { ...metadata, flow: input.flow } },
+  });
+  await logEvent(tx, tenantId, interactionId, 'interaction.queued', {
+    queueId: input.queueId,
+    fromFlow: true,
+  });
+  return true;
+}
+
+/**
+ * #1201 a flow finished the chat itself (END node): the work closes as COMPLETED, resolved by automation,
+ * without ever reaching an Agent. Returns false when the chat is no longer waiting in the flow.
+ */
+export async function completeChatInFlow(
+  tx: Tx,
+  input: { tenantId: string; interactionId: string; now: Date; flow: Prisma.InputJsonObject },
+): Promise<boolean> {
+  const { tenantId, interactionId, now } = input;
+  const interaction = await lockInteraction(tx, tenantId, interactionId);
+  if (!interaction || interaction.state !== 'QUEUED' || interaction.queue_id) return false;
+  const current = await tx.interaction.findFirst({
+    where: { tenantId, id: interactionId },
+    select: { metadata: true },
+  });
+  const metadata =
+    current?.metadata && typeof current.metadata === 'object' && !Array.isArray(current.metadata)
+      ? (current.metadata as Prisma.JsonObject)
+      : {};
+  await tx.interaction.update({
+    where: { id: interactionId },
+    data: {
+      state: 'COMPLETED',
+      endedAt: now,
+      metadata: { ...metadata, flow: { ...input.flow, resolvedBy: 'AUTOMATION' } },
+    },
+  });
+  await logEvent(tx, tenantId, interactionId, 'interaction.completed', {
+    reason: 'FLOW_ENDED',
+    resolvedBy: 'AUTOMATION',
+  });
+  return true;
+}
+
+/**
+ * #1201 what a flow's QUEUE_STATUS condition reads about a queue: Agents signed in who can take its chats
+ * (the same Agents `isWebchatQueueStaffed` looks for), chats waiting in it and the longest wait.
+ */
+export async function webchatQueueStatus(
+  tx: Tx,
+  tenantId: string,
+  queueId: string,
+  now: Date,
+): Promise<{ availableAgents: number; waiting: number; oldestWaitSec: number }> {
+  const [agents] = await tx.$queryRaw<{ count: number }[]>(Prisma.sql`
+    SELECT count(*)::int AS count FROM users u ${latestState}
+    WHERE u.tenant_id = ${tenantId}::uuid AND u.role = 'AGENT' AND u.is_active
+      AND latest.state IN ('AVAILABLE','RESERVED','BUSY','ACW')
+      AND ${eligibleForQueue(tenantId, queueId)}
+      AND ${notOnPhoneApp}`);
+  const waiting = await tx.interaction.aggregate({
+    where: { tenantId, queueId, state: { in: ['QUEUED', 'ASSIGNED'] } },
+    _count: { _all: true },
+    _min: { queuedAt: true },
+  });
+  const oldest = waiting._min.queuedAt;
+  return {
+    availableAgents: agents?.count ?? 0,
+    waiting: waiting._count._all,
+    oldestWaitSec: oldest ? Math.max(0, Math.floor((now.getTime() - oldest.getTime()) / 1000)) : 0,
+  };
+}
+
+/**
  * Brings the Agent's state log in line with the chats they hold. The caller holds the Agent's row lock.
  * A state web chat does not own (OFFLINE, BREAK, a voice state) is left alone, so a forced or self-set
  * state is never overwritten; `workCompleted` applies the after-work state when the last chat is done.
@@ -222,7 +331,8 @@ export async function createLineInteraction(
   tx: Tx,
   input: {
     tenantId: string;
-    queueId: string;
+    /** null while the work is in a flow (#1201): no router offers it until the flow hands it over */
+    queueId: string | null;
     conversationId: string;
     contactId: string | null;
     channelId: string;
@@ -247,6 +357,7 @@ export async function createLineInteraction(
   await logEvent(tx, input.tenantId, interaction.id, 'interaction.queued', {
     channel: 'LINE',
     queueId: input.queueId,
+    ...(input.queueId === null ? { inFlow: true } : {}),
     ...(input.contactId ? { contactCarriedOver: true } : {}),
   });
   return interaction.id;
@@ -257,7 +368,8 @@ export async function createWebchatInteraction(
   tx: Tx,
   input: {
     tenantId: string;
-    queueId: string;
+    /** null while the work is in a flow (#1201): no router offers it until the flow hands it over */
+    queueId: string | null;
     conversationId: string;
     sessionId: string;
     widgetId: string;
@@ -287,6 +399,7 @@ export async function createWebchatInteraction(
   await logEvent(tx, input.tenantId, interaction.id, 'interaction.queued', {
     channel: 'WEBCHAT',
     queueId: input.queueId,
+    ...(input.queueId === null ? { inFlow: true } : {}),
   });
   return interaction.id;
 }

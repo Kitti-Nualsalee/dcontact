@@ -36,6 +36,7 @@ import { createCg5ConsoleApi } from './cg5-console-api.js';
 import { parseGovernanceLocation, type GovernanceViewer } from './governance-model.js';
 import { PreferenceCenter } from './preference-center.js';
 import { createJourneyAuthoringApi } from './journey-authoring/api.js';
+import { LazyFlowsHarness } from './flows/lazy.js';
 import { createUatApi } from './journey-authoring/uat-api.js';
 import { resolveConsoleView } from './auth-session.js';
 import { JourneyAuthoringConsole } from './journey-authoring/journey-authoring.js';
@@ -45,6 +46,8 @@ import { appI18n } from './i18n/index.js';
 import { LocaleProbe } from './i18n/locale-probe.js';
 import { ConsoleHome } from './home/home.js';
 import { ConsoleShell } from './shell/console-shell.js';
+import { createBusinessHoursApi } from './business-hours/api.js';
+import { BusinessHoursPage } from './business-hours/business-hours.js';
 import { createDispositionsApi } from './dispositions/api.js';
 import { DispositionsPage } from './dispositions/dispositions.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
@@ -361,6 +364,24 @@ function ConsoleE2eRoot() {
         identityKey="e2e-customer-import"
       />
     );
+  if (view === 'business-hours') {
+    // #1214: browser-test harness — the test (or a local mock) answers `/api/v1/business-hours` itself
+    const baseUrl =
+      (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? window.location.origin;
+    return (
+      <ConsoleShell
+        {...e2eShellUser(url.searchParams.get('tenant') ?? undefined)}
+        apiBaseUrl={baseUrl}
+        accessToken={() => 'e2e-access-token'}
+        tenantAlias={url.searchParams.get('tenant') ?? 'demo'}
+        appId="business-hours"
+      >
+        <BusinessHoursPage
+          api={createBusinessHoursApi({ baseUrl, accessToken: () => 'e2e-access-token' })}
+        />
+      </ConsoleShell>
+    );
+  }
   if (view === 'dispositions') {
     // AM3: browser-test harness — the test (or a local mock) answers `/api/v1/dispositions` itself
     const baseUrl =
@@ -461,6 +482,21 @@ function ConsoleE2eRoot() {
           })}
         />
       </ConsoleShell>
+    );
+  }
+  if (view === 'flows') {
+    // #1201: the Flow Designer on an in-memory API — `viewer=SUPERVISOR` shows the read-only screens
+    return (
+      <LazyFlowsHarness
+        canEdit={url.searchParams.get('viewer') !== 'SUPERVISOR'}
+        shell={{
+          ...e2eShellUser(url.searchParams.get('tenant') ?? undefined),
+          apiBaseUrl:
+            (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? window.location.origin,
+          accessToken: () => 'e2e-access-token',
+          tenantAlias: url.searchParams.get('tenant') ?? undefined,
+        }}
+      />
     );
   }
   if (view === 'journeys') {

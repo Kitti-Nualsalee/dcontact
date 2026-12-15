@@ -19,6 +19,8 @@ import { agentPagesResources } from '@d-contact/agent-pages/i18n';
 import commonEn from './locales/en/common.json' with { type: 'json' };
 import commonTh from './locales/th/common.json' with { type: 'json' };
 import journeysEn from './locales/en/journeys.json' with { type: 'json' };
+import flowsEn from './locales/en/flows.json' with { type: 'json' };
+import flowsTh from './locales/th/flows.json' with { type: 'json' };
 import journeysTh from './locales/th/journeys.json' with { type: 'json' };
 import integrationsEn from './locales/en/integrations.json' with { type: 'json' };
 import integrationsTh from './locales/th/integrations.json' with { type: 'json' };
@@ -52,6 +54,8 @@ import customerChannelsTh from './locales/th/customer-channels.json' with { type
 import customerChannelsEn from './locales/en/customer-channels.json' with { type: 'json' };
 import lineChannelTh from './locales/th/line-channel.json' with { type: 'json' };
 import lineChannelEn from './locales/en/line-channel.json' with { type: 'json' };
+import businessHoursTh from './locales/th/business-hours.json' with { type: 'json' };
+import businessHoursEn from './locales/en/business-hours.json' with { type: 'json' };
 
 import dispositionsTh from './locales/th/dispositions.json' with { type: 'json' };
 import dispositionsEn from './locales/en/dispositions.json' with { type: 'json' };
@@ -74,12 +78,14 @@ export const resources = {
     customerImport: customerImportTh,
     customerAccess: customerAccessTh,
     journeys: journeysTh,
+    flows: flowsTh,
     integrations: integrationsTh,
     account: accountTh,
     governance: governanceTh,
     webchat: webchatTh,
     customerChannels: customerChannelsTh,
     lineChannel: lineChannelTh,
+    businessHours: businessHoursTh,
     dispositions: dispositionsTh,
     ...uiResources.th,
   },
@@ -97,12 +103,14 @@ export const resources = {
     customerImport: customerImportEn,
     customerAccess: customerAccessEn,
     journeys: journeysEn,
+    flows: flowsEn,
     integrations: integrationsEn,
     account: accountEn,
     governance: governanceEn,
     webchat: webchatEn,
     customerChannels: customerChannelsEn,
     lineChannel: lineChannelEn,
+    businessHours: businessHoursEn,
     dispositions: dispositionsEn,
     ...uiResources.en,
   },

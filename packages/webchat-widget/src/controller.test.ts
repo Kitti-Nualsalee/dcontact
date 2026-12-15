@@ -61,7 +61,7 @@ function harness(
       return server.state;
     },
     async send(_session, input) {
-      calls.push(`send:${input.text}`);
+      calls.push(`send:${input.text}${input.quickReplyId ? `#${input.quickReplyId}` : ''}`);
       if (server.sendError) throw server.sendError;
       const message: ChatMessage = {
         id: `m${server.state.messages.length + 1}`,
@@ -224,4 +224,35 @@ test('the icon version from the bootstrap reaches the view; none, or an older AP
     await h.controller.init();
     assert.equal(h.controller.current().iconUpdatedAt, null);
   }
+});
+
+test('#1201 a chat in the flow is a conversation, and a tapped choice sends its id with its label', async () => {
+  const h = harness();
+  await h.controller.init();
+  await h.controller.send('hi');
+  await h.settle();
+  h.push({
+    status: 'BOT',
+    messages: [
+      ...h.server.state.messages,
+      {
+        id: 'b1',
+        at: new Date(Date.UTC(2026, 10, 27, 3, 0, 30)).toISOString(),
+        from: 'agent',
+        bot: true,
+        text: 'Pick one',
+        quickReplies: [{ id: 'billing', label: 'Billing' }],
+      },
+    ],
+  });
+  await h.settle();
+  assert.equal(h.controller.current().phase, 'active');
+  assert.equal(h.controller.current().automated, true);
+  await h.controller.send('Billing', 'billing');
+  assert.ok(h.calls.includes('send:Billing#billing'));
+  // handed to a queue: the visitor now waits for a person
+  h.push({ status: 'WAITING' });
+  await h.settle();
+  assert.equal(h.controller.current().automated, false);
+  h.controller.dispose();
 });

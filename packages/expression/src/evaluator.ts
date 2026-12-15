@@ -28,7 +28,7 @@ class ExpressionRuntimeError extends Error {
 }
 
 function byteLength(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8');
+  return new TextEncoder().encode(JSON.stringify(value) ?? '').length;
 }
 
 function valueType(value: ExpressionValue): ExpressionValueType {

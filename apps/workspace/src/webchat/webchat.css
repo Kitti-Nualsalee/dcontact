@@ -410,3 +410,37 @@
   border-radius: var(--dc-radius-sm);
   object-fit: cover;
 }
+
+/* #1201 what the automated flow gathered before the chat reached the Agent */
+.aw-chat-flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-2) var(--dc-space-5);
+  align-items: baseline;
+  padding: var(--dc-space-3) var(--dc-space-5);
+  font-size: var(--dc-text-sm);
+  background: var(--dc-surface-sunken);
+  border-bottom: 1px solid var(--dc-border-subtle);
+}
+
+.aw-chat-flow dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-2) var(--dc-space-5);
+  margin: 0;
+}
+
+.aw-chat-flow dl > div {
+  display: flex;
+  gap: var(--dc-space-2);
+}
+
+.aw-chat-flow dt {
+  color: var(--dc-text-secondary);
+}
+
+.aw-chat-flow dd {
+  margin: 0;
+  font-weight: var(--dc-weight-semibold);
+  overflow-wrap: anywhere;
+}

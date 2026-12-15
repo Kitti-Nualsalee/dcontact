@@ -2,6 +2,10 @@
 
 > เอกสารออกแบบประกอบ [ADR-007](adr/007-flow-engine.md) · สถานะ: **แผน (ยังไม่ implement)**
 > mockup ใช้งานได้แล้วที่ `mockups/flow-editor.html` · อัปเดต 2026-07-26
+>
+> **อัปเดต (2026-12-13):** [ADR-042](adr/042-flow-runtime-and-automation-participants.md) เปลี่ยน §4 (รูปเอกสารผัง), §5 (execution model),
+> §7 (ตาราง), §9 (Designer) และ §12 (ลำดับงาน) — ส่วนเหล่านี้ยังเป็นเนื้อหาเดิมและจะแก้ตอนเริ่มรอบที่เกี่ยวข้อง
+> ระหว่างนี้ให้ยึด ADR-042 และ [plans/flow-studio.md](plans/flow-studio.md)
 
 ## 1. Flow คืออะไร
 

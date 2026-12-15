@@ -18,6 +18,7 @@ import { resolveRecordingSupervisorPlayback } from './recording-playback-config.
 import { resolveLineChat } from './line-chat-config.js';
 import { resolveWebchat } from './webchat-config.js';
 import { resolveWfmForecast, resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
+import { resolveFlows } from './flow-config.js';
 import { resolveDispositions } from './dispositions-config.js';
 import { resolveOutboundPreview } from './outbound-preview-config.js';
 
@@ -262,6 +263,21 @@ export const OUTBOUND_PREVIEW_APPS: readonly NavigationAppDefinition[] = Object.
     roles: ['supervisor', 'admin'],
   },
 ]);
+
+/**
+ * #1214: business hours and closures. Flows are the only reader for now, so the page follows the same
+ * switch as flows (`FLOWS`). An Admin edits; a Supervisor reads (the API checks the role on every request).
+ */
+export const BUSINESS_HOURS_APP: NavigationAppDefinition = Object.freeze({
+  id: 'business-hours',
+  area: 'routing',
+  section: 'configuration',
+  group: 'settings',
+  labelKey: 'navigation.apps.businessHours',
+  hostApp: 'console',
+  path: '/?view=business-hours',
+  roles: ['admin', 'supervisor'],
+});
 
 const BASE_NAVIGATION_APPS: readonly NavigationAppDefinition[] = Object.freeze([
   {
@@ -587,6 +603,29 @@ export function withDispositionsApp(
 }
 
 /**
+ * #1201 Flow Designer (ADR-042) — in the menu only for deployments that set `FLOWS=on`; Admin edits,
+ * Supervisor reads, and the Flow API checks the role on every request
+ */
+export const FLOWS_APP: NavigationAppDefinition = Object.freeze({
+  id: 'flows',
+  area: 'journeys',
+  section: 'work',
+  group: 'automation',
+  labelKey: 'navigation.apps.flows',
+  hostApp: 'console',
+  path: '/?view=flows',
+  roles: ['admin', 'supervisor'],
+  pages: [
+    { id: 'flows', labelKey: 'navigation.pages.flows.flows', path: '/?view=flows' },
+    {
+      id: 'entries',
+      labelKey: 'navigation.pages.flows.entries',
+      path: '/?view=flows&section=entries',
+    },
+  ],
+});
+
+/**
  * the deployment's app list: adds team recordings after "live team" and the quality evaluation app
  * at the end of the list when enabled (area `qm` is already in the order of `NAVIGATION_AREAS`)
  */
@@ -599,8 +638,13 @@ export function navigationApps(
   outboundPreview = false,
   wfmRta = false,
   wfmForecast = false,
+  flows = false,
 ): readonly NavigationAppDefinition[] {
   const apps = [...BASE_NAVIGATION_APPS];
+  if (flows) {
+    const after = apps.findIndex((app) => app.id === 'journeys') + 1;
+    apps.splice(after, 0, FLOWS_APP);
+  }
   if (recordingPlayback) {
     const after = apps.findIndex((app) => app.id === 'supervisor-workspace') + 1;
     apps.splice(after, 0, TEAM_RECORDINGS_APP);
@@ -614,6 +658,10 @@ export function navigationApps(
   if (wfmScheduling && wfmRta) apps.push(...WFM_RTA_APPS);
   if (wfmScheduling && wfmRta && wfmForecast) apps.push(...WFM_FORECAST_APPS);
   if (outboundPreview) apps.push(...OUTBOUND_PREVIEW_APPS);
+  if (flows) {
+    const after = apps.findIndex((app) => app.id === 'voice-routing') + 1;
+    apps.splice(after, 0, BUSINESS_HOURS_APP);
+  }
   return Object.freeze(apps);
 }
 
@@ -627,6 +675,7 @@ export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = withDispositi
     resolveOutboundPreview(process.env),
     resolveWfmRta(process.env),
     resolveWfmForecast(process.env),
+    resolveFlows(process.env),
   ),
   resolveDispositions(process.env),
 );

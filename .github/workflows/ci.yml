@@ -221,6 +221,10 @@ jobs:
       - name: Check agent callbacks (#1061) scheduling, team hand-over and expiry under real RLS
         run: pnpm --filter @d-contact/api exec tsx --test src/agent-callbacks.integration.ts
 
+      - name: Check business hours and closures (#1214) permissions, in-use rules, audit and isolation under real RLS
+        run: |
+          pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/business-hours-settings.integration.ts
+          pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/flow-chat.integration.ts
       - name: Check tenant dispositions (AM3) sets, queue binding, wrap-up choice and isolation under real RLS
         run: |
           pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/dispositions.integration.ts

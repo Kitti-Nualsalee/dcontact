@@ -21,6 +21,8 @@ import { AuthProvider, useAuth, type AuthContextProps } from 'react-oidc-context
 import { Button, shellUserFromClaims } from '@d-contact/ui-react';
 import { SessionLocaleProvider, useTranslation } from '@d-contact/i18n/react';
 import { appI18n } from './i18n/index.js';
+import { createBusinessHoursApi } from './business-hours/api.js';
+import { BusinessHoursPage } from './business-hours/business-hours.js';
 import { createDispositionsApi } from './dispositions/api.js';
 import { DispositionsPage } from './dispositions/dispositions.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
@@ -54,6 +56,8 @@ import { OutboundPreviewPage } from '@d-contact/agent-pages/outbound';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createChatSettingsApi } from './customer-channels/api.js';
 import { CustomerChannelsPage } from './customer-channels/customer-channels-page.js';
+import { createFlowApi } from './flows/api.js';
+import { LazyFlowsPage } from './flows/lazy.js';
 import { createChannelTypes } from './customer-channels/registry.js';
 import { createAccountApi, createAccountPolicyApi } from './account/api.js';
 import { AccountPage, AccountPolicyPage } from './account/account.js';
@@ -163,6 +167,8 @@ type SignInSurface =
   | 'customerChannels'
   | 'lineInbound'
   | 'journeys'
+  | 'businessHours'
+  | 'flows'
   | 'dispositions'
   | 'account';
 
@@ -281,10 +287,14 @@ export function ConsoleAuthRoot() {
   const preferenceView = view === 'preferences';
   const governanceView = view === 'governance';
   const journeyView = view === 'journeys';
+  // #1201: Flow Designer (ADR-042) — Admin edits, Supervisor reads; the API checks the role on every request
+  const flowsView = view === 'flows';
   const embeddingView = view === 'dphone-embedding';
   // #1044, #1054, #1095: Customer channels — Web Chat and LINE together (Admin edits, Supervisor reads)
   const channelsView = view === 'customer-channels';
   const routingView = view === 'voice-routing';
+  // #1214: business hours and closures (Admin edits, Supervisor reads)
+  const businessHoursView = view === 'business-hours';
   // AM3: dispositions (Admin edits, Supervisor reads)
   const dispositionsView = view === 'dispositions';
   const peopleView = view === 'tenant-people';
@@ -384,8 +394,12 @@ export function ConsoleAuthRoot() {
               />
             ) : journeyView ? (
               <JourneySurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
+            ) : flowsView ? (
+              <FlowsSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : lineInboundView ? (
               <LineInboundSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
+            ) : businessHoursView ? (
+              <BusinessHoursSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : dispositionsView ? (
               <DispositionsSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : embeddingView ? (
@@ -1056,6 +1070,41 @@ function GovernanceSurface({
 }
 
 /**
+ * #1214: Routing › Business hours — the API says whether this account may change anything
+ */
+function BusinessHoursSurface({
+  apiBaseUrl,
+  tenantAlias,
+}: {
+  apiBaseUrl: string;
+  tenantAlias: string;
+}) {
+  const auth = useAuth();
+  const accessToken = auth.user?.access_token;
+  // a renewed token must not rebuild the client: that would reload the list under an open editor
+  const latestToken = useRef(accessToken);
+  latestToken.current = auth.isAuthenticated ? accessToken : undefined;
+  const api = useMemo(
+    () => createBusinessHoursApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
+    [apiBaseUrl],
+  );
+  if (auth.activeNavigator === 'signinRedirect' || auth.isLoading) return <SigningIn />;
+  if (auth.error || !auth.isAuthenticated || !accessToken)
+    return <SignInRequired surface="businessHours" auth={auth} />;
+  return (
+    <ConsoleShell
+      {...shellUserProps(auth, tenantAlias)}
+      apiBaseUrl={apiBaseUrl}
+      accessToken={() => accessToken}
+      tenantAlias={tenantAlias}
+      appId="business-hours"
+    >
+      <BusinessHoursPage api={api} onSignIn={() => void signInFromCurrentPage(auth)} />
+    </ConsoleShell>
+  );
+}
+
+/**
  * AM3: Routing › Dispositions — the API says whether this account may change anything
  */
 function DispositionsSurface({
@@ -1132,6 +1181,32 @@ function DphoneEmbeddingSurface({
         teamScopes={teamScopes}
       />
     </ConsoleShell>
+  );
+}
+
+/** #1201: Flows — the client reads the latest token on every call, so a refresh does not remount the editor */
+function FlowsSurface({ apiBaseUrl, tenantAlias }: { apiBaseUrl: string; tenantAlias: string }) {
+  const auth = useAuth();
+  const accessToken = auth.user?.access_token;
+  const latestToken = useRef(accessToken);
+  latestToken.current = auth.isAuthenticated ? accessToken : undefined;
+  const api = useMemo(
+    () => createFlowApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
+    [apiBaseUrl],
+  );
+  if (auth.activeNavigator === 'signinRedirect' || auth.isLoading) return <SigningIn />;
+  if (auth.error || !auth.isAuthenticated || !accessToken)
+    return <SignInRequired surface="flows" auth={auth} />;
+  return (
+    <LazyFlowsPage
+      api={api}
+      shell={{
+        ...shellUserProps(auth, tenantAlias),
+        apiBaseUrl,
+        accessToken: () => latestToken.current,
+        tenantAlias,
+      }}
+    />
   );
 }
 
