@@ -359,7 +359,8 @@ export class ManagedVoiceTelephony {
   private busy = [false, false, false];
 
   constructor(private readonly options: ManagedVoiceTelephonyOptions) {
-    this.log = options.log ?? ((message, error) => console.error(`[telephony] ${message}`, error));
+    this.log =
+      options.log ?? ((message, ...error) => console.error(`[telephony] ${message}`, ...error));
     const outbound = new TenantOutboundVoiceDirectory(options.database);
     this.adapter = new FreeSwitchManagedVoiceAdapter(
       options.esl,
@@ -446,6 +447,7 @@ export class ManagedVoiceTelephony {
             log: (message, error) => this.log(message, error),
           })
         : undefined,
+      (message, error) => this.log(message, error),
     );
   }
 
@@ -573,8 +575,8 @@ export class ManagedVoiceTelephony {
         const known = this.calls.has(row.callUuid);
         if (!known) restored++;
         this.calls.add(row.callUuid);
-        // a call that arrived while this was reading is already followed
-        if (known || !row.flow || this.flowCalls.has(row.callUuid)) continue;
+        // an event may have put the call in memory first; its caller can still have left while this node was down
+        if (!row.flow || this.recoverable.some((call) => call.callUuid === row.callUuid)) continue;
         const call = { tenantId, telephonyNodeId: this.options.nodeId, callUuid: row.callUuid };
         this.flowCalls.set(row.callUuid, call);
         this.recoverable.push(call);

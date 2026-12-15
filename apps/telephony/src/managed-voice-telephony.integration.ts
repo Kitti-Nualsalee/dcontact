@@ -452,6 +452,16 @@ test('after a restart the calls this node still holds are restored, so their DTM
     ),
     'ignored',
   );
+  // A flow call that an event already put in memory is still checked: its caller may have left meanwhile
+  await owner.$transaction(async (tx) => {
+    await tx.$executeRaw`SET LOCAL session_replication_role=replica`;
+    await tx.$executeRaw`UPDATE voice_managed_calls SET flow_phase='QUEUED',queue_audio='{}'::jsonb
+      WHERE tenant_id=${alpha.tenantId}::uuid AND call_uuid=${queued}`;
+  });
+  await after.restoreCalls();
+  await after.restoreCalls();
+  const { recoverable } = after as unknown as { recoverable: { callUuid: string }[] };
+  assert.equal(recoverable.filter((call) => call.callUuid === queued).length, 1);
   // The caller hangs up: the runtime closes the call and the restored entry is removed
   assert.equal(
     await routeManagedCall(
