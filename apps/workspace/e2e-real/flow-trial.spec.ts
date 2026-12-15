@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { th } from '../e2e/catalog';
 import { escapeRegExp } from '../e2e/locale-match';
 
@@ -20,6 +20,10 @@ import { escapeRegExp } from '../e2e/locale-match';
  * chosen: sign a local dev D-Phone in with `dphone-sign-in.mjs` and pass its deviceId as
  * WEBCHAT_TRIAL_DEVICE. Without it the hand-off takes the flow's failed exit and the Agent part is
  * skipped. The Agent ends the work at the end of the run.
+ *
+ * The second test needs no Agent: a flow that asks "open now?" answers one visitor in open hours, one
+ * outside them and one on a closure. It keeps its own schedule ("Trial hours"), closure set ("Trial
+ * closures") and flow ("Trial flow hours v1") in the tenant and uses them again on the next run.
  */
 const here = dirname(fileURLToPath(import.meta.url));
 const shots = resolve(here, '../test-results-real/flow-trial');
@@ -132,18 +136,10 @@ interface Entry {
   revision: number;
 }
 
-test('chat flow: published flow greets, asks and hands the web chat to an Agent', async ({
-  browser,
-  page: agent,
-}) => {
-  test.setTimeout(360_000);
-  mkdirSync(shots, { recursive: true });
-  const shot = (page: Page, name: string) =>
-    page.screenshot({ path: resolve(shots, `${name}.png`) });
-  const stamp = Date.now().toString(36);
-  const hello = `Flow hello ${stamp}`;
-  const question = `Which team do you need ${stamp}?`;
+type Call = (method: string, path: string, data?: unknown) => Promise<any>;
 
+/** The Admin signed in to Console on the Flows page, and their API calls. */
+async function adminSession(browser: Browser) {
   // ── the Admin opens Flows in Console; the page's own API calls carry the Admin's token ──
   const adminContext = await browser.newContext({
     locale: 'th-TH',
@@ -161,7 +157,6 @@ test('chat flow: published flow greets, asks and hands the web chat to an Agent'
   await admin.goto(flowsUrl);
   await expect(admin.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => token, { timeout: 30_000 }).not.toBe('');
-  await shot(admin, '01-console-flows');
 
   // through the Admin's page: the deployment's host may only resolve inside the browser
   const call = async (method: string, path: string, data?: unknown) => {
@@ -187,6 +182,57 @@ test('chat flow: published flow greets, asks and hands the web chat to an Agent'
   const tenantId = JSON.parse(
     Buffer.from(token.slice('Bearer '.length).split('.')[1]!, 'base64url').toString('utf8'),
   ).tenant_id as string;
+  return { admin, call: call as Call, tenantId };
+}
+
+/** A run that stopped half way left its trial flow on a widget: those widgets go back to no flow. */
+async function releaseTrialFlows(call: Call, entries: Entry[]) {
+  const listed = (await call('GET', '/api/v1/flows')) as { flows: { id: string; name: string }[] };
+  const trialFlows = new Set(
+    listed.flows.filter((f) => f.name.startsWith('Trial flow ')).map((f) => f.id),
+  );
+  for (const entry of entries.filter((e) => e.flowId && trialFlows.has(e.flowId))) {
+    await call('PUT', `/api/v1/flows/entries/${entry.kind}/${entry.id}`, {
+      expectedRevision: entry.revision,
+      flowId: null,
+    });
+    entry.flowId = null;
+    entry.revision += 1;
+  }
+}
+
+/** A new visitor with the widget open on its preview page. */
+async function openWidget(browser: Browser, tenantId: string, widgetId: string) {
+  const visitorContext = await browser.newContext({
+    locale: 'th-TH',
+    viewport: { width: 900, height: 760 },
+    ignoreHTTPSErrors: true,
+  });
+  const visitor = await visitorContext.newPage();
+  await visitor.goto(`${consoleOrigin}/api/v1/webchat/demo?tenant=${tenantId}&widget=${widgetId}`);
+  // the launcher's name carries the tenant's name once the widget knows it; its text does not
+  await visitor
+    .locator('button')
+    .filter({ hasText: text('widget', 'launcher') })
+    .click();
+  const frame = visitor.frameLocator('iframe');
+  return { visitor, frame };
+}
+
+test('chat flow: published flow greets, asks and hands the web chat to an Agent', async ({
+  browser,
+  page: agent,
+}) => {
+  test.setTimeout(360_000);
+  mkdirSync(shots, { recursive: true });
+  const shot = (page: Page, name: string) =>
+    page.screenshot({ path: resolve(shots, `${name}.png`) });
+  const stamp = Date.now().toString(36);
+  const hello = `Flow hello ${stamp}`;
+  const question = `Which team do you need ${stamp}?`;
+
+  const { admin, call, tenantId } = await adminSession(browser);
+  await shot(admin, '01-console-flows');
   const options = (await call('GET', '/api/v1/flows/options')) as {
     queues: { id: string; name: string }[];
     entries: Entry[];
@@ -196,19 +242,7 @@ test('chat flow: published flow greets, asks and hands the web chat to an Agent'
   expect(queue, 'an active queue').toBeTruthy();
   expect(widget, 'an enabled Web Chat widget').toBeTruthy();
 
-  // a run that stopped half way left its trial flow on a widget: put those widgets back to no flow
-  const listed = (await call('GET', '/api/v1/flows')) as { flows: { id: string; name: string }[] };
-  const trialFlows = new Set(
-    listed.flows.filter((f) => f.name.startsWith('Trial flow ')).map((f) => f.id),
-  );
-  for (const entry of options.entries.filter((e) => e.flowId && trialFlows.has(e.flowId))) {
-    await call('PUT', `/api/v1/flows/entries/${entry.kind}/${entry.id}`, {
-      expectedRevision: entry.revision,
-      flowId: null,
-    });
-    entry.flowId = null;
-    entry.revision += 1;
-  }
+  await releaseTrialFlows(call, options.entries);
 
   // ── the Agent signs in and is Ready (before the widget changes, so a slow gate cannot leave it bound) ──
   await signIn(
@@ -294,21 +328,7 @@ test('chat flow: published flow greets, asks and hands the web chat to an Agent'
     await shot(admin, '02-console-designer');
 
     // ── a visitor writes; the flow greets, asks and hands over ──
-    const visitorContext = await browser.newContext({
-      locale: 'th-TH',
-      viewport: { width: 900, height: 760 },
-      ignoreHTTPSErrors: true,
-    });
-    const visitor = await visitorContext.newPage();
-    await visitor.goto(
-      `${consoleOrigin}/api/v1/webchat/demo?tenant=${tenantId}&widget=${widget!.id}`,
-    );
-    // the launcher's name carries the tenant's name once the widget knows it; its text does not
-    await visitor
-      .locator('button')
-      .filter({ hasText: text('widget', 'launcher') })
-      .click();
-    const frame = visitor.frameLocator('iframe');
+    const { visitor, frame } = await openWidget(browser, tenantId, widget!.id);
     const composer = frame.getByRole('textbox', { name: text('widget', 'composer.label') });
     await expect(composer).toBeEnabled({ timeout: 30_000 });
     await composer.fill(`Hi there ${stamp}`);
@@ -390,5 +410,176 @@ test('chat flow: published flow greets, asks and hands the web chat to an Agent'
       expectedRevision: bound.revision,
       flowId: before,
     });
+  }
+});
+
+test('chat flow: business hours and closures choose the branch', async ({ browser }) => {
+  test.setTimeout(240_000);
+  mkdirSync(shots, { recursive: true });
+  const { admin, call, tenantId } = await adminSession(browser);
+  const options = (await call('GET', '/api/v1/flows/options')) as { entries: Entry[] };
+  const widget = options.entries.find((e) => e.kind === 'WEBCHAT_WIDGET' && e.enabled);
+  expect(widget, 'an enabled Web Chat widget').toBeTruthy();
+  await releaseTrialFlows(call, options.entries);
+
+  // ── the trial's own closure set and schedule, created once ──
+  const timezone = 'Asia/Bangkok';
+  const dateAt = (days: number) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(Date.now() + days * 86_400_000);
+  const everyDay = [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, open: '00:00', close: '24:00' }));
+  // three days away, so a run around midnight stays outside it
+  const otherDay = [(new Date(`${dateAt(0)}T00:00:00Z`).getUTCDay() + 3) % 7].map((day) => ({
+    day,
+    open: '09:00',
+    close: '17:00',
+  }));
+  interface Named {
+    id: string;
+    name: string;
+    updatedAt: string;
+    open?: boolean;
+  }
+  const hours = () =>
+    call('GET', '/api/v1/business-hours') as Promise<{ schedules: Named[]; closureSets: Named[] }>;
+  const save = async (path: string, existing: Named | undefined, body: Record<string, unknown>) =>
+    (existing
+      ? await call('PUT', `${path}/${existing.id}`, {
+          ...body,
+          expectedUpdatedAt: existing.updatedAt,
+        })
+      : await call('POST', path, body)) as { id: string };
+  const closures = await save(
+    '/api/v1/business-hours/closure-sets',
+    (await hours()).closureSets.find((set) => set.name === 'Trial closures'),
+    {
+      name: 'Trial closures',
+      closures: [
+        {
+          name: 'Trial closure',
+          startDate: dateAt(-1),
+          endDate: dateAt(1),
+          startTime: null,
+          endTime: null,
+          recursYearly: false,
+        },
+      ],
+    },
+  );
+  const setHours = async (weekly: typeof everyDay, closureSetId: string | null) => {
+    const named = (list: Named[]) => list.find((item) => item.name === 'Trial hours');
+    await save('/api/v1/business-hours', named((await hours()).schedules), {
+      name: 'Trial hours',
+      timezone,
+      weekly,
+      status: 'ACTIVE',
+      closureSetId,
+    });
+    return named((await hours()).schedules)!;
+  };
+  const schedule = await setHours(everyDay, null);
+
+  // ── the flow asks "open now?" and says which way it went ──
+  // a step that fails goes to the fallback, whose own text keeps it apart from "closed"
+  const says = {
+    open: 'Trial: we are open',
+    closed: 'Trial: we are closed',
+    broken: 'Trial: the hours step failed',
+  };
+  const end = (nodeId: keyof typeof says) => ({
+    nodeId,
+    type: 'END',
+    config: { text: { en: says[nodeId], th: says[nodeId] } },
+  });
+  const flowName = 'Trial flow hours v1';
+  const listed = (await call('GET', '/api/v1/flows')) as { flows: { id: string; name: string }[] };
+  let flowId = listed.flows.find((flow) => flow.name === flowName)?.id;
+  if (!flowId) {
+    const flow = (await call('POST', '/api/v1/flows', {
+      name: flowName,
+      description: 'Solo trial (flow-trial.spec.ts)',
+      family: 'CHAT',
+      document: {
+        schemaVersion: 'FLOW_AUTHORING_V1',
+        family: 'CHAT',
+        variables: [],
+        trigger: { nodeId: 'start', type: 'TRIGGER' },
+        nodes: [
+          {
+            nodeId: 'hours',
+            type: 'CONDITION',
+            config: { kind: 'BUSINESS_HOURS', scheduleId: schedule.id },
+          },
+          end('open'),
+          end('closed'),
+          end('broken'),
+        ],
+        edges: [
+          {
+            edgeId: 'e1',
+            source: { nodeId: 'start', portId: 'next' },
+            target: { nodeId: 'hours' },
+          },
+          { edgeId: 'e2', source: { nodeId: 'hours', portId: 'open' }, target: { nodeId: 'open' } },
+          {
+            edgeId: 'e3',
+            source: { nodeId: 'hours', portId: 'closed' },
+            target: { nodeId: 'closed' },
+          },
+        ],
+        settings: { fallbackNodeId: 'broken' },
+        layout: {
+          nodes: {
+            start: { x: 0, y: 0 },
+            hours: { x: 0, y: 140 },
+            open: { x: -160, y: 300 },
+            closed: { x: 160, y: 300 },
+            broken: { x: 480, y: 300 },
+          },
+        },
+      },
+    })) as { id: string };
+    await call('POST', `/api/v1/flows/${flow.id}/publish`, { note: 'trial' });
+    flowId = flow.id;
+  }
+  const bind = async (id: string | null) => {
+    const current = (
+      (await call('GET', '/api/v1/flows/options')) as { entries: Entry[] }
+    ).entries.find((e) => e.kind === 'WEBCHAT_WIDGET' && e.id === widget!.id)!;
+    await call('PUT', `/api/v1/flows/entries/WEBCHAT_WIDGET/${widget!.id}`, {
+      expectedRevision: current.revision,
+      flowId: id,
+    });
+  };
+
+  try {
+    await bind(flowId);
+    const cases = [
+      { name: 'in-hours', weekly: everyDay, closureSetId: null, answer: 'open' },
+      { name: 'out-of-hours', weekly: otherDay, closureSetId: null, answer: 'closed' },
+      { name: 'closure', weekly: everyDay, closureSetId: closures.id, answer: 'closed' },
+    ] as const;
+    for (const [index, item] of cases.entries()) {
+      await test.step(item.name, async () => {
+        const saved = await setHours([...item.weekly], item.closureSetId);
+        expect(saved.open, 'what the business hours page shows').toBe(item.answer === 'open');
+        const { visitor, frame } = await openWidget(browser, tenantId, widget!.id);
+        const composer = frame.getByRole('textbox', { name: text('widget', 'composer.label') });
+        await expect(composer).toBeEnabled({ timeout: 30_000 });
+        await composer.fill(`Are you open? (${item.name})`);
+        await composer.press('Enter');
+        await expect(frame.getByText(says[item.answer])).toBeVisible({ timeout: 30_000 });
+        await expect(frame.getByText(says[item.answer === 'open' ? 'closed' : 'open'])).toHaveCount(
+          0,
+        );
+        await visitor.screenshot({ path: resolve(shots, `1${index}-hours-${item.name}.png`) });
+        await visitor.context().close();
+      });
+    }
+    await admin.goto(`${consoleOrigin}/?tenant=demo&view=business-hours`);
+    await expect(admin.getByText('Trial hours')).toBeVisible({ timeout: 30_000 });
+    await admin.screenshot({ path: resolve(shots, '13-console-business-hours.png') });
+  } finally {
+    await bind(widget!.flowId);
+    await setHours(everyDay, null);
   }
 });
