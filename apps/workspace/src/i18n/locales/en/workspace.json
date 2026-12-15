@@ -104,7 +104,13 @@
     "checkResult": "Check saved result",
     "alreadyCompleted": "Another command completed this task. The server result is shown without overwriting it.",
     "unknown": "The save outcome is unknown. Retry the same command; editing stays locked to prevent duplicate results.",
-    "upgradeRequired": "This task requires the new note-saving service. Contact your administrator to upgrade."
+    "upgradeRequired": "This task requires the new note-saving service. Contact your administrator to upgrade.",
+    "timeLeft": "{{time}} left, then what you entered is saved and this work is closed",
+    "timeUp": "Time is up. Saving what you entered",
+    "timeSpoken": "Less than {{count}} seconds left",
+    "templateUnfilled": "Fill in the note template before saving",
+    "autoClosed": "Closed when the time to record it ended",
+    "noNote": "No note"
   },
   "media": {
     "step": "Step 1",

@@ -84,6 +84,7 @@ import {
   type ReactNode,
 } from 'react';
 import { WrapupRuntime } from './wrapup-runtime.js';
+import { WrapupCountdown } from './wrapup-countdown.js';
 import {
   DispositionPicker,
   DispositionPlaceholder,
@@ -435,6 +436,20 @@ function AgentWorkspace({
       dispositionFirst.current?.focus();
     }
   }, [choicesState.status]);
+  // AM2.2 the queue's note template, put in once and only into a note the Agent has not started
+  const noteTemplate =
+    choicesState.status === 'ready' ? choicesState.choices.noteTemplate : undefined;
+  const templateTarget = wrapupTarget?.id;
+  useEffect(() => {
+    const current = draft.read();
+    if (noteTemplate && templateTarget && current.template === undefined && !current.result)
+      draft.update({
+        template: noteTemplate,
+        ...(current.note || current.intent ? {} : { note: noteTemplate }),
+      });
+    // `draft` is a new object on every render and always the one of `templateTarget`
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noteTemplate, templateTarget]);
   const [reconciledRevision, setReconciledRevision] = useState<number>();
   const [networkRevision, setNetworkRevision] = useState(0);
   const acceptingSession =
@@ -1928,7 +1943,7 @@ function AgentWorkspace({
     }
   }
 
-  async function submitWrapup() {
+  async function submitWrapup(timedOut = false) {
     const interaction = wrapupTarget;
     if (!sessionReady || !api || !interaction || interaction.state !== 'WRAPUP') return;
     if (interaction.voiceWrapupPolicy === 'VOICE_NOTE_V1') {
@@ -1940,9 +1955,10 @@ function AgentWorkspace({
         !api.submitWrapupV1
       )
         return;
-      const note = wrapupNote.replace(/\r\n/g, '\n').trim();
+      // when the time is up, what is there is saved: a note that could not be is left out
+      const note = timedOut && !validNote ? '' : normalizedNote;
       if (
-        !note ||
+        (!timedOut && !validNote) ||
         [...note].length > 2000 ||
         /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(note)
       )
@@ -1958,6 +1974,7 @@ function AgentWorkspace({
         ...outcome,
         note,
         commandId: crypto.randomUUID(),
+        ...(timedOut ? { timedOut: true as const } : {}),
       };
       draft.update({ intent, interaction, inFlight: true });
       setWrapupPending(true);
@@ -1987,6 +2004,9 @@ function AgentWorkspace({
             refocusDisposition.current = true;
             reloadChoices();
             setWrapupError('dispositionNotOffered');
+          } else if (error.code === 'WRAPUP_LIMIT_NOT_REACHED') {
+            // an Admin changed the limit meanwhile: read what is left
+            reloadChoices();
           } else setWrapupError('wrapupFailed');
         } else {
           setWrapupUnknown(true);
@@ -2017,6 +2037,17 @@ function AgentWorkspace({
       setWrapupError('wrapupFailed');
     } finally {
       setWrapupPending(false);
+    }
+  }
+
+  /** AM2.2 this page could not save in time, so the server closed the call: show what it recorded */
+  async function showAutoClosed() {
+    const { intent, inFlight } = draft.read();
+    if (!api?.wrapupResult || !wrapupTarget || intent || inFlight) return;
+    try {
+      await acceptWrapupResult(await api.wrapupResult(wrapupTarget.id), false);
+    } catch {
+      // not closed yet, or still offline: asked again shortly
     }
   }
 
@@ -2309,6 +2340,7 @@ function AgentWorkspace({
   const noteLength = [...normalizedNote].length;
   const validNote =
     noteLength >= 1 &&
+    normalizedNote !== wrapupState.template &&
     noteLength <= 2000 &&
     !/\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(
       normalizedNote,
@@ -2355,7 +2387,8 @@ function AgentWorkspace({
             ? t('wrapup.assisted')
             : t('wrapup.followUp'))}
       </p>
-      <p className="aw-wrapup-note">{savedWrapup.note}</p>
+      {savedWrapup.autoClosed ? <p>{t('wrapup.autoClosed')}</p> : null}
+      <p className="aw-wrapup-note">{savedWrapup.note || t('wrapup.noNote')}</p>
       <time dateTime={savedWrapup.recordedAt}>
         {new Date(savedWrapup.recordedAt).toLocaleString(locale)}
       </time>
@@ -2375,6 +2408,17 @@ function AgentWorkspace({
           <p className="aw-copy">{t('wrapup.copy')}</p>
           {wrapupUnknown || wrapupPending ? (
             <p>{t('wrapup.recoveringInteraction', { interactionId: wrapupTarget.id })}</p>
+          ) : null}
+          {choiceReady?.choices.closesAt ? (
+            <WrapupCountdown
+              key={`${wrapupTarget.id}:${choiceReady.choices.closesAt}`}
+              closesAt={choiceReady.choices.closesAt}
+              onExpire={() => {
+                // a save already on its way, or one with an unknown outcome, stands
+                if (!draft.read().intent) void submitWrapup(true);
+              }}
+              onOverdue={() => void showAutoClosed()}
+            />
           ) : null}
         </div>
         {requiresWrapupV1 &&
@@ -2445,7 +2489,13 @@ function AgentWorkspace({
               onChange={(event) => setWrapupNote(event.target.value)}
             />
             <p id="wrapup-note-help">{t('wrapup.noteCount', { count: noteLength })}</p>
-            {!validNote ? <p>{t('wrapup.noteRequired')}</p> : null}
+            {!validNote ? (
+              <p>
+                {wrapupState.template && normalizedNote === wrapupState.template
+                  ? t('wrapup.templateUnfilled')
+                  : t('wrapup.noteRequired')}
+              </p>
+            ) : null}
             {!wrapupV1Supported ? <p role="alert">{t('wrapup.upgradeRequired')}</p> : null}
           </>
         ) : null}
