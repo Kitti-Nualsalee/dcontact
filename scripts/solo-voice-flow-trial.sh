@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # #1248: real calls through a voice flow on UAT Solo (customer 0810000004 of the sim carrier calls 021000011)
 #
-#   bash scripts/solo-voice-flow-trial.sh [silent,number,agent,restart,many,sensitive,restore]
+#   bash scripts/solo-voice-flow-trial.sh [silent,number,agent,restart,away,many,sensitive,restore]
 #
 # Needs the VPN, ssh to the Solo VMs, solo.env and macOS (`say`, `afconvert`) for the prompts. The agent step also needs
 # a D-Phone of agent1000 online (WEBCHAT_TRIAL_DEVICE, see apps/workspace/e2e-real/dphone-sign-in.mjs).
@@ -27,7 +27,7 @@ export VOICE_FLOW_TRIAL_PROMPTS="$prompts" VOICE_FLOW_TRIAL_STEPS="${1:-silent,n
 export WEBCHAT_TRIAL_CONSOLE="https://$console_host" WEBCHAT_TRIAL_WORKSPACE="https://$workspace_host"
 export WEBCHAT_TRIAL_HOST_RULES="MAP $console_host $voice_ip, MAP $workspace_host $voice_ip"
 export TRIAL_CARRIER_SSH="${SOLO_SSH_USER:-osdadmin}@$(value SOLO_DATA_IP)"
-export TRIAL_APP_SSH="${SOLO_SSH_USER:-osdadmin}@$(value SOLO_APP_IP)" # only the restart step uses it
+export TRIAL_APP_SSH="${SOLO_SSH_USER:-osdadmin}@$(value SOLO_APP_IP)" # the restart and away steps
 WEBCHAT_TRIAL_AGENT_PASSWORD="$(value SOLO_AGENT_PASSWORD)"
 WEBCHAT_TRIAL_ADMIN_PASSWORD="$(value SOLO_ADMIN_PASSWORD)"
 export WEBCHAT_TRIAL_AGENT_PASSWORD WEBCHAT_TRIAL_ADMIN_PASSWORD
