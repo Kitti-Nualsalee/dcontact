@@ -27,6 +27,9 @@ import {
 import './voice-routing.css';
 import { ConfigPanel } from './config-panel.js';
 import { DistributionPanel } from './distribution-panel.js';
+import { AfterWorkPanel } from './after-work-panel.js';
+import { useLoad } from '../dispositions/common.js';
+import { dispositionsError } from '../dispositions/model.js';
 interface Props {
   api: CatalogApi;
   identityKey: string;
@@ -63,6 +66,19 @@ function CatalogSession({
     [saving, setSaving] = useState(false),
     [saved, setSaved] = useState(false);
   const [revisionMoved, setRevisionMoved] = useState<{ from: number; to: number }>();
+  // AM2.2: what Agents record after the calls of this queue; a deployment without dispositions has no such tab
+  const managedQueue =
+    kind === 'queues' && detail && !detail.legacy && detail.voiceConfigVersion === 1
+      ? detail.id
+      : undefined;
+  const [afterWork, reloadAfterWork] = useLoad(
+    async () => (managedQueue ? await api.dispositions?.list() : undefined),
+    managedQueue ?? '',
+  );
+  const binding = afterWork.data?.queues.find((entry) => entry.queueId === managedQueue);
+  const showAfterWork =
+    !!binding ||
+    (afterWork.status === 'failed' && dispositionsError(afterWork.error).key !== 'UNAVAILABLE');
   const [name, setName] = useState(''),
     [teamId, setTeamId] = useState(''),
     [code, setCode] = useState('');
@@ -318,6 +334,7 @@ function CatalogSession({
               <TabList aria-label={t('tabs.label')}>
                 <Tab id="general">{t('tabs.general')}</Tab>
                 {detail.distribution ? <Tab id="distribution">{t('tabs.distribution')}</Tab> : null}
+                {showAfterWork ? <Tab id="after-work">{t('tabs.afterWork')}</Tab> : null}
               </TabList>
               {/* both panels stay mounted, so a draft in one tab survives a look at the other */}
               <TabPanel id="general" className="vr-panel" shouldForceMount>
@@ -344,6 +361,24 @@ function CatalogSession({
                     }}
                     onRead={setDetail}
                   />
+                </TabPanel>
+              ) : null}
+              {showAfterWork ? (
+                <TabPanel id="after-work" className="vr-panel" shouldForceMount>
+                  {api.dispositions && afterWork.data && binding ? (
+                    <AfterWorkPanel
+                      key={binding.queueId}
+                      api={api.dispositions}
+                      list={afterWork.data}
+                      binding={binding}
+                      reload={reloadAfterWork}
+                    />
+                  ) : (
+                    <div className="vr-error" role="alert">
+                      <p>{t('afterWork.loadFailed')}</p>
+                      <Button onPress={reloadAfterWork}>{t('retry')}</Button>
+                    </div>
+                  )}
                 </TabPanel>
               ) : null}
             </Tabs>

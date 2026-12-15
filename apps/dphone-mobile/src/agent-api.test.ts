@@ -252,9 +252,12 @@ test('AM3 dispositions: 404 means none on this deployment, a list is parsed, oth
           outcomeKind: 'FOLLOW_UP_REQUIRED',
         },
       ],
+      afterWork: { noteTemplate: 'Reason:', closesInSec: 60 },
     },
   }));
   const choices = await on.api.dispositionChoices('i-1');
+  assert.equal(choices?.noteTemplate, 'Reason:');
+  assert.ok(Math.abs(choices!.closesAt! - Date.now() - 60_000) < 5_000);
   assert.equal(choices?.defaultDispositionId, 'd-2');
   assert.deepEqual(
     choices?.dispositions.map((item) => item.category),
@@ -264,4 +267,23 @@ test('AM3 dispositions: 404 means none on this deployment, a list is parsed, oth
   await assert.rejects(down.api.dispositionChoices('i-1'), { status: 500 });
   const bad = fakeApi(() => ({ status: 200, body: { required: true, dispositions: [{}] } }));
   await assert.rejects(bad.api.dispositionChoices('i-1'), { code: 'MALFORMED_DISPOSITIONS' });
+});
+
+test('AM2.2: when the time is up a wrap-up without a note is sent, marked as such', async () => {
+  const { api, calls } = fakeApi(() => ({ status: 200, body: {} }));
+  const work = {
+    interactionId: 'i-1',
+    policy: 'VOICE_NOTE_V1' as const,
+    dispositionId: 'd-1',
+    note: '',
+    commandId: 'c-1',
+  };
+  await assert.rejects(api.wrapup(work), { code: 'VALIDATION_FAILED' });
+  await api.wrapup({ ...work, timedOut: true });
+  assert.deepEqual(JSON.parse(String(calls[0]!.init.body)), {
+    dispositionId: 'd-1',
+    note: '',
+    commandId: 'c-1',
+    timedOut: true,
+  });
 });

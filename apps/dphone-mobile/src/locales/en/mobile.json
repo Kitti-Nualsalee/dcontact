@@ -398,7 +398,10 @@
     "defaultApplies": "If you do not choose, \"{{name}}\" is saved",
     "notOffered": "That outcome is no longer offered. The list was refreshed; choose again.",
     "loadChoicesFailed": "Could not load the outcomes. Your note is kept.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "timeLeft": "{{time}} left, then what you entered is saved and this work is closed",
+    "timeUp": "Time is up. Saving what you entered",
+    "templateUnfilled": "Fill in the note template before saving"
   },
   "push": {
     "phoneCallTitle": "Incoming Phone call",

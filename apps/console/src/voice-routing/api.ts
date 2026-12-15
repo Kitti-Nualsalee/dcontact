@@ -1,3 +1,4 @@
+import { createDispositionsApi, type DispositionsApi } from '../dispositions/api.js';
 import { createConfigApi, type ConfigApi } from './config-api.js';
 export type CatalogKind = 'queues' | 'skills';
 /** AM2.1: how a managed queue offers its calls and how long its callers wait; times are in seconds. */
@@ -46,6 +47,8 @@ export class CatalogApiError extends Error {
 }
 export interface CatalogApi {
   config?: ConfigApi;
+  /** AM2.2: what Agents record after the calls of a queue */
+  dispositions?: DispositionsApi;
   capabilities(): Promise<Capabilities>;
   teams(): Promise<{ items: { id: string; name: string }[] }>;
   list(
@@ -91,6 +94,7 @@ export function createCatalogApi(options: {
   }
   return {
     config: createConfigApi(options),
+    dispositions: createDispositionsApi(options),
     capabilities: () => request('capabilities'),
     teams: () => request('teams'),
     list: (kind, cursor) =>

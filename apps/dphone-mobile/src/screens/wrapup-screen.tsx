@@ -28,6 +28,8 @@ export function WrapupScreen(props: {
   onSave(
     outcome: { disposition?: Disposition; dispositionId?: string },
     note: string,
+    /** AM2.2: the queue's time limit passed */
+    timedOut?: boolean,
   ): Promise<boolean>;
   /** AM3: the results of the queue; resolves null when the deployment has none, rejects when it cannot be read */
   loadChoices?(): Promise<DispositionChoices | null>;
@@ -82,13 +84,34 @@ export function WrapupScreen(props: {
           ? { disposition }
           : null;
   const shown = choiceSet ? effectiveChoice(choiceSet, dispositionId) : undefined;
-  const [note, setNote] = useState('');
+  // AM2.2: the queue's note template; as it came, it is not a note yet
+  const template = choiceSet?.noteTemplate;
+  const [typed, setNote] = useState<string>();
+  const note = typed ?? template ?? '';
+  const unfilled = template !== undefined && note.trim() === template;
   const [failed, setFailed] = useState(false);
   const peer = props.context?.peer;
   const who = peer ? [peer.name, peer.number].filter(Boolean).join(' · ') : props.caller;
   const withNote = props.policy === 'VOICE_NOTE_V1';
-  const valid = outcome !== null && (!withNote || wrapupNote(note) !== undefined);
+  const valid = outcome !== null && (!withNote || (wrapupNote(note) !== undefined && !unfilled));
   const count = Array.from(note.trim()).length;
+
+  const closesAt = choiceSet?.closesAt;
+  const [now, setNow] = useState(() => Date.now());
+  const left = closesAt === undefined ? undefined : Math.max(0, Math.ceil((closesAt - now) / 1000));
+  const timeUp = left === 0;
+  useEffect(() => {
+    if (closesAt === undefined || timeUp) return;
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [closesAt, timeUp]);
+  useEffect(() => {
+    // what is there is saved. If that fails the server closes the call itself and this screen goes away
+    if (timeUp && outcome && !props.pending)
+      void props.onSave(outcome, unfilled || wrapupNote(note) === undefined ? '' : note, true);
+    // once, when the time is up
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeUp]);
 
   return (
     <ScrollView
@@ -107,6 +130,23 @@ export function WrapupScreen(props: {
         </Text>
         {who ? <Text style={{ fontSize: font.md, color: c.muted }}>{who}</Text> : null}
         {props.context ? <CallDetails context={props.context} align="left" /> : null}
+        {left !== undefined ? (
+          <Text
+            accessibilityLiveRegion={timeUp || left === 30 ? 'polite' : 'none'}
+            style={{
+              fontSize: font.md,
+              fontWeight: '600',
+              fontVariant: ['tabular-nums'],
+              color: left <= 30 ? c.danger : c.muted,
+            }}
+          >
+            {timeUp
+              ? t('wrapup.timeUp')
+              : t('wrapup.timeLeft', {
+                  time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`,
+                })}
+          </Text>
+        ) : null}
       </View>
 
       <Card>
@@ -283,7 +323,11 @@ export function WrapupScreen(props: {
       />
       {!valid && !props.pending ? (
         <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>
-          {outcome === null ? t('wrapup.pickOutcome') : t('wrapup.noteRule')}
+          {outcome === null
+            ? t('wrapup.pickOutcome')
+            : unfilled
+              ? t('wrapup.templateUnfilled')
+              : t('wrapup.noteRule')}
         </Text>
       ) : null}
       <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>

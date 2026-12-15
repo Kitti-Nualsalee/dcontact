@@ -2482,6 +2482,7 @@ function AgentWorkspace({
           <>
             <label htmlFor="wrapup-note">{t('wrapup.note')}</label>
             <textarea
+              rows={4}
               id="wrapup-note"
               value={wrapupNote}
               disabled={wrapupPending || wrapupUnknown || !wrapupV1Supported}

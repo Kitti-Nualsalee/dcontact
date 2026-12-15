@@ -758,3 +758,161 @@ test('AM2.1 a busy queue keeps the draft; a Supervisor only reads', async ({ pag
   await expect(panel.getByRole('textbox')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Save distribution' })).toHaveCount(0);
 });
+
+// ---------------------------------------------------------------------------------------------
+// AM2.2 after work
+
+const assistedId = '11111111-1111-4111-8111-111111111111';
+const followUpId = '22222222-2222-4222-8222-222222222222';
+const setId = '33333333-3333-4333-8333-333333333333';
+
+/** Answers the dispositions API for the queue of `harness` */
+async function dispositions(
+  page: Page,
+  options: { readOnly?: boolean; taken?: boolean; off?: boolean; saved?: boolean } = {},
+) {
+  const writes: Record<string, unknown>[] = [];
+  let binding: Record<string, unknown> = {
+    queueId,
+    queueName: 'Voice queue',
+    setId: null,
+    required: true,
+    defaultDispositionId: options.saved ? assistedId : null,
+    wrapupLimitSec: options.saved ? 90 : null,
+    noteTemplate: options.saved ? 'Reason:\nResult:' : null,
+    updatedAt: options.saved ? '2026-12-15T01:00:00.000Z' : null,
+  };
+  const item = (id: string, code: string, nameEn: string) => ({
+    id,
+    code,
+    nameTh: nameEn,
+    nameEn,
+    category: null,
+    outcomeKind: code,
+    enabled: true,
+    updatedAt: '2026-12-15T00:00:00.000Z',
+  });
+  await page.route('**/api/v1/dispositions**', async (route) => {
+    if (options.off) return route.fulfill({ status: 404, json: { message: 'Not Found' } });
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      if (options.taken && writes.length === 1) {
+        binding = {
+          ...binding,
+          noteTemplate: 'Someone else',
+          updatedAt: '2026-12-15T02:00:00.000Z',
+        };
+        return route.fulfill({ status: 409, json: { code: 'STALE' } });
+      }
+      const { expectedUpdatedAt: omitted, ...values } = body;
+      binding = { ...binding, ...values, updatedAt: '2026-12-15T03:00:00.000Z' };
+      return route.fulfill({ json: binding });
+    }
+    return route.fulfill({
+      json: {
+        canEdit: !options.readOnly,
+        limits: { dispositions: 200, sets: 50, itemsPerSet: 50 },
+        dispositions: [
+          item(assistedId, 'CUSTOMER_ASSISTED', 'Customer assisted'),
+          item(followUpId, 'FOLLOW_UP_REQUIRED', 'Follow-up required'),
+        ],
+        sets: [
+          {
+            id: setId,
+            name: 'Default',
+            isDefault: true,
+            items: [assistedId, followUpId],
+            updatedAt: '2026-12-15T00:00:00.000Z',
+            queues: [],
+          },
+        ],
+        queues: [binding],
+      },
+    });
+  });
+  return writes;
+}
+
+async function openAfterWork(page: Page) {
+  await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
+  await page.getByRole('tab', { name: 'After work', exact: true }).click();
+  return page.getByRole('region', { name: 'After work', exact: true });
+}
+
+test('AM2.2 an Admin sets a time limit, its default and a note template', async ({ page }) => {
+  await harness(page, { ready: true, active: true });
+  const writes = await dispositions(page);
+  const panel = await openAfterWork(page);
+  const save = panel.getByRole('button', { name: 'Save after work', exact: true });
+  await expect(save).toBeDisabled();
+  await panel.getByText('Close work when the time is up', { exact: true }).click();
+  await panel.getByLabel('Time to record (seconds)').fill('5');
+  await panel.getByLabel('Note template').fill('Reason:\nResult:');
+  await save.click();
+  expect(writes).toHaveLength(0);
+  await expect(panel.getByText('Choose a default from the set of this queue')).toBeVisible();
+  await panel.getByLabel('Time to record (seconds)').fill('90');
+  await select(page, 'Default disposition', 'Customer assisted');
+  await save.click();
+  await expect(panel.getByText('After work saved')).toBeFocused();
+  expect(writes).toEqual([
+    {
+      expectedUpdatedAt: null,
+      setId: null,
+      required: true,
+      defaultDispositionId: assistedId,
+      wrapupLimitSec: 90,
+      noteTemplate: 'Reason:\nResult:',
+    },
+  ]);
+  await expect(save).toBeDisabled();
+  // without a limit a required choice needs no default
+  await panel.getByText('Close work when the time is up', { exact: true }).click();
+  await expect(panel.getByRole('button', { name: /Default disposition$/ })).toHaveCount(0);
+  await save.click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1]).toMatchObject({
+    expectedUpdatedAt: '2026-12-15T03:00:00.000Z',
+    defaultDispositionId: null,
+    wrapupLimitSec: null,
+  });
+});
+
+test('AM2.2 someone else saved first: the latest values load and the draft stays', async ({
+  page,
+}) => {
+  await harness(page, { ready: true });
+  const writes = await dispositions(page, { taken: true, saved: true });
+  const panel = await openAfterWork(page);
+  const save = panel.getByRole('button', { name: 'Save after work', exact: true });
+  await panel.getByLabel('Time to record (seconds)').fill('120');
+  await save.click();
+  await expect(panel.getByRole('alert')).toBeVisible();
+  await expect(save).toBeDisabled();
+  await panel.getByRole('button', { name: 'Load the latest values', exact: true }).click();
+  await expect(panel.getByText(/still hold what you typed/)).toBeVisible();
+  await expect(panel.getByLabel('Time to record (seconds)')).toHaveValue('120');
+  await save.click();
+  await expect(panel.getByText('After work saved')).toBeVisible();
+  expect(writes[1]).toMatchObject({
+    expectedUpdatedAt: '2026-12-15T02:00:00.000Z',
+    wrapupLimitSec: 120,
+  });
+});
+
+test('AM2.2 a Supervisor reads the values; a deployment without dispositions has no tab', async ({
+  page,
+}) => {
+  await harness(page, { ready: true, readOnly: true });
+  await dispositions(page, { readOnly: true, saved: true });
+  const panel = await openAfterWork(page);
+  await expect(panel.getByText('90 seconds')).toBeVisible();
+  await expect(panel.getByText('Reason:')).toBeVisible();
+  await expect(panel.getByRole('button')).toHaveCount(0);
+  await page.unroute('**/api/v1/dispositions**');
+  await dispositions(page, { off: true });
+  await page.reload();
+  await expect(page.getByRole('tab', { name: 'Distribution', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'After work', exact: true })).toHaveCount(0);
+});
