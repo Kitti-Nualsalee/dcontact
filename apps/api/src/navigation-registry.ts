@@ -622,6 +622,11 @@ export const FLOWS_APP: NavigationAppDefinition = Object.freeze({
       labelKey: 'navigation.pages.flows.entries',
       path: '/?view=flows&section=entries',
     },
+    {
+      id: 'prompts',
+      labelKey: 'navigation.pages.flows.prompts',
+      path: '/?view=flows&section=prompts',
+    },
   ],
 });
 

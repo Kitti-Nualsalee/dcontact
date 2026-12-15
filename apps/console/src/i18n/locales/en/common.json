@@ -117,7 +117,8 @@
       },
       "flows": {
         "flows": "Flows",
-        "entries": "Entry points"
+        "entries": "Entry points",
+        "prompts": "Voice prompts"
       }
     }
   },

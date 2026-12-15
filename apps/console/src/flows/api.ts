@@ -13,6 +13,8 @@ import type {
   WeeklyWindow,
 } from '@d-contact/flow-engine';
 
+import { createVoicePromptApi, type VoicePromptApi } from './prompts-api.js';
+
 export type FlowEntryKind = 'WEBCHAT_WIDGET' | 'LINE_CHANNEL';
 
 export interface FlowEntry {
@@ -170,6 +172,8 @@ export interface FlowApi {
       expectedUpdatedAt?: string;
     },
   ): Promise<{ id: string; status: 'DRAFT' | 'ACTIVE'; updatedAt: string }>;
+  /** #1248 */
+  prompts: VoicePromptApi;
 }
 
 export function createFlowApi(input: {
@@ -178,31 +182,35 @@ export function createFlowApi(input: {
   fetch?: typeof globalThis.fetch;
 }): FlowApi {
   const request = input.fetch ?? globalThis.fetch;
-  const call = async <T>(
+  const send = async (
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
-  ): Promise<T> => {
+  ): Promise<Response> => {
     const token = input.accessToken();
     if (!token) throw new FlowApiError(401, 'UNAUTHENTICATED');
     const headers: Record<string, string> = { authorization: `Bearer ${token}` };
-    if (body !== undefined) headers['content-type'] = 'application/json';
+    const binary = body instanceof Blob;
+    if (body !== undefined) headers['content-type'] = binary ? body.type : 'application/json';
     const response = await request(`${input.baseUrl.replace(/\/$/, '')}/api/v1${path}`, {
       method,
       headers,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(body !== undefined ? { body: binary ? body : JSON.stringify(body) } : {}),
     });
-    const payload = (await response.json().catch(() => undefined)) as
-      Record<string, unknown> | undefined;
-    if (!response.ok)
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => undefined)) as
+        Record<string, unknown> | undefined;
       throw new FlowApiError(
         response.status,
         typeof payload?.code === 'string' ? payload.code : undefined,
         typeof payload?.field === 'string' ? payload.field : undefined,
         Array.isArray(payload?.diagnostics) ? (payload.diagnostics as FlowDiagnostic[]) : [],
       );
-    return payload as T;
+    }
+    return response;
   };
+  const call = async <T>(...request: Parameters<typeof send>): Promise<T> =>
+    (await (await send(...request)).json()) as T;
   const id = encodeURIComponent;
   const search = (query: Record<string, string | number | undefined>) => {
     const params = new URLSearchParams();
@@ -231,5 +239,6 @@ export function createFlowApi(input: {
     run: (flowId, runId) => call('GET', `/flows/${id(flowId)}/runs/${id(runId)}`),
     businessHours: () => call('GET', '/business-hours'),
     saveBusinessHours: (scheduleId, body) => call('PUT', `/business-hours/${id(scheduleId)}`, body),
+    prompts: createVoicePromptApi(send),
   };
 }

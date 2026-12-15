@@ -13,6 +13,7 @@ import {
   type FlowRunDetail,
   type FlowVersionDetail,
 } from './api.js';
+import { createFakePromptApi } from './e2e-prompts-api.js';
 import { sampleRuns, summarizeRuns } from './e2e-flows-runs.js';
 
 const QUEUE_GENERAL = '11111111-1111-4111-8111-111111111111';
@@ -424,6 +425,7 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
           valuesHidden: run.trace.some((entry) => entry.value !== undefined),
         };
       }),
+    prompts: createFakePromptApi(canEdit),
     businessHours: () => delay(() => ({ canEdit, schedules })),
     saveBusinessHours: (scheduleId, body) =>
       delay(() => {
@@ -467,6 +469,11 @@ export function installFlowsHarnessNavigation() {
       id: 'entries',
       labelKey: 'navigation.pages.flows.entries',
       path: '/?view=flows&section=entries',
+    },
+    {
+      id: 'prompts',
+      labelKey: 'navigation.pages.flows.prompts',
+      path: '/?view=flows&section=prompts',
     },
   ];
   const navigation = {
