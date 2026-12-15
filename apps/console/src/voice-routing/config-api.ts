@@ -3,6 +3,7 @@ import {
   type Capabilities,
   type CatalogItem,
   type QueueDistribution,
+  type QueueHours,
 } from './api.js';
 
 export async function allPages<Item>(
@@ -99,6 +100,7 @@ export interface ConfigApi {
       isActive?: boolean;
       recordingEnabled?: boolean;
       distribution?: QueueDistribution;
+      hours?: QueueHours;
     },
   ): Promise<CatalogItem>;
   runtime(id: string): Promise<ManagedRuntime>;

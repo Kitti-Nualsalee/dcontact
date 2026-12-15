@@ -11,6 +11,7 @@ import {
   focusLater,
   nowText,
   useText,
+  userName,
   useUnsavedGuard,
   weeklyLines,
 } from './common.js';
@@ -374,8 +375,8 @@ export function ScheduleEditor({
                 <p className="bh-muted">{t('schedules.usedByTitle')}</p>
                 {schedule.usedBy.length ? (
                   <ul className="bh-lines">
-                    {schedule.usedBy.map((flow) => (
-                      <li key={flow.id}>{flow.name}</li>
+                    {schedule.usedBy.map((user) => (
+                      <li key={user.id}>{userName(user, tx)}</li>
                     ))}
                   </ul>
                 ) : (

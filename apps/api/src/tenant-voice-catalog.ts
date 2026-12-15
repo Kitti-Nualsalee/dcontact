@@ -520,6 +520,7 @@ export async function createCatalog(
         row,
         kind,
         (await readDistributions(tx, identity.tenantId, [resourceId])).get(resourceId),
+        (await readQueueHours(tx, identity.tenantId, [resourceId])).get(resourceId),
       );
       const changedKeys =
         kind === 'skills'

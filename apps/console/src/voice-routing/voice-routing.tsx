@@ -28,6 +28,8 @@ import './voice-routing.css';
 import { ConfigPanel } from './config-panel.js';
 import { DistributionPanel } from './distribution-panel.js';
 import { AfterWorkPanel } from './after-work-panel.js';
+import { HoursPanel } from './hours-panel.js';
+import { businessHoursError } from '../business-hours/model.js';
 import { useLoad } from '../dispositions/common.js';
 import { dispositionsError } from '../dispositions/model.js';
 interface Props {
@@ -79,6 +81,15 @@ function CatalogSession({
   const showAfterWork =
     !!binding ||
     (afterWork.status === 'failed' && dispositionsError(afterWork.error).key !== 'UNAVAILABLE');
+  // AM2.3: the schedules the queue may follow; an API without queue hours or business hours has no such tab
+  const [schedules, reloadSchedules] = useLoad(
+    async () => (managedQueue ? await api.businessHours?.list() : undefined),
+    managedQueue ?? '',
+  );
+  const showHours =
+    !!detail?.hours &&
+    (!!schedules.data ||
+      (schedules.status === 'failed' && businessHoursError(schedules.error).key !== 'UNAVAILABLE'));
   const [name, setName] = useState(''),
     [teamId, setTeamId] = useState(''),
     [code, setCode] = useState('');
@@ -334,6 +345,7 @@ function CatalogSession({
               <TabList aria-label={t('tabs.label')}>
                 <Tab id="general">{t('tabs.general')}</Tab>
                 {detail.distribution ? <Tab id="distribution">{t('tabs.distribution')}</Tab> : null}
+                {showHours ? <Tab id="hours">{t('tabs.hours')}</Tab> : null}
                 {showAfterWork ? <Tab id="after-work">{t('tabs.afterWork')}</Tab> : null}
               </TabList>
               {/* both panels stay mounted, so a draft in one tab survives a look at the other */}
@@ -361,6 +373,31 @@ function CatalogSession({
                     }}
                     onRead={setDetail}
                   />
+                </TabPanel>
+              ) : null}
+              {showHours && detail.hours ? (
+                <TabPanel id="hours" className="vr-panel" shouldForceMount>
+                  {schedules.data ? (
+                    <HoursPanel
+                      api={api.config}
+                      identityKey={identityKey}
+                      queue={detail}
+                      hours={detail.hours}
+                      list={schedules.data}
+                      reloadSchedules={reloadSchedules}
+                      onSaved={(queue, from) => {
+                        setDetail(queue);
+                        if (queue.configRevision)
+                          setRevisionMoved({ from, to: queue.configRevision });
+                      }}
+                      onRead={setDetail}
+                    />
+                  ) : (
+                    <div className="vr-error" role="alert">
+                      <p>{t('hours.loadFailed')}</p>
+                      <Button onPress={reloadSchedules}>{t('retry')}</Button>
+                    </div>
+                  )}
                 </TabPanel>
               ) : null}
               {showAfterWork ? (

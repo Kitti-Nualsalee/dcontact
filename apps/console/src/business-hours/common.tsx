@@ -46,6 +46,10 @@ export function useText() {
   };
 }
 
+/** a flow by its name, a voice queue with a word that says so */
+export const userName = (user: Schedule['usedBy'][number], tx: LooseText) =>
+  user.kind === 'QUEUE' ? tx('schedules.queueUser', { name: user.name }) : user.name;
+
 /** `Mon–Fri 09:00–18:00`, one line per run of days with the same windows */
 export function weeklyLines(groups: readonly WeeklyGroup[], tx: LooseText): string[] {
   return groups.map((group) => {

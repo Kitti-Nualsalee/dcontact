@@ -22,6 +22,11 @@ const distribution = {
   slaThresholdSec: 20,
   slaTargetPct: 80,
 };
+const always = {
+  businessHoursId: null as string | null,
+  closedAction: 'HANGUP',
+  closedQueueId: null as string | null,
+};
 test.use({ locale: 'en-US' });
 async function harness(
   page: Page,
@@ -60,6 +65,7 @@ async function harness(
     isActive: !!options.active,
     recordingEnabled: false,
     distribution,
+    hours: always as typeof always | undefined,
   };
   const backup = {
     ...queue,
@@ -92,6 +98,10 @@ async function harness(
         if (body.distribution) {
           queue.distribution = body.distribution;
           if (options.lost) return route.abort('failed');
+          return route.fulfill({ json: queue });
+        }
+        if (body.hours) {
+          queue.hours = body.hours;
           return route.fulfill({ json: queue });
         }
       }
@@ -942,4 +952,107 @@ test('AM2.2 a Supervisor reads the values; a deployment without dispositions has
   await page.reload();
   await expect(page.getByRole('tab', { name: 'Distribution', exact: true })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'After work', exact: true })).toHaveCount(0);
+});
+
+// AM2.3 hours of a queue
+
+const officeId = '44444444-4444-4444-8444-444444444444';
+
+async function businessHours(page: Page, options: { off?: boolean; weekly?: unknown[] } = {}) {
+  const schedule = (id: string, name: string, status: string) => ({
+    id,
+    name,
+    timezone: 'Asia/Bangkok',
+    weekly: options.weekly ?? [{ day: 1, open: '09:00', close: '18:00' }],
+    status,
+    closureSetId: null,
+    updatedAt: '2026-12-15T00:00:00.000Z',
+    usedBy: [],
+    open: false,
+    changesAt: null,
+  });
+  await page.route('**/api/v1/business-hours**', (route) =>
+    options.off
+      ? route.fulfill({ status: 404, json: { message: 'Not Found' } })
+      : route.fulfill({
+          json: {
+            canEdit: true,
+            defaultTimezone: 'Asia/Bangkok',
+            limits: { schedules: 50, closureSets: 50, closuresPerSet: 100, windowsPerSchedule: 50 },
+            schedules: [
+              schedule(officeId, 'Office', 'ACTIVE'),
+              schedule('55555555-5555-4555-8555-555555555555', 'Unfinished', 'DRAFT'),
+            ],
+            closureSets: [],
+          },
+        }),
+  );
+}
+
+async function openHours(page: Page) {
+  await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
+  await page.getByRole('tab', { name: 'Hours', exact: true }).click();
+  return page.getByRole('region', { name: 'Queue hours', exact: true });
+}
+
+test('AM2.3 an Admin puts a queue on a schedule and sends closed calls to another queue', async ({
+  page,
+}) => {
+  const data = await harness(page, { ready: true, active: true });
+  await businessHours(page);
+  const panel = await openHours(page);
+  const save = panel.getByRole('button', { name: 'Save queue hours', exact: true });
+  await expect(save).toBeDisabled();
+  await expect(panel.getByText('Calls that arrive outside the hours')).toHaveCount(0);
+  await panel.getByRole('button', { name: /Takes calls$/ }).click();
+  await expect(page.getByRole('option', { name: 'Unfinished' })).toHaveCount(0);
+  await page.getByRole('option', { name: 'Office', exact: true }).click();
+  await expect(panel.getByText(/09:00–18:00/)).toBeVisible();
+  await select(page, 'What happens to the call', 'Send to another queue');
+  await save.click();
+  await expect(panel.getByText('Enter a reason of 1–500 characters')).toBeVisible();
+  await expect(panel.getByRole('button', { name: /Queue for closed hours$/ })).toBeFocused();
+  expect(data.writes).toEqual([]);
+  await select(page, 'Queue for closed hours', 'Backup queue');
+  await panel.getByLabel('Reason (1–500 characters)').fill('Night shift');
+  await save.click();
+  await expect(page.getByText('Queue hours saved.', { exact: false })).toBeFocused();
+  expect(data.writes).toHaveLength(1);
+  expect(data.writes[0]).toMatchObject({
+    expectedRevision: 3,
+    reason: 'Night shift',
+    hours: { businessHoursId: officeId, closedAction: 'OVERFLOW_QUEUE', closedQueueId: backupId },
+  });
+  expect(data.writes[0]).not.toHaveProperty('distribution');
+  await expect(save).toBeDisabled();
+  // back to always open: nothing about closed hours is left behind
+  await select(page, 'Takes calls', 'At any time');
+  await panel.getByLabel('Reason (1–500 characters)').fill('Open again');
+  await save.click();
+  await expect.poll(() => data.writes.length).toBe(2);
+  expect(data.writes[1]).toMatchObject({ expectedRevision: 5, hours: always });
+});
+
+test('AM2.3 a schedule that never opens is called out; a Supervisor only reads', async ({
+  page,
+}) => {
+  await harness(page, { ready: true });
+  await businessHours(page, { weekly: [] });
+  const panel = await openHours(page);
+  await select(page, 'Takes calls', 'Office');
+  await expect(panel.getByText(/has no open hours/)).toBeVisible();
+  await page.unrouteAll();
+  await harness(page, { ready: true, readOnly: true });
+  await businessHours(page);
+  await openHours(page);
+  await expect(panel.getByText('At any time', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('button')).toHaveCount(0);
+});
+
+test('AM2.3 a deployment without business hours has no hours tab', async ({ page }) => {
+  await harness(page, { ready: true });
+  await businessHours(page, { off: true });
+  await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
+  await expect(page.getByRole('tab', { name: 'Distribution', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Hours', exact: true })).toHaveCount(0);
 });

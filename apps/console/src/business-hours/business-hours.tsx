@@ -26,7 +26,15 @@ import {
 import { useShellTokens } from '../shell/tokens.js';
 import type { BusinessHoursApi, BusinessHoursList, ClosureSet, Schedule } from './api.js';
 import { ClosureSetEditor } from './closure-set-editor.js';
-import { dateText, focusLater, nowText, useLoad, useText, weeklyLines } from './common.js';
+import {
+  dateText,
+  focusLater,
+  nowText,
+  useLoad,
+  userName,
+  useText,
+  weeklyLines,
+} from './common.js';
 import {
   businessHoursError,
   localToday,
@@ -313,7 +321,7 @@ function ScheduleList({
                     <Cell>
                       {schedule.usedBy.length ? (
                         <span className="bh-wrap">
-                          {schedule.usedBy.map((flow) => flow.name).join(', ')}
+                          {schedule.usedBy.map((user) => userName(user, tx)).join(', ')}
                         </span>
                       ) : (
                         <span className="bh-muted">{t('schedules.notUsed')}</span>
@@ -556,7 +564,7 @@ function RemoveDialog({
             <p>{t(`${section}.deleteBlocked`)}</p>
             <ul className="bh-lines">
               {removing.item.usedBy.map((user) => (
-                <li key={user.id}>{user.name}</li>
+                <li key={user.id}>{userName(user, tx)}</li>
               ))}
             </ul>
           </>
