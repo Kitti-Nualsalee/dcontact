@@ -187,11 +187,15 @@ VOICE_SKILL_TEST_CONTAINER=<sandbox-container> VOICE_SKILL_TEST_USER=postgres \
 Admin เปิด "ให้ Agent หยุดบันทึกชั่วคราวได้" (`recordingPauseEnabled` ใน PATCH คิว) แล้ว Workspace แสดงปุ่มระหว่างสายที่คุยอยู่
 
 1. Workspace เรียก `POST /api/v1/recordings/interactions/:interactionId/pause` หรือ `/resume`
-2. API จดช่วงที่ขอลง `pause_intervals`, ตั้ง `recordings.capture_state='PENDING'` และส่งคำสั่งพร้อม `recordingId` ไปที่ Telephony
-3. Telephony อ่านสถานะที่ต้องการจากฐาน สั่ง FreeSWITCH (`uuid_record pause|resume`) และเขียน `capture_state` เมื่อได้ `+OK` เท่านั้น
+2. API จดช่วงที่ขอลง `pause_intervals`, ตั้ง `recordings.capture_state='PENDING'` พร้อมเพิ่มเลขลำดับ `capture_request` และส่งคำสั่งพร้อม `recordingId` ไปที่ Telephony
+3. Telephony อ่านสถานะที่ต้องการจากฐาน สั่ง FreeSWITCH (`uuid_record pause|resume`) และเขียน `capture_state` กับ audit `PAUSE_CONFIRMED` หรือ `RESUME_CONFIRMED` เมื่อได้ `+OK` และเลขลำดับยังตรงเท่านั้น
 4. API รอคำยืนยันสูงสุด 5 วินาที แล้วตอบ `confirmed` ถ้าเป็น `false` หน้าจอบอก Agent ว่าอย่าเพิ่งให้ลูกค้าบอกข้อมูล และกดซ้ำได้
 
-- ช่วงที่หยุดไม่อยู่ในไฟล์เสียง ไฟล์จึงสั้นกว่าเวลาคุย ทดสอบกับ FreeSWITCH 1.11.3 แล้ว
+- ช่วงที่หยุดไม่อยู่ในไฟล์เสียง ไฟล์จึงสั้นกว่าเวลาคุย ตรวจความถี่ในไฟล์จาก FreeSWITCH 1.11.3 แล้ว เสียงทั้งสองฝั่งหายครบทั้ง `STEREO` และ `PER_LEG`
+- audit `PAUSED`/`RESUMED` และ `pause_intervals` คือสิ่งที่ Agent ขอ ผู้ตรวจต้องดู `PAUSE_CONFIRMED` จึงรู้ว่าหยุดจริงและเมื่อไร
+- `status` ในคำตอบของ API คือสิ่งที่ขอ ให้ดู `confirmed` เสมอ
+- สถานะซ้ำไม่ตอบ 409 แล้ว แต่ส่งคำสั่งซ้ำให้
+- หน้า interaction review ของ auto-QM ยังไม่แสดงช่วงที่หยุด เพราะอ่าน `pause_intervals` คนละรูปแบบ (มีอยู่ก่อนงานนี้)
 - ไม่ต้องเปิด `recordingAgentSelfAccess` อีกต่อไป สิทธิ์ฟังเสียงตัวเองกับสิทธิ์หยุดบันทึกแยกกัน มีผลกับคิว legacy ด้วย
 - ถ้า Telephony ยังเป็นรุ่นเดิม คำสั่งทำงานแต่ไม่มีคำยืนยัน Agent จึงเห็นว่า "ยังยืนยันไม่ได้" ให้ deploy Telephony ก่อน API
 - ปุ่มยังไม่มีในแอป D-Phone มือถือ และระบบไม่บันทึกต่อให้เองถ้า Agent ลืมกด

@@ -69,7 +69,8 @@
     "busy": "These settings cannot be changed while the queue or its Agents have a call in progress.",
     "pause": {
       "label": "Agents can pause the recording",
-      "hint": "For when a customer gives card details or a code. The paused part is in neither the recording nor the transcript."
+      "hint": "For when a customer gives card details or a code. The paused part is in neither the recording nor the transcript.",
+      "needsRecording": "Turn on call recording first to use this."
     }
   },
   "config": {

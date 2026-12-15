@@ -260,7 +260,12 @@ test('an agent pauses and resumes only its permitted active recording with a rea
   assert.equal((await control('pause', 'other-agent-token', 'Not my call')).status, 403);
   const paused = await control('pause', 'agent-token', 'Receiving card details');
   assert.equal(paused.status, 201);
-  assert.deepEqual(await paused.json(), { recordingId, status: 'PAUSED', confirmed: true });
+  assert.deepEqual(await paused.json(), {
+    recordingId,
+    status: 'PAUSED',
+    request: 1,
+    confirmed: true,
+  });
   assert.deepEqual(published, [
     {
       tenantId,
@@ -280,6 +285,7 @@ test('an agent pauses and resumes only its permitted active recording with a rea
   assert.deepEqual(await resumed.json(), {
     recordingId,
     status: 'RECORDING',
+    request: 2,
     confirmed: true,
   });
   assert.equal(published.length, 2);
@@ -298,15 +304,41 @@ test('an agent pauses and resumes only its permitted active recording with a rea
   // telephony does not answer: the Agent is told so, and asking again sends the command again
   telephonyAnswers = false;
   const unanswered = await (await controlCall('pause', 'agent-token')).json();
-  assert.deepEqual(unanswered, { recordingId, status: 'PAUSED', confirmed: false });
+  assert.deepEqual(unanswered, { recordingId, status: 'PAUSED', request: 3, confirmed: false });
   telephonyAnswers = true;
   const again = await (await controlCall('pause', 'agent-token')).json();
-  assert.deepEqual(again, { recordingId, status: 'PAUSED', confirmed: true });
+  assert.deepEqual(again, { recordingId, status: 'PAUSED', request: 4, confirmed: true });
   assert.equal(published.length, 4);
   const intervals = (await owner.recording.findUniqueOrThrow({ where: { id: recordingId } }))
     .pauseIntervals as unknown[];
   assert.equal(intervals.length, 2, 'asking again is not another pause');
   assert.equal((await controlCall('resume', 'agent-token')).status, 201);
+  // the call ends while the Agent waits: answered at once, not after the whole wait
+  telephonyAnswers = false;
+  const waiting = controlCall('pause', 'agent-token');
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await owner.recording.update({ where: { id: recordingId }, data: { endedAt: new Date() } });
+  const since = Date.now();
+  assert.equal(((await (await waiting).json()) as { confirmed: boolean }).confirmed, false);
+  assert.ok(Date.now() - since < 2_000);
+  await owner.recording.update({ where: { id: recordingId }, data: { endedAt: null } });
+  // two presses at once, opposite ways: one request each, and the intervals stay whole
+  telephonyAnswers = true;
+  const both = await Promise.all([
+    controlCall('resume', 'agent-token'),
+    controlCall('pause', 'agent-token'),
+  ]);
+  assert.deepEqual(
+    both.map((reply) => reply.status),
+    [201, 201],
+  );
+  assert.equal(
+    (await owner.recording.findUniqueOrThrow({ where: { id: recordingId } })).captureRequest,
+    8,
+  );
+  await owner.recordingAuditEvent.deleteMany({
+    where: { tenantId, reason: 'AGENT_SENSITIVE_DATA' },
+  });
 
   const playback = await fetch(`${endpoint}/playback`, {
     method: 'POST',
@@ -344,8 +376,6 @@ test('an agent pauses and resumes only its permitted active recording with a rea
     [
       { action: 'PAUSED', reason: 'Receiving card details', actorUserId: agentUserId },
       { action: 'RESUMED', reason: 'Finished receiving details', actorUserId: agentUserId },
-      { action: 'PAUSED', reason: 'AGENT_SENSITIVE_DATA', actorUserId: agentUserId },
-      { action: 'RESUMED', reason: 'AGENT_SENSITIVE_DATA', actorUserId: agentUserId },
       { action: 'PLAYBACK_URL_ISSUED', reason: null, actorUserId: agentUserId },
       { action: 'DOWNLOAD_DENIED', reason: null, actorUserId: agentUserId },
     ],
@@ -390,8 +420,6 @@ test('an agent pauses and resumes only its permitted active recording with a rea
       })
     ).map((event) => event.action),
     [
-      'PAUSED',
-      'RESUMED',
       'PAUSED',
       'RESUMED',
       'PLAYBACK_URL_ISSUED',

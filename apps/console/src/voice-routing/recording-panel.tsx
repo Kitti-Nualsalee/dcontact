@@ -172,11 +172,11 @@ export function RecordingPanel(panel: QueuePanelProps) {
           </div>
         )}
         {draft.pause === undefined ? null : readOnly ? (
-          reading(t('recording.pause.label'), onOff(draft.pause))
+          reading(t('recording.pause.label'), onOff(draft.pause && draft.recordingEnabled))
         ) : (
           <div className="vr-switch">
             <Switch
-              isSelected={draft.pause}
+              isSelected={draft.pause && draft.recordingEnabled}
               onChange={(pause) => change({ pause })}
               isDisabled={locked || !draft.recordingEnabled}
               aria-describedby={pauseHint}
@@ -184,7 +184,9 @@ export function RecordingPanel(panel: QueuePanelProps) {
               {t('recording.pause.label')}
             </Switch>
             <p id={pauseHint} className="vr-hint">
-              {t('recording.pause.hint')}
+              {t(
+                draft.recordingEnabled ? 'recording.pause.hint' : 'recording.pause.needsRecording',
+              )}
             </p>
           </div>
         )}

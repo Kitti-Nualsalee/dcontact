@@ -21,7 +21,7 @@ export class RecordingCapture {
     const recording = await withTenantDatabaseTransaction(this.database, tenantId, (transaction) =>
       transaction.recording.findFirst({
         where: { id: recordingId, tenantId, endedAt: null, interaction: { externalId: callUuid } },
-        select: { telephonyPath: true, pauseIntervals: true },
+        select: { telephonyPath: true, pauseIntervals: true, captureRequest: true },
       }),
     );
     if (!recording) return;
@@ -41,11 +41,26 @@ export class RecordingCapture {
       });
       return;
     }
-    await withTenantDatabaseTransaction(this.database, tenantId, (transaction) =>
-      transaction.recording.updateMany({
-        where: { id: recordingId, tenantId },
+    await withTenantDatabaseTransaction(this.database, tenantId, async (transaction) => {
+      // only for the request it was read with, and once: a command that arrives twice confirms nothing new
+      const { count } = await transaction.recording.updateMany({
+        where: {
+          id: recordingId,
+          tenantId,
+          captureRequest: recording.captureRequest,
+          captureState: 'PENDING',
+        },
         data: { captureState },
-      }),
-    );
+      });
+      if (count !== 1) return;
+      await transaction.recordingAuditEvent.create({
+        data: {
+          tenantId,
+          recordingId,
+          action: captureState === 'PAUSED' ? 'PAUSE_CONFIRMED' : 'RESUME_CONFIRMED',
+          details: { captureRequest: recording.captureRequest },
+        },
+      });
+    });
   }
 }

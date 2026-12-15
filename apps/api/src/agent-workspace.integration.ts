@@ -353,6 +353,7 @@ test('the Agent snapshot uses the tenant/user from the token and returns the aut
     where: { id: before.queueId! },
     data: { recordingEnabled: true, recordingPauseResumeEnabled: true },
   });
+  assert.deepEqual(await recordingNow(), { paused: false, started: false, confirmed: false });
   const recording = await owner.recording.create({
     data: {
       tenantId: tenantAId,
@@ -362,14 +363,14 @@ test('the Agent snapshot uses the tenant/user from the token and returns the aut
       startedAt: new Date(),
     },
   });
-  assert.deepEqual(await recordingNow(), { paused: false, confirmed: true });
+  assert.deepEqual(await recordingNow(), { paused: false, request: 0, confirmed: true });
   await owner.recording.update({
     where: { id: recording.id },
     data: { pauseIntervals: [{ startedAt: 'a' }], captureState: 'PENDING' },
   });
-  assert.deepEqual(await recordingNow(), { paused: true, confirmed: false });
+  assert.deepEqual(await recordingNow(), { paused: true, request: 0, confirmed: false });
   await owner.recording.update({ where: { id: recording.id }, data: { captureState: 'PAUSED' } });
-  assert.deepEqual(await recordingNow(), { paused: true, confirmed: true });
+  assert.deepEqual(await recordingNow(), { paused: true, request: 0, confirmed: true });
   await owner.recording.delete({ where: { id: recording.id } });
   await owner.interaction.update({ where: { id: interactionAId }, data: { state: before.state } });
   for (const source of ['AGENT_CALLBACK', 'OUTBOUND_PREVIEW']) {

@@ -460,6 +460,7 @@ export class RecordingController {
   private async confirmed(
     tenantId: string,
     recordingId: string,
+    request: number,
     captureState: 'PAUSED' | 'RECORDING',
   ): Promise<boolean> {
     const deadline = Date.now() + CONFIRM_WAIT_MS;
@@ -470,10 +471,13 @@ export class RecordingController {
         (transaction) =>
           transaction.recording.findFirst({
             where: { id: recordingId, tenantId },
-            select: { captureState: true },
+            select: { captureState: true, captureRequest: true, endedAt: true },
           }),
       );
-      if (recording?.captureState === captureState) return true;
+      if (recording?.captureRequest === request && recording.captureState === captureState)
+        return true;
+      // a newer request or the end of the call: this one will not be confirmed any more
+      if (!recording || recording.endedAt || recording.captureRequest !== request) return false;
       if (Date.now() >= deadline) return false;
       await new Promise((resolve) => setTimeout(resolve, CONFIRM_POLL_MS));
     }
@@ -522,16 +526,20 @@ export class RecordingController {
           throw new ForbiddenException();
         }
         // locked, so that two presses do not write over each other
-        const [locked] = await transaction.$queryRaw<{ intervals: Prisma.JsonValue }[]>(Prisma.sql`
-          SELECT pause_intervals AS intervals FROM recordings
+        const [locked] = await transaction.$queryRaw<
+          { intervals: Prisma.JsonValue; request: number }[]
+        >(Prisma.sql`
+          SELECT pause_intervals AS intervals, capture_request AS request FROM recordings
           WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${recording.id}::uuid FOR UPDATE`);
         const intervals = pauseIntervals(locked!.intervals);
         const last = intervals.at(-1);
         const paused = !!last && !last.endedAt;
         const status = operation === 'pause' ? ('PAUSED' as const) : ('RECORDING' as const);
+        const repeated = paused === (operation === 'pause');
         const answer = {
           recordingId: recording.id,
           status,
+          request: locked!.request + 1,
           command: telephonyCommand(
             recording.interaction,
             recording.telephonyPath,
@@ -539,12 +547,10 @@ export class RecordingController {
             operation === 'pause' ? 'recording.pause' : 'recording.resume',
           ),
         };
+        const pending = { captureState: 'PENDING', captureRequest: answer.request };
         // already asked for: only send it again, for an earlier command that was not confirmed
-        if (paused === (operation === 'pause')) {
-          await transaction.recording.update({
-            where: { id: recording.id },
-            data: { captureState: 'PENDING' },
-          });
+        if (repeated) {
+          await transaction.recording.update({ where: { id: recording.id }, data: pending });
           return answer;
         }
         const now = new Date().toISOString();
@@ -557,7 +563,7 @@ export class RecordingController {
           where: { id: recording.id },
           data: {
             pauseIntervals: nextIntervals as unknown as Prisma.InputJsonValue,
-            captureState: 'PENDING',
+            ...pending,
           },
         });
         await transaction.recordingAuditEvent.create({
@@ -576,9 +582,16 @@ export class RecordingController {
     await this.commandPublisher.publish({ tenantId: actor.tenantId, command: changed.command });
     return {
       recordingId: changed.recordingId,
+      /** what was asked for, not what happened: that is `confirmed` */
       status: changed.status,
+      request: changed.request,
       /** false: nobody knows whether FreeSWITCH did it; asking again is safe */
-      confirmed: await this.confirmed(actor.tenantId, changed.recordingId, changed.status),
+      confirmed: await this.confirmed(
+        actor.tenantId,
+        changed.recordingId,
+        changed.request,
+        changed.status,
+      ),
     };
   }
 }

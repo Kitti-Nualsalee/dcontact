@@ -154,7 +154,7 @@ function wrapupBody(value: { disposition?: unknown; commandId?: unknown; note?: 
 function recordingControl(interaction: {
   state: string;
   queue: { recordingEnabled: boolean; recordingPauseResumeEnabled: boolean } | null;
-  recordings: { pauseIntervals: Prisma.JsonValue; captureState: string }[];
+  recordings: { pauseIntervals: Prisma.JsonValue; captureState: string; captureRequest: number }[];
 }) {
   const { queue } = interaction;
   if (
@@ -170,7 +170,8 @@ function recordingControl(interaction: {
   return {
     recording: {
       paused,
-      confirmed: !recording || recording.captureState === (paused ? 'PAUSED' : 'RECORDING'),
+      ...(recording ? { request: recording.captureRequest } : { started: false }),
+      confirmed: !!recording && recording.captureState === (paused ? 'PAUSED' : 'RECORDING'),
     },
   };
 }
@@ -342,7 +343,7 @@ export class AgentWorkspaceController {
             recordings: {
               where: { deletedAt: null },
               take: 1,
-              select: { pauseIntervals: true, captureState: true },
+              select: { pauseIntervals: true, captureState: true, captureRequest: true },
             },
             events: { select: { id: true }, orderBy: { id: 'desc' }, take: 1 },
           },

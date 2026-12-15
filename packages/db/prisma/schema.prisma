@@ -5107,6 +5107,9 @@ enum RecordingAuditAction {
   LEGAL_HOLD_RELEASED
   // Telephony stopped trying to archive because the source file will never exist (e.g. hung up before FreeSWITCH created the file)
   ARCHIVE_ABANDONED
+  // PAUSED and RESUMED are requests; these say that FreeSWITCH accepted them
+  PAUSE_CONFIRMED
+  RESUME_CONFIRMED
 }
 
 model Recording {
@@ -5121,6 +5124,7 @@ model Recording {
   pauseIntervals Json                   @default("[]") @map("pause_intervals")
   // RECORDING | PENDING | PAUSED: what FreeSWITCH accepted for the last request; pauseIntervals is what was asked for
   captureState   String                 @default("RECORDING") @map("capture_state")
+  captureRequest Int                    @default(0) @map("capture_request")
   durationSec    Int?                   @map("duration_sec")
   startedAt      DateTime               @map("started_at")
   endedAt        DateTime?              @map("ended_at")

@@ -331,35 +331,78 @@ test('a call from a voice flow shows what the caller entered', async ({ page }) 
 test('AM2.4 the Agent pauses the recording, and is told to wait until it is confirmed', async ({
   page,
 }) => {
-  const answers: ((confirmed: boolean) => void)[] = [];
+  const answers: ((answer: boolean | number) => void)[] = [];
   const asked: string[] = [];
   await page.route('**/api/v1/recordings/interactions/**', async (route) => {
     asked.push(new URL(route.request().url()).pathname.split('/').at(-1)!);
-    const confirmed = await new Promise<boolean>((resolve) => answers.push(resolve));
-    await route.fulfill({ json: { confirmed } });
+    const answer = await new Promise<boolean | number>((resolve) => answers.push(resolve));
+    await route.fulfill(
+      typeof answer === 'number'
+        ? { status: answer, json: {} }
+        : { json: { confirmed: answer, request: answers.length } },
+    );
   });
+  const answer = async (index: number, value: boolean | number) => {
+    await expect.poll(() => answers.length).toBe(index + 1);
+    answers[index]!(value);
+  };
   await open(page, call({ recording: { paused: false, confirmed: true } }), 'BUSY');
   const control = current(page).getByRole('region', {
     name: th('workspace:recordingControl.title'),
   });
+  const text = (key: string) => th(`workspace:recordingControl.${key}`);
+  const button = (key: string) => control.getByRole('button', { name: text(key), exact: true });
   const status = control.getByRole('status');
-  await expect(status).toHaveText(th('workspace:recordingControl.on'));
-  await control.getByRole('button', { name: th('workspace:recordingControl.pause') }).click();
-  await expect(status).toHaveText(th('workspace:recordingControl.pausing'));
-  answers[0]!(false);
-  await expect(status).toHaveText(th('workspace:recordingControl.unpaused'));
+  const alert = control.getByRole('alert');
+  await expect(status).toHaveText(text('on'));
+  // by keyboard: the focus stays on the button through every answer
+  await button('pause').focus();
+  await page.keyboard.press('Enter');
+  await expect(status).toHaveText(text('pausing'));
+  await evidence(page, 'workspace-th-recording-pausing');
+  await answer(0, false);
+  await expect(alert).toHaveText(text('unpaused'));
+  await expect(button('retryPause')).toBeFocused();
   await expectNoSeriousAxe(page);
   await evidence(page, 'workspace-th-recording-unconfirmed');
-  await control.getByRole('button', { name: th('workspace:recordingControl.retryPause') }).click();
-  await expect.poll(() => answers.length).toBe(2);
-  answers[1]!(true);
-  await expect(status).toHaveText(th('workspace:recordingControl.paused'));
+  await page.keyboard.press('Enter');
+  await answer(1, true);
+  await expect(status).toHaveText(text('paused'));
+  await expect(button('resume')).toBeFocused();
+  await expectNoSeriousAxe(page);
   await evidence(page, 'workspace-th-recording-paused');
-  await control.getByRole('button', { name: th('workspace:recordingControl.resume') }).click();
-  await expect.poll(() => answers.length).toBe(3);
-  answers[2]!(true);
-  await expect(status).toHaveText(th('workspace:recordingControl.on'));
-  expect(asked).toEqual(['pause', 'pause', 'resume']);
+  // resuming is not confirmed: the Agent can pause at once, without resuming first
+  await page.keyboard.press('Enter');
+  await answer(2, false);
+  await expect(status).toHaveText(text('unresumed'));
+  await button('pause').press('Enter');
+  await expect(button('pause')).toBeFocused();
+  await answer(3, 403);
+  await expect(alert).toHaveText(text('refusedPause'));
+  await expect(button('retryPause')).toBeFocused();
+  expect(asked).toEqual(['pause', 'pause', 'resume', 'pause']);
+  // the snapshot never caught up with the first request: it did not replace any answer
+  await button('retryPause').press('Enter');
+  await answer(4, true);
+  await page.waitForTimeout(500);
+  await expect(status).toHaveText(text('paused'));
+});
+
+test('AM2.4 a late confirmation and a recording that starts late appear by themselves', async ({
+  page,
+}) => {
+  const interaction = call({ recording: { paused: false, started: false, confirmed: false } });
+  await open(page, interaction, 'BUSY');
+  const control = current(page).getByRole('region', {
+    name: th('workspace:recordingControl.title'),
+  });
+  const status = control.getByRole('status');
+  await expect(status).toHaveText(th('workspace:recordingControl.absent'));
+  await expect(control.getByRole('button')).toHaveCount(0);
+  Object.assign(interaction, { recording: { paused: true, confirmed: false, request: 1 } });
+  await expect(control.getByRole('alert')).toHaveText(th('workspace:recordingControl.unpaused'));
+  Object.assign(interaction, { recording: { paused: true, confirmed: true, request: 1 } });
+  await expect(status).toHaveText(th('workspace:recordingControl.paused'));
 });
 
 test('WRAPUP → the work panel opens the summary tab itself, and can switch to view events', async ({

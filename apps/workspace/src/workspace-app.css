@@ -275,37 +275,78 @@ h1 {
 /* AM2.4 pausing the recording of the call in hand */
 .aw-recording {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--dc-space-2) var(--dc-space-5);
+  gap: var(--dc-space-3);
   padding: var(--dc-space-3) var(--dc-space-5);
   background: var(--dc-surface-sunken);
   border-bottom: 1px solid var(--dc-border-subtle);
   font-size: var(--dc-text-sm);
 }
 
-.aw-recording p {
-  display: flex;
-  flex: 1 1 14rem;
-  align-items: center;
-  gap: var(--dc-space-3);
+.aw-recording-text {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.aw-recording-text p {
   margin: 0;
 }
 
-.aw-recording-dot {
+.aw-recording-actions {
+  display: flex;
   flex: none;
-  inline-size: 0.625rem;
-  block-size: 0.625rem;
-  border: 2px solid currentColor;
-  border-radius: 50%;
+  gap: var(--dc-space-3);
 }
 
-.aw-recording[data-state='on'] .aw-recording-dot {
-  color: var(--dc-critical-fg);
-  background: currentColor;
+.aw-recording-actions [data-pending] {
+  cursor: progress;
+  opacity: 0.6;
 }
 
-.aw-recording[data-state='unpaused'],
-.aw-recording[data-state='unresumed'] {
+.aw-recording-icon {
+  flex: none;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
+
+.aw-recording[data-tone='on'] .aw-recording-icon {
   color: var(--dc-critical-fg);
+}
+
+.aw-recording[data-tone='on'] .aw-recording-icon path {
+  fill: currentColor;
+}
+
+.aw-recording[data-tone='paused'] {
+  color: var(--dc-success-fg);
+  background: var(--dc-success-bg);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.aw-recording[data-tone='alarm'] {
+  color: var(--dc-critical-fg);
+  background: var(--dc-critical-bg);
+  font-weight: var(--dc-weight-semibold);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .aw-recording[data-tone='wait'] .aw-recording-icon {
+    animation: aw-recording-wait 1s linear infinite;
+  }
+}
+
+@keyframes aw-recording-wait {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (max-width: 40rem) {
+  .aw-recording {
+    flex-wrap: wrap;
+  }
+
+  .aw-recording-text {
+    flex-basis: 70%;
+  }
 }
