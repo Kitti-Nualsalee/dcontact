@@ -577,7 +577,10 @@ export function channelAccuracy(
     total: {
       ...accuracyFigures(of(measured)),
       measuredDays: measured.length,
-      missingDays: dates.length - measured.length,
+      // a closed day, with nothing forecast and nothing recorded, is not missing
+      missingDays: dates.filter(
+        (date) => !isMeasured.has(date) && byDate.get(date)!.some((slot) => slot.volume > 0),
+      ).length,
     },
   };
 }

@@ -42,7 +42,11 @@ export function AccuracyTab({
   const [channel, setChannel] = useState<ForecastChannel>();
   const started = reportForecasts(
     forecasts.data?.items ?? [],
-    new Intl.DateTimeFormat('en-CA').format(new Date()),
+    // "has passed" is a matter of the site's clock, not the browser's
+    (forecast) =>
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: groups.find((group) => group.id === forecast.groupId)?.timezone,
+      }).format(new Date()),
   );
   const selected = started.find((forecast) => forecast.id === chosen) ?? started[0];
   const [report, reload] = useLoad(
@@ -58,8 +62,9 @@ export function AccuracyTab({
   if (!selected) return <p className="wfm-empty">{t('forecasts.report.noForecast')}</p>;
   // a report of the forecast chosen before is not this one's
   const data = report.data?.forecast.id === selected.id ? report.data : undefined;
-  const channels = data?.channels ?? [];
-  const current = channels.find((item) => item.channel === channel) ?? channels[0];
+  const shownChannel =
+    channel && selected.channels.includes(channel) ? channel : selected.channels[0]!;
+  const current = data?.channels.find((item) => item.channel === shownChannel);
   const groupName = groups.find((group) => group.id === selected.groupId)?.name;
   return (
     <div className="wfm-form wfm-report">
@@ -71,18 +76,17 @@ export function AccuracyTab({
           selectedKey={selected.id}
           onSelectionChange={(key) => setChosen(String(key))}
         />
-        {current ? (
-          <Select
-            className="wfm-filter-select"
-            label={t('forecasts.volume.channel')}
-            options={channels.map((item) => ({
-              id: item.channel,
-              label: t(`forecasts.channel.${item.channel}`),
-            }))}
-            selectedKey={current.channel}
-            onSelectionChange={(key) => setChannel(key as ForecastChannel)}
-          />
-        ) : null}
+        <Select
+          className="wfm-filter-select"
+          label={t('forecasts.volume.channel')}
+          options={selected.channels.map((item) => ({
+            id: item,
+            label: t(`forecasts.channel.${item}`),
+          }))}
+          selectedKey={shownChannel}
+          isDisabled={!current}
+          onSelectionChange={(key) => setChannel(key as ForecastChannel)}
+        />
       </div>
       <p className="wfm-muted">
         {data?.passedEnd
@@ -97,15 +101,42 @@ export function AccuracyTab({
               to: format.date(selected.endDate),
             })}
       </p>
+      {forecasts.status === 'failed' ? (
+        <LoadAlert error={forecasts.error} onRetry={onRetry} onSignIn={onSignIn} />
+      ) : null}
       {report.status === 'failed' ? (
         <LoadAlert error={report.error} onRetry={reload} onSignIn={onSignIn} />
       ) : null}
-      {!data && report.status !== 'failed' ? <ListSkeleton label={t('loading')} rows={6} /> : null}
+      {!data && report.status !== 'failed' ? <ReportSkeleton /> : null}
       {data && !current ? <p className="wfm-empty">{t('forecasts.report.notPassed')}</p> : null}
       {current && current.total.measuredDays === 0 ? (
         <p className="wfm-empty">{t('forecasts.report.noActual')}</p>
       ) : null}
       {current && current.total.measuredDays > 0 ? <ReportBody report={current} /> : null}
+    </div>
+  );
+}
+
+/** the report's own shape, so that choosing another forecast does not make the page jump */
+function ReportSkeleton() {
+  const { t } = useTranslation('wfm');
+  return (
+    <div role="status" aria-label={t('loading')} className="wfm-form">
+      <ul className="wfm-cards" aria-hidden="true">
+        {[0, 1, 2, 3].map((card) => (
+          <li key={card} className="wfm-card wfm-report-card-loading">
+            <span className="wfm-skeleton-row" />
+          </li>
+        ))}
+      </ul>
+      <div className="wfm-card wfm-report-chart-loading" aria-hidden="true">
+        <span className="wfm-skeleton-row" />
+      </div>
+      <div className="wfm-card wfm-report-table-loading" aria-hidden="true">
+        {Array.from({ length: 6 }, (_, row) => (
+          <span key={row} className="wfm-skeleton-row" />
+        ))}
+      </div>
     </div>
   );
 }

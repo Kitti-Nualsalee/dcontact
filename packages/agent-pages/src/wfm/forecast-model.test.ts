@@ -198,7 +198,7 @@ test('#1222 the report offers started forecasts, the one in use first', () => {
     forecast('starts today', '2026-12-28', 'IN_USE'),
   ];
   assert.deepEqual(
-    reportForecasts(items, '2026-12-28').map((item) => item.name),
+    reportForecasts(items, () => '2026-12-28').map((item) => item.name),
     ['used', 'newer', 'old'],
   );
 });

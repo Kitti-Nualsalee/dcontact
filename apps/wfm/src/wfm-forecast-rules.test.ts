@@ -499,3 +499,15 @@ test('channelAccuracy: days without a measured interval are missing and in no to
     daysUnder: 0,
   });
 });
+
+test('channelAccuracy: a week without data has no figures; a closed day is not missing', () => {
+  const report = channelAccuracy('2027-01-04', [
+    { dateLocal: '2027-01-04', minuteLocal: 540, volume: 10, ahtSec: 200 },
+    { dateLocal: '2027-01-10', minuteLocal: 540, volume: 0, ahtSec: 200 },
+  ]);
+  assert.equal(report.weeks.length, 1);
+  assert.equal(report.weeks[0]!.measuredDays, 0);
+  assert.equal(report.weeks[0]!.wapePct, null);
+  assert.equal(report.total.forecast, 0);
+  assert.equal(report.total.missingDays, 1);
+});

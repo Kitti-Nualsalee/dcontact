@@ -280,12 +280,16 @@ export function staffingHidden(error: unknown): boolean {
 // ───── forecast against actual ─────
 
 /**
- * Forecasts a report can be about, newest first: those that have started by `today`. The one in use comes first,
+ * Forecasts a report can be about, newest first: those whose first day has passed, with
+ * `today` read in the time zone of the forecast's site. The one in use comes first,
  * as it is the one the schedules were made from.
  */
-export function reportForecasts(forecasts: readonly Forecast[], today: string): Forecast[] {
+export function reportForecasts(
+  forecasts: readonly Forecast[],
+  today: (forecast: Forecast) => string,
+): Forecast[] {
   return forecasts
-    .filter((forecast) => forecast.startDate < today)
+    .filter((forecast) => forecast.startDate < today(forecast))
     .sort(
       (a, b) =>
         Number(b.status === 'IN_USE') - Number(a.status === 'IN_USE') ||
