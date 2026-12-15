@@ -39,12 +39,7 @@ import {
 } from './labels.js';
 import { NodeIcon } from './canvas.js';
 import { Group, LocalizedFields, NONE, NumberField, ReadOnly, nextPortId } from './fields.js';
-import {
-  AudioFields,
-  ManagePrompts,
-  VoiceCollectSettings,
-  VoiceWaitingSettings,
-} from './voice-settings.js';
+import { AudioFields, VoiceCollectSettings, VoiceWaitingSettings } from './voice-settings.js';
 
 const NEW = '__new__';
 const END = '__end__';
@@ -139,18 +134,23 @@ export function PropertiesPanel({
                   </Button>
                 </div>
               ) : null}
-              <ManagePrompts.Provider value={onOpenPrompts}>
-                <NodeSettings
-                  document={document}
-                  node={node}
-                  readOnly={readOnly}
-                  options={options.status === 'ready' ? options.options : null}
-                  entries={entries}
-                  onCommand={onCommand}
-                  update={update}
-                  onOpenHours={onOpenHours}
-                />
-              </ManagePrompts.Provider>
+              <NodeSettings
+                document={document}
+                node={node}
+                readOnly={readOnly}
+                options={options.status === 'ready' ? options.options : null}
+                entries={entries}
+                onCommand={onCommand}
+                update={update}
+                onOpenHours={onOpenHours}
+              />
+              {!readOnly &&
+              document.family === 'VOICE' &&
+              ['PLAY', 'COLLECT', 'QUEUE', 'END'].includes(node.type) ? (
+                <Button size="sm" variant="ghost" onPress={onOpenPrompts}>
+                  {t('voice.manage')}
+                </Button>
+              ) : null}
             </fieldset>
           </ReadOnly.Provider>
         </TabPanel>

@@ -572,7 +572,7 @@ export const FlowCanvas = forwardRef<
 });
 
 /** the keys of a phone */
-const KEYPAD = [3, 8, 13].flatMap((y) => [3, 8, 13].map((x) => `M${x - 0.5} ${y}h1`)).join('');
+const KEYPAD = [3, 8, 13].flatMap((y) => [3, 8, 13].map((x) => `M${x - 1} ${y}h2`)).join('');
 
 export function NodeIcon({ kind }: { kind: string }) {
   const paths: Record<string, string> = {

@@ -226,7 +226,7 @@
     "SETVAR": "Set variables without asking",
     "QUEUE": "Send the chat to a queue with what was collected",
     "END": "Close the chat without an agent",
-    "PLAY_AUDIO": "Play audio files to the caller, then continue",
+    "PLAY_AUDIO": "Play voice prompts to the caller, then continue",
     "COLLECT_MENU": "Play a menu and branch on the key pressed",
     "COLLECT_DIGITS": "Ask the caller to key in a number, such as a member number, and store it",
     "QUEUE_VOICE": "Send the call to a queue, with waiting audio and a time limit",
@@ -243,7 +243,7 @@
     "assignments_other": "{{count}} values",
     "branches_one": "{{count}} branch",
     "branches_other": "{{count}} branches",
-    "noAudio": "No audio file yet",
+    "noAudio": "No voice prompt yet",
     "noVariable": "No variable yet",
     "menu": "Keys {{keys}} · waits {{seconds}} s"
   },
@@ -381,10 +381,10 @@
     "SCHEDULE_UNUSABLE": "The business hours schedule is a draft or gone",
     "generic": "This step has a problem",
     "QUEUE_UNUSABLE_VOICE": "The queue can't take calls yet. Choose another or finish its voice settings.",
-    "PROMPT_UNUSABLE": "An audio file was deleted. Choose another.",
-    "AUDIO_MISSING": "Add an audio file in at least one language",
+    "PROMPT_UNUSABLE": "A voice prompt was deleted. Choose another.",
+    "AUDIO_MISSING": "Add a voice prompt in at least one language",
     "KEY_DUPLICATE": "A key is used twice in the menu",
-    "PROMPT_LANGUAGE": "An audio file is in a different language from where it is used",
+    "PROMPT_LANGUAGE": "A voice prompt is in a different language from where it is used",
     "VARIABLE_TYPE_MISMATCH": "The variable's type can't be used here"
   },
   "publish": {
@@ -615,10 +615,10 @@
       "queue_other": "Queue “{{name}}” (used in {{count}} steps)",
       "businessHours_one": "Business hours “{{name}}” (used in {{count}} step)",
       "businessHours_other": "Business hours “{{name}}” (used in {{count}} steps)",
-      "prompt_one": "Audio file “{{name}}” (used in {{count}} step)",
-      "prompt_other": "Audio file “{{name}}” (used in {{count}} steps)"
+      "prompt_one": "Voice prompt “{{name}}” (used in {{count}} step)",
+      "prompt_other": "Voice prompt “{{name}}” (used in {{count}} steps)"
     },
-    "mapHintPrompts": "The file points at items this tenant doesn't have. Choose what to use instead. The audio itself is not in a flow file: add missing files on the Audio files page."
+    "mapHintPrompts": "The file points at items this tenant doesn't have. Choose what to use instead. The audio itself is not in a flow file: add missing files on the Voice prompts page."
   },
   "runs": {
     "open": "Results",
@@ -840,13 +840,13 @@
       "en": "No file. Callers in English hear the Thai files."
     },
     "noClips": "No file chosen",
-    "noFiles": "This tenant has no audio files yet. Add one to choose it here.",
-    "manage": "Manage audio files",
+    "noFiles": "This tenant has no voice prompts yet. Add one to choose it here.",
+    "manage": "Manage voice prompts",
     "playAll": "Play all",
     "missingFile": "Deleted file",
-    "unnamedFile": "Audio file",
-    "choose": "Choose an audio file",
-    "addNext": "Add another file",
+    "unnamedFile": "Voice prompt",
+    "choose": "Choose a voice prompt",
+    "addNext": "Add another voice prompt",
     "addTo": "Choose a file for {{name}}",
     "moveUpNamed": "Move {{name}} up",
     "moveDownNamed": "Move {{name}} down",

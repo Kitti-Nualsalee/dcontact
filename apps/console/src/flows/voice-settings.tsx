@@ -2,7 +2,7 @@
  * #1248: settings of the steps of a voice flow — the files a caller hears, the keys a caller presses and
  * what happens while the caller waits in the queue.
  */
-import { createContext, useContext, useId } from 'react';
+import { useContext, useId } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import {
   DTMF_KEYS,
@@ -23,9 +23,6 @@ import { defaultNode, type FlowCommand } from './model.js';
 import { promptDuration } from './prompt-audio.js';
 import { usePromptLibrary } from './prompt-library.js';
 
-/** leaves the editor for the page where prompt files are added */
-export const ManagePrompts = createContext<() => void>(() => undefined);
-
 type Change = { value: LocalizedAudio; onChange: (value: LocalizedAudio) => void };
 type OptionalChange = {
   optional: true;
@@ -41,7 +38,6 @@ export function AudioFields(
 ) {
   const { t } = useTranslation('flows');
   const library = usePromptLibrary();
-  const manage = useContext(ManagePrompts);
   const readOnly = useContext(ReadOnly);
   const value = props.value ?? {};
   const set = (language: FlowLanguage, clips: readonly string[]) => {
@@ -78,11 +74,6 @@ export function AudioFields(
       ))}
       {library.status === 'ready' && library.prompts.length === 0 && !readOnly ? (
         <p className="flows-muted">{t('voice.noFiles')}</p>
-      ) : null}
-      {!readOnly ? (
-        <Button size="sm" variant="ghost" onPress={manage}>
-          {t('voice.manage')}
-        </Button>
       ) : null}
     </Group>
   );
