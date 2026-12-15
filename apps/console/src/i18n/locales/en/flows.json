@@ -1,7 +1,7 @@
 {
   "list": {
     "title": "Flows",
-    "subtitle": "A flow decides what a chat goes through before it reaches an agent",
+    "subtitle": "A flow decides what a chat or call goes through before it reaches an agent",
     "create": "New flow",
     "search": "Search flows",
     "statusFilter": "Status",
@@ -21,7 +21,7 @@
     },
     "empty": {
       "title": "No flows yet",
-      "body": "Chats go to the queue set on each channel",
+      "body": "Chats and calls go to the queue set on each channel",
       "filtered": "No flows match",
       "clear": "Clear filters"
     },
@@ -59,10 +59,13 @@
     "name": "Flow name",
     "description": "Description (optional)",
     "family": "Channel",
-    "voiceLater": "Voice flows come in a later release",
     "submit": "Create",
     "cancel": "Cancel",
-    "done": "Created flow {{name}}"
+    "done": "Created flow {{name}}",
+    "familyHelp": {
+      "CHAT": "For Web Chat and LINE. You can't change this later.",
+      "VOICE": "For calls to your numbers. You can't change this later."
+    }
   },
   "error": {
     "NAME_TAKEN": "A flow with this name already exists",
@@ -76,7 +79,8 @@
     "NOT_FOUND": "Not found. It may have been removed or the link is old.",
     "VALIDATION_FAILED": "Some values are not valid. Check the fields and try again.",
     "generic": "Something went wrong. Try again.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "CONFIG_BUSY": "Someone is changing the voice settings right now. Try again in a moment."
   },
   "forbidden": {
     "title": "You don't have access to flows",
@@ -109,7 +113,7 @@
     "openDraft": "Open draft",
     "rollback": "Use this version again…",
     "entries": {
-      "none": "Not receiving chats",
+      "none": "Not receiving work",
       "manage": "Manage entry points",
       "title": "Entry points using this flow",
       "count_one": "{{count}} entry point",
@@ -177,7 +181,7 @@
     "continue": "Continue",
     "existing": "Existing steps",
     "jump": "Go to this step",
-    "none": "This step has no exits. The chat ends here."
+    "none": "This step has no exits. The flow ends here."
   },
   "port": {
     "next": "Next",
@@ -191,7 +195,10 @@
     "no": "No",
     "failed": "Queueing failed",
     "option": "Option: {{label}}",
-    "branch": "Branch: {{label}}"
+    "branch": "Branch: {{label}}",
+    "key": "{{key}} · {{label}}",
+    "keyOnly": "Key {{key}}",
+    "digitsInvalid": "Wrong number of digits"
   },
   "node": {
     "TRIGGER": "Start",
@@ -205,7 +212,10 @@
     "CONDITION_QUEUE_STATUS": "Queue status",
     "SETVAR": "Set variables",
     "QUEUE": "Send to queue",
-    "END": "End"
+    "END": "End",
+    "PLAY_AUDIO": "Play audio",
+    "COLLECT_MENU": "Key menu",
+    "COLLECT_DIGITS": "Collect digits"
   },
   "nodeHelp": {
     "PLAY": "Send a message, then continue",
@@ -213,10 +223,15 @@
     "COLLECT_TEXT": "Let the customer type an answer into a variable",
     "CONDITION_BUSINESS_HOURS": "Branch on business hours",
     "CONDITION_EXPRESSION": "Branch on variable values",
-    "CONDITION_QUEUE_STATUS": "Branch on agents or waiting chats in a queue",
+    "CONDITION_QUEUE_STATUS": "Branch on agents or waiting work in a queue",
     "SETVAR": "Set variables without asking",
     "QUEUE": "Send the chat to a queue with what was collected",
-    "END": "Close the chat without an agent"
+    "END": "Close the chat without an agent",
+    "PLAY_AUDIO": "Play voice prompts to the caller, then continue",
+    "COLLECT_MENU": "Play a menu and branch on the key pressed",
+    "COLLECT_DIGITS": "Ask the caller to key in a number, such as a member number, and store it",
+    "QUEUE_VOICE": "Send the call to a queue, with waiting audio and a time limit",
+    "END_VOICE": "Hang up without an agent"
   },
   "nodeSummary": {
     "text": "Saves to {{key}}",
@@ -228,7 +243,10 @@
     "assignments_one": "{{count}} value",
     "assignments_other": "{{count}} values",
     "branches_one": "{{count}} branch",
-    "branches_other": "{{count}} branches"
+    "branches_other": "{{count}} branches",
+    "noAudio": "No voice prompt yet",
+    "noVariable": "No variable yet",
+    "menu": "Keys {{keys}} · waits {{seconds}} s"
   },
   "palette": {
     "title": "Add step",
@@ -237,7 +255,8 @@
     "exits": "Exits: {{ports}}",
     "search": "Search step types",
     "full_one": "The flow already has {{count}} step",
-    "full_other": "The flow already has {{count}} steps"
+    "full_other": "The flow already has {{count}} steps",
+    "perKey": "one per key"
   },
   "settings": {
     "family": "Channel",
@@ -288,7 +307,7 @@
     "queueNote": "The flow ends here once the chat is queued. If the queue is closed, has no agent or is full, it takes the Queueing failed exit.",
     "metric": "Metric",
     "metricAVAILABLE_AGENTS": "Available agents",
-    "metricWAITING": "Waiting chats",
+    "metricWAITING": "Waiting in queue",
     "metricOLDEST_WAIT_SEC": "Longest wait (seconds)",
     "operator": "Comparison",
     "op_gt": "greater than",
@@ -314,7 +333,8 @@
     "removeAssignment": "Remove value {{index}}",
     "optionsFailed": "Couldn't load queues and schedules",
     "pick": "Choose…",
-    "numberRange": "Enter a whole number from {{min}} to {{max}}"
+    "numberRange": "Enter a whole number from {{min}} to {{max}}",
+    "queueNoVoice": "{{name}} (can't take calls)"
   },
   "variables": {
     "add": "Add variable",
@@ -327,7 +347,7 @@
     "type_number": "Number",
     "type_boolean": "True/false",
     "showToAgent": "Agent sees it",
-    "showToAgentHelp": "Shown on the agent's chat when it arrives",
+    "showToAgentHelp": "Shown to the agent when the work arrives",
     "reportable": "Used in reports",
     "sensitive": "Sensitive",
     "sensitiveHelp": "Masked when the flow ends and hidden from agents",
@@ -361,12 +381,20 @@
     "CONFIG_INVALID": "This step's settings are incomplete or invalid",
     "QUEUE_UNUSABLE": "The queue doesn't exist or is inactive",
     "SCHEDULE_UNUSABLE": "The business hours schedule is a draft or gone",
-    "generic": "This step has a problem"
+    "generic": "This step has a problem",
+    "QUEUE_UNUSABLE_VOICE": "The queue can't take calls yet. Choose another or finish its voice settings.",
+    "PROMPT_UNUSABLE": "A voice prompt can’t be found. Choose another.",
+    "AUDIO_MISSING": "Add a voice prompt in at least one language",
+    "KEY_DUPLICATE": "A key is used twice in the menu",
+    "PROMPT_LANGUAGE": "A voice prompt is in a different language from where it is used",
+    "VARIABLE_TYPE_MISMATCH": "The variable's type can't be used here",
+    "VARIABLE_SENSITIVE_SHOWN": "“{{name}}” is sensitive, so it can’t be shown to the agent. Turn one of them off in the Variables tab.",
+    "VARIABLE_INVALID": "The settings of variable “{{name}}” are invalid. Fix them in the Variables tab."
   },
   "publish": {
     "title": "Publish {{name}} v{{version}}",
-    "impact": "New chats from {{entries}} use this version now. Chats in progress stay on their version.",
-    "noEntries": "This flow isn't receiving chats. After publishing, bind it on Entry points.",
+    "impact": "New work from {{entries}} uses this version now. Work in progress stays on its version.",
+    "noEntries": "This flow isn't receiving work. After publishing, bind it on Entry points.",
     "clean": "Checked: no errors",
     "note": "Release note",
     "noteRequired": "A note is required to roll back",
@@ -389,7 +417,7 @@
   },
   "entries": {
     "title": "Entry points",
-    "subtitle": "Choose the flow chats from each channel go through before queueing",
+    "subtitle": "Choose the flow that chats and calls from each channel go through before queueing",
     "col": {
       "kind": "Channel",
       "name": "Name",
@@ -399,19 +427,28 @@
     },
     "enabled": "On",
     "disabled": "Off",
-    "disabledNote": "Receives no chats until the channel is turned on",
+    "disabledNote": {
+      "CHAT": "Receives no chats until the channel is turned on",
+      "VOICE": "Receives no calls until the number is turned on"
+    },
     "noFlow": "No flow (use the channel's queue)",
     "notPublished": "{{name}} (not published)",
     "flowLabel": "Flow for {{entry}}",
     "confirmTitle": "Change the flow of {{entry}}",
-    "confirm": "Change from {{from}} to {{to}}? New chats use the new flow now. Chats in progress don't change.",
+    "confirm": {
+      "CHAT": "Change from {{from}} to {{to}}? New chats use the new flow now. Chats in progress don't change.",
+      "VOICE": "Change from {{from}} to {{to}}? New calls use the new flow now. Calls in progress don't change."
+    },
     "confirmSubmit": "Change",
     "cancel": "Cancel",
     "done": "Changed the flow of {{entry}}",
     "conflict": "Someone changed this entry point meanwhile",
     "reload": "Load latest",
-    "empty": "No Web Chat or LINE channel is set up yet",
-    "noFlows": "No published flow yet. Publish a flow to bind it.",
+    "empty": "No Web Chat, LINE channel or phone number is set up yet",
+    "noFlows": {
+      "CHAT": "No chat flow is published yet. Publish one to use it with Web Chat or LINE.",
+      "VOICE": "No voice flow is published yet. Publish one to use it with a phone number."
+    },
     "loadFailed": "Couldn't load entry points",
     "readOnly": "You can view only. Changing needs a tenant Admin.",
     "unknownFlow": "Flow (name unavailable)",
@@ -494,7 +531,13 @@
       "timeout": "The customer didn't answer in time",
       "closed": "The flow ended the work",
       "abandoned": "The customer left",
-      "failed": "The flow failed: {{reason}}"
+      "failed": "The flow failed: {{reason}}",
+      "play": "Plays: {{files}}",
+      "key": "Pressed {{digit}}",
+      "waiting": "While waiting: {{files}}",
+      "waitingRing": "While waiting: ringing",
+      "waitLimit": "Hangs up after {{count}} s",
+      "waitLimitAudio": "After {{count}} s, plays {{files}} and hangs up"
     },
     "reason": {
       "NODE_MISSING": "next step not found",
@@ -504,13 +547,45 @@
       "BUSINESS_HOURS_UNAVAILABLE": "business hours unavailable",
       "QUEUE_STATUS_UNAVAILABLE": "queue status unavailable",
       "QUEUE_UNRESOLVED": "no queue to send to",
-      "TEXT_EMPTY": "empty message"
+      "TEXT_EMPTY": "empty message",
+      "AUDIO_EMPTY": "No audio to play",
+      "PLAYBACK_FAILED": "Audio could not be played"
     },
     "nodeCurrent": "the test is here",
     "nodeVisited": "the test passed here",
     "fixFirstViewer_one": "This flow has {{count}} error. A tenant Admin must fix it before it can be tried.",
     "fixFirstViewer_other": "This flow has {{count}} errors. A tenant Admin must fix them before it can be tried.",
-    "showProblems": "Show problems"
+    "showProblems": "Show problems",
+    "voice": {
+      "intro": "Try the flow as you see it, including unsaved changes. No real call is made and nothing is queued.",
+      "caller": "Caller number",
+      "number": "Number called",
+      "tab": "Call",
+      "keypad": "Caller's keypad",
+      "prompt": "Audio is playing. Press a key now or let it finish.",
+      "waiting": "The audio ended. Waiting for a key.",
+      "press": "Press {{digit}}",
+      "listen": "Listen",
+      "heard": "Let it finish",
+      "silent": "No key until time runs out",
+      "timeout": "The caller pressed nothing in time",
+      "abandon": "Caller hangs up",
+      "abandoned": "The caller hung up",
+      "queueAsk": "The flow sends the call to {{queue}}. What should the queue answer?",
+      "outcome": {
+        "QUEUED": "Test ended: the call is in {{queue}}",
+        "ENDED": "Test ended: the system hung up",
+        "ABANDONED": "Test ended: the caller hung up",
+        "FAILED": "Test ended: the flow failed; a real call goes to the queue of this number"
+      },
+      "enqueue": "Sending the call to {{queue}}",
+      "queued": "The call is in {{queue}}",
+      "closed": "The system hung up",
+      "customer": "Caller",
+      "language": "Caller's language",
+      "typed_one": "{{count}} digit entered. Press more keys or let the time run out.",
+      "typed_other": "{{count}} digits entered. Press more keys or let the time run out."
+    }
   },
   "transfer": {
     "import": "Import",
@@ -522,24 +597,20 @@
     "noFile": "No file chosen",
     "fileSummary_one": "{{count}} step, from version {{version}}",
     "fileSummary_other": "{{count}} steps, from version {{version}}",
-    "mapTitle": "Pick this tenant's queues and business hours",
+    "mapTitle": "Choose items in this tenant",
     "mapHint": "The file points at items this tenant does not have. Choose what to use instead.",
-    "mapQueue_one": "Queue “{{name}}” (used in {{count}} step)",
-    "mapQueue_other": "Queue “{{name}}” (used in {{count}} steps)",
-    "mapHours_one": "Business hours “{{name}}” (used in {{count}} step)",
-    "mapHours_other": "Business hours “{{name}}” (used in {{count}} steps)",
     "unmapped": "Not chosen",
     "unmappedLeft_one": "{{count}} item not chosen. It shows as a problem in the draft; fix it in the editor before going live.",
     "unmappedLeft_other": "{{count}} items not chosen. They show as problems in the draft; fix them in the editor before going live.",
-    "allFound_one": "The {{count}} queue or schedule the flow uses exists in this tenant.",
-    "allFound_other": "All {{count}} queues and schedules the flow uses exist in this tenant.",
+    "allFound_one": "This tenant has the {{count}} item the flow uses",
+    "allFound_other": "This tenant has all {{count}} items the flow uses",
     "listsFailed": "Couldn't load the queues and flows.",
     "problem": {
       "tooLarge": "The file is too large (over 600 KB).",
       "notJson": "Couldn't read the file. It must be JSON.",
       "format": "This file is not a flow exported from D-Contact.",
       "schema": "The file uses a flow format this system doesn't know.",
-      "family": "Only chat flows can be imported for now."
+      "family": "The flow is for a channel this system doesn't know"
     },
     "export": "Export",
     "exported": "Version {{version}} exported to a file",
@@ -550,13 +621,22 @@
     "nameRequired": "Enter a name for the flow.",
     "fallbackName": "Imported flow",
     "copySuffix": " (copy)",
-    "duplicateUnsaved": "The copy includes the changes you have not saved. This flow keeps its last saved draft."
+    "duplicateUnsaved": "The copy includes the changes you have not saved. This flow keeps its last saved draft.",
+    "map": {
+      "queue_one": "Queue “{{name}}” (used in {{count}} step)",
+      "queue_other": "Queue “{{name}}” (used in {{count}} steps)",
+      "businessHours_one": "Business hours “{{name}}” (used in {{count}} step)",
+      "businessHours_other": "Business hours “{{name}}” (used in {{count}} steps)",
+      "prompt_one": "Voice prompt “{{name}}” (used in {{count}} step)",
+      "prompt_other": "Voice prompt “{{name}}” (used in {{count}} steps)"
+    },
+    "mapHintPrompts": "The file points at items this tenant doesn't have. Choose what to use instead. The audio itself is not in a flow file: add missing files on the Voice prompts page."
   },
   "runs": {
     "open": "Results",
     "title": "Results",
     "close": "Close",
-    "intro": "What this flow did with real chats. Runs are kept 30 days after they end.",
+    "intro": "What this flow did with real work. Runs are kept 30 days after they end.",
     "period": "Period",
     "days_one": "Last {{count}} day",
     "days_other": "Last {{count}} days",
@@ -570,9 +650,9 @@
       "summary": "Summary",
       "runs": "Runs"
     },
-    "empty": "No chats went through this flow in this period.",
-    "total_one": "{{count}} chat",
-    "total_other": "{{count}} chats",
+    "empty": "Nothing went through this flow in this period.",
+    "total_one": "{{count}} run",
+    "total_other": "{{count}} runs",
     "outcome": {
       "QUEUED": "Reached a queue",
       "ENDED": "Finished in the flow",
@@ -589,19 +669,19 @@
     "errors": "Error exits",
     "errorsNone": "No step took an error exit.",
     "errorLine": "{{port}}: {{count}}",
-    "stepsHeading": "Chats per step",
-    "stepRuns_one": "{{count}} chat",
-    "stepRuns_other": "{{count}} chats",
+    "stepsHeading": "Runs per step",
+    "stepRuns_one": "{{count}} run",
+    "stepRuns_other": "{{count}} runs",
     "removedStep": "Step not in the version shown",
     "goTo": "Show {{name}} on the canvas",
     "filter": "Show",
     "filterAll": "All outcomes",
-    "noRuns": "No chats match.",
+    "noRuns": "No runs match.",
     "more": "Show more",
     "endedAt": "At {{step}}",
     "waitingAt": "Waiting at {{step}}",
     "back": "Back to runs",
-    "runTitle": "Chat of {{time}}",
+    "runTitle": "Run of {{time}}",
     "facts": {
       "started": "Started",
       "ended": "Ended",
@@ -609,11 +689,11 @@
       "entry": "Entry point",
       "reason": "Error"
     },
-    "otherVersion": "This chat ran on version {{version}}. The canvas shows another version, so some steps may not match.",
+    "otherVersion": "This run used version {{version}}. The canvas shows another version, so some steps may not match.",
     "showVersion": "Open version {{version}}",
     "path_one": "Path ({{count}} step)",
     "path_other": "Path ({{count}} steps)",
-    "dropped": "The earliest steps of this chat were not kept.",
+    "dropped": "The earliest steps of this run were not kept.",
     "valuesHidden": "Customer answers are only shown to Admins.",
     "answer": "Answer: {{value}}",
     "masked": "Hidden",
@@ -638,13 +718,13 @@
       "FAILED": "Error",
       "FLOWS_OFF": "Flows were switched off"
     },
-    "notFound": "This chat is no longer kept.",
+    "notFound": "This run is no longer kept.",
     "outcomeHelpLine": "{{outcome}}: {{help}}",
     "showAll": "Show all outcomes",
-    "shown_one": "Showing {{count}} chat",
-    "shown_other": "Showing all {{count}} chats",
-    "shownMore_one": "Showing {{count}} chat. There are more",
-    "shownMore_other": "Showing {{count}} chats. There are more"
+    "shown_one": "Showing {{count}} run",
+    "shown_other": "Showing all {{count}} runs",
+    "shownMore_one": "Showing {{count}} run. There are more",
+    "shownMore_other": "Showing {{count}} runs. There are more"
   },
   "prompts": {
     "title": "Voice prompts",
@@ -724,6 +804,68 @@
     },
     "forbiddenTitle": "You can't view voice prompts",
     "renameCurrent": "Current name: {{name}}",
-    "renameConflict": "Someone else renamed this first. Check the current name above, then save again if you still want this one"
+    "renameConflict": "Someone else renamed this first. Check the current name above, then save again if you still want this one",
+    "playFailed": "Couldn't play the audio. Try again."
+  },
+  "voice": {
+    "audio": "Audio to play",
+    "goodbye": "Audio before hanging up (optional)",
+    "endNote": "The call hangs up when the audio ends, or at once if there is none.",
+    "question": "Question audio",
+    "retry": "Audio when asking again (optional)",
+    "retryHelp": "If empty, the question audio plays again.",
+    "skippable": "The caller can press a key to skip this",
+    "skippableHelp": "The key they press answers the next menu right away.",
+    "interruptible": "Accept keys while the audio plays",
+    "mode": "Question type",
+    "keys": "Menu keys",
+    "key": "Key",
+    "keyLabel": "Exit name",
+    "keyLanguage": "Switch call language",
+    "keepLanguage": "Don't switch",
+    "storedValue": "Stored value: {{value}}",
+    "addKey": "Add key",
+    "removeKey": "Remove key {{key}}",
+    "removeKeyShort": "Remove",
+    "digitsAssign": "Store the number in",
+    "digitsAssignRequired": "Choose the variable that stores the number",
+    "noVariables": "Create a text variable in the Variables tab first",
+    "sensitive": "This number is sensitive",
+    "sensitiveHelp": "Hidden from the logs and not shown to the agent. Applies everywhere this variable is used.",
+    "minDigits": "Minimum digits",
+    "maxDigits": "Maximum digits",
+    "digitsOrder": "The minimum can't be more than the maximum",
+    "terminator": "End key",
+    "interDigit": "Between keys (seconds)",
+    "timeout": "Wait for a key (seconds)",
+    "timeoutHelp": "1–60 seconds, after the audio ends",
+    "attempts": "Times to ask",
+    "maxWait": "Maximum wait in queue (seconds)",
+    "maxWaitHelp": "30–3,600 seconds. The call hangs up after that.",
+    "waitingAudio": "Audio while waiting (optional)",
+    "waitingAudioHelp": "Repeats until an agent answers. If empty, the caller hears ringing.",
+    "timeoutAudio": "Audio when the wait is over (optional)",
+    "timeoutAudioHelp": "Plays once before the call hangs up.",
+    "queueNote": "The flow ends here once the call is in the queue. If it can't be queued, it takes the Queueing failed exit.",
+    "otherLanguage": {
+      "th": "No file. Callers in Thai hear the English files.",
+      "en": "No file. Callers in English hear the Thai files."
+    },
+    "noClips": "No file chosen",
+    "noFiles": "This tenant has no voice prompts yet. Add one to choose it here.",
+    "manage": "Manage voice prompts",
+    "playAll": "Play all",
+    "missingFile": "File not found",
+    "unnamedFile": "Voice prompt",
+    "choose": "Choose a voice prompt",
+    "addNext": "Add another voice prompt",
+    "addTo": "Choose a file for {{name}}",
+    "moveUpNamed": "Move {{name}} up",
+    "moveDownNamed": "Move {{name}} down",
+    "removeNamed": "Remove {{name}}",
+    "audioRequired": "Choose a voice prompt in at least one language",
+    "movedTo": "Moved {{name}} to position {{position}}",
+    "modeChanged": "Question type changed",
+    "modeChangedHelp": "The connections of the previous exits were removed. Use Undo to bring them back."
   }
 }

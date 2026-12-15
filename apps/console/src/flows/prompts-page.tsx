@@ -29,6 +29,7 @@ import {
   type ConvertedPrompt,
   type PromptProblem,
 } from './prompt-audio.js';
+import { usePlayer } from './prompt-player.js';
 import type { VoicePrompt, VoicePromptApi, VoicePromptList } from './prompts-api.js';
 
 type Converted = Extract<ConvertedPrompt, { ok: true }>;
@@ -57,54 +58,6 @@ function useFocusInvalid(error: unknown) {
     if (error) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [error]);
   return form;
-}
-
-/** One sound at a time; leaving the page stops it. */
-function usePlayer(onFailed: (error: unknown) => void) {
-  const [active, setActive] = useState<{ id: string; loading: boolean } | null>(null);
-  const current = useRef<{ stop(): void } | null>(null);
-  const failed = useRef(onFailed);
-  failed.current = onFailed;
-
-  const stop = useCallback(() => {
-    current.current?.stop();
-    current.current = null;
-    setActive(null);
-  }, []);
-  useEffect(() => () => current.current?.stop(), []);
-
-  const play = useCallback(
-    async (id: string, load: () => Promise<Blob>) => {
-      stop();
-      let url: string | undefined;
-      const audio = new Audio();
-      const session = {
-        stop() {
-          audio.pause();
-          if (url) URL.revokeObjectURL(url);
-        },
-      };
-      current.current = session;
-      setActive({ id, loading: true });
-      try {
-        const blob = await load();
-        if (current.current !== session) return;
-        url = URL.createObjectURL(blob);
-        audio.src = url;
-        audio.onended = () => {
-          if (current.current === session) stop();
-        };
-        await audio.play();
-        if (current.current === session) setActive({ id, loading: false });
-      } catch (error) {
-        if (current.current !== session) return;
-        stop();
-        failed.current(error);
-      }
-    },
-    [stop],
-  );
-  return { active, play, stop };
 }
 
 type State =

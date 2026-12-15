@@ -1,19 +1,26 @@
 /**
  * #1201 round 2: moving a flow between tenants or keeping a copy outside D-Contact.
  *
- * - export: a published or archived version as a JSON file, with the names of the queues and schedules
- *   it points at so another tenant can map them
+ * - export: a published or archived version as a JSON file, with the names of the queues, schedules
+ *   and prompt files it points at (never the audio itself) so another tenant can map them
  * - import: always a new flow with the document as its draft; references the tenant does not have are
  *   mapped by the Admin (matched by name first) or left for the draft's problems list to show
  * - duplicate: the same document in a new flow; entry points stay with the original
  */
-import { FLOW_SCHEMA_VERSION, type FlowDocumentV1 } from '@d-contact/flow-engine';
+import {
+  FLOW_FAMILIES,
+  FLOW_LANGUAGES,
+  FLOW_SCHEMA_VERSION,
+  type FlowDocumentV1,
+  type FlowLanguage,
+} from '@d-contact/flow-engine';
+import { nodeAudio } from './labels.js';
 
 export const FLOW_EXPORT_FORMAT = 'D_CONTACT_FLOW_EXPORT_V1';
 /** the server refuses documents above 512 KiB; a file with its wrapper may be a little larger */
 export const FLOW_IMPORT_MAX_BYTES = 600 * 1024;
 
-export type ReferenceKind = 'queue' | 'businessHours';
+export type ReferenceKind = 'queue' | 'businessHours' | 'prompt';
 
 export interface FlowReference {
   kind: ReferenceKind;
@@ -21,6 +28,8 @@ export interface FlowReference {
   id: string;
   /** the name in the exporting tenant, when the file says */
   name: string | null;
+  /** prompt files: the language of the first place it is used in */
+  language?: FlowLanguage;
   nodeIds: string[];
 }
 
@@ -35,11 +44,12 @@ export interface FlowExportFile {
 type Slot = {
   kind: ReferenceKind;
   nodeId: string;
+  language?: FlowLanguage;
   get(): string | undefined;
   set(id: string): void;
 };
 
-/** Every place a node points at a queue or a schedule; `set` writes into the given (copied) node. */
+/** Every place a node points at a queue, a schedule or a prompt file; `set` writes into the given (copied) node. */
 function slots(document: FlowDocumentV1): Slot[] {
   const out: Slot[] = [];
   for (const node of document.nodes) {
@@ -75,11 +85,26 @@ function slots(document: FlowDocumentV1): Slot[] {
         get: () => config.queueId as string,
         set: (id) => (config.queueId = id),
       });
+    for (const audio of nodeAudio(node))
+      for (const language of FLOW_LANGUAGES) {
+        const clips = audio[language] as string[] | undefined;
+        if (!Array.isArray(clips)) continue;
+        clips.forEach((clip, index) => {
+          if (typeof clip !== 'string') return;
+          out.push({
+            kind: 'prompt',
+            nodeId: node.nodeId,
+            language,
+            get: () => clips[index],
+            set: (id) => (clips[index] = id),
+          });
+        });
+      }
   }
   return out;
 }
 
-/** The queues and schedules a document points at, one entry per distinct id. */
+/** The queues, schedules and prompt files a document points at, one entry per distinct id. */
 export function flowReferences(
   document: FlowDocumentV1,
   names: { kind: ReferenceKind; id: string; name: string }[] = [],
@@ -93,6 +118,7 @@ export function flowReferences(
       kind: slot.kind,
       id,
       name: names.find((n) => n.kind === slot.kind && n.id.toLowerCase() === id)?.name ?? null,
+      ...(slot.language ? { language: slot.language } : {}),
       nodeIds: [],
     };
     if (!entry.nodeIds.includes(slot.nodeId)) entry.nodeIds.push(slot.nodeId);
@@ -122,11 +148,13 @@ export function buildExport(input: {
   document: FlowDocumentV1;
   queues: { id: string; name: string }[];
   businessHours: { id: string; name: string }[];
+  prompts?: readonly { id: string; name: string }[];
   now?: Date;
 }): FlowExportFile {
   const known = [
     ...input.queues.map((q) => ({ kind: 'queue' as const, id: q.id, name: q.name })),
     ...input.businessHours.map((s) => ({ kind: 'businessHours' as const, id: s.id, name: s.name })),
+    ...(input.prompts ?? []).map((p) => ({ kind: 'prompt' as const, id: p.id, name: p.name })),
   ];
   return {
     format: FLOW_EXPORT_FORMAT,
@@ -175,8 +203,14 @@ export function parseImport(
   const document = file.document as Partial<FlowDocumentV1> | undefined;
   if (!document || typeof document !== 'object' || document.schemaVersion !== FLOW_SCHEMA_VERSION)
     return { ok: false, problem: 'schema' };
-  if (document.family !== 'CHAT') return { ok: false, problem: 'family' };
-  if (!Array.isArray(document.nodes) || !Array.isArray(document.edges) || !document.trigger)
+  if (!(FLOW_FAMILIES as readonly unknown[]).includes(document.family))
+    return { ok: false, problem: 'family' };
+  if (
+    !Array.isArray(document.nodes) ||
+    document.nodes.some((node) => !node?.config || typeof node.config !== 'object') ||
+    !Array.isArray(document.edges) ||
+    !document.trigger
+  )
     return { ok: false, problem: 'schema' };
   const flow = (file.flow ?? {}) as Partial<FlowExportFile['flow']>;
   return {
@@ -187,14 +221,14 @@ export function parseImport(
       flow: {
         name: typeof flow.name === 'string' ? flow.name : '',
         description: typeof flow.description === 'string' ? flow.description : '',
-        family: 'CHAT',
+        family: document.family!,
         version: typeof flow.version === 'number' ? flow.version : 0,
       },
       references: Array.isArray(file.references)
         ? file.references.filter(
             (ref): ref is FlowExportFile['references'][number] =>
               !!ref &&
-              (ref.kind === 'queue' || ref.kind === 'businessHours') &&
+              (['queue', 'businessHours', 'prompt'] as unknown[]).includes(ref.kind) &&
               typeof ref.id === 'string' &&
               typeof ref.name === 'string',
           )
@@ -204,23 +238,37 @@ export function parseImport(
   };
 }
 
+type PoolItem = { id: string; name: string; language?: FlowLanguage };
+
+/** what the tenant has to point at */
+export interface ReferencePools {
+  queues: readonly PoolItem[];
+  businessHours: readonly PoolItem[];
+  prompts?: readonly PoolItem[];
+}
+
+export function poolOf(pools: ReferencePools, kind: ReferenceKind): readonly PoolItem[] {
+  if (kind === 'queue') return pools.queues;
+  return kind === 'businessHours' ? pools.businessHours : (pools.prompts ?? []);
+}
+
 /**
  * The starting mapping for an import: a reference the tenant has keeps its id; otherwise one option
  * with the same name (case and spacing ignored) is picked; anything else is left unmapped.
  */
 export function suggestMapping(
   references: FlowReference[],
-  options: {
-    queues: { id: string; name: string }[];
-    businessHours: { id: string; name: string }[];
-  },
+  options: ReferencePools,
 ): Map<string, string | null> {
   const norm = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
   const result = new Map<string, string | null>();
   for (const ref of references) {
-    const pool = ref.kind === 'queue' ? options.queues : options.businessHours;
+    const pool = poolOf(options, ref.kind);
     const same = pool.find((option) => option.id.toLowerCase() === ref.id);
-    const byName = ref.name ? pool.filter((option) => norm(option.name) === norm(ref.name!)) : [];
+    const named = ref.name ? pool.filter((option) => norm(option.name) === norm(ref.name!)) : [];
+    // two prompt files may share a name, one per language
+    const sameLanguage = named.filter((option) => option.language === ref.language);
+    const byName = sameLanguage.length ? sameLanguage : named;
     result.set(
       `${ref.kind}:${ref.id}`,
       same ? same.id : byName.length === 1 ? byName[0]!.id : null,

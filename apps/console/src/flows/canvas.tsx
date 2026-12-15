@@ -31,7 +31,8 @@ import {
   outlineOrder,
   type FlowCommand,
 } from './model.js';
-import { nodeName, nodeSummary, nodeTypeLabel, portLabel } from './labels.js';
+import { nodeKind, nodeName, nodeSummary, nodeTypeLabel, portLabel } from './labels.js';
+import { usePromptLibrary } from './prompt-library.js';
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 1.5;
@@ -80,6 +81,7 @@ export const FlowCanvas = forwardRef<
   ref,
 ) {
   const { t, i18n } = useTranslation('flows');
+  const { name: promptName } = usePromptLibrary();
   const viewport = useRef<HTMLDivElement>(null);
   const order = useMemo(() => outlineOrder(document), [document]);
   const layout = useMemo(() => layoutOf(document), [document]);
@@ -466,7 +468,7 @@ export const FlowCanvas = forwardRef<
               const count = problems.get(nodeId) ?? 0;
               const name = nodeName(t, node);
               const type = nodeTypeLabel(t, node);
-              const summary = nodeSummary(t, node, i18n.language);
+              const summary = nodeSummary(t, node, i18n.language, promptName);
               return (
                 <button
                   key={nodeId}
@@ -507,7 +509,7 @@ export const FlowCanvas = forwardRef<
                   }}
                 >
                   <span className="flow-node-type">
-                    <NodeIcon kind={node.type} />
+                    <NodeIcon kind={nodeKind(node)} />
                     {type}
                     {count > 0 ? (
                       <span className="flow-node-problem" aria-hidden="true">
@@ -569,10 +571,16 @@ export const FlowCanvas = forwardRef<
   );
 });
 
+/** the keys of a phone */
+const KEYPAD = [3, 8, 13].flatMap((y) => [3, 8, 13].map((x) => `M${x - 1} ${y}h2`)).join('');
+
 export function NodeIcon({ kind }: { kind: string }) {
   const paths: Record<string, string> = {
     TRIGGER: 'M4 3l8 5-8 5z',
     PLAY: 'M2 3h12v8H6l-3 3v-3H2z',
+    PLAY_AUDIO: 'M2 6h3l4-3v10l-4-3H2zM12 5.5a4 4 0 0 1 0 5',
+    COLLECT_MENU: KEYPAD,
+    COLLECT_DIGITS: KEYPAD,
     COLLECT: 'M8 2a5 5 0 0 1 5 5c0 2-1.5 3-3 3.5V12H6v-1.5C4.5 10 3 9 3 7a5 5 0 0 1 5-5zM6 14h4',
     CONDITION: 'M8 1l7 7-7 7-7-7z',
     SETVAR: 'M3 4h10M3 8h10M3 12h6',
@@ -581,7 +589,12 @@ export function NodeIcon({ kind }: { kind: string }) {
   };
   return (
     <svg className="flow-node-icon" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
-      <path d={paths[kind] ?? paths.PLAY} fill="none" stroke="currentColor" strokeWidth="1.6" />
+      <path
+        d={paths[kind] ?? paths[kind.split('_')[0]!] ?? paths.PLAY}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
     </svg>
   );
 }

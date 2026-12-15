@@ -42,6 +42,8 @@ export type FlowDiagnosticCode =
   | 'TEXT_MISSING'
   | 'TEXT_TOO_LONG'
   | 'AUDIO_MISSING'
+  /** raised by the host, which knows the files: a prompt file is in another language than its slot */
+  | 'PROMPT_LANGUAGE'
   | 'KEY_DUPLICATE'
   | 'PORT_ID_INVALID'
   | 'PORT_ID_DUPLICATE'

@@ -25,10 +25,11 @@ import {
   useShellPageNav,
 } from '@d-contact/ui-react';
 import { ConsoleShell, type ConsoleShellProps } from '../shell/console-shell.js';
+import type { FlowFamily } from '@d-contact/flow-engine';
 import type { FlowApi, FlowSummary } from './api.js';
 import { EntriesPage } from './entries.js';
 import { FlowEditor } from './editor.js';
-import { errorText, formatTime } from './labels.js';
+import { ENTRY_CHIP, errorText, formatTime } from './labels.js';
 import { PromptsPage } from './prompts-page.js';
 import { ImportFlowDialog } from './transfer-dialogs.js';
 import './flows.css';
@@ -110,6 +111,7 @@ export function FlowsPage({ shell, api }: { shell: ShellProps; api: FlowApi }) {
           onBack={() => go({ section: 'flows', flowId: null })}
           onOpenEntries={() => go({ section: 'entries', flowId: null })}
           onOpenHours={() => window.location.assign(businessHoursHref())}
+          onOpenPrompts={() => go({ section: 'prompts', flowId: null })}
           onOpenFlow={(flowId) => go({ section: 'flows', flowId })}
         />
       ) : (
@@ -401,7 +403,7 @@ export function EntryChips({ entries }: { entries: FlowSummary['entries'] }) {
       {entries.slice(0, 2).map((entry) => (
         <span
           key={`${entry.kind}:${entry.id}`}
-          className={`flows-chip flows-chip-${entry.kind === 'LINE_CHANNEL' ? 'line' : 'webchat'}`}
+          className={`flows-chip ${ENTRY_CHIP[entry.kind]}`}
           aria-hidden="true"
         >
           {t(`entryKind.${entry.kind}`)} · {entry.name}
@@ -428,6 +430,7 @@ function CreateFlowDialog({
   const { t } = useTranslation('flows');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [family, setFamily] = useState<FlowFamily>('CHAT');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ field?: string; text: string } | null>(null);
   const submit = () => {
@@ -436,7 +439,7 @@ function CreateFlowDialog({
       return;
     }
     setBusy(true);
-    api.create({ name: name.trim(), description: description.trim(), family: 'CHAT' }).then(
+    api.create({ name: name.trim(), description: description.trim(), family }).then(
       (flow) => {
         toastQueue.add(
           { title: t('create.done', { name: flow.name }), tone: 'success' },
@@ -499,11 +502,12 @@ function CreateFlowDialog({
         />
         <Select
           label={t('create.family')}
-          selectedKey="CHAT"
-          description={t('create.voiceLater')}
+          selectedKey={family}
+          onSelectionChange={(key) => setFamily(key === 'VOICE' ? 'VOICE' : 'CHAT')}
+          description={t(`create.familyHelp.${family}`)}
           options={[
             { id: 'CHAT', label: t('family.CHAT') },
-            { id: 'VOICE', label: t('family.VOICE'), isDisabled: true },
+            { id: 'VOICE', label: t('family.VOICE') },
           ]}
         />
         {error && error.field !== 'name' ? (

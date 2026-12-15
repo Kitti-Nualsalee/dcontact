@@ -3,7 +3,6 @@
  * Every change is one reducer command, so the canvas and the outline follow at once and undo covers it.
  * Exits are chosen here only (one dropdown per exit); the outline lists them read-only.
  */
-import { createContext, useContext, useId, useState, type ReactNode } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import {
   FLOW_LIMITS,
@@ -13,7 +12,6 @@ import {
   type FlowNode,
   type FlowScalar,
   type FlowStepNode,
-  type LocalizedText,
   type QueueComparison,
   type QueueMetric,
   type QuickReplyOption,
@@ -30,12 +28,21 @@ import {
 } from '@d-contact/ui-react';
 import type { FlowEntry, FlowOptions } from './api.js';
 import { defaultNode, edgeFrom, findNode, outlineOrder, type FlowCommand } from './model.js';
-import { nodeName, nodeTypeLabel, openPorts, portLabel, type FlowT } from './labels.js';
+import {
+  nodeAudio,
+  nodeKind,
+  nodeName,
+  nodeTypeLabel,
+  openPorts,
+  portLabel,
+  type FlowT,
+} from './labels.js';
 import { NodeIcon } from './canvas.js';
+import { Group, LocalizedFields, NONE, NumberField, ReadOnly, nextPortId } from './fields.js';
+import { AudioFields, VoiceCollectSettings, VoiceWaitingSettings } from './voice-settings.js';
 
 const NEW = '__new__';
 const END = '__end__';
-const NONE = '__none__';
 
 export type OptionsState =
   { status: 'loading' } | { status: 'error' } | { status: 'ready'; options: FlowOptions };
@@ -54,6 +61,7 @@ export function PropertiesPanel({
   onAddAfter,
   onRetryOptions,
   onOpenHours,
+  onOpenPrompts,
 }: {
   document: FlowDocumentV1;
   node: FlowNode | null;
@@ -66,6 +74,7 @@ export function PropertiesPanel({
   onAddAfter: (nodeId: string, portId: string) => void;
   onRetryOptions: () => void;
   onOpenHours: () => void;
+  onOpenPrompts: () => void;
 }) {
   const { t } = useTranslation('flows');
   if (!node)
@@ -82,7 +91,7 @@ export function PropertiesPanel({
     <aside className="flow-panel flow-panel-right" aria-label={t('panel.settings')}>
       <header className="flow-panel-head">
         <span className="flow-panel-type">
-          <NodeIcon kind={node.type} />
+          <NodeIcon kind={nodeKind(node)} />
           {nodeTypeLabel(t, node)}
         </span>
         {node.type !== 'TRIGGER' ? (
@@ -115,7 +124,8 @@ export function PropertiesPanel({
         </TabList>
         <TabPanel id="settings" className="flow-panel-body">
           <ReadOnly.Provider value={readOnly}>
-            <fieldset disabled={readOnly} className="flow-fieldset">
+            {/* a disabled fieldset would also stop a viewer from listening to the files of a step */}
+            <fieldset disabled={readOnly && nodeAudio(node).length === 0} className="flow-fieldset">
               {options.status === 'error' ? (
                 <div className="flows-banner flows-banner-critical" role="alert">
                   <span>{t('settings.optionsFailed')}</span>
@@ -134,6 +144,13 @@ export function PropertiesPanel({
                 update={update}
                 onOpenHours={onOpenHours}
               />
+              {!readOnly &&
+              document.family === 'VOICE' &&
+              ['PLAY', 'COLLECT', 'QUEUE', 'END'].includes(node.type) ? (
+                <Button size="sm" variant="ghost" onPress={onOpenPrompts}>
+                  {t('voice.manage')}
+                </Button>
+              ) : null}
             </fieldset>
           </ReadOnly.Provider>
         </TabPanel>
@@ -180,7 +197,11 @@ function ExitsTable({
     if (key === END) {
       const plainEnd = document.nodes.find(
         (candidate) =>
-          candidate.type === 'END' && !candidate.config.text?.th && !candidate.config.text?.en,
+          candidate.type === 'END' &&
+          !candidate.config.text?.th &&
+          !candidate.config.text?.en &&
+          !candidate.config.audio?.th?.length &&
+          !candidate.config.audio?.en?.length,
       );
       return plainEnd
         ? onCommand({ type: 'CONNECT', nodeId: node.nodeId, portId, targetId: plainEnd.nodeId })
@@ -232,98 +253,6 @@ function ExitsTable({
   );
 }
 
-function LocalizedFields({
-  value,
-  onChange,
-  labels,
-  multiline = true,
-  maxLength = FLOW_LIMITS.textLength,
-  warnMissingEnglish = true,
-}: {
-  value: LocalizedText | undefined;
-  onChange: (value: LocalizedText) => void;
-  labels: [string, string];
-  multiline?: boolean;
-  maxLength?: number;
-  warnMissingEnglish?: boolean;
-}) {
-  const { t } = useTranslation('flows');
-  const th = value?.th ?? '';
-  const en = value?.en ?? '';
-  return (
-    <>
-      <TextField
-        label={labels[0]}
-        value={th}
-        multiline={multiline}
-        maxLength={maxLength}
-        onChange={(next) => onChange({ ...value, th: next })}
-      />
-      <TextField
-        label={labels[1]}
-        value={en}
-        multiline={multiline}
-        maxLength={maxLength}
-        description={warnMissingEnglish && th && !en ? t('settings.missingLanguage') : undefined}
-        onChange={(next) => onChange({ ...value, en: next })}
-      />
-    </>
-  );
-}
-
-/** settings of a version that cannot be edited render as read-only fields, not as fields that ignore typing */
-const ReadOnly = createContext(false);
-
-function NumberField({
-  label,
-  value,
-  onChange,
-  min,
-  max,
-  description,
-}: {
-  label: string;
-  value: number | undefined;
-  onChange: (value: number | undefined) => void;
-  min: number;
-  max: number;
-  description?: string;
-}) {
-  const { t } = useTranslation('flows');
-  const readOnly = useContext(ReadOnly);
-  const [text, setText] = useState(value === undefined ? '' : String(value));
-  const parsed = text.trim() === '' ? undefined : Number(text);
-  const invalid =
-    parsed !== undefined && (!Number.isInteger(parsed) || parsed < min || parsed > max);
-  return (
-    <TextField
-      label={label}
-      value={text}
-      inputMode="numeric"
-      description={description}
-      isReadOnly={readOnly}
-      isInvalid={invalid}
-      errorMessage={invalid ? t('settings.numberRange', { min, max }) : undefined}
-      onChange={(next) => {
-        setText(next);
-        const number = next.trim() === '' ? undefined : Number(next);
-        if (number === undefined || (Number.isInteger(number) && number >= min && number <= max))
-          onChange(number);
-      }}
-    />
-  );
-}
-
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  const id = useId();
-  return (
-    <section className="flow-group" aria-labelledby={id}>
-      <h3 id={id}>{title}</h3>
-      {children}
-    </section>
-  );
-}
-
 function NodeSettings({
   document,
   node,
@@ -344,16 +273,29 @@ function NodeSettings({
   onOpenHours: () => void;
 }) {
   const { t } = useTranslation('flows');
+  const voice = document.family === 'VOICE';
   const variables = document.variables;
   const variableOptions = variables.map((variable) => ({
     id: variable.key,
     label: variable.label ? `${variable.label} (${variable.key})` : variable.key,
   }));
   const queueOptions = (selected: string | undefined) => {
-    const list = (options?.queues ?? []).map((queue) => ({ id: queue.id, label: queue.name }));
-    return selected && !list.some((queue) => queue.id === selected)
-      ? [...list, { id: selected, label: selected.slice(0, 8) }]
-      : list;
+    const queues = options?.queues ?? [];
+    // a call can only wait in a queue that is ready to take calls
+    const list = queues
+      .filter((queue) => !voice || queue.voice)
+      .map((queue) => ({ id: queue.id, label: queue.name }));
+    if (!selected || list.some((queue) => queue.id === selected)) return list;
+    const unusable = queues.find((queue) => queue.id === selected);
+    return [
+      ...list,
+      {
+        id: selected,
+        label: unusable
+          ? t('settings.queueNoVoice', { name: unusable.name })
+          : selected.slice(0, 8),
+      },
+    ];
   };
 
   switch (node.type) {
@@ -392,6 +334,31 @@ function NodeSettings({
         </>
       );
     case 'PLAY':
+      if (node.config.audio) {
+        const config = node.config;
+        return (
+          <>
+            <AudioFields
+              title={t('voice.audio')}
+              value={config.audio}
+              onChange={(audio) => update({ ...node, config: { ...config, audio } })}
+            />
+            <Switch
+              isSelected={config.interruptible ?? false}
+              isDisabled={readOnly}
+              onChange={(interruptible) =>
+                update({
+                  ...node,
+                  config: { audio: config.audio, ...(interruptible ? { interruptible } : {}) },
+                })
+              }
+            >
+              {t('voice.skippable')}
+            </Switch>
+            <p className="flows-muted">{t('voice.skippableHelp')}</p>
+          </>
+        );
+      }
       return (
         <LocalizedFields
           value={node.config.text}
@@ -400,6 +367,18 @@ function NodeSettings({
         />
       );
     case 'END':
+      if (voice)
+        return (
+          <>
+            <AudioFields
+              title={t('voice.goodbye')}
+              value={node.config.audio}
+              optional
+              onChange={(audio) => update({ ...node, config: audio ? { audio } : {} })}
+            />
+            <p className="flows-muted">{t('voice.endNote')}</p>
+          </>
+        );
       return (
         <LocalizedFields
           value={node.config.text}
@@ -409,6 +388,19 @@ function NodeSettings({
         />
       );
     case 'COLLECT':
+      if (node.config.mode === 'MENU' || node.config.mode === 'DIGITS')
+        return (
+          <VoiceCollectSettings
+            key={node.config.mode}
+            node={node}
+            config={node.config}
+            variables={variables}
+            readOnly={readOnly}
+            connected={document.edges.some((edge) => edge.source.nodeId === node.nodeId)}
+            update={update}
+            onCommand={onCommand}
+          />
+        );
       return (
         <CollectSettings
           node={node}
@@ -480,16 +472,20 @@ function NodeSettings({
               ...queueOptions(config.fallbackQueueId),
             ]}
           />
-          <NumberField
-            label={t('settings.priority')}
-            value={
-              config.priority && 'value' in config.priority ? config.priority.value : undefined
-            }
-            min={0}
-            max={100}
-            onChange={(value) => set({ priority: value === undefined ? undefined : { value } })}
-          />
-          <p className="flows-muted">{t('settings.queueNote')}</p>
+          {voice ? (
+            <VoiceWaitingSettings value={config.waiting} onChange={(waiting) => set({ waiting })} />
+          ) : (
+            <NumberField
+              label={t('settings.priority')}
+              value={
+                config.priority && 'value' in config.priority ? config.priority.value : undefined
+              }
+              min={0}
+              max={100}
+              onChange={(value) => set({ priority: value === undefined ? undefined : { value } })}
+            />
+          )}
+          <p className="flows-muted">{t(voice ? 'voice.queueNote' : 'settings.queueNote')}</p>
         </>
       );
     }
@@ -509,7 +505,7 @@ function CollectSettings({
 }) {
   const { t } = useTranslation('flows');
   const config = node.config;
-  // keys on a call: voice flows cannot be opened here yet (the API creates chat flows only)
+  // keys on a call have their own form (voice-settings)
   if (config.mode === 'MENU' || config.mode === 'DIGITS') return null;
   const common = {
     prompt: config.prompt,
@@ -595,6 +591,7 @@ function CollectSettings({
           />
           <div className="flows-grid-2">
             <NumberField
+              isRequired
               label={t('settings.minLength')}
               value={config.minLength}
               min={0}
@@ -602,6 +599,7 @@ function CollectSettings({
               onChange={(minLength) => update({ ...node, config: { ...config, minLength } })}
             />
             <NumberField
+              isRequired
               label={t('settings.maxLength')}
               value={config.maxLength}
               min={1}
@@ -620,6 +618,7 @@ function CollectSettings({
       )}
       <div className="flows-grid-2">
         <NumberField
+          isRequired
           label={t('settings.timeout')}
           description={t('settings.timeoutHelp')}
           value={config.timeoutSec}
@@ -630,6 +629,7 @@ function CollectSettings({
           }
         />
         <NumberField
+          isRequired
           label={t('settings.attempts')}
           description={t('settings.attemptsHelp')}
           value={config.maxAttempts}
@@ -642,12 +642,6 @@ function CollectSettings({
       </div>
     </>
   );
-}
-
-/** a port id not used by another option or a reserved exit */
-function nextPortId(used: readonly string[], base: string) {
-  for (let index = used.length + 1; ; index++)
-    if (!used.includes(`${base}${index}`)) return `${base}${index}`;
 }
 
 function QuickReplyOptions({
@@ -910,6 +904,7 @@ function ConditionSettings({
               options={QUEUE_OPERATORS.map((op) => ({ id: op, label: t(`settings.op_${op}`) }))}
             />
             <NumberField
+              isRequired
               label={t('settings.value')}
               value={config.value}
               min={0}
