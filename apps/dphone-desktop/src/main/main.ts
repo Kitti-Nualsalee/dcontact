@@ -137,14 +137,15 @@ async function start(): Promise<void> {
         clientId: config.oidcClientId,
         // a silent identity provider must not hold the app without a window
         fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }),
-        openExternal: async (url) => {
+        openExternal: async (url, options) => {
           // dev-only: print the sign-in URL so a test browser can open it instead of the system browser
           if (!app.isPackaged && process.env.DPHONE_DEV_PRINT_LOGIN_URL === '1') {
             console.log(`DPHONE_LOGIN_URL ${url}`);
             return;
           }
-          await shell.openExternal(url);
+          await shell.openExternal(url, { activate: options?.background !== true });
         },
+        busy: () => state.call !== 'IDLE',
         store: storage.refreshTokens(),
         callbackPage: (result) => callbackPage(t, storage.appSettings().locale, result),
         onSession: (user) => {
@@ -453,6 +454,7 @@ async function start(): Promise<void> {
     const previous = state;
     state = next;
     onStateChange(next, previous);
+    if (previous.call !== 'IDLE' && next.call === 'IDLE') oidc?.callEnded();
     refreshTray();
   });
 

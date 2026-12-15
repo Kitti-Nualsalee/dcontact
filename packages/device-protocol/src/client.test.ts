@@ -569,6 +569,49 @@ test('the Hub coming back during a call never re-registers under it; it does onc
   }
 });
 
+test('#1187 the Hub closing on an expired sign-in keeps the call while no new token can be had', async () => {
+  const hub = await FakeHub.start();
+  const sip = new FakeSip();
+  let signedIn = true;
+  const device = new DeviceClient({
+    hubUrl: hub.url,
+    accessToken: async () => {
+      if (!signedIn) throw new Error('signed in again after the call');
+      return 'token';
+    },
+    label: 'D-Phone test',
+    appVersion: '0.1.0',
+    sip,
+    microphone: async () => 'READY',
+    openSocket,
+    backoffMs: [20],
+  });
+  try {
+    device.start();
+    const leaseId = randomUUID();
+    await welcomed(hub, leaseId);
+    const request = await hub.waitFor(is('credentials.request'));
+    hub.send({ type: 'credentials', requestId: request.requestId, lease: lease(leaseId) });
+    await until(() => device.snapshot().sip === 'REGISTERED');
+    device.sipRinging();
+    await device.answer();
+    signedIn = false;
+    hub.close(4401);
+    await until(() => hub.connections >= 3);
+    assert.equal(device.snapshot().call, 'ACTIVE');
+    assert.equal(device.snapshot().connection, 'RECONNECTING');
+    assert.equal(sip.calls.filter((call) => call === 'unregister').length, 0);
+    const hellos = () => hub.frames.filter((frame) => frame.type === 'hello').length;
+    const before = hellos();
+    signedIn = true;
+    await until(() => hellos() > before);
+    assert.equal(device.snapshot().call, 'ACTIVE');
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});
+
 test('SIP lost while ringing stops the ringing', async () => {
   const hub = await FakeHub.start();
   const device = client(hub.url);
