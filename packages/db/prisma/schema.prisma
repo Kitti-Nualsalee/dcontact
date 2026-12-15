@@ -5119,6 +5119,8 @@ model Recording {
   telephonyPath  String                 @map("telephony_path")
   channelLayout  RecordingChannelLayout @default(STEREO) @map("channel_layout")
   pauseIntervals Json                   @default("[]") @map("pause_intervals")
+  // RECORDING | PENDING | PAUSED: what FreeSWITCH accepted for the last request; pauseIntervals is what was asked for
+  captureState   String                 @default("RECORDING") @map("capture_state")
   durationSec    Int?                   @map("duration_sec")
   startedAt      DateTime               @map("started_at")
   endedAt        DateTime?              @map("ended_at")

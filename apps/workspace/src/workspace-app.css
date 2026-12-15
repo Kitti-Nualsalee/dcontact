@@ -271,3 +271,41 @@ h1 {
     padding: 18px 12px;
   }
 }
+
+/* AM2.4 pausing the recording of the call in hand */
+.aw-recording {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-2) var(--dc-space-5);
+  padding: var(--dc-space-3) var(--dc-space-5);
+  background: var(--dc-surface-sunken);
+  border-bottom: 1px solid var(--dc-border-subtle);
+  font-size: var(--dc-text-sm);
+}
+
+.aw-recording p {
+  display: flex;
+  flex: 1 1 14rem;
+  align-items: center;
+  gap: var(--dc-space-3);
+  margin: 0;
+}
+
+.aw-recording-dot {
+  flex: none;
+  inline-size: 0.625rem;
+  block-size: 0.625rem;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+
+.aw-recording[data-state='on'] .aw-recording-dot {
+  color: var(--dc-critical-fg);
+  background: currentColor;
+}
+
+.aw-recording[data-state='unpaused'],
+.aw-recording[data-state='unresumed'] {
+  color: var(--dc-critical-fg);
+}

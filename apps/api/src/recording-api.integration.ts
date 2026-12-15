@@ -171,7 +171,9 @@ test('an agent pauses and resumes only its permitted active recording with a rea
     },
   });
 
-  const published: unknown[] = [];
+  const published: { command: { type: string } }[] = [];
+  // telephony: does what the command says and confirms it, or stays silent
+  let telephonyAnswers = true;
   const deletedStorageKeys: string[] = [];
   const verifier = {
     verifyAccessToken: async (token: string) => {
@@ -188,7 +190,18 @@ test('an agent pauses and resumes only its permitted active recording with a rea
       { provide: RECORDING_DATABASE, useValue: application },
       {
         provide: TELEPHONY_COMMAND_PUBLISHER,
-        useValue: { publish: async (command: unknown) => published.push(command) },
+        useValue: {
+          publish: async (input: { command: { type: string } }) => {
+            published.push(input);
+            if (telephonyAnswers)
+              await owner.recording.update({
+                where: { id: recordingId },
+                data: {
+                  captureState: input.command.type === 'recording.pause' ? 'PAUSED' : 'RECORDING',
+                },
+              });
+          },
+        },
       },
       {
         provide: RECORDING_STORAGE,
@@ -247,7 +260,7 @@ test('an agent pauses and resumes only its permitted active recording with a rea
   assert.equal((await control('pause', 'other-agent-token', 'Not my call')).status, 403);
   const paused = await control('pause', 'agent-token', 'Receiving card details');
   assert.equal(paused.status, 201);
-  assert.deepEqual(await paused.json(), { recordingId, status: 'PAUSED' });
+  assert.deepEqual(await paused.json(), { recordingId, status: 'PAUSED', confirmed: true });
   assert.deepEqual(published, [
     {
       tenantId,
@@ -257,14 +270,43 @@ test('an agent pauses and resumes only its permitted active recording with a rea
         telephonyNodeId: 'fs-test',
         type: 'recording.pause',
         recordingPath: `/var/recordings/${tenantId}/${recordingId}.wav`,
+        recordingId,
       },
     },
   ]);
 
   const resumed = await control('resume', 'agent-token', 'Finished receiving details');
   assert.equal(resumed.status, 201);
-  assert.deepEqual(await resumed.json(), { recordingId, status: 'RECORDING' });
+  assert.deepEqual(await resumed.json(), {
+    recordingId,
+    status: 'RECORDING',
+    confirmed: true,
+  });
   assert.equal(published.length, 2);
+
+  // by the call, as the Workspace does; another Agent does not even learn that it is recorded
+  const controlCall = (operation: 'pause' | 'resume', token: string) =>
+    fetch(
+      `http://127.0.0.1:${address.port}/api/v1/recordings/interactions/${interactionId}/${operation}`,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ reason: 'AGENT_SENSITIVE_DATA' }),
+      },
+    );
+  assert.equal((await controlCall('pause', 'other-agent-token')).status, 404);
+  // telephony does not answer: the Agent is told so, and asking again sends the command again
+  telephonyAnswers = false;
+  const unanswered = await (await controlCall('pause', 'agent-token')).json();
+  assert.deepEqual(unanswered, { recordingId, status: 'PAUSED', confirmed: false });
+  telephonyAnswers = true;
+  const again = await (await controlCall('pause', 'agent-token')).json();
+  assert.deepEqual(again, { recordingId, status: 'PAUSED', confirmed: true });
+  assert.equal(published.length, 4);
+  const intervals = (await owner.recording.findUniqueOrThrow({ where: { id: recordingId } }))
+    .pauseIntervals as unknown[];
+  assert.equal(intervals.length, 2, 'asking again is not another pause');
+  assert.equal((await controlCall('resume', 'agent-token')).status, 201);
 
   const playback = await fetch(`${endpoint}/playback`, {
     method: 'POST',
@@ -302,6 +344,8 @@ test('an agent pauses and resumes only its permitted active recording with a rea
     [
       { action: 'PAUSED', reason: 'Receiving card details', actorUserId: agentUserId },
       { action: 'RESUMED', reason: 'Finished receiving details', actorUserId: agentUserId },
+      { action: 'PAUSED', reason: 'AGENT_SENSITIVE_DATA', actorUserId: agentUserId },
+      { action: 'RESUMED', reason: 'AGENT_SENSITIVE_DATA', actorUserId: agentUserId },
       { action: 'PLAYBACK_URL_ISSUED', reason: null, actorUserId: agentUserId },
       { action: 'DOWNLOAD_DENIED', reason: null, actorUserId: agentUserId },
     ],
@@ -346,6 +390,8 @@ test('an agent pauses and resumes only its permitted active recording with a rea
       })
     ).map((event) => event.action),
     [
+      'PAUSED',
+      'RESUMED',
       'PAUSED',
       'RESUMED',
       'PLAYBACK_URL_ISSUED',

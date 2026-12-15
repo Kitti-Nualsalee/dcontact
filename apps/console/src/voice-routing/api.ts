@@ -37,6 +37,8 @@ export interface CatalogItem {
   code?: string | null;
   isActive?: boolean;
   recordingEnabled?: boolean;
+  /** AM2.4: the Agent may pause the recording of a call; absent from an older API */
+  recordingPauseEnabled?: boolean;
   /** absent from an API before AM2.4 */
   transcription?: QueueTranscription;
   policy?: { offerTimeoutSec: number; maxTotalPreanswerSec: number; terminalAction: string } | null;

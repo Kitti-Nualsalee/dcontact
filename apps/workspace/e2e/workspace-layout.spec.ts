@@ -328,6 +328,40 @@ test('a call from a voice flow shows what the caller entered', async ({ page }) 
   await evidence(page, 'workspace-th-call-flow');
 });
 
+test('AM2.4 the Agent pauses the recording, and is told to wait until it is confirmed', async ({
+  page,
+}) => {
+  const answers: ((confirmed: boolean) => void)[] = [];
+  const asked: string[] = [];
+  await page.route('**/api/v1/recordings/interactions/**', async (route) => {
+    asked.push(new URL(route.request().url()).pathname.split('/').at(-1)!);
+    const confirmed = await new Promise<boolean>((resolve) => answers.push(resolve));
+    await route.fulfill({ json: { confirmed } });
+  });
+  await open(page, call({ recording: { paused: false, confirmed: true } }), 'BUSY');
+  const control = current(page).getByRole('region', {
+    name: th('workspace:recordingControl.title'),
+  });
+  const status = control.getByRole('status');
+  await expect(status).toHaveText(th('workspace:recordingControl.on'));
+  await control.getByRole('button', { name: th('workspace:recordingControl.pause') }).click();
+  await expect(status).toHaveText(th('workspace:recordingControl.pausing'));
+  answers[0]!(false);
+  await expect(status).toHaveText(th('workspace:recordingControl.unpaused'));
+  await expectNoSeriousAxe(page);
+  await evidence(page, 'workspace-th-recording-unconfirmed');
+  await control.getByRole('button', { name: th('workspace:recordingControl.retryPause') }).click();
+  await expect.poll(() => answers.length).toBe(2);
+  answers[1]!(true);
+  await expect(status).toHaveText(th('workspace:recordingControl.paused'));
+  await evidence(page, 'workspace-th-recording-paused');
+  await control.getByRole('button', { name: th('workspace:recordingControl.resume') }).click();
+  await expect.poll(() => answers.length).toBe(3);
+  answers[2]!(true);
+  await expect(status).toHaveText(th('workspace:recordingControl.on'));
+  expect(asked).toEqual(['pause', 'pause', 'resume']);
+});
+
 test('WRAPUP → the work panel opens the summary tab itself, and can switch to view events', async ({
   page,
 }) => {

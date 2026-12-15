@@ -56,6 +56,7 @@ interface CatalogRow {
   isActive?: boolean;
   voiceWrapupPolicy?: string;
   recordingEnabled?: boolean;
+  recordingPauseResumeEnabled?: boolean;
   transcriptionMode?: QueueTranscription['mode'];
   transcriptionLanguage?: string;
 }
@@ -229,6 +230,7 @@ function dto(
           isActive: row.isActive,
           voiceWrapupPolicy: row.voiceWrapupPolicy ?? 'LEGACY',
           recordingEnabled: row.recordingEnabled ?? false,
+          recordingPauseEnabled: row.recordingPauseResumeEnabled ?? false,
           transcription: {
             mode: row.transcriptionMode ?? 'OFF',
             language: row.transcriptionLanguage ?? TRANSCRIPTION_LANGUAGES[0],
@@ -325,6 +327,7 @@ export function readCatalog(
                 isActive: true,
                 voiceWrapupPolicy: true,
                 recordingEnabled: true,
+                recordingPauseResumeEnabled: true,
                 transcriptionMode: true,
                 transcriptionLanguage: true,
               },

@@ -336,6 +336,42 @@ test('the Agent snapshot uses the tenant/user from the token and returns the aut
     ((await withFlow.json()) as { interaction: { flowData?: unknown } }).interaction.flowData,
     [{ key: 'memberNo', label: 'Member number', value: '5678' }],
   );
+  // AM2.4 the Agent may pause the recording only where the queue says so
+  const recordingNow = async () => {
+    const reply = await fetch(`http://127.0.0.1:${address.port}/api/v1/workspace/agent/snapshot`, {
+      headers: { authorization: 'Bearer agent-a-token' },
+    });
+    return ((await reply.json()) as { interaction: { recording?: unknown } }).interaction.recording;
+  };
+  const before = await owner.interaction.findUniqueOrThrow({
+    where: { id: interactionAId },
+    select: { state: true, queueId: true },
+  });
+  await owner.interaction.update({ where: { id: interactionAId }, data: { state: 'ACTIVE' } });
+  assert.equal(await recordingNow(), undefined);
+  await owner.queue.update({
+    where: { id: before.queueId! },
+    data: { recordingEnabled: true, recordingPauseResumeEnabled: true },
+  });
+  const recording = await owner.recording.create({
+    data: {
+      tenantId: tenantAId,
+      interactionId: interactionAId,
+      storageKey: 'snapshot.wav',
+      telephonyPath: '/snapshot.wav',
+      startedAt: new Date(),
+    },
+  });
+  assert.deepEqual(await recordingNow(), { paused: false, confirmed: true });
+  await owner.recording.update({
+    where: { id: recording.id },
+    data: { pauseIntervals: [{ startedAt: 'a' }], captureState: 'PENDING' },
+  });
+  assert.deepEqual(await recordingNow(), { paused: true, confirmed: false });
+  await owner.recording.update({ where: { id: recording.id }, data: { captureState: 'PAUSED' } });
+  assert.deepEqual(await recordingNow(), { paused: true, confirmed: true });
+  await owner.recording.delete({ where: { id: recording.id } });
+  await owner.interaction.update({ where: { id: interactionAId }, data: { state: before.state } });
   for (const source of ['AGENT_CALLBACK', 'OUTBOUND_PREVIEW']) {
     await owner.interaction.update({
       where: { id: interactionAId },

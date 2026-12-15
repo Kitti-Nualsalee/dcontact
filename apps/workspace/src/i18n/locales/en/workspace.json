@@ -1182,5 +1182,18 @@
       "brokenIdle": "Something went wrong on this page. Reload Workspace and try again",
       "brokenBusy": "Something went wrong on this page. Reload Workspace once the work in hand is done"
     }
+  },
+  "recordingControl": {
+    "title": "Call recording",
+    "on": "Recording",
+    "paused": "Recording is paused",
+    "pausing": "Pausing. Wait before the customer gives any details.",
+    "resuming": "Resuming the recording",
+    "unpaused": "We could not confirm that the recording is paused. Do not let the customer give card details or codes yet.",
+    "unresumed": "We could not confirm that the recording has resumed.",
+    "pause": "Pause recording",
+    "resume": "Resume recording",
+    "retryPause": "Try to pause again",
+    "retryResume": "Try to resume again"
   }
 }

@@ -31,6 +31,7 @@ import {
 } from './work-customer-panel.js';
 import { CasePanel, useCaseDrafts } from './case-panel.js';
 import { FlowData } from './flow-data.js';
+import { RecordingControl } from './recording-control.js';
 import type { AgentCallback } from './callbacks/callback-api.js';
 import { CallbackList, useCallbackWhen } from './callbacks/callback-list.js';
 import { CallbackSchedulePanel } from './callbacks/callback-schedule-panel.js';
@@ -3378,6 +3379,13 @@ function AgentWorkspace({
             </span>
           ) : null}
         </div>
+      ) : null}
+      {current?.recording && api?.setRecordingPaused ? (
+        <RecordingControl
+          key={current.id}
+          recording={current.recording}
+          onChange={(paused) => api.setRecordingPaused!(current.id, paused)}
+        />
       ) : null}
       <FlowData items={current?.flowData} />
       {current ? (

@@ -5,7 +5,10 @@ import { CatalogApiError, type Capabilities, type CatalogItem } from './api.js';
 import { allPages, type ConfigApi } from './config-api.js';
 
 type Command = NonNullable<Parameters<ConfigApi['queue']>[1]>;
-type Values = Pick<Command, 'distribution' | 'hours' | 'recordingEnabled' | 'transcription'>;
+type Values = Pick<
+  Command,
+  'distribution' | 'hours' | 'recordingEnabled' | 'recordingPauseEnabled' | 'transcription'
+>;
 
 function storedCommand(key: string): string | undefined {
   try {

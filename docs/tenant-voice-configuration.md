@@ -180,4 +180,18 @@ VOICE_SKILL_TEST_CONTAINER=<sandbox-container> VOICE_SKILL_TEST_USER=postgres \
 - auto QM และโหมด `MANUAL` ยังใช้กับคิว managed ไม่ได้
 - ลำดับ deploy: migration → router และ telephony → QM worker → API → Console
   router รุ่นเดิมไม่รับสายของคิวที่เปิดถอดความ ก่อนถอย router จึงต้องปิดถอดความทุกคิว
-- ยังไม่อยู่ในหน้าจอเพราะยังไม่มีผลกับคิว managed: ประกาศแจ้งการบันทึก (รอคลังเสียง AM10), อายุการเก็บ (รอ AM7), Agent ฟังหรือดาวน์โหลดของตัวเอง และปุ่มหยุดบันทึกใน Workspace
+- ยังไม่อยู่ในหน้าจอเพราะยังไม่มีผลกับคิว managed: ประกาศแจ้งการบันทึก (รอคลังเสียง AM10), อายุการเก็บ (รอ AM7) และ Agent ฟังหรือดาวน์โหลดของตัวเอง
+
+### Agent หยุดบันทึกชั่วคราว
+
+Admin เปิด "ให้ Agent หยุดบันทึกชั่วคราวได้" (`recordingPauseEnabled` ใน PATCH คิว) แล้ว Workspace แสดงปุ่มระหว่างสายที่คุยอยู่
+
+1. Workspace เรียก `POST /api/v1/recordings/interactions/:interactionId/pause` หรือ `/resume`
+2. API จดช่วงที่ขอลง `pause_intervals`, ตั้ง `recordings.capture_state='PENDING'` และส่งคำสั่งพร้อม `recordingId` ไปที่ Telephony
+3. Telephony อ่านสถานะที่ต้องการจากฐาน สั่ง FreeSWITCH (`uuid_record pause|resume`) และเขียน `capture_state` เมื่อได้ `+OK` เท่านั้น
+4. API รอคำยืนยันสูงสุด 5 วินาที แล้วตอบ `confirmed` ถ้าเป็น `false` หน้าจอบอก Agent ว่าอย่าเพิ่งให้ลูกค้าบอกข้อมูล และกดซ้ำได้
+
+- ช่วงที่หยุดไม่อยู่ในไฟล์เสียง ไฟล์จึงสั้นกว่าเวลาคุย ทดสอบกับ FreeSWITCH 1.11.3 แล้ว
+- ไม่ต้องเปิด `recordingAgentSelfAccess` อีกต่อไป สิทธิ์ฟังเสียงตัวเองกับสิทธิ์หยุดบันทึกแยกกัน มีผลกับคิว legacy ด้วย
+- ถ้า Telephony ยังเป็นรุ่นเดิม คำสั่งทำงานแต่ไม่มีคำยืนยัน Agent จึงเห็นว่า "ยังยืนยันไม่ได้" ให้ deploy Telephony ก่อน API
+- ปุ่มยังไม่มีในแอป D-Phone มือถือ และระบบไม่บันทึกต่อให้เองถ้า Agent ลืมกด

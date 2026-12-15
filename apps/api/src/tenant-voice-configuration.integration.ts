@@ -21,6 +21,7 @@ interface Payload {
   name: string;
   isActive: boolean;
   recordingEnabled: boolean;
+  recordingPauseEnabled: boolean;
   transcription: { mode: string; language: string; ready?: boolean };
   field?: string;
   nextCursor: string;
@@ -1040,6 +1041,9 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
         { ...envelope((await read()).configRevision), ...body },
         token,
       );
+    assert.equal((await change({ recordingPauseEnabled: 'yes' })).status, 400);
+    assert.equal((await change({ recordingPauseEnabled: true })).status, 200);
+    assert.equal((await read()).recordingPauseEnabled, true);
     const automatic = { mode: 'AUTOMATIC', language: 'en-US' };
     const off = { mode: 'OFF', language: 'th-TH' };
     const ready = async () =>

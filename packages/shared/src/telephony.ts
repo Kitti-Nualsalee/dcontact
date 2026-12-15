@@ -40,6 +40,8 @@ export interface TelephonyCollectCommand extends TelephonyCallCommandBase {
 export interface TelephonyRecordingControlCommand extends TelephonyCallCommandBase {
   type: 'recording.pause' | 'recording.resume';
   recordingPath: string;
+  /** AM2.4: telephony confirms on this recording; absent from an API before it */
+  recordingId?: string;
 }
 
 export interface TelephonyRecordingAnnouncementCommand extends TelephonyCallCommandBase {

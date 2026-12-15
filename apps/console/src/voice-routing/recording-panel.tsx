@@ -14,6 +14,8 @@ const LANGUAGES = ['th-TH', 'en-US'];
 
 interface Values {
   recordingEnabled: boolean;
+  /** absent from an older API; kept while recording is off, so it is back when recording is */
+  pause: boolean | undefined;
   /** absent from an API before AM2.4 */
   transcription: QueueTranscription | undefined;
 }
@@ -28,6 +30,7 @@ const valueOf = (draft: Values): Values => ({
 });
 const same = (left: Values, right: Values) =>
   left.recordingEnabled === right.recordingEnabled &&
+  left.pause === right.pause &&
   left.transcription?.mode === right.transcription?.mode &&
   left.transcription?.language === right.transcription?.language;
 
@@ -37,9 +40,11 @@ export function RecordingPanel(panel: QueuePanelProps) {
   const headingId = useId();
   const recordHint = useId();
   const transcribeHint = useId();
+  const pauseHint = useId();
   const { queue } = panel;
   const values: Values = {
     recordingEnabled: queue.recordingEnabled ?? false,
+    pause: queue.recordingPauseEnabled,
     transcription: queue.transcription,
   };
   const [draft, setDraft] = useState(values);
@@ -56,6 +61,7 @@ export function RecordingPanel(panel: QueuePanelProps) {
       setKept(false);
       setDraft({
         recordingEnabled: result.recordingEnabled ?? false,
+        pause: result.recordingPauseEnabled,
         transcription: result.transcription,
       });
       panel.onSaved(result, from);
@@ -75,7 +81,12 @@ export function RecordingPanel(panel: QueuePanelProps) {
     } else setKept(true);
     // runs when other values arrive, with the draft of that moment
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [values.recordingEnabled, values.transcription?.mode, values.transcription?.language]);
+  }, [
+    values.recordingEnabled,
+    values.pause,
+    values.transcription?.mode,
+    values.transcription?.language,
+  ]);
 
   const change = (next: Partial<Values>) => {
     setDraft((current) => ({ ...current, ...next }));
@@ -106,6 +117,7 @@ export function RecordingPanel(panel: QueuePanelProps) {
       ...(effective.recordingEnabled !== values.recordingEnabled
         ? { recordingEnabled: effective.recordingEnabled }
         : {}),
+      ...(effective.pause !== values.pause ? { recordingPauseEnabled: effective.pause } : {}),
       ...(next && changed ? { transcription: next } : {}),
     });
   }
@@ -156,6 +168,23 @@ export function RecordingPanel(panel: QueuePanelProps) {
             </Switch>
             <p id={recordHint} className="vr-hint">
               {t('recording.record.hint')}
+            </p>
+          </div>
+        )}
+        {draft.pause === undefined ? null : readOnly ? (
+          reading(t('recording.pause.label'), onOff(draft.pause))
+        ) : (
+          <div className="vr-switch">
+            <Switch
+              isSelected={draft.pause}
+              onChange={(pause) => change({ pause })}
+              isDisabled={locked || !draft.recordingEnabled}
+              aria-describedby={pauseHint}
+            >
+              {t('recording.pause.label')}
+            </Switch>
+            <p id={pauseHint} className="vr-hint">
+              {t('recording.pause.hint')}
             </p>
           </div>
         )}
