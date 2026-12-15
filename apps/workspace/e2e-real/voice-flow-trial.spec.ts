@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +20,7 @@ import {
  * member number → queue) and binds it to a managed number; the sim carrier's customer phone 0810000004 then calls:
  *   silent = presses nothing, the flow asks twice, says goodbye and hangs up
  *   number = presses 1 and a member number, waits in the queue and hangs up
- *   agent  = presses 0 and agent1000 answers on the trial's D-Phone (VOICE_FLOW_TRIAL_STEPS without it needs no Agent)
+ *   agent  = presses 1 and a member number and agent1000 answers on the trial's D-Phone (VOICE_FLOW_TRIAL_STEPS without it needs no Agent)
  * Run with scripts/solo-voice-flow-trial.sh, not in CI. The number is bound back afterwards; the flow and the prompts
  * stay in the tenant ("Trial voice flow <stamp>", "Trial …").
  */
@@ -71,7 +72,8 @@ test('voice flow: prompts, menu, digits and queue on real calls', async ({
   browser,
   page: agent,
 }) => {
-  test.setTimeout(480_000);
+  test.setTimeout(420_000);
+  agent.setDefaultTimeout(20_000);
   mkdirSync(shots, { recursive: true });
   const stamp = Date.now().toString(36);
   const note = (key: string, value: unknown) =>
@@ -195,6 +197,56 @@ test('voice flow: prompts, menu, digits and queue on real calls', async ({
     });
   };
 
+  // the Agent of the trial needs the skill of the queue: added for the call, put back afterwards
+  type Skills = { configRevision: number; items: { skillId: string; level: number }[] };
+  const agentSkills = async (items: Skills['items']) => {
+    const { items: roster } = (await call(
+      'GET',
+      '/api/v1/tenant-voice/people/roster?limit=100',
+    )) as { items: { id: string; displayName: string }[] };
+    const path = `/api/v1/tenant-voice/people/users/${roster.find((user) => user.displayName === 'Agent 1000')!.id}/skills`;
+    const current = (await call('GET', path)) as Skills;
+    // skills of legacy queues are listed too, but this API neither takes nor removes them
+    const { items: editable } = (await call('GET', '/api/v1/tenant-voice/skills?limit=100')) as {
+      items: { id: string; legacy: boolean }[];
+    };
+    const kept = current.items.filter((item) =>
+      editable.some(({ id, legacy }) => !legacy && id === item.skillId),
+    );
+    await call('PUT', path, {
+      commandId: randomUUID(),
+      expectedRevision: current.configRevision,
+      reasonCode: 'ADMIN_CONFIGURATION',
+      reason: 'Solo voice flow trial',
+      items,
+    });
+    return kept.map(({ skillId, level }) => ({ skillId, level }));
+  };
+  // refused with CONFIG_BUSY while the router holds its lock or the Agent still has work
+  const lendSkills = async (items: Skills['items']) => {
+    let before: Skills['items'] = [];
+    await expect(async () => {
+      before = await agentSkills(items);
+    }).toPass({ timeout: 60_000, intervals: [2_000] });
+    return before;
+  };
+  let restoreSkills: Skills['items'] | undefined;
+  let wrapped = false;
+  const wrapUp = async (text: string) => {
+    await agent
+      .getByRole('tab', { name: th('workspace:layout.inspector.tabs.wrapup'), exact: true })
+      .click({ timeout: 4_000 })
+      .catch(() => undefined);
+    const assisted = agent.getByRole('button', { name: th('workspace:wrapup.assisted') });
+    await assisted.waitFor({ timeout: 6_000 });
+    await assisted.click();
+    await agent.getByRole('textbox', { name: th('workspace:wrapup.note') }).fill(text);
+    await agent.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+    await expect(agent.getByRole('heading', { name: th('workspace:wrapup.saved') })).toBeVisible();
+    // the API refuses a change of the Agent's skills while they still have work
+    await agent.waitForTimeout(2_000);
+  };
+
   const seen = new Set<string>();
   /** the run of this call, once `done` holds */
   const run = async (done: (run: Run) => boolean, timeout: number) => {
@@ -202,10 +254,10 @@ test('voice flow: prompts, menu, digits and queue on real calls', async ({
     await expect
       .poll(
         async () => {
-          const { runs } = (await call('GET', `/api/v1/flows/${flow.id}/runs?days=1`)) as {
-            runs: Run[];
+          const { items } = (await call('GET', `/api/v1/flows/${flow.id}/runs?days=1`)) as {
+            items: Run[];
           };
-          found = runs.find((candidate) => !seen.has(candidate.id));
+          found = items.find((candidate) => !seen.has(candidate.id));
           return Boolean(found && done(found));
         },
         { timeout, intervals: [500] },
@@ -229,6 +281,16 @@ test('voice flow: prompts, menu, digits and queue on real calls', async ({
   };
 
   try {
+    if (steps.includes('restore')) {
+      const lent = (
+        (await call('GET', `/api/v1/tenant-voice/queues/${queue!.id}/required-skills`)) as {
+          items: { skillId: string }[];
+        }
+      ).items.map((item) => item.skillId);
+      const before = await lendSkills([]);
+      restoreSkills = before.filter((item) => !lent.includes(item.skillId));
+      return;
+    }
     await bind(flow.id);
     await admin.goto(`${consoleOrigin}/?tenant=demo&view=flows&flow=${flow.id}`);
     await admin.waitForTimeout(3_000);
@@ -271,19 +333,56 @@ test('voice flow: prompts, menu, digits and queue on real calls', async ({
         th('dphone:embedAuth.signIn'),
       );
       expect(await agentReady(agent), 'a D-Phone of agent1000 is online').toBe(true);
+      // work a failed run left behind
+      const left = await wrapUp('Voice flow trial: left by a failed run').then(
+        () => true,
+        () => false,
+      );
+      // finishing old work leaves the Agent Offline: sign in again through the gate
+      if (left) {
+        await agent.reload();
+        expect(await agentReady(agent), 'the Agent is ready again').toBe(true);
+      }
+      const required = (await call(
+        'GET',
+        `/api/v1/tenant-voice/queues/${queue!.id}/required-skills`,
+      )) as { items: { skillId: string; level?: number; minLevel?: number }[] };
+      note('requiredSkills', required.items);
+      restoreSkills = await lendSkills(
+        required.items.map((item) => ({
+          skillId: item.skillId,
+          level: item.level ?? item.minLevel ?? 1,
+        })),
+      );
+      note('agentSkillsBefore', restoreSkills);
+      const direct = steps.includes('direct');
+      if (direct) await bind(null);
       phone('dial', DID);
-      await run(at('menu'), 30_000);
-      await keys('0');
+      if (!direct) {
+        await run(at('menu'), 30_000);
+        await keys('1');
+        await run(at('number'), 15_000);
+        await keys('5678#');
+      }
       const popup = agent.getByRole('region', { name: th('workspace:incomingPopup.region') });
       await expect(popup).toBeVisible({ timeout: 40_000 });
       await agent.screenshot({ path: resolve(shots, '02-agent-ringing.png') });
+      // the popup ignores a click right after it appears
+      await agent.waitForTimeout(1_500);
       await popup
         .getByRole('button', { name: th('dphone:accept') })
         .first()
         .click();
+      await agent.waitForTimeout(4_000);
+      await agent.screenshot({ path: resolve(shots, '03-agent-active.png') });
+      await agent
+        .getByRole('tab', { name: th('workspace:layout.inspector.tabs.readiness'), exact: true })
+        .click();
       const hangup = agent.getByRole('button', { name: th('dphone:hangup') }).first();
-      await expect(hangup).toBeVisible({ timeout: 20_000 });
+      // there before the answer too, but only works during the call
+      await expect(hangup).toBeEnabled({ timeout: 20_000 });
       await agent.waitForTimeout(8_000);
+      note('agentSeesMemberNo', await agent.getByText('5678').first().isVisible());
       await agent.screenshot({ path: resolve(shots, '03-agent-active.png') });
       const { id } = await run(ended, 10_000);
       expect((await detail('agent', id)).outcome).toBe('QUEUED');
@@ -291,13 +390,30 @@ test('voice flow: prompts, menu, digits and queue on real calls', async ({
       await agent.waitForTimeout(3_000);
       heard('agent');
       await agent.screenshot({ path: resolve(shots, '04-agent-wrapup.png') });
+      await wrapUp('Voice flow trial');
+      wrapped = true;
     }
 
     await admin.reload();
     await admin.waitForTimeout(3_000);
     await admin.screenshot({ path: resolve(shots, '05-designer-after.png') });
+  } catch (error) {
+    // the clean-up below may fail too and would hide this one
+    console.log(`[trial] failed: ${String(error).slice(0, 600)}`);
+    throw error;
   } finally {
     phone('hangup');
-    await bind(number!.flowId);
+    if (restoreSkills && steps.includes('agent') && !wrapped) {
+      await agent.waitForTimeout(3_000);
+      await wrapUp('Voice flow trial: failed').catch(() => undefined);
+    }
+    // a long run outlives the Admin's token: the page gets a new one
+    await admin.reload();
+    await admin.waitForTimeout(4_000);
+    await bind(null);
+    if (restoreSkills) {
+      const lent = restoreSkills;
+      await lendSkills(lent);
+    }
   }
 });
