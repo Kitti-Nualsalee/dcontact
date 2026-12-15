@@ -73,6 +73,8 @@ export class ManagedVoiceRuntime {
   private readonly flow = new ManagedVoiceFlow();
   /** Work on one call whose actions must reach the line in the order their transactions committed. */
   private readonly lines = new Map<string, Promise<unknown>>();
+  /** Calls in a queue whose waiting sound could not be started; `tick` starts it again. */
+  private readonly silent = new Map<string, ManagedVoiceFlowCall>();
 
   async heartbeat(tenantId: string, telephonyNodeId: string, ttlMs = 15000): Promise<void> {
     if (!this.directPort.readback) throw new Error('MANAGED_VOICE_READBACK_NOT_WIRED');
@@ -105,6 +107,8 @@ export class ManagedVoiceRuntime {
         event.telephonyNodeId,
       );
       if (!call && event.type === 'call.created') call = await this.createCall(transaction, event);
+      // stored by an earlier try whose answer was lost: the line may not have been answered yet
+      else if (call && event.type === 'call.created') this.resume(call);
       if (!call) return { result: null, actions: [] };
       const now = await this.now(transaction);
       if (event.type === 'call.created') {
@@ -162,9 +166,8 @@ export class ManagedVoiceRuntime {
   }
 
   /**
-   * #1248: after a restart of the telephony node. Ends the flow calls whose caller left meanwhile, and starts the
-   * waiting sound of the others again, because the end of the last one may have been missed. Calls that cannot
-   * be checked now are returned, to be tried again.
+   * #1248: after a restart of the telephony node. Ends the flow calls whose caller left meanwhile and resumes the
+   * others. Calls that cannot be checked now are returned, to be tried again.
    */
   async recoverFlowCalls(calls: readonly ManagedVoiceFlowCall[]): Promise<ManagedVoiceFlowCall[]> {
     const port = this.flowPort;
@@ -177,20 +180,30 @@ export class ManagedVoiceRuntime {
             await this.record({ ...call, type: 'call.hangup' });
             return;
           }
-          const actions = await this.flowTurn(call, async (_transaction, current) => {
-            if (current.flowPhase === 'QUEUED')
-              this.act(current, {
-                type: 'wait',
-                clips: readQueueAudio(current.queueAudio).waiting,
-              });
-          });
-          await this.perform(call, actions);
+          await this.resumeLine(call);
         });
       } catch {
         failed.push(call);
       }
     }
     return failed;
+  }
+
+  private async resumeLine(line: ManagedVoiceFlowCall) {
+    await this.perform(
+      line,
+      await this.flowTurn(line, async (_transaction, call) => this.resume(call)),
+    );
+  }
+
+  /**
+   * Repeats what may have been lost on the line: the waiting sound of a call in a queue, or the answer of a call
+   * in its flow. A prompt that was lost or ended unseen is left to the time limit of the flow's current step.
+   */
+  private resume(call: ManagedCall) {
+    if (call.flowPhase === 'FLOW') this.act(call, { type: 'answer' });
+    else if (call.flowPhase === 'QUEUED' && (call.state === 'QUEUED' || call.state === 'ASSIGNED'))
+      this.act(call, { type: 'wait', clips: readQueueAudio(call.queueAudio).waiting });
   }
 
   private inOrder<Result>(
@@ -287,8 +300,13 @@ export class ManagedVoiceRuntime {
             // a line that cannot be answered is ended instead of ringing until the flow's limit
             result = await port.answer(call).catch(() => 'GONE' as const);
           else if (action.type === 'prepare') port.prepare(call.tenantId, action.clips);
-          else if (action.type === 'wait') result = await port.wait(call, action.clips);
-          else if (action.type === 'play') {
+          else if (action.type === 'wait') {
+            result = await port.wait(call, action.clips).catch((error: unknown) => {
+              // nothing else would start it again, and the wait can be an hour
+              this.silent.set(call.callUuid, call);
+              throw error;
+            });
+          } else if (action.type === 'play') {
             result = await port.play(call, action).catch(() => 'UNPLAYABLE' as const);
             if (result === 'UNPLAYABLE') unplayable = action.token;
           }
@@ -300,6 +318,9 @@ export class ManagedVoiceRuntime {
             return;
           }
         }
+        if (unplayable === FAREWELL_TOKEN)
+          // the line stays open for the length of the message: let it ring instead of going silent
+          await port.wait(call, []);
         if (unplayable === undefined || unplayable === FAREWELL_TOKEN) return;
         const token = unplayable;
         actions = await this.flowTurn(call, (transaction, current, now) =>
@@ -328,7 +349,12 @@ export class ManagedVoiceRuntime {
         due: this.flowPort ? await this.flow.due(transaction, tenantId, telephonyNodeId) : [],
       };
     });
+    const silent = [...this.silent.values()].filter(
+      (call) => call.tenantId === tenantId && call.telephonyNodeId === telephonyNodeId,
+    );
+    for (const call of silent) this.silent.delete(call.callUuid);
     await Promise.allSettled([
+      ...silent.map((call) => this.inOrder(call, () => this.resumeLine(call))),
       ...work.acted.map((call) => {
         const line = { tenantId, telephonyNodeId, callUuid: call.callUuid };
         return this.inOrder(line, () => this.perform(line, call.actions!));
@@ -488,11 +514,18 @@ export class ManagedVoiceRuntime {
       AND EXISTS(SELECT 1 FROM tenant_voice_provisioning_policies policy CROSS JOIN LATERAL jsonb_array_elements(policy.destination_pool) item
         WHERE policy.tenant_id=q.tenant_id AND item->>'destinationId'=d.id::text AND item->>'telephonyNodeId'=${event.telephonyNodeId})`;
     if (!route) return null;
-    const bound =
-      this.flowPort && route.flowId
-        ? await this.flow.bound(transaction, event.tenantId, route.flowId)
-        : null;
-    if (bound) return this.createFlowCall(transaction, event, route.destinationId, bound);
+    let flowFailed = false;
+    if (this.flowPort && route.flowId) {
+      // whatever breaks while the flow starts, the caller still gets the queue of the number
+      await transaction.$executeRaw`SAVEPOINT voice_flow_start`;
+      try {
+        const bound = await this.flow.bound(transaction, event.tenantId, route.flowId);
+        if (bound) return await this.createFlowCall(transaction, event, route.destinationId, bound);
+      } catch {
+        await transaction.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_start`;
+        flowFailed = true;
+      }
+    }
     const interaction = await transaction.interaction.create({
       data: {
         tenantId: event.tenantId,
@@ -506,6 +539,7 @@ export class ManagedVoiceRuntime {
           telephonyNodeId: event.telephonyNodeId,
           caller: event.caller ?? '',
           destination: event.destination,
+          ...(flowFailed ? { flow: { flowId: route.flowId, failed: 'START_FAILED' } } : {}),
         },
       },
     });

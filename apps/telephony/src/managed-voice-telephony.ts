@@ -584,11 +584,6 @@ export class ManagedVoiceTelephony {
   }
 
   start() {
-    void this.restoreCalls()
-      .then((restored) => {
-        if (restored) this.log(`managed calls restored after start: ${restored}`);
-      })
-      .catch((error: unknown) => this.log('managed call restore failed', error));
     const every = (index: number, work: () => Promise<void>) => {
       const timer = setInterval(() => {
         if (this.busy[index]) return;
@@ -601,6 +596,14 @@ export class ManagedVoiceTelephony {
       }, 1_000);
       timer.unref();
       this.timers.push(timer);
+    };
+    let restored = false;
+    const restore = async () => {
+      if (restored) return;
+      // tried again every second until it works: without it the keys of calls from before a restart are lost
+      const count = await this.restoreCalls();
+      restored = true;
+      if (count) this.log(`managed calls restored after start: ${count}`);
     };
     every(0, () => this.readiness());
     every(1, () =>
@@ -615,6 +618,10 @@ export class ManagedVoiceTelephony {
       }),
     );
     every(2, () => this.dispatch());
+    every(3, restore);
+    this.tasks[3] = restore().catch((error: unknown) =>
+      this.log('managed call restore failed', error),
+    );
   }
 
   /** Stops the timers, waits for pending work, then withdraws readiness of every tenant at once (without waiting for the TTL) */

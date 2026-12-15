@@ -235,7 +235,8 @@ export class ManagedVoiceFlow {
     if (run)
       await tx.$executeRaw`
         UPDATE flow_runs SET status='FAILED',outcome='FAILED',wake_at=NULL,ended_at=${now},updated_at=${now},
-          state=jsonb_set(jsonb_set(jsonb_set(state,'{status}','"FAILED"'),'{vars}','{}'::jsonb),'{outcome}',
+          state=jsonb_set(jsonb_set(jsonb_set(jsonb_set(state,'{status}','"FAILED"'),'{vars}','{}'::jsonb),
+            '{wait}','null'::jsonb),'{outcome}',
             jsonb_build_object('kind','FAILED','nodeId',state->'nodeId','reason','FLOWS_OFF'))
         WHERE tenant_id=${tenantId}::uuid AND id=${run.id}::uuid`;
     return routed;

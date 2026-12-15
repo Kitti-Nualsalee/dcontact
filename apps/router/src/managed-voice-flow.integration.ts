@@ -226,6 +226,7 @@ async function fixture(
 
   const line: Line[] = [];
   const missing = new Set<string>();
+  const broken = { wait: false };
   let present = true;
   const flowPort: ManagedVoiceFlowPort = {
     answer: async () => {
@@ -238,6 +239,7 @@ async function fixture(
       return wanted.every((id) => missing.has(id)) ? 'UNPLAYABLE' : 'PLAYING';
     },
     wait: async (_call, wanted) => {
+      if (broken.wait) throw new Error('ESL timeout');
       line.push({ do: 'wait', clips: wanted });
       return present ? 'PLAYING' : 'GONE';
     },
@@ -282,6 +284,7 @@ async function fixture(
     clips,
     line,
     missing,
+    broken,
     commands,
     runtime,
     runtimeWith,
@@ -570,4 +573,65 @@ test('the wait of a call is fixed except at the hand-over', async (t) => {
       .$executeRaw`UPDATE voice_managed_calls SET preanswer_deadline=preanswer_deadline+interval '1 minute' WHERE tenant_id=${f.tenantId}::uuid`,
     /MANAGED_RUNTIME_IMMUTABLE/,
   );
+});
+
+test('a waiting sound that could not start is started again by the node', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  f.broken.wait = true;
+  await f.press('1');
+  await f.runtime.tick(f.tenantId, NODE);
+  assert.equal(f.line.filter((item) => item.do === 'wait').length, 0);
+  f.broken.wait = false;
+  await f.runtime.tick(f.tenantId, NODE);
+  await f.runtime.tick(f.tenantId, NODE);
+  assert.deepEqual(
+    f.line.filter((item) => item.do === 'wait'),
+    [{ do: 'wait', clips: [f.clips.hold] }],
+    'once',
+  );
+});
+
+test('a call created twice, or found in its flow after a restart, is answered again', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.created();
+  await f.runtimeWith(true).recoverFlowCalls([f.call]);
+  assert.equal(f.line.filter((item) => item.do === 'answer').length, 3);
+  assert.equal((await f.state()).managed.phase, 'FLOW');
+});
+
+test('a flow that cannot even start leaves the call to the queue of the number', async (t) => {
+  const f = await fixture(t);
+  await f.owner.$executeRaw`UPDATE flow_versions SET compiled='{"family":"VOICE"}'::jsonb
+    WHERE tenant_id=${f.tenantId}::uuid`;
+  await f.created();
+  const now = await f.state();
+  assert.equal(now.interaction.queueId, f.entryQueueId);
+  assert.equal(now.managed.phase, null);
+  assert.equal(now.run, null);
+  assert.equal(
+    (now.interaction.metadata as { flow: { failed: string } }).flow.failed,
+    'START_FAILED',
+  );
+});
+
+test('a closing message that cannot be played rings until the line ends', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.press('1');
+  f.missing.add(f.clips.nobody!);
+  await f.expire();
+  await f.runtime.tick(f.tenantId, NODE);
+  assert.deepEqual(f.line.at(-1), { do: 'wait', clips: [] });
+});
+
+test('switching flows off clears the keys of a number the caller was entering', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  for (const key of ['3', '4', '7']) await f.press(key);
+  await f.runtimeWith(false).tick(f.tenantId, NODE);
+  const state = (await f.state()).run?.state as { wait: unknown; vars: object };
+  assert.equal(state.wait, null);
+  assert.deepEqual(state.vars, {});
 });
