@@ -290,6 +290,14 @@ service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` �
 - ปิดได้โดยเอา `journey` ออกจาก `COMPOSE_PROFILES` และตั้ง `INTERACTION_OUTCOME_EVENTS=off` แล้วรัน `app` outcome ที่ค้างใน outbox จะถูกส่งเมื่อเปิดกลับ
 - ถ้าเปิด `INTERACTION_OUTCOME_EVENTS` โดยไม่เปิด profile `journey` outcome จะถูกส่งเข้า topic โดยไม่มีผู้รับ และ worker ที่เปิดทีหลังจะไม่เห็น event ก่อนหน้า (consumer group ใหม่เริ่มที่ offset ล่าสุด)
 
+## ผลการติดต่อของ tenant (AM3 #1236)
+
+เปิดด้วย `DISPOSITIONS=on` ใน `solo.env` แล้วรัน `app` ไม่ต้อง build ใหม่ (image ต้องมี commit `f8b0bde1` ขึ้นไป) มีเพียง API ที่อ่านค่านี้ ถ้าเปิด profile `journey` ด้วย Journey ต้องเป็น image เดียวกับ API เพราะ event ของผลจะมี `dispositionCode`
+
+- tenant ที่มีอยู่ได้ผลตั้งต้นสองตัวกับชุด Default จาก migration Admin จัดการต่อที่ Console **การกระจายงาน → ผลการติดต่อ**
+- ทดลองทั้งเส้น: `apps/workspace/e2e-real/disposition-trial.spec.ts` (ต้องมี D-Phone ของ agent1000 ออนไลน์ ดู `dphone-sign-in.mjs`) ชุดนี้คืนค่าคิวเอง และเหลือผล `TRIAL_REFUND` ที่ปิดใช้ไว้
+- ปิดได้ด้วย `DISPOSITIONS=off` แล้วรัน `app` Agent กลับไปเห็นสองปุ่มเดิม ประวัติยังแสดงชื่อผลที่บันทึกไว้
+
 ## WFM (#1073, #1202, #1222)
 
 หน้า WFM ทั้งหมดให้บริการจาก API ส่วน service `wfm` ใน `infra/solo/app/docker-compose.yml` (หลัง compose profile `wfm`) คำนวณ adherence, กระดานสด และสถิติราย 15 นาทีที่ใช้พยากรณ์ worker อยู่ใน image `services` เดียวกับ API จึงไม่ต้อง build แยก

@@ -12,6 +12,7 @@ export default defineConfig({
     'line-trial.spec.ts',
     'flow-trial.spec.ts',
     'voice-flow-trial.spec.ts',
+    'disposition-trial.spec.ts',
   ],
   outputDir: 'test-results-real',
   fullyParallel: false,

@@ -13,6 +13,7 @@ import {
   ManagedVoiceFlow,
   readQueueAudio,
   VOICE_FLOW_MAX_SEC,
+  VOICE_FLOW_ORPHAN_SEC,
   VOICE_FLOW_REOFFER_SEC,
   WAITING_TOKEN,
   type BoundVoiceFlow,
@@ -90,6 +91,8 @@ export class ManagedVoiceRuntime {
     private readonly dispatchDatabase: PrismaClient,
     /** #1248: the line as voice flows use it; absent = numbers bound to a flow go straight to their queue */
     private readonly flowPort?: ManagedVoiceFlowPort,
+    /** A flow broke and its caller was sent to the queue of the number; never given what the caller entered. */
+    private readonly onFlowError: (message: string, error: unknown) => void = () => undefined,
   ) {}
 
   private readonly flow = new ManagedVoiceFlow();
@@ -268,8 +271,40 @@ export class ManagedVoiceRuntime {
     event: Parameters<ManagedVoiceFlow['deliver']>[4],
   ) {
     if (call.flowPhase !== 'FLOW') return;
-    const outcome = await this.flow.deliver(transaction, tenantId, call.interactionId, now, event);
-    if (outcome) await this.settle(transaction, tenantId, call, outcome, now);
+    await transaction.$executeRaw`SAVEPOINT voice_flow_step`;
+    try {
+      const outcome = await this.flow.deliver(
+        transaction,
+        tenantId,
+        call.interactionId,
+        now,
+        event,
+      );
+      if (outcome) await this.settle(transaction, tenantId, call, outcome, now);
+    } catch (error) {
+      // the same step would break again every second while the caller hears nothing
+      await transaction.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_step`;
+      this.onFlowError(`voice flow step failed (interaction ${call.interactionId})`, error);
+      const routed = await this.flow.release(
+        transaction,
+        tenantId,
+        call.interactionId,
+        now,
+        'STEP_FAILED',
+      );
+      Object.assign(
+        call,
+        await this.findCall(transaction, tenantId, call.callUuid, call.telephonyNodeId),
+      );
+      call.actions = routed ? [{ type: 'wait', clips: [] }] : [];
+      await this.settle(
+        transaction,
+        tenantId,
+        call,
+        { kind: routed ? 'QUEUED' : 'FAILED', actions: [] },
+        now,
+      );
+    }
   }
 
   /** Follows up on what the flow decided: offers the call it handed over, or ends the one it finished. */
@@ -363,7 +398,10 @@ export class ManagedVoiceRuntime {
       const calls = await transaction.$queryRaw<ManagedCall[]>`SELECT ${CALL_COLUMNS}
         FROM voice_managed_calls c JOIN interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id
         LEFT JOIN queues q ON q.tenant_id=i.tenant_id AND q.id=i.queue_id
-        WHERE c.tenant_id=${tenantId}::uuid AND c.telephony_node_id=${telephonyNodeId} AND i.state IN ('QUEUED','ASSIGNED')
+        WHERE c.tenant_id=${tenantId}::uuid AND i.state IN ('QUEUED','ASSIGNED')
+          AND (c.telephony_node_id=${telephonyNodeId}
+            -- the node of the call never came back: what its caller entered must not stay readable
+            OR (c.flow_phase='FLOW' AND c.preanswer_deadline<clock_timestamp()-${VOICE_FLOW_ORPHAN_SEC}*interval '1 second'))
         ORDER BY coalesce(q.priority,0) DESC,c.first_queue_entered_at,i.id FOR UPDATE OF i,c SKIP LOCKED`;
       for (const call of calls)
         await this.advance(transaction, tenantId, call, await this.now(transaction));
@@ -544,8 +582,9 @@ export class ManagedVoiceRuntime {
       try {
         const bound = await this.flow.bound(transaction, event.tenantId, route.flowId);
         if (bound) return await this.createFlowCall(transaction, event, route.destinationId, bound);
-      } catch {
+      } catch (error) {
         await transaction.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_start`;
+        this.onFlowError(`voice flow ${route.flowId} could not start`, error);
         flowFailed = true;
       }
     }
@@ -672,7 +711,7 @@ export class ManagedVoiceRuntime {
     if (call.flowPhase === 'FLOW') {
       if (this.flowPort) return;
       // flows were switched off while this call was in one
-      if (!(await this.flow.release(transaction, tenantId, call.interactionId, now)))
+      if (!(await this.flow.release(transaction, tenantId, call.interactionId, now, 'FLOWS_OFF')))
         return this.terminal(transaction, tenantId, call, 'FLOW_FAILED', now);
       Object.assign(
         call,

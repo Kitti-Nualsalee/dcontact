@@ -81,13 +81,18 @@ async function usage(tx: Tx, tenantId: string) {
   return used;
 }
 
-/** Whether a call that is still in a flow runs a version that plays the file. */
+/** Whether a call still in a flow runs a version that plays the file, or a call in a queue may still play it. */
 async function playingNow(tx: Tx, tenantId: string, assetId: string): Promise<boolean> {
   const rows = await tx.$queryRaw<unknown[]>(Prisma.sql`
     SELECT 1 FROM flow_runs r
     JOIN flow_versions v ON v.tenant_id = r.tenant_id AND v.id = r.flow_version_id
     WHERE r.tenant_id = ${tenantId}::uuid AND r.ended_at IS NULL
       AND v.compiled -> 'references' -> 'promptAssetIds' ? ${assetId}
+    UNION ALL
+    SELECT 1 FROM voice_managed_calls c
+    JOIN interactions i ON i.tenant_id = c.tenant_id AND i.id = c.interaction_id
+    WHERE c.tenant_id = ${tenantId}::uuid AND c.flow_phase = 'QUEUED' AND i.state IN ('QUEUED', 'ASSIGNED')
+      AND (c.queue_audio -> 'waiting' ? ${assetId} OR c.queue_audio -> 'timeout' ? ${assetId})
     LIMIT 1`);
   return rows.length > 0;
 }

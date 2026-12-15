@@ -89,6 +89,21 @@ async function harness(
       return stored
         ? route.fulfill({ json: { state: 'SUCCEEDED', result: stored } })
         : route.fulfill({ status: 404, json: { code: 'RESOURCE_NOT_FOUND' } });
+    // what the panel under a queue reads: any other shape breaks the whole page once it arrives
+    if (path.endsWith('/required-skills'))
+      return route.fulfill({ json: { configRevision: 1, items: [] } });
+    if (path.endsWith('/runtime'))
+      return route.fulfill({ status: 503, json: { code: 'CAPABILITY_NOT_READY' } });
+    if (path === 'eligibility')
+      return route.fulfill({
+        json: {
+          queueId: id,
+          configRevision: 1,
+          evaluatedAt: '2026-10-22T00:00:00Z',
+          candidates: [],
+          warnings: [],
+        },
+      });
     const kind = path.split('/')[0];
     if (route.request().method() === 'POST') {
       const body = route.request().postDataJSON();
@@ -145,6 +160,10 @@ for (const kind of ['queues', 'skills'])
         exact: true,
       }),
     ).toBeVisible();
+    if (kind === 'queues')
+      await expect(
+        page.getByRole('region', { name: th('voiceRouting:config.eligibility'), exact: true }),
+      ).toBeVisible();
     expect(forbidden).toEqual([]);
     await page.screenshot({ path: `/tmp/dcontact-b1-${kind}-th.png`, fullPage: true });
   });
