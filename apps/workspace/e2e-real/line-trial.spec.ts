@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { th } from '../e2e/catalog';
+import { outcome } from './wrapup-outcome';
 import { escapeRegExp } from '../e2e/locale-match';
 
 /**
@@ -334,7 +335,7 @@ test('LINE chat: Console setup → auto reply → Agent answers by push → stic
   await agent.getByRole('button', { name: th('workspace:chat.end') }).click();
   await agent.getByRole('button', { name: th('workspace:chat.closed.goWrapup') }).click();
   const wrapup = agent.getByRole('article', { name: th('workspace:chat.wrapup.title') });
-  await wrapup.getByRole('button', { name: th('workspace:wrapup.assisted') }).click();
+  await outcome(wrapup, 'assisted').click();
   await wrapup.getByLabel(th('workspace:wrapup.note')).fill(`Parcel tracked ${stamp}`);
   await wrapup.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
   await expect(agent.getByText(th('workspace:chat.capacity', { count: 0, max: 3 }))).toBeVisible({
@@ -357,7 +358,7 @@ test('LINE chat: Console setup → auto reply → Agent answers by push → stic
   await agent.getByRole('button', { name: th('workspace:chat.end') }).click();
   await agent.getByRole('button', { name: th('workspace:chat.closed.goWrapup') }).click();
   const again = agent.getByRole('article', { name: th('workspace:chat.wrapup.title') });
-  await again.getByRole('button', { name: th('workspace:wrapup.followUp') }).click();
+  await outcome(again, 'followUp').click();
   await again.getByLabel(th('workspace:wrapup.note')).fill(`Second question ${stamp}`);
   await again.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
   await expect(agent.getByText(th('workspace:chat.capacity', { count: 0, max: 3 }))).toBeVisible({
