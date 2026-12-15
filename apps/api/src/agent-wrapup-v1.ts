@@ -1,5 +1,5 @@
 import { recordPostWrapupState } from './agent-not-ready.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -12,11 +12,16 @@ import {
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import { syncAgentWebchatState } from '@d-contact/router';
 import { findActiveAgent } from './active-agent.js';
+import { describeBackgroundError } from './background-loop.js';
 import { recordDispositionOutcome } from './interaction-outcome-outbox.js';
-import { dispositionChoices } from './dispositions.js';
+import { dispositionChoices, wrapupClosesAt } from './dispositions.js';
 
 type Actor = { tenantId: string; userId: string };
 const action = 'AGENT_WRAPUP_V1_SUBMIT';
+/** AM2.2: how far an Agent's page may be ahead of the limit, and how long the server waits for it after */
+const EARLY_MS = 2_000;
+const GRACE_SEC = 10;
+const CLOSE_PER_TENANT = 100;
 
 function uuid(value: unknown, field: string): string {
   if (
@@ -35,7 +40,7 @@ function inputFrom(body: unknown) {
   const input = body as Record<string, unknown>;
   if (
     Object.keys(input).some(
-      (key) => !['disposition', 'dispositionId', 'note', 'commandId'].includes(key),
+      (key) => !['disposition', 'dispositionId', 'note', 'commandId', 'timedOut'].includes(key),
     )
   ) {
     throw new BadRequestException({ code: 'VALIDATION_FAILED' });
@@ -63,13 +68,18 @@ function inputFrom(body: unknown) {
     throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'note' });
   }
   const note = input.note.replace(/\r\n/g, '\n').trim();
-  if ([...note].length < 1 || [...note].length > 2000) {
+  // AM2.2: the time limit of the queue passed; what the Agent had so far is saved, also without a note
+  if (input.timedOut !== undefined && input.timedOut !== true)
+    throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'timedOut' });
+  const timedOut = input.timedOut === true;
+  if ([...note].length < (timedOut ? 0 : 1) || [...note].length > 2000) {
     throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'note' });
   }
   return {
     disposition: (input.disposition ?? null) as 'CUSTOMER_ASSISTED' | 'FOLLOW_UP_REQUIRED' | null,
     dispositionId,
     note,
+    timedOut,
     commandId: uuid(input.commandId, 'commandId'),
   };
 }
@@ -127,10 +137,21 @@ async function committedResult(
         ? { th: result.dispositionNameTh, en: result.dispositionNameEn }
         : null,
     note: result.note,
+    // AM2.2: closed by the time limit of the queue; absent from every other result
+    ...(result.autoClosed ? { autoClosed: true as const } : {}),
     recordedAt: result.recordedAt.toISOString(),
     recordedAtSource: 'SERVER_COMMIT' as const,
     legacy: false as const,
   };
+}
+
+export interface WrapupOptions {
+  emitOutcome?: boolean;
+  /**
+   * #AM3: the event also names the tenant disposition (`DISPOSITIONS=on`). Off, it carries the kind
+   * only, so an outcome consumer built before AM3 never sees the new field.
+   */
+  dispositionCodes?: boolean;
 }
 
 export async function saveAgentWrapup(
@@ -139,14 +160,7 @@ export async function saveAgentWrapup(
   resourceId: string,
   body: unknown,
   /** #1067: write the `interaction.outcome_recorded` outbox row with the result (deployment flag) */
-  options: {
-    emitOutcome?: boolean;
-    /**
-     * #AM3: the event also names the tenant disposition (`DISPOSITIONS=on`). Off, it carries the kind
-     * only, so an outcome consumer built before AM3 never sees the new field.
-     */
-    dispositionCodes?: boolean;
-  } = {},
+  options: WrapupOptions = {},
 ) {
   const interactionId = uuid(resourceId, 'interactionId');
   const input = inputFrom(body);
@@ -161,6 +175,7 @@ export async function saveAgentWrapup(
         input.note,
         // #AM3: appended only when present, so a legacy body keeps its digest
         ...(input.dispositionId || input.disposition === null ? [input.dispositionId] : []),
+        ...(input.timedOut ? ['timedOut'] : []),
       ]),
       'utf8',
     )
@@ -203,61 +218,14 @@ export async function saveAgentWrapup(
       interaction.queueId,
       input,
     );
-    await transaction.interactionWrapupResult.create({
-      data: {
-        tenantId: actor.tenantId,
-        ownerAgentId: actor.userId,
-        interactionId,
-        policyVersion: 1,
-        disposition: chosen.kind,
-        note: input.note,
-        commandId: input.commandId,
-        ...(chosen.snapshot
-          ? {
-              dispositionId: chosen.snapshot.id,
-              dispositionCode: chosen.snapshot.code,
-              dispositionNameTh: chosen.snapshot.name.th,
-              dispositionNameEn: chosen.snapshot.name.en,
-            }
-          : {}),
-      },
-    });
-    await transaction.interaction.update({
-      where: { id: interactionId },
-      data: { state: 'COMPLETED', wrapUpCode: chosen.kind },
-    });
-    await transaction.interactionEvent.create({
-      data: {
-        tenantId: actor.tenantId,
-        interactionId,
-        type: 'interaction.wrapup_completed',
-        payload: {
-          disposition: chosen.kind,
-          ...(chosen.snapshot ? { dispositionCode: chosen.snapshot.code } : {}),
-          commandId: input.commandId,
-        },
-      },
-    });
-    // #1044 an Agent may still hold other chats: the state follows what is left in hand, and the
-    // after-work state applies once the last chat is done
-    if (interaction.channel === 'WEBCHAT' || interaction.channel === 'LINE')
-      await syncAgentWebchatState(transaction, actor.tenantId, actor.userId, {
-        workCompleted: true,
-      });
-    else await recordPostWrapupState(transaction, actor.tenantId, actor.userId);
-    const result = await committedResult(transaction, actor, interactionId);
-    if (options.emitOutcome)
-      await recordDispositionOutcome(transaction, {
-        tenantId: actor.tenantId,
-        interactionId,
-        contactId: interaction.contactId,
-        disposition: chosen.kind,
-        ...(chosen.snapshot && options.dispositionCodes
-          ? { dispositionCode: chosen.snapshot.code }
-          : {}),
-        commandId: input.commandId,
-        recordedAt: new Date(result.recordedAt),
-      });
+    if (input.timedOut) await requireLimitPassed(transaction, actor.tenantId, interaction);
+    const result = await commitWrapup(
+      transaction,
+      actor,
+      interaction,
+      { ...input, chosen, autoClosed: input.timedOut },
+      options,
+    );
     const {
       note: omittedNote,
       legacy: omittedLegacy,
@@ -283,6 +251,161 @@ export async function saveAgentWrapup(
   });
 }
 
+type WrapupWork = Awaited<ReturnType<typeof authorize>>;
+
+/** Records the result of work in WRAPUP and frees the Agent. The caller holds the user and interaction locks. */
+async function commitWrapup(
+  transaction: Prisma.TransactionClient,
+  actor: Actor,
+  interaction: WrapupWork,
+  work: {
+    chosen: Awaited<ReturnType<typeof resolveDisposition>>;
+    note: string;
+    commandId: string;
+    autoClosed: boolean;
+  },
+  options: WrapupOptions,
+) {
+  const interactionId = interaction.id;
+  await transaction.interactionWrapupResult.create({
+    data: {
+      tenantId: actor.tenantId,
+      ownerAgentId: actor.userId,
+      interactionId,
+      autoClosed: work.autoClosed,
+      policyVersion: 1,
+      disposition: work.chosen.kind,
+      note: work.note,
+      commandId: work.commandId,
+      ...(work.chosen.snapshot
+        ? {
+            dispositionId: work.chosen.snapshot.id,
+            dispositionCode: work.chosen.snapshot.code,
+            dispositionNameTh: work.chosen.snapshot.name.th,
+            dispositionNameEn: work.chosen.snapshot.name.en,
+          }
+        : {}),
+    },
+  });
+  await transaction.interaction.update({
+    where: { id: interactionId },
+    data: { state: 'COMPLETED', wrapUpCode: work.chosen.kind },
+  });
+  await transaction.interactionEvent.create({
+    data: {
+      tenantId: actor.tenantId,
+      interactionId,
+      type: 'interaction.wrapup_completed',
+      payload: {
+        disposition: work.chosen.kind,
+        ...(work.chosen.snapshot ? { dispositionCode: work.chosen.snapshot.code } : {}),
+        commandId: work.commandId,
+        ...(work.autoClosed ? { autoClosed: true } : {}),
+      },
+    },
+  });
+  // #1044 an Agent may still hold other chats: the state follows what is left in hand, and the
+  // after-work state applies once the last chat is done
+  if (interaction.channel === 'WEBCHAT' || interaction.channel === 'LINE')
+    await syncAgentWebchatState(transaction, actor.tenantId, actor.userId, {
+      workCompleted: true,
+    });
+  else await recordPostWrapupState(transaction, actor.tenantId, actor.userId);
+  const result = await committedResult(transaction, actor, interactionId);
+  if (options.emitOutcome)
+    await recordDispositionOutcome(transaction, {
+      tenantId: actor.tenantId,
+      interactionId,
+      contactId: interaction.contactId,
+      disposition: work.chosen.kind,
+      ...(work.chosen.snapshot && options.dispositionCodes
+        ? { dispositionCode: work.chosen.snapshot.code }
+        : {}),
+      commandId: work.commandId,
+      recordedAt: new Date(result.recordedAt),
+    });
+  return result;
+}
+
+/** An Agent's page may say the limit passed only when it did, give or take the trip to the server. */
+async function requireLimitPassed(
+  transaction: Prisma.TransactionClient,
+  tenantId: string,
+  interaction: WrapupWork,
+) {
+  const closesAt = await wrapupClosesAt(transaction, tenantId, interaction);
+  if (!closesAt || Date.now() < closesAt.getTime() - EARLY_MS)
+    throw new ConflictException({ code: 'WRAPUP_LIMIT_NOT_REACHED' });
+}
+
+/**
+ * AM2.2: closes one call whose Agent did not record it in time, with the default disposition of its queue.
+ * The Agent's own page saves what was typed when the time is up, so this waits a little longer than the limit
+ * and only meets work whose page is closed or offline. Returns whether a call was closed.
+ */
+export async function closeOverdueWrapup(
+  database: PrismaClient,
+  tenantId: string,
+  options: WrapupOptions = {},
+): Promise<boolean> {
+  return withTenantDatabaseTransaction(database, tenantId, async (transaction) => {
+    const [due] = await transaction.$queryRaw<{ id: string; agentId: string }[]>(Prisma.sql`
+      SELECT i.id, i.agent_id AS "agentId" FROM interactions i
+      JOIN queue_disposition_settings s ON s.tenant_id = i.tenant_id AND s.queue_id = i.queue_id
+      JOIN users u ON u.tenant_id = i.tenant_id AND u.id = i.agent_id AND u.is_active
+      WHERE i.tenant_id = ${tenantId}::uuid AND i.state = 'WRAPUP' AND i.channel = 'VOICE'
+        AND i.voice_wrapup_policy = 'VOICE_NOTE_V1' AND s.wrapup_limit_sec IS NOT NULL
+        AND i.ended_at >= s.updated_at
+        AND i.ended_at < now() - (s.wrapup_limit_sec + ${GRACE_SEC}::int) * interval '1 second'
+      ORDER BY i.ended_at, i.id LIMIT 1`);
+    if (!due) return false;
+    const actor = { tenantId, userId: due.agentId };
+    // the same order as an Agent's save, which may be running now
+    await transaction.$queryRaw(
+      Prisma.sql`SELECT id FROM users WHERE tenant_id = ${tenantId}::uuid AND id = ${due.agentId}::uuid FOR NO KEY UPDATE`,
+    );
+    await transaction.$queryRaw(
+      Prisma.sql`SELECT id FROM interactions WHERE tenant_id = ${tenantId}::uuid AND id = ${due.id}::uuid FOR UPDATE`,
+    );
+    const interaction = await authorize(transaction, actor, due.id);
+    if (interaction.state !== 'WRAPUP') return true;
+    const { defaultDispositionId } = await dispositionChoices(
+      transaction,
+      tenantId,
+      interaction.queueId,
+    );
+    const chosen = await resolveDisposition(transaction, tenantId, interaction.queueId, {
+      disposition: null,
+      dispositionId: defaultDispositionId,
+    });
+    await commitWrapup(
+      transaction,
+      actor,
+      interaction,
+      { chosen, note: '', commandId: randomUUID(), autoClosed: true },
+      options,
+    );
+    return true;
+  });
+}
+
+/** One round over every tenant; one that fails does not hold up the others. */
+export async function closeOverdueWrapups(
+  database: PrismaClient,
+  options: WrapupOptions = {},
+  log: (entry: Record<string, unknown>) => void = (entry) => console.error(JSON.stringify(entry)),
+): Promise<void> {
+  const tenants = await database.tenant.findMany({ select: { id: true }, orderBy: { id: 'asc' } });
+  for (const { id } of tenants) {
+    try {
+      for (let closed = 0; closed < CLOSE_PER_TENANT; closed += 1)
+        if (!(await closeOverdueWrapup(database, id, options))) break;
+    } catch (error) {
+      log({ event: 'wrapup.auto_close_failed', tenantId: id, ...describeBackgroundError(error) });
+    }
+  }
+}
+
 /**
  * #AM3: turns the body into the outcome kind and, unless the body is the legacy one, the tenant
  * disposition it stands for. A disposition must be enabled and offered by the set the work's queue uses.
@@ -291,7 +414,7 @@ async function resolveDisposition(
   transaction: Prisma.TransactionClient,
   tenantId: string,
   queueId: string | null,
-  input: ReturnType<typeof inputFrom>,
+  input: Pick<ReturnType<typeof inputFrom>, 'disposition' | 'dispositionId'>,
 ) {
   // the legacy body writes nothing new for a tenant that has never had its dispositions seeded
   const choices = await dispositionChoices(transaction, tenantId, queueId, !input.disposition);

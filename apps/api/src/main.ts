@@ -72,6 +72,7 @@ import {
 } from '@d-contact/workspace-session';
 import { createWorkspaceSessionHandler } from './workspace-session-api.js';
 import { WorkSessionLeases } from './work-session.js';
+import { closeOverdueWrapups } from './agent-wrapup-v1.js';
 import { startBackgroundLoop } from './background-loop.js';
 import { startC360SegmentWorker } from './customer-360-segment-worker.js';
 import {
@@ -780,6 +781,16 @@ const dispositionsEnabled = resolveDispositions(process.env);
 console.log(
   JSON.stringify({ event: 'wfm_rta.readiness', status: wfmRtaEnabled ? 'ENABLED' : 'DISABLED' }),
 );
+if (dispositionsEnabled)
+  startBackgroundLoop({
+    name: 'wrapup.auto_close',
+    intervalMs: 5_000,
+    work: () =>
+      closeOverdueWrapups(prisma, {
+        emitOutcome: resolveInteractionOutcomeEvents(process.env),
+        dispositionCodes: dispositionsEnabled,
+      }),
+  });
 const wfmPlanningGroups = new WfmPlanningGroups(prisma);
 const wfmRta = new WfmRta(prisma);
 // #1222 W4: forecasts and staffing (the service process rolls `wfm_interval_stats` up; the API reads and plans)

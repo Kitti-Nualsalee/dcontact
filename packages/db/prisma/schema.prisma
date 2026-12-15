@@ -4700,6 +4700,8 @@ model InteractionWrapupResult {
   dispositionCode   String?     @map("disposition_code")
   dispositionNameTh String?     @map("disposition_name_th")
   dispositionNameEn String?     @map("disposition_name_en")
+  /// the time limit of the queue closed the work (AM2.2)
+  autoClosed        Boolean     @default(false) @map("auto_closed")
   interaction   Interaction @relation(fields: [tenantId, interactionId, ownerAgentId], references: [tenantId, id, agentId], onDelete: NoAction, onUpdate: NoAction, map: "interaction_wrapup_results_owner_fkey")
 
   @@index([tenantId, ownerAgentId, recordedAt(sort: Desc), interactionId(sort: Desc)], map: "interaction_wrapup_results_owner_recorded_idx")
@@ -8603,6 +8605,9 @@ model QueueDispositionSettings {
   setId                String?  @map("set_id") @db.Uuid
   required             Boolean  @default(true)
   defaultDispositionId String?  @map("default_disposition_id") @db.Uuid
+  /// the time an Agent has to record a call before it is closed; null = no limit (AM2.2)
+  wrapupLimitSec       Int?     @map("wrapup_limit_sec")
+  noteTemplate         String?  @map("note_template")
   updatedAt            DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
 
   @@index([tenantId, setId], map: "queue_disposition_settings_set_idx")
