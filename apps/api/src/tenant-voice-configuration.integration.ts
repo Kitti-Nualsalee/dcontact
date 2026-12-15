@@ -436,8 +436,40 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
     assert.equal(await codeOf(await patch(defaults)), 'REVISION_CONFLICT');
     // a Console from before AM2.6 does not send the skill fields: what is stored stays
     const { skillRelaxAfterSec: _after, skillRelaxBy: _by, ...older } = distribution;
+    // a wait that the stored relaxation would never reach
+    assert.equal(await codeOf(await patch({ ...older, maxWaitSec: 20 }, 2)), 'VALIDATION_FAILED');
     assert.equal((await patch({ ...older, priority: 4 }, 2)).status, 200);
     assert.deepEqual((await read()).distribution, { ...distribution, priority: 4 });
+    // an Agent two levels short gets its calls, but only after the wait
+    const required = async (minLevel: number, revision: number) => {
+      const saved = await request(`/queues/${own.id}/required-skills`, 'PUT', {
+        ...envelope(revision),
+        items: [{ skillId: skill.id, minLevel }],
+      });
+      assert.equal(saved.status, 200, await saved.clone().text());
+      const { candidates } = await (await request(`/eligibility?queueId=${own.id}`)).json();
+      return (
+        candidates as { userId: string; eligible: boolean; eligibleAfterSec?: number }[]
+      ).find((item) => item.userId === agent)!;
+    };
+    const { level } = await owner.agentSkill.findFirstOrThrow({
+      where: { tenantId, userId: agent, skillId: skill.id },
+    });
+    await owner.agentSkill.updateMany({
+      where: { tenantId, userId: agent, skillId: skill.id },
+      data: { level: 2 },
+    });
+    const later = await required(4, 3);
+    assert.equal(later.eligible, false);
+    assert.equal(later.eligibleAfterSec, 25);
+    assert.equal((await required(5, 4)).eligibleAfterSec, undefined);
+    assert.equal((await required(2, 5)).eligible, true);
+    // the next parts of this test expect the Agent as it was
+    await request(`/queues/${own.id}/required-skills`, 'PUT', { ...envelope(6), items: [] });
+    await owner.agentSkill.updateMany({
+      where: { tenantId, userId: agent, skillId: skill.id },
+      data: { level },
+    });
     const audits = await owner.$queryRaw<{ keys: string[] }[]>`
       SELECT changed_keys AS keys FROM voice_config_audit WHERE tenant_id=${tenantId}::uuid
         AND resource_id=${own.id}::uuid AND action='QUEUE_UPDATE' AND outcome='SUCCEEDED'`;

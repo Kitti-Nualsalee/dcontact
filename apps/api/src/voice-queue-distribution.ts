@@ -138,11 +138,17 @@ export async function writePolicy(
   tenantId: string,
   queueId: string,
   distribution: QueueDistribution,
+  invalid: (field: string) => never,
 ): Promise<void> {
-  await tx.$executeRaw`UPDATE voice_managed_queue_policies SET offer_timeout_sec=${distribution.offerTimeoutSec},
+  const [row] = await tx.$queryRaw<
+    { unreachable: boolean }[]
+  >`UPDATE voice_managed_queue_policies SET offer_timeout_sec=${distribution.offerTimeoutSec},
     no_answer_rest_sec=${distribution.noAnswerRestSec},max_total_preanswer_sec=${distribution.maxWaitSec},
     terminal_action=${distribution.limitAction},overflow_queue_id=${distribution.overflowQueueId}::uuid,
     skill_relax_after_sec=COALESCE(${distribution.skillRelaxAfterSec ?? null}::int,skill_relax_after_sec),
     skill_relax_by=COALESCE(${distribution.skillRelaxBy ?? null}::int,skill_relax_by)
-    WHERE tenant_id=${tenantId}::uuid AND queue_id=${queueId}::uuid`;
+    WHERE tenant_id=${tenantId}::uuid AND queue_id=${queueId}::uuid
+    RETURNING skill_relax_after_sec>=max_total_preanswer_sec AS unreachable`;
+  // the stored relaxation of a client that did not send it: a shorter wait would switch it off without a word
+  if (row?.unreachable) invalid('maxWaitSec');
 }

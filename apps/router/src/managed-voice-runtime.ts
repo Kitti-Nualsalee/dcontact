@@ -757,9 +757,13 @@ export class ManagedVoiceRuntime {
     const relaxed =
       distribution.skillRelaxAfterSec > 0 &&
       now.getTime() - call.firstQueueEnteredAt.getTime() >= distribution.skillRelaxAfterSec * 1000;
+    const missesSkill = (lowerBy: number) =>
+      Prisma.sql`EXISTS(SELECT 1 FROM queue_skills qs LEFT JOIN agent_skills a ON a.tenant_id=qs.tenant_id AND a.skill_id=qs.skill_id AND a.user_id=u.id
+        WHERE qs.tenant_id=u.tenant_id AND qs.queue_id=q.id AND (a.user_id IS NULL OR a.level<GREATEST(1,qs.min_level-${lowerBy}::int)))`;
+    const lowerLevel = relaxed ? missesSkill(0) : Prisma.sql`false`;
     const [agent] = await transaction.$queryRaw<
-      { id: string; extension: string }[]
-    >`SELECT u.id,u.extension FROM users u
+      { id: string; extension: string; lowerLevel: boolean }[]
+    >`SELECT u.id,u.extension,${lowerLevel} AS "lowerLevel" FROM users u
       JOIN queues q ON q.tenant_id=u.tenant_id AND q.id=${call.queueId}::uuid AND q.team_id=u.team_id
       JOIN LATERAL(SELECT state FROM agent_state_logs s WHERE s.tenant_id=u.tenant_id AND s.user_id=u.id ORDER BY started_at DESC,id DESC LIMIT 1) latest ON true
       WHERE u.tenant_id=${tenantId}::uuid AND u.role='AGENT' AND u.is_active AND u.extension IS NOT NULL AND latest.state='AVAILABLE'
@@ -773,9 +777,9 @@ export class ManagedVoiceRuntime {
         AND (${call.flowPhase === null} OR o.expires_at>clock_timestamp()-${VOICE_FLOW_REOFFER_SEC}*interval '1 second'))
       AND NOT EXISTS(SELECT 1 FROM voice_managed_offers missed WHERE missed.tenant_id=u.tenant_id AND missed.agent_id=u.id AND missed.outcome='TIMED_OUT'
         AND missed.expires_at>clock_timestamp()-${distribution.noAnswerRestSec}*interval '1 second')
-      AND NOT EXISTS(SELECT 1 FROM queue_skills qs LEFT JOIN agent_skills a ON a.tenant_id=qs.tenant_id AND a.skill_id=qs.skill_id AND a.user_id=u.id
-        WHERE qs.tenant_id=u.tenant_id AND qs.queue_id=q.id AND (a.user_id IS NULL OR a.level<GREATEST(1,qs.min_level-${relaxed ? distribution.skillRelaxBy : 0}::int)))
-      ORDER BY ${AGENT_ORDER[distribution.routingStrategy]},u.id FOR UPDATE OF u SKIP LOCKED LIMIT 1`;
+      AND NOT ${missesSkill(relaxed ? distribution.skillRelaxBy : 0)}
+      -- an Agent with every required level still comes first
+      ORDER BY ${relaxed ? Prisma.sql`${lowerLevel},` : Prisma.empty}${AGENT_ORDER[distribution.routingStrategy]},u.id FOR UPDATE OF u SKIP LOCKED LIMIT 1`;
     if (!agent) return;
     const assignedAt = await this.now(transaction);
     if (assignedAt >= call.preanswerDeadline)
@@ -808,7 +812,7 @@ export class ManagedVoiceRuntime {
       agentId: agent.id,
       offerId: offer.id,
       expiresAt: offer.expiresAt.toISOString(),
-      ...(relaxed ? { skillsRelaxedBy: distribution.skillRelaxBy } : {}),
+      ...(agent.lowerLevel ? { skillsRelaxedBy: distribution.skillRelaxBy } : {}),
     });
     await this.intent(transaction, tenantId, call, offer, 'offer.create');
   }
