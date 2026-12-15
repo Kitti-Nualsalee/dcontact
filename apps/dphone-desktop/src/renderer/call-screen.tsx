@@ -109,6 +109,7 @@ export function CallScreen(props: {
   call: 'RINGING' | 'ACTIVE';
   muted: boolean;
   peer: CallPeer | undefined;
+  signInEnded: boolean;
   settings: AppSettings;
 }) {
   const { t } = useTranslation();
@@ -163,6 +164,11 @@ export function CallScreen(props: {
       </div>
 
       <div className="dpd-call-notes">
+        {props.signInEnded ? (
+          <p className="dpd-muted-note" role="status">
+            {t('call.signInEnded')}
+          </p>
+        ) : null}
         {call === 'ACTIVE' && props.muted ? (
           <p className="dpd-muted-note" role="status">
             {t('call.mutedNote')}

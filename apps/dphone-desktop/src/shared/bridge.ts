@@ -14,6 +14,8 @@ export interface SessionUser {
   username: string;
   /** holds the agent realm role (display only): a Phone-line-only user has no customer work */
   agent: boolean;
+  /** the sign-in ended during a call; the app deals with it once the call is over */
+  signInEnded?: boolean;
 }
 
 export type Theme = 'dark' | 'light';

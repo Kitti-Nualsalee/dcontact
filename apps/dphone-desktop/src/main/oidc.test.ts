@@ -297,6 +297,7 @@ test('an invalid_grant on refresh signs out and clears the stored token', async 
 async function lostSession(
   options: {
     busy?: () => boolean;
+    onLostDuringCall?: () => void;
     open?: (issuer: Awaited<ReturnType<typeof fakeIssuer>>, href: string) => Promise<void>;
     refreshToken?: string;
   } = {},
@@ -323,6 +324,7 @@ async function lostSession(
     callbackPage: (result) => result,
     onSession: (user) => sessions.push(user),
     busy: options.busy,
+    onLostDuringCall: options.onLostDuringCall,
     now: () => clock.now,
     setTimer: () => ({ cancel: () => undefined }),
   });
@@ -350,7 +352,11 @@ test('#1187 a refused refresh token is replaced from the browser session without
 
 test('#1187 during a call the session is not replaced and nobody is signed out until the call ends', async () => {
   let busy = true;
-  const { issuer, sessions, opened, clock, session } = await lostSession({ busy: () => busy });
+  let told = 0;
+  const { issuer, sessions, opened, clock, session } = await lostSession({
+    busy: () => busy,
+    onLostDuringCall: () => (told += 1),
+  });
   try {
     await session.accessToken({ force: true });
     clock.now += 600_000;
@@ -362,9 +368,12 @@ test('#1187 during a call the session is not replaced and nobody is signed out u
     assert.deepEqual(opened, []);
     assert.deepEqual(sessions, []);
     assert.equal(session.user()?.username, 'agent1');
+    assert.equal(told, 1);
+    assert.equal(session.signInEnded(), true);
     busy = false;
     session.callEnded();
     await settled();
+    assert.equal(session.signInEnded(), false);
     assert.equal(opened.length, 1);
     assert.ok(await session.accessToken());
   } finally {

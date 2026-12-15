@@ -116,9 +116,11 @@ async function start(): Promise<void> {
   const sessionUser = (): SessionUser | null => {
     const user = oidc?.user();
     if (!user) return null;
-    return serverAgent?.username === user.username && !serverAgent.agent
-      ? { ...user, agent: false }
-      : user;
+    return {
+      ...user,
+      ...(serverAgent?.username === user.username && !serverAgent.agent ? { agent: false } : {}),
+      ...(oidc?.signInEnded() ? { signInEnded: true } : {}),
+    };
   };
   const checkAgent = async () => {
     const user = oidc?.user();
@@ -153,6 +155,7 @@ async function start(): Promise<void> {
           refreshTray();
           if (user) void checkAgent();
         },
+        onLostDuringCall: () => send(IPC.session, sessionUser()),
         onAccessToken: (accessToken) => send(IPC.token, accessToken),
       })
     : undefined;

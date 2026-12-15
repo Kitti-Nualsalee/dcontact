@@ -35,6 +35,8 @@ export interface OidcOptions {
   callbackPage(result: 'success' | 'error' | 'silent'): string;
   onSession?(user: SessionUser | undefined): void;
   onAccessToken?(accessToken: string): void;
+  /** the session was lost during a call: tell the user, who stays signed in until the call is over */
+  onLostDuringCall?(): void;
   /** a call is up: a lost session waits for `callEnded()` */
   busy?(): boolean;
   now?: () => number;
@@ -170,13 +172,22 @@ export class OidcSession {
     this.options.onSession?.(this.user());
   }
 
+  /** Keycloak ended the session and the app has not signed in again yet */
+  signInEnded(): boolean {
+    return this.lost !== undefined;
+  }
+
   /** a call ended: deal with a session that was lost during it */
   callEnded(): void {
     this.settleLost();
   }
 
   private settleLost(): void {
-    if (!this.lost || this.recovering || this.options.busy?.()) return;
+    if (!this.lost || this.recovering) return;
+    if (this.options.busy?.()) {
+      this.options.onLostDuringCall?.();
+      return;
+    }
     if (this.lost.recoverable) void this.recover();
     else this.clearSession();
   }

@@ -69,7 +69,8 @@
     "keypad": "Keypad",
     "audio": "Audio",
     "tones": "Digits sent",
-    "dtmfFailed": "The digit was not sent. Press it again."
+    "dtmfFailed": "The digit was not sent. Press it again.",
+    "signInEnded": "Your sign-in ended. The call goes on: use the buttons here. After the call D-Phone signs you in again"
   },
   "hotkeys": {
     "label": "System-wide shortcuts",
