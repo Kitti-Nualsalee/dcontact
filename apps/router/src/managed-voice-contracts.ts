@@ -15,6 +15,8 @@ export interface ManagedVoiceDirectCommand {
   agentExtension?: string;
   expiresAt?: string;
   reason?: string;
+  /** #1248 call.hangup of a flow call: not before this time, so the caller hears the closing message */
+  notBefore?: string;
 }
 
 export interface ManagedVoiceDirectPort {
@@ -42,4 +44,6 @@ export interface ManagedVoiceResult {
   interactionId: string;
   status: 'QUEUED' | 'ASSIGNED' | 'ACTIVE' | 'WRAPUP' | 'COMPLETED' | 'ABANDONED';
   agentId?: string;
+  /** #1248: the call is (or was) in a voice flow, so its keys and playback events belong to the runtime */
+  flow?: true;
 }

@@ -6,6 +6,7 @@ import { PhoneInbound, type PhoneInboundPark } from './phone-inbound.js';
 import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import {
   ManagedVoiceRuntime,
+  type ManagedVoiceFlowCall,
   type ManagedVoiceDirectCommand,
   type ManagedVoiceEvent,
 } from '@d-contact/router';
@@ -17,6 +18,11 @@ import {
 } from './managed-voice-adapter.js';
 import { runManagedVoiceDue, runManagedVoiceReadiness } from './managed-voice-due.js';
 import { normalizeManagedVoiceEvent } from './managed-voice-events.js';
+import {
+  normalizeVoiceFlowEvent,
+  VoiceFlowLine,
+  type VoiceFlowPromptSource,
+} from './voice-flow-line.js';
 
 /**
  * #979: managed routing v1 in the main telephony (`main.ts`), multi-tenant
@@ -324,6 +330,8 @@ export interface ManagedVoiceTelephonyOptions {
   tenantBySipDomain?: (sipDomain: string) => Promise<string | undefined>;
   /** #1112 (ADR-039 item 6): sends the push that wakes a mobile D-Phone; absent = mobiles ring only while open */
   pushSender?: PushSender;
+  /** #1248: prompt files of voice flows; absent = flows are off and bound numbers go straight to their queue */
+  voicePrompts?: VoiceFlowPromptSource;
   log?: (message: string, error?: unknown) => void;
 }
 
@@ -338,6 +346,10 @@ export class ManagedVoiceTelephony {
   private readonly runtime: ManagedVoiceRuntime;
   private readonly tenants = new Set<string>();
   private readonly backgroundJobs = new Set<string>();
+  /** #1248: calls in a voice flow (or handed over by one), whose keys and sounds the runtime reads */
+  private readonly flowCalls = new Map<string, ManagedVoiceFlowCall>();
+  /** flow calls found after a restart that were not checked against FreeSWITCH yet */
+  private recoverable: ManagedVoiceFlowCall[] = [];
   private readonly failedCommands = new Map<string, string>();
   private readonly log: (message: string, error?: unknown) => void;
   private subscribed = false;
@@ -426,6 +438,14 @@ export class ManagedVoiceTelephony {
         },
       },
       options.dispatchDatabase,
+      options.voicePrompts
+        ? new VoiceFlowLine({
+            esl: options.esl,
+            prompts: options.voicePrompts,
+            bindCaller: (tenantId, callUuid) => this.adapter.bindCaller(tenantId, callUuid),
+            log: (message, error) => this.log(message, error),
+          })
+        : undefined,
     );
   }
 
@@ -433,11 +453,30 @@ export class ManagedVoiceTelephony {
     return {
       nodeId: this.options.nodeId,
       calls: this.calls,
-      handle: (event) => this.runtime.handle(event),
+      handle: (event) => this.handle(event),
       onError: (error) => this.log('managed event failed', error),
       rejectUnroutedCall: (event) => this.rejectUnroutedCall(event),
       rejected: this.rejectedCalls,
     };
+  }
+
+  private async handle(event: ManagedVoiceEvent) {
+    const { tenantId, telephonyNodeId, callUuid } = event;
+    const result = await this.runtime.handle(event);
+    if (event.type === 'call.hangup' && !event.offerId) this.flowCalls.delete(callUuid);
+    else if (result?.flow) this.flowCalls.set(callUuid, { tenantId, telephonyNodeId, callUuid });
+    return result;
+  }
+
+  /** #1248: a key or the end of a sound of a call in a voice flow; false = not such an event */
+  async voiceFlowEvent(source: FreeSwitchEvent): Promise<boolean> {
+    const callUuid = source['Unique-ID'];
+    const call = typeof callUuid === 'string' ? this.flowCalls.get(callUuid) : undefined;
+    if (!call) return false;
+    const event = normalizeVoiceFlowEvent(source, call);
+    if (!event) return false;
+    await this.runtime.handleFlowEvent(event);
+    return true;
   }
 
   /** Hangs up a new caller whose destination is bound to a managed v1 queue when the runtime did not take the call */
@@ -524,26 +563,27 @@ export class ManagedVoiceTelephony {
       const rows = await withTenantDatabaseTransaction(
         this.options.database,
         tenantId,
-        (transaction) => transaction.$queryRaw<{ callUuid: string }[]>`
-          SELECT c.call_uuid AS "callUuid" FROM voice_managed_calls c
+        (transaction) => transaction.$queryRaw<{ callUuid: string; flow: boolean }[]>`
+          SELECT c.call_uuid AS "callUuid",c.flow_phase IS NOT NULL AS flow FROM voice_managed_calls c
           JOIN interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id
           WHERE c.tenant_id=${tenantId}::uuid AND c.telephony_node_id=${this.options.nodeId}
             AND i.state IN ('QUEUED','ASSIGNED','ACTIVE')`,
       );
       for (const row of rows) {
-        if (!this.calls.has(row.callUuid)) restored++;
+        const known = this.calls.has(row.callUuid);
+        if (!known) restored++;
         this.calls.add(row.callUuid);
+        // a call that arrived while this was reading is already followed
+        if (known || !row.flow || this.flowCalls.has(row.callUuid)) continue;
+        const call = { tenantId, telephonyNodeId: this.options.nodeId, callUuid: row.callUuid };
+        this.flowCalls.set(row.callUuid, call);
+        this.recoverable.push(call);
       }
     }
     return restored;
   }
 
   start() {
-    void this.restoreCalls()
-      .then((restored) => {
-        if (restored) this.log(`managed calls restored after start: ${restored}`);
-      })
-      .catch((error: unknown) => this.log('managed call restore failed', error));
     const every = (index: number, work: () => Promise<void>) => {
       const timer = setInterval(() => {
         if (this.busy[index]) return;
@@ -556,6 +596,14 @@ export class ManagedVoiceTelephony {
       }, 1_000);
       timer.unref();
       this.timers.push(timer);
+    };
+    let restored = false;
+    const restore = async () => {
+      if (restored) return;
+      // tried again every second until it works: without it the keys of calls from before a restart are lost
+      const count = await this.restoreCalls();
+      restored = true;
+      if (count) this.log(`managed calls restored after start: ${count}`);
     };
     every(0, () => this.readiness());
     every(1, () =>
@@ -570,6 +618,10 @@ export class ManagedVoiceTelephony {
       }),
     );
     every(2, () => this.dispatch());
+    every(3, restore);
+    this.tasks[3] = restore().catch((error: unknown) =>
+      this.log('managed call restore failed', error),
+    );
   }
 
   /** Stops the timers, waits for pending work, then withdraws readiness of every tenant at once (without waiting for the TTL) */
@@ -609,6 +661,8 @@ export class ManagedVoiceTelephony {
 
   private async dispatch() {
     if (!this.portReady) return;
+    if (this.recoverable.length)
+      this.recoverable = await this.runtime.recoverFlowCalls(this.recoverable.splice(0));
     for (const jobUuid of [...this.backgroundJobs].slice(0, 4)) {
       await this.adapter.backgroundJob(jobUuid);
       this.backgroundJobs.delete(jobUuid);

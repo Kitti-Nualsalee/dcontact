@@ -60,7 +60,7 @@ import {
 import { DcExprEvaluator } from '@d-contact/expression';
 import { IamJourneyAuthoringAuthorizer } from '@d-contact/iam';
 import { createConsumer, createInMemoryIdempotencyStore } from '@d-contact/kafka';
-import { KAFKA_TOPICS, type TelephonyCallEvent } from '@d-contact/shared';
+import { KAFKA_TOPICS, resolveFlows, type TelephonyCallEvent } from '@d-contact/shared';
 import {
   KeycloakAccessTokenVerifier,
   WorkspaceSessionGateway,
@@ -151,7 +151,6 @@ import {
 } from './tenant-queue-api.js';
 import { fanoutAgentOffer } from './agent-offer-fanout.js';
 import { resolveWebchat } from './webchat-config.js';
-import { resolveFlows } from './flow-config.js';
 import {
   BUSINESS_HOURS_SETTINGS,
   BusinessHoursController,

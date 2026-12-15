@@ -18,7 +18,7 @@ import { resolveRecordingSupervisorPlayback } from './recording-playback-config.
 import { resolveLineChat } from './line-chat-config.js';
 import { resolveWebchat } from './webchat-config.js';
 import { resolveWfmForecast, resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
-import { resolveFlows } from './flow-config.js';
+import { resolveFlows } from '@d-contact/shared';
 import { resolveDispositions } from './dispositions-config.js';
 import { resolveOutboundPreview } from './outbound-preview-config.js';
 

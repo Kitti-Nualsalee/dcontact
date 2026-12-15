@@ -51,7 +51,8 @@
   },
   "entryKind": {
     "WEBCHAT_WIDGET": "Web Chat",
-    "LINE_CHANNEL": "LINE"
+    "LINE_CHANNEL": "LINE",
+    "VOICE_DESTINATION": "Phone number"
   },
   "create": {
     "title": "New flow",

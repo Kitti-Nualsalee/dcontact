@@ -39,6 +39,10 @@ export function configurationRuntime(db: PrismaClient, identity: VoiceActor, raw
       'AGENT_HANGUP',
       'TOTAL_PREANSWER_TIMEOUT',
       'NO_ELIGIBLE_AGENT',
+      'QUEUE_WAIT_EXCEEDED',
+      'FLOW_ENDED',
+      'FLOW_FAILED',
+      'FLOW_TIME_LIMIT',
     ];
     return {
       queueId: id,

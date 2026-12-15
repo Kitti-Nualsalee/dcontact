@@ -1,0 +1,637 @@
+/** #1248: voice flows on managed calls, against a real database and a recorded telephone line. */
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { Prisma, PrismaClient } from '@d-contact/db';
+import { compileFlow } from '@d-contact/flow-engine';
+import type { ManagedVoiceFlowPort } from './managed-voice-flow.js';
+import { FAREWELL_TOKEN, WAITING_TOKEN } from './managed-voice-flow.js';
+import { ManagedVoiceRuntime } from './managed-voice-runtime.js';
+import type {
+  ManagedVoiceDirectCommand,
+  ManagedVoiceDirectPort,
+} from './managed-voice-contracts.js';
+
+const applicationUrl =
+  process.env.APPLICATION_DATABASE_URL ??
+  'postgresql://dcontact_app:dcontact_app@localhost:5433/dcontact?schema=public';
+const client = () => new PrismaClient({ datasources: { db: { url: applicationUrl } } });
+const NODE = 'fs-test';
+
+type Line =
+  | { do: 'answer' | 'stop' }
+  | { do: 'play'; token: string; clips: readonly string[] }
+  | { do: 'wait'; clips: readonly string[] };
+
+const clipsOf = (item: Line | undefined) => (item && 'clips' in item ? item.clips : undefined);
+
+function flowDocument(clips: Record<string, string>, queueId: string, maxWaitSec: number) {
+  const edge = (nodeId: string, portId: string, target: string) => ({
+    edgeId: `${nodeId}_${portId}`,
+    source: { nodeId, portId },
+    target: { nodeId: target },
+  });
+  return {
+    schemaVersion: 'FLOW_AUTHORING_V1',
+    family: 'VOICE',
+    variables: [
+      { key: 'topic', type: 'string', showToAgent: true },
+      { key: 'account', type: 'string', sensitive: true },
+    ],
+    trigger: { nodeId: 'start', type: 'TRIGGER' },
+    nodes: [
+      {
+        nodeId: 'greet',
+        type: 'PLAY',
+        // ids are stored as written; storage and the line use lowercase
+        config: { audio: { th: [clips.greeting!.toUpperCase()] }, interruptible: true },
+      },
+      {
+        nodeId: 'menu',
+        type: 'COLLECT',
+        config: {
+          mode: 'MENU',
+          audio: { th: [clips.menu] },
+          options: [
+            { portId: 'agent', key: '1' },
+            { portId: 'bye', key: '2' },
+            { portId: 'account', key: '3' },
+          ],
+          assign: 'topic',
+          timeoutSec: 5,
+          maxAttempts: 2,
+        },
+      },
+      {
+        nodeId: 'ask',
+        type: 'COLLECT',
+        config: {
+          mode: 'DIGITS',
+          audio: { th: [clips.ask] },
+          assign: 'account',
+          minDigits: 2,
+          maxDigits: 4,
+          terminator: '#',
+          interDigitSec: 3,
+          timeoutSec: 8,
+          maxAttempts: 2,
+        },
+      },
+      {
+        nodeId: 'queue',
+        type: 'QUEUE',
+        config: {
+          queue: { value: queueId },
+          waiting: {
+            maxWaitSec,
+            audio: { th: [clips.hold] },
+            timeoutAudio: { th: [clips.nobody] },
+          },
+        },
+      },
+      { nodeId: 'bye', type: 'END', config: { audio: { th: [clips.bye] } } },
+    ],
+    edges: [
+      edge('start', 'next', 'greet'),
+      edge('greet', 'next', 'menu'),
+      edge('menu', 'agent', 'queue'),
+      edge('menu', 'bye', 'bye'),
+      edge('menu', 'account', 'ask'),
+      edge('menu', 'noMatch', 'queue'),
+      edge('menu', 'timeout', 'bye'),
+      edge('ask', 'done', 'queue'),
+      edge('ask', 'noMatch', 'queue'),
+      edge('ask', 'timeout', 'bye'),
+      edge('queue', 'failed', 'bye'),
+    ],
+    settings: { fallbackNodeId: 'queue' },
+  };
+}
+
+async function fixture(
+  t: test.TestContext,
+  options: { agent?: boolean; flows?: boolean; flowQueueReady?: boolean } = {},
+) {
+  const owner = new PrismaClient();
+  const [application, dispatch] = [client(), client()];
+  t.after(() => Promise.all([owner, application, dispatch].map((db) => db.$disconnect())));
+  const [tenantId, teamId, entryQueueId, flowQueueId, skillId, destinationId, flowId, versionId] =
+    Array.from({ length: 8 }, () => randomUUID()) as [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+  await owner.tenant.create({
+    data: {
+      id: tenantId,
+      name: 'Voice flow test',
+      slug: `voice-flow-${tenantId}`,
+      sipDomain: `${tenantId}.test`,
+    },
+  });
+  await owner.team.create({ data: { id: teamId, tenantId, name: 'Routing' } });
+  await owner.skill.create({
+    data: { id: skillId, tenantId, teamId, code: 'VOICE', name: 'Voice', voiceConfigVersion: 1 },
+  });
+  for (const [id, name] of [
+    [entryQueueId, 'Number queue'],
+    [flowQueueId, 'Flow queue'],
+  ] as const) {
+    await owner.queue.create({
+      data: {
+        id,
+        tenantId,
+        teamId,
+        name,
+        channels: ['VOICE'],
+        voiceConfigVersion: 1,
+        voiceWrapupPolicy: 'VOICE_NOTE_V1',
+        isActive: id !== flowQueueId || options.flowQueueReady !== false,
+      },
+    });
+    await owner.queueSkill.create({ data: { tenantId, queueId: id, skillId, minLevel: 1 } });
+    await owner.$executeRaw`INSERT INTO voice_managed_queue_policies(tenant_id,queue_id) VALUES(${tenantId}::uuid,${id}::uuid)`;
+  }
+  const actor = randomUUID();
+  await owner.user.create({
+    data: {
+      id: actor,
+      tenantId,
+      teamId,
+      role: 'AGENT',
+      displayName: 'Agent',
+      email: `${actor}@test.invalid`,
+      passwordHash: 'unused',
+      extension: '1001',
+    },
+  });
+  await owner.agentSkill.create({ data: { tenantId, userId: actor, skillId, level: 1 } });
+  const agentState = (state: 'AVAILABLE' | 'OFFLINE') =>
+    owner.agentStateLog.create({ data: { tenantId, userId: actor, state } });
+  await agentState(options.agent ? 'AVAILABLE' : 'OFFLINE');
+
+  const clips: Record<string, string> = {};
+  for (const name of ['greeting', 'menu', 'ask', 'hold', 'nobody', 'bye']) {
+    clips[name] = randomUUID();
+    await owner.promptAsset.create({
+      data: {
+        tenantId,
+        id: clips[name]!,
+        name,
+        language: 'th',
+        durationMs: 2_000,
+        sizeBytes: 100,
+        sha256: 'a'.repeat(64),
+        createdByUserId: actor,
+        updatedByUserId: actor,
+      },
+    });
+  }
+  const document = flowDocument(clips, flowQueueId, 120);
+  const compiled = compileFlow(document);
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
+  const by = { createdByUserId: actor, updatedByUserId: actor };
+  await owner.flow.create({
+    data: { tenantId, id: flowId, name: 'Voice', family: 'VOICE', ...by },
+  });
+  await owner.flowVersion.create({
+    data: {
+      tenantId,
+      id: versionId,
+      flowId,
+      version: 1,
+      status: 'PUBLISHED',
+      document: document as unknown as Prisma.InputJsonObject,
+      compiled: (compiled as { compiled: object }).compiled as Prisma.InputJsonObject,
+      compilerVersion: 1,
+      publishedAt: new Date(),
+      publishedByUserId: actor,
+      ...by,
+    },
+  });
+  await owner.flow.update({
+    where: { tenantId_id: { tenantId, id: flowId } },
+    data: { publishedVersionId: versionId },
+  });
+  await owner.voiceDestination.create({
+    data: { id: destinationId, tenantId, queueId: entryQueueId, destination: '2000', flowId },
+  });
+  await owner.$executeRaw`INSERT INTO tenant_voice_provisioning_policies(tenant_id,revision,source_kind,accounts_limit,agents_limit,voice_queues_limit,skills_limit,approved_by_operator_subject,approved_at,approval_ref,reason,destination_pool)
+    VALUES(${tenantId}::uuid,1,'UAT_EXPLICIT',10,10,10,10,'test',clock_timestamp(),'test','test',${JSON.stringify([{ destinationId, telephonyNodeId: NODE }])}::jsonb)`;
+
+  const line: Line[] = [];
+  const missing = new Set<string>();
+  const broken = { wait: false };
+  let present = true;
+  const flowPort: ManagedVoiceFlowPort = {
+    answer: async () => {
+      line.push({ do: 'answer' });
+      return present ? 'DONE' : 'GONE';
+    },
+    play: async (_call, { token, clips: wanted }) => {
+      line.push({ do: 'play', token, clips: wanted });
+      if (!present) return 'GONE';
+      return wanted.every((id) => missing.has(id)) ? 'UNPLAYABLE' : 'PLAYING';
+    },
+    wait: async (_call, wanted) => {
+      if (broken.wait) throw new Error('ESL timeout');
+      line.push({ do: 'wait', clips: wanted });
+      return present ? 'PLAYING' : 'GONE';
+    },
+    stop: async () => void line.push({ do: 'stop' }),
+    exists: async () => present,
+    prepare: () => undefined,
+  };
+  const commands: ManagedVoiceDirectCommand[] = [];
+  const directPort: ManagedVoiceDirectPort = {
+    readback: async () => ({ callerExists: true, blegExists: true }),
+    execute: async (command) => {
+      commands.push(command);
+      return { confirmed: true };
+    },
+  };
+  const runtimeWith = (flows: boolean) =>
+    new ManagedVoiceRuntime(application, directPort, dispatch, flows ? flowPort : undefined);
+  const runtime = runtimeWith(options.flows !== false);
+  const callUuid = randomUUID();
+  const call = { tenantId, telephonyNodeId: NODE, callUuid };
+  let sequence = 0;
+  const state = async () => {
+    const interaction = await owner.interaction.findFirstOrThrow({
+      where: { tenantId, externalId: callUuid },
+    });
+    const [managed] = await owner.$queryRaw<
+      { phase: string | null; reason: string | null; waitSec: number }[]
+    >`SELECT flow_phase AS phase,terminal_reason AS reason,
+        extract(epoch FROM preanswer_deadline-first_queue_entered_at)::int AS "waitSec"
+      FROM voice_managed_calls WHERE tenant_id=${tenantId}::uuid AND call_uuid=${callUuid}`;
+    const run = await owner.flowRun.findFirst({
+      where: { tenantId, interactionId: interaction.id },
+    });
+    return { interaction, managed: managed!, run };
+  };
+  return {
+    owner,
+    tenantId,
+    actor,
+    entryQueueId,
+    flowQueueId,
+    clips,
+    line,
+    missing,
+    broken,
+    commands,
+    runtime,
+    runtimeWith,
+    call,
+    state,
+    agentState,
+    hangUpLine: () => void (present = false),
+    created: () =>
+      runtime.handle({ ...call, type: 'call.created', destination: '2000', caller: '0812345678' }),
+    press: (digit: string) =>
+      runtime.handleFlowEvent({ ...call, type: 'digit', inputId: `${++sequence}`, digit }),
+    /** the sound that plays now ended */
+    ended: async () => {
+      const last = line.filter((item) => item.do === 'play' || item.do === 'wait').at(-1)!;
+      await runtime.handleFlowEvent({
+        ...call,
+        type: 'playback.ended',
+        token: last.do === 'play' ? last.token : WAITING_TOKEN,
+        completed: true,
+      });
+    },
+    /** lets the wait of the flow run out */
+    flowTimeout: async () => {
+      await owner.$executeRaw`UPDATE flow_runs SET wake_at=now()-interval '1 second',
+        state=jsonb_set(state,'{wait,expiresAt}',to_jsonb(to_char(now()-interval '1 second','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))
+        WHERE tenant_id=${tenantId}::uuid AND wake_at IS NOT NULL`;
+      await runtime.tick(tenantId, NODE);
+    },
+    /** moves the limit of the call's phase into the past */
+    expire: () =>
+      owner.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL session_replication_role=replica`;
+        await tx.$executeRaw`UPDATE voice_managed_calls SET first_queue_entered_at=first_queue_entered_at-interval '2 hours',
+          preanswer_deadline=preanswer_deadline-interval '2 hours' WHERE tenant_id=${tenantId}::uuid`;
+      }),
+  };
+}
+
+test('a call enters the flow answered, without a queue, and reaches an Agent through the menu', async (t) => {
+  const f = await fixture(t, { agent: true });
+  const result = await f.created();
+  assert.equal(result?.flow, true);
+  assert.deepEqual(f.line.slice(0, 1), [{ do: 'answer' }]);
+  assert.deepEqual(clipsOf(f.line[1]), [f.clips.greeting]);
+  let now = await f.state();
+  assert.equal(now.interaction.state, 'QUEUED');
+  assert.equal(now.interaction.queueId, null);
+  assert.equal(now.interaction.voiceWrapupPolicy, 'VOICE_NOTE_V1');
+  assert.equal(now.managed.phase, 'FLOW');
+  assert.equal(now.run?.entryKind, 'VOICE_DESTINATION');
+  const system = (now.run?.state as { system: Record<string, string> }).system;
+  assert.equal(system.callerNumber, '0812345678');
+  assert.equal(system.dialedNumber, '2000');
+
+  // an available Agent is not offered a call that is still in its flow
+  await f.runtime.tick(f.tenantId, NODE);
+  assert.equal((await f.state()).interaction.agentId, null);
+
+  await f.ended();
+  assert.deepEqual(clipsOf(f.line.at(-1)), [f.clips.menu]);
+  await f.press('1');
+  assert.deepEqual(f.line.at(-1), { do: 'wait', clips: [f.clips.hold] });
+  now = await f.state();
+  assert.equal(now.interaction.queueId, f.flowQueueId);
+  assert.equal(now.interaction.state, 'ASSIGNED', 'offered in the same turn');
+  assert.equal(now.managed.phase, 'QUEUED');
+  assert.equal(now.managed.waitSec, 120);
+  assert.equal(now.run?.status, 'HANDED_OFF');
+  const flow = (now.interaction.metadata as { flow: { attached: { variables: unknown[] } } }).flow;
+  assert.equal(flow.attached.variables.length, 1);
+
+  // the waiting sound goes on until the Agent answers
+  const before = f.line.length;
+  await f.ended();
+  assert.equal(f.line.length, before + 1);
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  const offer = f.commands.find((command) => command.type === 'offer.create')!;
+  await f.runtime.handle({
+    ...f.call,
+    type: 'call.answered',
+    offerId: offer.offerId!,
+    agentId: offer.agentId!,
+    blegUuid: offer.blegUuid,
+  });
+  assert.equal((await f.state()).interaction.state, 'ACTIVE');
+  await f.ended();
+  assert.equal(f.line.length, before + 1, 'no sound over the conversation');
+  // a key during the conversation is not the flow's
+  await f.press('2');
+  assert.equal((await f.state()).interaction.state, 'ACTIVE');
+  await f.runtime.handle({ ...f.call, type: 'call.hangup' });
+  assert.equal((await f.state()).interaction.state, 'WRAPUP');
+});
+
+test('the flow ends a call itself: goodbye first, then the line, resolved by automation', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.ended();
+  await f.press('2');
+  assert.deepEqual(clipsOf(f.line.at(-1)), [f.clips.bye]);
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  assert.equal(f.commands.length, 0, 'the goodbye is still playing');
+  await f.ended();
+  const now = await f.state();
+  assert.equal(now.interaction.state, 'COMPLETED');
+  assert.equal(now.managed.reason, 'FLOW_ENDED');
+  assert.equal(now.run?.outcome, 'ENDED');
+  assert.equal(
+    (now.interaction.metadata as { flow: { resolvedBy: string } }).flow.resolvedBy,
+    'AUTOMATION',
+  );
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  assert.deepEqual(
+    f.commands.map((command) => command.type),
+    ['call.hangup'],
+  );
+  // the hangup that follows changes nothing
+  await f.runtime.handle({ ...f.call, type: 'call.hangup' });
+  assert.equal((await f.state()).interaction.state, 'COMPLETED');
+});
+
+test('a sensitive number is masked once the flow is over', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.press('3'); // answers the menu while the greeting still plays
+  assert.deepEqual(clipsOf(f.line.at(-1)), [f.clips.ask]);
+  for (const key of ['4', '7', '1', '#']) await f.press(key);
+  const now = await f.state();
+  assert.equal(now.interaction.queueId, f.flowQueueId);
+  assert.equal((now.run?.state as { vars: { account: string } }).vars.account, '[MASKED]');
+  assert.ok(!JSON.stringify([now.run?.state, now.interaction.metadata]).includes('471'));
+});
+
+test('a caller who hangs up in the flow abandons it; a replayed hangup changes nothing', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.runtime.handle({ ...f.call, type: 'call.hangup' });
+  await f.runtime.handle({ ...f.call, type: 'call.hangup' });
+  const now = await f.state();
+  assert.equal(now.interaction.state, 'ABANDONED');
+  assert.equal(now.managed.reason, 'CALLER_CANCELLED');
+  assert.equal(now.run?.outcome, 'ABANDONED');
+  const lines = f.line.length;
+  await f.press('1');
+  assert.equal(f.line.length, lines);
+});
+
+test('silence runs out through the timer of the telephony node', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.ended();
+  await f.ended(); // the menu prompt ended, the caller now has five seconds
+  await f.flowTimeout();
+  assert.deepEqual(clipsOf(f.line.at(-1)), [f.clips.menu], 'asked again');
+  await f.ended();
+  await f.flowTimeout();
+  assert.deepEqual(clipsOf(f.line.at(-1)), [f.clips.bye]);
+});
+
+test('a file that cannot be played takes the fallback of the flow; the line is never silent', async (t) => {
+  const f = await fixture(t);
+  f.missing.add(f.clips.greeting!);
+  await f.created();
+  const now = await f.state();
+  assert.equal(now.interaction.queueId, f.flowQueueId);
+  assert.deepEqual(f.line.at(-1), { do: 'wait', clips: [f.clips.hold] });
+});
+
+test('a failed flow leaves the call to the queue of the number', async (t) => {
+  const f = await fixture(t, { flowQueueReady: false });
+  f.missing.add(f.clips.menu!).add(f.clips.bye!);
+  await f.created();
+  await f.ended(); // menu unplayable -> fallback queue closed -> goodbye unplayable: the flow ends the call
+  let now = await f.state();
+  assert.equal(now.interaction.state, 'COMPLETED');
+
+  const g = await fixture(t);
+  await g.owner
+    .$executeRaw`UPDATE flow_versions SET compiled=jsonb_set(compiled,'{nodes,greet,next,next}','"nowhere"'::jsonb)
+    WHERE tenant_id=${g.tenantId}::uuid`;
+  await g.owner
+    .$executeRaw`UPDATE flow_versions SET compiled=jsonb_set(compiled,'{fallbackNodeId}','"nowhere"'::jsonb)
+    WHERE tenant_id=${g.tenantId}::uuid`;
+  await g.created();
+  await g.ended();
+  now = await g.state();
+  assert.equal(now.run?.outcome, 'FAILED');
+  assert.equal(now.interaction.queueId, g.entryQueueId);
+  assert.equal(now.managed.waitSec, 60);
+  assert.deepEqual(g.line.at(-1), { do: 'wait', clips: [] });
+});
+
+test('the limit of the queue wait plays the closing message before the line ends', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.press('1');
+  await f.expire();
+  await f.runtime.tick(f.tenantId, NODE);
+  const now = await f.state();
+  assert.equal(now.interaction.state, 'ABANDONED');
+  assert.equal(now.managed.reason, 'QUEUE_WAIT_EXCEEDED');
+  assert.deepEqual(f.line.at(-1), {
+    do: 'play',
+    token: FAREWELL_TOKEN,
+    clips: [f.clips.nobody],
+  });
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  assert.equal(f.commands.length, 0, 'two seconds of message and one to spare');
+  await new Promise((resolve) => setTimeout(resolve, 3_100));
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  assert.deepEqual(
+    f.commands.map((command) => command.type),
+    ['call.hangup'],
+  );
+});
+
+test('an Agent who missed a waiting flow call is offered it again after a minute', async (t) => {
+  const f = await fixture(t, { agent: true });
+  await f.created();
+  await f.press('1');
+  const timeOut = async (seconds: number) => {
+    await f.owner
+      .$executeRaw`UPDATE voice_managed_offers SET assigned_at=clock_timestamp()-${seconds + 19}*interval '1 second',
+      expires_at=clock_timestamp()-${seconds}*interval '1 second' WHERE tenant_id=${f.tenantId}::uuid`;
+  };
+  await timeOut(1);
+  await f.runtime.tick(f.tenantId, NODE);
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  await f.runtime.tick(f.tenantId, NODE);
+  assert.equal((await f.state()).interaction.state, 'QUEUED', 'not again at once');
+  await timeOut(61);
+  await f.runtime.tick(f.tenantId, NODE);
+  assert.equal((await f.state()).interaction.state, 'ASSIGNED');
+});
+
+test('after a restart: a caller who left is ended, one who waits hears the waiting sound again', async (t) => {
+  const gone = await fixture(t);
+  await gone.created();
+  gone.hangUpLine();
+  assert.deepEqual(await gone.runtimeWith(true).recoverFlowCalls([gone.call]), []);
+  assert.equal((await gone.state()).interaction.state, 'ABANDONED');
+
+  const waiting = await fixture(t);
+  await waiting.created();
+  await waiting.press('1');
+  const before = waiting.line.length;
+  await waiting.runtimeWith(true).recoverFlowCalls([waiting.call]);
+  assert.deepEqual(waiting.line.slice(before), [{ do: 'wait', clips: [waiting.clips.hold] }]);
+});
+
+test('flows switched off: new calls go straight to the queue and a call in a flow is handed over', async (t) => {
+  const off = await fixture(t, { flows: false });
+  await off.created();
+  let now = await off.state();
+  assert.equal(now.interaction.queueId, off.entryQueueId);
+  assert.equal(now.managed.phase, null);
+  assert.equal(now.managed.waitSec, 60);
+  assert.equal(now.run, null);
+  assert.deepEqual(off.line, []);
+
+  const during = await fixture(t);
+  await during.created();
+  await during.runtimeWith(false).tick(during.tenantId, NODE);
+  now = await during.state();
+  assert.equal(now.interaction.queueId, during.entryQueueId);
+  assert.equal(now.run?.outcome, 'FAILED');
+});
+
+test('a call cannot stay in its flow forever', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.expire();
+  await f.runtime.tick(f.tenantId, NODE);
+  const now = await f.state();
+  assert.equal(now.interaction.state, 'ABANDONED');
+  assert.equal(now.managed.reason, 'FLOW_TIME_LIMIT');
+  assert.equal(now.run?.outcome, 'ABANDONED');
+});
+
+test('the wait of a call is fixed except at the hand-over', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.press('1');
+  await assert.rejects(
+    f.owner
+      .$executeRaw`UPDATE voice_managed_calls SET preanswer_deadline=preanswer_deadline+interval '1 minute' WHERE tenant_id=${f.tenantId}::uuid`,
+    /MANAGED_RUNTIME_IMMUTABLE/,
+  );
+});
+
+test('a waiting sound that could not start is started again by the node', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  f.broken.wait = true;
+  await f.press('1');
+  await f.runtime.tick(f.tenantId, NODE);
+  assert.equal(f.line.filter((item) => item.do === 'wait').length, 0);
+  f.broken.wait = false;
+  await f.runtime.tick(f.tenantId, NODE);
+  await f.runtime.tick(f.tenantId, NODE);
+  assert.deepEqual(
+    f.line.filter((item) => item.do === 'wait'),
+    [{ do: 'wait', clips: [f.clips.hold] }],
+    'once',
+  );
+});
+
+test('a call created twice, or found in its flow after a restart, is answered again', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.created();
+  await f.runtimeWith(true).recoverFlowCalls([f.call]);
+  assert.equal(f.line.filter((item) => item.do === 'answer').length, 3);
+  assert.equal((await f.state()).managed.phase, 'FLOW');
+});
+
+test('a flow that cannot even start leaves the call to the queue of the number', async (t) => {
+  const f = await fixture(t);
+  await f.owner.$executeRaw`UPDATE flow_versions SET compiled='{"family":"VOICE"}'::jsonb
+    WHERE tenant_id=${f.tenantId}::uuid`;
+  await f.created();
+  const now = await f.state();
+  assert.equal(now.interaction.queueId, f.entryQueueId);
+  assert.equal(now.managed.phase, null);
+  assert.equal(now.run, null);
+  assert.equal(
+    (now.interaction.metadata as { flow: { failed: string } }).flow.failed,
+    'START_FAILED',
+  );
+});
+
+test('a closing message that cannot be played rings until the line ends', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.press('1');
+  f.missing.add(f.clips.nobody!);
+  await f.expire();
+  await f.runtime.tick(f.tenantId, NODE);
+  assert.deepEqual(f.line.at(-1), { do: 'wait', clips: [] });
+});
+
+test('switching flows off clears the keys of a number the caller was entering', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  for (const key of ['3', '4', '7']) await f.press(key);
+  await f.runtimeWith(false).tick(f.tenantId, NODE);
+  const state = (await f.state()).run?.state as { wait: unknown; vars: object };
+  assert.equal(state.wait, null);
+  assert.deepEqual(state.vars, {});
+});

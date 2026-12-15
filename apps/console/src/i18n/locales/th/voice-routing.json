@@ -18,6 +18,10 @@
       "CALLER_HANGUP": "ผู้โทรวางสาย",
       "AGENT_HANGUP": "สิ้นสุดการสนทนา",
       "NO_ELIGIBLE_AGENT": "ไม่มี Agent ที่เข้าเกณฑ์",
+      "QUEUE_WAIT_EXCEEDED": "ลูกค้ารอในคิวครบเวลาสูงสุดของผัง",
+      "FLOW_ENDED": "ผังจบสายเอง",
+      "FLOW_FAILED": "ผังทำงานต่อไม่ได้",
+      "FLOW_TIME_LIMIT": "สายอยู่ในผังนานเกินกำหนด",
       "UNKNOWN": "ยังไม่ทราบเหตุผลสิ้นสุด"
     },
     "teardown": {
