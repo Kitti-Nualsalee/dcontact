@@ -14,7 +14,7 @@ export interface S3Configuration {
 /** env the helper reads: `process.env` or an object passed in by a test */
 export type S3Environment = Readonly<Record<string, string | undefined>>;
 
-export type S3Bucket = 'RECORDINGS' | 'GOVERNANCE_EXPORTS' | 'UAT_EVIDENCE';
+export type S3Bucket = 'RECORDINGS' | 'GOVERNANCE_EXPORTS' | 'UAT_EVIDENCE' | 'PROMPTS';
 
 export interface ReadS3ConfigurationOptions {
   environment?: S3Environment;
@@ -35,10 +35,11 @@ const DEV_DEFAULTS = {
   S3_SECRET_KEY: 'dcontact-secret',
 } as const;
 
-const BUCKETS: Record<S3Bucket, { legacy: string; fallback: string }> = {
+const BUCKETS: Record<S3Bucket, { legacy?: string; fallback: string }> = {
   RECORDINGS: { legacy: 'RECORDINGS_BUCKET', fallback: 'recordings' },
   GOVERNANCE_EXPORTS: { legacy: 'GOVERNANCE_EXPORTS_BUCKET', fallback: 'governance-exports' },
   UAT_EVIDENCE: { legacy: 'UAT_EVIDENCE_BUCKET', fallback: 'uat-evidence' },
+  PROMPTS: { fallback: 'voice-prompts' },
 };
 
 const warned = new Set<string>();
@@ -95,7 +96,7 @@ export function readS3Bucket(
   warn: (message: string) => void = defaultWarn,
 ): string {
   const { legacy, fallback } = BUCKETS[bucket];
-  return read(environment, `S3_BUCKET_${bucket}`, [legacy], warn) ?? fallback;
+  return read(environment, `S3_BUCKET_${bucket}`, legacy ? [legacy] : [], warn) ?? fallback;
 }
 
 /** test only: allows the deprecation warning to fire again */

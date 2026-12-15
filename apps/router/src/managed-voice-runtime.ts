@@ -1,6 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import type { DtmfKey } from '@d-contact/flow-engine';
 import { recordVoiceHandlingAttribution } from './handling-attribution.js';
+import {
+  FAREWELL_TOKEN,
+  MANAGED_QUEUE_READY,
+  ManagedVoiceFlow,
+  readQueueAudio,
+  VOICE_FLOW_MAX_SEC,
+  VOICE_FLOW_ORPHAN_SEC,
+  VOICE_FLOW_REOFFER_SEC,
+  WAITING_TOKEN,
+  type BoundVoiceFlow,
+  type ManagedVoiceFlowCall,
+  type ManagedVoiceFlowEvent,
+  type ManagedVoiceFlowPort,
+  type VoiceFlowAction,
+  type VoiceFlowOutcome,
+} from './managed-voice-flow.js';
 import type {
   ManagedVoiceDirectCommand,
   ManagedVoiceDirectPort,
@@ -12,7 +29,8 @@ interface ManagedCall {
   interactionId: string;
   state: ManagedVoiceResult['status'];
   agentId: string | null;
-  queueId: string;
+  /** null while a flow holds the call */
+  queueId: string | null;
   callUuid: string;
   telephonyNodeId: string;
   firstQueueEnteredAt: Date;
@@ -22,7 +40,17 @@ interface ManagedCall {
   /** #1061: CALLBACK = the Agent leg is dialed first and bridged to `destination` once answered */
   kind: 'INBOUND' | 'CALLBACK';
   destination: string | null;
+  /** #1248: FLOW = a flow holds the answered call, QUEUED = a flow handed it to a queue */
+  flowPhase: 'FLOW' | 'QUEUED' | null;
+  queueAudio: unknown;
+  /** what must happen on the line once the transaction has committed; never read from the database */
+  actions?: VoiceFlowAction[];
 }
+
+const CALL_COLUMNS = Prisma.sql`i.id AS "interactionId",i.state,i.agent_id AS "agentId",i.queue_id AS "queueId",
+  c.call_uuid AS "callUuid",c.telephony_node_id AS "telephonyNodeId",c.first_queue_entered_at AS "firstQueueEnteredAt",
+  c.preanswer_deadline AS "preanswerDeadline",c.current_offer_id AS "currentOfferId",c.terminal_reason AS "terminalReason",
+  c.kind,c.destination,c.flow_phase AS "flowPhase",c.queue_audio AS "queueAudio"`;
 
 interface ManagedOffer {
   id: string;
@@ -39,7 +67,17 @@ export class ManagedVoiceRuntime {
     private readonly database: PrismaClient,
     private readonly directPort: ManagedVoiceDirectPort,
     private readonly dispatchDatabase: PrismaClient,
+    /** #1248: the line as voice flows use it; absent = numbers bound to a flow go straight to their queue */
+    private readonly flowPort?: ManagedVoiceFlowPort,
+    /** A flow broke and its caller was sent to the queue of the number; never given what the caller entered. */
+    private readonly onFlowError: (message: string, error: unknown) => void = () => undefined,
   ) {}
+
+  private readonly flow = new ManagedVoiceFlow();
+  /** Work on one call whose actions must reach the line in the order their transactions committed. */
+  private readonly lines = new Map<string, Promise<unknown>>();
+  /** Calls in a queue whose waiting sound could not be started; `tick` starts it again. */
+  private readonly silent = new Map<string, ManagedVoiceFlowCall>();
 
   async heartbeat(tenantId: string, telephonyNodeId: string, ttlMs = 15000): Promise<void> {
     if (!this.directPort.readback) throw new Error('MANAGED_VOICE_READBACK_NOT_WIRED');
@@ -54,7 +92,17 @@ export class ManagedVoiceRuntime {
   }
 
   async handle(event: ManagedVoiceEvent): Promise<ManagedVoiceResult | null> {
-    const result = await this.transaction(event.tenantId, async (transaction) => {
+    return this.inOrder(event, async () => {
+      const { result, actions } = await this.record(event);
+      await this.perform(event, actions);
+      return result;
+    });
+  }
+
+  private async record(
+    event: ManagedVoiceEvent,
+  ): Promise<{ result: ManagedVoiceResult | null; actions: VoiceFlowAction[] }> {
+    return this.transaction(event.tenantId, async (transaction) => {
       let call = await this.findCall(
         transaction,
         event.tenantId,
@@ -62,7 +110,9 @@ export class ManagedVoiceRuntime {
         event.telephonyNodeId,
       );
       if (!call && event.type === 'call.created') call = await this.createCall(transaction, event);
-      if (!call) return null;
+      // stored by an earlier try whose answer was lost: the line may not have been answered yet
+      else if (call && event.type === 'call.created') this.resume(call);
+      if (!call) return { result: null, actions: [] };
       const now = await this.now(transaction);
       if (event.type === 'call.created') {
         await this.advance(transaction, event.tenantId, call, now);
@@ -76,27 +126,289 @@ export class ManagedVoiceRuntime {
         select: { id: true, state: true, agentId: true },
       });
       return {
-        interactionId: latest.id,
-        status: latest.state,
-        ...(latest.agentId ? { agentId: latest.agentId } : {}),
+        result: {
+          interactionId: latest.id,
+          status: latest.state,
+          ...(latest.agentId ? { agentId: latest.agentId } : {}),
+          ...(call.flowPhase ? { flow: true as const } : {}),
+        },
+        actions: call.actions ?? [],
       };
     });
-    return result;
+  }
+
+  /** #1248: a key the caller pressed, or the end of a sound, on a call in a flow. Other calls are left alone. */
+  async handleFlowEvent(event: ManagedVoiceFlowEvent): Promise<void> {
+    await this.inOrder(event, async () =>
+      this.perform(
+        event,
+        await this.flowTurn(event, async (transaction, call, now) => {
+          if (event.type === 'digit') {
+            if (!/^[0-9*#]$/.test(event.digit)) return;
+            return this.deliver(transaction, event.tenantId, call, now, {
+              type: 'digit',
+              inputId: event.inputId,
+              digit: event.digit as DtmfKey,
+            });
+          }
+          if (event.token === FAREWELL_TOKEN) return;
+          if (event.token === WAITING_TOKEN) {
+            // the sound ends by itself only at the end of its files; a call an Agent took is no longer waiting
+            if (event.completed && call.flowPhase === 'QUEUED')
+              this.act(call, { type: 'wait', clips: readQueueAudio(call.queueAudio).waiting });
+            return;
+          }
+          return this.deliver(transaction, event.tenantId, call, now, {
+            type: 'playback.result',
+            token: event.token,
+            ok: true,
+          });
+        }),
+      ),
+    );
+  }
+
+  /**
+   * #1248: after a restart of the telephony node. Ends the flow calls whose caller left meanwhile and resumes the
+   * others. Calls that cannot be checked now are returned, to be tried again.
+   */
+  async recoverFlowCalls(calls: readonly ManagedVoiceFlowCall[]): Promise<ManagedVoiceFlowCall[]> {
+    const port = this.flowPort;
+    if (!port) return [];
+    const failed: ManagedVoiceFlowCall[] = [];
+    for (const call of calls) {
+      try {
+        await this.inOrder(call, async () => {
+          if (!(await port.exists(call))) {
+            await this.record({ ...call, type: 'call.hangup' });
+            return;
+          }
+          await this.resumeLine(call);
+        });
+      } catch {
+        failed.push(call);
+      }
+    }
+    return failed;
+  }
+
+  private async resumeLine(line: ManagedVoiceFlowCall) {
+    await this.perform(
+      line,
+      await this.flowTurn(line, async (_transaction, call) => this.resume(call)),
+    );
+  }
+
+  /**
+   * Repeats what may have been lost on the line: the waiting sound of a call in a queue, or the answer of a call
+   * in its flow. A prompt that was lost or ended unseen is left to the time limit of the flow's current step.
+   */
+  private resume(call: ManagedCall) {
+    if (call.flowPhase === 'FLOW') this.act(call, { type: 'answer' });
+    else if (call.flowPhase === 'QUEUED' && (call.state === 'QUEUED' || call.state === 'ASSIGNED'))
+      this.act(call, { type: 'wait', clips: readQueueAudio(call.queueAudio).waiting });
+  }
+
+  private inOrder<Result>(
+    { callUuid }: ManagedVoiceFlowCall,
+    work: () => Promise<Result>,
+  ): Promise<Result> {
+    // only flows act on the line right after a commit; without them events need no order of their own
+    if (!this.flowPort) return work();
+    const next = (this.lines.get(callUuid) ?? Promise.resolve()).then(work, work);
+    this.lines.set(callUuid, next);
+    const done = () => {
+      if (this.lines.get(callUuid) === next) this.lines.delete(callUuid);
+    };
+    void next.then(done, done);
+    return next;
+  }
+
+  /** One transaction on a flow call that still waits for its flow or for an Agent; returns the line actions. */
+  private async flowTurn(
+    { tenantId, callUuid, telephonyNodeId }: ManagedVoiceFlowCall,
+    work: (transaction: Prisma.TransactionClient, call: ManagedCall, now: Date) => Promise<void>,
+  ): Promise<VoiceFlowAction[]> {
+    return this.transaction(tenantId, async (transaction) => {
+      const call = await this.findCall(transaction, tenantId, callUuid, telephonyNodeId);
+      if (!call?.flowPhase || (call.state !== 'QUEUED' && call.state !== 'ASSIGNED')) return [];
+      await work(transaction, call, await this.now(transaction));
+      return call.actions ?? [];
+    });
+  }
+
+  private act(call: ManagedCall, ...actions: VoiceFlowAction[]) {
+    (call.actions ??= []).push(...actions);
+  }
+
+  private async deliver(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    now: Date,
+    event: Parameters<ManagedVoiceFlow['deliver']>[4],
+  ) {
+    if (call.flowPhase !== 'FLOW') return;
+    await transaction.$executeRaw`SAVEPOINT voice_flow_step`;
+    try {
+      const outcome = await this.flow.deliver(
+        transaction,
+        tenantId,
+        call.interactionId,
+        now,
+        event,
+      );
+      if (outcome) await this.settle(transaction, tenantId, call, outcome, now);
+    } catch (error) {
+      // the same step would break again every second while the caller hears nothing
+      await transaction.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_step`;
+      this.onFlowError(`voice flow step failed (interaction ${call.interactionId})`, error);
+      const routed = await this.flow.release(
+        transaction,
+        tenantId,
+        call.interactionId,
+        now,
+        'STEP_FAILED',
+      );
+      Object.assign(
+        call,
+        await this.findCall(transaction, tenantId, call.callUuid, call.telephonyNodeId),
+      );
+      call.actions = routed ? [{ type: 'wait', clips: [] }] : [];
+      await this.settle(
+        transaction,
+        tenantId,
+        call,
+        { kind: routed ? 'QUEUED' : 'FAILED', actions: [] },
+        now,
+      );
+    }
+  }
+
+  /** Follows up on what the flow decided: offers the call it handed over, or ends the one it finished. */
+  private async settle(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    outcome: VoiceFlowOutcome,
+    now: Date,
+  ) {
+    this.act(call, ...outcome.actions);
+    if (outcome.kind === 'ENDED') {
+      const reason = 'FLOW_ENDED';
+      await transaction.$executeRaw`UPDATE voice_managed_calls SET terminal_reason=${reason} WHERE tenant_id=${tenantId}::uuid AND interaction_id=${call.interactionId}::uuid`;
+      await this.intent(transaction, tenantId, call, null, 'call.hangup', reason);
+      await this.log(transaction, tenantId, call.interactionId, 'interaction.managed_terminal', {
+        reason,
+      });
+    } else if (outcome.kind === 'FAILED')
+      await this.terminal(transaction, tenantId, call, 'FLOW_FAILED', now);
+    else if (outcome.kind === 'QUEUED') {
+      Object.assign(
+        call,
+        await this.findCall(transaction, tenantId, call.callUuid, call.telephonyNodeId),
+      );
+      await this.advance(transaction, tenantId, call, now);
+    }
+  }
+
+  /**
+   * Performs the actions on the line. A prompt that cannot be played is reported back to the flow, which then
+   * takes its fallback; a caller who is gone ends the call. Never throws: the call is already stored, and the
+   * time limits of the flow and of the queue bound whatever was lost.
+   */
+  private async perform(line: ManagedVoiceFlowCall, first: VoiceFlowAction[]): Promise<void> {
+    const port = this.flowPort;
+    if (!port) return;
+    const call: ManagedVoiceFlowCall = {
+      tenantId: line.tenantId,
+      telephonyNodeId: line.telephonyNodeId,
+      callUuid: line.callUuid,
+    };
+    let actions = first;
+    try {
+      while (actions.length) {
+        let unplayable: string | undefined;
+        for (const [index, action] of actions.entries()) {
+          let result: 'DONE' | 'PLAYING' | 'UNPLAYABLE' | 'GONE' = 'DONE';
+          if (action.type === 'answer')
+            // a line that cannot be answered is ended instead of ringing until the flow's limit
+            result = await port.answer(call).catch(() => 'GONE' as const);
+          else if (action.type === 'prepare') port.prepare(call.tenantId, action.clips);
+          else if (action.type === 'wait') {
+            result = await port.wait(call, action.clips).catch((error: unknown) => {
+              // nothing else would start it again, and the wait can be an hour
+              this.silent.set(call.callUuid, call);
+              throw error;
+            });
+          } else if (action.type === 'play') {
+            result = await port.play(call, action).catch(() => 'UNPLAYABLE' as const);
+            if (result === 'UNPLAYABLE') unplayable = action.token;
+          }
+          // playing something else already replaces the current sound
+          else if (!actions.slice(index + 1).some(({ type }) => type === 'play' || type === 'wait'))
+            await port.stop(call);
+          if (result === 'GONE') {
+            await this.record({ ...call, type: 'call.hangup' });
+            return;
+          }
+        }
+        if (unplayable === FAREWELL_TOKEN)
+          // the line stays open for the length of the message: let it ring instead of going silent
+          await port.wait(call, []);
+        if (unplayable === undefined || unplayable === FAREWELL_TOKEN) return;
+        const token = unplayable;
+        actions = await this.flowTurn(call, (transaction, current, now) =>
+          this.deliver(transaction, call.tenantId, current, now, {
+            type: 'playback.result',
+            token,
+            ok: false,
+          }),
+        );
+      }
+    } catch {
+      // a lost action is bounded by the time limits; the port logs its own errors
+    }
   }
 
   async tick(tenantId: string, telephonyNodeId: string): Promise<void> {
-    await this.transaction(tenantId, async (transaction) => {
-      const calls = await transaction.$queryRaw<
-        ManagedCall[]
-      >`SELECT i.id AS "interactionId",i.state,i.agent_id AS "agentId",i.queue_id AS "queueId",
-        c.call_uuid AS "callUuid",c.telephony_node_id AS "telephonyNodeId",c.first_queue_entered_at AS "firstQueueEnteredAt",
-        c.preanswer_deadline AS "preanswerDeadline",c.current_offer_id AS "currentOfferId",c.terminal_reason AS "terminalReason",c.kind,c.destination
+    const work = await this.transaction(tenantId, async (transaction) => {
+      const calls = await transaction.$queryRaw<ManagedCall[]>`SELECT ${CALL_COLUMNS}
         FROM voice_managed_calls c JOIN interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id
-        WHERE c.tenant_id=${tenantId}::uuid AND c.telephony_node_id=${telephonyNodeId} AND i.state IN ('QUEUED','ASSIGNED')
+        WHERE c.tenant_id=${tenantId}::uuid AND i.state IN ('QUEUED','ASSIGNED')
+          AND (c.telephony_node_id=${telephonyNodeId}
+            -- the node of the call never came back: what its caller entered must not stay readable
+            OR (c.flow_phase='FLOW' AND c.preanswer_deadline<clock_timestamp()-${VOICE_FLOW_ORPHAN_SEC}*interval '1 second'))
         ORDER BY c.first_queue_entered_at,i.id FOR UPDATE OF i,c SKIP LOCKED`;
       for (const call of calls)
         await this.advance(transaction, tenantId, call, await this.now(transaction));
+      return {
+        acted: calls.filter((call) => call.actions?.length),
+        due: this.flowPort ? await this.flow.due(transaction, tenantId, telephonyNodeId) : [],
+      };
     });
+    const silent = [...this.silent.values()].filter(
+      (call) => call.tenantId === tenantId && call.telephonyNodeId === telephonyNodeId,
+    );
+    for (const call of silent) this.silent.delete(call.callUuid);
+    await Promise.allSettled([
+      ...silent.map((call) => this.inOrder(call, () => this.resumeLine(call))),
+      ...work.acted.map((call) => {
+        const line = { tenantId, telephonyNodeId, callUuid: call.callUuid };
+        return this.inOrder(line, () => this.perform(line, call.actions!));
+      }),
+      ...work.due.map((callUuid) => {
+        const line = { tenantId, telephonyNodeId, callUuid };
+        return this.inOrder(line, async () =>
+          this.perform(
+            line,
+            await this.flowTurn(line, (transaction, call, now) =>
+              this.deliver(transaction, tenantId, call, now, { type: 'due' }),
+            ),
+          ),
+        );
+      }),
+    ]);
   }
 
   async flushCommands(tenantId: string, telephonyNodeId: string): Promise<void> {
@@ -222,11 +534,7 @@ export class ManagedVoiceRuntime {
     nodeId: string,
     lock = true,
   ): Promise<ManagedCall | null> {
-    const [call] = await transaction.$queryRaw<
-      ManagedCall[]
-    >`SELECT i.id AS "interactionId",i.state,i.agent_id AS "agentId",i.queue_id AS "queueId",
-      c.call_uuid AS "callUuid",c.telephony_node_id AS "telephonyNodeId",c.first_queue_entered_at AS "firstQueueEnteredAt",
-      c.preanswer_deadline AS "preanswerDeadline",c.current_offer_id AS "currentOfferId",c.terminal_reason AS "terminalReason",c.kind,c.destination
+    const [call] = await transaction.$queryRaw<ManagedCall[]>`SELECT ${CALL_COLUMNS}
       FROM voice_managed_calls c JOIN interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id
       WHERE c.tenant_id=${tenantId}::uuid AND c.call_uuid=${callUuid} AND c.telephony_node_id=${nodeId} ${lock ? Prisma.sql`FOR UPDATE OF i,c` : Prisma.empty}`;
     return call ?? null;
@@ -235,20 +543,28 @@ export class ManagedVoiceRuntime {
   private async createCall(transaction: Prisma.TransactionClient, event: ManagedVoiceEvent) {
     if (!event.destination) return null;
     const [route] = await transaction.$queryRaw<
-      { id: string }[]
-    >`SELECT q.id FROM voice_destinations d
+      { id: string; destinationId: string; flowId: string | null }[]
+    >`SELECT q.id,d.id AS "destinationId",d.flow_id AS "flowId" FROM voice_destinations d
       JOIN queues q ON q.tenant_id=d.tenant_id AND q.id=d.queue_id
       JOIN voice_managed_queue_policies p ON p.tenant_id=q.tenant_id AND p.queue_id=q.id
-      WHERE d.tenant_id=${event.tenantId}::uuid AND d.destination=${event.destination} AND d.is_active AND q.is_active
-      AND d.entry_mode='DIRECT_QUEUE' AND q.voice_config_version=1 AND p.version=1
-      AND NOT q.auto_qm_enabled AND q.transcription_mode='OFF' AND q.routing_strategy='LONGEST_AVAILABLE_IDLE'
-      AND p.offer_timeout_sec=20 AND p.max_total_preanswer_sec=60 AND p.terminal_action='HANGUP' AND p.skip_timed_out_agent
-      AND EXISTS(SELECT 1 FROM queue_skills WHERE tenant_id=q.tenant_id AND queue_id=q.id)
-      AND NOT EXISTS(SELECT 1 FROM queue_skills qs JOIN skills s ON s.tenant_id=qs.tenant_id AND s.id=qs.skill_id
-        WHERE qs.tenant_id=q.tenant_id AND qs.queue_id=q.id AND (s.team_id IS DISTINCT FROM q.team_id OR qs.min_level NOT BETWEEN 1 AND 5))
+      WHERE d.tenant_id=${event.tenantId}::uuid AND d.destination=${event.destination} AND d.is_active
+      AND d.entry_mode='DIRECT_QUEUE' AND ${MANAGED_QUEUE_READY}
       AND EXISTS(SELECT 1 FROM tenant_voice_provisioning_policies policy CROSS JOIN LATERAL jsonb_array_elements(policy.destination_pool) item
         WHERE policy.tenant_id=q.tenant_id AND item->>'destinationId'=d.id::text AND item->>'telephonyNodeId'=${event.telephonyNodeId})`;
     if (!route) return null;
+    let flowFailed = false;
+    if (this.flowPort && route.flowId) {
+      // whatever breaks while the flow starts, the caller still gets the queue of the number
+      await transaction.$executeRaw`SAVEPOINT voice_flow_start`;
+      try {
+        const bound = await this.flow.bound(transaction, event.tenantId, route.flowId);
+        if (bound) return await this.createFlowCall(transaction, event, route.destinationId, bound);
+      } catch (error) {
+        await transaction.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_start`;
+        this.onFlowError(`voice flow ${route.flowId} could not start`, error);
+        flowFailed = true;
+      }
+    }
     const interaction = await transaction.interaction.create({
       data: {
         tenantId: event.tenantId,
@@ -262,6 +578,7 @@ export class ManagedVoiceRuntime {
           telephonyNodeId: event.telephonyNodeId,
           caller: event.caller ?? '',
           destination: event.destination,
+          ...(flowFailed ? { flow: { flowId: route.flowId, failed: 'START_FAILED' } } : {}),
         },
       },
     });
@@ -272,6 +589,67 @@ export class ManagedVoiceRuntime {
       state: 'QUEUED',
     });
     return this.findCall(transaction, event.tenantId, event.callUuid, event.telephonyNodeId);
+  }
+
+  /** #1248: the call enters the flow of its number, answered and without a queue. */
+  private async createFlowCall(
+    transaction: Prisma.TransactionClient,
+    event: ManagedVoiceEvent,
+    destinationId: string,
+    bound: BoundVoiceFlow,
+  ) {
+    const interaction = await transaction.interaction.create({
+      data: {
+        tenantId: event.tenantId,
+        channel: 'VOICE',
+        direction: 'INBOUND',
+        state: 'QUEUED',
+        externalId: event.callUuid,
+        metadata: {
+          vendor: 'freeswitch',
+          // stamps the wrap-up policy of managed v1 queues, the only ones a flow can choose
+          source: 'VOICE_FLOW',
+          telephonyNodeId: event.telephonyNodeId,
+          caller: event.caller ?? '',
+          destination: event.destination!,
+        },
+      },
+    });
+    await transaction.$executeRaw`INSERT INTO voice_managed_calls(tenant_id,interaction_id,telephony_node_id,call_uuid,first_queue_entered_at,preanswer_deadline,flow_phase)
+      SELECT ${event.tenantId}::uuid,${interaction.id}::uuid,${event.telephonyNodeId},${event.callUuid},entered,entered+${VOICE_FLOW_MAX_SEC}*interval '1 second','FLOW' FROM (SELECT clock_timestamp() AS entered) stamp`;
+    await this.log(transaction, event.tenantId, interaction.id, 'interaction.created', {
+      channel: 'VOICE',
+      state: 'QUEUED',
+      flowId: bound.flowId,
+    });
+    const call = await this.findCall(
+      transaction,
+      event.tenantId,
+      event.callUuid,
+      event.telephonyNodeId,
+    );
+    const now = await this.now(transaction);
+    const outcome = await this.flow.start(
+      transaction,
+      {
+        tenantId: event.tenantId,
+        interactionId: interaction.id,
+        destinationId,
+        caller: event.caller ?? '',
+        destination: event.destination!,
+        now,
+      },
+      bound,
+    );
+    await this.settle(transaction, event.tenantId, call!, outcome, now);
+    // the flow may already have handed the call over and offered it
+    const latest = await this.findCall(
+      transaction,
+      event.tenantId,
+      event.callUuid,
+      event.telephonyNodeId,
+    );
+    return { ...latest!, actions: call!.actions };
   }
 
   private async offer(
@@ -307,8 +685,18 @@ export class ManagedVoiceRuntime {
       return;
     }
     if (now >= call.preanswerDeadline) {
-      await this.terminal(transaction, tenantId, call, 'PREANSWER_DEADLINE_EXCEEDED', now);
+      await this.terminal(transaction, tenantId, call, this.limitReason(call), now);
       return;
+    }
+    if (call.flowPhase === 'FLOW') {
+      if (this.flowPort) return;
+      // flows were switched off while this call was in one
+      if (!(await this.flow.release(transaction, tenantId, call.interactionId, now, 'FLOWS_OFF')))
+        return this.terminal(transaction, tenantId, call, 'FLOW_FAILED', now);
+      Object.assign(
+        call,
+        await this.findCall(transaction, tenantId, call.callUuid, call.telephonyNodeId),
+      );
     }
     const current = await this.offer(transaction, tenantId, call.currentOfferId);
     if (current?.outcome === 'PENDING') {
@@ -335,14 +723,16 @@ export class ManagedVoiceRuntime {
       AND NOT EXISTS(SELECT 1 FROM interactions i WHERE i.tenant_id=u.tenant_id AND i.agent_id=u.id AND i.state IN ('ASSIGNED','ACTIVE','WRAPUP'))
       AND NOT EXISTS(SELECT 1 FROM voice_managed_commands cmd JOIN voice_managed_offers old_offer ON old_offer.tenant_id=cmd.tenant_id AND old_offer.id=cmd.offer_id
         WHERE cmd.tenant_id=u.tenant_id AND old_offer.agent_id=u.id AND cmd.status='PENDING' AND cmd.command_type IN ('offer.cancel','call.hangup'))
-      AND NOT EXISTS(SELECT 1 FROM voice_managed_offers o WHERE o.tenant_id=u.tenant_id AND o.interaction_id=${call.interactionId}::uuid AND o.agent_id=u.id AND o.outcome IN ('TIMED_OUT','CANCELLED'))
+      AND NOT EXISTS(SELECT 1 FROM voice_managed_offers o WHERE o.tenant_id=u.tenant_id AND o.interaction_id=${call.interactionId}::uuid AND o.agent_id=u.id AND o.outcome IN ('TIMED_OUT','CANCELLED')
+        -- a call from a flow may wait an hour, so an Agent who missed it is asked again later
+        AND (${call.flowPhase === null} OR o.expires_at>clock_timestamp()-${VOICE_FLOW_REOFFER_SEC}*interval '1 second'))
       AND NOT EXISTS(SELECT 1 FROM queue_skills qs LEFT JOIN agent_skills a ON a.tenant_id=qs.tenant_id AND a.skill_id=qs.skill_id AND a.user_id=u.id
         WHERE qs.tenant_id=u.tenant_id AND qs.queue_id=q.id AND (a.user_id IS NULL OR a.level<qs.min_level))
       ORDER BY (SELECT max(started_at) FROM agent_state_logs s WHERE s.tenant_id=u.tenant_id AND s.user_id=u.id),u.id FOR UPDATE OF u SKIP LOCKED LIMIT 1`;
     if (!agent) return;
     const assignedAt = await this.now(transaction);
     if (assignedAt >= call.preanswerDeadline)
-      return this.terminal(transaction, tenantId, call, 'PREANSWER_DEADLINE_EXCEEDED', assignedAt);
+      return this.terminal(transaction, tenantId, call, this.limitReason(call), assignedAt);
     const offer: ManagedOffer = {
       id: randomUUID(),
       interactionId: call.interactionId,
@@ -368,6 +758,11 @@ export class ManagedVoiceRuntime {
       expiresAt: offer.expiresAt.toISOString(),
     });
     await this.intent(transaction, tenantId, call, offer, 'offer.create');
+  }
+
+  private limitReason(call: ManagedCall) {
+    if (call.flowPhase === 'FLOW') return 'FLOW_TIME_LIMIT';
+    return call.flowPhase === 'QUEUED' ? 'QUEUE_WAIT_EXCEEDED' : 'PREANSWER_DEADLINE_EXCEEDED';
   }
 
   private async answer(
@@ -503,6 +898,8 @@ export class ManagedVoiceRuntime {
       data: { state: 'ABANDONED', endedAt: now, offerExpiresAt: null, requeueAt: null },
     });
     if (!changed.count) return;
+    if (call.flowPhase === 'FLOW')
+      await this.flow.abandon(transaction, tenantId, call.interactionId, now);
     await transaction.$executeRaw`UPDATE voice_managed_calls SET terminal_reason=${reason} WHERE tenant_id=${tenantId}::uuid AND interaction_id=${call.interactionId}::uuid`;
     const current = await this.offer(transaction, tenantId, call.currentOfferId);
     if (current) {
@@ -515,11 +912,38 @@ export class ManagedVoiceRuntime {
       const offer = await this.offer(transaction, tenantId, previous.id);
       await this.intent(transaction, tenantId, call, offer, 'offer.cancel', reason);
     }
-    await this.intent(transaction, tenantId, call, current, 'call.hangup', reason);
+    await this.intent(
+      transaction,
+      tenantId,
+      call,
+      // the line of a flow call may stay open for its closing message: no Agent has to wait for that
+      call.flowPhase ? null : current,
+      'call.hangup',
+      reason,
+      reason === 'QUEUE_WAIT_EXCEEDED'
+        ? await this.farewell(transaction, tenantId, call, now)
+        : undefined,
+    );
     await this.log(transaction, tenantId, call.interactionId, 'interaction.managed_terminal', {
       reason,
     });
     await this.log(transaction, tenantId, call.interactionId, 'interaction.abandoned', { reason });
+  }
+
+  /** Plays the closing message of a queue wait; returns when the line may be ended. */
+  private async farewell(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    now: Date,
+  ): Promise<Date | undefined> {
+    const clips = readQueueAudio(call.queueAudio).timeout;
+    if (!this.flowPort || !clips.length) return undefined;
+    const lengths = await this.flow.durations(transaction, tenantId, clips);
+    const total = clips.reduce((sum, id) => sum + (lengths.get(id) ?? 0), 0);
+    if (!total) return undefined;
+    this.act(call, { type: 'play', token: FAREWELL_TOKEN, clips });
+    return new Date(now.getTime() + total + 1_000);
   }
 
   private async release(
@@ -564,6 +988,7 @@ export class ManagedVoiceRuntime {
     offer: ManagedOffer | null,
     type: ManagedVoiceDirectCommand['type'],
     reason?: string,
+    notBefore?: Date,
   ) {
     const [existing] = await transaction.$queryRaw<
       { id: string }[]
@@ -592,6 +1017,7 @@ export class ManagedVoiceRuntime {
           }
         : {}),
       ...(reason ? { reason } : {}),
+      ...(notBefore ? { notBefore: notBefore.toISOString() } : {}),
     };
     await transaction.$executeRaw`INSERT INTO voice_managed_commands(tenant_id,id,interaction_id,telephony_node_id,call_uuid,offer_id,command_type,payload)
       VALUES(${tenantId}::uuid,${command.commandId}::uuid,${call.interactionId}::uuid,${call.telephonyNodeId},${call.callUuid},${offer?.id ?? null}::uuid,${type},${JSON.stringify(command)}::jsonb)`;
@@ -605,6 +1031,7 @@ export class ManagedVoiceRuntime {
       SELECT id,payload FROM voice_managed_commands WHERE tenant_id=${tenantId}::uuid AND telephony_node_id=${nodeId} AND call_uuid=${callUuid} AND status='PENDING' ORDER BY created_at,id`,
     );
     for (const row of commands) {
+      if (row.payload.notBefore && Date.now() < Date.parse(row.payload.notBefore)) continue;
       await withTenantDatabaseTransaction(
         this.dispatchDatabase,
         tenantId,

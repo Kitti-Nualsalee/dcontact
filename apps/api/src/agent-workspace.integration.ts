@@ -315,6 +315,27 @@ test('the Agent snapshot uses the tenant/user from the token and returns the aut
   };
   // an incoming call shows its caller, whatever the team may see
   assert.equal(await callerNow(), '0812345678');
+  // #1248 what the voice flow gathered comes with the call; entries the API cannot show are left out
+  await owner.interaction.update({
+    where: { id: interactionAId },
+    data: {
+      metadata: {
+        caller: '0812345678',
+        flow: {
+          attached: {
+            variables: [{ key: 'memberNo', label: 'Member number', value: '5678' }, { key: 'bad' }],
+          },
+        },
+      },
+    },
+  });
+  const withFlow = await fetch(`http://127.0.0.1:${address.port}/api/v1/workspace/agent/snapshot`, {
+    headers: { authorization: 'Bearer agent-a-token' },
+  });
+  assert.deepEqual(
+    ((await withFlow.json()) as { interaction: { flowData?: unknown } }).interaction.flowData,
+    [{ key: 'memberNo', label: 'Member number', value: '5678' }],
+  );
   for (const source of ['AGENT_CALLBACK', 'OUTBOUND_PREVIEW']) {
     await owner.interaction.update({
       where: { id: interactionAId },

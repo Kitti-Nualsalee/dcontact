@@ -2,30 +2,42 @@
  * #1201 round 2: dialogs that make a new flow from a document — import from a file, duplicate.
  *
  * Both create a flow whose first draft is the document and open it; nothing is published and no
- * entry point is bound. Import lets the Admin map queues and schedules the file names but this
- * tenant does not have; a reference left unmapped shows in the draft's problems.
+ * entry point is bound. Import lets the Admin map queues, schedules and prompt files the file names but
+ * this tenant does not have; a reference left unmapped shows in the draft's problems.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
-import type { FlowDocumentV1 } from '@d-contact/flow-engine';
+import type { FlowDocumentV1, FlowFamily } from '@d-contact/flow-engine';
 import { Button, Dialog, FileTrigger, Select, TextField, toastQueue } from '@d-contact/ui-react';
 import type { FlowApi, FlowOptions, FlowSummary } from './api.js';
 import { errorText } from './labels.js';
+import type { VoicePrompt } from './prompts-api.js';
 import {
   FLOW_IMPORT_MAX_BYTES,
   flowReferences,
   freeName,
   parseImport,
+  poolOf,
   remapReferences,
   suggestMapping,
   type FlowExportFile,
   type FlowReference,
   type ImportProblem,
+  type ReferencePools,
 } from './transfer.js';
+
+/** what a flow of this family can point at in this tenant */
+function poolsFor(loaded: Loaded, family: FlowFamily): ReferencePools {
+  return {
+    queues: loaded.options.queues.filter((queue) => family === 'CHAT' || queue.voice),
+    businessHours: loaded.options.businessHours,
+    prompts: loaded.prompts,
+  };
+}
 
 const UNMAPPED = '__unmapped__';
 
-type Loaded = { options: FlowOptions; names: string[] };
+type Loaded = { options: FlowOptions; prompts: VoicePrompt[]; names: string[] };
 
 /** Options for the mapping and the names already taken; one request each when the dialog opens. */
 function useTenantLists(api: FlowApi) {
@@ -36,9 +48,15 @@ function useTenantLists(api: FlowApi) {
   useEffect(() => {
     let live = true;
     setState({ status: 'loading' });
-    Promise.all([api.options(), api.list()]).then(
-      ([options, list]) =>
-        live && setState({ status: 'ready', options, names: list.flows.map((flow) => flow.name) }),
+    Promise.all([api.options(), api.prompts.list(), api.list()]).then(
+      ([options, { prompts }, list]) =>
+        live &&
+        setState({
+          status: 'ready',
+          options,
+          prompts,
+          names: list.flows.map((flow) => flow.name),
+        }),
       () => live && setState({ status: 'error' }),
     );
     return () => {
@@ -63,7 +81,7 @@ function useCreate(api: FlowApi, onCreated: (flow: FlowSummary) => void) {
       .create({
         name: input.name.trim(),
         description: input.description,
-        family: 'CHAT',
+        family: input.document.family,
         document: input.document,
       })
       .then(
@@ -111,11 +129,11 @@ export function ImportFlowDialog({
     [picked],
   );
   const ready = lists.state.status === 'ready' ? lists.state : null;
-  const missing = ready
-    ? references.filter((ref) => {
-        const pool = ref.kind === 'queue' ? ready.options.queues : ready.options.businessHours;
-        return !pool.some((option) => option.id.toLowerCase() === ref.id);
-      })
+  const pools = ready && picked ? poolsFor(ready, picked.file.document.family) : null;
+  const missing = pools
+    ? references.filter(
+        (ref) => !poolOf(pools, ref.kind).some((option) => option.id.toLowerCase() === ref.id),
+      )
     : [];
   const unmapped = missing.filter((ref) => !mapping.get(`${ref.kind}:${ref.id}`)).length;
 
@@ -140,7 +158,10 @@ export function ImportFlowDialog({
         }),
       );
       setMapping(
-        suggestMapping(flowReferences(result.file.document, result.file.references), ready.options),
+        suggestMapping(
+          flowReferences(result.file.document, result.file.references),
+          poolsFor(ready, result.file.document.family),
+        ),
       );
     }
   };
@@ -157,7 +178,7 @@ export function ImportFlowDialog({
   };
 
   const label = (ref: FlowReference) =>
-    t(ref.kind === 'queue' ? 'transfer.mapQueue' : 'transfer.mapHours', {
+    t(`transfer.map.${ref.kind}`, {
       name: ref.name ?? ref.id.slice(0, 8),
       count: ref.nodeIds.length,
     });
@@ -240,11 +261,16 @@ export function ImportFlowDialog({
             {missing.length ? (
               <fieldset className="flow-import-map">
                 <legend>{t('transfer.mapTitle')}</legend>
-                <p className="flows-muted">{t('transfer.mapHint')}</p>
+                <p className="flows-muted">
+                  {t(
+                    missing.some((ref) => ref.kind === 'prompt')
+                      ? 'transfer.mapHintPrompts'
+                      : 'transfer.mapHint',
+                  )}
+                </p>
                 {missing.map((ref) => {
                   const key = `${ref.kind}:${ref.id}`;
-                  const pool =
-                    ref.kind === 'queue' ? ready.options.queues : ready.options.businessHours;
+                  const pool = pools ? poolOf(pools, ref.kind) : [];
                   return (
                     <Select
                       key={key}
@@ -257,7 +283,12 @@ export function ImportFlowDialog({
                       }
                       options={[
                         { id: UNMAPPED, label: t('transfer.unmapped') },
-                        ...pool.map((option) => ({ id: option.id, label: option.name })),
+                        ...pool.map((option) => ({
+                          id: option.id,
+                          label: option.language
+                            ? `${option.name} · ${t(`prompts.languages.${option.language}`)}`
+                            : option.name,
+                        })),
                       ]}
                     />
                   );

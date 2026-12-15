@@ -16,9 +16,9 @@ import {
   businessHoursOpenState,
   validateBusinessClosure,
   validateBusinessHours,
-  type BusinessClosure,
   type WeeklyWindow,
 } from '@d-contact/flow-engine';
+import { closuresForEvaluation } from '@d-contact/router';
 import { FlowError, flowUuid } from './flow-errors.js';
 import type { FlowActor } from './flow-authoring.js';
 
@@ -79,18 +79,6 @@ interface ClosureRow {
 }
 
 const dateOnly = (value: Date) => value.toISOString().slice(0, 10);
-
-/** The closures of a set in the shape the evaluator reads. */
-export function closuresForEvaluation(rows: readonly ClosureRow[]): BusinessClosure[] {
-  return rows.map((row) => ({
-    startDate: dateOnly(row.startDate),
-    endDate: dateOnly(row.endDate),
-    ...(row.startTime !== null && row.endTime !== null
-      ? { startTime: row.startTime, endTime: row.endTime }
-      : {}),
-    recursYearly: row.recursYearly,
-  }));
-}
 
 const closureView = (row: ClosureRow): BusinessClosureView => ({
   id: row.id,

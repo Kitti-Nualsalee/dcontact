@@ -225,6 +225,8 @@ jobs:
         run: |
           pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/business-hours-settings.integration.ts
           pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/flow-chat.integration.ts
+          pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/voice-prompts.integration.ts
+          pnpm --filter @d-contact/router exec tsx --test --test-concurrency=1 src/managed-voice-flow.integration.ts
       - name: Check tenant dispositions (AM3) sets, queue binding, wrap-up choice and isolation under real RLS
         run: |
           pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/dispositions.integration.ts

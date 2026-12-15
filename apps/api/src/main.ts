@@ -60,7 +60,7 @@ import {
 import { DcExprEvaluator } from '@d-contact/expression';
 import { IamJourneyAuthoringAuthorizer } from '@d-contact/iam';
 import { createConsumer, createInMemoryIdempotencyStore } from '@d-contact/kafka';
-import { KAFKA_TOPICS, type TelephonyCallEvent } from '@d-contact/shared';
+import { KAFKA_TOPICS, resolveFlows, type TelephonyCallEvent } from '@d-contact/shared';
 import {
   KeycloakAccessTokenVerifier,
   WorkspaceSessionGateway,
@@ -151,7 +151,6 @@ import {
 } from './tenant-queue-api.js';
 import { fanoutAgentOffer } from './agent-offer-fanout.js';
 import { resolveWebchat } from './webchat-config.js';
-import { resolveFlows } from './flow-config.js';
 import {
   BUSINESS_HOURS_SETTINGS,
   BusinessHoursController,
@@ -161,6 +160,9 @@ import {
 import { FlowAuthoring } from './flow-authoring.js';
 import { createChatFlowHost } from './flow-chat-wiring.js';
 import { BusinessHoursSettings } from './business-hours-settings.js';
+import { configuredPromptStorage } from './prompt-storage.js';
+import { VoicePrompts } from './voice-prompts.js';
+import { VOICE_PROMPTS, VoicePromptsController } from './voice-prompts-api.js';
 import { resolveLineApiBaseUrl, resolveLineChat } from './line-chat-config.js';
 import { LineChatClient } from './line-chat-client.js';
 import { LineChatService } from './line-chat-service.js';
@@ -907,7 +909,7 @@ class WorkspaceSessionController {
       ? [LineChatWebhookController, LineChannelController, LineChannelsController]
       : []),
     ...(agentCallbacksEnabled ? [AgentCallbacksController] : []),
-    ...(flowsEnabled ? [FlowsController, BusinessHoursController] : []),
+    ...(flowsEnabled ? [FlowsController, BusinessHoursController, VoicePromptsController] : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
     ...(wfmRtaEnabled ? [WfmRtaController] : []),
     ...(wfmForecastEnabled ? [WfmForecastController] : []),
@@ -1024,6 +1026,9 @@ class WorkspaceSessionController {
     { provide: WEBCHAT_DATABASE, useValue: prisma },
     { provide: FLOW_AUTHORING, useValue: new FlowAuthoring(prisma) },
     { provide: BUSINESS_HOURS_SETTINGS, useValue: new BusinessHoursSettings(prisma) },
+    ...(flowsEnabled
+      ? [{ provide: VOICE_PROMPTS, useValue: new VoicePrompts(prisma, configuredPromptStorage()) }]
+      : []),
     { provide: DISPOSITIONS_DATABASE, useValue: prisma },
     { provide: WEBCHAT_WIDGET_DIR, useFactory: defaultWebchatWidgetDir },
     { provide: TEAM_SEGMENT_SCOPE_DATABASE, useValue: prisma },

@@ -18,6 +18,10 @@
       "CALLER_HANGUP": "Caller ended the call",
       "AGENT_HANGUP": "The conversation ended",
       "NO_ELIGIBLE_AGENT": "No eligible Agent",
+      "QUEUE_WAIT_EXCEEDED": "The caller reached the longest queue wait set in the flow",
+      "FLOW_ENDED": "The flow ended the call",
+      "FLOW_FAILED": "The flow could not continue",
+      "FLOW_TIME_LIMIT": "The call stayed in the flow too long",
       "UNKNOWN": "Terminal reason is unavailable"
     },
     "teardown": {

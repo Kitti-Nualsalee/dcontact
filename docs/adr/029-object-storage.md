@@ -38,7 +38,7 @@ maintainer ภายนอกรายเดียว และ license ขอ�
    | `S3_REGION` | region (default `us-east-1`) |
    | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | credential ของแอป ไม่ใช่ root |
    | `S3_FORCE_PATH_STYLE` | default `true` |
-   | `S3_BUCKET_<ชื่อ>` | ชื่อ bucket เช่น `S3_BUCKET_RECORDINGS`, `S3_BUCKET_GOVERNANCE_EXPORTS`, `S3_BUCKET_UAT_EVIDENCE` |
+   | `S3_BUCKET_<ชื่อ>` | ชื่อ bucket เช่น `S3_BUCKET_RECORDINGS`, `S3_BUCKET_GOVERNANCE_EXPORTS`, `S3_BUCKET_UAT_EVIDENCE`, `S3_BUCKET_PROMPTS` |
 
    ระหว่างเปลี่ยนผ่านยังอ่าน `MINIO_*` และชื่อ bucket env เดิมเป็น fallback ได้ และต้อง log เตือนว่า
    deprecated ส่วน adapter เปลี่ยนชื่อเป็น `S3*` (เช่น `S3RecordingStorage`)

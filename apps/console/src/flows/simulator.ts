@@ -9,6 +9,7 @@ import {
   step,
   type BusinessHoursSchedule as EngineSchedule,
   type CompiledFlowV1,
+  type DtmfKey,
   type FlowDocumentV1,
   type FlowEffect,
   type FlowEnvironment,
@@ -22,9 +23,15 @@ import {
 
 export interface SimSettings {
   language: FlowLanguage;
-  channel: 'WEBCHAT' | 'LINE';
+  channel: 'WEBCHAT' | 'LINE' | 'VOICE';
   entryPointId: string;
+  /** chat only */
   customerName: string;
+  /** calls only */
+  callerNumber?: string;
+  dialedNumber?: string;
+  /** calls only: length of the prompt files by lowercase id, so the simulated clock moves like a call */
+  promptDurationSec?: Readonly<Record<string, number>>;
   /** simulated time the run starts at */
   at: Date;
   /** keyed by queue id (as written in the flow) */
@@ -34,7 +41,17 @@ export interface SimSettings {
 export type SimLine =
   | { kind: 'bot'; id: string; text: string; quickReplies: readonly QuickReply[] }
   | { kind: 'customer'; id: string; text: string }
-  | { kind: 'enqueue'; id: string; queueId: string; fallbackQueueId?: string }
+  /** files a caller hears, in order */
+  | { kind: 'play'; id: string; clips: readonly string[] }
+  | { kind: 'key'; id: string; key: DtmfKey }
+  | {
+      kind: 'enqueue';
+      id: string;
+      queueId: string;
+      fallbackQueueId?: string;
+      /** calls only: what the caller hears and how long they can wait */
+      waiting?: { maxWaitSec: number; clips: readonly string[]; timeoutClips: readonly string[] };
+    }
   | { kind: 'queued'; id: string; queueId: string }
   | { kind: 'queueFailed'; id: string }
   | { kind: 'timeout'; id: string }
@@ -84,7 +101,13 @@ function environment(
   const queueStatus: Record<string, QueueStatusSnapshot> = {};
   for (const [id, status] of Object.entries(session.settings.queueStatus))
     queueStatus[id.toLowerCase()] = status;
-  return { now, businessHours: session.schedules, queueStatus };
+  const { promptDurationSec } = session.settings;
+  return {
+    now,
+    businessHours: session.schedules,
+    queueStatus,
+    ...(promptDurationSec ? { promptDurationSec } : {}),
+  };
 }
 
 function scheduleMap(
@@ -120,8 +143,10 @@ function apply(
         id: id(),
         queueId: effect.queueId,
         ...(effect.fallbackQueueId ? { fallbackQueueId: effect.fallbackQueueId } : {}),
+        ...(effect.waiting ? { waiting: effect.waiting } : {}),
       });
-    } else lines.push({ kind: 'closed', id: id() });
+    } else if (effect.type === 'play') lines.push({ kind: 'play', id: id(), clips: effect.clips });
+    else if (effect.type === 'close') lines.push({ kind: 'closed', id: id() });
   }
   const outcome = result.run.outcome;
   if (outcome?.kind === 'QUEUED')
@@ -155,7 +180,12 @@ export function simStart(
       system: {
         channel: settings.channel,
         entryPointId: settings.entryPointId,
-        customerName: settings.customerName,
+        ...(compiled.compiled.family === 'VOICE'
+          ? {
+              callerNumber: settings.callerNumber?.trim() || null,
+              dialedNumber: settings.dialedNumber ?? null,
+            }
+          : { customerName: settings.customerName }),
       },
     },
     environment(base, settings.at),
@@ -169,7 +199,7 @@ export function simStart(
     enqueue: null,
     nextId: 1,
   };
-  return { ok: true, session: apply(session, result) };
+  return { ok: true, session: settle(apply(session, result)) };
 }
 
 function send(session: SimSession, event: FlowEvent, now: Date, extra: SimLine[] = []): SimSession {
@@ -179,7 +209,78 @@ function send(session: SimSession, event: FlowEvent, now: Date, extra: SimLine[]
 }
 
 export function canAnswer(session: SimSession): boolean {
-  return session.run.wait?.kind === 'INPUT';
+  return session.run.wait?.kind === 'INPUT' && session.compiled.family === 'CHAT';
+}
+
+// ───────────────────────────── calls ─────────────────────────────
+
+/** the prompt playing now: its place in the run and whether a key is taken while it plays */
+function playing(session: SimSession): { token: string; keys: boolean } | null {
+  const wait = session.run.wait;
+  if (wait?.kind !== 'PLAYBACK' && !(wait?.kind === 'INPUT' && wait.prompting)) return null;
+  const node = session.compiled.nodes[wait.nodeId];
+  const interruptible = (node?.config as { interruptible?: boolean } | undefined)?.interruptible;
+  return {
+    token: wait.token,
+    keys:
+      wait.kind === 'INPUT' ? interruptible !== false : node?.type === 'PLAY' && !!interruptible,
+  };
+}
+
+/** the prompt is heard to its end; the clock moves by its length */
+function finishPrompt(session: SimSession, token: string): SimSession {
+  const heard = [...session.lines].reverse().find((line) => line.kind === 'play');
+  const seconds =
+    heard?.kind === 'play'
+      ? heard.clips.reduce(
+          (sum, id) => sum + (session.settings.promptDurationSec?.[id.toLowerCase()] ?? 0),
+          0,
+        )
+      : 0;
+  return send(
+    session,
+    { type: 'playback.result', token, ok: true },
+    new Date(session.clock.getTime() + seconds * 1000),
+  );
+}
+
+/** Nothing can be pressed during these prompts, so the test goes straight to the next thing to do. */
+function settle(session: SimSession): SimSession {
+  let current = session;
+  for (let prompt = playing(current); prompt && !prompt.keys; prompt = playing(current)) {
+    const next = finishPrompt(current, prompt.token);
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+export type SimCallState = 'PROMPT' | 'KEYS' | null;
+
+/** what the caller can do: press keys while a prompt plays, or after it */
+export function simCallState(session: SimSession): SimCallState {
+  if (session.compiled.family !== 'VOICE') return null;
+  if (playing(session)) return 'PROMPT';
+  return session.run.wait?.kind === 'INPUT' ? 'KEYS' : null;
+}
+
+export function simKey(session: SimSession, key: DtmfKey): SimSession {
+  if (!simCallState(session)) return session;
+  const line: SimLine = { kind: 'key', id: `l${session.nextId}`, key };
+  return settle(
+    send(
+      { ...session, nextId: session.nextId + 1 },
+      { type: 'digit', inputId: `sim-${session.nextId}`, digit: key },
+      session.clock,
+      [line],
+    ),
+  );
+}
+
+/** the caller listens to the whole prompt without pressing anything */
+export function simHearPrompt(session: SimSession): SimSession {
+  const prompt = playing(session);
+  return prompt ? settle(finishPrompt(session, prompt.token)) : session;
 }
 
 export function simAnswer(session: SimSession, text: string, optionId?: string): SimSession {
@@ -198,12 +299,15 @@ export function simTimeout(session: SimSession): SimSession {
   const wait = session.run.wait;
   if (wait?.kind !== 'INPUT') return session;
   const at = new Date(wait.expiresAt);
-  const line: SimLine = { kind: 'timeout', id: `l${session.nextId}` };
-  return send(
-    { ...session, nextId: session.nextId + 1 },
-    { type: 'timer', token: wait.token },
-    at,
-    [line],
+  // a pause after the last key of a number completes it; that is not silence
+  const typed = wait.digits !== undefined;
+  return settle(
+    send(
+      { ...session, nextId: session.nextId + 1 },
+      { type: 'timer', token: wait.token },
+      at,
+      typed ? [] : [{ kind: 'timeout', id: `l${session.nextId}` }],
+    ),
   );
 }
 
@@ -216,11 +320,13 @@ export function simQueueAnswer(
   if (!request) return session;
   if (answer === 'failed') {
     const line: SimLine = { kind: 'queueFailed', id: `l${session.nextId}` };
-    return send(
-      { ...session, nextId: session.nextId + 1 },
-      { type: 'enqueue.result', token: request.token, ok: false },
-      session.clock,
-      [line],
+    return settle(
+      send(
+        { ...session, nextId: session.nextId + 1 },
+        { type: 'enqueue.result', token: request.token, ok: false },
+        session.clock,
+        [line],
+      ),
     );
   }
   const queueId =
