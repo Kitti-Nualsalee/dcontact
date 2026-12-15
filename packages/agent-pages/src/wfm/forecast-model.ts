@@ -14,7 +14,7 @@ import type {
 import { WfmApiError } from './api.js';
 
 /** below this much history the model is a rough start (plan §5.1: six weeks) */
-export const MODEL_HISTORY_DAYS = 42;
+export const MODEL_HISTORY_WEEKS = 6;
 export const FORECAST_VOLUME_MAX = 10_000;
 export const FORECAST_AHT_MAX = 86_400;
 

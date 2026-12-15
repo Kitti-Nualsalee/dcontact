@@ -7880,6 +7880,7 @@ model WfmForecast {
   channels           String[]
   historyWeeks       Int       @default(8) @map("history_weeks")
   historyDays        Int       @default(0) @map("history_days")
+  historyWeeksUsed   Int?      @map("history_weeks_used")
   status             String    @default("DRAFT")
   slTargetPct        Int       @map("sl_target_pct")
   slThresholdSec     Int       @map("sl_threshold_sec")

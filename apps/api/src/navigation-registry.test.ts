@@ -412,6 +412,8 @@ test('#1073 the WFM apps are in the menu by role (time off also for supervisors)
     ids(visibleApps({ roles, entitlements: FULL }, enabled)).filter((id) => wfmIds.includes(id));
   assert.deepEqual(visibleTo(['admin']), wfmIds);
   assert.deepEqual(visibleTo(['supervisor']), ['wfm-time-off', 'wfm-adherence']);
+  // plan §3: a planner makes and publishes schedules, the settings stay with admins
+  assert.deepEqual(visibleTo(['wfm_planner']), ['wfm-schedules']);
   assert.deepEqual(visibleTo(['agent']), []);
   assert.ok(enabled.filter((app) => wfmIds.includes(app.id)).every((app) => app.area === 'wfm'));
 });

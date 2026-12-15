@@ -470,6 +470,56 @@ test('planners and supervisors read the board; admins configure groups; publish 
     [[people.admin.userId, 1, 1]],
   );
 
+  // plan §3: a planner makes, fills and publishes a schedule of their own; the settings stay with admins
+  for (const read of ['sites', `sites/${site.body.id}/shift-templates`, 'agents', 'schedules'])
+    assert.equal((await call('planner', 'GET', read)).status, 200, read);
+  const planned = await call('planner', 'POST', 'schedules', {
+    siteId: site.body.id,
+    name: 'Week 2',
+    periodStart: '2027-01-11',
+    periodEnd: '2027-01-17',
+  });
+  assert.equal(planned.status, 201);
+  const plannedPath = `schedules/${planned.body.id}`;
+  const plannedDraft = await call('planner', 'PUT', `${plannedPath}/assignments`, {
+    changes: [{ userId: people.agent.userId, dateLocal: '2027-01-11', templateId: day.body.id }],
+  });
+  assert.equal(plannedDraft.status, 200);
+  for (const token of ['agent', 'supervisor']) {
+    assert.equal((await call(token, 'GET', plannedPath)).status, 403, token);
+    assert.equal(
+      (
+        await call(token, 'POST', `${plannedPath}/publish`, {
+          expectedVersion: plannedDraft.body.version,
+        })
+      ).status,
+      403,
+      token,
+    );
+  }
+  const plannedPublish = await call('planner', 'POST', `${plannedPath}/publish`, {
+    expectedVersion: plannedDraft.body.version,
+  });
+  assert.deepEqual([plannedPublish.status, plannedPublish.body.status], [200, 'PUBLISHED']);
+  const plannedHistory = await call('planner', 'GET', `${plannedPath}/publish-history`);
+  assert.equal(plannedHistory.body.items[0].publishedByUserId, people.planner.userId);
+  for (const [method, path] of [
+    ['POST', 'sites'],
+    ['PATCH', `sites/${site.body.id}`],
+    ['POST', 'shift-templates'],
+    ['PATCH', `shift-templates/${day.body.id}`],
+    ['POST', 'activity-types'],
+    ['GET', 'labor-rule-sets'],
+    ['POST', 'labor-rule-sets'],
+    ['PUT', 'adherence-settings'],
+    ['POST', 'planning-groups'],
+  ] as const)
+    assert.equal(
+      (await call('planner', method, path, method === 'GET' ? undefined : {})).status,
+      403,
+      `${method} ${path}`,
+    );
+
   // planning groups: admins configure, supervisors and planners read
   assert.equal((await call(null, 'GET', 'planning-groups')).status, 401);
   assert.equal((await call('agent', 'GET', 'planning-groups')).status, 403);
