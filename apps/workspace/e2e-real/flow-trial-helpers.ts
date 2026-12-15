@@ -144,9 +144,12 @@ export async function adminSession(browser: Browser) {
   });
   const flowsUrl = `${consoleOrigin}/?tenant=demo&view=flows`;
   await signIn(admin, flowsUrl, 'admin@demo.local', adminPassword, text('common', 'auth.signIn'));
+  // only a token of the page that stays counts: a call during the sign-in redirects would be cut off
+  token = '';
   await admin.goto(flowsUrl);
   await expect(admin.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => token, { timeout: 30_000 }).not.toBe('');
+  await admin.waitForLoadState('networkidle');
 
   // through the Admin's page: the deployment's host may only resolve inside the browser
   const call = async (method: string, path: string, data?: unknown) => {

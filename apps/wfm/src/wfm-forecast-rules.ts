@@ -307,20 +307,28 @@ export function intervalsOfDay(timeZone: string, dateLocal: string): Date[] {
 
 const weekday = (dateLocal: string) => (((dayNumber(dateLocal) + 4) % 7) + 7) % 7;
 
+/** a weekday whose average day has less than this share of the busiest weekday's work is not a working day */
+const WORKING_DAY_SHARE = 0.1;
+
 /**
- * Weeks of history behind a set of days: how many times the typical weekday occurs (the lower median over the
- * weekdays that have any). The model averages same weekdays, so this is how many samples it has; a centre closed at
- * weekends is not short of history, and neither a one-off Saturday nor a holiday moves the figure. A weekday that
- * repeats but has at most half of that is a working day opened later: its own samples decide, because its forecast
- * rests on them alone.
+ * Weeks of history behind the work offered per date: how many times the typical working weekday occurs (the lower
+ * median). The model averages same weekdays, so this is how many samples it has; a centre closed at weekends is not
+ * short of history, and neither a one-off Saturday, a few stray calls on Sundays nor a holiday moves the figure. A
+ * working weekday that repeats but has at most half of that was opened later: its own samples decide, because its
+ * forecast rests on them alone.
  */
-export function weeksOfHistory(days: readonly string[]): number {
-  const perWeekday = new Map<number, number>();
-  for (const day of new Set(days)) {
-    const key = weekday(day);
-    perWeekday.set(key, (perWeekday.get(key) ?? 0) + 1);
+export function weeksOfHistory(offeredByDate: ReadonlyMap<string, number>): number {
+  const perWeekday = new Map<number, { days: number; offered: number }>();
+  for (const [date, offered] of offeredByDate) {
+    const entry = perWeekday.get(weekday(date)) ?? { days: 0, offered: 0 };
+    perWeekday.set(weekday(date), { days: entry.days + 1, offered: entry.offered + offered });
   }
-  const counts = [...perWeekday.values()].sort((x, y) => x - y);
+  const all = [...perWeekday.values()];
+  const busiest = Math.max(0, ...all.map((entry) => entry.offered / entry.days));
+  const counts = all
+    .filter((entry) => entry.offered / entry.days >= busiest * WORKING_DAY_SHARE)
+    .map((entry) => entry.days)
+    .sort((x, y) => x - y);
   const typical = counts[Math.floor((counts.length - 1) / 2)] ?? 0;
   return counts.find((count) => count >= 2 && count <= typical / 2) ?? typical;
 }
@@ -416,7 +424,16 @@ export function forecastModel(input: ForecastModelInput): ForecastModelResult {
     ...input.channels.map((channel) => daysWithData.get(channel)?.size ?? 0),
   );
   const historyWeeksUsed = Math.min(
-    ...input.channels.map((channel) => weeksOfHistory([...(daysWithData.get(channel) ?? [])])),
+    ...input.channels.map((channel) =>
+      weeksOfHistory(
+        new Map(
+          [...(byDay.get(channel) ?? [])].map(([date, rows]) => [
+            date,
+            [...rows.values()].reduce((sum, row) => sum + row.offered, 0),
+          ]),
+        ),
+      ),
+    ),
   );
   return { slots, historyDays, historyWeeksUsed };
 }
