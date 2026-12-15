@@ -21,6 +21,8 @@ interface Payload {
   name: string;
   isActive: boolean;
   recordingEnabled: boolean;
+  transcription: { mode: string; language: string; ready?: boolean };
+  field?: string;
   nextCursor: string;
   result: unknown;
   items: { id: string; teamId: string; email?: unknown }[];
@@ -967,7 +969,7 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
     });
   });
   await context.test(
-    '#991 a managed queue can enable recording and be enabled; auto QM/transcription is still blocked',
+    '#991 a managed queue can enable recording and be enabled; auto QM and manual transcription are still blocked',
     async () => {
       await owner.$executeRaw`UPDATE voice_managed_runtime_readiness SET expires_at=clock_timestamp()+interval '1 minute' WHERE tenant_id=${tenantId}::uuid`;
       const revisionOf = async () =>
@@ -1012,7 +1014,7 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
       });
       assert.equal(stopped.status, 200, await stopped.clone().text());
       assert.equal((await stopped.json()).recordingEnabled, false);
-      for (const column of ['auto_qm_enabled=true', "transcription_mode='AUTOMATIC'"]) {
+      for (const column of ['auto_qm_enabled=true', "transcription_mode='MANUAL'"]) {
         await owner.$executeRawUnsafe(
           `UPDATE queues SET recording_enabled=true,${column} WHERE tenant_id='${tenantId}'::uuid AND id='${queue.id}'::uuid`,
         );
@@ -1028,4 +1030,66 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
       }
     },
   );
+  await context.test('AM2.4 an Admin turns transcription on and off', async () => {
+    const own = await create('queues');
+    const read = async () => await (await request(`/queues/${own.id}`)).json();
+    const change = async (body: Record<string, unknown>, token = 'admin') =>
+      request(
+        `/queues/${own.id}`,
+        'PATCH',
+        { ...envelope((await read()).configRevision), ...body },
+        token,
+      );
+    const automatic = { mode: 'AUTOMATIC', language: 'en-US' };
+    const off = { mode: 'OFF', language: 'th-TH' };
+    const ready = async () =>
+      (await (await request('/capabilities')).json()).transcription.ready as boolean;
+    assert.deepEqual((await read()).transcription, off);
+    for (const transcription of [
+      { mode: 'MANUAL', language: 'th-TH' },
+      { mode: 'AUTOMATIC', language: 'xx' },
+      { mode: 'OFF' },
+      { ...off, extra: 1 },
+      'AUTOMATIC',
+    ])
+      assert.equal((await change({ recordingEnabled: true, transcription })).status, 400);
+    // a deployment without the QM worker
+    delete process.env.QM_TRANSCRIPTION;
+    assert.equal(await ready(), false);
+    const refused = await change({ recordingEnabled: true, transcription: automatic });
+    assert.equal(refused.status, 503);
+    assert.equal((await refused.json()).code, 'CAPABILITY_NOT_READY');
+    process.env.QM_TRANSCRIPTION = 'on';
+    try {
+      assert.equal(await ready(), true);
+      assert.equal((await change({ transcription: automatic })).status, 400, 'nothing is recorded');
+      assert.equal(
+        (await change({ recordingEnabled: true, transcription: automatic }, 'supervisor')).status,
+        403,
+      );
+      const saved = await change({ recordingEnabled: true, transcription: automatic });
+      assert.equal(saved.status, 200, await saved.clone().text());
+      assert.deepEqual((await read()).transcription, automatic);
+      const listed = (await (await request('/queues?limit=100')).json()).items.find(
+        (item: { id: string }) => item.id === own.id,
+      );
+      assert.deepEqual(listed, await read());
+      const stopRecording = await change({ recordingEnabled: false });
+      assert.equal(stopRecording.status, 400, 'the transcript needs the recording');
+      assert.equal((await stopRecording.json()).field, 'transcription');
+    } finally {
+      delete process.env.QM_TRANSCRIPTION;
+    }
+    // the worker is gone: the language may change and it may be turned off
+    assert.equal(
+      (await change({ transcription: { mode: 'AUTOMATIC', language: 'th-TH' } })).status,
+      200,
+    );
+    assert.equal((await change({ recordingEnabled: false, transcription: off })).status, 200);
+    const [audit] = await owner.$queryRaw<
+      { keys: string[] }[]
+    >`SELECT changed_keys AS keys FROM voice_config_audit WHERE tenant_id=${tenantId}::uuid
+      AND resource_id=${own.id}::uuid AND outcome='SUCCEEDED' ORDER BY created_at DESC LIMIT 1`;
+    assert.deepEqual(audit!.keys, ['recordingEnabled', 'transcription']);
+  });
 });

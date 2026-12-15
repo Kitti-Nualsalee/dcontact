@@ -29,6 +29,7 @@ import { ConfigPanel } from './config-panel.js';
 import { DistributionPanel } from './distribution-panel.js';
 import { AfterWorkPanel } from './after-work-panel.js';
 import { HoursPanel } from './hours-panel.js';
+import { RecordingPanel } from './recording-panel.js';
 import { businessHoursError } from '../business-hours/model.js';
 import { useLoad } from '../dispositions/common.js';
 import { dispositionsError } from '../dispositions/model.js';
@@ -351,6 +352,7 @@ function CatalogSession({
                 <Tab id="general">{t('tabs.general')}</Tab>
                 {detail.distribution ? <Tab id="distribution">{t('tabs.distribution')}</Tab> : null}
                 {showHours ? <Tab id="hours">{t('tabs.hours')}</Tab> : null}
+                <Tab id="recording">{t('tabs.recording')}</Tab>
                 {showAfterWork ? <Tab id="after-work">{t('tabs.afterWork')}</Tab> : null}
               </TabList>
               {/* both panels stay mounted, so a draft in one tab survives a look at the other */}
@@ -415,6 +417,18 @@ function CatalogSession({
                   )}
                 </TabPanel>
               ) : null}
+              <TabPanel id="recording" className="vr-panel" shouldForceMount>
+                <RecordingPanel
+                  api={api.config}
+                  identityKey={identityKey}
+                  queue={detail}
+                  onSaved={(queue, from) => {
+                    setDetail(queue);
+                    if (queue.configRevision) setRevisionMoved({ from, to: queue.configRevision });
+                  }}
+                  onRead={setDetail}
+                />
+              </TabPanel>
               {showAfterWork ? (
                 <TabPanel id="after-work" className="vr-panel" shouldForceMount>
                   {api.dispositions && afterWork.data && binding ? (

@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { th } from './support/catalog';
 import { homeNavigation } from './support/home-navigation.js';
@@ -44,6 +45,7 @@ async function harness(
     /** someone else saved the queue first */
     taken?: boolean;
     takenHours?: typeof always;
+    transcribes?: boolean;
   } = {},
 ) {
   const writes: Record<string, unknown>[] = [];
@@ -65,6 +67,8 @@ async function harness(
     configRevision: 3,
     isActive: !!options.active,
     recordingEnabled: false,
+    transcription: { mode: 'OFF', language: 'th-TH' } as
+      { mode: string; language: string } | undefined,
     distribution,
     hours: always as typeof always | undefined,
   };
@@ -97,6 +101,8 @@ async function harness(
         if (body.isActive !== undefined) queue.isActive = body.isActive;
         if (body.recordingEnabled !== undefined) queue.recordingEnabled = body.recordingEnabled;
         queue.configRevision = revision;
+        if (body.transcription) queue.transcription = body.transcription;
+        if (body.recordingEnabled !== undefined) return route.fulfill({ json: queue });
         if (body.distribution) {
           queue.distribution = body.distribution;
           if (options.lost) return route.abort('failed');
@@ -124,6 +130,7 @@ async function harness(
             reasons: options.ready ? [] : ['CAPABILITY_NOT_READY'],
           },
           limits: null,
+          ...(options.transcribes ? { transcription: { ready: true, reasons: [] } } : {}),
         },
       });
     if (path === 'teams') return route.fulfill({ json: { items: [{ id: teamId, name: 'Team' }] } });
@@ -602,28 +609,6 @@ test.describe('Thai B5', () => {
   });
 });
 
-test('#991 a managed queue turns call recording on and off with a reason through the edit-queue command', async ({
-  page,
-}) => {
-  const data = await harness(page, { ready: true });
-  await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
-  await expect(page.getByText('Recording is off', { exact: true })).toBeVisible();
-  const enable = page.getByRole('button', { name: 'Turn recording on', exact: true });
-  await expect(enable).toBeDisabled();
-  await page.getByRole('textbox', { name: 'Reason (1–500 characters)' }).fill('Enable recording');
-  await enable.click();
-  await expect(page.getByText('Recording is on', { exact: true })).toBeVisible();
-  expect(data.writes[0]).toMatchObject({
-    expectedRevision: 3,
-    recordingEnabled: true,
-    reason: 'Enable recording',
-  });
-  expect(data.writes[0]).not.toHaveProperty('isActive');
-  await page.getByRole('button', { name: 'Turn recording off', exact: true }).click();
-  await expect(page.getByText('Recording is off', { exact: true })).toBeVisible();
-  expect(data.writes[1]).toMatchObject({ recordingEnabled: false });
-});
-
 async function openDistribution(page: Page) {
   await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
   await page.getByRole('tab', { name: 'Distribution', exact: true }).click();
@@ -685,8 +670,8 @@ test('AM2.1 an Admin sets how a queue offers calls and what follows the wait', a
   await expect(general.getByRole('textbox', { name: 'Reason (1–500 characters)' })).toHaveValue(
     'Keep me',
   );
-  await page.getByRole('button', { name: 'Turn recording on', exact: true }).click();
-  await expect(page.getByText('Recording is on', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Deactivate queue', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Activate queue', exact: true })).toBeVisible();
   expect(data.writes[1]).toMatchObject({ expectedRevision: 5 });
 });
 
@@ -1116,4 +1101,84 @@ test('AM2.3 a schedule that is not in the list is never shown as open at any tim
   );
   await expect(panel.getByText(/Reload the schedules to see its hours/)).toBeVisible();
   expect(schedules.reads()).toBeGreaterThan(before);
+});
+
+async function expectNoSeriousA11yViolations(page: Page) {
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
+    .analyze();
+  const blocking = results.violations.filter((violation) =>
+    ['serious', 'critical'].includes(violation.impact ?? ''),
+  );
+  expect(blocking.map((violation) => `${violation.id}: ${violation.nodes[0]?.target}`)).toEqual([]);
+}
+
+async function openRecording(page: Page) {
+  await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
+  await page.getByRole('tab', { name: 'Recording', exact: true }).click();
+  return page.getByRole('region', { name: 'Recording and transcription', exact: true });
+}
+
+test('#991 AM2.4 an Admin records and transcribes the calls of a managed queue', async ({
+  page,
+}) => {
+  const data = await harness(page, { ready: true, transcribes: true });
+  const panel = await openRecording(page);
+  const transcribe = panel.getByRole('switch', { name: 'Transcribe every call automatically' });
+  const save = panel.getByRole('button', { name: 'Save the settings', exact: true });
+  await expect(transcribe).toBeDisabled();
+  await expect(panel.getByText(/Turn recording on first/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await panel.getByText('Record the calls of this queue', { exact: true }).click();
+  await panel.getByText('Transcribe every call automatically', { exact: true }).click();
+  await select(page, 'Language of the calls', 'English');
+  await expectNoSeriousA11yViolations(page);
+  await save.click();
+  await expect(panel.getByLabel('Reason (1–500 characters)')).toBeFocused();
+  await panel.getByLabel('Reason (1–500 characters)').fill('Quality');
+  await save.click();
+  await expect(panel.getByText('Saved. It applies to the next calls.')).toBeFocused();
+  expect(data.writes[0]).toMatchObject({
+    expectedRevision: 3,
+    reason: 'Quality',
+    recordingEnabled: true,
+    transcription: { mode: 'AUTOMATIC', language: 'en-US' },
+  });
+  expect(data.writes[0]).not.toHaveProperty('isActive');
+
+  // without a recording nothing is transcribed
+  await panel.getByText('Record the calls of this queue', { exact: true }).click();
+  await expect(panel.getByText(/neither recorded nor transcribed/)).toBeVisible();
+  await expect(transcribe).not.toBeChecked();
+  await panel.getByLabel('Reason (1–500 characters)').fill('Stop');
+  await save.click();
+  await expect(panel.getByText('Saved. It applies to the next calls.')).toBeVisible();
+  expect(data.writes[1]).toMatchObject({
+    recordingEnabled: false,
+    transcription: { mode: 'OFF', language: 'en-US' },
+  });
+});
+
+test('AM2.4 a system without the transcription service says so, and recording still works', async ({
+  page,
+}) => {
+  const data = await harness(page, { ready: true });
+  const panel = await openRecording(page);
+  await panel.getByText('Record the calls of this queue', { exact: true }).click();
+  await expect(
+    panel.getByRole('switch', { name: 'Transcribe every call automatically' }),
+  ).toBeDisabled();
+  await expect(panel.getByText(/not switched on in this system/)).toBeVisible();
+  await panel.getByLabel('Reason (1–500 characters)').fill('Quality');
+  await panel.getByRole('button', { name: 'Save the settings', exact: true }).click();
+  await expect(panel.getByText('Saved. It applies to the next calls.')).toBeVisible();
+  expect(data.writes[0]).toMatchObject({ recordingEnabled: true, transcription: { mode: 'OFF' } });
+});
+
+test('AM2.4 a Supervisor reads the recording settings', async ({ page }) => {
+  await harness(page, { ready: true, readOnly: true });
+  const panel = await openRecording(page);
+  await expect(panel.getByText('Record the calls of this queue')).toBeVisible();
+  await expect(panel.getByRole('switch')).toHaveCount(0);
+  await expect(panel.getByRole('button')).toHaveCount(0);
 });

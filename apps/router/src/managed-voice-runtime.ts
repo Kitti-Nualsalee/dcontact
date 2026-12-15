@@ -1029,8 +1029,14 @@ export class ManagedVoiceRuntime {
       'interaction.managed_terminal',
       { reason },
     );
+    const [queue] = await transaction.$queryRaw<{ transcribe: boolean }[]>`
+      SELECT q.recording_enabled AND q.transcription_mode='AUTOMATIC' AS transcribe
+      FROM interactions i JOIN queues q ON q.tenant_id=i.tenant_id AND q.id=i.queue_id
+      WHERE i.tenant_id=${event.tenantId}::uuid AND i.id=${call.interactionId}::uuid`;
     await this.log(transaction, event.tenantId, call.interactionId, 'interaction.ended', {
       agentId: current.agentId,
+      // AM2.4: what the queue said when the call ended; the QM worker looks for it (managed calls send no Kafka event)
+      ...(queue?.transcribe ? { transcription: 'AUTOMATIC' } : {}),
     });
   }
 

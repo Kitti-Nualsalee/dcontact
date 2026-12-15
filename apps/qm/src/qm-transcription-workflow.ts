@@ -127,20 +127,30 @@ export class QmTranscriptionWorkflow {
     if (event.orderingKey !== event.payload.interactionId) {
       throw new Error('interaction event tenant/order contract mismatch');
     }
+    return this.ensureAutomaticJob(event.tenantId, event.payload.interactionId, event.eventId);
+  }
+
+  /** One job per interaction; nothing when its queue does not transcribe or the recording has not ended. */
+  async ensureAutomaticJob(
+    tenantId: string,
+    interactionId: string,
+    /** of the Kafka event; a managed call has none */
+    sourceEventId?: string,
+  ): Promise<TranscriptionJobView | undefined> {
     const result = await withTenantDatabaseTransaction(
       this.database,
-      event.tenantId,
+      tenantId,
       async (transaction) => {
         const existing = await transaction.qmTranscriptionJob.findFirst({
-          where: { tenantId: event.tenantId, interactionId: event.payload.interactionId },
+          where: { tenantId, interactionId },
           select: jobSelection,
         });
         if (existing) return { job: existing, shouldDispatch: existing.dispatchedAt === null };
 
         const interaction = await transaction.interaction.findFirst({
           where: {
-            id: event.payload.interactionId,
-            tenantId: event.tenantId,
+            id: interactionId,
+            tenantId,
             endedAt: { not: null },
           },
           select: {
@@ -167,10 +177,10 @@ export class QmTranscriptionWorkflow {
         try {
           const job = await transaction.qmTranscriptionJob.create({
             data: {
-              tenantId: event.tenantId,
+              tenantId,
               interactionId: interaction.id,
               recordingId: recording.id,
-              sourceEventId: event.eventId,
+              sourceEventId,
               trigger: 'AUTOMATIC',
               languageHint: interaction.queue.transcriptionLanguage,
               maxAttempts: interaction.queue.transcriptionMaxAttempts,
@@ -179,11 +189,11 @@ export class QmTranscriptionWorkflow {
           });
           await transaction.qmAuditEvent.create({
             data: {
-              tenantId: event.tenantId,
+              tenantId,
               action: 'TRANSCRIPTION_REQUESTED',
               resourceType: 'TRANSCRIPTION_JOB',
               resourceId: job.id,
-              details: { trigger: 'AUTOMATIC', sourceEventId: event.eventId },
+              details: { trigger: 'AUTOMATIC', ...(sourceEventId ? { sourceEventId } : {}) },
             },
           });
           return { job, shouldDispatch: true };
@@ -192,7 +202,7 @@ export class QmTranscriptionWorkflow {
             throw error;
           }
           const job = await transaction.qmTranscriptionJob.findFirstOrThrow({
-            where: { tenantId: event.tenantId, interactionId: interaction.id },
+            where: { tenantId, interactionId: interaction.id },
             select: jobSelection,
           });
           return { job, shouldDispatch: job.dispatchedAt === null };
@@ -201,7 +211,7 @@ export class QmTranscriptionWorkflow {
     );
     if (!result) return undefined;
     if (result.shouldDispatch) {
-      await dispatchNewTranscriptionJob(this.database, this.publisher, event.tenantId, result.job);
+      await dispatchNewTranscriptionJob(this.database, this.publisher, tenantId, result.job);
     }
     return toView(result.job);
   }

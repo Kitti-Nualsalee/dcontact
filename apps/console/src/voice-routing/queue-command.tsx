@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import { Button, TextField } from '@d-contact/ui-react';
-import { CatalogApiError, type CatalogItem } from './api.js';
+import { CatalogApiError, type Capabilities, type CatalogItem } from './api.js';
 import { allPages, type ConfigApi } from './config-api.js';
 
 type Command = NonNullable<Parameters<ConfigApi['queue']>[1]>;
-type Values = Pick<Command, 'distribution' | 'hours'>;
+type Values = Pick<Command, 'distribution' | 'hours' | 'recordingEnabled' | 'transcription'>;
 
 function storedCommand(key: string): string | undefined {
   try {
@@ -50,6 +50,7 @@ export function useQueueCommand({
   onRead,
 }: QueuePanelProps & { panel: string }) {
   const [access, setAccess] = useState<'edit' | 'read' | 'notReady'>();
+  const [capabilities, setCapabilities] = useState<Capabilities>();
   const [queues, setQueues] = useState<CatalogItem[]>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -78,6 +79,7 @@ export function useQueueCommand({
     Promise.all([api.capabilities(), allPages((cursor) => api.catalog('queues', cursor))]).then(
       ([capabilities, items]) => {
         if (!alive.current) return;
+        setCapabilities(capabilities);
         setAccess(
           !capabilities.canWrite ? 'read' : capabilities.configuration.ready ? 'edit' : 'notReady',
         );
@@ -181,6 +183,7 @@ export function useQueueCommand({
 
   return {
     access,
+    capabilities,
     queues,
     loadFailed,
     load,

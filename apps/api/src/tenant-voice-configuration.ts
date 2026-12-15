@@ -18,6 +18,7 @@ import {
 import { configurationRead, configurationResource } from './tenant-voice-configuration-read.js';
 import { managedRuntimeReady } from './tenant-voice-runtime-readiness.js';
 import { parseDistribution, writePolicy } from './voice-queue-distribution.js';
+import { parseQueueTranscription, resolveQmTranscription } from './voice-queue-transcription.js';
 import { holdActiveSchedule, parseQueueHours, writeQueueHours } from './voice-queue-hours.js';
 
 type Tx = Prisma.TransactionClient;
@@ -35,7 +36,7 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     'reasonCode',
     'reason',
     ...(kind === 'queue'
-      ? ['name', 'isActive', 'recordingEnabled', 'distribution', 'hours']
+      ? ['name', 'isActive', 'recordingEnabled', 'transcription', 'distribution', 'hours']
       : kind === 'binding'
         ? ['queueId', 'isActive']
         : ['items']),
@@ -70,6 +71,7 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     name === undefined &&
     body.isActive === undefined &&
     body.recordingEnabled === undefined &&
+    body.transcription === undefined &&
     body.distribution === undefined &&
     body.hours === undefined
   )
@@ -78,6 +80,12 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     body.distribution === undefined
       ? undefined
       : parseDistribution(body.distribution, (field) =>
+          voiceFail('VALIDATION_FAILED', 400, { field }),
+        );
+  const transcription =
+    body.transcription === undefined
+      ? undefined
+      : parseQueueTranscription(body.transcription, (field) =>
           voiceFail('VALIDATION_FAILED', 400, { field }),
         );
   const hours =
@@ -120,6 +128,7 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     // absent, not undefined: the digest of commands sent before this field existed stays the same
     ...(distribution ? { distribution } : {}),
     ...(hours ? { hours } : {}),
+    ...(transcription ? { transcription } : {}),
     queueId: kind === 'binding' ? voiceUuid(body.queueId, 'queueId') : undefined,
     items,
   };
@@ -316,6 +325,23 @@ export async function mutateConfiguration(
         // a schedule of another tenant, one that was deleted, or a draft
         if (!scheduleHeld) voiceFail('VALIDATION_FAILED', 400, { field: 'businessHoursId' });
       }
+      if (kind === 'queue' && (command.recordingEnabled !== undefined || command.transcription)) {
+        const before = await tx.queue.findFirstOrThrow({
+          where: { tenantId: identity.tenantId, id },
+          select: { recordingEnabled: true, transcriptionMode: true },
+        });
+        const recorded = command.recordingEnabled ?? before.recordingEnabled;
+        const mode = command.transcription?.mode ?? before.transcriptionMode;
+        // a transcript is made from the recording
+        if (mode !== 'OFF' && !recorded)
+          voiceFail('VALIDATION_FAILED', 400, { field: 'transcription' });
+        if (
+          command.transcription?.mode === 'AUTOMATIC' &&
+          before.transcriptionMode !== 'AUTOMATIC' &&
+          !resolveQmTranscription(process.env)
+        )
+          voiceFail('CAPABILITY_NOT_READY', 503);
+      }
       if (kind === 'requirements' && current.isActive && !command.items.length)
         voiceFail('VALIDATION_FAILED', 400, { field: 'requiredSkills' });
       if (kind === 'requirements' || kind === 'agent-skills') {
@@ -368,6 +394,12 @@ export async function mutateConfiguration(
             ...(kind === 'queue' && command.recordingEnabled !== undefined
               ? { recordingEnabled: command.recordingEnabled }
               : {}),
+            ...(command.transcription
+              ? {
+                  transcriptionMode: command.transcription.mode,
+                  transcriptionLanguage: command.transcription.language,
+                }
+              : {}),
             ...(command.distribution
               ? {
                   routingStrategy: command.distribution.routingStrategy,
@@ -392,6 +424,7 @@ export async function mutateConfiguration(
               ...(command.name !== undefined ? ['name'] : []),
               ...(command.isActive !== undefined ? ['isActive'] : []),
               ...(command.recordingEnabled !== undefined ? ['recordingEnabled'] : []),
+              ...(command.transcription ? ['transcription'] : []),
               ...(command.distribution ? ['distribution'] : []),
               ...(command.hours ? ['hours'] : []),
             ]

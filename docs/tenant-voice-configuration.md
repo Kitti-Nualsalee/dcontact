@@ -161,3 +161,21 @@ VOICE_SKILL_TEST_CONTAINER=<sandbox-container> VOICE_SKILL_TEST_USER=postgres \
   router รุ่นเดิมไม่ตรวจเวลาทำการ ส่วน API รุ่นเดิมยอมปิดใช้งานชุดที่คิวใช้อยู่ และตอบ 500 เมื่อลบชุดนั้น
 - สถิติ: สายที่ถูกวางเพราะคิวปิดจบเป็น `ABANDONED` ของคิวที่ปิด ประวัติของ WFM จึงนับเป็นสายเข้าและสายทิ้ง แยกได้จาก `terminal_reason='QUEUE_CLOSED'`
 - การย้ายเพราะคิวปิดนับเป็นการย้ายครั้งเดียวของสายเหมือน AM2.1 (`overflow_from_queue_id`, event `interaction.overflowed`) สายจึงไม่ย้ายต่อไปคิวสำรองของคิวปลายทาง
+
+## บันทึกเสียงและถอดความ (AM2.4, #1259)
+
+แท็บ "บันทึกเสียง" ของคิว managed ตั้งสองอย่าง มีผลกับสายถัดไป และบันทึกผ่านคำสั่ง `QUEUE_UPDATE` เดิม (ต้องมีเหตุผล และแก้ไม่ได้ขณะมีสาย)
+
+| ค่า | field ใน PATCH คิว | กติกา |
+| --- | --- | --- |
+| บันทึกเสียงสาย | `recordingEnabled` | ย้ายมาจากแท็บ "ทั่วไป" |
+| ถอดความทุกสายอัตโนมัติ | `transcription: { mode: 'OFF' \| 'AUTOMATIC', language: 'th-TH' \| 'en-US' }` | ต้องบันทึกเสียงด้วย ไม่งั้นตอบ `VALIDATION_FAILED`; เปิดได้เมื่อ API ตั้ง `QM_TRANSCRIPTION=on` ไม่งั้นตอบ `CAPABILITY_NOT_READY` |
+
+- เปิด `QM_TRANSCRIPTION=on` เฉพาะระบบที่รัน QM worker (`apps/qm`) คิวที่เปิดถอดความไว้แล้วแก้ภาษาหรือปิดได้เสมอ
+- คิว managed ไม่ส่ง `interaction.ended` เข้า Kafka router จึงเขียน `transcription: 'AUTOMATIC'` ลง `interaction_events` ใน transaction ที่จบสาย
+  แล้ว QM worker กวาดทุก 15 วินาที (`apps/qm/src/managed-call-sweep.ts`) รอบแรกหลังเริ่มย้อนหลัง 24 ชั่วโมง รอบถัดไปซ้อนกัน 15 นาที หนึ่งสายมี job เดียว
+- ถ้าปิดถอดความก่อน worker กวาดถึง สายนั้นไม่ถูกถอดความ
+- auto QM และโหมด `MANUAL` ยังใช้กับคิว managed ไม่ได้
+- ลำดับ deploy: migration → router และ telephony → QM worker → API → Console
+  router รุ่นเดิมไม่รับสายของคิวที่เปิดถอดความ ก่อนถอย router จึงต้องปิดถอดความทุกคิว
+- ยังไม่อยู่ในหน้าจอเพราะยังไม่มีผลกับคิว managed: ประกาศแจ้งการบันทึก (รอคลังเสียง AM10), อายุการเก็บ (รอ AM7), Agent ฟังหรือดาวน์โหลดของตัวเอง และปุ่มหยุดบันทึกใน Workspace

@@ -189,7 +189,10 @@ service `qm` ใน `infra/solo/app/docker-compose.yml` รัน `apps/qm` (`/a
   QM_TRANSCRIPTION_API_KEY=<ค่าสุ่มใหม่ เช่น openssl rand -hex 24>
   QM_SCORING_ENDPOINT=
   COMPOSE_PROFILES=qm
+  QM_TRANSCRIPTION=on
   ```
+
+  - `QM_TRANSCRIPTION=on` (API) ให้ Admin เปิดถอดเสียงของคิว managed ได้ (AM2.4, #1259) ถ้าปิด QM worker ให้ตั้งกลับเป็น `off`
 
   - simulator ใช้ `QM_TRANSCRIPTION_API_KEY` เป็น token ที่รับ จึงไม่ต้องมี secret เพิ่ม ถ้าค่าว่าง simulator ไม่ยอมเริ่ม
   - `QM_SCORING_ENDPOINT=` ค่าว่าง = ถอดเสียงอย่างเดียว ไม่สร้าง auto-QM draft ถ้าคง placeholder ไว้ คิวที่เปิด `autoQmEnabled` จะถอดเสียงสำเร็จแต่ไม่มี draft เหลือแค่ error log
