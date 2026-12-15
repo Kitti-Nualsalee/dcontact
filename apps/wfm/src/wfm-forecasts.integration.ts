@@ -298,6 +298,18 @@ test('forecast: built from history, staffed, edited, bulk edited, reset and arch
   assert.equal(scaled.changed, 16);
   assert.equal(nine(scaled).volume, 55);
 
+  // a limit the server does not know is refused, not read as the whole day
+  assert.equal(
+    await code(
+      forecasting.bulkEdit(admin, created.forecast.id, {
+        expectedVersion: scaled.forecast.version,
+        kind: 'RESET',
+        selection: { fromDate: '2027-01-04', toDate: '2027-01-04', fromMinute: 480 },
+      }),
+    ),
+    'INVALID_INPUT:selection',
+  );
+
   // reset the morning back to the model
   const reset = await forecasting.bulkEdit(admin, created.forecast.id, {
     expectedVersion: scaled.forecast.version,

@@ -5,6 +5,7 @@ import type { ForecastDetail, ForecastInterval } from './api.js';
 import {
   ahtOf,
   ahtText,
+  bulkSelection,
   coverageTone,
   staffingHidden,
   dayStaffing,
@@ -146,4 +147,15 @@ test('#1222 staffing rows hide only when forecasts are off or not allowed', () =
   assert.equal(staffingHidden(new WfmApiError(403, 'FORBIDDEN')), true);
   assert.equal(staffingHidden(new WfmApiError(500)), false);
   assert.equal(staffingHidden(new TypeError('network')), false);
+});
+
+test('a bulk edit names its hours the way the API reads them', () => {
+  const days = { fromDate: '2027-01-04', toDate: '2027-01-08' };
+  assert.deepEqual(bulkSelection('VOICE', days, { fromMinute: 480, toMinute: 1440 }), {
+    channels: ['VOICE'],
+    ...days,
+    fromLocal: '08:00',
+    toLocal: '24:00',
+    weekdays: [],
+  });
 });
