@@ -164,8 +164,13 @@
   margin-block: var(--dc-space-5);
 }
 
-.vr-copy h4 {
+.vr-copy h4,
+.vr-copy p {
   margin: 0;
+}
+
+.vr-wide {
+  inline-size: 100%;
 }
 
 .vr-actions {

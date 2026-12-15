@@ -97,7 +97,8 @@
       "NOT_AVAILABLE": "Agent is not available",
       "NO_REQUIRED_SKILLS": "No required skills configured",
       "NO_ELIGIBLE_AVAILABLE_AGENT": "No eligible available Agent. Valid configuration can still be saved."
-    }
+    },
+    "eligibleAfter": "gets calls that waited {{seconds}} seconds"
   },
   "title": "Voice configuration",
   "catalog": "Queues and skills",
@@ -250,14 +251,15 @@
     "kept": "Someone changed this queue while you were typing. The fields below still hold what you typed; saving replaces the latest values.",
     "useSaved": "Use the latest values instead",
     "unchanged": "Nothing has changed yet",
-    "skillGroup": "Relaxed skills",
+    "skillGroup": "Accept lower skill levels after a wait",
     "skillRelaxAfterSec": {
-      "label": "Relax after waiting (seconds)",
-      "hint": "{{least}}–{{most}} seconds, 0 = never. Must be less than the longest wait."
+      "label": "Accept lower levels after waiting (seconds)",
+      "hint": "{{least}}–{{most}} seconds, 0 = never. Must be less than the longest wait.",
+      "never": "Never"
     },
     "skillRelaxBy": {
-      "label": "Lower the required level by",
-      "hint": "{{least}}–{{most}} levels, down to level 1. Agents without the skill still get no calls."
+      "label": "How many levels lower",
+      "hint": "{{least}}–{{most}} levels. If level 3 is required, 1 = level 2 and above. Agents without the skill still get no calls."
     }
   },
   "hours": {
@@ -355,22 +357,23 @@
   "copy": {
     "open": "Copy this queue",
     "title": "Copy the queue",
-    "scope": "The new queue gets the saved values of every tab of this queue and stays off until you turn it on. Phone numbers are not copied.",
+    "scope": "The new queue gets the saved values of every tab. Values you typed but did not save are not copied. The new queue stays off until you turn it on, and has no phone number.",
     "name": "Name of the new queue",
     "defaultName": "{{name}} (copy)",
     "nameInvalid": "Enter a name of 1–120 characters",
-    "sameTeam": "The required skills are copied too",
+    "sameTeam": "Required skills are copied too, if this queue has any",
     "otherTeam": "Skills belong to a team, so the new queue starts without required skills",
     "reason": "Copied from queue {{name}}",
     "start": "Create the copy",
     "resume": "Continue",
     "cancel": "Cancel",
     "openCopy": "Open the new queue",
-    "halfMade": "The new queue exists, but not everything is copied yet. It is off, so it takes no calls.",
-    "done": "Queue copied. The new queue is off: check its values, then connect a number and turn it on.",
+    "halfMade": "The new queue exists, but not everything is copied yet. It is off, so it takes no calls. You can leave and continue on the page of the new queue, in this browser tab.",
+    "done": "Copied to queue {{name}}. The new queue is off: check its values, connect a number on the Destinations page, then turn it on.",
     "notCopied": {
       "skills": "It has no required skills, because it belongs to another team. Set them before you turn it on.",
-      "transcription": "Transcription is off in the new queue, because this system has no transcription service switched on."
+      "transcription": "Transcription is off in the new queue, because this system cannot transcribe the way the original queue does.",
+      "afterWorkDefault": "The default disposition and the after-work time limit were not copied, because that disposition is switched off."
     },
     "steps": {
       "create": "Creating the queue",
@@ -383,6 +386,29 @@
       "settings": "The settings were not copied",
       "skills": "The required skills were not copied",
       "afterWork": "The after-work settings were not copied"
+    },
+    "nameTaken": "A queue with this name exists. Use another name.",
+    "close": "Close",
+    "createUnknown": "We are not sure whether the new queue was created. Press \"Continue\" to check; it is never created twice. If you cancel, look in the list of queues before you create another.",
+    "incomplete": "This queue is a copy that is not finished. Still missing: {{parts}}",
+    "resumeTitle": "Copy the rest",
+    "resumeScope": "Replaces the missing parts with the latest saved values of the original queue.",
+    "byHand": "Set the rest myself",
+    "quota": "You cannot copy this queue, because all {{limit}} allowed queues are in use.",
+    "parts": {
+      "settings": "the settings of the tabs",
+      "skills": "required skills",
+      "afterWork": "after work"
+    },
+    "errors": {
+      "CONFIG_BUSY": "An Agent of this team has a call in progress. Press \"Continue\" when the call ends.",
+      "REVISION_CONFLICT": "Someone changed the new queue during the copy. Press \"Continue\" to use the latest values.",
+      "VALIDATION_FAILED": "Some value of the original queue is not accepted. Check the original, or open the new queue and set this part yourself.",
+      "RESOURCE_NOT_FOUND": "The original queue, the new queue or something they use no longer exists. Open the new queue and set this part yourself.",
+      "REFERENCE_SCOPE_MISMATCH": "Some value of the original queue cannot be used here. Open the new queue and set this part yourself.",
+      "UNAUTHORIZED": "Your session ended. Sign in again, then continue.",
+      "FORBIDDEN": "You may no longer change this queue.",
+      "FAILED": "Check the connection, then press \"Continue\"."
     }
   }
 }

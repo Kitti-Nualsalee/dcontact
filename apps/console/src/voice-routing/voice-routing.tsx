@@ -26,7 +26,8 @@ import {
 } from './api.js';
 import './voice-routing.css';
 import { ConfigPanel } from './config-panel.js';
-import { CopyQueue, type NotCopied } from './copy-queue.js';
+import { COPY_STEPS, forgetCopyProgress, readCopyProgress } from './copy-progress.js';
+import { CopyQueue } from './copy-queue.js';
 import { DistributionPanel } from './distribution-panel.js';
 import { AfterWorkPanel } from './after-work-panel.js';
 import { HoursPanel } from './hours-panel.js';
@@ -72,7 +73,12 @@ function CatalogSession({
   const [revisionMoved, setRevisionMoved] = useState<{ from: number; to: number }>();
   // AM2.2: what Agents record after the calls of this queue; a deployment without dispositions has no such tab
   const [copying, setCopying] = useState(false);
-  const [copied, setCopied] = useState<{ id: string; notCopied: NotCopied[] }>();
+  const [copyRunning, setCopyRunning] = useState(false);
+  // a copy that was left half made says so on its own page
+  const [halfMade, setHalfMade] = useState(() =>
+    detailId ? readCopyProgress(identityKey, detailId) : undefined,
+  );
+  const opened = useRef<string | undefined>(undefined);
   const copyButton = useRef<HTMLDivElement>(null);
   const managedQueue =
     kind === 'queues' && detail && !detail.legacy && detail.voiceConfigVersion === 1
@@ -183,10 +189,11 @@ function CatalogSession({
     };
   }, [load]);
   // the form went away with the queue it copied: continue at the name of the copy
-  const copyShown = !!copied && detail?.id === copied.id;
   useEffect(() => {
-    if (copyShown) document.getElementById('voice-queue-name')?.focus();
-  }, [copyShown]);
+    if (!detail || opened.current !== detail.id) return;
+    opened.current = undefined;
+    document.getElementById('voice-queue-name')?.focus();
+  }, [detail]);
   function open(id?: string) {
     const url = new URL(window.location.href);
     if (id) url.searchParams.set('resource', id);
@@ -195,6 +202,8 @@ function CatalogSession({
     setDetailId(id ?? null);
     setDetail(undefined);
     setCopying(false);
+    setCopyRunning(false);
+    setHalfMade(id ? readCopyProgress(identityKey, id) : undefined);
   }
   async function readback(item: CatalogItem) {
     if (!active.current) return;
@@ -274,6 +283,7 @@ function CatalogSession({
   if (!tokens) return null;
   const capKey = kind === 'queues' ? 'voiceQueues' : 'skills';
   const quota = caps?.limits?.[capKey];
+  const quotaReached = !!quota && quota.used >= quota.limit;
   return (
     <section className="vr-root" aria-busy={loading || saving}>
       <h1 id="voice-catalog-title" tabIndex={-1}>
@@ -336,15 +346,38 @@ function CatalogSession({
       {saved ? <p role="status">{t('saved')}</p> : null}
       {detail ? (
         <article>
-          <h3 id="voice-queue-name" tabIndex={-1}>
+          <h3
+            id="voice-queue-name"
+            tabIndex={-1}
+            aria-describedby={halfMade && !copying ? 'voice-queue-half-made' : undefined}
+          >
             {detail.name}
           </h3>
-          {copied?.id === detail.id ? (
-            <div className="vr-note" role="status">
-              <p>{t('copy.done')}</p>
-              {copied.notCopied.map((part) => (
-                <p key={part}>{t(`copy.notCopied.${part}`)}</p>
-              ))}
+          {halfMade && !copying && managedQueue && caps?.canWrite ? (
+            <div id="voice-queue-half-made" className="vr-warning vr-copy">
+              <p>
+                {t('copy.incomplete', {
+                  parts: COPY_STEPS.filter(
+                    (step) => step !== 'create' && !halfMade.done.includes(step),
+                  )
+                    .map((step) => t(`copy.parts.${step}`))
+                    .join(', '),
+                })}
+              </p>
+              <div className="vr-actions">
+                <Button variant="primary" onPress={() => setCopying(true)}>
+                  {t('copy.resumeTitle')}
+                </Button>
+                <Button
+                  onPress={() => {
+                    forgetCopyProgress(identityKey, detail.id);
+                    setHalfMade(undefined);
+                    document.getElementById('voice-queue-name')?.focus();
+                  }}
+                >
+                  {t('copy.byHand')}
+                </Button>
+              </div>
             </div>
           ) : null}
           <div className="vr-meta">
@@ -483,17 +516,33 @@ function CatalogSession({
             <CopyQueue
               api={api}
               config={api.config}
+              identityKey={identityKey}
               source={detail}
+              {...(halfMade ? { resume: halfMade } : {})}
               teams={teams}
               capabilities={caps}
-              onDone={(copy, notCopied) => {
-                setCopied(notCopied ? { id: copy.id, notCopied } : undefined);
-                open(copy.id);
+              onRunning={setCopyRunning}
+              onOpen={(copyId) => {
+                opened.current = copyId;
+                open(copyId);
+              }}
+              onComplete={() => {
+                // the tabs still show the values from before
+                api.detail(kind, detail.id).then(
+                  (latest) => {
+                    if (active.current) setDetail(latest);
+                  },
+                  () => undefined,
+                );
               }}
               onClose={() => {
                 setCopying(false);
+                setHalfMade(readCopyProgress(identityKey, detail.id));
                 window.requestAnimationFrame(() =>
-                  copyButton.current?.querySelector('button')?.focus(),
+                  (
+                    copyButton.current?.querySelector('button') ??
+                    document.getElementById('voice-queue-name')
+                  )?.focus(),
                 );
               }}
             />
@@ -502,13 +551,18 @@ function CatalogSession({
             {managedQueue && api.config && caps?.canWrite && !copying ? (
               <Button
                 onPress={() => setCopying(true)}
-                isDisabled={!caps.configuration.ready || (!!quota && quota.used >= quota.limit)}
+                isDisabled={!caps.configuration.ready || quotaReached}
               >
                 {t('copy.open')}
               </Button>
             ) : null}
-            <Button onPress={() => open()}>{t('back')}</Button>
+            <Button onPress={() => open()} isDisabled={copyRunning}>
+              {t('back')}
+            </Button>
           </div>
+          {managedQueue && caps?.canWrite && !copying && quotaReached ? (
+            <p className="vr-hint">{t('copy.quota', { limit: quota?.limit })}</p>
+          ) : null}
         </article>
       ) : null}
       {!detailId ? (

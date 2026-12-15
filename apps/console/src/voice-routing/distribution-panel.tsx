@@ -41,8 +41,9 @@ const draftOf = (distribution: QueueDistribution): Draft => ({
   ) as Record<NumberField, string>),
 });
 
-/** while skills are never relaxed, the number of levels is not shown and cannot be wrong */
-const neverRelaxes = (draft: Draft) => Number(draft.skillRelaxAfterSec) === 0;
+/** while skills are never relaxed, the number of levels is turned off and cannot be wrong */
+const neverRelaxes = (draft: Draft) =>
+  draft.skillRelaxAfterSec?.trim() !== '' && Number(draft.skillRelaxAfterSec) === 0;
 const inRange = (field: NumberField, text: string) =>
   /^\d{1,4}$/.test(text.trim()) &&
   Number(text) >= RANGES[field][0] &&
@@ -61,7 +62,10 @@ const valueOf = (draft: Draft): QueueDistribution => ({
 });
 
 const same = (left: QueueDistribution, right: QueueDistribution) =>
-  (Object.keys(left) as (keyof QueueDistribution)[]).every((key) => left[key] === right[key]);
+  // both sides: a newer API may answer with values that were not there before
+  (Object.keys({ ...left, ...right }) as (keyof QueueDistribution)[]).every(
+    (key) => left[key] === right[key],
+  );
 
 function problemsOf(draft: Draft, reason: string): Partial<Record<Field, Problem>> {
   const problems: Partial<Record<Field, Problem>> = {};
@@ -162,9 +166,14 @@ export function DistributionPanel({
       <dd>{value}</dd>
     </dl>
   );
-  const number = (field: NumberField) =>
+  const number = (field: NumberField, off = false) =>
     readOnly ? (
-      reading(t(`distribution.${field}.label`), draft[field])
+      reading(
+        t(`distribution.${field}.label`),
+        field === 'skillRelaxAfterSec' && neverRelaxes(draft)
+          ? t('distribution.skillRelaxAfterSec.never')
+          : draft[field],
+      )
     ) : (
       <TextField
         label={t(`distribution.${field}.label`)}
@@ -175,7 +184,7 @@ export function DistributionPanel({
         value={draft[field]}
         onChange={(value) => change({ [field]: value })}
         inputMode="numeric"
-        isDisabled={locked}
+        isDisabled={locked || off}
         {...shown(field)}
       />
     );
@@ -303,7 +312,8 @@ export function DistributionPanel({
         <fieldset className="vr-group">
           <legend>{t('distribution.skillGroup')}</legend>
           {number('skillRelaxAfterSec')}
-          {!neverRelaxes(draft) ? number('skillRelaxBy') : null}
+          {/* always there, so the page does not jump while the wait is typed */}
+          {readOnly && neverRelaxes(draft) ? null : number('skillRelaxBy', neverRelaxes(draft))}
         </fieldset>
       )}
 

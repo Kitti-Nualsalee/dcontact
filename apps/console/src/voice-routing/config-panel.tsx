@@ -477,6 +477,9 @@ function ConfigSession({ api, identityKey, mode, queue, onQueueRead, revisionMov
                         t(`config.reasons.${reason}`, { defaultValue: t('unavailable') }),
                       )
                       .join(' · ')}
+                    {candidate.eligibleAfterSec === undefined
+                      ? null
+                      : ` · ${t('config.eligibleAfter', { seconds: candidate.eligibleAfterSec })}`}
                   </p>
                 ))
               )}

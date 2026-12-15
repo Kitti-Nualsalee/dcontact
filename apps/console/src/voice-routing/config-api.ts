@@ -58,6 +58,8 @@ export interface Eligibility {
     displayName: string;
     eligible: boolean;
     available: boolean;
+    /** AM2.6: gets calls only after they waited this long, because a required level is missing */
+    eligibleAfterSec?: number;
     reasons: string[];
   }[];
   warnings: string[];
