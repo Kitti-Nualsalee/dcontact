@@ -5,8 +5,8 @@
  *   flow's pointer. Running work keeps the version it started with.
  * - Publishing is refused while the compiler reports an error or a referenced queue / business-hours
  *   schedule is missing or not usable. The diagnostics come back to the designer.
- * - An entry point (web chat widget, LINE Official Account) is bound to a flow, not to a version, and only
- *   to a flow that has a published version. Unbinding (null) brings back the direct-to-queue behaviour.
+ * - An entry point (web chat widget, LINE Official Account, phone number) is bound to a flow, not to a version,
+ *   and only to a flow of its family that has a published version. Unbinding (null) brings back the direct-to-queue behaviour.
  * - Admins write; Supervisors read. Every change writes an audit event in the same transaction.
  */
 import { randomUUID } from 'node:crypto';
@@ -20,6 +20,7 @@ import {
   type FlowDocumentV1,
   type FlowFamily,
 } from '@d-contact/flow-engine';
+import { MANAGED_QUEUE_READY } from '@d-contact/router';
 import { FlowError, flowUuid } from './flow-errors.js';
 import { runDetail, runList, runSummary } from './flow-runs.js';
 
@@ -30,8 +31,17 @@ export interface FlowActor {
   userId: string;
 }
 
-export type FlowEntryKind = 'WEBCHAT_WIDGET' | 'LINE_CHANNEL';
-export const FLOW_ENTRY_KINDS: readonly FlowEntryKind[] = ['WEBCHAT_WIDGET', 'LINE_CHANNEL'];
+export type FlowEntryKind = 'WEBCHAT_WIDGET' | 'LINE_CHANNEL' | 'VOICE_DESTINATION';
+export const FLOW_ENTRY_KINDS: readonly FlowEntryKind[] = [
+  'WEBCHAT_WIDGET',
+  'LINE_CHANNEL',
+  'VOICE_DESTINATION',
+];
+const ENTRY_TABLES: Record<FlowEntryKind, string> = {
+  WEBCHAT_WIDGET: 'webchat_widgets',
+  LINE_CHANNEL: 'line_channels',
+  VOICE_DESTINATION: 'voice_destinations',
+};
 
 export interface FlowEntryView {
   kind: FlowEntryKind;
@@ -105,7 +115,7 @@ function parseRevision(value: unknown): number {
   return value as number;
 }
 
-/** A blank chat flow: trigger → queue the work in the fallback queue picked later. */
+/** A blank flow: the trigger goes straight to the end; the designer adds the rest. */
 export function starterDocument(family: FlowFamily): FlowDocumentV1 {
   return {
     schemaVersion: FLOW_SCHEMA_VERSION,
@@ -170,7 +180,7 @@ function nameTaken(error: unknown): boolean {
 }
 
 async function entries(tx: Tx, tenantId: string): Promise<FlowEntryView[]> {
-  const [widgets, channels] = await Promise.all([
+  const [widgets, channels, numbers] = await Promise.all([
     tx.webchatWidget.findMany({
       where: { tenantId },
       select: { id: true, displayName: true, enabled: true, flowId: true, revision: true },
@@ -180,6 +190,12 @@ async function entries(tx: Tx, tenantId: string): Promise<FlowEntryView[]> {
       where: { tenantId },
       select: { id: true, displayName: true, enabled: true, flowId: true, revision: true },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    }),
+    // only numbers the managed runtime answers can run a flow
+    tx.voiceDestination.findMany({
+      where: { tenantId, voiceConfigVersion: 1, entryMode: 'DIRECT_QUEUE' },
+      select: { id: true, destination: true, isActive: true, flowId: true, configRevision: true },
+      orderBy: [{ destination: 'asc' }, { id: 'asc' }],
     }),
   ]);
   return [
@@ -198,6 +214,14 @@ async function entries(tx: Tx, tenantId: string): Promise<FlowEntryView[]> {
       enabled: row.enabled,
       flowId: row.flowId,
       revision: row.revision,
+    })),
+    ...numbers.map((row) => ({
+      kind: 'VOICE_DESTINATION' as const,
+      id: row.id,
+      name: row.destination,
+      enabled: row.isActive,
+      flowId: row.flowId,
+      revision: row.configRevision,
     })),
   ];
 }
@@ -249,9 +273,41 @@ function versionView(row: {
   };
 }
 
+/** Queues the managed voice runtime can route a call of a flow to. */
+async function voiceQueueIds(tx: Tx, tenantId: string): Promise<string[]> {
+  const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+    SELECT q.id FROM queues q
+    JOIN voice_managed_queue_policies p ON p.tenant_id = q.tenant_id AND p.queue_id = q.id
+    WHERE q.tenant_id = ${tenantId}::uuid AND q.voice_wrapup_policy = 'VOICE_NOTE_V1' AND ${MANAGED_QUEUE_READY}`);
+  return rows.map((row) => row.id);
+}
+
+/** Where the steps of a document play which prompt file, and in which language slot. */
+function promptUses(document: unknown) {
+  const uses: { nodeId: string; path: string; language: string; id: string }[] = [];
+  const visit = (value: unknown, nodeId: string, path: string) => {
+    for (const [key, item] of Object.entries(record(value))) {
+      const at = `${path}.${key}`;
+      if (!/^(retryA|timeoutA|a)udio$/.test(key)) {
+        visit(item, nodeId, at);
+        continue;
+      }
+      for (const [language, ids] of Object.entries(record(item)))
+        if (Array.isArray(ids))
+          for (const id of new Set(ids.map((each) => String(each).toLowerCase())))
+            uses.push({ nodeId, path: `${at}.${language}`, language, id });
+    }
+  };
+  const { nodes } = record(document);
+  for (const node of Array.isArray(nodes) ? nodes.map(record) : [])
+    visit(node.config, String(node.nodeId), 'config');
+  return uses;
+}
+
 /**
  * Compiles a document and checks what it references in the tenant: queues must exist and be active,
- * business-hours schedules must exist, be ACTIVE and hold a valid weekly plan.
+ * business-hours schedules must exist, be ACTIVE and hold a valid weekly plan. A voice flow can only use
+ * queues the managed voice runtime routes; a prompt file in the slot of another language is a warning.
  */
 export async function diagnose(
   tx: Tx,
@@ -264,25 +320,30 @@ export async function diagnose(
   const diagnostics = [...result.diagnostics];
   if (!result.ok) return { diagnostics, compiled: null };
   const { queueIds, businessHoursIds } = result.compiled.references;
-  const queues = queueIds.length
-    ? await tx.queue.findMany({
-        where: { tenantId, id: { in: [...queueIds] }, isActive: true },
-        select: { id: true },
-      })
-    : [];
+  const voice = result.compiled.family === 'VOICE';
+  const queues = !queueIds.length
+    ? []
+    : voice
+      ? (await voiceQueueIds(tx, tenantId)).map((id) => ({ id }))
+      : await tx.queue.findMany({
+          where: { tenantId, id: { in: [...queueIds] }, isActive: true },
+          select: { id: true },
+        });
   for (const id of queueIds)
     if (!queues.some((queue) => queue.id === id))
       diagnostics.push({
         code: 'CONFIG_INVALID',
         severity: 'error',
-        message: `queue ${id} does not exist or is not active`,
+        message: voice
+          ? `queue ${id} does not exist or cannot take calls`
+          : `queue ${id} does not exist or is not active`,
         path: `references.queues.${id}`,
       });
   const promptAssetIds = result.compiled.references.promptAssetIds ?? [];
   if (promptAssetIds.length) {
     // publishing holds the files, so none is deleted before this commits (see VoicePrompts.remove)
-    const found = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-      SELECT id FROM prompt_assets
+    const found = await tx.$queryRaw<{ id: string; language: string }[]>(Prisma.sql`
+      SELECT id, language FROM prompt_assets
       WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${[...promptAssetIds]}::uuid[])
       ${lockReferences ? Prisma.sql`FOR SHARE` : Prisma.empty}`);
     for (const id of promptAssetIds)
@@ -293,6 +354,17 @@ export async function diagnose(
           message: `prompt file ${id} does not exist`,
           path: `references.prompts.${id}`,
         });
+    for (const use of promptUses(document)) {
+      const asset = found.find((row) => row.id === use.id);
+      if (asset && asset.language !== use.language)
+        diagnostics.push({
+          code: 'PROMPT_LANGUAGE',
+          severity: 'warning',
+          message: `prompt file ${use.id} is not in the language it is used for (${use.language})`,
+          nodeId: use.nodeId,
+          path: use.path,
+        });
+    }
   }
   if (lockReferences && businessHoursIds.length)
     await tx.$queryRaw(Prisma.sql`
@@ -321,6 +393,20 @@ export async function diagnose(
   return { diagnostics, compiled: blocked ? null : result.compiled };
 }
 
+/** The database checks the Admin, the flow and the revision again (dc_voice_routing_update_guard). */
+async function bindNumber(tx: Tx, actor: FlowActor, id: string, flowId: string | null) {
+  await tx.$executeRaw`SELECT set_config('app.flow_binding_actor', ${actor.userId}, true)`;
+  try {
+    await tx.$executeRaw`
+      UPDATE voice_destinations SET flow_id = ${flowId}::uuid, config_revision = config_revision + 1, updated_at = now()
+      WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${id}::uuid`;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('CONFIG_BUSY'))
+      throw new FlowError('CONFIG_BUSY');
+    throw error;
+  }
+}
+
 export class FlowAuthoring {
   constructor(private readonly database: PrismaClient) {}
 
@@ -335,16 +421,17 @@ export class FlowAuthoring {
     });
   }
 
-  /** Pickers for the designer: active queues, business-hours schedules and chat entry points. */
+  /** Pickers for the designer: active queues (`voice` = can take calls of a flow), schedules and entry points. */
   async options(actor: FlowActor) {
     return this.tenant(actor.tenantId, async (tx) => {
       await roleOf(tx, actor);
-      const [queues, schedules, bound] = await Promise.all([
+      const [queues, voiceQueues, schedules, bound] = await Promise.all([
         tx.queue.findMany({
           where: { tenantId: actor.tenantId, isActive: true },
           select: { id: true, name: true },
           orderBy: [{ name: 'asc' }, { id: 'asc' }],
         }),
+        voiceQueueIds(tx, actor.tenantId),
         tx.businessHours.findMany({
           where: { tenantId: actor.tenantId },
           select: { id: true, name: true, status: true, timezone: true },
@@ -352,7 +439,11 @@ export class FlowAuthoring {
         }),
         entries(tx, actor.tenantId),
       ]);
-      return { queues, businessHours: schedules, entries: bound };
+      return {
+        queues: queues.map((queue) => ({ ...queue, voice: voiceQueues.includes(queue.id) })),
+        businessHours: schedules,
+        entries: bound,
+      };
     });
   }
 
@@ -360,8 +451,9 @@ export class FlowAuthoring {
     const input = record(body);
     const name = parseName(input.name);
     const description = parseText(input.description, 'description', DESCRIPTION_MAX);
-    if (input.family !== 'CHAT') throw new FlowError('VALIDATION_FAILED', { field: 'family' });
-    const family = input.family as FlowFamily;
+    if (input.family !== 'CHAT' && input.family !== 'VOICE')
+      throw new FlowError('VALIDATION_FAILED', { field: 'family' });
+    const family: FlowFamily = input.family;
     const document =
       input.document === undefined
         ? (starterDocument(family) as unknown as Prisma.InputJsonObject)
@@ -708,17 +800,20 @@ export class FlowAuthoring {
     const correlationId = randomUUID();
     return this.tenant(actor.tenantId, async (tx) => {
       await requireAdmin(tx, actor);
-      const table = kind === 'WEBCHAT_WIDGET' ? 'webchat_widgets' : 'line_channels';
+      const voice = kind === 'VOICE_DESTINATION';
+      const revision = Prisma.raw(voice ? 'config_revision' : 'revision');
       const rows = await tx.$queryRaw<{ flow_id: string | null; revision: number }[]>(
-        Prisma.sql`SELECT flow_id, revision FROM ${Prisma.raw(table)}
-          WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${entryId}::uuid FOR NO KEY UPDATE`,
+        Prisma.sql`SELECT flow_id, ${revision} AS revision FROM ${Prisma.raw(ENTRY_TABLES[kind])}
+          WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${entryId}::uuid
+            ${voice ? Prisma.sql`AND voice_config_version = 1 AND entry_mode = 'DIRECT_QUEUE'` : Prisma.empty}
+          FOR NO KEY UPDATE`,
       );
       const entry = rows[0];
       if (!entry) throw new FlowError('NOT_FOUND', { field: 'entryId' });
       if (entry.revision !== expected) throw new FlowError('REVISION_CONFLICT');
       if (flowId) {
         const flow = await lockFlow(tx, actor.tenantId, flowId);
-        if (flow.family !== 'CHAT') throw new FlowError('FAMILY_MISMATCH');
+        if (flow.family !== (voice ? 'VOICE' : 'CHAT')) throw new FlowError('FAMILY_MISMATCH');
         if (!flow.publishedVersionId) throw new FlowError('NOT_PUBLISHED');
       }
       const data = {
@@ -727,7 +822,11 @@ export class FlowAuthoring {
         updatedByUserId: actor.userId,
         updatedAt: new Date(),
       };
-      if (kind === 'WEBCHAT_WIDGET')
+      // the database refuses a change that changes nothing about the flow: nothing to do
+      if (voice && entry.flow_id === flowId)
+        return (await entries(tx, actor.tenantId)).find((e) => e.id === entryId)!;
+      if (voice) await bindNumber(tx, actor, entryId, flowId);
+      else if (kind === 'WEBCHAT_WIDGET')
         await tx.webchatWidget.update({
           where: { tenantId_id: { tenantId: actor.tenantId, id: entryId } },
           data,

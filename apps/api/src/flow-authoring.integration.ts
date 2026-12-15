@@ -206,7 +206,7 @@ test('only admins write, a flow name is unique per tenant, and an unpublished fl
   const f = await fixture();
   await rejects(flows.create(f.supervisor, { name: 'Nope', family: 'CHAT' }), 'FORBIDDEN');
   await rejects(flows.list(f.agent), 'FORBIDDEN');
-  await rejects(flows.create(f.admin, { name: 'x', family: 'VOICE' }), 'VALIDATION_FAILED');
+  await rejects(flows.create(f.admin, { name: 'x', family: 'EMAIL' }), 'VALIDATION_FAILED');
   const created = await flows.create(f.admin, { name: 'Same', family: 'CHAT' });
   await rejects(flows.create(f.admin, { name: ' same ', family: 'CHAT' }), 'NAME_TAKEN');
   await rejects(
@@ -241,4 +241,211 @@ test('another tenant cannot read or bind the flow', async () => {
     tx.flow.count({ where: { id: created.id } }),
   );
   assert.equal(seen, 0);
+});
+
+/** A managed v1 number and queue of the tenant, and two prompt files. */
+async function voiceFixture() {
+  const f = await fixture();
+  const [teamId, voiceQueueId, skillId, numberId, thaiClip, englishClip] = Array.from(
+    { length: 6 },
+    () => randomUUID(),
+  ) as [string, string, string, string, string, string];
+  const { tenantId } = f;
+  await owner.team.create({ data: { id: teamId, tenantId, name: 'Voice' } });
+  await owner.skill.create({
+    data: { id: skillId, tenantId, teamId, code: 'VOICE', name: 'Voice', voiceConfigVersion: 1 },
+  });
+  await owner.queue.create({
+    data: {
+      id: voiceQueueId,
+      tenantId,
+      teamId,
+      name: 'Calls',
+      channels: ['VOICE'],
+      voiceConfigVersion: 1,
+      voiceWrapupPolicy: 'VOICE_NOTE_V1',
+    },
+  });
+  await owner.queueSkill.create({
+    data: { tenantId, queueId: voiceQueueId, skillId, minLevel: 1 },
+  });
+  await owner.$executeRaw`INSERT INTO voice_managed_queue_policies(tenant_id,queue_id) VALUES(${tenantId}::uuid,${voiceQueueId}::uuid)`;
+  await owner.voiceDestination.create({
+    data: {
+      id: numberId,
+      tenantId,
+      queueId: voiceQueueId,
+      destination: '2000',
+      voiceConfigVersion: 1,
+    },
+  });
+  // a legacy number: the managed runtime does not answer it, so it cannot run a flow
+  await owner.voiceDestination.create({
+    data: { tenantId, queueId: voiceQueueId, destination: '2001' },
+  });
+  for (const [id, language] of [
+    [thaiClip, 'th'],
+    [englishClip, 'en'],
+  ] as const)
+    await owner.promptAsset.create({
+      data: {
+        tenantId,
+        id,
+        name: language,
+        language,
+        durationMs: 1_000,
+        sizeBytes: 100,
+        sha256: 'a'.repeat(64),
+        createdByUserId: f.admin.userId,
+        updatedByUserId: f.admin.userId,
+      },
+    });
+  return { ...f, voiceQueueId, numberId, thaiClip, englishClip };
+}
+
+function greetingFlow(queueId: string, clip: string) {
+  return {
+    schemaVersion: 'FLOW_AUTHORING_V1',
+    family: 'VOICE',
+    variables: [],
+    trigger: { nodeId: 'start', type: 'TRIGGER' },
+    nodes: [
+      { nodeId: 'greet', type: 'PLAY', config: { audio: { th: [clip] } } },
+      {
+        nodeId: 'queue',
+        type: 'QUEUE',
+        config: { queue: { value: queueId }, waiting: { maxWaitSec: 60, audio: { th: [clip] } } },
+      },
+      { nodeId: 'bye', type: 'END', config: {} },
+    ],
+    edges: [
+      { edgeId: 'a', source: { nodeId: 'start', portId: 'next' }, target: { nodeId: 'greet' } },
+      { edgeId: 'b', source: { nodeId: 'greet', portId: 'next' }, target: { nodeId: 'queue' } },
+      { edgeId: 'c', source: { nodeId: 'queue', portId: 'failed' }, target: { nodeId: 'bye' } },
+    ],
+    settings: { fallbackNodeId: 'queue' },
+  };
+}
+
+test('an admin publishes a voice flow and binds it to a managed number, and unbinds it again', async () => {
+  const f = await voiceFixture();
+  const options = await flows.options(f.admin);
+  assert.deepEqual(
+    options.queues.filter((queue) => queue.voice).map((queue) => queue.id),
+    [f.voiceQueueId],
+  );
+  assert.deepEqual(
+    options.entries.filter((entry) => entry.kind === 'VOICE_DESTINATION').map(({ name }) => name),
+    ['2000'],
+  );
+  const flow = await flows.create(f.admin, {
+    name: 'Calls',
+    family: 'VOICE',
+    document: greetingFlow(f.voiceQueueId, f.thaiClip),
+  });
+  const bind = (flowId: string | null, expectedRevision: number, actor = f.admin) =>
+    flows.bindEntry(actor, 'VOICE_DESTINATION', f.numberId, { flowId, expectedRevision });
+  await rejects(bind(flow.id, 1), 'NOT_PUBLISHED');
+  await flows.publish(f.admin, flow.id, {});
+  await rejects(bind(flow.id, 1, f.supervisor), 'FORBIDDEN');
+  await rejects(bind(flow.id, 7), 'REVISION_CONFLICT');
+  // a call of the queue is going on: it keeps what it started with, so the change does not wait for it
+  await owner.interaction.create({
+    data: {
+      tenantId: f.tenantId,
+      queueId: f.voiceQueueId,
+      channel: 'VOICE',
+      direction: 'INBOUND',
+      state: 'QUEUED',
+    },
+  });
+  const bound = await bind(flow.id, 1);
+  assert.equal(bound.flowId, flow.id);
+  assert.equal(bound.revision, 2);
+  assert.equal((await bind(flow.id, 2)).revision, 2, 'nothing to change');
+  assert.equal((await flows.detail(f.admin, flow.id)).flow.entries[0]!.id, f.numberId);
+  assert.equal((await bind(null, 2)).flowId, null);
+  const actions = await owner.flowAuditEvent.findMany({
+    where: { tenantId: f.tenantId, flowId: flow.id, action: { startsWith: 'ENTRY' } },
+    orderBy: { occurredAt: 'asc' },
+  });
+  assert.deepEqual(
+    actions.map(({ action }) => action),
+    ['ENTRY_BOUND', 'ENTRY_UNBOUND'],
+  );
+});
+
+test('a number takes only voice flows, a widget only chat flows', async () => {
+  const f = await voiceFixture();
+  await owner.businessHours.update({ where: { id: f.scheduleId }, data: { status: 'ACTIVE' } });
+  const chat = await flows.create(f.admin, {
+    name: 'Chat',
+    family: 'CHAT',
+    document: hoursFlow(f.queueId, f.scheduleId),
+  });
+  const voice = await flows.create(f.admin, {
+    name: 'Voice',
+    family: 'VOICE',
+    document: greetingFlow(f.voiceQueueId, f.thaiClip),
+  });
+  for (const { id } of [chat, voice]) await flows.publish(f.admin, id, {});
+  await rejects(
+    flows.bindEntry(f.admin, 'VOICE_DESTINATION', f.numberId, {
+      flowId: chat.id,
+      expectedRevision: 1,
+    }),
+    'FAMILY_MISMATCH',
+  );
+  await rejects(
+    flows.bindEntry(f.admin, 'WEBCHAT_WIDGET', f.widgetId, {
+      flowId: voice.id,
+      expectedRevision: 1,
+    }),
+    'FAMILY_MISMATCH',
+  );
+});
+
+test('the database itself refuses a flow on a number without an admin, or with anything else changed', async () => {
+  const f = await voiceFixture();
+  const voice = await flows.create(f.admin, {
+    name: 'Voice',
+    family: 'VOICE',
+    document: greetingFlow(f.voiceQueueId, f.thaiClip),
+  });
+  await flows.publish(f.admin, voice.id, {});
+  const change = (actor: string | null, extra: string, tenantId = f.tenantId) =>
+    withTenantDatabaseTransaction(application, tenantId, async (tx) => {
+      if (actor) await tx.$executeRaw`SELECT set_config('app.flow_binding_actor',${actor},true)`;
+      return tx.$executeRawUnsafe(
+        `UPDATE voice_destinations SET flow_id='${voice.id}'::uuid,config_revision=config_revision+1${extra} WHERE id='${f.numberId}'::uuid`,
+      );
+    });
+  await assert.rejects(change(null, ''), /VOICE_CONFIG_V1_REQUIRED/);
+  await assert.rejects(change(f.supervisor.userId, ''), /VOICE_CONFIG_V1_REQUIRED/);
+  await assert.rejects(change(f.admin.userId, ',is_active=false'), /VOICE_CONFIG_V1_REQUIRED/);
+  assert.equal(await change(f.admin.userId, '', (await fixture()).tenantId), 0, 'other tenant');
+  assert.equal(await change(f.admin.userId, ''), 1);
+});
+
+test('a voice flow needs a queue that takes calls, and a file in the wrong language is pointed out', async () => {
+  const f = await voiceFixture();
+  const flow = await flows.create(f.admin, { name: 'Voice', family: 'VOICE' });
+  const chatQueue = await flows.saveDraft(f.admin, flow.id, {
+    document: greetingFlow(f.queueId, f.thaiClip),
+  });
+  assert.ok(chatQueue.diagnostics.some((d) => d.path === `references.queues.${f.queueId}`));
+  await rejects(flows.publish(f.admin, flow.id, {}), 'NOT_PUBLISHABLE');
+  const language = await flows.saveDraft(f.admin, flow.id, {
+    document: greetingFlow(f.voiceQueueId, f.englishClip),
+  });
+  assert.deepEqual(
+    language.diagnostics
+      .filter((d) => d.code === 'PROMPT_LANGUAGE')
+      .map((d) => [d.severity, d.nodeId, d.path]),
+    [
+      ['warning', 'greet', 'config.audio.th'],
+      ['warning', 'queue', 'config.waiting.audio.th'],
+    ],
+  );
+  await flows.publish(f.admin, flow.id, {}); // a warning does not block
 });

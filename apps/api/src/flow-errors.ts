@@ -13,6 +13,8 @@ export type FlowErrorCode =
   | 'NOT_PUBLISHABLE'
   | 'NOT_PUBLISHED'
   | 'FAMILY_MISMATCH'
+  // #1248: the voice settings of the tenant are being changed or read right now; trying again works
+  | 'CONFIG_BUSY'
   // #1214: business hours and closures
   | 'IN_USE'
   | 'LIMIT_REACHED'
@@ -32,6 +34,7 @@ const STATUS: Record<FlowErrorCode, number> = {
   NOT_PUBLISHABLE: 422,
   NOT_PUBLISHED: 409,
   FAMILY_MISMATCH: 422,
+  CONFIG_BUSY: 409,
   IN_USE: 409,
   LIMIT_REACHED: 409,
   AUDIO_INVALID: 422,
