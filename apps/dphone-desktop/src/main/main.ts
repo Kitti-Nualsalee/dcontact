@@ -236,6 +236,12 @@ async function start(): Promise<void> {
         (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
       if (!atLogin) window?.show();
     });
+    window.webContents.on('render-process-gone', () => {
+      // the call went with the page, and nothing is left to report its end
+      state = { ...state, online: false, sip: 'UNREGISTERED', call: 'IDLE' };
+      refreshTray();
+      oidc?.callEnded();
+    });
     void window.loadURL(rendererUrl);
   };
 
@@ -454,7 +460,8 @@ async function start(): Promise<void> {
     const previous = state;
     state = next;
     onStateChange(next, previous);
-    if (previous.call !== 'IDLE' && next.call === 'IDLE') oidc?.callEnded();
+    // signing out also reports no call: there is no session to bring back then
+    if (next.signedIn && previous.call !== 'IDLE' && next.call === 'IDLE') oidc?.callEnded();
     refreshTray();
   });
 

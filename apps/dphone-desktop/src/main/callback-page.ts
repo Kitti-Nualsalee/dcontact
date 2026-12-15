@@ -7,7 +7,12 @@ import type { Locale } from '../shared/i18n';
 
 const escape = (value: string) => value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
-export function callbackPage(t: TFunction, locale: Locale, result: 'success' | 'error'): string {
+/** `silent`: the app asked by itself and the outcome shows in the app, so the page promises nothing */
+export function callbackPage(
+  t: TFunction,
+  locale: Locale,
+  result: 'success' | 'error' | 'silent',
+): string {
   const title = escape(t('app.title'));
   const message = escape(t(`callback.${result}`));
   return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><title>${title}</title></head>

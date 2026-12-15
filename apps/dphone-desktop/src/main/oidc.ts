@@ -32,7 +32,7 @@ export interface OidcOptions {
   openExternal(url: string, options?: { background: boolean }): Promise<void>;
   store: RefreshTokenStore;
   /** the page the browser shows after the redirect; already localised */
-  callbackPage(result: 'success' | 'error'): string;
+  callbackPage(result: 'success' | 'error' | 'silent'): string;
   onSession?(user: SessionUser | undefined): void;
   onAccessToken?(accessToken: string): void;
   /** a call is up: a lost session waits for `callEnded()` */
@@ -119,7 +119,7 @@ export class OidcSession {
   private tokens: Tokens | undefined;
   private refreshing: Promise<string | undefined> | undefined;
   private refreshTimer: { cancel(): void } | undefined;
-  private pendingLogin: { cancel(): void } | undefined;
+  private pendingLogin: { silent: boolean; cancel(): void } | undefined;
   /** Keycloak refused the refresh token while the app was in use; `recoverable` = the SSO session may live on */
   private lost: { recoverable: boolean } | undefined;
   private recovering = false;
@@ -204,7 +204,7 @@ export class OidcSession {
   /** `silent`: no page for the user to fill in, and only the same user may come back */
   private async authorize(silent?: { username: string | undefined }): Promise<void> {
     this.pendingLogin?.cancel();
-    const generation = this.generation;
+    const started = this.generation;
     const endpoints = await this.discover();
     const { verifier, challenge } = pkcePair();
     const state = base64url(randomBytes(16));
@@ -223,7 +223,8 @@ export class OidcSession {
         client_id: this.options.clientId,
         code_verifier: verifier,
       },
-      generation,
+      // a stored token refused while the user was signing in does not undo that sign-in
+      silent ? started : this.generation,
       // the browser may have changed hands: never swap the user of a running app without asking
       silent && ((accessToken) => displayClaims(accessToken)?.username === silent.username),
     );
@@ -236,6 +237,7 @@ export class OidcSession {
 
   async logout(): Promise<void> {
     const refreshToken = this.options.store.load();
+    this.pendingLogin?.cancel();
     this.clearSession();
     const endpoints = this.endpoints;
     if (!refreshToken || !endpoints?.revocation) return;
@@ -258,7 +260,8 @@ export class OidcSession {
     this.refreshTimer = undefined;
     this.tokens = undefined;
     this.lost = undefined;
-    this.pendingLogin?.cancel();
+    // a sign-in the user started goes on; only the app's own attempt ends with the session
+    if (this.pendingLogin?.silent) this.pendingLogin.cancel();
     this.options.store.save(undefined);
     this.options.onSession?.(undefined);
   }
@@ -295,6 +298,8 @@ export class OidcSession {
     if (generation !== this.generation) return undefined;
     if (!response) return unavailable();
     if (response.status === 400 || response.status === 401) {
+      // the user signed in while the old token was being refused: that says nothing about the new session
+      if (this.options.store.load() !== refreshToken) return this.tokens?.accessToken;
       // invalid_grant: the session ended at Keycloak (expired, revoked or reused) or started over
       return this.sessionLost();
     }
@@ -435,7 +440,7 @@ export class OidcSession {
         if (error || !code) reject(error ?? new OidcError('LOGIN_CANCELLED'));
         else resolve({ code, redirectUri });
       };
-      this.pendingLogin = { cancel: () => finish(new OidcError('LOGIN_CANCELLED')) };
+      this.pendingLogin = { silent, cancel: () => finish(new OidcError('LOGIN_CANCELLED')) };
       server = createServer((request, response) => {
         const url = new URL(request.url ?? '/', 'http://127.0.0.1');
         if (request.method !== 'GET' || url.pathname !== '/callback') {
@@ -449,7 +454,7 @@ export class OidcSession {
           'cache-control': 'no-store',
           'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
         });
-        response.end(this.options.callbackPage(ok ? 'success' : 'error'));
+        response.end(this.options.callbackPage(silent ? 'silent' : ok ? 'success' : 'error'));
         // a request with another state is not the answer to this sign-in (a stale tab, another page): keep waiting
         if (url.searchParams.get('state') !== state) return;
         if (!code) finish(new OidcError('LOGIN_CANCELLED'));

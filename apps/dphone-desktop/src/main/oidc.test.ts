@@ -438,6 +438,78 @@ test('#1187 a session lost again right after it was replaced asks the user inste
   }
 });
 
+test('#1187 a stored token refused in the background does not cancel the sign-in the user started', async () => {
+  const issuer = await fakeIssuer();
+  const store = memoryStore('expired-long-ago');
+  let online = false;
+  let finishInBrowser: () => Promise<void> = async () => undefined;
+  const session = new OidcSession({
+    issuer: issuer.issuer,
+    clientId: 'dphone-desktop',
+    fetch: (input, init) => (online ? fetch(input, init) : Promise.reject(new Error('offline'))),
+    openExternal: async (href) => {
+      finishInBrowser = () => browser(issuer.state)(href);
+    },
+    store,
+    callbackPage: (result) => result,
+    setTimer: () => ({ cancel: () => undefined }),
+  });
+  try {
+    assert.equal(await session.restore(), false);
+    online = true;
+    const login = session.login();
+    await settled();
+    assert.equal(await session.accessToken({ force: true }), undefined);
+    await finishInBrowser();
+    await login;
+    assert.equal(session.user()?.username, 'agent1');
+    assert.equal(store.value, 'refresh-1');
+  } finally {
+    issuer.close();
+  }
+});
+
+test('#1187 signing out while the app signs in again by itself stays signed out', async () => {
+  let finishInBrowser: () => Promise<void> = async () => undefined;
+  const { issuer, store, sessions, session } = await lostSession({
+    open: async (fake, href) => {
+      finishInBrowser = () => browser(fake.state)(href);
+    },
+  });
+  try {
+    await session.accessToken({ force: true });
+    await settled();
+    await session.logout();
+    await finishInBrowser();
+    await settled();
+    assert.deepEqual(sessions, [undefined]);
+    assert.equal(store.value, undefined);
+  } finally {
+    issuer.close();
+  }
+});
+
+test('#1187 a call that comes in while signing in again fails is not cut', async () => {
+  let busy = false;
+  const { issuer, sessions, session } = await lostSession({
+    busy: () => busy,
+    open: async () => {
+      busy = true;
+      throw new Error('no browser');
+    },
+  });
+  try {
+    await session.accessToken({ force: true });
+    await settled();
+    assert.deepEqual(sessions, []);
+    busy = false;
+    session.callEnded();
+    assert.deepEqual(sessions, [undefined]);
+  } finally {
+    issuer.close();
+  }
+});
+
 test('logout revokes the refresh token and forgets it', async () => {
   const issuer = await fakeIssuer();
   issuer.state.validRefresh.add('stored');
