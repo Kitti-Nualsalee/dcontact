@@ -1182,5 +1182,21 @@
       "brokenIdle": "Something went wrong on this page. Reload Workspace and try again",
       "brokenBusy": "Something went wrong on this page. Reload Workspace once the work in hand is done"
     }
+  },
+  "recordingControl": {
+    "title": "Call recording",
+    "on": "Recording",
+    "paused": "Recording is paused. The customer can give details now.",
+    "pausing": "Wait. Do not take any details yet.",
+    "resuming": "Resuming the recording",
+    "unpaused": "Do not take any details yet. The call may still be recorded.",
+    "unresumed": "This part may not be recorded. Resuming is not confirmed yet.",
+    "pause": "Pause recording",
+    "resume": "Resume recording",
+    "retryPause": "Try to pause again",
+    "retryResume": "Try to resume again",
+    "absent": "No recording found for this call yet",
+    "refusedPause": "Do not take any details. This recording cannot be paused.",
+    "refusedResume": "Could not resume. This part is not being recorded."
   }
 }

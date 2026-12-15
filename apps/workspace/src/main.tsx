@@ -42,6 +42,8 @@ const e2eApi: AgentWorkspaceApi = {
   submitWrapupV1: (input) => e2eHttpApi.submitWrapupV1!(input),
   // AM3 outcome choices — specs that do not mock the route fall back to the two fixed outcomes
   dispositionChoices: (interactionId) => e2eHttpApi.dispositionChoices!(interactionId),
+  setRecordingPaused: (interactionId, paused) =>
+    e2eHttpApi.setRecordingPaused!(interactionId, paused),
   wrapupResult: (interactionId) => e2eHttpApi.wrapupResult!(interactionId),
   wrapupCommand: (interactionId, commandId) => e2eHttpApi.wrapupCommand!(interactionId, commandId),
   // #1044 web chat — only specs whose snapshot answers `webchatV1` use it

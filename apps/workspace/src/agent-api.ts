@@ -6,6 +6,7 @@ import { createWorkCustomerApi, type WorkCustomerApi } from './work-customer-api
 import { createWebchatApi, type WebchatApi } from './webchat/webchat-api.js';
 import { createVoiceDeviceApi, type VoiceDeviceApi } from './devices/device-api.js';
 import type { FlowDataItem } from './flow-data.js';
+import type { RecordingAnswer, RecordingState } from './recording-control.js';
 import type { SipCredentialLease } from './dphone/dphone.js';
 
 export interface AgentWorkspaceSnapshot {
@@ -51,6 +52,8 @@ export interface AgentWorkspaceSnapshot {
     endedAt: string | null;
     /** #1248 what the voice flow gathered before the call reached the Agent */
     flowData?: FlowDataItem[];
+    /** AM2.4 present while the Agent may pause the recording of this call */
+    recording?: RecordingState;
   } | null;
 }
 
@@ -204,6 +207,8 @@ export interface AgentWorkspaceApi {
   submitWrapupV1?(input: WrapupIntentV1): Promise<WrapupResultV1>;
   /** AM3 the choices for this work; null when the deployment has no dispositions (flag off) */
   dispositionChoices?(interactionId: string): Promise<DispositionChoices | null>;
+  /** AM2.4 */
+  setRecordingPaused?(interactionId: string, paused: boolean): Promise<RecordingAnswer>;
   /** #956 */
   openCase?(input: OpenCaseIntent): Promise<OpenedCase>;
   caseTeamAgents?(): Promise<CaseTeamAgent[]>;
@@ -415,6 +420,18 @@ export function createAgentWorkspaceApi(options: AgentWorkspaceApiOptions): Agen
           }),
         },
       );
+    },
+    async setRecordingPaused(interactionId, paused) {
+      const response = await send(
+        `/api/v1/recordings/interactions/${encodeURIComponent(interactionId)}/${paused ? 'pause' : 'resume'}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ reason: 'AGENT_SENSITIVE_DATA' }),
+        },
+      );
+      if (!response.ok) throw new AgentApiError(response.status, 'REQUEST_FAILED');
+      return (await response.json()) as RecordingAnswer;
     },
     async dispositionChoices(interactionId) {
       const response = await send(

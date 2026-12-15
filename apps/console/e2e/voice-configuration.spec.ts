@@ -69,6 +69,7 @@ async function harness(
     configRevision: 3,
     isActive: !!options.active,
     recordingEnabled: !!options.transcription,
+    recordingPauseEnabled: false,
     transcription: (options.transcription ?? { mode: 'OFF', language: 'th-TH' }) as
       { mode: string; language: string } | undefined,
     distribution,
@@ -104,6 +105,8 @@ async function harness(
         if (body.recordingEnabled !== undefined) queue.recordingEnabled = body.recordingEnabled;
         queue.configRevision = revision;
         if (body.transcription) queue.transcription = body.transcription;
+        if (body.recordingPauseEnabled !== undefined)
+          queue.recordingPauseEnabled = body.recordingPauseEnabled;
         if (body.recordingEnabled !== undefined) return route.fulfill({ json: queue });
         if (body.distribution) {
           queue.distribution = body.distribution;
@@ -1132,6 +1135,7 @@ test('#991 AM2.4 an Admin records and transcribes the calls of a managed queue',
   await expect(panel.getByText(/Turn recording on first/)).toBeVisible();
   await expect(save).toBeDisabled();
   await panel.getByText('Record the calls of this queue', { exact: true }).click();
+  await panel.getByText('Agents can pause the recording', { exact: true }).click();
   await panel.getByText('Transcribe every call automatically', { exact: true }).click();
   await select(page, 'Language of the calls', 'English');
   await expectNoSeriousA11yViolations(page);
@@ -1144,6 +1148,7 @@ test('#991 AM2.4 an Admin records and transcribes the calls of a managed queue',
     expectedRevision: 3,
     reason: 'Quality',
     recordingEnabled: true,
+    recordingPauseEnabled: true,
     transcription: { mode: 'AUTOMATIC', language: 'en-US' },
   });
   expect(data.writes[0]).not.toHaveProperty('isActive');

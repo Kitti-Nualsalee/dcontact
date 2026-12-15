@@ -100,6 +100,7 @@ export interface ConfigApi {
       name?: string;
       isActive?: boolean;
       recordingEnabled?: boolean;
+      recordingPauseEnabled?: boolean;
       transcription?: QueueTranscription;
       distribution?: QueueDistribution;
       hours?: QueueHours;

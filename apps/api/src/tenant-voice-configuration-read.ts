@@ -133,26 +133,29 @@ export async function configurationRead(
     return result;
   }
   if (kind === 'queue') {
-    const { transcriptionMode, transcriptionLanguage, ...queue } = await tx.queue.findFirstOrThrow({
-      where: { tenantId: identity.tenantId, id },
-      select: {
-        id: true,
-        name: true,
-        teamId: true,
-        isActive: true,
-        configRevision: true,
-        voiceConfigVersion: true,
-        voiceWrapupPolicy: true,
-        recordingEnabled: true,
-        transcriptionMode: true,
-        transcriptionLanguage: true,
-      },
-    });
+    const { transcriptionMode, transcriptionLanguage, recordingPauseResumeEnabled, ...queue } =
+      await tx.queue.findFirstOrThrow({
+        where: { tenantId: identity.tenantId, id },
+        select: {
+          id: true,
+          name: true,
+          teamId: true,
+          isActive: true,
+          configRevision: true,
+          voiceConfigVersion: true,
+          voiceWrapupPolicy: true,
+          recordingEnabled: true,
+          recordingPauseResumeEnabled: true,
+          transcriptionMode: true,
+          transcriptionLanguage: true,
+        },
+      });
     const distribution = (await readDistributions(tx, identity.tenantId, [id])).get(id);
     return {
       ...queue,
       legacy: queue.voiceConfigVersion !== 1,
       policy: policyView(distribution),
+      recordingPauseEnabled: recordingPauseResumeEnabled,
       transcription: { mode: transcriptionMode, language: transcriptionLanguage },
       distribution: distribution ?? null,
       hours: (await readQueueHours(tx, identity.tenantId, [id])).get(id) ?? null,

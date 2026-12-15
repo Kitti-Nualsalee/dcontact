@@ -43,6 +43,7 @@ import {
   routeManagedOfferLegWithRecording,
 } from './managed-voice-recording.js';
 import { s3PromptReader, VoicePromptFiles } from './voice-prompt-files.js';
+import { RecordingCapture } from './recording-capture.js';
 import { publishTelephonyCallEvent, RecordingTaskQueue } from './telephony-event-publisher.js';
 
 const host = process.env.FREESWITCH_ESL_HOST ?? '127.0.0.1';
@@ -192,12 +193,27 @@ async function main() {
     }
   };
   let managedSubscriptionReplied = false;
+  const recordingCapture = new RecordingCapture(
+    database,
+    new E1EslCommandClient({ host, port, password }),
+  );
   const consumer = await createConsumer<TelephonyCommand>({
     clientId: `dcontact-telephony-${nodeId}`,
     groupId: commandGroupId,
     topics: [KAFKA_TOPICS.TELEPHONY_COMMANDS],
     idempotency: createInMemoryIdempotencyStore(),
-    handler: async ({ event }) => commandAdapter.handle(event.payload, event.tenantId),
+    handler: async ({ event }) => {
+      const command = event.payload;
+      if (
+        (command.type === 'recording.pause' || command.type === 'recording.resume') &&
+        command.recordingId
+      ) {
+        if (command.vendor === 'freeswitch' && command.telephonyNodeId === nodeId)
+          await recordingCapture.apply(event.tenantId, command.recordingId, command.callUuid);
+        return;
+      }
+      await commandAdapter.handle(command, event.tenantId);
+    },
   });
   const nextFrame = (): { header: string; frame: string } | undefined => {
     const separator = buffer.search(/\r?\n\r?\n/);

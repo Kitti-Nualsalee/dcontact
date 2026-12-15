@@ -31,6 +31,7 @@ import {
 } from './work-customer-panel.js';
 import { CasePanel, useCaseDrafts } from './case-panel.js';
 import { FlowData } from './flow-data.js';
+import { RecordingBar, useRecordingControl } from './recording-control.js';
 import type { AgentCallback } from './callbacks/callback-api.js';
 import { CallbackList, useCallbackWhen } from './callbacks/callback-list.js';
 import { CallbackSchedulePanel } from './callbacks/callback-schedule-panel.js';
@@ -2863,6 +2864,13 @@ function AgentWorkspace({
   // (AI assistant, Apps, multi-Channel, Transfer) get no placeholder (E1 item E)
   const chatCallSlot = useContext(WorkspaceChatCallSlot);
   const current = snapshot?.interaction ?? undefined;
+  const recordingControl = useRecordingControl({
+    interactionId: current?.id,
+    recording: current?.recording,
+    onChange: api?.setRecordingPaused,
+    reread: () => void refreshSnapshot(),
+  });
+  const recordingBar = recordingControl ? <RecordingBar {...recordingControl} /> : null;
   const callSeconds =
     current?.answeredAt !== null && current?.answeredAt !== undefined
       ? Math.max(
@@ -3379,6 +3387,7 @@ function AgentWorkspace({
           ) : null}
         </div>
       ) : null}
+      {viewingRecent || chatInView ? null : recordingBar}
       <FlowData items={current?.flowData} />
       {current ? (
         <Tabs
@@ -3480,6 +3489,7 @@ function AgentWorkspace({
       <h2 id="aw-current-title" className="aw-visually-hidden">
         {t('layout.current')}
       </h2>
+      {viewingRecent || chatInView ? recordingBar : null}
       {chatView}
       {currentView}
       {recentView}
@@ -3825,6 +3835,7 @@ function AgentWorkspace({
               </div>
             )}
             {externalControl && <span>{controlHint}</span>}
+            {recordingBar}
             {dphoneError && <span role="alert">{t(dphoneError)}</span>}
           </section>,
           chatCallSlot,

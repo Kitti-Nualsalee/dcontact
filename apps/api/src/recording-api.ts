@@ -118,9 +118,14 @@ function pauseIntervals(value: Prisma.JsonValue): PauseInterval[] {
   });
 }
 
+/** how long a pause waits for telephony before it is answered as not confirmed */
+const CONFIRM_WAIT_MS = 5_000;
+const CONFIRM_POLL_MS = 200;
+
 function telephonyCommand(
   interaction: { externalId: string | null; metadata: Prisma.JsonValue | null },
   recordingPath: string,
+  recordingId: string,
   type: 'recording.pause' | 'recording.resume',
 ): TelephonyCommand {
   if (
@@ -147,6 +152,7 @@ function telephonyCommand(
     telephonyNodeId,
     type,
     recordingPath,
+    recordingId,
   };
 }
 
@@ -407,6 +413,76 @@ export class RecordingController {
     return this.control(request, recordingId, requiredReason(body.reason), 'resume');
   }
 
+  /** AM2.4: the Workspace knows the call, not its recording */
+  @Post('interactions/:interactionId/pause')
+  @GatewayRoles('agent')
+  async pauseCall(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('interactionId') interactionId: string,
+    @Body() body: RecordingControlBody,
+  ) {
+    const recordingId = await this.recordingOf(request, interactionId);
+    return this.control(request, recordingId, requiredReason(body.reason), 'pause');
+  }
+
+  @Post('interactions/:interactionId/resume')
+  @GatewayRoles('agent')
+  async resumeCall(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('interactionId') interactionId: string,
+    @Body() body: RecordingControlBody,
+  ) {
+    const recordingId = await this.recordingOf(request, interactionId);
+    return this.control(request, recordingId, requiredReason(body.reason), 'resume');
+  }
+
+  private async recordingOf(request: AuthenticatedGatewayRequest, interactionId: string) {
+    const actor = identity(request);
+    const recording = await withTenantDatabaseTransaction(
+      this.database,
+      actor.tenantId,
+      (transaction) =>
+        transaction.recording.findFirst({
+          where: {
+            interactionId: requiredIdentifier(interactionId, 'interactionId'),
+            tenantId: actor.tenantId,
+            deletedAt: null,
+            interaction: { agentId: actor.userId },
+          },
+          select: { id: true },
+        }),
+    );
+    if (!recording) throw new NotFoundException();
+    return recording.id;
+  }
+
+  /** Whether telephony has reported the state the Agent asked for. */
+  private async confirmed(
+    tenantId: string,
+    recordingId: string,
+    request: number,
+    captureState: 'PAUSED' | 'RECORDING',
+  ): Promise<boolean> {
+    const deadline = Date.now() + CONFIRM_WAIT_MS;
+    for (;;) {
+      const recording = await withTenantDatabaseTransaction(
+        this.database,
+        tenantId,
+        (transaction) =>
+          transaction.recording.findFirst({
+            where: { id: recordingId, tenantId },
+            select: { captureState: true, captureRequest: true, endedAt: true },
+          }),
+      );
+      if (recording?.captureRequest === request && recording.captureState === captureState)
+        return true;
+      // a newer request or the end of the call: this one will not be confirmed any more
+      if (!recording || recording.endedAt || recording.captureRequest !== request) return false;
+      if (Date.now() >= deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, CONFIRM_POLL_MS));
+    }
+  }
+
   private async control(
     request: AuthenticatedGatewayRequest,
     recordingId: string,
@@ -435,7 +511,7 @@ export class RecordingController {
                 metadata: true,
                 state: true,
                 queue: {
-                  select: { recordingPauseResumeEnabled: true, recordingAgentSelfAccess: true },
+                  select: { recordingPauseResumeEnabled: true },
                 },
               },
             },
@@ -445,38 +521,50 @@ export class RecordingController {
         if (
           recording.interaction.agentId !== actor.userId ||
           recording.interaction.state !== 'ACTIVE' ||
-          !recording.interaction.queue?.recordingPauseResumeEnabled ||
-          !recording.interaction.queue.recordingAgentSelfAccess
+          !recording.interaction.queue?.recordingPauseResumeEnabled
         ) {
           throw new ForbiddenException();
         }
-        const intervals = pauseIntervals(recording.pauseIntervals);
-        const now = new Date().toISOString();
-        let nextIntervals: PauseInterval[];
-        let action: 'PAUSED' | 'RESUMED';
-        let status: 'PAUSED' | 'RECORDING';
-        if (operation === 'pause') {
-          if (intervals.some((interval) => !interval.endedAt))
-            throw new ConflictException('recording is paused');
-          nextIntervals = [
-            ...intervals,
-            { startedAt: now, actorUserId: actor.userId, pauseReason: reason },
-          ];
-          action = 'PAUSED';
-          status = 'PAUSED';
-        } else {
-          const last = intervals.at(-1);
-          if (!last || last.endedAt) throw new ConflictException('recording is not paused');
-          nextIntervals = [
-            ...intervals.slice(0, -1),
-            { ...last, endedAt: now, resumeReason: reason },
-          ];
-          action = 'RESUMED';
-          status = 'RECORDING';
+        // locked, so that two presses do not write over each other
+        const [locked] = await transaction.$queryRaw<
+          { intervals: Prisma.JsonValue; request: number }[]
+        >(Prisma.sql`
+          SELECT pause_intervals AS intervals, capture_request AS request FROM recordings
+          WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${recording.id}::uuid FOR UPDATE`);
+        const intervals = pauseIntervals(locked!.intervals);
+        const last = intervals.at(-1);
+        const paused = !!last && !last.endedAt;
+        const status = operation === 'pause' ? ('PAUSED' as const) : ('RECORDING' as const);
+        const repeated = paused === (operation === 'pause');
+        const answer = {
+          recordingId: recording.id,
+          status,
+          request: locked!.request + 1,
+          command: telephonyCommand(
+            recording.interaction,
+            recording.telephonyPath,
+            recording.id,
+            operation === 'pause' ? 'recording.pause' : 'recording.resume',
+          ),
+        };
+        const pending = { captureState: 'PENDING', captureRequest: answer.request };
+        // already asked for: only send it again, for an earlier command that was not confirmed
+        if (repeated) {
+          await transaction.recording.update({ where: { id: recording.id }, data: pending });
+          return answer;
         }
+        const now = new Date().toISOString();
+        const action = operation === 'pause' ? ('PAUSED' as const) : ('RESUMED' as const);
+        const nextIntervals: PauseInterval[] =
+          operation === 'pause'
+            ? [...intervals, { startedAt: now, actorUserId: actor.userId, pauseReason: reason }]
+            : [...intervals.slice(0, -1), { ...last!, endedAt: now, resumeReason: reason }];
         await transaction.recording.update({
           where: { id: recording.id },
-          data: { pauseIntervals: nextIntervals as unknown as Prisma.InputJsonValue },
+          data: {
+            pauseIntervals: nextIntervals as unknown as Prisma.InputJsonValue,
+            ...pending,
+          },
         });
         await transaction.recordingAuditEvent.create({
           data: {
@@ -488,18 +576,22 @@ export class RecordingController {
             details: { operation, occurredAt: now },
           },
         });
-        return {
-          recordingId: recording.id,
-          status,
-          command: telephonyCommand(
-            recording.interaction,
-            recording.telephonyPath,
-            operation === 'pause' ? 'recording.pause' : 'recording.resume',
-          ),
-        };
+        return answer;
       },
     );
     await this.commandPublisher.publish({ tenantId: actor.tenantId, command: changed.command });
-    return { recordingId: changed.recordingId, status: changed.status };
+    return {
+      recordingId: changed.recordingId,
+      /** what was asked for, not what happened: that is `confirmed` */
+      status: changed.status,
+      request: changed.request,
+      /** false: nobody knows whether FreeSWITCH did it; asking again is safe */
+      confirmed: await this.confirmed(
+        actor.tenantId,
+        changed.recordingId,
+        changed.request,
+        changed.status,
+      ),
+    };
   }
 }
