@@ -1,1 +1,2 @@
 io.dcontact.keycloak.account.OrgMfaRequiredConditionFactory
+io.dcontact.keycloak.account.ReauthenticationRenewsSessionFactory

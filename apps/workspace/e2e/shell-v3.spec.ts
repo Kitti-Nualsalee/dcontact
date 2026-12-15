@@ -1527,3 +1527,164 @@ test('#1185 U5.6 v3: the preview campaigns open under the team button', async ({
   );
   await expect(page.getByRole('main')).toHaveCount(1);
 });
+
+/** #1187 U7.3: the sign-in is inside its last 15 minutes while a call is in hand */
+async function openWithCallBeforeSessionEnds(page: Page, query = '') {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: { voiceWrapupV1: 1 },
+        agent: {
+          id: 'agent-1000',
+          displayName: 'Somchai Jaidee',
+          extension: '1000',
+          state: 'BUSY',
+        },
+        interaction: {
+          id: '44444444-4444-4444-8444-444444444444',
+          state: 'ACTIVE',
+          direction: 'INBOUND',
+          voiceWrapupPolicy: 'VOICE_NOTE_V1',
+          version: '7',
+          caller: '0810000004',
+          callback: false,
+          queue: { id: 'queue-1', name: 'Customer care' },
+          offerExpiresAt: null,
+          answeredAt: new Date().toISOString(),
+          endedAt: null,
+        },
+      },
+    }),
+  );
+  await page.goto(`/?authHarness=1&tenant=demo${query}`);
+  await page.getByRole('button', { name: 'Session ending fixture', exact: true }).click();
+  await expect(page.locator('.aw-v3-context > .aw-call-caller')).toHaveText('0810000004');
+}
+
+const sessionStrip = (page: Page) =>
+  page
+    .getByRole('status')
+    .filter({ hasText: th('workspace:shellV3.sessionEnding.title', { time: '' }).trim() });
+
+/** an identity provider whose new session lasts `lifetime` seconds */
+async function mockSignIn(page: Page, lifetime: number) {
+  const issuer = 'http://127.0.0.1:4173/oidc';
+  const seen: { prompt: string | null }[] = [];
+  let nonce = '';
+  const context = page.context();
+  await context.route('**/oidc/.well-known/openid-configuration', (route) =>
+    route.fulfill({
+      json: {
+        issuer,
+        authorization_endpoint: `${issuer}/authorize`,
+        token_endpoint: `${issuer}/token`,
+        userinfo_endpoint: `${issuer}/userinfo`,
+      },
+    }),
+  );
+  await context.route('**/oidc/authorize**', (route) => {
+    const request = new URL(route.request().url());
+    seen.push({ prompt: request.searchParams.get('prompt') });
+    nonce = request.searchParams.get('nonce') ?? '';
+    const callback = new URL(request.searchParams.get('redirect_uri')!);
+    callback.searchParams.set('code', 'synthetic-code');
+    callback.searchParams.set('state', request.searchParams.get('state')!);
+    return route.fulfill({ status: 302, headers: { location: callback.href } });
+  });
+  const unsigned = (claims: object) =>
+    `${Buffer.from('{"alg":"RS256"}').toString('base64url')}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.synthetic`;
+  await context.route('**/oidc/token', (route) => {
+    const now = Math.floor(Date.now() / 1000);
+    return route.fulfill({
+      json: {
+        access_token: unsigned({ realm_access: { roles: ['agent', 'supervisor'] } }),
+        refresh_token: unsigned({ iat: now, exp: now + lifetime }),
+        token_type: 'Bearer',
+        expires_in: 300,
+        id_token: unsigned({
+          iss: issuer,
+          sub: 'agent-one',
+          aud: 'agent-desktop',
+          exp: now + 300,
+          iat: now,
+          nonce,
+          tenant_id: '00000000-0000-4000-8000-000000000001',
+          tenant_slug: 'demo',
+          dc_user_id: 'agent-one',
+        }),
+      },
+    });
+  });
+  await context.route('**/oidc/userinfo', (route) => route.fulfill({ json: { sub: 'agent-one' } }));
+  return seen;
+}
+
+test('#1187 U7.3 v3: without renewal the strip tells the time and stays away once acknowledged', async ({
+  page,
+}) => {
+  await openWithCallBeforeSessionEnds(page);
+  const strip = sessionStrip(page);
+  await expect(strip).toContainText(th('workspace:shellV3.sessionEnding.waitDetail'));
+  await strip
+    .getByRole('button', { name: th('workspace:shellV3.sessionEnding.acknowledge') })
+    .click();
+  await expect(strip).toHaveCount(0);
+  // the next token refresh measures the same end again
+  await page.getByRole('button', { name: 'Session ending fixture', exact: true }).click();
+  await expect(page.locator('.aw-v3-context > .aw-call-caller')).toHaveText('0810000004');
+  await expect(strip).toHaveCount(0);
+});
+
+test('#1187 U7.3 v3: renewing in a popup during a call keeps the page and the call', async ({
+  page,
+}) => {
+  const seen = await mockSignIn(page, 36_000);
+  await openWithCallBeforeSessionEnds(page, '&sessionRenewal=on');
+  const origin = await page.evaluate(() => performance.timeOrigin);
+  const popup = page.waitForEvent('popup');
+  await sessionStrip(page)
+    .getByRole('button', { name: th('workspace:shellV3.sessionEnding.renew'), exact: true })
+    .click();
+  const opened = await popup;
+  await expect.poll(() => opened.isClosed()).toBe(true);
+  await expect(sessionStrip(page)).toHaveCount(0);
+  await expect(
+    page.getByText(th('workspace:shellV3.sessionEnding.renewed', { time: '' }).trim()).first(),
+  ).toBeVisible();
+  // the cookie alone must not count as a renewal
+  expect(seen).toEqual([{ prompt: 'login' }]);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
+  await expect(page.locator('.aw-v3-context > .aw-call-caller')).toHaveText('0810000004');
+});
+
+test('#1187 U7.3 v3: an identity provider that keeps the old end is reported, not called renewed', async ({
+  page,
+}) => {
+  await mockSignIn(page, 600);
+  await openWithCallBeforeSessionEnds(page, '&sessionRenewal=on');
+  await sessionStrip(page)
+    .getByRole('button', { name: th('workspace:shellV3.sessionEnding.renew'), exact: true })
+    .click();
+  await expect(
+    page.getByText(th('workspace:shellV3.sessionEnding.unchanged')).first(),
+  ).toBeVisible();
+  await expect(sessionStrip(page)).toBeVisible();
+});
+
+test('#1187 U7.3 v3: a blocked popup leaves the sign-in, the call and the strip as they were', async ({
+  page,
+}) => {
+  await mockSignIn(page, 36_000);
+  await openWithCallBeforeSessionEnds(page, '&sessionRenewal=on');
+  await page.evaluate(() => {
+    window.open = () => null;
+  });
+  await sessionStrip(page)
+    .getByRole('button', { name: th('workspace:shellV3.sessionEnding.renew'), exact: true })
+    .click();
+  await expect(page.getByText(th('workspace:shellV3.sessionEnding.failed')).first()).toBeVisible();
+  await expect(sessionStrip(page)).toBeVisible();
+  await expect(page.getByText(th('workspace:recovery.authRequired'))).toHaveCount(0);
+  await expect(page.locator('.aw-v3-context > .aw-call-caller')).toHaveText('0810000004');
+});

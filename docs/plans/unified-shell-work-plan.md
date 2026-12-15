@@ -200,6 +200,17 @@ U4–U7 เรียงตามความสำคัญต่อผู้ใ
 | 7.3 เตือนก่อน session หมด           | เตือนล่วงหน้า 15 นาที ต่ออายุด้วย popup ไม่ redirect ระหว่างมีงาน                |
 
 **ตรวจรับ:** e2e เดิมของ Console ผ่าน · ต่ออายุระหว่างสายแล้วสายไม่หลุด
+
+หมายเหตุ 7.3 (16 ธันวาคม 2569) ผลวัดบน Keycloak 26.7.5:
+
+- login ซ้ำด้วย `prompt=login` อย่างเดียว **ไม่ยืด** อายุสูงสุดของ SSO จึงเพิ่มขั้น `dc-reauth-renews-session` ท้ายฟอร์ม login
+  ซึ่งเริ่มนับอายุใหม่เมื่อยืนยันรหัสผ่านและ OTP ครบแล้วเท่านั้น cookie อย่างเดียวไม่ต่ออายุ
+- หลังต่ออายุ Keycloak ปฏิเสธ refresh token ที่ออกก่อนหน้า แอปอื่นบน SSO เดียวกัน (Console, D-Phone บนคอม) ต้องขอ token ใหม่
+  D-Phone บนคอมตอนนี้ออกจากระบบเมื่อ refresh token ถูกปฏิเสธ จึง**ต้องแก้ D-Phone ให้กู้ session เองก่อนเปิดใช้กับ tenant ที่ใช้ Device Hub**
+- ปิดเป็นค่าเริ่มต้น เปิดคู่กันสองจุด: `keycloak-account-service-setup.mjs --renew-session-on-reauth` (realm ต้องใช้ flow `dcontact-browser`)
+  และ build Workspace ด้วย `VITE_SESSION_RENEWAL=on`
+- ระหว่างที่ยังปิด Workspace เตือนล่วงหน้า 15 นาทีพร้อมเวลาหมดอายุ และให้เข้าสู่ระบบอีกครั้งจากหน้าเดิมเมื่อหมดเวลา
+
 **Reviewer:** `ui-reviewer` และ `code-reviewer` (7.3) · **รอ owner:** merge เข้า main · ขึ้น Solo
 
 ---

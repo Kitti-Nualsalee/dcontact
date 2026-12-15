@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { AuthProvider } from 'react-oidc-context';
 import { User, UserManager } from 'oidc-client-ts';
-import { AuthenticatedWorkspace, WorkspacePopupCallback } from './auth-root.js';
+import { AuthenticatedWorkspace, WorkspacePopupCallback, renewInPopup } from './auth-root.js';
 import { createOidcSettings } from './auth-session.js';
 import { createDeterministicDphone, type DphoneFactory } from './workspace-app.js';
 import { useLocale } from '@d-contact/i18n/react';
@@ -14,6 +14,10 @@ const SUPERVISOR_TOKEN = [
   btoa(JSON.stringify({ realm_access: { roles: ['agent', 'supervisor'] } })).replace(/=+$/, ''),
   'fixture',
 ].join('.');
+
+/** #1187 U7.3: a refresh token that ends in ten minutes, so the sign-in is inside its last 15 minutes */
+const endingRefreshToken = () =>
+  `e30.${btoa(JSON.stringify({ iat: 0, exp: 600 })).replace(/=+$/, '')}.fixture`;
 
 export function E2eAuthHarness() {
   const { locale, setLocale } = useLocale();
@@ -41,9 +45,11 @@ export function E2eAuthHarness() {
     subject: string,
     token: string,
     profilePatch: Record<string, unknown> = {},
+    refreshToken?: string,
   ) {
     const user = new User({
       access_token: token,
+      refresh_token: refreshToken,
       token_type: 'Bearer',
       scope: 'openid',
       expires_at: Math.floor(Date.now() / 1000) + 300,
@@ -69,6 +75,11 @@ export function E2eAuthHarness() {
         <button onClick={() => void authenticate('agent-one', 'token-two')}>Refresh fixture</button>
         <button onClick={() => void authenticate('agent-one', SUPERVISOR_TOKEN)}>
           Supervisor fixture
+        </button>
+        <button
+          onClick={() => void authenticate('agent-one', SUPERVISOR_TOKEN, {}, endingRefreshToken())}
+        >
+          Session ending fixture
         </button>
         <button onClick={() => void manager.removeUser()}>Expire fixture</button>
         <button onClick={() => void authenticate('agent-two', 'token-other')}>Other fixture</button>
@@ -99,6 +110,11 @@ export function E2eAuthHarness() {
           tenantAlias="demo"
           createDphone={createPhone}
           restoreSession={false}
+          renewSession={
+            new URL(window.location.href).searchParams.get('sessionRenewal') === 'on'
+              ? renewInPopup(manager)
+              : undefined
+          }
         />
       </AuthProvider>
     </>
