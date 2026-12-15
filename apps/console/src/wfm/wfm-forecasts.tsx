@@ -29,7 +29,7 @@ import {
 import { useShellTokens } from '../shell/tokens.js';
 import {
   FORECAST_CHANNELS,
-  MODEL_HISTORY_DAYS,
+  MODEL_HISTORY_WEEKS,
   ahtOf,
   ahtText,
   dayIntervals,
@@ -1380,7 +1380,7 @@ function SetupStep({
     }
     void work();
   };
-  const thin = forecast && forecast.historyDays < MODEL_HISTORY_DAYS;
+  const thin = forecast && forecast.historyWeeksUsed < MODEL_HISTORY_WEEKS;
   return (
     <div className="wfm-forecast-body">
       <div className="wfm-form">
@@ -1546,7 +1546,7 @@ function SetupStep({
               <p>
                 {t('forecasts.setup.historyDays', {
                   days: format.whole(forecast.historyDays),
-                  weeks: format.number(forecast.historyDays / 7),
+                  weeks: format.whole(forecast.historyWeeksUsed),
                 })}
               </p>
               {thin ? (
@@ -1884,7 +1884,7 @@ function VolumeStep({
             <dd>
               {t('forecasts.setup.historyDays', {
                 days: format.whole(forecast.historyDays),
-                weeks: format.number(forecast.historyDays / 7),
+                weeks: format.whole(forecast.historyWeeksUsed),
               })}
             </dd>
             <dt>{t('forecasts.volume.accuracy')}</dt>
@@ -2344,7 +2344,7 @@ function ConfirmStep({
       day.dateLocal <= forecast.endDate &&
       (day.groupId === null || day.groupId === forecast.groupId),
   );
-  const thin = forecast.historyDays < MODEL_HISTORY_DAYS;
+  const thin = forecast.historyWeeksUsed < MODEL_HISTORY_WEEKS;
   async function setStatus(status: 'READY' | 'IN_USE' | 'ARCHIVED') {
     setSaving(true);
     setError(undefined);
@@ -2391,7 +2391,7 @@ function ConfirmStep({
             thin ? t('forecasts.confirm.thin') : t('forecasts.confirm.enough'),
             t('forecasts.setup.historyDays', {
               days: format.whole(forecast.historyDays),
-              weeks: format.number(forecast.historyDays / 7),
+              weeks: format.whole(forecast.historyWeeksUsed),
             }),
           )}
           {check(

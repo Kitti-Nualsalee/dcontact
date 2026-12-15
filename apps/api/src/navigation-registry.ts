@@ -177,7 +177,7 @@ export const WFM_SCHEDULING_APPS: readonly NavigationAppDefinition[] = Object.fr
     labelKey: 'navigation.apps.wfmSchedules',
     hostApp: 'console',
     path: '/?view=wfm-schedules',
-    roles: ['admin'],
+    roles: ['admin', 'wfm_planner'],
   },
   // #1080 time off: the team's Supervisor or an Admin decides (the API checks the team on every request)
   {

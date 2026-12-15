@@ -291,7 +291,10 @@ export interface ForecastModelInput {
 export interface ForecastModelResult {
   slots: ForecastSlot[];
   /** days of history behind the channel with the least: 0 = a channel has none, fill it in or import */
+  /** days that had work */
   historyDays: number;
+  /** weeks of history behind those days, see `weeksOfHistory` */
+  historyWeeksUsed: number;
 }
 
 /** The 15-minute intervals of a local date, as UTC instants (92 or 100 on the days the clocks change) */
@@ -304,6 +307,21 @@ export function intervalsOfDay(timeZone: string, dateLocal: string): Date[] {
 }
 
 const weekday = (dateLocal: string) => (((dayNumber(dateLocal) + 4) % 7) + 7) % 7;
+
+/**
+ * Weeks of history behind a set of days: how many times the typical weekday occurs (the lower median over the
+ * weekdays that have any). The model averages same weekdays, so this is how many samples it has; a centre closed at
+ * weekends is not short of history, and neither a one-off Saturday nor a holiday moves the figure.
+ */
+export function weeksOfHistory(days: readonly string[]): number {
+  const perWeekday = new Map<number, number>();
+  for (const day of new Set(days)) {
+    const key = weekday(day);
+    perWeekday.set(key, (perWeekday.get(key) ?? 0) + 1);
+  }
+  const counts = [...perWeekday.values()].sort((x, y) => x - y);
+  return counts[Math.floor((counts.length - 1) / 2)] ?? 0;
+}
 
 /**
  * The weighted same-weekday model (plan §8): every forecast interval is the average of the same weekday and the
@@ -395,7 +413,10 @@ export function forecastModel(input: ForecastModelInput): ForecastModelResult {
   const historyDays = Math.min(
     ...input.channels.map((channel) => daysWithData.get(channel)?.size ?? 0),
   );
-  return { slots, historyDays };
+  const historyWeeksUsed = Math.min(
+    ...input.channels.map((channel) => weeksOfHistory([...(daysWithData.get(channel) ?? [])])),
+  );
+  return { slots, historyDays, historyWeeksUsed };
 }
 
 /** AHT of the base days as a whole, for an interval that handled nothing in the base */

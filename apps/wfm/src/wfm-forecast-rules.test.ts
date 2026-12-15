@@ -5,6 +5,7 @@ import {
   deferrableStaffing,
   erlangC,
   forecastModel,
+  weeksOfHistory,
   immediateStaffing,
   intervalsOfDay,
   parseHistoryCsv,
@@ -409,4 +410,22 @@ test('#1222 projected voice SL takes shrinkage off the planned people and shares
     offered: 50,
     withinSl: 50,
   });
+});
+
+test('forecast: history is counted in weeks, so a centre closed at weekends is not short of it', () => {
+  const weekdays = (from: string, count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      new Date(Date.parse(`${from}T00:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10),
+    ).filter((day) => ![0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay()));
+  // Monday 2026-11-02 to Friday 2026-12-11: six working weeks, 30 days
+  const six = weekdays('2026-11-02', 40);
+  assert.equal(six.length, 30);
+  assert.equal(weeksOfHistory(six), 6);
+  assert.equal(weeksOfHistory(weekdays('2026-11-02', 33)), 5);
+  // one more Monday, a one-off Saturday or a holiday changes nothing
+  assert.equal(weeksOfHistory([...six, '2026-12-14']), 6);
+  assert.equal(weeksOfHistory([...six, '2026-11-07']), 6);
+  assert.equal(weeksOfHistory(six.filter((day) => day !== '2026-12-10')), 6);
+  assert.equal(weeksOfHistory(['2026-11-02', '2026-12-14']), 2);
+  assert.equal(weeksOfHistory([]), 0);
 });

@@ -1,8 +1,8 @@
 /**
  * #1073 — WFM W1, round one: sites, labor rule sets, shift templates, hand-made schedules and publish.
  *
- * `apps/api` calls this class in-process and decides who may call what (planning is for admins, `myShifts` is
- * for the signed-in user). Every statement runs inside the tenant transaction, so RLS is the last line of
+ * `apps/api` calls this class in-process and decides who may call what (schedules are for admins and
+ * planners, settings for admins, `myShifts` for the signed-in user). Every statement runs inside the tenant transaction, so RLS is the last line of
  * tenant isolation here as everywhere else.
  *
  * A schedule is edited as wall clock assignments, one shift per agent per site-local date. Publishing checks

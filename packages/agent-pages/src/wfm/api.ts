@@ -462,7 +462,10 @@ export interface Forecast extends StaffingTargets {
   weeks: number;
   channels: ForecastChannel[];
   historyWeeks: number;
+  /** days that had work */
   historyDays: number;
+  /** weeks those days span */
+  historyWeeksUsed: number;
   status: ForecastStatus;
   profileId: string | null;
   lastRunAt: string | null;

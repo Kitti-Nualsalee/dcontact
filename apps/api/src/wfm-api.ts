@@ -265,7 +265,7 @@ export class WfmController {
   }
 
   @Get('sites')
-  @GatewayRoles('admin')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
   @Header('Cache-Control', 'no-store')
   async sites(@Req() request: AuthenticatedGatewayRequest) {
     return this.run(request, async (actor) => ({ items: await this.wfm.listSites(actor) }));
@@ -327,7 +327,7 @@ export class WfmController {
   }
 
   @Get('sites/:siteId/shift-templates')
-  @GatewayRoles('admin')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
   @Header('Cache-Control', 'no-store')
   async shiftTemplates(
     @Req() request: AuthenticatedGatewayRequest,
@@ -357,7 +357,7 @@ export class WfmController {
 
   /** the rows of the schedule grid */
   @Get('agents')
-  @GatewayRoles('admin')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
   @Header('Cache-Control', 'no-store')
   async agents(@Req() request: AuthenticatedGatewayRequest) {
     return this.run(request, async (actor) => ({
@@ -366,7 +366,7 @@ export class WfmController {
   }
 
   @Get('schedules')
-  @GatewayRoles('admin')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
   @Header('Cache-Control', 'no-store')
   async schedules(@Req() request: AuthenticatedGatewayRequest, @Query('siteId') siteId?: string) {
     return this.run(request, async (actor) => ({
@@ -376,14 +376,14 @@ export class WfmController {
 
   @Post('schedules')
   @HttpCode(201)
-  @GatewayRoles('admin')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
   async createSchedule(@Req() request: AuthenticatedGatewayRequest, @Body() body: unknown) {
     return this.run(request, (actor) => this.wfm.createSchedule(actor, body));
   }
 
   /** the schedule with its assignments and the rules they break right now */
   @Get('schedules/:scheduleId')
-  @GatewayRoles('admin')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
   @Header('Cache-Control', 'no-store')
   async schedule(
     @Req() request: AuthenticatedGatewayRequest,
@@ -394,7 +394,7 @@ export class WfmController {
 
   /** paints cells of the grid; `templateId: null` clears a cell */
   @Put('schedules/:scheduleId/assignments')
-  @GatewayRoles('admin')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
   async setAssignments(
     @Req() request: AuthenticatedGatewayRequest,
     @Param('scheduleId') scheduleId: string,
@@ -405,7 +405,7 @@ export class WfmController {
 
   @Post('schedules/:scheduleId/publish')
   @HttpCode(200)
-  @GatewayRoles('admin')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
   async publish(
     @Req() request: AuthenticatedGatewayRequest,
     @Param('scheduleId') scheduleId: string,
