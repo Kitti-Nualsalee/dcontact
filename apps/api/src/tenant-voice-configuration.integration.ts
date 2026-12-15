@@ -26,6 +26,7 @@ interface Payload {
   candidates: { userId: string; available: boolean; eligible: boolean }[];
   managedRouting: { ready: boolean; reasons: string[] };
   ready: boolean;
+  distribution: Record<string, unknown>;
   policy: {
     version: number;
     offerTimeoutSec: number;
@@ -35,6 +36,18 @@ interface Payload {
   terminal: { teardownState: string | null } | null;
 }
 type TestResponse = Omit<Response, 'json'> & { json(): Promise<Payload> };
+
+const tunedDistribution = {
+  offerTimeoutSec: 15,
+  noAnswerRestSec: 30,
+  maxWaitSec: 45,
+  limitAction: 'HANGUP',
+  overflowQueueId: null,
+  routingStrategy: 'ROUND_ROBIN',
+  priority: 3,
+  slaThresholdSec: 30,
+  slaTargetPct: 90,
+};
 
 test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projections and NOWAIT legacy closure', async (context) => {
   const owner = new PrismaClient();
@@ -339,6 +352,90 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
       assert.equal((await enabled.json()).code, 'CAPABILITY_NOT_READY');
     },
   );
+  await context.test('AM2.1 an Admin sets how a queue distributes its calls', async () => {
+    const own = await create('queues');
+    const backup = await create('queues');
+    const defaults = {
+      offerTimeoutSec: 20,
+      noAnswerRestSec: 0,
+      maxWaitSec: 60,
+      limitAction: 'HANGUP',
+      overflowQueueId: null,
+      routingStrategy: 'LONGEST_AVAILABLE_IDLE',
+      priority: 0,
+      slaThresholdSec: 20,
+      slaTargetPct: 80,
+    };
+    const read = async () => (await request(`/queues/${own.id}`)).json();
+    assert.deepEqual((await read()).distribution, defaults);
+    const distribution = {
+      ...defaults,
+      offerTimeoutSec: 15,
+      noAnswerRestSec: 30,
+      maxWaitSec: 45,
+      limitAction: 'OVERFLOW_QUEUE',
+      overflowQueueId: backup.id,
+      routingStrategy: 'ROUND_ROBIN',
+      priority: 3,
+      slaThresholdSec: 30,
+      slaTargetPct: 90,
+    };
+    const patch = (body: object, revision = 1, token = 'admin') =>
+      request(`/queues/${own.id}`, 'PATCH', { ...envelope(revision), distribution: body }, token);
+    const codeOf = async (response: TestResponse) => (await response.json()).code;
+    for (const wrong of [
+      { offerTimeoutSec: 9 },
+      { offerTimeoutSec: 61 },
+      { offerTimeoutSec: 20.5 },
+      { maxWaitSec: 181 },
+      { offerTimeoutSec: 50, maxWaitSec: 45 },
+      { noAnswerRestSec: 601 },
+      { priority: 11 },
+      { slaTargetPct: 0 },
+      { routingStrategy: 'RANDOM' },
+      { limitAction: 'VOICEMAIL' },
+      { overflowQueueId: null },
+      { overflowQueueId: own.id },
+      { limitAction: 'HANGUP' },
+      { extra: 1 },
+    ])
+      assert.equal(
+        await codeOf(await patch({ ...distribution, ...wrong })),
+        'VALIDATION_FAILED',
+        JSON.stringify(wrong),
+      );
+    const legacy = await owner.queue.create({
+      data: { tenantId, name: randomUUID(), teamId, channels: ['VOICE'] },
+    });
+    assert.equal(
+      await codeOf(await patch({ ...distribution, overflowQueueId: legacy.id })),
+      'VOICE_CONFIG_V1_REQUIRED',
+    );
+    assert.equal((await patch(distribution, 1, 'supervisor')).status, 403);
+    assert.deepEqual((await read()).distribution, defaults);
+    const saved = await patch(distribution);
+    assert.equal(saved.status, 200, await saved.clone().text());
+    const result = await saved.json();
+    assert.equal(result.configRevision, 2);
+    assert.deepEqual(result.distribution, distribution);
+    assert.equal(result.policy.maxTotalPreanswerSec, 45);
+    assert.deepEqual((await read()).distribution, distribution);
+    assert.equal(await codeOf(await patch(defaults)), 'REVISION_CONFLICT');
+    const audits = await owner.$queryRaw<{ keys: string[] }[]>`
+      SELECT changed_keys AS keys FROM voice_config_audit WHERE tenant_id=${tenantId}::uuid
+        AND resource_id=${own.id}::uuid AND action='QUEUE_UPDATE' AND outcome='SUCCEEDED'`;
+    assert.deepEqual(audits, [{ keys: ['distribution'] }]);
+    // the app cannot write a policy outside such a command, whatever its SQL says
+    await assert.rejects(
+      withTenantDatabaseTransaction(
+        db,
+        tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE voice_managed_queue_policies SET offer_timeout_sec=30 WHERE tenant_id=${tenantId}::uuid AND queue_id=${own.id}::uuid`,
+      ),
+      /VOICE_CONFIG_V1_REQUIRED/,
+    );
+  });
   await context.test(
     'legacy queued/assigned/active/wrapup and target agent protect replacement',
     async () => {
@@ -607,7 +704,30 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
         offerTimeoutSec: 20,
         maxTotalPreanswerSec: 60,
         terminalAction: 'HANGUP',
+        skipTimedOutAgent: true,
       });
+      // AM2.1: an active queue takes other values too, and they do not stop it from being activated
+      const tuned = await create('queues');
+      await request(`/queues/${tuned.id}/required-skills`, 'PUT', {
+        ...envelope(),
+        items: [{ skillId: skill.id, minLevel: 1 }],
+      });
+      for (const [revision, change] of [
+        [2, { isActive: true }],
+        [3, { distribution: tunedDistribution }],
+        [4, { isActive: false }],
+        [5, { isActive: true }],
+      ] as const) {
+        const changed = await request(`/queues/${tuned.id}`, 'PATCH', {
+          ...envelope(revision),
+          ...change,
+        });
+        assert.equal(changed.status, 200, await changed.clone().text());
+      }
+      assert.deepEqual(
+        (await (await request(`/queues/${tuned.id}`)).json()).distribution,
+        tunedDistribution,
+      );
       const destinationId = randomUUID();
       await owner.voiceDestination.create({
         data: {

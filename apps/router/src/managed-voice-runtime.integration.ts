@@ -464,17 +464,13 @@ test('managed admission rejects inactive queues, non-direct entry and unsupporte
   const context = await fixture();
   testContext.after(context.close);
   const { runtime, event, owner, tenantId, queueId } = context;
-  for (const data of [
-    { isActive: false },
-    { isActive: true, autoQmEnabled: true },
-    { autoQmEnabled: false, routingStrategy: 'ROUND_ROBIN' as const },
-  ]) {
+  for (const data of [{ isActive: false }, { isActive: true, autoQmEnabled: true }]) {
     await owner.queue.update({ where: { id: queueId }, data });
     assert.equal(await handleAndFlush(runtime, { ...event, callUuid: randomUUID() }), null);
   }
   await owner.queue.update({
     where: { id: queueId },
-    data: { routingStrategy: 'LONGEST_AVAILABLE_IDLE' },
+    data: { autoQmEnabled: false },
   });
   await owner.voiceDestination.updateMany({ where: { tenantId }, data: { entryMode: 'IVR' } });
   assert.equal(await handleAndFlush(runtime, { ...event, callUuid: randomUUID() }), null);
@@ -653,4 +649,252 @@ test('readiness is tenant/node/version/expiry scoped and legacy writes cannot ex
     ),
     /VOICE_CONFIG_V1_REQUIRED/,
   );
+});
+
+/** AM2.1: the values of a queue; what is left out keeps the value every queue had before. */
+async function distribute(
+  context: { owner: PrismaClient; tenantId: string },
+  queueId: string,
+  values: { offer?: number; wait?: number; rest?: number; overflow?: string },
+) {
+  await context.owner
+    .$executeRaw`UPDATE voice_managed_queue_policies SET offer_timeout_sec=${values.offer ?? 20},
+    max_total_preanswer_sec=${values.wait ?? 60},no_answer_rest_sec=${values.rest ?? 0},
+    terminal_action=${values.overflow ? 'OVERFLOW_QUEUE' : 'HANGUP'},overflow_queue_id=${values.overflow ?? null}::uuid
+    WHERE tenant_id=${context.tenantId}::uuid AND queue_id=${queueId}::uuid`;
+}
+
+async function waitOf(context: { owner: PrismaClient; tenantId: string }, callUuid: string) {
+  const [row] = await context.owner.$queryRaw<
+    { waitSec: number; offerSec: number | null; queueId: string; state: string; reason: string }[]
+  >`SELECT extract(epoch FROM c.preanswer_deadline-c.first_queue_entered_at)::int AS "waitSec",
+      extract(epoch FROM o.expires_at-o.assigned_at)::int AS "offerSec",i.queue_id AS "queueId",i.state,
+      c.terminal_reason AS reason
+    FROM voice_managed_calls c JOIN interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id
+    LEFT JOIN voice_managed_offers o ON o.tenant_id=c.tenant_id AND o.id=c.current_offer_id
+    WHERE c.tenant_id=${context.tenantId}::uuid AND c.call_uuid=${callUuid}`;
+  return row!;
+}
+
+/** Moves a waiting call into the past; only a test may, so its guard is off for the statement. */
+async function age(
+  context: { owner: PrismaClient; tenantId: string },
+  callUuid: string,
+  seconds: number,
+) {
+  await context.owner.$transaction(async (transaction) => {
+    await transaction.$executeRaw`SET LOCAL session_replication_role=replica`;
+    await transaction.$executeRaw`UPDATE voice_managed_offers o SET assigned_at=assigned_at-${seconds}*interval '1 second',expires_at=expires_at-${seconds}*interval '1 second'
+      FROM voice_managed_calls c WHERE c.tenant_id=${context.tenantId}::uuid AND c.call_uuid=${callUuid}
+        AND o.tenant_id=c.tenant_id AND o.interaction_id=c.interaction_id`;
+    await transaction.$executeRaw`UPDATE voice_managed_calls SET first_queue_entered_at=first_queue_entered_at-${seconds}*interval '1 second',preanswer_deadline=preanswer_deadline-${seconds}*interval '1 second'
+      WHERE tenant_id=${context.tenantId}::uuid AND call_uuid=${callUuid}`;
+  });
+}
+
+async function addQueue(context: { owner: PrismaClient; tenantId: string; queueId: string }) {
+  const { owner, tenantId, queueId } = context;
+  const source = await owner.queue.findUniqueOrThrow({
+    where: { id: queueId },
+    include: { skills: true },
+  });
+  const id = randomUUID();
+  await owner.queue.create({
+    data: {
+      id,
+      tenantId,
+      teamId: source.teamId,
+      name: `Queue ${id}`,
+      channels: ['VOICE'],
+      voiceConfigVersion: 1,
+      voiceWrapupPolicy: 'VOICE_NOTE_V1',
+    },
+  });
+  await owner.queueSkill.create({
+    data: { tenantId, queueId: id, skillId: source.skills[0]!.skillId, minLevel: 1 },
+  });
+  await owner.$executeRaw`INSERT INTO voice_managed_queue_policies(tenant_id,queue_id) VALUES(${tenantId}::uuid,${id}::uuid)`;
+  return id;
+}
+
+test('AM2.1 a queue sets its offer time and wait; a queue nobody edited keeps 20 and 60 seconds', async (testContext) => {
+  for (const [values, offerSec, waitSec] of [
+    [{}, 20, 60],
+    [{ offer: 15, wait: 45 }, 15, 45],
+    [{ offer: 60, wait: 180 }, 60, 180],
+  ] as const) {
+    const context = await fixture();
+    testContext.after(context.close);
+    await distribute(context, context.queueId, values);
+    await handleAndFlush(context.runtime, context.event);
+    const row = await waitOf(context, context.event.callUuid);
+    assert.equal(row.offerSec, offerSec);
+    assert.equal(row.waitSec, waitSec);
+    // the wait of a call is stored with it: a later edit does not move a call that waits
+    await distribute(context, context.queueId, {});
+    await age(context, context.event.callUuid, waitSec - 1);
+    await tickAndFlush(context.runtime, context.tenantId, 'fs-test');
+    assert.equal((await waitOf(context, context.event.callUuid)).reason, null);
+    await age(context, context.event.callUuid, 1);
+    await tickAndFlush(context.runtime, context.tenantId, 'fs-test');
+    const ended = await waitOf(context, context.event.callUuid);
+    assert.equal(ended.state, 'ABANDONED');
+    assert.equal(ended.reason, 'PREANSWER_DEADLINE_EXCEEDED');
+  }
+});
+
+test('AM2.1 an Agent who missed a call rests as long as the queue says', async (testContext) => {
+  for (const [rest, offeredAgain] of [
+    [0, true],
+    [300, false],
+  ] as const) {
+    const context = await fixture(0, 1);
+    testContext.after(context.close);
+    const { owner, tenantId, runtime, event } = context;
+    await distribute(context, context.queueId, { rest });
+    await handleAndFlush(runtime, event);
+    await age(context, event.callUuid, 21);
+    await tickAndFlush(runtime, tenantId, 'fs-test');
+    const [agent] = await owner.user.findMany({ where: { tenantId, role: 'AGENT' } });
+    await owner.agentStateLog.create({ data: { tenantId, userId: agent!.id, state: 'AVAILABLE' } });
+    const next = { ...event, callUuid: randomUUID() };
+    await handleAndFlush(runtime, next);
+    assert.equal((await waitOf(context, next.callUuid)).offerSec !== null, offeredAgain);
+    if (!offeredAgain) {
+      await age(context, event.callUuid, 300);
+      // the first tick ends the old call; its Agent is free once that line is down
+      await tickAndFlush(runtime, tenantId, 'fs-test');
+      await tickAndFlush(runtime, tenantId, 'fs-test');
+      assert.notEqual((await waitOf(context, next.callUuid)).offerSec, null);
+    }
+  }
+});
+
+test('AM2.1 a call whose wait ends moves once to the backup queue and waits for its limit', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  const { owner, tenantId, runtime, event, queueId, commands } = context;
+  const backup = await addQueue(context);
+  // the backup queue points back: the call must not go round
+  await distribute(context, queueId, { offer: 15, wait: 15, overflow: backup });
+  await distribute(context, backup, { wait: 30, overflow: queueId });
+  await handleAndFlush(runtime, event);
+  await age(context, event.callUuid, 15);
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  const moved = await waitOf(context, event.callUuid);
+  assert.equal(moved.queueId, backup);
+  assert.equal(moved.waitSec, 30);
+  assert.equal(moved.reason, null);
+  assert.equal(commands.filter((command) => command.type === 'offer.cancel').length, 1);
+  assert.equal(commands.filter((command) => command.type === 'call.hangup').length, 0);
+  const note = await owner.interactionEvent.findFirstOrThrow({
+    where: { tenantId, type: 'interaction.overflowed' },
+  });
+  assert.deepEqual(note.payload, { fromQueueId: queueId, queueId: backup });
+  // a restart keeps the new wait (#1043)
+  const restarted = new ManagedVoiceRuntime(
+    context.application,
+    context.port,
+    context.dispatchApplication,
+  );
+  await tickAndFlush(restarted, tenantId, 'fs-test');
+  assert.equal((await waitOf(context, event.callUuid)).waitSec, 30);
+  await age(context, event.callUuid, 30);
+  await tickAndFlush(restarted, tenantId, 'fs-test');
+  const ended = await waitOf(context, event.callUuid);
+  assert.equal(ended.queueId, backup);
+  assert.equal(ended.reason, 'PREANSWER_DEADLINE_EXCEEDED');
+});
+
+test('AM2.1 a backup queue that cannot take calls leaves the call to end', async (testContext) => {
+  const context = await fixture(0, 0);
+  testContext.after(context.close);
+  const { owner, tenantId, runtime, event, queueId } = context;
+  const backup = await addQueue(context);
+  await distribute(context, queueId, { overflow: backup });
+  await owner.queue.update({ where: { id: backup }, data: { isActive: false } });
+  await handleAndFlush(runtime, event);
+  await age(context, event.callUuid, 60);
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  const ended = await waitOf(context, event.callUuid);
+  assert.equal(ended.queueId, queueId);
+  assert.equal(ended.reason, 'PREANSWER_DEADLINE_EXCEEDED');
+});
+
+test('AM2.1 the order of Agents follows the queue', async (testContext) => {
+  for (const strategy of ['LONGEST_SINCE_LAST_INTERACTION', 'ROUND_ROBIN'] as const) {
+    const context = await fixture(0, 2);
+    testContext.after(context.close);
+    const { owner, tenantId, runtime, event, queueId, commands } = context;
+    const [first, second] = await owner.user.findMany({
+      where: { tenantId, role: 'AGENT' },
+      orderBy: { extension: 'asc' },
+    });
+    // `first` has been Ready for longer and would be asked first by default, but has worked since
+    await owner.queue.update({ where: { id: queueId }, data: { routingStrategy: strategy } });
+    if (strategy === 'LONGEST_SINCE_LAST_INTERACTION')
+      await owner.$transaction(async (transaction) => {
+        // past work, written without its wrap-up result
+        await transaction.$executeRaw`SET LOCAL session_replication_role=replica`;
+        await transaction.interaction.create({
+          data: {
+            tenantId,
+            queueId,
+            agentId: first!.id,
+            channel: 'VOICE',
+            direction: 'INBOUND',
+            state: 'COMPLETED',
+            endedAt: new Date(),
+          },
+        });
+      });
+    else {
+      const past = { ...event, callUuid: randomUUID() };
+      await owner.agentStateLog.create({
+        data: { tenantId, userId: second!.id, state: 'BREAK' },
+      });
+      await handleAndFlush(runtime, past);
+      assert.equal(commands.at(-1)!.agentId, first!.id);
+      await handleAndFlush(runtime, { ...past, type: 'call.hangup' });
+      await owner.agentStateLog.create({
+        data: { tenantId, userId: first!.id, state: 'AVAILABLE' },
+      });
+      await owner.agentStateLog.create({
+        data: { tenantId, userId: second!.id, state: 'AVAILABLE' },
+      });
+    }
+    commands.length = 0;
+    await handleAndFlush(runtime, event);
+    assert.equal(
+      commands.find((command) => command.type === 'offer.create')!.agentId,
+      second!.id,
+      strategy,
+    );
+  }
+});
+
+test('AM2.1 a waiting call of a queue with higher priority is offered first', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  const { owner, tenantId, runtime, event, queueId } = context;
+  const [agent] = await owner.user.findMany({ where: { tenantId, role: 'AGENT' } });
+  await owner.agentStateLog.create({ data: { tenantId, userId: agent!.id, state: 'BREAK' } });
+  const urgentQueue = await addQueue(context);
+  await owner.queue.update({ where: { id: urgentQueue }, data: { priority: 5 } });
+  const destinationId = randomUUID();
+  await owner.voiceDestination.create({
+    data: { id: destinationId, tenantId, queueId: urgentQueue, destination: '2001' },
+  });
+  await owner.$executeRaw`UPDATE tenant_voice_provisioning_policies SET revision=revision+1,
+    destination_pool=destination_pool||${JSON.stringify([{ destinationId, telephonyNodeId: 'fs-test' }])}::jsonb
+    WHERE tenant_id=${tenantId}::uuid`;
+  const urgent = { ...event, callUuid: randomUUID(), destination: '2001' };
+  await handleAndFlush(runtime, event);
+  await handleAndFlush(runtime, urgent);
+  await owner.agentStateLog.create({ data: { tenantId, userId: agent!.id, state: 'AVAILABLE' } });
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  assert.equal((await waitOf(context, urgent.callUuid)).state, 'ASSIGNED');
+  const waiting = await waitOf(context, event.callUuid);
+  assert.equal(waiting.state, 'QUEUED');
+  assert.equal(waiting.queueId, queueId);
 });

@@ -10,6 +10,18 @@ const userId = '7a33ac96-d87d-4ca4-ab75-f27e40e943b1';
 const skillId = '7a33ac96-d87d-4ca4-ab75-f27e40e943b2';
 const destinationId = '7a33ac96-d87d-4ca4-ab75-f27e40e943b3';
 const legacySkillId = '7a33ac96-d87d-4ca4-ab75-f27e40e943b4';
+const backupId = '7a33ac96-d87d-4ca4-ab75-f27e40e943b5';
+const distribution = {
+  offerTimeoutSec: 20,
+  noAnswerRestSec: 0,
+  maxWaitSec: 60,
+  limitAction: 'HANGUP',
+  overflowQueueId: null as string | null,
+  routingStrategy: 'LONGEST_AVAILABLE_IDLE',
+  priority: 0,
+  slaThresholdSec: 20,
+  slaTargetPct: 80,
+};
 test.use({ locale: 'en-US' });
 async function harness(
   page: Page,
@@ -22,6 +34,7 @@ async function harness(
     requiredSkills?: boolean;
     teardown?: 'PENDING' | 'CONFIRMED' | 'ACTION_REQUIRED';
     legacyAgentSkill?: boolean;
+    busy?: boolean;
   } = {},
 ) {
   const writes: Record<string, unknown>[] = [];
@@ -43,6 +56,14 @@ async function harness(
     configRevision: 3,
     isActive: !!options.active,
     recordingEnabled: false,
+    distribution,
+  };
+  const backup = {
+    ...queue,
+    id: backupId,
+    name: 'Backup queue',
+    isActive: true,
+    distribution: { ...distribution, maxWaitSec: 30 },
   };
   await page.route('**/api/v1/me/navigation**', (route) =>
     route.fulfill({ json: homeNavigation(['admin'], false) }),
@@ -54,11 +75,18 @@ async function harness(
       writes.push(body);
       if (options.conflict)
         return route.fulfill({ status: 409, json: { code: 'REVISION_CONFLICT' } });
+      if (options.busy) return route.fulfill({ status: 409, json: { code: 'CONFIG_BUSY' } });
       revision++;
       if (path === `queues/${queueId}`) {
         if (body.isActive !== undefined) queue.isActive = body.isActive;
         if (body.recordingEnabled !== undefined) queue.recordingEnabled = body.recordingEnabled;
         queue.configRevision = revision;
+        if (body.distribution) {
+          queue.distribution = body.distribution;
+          // the server runs a command id once: the second send reads the first result
+          if (options.lost && writes.length === 1) return route.abort('failed');
+          return route.fulfill({ json: queue });
+        }
       }
       if (path.endsWith('/binding')) bindingActive = body.isActive;
       items = body.items ?? [];
@@ -92,7 +120,8 @@ async function harness(
           nextCursor: null,
         },
       });
-    if (path === 'queues') return route.fulfill({ json: { items: [queue], nextCursor: null } });
+    if (path === 'queues')
+      return route.fulfill({ json: { items: [queue, backup], nextCursor: null } });
     if (path === `queues/${queueId}`) return route.fulfill({ json: queue });
     if (path === `queues/${queueId}/runtime`)
       return route.fulfill({
@@ -368,7 +397,7 @@ test('B5 enabling a queue with a warning reads the real status and the terminal 
 }) => {
   const data = await harness(page, { ready: true });
   await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
-  await expect(page.getByText(/Fixed policy: offer 20 seconds/)).toBeVisible();
+  await expect(page.getByText(/are set per queue, in the queue's Distribution tab/)).toBeVisible();
   await expect(page.getByText(/Total pre-answer time expired/)).toBeVisible();
   await expect(
     page.getByText('Waiting for confirmation that caller and Agent legs have ended'),
@@ -572,4 +601,101 @@ test('#991 a managed queue turns call recording on and off with a reason through
   await page.getByRole('button', { name: 'Turn recording off', exact: true }).click();
   await expect(page.getByText('Recording is off', { exact: true })).toBeVisible();
   expect(data.writes[1]).toMatchObject({ recordingEnabled: false });
+});
+
+async function openDistribution(page: Page) {
+  await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
+  await page.getByRole('tab', { name: 'Distribution', exact: true }).click();
+  return page.getByRole('region', { name: 'Distribution and waiting' });
+}
+
+test('AM2.1 an Admin sets how a queue offers calls and what follows the wait', async ({ page }) => {
+  const data = await harness(page, { ready: true, active: true });
+  const panel = await openDistribution(page);
+  const save = panel.getByRole('button', { name: 'Save distribution', exact: true });
+  await expect(panel.getByLabel('Longest wait (seconds)')).toHaveValue('60');
+  // only the selected tab is drawn, and nothing has changed yet
+  await expect(page.getByRole('region', { name: 'Queue required skills' })).toBeHidden();
+  await expect(save).toBeDisabled();
+
+  await panel.getByLabel('Time for each Agent to answer (seconds)').fill('61');
+  await save.click();
+  await expect(panel.getByText('Enter a number from 10 to 60')).toBeVisible();
+  await expect(panel.getByText('Enter a reason of 1–500 characters')).toBeVisible();
+  await expect(panel.getByLabel('Time for each Agent to answer (seconds)')).toBeFocused();
+  await panel.getByLabel('Time for each Agent to answer (seconds)').fill('50');
+  await panel.getByLabel('Longest wait (seconds)').fill('45');
+  await expect(
+    panel.getByText('Must not be shorter than the time for each Agent to answer'),
+  ).toBeVisible();
+  expect(data.writes).toEqual([]);
+
+  await panel.getByLabel('Time for each Agent to answer (seconds)').fill('15');
+  await select(page, 'Who is offered a call first', 'In turn');
+  await select(page, 'When the wait ends', 'Move to a backup queue');
+  await select(page, 'Backup queue', 'Backup queue');
+  await expect(panel.getByText(/up to 30 more seconds/)).toBeVisible();
+  await panel.getByLabel('Reason (1–500 characters)').fill('Answer faster');
+
+  // a draft survives a look at the other tab
+  await page.getByRole('tab', { name: 'General', exact: true }).click();
+  await page.getByRole('tab', { name: 'Distribution', exact: true }).click();
+  await save.click();
+  await expect(panel.getByText('Saved. New calls use these values from now on')).toBeVisible();
+  expect(data.writes).toHaveLength(1);
+  expect(data.writes[0]).toMatchObject({
+    expectedRevision: 3,
+    reason: 'Answer faster',
+    distribution: {
+      ...distribution,
+      offerTimeoutSec: 15,
+      maxWaitSec: 45,
+      limitAction: 'OVERFLOW_QUEUE',
+      overflowQueueId: backupId,
+      routingStrategy: 'ROUND_ROBIN',
+    },
+  });
+  await expect(save).toBeDisabled();
+  // the general tab reads the new revision, so its own save is not stale
+  await page.getByRole('tab', { name: 'General', exact: true }).click();
+  await page
+    .getByRole('region', { name: 'Queue required skills' })
+    .getByRole('textbox', { name: 'Reason (1–500 characters)' })
+    .fill('Enable recording');
+  await page.getByRole('button', { name: 'Turn recording on', exact: true }).click();
+  await expect(page.getByText('Recording is on', { exact: true })).toBeVisible();
+  expect(data.writes[1]).toMatchObject({ expectedRevision: 5 });
+});
+
+test('AM2.1 a save with an unknown outcome is sent again with the same command', async ({
+  page,
+}) => {
+  const data = await harness(page, { ready: true, lost: true });
+  const panel = await openDistribution(page);
+  await panel.getByLabel('Queue priority').fill('5');
+  await panel.getByLabel('Reason (1–500 characters)').fill('Urgent queue');
+  await panel.getByRole('button', { name: 'Save distribution', exact: true }).click();
+  await expect(panel.getByRole('alert')).toContainText('could not confirm');
+  await expect(panel.getByLabel('Queue priority')).toBeDisabled();
+  await panel.getByRole('button', { name: 'Send the same command again', exact: true }).click();
+  await expect(panel.getByText('Saved. New calls use these values from now on')).toBeVisible();
+  expect(data.writes).toHaveLength(2);
+  expect(data.writes[1]).toEqual(data.writes[0]);
+});
+
+test('AM2.1 a busy queue keeps the draft; a Supervisor only reads', async ({ page }) => {
+  await harness(page, { ready: true, busy: true });
+  const panel = await openDistribution(page);
+  await panel.getByLabel('Queue priority').fill('5');
+  await panel.getByLabel('Reason (1–500 characters)').fill('Urgent queue');
+  await panel.getByRole('button', { name: 'Save distribution', exact: true }).click();
+  await expect(panel.getByRole('alert')).toContainText('has a call in progress');
+  await expect(panel.getByLabel('Queue priority')).toHaveValue('5');
+
+  await page.unrouteAll();
+  await harness(page, { ready: true, readOnly: true });
+  await openDistribution(page);
+  await expect(panel.getByText(/Read only\. Only an Admin/)).toBeVisible();
+  await expect(panel.getByLabel('Queue priority')).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Save distribution' })).toHaveCount(0);
 });

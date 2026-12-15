@@ -1,7 +1,7 @@
 {
   "activation": {
     "title": "Managed routing",
-    "fixedPolicy": "Fixed policy: offer 20 seconds per Agent; total pre-answer wait 60 seconds; then hang up.",
+    "fixedPolicy": "Offer time, caller wait and what happens when the wait ends are set per queue, in the queue's Distribution tab.",
     "ready": "Managed routing is ready",
     "blocked": "Managed routing is not ready for activation",
     "activateQueue": "Activate queue",
@@ -123,5 +123,86 @@
     "UAT_EXPLICIT": "Operator-approved UAT policy",
     "PLAN_SNAPSHOT": "Approved plan"
   },
-  "hangup": "Hang up"
+  "tabs": {
+    "label": "Queue settings",
+    "general": "General",
+    "distribution": "Distribution"
+  },
+  "distribution": {
+    "title": "Distribution and waiting",
+    "scope": "Applies to new calls only, and cannot be saved while the queue or its Agents have a call in progress. Calls that come through a flow use the wait and the timeout action of the flow.",
+    "readOnly": "Read only. Only an Admin can change these values, and an approved resource policy is required.",
+    "offerGroup": "Offering calls to Agents",
+    "waitGroup": "Caller wait",
+    "serviceGroup": "Service target",
+    "routingStrategy": {
+      "label": "Who is offered a call first",
+      "LONGEST_AVAILABLE_IDLE": {
+        "name": "Longest available",
+        "hint": "Starts with the Agent who has been available the longest"
+      },
+      "LONGEST_SINCE_LAST_INTERACTION": {
+        "name": "Longest since last work",
+        "hint": "Starts with the Agent whose last work ended the longest ago, even if they only just became available"
+      },
+      "ROUND_ROBIN": {
+        "name": "In turn",
+        "hint": "Starts with the Agent who was offered a call the longest ago, so everyone is offered equally"
+      }
+    },
+    "offerTimeoutSec": {
+      "label": "Time for each Agent to answer (seconds)",
+      "hint": "{{least}}–{{most}} seconds, then the next Agent is offered the call"
+    },
+    "noAnswerRestSec": {
+      "label": "Pause offers after a missed call (seconds)",
+      "hint": "{{least}}–{{most}} seconds. 0 skips only the missed call"
+    },
+    "priority": {
+      "label": "Queue priority",
+      "hint": "{{least}}–{{most}}. When queues wait for the same Agent, the higher number goes first"
+    },
+    "maxWaitSec": {
+      "label": "Longest wait (seconds)",
+      "hint": "{{least}}–{{most}} seconds from when the call enters the queue"
+    },
+    "limitAction": {
+      "label": "When the wait ends",
+      "HANGUP": "Hang up",
+      "OVERFLOW_QUEUE": "Move to a backup queue"
+    },
+    "overflowQueueId": {
+      "label": "Backup queue",
+      "choose": "Choose a backup queue",
+      "none": "There is no other queue to choose",
+      "hint": "The caller waits up to {{seconds}} more seconds there. A call moves only once, then hangs up",
+      "inactive": "This queue is inactive. Calls whose wait ends are hung up until it is active"
+    },
+    "backupInactive": "{{name}} (inactive)",
+    "backupHidden": "Another team's queue",
+    "slaThresholdSec": {
+      "label": "Answer within (seconds)",
+      "hint": "{{least}}–{{most}} seconds, used for the service level"
+    },
+    "slaTargetPct": {
+      "label": "Target (% of calls)",
+      "hint": "{{least}}–{{most}}% of calls to answer in time"
+    },
+    "save": "Save distribution",
+    "saved": "Saved. New calls use these values from now on",
+    "unknown": "We could not confirm whether this was saved. Send the same command again to find out; it will not be saved twice.",
+    "sendAgain": "Send the same command again",
+    "problems": {
+      "range": "Enter a number from {{least}} to {{most}}",
+      "shorterThanOffer": "Must not be shorter than the time for each Agent to answer",
+      "required": "Choose a backup queue",
+      "reason": "Enter a reason of 1–500 characters"
+    },
+    "errors": {
+      "CONFIG_BUSY": "The queue or one of its Agents has a call in progress. Save again when it ends.",
+      "VALIDATION_FAILED": "The server refused one of the values. Check them and save again.",
+      "RESOURCE_NOT_FOUND": "This queue or the backup queue was not found. Reload the page and choose again.",
+      "REVISION_CONFLICT": "Someone changed this queue. Reload the page before saving again."
+    }
+  }
 }

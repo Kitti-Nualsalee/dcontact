@@ -279,6 +279,8 @@ model Queue {
   // universal queue: supports several channels in one queue
   channels                      ChannelType[]
   slaThresholdSec               Int                      @default(20) @map("sla_threshold_sec")
+  /// AM2.1 the share of calls to answer within slaThresholdSec
+  slaTargetPct                  Int                      @default(80) @map("sla_target_pct")
   maxWaitSec                    Int?                     @map("max_wait_sec")
   offerTimeoutSec               Int?                     @map("offer_timeout_sec")
   offerTimeoutAction            QueueOfferTimeoutAction? @map("offer_timeout_action")
@@ -7367,6 +7369,10 @@ model VoiceManagedQueuePolicy {
   maxTotalPreanswerSec Int     @default(60) @map("max_total_preanswer_sec")
   terminalAction       String  @default("HANGUP") @map("terminal_action")
   skipTimedOutAgent    Boolean @default(true) @map("skip_timed_out_agent")
+  /// AM2.1 how long an Agent who missed a call is not offered this queue's calls; 0 = only that call
+  noAnswerRestSec      Int     @default(0) @map("no_answer_rest_sec")
+  /// AM2.1 where a call goes when its wait ends, with terminalAction = OVERFLOW_QUEUE
+  overflowQueueId      String? @map("overflow_queue_id") @db.Uuid
   queue                Queue   @relation(fields: [tenantId, queueId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction)
 
   @@id([tenantId, queueId])

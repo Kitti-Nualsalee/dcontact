@@ -102,8 +102,7 @@ export function readQueueAudio(value: unknown): QueueAudio {
 
 /** What a queue `q` with its policy `p` must meet for the managed runtime to route calls to it. */
 export const MANAGED_QUEUE_READY = Prisma.sql`q.is_active AND q.voice_config_version=1 AND p.version=1
-  AND NOT q.auto_qm_enabled AND q.transcription_mode='OFF' AND q.routing_strategy='LONGEST_AVAILABLE_IDLE'
-  AND p.offer_timeout_sec=20 AND p.max_total_preanswer_sec=60 AND p.terminal_action='HANGUP' AND p.skip_timed_out_agent
+  AND NOT q.auto_qm_enabled AND q.transcription_mode='OFF' AND p.skip_timed_out_agent
   AND EXISTS(SELECT 1 FROM queue_skills WHERE tenant_id=q.tenant_id AND queue_id=q.id)
   AND NOT EXISTS(SELECT 1 FROM queue_skills qs JOIN skills s ON s.tenant_id=qs.tenant_id AND s.id=qs.skill_id
     WHERE qs.tenant_id=q.tenant_id AND qs.queue_id=q.id AND (s.team_id IS DISTINCT FROM q.team_id OR qs.min_level NOT BETWEEN 1 AND 5))`;

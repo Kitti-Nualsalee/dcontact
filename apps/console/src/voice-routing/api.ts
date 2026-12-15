@@ -1,5 +1,17 @@
 import { createConfigApi, type ConfigApi } from './config-api.js';
 export type CatalogKind = 'queues' | 'skills';
+/** AM2.1: how a managed queue offers its calls and how long its callers wait; times are in seconds. */
+export interface QueueDistribution {
+  offerTimeoutSec: number;
+  noAnswerRestSec: number;
+  maxWaitSec: number;
+  limitAction: 'HANGUP' | 'OVERFLOW_QUEUE';
+  overflowQueueId: string | null;
+  routingStrategy: 'LONGEST_AVAILABLE_IDLE' | 'LONGEST_SINCE_LAST_INTERACTION' | 'ROUND_ROBIN';
+  priority: number;
+  slaThresholdSec: number;
+  slaTargetPct: number;
+}
 export interface CatalogItem {
   id: string;
   name: string;
@@ -12,6 +24,8 @@ export interface CatalogItem {
   isActive?: boolean;
   recordingEnabled?: boolean;
   policy?: { offerTimeoutSec: number; maxTotalPreanswerSec: number; terminalAction: string } | null;
+  /** absent from an API before AM2.1, null for a legacy queue */
+  distribution?: QueueDistribution | null;
 }
 export interface Capabilities {
   version: number;

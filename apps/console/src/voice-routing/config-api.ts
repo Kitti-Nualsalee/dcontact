@@ -1,4 +1,25 @@
-import { CatalogApiError, type Capabilities, type CatalogItem } from './api.js';
+import {
+  CatalogApiError,
+  type Capabilities,
+  type CatalogItem,
+  type QueueDistribution,
+} from './api.js';
+
+export async function allPages<Item>(
+  load: (cursor?: string) => Promise<{ items: Item[]; nextCursor: string | null }>,
+) {
+  const items: Item[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await load(cursor);
+    items.push(...page.items);
+    if (page.nextCursor && seen.has(page.nextCursor)) throw new CatalogApiError(502, 'FAILED');
+    cursor = page.nextCursor ?? undefined;
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return items;
+}
 
 export interface ConfigCommand {
   commandId: string;
@@ -46,9 +67,9 @@ export interface ManagedRuntime {
   reasons: string[];
   policy: {
     version: 1;
-    offerTimeoutSec: 20;
-    maxTotalPreanswerSec: 60;
-    terminalAction: 'HANGUP';
+    offerTimeoutSec: number;
+    maxTotalPreanswerSec: number;
+    terminalAction: QueueDistribution['limitAction'];
   } | null;
   terminal: {
     reason: string;
@@ -73,7 +94,12 @@ export interface ConfigApi {
   ): Promise<SkillSet>;
   queue(
     id: string,
-    body?: ConfigCommand & { name?: string; isActive?: boolean; recordingEnabled?: boolean },
+    body?: ConfigCommand & {
+      name?: string;
+      isActive?: boolean;
+      recordingEnabled?: boolean;
+      distribution?: QueueDistribution;
+    },
   ): Promise<CatalogItem>;
   runtime(id: string): Promise<ManagedRuntime>;
   bind(id: string, body: ConfigCommand & { queueId: string; isActive: boolean }): Promise<unknown>;

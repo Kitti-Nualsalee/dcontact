@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import { Button, Select, TextField } from '@d-contact/ui-react';
 import { CatalogApiError, type Capabilities, type CatalogItem } from './api.js';
-import type {
-  ConfigApi,
-  Destination,
-  Eligibility,
-  ManagedRuntime,
-  RosterUser,
-  SkillSet,
+import {
+  allPages,
+  type ConfigApi,
+  type Destination,
+  type Eligibility,
+  type ManagedRuntime,
+  type RosterUser,
+  type SkillSet,
 } from './config-api.js';
 
 type Mode = 'requirements' | 'agentSkills' | 'destinations';
@@ -30,21 +31,6 @@ function restore(key: string): Pending | undefined {
       return value;
   } catch {}
   return undefined;
-}
-async function allPages<Item>(
-  load: (cursor?: string) => Promise<{ items: Item[]; nextCursor: string | null }>,
-) {
-  const items: Item[] = [];
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  do {
-    const page = await load(cursor);
-    items.push(...page.items);
-    if (page.nextCursor && seen.has(page.nextCursor)) throw new CatalogApiError(502, 'FAILED');
-    cursor = page.nextCursor ?? undefined;
-    if (cursor) seen.add(cursor);
-  } while (cursor);
-  return items;
 }
 export function ConfigPanel(props: Props) {
   return (

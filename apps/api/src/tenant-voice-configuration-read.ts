@@ -8,6 +8,7 @@ import {
 } from './tenant-voice-catalog.js';
 import type { ConfigurationKind } from './tenant-voice-configuration.js';
 import { managedRuntimeReady } from './tenant-voice-runtime-readiness.js';
+import { policyView, readDistributions } from './voice-queue-distribution.js';
 type Tx = Prisma.TransactionClient;
 export function configurationRuntime(db: PrismaClient, identity: VoiceActor, rawId: string) {
   const id = voiceUuid(rawId, 'queueId');
@@ -49,15 +50,7 @@ export function configurationRuntime(db: PrismaClient, identity: VoiceActor, raw
       configRevision: queue.configRevision,
       ready,
       reasons: ready ? [] : ['CAPABILITY_NOT_READY'],
-      policy:
-        queue.voiceConfigVersion === 1
-          ? {
-              version: 1,
-              offerTimeoutSec: 20,
-              maxTotalPreanswerSec: 60,
-              terminalAction: 'HANGUP',
-            }
-          : null,
+      policy: policyView((await readDistributions(tx, identity.tenantId, [id])).get(id)),
       terminal: latest
         ? {
             reason: reasons.includes(latest.reason ?? '') ? latest.reason : 'UNKNOWN',
@@ -151,7 +144,13 @@ export async function configurationRead(
         recordingEnabled: true,
       },
     });
-    return { ...queue, legacy: queue.voiceConfigVersion !== 1 };
+    const distribution = (await readDistributions(tx, identity.tenantId, [id])).get(id);
+    return {
+      ...queue,
+      legacy: queue.voiceConfigVersion !== 1,
+      policy: policyView(distribution),
+      distribution: distribution ?? null,
+    };
   }
   if (kind === 'requirements') {
     const items = await tx.$queryRaw<
