@@ -3,11 +3,13 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AccessibilityInfo,
   ActivityIndicator,
+  Alert,
   AppState,
   Linking,
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StatusBar,
   StyleSheet,
   Text,
@@ -702,6 +704,15 @@ function Phone(props: {
         policy={waiting.wrapupPolicy}
         pending={work.pending}
         onSave={work.wrapup}
+        onUnsaved={(note) =>
+          Alert.alert(t('wrapup.unsavedTitle'), `${t('wrapup.unsavedBody')}\n\n${note}`, [
+            {
+              text: t('wrapup.unsavedShare'),
+              onPress: () => void Share.share({ message: note }).catch(() => undefined),
+            },
+            { text: t('wrapup.unsavedClose'), style: 'cancel' },
+          ])
+        }
         loadChoices={() => work.dispositionChoices(waiting.id)}
         callback={
           work.snapshot?.features.callbacks ? (

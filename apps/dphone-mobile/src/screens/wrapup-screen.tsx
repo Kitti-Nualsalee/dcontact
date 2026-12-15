@@ -3,7 +3,7 @@
  * outcome only (`LEGACY`), like Workspace. Until it is saved the server routes no new call to this Agent, so it
  * takes the whole screen.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import {
@@ -20,6 +20,9 @@ import { CallDetails } from './call-details';
 import { Button, Card, font, TOUCH, usePalette } from '../ui/kit';
 import { errorKey } from './work-card';
 
+/** how often a save at the end of the time limit is tried again */
+const RETRY_MS = 15_000;
+
 export function WrapupScreen(props: {
   caller: string | null;
   context?: CallContext;
@@ -31,6 +34,8 @@ export function WrapupScreen(props: {
     /** AM2.2: the queue's time limit passed */
     timedOut?: boolean,
   ): Promise<boolean>;
+  /** the screen went away with a note that was not saved */
+  onUnsaved?(note: string): void;
   /** AM3: the results of the queue; resolves null when the deployment has none, rejects when it cannot be read */
   loadChoices?(): Promise<DispositionChoices | null>;
   /** shown above save: a callback for this customer */
@@ -73,6 +78,10 @@ export function WrapupScreen(props: {
     setChoices('loading');
     return load();
   }, [props.error, load]);
+  useEffect(() => {
+    // an Admin changed the limit meanwhile: read what is left
+    return props.error === 'WRAPUP_LIMIT_NOT_REACHED' ? load() : undefined;
+  }, [props.error, load]);
   const choiceSet = typeof choices === 'object' ? choices : undefined;
   // only a missing endpoint means the two fixed outcomes; a failed read blocks saving until it loads
   const outcome =
@@ -105,12 +114,47 @@ export function WrapupScreen(props: {
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, [closesAt, timeUp]);
+  // what the Agent wrote and nothing has saved yet
+  const written = withNote && !unfilled ? (wrapupNote(note) ?? '') : '';
+  const unsaved = useRef('');
   useEffect(() => {
-    // what is there is saved. If that fails the server closes the call itself and this screen goes away
-    if (timeUp && outcome && !props.pending)
-      void props.onSave(outcome, unfilled || wrapupNote(note) === undefined ? '' : note, true);
-    // once, when the time is up
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    unsaved.current = written;
+  }, [written]);
+  const reportUnsaved = useRef(props.onUnsaved);
+  reportUnsaved.current = props.onUnsaved;
+  const shownRef = useRef(true);
+  const saving = useRef(false);
+  // closed elsewhere, for example by the server while the phone was locked: the text is not lost
+  const leave = () => {
+    if (unsaved.current) reportUnsaved.current?.(unsaved.current);
+  };
+  const leaveNow = useRef(leave);
+  leaveNow.current = leave;
+  const save = async (timedOut = false) => {
+    if (!outcome || props.pending || saving.current) return;
+    saving.current = true;
+    const saved = await props.onSave(outcome, timedOut ? written : note, timedOut || undefined);
+    saving.current = false;
+    // a saved wrap-up takes this screen away before the answer gets here
+    if (saved) AccessibilityInfo.announceForAccessibility(t('wrapup.saved'));
+    else if (!shownRef.current) leaveNow.current();
+    if (shownRef.current && !timedOut) setFailed(!saved);
+  };
+  const saveNow = useRef(save);
+  saveNow.current = save;
+  useEffect(() => {
+    shownRef.current = true;
+    return () => {
+      shownRef.current = false;
+      if (!saving.current) leaveNow.current();
+    };
+  }, []);
+  useEffect(() => {
+    if (!timeUp) return;
+    // what is there is saved, and tried again while the server still waits for it
+    void saveNow.current(true);
+    const retry = setInterval(() => void saveNow.current(true), RETRY_MS);
+    return () => clearInterval(retry);
   }, [timeUp]);
 
   return (
@@ -313,13 +357,7 @@ export function WrapupScreen(props: {
         block
         disabled={!valid || props.pending}
         label={props.pending ? t('wrapup.saving') : t('wrapup.save')}
-        onPress={async () => {
-          if (!outcome) return;
-          const saved = await props.onSave(outcome, note);
-          setFailed(!saved);
-          // the screen goes away on success: say so for TalkBack
-          if (saved) AccessibilityInfo.announceForAccessibility(t('wrapup.saved'));
-        }}
+        onPress={() => void save()}
       />
       {!valid && !props.pending ? (
         <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>

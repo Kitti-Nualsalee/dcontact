@@ -401,7 +401,11 @@
     "retry": "Retry",
     "timeLeft": "{{time}} left, then what you entered is saved and this work is closed",
     "timeUp": "Time is up. Saving what you entered",
-    "templateUnfilled": "Fill in the note template before saving"
+    "templateUnfilled": "Fill in the note template before saving",
+    "unsavedTitle": "This note was not saved",
+    "unsavedBody": "The work is already closed. Share the text to keep it.",
+    "unsavedShare": "Share",
+    "unsavedClose": "Close"
   },
   "push": {
     "phoneCallTitle": "Incoming Phone call",
