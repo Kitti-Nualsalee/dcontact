@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D-Contact — #1267 โอนสาย (ข้อเสนอ)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../packages/ui/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.55 'Inter','Noto Sans Thai',system-ui,sans-serif;color:var(--dc-text-primary);background:var(--dc-surface-page)}
+h1,h2,h3,p,ul,dl,dd{margin:0;padding:0}ul{list-style:none}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--dc-border-brand);outline-offset:2px}
+.demo{display:flex;flex-wrap:wrap;gap:6px;padding:8px 16px;background:#1e293b;color:#fff;align-items:center}
+.demo button{border:1px solid #475569;background:none;color:#e2e8f0;border-radius:4px;padding:3px 9px;font-size:12px;cursor:pointer}
+.demo button[aria-pressed=true]{background:#fff;color:#1e293b}
+.shot .demo{display:none}
+.frame{display:grid;grid-template-columns:262px minmax(0,1fr) 300px;max-width:1320px;margin:20px auto;border:1px solid var(--dc-border-subtle);background:var(--dc-surface-raised);min-height:640px}
+.frame>*{border-right:1px solid var(--dc-border-subtle);min-width:0}.frame>*:last-child{border-right:0}
+.side{padding:16px 12px}.side h2{font-size:16px;padding:0 4px 12px}
+.work{border-left:3px solid var(--dc-border-brand);background:var(--dc-surface-selected);border-radius:4px;padding:10px 12px}
+.row{display:flex;align-items:center;gap:8px}.between{justify-content:space-between}
+.muted{color:var(--dc-text-secondary);font-size:13px}.num{font-variant-numeric:tabular-nums}
+.main{padding:16px}.main h1{font-size:18px;margin-bottom:10px}
+.call{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;border:1px solid var(--dc-brand-200,#99f6e4);background:var(--dc-surface-selected);border-radius:5px;padding:10px 14px}
+.call.held{border-color:var(--dc-attention-border);background:var(--dc-attention-bg-subtle)}
+.call.ended{border-color:var(--dc-border-subtle);background:var(--dc-surface-sunken)}
+.call .grow{flex:1 1 200px;min-width:0}
+.call strong{display:block}
+.rec{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--dc-border-subtle);font-size:13px;color:var(--dc-text-secondary)}
+.rec .dot{width:8px;height:8px;border-radius:50%;background:var(--dc-critical-solid)}.rec .dot.off{background:var(--dc-neutral-solid)}
+.rec button{margin-left:auto}
+.btn{border:1px solid var(--dc-border-default);background:var(--dc-surface-raised);border-radius:4px;padding:7px 14px;font-weight:600;cursor:pointer;min-height:36px}
+.btn.primary{background:var(--dc-brand-700,#0f766e);border-color:transparent;color:#fff}
+.btn.danger{color:var(--dc-critical-fg);border-color:var(--dc-critical-border)}
+.btn[disabled]{color:var(--dc-text-secondary);background:var(--dc-surface-sunken);border-color:var(--dc-border-subtle);cursor:not-allowed}
+.panel{border:1px solid var(--dc-border-default);border-radius:5px;margin-top:14px}
+.panel header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px 0}.panel h2{font-size:16px}
+.x{border:0;background:none;width:32px;height:32px;font-size:18px;cursor:pointer;border-radius:4px}
+.tabs{display:flex;gap:20px;padding:4px 16px 0;border-bottom:1px solid var(--dc-border-subtle)}
+.tabs button{border:0;background:none;padding:8px 0;font-weight:600;color:var(--dc-text-secondary);border-bottom:2px solid transparent;cursor:pointer}
+.tabs button[aria-selected=true]{color:var(--dc-text-brand);border-color:var(--dc-border-brand)}
+.body{padding:14px 16px 16px}
+.search{width:100%;border:1px solid var(--dc-border-default);border-radius:4px;padding:7px 10px;background:var(--dc-surface-raised)}
+.list{border:1px solid var(--dc-border-subtle);border-radius:4px;margin:10px 0 14px}
+.list li+li{border-top:1px solid var(--dc-border-subtle)}
+.list label{display:flex;align-items:center;gap:10px;padding:9px 12px;cursor:pointer}
+.list label.sel{background:var(--dc-surface-selected)}.list label.no{cursor:not-allowed;color:var(--dc-text-secondary)}
+.list input{accent-color:var(--dc-border-brand);width:16px;height:16px;margin:0}
+.list .name{flex:1;min-width:0;font-weight:500}.list .name small{display:block;font-weight:400;font-size:12.5px;color:var(--dc-text-secondary)}
+.state{font-size:13px;white-space:nowrap}.state.ok{color:var(--dc-success-fg)}.state.busy{color:var(--dc-text-secondary)}
+.field label{display:block;font-weight:600;margin-bottom:4px}.field textarea{width:100%;border:1px solid var(--dc-border-default);border-radius:4px;padding:8px 10px;resize:vertical;min-height:60px;background:var(--dc-surface-raised)}
+.foot{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+.notice{border:1px solid var(--dc-attention-border);background:var(--dc-attention-bg-subtle);color:var(--dc-attention-fg-strong);border-radius:4px;padding:9px 12px;margin-top:12px}
+.info{border:1px solid var(--dc-border-subtle);background:var(--dc-surface-sunken);border-radius:4px;padding:10px 12px;margin-top:12px}
+.talk{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:2px 0 4px}
+.party{border:1px solid var(--dc-border-subtle);border-radius:5px;padding:12px}.party.on{border-color:var(--dc-border-brand);background:var(--dc-surface-selected)}
+.party b{display:block;font-size:15px}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px}.facts dt{font-size:12.5px;color:var(--dc-text-secondary)}.facts dd{font-weight:500}
+.right{padding:16px}.right h2{font-size:16px;margin-bottom:10px}
+.right .opt{display:flex;gap:8px;padding:5px 0;align-items:center}
+@media(max-width:1000px){.frame{grid-template-columns:minmax(0,1fr)}.side{display:none}.frame>*{border-right:0}.right:not(.show){display:none}.right{border-top:1px solid var(--dc-border-subtle)}}
+@media(max-width:600px){.frame{margin:0;border:0}.talk,.facts{grid-template-columns:1fr}.foot .btn{flex:1 1 100%}.call .btn{flex:1 1 auto}}
+</style>
+</head>
+<body>
+<nav class="demo" aria-label="สลับสถานะของ mockup" id="demo"></nav>
+<div class="frame" id="app"></div>
+<script>
+const STATES={talking:'คุยกับลูกค้า',queue:'เลือกคิว',agent:'เลือก Agent',moving:'กำลังโอน',ringing:'โทรหา Nida',consulting:'คุยกันก่อน',returning:'กลับไปหาลูกค้า',noanswer:'ไม่รับสาย',done:'โอนแล้ว',received:'ฝั่งคนรับ'}
+const q=new URLSearchParams(location.search);let state=STATES[q.get('state')]?q.get('state'):'talking'
+if(q.get('shot'))document.body.classList.add('shot')
+const QUEUES=[['Billing','มีคนว่าง','ok',1],['Technical Support','ไม่มีคนว่าง ลูกค้าต้องรอ','busy',1],['Claims','ปิดอยู่ เปิดพรุ่งนี้ 09:00','busy',0],['Retention','ไม่มีใครเข้างาน','busy',0]]
+const AGENTS=[['Nida Srisuk','ทีม Billing','พร้อมรับสาย','ok',1],['Anan Chaiyo','ทีม Billing','พร้อมรับสาย','ok',1],['Preecha Wong','ทีม Billing','กำลังคุยสายอื่น','busy',0],['Malee Suk','ทีม Billing','พัก','busy',0]]
+const btn=(text,kind='',attr='')=>`<button type="button" class="btn ${kind}" ${attr}>${text}</button>`
+const go=(to)=>`data-go="${to}"`
+const rec=(text,off,action)=>`<div class="rec"><span class="dot ${off?'off':''}"></span>${text}${action?btn(action,'','style="padding:4px 10px;min-height:30px"'):''}</div>`
+function call(title,sub,cls,actions){return `<section class="call ${cls}" aria-label="สายปัจจุบัน"><div class="grow"><strong role="status">${title}</strong><span class="muted">${sub}</span></div>${actions}</section>`}
+function note(label){return `<div class="field"><label for="note">${label}</label><textarea id="note" maxlength="300" placeholder="เช่น ถูกเก็บเงินซ้ำ ตรวจตัวตนแล้ว">ถูกเก็บเงินซ้ำเดือนนี้ ตรวจตัวตนแล้ว</textarea><span class="muted">ทีมที่รับสายจะเห็นโน้ตนี้ อย่าใส่เลขบัตรหรือรหัสผ่าน</span></div>`}
+function panel(tab){
+  const isQ=tab==='queue'
+  const rows=isQ?QUEUES.map((x,i)=>`<li><label class="${i?'':'sel'} ${x[3]?'':'no'}"><input type="radio" name="t" ${i?'':'checked'} ${x[3]?'':'disabled'}><span class="name">${x[0]}</span><span class="state ${x[2]}">${x[1]}</span></label></li>`)
+    :AGENTS.map((x,i)=>`<li><label class="${i?'':'sel'} ${x[4]?'':'no'}"><input type="radio" name="t" ${i?'':'checked'} ${x[4]?'':'disabled'}><span class="name">${x[0]}<small>${x[1]}</small></span><span class="state ${x[3]}">${x[2]}</span></label></li>`)
+  return `<section class="panel" aria-labelledby="pt"><header><h2 id="pt">โอนสายไปที่ไหน</h2><button class="x" type="button" aria-label="ปิดแผงโอนสาย" ${go('talking')}>×</button></header>
+  <div class="tabs" role="tablist"><button role="tab" aria-selected="${isQ}" ${go('queue')}>คิว</button><button role="tab" aria-selected="${!isQ}" ${go('agent')}>Agent</button></div>
+  <div class="body"><input class="search" type="search" aria-label="${isQ?'ค้นหาคิว':'ค้นหา Agent'}" placeholder="${isQ?'ค้นหาคิว':'ค้นหาชื่อ Agent'}"><ul class="list">${rows.join('')}</ul>${note('โน้ตถึงคนรับ (ไม่บังคับ)')}
+  <div class="foot">${isQ?btn('โอนเข้าคิว Billing','primary',go('moving')):btn('พักสายลูกค้าแล้วโทรหา Nida','primary',go('ringing'))}<span class="muted">${isQ?'สายจะออกจากคุณทันที ลูกค้ารอในคิวนี้':'คุยกันก่อน แล้วค่อยเลือกว่าจะโอนไหม'}</span></div></div></section>`}
+const facts=(queue)=>`<dl class="facts"><div><dt>ทิศทาง</dt><dd>สายเข้า</dd></div><div><dt>คิว</dt><dd>${queue}</dd></div></dl>`
+const hang=btn('วางสาย','danger')
+const live=(open)=>call('กำลังคุยกับลูกค้า','Customer Service · ในสาย <span class="num">01:36</span>','',(open?'':btn('โอนสาย','',go('queue')))+hang)+rec('กำลังบันทึกเสียง',0,'หยุดบันทึก')
+const party=(a,as,b,bs)=>`<div class="talk"><div class="party"><b>${a}</b><span class="muted">${as}</span></div><div class="party on"><b>${b}</b><span class="muted">${bs}</span></div></div>`
+const V={
+ talking:()=>live()+facts('Customer Service'),
+ queue:()=>live(1)+panel('queue'),
+ agent:()=>live(1)+panel('agent'),
+ moving:()=>call('กำลังโอนเข้าคิว Billing','ลูกค้าฟังเสียงรอ','held','')+rec('ไม่ได้บันทึกเสียงช่วงนี้',1)+`<p class="info">เมื่อโอนแล้ว หน้านี้จะเปลี่ยนเป็นบันทึกผลของคุณ</p>`,
+ ringing:()=>call('กำลังโทรหา Nida Srisuk','ลูกค้าพักสาย <span class="num">00:08</span>','held','')+rec('ไม่ได้บันทึกเสียงช่วงนี้',1)+`<section class="panel"><div class="body">${party('081-234-5678','ฟังเสียงรอ','Nida Srisuk','เครื่องกำลังดัง')}<div class="foot">${btn('กลับไปหาลูกค้า','',go('returning'))}<span class="muted">ถ้าไม่รับใน 20 วินาที คุณจะกลับมาคุยกับลูกค้า</span></div></div></section>`,
+ consulting:()=>call('กำลังคุยกับ Nida Srisuk','ลูกค้าพักสาย <span class="num">00:41</span> และไม่ได้ยินคุณสองคน','held','')+rec('ไม่ได้บันทึกเสียงช่วงนี้',1)+`<section class="panel"><div class="body">${party('081-234-5678','ฟังเสียงรอ','Nida Srisuk','ทีม Billing · กำลังคุยกับคุณ')}<div class="foot">${btn('โอนเลย','primary',go('done'))}${btn('กลับไปหาลูกค้า','',go('returning'))}</div><p class="muted" style="margin-top:10px">ถ้าคุณวางสายตอนนี้ ลูกค้าจะถูกโอนให้ Nida</p></div></section>`,
+ returning:()=>call('กำลังกลับไปหาลูกค้า','ลูกค้าพักสาย <span class="num">00:43</span>','held','')+rec('ไม่ได้บันทึกเสียงช่วงนี้',1),
+ noanswer:()=>live()+`<p class="notice" role="alert">Nida ไม่รับสาย คุณกลับมาคุยกับลูกค้าแล้ว</p>`+facts('Customer Service'),
+ done:()=>call('โอนไปคิว Billing แล้ว','คุยกับลูกค้า <span class="num">01:52</span>','ended','')+`<p class="info">สายของคุณจบแล้ว บันทึกผลของช่วงที่คุณคุย</p>`+facts('Customer Service'),
+ received:()=>call('กำลังคุยกับลูกค้า','Billing · ในสาย <span class="num">00:12</span>','',btn('โอนสาย','',go('queue'))+hang)+rec('กำลังบันทึกเสียง',0,'หยุดบันทึก')+`<section class="info"><strong>โอนมาจาก Somchai Jaidee</strong> <span class="muted">คิว Customer Service</span><p style="margin-top:4px">ถูกเก็บเงินซ้ำเดือนนี้ ตรวจตัวตนแล้ว</p></section>`+facts('Billing'),
+}
+function render(){
+ const mine=state==='received'
+ const w={ringing:'พักสาย',consulting:'พักสาย',returning:'พักสาย',moving:'กำลังโอน',done:'รอบันทึกผล'}[state]||'กำลังคุย'
+ document.getElementById('demo').innerHTML='<span style="font-size:12px">Mockup #1267</span>'+Object.entries(STATES).map(([k,v])=>`<button type="button" aria-pressed="${k===state}" ${go(k)}>${v}</button>`).join('')
+ document.getElementById('app').innerHTML=`<aside class="side"><h2>งานของฉัน</h2><div class="work"><div class="row between"><strong class="num">081-234-5678</strong></div><span class="muted">${w} · ${mine?'Billing':'Customer Service'}</span></div></aside>
+ <main class="main"><h1 class="num">081-234-5678</h1>${V[state]()}</main>
+ <aside class="right ${state==='done'?'show':''}">${state==='done'?`<h2>ผลการติดต่อ</h2>${['แก้ไขเรียบร้อย','ต้องติดตามต่อ','ส่งต่อทีมอื่น'].map((x,i)=>`<label class="opt"><input type="radio" name="d" ${i===2?'checked':''}>${x}</label>`).join('')}<div class="field" style="margin-top:12px"><label for="w">โน้ต</label><textarea id="w"></textarea></div><div class="foot">${btn('บันทึกผล','primary')}</div>`:`<h2>รายละเอียดลูกค้า</h2><p class="muted">แผงเดิม ไม่เปลี่ยนในงานนี้</p>`}</aside>`
+}
+document.addEventListener('click',(e)=>{const t=e.target.closest('[data-go]');if(!t)return;state=t.dataset.go;render();const f=document.querySelector('.main h1');f.tabIndex=-1;if(!t.closest('.demo'))f.focus({preventScroll:true})})
+render()
+</script>
+</body>
+</html>

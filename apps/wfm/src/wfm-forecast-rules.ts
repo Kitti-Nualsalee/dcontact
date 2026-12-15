@@ -467,6 +467,124 @@ export function wape(pairs: readonly { actual: number; forecast: number }[]): nu
   return total > 0 ? round((error / total) * 100, 2) : null;
 }
 
+export interface AccuracySlot {
+  dateLocal: string;
+  minuteLocal: number;
+  /** what the forecast said */
+  volume: number;
+  ahtSec: number;
+  /** what was measured; undefined = nothing recorded in the interval */
+  actual?: { offered: number; handled: number; ahtSec: number };
+}
+
+/** Forecast against actual over some days; AHT is null when nothing was handled or expected */
+export interface AccuracyFigures {
+  actual: number;
+  forecast: number;
+  wapePct: number | null;
+  actualAhtSec: number | null;
+  forecastAhtSec: number | null;
+}
+
+export interface ChannelAccuracy {
+  /** every day that has passed; a day without one measured interval is missing, not zero, and is in no total */
+  days: (AccuracyFigures & { dateLocal: string; measured: boolean })[];
+  /** the forecast's own weeks, over their measured days */
+  weeks: (AccuracyFigures & { startDate: string; measuredDays: number })[];
+  /** per hour of the day: on how many measured days more or less arrived than forecast */
+  hours: { hour: number; actual: number; forecast: number; daysOver: number; daysUnder: number }[];
+  total: AccuracyFigures & { measuredDays: number; missingDays: number };
+}
+
+function accuracyFigures(slots: readonly AccuracySlot[]): AccuracyFigures {
+  let actual = 0;
+  let forecast = 0;
+  let handled = 0;
+  let handledSec = 0;
+  let forecastSec = 0;
+  for (const slot of slots) {
+    forecast += slot.volume;
+    forecastSec += slot.volume * slot.ahtSec;
+    if (!slot.actual) continue;
+    actual += slot.actual.offered;
+    handled += slot.actual.handled;
+    handledSec += slot.actual.handled * slot.actual.ahtSec;
+  }
+  return {
+    actual,
+    forecast: round(forecast, 2),
+    wapePct: wape(
+      slots.map((slot) => ({ actual: slot.actual?.offered ?? 0, forecast: slot.volume })),
+    ),
+    actualAhtSec: handled ? Math.round(handledSec / handled) : null,
+    forecastAhtSec: forecast > 0 ? Math.round(forecastSec / forecast) : null,
+  };
+}
+
+/** How one channel of a forecast that starts on `startDate` did; `slots` are its intervals of the days passed */
+export function channelAccuracy(
+  startDate: string,
+  slots: readonly AccuracySlot[],
+): ChannelAccuracy {
+  const byDate = new Map<string, AccuracySlot[]>();
+  for (const slot of slots) {
+    const list = byDate.get(slot.dateLocal);
+    if (list) list.push(slot);
+    else byDate.set(slot.dateLocal, [slot]);
+  }
+  const dates = [...byDate.keys()].sort();
+  const measured = dates.filter((date) => byDate.get(date)!.some((slot) => slot.actual));
+  const isMeasured = new Set(measured);
+  const of = (list: readonly string[]) => list.flatMap((date) => byDate.get(date)!);
+
+  const weekOf = (date: string) => Math.floor((dayNumber(date) - dayNumber(startDate)) / 7);
+  const weeks = [...new Set(dates.map(weekOf))].map((week) => {
+    const inWeek = measured.filter((date) => weekOf(date) === week);
+    return {
+      startDate: addDays(startDate, week * 7),
+      measuredDays: inWeek.length,
+      ...accuracyFigures(of(inWeek)),
+    };
+  });
+
+  const hours = Array.from({ length: 24 }, (_, hour) => {
+    const entry = { hour, actual: 0, forecast: 0, daysOver: 0, daysUnder: 0 };
+    for (const date of measured) {
+      let actual = 0;
+      let forecast = 0;
+      for (const slot of byDate.get(date)!) {
+        if (Math.floor(slot.minuteLocal / 60) !== hour) continue;
+        actual += slot.actual?.offered ?? 0;
+        forecast += slot.volume;
+      }
+      entry.actual += actual;
+      entry.forecast += forecast;
+      // calls come whole: less than half of one apart is as close as a forecast can be
+      if (actual - forecast >= 0.5) entry.daysOver += 1;
+      else if (forecast - actual >= 0.5) entry.daysUnder += 1;
+    }
+    return { ...entry, forecast: round(entry.forecast, 2) };
+  });
+
+  return {
+    days: dates.map((dateLocal) => ({
+      dateLocal,
+      measured: isMeasured.has(dateLocal),
+      ...accuracyFigures(byDate.get(dateLocal)!),
+    })),
+    weeks,
+    hours,
+    total: {
+      ...accuracyFigures(of(measured)),
+      measuredDays: measured.length,
+      // a closed day, with nothing forecast and nothing recorded, is not missing
+      missingDays: dates.filter(
+        (date) => !isMeasured.has(date) && byDate.get(date)!.some((slot) => slot.volume > 0),
+      ).length,
+    },
+  };
+}
+
 // ───────────────────────────── history files ─────────────────────────────
 
 export interface ParsedHistoryRow {

@@ -4,6 +4,7 @@
  */
 import type {
   BulkSelectionInput,
+  ChannelAccuracy,
   Forecast,
   ForecastChannel,
   ForecastDetail,
@@ -274,4 +275,68 @@ export function coverageTone(day: ScheduleStaffingDay): 'none' | 'ok' | 'short' 
 /** staffing rows stay away when forecasts are off (404) or the caller may not read them (403); other failures show */
 export function staffingHidden(error: unknown): boolean {
   return error instanceof WfmApiError && (error.status === 403 || error.status === 404);
+}
+
+// ───── forecast against actual ─────
+
+/**
+ * Forecasts a report can be about, newest first: those whose first day has passed, with
+ * `today` read in the time zone of the forecast's site. The one in use comes first,
+ * as it is the one the schedules were made from.
+ */
+export function reportForecasts(
+  forecasts: readonly Forecast[],
+  today: (forecast: Forecast) => string,
+): Forecast[] {
+  return forecasts
+    .filter((forecast) => forecast.startDate < today(forecast))
+    .sort(
+      (a, b) =>
+        Number(b.status === 'IN_USE') - Number(a.status === 'IN_USE') ||
+        b.startDate.localeCompare(a.startDate) ||
+        a.name.localeCompare(b.name),
+    );
+}
+
+/** how far the actual volume was from the forecast, in percent of the forecast; null without a forecast */
+export function differencePct(figures: { actual: number; forecast: number }): number | null {
+  return figures.forecast > 0
+    ? ((figures.actual - figures.forecast) / figures.forecast) * 100
+    : null;
+}
+
+/** the measured day with the most contacts between forecast and actual; undefined when every day was right */
+export function furthestDay(report: ChannelAccuracy): ChannelAccuracy['days'][number] | undefined {
+  const off = (day: { actual: number; forecast: number }) => Math.abs(day.actual - day.forecast);
+  return report.days
+    .filter((day) => day.measured && off(day) >= 0.5)
+    .reduce<ChannelAccuracy['days'][number] | undefined>(
+      (worst, day) => (!worst || off(day) > off(worst) ? day : worst),
+      undefined,
+    );
+}
+
+/** fewer measured days than this say nothing about a habit */
+export const REGULAR_MISS_DAYS = 3;
+const REGULAR_MISS_SHARE = 0.75;
+
+export interface RegularMiss {
+  hour: number;
+  direction: 'over' | 'under';
+  days: number;
+}
+
+/** the hour that missed the same way on at least three quarters of the measured days, the largest miss first */
+export function regularMiss(report: ChannelAccuracy): RegularMiss | undefined {
+  const { measuredDays } = report.total;
+  if (measuredDays < REGULAR_MISS_DAYS) return undefined;
+  let found: (RegularMiss & { size: number }) | undefined;
+  for (const { hour, actual, forecast, daysOver, daysUnder } of report.hours) {
+    const direction = daysOver >= daysUnder ? 'over' : 'under';
+    const days = Math.max(daysOver, daysUnder);
+    const size = direction === 'over' ? actual - forecast : forecast - actual;
+    if (days < measuredDays * REGULAR_MISS_SHARE || size <= (found?.size ?? 0)) continue;
+    found = { hour, direction, days, size };
+  }
+  return found && { hour: found.hour, direction: found.direction, days: found.days };
 }

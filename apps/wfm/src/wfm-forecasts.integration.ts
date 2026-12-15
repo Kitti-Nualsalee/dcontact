@@ -386,6 +386,9 @@ test('forecast: special days leave the base and scale their own day; accuracy on
   assert.equal(nine.volume, 20);
   assert.equal(created.forecast.historyDays, 1);
   assert.deepEqual(created.accuracy.byDay, []);
+  const early = await forecasting.accuracy(admin, created.forecast.id);
+  assert.equal(early.passedEnd, null);
+  assert.deepEqual(early.channels, []);
 
   // a day later the Monday has actuals: 15 calls at 09:00 against a forecast of 20
   now = new Date('2027-01-05T05:00:00Z');
@@ -406,6 +409,51 @@ test('forecast: special days leave the base and scale their own day; accuracy on
     assert.equal(monday.forecast, 20);
     // |15 − 20| / 15
     assert.equal(monday.wapePct, 33.33);
+
+    const report = await forecasting.accuracy(admin, created.forecast.id);
+    assert.equal(report.passedEnd, '2027-01-04');
+    const [voice] = report.channels;
+    assert.equal(report.channels.length, 1);
+    assert.equal(voice!.channel, 'VOICE');
+    assert.equal(voice!.days.length, 1);
+    assert.equal(voice!.total.measuredDays, 1);
+    assert.equal(voice!.total.wapePct, 33.33);
+    assert.equal(voice!.total.actualAhtSec, 180);
+    assert.equal(voice!.hours[9]!.daysUnder, 1);
+
+    // the Tuesday passes without one measured interval: no data, not a day of zero calls
+    now = new Date('2027-01-06T05:00:00Z');
+    const next = (await forecasting.accuracy(admin, created.forecast.id)).channels[0]!;
+    assert.deepEqual(
+      next.days.map((day) => day.measured),
+      [true, false],
+    );
+    // nothing was forecast for it either, so it reads as a closed day
+    assert.equal(next.total.missingDays, 0);
+    assert.equal(next.total.wapePct, 33.33);
+
+    // a channel without one measured day has no accuracy: it is left out of the summary, not 100% wrong
+    const mixed = await forecasting.create(admin, {
+      groupId: group.id,
+      name: 'Two channels',
+      startDate: '2027-01-04',
+      weeks: 1,
+      channels: ['VOICE', 'LINE'],
+    });
+    assert.deepEqual(
+      mixed.accuracy.byChannel.map((row) => [row.channel, row.actual]),
+      [['VOICE', 15]],
+    );
+    const line = (await forecasting.accuracy(admin, mixed.forecast.id)).channels.find(
+      (row) => row.channel === 'LINE',
+    )!;
+    assert.equal(line.total.measuredDays, 0);
+
+    // another tenant cannot read it
+    const other = await setup();
+    await assert.rejects(forecasting.accuracy(other.admin, created.forecast.id), {
+      code: 'FORECAST_NOT_FOUND',
+    });
   } finally {
     now = new Date('2027-01-03T05:00:00Z');
   }
