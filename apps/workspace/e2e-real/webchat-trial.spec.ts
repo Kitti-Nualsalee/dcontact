@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type FrameLocator, type Page } from '@playwright/test';
 import { th } from '../e2e/catalog';
+import { outcome } from './wrapup-outcome';
 import { escapeRegExp } from '../e2e/locale-match';
 
 /**
@@ -428,7 +429,7 @@ test('web chat: widget → queue → Agent accepts → two-way chat → two room
   await expect(agent.getByText(th('workspace:chat.closed.hint'))).toBeVisible({ timeout: 20_000 });
   await agent.getByRole('button', { name: th('workspace:chat.closed.goWrapup') }).click();
   let wrapup = agent.getByRole('article', { name: th('workspace:chat.wrapup.title') });
-  await wrapup.getByRole('button', { name: th('workspace:wrapup.followUp') }).click();
+  await outcome(wrapup, 'followUp').click();
   await wrapup.getByLabel(th('workspace:wrapup.note')).fill(`Shipping question ${stamp}`);
   await shot(agent, '06-workspace-wrapup');
   await wrapup.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
@@ -452,7 +453,7 @@ test('web chat: widget → queue → Agent accepts → two-way chat → two room
   await shot(one.page, '07-widget-ended');
   await agent.getByRole('button', { name: th('workspace:chat.closed.goWrapup') }).click();
   wrapup = agent.getByRole('article', { name: th('workspace:chat.wrapup.title') });
-  await wrapup.getByRole('button', { name: th('workspace:wrapup.assisted') }).click();
+  await outcome(wrapup, 'assisted').click();
   await wrapup.getByLabel(th('workspace:wrapup.note')).fill(`Order located ${stamp}`);
   await wrapup.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
   await expect(agent.getByText(th('workspace:chat.capacity', { count: 0, max: 3 }))).toBeVisible({

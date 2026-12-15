@@ -81,6 +81,18 @@ export function WfmSetupPage({ api, onSignIn }: Props) {
   const [activities, reloadActivities] = useLoad(() => api.activityTypes(), 'activities');
   const [timeOffTypes, reloadTimeOffTypes] = useLoad(() => api.timeOffTypes(), 'time-off-types');
   if (!ready) return null;
+  // planners read the sites for their schedules, so only a read that stays with admins tells who may set up
+  if (rules.status === 'failed' && rules.error instanceof WfmApiError && rules.error.status === 403)
+    return (
+      <main className="wfm-root">
+        <header className="wfm-head">
+          <h1 tabIndex={-1}>{t('setup.title')}</h1>
+        </header>
+        <section role="alert" className="wfm-alert">
+          <p>{t('setup.forbidden')}</p>
+        </section>
+      </main>
+    );
   return (
     <main className="wfm-root">
       <header className="wfm-head">

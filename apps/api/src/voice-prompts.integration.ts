@@ -269,6 +269,19 @@ test('a file a published flow or a call in progress plays cannot be deleted', as
     where: { tenantId_id: { tenantId: f.tenantId, id: run.id } },
     data: { status: 'ENDED', endedAt: new Date() },
   });
+  // the flow is over, but the call waits in a queue that still has to play the file
+  const phase = (audio: object) =>
+    owner.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL session_replication_role=replica`;
+      await tx.$executeRaw`DELETE FROM voice_managed_calls WHERE interaction_id=${interaction.id}::uuid`;
+      await tx.$executeRaw`INSERT INTO voice_managed_calls(tenant_id,interaction_id,call_uuid,telephony_node_id,
+          first_queue_entered_at,preanswer_deadline,flow_phase,queue_audio)
+        VALUES(${f.tenantId}::uuid,${interaction.id}::uuid,${randomUUID()},'fs-test',now(),
+          now()+interval '10 minutes','QUEUED',${JSON.stringify(audio)}::jsonb)`;
+    });
+  await phase({ waiting: [], timeout: [file.id] });
+  await rejects(prompts.remove(f.admin, file.id), 'IN_USE');
+  await phase({ waiting: [randomUUID()], timeout: [] });
   await prompts.remove(f.admin, file.id);
 });
 
