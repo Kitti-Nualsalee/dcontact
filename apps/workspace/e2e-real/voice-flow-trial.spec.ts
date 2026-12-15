@@ -14,6 +14,7 @@ import {
   workspaceOrigin,
   type Entry,
 } from './flow-trial-helpers';
+import { outcome } from './wrapup-outcome';
 
 /**
  * #1248 real calls through a voice flow on UAT Solo. The Admin uploads prompts, publishes a flow (greeting → menu →
@@ -244,7 +245,7 @@ test('voice flow: prompts, menu, digits and queue on real calls', async ({
       .getByRole('tab', { name: th('workspace:layout.inspector.tabs.wrapup'), exact: true })
       .click({ timeout: 4_000 })
       .catch(() => undefined);
-    const assisted = agent.getByRole('button', { name: th('workspace:wrapup.assisted') });
+    const assisted = outcome(agent, 'assisted');
     await assisted.waitFor({ timeout: 6_000 });
     await assisted.click();
     await agent.getByRole('textbox', { name: th('workspace:wrapup.note') }).fill(text);
