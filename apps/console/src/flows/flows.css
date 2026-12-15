@@ -198,6 +198,35 @@
   gap: var(--dc-space-2);
 }
 
+/* one line, so a row of the prompt library keeps its height */
+.flows-row-actions {
+  display: flex;
+  gap: var(--dc-space-2);
+  white-space: nowrap;
+}
+
+.flows-prompt-name {
+  display: block;
+  min-width: 160px;
+  overflow-wrap: anywhere;
+}
+
+.flows-nowrap {
+  white-space: nowrap;
+}
+
+/* narrow windows: the date gives its place to the name and the row's buttons */
+@media (max-width: 1199px) {
+  .flows-prompts :is(th, td):nth-child(5) {
+    display: none;
+  }
+}
+
+.flows-break {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 /* import: the file button and the chosen file's name on one line */
 .flow-import-file {
   display: flex;

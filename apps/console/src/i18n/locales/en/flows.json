@@ -648,7 +648,7 @@
   "prompts": {
     "title": "Voice prompts",
     "subtitle": "Recordings that voice flows play to callers, such as greetings and menus",
-    "add": "Add prompt",
+    "add": "Add voice prompt",
     "readOnly": "You can listen only. Adding or changing files needs a tenant Admin",
     "forbidden": "Voice prompts are open to Admins and Supervisors. Ask your tenant Admin if you need this page",
     "full": "You can keep up to {{count}} files. Delete ones you don't use before adding more",
@@ -667,15 +667,16 @@
       "name": "Name",
       "language": "Language",
       "duration": "Length",
-      "usedBy": "Used in",
-      "updated": "Last changed",
+      "usedBy": "Used in live flows",
+      "updated": "Last edited",
       "actions": "Actions"
     },
     "unused": "None",
     "empty": {
       "title": "No voice prompts yet",
       "body": "Add a recorded greeting or menu, then use it in a voice flow",
-      "filtered": "No voice prompts match"
+      "filtered": "No voice prompts match",
+      "readOnly": "When an Admin adds files, you can listen to them here"
     },
     "play": "Play",
     "stop": "Stop",
@@ -685,7 +686,7 @@
     "renameNamed": "Rename {{name}}",
     "renameTitle": "Rename voice prompt",
     "renameSubmit": "Save",
-    "renameDone": "Renamed",
+    "renameDone": "Renamed to {{name}}",
     "nameRequired": "Enter a name",
     "delete": "Delete",
     "deleteNamed": "Delete {{name}}",
@@ -703,7 +704,8 @@
       "preview": "What callers will hear",
       "submit": "Save",
       "saving": "Saving",
-      "done": "Added {{name}}"
+      "done": "Added {{name}}",
+      "languageHelp": "You can't change the language after saving"
     },
     "problem": {
       "TOO_LARGE": "This file is larger than 20 MB. Choose a smaller one",
@@ -718,6 +720,9 @@
       "AUDIO_INVALID": "This audio file can't be read. Choose another one",
       "AUDIO_TOO_LONG": "This file is too long",
       "STORAGE_UNAVAILABLE": "File storage isn't responding. Try again in a moment"
-    }
+    },
+    "forbiddenTitle": "You can't view voice prompts",
+    "renameCurrent": "Current name: {{name}}",
+    "renameConflict": "Someone else renamed this first. Check the current name above, then save again if you still want this one"
   }
 }

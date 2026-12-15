@@ -155,6 +155,7 @@ function FlowsSectionContent({
         <PromptsPage
           api={api.prompts}
           flowHref={(flowId) => flowsHref({ section: 'flows', flowId })}
+          onOpenFlow={(flowId) => go({ section: 'flows', flowId })}
         />
       ) : (
         <FlowList api={api} onOpen={(flowId) => go({ section: 'flows', flowId })} />
