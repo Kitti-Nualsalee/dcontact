@@ -366,6 +366,18 @@ test('the Admin sets up a site, its labor rules and shift templates', async ({ p
   expect(axe.violations).toEqual([]);
 });
 
+test('a planner who opens the setup by its address is told it is for admins', async ({ page }) => {
+  await mock(page, seeded());
+  // registered last, so it answers first: the sites stay readable, the rule sets do not
+  await page.route('**/api/v1/wfm/labor-rule-sets', (route) =>
+    route.fulfill({ status: 403, json: { statusCode: 403, message: 'Forbidden' } }),
+  );
+  await page.goto('/?view=wfm-setup&tenant=demo');
+  await expect(page.getByRole('alert')).toHaveText(th('wfm:setup.forbidden'));
+  await expect(page.getByRole('tab')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: th('wfm:setup.sites.add') })).toHaveCount(0);
+});
+
 test('the Admin plans a week by hand, fixes the rule problem and publishes', async ({ page }) => {
   const server = seeded();
   server.ruleSets.push({
