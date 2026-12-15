@@ -17,6 +17,7 @@ import {
 } from './tenant-voice-catalog.js';
 import { configurationRead, configurationResource } from './tenant-voice-configuration-read.js';
 import { managedRuntimeReady } from './tenant-voice-runtime-readiness.js';
+import { parseDistribution, writePolicy } from './voice-queue-distribution.js';
 
 type Tx = Prisma.TransactionClient;
 export type ConfigurationKind = 'queue' | 'requirements' | 'agent-skills' | 'binding';
@@ -33,7 +34,7 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     'reasonCode',
     'reason',
     ...(kind === 'queue'
-      ? ['name', 'isActive', 'recordingEnabled']
+      ? ['name', 'isActive', 'recordingEnabled', 'distribution']
       : kind === 'binding'
         ? ['queueId', 'isActive']
         : ['items']),
@@ -67,9 +68,16 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     kind === 'queue' &&
     name === undefined &&
     body.isActive === undefined &&
-    body.recordingEnabled === undefined
+    body.recordingEnabled === undefined &&
+    body.distribution === undefined
   )
     voiceFail('VALIDATION_FAILED', 400);
+  const distribution =
+    body.distribution === undefined
+      ? undefined
+      : parseDistribution(body.distribution, (field) =>
+          voiceFail('VALIDATION_FAILED', 400, { field }),
+        );
   if (kind === 'binding' && typeof body.isActive !== 'boolean')
     voiceFail('VALIDATION_FAILED', 400, { field: 'isActive' });
   const items: SkillItem[] = [];
@@ -103,6 +111,8 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     name,
     isActive: body.isActive as boolean | undefined,
     recordingEnabled: body.recordingEnabled as boolean | undefined,
+    // absent, not undefined: the digest of commands sent before this field existed stays the same
+    ...(distribution ? { distribution } : {}),
     queueId: kind === 'binding' ? voiceUuid(body.queueId, 'queueId') : undefined,
     items,
   };
@@ -280,6 +290,14 @@ export async function mutateConfiguration(
         });
         if (!required) voiceFail('VALIDATION_FAILED', 400, { field: 'requiredSkills' });
       }
+      if (command.distribution) {
+        const { overflowQueueId } = command.distribution;
+        if (overflowQueueId === id)
+          voiceFail('VALIDATION_FAILED', 400, { field: 'overflowQueueId' });
+        // refuses a queue of another tenant and a legacy one
+        if (overflowQueueId)
+          await configurationResource(tx, identity, 'queue', overflowQueueId, true);
+      }
       if (kind === 'requirements' && current.isActive && !command.items.length)
         voiceFail('VALIDATION_FAILED', 400, { field: 'requiredSkills' });
       if (kind === 'requirements' || kind === 'agent-skills') {
@@ -332,9 +350,18 @@ export async function mutateConfiguration(
             ...(kind === 'queue' && command.recordingEnabled !== undefined
               ? { recordingEnabled: command.recordingEnabled }
               : {}),
+            ...(command.distribution
+              ? {
+                  routingStrategy: command.distribution.routingStrategy,
+                  priority: command.distribution.priority,
+                  slaThresholdSec: command.distribution.slaThresholdSec,
+                  slaTargetPct: command.distribution.slaTargetPct,
+                }
+              : {}),
             configRevision: { increment: 1 },
           },
         });
+      if (command.distribution) await writePolicy(tx, identity.tenantId, id, command.distribution);
       if (kind === 'agent-skills')
         await tx.user.update({ where: { id }, data: { configRevision: { increment: 1 } } });
       if (kind === 'binding')
@@ -346,6 +373,7 @@ export async function mutateConfiguration(
               ...(command.name !== undefined ? ['name'] : []),
               ...(command.isActive !== undefined ? ['isActive'] : []),
               ...(command.recordingEnabled !== undefined ? ['recordingEnabled'] : []),
+              ...(command.distribution ? ['distribution'] : []),
             ]
           : kind === 'binding'
             ? ['queueId', 'isActive']

@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Prisma, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import {
+  Prisma,
+  PrismaClient,
+  withTenantDatabaseTransaction,
+  type QueueRoutingStrategy,
+} from '@d-contact/db';
 import type { DtmfKey } from '@d-contact/flow-engine';
 import { recordVoiceHandlingAttribution } from './handling-attribution.js';
 import {
@@ -37,6 +42,8 @@ interface ManagedCall {
   preanswerDeadline: Date;
   currentOfferId: string | null;
   terminalReason: string | null;
+  /** AM2.1: the call already moved once to a backup queue */
+  overflowed: boolean;
   /** #1061: CALLBACK = the Agent leg is dialed first and bridged to `destination` once answered */
   kind: 'INBOUND' | 'CALLBACK';
   destination: string | null;
@@ -50,7 +57,22 @@ interface ManagedCall {
 const CALL_COLUMNS = Prisma.sql`i.id AS "interactionId",i.state,i.agent_id AS "agentId",i.queue_id AS "queueId",
   c.call_uuid AS "callUuid",c.telephony_node_id AS "telephonyNodeId",c.first_queue_entered_at AS "firstQueueEnteredAt",
   c.preanswer_deadline AS "preanswerDeadline",c.current_offer_id AS "currentOfferId",c.terminal_reason AS "terminalReason",
-  c.kind,c.destination,c.flow_phase AS "flowPhase",c.queue_audio AS "queueAudio"`;
+  c.kind,c.destination,c.overflow_from_queue_id IS NOT NULL AS "overflowed",c.flow_phase AS "flowPhase",c.queue_audio AS "queueAudio"`;
+
+/** AM2.1: how a managed queue offers its calls, read when it is applied: it cannot change while calls are open. */
+interface QueueDistribution {
+  offerTimeoutSec: number;
+  noAnswerRestSec: number;
+  overflowQueueId: string | null;
+  routingStrategy: QueueRoutingStrategy;
+}
+
+/** Which of the Agents who may take the call is asked first. */
+const AGENT_ORDER: Record<QueueRoutingStrategy, Prisma.Sql> = {
+  LONGEST_AVAILABLE_IDLE: Prisma.sql`(SELECT max(started_at) FROM agent_state_logs s WHERE s.tenant_id=u.tenant_id AND s.user_id=u.id)`,
+  LONGEST_SINCE_LAST_INTERACTION: Prisma.sql`(SELECT max(ended_at) FROM interactions done WHERE done.tenant_id=u.tenant_id AND done.agent_id=u.id) NULLS FIRST`,
+  ROUND_ROBIN: Prisma.sql`(SELECT max(assigned_at) FROM voice_managed_offers asked WHERE asked.tenant_id=u.tenant_id AND asked.agent_id=u.id) NULLS FIRST`,
+};
 
 interface ManagedOffer {
   id: string;
@@ -375,11 +397,12 @@ export class ManagedVoiceRuntime {
     const work = await this.transaction(tenantId, async (transaction) => {
       const calls = await transaction.$queryRaw<ManagedCall[]>`SELECT ${CALL_COLUMNS}
         FROM voice_managed_calls c JOIN interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id
+        LEFT JOIN queues q ON q.tenant_id=i.tenant_id AND q.id=i.queue_id
         WHERE c.tenant_id=${tenantId}::uuid AND i.state IN ('QUEUED','ASSIGNED')
           AND (c.telephony_node_id=${telephonyNodeId}
             -- the node of the call never came back: what its caller entered must not stay readable
             OR (c.flow_phase='FLOW' AND c.preanswer_deadline<clock_timestamp()-${VOICE_FLOW_ORPHAN_SEC}*interval '1 second'))
-        ORDER BY c.first_queue_entered_at,i.id FOR UPDATE OF i,c SKIP LOCKED`;
+        ORDER BY coalesce(q.priority,0) DESC,c.first_queue_entered_at,i.id FOR UPDATE OF i,c SKIP LOCKED`;
       for (const call of calls)
         await this.advance(transaction, tenantId, call, await this.now(transaction));
       return {
@@ -543,8 +566,8 @@ export class ManagedVoiceRuntime {
   private async createCall(transaction: Prisma.TransactionClient, event: ManagedVoiceEvent) {
     if (!event.destination) return null;
     const [route] = await transaction.$queryRaw<
-      { id: string; destinationId: string; flowId: string | null }[]
-    >`SELECT q.id,d.id AS "destinationId",d.flow_id AS "flowId" FROM voice_destinations d
+      { id: string; destinationId: string; flowId: string | null; maxWaitSec: number }[]
+    >`SELECT q.id,p.max_total_preanswer_sec AS "maxWaitSec",d.id AS "destinationId",d.flow_id AS "flowId" FROM voice_destinations d
       JOIN queues q ON q.tenant_id=d.tenant_id AND q.id=d.queue_id
       JOIN voice_managed_queue_policies p ON p.tenant_id=q.tenant_id AND p.queue_id=q.id
       WHERE d.tenant_id=${event.tenantId}::uuid AND d.destination=${event.destination} AND d.is_active
@@ -583,7 +606,7 @@ export class ManagedVoiceRuntime {
       },
     });
     await transaction.$executeRaw`INSERT INTO voice_managed_calls(tenant_id,interaction_id,telephony_node_id,call_uuid,first_queue_entered_at,preanswer_deadline)
-      SELECT ${event.tenantId}::uuid,${interaction.id}::uuid,${event.telephonyNodeId},${event.callUuid},entered,entered+interval '60 seconds' FROM (SELECT clock_timestamp() AS entered) stamp`;
+      SELECT ${event.tenantId}::uuid,${interaction.id}::uuid,${event.telephonyNodeId},${event.callUuid},entered,entered+${route.maxWaitSec}*interval '1 second' FROM (SELECT clock_timestamp() AS entered) stamp`;
     await this.log(transaction, event.tenantId, interaction.id, 'interaction.created', {
       channel: 'VOICE',
       state: 'QUEUED',
@@ -684,10 +707,7 @@ export class ManagedVoiceRuntime {
         await this.terminal(transaction, tenantId, call, 'CALLBACK_NOT_ANSWERED', now);
       return;
     }
-    if (now >= call.preanswerDeadline) {
-      await this.terminal(transaction, tenantId, call, this.limitReason(call), now);
-      return;
-    }
+    if (now >= call.preanswerDeadline) return this.limit(transaction, tenantId, call, now);
     if (call.flowPhase === 'FLOW') {
       if (this.flowPort) return;
       // flows were switched off while this call was in one
@@ -701,19 +721,9 @@ export class ManagedVoiceRuntime {
     const current = await this.offer(transaction, tenantId, call.currentOfferId);
     if (current?.outcome === 'PENDING') {
       if (now < current.expiresAt) return;
-      await transaction.$executeRaw`UPDATE voice_managed_offers SET outcome='TIMED_OUT' WHERE tenant_id=${tenantId}::uuid AND id=${current.id}::uuid AND outcome='PENDING'`;
-      await this.intent(transaction, tenantId, call, current, 'offer.cancel', 'OFFER_TIMEOUT');
-      await transaction.interaction.updateMany({
-        where: { tenantId, id: call.interactionId, state: 'ASSIGNED', agentId: current.agentId },
-        data: { state: 'QUEUED', agentId: null, assignedAt: null, offerExpiresAt: null },
-      });
-      call.state = 'QUEUED';
-      call.agentId = null;
-      await this.log(transaction, tenantId, call.interactionId, 'interaction.offer_timed_out', {
-        offerId: current.id,
-        agentId: current.agentId,
-      });
+      await this.timeOut(transaction, tenantId, call, current);
     }
+    const distribution = await this.distribution(transaction, tenantId, call.queueId);
     const [agent] = await transaction.$queryRaw<
       { id: string; extension: string }[]
     >`SELECT u.id,u.extension FROM users u
@@ -724,22 +734,31 @@ export class ManagedVoiceRuntime {
       AND NOT EXISTS(SELECT 1 FROM voice_managed_commands cmd JOIN voice_managed_offers old_offer ON old_offer.tenant_id=cmd.tenant_id AND old_offer.id=cmd.offer_id
         WHERE cmd.tenant_id=u.tenant_id AND old_offer.agent_id=u.id AND cmd.status='PENDING' AND cmd.command_type IN ('offer.cancel','call.hangup'))
       AND NOT EXISTS(SELECT 1 FROM voice_managed_offers o WHERE o.tenant_id=u.tenant_id AND o.interaction_id=${call.interactionId}::uuid AND o.agent_id=u.id AND o.outcome IN ('TIMED_OUT','CANCELLED')
+        -- a backup queue may ask the Agents who missed the call in the first queue again
+        AND (${!call.overflowed} OR o.assigned_at>=${call.firstQueueEnteredAt})
         -- a call from a flow may wait an hour, so an Agent who missed it is asked again later
         AND (${call.flowPhase === null} OR o.expires_at>clock_timestamp()-${VOICE_FLOW_REOFFER_SEC}*interval '1 second'))
+      AND NOT EXISTS(SELECT 1 FROM voice_managed_offers missed WHERE missed.tenant_id=u.tenant_id AND missed.agent_id=u.id AND missed.outcome='TIMED_OUT'
+        AND missed.expires_at>clock_timestamp()-${distribution.noAnswerRestSec}*interval '1 second')
       AND NOT EXISTS(SELECT 1 FROM queue_skills qs LEFT JOIN agent_skills a ON a.tenant_id=qs.tenant_id AND a.skill_id=qs.skill_id AND a.user_id=u.id
         WHERE qs.tenant_id=u.tenant_id AND qs.queue_id=q.id AND (a.user_id IS NULL OR a.level<qs.min_level))
-      ORDER BY (SELECT max(started_at) FROM agent_state_logs s WHERE s.tenant_id=u.tenant_id AND s.user_id=u.id),u.id FOR UPDATE OF u SKIP LOCKED LIMIT 1`;
+      ORDER BY ${AGENT_ORDER[distribution.routingStrategy]},u.id FOR UPDATE OF u SKIP LOCKED LIMIT 1`;
     if (!agent) return;
     const assignedAt = await this.now(transaction);
     if (assignedAt >= call.preanswerDeadline)
-      return this.terminal(transaction, tenantId, call, this.limitReason(call), assignedAt);
+      return this.limit(transaction, tenantId, call, assignedAt);
     const offer: ManagedOffer = {
       id: randomUUID(),
       interactionId: call.interactionId,
       agentId: agent.id,
       agentExtension: agent.extension,
       blegUuid: randomUUID(),
-      expiresAt: new Date(Math.min(assignedAt.getTime() + 20000, call.preanswerDeadline.getTime())),
+      expiresAt: new Date(
+        Math.min(
+          assignedAt.getTime() + distribution.offerTimeoutSec * 1000,
+          call.preanswerDeadline.getTime(),
+        ),
+      ),
       outcome: 'PENDING',
     };
     await transaction.$executeRaw`INSERT INTO voice_managed_offers(tenant_id,id,interaction_id,agent_id,agent_extension,bleg_uuid,assigned_at,expires_at,outcome)
@@ -758,6 +777,98 @@ export class ManagedVoiceRuntime {
       expiresAt: offer.expiresAt.toISOString(),
     });
     await this.intent(transaction, tenantId, call, offer, 'offer.create');
+  }
+
+  /** The Agent did not answer in time: the call waits again. */
+  private async timeOut(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    current: ManagedOffer,
+  ) {
+    await transaction.$executeRaw`UPDATE voice_managed_offers SET outcome='TIMED_OUT' WHERE tenant_id=${tenantId}::uuid AND id=${current.id}::uuid AND outcome='PENDING'`;
+    await this.intent(transaction, tenantId, call, current, 'offer.cancel', 'OFFER_TIMEOUT');
+    await transaction.interaction.updateMany({
+      where: { tenantId, id: call.interactionId, state: 'ASSIGNED', agentId: current.agentId },
+      data: { state: 'QUEUED', agentId: null, assignedAt: null, offerExpiresAt: null },
+    });
+    call.state = 'QUEUED';
+    call.agentId = null;
+    await this.log(transaction, tenantId, call.interactionId, 'interaction.offer_timed_out', {
+      offerId: current.id,
+      agentId: current.agentId,
+    });
+  }
+
+  private async distribution(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    queueId: string | null,
+  ): Promise<QueueDistribution> {
+    const [row] = await transaction.$queryRaw<QueueDistribution[]>`
+      SELECT p.offer_timeout_sec AS "offerTimeoutSec",p.no_answer_rest_sec AS "noAnswerRestSec",
+        p.overflow_queue_id AS "overflowQueueId",q.routing_strategy AS "routingStrategy"
+      FROM voice_managed_queue_policies p JOIN queues q ON q.tenant_id=p.tenant_id AND q.id=p.queue_id
+      WHERE p.tenant_id=${tenantId}::uuid AND p.queue_id=${queueId}::uuid`;
+    // a managed queue always has a policy; without one its calls still end at their deadline
+    return (
+      row ?? {
+        offerTimeoutSec: 20,
+        noAnswerRestSec: 0,
+        overflowQueueId: null,
+        routingStrategy: 'LONGEST_AVAILABLE_IDLE',
+      }
+    );
+  }
+
+  /** The wait is over: the call moves once to the backup queue of its queue, or ends. */
+  private async limit(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    now: Date,
+  ): Promise<void> {
+    if (await this.overflow(transaction, tenantId, call, now))
+      return this.advance(transaction, tenantId, call, now);
+    await this.terminal(transaction, tenantId, call, this.limitReason(call), now);
+  }
+
+  private async overflow(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    now: Date,
+  ): Promise<boolean> {
+    // the flow of a call says what follows its wait (ADR-042)
+    if (call.overflowed || call.kind !== 'INBOUND' || call.flowPhase !== null || !call.queueId)
+      return false;
+    const { overflowQueueId } = await this.distribution(transaction, tenantId, call.queueId);
+    if (!overflowQueueId) return false;
+    const [backup] = await transaction.$queryRaw<{ maxWaitSec: number }[]>`
+      SELECT p.max_total_preanswer_sec AS "maxWaitSec" FROM queues q
+      JOIN voice_managed_queue_policies p ON p.tenant_id=q.tenant_id AND p.queue_id=q.id
+      WHERE q.tenant_id=${tenantId}::uuid AND q.id=${overflowQueueId}::uuid AND ${MANAGED_QUEUE_READY}`;
+    if (!backup) return false;
+    const current = await this.offer(transaction, tenantId, call.currentOfferId);
+    if (current?.outcome === 'PENDING') await this.timeOut(transaction, tenantId, call, current);
+    const fromQueueId = call.queueId;
+    await transaction.interaction.updateMany({
+      where: { tenantId, id: call.interactionId, state: 'QUEUED' },
+      data: { queueId: overflowQueueId },
+    });
+    await transaction.$executeRaw`UPDATE voice_managed_calls SET overflow_from_queue_id=${fromQueueId}::uuid,
+      first_queue_entered_at=stamp.entered,preanswer_deadline=stamp.entered+${backup.maxWaitSec}*interval '1 second'
+      FROM (SELECT ${now}::timestamptz AS entered) stamp
+      WHERE tenant_id=${tenantId}::uuid AND interaction_id=${call.interactionId}::uuid AND overflow_from_queue_id IS NULL`;
+    await this.log(transaction, tenantId, call.interactionId, 'interaction.overflowed', {
+      fromQueueId,
+      queueId: overflowQueueId,
+    });
+    Object.assign(
+      call,
+      await this.findCall(transaction, tenantId, call.callUuid, call.telephonyNodeId),
+    );
+    return true;
   }
 
   private limitReason(call: ManagedCall) {

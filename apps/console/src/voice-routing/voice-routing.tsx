@@ -11,6 +11,10 @@ import {
   TableBody,
   Row,
   Cell,
+  Tabs,
+  TabList,
+  Tab,
+  TabPanel,
 } from '@d-contact/ui-react';
 import { useShellTokens } from '../shell/tokens.js';
 import {
@@ -22,6 +26,7 @@ import {
 } from './api.js';
 import './voice-routing.css';
 import { ConfigPanel } from './config-panel.js';
+import { DistributionPanel } from './distribution-panel.js';
 interface Props {
   api: CatalogApi;
   identityKey: string;
@@ -57,6 +62,7 @@ function CatalogSession({
     [error, setError] = useState<string>(),
     [saving, setSaving] = useState(false),
     [saved, setSaved] = useState(false);
+  const [revisionMoved, setRevisionMoved] = useState<{ from: number; to: number }>();
   const [name, setName] = useState(''),
     [teamId, setTeamId] = useState(''),
     [code, setCode] = useState('');
@@ -288,37 +294,59 @@ function CatalogSession({
       {detail ? (
         <article>
           <h3>{detail.name}</h3>
-          <p>
-            {t('resourceId')}: {detail.id}
-          </p>
-          <p>
-            {t('team')}: {teams.find((team) => team.id === detail.teamId)?.name ?? t('unavailable')}
-          </p>
-          <p>
-            {t('revision')}: {detail.configRevision ?? detail.revision}
-          </p>
-          {detail.code ? (
+          <div className="vr-meta">
             <p>
-              {t('code')}: {detail.code}
+              {t('resourceId')}: {detail.id}
             </p>
-          ) : null}
-          <p>{detail.legacy ? t('legacy') : t('managed')}</p>
-          {kind === 'queues' ? (
             <p>
-              {t('queuePolicy')}: {detail.policy?.offerTimeoutSec ?? t('unavailable')} /{' '}
-              {detail.policy?.maxTotalPreanswerSec ?? t('unavailable')} /{' '}
-              {detail.policy?.terminalAction === 'HANGUP' ? t('hangup') : t('unavailable')} —{' '}
-              {t(detail.isActive ? 'active' : 'inactive')}
+              {t('team')}:{' '}
+              {teams.find((team) => team.id === detail.teamId)?.name ?? t('unavailable')}
             </p>
-          ) : null}
+            <p>
+              {t('revision')}: {detail.configRevision ?? detail.revision}
+            </p>
+            {detail.code ? (
+              <p>
+                {t('code')}: {detail.code}
+              </p>
+            ) : null}
+            <p>{detail.legacy ? t('legacy') : t('managed')}</p>
+            {kind === 'queues' ? <p>{t(detail.isActive ? 'active' : 'inactive')}</p> : null}
+          </div>
           {kind === 'queues' && !detail.legacy && detail.voiceConfigVersion === 1 && api.config ? (
-            <ConfigPanel
-              api={api.config}
-              identityKey={identityKey}
-              mode="requirements"
-              queue={detail}
-              onQueueRead={setDetail}
-            />
+            <Tabs>
+              <TabList aria-label={t('tabs.label')}>
+                <Tab id="general">{t('tabs.general')}</Tab>
+                {detail.distribution ? <Tab id="distribution">{t('tabs.distribution')}</Tab> : null}
+              </TabList>
+              {/* both panels stay mounted, so a draft in one tab survives a look at the other */}
+              <TabPanel id="general" className="vr-panel" shouldForceMount>
+                <ConfigPanel
+                  api={api.config}
+                  identityKey={identityKey}
+                  mode="requirements"
+                  queue={detail}
+                  onQueueRead={setDetail}
+                  revisionMoved={revisionMoved}
+                />
+              </TabPanel>
+              {detail.distribution ? (
+                <TabPanel id="distribution" className="vr-panel" shouldForceMount>
+                  <DistributionPanel
+                    api={api.config}
+                    identityKey={identityKey}
+                    queue={detail}
+                    distribution={detail.distribution}
+                    onSaved={(queue, from) => {
+                      setDetail(queue);
+                      if (queue.configRevision)
+                        setRevisionMoved({ from, to: queue.configRevision });
+                    }}
+                    onRead={setDetail}
+                  />
+                </TabPanel>
+              ) : null}
+            </Tabs>
           ) : null}
           <Button onPress={() => open()}>{t('back')}</Button>
         </article>

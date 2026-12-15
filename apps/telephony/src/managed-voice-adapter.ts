@@ -276,7 +276,8 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
         };
       }
       const remaining = Math.min(
-        20,
+        // AM2.1: the longest offer a queue may set; the Router sends the expiry of this one
+        60,
         Math.ceil((Date.parse(command.expiresAt) - Date.now()) / 1000),
       );
       if (remaining <= 0) return { confirmed: false };

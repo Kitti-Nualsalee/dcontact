@@ -33,6 +33,7 @@ const proofSources = [
   'packages/db/prisma/schema.prisma',
   'packages/db/prisma/rls.sql',
   'packages/db/prisma/migrations/20261024120000_voice_managed_runtime/migration.sql',
+  'packages/db/prisma/migrations/20261225090000_queue_distribution/migration.sql',
 ];
 const sourceDigests = () =>
   Object.fromEntries(
@@ -95,6 +96,9 @@ function container(name, memory, args) {
     'max-size=5m',
     '--log-opt',
     'max-file=1',
+    // a daemon may compress logs by default, which needs more than one file
+    '--log-opt',
+    'compress=false',
     ...args,
   );
 }
@@ -258,6 +262,8 @@ try {
     'noeligible-total60s-real-hangup',
     'late-real-answer-fenced-ACTIVE-survives60s',
     'active-restart-missed-hangup-real-caller-BYE-wrapup',
+    'am2-offer15s-wait45s-real-hangup',
+    'am2-overflow-once-then-real-hangup',
   ];
   if (
     result.status !== 'PASS' ||

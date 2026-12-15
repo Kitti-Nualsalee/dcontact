@@ -23,7 +23,7 @@ Solo UAT เปิด flag แล้วตาม owner สั่ง (22 พ.ย.
   ให้ทุก tenant ที่ `ACTIVE` บน node นี้ (TTL 15 วินาที) Console จึงไม่แสดง `CAPABILITY_NOT_READY` และเปิดคิว/เบอร์ได้
   จะประกาศ readiness หลัง FreeSWITCH ยืนยันการ subscribe event แล้วเท่านั้น และถอน readiness ทันทีเมื่อได้ SIGTERM หรือ ESL หลุด
   (ESL หลุดแล้ว process ออกด้วย exit 1 ให้ restart policy เริ่มใหม่ ตามแบบ `e1-sandbox-main`)
-- **Tick และ dispatch**: ทุก 1 วินาทีเดิน timer ของสาย (offer 20 วินาที, รอรวม 60 วินาที) และส่งคำสั่งที่ค้างให้ FreeSWITCH ต่อ tenant
+- **Tick และ dispatch**: ทุก 1 วินาทีเดิน timer ของสาย (ค่าต่อคิว เริ่มต้น offer 20 วินาที รอรวม 60 วินาที) และส่งคำสั่งที่ค้างให้ FreeSWITCH ต่อ tenant
   tenant ที่เคย ACTIVE ใน process นี้ยัง tick ต่อแม้ถูกพัก เพื่อให้สายที่ค้างถึง deadline และถูกวาง
 - **ลำดับ event**: event ของสายเดียวกัน (สายลูกค้าและขา Agent ที่มี `dcontact_call_uuid` ชี้สายลูกค้า) ประมวลตามลำดับ
   สายต่างกันประมวลพร้อมกัน งานช้าของสายหนึ่ง เช่น archive เสียงของสาย legacy ขึ้น S3 หรือ Kafka ช้า จึงไม่ขวางสายอื่น
