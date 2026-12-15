@@ -12,6 +12,7 @@ import {
   type NotCopied,
 } from './copy-progress.js';
 import { refused } from './queue-command.js';
+import { useFocusAfterRender } from './use-focus-after-render.js';
 
 type CreateBody = Parameters<CatalogApi['create']>[1];
 type SettingsBody = NonNullable<Parameters<ConfigApi['queue']>[1]>;
@@ -78,6 +79,7 @@ export function CopyQueue({
   const { t: translate } = useTranslation('voiceRouting');
   const t = translate as Text;
   const headingId = useId();
+  const focusLater = useFocusAfterRender();
   const [name, setName] = useState(() => copyName(t, source.name));
   const [teamId, setTeamId] = useState(source.teamId ?? '');
   const [attempted, setAttempted] = useState(false);
@@ -209,7 +211,7 @@ export function CopyQueue({
   };
 
   function focusName() {
-    window.requestAnimationFrame(() => root.current?.querySelector('input')?.focus());
+    focusLater(() => root.current?.querySelector('input'));
   }
 
   async function run() {
@@ -234,7 +236,7 @@ export function CopyQueue({
           return focusName();
         }
         setFailure({ step, code });
-        window.requestAnimationFrame(() => alert.current?.focus());
+        focusLater(() => alert.current);
         return;
       }
       progress.current = {
@@ -251,7 +253,7 @@ export function CopyQueue({
     setRunning(undefined);
     setFinished([...missed.current]);
     if (resume) onComplete();
-    window.requestAnimationFrame(() => result.current?.focus());
+    focusLater(() => result.current);
   }
 
   if (finished)

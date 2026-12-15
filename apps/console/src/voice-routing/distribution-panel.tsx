@@ -9,6 +9,7 @@ import {
   useQueueCommand,
   type QueuePanelProps,
 } from './queue-command.js';
+import { useFocusAfterRender } from './use-focus-after-render.js';
 
 /** The ranges the server accepts (apps/api/src/voice-queue-distribution.ts). */
 const RANGES = {
@@ -102,6 +103,7 @@ export function DistributionPanel({
   const [draft, setDraft] = useState(() => draftOf(distribution));
   const [reason, setReason] = useState('');
   const [attempted, setAttempted] = useState(false);
+  const focusLater = useFocusAfterRender();
   const [kept, setKept] = useState(false);
   const form = useRef<HTMLElement>(null);
   const command = useQueueCommand({
@@ -141,10 +143,8 @@ export function DistributionPanel({
   function save() {
     setAttempted(true);
     if (Object.keys(problems).length) {
-      window.requestAnimationFrame(() =>
-        form.current
-          ?.querySelector<HTMLElement>('[data-invalid] input, [data-invalid] button')
-          ?.focus(),
+      focusLater(() =>
+        form.current?.querySelector<HTMLElement>('[data-invalid] input, [data-invalid] button'),
       );
       return;
     }

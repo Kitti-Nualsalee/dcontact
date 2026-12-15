@@ -28,6 +28,7 @@ import './voice-routing.css';
 import { ConfigPanel } from './config-panel.js';
 import { COPY_STEPS, forgetCopyProgress, readCopyProgress } from './copy-progress.js';
 import { CopyQueue } from './copy-queue.js';
+import { useFocusAfterRender } from './use-focus-after-render.js';
 import { DistributionPanel } from './distribution-panel.js';
 import { AfterWorkPanel } from './after-work-panel.js';
 import { HoursPanel } from './hours-panel.js';
@@ -80,6 +81,7 @@ function CatalogSession({
   );
   const opened = useRef<string | undefined>(undefined);
   const copyButton = useRef<HTMLDivElement>(null);
+  const focusLater = useFocusAfterRender();
   const managedQueue =
     kind === 'queues' && detail && !detail.legacy && detail.voiceConfigVersion === 1
       ? detail.id
@@ -538,11 +540,10 @@ function CatalogSession({
               onClose={() => {
                 setCopying(false);
                 setHalfMade(readCopyProgress(identityKey, detail.id));
-                window.requestAnimationFrame(() =>
-                  (
+                focusLater(
+                  () =>
                     copyButton.current?.querySelector('button') ??
-                    document.getElementById('voice-queue-name')
-                  )?.focus(),
+                    document.getElementById('voice-queue-name'),
                 );
               }}
             />

@@ -1326,6 +1326,11 @@ async function copyServer(
 }
 async function openCopy(page: Page) {
   await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
+  // the button moves down while what stands above it loads, and a click on a moving button is lost
+  await expect(page.getByText('No eligible available Agent.', { exact: false })).toBeVisible();
+  await expect(
+    page.getByText('Latest terminal reason from server', { exact: false }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Copy this queue', exact: true }).click();
   const form = page.getByRole('region', { name: 'Copy the queue' });
   await expect(form.getByRole('heading')).toBeFocused();

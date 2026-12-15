@@ -16,6 +16,7 @@ import {
   setChoices,
   type DispositionsErrorKey,
 } from '../dispositions/model.js';
+import { useFocusAfterRender } from './use-focus-after-render.js';
 
 /** What the server accepts (apps/api/src/dispositions.ts). */
 const LIMIT_SEC = { least: 15, most: 1800, suggested: 60 };
@@ -78,6 +79,7 @@ export function AfterWorkPanel({
   const { t } = useTranslation('voiceRouting');
   const { tx, language } = useText();
   const headingId = useId();
+  const focusLater = useFocusAfterRender();
   const [draft, setDraft] = useState(() => draftOf(binding));
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -88,7 +90,7 @@ export function AfterWorkPanel({
   const alert = useRef<HTMLDivElement>(null);
   const confirmation = useRef<HTMLParagraphElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const focusHeading = () => window.requestAnimationFrame(() => heading.current?.focus());
+  const focusHeading = () => focusLater(() => heading.current);
   // what the server last said: the answer to a save counts before the list is read again
   const [stored, setStored] = useState(binding);
   const waitsForLatest = useRef(false);
@@ -144,12 +146,10 @@ export function AfterWorkPanel({
   function save() {
     setAttempted(true);
     if (Object.keys(problems).length) {
-      window.requestAnimationFrame(() =>
-        form.current
-          ?.querySelector<HTMLElement>(
-            'input[aria-invalid="true"], textarea[aria-invalid="true"], [data-invalid] button',
-          )
-          ?.focus(),
+      focusLater(() =>
+        form.current?.querySelector<HTMLElement>(
+          'input[aria-invalid="true"], textarea[aria-invalid="true"], [data-invalid] button',
+        ),
       );
       return;
     }
@@ -168,11 +168,11 @@ export function AfterWorkPanel({
           setSaved(true);
           reload();
           // the Save button turns off once the queue is saved, so the keyboard needs somewhere to continue
-          window.requestAnimationFrame(() => confirmation.current?.focus());
+          focusLater(() => confirmation.current);
         },
         (failure: unknown) => {
           setError(dispositionsError(failure).key);
-          window.requestAnimationFrame(() => alert.current?.focus());
+          focusLater(() => alert.current);
         },
       )
       .finally(() => setSaving(false));

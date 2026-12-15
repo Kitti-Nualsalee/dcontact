@@ -9,6 +9,7 @@ import {
   useQueueCommand,
   type QueuePanelProps,
 } from './queue-command.js';
+import { useFocusAfterRender } from './use-focus-after-render.js';
 
 const LANGUAGES = ['th-TH', 'en-US'];
 
@@ -50,6 +51,7 @@ export function RecordingPanel(panel: QueuePanelProps) {
   const [draft, setDraft] = useState(values);
   const [reason, setReason] = useState('');
   const [attempted, setAttempted] = useState(false);
+  const focusLater = useFocusAfterRender();
   const [kept, setKept] = useState(false);
   const form = useRef<HTMLElement>(null);
   const command = useQueueCommand({
@@ -103,9 +105,7 @@ export function RecordingPanel(panel: QueuePanelProps) {
   function save() {
     setAttempted(true);
     if (!reasonIsValid(reason)) {
-      window.requestAnimationFrame(() =>
-        form.current?.querySelector<HTMLElement>('[data-invalid] input')?.focus(),
-      );
+      focusLater(() => form.current?.querySelector<HTMLElement>('[data-invalid] input'));
       return;
     }
     const next = effective.transcription;
