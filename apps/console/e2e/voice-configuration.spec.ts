@@ -46,6 +46,8 @@ async function harness(
     taken?: boolean;
     takenHours?: typeof always;
     transcribes?: boolean;
+    /** the saved transcription of the queue, with its recording on */
+    transcription?: { mode: string; language: string };
   } = {},
 ) {
   const writes: Record<string, unknown>[] = [];
@@ -66,8 +68,8 @@ async function harness(
     voiceConfigVersion: 1,
     configRevision: 3,
     isActive: !!options.active,
-    recordingEnabled: false,
-    transcription: { mode: 'OFF', language: 'th-TH' } as
+    recordingEnabled: !!options.transcription,
+    transcription: (options.transcription ?? { mode: 'OFF', language: 'th-TH' }) as
       { mode: string; language: string } | undefined,
     distribution,
     hours: always as typeof always | undefined,
@@ -1125,7 +1127,7 @@ test('#991 AM2.4 an Admin records and transcribes the calls of a managed queue',
   const data = await harness(page, { ready: true, transcribes: true });
   const panel = await openRecording(page);
   const transcribe = panel.getByRole('switch', { name: 'Transcribe every call automatically' });
-  const save = panel.getByRole('button', { name: 'Save the settings', exact: true });
+  const save = panel.getByRole('button', { name: 'Save recording settings', exact: true });
   await expect(transcribe).toBeDisabled();
   await expect(panel.getByText(/Turn recording on first/)).toBeVisible();
   await expect(save).toBeDisabled();
@@ -1137,7 +1139,7 @@ test('#991 AM2.4 an Admin records and transcribes the calls of a managed queue',
   await expect(panel.getByLabel('Reason (1–500 characters)')).toBeFocused();
   await panel.getByLabel('Reason (1–500 characters)').fill('Quality');
   await save.click();
-  await expect(panel.getByText('Saved. It applies to the next calls.')).toBeFocused();
+  await expect(panel.getByText('Settings saved. They apply to the next calls.')).toBeFocused();
   expect(data.writes[0]).toMatchObject({
     expectedRevision: 3,
     reason: 'Quality',
@@ -1152,7 +1154,7 @@ test('#991 AM2.4 an Admin records and transcribes the calls of a managed queue',
   await expect(transcribe).not.toBeChecked();
   await panel.getByLabel('Reason (1–500 characters)').fill('Stop');
   await save.click();
-  await expect(panel.getByText('Saved. It applies to the next calls.')).toBeVisible();
+  await expect(panel.getByText('Settings saved. They apply to the next calls.')).toBeVisible();
   expect(data.writes[1]).toMatchObject({
     recordingEnabled: false,
     transcription: { mode: 'OFF', language: 'en-US' },
@@ -1170,9 +1172,11 @@ test('AM2.4 a system without the transcription service says so, and recording st
   ).toBeDisabled();
   await expect(panel.getByText(/not switched on in this system/)).toBeVisible();
   await panel.getByLabel('Reason (1–500 characters)').fill('Quality');
-  await panel.getByRole('button', { name: 'Save the settings', exact: true }).click();
-  await expect(panel.getByText('Saved. It applies to the next calls.')).toBeVisible();
-  expect(data.writes[0]).toMatchObject({ recordingEnabled: true, transcription: { mode: 'OFF' } });
+  await panel.getByRole('button', { name: 'Save recording settings', exact: true }).click();
+  await expect(panel.getByText('Settings saved. They apply to the next calls.')).toBeVisible();
+  expect(data.writes[0]).toMatchObject({ recordingEnabled: true });
+  // only what changed is sent, so the audit names only that
+  expect(data.writes[0]).not.toHaveProperty('transcription');
 });
 
 test('AM2.4 a Supervisor reads the recording settings', async ({ page }) => {
@@ -1181,4 +1185,23 @@ test('AM2.4 a Supervisor reads the recording settings', async ({ page }) => {
   await expect(panel.getByText('Record the calls of this queue')).toBeVisible();
   await expect(panel.getByRole('switch')).toHaveCount(0);
   await expect(panel.getByRole('button')).toHaveCount(0);
+});
+
+test('AM2.4 a queue that transcribes while the service is off warns, also a Supervisor', async ({
+  page,
+}) => {
+  const options = {
+    ready: true,
+    readOnly: false,
+    transcription: { mode: 'AUTOMATIC', language: 'th-TH' },
+  };
+  await harness(page, options);
+  const panel = await openRecording(page);
+  const transcribe = panel.getByRole('switch', { name: 'Transcribe every call automatically' });
+  await expect(transcribe).toBeEnabled();
+  await expect(transcribe).toHaveAccessibleDescription(/sent to the configured/);
+  await expect(panel.getByText(/cannot turn it on again/)).toBeVisible();
+  options.readOnly = true;
+  await openRecording(page);
+  await expect(panel.getByText(/may not be transcribed/)).toBeVisible();
 });

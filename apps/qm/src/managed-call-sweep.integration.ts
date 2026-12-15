@@ -6,6 +6,16 @@ import { MANAGED_SWEEP_FIRST_MS, ManagedCallSweep } from './managed-call-sweep.j
 import { QmTranscriptionWorkflow } from './qm-transcription-workflow.js';
 
 const owner = new PrismaClient();
+// the worker runs as the app role, so row level security applies to what it sweeps
+const application = new PrismaClient({
+  datasources: {
+    db: {
+      url:
+        process.env.APPLICATION_DATABASE_URL ??
+        'postgresql://dcontact_app:dcontact_app@localhost:5433/dcontact?schema=public',
+    },
+  },
+});
 
 test('AM2.4 ended calls of managed queues get one transcription job each', async (t) => {
   const tenantId = randomUUID();
@@ -31,7 +41,7 @@ test('AM2.4 ended calls of managed queues get one transcription job each', async
     await owner.interaction.deleteMany({ where: { tenantId } });
     await owner.queue.deleteMany({ where: { tenantId } });
     await owner.tenant.delete({ where: { id: tenantId } });
-    await owner.$disconnect();
+    await Promise.all([owner.$disconnect(), application.$disconnect()]);
   });
   const now = new Date();
   const call = async (
@@ -73,7 +83,7 @@ test('AM2.4 ended calls of managed queues get one transcription job each', async
     return id;
   };
   const published: string[] = [];
-  const workflow = new QmTranscriptionWorkflow(owner, {
+  const workflow = new QmTranscriptionWorkflow(application, {
     publish: async ({ job, tenantId: of }) => {
       if (of === tenantId) published.push(job.interactionId);
     },
@@ -88,7 +98,7 @@ test('AM2.4 ended calls of managed queues get one transcription job each', async
   await call({ asked: false });
   await call({ recorded: 'none' });
   await call({ endedAt: new Date(now.getTime() - MANAGED_SWEEP_FIRST_MS - 60_000) });
-  const sweep = new ManagedCallSweep(owner, workflow);
+  const sweep = new ManagedCallSweep(application, workflow);
   await sweep.sweep(now);
   assert.deepEqual(await jobs(), [wanted]);
   assert.deepEqual(published, [wanted]);
@@ -114,11 +124,20 @@ test('AM2.4 ended calls of managed queues get one transcription job each', async
 
   // a call that fails stays in the window of the next pass
   await owner.queue.update({ where: { id: queueId }, data: { transcriptionMode: 'AUTOMATIC' } });
-  const failing = new ManagedCallSweep(owner, {
+  const failing = new ManagedCallSweep(application, {
     ensureAutomaticJob: async () => {
       throw new Error('no database');
     },
   });
   assert.deepEqual(await failing.sweep(now), []);
   assert.equal((await sweep.sweep(new Date(now.getTime() + 45_000))).length, 1);
+
+  // two workers at once: one job, and neither fails
+  const both = await call();
+  const pair = await Promise.all([
+    workflow.ensureAutomaticJob(tenantId, both),
+    workflow.ensureAutomaticJob(tenantId, both),
+  ]);
+  assert.equal(pair[0]!.jobId, pair[1]!.jobId);
+  assert.equal(published.filter((id) => id === both).length, 1);
 });

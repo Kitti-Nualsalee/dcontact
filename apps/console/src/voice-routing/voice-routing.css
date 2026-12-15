@@ -146,3 +146,11 @@
   justify-items: start;
   gap: var(--dc-space-2);
 }
+
+.vr-announce {
+  grid-column: 1 / -1;
+}
+
+.vr-announce:empty {
+  display: none;
+}

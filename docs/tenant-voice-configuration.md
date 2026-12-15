@@ -174,7 +174,9 @@ VOICE_SKILL_TEST_CONTAINER=<sandbox-container> VOICE_SKILL_TEST_USER=postgres \
 - เปิด `QM_TRANSCRIPTION=on` เฉพาะระบบที่รัน QM worker (`apps/qm`) คิวที่เปิดถอดความไว้แล้วแก้ภาษาหรือปิดได้เสมอ
 - คิว managed ไม่ส่ง `interaction.ended` เข้า Kafka router จึงเขียน `transcription: 'AUTOMATIC'` ลง `interaction_events` ใน transaction ที่จบสาย
   แล้ว QM worker กวาดทุก 15 วินาที (`apps/qm/src/managed-call-sweep.ts`) รอบแรกหลังเริ่มย้อนหลัง 24 ชั่วโมง รอบถัดไปซ้อนกัน 15 นาที หนึ่งสายมี job เดียว
-- ถ้าปิดถอดความก่อน worker กวาดถึง สายนั้นไม่ถูกถอดความ
+- ถ้า worker หยุดเกิน 24 ชั่วโมง สายที่จบก่อนหน้านั้นไม่ถูกถอดความและไม่มีแจ้งเตือน `QM_TRANSCRIPTION=off` กันเฉพาะการเปิดใหม่ ไม่หยุดคิวที่เปิดไว้แล้ว
+- ถ้าปิดถอดความก่อน worker กวาดถึง สายนั้นไม่ถูกถอดความ เว้นแต่เปิดกลับภายในช่วงที่ยังกวาดอยู่ ส่วน job ที่สร้างแล้วทำงานต่อจนจบ
+- สายนัดโทรกลับของคิวถูกบันทึกและถอดความเหมือนสายเข้า สายที่จบในผังก่อนถึง Agent ไม่ถูกถอดความ
 - auto QM และโหมด `MANUAL` ยังใช้กับคิว managed ไม่ได้
 - ลำดับ deploy: migration → router และ telephony → QM worker → API → Console
   router รุ่นเดิมไม่รับสายของคิวที่เปิดถอดความ ก่อนถอย router จึงต้องปิดถอดความทุกคิว

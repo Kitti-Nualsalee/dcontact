@@ -48,7 +48,9 @@
       "label": "Transcribe every call automatically",
       "hint": "After a call its recording is sent to the configured transcription service. The text is shown on the evaluation page. Calls are not scored automatically.",
       "needsRecording": "Turn recording on first; a transcript is made from the recording",
-      "unavailable": "The transcription service is not switched on in this system. Contact your service provider."
+      "unavailable": "The transcription service is not switched on in this system. Contact your service provider.",
+      "serviceOff": "The transcription service of this system is switched off. The next calls may not be transcribed.",
+      "keepsUntilOff": "The transcription service of this system is switched off. The next calls may not be transcribed. Once you turn this off, you cannot turn it on again until the service is ready."
     },
     "language": {
       "label": "Language of the calls",
@@ -58,12 +60,13 @@
       "th-TH": "Thai",
       "en-US": "English"
     },
-    "save": "Save the settings",
-    "saved": "Saved. It applies to the next calls.",
+    "save": "Save recording settings",
+    "saved": "Settings saved. They apply to the next calls.",
     "errors": {
-      "CAPABILITY_NOT_READY": "Not saved. Call handling or the transcription service is not ready. Try again or contact your service provider.",
+      "CAPABILITY_NOT_READY": "The settings were not saved, because call handling or the transcription service is not ready. Try again or contact your service provider.",
       "RESOURCE_NOT_FOUND": "This queue no longer exists. Go back to the list."
-    }
+    },
+    "busy": "These settings cannot be changed while the queue or its Agents have a call in progress."
   },
   "config": {
     "navigation": "Routing pages",

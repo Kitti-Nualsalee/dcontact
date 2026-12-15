@@ -35,6 +35,8 @@ const same = (left: Values, right: Values) =>
 export function RecordingPanel(panel: QueuePanelProps) {
   const { t } = useTranslation('voiceRouting');
   const headingId = useId();
+  const recordHint = useId();
+  const transcribeHint = useId();
   const { queue } = panel;
   const values: Values = {
     recordingEnabled: queue.recordingEnabled ?? false,
@@ -83,9 +85,9 @@ export function RecordingPanel(panel: QueuePanelProps) {
   const dirty = !same(effective, values);
   const { transcription } = draft;
   const transcribes = !!effective.transcription && effective.transcription.mode !== 'OFF';
+  const serviceOff = !!capabilities && !capabilities.transcription?.ready;
   // the server refuses to turn it on where nothing transcribes; a queue that has it may keep it or turn it off
-  const unavailable =
-    !!capabilities && !capabilities.transcription?.ready && values.transcription?.mode === 'OFF';
+  const unavailable = serviceOff && values.transcription?.mode === 'OFF';
 
   function save() {
     setAttempted(true);
@@ -95,12 +97,16 @@ export function RecordingPanel(panel: QueuePanelProps) {
       );
       return;
     }
-    const mode = effective.transcription?.mode;
+    const next = effective.transcription;
+    const changed =
+      next?.mode !== values.transcription?.mode ||
+      next?.language !== values.transcription?.language;
+    // only what changed, so the audit names only that
     command.save(reason, {
-      recordingEnabled: effective.recordingEnabled,
-      ...(effective.transcription && mode !== 'MANUAL'
-        ? { transcription: effective.transcription }
+      ...(effective.recordingEnabled !== values.recordingEnabled
+        ? { recordingEnabled: effective.recordingEnabled }
         : {}),
+      ...(next && changed ? { transcription: next } : {}),
     });
   }
 
@@ -144,21 +150,26 @@ export function RecordingPanel(panel: QueuePanelProps) {
               isSelected={draft.recordingEnabled}
               onChange={(recordingEnabled) => change({ recordingEnabled })}
               isDisabled={locked}
+              aria-describedby={recordHint}
             >
               {t('recording.record.label')}
             </Switch>
-            <p className="vr-hint">{t('recording.record.hint')}</p>
+            <p id={recordHint} className="vr-hint">
+              {t('recording.record.hint')}
+            </p>
           </div>
         )}
-        {!draft.recordingEnabled && values.recordingEnabled ? (
-          <p className="vr-warning">
-            {t(
-              values.transcription && values.transcription.mode !== 'OFF'
-                ? 'recording.record.stopsBoth'
-                : 'recording.record.stops',
-            )}
-          </p>
-        ) : null}
+        <div role="status" className="vr-announce">
+          {!draft.recordingEnabled && values.recordingEnabled ? (
+            <p className="vr-warning">
+              {t(
+                values.transcription && values.transcription.mode !== 'OFF'
+                  ? 'recording.record.stopsBoth'
+                  : 'recording.record.stops',
+              )}
+            </p>
+          ) : null}
+        </div>
       </fieldset>
 
       {transcription ? (
@@ -174,10 +185,11 @@ export function RecordingPanel(panel: QueuePanelProps) {
                   change({ transcription: { ...transcription, mode: on ? 'AUTOMATIC' : 'OFF' } })
                 }
                 isDisabled={locked || !draft.recordingEnabled || unavailable}
+                aria-describedby={transcribeHint}
               >
                 {t('recording.transcribe.label')}
               </Switch>
-              <p className="vr-hint">
+              <p id={transcribeHint} className="vr-hint">
                 {t(
                   unavailable
                     ? 'recording.transcribe.unavailable'
@@ -188,7 +200,14 @@ export function RecordingPanel(panel: QueuePanelProps) {
               </p>
             </div>
           )}
-          {transcribes ? (
+          {transcribes && serviceOff ? (
+            <p className="vr-warning">
+              {t(
+                readOnly ? 'recording.transcribe.serviceOff' : 'recording.transcribe.keepsUntilOff',
+              )}
+            </p>
+          ) : null}
+          {effective.transcription?.mode === 'AUTOMATIC' ? (
             readOnly ? (
               reading(t('recording.language.label'), languageName(transcription.language))
             ) : (
@@ -221,7 +240,7 @@ export function RecordingPanel(panel: QueuePanelProps) {
         onSave={save}
         saveLabel={t('recording.save')}
         savedLabel={t('recording.saved')}
-        hint={t('hours.busy')}
+        hint={t('recording.busy')}
         errors="recording.errors"
       />
     </section>

@@ -1,4 +1,4 @@
-import { Prisma, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import type { KafkaEventEnvelope } from '@d-contact/kafka';
 import type {
   QmInteractionEndedPayload,
@@ -174,9 +174,10 @@ export class QmTranscriptionWorkflow {
         }
         const recording = interaction.recordings[0];
         if (!recording) return undefined;
-        try {
-          const job = await transaction.qmTranscriptionJob.create({
-            data: {
+        // another worker may create the same job now; skipping keeps the transaction usable
+        const [job] = await transaction.qmTranscriptionJob.createManyAndReturn({
+          data: [
+            {
               tenantId,
               interactionId: interaction.id,
               recordingId: recording.id,
@@ -185,28 +186,27 @@ export class QmTranscriptionWorkflow {
               languageHint: interaction.queue.transcriptionLanguage,
               maxAttempts: interaction.queue.transcriptionMaxAttempts,
             },
-            select: jobSelection,
-          });
-          await transaction.qmAuditEvent.create({
-            data: {
-              tenantId,
-              action: 'TRANSCRIPTION_REQUESTED',
-              resourceType: 'TRANSCRIPTION_JOB',
-              resourceId: job.id,
-              details: { trigger: 'AUTOMATIC', ...(sourceEventId ? { sourceEventId } : {}) },
-            },
-          });
-          return { job, shouldDispatch: true };
-        } catch (error) {
-          if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
-            throw error;
-          }
-          const job = await transaction.qmTranscriptionJob.findFirstOrThrow({
+          ],
+          skipDuplicates: true,
+          select: jobSelection,
+        });
+        if (!job) {
+          const taken = await transaction.qmTranscriptionJob.findFirstOrThrow({
             where: { tenantId, interactionId: interaction.id },
             select: jobSelection,
           });
-          return { job, shouldDispatch: job.dispatchedAt === null };
+          return { job: taken, shouldDispatch: taken.dispatchedAt === null };
         }
+        await transaction.qmAuditEvent.create({
+          data: {
+            tenantId,
+            action: 'TRANSCRIPTION_REQUESTED',
+            resourceType: 'TRANSCRIPTION_JOB',
+            resourceId: job.id,
+            details: { trigger: 'AUTOMATIC', ...(sourceEventId ? { sourceEventId } : {}) },
+          },
+        });
+        return { job, shouldDispatch: true };
       },
     );
     if (!result) return undefined;
