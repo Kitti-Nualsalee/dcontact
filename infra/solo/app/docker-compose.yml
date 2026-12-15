@@ -285,6 +285,22 @@ services:
       redpanda-init:
         condition: service_completed_successfully
 
+  wfm:
+    <<: *service
+    # WFM worker (#1080, #1202, #1222): computes daily adherence and, with WFM_RTA=on and WFM_FORECAST=on, rewrites the
+    # live board and rolls up interval statistics. The API serves every WFM page itself; without this worker those
+    # figures stay empty. Behind the `wfm` profile: add it to COMPOSE_PROFILES in solo.env together with the
+    # WFM_* switches, which the API reads from the same file. How to turn it on/off: docs/solo-uat.md, section WFM
+    profiles: ['wfm']
+    image: dcontact-solo/services:${SOLO_IMAGE_TAG}
+    # The API depends on @d-contact/wfm, so its deployment already holds the built worker
+    working_dir: /app/api
+    command: ['node', 'node_modules/@d-contact/wfm/dist/main.js']
+    environment:
+      # NOBYPASSRLS app role: the worker refuses to start with a role that bypasses RLS
+      DATABASE_URL: ${APPLICATION_DATABASE_URL:?APPLICATION_DATABASE_URL is required}
+    mem_limit: 256m
+
   line-simulator:
     <<: *service
     # #1054 LINE simulator (scripts/line-simulator.mjs) until the tenant has a real LINE OA and a public webhook URL
