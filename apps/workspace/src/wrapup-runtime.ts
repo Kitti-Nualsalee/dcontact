@@ -14,6 +14,8 @@ export interface WrapupDraft {
   reconciling: boolean;
   error?: 'wrapupFailed' | 'dispositionNotOffered';
   result?: WrapupResultV1;
+  /** AM2.2 what was typed when the server closed the work without it */
+  unsavedNote?: string;
   alreadyCompleted: boolean;
   intent?: WrapupIntentV1;
   inFlight: boolean;

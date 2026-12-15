@@ -84,7 +84,7 @@ import {
   type ReactNode,
 } from 'react';
 import { WrapupRuntime } from './wrapup-runtime.js';
-import { WrapupCountdown } from './wrapup-countdown.js';
+import { useWrapupLimit, WrapupCountdown, WrapupTimeBadge } from './wrapup-countdown.js';
 import {
   DispositionPicker,
   DispositionPlaceholder,
@@ -165,6 +165,13 @@ type InspectorTab = 'wrapup' | 'case' | 'callback' | 'details' | 'events' | 'rea
 type MainTab = 'customer' | 'voice';
 type ListTab = 'open' | 'closed' | 'callbacks' | 'preview' | 'shifts';
 type MenuPage = 'callbacks' | 'preview' | 'shifts';
+
+/** What the server does not store: NUL and half a surrogate pair */
+const UNSTORABLE =
+  /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/gu;
+
+/** AM2.2 how long a page with nothing typed lets another page of the same Agent save first */
+const UNTOUCHED_WAIT_MS = 5_000;
 
 function isMenuPage(page: string | undefined): page is MenuPage {
   return page === 'callbacks' || page === 'preview' || page === 'shifts';
@@ -427,6 +434,16 @@ function AgentWorkspace({
     choiceLoader,
     wrapupTarget?.id,
   );
+  const wrapupFormRef = useRef<HTMLElement>(null);
+  const savedTitleRef = useRef<HTMLHeadingElement>(null);
+  const refocusSaved = useRef(false);
+  const savedId = savedWrapup?.interactionId;
+  useEffect(() => {
+    // the form went away under the Agent when the time was up: continue on what was saved
+    if (!savedId || !refocusSaved.current) return;
+    refocusSaved.current = false;
+    savedTitleRef.current?.focus();
+  }, [savedId]);
   const dispositionFirst = useRef<HTMLButtonElement & HTMLInputElement>(null);
   const refocusDisposition = useRef(false);
   useEffect(() => {
@@ -451,6 +468,7 @@ function AgentWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [noteTemplate, templateTarget]);
   const [reconciledRevision, setReconciledRevision] = useState<number>();
+  const [copiedNote, setCopiedNote] = useState<string>();
   const [networkRevision, setNetworkRevision] = useState(0);
   const acceptingSession =
     sessionReady && (recoveryRevision === undefined || reconciledRevision === recoveryRevision);
@@ -1916,6 +1934,9 @@ function AgentWorkspace({
 
   async function acceptWrapupResult(result: WrapupResultV1, ownCommand: boolean) {
     if (!draft.valid()) return;
+    const typed = draft.read().note.replace(/\r\n/g, '\n').trim();
+    const lost = result.autoClosed && typed && typed !== draft.read().template;
+    draft.update({ unsavedNote: lost && typed !== result.note ? typed : undefined });
     setSavedWrapup(result);
     setWrapupAlreadyCompleted(!ownCommand);
     setWrapupUnknown(false);
@@ -1955,13 +1976,13 @@ function AgentWorkspace({
         !api.submitWrapupV1
       )
         return;
-      // when the time is up, what is there is saved: a note that could not be is left out
-      const note = timedOut && !validNote ? '' : normalizedNote;
-      if (
-        (!timedOut && !validNote) ||
-        [...note].length > 2000 ||
-        /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(note)
-      )
+      // when the time is up, what is there is saved as far as it can be
+      const note = !timedOut
+        ? normalizedNote
+        : normalizedNote === wrapupState.template
+          ? ''
+          : [...normalizedNote.replace(UNSTORABLE, '')].slice(0, 2000).join('').trim();
+      if ((!timedOut && !validNote) || [...note].length > 2000 || note.search(UNSTORABLE) >= 0)
         return;
       let outcome: { disposition?: string; dispositionId?: string } | null;
       if (choicesState.status === 'ready')
@@ -2050,6 +2071,46 @@ function AgentWorkspace({
       // not closed yet, or still offline: asked again shortly
     }
   }
+
+  // AM2.2 the queue's time limit. Of several open pages the one with something to save goes first; an untouched
+  // one could otherwise close the work with an empty note before it
+  const wrapupOpen =
+    wrapupTarget?.state === 'WRAPUP' && savedWrapup?.interactionId !== wrapupTarget.id;
+  const wrapupClosesAt =
+    wrapupOpen && choicesState.status === 'ready' ? choicesState.choices.closesAt : undefined;
+  const wrapupTouched =
+    !!wrapupDispositionId ||
+    (!!wrapupNote.trim() &&
+      wrapupNote.replace(/\r\n/g, '\n').trim() !== (wrapupState.template ?? ''));
+  const settleUntouched = useRef<() => Promise<void>>(async () => undefined);
+  settleUntouched.current = async () => {
+    await showAutoClosed();
+    if (!draft.read().result && !draft.read().intent) await submitWrapup(true);
+  };
+  const untouchedTimer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(untouchedTimer.current), [wrapupClosesAt]);
+  useWrapupLimit(
+    wrapupClosesAt,
+    () => {
+      // a save already on its way, or one with an unknown outcome, stands
+      if (draft.read().intent) return;
+      refocusSaved.current = !!wrapupFormRef.current?.contains(document.activeElement);
+      if (wrapupTouched) void submitWrapup(true);
+      else if (workingTab)
+        untouchedTimer.current = window.setTimeout(
+          () => void settleUntouched.current(),
+          UNTOUCHED_WAIT_MS,
+        );
+    },
+    () => {
+      if (draft.read().intent)
+        void checkWrapupResult().then(() => {
+          if (draft.read().intent) return submitWrapup(true);
+        });
+      else if (wrapupTouched || workingTab) void settleUntouched.current();
+      else void showAutoClosed();
+    },
+  );
 
   async function checkWrapupResult() {
     const intent = draft.read().intent;
@@ -2342,9 +2403,7 @@ function AgentWorkspace({
     noteLength >= 1 &&
     normalizedNote !== wrapupState.template &&
     noteLength <= 2000 &&
-    !/\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(
-      normalizedNote,
-    );
+    normalizedNote.search(UNSTORABLE) < 0;
   // AM3 with choices the outcome is the picked (or default) disposition; else the legacy kind buttons
   const choiceReady =
     requiresWrapupV1 && choicesState.status === 'ready' ? choicesState : undefined;
@@ -2379,8 +2438,12 @@ function AgentWorkspace({
   })();
   const savedPanel = savedWrapup ? (
     <article className="aw-panel" aria-live="polite">
-      <h2>{t('wrapup.saved')}</h2>
-      {wrapupAlreadyCompleted ? <p>{t('wrapup.alreadyCompleted')}</p> : null}
+      <h2 ref={savedTitleRef} tabIndex={-1}>
+        {t('wrapup.saved')}
+      </h2>
+      {wrapupAlreadyCompleted && !savedWrapup.autoClosed ? (
+        <p>{t('wrapup.alreadyCompleted')}</p>
+      ) : null}
       <p>
         {savedDispositionName(savedWrapup, locale) ??
           (savedWrapup.disposition === 'CUSTOMER_ASSISTED'
@@ -2389,6 +2452,23 @@ function AgentWorkspace({
       </p>
       {savedWrapup.autoClosed ? <p>{t('wrapup.autoClosed')}</p> : null}
       <p className="aw-wrapup-note">{savedWrapup.note || t('wrapup.noNote')}</p>
+      {completed?.unsavedNote ? (
+        <div className="aw-unsaved-note">
+          <p>{t('wrapup.unsavedNote')}</p>
+          <p className="aw-wrapup-note">{completed.unsavedNote}</p>
+          <Button
+            size="sm"
+            onPress={() => {
+              void navigator.clipboard
+                ?.writeText(completed.unsavedNote ?? '')
+                .then(() => setCopiedNote(completed.unsavedNote))
+                .catch(() => undefined);
+            }}
+          >
+            {t(copiedNote === completed.unsavedNote ? 'wrapup.copied' : 'wrapup.copyNote')}
+          </Button>
+        </div>
+      ) : null}
       <time dateTime={savedWrapup.recordedAt}>
         {new Date(savedWrapup.recordedAt).toLocaleString(locale)}
       </time>
@@ -2401,7 +2481,7 @@ function AgentWorkspace({
   ) : null;
   const wrapupForm =
     wrapupTarget?.state === 'WRAPUP' && savedWrapup?.interactionId !== wrapupTarget.id ? (
-      <article className="aw-panel" aria-labelledby="wrapup-title">
+      <article ref={wrapupFormRef} className="aw-panel" aria-labelledby="wrapup-title">
         <div>
           <p className="aw-step">{t('wrapup.step')}</p>
           <h2 id="wrapup-title">{t('wrapup.title')}</h2>
@@ -2409,15 +2489,11 @@ function AgentWorkspace({
           {wrapupUnknown || wrapupPending ? (
             <p>{t('wrapup.recoveringInteraction', { interactionId: wrapupTarget.id })}</p>
           ) : null}
-          {choiceReady?.choices.closesAt ? (
+          {wrapupClosesAt !== undefined ? (
             <WrapupCountdown
-              key={`${wrapupTarget.id}:${choiceReady.choices.closesAt}`}
-              closesAt={choiceReady.choices.closesAt}
-              onExpire={() => {
-                // a save already on its way, or one with an unknown outcome, stands
-                if (!draft.read().intent) void submitWrapup(true);
-              }}
-              onOverdue={() => void showAutoClosed()}
+              key={wrapupTarget.id}
+              closesAt={wrapupClosesAt}
+              failed={wrapupUnknown || wrapupError === 'wrapupFailed'}
             />
           ) : null}
         </div>
@@ -2485,7 +2561,9 @@ function AgentWorkspace({
               rows={4}
               id="wrapup-note"
               value={wrapupNote}
-              disabled={wrapupPending || wrapupUnknown || !wrapupV1Supported}
+              disabled={wrapupUnknown || !wrapupV1Supported}
+              // disabling it while it is saved would drop the focus
+              readOnly={wrapupPending}
               aria-describedby="wrapup-note-help"
               onChange={(event) => setWrapupNote(event.target.value)}
             />
@@ -3475,6 +3553,9 @@ function AgentWorkspace({
           {inspectorTabs.map((tab) => (
             <Tab key={tab.id} id={tab.id}>
               {t(`layout.inspector.tabs.${tab.id}`)}
+              {tab.id === 'wrapup' && wrapupClosesAt !== undefined ? (
+                <WrapupTimeBadge closesAt={wrapupClosesAt} />
+              ) : null}
             </Tab>
           ))}
         </TabList>

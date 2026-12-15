@@ -1975,3 +1975,23 @@ nav[data-collapsed='true'] .aw-device-dropped span {
   background: var(--dc-attention-bg-subtle);
   color: var(--dc-attention-fg-strong);
 }
+
+.aw-wrapup-badge {
+  margin-inline-start: var(--dc-space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-unsaved-note {
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-3);
+  padding: var(--dc-space-4);
+  border: 1px solid var(--dc-attention-border);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-attention-bg-subtle);
+  color: var(--dc-attention-fg-strong);
+}
+
+.aw-unsaved-note p {
+  margin: 0;
+}
