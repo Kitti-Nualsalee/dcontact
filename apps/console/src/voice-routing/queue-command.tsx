@@ -230,7 +230,14 @@ export function QueuePanelNotes({
       {kept ? (
         <div className="vr-note" role="status">
           <p>{t('distribution.kept')}</p>
-          <Button onPress={onUseSaved} isDisabled={command.saving}>
+          <Button
+            onPress={() => {
+              onUseSaved();
+              // this button goes away with the note
+              window.requestAnimationFrame(() => command.heading.current?.focus());
+            }}
+            isDisabled={command.saving}
+          >
             {t('distribution.useSaved')}
           </Button>
         </div>
@@ -255,6 +262,8 @@ export function QueuePanelSave({
   onSave,
   saveLabel,
   savedLabel,
+  hint,
+  errors = 'distribution.errors',
 }: {
   command: QueueCommand;
   reason: string;
@@ -264,9 +273,12 @@ export function QueuePanelSave({
   onSave(): void;
   saveLabel: string;
   savedLabel: string;
+  hint?: string;
+  /** where the messages of this tab are; what it does not have is read from the Distribution tab */
+  errors?: string;
 }) {
   const { t: translate } = useTranslation('voiceRouting');
-  const t = translate as (key: string, options?: Record<string, unknown>) => string;
+  const t = translate as unknown as (keys: string | string[]) => string;
   const { access, saving, unknown, error, saved, stale, locked, loadFailed } = command;
   return (
     <>
@@ -281,6 +293,7 @@ export function QueuePanelSave({
               ? { isInvalid: true, errorMessage: t('distribution.problems.reason') }
               : {})}
           />
+          {hint ? <p className="vr-hint">{hint}</p> : null}
           <Button variant="primary" onPress={onSave} isDisabled={locked || !dirty || stale}>
             {saveLabel}
           </Button>
@@ -307,9 +320,12 @@ export function QueuePanelSave({
               <p>
                 {unknown
                   ? t('distribution.unknown')
-                  : t(`distribution.errors.${error}`, {
-                      defaultValue: t(`errors.${error}`, { defaultValue: t('errors.FAILED') }),
-                    })}
+                  : t([
+                      `${errors}.${error}`,
+                      `distribution.errors.${error}`,
+                      `errors.${error}`,
+                      'errors.FAILED',
+                    ])}
               </p>
               {unknown ? (
                 <Button onPress={() => command.check(unknown)}>{t('distribution.check')}</Button>

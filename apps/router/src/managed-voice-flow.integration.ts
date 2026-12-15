@@ -635,3 +635,33 @@ test('switching flows off clears the keys of a number the caller was entering', 
   assert.equal(state.wait, null);
   assert.deepEqual(state.vars, {});
 });
+
+test('AM2.3 the hours of the queue count only when no flow takes the call', async (t) => {
+  const closeEntryQueue = async (f: Awaited<ReturnType<typeof fixture>>) => {
+    const id = randomUUID();
+    await f.owner.businessHours.create({
+      data: {
+        id,
+        tenantId: f.tenantId,
+        name: id,
+        timezone: 'Asia/Bangkok',
+        weekly: [],
+        status: 'ACTIVE',
+      },
+    });
+    await f.owner.$executeRaw`UPDATE voice_managed_queue_policies SET business_hours_id=${id}::uuid
+      WHERE tenant_id=${f.tenantId}::uuid AND queue_id=${f.entryQueueId}::uuid`;
+  };
+  const bound = await fixture(t);
+  await closeEntryQueue(bound);
+  await bound.created();
+  assert.equal((await bound.state()).managed.phase, 'FLOW');
+  const broken = await fixture(t);
+  await closeEntryQueue(broken);
+  await broken.owner.$executeRaw`UPDATE flow_versions SET compiled='{"family":"VOICE"}'::jsonb
+    WHERE tenant_id=${broken.tenantId}::uuid`;
+  await broken.created();
+  const ended = await broken.state();
+  assert.equal(ended.interaction.state, 'ABANDONED');
+  assert.equal(ended.managed.reason, 'QUEUE_CLOSED');
+});

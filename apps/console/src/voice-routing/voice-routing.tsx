@@ -78,17 +78,22 @@ function CatalogSession({
     managedQueue ?? '',
   );
   const binding = afterWork.data?.queues.find((entry) => entry.queueId === managedQueue);
+  // a tab that offered to retry stays while it loads, or the page would jump to the first tab
+  const retriedAfterWork = useRef(false);
   const showAfterWork =
     !!binding ||
+    (afterWork.status === 'loading' && retriedAfterWork.current) ||
     (afterWork.status === 'failed' && dispositionsError(afterWork.error).key !== 'UNAVAILABLE');
   // AM2.3: the schedules the queue may follow; an API without queue hours or business hours has no such tab
   const [schedules, reloadSchedules] = useLoad(
     async () => (managedQueue ? await api.businessHours?.list() : undefined),
     managedQueue ?? '',
   );
+  const retriedSchedules = useRef(false);
   const showHours =
     !!detail?.hours &&
     (!!schedules.data ||
+      (schedules.status === 'loading' && retriedSchedules.current) ||
       (schedules.status === 'failed' && businessHoursError(schedules.error).key !== 'UNAVAILABLE'));
   const [name, setName] = useState(''),
     [teamId, setTeamId] = useState(''),
@@ -384,6 +389,8 @@ function CatalogSession({
                       queue={detail}
                       hours={detail.hours}
                       list={schedules.data}
+                      listStatus={schedules.status}
+                      focusOnMount={retriedSchedules.current}
                       reloadSchedules={reloadSchedules}
                       onSaved={(queue, from) => {
                         setDetail(queue);
@@ -395,7 +402,15 @@ function CatalogSession({
                   ) : (
                     <div className="vr-error" role="alert">
                       <p>{t('hours.loadFailed')}</p>
-                      <Button onPress={reloadSchedules}>{t('retry')}</Button>
+                      <Button
+                        onPress={() => {
+                          retriedSchedules.current = true;
+                          reloadSchedules();
+                        }}
+                        isPending={schedules.status === 'loading'}
+                      >
+                        {t('retry')}
+                      </Button>
                     </div>
                   )}
                 </TabPanel>
@@ -415,7 +430,15 @@ function CatalogSession({
                   ) : (
                     <div className="vr-error" role="alert">
                       <p>{t('afterWork.loadFailed')}</p>
-                      <Button onPress={reloadAfterWork}>{t('retry')}</Button>
+                      <Button
+                        onPress={() => {
+                          retriedAfterWork.current = true;
+                          reloadAfterWork();
+                        }}
+                        isPending={afterWork.status === 'loading'}
+                      >
+                        {t('retry')}
+                      </Button>
                     </div>
                   )}
                 </TabPanel>

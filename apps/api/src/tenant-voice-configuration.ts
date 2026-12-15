@@ -220,6 +220,10 @@ export async function mutateConfiguration(
         { id: string }[]
       >`SELECT id FROM teams WHERE tenant_id=${identity.tenantId}::uuid ORDER BY id`;
       referenceTeams.push(...closureTeamRefs.map((row) => row.id));
+      // before the closure, which locks the tenant: saving a schedule holds it and then refers to the tenant
+      const scheduleHeld =
+        !command.hours?.businessHoursId ||
+        (await holdActiveSchedule(tx, identity.tenantId, command.hours.businessHoursId));
       await lockTeamReferences(tx, identity.tenantId, referenceTeams);
       const fence = await tx.$queryRaw<
         { ok: boolean }[]
@@ -306,12 +310,11 @@ export async function mutateConfiguration(
           await configurationResource(tx, identity, 'queue', overflowQueueId, true);
       }
       if (command.hours) {
-        const { businessHoursId, closedQueueId } = command.hours;
+        const { closedQueueId } = command.hours;
         if (closedQueueId === id) voiceFail('VALIDATION_FAILED', 400, { field: 'closedQueueId' });
         if (closedQueueId) await configurationResource(tx, identity, 'queue', closedQueueId, true);
         // a schedule of another tenant, one that was deleted, or a draft
-        if (businessHoursId && !(await holdActiveSchedule(tx, identity.tenantId, businessHoursId)))
-          voiceFail('VALIDATION_FAILED', 400, { field: 'businessHoursId' });
+        if (!scheduleHeld) voiceFail('VALIDATION_FAILED', 400, { field: 'businessHoursId' });
       }
       if (kind === 'requirements' && current.isActive && !command.items.length)
         voiceFail('VALIDATION_FAILED', 400, { field: 'requiredSkills' });

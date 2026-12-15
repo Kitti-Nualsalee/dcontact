@@ -320,8 +320,12 @@ function ScheduleList({
                     </Cell>
                     <Cell>
                       {schedule.usedBy.length ? (
-                        <span className="bh-wrap">
-                          {schedule.usedBy.map((user) => userName(user, tx)).join(', ')}
+                        <span className="bh-stack">
+                          {schedule.usedBy.map((user) => (
+                            <span key={user.id} className="bh-wrap">
+                              {userName(user, tx)}
+                            </span>
+                          ))}
                         </span>
                       ) : (
                         <span className="bh-muted">{t('schedules.notUsed')}</span>

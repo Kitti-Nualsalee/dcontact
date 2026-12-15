@@ -43,6 +43,7 @@ async function harness(
     noBackup?: boolean;
     /** someone else saved the queue first */
     taken?: boolean;
+    takenHours?: typeof always;
   } = {},
 ) {
   const writes: Record<string, unknown>[] = [];
@@ -87,6 +88,7 @@ async function harness(
       if (options.taken && body.expectedRevision === 3) {
         queue.configRevision = 9;
         queue.distribution = { ...distribution, priority: 2 };
+        if (options.takenHours) queue.hours = options.takenHours;
         return route.fulfill({ status: 409, json: { code: 'REVISION_CONFLICT' } });
       }
       if (options.busy) return route.fulfill({ status: 409, json: { code: 'CONFIG_BUSY' } });
@@ -958,7 +960,11 @@ test('AM2.2 a Supervisor reads the values; a deployment without dispositions has
 
 const officeId = '44444444-4444-4444-8444-444444444444';
 
-async function businessHours(page: Page, options: { off?: boolean; weekly?: unknown[] } = {}) {
+async function businessHours(
+  page: Page,
+  options: { off?: boolean; weekly?: unknown[]; fail?: boolean; officeStatus?: string } = {},
+) {
+  let reads = 0;
   const schedule = (id: string, name: string, status: string) => ({
     id,
     name,
@@ -971,8 +977,10 @@ async function businessHours(page: Page, options: { off?: boolean; weekly?: unkn
     open: false,
     changesAt: null,
   });
-  await page.route('**/api/v1/business-hours**', (route) =>
-    options.off
+  await page.route('**/api/v1/business-hours**', (route) => {
+    reads += 1;
+    if (options.fail) return route.fulfill({ status: 500, json: {} });
+    return options.off
       ? route.fulfill({ status: 404, json: { message: 'Not Found' } })
       : route.fulfill({
           json: {
@@ -980,13 +988,14 @@ async function businessHours(page: Page, options: { off?: boolean; weekly?: unkn
             defaultTimezone: 'Asia/Bangkok',
             limits: { schedules: 50, closureSets: 50, closuresPerSet: 100, windowsPerSchedule: 50 },
             schedules: [
-              schedule(officeId, 'Office', 'ACTIVE'),
+              schedule(officeId, 'Office', options.officeStatus ?? 'ACTIVE'),
               schedule('55555555-5555-4555-8555-555555555555', 'Unfinished', 'DRAFT'),
             ],
             closureSets: [],
           },
-        }),
-  );
+        });
+  });
+  return { reads: () => reads };
 }
 
 async function openHours(page: Page) {
@@ -1008,12 +1017,12 @@ test('AM2.3 an Admin puts a queue on a schedule and sends closed calls to anothe
   await expect(page.getByRole('option', { name: 'Unfinished' })).toHaveCount(0);
   await page.getByRole('option', { name: 'Office', exact: true }).click();
   await expect(panel.getByText(/09:00–18:00/)).toBeVisible();
-  await select(page, 'What happens to the call', 'Send to another queue');
+  await select(page, 'Calls outside the hours', 'Send to another queue');
   await save.click();
   await expect(panel.getByText('Enter a reason of 1–500 characters')).toBeVisible();
-  await expect(panel.getByRole('button', { name: /Queue for closed hours$/ })).toBeFocused();
+  await expect(panel.getByRole('button', { name: /Send to queue$/ })).toBeFocused();
   expect(data.writes).toEqual([]);
-  await select(page, 'Queue for closed hours', 'Backup queue');
+  await select(page, 'Send to queue', 'Backup queue');
   await panel.getByLabel('Reason (1–500 characters)').fill('Night shift');
   await save.click();
   await expect(page.getByText('Queue hours saved.', { exact: false })).toBeFocused();
@@ -1055,4 +1064,56 @@ test('AM2.3 a deployment without business hours has no hours tab', async ({ page
   await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
   await expect(page.getByRole('tab', { name: 'Distribution', exact: true })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Hours', exact: true })).toHaveCount(0);
+});
+
+test('AM2.3 schedules are loaded again on request, and a failure says so', async ({ page }) => {
+  await harness(page, { ready: true });
+  const options = { fail: true, officeStatus: 'ACTIVE' };
+  await businessHours(page, options);
+  await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
+  await page.getByRole('tab', { name: 'Hours', exact: true }).click();
+  options.fail = false;
+  await page.getByRole('tabpanel').getByRole('button', { name: 'Retry', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Queue hours', exact: true });
+  await expect(panel.getByRole('heading', { name: 'Queue hours' })).toBeFocused();
+  await select(page, 'Takes calls', 'Office');
+  const reload = panel.getByRole('button', { name: 'Reload schedules' });
+  options.fail = true;
+  await reload.click();
+  await expect(panel.getByRole('alert')).toContainText('could not be loaded');
+  // switched off meanwhile: it stays visible, and cannot be saved
+  options.fail = false;
+  options.officeStatus = 'DRAFT';
+  await reload.click();
+  await expect(panel.getByText('The latest schedules are loaded')).toBeVisible();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(panel.getByText(/no longer active/)).toBeVisible();
+  await panel.getByLabel('Reason (1–500 characters)').fill('Office hours');
+  await panel.getByRole('button', { name: 'Save queue hours', exact: true }).click();
+  await expect(panel.getByRole('button', { name: /Takes calls$/ })).toBeFocused();
+});
+
+test('AM2.3 a schedule that is not in the list is never shown as open at any time', async ({
+  page,
+}) => {
+  const newId = '66666666-6666-4666-8666-666666666666';
+  await harness(page, {
+    ready: true,
+    taken: true,
+    takenHours: { businessHoursId: newId, closedAction: 'HANGUP', closedQueueId: null },
+  });
+  const schedules = await businessHours(page);
+  const panel = await openHours(page);
+  await select(page, 'Takes calls', 'Office');
+  await panel.getByLabel('Reason (1–500 characters)').fill('Office hours');
+  await panel.getByRole('button', { name: 'Save queue hours', exact: true }).click();
+  const before = schedules.reads();
+  await panel.getByRole('button', { name: 'Load the latest values' }).click();
+  await panel.getByRole('button', { name: 'Use the latest values' }).click();
+  await expect(panel.getByRole('heading', { name: 'Queue hours' })).toBeFocused();
+  await expect(panel.getByRole('button', { name: /Takes calls$/ })).toContainText(
+    'Schedule not in the list',
+  );
+  await expect(panel.getByText(/Reload the schedules to see its hours/)).toBeVisible();
+  expect(schedules.reads()).toBeGreaterThan(before);
 });

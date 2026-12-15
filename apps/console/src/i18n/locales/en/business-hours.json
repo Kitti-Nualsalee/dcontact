@@ -1,6 +1,6 @@
 {
   "title": "Business hours",
-  "intro": "Set when you take work and when you are closed. Flows read an active schedule to choose the in-hours or out-of-hours path.",
+  "intro": "Set when you take work and when you are closed. Flows and voice queues read an active schedule to tell in hours from out of hours.",
   "loading": "Loading business hours",
   "readOnly": "This account can view only. Only an administrator can make changes.",
   "retry": "Try again",
@@ -45,7 +45,7 @@
     "limit": "You have all {{limit}} schedules. Delete one you do not use before adding another.",
     "list": "Schedules",
     "empty": "No schedules yet",
-    "emptyAction": "Add the first one so that flows can tell in hours from out of hours.",
+    "emptyAction": "Add the first one so that flows and queues can tell in hours from out of hours.",
     "emptyReadOnly": "An administrator adds schedules.",
     "name": "Name",
     "hours": "Open hours",
@@ -64,7 +64,7 @@
     "never": "No open hours",
     "noClosures": "No closures",
     "notUsed": "Not used yet",
-    "queueUser": "Queue {{name}}",
+    "queueUser": "{{name}} (queue)",
     "editItem": "Edit {{name}}",
     "viewItem": "View {{name}}",
     "deleteItem": "Delete {{name}}",
@@ -81,7 +81,7 @@
     "closureSetNone": "No closures",
     "closureSetHint": "The closures in this set close the schedule even inside its open hours",
     "active": "Active",
-    "activeHint": "A flow can be published only against an active schedule",
+    "activeHint": "Flows and queues can use an active schedule only",
     "activeLocked": "This schedule cannot be switched off because a published flow or a queue uses it.",
     "weekly": "Weekly hours",
     "weeklyHint": "Closing at 00:00 means midnight. A closing time that is not after the opening time runs overnight into the next day.",
@@ -109,7 +109,8 @@
       "timeRequired": "Enter both the opening and the closing time",
       "sameTime": "The opening and closing times must differ. For the whole day, enter 00:00 to 00:00",
       "overlap": "This window overlaps the one before it on the same day"
-    }
+    },
+    "flowUser": "{{name}} (flow)"
   },
   "closures": {
     "hint": "A closure set is a list of holidays or closed periods. Several schedules can share one set.",

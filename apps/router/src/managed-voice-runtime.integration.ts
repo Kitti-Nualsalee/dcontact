@@ -1019,4 +1019,13 @@ test('AM2.3 a call waits on when its queue closes; hours that cannot be read kee
   await schedule(draft, draft.queueId, { status: 'DRAFT' });
   await handleAndFlush(draft.runtime, draft.event);
   assert.equal((await waitOf(draft, draft.event.callUuid)).state, 'ASSIGNED');
+  const unknownZone = await fixture(0, 1);
+  testContext.after(unknownZone.close);
+  const broken = await schedule(unknownZone, unknownZone.queueId);
+  await unknownZone.owner.businessHours.update({
+    where: { id: broken },
+    data: { timezone: 'Nowhere/Nothing' },
+  });
+  await handleAndFlush(unknownZone.runtime, unknownZone.event);
+  assert.equal((await waitOf(unknownZone, unknownZone.event.callUuid)).state, 'ASSIGNED');
 });

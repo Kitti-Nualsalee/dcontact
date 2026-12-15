@@ -98,20 +98,25 @@ const closureView = (row: ClosureRow): BusinessClosureView => ({
 
 const weeklyOf = (value: unknown) => (Array.isArray(value) ? value : []) as WeeklyWindow[];
 
-async function role(tx: Tx, actor: FlowActor): Promise<'ADMIN' | 'SUPERVISOR'> {
+async function reader(tx: Tx, actor: FlowActor) {
   const user = await tx.user.findFirst({
     where: { id: actor.userId, tenantId: actor.tenantId, isActive: true },
-    select: { role: true },
+    select: { role: true, teamId: true },
   });
   if (user?.role !== 'ADMIN' && user?.role !== 'SUPERVISOR') throw new FlowError('FORBIDDEN');
-  return user.role;
+  return { role: user.role, teamId: user.teamId };
 }
 
 async function admin(tx: Tx, actor: FlowActor): Promise<void> {
-  if ((await role(tx, actor)) !== 'ADMIN') throw new FlowError('FORBIDDEN');
+  if ((await reader(tx, actor)).role !== 'ADMIN') throw new FlowError('FORBIDDEN');
 }
 
-async function usage(tx: Tx, tenantId: string): Promise<Map<string, ScheduleUser[]>> {
+/** `teamId` leaves out the queues of other teams, which a Supervisor does not see in the voice catalog either. */
+async function usage(
+  tx: Tx,
+  tenantId: string,
+  teamId?: string | null,
+): Promise<Map<string, ScheduleUser[]>> {
   const rows = await tx.$queryRaw<(ScheduleUser & { schedule_id: string })[]>(Prisma.sql`
     SELECT ref.value AS schedule_id, f.id, f.name, 'FLOW' AS kind
     FROM flows f
@@ -123,6 +128,7 @@ async function usage(tx: Tx, tenantId: string): Promise<Map<string, ScheduleUser
     FROM voice_managed_queue_policies p
     JOIN queues q ON q.tenant_id = p.tenant_id AND q.id = p.queue_id
     WHERE p.tenant_id = ${tenantId}::uuid AND p.business_hours_id IS NOT NULL
+      AND (${teamId === undefined} OR q.team_id = ${teamId ?? null}::uuid)
     ORDER BY kind, name, id`);
   const used = new Map<string, ScheduleUser[]>();
   for (const row of rows)
@@ -312,8 +318,8 @@ export class BusinessHoursSettings {
     const { current, used, rows, sets, settings } = await this.tenant(
       actor.tenantId,
       async (tx) => {
-        const current = await role(tx, actor);
-        const used = await usage(tx, actor.tenantId);
+        const { role: current, teamId } = await reader(tx, actor);
+        const used = await usage(tx, actor.tenantId, current === 'SUPERVISOR' ? teamId : undefined);
         const [rows, sets, settings] = await Promise.all([
           tx.businessHours.findMany({
             where: { tenantId: actor.tenantId },

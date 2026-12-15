@@ -14,6 +14,8 @@ import {
 } from './queue-command.js';
 
 const ALWAYS = '__always__';
+/** a longer name may be cut off in the closed select, so it is also written out */
+const LONG_NAME = 32;
 
 /** What the server stores: without a schedule, or without another queue, the rest has no meaning. */
 const valueOf = (draft: QueueHours): QueueHours => {
@@ -33,9 +35,19 @@ const same = (left: QueueHours, right: QueueHours) =>
 export function HoursPanel({
   hours,
   list,
+  listStatus,
   reloadSchedules,
+  focusOnMount,
   ...panel
-}: QueuePanelProps & { hours: QueueHours; list: BusinessHoursList; reloadSchedules(): void }) {
+}: QueuePanelProps & {
+  hours: QueueHours;
+  list: BusinessHoursList;
+  /** of the last read of `list`; after a failed one `list` is from before it */
+  listStatus: 'loading' | 'ready' | 'failed';
+  reloadSchedules(): void;
+  /** the button that loaded the tab is gone */
+  focusOnMount: boolean;
+}) {
   const { t } = useTranslation('voiceRouting');
   const { tx, locale } = useText();
   const headingId = useId();
@@ -47,6 +59,11 @@ export function HoursPanel({
   const command = useQueueCommand({
     ...panel,
     panel: 'hours',
+    onRead(result) {
+      // the other Admin may have chosen a schedule that did not exist when the list was read
+      reloadSchedules();
+      panel.onRead(result);
+    },
     onSaved(result, from) {
       setReason('');
       setAttempted(false);
@@ -56,6 +73,13 @@ export function HoursPanel({
     },
   });
   const { queues, saving, locked, readOnly } = command;
+
+  useEffect(() => {
+    if (focusOnMount) command.heading.current?.focus();
+    // once, when the tab appears
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const [reloaded, setReloaded] = useState(false);
 
   // values saved elsewhere replace an untouched form; what the Admin typed stays, with a note that says so
   const base = useRef(hours);
@@ -75,13 +99,17 @@ export function HoursPanel({
     setDraft((current) => ({ ...current, ...next }));
     command.touched();
   };
+  const schedule = list.schedules.find((item) => item.id === draft.businessHoursId);
+  const unlisted = !!draft.businessHoursId && !schedule;
+  // switched off after the list was read: the server takes an active schedule only
+  const inactive = !!schedule && schedule.status !== 'ACTIVE';
   const dirty = !same(valueOf(draft), hours);
   const moves = !!draft.businessHoursId && draft.closedAction === 'OVERFLOW_QUEUE';
   const queueMissing = moves && !draft.closedQueueId;
 
   function save() {
     setAttempted(true);
-    if (queueMissing || !reasonIsValid(reason)) {
+    if (inactive || queueMissing || !reasonIsValid(reason)) {
       window.requestAnimationFrame(() =>
         form.current
           ?.querySelector<HTMLElement>('[data-invalid] input, [data-invalid] button')
@@ -92,11 +120,17 @@ export function HoursPanel({
     command.save(reason, { hours: valueOf(draft) });
   }
 
-  const schedule = list.schedules.find((item) => item.id === draft.businessHoursId);
-  // a queue may follow an active schedule only; the one it follows now is always shown
-  const choices = list.schedules.filter(
-    (item) => item.status === 'ACTIVE' || item.id === hours.businessHoursId,
-  );
+  // a queue may follow an active schedule only; the chosen one is always shown, whatever became of it
+  const choices = list.schedules
+    .filter((item) => item.status === 'ACTIVE' || item.id === draft.businessHoursId)
+    .map((item) => ({
+      id: item.id,
+      label:
+        item.status === 'ACTIVE'
+          ? item.name
+          : t('distribution.backupInactive', { name: item.name }),
+    }));
+  if (unlisted) choices.push({ id: draft.businessHoursId!, label: t('hours.schedule.unlisted') });
   const lines = schedule ? weeklyLines(weeklySummary(schedule.weekly), tx) : [];
   const current = schedule ? nowText(schedule, new Date(), tx, locale) : undefined;
   const closures = list.closureSets.find((set) => set.id === schedule?.closureSetId);
@@ -116,7 +150,7 @@ export function HoursPanel({
   const loadedKey = queues ? 'loaded' : 'loading';
 
   const reading = (label: string, value: string) => (
-    <dl className="vr-reading">
+    <dl className="vr-reading vr-readings">
       <dt>{label}</dt>
       <dd>{value}</dd>
     </dl>
@@ -145,7 +179,11 @@ export function HoursPanel({
       <fieldset className="vr-group">
         <legend>{t('hours.openGroup')}</legend>
         {readOnly ? (
-          reading(t('hours.schedule.label'), schedule?.name ?? t('hours.schedule.always'))
+          reading(
+            t('hours.schedule.label'),
+            schedule?.name ??
+              t(draft.businessHoursId ? 'hours.schedule.unlisted' : 'hours.schedule.always'),
+          )
         ) : (
           <Select
             label={t('hours.schedule.label')}
@@ -155,26 +193,52 @@ export function HoursPanel({
               change({ businessHoursId: key === null || key === ALWAYS ? null : String(key) })
             }
             isDisabled={locked}
-            options={[
-              { id: ALWAYS, label: t('hours.schedule.always') },
-              ...choices.map((item) => ({ id: item.id, label: item.name })),
-            ]}
+            options={[{ id: ALWAYS, label: t('hours.schedule.always') }, ...choices]}
+            {...(attempted && inactive
+              ? { isInvalid: true, errorMessage: t('hours.schedule.inactive') }
+              : {})}
           />
         )}
+        {unlisted ? <p className="vr-warning">{t('hours.schedule.unlistedHint')}</p> : null}
+        {inactive ? <p className="vr-warning">{t('hours.schedule.inactive')}</p> : null}
         {schedule && current ? (
           <>
+            {!readOnly && schedule.name.length > LONG_NAME
+              ? reading(t('hours.schedule.fullName'), schedule.name)
+              : null}
             {reading(t('hours.now'), `${current.state} · ${current.detail}`)}
             {lines.length
-              ? reading(t('hours.week'), `${lines.join(' · ')} (${schedule.timezone})`)
+              ? reading(t('hours.week'), `${lines.join('\n')}\n${schedule.timezone}`)
               : null}
             {reading(t('hours.closures'), closures?.name ?? t('hours.noClosures'))}
             {lines.length ? null : <p className="vr-warning">{t('hours.neverOpen')}</p>}
           </>
         ) : null}
         {readOnly ? null : (
-          <Button variant="ghost" onPress={reloadSchedules} isDisabled={saving}>
-            {t('hours.reload')}
-          </Button>
+          <div className="vr-reload">
+            <Button
+              onPress={() => {
+                setReloaded(true);
+                reloadSchedules();
+              }}
+              isDisabled={saving}
+              isPending={listStatus === 'loading'}
+            >
+              {t('hours.reload')}
+            </Button>
+            <p role="status" className="vr-hint">
+              {listStatus === 'loading'
+                ? t('loading')
+                : reloaded && listStatus === 'ready'
+                  ? t('hours.reloaded')
+                  : ''}
+            </p>
+            {listStatus === 'failed' ? (
+              <p role="alert" className="vr-error">
+                {t('hours.loadFailed')}
+              </p>
+            ) : null}
+          </div>
         )}
       </fieldset>
 
@@ -223,6 +287,9 @@ export function HoursPanel({
                 : {})}
             />
           )}
+          {moves && !readOnly && target && target.name.length > LONG_NAME
+            ? reading(t('hours.closedQueue.fullName'), target.name)
+            : null}
           {moves && target && !target.isActive ? (
             <p className="vr-warning">{t('hours.closedQueue.inactive')}</p>
           ) : moves && target?.hours?.businessHoursId === draft.businessHoursId ? (
@@ -240,6 +307,8 @@ export function HoursPanel({
         onSave={save}
         saveLabel={t('hours.save')}
         savedLabel={t('hours.saved')}
+        hint={t('hours.busy')}
+        errors="hours.errors"
       />
     </section>
   );

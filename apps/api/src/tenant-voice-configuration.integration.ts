@@ -482,6 +482,22 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
         JSON.stringify(wrong),
       );
     assert.equal((await patch(hours, 1, 'supervisor')).status, 403);
+    const elsewhere = randomUUID();
+    await owner.tenant.create({
+      data: { id: elsewhere, name: 'Other', slug: elsewhere, sipDomain: `${elsewhere}.test` },
+    });
+    const foreign = await schedule('ACTIVE', elsewhere);
+    assert.equal(
+      await codeOf(await patch({ ...hours, businessHoursId: foreign.id })),
+      'VALIDATION_FAILED',
+    );
+    const legacy = await owner.queue.create({
+      data: { tenantId, name: randomUUID(), teamId, channels: ['VOICE'] },
+    });
+    assert.equal(
+      await codeOf(await patch({ ...hours, closedQueueId: legacy.id })),
+      'VOICE_CONFIG_V1_REQUIRED',
+    );
     assert.deepEqual((await read()).hours, always);
     const saved = await patch(hours);
     assert.equal(saved.status, 200, await saved.clone().text());
@@ -496,6 +512,21 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
     const actor = { tenantId, userId: admin };
     const listed = (await settings.list(actor)).schedules.find((row) => row.id === office.id)!;
     assert.deepEqual(listed.usedBy, [{ id: own.id, name: (await read()).name, kind: 'QUEUE' }]);
+    // a Supervisor does not see the queues of another team
+    await owner.user.update({ where: { id: supervisor }, data: { teamId: otherTeam } });
+    const seen = await settings.list({ tenantId, userId: supervisor });
+    assert.deepEqual(seen.schedules.find((row) => row.id === office.id)!.usedBy, []);
+    await owner.user.update({ where: { id: supervisor }, data: { teamId } });
+    // an Admin who is saving the schedule makes the queue wait or report busy, never a deadlock
+    let finished: Promise<{ status: number }> | undefined;
+    await owner.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM business_hours WHERE id=${office.id}::uuid FOR NO KEY UPDATE`;
+      finished = patch(hours, 3);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR KEY SHARE`;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    assert.equal((await finished!).status, 409);
     await assert.rejects(settings.remove(actor, office.id, {}), { code: 'IN_USE' });
     await assert.rejects(
       settings.save(actor, office.id, {

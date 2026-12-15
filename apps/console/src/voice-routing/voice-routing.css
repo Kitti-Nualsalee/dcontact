@@ -144,3 +144,10 @@
   overflow-wrap: anywhere;
   white-space: pre-line;
 }
+
+.vr-reload {
+  grid-column: 1 / -1;
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-2);
+}
