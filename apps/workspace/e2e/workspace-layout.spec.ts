@@ -318,6 +318,16 @@ test('during a call → the work is in the list and call bar, call time ticks, e
   await evidence(page, 'workspace-th-call');
 });
 
+test('a call from a voice flow shows what the caller entered', async ({ page }) => {
+  const flowData = [{ key: 'memberNo', label: 'Member number', value: '5678' }];
+  await open(page, call({ flowData }), 'BUSY');
+  const gathered = current(page).getByRole('region', { name: th('workspace:chat.flow.title') });
+  await expect(gathered).toContainText('Member number');
+  await expect(gathered).toContainText('5678');
+  await expectNoSeriousAxe(page);
+  await evidence(page, 'workspace-th-call-flow');
+});
+
 test('WRAPUP → the work panel opens the summary tab itself, and can switch to view events', async ({
   page,
 }) => {

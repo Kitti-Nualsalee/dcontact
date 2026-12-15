@@ -27,6 +27,7 @@ import {
 import type { DispositionChoices, WrapupIntentV1, WrapupResultV1 } from '../agent-api.js';
 import { DispositionPicker, DispositionPlaceholder } from '../wrapup-dispositions.js';
 import { effectiveChoice, savedDispositionName } from '../wrapup-choice.js';
+import { FlowData } from '../flow-data.js';
 import { PaneIcon } from '../workspace-pane.js';
 import type { WebchatApi, WebchatChannel, WebchatChat, WebchatMessage } from './webchat-api.js';
 import {
@@ -577,22 +578,9 @@ export function WebchatRoomView({
     void store.send(chat.interactionId);
   }
 
-  const flowData = chat.flowData ?? [];
   const conversation = (
     <div className="aw-chat-conversation">
-      {flowData.length ? (
-        <section className="aw-chat-flow" aria-label={t('chat.flow.title')}>
-          <strong>{t('chat.flow.title')}</strong>
-          <dl>
-            {flowData.map((item) => (
-              <div key={item.key}>
-                <dt>{item.label}</dt>
-                <dd>{String(item.value)}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      ) : null}
+      <FlowData items={chat.flowData} />
       {room.historyFailed ? (
         <div className="aw-chat-banner" data-tone="critical" role="alert">
           <span>{t('chat.historyFailed')}</span>

@@ -34,6 +34,7 @@ import { agentSeesCustomer } from './customer-visibility.js';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 import { EmbedOriginService } from './embed-origins.js';
 import { voiceDeviceReady } from './voice-device-store.js';
+import { flowDataOf } from './webchat-service.js';
 import { saveAgentWrapup, readAgentWrapup, readAgentWrapupCommand } from './agent-wrapup-v1.js';
 import {
   readAgentHistory,
@@ -309,6 +310,7 @@ export class AgentWorkspaceController {
         });
 
         if (interaction) dialed = dialedContact(interaction.metadata, interaction.contactId);
+        const flowData = flowDataOf(interaction?.metadata);
         return {
           capabilities: {
             voiceWrapupV1: 1,
@@ -356,6 +358,8 @@ export class AgentWorkspaceController {
                 offerExpiresAt: interaction.offerExpiresAt?.toISOString() ?? null,
                 answeredAt: interaction.answeredAt?.toISOString() ?? null,
                 endedAt: interaction.endedAt?.toISOString() ?? null,
+                // #1248 what the voice flow gathered before the call reached the Agent
+                ...(flowData.length ? { flowData } : {}),
               }
             : null,
         };
