@@ -417,17 +417,39 @@ test('forecast: history is counted in weeks, so a centre closed at weekends is n
     Array.from({ length: count }, (_, i) =>
       new Date(Date.parse(`${from}T00:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10),
     ).filter((day) => ![0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay()));
+  const weeks = (days: string[], offered = 100, others: [string, number][] = []) =>
+    weeksOfHistory(new Map([...days.map((day): [string, number] => [day, offered]), ...others]));
   // Monday 2026-11-02 to Friday 2026-12-11: six working weeks, 30 days
   const six = weekdays('2026-11-02', 40);
   assert.equal(six.length, 30);
-  assert.equal(weeksOfHistory(six), 6);
-  assert.equal(weeksOfHistory(weekdays('2026-11-02', 33)), 5);
+  assert.equal(weeks(six), 6);
+  assert.equal(weeks(weekdays('2026-11-02', 33)), 5);
   // one more Monday, a one-off Saturday or a holiday changes nothing
-  assert.equal(weeksOfHistory([...six, '2026-12-14']), 6);
-  assert.equal(weeksOfHistory([...six, '2026-11-07']), 6);
-  assert.equal(weeksOfHistory(six.filter((day) => day !== '2026-12-10')), 6);
-  assert.equal(weeksOfHistory(['2026-11-02', '2026-12-14']), 2);
+  assert.equal(weeks([...six, '2026-12-14']), 6);
+  assert.equal(weeks([...six, '2026-11-07']), 6);
+  assert.equal(weeks(six.filter((day) => day !== '2026-12-10')), 6);
+  // a few stray calls on three Sundays do not make Sunday a working day
+  const sundays = ['2026-11-22', '2026-12-06', '2026-12-13'];
+  assert.equal(
+    weeks(
+      six,
+      100,
+      sundays.map((day) => [day, 5]),
+    ),
+    6,
+  );
   // Saturdays opened three weeks ago: their forecast has three samples, so the history is short
-  assert.equal(weeksOfHistory([...six, '2026-11-28', '2026-12-05', '2026-12-12']), 3);
-  assert.equal(weeksOfHistory([]), 0);
+  const saturdays = ['2026-11-28', '2026-12-05', '2026-12-12'];
+  assert.equal(
+    weeks(
+      six,
+      100,
+      saturdays.map((day) => [day, 40]),
+    ),
+    3,
+  );
+  assert.equal(weeks(['2026-11-02', '2026-12-14']), 2);
+  // days measured without any work are still days of history
+  assert.equal(weeks(six, 0), 6);
+  assert.equal(weeks([]), 0);
 });
