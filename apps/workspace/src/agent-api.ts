@@ -5,6 +5,7 @@ import { createPreviewApi, type PreviewApi } from './preview/preview-api.js';
 import { createWorkCustomerApi, type WorkCustomerApi } from './work-customer-api.js';
 import { createWebchatApi, type WebchatApi } from './webchat/webchat-api.js';
 import { createVoiceDeviceApi, type VoiceDeviceApi } from './devices/device-api.js';
+import type { FlowDataItem } from './flow-data.js';
 import type { SipCredentialLease } from './dphone/dphone.js';
 
 export interface AgentWorkspaceSnapshot {
@@ -48,6 +49,8 @@ export interface AgentWorkspaceSnapshot {
     offerExpiresAt: string | null;
     answeredAt: string | null;
     endedAt: string | null;
+    /** #1248 what the voice flow gathered before the call reached the Agent */
+    flowData?: FlowDataItem[];
   } | null;
 }
 

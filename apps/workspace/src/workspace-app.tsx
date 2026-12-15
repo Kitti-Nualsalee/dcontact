@@ -30,6 +30,7 @@ import {
   type LinkedCustomer,
 } from './work-customer-panel.js';
 import { CasePanel, useCaseDrafts } from './case-panel.js';
+import { FlowData } from './flow-data.js';
 import type { AgentCallback } from './callbacks/callback-api.js';
 import { CallbackList, useCallbackWhen } from './callbacks/callback-list.js';
 import { CallbackSchedulePanel } from './callbacks/callback-schedule-panel.js';
@@ -3249,6 +3250,7 @@ function AgentWorkspace({
           ) : null}
         </div>
       ) : null}
+      <FlowData items={current?.flowData} />
       {current ? (
         <Tabs
           className="aw-v3-tabs aw-v3-main-tabs"
