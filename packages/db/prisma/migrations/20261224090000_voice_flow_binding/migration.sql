@@ -23,5 +23,12 @@ DO $$ DECLARE definition text; original text; BEGIN
   END IF;
   SELECT * INTO command FROM voice_config_commands WHERE tenant_id=scope');
   IF definition = original THEN RAISE EXCEPTION 'VOICE_GUARD_BASELINE_MISMATCH'; END IF;
+  -- a number outside managed voice configuration cannot be given a flow either
+  original := definition;
+  definition := replace(original,
+    'managed:=previous->>''voice_config_version'' IS NOT NULL',
+    'managed:=(TG_OP<>''DELETE'' AND following->>''flow_id'' IS DISTINCT FROM previous->>''flow_id'')
+    OR previous->>''voice_config_version'' IS NOT NULL');
+  IF definition = original THEN RAISE EXCEPTION 'VOICE_GUARD_BASELINE_MISMATCH'; END IF;
   EXECUTE definition;
 END $$;

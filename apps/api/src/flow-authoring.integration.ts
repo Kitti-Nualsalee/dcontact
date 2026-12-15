@@ -359,7 +359,17 @@ test('an admin publishes a voice flow and binds it to a managed number, and unbi
       state: 'QUEUED',
     },
   });
+  // the voice runtime holds this lock for a moment in each of its transactions
+  let held!: () => void;
+  const holding = new Promise<void>((resolve) => (held = resolve));
+  const runtime = owner.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended('dc:v1:voice-config:' || ${f.tenantId}, 0))`;
+    held();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  await holding;
   const bound = await bind(flow.id, 1);
+  await runtime;
   assert.equal(bound.flowId, flow.id);
   assert.equal(bound.revision, 2);
   assert.equal((await bind(flow.id, 2)).revision, 2, 'nothing to change');
@@ -425,6 +435,20 @@ test('the database itself refuses a flow on a number without an admin, or with a
   await assert.rejects(change(f.admin.userId, ',is_active=false'), /VOICE_CONFIG_V1_REQUIRED/);
   assert.equal(await change(f.admin.userId, '', (await fixture()).tenantId), 0, 'other tenant');
   assert.equal(await change(f.admin.userId, ''), 1);
+
+  // a number outside managed voice configuration
+  const plain = await fixture();
+  const number = await owner.voiceDestination.create({
+    data: { tenantId: plain.tenantId, destination: '2001', queueId: plain.queueId },
+  });
+  const flow = await flows.create(plain.admin, { name: 'Voice', family: 'VOICE' });
+  await assert.rejects(
+    withTenantDatabaseTransaction(application, plain.tenantId, async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.flow_binding_actor',${plain.admin.userId},true)`;
+      return tx.$executeRaw`UPDATE voice_destinations SET flow_id=${flow.id}::uuid,config_revision=config_revision+1 WHERE id=${number.id}::uuid`;
+    }),
+    /VOICE_CONFIG_V1_REQUIRED/,
+  );
 });
 
 test('a voice flow needs a queue that takes calls, and a file in the wrong language is pointed out', async () => {

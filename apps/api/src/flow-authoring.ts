@@ -395,6 +395,14 @@ export async function diagnose(
 
 /** The database checks the Admin, the flow and the revision again (dc_voice_routing_update_guard). */
 async function bindNumber(tx: Tx, actor: FlowActor, id: string, flowId: string | null) {
+  // running calls hold this lock for moments at a time; a waiting request would hold them up, so ask again instead
+  for (let attempt = 1; ; attempt += 1) {
+    const [lock] = await tx.$queryRaw<{ locked: boolean }[]>`
+      SELECT pg_try_advisory_xact_lock(hashtextextended('dc:v1:voice-config:' || ${actor.tenantId}::uuid::text, 0)) AS locked`;
+    if (lock?.locked) break;
+    if (attempt === 15) throw new FlowError('CONFIG_BUSY');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
   await tx.$executeRaw`SELECT set_config('app.flow_binding_actor', ${actor.userId}, true)`;
   try {
     await tx.$executeRaw`
