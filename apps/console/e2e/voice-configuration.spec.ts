@@ -769,7 +769,14 @@ const setId = '33333333-3333-4333-8333-333333333333';
 /** Answers the dispositions API for the queue of `harness` */
 async function dispositions(
   page: Page,
-  options: { readOnly?: boolean; taken?: boolean; off?: boolean; saved?: boolean } = {},
+  options: {
+    readOnly?: boolean;
+    taken?: boolean;
+    off?: boolean;
+    saved?: boolean;
+    /** reads that fail once something was written */
+    failReads?: number;
+  } = {},
 ) {
   const writes: Record<string, unknown>[] = [];
   let binding: Record<string, unknown> = {
@@ -809,6 +816,10 @@ async function dispositions(
       binding = { ...binding, ...values, updatedAt: '2026-12-15T03:00:00.000Z' };
       return route.fulfill({ json: binding });
     }
+    if (writes.length && options.failReads) {
+      options.failReads -= 1;
+      return route.fulfill({ status: 500, json: {} });
+    }
     return route.fulfill({
       json: {
         canEdit: !options.readOnly,
@@ -844,7 +855,7 @@ test('AM2.2 an Admin sets a time limit, its default and a note template', async 
   await harness(page, { ready: true, active: true });
   const writes = await dispositions(page);
   const panel = await openAfterWork(page);
-  const save = panel.getByRole('button', { name: 'Save after work', exact: true });
+  const save = panel.getByRole('button', { name: 'Save after-work settings', exact: true });
   await expect(save).toBeDisabled();
   await panel.getByText('Close work when the time is up', { exact: true }).click();
   await panel.getByLabel('Time to record (seconds)').fill('5');
@@ -855,7 +866,7 @@ test('AM2.2 an Admin sets a time limit, its default and a note template', async 
   await panel.getByLabel('Time to record (seconds)').fill('90');
   await select(page, 'Default disposition', 'Customer assisted');
   await save.click();
-  await expect(panel.getByText('After work saved')).toBeFocused();
+  await expect(panel.getByText(/^Saved\. The time limit applies/)).toBeFocused();
   expect(writes).toEqual([
     {
       expectedUpdatedAt: null,
@@ -879,22 +890,38 @@ test('AM2.2 an Admin sets a time limit, its default and a note template', async 
   });
 });
 
+test('AM2.2 a failed read after a save leaves nothing to save again', async ({ page }) => {
+  await harness(page, { ready: true });
+  const writes = await dispositions(page, { saved: true, failReads: 1 });
+  const panel = await openAfterWork(page);
+  const save = panel.getByRole('button', { name: 'Save after-work settings', exact: true });
+  await panel.getByLabel('Time to record (seconds)').fill('120');
+  await save.click();
+  await expect(panel.getByText(/^Saved\. The time limit applies/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  expect(writes).toHaveLength(1);
+});
+
 test('AM2.2 someone else saved first: the latest values load and the draft stays', async ({
   page,
 }) => {
   await harness(page, { ready: true });
-  const writes = await dispositions(page, { taken: true, saved: true });
+  const writes = await dispositions(page, { taken: true, saved: true, failReads: 1 });
   const panel = await openAfterWork(page);
-  const save = panel.getByRole('button', { name: 'Save after work', exact: true });
+  const save = panel.getByRole('button', { name: 'Save after-work settings', exact: true });
   await panel.getByLabel('Time to record (seconds)').fill('120');
   await save.click();
   await expect(panel.getByRole('alert')).toBeVisible();
   await expect(save).toBeDisabled();
-  await panel.getByRole('button', { name: 'Load the latest values', exact: true }).click();
+  const latest = panel.getByRole('button', { name: 'Load the latest values', exact: true });
+  await latest.click();
+  await expect(panel.getByText('The after-work settings could not be loaded')).toBeVisible();
+  await latest.click();
+  await expect(panel.getByRole('heading', { name: 'After work' })).toBeFocused();
   await expect(panel.getByText(/still hold what you typed/)).toBeVisible();
   await expect(panel.getByLabel('Time to record (seconds)')).toHaveValue('120');
   await save.click();
-  await expect(panel.getByText('After work saved')).toBeVisible();
+  await expect(panel.getByText(/^Saved\. The time limit applies/)).toBeVisible();
   expect(writes[1]).toMatchObject({
     expectedUpdatedAt: '2026-12-15T02:00:00.000Z',
     wrapupLimitSec: 120,

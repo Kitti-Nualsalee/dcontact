@@ -23,6 +23,11 @@ import { errorKey } from './work-card';
 /** how often a save at the end of the time limit is tried again */
 const RETRY_MS = 15_000;
 
+/** seconds left at which a screen reader hears the time */
+const SPOKEN = [60, 30, 10];
+
+const clock = (left: number) => `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+
 export function WrapupScreen(props: {
   caller: string | null;
   context?: CallContext;
@@ -109,13 +114,19 @@ export function WrapupScreen(props: {
   const [now, setNow] = useState(() => Date.now());
   const left = closesAt === undefined ? undefined : Math.max(0, Math.ceil((closesAt - now) / 1000));
   const timeUp = left === 0;
+  const mark = left === undefined ? undefined : SPOKEN.filter((seconds) => left <= seconds).at(-1);
+  useEffect(() => {
+    if (timeUp) AccessibilityInfo.announceForAccessibility(t('wrapup.timeUp'));
+    else if (mark)
+      AccessibilityInfo.announceForAccessibility(t('wrapup.timeSpoken', { count: mark }));
+  }, [timeUp, mark, t]);
   useEffect(() => {
     if (closesAt === undefined || timeUp) return;
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, [closesAt, timeUp]);
   // what the Agent wrote and nothing has saved yet
-  const written = withNote && !unfilled ? (wrapupNote(note) ?? '') : '';
+  const written = withNote && !unfilled ? note.trim() : '';
   const unsaved = useRef('');
   useEffect(() => {
     unsaved.current = written;
@@ -133,12 +144,17 @@ export function WrapupScreen(props: {
   const save = async (timedOut = false) => {
     if (!outcome || props.pending || saving.current) return;
     saving.current = true;
-    const saved = await props.onSave(outcome, timedOut ? written : note, timedOut || undefined);
+    const saved = await props.onSave(
+      outcome,
+      // at the end of the time, as much as the server takes
+      timedOut ? Array.from(written).slice(0, NOTE_MAX).join('').trim() : note,
+      timedOut || undefined,
+    );
     saving.current = false;
     // a saved wrap-up takes this screen away before the answer gets here
     if (saved) AccessibilityInfo.announceForAccessibility(t('wrapup.saved'));
     else if (!shownRef.current) leaveNow.current();
-    if (shownRef.current && !timedOut) setFailed(!saved);
+    if (shownRef.current) setFailed(!saved);
   };
   const saveNow = useRef(save);
   saveNow.current = save;
@@ -176,7 +192,6 @@ export function WrapupScreen(props: {
         {props.context ? <CallDetails context={props.context} align="left" /> : null}
         {left !== undefined ? (
           <Text
-            accessibilityLiveRegion={timeUp || left === 30 ? 'polite' : 'none'}
             style={{
               fontSize: font.md,
               fontWeight: '600',
@@ -185,9 +200,9 @@ export function WrapupScreen(props: {
             }}
           >
             {timeUp
-              ? t('wrapup.timeUp')
+              ? t(failed ? 'wrapup.timeUpFailed' : 'wrapup.timeUp')
               : t('wrapup.timeLeft', {
-                  time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`,
+                  time: clock(left),
                 })}
           </Text>
         ) : null}
@@ -337,6 +352,7 @@ export function WrapupScreen(props: {
           />
           <Text style={{ fontSize: font.sm, color: count > NOTE_MAX ? c.danger : c.muted }}>
             {t('wrapup.noteCount', { count: count.toLocaleString() })} · {t('wrapup.noteRule')}
+            {left === undefined ? '' : ` · ${clock(left)}`}
           </Text>
         </Card>
       ) : null}
@@ -369,7 +385,7 @@ export function WrapupScreen(props: {
         </Text>
       ) : null}
       <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>
-        {t('wrapup.notice')}
+        {t(closesAt === undefined ? 'wrapup.notice' : 'wrapup.noticeLimit')}
       </Text>
     </ScrollView>
   );

@@ -372,6 +372,8 @@ function CatalogSession({
                       list={afterWork.data}
                       binding={binding}
                       reload={reloadAfterWork}
+                      loading={afterWork.status === 'loading'}
+                      loadFailed={afterWork.status === 'failed'}
                     />
                   ) : (
                     <div className="vr-error" role="alert">

@@ -216,13 +216,13 @@
   },
   "afterWork": {
     "title": "After work",
-    "scope": "The time limit and the note template apply to calls that end after you save. The set applies to all work of this queue. Create dispositions and sets on the Dispositions page.",
+    "scope": "The time limit applies to calls that end after you save. The set and the note template apply at once. Create dispositions and sets on the Dispositions page.",
     "outcome": "Disposition",
     "time": "Time to record",
     "note": "Summary note",
     "none": "None",
-    "save": "Save after work",
-    "saved": "After work saved",
+    "save": "Save after-work settings",
+    "saved": "Saved. The time limit applies to calls that end from now on",
     "set": {
       "label": "Disposition set",
       "hint": "What Agents of this queue can choose",
@@ -232,8 +232,9 @@
       "label": "Agents must choose a disposition",
       "yes": "Yes",
       "no": "Optional",
-      "yesHint": "Work cannot be saved without a choice. A default, if set, is selected beforehand",
-      "noHint": "The default is used when the Agent chooses nothing"
+      "yesHint": "Work cannot be saved without a choice. The default is selected beforehand",
+      "noHint": "The default is used when the Agent chooses nothing",
+      "yesNoDefaultHint": "Work cannot be saved without a choice. No default is selected"
     },
     "default": {
       "label": "Default disposition",

@@ -64,11 +64,16 @@ export function AfterWorkPanel({
   list,
   binding,
   reload,
+  loading,
+  loadFailed,
 }: {
   api: DispositionsApi;
   list: DispositionsList;
   binding: QueueBindingView;
   reload(): void;
+  loading: boolean;
+  /** the last read failed: what is shown is from before it */
+  loadFailed: boolean;
 }) {
   const { t } = useTranslation('voiceRouting');
   const { tx, language } = useText();
@@ -82,6 +87,11 @@ export function AfterWorkPanel({
   const form = useRef<HTMLElement>(null);
   const alert = useRef<HTMLDivElement>(null);
   const confirmation = useRef<HTMLParagraphElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusHeading = () => window.requestAnimationFrame(() => heading.current?.focus());
+  // what the server last said: the answer to a save counts before the list is read again
+  const [stored, setStored] = useState(binding);
+  const waitsForLatest = useRef(false);
 
   // values saved elsewhere replace an untouched form; what the Admin typed stays, with a note that says so
   const base = useRef(binding);
@@ -89,6 +99,9 @@ export function AfterWorkPanel({
     const before = base.current;
     if (before.updatedAt === binding.updatedAt) return;
     base.current = binding;
+    setStored(binding);
+    if (waitsForLatest.current) focusHeading();
+    waitsForLatest.current = false;
     setError(undefined);
     if (same(draft, draftOf(before)) || same(draft, draftOf(binding))) {
       setDraft(draftOf(binding));
@@ -116,7 +129,7 @@ export function AfterWorkPanel({
       Number(draft.limitSec) < LIMIT_SEC.least ||
       Number(draft.limitSec) > LIMIT_SEC.most)
   )
-    problems.limitSec = t('afterWork.limit.range', LIMIT_SEC);
+    problems.limitSec = t('distribution.problems.range', LIMIT_SEC);
   const length = [...draft.noteTemplate.trim()].length;
   if (length > TEMPLATE_MAX)
     problems.noteTemplate = t('afterWork.template.tooLong', { most: TEMPLATE_MAX });
@@ -125,7 +138,7 @@ export function AfterWorkPanel({
       ? { isInvalid: true as const, errorMessage: problems[field] }
       : { isInvalid: false as const };
 
-  const dirty = !same(draft, draftOf(binding));
+  const dirty = !same(draft, draftOf(stored));
   const stale = !!error && needsReload(error);
 
   function save() {
@@ -144,10 +157,11 @@ export function AfterWorkPanel({
     setSaved(false);
     setError(undefined);
     api
-      .saveQueue(binding, inputOf(draft))
+      .saveQueue(stored, inputOf(draft))
       .then(
         (result) => {
           base.current = result;
+          setStored(result);
           setDraft(draftOf(result));
           setAttempted(false);
           setKept(false);
@@ -207,7 +221,9 @@ export function AfterWorkPanel({
 
   return (
     <section ref={form} className="vr-distribution" aria-labelledby={headingId} aria-busy={saving}>
-      <h3 id={headingId}>{t('afterWork.title')}</h3>
+      <h3 id={headingId} ref={heading} tabIndex={-1}>
+        {t('afterWork.title')}
+      </h3>
       <p className="vr-hint">{t('afterWork.scope')}</p>
       {kept ? (
         <div className="vr-note" role="status">
@@ -215,8 +231,9 @@ export function AfterWorkPanel({
           <Button
             isDisabled={saving}
             onPress={() => {
-              setDraft(draftOf(binding));
+              setDraft(draftOf(stored));
               setKept(false);
+              focusHeading();
             }}
           >
             {t('distribution.useSaved')}
@@ -256,7 +273,13 @@ export function AfterWorkPanel({
             {t('afterWork.required.label')}
           </Switch>
           <p className="vr-hint">
-            {t(draft.required ? 'afterWork.required.yesHint' : 'afterWork.required.noHint')}
+            {t(
+              !draft.required
+                ? 'afterWork.required.noHint'
+                : draft.limited
+                  ? 'afterWork.required.yesHint'
+                  : 'afterWork.required.yesNoDefaultHint',
+            )}
           </p>
         </div>
         {withDefault ? (
@@ -331,7 +354,20 @@ export function AfterWorkPanel({
       {error ? (
         <div ref={alert} role="alert" tabIndex={-1} className="vr-error">
           <p>{tx(`errors.${error}`, { name: '' })}</p>
-          {stale ? <Button onPress={reload}>{t('distribution.readLatest')}</Button> : null}
+          {stale ? (
+            <>
+              {loadFailed ? <p>{t('afterWork.loadFailed')}</p> : null}
+              <Button
+                isPending={loading}
+                onPress={() => {
+                  waitsForLatest.current = true;
+                  reload();
+                }}
+              >
+                {t('distribution.readLatest')}
+              </Button>
+            </>
+          ) : null}
         </div>
       ) : null}
     </section>

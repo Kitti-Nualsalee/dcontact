@@ -399,13 +399,16 @@
     "notOffered": "That outcome is no longer offered. The list was refreshed; choose again.",
     "loadChoicesFailed": "Could not load the outcomes. Your note is kept.",
     "retry": "Retry",
-    "timeLeft": "{{time}} left, then what you entered is saved and this work is closed",
+    "timeLeft": "{{time}} left. When the time is up, what you entered is saved and this work is closed",
     "timeUp": "Time is up. Saving what you entered",
-    "templateUnfilled": "Fill in the note template before saving",
+    "templateUnfilled": "Complete the note from the template before saving",
     "unsavedTitle": "This note was not saved",
     "unsavedBody": "The work is already closed. Share the text to keep it.",
     "unsavedShare": "Share",
-    "unsavedClose": "Close"
+    "unsavedClose": "Close",
+    "timeUpFailed": "Time is up. Not saved yet, trying again",
+    "timeSpoken": "Less than {{count}} seconds left",
+    "noticeLimit": "No new call comes while you record this one"
   },
   "push": {
     "phoneCallTitle": "Incoming Phone call",
