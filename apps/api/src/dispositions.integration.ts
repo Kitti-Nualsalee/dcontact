@@ -3,7 +3,13 @@ import { randomUUID } from 'node:crypto';
 import test, { after } from 'node:test';
 import { HttpException } from '@nestjs/common';
 import { PrismaClient } from '@d-contact/db';
-import { closeOverdueWrapup, readAgentWrapup, saveAgentWrapup } from './agent-wrapup-v1.js';
+import {
+  closeOverdueWrapup,
+  closeOverdueWrapups,
+  overdueWrapups,
+  readAgentWrapup,
+  saveAgentWrapup,
+} from './agent-wrapup-v1.js';
 import { readAgentHistory } from './agent-history.js';
 import {
   createDisposition,
@@ -707,23 +713,29 @@ test('AM2.2 when the time is up the page saves what the Agent had, also without 
   );
 });
 
-test('AM2.2 the server closes a call whose page is gone, once, and frees the Agent', async () => {
+test('AM2.2 the server closes a call whose page is gone, once, and sends the Agent no new call', async () => {
   const f = await withLimit();
   await f.save();
-  const waiting = await f.ended(65);
+  const waiting = await f.ended(130);
   await owner.agentStateLog.create({
     data: { tenantId: f.tenantId, userId: f.agent.userId, state: 'ACW' },
   });
   // inside the margin left for the Agent's page
-  assert.equal(await closeOverdueWrapup(application, f.tenantId), false);
-  const overdue = await f.ended(75);
-  const other = await f.ended(75, f.salesQueue);
+  assert.deepEqual(await overdueWrapups(application, f.tenantId), []);
+  assert.equal(await closeOverdueWrapup(application, f.tenantId, waiting), false);
+  const overdue = await f.ended(140);
+  const other = await f.ended(140, f.salesQueue);
+  assert.deepEqual(await overdueWrapups(application, f.tenantId), [overdue]);
   const round = await Promise.all([
-    closeOverdueWrapup(application, f.tenantId, { emitOutcome: true }),
-    closeOverdueWrapup(application, f.tenantId, { emitOutcome: true }),
+    closeOverdueWrapup(application, f.tenantId, overdue, { emitOutcome: true }),
+    closeOverdueWrapup(application, f.tenantId, overdue, { emitOutcome: true }),
   ]);
-  assert.ok(round.includes(true));
-  assert.equal(await closeOverdueWrapup(application, f.tenantId), false);
+  assert.deepEqual([...round].sort(), [false, true]);
+  assert.equal(await closeOverdueWrapup(application, f.tenantId, overdue), false);
+  // nobody chose the outcome, so it starts no Journey
+  const [announced] = await owner.$queryRaw<{ count: number }[]>`
+    SELECT count(*)::int AS count FROM interaction_outcome_outbox WHERE tenant_id = ${f.tenantId}::uuid`;
+  assert.equal(announced!.count, 0);
   const result = await readAgentWrapup(application, f.agent, overdue);
   assert.equal(result.disposition, 'CUSTOMER_ASSISTED');
   assert.equal(result.note, '');
@@ -740,5 +752,29 @@ test('AM2.2 the server closes a call whose page is gone, once, and frees the Age
     where: { tenantId: f.tenantId, userId: f.agent.userId },
     orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
   });
-  assert.equal(latest.state, 'AVAILABLE');
+  assert.equal(latest.state, 'BREAK');
+  assert.equal(latest.reason, 'wrapup_auto_closed');
+});
+
+test('AM2.2 one call that cannot be closed does not hold up the next', async () => {
+  const f = await withLimit();
+  await f.save();
+  const stuck = await f.ended(190);
+  const next = await f.ended(140);
+  // held by someone who is no longer an Agent: the save refuses it every time
+  await owner.interaction.update({ where: { id: stuck }, data: { agentId: f.admin.userId } });
+  assert.deepEqual(await overdueWrapups(application, f.tenantId), [stuck, next]);
+  const log: Record<string, unknown>[] = [];
+  const onlyThisTenant = new Proxy(application, {
+    get: (target, key) =>
+      key === 'tenant'
+        ? { findMany: async () => [{ id: f.tenantId }] }
+        : Reflect.get(target, key, target),
+  });
+  await closeOverdueWrapups(onlyThisTenant, {}, (entry) => log.push(entry));
+  assert.ok('autoClosed' in (await readAgentWrapup(application, f.agent, next)));
+  assert.deepEqual(
+    log.map((entry) => entry.interactionId),
+    [stuck],
+  );
 });

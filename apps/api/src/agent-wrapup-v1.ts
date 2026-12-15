@@ -18,9 +18,10 @@ import { dispositionChoices, wrapupClosesAt } from './dispositions.js';
 
 type Actor = { tenantId: string; userId: string };
 const action = 'AGENT_WRAPUP_V1_SUBMIT';
-/** AM2.2: how far an Agent's page may be ahead of the limit, and how long the server waits for it after */
+/** AM2.2: how far an Agent's page may be ahead of the limit, and how long the server waits for it
+ *  after: a browser wakes a hidden page only once a minute, and its note must still get here */
 const EARLY_MS = 2_000;
-const GRACE_SEC = 10;
+const GRACE_SEC = 75;
 const CLOSE_PER_TENANT = 100;
 
 function uuid(value: unknown, field: string): string {
@@ -263,6 +264,8 @@ async function commitWrapup(
     note: string;
     commandId: string;
     autoClosed: boolean;
+    /** closed by the server: no Agent is there, and nobody chose this outcome */
+    absent?: boolean;
   },
   options: WrapupOptions,
 ) {
@@ -310,9 +313,10 @@ async function commitWrapup(
     await syncAgentWebchatState(transaction, actor.tenantId, actor.userId, {
       workCompleted: true,
     });
-  else await recordPostWrapupState(transaction, actor.tenantId, actor.userId);
+  else await recordPostWrapupState(transaction, actor.tenantId, actor.userId, work.absent);
   const result = await committedResult(transaction, actor, interactionId);
-  if (options.emitOutcome)
+  // Journeys act on an outcome, so one that nobody chose is not announced
+  if (options.emitOutcome && !work.absent)
     await recordDispositionOutcome(transaction, {
       tenantId: actor.tenantId,
       interactionId,
@@ -338,26 +342,41 @@ async function requireLimitPassed(
     throw new ConflictException({ code: 'WRAPUP_LIMIT_NOT_REACHED' });
 }
 
+const overdue = (tenantId: string) => Prisma.sql`
+  FROM interactions i
+  JOIN queue_disposition_settings s ON s.tenant_id = i.tenant_id AND s.queue_id = i.queue_id
+  JOIN users u ON u.tenant_id = i.tenant_id AND u.id = i.agent_id AND u.is_active
+  WHERE i.tenant_id = ${tenantId}::uuid AND i.state = 'WRAPUP' AND i.channel = 'VOICE'
+    AND i.voice_wrapup_policy = 'VOICE_NOTE_V1' AND s.wrapup_limit_sec IS NOT NULL
+    AND i.ended_at >= s.updated_at
+    AND i.ended_at < now() - (s.wrapup_limit_sec + ${GRACE_SEC}::int) * interval '1 second'`;
+
+/** The calls whose Agent did not record them in time, the longest overdue first. */
+export async function overdueWrapups(database: PrismaClient, tenantId: string): Promise<string[]> {
+  return withTenantDatabaseTransaction(database, tenantId, async (transaction) =>
+    (
+      await transaction.$queryRaw<{ id: string }[]>(
+        Prisma.sql`SELECT i.id ${overdue(tenantId)} ORDER BY i.ended_at, i.id LIMIT ${CLOSE_PER_TENANT}`,
+      )
+    ).map((row) => row.id),
+  );
+}
+
 /**
- * AM2.2: closes one call whose Agent did not record it in time, with the default disposition of its queue.
- * The Agent's own page saves what was typed when the time is up, so this waits a little longer than the limit
- * and only meets work whose page is closed or offline. Returns whether a call was closed.
+ * AM2.2: closes one overdue call with the default disposition of its queue. The Agent's own page saves what was
+ * typed when the time is up, so this waits longer than the limit and only meets work whose page is closed or
+ * offline. Returns whether this round closed it.
  */
 export async function closeOverdueWrapup(
   database: PrismaClient,
   tenantId: string,
+  interactionId: string,
   options: WrapupOptions = {},
 ): Promise<boolean> {
   return withTenantDatabaseTransaction(database, tenantId, async (transaction) => {
-    const [due] = await transaction.$queryRaw<{ id: string; agentId: string }[]>(Prisma.sql`
-      SELECT i.id, i.agent_id AS "agentId" FROM interactions i
-      JOIN queue_disposition_settings s ON s.tenant_id = i.tenant_id AND s.queue_id = i.queue_id
-      JOIN users u ON u.tenant_id = i.tenant_id AND u.id = i.agent_id AND u.is_active
-      WHERE i.tenant_id = ${tenantId}::uuid AND i.state = 'WRAPUP' AND i.channel = 'VOICE'
-        AND i.voice_wrapup_policy = 'VOICE_NOTE_V1' AND s.wrapup_limit_sec IS NOT NULL
-        AND i.ended_at >= s.updated_at
-        AND i.ended_at < now() - (s.wrapup_limit_sec + ${GRACE_SEC}::int) * interval '1 second'
-      ORDER BY i.ended_at, i.id LIMIT 1`);
+    const [due] = await transaction.$queryRaw<{ id: string; agentId: string }[]>(
+      Prisma.sql`SELECT i.id, i.agent_id AS "agentId" ${overdue(tenantId)} AND i.id = ${interactionId}::uuid`,
+    );
     if (!due) return false;
     const actor = { tenantId, userId: due.agentId };
     // the same order as an Agent's save, which may be running now
@@ -368,7 +387,7 @@ export async function closeOverdueWrapup(
       Prisma.sql`SELECT id FROM interactions WHERE tenant_id = ${tenantId}::uuid AND id = ${due.id}::uuid FOR UPDATE`,
     );
     const interaction = await authorize(transaction, actor, due.id);
-    if (interaction.state !== 'WRAPUP') return true;
+    if (interaction.state !== 'WRAPUP') return false;
     const { defaultDispositionId } = await dispositionChoices(
       transaction,
       tenantId,
@@ -382,14 +401,14 @@ export async function closeOverdueWrapup(
       transaction,
       actor,
       interaction,
-      { chosen, note: '', commandId: randomUUID(), autoClosed: true },
+      { chosen, note: '', commandId: randomUUID(), autoClosed: true, absent: true },
       options,
     );
     return true;
   });
 }
 
-/** One round over every tenant; one that fails does not hold up the others. */
+/** One round over every tenant; a tenant or a call that fails does not hold up the others. */
 export async function closeOverdueWrapups(
   database: PrismaClient,
   options: WrapupOptions = {},
@@ -397,12 +416,21 @@ export async function closeOverdueWrapups(
 ): Promise<void> {
   const tenants = await database.tenant.findMany({ select: { id: true }, orderBy: { id: 'asc' } });
   for (const { id } of tenants) {
-    try {
-      for (let closed = 0; closed < CLOSE_PER_TENANT; closed += 1)
-        if (!(await closeOverdueWrapup(database, id, options))) break;
-    } catch (error) {
-      log({ event: 'wrapup.auto_close_failed', tenantId: id, ...describeBackgroundError(error) });
-    }
+    const failed = (error: unknown, interactionId?: string) =>
+      log({
+        event: 'wrapup.auto_close_failed',
+        tenantId: id,
+        ...(interactionId ? { interactionId } : {}),
+        ...describeBackgroundError(error),
+      });
+    const calls = await overdueWrapups(database, id).catch((error: unknown) => {
+      failed(error);
+      return [];
+    });
+    for (const interactionId of calls)
+      await closeOverdueWrapup(database, id, interactionId, options).catch((error: unknown) =>
+        failed(error, interactionId),
+      );
   }
 }
 

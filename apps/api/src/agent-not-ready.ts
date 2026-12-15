@@ -72,6 +72,8 @@ export async function recordPostWrapupState(
   tx: Prisma.TransactionClient,
   tenantId: string,
   userId: string,
+  /** AM2.2: the server closed the work because nobody did, so no new call goes to an empty seat */
+  absent = false,
 ): Promise<{ state: 'AVAILABLE' | 'BREAK'; reasonCode?: string }> {
   const requested = await tx.agentAfterWorkState.findUnique({
     where: { tenantId_userId: { tenantId, userId } },
@@ -90,6 +92,12 @@ export async function recordPostWrapupState(
       },
     });
     return { state: 'BREAK', reasonCode: requested.reasonCode };
+  }
+  if (absent) {
+    await tx.agentStateLog.create({
+      data: { tenantId, userId, state: 'BREAK', reason: 'wrapup_auto_closed' },
+    });
+    return { state: 'BREAK' };
   }
   await tx.agentStateLog.create({
     data: { tenantId, userId, state: 'AVAILABLE', reason: 'wrapup_completed' },
