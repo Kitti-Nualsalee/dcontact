@@ -58,6 +58,7 @@ test('creates only buckets that do not exist yet, and can be re-run without crea
     'governance-exports',
     'uat-evidence',
     'collab',
+    'voice-prompts',
   ]);
   assert.ok(!sent.includes('CreateBucket:recordings'));
   assert.deepEqual(await initializeBuckets({ ...options, s3 }), []);
@@ -70,7 +71,7 @@ test('a bucket that has a bucket policy = failure (a dev bucket must be private)
 
 test('waits for storage to be ready first, and fails when the number of attempts is exceeded', async () => {
   const ready = fakeS3({ unavailableFor: 2 });
-  assert.equal((await initializeBuckets({ ...options, s3: ready.s3 })).length, 4);
+  assert.equal((await initializeBuckets({ ...options, s3: ready.s3 })).length, 5);
   const down = fakeS3({ unavailableFor: 99 });
   await assert.rejects(initializeBuckets({ ...options, s3: down.s3, attempts: 3 }), /ECONNREFUSED/);
 });

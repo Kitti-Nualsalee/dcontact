@@ -226,7 +226,8 @@ export class VoicePrompts {
         return view(row);
       });
     } catch (error) {
-      await this.discard(key);
+      // a FlowError means the row was not written; after a lost connection it may have been, so the object stays
+      if (error instanceof FlowError) await this.discard(key);
       throw error;
     }
   }

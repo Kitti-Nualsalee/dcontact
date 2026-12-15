@@ -23,19 +23,23 @@ export function promptObjectKey(tenantId: string, id: string): string {
 const TIMEOUT_MS = 12_000;
 const nameOf = (error: unknown) => (error as { name?: string } | undefined)?.name;
 
-export function configuredPromptStorage(env: NodeJS.ProcessEnv = process.env): PromptStorage {
+export function configuredPromptStorage(
+  env: NodeJS.ProcessEnv = process.env,
+  client?: Pick<S3Client, 'send'>,
+): PromptStorage {
   const { endpoint, forcePathStyle, region, accessKeyId, secretAccessKey } = readS3Configuration({
     environment: env,
     purpose: 'for voice prompt files',
   });
   const bucket = readS3Bucket('PROMPTS', env);
-  const s3 = new S3Client({
-    endpoint,
-    forcePathStyle,
-    region,
-    credentials: { accessKeyId, secretAccessKey },
-    maxAttempts: 2,
-  });
+  const s3 = (client ??
+    new S3Client({
+      endpoint,
+      forcePathStyle,
+      region,
+      credentials: { accessKeyId, secretAccessKey },
+      maxAttempts: 2,
+    })) as S3Client;
   const options = () => ({ abortSignal: AbortSignal.timeout(TIMEOUT_MS) });
   return {
     async put(key, body) {
@@ -48,9 +52,11 @@ export function configuredPromptStorage(env: NodeJS.ProcessEnv = process.env): P
         await store();
       } catch (error) {
         if (nameOf(error) !== 'NoSuchBucket') throw error;
-        // the first prompt of a deployment; another API process may create the bucket at the same time
+        // The first prompt of a deployment whose bootstrap did not create the bucket. Credentials limited to
+        // objects need it created beforehand; another API process may create it at the same time.
         await s3.send(new CreateBucketCommand({ Bucket: bucket }), options()).catch((failure) => {
-          if (nameOf(failure) !== 'BucketAlreadyOwnedByYou') throw failure;
+          if (!['BucketAlreadyOwnedByYou', 'BucketAlreadyExists'].includes(nameOf(failure) ?? ''))
+            throw failure;
         });
         await store();
       }

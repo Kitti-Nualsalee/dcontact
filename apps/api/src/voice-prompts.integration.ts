@@ -307,6 +307,30 @@ test('storage failures are reported and change nothing', async () => {
   await rejects(prompts.content(f.admin, file.id), 'STORAGE_UNAVAILABLE');
 });
 
+test('keeps the audio when the outcome of the commit is unknown', async () => {
+  const f = await fixture();
+  // the row is committed, then the connection is lost before the API hears about it
+  const losing = new Proxy(application, {
+    get(target, property) {
+      const value = Reflect.get(target, property) as unknown;
+      if (property !== '$transaction') return value;
+      return async (...args: unknown[]) => {
+        const result = await (value as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+        if (result && typeof result === 'object' && 'durationMs' in result)
+          throw new Error('connection lost');
+        return result;
+      };
+    },
+  });
+  const flaky = new VoicePrompts(losing, storage, () => undefined);
+  await assert.rejects(
+    flaky.upload(f.admin, { name: 'Kept', language: 'th' }, WAV),
+    /connection lost/,
+  );
+  const [row] = (await prompts.list(f.admin)).prompts;
+  assert.deepEqual(Buffer.from(await prompts.content(f.admin, row!.id)), WAV);
+});
+
 test('the last place goes to one of two uploads at the same time', async () => {
   const f = await fixture();
   await owner.promptAsset.createMany({
