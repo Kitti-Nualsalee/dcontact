@@ -290,6 +290,14 @@ service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` �
 - ปิดได้โดยเอา `journey` ออกจาก `COMPOSE_PROFILES` และตั้ง `INTERACTION_OUTCOME_EVENTS=off` แล้วรัน `app` outcome ที่ค้างใน outbox จะถูกส่งเมื่อเปิดกลับ
 - ถ้าเปิด `INTERACTION_OUTCOME_EVENTS` โดยไม่เปิด profile `journey` outcome จะถูกส่งเข้า topic โดยไม่มีผู้รับ และ worker ที่เปิดทีหลังจะไม่เห็น event ก่อนหน้า (consumer group ใหม่เริ่มที่ offset ล่าสุด)
 
+## WFM (#1073, #1202, #1222)
+
+หน้า WFM ทั้งหมดให้บริการจาก API ส่วน service `wfm` ใน `infra/solo/app/docker-compose.yml` (หลัง compose profile `wfm`) คำนวณ adherence, กระดานสด และสถิติราย 15 นาทีที่ใช้พยากรณ์ worker อยู่ใน image `services` เดียวกับ API จึงไม่ต้อง build แยก
+
+1. ใน `solo.env` ตั้ง `WFM_SCHEDULING=on`, `WFM_RTA=on`, `WFM_FORECAST=on` (ตัวหลังต้องมีตัวหน้าเปิดด้วย ไม่อย่างนั้น API ไม่ start) และเพิ่ม `wfm` ใน `COMPOSE_PROFILES` (คั่นด้วย comma กับ profile ที่มีอยู่) แล้วรัน `app`
+2. ตรวจ log ของ service `wfm`: ต้องมี `wfm.service.started` ที่ `rta` และ `forecast` เป็น `true` และไม่มี `_failed`
+- ปิดได้โดยตั้งทั้งสามค่าเป็น `off` และเอา `wfm` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app` จากนั้นหยุด container `wfm` เอง เพราะ compose ไม่หยุด service ที่ profile ถูกปิด ข้อมูลที่สร้างไว้ยังอยู่
+
 ## LINE แชท (#1054)
 
 เปิดด้วย `LINE_CHAT=on` ใน `solo.env` แล้วรัน `build` และ `app` (migration `20261128090000_line_chat_round_one` ถูก apply ในขั้น `app`) API ต้องมี `ACCOUNT_SECRET_KEY` อยู่แล้ว (ตัวเดียวกับ TOTP) รายละเอียดการทำงานอยู่ใน [line-chat.md](line-chat.md)
