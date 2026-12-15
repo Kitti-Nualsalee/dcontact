@@ -128,7 +128,9 @@ BEGIN
     -- #1201: flows, their versions, runs and audit (ADR-042)
     'flows', 'flow_versions', 'flow_runs', 'flow_audit_events',
     -- #1214: closures of business hours and the audit of schedules and closures
-    'business_closure_sets', 'business_closures', 'business_hours_audit_events'
+    'business_closure_sets', 'business_closures', 'business_hours_audit_events',
+    -- #1248: voice prompt files
+    'prompt_assets', 'prompt_asset_audit_events'
   ]
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
@@ -198,6 +200,8 @@ REVOKE DELETE ON flows FROM dcontact_app;
 REVOKE UPDATE, DELETE ON flow_audit_events FROM dcontact_app;
 -- #1214: the audit of business hours is append-only
 REVOKE UPDATE, DELETE ON business_hours_audit_events FROM dcontact_app;
+-- #1248: the audit of voice prompt files is append-only
+REVOKE UPDATE, DELETE ON prompt_asset_audit_events FROM dcontact_app;
 -- E1.9 (#483): a lease is released only by UPDATE, never deleted; audit is append-only
 REVOKE DELETE ON agent_work_session_leases FROM dcontact_app;
 REVOKE DELETE ON agent_sip_credentials FROM dcontact_app;

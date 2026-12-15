@@ -644,5 +644,85 @@
     "shown_other": "Showing all {{count}} chats",
     "shownMore_one": "Showing {{count}} chat. There are more",
     "shownMore_other": "Showing {{count}} chats. There are more"
+  },
+  "prompts": {
+    "title": "Voice prompts",
+    "subtitle": "Recordings that voice flows play to callers, such as greetings and menus",
+    "add": "Add voice prompt",
+    "readOnly": "You can listen only. Adding or changing files needs a tenant Admin",
+    "forbidden": "Voice prompts are open to Admins and Supervisors. Ask your tenant Admin if you need this page",
+    "full": "You can keep up to {{count}} files. Delete ones you don't use before adding more",
+    "loadFailed": "Couldn't load voice prompts",
+    "loading": "Loading voice prompts",
+    "search": "Search voice prompts",
+    "language": "Language",
+    "languages": {
+      "all": "All languages",
+      "th": "Thai",
+      "en": "English"
+    },
+    "count_one": "{{count}} file",
+    "count_other": "{{count}} files",
+    "col": {
+      "name": "Name",
+      "language": "Language",
+      "duration": "Length",
+      "usedBy": "Used in live flows",
+      "updated": "Last edited",
+      "actions": "Actions"
+    },
+    "unused": "None",
+    "empty": {
+      "title": "No voice prompts yet",
+      "body": "Add a recorded greeting or menu, then use it in a voice flow",
+      "filtered": "No voice prompts match",
+      "readOnly": "When an Admin adds files, you can listen to them here"
+    },
+    "play": "Play",
+    "stop": "Stop",
+    "playNamed": "Play {{name}}",
+    "stopNamed": "Stop {{name}}",
+    "rename": "Rename",
+    "renameNamed": "Rename {{name}}",
+    "renameTitle": "Rename voice prompt",
+    "renameSubmit": "Save",
+    "renameDone": "Renamed to {{name}}",
+    "nameRequired": "Enter a name",
+    "delete": "Delete",
+    "deleteNamed": "Delete {{name}}",
+    "deleteTitle": "Delete voice prompt",
+    "deleteConfirm": "Delete {{name}}? This can't be undone. A draft that uses it needs another file before it can be published",
+    "deleteDone": "Deleted {{name}}",
+    "deleteBlockedTitle": "Can't delete yet",
+    "deleteBlocked": "{{name}} is used in {{flows}}. Choose another file there and publish, then delete this one",
+    "close": "Close",
+    "upload": {
+      "title": "Add voice prompt",
+      "intro": "Choose an MP3, M4A or WAV file up to {{minutes}} minutes long. It is converted to phone quality",
+      "choose": "Choose file",
+      "converting": "Converting file",
+      "preview": "What callers will hear",
+      "submit": "Save",
+      "saving": "Saving",
+      "done": "Added {{name}}",
+      "languageHelp": "You can't change the language after saving"
+    },
+    "problem": {
+      "TOO_LARGE": "This file is larger than 20 MB. Choose a smaller one",
+      "UNREADABLE": "Couldn't open this file. Save it as MP3 or WAV and choose it again",
+      "TOO_SHORT": "This file is too short. It must be at least 0.2 seconds",
+      "TOO_LONG": "This file is longer than {{minutes}} minutes. Shorten it and choose it again"
+    },
+    "error": {
+      "NAME_TAKEN": "A prompt with this name already exists in this language",
+      "IN_USE": "A flow or a call in progress still uses this file. Try again when nothing uses it",
+      "LIMIT_REACHED": "The library is full. Delete files you don't use first",
+      "AUDIO_INVALID": "This audio file can't be read. Choose another one",
+      "AUDIO_TOO_LONG": "This file is too long",
+      "STORAGE_UNAVAILABLE": "File storage isn't responding. Try again in a moment"
+    },
+    "forbiddenTitle": "You can't view voice prompts",
+    "renameCurrent": "Current name: {{name}}",
+    "renameConflict": "Someone else renamed this first. Check the current name above, then save again if you still want this one"
   }
 }

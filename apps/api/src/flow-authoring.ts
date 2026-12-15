@@ -257,8 +257,8 @@ export async function diagnose(
   tx: Tx,
   tenantId: string,
   document: unknown,
-  /** publishing: hold the schedules so none goes back to DRAFT before this commits */
-  lockSchedules = false,
+  /** publishing: hold the schedules and prompt files so none changes before this commits */
+  lockReferences = false,
 ): Promise<{ diagnostics: FlowDiagnostic[]; compiled: CompiledFlowV1 | null }> {
   const result = compileFlow(document);
   const diagnostics = [...result.diagnostics];
@@ -278,7 +278,23 @@ export async function diagnose(
         message: `queue ${id} does not exist or is not active`,
         path: `references.queues.${id}`,
       });
-  if (lockSchedules && businessHoursIds.length)
+  const promptAssetIds = result.compiled.references.promptAssetIds ?? [];
+  if (promptAssetIds.length) {
+    // publishing holds the files, so none is deleted before this commits (see VoicePrompts.remove)
+    const found = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT id FROM prompt_assets
+      WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${[...promptAssetIds]}::uuid[])
+      ${lockReferences ? Prisma.sql`FOR SHARE` : Prisma.empty}`);
+    for (const id of promptAssetIds)
+      if (!found.some((asset) => asset.id === id))
+        diagnostics.push({
+          code: 'CONFIG_INVALID',
+          severity: 'error',
+          message: `prompt file ${id} does not exist`,
+          path: `references.prompts.${id}`,
+        });
+  }
+  if (lockReferences && businessHoursIds.length)
     await tx.$queryRaw(Prisma.sql`
       SELECT id FROM business_hours
       WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${[...businessHoursIds]}::uuid[]) FOR SHARE`);
