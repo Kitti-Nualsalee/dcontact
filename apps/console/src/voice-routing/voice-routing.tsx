@@ -62,8 +62,7 @@ function CatalogSession({
     [error, setError] = useState<string>(),
     [saving, setSaving] = useState(false),
     [saved, setSaved] = useState(false);
-  // a save in another tab moves the revision: the general tab then reads the queue again
-  const [generalVersion, setGeneralVersion] = useState(0);
+  const [revisionMoved, setRevisionMoved] = useState<{ from: number; to: number }>();
   const [name, setName] = useState(''),
     [teamId, setTeamId] = useState(''),
     [code, setCode] = useState('');
@@ -295,33 +294,25 @@ function CatalogSession({
       {detail ? (
         <article>
           <h3>{detail.name}</h3>
-          <p>
-            {t('resourceId')}: {detail.id}
-          </p>
-          <p>
-            {t('team')}: {teams.find((team) => team.id === detail.teamId)?.name ?? t('unavailable')}
-          </p>
-          <p>
-            {t('revision')}: {detail.configRevision ?? detail.revision}
-          </p>
-          {detail.code ? (
+          <div className="vr-meta">
             <p>
-              {t('code')}: {detail.code}
+              {t('resourceId')}: {detail.id}
             </p>
-          ) : null}
-          <p>{detail.legacy ? t('legacy') : t('managed')}</p>
-          {kind === 'queues' ? (
             <p>
-              {t('queuePolicy')}: {detail.policy?.offerTimeoutSec ?? t('unavailable')} /{' '}
-              {detail.policy?.maxTotalPreanswerSec ?? t('unavailable')} /{' '}
-              {detail.policy
-                ? t(`distribution.limitAction.${detail.policy.terminalAction}`, {
-                    defaultValue: t('unavailable'),
-                  })
-                : t('unavailable')}{' '}
-              — {t(detail.isActive ? 'active' : 'inactive')}
+              {t('team')}:{' '}
+              {teams.find((team) => team.id === detail.teamId)?.name ?? t('unavailable')}
             </p>
-          ) : null}
+            <p>
+              {t('revision')}: {detail.configRevision ?? detail.revision}
+            </p>
+            {detail.code ? (
+              <p>
+                {t('code')}: {detail.code}
+              </p>
+            ) : null}
+            <p>{detail.legacy ? t('legacy') : t('managed')}</p>
+            {kind === 'queues' ? <p>{t(detail.isActive ? 'active' : 'inactive')}</p> : null}
+          </div>
           {kind === 'queues' && !detail.legacy && detail.voiceConfigVersion === 1 && api.config ? (
             <Tabs>
               <TabList aria-label={t('tabs.label')}>
@@ -331,24 +322,27 @@ function CatalogSession({
               {/* both panels stay mounted, so a draft in one tab survives a look at the other */}
               <TabPanel id="general" className="vr-panel" shouldForceMount>
                 <ConfigPanel
-                  key={generalVersion}
                   api={api.config}
                   identityKey={identityKey}
                   mode="requirements"
                   queue={detail}
                   onQueueRead={setDetail}
+                  revisionMoved={revisionMoved}
                 />
               </TabPanel>
               {detail.distribution ? (
                 <TabPanel id="distribution" className="vr-panel" shouldForceMount>
                   <DistributionPanel
                     api={api.config}
+                    identityKey={identityKey}
                     queue={detail}
                     distribution={detail.distribution}
-                    onSaved={(queue) => {
+                    onSaved={(queue, from) => {
                       setDetail(queue);
-                      setGeneralVersion((version) => version + 1);
+                      if (queue.configRevision)
+                        setRevisionMoved({ from, to: queue.configRevision });
                     }}
+                    onRead={setDetail}
                   />
                 </TabPanel>
               ) : null}

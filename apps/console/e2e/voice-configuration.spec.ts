@@ -35,6 +35,9 @@ async function harness(
     teardown?: 'PENDING' | 'CONFIRMED' | 'ACTION_REQUIRED';
     legacyAgentSkill?: boolean;
     busy?: boolean;
+    noBackup?: boolean;
+    /** someone else saved the queue first */
+    taken?: boolean;
   } = {},
 ) {
   const writes: Record<string, unknown>[] = [];
@@ -75,6 +78,11 @@ async function harness(
       writes.push(body);
       if (options.conflict)
         return route.fulfill({ status: 409, json: { code: 'REVISION_CONFLICT' } });
+      if (options.taken && body.expectedRevision === 3) {
+        queue.configRevision = 9;
+        queue.distribution = { ...distribution, priority: 2 };
+        return route.fulfill({ status: 409, json: { code: 'REVISION_CONFLICT' } });
+      }
       if (options.busy) return route.fulfill({ status: 409, json: { code: 'CONFIG_BUSY' } });
       revision++;
       if (path === `queues/${queueId}`) {
@@ -83,8 +91,7 @@ async function harness(
         queue.configRevision = revision;
         if (body.distribution) {
           queue.distribution = body.distribution;
-          // the server runs a command id once: the second send reads the first result
-          if (options.lost && writes.length === 1) return route.abort('failed');
+          if (options.lost) return route.abort('failed');
           return route.fulfill({ json: queue });
         }
       }
@@ -121,7 +128,9 @@ async function harness(
         },
       });
     if (path === 'queues')
-      return route.fulfill({ json: { items: [queue, backup], nextCursor: null } });
+      return route.fulfill({
+        json: { items: options.noBackup ? [queue] : [queue, backup], nextCursor: null },
+      });
     if (path === `queues/${queueId}`) return route.fulfill({ json: queue });
     if (path === `queues/${queueId}/runtime`)
       return route.fulfill({
@@ -639,9 +648,12 @@ test('AM2.1 an Admin sets how a queue offers calls and what follows the wait', a
 
   // a draft survives a look at the other tab
   await page.getByRole('tab', { name: 'General', exact: true }).click();
+  const general = page.getByRole('region', { name: 'Queue required skills' });
+  await general.getByRole('textbox', { name: 'Reason (1–500 characters)' }).fill('Keep me');
   await page.getByRole('tab', { name: 'Distribution', exact: true }).click();
   await save.click();
-  await expect(panel.getByText('Saved. New calls use these values from now on')).toBeVisible();
+  await expect(page.getByText('Distribution saved.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Distribution saved.', { exact: false })).toBeFocused();
   expect(data.writes).toHaveLength(1);
   expect(data.writes[0]).toMatchObject({
     expectedRevision: 3,
@@ -656,31 +668,75 @@ test('AM2.1 an Admin sets how a queue offers calls and what follows the wait', a
     },
   });
   await expect(save).toBeDisabled();
-  // the general tab reads the new revision, so its own save is not stale
+  // the general tab keeps its draft and follows the new revision, so its own save is not stale
   await page.getByRole('tab', { name: 'General', exact: true }).click();
-  await page
-    .getByRole('region', { name: 'Queue required skills' })
-    .getByRole('textbox', { name: 'Reason (1–500 characters)' })
-    .fill('Enable recording');
+  await expect(general.getByRole('textbox', { name: 'Reason (1–500 characters)' })).toHaveValue(
+    'Keep me',
+  );
   await page.getByRole('button', { name: 'Turn recording on', exact: true }).click();
   await expect(page.getByText('Recording is on', { exact: true })).toBeVisible();
   expect(data.writes[1]).toMatchObject({ expectedRevision: 5 });
 });
 
-test('AM2.1 a save with an unknown outcome is sent again with the same command', async ({
-  page,
-}) => {
+test('AM2.1 a save with an unknown outcome is checked, also after a reload', async ({ page }) => {
   const data = await harness(page, { ready: true, lost: true });
   const panel = await openDistribution(page);
   await panel.getByLabel('Queue priority').fill('5');
   await panel.getByLabel('Reason (1–500 characters)').fill('Urgent queue');
   await panel.getByRole('button', { name: 'Save distribution', exact: true }).click();
-  await expect(panel.getByRole('alert')).toContainText('could not confirm');
+  await expect(panel.getByRole('alert')).toContainText('not sure whether the last save');
+  await openDistribution(page);
+  await expect(panel.getByRole('alert')).toContainText('not sure whether the last save');
   await expect(panel.getByLabel('Queue priority')).toBeDisabled();
-  await panel.getByRole('button', { name: 'Send the same command again', exact: true }).click();
-  await expect(panel.getByText('Saved. New calls use these values from now on')).toBeVisible();
-  expect(data.writes).toHaveLength(2);
-  expect(data.writes[1]).toEqual(data.writes[0]);
+  await panel.getByRole('button', { name: 'Check the save', exact: true }).click();
+  await expect(page.getByText('Distribution saved.', { exact: false })).toBeVisible();
+  await expect(panel.getByLabel('Queue priority')).toHaveValue('5');
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  expect(data.writes).toHaveLength(1);
+  expect(data.reads).toContain(`commands/${data.writes[0]!.commandId}`);
+});
+
+test('AM2.1 a save that never arrived opens the form again with the draft', async ({ page }) => {
+  await harness(page, { ready: true, lost: true });
+  await page.route('**/api/v1/tenant-voice/commands/*', (route) =>
+    route.fulfill({ status: 404, json: { code: 'RESOURCE_NOT_FOUND' } }),
+  );
+  const panel = await openDistribution(page);
+  await panel.getByLabel('Queue priority').fill('5');
+  await panel.getByLabel('Reason (1–500 characters)').fill('Urgent queue');
+  await panel.getByRole('button', { name: 'Save distribution', exact: true }).click();
+  await panel.getByRole('button', { name: 'Check the save', exact: true }).click();
+  await expect(panel.getByRole('alert')).toContainText('did not go through');
+  await expect(panel.getByLabel('Queue priority')).toHaveValue('5');
+  await expect(panel.getByRole('button', { name: 'Save distribution' })).toBeEnabled();
+});
+
+test('AM2.1 after a conflict the latest values load without losing the draft', async ({ page }) => {
+  const data = await harness(page, { ready: true, taken: true });
+  const panel = await openDistribution(page);
+  const save = panel.getByRole('button', { name: 'Save distribution', exact: true });
+  await panel.getByLabel('Queue priority').fill('5');
+  await panel.getByLabel('Reason (1–500 characters)').fill('Urgent queue');
+  await save.click();
+  await expect(panel.getByRole('alert')).toContainText('what you typed is kept');
+  await expect(save).toBeDisabled();
+  await panel.getByRole('button', { name: 'Load the latest values', exact: true }).click();
+  await expect(panel.getByText(/still hold what you typed/)).toBeVisible();
+  await expect(panel.getByLabel('Queue priority')).toHaveValue('5');
+  await save.click();
+  await expect(page.getByText('Distribution saved.', { exact: false })).toBeVisible();
+  expect(data.writes[1]).toMatchObject({ expectedRevision: 9, distribution: { priority: 5 } });
+});
+
+test('AM2.1 without another queue the backup queue cannot be chosen', async ({ page }) => {
+  await harness(page, { ready: true, noBackup: true });
+  const panel = await openDistribution(page);
+  await expect(panel.getByText('Create another voice queue first', { exact: false })).toBeVisible();
+  await panel.getByRole('button', { name: /When the wait ends$/ }).click();
+  await expect(page.getByRole('option', { name: 'Move to a backup queue' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
 });
 
 test('AM2.1 a busy queue keeps the draft; a Supervisor only reads', async ({ page }) => {
@@ -696,6 +752,9 @@ test('AM2.1 a busy queue keeps the draft; a Supervisor only reads', async ({ pag
   await harness(page, { ready: true, readOnly: true });
   await openDistribution(page);
   await expect(panel.getByText(/Read only\. Only an Admin/)).toBeVisible();
-  await expect(panel.getByLabel('Queue priority')).toBeDisabled();
+  await expect(
+    panel.getByRole('definition').filter({ hasText: 'Longest available' }),
+  ).toBeVisible();
+  await expect(panel.getByRole('textbox')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Save distribution' })).toHaveCount(0);
 });

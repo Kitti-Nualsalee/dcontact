@@ -695,6 +695,8 @@ export class ManagedVoiceRuntime {
       AND NOT EXISTS(SELECT 1 FROM voice_managed_commands cmd JOIN voice_managed_offers old_offer ON old_offer.tenant_id=cmd.tenant_id AND old_offer.id=cmd.offer_id
         WHERE cmd.tenant_id=u.tenant_id AND old_offer.agent_id=u.id AND cmd.status='PENDING' AND cmd.command_type IN ('offer.cancel','call.hangup'))
       AND NOT EXISTS(SELECT 1 FROM voice_managed_offers o WHERE o.tenant_id=u.tenant_id AND o.interaction_id=${call.interactionId}::uuid AND o.agent_id=u.id AND o.outcome IN ('TIMED_OUT','CANCELLED')
+        -- only in the queue it waits in now: a backup queue may ask the Agents of the first one again
+        AND o.assigned_at>=${call.firstQueueEnteredAt}
         -- a call from a flow may wait an hour, so an Agent who missed it is asked again later
         AND (${call.flowPhase === null} OR o.expires_at>clock_timestamp()-${VOICE_FLOW_REOFFER_SEC}*interval '1 second'))
       AND NOT EXISTS(SELECT 1 FROM voice_managed_offers missed WHERE missed.tenant_id=u.tenant_id AND missed.agent_id=u.id AND missed.outcome='TIMED_OUT'

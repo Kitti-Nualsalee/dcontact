@@ -19,6 +19,8 @@ interface Props {
   mode: Mode;
   queue?: CatalogItem;
   onQueueRead?(queue: CatalogItem): void;
+  /** another tab saved this queue on top of `from`: nothing here is out of date, only the revision moved */
+  revisionMoved?: { from: number; to: number };
 }
 interface Pending {
   commandId: string;
@@ -37,7 +39,7 @@ export function ConfigPanel(props: Props) {
     <ConfigSession key={`${props.identityKey}:${props.mode}:${props.queue?.id ?? ''}`} {...props} />
   );
 }
-function ConfigSession({ api, identityKey, mode, queue, onQueueRead }: Props) {
+function ConfigSession({ api, identityKey, mode, queue, onQueueRead, revisionMoved }: Props) {
   const { t: translate } = useTranslation('voiceRouting');
   const t = translate as (key: string, options?: Record<string, unknown>) => string;
   const key = `dc:voice-config:${identityKey}:${mode}:${queue?.id ?? ''}`;
@@ -176,6 +178,15 @@ function ConfigSession({ api, identityKey, mode, queue, onQueueRead }: Props) {
       ++generation.current;
     };
   }, [api, target]);
+  useEffect(() => {
+    if (!revisionMoved) return;
+    const moved = <Item extends { configRevision?: number }>(item: Item | undefined) =>
+      item?.configRevision === revisionMoved.from
+        ? { ...item, configRevision: revisionMoved.to }
+        : item;
+    setCurrentQueue(moved);
+    setSet(moved);
+  }, [revisionMoved]);
   const destination = destinations.find((item) => item.id === target);
   const teamId =
     mode === 'requirements' ? queue?.teamId : users.find((item) => item.id === target)?.teamId;

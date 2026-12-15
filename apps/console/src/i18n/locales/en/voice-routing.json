@@ -86,7 +86,6 @@
   "code": "Skill code",
   "legacy": "Legacy — read only",
   "managed": "Voice configuration",
-  "queuePolicy": "Offer seconds / total wait seconds / terminal action",
   "active": "Active",
   "inactive": "Inactive",
   "back": "Back to list",
@@ -131,7 +130,6 @@
   "distribution": {
     "title": "Distribution and waiting",
     "scope": "Applies to new calls only, and cannot be saved while the queue or its Agents have a call in progress. Calls that come through a flow use the wait and the timeout action of the flow.",
-    "readOnly": "Read only. Only an Admin can change these values, and an approved resource policy is required.",
     "offerGroup": "Offering calls to Agents",
     "waitGroup": "Caller wait",
     "serviceGroup": "Service target",
@@ -152,7 +150,7 @@
     },
     "offerTimeoutSec": {
       "label": "Time for each Agent to answer (seconds)",
-      "hint": "{{least}}–{{most}} seconds, then the next Agent is offered the call"
+      "hint": "{{least}}–{{most}} seconds, then the next Agent is offered the call. Give Agents on a mobile phone at least 20 seconds"
     },
     "noAnswerRestSec": {
       "label": "Pause offers after a missed call (seconds)",
@@ -164,7 +162,7 @@
     },
     "maxWaitSec": {
       "label": "Longest wait (seconds)",
-      "hint": "{{least}}–{{most}} seconds from when the call enters the queue"
+      "hint": "{{least}}–{{most}} seconds from when the call enters the queue. Above 60 seconds some phone carriers may end the call first"
     },
     "limitAction": {
       "label": "When the wait ends",
@@ -174,9 +172,10 @@
     "overflowQueueId": {
       "label": "Backup queue",
       "choose": "Choose a backup queue",
-      "none": "There is no other queue to choose",
+      "none": "Create another voice queue first to use a backup queue",
       "hint": "The caller waits up to {{seconds}} more seconds there. A call moves only once, then hangs up",
-      "inactive": "This queue is inactive. Calls whose wait ends are hung up until it is active"
+      "inactive": "Warning: this backup queue is inactive. Callers whose wait ends are hung up until it is active.",
+      "once": "A call moves only once"
     },
     "backupInactive": "{{name}} (inactive)",
     "backupHidden": "Another team's queue",
@@ -186,12 +185,11 @@
     },
     "slaTargetPct": {
       "label": "Target (% of calls)",
-      "hint": "{{least}}–{{most}}% of calls to answer in time"
+      "hint": "{{least}}–{{most}}% of calls to answer in time. Kept as a target; reports do not show it yet"
     },
     "save": "Save distribution",
-    "saved": "Saved. New calls use these values from now on",
-    "unknown": "We could not confirm whether this was saved. Send the same command again to find out; it will not be saved twice.",
-    "sendAgain": "Send the same command again",
+    "saved": "Distribution saved. New calls use these values from now on",
+    "unknown": "We are not sure whether the last save went through. Check the result before you change anything else.",
     "problems": {
       "range": "Enter a number from {{least}} to {{most}}",
       "shorterThanOffer": "Must not be shorter than the time for each Agent to answer",
@@ -199,10 +197,20 @@
       "reason": "Enter a reason of 1–500 characters"
     },
     "errors": {
-      "CONFIG_BUSY": "The queue or one of its Agents has a call in progress. Save again when it ends.",
-      "VALIDATION_FAILED": "The server refused one of the values. Check them and save again.",
-      "RESOURCE_NOT_FOUND": "This queue or the backup queue was not found. Reload the page and choose again.",
-      "REVISION_CONFLICT": "Someone changed this queue. Reload the page before saving again."
-    }
+      "CONFIG_BUSY": "The queue or one of its Agents has a call in progress. Your values are still here; save again when it ends.",
+      "VALIDATION_FAILED": "One of the values was not accepted. Check them and save again.",
+      "RESOURCE_NOT_FOUND": "This queue or the backup queue no longer exists. Choose another backup queue or go back to the list.",
+      "REVISION_CONFLICT": "Someone changed this queue. Load the latest values before saving; what you typed is kept.",
+      "NOT_SAVED": "The last save did not go through. Check the values and save again."
+    },
+    "access": {
+      "read": "Read only. Only an Admin can change these values.",
+      "notReady": "These values cannot be changed yet, because your organization has no approved resource policy. Contact your service provider."
+    },
+    "check": "Check the save",
+    "readLatest": "Load the latest values",
+    "kept": "Someone changed this queue while you were typing. The fields below still hold what you typed; saving replaces the latest values.",
+    "useSaved": "Use the latest values instead",
+    "unchanged": "Nothing has changed yet"
   }
 }

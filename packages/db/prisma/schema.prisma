@@ -4678,6 +4678,7 @@ model Interaction {
   @@unique([tenantId, id], map: "interactions_tenant_managed_id")
   @@unique([tenantId, externalId])
   @@index([tenantId, queuedAt])
+  @@index([tenantId, agentId, endedAt])
   @@index([tenantId, conversationId, queuedAt])
   @@index([tenantId, reopenedFromInteractionId])
   @@index([tenantId, ivrInputExpiresAt])

@@ -24,7 +24,16 @@ const STRATEGIES = [
 type Draft = Omit<QueueDistribution, NumberField> & Record<NumberField, string>;
 type Field = NumberField | 'overflowQueueId' | 'reason';
 type Problem = 'range' | 'shorterThanOffer' | 'required' | 'reason';
-type Command = Parameters<ConfigApi['queue']>[1];
+type Command = NonNullable<Parameters<ConfigApi['queue']>[1]>;
+
+function storedCommand(key: string): string | undefined {
+  try {
+    const id = sessionStorage.getItem(key);
+    return id && /^[0-9a-f-]{36}$/.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const draftOf = (distribution: QueueDistribution): Draft => ({
   ...distribution,
@@ -77,14 +86,20 @@ const refused = (error: unknown) =>
 /** AM2.1: how one managed queue offers its calls to Agents and how long its callers wait. */
 export function DistributionPanel({
   api,
+  identityKey,
   queue,
   distribution,
   onSaved,
+  onRead,
 }: {
   api: ConfigApi;
+  identityKey: string;
   queue: CatalogItem;
   distribution: QueueDistribution;
-  onSaved(queue: CatalogItem): void;
+  /** saved here, on top of the revision `from` */
+  onSaved(queue: CatalogItem, from: number): void;
+  /** read again, because someone else changed the queue */
+  onRead(queue: CatalogItem): void;
 }) {
   const { t: translate } = useTranslation('voiceRouting');
   const t = translate as (key: string, options?: Record<string, unknown>) => string;
@@ -92,31 +107,52 @@ export function DistributionPanel({
   const [draft, setDraft] = useState(() => draftOf(distribution));
   const [reason, setReason] = useState('');
   const [attempted, setAttempted] = useState(false);
-  const [canWrite, setCanWrite] = useState<boolean>();
+  const [access, setAccess] = useState<'edit' | 'read' | 'notReady'>();
   const [queues, setQueues] = useState<CatalogItem[]>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [unknown, setUnknown] = useState<Command>();
+  // only the id is kept in the browser: enough to ask the server what became of the command after a reload
+  const storageKey = `dc:voice-config:${identityKey}:distribution:${queue.id}`;
+  const [unknown, setUnknown] = useState(() => storedCommand(storageKey));
   const [error, setError] = useState<string>();
+  const [kept, setKept] = useState(false);
   const [saved, setSaved] = useState(false);
   const alive = useRef(true);
   const form = useRef<HTMLElement>(null);
-  const alert = useRef<HTMLParagraphElement>(null);
+  const alert = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const confirmation = useRef<HTMLParagraphElement>(null);
 
-  // values saved elsewhere replace the form; a save of another tab leaves them, and so the draft, alone
+  // values saved elsewhere replace an untouched form; what the Admin typed stays, with a note that says so
   const base = useRef(distribution);
   useEffect(() => {
-    if (same(base.current, distribution)) return;
+    const before = base.current;
+    if (same(before, distribution)) return;
     base.current = distribution;
-    setDraft(draftOf(distribution));
+    if (same(valueOf(draft), before) || same(valueOf(draft), distribution)) {
+      setDraft(draftOf(distribution));
+      setKept(false);
+    } else setKept(true);
   }, [distribution]);
+
+  function remember(commandId: string | undefined) {
+    setUnknown(commandId);
+    try {
+      if (commandId) sessionStorage.setItem(storageKey, commandId);
+      else sessionStorage.removeItem(storageKey);
+    } catch {
+      /* storage disabled: the id stays in the page's memory */
+    }
+  }
 
   const load = () => {
     setLoadFailed(false);
     Promise.all([api.capabilities(), allPages((cursor) => api.catalog('queues', cursor))]).then(
       ([capabilities, items]) => {
         if (!alive.current) return;
-        setCanWrite(capabilities.canWrite && capabilities.configuration.ready);
+        setAccess(
+          !capabilities.canWrite ? 'read' : capabilities.configuration.ready ? 'edit' : 'notReady',
+        );
         setQueues(items);
       },
       () => {
@@ -134,35 +170,94 @@ export function DistributionPanel({
 
   const change = (next: Partial<Draft>) => {
     setDraft((current) => ({ ...current, ...next }));
+    if (error !== 'REVISION_CONFLICT') setError(undefined);
     setSaved(false);
-    setError(undefined);
   };
   const problems = problemsOf(draft, reason);
   const dirty =
     NUMBER_FIELDS.some((field) => draft[field].trim() !== String(distribution[field])) ||
     !same({ ...valueOf(draft) }, distribution);
-  const locked = !canWrite || saving || !!unknown;
+  const locked = access !== 'edit' || saving || !!unknown;
+  const stale = error === 'REVISION_CONFLICT';
 
-  function send(command: NonNullable<Command>) {
+  function failed(code: string) {
+    setError(code);
+    window.requestAnimationFrame(() => alert.current?.focus());
+  }
+  function succeeded(result: CatalogItem, from: number) {
+    remember(undefined);
+    setReason('');
+    setAttempted(false);
+    setKept(false);
+    if (result.distribution) setDraft(draftOf(result.distribution));
+    setSaved(true);
+    onSaved(result, from);
+    // the Save button turns off once the queue is saved, so the keyboard needs somewhere to continue
+    window.requestAnimationFrame(() => confirmation.current?.focus());
+  }
+  const codeOf = (failure: unknown) =>
+    failure instanceof CatalogApiError ? failure.code : 'FAILED';
+
+  function send(command: Command) {
     setSaving(true);
-    setError(undefined);
     setSaved(false);
+    setError(undefined);
+    remember(command.commandId);
     api
       .queue(queue.id, command)
       .then(
         (result) => {
-          if (!alive.current) return;
-          setUnknown(undefined);
-          setReason('');
-          setAttempted(false);
-          setSaved(true);
-          onSaved(result);
+          if (alive.current) succeeded(result, command.expectedRevision);
+          else remember(undefined);
         },
         (failure: unknown) => {
           if (!alive.current) return;
-          setUnknown(refused(failure) ? undefined : command);
-          setError(failure instanceof CatalogApiError ? failure.code : 'FAILED');
-          window.requestAnimationFrame(() => alert.current?.focus());
+          if (refused(failure)) remember(undefined);
+          failed(codeOf(failure));
+        },
+      )
+      .finally(() => {
+        if (alive.current) setSaving(false);
+      });
+  }
+
+  /** Asks the server whether the last save arrived. If it did not, the form opens again with the draft in it. */
+  function check(commandId: string) {
+    setSaving(true);
+    setSaved(false);
+    setError(undefined);
+    api
+      .command(commandId)
+      .then(() => api.queue(queue.id))
+      .then(
+        (result) => {
+          if (alive.current) succeeded(result, (result.configRevision ?? 1) - 1);
+        },
+        (failure: unknown) => {
+          if (!alive.current) return;
+          const missing = failure instanceof CatalogApiError && failure.status === 404;
+          if (missing) remember(undefined);
+          failed(missing ? 'NOT_SAVED' : codeOf(failure));
+        },
+      )
+      .finally(() => {
+        if (alive.current) setSaving(false);
+      });
+  }
+
+  function readLatest() {
+    setSaving(true);
+    api
+      .queue(queue.id)
+      .then(
+        (result) => {
+          if (!alive.current) return;
+          setError(undefined);
+          onRead(result);
+          window.requestAnimationFrame(() => heading.current?.focus());
+        },
+        (failure: unknown) => {
+          if (alive.current) failed(codeOf(failure));
         },
       )
       .finally(() => {
@@ -198,20 +293,30 @@ export function DistributionPanel({
       errorMessage: t(`distribution.problems.${problem}`, { least, most }),
     };
   };
-  const number = (field: NumberField) => (
-    <TextField
-      label={t(`distribution.${field}.label`)}
-      description={t(`distribution.${field}.hint`, {
-        least: RANGES[field][0],
-        most: RANGES[field][1],
-      })}
-      value={draft[field]}
-      onChange={(value) => change({ [field]: value })}
-      inputMode="numeric"
-      isDisabled={locked}
-      {...shown(field)}
-    />
+  const readOnly = access === 'read' || access === 'notReady';
+  const reading = (label: string, value: string) => (
+    <dl className="vr-reading">
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </dl>
   );
+  const number = (field: NumberField) =>
+    readOnly ? (
+      reading(t(`distribution.${field}.label`), draft[field])
+    ) : (
+      <TextField
+        label={t(`distribution.${field}.label`)}
+        description={t(`distribution.${field}.hint`, {
+          least: RANGES[field][0],
+          most: RANGES[field][1],
+        })}
+        value={draft[field]}
+        onChange={(value) => change({ [field]: value })}
+        inputMode="numeric"
+        isDisabled={locked}
+        {...shown(field)}
+      />
+    );
   const backups = (queues ?? []).filter(
     (item) => item.id !== queue.id && !item.legacy && item.voiceConfigVersion === 1,
   );
@@ -223,11 +328,36 @@ export function DistributionPanel({
   if (draft.overflowQueueId && queues && !backup)
     backupOptions.push({ id: draft.overflowQueueId, label: t('distribution.backupHidden') });
 
+  const noBackup = !!queues && !backupOptions.length;
+  // Select ties its description to the button only if it is there from the first render
+  const loadedKey = queues ? 'loaded' : 'loading';
+
   return (
-    <section ref={form} className="vr-distribution" aria-labelledby={headingId} aria-busy={saving}>
-      <h3 id={headingId}>{t('distribution.title')}</h3>
+    <section
+      ref={form}
+      className="vr-distribution"
+      aria-labelledby={headingId}
+      aria-busy={saving || (!access && !loadFailed)}
+    >
+      <h3 ref={heading} id={headingId} tabIndex={-1}>
+        {t('distribution.title')}
+      </h3>
       <p className="vr-hint">{t('distribution.scope')}</p>
-      {canWrite === false ? <p className="vr-hint">{t('distribution.readOnly')}</p> : null}
+      {readOnly ? <p className="vr-note">{t(`distribution.access.${access}`)}</p> : null}
+      {kept ? (
+        <div className="vr-note" role="status">
+          <p>{t('distribution.kept')}</p>
+          <Button
+            onPress={() => {
+              setDraft(draftOf(distribution));
+              setKept(false);
+            }}
+            isDisabled={saving}
+          >
+            {t('distribution.useSaved')}
+          </Button>
+        </div>
+      ) : null}
       {loadFailed ? (
         <div role="alert" className="vr-alert">
           <p>{t('errors.FAILED')}</p>
@@ -237,20 +367,27 @@ export function DistributionPanel({
 
       <fieldset className="vr-group">
         <legend>{t('distribution.offerGroup')}</legend>
-        <Select
-          label={t('distribution.routingStrategy.label')}
-          description={t(`distribution.routingStrategy.${draft.routingStrategy}.hint`)}
-          selectedKey={draft.routingStrategy}
-          onSelectionChange={(key) => {
-            const routingStrategy = STRATEGIES.find((strategy) => strategy === key);
-            if (routingStrategy) change({ routingStrategy });
-          }}
-          isDisabled={locked}
-          options={STRATEGIES.map((strategy) => ({
-            id: strategy,
-            label: t(`distribution.routingStrategy.${strategy}.name`),
-          }))}
-        />
+        {readOnly ? (
+          reading(
+            t('distribution.routingStrategy.label'),
+            t(`distribution.routingStrategy.${draft.routingStrategy}.name`),
+          )
+        ) : (
+          <Select
+            label={t('distribution.routingStrategy.label')}
+            description={t(`distribution.routingStrategy.${draft.routingStrategy}.hint`)}
+            selectedKey={draft.routingStrategy}
+            onSelectionChange={(key) => {
+              const routingStrategy = STRATEGIES.find((strategy) => strategy === key);
+              if (routingStrategy) change({ routingStrategy });
+            }}
+            isDisabled={locked}
+            options={STRATEGIES.map((strategy) => ({
+              id: strategy,
+              label: t(`distribution.routingStrategy.${strategy}.name`),
+            }))}
+          />
+        )}
         {number('offerTimeoutSec')}
         {number('noAnswerRestSec')}
         {number('priority')}
@@ -259,43 +396,57 @@ export function DistributionPanel({
       <fieldset className="vr-group">
         <legend>{t('distribution.waitGroup')}</legend>
         {number('maxWaitSec')}
-        <Select
-          label={t('distribution.limitAction.label')}
-          selectedKey={draft.limitAction}
-          onSelectionChange={(key) =>
-            change({ limitAction: key === 'OVERFLOW_QUEUE' ? 'OVERFLOW_QUEUE' : 'HANGUP' })
-          }
-          isDisabled={locked}
-          options={(['HANGUP', 'OVERFLOW_QUEUE'] as const).map((action) => ({
-            id: action,
-            label: t(`distribution.limitAction.${action}`),
-          }))}
-        />
-        {draft.limitAction === 'OVERFLOW_QUEUE' ? (
+        {readOnly ? (
+          reading(
+            t('distribution.limitAction.label'),
+            t(`distribution.limitAction.${draft.limitAction}`),
+          )
+        ) : (
           <Select
+            key={loadedKey}
+            label={t('distribution.limitAction.label')}
+            description={noBackup ? t('distribution.overflowQueueId.none') : undefined}
+            selectedKey={draft.limitAction}
+            onSelectionChange={(key) =>
+              change({ limitAction: key === 'OVERFLOW_QUEUE' ? 'OVERFLOW_QUEUE' : 'HANGUP' })
+            }
+            isDisabled={locked}
+            options={(['HANGUP', 'OVERFLOW_QUEUE'] as const).map((action) => ({
+              id: action,
+              label: t(`distribution.limitAction.${action}`),
+              isDisabled: action === 'OVERFLOW_QUEUE' && noBackup,
+            }))}
+          />
+        )}
+        {draft.limitAction !== 'OVERFLOW_QUEUE' ? null : readOnly ? (
+          reading(
+            t('distribution.overflowQueueId.label'),
+            backupOptions.find((option) => option.id === draft.overflowQueueId)?.label ??
+              t('distribution.backupHidden'),
+          )
+        ) : (
+          <Select
+            key={loadedKey}
             label={t('distribution.overflowQueueId.label')}
             description={
-              backup && !backup.isActive
-                ? t('distribution.overflowQueueId.inactive')
-                : backup?.distribution
-                  ? t('distribution.overflowQueueId.hint', {
-                      seconds: backup.distribution.maxWaitSec,
-                    })
-                  : undefined
+              backup?.isActive && backup.distribution
+                ? t('distribution.overflowQueueId.hint', {
+                    seconds: backup.distribution.maxWaitSec,
+                  })
+                : t('distribution.overflowQueueId.once')
             }
             selectedKey={draft.overflowQueueId}
             onSelectionChange={(key) =>
               change({ overflowQueueId: key === null ? null : String(key) })
             }
-            placeholder={t(
-              queues && !backupOptions.length
-                ? 'distribution.overflowQueueId.none'
-                : 'distribution.overflowQueueId.choose',
-            )}
+            placeholder={t('distribution.overflowQueueId.choose')}
             isDisabled={locked || !backupOptions.length}
             options={backupOptions}
             {...shown('overflowQueueId')}
           />
+        )}
+        {draft.limitAction === 'OVERFLOW_QUEUE' && backup && !backup.isActive ? (
+          <p className="vr-warning">{t('distribution.overflowQueueId.inactive')}</p>
         ) : null}
       </fieldset>
 
@@ -305,41 +456,54 @@ export function DistributionPanel({
         {number('slaTargetPct')}
       </fieldset>
 
-      {canWrite ? (
+      {readOnly ? null : (
         <div className="vr-save">
           <TextField
             label={t('config.reason')}
             value={reason}
-            onChange={(value) => {
-              setReason(value);
-              setSaved(false);
-            }}
+            onChange={setReason}
             isDisabled={locked}
             {...shown('reason')}
           />
-          <Button variant="primary" onPress={save} isDisabled={locked || !dirty}>
+          <Button variant="primary" onPress={save} isDisabled={locked || !dirty || stale}>
             {t('distribution.save')}
           </Button>
+          <p role="status" className="vr-hint">
+            {saving
+              ? t('saving')
+              : !access && !loadFailed
+                ? t('loading')
+                : access && !dirty && !unknown && !saved
+                  ? t('distribution.unchanged')
+                  : ''}
+          </p>
         </div>
-      ) : null}
-      {error ? (
-        <p ref={alert} role="alert" tabIndex={-1} className="vr-error">
-          {unknown
-            ? t('distribution.unknown')
-            : t(`distribution.errors.${error}`, {
-                defaultValue: t(`errors.${error}`, { defaultValue: t('errors.FAILED') }),
-              })}
+      )}
+      {saved ? (
+        <p ref={confirmation} role="status" tabIndex={-1} className="vr-note">
+          {t('distribution.saved')}
         </p>
       ) : null}
-      {/* the server runs a command id once, so sending it again only finds out or finishes the save */}
-      {unknown ? (
-        <Button onPress={() => send(unknown)} isDisabled={saving}>
-          {t('distribution.sendAgain')}
-        </Button>
+      {error || unknown ? (
+        <div ref={alert} role="alert" tabIndex={-1} className="vr-error">
+          {saving ? null : (
+            <>
+              <p>
+                {unknown
+                  ? t('distribution.unknown')
+                  : t(`distribution.errors.${error}`, {
+                      defaultValue: t(`errors.${error}`, { defaultValue: t('errors.FAILED') }),
+                    })}
+              </p>
+              {unknown ? (
+                <Button onPress={() => check(unknown)}>{t('distribution.check')}</Button>
+              ) : stale ? (
+                <Button onPress={readLatest}>{t('distribution.readLatest')}</Button>
+              ) : null}
+            </>
+          )}
+        </div>
       ) : null}
-      <p role="status" className="vr-hint">
-        {saving ? t('saving') : saved ? t('distribution.saved') : ''}
-      </p>
     </section>
   );
 }

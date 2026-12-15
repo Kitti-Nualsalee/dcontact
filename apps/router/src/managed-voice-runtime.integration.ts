@@ -799,6 +799,15 @@ test('AM2.1 a call whose wait ends moves once to the backup queue and waits for 
   );
   await tickAndFlush(restarted, tenantId, 'fs-test');
   assert.equal((await waitOf(context, event.callUuid)).waitSec, 30);
+  // both queues share a team: the Agent who missed the call in the first queue is asked again in the second
+  const asked = await owner.$queryRaw<
+    { agentId: string; outcome: string }[]
+  >`SELECT agent_id AS "agentId",outcome FROM voice_managed_offers WHERE tenant_id=${tenantId}::uuid ORDER BY assigned_at`;
+  assert.deepEqual(
+    asked.map((offer) => offer.outcome),
+    ['TIMED_OUT', 'PENDING'],
+  );
+  assert.equal(asked[0]!.agentId, asked[1]!.agentId);
   await age(context, event.callUuid, 30);
   await tickAndFlush(restarted, tenantId, 'fs-test');
   const ended = await waitOf(context, event.callUuid);

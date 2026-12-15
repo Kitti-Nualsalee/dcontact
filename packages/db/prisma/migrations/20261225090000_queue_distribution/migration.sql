@@ -71,6 +71,8 @@ ALTER TABLE voice_managed_offers ADD CONSTRAINT voice_managed_offers_check
   CHECK (expires_at > assigned_at AND expires_at <= assigned_at + interval '60 seconds');
 -- who was offered last, and who has just missed a call
 CREATE INDEX voice_managed_offers_agent_idx ON voice_managed_offers (tenant_id, agent_id, assigned_at);
+-- whose last work ended longest ago, asked every second while a call waits
+CREATE INDEX interactions_tenant_id_agent_id_ended_at_idx ON interactions (tenant_id, agent_id, ended_at);
 
 -- A call waits for the limit of its queue, stored when it enters. overflow_from_queue_id: the queue whose limit
 -- passed before the call moved, once, to the backup queue; the wait then starts again with that queue's limit.
