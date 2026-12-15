@@ -444,8 +444,9 @@ for (const lang of ['th', 'en'] as const) {
 
   test(`info strip: announced as a status with no icon (${lang})`, async ({ page }) => {
     await page.goto(`/?view=shell&lang=${lang}&strip=info`);
-    const strip = page.getByRole('status', { name: tx('shellDemo.strip.infoTitle') });
+    const strip = page.getByRole('region', { name: tx('shellDemo.strip.infoTitle') });
     await expect(strip).toBeVisible();
+    await expect(strip.getByRole('status')).toContainText(tx('shellDemo.strip.infoTitle'));
     await expect(strip.locator('svg')).toHaveCount(0);
     await expect(
       strip.getByRole('button', { name: tx('shellDemo.strip.infoAction') }),

@@ -1164,8 +1164,9 @@
       "renewing": "Renewing…",
       "acknowledge": "Got it",
       "renewed": "Renewed. Signed in until {{time}}",
-      "unchanged": "You signed in, but the end time has not changed",
-      "failed": "Not renewed. Try again before the time is up"
+      "unchanged": "You signed in, but the end time has not changed. Sign in again when it ends",
+      "failed": "Not renewed. The window may have been closed or blocked. Allow popups and try again",
+      "renewingDetail": "Sign in using the window that opened"
     },
     "newVersion": {
       "title": "A new version of Workspace is available",

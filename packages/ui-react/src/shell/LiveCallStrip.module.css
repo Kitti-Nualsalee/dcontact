@@ -14,6 +14,15 @@
   color: var(--dc-info-fg);
 }
 
+.attention {
+  background: var(--dc-attention-bg);
+  color: var(--dc-attention-fg-strong);
+}
+
+.attention .detail {
+  color: inherit;
+}
+
 .icon {
   display: inline-flex;
   flex: none;
@@ -51,6 +60,11 @@
   font: inherit;
   font-weight: var(--dc-weight-semibold);
   cursor: pointer;
+}
+
+.action[aria-disabled='true'] {
+  border-style: dashed;
+  cursor: progress;
 }
 
 .action:focus-visible {

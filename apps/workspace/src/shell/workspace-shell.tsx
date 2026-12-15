@@ -151,7 +151,6 @@ export function WorkspaceShell({
       setAcknowledgedEnd(endsAt);
       return;
     }
-    if (renewing) return;
     setRenewing(true);
     const result = await renew();
     setRenewing(false);
@@ -623,13 +622,16 @@ export function WorkspaceShell({
     sessionEnding &&
     (acknowledgedEnd === undefined || wasSessionExtended(acknowledgedEnd, sessionEnding.endsAt)) ? (
       <LiveCallStrip
-        tone="info"
+        tone="attention"
+        busy={renewing}
         title={workspaceText('shellV3.sessionEnding.title', {
           time: formatters.time(sessionEnding.endsAt),
         })}
         detail={workspaceText(
           sessionEnding.renew
-            ? 'shellV3.sessionEnding.renewDetail'
+            ? renewing
+              ? 'shellV3.sessionEnding.renewingDetail'
+              : 'shellV3.sessionEnding.renewDetail'
             : 'shellV3.sessionEnding.waitDetail',
         )}
         actionLabel={workspaceText(

@@ -712,7 +712,7 @@ test('#1184 U4.1 v3: a new build shows a reload strip when no work is in hand', 
   await page.goto('/?authHarness=1&tenant=demo');
   await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Agent Workspace', exact: true })).toBeVisible();
-  const strip = page.getByRole('status', { name: th('workspace:shellV3.newVersion.title') });
+  const strip = page.getByRole('region', { name: th('workspace:shellV3.newVersion.title') });
   await expect(strip).toHaveCount(0);
 
   await page.clock.fastForward(61_000);
@@ -761,7 +761,7 @@ test('#1184 U4.1 v3: the reload strip waits while a call is in hand', async ({ p
     0,
   );
   await expect(
-    page.getByRole('status', { name: th('workspace:shellV3.newVersion.title') }),
+    page.getByRole('region', { name: th('workspace:shellV3.newVersion.title') }),
   ).toHaveCount(0);
 });
 
@@ -1564,8 +1564,9 @@ async function openWithCallBeforeSessionEnds(page: Page, query = '') {
 
 const sessionStrip = (page: Page) =>
   page
-    .getByRole('status')
-    .filter({ hasText: th('workspace:shellV3.sessionEnding.title', { time: '' }).trim() });
+    .getByRole('region')
+    .filter({ has: page.getByRole('status') })
+    .filter({ hasText: th('workspace:shellV3.sessionEnding.title', { time: '' }).split('  ')[0]! });
 
 /** an identity provider whose new session lasts `lifetime` seconds */
 async function mockSignIn(page: Page, lifetime: number) {
@@ -1630,6 +1631,8 @@ test('#1187 U7.3 v3: without renewal the strip tells the time and stays away onc
     .getByRole('button', { name: th('workspace:shellV3.sessionEnding.acknowledge') })
     .click();
   await expect(strip).toHaveCount(0);
+  // the focus was on the button: it moves to the content, not to <body>
+  await expect(page.locator('#dc-main')).toBeFocused();
   // the next token refresh measures the same end again
   await page.getByRole('button', { name: 'Session ending fixture', exact: true }).click();
   await expect(page.locator('.aw-v3-context > .aw-call-caller')).toHaveText('0810000004');
@@ -1650,7 +1653,9 @@ test('#1187 U7.3 v3: renewing in a popup during a call keeps the page and the ca
   await expect.poll(() => opened.isClosed()).toBe(true);
   await expect(sessionStrip(page)).toHaveCount(0);
   await expect(
-    page.getByText(th('workspace:shellV3.sessionEnding.renewed', { time: '' }).trim()).first(),
+    page
+      .getByText(th('workspace:shellV3.sessionEnding.renewed', { time: '' }).split('  ')[0]!)
+      .first(),
   ).toBeVisible();
   // the cookie alone must not count as a renewal
   expect(seen).toEqual([{ prompt: 'login' }]);
@@ -1688,3 +1693,22 @@ test('#1187 U7.3 v3: a blocked popup leaves the sign-in, the call and the strip 
   await expect(page.getByText(th('workspace:recovery.authRequired'))).toHaveCount(0);
   await expect(page.locator('.aw-v3-context > .aw-call-caller')).toHaveText('0810000004');
 });
+
+for (const [name, path] of [
+  ['supervisor', '&view=supervisor'],
+  ['chat', '#/chat'],
+] as const)
+  test(`#1187 U7.3 v3: when the sign-in ends on the ${name} page it offers to sign in again there`, async ({
+    page,
+  }) => {
+    await mockApis(page, { shellV2: false, shellV3: true });
+    await page.goto(`/?authHarness=1&tenant=demo${path}`);
+    await page.getByRole('button', { name: 'Session ending fixture', exact: true }).click();
+    await expect(sessionStrip(page)).toBeVisible();
+    await page.getByRole('button', { name: 'Expire fixture', exact: true }).click();
+    await expect(page.getByText(th('workspace:recovery.authRequired'))).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: th('workspace:recovery.signIn'), exact: true }),
+    ).toBeVisible();
+    await expect(sessionStrip(page)).toHaveCount(0);
+  });

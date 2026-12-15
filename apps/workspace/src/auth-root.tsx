@@ -388,19 +388,43 @@ export function AuthenticatedWorkspace({
           }
         : undefined,
   } as const;
+  // the sign-in ended or changed hands: every view offers the way back, not only the agent's (#1187 U7.3)
+  const signInNotice =
+    !auth.isAuthenticated || auth.error || identityBlocked.current ? (
+      <section role="status" className="aw-panel">
+        <p>{t(identityBlocked.current ? 'recovery.identityChanged' : 'recovery.authRequired')}</p>
+        {popupFailed ? <p role="alert">{t('recovery.popupFailed')}</p> : null}
+        <Button isDisabled={popupPending} onPress={() => void signInAgain()}>
+          {t('recovery.signIn')}
+        </Button>
+        {identityBlocked.current ? (
+          <Button onPress={() => void phone.current?.hangup()}>{t('recovery.endCall')}</Button>
+        ) : null}
+      </section>
+    ) : null;
   if (view === 'chat') {
     return (
-      <WorkspaceShell {...shellProps} appId="internal-chat">
-        {null}
-      </WorkspaceShell>
+      <>
+        {signInNotice}
+        <div hidden={identityBlocked.current}>
+          <WorkspaceShell {...shellProps} appId="internal-chat">
+            {null}
+          </WorkspaceShell>
+        </div>
+      </>
     );
   }
   // #1164: a Phone-only employee has no customer work, so Phone is the whole Workspace
   if (view === 'phone') {
     return (
-      <WorkspaceShell {...shellProps} appId="phone">
-        {null}
-      </WorkspaceShell>
+      <>
+        {signInNotice}
+        <div hidden={identityBlocked.current}>
+          <WorkspaceShell {...shellProps} appId="phone">
+            {null}
+          </WorkspaceShell>
+        </div>
+      </>
     );
   }
   const supervisorShown = view === 'supervisor';
@@ -409,18 +433,7 @@ export function AuthenticatedWorkspace({
 
   return (
     <>
-      {agentVisited.current && (!auth.isAuthenticated || auth.error || identityBlocked.current) ? (
-        <section role="status" className="aw-panel">
-          <p>{t(identityBlocked.current ? 'recovery.identityChanged' : 'recovery.authRequired')}</p>
-          {popupFailed ? <p role="alert">{t('recovery.popupFailed')}</p> : null}
-          <Button isDisabled={popupPending} onPress={() => void signInAgain()}>
-            {t('recovery.signIn')}
-          </Button>
-          {identityBlocked.current ? (
-            <Button onPress={() => void phone.current?.hangup()}>{t('recovery.endCall')}</Button>
-          ) : null}
-        </section>
-      ) : null}
+      {signInNotice}
       <div hidden={identityBlocked.current}>
         <WorkspaceShell
           {...shellProps}
