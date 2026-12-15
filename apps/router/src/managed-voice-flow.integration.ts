@@ -255,8 +255,15 @@ async function fixture(
       return { confirmed: true };
     },
   };
+  const errors: string[] = [];
   const runtimeWith = (flows: boolean) =>
-    new ManagedVoiceRuntime(application, directPort, dispatch, flows ? flowPort : undefined);
+    new ManagedVoiceRuntime(
+      application,
+      directPort,
+      dispatch,
+      flows ? flowPort : undefined,
+      (message) => errors.push(message),
+    );
   const runtime = runtimeWith(options.flows !== false);
   const callUuid = randomUUID();
   const call = { tenantId, telephonyNodeId: NODE, callUuid };
@@ -288,6 +295,14 @@ async function fixture(
     commands,
     runtime,
     runtimeWith,
+    errors,
+    /** every step of the flow throws from now on */
+    breakFlow: () => {
+      const { flow } = runtime as unknown as { flow: { environment: () => Promise<never> } };
+      flow.environment = async () => {
+        throw new Error('broken step');
+      };
+    },
     call,
     state,
     agentState,
@@ -614,6 +629,50 @@ test('a flow that cannot even start leaves the call to the queue of the number',
     (now.interaction.metadata as { flow: { failed: string } }).flow.failed,
     'START_FAILED',
   );
+  assert.equal(f.errors.length, 1);
+});
+
+test('a step that breaks sends the caller to the queue of the number and drops what was entered', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.press('3');
+  for (const key of ['4', '7']) await f.press(key);
+  f.breakFlow();
+  await f.press('1');
+  const now = await f.state();
+  assert.equal(now.interaction.state, 'QUEUED');
+  assert.equal(now.interaction.queueId, f.entryQueueId);
+  assert.equal(now.managed.phase, 'QUEUED');
+  assert.equal(now.run?.outcome, 'FAILED');
+  assert.deepEqual((now.run?.state as { vars: object; wait: null }).vars, {});
+  assert.deepEqual(f.line.at(-1), { do: 'wait', clips: [] });
+  assert.equal(f.errors.length, 1);
+});
+
+test('a caller who hangs up is closed even when the flow can no longer be stepped', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  f.breakFlow();
+  await f.runtime.handle({ ...f.call, type: 'call.hangup' });
+  const now = await f.state();
+  assert.equal(now.interaction.state, 'ABANDONED');
+  assert.ok(now.run?.endedAt);
+});
+
+test('a call whose node never came back is closed by another node, its numbers masked', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.press('3');
+  for (const key of ['4', '7']) await f.press(key);
+  await f.runtime.tick(f.tenantId, 'fs-other');
+  assert.equal((await f.state()).interaction.state, 'QUEUED', 'still the work of its own node');
+  await f.expire();
+  await f.runtime.tick(f.tenantId, 'fs-other');
+  const now = await f.state();
+  assert.equal(now.interaction.state, 'ABANDONED');
+  assert.ok(now.run?.endedAt);
+  const { vars, wait } = now.run!.state as { vars: object; wait?: unknown };
+  assert.ok(!JSON.stringify([vars, wait ?? null]).includes('47'));
 });
 
 test('a closing message that cannot be played rings until the line ends', async (t) => {

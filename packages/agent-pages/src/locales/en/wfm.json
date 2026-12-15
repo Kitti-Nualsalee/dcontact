@@ -65,6 +65,7 @@
   },
   "setup": {
     "title": "Shift setup",
+    "forbidden": "Only an Admin can change the shift setup. Contact your organization's admin.",
     "scope": "Sites, labor rules, shift templates and activity types used to plan schedules. Changes apply to the next schedule you publish.",
     "tabs": "Parts of shift setup",
     "status": "Status",
