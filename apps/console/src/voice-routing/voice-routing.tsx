@@ -549,7 +549,8 @@ function CatalogSession({
             />
           ) : null}
           <div ref={copyButton} className="vr-actions">
-            {managedQueue && api.config && caps?.canWrite && !copying ? (
+            {/* a copy that is not finished is completed first: the form would go on with that one */}
+            {managedQueue && api.config && caps?.canWrite && !copying && !halfMade ? (
               <Button
                 onPress={() => setCopying(true)}
                 isDisabled={!caps.configuration.ready || quotaReached}
@@ -561,7 +562,7 @@ function CatalogSession({
               {t('back')}
             </Button>
           </div>
-          {managedQueue && caps?.canWrite && !copying && quotaReached ? (
+          {managedQueue && caps?.canWrite && !copying && !halfMade && quotaReached ? (
             <p className="vr-hint">{t('copy.quota', { limit: quota?.limit })}</p>
           ) : null}
         </article>
