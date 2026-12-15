@@ -677,3 +677,83 @@ test('adherence lists the person furthest off first and shows their stretches; s
     },
   });
 });
+
+test('#1222 the planner reads a forecast against what arrived; an unmeasured day is no data, not zero', async ({
+  page,
+}) => {
+  const server = seeded();
+  await mock(page, server);
+  const started = addDays(new Date().toISOString().slice(0, 10), -5);
+  const forecast = {
+    id: SCHEDULE,
+    groupId: SITE,
+    name: 'Round 1',
+    startDate: started,
+    endDate: addDays(started, 6),
+    channels: ['VOICE'],
+    status: 'IN_USE',
+    lastRunAt: null,
+    version: 1,
+  };
+  const figures = {
+    actual: 120,
+    forecast: 100,
+    wapePct: 25.5,
+    actualAhtSec: 310,
+    forecastAhtSec: 300,
+  };
+  await page.route('**/api/v1/wfm/planning-groups', (route) =>
+    route.fulfill({
+      json: { items: [{ id: SITE, name: 'Care', isActive: true, queueIds: [DAY] }] },
+    }),
+  );
+  await page.route('**/api/v1/wfm/forecasts', (route) =>
+    route.fulfill({ json: { items: [forecast] } }),
+  );
+  let failing = true;
+  await page.route(`**/api/v1/wfm/forecasts/${SCHEDULE}/accuracy`, (route) =>
+    failing
+      ? route.fulfill({ status: 500, json: { statusCode: 500, message: 'x' } })
+      : route.fulfill({
+          json: {
+            forecast,
+            timezone: 'Asia/Bangkok',
+            passedEnd: addDays(started, 1),
+            channels: [
+              {
+                channel: 'VOICE',
+                days: [
+                  { dateLocal: started, measured: true, ...figures },
+                  {
+                    dateLocal: addDays(started, 1),
+                    measured: false,
+                    actual: 0,
+                    forecast: 90,
+                    wapePct: null,
+                    actualAhtSec: null,
+                    forecastAhtSec: 300,
+                  },
+                ],
+                weeks: [{ startDate: started, measuredDays: 1, ...figures }],
+                hours: [],
+                total: { ...figures, measuredDays: 1, missingDays: 1 },
+              },
+            ],
+          },
+        }),
+  );
+  await page.goto('/?view=wfm-forecasts&tenant=demo');
+  await page.getByRole('tab', { name: th('wfm:forecasts.report.tab') }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  failing = false;
+  await page.getByRole('alert').getByRole('button').click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  const days = page.getByRole('region', { name: th('wfm:forecasts.report.daysTitle') });
+  await expect(days.getByRole('row').nth(1)).toContainText('25.5%');
+  await expect(days.getByRole('row').nth(1)).toContainText('+20 (+20%)');
+  await expect(days.getByRole('row').nth(2)).toContainText(th('wfm:forecasts.report.noData'));
+  await expect(page.getByRole('img')).toHaveAccessibleName(/120.*100/);
+  const axe = await new AxeBuilder({ page }).include('.wfm-report').analyze();
+  expect(axe.violations).toEqual([]);
+});
