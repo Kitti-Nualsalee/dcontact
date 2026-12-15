@@ -18,6 +18,7 @@ import {
 import { configurationRead, configurationResource } from './tenant-voice-configuration-read.js';
 import { managedRuntimeReady } from './tenant-voice-runtime-readiness.js';
 import { parseDistribution, writePolicy } from './voice-queue-distribution.js';
+import { holdActiveSchedule, parseQueueHours, writeQueueHours } from './voice-queue-hours.js';
 
 type Tx = Prisma.TransactionClient;
 export type ConfigurationKind = 'queue' | 'requirements' | 'agent-skills' | 'binding';
@@ -34,7 +35,7 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     'reasonCode',
     'reason',
     ...(kind === 'queue'
-      ? ['name', 'isActive', 'recordingEnabled', 'distribution']
+      ? ['name', 'isActive', 'recordingEnabled', 'distribution', 'hours']
       : kind === 'binding'
         ? ['queueId', 'isActive']
         : ['items']),
@@ -69,7 +70,8 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     name === undefined &&
     body.isActive === undefined &&
     body.recordingEnabled === undefined &&
-    body.distribution === undefined
+    body.distribution === undefined &&
+    body.hours === undefined
   )
     voiceFail('VALIDATION_FAILED', 400);
   const distribution =
@@ -78,6 +80,10 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
       : parseDistribution(body.distribution, (field) =>
           voiceFail('VALIDATION_FAILED', 400, { field }),
         );
+  const hours =
+    body.hours === undefined
+      ? undefined
+      : parseQueueHours(body.hours, (field) => voiceFail('VALIDATION_FAILED', 400, { field }));
   if (kind === 'binding' && typeof body.isActive !== 'boolean')
     voiceFail('VALIDATION_FAILED', 400, { field: 'isActive' });
   const items: SkillItem[] = [];
@@ -113,6 +119,7 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     recordingEnabled: body.recordingEnabled as boolean | undefined,
     // absent, not undefined: the digest of commands sent before this field existed stays the same
     ...(distribution ? { distribution } : {}),
+    ...(hours ? { hours } : {}),
     queueId: kind === 'binding' ? voiceUuid(body.queueId, 'queueId') : undefined,
     items,
   };
@@ -298,6 +305,14 @@ export async function mutateConfiguration(
         if (overflowQueueId)
           await configurationResource(tx, identity, 'queue', overflowQueueId, true);
       }
+      if (command.hours) {
+        const { businessHoursId, closedQueueId } = command.hours;
+        if (closedQueueId === id) voiceFail('VALIDATION_FAILED', 400, { field: 'closedQueueId' });
+        if (closedQueueId) await configurationResource(tx, identity, 'queue', closedQueueId, true);
+        // a schedule of another tenant, one that was deleted, or a draft
+        if (businessHoursId && !(await holdActiveSchedule(tx, identity.tenantId, businessHoursId)))
+          voiceFail('VALIDATION_FAILED', 400, { field: 'businessHoursId' });
+      }
       if (kind === 'requirements' && current.isActive && !command.items.length)
         voiceFail('VALIDATION_FAILED', 400, { field: 'requiredSkills' });
       if (kind === 'requirements' || kind === 'agent-skills') {
@@ -362,6 +377,7 @@ export async function mutateConfiguration(
           },
         });
       if (command.distribution) await writePolicy(tx, identity.tenantId, id, command.distribution);
+      if (command.hours) await writeQueueHours(tx, identity.tenantId, id, command.hours);
       if (kind === 'agent-skills')
         await tx.user.update({ where: { id }, data: { configRevision: { increment: 1 } } });
       if (kind === 'binding')
@@ -374,6 +390,7 @@ export async function mutateConfiguration(
               ...(command.isActive !== undefined ? ['isActive'] : []),
               ...(command.recordingEnabled !== undefined ? ['recordingEnabled'] : []),
               ...(command.distribution ? ['distribution'] : []),
+              ...(command.hours ? ['hours'] : []),
             ]
           : kind === 'binding'
             ? ['queueId', 'isActive']

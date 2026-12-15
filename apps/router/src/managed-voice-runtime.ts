@@ -5,7 +5,8 @@ import {
   withTenantDatabaseTransaction,
   type QueueRoutingStrategy,
 } from '@d-contact/db';
-import type { DtmfKey } from '@d-contact/flow-engine';
+import { isWithinBusinessHours, type DtmfKey } from '@d-contact/flow-engine';
+import { loadFlowBusinessHours } from './flow-environment.js';
 import { recordVoiceHandlingAttribution } from './handling-attribution.js';
 import {
   FAREWELL_TOKEN,
@@ -64,6 +65,13 @@ interface QueueDistribution {
   noAnswerRestSec: number;
   overflowQueueId: string | null;
   routingStrategy: QueueRoutingStrategy;
+}
+
+/** AM2.3: whether a queue takes calls now, and where a call goes that it does not take. */
+interface QueueHours {
+  open: boolean;
+  /** with `open` false: `null` ends the call */
+  closedQueueId: string | null;
 }
 
 /** Which of the Agents who may take the call is asked first. */
@@ -572,7 +580,64 @@ export class ManagedVoiceRuntime {
       channel: 'VOICE',
       state: 'QUEUED',
     });
-    return this.findCall(transaction, event.tenantId, event.callUuid, event.telephonyNodeId);
+    const call = await this.findCall(
+      transaction,
+      event.tenantId,
+      event.callUuid,
+      event.telephonyNodeId,
+    );
+    await this.enter(transaction, event.tenantId, call!);
+    return call;
+  }
+
+  /**
+   * AM2.3: a call that arrives outside the hours of its queue goes to the queue for closed hours, or ends. Calls
+   * that already wait when the queue closes are still answered; a flow decides for its own calls (ADR-042).
+   */
+  private async enter(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+  ): Promise<void> {
+    const now = await this.now(transaction);
+    const queueId = call.queueId!;
+    const hours = await this.hours(transaction, tenantId, queueId, now);
+    if (hours.open) return;
+    await this.log(transaction, tenantId, call.interactionId, 'interaction.queue_closed', {
+      queueId,
+    });
+    if (
+      hours.closedQueueId &&
+      (await this.move(transaction, tenantId, call, hours.closedQueueId, now))
+    )
+      return;
+    await this.terminal(transaction, tenantId, call, 'QUEUE_CLOSED', now);
+    Object.assign(
+      call,
+      await this.findCall(transaction, tenantId, call.callUuid, call.telephonyNodeId),
+    );
+  }
+
+  private async hours(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    queueId: string,
+    now: Date,
+  ): Promise<QueueHours> {
+    const [row] = await transaction.$queryRaw<
+      { businessHoursId: string | null; closedQueueId: string | null }[]
+    >`SELECT business_hours_id AS "businessHoursId",closed_queue_id AS "closedQueueId"
+      FROM voice_managed_queue_policies WHERE tenant_id=${tenantId}::uuid AND queue_id=${queueId}::uuid`;
+    if (!row?.businessHoursId) return { open: true, closedQueueId: null };
+    const id = row.businessHoursId.toLowerCase();
+    const schedule = (await loadFlowBusinessHours(transaction, tenantId, [id]))[id];
+    let open = true;
+    try {
+      if (schedule) open = isWithinBusinessHours(schedule, now);
+    } catch {
+      // hours that cannot be read must not turn every caller away
+    }
+    return { open, closedQueueId: row.closedQueueId };
   }
 
   /** #1248: the call enters the flow of its number, answered and without a queue. */
@@ -804,18 +869,29 @@ export class ManagedVoiceRuntime {
     if (call.overflowed || call.kind !== 'INBOUND' || call.flowPhase !== null || !call.queueId)
       return false;
     const { overflowQueueId } = await this.distribution(transaction, tenantId, call.queueId);
-    if (!overflowQueueId) return false;
+    return overflowQueueId ? this.move(transaction, tenantId, call, overflowQueueId, now) : false;
+  }
+
+  /** Moves a waiting call, once, to another queue that can take it now; its wait starts again there. */
+  private async move(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    toQueueId: string,
+    now: Date,
+  ): Promise<boolean> {
     const [backup] = await transaction.$queryRaw<{ maxWaitSec: number }[]>`
       SELECT p.max_total_preanswer_sec AS "maxWaitSec" FROM queues q
       JOIN voice_managed_queue_policies p ON p.tenant_id=q.tenant_id AND p.queue_id=q.id
-      WHERE q.tenant_id=${tenantId}::uuid AND q.id=${overflowQueueId}::uuid AND ${MANAGED_QUEUE_READY}`;
-    if (!backup) return false;
+      WHERE q.tenant_id=${tenantId}::uuid AND q.id=${toQueueId}::uuid AND ${MANAGED_QUEUE_READY}`;
+    if (!backup || !call.queueId) return false;
+    if (!(await this.hours(transaction, tenantId, toQueueId, now)).open) return false;
     const current = await this.offer(transaction, tenantId, call.currentOfferId);
     if (current?.outcome === 'PENDING') await this.timeOut(transaction, tenantId, call, current);
     const fromQueueId = call.queueId;
     await transaction.interaction.updateMany({
       where: { tenantId, id: call.interactionId, state: 'QUEUED' },
-      data: { queueId: overflowQueueId },
+      data: { queueId: toQueueId },
     });
     await transaction.$executeRaw`UPDATE voice_managed_calls SET overflow_from_queue_id=${fromQueueId}::uuid,
       first_queue_entered_at=stamp.entered,preanswer_deadline=stamp.entered+${backup.maxWaitSec}*interval '1 second'
@@ -823,7 +899,7 @@ export class ManagedVoiceRuntime {
       WHERE tenant_id=${tenantId}::uuid AND interaction_id=${call.interactionId}::uuid AND overflow_from_queue_id IS NULL`;
     await this.log(transaction, tenantId, call.interactionId, 'interaction.overflowed', {
       fromQueueId,
-      queueId: overflowQueueId,
+      queueId: toQueueId,
     });
     Object.assign(
       call,

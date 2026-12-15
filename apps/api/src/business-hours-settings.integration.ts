@@ -355,7 +355,7 @@ test('what is in use cannot be deleted; deleting and unlinking are audited', asy
   await rejects(hours.remove(f.admin, schedule.id, {}), 'IN_USE');
   await rejects(hours.removeClosureSet(f.admin, set.id, {}), 'IN_USE');
   const listed = await hours.list(f.admin);
-  assert.deepEqual(listed.schedules[0]!.usedBy, [{ id: flow.id, name: 'Entry' }]);
+  assert.deepEqual(listed.schedules[0]!.usedBy, [{ id: flow.id, name: 'Entry', kind: 'FLOW' }]);
 
   // unlink the set, then it can go
   const unlinked = await hours.save(f.admin, schedule.id, {

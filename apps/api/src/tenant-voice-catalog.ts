@@ -15,6 +15,7 @@ import {
   readDistributions,
   type QueueDistribution,
 } from './voice-queue-distribution.js';
+import { readQueueHours, type QueueHours } from './voice-queue-hours.js';
 type Tx = Prisma.TransactionClient;
 export type CatalogKind = 'queues' | 'skills';
 export interface VoiceActor {
@@ -196,7 +197,12 @@ const selection = {
   createdAt: true,
   voiceConfigVersion: true,
 } as const;
-function dto(row: CatalogRow, kind: CatalogKind, distribution?: QueueDistribution) {
+function dto(
+  row: CatalogRow,
+  kind: CatalogKind,
+  distribution?: QueueDistribution,
+  hours?: QueueHours,
+) {
   return {
     id: row.id,
     name: row.name,
@@ -212,6 +218,7 @@ function dto(row: CatalogRow, kind: CatalogKind, distribution?: QueueDistributio
           recordingEnabled: row.recordingEnabled ?? false,
           policy: policyView(distribution),
           distribution: distribution ?? null,
+          hours: hours ?? null,
         }
       : { revision: row.revision, code: row.code }),
   };
@@ -320,15 +327,23 @@ export function readCatalog(
             rows.map((row) => row.id),
           )
         : undefined;
+    const hours =
+      kind === 'queues'
+        ? await readQueueHours(
+            tx,
+            identity.tenantId,
+            rows.map((row) => row.id),
+          )
+        : undefined;
     if (id) {
       if (!rows[0]) voiceFail('RESOURCE_NOT_FOUND', 404);
-      return dto(rows[0], kind, distributions?.get(rows[0].id));
+      return dto(rows[0], kind, distributions?.get(rows[0].id), hours?.get(rows[0].id));
     }
     const hasMore = rows.length > limit,
       items = rows.slice(0, limit),
       last = items.at(-1);
     return {
-      items: items.map((r) => dto(r, kind, distributions?.get(r.id))),
+      items: items.map((r) => dto(r, kind, distributions?.get(r.id), hours?.get(r.id))),
       nextCursor:
         hasMore && last
           ? Buffer.from(
