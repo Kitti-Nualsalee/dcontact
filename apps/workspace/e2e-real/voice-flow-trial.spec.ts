@@ -21,6 +21,9 @@ import {
  *   silent = presses nothing, the flow asks twice, says goodbye and hangs up
  *   number = presses 1 and a member number, waits in the queue and hangs up
  *   agent  = presses 1 and a member number and agent1000 answers on the trial's D-Phone (VOICE_FLOW_TRIAL_STEPS without it needs no Agent)
+ *   restart = Telephony restarts while the menu waits and again while the caller waits in the queue
+ *   many   = six calls at once, each must keep its own digits
+ *   sensitive = the number is marked sensitive and must not come back from the API
  * Run with scripts/solo-voice-flow-trial.sh, not in CI. The number is bound back afterwards; the flow and the prompts
  * stay in the tenant ("Trial voice flow <stamp>", "Trial …").
  */
@@ -72,7 +75,7 @@ test('voice flow: prompts, menu, digits and queue on real calls', async ({
   browser,
   page: agent,
 }) => {
-  test.setTimeout(420_000);
+  test.setTimeout(600_000);
   agent.setDefaultTimeout(20_000);
   mkdirSync(shots, { recursive: true });
   const stamp = Date.now().toString(36);
@@ -120,72 +123,76 @@ test('voice flow: prompts, menu, digits and queue on real calls', async ({
     source: { nodeId: from, portId },
     target: { nodeId: to },
   });
-  const flow = (await call('POST', '/api/v1/flows', {
-    name: `Trial voice flow ${stamp}`,
-    description: 'Solo trial (voice-flow-trial.spec.ts)',
-    family: 'VOICE',
-    document: {
-      schemaVersion: 'FLOW_AUTHORING_V1',
+  const publish = async (name: string, variable: Record<string, unknown>) => {
+    const created = (await call('POST', '/api/v1/flows', {
+      name: `${name} ${stamp}`,
+      description: 'Solo trial (voice-flow-trial.spec.ts)',
       family: 'VOICE',
-      variables: [{ key: 'memberNo', type: 'string', label: 'Member number', showToAgent: true }],
-      trigger: { nodeId: 'start', type: 'TRIGGER' },
-      nodes: [
-        { nodeId: 'greet', type: 'PLAY', config: { audio: audio(clips.greeting) } },
-        {
-          nodeId: 'menu',
-          type: 'COLLECT',
-          config: {
-            mode: 'MENU',
-            audio: audio(clips.menu),
-            options: [
-              { portId: 'member', key: '1', label: 'Members' },
-              { portId: 'agent', key: '0', label: 'Agent' },
-            ],
-            timeoutSec: 4,
-            maxAttempts: 2,
+      document: {
+        schemaVersion: 'FLOW_AUTHORING_V1',
+        family: 'VOICE',
+        variables: [{ key: 'memberNo', type: 'string', label: 'Member number', ...variable }],
+        trigger: { nodeId: 'start', type: 'TRIGGER' },
+        nodes: [
+          { nodeId: 'greet', type: 'PLAY', config: { audio: audio(clips.greeting) } },
+          {
+            nodeId: 'menu',
+            type: 'COLLECT',
+            config: {
+              mode: 'MENU',
+              audio: audio(clips.menu),
+              options: [
+                { portId: 'member', key: '1', label: 'Members' },
+                { portId: 'agent', key: '0', label: 'Agent' },
+              ],
+              timeoutSec: 4,
+              maxAttempts: 2,
+            },
           },
-        },
-        {
-          nodeId: 'number',
-          type: 'COLLECT',
-          config: {
-            mode: 'DIGITS',
-            audio: audio(clips.member),
-            assign: 'memberNo',
-            minDigits: 4,
-            maxDigits: 6,
-            terminator: '#',
-            interDigitSec: 4,
-            timeoutSec: 6,
-            maxAttempts: 2,
+          {
+            nodeId: 'number',
+            type: 'COLLECT',
+            config: {
+              mode: 'DIGITS',
+              audio: audio(clips.member),
+              assign: 'memberNo',
+              minDigits: 4,
+              maxDigits: 6,
+              terminator: '#',
+              interDigitSec: 4,
+              timeoutSec: 6,
+              maxAttempts: 2,
+            },
           },
-        },
-        {
-          nodeId: 'toQueue',
-          type: 'QUEUE',
-          config: {
-            queue: { value: queue!.id },
-            waiting: { maxWaitSec: 60, audio: audio(clips.greeting) },
+          {
+            nodeId: 'toQueue',
+            type: 'QUEUE',
+            config: {
+              queue: { value: queue!.id },
+              waiting: { maxWaitSec: 60, audio: audio(clips.greeting) },
+            },
           },
-        },
-        { nodeId: 'bye', type: 'END', config: { audio: audio(clips.goodbye) } },
-      ],
-      edges: [
-        edge('start', 'next', 'greet'),
-        edge('greet', 'next', 'menu'),
-        edge('menu', 'member', 'number'),
-        edge('menu', 'agent', 'toQueue'),
-        edge('menu', 'noMatch', 'bye'),
-        edge('menu', 'timeout', 'bye'),
-        edge('number', 'done', 'toQueue'),
-        edge('number', 'noMatch', 'bye'),
-        edge('number', 'timeout', 'bye'),
-        edge('toQueue', 'failed', 'bye'),
-      ],
-      settings: { fallbackNodeId: 'toQueue' },
-    },
-  })) as { id: string };
-  await call('POST', `/api/v1/flows/${flow.id}/publish`, { note: 'trial' });
+          { nodeId: 'bye', type: 'END', config: { audio: audio(clips.goodbye) } },
+        ],
+        edges: [
+          edge('start', 'next', 'greet'),
+          edge('greet', 'next', 'menu'),
+          edge('menu', 'member', 'number'),
+          edge('menu', 'agent', 'toQueue'),
+          edge('menu', 'noMatch', 'bye'),
+          edge('menu', 'timeout', 'bye'),
+          edge('number', 'done', 'toQueue'),
+          edge('number', 'noMatch', 'bye'),
+          edge('number', 'timeout', 'bye'),
+          edge('toQueue', 'failed', 'bye'),
+        ],
+        settings: { fallbackNodeId: 'toQueue' },
+      },
+    })) as { id: string };
+    await call('POST', `/api/v1/flows/${created.id}/publish`, { note: 'trial' });
+    return created;
+  };
+  let flow = await publish('Trial voice flow', { showToAgent: true });
   const bind = async (flowId: string | null) => {
     const current = (
       (await call('GET', '/api/v1/flows/options')) as { entries: Entry[] }
@@ -382,7 +389,10 @@ test('voice flow: prompts, menu, digits and queue on real calls', async ({
       // there before the answer too, but only works during the call
       await expect(hangup).toBeEnabled({ timeout: 20_000 });
       await agent.waitForTimeout(8_000);
-      note('agentSeesMemberNo', await agent.getByText('5678').first().isVisible());
+      if (!direct)
+        await expect(
+          agent.getByRole('region', { name: th('workspace:chat.flow.title') }),
+        ).toContainText('5678');
       await agent.screenshot({ path: resolve(shots, '03-agent-active.png') });
       const { id } = await run(ended, 10_000);
       expect((await detail('agent', id)).outcome).toBe('QUEUED');
@@ -392,6 +402,81 @@ test('voice flow: prompts, menu, digits and queue on real calls', async ({
       await agent.screenshot({ path: resolve(shots, '04-agent-wrapup.png') });
       await wrapUp('Voice flow trial');
       wrapped = true;
+    }
+
+    if (steps.includes('restart')) {
+      // Telephony goes away twice: while the menu waits for a key, and while the caller waits in the queue
+      const restart = () => {
+        const started = Date.now();
+        execFileSync('ssh', [
+          '-o',
+          'BatchMode=yes',
+          need('TRIAL_APP_SSH'),
+          'docker restart dcontact-solo-telephony-1',
+        ]);
+        note('restart.ms', Date.now() - started);
+      };
+      phone('dial', DID);
+      const { id } = await run(at('menu'), 30_000);
+      restart();
+      await expect(async () => {
+        phone('sndcode', '1');
+        await run(at('number'), 2_000);
+      }).toPass({ timeout: 60_000, intervals: [500] });
+      await admin.waitForTimeout(1_000);
+      await keys('2468#');
+      await run(ended, 30_000);
+      restart();
+      // the waiting sound has to come back for a caller who is still there
+      await admin.waitForTimeout(20_000);
+      const full = await detail('restart', id);
+      expect(full.outcome).toBe('QUEUED');
+      phone('hangup');
+      await admin.waitForTimeout(2_000);
+      heard('restart');
+    }
+
+    if (steps.includes('many')) {
+      // the carrier itself calls six times at once, each caller with their own number; `w` waits half a second
+      const numbers = Array.from({ length: 6 }, (_, index) => `31415${index}`);
+      ssh(
+        numbers
+          .map(
+            (value) =>
+              `sudo -n asterisk -rx 'channel originate PJSIP/${DID}@dcontact application SendDTMF ${'w'.repeat(10)}1${'w'.repeat(6)}${value}#${'w'.repeat(30)}'`,
+          )
+          .join('; '),
+      );
+      const runs = async () =>
+        (
+          (await call('GET', `/api/v1/flows/${flow.id}/runs?days=1`)) as { items: Run[] }
+        ).items.filter((candidate) => !seen.has(candidate.id));
+      await expect
+        .poll(async () => (await runs()).filter(ended).length, { timeout: 60_000 })
+        .toBe(numbers.length);
+      const entered: unknown[] = [];
+      for (const { id } of await runs()) {
+        const full = await detail('many', id);
+        expect(full.outcome).toBe('QUEUED');
+        entered.push(full.trace!.find((entry) => entry.port === 'done')?.value);
+      }
+      expect(entered.sort()).toEqual(numbers);
+      await admin.waitForTimeout(16_000);
+    }
+
+    if (steps.includes('sensitive')) {
+      flow = await publish('Trial voice flow (sensitive)', { sensitive: true });
+      await bind(flow.id);
+      phone('dial', DID);
+      await run(at('menu'), 30_000);
+      await keys('1');
+      await run(at('number'), 15_000);
+      await keys('917355#');
+      const { id } = await run(ended, 30_000);
+      const full = await detail('sensitive', id);
+      expect(full.outcome).toBe('QUEUED');
+      expect(JSON.stringify(full)).not.toContain('917355');
+      phone('hangup');
     }
 
     await admin.reload();
