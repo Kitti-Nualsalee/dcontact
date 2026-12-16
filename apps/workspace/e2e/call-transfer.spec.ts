@@ -502,6 +502,8 @@ test('only the ways the queue leaves open are offered', async ({ page }) => {
   await button(page).click();
   await expect(panel(page).getByRole('tab')).toHaveText([text('tab.CONSULT')]);
   await expect(panel(page).getByRole('radio')).toHaveCount(3);
+  await expect(panel(page).getByText(text('only.CONSULT'))).toBeVisible();
+  await check(page, 'one-way-th');
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await open(page, { transferKinds: [] });
   await expect(button(page)).toBeDisabled();

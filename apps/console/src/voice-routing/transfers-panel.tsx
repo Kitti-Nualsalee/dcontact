@@ -83,9 +83,13 @@ export function TransfersPanel({
     setAttempted(true);
     if (queueProblem || teamProblem || !reasonIsValid(reason)) {
       focusLater(() =>
-        form.current?.querySelector<HTMLElement>(
-          '.vr-choices[data-invalid] input:not([type="search"]), [data-invalid] input',
-        ),
+        firstOf(form.current, [
+          '.vr-choices[data-invalid] input:not([type="search"])',
+          '.vr-choices[data-invalid] input',
+          // a list with nothing in it: the way itself has to change
+          '.vr-targets:has(.vr-choices[data-invalid]) button',
+          '[data-invalid] input',
+        ]),
       );
       return;
     }
@@ -123,26 +127,32 @@ export function TransfersPanel({
         reach={draft.queues}
         onReach={(queues) => change({ queues })}
         choices={queues && others}
+        saved={transfers.queueIds}
         chosen={draft.queueIds}
         onChosen={(queueIds) => change({ queueIds })}
         problem={attempted ? queueProblem : undefined}
         readOnly={readOnly}
         locked={locked}
+        loadFailed={command.loadFailed}
       />
       <Targets
         words="agents"
         reach={draft.agents}
         onReach={(agents) => change({ agents })}
         choices={teams.map((team) => ({ id: team.id, label: team.name }))}
+        saved={transfers.teamIds}
         chosen={draft.teamIds}
         onChosen={(teamIds) => change({ teamIds })}
         problem={attempted ? teamProblem : undefined}
         readOnly={readOnly}
         locked={locked}
+        loadFailed={command.loadFailed}
       />
-      {draft.queues === 'NONE' && draft.agents === 'NONE' ? (
-        <p className="vr-note">{t('transfers.closed')}</p>
-      ) : null}
+      <div role="status">
+        {draft.queues === 'NONE' && draft.agents === 'NONE' ? (
+          <p className="vr-note">{t('transfers.closed')}</p>
+        ) : null}
+      </div>
       <QueuePanelSave
         command={command}
         reason={reason}
@@ -153,9 +163,19 @@ export function TransfersPanel({
         saveLabel={t('transfers.save')}
         savedLabel={t('transfers.saved')}
         hint={t('hours.busy')}
+        errors="transfers.errors"
       />
     </section>
   );
+}
+
+/** The first match of the first selector that has one; a selector list would answer in document order. */
+function firstOf(root: HTMLElement | null, selectors: string[]): HTMLElement | null {
+  for (const selector of selectors) {
+    const found = root?.querySelector<HTMLElement>(selector);
+    if (found) return found;
+  }
+  return null;
 }
 
 function problemOf(reach: Reach, chosen: string[]): 'empty' | 'tooMany' | undefined {
@@ -169,37 +189,48 @@ function Targets({
   reach,
   onReach,
   choices,
+  saved,
   chosen,
   onChosen,
   problem,
   readOnly,
   locked,
+  loadFailed,
 }: {
   words: 'queues' | 'agents';
   reach: Reach;
   onReach(reach: Reach): void;
   /** absent while the list is loading */
   choices: Choice[] | undefined;
+  /** the list as it was last saved */
+  saved: string[];
   chosen: string[];
   onChosen(ids: string[]): void;
   problem: 'empty' | 'tooMany' | undefined;
   readOnly: boolean;
   locked: boolean;
+  loadFailed: boolean;
 }) {
   const { t } = useTranslation('voiceRouting');
   const [query, setQuery] = useState('');
   const errorId = useId();
   const known = new Set(choices?.map((choice) => choice.id));
-  // saved, but not in the list this person sees: it stays until it is taken out on purpose
-  const all = [
+  // saved, but not in the list this person sees: it stays until it is taken out on purpose, and its row until that
+  // is saved, so the keyboard keeps its place and the choice can be taken back
+  const hidden = [...new Set([...saved, ...chosen])].filter((id) => !known.has(id));
+  const rows = [
+    ...hidden.map((id) => ({ id, label: t(`transfers.${words}.hidden`, { id: id.slice(0, 8) }) })),
     ...(choices ?? []),
-    ...chosen
-      .filter((id) => !known.has(id))
-      .map((id) => ({ id, label: t(`transfers.${words}.hidden`, { id: id.slice(0, 8) }) })),
+  ];
+  // what is saved comes first; a row does not move while it is being ticked
+  const all = [
+    ...rows.filter((choice) => saved.includes(choice.id)),
+    ...rows.filter((choice) => !saved.includes(choice.id)),
   ];
   const wanted = query.trim().toLocaleLowerCase();
   const shown = all.filter((choice) => choice.label.toLocaleLowerCase().includes(wanted));
   const listed = reach === 'LISTED';
+  const nothing = !!choices && !all.length;
   return (
     <fieldset className="vr-group vr-targets">
       <legend>{t(`transfers.${words}.group`)}</legend>
@@ -222,18 +253,23 @@ function Targets({
       ) : (
         <Select
           label={t(`transfers.${words}.label`)}
-          description={t(`transfers.${words}.hint`)}
+          description={t(
+            `transfers.${words}.${reach === 'NONE' ? 'hintNone' : nothing ? 'none' : 'hint'}`,
+          )}
           selectedKey={reach}
           onSelectionChange={(key) => onReach(REACH.find((value) => value === key) ?? 'ALL')}
           isDisabled={locked}
           options={REACH.map((value) => ({
             id: value,
             label: t(`transfers.${words}.${value}`),
+            isDisabled: value === 'LISTED' && nothing && !listed,
           }))}
         />
       )}
       {!listed || readOnly ? null : !choices ? (
-        <p className="vr-hint">{t('loading')}</p>
+        loadFailed ? null : (
+          <p className="vr-hint">{t('loading')}</p>
+        )
       ) : (
         <div
           role="group"
@@ -245,12 +281,14 @@ function Targets({
           <p className="vr-hint" role="status">
             {t(`transfers.${words}.count`, { count: chosen.length })}
           </p>
+          <p className="vr-hint">{t(`transfers.${words}.listHint`)}</p>
           {all.length >= SEARCH_FROM ? (
             <SearchField
               aria-label={t(`transfers.${words}.search`)}
               placeholder={t(`transfers.${words}.search`)}
               value={query}
               onChange={setQuery}
+              aria-describedby={problem ? errorId : undefined}
             />
           ) : null}
           {shown.length ? (
@@ -272,13 +310,12 @@ function Targets({
                 </Checkbox>
               ))}
             </div>
-          ) : (
-            <p className="vr-hint">
-              {t(all.length ? 'transfers.noMatch' : `transfers.${words}.none`)}
-            </p>
-          )}
+          ) : null}
+          <p role="status" className="vr-hint">
+            {all.length && !shown.length ? t('transfers.noMatch') : ''}
+          </p>
           {problem ? (
-            <p id={errorId} className="vr-error">
+            <p id={errorId} role="alert" className="vr-error">
               {t(`transfers.${words}.${problem}`, { max: LIST_MAX })}
             </p>
           ) : null}

@@ -169,6 +169,8 @@
 
 .vr-choice-list {
   display: grid;
+  /* a long name keeps its lines when the list scrolls */
+  grid-auto-rows: max-content;
   gap: var(--dc-space-3);
   inline-size: 100%;
   max-block-size: 18rem;

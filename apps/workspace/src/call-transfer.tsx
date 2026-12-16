@@ -688,6 +688,9 @@ function OpenPanel({ state }: { state: CallTransferState }) {
         </header>
         {state.kinds.map((kind) => (
           <TabPanel key={kind} id={kind} className="aw-transfer-tab">
+            {state.kinds.length === 1 ? (
+              <p className="aw-transfer-hint">{t(`transfer.only.${kind}`)}</p>
+            ) : null}
             <Choices state={state} kind={kind} />
           </TabPanel>
         ))}

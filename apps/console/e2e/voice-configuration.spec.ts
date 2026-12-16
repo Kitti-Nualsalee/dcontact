@@ -1156,7 +1156,15 @@ test('T6 a long list can be searched, and a saved queue that is not listed stays
     transfers: { ...anywhere, queues: 'LISTED', queueIds: [hidden] },
   });
   const panel = await openTransfers(page);
-  await expect(panel.getByRole('checkbox', { name: /not in the list/ })).toBeChecked();
+  const gone = panel.getByRole('checkbox', { name: /not in the list/ });
+  await expect(gone).toBeChecked();
+  // what is saved is at the top, and stays there until it is saved without it
+  await expect(panel.getByRole('checkbox').first()).toBeChecked();
+  await gone.focus();
+  await page.keyboard.press('Space');
+  await expect(gone).not.toBeChecked();
+  await expect(gone).toBeFocused();
+  await page.keyboard.press('Space');
   await panel.getByRole('searchbox', { name: 'Search queues' }).fill('line 12');
   await expect(panel.getByRole('checkbox')).toHaveCount(1);
   await panel.getByText('Support line 12', { exact: true }).click();
@@ -1169,6 +1177,67 @@ test('T6 a long list can be searched, and a saved queue that is not listed stays
   await expect.poll(() => data.writes.length).toBe(1);
   expect((data.writes[0]!.transfers as typeof anywhere).queueIds).toHaveLength(2);
   expect((data.writes[0]!.transfers as typeof anywhere).queueIds).toContain(hidden);
+});
+
+test('T6 long names keep their rows, and an empty box looks empty in forced colors', async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await harness(page, {
+    ready: true,
+    moreQueues: Array.from(
+      { length: 12 },
+      (_, index) => `${'Support for a long name '.repeat(5)}${index}`,
+    ),
+    transfers: { ...anywhere, queues: 'LISTED', queueIds: [backupId] },
+  });
+  await page.setViewportSize({ width: 640, height: 900 });
+  const panel = await openTransfers(page);
+  const rows = await panel
+    .locator('.vr-choice-list > *')
+    .evaluateAll((items) =>
+      items.map((item) => [
+        item.clientHeight,
+        item.lastElementChild!.getBoundingClientRect().height,
+      ]),
+    );
+  expect(rows.length).toBe(13);
+  for (const [row, name] of rows) expect(row).toBeGreaterThanOrEqual(Math.floor(name!));
+  const mark = (index: number) =>
+    panel
+      .locator('.vr-choice-list > *')
+      .nth(index)
+      .locator('svg')
+      .evaluate((svg) => getComputedStyle(svg).visibility);
+  expect(await mark(0)).toBe('visible');
+  expect(await mark(1)).toBe('hidden');
+  await shoot(page, 'forced-long-en');
+});
+
+test('T6 an error is announced and reaches the field that has focus', async ({ page }) => {
+  await harness(page, {
+    ready: true,
+    moreQueues: Array.from({ length: 12 }, (_, index) => `Support line ${index}`),
+    transfers: anywhere,
+  });
+  const panel = await openTransfers(page);
+  await select(page, 'Queues to transfer to', 'Selected queues only');
+  const search = panel.getByRole('searchbox', { name: 'Search queues' });
+  await search.fill('nothing');
+  await panel.getByRole('button', { name: 'Save transfers', exact: true }).click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveAccessibleDescription(/Select at least one queue/);
+  await expect(panel.getByRole('alert')).toHaveText(/Select at least one queue/);
+});
+
+test('T6 without another queue there is nothing to list', async ({ page }) => {
+  await harness(page, { ready: true, noBackup: true, transfers: anywhere });
+  const panel = await openTransfers(page);
+  await expect(panel.getByText('There is no other voice queue yet')).toBeVisible();
+  await panel.getByRole('button', { name: /Queues to transfer to/ }).click();
+  await expect(
+    page.getByRole('option', { name: 'Selected queues only', exact: true }),
+  ).toHaveAttribute('aria-disabled', 'true');
 });
 
 test('T6 a Supervisor only reads, and a deployment without transfers has no tab', async ({

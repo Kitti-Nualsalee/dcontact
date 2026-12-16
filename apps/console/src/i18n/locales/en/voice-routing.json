@@ -423,13 +423,15 @@
       "LISTED": "Selected queues only",
       "NONE": "No transfer to queues",
       "list": "Queues calls can go to",
-      "count_one": "{{count}} queue selected. New queues are not added by themselves.",
-      "count_other": "{{count}} queues selected. New queues are not added by themselves.",
+      "count_one": "{{count}} queue selected",
+      "count_other": "{{count}} queues selected",
       "search": "Search queues",
       "none": "There is no other voice queue yet",
       "hidden": "Queue not in the list ({{id}})",
       "empty": "Select at least one queue, or choose “No transfer to queues”",
-      "tooMany": "Select at most {{max}} queues"
+      "tooMany": "Select at most {{max}} queues",
+      "hintNone": "Agents will not see the option to transfer to a queue.",
+      "listHint": "New queues are not added by themselves."
     },
     "agents": {
       "group": "Talk to an Agent before a transfer",
@@ -439,17 +441,24 @@
       "LISTED": "Selected teams only",
       "NONE": "No transfer to Agents",
       "list": "Teams that can be called",
-      "count_one": "{{count}} team selected. New teams are not added by themselves.",
-      "count_other": "{{count}} teams selected. New teams are not added by themselves.",
+      "count_one": "{{count}} team selected",
+      "count_other": "{{count}} teams selected",
       "search": "Search teams",
       "none": "There is no team yet",
       "hidden": "Team not in the list ({{id}})",
       "empty": "Select at least one team, or choose “No transfer to Agents”",
-      "tooMany": "Select at most {{max}} teams"
+      "tooMany": "Select at most {{max}} teams",
+      "hintNone": "Agents will not see the option to call an Agent.",
+      "listHint": "New teams are not added by themselves. Agents without a team cannot be called. To let Agents call their own team, select it too."
     },
     "noMatch": "No name matches",
     "closed": "Agents cannot transfer calls of this queue at all. Their transfer button is off and says why.",
     "save": "Save transfers",
-    "saved": "Transfers saved. They apply from now on."
+    "saved": "Transfers saved. They apply from now on.",
+    "errors": {
+      "VALIDATION_FAILED": "The selection was not accepted. Some queues or teams may no longer be usable. Clear those marked as not in the list, then save again.",
+      "RESOURCE_NOT_FOUND": "This queue no longer exists. Go back to the list of queues.",
+      "CAPABILITY_NOT_READY": "Transfers are switched off in this system, so nothing was saved. Contact the system provider."
+    }
   }
 }
