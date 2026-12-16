@@ -32,6 +32,7 @@ interface Payload {
   ready: boolean;
   distribution: Record<string, unknown>;
   hours: Record<string, unknown> | null;
+  transfers?: Record<string, unknown> | null;
   policy: {
     version: number;
     offerTimeoutSec: number;
