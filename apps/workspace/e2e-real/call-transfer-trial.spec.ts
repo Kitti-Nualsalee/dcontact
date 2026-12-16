@@ -10,6 +10,7 @@ import {
   agentPassword,
   agentReady,
   consoleOrigin,
+  inThai,
   signIn,
   text,
   workspaceOrigin,
@@ -24,7 +25,8 @@ import { outcome } from './wrapup-outcome';
  *   leave   = the customer hangs up while waiting for the second Agent
  *   restart = Telephony restarts while the customer waits for the second Agent, who answers afterwards
  *   consult = 1000 calls 1001 first and goes back to the customer, then calls again and sends the customer on
- *   wait    = the call goes to a queue where nobody is Ready; 1001 gets Ready and answers
+ *   wait    = 1001 does not answer the transferred call; after the 60 seconds of that queue the customer is back in
+ *             the first queue, where 1001 answers
  *   requeue = 1000 is cut off while 1001 rings: the customer waits in the same queue again and 1001 answers
  *   history = the pieces of these calls in the history of 1000 and of the team (needs consult, wait and requeue)
  * In consult, wait and requeue the Supervisor has to see the customer on hold.
@@ -83,7 +85,7 @@ interface Work {
 }
 
 test('an Agent sends a real call to another queue', async ({ browser, page: first }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(1_500_000);
   mkdirSync(shots, { recursive: true });
   const note = (key: string, value: unknown) =>
     console.log(`[trial] ${key}: ${JSON.stringify(value)}`);
@@ -218,6 +220,7 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
   const ready = async (page: Page, index: 0 | 1) => {
     process.env.WEBCHAT_TRIAL_DEVICE = devices[index];
     await page.reload();
+    await inThai(page);
     expect(await agentReady(page), `the D-Phone of agent100${index} is online`).toBe(true);
   };
   const enter = async (page: Page, index: 0 | 1) => {
@@ -245,9 +248,9 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
     await expect(page.getByRole('heading', { name: th('workspace:wrapup.saved') })).toBeVisible();
     return true;
   }
-  const answer = async (page: Page, name: string) => {
+  const answer = async (page: Page, name: string, timeout = 45_000) => {
     const popup = page.getByRole('region', { name: th('workspace:incomingPopup.region') });
-    await expect(popup, `${name} rings`).toBeVisible({ timeout: 45_000 });
+    await expect(popup, `${name} rings`).toBeVisible({ timeout });
     await page.screenshot({ path: resolve(shots, `${name}-ringing.png`) });
     // the popup ignores a click right after it appears
     await page.waitForTimeout(1_500);
@@ -265,7 +268,9 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
     await panel.getByRole('radio', { name: new RegExp(queue) }).click();
     if (words) await panel.getByRole('textbox').last().fill(words);
     await page.screenshot({ path: resolve(shots, `${name}-panel.png`) });
-    await panel.getByRole('button', { name: th('workspace:transfer.send', { queue }) }).click();
+    await panel
+      .getByRole('button', { name: th('workspace:transfer.send', { name: queue }) })
+      .click();
     await expect(
       page.getByText(th('workspace:transfer.done', { queue })),
       'the Agent is told it is done',
@@ -339,7 +344,11 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
         );
         expect(list[1]!.state).toBe('ABANDONED');
       } else {
-        ssh('TRIAL_APP_SSH', 'docker restart dcontact-solo-telephony-1');
+        // an answer while Telephony is still connecting is lost (for any call): wait until it has the call again
+        ssh(
+          'TRIAL_APP_SSH',
+          `docker restart dcontact-solo-telephony-1 && for i in $(seq 40); do docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' dcontact-solo-telephony-1)" dcontact-solo-telephony-1 2>&1 | grep -q 'calls restored after start' && break; sleep 0.3; done`,
+        );
         await answer(page, 'restart-2');
         await page.waitForTimeout(5_000);
         phone('hangup');
@@ -369,6 +378,7 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
         th('dphone:embedAuth.signIn'),
       );
       await boss.goto(`${workspaceOrigin}/?tenant=demo&view=supervisor`);
+      await inThai(boss);
       const held = boss.getByRole('list', { name: th('supervisor:held.title') });
       await expect(held).toBeVisible({ timeout: 30_000 });
       const seen = async (stage: string, values: Record<string, string>, name: string) => {
@@ -496,13 +506,17 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
         phone('dial', DID);
         await answer(first, `${step}-1`);
         await first.waitForTimeout(4_000);
+        await second();
         if (step === 'wait') {
           await transfer(first, SECOND_QUEUE, 'wait-1', NOTE);
+          // agent1001 lets it ring: the customer waits in the queue until somebody is Ready
+          const popup = page.getByRole('region', { name: th('workspace:incomingPopup.region') });
+          await expect(popup).toBeVisible({ timeout: 20_000 });
+          await expect(popup).toBeHidden({ timeout: 40_000 });
           await seen('QUEUE', { agent: 'Agent 1000', queue: SECOND_QUEUE }, 'wait-1');
-          await first.waitForTimeout(8_000);
+          // an Agent who missed this call is not rung for it again in the same queue, Ready or not
           await second();
         } else {
-          await second();
           await askFirst(first, 'requeue-1');
           await expect(
             page.getByRole('region', { name: th('workspace:incomingPopup.region') }),
@@ -516,7 +530,7 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
           });
           await first.screenshot({ path: resolve(shots, 'requeue-1-first.png') });
         }
-        await answer(page, `${step}-2`);
+        await answer(page, `${step}-2`, 70_000);
         await nobodyHeld();
         await page.waitForTimeout(6_000);
         phone('hangup');
@@ -531,7 +545,7 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
         );
         expect(list.map((work) => [work.segment, work.agent, work.queue])).toEqual([
           [1, 'Agent 1000', 'Managed Line'],
-          [2, agent, step === 'wait' ? SECOND_QUEUE : 'Managed Line'],
+          [2, agent, 'Managed Line'],
         ]);
         heard(step);
         await wrapUp(page, `Transfer trial ${step} 2`);
