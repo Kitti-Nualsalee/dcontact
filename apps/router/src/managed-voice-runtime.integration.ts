@@ -1966,6 +1966,7 @@ test('T5 the second Agent is asked first, then takes the customer as work of the
     [ring.agentId, ring.agentExtension, ring.offerId, ring.firstLegUuid, ring.caller],
     [targetAgentId, '2000', context.transferId, context.firstOffer.blegUuid, '1000'],
   );
+  assert.equal('customerWithheld' in ring, false);
   assert.equal((await context.transfer()).status, 'RINGING');
   assert.deepEqual(await context.act('COMPLETE'), { status: 'RINGING' }, 'nobody to take it yet');
   await context.leg('call.answered');
@@ -2217,6 +2218,21 @@ test('T5 the hold fails: the Agent keeps the customer and the second is free', a
   assert.deepEqual(await context.result(), ['FAILED', 'HOLD_FAILED']);
   assert.equal(await context.agentState(context.targetAgentId), 'AVAILABLE');
   assert.equal(context.sent('consult.create').length, 0);
+});
+
+test('T5 the phone of the second Agent is told when the customer withheld the number', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { owner, interactionId } = context;
+  const { metadata } = await owner.interaction.findUniqueOrThrow({ where: { id: interactionId } });
+  await owner.interaction.update({
+    where: { id: interactionId },
+    data: { metadata: { ...(metadata as object), caller: 'anonymous' } },
+  });
+  await context.consult();
+  await context.flush();
+  const ring = context.sent('consult.create')[0]!;
+  assert.deepEqual([ring.caller, ring.customerWithheld], ['1000', true]);
 });
 
 test('T5 an Agent who is asked takes no other call, whatever a Supervisor sets, until that leg is gone', async (testContext) => {

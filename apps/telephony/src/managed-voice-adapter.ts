@@ -327,7 +327,9 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
         // no name: D-Phone reads the names "Callback" and "Phone" as other kinds of calls
         origination_caller_id_number: callerNumber,
         // the bridge must not replace a withheld number with what the caller's leg carries
-        ...(callerNumber === 'anonymous' ? { ignore_display_updates: 'true' } : {}),
+        ...(callerNumber === 'anonymous' || command.customerWithheld
+          ? { ignore_display_updates: 'true' }
+          : {}),
         dcontact_command_id: command.commandId,
         dcontact_command_fingerprint: this.fingerprint(command),
         dcontact_tenant_id: command.tenantId,

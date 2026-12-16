@@ -2281,7 +2281,9 @@ export class ManagedVoiceRuntime {
             const command: ManagedVoiceDirectCommand =
               row.payload.type === 'offer.create' && call.caller
                 ? { ...row.payload, caller: call.caller }
-                : row.payload;
+                : row.payload.type === 'consult.create' && !/^\+?[0-9]+$/.test(call.caller ?? '')
+                  ? { ...row.payload, customerWithheld: true }
+                  : row.payload;
             ({ confirmed, customer } = await this.directPort.execute(command));
           } catch (error) {
             const actionRequired =

@@ -991,6 +991,14 @@ const consulting = async () => {
 const acting = (commands: string[]) =>
   commands.filter((value) => !/uuid_(exists|getvar)|global_/.test(value));
 
+test('#1267 the second phone never takes a withheld number from the leg of the customer', async () => {
+  const { adapter, sent } = await consulting();
+  sent();
+  await adapter.execute({ ...consultCommand, customerWithheld: true });
+  const [ring] = acting(sent());
+  assert.match(ring!, /origination_caller_id_number=1101,ignore_display_updates=true,/);
+});
+
 test('#1267 a consult rings the second Agent, joins the two, then joins the customer to the second', async () => {
   const { transport, adapter, sent } = await consulting();
   assert.equal(
@@ -1001,6 +1009,7 @@ test('#1267 a consult rings the second Agent, joins the two, then joins the cust
   assert.deepEqual(await adapter.execute(consultCommand), { confirmed: true });
   const [ring, tone] = acting(sent());
   assert.match(ring!, /^bgapi originate \{.*origination_caller_id_number=1101,.*\}user\/1102@/);
+  assert.doesNotMatch(ring!, /ignore_display_updates/);
   assert.equal(
     tone,
     `api uuid_broadcast ${command.blegUuid} playback::tone_stream://%(2000,4000,440,480);loops=-1 aleg`,

@@ -46,6 +46,11 @@ export interface ManagedVoiceDirectCommand {
    * stored with it; absent (also from an older Router) = the phone shows a withheld number
    */
   caller?: string;
+  /**
+   * consult.create: the customer's number is withheld or unknown, so the second Agent's phone must not take it from the
+   * customer's leg when the two are joined. Added when the command is sent, like `caller`
+   */
+  customerWithheld?: true;
   agentExtension?: string;
   expiresAt?: string;
   reason?: string;
