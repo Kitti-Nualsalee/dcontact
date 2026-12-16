@@ -474,10 +474,7 @@ test('the Solo deploy step sets up the flow, can be run again, and leaves the re
   const { body: clients } = await admin('GET', '/clients?clientId=dcontact-account-service');
   assert.deepEqual(clients, [], 'no service account');
 
-  const { body: steps } = await admin(
-    'GET',
-    '/authentication/flows/dcontact-browser/executions',
-  );
+  const { body: steps } = await admin('GET', '/authentication/flows/dcontact-browser/executions');
   assert.equal(
     steps.filter((step) => step.providerId === 'dc-reauth-renews-session').length,
     1,

@@ -244,8 +244,5 @@ test('#1187 U7.3: the session renewal step is opt-in and must be the last step o
 test('--browser-flow-only replaces only the built-in flow or its own, never the flow of another owner', () => {
   assert.equal(foreignBrowserFlow({ browserFlow: 'browser' }), undefined);
   assert.equal(foreignBrowserFlow({ browserFlow: TENANT_BROWSER_FLOW }), undefined);
-  assert.match(
-    foreignBrowserFlow({ browserFlow: 'uat browser password otp' }),
-    /not replacing it/,
-  );
+  assert.match(foreignBrowserFlow({ browserFlow: 'uat browser password otp' }), /not replacing it/);
 });
