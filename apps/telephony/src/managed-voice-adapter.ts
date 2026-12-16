@@ -67,6 +67,12 @@ export function readManagedVoiceExternalDialTemplate(env: NodeJS.ProcessEnv): st
 }
 /** US ringback (`us-ring` in vars.xml) with the commas escaped for an originate `{}` variable list */
 export const AGENT_RINGBACK = '%(2000\\,4000\\,440\\,480)';
+
+/** The number an Agent's or user's phone shows for a caller; anything but a plain number never enters a dial string */
+export function shownCallerNumber(caller: string | undefined): string {
+  return caller && /^\+?[0-9]{3,16}$/.test(caller) ? caller : 'anonymous';
+}
+
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** What a customer hears while no Agent is on the call: US ringing until somebody answers */
@@ -233,6 +239,10 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     return `dcontact_offer_${command.blegUuid}`;
   }
 
+  /**
+   * `caller` is left out: it is only what the phone shows, and an offer sent by one version must still match when
+   * another version replays it
+   */
   private fingerprint(command: ManagedVoiceDirectCommand) {
     return createHash('sha256')
       .update(
@@ -302,8 +312,13 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
         return { confirmed: false };
       }
       await this.accepted(`api global_setvar ${this.marker(command)}=${this.fingerprint(command)}`);
+      const callerNumber = shownCallerNumber(command.caller);
       const variables = {
         origination_uuid: command.blegUuid,
+        // no name: D-Phone reads the names "Callback" and "Phone" as other kinds of calls
+        origination_caller_id_number: callerNumber,
+        // the bridge must not replace a withheld number with what the caller's leg carries
+        ...(callerNumber === 'anonymous' ? { ignore_display_updates: 'true' } : {}),
         dcontact_command_id: command.commandId,
         dcontact_command_fingerprint: this.fingerprint(command),
         dcontact_tenant_id: command.tenantId,

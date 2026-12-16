@@ -93,6 +93,53 @@ test('an offer replay uses the stable B-leg and exact variables without originat
   assert.equal(transport.channels.get(command.callUuid)?.answer_state, 'answered');
 });
 
+const offerDialString = async (caller?: string) => {
+  const transport = new Switch();
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  await adapter.execute({ ...command, ...(caller === undefined ? {} : { caller }) });
+  return transport.commands.find((value) => value.startsWith('bgapi originate'))!;
+};
+
+test('an offer shows the number that called in, without a name D-Phone reads as another kind of call', async () => {
+  for (const caller of ['0810000004', '+66810000004', '1002']) {
+    const originate = await offerDialString(caller);
+    assert.ok(originate.includes(`,origination_caller_id_number=${caller},`));
+    assert.doesNotMatch(originate, /origination_caller_id_name|ignore_display_updates/);
+  }
+});
+
+test('an offer without a usable caller number shows a withheld number', async () => {
+  for (const caller of [
+    undefined, // an older Router does not send it
+    '',
+    'anonymous',
+    '08-1000',
+    '0810000004,park_after_bridge=false',
+    '0810000004}user/1102',
+    '0810000004\n',
+  ]) {
+    const originate = await offerDialString(caller);
+    assert.match(originate, /,origination_caller_id_number=anonymous,ignore_display_updates=true,/);
+    if (caller && caller !== 'anonymous') assert.equal(originate.includes(caller), false);
+  }
+});
+
+test('an offer rung by one version is confirmed, not refused, when another replays it', async () => {
+  for (const [first, replay] of [
+    [command, { ...command, caller: '0810000004' }],
+    [{ ...command, caller: '0810000004' }, command],
+  ]) {
+    const transport = new Switch();
+    await new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local').execute(first!);
+    const restarted = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+    assert.deepEqual(await restarted.execute(replay!), { confirmed: true });
+    assert.equal(
+      transport.commands.filter((value) => value.startsWith('bgapi originate')).length,
+      1,
+    );
+  }
+});
+
 test('cancel verifies the real teardown and does not kill the caller; an adapter restart reconciles from the switch', async () => {
   const transport = new Switch();
   await new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local').execute(command);

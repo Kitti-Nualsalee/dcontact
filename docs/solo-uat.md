@@ -307,7 +307,8 @@ service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` �
 
 1. ใน `solo.env` ตั้ง `WFM_SCHEDULING=on`, `WFM_RTA=on`, `WFM_FORECAST=on` (ตัวหลังต้องมีตัวหน้าเปิดด้วย ไม่อย่างนั้น API ไม่ start) และเพิ่ม `wfm` ใน `COMPOSE_PROFILES` (คั่นด้วย comma กับ profile ที่มีอยู่) แล้วรัน `app`
 2. ตรวจ log ของ service `wfm`: ต้องมี `wfm.service.started` ที่ `rta` และ `forecast` เป็น `true` และไม่มี `_failed`
-- ปิดได้โดยตั้งทั้งสามค่าเป็น `off` และเอา `wfm` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app` จากนั้นหยุด container `wfm` เอง เพราะ compose ไม่หยุด service ที่ profile ถูกปิด ข้อมูลที่สร้างไว้ยังอยู่
+3. หน้าปริมาณงานและกำลังคนวันนี้ (#1278) เปิดด้วย `WFM_INTRADAY=on` ต้องมีสามค่าข้างบนเปิดอยู่ และ service `wfm` ต้องเป็นรุ่นเดียวกัน ตรวจโดยเรียก `/api/v1/wfm/intraday/groups` แบบไม่มี token: ได้ 401 คือเปิดแล้ว ได้ 404 คือ flag ยังปิด
+- ปิดได้โดยตั้งค่าเหล่านี้ทั้งหมดเป็น `off` และเอา `wfm` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app` จากนั้นหยุด container `wfm` เอง เพราะ compose ไม่หยุด service ที่ profile ถูกปิด ข้อมูลที่สร้างไว้ยังอยู่
 
 ## LINE แชท (#1054)
 

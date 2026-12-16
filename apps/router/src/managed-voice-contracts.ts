@@ -25,6 +25,11 @@ export interface ManagedVoiceDirectCommand {
   destination?: string;
   /** callback.originate only: the Agent's team may not see the customer, so the Agent's phone must not show the number */
   hideDestination?: true;
+  /**
+   * offer.create only: the number that called in, for the Agent's phone to show. Added when the command is sent, not
+   * stored with it; absent (also from an older Router) = the phone shows a withheld number
+   */
+  caller?: string;
   agentExtension?: string;
   expiresAt?: string;
   reason?: string;

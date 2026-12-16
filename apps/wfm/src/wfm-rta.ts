@@ -17,6 +17,7 @@ import {
   type AgentState,
   type StateSpan,
 } from './wfm-adherence-rules.js';
+import { agentStates, signedInUserIds } from './wfm-agent-states.js';
 import { liveRow, type LiveShift } from './wfm-rta-rules.js';
 import { addDays, isLocalDate, localDateAt } from './wfm-time.js';
 import { spanInstants } from './wfm-time-off-rules.js';
@@ -226,13 +227,8 @@ export class WfmRta {
             (item.startUtc.getTime() <= nowMs && nowMs < item.endUtc.getTime())
           );
         });
-        const signedIn = await tx.agentStateLog.findMany({
-          where: { endedAt: null, state: { not: 'OFFLINE' } },
-          select: { userId: true },
-        });
-        const candidates = [
-          ...new Set([...today.map((item) => item.userId), ...signedIn.map((item) => item.userId)]),
-        ];
+        const signedIn = await signedInUserIds(tx, tenantId, now);
+        const candidates = [...new Set([...today.map((item) => item.userId), ...signedIn])];
         const people = await tx.user.findMany({
           where: { id: { in: candidates }, isActive: true, role: { in: ['AGENT', 'SUPERVISOR'] } },
           select: { id: true },
@@ -243,14 +239,7 @@ export class WfmRta {
             nowMs - WINDOW_MS,
             ...today.map((item) => item.startUtc.getTime() - STATE_LEAD_MS),
           );
-          const logs = await tx.agentStateLog.findMany({
-            where: {
-              userId: { in: userIds },
-              startedAt: { lte: now },
-              OR: [{ endedAt: null }, { endedAt: { gt: new Date(earliest) } }],
-            },
-            orderBy: [{ userId: 'asc' }, { startedAt: 'asc' }],
-          });
+          const logs = await agentStates(tx, tenantId, userIds, new Date(earliest), now);
           const segments = await tx.wfmShiftSegment.findMany({
             where: { instanceId: { in: today.map((item) => item.id) } },
           });
@@ -291,8 +280,8 @@ export class WfmRta {
             const states: StateSpan[] = logs
               .filter((log) => log.userId === userId)
               .map((log) => ({
-                state: log.state as AgentState,
-                reasonCode: log.reasonCode ?? log.reason ?? null,
+                state: log.state,
+                reasonCode: log.reasonCode,
                 startMs: log.startedAt.getTime(),
                 endMs: (log.endedAt ?? now).getTime(),
               }));
@@ -538,14 +527,13 @@ export class WfmRta {
           ? Math.max(...shifts.map((item) => item.endUtc.getTime())) + 2 * 60 * 60_000
           : now.getTime(),
       );
-      const logs = await tx.agentStateLog.findMany({
-        where: {
-          userId,
-          startedAt: { lte: new Date(windowEnd) },
-          OR: [{ endedAt: null }, { endedAt: { gt: new Date(windowStart) } }],
-        },
-        orderBy: { startedAt: 'asc' },
-      });
+      const logs = await agentStates(
+        tx,
+        actor.tenantId,
+        [userId],
+        new Date(windowStart),
+        new Date(windowEnd),
+      );
       const exceptions = await tx.wfmAdherenceException.findMany({
         where: { userId, dateLocal: toDate(dateLocal) },
         orderBy: { startUtc: 'asc' },
@@ -573,8 +561,8 @@ export class WfmRta {
             })),
         })),
         states: logs.map((log) => ({
-          state: log.state as AgentState,
-          reasonCode: log.reasonCode ?? log.reason ?? null,
+          state: log.state,
+          reasonCode: log.reasonCode,
           startUtc: log.startedAt.toISOString(),
           endUtc: log.endedAt?.toISOString() ?? null,
         })),

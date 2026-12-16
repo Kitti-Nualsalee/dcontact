@@ -57,6 +57,8 @@ interface ManagedCall {
   /** #1061: CALLBACK = the Agent leg is dialed first and bridged to `destination` once answered */
   kind: 'INBOUND' | 'CALLBACK';
   destination: string | null;
+  /** the number that called in, as the switch reported it */
+  caller: string | null;
   /** #1267: 1 = the call as it came in, then one more per transfer */
   segment: number;
   /**
@@ -75,7 +77,7 @@ const HOLD_LIMIT_SECONDS = 20;
 const CALL_COLUMNS = Prisma.sql`i.id AS "interactionId",i.state,i.agent_id AS "agentId",i.queue_id AS "queueId",
   c.call_uuid AS "callUuid",c.telephony_node_id AS "telephonyNodeId",c.first_queue_entered_at AS "firstQueueEnteredAt",
   c.preanswer_deadline AS "preanswerDeadline",c.current_offer_id AS "currentOfferId",c.terminal_reason AS "terminalReason",
-  c.kind,c.destination,c.segment,c.overflow_from_queue_id IS NOT NULL AS "overflowed",c.flow_phase AS "flowPhase",c.queue_audio AS "queueAudio"`;
+  c.kind,c.destination,c.segment,i.metadata->>'caller' AS "caller",c.overflow_from_queue_id IS NOT NULL AS "overflowed",c.flow_phase AS "flowPhase",c.queue_audio AS "queueAudio"`;
 
 /** AM2.1: how a managed queue offers its calls, read when it is applied: it cannot change while calls are open. */
 interface QueueDistribution {
@@ -1667,7 +1669,12 @@ export class ManagedVoiceRuntime {
           let confirmed: boolean;
           let customer: ManagedVoiceHeldCustomer | undefined;
           try {
-            ({ confirmed, customer } = await this.directPort.execute(row.payload));
+            // an incoming call shows its caller whatever the Agent's team may see, as the Workspace does
+            const command: ManagedVoiceDirectCommand =
+              row.payload.type === 'offer.create' && call.caller
+                ? { ...row.payload, caller: call.caller }
+                : row.payload;
+            ({ confirmed, customer } = await this.directPort.execute(command));
           } catch (error) {
             const actionRequired =
               error instanceof Error &&

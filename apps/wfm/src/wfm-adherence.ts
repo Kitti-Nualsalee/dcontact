@@ -17,6 +17,7 @@ import {
   type AgentState,
   type StateSpan,
 } from './wfm-adherence-rules.js';
+import { agentStates } from './wfm-agent-states.js';
 import { BUILT_IN_ACTIVITY_TYPES } from './wfm-rules.js';
 import { addDays, isLocalDate } from './wfm-time.js';
 import { spanInstants } from './wfm-time-off-rules.js';
@@ -132,20 +133,13 @@ export class WfmAdherence {
           ? Math.min(...instances.map((item) => item.startUtc.getTime()))
           : since.getTime()) -
         3 * 60 * 60_000;
-      const logs = await tx.agentStateLog.findMany({
-        where: {
-          userId: { in: userIds },
-          startedAt: { lte: now },
-          OR: [{ endedAt: null }, { endedAt: { gt: new Date(earliest) } }],
-        },
-        orderBy: [{ userId: 'asc' }, { startedAt: 'asc' }],
-      });
+      const logs = await agentStates(tx, tenantId, userIds, new Date(earliest), now);
       const statesOf = new Map<string, StateSpan[]>();
       for (const log of logs) {
         const list = statesOf.get(log.userId) ?? [];
         list.push({
-          state: log.state as AgentState,
-          reasonCode: log.reasonCode ?? log.reason ?? null,
+          state: log.state,
+          reasonCode: log.reasonCode,
           startMs: log.startedAt.getTime(),
           endMs: (log.endedAt ?? now).getTime(),
         });

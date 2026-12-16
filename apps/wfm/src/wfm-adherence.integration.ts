@@ -165,6 +165,35 @@ test('a finished day is computed from state logs, with exceptions; computing aga
   assert.equal(again!.exceptions.length, 1);
 });
 
+test('a day computed from rows nobody closes: each state ends when the next one starts', async () => {
+  const people = await planned();
+  const log = (time: string, state: 'OFFLINE' | 'AVAILABLE' | 'BREAK', reasonCode?: string) =>
+    owner.agentStateLog.create({
+      data: {
+        tenantId: people.tenantId,
+        userId: people.agent.userId,
+        state,
+        reasonCode: reasonCode ?? null,
+        startedAt: new Date(`${time}:00+07:00`),
+      },
+    });
+  // the day before must not count for this one
+  await log('2027-01-03T09:00', 'AVAILABLE');
+  await log('2027-01-03T18:00', 'OFFLINE');
+  await log('2027-01-04T09:20', 'AVAILABLE');
+  await log('2027-01-04T13:00', 'BREAK', 'LUNCH');
+  await log('2027-01-04T14:30', 'AVAILABLE');
+  await log('2027-01-04T18:00', 'OFFLINE');
+  await adherence.computeTenant(people.tenantId);
+  const [mine] = await adherence.myDays(people.agent);
+  // 20 min late − 3 min grace, 30 min long lunch − 3 min grace
+  assert.equal(mine!.adherentSec, 9 * 3600 - 44 * 60);
+  assert.deepEqual(
+    mine!.exceptions.map((item) => item.actualState),
+    ['OFFLINE', 'BREAK'],
+  );
+});
+
 test('who sees whose days: the team Supervisor their team, an Admin everyone, nobody else', async () => {
   const people = await planned();
   await adherence.computeTenant(people.tenantId);

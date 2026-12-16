@@ -9,7 +9,8 @@
  * adding shrinkage on top would count them twice.
  */
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
-import { matches, type AgentState } from './wfm-adherence-rules.js';
+import { matches } from './wfm-adherence-rules.js';
+import { agentStates } from './wfm-agent-states.js';
 import {
   CHANNEL_CLASS,
   INTERVAL_MS,
@@ -194,7 +195,15 @@ export class WfmIntraday {
       const measured = (startMs: number) =>
         measuredThroughMs !== null && startMs + INTERVAL_MS <= measuredThroughMs;
       const work = await this.work(tx, groupId, dateLocal, starts, dayStart, dayEnd, measured);
-      const people = await this.people(tx, group, dateLocal, dayStart, dayEnd, nowMs);
+      const people = await this.people(
+        tx,
+        actor.tenantId,
+        group,
+        dateLocal,
+        dayStart,
+        dayEnd,
+        nowMs,
+      );
 
       const staffing: IntradayStaffing[] = work.forecasts.length
         ? starts.map((startMs, index) => {
@@ -472,6 +481,7 @@ export class WfmIntraday {
   /** the group's PRIMARY members (a SECONDARY one is counted by their own group, as in the staffing rows) */
   private async people(
     tx: Tx,
+    tenantId: string,
     group: IntradayGroup,
     dateLocal: string,
     dayStart: number,
@@ -527,27 +537,7 @@ export class WfmIntraday {
           endDate: { gte: toDate(dayBefore) },
         },
       }),
-      tx.agentStateLog.findMany({
-        where: {
-          userId: { in: current },
-          // open rows have an index of their own; closed ones need a lower bound, or every poll reads all history
-          OR: [
-            { endedAt: null, startedAt: { lt: new Date(nowMs) } },
-            {
-              endedAt: { gt: new Date(dayStart) },
-              startedAt: { gte: new Date(dayStart - DAY_MS), lt: new Date(nowMs) },
-            },
-          ],
-        },
-        select: {
-          userId: true,
-          state: true,
-          reason: true,
-          reasonCode: true,
-          startedAt: true,
-          endedAt: true,
-        },
-      }),
+      agentStates(tx, tenantId, current, new Date(dayStart), new Date(nowMs)),
     ]);
     const productive = new Set(
       activities.filter((activity) => activity.category === 'PRODUCTIVE').map((item) => item.code),
@@ -603,8 +593,8 @@ export class WfmIntraday {
     const workingNow = new Set<string>();
     for (const log of logs) {
       const state = {
-        state: log.state as AgentState,
-        reasonCode: log.reasonCode ?? log.reason ?? null,
+        state: log.state,
+        reasonCode: log.reasonCode,
         startMs: Math.max(dayStart, log.startedAt.getTime()),
         endMs: Math.min(nowMs, log.endedAt?.getTime() ?? nowMs),
       };

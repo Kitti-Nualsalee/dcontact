@@ -57,6 +57,18 @@ test('a break where work is planned: out since the break began, past the grace w
   assert.equal(row.adherentSecToday, 60 * 60);
 });
 
+test('a state that starts at this very moment replaces the one it ends', () => {
+  const row = liveRow({
+    nowMs: minute(100),
+    shifts: [shift],
+    states: [span(0, 100, 'AVAILABLE'), span(100, 100, 'BUSY')],
+    reasonMap,
+    settings,
+  });
+  assert.equal(row.state, 'BUSY');
+  assert.equal(row.stateSinceMs, minute(100));
+});
+
 test('late for the shift: out since the shift started, counted from the start not from the tick', () => {
   const row = liveRow({ nowMs: minute(20), shifts: [shift], states: [], reasonMap, settings });
   assert.equal(row.inAdherence, false);
