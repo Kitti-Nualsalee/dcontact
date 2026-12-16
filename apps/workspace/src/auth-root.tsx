@@ -6,7 +6,9 @@ import { AuthProvider, useAuth } from 'react-oidc-context';
 import { SessionLocaleProvider } from '@d-contact/i18n/react';
 import { Button, shellUserFromClaims } from '@d-contact/ui-react';
 import { appI18n } from './i18n/index.js';
-import { WorkspaceShell } from './shell/workspace-shell.js';
+import { WorkspaceShell, type SessionRenewal } from './shell/workspace-shell.js';
+import { RenewalIncomplete, renewInPopup, type RenewSession } from './session-renewal.js';
+import { sessionEndsAt, useSessionEnding, wasSessionExtended } from './session-expiry.js';
 import { createAgentWorkspaceApi } from './agent-api.js';
 import {
   createOidcSettings,
@@ -84,6 +86,7 @@ export function AuthenticatedWorkspace({
   tenantAlias,
   createDphone = createProductionDphone,
   restoreSession = true,
+  renewSession,
 }: AuthenticatedWorkspaceProps) {
   const auth = useAuth();
   const { t } = useTranslation('workspace');
@@ -137,6 +140,10 @@ export function AuthenticatedWorkspace({
   const retainedUser = useRef<typeof auth.user>(undefined);
   if (identity && !identityBlocked.current && auth.user) retainedUser.current = auth.user;
   const user = retainedUser.current;
+  // #1187 U7.3: only while signed in as the owner — after the end the sign-in notice below takes over
+  const sessionEnding = useSessionEnding(
+    latestToken.current ? auth.user?.refresh_token : undefined,
+  );
   const phone = useRef<BrowserDphone | undefined>(undefined);
   const createPhone = useMemo<DphoneFactory>(
     () => (audio, callbacks) => {
@@ -343,7 +350,29 @@ export function AuthenticatedWorkspace({
       setPopupPending(false);
     }
   };
+  const renew = async (): Promise<SessionRenewal> => {
+    try {
+      const renewed = await renewSession?.(workspaceReturnUrl(new URL(window.location.href)));
+      // someone else signed in: the sign-in notice says so, nothing was renewed
+      if (
+        renewed &&
+        workspaceIdentityKey(renewed.profile, auth.settings.authority, tenantAlias) !==
+          owner.current
+      )
+        return { status: 'otherUser' };
+      const endsAt = sessionEndsAt(renewed?.refresh_token, Date.now());
+      return endsAt !== undefined && wasSessionExtended(sessionEnding, endsAt)
+        ? { status: 'renewed', endsAt }
+        : { status: 'unchanged' };
+    } catch (error) {
+      return { status: error instanceof RenewalIncomplete ? 'incomplete' : 'failed' };
+    }
+  };
   const shellProps = {
+    sessionEnding:
+      sessionEnding === undefined
+        ? undefined
+        : { endsAt: sessionEnding, renew: renewSession ? renew : undefined },
     apiBaseUrl,
     accessToken: readToken,
     tenantAlias,
@@ -367,19 +396,43 @@ export function AuthenticatedWorkspace({
           }
         : undefined,
   } as const;
+  // the sign-in ended or changed hands: every view offers the way back, not only the agent's (#1187 U7.3)
+  const signInNotice =
+    !auth.isAuthenticated || auth.error || identityBlocked.current ? (
+      <section role="status" className="aw-panel">
+        <p>{t(identityBlocked.current ? 'recovery.identityChanged' : 'recovery.authRequired')}</p>
+        {popupFailed ? <p role="alert">{t('recovery.popupFailed')}</p> : null}
+        <Button isDisabled={popupPending} onPress={() => void signInAgain()}>
+          {t('recovery.signIn')}
+        </Button>
+        {identityBlocked.current ? (
+          <Button onPress={() => void phone.current?.hangup()}>{t('recovery.endCall')}</Button>
+        ) : null}
+      </section>
+    ) : null;
   if (view === 'chat') {
     return (
-      <WorkspaceShell {...shellProps} appId="internal-chat">
-        {null}
-      </WorkspaceShell>
+      <>
+        {signInNotice}
+        <div hidden={identityBlocked.current}>
+          <WorkspaceShell {...shellProps} appId="internal-chat">
+            {null}
+          </WorkspaceShell>
+        </div>
+      </>
     );
   }
   // #1164: a Phone-only employee has no customer work, so Phone is the whole Workspace
   if (view === 'phone') {
     return (
-      <WorkspaceShell {...shellProps} appId="phone">
-        {null}
-      </WorkspaceShell>
+      <>
+        {signInNotice}
+        <div hidden={identityBlocked.current}>
+          <WorkspaceShell {...shellProps} appId="phone">
+            {null}
+          </WorkspaceShell>
+        </div>
+      </>
     );
   }
   const supervisorShown = view === 'supervisor';
@@ -388,18 +441,7 @@ export function AuthenticatedWorkspace({
 
   return (
     <>
-      {agentVisited.current && (!auth.isAuthenticated || auth.error || identityBlocked.current) ? (
-        <section role="status" className="aw-panel">
-          <p>{t(identityBlocked.current ? 'recovery.identityChanged' : 'recovery.authRequired')}</p>
-          {popupFailed ? <p role="alert">{t('recovery.popupFailed')}</p> : null}
-          <Button isDisabled={popupPending} onPress={() => void signInAgain()}>
-            {t('recovery.signIn')}
-          </Button>
-          {identityBlocked.current ? (
-            <Button onPress={() => void phone.current?.hangup()}>{t('recovery.endCall')}</Button>
-          ) : null}
-        </section>
-      ) : null}
+      {signInNotice}
       <div hidden={identityBlocked.current}>
         <WorkspaceShell
           {...shellProps}
@@ -488,6 +530,11 @@ interface AuthenticatedWorkspaceProps {
   createDphone?: DphoneFactory;
   /** #1158 restore SSO with prompt=none at boot; off in the fixture harness, which has no identity provider */
   restoreSession?: boolean;
+  /**
+   * #1187 U7.3: signs in again in a popup. Goes to the UserManager directly: through `useAuth` a closed popup would
+   * become `auth.error` and stop the work in hand although the current sign-in is still good.
+   */
+  renewSession?: RenewSession;
 }
 
 export function WorkspacePopupCallback({ settings }: { settings: UserManagerSettings }) {
@@ -562,15 +609,48 @@ export function WorkspaceAuthRoot() {
     return <WorkspacePopupCallback settings={settings} />;
   }
   return (
+    <WorkspaceSession
+      settings={settings}
+      apiBaseUrl={apiBaseUrl}
+      tenantAlias={tenantAlias}
+      issuer={issuer}
+    />
+  );
+}
+
+/** needs `dc-reauth-renews-session` in the realm's browser flow (docs/plans/unified-shell-work-plan.md U7) */
+const sessionRenewalEnabled = import.meta.env.VITE_SESSION_RENEWAL === 'on';
+
+function WorkspaceSession({
+  settings,
+  apiBaseUrl,
+  tenantAlias,
+  issuer,
+}: {
+  settings: UserManagerSettings;
+  apiBaseUrl: string;
+  tenantAlias: string;
+  issuer: string;
+}) {
+  const [manager] = useState(() => new UserManager(settings));
+  const renewSession = useMemo(
+    () => (sessionRenewalEnabled ? renewInPopup(manager) : undefined),
+    [manager],
+  );
+  return (
     <AuthProvider
-      {...settings}
+      userManager={manager}
       onSigninCallback={(user) => {
         const cleanUrl = workspaceCallbackUrl(new URL(window.location.href), user?.state);
         window.history.replaceState({}, document.title, cleanUrl);
       }}
     >
       <WorkspaceLocale apiBaseUrl={apiBaseUrl} issuer={issuer}>
-        <AuthenticatedWorkspace apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
+        <AuthenticatedWorkspace
+          apiBaseUrl={apiBaseUrl}
+          tenantAlias={tenantAlias}
+          renewSession={renewSession}
+        />
       </WorkspaceLocale>
     </AuthProvider>
   );

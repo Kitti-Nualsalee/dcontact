@@ -21,7 +21,7 @@ import {
   type ShiftViewer,
 } from '../shift-pages/shift-pages.js';
 import { PhoneIncomingNotice } from '../phone/phone-incoming-notice.js';
-import { useLocale, useTranslation } from '@d-contact/i18n/react';
+import { useFormatters, useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
   LiveCallStrip,
   ShellFrame,
@@ -34,6 +34,7 @@ import {
   type ShellUser,
 } from '@d-contact/ui-react';
 import { useShellTokens } from './tokens.js';
+import { wasSessionExtended } from '../session-expiry.js';
 import {
   isWorkspaceViewSwitch,
   navigateWorkspace,
@@ -103,6 +104,17 @@ const loadInternalChat = () =>
   import('../internal-chat/internal-chat.js').then((module) => ({ default: module.InternalChat }));
 const loadPhone = () => import('../phone/phone.js').then((module) => ({ default: module.Phone }));
 
+/** #1187 U7.3: the sign-in is about to end */
+export interface SessionEndingNotice {
+  endsAt: number;
+  /** signs in again in a popup and gives the new end; absent when the identity provider cannot extend a session */
+  renew?: () => Promise<SessionRenewal>;
+}
+
+export type SessionRenewal =
+  | { status: 'renewed'; endsAt: number }
+  | { status: 'unchanged' | 'failed' | 'incomplete' | 'otherUser' };
+
 export interface WorkspaceShellProps {
   apiBaseUrl: string;
   accessToken: () => string | undefined;
@@ -114,6 +126,8 @@ export interface WorkspaceShellProps {
   workInHand?: boolean;
   /** #1184 U4: the signed-in person the shift's pages are for; without it they open in the management tab */
   viewer?: ShiftViewer;
+  /** #1187 U7.3: set during the last minutes of the sign-in */
+  sessionEnding?: SessionEndingNotice;
   children: ReactNode;
 }
 
@@ -125,10 +139,38 @@ export function WorkspaceShell({
   account,
   workInHand = false,
   viewer,
+  sessionEnding,
   children,
 }: WorkspaceShellProps) {
   const { t } = useTranslation();
   const { t: workspaceText } = useTranslation('workspace');
+  const formatters = useFormatters();
+  const [acknowledgedEnd, setAcknowledgedEnd] = useState<number>();
+  const [renewing, setRenewing] = useState(false);
+  const onSessionAction = async ({ endsAt, renew }: SessionEndingNotice) => {
+    if (!renew) {
+      setAcknowledgedEnd(endsAt);
+      return;
+    }
+    setRenewing(true);
+    const result = await renew();
+    setRenewing(false);
+    if (result.status === 'otherUser') return;
+    toastQueue.add(
+      result.status === 'renewed'
+        ? {
+            title: workspaceText('shellV3.sessionEnding.renewed', {
+              time: formatters.time(result.endsAt),
+            }),
+            tone: 'success',
+          }
+        : {
+            title: workspaceText(`shellV3.sessionEnding.${result.status}`),
+            tone: 'attention',
+          },
+      { timeout: 8000 },
+    );
+  };
   const [chatSelected, setChatSelected] = useState(() => panelOf() === 'chat');
   const [chatVisited, setChatVisited] = useState(chatSelected);
   const [phoneSelected, setPhoneSelected] = useState(() => panelOf() === 'phone');
@@ -576,6 +618,34 @@ export function WorkspaceShell({
         onAction={() => window.location.reload()}
       />
     ) : undefined;
+  // #1187 U7.3 (ADR-026 point 4): shown during work too — it never leaves the page
+  const sessionStrip =
+    v3 &&
+    sessionEnding &&
+    (acknowledgedEnd === undefined || wasSessionExtended(acknowledgedEnd, sessionEnding.endsAt)) ? (
+      <LiveCallStrip
+        tone="attention"
+        busy={renewing}
+        title={workspaceText('shellV3.sessionEnding.title', {
+          time: formatters.time(sessionEnding.endsAt),
+        })}
+        detail={workspaceText(
+          sessionEnding.renew
+            ? renewing
+              ? 'shellV3.sessionEnding.renewingDetail'
+              : 'shellV3.sessionEnding.renewDetail'
+            : 'shellV3.sessionEnding.waitDetail',
+        )}
+        actionLabel={workspaceText(
+          sessionEnding.renew
+            ? renewing
+              ? 'shellV3.sessionEnding.renewing'
+              : 'shellV3.sessionEnding.renew'
+            : 'shellV3.sessionEnding.acknowledge',
+        )}
+        onAction={() => void onSessionAction(sessionEnding)}
+      />
+    ) : undefined;
   return (
     <>
       <ShellFrame
@@ -589,7 +659,16 @@ export function WorkspaceShell({
         areas={railAreas}
         currentAreaId={v3 ? currentRail : undefined}
         subNav={subNav}
-        liveStrip={liveStrip}
+        liveStrip={
+          sessionStrip ? (
+            <>
+              {liveStrip}
+              {sessionStrip}
+            </>
+          ) : (
+            liveStrip
+          )
+        }
         brand={
           <>
             <img src="/d-contact-icon-64.png" alt="" width={24} height={24} />

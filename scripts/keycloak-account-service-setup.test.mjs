@@ -4,6 +4,7 @@ import {
   ALL_USER_SCOPES,
   ALLOWED_USER_SCOPES,
   PROTECTED_PERMISSION,
+  RENEW_SESSION,
   ORG_MFA_FLOW,
   TENANT_BROWSER_FLOW,
   USERS_PERMISSION,
@@ -215,4 +216,26 @@ test('--keep-realm-browser-flow (#645): does not check binding to the realm but 
     browserFlowFailures(uatRealm, configuredFlow.slice(0, 12), { bindRealm: false }).length,
     1,
   );
+});
+
+test('#1187 U7.3: the session renewal step is opt-in and must be the last step of the forms', () => {
+  const realm = { browserFlow: TENANT_BROWSER_FLOW };
+  const step = { level: 1, requirement: 'REQUIRED', providerId: RENEW_SESSION };
+  const renewing = { renewSession: true };
+  assert.deepEqual(browserFlowFailures(realm, configuredFlow, renewing), [
+    `the forms must have ${RENEW_SESSION} as REQUIRED`,
+  ]);
+  assert.deepEqual(browserFlowFailures(realm, [...configuredFlow, step], renewing), []);
+  assert.deepEqual(
+    browserFlowFailures({ browserFlow: 'another flow' }, [...configuredFlow, step], {
+      ...renewing,
+      bindRealm: false,
+    }),
+    [`${RENEW_SESSION} needs ${TENANT_BROWSER_FLOW} as the realm browser flow`],
+  );
+  // right after the password form: the OTP steps have not run yet
+  const early = [...configuredFlow.slice(0, 7), step, ...configuredFlow.slice(7)];
+  assert.deepEqual(browserFlowFailures(realm, early), [
+    `${RENEW_SESSION} must be the last step of the forms`,
+  ]);
 });

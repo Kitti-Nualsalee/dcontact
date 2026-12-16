@@ -25,6 +25,8 @@ ARG VITE_KC_CLIENT_ID=dcontact-uat-console
 ARG VITE_WORKSPACE_KC_CLIENT_ID=dcontact-uat-workspace
 # #1106: `device-hub` = Workspace controls the Agent's D-Phone app; empty = the softphone inside the browser
 ARG VITE_SOFTPHONE_CONTROL=
+# #1187 U7.3: on = the Workspace offers to renew the sign-in; needs dc-reauth-renews-session in the realm's browser flow
+ARG VITE_SESSION_RENEWAL=
 ARG VITE_CONSOLE_URL
 ARG VITE_WORKSPACE_URL
 # #684: compatibility argument for old deployments; the app uses Home when there is no explicit view/context
@@ -45,6 +47,7 @@ RUN VITE_KC_ISSUER="$VITE_KC_ISSUER" \
   VITE_CONSOLE_URL="$VITE_CONSOLE_URL" \
   VITE_WORKSPACE_URL="$VITE_WORKSPACE_URL" \
   VITE_SOFTPHONE_CONTROL="$VITE_SOFTPHONE_CONTROL" \
+  VITE_SESSION_RENEWAL="$VITE_SESSION_RENEWAL" \
   pnpm --filter @d-contact/workspace build \
   && test -f apps/console/dist/index.html \
   && test -f apps/workspace/dist/embed/dphone-embed.js \
