@@ -7,10 +7,15 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends openssl ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 RUN corepack enable && corepack prepare pnpm@9.12.0 --activate
+# a registry that drops connections must not fail the build: short waits, more tries, and the cache mounts keep what came
+ENV npm_config_fetch_timeout=15000 npm_config_fetch_retries=8 npm_config_fetch_retry_mintimeout=1000 \
+  npm_config_fetch_retry_maxtimeout=5000 npm_config_network_concurrency=6 npm_config_prefer_offline=true
 WORKDIR /repo
 COPY . .
-RUN pnpm install --frozen-lockfile --filter "@d-contact/platform-api..."
-RUN DATABASE_URL=postgresql://build@localhost:5432/build pnpm --filter @d-contact/db generate \
+RUN --mount=type=cache,id=dcontact-pnpm-store,target=/pnpm/store --mount=type=cache,id=dcontact-pnpm-meta,target=/root/.cache/pnpm \
+  pnpm install --frozen-lockfile --filter "@d-contact/platform-api..."
+RUN --mount=type=cache,id=dcontact-pnpm-store,target=/pnpm/store --mount=type=cache,id=dcontact-pnpm-meta,target=/root/.cache/pnpm \
+  DATABASE_URL=postgresql://build@localhost:5432/build pnpm --filter @d-contact/db generate \
   && pnpm --filter "@d-contact/platform-api..." build \
   && pnpm --filter @d-contact/platform-api deploy --prod /out/platform \
   && node -e "const { cpSync, realpathSync, rmSync } = require('node:fs'); \

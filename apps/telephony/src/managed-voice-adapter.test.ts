@@ -830,3 +830,142 @@ test('a callback to a customer the team may not see puts no number on the Agent 
   assert.doesNotMatch(agentLeg!, /=1201/);
   assert.match(bridge!, /user\/1201@test\.local/);
 });
+
+/**
+ * #1267: a customer bridged with an Agent as FreeSWITCH 1.11.3 does it: the customer's leg keeps `bridge_uuid` and
+ * `signal_bond` after the legs were taken apart, only the Agent's leg loses `signal_bond`
+ */
+class TalkingSwitch extends Switch {
+  /** answers instead of FreeSWITCH; undefined leaves the command to it */
+  override?: (action: string, value: string) => string | undefined;
+  constructor() {
+    super();
+    const scope = { ...this.channels.get(command.callUuid)! };
+    Object.assign(this.channels.get(command.callUuid)!, {
+      bridge_uuid: command.blegUuid,
+      signal_bond: command.blegUuid,
+    });
+    this.channels.set(command.blegUuid, {
+      ...scope,
+      dcontact_offer_id: command.offerId!,
+      dcontact_agent_id: command.agentId!,
+      dcontact_bleg_uuid: command.blegUuid,
+      signal_bond: command.callUuid,
+    });
+    this.globals.set(`dcontact_offer_${command.blegUuid}`, 'SETTLED');
+  }
+  async request(value: string) {
+    const [, action, channel, name] = value.split(' ');
+    const answer = this.override?.(action!, value);
+    if (answer !== undefined) {
+      this.commands.push(value);
+      return answer;
+    }
+    const known = ['uuid_transfer', 'uuid_break', 'uuid_broadcast', 'uuid_record'].includes(
+      action!,
+    );
+    const unset = action === 'uuid_setvar' && value.split(' ').length === 4;
+    if (known || unset) this.commands.push(value);
+    if (unset) delete this.channels.get(channel!)![name!];
+    if (action === 'uuid_transfer') delete this.channels.get(channel!)!.signal_bond;
+    if (known || unset) return '+OK';
+    const result = await super.request(value);
+    if (action === 'uuid_bridge') {
+      this.channels.get(channel!)!.signal_bond = name!;
+      this.channels.get(name!)!.signal_bond = channel!;
+    }
+    return result;
+  }
+}
+const holdCommand: ManagedVoiceDirectCommand = {
+  ...command,
+  type: 'transfer.hold',
+  transferId: 'a0000000-0000-4000-8000-00000000000a',
+};
+const customerOf = (transport: Switch) => transport.channels.get(command.callUuid);
+
+test('a hold keeps the customer, takes the Agent off the call and plays the waiting sound', async () => {
+  const transport = new TalkingSwitch();
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  assert.deepEqual(await adapter.execute(holdCommand), { confirmed: true, customer: 'HELD' });
+  const steps = transport.commands.filter((value) =>
+    /setvar|transfer|record|broadcast/.test(value),
+  );
+  assert.deepEqual(steps, [
+    `api uuid_setvar ${command.callUuid} park_after_bridge true`,
+    `api uuid_setvar ${command.callUuid} uuid_bridge_park_on_cancel true`,
+    `api uuid_transfer ${command.blegUuid} park: inline`,
+    `api uuid_record ${command.callUuid} stop all`,
+    `api uuid_setvar ${command.callUuid} bridge_uuid`,
+    `api uuid_broadcast ${command.callUuid} playback::{dcontact_play=waiting}tone_stream://%(2000,4000,440,480);loops=-1 aleg`,
+  ]);
+  assert.equal(transport.channels.has(command.blegUuid), true, 'the Agent is still connected');
+  assert.deepEqual(await adapter.execute(holdCommand), { confirmed: true, customer: 'HELD' });
+  // leg.hangup ends the leg of the Agent and nothing else
+  assert.deepEqual(await adapter.execute({ ...holdCommand, type: 'leg.hangup' }), {
+    confirmed: true,
+  });
+  assert.deepEqual([...transport.channels.keys()], [command.callUuid]);
+  assert.deepEqual(await adapter.execute(holdCommand), { confirmed: true, customer: 'HELD' });
+});
+
+test('a hold that FreeSWITCH refuses leaves the customer with the Agent as before', async () => {
+  const transport = new TalkingSwitch();
+  transport.override = (action) => (action === 'uuid_transfer' ? '-ERR' : undefined);
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  assert.deepEqual(await adapter.execute(holdCommand), { confirmed: true, customer: 'WITH_AGENT' });
+  assert.equal(customerOf(transport)?.park_after_bridge, undefined);
+  assert.equal(
+    transport.commands.some((value) => value.includes('uuid_broadcast')),
+    false,
+  );
+});
+
+test('a hold says the customer is gone only when FreeSWITCH says so, at any step', async () => {
+  const gone = new TalkingSwitch();
+  gone.channels.delete(command.callUuid);
+  const adapterOf = (transport: Switch) =>
+    new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  assert.deepEqual(await adapterOf(gone).execute(holdCommand), {
+    confirmed: true,
+    customer: 'GONE',
+  });
+  const leaving = new TalkingSwitch();
+  leaving.override = (action, value) => {
+    if (action !== 'uuid_setvar' || !value.includes('park_after_bridge')) return undefined;
+    leaving.channels.delete(command.callUuid);
+    return '-ERR No such channel!';
+  };
+  assert.deepEqual(await adapterOf(leaving).execute(holdCommand), {
+    confirmed: true,
+    customer: 'GONE',
+  });
+  const unread = new TalkingSwitch();
+  unread.override = (action, value) =>
+    action === 'uuid_setvar' && value.includes('park_after_bridge') ? '-ERR' : undefined;
+  await assert.rejects(adapterOf(unread).execute(holdCommand), /UNCONFIRMED/);
+  await assert.rejects(
+    adapterOf(new TalkingSwitch()).execute({ ...holdCommand, transferId: undefined }),
+    /INVALID_COMMAND/,
+  );
+});
+
+test('a bridge ends the hold, and what FreeSWITCH left on the customer does not count as bridged', async () => {
+  const transport = new TalkingSwitch();
+  // the hold could not remove it
+  transport.override = (action, value) =>
+    action === 'uuid_setvar' && value.endsWith(' bridge_uuid') ? '+OK' : undefined;
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  await adapter.execute(holdCommand);
+  assert.equal(customerOf(transport)?.bridge_uuid, command.blegUuid);
+  const back: ManagedVoiceDirectCommand = { ...command, type: 'call.bridge' };
+  assert.deepEqual(await adapter.execute(back), { confirmed: true });
+  assert.equal(transport.commands.filter((value) => value.includes('uuid_bridge ')).length, 1);
+  assert.equal(customerOf(transport)?.park_after_bridge, undefined);
+  assert.equal(customerOf(transport)?.uuid_bridge_park_on_cancel, undefined);
+  // the bridge was made but the rest was lost: the hold still ends with the next try
+  customerOf(transport)!.park_after_bridge = 'true';
+  assert.deepEqual(await adapter.execute(back), { confirmed: true });
+  assert.equal(transport.commands.filter((value) => value.includes('uuid_bridge ')).length, 1);
+  assert.equal(customerOf(transport)?.park_after_bridge, undefined);
+});

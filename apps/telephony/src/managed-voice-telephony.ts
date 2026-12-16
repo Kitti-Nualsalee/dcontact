@@ -332,6 +332,15 @@ export interface ManagedVoiceTelephonyOptions {
   pushSender?: PushSender;
   /** #1248: prompt files of voice flows; absent = flows are off and bound numbers go straight to their queue */
   voicePrompts?: VoiceFlowPromptSource;
+  /**
+   * #1267: closes the recording of the Agent who transferred the call. Called while the call still belongs to that
+   * work; rejects when it cannot be closed, and then the transfer waits. Absent = nothing is recorded on this node
+   */
+  closeRecording?: (call: {
+    tenantId: string;
+    callUuid: string;
+    telephonyNodeId: string;
+  }) => Promise<void>;
   log?: (message: string, error?: unknown) => void;
 }
 
@@ -424,7 +433,9 @@ export class ManagedVoiceTelephony {
           if (!this.portReady) throw new Error('MANAGED_VOICE_PORT_UNAVAILABLE');
           try {
             await this.adapter.bindCaller(command.tenantId, command.callUuid);
-            return await this.adapter.execute(command);
+            const answer = await this.adapter.execute(command);
+            if (answer.customer === 'HELD') await this.held(command);
+            return answer;
           } catch (error) {
             // the runtime keeps only DIRECT_PORT_UNCONFIRMED, so log the real cause once per command
             const reason = error instanceof Error ? error.message : String(error);
@@ -449,6 +460,15 @@ export class ManagedVoiceTelephony {
         : undefined,
       (message, error) => this.log(message, error),
     );
+  }
+
+  /** #1267: the customer waits without an Agent. The Router ends the work of the first Agent after this returns */
+  private async held({ tenantId, telephonyNodeId, callUuid }: ManagedVoiceDirectCommand) {
+    const call = { tenantId, telephonyNodeId, callUuid };
+    this.calls.add(callUuid);
+    this.flowCalls.set(callUuid, call);
+    // the next Agent must not be in the file of the first one
+    await this.options.closeRecording?.(call);
   }
 
   get routing(): ManagedVoiceRouting {

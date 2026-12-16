@@ -83,6 +83,8 @@ jobs:
         run: pnpm voice:managed-routing:acceptance
       - name: Prove an agent callback (#1061) against real FreeSWITCH and SIPp
         run: pnpm voice:callback:acceptance
+      - name: Prove a queue transfer (#1267) against real FreeSWITCH with its recordings
+        run: pnpm voice:transfer:acceptance
       - name: Collect SIP and runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -91,6 +93,7 @@ jobs:
           path: |
             /tmp/managed-*/
             /tmp/callback-*/
+            /tmp/transfer-*/
           if-no-files-found: warn
           retention-days: 7
 
@@ -220,6 +223,9 @@ jobs:
 
       - name: Check agent callbacks (#1061) scheduling, team hand-over and expiry under real RLS
         run: pnpm --filter @d-contact/api exec tsx --test src/agent-callbacks.integration.ts
+
+      - name: Check call transfer (#1267) requests, queue states, who sees the note and isolation under real RLS
+        run: pnpm --filter @d-contact/api exec tsx --test src/call-transfers.integration.ts
 
       - name: Check business hours and closures (#1214) permissions, in-use rules, audit and isolation under real RLS
         run: |

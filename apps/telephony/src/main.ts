@@ -39,6 +39,7 @@ import { readManagedVoiceExternalDialTemplate } from './managed-voice-adapter.js
 import { TelephonyRecordingLifecycle } from './recording-lifecycle.js';
 import { S3RecordingArchive } from './s3-recording-archive.js';
 import {
+  closeSegmentRecording,
   ManagedRecordingTrigger,
   routeManagedOfferLegWithRecording,
 } from './managed-voice-recording.js';
@@ -149,6 +150,15 @@ async function main() {
   const managed = isManagedVoiceEnabled()
     ? new ManagedVoiceTelephony({
         ...(voicePrompts ? { voicePrompts } : {}),
+        closeRecording: (call) =>
+          closeSegmentRecording(call, {
+            esl: new E1EslCommandClient({ host, port, password }),
+            recordings: recordingLifecycle,
+            recordingTasks,
+            eventId: randomUUID,
+            now: () => new Date().toISOString(),
+            log: (message, error) => console.error(`[telephony] ${message}`, error),
+          }),
         nodeId,
         database: managedDatabases[0],
         dispatchDatabase: managedDatabases[1],
@@ -209,7 +219,7 @@ async function main() {
         command.recordingId
       ) {
         if (command.vendor === 'freeswitch' && command.telephonyNodeId === nodeId)
-          await recordingCapture.apply(event.tenantId, command.recordingId, command.callUuid);
+          await recordingCapture.apply(event.tenantId, command.recordingId, command);
         return;
       }
       await commandAdapter.handle(command, event.tenantId);

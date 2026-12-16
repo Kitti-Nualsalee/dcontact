@@ -20,6 +20,7 @@ test('AM2.4 the capture state follows only what FreeSWITCH accepted', async (t) 
   const interactionId = randomUUID();
   const recordingId = randomUUID();
   const callUuid = randomUUID();
+  const telephonyNodeId = 'fs-capture';
   await owner.tenant.create({
     data: { id: tenantId, name: 'Capture', slug: tenantId, sipDomain: `${tenantId}.test` },
   });
@@ -76,28 +77,28 @@ test('AM2.4 the capture state follows only what FreeSWITCH accepted', async (t) 
     (await owner.recording.findUniqueOrThrow({ where: { id: recordingId } })).captureState;
 
   await ask([{ startedAt: 'a' }]);
-  await capture.apply(tenantId, recordingId, callUuid);
+  await capture.apply(tenantId, recordingId, { callUuid, telephonyNodeId });
   assert.equal(await state(), 'PENDING', 'refused by FreeSWITCH');
   accepts = true;
-  await capture.apply(tenantId, recordingId, callUuid);
+  await capture.apply(tenantId, recordingId, { callUuid, telephonyNodeId });
   assert.equal(await state(), 'PAUSED');
   // a command of another call, or of another tenant, does nothing
-  await capture.apply(tenantId, recordingId, randomUUID());
-  await capture.apply(randomUUID(), recordingId, callUuid);
+  await capture.apply(tenantId, recordingId, { callUuid: randomUUID(), telephonyNodeId });
+  await capture.apply(randomUUID(), recordingId, { callUuid, telephonyNodeId });
   // resumed since: an old pause command that arrives again resumes too
   await ask([{ startedAt: 'a', endedAt: 'b' }]);
-  await capture.apply(tenantId, recordingId, callUuid);
+  await capture.apply(tenantId, recordingId, { callUuid, telephonyNodeId });
   assert.equal(await state(), 'RECORDING');
   // the Agent resumes while FreeSWITCH is still pausing: the answer to the pause confirms nothing
   await ask([{ startedAt: 'a' }]);
   meanwhile = () => ask([{ startedAt: 'a', endedAt: 'b' }]);
-  await capture.apply(tenantId, recordingId, callUuid);
+  await capture.apply(tenantId, recordingId, { callUuid, telephonyNodeId });
   assert.equal(await state(), 'PENDING');
-  await capture.apply(tenantId, recordingId, callUuid);
+  await capture.apply(tenantId, recordingId, { callUuid, telephonyNodeId });
   assert.equal(await state(), 'RECORDING');
   // the call is over
   await ask([{ startedAt: 'a' }], new Date());
-  await capture.apply(tenantId, recordingId, callUuid);
+  await capture.apply(tenantId, recordingId, { callUuid, telephonyNodeId });
   assert.deepEqual(commands, [
     `api uuid_record ${callUuid} pause /a.wav`,
     `api uuid_record ${callUuid} pause /a.wav`,

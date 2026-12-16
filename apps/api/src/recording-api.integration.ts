@@ -290,6 +290,28 @@ test('an agent pauses and resumes only its permitted active recording with a rea
   });
   assert.equal(published.length, 2);
 
+  // T1b: a later segment of a transferred call has no external id; the command still names the call
+  await owner.interaction.update({ where: { id: interactionId }, data: { externalId: null } });
+  const entered = new Date();
+  await owner.voiceManagedCall.create({
+    data: {
+      tenantId,
+      interactionId,
+      telephonyNodeId: 'fs-test',
+      callUuid: 'transferred-call',
+      firstQueueEnteredAt: entered,
+      preanswerDeadline: new Date(entered.getTime() + 60_000),
+    },
+  });
+  assert.equal((await control('resume', 'agent-token', 'Again')).status, 201);
+  assert.equal((published.pop()!.command as { callUuid?: string }).callUuid, 'transferred-call');
+  await owner.voiceManagedCall.deleteMany({ where: { tenantId } });
+  await owner.interaction.update({
+    where: { id: interactionId },
+    data: { externalId: `call-${interactionId}` },
+  });
+  await owner.recording.update({ where: { id: recordingId }, data: { captureRequest: 2 } });
+
   // by the call, as the Workspace does; another Agent does not even learn that it is recorded
   const controlCall = (operation: 'pause' | 'resume', token: string) =>
     fetch(

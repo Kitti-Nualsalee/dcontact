@@ -1,4 +1,8 @@
-import { type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import {
+  findCallInteractionId,
+  type PrismaClient,
+  withTenantDatabaseTransaction,
+} from '@d-contact/db';
 import type { FreeSwitchEslCommandClient } from './freeswitch-command-adapter.js';
 
 interface PauseInterval {
@@ -17,12 +21,23 @@ export class RecordingCapture {
     private readonly esl: FreeSwitchEslCommandClient,
   ) {}
 
-  async apply(tenantId: string, recordingId: string, callUuid: string): Promise<void> {
-    const recording = await withTenantDatabaseTransaction(this.database, tenantId, (transaction) =>
-      transaction.recording.findFirst({
-        where: { id: recordingId, tenantId, endedAt: null, interaction: { externalId: callUuid } },
-        select: { telephonyPath: true, pauseIntervals: true, captureRequest: true },
-      }),
+  async apply(
+    tenantId: string,
+    recordingId: string,
+    call: { callUuid: string; telephonyNodeId: string },
+  ): Promise<void> {
+    const { callUuid } = call;
+    const recording = await withTenantDatabaseTransaction(
+      this.database,
+      tenantId,
+      async (transaction) => {
+        const interactionId = await findCallInteractionId(transaction, tenantId, call);
+        if (!interactionId) return null;
+        return transaction.recording.findFirst({
+          where: { id: recordingId, tenantId, endedAt: null, interactionId },
+          select: { telephonyPath: true, pauseIntervals: true, captureRequest: true },
+        });
+      },
     );
     if (!recording) return;
     const last = (recording.pauseIntervals as PauseInterval[]).at(-1);

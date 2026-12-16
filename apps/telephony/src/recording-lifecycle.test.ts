@@ -30,6 +30,8 @@ function fakeDatabase(recordings: FakeRecording[], failures: { findManyForTenant
   const findManyCalls: { tenantId: string; excluded: string[] }[] = [];
   const transaction = {
     $executeRawUnsafe: async () => 0,
+    voiceManagedCall: { findFirst: async () => null },
+    interaction: { findFirst: async () => ({ id: 'interaction-1' }) },
     recording: {
       // hangup: this call has a single recording in the fake
       findFirst: async ({ where }: { where: Record<string, any> }) => {
@@ -408,6 +410,7 @@ test('recording start gives up when storage prepare hangs, and discards the row'
   const commands: unknown[] = [];
   const transaction = {
     $executeRawUnsafe: async () => 0,
+    voiceManagedCall: { findFirst: async () => null },
     interaction: {
       findFirst: async () => ({
         id: 'interaction-1',

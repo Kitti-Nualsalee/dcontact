@@ -584,6 +584,14 @@ GRANT EXECUTE ON FUNCTION dc_voice_managed_runtime_ready(uuid,text) TO dcontact_
 REVOKE ALL ON FUNCTION dc_voice_managed_cleanup_pending(uuid,uuid[],uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION dc_voice_managed_cleanup_pending(uuid,uuid[],uuid[]) TO dcontact_app;
 
+-- #1267 call transfer (ADR-043): the managed runtime writes the requests; what was asked for never changes
+ALTER TABLE voice_transfers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE voice_transfers FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON voice_transfers FROM dcontact_app;
+GRANT SELECT, INSERT ON voice_transfers TO dcontact_app;
+GRANT UPDATE (status, reason, note, customer_held_at, consult_extension, consult_leg_uuid, consult_expires_at,
+  new_interaction_id) ON voice_transfers TO dcontact_app;
+
 -- #1112 Phone (ADR-040): the API inserts, Telephony claims and fails a row; nobody rewrites the request
 ALTER TABLE phone_calls ENABLE ROW LEVEL SECURITY;
 ALTER TABLE phone_calls FORCE ROW LEVEL SECURITY;
