@@ -5,7 +5,7 @@
  * what it answers. A forecast in use feeds the staffing rows of the schedules of its group's site.
  */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useLocale, useTranslation } from '@d-contact/i18n/react';
+import { useTranslation } from '@d-contact/i18n/react';
 import {
   Badge,
   Button,
@@ -58,6 +58,8 @@ import {
   type StaffingTargets,
   type WfmApi,
 } from '@d-contact/agent-pages/wfm/model';
+import { niceStep, useFormat } from './forecast-format.js';
+import { AccuracyTab } from './wfm-forecast-accuracy.js';
 import { ListFrame, ListSkeleton, LoadAlert, useLoad } from '@d-contact/agent-pages/wfm';
 import '@d-contact/agent-pages/wfm.css';
 
@@ -66,7 +68,7 @@ interface Props {
   onSignIn?: () => void;
 }
 
-type ForecastTab = 'list' | 'history' | 'special' | 'profiles';
+type ForecastTab = 'list' | 'accuracy' | 'history' | 'special' | 'profiles';
 type Step = 1 | 2 | 3 | 4;
 const TOAST_MS = 5000;
 const ALL = '__all__';
@@ -132,6 +134,7 @@ export function WfmForecastsPage({ api, onSignIn }: Props) {
       <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(key as ForecastTab)}>
         <TabList aria-label={t('forecasts.tabs')}>
           <Tab id="list">{t('forecasts.list.tab')}</Tab>
+          <Tab id="accuracy">{t('forecasts.report.tab')}</Tab>
           <Tab id="history">{t('forecasts.history.tab')}</Tab>
           <Tab id="special">{t('forecasts.special.tab')}</Tab>
           <Tab id="profiles">{t('forecasts.profiles.tab')}</Tab>
@@ -152,6 +155,15 @@ export function WfmForecastsPage({ api, onSignIn }: Props) {
             )}
           </ListFrame>
         </TabPanel>
+        <TabPanel id="accuracy" className="wfm-panel">
+          <AccuracyTab
+            api={api}
+            forecasts={forecasts}
+            groups={groupList}
+            onRetry={reloadForecasts}
+            onSignIn={onSignIn}
+          />
+        </TabPanel>
         <TabPanel id="history" className="wfm-panel">
           <HistoryTab api={api} groups={activeGroups} onSignIn={onSignIn} />
         </TabPanel>
@@ -167,37 +179,6 @@ export function WfmForecastsPage({ api, onSignIn }: Props) {
 }
 
 // ───────────────────────────── shared pieces ─────────────────────────────
-
-function useFormat() {
-  const { locale } = useLocale();
-  return useMemo(() => {
-    const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-    const whole = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
-    const day = new Intl.DateTimeFormat(locale, {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-      timeZone: 'UTC',
-    });
-    const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
-    const dated = new Intl.DateTimeFormat(locale, {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      timeZone: 'UTC',
-    });
-    const stamp = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
-    return {
-      number: (value: number) => number.format(value),
-      whole: (value: number) => whole.format(value),
-      day: (dateLocal: string) => day.format(new Date(`${dateLocal}T00:00:00Z`)),
-      date: (dateLocal: string) => date.format(new Date(`${dateLocal}T00:00:00Z`)),
-      dated: (dateLocal: string) => dated.format(new Date(`${dateLocal}T00:00:00Z`)),
-      stamp: (iso: string) => stamp.format(new Date(iso)),
-    };
-  }, [locale]);
-}
 
 function StatusBadge({ status }: { status: Forecast['status'] }) {
   const { t } = useTranslation('wfm');
@@ -460,13 +441,6 @@ function IntervalBars({
       </figcaption>
     </figure>
   );
-}
-
-function niceStep(max: number): number {
-  const rough = max / 4;
-  const power = 10 ** Math.floor(Math.log10(rough));
-  const unit = rough / power;
-  return (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * power;
 }
 
 // ───────────────────────────── history ─────────────────────────────

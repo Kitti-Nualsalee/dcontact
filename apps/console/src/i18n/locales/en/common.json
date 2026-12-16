@@ -50,6 +50,7 @@
       "wfmTimeOff": "Time-off requests",
       "wfmAdherence": "Adherence",
       "wfmRta": "Live adherence",
+      "wfmIntraday": "Volume and staffing",
       "wfmForecasts": "Forecasts",
       "outboundPreview": "Preview campaigns",
       "phone": "Phone",
@@ -117,7 +118,8 @@
       },
       "flows": {
         "flows": "Flows",
-        "entries": "Entry points"
+        "entries": "Entry points",
+        "prompts": "Voice prompts"
       }
     }
   },

@@ -128,7 +128,9 @@ BEGIN
     -- #1201: flows, their versions, runs and audit (ADR-042)
     'flows', 'flow_versions', 'flow_runs', 'flow_audit_events',
     -- #1214: closures of business hours and the audit of schedules and closures
-    'business_closure_sets', 'business_closures', 'business_hours_audit_events'
+    'business_closure_sets', 'business_closures', 'business_hours_audit_events',
+    -- #1248: voice prompt files
+    'prompt_assets', 'prompt_asset_audit_events'
   ]
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
@@ -198,6 +200,8 @@ REVOKE DELETE ON flows FROM dcontact_app;
 REVOKE UPDATE, DELETE ON flow_audit_events FROM dcontact_app;
 -- #1214: the audit of business hours is append-only
 REVOKE UPDATE, DELETE ON business_hours_audit_events FROM dcontact_app;
+-- #1248: the audit of voice prompt files is append-only
+REVOKE UPDATE, DELETE ON prompt_asset_audit_events FROM dcontact_app;
 -- E1.9 (#483): a lease is released only by UPDATE, never deleted; audit is append-only
 REVOKE DELETE ON agent_work_session_leases FROM dcontact_app;
 REVOKE DELETE ON agent_sip_credentials FROM dcontact_app;
@@ -487,6 +491,10 @@ REVOKE INSERT, UPDATE, DELETE ON tenant_voice_provisioning_policies FROM dcontac
 REVOKE UPDATE, DELETE ON voice_config_commands, voice_config_command_receipts, voice_config_audit FROM dcontact_app;
 REVOKE INSERT, UPDATE, DELETE ON voice_managed_queue_policies FROM dcontact_app;
 GRANT INSERT ON voice_managed_queue_policies TO dcontact_app;
+-- AM2.1, AM2.3, AM2.6: only these columns, and only inside an Admin's QUEUE_UPDATE command (voice_queue_policy_guard)
+GRANT UPDATE (offer_timeout_sec, max_total_preanswer_sec, terminal_action, no_answer_rest_sec, overflow_queue_id,
+  skill_relax_after_sec, skill_relax_by, business_hours_id, closed_action, closed_queue_id)
+  ON voice_managed_queue_policies TO dcontact_app;
 GRANT EXECUTE ON FUNCTION dc_voice_lock_policy_refs(uuid) TO dcontact_app;
 REVOKE ALL ON FUNCTION dc_voice_lock_config_refs(uuid,uuid[],uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION dc_voice_lock_config_refs(uuid,uuid[],uuid[]) TO dcontact_app;

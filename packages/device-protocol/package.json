@@ -21,6 +21,10 @@
       "types": "./dist/call-log.d.ts",
       "default": "./dist/call-log.js"
     },
+    "./call-work": {
+      "types": "./dist/call-work.d.ts",
+      "default": "./dist/call-work.js"
+    },
     "./media-watch": {
       "types": "./dist/media-watch.d.ts",
       "default": "./dist/media-watch.js"

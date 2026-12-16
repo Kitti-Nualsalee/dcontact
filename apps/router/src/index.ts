@@ -9,3 +9,12 @@ export type {
 } from './inbound-voice-router.js';
 export * from './webchat-routing.js';
 export * from './managed-callback.js';
+export * from './flow-environment.js';
+export {
+  FAREWELL_TOKEN,
+  WAITING_TOKEN,
+  type ManagedVoiceFlowCall,
+  type ManagedVoiceFlowEvent,
+  type ManagedVoiceFlowPort,
+} from './managed-voice-flow.js';
+export { MANAGED_QUEUE_READY } from './managed-voice-flow.js';

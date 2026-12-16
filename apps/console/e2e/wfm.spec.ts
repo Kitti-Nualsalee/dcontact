@@ -677,3 +677,201 @@ test('adherence lists the person furthest off first and shows their stretches; s
     },
   });
 });
+
+test('#1222 the planner reads a forecast against what arrived; an unmeasured day is no data, not zero', async ({
+  page,
+}) => {
+  const server = seeded();
+  await mock(page, server);
+  const started = addDays(new Date().toISOString().slice(0, 10), -5);
+  const forecast = {
+    id: SCHEDULE,
+    groupId: SITE,
+    name: 'Round 1',
+    startDate: started,
+    endDate: addDays(started, 6),
+    channels: ['VOICE'],
+    status: 'IN_USE',
+    lastRunAt: null,
+    version: 1,
+  };
+  const figures = {
+    actual: 120,
+    forecast: 100,
+    wapePct: 25.5,
+    actualAhtSec: 310,
+    forecastAhtSec: 300,
+  };
+  await page.route('**/api/v1/wfm/planning-groups', (route) =>
+    route.fulfill({
+      json: { items: [{ id: SITE, name: 'Care', isActive: true, queueIds: [DAY] }] },
+    }),
+  );
+  await page.route('**/api/v1/wfm/forecasts', (route) =>
+    route.fulfill({ json: { items: [forecast] } }),
+  );
+  let failing = true;
+  await page.route(`**/api/v1/wfm/forecasts/${SCHEDULE}/accuracy`, (route) =>
+    failing
+      ? route.fulfill({ status: 500, json: { statusCode: 500, message: 'x' } })
+      : route.fulfill({
+          json: {
+            forecast,
+            timezone: 'Asia/Bangkok',
+            passedEnd: addDays(started, 1),
+            channels: [
+              {
+                channel: 'VOICE',
+                days: [
+                  { dateLocal: started, measured: true, ...figures },
+                  {
+                    dateLocal: addDays(started, 1),
+                    measured: false,
+                    actual: 0,
+                    forecast: 90,
+                    wapePct: null,
+                    actualAhtSec: null,
+                    forecastAhtSec: 300,
+                  },
+                ],
+                weeks: [{ startDate: started, measuredDays: 1, ...figures }],
+                hours: [],
+                total: { ...figures, measuredDays: 1, missingDays: 1 },
+              },
+            ],
+          },
+        }),
+  );
+  await page.goto('/?view=wfm-forecasts&tenant=demo');
+  await page.getByRole('tab', { name: th('wfm:forecasts.report.tab') }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  failing = false;
+  await page.getByRole('alert').getByRole('button').click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  const days = page.getByRole('region', { name: th('wfm:forecasts.report.daysTitle') });
+  await expect(days.getByRole('row').nth(1)).toContainText('25.5%');
+  await expect(days.getByRole('row').nth(1)).toContainText('+20 (+20%)');
+  await expect(days.getByRole('row').nth(2)).toContainText(th('wfm:forecasts.report.noData'));
+  await expect(page.getByRole('img')).toHaveAccessibleName(/120.*100/);
+  const axe = await new AxeBuilder({ page }).include('.wfm-report').analyze();
+  expect(axe.violations).toEqual([]);
+});
+
+test('#1278 today keeps its last numbers when a refresh fails, and says what is short and who is away', async ({
+  page,
+}) => {
+  const server = seeded();
+  await mock(page, server);
+  const midnight = Date.parse('2027-01-04T00:00:00+07:00');
+  const iso = (index: number) => new Date(midnight + index * 900_000).toISOString();
+  const now = 41; // 10:15
+  const busy = (index: number) => index >= 32 && index < 72;
+  const view = {
+    group: { id: SITE, name: 'Care', timezone: 'Asia/Bangkok' },
+    canPlan: true,
+    dateLocal: '2027-01-04',
+    serverTime: '2027-01-04T10:17:00+07:00',
+    measuredThrough: '2027-01-04T10:15:00+07:00',
+    forecasts: [{ id: SCHEDULE, name: 'January' }],
+    channelsWithoutForecast: ['FACEBOOK'],
+    channels: [
+      {
+        channel: 'VOICE',
+        slTargetPct: 80,
+        slThresholdSec: 20,
+        actual: 120,
+        forecastSoFar: 100,
+        actualAhtSec: 310,
+        forecastAhtSec: 300,
+        actualSlPct: 72.5,
+        forecastDay: 400,
+        expectedDay: 480,
+        intervals: Array.from({ length: 96 }, (_, index) => ({
+          intervalStart: iso(index),
+          forecast: busy(index) ? 10 : 0,
+          forecastAhtSec: 300,
+          actual: index < now ? (busy(index) ? 12 : 0) : null,
+          actualAhtSec: null,
+          reforecast: index < now ? null : busy(index) ? 12 : 0,
+        })),
+      },
+    ],
+    members: 6,
+    withShift: 6,
+    onFloorNow: 4,
+    staffing: Array.from({ length: 96 }, (_, index) => {
+      const required = busy(index) ? 5 : 0;
+      const planned = busy(index) ? (index === 48 ? 2 : 6) : 0;
+      const onFloor = index <= now ? (busy(index) ? 4 : 0) : null;
+      return {
+        intervalStart: iso(index),
+        minuteLocal: index * 15,
+        phase: index < now ? 'PAST' : index === now ? 'NOW' : 'AHEAD',
+        requiredForecast: required,
+        required,
+        planned,
+        onFloor,
+        net: (onFloor ?? planned) - required,
+        projectedSlPct: busy(index) ? 81 : null,
+      };
+    }),
+    gaps: [
+      {
+        kind: 'SHORT',
+        startUtc: iso(48),
+        endUtc: iso(49),
+        net: -3,
+        netMax: -3,
+        away: [
+          {
+            userId: MALEE,
+            userName: 'Malee',
+            activity: 'LUNCH',
+            startUtc: iso(48),
+            endUtc: iso(52),
+          },
+        ],
+        awayElsewhere: 2,
+      },
+    ],
+  };
+  await page.route('**/api/v1/wfm/intraday/groups', (route) =>
+    route.fulfill({ json: { items: [view.group] } }),
+  );
+  let failing = false;
+  let reads = 0;
+  await page.route('**/api/v1/wfm/intraday?groupId=*', (route) => {
+    reads += 1;
+    return failing
+      ? route.fulfill({ status: 500, json: { statusCode: 500, message: 'x' } })
+      : route.fulfill({ json: view });
+  });
+  await page.goto('/?view=wfm-intraday&tenant=demo');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(th('wfm:intraday.title'));
+  const cards = page.getByRole('list', { name: th('wfm:intraday.card.title') });
+  await expect(cards).toContainText('72.5%');
+  await expect(cards).toContainText('480');
+  const short = page.getByRole('region', { name: th('wfm:intraday.gap.shortTitle') });
+  await expect(short).toContainText('12:00 – 12:15');
+  await expect(short).toContainText('Malee');
+  await expect(short).toContainText('2');
+  await expect(page.getByRole('img')).toHaveCount(2);
+  await expect(page.getByText(/Facebook/)).toBeVisible();
+
+  // the numbers are also in a table, and the current interval is marked
+  await page.locator('.wfm-intraday-table summary').click();
+  await expect(page.locator('.wfm-intraday-table tr[aria-current]')).toContainText('10:15 – 10:30');
+  const axe = await new AxeBuilder({ page }).include('.wfm-root').analyze();
+  expect(axe.violations).toEqual([]);
+
+  failing = true;
+  const before = reads;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByRole('alert')).toContainText('10:17');
+  expect(reads).toBeGreaterThan(before);
+  await expect(cards).toContainText('72.5%');
+  failing = false;
+  await page.getByRole('alert').getByRole('button').click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});

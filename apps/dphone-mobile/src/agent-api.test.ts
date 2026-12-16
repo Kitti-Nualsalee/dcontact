@@ -36,6 +36,7 @@ test('a snapshot keeps the state and the call in hand with its wrap-up policy', 
         direction: 'OUTBOUND',
         callback: true,
         queue: { id: 'q-1', name: 'Sales' },
+        flowData: [{ key: 'member', label: 'Member number', value: 1234567 }, { key: 'broken' }],
       },
     }),
     {
@@ -45,10 +46,12 @@ test('a snapshot keeps the state and the call in hand with its wrap-up policy', 
         id: 'i-1',
         state: 'WRAPUP',
         caller: '0895550111',
+        offer: null,
         wrapupPolicy: 'VOICE_NOTE_V1',
         outbound: true,
         callback: true,
         queue: 'Sales',
+        flowData: [{ key: 'member', label: 'Member number', value: '1234567' }],
       },
       features: { callbacks: false, preview: false },
     },
@@ -252,9 +255,12 @@ test('AM3 dispositions: 404 means none on this deployment, a list is parsed, oth
           outcomeKind: 'FOLLOW_UP_REQUIRED',
         },
       ],
+      afterWork: { noteTemplate: 'Reason:', closesInSec: 60 },
     },
   }));
   const choices = await on.api.dispositionChoices('i-1');
+  assert.equal(choices?.noteTemplate, 'Reason:');
+  assert.ok(Math.abs(choices!.closesAt! - Date.now() - 60_000) < 5_000);
   assert.equal(choices?.defaultDispositionId, 'd-2');
   assert.deepEqual(
     choices?.dispositions.map((item) => item.category),
@@ -264,4 +270,23 @@ test('AM3 dispositions: 404 means none on this deployment, a list is parsed, oth
   await assert.rejects(down.api.dispositionChoices('i-1'), { status: 500 });
   const bad = fakeApi(() => ({ status: 200, body: { required: true, dispositions: [{}] } }));
   await assert.rejects(bad.api.dispositionChoices('i-1'), { code: 'MALFORMED_DISPOSITIONS' });
+});
+
+test('AM2.2: when the time is up a wrap-up without a note is sent, marked as such', async () => {
+  const { api, calls } = fakeApi(() => ({ status: 200, body: {} }));
+  const work = {
+    interactionId: 'i-1',
+    policy: 'VOICE_NOTE_V1' as const,
+    dispositionId: 'd-1',
+    note: '',
+    commandId: 'c-1',
+  };
+  await assert.rejects(api.wrapup(work), { code: 'VALIDATION_FAILED' });
+  await api.wrapup({ ...work, timedOut: true });
+  assert.deepEqual(JSON.parse(String(calls[0]!.init.body)), {
+    dispositionId: 'd-1',
+    note: '',
+    commandId: 'c-1',
+    timedOut: true,
+  });
 });

@@ -17,8 +17,13 @@ import { resolveQmHumanEvaluation } from './qm-evaluation-config.js';
 import { resolveRecordingSupervisorPlayback } from './recording-playback-config.js';
 import { resolveLineChat } from './line-chat-config.js';
 import { resolveWebchat } from './webchat-config.js';
-import { resolveWfmForecast, resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
-import { resolveFlows } from './flow-config.js';
+import {
+  resolveWfmForecast,
+  resolveWfmIntraday,
+  resolveWfmRta,
+  resolveWfmScheduling,
+} from './wfm-config.js';
+import { resolveFlows } from '@d-contact/shared';
 import { resolveDispositions } from './dispositions-config.js';
 import { resolveOutboundPreview } from './outbound-preview-config.js';
 
@@ -245,6 +250,23 @@ export const WFM_FORECAST_APPS: readonly NavigationAppDefinition[] = Object.free
     hostApp: 'console',
     path: '/?view=wfm-forecasts',
     roles: ['admin', 'wfm_planner'],
+  },
+]);
+
+/**
+ * #1278 WFM W5 intraday — in the menu only for deployments that set `WFM_INTRADAY=on` (with every WFM switch before it
+ * on); the Supervisor of someone in a planning group, an Admin or a planner
+ */
+export const WFM_INTRADAY_APPS: readonly NavigationAppDefinition[] = Object.freeze([
+  {
+    id: 'wfm-intraday',
+    area: 'wfm',
+    section: 'work',
+    group: 'live',
+    labelKey: 'navigation.apps.wfmIntraday',
+    hostApp: 'console',
+    path: '/?view=wfm-intraday',
+    roles: ['supervisor', 'admin', 'wfm_planner'],
   },
 ]);
 
@@ -623,6 +645,11 @@ export const FLOWS_APP: NavigationAppDefinition = Object.freeze({
       labelKey: 'navigation.pages.flows.entries',
       path: '/?view=flows&section=entries',
     },
+    {
+      id: 'prompts',
+      labelKey: 'navigation.pages.flows.prompts',
+      path: '/?view=flows&section=prompts',
+    },
   ],
 });
 
@@ -640,6 +667,7 @@ export function navigationApps(
   wfmRta = false,
   wfmForecast = false,
   flows = false,
+  wfmIntraday = false,
 ): readonly NavigationAppDefinition[] {
   const apps = [...BASE_NAVIGATION_APPS];
   if (flows) {
@@ -657,6 +685,7 @@ export function navigationApps(
   }
   if (wfmScheduling) apps.push(...WFM_SCHEDULING_APPS);
   if (wfmScheduling && wfmRta) apps.push(...WFM_RTA_APPS);
+  if (wfmScheduling && wfmRta && wfmForecast && wfmIntraday) apps.push(...WFM_INTRADAY_APPS);
   if (wfmScheduling && wfmRta && wfmForecast) apps.push(...WFM_FORECAST_APPS);
   if (outboundPreview) apps.push(...OUTBOUND_PREVIEW_APPS);
   if (flows) {
@@ -677,6 +706,7 @@ export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = withDispositi
     resolveWfmRta(process.env),
     resolveWfmForecast(process.env),
     resolveFlows(process.env),
+    resolveWfmIntraday(process.env),
   ),
   resolveDispositions(process.env),
 );

@@ -34,6 +34,7 @@ import { agentSeesCustomer } from './customer-visibility.js';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 import { EmbedOriginService } from './embed-origins.js';
 import { voiceDeviceReady } from './voice-device-store.js';
+import { flowDataOf } from './webchat-service.js';
 import { saveAgentWrapup, readAgentWrapup, readAgentWrapupCommand } from './agent-wrapup-v1.js';
 import {
   readAgentHistory,
@@ -144,6 +145,35 @@ function wrapupBody(value: { disposition?: unknown; commandId?: unknown; note?: 
   if (typeof value.commandId !== 'string')
     throw new BadRequestException('commandId must be a UUID');
   return { disposition: value.disposition, commandId: requiredUuid(value.commandId, 'commandId') };
+}
+
+/**
+ * AM2.4: present while the Agent may pause the recording of this call. `paused` is what the Agent asked for,
+ * `confirmed` whether telephony has done it.
+ */
+function recordingControl(interaction: {
+  state: string;
+  queue: { recordingEnabled: boolean; recordingPauseResumeEnabled: boolean } | null;
+  recordings: { pauseIntervals: Prisma.JsonValue; captureState: string; captureRequest: number }[];
+}) {
+  const { queue } = interaction;
+  if (
+    interaction.state !== 'ACTIVE' ||
+    !queue?.recordingEnabled ||
+    !queue.recordingPauseResumeEnabled
+  )
+    return {};
+  const [recording] = interaction.recordings;
+  const intervals = Array.isArray(recording?.pauseIntervals) ? recording.pauseIntervals : [];
+  const last = intervals.at(-1) as { endedAt?: string } | undefined;
+  const paused = !!last && !last.endedAt;
+  return {
+    recording: {
+      paused,
+      ...(recording ? { request: recording.captureRequest } : { started: false }),
+      confirmed: !!recording && recording.captureState === (paused ? 'PAUSED' : 'RECORDING'),
+    },
+  };
 }
 
 @Controller('api/v1/workspace/agent')
@@ -302,13 +332,26 @@ export class AgentWorkspaceController {
             offerExpiresAt: true,
             answeredAt: true,
             endedAt: true,
-            queue: { select: { id: true, name: true } },
+            queue: {
+              select: {
+                id: true,
+                name: true,
+                recordingEnabled: true,
+                recordingPauseResumeEnabled: true,
+              },
+            },
+            recordings: {
+              where: { deletedAt: null },
+              take: 1,
+              select: { pauseIntervals: true, captureState: true, captureRequest: true },
+            },
             events: { select: { id: true }, orderBy: { id: 'desc' }, take: 1 },
           },
           orderBy: [{ assignedAt: 'desc' }, { id: 'asc' }],
         });
 
         if (interaction) dialed = dialedContact(interaction.metadata, interaction.contactId);
+        const flowData = flowDataOf(interaction?.metadata);
         return {
           capabilities: {
             voiceWrapupV1: 1,
@@ -352,10 +395,16 @@ export class AgentWorkspaceController {
                 version: (interaction.events[0]?.id ?? 0n).toString(),
                 caller: callerFrom(interaction.metadata),
                 callback: isCallback(interaction.metadata),
-                queue: interaction.queue,
+                queue: interaction.queue && {
+                  id: interaction.queue.id,
+                  name: interaction.queue.name,
+                },
                 offerExpiresAt: interaction.offerExpiresAt?.toISOString() ?? null,
                 answeredAt: interaction.answeredAt?.toISOString() ?? null,
                 endedAt: interaction.endedAt?.toISOString() ?? null,
+                // #1248 what the voice flow gathered before the call reached the Agent
+                ...(flowData.length ? { flowData } : {}),
+                ...recordingControl(interaction),
               }
             : null,
         };

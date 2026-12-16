@@ -5,6 +5,8 @@ import { createPreviewApi, type PreviewApi } from './preview/preview-api.js';
 import { createWorkCustomerApi, type WorkCustomerApi } from './work-customer-api.js';
 import { createWebchatApi, type WebchatApi } from './webchat/webchat-api.js';
 import { createVoiceDeviceApi, type VoiceDeviceApi } from './devices/device-api.js';
+import type { FlowDataItem } from './flow-data.js';
+import type { RecordingAnswer, RecordingState } from './recording-control.js';
 import type { SipCredentialLease } from './dphone/dphone.js';
 
 export interface AgentWorkspaceSnapshot {
@@ -48,6 +50,10 @@ export interface AgentWorkspaceSnapshot {
     offerExpiresAt: string | null;
     answeredAt: string | null;
     endedAt: string | null;
+    /** #1248 what the voice flow gathered before the call reached the Agent */
+    flowData?: FlowDataItem[];
+    /** AM2.4 present while the Agent may pause the recording of this call */
+    recording?: RecordingState;
   } | null;
 }
 
@@ -73,6 +79,10 @@ export interface DispositionChoices {
   required: boolean;
   defaultDispositionId: string | null;
   dispositions: DispositionChoice[];
+  /** AM2.2 the note the queue starts its Agents with */
+  noteTemplate?: string;
+  /** AM2.2 when the queue's time limit closes this call, on this computer's clock */
+  closesAt?: number;
 }
 
 export interface WrapupResultV1 {
@@ -84,6 +94,8 @@ export interface WrapupResultV1 {
   dispositionId?: string | null;
   dispositionCode?: string | null;
   dispositionName?: { th: string; en: string } | null;
+  /** AM2.2 the queue's time limit closed the call; the note may then be empty */
+  autoClosed?: true;
   note: string;
   recordedAt: string;
   legacy: false;
@@ -96,6 +108,8 @@ export interface WrapupIntentV1 {
   dispositionId?: string;
   note: string;
   commandId: string;
+  /** AM2.2 the time limit passed: what the Agent had is saved, also without a note */
+  timedOut?: true;
 }
 
 /** #956 open a case from the current work */
@@ -144,12 +158,19 @@ function parseDispositionChoices(body: unknown): DispositionChoices {
       outcomeKind: entry.outcomeKind as DispositionChoice['outcomeKind'],
     };
   });
+  const afterWork = record.afterWork as Record<string, unknown> | undefined;
   const defaultId =
     typeof record.defaultDispositionId === 'string' ? record.defaultDispositionId : null;
   return {
     required: record.required,
     defaultDispositionId: dispositions.some((item) => item.id === defaultId) ? defaultId : null,
     dispositions,
+    ...(typeof afterWork?.noteTemplate === 'string' && afterWork.noteTemplate
+      ? { noteTemplate: afterWork.noteTemplate }
+      : {}),
+    ...(typeof afterWork?.closesInSec === 'number'
+      ? { closesAt: Date.now() + afterWork.closesInSec * 1000 }
+      : {}),
   };
 }
 
@@ -186,6 +207,8 @@ export interface AgentWorkspaceApi {
   submitWrapupV1?(input: WrapupIntentV1): Promise<WrapupResultV1>;
   /** AM3 the choices for this work; null when the deployment has no dispositions (flag off) */
   dispositionChoices?(interactionId: string): Promise<DispositionChoices | null>;
+  /** AM2.4 */
+  setRecordingPaused?(interactionId: string, paused: boolean): Promise<RecordingAnswer>;
   /** #956 */
   openCase?(input: OpenCaseIntent): Promise<OpenedCase>;
   caseTeamAgents?(): Promise<CaseTeamAgent[]>;
@@ -393,9 +416,22 @@ export function createAgentWorkspaceApi(options: AgentWorkspaceApiOptions): Agen
                 : {}),
             note: input.note,
             commandId: input.commandId,
+            ...(input.timedOut ? { timedOut: true } : {}),
           }),
         },
       );
+    },
+    async setRecordingPaused(interactionId, paused) {
+      const response = await send(
+        `/api/v1/recordings/interactions/${encodeURIComponent(interactionId)}/${paused ? 'pause' : 'resume'}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ reason: 'AGENT_SENSITIVE_DATA' }),
+        },
+      );
+      if (!response.ok) throw new AgentApiError(response.status, 'REQUEST_FAILED');
+      return (await response.json()) as RecordingAnswer;
     },
     async dispositionChoices(interactionId) {
       const response = await send(

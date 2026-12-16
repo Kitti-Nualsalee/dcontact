@@ -3,7 +3,13 @@ import { randomUUID } from 'node:crypto';
 import test, { after } from 'node:test';
 import { HttpException } from '@nestjs/common';
 import { PrismaClient } from '@d-contact/db';
-import { saveAgentWrapup } from './agent-wrapup-v1.js';
+import {
+  closeOverdueWrapup,
+  closeOverdueWrapups,
+  overdueWrapups,
+  readAgentWrapup,
+  saveAgentWrapup,
+} from './agent-wrapup-v1.js';
 import { readAgentHistory } from './agent-history.js';
 import {
   createDisposition,
@@ -574,5 +580,201 @@ test('another tenant sees none of it', async () => {
   await assert.rejects(
     readAgentDispositionChoices(application, other.agent, interaction.id),
     code('INTERACTION_NOT_FOUND', 404),
+  );
+});
+
+// ---------------------------------------------------------------------------------------------
+// AM2.2 after the work
+
+async function withLimit(limit: number | null = 60, template: string | null = null) {
+  const f = await fixture();
+  const list = await listDispositions(application, f.admin);
+  const assisted = list.dispositions.find((item) => item.code === 'CUSTOMER_ASSISTED')!;
+  const followUp = list.dispositions.find((item) => item.code === 'FOLLOW_UP_REQUIRED')!;
+  const save = (change: Record<string, unknown> = {}, expectedUpdatedAt: string | null = null) =>
+    saveQueueDispositions(
+      application,
+      f.admin,
+      f.voiceQueue,
+      {
+        expectedUpdatedAt,
+        setId: null,
+        required: true,
+        defaultDispositionId: assisted.id,
+        wrapupLimitSec: limit,
+        noteTemplate: template,
+        ...change,
+      },
+      randomUUID(),
+    );
+  /** a call that ended `ago` seconds ago, after the queue was saved */
+  const ended = async (ago: number, queueId = f.voiceQueue) => {
+    const work = await f.work(queueId);
+    const endedAt = new Date(Date.now() - ago * 1000);
+    await owner.interaction.update({ where: { id: work.id }, data: { endedAt } });
+    await owner.queueDispositionSettings.updateMany({
+      where: { tenantId: f.tenantId },
+      data: { updatedAt: new Date(endedAt.getTime() - 60_000) },
+    });
+    return work.id;
+  };
+  return { ...f, assisted, followUp, save, ended };
+}
+
+test('AM2.2 a queue keeps a time limit and a note template; a limit needs a default', async () => {
+  const f = await withLimit(90, 'Reason:\r\nResult:');
+  const saved = await f.save();
+  assert.equal(saved.wrapupLimitSec, 90);
+  assert.equal(saved.noteTemplate, 'Reason:\nResult:');
+  // a client from before AM2.2 does not send the new fields and does not clear them
+  const old = await saveQueueDispositions(
+    application,
+    f.admin,
+    f.voiceQueue,
+    {
+      expectedUpdatedAt: saved.updatedAt,
+      setId: null,
+      required: false,
+      defaultDispositionId: f.followUp.id,
+    },
+    randomUUID(),
+  );
+  assert.equal(old.wrapupLimitSec, 90);
+  assert.equal(old.noteTemplate, 'Reason:\nResult:');
+  const again = (change: Record<string, unknown>) => f.save(change, old.updatedAt);
+  await assert.rejects(again({ defaultDispositionId: null }), code('VALIDATION_FAILED', 400));
+  for (const wrapupLimitSec of [14, 1801, 30.5, '60'])
+    await assert.rejects(again({ wrapupLimitSec }), code('VALIDATION_FAILED', 400));
+  for (const noteTemplate of ['x'.repeat(1001), 'a\u0000b', 5])
+    await assert.rejects(again({ noteTemplate }), code('VALIDATION_FAILED', 400));
+  const cleared = await again({ wrapupLimitSec: null, noteTemplate: '  ' });
+  assert.equal(cleared.wrapupLimitSec, null);
+  assert.equal(cleared.noteTemplate, null);
+  const [audit] = await owner.dispositionAuditEvent.findMany({
+    where: { tenantId: f.tenantId, targetId: f.voiceQueue },
+    orderBy: { occurredAt: 'desc' },
+    take: 1,
+  });
+  assert.equal((audit!.before as { wrapupLimitSec: number }).wrapupLimitSec, 90);
+});
+
+test('AM2.2 an Agent reads the template and the seconds left; chats and other queues have no limit', async () => {
+  const f = await withLimit(60, 'Reason:');
+  await f.save();
+  const read = async (id: string) =>
+    (await readAgentDispositionChoices(application, f.agent, id)).afterWork;
+  const first = await read(await f.ended(20));
+  assert.equal(first.noteTemplate, 'Reason:');
+  assert.ok(first.closesInSec! > 35 && first.closesInSec! <= 40, String(first.closesInSec));
+  assert.equal((await read(await f.ended(500))).closesInSec, 0);
+  assert.deepEqual(await read(await f.ended(20, f.salesQueue)), {
+    noteTemplate: null,
+    closesInSec: null,
+  });
+  // the Admin saved the queue while the Agent was recording this one
+  const before = await f.ended(20);
+  await owner.queueDispositionSettings.updateMany({
+    where: { tenantId: f.tenantId },
+    data: { updatedAt: new Date() },
+  });
+  assert.equal((await read(before)).closesInSec, null);
+});
+
+test('AM2.2 when the time is up the page saves what the Agent had, also without a note', async () => {
+  const f = await withLimit();
+  await f.save();
+  const body = (extra: Record<string, unknown> = {}) => ({
+    note: '',
+    commandId: randomUUID(),
+    timedOut: true,
+    ...extra,
+  });
+  const early = await f.ended(20);
+  await assert.rejects(
+    saveAgentWrapup(application, f.agent, early, body({ dispositionId: f.followUp.id })),
+    code('WRAPUP_LIMIT_NOT_REACHED', 409),
+  );
+  const id = await f.ended(60);
+  const request = body({ dispositionId: f.followUp.id });
+  const result = await saveAgentWrapup(application, f.agent, id, request);
+  assert.equal(result.dispositionCode, 'FOLLOW_UP_REQUIRED');
+  assert.equal(result.note, '');
+  assert.equal(result.autoClosed, true);
+  // the same command again returns the saved result
+  assert.deepEqual(await saveAgentWrapup(application, f.agent, id, request), result);
+  // without the mark a note is still required
+  await assert.rejects(
+    saveAgentWrapup(application, f.agent, early, {
+      note: '',
+      dispositionId: f.followUp.id,
+      commandId: randomUUID(),
+    }),
+    code('VALIDATION_FAILED', 400),
+  );
+});
+
+test('AM2.2 the server closes a call whose page is gone, once, and sends the Agent no new call', async () => {
+  const f = await withLimit();
+  await f.save();
+  const waiting = await f.ended(130);
+  await owner.agentStateLog.create({
+    data: { tenantId: f.tenantId, userId: f.agent.userId, state: 'ACW' },
+  });
+  // inside the margin left for the Agent's page
+  assert.deepEqual(await overdueWrapups(application, f.tenantId), []);
+  assert.equal(await closeOverdueWrapup(application, f.tenantId, waiting), false);
+  const overdue = await f.ended(140);
+  const other = await f.ended(140, f.salesQueue);
+  assert.deepEqual(await overdueWrapups(application, f.tenantId), [overdue]);
+  const round = await Promise.all([
+    closeOverdueWrapup(application, f.tenantId, overdue, { emitOutcome: true }),
+    closeOverdueWrapup(application, f.tenantId, overdue, { emitOutcome: true }),
+  ]);
+  assert.deepEqual([...round].sort(), [false, true]);
+  assert.equal(await closeOverdueWrapup(application, f.tenantId, overdue), false);
+  // nobody chose the outcome, so it starts no Journey
+  const [announced] = await owner.$queryRaw<{ count: number }[]>`
+    SELECT count(*)::int AS count FROM interaction_outcome_outbox WHERE tenant_id = ${f.tenantId}::uuid`;
+  assert.equal(announced!.count, 0);
+  const result = await readAgentWrapup(application, f.agent, overdue);
+  assert.equal(result.disposition, 'CUSTOMER_ASSISTED');
+  assert.equal(result.note, '');
+  assert.ok('autoClosed' in result && result.autoClosed);
+  const states = await owner.interaction.findMany({
+    where: { id: { in: [waiting, other] } },
+    select: { state: true },
+  });
+  assert.deepEqual(
+    states.map((row) => row.state),
+    ['WRAPUP', 'WRAPUP'],
+  );
+  const latest = await owner.agentStateLog.findFirstOrThrow({
+    where: { tenantId: f.tenantId, userId: f.agent.userId },
+    orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+  });
+  assert.equal(latest.state, 'BREAK');
+  assert.equal(latest.reason, 'wrapup_auto_closed');
+});
+
+test('AM2.2 one call that cannot be closed does not hold up the next', async () => {
+  const f = await withLimit();
+  await f.save();
+  const stuck = await f.ended(190);
+  const next = await f.ended(140);
+  // held by someone who is no longer an Agent: the save refuses it every time
+  await owner.interaction.update({ where: { id: stuck }, data: { agentId: f.admin.userId } });
+  assert.deepEqual(await overdueWrapups(application, f.tenantId), [stuck, next]);
+  const log: Record<string, unknown>[] = [];
+  const onlyThisTenant = new Proxy(application, {
+    get: (target, key) =>
+      key === 'tenant'
+        ? { findMany: async () => [{ id: f.tenantId }] }
+        : Reflect.get(target, key, target),
+  });
+  await closeOverdueWrapups(onlyThisTenant, {}, (entry) => log.push(entry));
+  assert.ok('autoClosed' in (await readAgentWrapup(application, f.agent, next)));
+  assert.deepEqual(
+    log.map((entry) => entry.interactionId),
+    [stuck],
   );
 });

@@ -14,6 +14,7 @@ import { CallScreen } from './call-screen';
 import { Icon, type IconName } from './icons';
 import { parts, readiness, readinessTone, type Tone } from './readiness';
 import { useDevice, type Device } from './use-device';
+import { useFlowData } from './use-flow-data';
 
 const bridge = window.dphone;
 
@@ -373,6 +374,10 @@ function Phone(props: {
   const [view, setView] = useState<'phone' | 'recents' | 'settings'>('phone');
   const { snapshot, peer } = device;
   const call = snapshot?.call ?? 'IDLE';
+  const flowData = useFlowData(
+    call,
+    user.agent && snapshot?.attached === true && !device.phoneCall,
+  );
   const currentTab = useRef<HTMLButtonElement>(null);
   const previousCall = useRef(call);
   useEffect(() => {
@@ -398,6 +403,7 @@ function Phone(props: {
           muted={snapshot.muted}
           peer={device.peer}
           signInEnded={user.signInEnded === true}
+          flowData={flowData}
           settings={settings}
         />
       </>

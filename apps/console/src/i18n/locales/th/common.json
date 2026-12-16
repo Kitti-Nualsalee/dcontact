@@ -50,6 +50,7 @@
       "wfmTimeOff": "คำขอลา",
       "wfmAdherence": "การทำงานตามตาราง",
       "wfmRta": "การทำงานตามตาราง (สด)",
+      "wfmIntraday": "ปริมาณงานและกำลังคน",
       "wfmForecasts": "พยากรณ์",
       "outboundPreview": "โทรตามรายชื่อ",
       "phone": "โทรศัพท์",
@@ -117,7 +118,8 @@
       },
       "flows": {
         "flows": "ผัง",
-        "entries": "จุดเข้า"
+        "entries": "จุดเข้า",
+        "prompts": "ไฟล์เสียง"
       }
     }
   },

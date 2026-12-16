@@ -26,7 +26,7 @@ export type FlowCommand =
   | {
       type: 'ADD_NODE';
       nodeType: FlowStepNodeType;
-      /** the variant of COLLECT (`TEXT`) or CONDITION (`EXPRESSION`, `QUEUE_STATUS`) to start from */
+      /** the variant of COLLECT (`TEXT`, `DIGITS`) or CONDITION (`EXPRESSION`, `QUEUE_STATUS`) to start from */
       variant?: string;
       at?: { x: number; y: number };
       after?: { nodeId: string; portId: string };
@@ -68,7 +68,12 @@ export function defaultNode(
   type: FlowStepNodeType,
   nodeId: string,
   variant?: string,
+  family: FlowDocumentV1['family'] = 'CHAT',
 ): FlowStepNode {
+  if (family === 'VOICE') {
+    const node = defaultVoiceNode(type, nodeId, variant);
+    if (node) return node;
+  }
   if (type === 'COLLECT' && variant === 'TEXT')
     return {
       nodeId,
@@ -142,6 +147,50 @@ export function defaultNode(
       return { nodeId, type, config: { queue: { value: '' } } };
     case 'END':
       return { nodeId, type, config: {} };
+  }
+}
+
+/** what a step of a voice flow starts as, where it differs from a chat flow */
+function defaultVoiceNode(
+  type: FlowStepNodeType,
+  nodeId: string,
+  variant?: string,
+): FlowStepNode | null {
+  const ask = { audio: {}, timeoutSec: 5, maxAttempts: 3 };
+  switch (type) {
+    case 'PLAY':
+      return { nodeId, type, config: { audio: {} } };
+    case 'COLLECT':
+      return variant === 'DIGITS'
+        ? {
+            nodeId,
+            type,
+            config: {
+              mode: 'DIGITS',
+              ...ask,
+              assign: '',
+              minDigits: 1,
+              maxDigits: 10,
+              terminator: '#',
+              interDigitSec: 3,
+            },
+          }
+        : {
+            nodeId,
+            type,
+            config: {
+              mode: 'MENU',
+              ...ask,
+              options: [
+                { portId: 'option1', key: '1' },
+                { portId: 'option2', key: '2' },
+              ],
+            },
+          };
+    case 'QUEUE':
+      return { nodeId, type, config: { queue: { value: '' }, waiting: { maxWaitSec: 600 } } };
+    default:
+      return null;
   }
 }
 
@@ -288,7 +337,7 @@ export function applyCommand(document: FlowDocumentV1, command: FlowCommand): Fl
     case 'ADD_NODE': {
       if (document.nodes.length >= FLOW_LIMITS.nodes) return document;
       const nodeId = nextNodeId(document, command.nodeType);
-      const node = defaultNode(command.nodeType, nodeId, command.variant);
+      const node = defaultNode(command.nodeType, nodeId, command.variant, document.family);
       let next: FlowDocumentV1 = { ...document, nodes: [...document.nodes, node] };
       // without an explicit point the automatic layout places it under the step it follows
       if (command.at) next = { ...next, layout: withLayout(next, nodeId, command.at) };

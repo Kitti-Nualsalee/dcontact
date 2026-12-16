@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@d-contact/db": "workspace:*",
+    "@d-contact/flow-engine": "workspace:*",
     "@d-contact/kafka": "workspace:*",
     "@d-contact/shared": "workspace:*"
   },

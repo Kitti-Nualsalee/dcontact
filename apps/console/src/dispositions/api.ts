@@ -41,6 +41,9 @@ export interface QueueBindingView {
   setId: string | null;
   required: boolean;
   defaultDispositionId: string | null;
+  /** AM2.2: seconds after a call ended when it is closed, `null` = no limit; absent from an older API */
+  wrapupLimitSec?: number | null;
+  noteTemplate?: string | null;
   /** `null` = never saved */
   updatedAt: string | null;
 }
@@ -77,6 +80,9 @@ export interface QueueBindingInput {
   setId: string | null;
   required: boolean;
   defaultDispositionId: string | null;
+  /** AM2.2: absent = what is stored stays */
+  wrapupLimitSec?: number | null;
+  noteTemplate?: string | null;
 }
 
 export class DispositionsApiError extends Error {

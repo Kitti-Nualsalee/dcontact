@@ -547,6 +547,18 @@ test('#1222 forecasts need all three WFM switches and are for admins and planner
   assert.deepEqual(visibleTo(['agent']), []);
 });
 
+test('#1278 intraday needs every WFM switch and is for supervisors, admins and planners', () => {
+  const apps = (wfmForecast: boolean, wfmIntraday: boolean) =>
+    navigationApps(false, false, false, false, true, false, true, wfmForecast, false, wfmIntraday);
+  const visibleTo = (roles: string[], list = apps(true, true)) =>
+    ids(visibleApps({ roles, entitlements: FULL }, list)).filter((id) => id === 'wfm-intraday');
+  assert.deepEqual(visibleTo(['admin'], apps(true, false)), []);
+  assert.deepEqual(visibleTo(['admin'], apps(false, true)), []);
+  for (const role of ['admin', 'supervisor', 'wfm_planner'])
+    assert.deepEqual(visibleTo([role]), ['wfm-intraday']);
+  assert.deepEqual(visibleTo(['agent']), []);
+});
+
 test('AM3: the dispositions page follows routing settings only when the deployment has it on', () => {
   const base = navigationApps(false);
   assert.equal(withDispositionsApp(base, false), base);

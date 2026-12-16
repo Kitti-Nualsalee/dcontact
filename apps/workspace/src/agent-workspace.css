@@ -1959,3 +1959,39 @@ nav[data-collapsed='true'] .aw-device-dropped span {
   margin: 0;
   color: var(--dc-text-secondary);
 }
+
+/* AM2.2: time left to record the call */
+.aw-wrapup-time p[role='timer'] {
+  margin: var(--dc-space-3) 0 0;
+  padding: var(--dc-space-3) var(--dc-space-4);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-sunken);
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-wrapup-time[data-tone='attention'] p[role='timer'] {
+  border-color: var(--dc-attention-border);
+  background: var(--dc-attention-bg-subtle);
+  color: var(--dc-attention-fg-strong);
+}
+
+.aw-wrapup-badge {
+  margin-inline-start: var(--dc-space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-unsaved-note {
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-3);
+  padding: var(--dc-space-4);
+  border: 1px solid var(--dc-attention-border);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-attention-bg-subtle);
+  color: var(--dc-attention-fg-strong);
+}
+
+.aw-unsaved-note p {
+  margin: 0;
+}

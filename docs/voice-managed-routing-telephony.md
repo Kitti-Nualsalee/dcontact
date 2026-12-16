@@ -23,7 +23,7 @@ Solo UAT เปิด flag แล้วตาม owner สั่ง (22 พ.ย.
   ให้ทุก tenant ที่ `ACTIVE` บน node นี้ (TTL 15 วินาที) Console จึงไม่แสดง `CAPABILITY_NOT_READY` และเปิดคิว/เบอร์ได้
   จะประกาศ readiness หลัง FreeSWITCH ยืนยันการ subscribe event แล้วเท่านั้น และถอน readiness ทันทีเมื่อได้ SIGTERM หรือ ESL หลุด
   (ESL หลุดแล้ว process ออกด้วย exit 1 ให้ restart policy เริ่มใหม่ ตามแบบ `e1-sandbox-main`)
-- **Tick และ dispatch**: ทุก 1 วินาทีเดิน timer ของสาย (offer 20 วินาที, รอรวม 60 วินาที) และส่งคำสั่งที่ค้างให้ FreeSWITCH ต่อ tenant
+- **Tick และ dispatch**: ทุก 1 วินาทีเดิน timer ของสาย (ค่าต่อคิว เริ่มต้น offer 20 วินาที รอรวม 60 วินาที) และส่งคำสั่งที่ค้างให้ FreeSWITCH ต่อ tenant
   tenant ที่เคย ACTIVE ใน process นี้ยัง tick ต่อแม้ถูกพัก เพื่อให้สายที่ค้างถึง deadline และถูกวาง
 - **ลำดับ event**: event ของสายเดียวกัน (สายลูกค้าและขา Agent ที่มี `dcontact_call_uuid` ชี้สายลูกค้า) ประมวลตามลำดับ
   สายต่างกันประมวลพร้อมกัน งานช้าของสายหนึ่ง เช่น archive เสียงของสาย legacy ขึ้น S3 หรือ Kafka ช้า จึงไม่ขวางสายอื่น
@@ -68,6 +68,7 @@ Solo UAT เปิด flag แล้วตาม owner สั่ง (22 พ.ย.
 - คิว managed บันทึกเสียงได้ (#991): Admin เปิด `recordingEnabled` ในหน้ารายละเอียดคิว (คำสั่ง `PATCH /api/v1/tenant-voice/queues/:id`)
   Supervisor ฟัง (#967) และประเมินโดยคน (#971) ได้ แต่การเปิดคิว/เบอร์ managed ยังต้องปิด auto QM และ transcription
   (`dc_voice_managed_activation_check`) และการแก้ recording ทำไม่ได้ขณะคิวมีสายค้าง (`CONFIG_BUSY`) ผลมีกับสายถัดไป
+  ตั้งแต่ AM2.4 (#1259) โหมดถอดความ `AUTOMATIC` ใช้ได้ด้วย ดู [เอกสารตั้งค่าคิว](tenant-voice-configuration.md)
   ทดลองสายจริงบน FreeSWITCH dev แล้ว (22 พ.ย. 2569, ฐานแยก `dcontact_991call` คัดลอกจาก `dcontact_979`, SIPp เป็นลูกค้าและ Agent 1100):
   - คิว Support Line เปิดบันทึก: Agent รับ คุย 15 วินาที ลูกค้าวาง แถว `recordings` เริ่มตอน bridge มี `endedAt` และ `archivedAt`
     ไฟล์ WAV สเตอริโอ 8 kHz ยาวประมาณ 15 วินาทีอยู่ใน object storage และมี handling attribution ของทีมที่รับสาย

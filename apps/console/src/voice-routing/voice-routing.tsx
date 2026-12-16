@@ -11,6 +11,10 @@ import {
   TableBody,
   Row,
   Cell,
+  Tabs,
+  TabList,
+  Tab,
+  TabPanel,
 } from '@d-contact/ui-react';
 import { useShellTokens } from '../shell/tokens.js';
 import {
@@ -22,6 +26,16 @@ import {
 } from './api.js';
 import './voice-routing.css';
 import { ConfigPanel } from './config-panel.js';
+import { COPY_STEPS, forgetCopyProgress, readCopyProgress } from './copy-progress.js';
+import { CopyQueue } from './copy-queue.js';
+import { useFocusAfterRender } from './use-focus-after-render.js';
+import { DistributionPanel } from './distribution-panel.js';
+import { AfterWorkPanel } from './after-work-panel.js';
+import { HoursPanel } from './hours-panel.js';
+import { RecordingPanel } from './recording-panel.js';
+import { businessHoursError } from '../business-hours/model.js';
+import { useLoad } from '../dispositions/common.js';
+import { dispositionsError } from '../dispositions/model.js';
 interface Props {
   api: CatalogApi;
   identityKey: string;
@@ -57,6 +71,43 @@ function CatalogSession({
     [error, setError] = useState<string>(),
     [saving, setSaving] = useState(false),
     [saved, setSaved] = useState(false);
+  const [revisionMoved, setRevisionMoved] = useState<{ from: number; to: number }>();
+  // AM2.2: what Agents record after the calls of this queue; a deployment without dispositions has no such tab
+  const [copying, setCopying] = useState(false);
+  const [copyRunning, setCopyRunning] = useState(false);
+  // a copy that was left half made says so on its own page
+  const [halfMade, setHalfMade] = useState(() =>
+    detailId ? readCopyProgress(identityKey, detailId) : undefined,
+  );
+  const opened = useRef<string | undefined>(undefined);
+  const copyButton = useRef<HTMLDivElement>(null);
+  const focusLater = useFocusAfterRender();
+  const managedQueue =
+    kind === 'queues' && detail && !detail.legacy && detail.voiceConfigVersion === 1
+      ? detail.id
+      : undefined;
+  const [afterWork, reloadAfterWork] = useLoad(
+    async () => (managedQueue ? await api.dispositions?.list() : undefined),
+    managedQueue ?? '',
+  );
+  const binding = afterWork.data?.queues.find((entry) => entry.queueId === managedQueue);
+  // a tab that offered to retry stays while it loads, or the page would jump to the first tab
+  const retriedAfterWork = useRef(false);
+  const showAfterWork =
+    !!binding ||
+    (afterWork.status === 'loading' && retriedAfterWork.current) ||
+    (afterWork.status === 'failed' && dispositionsError(afterWork.error).key !== 'UNAVAILABLE');
+  // AM2.3: the schedules the queue may follow; an API without queue hours or business hours has no such tab
+  const [schedules, reloadSchedules] = useLoad(
+    async () => (managedQueue ? await api.businessHours?.list() : undefined),
+    managedQueue ?? '',
+  );
+  const retriedSchedules = useRef(false);
+  const showHours =
+    !!detail?.hours &&
+    (!!schedules.data ||
+      (schedules.status === 'loading' && retriedSchedules.current) ||
+      (schedules.status === 'failed' && businessHoursError(schedules.error).key !== 'UNAVAILABLE'));
   const [name, setName] = useState(''),
     [teamId, setTeamId] = useState(''),
     [code, setCode] = useState('');
@@ -139,6 +190,12 @@ function CatalogSession({
       ++generation.current;
     };
   }, [load]);
+  // the form went away with the queue it copied: continue at the name of the copy
+  useEffect(() => {
+    if (!detail || opened.current !== detail.id) return;
+    opened.current = undefined;
+    document.getElementById('voice-queue-name')?.focus();
+  }, [detail]);
   function open(id?: string) {
     const url = new URL(window.location.href);
     if (id) url.searchParams.set('resource', id);
@@ -146,6 +203,9 @@ function CatalogSession({
     window.history.replaceState(null, '', url);
     setDetailId(id ?? null);
     setDetail(undefined);
+    setCopying(false);
+    setCopyRunning(false);
+    setHalfMade(id ? readCopyProgress(identityKey, id) : undefined);
   }
   async function readback(item: CatalogItem) {
     if (!active.current) return;
@@ -225,6 +285,7 @@ function CatalogSession({
   if (!tokens) return null;
   const capKey = kind === 'queues' ? 'voiceQueues' : 'skills';
   const quota = caps?.limits?.[capKey];
+  const quotaReached = !!quota && quota.used >= quota.limit;
   return (
     <section className="vr-root" aria-busy={loading || saving}>
       <h1 id="voice-catalog-title" tabIndex={-1}>
@@ -287,40 +348,223 @@ function CatalogSession({
       {saved ? <p role="status">{t('saved')}</p> : null}
       {detail ? (
         <article>
-          <h3>{detail.name}</h3>
-          <p>
-            {t('resourceId')}: {detail.id}
-          </p>
-          <p>
-            {t('team')}: {teams.find((team) => team.id === detail.teamId)?.name ?? t('unavailable')}
-          </p>
-          <p>
-            {t('revision')}: {detail.configRevision ?? detail.revision}
-          </p>
-          {detail.code ? (
-            <p>
-              {t('code')}: {detail.code}
-            </p>
+          <h3
+            id="voice-queue-name"
+            tabIndex={-1}
+            aria-describedby={halfMade && !copying ? 'voice-queue-half-made' : undefined}
+          >
+            {detail.name}
+          </h3>
+          {halfMade && !copying && managedQueue && caps?.canWrite ? (
+            <div id="voice-queue-half-made" className="vr-warning vr-copy">
+              <p>
+                {t('copy.incomplete', {
+                  parts: COPY_STEPS.filter(
+                    (step) => step !== 'create' && !halfMade.done.includes(step),
+                  )
+                    .map((step) => t(`copy.parts.${step}`))
+                    .join(', '),
+                })}
+              </p>
+              <div className="vr-actions">
+                <Button variant="primary" onPress={() => setCopying(true)}>
+                  {t('copy.resumeTitle')}
+                </Button>
+                <Button
+                  onPress={() => {
+                    forgetCopyProgress(identityKey, detail.id);
+                    setHalfMade(undefined);
+                    document.getElementById('voice-queue-name')?.focus();
+                  }}
+                >
+                  {t('copy.byHand')}
+                </Button>
+              </div>
+            </div>
           ) : null}
-          <p>{detail.legacy ? t('legacy') : t('managed')}</p>
-          {kind === 'queues' ? (
+          <div className="vr-meta">
             <p>
-              {t('queuePolicy')}: {detail.policy?.offerTimeoutSec ?? t('unavailable')} /{' '}
-              {detail.policy?.maxTotalPreanswerSec ?? t('unavailable')} /{' '}
-              {detail.policy?.terminalAction === 'HANGUP' ? t('hangup') : t('unavailable')} —{' '}
-              {t(detail.isActive ? 'active' : 'inactive')}
+              {t('resourceId')}: {detail.id}
             </p>
-          ) : null}
+            <p>
+              {t('team')}:{' '}
+              {teams.find((team) => team.id === detail.teamId)?.name ?? t('unavailable')}
+            </p>
+            <p>
+              {t('revision')}: {detail.configRevision ?? detail.revision}
+            </p>
+            {detail.code ? (
+              <p>
+                {t('code')}: {detail.code}
+              </p>
+            ) : null}
+            <p>{detail.legacy ? t('legacy') : t('managed')}</p>
+            {kind === 'queues' ? <p>{t(detail.isActive ? 'active' : 'inactive')}</p> : null}
+          </div>
           {kind === 'queues' && !detail.legacy && detail.voiceConfigVersion === 1 && api.config ? (
-            <ConfigPanel
-              api={api.config}
+            <Tabs>
+              <TabList aria-label={t('tabs.label')}>
+                <Tab id="general">{t('tabs.general')}</Tab>
+                {detail.distribution ? <Tab id="distribution">{t('tabs.distribution')}</Tab> : null}
+                {showHours ? <Tab id="hours">{t('tabs.hours')}</Tab> : null}
+                <Tab id="recording">{t('tabs.recording')}</Tab>
+                {showAfterWork ? <Tab id="after-work">{t('tabs.afterWork')}</Tab> : null}
+              </TabList>
+              {/* both panels stay mounted, so a draft in one tab survives a look at the other */}
+              <TabPanel id="general" className="vr-panel" shouldForceMount>
+                <ConfigPanel
+                  api={api.config}
+                  identityKey={identityKey}
+                  mode="requirements"
+                  queue={detail}
+                  onQueueRead={setDetail}
+                  revisionMoved={revisionMoved}
+                />
+              </TabPanel>
+              {detail.distribution ? (
+                <TabPanel id="distribution" className="vr-panel" shouldForceMount>
+                  <DistributionPanel
+                    api={api.config}
+                    identityKey={identityKey}
+                    queue={detail}
+                    distribution={detail.distribution}
+                    onSaved={(queue, from) => {
+                      setDetail(queue);
+                      if (queue.configRevision)
+                        setRevisionMoved({ from, to: queue.configRevision });
+                    }}
+                    onRead={setDetail}
+                  />
+                </TabPanel>
+              ) : null}
+              {showHours && detail.hours ? (
+                <TabPanel id="hours" className="vr-panel" shouldForceMount>
+                  {schedules.data ? (
+                    <HoursPanel
+                      api={api.config}
+                      identityKey={identityKey}
+                      queue={detail}
+                      hours={detail.hours}
+                      list={schedules.data}
+                      listStatus={schedules.status}
+                      focusOnMount={retriedSchedules.current}
+                      reloadSchedules={reloadSchedules}
+                      onSaved={(queue, from) => {
+                        setDetail(queue);
+                        if (queue.configRevision)
+                          setRevisionMoved({ from, to: queue.configRevision });
+                      }}
+                      onRead={setDetail}
+                    />
+                  ) : (
+                    <div className="vr-error" role="alert">
+                      <p>{t('hours.loadFailed')}</p>
+                      <Button
+                        onPress={() => {
+                          retriedSchedules.current = true;
+                          reloadSchedules();
+                        }}
+                        isPending={schedules.status === 'loading'}
+                      >
+                        {t('retry')}
+                      </Button>
+                    </div>
+                  )}
+                </TabPanel>
+              ) : null}
+              <TabPanel id="recording" className="vr-panel" shouldForceMount>
+                <RecordingPanel
+                  api={api.config}
+                  identityKey={identityKey}
+                  queue={detail}
+                  onSaved={(queue, from) => {
+                    setDetail(queue);
+                    if (queue.configRevision) setRevisionMoved({ from, to: queue.configRevision });
+                  }}
+                  onRead={setDetail}
+                />
+              </TabPanel>
+              {showAfterWork ? (
+                <TabPanel id="after-work" className="vr-panel" shouldForceMount>
+                  {api.dispositions && afterWork.data && binding ? (
+                    <AfterWorkPanel
+                      key={binding.queueId}
+                      api={api.dispositions}
+                      list={afterWork.data}
+                      binding={binding}
+                      reload={reloadAfterWork}
+                      loading={afterWork.status === 'loading'}
+                      loadFailed={afterWork.status === 'failed'}
+                    />
+                  ) : (
+                    <div className="vr-error" role="alert">
+                      <p>{t('afterWork.loadFailed')}</p>
+                      <Button
+                        onPress={() => {
+                          retriedAfterWork.current = true;
+                          reloadAfterWork();
+                        }}
+                        isPending={afterWork.status === 'loading'}
+                      >
+                        {t('retry')}
+                      </Button>
+                    </div>
+                  )}
+                </TabPanel>
+              ) : null}
+            </Tabs>
+          ) : null}
+          {copying && managedQueue && api.config && caps ? (
+            <CopyQueue
+              api={api}
+              config={api.config}
               identityKey={identityKey}
-              mode="requirements"
-              queue={detail}
-              onQueueRead={setDetail}
+              source={detail}
+              {...(halfMade ? { resume: halfMade } : {})}
+              teams={teams}
+              capabilities={caps}
+              onRunning={setCopyRunning}
+              onOpen={(copyId) => {
+                opened.current = copyId;
+                open(copyId);
+              }}
+              onComplete={() => {
+                // the tabs still show the values from before
+                api.detail(kind, detail.id).then(
+                  (latest) => {
+                    if (active.current) setDetail(latest);
+                  },
+                  () => undefined,
+                );
+              }}
+              onClose={() => {
+                setCopying(false);
+                setHalfMade(readCopyProgress(identityKey, detail.id));
+                focusLater(
+                  () =>
+                    copyButton.current?.querySelector('button') ??
+                    document.getElementById('voice-queue-name'),
+                );
+              }}
             />
           ) : null}
-          <Button onPress={() => open()}>{t('back')}</Button>
+          <div ref={copyButton} className="vr-actions">
+            {/* a copy that is not finished is completed first: the form would go on with that one */}
+            {managedQueue && api.config && caps?.canWrite && !copying && !halfMade ? (
+              <Button
+                onPress={() => setCopying(true)}
+                isDisabled={!caps.configuration.ready || quotaReached}
+              >
+                {t('copy.open')}
+              </Button>
+            ) : null}
+            <Button onPress={() => open()} isDisabled={copyRunning}>
+              {t('back')}
+            </Button>
+          </div>
+          {managedQueue && caps?.canWrite && !copying && !halfMade && quotaReached ? (
+            <p className="vr-hint">{t('copy.quota', { limit: quota?.limit })}</p>
+          ) : null}
         </article>
       ) : null}
       {!detailId ? (

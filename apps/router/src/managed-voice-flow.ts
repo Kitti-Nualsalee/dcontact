@@ -1,0 +1,553 @@
+/**
+ * #1248: runs a published voice flow on a managed call before the call reaches a queue (ADR-042 section 11).
+ *
+ * - The interpreter (`@d-contact/flow-engine`) is pure. This host loads what it reads, keeps its state in
+ *   `flow_runs` and changes the call in the runtime's tenant transaction; what has to happen on the telephone
+ *   line is returned as actions, and the runtime performs them only after the transaction has committed.
+ * - While the flow runs, the call is an interaction `QUEUED` with no queue and `voice_managed_calls.flow_phase`
+ *   is `FLOW`, so nothing offers it to an Agent. Handing it over sets its queue and starts the queue's own wait.
+ * - A flow that fails hands the call to the number's own queue, so a caller never stays on a silent line.
+ * - A lost action or a lost result never strands a call: every wait of the engine has a time limit.
+ */
+import { Prisma } from '@d-contact/db';
+import {
+  attachedData,
+  isTerminal,
+  maskSensitive,
+  nextWakeAt,
+  startRun,
+  step,
+  type CompiledFlowV1,
+  type FlowEnvironment,
+  type FlowEvent,
+  type FlowRunState,
+  type FlowStepResult,
+  type QueueStatusSnapshot,
+} from '@d-contact/flow-engine';
+import { loadFlowBusinessHours } from './flow-environment.js';
+
+type Tx = Prisma.TransactionClient;
+
+/** A call may stay inside its flow this long; the line is then ended. */
+export const VOICE_FLOW_MAX_SEC = 3_600;
+/** A call whose own node has not ended it this long after its limit is closed by any node of the tenant. */
+export const VOICE_FLOW_ORPHAN_SEC = 300;
+/** Wait of a call a failed flow left to the number's own queue: the total wait of a managed v1 queue. */
+export const VOICE_FLOW_FALLBACK_WAIT_SEC = 60;
+/** An Agent who did not answer an offer of a waiting flow call is asked again after this time. */
+export const VOICE_FLOW_REOFFER_SEC = 60;
+
+export interface ManagedVoiceFlowCall {
+  tenantId: string;
+  telephonyNodeId: string;
+  callUuid: string;
+}
+
+/** The telephone line as a flow sees it. Clips are lowercase ids of the tenant's prompt files. */
+export interface ManagedVoiceFlowPort {
+  /** Answers the call and makes it ready for prompts and keys. */
+  answer(call: ManagedVoiceFlowCall): Promise<'DONE' | 'GONE'>;
+  /**
+   * Replaces whatever plays with the clips; files that cannot be found are skipped, `UNPLAYABLE` = none was
+   * found. The end is reported to `ManagedVoiceRuntime.handleFlowEvent` with the token.
+   */
+  play(
+    call: ManagedVoiceFlowCall,
+    prompt: { token: string; clips: readonly string[] },
+  ): Promise<'PLAYING' | 'UNPLAYABLE' | 'GONE'>;
+  /** Sound of a waiting call, repeated; a ringing tone when there is no clip. Ends with `WAITING_TOKEN`. */
+  wait(call: ManagedVoiceFlowCall, clips: readonly string[]): Promise<'PLAYING' | 'GONE'>;
+  stop(call: ManagedVoiceFlowCall): Promise<void>;
+  exists(call: ManagedVoiceFlowCall): Promise<boolean>;
+  /** Fetches files a call may need soon; never fails. */
+  prepare(tenantId: string, clips: readonly string[]): void;
+}
+
+/** Playback token of the waiting sound; the engine's own tokens never look like this. */
+export const WAITING_TOKEN = 'waiting';
+/** Playback token of the closing message of a queue wait; nobody waits for its end. */
+export const FAREWELL_TOKEN = 'farewell';
+
+export type ManagedVoiceFlowEvent = ManagedVoiceFlowCall &
+  (
+    | { type: 'digit'; inputId: string; digit: string }
+    | { type: 'playback.ended'; token: string; completed: boolean }
+  );
+
+export type VoiceFlowAction =
+  | { type: 'answer' }
+  | { type: 'prepare'; clips: readonly string[] }
+  | { type: 'play'; token: string; clips: readonly string[] }
+  | { type: 'wait'; clips: readonly string[] }
+  | { type: 'stop' };
+
+export interface VoiceFlowOutcome {
+  /**
+   * OPEN = the flow waits for the caller; QUEUED = the call now waits in a queue; ENDED = the flow finished the
+   * call; FAILED = the flow failed and no queue could take the call, so the caller of this host ends it
+   */
+  kind: 'OPEN' | 'QUEUED' | 'ENDED' | 'FAILED';
+  actions: VoiceFlowAction[];
+}
+
+export interface QueueAudio {
+  waiting: string[];
+  timeout: string[];
+}
+
+export function readQueueAudio(value: unknown): QueueAudio {
+  const audio = (value ?? {}) as Partial<Record<keyof QueueAudio, unknown>>;
+  const clips = (list: unknown) =>
+    Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : [];
+  return { waiting: clips(audio.waiting), timeout: clips(audio.timeout) };
+}
+
+/** What a queue `q` with its policy `p` must meet for the managed runtime to route calls to it. */
+export const MANAGED_QUEUE_READY = Prisma.sql`q.is_active AND q.voice_config_version=1 AND p.version=1
+  AND NOT q.auto_qm_enabled AND q.transcription_mode<>'MANUAL' AND p.skip_timed_out_agent
+  AND EXISTS(SELECT 1 FROM queue_skills WHERE tenant_id=q.tenant_id AND queue_id=q.id)
+  AND NOT EXISTS(SELECT 1 FROM queue_skills qs JOIN skills s ON s.tenant_id=qs.tenant_id AND s.id=qs.skill_id
+    WHERE qs.tenant_id=q.tenant_id AND qs.queue_id=q.id AND (s.team_id IS DISTINCT FROM q.team_id OR qs.min_level NOT BETWEEN 1 AND 5))`;
+
+export interface BoundVoiceFlow {
+  flowId: string;
+  versionId: string;
+  compiled: CompiledFlowV1;
+}
+
+interface RunRow {
+  id: string;
+  interactionId: string;
+  flowId: string;
+  versionId: string;
+  entryId: string;
+  state: FlowRunState;
+}
+
+const lower = (ids: readonly string[]) => ids.map((id) => id.toLowerCase());
+
+export class ManagedVoiceFlow {
+  /** The published voice flow of a number; null = calls go straight to its queue. */
+  async bound(tx: Tx, tenantId: string, flowId: string): Promise<BoundVoiceFlow | null> {
+    const [row] = await tx.$queryRaw<{ versionId: string; compiled: CompiledFlowV1 }[]>`
+      SELECT v.id AS "versionId",v.compiled FROM flows f
+      JOIN flow_versions v ON v.tenant_id=f.tenant_id AND v.id=f.published_version_id
+      WHERE f.tenant_id=${tenantId}::uuid AND f.id=${flowId}::uuid AND f.family='VOICE' AND v.compiled IS NOT NULL`;
+    if (row?.compiled.family !== 'VOICE') return null;
+    // Deleting a file locks its row and then looks for calls that use it. Holding the rows until this call is
+    // stored makes that delete see it. A file being deleted right now is skipped, as if it were gone already
+    const clips = lower(row.compiled.references.promptAssetIds ?? []);
+    if (clips.length)
+      await tx.$queryRaw`SELECT id FROM prompt_assets WHERE tenant_id=${tenantId}::uuid
+        AND id IN (${Prisma.join(clips.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR SHARE SKIP LOCKED`;
+    return { flowId, versionId: row.versionId, compiled: row.compiled };
+  }
+
+  /** Starts the flow of a call the runtime has just stored in phase `FLOW`. */
+  async start(
+    tx: Tx,
+    input: {
+      tenantId: string;
+      interactionId: string;
+      destinationId: string;
+      caller: string;
+      destination: string;
+      now: Date;
+    },
+    bound: BoundVoiceFlow,
+  ): Promise<VoiceFlowOutcome> {
+    const env = await this.environment(tx, input.tenantId, bound.compiled, input.now);
+    const result = startRun(
+      bound.compiled,
+      {
+        language: 'th',
+        system: {
+          channel: 'VOICE',
+          entryPointId: input.destinationId,
+          callerNumber: input.caller || null,
+          dialedNumber: input.destination,
+        },
+      },
+      env,
+    );
+    const [row] = await tx.$queryRaw<{ id: string }[]>`
+      INSERT INTO flow_runs(tenant_id,interaction_id,flow_id,flow_version_id,entry_kind,entry_id,status,state)
+      VALUES(${input.tenantId}::uuid,${input.interactionId}::uuid,${bound.flowId}::uuid,${bound.versionId}::uuid,
+        'VOICE_DESTINATION',${input.destinationId}::uuid,'RUNNING',${JSON.stringify(result.run)}::jsonb)
+      RETURNING id`;
+    const outcome = await this.apply(
+      tx,
+      input.tenantId,
+      {
+        id: row!.id,
+        interactionId: input.interactionId,
+        flowId: bound.flowId,
+        versionId: bound.versionId,
+        entryId: input.destinationId,
+        state: result.run,
+      },
+      bound.compiled,
+      result,
+      env,
+    );
+    const clips = lower(bound.compiled.references.promptAssetIds ?? []);
+    return {
+      kind: outcome.kind,
+      actions: [{ type: 'answer' }, { type: 'prepare', clips }, ...outcome.actions],
+    };
+  }
+
+  /** Gives an event to the open run of a call; null when it changed nothing. */
+  async deliver(
+    tx: Tx,
+    tenantId: string,
+    interactionId: string,
+    now: Date,
+    event: FlowEvent | { type: 'due' },
+  ): Promise<VoiceFlowOutcome | null> {
+    const run = await this.openRun(tx, tenantId, interactionId);
+    if (!run) return null;
+    const { compiled } = (await tx.flowVersion.findFirstOrThrow({
+      where: { tenantId, id: run.versionId },
+      select: { compiled: true },
+    })) as unknown as { compiled: CompiledFlowV1 };
+    const wait = run.state.wait;
+    const engineEvent: FlowEvent | null =
+      event.type !== 'due' ? event : wait ? { type: 'timer', token: wait.token } : null;
+    if (!engineEvent) return null;
+    const env = await this.environment(tx, tenantId, compiled, now);
+    const result = step(compiled, run.state, engineEvent, env);
+    if (result.ignored) return null;
+    return this.apply(tx, tenantId, run, compiled, result, env);
+  }
+
+  /** The caller hung up, or the runtime ended the call, while the flow held it; the runtime ends the work. */
+  async abandon(tx: Tx, tenantId: string, interactionId: string, now: Date): Promise<void> {
+    await tx.$executeRaw`SAVEPOINT voice_flow_abandon`;
+    try {
+      await this.deliver(tx, tenantId, interactionId, now, { type: 'abandon' });
+    } catch {
+      // a run that cannot be stepped any more must not keep the call open
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_abandon`;
+      const run = await this.openRun(tx, tenantId, interactionId);
+      if (run) await this.discard(tx, tenantId, run.id, now, 'STEP_FAILED');
+    }
+  }
+
+  /**
+   * Gives the call to the number's own queue without running the flow: flows were switched off while the call
+   * was in one, or its step breaks every time. Returns false when that queue cannot take it.
+   */
+  async release(
+    tx: Tx,
+    tenantId: string,
+    interactionId: string,
+    now: Date,
+    reason: 'FLOWS_OFF' | 'STEP_FAILED',
+  ): Promise<boolean> {
+    const run = await this.openRun(tx, tenantId, interactionId);
+    if (!run) return false;
+    const routed = await this.fallback(tx, tenantId, run, now, reason, null);
+    await this.discard(tx, tenantId, run.id, now, reason);
+    return routed;
+  }
+
+  /** Ends a run without the engine; what the caller entered is dropped, as it cannot be masked by the flow. */
+  private async discard(
+    tx: Tx,
+    tenantId: string,
+    runId: string,
+    now: Date,
+    reason: string,
+  ): Promise<void> {
+    await tx.$executeRaw`
+      UPDATE flow_runs SET status='FAILED',outcome='FAILED',wake_at=NULL,ended_at=${now},updated_at=${now},
+        state=jsonb_set(jsonb_set(jsonb_set(jsonb_set(state,'{status}','"FAILED"'),'{vars}','{}'::jsonb),
+          '{wait}','null'::jsonb),'{outcome}',
+          jsonb_build_object('kind','FAILED','nodeId',state->'nodeId','reason',${reason}::text))
+      WHERE tenant_id=${tenantId}::uuid AND id=${runId}::uuid`;
+  }
+
+  /** Calls of this node whose flow waits for a key or a playback past its time. */
+  async due(tx: Tx, tenantId: string, telephonyNodeId: string, limit = 50): Promise<string[]> {
+    const rows = await tx.$queryRaw<{ callUuid: string }[]>`
+      SELECT c.call_uuid AS "callUuid" FROM flow_runs r
+      JOIN voice_managed_calls c ON c.tenant_id=r.tenant_id AND c.interaction_id=r.interaction_id
+      WHERE r.tenant_id=${tenantId}::uuid AND r.entry_kind='VOICE_DESTINATION' AND r.wake_at<=clock_timestamp()
+        AND c.telephony_node_id=${telephonyNodeId} AND c.flow_phase='FLOW'
+      ORDER BY r.wake_at,r.id LIMIT ${limit}`;
+    return rows.map((row) => row.callUuid);
+  }
+
+  /** Length of the files that exist, in milliseconds. */
+  async durations(
+    tx: Tx,
+    tenantId: string,
+    clips: readonly string[],
+  ): Promise<Map<string, number>> {
+    if (!clips.length) return new Map();
+    const rows = await tx.promptAsset.findMany({
+      where: { tenantId, id: { in: [...new Set(clips)] } },
+      select: { id: true, durationMs: true },
+    });
+    return new Map(rows.map((row) => [row.id, row.durationMs]));
+  }
+
+  private async openRun(tx: Tx, tenantId: string, interactionId: string): Promise<RunRow | null> {
+    const [row] = await tx.$queryRaw<RunRow[]>`
+      SELECT id,interaction_id AS "interactionId",flow_id AS "flowId",flow_version_id AS "versionId",
+        entry_id AS "entryId",state FROM flow_runs
+      WHERE tenant_id=${tenantId}::uuid AND interaction_id=${interactionId}::uuid
+        AND entry_kind='VOICE_DESTINATION' AND ended_at IS NULL FOR NO KEY UPDATE`;
+    return row ?? null;
+  }
+
+  /** Carries out the engine's effects in order, then stores the run. */
+  private async apply(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    compiled: CompiledFlowV1,
+    first: FlowStepResult,
+    env: FlowEnvironment,
+  ): Promise<VoiceFlowOutcome> {
+    const actions: VoiceFlowAction[] = [];
+    let kind: VoiceFlowOutcome['kind'] = 'OPEN';
+    let state = first.run;
+    const pending = [...first.effects];
+    while (pending.length) {
+      const effect = pending.shift()!;
+      if (effect.type === 'play')
+        actions.push({ type: 'play', token: effect.token, clips: lower(effect.clips) });
+      else if (effect.type === 'playback.stop') actions.push({ type: 'stop' });
+      else if (effect.type === 'enqueue') {
+        const queueId =
+          (await this.usableQueue(tx, tenantId, effect.queueId)) ??
+          (await this.usableQueue(tx, tenantId, effect.fallbackQueueId));
+        if (queueId) {
+          const waiting = lower(effect.waiting?.clips ?? []);
+          await this.handOver(tx, tenantId, run, {
+            queueId,
+            now: env.now,
+            maxWaitSec: effect.waiting?.maxWaitSec ?? VOICE_FLOW_FALLBACK_WAIT_SEC,
+            audio: { waiting, timeout: lower(effect.waiting?.timeoutClips ?? []) },
+            attached: effect.attached as unknown as Prisma.InputJsonObject,
+          });
+          kind = 'QUEUED';
+          actions.push({ type: 'wait', clips: waiting });
+        }
+        const next = step(
+          compiled,
+          state,
+          {
+            type: 'enqueue.result',
+            token: effect.token,
+            ok: queueId !== null,
+            ...(queueId ? { queueId } : {}),
+          },
+          env,
+        );
+        state = next.run;
+        pending.push(...next.effects);
+      } else if (effect.type === 'close') {
+        await this.complete(tx, tenantId, run, env.now, {
+          attached: attachedData(compiled, state) as unknown as Prisma.InputJsonObject,
+        });
+        kind = 'ENDED';
+      }
+    }
+    if (state.status === 'FAILED') {
+      const reason = state.outcome?.kind === 'FAILED' ? state.outcome.reason : 'FAILED';
+      const attached = attachedData(compiled, state) as unknown as Prisma.InputJsonObject;
+      const routed = await this.fallback(tx, tenantId, run, env.now, reason, attached);
+      kind = routed ? 'QUEUED' : 'FAILED';
+      if (routed) actions.push({ type: 'wait', clips: [] });
+    }
+    const terminal = isTerminal(state);
+    if (terminal) state = { ...state, vars: maskSensitive(compiled, state) };
+    const wakeAt = terminal ? null : nextWakeAt(state);
+    await tx.$executeRaw`
+      UPDATE flow_runs SET state=${JSON.stringify(state)}::jsonb,status=${state.status},
+        outcome=${state.outcome?.kind ?? null},wake_at=${wakeAt},ended_at=${terminal ? env.now : null},
+        updated_at=${env.now}
+      WHERE tenant_id=${tenantId}::uuid AND id=${run.id}::uuid`;
+    return { kind, actions };
+  }
+
+  private async environment(
+    tx: Tx,
+    tenantId: string,
+    compiled: CompiledFlowV1,
+    now: Date,
+  ): Promise<FlowEnvironment> {
+    const clips = lower(compiled.references.promptAssetIds ?? []);
+    const lengths = await this.durations(tx, tenantId, clips);
+    // a file that is gone is skipped when it is played, so it takes no time
+    const promptDurationSec = Object.fromEntries(
+      clips.map((id) => [id, (lengths.get(id) ?? 0) / 1_000]),
+    );
+    const queueStatus: Record<string, QueueStatusSnapshot> = {};
+    for (const node of Object.values(compiled.nodes)) {
+      const config = node.config as { kind?: string; queueId?: string };
+      if (node.type !== 'CONDITION' || config.kind !== 'QUEUE_STATUS') continue;
+      const queueId = String(config.queueId).toLowerCase();
+      queueStatus[queueId] ??= await this.queueStatus(tx, tenantId, queueId, now);
+    }
+    return {
+      now,
+      businessHours: await loadFlowBusinessHours(
+        tx,
+        tenantId,
+        compiled.references.businessHoursIds,
+      ),
+      queueStatus,
+      promptDurationSec,
+    };
+  }
+
+  /** Agents who could be offered a call right now, and the calls waiting in the queue. */
+  private async queueStatus(
+    tx: Tx,
+    tenantId: string,
+    queueId: string,
+    now: Date,
+  ): Promise<QueueStatusSnapshot> {
+    const [agents] = await tx.$queryRaw<{ count: number }[]>`
+      SELECT count(*)::int AS count FROM users u
+      JOIN queues q ON q.tenant_id=u.tenant_id AND q.id=${queueId}::uuid AND q.team_id=u.team_id
+      JOIN LATERAL(SELECT state FROM agent_state_logs s WHERE s.tenant_id=u.tenant_id AND s.user_id=u.id
+        ORDER BY started_at DESC,id DESC LIMIT 1) latest ON true
+      WHERE u.tenant_id=${tenantId}::uuid AND u.role='AGENT' AND u.is_active AND u.extension IS NOT NULL
+        AND latest.state='AVAILABLE'
+        AND NOT EXISTS(SELECT 1 FROM interactions i WHERE i.tenant_id=u.tenant_id AND i.agent_id=u.id
+          AND i.state IN ('ASSIGNED','ACTIVE','WRAPUP'))
+        AND NOT EXISTS(SELECT 1 FROM queue_skills qs LEFT JOIN agent_skills a ON a.tenant_id=qs.tenant_id
+          AND a.skill_id=qs.skill_id AND a.user_id=u.id
+          WHERE qs.tenant_id=u.tenant_id AND qs.queue_id=q.id AND (a.user_id IS NULL OR a.level<qs.min_level))`;
+    const waiting = await tx.interaction.aggregate({
+      where: { tenantId, queueId, channel: 'VOICE', state: { in: ['QUEUED', 'ASSIGNED'] } },
+      _count: { _all: true },
+      _min: { queuedAt: true },
+    });
+    const oldest = waiting._min.queuedAt;
+    return {
+      availableAgents: agents?.count ?? 0,
+      waiting: waiting._count._all,
+      oldestWaitSec: oldest
+        ? Math.max(0, Math.floor((now.getTime() - oldest.getTime()) / 1_000))
+        : 0,
+    };
+  }
+
+  /** A queue the managed runtime can route this call to; null sends the flow out of `failed`. */
+  private async usableQueue(tx: Tx, tenantId: string, queueId: string | undefined) {
+    if (!queueId) return null;
+    const [queue] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT q.id FROM queues q JOIN voice_managed_queue_policies p ON p.tenant_id=q.tenant_id AND p.queue_id=q.id
+      WHERE q.tenant_id=${tenantId}::uuid AND q.id=${queueId}::uuid AND ${MANAGED_QUEUE_READY}
+        AND q.voice_wrapup_policy='VOICE_NOTE_V1'`;
+    return queue?.id ?? null;
+  }
+
+  /** The number's own queue takes the call of a flow that failed. */
+  private async fallback(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    now: Date,
+    reason: string,
+    attached: Prisma.InputJsonObject | null,
+  ): Promise<boolean> {
+    const entry = await tx.voiceDestination.findFirst({
+      where: { tenantId, id: run.entryId },
+      select: { queueId: true },
+    });
+    const queueId = await this.usableQueue(tx, tenantId, entry?.queueId);
+    if (!queueId) return false;
+    await this.handOver(tx, tenantId, run, {
+      queueId,
+      now,
+      maxWaitSec: VOICE_FLOW_FALLBACK_WAIT_SEC,
+      audio: { waiting: [], timeout: [] },
+      attached,
+      failed: reason,
+    });
+    return true;
+  }
+
+  private async handOver(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    input: {
+      queueId: string;
+      now: Date;
+      maxWaitSec: number;
+      audio: QueueAudio;
+      attached: Prisma.InputJsonObject | null;
+      failed?: string;
+    },
+  ): Promise<void> {
+    await this.note(tx, tenantId, run, 'interaction.queued', {
+      data: { queueId: input.queueId, queuedAt: input.now },
+      flow: {
+        ...(input.attached ? { attached: input.attached } : {}),
+        ...(input.failed ? { failed: input.failed } : {}),
+      },
+      event: { queueId: input.queueId, fromFlow: true },
+    });
+    await tx.$executeRaw`
+      UPDATE voice_managed_calls SET flow_phase='QUEUED',first_queue_entered_at=stamp.entered,
+        preanswer_deadline=stamp.entered+${input.maxWaitSec}*interval '1 second',
+        queue_audio=${JSON.stringify(input.audio)}::jsonb
+      FROM (SELECT ${input.now}::timestamptz AS entered) stamp
+      WHERE tenant_id=${tenantId}::uuid AND interaction_id=${run.interactionId}::uuid AND flow_phase='FLOW'`;
+  }
+
+  /** The flow finished the call itself: resolved by automation, without an Agent. */
+  private async complete(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    now: Date,
+    flow: Prisma.InputJsonObject,
+  ): Promise<void> {
+    await this.note(tx, tenantId, run, 'interaction.completed', {
+      data: { state: 'COMPLETED', endedAt: now },
+      flow: { ...flow, resolvedBy: 'AUTOMATION' },
+      event: { reason: 'FLOW_ENDED', resolvedBy: 'AUTOMATION' },
+    });
+  }
+
+  /** Changes the interaction, keeps what the flow gathered on it, and writes the event. */
+  private async note(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    type: string,
+    change: {
+      data: Prisma.InteractionUncheckedUpdateInput;
+      flow: Prisma.InputJsonObject;
+      event: Prisma.InputJsonObject;
+    },
+  ): Promise<void> {
+    const current = await tx.interaction.findFirstOrThrow({
+      where: { tenantId, id: run.interactionId },
+      select: { metadata: true },
+    });
+    const flow = { flowId: run.flowId, versionId: run.versionId, runId: run.id, ...change.flow };
+    await tx.interaction.update({
+      where: { id: run.interactionId, tenantId },
+      data: {
+        ...change.data,
+        metadata: {
+          ...(current.metadata as Prisma.JsonObject | null),
+          flow,
+        } as Prisma.InputJsonObject,
+      },
+    });
+    await tx.interactionEvent.create({
+      data: { tenantId, interactionId: run.interactionId, type, payload: change.event },
+    });
+  }
+}

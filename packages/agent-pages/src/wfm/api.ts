@@ -518,6 +518,31 @@ export interface ForecastDetail {
   };
 }
 
+export interface AccuracyFigures {
+  actual: number;
+  forecast: number;
+  wapePct: number | null;
+  actualAhtSec: number | null;
+  forecastAhtSec: number | null;
+}
+
+/** one channel of a forecast against what was measured; unmeasured days are in no total, week or hour */
+export interface ChannelAccuracy {
+  channel: ForecastChannel;
+  days: (AccuracyFigures & { dateLocal: string; measured: boolean })[];
+  weeks: (AccuracyFigures & { startDate: string; measuredDays: number })[];
+  hours: { hour: number; actual: number; forecast: number; daysOver: number; daysUnder: number }[];
+  total: AccuracyFigures & { measuredDays: number; missingDays: number };
+}
+
+export interface ForecastAccuracyReport {
+  forecast: Forecast;
+  timezone: string;
+  /** the last day compared; null while the first day has not passed */
+  passedEnd: string | null;
+  channels: ChannelAccuracy[];
+}
+
 export interface ForecastInput extends Partial<StaffingTargets> {
   groupId: string;
   name: string;
@@ -576,6 +601,76 @@ export interface ScheduleStaffing {
   forecasts: { id: string; name: string; groupId: string }[];
   groupsWithoutForecast: { id: string; name: string }[];
   days: ScheduleStaffingDay[];
+}
+
+export interface IntradayGroup {
+  id: string;
+  name: string;
+  timezone: string;
+}
+
+export interface IntradayChannel {
+  channel: ForecastChannel;
+  slTargetPct: number;
+  slThresholdSec: number;
+  actual: number;
+  forecastSoFar: number;
+  actualAhtSec: number | null;
+  forecastAhtSec: number | null;
+  actualSlPct: number | null;
+  forecastDay: number;
+  expectedDay: number;
+  intervals: {
+    intervalStart: string;
+    forecast: number;
+    forecastAhtSec: number;
+    /** null = not measured */
+    actual: number | null;
+    actualAhtSec: number | null;
+    reforecast: number | null;
+  }[];
+}
+
+export interface IntradayStaffing {
+  intervalStart: string;
+  minuteLocal: number;
+  phase: 'PAST' | 'NOW' | 'AHEAD';
+  requiredForecast: number;
+  required: number;
+  planned: number;
+  /** null ahead of now */
+  onFloor: number | null;
+  net: number;
+  projectedSlPct: number | null;
+}
+
+export interface IntradayGap {
+  kind: 'SHORT' | 'OVER';
+  startUtc: string;
+  endUtc: string;
+  /** the largest shortage, or the spare people every interval has */
+  net: number;
+  netMax: number;
+  away: { userId: string; userName: string; activity: string; startUtc: string; endUtc: string }[];
+  awayElsewhere: number;
+}
+
+/** #1278 today of one planning group against its forecast in use */
+export interface IntradayView {
+  group: IntradayGroup;
+  /** the caller may open the forecasts page */
+  canPlan: boolean;
+  dateLocal: string;
+  serverTime: string;
+  measuredThrough: string | null;
+  forecasts: { id: string; name: string }[];
+  channelsWithoutForecast: ForecastChannel[];
+  channels: IntradayChannel[];
+  members: number;
+  withShift: number;
+  onFloorNow: number;
+  staffing: IntradayStaffing[];
+  gaps: IntradayGap[];
 }
 
 export class WfmApiError extends Error {
@@ -709,6 +804,7 @@ export interface WfmApi {
   forecasts(groupId?: string): Promise<{ items: Forecast[] }>;
   createForecast(input: ForecastInput): Promise<ForecastDetail>;
   forecast(id: string): Promise<ForecastDetail>;
+  forecastAccuracy(id: string): Promise<ForecastAccuracyReport>;
   updateForecast(
     id: string,
     input: Partial<StaffingTargets> & { name?: string; expectedVersion: number },
@@ -727,6 +823,9 @@ export interface WfmApi {
     input: { expectedVersion: number; status: 'READY' | 'IN_USE' | 'ARCHIVED' },
   ): Promise<Forecast>;
   scheduleStaffing(scheduleId: string): Promise<ScheduleStaffing>;
+  /** the planning groups the caller may open on the intraday page */
+  intradayGroups(): Promise<{ items: IntradayGroup[] }>;
+  intraday(groupId: string): Promise<IntradayView>;
 }
 
 export function createWfmApi(options: {
@@ -740,12 +839,14 @@ export function createWfmApi(options: {
     path: string,
     body?: unknown,
     base: string = root,
+    signal?: AbortSignal,
   ): Promise<T> {
     const token = options.accessToken();
     if (!token) throw new WfmApiError(401);
     const response = await fetch(`${base}${path}`, {
       method,
       cache: 'no-store',
+      ...(signal ? { signal } : {}),
       headers: {
         authorization: `Bearer ${token}`,
         ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
@@ -874,6 +975,7 @@ export function createWfmApi(options: {
     forecasts: (groupId) => call('GET', `/forecasts${groupId ? `?groupId=${id(groupId)}` : ''}`),
     createForecast: (input) => call('POST', '/forecasts', input),
     forecast: (forecastId) => call('GET', `/forecasts/${id(forecastId)}`),
+    forecastAccuracy: (forecastId) => call('GET', `/forecasts/${id(forecastId)}/accuracy`),
     updateForecast: (forecastId, input) => call('PATCH', `/forecasts/${id(forecastId)}`, input),
     rerunForecast: (forecastId, expectedVersion) =>
       call('POST', `/forecasts/${id(forecastId)}/run`, { expectedVersion }),
@@ -884,5 +986,9 @@ export function createWfmApi(options: {
     setForecastStatus: (forecastId, input) =>
       call('POST', `/forecasts/${id(forecastId)}/status`, input),
     scheduleStaffing: (scheduleId) => call('GET', `/schedules/${id(scheduleId)}/staffing`),
+    intradayGroups: () => call('GET', '/intraday/groups'),
+    intraday: (groupId) =>
+      // a read that never answers must fail, or the page would keep old numbers without saying so
+      call('GET', `/intraday?groupId=${id(groupId)}`, undefined, root, AbortSignal.timeout(30_000)),
   };
 }

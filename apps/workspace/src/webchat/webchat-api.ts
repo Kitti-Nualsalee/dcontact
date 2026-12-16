@@ -1,4 +1,5 @@
 import { AgentApiError } from '../agent-api.js';
+import type { FlowDataItem } from '../flow-data.js';
 
 /** #1044: the Agent's web chats — the calls behind `/api/v1/workspace/agent/webchat`. */
 export type WebchatEndReason =
@@ -52,7 +53,7 @@ export interface WebchatChat {
   lastMessage: WebchatMessage | null;
   visitorMessageCount: number;
   /** #1201 what the automated flow gathered (older APIs leave it out) */
-  flowData?: { key: string; label: string; value: string | number | boolean }[];
+  flowData?: FlowDataItem[];
 }
 
 export interface WebchatApi {

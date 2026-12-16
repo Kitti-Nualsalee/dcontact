@@ -114,6 +114,10 @@
   overflow-wrap: anywhere;
 }
 
+.flows-number {
+  white-space: nowrap;
+}
+
 .flows-description {
   display: block;
   color: var(--dc-text-muted);
@@ -151,6 +155,11 @@
 .flows-chip-line {
   background: var(--dc-channel-line-bg);
   color: var(--dc-channel-line-fg);
+}
+
+.flows-chip-voice {
+  background: var(--dc-channel-voice-bg);
+  color: var(--dc-channel-voice-fg);
 }
 
 .flows-empty,
@@ -196,6 +205,35 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--dc-space-2);
+}
+
+/* one line, so a row of the prompt library keeps its height */
+.flows-row-actions {
+  display: flex;
+  gap: var(--dc-space-2);
+  white-space: nowrap;
+}
+
+.flows-prompt-name {
+  display: block;
+  min-width: 160px;
+  overflow-wrap: anywhere;
+}
+
+.flows-nowrap {
+  white-space: nowrap;
+}
+
+/* narrow windows: the date gives its place to the name and the row's buttons */
+@media (max-width: 1199px) {
+  .flows-prompts :is(th, td):nth-child(5) {
+    display: none;
+  }
+}
+
+.flows-break {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 /* import: the file button and the chosen file's name on one line */
@@ -489,12 +527,13 @@
   flex-direction: column;
   min-height: 0;
   overflow: auto;
+  /* holds the hidden inputs of switches, which would stretch the page otherwise */
+  position: relative;
   background: var(--dc-surface-raised);
 }
 
 .flow-panel-left {
   border-right: 1px solid var(--dc-border-subtle);
-  position: relative;
 }
 
 .flow-left-toggle {
@@ -589,6 +628,50 @@
   padding: var(--dc-space-2);
   border: 1px solid var(--dc-border-subtle);
   border-radius: var(--dc-radius-md);
+}
+
+.flow-key-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: var(--dc-space-2);
+}
+
+.flow-clips {
+  display: grid;
+  gap: var(--dc-space-2);
+  padding: var(--dc-space-2);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+}
+
+.flow-clips-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dc-space-2);
+}
+
+.flow-clip-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--dc-space-1);
+}
+
+.flow-clip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dc-space-1);
+}
+
+.flow-clip-name {
+  flex: 1 1 96px;
+  min-width: 0;
+  font-size: var(--dc-text-sm);
+  overflow-wrap: anywhere;
 }
 
 .flow-option-title {
@@ -1124,6 +1207,13 @@ button.flow-problem:focus-visible {
   gap: var(--dc-space-2);
 }
 
+.flow-sim-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--dc-space-2);
+  max-width: 220px;
+}
+
 .flow-sim-footer {
   padding-top: var(--dc-space-2);
   border-top: 1px solid var(--dc-border-subtle);
@@ -1299,5 +1389,10 @@ button.flow-sim-step:focus-visible {
 .flow-runs-empty {
   display: grid;
   justify-items: start;
+  gap: var(--dc-space-2);
+}
+
+.flow-keys {
+  display: grid;
   gap: var(--dc-space-2);
 }

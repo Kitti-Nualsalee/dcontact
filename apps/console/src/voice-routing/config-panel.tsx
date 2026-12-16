@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import { Button, Select, TextField } from '@d-contact/ui-react';
 import { CatalogApiError, type Capabilities, type CatalogItem } from './api.js';
-import type {
-  ConfigApi,
-  Destination,
-  Eligibility,
-  ManagedRuntime,
-  RosterUser,
-  SkillSet,
+import {
+  allPages,
+  type ConfigApi,
+  type Destination,
+  type Eligibility,
+  type ManagedRuntime,
+  type RosterUser,
+  type SkillSet,
 } from './config-api.js';
 
 type Mode = 'requirements' | 'agentSkills' | 'destinations';
@@ -18,6 +19,8 @@ interface Props {
   mode: Mode;
   queue?: CatalogItem;
   onQueueRead?(queue: CatalogItem): void;
+  /** another tab saved this queue on top of `from`: nothing here is out of date, only the revision moved */
+  revisionMoved?: { from: number; to: number };
 }
 interface Pending {
   commandId: string;
@@ -31,27 +34,12 @@ function restore(key: string): Pending | undefined {
   } catch {}
   return undefined;
 }
-async function allPages<Item>(
-  load: (cursor?: string) => Promise<{ items: Item[]; nextCursor: string | null }>,
-) {
-  const items: Item[] = [];
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  do {
-    const page = await load(cursor);
-    items.push(...page.items);
-    if (page.nextCursor && seen.has(page.nextCursor)) throw new CatalogApiError(502, 'FAILED');
-    cursor = page.nextCursor ?? undefined;
-    if (cursor) seen.add(cursor);
-  } while (cursor);
-  return items;
-}
 export function ConfigPanel(props: Props) {
   return (
     <ConfigSession key={`${props.identityKey}:${props.mode}:${props.queue?.id ?? ''}`} {...props} />
   );
 }
-function ConfigSession({ api, identityKey, mode, queue, onQueueRead }: Props) {
+function ConfigSession({ api, identityKey, mode, queue, onQueueRead, revisionMoved }: Props) {
   const { t: translate } = useTranslation('voiceRouting');
   const t = translate as (key: string, options?: Record<string, unknown>) => string;
   const key = `dc:voice-config:${identityKey}:${mode}:${queue?.id ?? ''}`;
@@ -190,6 +178,15 @@ function ConfigSession({ api, identityKey, mode, queue, onQueueRead }: Props) {
       ++generation.current;
     };
   }, [api, target]);
+  useEffect(() => {
+    if (!revisionMoved) return;
+    const moved = <Item extends { configRevision?: number }>(item: Item | undefined) =>
+      item?.configRevision === revisionMoved.from
+        ? { ...item, configRevision: revisionMoved.to }
+        : item;
+    setCurrentQueue(moved);
+    setSet(moved);
+  }, [revisionMoved]);
   const destination = destinations.find((item) => item.id === target);
   const teamId =
     mode === 'requirements' ? queue?.teamId : users.find((item) => item.id === target)?.teamId;
@@ -200,7 +197,7 @@ function ConfigSession({ api, identityKey, mode, queue, onQueueRead }: Props) {
   const editableSkillIds = new Set(
     skills.filter((skill) => skill.teamId === teamId && !skill.legacy).map((skill) => skill.id),
   );
-  async function save(action: 'skills' | 'activation' | 'recording' = 'skills') {
+  async function save(action: 'skills' | 'activation' = 'skills') {
     const activation = action === 'activation';
     if (disabled || locked.current || !target) return;
     if (activation && !currentQueue?.isActive && !caps?.managedRouting.ready) return;
@@ -227,9 +224,6 @@ function ConfigSession({ api, identityKey, mode, queue, onQueueRead }: Props) {
         await api.bind(target, { ...envelope, queueId: bindingQueue, isActive: bindingActive });
       else if (activation)
         await api.queue(target, { ...envelope, isActive: !currentQueue?.isActive });
-      else if (action === 'recording')
-        // #991: turn call recording of a managed queue on/off through the same edit-queue command as opening a queue
-        await api.queue(target, { ...envelope, recordingEnabled: !currentQueue?.recordingEnabled });
       else
         await api.replace(kind, target, {
           ...envelope,
@@ -449,24 +443,6 @@ function ConfigSession({ api, identityKey, mode, queue, onQueueRead }: Props) {
                         : 'activation.activateQueue',
                     )}
                   </Button>
-                  {!currentQueue.legacy && currentQueue.voiceConfigVersion === 1 ? (
-                    <section className="vr-recording" aria-label={t('recording.title')}>
-                      <h3>{t('recording.title')}</h3>
-                      <p>{t('recording.scope')}</p>
-                      <p role="status">
-                        {t(currentQueue.recordingEnabled ? 'recording.on' : 'recording.off')}
-                      </p>
-                      {!reason.trim() ? <p>{t('recording.reasonHint')}</p> : null}
-                      <Button
-                        onPress={() => void save('recording')}
-                        isDisabled={disabled || !reason.trim() || !currentQueue.configRevision}
-                      >
-                        {t(
-                          currentQueue.recordingEnabled ? 'recording.disable' : 'recording.enable',
-                        )}
-                      </Button>
-                    </section>
-                  ) : null}
                 </>
               ) : null}
             </>
@@ -501,6 +477,9 @@ function ConfigSession({ api, identityKey, mode, queue, onQueueRead }: Props) {
                         t(`config.reasons.${reason}`, { defaultValue: t('unavailable') }),
                       )
                       .join(' · ')}
+                    {candidate.eligibleAfterSec === undefined
+                      ? null
+                      : ` · ${t('config.eligibleAfter', { seconds: candidate.eligibleAfterSec })}`}
                   </p>
                 ))
               )}

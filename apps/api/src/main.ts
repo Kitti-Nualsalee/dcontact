@@ -60,7 +60,7 @@ import {
 import { DcExprEvaluator } from '@d-contact/expression';
 import { IamJourneyAuthoringAuthorizer } from '@d-contact/iam';
 import { createConsumer, createInMemoryIdempotencyStore } from '@d-contact/kafka';
-import { KAFKA_TOPICS, type TelephonyCallEvent } from '@d-contact/shared';
+import { KAFKA_TOPICS, resolveFlows, type TelephonyCallEvent } from '@d-contact/shared';
 import {
   KeycloakAccessTokenVerifier,
   WorkspaceSessionGateway,
@@ -72,6 +72,7 @@ import {
 } from '@d-contact/workspace-session';
 import { createWorkspaceSessionHandler } from './workspace-session-api.js';
 import { WorkSessionLeases } from './work-session.js';
+import { closeOverdueWrapups } from './agent-wrapup-v1.js';
 import { startBackgroundLoop } from './background-loop.js';
 import { startC360SegmentWorker } from './customer-360-segment-worker.js';
 import {
@@ -151,7 +152,6 @@ import {
 } from './tenant-queue-api.js';
 import { fanoutAgentOffer } from './agent-offer-fanout.js';
 import { resolveWebchat } from './webchat-config.js';
-import { resolveFlows } from './flow-config.js';
 import {
   BUSINESS_HOURS_SETTINGS,
   BusinessHoursController,
@@ -161,6 +161,9 @@ import {
 import { FlowAuthoring } from './flow-authoring.js';
 import { createChatFlowHost } from './flow-chat-wiring.js';
 import { BusinessHoursSettings } from './business-hours-settings.js';
+import { configuredPromptStorage } from './prompt-storage.js';
+import { VoicePrompts } from './voice-prompts.js';
+import { VOICE_PROMPTS, VoicePromptsController } from './voice-prompts-api.js';
 import { resolveLineApiBaseUrl, resolveLineChat } from './line-chat-config.js';
 import { LineChatClient } from './line-chat-client.js';
 import { LineChatService } from './line-chat-service.js';
@@ -215,6 +218,7 @@ import {
 } from './team-segment-scope-api.js';
 import { S3RecordingStorage } from './s3-recording-storage.js';
 import { S3GovernanceExportStorage } from './s3-governance-export-storage.js';
+import { resolveQmTranscription } from './voice-queue-transcription.js';
 import { QmController, QM_DATABASE, QM_JOB_PUBLISHER } from './qm-api.js';
 import {
   QmEvaluationController,
@@ -254,13 +258,20 @@ import {
   WFM_PLANNING_GROUPS,
   WFM_RTA,
   WFM_FORECASTING,
+  WFM_INTRADAY,
   WfmForecastController,
+  WfmIntradayController,
   WFM_SCHEDULING,
   WFM_TIME_OFF,
   WfmController,
   WfmRtaController,
 } from './wfm-api.js';
-import { resolveWfmForecast, resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
+import {
+  resolveWfmForecast,
+  resolveWfmIntraday,
+  resolveWfmRta,
+  resolveWfmScheduling,
+} from './wfm-config.js';
 import { resolveDispositions } from './dispositions-config.js';
 import {
   AgentDispositionsController,
@@ -270,6 +281,7 @@ import {
 import {
   WfmAdherence,
   WfmForecasting,
+  WfmIntraday,
   WfmPlanningGroups,
   WfmRta,
   WfmScheduling,
@@ -432,6 +444,8 @@ const recordingStorage = new S3RecordingStorage();
 const recordingSupervisorPlayback = resolveRecordingSupervisorPlayback(process.env);
 // #971: off by default; when on, human evaluation forms/results and the Admin, Supervisor, Agent menus exist
 const qmHumanEvaluation = resolveQmHumanEvaluation(process.env);
+// AM2.4: off by default; read again by the voice catalog, here only so that a misspelled value stops the start
+resolveQmTranscription(process.env);
 console.log(
   JSON.stringify({
     event: 'qm.human_evaluation.readiness',
@@ -778,6 +792,16 @@ const dispositionsEnabled = resolveDispositions(process.env);
 console.log(
   JSON.stringify({ event: 'wfm_rta.readiness', status: wfmRtaEnabled ? 'ENABLED' : 'DISABLED' }),
 );
+if (dispositionsEnabled)
+  startBackgroundLoop({
+    name: 'wrapup.auto_close',
+    intervalMs: 5_000,
+    work: () =>
+      closeOverdueWrapups(prisma, {
+        emitOutcome: resolveInteractionOutcomeEvents(process.env),
+        dispositionCodes: dispositionsEnabled,
+      }),
+  });
 const wfmPlanningGroups = new WfmPlanningGroups(prisma);
 const wfmRta = new WfmRta(prisma);
 // #1222 W4: forecasts and staffing (the service process rolls `wfm_interval_stats` up; the API reads and plans)
@@ -789,6 +813,14 @@ console.log(
   }),
 );
 const wfmForecasting = new WfmForecasting(prisma);
+// #1278 W5: today against the forecast, computed on read
+const wfmIntradayEnabled = resolveWfmIntraday(process.env);
+console.log(
+  JSON.stringify({
+    event: 'wfm_intraday.readiness',
+    status: wfmIntradayEnabled ? 'ENABLED' : 'DISABLED',
+  }),
+);
 const lineChatClient = new LineChatClient(resolveLineApiBaseUrl(process.env));
 const lineChat = new LineChatService(prisma, lineChatBox, lineChatClient, webchat, webchatHub);
 if (lineChatEnabled) {
@@ -907,10 +939,11 @@ class WorkspaceSessionController {
       ? [LineChatWebhookController, LineChannelController, LineChannelsController]
       : []),
     ...(agentCallbacksEnabled ? [AgentCallbacksController] : []),
-    ...(flowsEnabled ? [FlowsController, BusinessHoursController] : []),
+    ...(flowsEnabled ? [FlowsController, BusinessHoursController, VoicePromptsController] : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
     ...(wfmRtaEnabled ? [WfmRtaController] : []),
     ...(wfmForecastEnabled ? [WfmForecastController] : []),
+    ...(wfmIntradayEnabled ? [WfmIntradayController] : []),
     ...(dispositionsEnabled ? [DispositionsController, AgentDispositionsController] : []),
     ...(outboundPreviewEnabled ? [OutboundPreviewCampaignsController, AgentPreviewController] : []),
   ],
@@ -1000,6 +1033,7 @@ class WorkspaceSessionController {
     { provide: WFM_PLANNING_GROUPS, useValue: wfmPlanningGroups },
     { provide: WFM_RTA, useValue: wfmRta },
     { provide: WFM_FORECASTING, useValue: wfmForecasting },
+    { provide: WFM_INTRADAY, useValue: new WfmIntraday(prisma) },
     { provide: AGENT_CALLBACKS_DATABASE, useValue: prisma },
     { provide: AGENT_CALLBACKS_GOVERNANCE, useValue: contactGovernance },
     { provide: AGENT_WORKSPACE_WEBCHAT, useValue: chatChannels },
@@ -1024,6 +1058,9 @@ class WorkspaceSessionController {
     { provide: WEBCHAT_DATABASE, useValue: prisma },
     { provide: FLOW_AUTHORING, useValue: new FlowAuthoring(prisma) },
     { provide: BUSINESS_HOURS_SETTINGS, useValue: new BusinessHoursSettings(prisma) },
+    ...(flowsEnabled
+      ? [{ provide: VOICE_PROMPTS, useValue: new VoicePrompts(prisma, configuredPromptStorage()) }]
+      : []),
     { provide: DISPOSITIONS_DATABASE, useValue: prisma },
     { provide: WEBCHAT_WIDGET_DIR, useFactory: defaultWebchatWidgetDir },
     { provide: TEAM_SEGMENT_SCOPE_DATABASE, useValue: prisma },

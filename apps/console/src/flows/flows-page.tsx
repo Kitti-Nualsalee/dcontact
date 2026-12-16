@@ -1,5 +1,5 @@
 /**
- * #1201 round 2: the Flows app in Console (ADR-042) — list, editor and entry points.
+ * #1201 round 2: the Flows app in Console (ADR-042) — list, editor, entry points and voice prompt files.
  * Business hours have their own page (`?view=business-hours`, #1214); the editor links there.
  *
  * - the section and the open flow live in the URL (`section`, `flow`); ids only, no customer data
@@ -25,10 +25,12 @@ import {
   useShellPageNav,
 } from '@d-contact/ui-react';
 import { ConsoleShell, type ConsoleShellProps } from '../shell/console-shell.js';
+import type { FlowFamily } from '@d-contact/flow-engine';
 import type { FlowApi, FlowSummary } from './api.js';
 import { EntriesPage } from './entries.js';
 import { FlowEditor } from './editor.js';
-import { errorText, formatTime } from './labels.js';
+import { ENTRY_CHIP, errorText, formatTime } from './labels.js';
+import { PromptsPage } from './prompts-page.js';
 import { ImportFlowDialog } from './transfer-dialogs.js';
 import './flows.css';
 
@@ -36,7 +38,8 @@ type ShellProps = Omit<
   ConsoleShellProps,
   'appId' | 'pageId' | 'onPageSelect' | 'children' | 'hideSubNav'
 >;
-export type FlowsSection = 'flows' | 'entries';
+const SECTIONS = ['flows', 'entries', 'prompts'] as const;
+export type FlowsSection = (typeof SECTIONS)[number];
 
 interface FlowsLocation {
   section: FlowsSection;
@@ -45,11 +48,8 @@ interface FlowsLocation {
 
 function readLocation(): FlowsLocation {
   const params = new URL(window.location.href).searchParams;
-  const section = params.get('section');
-  return {
-    section: section === 'entries' ? section : 'flows',
-    flowId: section === 'entries' ? null : params.get('flow'),
-  };
+  const section = SECTIONS.find((known) => known === params.get('section')) ?? 'flows';
+  return { section, flowId: section === 'flows' ? params.get('flow') : null };
 }
 
 /** the business hours page (#1214), keeping the tenant and other query values */
@@ -99,7 +99,8 @@ export function FlowsPage({ shell, api }: { shell: ShellProps; api: FlowApi }) {
       pageId={location.section}
       hideSubNav={location.flowId !== null}
       onPageSelect={(pageId) => {
-        if (pageId === 'flows' || pageId === 'entries') go({ section: pageId, flowId: null });
+        const section = SECTIONS.find((known) => known === pageId);
+        if (section) go({ section, flowId: null });
       }}
     >
       {location.flowId ? (
@@ -110,6 +111,7 @@ export function FlowsPage({ shell, api }: { shell: ShellProps; api: FlowApi }) {
           onBack={() => go({ section: 'flows', flowId: null })}
           onOpenEntries={() => go({ section: 'entries', flowId: null })}
           onOpenHours={() => window.location.assign(businessHoursHref())}
+          onOpenPrompts={() => go({ section: 'prompts', flowId: null })}
           onOpenFlow={(flowId) => go({ section: 'flows', flowId })}
         />
       ) : (
@@ -134,7 +136,7 @@ function FlowsSectionContent({
     <main className="flows-page">
       {inShell ? null : (
         <nav className="flows-tabs" aria-label={t('list.title')}>
-          {(['flows', 'entries'] as const).map((section) => (
+          {SECTIONS.map((section) => (
             <a
               key={section}
               href={flowsHref({ section, flowId: null })}
@@ -144,13 +146,19 @@ function FlowsSectionContent({
                 go({ section, flowId: null });
               }}
             >
-              {section === 'flows' ? t('list.title') : t('entries.title')}
+              {t(section === 'flows' ? 'list.title' : `${section}.title`)}
             </a>
           ))}
         </nav>
       )}
       {location.section === 'entries' ? (
         <EntriesPage api={api} onOpenFlow={(flowId) => go({ section: 'flows', flowId })} />
+      ) : location.section === 'prompts' ? (
+        <PromptsPage
+          api={api.prompts}
+          flowHref={(flowId) => flowsHref({ section: 'flows', flowId })}
+          onOpenFlow={(flowId) => go({ section: 'flows', flowId })}
+        />
       ) : (
         <FlowList api={api} onOpen={(flowId) => go({ section: 'flows', flowId })} />
       )}
@@ -395,7 +403,7 @@ export function EntryChips({ entries }: { entries: FlowSummary['entries'] }) {
       {entries.slice(0, 2).map((entry) => (
         <span
           key={`${entry.kind}:${entry.id}`}
-          className={`flows-chip flows-chip-${entry.kind === 'LINE_CHANNEL' ? 'line' : 'webchat'}`}
+          className={`flows-chip ${ENTRY_CHIP[entry.kind]}`}
           aria-hidden="true"
         >
           {t(`entryKind.${entry.kind}`)} · {entry.name}
@@ -422,6 +430,7 @@ function CreateFlowDialog({
   const { t } = useTranslation('flows');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [family, setFamily] = useState<FlowFamily>('CHAT');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ field?: string; text: string } | null>(null);
   const submit = () => {
@@ -430,7 +439,7 @@ function CreateFlowDialog({
       return;
     }
     setBusy(true);
-    api.create({ name: name.trim(), description: description.trim(), family: 'CHAT' }).then(
+    api.create({ name: name.trim(), description: description.trim(), family }).then(
       (flow) => {
         toastQueue.add(
           { title: t('create.done', { name: flow.name }), tone: 'success' },
@@ -493,11 +502,12 @@ function CreateFlowDialog({
         />
         <Select
           label={t('create.family')}
-          selectedKey="CHAT"
-          description={t('create.voiceLater')}
+          selectedKey={family}
+          onSelectionChange={(key) => setFamily(key === 'VOICE' ? 'VOICE' : 'CHAT')}
+          description={t(`create.familyHelp.${family}`)}
           options={[
             { id: 'CHAT', label: t('family.CHAT') },
-            { id: 'VOICE', label: t('family.VOICE'), isDisabled: true },
+            { id: 'VOICE', label: t('family.VOICE') },
           ]}
         />
         {error && error.field !== 'name' ? (

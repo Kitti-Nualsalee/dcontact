@@ -888,6 +888,99 @@ div.wfm-dialog-wide {
   fill: var(--dc-accent-fg);
 }
 
+.wfm-chart-days {
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-template-columns: none;
+  text-align: center;
+}
+
+.wfm-chart-forecast {
+  stroke: var(--dc-text-primary);
+  stroke-width: 2;
+}
+
+/* the whole column of a day answers the pointer, also where no bar is drawn */
+.wfm-chart-hit {
+  fill: transparent;
+}
+
+.wfm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-4);
+  margin: 0 0 var(--dc-space-3);
+  padding: 0;
+  list-style: none;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--dc-space-2);
+}
+
+.wfm-legend li::before {
+  content: '';
+  inline-size: var(--dc-space-5);
+  block-size: var(--dc-space-5);
+  background: var(--dc-accent-solid);
+}
+
+.wfm-legend li[data-mark='forecast']::before {
+  inline-size: var(--dc-space-6);
+  block-size: 2px;
+  background: var(--dc-text-primary);
+}
+
+@media (forced-colors: active) {
+  .wfm-chart-bar {
+    fill: GrayText;
+  }
+
+  .wfm-chart-forecast {
+    stroke: CanvasText;
+  }
+
+  .wfm-legend li::before {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+
+  .wfm-legend li[data-mark='forecast']::before {
+    background: CanvasText;
+  }
+}
+
+.wfm-report > .wfm-card {
+  gap: var(--dc-space-3);
+}
+
+.wfm-report .wfm-cards > .wfm-card {
+  align-content: start;
+}
+
+/* a narrow screen scrolls the table rather than breaking every cell */
+.wfm-report .wfm-interval-table {
+  min-inline-size: 44rem;
+}
+
+.wfm-report-card-loading {
+  min-block-size: 5.5rem;
+}
+
+.wfm-report-chart-loading {
+  align-content: start;
+  min-block-size: 16rem;
+}
+
+.wfm-report-table-loading {
+  align-content: start;
+  min-block-size: 28rem;
+}
+
 .wfm-interval-scroll {
   overflow: auto;
   max-block-size: 28rem;
@@ -982,4 +1075,166 @@ div.wfm-dialog-wide {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--dc-space-2);
+}
+
+/* ───── #1278 today against the forecast ───── */
+.wfm-intraday {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+  align-items: start;
+  gap: var(--dc-space-4);
+}
+
+@media (max-width: 63.99rem) {
+  .wfm-intraday {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.wfm-intraday-card {
+  gap: var(--dc-space-3);
+}
+
+.wfm-intraday-card > p {
+  margin: 0;
+}
+
+.wfm-intraday-away {
+  display: grid;
+  gap: var(--dc-space-1);
+  margin: 0;
+  padding-inline-start: var(--dc-space-4);
+  overflow-wrap: anywhere;
+}
+
+.wfm-intraday-away li {
+  display: list-item;
+  padding: 0;
+  background: none;
+}
+
+.wfm-intraday-table {
+  margin-block-start: var(--dc-space-4);
+}
+
+.wfm-intraday-table summary {
+  margin-block-end: 0;
+}
+
+.wfm-intraday-table[open] summary {
+  margin-block-end: var(--dc-space-3);
+}
+
+.wfm-notes {
+  display: grid;
+  gap: var(--dc-space-2);
+  margin: 0 0 var(--dc-space-4);
+  padding: var(--dc-space-3) var(--dc-space-4);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-attention-bg-subtle);
+  list-style: none;
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-chart-hours {
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-template-columns: none;
+}
+
+.wfm-chart-hours li {
+  inline-size: max-content;
+  transform: translateX(-50%);
+}
+
+/* the ring of `summary`, which the shared focus rule does not name */
+.wfm-more summary:focus-visible {
+  outline: none;
+  border-radius: var(--dc-radius-sm);
+  box-shadow: var(--dc-focus-ring);
+}
+
+.wfm-intraday-card-loading {
+  min-block-size: 5.75rem;
+}
+
+.wfm-intraday-chart-loading {
+  align-content: start;
+  min-block-size: 18rem;
+}
+
+/* ahead of now is an outline: told apart from what happened by shape, not only by color */
+.wfm-chart-bar[data-ahead] {
+  fill: var(--dc-accent-bg);
+  stroke: var(--dc-accent-solid);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.wfm-chart-missing {
+  fill: var(--dc-critical-bg-subtle);
+  stroke: var(--dc-critical-solid);
+  stroke-dasharray: 3 2;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.wfm-chart-step {
+  fill: none;
+  stroke: var(--dc-text-primary);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.wfm-chart-now {
+  stroke: var(--dc-text-secondary);
+  stroke-dasharray: 4 3;
+  stroke-width: 1;
+}
+
+.wfm-legend li[data-mark='ahead']::before {
+  border: 1px solid var(--dc-accent-solid);
+  background: var(--dc-accent-bg);
+}
+
+.wfm-legend li[data-mark='missing']::before {
+  border: 1px dashed var(--dc-critical-solid);
+  background: var(--dc-critical-bg-subtle);
+}
+
+.wfm-legend li[data-mark='now']::before {
+  inline-size: 0;
+  border-inline-start: 1px dashed var(--dc-text-secondary);
+  background: none;
+}
+
+@media (forced-colors: active) {
+  .wfm-chart-bar[data-ahead],
+  .wfm-chart-missing {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+
+  .wfm-chart-step,
+  .wfm-chart-now {
+    stroke: CanvasText;
+  }
+
+  .wfm-legend li[data-mark='ahead']::before,
+  .wfm-legend li[data-mark='missing']::before {
+    border-color: CanvasText;
+    background: Canvas;
+  }
+
+  .wfm-legend li[data-mark='now']::before {
+    border-color: CanvasText;
+    background: none;
+  }
+}
+
+/* muted text on the tinted ground falls below 4.5:1 */
+.wfm-card[data-tone='critical'] .wfm-muted,
+.wfm-problems .wfm-muted,
+.wfm-problems .wfm-more summary {
+  color: var(--dc-text-secondary);
 }

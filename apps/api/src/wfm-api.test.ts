@@ -5,7 +5,12 @@ import test from 'node:test';
 import { WfmError, type WfmScheduling } from '@d-contact/wfm';
 import type { AuthenticatedGatewayRequest } from './gateway-auth.js';
 import { WfmController, readCsvBody, wfmHttpError } from './wfm-api.js';
-import { resolveWfmForecast, resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
+import {
+  resolveWfmForecast,
+  resolveWfmIntraday,
+  resolveWfmRta,
+  resolveWfmScheduling,
+} from './wfm-config.js';
 
 test('WFM_SCHEDULING is off unless it says on, and a misspelling stops the start', () => {
   assert.equal(resolveWfmScheduling({}), false);
@@ -28,6 +33,16 @@ test('#1222 WFM_FORECAST is off by default and needs the live board (planning gr
   assert.equal(resolveWfmForecast({ ...rta, WFM_FORECAST: 'on' }), true);
   assert.throws(() => resolveWfmForecast({ WFM_SCHEDULING: 'on', WFM_FORECAST: 'on' }));
   assert.throws(() => resolveWfmForecast({ ...rta, WFM_FORECAST: '1' }));
+});
+
+test('#1278 WFM_INTRADAY is off by default and needs forecasts on', () => {
+  const forecast = { WFM_SCHEDULING: 'on', WFM_RTA: 'on', WFM_FORECAST: 'on' };
+  assert.equal(resolveWfmIntraday(forecast), false);
+  assert.equal(resolveWfmIntraday({ ...forecast, WFM_INTRADAY: 'on' }), true);
+  assert.throws(() =>
+    resolveWfmIntraday({ WFM_SCHEDULING: 'on', WFM_RTA: 'on', WFM_INTRADAY: 'on' }),
+  );
+  assert.throws(() => resolveWfmIntraday({ ...forecast, WFM_INTRADAY: 'true' }));
 });
 
 /** a request stream with headers, as Node hands it to the controller */

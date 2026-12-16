@@ -11,6 +11,7 @@ import {
   KAFKA_TOPICS,
   readS3Bucket,
   readS3Configuration,
+  resolveFlows,
   type TelephonyCommand,
 } from '@d-contact/shared';
 import { parseEslEvent } from './esl-event.js';
@@ -41,6 +42,8 @@ import {
   ManagedRecordingTrigger,
   routeManagedOfferLegWithRecording,
 } from './managed-voice-recording.js';
+import { s3PromptReader, VoicePromptFiles } from './voice-prompt-files.js';
+import { RecordingCapture } from './recording-capture.js';
 import { publishTelephonyCallEvent, RecordingTaskQueue } from './telephony-event-publisher.js';
 
 const host = process.env.FREESWITCH_ESL_HOST ?? '127.0.0.1';
@@ -87,6 +90,9 @@ async function main() {
   );
   const recordingsDirectory =
     process.env.FREESWITCH_RECORDINGS_DIR ?? '/var/lib/freeswitch/recordings';
+  const recordingsHostDirectory =
+    process.env.FREESWITCH_RECORDINGS_HOST_DIR ??
+    resolve(repositoryRoot, 'infra/docker/data/freeswitch-recordings');
   const recordingLifecycle = new TelephonyRecordingLifecycle(
     database,
     commandAdapter,
@@ -94,9 +100,7 @@ async function main() {
       bucket: readS3Bucket('RECORDINGS'),
       s3: readS3Configuration(),
       telephonyDirectory: recordingsDirectory,
-      hostDirectory:
-        process.env.FREESWITCH_RECORDINGS_HOST_DIR ??
-        resolve(repositoryRoot, 'infra/docker/data/freeswitch-recordings'),
+      hostDirectory: recordingsHostDirectory,
     }),
     recordingsDirectory,
   );
@@ -120,8 +124,31 @@ async function main() {
       return undefined;
     }
   })();
+  // #1248: voice flows (ADR-042). Prompt files go to a directory FreeSWITCH reads; by default inside the one it
+  // already shares with Telephony for recordings
+  const voicePrompts =
+    isManagedVoiceEnabled() && resolveFlows(process.env)
+      ? new VoicePromptFiles({
+          reader: s3PromptReader(readS3Configuration(), readS3Bucket('PROMPTS')),
+          telephonyDirectory:
+            process.env.FREESWITCH_PROMPTS_DIR || `${recordingsDirectory}/voice-prompts`,
+          hostDirectory:
+            process.env.FREESWITCH_PROMPTS_HOST_DIR ||
+            resolve(recordingsHostDirectory, 'voice-prompts'),
+          log: (message, error) => console.error(`[telephony] ${message}`, error),
+        })
+      : undefined;
+  if (voicePrompts) {
+    const prune = () =>
+      void voicePrompts
+        .prune()
+        .catch((error: unknown) => console.error('[telephony] voice prompt cleanup failed', error));
+    prune();
+    setInterval(prune, 86_400_000).unref();
+  }
   const managed = isManagedVoiceEnabled()
     ? new ManagedVoiceTelephony({
+        ...(voicePrompts ? { voicePrompts } : {}),
         nodeId,
         database: managedDatabases[0],
         dispatchDatabase: managedDatabases[1],
@@ -166,12 +193,27 @@ async function main() {
     }
   };
   let managedSubscriptionReplied = false;
+  const recordingCapture = new RecordingCapture(
+    database,
+    new E1EslCommandClient({ host, port, password }),
+  );
   const consumer = await createConsumer<TelephonyCommand>({
     clientId: `dcontact-telephony-${nodeId}`,
     groupId: commandGroupId,
     topics: [KAFKA_TOPICS.TELEPHONY_COMMANDS],
     idempotency: createInMemoryIdempotencyStore(),
-    handler: async ({ event }) => commandAdapter.handle(event.payload, event.tenantId),
+    handler: async ({ event }) => {
+      const command = event.payload;
+      if (
+        (command.type === 'recording.pause' || command.type === 'recording.resume') &&
+        command.recordingId
+      ) {
+        if (command.vendor === 'freeswitch' && command.telephonyNodeId === nodeId)
+          await recordingCapture.apply(event.tenantId, command.recordingId, command.callUuid);
+        return;
+      }
+      await commandAdapter.handle(command, event.tenantId);
+    },
   });
   const nextFrame = (): { header: string; frame: string } | undefined => {
     const separator = buffer.search(/\r?\n\r?\n/);
@@ -192,7 +234,7 @@ async function main() {
     if (!authenticated && /\+OK accepted/i.test(frame)) {
       authenticated = true;
       socket.write(
-        `events plain CHANNEL_CREATE CHANNEL_PARK${managed ? ' CHANNEL_ANSWER' : ''} CHANNEL_BRIDGE CHANNEL_HANGUP_COMPLETE DTMF DETECTED_SPEECH BACKGROUND_JOB\n\n`,
+        `events plain CHANNEL_CREATE CHANNEL_PARK${managed ? ' CHANNEL_ANSWER' : ''} CHANNEL_BRIDGE CHANNEL_HANGUP_COMPLETE DTMF DETECTED_SPEECH BACKGROUND_JOB${voicePrompts ? ' PLAYBACK_STOP' : ''}\n\n`,
       );
       return;
     }
@@ -239,6 +281,14 @@ async function main() {
         reason: succeeded ? 'accepted' : 'rejected',
       });
       return;
+    }
+    if (source['Event-Name'] === 'DTMF' || source['Event-Name'] === 'PLAYBACK_STOP') {
+      const handled = await managed?.voiceFlowEvent(source).catch((error: unknown) => {
+        console.error('[telephony] voice flow event failed', error);
+        return true;
+      });
+      // only flows read the end of a sound; a key of any other call goes on as before
+      if (handled || source['Event-Name'] === 'PLAYBACK_STOP') return;
     }
     if (isDeniedAgentDirectOutbound(source) || isLoopbackHelperLeg(source)) return;
     // #1112 step 3: a call to a Phone number rings a user, never a queue. Its park is handled here; any other event

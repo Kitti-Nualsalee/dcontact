@@ -57,6 +57,8 @@ export interface Work {
   wrapup(
     outcome: { disposition?: Disposition; dispositionId?: string },
     note: string,
+    /** AM2.2: the queue's time limit passed */
+    timedOut?: boolean,
   ): Promise<boolean>;
   /** AM3: the results of this work's queue; null when the deployment has none */
   dispositionChoices(interactionId: string): Promise<DispositionChoices | null>;
@@ -286,7 +288,7 @@ export function useWork(props: {
       if (!api.current) return Promise.resolve(null);
       return api.current.dispositionChoices(interactionId);
     },
-    wrapup: async (outcome, note) => {
+    wrapup: async (outcome, note, timedOut) => {
       const interaction = snapshot?.interaction;
       if (!interaction || !api.current) return false;
       // one command id per call: a retry after a timeout is the same wrap-up, not a second one
@@ -300,6 +302,7 @@ export function useWork(props: {
           ...outcome,
           note,
           commandId,
+          timedOut,
         }),
       ).then(
         () => true,

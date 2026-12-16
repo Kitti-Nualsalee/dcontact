@@ -524,7 +524,7 @@ function HistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: P
           <p>{t(detail.recordedAtSource)}</p>
           {detail.legacy ? <p>{t('legacy')}</p> : null}
           <h3>{t('note')}</h3>
-          <p className="ah-note">{detail.note ?? t('noNote')}</p>
+          <p className="ah-note">{detail.note || t('noNote')}</p>
         </article>
       ) : null}
     </Root>

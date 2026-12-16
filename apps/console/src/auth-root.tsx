@@ -50,6 +50,7 @@ import { WfmSchedulesPage } from './wfm/wfm-schedules.js';
 import { WfmSetupPage } from './wfm/wfm-setup.js';
 import { WfmAdherencePage, WfmTimeOffPage } from '@d-contact/agent-pages/wfm';
 import { WfmRtaPage } from './wfm/wfm-rta.js';
+import { WfmIntradayPage } from './wfm/wfm-intraday.js';
 import { WfmForecastsPage } from './wfm/wfm-forecasts.js';
 import { createOutboundApi } from '@d-contact/agent-pages/outbound/model';
 import { OutboundPreviewPage } from '@d-contact/agent-pages/outbound';
@@ -688,6 +689,7 @@ export const WFM_APPS = [
   'wfm-time-off',
   'wfm-adherence',
   'wfm-rta',
+  'wfm-intraday',
   'wfm-forecasts',
   'wfm-setup',
 ] as const;
@@ -749,9 +751,11 @@ export function WfmSurface({
           ? WfmAdherencePage
           : app === 'wfm-rta'
             ? WfmRtaPage
-            : app === 'wfm-forecasts'
-              ? WfmForecastsPage
-              : WfmSetupPage;
+            : app === 'wfm-intraday'
+              ? WfmIntradayPage
+              : app === 'wfm-forecasts'
+                ? WfmForecastsPage
+                : WfmSetupPage;
   return (
     <ConsoleShell
       key={identityKey}

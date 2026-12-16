@@ -28,7 +28,9 @@ import {
   projectedVoice,
   selects,
   staffChannel,
-  wape,
+  channelAccuracy,
+  type AccuracySlot,
+  type ChannelAccuracy,
   type BulkSelection,
   type CoverageShift,
   type GroupIntervalNeed,
@@ -164,6 +166,17 @@ export interface ForecastAccuracy {
     wapePct: number | null;
   }[];
   byChannel: { channel: WfmChannel; actual: number; forecast: number; wapePct: number | null }[];
+}
+
+export type ForecastChannelAccuracy = ChannelAccuracy & { channel: WfmChannel };
+
+/** #1222 the report "forecast against actual" of one forecast */
+export interface ForecastAccuracyReport {
+  forecast: ForecastView;
+  timezone: string;
+  /** the last day compared; null while the forecast's first day has not passed */
+  passedEnd: string | null;
+  channels: ForecastChannelAccuracy[];
 }
 
 export interface ForecastDetail {
@@ -850,6 +863,21 @@ export class WfmForecasting {
     });
   }
 
+  /** #1222 the report "forecast against actual"; reads only wfm_interval_stats (ADR-008 item 6) */
+  accuracy(actor: WfmActor, forecastId: string): Promise<ForecastAccuracyReport> {
+    const id = uuid(forecastId, 'forecastId');
+    return this.run(actor.tenantId, async (tx) => {
+      const row = await this.forecast(tx, id);
+      const group = await this.group(tx, row.groupId);
+      const slots = await this.slots(tx, row);
+      return {
+        forecast: forecastView(row),
+        timezone: group.timezone,
+        ...(await this.accuracyOf(tx, row, group.timezone, slots)),
+      };
+    });
+  }
+
   /** The staffing rows only, with a total per local day (the "people needed" row of the schedule) */
   requirements(
     actor: WfmActor,
@@ -1317,54 +1345,74 @@ export class WfmForecasting {
     }));
   }
 
+  /** the forecast against what was measured on the days that have passed; never today, it is still running */
+  private async accuracyOf(
+    tx: Tx,
+    row: ForecastRow,
+    timezone: string,
+    slots: readonly Slot[],
+  ): Promise<{ passedEnd: string | null; channels: ForecastChannelAccuracy[] }> {
+    const today = localDateAt(timezone, this.now());
+    const startDate = fromDate(row.startDate);
+    const passedEnd = fromDate(row.endDate) < today ? fromDate(row.endDate) : addDays(today, -1);
+    if (passedEnd < startDate) return { passedEnd: null, channels: [] };
+    const stats = await tx.wfmIntervalStat.findMany({
+      where: {
+        groupId: row.groupId,
+        channel: { in: row.channels },
+        intervalStart: {
+          gte: wallClockToUtc(timezone, startDate, 0),
+          lt: wallClockToUtc(timezone, addDays(passedEnd, 1), 0),
+        },
+      },
+      select: {
+        channel: true,
+        intervalStart: true,
+        offered: true,
+        handled: true,
+        ahtSec: true,
+        acwSec: true,
+      },
+    });
+    const measured = new Map(
+      stats.map((stat) => [slotKey(stat.channel, stat.intervalStart), stat]),
+    );
+    const byChannel = new Map<WfmChannel, AccuracySlot[]>();
+    for (const slot of slots) {
+      if (slot.dateLocal > passedEnd) continue;
+      const stat = measured.get(slotKey(slot.channel, slot.intervalStart));
+      const list = byChannel.get(slot.channel) ?? [];
+      byChannel.set(slot.channel, list);
+      list.push({
+        dateLocal: slot.dateLocal,
+        minuteLocal: localMinutesAt(timezone, slot.intervalStart),
+        volume: slot.volume,
+        ahtSec: slot.ahtSec,
+        // handle time as the model reads it: talk + after-call work
+        ...(stat
+          ? {
+              actual: {
+                offered: stat.offered,
+                handled: stat.handled,
+                ahtSec: Math.min(AHT_LIMIT_SEC, stat.ahtSec + stat.acwSec),
+              },
+            }
+          : {}),
+      });
+    }
+    return {
+      passedEnd,
+      channels: [...byChannel].map(([channel, list]) => ({
+        channel,
+        ...channelAccuracy(startDate, list),
+      })),
+    };
+  }
+
   private async detail(tx: Tx, row: ForecastRow, timezone: string): Promise<ForecastDetail> {
     const slots = await this.slots(tx, row);
     const requirements = await this.requirementRows(tx, row.id);
-    // accuracy over the days that have passed: actual offered against the forecast volume
-    const today = localDateAt(timezone, this.now());
-    const passedEnd = fromDate(row.endDate) < today ? fromDate(row.endDate) : addDays(today, -1);
-    const byDay: ForecastAccuracy['byDay'] = [];
-    const byChannel: ForecastAccuracy['byChannel'] = [];
-    if (passedEnd >= fromDate(row.startDate)) {
-      const actual = await tx.wfmIntervalStat.findMany({
-        where: {
-          groupId: row.groupId,
-          channel: { in: row.channels },
-          intervalStart: {
-            gte: wallClockToUtc(timezone, fromDate(row.startDate), 0),
-            lt: wallClockToUtc(timezone, addDays(passedEnd, 1), 0),
-          },
-        },
-        select: { channel: true, intervalStart: true, offered: true },
-      });
-      const actualByKey = new Map(
-        actual.map((stat) => [slotKey(stat.channel, stat.intervalStart), stat.offered]),
-      );
-      const days = new Map<string, { actual: number; forecast: number }[]>();
-      const channels = new Map<WfmChannel, { actual: number; forecast: number }[]>();
-      for (const slot of slots) {
-        if (slot.dateLocal > passedEnd) continue;
-        const pair = {
-          actual: actualByKey.get(slotKey(slot.channel, slot.intervalStart)) ?? 0,
-          forecast: slot.volume,
-        };
-        const dayKey = `${slot.dateLocal}|${slot.channel}`;
-        if (!days.has(dayKey)) days.set(dayKey, []);
-        days.get(dayKey)!.push(pair);
-        if (!channels.has(slot.channel)) channels.set(slot.channel, []);
-        channels.get(slot.channel)!.push(pair);
-      }
-      const total = (pairs: { actual: number; forecast: number }[]) => ({
-        actual: pairs.reduce((sum, pair) => sum + pair.actual, 0),
-        forecast: Math.round(pairs.reduce((sum, pair) => sum + pair.forecast, 0) * 100) / 100,
-        wapePct: wape(pairs),
-      });
-      for (const [key, pairs] of [...days].sort(([a], [b]) => a.localeCompare(b))) {
-        const [dateLocal, channel] = key.split('|') as [string, WfmChannel];
-        byDay.push({ dateLocal, channel, ...total(pairs) });
-      }
-      for (const [channel, pairs] of channels) byChannel.push({ channel, ...total(pairs) });
-    }
+    const { channels } = await this.accuracyOf(tx, row, timezone, slots);
     return {
       forecast: forecastView(row),
       timezone,
@@ -1380,7 +1428,27 @@ export class WfmForecasting {
         modelAhtSec: slot.modelAhtSec,
       })),
       requirements,
-      accuracy: { byDay, byChannel },
+      accuracy: {
+        byDay: channels
+          .flatMap(({ channel, days }) =>
+            days.map(({ dateLocal, actual, forecast, wapePct }) => ({
+              dateLocal,
+              channel,
+              actual,
+              forecast,
+              wapePct,
+            })),
+          )
+          .sort((x, y) => x.dateLocal.localeCompare(y.dateLocal)),
+        byChannel: channels
+          .filter(({ total }) => total.measuredDays > 0)
+          .map(({ channel, total }) => ({
+            channel,
+            actual: total.actual,
+            forecast: total.forecast,
+            wapePct: total.wapePct,
+          })),
+      },
     };
   }
 
@@ -1691,14 +1759,16 @@ export class WfmForecasting {
    * only, bucketed by when it was queued; AHT = answered to ended (ACW is not measured separately yet). An
    * interval with no work writes no row: inside a day with work it reads as 0. Each group and each week of a
    * backfill is its own transaction, so a large first backfill makes progress instead of timing out whole.
+   * `rolled_up_at` becomes the start of the round: intervals that ended before it are measured.
    */
   async rollupTenant(tenantId: string): Promise<{ groups: number; rows: number }> {
     const now = this.now();
     const to = Math.floor(now.getTime() / INTERVAL_MS) * INTERVAL_MS;
     const groups = await this.run(
       tenantId,
-      (tx) => tx.$queryRaw<{ group_id: string; backfill: boolean }[]>`
-        SELECT gq.group_id, bool_or(gq.rolled_up_at IS NULL) AS backfill
+      (tx) => tx.$queryRaw<{ group_id: string; backfill: boolean; queue_ids: string[] }[]>`
+        SELECT gq.group_id, bool_or(gq.rolled_up_at IS NULL) AS backfill,
+          array_agg(gq.queue_id::text) AS queue_ids
         FROM wfm_planning_group_queues gq
         WHERE gq.tenant_id = ${tenantId}::uuid
         GROUP BY gq.group_id
@@ -1715,13 +1785,16 @@ export class WfmForecasting {
           60_000,
         );
       }
-      if (group.backfill)
-        await this.run(
-          tenantId,
-          (tx) => tx.$executeRaw`
-            UPDATE wfm_planning_group_queues SET rolled_up_at = clock_timestamp()
-            WHERE tenant_id = ${tenantId}::uuid AND group_id = ${group.group_id}::uuid AND rolled_up_at IS NULL`,
-        );
+      // every round, so a reader knows how far the numbers go (#1278); a queue that joined during this round
+      // stays null and is backfilled by the next one
+      await this.run(
+        tenantId,
+        (tx) => tx.$executeRaw`
+          UPDATE wfm_planning_group_queues SET rolled_up_at = ${now}
+          WHERE tenant_id = ${tenantId}::uuid AND group_id = ${group.group_id}::uuid
+            AND queue_id = ANY(${group.queue_ids}::uuid[])
+            AND (rolled_up_at IS NOT NULL OR ${group.backfill})`,
+      );
     }
     return { groups: groups.length, rows };
   }

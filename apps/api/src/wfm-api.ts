@@ -7,6 +7,7 @@
  * errors to a status. A refused publish answers 409 with the violations that block it.
  * #1202 `WfmRtaController` below adds W3 (planning groups, live board, exceptions) behind `WFM_RTA=on`.
  * #1222 `WfmForecastController` adds W4 (history, special days, profiles, forecasts) behind `WFM_FORECAST=on`.
+ * #1278 `WfmIntradayController` adds the intraday page (W5) behind `WFM_INTRADAY=on`.
  */
 import {
   BadRequestException,
@@ -37,6 +38,7 @@ import {
   type WfmActor,
   type WfmAdherence,
   type WfmForecasting,
+  type WfmIntraday,
   type WfmPlanningGroups,
   type WfmRta,
   type WfmScheduling,
@@ -51,6 +53,7 @@ export const WFM_ADHERENCE = Symbol('WFM_ADHERENCE');
 export const WFM_PLANNING_GROUPS = Symbol('WFM_PLANNING_GROUPS');
 export const WFM_RTA = Symbol('WFM_RTA');
 export const WFM_FORECASTING = Symbol('WFM_FORECASTING');
+export const WFM_INTRADAY = Symbol('WFM_INTRADAY');
 
 const logger = new Logger('WfmScheduling');
 
@@ -810,6 +813,17 @@ export class WfmForecastController {
     return this.run(request, (actor) => this.forecasting.scheduleStaffing(actor, scheduleId));
   }
 
+  /** the report "forecast against actual" over the days that have passed */
+  @Get('forecasts/:forecastId/accuracy')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async accuracy(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('forecastId') forecastId: string,
+  ) {
+    return this.run(request, (actor) => this.forecasting.accuracy(actor, forecastId));
+  }
+
   @Get('forecasts/:forecastId/requirements')
   @GatewayRoles('admin', WFM_PLANNER_ROLE)
   @Header('Cache-Control', 'no-store')
@@ -873,6 +887,41 @@ export class WfmForecastController {
     @Body() body: unknown,
   ) {
     return this.run(request, (actor) => this.forecasting.setStatus(actor, forecastId, body));
+  }
+
+  private async run<T>(
+    request: AuthenticatedGatewayRequest,
+    work: (actor: WfmActor) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await work(actorOf(request));
+    } catch (error) {
+      throw wfmHttpError(error, request.correlationId);
+    }
+  }
+}
+
+/**
+ * #1278 — WFM W5 slice one (`WFM_INTRADAY=on`): today of a planning group against its forecast, read only. For the
+ * Supervisor of someone in the group (checked in the database), an Admin or a planner.
+ */
+@Controller('api/v1/wfm')
+export class WfmIntradayController {
+  constructor(@Inject(WFM_INTRADAY) private readonly intraday: WfmIntraday) {}
+
+  /** the planning groups the caller may open */
+  @Get('intraday/groups')
+  @GatewayRoles('supervisor', 'admin', WFM_PLANNER_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async groups(@Req() request: AuthenticatedGatewayRequest) {
+    return this.run(request, async (actor) => ({ items: await this.intraday.groups(actor) }));
+  }
+
+  @Get('intraday')
+  @GatewayRoles('supervisor', 'admin', WFM_PLANNER_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async today(@Req() request: AuthenticatedGatewayRequest, @Query('groupId') groupId?: string) {
+    return this.run(request, (actor) => this.intraday.today(actor, { groupId }));
   }
 
   private async run<T>(

@@ -3,6 +3,8 @@
  * Workspace: the token of the `dphone-mobile` client carries the Agent role, and every call that changes work names
  * the lease in `x-work-session-lease-id`. Responses are checked before use; anything else is an error.
  */
+import { parseFlowData, type FlowDataItem } from '../../../packages/device-protocol/src/call-work';
+
 export type AgentState = 'OFFLINE' | 'AVAILABLE' | 'RESERVED' | 'BUSY' | 'ACW' | 'BREAK';
 export type InteractionState = 'ASSIGNED' | 'ACTIVE' | 'WRAPUP';
 /**
@@ -19,11 +21,15 @@ export interface AgentSnapshot {
     id: string;
     state: InteractionState;
     caller: string | null;
+    /** which offer of the call this is (its expiry); null once answered */
+    offer: string | null;
     wrapupPolicy: WrapupPolicy;
     /** the system calls the customer: a callback or a campaign record */
     outbound: boolean;
     callback: boolean;
     queue: string | null;
+    /** #1248 what the voice flow gathered before the call reached the Agent */
+    flowData: FlowDataItem[];
   } | null;
   /** what this deployment has switched on for the Work tab (`capabilities` of the snapshot) */
   features: { callbacks: boolean; preview: boolean };
@@ -51,11 +57,21 @@ export interface DispositionChoices {
   required: boolean;
   defaultDispositionId: string | null;
   dispositions: DispositionChoice[];
+  /** AM2.2: the note the queue starts its Agents with */
+  noteTemplate?: string;
+  /** AM2.2: when the queue's time limit closes this call, on this phone's clock */
+  closesAt?: number;
 }
 
 export function parseDispositionChoices(value: unknown): DispositionChoices {
   const body = value as
-    { required?: unknown; defaultDispositionId?: unknown; dispositions?: unknown } | undefined;
+    | {
+        required?: unknown;
+        defaultDispositionId?: unknown;
+        dispositions?: unknown;
+        afterWork?: { noteTemplate?: unknown; closesInSec?: unknown };
+      }
+    | undefined;
   if (!body || typeof body.required !== 'boolean' || !Array.isArray(body.dispositions))
     throw new AgentApiError(502, 'MALFORMED_DISPOSITIONS');
   const dispositions = body.dispositions.map((item: unknown): DispositionChoice => {
@@ -83,6 +99,12 @@ export function parseDispositionChoices(value: unknown): DispositionChoices {
     required: body.required,
     defaultDispositionId: dispositions.some((item) => item.id === wanted) ? wanted : null,
     dispositions,
+    ...(typeof body.afterWork?.noteTemplate === 'string' && body.afterWork.noteTemplate
+      ? { noteTemplate: body.afterWork.noteTemplate }
+      : {}),
+    ...(typeof body.afterWork?.closesInSec === 'number'
+      ? { closesAt: Date.now() + body.afterWork.closesInSec * 1000 }
+      : {}),
   };
 }
 export const NOTE_MAX = 2000;
@@ -110,10 +132,12 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
       id?: unknown;
       state?: unknown;
       caller?: unknown;
+      offerExpiresAt?: unknown;
       voiceWrapupPolicy?: unknown;
       direction?: unknown;
       callback?: unknown;
       queue?: { name?: unknown } | null;
+      flowData?: unknown;
     } | null;
   };
   const state = body.agent?.state;
@@ -125,6 +149,10 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
           id: raw.id,
           state: raw.state as InteractionState,
           caller: typeof raw.caller === 'string' ? raw.caller.slice(0, 64) : null,
+          offer:
+            raw.state === 'ASSIGNED' && typeof raw.offerExpiresAt === 'string'
+              ? raw.offerExpiresAt
+              : null,
           // the server's default is LEGACY too: anything else is not a note wrap-up
           wrapupPolicy: (raw.voiceWrapupPolicy === 'VOICE_NOTE_V1'
             ? 'VOICE_NOTE_V1'
@@ -132,6 +160,7 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
           outbound: raw.direction === 'OUTBOUND',
           callback: raw.callback === true,
           queue: typeof raw.queue?.name === 'string' ? raw.queue.name.slice(0, 120) : null,
+          flowData: parseFlowData(raw.flowData),
         }
       : null;
   return {
@@ -229,6 +258,8 @@ export function createAgentApi(options: AgentApiOptions) {
       dispositionId?: string;
       note: string;
       commandId: string;
+      /** AM2.2: the time limit passed; what the Agent had is saved, also without a note (wrapup-v1 only) */
+      timedOut?: boolean;
     }): Promise<void> {
       if (input.disposition && input.dispositionId)
         throw new AgentApiError(400, 'VALIDATION_FAILED');
@@ -245,7 +276,7 @@ export function createAgentApi(options: AgentApiOptions) {
         return;
       }
       const note = wrapupNote(input.note);
-      if (!note) throw new AgentApiError(400, 'VALIDATION_FAILED');
+      if (!note && !input.timedOut) throw new AgentApiError(400, 'VALIDATION_FAILED');
       await call(
         `${path}/wrapup-v1`,
         json('POST', undefined, {
@@ -254,8 +285,9 @@ export function createAgentApi(options: AgentApiOptions) {
             : input.disposition
               ? { disposition: input.disposition }
               : {}),
-          note,
+          note: note ?? '',
           commandId: input.commandId,
+          ...(input.timedOut ? { timedOut: true } : {}),
         }),
       );
     },

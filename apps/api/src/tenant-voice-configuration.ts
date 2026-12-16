@@ -17,6 +17,9 @@ import {
 } from './tenant-voice-catalog.js';
 import { configurationRead, configurationResource } from './tenant-voice-configuration-read.js';
 import { managedRuntimeReady } from './tenant-voice-runtime-readiness.js';
+import { parseDistribution, writePolicy } from './voice-queue-distribution.js';
+import { parseQueueTranscription, resolveQmTranscription } from './voice-queue-transcription.js';
+import { holdActiveSchedule, parseQueueHours, writeQueueHours } from './voice-queue-hours.js';
 
 type Tx = Prisma.TransactionClient;
 export type ConfigurationKind = 'queue' | 'requirements' | 'agent-skills' | 'binding';
@@ -33,7 +36,15 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     'reasonCode',
     'reason',
     ...(kind === 'queue'
-      ? ['name', 'isActive', 'recordingEnabled']
+      ? [
+          'name',
+          'isActive',
+          'recordingEnabled',
+          'recordingPauseEnabled',
+          'transcription',
+          'distribution',
+          'hours',
+        ]
       : kind === 'binding'
         ? ['queueId', 'isActive']
         : ['items']),
@@ -63,13 +74,35 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     voiceFail('VALIDATION_FAILED', 400, { field: 'isActive' });
   if (body.recordingEnabled !== undefined && typeof body.recordingEnabled !== 'boolean')
     voiceFail('VALIDATION_FAILED', 400, { field: 'recordingEnabled' });
+  if (body.recordingPauseEnabled !== undefined && typeof body.recordingPauseEnabled !== 'boolean')
+    voiceFail('VALIDATION_FAILED', 400, { field: 'recordingPauseEnabled' });
   if (
     kind === 'queue' &&
     name === undefined &&
     body.isActive === undefined &&
-    body.recordingEnabled === undefined
+    body.recordingEnabled === undefined &&
+    body.recordingPauseEnabled === undefined &&
+    body.transcription === undefined &&
+    body.distribution === undefined &&
+    body.hours === undefined
   )
     voiceFail('VALIDATION_FAILED', 400);
+  const distribution =
+    body.distribution === undefined
+      ? undefined
+      : parseDistribution(body.distribution, (field) =>
+          voiceFail('VALIDATION_FAILED', 400, { field }),
+        );
+  const transcription =
+    body.transcription === undefined
+      ? undefined
+      : parseQueueTranscription(body.transcription, (field) =>
+          voiceFail('VALIDATION_FAILED', 400, { field }),
+        );
+  const hours =
+    body.hours === undefined
+      ? undefined
+      : parseQueueHours(body.hours, (field) => voiceFail('VALIDATION_FAILED', 400, { field }));
   if (kind === 'binding' && typeof body.isActive !== 'boolean')
     voiceFail('VALIDATION_FAILED', 400, { field: 'isActive' });
   const items: SkillItem[] = [];
@@ -103,6 +136,13 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     name,
     isActive: body.isActive as boolean | undefined,
     recordingEnabled: body.recordingEnabled as boolean | undefined,
+    // absent, not undefined: the digest of commands sent before this field existed stays the same
+    ...(distribution ? { distribution } : {}),
+    ...(hours ? { hours } : {}),
+    ...(body.recordingPauseEnabled !== undefined
+      ? { recordingPauseEnabled: body.recordingPauseEnabled as boolean }
+      : {}),
+    ...(transcription ? { transcription } : {}),
     queueId: kind === 'binding' ? voiceUuid(body.queueId, 'queueId') : undefined,
     items,
   };
@@ -203,6 +243,10 @@ export async function mutateConfiguration(
         { id: string }[]
       >`SELECT id FROM teams WHERE tenant_id=${identity.tenantId}::uuid ORDER BY id`;
       referenceTeams.push(...closureTeamRefs.map((row) => row.id));
+      // before the closure, which locks the tenant: saving a schedule holds it and then refers to the tenant
+      const scheduleHeld =
+        !command.hours?.businessHoursId ||
+        (await holdActiveSchedule(tx, identity.tenantId, command.hours.businessHoursId));
       await lockTeamReferences(tx, identity.tenantId, referenceTeams);
       const fence = await tx.$queryRaw<
         { ok: boolean }[]
@@ -280,6 +324,38 @@ export async function mutateConfiguration(
         });
         if (!required) voiceFail('VALIDATION_FAILED', 400, { field: 'requiredSkills' });
       }
+      if (command.distribution) {
+        const { overflowQueueId } = command.distribution;
+        if (overflowQueueId === id)
+          voiceFail('VALIDATION_FAILED', 400, { field: 'overflowQueueId' });
+        // refuses a queue of another tenant and a legacy one
+        if (overflowQueueId)
+          await configurationResource(tx, identity, 'queue', overflowQueueId, true);
+      }
+      if (command.hours) {
+        const { closedQueueId } = command.hours;
+        if (closedQueueId === id) voiceFail('VALIDATION_FAILED', 400, { field: 'closedQueueId' });
+        if (closedQueueId) await configurationResource(tx, identity, 'queue', closedQueueId, true);
+        // a schedule of another tenant, one that was deleted, or a draft
+        if (!scheduleHeld) voiceFail('VALIDATION_FAILED', 400, { field: 'businessHoursId' });
+      }
+      if (kind === 'queue' && (command.recordingEnabled !== undefined || command.transcription)) {
+        const before = await tx.queue.findFirstOrThrow({
+          where: { tenantId: identity.tenantId, id },
+          select: { recordingEnabled: true, transcriptionMode: true },
+        });
+        const recorded = command.recordingEnabled ?? before.recordingEnabled;
+        const mode = command.transcription?.mode ?? before.transcriptionMode;
+        // a transcript is made from the recording
+        if (mode !== 'OFF' && !recorded)
+          voiceFail('VALIDATION_FAILED', 400, { field: 'transcription' });
+        if (
+          command.transcription?.mode === 'AUTOMATIC' &&
+          before.transcriptionMode !== 'AUTOMATIC' &&
+          !resolveQmTranscription(process.env)
+        )
+          voiceFail('CAPABILITY_NOT_READY', 503);
+      }
       if (kind === 'requirements' && current.isActive && !command.items.length)
         voiceFail('VALIDATION_FAILED', 400, { field: 'requiredSkills' });
       if (kind === 'requirements' || kind === 'agent-skills') {
@@ -332,9 +408,31 @@ export async function mutateConfiguration(
             ...(kind === 'queue' && command.recordingEnabled !== undefined
               ? { recordingEnabled: command.recordingEnabled }
               : {}),
+            ...(command.recordingPauseEnabled !== undefined
+              ? { recordingPauseResumeEnabled: command.recordingPauseEnabled }
+              : {}),
+            ...(command.transcription
+              ? {
+                  transcriptionMode: command.transcription.mode,
+                  transcriptionLanguage: command.transcription.language,
+                }
+              : {}),
+            ...(command.distribution
+              ? {
+                  routingStrategy: command.distribution.routingStrategy,
+                  priority: command.distribution.priority,
+                  slaThresholdSec: command.distribution.slaThresholdSec,
+                  slaTargetPct: command.distribution.slaTargetPct,
+                }
+              : {}),
             configRevision: { increment: 1 },
           },
         });
+      if (command.distribution)
+        await writePolicy(tx, identity.tenantId, id, command.distribution, (field) =>
+          voiceFail('VALIDATION_FAILED', 400, { field }),
+        );
+      if (command.hours) await writeQueueHours(tx, identity.tenantId, id, command.hours);
       if (kind === 'agent-skills')
         await tx.user.update({ where: { id }, data: { configRevision: { increment: 1 } } });
       if (kind === 'binding')
@@ -346,6 +444,10 @@ export async function mutateConfiguration(
               ...(command.name !== undefined ? ['name'] : []),
               ...(command.isActive !== undefined ? ['isActive'] : []),
               ...(command.recordingEnabled !== undefined ? ['recordingEnabled'] : []),
+              ...(command.recordingPauseEnabled !== undefined ? ['recordingPauseEnabled'] : []),
+              ...(command.transcription ? ['transcription'] : []),
+              ...(command.distribution ? ['distribution'] : []),
+              ...(command.hours ? ['hours'] : []),
             ]
           : kind === 'binding'
             ? ['queueId', 'isActive']
