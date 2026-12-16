@@ -91,7 +91,7 @@ if [[ "$*" == *'run --rm -T --no-deps'* ]]; then
     fi
   done
   cat > "$STUB_SQL"
-  if [[ "$STUB_INTERRUPT" == ledger ]]; then touch "$STUB_READY"; sleep 30; fi
+  if [[ "$STUB_INTERRUPT" == ledger ]]; then : > "$STUB_READY"; exec sleep 30; fi
   [[ "$STUB_FAILURE" == false ]] || { echo 'PRIVATE_DB_ERROR' >&2; exit 1; }
   printf '%s\\n' "$STUB_LEDGER"
 elif [[ "$*" == *'--entrypoint /usr/bin/timeout'* ]]; then
@@ -101,7 +101,7 @@ elif [[ "$*" == *'--entrypoint /usr/bin/timeout'* ]]; then
     fi
   done
   printf '%s' "\${@: -1}" > "$STUB_CODE"
-  if [[ "$STUB_INTERRUPT" == capability ]]; then touch "$STUB_READY"; sleep 30; fi
+  if [[ "$STUB_INTERRUPT" == capability ]]; then : > "$STUB_READY"; exec sleep 30; fi
   [[ "$STUB_CAPABILITY_FAILURE" == false ]] || { echo 'PRIVATE_IMAGE_ERROR' >&2; exit 1; }
   printf '%s\\n' "$STUB_CAPABILITY"
 elif [[ "$*" == 'inspect dcontact-uat-'* ]]; then
@@ -1007,6 +1007,8 @@ test('an archive that cannot be written must keep the snapshots and reject the n
   chmodSync(deployments, 0o700);
 });
 
+// The docker stub reports ready with a builtin and then becomes `sleep`: bash drops a SIGINT that arrives while a
+// child such as `touch` is finishing normally, and the stub would sleep on past the deadline.
 for (const interruptPhase of ['ledger', 'capability']) {
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     test(`${signal} during ${interruptPhase} cleans up only the probe and does not up`, async (context) => {
