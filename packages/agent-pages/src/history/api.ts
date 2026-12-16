@@ -5,10 +5,11 @@ import {
   type HistoryFilter,
   type SummaryPeriod,
 } from './model.js';
+import type { TransferMarks } from './transfer-marks.js';
 import { isWorkTranscript, type WorkTranscript } from './transcript.js';
 
 export type RecordedAtSource = 'SERVER_COMMIT' | 'LEGACY_EVENT' | 'LEGACY_FALLBACK';
-export interface HistoryItem {
+export interface HistoryItem extends TransferMarks {
   interactionId: string;
   channel: HistoryChannel;
   startedAt: string;
@@ -20,7 +21,7 @@ export interface HistoryItem {
   recordedAtSource: RecordedAtSource;
   legacy: boolean;
 }
-export interface HistoryDetail {
+export interface HistoryDetail extends TransferMarks {
   interactionId: string;
   disposition: string | null;
   /** AM3 the tenant disposition recorded with the result (name as saved); absent on older servers */

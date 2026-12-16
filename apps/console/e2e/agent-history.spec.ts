@@ -552,3 +552,35 @@ test('#1054 a LINE chat can be filtered and opens with the customer name and a s
   await expect(page.getByText(th('history:chat.closedBy.IDLE'), { exact: true })).toBeVisible();
   await expect(page.getByText(NOTE, { exact: true })).toBeVisible();
 });
+
+test('#1267 the detail of transferred work says so when it is opened from a link', async ({
+  page,
+}) => {
+  const interactionId = '7a33ac96-d87d-4ca4-ab75-f27e40e94c09';
+  await page.route('**/api/v1/me/navigation**', (route) => route.fulfill({ status: 404 }));
+  await page.route('**/api/v1/workspace/agent/history**', (route) =>
+    route.fulfill({
+      json: isSummary(route.request().url()) ? emptySummary : { items: [], nextCursor: null },
+    }),
+  );
+  await page.route('**/wrapup-result', (route) =>
+    route.fulfill({
+      json: {
+        interactionId,
+        policyVersion: 1,
+        state: 'COMPLETED',
+        disposition: 'CUSTOMER_ASSISTED',
+        note: 'done',
+        recordedAt: '2026-11-20T07:02:00.000Z',
+        recordedAtSource: 'SERVER_COMMIT',
+        legacy: false,
+        transferredFrom: { kind: 'QUEUE', agentName: 'Somchai', queueName: 'Support' },
+        transferredTo: null,
+      },
+    }),
+  );
+  await page.goto(`/?view=agent-history&interaction=${interactionId}`);
+  await expect(
+    page.getByText(th('history:transfer.from.AGENT', { agent: 'Somchai', queue: 'Support' })),
+  ).toBeVisible();
+});

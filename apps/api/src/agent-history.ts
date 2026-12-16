@@ -15,6 +15,7 @@ import {
   type WorkChannel,
   dispositionSnapshot,
 } from './agent-work-metrics.js';
+import { readTransferMarks } from './transfer-marks.js';
 import { readWorkTranscript } from './work-transcript.js';
 
 type Cursor = {
@@ -118,7 +119,13 @@ export async function readAgentHistory(
       SELECT * FROM work ${whereSql(conditions)}
       ORDER BY recorded_at DESC, interaction_id DESC LIMIT ${limit + 1}
     `);
-    const items = rows.slice(0, limit).map((row) => ({
+    const page = rows.slice(0, limit);
+    const marks = await readTransferMarks(
+      transaction,
+      actor.tenantId,
+      page.map((row) => row.interaction_id),
+    );
+    const items = page.map((row) => ({
       interactionId: row.interaction_id,
       channel: row.channel,
       startedAt: row.started_at.toISOString(),
@@ -128,6 +135,7 @@ export async function readAgentHistory(
       recordedAt: row.recorded_at.toISOString(),
       recordedAtSource: row.recorded_at_source,
       legacy: row.legacy,
+      ...marks(row.interaction_id),
     }));
     const last = items.at(-1);
     const nextCursor =

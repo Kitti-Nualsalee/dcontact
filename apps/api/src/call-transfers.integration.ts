@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import test, { after } from 'node:test';
 import { Module } from '@nestjs/common';
 import { APP_GUARD, NestFactory } from '@nestjs/core';
-import { PrismaClient } from '@d-contact/db';
+import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import { configuredAgentSipCredentialService } from './agent-sip-credentials.js';
 import {
   ManagedVoiceRuntime,
@@ -22,6 +22,11 @@ import {
 import { AGENT_SIP_CREDENTIALS } from './agent-sip-credentials.js';
 import { CALL_TRANSFERS_DATABASE, CallTransfersController } from './call-transfers-api.js';
 import { SupervisorLiveController, SupervisorLiveEventStream } from './supervisor-live-api.js';
+import { readAgentHistory } from './agent-history.js';
+import { readAgentWrapup } from './agent-wrapup-v1.js';
+import { readTeamHistory, readTeamHistoryItem, readTeamHistorySummary } from './team-history.js';
+import { readTransferMarks } from './transfer-marks.js';
+import { eraseExpiredTransferNotes } from './transfer-notes.js';
 import { VoiceDeviceStore } from './voice-device-store.js';
 import { WorkSessionLeases } from './work-session.js';
 import {
@@ -152,6 +157,19 @@ async function fixture(t: { after(work: () => Promise<unknown>): void }) {
     });
     await flush();
   };
+  /** the Agent who was offered the call last puts the phone down */
+  const hangUp = async () => {
+    const offer = commands.filter((command) => command.type === 'offer.create').at(-1)!;
+    await runtime.handle({
+      ...event,
+      type: 'call.hangup',
+      agentId: offer.agentId,
+      offerId: offer.offerId!,
+      blegUuid: offer.blegUuid,
+      hangupInitiator: 'agent',
+    });
+    await flush();
+  };
   /** what happens to the phone of the second Agent of a consult */
   const colleague = async (type: 'call.answered' | 'call.hangup') => {
     const ring = commands.filter((command) => command.type === 'consult.create').at(-1)!;
@@ -241,6 +259,7 @@ async function fixture(t: { after(work: () => Promise<unknown>): void }) {
     line,
     flush,
     answer,
+    hangUp,
     colleague,
     as,
     first: as(service.agentIds[0]!),
@@ -640,4 +659,210 @@ test('an Agent asked by a colleague has work in hand for everything that would t
   await f.second.act(transferId, 'leave');
   await f.flush();
   await assert.rejects(command('hangup'), code('INTERACTION_NOT_FOUND'));
+});
+
+/** the answer an Agent gives at the end of a piece of work, as if it was given then */
+async function wrapUp(tenantId: string, interactionId: string, agentId: string) {
+  await owner.$transaction([
+    owner.$executeRaw`SET LOCAL session_replication_role = replica`,
+    owner.$executeRaw`UPDATE interactions SET state='COMPLETED',ended_at=now() AT TIME ZONE 'UTC',
+      wrap_up_code='CUSTOMER_ASSISTED' WHERE tenant_id=${tenantId}::uuid AND id=${interactionId}::uuid`,
+    owner.$executeRaw`INSERT INTO interaction_wrapup_results(interaction_id,tenant_id,owner_agent_id,disposition,note,recorded_at,command_id)
+      VALUES(${interactionId}::uuid,${tenantId}::uuid,${agentId}::uuid,'CUSTOMER_ASSISTED','done',clock_timestamp(),${randomUUID()}::uuid)`,
+  ]);
+}
+
+test('T7 each team sees its part of a transferred call, and the call counts as one contact', async (t) => {
+  const f = await fixture(t);
+  const { tenantId } = f;
+  const [first, second] = [f.service.agentIds[0]!, f.billing.agentIds[0]!];
+  await f.first.transfer({ note: 'charged twice' });
+  await f.flush();
+  await f.answer();
+  const taken = (await f.second.snapshot()).interaction.id as string;
+  await wrapUp(tenantId, f.interactionId, first);
+  await wrapUp(tenantId, taken, second);
+  const person = async (role: 'ADMIN' | 'SUPERVISOR', teamId: string | null) => {
+    const userId = randomUUID();
+    await owner.user.create({
+      data: {
+        id: userId,
+        tenantId,
+        teamId,
+        role,
+        displayName: role,
+        email: `${userId}@test.invalid`,
+        passwordHash: 'unused',
+      },
+    });
+    return { tenantId, userId };
+  };
+  const teamOf = async (id: string) =>
+    (await owner.user.findUniqueOrThrow({ where: { id } })).teamId!;
+  const admin = await person('ADMIN', null);
+  const service = await person('SUPERVISOR', await teamOf(first));
+  const out = { kind: 'QUEUE', agentName: null, queueName: 'Billing' };
+  const from = { kind: 'QUEUE', agentName: 'Service agent 1', queueName: 'Service' };
+
+  const all = await readTeamHistory(application, admin, {});
+  assert.deepEqual(
+    all.items.map((item) => [item.interactionId, item.transferredFrom, item.transferredTo]),
+    [
+      [taken, from, null],
+      [f.interactionId, null, out],
+    ],
+  );
+  const summary = await readTeamHistorySummary(application, admin, {});
+  assert.deepEqual([summary.completed, summary.contacts], [2, 1]);
+
+  const own = await readTeamHistory(application, service, {});
+  assert.deepEqual(
+    own.items.map((item) => item.interactionId),
+    [f.interactionId],
+  );
+  const ownSummary = await readTeamHistorySummary(application, service, {});
+  assert.deepEqual([ownSummary.completed, ownSummary.contacts], [1, 1]);
+  const billing = await person('SUPERVISOR', await teamOf(second));
+  const voice = await readTeamHistorySummary(application, billing, { channel: 'VOICE' });
+  assert.deepEqual([voice.completed, voice.contacts], [1, 1]);
+  const chat = await readTeamHistorySummary(application, billing, { channel: 'WEBCHAT' });
+  assert.deepEqual([chat.completed, chat.contacts], [0, 0]);
+  const detail = await readTeamHistoryItem(application, service, f.interactionId);
+  assert.deepEqual([detail.transferredFrom, detail.transferredTo], [null, out]);
+  assert.equal(JSON.stringify([all, own, detail]).includes('charged'), false);
+
+  const mine = await readAgentHistory(application, { tenantId, userId: second }, {});
+  assert.deepEqual([mine.items[0]!.transferredFrom, mine.items[0]!.transferredTo], [from, null]);
+  const result = await readAgentWrapup(application, { tenantId, userId: second }, taken);
+  assert.deepEqual({ ...result, transferredFrom: from, transferredTo: null }, result);
+
+  // the note is erased after its time and the transfer stays
+  const note = async () =>
+    (await owner.voiceTransfer.findFirstOrThrow({ where: { tenantId } })).note;
+  await eraseExpiredTransferNotes(application, tenantId);
+  assert.equal(await note(), 'charged twice');
+  await owner.$transaction([
+    owner.$executeRaw`SET LOCAL session_replication_role = replica`,
+    owner.$executeRaw`UPDATE voice_transfers SET ended_at=ended_at-interval '181 days' WHERE tenant_id=${tenantId}::uuid`,
+  ]);
+  await eraseExpiredTransferNotes(application, (await fixture(t)).tenantId);
+  assert.equal(await note(), 'charged twice', 'another tenant');
+  assert.equal(await eraseExpiredTransferNotes(application, tenantId), 1);
+  assert.equal(await note(), null);
+  assert.deepEqual((await readTeamHistory(application, admin, {})).items[0]!.transferredFrom, from);
+});
+
+test('T7 a Supervisor sees the customers a transfer keeps waiting', async (t) => {
+  const f = await fixture(t);
+  const live = new SupervisorLiveController(application, new SupervisorLiveEventStream());
+  const teamOf = async (id: string) =>
+    (await owner.user.findUniqueOrThrow({ where: { id } })).teamId!;
+  const held = async (agentId?: string) => {
+    const userId = randomUUID();
+    if (agentId)
+      await owner.user.create({
+        data: {
+          id: userId,
+          tenantId: f.tenantId,
+          teamId: await teamOf(agentId),
+          role: 'SUPERVISOR',
+          displayName: 'Supervisor',
+          email: `${userId}@test.invalid`,
+          passwordHash: 'unused',
+        },
+      });
+    const snapshot = await live.snapshot({
+      gatewayIdentity: {
+        tenantId: f.tenantId,
+        userId,
+        roles: [agentId ? 'supervisor' : 'admin'],
+      },
+    } as never);
+    assert.equal(snapshot.heldTotal ?? 0, (snapshot.held ?? []).length);
+    return (snapshot.held ?? []).map(({ id, heldSeconds, ...row }) => {
+      assert.ok(id && heldSeconds >= 0 && heldSeconds < 60);
+      return row;
+    });
+  };
+  assert.deepEqual(await held(), []);
+  const transferId = randomUUID();
+  const target = f.billing.agentIds[0]!;
+  await f.first.transfer({ transferId, targetQueueId: undefined, targetAgentId: target });
+  assert.deepEqual(await held(), [], 'the Agent still has the customer');
+  await f.flush();
+  const consulting = {
+    stage: 'RINGING',
+    agentName: 'Service agent 1',
+    colleagueName: 'Billing agent 1',
+    queueName: 'Service',
+  };
+  assert.deepEqual(await held(), [consulting]);
+  assert.deepEqual(await held(f.service.agentIds[0]), [consulting]);
+  assert.deepEqual(await held(target), [consulting], 'the team of the colleague');
+  assert.deepEqual(await held(f.claims.agentIds[0]), []);
+  await f.colleague('call.answered');
+  assert.deepEqual(await held(), [{ ...consulting, stage: 'TALKING' }]);
+  await f.first.act(transferId, 'return');
+  assert.deepEqual(await held(), [{ ...consulting, stage: 'RETURNING' }]);
+  await f.flush();
+  assert.deepEqual(await held(), [], 'back with the first Agent');
+
+  await f.first.transfer();
+  await f.flush();
+  const waiting = {
+    stage: 'QUEUE',
+    agentName: 'Service agent 1',
+    colleagueName: null,
+    queueName: 'Billing',
+  };
+  assert.deepEqual(await held(target), [waiting]);
+  await f.answer();
+  assert.deepEqual(await held(), []);
+});
+
+test('T7 a customer whose Agent is cut off before the transfer waits again, which is not a transfer', async (t) => {
+  const f = await fixture(t);
+  const live = new SupervisorLiveController(application, new SupervisorLiveEventStream());
+  const teamOf = async (id: string) =>
+    (await owner.user.findUniqueOrThrow({ where: { id } })).teamId!;
+  const held = async (agentId: string) => {
+    const userId = randomUUID();
+    await owner.user.create({
+      data: {
+        id: userId,
+        tenantId: f.tenantId,
+        teamId: await teamOf(agentId),
+        role: 'SUPERVISOR',
+        displayName: 'Supervisor',
+        email: `${userId}@test.invalid`,
+        passwordHash: 'unused',
+      },
+    });
+    const snapshot = await live.snapshot({
+      gatewayIdentity: { tenantId: f.tenantId, userId, roles: ['supervisor'] },
+    } as never);
+    return (snapshot.held ?? []).map((row) => [row.stage, row.agentName, row.queueName]);
+  };
+  const [first, target] = [f.service.agentIds[0]!, f.billing.agentIds[0]!];
+  await f.first.transfer({ targetQueueId: undefined, targetAgentId: target });
+  await f.flush();
+  await f.hangUp();
+  await f.flush();
+  assert.deepEqual(await held(first), [['REQUEUED', 'Service agent 1', 'Service']]);
+  assert.deepEqual(await held(target), [], 'the colleague has nothing to do with it any more');
+  const next = await owner.interaction.findFirstOrThrow({
+    where: { tenantId: f.tenantId, transferredFromInteractionId: f.interactionId },
+  });
+  const marks = await withTenantDatabaseTransaction(application, f.tenantId, (transaction) =>
+    readTransferMarks(transaction, f.tenantId, [f.interactionId, next.id]),
+  );
+  assert.deepEqual(marks(f.interactionId), {
+    transferredFrom: null,
+    transferredTo: { kind: 'REQUEUED', agentName: null, queueName: 'Service' },
+  });
+  assert.deepEqual(marks(next.id).transferredFrom, {
+    kind: 'REQUEUED',
+    agentName: 'Service agent 1',
+    queueName: 'Service',
+  });
 });
