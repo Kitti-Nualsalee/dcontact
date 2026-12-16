@@ -154,7 +154,9 @@ test('#1267 the bridge with the next Agent of the same call starts another recor
 });
 
 /** the recording tasks of one call with a scripted FreeSWITCH */
-function closing(options: { open?: boolean; ended?: () => Promise<void> } = {}) {
+function closing(
+  options: { open?: boolean; ended?: () => Promise<void>; archived?: () => Promise<void> } = {},
+) {
   const steps: string[] = [];
   const recordingTasks = new RecordingTaskQueue();
   const close = (budgetMs?: number) =>
@@ -176,6 +178,7 @@ function closing(options: { open?: boolean; ended?: () => Promise<void> } = {}) 
             return { id: 'recording-1', storageKey: 'key', telephonyPath: '/recordings/1.wav' };
           },
           archiveEndedRecording: async (_, recording) => {
+            await options.archived?.();
             steps.push(`archive ${recording.id}`);
           },
         },
@@ -229,4 +232,37 @@ test('#1267 the transfer waits while the file may be open, the row is not ended 
   const slow = closing({ ended: () => new Promise((done) => setTimeout(done, 100)) });
   await assert.rejects(slow.close(20), /RECORDING_CLOSE_TIMEOUT/);
   await slow.recordingTasks.drain(1_000);
+});
+
+test('#1267 the recording of the next Agent starts while the first file is still being stored', async () => {
+  let stored!: () => void;
+  const { steps, recordingTasks, close } = closing({
+    archived: () => new Promise((done) => (stored = done)),
+  });
+  await close();
+  await recordingTasks.run(
+    `${caller}:media`,
+    async () => {
+      steps.push('start of the next');
+    },
+    () => {},
+  );
+  assert.equal(steps.at(-1), 'start of the next');
+  stored();
+  assert.equal(await recordingTasks.drain(1_000), true);
+  assert.equal(steps.at(-1), 'archive recording-1');
+});
+
+test('#1267 a close nobody waits for does not touch the recording when its turn comes', async () => {
+  const { steps, recordingTasks, close } = closing();
+  let release!: () => void;
+  void recordingTasks.run(
+    `${caller}:media`,
+    () => new Promise<void>((done) => (release = done)),
+    () => {},
+  );
+  await assert.rejects(close(20), /RECORDING_CLOSE_TIMEOUT/);
+  release();
+  assert.equal(await recordingTasks.drain(1_000), true);
+  assert.deepEqual(steps, []);
 });

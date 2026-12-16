@@ -106,6 +106,7 @@ await owner.tenantVoiceProvisioningPolicy.create({
 });
 
 // ── Telephony as main.ts wires it, with a switch to lose what FreeSWITCH answers ──
+let closeFails = false;
 let fault: ((command: string) => 'before' | 'after' | undefined) | undefined;
 const recordings = new TelephonyRecordingLifecycle(
   application,
@@ -146,15 +147,19 @@ const telephony = new managed.ManagedVoiceTelephony({
     },
   },
   directory: new managed.TenantSipDomainDirectory(owner),
-  closeRecording: (call: { tenantId: string; callUuid: string; telephonyNodeId: string }) =>
-    recording.closeSegmentRecording(call, {
+  // flows are on, as on Solo: the runtime then also hears the end of the waiting sound
+  voicePrompts: { paths: async () => [] },
+  closeRecording: async (call: { tenantId: string; callUuid: string; telephonyNodeId: string }) => {
+    await recording.closeSegmentRecording(call, {
       esl: eslClient,
       recordings,
       recordingTasks,
       eventId: randomUUID,
       now: () => new Date().toISOString(),
       log: (message: string, error: unknown) => audit({ message, error: String(error) }),
-    }),
+    });
+    if (closeFails) throw new Error('closed, but the answer is lost');
+  },
   log: (message: string, error?: unknown) => audit({ message, error: String(error ?? '') }),
 });
 type Source = Record<string, string>;
@@ -172,6 +177,10 @@ const record = async (source: Source) => {
 const events = new managed.KeyedSerialQueue((error: unknown) => audit({ event: String(error) }));
 async function onEvent(parsed: Source) {
   if (parsed['Event-Name'] === 'BACKGROUND_JOB') return telephony.backgroundJob(parsed['Job-UUID']);
+  if (parsed['Event-Name'] === 'PLAYBACK_STOP' || parsed['Event-Name'] === 'DTMF') {
+    await telephony.voiceFlowEvent(parsed);
+    return;
+  }
   audit({
     name: parsed['Event-Name'],
     leg: parsed['Unique-ID'],
@@ -211,7 +220,7 @@ socket.on('data', (chunk: Buffer) => {
     if (stage === 0) socket.write(`auth ${password}\n\n`);
     if (stage === 1)
       socket.write(
-        'event json CHANNEL_CREATE CHANNEL_PARK CHANNEL_ANSWER CHANNEL_BRIDGE CHANNEL_HANGUP_COMPLETE BACKGROUND_JOB\n\n',
+        'event json CHANNEL_CREATE CHANNEL_PARK CHANNEL_ANSWER CHANNEL_BRIDGE CHANNEL_HANGUP_COMPLETE DTMF PLAYBACK_STOP BACKGROUND_JOB\n\n',
       );
     if (stage === 2) telephony.setSubscribed(/\+OK/.test(header));
     if (stage < 3) {
@@ -517,6 +526,30 @@ const cases: { name: string; detail: unknown }[] = [];
   const last = await ended(callUuid, [callUuid, phone]);
   assert.equal(last[0]!.state, 'WRAPUP');
   cases.push({ name: 'unreadable-customer-goes-back-to-the-agent', detail: last });
+}
+
+// 5b. the same when the recording is already closed but the transfer cannot go on
+{
+  const { callUuid, phone, interactionId, agentLeg } = await call();
+  closeFails = true;
+  const status = await transfer(interactionId, second.queueId);
+  const failed = await until(
+    'the request ends',
+    status,
+    (row) => row.status !== 'REQUESTED',
+    40000,
+  );
+  closeFails = false;
+  assert.deepEqual([failed.status, failed.reason], ['FAILED', 'HOLD_FAILED']);
+  await bridgeConfirmed(interactionId);
+  assert.equal(await api(`uuid_getvar ${agentLeg} signal_bond`), callUuid);
+  const [file] = await files(interactionId);
+  assert.ok(file!.endedAt);
+  assert.ok(!tones(local(file!.telephonyPath!), 1).some((tone) => /waiting/.test(tone)));
+  await api(`uuid_kill ${phone} NORMAL_CLEARING`);
+  const last = await ended(callUuid, [callUuid, agentLeg]);
+  assert.deepEqual([last.length, last[0]!.state], [1, 'WRAPUP']);
+  cases.push({ name: 'unclosed-recording-goes-back-to-the-agent', detail: last });
 }
 
 // 6. a customer whose phone sends nothing (muted) keeps the call too

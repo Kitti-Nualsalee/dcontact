@@ -1479,8 +1479,8 @@ test('T2 a customer who could not be held stays with the Agent, who may ask agai
 });
 
 test('T3 a customer nobody can place is put back with the Agent after the limit', async (testContext) => {
-  for (const answer of ['unread', 'lost'] as const) {
-    const context = await transferFixture();
+  for (const answer of ['unread', 'lost', 'not stored'] as const) {
+    const context = await transferFixture(answer === 'not stored' ? 'HELD' : undefined);
     testContext.after(context.close);
     const { interactionId, tenantId, owner, port } = context;
     const { execute } = port;
@@ -1492,7 +1492,15 @@ test('T3 a customer nobody can place is put back with the Agent after the limit'
       return result;
     };
     await context.ask();
-    await context.flush();
+    if (answer === 'not stored') {
+      // the call cannot be handed to a queue without a policy
+      await withoutTriggers(
+        owner,
+        (transaction) =>
+          transaction.$executeRaw`DELETE FROM voice_managed_queue_policies WHERE tenant_id=${tenantId}::uuid AND queue_id=${context.targetQueueId}::uuid`,
+      );
+      await assert.rejects(context.flush(), /TARGET_WITHOUT_POLICY/);
+    } else await context.flush();
     assert.equal((await context.transfer()).status, 'REQUESTED', 'within the limit it waits');
     assert.equal(context.sent('call.bridge').length, 1);
     await withoutTriggers(
@@ -1500,7 +1508,9 @@ test('T3 a customer nobody can place is put back with the Agent after the limit'
       (transaction) => transaction.$executeRaw`UPDATE voice_managed_commands
         SET created_at=created_at-interval '21 seconds' WHERE tenant_id=${tenantId}::uuid AND command_type='transfer.hold'`,
     );
+    const asked = context.sent('transfer.hold').length;
     await context.flush();
+    assert.equal(context.sent('transfer.hold').length, asked, 'too late to hold the customer');
     const { status, reason } = await context.transfer();
     assert.deepEqual([status, reason], ['FAILED', 'HOLD_FAILED']);
     const holds = () =>
@@ -1513,7 +1523,8 @@ test('T3 a customer nobody can place is put back with the Agent after the limit'
     assert.deepEqual(await context.ask(again), { refused: 'NOT_ACTIVE' }, 'not bridged yet');
     bridged = true;
     await context.flush();
-    assert.deepEqual(await context.ask(again), { status: 'REQUESTED' });
+    if (answer !== 'not stored')
+      assert.deepEqual(await context.ask(again), { status: 'REQUESTED' });
   }
 });
 

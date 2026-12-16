@@ -114,8 +114,11 @@ export class ManagedRecordingTrigger {
   }
 }
 
-/** A start that is stuck on the storage gives up after 5 seconds (recording-lifecycle), and this waits behind it */
-const closeBudgetMs = 7_000;
+/**
+ * The commands of every call on the node wait behind this, so it is short: when the start of the recording is stuck on
+ * the storage (up to 5 seconds), the hold comes again
+ */
+const closeBudgetMs = 2_000;
 
 /**
  * #1267: ends the recording of the Agent who transferred the call, while the customer waits and before the Router ends
@@ -137,7 +140,10 @@ export async function closeSegmentRecording(
   const { esl, recordings, recordingTasks } = dependencies;
   const { tenantId, callUuid, telephonyNodeId } = call;
   const mediaKey = `${callUuid}:media`;
+  let expired = false;
   const close = async () => {
+    // nobody waits for it any more: the customer may be back with the Agent when its turn comes
+    if (expired) throw new Error('RECORDING_CLOSE_TIMEOUT');
     await esl.request(`api uuid_record ${callUuid} stop all`);
     // `stop all` also refuses when nothing is recorded, so the recordings left on the channel are what counts
     const open = await esl.request(`api uuid_buglist ${callUuid}`);
@@ -152,9 +158,9 @@ export async function closeSegmentRecording(
       payload: { callUuid, vendor: 'freeswitch', telephonyNodeId, caller: '', destination: '' },
     });
     if (!recording) return;
-    // behind this task, in the order of the call's files
+    // not in the order of the call: the recording of the next Agent must not start behind this upload
     void recordingTasks.run(
-      mediaKey,
+      `${recording.id}:archive`,
       () => recordings.archiveEndedRecording(tenantId, recording),
       (error) => dependencies.log('recording archive deferred', error),
     );
@@ -173,10 +179,10 @@ export async function closeSegmentRecording(
         );
       }),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error('RECORDING_CLOSE_TIMEOUT')),
-          dependencies.budgetMs ?? closeBudgetMs,
-        );
+        timer = setTimeout(() => {
+          expired = true;
+          reject(new Error('RECORDING_CLOSE_TIMEOUT'));
+        }, dependencies.budgetMs ?? closeBudgetMs);
       }),
     ]);
   } finally {

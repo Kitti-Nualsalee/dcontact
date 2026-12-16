@@ -1593,6 +1593,13 @@ export class ManagedVoiceRuntime {
             await dispatcher.$executeRaw`UPDATE voice_managed_commands SET status='OBSOLETE' WHERE tenant_id=${tenantId}::uuid AND id=${row.id}::uuid AND status='PENDING'`;
             return;
           }
+          // checked before FreeSWITCH is asked, so it also ends a hold whose answer could not be stored, and a request
+          // that was not sent in time does not move a call that went on since
+          if (await this.holdExpired(dispatcher, row.payload)) {
+            await this.settleHold(row.payload, 'UNKNOWN');
+            changed = true;
+            return;
+          }
           let confirmed: boolean;
           let customer: ManagedVoiceHeldCustomer | undefined;
           try {
@@ -1618,19 +1625,14 @@ export class ManagedVoiceRuntime {
                   { reason: lastError, commandId: row.id },
                 );
             }
-            if (await this.holdExpired(dispatcher, row.payload)) {
-              await this.settleHold(row.payload, 'UNKNOWN');
-              changed = true;
-              return;
-            }
             await dispatcher.$executeRaw`UPDATE voice_managed_commands SET attempts=attempts+1,last_error=${lastError} WHERE tenant_id=${tenantId}::uuid AND id=${row.id}::uuid AND status='PENDING'`;
             return;
           }
           if (row.payload.type === 'transfer.hold') {
             // an answer that does not say where the customer is confirms nothing
             confirmed = confirmed && customer !== undefined;
-            if (confirmed || (await this.holdExpired(dispatcher, row.payload))) {
-              await this.settleHold(row.payload, confirmed ? customer! : 'UNKNOWN');
+            if (confirmed) {
+              await this.settleHold(row.payload, customer!);
               changed = true;
               return;
             }

@@ -432,6 +432,9 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
         return 'WITH_AGENT';
       }
     }
+    // the file of the first Agent has neither the waiting sound nor what the customer says meanwhile. It refuses when
+    // nothing is recorded; `closeSegmentRecording` checks that nothing is
+    await this.esl.request(`api uuid_record ${customer} stop all`);
     // FreeSWITCH leaves it on the leg, and the next bridge is confirmed by it
     await this.accepted(`api uuid_setvar ${customer} bridge_uuid`);
     await this.esl.request(`api uuid_break ${customer} all`);
@@ -445,6 +448,7 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
   /** The customer talks to an Agent (again): from here the call ends with that Agent's leg, as any other call. */
   private async endHold(customer: string): Promise<boolean> {
     if ((await this.variable(customer, KEEP_CUSTOMER)) !== 'true') return true;
+    await this.accepted(`api uuid_setvar ${customer} uuid_bridge_park_on_cancel`);
     await this.accepted(`api uuid_setvar ${customer} ${KEEP_CUSTOMER}`);
     return (await this.variable(customer, KEEP_CUSTOMER)) !== 'true';
   }

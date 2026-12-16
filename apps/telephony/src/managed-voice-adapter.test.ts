@@ -814,7 +814,9 @@ class TalkingSwitch extends Switch {
       this.commands.push(value);
       return answer;
     }
-    const known = ['uuid_transfer', 'uuid_break', 'uuid_broadcast'].includes(action!);
+    const known = ['uuid_transfer', 'uuid_break', 'uuid_broadcast', 'uuid_record'].includes(
+      action!,
+    );
     const unset = action === 'uuid_setvar' && value.split(' ').length === 4;
     if (known || unset) this.commands.push(value);
     if (unset) delete this.channels.get(channel!)![name!];
@@ -839,11 +841,14 @@ test('a hold keeps the customer, takes the Agent off the call and plays the wait
   const transport = new TalkingSwitch();
   const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
   assert.deepEqual(await adapter.execute(holdCommand), { confirmed: true, customer: 'HELD' });
-  const steps = transport.commands.filter((value) => /setvar|transfer|broadcast/.test(value));
+  const steps = transport.commands.filter((value) =>
+    /setvar|transfer|record|broadcast/.test(value),
+  );
   assert.deepEqual(steps, [
     `api uuid_setvar ${command.callUuid} park_after_bridge true`,
     `api uuid_setvar ${command.callUuid} uuid_bridge_park_on_cancel true`,
     `api uuid_transfer ${command.blegUuid} park: inline`,
+    `api uuid_record ${command.callUuid} stop all`,
     `api uuid_setvar ${command.callUuid} bridge_uuid`,
     `api uuid_broadcast ${command.callUuid} playback::{dcontact_play=waiting}tone_stream://%(2000,4000,440,480);loops=-1 aleg`,
   ]);
@@ -910,6 +915,7 @@ test('a bridge ends the hold, and what FreeSWITCH left on the customer does not 
   assert.deepEqual(await adapter.execute(back), { confirmed: true });
   assert.equal(transport.commands.filter((value) => value.includes('uuid_bridge ')).length, 1);
   assert.equal(customerOf(transport)?.park_after_bridge, undefined);
+  assert.equal(customerOf(transport)?.uuid_bridge_park_on_cancel, undefined);
   // the bridge was made but the rest was lost: the hold still ends with the next try
   customerOf(transport)!.park_after_bridge = 'true';
   assert.deepEqual(await adapter.execute(back), { confirmed: true });

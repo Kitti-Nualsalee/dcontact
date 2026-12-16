@@ -25,6 +25,7 @@ const requiredCases = [
   'customer-leaves-while-waiting',
   'lost-answer-hands-on-once',
   'unreadable-customer-goes-back-to-the-agent',
+  'unclosed-recording-goes-back-to-the-agent',
   'customer-without-sound-is-kept',
 ];
 const environment = { ...process.env, NODE_OPTIONS: '--max-old-space-size=768' };
