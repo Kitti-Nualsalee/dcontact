@@ -90,7 +90,7 @@ async function interaction(
   const queuedAt = new Date(`${queued}+07:00`);
   const answeredAt =
     answeredAfterSec === null ? null : new Date(queuedAt.getTime() + answeredAfterSec * 1000);
-  await owner.interaction.create({
+  return owner.interaction.create({
     data: {
       tenantId,
       queueId,
@@ -146,6 +146,64 @@ test('rollup: the group queues work lands per 15 minutes with SL and AHT; other 
     to: '2026-12-28',
   });
   assert.equal(again.items.length, 2);
+});
+
+/** the managed part of a call: why it ended, or the queue it moved from */
+async function managedCall(
+  tenantId: string,
+  call: { id: string; queuedAt: Date },
+  values: { reason?: string; movedFrom?: string },
+) {
+  await owner.$executeRaw`
+    INSERT INTO voice_managed_calls (tenant_id, interaction_id, telephony_node_id, call_uuid, first_queue_entered_at,
+      preanswer_deadline, terminal_reason, overflow_from_queue_id)
+    SELECT ${tenantId}::uuid, ${call.id}::uuid, 'fs-wfm', ${randomUUID()}, stamp, stamp + interval '60 seconds',
+      ${values.reason ?? null}, ${values.movedFrom ?? null}::uuid
+    FROM (SELECT ${call.queuedAt}::timestamptz AS stamp) entered`;
+}
+
+const VOICE_DAY = { from: '2026-12-28', to: '2026-12-28' };
+
+test('rollup: a call refused by a closed queue is neither offered nor abandoned', async () => {
+  const { tenantId, queueId, group, admin } = await setup();
+  const closed = await interaction(tenantId, queueId, '2026-12-28T09:01:00', null, 0);
+  await managedCall(tenantId, closed, { reason: 'QUEUE_CLOSED' });
+  const gaveUp = await interaction(tenantId, queueId, '2026-12-28T09:02:00', null, 0);
+  await managedCall(tenantId, gaveUp, { reason: 'PREANSWER_DEADLINE_EXCEEDED' });
+  await forecasting.rollupTenant(tenantId);
+  const stats = await forecasting.listIntervalStats(admin, { groupId: group.id, ...VOICE_DAY });
+  assert.deepEqual(
+    stats.items.map((row) => [row.offered, row.abandoned]),
+    [[1, 1]],
+  );
+});
+
+test('rollup: a call that moves after its interval was counted is counted once, where it waits now', async () => {
+  const { tenantId, queueId, otherQueue, group, admin } = await setup();
+  await groups.setQueues(admin, group.id, { queueIds: [queueId, otherQueue] });
+  const call = await interaction(tenantId, queueId, '2026-12-28T09:14:50', 30, 100);
+  // a call the closed queue refused does not keep the old interval alive
+  const closed = await interaction(tenantId, queueId, '2026-12-28T09:03:00', null, 0);
+  await managedCall(tenantId, closed, { reason: 'QUEUE_CLOSED' });
+  // an interval of its own work keeps its row
+  await interaction(tenantId, queueId, '2026-12-28T08:01:00', 10, 100);
+  await forecasting.rollupTenant(tenantId);
+  const moved = { id: call.id, queuedAt: new Date('2026-12-28T09:15:10+07:00') };
+  await owner.interaction.update({
+    where: { id: call.id },
+    data: { queueId: otherQueue, queuedAt: moved.queuedAt },
+  });
+  await managedCall(tenantId, moved, { movedFrom: queueId });
+  await forecasting.rollupTenant(tenantId);
+  const stats = await forecasting.listIntervalStats(admin, { groupId: group.id, ...VOICE_DAY });
+  assert.deepEqual(
+    stats.items.map((row) => [row.intervalStart, row.offered, row.handled, row.answeredInSl]),
+    [
+      ['2026-12-28T01:00:00.000Z', 1, 1, 1],
+      ['2026-12-28T02:00:00.000Z', 0, 0, 0],
+      ['2026-12-28T02:15:00.000Z', 1, 1, 1],
+    ],
+  );
 });
 
 test('rollup: a queue added later is backfilled over 13 weeks, not only the re-read window', async () => {
