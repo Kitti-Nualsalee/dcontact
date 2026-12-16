@@ -1381,7 +1381,7 @@ export class ManagedVoiceRuntime {
               GREATEST(1,qs.min_level-CASE WHEN p.skill_relax_after_sec>0 THEN p.skill_relax_by ELSE 0 END)))) agent ON true
       WHERE q.tenant_id=${tenantId}::uuid AND 'VOICE'=ANY(q.channels) AND q.id IS DISTINCT FROM ${callQueueId}::uuid
         AND NOT EXISTS(SELECT 1 FROM voice_managed_queue_policies own WHERE own.tenant_id=q.tenant_id AND own.queue_id=${callQueueId}::uuid
-          AND NOT (own.transfer_queues='ALL' OR own.transfer_queues='LISTED' AND q.id=ANY(own.transfer_queue_ids)))
+          AND NOT (own.transfer_queues='ALL' OR own.transfer_queues='LISTED' AND COALESCE(q.id=ANY(own.transfer_queue_ids),false)))
         AND (${onlyQueueId ?? null}::uuid IS NULL OR q.id=${onlyQueueId ?? null}::uuid)
       GROUP BY q.tenant_id,q.id,p.tenant_id,p.queue_id
       ORDER BY q.name,q.id`;

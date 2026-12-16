@@ -2327,6 +2327,11 @@ test('T6 the queue of the call says where its Agents may send it', async (testCo
   // a list of others, and an Agent without a team is in none
   await set({ transferQueueIds: [randomUUID()], transferTeamIds: [other.teamId ?? randomUUID()] });
   assert.deepEqual(await lists(), [[], []]);
+  // asking for one that is not in the list is refused as well
+  const ask = () =>
+    runtime.requestQueueTransfer({ ...asked, transferId: randomUUID(), targetQueueId: billing });
+  assert.deepEqual(await context.consult(), { refused: 'TARGET_UNKNOWN' });
+  assert.deepEqual(await ask(), { refused: 'TARGET_UNKNOWN' });
   await set({ transferTeamIds: [teamId!] });
   await withoutTriggers(owner, (transaction) =>
     transaction.user.update({ where: { id: targetAgentId }, data: { teamId: null } }),
@@ -2337,13 +2342,8 @@ test('T6 the queue of the call says where its Agents may send it', async (testCo
   assert.deepEqual(await lists(), [[], []]);
   // asking anyway is refused before anything happens to the customer
   assert.deepEqual(await context.consult(), { refused: 'TARGET_UNKNOWN' });
-  assert.deepEqual(
-    await runtime.requestQueueTransfer({
-      ...asked,
-      transferId: randomUUID(),
-      targetQueueId: billing,
-    }),
-    { refused: 'TARGET_UNKNOWN' },
-  );
+  assert.deepEqual(await ask(), { refused: 'TARGET_UNKNOWN' });
   assert.equal(await owner.voiceTransfer.count({ where: { tenantId } }), 0);
+  await set({ transferQueues: 'LISTED', transferQueueIds: [billing] });
+  assert.ok('status' in (await ask()));
 });

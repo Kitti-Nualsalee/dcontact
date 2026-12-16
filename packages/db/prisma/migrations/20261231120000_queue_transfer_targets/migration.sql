@@ -9,11 +9,13 @@ ALTER TABLE voice_managed_queue_policies
     transfer_queues IN ('ALL', 'LISTED', 'NONE')
     AND (transfer_queues = 'LISTED') = (cardinality(transfer_queue_ids) > 0)
     AND cardinality(transfer_queue_ids) <= 200
+    AND array_position(transfer_queue_ids, NULL) IS NULL
     AND queue_id <> ALL (transfer_queue_ids)),
   ADD CONSTRAINT voice_managed_queue_policies_transfer_agents_check CHECK (
     transfer_agents IN ('ALL', 'LISTED', 'NONE')
     AND (transfer_agents = 'LISTED') = (cardinality(transfer_team_ids) > 0)
-    AND cardinality(transfer_team_ids) <= 200);
+    AND cardinality(transfer_team_ids) <= 200
+    AND array_position(transfer_team_ids, NULL) IS NULL);
 
 -- an array has no foreign key: the guard of the policy checks what is in it, as it does for the backup queue
 DO $$ DECLARE original text; definition text; BEGIN
