@@ -4640,7 +4640,10 @@ model Interaction {
   // which work item the customer replied to within the reopen window (ADR-023 item 4)
   // the original work is not edited at all — so historical AHT/SLA/billing does not change
   reopenedFromInteractionId String?              @map("reopened_from_interaction_id") @db.Uuid
-  // id on the external system, e.g. the FreeSWITCH call UUID
+  // the work an Agent transferred this call from (ADR-043); set once, by the managed voice runtime
+  // at most one per work: interactions_transferred_from_key, a partial index Prisma cannot describe
+  transferredFromInteractionId String?              @map("transferred_from_interaction_id") @db.Uuid
+  // id on the external system, e.g. the FreeSWITCH call UUID; null on the later segments of a transferred call
   externalId                String?              @map("external_id")
   wrapUpCode                String?              @map("wrap_up_code")
   voiceWrapupPolicy         String               @default("LEGACY") @map("voice_wrapup_policy")
@@ -7326,13 +7329,17 @@ model VoiceManagedCall {
   /// #1061: INBOUND or CALLBACK (Agent leg first, then the customer's internal number)
   kind                String   @default("INBOUND")
   destination         String?
-  /// #1248: NULL = never in a flow, FLOW = the flow holds the answered call, QUEUED = handed to a queue
+  /// #1248: NULL = never in a flow, FLOW = the flow holds the answered call, QUEUED = handed to a queue,
+  /// TRANSFERRED = a later segment of a call an Agent transferred (#1267)
   flowPhase           String?  @map("flow_phase")
   /// #1248: files heard while waiting and when the wait ends
   queueAudio          Json?    @map("queue_audio")
+  /// #1267: 1 = the call as it came in, then one more per transfer
+  segment             Int      @default(1)
 
   @@id([tenantId, interactionId])
   @@unique([tenantId, telephonyNodeId, callUuid])
+  @@unique([tenantId, telephonyNodeId, callUuid, segment], map: "voice_managed_calls_segment_key")
   @@map("voice_managed_calls")
 }
 
@@ -7365,9 +7372,41 @@ model VoiceManagedCommand {
   lastError       String?   @map("last_error")
   createdAt       DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
   confirmedAt     DateTime? @map("confirmed_at") @db.Timestamptz
+  /// #1267: set exactly on the commands of a transfer
+  transferId      String?   @map("transfer_id") @db.Uuid
 
   @@id([tenantId, id])
   @@map("voice_managed_commands")
+}
+
+/// #1267 one request to transfer a call and where it stands (ADR-043); dc_voice_transfer_guard keeps the state table.
+/// One open request per work and per second Agent: partial indexes Prisma cannot describe.
+model VoiceTransfer {
+  tenantId           String    @map("tenant_id") @db.Uuid
+  /// chosen by the requester, so a repeated request is the same one
+  id                 String    @db.Uuid
+  fromInteractionId  String    @map("from_interaction_id") @db.Uuid
+  /// QUEUE or CONSULT (talk to a second Agent first)
+  kind               String
+  requestedByAgentId String    @map("requested_by_agent_id") @db.Uuid
+  targetQueueId      String?   @map("target_queue_id") @db.Uuid
+  targetAgentId      String?   @map("target_agent_id") @db.Uuid
+  status             String    @default("REQUESTED")
+  reason             String?
+  /// personal data: only for its writer and the Agent who gets the new work
+  note               String?
+  customerHeldAt     DateTime? @map("customer_held_at") @db.Timestamptz
+  consultExtension   String?   @map("consult_extension")
+  consultLegUuid     String?   @unique @map("consult_leg_uuid") @db.Uuid
+  consultExpiresAt   DateTime? @map("consult_expires_at") @db.Timestamptz
+  newInteractionId   String?   @map("new_interaction_id") @db.Uuid
+  createdAt          DateTime  @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz
+  endedAt            DateTime? @map("ended_at") @db.Timestamptz
+
+  @@id([tenantId, id])
+  @@index([tenantId, fromInteractionId, createdAt], map: "voice_transfers_work_idx")
+  @@map("voice_transfers")
 }
 
 model VoiceManagedQueuePolicy {
