@@ -1428,6 +1428,8 @@ test('AM2.6 a copy that was left half made says so on its page and can be finish
   await expect(page.getByRole('heading', { name: 'Voice queue (copy)' })).toBeFocused();
   const notice = page.getByText(/This queue is a copy that is not finished/);
   await expect(notice).toContainText('Still missing: required skills, after work');
+  // copying the copy would go on with this one and write over it
+  await expect(page.getByRole('button', { name: 'Copy this queue', exact: true })).toHaveCount(0);
   await page.reload();
   await expect(notice).toBeVisible();
   await page.getByRole('button', { name: 'Copy the rest', exact: true }).click();
