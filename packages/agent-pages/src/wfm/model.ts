@@ -9,6 +9,7 @@ import {
   type BoardRow,
   type BoardSettings,
   type PlanningGroupHours,
+  type ReasonLabel,
   type ScheduleDetail,
   type TimelineView,
   type Violation,
@@ -402,6 +403,11 @@ const BUILT_IN_COLOR: Record<string, string> = {
 /** a built-in activity is a design token; a custom one its own `#rrggbb`, or the neutral token */
 export function activityColor(code: string, customColors: ReadonlyMap<string, string | null>) {
   return BUILT_IN_COLOR[code] ?? customColors.get(code) ?? 'var(--dc-activity-off)';
+}
+
+/** a Not Ready reason in the reader's language */
+export function reasonName(label: ReasonLabel, locale: string): string {
+  return locale === 'en' ? label.en : label.th;
 }
 
 /** the colour of an agent state in the actual-state bar */

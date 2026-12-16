@@ -42,6 +42,7 @@ import {
   liveOutSec,
   outDurationText,
   pctBand,
+  reasonName,
   stateColor,
   activityColor,
   timelineWindow,
@@ -399,8 +400,11 @@ export function WfmRtaPage({ api, onSignIn }: Props) {
                               <Cell>
                                 <span className="wfm-wrap">
                                   {stateName(row.state)}
-                                  {row.reasonCode ? (
-                                    <span className="wfm-muted"> ({row.reasonCode})</span>
+                                  {row.reasonLabel ? (
+                                    <span className="wfm-muted">
+                                      {' '}
+                                      ({reasonName(row.reasonLabel, locale)})
+                                    </span>
                                   ) : null}
                                 </span>
                               </Cell>
@@ -672,6 +676,7 @@ function TimelineBars({
   stateName(state: string | null): string;
 }) {
   const { t } = useTranslation('wfm');
+  const { locale } = useLocale();
   const window = timelineWindow(view, now);
   if (!window) return <p className="wfm-empty">{t('rta.person.noDay')}</p>;
   const ticks = hourTicks(window.startMs, window.endMs);
@@ -703,7 +708,7 @@ function TimelineBars({
     );
     return {
       key: `${span.startUtc}|${span.state}`,
-      label: `${stateName(span.state)}${span.reasonCode ? ` (${span.reasonCode})` : ''}`,
+      label: `${stateName(span.state)}${span.reasonLabel ? ` (${reasonName(span.reasonLabel, locale)})` : ''}`,
       startUtc: span.startUtc,
       endUtc,
       color: stateColor(span.state),

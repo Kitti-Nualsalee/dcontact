@@ -282,6 +282,12 @@ export interface PlanningGroupInput {
   chatConcurrency: number;
 }
 
+/** the tenant's name for a Not Ready reason */
+export interface ReasonLabel {
+  th: string;
+  en: string;
+}
+
 /** #1202 the live board (plan §6.4) */
 export interface BoardRow {
   userId: string;
@@ -290,6 +296,7 @@ export interface BoardRow {
   state: AgentState | null;
   stateSince: string | null;
   reasonCode: string | null;
+  reasonLabel: ReasonLabel | null;
   scheduledActivity: string | null;
   shift: { startUtc: string; endUtc: string; siteId: string; dateLocal: string } | null;
   inAdherence: boolean;
@@ -357,6 +364,7 @@ export interface TimelineView {
   states: {
     state: AgentState;
     reasonCode: string | null;
+    reasonLabel: ReasonLabel | null;
     startUtc: string;
     endUtc: string | null;
   }[];
