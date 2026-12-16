@@ -182,6 +182,9 @@ test('rollup: a call that moves after its interval was counted is counted once, 
   const { tenantId, queueId, otherQueue, group, admin } = await setup();
   await groups.setQueues(admin, group.id, { queueIds: [queueId, otherQueue] });
   const call = await interaction(tenantId, queueId, '2026-12-28T09:14:50', 30, 100);
+  // a call the closed queue refused does not keep the old interval alive
+  const closed = await interaction(tenantId, queueId, '2026-12-28T09:03:00', null, 0);
+  await managedCall(tenantId, closed, { reason: 'QUEUE_CLOSED' });
   // an interval of its own work keeps its row
   await interaction(tenantId, queueId, '2026-12-28T08:01:00', 10, 100);
   await forecasting.rollupTenant(tenantId);

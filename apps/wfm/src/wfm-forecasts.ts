@@ -1176,6 +1176,8 @@ export class WfmForecasting {
           gte: wallClockToUtc(timezone, historyStart, 0),
           lt: wallClockToUtc(timezone, addDays(historyEndDate, 1), 0),
         },
+        // a measured zero is an interval whose only call moved away: not a day with data
+        NOT: { source: 'ACTUAL', offered: 0 },
       },
       select: {
         channel: true,
@@ -1780,9 +1782,7 @@ export class WfmForecasting {
         rows += await this.run(
           tenantId,
           async (tx) => {
-            // a backfill keeps what was measured for queues that have left the group
-            if (!group.backfill)
-              await this.clearMovedWork(tx, tenantId, group.group_id, chunk, chunkEnd);
+            await this.clearMovedWork(tx, tenantId, group.group_id, chunk, chunkEnd);
             return this.rollupWindow(tx, tenantId, group.group_id, chunk, chunkEnd);
           },
           60_000,
@@ -1801,7 +1801,8 @@ export class WfmForecasting {
 
   /**
    * A waiting call that moves to another queue takes its queue time along (AM2.1). When it was the only work of an
-   * interval that was already rolled up, nothing would overwrite that row and the call would count twice.
+   * interval that was already rolled up, nothing would overwrite that row and the call would count twice. A call
+   * moves once, within the longest wait of a queue (180 seconds), so only a move soon after the interval counts.
    */
   private clearMovedWork(
     tx: Tx,
@@ -1817,17 +1818,22 @@ export class WfmForecasting {
         AND s.channel = 'VOICE' AND s.offered > 0
         AND s.interval_start >= ${new Date(fromMs)} AND s.interval_start < ${new Date(toMs)}
         AND EXISTS (
-          SELECT 1 FROM voice_managed_calls c
+          SELECT 1 FROM interactions i
+          JOIN voice_managed_calls c ON c.tenant_id = i.tenant_id AND c.interaction_id = i.id
           JOIN wfm_planning_group_queues gq ON gq.tenant_id = c.tenant_id AND gq.queue_id = c.overflow_from_queue_id
             AND gq.group_id = s.group_id
-          WHERE c.tenant_id = s.tenant_id AND c.first_queue_entered_at >= s.interval_start)
+          WHERE i.tenant_id = s.tenant_id
+            AND i.queued_at >= s.interval_start AT TIME ZONE 'UTC'
+            AND i.queued_at < (s.interval_start + interval '20 minutes') AT TIME ZONE 'UTC')
         AND NOT EXISTS (
           SELECT 1 FROM interactions i
           JOIN wfm_planning_group_queues gq ON gq.tenant_id = i.tenant_id AND gq.queue_id = i.queue_id
             AND gq.group_id = s.group_id
           WHERE i.tenant_id = s.tenant_id AND i.direction = 'INBOUND' AND i.channel = 'VOICE'
             AND i.queued_at >= s.interval_start AT TIME ZONE 'UTC'
-            AND i.queued_at < (s.interval_start + interval '15 minutes') AT TIME ZONE 'UTC')`;
+            AND i.queued_at < (s.interval_start + interval '15 minutes') AT TIME ZONE 'UTC'
+            AND NOT EXISTS (SELECT 1 FROM voice_managed_calls c WHERE c.tenant_id = i.tenant_id
+              AND c.interaction_id = i.id AND c.terminal_reason = 'QUEUE_CLOSED'))`;
   }
 
   /** Calls refused because their queue was closed are not work of the queue: no Agent could have taken them. */
