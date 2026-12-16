@@ -103,7 +103,11 @@ export async function startManagedCallback(
         AND i.state IN ('ASSIGNED','ACTIVE','WRAPUP'))
       OR EXISTS(SELECT 1 FROM voice_managed_commands cmd JOIN voice_managed_offers o ON o.tenant_id=cmd.tenant_id AND o.id=cmd.offer_id
         WHERE cmd.tenant_id=${tenantId}::uuid AND o.agent_id=${input.agentId}::uuid AND cmd.status='PENDING'
-          AND cmd.command_type IN ('offer.cancel','call.hangup','leg.hangup'))`;
+          AND cmd.command_type IN ('offer.cancel','call.hangup','leg.hangup'))
+      -- #1267: asked by a colleague before a transfer, or the leg of that call has not ended yet
+      OR EXISTS(SELECT 1 FROM voice_transfers t WHERE t.tenant_id=${tenantId}::uuid AND t.target_agent_id=${input.agentId}::uuid AND t.ended_at IS NULL)
+      OR EXISTS(SELECT 1 FROM voice_managed_commands cmd WHERE cmd.tenant_id=${tenantId}::uuid AND cmd.status='PENDING'
+        AND cmd.command_type='leg.hangup' AND cmd.offer_id IS NULL AND cmd.payload->>'agentId'=${input.agentId})`;
   if (busy) throw new ManagedCallbackError('AGENT_NOT_AVAILABLE');
 
   const callUuid = randomUUID();

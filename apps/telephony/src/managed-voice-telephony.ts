@@ -16,6 +16,7 @@ import {
   type ManagedVoiceEslTransport,
   type ManagedVoiceSipDomainPurpose,
 } from './managed-voice-adapter.js';
+import type { SegmentRecordings } from './managed-voice-recording.js';
 import { runManagedVoiceDue, runManagedVoiceReadiness } from './managed-voice-due.js';
 import { normalizeManagedVoiceEvent } from './managed-voice-events.js';
 import {
@@ -332,15 +333,8 @@ export interface ManagedVoiceTelephonyOptions {
   pushSender?: PushSender;
   /** #1248: prompt files of voice flows; absent = flows are off and bound numbers go straight to their queue */
   voicePrompts?: VoiceFlowPromptSource;
-  /**
-   * #1267: closes the recording of the Agent who transferred the call. Called while the call still belongs to that
-   * work; rejects when it cannot be closed, and then the transfer waits. Absent = nothing is recorded on this node
-   */
-  closeRecording?: (call: {
-    tenantId: string;
-    callUuid: string;
-    telephonyNodeId: string;
-  }) => Promise<void>;
+  /** #1267: the recording of each Agent of a transferred call. Absent = nothing is recorded on this node */
+  segmentRecordings?: Pick<SegmentRecordings, 'close' | 'pause' | 'resume' | 'start'>;
   log?: (message: string, error?: unknown) => void;
 }
 
@@ -433,9 +427,7 @@ export class ManagedVoiceTelephony {
           if (!this.portReady) throw new Error('MANAGED_VOICE_PORT_UNAVAILABLE');
           try {
             await this.adapter.bindCaller(command.tenantId, command.callUuid);
-            const answer = await this.adapter.execute(command);
-            if (answer.customer === 'HELD') await this.held(command);
-            return answer;
+            return await this.perform(command);
           } catch (error) {
             // the runtime keeps only DIRECT_PORT_UNCONFIRMED, so log the real cause once per command
             const reason = error instanceof Error ? error.message : String(error);
@@ -462,13 +454,31 @@ export class ManagedVoiceTelephony {
     );
   }
 
-  /** #1267: the customer waits without an Agent. The Router ends the work of the first Agent after this returns */
-  private async held({ tenantId, telephonyNodeId, callUuid }: ManagedVoiceDirectCommand) {
+  /** Sends the command, with what a transfer does to the recording of each Agent (#1267) */
+  private async perform(command: ManagedVoiceDirectCommand) {
+    const { tenantId, telephonyNodeId, callUuid, type } = command;
     const call = { tenantId, telephonyNodeId, callUuid };
-    this.calls.add(callUuid);
-    this.flowCalls.set(callUuid, call);
-    // the next Agent must not be in the file of the first one
-    await this.options.closeRecording?.(call);
+    const recordings = this.options.segmentRecordings;
+    if (type === 'transfer.hold' && command.consult) await recordings?.pause(call);
+    const answer = await this.adapter.execute(command);
+    if (type === 'transfer.hold' && answer.customer === 'HELD') {
+      this.calls.add(callUuid);
+      this.flowCalls.set(callUuid, call);
+      // the next Agent must not be in the file of the first one, whose work the Router ends after this returns
+      if (!command.consult) await recordings?.close(call);
+    }
+    if (!answer.confirmed) return answer;
+    if (type === 'call.bridge' && command.takenOver) await recordings?.start(call);
+    // back with the first Agent. Also by `call.bridge`: what the Router sends again after a hold that failed
+    else if (
+      type === 'call.bridge' ||
+      (answer.customer === 'WITH_AGENT' && (type === 'transfer.hold' || command.back))
+    )
+      await recordings?.resume(call);
+    // the file that was paused for the consult; its Agent has left the call
+    else if (type === 'leg.hangup' && command.consult)
+      await recordings?.close(call, command.interactionId);
+    return answer;
   }
 
   get routing(): ManagedVoiceRouting {

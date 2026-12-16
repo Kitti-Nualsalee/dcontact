@@ -15,6 +15,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { Prisma, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import { openConsultOf } from './consulted-agent.js';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 
 export const SUPERVISOR_LIVE_DATABASE = Symbol('SUPERVISOR_LIVE_DATABASE');
@@ -192,7 +193,7 @@ export class SupervisorLiveController {
           },
           select: { id: true },
         });
-        if (unsafeInteraction) {
+        if (unsafeInteraction || (await openConsultOf(transaction, actor.tenantId, target.id))) {
           throw new ConflictException(
             'agent has an active Interaction; force-safe boundary rejected',
           );

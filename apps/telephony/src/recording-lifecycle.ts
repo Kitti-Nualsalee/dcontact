@@ -119,6 +119,20 @@ export class TelephonyRecordingLifecycle {
           },
         });
         if (!interaction?.queue?.recordingEnabled) return undefined;
+        // #1267: the customer is being joined to the second Agent, whose work does not exist yet. Nothing that belongs
+        // to the first Agent starts now; `SegmentRecordings.start` follows with the work of the second. On the way back
+        // (RETURNING) it is the first Agent who gets the customer
+        const consulting = await transaction.voiceTransfer.findFirst({
+          where: {
+            tenantId: event.tenantId,
+            fromInteractionId: interactionId,
+            kind: 'CONSULT',
+            endedAt: null,
+            status: { not: 'RETURNING' },
+          },
+          select: { id: true },
+        });
+        if (consulting) return undefined;
         const existing = await transaction.recording.findFirst({
           where: { tenantId: event.tenantId, interactionId: interaction.id },
           select: { id: true },
@@ -250,9 +264,13 @@ export class TelephonyRecordingLifecycle {
     if (recording) await this.archiveEndedRecording(event.tenantId, recording);
   }
 
-  /** Sets endedAt (DB only) and returns the row to archive next. QM reads endedAt at interaction.ended */
+  /**
+   * Sets endedAt (DB only) and returns the row to archive next. QM reads endedAt at interaction.ended.
+   * `endedWork` (#1267): an earlier work of the call, instead of the one that has the call now
+   */
   async endForHungupCall(
     event: KafkaEventEnvelope<TelephonyCallEvent>,
+    endedWork?: string,
   ): Promise<PendingArchive | undefined> {
     if (event.type !== 'call.hangup' || event.payload.vendor !== 'freeswitch') return undefined;
     const endedAt = new Date(event.occurredAt);
@@ -260,11 +278,8 @@ export class TelephonyRecordingLifecycle {
       this.database,
       event.tenantId,
       async (transaction) => {
-        const interactionId = await findCallInteractionId(
-          transaction,
-          event.tenantId,
-          event.payload,
-        );
+        const interactionId =
+          endedWork ?? (await findCallInteractionId(transaction, event.tenantId, event.payload));
         if (!interactionId) return undefined;
         const current = await transaction.recording.findFirst({
           where: { tenantId: event.tenantId, interactionId },

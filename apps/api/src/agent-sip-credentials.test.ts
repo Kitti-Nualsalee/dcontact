@@ -361,6 +361,7 @@ test('a mobile device gets the public WSS address and every lease carries a fres
       }),
     },
     interaction: { count: async () => 0 },
+    voiceTransfer: { findFirst: async () => null },
     user: {
       findFirst: async () => ({ extension: '1001', tenant: { sipDomain: 'tenant.voice.test' } }),
     },

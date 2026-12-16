@@ -23,6 +23,7 @@ import {
   phoneLineUsername,
   tenantHasPhone,
 } from './phone-line-credentials.js';
+import { openConsultOf } from './consulted-agent.js';
 
 export const AGENT_SIP_CREDENTIALS = Symbol('AGENT_SIP_CREDENTIALS');
 
@@ -437,7 +438,8 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
               agentId: input.userId,
               state: { in: ['ACTIVE', 'WRAPUP'] },
             },
-          })) > 0;
+          })) > 0 ||
+          (await openConsultOf(tx, input.tenantId, input.userId, { answered: true })) !== null;
         if (lease.expiresAt <= issuedAt && !busy) {
           throw new ForbiddenException('work-session lease is not active');
         }
@@ -573,7 +575,10 @@ export class DatabaseAgentSipCredentialService implements AgentSipCredentialServ
             agentId: credential.workSessionLease.userId,
             state: { in: ['ACTIVE', 'WRAPUP'] },
           },
-        })) > 0;
+        })) > 0 ||
+        (await openConsultOf(tx, tenant.id, credential.workSessionLease.userId, {
+          answered: true,
+        })) !== null;
       if (credential.workSessionLease.expiresAt <= this.now() && !busy) return null;
       // #1113 a phone that can only send SIP INFO tones needs the call leg created with INFO DTMF
       const voiceDeviceId = credential.workSessionLease.voiceDeviceId;
