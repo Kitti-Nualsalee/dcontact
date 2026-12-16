@@ -25,6 +25,12 @@ type Line =
 
 const clipsOf = (item: Line | undefined) => (item && 'clips' in item ? item.clips : undefined);
 
+/** Stored data as text without random ids and timestamps, which can hold any digits by chance. */
+const storedText = (value: unknown) =>
+  JSON.stringify(value)
+    .replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, '<id>')
+    .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, '<time>');
+
 function flowDocument(clips: Record<string, string>, queueId: string, maxWaitSec: number) {
   const edge = (nodeId: string, portId: string, target: string) => ({
     edgeId: `${nodeId}_${portId}`,
@@ -430,7 +436,7 @@ test('a sensitive number is masked once the flow is over', async (t) => {
   const now = await f.state();
   assert.equal(now.interaction.queueId, f.flowQueueId);
   assert.equal((now.run?.state as { vars: { account: string } }).vars.account, '[MASKED]');
-  assert.ok(!JSON.stringify([now.run?.state, now.interaction.metadata]).includes('471'));
+  assert.ok(!storedText([now.run?.state, now.interaction.metadata]).includes('471'));
 });
 
 test('a caller who hangs up in the flow abandons it; a replayed hangup changes nothing', async (t) => {
