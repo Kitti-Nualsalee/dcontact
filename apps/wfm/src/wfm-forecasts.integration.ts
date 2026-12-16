@@ -178,6 +178,38 @@ test('rollup: a call refused by a closed queue is neither offered nor abandoned'
   );
 });
 
+test('rollup: a call sent to a queue is work of that queue, one handed to another Agent is not', async () => {
+  const { tenantId, queueId, group, admin } = await setup();
+  const first = await interaction(tenantId, queueId, '2026-12-28T08:40:00', 10, 100);
+  await managedCall(tenantId, first, { reason: 'TRANSFERRED' });
+  const { agentId } = await owner.interaction.findUniqueOrThrow({ where: { id: first.id } });
+  for (const [at, kind] of [
+    ['2026-12-28T09:01:00', 'QUEUE'],
+    ['2026-12-28T09:02:00', 'CONSULT'],
+  ] as const) {
+    const next = await interaction(tenantId, queueId, at, 5, 100);
+    await managedCall(tenantId, next, {});
+    await owner.$transaction(async (tx) => {
+      // only the result matters here, not the steps the database enforces for the runtime
+      await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
+      await tx.$executeRaw`INSERT INTO voice_transfers (tenant_id, id, from_interaction_id, kind, requested_by_agent_id,
+          target_queue_id, target_agent_id, status, customer_held_at, ended_at, new_interaction_id)
+        VALUES (${tenantId}::uuid, gen_random_uuid(), ${first.id}::uuid, ${kind}, ${agentId ?? randomUUID()}::uuid,
+          ${kind === 'QUEUE' ? queueId : null}::uuid, ${kind === 'CONSULT' ? randomUUID() : null}::uuid, 'COMPLETED',
+          clock_timestamp(), clock_timestamp(), ${next.id}::uuid)`;
+    });
+  }
+  await forecasting.rollupTenant(tenantId);
+  const stats = await forecasting.listIntervalStats(admin, { groupId: group.id, ...VOICE_DAY });
+  assert.deepEqual(
+    stats.items.map((row) => [row.offered, row.handled]),
+    [
+      [1, 1],
+      [1, 1],
+    ],
+  );
+});
+
 test('rollup: a call that moves after its interval was counted is counted once, where it waits now', async () => {
   const { tenantId, queueId, otherQueue, group, admin } = await setup();
   await groups.setQueues(admin, group.id, { queueIds: [queueId, otherQueue] });
