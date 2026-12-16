@@ -3,6 +3,8 @@
  * Workspace: the token of the `dphone-mobile` client carries the Agent role, and every call that changes work names
  * the lease in `x-work-session-lease-id`. Responses are checked before use; anything else is an error.
  */
+import { parseFlowData, type FlowDataItem } from '../../../packages/device-protocol/src/call-work';
+
 export type AgentState = 'OFFLINE' | 'AVAILABLE' | 'RESERVED' | 'BUSY' | 'ACW' | 'BREAK';
 export type InteractionState = 'ASSIGNED' | 'ACTIVE' | 'WRAPUP';
 /**
@@ -24,6 +26,8 @@ export interface AgentSnapshot {
     outbound: boolean;
     callback: boolean;
     queue: string | null;
+    /** #1248 what the voice flow gathered before the call reached the Agent */
+    flowData: FlowDataItem[];
   } | null;
   /** what this deployment has switched on for the Work tab (`capabilities` of the snapshot) */
   features: { callbacks: boolean; preview: boolean };
@@ -130,6 +134,7 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
       direction?: unknown;
       callback?: unknown;
       queue?: { name?: unknown } | null;
+      flowData?: unknown;
     } | null;
   };
   const state = body.agent?.state;
@@ -148,6 +153,7 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
           outbound: raw.direction === 'OUTBOUND',
           callback: raw.callback === true,
           queue: typeof raw.queue?.name === 'string' ? raw.queue.name.slice(0, 120) : null,
+          flowData: parseFlowData(raw.flowData),
         }
       : null;
   return {

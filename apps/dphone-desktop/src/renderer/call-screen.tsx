@@ -1,8 +1,9 @@
 /** Incoming call and call in progress: the caller, round icon buttons, the keypad and the audio devices. */
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@d-contact/ui-react';
 import { formatDuration, type CallPeer } from '@d-contact/device-protocol/call-log';
+import type { FlowDataItem } from '@d-contact/device-protocol/call-work';
 import type { AppSettings } from '../shared/bridge';
 import { AudioDevices } from './audio-devices';
 import { Icon, type IconName } from './icons';
@@ -104,11 +105,31 @@ function Keypad(props: { onTone(tone: string): boolean }) {
   );
 }
 
+/** #1248: what the customer told the voice flow before the call reached the Agent */
+function FlowData(props: { items: readonly FlowDataItem[] }) {
+  const { t } = useTranslation();
+  const title = useId();
+  return (
+    <section className="dpd-flow" aria-labelledby={title}>
+      <h2 id={title}>{t('call.flowData')}</h2>
+      <dl>
+        {props.items.map((item) => (
+          <div key={item.key}>
+            <dt>{item.label}</dt>
+            <dd>{item.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 export function CallScreen(props: {
   device: Device;
   call: 'RINGING' | 'ACTIVE';
   muted: boolean;
   peer: CallPeer | undefined;
+  flowData: readonly FlowDataItem[];
   settings: AppSettings;
 }) {
   const { t } = useTranslation();
@@ -157,6 +178,7 @@ export function CallScreen(props: {
             {name}
           </h1>
           {number ? <p className="dpd-number">{number}</p> : null}
+          {props.flowData.length && !body ? <FlowData items={props.flowData} /> : null}
         </div>
 
         {body}

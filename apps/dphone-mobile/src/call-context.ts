@@ -7,6 +7,7 @@
 import type { AgentSnapshot } from './agent-api';
 import type { CallCustomer } from './customer-api';
 import type { CallPeer, CallPhase } from '../../../packages/device-protocol/src/call-log';
+import { sameNumber, type FlowDataItem } from '../../../packages/device-protocol/src/call-work';
 
 type Interaction = NonNullable<AgentSnapshot['interaction']>;
 
@@ -28,6 +29,8 @@ export interface CallContext {
   queue: string | null;
   campaign: string | null;
   note: string | null;
+  /** #1248 what the customer told the voice flow, in the order the flow author gave */
+  flowData: readonly FlowDataItem[];
   /** the Cus360 customer linked to the work item, when the phone may read it */
   customer: { name: string; company: string | null } | null;
 }
@@ -35,13 +38,7 @@ export interface CallContext {
 /** a dial that has not become a call by then never will */
 export const DIAL_WINDOW_MS = 120_000;
 
-/** the same line in national and international form (0812345678, +66812345678) */
-export function sameNumber(left: string, right: string): boolean {
-  const a = left.replace(/\D/g, '');
-  const b = right.replace(/\D/g, '');
-  if (!a || !b) return false;
-  return a === b || (a.length >= 9 && b.length >= 9 && a.slice(-9) === b.slice(-9));
-}
+export { sameNumber };
 
 /** the call in hand is the one this phone dialed: another call must never show this customer */
 export function isDialed(dialed: Dialed, interaction: Interaction, now: number): boolean {
@@ -79,6 +76,7 @@ export function ringingContext(
     queue: null,
     campaign: dialed.campaign,
     note: dialed.note,
+    flowData: [],
     customer: null,
   };
 }
@@ -139,6 +137,7 @@ export function callContext(
     queue: interaction.queue,
     campaign: dialed?.campaign ?? null,
     note: dialed?.note ?? null,
+    flowData: interaction.flowData,
     customer:
       customer?.status === 'linked' ? { name: customer.name, company: customer.company } : null,
   };

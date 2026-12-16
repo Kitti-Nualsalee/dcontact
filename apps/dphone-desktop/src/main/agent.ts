@@ -1,3 +1,5 @@
+import { incomingCallWork, type CallWork } from '@d-contact/device-protocol/call-work';
+
 /**
  * #1112: whether the server has an Agent for the signed-in user. A user with a Phone number and no Agent has a Phone
  * line only: D-Phone must not send them to Workspace.
@@ -36,4 +38,25 @@ export async function serverHasAgent(
   const response = await get('/api/v1/me/work-session');
   if (!response) return undefined;
   return (await agentNotFound(response)) ? false : response.ok ? true : undefined;
+}
+
+/**
+ * #1248: the customer work of the incoming call, with what the voice flow gathered. Only adds to the call screen: any
+ * failure is "nothing yet", never an error the Agent has to act on.
+ */
+export async function readCallWork(
+  apiUrl: string,
+  accessToken: string,
+  sipNumber: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<CallWork | null> {
+  try {
+    const response = await fetchFn(new URL('/api/v1/workspace/agent/snapshot', apiUrl), {
+      headers: { authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(5_000),
+    });
+    return response.ok ? incomingCallWork(await response.json(), sipNumber) : null;
+  } catch {
+    return null;
+  }
 }

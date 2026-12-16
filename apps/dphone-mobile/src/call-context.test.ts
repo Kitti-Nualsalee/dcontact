@@ -21,6 +21,7 @@ const interaction = (
   outbound: true,
   callback: true,
   queue: 'Sales',
+  flowData: [],
   ...over,
 });
 const dialed = (over: Partial<Dialed> = {}): Dialed => ({
@@ -62,6 +63,7 @@ test('an outbound call shows the customer dialed, then the number, never the SIP
     queue: 'Sales',
     campaign: null,
     note: 'Asked about the price',
+    flowData: [],
     customer: null,
   });
   assert.deepEqual(callContext(interaction(), undefined, 'hidden').peer, { number: '0812345678' });
@@ -84,6 +86,7 @@ test('an incoming call keeps the SIP caller and shows only the queue', () => {
     queue: 'Sales',
     campaign: null,
     note: null,
+    flowData: [],
     customer: null,
   });
 });
@@ -140,4 +143,15 @@ test('a snapshot left from the phone call before is not used for the new call', 
   assert.equal(again().fresh, false);
   assert.equal(again().fresh, false);
   assert.ok(matcher.update('RINGING', interaction({ id: 'i-2' }), undefined, 2000).fresh);
+});
+
+test('what the voice flow gathered shows on the incoming call it belongs to', () => {
+  const flowData = [{ key: 'member', label: 'Member number', value: '1234567' }];
+  const incoming = interaction({ outbound: false, callback: false, flowData });
+  assert.deepEqual(callContext(incoming, undefined, 'x').flowData, flowData);
+  // the wrap-up of the same call still shows it
+  assert.deepEqual(
+    callContext({ ...incoming, state: 'WRAPUP' }, undefined, 'x').flowData,
+    flowData,
+  );
 });

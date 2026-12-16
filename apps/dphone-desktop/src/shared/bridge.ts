@@ -7,6 +7,7 @@ import type {
   DeviceMicrophoneState,
   DeviceSipState,
 } from '@d-contact/device-protocol/protocol';
+import type { CallWork } from '@d-contact/device-protocol/call-work';
 import type { Locale } from './i18n';
 
 export interface SessionUser {
@@ -63,6 +64,8 @@ export interface DphoneBridge {
   /** the Hub-assigned id of this device for the signed-in user on this server */
   deviceId(): Promise<string | null>;
   setDeviceId(deviceId: string | null): Promise<void>;
+  /** the customer work of the incoming call from this SIP number; null when the server has none (yet) */
+  callWork(sipNumber: string): Promise<CallWork | null>;
   reportState(state: TrayState): void;
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
   openMicrophoneSettings(): Promise<void>;
@@ -82,6 +85,7 @@ export const IPC = {
   logout: 'dphone:logout',
   deviceId: 'dphone:device-id',
   setDeviceId: 'dphone:set-device-id',
+  callWork: 'dphone:call-work',
   reportState: 'dphone:report-state',
   updateSettings: 'dphone:update-settings',
   openMicrophoneSettings: 'dphone:open-microphone-settings',

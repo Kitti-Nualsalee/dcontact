@@ -294,6 +294,58 @@ button {
   font-size: var(--dc-text-lg);
 }
 
+/* what the voice flow gathered: one line per answer; the picture gives it room */
+.dpd-caller:has(.dpd-flow) .dpd-avatar {
+  width: 72px;
+  height: 72px;
+  margin-block: var(--dc-space-3);
+}
+
+.dpd-flow {
+  display: grid;
+  gap: var(--dc-space-3);
+  width: 100%;
+  margin-top: var(--dc-space-4);
+  padding: var(--dc-space-4) var(--dc-space-5);
+  border-radius: var(--dc-radius-lg);
+  background: var(--dc-surface-sunken);
+  text-align: start;
+}
+
+.dpd-flow h2 {
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+  font-weight: var(--dc-weight-medium);
+}
+
+.dpd-flow dl {
+  display: grid;
+  gap: var(--dc-space-2);
+  margin: 0;
+}
+
+.dpd-flow dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--dc-space-4);
+}
+
+.dpd-flow dt {
+  color: var(--dc-text-secondary);
+}
+
+.dpd-flow dt,
+.dpd-flow dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dpd-flow dd {
+  margin: 0;
+  font-weight: var(--dc-weight-semibold);
+}
+
 .dpd-call-state {
   display: flex;
   gap: var(--dc-space-4);

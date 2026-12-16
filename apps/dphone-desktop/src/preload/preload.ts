@@ -18,6 +18,7 @@ const bridge: DphoneBridge = {
   logout: () => ipcRenderer.invoke(IPC.logout),
   deviceId: () => ipcRenderer.invoke(IPC.deviceId),
   setDeviceId: (deviceId) => ipcRenderer.invoke(IPC.setDeviceId, deviceId),
+  callWork: (sipNumber) => ipcRenderer.invoke(IPC.callWork, sipNumber),
   reportState: (state) => ipcRenderer.send(IPC.reportState, state),
   updateSettings: (patch) => ipcRenderer.invoke(IPC.updateSettings, patch),
   openMicrophoneSettings: () => ipcRenderer.invoke(IPC.openMicrophoneSettings),
