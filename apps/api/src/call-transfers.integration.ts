@@ -136,7 +136,7 @@ async function fixture(t: { after(work: () => Promise<unknown>): void }) {
   const flush = () => runtime.flushCommands(tenantId, 'fs-test');
   /** the Agent who was offered the call last answers */
   const answer = async () => {
-    const offer = commands.findLast((command) => command.type === 'offer.create')!;
+    const offer = commands.filter((command) => command.type === 'offer.create').at(-1)!;
     await runtime.handle({
       ...event,
       type: 'call.answered',
@@ -196,7 +196,8 @@ async function fixture(t: { after(work: () => Promise<unknown>): void }) {
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-      return { status: response.status, body: await response.json() };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the tests compare what came back
+      return { status: response.status, body: (await response.json()) as any };
     };
     return {
       targets: (id = interactionId) => call(`/interactions/${id}/transfer-targets`),
@@ -287,16 +288,64 @@ test('an Agent sends the call to another queue; the next Agent sees who sent it 
 
 test('a queue that takes no call and a customer who could not be held leave the Agent with the call', async (t) => {
   const f = await fixture(t);
-  const refused = await f.first.transfer({ targetQueueId: f.claims.queueId });
+  const refused = await f.first.transfer({ targetQueueId: f.claims.queueId, note: 'private' });
   assert.deepEqual(refused, {
     status: 202,
     body: { status: 'FAILED', reason: 'TARGET_NOT_READY' },
   });
   f.line.customer = 'WITH_AGENT';
-  assert.equal((await f.first.transfer()).body.status, 'REQUESTED');
+  assert.equal((await f.first.transfer({ note: 'private' })).body.status, 'REQUESTED');
   await f.flush();
   const { state, transfer } = (await f.first.snapshot()).interaction;
   assert.deepEqual([state, transfer.status, transfer.reason], ['ACTIVE', 'FAILED', 'HOLD_FAILED']);
+  // nobody will get these notes
+  assert.equal(
+    await owner.voiceTransfer.count({ where: { tenantId: f.tenantId, note: { not: null } } }),
+    0,
+  );
+});
+
+test('the list says which queues are closed or not set up, and a closed one is refused', async (t) => {
+  const f = await fixture(t);
+  const hours = await owner.businessHours.create({
+    data: {
+      id: randomUUID(),
+      tenantId: f.tenantId,
+      name: 'Never open',
+      timezone: 'Asia/Bangkok',
+      weekly: [],
+      status: 'ACTIVE',
+    },
+  });
+  await owner.$executeRaw`UPDATE voice_managed_queue_policies SET business_hours_id=${hours.id}::uuid
+    WHERE tenant_id=${f.tenantId}::uuid AND queue_id=${f.billing.queueId}::uuid`;
+  await owner.queueSkill.deleteMany({
+    where: { tenantId: f.tenantId, queueId: f.support.queueId },
+  });
+  const { body } = await f.first.targets();
+  assert.deepEqual(
+    body.queues.map((queue: { name: string; state: string }) => [queue.name, queue.state]),
+    [
+      ['Billing', 'CLOSED'],
+      ['Claims', 'UNSTAFFED'],
+      ['Support', 'OFF'],
+    ],
+  );
+  assert.equal((await f.first.transfer()).body.reason, 'TARGET_NOT_READY');
+});
+
+test('an Agent of another tenant cannot tell that the call exists', async (t) => {
+  const f = await fixture(t);
+  const other = await fixture(t);
+  assert.deepEqual((await other.first.targets(f.interactionId)).body, {
+    code: 'TRANSFER_NOT_ACTIVE',
+  });
+  const body = { targetQueueId: other.billing.queueId };
+  assert.deepEqual((await other.first.transfer(body, f.interactionId)).body, {
+    code: 'TRANSFER_NOT_ACTIVE',
+  });
+  // nor send a call to a queue of that tenant
+  assert.deepEqual((await f.first.transfer(body)).body, { code: 'TRANSFER_TARGET_UNKNOWN' });
 });
 
 test('only the Agent of the call can transfer it, and the request is checked before anything is stored', async (t) => {

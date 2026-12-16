@@ -5,7 +5,11 @@ import {
   withTenantDatabaseTransaction,
   type QueueRoutingStrategy,
 } from '@d-contact/db';
-import { isWithinBusinessHours, type DtmfKey } from '@d-contact/flow-engine';
+import {
+  isWithinBusinessHours,
+  type BusinessHoursSchedule,
+  type DtmfKey,
+} from '@d-contact/flow-engine';
 import { loadFlowBusinessHours } from './flow-environment.js';
 import { recordVoiceHandlingAttribution } from './handling-attribution.js';
 import {
@@ -106,6 +110,15 @@ interface ManagedOffer {
   blegUuid: string;
   expiresAt: Date;
   outcome: string;
+}
+
+/** without hours, or with hours that cannot be read, the queue is open: they must not turn every caller away */
+function isOpen(schedule: BusinessHoursSchedule | undefined, now: Date): boolean {
+  try {
+    return !schedule || isWithinBusinessHours(schedule, now);
+  } catch {
+    return true;
+  }
 }
 
 export class ManagedVoiceRuntime {
@@ -703,13 +716,7 @@ export class ManagedVoiceRuntime {
     if (!row?.businessHoursId) return { open: true, closedQueueId: null };
     const id = row.businessHoursId.toLowerCase();
     const schedule = (await loadFlowBusinessHours(transaction, tenantId, [id]))[id];
-    let open = true;
-    try {
-      if (schedule) open = isWithinBusinessHours(schedule, now);
-    } catch {
-      // hours that cannot be read must not turn every caller away
-    }
-    return { open, closedQueueId: row.closedQueueId };
+    return { open: isOpen(schedule, now), closedQueueId: row.closedQueueId };
   }
 
   /** #1248: the call enters the flow of its number, answered and without a queue. */
@@ -1201,8 +1208,10 @@ export class ManagedVoiceRuntime {
           kind: 'QUEUE',
           requestedByAgentId: agentId,
           targetQueueId: target.queueId,
-          note: input.note?.trim() || null,
-          ...(ready ? {} : { status: 'FAILED', reason: 'TARGET_NOT_READY' }),
+          // personal data: kept only while somebody can still get it
+          ...(ready
+            ? { note: input.note?.trim() || null }
+            : { status: 'FAILED', reason: 'TARGET_NOT_READY' }),
         },
       });
       if (ready)
@@ -1272,9 +1281,16 @@ export class ManagedVoiceRuntime {
     onlyQueueId?: string,
   ): Promise<ManagedVoiceTransferTarget[]> {
     const rows = await transaction.$queryRaw<
-      { queueId: string; name: string; ready: boolean; atWork: number; free: number }[]
+      {
+        queueId: string;
+        name: string;
+        ready: boolean;
+        atWork: number;
+        free: number;
+        hoursId: string | null;
+      }[]
     >`
-      SELECT q.id AS "queueId",q.name,COALESCE(${MANAGED_QUEUE_READY},false) AS ready,
+      SELECT q.id AS "queueId",q.name,p.business_hours_id AS "hoursId",COALESCE(${MANAGED_QUEUE_READY},false) AS ready,
         count(agent.state)::int AS "atWork",count(agent.state) FILTER(WHERE agent.state='AVAILABLE')::int AS free
       FROM queues q
       JOIN voice_managed_queue_policies p ON p.tenant_id=q.tenant_id AND p.queue_id=q.id
@@ -1292,15 +1308,17 @@ export class ManagedVoiceRuntime {
       GROUP BY q.tenant_id,q.id,p.tenant_id,p.queue_id
       ORDER BY q.name,q.id`;
     const now = await this.now(transaction);
-    const targets: ManagedVoiceTransferTarget[] = [];
-    for (const { queueId, name, ready, atWork, free } of rows) {
+    const schedules = await loadFlowBusinessHours(transaction, tenantId, [
+      ...new Set(rows.flatMap((row) => row.hoursId?.toLowerCase() ?? [])),
+    ]);
+    return rows.map(({ queueId, name, ready, atWork, free, hoursId }) => {
       let state: ManagedVoiceTransferTarget['state'] = free ? 'FREE' : 'BUSY';
       if (!ready) state = 'OFF';
-      else if (!(await this.hours(transaction, tenantId, queueId, now)).open) state = 'CLOSED';
+      else if (!isOpen(hoursId ? schedules[hoursId.toLowerCase()] : undefined, now))
+        state = 'CLOSED';
       else if (!atWork) state = 'UNSTAFFED';
-      targets.push({ queueId, name, state });
-    }
-    return targets;
+      return { queueId, name, state };
+    });
   }
 
   /**
@@ -1341,6 +1359,9 @@ export class ManagedVoiceRuntime {
           where: key,
           data: { status: 'FAILED', reason: 'HOLD_FAILED' },
         });
+        // nobody will get it any more; the database takes the erasure only by itself
+        if (transfer.note !== null)
+          await transaction.voiceTransfer.update({ where: key, data: { note: null } });
         // the bridge with the Agent is made again if it is gone, and no transfer is accepted until it is confirmed
         if (!known)
           await transaction.$executeRaw`UPDATE voice_managed_commands SET status='PENDING',confirmed_at=NULL
