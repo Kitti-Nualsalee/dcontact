@@ -29,6 +29,9 @@ import {
   type VoiceFlowOutcome,
 } from './managed-voice-flow.js';
 import type {
+  ManagedVoiceConsultAction,
+  ManagedVoiceConsultRequest,
+  ManagedVoiceConsultTarget,
   ManagedVoiceDirectCommand,
   ManagedVoiceDirectPort,
   ManagedVoiceEvent,
@@ -71,8 +74,22 @@ interface ManagedCall {
   actions?: VoiceFlowAction[];
 }
 
+/**
+ * #1267: whether a colleague asks Agent `u` about a call, or the leg of that talk is still there. Asked as well as the
+ * state of the Agent, because a Supervisor can set that to AVAILABLE meanwhile.
+ */
+const CONSULTED_AGENT = Prisma.sql`(EXISTS(SELECT 1 FROM voice_transfers consult
+    WHERE consult.tenant_id=u.tenant_id AND consult.target_agent_id=u.id AND consult.ended_at IS NULL)
+  OR EXISTS(SELECT 1 FROM voice_managed_commands consult
+    WHERE consult.tenant_id=u.tenant_id AND consult.status='PENDING' AND consult.command_type='leg.hangup'
+      AND consult.offer_id IS NULL AND consult.payload->>'agentId'=u.id::text))`;
+
 /** #1267: how long a transfer waits for Telephony to say where the customer is */
 const HOLD_LIMIT_SECONDS = 20;
+/** how long the phone of the second Agent rings */
+const CONSULT_RING_SECONDS = 20;
+/** how long the customer waits at most while the two Agents talk; the Workspace warns a minute before */
+const CONSULT_HOLD_SECONDS = 300;
 
 const CALL_COLUMNS = Prisma.sql`i.id AS "interactionId",i.state,i.agent_id AS "agentId",i.queue_id AS "queueId",
   c.call_uuid AS "callUuid",c.telephony_node_id AS "telephonyNodeId",c.first_queue_entered_at AS "firstQueueEnteredAt",
@@ -112,6 +129,20 @@ interface ManagedOffer {
   blegUuid: string;
   expiresAt: Date;
   outcome: string;
+}
+
+/** #1267: what the commands and steps of a request need of it */
+interface CallTransfer {
+  id: string;
+  kind: string;
+  status: string;
+  fromInteractionId: string;
+  targetQueueId: string | null;
+  targetAgentId: string | null;
+  customerHeldAt: Date | null;
+  consultExtension: string | null;
+  consultLegUuid: string | null;
+  consultExpiresAt: Date | null;
 }
 
 /** without hours, or with hours that cannot be read, the queue is open: they must not turn every caller away */
@@ -175,7 +206,10 @@ export class ManagedVoiceRuntime {
       else if (call && event.type === 'call.created') this.resume(call);
       if (!call) return { result: null, actions: [] };
       const now = await this.now(transaction);
-      if (event.type === 'call.created') {
+      const consult = await this.consultOf(transaction, event, call);
+      if (consult) {
+        await this.consultEvent(transaction, event, call, consult, now);
+      } else if (event.type === 'call.created') {
         await this.advance(transaction, event.tenantId, call, now);
       } else if (event.type === 'call.answered' || event.type === 'call.bridge') {
         await this.answer(transaction, event, call, now);
@@ -444,6 +478,7 @@ export class ManagedVoiceRuntime {
         ORDER BY coalesce(q.priority,0) DESC,c.first_queue_entered_at,i.id FOR UPDATE OF i,c SKIP LOCKED`;
       for (const call of calls)
         await this.advance(transaction, tenantId, call, await this.now(transaction));
+      await this.endLateConsults(transaction, tenantId, telephonyNodeId);
       return {
         acted: calls.filter((call) => call.actions?.length),
         due: this.flowPort ? await this.flow.due(transaction, tenantId, telephonyNodeId) : [],
@@ -498,6 +533,7 @@ export class ManagedVoiceRuntime {
    * #1100 (ADR-039): the Agent hangs up from Softphone control. An ACTIVE managed call the Agent holds ends the same
    * way as an Agent BYE (`AGENT_HANGUP`, WRAPUP) and leaves `call.hangup` for the telephony node to dispatch.
    * `NOT_MANAGED` means the interaction is not a managed call, so the caller asks the device to hang up instead.
+   * #1267: while the customer waits during a consult, the customer goes to the second Agent, or waits in the queue.
    */
   async requestAgentHangup(input: {
     tenantId: string;
@@ -522,9 +558,20 @@ export class ManagedVoiceRuntime {
         call.agentId !== input.agentId
       )
         return 'NOT_ACTIVE';
+      const transfer = await this.openTransfer(transaction, input.tenantId, call.interactionId);
+      if (transfer?.kind === 'CONSULT' && transfer.status !== 'REQUESTED') {
+        // the customer waits, so this only ends the part of this Agent
+        await this.firstAgentLeft(
+          transaction,
+          input.tenantId,
+          call,
+          transfer,
+          await this.now(transaction),
+        );
+        return 'ENDED';
+      }
       // the Agent's leg is already being taken off the call; if that fails, the Agent has the call and the button back
-      if (await this.openTransfer(transaction, input.tenantId, call.interactionId))
-        return 'NOT_ACTIVE';
+      if (transfer) return 'NOT_ACTIVE';
       await this.hangup(
         transaction,
         {
@@ -556,8 +603,12 @@ export class ManagedVoiceRuntime {
     );
     if (!snapshot) return;
     let actual: { callerExists: boolean; blegExists: boolean };
+    let secondLeg: ManagedVoiceDirectCommand | null;
+    let secondExists = true;
     try {
       actual = await this.directPort.readback(snapshot.payload);
+      secondLeg = await this.talkingLeg(tenantId, nodeId, callUuid);
+      if (secondLeg) secondExists = (await this.directPort.readback(secondLeg)).blegExists;
     } catch {
       return;
     }
@@ -565,7 +616,7 @@ export class ManagedVoiceRuntime {
     if (
       snapshot.payload.type === 'callback.originate'
         ? actual.blegExists
-        : actual.callerExists && actual.blegExists
+        : actual.callerExists && actual.blegExists && secondExists
     )
       return;
     await this.transaction(tenantId, async (transaction) => {
@@ -573,11 +624,19 @@ export class ManagedVoiceRuntime {
       if (!call || call.state !== 'ACTIVE' || call.currentOfferId !== snapshot.payload.offerId)
         return;
       // a transfer takes the Agent's leg off the call: the customer's leg alone is no reason to end it
-      if (
-        actual.callerExists &&
-        (await this.openTransfer(transaction, tenantId, call.interactionId))
-      )
+      const transfer =
+        actual.callerExists && (await this.openTransfer(transaction, tenantId, call.interactionId));
+      if (transfer) {
+        if (transfer.kind !== 'CONSULT') return;
+        const now = await this.now(transaction);
+        // the event of a leg that ended was lost, for example while Telephony restarted
+        if (!actual.blegExists)
+          await this.firstAgentLeft(transaction, tenantId, call, transfer, now);
+        else if (transfer.id === secondLeg?.transferId && transfer.status === 'TALKING')
+          await this.giveBack(transaction, tenantId, call, transfer, 'CONSULT_HANGUP');
         return;
+      }
+      if (actual.callerExists && actual.blegExists) return;
       await this.hangup(
         transaction,
         { tenantId, telephonyNodeId: nodeId, callUuid, type: 'call.hangup' },
@@ -848,6 +907,7 @@ export class ManagedVoiceRuntime {
       AND NOT EXISTS(SELECT 1 FROM interactions i WHERE i.tenant_id=u.tenant_id AND i.agent_id=u.id AND i.state IN ('ASSIGNED','ACTIVE','WRAPUP'))
       AND NOT EXISTS(SELECT 1 FROM voice_managed_commands cmd JOIN voice_managed_offers old_offer ON old_offer.tenant_id=cmd.tenant_id AND old_offer.id=cmd.offer_id
         WHERE cmd.tenant_id=u.tenant_id AND old_offer.agent_id=u.id AND cmd.status='PENDING' AND cmd.command_type IN ('offer.cancel','call.hangup','leg.hangup'))
+      AND NOT ${CONSULTED_AGENT}
       AND NOT EXISTS(SELECT 1 FROM voice_managed_offers o WHERE o.tenant_id=u.tenant_id AND o.interaction_id=${call.interactionId}::uuid AND o.agent_id=u.id AND o.outcome IN ('TIMED_OUT','CANCELLED')
         -- a backup queue may ask the Agents who missed the call in the first queue again
         AND (${!call.overflowed} OR o.assigned_at>=${call.firstQueueEnteredAt})
@@ -1121,17 +1181,29 @@ export class ManagedVoiceRuntime {
     if (call.state !== 'ACTIVE' || !current) return;
     const transfer = await this.openTransfer(transaction, event.tenantId, call.interactionId);
     // the customer may be held already and then stays: only the pending transfer.hold can tell, and it decides
-    if (transfer && event.offerId) return;
-    // Without a known initiator keep the previous AGENT_HANGUP so older telephony nodes behave as before
-    const reason = event.hangupInitiator === 'caller' ? 'CALLER_HANGUP' : 'AGENT_HANGUP';
+    if (transfer && event.offerId) {
+      if (transfer.kind === 'CONSULT')
+        await this.firstAgentLeft(transaction, event.tenantId, call, transfer, now);
+      return;
+    }
+    // Without a known initiator keep the previous AGENT_HANGUP so older telephony nodes behave as before. A customer
+    // who waits during a consult is with no Agent, so nobody else can have ended that leg
+    const byCustomer = event.hangupInitiator === 'caller' || !!transfer?.customerHeldAt;
+    const reason = byCustomer ? 'CALLER_HANGUP' : 'AGENT_HANGUP';
     if (!(await this.endWork(transaction, event.tenantId, call, current, reason, now))) return;
     await this.intent(transaction, event.tenantId, call, current, 'call.hangup', reason);
-    if (transfer)
-      await transaction.voiceTransfer.update({
-        where: { tenantId_id: { tenantId: event.tenantId, id: transfer.id } },
-        // the customer's leg is gone, and with it the call; held or not no longer matters
-        data: { status: event.hangupInitiator === 'agent' ? 'AGENT_LEFT' : 'CUSTOMER_LEFT' },
-      });
+    if (!transfer) return;
+    await transaction.voiceTransfer.update({
+      where: { tenantId_id: { tenantId: event.tenantId, id: transfer.id } },
+      // the customer's leg is gone, and with it the call
+      data: {
+        status:
+          event.hangupInitiator === 'agent' && !transfer.customerHeldAt
+            ? 'AGENT_LEFT'
+            : 'CUSTOMER_LEFT',
+      },
+    });
+    await this.dismissConsultant(transaction, event.tenantId, call, transfer);
   }
 
   /** The work of the Agent who holds the call is over: wrap-up, and what others read about the end. */
@@ -1334,28 +1406,14 @@ export class ManagedVoiceRuntime {
     const { tenantId } = command;
     await this.transaction(tenantId, async (transaction) => {
       const known = customer !== 'UNKNOWN';
-      const settled =
-        await transaction.$executeRaw`UPDATE voice_managed_commands SET attempts=attempts+1,status=${known ? 'CONFIRMED' : 'OBSOLETE'},
-        confirmed_at=CASE WHEN ${known} THEN clock_timestamp() ELSE NULL END,last_error=${known ? null : 'DIRECT_PORT_UNCONFIRMED'}
-        WHERE tenant_id=${tenantId}::uuid AND id=${command.commandId}::uuid AND status='PENDING'`;
+      const settled = await this.settled(transaction, command, known, 'REQUESTED');
       if (!settled) return;
-      const key = { tenantId_id: { tenantId, id: command.transferId! } };
-      const transfer = await transaction.voiceTransfer.findUnique({ where: key });
-      const call = await this.findCall(
-        transaction,
-        tenantId,
-        command.callUuid,
-        command.telephonyNodeId,
-      );
-      // the customer hung up while the command was under way
-      if (
-        transfer?.status !== 'REQUESTED' ||
-        call?.interactionId !== transfer.fromInteractionId ||
-        call.state !== 'ACTIVE'
-      )
-        return;
-      const now = await this.now(transaction);
-      if (customer === 'HELD') await this.handOn(transaction, tenantId, call, transfer, now);
+      const { transfer, call, now } = settled;
+      const key = { tenantId_id: { tenantId, id: transfer.id } };
+      if (customer === 'HELD' && transfer.kind === 'CONSULT')
+        await this.ring(transaction, tenantId, call, transfer, now);
+      else if (customer === 'HELD')
+        await this.handOn(transaction, tenantId, call, transfer, transfer.targetQueueId!, now);
       else if (customer !== 'GONE') {
         await transaction.voiceTransfer.update({
           where: key,
@@ -1369,44 +1427,128 @@ export class ManagedVoiceRuntime {
           await transaction.$executeRaw`UPDATE voice_managed_commands SET status='PENDING',confirmed_at=NULL
             WHERE tenant_id=${tenantId}::uuid AND interaction_id=${call.interactionId}::uuid AND offer_id=${command.offerId}::uuid
               AND command_type='call.bridge' AND status='CONFIRMED'`;
-      } else
-        await this.hangup(
-          transaction,
-          {
-            tenantId,
-            telephonyNodeId: command.telephonyNodeId,
-            callUuid: command.callUuid,
-            type: 'call.hangup',
-          },
-          call,
-          now,
-        );
+        await this.dismissConsultant(transaction, tenantId, call, transfer);
+      } else await this.customerLeft(transaction, command, call, now);
     });
+  }
+
+  /**
+   * Stores that a command of a transfer is over. Returns the call it was for, unless somebody left while the command
+   * was under way: then its answer changes nothing.
+   */
+  private async settled(
+    transaction: Prisma.TransactionClient,
+    command: ManagedVoiceDirectCommand,
+    known: boolean,
+    status: 'REQUESTED' | 'COMPLETING' | 'RETURNING',
+  ) {
+    const { tenantId } = command;
+    const stored =
+      await transaction.$executeRaw`UPDATE voice_managed_commands SET attempts=attempts+1,status=${known ? 'CONFIRMED' : 'OBSOLETE'},
+      confirmed_at=CASE WHEN ${known} THEN clock_timestamp() ELSE NULL END,last_error=${known ? null : 'DIRECT_PORT_UNCONFIRMED'}
+      WHERE tenant_id=${tenantId}::uuid AND id=${command.commandId}::uuid AND status='PENDING'`;
+    if (!stored) return null;
+    const transfer = await transaction.voiceTransfer.findUnique({
+      where: { tenantId_id: { tenantId, id: command.transferId! } },
+    });
+    const call = await this.findCall(
+      transaction,
+      tenantId,
+      command.callUuid,
+      command.telephonyNodeId,
+    );
+    if (
+      transfer?.status !== status ||
+      call?.interactionId !== transfer.fromInteractionId ||
+      call.state !== 'ACTIVE'
+    )
+      return null;
+    return { transfer, call, now: await this.now(transaction) };
+  }
+
+  private async customerLeft(
+    transaction: Prisma.TransactionClient,
+    { tenantId, telephonyNodeId, callUuid }: ManagedVoiceDirectCommand,
+    call: ManagedCall,
+    now: Date,
+  ) {
+    const event = { tenantId, telephonyNodeId, callUuid, type: 'call.hangup' as const };
+    await this.hangup(transaction, event, call, now);
+  }
+
+  /** Takes over with whom the customer talks now. UNKNOWN: it could not be told for too long, as for a hold. */
+  private async settleBridge(
+    command: ManagedVoiceDirectCommand,
+    customer: ManagedVoiceHeldCustomer | 'UNKNOWN',
+  ): Promise<void> {
+    const { tenantId } = command;
+    await this.transaction(tenantId, async (transaction) => {
+      const settled = await this.settled(
+        transaction,
+        command,
+        customer !== 'UNKNOWN',
+        command.back ? 'RETURNING' : 'COMPLETING',
+      );
+      if (!settled) return;
+      const { transfer, call, now } = settled;
+      if (customer === 'GONE') await this.customerLeft(transaction, command, call, now);
+      else if (customer !== 'WITH_AGENT') {
+        // whoever was to have the customer is not there. Last resort: the queue of the call, even if it has closed
+        if (command.back) await this.waitAgain(transaction, tenantId, call, transfer, now);
+        else await this.giveBack(transaction, tenantId, call, transfer, 'BRIDGE_FAILED');
+      } else if (command.back)
+        await this.setTransfer(transaction, tenantId, transfer.id, { status: 'RETURNED' });
+      else await this.takeOver(transaction, tenantId, call, transfer, now);
+    });
+  }
+
+  private async setTransfer(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    id: string,
+    data: Prisma.VoiceTransferUncheckedUpdateInput,
+  ) {
+    return transaction.voiceTransfer.update({ where: { tenantId_id: { tenantId, id } }, data });
   }
 
   private async holdExpired(
     transaction: Prisma.TransactionClient,
     command: ManagedVoiceDirectCommand,
   ): Promise<boolean> {
-    if (command.type !== 'transfer.hold') return false;
+    if (command.type !== 'transfer.hold' && command.type !== 'transfer.bridge') return false;
     const [row] = await transaction.$queryRaw<{ expired: boolean }[]>`
       SELECT created_at<clock_timestamp()-${HOLD_LIMIT_SECONDS}::int*interval '1 second' AS expired
       FROM voice_managed_commands WHERE tenant_id=${command.tenantId}::uuid AND id=${command.commandId}::uuid`;
     return row?.expired === true;
   }
 
-  /** Ends the work of the Agent and creates the next segment, which waits in the target queue. */
+  /** Ends the work of the Agent and creates the next segment, which waits in the queue. */
   private async handOn(
     transaction: Prisma.TransactionClient,
     tenantId: string,
     call: ManagedCall,
-    transfer: { id: string; targetQueueId: string | null },
+    transfer: CallTransfer,
+    queueId: string,
     now: Date,
   ) {
+    if (!(await this.nextSegment(transaction, tenantId, call, transfer, queueId, now))) return;
+    const waiting = await this.findCall(transaction, tenantId, call.callUuid, call.telephonyNodeId);
+    await this.advance(transaction, tenantId, waiting!, now);
+  }
+
+  /** With `taken`, the second Agent has the customer already and the new work starts as theirs. */
+  private async nextSegment(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    transfer: CallTransfer,
+    queueId: string,
+    now: Date,
+    taken?: ManagedOffer,
+  ): Promise<string | null> {
     const offer = await this.offer(transaction, tenantId, call.currentOfferId);
-    const queueId = transfer.targetQueueId!;
     if (!offer || !(await this.endWork(transaction, tenantId, call, offer, 'TRANSFERRED', now)))
-      return;
+      return null;
     const before = await transaction.interaction.findFirstOrThrow({
       where: { tenantId, id: call.interactionId },
       select: { contactId: true, metadata: true },
@@ -1418,7 +1560,9 @@ export class ManagedVoiceRuntime {
         queueId,
         channel: 'VOICE',
         direction: 'INBOUND',
-        state: 'QUEUED',
+        ...(taken
+          ? { state: 'ACTIVE', agentId: taken.agentId, assignedAt: now, answeredAt: now }
+          : { state: 'QUEUED' }),
         queuedAt: now,
         contactId: before.contactId,
         transferredFromInteractionId: call.interactionId,
@@ -1440,9 +1584,11 @@ export class ManagedVoiceRuntime {
       FROM voice_managed_queue_policies p,(SELECT ${now}::timestamptz AS entered) stamp
       WHERE p.tenant_id=${tenantId}::uuid AND p.queue_id=${queueId}::uuid`;
     if (created !== 1) throw new Error('MANAGED_VOICE_TRANSFER_TARGET_WITHOUT_POLICY');
-    await transaction.voiceTransfer.update({
-      where: { tenantId_id: { tenantId, id: transfer.id } },
-      data: { status: 'COMPLETED', customerHeldAt: now, newInteractionId: next.id },
+    await this.setTransfer(transaction, tenantId, transfer.id, {
+      // a customer in the queue of the call again was not transferred: the Agent left
+      status: transfer.kind === 'CONSULT' && !taken ? 'AGENT_LEFT' : 'COMPLETED',
+      customerHeldAt: transfer.customerHeldAt ?? now,
+      newInteractionId: next.id,
     });
     await this.log(transaction, tenantId, call.interactionId, 'interaction.transferred', {
       transferId: transfer.id,
@@ -1451,15 +1597,450 @@ export class ManagedVoiceRuntime {
     });
     await this.log(transaction, tenantId, next.id, 'interaction.created', {
       channel: 'VOICE',
-      state: 'QUEUED',
+      state: taken ? 'ACTIVE' : 'QUEUED',
       fromInteractionId: call.interactionId,
     });
     // only the Agent's leg: the customer is on the same call
     await this.intent(transaction, tenantId, call, offer, 'leg.hangup', undefined, {
       transferId: transfer.id,
     });
-    const waiting = await this.findCall(transaction, tenantId, call.callUuid, call.telephonyNodeId);
-    await this.advance(transaction, tenantId, waiting!, now);
+    return next.id;
+  }
+
+  // ── #1267: talking to a second Agent before the transfer ──
+
+  /**
+   * #1267 (ADR-043): the Agent holds the customer to talk to another Agent first. Reserves that Agent, who has no work
+   * of this call until the transfer completes. The id of the request also names the leg of the second Agent and later
+   * their offer, so the events of that leg need no new meaning when the customer is handed over.
+   */
+  async requestConsult(input: ManagedVoiceConsultRequest): Promise<ManagedVoiceTransferAnswer> {
+    const { tenantId, transferId, interactionId, agentId, targetAgentId } = input;
+    return this.transaction(tenantId, async (transaction) => {
+      const known = await transaction.voiceTransfer.findUnique({
+        where: { tenantId_id: { tenantId, id: transferId } },
+      });
+      if (known)
+        return known.fromInteractionId === interactionId &&
+          known.requestedByAgentId === agentId &&
+          known.targetAgentId === targetAgentId
+          ? transferAnswer(known)
+          : { refused: 'ID_IN_USE' };
+      if (await this.offer(transaction, tenantId, transferId)) return { refused: 'ID_IN_USE' };
+      const held = await this.transferable(transaction, input);
+      if ('refused' in held) return held;
+      await transaction.$queryRaw`SELECT id FROM users WHERE tenant_id=${tenantId}::uuid AND id=${targetAgentId}::uuid FOR UPDATE`;
+      const [target] = await this.consultAgents(transaction, input, { onlyAgentId: targetAgentId });
+      if (!target) return { refused: 'TARGET_UNKNOWN' };
+      const ready = target.state === 'FREE';
+      const transfer = await transaction.voiceTransfer.create({
+        data: {
+          tenantId,
+          id: transferId,
+          fromInteractionId: interactionId,
+          kind: 'CONSULT',
+          requestedByAgentId: agentId,
+          targetAgentId,
+          ...(ready
+            ? { note: input.note?.trim() || null }
+            : { status: 'FAILED', reason: 'TARGET_NOT_READY' }),
+        },
+      });
+      if (ready) {
+        await transaction.agentStateLog.create({
+          data: { tenantId, userId: targetAgentId, state: 'RESERVED', reason: transferId },
+        });
+        await this.intent(
+          transaction,
+          tenantId,
+          held.call,
+          held.offer,
+          'transfer.hold',
+          undefined,
+          { transferId, consult: true },
+        );
+      }
+      return transferAnswer(transfer);
+    });
+  }
+
+  /** The other Agents of the tenant, those who can take a call first. A read, as `transferTargets`. */
+  async consultTargets(
+    input: Pick<ManagedVoiceConsultRequest, 'tenantId' | 'interactionId' | 'agentId'> & {
+      search?: string;
+    },
+  ): Promise<{ refused: ManagedVoiceTransferRefusal } | { agents: ManagedVoiceConsultTarget[] }> {
+    return withTenantDatabaseTransaction(this.database, input.tenantId, async (transaction) => {
+      const held = await this.transferable(transaction, input, false);
+      if ('refused' in held) return held;
+      return {
+        agents: await this.consultAgents(transaction, input, {
+          ...(input.search ? { search: input.search } : {}),
+        }),
+      };
+    });
+  }
+
+  private async consultAgents(
+    transaction: Prisma.TransactionClient,
+    { tenantId, agentId }: { tenantId: string; agentId: string },
+    { onlyAgentId, search }: { onlyAgentId?: string; search?: string },
+  ): Promise<ManagedVoiceConsultTarget[]> {
+    return transaction.$queryRaw<ManagedVoiceConsultTarget[]>`
+      SELECT * FROM (SELECT u.id AS "agentId",u.display_name AS name,t.name AS "teamName",CASE
+          WHEN latest.state IS NULL OR latest.state='OFFLINE' THEN 'OFFLINE'
+          WHEN latest.state='BREAK' THEN 'AWAY'
+          WHEN latest.state='AVAILABLE'
+            AND NOT EXISTS(SELECT 1 FROM interactions i WHERE i.tenant_id=u.tenant_id AND i.agent_id=u.id AND i.state IN ('ASSIGNED','ACTIVE','WRAPUP'))
+            AND NOT EXISTS(SELECT 1 FROM voice_managed_commands cmd JOIN voice_managed_offers o ON o.tenant_id=cmd.tenant_id AND o.id=cmd.offer_id
+              WHERE cmd.tenant_id=u.tenant_id AND o.agent_id=u.id AND cmd.status='PENDING' AND cmd.command_type IN ('offer.cancel','call.hangup','leg.hangup'))
+            AND NOT ${CONSULTED_AGENT}
+          THEN 'FREE' ELSE 'BUSY' END AS state
+        FROM users u LEFT JOIN teams t ON t.tenant_id=u.tenant_id AND t.id=u.team_id
+        LEFT JOIN LATERAL(SELECT state::text AS state FROM agent_state_logs s WHERE s.tenant_id=u.tenant_id AND s.user_id=u.id
+          ORDER BY started_at DESC,id DESC LIMIT 1) latest ON true
+        WHERE u.tenant_id=${tenantId}::uuid AND u.role='AGENT' AND u.is_active AND u.extension IS NOT NULL AND u.id<>${agentId}::uuid
+          AND (${onlyAgentId ?? null}::uuid IS NULL OR u.id=${onlyAgentId ?? null}::uuid)
+          AND (${search ?? null}::text IS NULL OR strpos(lower(u.display_name),lower(${search ?? null}))>0
+            OR strpos(lower(t.name),lower(${search ?? null}))>0)) agents
+      ORDER BY array_position(ARRAY['FREE','BUSY','AWAY','OFFLINE'],state),name,"agentId" LIMIT 50`;
+  }
+
+  /** What one of the two Agents wants. A request that is past that step answers with where it stands. */
+  async consultAction(input: {
+    tenantId: string;
+    transferId: string;
+    agentId: string;
+    action: ManagedVoiceConsultAction;
+  }): Promise<ManagedVoiceTransferAnswer> {
+    const { tenantId, transferId, agentId, action } = input;
+    return this.transaction(tenantId, async (transaction) => {
+      const read = () =>
+        transaction.voiceTransfer.findFirst({
+          where: {
+            tenantId,
+            id: transferId,
+            kind: 'CONSULT',
+            ...(action === 'LEAVE' ? { targetAgentId: agentId } : { requestedByAgentId: agentId }),
+          },
+        });
+      const transfer = await read();
+      if (!transfer) return { refused: 'TARGET_UNKNOWN' };
+      const work = await transaction.voiceManagedCall.findUniqueOrThrow({
+        where: { tenantId_interactionId: { tenantId, interactionId: transfer.fromInteractionId } },
+        select: { callUuid: true, telephonyNodeId: true },
+      });
+      const call = await this.findCall(transaction, tenantId, work.callUuid, work.telephonyNodeId);
+      const talking = transfer.status === 'TALKING';
+      if (
+        call?.interactionId === transfer.fromInteractionId &&
+        (talking || transfer.status === 'RINGING')
+      ) {
+        if (action === 'COMPLETE') {
+          if (talking) await this.handOver(transaction, tenantId, call, transfer);
+        } else {
+          const left = talking ? 'CONSULT_HANGUP' : 'NO_ANSWER';
+          const reason = action === 'RETURN' ? 'AGENT_CANCELLED' : left;
+          await this.giveBack(transaction, tenantId, call, transfer, reason);
+        }
+      }
+      return transferAnswer((await read())!);
+    });
+  }
+
+  /** The leg of the second Agent as their offer would be */
+  private consultLeg(transfer: CallTransfer): ManagedOffer {
+    return {
+      id: transfer.id,
+      interactionId: transfer.fromInteractionId,
+      agentId: transfer.targetAgentId!,
+      agentExtension: transfer.consultExtension!,
+      blegUuid: transfer.consultLegUuid!,
+      expiresAt: transfer.consultExpiresAt!,
+      outcome: 'PENDING',
+    };
+  }
+
+  /** The customer is held: the phone of the second Agent rings. */
+  private async ring(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    transfer: CallTransfer,
+    now: Date,
+  ) {
+    const first = await this.offer(transaction, tenantId, call.currentOfferId);
+    const second = await transaction.user.findFirstOrThrow({
+      where: { tenantId, id: transfer.targetAgentId! },
+      select: { extension: true },
+    });
+    const ringing = await this.setTransfer(transaction, tenantId, transfer.id, {
+      status: 'RINGING',
+      customerHeldAt: now,
+      consultExtension: second.extension,
+      consultLegUuid: randomUUID(),
+      consultExpiresAt: new Date(now.getTime() + CONSULT_RING_SECONDS * 1000),
+    });
+    await this.intent(
+      transaction,
+      tenantId,
+      call,
+      this.consultLeg(ringing),
+      'consult.create',
+      undefined,
+      {
+        transferId: transfer.id,
+        firstLegUuid: first!.blegUuid,
+        // the phone shows the colleague, not the customer
+        caller: first!.agentExtension,
+      },
+    );
+  }
+
+  /** The open request whose second Agent the event is about, if it is about one. */
+  private async consultOf(
+    transaction: Prisma.TransactionClient,
+    event: ManagedVoiceEvent,
+    call: ManagedCall,
+  ): Promise<CallTransfer | null> {
+    if (!event.offerId || !event.agentId || !event.blegUuid) return null;
+    return transaction.voiceTransfer.findFirst({
+      where: {
+        tenantId: event.tenantId,
+        id: event.offerId,
+        fromInteractionId: call.interactionId,
+        targetAgentId: event.agentId,
+        consultLegUuid: event.blegUuid,
+        endedAt: null,
+      },
+    });
+  }
+
+  private async consultEvent(
+    transaction: Prisma.TransactionClient,
+    event: ManagedVoiceEvent,
+    call: ManagedCall,
+    transfer: CallTransfer,
+    now: Date,
+  ) {
+    const { tenantId } = event;
+    const ringing = transfer.status === 'RINGING';
+    if (event.type === 'call.answered' && ringing && now < transfer.consultExpiresAt!) {
+      const first = await this.offer(transaction, tenantId, call.currentOfferId);
+      await this.setTransfer(transaction, tenantId, transfer.id, { status: 'TALKING' });
+      await transaction.agentStateLog.create({
+        data: { tenantId, userId: transfer.targetAgentId!, state: 'BUSY', reason: transfer.id },
+      });
+      await this.intent(
+        transaction,
+        tenantId,
+        call,
+        this.consultLeg(transfer),
+        'consult.bridge',
+        undefined,
+        { transferId: transfer.id, firstLegUuid: first!.blegUuid },
+      );
+    } else if (ringing && event.type !== 'call.bridge')
+      await this.giveBack(transaction, tenantId, call, transfer, 'NO_ANSWER');
+    // while COMPLETING the pending transfer.bridge finds out
+    else if (event.type === 'call.hangup' && transfer.status === 'TALKING')
+      await this.giveBack(transaction, tenantId, call, transfer, 'CONSULT_HANGUP');
+  }
+
+  /** Nobody answered in time, or the customer has waited for as long as the two Agents may talk. */
+  private async endLateConsults(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    nodeId: string,
+  ) {
+    const late = await transaction.$queryRaw<{ id: string; callUuid: string }[]>`
+      SELECT t.id,c.call_uuid AS "callUuid" FROM voice_transfers t
+      JOIN voice_managed_calls c ON c.tenant_id=t.tenant_id AND c.interaction_id=t.from_interaction_id
+      WHERE t.tenant_id=${tenantId}::uuid AND c.telephony_node_id=${nodeId} AND t.ended_at IS NULL AND t.kind='CONSULT'
+        AND ((t.status='RINGING' AND t.consult_expires_at<=clock_timestamp())
+          OR (t.status='TALKING' AND t.customer_held_at<=clock_timestamp()-${CONSULT_HOLD_SECONDS}::int*interval '1 second'))`;
+    for (const { id, callUuid } of late) {
+      const call = await this.findCall(transaction, tenantId, callUuid, nodeId);
+      const transfer = await transaction.voiceTransfer.findUniqueOrThrow({
+        where: { tenantId_id: { tenantId, id } },
+      });
+      if (call?.interactionId !== transfer.fromInteractionId) continue;
+      await this.giveBack(
+        transaction,
+        tenantId,
+        call,
+        transfer,
+        transfer.status === 'RINGING' ? 'NO_ANSWER' : 'HOLD_LIMIT',
+      );
+    }
+  }
+
+  /** The customer goes back to the first Agent; the second one is let go after that. */
+  private async giveBack(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    transfer: CallTransfer,
+    reason: 'NO_ANSWER' | 'AGENT_CANCELLED' | 'CONSULT_HANGUP' | 'HOLD_LIMIT' | 'BRIDGE_FAILED',
+  ) {
+    await this.setTransfer(transaction, tenantId, transfer.id, { status: 'RETURNING', reason });
+    const first = await this.offer(transaction, tenantId, call.currentOfferId);
+    await this.intent(transaction, tenantId, call, first, 'transfer.bridge', undefined, {
+      transferId: transfer.id,
+      back: true,
+    });
+    await this.dismissConsultant(transaction, tenantId, call, transfer);
+  }
+
+  /** The customer goes to the second Agent; the work changes hands once FreeSWITCH joined them (`settleBridge`). */
+  private async handOver(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    transfer: CallTransfer,
+  ) {
+    await this.setTransfer(transaction, tenantId, transfer.id, { status: 'COMPLETING' });
+    await this.intent(
+      transaction,
+      tenantId,
+      call,
+      this.consultLeg(transfer),
+      'transfer.bridge',
+      undefined,
+      { transferId: transfer.id },
+    );
+  }
+
+  /** The first Agent is off the call while the customer waits: whoever is left gets the customer. */
+  private async firstAgentLeft(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    transfer: CallTransfer,
+    now: Date,
+  ) {
+    if (transfer.status === 'TALKING') await this.handOver(transaction, tenantId, call, transfer);
+    else if (transfer.status === 'RINGING' || transfer.status === 'RETURNING')
+      await this.waitAgain(transaction, tenantId, call, transfer, now);
+    // REQUESTED: only the pending transfer.hold knows whether the customer stays; COMPLETING: the bridge decides
+  }
+
+  /** Nobody is left: the customer waits in the queue of the call. */
+  private async waitAgain(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    transfer: CallTransfer,
+    now: Date,
+  ) {
+    await this.dismissConsultant(transaction, tenantId, call, transfer);
+    await this.handOn(transaction, tenantId, call, transfer, call.queueId!, now);
+    // a bridge that did not come about can have ended the waiting sound
+    const { callUuid, telephonyNodeId } = call;
+    this.silent.set(callUuid, { tenantId, telephonyNodeId, callUuid });
+  }
+
+  /** FreeSWITCH joined the customer and the second Agent: new work of that Agent, in the queue of the call. */
+  private async takeOver(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    transfer: CallTransfer,
+    now: Date,
+  ) {
+    const leg = this.consultLeg(transfer);
+    const next = await this.nextSegment(
+      transaction,
+      tenantId,
+      call,
+      transfer,
+      call.queueId!,
+      now,
+      leg,
+    );
+    if (!next) return;
+    await transaction.$executeRaw`INSERT INTO voice_managed_offers(tenant_id,id,interaction_id,agent_id,agent_extension,bleg_uuid,assigned_at,expires_at,outcome)
+      VALUES(${tenantId}::uuid,${leg.id}::uuid,${next}::uuid,${leg.agentId}::uuid,${leg.agentExtension},${leg.blegUuid}::uuid,
+        ${transfer.customerHeldAt},${leg.expiresAt},'ANSWERED')`;
+    await transaction.$executeRaw`UPDATE voice_managed_calls SET current_offer_id=${leg.id}::uuid WHERE tenant_id=${tenantId}::uuid AND interaction_id=${next}::uuid`;
+    await recordVoiceHandlingAttribution(transaction, {
+      tenantId,
+      interactionId: next,
+      agentId: leg.agentId,
+      sourceEventId: `offer:${leg.id}`,
+    });
+    await transaction.agentStateLog.create({
+      data: { tenantId, userId: leg.agentId, state: 'BUSY', reason: next },
+    });
+    await this.log(transaction, tenantId, next, 'interaction.answered', {
+      agentId: leg.agentId,
+      offerId: leg.id,
+    });
+    const taken = await this.findCall(transaction, tenantId, call.callUuid, call.telephonyNodeId);
+    // what later steps of any call go by; it finds the two already joined
+    await this.intent(transaction, tenantId, taken!, leg, 'call.bridge', undefined, {
+      takenOver: true,
+    });
+  }
+
+  /** The second Agent is not needed any more; free again once their leg has ended (`dispatch`). */
+  private async dismissConsultant(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    transfer: CallTransfer,
+  ) {
+    if (transfer.kind !== 'CONSULT') return;
+    if (transfer.consultLegUuid)
+      await this.intent(
+        transaction,
+        tenantId,
+        call,
+        this.consultLeg(transfer),
+        'leg.hangup',
+        undefined,
+        { transferId: transfer.id },
+      );
+    else await this.release(transaction, tenantId, transfer.id, transfer.targetAgentId!);
+  }
+
+  /** The leg of the second Agent while the two Agents talk, as `readback` takes it */
+  private async talkingLeg(
+    tenantId: string,
+    nodeId: string,
+    callUuid: string,
+  ): Promise<ManagedVoiceDirectCommand | null> {
+    const [leg] = await withTenantDatabaseTransaction(
+      this.database,
+      tenantId,
+      (transaction) => transaction.$queryRaw<{ payload: ManagedVoiceDirectCommand }[]>`
+      SELECT cmd.payload FROM voice_transfers t
+      JOIN voice_managed_commands cmd ON cmd.tenant_id=t.tenant_id AND cmd.transfer_id=t.id AND cmd.command_type='consult.create'
+      WHERE t.tenant_id=${tenantId}::uuid AND t.status='TALKING' AND cmd.telephony_node_id=${nodeId} AND cmd.call_uuid=${callUuid}`,
+    );
+    return leg?.payload ?? null;
+  }
+
+  /** Whether the step of a consult that a command is for has passed. */
+  private async consultOver(
+    transaction: Prisma.TransactionClient,
+    command: ManagedVoiceDirectCommand,
+    now: Date,
+  ): Promise<boolean> {
+    if (
+      command.type !== 'consult.create' &&
+      command.type !== 'consult.bridge' &&
+      command.type !== 'transfer.bridge'
+    )
+      return false;
+    const transfer = await transaction.voiceTransfer.findUnique({
+      where: { tenantId_id: { tenantId: command.tenantId, id: command.transferId! } },
+      select: { status: true, consultExpiresAt: true },
+    });
+    if (command.type === 'consult.create')
+      return transfer?.status !== 'RINGING' || now >= transfer.consultExpiresAt!;
+    if (command.type === 'consult.bridge') return transfer?.status !== 'TALKING';
+    return transfer?.status !== (command.back ? 'RETURNING' : 'COMPLETING');
   }
 
   private async terminal(
@@ -1527,6 +2108,7 @@ export class ManagedVoiceRuntime {
     tenantId: string,
     interactionId: string,
     agentId: string,
+    states: string[] = ['RESERVED'],
   ) {
     await transaction.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended('dc:v1:voice-config:'||${tenantId},0))`;
     await transaction.$queryRaw`SELECT id FROM users WHERE tenant_id=${tenantId}::uuid AND id=${agentId}::uuid FOR UPDATE`;
@@ -1534,7 +2116,7 @@ export class ManagedVoiceRuntime {
       where: { tenantId, userId: agentId },
       orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
     });
-    if (latest?.state !== 'RESERVED' || latest.reason !== interactionId) return;
+    if (!latest || !states.includes(latest.state) || latest.reason !== interactionId) return;
     if (
       await transaction.interaction.findFirst({
         where: { tenantId, agentId, state: { in: ['ASSIGNED', 'ACTIVE', 'WRAPUP'] } },
@@ -1564,12 +2146,21 @@ export class ManagedVoiceRuntime {
     offer: ManagedOffer | null,
     type: ManagedVoiceDirectCommand['type'],
     reason?: string,
-    { notBefore, transferId }: { notBefore?: Date; transferId?: string } = {},
+    {
+      notBefore,
+      transferId,
+      ...about
+    }: { notBefore?: Date } & Pick<
+      ManagedVoiceDirectCommand,
+      'transferId' | 'consult' | 'firstLegUuid' | 'back' | 'takenOver' | 'caller'
+    > = {},
   ) {
+    // the second Agent has no offer before the transfer completes: the command names the request in its place
+    const offerId = offer && offer.id !== transferId ? offer.id : null;
     const [existing] = await transaction.$queryRaw<
       { id: string }[]
     >`SELECT id FROM voice_managed_commands WHERE tenant_id=${tenantId}::uuid
-      AND interaction_id=${call.interactionId}::uuid AND offer_id IS NOT DISTINCT FROM ${offer?.id ?? null}::uuid AND command_type=${type}
+      AND interaction_id=${call.interactionId}::uuid AND offer_id IS NOT DISTINCT FROM ${offerId}::uuid AND command_type=${type}
       AND transfer_id IS NOT DISTINCT FROM ${transferId ?? null}::uuid`;
     if (existing) {
       if (type === 'offer.cancel' && reason === 'LATE_ANSWER') {
@@ -1596,9 +2187,10 @@ export class ManagedVoiceRuntime {
       ...(reason ? { reason } : {}),
       ...(notBefore ? { notBefore: notBefore.toISOString() } : {}),
       ...(transferId ? { transferId } : {}),
+      ...about,
     };
     await transaction.$executeRaw`INSERT INTO voice_managed_commands(tenant_id,id,interaction_id,telephony_node_id,call_uuid,offer_id,command_type,payload,transfer_id)
-      VALUES(${tenantId}::uuid,${command.commandId}::uuid,${call.interactionId}::uuid,${call.telephonyNodeId},${call.callUuid},${offer?.id ?? null}::uuid,${type},${JSON.stringify(command)}::jsonb,${transferId ?? null}::uuid)`;
+      VALUES(${tenantId}::uuid,${command.commandId}::uuid,${call.interactionId}::uuid,${call.telephonyNodeId},${call.callUuid},${offerId}::uuid,${type},${JSON.stringify(command)}::jsonb,${transferId ?? null}::uuid)`;
   }
 
   private async dispatch(tenantId: string, nodeId: string, callUuid: string) {
@@ -1654,15 +2246,20 @@ export class ManagedVoiceRuntime {
                 offer.id !== call.currentOfferId)) ||
             // the call ended before the customer was held
             (row.payload.type === 'transfer.hold' &&
-              (call.interactionId !== row.payload.interactionId || call.state !== 'ACTIVE'))
+              (call.interactionId !== row.payload.interactionId || call.state !== 'ACTIVE')) ||
+            (await this.consultOver(dispatcher, row.payload, now))
           ) {
             await dispatcher.$executeRaw`UPDATE voice_managed_commands SET status='OBSOLETE' WHERE tenant_id=${tenantId}::uuid AND id=${row.id}::uuid AND status='PENDING'`;
             return;
           }
           // checked before FreeSWITCH is asked, so it also ends a hold whose answer could not be stored, and a request
           // that was not sent in time does not move a call that went on since
+          const settle = (customer: ManagedVoiceHeldCustomer | 'UNKNOWN') =>
+            row.payload.type === 'transfer.hold'
+              ? this.settleHold(row.payload, customer)
+              : this.settleBridge(row.payload, customer);
           if (await this.holdExpired(dispatcher, row.payload)) {
-            await this.settleHold(row.payload, 'UNKNOWN');
+            await settle('UNKNOWN');
             changed = true;
             return;
           }
@@ -1699,11 +2296,11 @@ export class ManagedVoiceRuntime {
             await dispatcher.$executeRaw`UPDATE voice_managed_commands SET attempts=attempts+1,last_error=${lastError} WHERE tenant_id=${tenantId}::uuid AND id=${row.id}::uuid AND status='PENDING'`;
             return;
           }
-          if (row.payload.type === 'transfer.hold') {
+          if (row.payload.type === 'transfer.hold' || row.payload.type === 'transfer.bridge') {
             // an answer that does not say where the customer is confirms nothing
             confirmed = confirmed && customer !== undefined;
             if (confirmed) {
-              await this.settleHold(row.payload, customer!);
+              await settle(customer!);
               changed = true;
               return;
             }
@@ -1722,6 +2319,19 @@ export class ManagedVoiceRuntime {
               row.payload.agentId,
             );
           }
+          // the leg of a second Agent who did not take the customer
+          if (
+            confirmed &&
+            row.payload.type === 'leg.hangup' &&
+            row.payload.offerId === row.payload.transferId
+          )
+            await this.release(
+              dispatcher,
+              tenantId,
+              row.payload.transferId!,
+              row.payload.agentId!,
+              ['RESERVED', 'BUSY'],
+            );
         },
         { timeout: 120000 },
       );
