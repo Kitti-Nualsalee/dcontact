@@ -3,7 +3,8 @@ import test from 'node:test';
 import { parseEslEvent } from './esl-event.js';
 import { normalizeFreeSwitchEvent } from './freeswitch-normalizer.js';
 import { normalizeManagedVoiceEvent } from './managed-voice-events.js';
-import { callerE164, phoneInboundPark } from './phone-inbound.js';
+import { shownCallerNumber } from './managed-voice-adapter.js';
+import { callerE164, phoneInboundOriginateCommand, phoneInboundPark } from './phone-inbound.js';
 
 test('parses FreeSWITCH plain event payload after ESL framing headers', () => {
   assert.deepEqual(
@@ -118,4 +119,38 @@ test('an international caller and number called reach every reader with the plus
     }),
   );
   assert.equal(callerE164(park?.callerNumber), '+66810000004');
+});
+
+test('a decoded caller that is not a plain number never reaches a dial string', () => {
+  const ids = 'a0000000-0000-4000-8000-00000000000';
+  for (const caller of [
+    '1%0Aapi%20hupall',
+    '0810000004%2Cdcontact_tenant_id%3Dx',
+    '0810000004%7Duser/1102',
+    '0810000004%0D%0A',
+  ]) {
+    const park = phoneInboundPark(
+      event({
+        'Event-Name': 'CHANNEL_CREATE',
+        'Unique-ID': `${ids}4`,
+        'Caller-Caller-ID-Number': caller,
+        'Caller-Destination-Number': '3001',
+        variable_domain_name: 'demo.local',
+        variable_dcontact_phone_inbound: 'true',
+      }),
+    )!;
+    const number = decodeURIComponent(caller);
+    assert.equal(park.callerNumber, number);
+    assert.equal(shownCallerNumber(park.callerNumber), 'anonymous');
+    const originate = phoneInboundOriginateCommand({
+      callId: `${ids}1`,
+      tenantId: `${ids}2`,
+      nodeId: 'fs-test',
+      extension: '1101',
+      sipDomain: park.sipDomain,
+      callerNumber: park.callerNumber,
+    });
+    assert.match(originate, /origination_caller_id_number=anonymous,/);
+    assert.equal(originate.includes(number), false);
+  }
 });
