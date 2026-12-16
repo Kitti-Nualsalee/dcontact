@@ -926,7 +926,10 @@ export class ManagedVoiceRuntime {
     return overflowQueueId ? this.move(transaction, tenantId, call, overflowQueueId, now) : false;
   }
 
-  /** Moves a waiting call, once, to another queue that can take it now; its wait starts again there. */
+  /**
+   * Moves a waiting call, once, to another queue that can take it now; its wait starts again there, also for the
+   * service level of that queue (as at the hand-over of a flow).
+   */
   private async move(
     transaction: Prisma.TransactionClient,
     tenantId: string,
@@ -945,7 +948,7 @@ export class ManagedVoiceRuntime {
     const fromQueueId = call.queueId;
     await transaction.interaction.updateMany({
       where: { tenantId, id: call.interactionId, state: 'QUEUED' },
-      data: { queueId: toQueueId },
+      data: { queueId: toQueueId, queuedAt: now },
     });
     await transaction.$executeRaw`UPDATE voice_managed_calls SET overflow_from_queue_id=${fromQueueId}::uuid,
       first_queue_entered_at=stamp.entered,preanswer_deadline=stamp.entered+${backup.maxWaitSec}*interval '1 second'

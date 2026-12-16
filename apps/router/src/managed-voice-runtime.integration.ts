@@ -789,9 +789,18 @@ test('AM2.1 a call whose wait ends moves once to the backup queue and waits for 
   await distribute(context, backup, { wait: 30, overflow: queueId });
   await handleAndFlush(runtime, event);
   await age(context, event.callUuid, 15);
+  await owner.interaction.updateMany({
+    where: { tenantId, externalId: event.callUuid },
+    data: { queuedAt: new Date(Date.now() - 600_000) },
+  });
   await tickAndFlush(runtime, tenantId, 'fs-test');
   const moved = await waitOf(context, event.callUuid);
   assert.equal(moved.queueId, backup);
+  // the service level of the backup queue counts from the move
+  const { queuedAt } = await owner.interaction.findFirstOrThrow({
+    where: { tenantId, externalId: event.callUuid },
+  });
+  assert.ok(Math.abs(Date.now() - queuedAt.getTime()) < 60_000);
   assert.equal(moved.waitSec, 30);
   assert.equal(moved.reason, null);
   assert.equal(commands.filter((command) => command.type === 'offer.cancel').length, 1);
