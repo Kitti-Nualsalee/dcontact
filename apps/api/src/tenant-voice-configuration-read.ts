@@ -9,6 +9,8 @@ import {
 import type { ConfigurationKind } from './tenant-voice-configuration.js';
 import { managedRuntimeReady } from './tenant-voice-runtime-readiness.js';
 import { policyView, readDistributions } from './voice-queue-distribution.js';
+import { resolveCallTransfer } from './call-transfers-config.js';
+import { readQueueTransfers } from './voice-queue-transfers.js';
 import { readQueueHours } from './voice-queue-hours.js';
 type Tx = Prisma.TransactionClient;
 export function configurationRuntime(db: PrismaClient, identity: VoiceActor, rawId: string) {
@@ -159,6 +161,10 @@ export async function configurationRead(
       transcription: { mode: transcriptionMode, language: transcriptionLanguage },
       distribution: distribution ?? null,
       hours: (await readQueueHours(tx, identity.tenantId, [id])).get(id) ?? null,
+      // absent where no call can be transferred: the Console has nothing to set then
+      ...(resolveCallTransfer(process.env)
+        ? { transfers: (await readQueueTransfers(tx, identity.tenantId, [id])).get(id) ?? null }
+        : {}),
     };
   }
   if (kind === 'requirements') {

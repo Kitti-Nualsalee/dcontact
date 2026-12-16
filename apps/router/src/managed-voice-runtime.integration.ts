@@ -2295,3 +2295,55 @@ test('T5 two Agents ask the same colleague at once: one of them is told that the
     'REQUESTED',
   ]);
 });
+
+test('T6 the queue of the call says where its Agents may send it', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { runtime, owner, tenantId, interactionId, agentId, targetAgentId, queueId } = context;
+  const asked = { tenantId, interactionId, agentId };
+  const { teamId } = await owner.user.findUniqueOrThrow({ where: { id: targetAgentId } });
+  const { id: billing } = await owner.queue.findFirstOrThrow({ where: { tenantId, teamId } });
+  const other = await owner.queue.findFirstOrThrow({ where: { tenantId, id: queueId } });
+  const set = (data: Prisma.VoiceManagedQueuePolicyUpdateInput) =>
+    withoutTriggers(owner, (transaction) =>
+      transaction.voiceManagedQueuePolicy.update({
+        where: { tenantId_queueId: { tenantId, queueId } },
+        data,
+      }),
+    );
+  const lists = async () => {
+    const queues = await runtime.transferTargets(asked);
+    const agents = await runtime.consultTargets(asked);
+    assert.ok('queues' in queues && 'agents' in agents);
+    return [
+      queues.queues.map((queue) => queue.queueId),
+      agents.agents.map((agent) => agent.agentId),
+    ];
+  };
+  assert.deepEqual(await lists(), [[billing], [targetAgentId]]);
+  await set({ transferQueues: 'LISTED', transferQueueIds: [billing] });
+  await set({ transferAgents: 'LISTED', transferTeamIds: [teamId!] });
+  assert.deepEqual(await lists(), [[billing], [targetAgentId]]);
+  // a list of others, and an Agent without a team is in none
+  await set({ transferQueueIds: [randomUUID()], transferTeamIds: [other.teamId ?? randomUUID()] });
+  assert.deepEqual(await lists(), [[], []]);
+  await set({ transferTeamIds: [teamId!] });
+  await withoutTriggers(owner, (transaction) =>
+    transaction.user.update({ where: { id: targetAgentId }, data: { teamId: null } }),
+  );
+  assert.deepEqual(await lists(), [[], []]);
+  await set({ transferQueues: 'NONE', transferQueueIds: [] });
+  await set({ transferAgents: 'NONE', transferTeamIds: [] });
+  assert.deepEqual(await lists(), [[], []]);
+  // asking anyway is refused before anything happens to the customer
+  assert.deepEqual(await context.consult(), { refused: 'TARGET_UNKNOWN' });
+  assert.deepEqual(
+    await runtime.requestQueueTransfer({
+      ...asked,
+      transferId: randomUUID(),
+      targetQueueId: billing,
+    }),
+    { refused: 'TARGET_UNKNOWN' },
+  );
+  assert.equal(await owner.voiceTransfer.count({ where: { tenantId } }), 0);
+});

@@ -485,6 +485,66 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
       /VOICE_CONFIG_V1_REQUIRED/,
     );
   });
+  await context.test('T6 an Admin sets where the calls of a queue may be transferred', async () => {
+    const own = await create('queues');
+    const night = await create('queues');
+    const all = { queues: 'ALL', queueIds: [], agents: 'ALL', teamIds: [] };
+    const listed = { queues: 'LISTED', queueIds: [night.id], agents: 'LISTED', teamIds: [teamId] };
+    const read = async () => (await request(`/queues/${own.id}`)).json();
+    const patch = (body: object, revision = 1, token = 'admin') =>
+      request(`/queues/${own.id}`, 'PATCH', { ...envelope(revision), transfers: body }, token);
+    const codeOf = async (response: TestResponse) => (await response.json()).code;
+    // without transfer in the deployment there is nothing to set
+    assert.equal('transfers' in (await read()), false);
+    assert.equal(await codeOf(await patch(listed)), 'CAPABILITY_NOT_READY');
+    const before = process.env.CALL_TRANSFER;
+    process.env.CALL_TRANSFER = 'on';
+    try {
+      assert.deepEqual((await read()).transfers, all);
+      const legacy = await owner.queue.create({
+        data: { tenantId, name: randomUUID(), teamId, channels: ['VOICE'] },
+      });
+      const elsewhere = randomUUID();
+      await owner.tenant.create({
+        data: { id: elsewhere, name: 'Other', slug: elsewhere, sipDomain: `${elsewhere}.test` },
+      });
+      const foreign = await owner.team.create({ data: { tenantId: elsewhere, name: 'Other' } });
+      for (const wrong of [
+        { queues: 'SOME' },
+        { agents: undefined },
+        { queueIds: [] },
+        { queueIds: ['billing'] },
+        { queueIds: [own.id] },
+        { queueIds: [randomUUID()] },
+        { queueIds: [legacy.id] },
+        { queues: 'ALL' },
+        { agents: 'NONE' },
+        { teamIds: [] },
+        { teamIds: [foreign.id] },
+        { extra: 1 },
+      ])
+        assert.equal(
+          await codeOf(await patch({ ...listed, ...wrong })),
+          'VALIDATION_FAILED',
+          JSON.stringify(wrong),
+        );
+      assert.equal((await patch(listed, 1, 'supervisor')).status, 403);
+      assert.deepEqual((await read()).transfers, all);
+      const saved = await patch(listed);
+      assert.equal(saved.status, 200, await saved.clone().text());
+      assert.deepEqual((await saved.json()).transfers, listed);
+      // saving the rest of the queue keeps it
+      const { hours } = await read();
+      const other = await request(`/queues/${own.id}`, 'PATCH', { ...envelope(2), hours });
+      assert.equal(other.status, 200);
+      assert.deepEqual((await read()).transfers, listed);
+      const none = { queues: 'NONE', queueIds: [], agents: 'NONE', teamIds: [] };
+      assert.deepEqual((await (await patch(none, 3)).json()).transfers, none);
+    } finally {
+      if (before === undefined) delete process.env.CALL_TRANSFER;
+      else process.env.CALL_TRANSFER = before;
+    }
+  });
   await context.test('AM2.3 an Admin sets when a queue takes calls', async () => {
     const own = await create('queues');
     const night = await create('queues');

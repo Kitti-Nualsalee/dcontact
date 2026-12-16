@@ -163,7 +163,8 @@
     "distribution": "Distribution",
     "hours": "Hours",
     "recording": "Recording",
-    "afterWork": "After work"
+    "afterWork": "After work",
+    "transfers": "Transfers"
   },
   "distribution": {
     "title": "Distribution and waiting",
@@ -410,5 +411,45 @@
       "FORBIDDEN": "You may no longer change this queue.",
       "FAILED": "Check the connection, then press \"Continue\"."
     }
+  },
+  "transfers": {
+    "title": "Transfers from the queue",
+    "scope": "Where Agents may transfer the calls of this queue. Moves the system makes, such as to a backup queue or when the queue is closed, are not affected.",
+    "queues": {
+      "group": "Transfer to another queue",
+      "label": "Queues to transfer to",
+      "hint": "The queue must also be open and staffed at that moment.",
+      "ALL": "All queues",
+      "LISTED": "Selected queues only",
+      "NONE": "No transfer to queues",
+      "list": "Queues calls can go to",
+      "count_one": "{{count}} queue selected. New queues are not added by themselves.",
+      "count_other": "{{count}} queues selected. New queues are not added by themselves.",
+      "search": "Search queues",
+      "none": "There is no other voice queue yet",
+      "hidden": "Queue not in the list ({{id}})",
+      "empty": "Select at least one queue, or choose “No transfer to queues”",
+      "tooMany": "Select at most {{max}} queues"
+    },
+    "agents": {
+      "group": "Talk to an Agent before a transfer",
+      "label": "Teams whose Agents can be called",
+      "hint": "The Agent holds the customer, talks to a colleague, then transfers or goes back.",
+      "ALL": "All teams",
+      "LISTED": "Selected teams only",
+      "NONE": "No transfer to Agents",
+      "list": "Teams that can be called",
+      "count_one": "{{count}} team selected. New teams are not added by themselves.",
+      "count_other": "{{count}} teams selected. New teams are not added by themselves.",
+      "search": "Search teams",
+      "none": "There is no team yet",
+      "hidden": "Team not in the list ({{id}})",
+      "empty": "Select at least one team, or choose “No transfer to Agents”",
+      "tooMany": "Select at most {{max}} teams"
+    },
+    "noMatch": "No name matches",
+    "closed": "Agents cannot transfer calls of this queue at all. Their transfer button is off and says why.",
+    "save": "Save transfers",
+    "saved": "Transfers saved. They apply from now on."
   }
 }

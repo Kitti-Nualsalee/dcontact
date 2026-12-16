@@ -175,6 +175,7 @@ function actorOf(request: AuthenticatedGatewayRequest): { tenantId: string; agen
  * What the Workspace shows of transfers on the call the Agent holds. The caller has checked that it is their work.
  * - `transferable`: whether this kind of call can be sent on, not whether it can be now (that takes an ACTIVE call and
  *   a deployment with transfer on); absent for a call outside the managed runtime
+ * - `transferKinds`: the ways the queue of the call leaves open (T6); none = its Agents do not transfer calls
  * - `transfer`: the Agent's latest request on this call
  * - `transferredFrom`: who sent the call here; the note only once the Agent has answered
  */
@@ -198,8 +199,24 @@ export async function readCallTransfers(
       where: { tenantId, newInteractionId: interaction.id },
     }),
   ];
-  const transferable = call.kind === 'INBOUND';
-  if (!own && !arrived) return { transferable };
+  const work = await transaction.interaction.findFirst({
+    where: { tenantId, id: interaction.id },
+    select: { queueId: true },
+  });
+  const policy =
+    work?.queueId &&
+    (await transaction.voiceManagedQueuePolicy.findUnique({
+      where: { tenantId_queueId: { tenantId, queueId: work.queueId } },
+      select: { transferQueues: true, transferAgents: true },
+    }));
+  const ability = {
+    transferable: call.kind === 'INBOUND',
+    transferKinds: [
+      ...(policy && policy.transferQueues === 'NONE' ? [] : ['QUEUE']),
+      ...(policy && policy.transferAgents === 'NONE' ? [] : ['CONSULT']),
+    ],
+  };
+  if (!own && !arrived) return ability;
   const target = own?.targetAgentId
     ? await transaction.user.findFirst({
         where: { tenantId, id: own.targetAgentId },
@@ -233,7 +250,7 @@ export async function readCallTransfers(
     source?.queueId,
   ]);
   return {
-    transferable,
+    ...ability,
     ...(own
       ? {
           transfer: {

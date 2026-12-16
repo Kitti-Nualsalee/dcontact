@@ -165,6 +165,7 @@ export function CopyQueue({
               }
             : {}),
           ...(from.hours ? { hours: from.hours } : {}),
+          ...(from.transfers ? { transfers: from.transfers } : {}),
         };
       }
       await config.queue(made.current!.id, sent.current.settings);

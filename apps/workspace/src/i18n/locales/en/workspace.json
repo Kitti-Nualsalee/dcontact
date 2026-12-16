@@ -1326,6 +1326,7 @@
       "title": "Talk before a transfer",
       "leaveHint": "The customer goes back to {{agent}}. Hanging up does the same."
     },
-    "chosen": "Chosen: {{name}}"
+    "chosen": "Chosen: {{name}}",
+    "closedByQueue": "This queue does not allow transfers"
   }
 }
