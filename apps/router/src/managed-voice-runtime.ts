@@ -63,6 +63,9 @@ interface ManagedCall {
   actions?: VoiceFlowAction[];
 }
 
+/** #1267: how long a transfer waits for Telephony to say where the customer is */
+const HOLD_LIMIT_SECONDS = 20;
+
 const CALL_COLUMNS = Prisma.sql`i.id AS "interactionId",i.state,i.agent_id AS "agentId",i.queue_id AS "queueId",
   c.call_uuid AS "callUuid",c.telephony_node_id AS "telephonyNodeId",c.first_queue_entered_at AS "firstQueueEnteredAt",
   c.preanswer_deadline AS "preanswerDeadline",c.current_offer_id AS "currentOfferId",c.terminal_reason AS "terminalReason",
@@ -1257,15 +1260,22 @@ export class ManagedVoiceRuntime {
     return !!staffed && (await this.hours(transaction, tenantId, queueId, now)).open;
   }
 
-  /** Takes over what FreeSWITCH said about the customer: one transaction with the confirmation of the command. */
+  /**
+   * Takes over what FreeSWITCH said about the customer: one transaction with the end of the command. UNKNOWN: it could
+   * not be told for too long, so the customer goes back to the Agent instead of waiting with nobody.
+   */
   private async settleHold(
     command: ManagedVoiceDirectCommand,
-    customer: ManagedVoiceHeldCustomer,
+    customer: ManagedVoiceHeldCustomer | 'UNKNOWN',
   ): Promise<void> {
     const { tenantId } = command;
     await this.transaction(tenantId, async (transaction) => {
-      await transaction.$executeRaw`UPDATE voice_managed_commands SET attempts=attempts+1,status='CONFIRMED',
-        confirmed_at=clock_timestamp(),last_error=NULL WHERE tenant_id=${tenantId}::uuid AND id=${command.commandId}::uuid AND status='PENDING'`;
+      const known = customer !== 'UNKNOWN';
+      const settled =
+        await transaction.$executeRaw`UPDATE voice_managed_commands SET attempts=attempts+1,status=${known ? 'CONFIRMED' : 'OBSOLETE'},
+        confirmed_at=CASE WHEN ${known} THEN clock_timestamp() ELSE NULL END,last_error=${known ? null : 'DIRECT_PORT_UNCONFIRMED'}
+        WHERE tenant_id=${tenantId}::uuid AND id=${command.commandId}::uuid AND status='PENDING'`;
+      if (!settled) return;
       const key = { tenantId_id: { tenantId, id: command.transferId! } };
       const transfer = await transaction.voiceTransfer.findUnique({ where: key });
       const call = await this.findCall(
@@ -1283,12 +1293,17 @@ export class ManagedVoiceRuntime {
         return;
       const now = await this.now(transaction);
       if (customer === 'HELD') await this.handOn(transaction, tenantId, call, transfer, now);
-      else if (customer === 'WITH_AGENT')
+      else if (customer !== 'GONE') {
         await transaction.voiceTransfer.update({
           where: key,
           data: { status: 'FAILED', reason: 'HOLD_FAILED' },
         });
-      else
+        // the bridge with the Agent is made again if it is gone, and no transfer is accepted until it is confirmed
+        if (!known)
+          await transaction.$executeRaw`UPDATE voice_managed_commands SET status='PENDING',confirmed_at=NULL
+            WHERE tenant_id=${tenantId}::uuid AND interaction_id=${call.interactionId}::uuid AND offer_id=${command.offerId}::uuid
+              AND command_type='call.bridge' AND status='CONFIRMED'`;
+      } else
         await this.hangup(
           transaction,
           {
@@ -1301,6 +1316,17 @@ export class ManagedVoiceRuntime {
           now,
         );
     });
+  }
+
+  private async holdExpired(
+    transaction: Prisma.TransactionClient,
+    command: ManagedVoiceDirectCommand,
+  ): Promise<boolean> {
+    if (command.type !== 'transfer.hold') return false;
+    const [row] = await transaction.$queryRaw<{ expired: boolean }[]>`
+      SELECT created_at<clock_timestamp()-${HOLD_LIMIT_SECONDS}::int*interval '1 second' AS expired
+      FROM voice_managed_commands WHERE tenant_id=${command.tenantId}::uuid AND id=${command.commandId}::uuid`;
+    return row?.expired === true;
   }
 
   /** Ends the work of the Agent and creates the next segment, which waits in the target queue. */
@@ -1516,7 +1542,7 @@ export class ManagedVoiceRuntime {
       (transaction) => transaction.$queryRaw<{ id: string; payload: ManagedVoiceDirectCommand }[]>`
       SELECT id,payload FROM voice_managed_commands WHERE tenant_id=${tenantId}::uuid AND telephony_node_id=${nodeId} AND call_uuid=${callUuid} AND status='PENDING' ORDER BY created_at,id`,
     );
-    let handedOn = false;
+    let changed = false;
     for (const row of commands) {
       if (row.payload.notBefore && Date.now() < Date.parse(row.payload.notBefore)) continue;
       await withTenantDatabaseTransaction(
@@ -1567,6 +1593,13 @@ export class ManagedVoiceRuntime {
             await dispatcher.$executeRaw`UPDATE voice_managed_commands SET status='OBSOLETE' WHERE tenant_id=${tenantId}::uuid AND id=${row.id}::uuid AND status='PENDING'`;
             return;
           }
+          // checked before FreeSWITCH is asked, so it also ends a hold whose answer could not be stored, and a request
+          // that was not sent in time does not move a call that went on since
+          if (await this.holdExpired(dispatcher, row.payload)) {
+            await this.settleHold(row.payload, 'UNKNOWN');
+            changed = true;
+            return;
+          }
           let confirmed: boolean;
           let customer: ManagedVoiceHeldCustomer | undefined;
           try {
@@ -1600,7 +1633,7 @@ export class ManagedVoiceRuntime {
             confirmed = confirmed && customer !== undefined;
             if (confirmed) {
               await this.settleHold(row.payload, customer!);
-              handedOn = true;
+              changed = true;
               return;
             }
           }
@@ -1622,8 +1655,8 @@ export class ManagedVoiceRuntime {
         { timeout: 120000 },
       );
     }
-    // the customer is waiting: ring the next Agent now, not with the next round
-    if (handedOn) await this.dispatch(tenantId, nodeId, callUuid);
+    // the customer is waiting: ring the next Agent (or go back to the first) now, not with the next round
+    if (changed) await this.dispatch(tenantId, nodeId, callUuid);
   }
 }
 
