@@ -375,6 +375,33 @@ test('a state left open since an earlier day counts from midnight, a closed one 
   assert.equal(view.onFloorNow, 1);
 });
 
+test('states written the way the product writes them: rows nobody closes do not keep people working', async () => {
+  const { tenantId, admin, mine, other, queueId, group } = await setup();
+  await forecast(admin, group.id);
+  await calls(tenantId, queueId, '00:01', 1);
+  const log = (userId: string, startedAt: string, value: 'AVAILABLE' | 'BUSY' | 'OFFLINE') =>
+    owner.agentStateLog.create({
+      data: { tenantId, userId, state: value, startedAt: new Date(startedAt) },
+    });
+  // signed in and out for days, offline since last night
+  await log(mine.userId, '2027-01-02T09:00:00+07:00', 'AVAILABLE');
+  await log(mine.userId, '2027-01-02T18:00:00+07:00', 'OFFLINE');
+  await log(mine.userId, '2027-01-03T09:00:00+07:00', 'AVAILABLE');
+  await log(mine.userId, '2027-01-03T18:00:00+07:00', 'OFFLINE');
+  // worked past midnight, left at 00:30
+  await log(other.userId, '2027-01-03T22:00:00+07:00', 'AVAILABLE');
+  await log(other.userId, `${DAY}T00:10:00+07:00`, 'BUSY');
+  await log(other.userId, `${DAY}T00:30:00+07:00`, 'OFFLINE');
+  now = at('01:05');
+  await forecasting.rollupTenant(tenantId);
+  const view = await intraday.today(admin, { groupId: group.id });
+  assert.deepEqual(
+    view.staffing.slice(0, 4).map((slot) => slot.onFloor),
+    [1, 1, 0, 0],
+  );
+  assert.equal(view.onFloorNow, 0);
+});
+
 test('a queue that joins the group during a backfill round is not marked as rolled up', async () => {
   const { tenantId, queueId, group } = await setup();
   const late = randomUUID();
