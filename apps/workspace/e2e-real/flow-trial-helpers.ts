@@ -17,6 +17,7 @@ type Catalog = Record<string, unknown>;
 const load = (path: string) => JSON.parse(readFileSync(resolve(here, path), 'utf8')) as Catalog;
 const catalogs = {
   common: load('../../console/src/i18n/locales/th/common.json'),
+  history: load('../../../packages/agent-pages/src/locales/th/history.json'),
   flows: load('../../console/src/i18n/locales/th/flows.json'),
   widget: load('../../../packages/webchat-widget/src/locales/th/widget.json'),
 };
