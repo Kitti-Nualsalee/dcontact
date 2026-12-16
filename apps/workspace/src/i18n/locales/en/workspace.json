@@ -1220,7 +1220,7 @@
     "loading": "Loading queues",
     "loadFailed": "Could not load the queues",
     "retry": "Try again",
-    "empty": "There is no other queue to transfer to",
+    "empty": "There is no queue this queue can transfer to",
     "noMatch": "No queue matches",
     "state": {
       "FREE": "Agents free",
@@ -1270,7 +1270,7 @@
       "list": "Agent to talk to",
       "loading": "Loading Agents",
       "loadFailed": "Could not load the Agents",
-      "empty": "There is no other Agent",
+      "empty": "There is no Agent this queue can call",
       "noMatch": "No name or team matches",
       "team": "Team: {{team}}",
       "state": {
@@ -1326,6 +1326,11 @@
       "title": "Talk before a transfer",
       "leaveHint": "The customer goes back to {{agent}}. Hanging up does the same."
     },
-    "chosen": "Chosen: {{name}}"
+    "chosen": "Chosen: {{name}}",
+    "closedByQueue": "This queue does not allow transfers",
+    "only": {
+      "QUEUE": "This queue does not allow calling an Agent before a transfer",
+      "CONSULT": "This queue does not allow transfers to other queues"
+    }
   }
 }

@@ -74,11 +74,14 @@ export interface TransferableCall {
   state: string;
   /** absent: this call is outside what can be transferred at all, so there is no button */
   transferable?: boolean;
+  /** the ways the queue of the call leaves open; absent from an API before T6, where both are */
+  transferKinds?: TransferKind[];
   transfer?: CallTransfer;
   transferredFrom?: TransferredFrom;
   recording?: { paused: boolean };
 }
 
+const KINDS: readonly TransferKind[] = ['QUEUE', 'CONSULT'];
 const NOTE_MAX = 1000;
 const TARGETS_REREAD_MS = 10_000;
 const MOVING_REREAD_MS = 1_000;
@@ -195,16 +198,20 @@ export function useCallTransfer({
   }, [moving]);
 
   const consultAction = useConsultAction(consulting, api, () => reading.current());
+  const kinds = KINDS.filter((kind) => call?.transferKinds?.includes(kind) ?? true);
 
   return {
     available: !!api && !!id && call?.transferable !== undefined,
-    supported: call?.transferable === true,
+    supported: call?.transferable === true && kinds.length > 0,
+    /** this kind of call could be transferred, but the Admin closed both ways for its queue */
+    closed: call?.transferable === true && !kinds.length,
+    kinds,
     moving,
     movingTo: known?.queueName,
     /** the consult the customer waits for, and what the Agent can do about it */
     consult: consulting && { ...consulting, ...consultAction },
     open: !!own?.open && !moving && !landed,
-    kind: own?.kind ?? 'QUEUE',
+    kind: own?.kind && kinds.includes(own.kind) ? own.kind : (kinds[0] ?? 'QUEUE'),
     targetIds: own?.targetIds ?? {},
     note: own?.note ?? '',
     sending: !!own?.sending,
@@ -291,7 +298,11 @@ export function TransferButton({ state }: { state: CallTransferState }) {
   if (!state.available || state.moving) return null;
   return (
     <span ref={action} className="aw-transfer-action">
-      {state.supported ? null : <span className="aw-call-meta">{t('transfer.notSupported')}</span>}
+      {state.supported ? null : (
+        <span className="aw-call-meta">
+          {t(state.closed ? 'transfer.closedByQueue' : 'transfer.notSupported')}
+        </span>
+      )}
       <Button
         size="sm"
         variant="secondary"
@@ -660,8 +671,11 @@ function OpenPanel({ state }: { state: CallTransferState }) {
         <header>
           <h3 id={title}>{t('transfer.title')}</h3>
           <TabList aria-labelledby={title}>
-            <Tab id="QUEUE">{t('transfer.tab.QUEUE')}</Tab>
-            <Tab id="CONSULT">{t('transfer.tab.CONSULT')}</Tab>
+            {state.kinds.map((kind) => (
+              <Tab key={kind} id={kind}>
+                {t(`transfer.tab.${kind}`)}
+              </Tab>
+            ))}
           </TabList>
           <Button
             size="sm"
@@ -672,8 +686,11 @@ function OpenPanel({ state }: { state: CallTransferState }) {
             {t('transfer.close')}
           </Button>
         </header>
-        {(['QUEUE', 'CONSULT'] as const).map((kind) => (
+        {state.kinds.map((kind) => (
           <TabPanel key={kind} id={kind} className="aw-transfer-tab">
+            {state.kinds.length === 1 ? (
+              <p className="aw-transfer-hint">{t(`transfer.only.${kind}`)}</p>
+            ) : null}
             <Choices state={state} kind={kind} />
           </TabPanel>
         ))}

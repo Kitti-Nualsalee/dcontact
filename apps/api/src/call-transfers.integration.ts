@@ -359,6 +359,27 @@ test('the list says which queues are closed or not set up, and a closed one is r
   assert.equal((await f.first.transfer()).body.reason, 'TARGET_NOT_READY');
 });
 
+test('a queue that keeps its calls says so, and refuses what is asked anyway', async (t) => {
+  const f = await fixture(t);
+  assert.deepEqual((await f.first.snapshot()).interaction.transferKinds, ['QUEUE', 'CONSULT']);
+  const set = (data: object) =>
+    owner.$transaction(async (transaction) => {
+      await transaction.$executeRaw`SET LOCAL session_replication_role = replica`;
+      await transaction.voiceManagedQueuePolicy.update({
+        where: { tenantId_queueId: { tenantId: f.tenantId, queueId: f.service.queueId } },
+        data,
+      });
+    });
+  await set({ transferQueues: 'NONE' });
+  const { transferable, transferKinds } = (await f.first.snapshot()).interaction;
+  assert.deepEqual([transferable, transferKinds], [true, ['CONSULT']]);
+  assert.deepEqual((await f.first.targets()).body, { queues: [] });
+  const refused = await f.first.transfer();
+  assert.deepEqual([refused.status, refused.body.code], [409, 'TRANSFER_TARGET_UNKNOWN']);
+  await set({ transferAgents: 'NONE' });
+  assert.deepEqual((await f.first.snapshot()).interaction.transferKinds, []);
+});
+
 test('an Agent of another tenant cannot tell that the call exists', async (t) => {
   const f = await fixture(t);
   const other = await fixture(t);

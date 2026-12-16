@@ -192,6 +192,13 @@ profile_enabled() { # profile_enabled <name>: the compose profile is listed in C
   grep -E '^COMPOSE_PROFILES=' "$SOLO_ENV" | tail -n 1 | cut -d= -f2- | tr ',' '\n' | grep -qx "$1"
 }
 
+session_renewal() { # prints "on" or nothing; #1187 U7.3: one setting for the Workspace button and the Keycloak sign-in step
+  local value
+  value="$(env_value SOLO_SESSION_RENEWAL)"
+  [[ -z "$value" || "$value" == on ]] || fail "SOLO_SESSION_RENEWAL must be empty or on"
+  printf '%s' "$value"
+}
+
 ship_source() { # ship_source <ip>: ship the working tree (without git-ignored files) to /tmp/solo-build
   # Leave out macOS metadata (._* files): javac for the Keycloak extension tries to compile them
   ( cd "$ROOT" && git ls-files -co --exclude-standard -z |
@@ -201,10 +208,11 @@ ship_source() { # ship_source <ip>: ship the working tree (without git-ignored f
 
 cmd_build() {
   load_hosts
-  local tag softphone
+  local tag softphone renewal
   # empty = softphone in the browser; device-hub = every Agent takes calls on the D-Phone app (#1106)
   softphone="$(env_value SOLO_SOFTPHONE_CONTROL)"
   [[ -z "$softphone" || "$softphone" == device-hub ]] || fail "SOLO_SOFTPHONE_CONTROL must be empty or device-hub"
+  renewal="$(session_renewal)"
   tag="$(cd "$ROOT" && git rev-parse --short=12 HEAD)"
   if [[ -n "$(cd "$ROOT" && git status --porcelain)" ]]; then tag="$tag-dirty"; fi
   log "build image tag $tag"
@@ -219,6 +227,7 @@ cmd_build() {
       --build-arg VITE_KC_CLIENT_ID=agent-desktop \
       --build-arg VITE_WORKSPACE_KC_CLIENT_ID=agent-desktop \
       --build-arg VITE_SOFTPHONE_CONTROL=$softphone \
+      --build-arg VITE_SESSION_RENEWAL=$renewal \
       --build-arg VITE_CONSOLE_URL=https://$CONSOLE_HOST \
       --build-arg VITE_WORKSPACE_URL=https://$WORKSPACE_HOST \
       --build-arg VITE_UAT_ENVIRONMENT=solo-uat \
@@ -356,6 +365,8 @@ line_tunnel_enabled() {
 
 cmd_app() {
   load_hosts
+  local renewal
+  renewal="$(session_renewal)"
   if line_tunnel_enabled; then
     grep -qE '^CLOUDFLARE_TUNNEL_TOKEN=.+' "$SOLO_ENV" || fail "COMPOSE_PROFILES has line-tunnel but CLOUDFLARE_TUNNEL_TOKEN is empty"
   fi
@@ -389,6 +400,11 @@ cmd_app() {
   local compose="cd $REMOTE_ROOT/app && docker compose --env-file solo.env"
   remote "$APP_IP" "$compose up -d redis redpanda redpanda-init object-storage mailpit keycloak"
   wait_healthy keycloak 60
+  if [[ "$renewal" == on ]]; then
+    # before the new Workspace is served (its button needs this step) and before the migrations, so a refusal changes nothing else
+    log "Keycloak browser flow: signing in again renews the session (SOLO_SESSION_RENEWAL=on)"
+    ops 'node scripts/keycloak-account-service-setup.mjs --browser-flow-only --renew-session-on-reauth && node scripts/keycloak-account-service-setup.mjs --browser-flow-only --renew-session-on-reauth --verify'
+  fi
   log "Object storage buckets, migrate, rls, app database seed and Keycloak user linking"
   ops 'node scripts/object-storage-init.mjs && pnpm db:migrate && pnpm db:rls && pnpm db:seed && node scripts/link-keycloak-dev-identity.mjs && node scripts/keycloak-solo-hardening.mjs'
   if profile_enabled platform; then

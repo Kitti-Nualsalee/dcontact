@@ -24,6 +24,14 @@ export interface QueueHours {
   closedAction: 'HANGUP' | 'OVERFLOW_QUEUE';
   closedQueueId: string | null;
 }
+/** T6: where the Agents of a managed queue may transfer its calls to; a list goes with LISTED only. */
+export interface QueueTransfers {
+  queues: 'ALL' | 'LISTED' | 'NONE';
+  queueIds: string[];
+  /** the Agents that can be asked before a transfer, by team */
+  agents: 'ALL' | 'LISTED' | 'NONE';
+  teamIds: string[];
+}
 /** AM2.4: whether the recorded calls of a managed queue are transcribed. */
 export interface QueueTranscription {
   mode: 'OFF' | 'AUTOMATIC' | 'MANUAL';
@@ -49,6 +57,8 @@ export interface CatalogItem {
   distribution?: QueueDistribution | null;
   /** absent from an API before AM2.3, null for a legacy queue */
   hours?: QueueHours | null;
+  /** absent where no call can be transferred, null for a legacy queue */
+  transfers?: QueueTransfers | null;
 }
 export interface Capabilities {
   version: number;

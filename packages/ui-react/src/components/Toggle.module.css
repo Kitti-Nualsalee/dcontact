@@ -76,6 +76,19 @@
 /* forced-colors: the Switch track and thumb use background color only, which this mode forces to Canvas until they are invisible
    draw the track border with outline (no size change) and use system colors: off = CanvasText, on = Highlight */
 @media (forced-colors: active) {
+  /* this mode also paints a transparent check mark, so an empty box has to hide it */
+  .toggle:not([data-selected], [data-indeterminate]) .box > * {
+    visibility: hidden;
+  }
+
+  .toggle[data-selected] .box,
+  .toggle[data-indeterminate] .box {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
   .track {
     outline: 1px solid CanvasText;
     outline-offset: -1px;

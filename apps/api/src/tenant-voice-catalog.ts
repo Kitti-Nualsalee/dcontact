@@ -15,6 +15,8 @@ import {
   readDistributions,
   type QueueDistribution,
 } from './voice-queue-distribution.js';
+import { resolveCallTransfer } from './call-transfers-config.js';
+import { readQueueTransfers, type QueueTransfers } from './voice-queue-transfers.js';
 import { readQueueHours, type QueueHours } from './voice-queue-hours.js';
 import {
   resolveQmTranscription,
@@ -216,6 +218,7 @@ function dto(
   kind: CatalogKind,
   distribution?: QueueDistribution,
   hours?: QueueHours,
+  transfers?: QueueTransfers,
 ) {
   return {
     id: row.id,
@@ -238,6 +241,8 @@ function dto(
           policy: policyView(distribution),
           distribution: distribution ?? null,
           hours: hours ?? null,
+          // absent where no call can be transferred
+          ...(resolveCallTransfer(process.env) ? { transfers: transfers ?? null } : {}),
         }
       : { revision: row.revision, code: row.code }),
   };
@@ -357,15 +362,25 @@ export function readCatalog(
             rows.map((row) => row.id),
           )
         : undefined;
+    const transfers =
+      kind === 'queues'
+        ? await readQueueTransfers(
+            tx,
+            identity.tenantId,
+            rows.map((row) => row.id),
+          )
+        : undefined;
+    const item = (row: CatalogRow) =>
+      dto(row, kind, distributions?.get(row.id), hours?.get(row.id), transfers?.get(row.id));
     if (id) {
       if (!rows[0]) voiceFail('RESOURCE_NOT_FOUND', 404);
-      return dto(rows[0], kind, distributions?.get(rows[0].id), hours?.get(rows[0].id));
+      return item(rows[0]);
     }
     const hasMore = rows.length > limit,
       items = rows.slice(0, limit),
       last = items.at(-1);
     return {
-      items: items.map((r) => dto(r, kind, distributions?.get(r.id), hours?.get(r.id))),
+      items: items.map(item),
       nextCursor:
         hasMore && last
           ? Buffer.from(
@@ -550,6 +565,7 @@ export async function createCatalog(
         kind,
         (await readDistributions(tx, identity.tenantId, [resourceId])).get(resourceId),
         (await readQueueHours(tx, identity.tenantId, [resourceId])).get(resourceId),
+        (await readQueueTransfers(tx, identity.tenantId, [resourceId])).get(resourceId),
       );
       const changedKeys =
         kind === 'skills'

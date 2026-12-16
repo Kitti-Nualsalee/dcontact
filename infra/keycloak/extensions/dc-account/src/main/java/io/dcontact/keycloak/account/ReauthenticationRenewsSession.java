@@ -8,6 +8,7 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
+import org.keycloak.services.managers.AuthenticationManager;
 import org.keycloak.sessions.AuthenticationSessionModel;
 
 /**
@@ -46,9 +47,17 @@ public class ReauthenticationRenewsSession implements Authenticator {
             execution -> execution != null && PASSWORD_FORM.equals(execution.getAuthenticator()));
   }
 
+  /**
+   * Asks Keycloak for the page it would show after the forms: an action already set on the user, one it only finds now (an
+   * expired password, an unverified email), one the app asked for (kc_action) or a consent.
+   */
   private static boolean actionsWaiting(AuthenticationFlowContext context) {
-    return context.getUser().getRequiredActionsStream().findAny().isPresent()
-        || !context.getAuthenticationSession().getRequiredActions().isEmpty();
+    return AuthenticationManager.nextRequiredAction(
+            context.getSession(),
+            context.getAuthenticationSession(),
+            context.getHttpRequest(),
+            context.getEvent())
+        != null;
   }
 
   private static void renew(AuthenticationFlowContext context) {

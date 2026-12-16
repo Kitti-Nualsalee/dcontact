@@ -1347,7 +1347,7 @@ export class ManagedVoiceRuntime {
   }
 
   /**
-   * The managed voice queues other than the queue of the call, by name. A queue takes the call while it is open and
+   * The managed voice queues that the queue of the call sends calls to (T6), by name; never that queue itself. A queue takes the call while it is open and
    * someone other than the Agent who asks is at work there with the skills it requires.
    */
   private async transferQueues(
@@ -1380,6 +1380,8 @@ export class ManagedVoiceRuntime {
             WHERE qs.tenant_id=q.tenant_id AND qs.queue_id=q.id AND (a.user_id IS NULL OR a.level<
               GREATEST(1,qs.min_level-CASE WHEN p.skill_relax_after_sec>0 THEN p.skill_relax_by ELSE 0 END)))) agent ON true
       WHERE q.tenant_id=${tenantId}::uuid AND 'VOICE'=ANY(q.channels) AND q.id IS DISTINCT FROM ${callQueueId}::uuid
+        AND NOT EXISTS(SELECT 1 FROM voice_managed_queue_policies own WHERE own.tenant_id=q.tenant_id AND own.queue_id=${callQueueId}::uuid
+          AND NOT (own.transfer_queues='ALL' OR own.transfer_queues='LISTED' AND COALESCE(q.id=ANY(own.transfer_queue_ids),false)))
         AND (${onlyQueueId ?? null}::uuid IS NULL OR q.id=${onlyQueueId ?? null}::uuid)
       GROUP BY q.tenant_id,q.id,p.tenant_id,p.queue_id
       ORDER BY q.name,q.id`;
@@ -1634,7 +1636,9 @@ export class ManagedVoiceRuntime {
       const held = await this.transferable(transaction, input);
       if ('refused' in held) return held;
       await transaction.$queryRaw`SELECT id FROM users WHERE tenant_id=${tenantId}::uuid AND id=${targetAgentId}::uuid FOR UPDATE`;
-      const [target] = await this.consultAgents(transaction, input, { onlyAgentId: targetAgentId });
+      const [target] = await this.consultAgents(transaction, input, held.call.queueId, {
+        onlyAgentId: targetAgentId,
+      });
       if (!target) return { refused: 'TARGET_UNKNOWN' };
       const ready = target.state === 'FREE';
       const transfer = await transaction.voiceTransfer.create({
@@ -1668,7 +1672,7 @@ export class ManagedVoiceRuntime {
     });
   }
 
-  /** The other Agents of the tenant, those who can take a call first. A read, as `transferTargets`. */
+  /** The other Agents the queue of the call lets ask, those who can take a call first. A read, as `transferTargets`. */
   async consultTargets(
     input: Pick<ManagedVoiceConsultRequest, 'tenantId' | 'interactionId' | 'agentId'> & {
       search?: string;
@@ -1678,7 +1682,7 @@ export class ManagedVoiceRuntime {
       const held = await this.transferable(transaction, input, false);
       if ('refused' in held) return held;
       return {
-        agents: await this.consultAgents(transaction, input, {
+        agents: await this.consultAgents(transaction, input, held.call.queueId, {
           ...(input.search ? { search: input.search } : {}),
         }),
       };
@@ -1688,6 +1692,7 @@ export class ManagedVoiceRuntime {
   private async consultAgents(
     transaction: Prisma.TransactionClient,
     { tenantId, agentId }: { tenantId: string; agentId: string },
+    callQueueId: string | null,
     { onlyAgentId, search }: { onlyAgentId?: string; search?: string },
   ): Promise<ManagedVoiceConsultTarget[]> {
     return transaction.$queryRaw<ManagedVoiceConsultTarget[]>`
@@ -1704,6 +1709,8 @@ export class ManagedVoiceRuntime {
         LEFT JOIN LATERAL(SELECT state::text AS state FROM agent_state_logs s WHERE s.tenant_id=u.tenant_id AND s.user_id=u.id
           ORDER BY started_at DESC,id DESC LIMIT 1) latest ON true
         WHERE u.tenant_id=${tenantId}::uuid AND u.role='AGENT' AND u.is_active AND u.extension IS NOT NULL AND u.id<>${agentId}::uuid
+          AND NOT EXISTS(SELECT 1 FROM voice_managed_queue_policies own WHERE own.tenant_id=u.tenant_id AND own.queue_id=${callQueueId}::uuid
+            AND NOT (own.transfer_agents='ALL' OR own.transfer_agents='LISTED' AND COALESCE(u.team_id=ANY(own.transfer_team_ids),false)))
           AND (${onlyAgentId ?? null}::uuid IS NULL OR u.id=${onlyAgentId ?? null}::uuid)
           AND (${search ?? null}::text IS NULL OR strpos(lower(u.display_name),lower(${search ?? null}))>0
             OR strpos(lower(t.name),lower(${search ?? null}))>0)) agents

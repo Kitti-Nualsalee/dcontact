@@ -497,6 +497,20 @@ test('a colleague who does not answer gives the customer back, and the Agent is 
   await expect(back).toHaveCount(0);
 });
 
+test('only the ways the queue leaves open are offered', async ({ page }) => {
+  await open(page, { transferKinds: ['CONSULT'] });
+  await button(page).click();
+  await expect(panel(page).getByRole('tab')).toHaveText([text('tab.CONSULT')]);
+  await expect(panel(page).getByRole('radio')).toHaveCount(3);
+  await expect(panel(page).getByText(text('only.CONSULT'))).toBeVisible();
+  await check(page, 'one-way-th');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await open(page, { transferKinds: [] });
+  await expect(button(page)).toBeDisabled();
+  await expect(page.getByText(text('closedByQueue'))).toBeVisible();
+  await check(page, 'closed-by-queue-th');
+});
+
 test('a search that fails says so instead of showing other names', async ({ page }) => {
   const { server } = await open(page);
   await button(page).click();

@@ -66,6 +66,7 @@ export interface AgentWorkspaceSnapshot {
     recording?: RecordingState;
     /** #1267 whether this kind of call can be transferred; absent on calls outside the managed runtime */
     transferable?: boolean;
+    transferKinds?: ('QUEUE' | 'CONSULT')[];
     /** #1267 the Agent's latest transfer of this call */
     transfer?: CallTransfer;
     /** #1267 who transferred the call to this Agent */
