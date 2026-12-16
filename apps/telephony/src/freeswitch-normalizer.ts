@@ -9,6 +9,7 @@ export interface FreeSwitchEvent {
   Body?: unknown;
   'Unique-ID'?: unknown;
   'Caller-Caller-ID-Number'?: unknown;
+  'Caller-Privacy-Hide-Number'?: unknown;
   'Caller-Destination-Number'?: unknown;
   'Call-Direction'?: unknown;
   'DTMF-Digit'?: unknown;
@@ -43,6 +44,18 @@ export class FreeSwitchNormalizationError extends Error {
     super(message);
     this.name = 'FreeSwitchNormalizationError';
   }
+}
+
+/**
+ * The caller's number as the rest of the system may see it. A caller who asks to hide the number (`Privacy: id`, or
+ * `privacy=full` of a Remote-Party-ID) still arrives with it: the carrier trusts us with the number, and FreeSWITCH
+ * only adds the flag. It stops here, so it is neither stored nor shown. `isDeniedAgentDirectOutbound` reads the raw
+ * number on purpose: an Agent must not get around it by asking for privacy
+ */
+export function callerIdNumber(event: FreeSwitchEvent): string | undefined {
+  const caller = event['Caller-Caller-ID-Number'];
+  if (typeof caller !== 'string') return undefined;
+  return event['Caller-Privacy-Hide-Number'] === 'true' ? 'anonymous' : caller;
 }
 
 /**
@@ -126,7 +139,9 @@ export function normalizeFreeSwitchEvent(
       : dependencies.resolveTenantIdForCall?.(callUuid);
   if (!tenantId) throw new FreeSwitchNormalizationError(`no tenant for SIP domain: ${sipDomain}`);
 
-  const caller = requiredString(event, 'Caller-Caller-ID-Number');
+  const caller = callerIdNumber(event)?.trim();
+  if (!caller)
+    throw new FreeSwitchNormalizationError('FreeSWITCH event requires Caller-Caller-ID-Number');
   const destination = requiredString(event, 'Caller-Destination-Number');
   const occurredAt = dependencies.now();
   if (Number.isNaN(Date.parse(occurredAt))) {

@@ -401,6 +401,8 @@ async function main() {
         eventId: randomUUID,
         now: () => new Date().toISOString(),
       });
+      if (event.type === 'call.created' && event.payload.caller === 'anonymous')
+        await commandAdapter.hideCaller(event.payload.callUuid);
       await publishTelephonyCallEvent(event, {
         recordings: recordingLifecycle,
         recordingTasks,
