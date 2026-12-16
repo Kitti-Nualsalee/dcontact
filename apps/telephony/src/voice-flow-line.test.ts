@@ -1,3 +1,4 @@
+import { parseEslEvent } from './esl-event.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { normalizeVoiceFlowEvent, VoiceFlowLine } from './voice-flow-line.js';
@@ -76,9 +77,11 @@ test('waiting repeats the files in one playback, or rings when there is nothing 
   assert.match(lost.sent.at(-1)!, /tone_stream/);
 });
 
-test('reads encoded keys and our own sounds, nothing else', () => {
+test('reads keys and our own sounds, nothing else', () => {
   const digit = normalizeVoiceFlowEvent(
-    { 'Event-Name': 'DTMF', 'DTMF-Digit': '%23', 'Core-UUID': 'c', 'Event-Sequence': '7' } as never,
+    parseEslEvent(
+      'Content-Type: text/event-plain\n\nEvent-Name: DTMF\nDTMF-Digit: %23\nCore-UUID: c\nEvent-Sequence: 7\n\n',
+    )!,
     call,
   );
   assert.deepEqual(digit, { ...call, type: 'digit', inputId: 'c:7', digit: '#' });
