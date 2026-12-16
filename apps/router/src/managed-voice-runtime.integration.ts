@@ -144,6 +144,37 @@ async function fixture(enteredAgo = 0, agents = 2) {
   };
 }
 
+test('an offer carries the number that called in, also one stored before this version; other commands do not', async (testContext) => {
+  const context = await fixture();
+  testContext.after(context.close);
+  const { runtime, event, commands, owner, tenantId } = context;
+  const created = await handleAndFlush(runtime, { ...event, caller: '0810000004' });
+  const offer = commands.find((command) => command.type === 'offer.create')!;
+  assert.equal(offer.caller, '0810000004');
+  // the stored command keeps the shape older versions wrote, so one that is still pending is sent the same way
+  const [stored] = await owner.$queryRaw<{ payload: Record<string, unknown> }[]>`
+    SELECT payload FROM voice_managed_commands WHERE tenant_id=${tenantId}::uuid AND id=${offer.commandId}::uuid`;
+  assert.equal('caller' in stored!.payload, false);
+  await handleAndFlush(runtime, {
+    ...event,
+    type: 'call.answered',
+    agentId: offer.agentId,
+    offerId: offer.offerId!,
+    blegUuid: offer.blegUuid,
+  });
+  const bridge = commands.find((command) => command.type === 'call.bridge')!;
+  assert.equal(bridge.interactionId, created!.interactionId);
+  assert.equal('caller' in bridge, false);
+});
+
+test('an offer of a call without a caller number carries none', async (testContext) => {
+  const context = await fixture();
+  testContext.after(context.close);
+  await handleAndFlush(context.runtime, context.event);
+  const offer = context.commands.find((command) => command.type === 'offer.create')!;
+  assert.equal('caller' in offer, false);
+});
+
 test('managed answer correlation, duplicate events, caller cancel and ACTIVE timer safety', async (testContext) => {
   const context = await fixture();
   testContext.after(context.close);
