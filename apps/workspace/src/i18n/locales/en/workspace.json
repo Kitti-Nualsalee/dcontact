@@ -1198,5 +1198,49 @@
     "absent": "No recording found for this call yet",
     "refusedPause": "Do not take any details. This recording cannot be paused.",
     "refusedResume": "Could not resume. This part is not being recorded."
+  },
+  "transfer": {
+    "action": "Transfer",
+    "title": "Transfer the call to a queue",
+    "close": "Close",
+    "search": "Search queues",
+    "queues": "Destination queue",
+    "loading": "Loading queues",
+    "loadFailed": "Could not load the queues",
+    "retry": "Try again",
+    "empty": "There is no other queue to transfer to",
+    "noMatch": "No queue matches",
+    "state": {
+      "FREE": "Agents free",
+      "BUSY": "No one free, the customer will wait",
+      "CLOSED": "Outside its hours",
+      "UNSTAFFED": "No one at work",
+      "OFF": "Not taking calls yet"
+    },
+    "note": "Note for whoever answers (optional)",
+    "noteHint": "Whoever answers the call sees this note. Do not enter card numbers or passwords.",
+    "noteTooLong": "The note is longer than {{max}} characters",
+    "recordingPaused": "The recording is paused. When the next Agent answers, recording starts again as that queue is set.",
+    "send": "Transfer to {{queue}}",
+    "sendNone": "Choose a queue first",
+    "sendHint": "The call leaves you at once. The customer waits in this queue.",
+    "error": {
+      "notReady": "Not transferred. This queue no longer takes calls. Choose another one. The customer is still with you.",
+      "notActive": "The call cannot be transferred now. Check its state and try again.",
+      "unknown": "We do not know if the request arrived. You can transfer again; the call is not sent twice."
+    },
+    "notSupported": "Outbound calls cannot be transferred",
+    "moving": "Transferring to {{queue}}",
+    "movingHint": "The customer hears the waiting sound. This page changes when the transfer is done.",
+    "failed": "Could not transfer to {{queue}}. The customer is back with you.",
+    "notReady": "{{queue}} takes no calls now. The customer is still with you.",
+    "dismiss": "OK",
+    "done": "Transferred to {{queue}}",
+    "doneHint": "Record the outcome of your part of the call",
+    "customerLeft": "The customer hung up before the transfer to {{queue}} was done",
+    "fromTitle": "Transfer details",
+    "from": "Transferred from {{agent}}",
+    "fromQueue": "Queue: {{queue}}",
+    "unknownAgent": "another Agent"
   }
 }

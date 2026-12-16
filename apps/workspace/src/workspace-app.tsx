@@ -30,6 +30,7 @@ import {
   type LinkedCustomer,
 } from './work-customer-panel.js';
 import { CasePanel, useCaseDrafts } from './case-panel.js';
+import { TransferButton, TransferNotice, TransferPanel, useCallTransfer } from './call-transfer.js';
 import { FlowData } from './flow-data.js';
 import { RecordingBar, useRecordingControl } from './recording-control.js';
 import type { AgentCallback } from './callbacks/callback-api.js';
@@ -2870,7 +2871,14 @@ function AgentWorkspace({
     onChange: api?.setRecordingPaused,
     reread: () => void refreshSnapshot(),
   });
-  const recordingBar = recordingControl ? <RecordingBar {...recordingControl} /> : null;
+  const callTransfer = useCallTransfer({
+    call: current,
+    api: snapshot?.capabilities?.callTransferV1 === 1 ? api?.transfers : undefined,
+    reread: () => void refreshSnapshot(),
+  });
+  // nothing to pause while the call is taken off this Agent
+  const recordingBar =
+    recordingControl && !callTransfer.moving ? <RecordingBar {...recordingControl} /> : null;
   const callSeconds =
     current?.answeredAt !== null && current?.answeredAt !== undefined
       ? Math.max(
@@ -3385,9 +3393,12 @@ function AgentWorkspace({
               {t('layout.duration', { duration: callDuration })}
             </span>
           ) : null}
+          <TransferButton state={callTransfer} />
         </div>
       ) : null}
       {viewingRecent || chatInView ? null : recordingBar}
+      <TransferNotice state={callTransfer} call={current} />
+      <TransferPanel state={callTransfer} />
       <FlowData items={current?.flowData} />
       {current ? (
         <Tabs
