@@ -309,6 +309,77 @@ test('#1100 the Agent ends an active managed call from Softphone control; others
   assert.equal(commands.filter((command) => command.type === 'call.hangup').length, 1);
 });
 
+test('T1b events of a transferred call reach its last segment; the one before stays as it ended', async (testContext) => {
+  const context = await fixture();
+  testContext.after(context.close);
+  const { runtime, event, commands, owner, tenantId, queueId } = context;
+  const answer = (offer: ManagedVoiceDirectCommand): ManagedVoiceEvent => ({
+    ...event,
+    type: 'call.answered',
+    agentId: offer.agentId,
+    offerId: offer.offerId!,
+    blegUuid: offer.blegUuid,
+  });
+  const offers = () => commands.filter((command) => command.type === 'offer.create');
+  const first = (await handleAndFlush(runtime, event))!.interactionId;
+  assert.equal((await handleAndFlush(runtime, answer(offers()[0]!)))?.status, 'ACTIVE');
+  // what a transfer to a queue leaves behind (T2)
+  const firstAgent = offers()[0]!.agentId!;
+  await owner.$executeRaw`UPDATE voice_managed_offers SET outcome='ENDED' WHERE tenant_id=${tenantId}::uuid`;
+  await owner.$executeRaw`UPDATE voice_managed_calls SET terminal_reason='TRANSFERRED' WHERE tenant_id=${tenantId}::uuid`;
+  await owner.interaction.update({
+    where: { id: first },
+    data: { state: 'WRAPUP', endedAt: new Date() },
+  });
+  await owner.agentStateLog.create({ data: { tenantId, userId: firstAgent, state: 'ACW' } });
+  const { id: second } = await owner.interaction.create({
+    data: {
+      tenantId,
+      queueId,
+      channel: 'VOICE',
+      direction: 'INBOUND',
+      transferredFromInteractionId: first,
+    },
+  });
+  await owner.$executeRaw`INSERT INTO voice_managed_calls(tenant_id,interaction_id,telephony_node_id,call_uuid,
+      first_queue_entered_at,preanswer_deadline,segment,flow_phase)
+    SELECT ${tenantId}::uuid,${second}::uuid,${event.telephonyNodeId},${event.callUuid},stamp,
+      stamp+interval '60 seconds',2,'TRANSFERRED' FROM (SELECT clock_timestamp() AS stamp) entered`;
+
+  await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+  assert.equal(offers().length, 2);
+  assert.notEqual(offers()[1]!.agentId, firstAgent);
+  const answered = await handleAndFlush(runtime, answer(offers()[1]!));
+  assert.deepEqual([answered?.interactionId, answered?.status], [second, 'ACTIVE']);
+  // the hang-up button of the work that was handed on no longer reaches the customer
+  for (const agentId of [firstAgent, offers()[1]!.agentId!])
+    assert.equal(
+      await runtime.requestAgentHangup({ tenantId, interactionId: first, agentId }),
+      'NOT_ACTIVE',
+    );
+  const ended = await handleAndFlush(runtime, {
+    ...event,
+    type: 'call.hangup',
+    hangupInitiator: 'caller',
+  });
+  assert.deepEqual([ended?.interactionId, ended?.status], [second, 'WRAPUP']);
+  // an event that arrives once every segment has ended changes nothing
+  await handleAndFlush(runtime, { ...event, type: 'call.hangup', hangupInitiator: 'agent' });
+  const reasons = await owner.voiceManagedCall.findMany({
+    where: { tenantId },
+    orderBy: { segment: 'asc' },
+    select: { terminalReason: true },
+  });
+  assert.deepEqual(
+    reasons.map((row) => row.terminalReason),
+    ['TRANSFERRED', 'CALLER_HANGUP'],
+  );
+  assert.equal(
+    await owner.interactionEvent.count({ where: { tenantId, type: 'interaction.ended' } }),
+    1,
+  );
+});
+
 test('restart preserves capped deadline; terminal and all teardown intents survive response loss', async (testContext) => {
   const context = await fixture(59);
   testContext.after(context.close);

@@ -80,24 +80,31 @@ async function setup() {
 }
 type Context = Awaited<ReturnType<typeof setup>>;
 
-/** a managed call; a later segment has the same UUID only once T1b drops the old unique key */
+/** a managed call, or the segment after `from`, which ends as TRANSFERRED */
 async function call(
   context: Context,
   values: { from?: string; segment?: number; phase?: string | null; callUuid?: string } = {},
 ) {
-  const callUuid = values.callUuid ?? randomUUID();
   return asRuntime(context.tenantId, async (tx) => {
+    const key = { tenantId: context.tenantId, interactionId: values.from ?? randomUUID() };
+    const before = values.from
+      ? await tx.voiceManagedCall.update({
+          where: { tenantId_interactionId: key },
+          data: { terminalReason: 'TRANSFERRED' },
+        })
+      : null;
+    const callUuid = values.callUuid ?? before?.callUuid ?? randomUUID();
+    const segment = values.segment ?? (values.from ? 2 : 1);
     const interaction = await tx.interaction.create({
       data: {
         tenantId: context.tenantId,
         queueId: context.queueId,
         channel: 'VOICE',
         direction: 'INBOUND',
-        externalId: values.from ? null : callUuid,
+        externalId: segment > 1 ? null : callUuid,
         transferredFromInteractionId: values.from ?? null,
       },
     });
-    const segment = values.segment ?? (values.from ? 2 : 1);
     const phase = values.phase === undefined ? (values.from ? 'TRANSFERRED' : null) : values.phase;
     await tx.$executeRaw`
       INSERT INTO voice_managed_calls (tenant_id, interaction_id, telephony_node_id, call_uuid, first_queue_entered_at,
@@ -365,11 +372,11 @@ test('a later segment is TRANSFERRED, may move to a backup queue once, and keeps
     /voice_managed_calls_segment_check/,
   );
   const next = await call(context, { from: first.id });
-  const set = (assignment: Prisma.Sql, id = next.id) =>
+  const set = (assignment: Prisma.Sql) =>
     asRuntime(
       context.tenantId,
       (tx) => tx.$executeRaw`UPDATE voice_managed_calls SET ${assignment}
-        WHERE tenant_id = ${context.tenantId}::uuid AND interaction_id = ${id}::uuid`,
+        WHERE tenant_id = ${context.tenantId}::uuid AND interaction_id = ${next.id}::uuid`,
     );
   await assert.rejects(set(Prisma.sql`segment = 3`), /MANAGED_RUNTIME_IMMUTABLE/);
   await assert.rejects(
@@ -382,7 +389,14 @@ test('a later segment is TRANSFERRED, may move to a backup queue once, and keeps
     set(Prisma.sql`overflow_from_queue_id = ${context.queueId}::uuid`),
     /MANAGED_RUNTIME_IMMUTABLE/,
   );
-  await set(Prisma.sql`terminal_reason = 'TRANSFERRED'`, first.id);
+  // without gaps, and only after the one before it ended: the last segment is the live one
+  for (const segment of [3, 4])
+    await assert.rejects(
+      call(context, { segment, phase: 'TRANSFERRED', callUuid: first.callUuid }),
+      /VOICE_CALL_SEGMENT_ORDER/,
+    );
+  await set(Prisma.sql`terminal_reason = 'CALLER_HANGUP'`);
+  await call(context, { segment: 3, phase: 'TRANSFERRED', callUuid: first.callUuid });
 });
 
 test('a transfer command names its transfer, an older command has none', async () => {
