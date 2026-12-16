@@ -5,9 +5,13 @@ ARG CADDY_IMAGE=caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c5
 FROM ${NODE_IMAGE} AS build
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
 RUN corepack enable && corepack prepare pnpm@9.12.0 --activate
+# a registry that drops connections must not fail the build: short waits, more tries, and the cache mounts keep what came
+ENV npm_config_fetch_timeout=15000 npm_config_fetch_retries=8 npm_config_fetch_retry_mintimeout=1000 \
+  npm_config_fetch_retry_maxtimeout=5000 npm_config_network_concurrency=6 npm_config_prefer_offline=true
 WORKDIR /repo
 COPY . .
-RUN pnpm install --frozen-lockfile --filter "@d-contact/platform-console..."
+RUN --mount=type=cache,id=dcontact-pnpm-store,target=/pnpm/store --mount=type=cache,id=dcontact-pnpm-meta,target=/root/.cache/pnpm \
+  pnpm install --frozen-lockfile --filter "@d-contact/platform-console..."
 ARG VITE_KC_ISSUER
 RUN test -n "$VITE_KC_ISSUER" \
   && VITE_KC_ISSUER="$VITE_KC_ISSUER" VITE_KC_CLIENT_ID=platform-console \
