@@ -21,6 +21,8 @@ export interface AgentSnapshot {
     id: string;
     state: InteractionState;
     caller: string | null;
+    /** which offer of the call this is (its expiry); null once answered */
+    offer: string | null;
     wrapupPolicy: WrapupPolicy;
     /** the system calls the customer: a callback or a campaign record */
     outbound: boolean;
@@ -130,6 +132,7 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
       id?: unknown;
       state?: unknown;
       caller?: unknown;
+      offerExpiresAt?: unknown;
       voiceWrapupPolicy?: unknown;
       direction?: unknown;
       callback?: unknown;
@@ -146,6 +149,10 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
           id: raw.id,
           state: raw.state as InteractionState,
           caller: typeof raw.caller === 'string' ? raw.caller.slice(0, 64) : null,
+          offer:
+            raw.state === 'ASSIGNED' && typeof raw.offerExpiresAt === 'string'
+              ? raw.offerExpiresAt
+              : null,
           // the server's default is LEGACY too: anything else is not a note wrap-up
           wrapupPolicy: (raw.voiceWrapupPolicy === 'VOICE_NOTE_V1'
             ? 'VOICE_NOTE_V1'

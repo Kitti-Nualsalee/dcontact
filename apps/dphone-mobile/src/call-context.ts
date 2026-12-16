@@ -7,7 +7,11 @@
 import type { AgentSnapshot } from './agent-api';
 import type { CallCustomer } from './customer-api';
 import type { CallPeer, CallPhase } from '../../../packages/device-protocol/src/call-log';
-import { sameNumber, type FlowDataItem } from '../../../packages/device-protocol/src/call-work';
+import {
+  isEndedWork,
+  type CallWork,
+  type FlowDataItem,
+} from '../../../packages/device-protocol/src/call-work';
 
 type Interaction = NonNullable<AgentSnapshot['interaction']>;
 
@@ -38,7 +42,13 @@ export interface CallContext {
 /** a dial that has not become a call by then never will */
 export const DIAL_WINDOW_MS = 120_000;
 
-export { sameNumber };
+/** the same line in national and international form (0812345678, +66812345678) */
+export function sameNumber(left: string, right: string): boolean {
+  const a = left.replace(/\D/g, '');
+  const b = right.replace(/\D/g, '');
+  if (!a || !b) return false;
+  return a === b || (a.length >= 9 && b.length >= 9 && a.slice(-9) === b.slice(-9));
+}
 
 /** the call in hand is the one this phone dialed: another call must never show this customer */
 export function isDialed(dialed: Dialed, interaction: Interaction, now: number): boolean {
@@ -81,11 +91,13 @@ export function ringingContext(
   };
 }
 
+type Offer = Pick<CallWork, 'interactionId' | 'offer'>;
+
 /** ties dials and phone calls to the Agent's interactions, so no customer shows on another call */
 export class CallMatcher {
   private bound: { id: string; dialed: Dialed } | undefined;
-  private current: string | undefined;
-  private ended: string | undefined;
+  private current: Offer | undefined;
+  private ended: Offer | undefined;
 
   /** safe to repeat with the same input (it runs on render) */
   update(
@@ -99,8 +111,12 @@ export class CallMatcher {
       this.current = undefined;
     }
     // a snapshot that still has the phone call before this one says nothing about this one
-    const fresh = !!interaction && interaction.state !== 'WRAPUP' && interaction.id !== this.ended;
-    if (fresh && call !== 'IDLE') this.current = interaction.id;
+    const offered = interaction && { interactionId: interaction.id, offer: interaction.offer };
+    const same = !!offered && this.current?.interactionId === offered.interactionId;
+    const fresh =
+      !!offered && interaction.state !== 'WRAPUP' && (same || !isEndedWork(offered, this.ended));
+    // once answered the snapshot names no offer: the one that rang is kept
+    if (fresh && call !== 'IDLE' && (!same || offered.offer)) this.current = offered;
     // one dial makes one call
     if (
       fresh &&

@@ -435,10 +435,10 @@ async function start(): Promise<void> {
     if (deviceId === null) storage.forgetDevice(key);
     else if (typeof deviceId === 'string') storage.setDeviceId(key, deviceId);
   });
-  handle(IPC.callWork, async (sipNumber) => {
-    if (!config || !oidc || typeof sipNumber !== 'string' || !sessionUser()?.agent) return null;
+  handle(IPC.callWork, async () => {
+    if (!config || !oidc || !sessionUser()?.agent) return null;
     const accessToken = await oidc.accessToken().catch(() => undefined);
-    return accessToken ? readCallWork(config.apiUrl, accessToken, sipNumber) : null;
+    return accessToken ? readCallWork(config.apiUrl, accessToken) : null;
   });
   handle(IPC.updateSettings, async (patch) => {
     const next = storage.updateSettings((patch ?? {}) as Partial<AppSettings>);

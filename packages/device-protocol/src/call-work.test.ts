@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FLOW_DATA_LIMIT, incomingCallWork, parseFlowData } from './call-work.js';
+import { FLOW_DATA_LIMIT, incomingCallWork, isEndedWork, parseFlowData } from './call-work.js';
 
 test('flow data keeps the order and drops what cannot be shown', () => {
   assert.deepEqual(
@@ -24,37 +24,50 @@ test('flow data keeps the order and drops what cannot be shown', () => {
   assert.deepEqual(parseFlowData(undefined), []);
 });
 
-test('flow data is bounded', () => {
+test('flow data is bounded, and a cut answer says so', () => {
   const many = Array.from({ length: 50 }, (_, n) => ({ key: `k${n}`, value: 'x'.repeat(500) }));
   const items = parseFlowData(many);
   assert.equal(items.length, FLOW_DATA_LIMIT);
-  assert.equal(items[0]!.value.length, 200);
+  assert.equal(items[0]!.value, `${'x'.repeat(200)}…`);
+  assert.equal(parseFlowData([{ key: 'k', value: 'x'.repeat(200) }])[0]!.value, 'x'.repeat(200));
 });
 
+const OFFER = '2026-12-16T03:00:20.000Z';
 const work = (over: Record<string, unknown> = {}) => ({
   interaction: {
     id: 'i-1',
     state: 'ASSIGNED',
     direction: 'INBOUND',
-    caller: '0812345678',
+    offerExpiresAt: OFFER,
     flowData: [{ key: 'topic', label: 'Topic', value: 'billing' }],
     ...over,
   },
 });
 
-test('only the incoming call in hand from the same number is the work of this call', () => {
-  assert.equal(incomingCallWork(work(), '+66812345678')?.interactionId, 'i-1');
-  assert.equal(incomingCallWork(work({ state: 'ACTIVE' }), '0812345678')?.flowData.length, 1);
-  // a Phone call from a colleague while customer work is in hand
-  assert.equal(incomingCallWork(work(), '1001'), null);
-  assert.equal(incomingCallWork(work({ state: 'WRAPUP' }), '0812345678'), null);
-  assert.equal(incomingCallWork(work({ direction: 'OUTBOUND' }), '0812345678'), null);
-  assert.equal(incomingCallWork({ interaction: null }, '0812345678'), null);
-  assert.equal(incomingCallWork(null, '0812345678'), null);
+test('only an incoming customer call in hand is the work of this call', () => {
+  assert.deepEqual(incomingCallWork(work()), {
+    interactionId: 'i-1',
+    offer: OFFER,
+    flowData: [{ key: 'topic', label: 'Topic', value: 'billing' }],
+  });
+  // answered: the expiry of the offer says nothing anymore
+  assert.equal(incomingCallWork(work({ state: 'ACTIVE' }))?.offer, null);
+  assert.equal(incomingCallWork(work({ state: 'WRAPUP' })), null);
+  assert.equal(incomingCallWork(work({ direction: 'OUTBOUND' })), null);
+  assert.equal(incomingCallWork({ interaction: null }), null);
+  assert.equal(incomingCallWork(null), null);
+  // an older server sends no flow data
+  assert.deepEqual(incomingCallWork(work({ flowData: undefined }))?.flowData, []);
 });
 
-test('a number that is not given does not rule the work out', () => {
-  assert.ok(incomingCallWork(work({ caller: null }), '0812345678'));
-  assert.ok(incomingCallWork(work({ caller: 'anonymous' }), ''));
-  assert.deepEqual(incomingCallWork(work({ flowData: undefined }), '')?.flowData, []);
+test('the call before does not show on the next one, but the same customer offered again does', () => {
+  const ended = { interactionId: 'i-1', offer: OFFER };
+  assert.equal(isEndedWork({ interactionId: 'i-1', offer: OFFER }, ended), true);
+  assert.equal(isEndedWork({ interactionId: 'i-1', offer: null }, ended), true);
+  assert.equal(
+    isEndedWork({ interactionId: 'i-1', offer: '2026-12-16T03:00:55.000Z' }, ended),
+    false,
+  );
+  assert.equal(isEndedWork({ interactionId: 'i-2', offer: null }, ended), false);
+  assert.equal(isEndedWork({ interactionId: 'i-1', offer: null }, undefined), false);
 });

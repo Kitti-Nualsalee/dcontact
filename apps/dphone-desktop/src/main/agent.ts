@@ -47,7 +47,6 @@ export async function serverHasAgent(
 export async function readCallWork(
   apiUrl: string,
   accessToken: string,
-  sipNumber: string,
   fetchFn: typeof fetch = fetch,
 ): Promise<CallWork | null> {
   try {
@@ -55,7 +54,7 @@ export async function readCallWork(
       headers: { authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(5_000),
     });
-    return response.ok ? incomingCallWork(await response.json(), sipNumber) : null;
+    return response.ok ? incomingCallWork(await response.json()) : null;
   } catch {
     return null;
   }

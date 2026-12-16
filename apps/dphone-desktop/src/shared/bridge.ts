@@ -64,8 +64,8 @@ export interface DphoneBridge {
   /** the Hub-assigned id of this device for the signed-in user on this server */
   deviceId(): Promise<string | null>;
   setDeviceId(deviceId: string | null): Promise<void>;
-  /** the customer work of the incoming call from this SIP number; null when the server has none (yet) */
-  callWork(sipNumber: string): Promise<CallWork | null>;
+  /** the customer work of the incoming call; null when the server has none (yet) */
+  callWork(): Promise<CallWork | null>;
   reportState(state: TrayState): void;
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
   openMicrophoneSettings(): Promise<void>;

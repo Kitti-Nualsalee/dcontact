@@ -374,7 +374,10 @@ function Phone(props: {
   const [view, setView] = useState<'phone' | 'recents' | 'settings'>('phone');
   const { snapshot, peer } = device;
   const call = snapshot?.call ?? 'IDLE';
-  const flowData = useFlowData(call, peer?.number ?? '', user.agent && snapshot?.attached === true);
+  const flowData = useFlowData(
+    call,
+    user.agent && snapshot?.attached === true && !device.phoneCall,
+  );
   const currentTab = useRef<HTMLButtonElement>(null);
   const previousCall = useRef(call);
   useEffect(() => {

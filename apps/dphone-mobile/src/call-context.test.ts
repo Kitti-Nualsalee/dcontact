@@ -17,6 +17,7 @@ const interaction = (
   id: 'i-1',
   state: 'ASSIGNED',
   caller: '0812345678',
+  offer: null,
   wrapupPolicy: 'LEGACY',
   outbound: true,
   callback: true,
@@ -154,4 +155,21 @@ test('what the voice flow gathered shows on the incoming call it belongs to', ()
     callContext({ ...incoming, state: 'WRAPUP' }, undefined, 'x').flowData,
     flowData,
   );
+});
+
+test('a call nobody answered that is offered to the same Agent again is this call', () => {
+  const matcher = new CallMatcher();
+  const first = interaction({ offer: '2026-12-16T03:00:20.000Z' });
+  const second = interaction({ offer: '2026-12-16T03:00:55.000Z' });
+  assert.ok(matcher.update('RINGING', first, undefined, 2000).fresh);
+  matcher.update('IDLE', first, undefined, 2000);
+  // the snapshot read before the new offer
+  assert.equal(matcher.update('RINGING', first, undefined, 2000).fresh, false);
+  assert.ok(matcher.update('RINGING', second, undefined, 2000).fresh);
+  // answered: the snapshot names no offer anymore
+  const active = interaction({ state: 'ACTIVE' });
+  assert.ok(matcher.update('ACTIVE', active, undefined, 2000).fresh);
+  matcher.update('IDLE', active, undefined, 2000);
+  assert.equal(matcher.update('RINGING', active, undefined, 2000).fresh, false);
+  assert.equal(matcher.update('RINGING', second, undefined, 2000).fresh, false);
 });

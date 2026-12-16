@@ -36,6 +36,8 @@ export function useDevice(options: {
   const parts = useRef<Parts | undefined>(undefined);
   const [snapshot, setSnapshot] = useState<DeviceSnapshot>();
   const [peer, setPeer] = useState<CallPeer>();
+  /** the call is one of the user's own Phone number, not customer work */
+  const [phoneCall, setPhoneCall] = useState(false);
   // in memory only: caller numbers are never written to this computer
   const [log, setLog] = useState<CallRecord[]>([]);
   const [audioBlocked, setAudioBlocked] = useState(false);
@@ -55,9 +57,10 @@ export function useDevice(options: {
       const sip = new SipJsTransport(
         element,
         {
-          ringing: (from) => {
+          ringing: (from, kind) => {
             caller = from;
             setPeer(from);
+            setPhoneCall(kind.phone);
             setNotice(undefined);
             device?.sipRinging();
           },
@@ -206,6 +209,7 @@ export function useDevice(options: {
   return {
     snapshot,
     peer,
+    phoneCall,
     log,
     audioBlocked,
     notice,

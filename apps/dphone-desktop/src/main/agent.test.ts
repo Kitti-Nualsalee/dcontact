@@ -63,12 +63,14 @@ test('#1248: the work of the incoming call comes with what the voice flow gather
     state: 'ASSIGNED',
     direction: 'INBOUND',
     caller: '0812345678',
+    offerExpiresAt: '2026-12-16T03:00:20.000Z',
     flowData: [{ key: 'member', label: 'Member number', value: '1234567' }],
   };
   const read = (status: number, body: unknown) =>
-    readCallWork(api, 't', '+66812345678', server({ [SNAPSHOT]: () => json(status, body) }));
+    readCallWork(api, 't', server({ [SNAPSHOT]: () => json(status, body) }));
   assert.deepEqual(await read(200, { interaction }), {
     interactionId: 'i-1',
+    offer: interaction.offerExpiresAt,
     flowData: interaction.flowData,
   });
   assert.equal(await read(200, { interaction: null }), null);
@@ -76,5 +78,5 @@ test('#1248: the work of the incoming call comes with what the voice flow gather
   const offline = async () => {
     throw new Error('offline');
   };
-  assert.equal(await readCallWork(api, 't', '0812345678', offline), null);
+  assert.equal(await readCallWork(api, 't', offline), null);
 });
