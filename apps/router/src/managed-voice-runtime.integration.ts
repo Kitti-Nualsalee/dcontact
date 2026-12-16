@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { type Prisma, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import { WAITING_TOKEN } from './managed-voice-flow.js';
 import { ManagedVoiceRuntime } from './managed-voice-runtime.js';
 import type {
   ManagedVoiceDirectCommand,
@@ -1252,45 +1253,48 @@ async function withoutTriggers(
 async function transferFixture(customer?: 'HELD' | 'WITH_AGENT' | 'GONE') {
   const context = await fixture(0, 1);
   const { owner, tenantId, runtime, event, commands } = context;
-  const teamId = randomUUID(),
-    targetQueueId = randomUUID(),
-    skillId = randomUUID(),
-    targetAgentId = randomUUID();
-  await owner.team.create({ data: { id: teamId, tenantId, name: 'Billing' } });
-  await owner.queue.create({
-    data: {
-      id: targetQueueId,
-      tenantId,
-      teamId,
-      name: 'Billing',
-      channels: ['VOICE'],
-      voiceConfigVersion: 1,
-      voiceWrapupPolicy: 'VOICE_NOTE_V1',
-    },
-  });
-  await owner.skill.create({
-    data: { id: skillId, tenantId, teamId, code: 'BILL', name: 'Bill', voiceConfigVersion: 1 },
-  });
-  await owner.queueSkill.create({
-    data: { tenantId, queueId: targetQueueId, skillId, minLevel: 1 },
-  });
-  await owner.$executeRaw`INSERT INTO voice_managed_queue_policies(tenant_id,queue_id) VALUES(${tenantId}::uuid,${targetQueueId}::uuid)`;
-  await owner.user.create({
-    data: {
-      id: targetAgentId,
-      tenantId,
-      teamId,
-      role: 'AGENT',
-      displayName: 'Second',
-      email: `${targetAgentId}@test.invalid`,
-      passwordHash: 'unused',
-      extension: '2000',
-    },
-  });
-  await owner.agentSkill.create({ data: { tenantId, userId: targetAgentId, skillId, level: 1 } });
-  await owner.agentStateLog.create({
-    data: { tenantId, userId: targetAgentId, state: 'AVAILABLE' },
-  });
+  /** a queue of its own team with one Agent */
+  const addQueue = async (name: string, extension: string) => {
+    const [teamId, queueId, skillId, agentId] = [0, 0, 0, 0].map(() => randomUUID()) as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    await owner.team.create({ data: { id: teamId, tenantId, name } });
+    await owner.queue.create({
+      data: {
+        id: queueId,
+        tenantId,
+        teamId,
+        name,
+        channels: ['VOICE'],
+        voiceConfigVersion: 1,
+        voiceWrapupPolicy: 'VOICE_NOTE_V1',
+      },
+    });
+    await owner.skill.create({
+      data: { id: skillId, tenantId, teamId, code: name, name, voiceConfigVersion: 1 },
+    });
+    await owner.queueSkill.create({ data: { tenantId, queueId, skillId, minLevel: 1 } });
+    await owner.$executeRaw`INSERT INTO voice_managed_queue_policies(tenant_id,queue_id) VALUES(${tenantId}::uuid,${queueId}::uuid)`;
+    await owner.user.create({
+      data: {
+        id: agentId,
+        tenantId,
+        teamId,
+        role: 'AGENT',
+        displayName: name,
+        email: `${agentId}@test.invalid`,
+        passwordHash: 'unused',
+        extension,
+      },
+    });
+    await owner.agentSkill.create({ data: { tenantId, userId: agentId, skillId, level: 1 } });
+    await owner.agentStateLog.create({ data: { tenantId, userId: agentId, state: 'AVAILABLE' } });
+    return { queueId, agentId };
+  };
+  const { queueId: targetQueueId, agentId: targetAgentId } = await addQueue('BILLING', '2000');
   /** what FreeSWITCH answers to transfer.hold; undefined = it cannot be read */
   const line = { customer };
   context.port.execute = async (command) => {
@@ -1322,7 +1326,15 @@ async function transferFixture(customer?: 'HELD' | 'WITH_AGENT' | 'GONE') {
     });
   return {
     ...context,
-    teamId,
+    addQueue,
+    /** as if the waiting call had waited for longer than its queue allows */
+    waitOver: () =>
+      withoutTriggers(
+        owner,
+        (transaction) => transaction.$executeRaw`UPDATE voice_managed_calls
+          SET first_queue_entered_at=first_queue_entered_at-interval '61 seconds',preanswer_deadline=preanswer_deadline-interval '61 seconds'
+          WHERE tenant_id=${tenantId}::uuid AND terminal_reason IS NULL`,
+      ),
     targetQueueId,
     targetAgentId,
     line,
@@ -1375,6 +1387,12 @@ test('T2 a held customer is handed to the target queue, once, and the next Agent
   assert.deepEqual(
     [transfer.status, transfer.note, !!transfer.customerHeldAt],
     ['COMPLETED', 'wants a refund', true],
+  );
+  const events = await owner.interactionEvent.findMany({ where: { tenantId } });
+  assert.doesNotMatch(
+    JSON.stringify([context.commands, events.map((row) => row.payload)]),
+    /refund/,
+    'the note stays in its own table',
   );
   const next = transfer.newInteractionId!;
   assert.equal((await context.work(interactionId)).state, 'WRAPUP');
@@ -1557,14 +1575,6 @@ test('T2 nobody takes the transferred call: back to its first queue once, then t
   testContext.after(context.close);
   const { owner, runtime, tenantId, event, queueId, targetQueueId, targetAgentId } = context;
   await owner.agentStateLog.create({ data: { tenantId, userId: targetAgentId, state: 'BREAK' } });
-  // as if the call had been waiting for longer than its queue allows
-  const waitOver = () =>
-    withoutTriggers(
-      owner,
-      (transaction) => transaction.$executeRaw`UPDATE voice_managed_calls
-        SET first_queue_entered_at=first_queue_entered_at-interval '61 seconds',preanswer_deadline=preanswer_deadline-interval '61 seconds'
-        WHERE tenant_id=${tenantId}::uuid AND terminal_reason IS NULL`,
-    );
   await context.ask();
   await context.flush();
   const next = (await context.transfer()).newInteractionId!;
@@ -1572,13 +1582,13 @@ test('T2 nobody takes the transferred call: back to its first queue once, then t
     [(await context.work(next)).state, (await context.work(next)).queueId],
     ['QUEUED', targetQueueId],
   );
-  await waitOver();
+  await context.waitOver();
   await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
   assert.deepEqual(
     [(await context.work(next)).state, (await context.work(next)).queueId],
     ['QUEUED', queueId],
   );
-  await waitOver();
+  await context.waitOver();
   await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
   assert.equal((await context.work(next)).state, 'ABANDONED');
   assert.deepEqual(
@@ -1586,6 +1596,135 @@ test('T2 nobody takes the transferred call: back to its first queue once, then t
     ['TRANSFERRED', 'PREANSWER_DEADLINE_EXCEEDED'],
   );
   assert.equal(context.sent('call.hangup').length, 1);
+});
+
+test('T2 a transferred call uses the backup queue of its target, and does not go back to a closed queue', async (testContext) => {
+  for (const withBackup of [true, false]) {
+    const context = await transferFixture('HELD');
+    testContext.after(context.close);
+    const { owner, runtime, tenantId, event, queueId, targetQueueId, targetAgentId } = context;
+    const backup = await context.addQueue('BACKUP', '3000');
+    await owner.agentStateLog.createMany({
+      data: [targetAgentId, backup.agentId].map((userId) => ({ tenantId, userId, state: 'BREAK' })),
+    });
+    if (withBackup)
+      await owner.$executeRaw`UPDATE voice_managed_queue_policies SET terminal_action='OVERFLOW_QUEUE',overflow_queue_id=${backup.queueId}::uuid
+        WHERE tenant_id=${tenantId}::uuid AND queue_id=${targetQueueId}::uuid`;
+    await context.ask();
+    await context.flush();
+    await withoutTriggers(owner, (transaction) =>
+      transaction.queue.update({ where: { id: queueId }, data: { isActive: false } }),
+    );
+    await context.waitOver();
+    await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+    const work = await context.work((await context.transfer()).newInteractionId!);
+    assert.deepEqual(
+      [work.state, work.queueId],
+      withBackup ? ['QUEUED', backup.queueId] : ['ABANDONED', targetQueueId],
+    );
+  }
+});
+
+test('T2 a call that came through a flow is transferred, and transferred again', async (testContext) => {
+  const context = await transferFixture('HELD');
+  testContext.after(context.close);
+  const { owner, runtime, tenantId, queueId, targetAgentId } = context;
+  await withoutTriggers(
+    owner,
+    (transaction) =>
+      transaction.$executeRaw`UPDATE voice_managed_calls SET flow_phase='QUEUED' WHERE tenant_id=${tenantId}::uuid`,
+  );
+  await context.ask();
+  await context.flush();
+  const second = (await context.transfer()).newInteractionId!;
+  await handleAndFlush(runtime, context.answer(context.sent('offer.create')[1]!));
+  const back = randomUUID();
+  // only the Agent who holds the call now can pass it on
+  assert.deepEqual(await context.ask({ transferId: back, targetQueueId: queueId }), {
+    refused: 'NOT_ACTIVE',
+  });
+  const again = { transferId: back, interactionId: second, agentId: targetAgentId };
+  assert.deepEqual(await context.ask({ ...again, targetQueueId: queueId }), {
+    status: 'REQUESTED',
+  });
+  await context.flush();
+  assert.deepEqual(
+    (await context.segments()).map((row) => [row.segment, row.flowPhase, row.terminalReason]),
+    [
+      [1, 'QUEUED', 'TRANSFERRED'],
+      [2, 'TRANSFERRED', 'TRANSFERRED'],
+      [3, 'TRANSFERRED', null],
+    ],
+  );
+  assert.equal(context.sent('leg.hangup').length, 2);
+});
+
+test('T2 a call that is not bridged yet, or that the Agent dialed, is not transferred', async (testContext) => {
+  const context = await transferFixture('HELD');
+  testContext.after(context.close);
+  const { owner, tenantId } = context;
+  const bridge = (status: string) =>
+    owner.voiceManagedCommand.updateMany({
+      where: { tenantId, commandType: 'call.bridge' },
+      data: { status },
+    });
+  await bridge('PENDING');
+  assert.deepEqual(await context.ask(), { refused: 'NOT_ACTIVE' });
+  await bridge('CONFIRMED');
+  await withoutTriggers(
+    owner,
+    (transaction) =>
+      transaction.$executeRaw`UPDATE voice_managed_calls SET kind='CALLBACK',destination='1001' WHERE tenant_id=${tenantId}::uuid`,
+  );
+  assert.deepEqual(await context.ask(), { refused: 'NOT_SUPPORTED' });
+  assert.equal(await owner.voiceTransfer.count({ where: { tenantId } }), 0);
+});
+
+test('T2 a customer whose leg is gone without an event ends the request', async (testContext) => {
+  const context = await transferFixture();
+  testContext.after(context.close);
+  await context.ask();
+  context.port.readback = async () => ({ callerExists: false, blegExists: false });
+  await context.flush();
+  assert.equal((await context.transfer()).status, 'CUSTOMER_LEFT');
+  assert.equal((await context.work(context.interactionId)).state, 'WRAPUP');
+  assert.equal(context.sent('transfer.hold').length, 0);
+});
+
+test('T2 the waiting sound of a transferred call starts again when it ends and after a restart', async (testContext) => {
+  const context = await transferFixture('HELD');
+  testContext.after(context.close);
+  const { owner, tenantId, targetAgentId, event } = context;
+  await owner.agentStateLog.create({ data: { tenantId, userId: targetAgentId, state: 'BREAK' } });
+  await context.ask();
+  await context.flush();
+  let waits = 0;
+  const runtime = new ManagedVoiceRuntime(
+    context.application,
+    context.port,
+    context.dispatchApplication,
+    {
+      answer: async () => 'DONE',
+      play: async () => 'PLAYING',
+      wait: async () => {
+        waits += 1;
+        return 'PLAYING';
+      },
+      stop: async () => undefined,
+      exists: async () => true,
+      prepare: () => undefined,
+    },
+  );
+  const line = { tenantId, telephonyNodeId: event.telephonyNodeId, callUuid: event.callUuid };
+  await runtime.handleFlowEvent({
+    ...line,
+    type: 'playback.ended',
+    token: WAITING_TOKEN,
+    completed: true,
+  });
+  assert.equal(waits, 1);
+  assert.deepEqual(await runtime.recoverFlowCalls([line]), []);
+  assert.equal(waits, 2);
 });
 
 test('T2 the target queue and both Agents cannot be reconfigured while a transfer is open or its leg remains', async (testContext) => {

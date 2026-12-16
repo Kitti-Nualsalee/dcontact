@@ -1198,6 +1198,12 @@ export class ManagedVoiceRuntime {
       )
         return { refused: 'NOT_ACTIVE' };
       if (call.kind !== 'INBOUND') return { refused: 'NOT_SUPPORTED' };
+      // a bridge that is still to be sent again would put a held customer back with the Agent
+      const bridge = await transaction.voiceManagedCommand.findFirst({
+        where: { tenantId, interactionId, offerId: offer.id, commandType: 'call.bridge' },
+        select: { status: true },
+      });
+      if (bridge?.status !== 'CONFIRMED') return { refused: 'NOT_ACTIVE' };
       if (await this.openTransfer(transaction, tenantId, interactionId))
         return { refused: 'TRANSFER_OPEN' };
       const target = await transaction.queue.findFirst({
@@ -1334,12 +1340,14 @@ export class ManagedVoiceRuntime {
       },
       select: { id: true },
     });
-    await transaction.$executeRaw`INSERT INTO voice_managed_calls(tenant_id,interaction_id,telephony_node_id,call_uuid,
+    const created =
+      await transaction.$executeRaw`INSERT INTO voice_managed_calls(tenant_id,interaction_id,telephony_node_id,call_uuid,
         first_queue_entered_at,preanswer_deadline,segment,flow_phase)
       SELECT ${tenantId}::uuid,${next.id}::uuid,${call.telephonyNodeId},${call.callUuid},stamp.entered,
         stamp.entered+p.max_total_preanswer_sec*interval '1 second',${call.segment + 1}::int,'TRANSFERRED'
       FROM voice_managed_queue_policies p,(SELECT ${now}::timestamptz AS entered) stamp
       WHERE p.tenant_id=${tenantId}::uuid AND p.queue_id=${queueId}::uuid`;
+    if (created !== 1) throw new Error('MANAGED_VOICE_TRANSFER_TARGET_WITHOUT_POLICY');
     await transaction.voiceTransfer.update({
       where: { tenantId_id: { tenantId, id: transfer.id } },
       data: { status: 'COMPLETED', customerHeldAt: now, newInteractionId: next.id },
