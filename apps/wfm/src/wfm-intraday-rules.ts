@@ -92,6 +92,8 @@ export interface StaffingGap {
   endMs: number;
   /** the largest shortage (negative) or the spare people every interval has (positive) */
   net: number;
+  /** the most spare people of an interval in it; equals `net` for a shortage */
+  netMax: number;
 }
 
 /** one spare person is the slack of rounding up, not a surplus to act on */
@@ -120,6 +122,7 @@ export function staffingGaps(
         startMs: slot.startMs,
         endMs: slot.startMs,
         net: slot.net,
+        netMax: slot.net,
         size: 0,
         count: 0,
       };
@@ -127,6 +130,7 @@ export function staffingGaps(
     }
     current.endMs = slot.startMs + INTERVAL_MS;
     current.net = Math.min(current.net, slot.net);
+    current.netMax = kind === 'OVER' ? Math.max(current.netMax, slot.net) : current.net;
     current.size += Math.abs(slot.net);
     current.count += 1;
   }
@@ -138,5 +142,5 @@ export function staffingGaps(
         right.size - left.size ||
         left.startMs - right.startMs,
     )
-    .map(({ kind, startMs, endMs, net }) => ({ kind, startMs, endMs, net }));
+    .map(({ kind, startMs, endMs, net, netMax }) => ({ kind, startMs, endMs, net, netMax }));
 }

@@ -348,3 +348,59 @@ test('without a forecast in use there is nothing to compare; changed queues wait
   await groups.setQueues(admin, group.id, { queueIds: [queueId] });
   assert.equal((await intraday.today(admin, { groupId: group.id })).measuredThrough, null);
 });
+
+test('a state left open since an earlier day counts from midnight, a closed one from yesterday still counts', async () => {
+  const { tenantId, admin, mine, other, queueId, group } = await setup();
+  await forecast(admin, group.id);
+  await calls(tenantId, queueId, '00:01', 1);
+  const log = (userId: string, startedAt: string, endedAt: string | null) =>
+    owner.agentStateLog.create({
+      data: {
+        tenantId,
+        userId,
+        state: 'AVAILABLE',
+        startedAt: new Date(startedAt),
+        endedAt: endedAt ? new Date(endedAt) : null,
+      },
+    });
+  await log(mine.userId, '2026-11-01T09:00:00+07:00', null);
+  await log(other.userId, '2027-01-03T22:00:00+07:00', `${DAY}T00:30:00+07:00`);
+  now = at('01:05');
+  await forecasting.rollupTenant(tenantId);
+  const view = await intraday.today(admin, { groupId: group.id });
+  assert.deepEqual(
+    view.staffing.slice(0, 4).map((slot) => slot.onFloor),
+    [2, 2, 1, 1],
+  );
+  assert.equal(view.onFloorNow, 1);
+});
+
+test('a queue that joins the group during a backfill round is not marked as rolled up', async () => {
+  const { tenantId, queueId, group } = await setup();
+  const late = randomUUID();
+  await owner.queue.create({ data: { id: late, tenantId, name: 'Late', channels: ['VOICE'] } });
+  const slow = new WfmForecasting(application, clock);
+  const internals = slow as unknown as { rollupWindow(...args: unknown[]): Promise<number> };
+  const real = internals.rollupWindow.bind(slow);
+  let joined = false;
+  internals.rollupWindow = async (...args) => {
+    if (!joined) {
+      joined = true;
+      await owner.wfmPlanningGroupQueue.create({
+        data: { tenantId, groupId: group.id, queueId: late },
+      });
+    }
+    return real(...args);
+  };
+  const marks = async () =>
+    Object.fromEntries(
+      (await owner.wfmPlanningGroupQueue.findMany({ where: { tenantId } })).map((row) => [
+        row.queueId,
+        row.rolledUpAt !== null,
+      ]),
+    );
+  await slow.rollupTenant(tenantId);
+  assert.deepEqual(await marks(), { [queueId]: true, [late]: false });
+  await slow.rollupTenant(tenantId);
+  assert.deepEqual(await marks(), { [queueId]: true, [late]: true });
+});

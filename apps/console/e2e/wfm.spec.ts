@@ -769,6 +769,7 @@ test('#1278 today keeps its last numbers when a refresh fails, and says what is 
   const busy = (index: number) => index >= 32 && index < 72;
   const view = {
     group: { id: SITE, name: 'Care', timezone: 'Asia/Bangkok' },
+    canPlan: true,
     dateLocal: '2027-01-04',
     serverTime: '2027-01-04T10:17:00+07:00',
     measuredThrough: '2027-01-04T10:15:00+07:00',
@@ -821,6 +822,7 @@ test('#1278 today keeps its last numbers when a refresh fails, and says what is 
         startUtc: iso(48),
         endUtc: iso(49),
         net: -3,
+        netMax: -3,
         away: [
           {
             userId: MALEE,

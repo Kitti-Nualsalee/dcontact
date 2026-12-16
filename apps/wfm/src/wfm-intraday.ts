@@ -39,6 +39,7 @@ import { addDays, localDateAt, localMinutesAt, wallClockToUtc } from './wfm-time
 type Tx = Prisma.TransactionClient;
 
 const READ_TIMEOUT_MS = 20_000;
+const DAY_MS = 24 * 60 * 60_000;
 
 export interface IntradayGroup {
   id: string;
@@ -96,7 +97,10 @@ export interface IntradayGap {
   kind: GapKind;
   startUtc: string;
   endUtc: string;
+  /** the largest shortage, or the spare people every interval has */
   net: number;
+  /** the most spare people of an interval in it */
+  netMax: number;
   /** people of the caller's whose break or other activity falls in a shortage: what could move */
   away: { userId: string; userName: string; activity: string; startUtc: string; endUtc: string }[];
   /** the same for people the caller may not name */
@@ -105,6 +109,8 @@ export interface IntradayGap {
 
 export interface IntradayView {
   group: IntradayGroup;
+  /** the caller may open the forecasts page: an Admin or a planner */
+  canPlan: boolean;
   dateLocal: string;
   serverTime: string;
   /** the actual numbers reach this instant; null = the group's queues were never rolled up (or it has none) */
@@ -249,6 +255,7 @@ export class WfmIntraday {
           startUtc: new Date(gap.startMs).toISOString(),
           endUtc: new Date(gap.endMs).toISOString(),
           net: gap.net,
+          netMax: gap.netMax,
           away: named.map((item) => ({
             userId: item.userId,
             userName: item.userName,
@@ -263,6 +270,7 @@ export class WfmIntraday {
       });
       return {
         group,
+        canPlan: scope.teamId === undefined,
         dateLocal,
         serverTime: now.toISOString(),
         measuredThrough:
@@ -498,7 +506,8 @@ export class WfmIntraday {
       await tx.wfmShiftInstance.findMany({
         where: {
           userId: { in: userIds },
-          startUtc: { lt: new Date(dayEnd) },
+          // the lower bound keeps the read on the index; no shift is two days long
+          startUtc: { gte: new Date(dayStart - 2 * DAY_MS), lt: new Date(dayEnd) },
           endUtc: { gt: new Date(dayStart) },
         },
         orderBy: [{ startUtc: 'asc' }, { id: 'asc' }],
@@ -521,8 +530,14 @@ export class WfmIntraday {
       tx.agentStateLog.findMany({
         where: {
           userId: { in: current },
-          startedAt: { lt: new Date(nowMs) },
-          OR: [{ endedAt: null }, { endedAt: { gt: new Date(dayStart) } }],
+          // open rows have an index of their own; closed ones need a lower bound, or every poll reads all history
+          OR: [
+            { endedAt: null, startedAt: { lt: new Date(nowMs) } },
+            {
+              endedAt: { gt: new Date(dayStart) },
+              startedAt: { gte: new Date(dayStart - DAY_MS), lt: new Date(nowMs) },
+            },
+          ],
         },
         select: {
           userId: true,
@@ -590,7 +605,7 @@ export class WfmIntraday {
       const state = {
         state: log.state as AgentState,
         reasonCode: log.reasonCode ?? log.reason ?? null,
-        startMs: log.startedAt.getTime(),
+        startMs: Math.max(dayStart, log.startedAt.getTime()),
         endMs: Math.min(nowMs, log.endedAt?.getTime() ?? nowMs),
       };
       const mapped = state.reasonCode ? reasonMap.get(state.reasonCode) : undefined;

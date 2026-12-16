@@ -1143,7 +1143,24 @@ div.wfm-dialog-wide {
 }
 
 .wfm-chart-hours li {
-  white-space: nowrap;
+  inline-size: max-content;
+  transform: translateX(-50%);
+}
+
+/* the ring of `summary`, which the shared focus rule does not name */
+.wfm-more summary:focus-visible {
+  outline: none;
+  border-radius: var(--dc-radius-sm);
+  box-shadow: var(--dc-focus-ring);
+}
+
+.wfm-intraday-card-loading {
+  min-block-size: 5.75rem;
+}
+
+.wfm-intraday-chart-loading {
+  align-content: start;
+  min-block-size: 18rem;
 }
 
 /* ahead of now is an outline: told apart from what happened by shape, not only by color */

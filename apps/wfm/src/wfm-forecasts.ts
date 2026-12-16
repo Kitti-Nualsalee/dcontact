@@ -1766,8 +1766,9 @@ export class WfmForecasting {
     const to = Math.floor(now.getTime() / INTERVAL_MS) * INTERVAL_MS;
     const groups = await this.run(
       tenantId,
-      (tx) => tx.$queryRaw<{ group_id: string; backfill: boolean }[]>`
-        SELECT gq.group_id, bool_or(gq.rolled_up_at IS NULL) AS backfill
+      (tx) => tx.$queryRaw<{ group_id: string; backfill: boolean; queue_ids: string[] }[]>`
+        SELECT gq.group_id, bool_or(gq.rolled_up_at IS NULL) AS backfill,
+          array_agg(gq.queue_id::text) AS queue_ids
         FROM wfm_planning_group_queues gq
         WHERE gq.tenant_id = ${tenantId}::uuid
         GROUP BY gq.group_id
@@ -1791,6 +1792,7 @@ export class WfmForecasting {
         (tx) => tx.$executeRaw`
           UPDATE wfm_planning_group_queues SET rolled_up_at = ${now}
           WHERE tenant_id = ${tenantId}::uuid AND group_id = ${group.group_id}::uuid
+            AND queue_id = ANY(${group.queue_ids}::uuid[])
             AND (rolled_up_at IS NOT NULL OR ${group.backfill})`,
       );
     }

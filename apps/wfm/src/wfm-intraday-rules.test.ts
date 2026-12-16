@@ -75,8 +75,8 @@ test('gaps: every shortage, a surplus only from two people for half an hour, the
     }));
   // short 1 | even | short 2, 3 | spare 2 (once) | even | spare 3, 2 | nobody needed
   assert.deepEqual(staffingGaps(day([-1, 0, -2, -3, 2, 0, 3, 2, null])), [
-    { kind: 'SHORT', startMs: 2 * INTERVAL_MS, endMs: 4 * INTERVAL_MS, net: -3 },
-    { kind: 'SHORT', startMs: 0, endMs: INTERVAL_MS, net: -1 },
-    { kind: 'OVER', startMs: 6 * INTERVAL_MS, endMs: 8 * INTERVAL_MS, net: 2 },
+    { kind: 'SHORT', startMs: 2 * INTERVAL_MS, endMs: 4 * INTERVAL_MS, net: -3, netMax: -3 },
+    { kind: 'SHORT', startMs: 0, endMs: INTERVAL_MS, net: -1, netMax: -1 },
+    { kind: 'OVER', startMs: 6 * INTERVAL_MS, endMs: 8 * INTERVAL_MS, net: 2, netMax: 3 },
   ]);
 });

@@ -648,7 +648,9 @@ export interface IntradayGap {
   kind: 'SHORT' | 'OVER';
   startUtc: string;
   endUtc: string;
+  /** the largest shortage, or the spare people every interval has */
   net: number;
+  netMax: number;
   away: { userId: string; userName: string; activity: string; startUtc: string; endUtc: string }[];
   awayElsewhere: number;
 }
@@ -656,6 +658,8 @@ export interface IntradayGap {
 /** #1278 today of one planning group against its forecast in use */
 export interface IntradayView {
   group: IntradayGroup;
+  /** the caller may open the forecasts page */
+  canPlan: boolean;
   dateLocal: string;
   serverTime: string;
   measuredThrough: string | null;
@@ -835,12 +839,14 @@ export function createWfmApi(options: {
     path: string,
     body?: unknown,
     base: string = root,
+    signal?: AbortSignal,
   ): Promise<T> {
     const token = options.accessToken();
     if (!token) throw new WfmApiError(401);
     const response = await fetch(`${base}${path}`, {
       method,
       cache: 'no-store',
+      ...(signal ? { signal } : {}),
       headers: {
         authorization: `Bearer ${token}`,
         ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
@@ -981,6 +987,8 @@ export function createWfmApi(options: {
       call('POST', `/forecasts/${id(forecastId)}/status`, input),
     scheduleStaffing: (scheduleId) => call('GET', `/schedules/${id(scheduleId)}/staffing`),
     intradayGroups: () => call('GET', '/intraday/groups'),
-    intraday: (groupId) => call('GET', `/intraday?groupId=${id(groupId)}`),
+    intraday: (groupId) =>
+      // a read that never answers must fail, or the page would keep old numbers without saying so
+      call('GET', `/intraday?groupId=${id(groupId)}`, undefined, root, AbortSignal.timeout(30_000)),
   };
 }

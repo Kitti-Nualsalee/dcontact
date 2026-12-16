@@ -28,6 +28,14 @@ import '@d-contact/agent-pages/wfm.css';
 
 const POLL_MS = 60_000;
 const INTERVAL_MIN = 15;
+
+/** a link to another Console view that keeps the tenant in the address */
+function viewHref(view: string): string {
+  const url = new URL(window.location.href);
+  const tenant = url.searchParams.get('tenant');
+  return `${url.pathname}?${new URLSearchParams({ ...(tenant ? { tenant } : {}), view })}`;
+}
+
 const BUILT_IN_ACTIVITIES = ['WORK', 'BREAK', 'LUNCH', 'TRAINING', 'MEETING', 'OFFLINE'] as const;
 
 interface PollState {
@@ -92,6 +100,22 @@ export function WfmIntradayPage({ api, onSignIn }: { api: WfmApi; onSignIn?: () 
   const items = groups.data?.items ?? [];
   const group = items.find((item) => item.id === chosen) ?? items[0];
   const [poll, refresh] = useIntraday(api, group?.id);
+  useEffect(() => {
+    // the group was closed, or the last of the team left it: read again which groups there are
+    if (poll.error instanceof WfmApiError && poll.error.status === 404) reloadGroups();
+  }, [poll.error, reloadGroups]);
+  // the retry button goes away when the retry works: keyboard focus moves to the page, not to nowhere
+  const heading = useRef<HTMLHeadingElement>(null);
+  const retried = useRef(false);
+  const retry = () => {
+    retried.current = true;
+    refresh();
+  };
+  useEffect(() => {
+    if (poll.error || !poll.data || !retried.current) return;
+    retried.current = false;
+    if (document.activeElement === document.body) heading.current?.focus();
+  }, [poll]);
   if (!ready) return null;
 
   const view = poll.data;
@@ -111,7 +135,9 @@ export function WfmIntradayPage({ api, onSignIn }: { api: WfmApi; onSignIn?: () 
   return (
     <main className="wfm-root">
       <header className="wfm-head">
-        <h1 tabIndex={-1}>{t('intraday.title')}</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          {t('intraday.title')}
+        </h1>
         <p className="wfm-muted">{t('intraday.scope')}</p>
       </header>
       {forbidden ? (
@@ -162,15 +188,25 @@ export function WfmIntradayPage({ api, onSignIn }: { api: WfmApi; onSignIn?: () 
           {poll.error && view ? (
             <section role="alert" className="wfm-alert">
               <p>{t('intraday.stopped', { time: clock(view.serverTime) })}</p>
-              <Button onPress={refresh}>{t('retry')}</Button>
+              {poll.error instanceof WfmApiError && poll.error.status === 401 && onSignIn ? (
+                <Button onPress={onSignIn}>{t('signIn')}</Button>
+              ) : null}
+              <Button onPress={retry}>{t('retry')}</Button>
             </section>
           ) : null}
           {poll.error && !view ? (
-            <LoadAlert error={poll.error} onRetry={refresh} onSignIn={onSignIn} />
+            <LoadAlert error={poll.error} onRetry={retry} onSignIn={onSignIn} />
           ) : null}
           {!view && !poll.error ? <IntradaySkeleton /> : null}
           {view ? <Notes view={view} clock={clock} /> : null}
-          {view && !shown ? <p className="wfm-empty">{t('intraday.noForecast')}</p> : null}
+          {view && !shown ? (
+            <p className="wfm-empty">
+              {t('intraday.noForecast')}{' '}
+              {view.canPlan ? (
+                <a href={viewHref('wfm-forecasts')}>{t('intraday.noForecastLink')}</a>
+              ) : null}
+            </p>
+          ) : null}
           {view && shown ? <Today view={view} shown={shown} clock={clock} /> : null}
         </>
       )}
@@ -184,7 +220,7 @@ function IntradaySkeleton() {
     <div role="status" aria-label={t('loading')}>
       <ul className="wfm-cards" aria-hidden="true">
         {[0, 1, 2, 3, 4].map((card) => (
-          <li key={card} className="wfm-card wfm-report-card-loading">
+          <li key={card} className="wfm-card wfm-intraday-card-loading">
             <span className="wfm-skeleton-row" />
           </li>
         ))}
@@ -192,12 +228,12 @@ function IntradaySkeleton() {
       <div className="wfm-intraday" aria-hidden="true">
         <div className="wfm-form">
           {[0, 1].map((chart) => (
-            <div key={chart} className="wfm-card wfm-report-chart-loading">
+            <div key={chart} className="wfm-card wfm-intraday-chart-loading">
               <span className="wfm-skeleton-row" />
             </div>
           ))}
         </div>
-        <div className="wfm-card wfm-report-chart-loading">
+        <div className="wfm-card wfm-intraday-chart-loading">
           <span className="wfm-skeleton-row" />
         </div>
       </div>
@@ -347,9 +383,15 @@ function Gaps({ view, clock }: { view: IntradayView; clock: Clock }) {
         </h2>
         {short.length ? (
           <>
+            <p className="wfm-muted">{t('intraday.gap.order')}</p>
             <ul className="wfm-problems">
               {short.slice(0, GAPS_SHOWN).map((gap) => (
-                <ShortGap key={gap.startUtc} gap={gap} clock={clock} />
+                <ShortGap
+                  key={gap.startUtc}
+                  gap={gap}
+                  clock={clock}
+                  now={Date.parse(gap.startUtc) <= Date.parse(view.serverTime)}
+                />
               ))}
             </ul>
             {short.length > GAPS_SHOWN ? (
@@ -373,7 +415,11 @@ function Gaps({ view, clock }: { view: IntradayView; clock: Clock }) {
                 <strong className="wfm-num">
                   {t('forecasts.list.range', { from: clock(gap.startUtc), to: clock(gap.endUtc) })}
                 </strong>
-                <span>{t('intraday.gap.over', { count: gap.net })}</span>
+                <span>
+                  {gap.netMax > gap.net
+                    ? t('intraday.gap.overRange', { min: gap.net, max: gap.netMax })
+                    : t('intraday.gap.over', { count: gap.net })}
+                </span>
               </li>
             ))}
           </ul>
@@ -388,7 +434,7 @@ function Gaps({ view, clock }: { view: IntradayView; clock: Clock }) {
 
 const AWAY_SHOWN = 4;
 
-function ShortGap({ gap, clock }: { gap: IntradayGap; clock: Clock }) {
+function ShortGap({ gap, clock, now }: { gap: IntradayGap; clock: Clock; now: boolean }) {
   const { t } = useTranslation('wfm');
   const range = (from: string, to: string) =>
     t('forecasts.list.range', { from: clock(from), to: clock(to) });
@@ -411,6 +457,7 @@ function ShortGap({ gap, clock }: { gap: IntradayGap; clock: Clock }) {
         <span className="wfm-num">{range(gap.startUtc, gap.endUtc)}</span>
         {' · '}
         {t('intraday.gap.short', { count: -gap.net })}
+        {now ? ` · ${t('intraday.chart.now')}` : ''}
       </strong>
       {gap.away.length ? (
         <>

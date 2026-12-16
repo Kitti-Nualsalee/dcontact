@@ -29,7 +29,8 @@ export function resolveWfmForecast(env: NodeJS.ProcessEnv): boolean {
 
 /**
  * #1278: the switch for the intraday page (W5). Needs WFM_FORECAST too: it compares today with a forecast in use.
- * Only the API reads it; the numbers come from what the WFM service already writes for W3 and W4.
+ * Only the API reads it, but the WFM service of the same release must run first: it records how far the numbers go
+ * every round, and without that every interval of today reads as not measured.
  */
 export function resolveWfmIntraday(env: NodeJS.ProcessEnv): boolean {
   const on = onOff(env, 'WFM_INTRADAY');
