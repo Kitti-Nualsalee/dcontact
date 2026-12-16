@@ -1759,14 +1759,16 @@ export class WfmForecasting {
    * only, bucketed by when it was queued; AHT = answered to ended (ACW is not measured separately yet). An
    * interval with no work writes no row: inside a day with work it reads as 0. Each group and each week of a
    * backfill is its own transaction, so a large first backfill makes progress instead of timing out whole.
+   * `rolled_up_at` becomes the start of the round: intervals that ended before it are measured.
    */
   async rollupTenant(tenantId: string): Promise<{ groups: number; rows: number }> {
     const now = this.now();
     const to = Math.floor(now.getTime() / INTERVAL_MS) * INTERVAL_MS;
     const groups = await this.run(
       tenantId,
-      (tx) => tx.$queryRaw<{ group_id: string; backfill: boolean }[]>`
-        SELECT gq.group_id, bool_or(gq.rolled_up_at IS NULL) AS backfill
+      (tx) => tx.$queryRaw<{ group_id: string; backfill: boolean; queue_ids: string[] }[]>`
+        SELECT gq.group_id, bool_or(gq.rolled_up_at IS NULL) AS backfill,
+          array_agg(gq.queue_id::text) AS queue_ids
         FROM wfm_planning_group_queues gq
         WHERE gq.tenant_id = ${tenantId}::uuid
         GROUP BY gq.group_id
@@ -1783,13 +1785,16 @@ export class WfmForecasting {
           60_000,
         );
       }
-      if (group.backfill)
-        await this.run(
-          tenantId,
-          (tx) => tx.$executeRaw`
-            UPDATE wfm_planning_group_queues SET rolled_up_at = clock_timestamp()
-            WHERE tenant_id = ${tenantId}::uuid AND group_id = ${group.group_id}::uuid AND rolled_up_at IS NULL`,
-        );
+      // every round, so a reader knows how far the numbers go (#1278); a queue that joined during this round
+      // stays null and is backfilled by the next one
+      await this.run(
+        tenantId,
+        (tx) => tx.$executeRaw`
+          UPDATE wfm_planning_group_queues SET rolled_up_at = ${now}
+          WHERE tenant_id = ${tenantId}::uuid AND group_id = ${group.group_id}::uuid
+            AND queue_id = ANY(${group.queue_ids}::uuid[])
+            AND (rolled_up_at IS NOT NULL OR ${group.backfill})`,
+      );
     }
     return { groups: groups.length, rows };
   }

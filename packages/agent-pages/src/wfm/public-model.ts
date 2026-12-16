@@ -2,3 +2,4 @@
 export * from './api.js';
 export * from './model.js';
 export * from './forecast-model.js';
+export * from './intraday-model.js';

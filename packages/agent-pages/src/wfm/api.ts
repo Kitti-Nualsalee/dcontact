@@ -603,6 +603,76 @@ export interface ScheduleStaffing {
   days: ScheduleStaffingDay[];
 }
 
+export interface IntradayGroup {
+  id: string;
+  name: string;
+  timezone: string;
+}
+
+export interface IntradayChannel {
+  channel: ForecastChannel;
+  slTargetPct: number;
+  slThresholdSec: number;
+  actual: number;
+  forecastSoFar: number;
+  actualAhtSec: number | null;
+  forecastAhtSec: number | null;
+  actualSlPct: number | null;
+  forecastDay: number;
+  expectedDay: number;
+  intervals: {
+    intervalStart: string;
+    forecast: number;
+    forecastAhtSec: number;
+    /** null = not measured */
+    actual: number | null;
+    actualAhtSec: number | null;
+    reforecast: number | null;
+  }[];
+}
+
+export interface IntradayStaffing {
+  intervalStart: string;
+  minuteLocal: number;
+  phase: 'PAST' | 'NOW' | 'AHEAD';
+  requiredForecast: number;
+  required: number;
+  planned: number;
+  /** null ahead of now */
+  onFloor: number | null;
+  net: number;
+  projectedSlPct: number | null;
+}
+
+export interface IntradayGap {
+  kind: 'SHORT' | 'OVER';
+  startUtc: string;
+  endUtc: string;
+  /** the largest shortage, or the spare people every interval has */
+  net: number;
+  netMax: number;
+  away: { userId: string; userName: string; activity: string; startUtc: string; endUtc: string }[];
+  awayElsewhere: number;
+}
+
+/** #1278 today of one planning group against its forecast in use */
+export interface IntradayView {
+  group: IntradayGroup;
+  /** the caller may open the forecasts page */
+  canPlan: boolean;
+  dateLocal: string;
+  serverTime: string;
+  measuredThrough: string | null;
+  forecasts: { id: string; name: string }[];
+  channelsWithoutForecast: ForecastChannel[];
+  channels: IntradayChannel[];
+  members: number;
+  withShift: number;
+  onFloorNow: number;
+  staffing: IntradayStaffing[];
+  gaps: IntradayGap[];
+}
+
 export class WfmApiError extends Error {
   constructor(
     readonly status: number,
@@ -753,6 +823,9 @@ export interface WfmApi {
     input: { expectedVersion: number; status: 'READY' | 'IN_USE' | 'ARCHIVED' },
   ): Promise<Forecast>;
   scheduleStaffing(scheduleId: string): Promise<ScheduleStaffing>;
+  /** the planning groups the caller may open on the intraday page */
+  intradayGroups(): Promise<{ items: IntradayGroup[] }>;
+  intraday(groupId: string): Promise<IntradayView>;
 }
 
 export function createWfmApi(options: {
@@ -766,12 +839,14 @@ export function createWfmApi(options: {
     path: string,
     body?: unknown,
     base: string = root,
+    signal?: AbortSignal,
   ): Promise<T> {
     const token = options.accessToken();
     if (!token) throw new WfmApiError(401);
     const response = await fetch(`${base}${path}`, {
       method,
       cache: 'no-store',
+      ...(signal ? { signal } : {}),
       headers: {
         authorization: `Bearer ${token}`,
         ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
@@ -911,5 +986,9 @@ export function createWfmApi(options: {
     setForecastStatus: (forecastId, input) =>
       call('POST', `/forecasts/${id(forecastId)}/status`, input),
     scheduleStaffing: (scheduleId) => call('GET', `/schedules/${id(scheduleId)}/staffing`),
+    intradayGroups: () => call('GET', '/intraday/groups'),
+    intraday: (groupId) =>
+      // a read that never answers must fail, or the page would keep old numbers without saying so
+      call('GET', `/intraday?groupId=${id(groupId)}`, undefined, root, AbortSignal.timeout(30_000)),
   };
 }

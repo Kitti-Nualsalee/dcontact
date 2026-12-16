@@ -8,6 +8,7 @@ import { PrismaClient } from '@d-contact/db';
 import {
   WfmAdherence,
   WfmForecasting,
+  WfmIntraday,
   WfmPlanningGroups,
   WfmRta,
   WfmScheduling,
@@ -22,12 +23,14 @@ import {
 import {
   WFM_ADHERENCE,
   WFM_FORECASTING,
+  WFM_INTRADAY,
   WFM_PLANNING_GROUPS,
   WFM_RTA,
   WFM_SCHEDULING,
   WFM_TIME_OFF,
   WfmController,
   WfmForecastController,
+  WfmIntradayController,
   WfmRtaController,
 } from './wfm-api.js';
 
@@ -673,7 +676,7 @@ test('#1222 planners and admins forecast; supervisors and agents cannot; history
   const now = () => new Date('2027-01-03T05:00:00Z');
 
   @Module({
-    controllers: [WfmController, WfmRtaController, WfmForecastController],
+    controllers: [WfmController, WfmRtaController, WfmForecastController, WfmIntradayController],
     providers: [
       { provide: WFM_SCHEDULING, useValue: new WfmScheduling(application, now) },
       { provide: WFM_TIME_OFF, useValue: new WfmTimeOff(application, now) },
@@ -681,6 +684,7 @@ test('#1222 planners and admins forecast; supervisors and agents cannot; history
       { provide: WFM_PLANNING_GROUPS, useValue: new WfmPlanningGroups(application, now) },
       { provide: WFM_RTA, useValue: new WfmRta(application, now) },
       { provide: WFM_FORECASTING, useValue: new WfmForecasting(application, now) },
+      { provide: WFM_INTRADAY, useValue: new WfmIntraday(application, now) },
       {
         provide: OIDC_ACCESS_TOKEN_VERIFIER,
         useValue: {
@@ -827,4 +831,26 @@ test('#1222 planners and admins forecast; supervisors and agents cannot; history
     (await call('supervisor', 'GET', `schedules/${schedule.body.id}/staffing`)).status,
     403,
   );
+
+  // #1278 today: an Admin and a planner read every group; a Supervisor without a team and an Agent are refused
+  const todayPath = `intraday?groupId=${group.body.id}`;
+  for (const reader of ['admin', 'planner']) {
+    const groups = await call(reader, 'GET', 'intraday/groups');
+    assert.equal(groups.status, 200);
+    assert.deepEqual(
+      groups.body.items.map((item: { id: string }) => item.id),
+      [group.body.id],
+    );
+    const today = await call(reader, 'GET', todayPath);
+    assert.equal(today.status, 200);
+    assert.deepEqual([today.body.dateLocal, today.body.channels], ['2027-01-03', []]);
+  }
+  for (const refused of ['supervisor', 'agent']) {
+    assert.equal((await call(refused, 'GET', 'intraday/groups')).status, 403);
+    assert.equal((await call(refused, 'GET', todayPath)).status, 403);
+  }
+  assert.equal((await call(null, 'GET', todayPath)).status, 401);
+  const unknown = await call('admin', 'GET', `intraday?groupId=${randomUUID()}`);
+  assert.deepEqual([unknown.status, unknown.body.code], [404, 'PLANNING_GROUP_NOT_FOUND']);
+  assert.equal((await call('admin', 'GET', 'intraday?groupId=x')).status, 400);
 });

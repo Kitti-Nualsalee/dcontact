@@ -951,5 +951,95 @@
       "actualAht": "Handle time, actual",
       "noData": "No data"
     }
+  },
+  "intraday": {
+    "title": "Volume and staffing today",
+    "scope": "Today's contacts against the forecast, and the people the rest of the day needs, per 15 minutes. Numbers cover the whole planning group and refresh every minute.",
+    "forbidden": "This page is for a Supervisor, a planner or an Admin. Ask your organization's administrator for access.",
+    "noGroups": "There is no planning group for you yet. An Admin creates groups in the workforce settings and adds people; a Supervisor sees the groups that have someone from their team.",
+    "noForecast": "No forecast is in use for this group today. A planner sets one to in use on the Forecasts page.",
+    "noForecastLink": "Go to forecasts",
+    "updated": "As of {{now}} · contacts measured until {{through}}",
+    "stopped": "Updates stopped at {{time}}. The numbers below are old.",
+    "people_one": "{{count}} person",
+    "people_other": "{{count}} people",
+    "note": {
+      "notMeasured": "Contacts of this group are not measured yet. Check that the group has queues; the first numbers arrive within a few minutes.",
+      "behind": "Contacts have not been measured since {{time}}. The page uses the forecast after that.",
+      "noShifts": "No shifts are published for today, so every interval ahead shows as short.",
+      "noForecast": "{{channels}}: contacts arrived but no forecast is in use, so they are not in the numbers below."
+    },
+    "card": {
+      "title": "Today so far",
+      "volume": "{{channel}} contacts so far",
+      "day": "{{channel}} expected today",
+      "aht": "Handle time (AHT)",
+      "sl": "Service level so far",
+      "slTarget": "Target {{pct}}%",
+      "slBelow": "Below the target of {{pct}}%",
+      "people": "Working now",
+      "forecast": "Forecast {{value}}",
+      "difference": "{{pct}}%",
+      "required_one": "{{count}} needed",
+      "required_other": "{{count}} needed"
+    },
+    "chart": {
+      "now": "Now"
+    },
+    "volume": {
+      "title": "{{channel}} contacts per 15 minutes",
+      "label": "{{channel}} contacts today: {{actual}} arrived against {{forecast}} forecast so far, {{expected}} expected for the whole day",
+      "reforecast": "Expected at today's pace",
+      "caption": "Expected = the forecast scaled by how far today has been from it so far, kept between half and double the forecast.",
+      "tipActual": "{{time}} · actual {{value}} · forecast {{forecast}}",
+      "tipAhead": "{{time}} · expected {{value}} · forecast {{forecast}}"
+    },
+    "staffing": {
+      "title": "People per 15 minutes, all channels",
+      "hint": "Needed on the floor: breaks, training and approved time off are already taken out of the planned people.",
+      "label_one": "People today: short in {{count}} interval from now on",
+      "label_other": "People today: short in {{count}} intervals from now on",
+      "onFloor": "Working",
+      "planned": "Planned on shift",
+      "required": "Needed",
+      "missing": "Missing",
+      "caption": "Until now: people who were working. After now: people planned on published shifts. Only people whose main group this is are counted.",
+      "tipPast": "{{time}} · {{people}} working · {{required}} needed",
+      "tipAhead": "{{time}} · {{people}} planned · {{required}} needed"
+    },
+    "gap": {
+      "shortTitle": "Short of people",
+      "overTitle": "People to spare",
+      "shortNone": "No shortage expected for the rest of the day.",
+      "overRange": "{{min}}–{{max}} to spare",
+      "order": "Largest first; the number is the worst 15 minutes.",
+      "overNone": "No stretch with at least 2 people to spare for half an hour.",
+      "short_one": "short {{count}}",
+      "short_other": "short {{count}}",
+      "over_one": "{{count}} to spare",
+      "over_other": "{{count}} to spare",
+      "more_one": "{{count}} more shortage in the table below",
+      "more_other": "{{count}} more shortages in the table below",
+      "away": "Away in this stretch, could move:",
+      "awayLine": "{{name}} · {{activity}} {{range}}",
+      "awayMore_one": "{{count}} more person",
+      "awayMore_other": "{{count}} more people",
+      "awayNone": "Nobody has a break or other activity to move in this stretch.",
+      "awayElsewhere_one": "{{count}} person from another team is also away",
+      "awayElsewhere_other": "{{count}} people from other teams are also away",
+      "advice": "This is advice only. The system does not change the schedule; a planner edits and publishes it."
+    },
+    "table": {
+      "title": "Table per 15 minutes",
+      "interval": "Interval",
+      "forecast": "{{channel}} forecast",
+      "actual": "Actual",
+      "reforecast": "Expected",
+      "required": "Needed",
+      "planned": "Planned",
+      "onFloor": "Working",
+      "net": "Difference",
+      "sl": "Voice SL, projected"
+    }
   }
 }

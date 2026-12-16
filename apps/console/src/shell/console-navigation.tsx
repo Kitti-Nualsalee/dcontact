@@ -25,6 +25,7 @@ export const CONSOLE_NAVIGATION_VIEWS: ReadonlySet<string> = new Set([
   'wfm-time-off',
   'wfm-adherence',
   'wfm-rta',
+  'wfm-intraday',
   'wfm-forecasts',
   'wfm-setup',
   'outbound-preview',

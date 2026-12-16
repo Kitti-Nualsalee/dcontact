@@ -258,13 +258,20 @@ import {
   WFM_PLANNING_GROUPS,
   WFM_RTA,
   WFM_FORECASTING,
+  WFM_INTRADAY,
   WfmForecastController,
+  WfmIntradayController,
   WFM_SCHEDULING,
   WFM_TIME_OFF,
   WfmController,
   WfmRtaController,
 } from './wfm-api.js';
-import { resolveWfmForecast, resolveWfmRta, resolveWfmScheduling } from './wfm-config.js';
+import {
+  resolveWfmForecast,
+  resolveWfmIntraday,
+  resolveWfmRta,
+  resolveWfmScheduling,
+} from './wfm-config.js';
 import { resolveDispositions } from './dispositions-config.js';
 import {
   AgentDispositionsController,
@@ -274,6 +281,7 @@ import {
 import {
   WfmAdherence,
   WfmForecasting,
+  WfmIntraday,
   WfmPlanningGroups,
   WfmRta,
   WfmScheduling,
@@ -805,6 +813,14 @@ console.log(
   }),
 );
 const wfmForecasting = new WfmForecasting(prisma);
+// #1278 W5: today against the forecast, computed on read
+const wfmIntradayEnabled = resolveWfmIntraday(process.env);
+console.log(
+  JSON.stringify({
+    event: 'wfm_intraday.readiness',
+    status: wfmIntradayEnabled ? 'ENABLED' : 'DISABLED',
+  }),
+);
 const lineChatClient = new LineChatClient(resolveLineApiBaseUrl(process.env));
 const lineChat = new LineChatService(prisma, lineChatBox, lineChatClient, webchat, webchatHub);
 if (lineChatEnabled) {
@@ -927,6 +943,7 @@ class WorkspaceSessionController {
     ...(wfmSchedulingEnabled ? [WfmController] : []),
     ...(wfmRtaEnabled ? [WfmRtaController] : []),
     ...(wfmForecastEnabled ? [WfmForecastController] : []),
+    ...(wfmIntradayEnabled ? [WfmIntradayController] : []),
     ...(dispositionsEnabled ? [DispositionsController, AgentDispositionsController] : []),
     ...(outboundPreviewEnabled ? [OutboundPreviewCampaignsController, AgentPreviewController] : []),
   ],
@@ -1016,6 +1033,7 @@ class WorkspaceSessionController {
     { provide: WFM_PLANNING_GROUPS, useValue: wfmPlanningGroups },
     { provide: WFM_RTA, useValue: wfmRta },
     { provide: WFM_FORECASTING, useValue: wfmForecasting },
+    { provide: WFM_INTRADAY, useValue: new WfmIntraday(prisma) },
     { provide: AGENT_CALLBACKS_DATABASE, useValue: prisma },
     { provide: AGENT_CALLBACKS_GOVERNANCE, useValue: contactGovernance },
     { provide: AGENT_WORKSPACE_WEBCHAT, useValue: chatChannels },
