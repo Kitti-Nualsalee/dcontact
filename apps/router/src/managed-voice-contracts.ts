@@ -6,7 +6,20 @@ export interface ManagedVoiceDirectCommand {
   callUuid: string;
   offerId: string | null;
   blegUuid: string;
-  type: 'offer.create' | 'call.bridge' | 'call.hangup' | 'offer.cancel' | 'callback.originate';
+  /**
+   * #1267 (ADR-043): `transfer.hold` keeps the customer on the line with the waiting sound and takes the Agent's leg
+   * off it; `leg.hangup` ends only the Agent's leg. `call.hangup` also ends the customer and never follows a transfer.
+   */
+  type:
+    | 'offer.create'
+    | 'call.bridge'
+    | 'call.hangup'
+    | 'offer.cancel'
+    | 'callback.originate'
+    | 'transfer.hold'
+    | 'leg.hangup';
+  /** the request a transfer command belongs to */
+  transferId?: string;
   agentId?: string;
   /** #1061 callback.originate only: the customer's internal number dialed once the Agent answers */
   destination?: string;
@@ -19,8 +32,17 @@ export interface ManagedVoiceDirectCommand {
   notBefore?: string;
 }
 
+/**
+ * Where FreeSWITCH says the customer is after `transfer.hold`: HELD stays without the Agent, WITH_AGENT was not held
+ * and still talks to the Agent, GONE has no leg any more.
+ */
+export type ManagedVoiceHeldCustomer = 'HELD' | 'WITH_AGENT' | 'GONE';
+
 export interface ManagedVoiceDirectPort {
-  execute(command: ManagedVoiceDirectCommand): Promise<{ confirmed: boolean }>;
+  /** `transfer.hold` is confirmed only together with `customer`; what cannot be read is not confirmed */
+  execute(
+    command: ManagedVoiceDirectCommand,
+  ): Promise<{ confirmed: boolean; customer?: ManagedVoiceHeldCustomer }>;
   readback?(
     command: ManagedVoiceDirectCommand,
   ): Promise<{ callerExists: boolean; blegExists: boolean }>;
@@ -47,3 +69,26 @@ export interface ManagedVoiceResult {
   /** #1248: the call is (or was) in a voice flow, so its keys and playback events belong to the runtime */
   flow?: true;
 }
+
+export interface ManagedVoiceTransferRequest {
+  tenantId: string;
+  /** chosen by the requester: asking again with the same id answers with the same request */
+  transferId: string;
+  interactionId: string;
+  agentId: string;
+  targetQueueId: string;
+  note?: string;
+}
+
+export type ManagedVoiceTransferAnswer =
+  /** the request as it is stored; FAILED with TARGET_NOT_READY leaves the call as it was */
+  | {
+      status: 'REQUESTED' | 'COMPLETED' | 'FAILED' | 'AGENT_LEFT' | 'CUSTOMER_LEFT';
+      reason?: string;
+    }
+  /**
+   * Nothing was stored. NOT_ACTIVE: the Agent does not hold this call. NOT_SUPPORTED: a call the Agent dialed.
+   * TRANSFER_OPEN: another request is under way. TARGET_UNKNOWN: no such queue, or the queue of the call.
+   * ID_IN_USE: the id belongs to another request.
+   */
+  | { refused: 'NOT_ACTIVE' | 'NOT_SUPPORTED' | 'TRANSFER_OPEN' | 'TARGET_UNKNOWN' | 'ID_IN_USE' };

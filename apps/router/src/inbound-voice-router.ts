@@ -1385,7 +1385,7 @@ export class InboundVoiceRouter {
           SELECT 1 FROM voice_managed_commands pending_cleanup
           JOIN voice_managed_offers managed_offer ON managed_offer.tenant_id=pending_cleanup.tenant_id AND managed_offer.id=pending_cleanup.offer_id
           WHERE pending_cleanup.tenant_id=u.tenant_id AND managed_offer.agent_id=u.id
-            AND pending_cleanup.status='PENDING' AND pending_cleanup.command_type IN ('offer.cancel','call.hangup')
+            AND pending_cleanup.status='PENDING' AND pending_cleanup.command_type IN ('offer.cancel','call.hangup','leg.hangup')
         )
         AND NOT EXISTS (
           SELECT 1
