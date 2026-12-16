@@ -130,12 +130,7 @@ export function normalizeVoiceFlowEvent(
 ): ManagedVoiceFlowEvent | undefined {
   const text = (name: string) => {
     const value = (source as Record<string, unknown>)[name];
-    if (typeof value !== 'string') return undefined;
-    try {
-      return decodeURIComponent(value); // ESL encodes values: `#` arrives as `%23`
-    } catch {
-      return value;
-    }
+    return typeof value === 'string' ? value : undefined;
   };
   if (source['Event-Name'] === 'DTMF') {
     const digit = text('DTMF-Digit');
