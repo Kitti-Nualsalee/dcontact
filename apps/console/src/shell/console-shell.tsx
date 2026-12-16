@@ -64,6 +64,7 @@ export type ConsoleShellApp =
   | 'wfm-time-off'
   | 'wfm-adherence'
   | 'wfm-rta'
+  | 'wfm-intraday'
   | 'wfm-forecasts'
   | 'wfm-setup'
   | 'outbound-preview'

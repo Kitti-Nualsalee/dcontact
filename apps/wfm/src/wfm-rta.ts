@@ -139,6 +139,18 @@ interface Scope {
   teamId?: string;
 }
 
+/** a Supervisor their current team, an Admin or a planner everyone; checked in the database */
+export async function liveScope(tx: Tx, actor: WfmActor): Promise<Scope> {
+  const me = await tx.user.findUnique({
+    where: { id: actor.userId },
+    select: { role: true, isActive: true, teamId: true },
+  });
+  if (!me?.isActive) throw new WfmError('FORBIDDEN');
+  if (me.role === 'ADMIN' || actor.roles?.includes(WFM_PLANNER_ROLE)) return {};
+  if (me.role === 'SUPERVISOR' && me.teamId) return { teamId: me.teamId };
+  throw new WfmError('FORBIDDEN');
+}
+
 export class WfmRta {
   constructor(
     private readonly database: PrismaClient,
@@ -364,7 +376,7 @@ export class WfmRta {
     const teamId = query.teamId === undefined ? undefined : uuid(query.teamId, 'teamId');
     const now = this.now();
     return this.run(actor.tenantId, async (tx) => {
-      const scope = await this.scope(tx, actor);
+      const scope = await liveScope(tx, actor);
       const settingsRow = await tx.wfmAdherenceSettings.findFirst();
       // a Supervisor asking for another team gets nothing, never that team
       const team = scope.teamId ?? teamId;
@@ -578,7 +590,7 @@ export class WfmRta {
   alerts(actor: WfmActor, query: { open?: unknown }): Promise<AlertView[]> {
     const openOnly = query.open === undefined || query.open === 'true' || query.open === true;
     return this.run(actor.tenantId, async (tx) => {
-      const scope = await this.scope(tx, actor);
+      const scope = await liveScope(tx, actor);
       const people = await this.peopleIn(tx, scope);
       const rows = await tx.wfmRtaAlert.findMany({
         where: {
@@ -627,7 +639,7 @@ export class WfmRta {
     if (!['OPEN', 'EXCUSED', 'CONFIRMED', 'ALL'].includes(status as string))
       throw new WfmError('INVALID_INPUT', 'status');
     return this.run(actor.tenantId, async (tx) => {
-      const scope = await this.scope(tx, actor);
+      const scope = await liveScope(tx, actor);
       const people = await this.peopleIn(tx, scope);
       const rows = await tx.wfmAdherenceException.findMany({
         where: {
@@ -739,18 +751,6 @@ export class WfmRta {
 
   // ───────────────────────────── helpers ─────────────────────────────
 
-  /** a Supervisor their current team, an Admin or a planner everyone; checked in the database */
-  private async scope(tx: Tx, actor: WfmActor): Promise<Scope> {
-    const me = await tx.user.findUnique({
-      where: { id: actor.userId },
-      select: { role: true, isActive: true, teamId: true },
-    });
-    if (!me?.isActive) throw new WfmError('FORBIDDEN');
-    if (me.role === 'ADMIN' || actor.roles?.includes(WFM_PLANNER_ROLE)) return {};
-    if (me.role === 'SUPERVISOR' && me.teamId) return { teamId: me.teamId };
-    throw new WfmError('FORBIDDEN');
-  }
-
   private async peopleIn(tx: Tx, scope: Scope) {
     const people = await tx.user.findMany({
       where: scope.teamId !== undefined ? { teamId: scope.teamId } : {},
@@ -760,7 +760,7 @@ export class WfmRta {
   }
 
   private async visiblePerson(tx: Tx, actor: WfmActor, userId: string) {
-    const scope = await this.scope(tx, actor);
+    const scope = await liveScope(tx, actor);
     const person = await tx.user.findUnique({
       where: { id: userId },
       select: { id: true, displayName: true, teamId: true },

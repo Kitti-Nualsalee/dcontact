@@ -27,6 +27,16 @@ export function resolveWfmForecast(env: NodeJS.ProcessEnv): boolean {
   return on;
 }
 
+/**
+ * #1278: the switch for the intraday page (W5). Needs WFM_FORECAST too: it compares today with a forecast in use.
+ * Only the API reads it; the numbers come from what the WFM service already writes for W3 and W4.
+ */
+export function resolveWfmIntraday(env: NodeJS.ProcessEnv): boolean {
+  const on = onOff(env, 'WFM_INTRADAY');
+  if (on && !resolveWfmForecast(env)) throw new Error('WFM_INTRADAY=on needs WFM_FORECAST=on');
+  return on;
+}
+
 function onOff(env: NodeJS.ProcessEnv, name: string): boolean {
   const value = env[name];
   if (value === undefined || value === '' || value === 'off') return false;

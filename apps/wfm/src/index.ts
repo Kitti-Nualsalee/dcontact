@@ -10,3 +10,5 @@ export * from './wfm-rta-rules.js';
 export * from './wfm-rta.js';
 export * from './wfm-forecast-rules.js';
 export * from './wfm-forecasts.js';
+export * from './wfm-intraday-rules.js';
+export * from './wfm-intraday.js';
