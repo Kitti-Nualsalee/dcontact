@@ -301,8 +301,6 @@ test('an agent pauses and resumes only its permitted active recording with a rea
       callUuid: 'transferred-call',
       firstQueueEnteredAt: entered,
       preanswerDeadline: new Date(entered.getTime() + 60_000),
-      segment: 2,
-      flowPhase: 'TRANSFERRED',
     },
   });
   assert.equal((await control('resume', 'agent-token', 'Again')).status, 201);
