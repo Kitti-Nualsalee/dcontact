@@ -31,13 +31,13 @@ const LIFESPAN = 600;
 /** how long a session ages before it is used again, and the tolerance for slow runners; the first must stay clearly larger */
 const AGE_SECONDS = 8;
 const TOLERANCE = 4;
+/** Keycloak counts whole seconds and forgives one: only a token at least two seconds older than a renewal is refused */
+const REFUSED_AFTER_MS = 2100;
 const FLOW_ARGS = ['--browser-flow-only', '--renew-session-on-reauth'];
 
 const work = mkdtempSync(join(tmpdir(), 'session-renewal-'));
 let base = '';
 let adminToken = '';
-// a connection the starting server accepts and then drops does not keep Node 20 running
-const keepAlive = setInterval(() => {}, 1000);
 
 const docker = (...args) => execFileSync('docker', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 
@@ -296,7 +296,10 @@ async function refresh(tokens) {
       refresh_token: tokens.refresh_token,
     }),
   });
-  return { status: response.status, body: await response.json() };
+  const body = await response.json();
+  // the app keeps the token it got back; the one it sent is used up
+  if (response.ok) Object.assign(tokens, body);
+  return { status: response.status, body };
 }
 
 const sessionOf = (tokens) =>
@@ -317,6 +320,7 @@ async function assertNotRenewed(before, label) {
   const { status, body } = await refresh(before);
   assert.equal(status, 200, `${label}: the sign-in in use must go on (${JSON.stringify(body)})`);
   assertRunningDown(body, label);
+  await sleep(REFUSED_AFTER_MS);
 }
 
 async function assertRenewed(before, renewed, label) {
@@ -371,6 +375,9 @@ before(async () => {
     ssoSessionMaxLifespan: LIFESPAN,
     ssoSessionIdleTimeout: LIFESPAN,
     otpPolicyCodeReusable: true,
+    // as on Solo: every refresh token works once
+    revokeRefreshToken: true,
+    refreshTokenMaxReuse: 0,
     attributes: { ...realm.attributes, realmReusableOtpCode: 'true' },
   });
   const realmFile = join(work, 'realm-dcontact.json');
@@ -431,10 +438,14 @@ before(async () => {
   docker('start', CONTAINER);
   base = `http://${docker('port', CONTAINER, '8080/tcp').split('\n')[0]}/auth`;
   await until('Keycloak', CONTAINER, () =>
-    fetch(`${base}/realms/dcontact`, { signal: AbortSignal.timeout(5000) }).then(
-      (response) => response.ok,
-      () => false,
-    ),
+    // on Node 20 a request the starting server accepts and then drops may never settle, not even with an abort signal
+    Promise.race([
+      fetch(`${base}/realms/dcontact`).then(
+        (response) => response.ok,
+        () => false,
+      ),
+      sleep(5000).then(() => false),
+    ]),
   );
   await signInAdmin();
   // Solo has organizations, and the sign-in pages differ once one exists
@@ -445,7 +456,6 @@ before(async () => {
 beforeEach(signInAdmin);
 
 after(() => {
-  clearInterval(keepAlive);
   spawnSync('docker', ['rm', '-f', '-v', CONTAINER, DATABASE]);
   spawnSync('docker', ['network', 'rm', CONTAINER]);
   rmSync(work, { recursive: true, force: true });
@@ -552,8 +562,7 @@ test('with 2FA required by the organization, only the right code renews', async 
   await browser.submit({ totp: totp(otpSecret), totpSecret: otpSecret, userLabel: 'phone' });
   const enrolled = await browser.tokens();
   assertRunningDown(enrolled, 'the sign-in that set up OTP');
-  // Keycloak compares whole seconds: a token issued in the second of the renewal would still count as new
-  await sleep(2000);
+  await sleep(REFUSED_AFTER_MS);
   const renewed = await browser.signIn({ ...withoutOtp, otpSecret }, 'login');
   await assertRenewed(enrolled, renewed, 'the next sign-in with the new OTP');
 });

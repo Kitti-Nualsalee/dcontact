@@ -66,6 +66,9 @@ BuildKit (`dcontact-pnpm-store`, `dcontact-pnpm-meta`) แล้ว ถ้า bu
      ทำเฉพาะ flow ไม่สร้าง service account และไม่แก้สิทธิ์ใน realm ถ้า realm ใช้ flow อื่นที่ไม่รู้จักจะหยุดและไม่เขียนทับ
 3. ตรวจอายุ session ของ realm: ระยะไม่ใช้งาน (SSO Session Idle) ต้องเกิน 20 นาที (สคริปต์ไม่ได้ตรวจให้) ไม่อย่างนั้นแถบเตือนจะขึ้นตลอด
 
+ค่าจริงของ realm บน Solo ที่อ่านเมื่อ 16 ธันวาคม 2569 ตรงตามเงื่อนไข: flow `browser` เดิม, session idle 30 นาที, อายุสูงสุด 10 ชั่วโมง,
+refresh token ใช้ได้ครั้งเดียว, ไม่มี password policy, ไม่บังคับยืนยันอีเมล และไม่มีองค์กรใดเปิด "บังคับ 2FA"
+
 ผลข้างเคียง:
 
 - `dcontact-browser` บังคับ 2FA กับผู้ใช้ขององค์กรที่เปิด "บังคับ 2FA" ไว้ ซึ่ง flow เดิมของ Keycloak ไม่บังคับ และสคริปต์เปิด required action
