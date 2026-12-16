@@ -15,12 +15,13 @@ import {
 import type { SipCredentialLease } from '@d-contact/device-protocol/protocol';
 import type { SipPort } from '@d-contact/device-protocol/client';
 import { cleanPeerText, type CallPeer } from '@d-contact/device-protocol/call-log';
+import { PHONE_LEG_NAME } from '@d-contact/device-protocol/call-work';
 import { watchMedia } from '@d-contact/device-protocol/media-watch';
 import { openMicrophone, type AudioChoice } from './media';
 
 export interface SipEvents {
   /** the caller as SIP shows it; not verified, for display only */
-  ringing(peer: CallPeer): void;
+  ringing(peer: CallPeer, kind: { phone: boolean }): void;
   /** the ringing call is being turned down here (a button or a Workspace command) */
   declined(): void;
   established(): void;
@@ -237,7 +238,10 @@ export class SipJsTransport implements SipPort {
     const number = cleanPeerText(user, 32) ?? '';
     const name = cleanPeerText(identity.displayName);
     const hidden = !number || /^anonymous$/i.test(name ?? '');
-    this.events.ringing({ number, ...(name && name !== number && !hidden ? { name } : {}) });
+    this.events.ringing(
+      { number, ...(name && name !== number && !hidden ? { name } : {}) },
+      { phone: name === PHONE_LEG_NAME },
+    );
   }
 
   private attachRemoteAudio(session: Invitation): void {

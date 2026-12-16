@@ -69,7 +69,8 @@
     "keypad": "Keypad",
     "audio": "Audio",
     "tones": "Digits sent",
-    "dtmfFailed": "The digit was not sent. Press it again."
+    "dtmfFailed": "The digit was not sent. Press it again.",
+    "flowData": "From the automated flow"
   },
   "hotkeys": {
     "label": "System-wide shortcuts",

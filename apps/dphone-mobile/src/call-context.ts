@@ -7,6 +7,11 @@
 import type { AgentSnapshot } from './agent-api';
 import type { CallCustomer } from './customer-api';
 import type { CallPeer, CallPhase } from '../../../packages/device-protocol/src/call-log';
+import {
+  isEndedWork,
+  type CallWork,
+  type FlowDataItem,
+} from '../../../packages/device-protocol/src/call-work';
 
 type Interaction = NonNullable<AgentSnapshot['interaction']>;
 
@@ -28,6 +33,8 @@ export interface CallContext {
   queue: string | null;
   campaign: string | null;
   note: string | null;
+  /** #1248 what the customer told the voice flow, in the order the flow author gave */
+  flowData: readonly FlowDataItem[];
   /** the Cus360 customer linked to the work item, when the phone may read it */
   customer: { name: string; company: string | null } | null;
 }
@@ -79,15 +86,18 @@ export function ringingContext(
     queue: null,
     campaign: dialed.campaign,
     note: dialed.note,
+    flowData: [],
     customer: null,
   };
 }
 
+type Offer = Pick<CallWork, 'interactionId' | 'offer'>;
+
 /** ties dials and phone calls to the Agent's interactions, so no customer shows on another call */
 export class CallMatcher {
   private bound: { id: string; dialed: Dialed } | undefined;
-  private current: string | undefined;
-  private ended: string | undefined;
+  private current: Offer | undefined;
+  private ended: Offer | undefined;
 
   /** safe to repeat with the same input (it runs on render) */
   update(
@@ -101,8 +111,12 @@ export class CallMatcher {
       this.current = undefined;
     }
     // a snapshot that still has the phone call before this one says nothing about this one
-    const fresh = !!interaction && interaction.state !== 'WRAPUP' && interaction.id !== this.ended;
-    if (fresh && call !== 'IDLE') this.current = interaction.id;
+    const offered = interaction && { interactionId: interaction.id, offer: interaction.offer };
+    const same = !!offered && this.current?.interactionId === offered.interactionId;
+    const fresh =
+      !!offered && interaction.state !== 'WRAPUP' && (same || !isEndedWork(offered, this.ended));
+    // once answered the snapshot names no offer: the one that rang is kept
+    if (fresh && call !== 'IDLE' && (!same || offered.offer)) this.current = offered;
     // one dial makes one call
     if (
       fresh &&
@@ -139,6 +153,7 @@ export function callContext(
     queue: interaction.queue,
     campaign: dialed?.campaign ?? null,
     note: dialed?.note ?? null,
+    flowData: interaction.flowData,
     customer:
       customer?.status === 'linked' ? { name: customer.name, company: customer.company } : null,
   };

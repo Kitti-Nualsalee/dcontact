@@ -1,7 +1,8 @@
 /** the queue or campaign of a call and the note left for it (#1115) */
 import { useState } from 'react';
-import { Pressable, Text } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import type { FlowDataItem } from '../../../../packages/device-protocol/src/call-work';
 import type { CallContext } from '../call-context';
 import { font, TOUCH, usePalette } from '../ui/kit';
 
@@ -46,10 +47,54 @@ function Note(props: { text: string }) {
   );
 }
 
+/** #1248: what the customer told the voice flow before the call reached the Agent */
+function FlowData(props: { items: readonly FlowDataItem[] }) {
+  const { t } = useTranslation();
+  const c = usePalette();
+  return (
+    <View
+      style={{
+        alignSelf: 'stretch',
+        marginTop: 8,
+        padding: 14,
+        gap: 8,
+        borderRadius: 14,
+        backgroundColor: c.surface2,
+      }}
+    >
+      <Text
+        accessibilityRole="header"
+        style={{ fontSize: font.sm, fontWeight: '600', color: c.muted }}
+      >
+        {t('call.flowData')}
+      </Text>
+      {props.items.map((item) => (
+        // read as one: the label, then the answer
+        <View
+          key={item.key}
+          accessible
+          accessibilityLabel={`${item.label}: ${item.value}`}
+          style={{
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            columnGap: 12,
+          }}
+        >
+          <Text style={{ flexShrink: 1, fontSize: font.md, color: c.muted }}>{item.label}</Text>
+          <Text style={{ flexShrink: 1, fontSize: font.md, fontWeight: '600', color: c.text }}>
+            {item.value}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 export function CallDetails(props: { context: CallContext; align?: 'center' | 'left' }) {
   const { t } = useTranslation();
   const c = usePalette();
-  const { queue, campaign, note, customer } = props.context;
+  const { queue, campaign, note, customer, flowData } = props.context;
   const line = campaign
     ? t('call.campaign', { name: campaign })
     : queue
@@ -74,6 +119,7 @@ export function CallDetails(props: { context: CallContext; align?: 'center' | 'l
           {line}
         </Text>
       ) : null}
+      {flowData.length ? <FlowData items={flowData} /> : null}
       {note ? <Note key={note} text={note} /> : null}
     </>
   );

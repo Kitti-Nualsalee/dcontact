@@ -3,6 +3,8 @@
  * Workspace: the token of the `dphone-mobile` client carries the Agent role, and every call that changes work names
  * the lease in `x-work-session-lease-id`. Responses are checked before use; anything else is an error.
  */
+import { parseFlowData, type FlowDataItem } from '../../../packages/device-protocol/src/call-work';
+
 export type AgentState = 'OFFLINE' | 'AVAILABLE' | 'RESERVED' | 'BUSY' | 'ACW' | 'BREAK';
 export type InteractionState = 'ASSIGNED' | 'ACTIVE' | 'WRAPUP';
 /**
@@ -19,11 +21,15 @@ export interface AgentSnapshot {
     id: string;
     state: InteractionState;
     caller: string | null;
+    /** which offer of the call this is (its expiry); null once answered */
+    offer: string | null;
     wrapupPolicy: WrapupPolicy;
     /** the system calls the customer: a callback or a campaign record */
     outbound: boolean;
     callback: boolean;
     queue: string | null;
+    /** #1248 what the voice flow gathered before the call reached the Agent */
+    flowData: FlowDataItem[];
   } | null;
   /** what this deployment has switched on for the Work tab (`capabilities` of the snapshot) */
   features: { callbacks: boolean; preview: boolean };
@@ -126,10 +132,12 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
       id?: unknown;
       state?: unknown;
       caller?: unknown;
+      offerExpiresAt?: unknown;
       voiceWrapupPolicy?: unknown;
       direction?: unknown;
       callback?: unknown;
       queue?: { name?: unknown } | null;
+      flowData?: unknown;
     } | null;
   };
   const state = body.agent?.state;
@@ -141,6 +149,10 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
           id: raw.id,
           state: raw.state as InteractionState,
           caller: typeof raw.caller === 'string' ? raw.caller.slice(0, 64) : null,
+          offer:
+            raw.state === 'ASSIGNED' && typeof raw.offerExpiresAt === 'string'
+              ? raw.offerExpiresAt
+              : null,
           // the server's default is LEGACY too: anything else is not a note wrap-up
           wrapupPolicy: (raw.voiceWrapupPolicy === 'VOICE_NOTE_V1'
             ? 'VOICE_NOTE_V1'
@@ -148,6 +160,7 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
           outbound: raw.direction === 'OUTBOUND',
           callback: raw.callback === true,
           queue: typeof raw.queue?.name === 'string' ? raw.queue.name.slice(0, 120) : null,
+          flowData: parseFlowData(raw.flowData),
         }
       : null;
   return {

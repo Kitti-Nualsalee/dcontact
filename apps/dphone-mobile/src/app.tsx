@@ -38,6 +38,7 @@ import {
   type CallPeer,
   type CallRecord,
 } from '../../../packages/device-protocol/src/call-log';
+import { PHONE_LEG_NAME } from '../../../packages/device-protocol/src/call-work';
 import { i18n } from './i18n';
 import { microphoneState } from './microphone';
 import { palettes, signal } from './palette';
@@ -671,7 +672,8 @@ function Phone(props: {
         call={snapshot.call}
         peer={peer}
         context={
-          match.fresh
+          // a call of the user's own Phone number is never about the customer work in hand
+          match.fresh && peer?.name !== PHONE_LEG_NAME
             ? context
             : ringingContext(peer, match.unused, t('work.customerHidden'), Date.now())
         }

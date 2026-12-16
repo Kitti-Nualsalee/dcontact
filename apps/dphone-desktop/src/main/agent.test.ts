@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { serverHasAgent } from './agent';
+import { readCallWork, serverHasAgent } from './agent';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -53,4 +53,30 @@ test('#1164: requests carry the bearer token, capabilities first', async () => {
     { path: CAPABILITIES, auth: 'Bearer abc' },
     { path: WORK_SESSION, auth: 'Bearer abc' },
   ]);
+});
+
+const SNAPSHOT = '/api/v1/workspace/agent/snapshot';
+
+test('#1248: the work of the incoming call comes with what the voice flow gathered', async () => {
+  const interaction = {
+    id: 'i-1',
+    state: 'ASSIGNED',
+    direction: 'INBOUND',
+    caller: '0812345678',
+    offerExpiresAt: '2026-12-16T03:00:20.000Z',
+    flowData: [{ key: 'member', label: 'Member number', value: '1234567' }],
+  };
+  const read = (status: number, body: unknown) =>
+    readCallWork(api, 't', server({ [SNAPSHOT]: () => json(status, body) }));
+  assert.deepEqual(await read(200, { interaction }), {
+    interactionId: 'i-1',
+    offer: interaction.offerExpiresAt,
+    flowData: interaction.flowData,
+  });
+  assert.equal(await read(200, { interaction: null }), null);
+  assert.equal(await read(503, { interaction }), null);
+  const offline = async () => {
+    throw new Error('offline');
+  };
+  assert.equal(await readCallWork(api, 't', offline), null);
 });

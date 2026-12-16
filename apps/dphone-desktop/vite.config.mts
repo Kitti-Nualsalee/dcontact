@@ -18,6 +18,7 @@ export default defineConfig({
       '@d-contact/device-protocol/protocol': source('protocol.ts'),
       '@d-contact/device-protocol/client': source('client.ts'),
       '@d-contact/device-protocol/call-log': source('call-log.ts'),
+      '@d-contact/device-protocol/call-work': source('call-work.ts'),
       '@d-contact/device-protocol/media-watch': source('media-watch.ts'),
     },
   },

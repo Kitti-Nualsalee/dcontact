@@ -34,7 +34,7 @@ import {
 } from '../shared/bridge';
 import { DEFAULT_LOCALE, NAMESPACE, resources } from '../shared/i18n';
 import { hubUrl, resolveConfig, type DesktopConfig } from './config';
-import { serverHasAgent } from './agent';
+import { readCallWork, serverHasAgent } from './agent';
 import { OidcError, OidcSession, type SessionUser } from './oidc';
 import { LocalStorage } from './storage';
 import { callbackPage } from './callback-page';
@@ -434,6 +434,11 @@ async function start(): Promise<void> {
     // null forgets a revoked or unknown device so the next connection registers a new one
     if (deviceId === null) storage.forgetDevice(key);
     else if (typeof deviceId === 'string') storage.setDeviceId(key, deviceId);
+  });
+  handle(IPC.callWork, async () => {
+    if (!config || !oidc || !sessionUser()?.agent) return null;
+    const accessToken = await oidc.accessToken().catch(() => undefined);
+    return accessToken ? readCallWork(config.apiUrl, accessToken) : null;
   });
   handle(IPC.updateSettings, async (patch) => {
     const next = storage.updateSettings((patch ?? {}) as Partial<AppSettings>);

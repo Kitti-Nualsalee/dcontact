@@ -101,6 +101,7 @@
     "hideKeypad": "Hide keypad",
     "tonesSent": "Digits sent {{tones}}",
     "dtmfFailed": "The digit was not sent. Press it again.",
+    "flowData": "From the automated flow",
     "incomingFrom": "Incoming call from {{name}}",
     "muteSwitch": "Mute",
     "wrapupHere": "After the call, wrap up on this phone",
