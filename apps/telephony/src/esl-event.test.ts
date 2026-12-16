@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseEslEvent } from './esl-event.js';
-import { normalizeFreeSwitchEvent } from './freeswitch-normalizer.js';
+import { isDeniedAgentDirectOutbound, normalizeFreeSwitchEvent } from './freeswitch-normalizer.js';
 import { normalizeManagedVoiceEvent } from './managed-voice-events.js';
 import { shownCallerNumber } from './managed-voice-adapter.js';
 import { callerE164, phoneInboundOriginateCommand, phoneInboundPark } from './phone-inbound.js';
@@ -153,4 +153,50 @@ test('a decoded caller that is not a plain number never reaches a dial string', 
     assert.match(originate, /origination_caller_id_number=anonymous,/);
     assert.equal(originate.includes(number), false);
   }
+});
+
+test('a caller who hides the number stays hidden from every reader', () => {
+  const tenantId = 'a0000000-0000-4000-8000-000000000002';
+  // as FreeSWITCH reports `P-Asserted-Identity` + `Privacy: id` (Solo, 16 Dec 2026)
+  const hidden = {
+    'Event-Name': 'CHANNEL_CREATE',
+    'Unique-ID': 'a0000000-0000-4000-8000-000000000004',
+    'Caller-Caller-ID-Number': '0810000004',
+    'Caller-Privacy-Hide-Number': 'true',
+    'Caller-Destination-Number': '3001',
+    variable_domain_name: 'demo.local',
+    variable_dcontact_phone_inbound: 'true',
+  };
+  const read = (headers: Record<string, string>) => ({
+    managed: normalizeManagedVoiceEvent(event(headers), tenantId, 'fs-test')?.caller,
+    legacy: normalizeFreeSwitchEvent(event(headers), {
+      telephonyNodeId: 'fs-test',
+      resolveTenantId: () => tenantId,
+      eventId: () => 'event-1',
+      now: () => '2026-12-16T00:00:00.000Z',
+    }).payload.caller,
+    phone: phoneInboundPark(event(headers))?.callerNumber,
+  });
+  assert.deepEqual(read(hidden), {
+    managed: 'anonymous',
+    legacy: 'anonymous',
+    phone: 'anonymous',
+  });
+  assert.equal(callerE164(read(hidden).phone), undefined);
+  assert.deepEqual(read({ ...hidden, 'Caller-Privacy-Hide-Number': 'false' }), {
+    managed: '0810000004',
+    legacy: '0810000004',
+    phone: '0810000004',
+  });
+  // asking for privacy does not open outside numbers to an Agent's phone
+  assert.equal(
+    isDeniedAgentDirectOutbound(
+      event({
+        ...hidden,
+        'Caller-Caller-ID-Number': '1102',
+        'Caller-Destination-Number': '0810000004',
+      }),
+    ),
+    true,
+  );
 });

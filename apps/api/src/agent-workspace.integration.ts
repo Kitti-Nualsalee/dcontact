@@ -315,6 +315,12 @@ test('the Agent snapshot uses the tenant/user from the token and returns the aut
   };
   // an incoming call shows its caller, whatever the team may see
   assert.equal(await callerNow(), '0812345678');
+  // a caller who withheld the number has none to show
+  await owner.interaction.update({
+    where: { id: interactionAId },
+    data: { metadata: { caller: 'anonymous', telephonyNodeId: 'fs-a' } },
+  });
+  assert.equal(await callerNow(), null);
   // #1248 what the voice flow gathered comes with the call; entries the API cannot show are left out
   await owner.interaction.update({
     where: { id: interactionAId },

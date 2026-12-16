@@ -18,6 +18,8 @@
 `originate_timeout` ใช้เวลาที่เหลือก่อน offer expiry ปัดขึ้นเป็นวินาทีและไม่เกิน 20 วินาที
 ขา Agent แสดงเบอร์ผู้โทรจาก `caller` ที่ Router แนบตอนส่งคำสั่ง (ไม่เก็บใน `voice_managed_commands`);
 เบอร์ไม่แสดงหรือรูปแบบไม่ถูกเป็น `anonymous` และ `caller` ไม่อยู่ใน fingerprint เพื่อให้คำสั่งข้ามรุ่นยังตรงกัน
+ผู้โทรที่ขอซ่อนเบอร์ (`Privacy: id` หรือ Remote-Party-ID แบบ `privacy=full`) ยังส่งเบอร์มาถึง FreeSWITCH พร้อม `Caller-Privacy-Hide-Number: true`
+`callerIdNumber` แปลงเป็น `anonymous` ตั้งแต่อ่าน event เบอร์จึงไม่ถูกเก็บและไม่แสดง
 `offer.cancel` ฆ่าเฉพาะ B-leg ส่วน `call.hangup` ตรวจและฆ่าทั้ง caller/B-leg
 runtime เป็นผู้ serialize dispatch ต่อสายและต้องรอ cleanup ของ offer เก่ายืนยันก่อนเสนอคนใหม่
 

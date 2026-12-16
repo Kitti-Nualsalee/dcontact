@@ -10,6 +10,7 @@
  * - the user's devices ring with `&park()`; when one answers, the outcome recorder answers the caller and bridges
  *   (`PhoneCallOutcomes`). Both legs carry `dcontact_phone_call_id`: no interaction, queue or recording
  */
+import { callerIdNumber } from './freeswitch-normalizer.js';
 import type { PhoneWake } from './phone-wake.js';
 import { randomUUID } from 'node:crypto';
 import {
@@ -57,12 +58,11 @@ export function phoneInboundPark(event: Record<string, unknown>): PhoneInboundPa
   if (typeof callerUuid !== 'string' || !UUID.test(callerUuid)) return undefined;
   if (typeof routeCode !== 'string' || !ROUTE_CODE.test(routeCode)) return undefined;
   if (typeof sipDomain !== 'string' || !SIP_DOMAIN.test(sipDomain.toLowerCase())) return undefined;
-  const caller = event['Caller-Caller-ID-Number'];
   return {
     callerUuid,
     routeCode,
     sipDomain: sipDomain.toLowerCase(),
-    callerNumber: typeof caller === 'string' ? caller : undefined,
+    callerNumber: callerIdNumber(event),
   };
 }
 
@@ -135,8 +135,11 @@ export function phoneInboundOriginateCommand(input: {
   /** what the user's device shows */
   callerNumber: string | undefined;
 }): string {
+  const callerNumber = shownCallerNumber(input.callerNumber);
   const variables = {
-    origination_caller_id_number: shownCallerNumber(input.callerNumber),
+    origination_caller_id_number: callerNumber,
+    // the bridge must not replace a withheld number with what the caller's leg carries
+    ...(callerNumber === 'anonymous' ? { ignore_display_updates: 'true' } : {}),
     origination_caller_id_name: 'Phone',
     dcontact_tenant_id: input.tenantId,
     dcontact_node_id: input.nodeId,

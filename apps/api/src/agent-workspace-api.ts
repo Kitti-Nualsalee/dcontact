@@ -108,7 +108,8 @@ function callerFrom(metadata: unknown): string | null {
     record.source === 'AGENT_CALLBACK' || record.source === 'OUTBOUND_PREVIEW'
       ? record.destination
       : record.caller;
-  return typeof caller === 'string' ? caller : null;
+  // Telephony's word for a caller who withheld the number
+  return typeof caller === 'string' && caller !== 'anonymous' ? caller : null;
 }
 
 /** the customer whose number `callerFrom` shows on a call the system made; undefined = a number the caller showed us */

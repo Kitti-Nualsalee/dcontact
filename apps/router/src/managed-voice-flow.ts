@@ -164,7 +164,8 @@ export class ManagedVoiceFlow {
         system: {
           channel: 'VOICE',
           entryPointId: input.destinationId,
-          callerNumber: input.caller || null,
+          // no number to compare with when the caller withheld it
+          callerNumber: input.caller && input.caller !== 'anonymous' ? input.caller : null,
           dialedNumber: input.destination,
         },
       },
