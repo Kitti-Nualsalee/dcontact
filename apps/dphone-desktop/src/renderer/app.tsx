@@ -402,6 +402,7 @@ function Phone(props: {
           call={snapshot.call}
           muted={snapshot.muted}
           peer={device.peer}
+          signInEnded={user.signInEnded === true}
           flowData={flowData}
           settings={settings}
         />

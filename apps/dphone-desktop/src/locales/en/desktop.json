@@ -70,6 +70,7 @@
     "audio": "Audio",
     "tones": "Digits sent",
     "dtmfFailed": "The digit was not sent. Press it again.",
+    "signInEnded": "Your sign-in ended. The call goes on: use the buttons here. After the call D-Phone signs you in again",
     "flowData": "From the automated flow"
   },
   "hotkeys": {
@@ -126,7 +127,8 @@
   },
   "callback": {
     "success": "You're signed in. Go back to D-Phone; you can close this tab.",
-    "error": "Sign-in failed. Go back to D-Phone and try again."
+    "error": "Sign-in failed. Go back to D-Phone and try again.",
+    "silent": "D-Phone checked your sign-in. You can close this tab."
   },
   "readiness": {
     "STOPPED": "Not connected",

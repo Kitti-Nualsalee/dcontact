@@ -116,9 +116,11 @@ async function start(): Promise<void> {
   const sessionUser = (): SessionUser | null => {
     const user = oidc?.user();
     if (!user) return null;
-    return serverAgent?.username === user.username && !serverAgent.agent
-      ? { ...user, agent: false }
-      : user;
+    return {
+      ...user,
+      ...(serverAgent?.username === user.username && !serverAgent.agent ? { agent: false } : {}),
+      ...(oidc?.signInEnded() ? { signInEnded: true } : {}),
+    };
   };
   const checkAgent = async () => {
     const user = oidc?.user();
@@ -137,14 +139,15 @@ async function start(): Promise<void> {
         clientId: config.oidcClientId,
         // a silent identity provider must not hold the app without a window
         fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }),
-        openExternal: async (url) => {
+        openExternal: async (url, options) => {
           // dev-only: print the sign-in URL so a test browser can open it instead of the system browser
           if (!app.isPackaged && process.env.DPHONE_DEV_PRINT_LOGIN_URL === '1') {
             console.log(`DPHONE_LOGIN_URL ${url}`);
             return;
           }
-          await shell.openExternal(url);
+          await shell.openExternal(url, { activate: options?.background !== true });
         },
+        busy: () => state.call !== 'IDLE',
         store: storage.refreshTokens(),
         callbackPage: (result) => callbackPage(t, storage.appSettings().locale, result),
         onSession: (user) => {
@@ -152,6 +155,7 @@ async function start(): Promise<void> {
           refreshTray();
           if (user) void checkAgent();
         },
+        onLostDuringCall: () => send(IPC.session, sessionUser()),
         onAccessToken: (accessToken) => send(IPC.token, accessToken),
       })
     : undefined;
@@ -234,6 +238,12 @@ async function start(): Promise<void> {
         process.argv.includes('--hidden') ||
         (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
       if (!atLogin) window?.show();
+    });
+    window.webContents.on('render-process-gone', () => {
+      // the call went with the page, and nothing is left to report its end
+      state = { ...state, online: false, sip: 'UNREGISTERED', call: 'IDLE' };
+      refreshTray();
+      oidc?.callEnded();
     });
     void window.loadURL(rendererUrl);
   };
@@ -458,6 +468,8 @@ async function start(): Promise<void> {
     const previous = state;
     state = next;
     onStateChange(next, previous);
+    // signing out also reports no call: there is no session to bring back then
+    if (next.signedIn && previous.call !== 'IDLE' && next.call === 'IDLE') oidc?.callEnded();
     refreshTray();
   });
 
