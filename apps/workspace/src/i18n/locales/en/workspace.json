@@ -1214,10 +1214,9 @@
   },
   "transfer": {
     "action": "Transfer",
-    "title": "Transfer the call to a queue",
+    "title": "Where to transfer the call",
     "close": "Close",
     "search": "Search queues",
-    "queues": "Destination queue",
     "loading": "Loading queues",
     "loadFailed": "Could not load the queues",
     "retry": "Try again",
@@ -1234,11 +1233,10 @@
     "noteHint": "Whoever answers the call sees this note. Do not enter card numbers or passwords.",
     "noteTooLong": "The note is longer than {{max}} characters",
     "recordingPaused": "The recording is paused. When the next Agent answers, recording starts again as that queue is set.",
-    "send": "Transfer to {{queue}}",
+    "send": "Transfer to {{name}}",
     "sendNone": "Choose a queue first",
     "sendHint": "The call leaves you at once. The customer waits in this queue.",
     "error": {
-      "notReady": "Not transferred. This queue no longer takes calls. Choose another one. The customer is still with you.",
       "notActive": "Nothing was transferred. The call may have ended or is already being transferred. Check its state.",
       "unknown": "We do not know if the request arrived. You can transfer again; the call is not sent twice."
     },
@@ -1259,7 +1257,72 @@
     "barMoving": "Transferring",
     "movingUnrecorded": "This part is not recorded.",
     "sending": "Sending the request",
-    "gone": "{{queue}} no longer takes calls. Choose another queue.",
-    "agentLeft": "Not transferred to {{queue}}. The call ended first."
+    "gone": "{{name}} no longer takes calls. Choose another queue.",
+    "agentLeft": "Not transferred to {{queue}}. The call ended first.",
+    "list": "Destination queue",
+    "refused": "Not transferred. This queue no longer takes calls. Choose another one. The customer is still with you.",
+    "tab": {
+      "QUEUE": "Queue",
+      "CONSULT": "Agent"
+    },
+    "agents": {
+      "search": "Search by name or team",
+      "list": "Agent to talk to",
+      "loading": "Loading Agents",
+      "loadFailed": "Could not load the Agents",
+      "empty": "There is no other Agent",
+      "noMatch": "No name or team matches",
+      "team": "Team: {{team}}",
+      "state": {
+        "FREE": "Ready for calls",
+        "BUSY": "Has work in hand",
+        "AWAY": "Not ready",
+        "OFFLINE": "Signed out"
+      },
+      "send": "Hold the customer and call {{name}}",
+      "sendNone": "Choose an Agent first",
+      "sendHint": "Talk first, then decide whether to transfer.",
+      "refused": "Not called. This Agent is no longer free. Choose someone else. The customer is still with you.",
+      "gone": "{{name}} is no longer free. Choose someone else."
+    },
+    "consult": {
+      "bar": "Customer on hold",
+      "holding": "Putting the customer on hold to call {{agent}}",
+      "ringing": "Calling {{agent}}",
+      "talking": "Talking to {{agent}}",
+      "completing": "Transferring to {{agent}}",
+      "returning": "Going back to the customer",
+      "held": "Customer on hold {{duration}}",
+      "waitHint": "The customer hears the waiting sound and cannot hear you.",
+      "talkingHint": "The customer cannot hear the two of you.",
+      "complete": "Transfer now",
+      "ringHint": "With no answer in 20 seconds you go back to the customer. If you hang up, the customer goes back to the queue.",
+      "hangupHint": "If you hang up now, the customer goes to {{agent}}.",
+      "holdWarning": "The customer has waited for over 4 minutes. At 5 minutes you go back to the customer.",
+      "actFailed": "We do not know if that reached the system. You can press it again.",
+      "back": {
+        "noAnswer": "{{agent}} did not answer. You are back with the customer.",
+        "cancelled": "You are back with the customer.",
+        "left": "{{agent}} hung up. You are back with the customer.",
+        "holdLimit": "The customer waited for 5 minutes. You are back with the customer.",
+        "notJoined": "Could not transfer to {{agent}}. You are back with the customer.",
+        "notReady": "{{agent}} is no longer free. The customer is still with you.",
+        "notHeld": "Could not put the customer on hold. The customer is still with you."
+      },
+      "done": "Transferred to {{agent}}",
+      "customerLeft": "The customer hung up before the transfer to {{agent}}",
+      "agentLeft": "Not transferred to {{agent}}. The call ended first.",
+      "requeued": "Your call ended before the transfer. The customer is waiting in the queue again.",
+      "incoming": "{{agent}} is calling you before a transfer",
+      "incomingHint": "The customer cannot hear you yet. Answer to talk first.",
+      "asked": "Talking to {{agent}} before a transfer",
+      "askedHint": "The customer is on hold and cannot hear the two of you. If {{agent}} transfers, the customer joins this call.",
+      "receiving": "Connecting the customer to you",
+      "receivingHint": "Do not hang up. The customer is about to join.",
+      "return": "Back to the customer",
+      "leave": "End this conversation",
+      "popupQueue": "{{queue}} · before a transfer",
+      "title": "Before a transfer"
+    }
   }
 }

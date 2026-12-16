@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, SearchField, TextField } from '@d-contact/ui-react';
+import { Button, SearchField, Tab, TabList, TabPanel, Tabs, TextField } from '@d-contact/ui-react';
 import { AgentApiError } from './agent-api-error.js';
 import './call-transfer.css';
 
@@ -11,12 +11,38 @@ export interface TransferTarget {
   state: 'FREE' | 'BUSY' | 'CLOSED' | 'UNSTAFFED' | 'OFF';
 }
 
+/** a colleague to talk to first; only FREE can be called */
+export interface ConsultTarget {
+  id: string;
+  name: string;
+  teamName: string | null;
+  state: 'FREE' | 'BUSY' | 'AWAY' | 'OFFLINE';
+}
+
+type Target = TransferTarget | ConsultTarget;
+export type TransferKind = 'QUEUE' | 'CONSULT';
+export type ConsultAction = 'complete' | 'return' | 'leave';
+
 /** the Agent's latest request on the call in hand, as the server has it */
 export interface CallTransfer {
   id: string;
+  /** absent: a server that only transfers to queues */
+  kind?: TransferKind;
   status: string;
   reason: string | null;
   queueName: string | null;
+  agentName?: string | null;
+  /** since when the customer waits while the two Agents talk */
+  customerHeldAt?: string | null;
+}
+
+/** a colleague calls this Agent before sending a customer on; the note comes once they have answered */
+export interface ConsultCall {
+  id: string;
+  status: string;
+  agentName: string | null;
+  queueName: string | null;
+  note: string | null;
 }
 
 /** who sent the call here; the note comes once the Agent has answered */
@@ -28,16 +54,19 @@ export interface TransferredFrom {
 
 export interface TransferRequest {
   transferId: string;
-  targetQueueId: string;
+  targetQueueId?: string;
+  targetAgentId?: string;
   note?: string;
 }
 
 export interface CallTransferApi {
   targets(interactionId: string): Promise<TransferTarget[]>;
+  colleagues(interactionId: string, search: string): Promise<ConsultTarget[]>;
   request(
     interactionId: string,
     request: TransferRequest,
   ): Promise<{ status: string; reason?: string }>;
+  act(transferId: string, action: ConsultAction): Promise<{ status: string }>;
 }
 
 export interface TransferableCall {
@@ -54,12 +83,50 @@ const NOTE_MAX = 1000;
 const TARGETS_REREAD_MS = 10_000;
 const MOVING_REREAD_MS = 1_000;
 
-const takesCalls = (target: TransferTarget) => target.state === 'FREE' || target.state === 'BUSY';
+const OPEN = ['REQUESTED', 'RINGING', 'TALKING', 'COMPLETING', 'RETURNING'];
+const SEARCH_DELAY_MS = 250;
+/** the server takes the customer back after five minutes; say so a minute before */
+const HOLD_WARNING_MS = 240_000;
+
+const takesCalls = (kind: TransferKind, target: Target) =>
+  target.state === 'FREE' || (kind === 'QUEUE' && target.state === 'BUSY');
 
 type SendError = 'notReady' | 'notActive' | 'unknown';
 
+/** Asks for the next step of a consult; the button stays pending until the snapshot shows another step. */
+function useConsultAction(
+  consult: { id: string; status: string } | undefined | null,
+  api: CallTransferApi | undefined,
+  reread: () => void,
+) {
+  const [asked, setAsked] = useState<{
+    id: string;
+    status: string;
+    action: ConsultAction;
+    failed?: boolean;
+  }>();
+  const own = asked && asked.id === consult?.id && asked.status === consult.status ? asked : null;
+  return {
+    pending: own && !own.failed ? own.action : undefined,
+    failed: !!own?.failed,
+    async act(action: ConsultAction) {
+      if (!api || !consult || (own && !own.failed)) return;
+      const { id, status } = consult;
+      setAsked({ id, status, action });
+      try {
+        const answer = await api.act(id, action);
+        // past that step already, or too early for it
+        if (answer.status === status) setAsked(undefined);
+      } catch {
+        setAsked({ id, status, action, failed: true });
+      }
+      reread();
+    },
+  };
+}
+
 /**
- * Sends the call in hand to another queue. What happened is what the snapshot says; this only holds what the Agent
+ * Sends the call in hand to another queue, or asks a colleague first while the customer waits. What happened is what the snapshot says; this only holds what the Agent
  * typed and what was asked last, by the page, so that moving to a chat and back does not lose it.
  */
 export function useCallTransfer({
@@ -76,15 +143,16 @@ export function useCallTransfer({
   const [local, setLocal] = useState<{
     id: string;
     open?: boolean;
-    targetId?: string;
+    kind?: TransferKind;
+    targetIds?: Partial<Record<TransferKind, string>>;
     note?: string;
     sending?: boolean;
     error?: SendError;
     /** kept until the server answers, so that asking again is the same request */
-    pending?: { transferId: string; targetId: string };
+    pending?: { transferId: string; kind: TransferKind; targetId: string };
     /** taken by the server; the customer is on the way even before a snapshot says so */
-    accepted?: { transferId: string; queueName: string };
-    /** the failed request the Agent has read */
+    accepted?: { transferId: string; kind: TransferKind; name: string };
+    /** the request that came to nothing and the Agent has read about */
     seen?: string;
   }>();
   const own = local && local.id === id ? local : undefined;
@@ -94,7 +162,19 @@ export function useCallTransfer({
   };
   const transfer = call?.transfer;
   const awaited = !!own?.accepted && own.accepted.transferId !== transfer?.id;
-  const moving = !!id && (awaited || transfer?.status === 'REQUESTED');
+  const known: CallTransfer | undefined =
+    awaited && own.accepted
+      ? {
+          id: own.accepted.transferId,
+          kind: own.accepted.kind,
+          status: 'REQUESTED',
+          reason: null,
+          queueName: own.accepted.name,
+          agentName: own.accepted.name,
+        }
+      : transfer;
+  const moving = !!id && !!known && OPEN.includes(known.status);
+  const consulting = moving && known.kind === 'CONSULT' ? known : undefined;
   // the answer was lost, but the snapshot has the request: the panel has nothing left to ask
   const landed = !!own?.pending && !own.sending && own.pending.transferId === transfer?.id;
   useEffect(() => {
@@ -110,17 +190,26 @@ export function useCallTransfer({
     return () => clearInterval(timer);
   }, [moving]);
 
+  const consultAction = useConsultAction(consulting, api, () => reading.current());
+
   return {
     available: !!api && !!id && call?.transferable !== undefined,
     supported: call?.transferable === true,
     moving,
-    movingTo: awaited ? own.accepted?.queueName : transfer?.queueName,
+    movingTo: known?.queueName,
+    /** the consult the customer waits for, and what the Agent can do about it */
+    consult: consulting && { ...consulting, ...consultAction },
     open: !!own?.open && !moving && !landed,
-    targetId: own?.targetId,
+    kind: own?.kind ?? 'QUEUE',
+    targetIds: own?.targetIds ?? {},
     note: own?.note ?? '',
     sending: !!own?.sending,
     error: own?.error,
-    failed: !!id && transfer?.status === 'FAILED' && own?.seen !== transfer.id,
+    failed:
+      !!id &&
+      !moving &&
+      (transfer?.status === 'FAILED' || transfer?.status === 'RETURNED') &&
+      own?.seen !== transfer.id,
     transfer,
     show(open: boolean) {
       // the answer is shown in the panel
@@ -128,32 +217,34 @@ export function useCallTransfer({
       change({ open, error: undefined, ...(transfer ? { seen: transfer.id } : {}) });
     },
     dismiss: () => change({ seen: transfer?.id }),
-    choose: (targetId: string) => change({ targetId, error: undefined }),
+    look: (kind: TransferKind) => change({ kind, error: undefined }),
+    choose: (kind: TransferKind, targetId: string) =>
+      change({ targetIds: { ...own?.targetIds, [kind]: targetId }, error: undefined }),
     write: (note: string) => change({ note }),
-    async send({ id: targetId, name }: TransferTarget) {
+    async send(kind: TransferKind, { id: targetId, name }: Target) {
       if (!api || !id || own?.sending) return;
       const note = (own?.note ?? '').trim();
       const pending =
-        own?.pending?.targetId === targetId
+        own?.pending?.kind === kind && own.pending.targetId === targetId
           ? own.pending
-          : { transferId: crypto.randomUUID(), targetId };
+          : { transferId: crypto.randomUUID(), kind, targetId };
       change({ sending: true, error: undefined, pending });
       const settle = (values: Partial<NonNullable<typeof local>>) =>
         setLocal((last) => (last?.id === id ? { ...last, sending: false, ...values } : last));
       try {
         const answer = await api.request(id, {
           transferId: pending.transferId,
-          targetQueueId: targetId,
+          ...(kind === 'QUEUE' ? { targetQueueId: targetId } : { targetAgentId: targetId }),
           ...(note ? { note } : {}),
         });
-        // the panel stays open with the note, so another queue is one choice away
+        // the panel stays open with the note, so another choice is at hand
         if (answer.status === 'FAILED')
           settle({ error: 'notReady', pending: undefined, seen: pending.transferId });
         else
           settle({
             open: false,
             pending: undefined,
-            accepted: { transferId: pending.transferId, queueName: name },
+            accepted: { transferId: pending.transferId, kind, name },
           });
       } catch (error) {
         // a refusal stored nothing; anything else may have reached the server
@@ -166,7 +257,11 @@ export function useCallTransfer({
       }
       reading.current();
     },
-    targets: api && id ? () => api.targets(id) : undefined,
+    targets:
+      api && id
+        ? (kind: TransferKind, search: string): Promise<Target[]> =>
+            kind === 'QUEUE' ? api.targets(id) : api.colleagues(id, search)
+        : undefined,
     recordingPaused: !!call?.recording?.paused,
   };
 }
@@ -212,34 +307,95 @@ const ENDED: Record<string, 'done' | 'customerLeft' | 'agentLeft' | undefined> =
   CUSTOMER_LEFT: 'customerLeft',
   AGENT_LEFT: 'agentLeft',
 };
+const CONSULT_STEP = {
+  REQUESTED: 'holding',
+  RINGING: 'ringing',
+  TALKING: 'talking',
+  COMPLETING: 'completing',
+  RETURNING: 'returning',
+} as const;
+const CONSULT_BACK: Record<
+  string,
+  'noAnswer' | 'cancelled' | 'left' | 'holdLimit' | 'notJoined' | 'notReady' | undefined
+> = {
+  NO_ANSWER: 'noAnswer',
+  AGENT_CANCELLED: 'cancelled',
+  CONSULT_HANGUP: 'left',
+  HOLD_LIMIT: 'holdLimit',
+  BRIDGE_FAILED: 'notJoined',
+  TARGET_NOT_READY: 'notReady',
+};
+
+const heldFor = (since: string | null | undefined, now: number) =>
+  since ? Math.max(0, now - Date.parse(since)) : undefined;
+const clock = (milliseconds: number) => {
+  const seconds = Math.floor(milliseconds / 1_000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+};
 
 /** what became of the Agent's request, and who sent the call here */
 export function TransferNotice({
   state,
   call,
+  now,
 }: {
   state: CallTransferState;
   call: TransferableCall | undefined;
+  now: number;
 }) {
   const { t } = useTranslation('workspace');
   const notice = useRef<HTMLElement>(null);
   const status = call?.state === 'WRAPUP' ? call.transfer?.status : undefined;
   const ended = ENDED[status ?? ''];
-  const step = state.moving ? 'moving' : state.failed ? 'failed' : ended ? 'ended' : 'none';
+  const { consult } = state;
+  const step = consult
+    ? `consult ${consult.status}`
+    : state.moving
+      ? 'moving'
+      : state.failed
+        ? 'failed'
+        : ended
+          ? 'ended'
+          : 'none';
   const lastStep = useRef(step);
   useEffect(() => {
     const before = lastStep.current;
     lastStep.current = step;
     if (before === step || !focusIsLost()) return;
-    if (step === 'moving' || step === 'ended') notice.current?.focus({ preventScroll: true });
+    if (step !== 'failed' && step !== 'none') notice.current?.focus({ preventScroll: true });
     else if (call?.state === 'ACTIVE') focusTransferButton();
   }, [step, call?.state]);
   if (!call) return null;
   const { transfer, transferredFrom } = call;
   const queue = (state.moving ? state.movingTo : transfer?.queueName) ?? t('offer.unknownQueue');
+  const asked = transfer?.kind === 'CONSULT';
+  const agent = (consult ?? transfer)?.agentName ?? t('transfer.unknownAgent');
+  const failure = asked
+    ? t(`transfer.consult.back.${CONSULT_BACK[transfer.reason ?? ''] ?? 'notHeld'}`, { agent })
+    : t(transfer?.reason === 'TARGET_NOT_READY' ? 'transfer.notReady' : 'transfer.failed', {
+        queue,
+      });
+  // the Agent asked for it, or the colleague hung up after talking: nothing went wrong
+  const expected =
+    asked && (transfer.reason === 'AGENT_CANCELLED' || transfer.reason === 'CONSULT_HANGUP');
+  const outcome = !ended
+    ? null
+    : !asked
+      ? t(`transfer.${ended}`, { queue })
+      : ended === 'agentLeft' && transfer.customerHeldAt
+        ? t('transfer.consult.requeued')
+        : t(`transfer.consult.${ended}`, { agent });
   return (
     <>
-      {state.moving ? (
+      {consult ? (
+        <ConsultSteps
+          consult={consult}
+          agent={agent}
+          held={heldFor(consult.customerHeldAt, now)}
+          recorded={!!call.recording}
+          section={notice}
+        />
+      ) : state.moving ? (
         <section
           ref={notice}
           tabIndex={-1}
@@ -255,12 +411,8 @@ export function TransferNotice({
         </section>
       ) : null}
       {state.failed ? (
-        <section className="aw-transfer-notice" data-tone="alarm">
-          <strong role="alert">
-            {t(transfer?.reason === 'TARGET_NOT_READY' ? 'transfer.notReady' : 'transfer.failed', {
-              queue,
-            })}
-          </strong>
+        <section className="aw-transfer-notice" data-tone={expected ? 'info' : 'alarm'}>
+          <strong role={expected ? 'status' : 'alert'}>{failure}</strong>
           <Button size="sm" variant="ghost" onPress={state.dismiss}>
             {t('transfer.dismiss')}
           </Button>
@@ -274,7 +426,7 @@ export function TransferNotice({
           data-tone="info"
           role="status"
         >
-          <strong>{t(`transfer.${ended}`, { queue })}</strong>
+          <strong>{outcome}</strong>
           {ended === 'done' ? <span>{t('transfer.doneHint')}</span> : null}
         </section>
       ) : null}
@@ -304,6 +456,149 @@ export function TransferNotice({
   );
 }
 
+/** the customer waits while the first Agent calls and talks to the second */
+function ConsultSteps({
+  consult,
+  agent,
+  held,
+  recorded,
+  section,
+}: {
+  consult: NonNullable<CallTransferState['consult']>;
+  agent: string;
+  held: number | undefined;
+  recorded: boolean;
+  section: RefObject<HTMLElement | null>;
+}) {
+  const { t } = useTranslation('workspace');
+  const title = useId();
+  const step = CONSULT_STEP[consult.status as keyof typeof CONSULT_STEP];
+  const talking = step === 'talking';
+  const canReturn = talking || step === 'ringing';
+  return (
+    <section
+      ref={section}
+      tabIndex={-1}
+      className="aw-transfer-notice aw-consult"
+      data-tone="wait"
+      aria-labelledby={title}
+    >
+      <strong id={title} role="status">
+        {t(`transfer.consult.${step}`, { agent })}
+      </strong>
+      {held === undefined ? null : (
+        <span role="timer">{t('transfer.consult.held', { duration: clock(held) })}</span>
+      )}
+      <span>
+        {t(talking ? 'transfer.consult.talkingHint' : 'transfer.consult.waitHint')}
+        {recorded ? ` ${t('transfer.movingUnrecorded')}` : null}
+      </span>
+      {canReturn ? (
+        <div className="aw-consult-actions">
+          {talking ? (
+            <Button
+              key="complete"
+              size="sm"
+              variant="primary"
+              isPending={consult.pending === 'complete'}
+              isDisabled={consult.pending === 'return'}
+              onPress={() => void consult.act('complete')}
+            >
+              {t('transfer.consult.complete')}
+            </Button>
+          ) : null}
+          <Button
+            key="return"
+            size="sm"
+            variant="secondary"
+            isPending={consult.pending === 'return'}
+            isDisabled={consult.pending === 'complete'}
+            onPress={() => void consult.act('return')}
+          >
+            {t('transfer.consult.return')}
+          </Button>
+          <span className="aw-transfer-hint">
+            {t(talking ? 'transfer.consult.hangupHint' : 'transfer.consult.ringHint', { agent })}
+          </span>
+        </div>
+      ) : null}
+      <p role="alert" className="aw-transfer-error">
+        {consult.failed
+          ? t('transfer.consult.actFailed')
+          : talking && held !== undefined && held >= HOLD_WARNING_MS
+            ? t('transfer.consult.holdWarning')
+            : null}
+      </p>
+    </section>
+  );
+}
+
+/** A colleague is calling, or talking to, this Agent about a customer who waits. */
+export function ConsultNotice({
+  consult,
+  api,
+  reread,
+}: {
+  consult: ConsultCall | undefined;
+  api: CallTransferApi | undefined;
+  reread(): void;
+}) {
+  const { t } = useTranslation('workspace');
+  const title = useId();
+  const action = useConsultAction(consult, api, reread);
+  const reading = useRef(reread);
+  reading.current = reread;
+  const id = consult?.id;
+  useEffect(() => {
+    if (!id) return;
+    const timer = setInterval(() => reading.current(), MOVING_REREAD_MS);
+    return () => clearInterval(timer);
+  }, [id]);
+  if (!consult) return null;
+  const agent = consult.agentName ?? t('transfer.unknownAgent');
+  const step =
+    consult.status === 'RINGING'
+      ? 'incoming'
+      : consult.status === 'COMPLETING'
+        ? 'receiving'
+        : 'asked';
+  return (
+    <section
+      className="aw-transfer-notice aw-consult"
+      data-tone={step === 'receiving' ? 'wait' : 'info'}
+      aria-labelledby={title}
+    >
+      <strong id={title} role="status">
+        {t(`transfer.consult.${step}`, { agent })}
+      </strong>
+      {consult.queueName ? (
+        <span>{t('transfer.fromQueue', { queue: consult.queueName })}</span>
+      ) : null}
+      <span>{t(`transfer.consult.${step}Hint`, { agent })}</span>
+      {consult.note ? (
+        <p role="group" tabIndex={0} aria-label={t('transfer.fromNote')}>
+          {consult.note}
+        </p>
+      ) : null}
+      {step === 'asked' && api ? (
+        <div className="aw-consult-actions">
+          <Button
+            size="sm"
+            variant="secondary"
+            isPending={!!action.pending}
+            onPress={() => void action.act('leave')}
+          >
+            {t('transfer.consult.leave')}
+          </Button>
+        </div>
+      ) : null}
+      <p role="alert" className="aw-transfer-error">
+        {action.failed ? t('transfer.consult.actFailed') : null}
+      </p>
+    </section>
+  );
+}
+
 export function TransferPanel({ state }: { state: CallTransferState }) {
   return state.open && state.available && state.supported ? <OpenPanel state={state} /> : null;
 }
@@ -311,62 +606,10 @@ export function TransferPanel({ state }: { state: CallTransferState }) {
 function OpenPanel({ state }: { state: CallTransferState }) {
   const { t } = useTranslation('workspace');
   const title = useId();
-  const name = useId();
   const panel = useRef<HTMLElement>(null);
-  const [targets, setTargets] = useState<TransferTarget[]>();
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [query, setQuery] = useState('');
-  const load = useRef(state.targets);
-  load.current = state.targets;
-  const alive = useRef(true);
-  const order = useRef<string[]>([]);
-  const focusSearch = () => panel.current?.querySelector('input')?.focus({ preventScroll: true });
-  const read = () =>
-    load.current?.().then(
-      (list) => {
-        if (!alive.current) return;
-        // queues that take calls come first, but a row never moves under the pointer while the panel is open
-        const fresh = list.filter((target) => !order.current.includes(target.id));
-        order.current.push(
-          ...[...fresh.filter(takesCalls), ...fresh.filter((target) => !takesCalls(target))].map(
-            (target) => target.id,
-          ),
-        );
-        setTargets(list);
-        setLoadFailed(false);
-      },
-      () => {
-        if (alive.current) setLoadFailed(true);
-      },
-    );
   useEffect(() => {
-    alive.current = true;
-    focusSearch();
-    void read();
-    const timer = setInterval(() => void read(), TARGETS_REREAD_MS);
-    return () => {
-      alive.current = false;
-      clearInterval(timer);
-    };
+    panel.current?.querySelector('input')?.focus({ preventScroll: true });
   }, []);
-  // a refused queue shows its new state at once
-  useEffect(() => {
-    if (state.error) void read();
-  }, [state.error]);
-
-  const wanted = query.trim().toLocaleLowerCase();
-  const shown = [...(targets ?? [])]
-    .filter((target) => target.name.toLocaleLowerCase().includes(wanted))
-    .sort((a, b) => order.current.indexOf(a.id) - order.current.indexOf(b.id));
-  const chosen = targets?.find((target) => target.id === state.targetId && takesCalls(target));
-  // chosen, and closed while the Agent was writing
-  const gone = targets?.find((target) => target.id === state.targetId && !takesCalls(target));
-  const settled = !!targets && !gone;
-  useEffect(() => {
-    // "Try again" or the send button just went away
-    if (targets && focusIsLost()) focusSearch();
-  }, [settled, !!targets]);
-  const tooLong = [...state.note.trim()].length > NOTE_MAX;
   return (
     <section
       ref={panel}
@@ -379,54 +622,156 @@ function OpenPanel({ state }: { state: CallTransferState }) {
         state.show(false);
       }}
     >
-      <header>
-        <h3 id={title}>{t('transfer.title')}</h3>
-        <Button
-          size="sm"
-          variant="ghost"
-          isDisabled={state.sending}
-          onPress={() => state.show(false)}
-        >
-          {t('transfer.close')}
-        </Button>
-      </header>
-      <div className="aw-transfer-body">
+      <Tabs
+        className="aw-transfer-tabs"
+        selectedKey={state.kind}
+        onSelectionChange={(kind) => state.look(kind as TransferKind)}
+        isDisabled={state.sending}
+      >
+        <header>
+          <h3 id={title}>{t('transfer.title')}</h3>
+          <TabList aria-labelledby={title}>
+            <Tab id="QUEUE">{t('transfer.tab.QUEUE')}</Tab>
+            <Tab id="CONSULT">{t('transfer.tab.CONSULT')}</Tab>
+          </TabList>
+          <Button
+            size="sm"
+            variant="ghost"
+            isDisabled={state.sending}
+            onPress={() => state.show(false)}
+          >
+            {t('transfer.close')}
+          </Button>
+        </header>
+        {(['QUEUE', 'CONSULT'] as const).map((kind) => (
+          <TabPanel key={kind} id={kind} className="aw-transfer-tab">
+            <Choices state={state} kind={kind} />
+          </TabPanel>
+        ))}
+      </Tabs>
+    </section>
+  );
+}
+
+function Choices({ state, kind }: { state: CallTransferState; kind: TransferKind }) {
+  const { t } = useTranslation('workspace');
+  const queues = kind === 'QUEUE';
+  const words = queues ? 'transfer' : 'transfer.agents';
+  const name = useId();
+  const body = useRef<HTMLDivElement>(null);
+  const [targets, setTargets] = useState<Target[]>();
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [query, setQuery] = useState('');
+  const wanted = query.trim();
+  // the server looks colleagues up, because there can be more than one list holds
+  const search = queues ? '' : wanted;
+  const load = useRef(() => state.targets?.(kind, search));
+  load.current = () => state.targets?.(kind, search);
+  const round = useRef(0);
+  const order = useRef<string[]>([]);
+  // a chosen colleague stays chosen while the Agent looks for another one
+  const seen = useRef(new Map<string, Target>());
+  const focusSearch = () => body.current?.querySelector('input')?.focus({ preventScroll: true });
+  const read = () => {
+    const current = ++round.current;
+    return load.current()?.then(
+      (list) => {
+        if (current !== round.current) return;
+        // what takes calls comes first, but a row never moves under the pointer while the panel is open
+        const fresh = list.filter((target) => !order.current.includes(target.id));
+        const open = (target: Target) => takesCalls(kind, target);
+        order.current.push(
+          ...[...fresh.filter(open), ...fresh.filter((target) => !open(target))].map(
+            (target) => target.id,
+          ),
+        );
+        for (const target of list) seen.current.set(target.id, target);
+        setTargets(list);
+        setLoadFailed(false);
+      },
+      () => {
+        if (current === round.current) setLoadFailed(true);
+      },
+    );
+  };
+  const searched = useRef(search);
+  useEffect(() => {
+    const first = searched.current === search;
+    searched.current = search;
+    const typed = setTimeout(() => void read(), first ? 0 : SEARCH_DELAY_MS);
+    const timer = setInterval(() => void read(), TARGETS_REREAD_MS);
+    return () => {
+      round.current += 1;
+      clearTimeout(typed);
+      clearInterval(timer);
+    };
+  }, [search]);
+  // a refused choice shows its new state at once
+  useEffect(() => {
+    if (state.error) void read();
+  }, [state.error]);
+
+  const shown = [...(targets ?? [])]
+    .filter(
+      (target) => !queues || target.name.toLocaleLowerCase().includes(wanted.toLocaleLowerCase()),
+    )
+    .sort((a, b) => order.current.indexOf(a.id) - order.current.indexOf(b.id));
+  const choice = targets && seen.current.get(state.targetIds[kind] ?? '');
+  const chosen = choice && takesCalls(kind, choice) ? choice : undefined;
+  // chosen, and no longer free while the Agent was writing
+  const gone = chosen ? undefined : choice;
+  const settled = !!targets && !gone;
+  useEffect(() => {
+    // "Try again" or the send button just went away
+    if (targets && focusIsLost()) focusSearch();
+  }, [settled, !!targets]);
+  const tooLong = [...state.note.trim()].length > NOTE_MAX;
+  return (
+    <>
+      <div ref={body} className="aw-transfer-body">
         <SearchField
-          aria-label={t('transfer.search')}
-          placeholder={t('transfer.search')}
+          aria-label={t(`${words}.search`)}
+          placeholder={t(`${words}.search`)}
           value={query}
           onChange={setQuery}
         />
         {!targets && loadFailed ? (
           <div className="aw-transfer-load">
-            <p role="alert">{t('transfer.loadFailed')}</p>
+            <p role="alert">{t(`${words}.loadFailed`)}</p>
             <Button size="sm" onPress={() => void read()}>
               {t('transfer.retry')}
             </Button>
           </div>
         ) : !targets ? (
           <p className="aw-transfer-load" role="status" aria-busy="true">
-            {t('transfer.loading')}
+            {t(`${words}.loading`)}
           </p>
         ) : shown.length === 0 ? (
           <p className="aw-transfer-load" role="status">
-            {t(targets.length ? 'transfer.noMatch' : 'transfer.empty')}
+            {t(wanted ? `${words}.noMatch` : `${words}.empty`)}
           </p>
         ) : (
           <fieldset className="aw-transfer-list" disabled={state.sending}>
-            <legend className="aw-visually-hidden">{t('transfer.queues')}</legend>
+            <legend className="aw-visually-hidden">{t(`${words}.list`)}</legend>
             {shown.map((target) => (
-              <label key={target.id} data-off={takesCalls(target) ? undefined : ''}>
+              <label key={target.id} data-off={takesCalls(kind, target) ? undefined : ''}>
                 <input
                   type="radio"
                   name={name}
                   checked={chosen?.id === target.id}
-                  disabled={!takesCalls(target)}
-                  onChange={() => state.choose(target.id)}
+                  disabled={!takesCalls(kind, target)}
+                  onChange={() => state.choose(kind, target.id)}
                 />
-                <span className="aw-transfer-name">{target.name}</span>
+                <span className="aw-transfer-name">
+                  {target.name}
+                  {'teamName' in target && target.teamName ? (
+                    <small>{t('transfer.agents.team', { team: target.teamName })}</small>
+                  ) : null}
+                </span>
                 <span className="aw-transfer-state" data-state={target.state.toLowerCase()}>
-                  {t(`transfer.state.${target.state}`)}
+                  {'teamName' in target
+                    ? t(`transfer.agents.state.${target.state}`)
+                    : t(`transfer.state.${target.state}`)}
                 </span>
               </label>
             ))}
@@ -442,15 +787,15 @@ function OpenPanel({ state }: { state: CallTransferState }) {
           onChange={state.write}
           isDisabled={state.sending}
         />
-        {state.recordingPaused ? (
+        {state.recordingPaused && queues ? (
           <p className="aw-transfer-hint">{t('transfer.recordingPaused')}</p>
         ) : null}
       </div>
       <p className="aw-transfer-error" role="alert">
         {state.error
-          ? t(`transfer.error.${state.error}`)
+          ? t(state.error === 'notReady' ? `${words}.refused` : `transfer.error.${state.error}`)
           : gone
-            ? t('transfer.gone', { queue: gone.name })
+            ? t(`${words}.gone`, { name: gone.name })
             : null}
       </p>
       <footer>
@@ -458,16 +803,16 @@ function OpenPanel({ state }: { state: CallTransferState }) {
           variant="primary"
           isPending={state.sending}
           isDisabled={!chosen || tooLong}
-          onPress={() => chosen && void state.send(chosen)}
+          onPress={() => chosen && void state.send(kind, chosen)}
         >
           {state.sending
             ? t('transfer.sending')
             : chosen
-              ? t('transfer.send', { queue: chosen.name })
-              : t('transfer.sendNone')}
+              ? t(`${words}.send`, { name: chosen.name })
+              : t(`${words}.sendNone`)}
         </Button>
-        {chosen ? <span className="aw-transfer-hint">{t('transfer.sendHint')}</span> : null}
+        {chosen ? <span className="aw-transfer-hint">{t(`${words}.sendHint`)}</span> : null}
       </footer>
-    </section>
+    </>
   );
 }

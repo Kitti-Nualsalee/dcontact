@@ -21,6 +21,15 @@
   background: var(--dc-surface-raised);
 }
 
+.aw-transfer-tabs,
+.aw-transfer-tab {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--dc-space-3);
+  min-block-size: 0;
+}
+
 .aw-transfer + .aw-chat-flow {
   flex: none;
 }
@@ -132,6 +141,12 @@
   overflow-wrap: anywhere;
 }
 
+.aw-transfer-name small {
+  display: block;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-xs);
+}
+
 .aw-transfer-state {
   flex: none;
   max-inline-size: 50%;
@@ -207,4 +222,21 @@
   justify-content: space-between;
   background: var(--dc-critical-bg);
   color: var(--dc-critical-fg);
+}
+
+/* the customer waits while two Agents talk */
+.aw-consult {
+  align-items: center;
+}
+
+.aw-consult-actions {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-3) var(--dc-space-4);
+}
+
+.aw-transfer-notice .aw-transfer-error:empty {
+  display: none;
 }
