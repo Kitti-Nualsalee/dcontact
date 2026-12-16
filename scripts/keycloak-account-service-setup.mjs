@@ -34,6 +34,10 @@ import { resolve } from 'node:path';
  * every credential starts the maximum session lifespan over. Opt-in: the other apps on the same SSO session (Console, D-Phone on
  * the computer) must get new tokens afterwards, and D-Phone desktop signs out when its refresh token is refused
  *
+ * `--browser-flow-only`: set up (or with `--verify`, check) nothing but the browser flow - no service account, no fine-grained
+ * permissions. For a deployment that only needs the sign-in steps (Solo, infra/solo/bin/solo-uat.sh). It refuses to replace a
+ * browser flow it does not know
+ *
  * `--verify` checks with the token of the real service account: it can edit a tenant user, cannot touch a protected user,
  * cannot read the realm clients, can call the `dc-account` extension (another token = 403), and the flow is fully set up
  */
@@ -456,7 +460,8 @@ async function ensureTenantBrowserFlow(accessToken, { bindRealm, renewSession })
     await request(realmPath, {
       method: 'PUT',
       token: accessToken,
-      body: { ...current, browserFlow: TENANT_BROWSER_FLOW },
+      // this field only: sending the whole realm back also writes defaults nobody chose
+      body: { browserFlow: TENANT_BROWSER_FLOW },
     });
   }
 }
@@ -502,6 +507,42 @@ export function browserFlowFailures(
     failures.push('the original 2FA subflow must have dc-org-mfa-required as negate');
   }
   return failures;
+}
+
+/** #645: a realm bound to a flow of another owner must not be taken over - returns the reason, or undefined when it is safe */
+export function foreignBrowserFlow(realmRepresentation) {
+  const current = realmRepresentation.browserFlow;
+  return current && current !== 'browser' && current !== TENANT_BROWSER_FLOW
+    ? `the realm browser flow is ${current}; not replacing it with ${TENANT_BROWSER_FLOW}`
+    : undefined;
+}
+
+/** `--browser-flow-only`: the sign-in steps without the service account and its permissions */
+export async function setupBrowserFlowOnly({ renewSession = false } = {}) {
+  const accessToken = await adminToken();
+  const { body: current } = await request(realmPath, { token: accessToken });
+  const foreign = foreignBrowserFlow(current);
+  if (foreign) throw new Error(foreign);
+  await ensureTenantBrowserFlow(accessToken, { bindRealm: true, renewSession });
+  return { browserFlow: TENANT_BROWSER_FLOW, renewSession };
+}
+
+async function readBrowserFlowFailures(accessToken, options) {
+  const { body: realmRepresentation } = await request(realmPath, { token: accessToken });
+  const { body: executions } = await request(
+    `${realmPath}/authentication/flows/${encodeURIComponent(TENANT_BROWSER_FLOW)}/executions`,
+    { token: accessToken, accept: [404] },
+  );
+  // a missing flow answers with an error object instead of a list
+  return browserFlowFailures(
+    realmRepresentation,
+    Array.isArray(executions) ? executions : [],
+    options,
+  );
+}
+
+export async function verifyBrowserFlowOnly({ renewSession = false } = {}) {
+  return readBrowserFlowFailures(await adminToken(), { bindRealm: true, renewSession });
 }
 
 export async function setupAccountService({ bindRealm = true, renewSession = false } = {}) {
@@ -646,14 +687,7 @@ export async function verifyAccountService({ bindRealm = true, renewSession = fa
     );
   }
 
-  const { body: realmRepresentation } = await request(realmPath, { token: accessToken });
-  const { body: executions } = await request(
-    `${realmPath}/authentication/flows/${encodeURIComponent(TENANT_BROWSER_FLOW)}/executions`,
-    { token: accessToken, accept: [404] },
-  );
-  failures.push(
-    ...browserFlowFailures(realmRepresentation, executions ?? [], { bindRealm, renewSession }),
-  );
+  failures.push(...(await readBrowserFlowFailures(accessToken, { bindRealm, renewSession })));
   return failures;
 }
 
@@ -661,13 +695,20 @@ if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
   const verify = process.argv.includes('--verify');
   const bindRealm = !process.argv.includes('--keep-realm-browser-flow');
   const renewSession = process.argv.includes('--renew-session-on-reauth');
+  const flowOnly = process.argv.includes('--browser-flow-only');
   try {
+    if (flowOnly && !bindRealm)
+      throw new Error('--browser-flow-only and --keep-realm-browser-flow exclude each other');
     if (verify) {
-      const failures = await verifyAccountService({ bindRealm, renewSession });
+      const failures = flowOnly
+        ? await verifyBrowserFlowOnly({ renewSession })
+        : await verifyAccountService({ bindRealm, renewSession });
       if (failures.length > 0) throw new Error(failures.join('; '));
       console.log(JSON.stringify({ type: 'keycloak.account-service.verify', status: 'PASS' }));
     } else {
-      const result = await setupAccountService({ bindRealm, renewSession });
+      const result = flowOnly
+        ? await setupBrowserFlowOnly({ renewSession })
+        : await setupAccountService({ bindRealm, renewSession });
       console.log(
         JSON.stringify({ type: 'keycloak.account-service.setup', status: 'PASS', ...result }),
       );

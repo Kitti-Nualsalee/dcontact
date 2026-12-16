@@ -17,6 +17,7 @@ import {
   locateBrowserSubflows,
   permissionRepresentations,
   protectedUserIds,
+  foreignBrowserFlow,
 } from './keycloak-account-service-setup.mjs';
 
 test('a user who is in no Organization is protected, while a tenant member is not', () => {
@@ -238,4 +239,13 @@ test('#1187 U7.3: the session renewal step is opt-in and must be the last step o
   assert.deepEqual(browserFlowFailures(realm, early), [
     `${RENEW_SESSION} must be the last step of the forms`,
   ]);
+});
+
+test('--browser-flow-only replaces only the built-in flow or its own, never the flow of another owner', () => {
+  assert.equal(foreignBrowserFlow({ browserFlow: 'browser' }), undefined);
+  assert.equal(foreignBrowserFlow({ browserFlow: TENANT_BROWSER_FLOW }), undefined);
+  assert.match(
+    foreignBrowserFlow({ browserFlow: 'uat browser password otp' }),
+    /not replacing it/,
+  );
 });

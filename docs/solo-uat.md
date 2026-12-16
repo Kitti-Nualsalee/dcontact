@@ -54,6 +54,23 @@ bash infra/solo/bin/solo-uat.sh voice
 เครื่อง app ต่อ npm registry และ Docker Hub (Cloudflare) หลุดเป็นช่วง ๆ (พบ 16 ธันวาคม 2569) build เก็บ package ไว้ใน cache ของ
 BuildKit (`dcontact-pnpm-store`, `dcontact-pnpm-meta`) แล้ว ถ้า build ล้มด้วย timeout ให้รัน `build` ซ้ำ
 
+## ต่ออายุการเข้าสู่ระบบใน Workspace (#1187)
+
+ปิดเป็นค่าเริ่มต้น และยังไม่เคยเปิดบน Solo รอ owner อนุมัติ ก่อนเปิดต้องติดตั้ง D-Phone รุ่นที่มี #1272 ทุกเครื่อง
+เพราะรุ่นเดิมตัดสายเมื่อมีคนต่ออายุจาก Workspace บนเครื่องเดียวกัน
+
+1. ตั้ง `SOLO_SESSION_RENEWAL=on` ใน `solo.env` (ค่าว่างคือปิด ค่าอื่นสคริปต์จะไม่ทำงาน)
+2. รัน `build` แล้ว `app`
+   - `build` ใส่ปุ่มต่ออายุใน Workspace
+   - `app` ตั้ง browser flow ของ realm เป็น `dcontact-browser` ที่มีขั้น `dc-reauth-renews-session` แล้วตรวจผลก่อนเปิดเว็บรุ่นใหม่
+     ทำเฉพาะ flow ไม่สร้าง service account และไม่แก้สิทธิ์ใน realm ถ้า realm ใช้ flow อื่นที่ไม่รู้จักจะหยุดและไม่เขียนทับ
+3. ตรวจอายุ session ของ realm: ระยะไม่ใช้งาน (SSO Session Idle) ต้องเกิน 20 นาที ไม่อย่างนั้นแถบเตือนจะขึ้นตลอด
+
+ผลข้างเคียง: `dcontact-browser` บังคับ 2FA กับผู้ใช้ขององค์กรที่เปิด "บังคับ 2FA" ไว้ ซึ่ง flow เดิมของ Keycloak ไม่บังคับ
+
+ปิดกลับ: ลบค่าแล้ว `build` และ `app` ใหม่ ปุ่มจะหายไป ส่วนขั้นใน Keycloak ยังอยู่ ถ้าต้องการถอดให้ตั้ง `dc-reauth-renews-session`
+เป็น DISABLED หรือผูก realm กลับไปที่ flow `browser` ใน Keycloak admin
+
 ## ข้อมูลทดสอบ
 
 owner อนุมัติเมื่อ 19 พฤศจิกายน 2569 ให้ seed แบบ Demo ทีมขาย: tenant `demo`, ทีม Customer Care, identity binding, สิทธิ์ WORK/VIEW บน `system:all-customers` และ CONTACT_CREATE ของ Admin ลงฐานโดยตรง ไม่ผ่าน Platform provisioning จึงไม่ใช่หลักฐานของ flow สร้าง tenant หรือ identity

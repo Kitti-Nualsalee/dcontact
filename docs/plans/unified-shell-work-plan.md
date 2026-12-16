@@ -209,10 +209,12 @@ U4–U7 เรียงตามความสำคัญต่อผู้ใ
   D-Phone บนคอมรุ่นเดิมออกจากระบบและตัดสายเมื่อ refresh token ถูกปฏิเสธ จึง**ต้องติดตั้ง D-Phone รุ่นที่กู้ session เองได้ก่อนเปิดใช้**
 - ผู้ใช้ที่มีสิ่งที่ต้องทำค้างอยู่ (เปลี่ยนรหัสผ่าน ตั้ง OTP) จะยังไม่ได้ต่ออายุจนกว่าจะทำเสร็จ
 - แถบเตือนต้องการ `ssoSessionIdleTimeout` มากกว่า 15 นาทีบวกอายุ access token
-- ก่อนเปิดใช้ต้องมี boundary test กับ Keycloak จริง: cookie อย่างเดียว รหัสผิด OTP ผิด 2FA ขององค์กร สิ่งที่ต้องทำค้าง และต่ออายุสองรอบติดกัน
+- boundary test กับ Keycloak จริง: `pnpm test:keycloak-session-renewal` (image และ realm แบบ Solo ในเครื่อง ไม่แตะ Solo) ครอบคลุม
+  cookie อย่างเดียว รหัสผิด OTP ผิด 2FA ขององค์กร สิ่งที่ต้องทำค้าง และต่ออายุสองรอบติดกัน
 - ถอดขั้นนี้: ตั้ง `dc-reauth-renews-session` เป็น DISABLED ใน flow ด้วยมือ การรัน script ซ้ำโดยไม่ใส่ option ไม่ถอดให้
-- ปิดเป็นค่าเริ่มต้น เปิดคู่กันสองจุด: `keycloak-account-service-setup.mjs --renew-session-on-reauth` (realm ต้องใช้ flow `dcontact-browser`)
-  และ build Workspace ด้วย `VITE_SESSION_RENEWAL=on`
+- ปิดเป็นค่าเริ่มต้น บน Solo เปิดด้วย `SOLO_SESSION_RENEWAL=on` ค่าเดียว ดู `docs/solo-uat.md` ที่อื่นต้องเปิดคู่กันสองจุด:
+  `keycloak-account-service-setup.mjs --renew-session-on-reauth` (realm ต้องใช้ flow `dcontact-browser`) และ build Workspace ด้วย
+  `VITE_SESSION_RENEWAL=on`
 - ระหว่างที่ยังปิด Workspace เตือนล่วงหน้า 15 นาทีพร้อมเวลาหมดอายุ และให้เข้าสู่ระบบอีกครั้งจากหน้าเดิมเมื่อหมดเวลา
 
 **Reviewer:** `ui-reviewer` และ `code-reviewer` (7.3) · **รอ owner:** merge เข้า main · ขึ้น Solo

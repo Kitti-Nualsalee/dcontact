@@ -156,6 +156,8 @@ jobs:
         run: pnpm --filter @d-contact/console exec playwright install --with-deps chromium
       - name: Check B2 HTTP/RLS and B3 intent/SMTP on a real Keycloak in a separate sandbox
         run: pnpm voice:tenant-people:intent-boundary && pnpm voice:tenant-people:boundary
+      - name: Check that only a complete sign-in renews the SSO session on the Keycloak image Solo runs
+        run: pnpm test:keycloak-session-renewal
 
   e1-voice-gateway:
     needs: integration-impact
