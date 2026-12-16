@@ -8,6 +8,7 @@ import {
   formatDuration,
   isMissed,
   parseCallLog,
+  sipCaller,
   todayStats,
   unseenMissed,
   type CallRecord,
@@ -143,4 +144,42 @@ test('a stored declined flag survives parsing and a wrong one drops the entry', 
   assert.deepEqual(parseCallLog(raw), [
     { at: 1, number: '1', answered: false, seconds: 0, declined: true },
   ]);
+});
+
+test('a Phone call shows the number, never the marker the server puts in the name', () => {
+  assert.deepEqual(sipCaller('0810000004', 'Phone'), {
+    peer: { number: '0810000004' },
+    phone: true,
+  });
+  // withheld: the app shows its own text for an unknown number
+  assert.deepEqual(sipCaller('anonymous', 'Phone'), { peer: { number: '' }, phone: true });
+});
+
+test('a customer call keeps a real name and drops a repeated number or a withheld caller', () => {
+  assert.deepEqual(sipCaller('0810000004', 'Somchai'), {
+    peer: { number: '0810000004', name: 'Somchai' },
+    phone: false,
+  });
+  assert.deepEqual(sipCaller('0810000004', '0810000004'), {
+    peer: { number: '0810000004' },
+    phone: false,
+  });
+  assert.deepEqual(sipCaller('anonymous', 'Anonymous'), { peer: { number: '' }, phone: false });
+  assert.deepEqual(sipCaller(undefined, undefined), { peer: { number: '' }, phone: false });
+  // the mobile app recognises a call the system makes by this name
+  assert.equal(sipCaller('0810000004', 'Callback').peer.name, 'Callback');
+  assert.equal(sipCaller('anonymous', 'Callback').peer.name, 'Callback');
+});
+
+test('a stored log loses the Phone marker but keeps real names', () => {
+  const call = { at: 1, number: '0810000004', answered: true, seconds: 3 };
+  assert.deepEqual(
+    parseCallLog(
+      JSON.stringify([
+        { ...call, name: 'Phone' },
+        { ...call, name: 'Somchai' },
+      ]),
+    ),
+    [call, { ...call, name: 'Somchai' }],
+  );
 });

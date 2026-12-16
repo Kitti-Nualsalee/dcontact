@@ -14,8 +14,7 @@ import {
 } from 'sip.js';
 import type { SipCredentialLease } from '@d-contact/device-protocol/protocol';
 import type { SipPort } from '@d-contact/device-protocol/client';
-import { cleanPeerText, type CallPeer } from '@d-contact/device-protocol/call-log';
-import { PHONE_LEG_NAME } from '@d-contact/device-protocol/call-work';
+import { sipCaller, type CallPeer } from '@d-contact/device-protocol/call-log';
 import { watchMedia } from '@d-contact/device-protocol/media-watch';
 import { openMicrophone, type AudioChoice } from './media';
 
@@ -233,15 +232,9 @@ export class SipJsTransport implements SipPort {
       }
     });
     const identity = invitation.remoteIdentity;
-    // withheld: there is no number to show
-    const user = /^anonymous$/i.test(identity.uri.user ?? '') ? undefined : identity.uri.user;
-    const number = cleanPeerText(user, 32) ?? '';
-    const name = cleanPeerText(identity.displayName);
-    const hidden = !number || /^anonymous$/i.test(name ?? '');
-    this.events.ringing(
-      { number, ...(name && name !== number && !hidden ? { name } : {}) },
-      { phone: name === PHONE_LEG_NAME },
-    );
+    const { peer, phone } = sipCaller(identity.uri.user, identity.displayName);
+    // without a number the name is the server's own label ("Callback"): the app says the number is withheld
+    this.events.ringing(peer.number ? peer : { number: '' }, { phone });
   }
 
   private attachRemoteAudio(session: Invitation): void {

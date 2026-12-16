@@ -15,12 +15,12 @@ import {
 import type { SipPort } from '../../../packages/device-protocol/src/client';
 import { watchMedia } from '../../../packages/device-protocol/src/media-watch';
 import { candidatesReady } from './ice-candidates';
-import { cleanPeerText, type CallPeer } from '../../../packages/device-protocol/src/call-log';
+import { sipCaller, type CallPeer } from '../../../packages/device-protocol/src/call-log';
 import type { SipCredentialLease } from '../../../packages/device-protocol/src/protocol';
 
 export interface SipEvents {
   /** the caller as SIP shows it (display name and user part); not verified, for display only */
-  ringing(peer: CallPeer): void;
+  ringing(peer: CallPeer, kind: { phone: boolean }): void;
   established(): void;
   ended(): void;
   lost(): void;
@@ -228,12 +228,8 @@ export class MobileSipTransport implements SipPort {
       }
     });
     const identity = invitation.remoteIdentity;
-    // withheld: no number to show or keep in the call history
-    const user = /^anonymous$/i.test(identity.uri.user ?? '') ? undefined : identity.uri.user;
-    const number = cleanPeerText(user, 32) ?? '';
-    // many trunks repeat the number as the display name: show it once
-    const name = cleanPeerText(identity.displayName);
-    this.events.ringing({ number, ...(name && name !== number ? { name } : {}) });
+    const { peer, phone } = sipCaller(identity.uri.user, identity.displayName);
+    this.events.ringing(peer, { phone });
   }
 
   /** signalling may have dropped during the call: try to bring it back so the far end gets the BYE */
