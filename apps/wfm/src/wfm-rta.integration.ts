@@ -248,11 +248,14 @@ test('the board reads the latest state: rows nobody closes neither linger nor ke
     ['09:00', null, 'OFFLINE'],
     ['09:30', null, 'AVAILABLE'],
   ]);
+  // signed in, on a cooldown break whose end is already written: still on the board
+  const cooling = await user(people.tenantId, 'AGENT', people.care);
+  await states(people.tenantId, cooling.userId, [['10:59', '11:01', 'BREAK']]);
   await rta.tickTenant(people.tenantId);
   const board = await rta.board(people.admin, {});
   assert.deepEqual(
     board.rows.map((row) => row.userId).sort(),
-    [people.agent.userId, people.stranger.userId, people.supervisor.userId].sort(),
+    [people.agent.userId, people.stranger.userId, people.supervisor.userId, cooling.userId].sort(),
   );
   const agent = board.rows.find((row) => row.userId === people.agent.userId)!;
   assert.equal(agent.state, 'BREAK');

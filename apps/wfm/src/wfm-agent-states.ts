@@ -1,7 +1,7 @@
 /**
- * #1278 — the one way WFM reads `agent_state_logs`. The log is append-only: every writer inserts the new state and
- * none of them closes the one before, so `ended_at` is empty on practically every row and says nothing about
- * whether a state still holds. A state ends when the person's next one starts (or at `ended_at`, if earlier).
+ * #1278 — the one way WFM reads `agent_state_logs`. The log is append-only: a writer inserts the new state and never
+ * closes the one before, so an empty `ended_at` does not mean the state still holds (only the router's cooldown
+ * break sets it, up front). A state ends when the person's next one starts, or at `ended_at` if that is earlier.
  */
 import { Prisma } from '@d-contact/db';
 import type { AgentState } from './wfm-adherence-rules.js';
@@ -33,30 +33,32 @@ export async function agentStates(
 ): Promise<AgentStateRow[]> {
   if (!userIds.length) return [];
   return tx.$queryRaw<AgentStateRow[]>`
-    SELECT s.user_id::text AS "userId", s.state::text AS state, coalesce(s.reason_code, s.reason) AS "reasonCode",
-      s.started_at AS "startedAt", least(s.ended_at, next.started_at) AS "endedAt"
+    SELECT person.id::text AS "userId", s.state::text AS state, coalesce(s.reason_code, s.reason) AS "reasonCode",
+      s.started_at AS "startedAt", s.ends_at AS "endedAt"
     FROM unnest(${[...new Set(userIds)]}::uuid[]) AS person(id)
-    LEFT JOIN LATERAL (
-      SELECT p.started_at FROM agent_state_logs p
-      WHERE p.tenant_id = ${tenantId}::uuid AND p.user_id = person.id AND p.started_at <= ${utc(from)}
-      ORDER BY p.started_at DESC LIMIT 1
-    ) first ON true
-    JOIN agent_state_logs s ON s.tenant_id = ${tenantId}::uuid AND s.user_id = person.id
-      AND s.started_at >= coalesce(first.started_at, ${utc(from)}) AND s.started_at <= ${utc(to)}
-    LEFT JOIN LATERAL (
-      SELECT n.started_at FROM agent_state_logs n
-      WHERE n.tenant_id = s.tenant_id AND n.user_id = s.user_id
-        AND (n.started_at, n.id) > (s.started_at, s.id)
-      ORDER BY n.started_at, n.id LIMIT 1
-    ) next ON true
-    WHERE least(s.ended_at, next.started_at) IS NULL
-      OR (least(s.ended_at, next.started_at) > s.started_at
-        AND least(s.ended_at, next.started_at) > ${utc(from)})
-    ORDER BY s.user_id, s.started_at, s.id`;
+    CROSS JOIN LATERAL (
+      -- the window function keeps this a subquery per person, so each reads its own slice of the index
+      SELECT l.id, l.state, l.reason, l.reason_code, l.started_at,
+        least(l.ended_at, lead(l.started_at) OVER (ORDER BY l.started_at, l.id)) AS ends_at
+      FROM agent_state_logs l
+      WHERE l.tenant_id = ${tenantId}::uuid AND l.user_id = person.id
+        AND l.started_at >= coalesce((
+          SELECT p.started_at FROM agent_state_logs p
+          WHERE p.tenant_id = ${tenantId}::uuid AND p.user_id = person.id AND p.started_at <= ${utc(from)}
+          ORDER BY p.started_at DESC LIMIT 1), ${utc(from)})
+        -- one row past the end, to know when the last state of the window ended
+        AND l.started_at <= coalesce((
+          SELECT n.started_at FROM agent_state_logs n
+          WHERE n.tenant_id = ${tenantId}::uuid AND n.user_id = person.id AND n.started_at > ${utc(to)}
+          ORDER BY n.started_at LIMIT 1), ${utc(to)})
+    ) s
+    WHERE s.started_at <= ${utc(to)}
+      AND (s.ends_at IS NULL OR (s.ends_at > s.started_at AND s.ends_at > ${utc(from)}))
+    ORDER BY person.id, s.started_at, s.id`;
 }
 
 /** Active agents and supervisors whose latest state is not OFFLINE. */
-export async function signedInUserIds(tx: Tx, tenantId: string): Promise<string[]> {
+export async function signedInUserIds(tx: Tx, tenantId: string, now: Date): Promise<string[]> {
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT u.id::text AS id FROM users u
     JOIN LATERAL (
@@ -65,6 +67,6 @@ export async function signedInUserIds(tx: Tx, tenantId: string): Promise<string[
       ORDER BY s.started_at DESC, s.id DESC LIMIT 1
     ) latest ON true
     WHERE u.tenant_id = ${tenantId}::uuid AND u.is_active AND u.role IN ('AGENT', 'SUPERVISOR')
-      AND latest.state <> 'OFFLINE' AND latest.ended_at IS NULL`;
+      AND latest.state <> 'OFFLINE' AND (latest.ended_at IS NULL OR latest.ended_at > ${utc(now)})`;
   return rows.map((row) => row.id);
 }

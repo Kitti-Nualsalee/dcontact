@@ -227,7 +227,7 @@ export class WfmRta {
             (item.startUtc.getTime() <= nowMs && nowMs < item.endUtc.getTime())
           );
         });
-        const signedIn = await signedInUserIds(tx, tenantId);
+        const signedIn = await signedInUserIds(tx, tenantId, now);
         const candidates = [...new Set([...today.map((item) => item.userId), ...signedIn])];
         const people = await tx.user.findMany({
           where: { id: { in: candidates }, isActive: true, role: { in: ['AGENT', 'SUPERVISOR'] } },

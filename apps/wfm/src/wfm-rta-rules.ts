@@ -57,7 +57,8 @@ export function liveRow(input: LiveInput): LiveRow {
   const { nowMs, reasonMap, settings } = input;
   const excluded = input.excluded ?? [];
   const states = [...input.states].sort((left, right) => left.startMs - right.startMs);
-  const current = states.find((span) => span.startMs <= nowMs && nowMs <= span.endMs);
+  // the last one: a state that starts right now touches the one it replaces
+  const current = states.filter((span) => span.startMs <= nowMs && nowMs <= span.endMs).at(-1);
   const shifts = [...input.shifts].sort((left, right) => left.startMs - right.startMs);
   const running = shifts.find((shift) => shift.startMs <= nowMs && nowMs < shift.endMs) ?? null;
   const next = shifts.find((shift) => shift.startMs > nowMs) ?? null;
