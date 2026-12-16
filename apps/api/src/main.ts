@@ -232,6 +232,7 @@ import {
   AGENT_WORKSPACE_DATABASE,
   AGENT_WORKSPACE_CUSTOMER_AVAILABLE,
   AGENT_WORKSPACE_WEBCHAT,
+  AGENT_WORKSPACE_CALL_TRANSFER,
   AGENT_WORKSPACE_CALLBACKS,
   AGENT_WORKSPACE_MY_SHIFTS,
   AGENT_WORKSPACE_OUTBOUND_PREVIEW,
@@ -251,6 +252,8 @@ import {
   maintainAgentCallbacks,
   managedCallbackCalls,
 } from './agent-callbacks-api.js';
+import { CallTransfersController, CALL_TRANSFERS_DATABASE } from './call-transfers-api.js';
+import { resolveCallTransfer } from './call-transfers-config.js';
 import { resolveAgentCallbacks } from './agent-callbacks-config.js';
 import { resolveExternalDialing } from './external-dialing-config.js';
 import {
@@ -733,6 +736,14 @@ console.log(
     status: agentCallbacksEnabled ? 'ENABLED' : 'DISABLED',
   }),
 );
+// #1267: off by default; when on, Agents send calls to another queue from Workspace
+const callTransferEnabled = resolveCallTransfer(process.env);
+console.log(
+  JSON.stringify({
+    event: 'call_transfer.readiness',
+    status: callTransferEnabled ? 'ENABLED' : 'DISABLED',
+  }),
+);
 // #1126: off by default; when on, callbacks and preview campaigns may dial outside numbers through Kamailio
 const externalDialing = resolveExternalDialing(process.env);
 console.log(
@@ -939,6 +950,7 @@ class WorkspaceSessionController {
       ? [LineChatWebhookController, LineChannelController, LineChannelsController]
       : []),
     ...(agentCallbacksEnabled ? [AgentCallbacksController] : []),
+    ...(callTransferEnabled ? [CallTransfersController] : []),
     ...(flowsEnabled ? [FlowsController, BusinessHoursController, VoicePromptsController] : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
     ...(wfmRtaEnabled ? [WfmRtaController] : []),
@@ -1038,6 +1050,8 @@ class WorkspaceSessionController {
     { provide: AGENT_CALLBACKS_GOVERNANCE, useValue: contactGovernance },
     { provide: AGENT_WORKSPACE_WEBCHAT, useValue: chatChannels },
     { provide: AGENT_WORKSPACE_CALLBACKS, useValue: agentCallbacksEnabled },
+    { provide: AGENT_WORKSPACE_CALL_TRANSFER, useValue: callTransferEnabled },
+    { provide: CALL_TRANSFERS_DATABASE, useValue: prisma },
     { provide: AGENT_WORKSPACE_MY_SHIFTS, useValue: wfmSchedulingEnabled },
     { provide: AGENT_WORKSPACE_OUTBOUND_PREVIEW, useValue: outboundPreviewEnabled },
     { provide: OUTBOUND_PREVIEW, useValue: outboundPreview },

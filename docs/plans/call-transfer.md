@@ -196,6 +196,15 @@ mockup: `mockups/proposals/1267-call-transfer.html` (สลับหน้าจ
 - ชุดทดลอง `pnpm voice:transfer:acceptance` ใช้ FreeSWITCH จริง 8 กรณี ตรวจจากความถี่เสียงว่าไฟล์ของแต่ละช่วงมีเฉพาะ Agent ของช่วงนั้น และรันใน CI
 - ยังไม่ได้ทดลอง: D-Phone และ trunk จริง, TURN, Telephony รีสตาร์ตทั้ง process ระหว่างพัก, คิวแบบเดิมที่ใช้ตัวบันทึกเสียงร่วมกัน (มีเฉพาะ unit test)
 
+### API (T4)
+
+- เปิดด้วย `CALL_TRANSFER=on` ที่ API ค่าเริ่มต้นปิด เมื่อปิดจะไม่มี route และ Workspace ไม่ได้ `callTransferV1` ใน `capabilities`
+- `GET /api/v1/workspace/agent/interactions/:id/transfer-targets` คืนคิวเสียงแบบ managed ทุกคิวของ tenant ยกเว้นคิวของสาย พร้อม `state`: `FREE` มีคนว่าง, `BUSY` มีคนเข้างานแต่ไม่ว่าง, `CLOSED` นอกเวลาทำการ, `UNSTAFFED` ไม่มีคนอื่นเข้างาน, `OFF` คิวยังตั้งค่าไม่พร้อม โอนได้เฉพาะสองค่าแรก
+- `POST .../transfers` รับ `transferId` (UUID ที่หน้าจอสร้าง), `targetQueueId` และ `note` ตอบ 202 พร้อมสถานะของคำขอ ส่งซ้ำด้วย `transferId` เดิมได้คำขอเดิม ถูกปฏิเสธตอบ 409 พร้อมรหัส `TRANSFER_*`
+- ผลของคำขออ่านจาก snapshot ของ Agent: `transferable`, `transfer` (คำขอล่าสุดของงานนี้) และ `transferredFrom` (ใครโอนมา จากคิวไหน)
+- โน้ตส่งให้เฉพาะ Agent ที่รับงานใหม่ และหลังรับสายแล้วเท่านั้น ระหว่างเสียงเรียกเห็นแค่ชื่อคนโอนและคิว เพราะคนที่ไม่รับสายไม่ควรเห็น
+- WFM: งานที่โอนเข้าคิวนับเป็นงานเข้าของคิวปลายทางอยู่แล้ว งานที่เกิดจากการคุยกันก่อน (`CONSULT`) ไม่นับ
+
 ลำดับขึ้นระบบ: migration และ `rls.sql` → Telephony → API → Workspace แล้วจึงเปิดตัวเปิดปิด
 T1b, T2, T3, T4 และ T5 ต้องผ่าน `code-reviewer` ส่วน T4, T5, T6 และ T7 ต้องผ่าน `ui-reviewer`
 

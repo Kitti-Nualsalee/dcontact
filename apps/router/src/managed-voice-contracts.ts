@@ -80,6 +80,22 @@ export interface ManagedVoiceTransferRequest {
   note?: string;
 }
 
+/**
+ * A queue a call can be sent to. FREE: an Agent waits for work. BUSY: Agents are at work, none of them free. The rest
+ * take no call: OFF is not set up for calls now, CLOSED is outside its hours, UNSTAFFED has nobody else at work.
+ */
+export interface ManagedVoiceTransferTarget {
+  queueId: string;
+  name: string;
+  state: 'FREE' | 'BUSY' | 'CLOSED' | 'UNSTAFFED' | 'OFF';
+}
+
+/**
+ * NOT_ACTIVE: the Agent does not hold this call. NOT_SUPPORTED: a call the Agent dialed. TRANSFER_OPEN: another
+ * request is under way.
+ */
+export type ManagedVoiceTransferRefusal = 'NOT_ACTIVE' | 'NOT_SUPPORTED' | 'TRANSFER_OPEN';
+
 export type ManagedVoiceTransferAnswer =
   /** the request as it is stored; FAILED with TARGET_NOT_READY leaves the call as it was */
   | {
@@ -87,8 +103,7 @@ export type ManagedVoiceTransferAnswer =
       reason?: string;
     }
   /**
-   * Nothing was stored. NOT_ACTIVE: the Agent does not hold this call. NOT_SUPPORTED: a call the Agent dialed.
-   * TRANSFER_OPEN: another request is under way. TARGET_UNKNOWN: no such queue, or the queue of the call.
-   * ID_IN_USE: the id belongs to another request.
+   * Nothing was stored. TARGET_UNKNOWN: no such queue, or the queue of the call. ID_IN_USE: the id belongs to another
+   * request.
    */
-  | { refused: 'NOT_ACTIVE' | 'NOT_SUPPORTED' | 'TRANSFER_OPEN' | 'TARGET_UNKNOWN' | 'ID_IN_USE' };
+  | { refused: ManagedVoiceTransferRefusal | 'TARGET_UNKNOWN' | 'ID_IN_USE' };

@@ -30,6 +30,7 @@ import {
 import { syncAgentWebchatState } from '@d-contact/router';
 import { AGENT_SIP_CREDENTIALS, type AgentSipCredentialService } from './agent-sip-credentials.js';
 import { customer360Access, type CaseCustomerAccess } from './agent-cases-api.js';
+import { readCallTransfers } from './call-transfers-api.js';
 import { agentSeesCustomer } from './customer-visibility.js';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 import { EmbedOriginService } from './embed-origins.js';
@@ -61,6 +62,8 @@ export const AGENT_WORKSPACE_CALLBACKS = Symbol('AGENT_WORKSPACE_CALLBACKS');
 export const AGENT_WORKSPACE_MY_SHIFTS = Symbol('AGENT_WORKSPACE_MY_SHIFTS');
 /** #1086: the deployment has outbound preview dialing on */
 export const AGENT_WORKSPACE_OUTBOUND_PREVIEW = Symbol('AGENT_WORKSPACE_OUTBOUND_PREVIEW');
+/** #1267: the deployment lets Agents transfer calls */
+export const AGENT_WORKSPACE_CALL_TRANSFER = Symbol('AGENT_WORKSPACE_CALL_TRANSFER');
 /** #1067: the deployment emits `interaction.outcome_recorded` when a disposition is recorded */
 export const AGENT_WORKSPACE_OUTCOME_EVENTS = Symbol('AGENT_WORKSPACE_OUTCOME_EVENTS');
 /** #AM3: the deployment has tenant dispositions on — the outcome event may then carry `dispositionCode` */
@@ -206,6 +209,9 @@ export class AgentWorkspaceController {
     @Optional()
     @Inject(AGENT_WORKSPACE_CUSTOMER_ACCESS)
     private readonly customerAccess: CaseCustomerAccess = customer360Access,
+    @Optional()
+    @Inject(AGENT_WORKSPACE_CALL_TRANSFER)
+    private readonly callTransferAvailable = false,
   ) {}
 
   @Get('history')
@@ -352,6 +358,10 @@ export class AgentWorkspaceController {
 
         if (interaction) dialed = dialedContact(interaction.metadata, interaction.contactId);
         const flowData = flowDataOf(interaction?.metadata);
+        // a transferred call can still be in hand after the deployment was switched off: say where it came from
+        const transfers =
+          interaction &&
+          (await readCallTransfers(transaction, actor.tenantId, actor.userId, interaction));
         return {
           capabilities: {
             voiceWrapupV1: 1,
@@ -366,6 +376,8 @@ export class AgentWorkspaceController {
             ...(this.myShiftsAvailable ? { wfmMyShiftsV1: 1 } : {}),
             // #1086 the deployment has preview dialing on — the Workspace takes and calls campaign records
             ...(this.outboundPreviewAvailable ? { outboundPreviewV1: 1 } : {}),
+            // #1267 the deployment has call transfer on — the Workspace shows the button
+            ...(this.callTransferAvailable ? { callTransferV1: 1 } : {}),
           },
           agent: {
             id: agent.id,
@@ -405,6 +417,7 @@ export class AgentWorkspaceController {
                 // #1248 what the voice flow gathered before the call reached the Agent
                 ...(flowData.length ? { flowData } : {}),
                 ...recordingControl(interaction),
+                ...transfers,
               }
             : null,
         };
