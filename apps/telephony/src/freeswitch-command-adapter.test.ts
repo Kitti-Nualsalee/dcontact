@@ -21,6 +21,12 @@ test('call.bridge bridges the parked UUID to the assigned softphone extension', 
     agentExtension: '1000',
   });
   assert.deepEqual(commands, ['api uuid_transfer call-100 bridge:user/1000@dcontact.local inline']);
+
+  await adapter.hideCaller('call-100');
+  assert.equal(
+    commands.at(-1),
+    'api uuid_setvar_multi call-100 effective_caller_id_number=anonymous;effective_caller_id_name=anonymous',
+  );
 });
 
 test('call.collect starts voice recognition before DTMF fallback is requested by Router', async () => {

@@ -1,5 +1,5 @@
 import type { ManagedVoiceEvent } from '@d-contact/router';
-import type { FreeSwitchEvent } from './freeswitch-normalizer.js';
+import { callerIdNumber, type FreeSwitchEvent } from './freeswitch-normalizer.js';
 
 export function normalizeManagedVoiceEvent(
   source: FreeSwitchEvent,
@@ -33,6 +33,8 @@ export function normalizeManagedVoiceEvent(
   )
     return undefined;
   if (type === 'call.created' && offerId !== undefined) return undefined;
+  // only a new call has a caller to report: a bridge may copy the number to the Agent's leg without the privacy flag
+  const caller = type === 'call.created' ? callerIdNumber(source) : undefined;
   const callerHangup = type === 'call.hangup' && source['Unique-ID'] === callUuid;
   const hangupInitiator = type === 'call.hangup' ? initiator(source, callerHangup) : undefined;
   return {
@@ -43,9 +45,7 @@ export function normalizeManagedVoiceEvent(
     ...(typeof source['Caller-Destination-Number'] === 'string'
       ? { destination: source['Caller-Destination-Number'] }
       : {}),
-    ...(typeof source['Caller-Caller-ID-Number'] === 'string'
-      ? { caller: source['Caller-Caller-ID-Number'] }
-      : {}),
+    ...(caller !== undefined ? { caller } : {}),
     ...(!callerHangup && typeof offerId === 'string' ? { offerId } : {}),
     ...(!callerHangup && typeof agentId === 'string' ? { agentId } : {}),
     ...(!callerHangup && typeof blegUuid === 'string' ? { blegUuid } : {}),

@@ -327,6 +327,15 @@ test('the payload has only the fields of the level that is set (ids / contact) a
   assert.equal(contact.message.ani, '0812345678');
   assert.equal(JSON.stringify(contact.message).includes('rec.test'), false);
   assert.notEqual(contact.message.decisionId, ids.message.decisionId);
+
+  // a caller who withheld the number: the field is left out instead of carrying the word
+  await owner.interaction.update({
+    where: { id: interactionId },
+    data: { metadata: { caller: 'anonymous', dnis: '2000' } },
+  });
+  const withheld = await f.service.build(f.agent, input);
+  assert.equal(withheld.status, 'sent');
+  assert.equal(withheld.status === 'sent' && 'ani' in withheld.message, false);
 });
 
 test('no VIEW scope (IAM has no VIEW yet → fail closed) → only interactionId + TEAM_SEGMENT_NOT_ALLOWED remain', async (t) => {

@@ -313,8 +313,8 @@ async function fixture(
     state,
     agentState,
     hangUpLine: () => void (present = false),
-    created: () =>
-      runtime.handle({ ...call, type: 'call.created', destination: '2000', caller: '0812345678' }),
+    created: (caller = '0812345678') =>
+      runtime.handle({ ...call, type: 'call.created', destination: '2000', caller }),
     press: (digit: string) =>
       runtime.handleFlowEvent({ ...call, type: 'digit', inputId: `${++sequence}`, digit }),
     /** the sound that plays now ended */
@@ -402,7 +402,13 @@ test('a call enters the flow answered, without a queue, and reaches an Agent thr
 
 test('the flow ends a call itself: goodbye first, then the line, resolved by automation', async (t) => {
   const f = await fixture(t);
-  await f.created();
+  await f.created('anonymous');
+  const { run } = await f.state();
+  assert.equal(
+    (run?.state as { system: Record<string, string | null> }).system.callerNumber,
+    null,
+    'a withheld number is no number to the flow',
+  );
   await f.ended();
   await f.press('2');
   assert.deepEqual(clipsOf(f.line.at(-1)), [f.clips.bye]);
