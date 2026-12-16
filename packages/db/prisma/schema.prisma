@@ -7338,7 +7338,7 @@ model VoiceManagedCall {
   segment             Int      @default(1)
 
   @@id([tenantId, interactionId])
-  @@unique([tenantId, telephonyNodeId, callUuid])
+  /// and one live row per call: voice_managed_calls_live_key, a partial index Prisma cannot describe
   @@unique([tenantId, telephonyNodeId, callUuid, segment], map: "voice_managed_calls_segment_key")
   @@map("voice_managed_calls")
 }

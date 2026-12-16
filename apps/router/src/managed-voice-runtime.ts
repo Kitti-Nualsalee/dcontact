@@ -453,7 +453,7 @@ export class ManagedVoiceRuntime {
       SELECT c.call_uuid AS "callUuid" FROM voice_managed_calls c JOIN interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id
       WHERE c.tenant_id=${tenantId}::uuid AND c.telephony_node_id=${telephonyNodeId} AND (i.state='ACTIVE' OR EXISTS(
         SELECT 1 FROM voice_managed_commands cmd WHERE cmd.tenant_id=c.tenant_id AND cmd.interaction_id=c.interaction_id AND cmd.status='PENDING'))
-      ORDER BY c.first_queue_entered_at,c.interaction_id`,
+      GROUP BY c.call_uuid ORDER BY min(c.first_queue_entered_at),c.call_uuid`,
     );
     let next = 0;
     const pump = async () => {
@@ -487,7 +487,13 @@ export class ManagedVoiceRuntime {
         row.callUuid,
         row.telephonyNodeId,
       );
-      if (!call || call.state !== 'ACTIVE' || call.agentId !== input.agentId) return 'NOT_ACTIVE';
+      if (
+        !call ||
+        call.interactionId !== input.interactionId ||
+        call.state !== 'ACTIVE' ||
+        call.agentId !== input.agentId
+      )
+        return 'NOT_ACTIVE';
       await this.hangup(
         transaction,
         {
@@ -561,6 +567,7 @@ export class ManagedVoiceRuntime {
     return row.now;
   }
 
+  /** The last segment of the call: the one that has not ended, or the latest when all have (ADR-043). */
   private async findCall(
     transaction: Prisma.TransactionClient,
     tenantId: string,
@@ -570,7 +577,8 @@ export class ManagedVoiceRuntime {
   ): Promise<ManagedCall | null> {
     const [call] = await transaction.$queryRaw<ManagedCall[]>`SELECT ${CALL_COLUMNS}
       FROM voice_managed_calls c JOIN interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id
-      WHERE c.tenant_id=${tenantId}::uuid AND c.call_uuid=${callUuid} AND c.telephony_node_id=${nodeId} ${lock ? Prisma.sql`FOR UPDATE OF i,c` : Prisma.empty}`;
+      WHERE c.tenant_id=${tenantId}::uuid AND c.call_uuid=${callUuid} AND c.telephony_node_id=${nodeId}
+      ORDER BY c.segment DESC LIMIT 1 ${lock ? Prisma.sql`FOR UPDATE OF i,c` : Prisma.empty}`;
     return call ?? null;
   }
 

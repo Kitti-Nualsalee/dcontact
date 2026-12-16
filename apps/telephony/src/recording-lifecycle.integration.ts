@@ -121,6 +121,105 @@ test('answered recording is archived once and finalized before QM consumes inter
   assert.equal(recording.storageKey, `recordings/${tenantId}/${interactionId}.wav`);
 });
 
+test('T1b each segment of a transferred call has its own recording', async (t) => {
+  const tenantId = randomUUID();
+  const queueId = randomUUID();
+  const callUuid = randomUUID();
+  const telephonyNodeId = 'fs-segments';
+  await owner.tenant.create({
+    data: { id: tenantId, name: 'Segments', slug: tenantId, sipDomain: `${tenantId}.test` },
+  });
+  await owner.queue.create({
+    data: { id: queueId, tenantId, name: 'Care', channels: ['VOICE'], recordingEnabled: true },
+  });
+  t.after(async () => {
+    await owner.recording.deleteMany({ where: { tenantId } });
+    await owner.voiceManagedCall.deleteMany({ where: { tenantId } });
+    await owner.interaction.deleteMany({
+      where: { tenantId, transferredFromInteractionId: { not: null } },
+    });
+    await owner.interaction.deleteMany({ where: { tenantId } });
+    await owner.queue.deleteMany({ where: { tenantId } });
+    await owner.tenant.delete({ where: { id: tenantId } });
+  });
+  const segment = async (number: number, from: string | null) => {
+    const { id } = await owner.interaction.create({
+      data: {
+        tenantId,
+        queueId,
+        channel: 'VOICE',
+        direction: 'INBOUND',
+        state: 'ACTIVE',
+        externalId: from ? null : callUuid,
+        transferredFromInteractionId: from,
+        metadata: { vendor: 'freeswitch', telephonyNodeId },
+      },
+    });
+    const now = new Date();
+    await owner.voiceManagedCall.create({
+      data: {
+        tenantId,
+        interactionId: id,
+        telephonyNodeId,
+        callUuid,
+        firstQueueEnteredAt: now,
+        preanswerDeadline: new Date(now.getTime() + 60_000),
+        segment: number,
+        flowPhase: from ? 'TRANSFERRED' : null,
+      },
+    });
+    return id;
+  };
+  const started: string[] = [];
+  const lifecycle = new TelephonyRecordingLifecycle(
+    application,
+    {
+      handle: async (command) => {
+        if (command.type === 'recording.start') started.push(command.recordingPath);
+      },
+    },
+    { prepare: async () => undefined, archive: async () => undefined },
+    '/rec',
+  );
+  const event = (
+    type: 'call.answered' | 'call.hangup',
+    occurredAt: string,
+  ): KafkaEventEnvelope<TelephonyCallEvent> => ({
+    eventId: randomUUID(),
+    type,
+    tenantId,
+    occurredAt,
+    correlationId: callUuid,
+    orderingKey: callUuid,
+    payload: { callUuid, vendor: 'freeswitch', telephonyNodeId, caller: '1', destination: '2000' },
+  });
+  const first = await segment(1, null);
+  await lifecycle.startForAnsweredCall(event('call.answered', '2026-09-05T06:00:00.000Z'));
+  await lifecycle.finishForHungupCall(event('call.hangup', '2026-09-05T06:00:10.000Z'));
+  await owner.voiceManagedCall.updateMany({
+    where: { tenantId },
+    data: { terminalReason: 'TRANSFERRED' },
+  });
+  const second = await segment(2, first);
+  await lifecycle.startForAnsweredCall(event('call.answered', '2026-09-05T06:01:00.000Z'));
+  // every segment has ended by the time the hang-up is handled: the last one it is
+  await owner.voiceManagedCall.updateMany({
+    where: { tenantId, segment: 2 },
+    data: { terminalReason: 'CALLER_HANGUP' },
+  });
+  await lifecycle.finishForHungupCall(event('call.hangup', '2026-09-05T06:01:30.000Z'));
+  assert.deepEqual(started, [`/rec/${tenantId}/${first}.wav`, `/rec/${tenantId}/${second}.wav`]);
+  const recordings = await owner.recording.findMany({
+    where: { tenantId },
+    orderBy: { startedAt: 'asc' },
+    select: { interactionId: true, durationSec: true },
+  });
+  assert.deepEqual(recordings, [
+    { interactionId: first, durationSec: 10 },
+    { interactionId: second, durationSec: 30 },
+  ]);
+});
+
 test('recording row is discarded when FreeSWITCH recording cannot start, so archive retry has nothing to chase (#923)', async (t) => {
   const tenantId = randomUUID();
   const queueId = randomUUID();

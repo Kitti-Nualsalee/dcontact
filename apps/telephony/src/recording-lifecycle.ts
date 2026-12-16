@@ -1,5 +1,5 @@
 import type { KafkaEventEnvelope } from '@d-contact/kafka';
-import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import { findCallInteractionId, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import type { TelephonyCallEvent, TelephonyCommand } from '@d-contact/shared';
 
 export interface TelephonyRecordingCommandSink {
@@ -98,8 +98,14 @@ export class TelephonyRecordingLifecycle {
       this.database,
       event.tenantId,
       async (transaction) => {
+        const interactionId = await findCallInteractionId(
+          transaction,
+          event.tenantId,
+          event.payload,
+        );
+        if (!interactionId) return undefined;
         const interaction = await transaction.interaction.findFirst({
-          where: { tenantId: event.tenantId, externalId: event.payload.callUuid, channel: 'VOICE' },
+          where: { tenantId: event.tenantId, id: interactionId },
           select: {
             id: true,
             queue: {
@@ -254,11 +260,14 @@ export class TelephonyRecordingLifecycle {
       this.database,
       event.tenantId,
       async (transaction) => {
+        const interactionId = await findCallInteractionId(
+          transaction,
+          event.tenantId,
+          event.payload,
+        );
+        if (!interactionId) return undefined;
         const current = await transaction.recording.findFirst({
-          where: {
-            tenantId: event.tenantId,
-            interaction: { externalId: event.payload.callUuid },
-          },
+          where: { tenantId: event.tenantId, interactionId },
           select: {
             id: true,
             storageKey: true,

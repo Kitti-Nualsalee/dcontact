@@ -209,7 +209,7 @@ async function main() {
         command.recordingId
       ) {
         if (command.vendor === 'freeswitch' && command.telephonyNodeId === nodeId)
-          await recordingCapture.apply(event.tenantId, command.recordingId, command.callUuid);
+          await recordingCapture.apply(event.tenantId, command.recordingId, command);
         return;
       }
       await commandAdapter.handle(command, event.tenantId);
