@@ -37,7 +37,7 @@ BEGIN
         RAISE EXCEPTION 'VOICE_CONFIG_V1_REQUIRED' USING ERRCODE='23514'; END IF;
     END IF;
   END IF;
-  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  -- for a DELETE this is NULL, as before: the application's DELETE of other work is skipped
   RETURN NEW;
 END $$;
 
@@ -118,11 +118,13 @@ CREATE TABLE voice_transfers (
     (consult_leg_uuid IS NULL) = (consult_extension IS NULL)
     AND (consult_leg_uuid IS NULL) = (consult_expires_at IS NULL)
     AND (status NOT IN ('RINGING', 'TALKING', 'COMPLETING') OR consult_leg_uuid IS NOT NULL)),
-  -- while the customer is with nobody, we know it is held
+  -- while the customer is with nobody, we know it is held; written with the step that the hold makes possible, so a
+  -- request whose hold failed half way can still end as FAILED
   CONSTRAINT voice_transfers_held_check CHECK (
     (status NOT IN ('RINGING', 'TALKING', 'COMPLETING', 'RETURNING', 'COMPLETED', 'RETURNED')
       OR customer_held_at IS NOT NULL)
-    AND (status <> 'FAILED' OR customer_held_at IS NULL)),
+    AND (status NOT IN ('REQUESTED', 'FAILED') OR customer_held_at IS NULL)
+    AND (kind <> 'QUEUE' OR status <> 'AGENT_LEFT' OR customer_held_at IS NULL)),
   CONSTRAINT voice_transfers_reason_status_check CHECK (CASE
     WHEN status = 'FAILED' THEN reason IS NOT NULL AND reason IN ('TARGET_NOT_READY', 'HOLD_FAILED')
     WHEN status IN ('RETURNING', 'RETURNED') THEN reason IS NOT NULL
@@ -138,11 +140,11 @@ CREATE TABLE voice_transfers (
   CONSTRAINT voice_transfers_ended_check CHECK (
     (ended_at IS NOT NULL) = (status IN ('COMPLETED', 'RETURNED', 'FAILED', 'AGENT_LEFT', 'CUSTOMER_LEFT')))
 );
--- one open request per piece of work, and a second Agent is held by one request at a time
+-- one open request per piece of work; a second Agent is held by one request at a time, until the first goes back
 CREATE UNIQUE INDEX voice_transfers_open_work_key ON voice_transfers (tenant_id, from_interaction_id)
   WHERE ended_at IS NULL;
 CREATE UNIQUE INDEX voice_transfers_open_agent_key ON voice_transfers (tenant_id, target_agent_id)
-  WHERE ended_at IS NULL AND target_agent_id IS NOT NULL;
+  WHERE target_agent_id IS NOT NULL AND status IN ('REQUESTED', 'RINGING', 'TALKING', 'COMPLETING');
 CREATE INDEX voice_transfers_work_idx ON voice_transfers (tenant_id, from_interaction_id, created_at);
 CREATE UNIQUE INDEX voice_transfers_new_work_key ON voice_transfers (tenant_id, new_interaction_id)
   WHERE new_interaction_id IS NOT NULL;
@@ -248,7 +250,7 @@ DO $$ BEGIN
     REVOKE ALL ON voice_transfers FROM dcontact_app;
     GRANT SELECT, INSERT ON voice_transfers TO dcontact_app;
     GRANT UPDATE (status, reason, note, customer_held_at, consult_extension, consult_leg_uuid, consult_expires_at,
-      new_interaction_id, updated_at, ended_at) ON voice_transfers TO dcontact_app;
+      new_interaction_id) ON voice_transfers TO dcontact_app;
   END IF;
 END $$;
 

@@ -590,7 +590,7 @@ ALTER TABLE voice_transfers FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON voice_transfers FROM dcontact_app;
 GRANT SELECT, INSERT ON voice_transfers TO dcontact_app;
 GRANT UPDATE (status, reason, note, customer_held_at, consult_extension, consult_leg_uuid, consult_expires_at,
-  new_interaction_id, updated_at, ended_at) ON voice_transfers TO dcontact_app;
+  new_interaction_id) ON voice_transfers TO dcontact_app;
 
 -- #1112 Phone (ADR-040): the API inserts, Telephony claims and fails a row; nobody rewrites the request
 ALTER TABLE phone_calls ENABLE ROW LEVEL SECURITY;

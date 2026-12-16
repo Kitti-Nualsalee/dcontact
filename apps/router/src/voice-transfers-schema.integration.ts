@@ -164,6 +164,8 @@ test('a queue transfer completes once, with the work that follows it', async () 
     request(context, first.id),
     /voice_transfers_open_work_key|Unique constraint/,
   );
+  // the hold is written with the step it makes possible
+  await assert.rejects(update(context, transfer.id, held()), /voice_transfers_held_check/);
   // not before the customer is held, and not without new work
   await assert.rejects(update(context, transfer.id, { status: 'COMPLETED' }), /voice_transfers_/);
   const stranger = await call(context);
@@ -241,6 +243,24 @@ test('a second Agent is held by one request at a time; nobody consults themselve
     request(context, other.id, { kind: 'CONSULT', targetAgentId: context.agentId }),
     /voice_transfers_target_check/,
   );
+});
+
+test('a second Agent is free again as soon as the customer goes back to the first', async () => {
+  const context = await setup();
+  const [first, other] = [await call(context), await call(context)];
+  const consult = await request(context, first.id, { kind: 'CONSULT' });
+  await update(context, consult.id, ringing());
+  await update(context, consult.id, { status: 'RETURNING', reason: 'NO_ANSWER' });
+  await request(context, other.id, { kind: 'CONSULT', requestedByAgentId: context.thirdId });
+});
+
+test('deleting work through the application still changes nothing', async () => {
+  const context = await setup();
+  const chat = await owner.interaction.create({
+    data: { tenantId: context.tenantId, channel: 'FACEBOOK', direction: 'INBOUND' },
+  });
+  await asRuntime(context.tenantId, (tx) => tx.interaction.deleteMany({ where: { id: chat.id } }));
+  assert.equal(await owner.interaction.count({ where: { id: chat.id } }), 1);
 });
 
 test('a held customer whose Agent left waits in new work; one not held left with the Agent', async () => {

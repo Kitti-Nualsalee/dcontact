@@ -147,7 +147,10 @@ mockup: `mockups/proposals/1267-call-transfer.html` (สลับหน้าจ
 - ช่วงที่สองขึ้นไปมี `flow_phase` เป็น `TRANSFERRED` เสมอ รวมช่วงที่เกิดจากการคุยกันก่อน และรอได้ไม่เกิน 3 นาทีต่อคิวเหมือนเพดานของคิว
 - FreeSWITCH รีสตาร์ตกลางคำขอใช้ `CUSTOMER_LEFT` เพราะขาลูกค้าหายไปแล้ว
 - งานที่ต้องทำใน T2 และ T5: `dc_voice_managed_cleanup_pending` และ `dc_people_disable_pending` ยังดูเฉพาะ `offer.cancel` กับ `call.hangup` ต้องเพิ่ม `leg.hangup` และคำขอที่ยังไม่จบ ก่อนมีโค้ดเขียนคำสั่งใหม่
-- migration สแกนตาราง `interactions`, `voice_managed_calls` และ `voice_managed_commands` เพื่อตรวจ constraint และสร้าง index ควรขึ้นตอนไม่มีสาย
+- `customer_held_at` เขียนพร้อมสถานะถัดไปเท่านั้น คำขอที่ยัง `REQUESTED` มีค่านี้ไม่ได้ จึงยังจบเป็น `FAILED` ได้เมื่อพักไม่สำเร็จกลางทาง
+- Agent คนที่สองถูกปล่อยจากการจองทันทีที่เข้า `RETURNING`
+- `consult_expires_at` คือเส้นตายการเรียก 20 วินาที เพดานพัก 5 นาทีคิดจาก `customer_held_at`
+- migration ล็อก `interactions` ระหว่างสแกนตาราง จึงกระทบทุกช่องทาง ไม่ใช่เฉพาะสาย ควรขึ้นตอนไม่มีงานเข้า
 
 ลำดับขึ้นระบบ: migration และ `rls.sql` → Telephony → API → Workspace แล้วจึงเปิดตัวเปิดปิด
 T1b, T2, T3, T4 และ T5 ต้องผ่าน `code-reviewer` ส่วน T4, T5, T6 และ T7 ต้องผ่าน `ui-reviewer`
