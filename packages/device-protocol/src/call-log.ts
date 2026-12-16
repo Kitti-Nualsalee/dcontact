@@ -43,6 +43,27 @@ export function cleanPeerText(value: string | undefined, max = 40): string | und
   return Array.from(cleaned).slice(0, max).join('') || undefined;
 }
 
+/**
+ * The name the server gives SIP for both directions of a Phone call (#1112, `phone-inbound.ts` and
+ * `phone-call-dispatcher.ts`). Such a call is the user's own: customer work that arrives meanwhile is not about it.
+ * It marks the kind of call and says nothing about who is on it, so it is never shown as a name.
+ */
+const PHONE_LEG_NAME = 'Phone';
+
+/** who SIP says is on the call, and whether it is one of the user's own Phone number */
+export function sipCaller(
+  user: string | undefined,
+  displayName: string | undefined,
+): { peer: CallPeer; phone: boolean } {
+  // withheld: no number to show or keep in the call history
+  const number = /^anonymous$/i.test(user ?? '') ? '' : (cleanPeerText(user, 32) ?? '');
+  const name = cleanPeerText(displayName);
+  const phone = name === PHONE_LEG_NAME;
+  // many trunks repeat the number as the display name: show it once
+  const named = name && !phone && name !== number && !/^anonymous$/i.test(name);
+  return { peer: { number, ...(named ? { name } : {}) }, phone };
+}
+
 export class CallTracker {
   private current: { at: number; peer: CallPeer; answeredAt?: number; declined?: true } | undefined;
 
@@ -105,7 +126,13 @@ export function parseCallLog(raw: string | null | undefined): CallRecord[] {
           (item.name === undefined || typeof item.name === 'string') &&
           (item.declined === undefined || item.declined === true),
       )
-      .slice(0, CALL_LOG_LIMIT);
+      .slice(0, CALL_LOG_LIMIT)
+      .map((item) => {
+        if (item.name !== PHONE_LEG_NAME) return item;
+        // logs from before the marker was kept out of the name
+        const { name: _marker, ...record } = item;
+        return record;
+      });
   } catch {
     return [];
   }

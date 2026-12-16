@@ -14,7 +14,7 @@
     "electron:install": "node scripts/ensure-electron.mjs",
     "dev": "node scripts/build.mjs && node scripts/ensure-electron.mjs && electron .",
     "package:win": "node scripts/build.mjs && pnpm dlx electron-builder@26.18.0 --win nsis --x64 --publish never",
-    "package:mac": "node scripts/build.mjs && pnpm dlx electron-builder@26.18.0 --mac dir --publish never"
+    "package:mac": "node scripts/build.mjs && pnpm dlx electron-builder@26.18.0 --mac dmg --publish never"
   },
   "devDependencies": {
     "@d-contact/device-protocol": "workspace:*",

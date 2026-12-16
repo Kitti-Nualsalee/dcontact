@@ -38,7 +38,6 @@ import {
   type CallPeer,
   type CallRecord,
 } from '../../../packages/device-protocol/src/call-log';
-import { PHONE_LEG_NAME } from '../../../packages/device-protocol/src/call-work';
 import { i18n } from './i18n';
 import { microphoneState } from './microphone';
 import { palettes, signal } from './palette';
@@ -414,6 +413,8 @@ function Phone(props: {
   const [notice, setNotice] = useState<string>();
   const [generation, setGeneration] = useState(0);
   const [peer, setPeer] = useState<CallPeer>();
+  /** the call is one of the user's own Phone number, not customer work */
+  const [phoneCall, setPhoneCall] = useState(false);
   const [log, setLog] = useState<CallRecord[]>([]);
   // the log lives in refs too: device callbacks and the stored-log load must not race a clear
   const logRef = useRef<CallRecord[]>([]);
@@ -509,9 +510,10 @@ function Phone(props: {
       if (logLoaded.current) storage.saveCallLog(setup.apiUrl, user.username, updated);
     };
     const sip = new MobileSipTransport({
-      ringing: (caller) => {
+      ringing: (caller, kind) => {
         peerRef.current = caller;
         setPeer(caller);
+        setPhoneCall(kind.phone);
         device?.sipRinging();
       },
       established: () => device?.sipEstablished(),
@@ -673,7 +675,7 @@ function Phone(props: {
         peer={peer}
         context={
           // a call of the user's own Phone number is never about the customer work in hand
-          match.fresh && peer?.name !== PHONE_LEG_NAME
+          match.fresh && !phoneCall
             ? context
             : ringingContext(peer, match.unused, t('work.customerHidden'), Date.now())
         }
