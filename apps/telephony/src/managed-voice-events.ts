@@ -33,7 +33,8 @@ export function normalizeManagedVoiceEvent(
   )
     return undefined;
   if (type === 'call.created' && offerId !== undefined) return undefined;
-  const caller = callerIdNumber(source);
+  // only a new call has a caller to report: a bridge may copy the number to the Agent's leg without the privacy flag
+  const caller = type === 'call.created' ? callerIdNumber(source) : undefined;
   const callerHangup = type === 'call.hangup' && source['Unique-ID'] === callUuid;
   const hangupInitiator = type === 'call.hangup' ? initiator(source, callerHangup) : undefined;
   return {

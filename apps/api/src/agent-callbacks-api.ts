@@ -336,7 +336,7 @@ export class AgentCallbacksController {
         select: { metadata: true },
       });
       const caller = (work?.metadata as { caller?: unknown } | null | undefined)?.caller;
-      return typeof caller === 'string' ? caller : null;
+      return typeof caller === 'string' && caller !== 'anonymous' ? caller : null;
     });
   }
 

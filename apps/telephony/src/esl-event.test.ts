@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseEslEvent } from './esl-event.js';
-import { isDeniedAgentDirectOutbound, normalizeFreeSwitchEvent } from './freeswitch-normalizer.js';
+import {
+  isDeniedAgentDirectOutbound,
+  normalizeFreeSwitchEvent,
+  parkedCallAsCreated,
+} from './freeswitch-normalizer.js';
 import { normalizeManagedVoiceEvent } from './managed-voice-events.js';
 import { shownCallerNumber } from './managed-voice-adapter.js';
 import { callerE164, phoneInboundOriginateCommand, phoneInboundPark } from './phone-inbound.js';
@@ -188,6 +192,34 @@ test('a caller who hides the number stays hidden from every reader', () => {
     legacy: '0810000004',
     phone: '0810000004',
   });
+  // hiding the name only does not hide the number
+  assert.equal(
+    read({
+      ...hidden,
+      'Caller-Privacy-Hide-Number': 'false',
+      'Caller-Privacy-Hide-Name': 'true',
+    }).managed,
+    '0810000004',
+  );
+  // a trunk call is reported at park
+  const parked = parkedCallAsCreated(
+    event({ ...hidden, 'Event-Name': 'CHANNEL_PARK' }),
+    () => false,
+  );
+  assert.equal(normalizeManagedVoiceEvent(parked!, tenantId, 'fs-test')?.caller, 'anonymous');
+  // after the bridge the number may be on a leg without the flag, so no later event reports one
+  assert.equal(
+    normalizeManagedVoiceEvent(
+      event({
+        ...hidden,
+        'Event-Name': 'CHANNEL_HANGUP_COMPLETE',
+        'Caller-Privacy-Hide-Number': 'false',
+      }),
+      tenantId,
+      'fs-test',
+    )?.caller,
+    undefined,
+  );
   // asking for privacy does not open outside numbers to an Agent's phone
   assert.equal(
     isDeniedAgentDirectOutbound(

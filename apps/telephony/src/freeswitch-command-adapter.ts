@@ -27,6 +27,16 @@ export class FreeSwitchCommandAdapter {
     } = { enabled: false },
   ) {}
 
+  /**
+   * `call.bridge` runs on the caller's own leg, so FreeSWITCH would put the caller's number in the INVITE to the
+   * Agent's phone (From and Remote-Party-ID) even when the caller hid it. Call this before the call can be routed
+   */
+  async hideCaller(callUuid: string): Promise<void> {
+    await this.esl.command(
+      `api uuid_setvar_multi ${callUuid} effective_caller_id_number=anonymous;effective_caller_id_name=anonymous`,
+    );
+  }
+
   async handle(command: TelephonyCommand, tenantId?: string): Promise<void> {
     if (command.vendor !== 'freeswitch' || command.telephonyNodeId !== this.telephonyNodeId) return;
     if (command.type === 'sip.registration.flush') {

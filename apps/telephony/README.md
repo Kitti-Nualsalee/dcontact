@@ -20,6 +20,7 @@
 เบอร์ไม่แสดงหรือรูปแบบไม่ถูกเป็น `anonymous` และ `caller` ไม่อยู่ใน fingerprint เพื่อให้คำสั่งข้ามรุ่นยังตรงกัน
 ผู้โทรที่ขอซ่อนเบอร์ (`Privacy: id` หรือ Remote-Party-ID แบบ `privacy=full`) ยังส่งเบอร์มาถึง FreeSWITCH พร้อม `Caller-Privacy-Hide-Number: true`
 `callerIdNumber` แปลงเป็น `anonymous` ตั้งแต่อ่าน event เบอร์จึงไม่ถูกเก็บและไม่แสดง
+คิว legacy ใช้ `uuid_transfer … bridge:` จากขาผู้โทร จึงต้องตั้ง `effective_caller_id_*` เป็น `anonymous` บนขานั้นก่อน (`hideCaller`) มิฉะนั้น INVITE ถึง Agent มีเบอร์จริง
 `offer.cancel` ฆ่าเฉพาะ B-leg ส่วน `call.hangup` ตรวจและฆ่าทั้ง caller/B-leg
 runtime เป็นผู้ serialize dispatch ต่อสายและต้องรอ cleanup ของ offer เก่ายืนยันก่อนเสนอคนใหม่
 
