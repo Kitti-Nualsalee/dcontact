@@ -131,6 +131,20 @@ const trigger = new recording.ManagedRecordingTrigger({
   eventId: randomUUID,
   now: () => new Date().toISOString(),
 });
+const segmentRecordings = new recording.SegmentRecordings({
+  database: application,
+  esl: eslClient,
+  recordings,
+  recordingTasks,
+  eventId: randomUUID,
+  now: () => new Date().toISOString(),
+  log: (message: string, error: unknown) => audit({ message, error: String(error) }),
+});
+const closeSegment = segmentRecordings.close.bind(segmentRecordings);
+segmentRecordings.close = async (...call: unknown[]) => {
+  await closeSegment(...call);
+  if (closeFails) throw new Error('closed, but the answer is lost');
+};
 const telephony = new managed.ManagedVoiceTelephony({
   nodeId,
   database: application,
@@ -149,17 +163,7 @@ const telephony = new managed.ManagedVoiceTelephony({
   directory: new managed.TenantSipDomainDirectory(owner),
   // flows are on, as on Solo: the runtime then also hears the end of the waiting sound
   voicePrompts: { paths: async () => [] },
-  closeRecording: async (call: { tenantId: string; callUuid: string; telephonyNodeId: string }) => {
-    await recording.closeSegmentRecording(call, {
-      esl: eslClient,
-      recordings,
-      recordingTasks,
-      eventId: randomUUID,
-      now: () => new Date().toISOString(),
-      log: (message: string, error: unknown) => audit({ message, error: String(error) }),
-    });
-    if (closeFails) throw new Error('closed, but the answer is lost');
-  },
+  segmentRecordings,
   log: (message: string, error?: unknown) => audit({ message, error: String(error ?? '') }),
 });
 type Source = Record<string, string>;
@@ -335,6 +339,39 @@ async function transfer(interactionId: string, targetQueueId: string) {
   );
   return () =>
     owner.voiceTransfer.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id: transferId } } });
+}
+/** #1267 T5: the first Agent asks another one about the call */
+async function consult(interactionId: string, targetAgentId = second.agentId) {
+  const transferId = randomUUID();
+  assert.deepEqual(
+    await router.requestConsult({
+      tenantId,
+      transferId,
+      interactionId,
+      agentId: first.agentId,
+      targetAgentId,
+    }),
+    { status: 'REQUESTED' },
+  );
+  const read = () =>
+    owner.voiceTransfer.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id: transferId } } });
+  return {
+    reach: (status: string, timeout = 20000) =>
+      until(status, read, (row) => row.status === status, timeout),
+    act: (action: 'COMPLETE' | 'RETURN') =>
+      router.consultAction({ tenantId, transferId, agentId: first.agentId, action }),
+  };
+}
+/** the two Agents talk: the customer is with neither */
+async function agentsTalk(asked: Awaited<ReturnType<typeof consult>>, agentLeg: string) {
+  const { consultLegUuid } = await asked.reach('TALKING');
+  await until(
+    'the Agents are joined',
+    () => api(`uuid_getvar ${consultLegUuid} signal_bond`),
+    (bond) => bond === agentLeg,
+  );
+  await wait(1500);
+  return consultLegUuid!;
 }
 const secondTalks = (callUuid: string) =>
   until(
@@ -565,6 +602,216 @@ const cases: { name: string; detail: unknown }[] = [];
   const last = await ended(callUuid, [callUuid, rows[1]!.agentLeg!]);
   assert.equal(last[1]!.state, 'WRAPUP');
   cases.push({ name: 'customer-without-sound-is-kept', detail: last });
+}
+
+const changes = (windows: string[]) =>
+  windows.filter((tone) => tone !== '-').filter((tone, i, all) => tone !== all[i - 1]);
+const archived = (interactionId: string) =>
+  until(
+    'the recording is archived',
+    () => files(interactionId),
+    (found) => found.length === 1 && found[0]!.archivedAt,
+  );
+
+// 7. T5: the Agents talk, then the second takes the customer. Nobody records the customer waiting or the Agents
+{
+  const { callUuid, phone, heard, interactionId, agentLeg } = await call();
+  const asked = await consult(interactionId);
+  const secondLeg = await agentsTalk(asked, agentLeg);
+  assert.notEqual(await api(`uuid_getvar ${agentLeg} signal_bond`), callUuid);
+  await asked.act('COMPLETE');
+  const rows = await secondTalks(callUuid);
+  await asked.reach('COMPLETED');
+  assert.deepEqual([rows[0]!.reason, rows[1]!.agentLeg], ['TRANSFERRED', secondLeg]);
+  await bridgeConfirmed(rows[1]!.id);
+  await until(
+    'the first Agent is free',
+    () => exists(agentLeg),
+    (there) => !there,
+  );
+  await wait(2500);
+  assert.equal(await api(`uuid_getvar ${secondLeg} signal_bond`), callUuid);
+  assert.match(await api(`uuid_kill ${secondLeg} NORMAL_CLEARING`), /^\+OK/);
+  const last = await ended(callUuid, [callUuid, phone, secondLeg]);
+  assert.equal(last[1]!.state, 'WRAPUP');
+  const [one] = await archived(interactionId);
+  const [two] = await archived(rows[1]!.id);
+  const before = tones(local(one!.telephonyPath!), 1);
+  const after = tones(local(two!.telephonyPath!), 1);
+  const whole = tones(local(heard));
+  cases.push({
+    name: 'second-agent-is-asked-then-takes-the-customer',
+    detail: { before, after, whole },
+  });
+  writeFileSync(resolve(evidence, 'consult-tones.json'), JSON.stringify(cases.at(-1)));
+  assert.deepEqual(changes(before), ['first']);
+  assert.deepEqual(changes(after), ['second']);
+  assert.match(changes(whole).join(' '), /^first.*waiting.*second$/);
+  assert.equal((await files(interactionId)).length, 1);
+}
+
+// 8. T5: the first Agent goes back; the same file goes on without the part in between
+{
+  const { callUuid, phone, heard, interactionId, agentLeg } = await call();
+  const asked = await consult(interactionId);
+  const secondLeg = await agentsTalk(asked, agentLeg);
+  await asked.act('RETURN');
+  await asked.reach('RETURNED');
+  await until(
+    'the second Agent is free',
+    () => exists(secondLeg),
+    (there) => !there,
+  );
+  await wait(2500);
+  assert.equal(await api(`uuid_getvar ${agentLeg} signal_bond`), callUuid);
+  assert.notEqual(await api(`uuid_getvar ${callUuid} park_after_bridge`), 'true');
+  await api(`uuid_kill ${agentLeg} NORMAL_CLEARING`);
+  const last = await ended(callUuid, [callUuid, phone, agentLeg]);
+  assert.deepEqual([last.length, last[0]!.state], [1, 'WRAPUP']);
+  const [file] = await archived(interactionId);
+  const recorded = tones(local(file!.telephonyPath!), 1);
+  const whole = tones(local(heard));
+  cases.push({ name: 'first-agent-goes-back-to-the-customer', detail: { recorded, whole } });
+  writeFileSync(resolve(evidence, 'return-tones.json'), JSON.stringify(cases.at(-1)));
+  assert.deepEqual(changes(recorded), ['first']);
+  // more than what was recorded before the customer was held
+  assert.ok(recorded.filter((tone) => tone === 'first').length >= 16, 'it went on');
+  assert.match(changes(whole).join(' '), /^first.*waiting.*first$/);
+}
+
+// 9. T5: nobody answers, the customer sends no sound, and the Agent had paused the recording: it stays paused
+{
+  const { callUuid, phone, interactionId, agentLeg } = await call('quiet-phone');
+  const [file] = await files(interactionId);
+  await api(`uuid_record ${callUuid} pause ${file!.telephonyPath}`);
+  await owner.recording.update({
+    where: { id: file!.id },
+    data: { pauseIntervals: [{ startedAt: new Date().toISOString() }], captureState: 'PAUSED' },
+  });
+  const asked = await consult(interactionId, silent.agentId);
+  const { consultLegUuid } = await asked.reach('RINGING');
+  const { reason } = await asked.reach('RETURNED', 40000);
+  assert.equal(reason, 'NO_ANSWER');
+  await until(
+    'the silent Agent is free',
+    () => exists(consultLegUuid!),
+    (there) => !there,
+  );
+  await wait(2500);
+  assert.equal(await api(`uuid_getvar ${agentLeg} signal_bond`), callUuid);
+  await api(`uuid_kill ${phone} NORMAL_CLEARING`);
+  await ended(callUuid, [callUuid, agentLeg]);
+  const [closed] = await archived(interactionId);
+  const recorded = tones(local(closed!.telephonyPath!), 1);
+  assert.ok(recorded.filter((tone) => tone === 'first').length <= 14, 'the pause was kept');
+  assert.ok(!recorded.some((tone) => /waiting/.test(tone)));
+  cases.push({ name: 'nobody-answers-the-consult', detail: recorded });
+}
+
+// 10. T5: the first Agent hangs up while the two talk: the second has the customer at once
+{
+  const { callUuid, phone, interactionId, agentLeg } = await call();
+  const asked = await consult(interactionId);
+  const secondLeg = await agentsTalk(asked, agentLeg);
+  await api(`uuid_kill ${agentLeg} NORMAL_CLEARING`);
+  const rows = await secondTalks(callUuid);
+  await bridgeConfirmed(rows[1]!.id);
+  await wait(1500);
+  assert.equal(await api(`uuid_getvar ${secondLeg} signal_bond`), callUuid);
+  await api(`uuid_kill ${phone} NORMAL_CLEARING`);
+  const last = await ended(callUuid, [callUuid, secondLeg]);
+  assert.equal(last[1]!.reason, 'CALLER_HANGUP');
+  const [one] = await archived(interactionId);
+  assert.deepEqual(changes(tones(local(one!.telephonyPath!), 1)), ['first']);
+  assert.equal((await archived(rows[1]!.id)).length, 1);
+  cases.push({ name: 'first-agent-leaves-during-the-consult', detail: last });
+}
+
+// 11. T5: the first Agent hangs up while the second still rings: the customer waits in the queue again
+{
+  const { callUuid, phone, interactionId, agentLeg } = await call();
+  const asked = await consult(interactionId, silent.agentId);
+  const { consultLegUuid } = await asked.reach('RINGING');
+  await until('it rings', () => exists(consultLegUuid!), Boolean);
+  await api(`uuid_kill ${agentLeg} NORMAL_CLEARING`);
+  await asked.reach('AGENT_LEFT');
+  await until(
+    'the silent Agent is free',
+    () => exists(consultLegUuid!),
+    (there) => !there,
+  );
+  assert.equal(await exists(callUuid), true);
+  // the only Agent of that queue is ready again, and takes the same customer as new work
+  await available();
+  const rows = await secondTalks(callUuid);
+  await bridgeConfirmed(rows[1]!.id);
+  await wait(1500);
+  await api(`uuid_kill ${phone} NORMAL_CLEARING`);
+  await ended(callUuid, [callUuid, rows[1]!.agentLeg!]);
+  const [one] = await archived(interactionId);
+  const [two] = await archived(rows[1]!.id);
+  const recorded = [one, two].map((file) => changes(tones(local(file!.telephonyPath!), 1)));
+  assert.deepEqual(recorded, [['first'], ['first']]);
+  cases.push({ name: 'first-agent-leaves-while-it-rings', detail: rows });
+}
+
+// 12. T5: the customer hangs up while the two talk: both Agents are let go and there is no new work
+{
+  const { callUuid, phone, interactionId, agentLeg } = await call();
+  const asked = await consult(interactionId);
+  const secondLeg = await agentsTalk(asked, agentLeg);
+  await api(`uuid_kill ${phone} NORMAL_CLEARING`);
+  const last = await ended(callUuid, [callUuid, agentLeg, secondLeg]);
+  await asked.reach('CUSTOMER_LEFT');
+  assert.deepEqual([last.length, last[0]!.reason], [1, 'CALLER_HANGUP']);
+  assert.deepEqual(changes(tones(local((await archived(interactionId))[0]!.telephonyPath!), 1)), [
+    'first',
+  ]);
+  cases.push({ name: 'customer-leaves-during-the-consult', detail: last });
+}
+
+// 13. T5: the second Agent is gone when the customer is handed over: the first has the customer again
+{
+  const { callUuid, phone, interactionId, agentLeg } = await call();
+  const asked = await consult(interactionId);
+  const secondLeg = await agentsTalk(asked, agentLeg);
+  fault = (command) =>
+    command.includes(`uuid_bridge ${callUuid} ${secondLeg}`) ? 'before' : undefined;
+  await asked.act('COMPLETE');
+  await api(`uuid_kill ${secondLeg} NORMAL_CLEARING`);
+  const { reason } = await asked.reach('RETURNED');
+  fault = undefined;
+  assert.equal(reason, 'BRIDGE_FAILED');
+  await wait(1500);
+  assert.equal(await api(`uuid_getvar ${agentLeg} signal_bond`), callUuid);
+  await api(`uuid_kill ${phone} NORMAL_CLEARING`);
+  const last = await ended(callUuid, [callUuid, agentLeg]);
+  assert.deepEqual([last.length, last[0]!.state], [1, 'WRAPUP']);
+  cases.push({ name: 'second-agent-is-gone-at-the-handover', detail: last });
+}
+
+// 14. T5: the customer is handed over but the answers are lost: it happens once
+{
+  const { callUuid, phone, interactionId, agentLeg } = await call();
+  const asked = await consult(interactionId);
+  const secondLeg = await agentsTalk(asked, agentLeg);
+  let lost = 0;
+  fault = (command) =>
+    command.includes(`uuid_bridge ${callUuid}`) && lost < 2 && ++lost ? 'after' : undefined;
+  await asked.act('COMPLETE');
+  const rows = await secondTalks(callUuid);
+  fault = undefined;
+  assert.ok(lost >= 1);
+  await asked.reach('COMPLETED');
+  await bridgeConfirmed(rows[1]!.id);
+  await wait(1500);
+  await api(`uuid_kill ${secondLeg} NORMAL_CLEARING`);
+  const last = await ended(callUuid, [callUuid, phone, secondLeg]);
+  assert.equal(last.length, 2);
+  assert.deepEqual(changes(tones(local((await archived(rows[1]!.id))[0]!.telephonyPath!), 1)), [
+    'second',
+  ]);
+  cases.push({ name: 'lost-answer-hands-over-once', detail: last });
 }
 
 writeFileSync(resolve(evidence, 'result.json'), JSON.stringify(cases, null, 2));

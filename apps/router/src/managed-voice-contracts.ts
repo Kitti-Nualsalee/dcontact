@@ -26,8 +26,8 @@ export interface ManagedVoiceDirectCommand {
   /** the request a transfer command belongs to */
   transferId?: string;
   /**
-   * transfer.hold only: the Agent stays to talk to a second Agent, so the recording is paused, not closed, and the
-   * Agent's leg outlives the leg it talks to
+   * transfer.hold: the Agent stays to talk to a second Agent, so the recording is paused, not closed. leg.hangup: that
+   * Agent is off the call now, and their paused recording is to be closed
    */
   consult?: true;
   /** consult.create and consult.bridge: the leg of the first Agent; `blegUuid` is the leg of the second */

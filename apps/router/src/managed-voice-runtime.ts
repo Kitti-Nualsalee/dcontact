@@ -1603,6 +1603,7 @@ export class ManagedVoiceRuntime {
     // only the Agent's leg: the customer is on the same call
     await this.intent(transaction, tenantId, call, offer, 'leg.hangup', undefined, {
       transferId: transfer.id,
+      ...(transfer.kind === 'CONSULT' ? { consult: true as const } : {}),
     });
     return next.id;
   }

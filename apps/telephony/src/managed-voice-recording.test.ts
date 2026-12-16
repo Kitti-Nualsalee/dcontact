@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { FreeSwitchEvent } from './freeswitch-normalizer.js';
 import {
-  closeSegmentRecording,
   ManagedRecordingTrigger,
   routeManagedOfferLegWithRecording,
+  SegmentRecordings,
 } from './managed-voice-recording.js';
 import { RecordingTaskQueue } from './telephony-event-publisher.js';
 
@@ -160,35 +160,35 @@ function closing(
   const steps: string[] = [];
   const recordingTasks = new RecordingTaskQueue();
   const close = (budgetMs?: number) =>
-    closeSegmentRecording(
-      { tenantId, callUuid: caller, telephonyNodeId: 'node-1' },
-      {
-        esl: {
-          request: async (command) => {
-            steps.push(command);
-            if (command.includes('uuid_buglist')) return options.open ? 'session_record' : '';
-            // FreeSWITCH refuses when nothing is recorded, which is no failure
-            return '-ERR Cannot stop record session!';
-          },
+    new SegmentRecordings({
+      // closing the recording of the work that has the call needs no other row
+      database: undefined as never,
+      esl: {
+        request: async (command) => {
+          steps.push(command);
+          if (command.includes('uuid_buglist')) return options.open ? 'session_record' : '';
+          // FreeSWITCH refuses when nothing is recorded, which is no failure
+          return '-ERR Cannot stop record session!';
         },
-        recordings: {
-          endForHungupCall: async (event) => {
-            await options.ended?.();
-            steps.push(`end ${event.payload.callUuid}`);
-            return { id: 'recording-1', storageKey: 'key', telephonyPath: '/recordings/1.wav' };
-          },
-          archiveEndedRecording: async (_, recording) => {
-            await options.archived?.();
-            steps.push(`archive ${recording.id}`);
-          },
-        },
-        recordingTasks,
-        eventId: () => 'event-1',
-        now: () => '2026-12-16T03:00:00.000Z',
-        log: () => {},
-        ...(budgetMs ? { budgetMs } : {}),
       },
-    );
+      recordings: {
+        beginForAnsweredCall: async () => undefined,
+        endForHungupCall: async (event) => {
+          await options.ended?.();
+          steps.push(`end ${event.payload.callUuid}`);
+          return { id: 'recording-1', storageKey: 'key', telephonyPath: '/recordings/1.wav' };
+        },
+        archiveEndedRecording: async (_, recording) => {
+          await options.archived?.();
+          steps.push(`archive ${recording.id}`);
+        },
+      },
+      recordingTasks,
+      eventId: () => 'event-1',
+      now: () => '2026-12-16T03:00:00.000Z',
+      log: () => {},
+      ...(budgetMs ? { budgetMs } : {}),
+    }).close({ tenantId, callUuid: caller, telephonyNodeId: 'node-1' });
   return { steps, recordingTasks, close };
 }
 

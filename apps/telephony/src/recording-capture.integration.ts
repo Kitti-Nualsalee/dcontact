@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { PrismaClient } from '@d-contact/db';
+import { SegmentRecordings } from './managed-voice-recording.js';
 import { RecordingCapture } from './recording-capture.js';
+import { RecordingTaskQueue } from './telephony-event-publisher.js';
 
 const owner = new PrismaClient();
 const application = new PrismaClient({
@@ -14,6 +16,7 @@ const application = new PrismaClient({
     },
   },
 });
+after(() => Promise.all([owner.$disconnect(), application.$disconnect()]));
 
 test('AM2.4 the capture state follows only what FreeSWITCH accepted', async (t) => {
   const tenantId = randomUUID();
@@ -49,7 +52,6 @@ test('AM2.4 the capture state follows only what FreeSWITCH accepted', async (t) 
     await owner.recording.deleteMany({ where: { tenantId } });
     await owner.interaction.deleteMany({ where: { tenantId } });
     await owner.tenant.delete({ where: { id: tenantId } });
-    await Promise.all([owner.$disconnect(), application.$disconnect()]);
   });
   const commands: string[] = [];
   let accepts = false;
@@ -116,6 +118,114 @@ test('AM2.4 the capture state follows only what FreeSWITCH accepted', async (t) 
       ['PAUSE_CONFIRMED', { captureRequest: 1 }],
       ['RESUME_CONFIRMED', { captureRequest: 2 }],
       ['RESUME_CONFIRMED', { captureRequest: 4 }],
+    ],
+  );
+});
+
+test('#1267 during a consult nothing the Agent asks for reaches the file; it is done when the customer is back', async (t) => {
+  const [tenantId, callUuid] = [randomUUID(), randomUUID()];
+  const call = { tenantId, callUuid, telephonyNodeId: 'fs-consult' };
+  await owner.tenant.create({
+    data: { id: tenantId, name: 'Consult', slug: tenantId, sipDomain: `${tenantId}.test` },
+  });
+  const interaction = await owner.interaction.create({
+    data: {
+      tenantId,
+      channel: 'VOICE',
+      direction: 'INBOUND',
+      state: 'ACTIVE',
+      externalId: callUuid,
+      metadata: { vendor: 'freeswitch', telephonyNodeId: call.telephonyNodeId },
+    },
+  });
+  const recording = await owner.recording.create({
+    data: {
+      tenantId,
+      interactionId: interaction.id,
+      storageKey: 'b.wav',
+      telephonyPath: '/b.wav',
+      startedAt: new Date(),
+    },
+  });
+  t.after(async () => {
+    await owner.$transaction(async (transaction) => {
+      await transaction.$executeRaw`SET LOCAL session_replication_role = replica`;
+      await transaction.voiceTransfer.deleteMany({ where: { tenantId } });
+      await transaction.recordingAuditEvent.deleteMany({ where: { tenantId } });
+      await transaction.recording.deleteMany({ where: { tenantId } });
+      await transaction.interaction.deleteMany({ where: { tenantId } });
+      await transaction.tenant.deleteMany({ where: { id: tenantId } });
+    });
+  });
+  const sent: string[] = [];
+  const request = async (value: string) => {
+    sent.push(value);
+    return '+OK Success';
+  };
+  const recordings = new SegmentRecordings({
+    database: application,
+    esl: { request },
+    recordings: {} as never,
+    recordingTasks: new RecordingTaskQueue(),
+    eventId: randomUUID,
+    now: () => new Date().toISOString(),
+    log: (message, error) => assert.fail(`${message} ${String(error)}`),
+  });
+  await recordings.resume(call);
+  assert.equal(sent.length, 0, 'a call without a consult is left alone');
+
+  const transferId = randomUUID();
+  const transfer = (data: object) =>
+    owner.$transaction(async (transaction) => {
+      await transaction.$executeRaw`SET LOCAL session_replication_role = replica`;
+      await transaction.voiceTransfer.upsert({
+        where: { tenantId_id: { tenantId, id: transferId } },
+        create: {
+          tenantId,
+          id: transferId,
+          fromInteractionId: interaction.id,
+          kind: 'CONSULT',
+          requestedByAgentId: randomUUID(),
+          targetAgentId: randomUUID(),
+        },
+        update: data,
+      });
+    });
+  await transfer({});
+  await recordings.pause(call);
+  const ask = (pauseIntervals: object[]) =>
+    owner.recording.update({
+      where: { id: recording.id },
+      data: { pauseIntervals, captureState: 'PENDING', captureRequest: { increment: 1 } },
+    });
+  const capture = new RecordingCapture(application, {
+    command: async (value) => void sent.push(value),
+  });
+  await ask([{ startedAt: 'a' }]);
+  await capture.apply(tenantId, recording.id, call);
+  await ask([{ startedAt: 'a', endedAt: 'b' }]);
+  await capture.apply(tenantId, recording.id, call);
+  assert.deepEqual(sent.splice(0), [`api uuid_record ${callUuid} pause /b.wav`]);
+  await recordings.resume(call);
+  assert.deepEqual(sent.splice(0), [`api uuid_record ${callUuid} resume /b.wav`]);
+  const row = () => owner.recording.findUniqueOrThrow({ where: { id: recording.id } });
+  assert.equal((await row()).captureState, 'RECORDING');
+  // a pause the Agent asked for outlives the consult
+  await ask([{ startedAt: 'c' }]);
+  await recordings.resume(call);
+  assert.equal(sent.length, 0);
+  assert.equal((await row()).captureState, 'PAUSED');
+  const audit = await owner.recordingAuditEvent.findMany({
+    where: { tenantId },
+    orderBy: { createdAt: 'asc' },
+  });
+  assert.deepEqual(
+    audit.map(({ action, details }) => [action, details]),
+    [
+      ['PAUSE_CONFIRMED', { by: 'CONSULT' }],
+      ['RESUME_CONFIRMED', { by: 'CONSULT' }],
+      ['RESUME_CONFIRMED', { captureRequest: 2 }],
+      ['PAUSE_CONFIRMED', { captureRequest: 3 }],
     ],
   );
 });
