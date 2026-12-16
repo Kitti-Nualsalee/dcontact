@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { en, th } from './catalog';
 
@@ -39,6 +39,14 @@ async function open(
     transferable: true,
     ...values,
   };
+  const asked: Record<string, unknown>[] = [];
+  /** what the server does with the next request; the default takes it */
+  const server: {
+    answer?: { status: number; json: unknown } | 'lost';
+    targets?: unknown;
+    snapshot?: 'fail';
+    hold?: Promise<void>;
+  } = {};
   await page.route('**/api/v1/me/navigation', (route) =>
     route.fulfill({
       json: {
@@ -72,30 +80,30 @@ async function open(
     }),
   );
   await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
-    route.fulfill({
-      json: {
-        capabilities: options.on === false ? {} : { callTransferV1: 1 },
-        agent: {
-          id: 'agent-1000',
-          displayName: 'Somchai Jaidee',
-          extension: '1000',
-          state: interaction.state === 'WRAPUP' ? 'ACW' : 'BUSY',
-        },
-        interaction,
-      },
-    }),
+    server.snapshot === 'fail'
+      ? route.fulfill({ status: 500, json: {} })
+      : route.fulfill({
+          json: {
+            capabilities: options.on === false ? {} : { callTransferV1: 1 },
+            agent: {
+              id: 'agent-1000',
+              displayName: 'Somchai Jaidee',
+              extension: '1000',
+              state: interaction.state === 'WRAPUP' ? 'ACW' : 'BUSY',
+            },
+            interaction,
+          },
+        }),
   );
-  const asked: Record<string, unknown>[] = [];
-  /** what the server does with the next request; the default takes it */
-  const server: { answer?: { status: number; json: unknown } | 'lost'; targets?: unknown } = {};
   await page.route('**/api/v1/workspace/agent/interactions/*/transfer-targets', (route) =>
     server.targets === 'fail'
       ? route.fulfill({ status: 500, json: {} })
       : route.fulfill({ json: { queues: server.targets ?? QUEUES } }),
   );
-  await page.route('**/api/v1/workspace/agent/interactions/*/transfers', (route) => {
+  await page.route('**/api/v1/workspace/agent/interactions/*/transfers', async (route) => {
     const body = route.request().postDataJSON() as Record<string, unknown>;
     asked.push(body);
+    await server.hold;
     if (server.answer === 'lost') return route.abort();
     if (server.answer) return route.fulfill(server.answer);
     interaction.transfer = {
@@ -109,6 +117,19 @@ async function open(
   await page.goto('/?tenant=demo');
   await expect(page.getByText('Somchai Jaidee')).toBeVisible();
   return { interaction, asked, server };
+}
+
+/** the frame cuts off what does not fit, so being in the viewport is not enough */
+async function inFrame(page: Page, target: Locator) {
+  const [frame, box, tabs] = await Promise.all([
+    page.locator('.aw-v3').boundingBox(),
+    target.boundingBox(),
+    page.locator('.aw-v3-main-tabs').boundingBox(),
+  ]);
+  expect(box!.y).toBeGreaterThanOrEqual(frame!.y);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(frame!.y + frame!.height);
+  expect(box!.width).toBeLessThanOrEqual(frame!.width);
+  return frame!.y + frame!.height - tabs!.y;
 }
 
 const button = (page: Page) => page.getByRole('button', { name: text('action'), exact: true });
@@ -168,14 +189,18 @@ test('the Agent picks a queue by keyboard, leaves a note and ends with their own
   expect(asked).toEqual([
     { transferId: expect.any(String), targetQueueId: QUEUES[0]!.id, note: 'Charged twice' },
   ]);
+  // the bar itself says that the customer is not listening any more
+  await expect(page.locator('.aw-v3-phonebar')).toContainText(text('barMoving'));
   await check(page, 'transfer-th-moving');
 
   Object.assign(interaction, {
     state: 'WRAPUP',
+    recording: undefined,
     endedAt: new Date().toISOString(),
     transfer: { ...(interaction.transfer as object), status: 'COMPLETED' },
   });
-  await expect(page.getByText(text('done', { queue: 'Billing' }))).toBeVisible();
+  const done = page.getByRole('status').filter({ hasText: text('done', { queue: 'Billing' }) });
+  await expect(done).toBeFocused();
   await expect(page.getByText(text('doneHint'))).toBeVisible();
   await check(page, 'transfer-th-done');
 });
@@ -220,6 +245,7 @@ test('a failed transfer leaves the call with the Agent and keeps the note', asyn
   await expect(
     page.getByRole('alert').filter({ hasText: text('failed', { queue }) }),
   ).toBeVisible();
+  await expect(button(page)).toBeFocused();
   await check(page, 'transfer-th-failed');
   await button(page).click();
   await expect(page.getByText(text('failed', { queue }))).toHaveCount(0);
@@ -278,6 +304,85 @@ test('the list can be loaded again, searched, and is long or empty without break
   await expect(panel(page).getByText(text('noMatch'))).toBeVisible();
 });
 
+test('the page says the call is on its way as soon as the server took it', async ({ page }) => {
+  const { server } = await open(page);
+  let release!: () => void;
+  server.hold = new Promise((done) => (release = done));
+  await button(page).click();
+  await panel(page)
+    .getByRole('radio', { name: /Billing/ })
+    .click();
+  await send(page, 'Billing').click();
+  // the answer is shown in the panel, so it does not close before it
+  await expect(panel(page).getByRole('button', { name: text('sending') })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toBeVisible();
+  server.snapshot = 'fail';
+  release();
+  const moving = page.getByText(text('moving', { queue: 'Billing' }));
+  await expect(moving).toBeVisible();
+  await page.waitForTimeout(2_500);
+  await expect(moving).toBeVisible();
+  await expect(button(page)).toHaveCount(0);
+});
+
+test('a queue that closes while the Agent writes says so and keeps its row', async ({ page }) => {
+  await page.clock.install();
+  const { server } = await open(page);
+  await button(page).click();
+  await panel(page)
+    .getByRole('radio', { name: /Billing/ })
+    .click();
+  server.targets = QUEUES.map((queue) =>
+    queue.name === 'Billing' ? { ...queue, state: 'CLOSED' } : queue,
+  );
+  await page.clock.runFor(10_500);
+  await expect(panel(page).getByRole('alert')).toHaveText(text('gone', { queue: 'Billing' }));
+  await expect(panel(page).getByRole('radio').first()).toBeDisabled();
+});
+
+test('a call that ended before the hold says that nothing was transferred', async ({ page }) => {
+  await open(page, {
+    state: 'WRAPUP',
+    recording: undefined,
+    endedAt: new Date().toISOString(),
+    transfer: { id: 't', status: 'AGENT_LEFT', reason: null, queueName: 'Billing' },
+  });
+  await expect(page.getByText(text('agentLeft', { queue: 'Billing' }))).toBeVisible();
+});
+
+for (const [width, height] of [
+  [1280, 720],
+  [1440, 900],
+] as const)
+  test(`the send button stays in view with everything else on the page at ${width}x${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const { server } = await open(page, {
+      recording: { paused: true, confirmed: true },
+      transferredFrom: {
+        agentName: 'Nida Srisuk',
+        queueName: 'Customer Service',
+        note: 'A long note. '.repeat(40),
+      },
+      flowData: [{ key: 'memberNo', label: 'Member number', value: '5678' }],
+    });
+    const name = 'Special assistance for long-standing customers with several contracts at once';
+    server.targets = [
+      { ...QUEUES[0]!, name },
+      ...Array.from({ length: 30 }, (_, index) => ({
+        id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+        name: `Queue ${index}`,
+        state: 'FREE',
+      })),
+    ];
+    await button(page).click();
+    await panel(page).getByRole('radio').first().click();
+    await inFrame(page, send(page, name));
+    await check(page, `transfer-th-worst-${width}`);
+  });
+
 test.describe('English on a laptop', () => {
   test.use({ locale: 'en-US', viewport: { width: 1280, height: 720 } });
   test('the panel fits', async ({ page }) => {
@@ -286,8 +391,9 @@ test.describe('English on a laptop', () => {
     const region = page.getByRole('region', { name: en('workspace:transfer.title') });
     await region.getByRole('radio', { name: /Technical/ }).click();
     const submit = region.getByRole('button', { name: /Technical Support/ });
-    await submit.scrollIntoViewIfNeeded();
-    await expect(submit).toBeInViewport();
+    await inFrame(page, submit);
+    // and some of what is known about the customer too
+    expect(await inFrame(page, submit)).toBeGreaterThan(90);
     await check(page, 'transfer-en-1280');
   });
 });

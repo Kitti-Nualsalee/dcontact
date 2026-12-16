@@ -2876,6 +2876,9 @@ function AgentWorkspace({
     api: snapshot?.capabilities?.callTransferV1 === 1 ? api?.transfers : undefined,
     reread: () => void refreshSnapshot(),
   });
+  // the customer no longer hears the Agent while the call is on its way
+  const callState =
+    current && (callTransfer.moving ? t('transfer.barMoving') : t(`layout.state.${current.state}`));
   // nothing to pause while the call is taken off this Agent
   const recordingBar =
     recordingControl && !callTransfer.moving ? <RecordingBar {...recordingControl} /> : null;
@@ -3098,9 +3101,7 @@ function AgentWorkspace({
                         {callDuration ? <span className="aw-work-time">{callDuration}</span> : null}
                       </span>
                       <span className="aw-work-meta">
-                        {current.callback
-                          ? t(`layout.callbackState.${current.state}`)
-                          : t(`layout.state.${current.state}`)}{' '}
+                        {current.callback ? t(`layout.callbackState.${current.state}`) : callState}{' '}
                         · {queueName}
                       </span>
                       <span className="aw-channel">
@@ -3233,7 +3234,7 @@ function AgentWorkspace({
         </div>
         <div>
           <dt>{t('layout.main.state')}</dt>
-          <dd>{t(`layout.state.${current.state}`)}</dd>
+          <dd>{callState}</dd>
         </div>
         <div>
           <dt>{t('layout.main.channel')}</dt>
@@ -3377,12 +3378,15 @@ function AgentWorkspace({
         ) : null}
       </div>
       {current ? (
-        <div className="aw-v3-phonebar" data-state={current.state.toLowerCase()}>
+        <div
+          className="aw-v3-phonebar"
+          data-state={callTransfer.moving ? 'moving' : current.state.toLowerCase()}
+        >
           <span className="aw-v3-phonebar-icon">
             <PaneIcon name="phone" size={20} />
           </span>
           <span className="aw-call-row">
-            <strong>{t(`layout.state.${current.state}`)}</strong>
+            <strong>{callState}</strong>
             <span className="aw-channel">{t('layout.channelVoice')}</span>
           </span>
           <span className="aw-call-meta">
@@ -3811,9 +3815,7 @@ function AgentWorkspace({
     chatCallSlot && showCallInChat
       ? createPortal(
           <section className="internal-chat-call-bar" aria-label={t('internalChat.call')}>
-            <strong>
-              {current ? t(`layout.state.${current.state}`) : td(`phase.${dphoneState.phase}`)}
-            </strong>
+            <strong>{callState ?? td(`phase.${dphoneState.phase}`)}</strong>
             {callDuration && (
               <span role="timer">{t('layout.duration', { duration: callDuration })}</span>
             )}

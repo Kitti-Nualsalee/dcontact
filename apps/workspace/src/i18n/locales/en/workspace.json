@@ -1214,7 +1214,7 @@
       "FREE": "Agents free",
       "BUSY": "No one free, the customer will wait",
       "CLOSED": "Outside its hours",
-      "UNSTAFFED": "No one at work",
+      "UNSTAFFED": "No Agents signed in",
       "OFF": "Not taking calls yet"
     },
     "note": "Note for whoever answers (optional)",
@@ -1226,21 +1226,27 @@
     "sendHint": "The call leaves you at once. The customer waits in this queue.",
     "error": {
       "notReady": "Not transferred. This queue no longer takes calls. Choose another one. The customer is still with you.",
-      "notActive": "The call cannot be transferred now. Check its state and try again.",
+      "notActive": "Nothing was transferred. The call may have ended or is already being transferred. Check its state.",
       "unknown": "We do not know if the request arrived. You can transfer again; the call is not sent twice."
     },
     "notSupported": "Outbound calls cannot be transferred",
     "moving": "Transferring to {{queue}}",
-    "movingHint": "The customer hears the waiting sound. This page changes when the transfer is done.",
+    "movingHint": "The customer hears the waiting sound and cannot hear you. Do not hang up yet. This page changes when the transfer is done.",
     "failed": "Could not transfer to {{queue}}. The customer is back with you.",
-    "notReady": "{{queue}} takes no calls now. The customer is still with you.",
+    "notReady": "{{queue}} is not taking calls right now. The customer is still with you.",
     "dismiss": "OK",
     "done": "Transferred to {{queue}}",
     "doneHint": "Record the outcome of your part of the call",
     "customerLeft": "The customer hung up before the transfer to {{queue}} was done",
     "fromTitle": "Transfer details",
     "from": "Transferred from {{agent}}",
+    "fromNote": "Note from the Agent who transferred the call",
     "fromQueue": "Queue: {{queue}}",
-    "unknownAgent": "another Agent"
+    "unknownAgent": "another Agent",
+    "barMoving": "Transferring",
+    "movingUnrecorded": "This part is not recorded.",
+    "sending": "Sending the request",
+    "gone": "{{queue}} no longer takes calls. Choose another queue.",
+    "agentLeft": "Not transferred to {{queue}}. The call ended first."
   }
 }

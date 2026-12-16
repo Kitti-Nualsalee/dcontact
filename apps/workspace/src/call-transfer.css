@@ -8,16 +8,57 @@
 
 .aw-transfer {
   display: flex;
-  flex: none;
+  /* gives way before the customer's details under it; the send button stays in view, the middle scrolls */
+  flex: 0 100 auto;
   flex-direction: column;
-  gap: var(--dc-space-4);
-  max-block-size: 70%;
+  gap: var(--dc-space-3);
+  min-block-size: 14rem;
   margin: var(--dc-space-3) var(--dc-space-6);
-  padding: var(--dc-space-4) var(--dc-space-5);
-  overflow-y: auto;
+  padding: var(--dc-space-3) var(--dc-space-5);
+  overflow: hidden;
   border: 1px solid var(--dc-border-default);
   border-radius: var(--dc-radius-lg);
   background: var(--dc-surface-raised);
+}
+
+.aw-transfer + .aw-chat-flow {
+  flex: none;
+}
+
+/* what is under the panel keeps a few lines */
+.aw-transfer ~ .aw-v3-main-tabs {
+  flex: 1 1 7rem;
+}
+
+.aw-transfer-body {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--dc-space-3);
+  min-block-size: 0;
+  /* room for the focus ring of the fields */
+  margin-inline: calc(-1 * var(--dc-space-2));
+  padding: var(--dc-space-2);
+  overflow-y: auto;
+}
+
+.aw-transfer-body > * {
+  flex: none;
+}
+
+.aw-transfer textarea {
+  block-size: 3.5rem;
+  min-block-size: 3.5rem;
+}
+
+.aw-transfer footer button {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.aw-transfer footer {
+  flex: none;
 }
 
 .aw-transfer header,
@@ -43,7 +84,7 @@
 
 .aw-transfer-list {
   flex: none;
-  max-block-size: 14rem;
+  max-block-size: calc(var(--dc-row-table) * 4);
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -107,7 +148,7 @@
   display: flex;
   align-items: center;
   gap: var(--dc-space-4);
-  min-block-size: calc(var(--dc-row-table) * 3);
+  min-block-size: calc(var(--dc-row-table) * 4);
   color: var(--dc-text-secondary);
   font-size: var(--dc-text-sm);
 }
@@ -138,7 +179,8 @@
   font-size: var(--dc-text-sm);
 }
 
-.aw-transfer-notice:focus-visible {
+.aw-transfer-notice:focus-visible,
+.aw-transfer-notice p:focus-visible {
   outline: none;
   box-shadow: var(--dc-focus-ring-inset);
 }
@@ -150,6 +192,10 @@
   overflow-y: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.aw-transfer-notice:has(~ .aw-transfer) p {
+  max-block-size: 2.75rem;
 }
 
 .aw-transfer-notice[data-tone='wait'] {
