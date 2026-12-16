@@ -16,6 +16,8 @@
 
 `offer.create` ใช้ stable B-leg UUID และ `&park()`; runtime ต้องชนะ answer CAS ก่อน `call.bridge`
 `originate_timeout` ใช้เวลาที่เหลือก่อน offer expiry ปัดขึ้นเป็นวินาทีและไม่เกิน 20 วินาที
+ขา Agent แสดงเบอร์ผู้โทรจาก `caller` ที่ Router แนบตอนส่งคำสั่ง (ไม่เก็บใน `voice_managed_commands`);
+เบอร์ไม่แสดงหรือรูปแบบไม่ถูกเป็น `anonymous` และ `caller` ไม่อยู่ใน fingerprint เพื่อให้คำสั่งข้ามรุ่นยังตรงกัน
 `offer.cancel` ฆ่าเฉพาะ B-leg ส่วน `call.hangup` ตรวจและฆ่าทั้ง caller/B-leg
 runtime เป็นผู้ serialize dispatch ต่อสายและต้องรอ cleanup ของ offer เก่ายืนยันก่อนเสนอคนใหม่
 

@@ -18,7 +18,11 @@ import {
   withTenantDatabaseTransaction,
   type PrismaClient,
 } from '@d-contact/db';
-import { AGENT_RINGBACK, type ManagedVoiceEslTransport } from './managed-voice-adapter.js';
+import {
+  AGENT_RINGBACK,
+  shownCallerNumber,
+  type ManagedVoiceEslTransport,
+} from './managed-voice-adapter.js';
 import { phoneDeviceTargets } from './phone-devices.js';
 
 export const PHONE_INBOUND_VARIABLE = 'variable_dcontact_phone_inbound' as const;
@@ -131,9 +135,8 @@ export function phoneInboundOriginateCommand(input: {
   /** what the user's device shows */
   callerNumber: string | undefined;
 }): string {
-  const shown = input.callerNumber && /^\+?[0-9]{3,16}$/.test(input.callerNumber);
   const variables = {
-    origination_caller_id_number: shown ? input.callerNumber! : 'anonymous',
+    origination_caller_id_number: shownCallerNumber(input.callerNumber),
     origination_caller_id_name: 'Phone',
     dcontact_tenant_id: input.tenantId,
     dcontact_node_id: input.nodeId,
