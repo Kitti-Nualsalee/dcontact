@@ -21,7 +21,7 @@ export interface HistoryItem extends TransferMarks {
   recordedAtSource: RecordedAtSource;
   legacy: boolean;
 }
-export interface HistoryDetail {
+export interface HistoryDetail extends TransferMarks {
   interactionId: string;
   disposition: string | null;
   /** AM3 the tenant disposition recorded with the result (name as saved); absent on older servers */

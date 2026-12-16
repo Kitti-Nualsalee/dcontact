@@ -71,6 +71,8 @@ export async function readTransferMarks(
 /**
  * How often customers got in touch, for rows with an `interaction_id`: the pieces of one transferred call count once.
  * A contact or a billable unit is always counted with this, never with the number of interactions.
+ * Nothing reopens work yet; once it does, work with `reopened_from_interaction_id` has to count with its origin here
+ * (ADR-023).
  */
 export function contactCountSql(tenantId: string, rows: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`

@@ -12,12 +12,14 @@ export interface SupervisorSnapshot {
   /** T7 (#1267) customers a transfer keeps waiting, the longest first; absent on older servers */
   held?: {
     id: string;
-    stage: 'CONSULT' | 'QUEUE';
+    stage: 'RINGING' | 'TALKING' | 'RETURNING' | 'QUEUE' | 'REQUEUED';
     agentName: string | null;
     colleagueName: string | null;
     queueName: string | null;
     heldSeconds: number;
   }[];
+  /** how many there are; `held` has the first 50 */
+  heldTotal?: number;
   audit: unknown[];
 }
 

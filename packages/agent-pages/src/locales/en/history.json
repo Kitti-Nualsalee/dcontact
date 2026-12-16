@@ -125,9 +125,8 @@
   "listChannels": "Work items",
   "emptyChannels": "No completed work yet",
   "transfer": {
-    "column": "Transfer",
-    "unknownAgent": "another Agent",
-    "unknownQueue": "another queue",
+    "unknownAgent": "an Agent",
+    "unknownQueue": "(name not available)",
     "from": {
       "AGENT": "Transferred from {{agent}} (queue {{queue}})",
       "REQUEUED": "Taken over after {{agent}} was cut off"
@@ -135,7 +134,7 @@
     "to": {
       "QUEUE": "Transferred to queue {{queue}}",
       "CONSULT": "Transferred to {{agent}}",
-      "REQUEUED": "Cut off, the customer went back to queue {{queue}}"
+      "REQUEUED": "The Agent was cut off; the customer went back to queue {{queue}}"
     }
   }
 }

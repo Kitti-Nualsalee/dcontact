@@ -454,10 +454,7 @@ test('#1267 a transferred call says where the customer came from and went, and c
   await harness(page, 'admin', { transferred: true });
   await page.goto('/?view=team-history');
   const transfer = (key: string, values: Record<string, string>) =>
-    th(`history:transfer.${key}` as 'history:transfer.column', values);
-  await expect(
-    page.getByRole('columnheader', { name: th('history:transfer.column') }),
-  ).toBeVisible();
+    th(`history:transfer.${key}` as 'history:transfer.to.CONSULT', values);
   const second = page.getByRole('row').nth(2);
   await expect(second).toContainText(
     transfer('from.AGENT', { agent: 'Somchai', queue: 'Support' }),
@@ -476,14 +473,5 @@ test('#1267 a transferred call says where the customer came from and went, and c
     .click();
   await expect(page.getByRole('article')).toContainText(
     transfer('to.CONSULT', { agent: 'Somsak' }),
-  );
-});
-
-test('#1267 without a transferred call the page has no transfer column', async ({ page }) => {
-  await harness(page, 'admin');
-  await page.goto('/?view=team-history');
-  await expect(page.getByRole('row').nth(1)).toBeVisible();
-  await expect(page.getByRole('columnheader', { name: th('history:transfer.column') })).toHaveCount(
-    0,
   );
 });

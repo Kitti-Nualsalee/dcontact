@@ -280,26 +280,23 @@ export async function readTeamHistorySummary(
         completed: number;
         talk_measured: number;
         talk_seconds: number | null;
+        contacts: number;
       }[]
     >(Prisma.sql`
-      WITH work AS (${completedScopeWorkSql(actor.tenantId, { teamId })})
-      SELECT work.agent_id, agent.display_name AS agent_name, work.disposition,
+      WITH work AS (${completedScopeWorkSql(actor.tenantId, { teamId })}),
+      shown AS MATERIALIZED (SELECT work.* FROM work ${whereSql(workFilterSql(window))}),
+      -- one transferred call is several pieces of work, of one Agent or of more
+      contact AS (${contactCountSql(actor.tenantId, Prisma.sql`SELECT interaction_id FROM shown`)})
+      SELECT shown.agent_id, agent.display_name AS agent_name, shown.disposition,
+        (SELECT contacts FROM contact) AS contacts,
         count(*)::int AS completed,
         count(*) FILTER (WHERE answered_at IS NOT NULL AND ended_at >= answered_at)::int AS talk_measured,
         sum(EXTRACT(EPOCH FROM (ended_at - answered_at)))
           FILTER (WHERE answered_at IS NOT NULL AND ended_at >= answered_at)::float8 AS talk_seconds
-      FROM work
-      LEFT JOIN users agent ON agent.tenant_id = ${actor.tenantId}::uuid AND agent.id = work.agent_id
-      ${whereSql(workFilterSql(window))}
-      GROUP BY work.agent_id, agent.display_name, work.disposition
+      FROM shown
+      LEFT JOIN users agent ON agent.tenant_id = ${actor.tenantId}::uuid AND agent.id = shown.agent_id
+      GROUP BY shown.agent_id, agent.display_name, shown.disposition
     `);
-    // one transferred call is several pieces of work, of one Agent or of more
-    const [contact] = await tx.$queryRaw<{ contacts: number }[]>(Prisma.sql`
-      WITH work AS (${completedScopeWorkSql(actor.tenantId, { teamId })})
-      ${contactCountSql(
-        actor.tenantId,
-        Prisma.sql`SELECT interaction_id FROM work ${whereSql(workFilterSql(window))}`,
-      )}`);
     const total = (selected: typeof rows) => ({
       completed: selected.reduce((sum, row) => sum + row.completed, 0),
       measured: selected.reduce((sum, row) => sum + row.talk_measured, 0),
@@ -327,7 +324,7 @@ export async function readTeamHistorySummary(
         timeZone,
       },
       completed: all.completed,
-      contacts: contact!.contacts,
+      contacts: rows[0]?.contacts ?? 0,
       talk: talk(all),
       byDisposition: [...dispositions]
         .map(([disposition, count]) => ({ disposition, count }))

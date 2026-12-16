@@ -406,7 +406,9 @@ export class SupervisorLiveController {
       queues,
       interactions,
       // without transfer in the deployment the page has nothing to say about it
-      ...(held.length || resolveCallTransfer(process.env) ? { held } : {}),
+      ...(held.total || resolveCallTransfer(process.env)
+        ? { held: held.rows, heldTotal: held.total }
+        : {}),
       audit: [
         ...agentAudits.map((audit) => ({
           action: 'AGENT_STATE_FORCED',
@@ -438,30 +440,35 @@ export class SupervisorLiveController {
   ) {
     const team =
       scope.kind === 'TEAM'
-        ? Prisma.sql`AND (sender.team_id = ${scope.teamId}::uuid OR receiver.team_id = ${scope.teamId}::uuid
+        ? Prisma.sql`AND (sender.team_id = ${scope.teamId}::uuid
+            OR (t.ended_at IS NULL AND receiver.team_id = ${scope.teamId}::uuid)
             OR waiting.team_id = ${scope.teamId}::uuid)`
         : Prisma.empty;
     const rows = await transaction.$queryRaw<
       {
         id: string;
-        stage: 'CONSULT' | 'QUEUE';
+        stage: 'RINGING' | 'TALKING' | 'RETURNING' | 'QUEUE' | 'REQUEUED';
         agentName: string | null;
         colleagueName: string | null;
         queueName: string | null;
         heldSeconds: number;
+        total: number;
       }[]
     >(Prisma.sql`
-      SELECT t.id, CASE WHEN t.ended_at IS NULL THEN 'CONSULT' ELSE 'QUEUE' END AS stage,
+      SELECT t.id, count(*) OVER ()::int AS total,
+        CASE t.status WHEN 'COMPLETED' THEN 'QUEUE' WHEN 'AGENT_LEFT' THEN 'REQUEUED'
+          WHEN 'COMPLETING' THEN 'TALKING' ELSE t.status END AS stage,
         sender.display_name AS "agentName", receiver.display_name AS "colleagueName", waiting.name AS "queueName",
         GREATEST(0, floor(EXTRACT(EPOCH FROM (clock_timestamp() - t.customer_held_at))))::int AS "heldSeconds"
       FROM (
-        -- by the open requests and by the work that waits, never by the whole history
+        -- by the open requests and by the calls that are still up, never by the whole history
         SELECT * FROM voice_transfers WHERE tenant_id = ${tenantId}::uuid AND ended_at IS NULL
         UNION ALL
-        SELECT done.* FROM interactions i JOIN voice_transfers done
-          ON done.tenant_id = i.tenant_id AND done.new_interaction_id = i.id
-        WHERE i.tenant_id = ${tenantId}::uuid AND i.state IN ('QUEUED', 'ASSIGNED')
-          AND i.transferred_from_interaction_id IS NOT NULL
+        SELECT done.* FROM voice_managed_calls live
+        JOIN interactions i ON i.tenant_id = live.tenant_id AND i.id = live.interaction_id
+          AND i.state IN ('QUEUED', 'ASSIGNED')
+        JOIN voice_transfers done ON done.tenant_id = i.tenant_id AND done.new_interaction_id = i.id
+        WHERE live.tenant_id = ${tenantId}::uuid AND live.terminal_reason IS NULL AND live.segment > 1
       ) t
       JOIN interactions work ON work.tenant_id = t.tenant_id
         AND work.id = COALESCE(t.new_interaction_id, t.from_interaction_id)
@@ -470,7 +477,7 @@ export class SupervisorLiveController {
       LEFT JOIN users receiver ON receiver.tenant_id = t.tenant_id AND receiver.id = t.target_agent_id
       WHERE t.customer_held_at IS NOT NULL ${team}
       ORDER BY t.customer_held_at, t.id LIMIT 50`);
-    return rows;
+    return { total: rows[0]?.total ?? 0, rows: rows.map(({ total: _total, ...row }) => row) };
   }
 
   private async resolveScope(

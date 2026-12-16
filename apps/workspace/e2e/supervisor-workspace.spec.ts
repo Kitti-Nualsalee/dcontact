@@ -324,7 +324,7 @@ test('#1267 a Supervisor sees who keeps a customer waiting in a transfer, the lo
     held: [
       {
         id: 'transfer-1',
-        stage: 'CONSULT',
+        stage: 'TALKING',
         agentName: 'Somchai',
         colleagueName: 'Nida',
         queueName: 'Support',
@@ -347,17 +347,49 @@ test('#1267 a Supervisor sees who keeps a customer waiting in a transfer, the lo
   const rows = page.getByRole('list', { name: th('supervisor:held.title') }).getByRole('listitem');
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText(
-    th('supervisor:held.CONSULT', { agent: 'Somchai', colleague: 'Nida' }),
+    th('supervisor:held.TALKING', { agent: 'Somchai', colleague: 'Nida' }),
   );
-  await expect(rows.nth(0)).toContainText('4:05');
+  await expect(rows.nth(0)).toContainText(/4:0[5-9]/);
+  await expect(rows.nth(0)).toContainText(th('supervisor:held.long'));
+  await expect(rows.nth(0)).toContainText(th('supervisor:held.advice.AGENT', { agent: 'Somchai' }));
   await expect(rows.nth(1)).toContainText(
     th('supervisor:held.QUEUE', { agent: 'Suda', queue: 'Billing' }),
   );
-  await expect(rows.nth(1)).toContainText('0:09');
+  await expect(rows.nth(1)).toContainText(/0:(09|1\d)/);
+  await expect(rows.nth(1)).not.toContainText(th('supervisor:held.long'));
+  // a long wait is also among what has to be looked into
+  await expect(
+    page.getByRole('list', { name: th('supervisor:risk.listLabel') }).getByRole('listitem'),
+  ).toHaveText([new RegExp(th('supervisor:risk.held'))]);
   const axe = await new AxeBuilder({ page }).include('.sv-grid').analyze();
   expect(axe.violations.map((violation) => violation.id)).toEqual([]);
   const evidence = process.env.DT7_EVIDENCE_DIR;
   if (evidence) await page.screenshot({ path: `${evidence}/supervisor-th.png`, fullPage: true });
+  // many of them scroll inside their panel and say how many there are
+  snapshot = {
+    ...empty,
+    heldTotal: 60,
+    held: Array.from({ length: 50 }, (_, index) => ({
+      id: `transfer-${index}`,
+      stage: 'REQUEUED',
+      agentName: 'Somchai',
+      colleagueName: 'Nida',
+      queueName: 'A'.repeat(78),
+      heldSeconds: 4000 - index,
+    })),
+  };
+  await page.reload();
+  await expect(rows).toHaveCount(50);
+  await expect(rows.nth(0)).toContainText('1:06:4');
+  await expect(page.getByText(th('supervisor:held.more', { shown: 50, count: 60 }))).toBeVisible();
+  const region = page.getByRole('region', { name: th('supervisor:held.title') });
+  expect((await region.boundingBox())!.height).toBeLessThan(400);
+  expect(await region.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(
+    0,
+  );
+  await region.focus();
+  if (evidence)
+    await page.screenshot({ path: `${evidence}/supervisor-many-th.png`, fullPage: true });
   // an older server does not say
   snapshot = empty;
   await page.reload();

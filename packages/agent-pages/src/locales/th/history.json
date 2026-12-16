@@ -125,9 +125,8 @@
   "listChannels": "รายการงาน",
   "emptyChannels": "ยังไม่มีงานที่ปิดแล้ว",
   "transfer": {
-    "column": "การโอน",
-    "unknownAgent": "Agent คนอื่น",
-    "unknownQueue": "คิวอื่น",
+    "unknownAgent": "Agent ที่ไม่ทราบชื่อ",
+    "unknownQueue": "(ไม่ทราบชื่อ)",
     "from": {
       "AGENT": "โอนมาจาก {{agent}} (คิว {{queue}})",
       "REQUEUED": "รับต่อจาก {{agent}} ซึ่งหลุดจากสาย"
@@ -135,7 +134,7 @@
     "to": {
       "QUEUE": "โอนเข้าคิว {{queue}}",
       "CONSULT": "โอนให้ {{agent}}",
-      "REQUEUED": "หลุดจากสาย ลูกค้ากลับไปรอคิว {{queue}}"
+      "REQUEUED": "Agent หลุดจากสาย ลูกค้ากลับไปรอคิว {{queue}}"
     }
   }
 }

@@ -38,7 +38,8 @@
     "listLabel": "Risks to handle",
     "queueInactive": "Queue disabled",
     "wrapup": "Interaction in WRAPUP",
-    "empty": "No risks found in the latest snapshot"
+    "empty": "No risks found in the latest snapshot",
+    "held": "Long wait in a transfer"
   },
   "agents": {
     "step": "TEAM PRESENCE",
@@ -82,11 +83,21 @@
   "held": {
     "step": "CUSTOMERS ON HOLD",
     "title": "Customers waiting in a transfer",
-    "CONSULT": "{{agent}} put the customer on hold to talk to {{colleague}}",
+    "RINGING": "{{agent}} put the customer on hold and is calling {{colleague}}",
+    "TALKING": "{{agent}} put the customer on hold and is talking to {{colleague}}",
+    "RETURNING": "The customer is being connected back to {{agent}}",
     "QUEUE": "Transferred by {{agent}}, waiting for an Agent in queue {{queue}}",
+    "REQUEUED": "{{agent}} was cut off; the customer is waiting in queue {{queue}} again",
+    "advice": {
+      "AGENT": "Ask {{agent}} to go back to the customer or finish the transfer",
+      "QUEUE": "Check whether an Agent of this queue is ready for work"
+    },
     "empty": "No customer is waiting in a transfer",
     "time": "Waiting {{time}}",
-    "unknownAgent": "An Agent",
-    "unknownQueue": "unknown"
+    "long": "Long wait",
+    "more_one": "Showing the {{shown}} longest waits of {{count}}",
+    "more_other": "Showing the {{shown}} longest waits of {{count}}",
+    "unknownAgent": "an Agent",
+    "unknownQueue": "(name not available)"
   }
 }

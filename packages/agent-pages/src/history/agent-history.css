@@ -137,9 +137,20 @@ button.ah-metric-value[aria-pressed='true'] {
   min-block-size: 5.5rem;
   background: var(--dc-surface-sunken);
 }
-/* #1267 one line for each way a call was transferred */
+/* #1267 one line for each way a call was transferred; the detail shows a long name in full */
 .ah-transfer {
   display: block;
+  margin-block-start: var(--dc-space-1);
+  color: var(--dc-text-secondary);
+  overflow-wrap: anywhere;
+}
+td .ah-transfer,
+[role='gridcell'] .ah-transfer,
+[role='rowheader'] .ah-transfer {
+  max-inline-size: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ah-metric-note {
   color: var(--dc-text-secondary);

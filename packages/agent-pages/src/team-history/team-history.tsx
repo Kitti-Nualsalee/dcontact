@@ -353,7 +353,6 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
         : (shownSummary.byDisposition.find((group) => group.disposition === disposition)?.count ??
           0)
     : undefined;
-  const transfers = items.some(isTransferred);
   const teamLabel = (team: TeamOption) =>
     team.isActive ? team.name : t('teamInactive', { name: team.name });
   return (
@@ -584,7 +583,6 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
               <Column>{t('started')}</Column>
               <Column>{t('talk')}</Column>
               <Column>{t('disposition')}</Column>
-              {transfers ? <Column>{chatText('transfer.column')}</Column> : null}
               <Column>{t('recorded')}</Column>
               <Column>{t('open')}</Column>
             </TableHeader>
@@ -604,12 +602,10 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
                   <Cell>
                     {item.talkSeconds === null ? t('unavailable') : formatTalk(item.talkSeconds)}
                   </Cell>
-                  <Cell>{rowLabel(item)}</Cell>
-                  {transfers ? (
-                    <Cell>
-                      <TransferMarkLines item={item} />
-                    </Cell>
-                  ) : null}
+                  <Cell>
+                    {rowLabel(item)}
+                    <TransferMarkLines item={item} />
+                  </Cell>
                   <Cell>{format(item.recordedAt)}</Cell>
                   <Cell>
                     <Button
