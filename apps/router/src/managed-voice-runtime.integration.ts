@@ -1478,6 +1478,45 @@ test('T2 a customer who could not be held stays with the Agent, who may ask agai
   );
 });
 
+test('T3 a customer nobody can place is put back with the Agent after the limit', async (testContext) => {
+  for (const answer of ['unread', 'lost'] as const) {
+    const context = await transferFixture();
+    testContext.after(context.close);
+    const { interactionId, tenantId, owner, port } = context;
+    const { execute } = port;
+    let bridged = false;
+    port.execute = async (command) => {
+      const result = await execute(command);
+      if (command.type === 'call.bridge') return { confirmed: bridged };
+      if (command.type === 'transfer.hold' && answer === 'lost') throw new Error('response lost');
+      return result;
+    };
+    await context.ask();
+    await context.flush();
+    assert.equal((await context.transfer()).status, 'REQUESTED', 'within the limit it waits');
+    assert.equal(context.sent('call.bridge').length, 1);
+    await withoutTriggers(
+      owner,
+      (transaction) => transaction.$executeRaw`UPDATE voice_managed_commands
+        SET created_at=created_at-interval '21 seconds' WHERE tenant_id=${tenantId}::uuid AND command_type='transfer.hold'`,
+    );
+    await context.flush();
+    const { status, reason } = await context.transfer();
+    assert.deepEqual([status, reason], ['FAILED', 'HOLD_FAILED']);
+    const holds = () =>
+      owner.voiceManagedCommand.findMany({ where: { tenantId, commandType: 'transfer.hold' } });
+    assert.equal((await holds())[0]!.status, 'OBSOLETE');
+    assert.equal((await context.work(interactionId)).state, 'ACTIVE');
+    assert.equal((await context.segments()).length, 1);
+    assert.equal(context.sent('call.bridge').length, 2, 'sent again at once');
+    const again = { transferId: randomUUID() };
+    assert.deepEqual(await context.ask(again), { refused: 'NOT_ACTIVE' }, 'not bridged yet');
+    bridged = true;
+    await context.flush();
+    assert.deepEqual(await context.ask(again), { status: 'REQUESTED' });
+  }
+});
+
 test('T2 while the hold is under way, the Agent leaving does not end the call by itself', async (testContext) => {
   const cases = [
     { customer: 'HELD', status: 'COMPLETED', leg: 2 },

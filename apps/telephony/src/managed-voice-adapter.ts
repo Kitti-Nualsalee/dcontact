@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { ManagedVoiceDirectCommand, ManagedVoiceDirectPort } from '@d-contact/router';
+import {
+  WAITING_TOKEN,
+  type ManagedVoiceDirectCommand,
+  type ManagedVoiceDirectPort,
+  type ManagedVoiceHeldCustomer,
+} from '@d-contact/router';
 import {
   isOutboundCallerId,
   OUTBOUND_EXTERNAL_NUMBER,
@@ -64,8 +69,15 @@ export function readManagedVoiceExternalDialTemplate(env: NodeJS.ProcessEnv): st
 export const AGENT_RINGBACK = '%(2000\\,4000\\,440\\,480)';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/** What a customer hears while no Agent is on the call: US ringing until somebody answers */
+export const WAITING_SOUND = 'tone_stream://%(2000,4000,440,480);loops=-1';
+/** Variable on the customer's leg: FreeSWITCH keeps the customer when the leg of the Agent goes away */
+const KEEP_CUSTOMER = 'park_after_bridge';
+
+type ManagedVoiceAnswer = { confirmed: boolean; customer?: ManagedVoiceHeldCustomer };
+
 export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
-  private readonly executing = new Map<string, Promise<{ confirmed: boolean }>>();
+  private readonly executing = new Map<string, Promise<ManagedVoiceAnswer>>();
   private readonly completedJobs = new Set<string>();
   constructor(
     private readonly esl: ManagedVoiceEslTransport,
@@ -145,7 +157,8 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       ) ||
       (command.offerId !== null && !uuid.test(command.offerId)) ||
       !uuid.test(command.blegUuid) ||
-      command.blegUuid === command.callUuid
+      command.blegUuid === command.callUuid ||
+      (command.type === 'transfer.hold' && (!command.offerId || !command.transferId))
     )
       throw new Error('MANAGED_VOICE_INVALID_COMMAND');
   }
@@ -207,7 +220,7 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       throw new Error('MANAGED_VOICE_COMMAND_UNCONFIRMED');
   }
 
-  execute(command: ManagedVoiceDirectCommand): Promise<{ confirmed: boolean }> {
+  execute(command: ManagedVoiceDirectCommand): Promise<ManagedVoiceAnswer> {
     const key = JSON.stringify(command);
     const existing = this.executing.get(key);
     if (existing) return existing;
@@ -246,7 +259,7 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       .digest('hex');
   }
 
-  private async dispatch(command: ManagedVoiceDirectCommand): Promise<{ confirmed: boolean }> {
+  private async dispatch(command: ManagedVoiceDirectCommand): Promise<ManagedVoiceAnswer> {
     this.validate(command);
     if (command.type === 'offer.create') {
       if (
@@ -326,8 +339,13 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     if (command.type === 'call.bridge') {
       if (!state.callerExists || !state.blegExists || !command.blegUuid)
         return { confirmed: false };
-      if ((await this.variable(command.callUuid, 'bridge_uuid')) === command.blegUuid)
-        return { confirmed: true };
+      // on a held customer `bridge_uuid` may be left from before: then only the Agent's leg tells
+      if (
+        (await this.variable(command.callUuid, 'bridge_uuid')) === command.blegUuid &&
+        ((await this.variable(command.callUuid, KEEP_CUSTOMER)) !== 'true' ||
+          (await this.talking(command)))
+      )
+        return { confirmed: await this.endHold(command.callUuid) };
       if (!command.offerId || !command.agentId || !uuid.test(command.agentId))
         throw new Error('MANAGED_VOICE_INVALID_OFFER');
       for (const [name, value] of Object.entries({
@@ -341,10 +359,25 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       await this.accepted(`api uuid_answer ${command.callUuid}`);
       await this.accepted(`api uuid_bridge ${command.callUuid} ${command.blegUuid}`);
       return {
-        confirmed: (await this.variable(command.callUuid, 'bridge_uuid')) === command.blegUuid,
+        confirmed:
+          (await this.variable(command.callUuid, 'bridge_uuid')) === command.blegUuid &&
+          (await this.endHold(command.callUuid)),
       };
     }
-    if (command.type !== 'call.hangup' && command.type !== 'offer.cancel')
+    if (command.type === 'transfer.hold') {
+      try {
+        return { confirmed: true, customer: await this.hold(command, state) };
+      } catch (error) {
+        // the customer may have hung up between two of the steps
+        if (!(await this.exists(command.callUuid))) return { confirmed: true, customer: 'GONE' };
+        throw error;
+      }
+    }
+    if (
+      command.type !== 'call.hangup' &&
+      command.type !== 'offer.cancel' &&
+      command.type !== 'leg.hangup'
+    )
       throw new Error('MANAGED_VOICE_UNSUPPORTED_COMMAND');
     const channels = [
       ...(state.blegExists && command.blegUuid ? [command.blegUuid] : []),
@@ -363,8 +396,57 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     if (state.blegExists && !after.blegExists)
       await this.accepted(`api global_setvar ${this.marker(command)}=SETTLED`);
     return {
-      confirmed: !after.blegExists && (command.type === 'offer.cancel' || !after.callerExists),
+      confirmed: !after.blegExists && (command.type !== 'call.hangup' || !after.callerExists),
     };
+  }
+
+  /**
+   * Whether the Agent's leg is bridged with the customer now. It is read from the leg of the Agent: the customer's leg
+   * keeps `bridge_uuid` and `signal_bond` of the last bridge after the two were taken apart
+   */
+  private async talking(command: ManagedVoiceDirectCommand): Promise<boolean> {
+    return (await this.variable(command.blegUuid, 'signal_bond')) === command.callUuid;
+  }
+
+  /**
+   * #1267 (ADR-043 item 3): the customer stays on the line and the Agent's leg is taken off it, still connected. Every
+   * step reads the real state first, so a command that arrives again ends where the first one did.
+   */
+  private async hold(
+    command: ManagedVoiceDirectCommand,
+    legs: { callerExists: boolean; blegExists: boolean },
+  ): Promise<ManagedVoiceHeldCustomer> {
+    const customer = command.callUuid;
+    if (!legs.callerExists) return 'GONE';
+    // before the legs are taken apart: without it the customer can go together with the Agent's leg
+    await this.accepted(`api uuid_setvar ${customer} ${KEEP_CUSTOMER} true`);
+    // uuid_bridge answers before FreeSWITCH has joined the legs: it waits for audio from the customer. A customer who
+    // sends none is still between the two states here, and this keeps that customer when the Agent's leg goes away
+    await this.accepted(`api uuid_setvar ${customer} uuid_bridge_park_on_cancel true`);
+    if ((await this.variable(customer, KEEP_CUSTOMER)) !== 'true')
+      throw new Error('MANAGED_VOICE_HOLD_UNCONFIRMED');
+    if (legs.blegExists) {
+      await this.esl.request(`api uuid_transfer ${command.blegUuid} park: inline`);
+      if (await this.talking(command)) {
+        if (!(await this.endHold(customer))) throw new Error('MANAGED_VOICE_HOLD_UNCONFIRMED');
+        return 'WITH_AGENT';
+      }
+    }
+    // FreeSWITCH leaves it on the leg, and the next bridge is confirmed by it
+    await this.accepted(`api uuid_setvar ${customer} bridge_uuid`);
+    await this.esl.request(`api uuid_break ${customer} all`);
+    // a customer who waits in silence is still held, so the answer to this does not change the result
+    await this.esl.request(
+      `api uuid_broadcast ${customer} playback::{dcontact_play=${WAITING_TOKEN}}${WAITING_SOUND} aleg`,
+    );
+    return (await this.exists(customer)) ? 'HELD' : 'GONE';
+  }
+
+  /** The customer talks to an Agent (again): from here the call ends with that Agent's leg, as any other call. */
+  private async endHold(customer: string): Promise<boolean> {
+    if ((await this.variable(customer, KEEP_CUSTOMER)) !== 'true') return true;
+    await this.accepted(`api uuid_setvar ${customer} ${KEEP_CUSTOMER}`);
+    return (await this.variable(customer, KEEP_CUSTOMER)) !== 'true';
   }
 
   /**

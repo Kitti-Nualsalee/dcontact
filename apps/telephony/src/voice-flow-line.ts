@@ -6,12 +6,10 @@ import {
   type ManagedVoiceFlowPort,
 } from '@d-contact/router';
 import type { FreeSwitchEvent } from './freeswitch-normalizer.js';
-import type { ManagedVoiceEslTransport } from './managed-voice-adapter.js';
+import { WAITING_SOUND, type ManagedVoiceEslTransport } from './managed-voice-adapter.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const token = /^[a-z0-9.]{1,64}$/;
-/** US ringing, as the caller heard before the call was answered */
-const RINGING = 'tone_stream://%(2000,4000,440,480);loops=-1';
 /** The files of a waiting call are repeated inside one playback, so a short clip does not cause constant events. */
 const WAITING_FILES = 20;
 
@@ -61,7 +59,7 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
     return this.broadcast(
       call,
       WAITING_TOKEN,
-      rounds ? fileList(Array.from({ length: rounds }, () => files).flat()) : RINGING,
+      rounds ? fileList(Array.from({ length: rounds }, () => files).flat()) : WAITING_SOUND,
     );
   }
 

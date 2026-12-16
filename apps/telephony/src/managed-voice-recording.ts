@@ -1,7 +1,10 @@
 import type { KafkaEventEnvelope } from '@d-contact/kafka';
 import type { TelephonyCallEvent } from '@d-contact/shared';
+import type { ManagedVoiceEslTransport } from './managed-voice-adapter.js';
 import { normalizeFreeSwitchEvent, type FreeSwitchEvent } from './freeswitch-normalizer.js';
 import { normalizeManagedVoiceEvent } from './managed-voice-events.js';
+import type { TelephonyRecordingLifecycle } from './recording-lifecycle.js';
+import type { RecordingTaskQueue } from './telephony-event-publisher.js';
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Cap on calls remembered as already recording, guarding against the customer-leg hangup never arriving (e.g. ESL dropped) */
@@ -34,8 +37,11 @@ export async function routeManagedOfferLegWithRecording<T>(
  * It uses the same envelope as legacy (`call.answered`/`call.hangup`) so the lifecycle need not split into two paths
  */
 export class ManagedRecordingTrigger {
-  /** Calls already told to start: a repeated bridge (FreeSWITCH sends it from both legs) need not hit the DB again */
-  private readonly begun = new Set<string>();
+  /**
+   * The offer each call was told to start for: a repeated bridge (FreeSWITCH sends it from both legs) need not hit the
+   * DB again, while the bridge with the next Agent after a transfer (#1267) is another recording
+   */
+  private readonly begun = new Map<string, string | undefined>();
 
   constructor(
     private readonly options: {
@@ -65,11 +71,12 @@ export class ManagedRecordingTrigger {
         source['Bridge-B-Unique-ID'] !== managed.callUuid
       )
         return undefined;
-      if (this.begun.has(managed.callUuid)) return undefined;
+      if (this.begun.has(managed.callUuid) && this.begun.get(managed.callUuid) === managed.offerId)
+        return undefined;
       const event = this.envelope(source, tenantId, 'call.answered');
       if (event) {
-        if (this.begun.size >= maxBegun) this.begun.delete(this.begun.values().next().value!);
-        this.begun.add(managed.callUuid);
+        if (this.begun.size >= maxBegun) this.begun.delete(this.begun.keys().next().value!);
+        this.begun.set(managed.callUuid, managed.offerId);
       }
       return event;
     }
@@ -104,5 +111,75 @@ export class ManagedRecordingTrigger {
 
   get pending(): number {
     return this.begun.size;
+  }
+}
+
+/** A start that is stuck on the storage gives up after 5 seconds (recording-lifecycle), and this waits behind it */
+const closeBudgetMs = 7_000;
+
+/**
+ * #1267: ends the recording of the Agent who transferred the call, while the customer waits and before the Router ends
+ * that Agent's work: `endForHungupCall` finds the recording through the work that has the call now. It runs behind the
+ * start of the same recording and can run again. Rejects when the file may still be open or the row is not ended
+ */
+export async function closeSegmentRecording(
+  call: { tenantId: string; callUuid: string; telephonyNodeId: string },
+  dependencies: {
+    esl: ManagedVoiceEslTransport;
+    recordings: Pick<TelephonyRecordingLifecycle, 'endForHungupCall' | 'archiveEndedRecording'>;
+    recordingTasks: RecordingTaskQueue;
+    eventId(): string;
+    now(): string;
+    log(message: string, error: unknown): void;
+    budgetMs?: number;
+  },
+): Promise<void> {
+  const { esl, recordings, recordingTasks } = dependencies;
+  const { tenantId, callUuid, telephonyNodeId } = call;
+  const mediaKey = `${callUuid}:media`;
+  const close = async () => {
+    await esl.request(`api uuid_record ${callUuid} stop all`);
+    // `stop all` also refuses when nothing is recorded, so the recordings left on the channel are what counts
+    const open = await esl.request(`api uuid_buglist ${callUuid}`);
+    if (open.includes('session_record')) throw new Error('RECORDING_STILL_OPEN');
+    const recording = await recordings.endForHungupCall({
+      eventId: dependencies.eventId(),
+      type: 'call.hangup',
+      tenantId,
+      occurredAt: dependencies.now(),
+      correlationId: callUuid,
+      orderingKey: callUuid,
+      payload: { callUuid, vendor: 'freeswitch', telephonyNodeId, caller: '', destination: '' },
+    });
+    if (!recording) return;
+    // behind this task, in the order of the call's files
+    void recordingTasks.run(
+      mediaKey,
+      () => recordings.archiveEndedRecording(tenantId, recording),
+      (error) => dependencies.log('recording archive deferred', error),
+    );
+  };
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      new Promise<void>((resolve, reject) => {
+        // the row of the recording first (call key): only then is its start in the media queue
+        void recordingTasks.run(
+          callUuid,
+          async () => {
+            void recordingTasks.run(mediaKey, () => close().then(resolve), reject);
+          },
+          reject,
+        );
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('RECORDING_CLOSE_TIMEOUT')),
+          dependencies.budgetMs ?? closeBudgetMs,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
 }
