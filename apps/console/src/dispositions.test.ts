@@ -128,8 +128,13 @@ test('a queue that is not required needs a default that its set offers and that 
     setChoices(sets[0], dispositions).map((entry) => entry.id),
     ['a'],
   );
-  const base = { setId: null, required: false, defaultDispositionId: null };
+  const base = { setId: null, required: false, defaultDispositionId: null, limited: false };
   assert.equal(queueProblem({ ...base, required: true }, sets, dispositions), undefined);
+  // AM2.2: a time limit closes work with the default, also where Agents must choose
+  assert.equal(
+    queueProblem({ ...base, required: true, limited: true }, sets, dispositions),
+    'defaultRequired',
+  );
   assert.equal(queueProblem(base, sets, dispositions), 'defaultRequired');
   assert.equal(
     queueProblem({ ...base, defaultDispositionId: 'b' }, sets, dispositions),
@@ -141,7 +146,7 @@ test('a queue that is not required needs a default that its set offers and that 
   );
   assert.equal(queueProblem({ ...base, defaultDispositionId: 'a' }, sets, dispositions), undefined);
   assert.equal(
-    queueProblem({ setId: 's2', required: false, defaultDispositionId: 'c' }, sets, dispositions),
+    queueProblem({ ...base, setId: 's2', defaultDispositionId: 'c' }, sets, dispositions),
     undefined,
   );
 });
@@ -149,7 +154,7 @@ test('a queue that is not required needs a default that its set offers and that 
 test('withSet drops a default that the new set does not offer and queueInput drops it when required', () => {
   const dispositions = [item('a'), item('c')];
   const sets = [set('s1', ['a'], { isDefault: true }), set('s2', ['c'])];
-  const draft = { setId: null, required: false, defaultDispositionId: 'a' };
+  const draft = { setId: null, required: false, defaultDispositionId: 'a', limited: false };
   assert.equal(withSet(draft, 's2', sets, dispositions).defaultDispositionId, null);
   assert.equal(withSet(draft, null, sets, dispositions).defaultDispositionId, 'a');
   assert.deepEqual(queueInput({ ...draft, required: true }), {

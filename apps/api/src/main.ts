@@ -72,6 +72,7 @@ import {
 } from '@d-contact/workspace-session';
 import { createWorkspaceSessionHandler } from './workspace-session-api.js';
 import { WorkSessionLeases } from './work-session.js';
+import { closeOverdueWrapups } from './agent-wrapup-v1.js';
 import { startBackgroundLoop } from './background-loop.js';
 import { startC360SegmentWorker } from './customer-360-segment-worker.js';
 import {
@@ -217,6 +218,7 @@ import {
 } from './team-segment-scope-api.js';
 import { S3RecordingStorage } from './s3-recording-storage.js';
 import { S3GovernanceExportStorage } from './s3-governance-export-storage.js';
+import { resolveQmTranscription } from './voice-queue-transcription.js';
 import { QmController, QM_DATABASE, QM_JOB_PUBLISHER } from './qm-api.js';
 import {
   QmEvaluationController,
@@ -434,6 +436,8 @@ const recordingStorage = new S3RecordingStorage();
 const recordingSupervisorPlayback = resolveRecordingSupervisorPlayback(process.env);
 // #971: off by default; when on, human evaluation forms/results and the Admin, Supervisor, Agent menus exist
 const qmHumanEvaluation = resolveQmHumanEvaluation(process.env);
+// AM2.4: off by default; read again by the voice catalog, here only so that a misspelled value stops the start
+resolveQmTranscription(process.env);
 console.log(
   JSON.stringify({
     event: 'qm.human_evaluation.readiness',
@@ -780,6 +784,16 @@ const dispositionsEnabled = resolveDispositions(process.env);
 console.log(
   JSON.stringify({ event: 'wfm_rta.readiness', status: wfmRtaEnabled ? 'ENABLED' : 'DISABLED' }),
 );
+if (dispositionsEnabled)
+  startBackgroundLoop({
+    name: 'wrapup.auto_close',
+    intervalMs: 5_000,
+    work: () =>
+      closeOverdueWrapups(prisma, {
+        emitOutcome: resolveInteractionOutcomeEvents(process.env),
+        dispositionCodes: dispositionsEnabled,
+      }),
+  });
 const wfmPlanningGroups = new WfmPlanningGroups(prisma);
 const wfmRta = new WfmRta(prisma);
 // #1222 W4: forecasts and staffing (the service process rolls `wfm_interval_stats` up; the API reads and plans)

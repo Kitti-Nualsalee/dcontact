@@ -216,7 +216,7 @@ export function QueuesTab({
                     )}
                   </Cell>
                   <Cell>
-                    {draft.required ? (
+                    {draft.required && !draft.limited ? (
                       <span className="dp-muted">{t('queues.noDefaultNeeded')}</span>
                     ) : data.canEdit ? (
                       <span className="dp-cell-stack">

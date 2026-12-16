@@ -14,7 +14,167 @@
   background: var(--dc-bg-surface);
   overflow-wrap: anywhere;
 }
-.vr-recording {
-  flex-basis: 100%;
-  max-inline-size: 72ch;
+/* panels stay mounted; only the selected one is drawn */
+.vr-panel[data-inert='true'] {
+  display: none;
+}
+
+.vr-distribution {
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-5);
+  max-inline-size: 60rem;
+  margin-block: var(--dc-space-6);
+}
+
+.vr-distribution p,
+.vr-distribution h3 {
+  margin: 0;
+}
+
+.vr-hint {
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.vr-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  align-items: start;
+  gap: var(--dc-space-5);
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--dc-space-5);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-lg);
+}
+
+.vr-group legend {
+  padding-inline: var(--dc-space-2);
+  font-weight: var(--dc-weight-semibold);
+}
+
+.vr-save {
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-4);
+  inline-size: min(100%, 36rem);
+}
+
+.vr-save > :first-child:not(button) {
+  inline-size: 100%;
+}
+
+.vr-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-2) var(--dc-space-6);
+  margin-block-end: var(--dc-space-4);
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.vr-meta p {
+  margin: 0;
+}
+
+.vr-reading,
+.vr-reading dd {
+  margin: 0;
+}
+
+.vr-reading dt {
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.vr-note,
+.vr-warning {
+  padding: var(--dc-space-4) var(--dc-space-5);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-sunken);
+}
+
+.vr-warning {
+  grid-column: 1 / -1;
+  border-color: var(--dc-critical-fg);
+  color: var(--dc-critical-fg);
+}
+
+.vr-note,
+.vr-alert,
+.vr-error {
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-3);
+}
+
+.vr-alert,
+.vr-error {
+  color: var(--dc-critical-fg);
+}
+
+.vr-distribution h3:focus-visible,
+.vr-note:focus-visible,
+.vr-error:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+  border-radius: var(--dc-radius-sm);
+}
+
+.vr-switch {
+  display: grid;
+  align-content: start;
+  gap: var(--dc-space-2);
+}
+
+.vr-readings {
+  display: grid;
+  gap: var(--dc-space-5);
+}
+
+.vr-readings dd {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.vr-reload {
+  grid-column: 1 / -1;
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-2);
+}
+
+.vr-announce {
+  grid-column: 1 / -1;
+}
+
+.vr-announce:empty {
+  display: none;
+}
+
+/* AM2.6 copying a queue */
+.vr-copy {
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-4);
+  max-inline-size: 36rem;
+  margin-block: var(--dc-space-5);
+}
+
+.vr-copy h4,
+.vr-copy p {
+  margin: 0;
+}
+
+.vr-wide {
+  inline-size: 100%;
+}
+
+.vr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-3);
 }

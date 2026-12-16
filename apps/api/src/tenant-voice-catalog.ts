@@ -10,6 +10,17 @@ import {
 import type { VoiceCaller } from './tenant-voice-identity.js';
 import { findTenantConfigurationActor } from './tenant-config-identity.js';
 import { managedRuntimeReady } from './tenant-voice-runtime-readiness.js';
+import {
+  policyView,
+  readDistributions,
+  type QueueDistribution,
+} from './voice-queue-distribution.js';
+import { readQueueHours, type QueueHours } from './voice-queue-hours.js';
+import {
+  resolveQmTranscription,
+  TRANSCRIPTION_LANGUAGES,
+  type QueueTranscription,
+} from './voice-queue-transcription.js';
 type Tx = Prisma.TransactionClient;
 export type CatalogKind = 'queues' | 'skills';
 export interface VoiceActor {
@@ -45,6 +56,9 @@ interface CatalogRow {
   isActive?: boolean;
   voiceWrapupPolicy?: string;
   recordingEnabled?: boolean;
+  recordingPauseResumeEnabled?: boolean;
+  transcriptionMode?: QueueTranscription['mode'];
+  transcriptionLanguage?: string;
 }
 export function voiceFail(
   code: string,
@@ -136,6 +150,7 @@ export function catalogCapabilities(db: PrismaClient, identity: VoiceActor) {
         (rows) => rows[0].count,
       ),
     ]);
+    const transcribes = resolveQmTranscription(process.env);
     return {
       version: 1,
       canWrite: actor.role === 'ADMIN',
@@ -144,6 +159,11 @@ export function catalogCapabilities(db: PrismaClient, identity: VoiceActor) {
       managedRouting: {
         ready: runtimeReady,
         reasons: runtimeReady ? [] : ['CAPABILITY_NOT_READY'],
+      },
+      /** AM2.4: whether calls can be transcribed here, which needs the QM worker */
+      transcription: {
+        ready: transcribes,
+        reasons: transcribes ? [] : ['CAPABILITY_NOT_READY'],
       },
       peopleProvisioning: { ready: false, reasons: ['CAPABILITY_NOT_READY'] },
       invitation: { ready: false, reasons: ['CAPABILITY_NOT_READY'] },
@@ -191,7 +211,12 @@ const selection = {
   createdAt: true,
   voiceConfigVersion: true,
 } as const;
-function dto(row: CatalogRow, kind: CatalogKind) {
+function dto(
+  row: CatalogRow,
+  kind: CatalogKind,
+  distribution?: QueueDistribution,
+  hours?: QueueHours,
+) {
   return {
     id: row.id,
     name: row.name,
@@ -205,16 +230,14 @@ function dto(row: CatalogRow, kind: CatalogKind) {
           isActive: row.isActive,
           voiceWrapupPolicy: row.voiceWrapupPolicy ?? 'LEGACY',
           recordingEnabled: row.recordingEnabled ?? false,
-          policy:
-            row.voiceConfigVersion === 1
-              ? {
-                  version: 1,
-                  offerTimeoutSec: 20,
-                  maxTotalPreanswerSec: 60,
-                  terminalAction: 'HANGUP',
-                  skipTimedOutAgent: true,
-                }
-              : null,
+          recordingPauseEnabled: row.recordingPauseResumeEnabled ?? false,
+          transcription: {
+            mode: row.transcriptionMode ?? 'OFF',
+            language: row.transcriptionLanguage ?? TRANSCRIPTION_LANGUAGES[0],
+          },
+          policy: policyView(distribution),
+          distribution: distribution ?? null,
+          hours: hours ?? null,
         }
       : { revision: row.revision, code: row.code }),
   };
@@ -304,6 +327,9 @@ export function readCatalog(
                 isActive: true,
                 voiceWrapupPolicy: true,
                 recordingEnabled: true,
+                recordingPauseResumeEnabled: true,
+                transcriptionMode: true,
+                transcriptionLanguage: true,
               },
               orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
               take: id ? 1 : limit + 1,
@@ -315,15 +341,31 @@ export function readCatalog(
             orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
             take: id ? 1 : limit + 1,
           });
+    const distributions =
+      kind === 'queues'
+        ? await readDistributions(
+            tx,
+            identity.tenantId,
+            rows.map((row) => row.id),
+          )
+        : undefined;
+    const hours =
+      kind === 'queues'
+        ? await readQueueHours(
+            tx,
+            identity.tenantId,
+            rows.map((row) => row.id),
+          )
+        : undefined;
     if (id) {
       if (!rows[0]) voiceFail('RESOURCE_NOT_FOUND', 404);
-      return dto(rows[0], kind);
+      return dto(rows[0], kind, distributions?.get(rows[0].id), hours?.get(rows[0].id));
     }
     const hasMore = rows.length > limit,
       items = rows.slice(0, limit),
       last = items.at(-1);
     return {
-      items: items.map((r) => dto(r, kind)),
+      items: items.map((r) => dto(r, kind, distributions?.get(r.id), hours?.get(r.id))),
       nextCursor:
         hasMore && last
           ? Buffer.from(
@@ -479,7 +521,14 @@ export async function createCatalog(
             transcriptionMode: 'OFF',
             autoQmEnabled: false,
           },
-          select: { ...selection, configRevision: true, isActive: true, voiceWrapupPolicy: true },
+          select: {
+            ...selection,
+            configRevision: true,
+            isActive: true,
+            voiceWrapupPolicy: true,
+            transcriptionMode: true,
+            transcriptionLanguage: true,
+          },
         });
         row = { ...q, revision: q.configRevision };
         await tx.$executeRaw`INSERT INTO voice_managed_queue_policies(tenant_id,queue_id) VALUES(${identity.tenantId}::uuid,${resourceId}::uuid)`;
@@ -496,7 +545,12 @@ export async function createCatalog(
           select: { ...selection, revision: true, code: true },
         });
       }
-      const result = dto(row, kind);
+      const result = dto(
+        row,
+        kind,
+        (await readDistributions(tx, identity.tenantId, [resourceId])).get(resourceId),
+        (await readQueueHours(tx, identity.tenantId, [resourceId])).get(resourceId),
+      );
       const changedKeys =
         kind === 'skills'
           ? ['name', 'code', 'teamId']

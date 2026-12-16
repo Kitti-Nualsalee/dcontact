@@ -25,6 +25,18 @@ test('a call from the trunk strips X-DContact- from outside before putting in th
   assert.ok(removed < trunk.indexOf('sql_xquery'));
 });
 
+test('AM2.1: the edge lets an unanswered call wait for its queue and one backup queue', () => {
+  const distribution = read('apps/api/src/voice-queue-distribution.ts');
+  const longest = Number(distribution.match(/maxWaitSec: \[\d+, (\d+)\]/)?.[1]);
+  assert.ok(longest > 0, 'the longest wait an Admin may set must be readable');
+  for (const timer of ['fr_inv_timer', 'max_inv_lifetime'])
+    assert.ok(
+      Number(cfg.match(new RegExp(`modparam\\("tm", "${timer}", (\\d+)\\)`))?.[1]) >
+        longest * 2 * 1000,
+      timer,
+    );
+});
+
 test('values a caller sets go through a regex before being in SQL', () => {
   const trunk = route('FROM_TRUNK');
   assert.ok(trunk.indexOf('$rU =~ "^\\+?[0-9]{3,20}$"') < trunk.indexOf('sql_xquery'));

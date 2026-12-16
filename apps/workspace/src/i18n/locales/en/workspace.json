@@ -104,7 +104,18 @@
     "checkResult": "Check saved result",
     "alreadyCompleted": "Another command completed this task. The server result is shown without overwriting it.",
     "unknown": "The save outcome is unknown. Retry the same command; editing stays locked to prevent duplicate results.",
-    "upgradeRequired": "This task requires the new note-saving service. Contact your administrator to upgrade."
+    "upgradeRequired": "This task requires the new note-saving service. Contact your administrator to upgrade.",
+    "timeLeft": "{{time}} left. When the time is up, what you entered is saved and this work is closed",
+    "timeUp": "Time is up. Saving what you entered",
+    "timeSpoken": "Less than {{count}} seconds left",
+    "templateUnfilled": "Complete the note from the template before saving",
+    "autoClosed": "Closed when the time to record it ended",
+    "noNote": "No note",
+    "timeStart": "You have {{count}} seconds to record this work. Then what you entered is saved and the work is closed",
+    "timeUpFailed": "Time is up. Not saved yet, trying again",
+    "unsavedNote": "The note you typed was not saved in full. You can copy it",
+    "copyNote": "Copy note",
+    "copied": "Copied"
   },
   "media": {
     "step": "Step 1",
@@ -1171,5 +1182,21 @@
       "brokenIdle": "Something went wrong on this page. Reload Workspace and try again",
       "brokenBusy": "Something went wrong on this page. Reload Workspace once the work in hand is done"
     }
+  },
+  "recordingControl": {
+    "title": "Call recording",
+    "on": "Recording",
+    "paused": "Recording is paused. The customer can give details now.",
+    "pausing": "Wait. Do not take any details yet.",
+    "resuming": "Resuming the recording",
+    "unpaused": "Do not take any details yet. The call may still be recorded.",
+    "unresumed": "This part may not be recorded. Resuming is not confirmed yet.",
+    "pause": "Pause recording",
+    "resume": "Resume recording",
+    "retryPause": "Try to pause again",
+    "retryResume": "Try to resume again",
+    "absent": "No recording found for this call yet",
+    "refusedPause": "Do not take any details. This recording cannot be paused.",
+    "refusedResume": "Could not resume. This part is not being recorded."
   }
 }

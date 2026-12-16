@@ -8,6 +8,8 @@ import {
 } from './tenant-voice-catalog.js';
 import type { ConfigurationKind } from './tenant-voice-configuration.js';
 import { managedRuntimeReady } from './tenant-voice-runtime-readiness.js';
+import { policyView, readDistributions } from './voice-queue-distribution.js';
+import { readQueueHours } from './voice-queue-hours.js';
 type Tx = Prisma.TransactionClient;
 export function configurationRuntime(db: PrismaClient, identity: VoiceActor, rawId: string) {
   const id = voiceUuid(rawId, 'queueId');
@@ -40,6 +42,7 @@ export function configurationRuntime(db: PrismaClient, identity: VoiceActor, raw
       'TOTAL_PREANSWER_TIMEOUT',
       'NO_ELIGIBLE_AGENT',
       'QUEUE_WAIT_EXCEEDED',
+      'QUEUE_CLOSED',
       'FLOW_ENDED',
       'FLOW_FAILED',
       'FLOW_TIME_LIMIT',
@@ -49,15 +52,7 @@ export function configurationRuntime(db: PrismaClient, identity: VoiceActor, raw
       configRevision: queue.configRevision,
       ready,
       reasons: ready ? [] : ['CAPABILITY_NOT_READY'],
-      policy:
-        queue.voiceConfigVersion === 1
-          ? {
-              version: 1,
-              offerTimeoutSec: 20,
-              maxTotalPreanswerSec: 60,
-              terminalAction: 'HANGUP',
-            }
-          : null,
+      policy: policyView((await readDistributions(tx, identity.tenantId, [id])).get(id)),
       terminal: latest
         ? {
             reason: reasons.includes(latest.reason ?? '') ? latest.reason : 'UNKNOWN',
@@ -138,20 +133,33 @@ export async function configurationRead(
     return result;
   }
   if (kind === 'queue') {
-    const queue = await tx.queue.findFirstOrThrow({
-      where: { tenantId: identity.tenantId, id },
-      select: {
-        id: true,
-        name: true,
-        teamId: true,
-        isActive: true,
-        configRevision: true,
-        voiceConfigVersion: true,
-        voiceWrapupPolicy: true,
-        recordingEnabled: true,
-      },
-    });
-    return { ...queue, legacy: queue.voiceConfigVersion !== 1 };
+    const { transcriptionMode, transcriptionLanguage, recordingPauseResumeEnabled, ...queue } =
+      await tx.queue.findFirstOrThrow({
+        where: { tenantId: identity.tenantId, id },
+        select: {
+          id: true,
+          name: true,
+          teamId: true,
+          isActive: true,
+          configRevision: true,
+          voiceConfigVersion: true,
+          voiceWrapupPolicy: true,
+          recordingEnabled: true,
+          recordingPauseResumeEnabled: true,
+          transcriptionMode: true,
+          transcriptionLanguage: true,
+        },
+      });
+    const distribution = (await readDistributions(tx, identity.tenantId, [id])).get(id);
+    return {
+      ...queue,
+      legacy: queue.voiceConfigVersion !== 1,
+      policy: policyView(distribution),
+      recordingPauseEnabled: recordingPauseResumeEnabled,
+      transcription: { mode: transcriptionMode, language: transcriptionLanguage },
+      distribution: distribution ?? null,
+      hours: (await readQueueHours(tx, identity.tenantId, [id])).get(id) ?? null,
+    };
   }
   if (kind === 'requirements') {
     const items = await tx.$queryRaw<
@@ -300,24 +308,32 @@ export function configurationEligibility(
     const skills = await tx.$queryRaw<
       { userId: string; skillId: string; level: number }[]
     >`SELECT a.user_id AS "userId",a.skill_id AS "skillId",a.level FROM agent_skills a JOIN users u ON u.tenant_id=a.tenant_id AND u.id=a.user_id WHERE a.tenant_id=${identity.tenantId}::uuid AND u.team_id=${queue.teamId}::uuid`;
+    // AM2.6: after this wait the router takes a lower level of the required skills
+    const distribution = (await readDistributions(tx, identity.tenantId, [id])).get(id);
+    const relaxAfterSec = distribution?.skillRelaxAfterSec ?? 0;
+    const reaches = (userId: string, lowerBy: number) =>
+      requirements.every((required) =>
+        skills.some(
+          (skill) =>
+            skill.userId === userId &&
+            skill.skillId === required.skillId &&
+            skill.level >= Math.max(1, required.minLevel - lowerBy),
+        ),
+      );
     const candidates = agents.map((agent) => {
       const reasons: string[] = [];
       if (!agent.isActive || (agent.account !== null && agent.account !== 'ACTIVE'))
         reasons.push('INACTIVE_AGENT');
       if (!agent.extension) reasons.push('EXTENSION_REQUIRED');
       if (!requirements.length) reasons.push('NO_REQUIRED_SKILLS');
-      if (
-        requirements.some(
-          (required) =>
-            !skills.some(
-              (skill) =>
-                skill.userId === agent.userId &&
-                skill.skillId === required.skillId &&
-                skill.level >= required.minLevel,
-            ),
-        )
-      )
-        reasons.push('SKILL_LEVEL_INSUFFICIENT');
+      const eligibleAfterSec =
+        !reasons.length &&
+        relaxAfterSec > 0 &&
+        !reaches(agent.userId, 0) &&
+        reaches(agent.userId, distribution?.skillRelaxBy ?? 0)
+          ? relaxAfterSec
+          : undefined;
+      if (!reaches(agent.userId, 0)) reasons.push('SKILL_LEVEL_INSUFFICIENT');
       const eligible = reasons.length === 0;
       if (agent.state !== 'AVAILABLE') reasons.push('NOT_AVAILABLE');
       return {
@@ -325,6 +341,7 @@ export function configurationEligibility(
         displayName: agent.displayName,
         eligible,
         available: eligible && agent.state === 'AVAILABLE',
+        ...(eligibleAfterSec === undefined ? {} : { eligibleAfterSec }),
         reasons,
       };
     });

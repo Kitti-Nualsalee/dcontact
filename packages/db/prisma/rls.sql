@@ -491,6 +491,10 @@ REVOKE INSERT, UPDATE, DELETE ON tenant_voice_provisioning_policies FROM dcontac
 REVOKE UPDATE, DELETE ON voice_config_commands, voice_config_command_receipts, voice_config_audit FROM dcontact_app;
 REVOKE INSERT, UPDATE, DELETE ON voice_managed_queue_policies FROM dcontact_app;
 GRANT INSERT ON voice_managed_queue_policies TO dcontact_app;
+-- AM2.1, AM2.3, AM2.6: only these columns, and only inside an Admin's QUEUE_UPDATE command (voice_queue_policy_guard)
+GRANT UPDATE (offer_timeout_sec, max_total_preanswer_sec, terminal_action, no_answer_rest_sec, overflow_queue_id,
+  skill_relax_after_sec, skill_relax_by, business_hours_id, closed_action, closed_queue_id)
+  ON voice_managed_queue_policies TO dcontact_app;
 GRANT EXECUTE ON FUNCTION dc_voice_lock_policy_refs(uuid) TO dcontact_app;
 REVOKE ALL ON FUNCTION dc_voice_lock_config_refs(uuid,uuid[],uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION dc_voice_lock_config_refs(uuid,uuid[],uuid[]) TO dcontact_app;

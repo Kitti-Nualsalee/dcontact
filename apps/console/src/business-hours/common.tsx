@@ -46,6 +46,12 @@ export function useText() {
   };
 }
 
+/** the name and what it is; a schedule that observes a closure set has no kind */
+export const userName = (user: Schedule['usedBy'][number], tx: LooseText) =>
+  user.kind
+    ? tx(user.kind === 'QUEUE' ? 'schedules.queueUser' : 'schedules.flowUser', { name: user.name })
+    : user.name;
+
 /** `Mon–Fri 09:00–18:00`, one line per run of days with the same windows */
 export function weeklyLines(groups: readonly WeeklyGroup[], tx: LooseText): string[] {
   return groups.map((group) => {

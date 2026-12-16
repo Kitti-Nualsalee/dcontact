@@ -24,8 +24,8 @@ export interface Schedule {
   status: ScheduleStatus;
   closureSetId: string | null;
   updatedAt: string;
-  /** flows whose published version reads this schedule */
-  usedBy: { id: string; name: string }[];
+  /** flows whose published version reads this schedule, and voice queues that follow it */
+  usedBy: { id: string; name: string; kind?: 'FLOW' | 'QUEUE' }[];
   /** what the schedule answers right now, whatever its status */
   open: boolean;
   /** when that answer changes next; `null` when it does not change within 60 days */

@@ -10,6 +10,8 @@ import {
   type ChoicesState,
 } from './wrapup-choice.js';
 
+const RETRY_MS = 15_000;
+
 /** Loads the choices of one piece of work. Only a missing endpoint (flag off) means the two fixed outcomes. */
 export function useDispositionChoices(
   load: ((interactionId: string) => Promise<DispositionChoices | null>) | undefined,
@@ -51,6 +53,13 @@ export function useDispositionChoices(
     : loaded && loaded.key === key
       ? loaded.state
       : { status: 'loading', previous };
+  const failed = state.status === 'error';
+  useEffect(() => {
+    // work cannot be recorded without the choices, and a queue may close it after a time: keep trying
+    if (!failed) return;
+    const retry = window.setTimeout(() => setToken((value) => value + 1), RETRY_MS);
+    return () => window.clearTimeout(retry);
+  }, [failed, key]);
   return { state, reload: () => setToken((value) => value + 1) };
 }
 

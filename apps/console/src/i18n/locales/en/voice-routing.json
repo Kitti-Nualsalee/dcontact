@@ -1,7 +1,7 @@
 {
   "activation": {
     "title": "Managed routing",
-    "fixedPolicy": "Fixed policy: offer 20 seconds per Agent; total pre-answer wait 60 seconds; then hang up.",
+    "fixedPolicy": "Offer time, caller wait and what happens when the wait ends are set per queue, in the queue's Distribution tab.",
     "ready": "Managed routing is ready",
     "blocked": "Managed routing is not ready for activation",
     "activateQueue": "Activate queue",
@@ -19,6 +19,7 @@
       "AGENT_HANGUP": "The conversation ended",
       "NO_ELIGIBLE_AGENT": "No eligible Agent",
       "QUEUE_WAIT_EXCEEDED": "The caller reached the longest queue wait set in the flow",
+      "QUEUE_CLOSED": "The call arrived outside the hours of the queue",
       "FLOW_ENDED": "The flow ended the call",
       "FLOW_FAILED": "The flow could not continue",
       "FLOW_TIME_LIMIT": "The call stayed in the flow too long",
@@ -31,13 +32,46 @@
     }
   },
   "recording": {
-    "title": "Call recording",
-    "scope": "Records calls answered by this queue so Supervisors can listen and score them. Automatic QM and transcription stay off for managed queues. The setting applies to the next call, and it cannot be changed while a call is in progress. Calls answered while recording is off have no audio to recover later.",
-    "on": "Recording is on",
-    "off": "Recording is off",
-    "enable": "Turn recording on",
-    "disable": "Turn recording off",
-    "reasonHint": "Enter a reason in the reason field above before changing recording."
+    "title": "Recording and transcription",
+    "scope": "Applies to the next calls. A call taken while recording is off has no recording afterwards.",
+    "on": "On",
+    "off": "Off",
+    "recordGroup": "Recording",
+    "record": {
+      "label": "Record the calls of this queue",
+      "hint": "Supervisors can listen to the calls of their team and evaluate them",
+      "stops": "The next calls will not be recorded. Existing recordings stay.",
+      "stopsBoth": "The next calls will be neither recorded nor transcribed. Existing recordings and transcripts stay."
+    },
+    "transcribeGroup": "Transcription",
+    "transcribe": {
+      "label": "Transcribe every call automatically",
+      "hint": "After a call its recording is sent to the configured transcription service. The text is shown on the evaluation page. Calls are not scored automatically.",
+      "needsRecording": "Turn recording on first; a transcript is made from the recording",
+      "unavailable": "The transcription service is not switched on in this system. Contact your service provider.",
+      "serviceOff": "The transcription service of this system is switched off. The next calls may not be transcribed.",
+      "keepsUntilOff": "The transcription service of this system is switched off. The next calls may not be transcribed. Once you turn this off, you cannot turn it on again until the service is ready."
+    },
+    "language": {
+      "label": "Language of the calls",
+      "hint": "Helps the transcription service choose the right language"
+    },
+    "languages": {
+      "th-TH": "Thai",
+      "en-US": "English"
+    },
+    "save": "Save recording settings",
+    "saved": "Settings saved. They apply to the next calls.",
+    "errors": {
+      "CAPABILITY_NOT_READY": "The settings were not saved, because call handling or the transcription service is not ready. Try again or contact your service provider.",
+      "RESOURCE_NOT_FOUND": "This queue no longer exists. Go back to the list."
+    },
+    "busy": "These settings cannot be changed while the queue or its Agents have a call in progress.",
+    "pause": {
+      "label": "Agents can pause the recording",
+      "hint": "For when a customer gives card details or a code. The paused part is in neither the recording nor the transcript.",
+      "needsRecording": "Turn on call recording first to use this."
+    }
   },
   "config": {
     "navigation": "Routing pages",
@@ -63,7 +97,8 @@
       "NOT_AVAILABLE": "Agent is not available",
       "NO_REQUIRED_SKILLS": "No required skills configured",
       "NO_ELIGIBLE_AVAILABLE_AGENT": "No eligible available Agent. Valid configuration can still be saved."
-    }
+    },
+    "eligibleAfter": "gets calls that waited {{seconds}} seconds"
   },
   "title": "Voice configuration",
   "catalog": "Queues and skills",
@@ -86,7 +121,6 @@
   "code": "Skill code",
   "legacy": "Legacy — read only",
   "managed": "Voice configuration",
-  "queuePolicy": "Offer seconds / total wait seconds / terminal action",
   "active": "Active",
   "inactive": "Inactive",
   "back": "Back to list",
@@ -123,5 +157,258 @@
     "UAT_EXPLICIT": "Operator-approved UAT policy",
     "PLAN_SNAPSHOT": "Approved plan"
   },
-  "hangup": "Hang up"
+  "tabs": {
+    "label": "Queue settings",
+    "general": "General",
+    "distribution": "Distribution",
+    "hours": "Hours",
+    "recording": "Recording",
+    "afterWork": "After work"
+  },
+  "distribution": {
+    "title": "Distribution and waiting",
+    "scope": "Applies to new calls only, and cannot be saved while the queue or its Agents have a call in progress. Calls that come through a flow use the wait and the timeout action of the flow.",
+    "offerGroup": "Offering calls to Agents",
+    "waitGroup": "Caller wait",
+    "serviceGroup": "Service target",
+    "routingStrategy": {
+      "label": "Who is offered a call first",
+      "LONGEST_AVAILABLE_IDLE": {
+        "name": "Longest available",
+        "hint": "Starts with the Agent who has been available the longest"
+      },
+      "LONGEST_SINCE_LAST_INTERACTION": {
+        "name": "Longest since last work",
+        "hint": "Starts with the Agent whose last work ended the longest ago, even if they only just became available"
+      },
+      "ROUND_ROBIN": {
+        "name": "In turn",
+        "hint": "Starts with the Agent who was offered a call the longest ago, so everyone is offered equally"
+      }
+    },
+    "offerTimeoutSec": {
+      "label": "Time for each Agent to answer (seconds)",
+      "hint": "{{least}}–{{most}} seconds, then the next Agent is offered the call. Give Agents on a mobile phone at least 20 seconds"
+    },
+    "noAnswerRestSec": {
+      "label": "Pause offers after a missed call (seconds)",
+      "hint": "{{least}}–{{most}} seconds. 0 skips only the missed call"
+    },
+    "priority": {
+      "label": "Queue priority",
+      "hint": "{{least}}–{{most}}. When queues wait for the same Agent, the higher number goes first"
+    },
+    "maxWaitSec": {
+      "label": "Longest wait (seconds)",
+      "hint": "{{least}}–{{most}} seconds from when the call enters the queue. Above 60 seconds some phone carriers may end the call first"
+    },
+    "limitAction": {
+      "label": "When the wait ends",
+      "HANGUP": "Hang up",
+      "OVERFLOW_QUEUE": "Move to a backup queue"
+    },
+    "overflowQueueId": {
+      "label": "Backup queue",
+      "choose": "Choose a backup queue",
+      "none": "Create another voice queue first to use a backup queue",
+      "hint": "The caller waits up to {{seconds}} more seconds there. A call moves only once, then hangs up",
+      "inactive": "Warning: this backup queue is inactive. Callers whose wait ends are hung up until it is active.",
+      "once": "A call moves only once"
+    },
+    "backupInactive": "{{name}} (inactive)",
+    "backupHidden": "Another team's queue",
+    "slaThresholdSec": {
+      "label": "Answer within (seconds)",
+      "hint": "{{least}}–{{most}} seconds, used for the service level"
+    },
+    "slaTargetPct": {
+      "label": "Target (% of calls)",
+      "hint": "{{least}}–{{most}}% of calls to answer in time. Kept as a target; reports do not show it yet"
+    },
+    "save": "Save distribution",
+    "saved": "Distribution saved. New calls use these values from now on",
+    "unknown": "We are not sure whether the last save went through. Check the result before you change anything else.",
+    "problems": {
+      "range": "Enter a number from {{least}} to {{most}}",
+      "shorterThanOffer": "Must not be shorter than the time for each Agent to answer",
+      "required": "Choose a backup queue",
+      "reason": "Enter a reason of 1–500 characters",
+      "longerThanWait": "Must be less than the longest wait, or it never applies"
+    },
+    "errors": {
+      "CONFIG_BUSY": "The queue or one of its Agents has a call in progress. Your values are still here; save again when it ends.",
+      "VALIDATION_FAILED": "One of the values was not accepted. Check them and save again.",
+      "RESOURCE_NOT_FOUND": "This queue or the backup queue no longer exists. Choose another backup queue or go back to the list.",
+      "REVISION_CONFLICT": "Someone changed this queue. Load the latest values before saving; what you typed is kept.",
+      "NOT_SAVED": "The last save did not go through. Check the values and save again."
+    },
+    "access": {
+      "read": "Read only. Only an Admin can change these values.",
+      "notReady": "These values cannot be changed yet, because your organization has no approved resource policy. Contact your service provider."
+    },
+    "check": "Check the save",
+    "readLatest": "Load the latest values",
+    "kept": "Someone changed this queue while you were typing. The fields below still hold what you typed; saving replaces the latest values.",
+    "useSaved": "Use the latest values instead",
+    "unchanged": "Nothing has changed yet",
+    "skillGroup": "Accept lower skill levels after a wait",
+    "skillRelaxAfterSec": {
+      "label": "Accept lower levels after waiting (seconds)",
+      "hint": "{{least}}–{{most}} seconds, 0 = never. Must be less than the longest wait.",
+      "never": "Never"
+    },
+    "skillRelaxBy": {
+      "label": "How many levels lower",
+      "hint": "{{least}}–{{most}} levels. If level 3 is required, 1 = level 2 and above. Agents without the skill still get no calls."
+    }
+  },
+  "hours": {
+    "title": "Queue hours",
+    "scope": "Applies to new calls only. Calls already waiting when the queue closes are still offered to Agents. A number connected to a flow uses the hours of the flow.",
+    "openGroup": "When the queue takes calls",
+    "closedGroup": "Calls that arrive outside the hours",
+    "schedule": {
+      "label": "Takes calls",
+      "always": "At any time",
+      "hint": "Only active schedules are listed. Change hours and closures on the Business hours page",
+      "none": "There is no active schedule yet. Create one on the Business hours page",
+      "unlisted": "Schedule not in the list",
+      "unlistedHint": "This queue uses a schedule that is not in the list yet. Reload the schedules to see its hours.",
+      "inactive": "This schedule is no longer active. Choose another one, or activate it on the Business hours page.",
+      "fullName": "Full schedule name"
+    },
+    "now": "Now",
+    "week": "Open",
+    "closures": "Closures",
+    "noClosures": "None",
+    "reload": "Reload schedules",
+    "neverOpen": "Warning: this schedule has no open hours. The queue will not take new calls.",
+    "closedAction": {
+      "label": "Calls outside the hours",
+      "hint": "A message before hanging up is not available yet. To play one, connect the number to a flow",
+      "none": "Create another voice queue first to send calls to another queue",
+      "HANGUP": "Hang up",
+      "OVERFLOW_QUEUE": "Send to another queue"
+    },
+    "closedQueue": {
+      "label": "Send to queue",
+      "choose": "Choose a queue",
+      "required": "Choose a queue",
+      "hint": "The call follows the wait of that queue and does not move on to its backup queue. If that queue is closed or cannot take calls, the call hangs up",
+      "inactive": "Warning: this queue is inactive. Calls outside the hours are hung up until it is active.",
+      "sameHours": "Warning: this queue uses the same schedule, so it closes at the same time. Calls outside the hours are hung up.",
+      "fullName": "Full queue name"
+    },
+    "save": "Save queue hours",
+    "saved": "Queue hours saved. They apply to new calls from now on.",
+    "loadFailed": "The latest schedules could not be loaded. Please retry.",
+    "busy": "It cannot be saved while the queue or its Agents have a call in progress.",
+    "reloaded": "The latest schedules are loaded",
+    "errors": {
+      "VALIDATION_FAILED": "One of the values was not accepted. The schedule may have been switched off or deleted. Reload the schedules and check the values.",
+      "RESOURCE_NOT_FOUND": "This queue or the queue to send calls to no longer exists. Choose another queue or go back to the list."
+    }
+  },
+  "afterWork": {
+    "title": "After work",
+    "scope": "The time limit applies to calls that end after you save. The set and the note template apply at once. Create dispositions and sets on the Dispositions page.",
+    "outcome": "Disposition",
+    "time": "Time to record",
+    "note": "Summary note",
+    "none": "None",
+    "save": "Save after-work settings",
+    "saved": "Saved. The time limit applies to calls that end from now on",
+    "set": {
+      "label": "Disposition set",
+      "hint": "What Agents of this queue can choose",
+      "tenantDefault": "Default set ({{name}})"
+    },
+    "required": {
+      "label": "Agents must choose a disposition",
+      "yes": "Yes",
+      "no": "Optional",
+      "yesHint": "Work cannot be saved without a choice. The default is selected beforehand",
+      "noHint": "The default is used when the Agent chooses nothing",
+      "yesNoDefaultHint": "Work cannot be saved without a choice. No default is selected"
+    },
+    "default": {
+      "label": "Default disposition",
+      "choose": "Choose a default",
+      "required": "Choose a default from the set of this queue",
+      "hint": "Used when the Agent chooses nothing",
+      "limitHint": "Used when the time is up and the Agent chose nothing"
+    },
+    "limit": {
+      "label": "Time to record",
+      "toggle": "Close work when the time is up",
+      "hint": "Counted from the end of the call. What the Agent entered is saved, and the next call can come. Phone calls only",
+      "seconds": "Time to record (seconds)",
+      "range": "{{least}}–{{most}} seconds",
+      "value": "{{seconds}} seconds",
+      "off": "No limit"
+    },
+    "template": {
+      "label": "Note template",
+      "hint": "Text the note after a call starts with. Optional. {{count}} / {{most}} characters",
+      "tooLong": "Longer than {{most}} characters"
+    },
+    "loadFailed": "The after-work settings could not be loaded"
+  },
+  "copy": {
+    "open": "Copy this queue",
+    "title": "Copy the queue",
+    "scope": "The new queue gets the saved values of every tab. Values you typed but did not save are not copied. The new queue stays off until you turn it on, and has no phone number.",
+    "name": "Name of the new queue",
+    "defaultName": "{{name}} (copy)",
+    "nameInvalid": "Enter a name of 1–120 characters",
+    "sameTeam": "Required skills are copied too, if this queue has any",
+    "otherTeam": "Skills belong to a team, so the new queue starts without required skills",
+    "reason": "Copied from queue {{name}}",
+    "start": "Create the copy",
+    "resume": "Continue",
+    "cancel": "Cancel",
+    "openCopy": "Open the new queue",
+    "halfMade": "The new queue exists, but not everything is copied yet. It is off, so it takes no calls. You can leave and continue on the page of the new queue, in this browser tab.",
+    "done": "Copied to queue {{name}}. The new queue is off: check its values, connect a number on the Destinations page, then turn it on.",
+    "notCopied": {
+      "skills": "It has no required skills, because it belongs to another team. Set them before you turn it on.",
+      "transcription": "Transcription is off in the new queue, because this system cannot transcribe the way the original queue does.",
+      "afterWorkDefault": "The default disposition and the after-work time limit were not copied, because that disposition is switched off."
+    },
+    "steps": {
+      "create": "Creating the queue",
+      "settings": "Copying the settings",
+      "skills": "Copying the required skills",
+      "afterWork": "Copying the after-work settings"
+    },
+    "failed": {
+      "create": "The queue was not created",
+      "settings": "The settings were not copied",
+      "skills": "The required skills were not copied",
+      "afterWork": "The after-work settings were not copied"
+    },
+    "nameTaken": "A queue with this name exists. Use another name.",
+    "close": "Close",
+    "createUnknown": "We are not sure whether the new queue was created. Press \"Continue\" to check; it is never created twice. If you cancel, look in the list of queues before you create another.",
+    "incomplete": "This queue is a copy that is not finished. Still missing: {{parts}}",
+    "resumeTitle": "Copy the rest",
+    "resumeScope": "Replaces the missing parts with the latest saved values of the original queue.",
+    "byHand": "Set the rest myself",
+    "quota": "You cannot copy this queue, because all {{limit}} allowed queues are in use.",
+    "parts": {
+      "settings": "the settings of the tabs",
+      "skills": "required skills",
+      "afterWork": "after work"
+    },
+    "errors": {
+      "CONFIG_BUSY": "An Agent of this team has a call in progress. Press \"Continue\" when the call ends.",
+      "REVISION_CONFLICT": "Someone changed the new queue during the copy. Press \"Continue\" to use the latest values.",
+      "VALIDATION_FAILED": "Some value of the original queue is not accepted. Check the original, or open the new queue and set this part yourself.",
+      "RESOURCE_NOT_FOUND": "The original queue, the new queue or something they use no longer exists. Open the new queue and set this part yourself.",
+      "REFERENCE_SCOPE_MISMATCH": "Some value of the original queue cannot be used here. Open the new queue and set this part yourself.",
+      "UNAUTHORIZED": "Your session ended. Sign in again, then continue.",
+      "FORBIDDEN": "You may no longer change this queue.",
+      "FAILED": "Check the connection, then press \"Continue\"."
+    }
+  }
 }

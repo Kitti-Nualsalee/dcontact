@@ -195,6 +195,8 @@ export interface QueueDraft {
   setId: string | null;
   required: boolean;
   defaultDispositionId: string | null;
+  /** AM2.2: the queue closes work after a time limit (set on the queue's own page), and that needs a default */
+  limited: boolean;
 }
 
 export function queueDraft(binding: QueueBindingView): QueueDraft {
@@ -202,6 +204,7 @@ export function queueDraft(binding: QueueBindingView): QueueDraft {
     setId: binding.setId,
     required: binding.required,
     defaultDispositionId: binding.defaultDispositionId,
+    limited: typeof binding.wrapupLimitSec === 'number',
   };
 }
 
@@ -248,13 +251,13 @@ export function withSet(
 
 export type QueueProblem = 'defaultRequired' | 'defaultNotInSet';
 
-/** an optional queue needs a default that is enabled and offered by the queue's set */
+/** an optional queue, or one with a time limit, needs a default that is enabled and offered by the queue's set */
 export function queueProblem(
   draft: QueueDraft,
   sets: readonly DispositionSetView[],
   dispositions: readonly DispositionView[],
 ): QueueProblem | undefined {
-  if (draft.required) return undefined;
+  if (draft.required && !draft.limited) return undefined;
   if (!draft.defaultDispositionId) return 'defaultRequired';
   const choices = setChoices(effectiveSet(draft.setId, sets), dispositions);
   return choices.some((item) => item.id === draft.defaultDispositionId)
@@ -267,7 +270,7 @@ export function queueInput(draft: QueueDraft) {
     setId: draft.setId,
     required: draft.required,
     // a required queue has no use for a default: sending one would only make the API check it
-    defaultDispositionId: draft.required ? null : draft.defaultDispositionId,
+    defaultDispositionId: draft.required && !draft.limited ? null : draft.defaultDispositionId,
   };
 }
 

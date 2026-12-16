@@ -279,6 +279,8 @@ model Queue {
   // universal queue: supports several channels in one queue
   channels                      ChannelType[]
   slaThresholdSec               Int                      @default(20) @map("sla_threshold_sec")
+  /// AM2.1 the share of calls to answer within slaThresholdSec
+  slaTargetPct                  Int                      @default(80) @map("sla_target_pct")
   maxWaitSec                    Int?                     @map("max_wait_sec")
   offerTimeoutSec               Int?                     @map("offer_timeout_sec")
   offerTimeoutAction            QueueOfferTimeoutAction? @map("offer_timeout_action")
@@ -4676,6 +4678,7 @@ model Interaction {
   @@unique([tenantId, id], map: "interactions_tenant_managed_id")
   @@unique([tenantId, externalId])
   @@index([tenantId, queuedAt])
+  @@index([tenantId, agentId, endedAt])
   @@index([tenantId, conversationId, queuedAt])
   @@index([tenantId, reopenedFromInteractionId])
   @@index([tenantId, ivrInputExpiresAt])
@@ -4697,6 +4700,8 @@ model InteractionWrapupResult {
   dispositionCode   String?     @map("disposition_code")
   dispositionNameTh String?     @map("disposition_name_th")
   dispositionNameEn String?     @map("disposition_name_en")
+  /// the time limit of the queue closed the work (AM2.2)
+  autoClosed        Boolean     @default(false) @map("auto_closed")
   interaction   Interaction @relation(fields: [tenantId, interactionId, ownerAgentId], references: [tenantId, id, agentId], onDelete: NoAction, onUpdate: NoAction, map: "interaction_wrapup_results_owner_fkey")
 
   @@index([tenantId, ownerAgentId, recordedAt(sort: Desc), interactionId(sort: Desc)], map: "interaction_wrapup_results_owner_recorded_idx")
@@ -5102,6 +5107,9 @@ enum RecordingAuditAction {
   LEGAL_HOLD_RELEASED
   // Telephony stopped trying to archive because the source file will never exist (e.g. hung up before FreeSWITCH created the file)
   ARCHIVE_ABANDONED
+  // PAUSED and RESUMED are requests; these say that FreeSWITCH accepted them
+  PAUSE_CONFIRMED
+  RESUME_CONFIRMED
 }
 
 model Recording {
@@ -5114,6 +5122,9 @@ model Recording {
   telephonyPath  String                 @map("telephony_path")
   channelLayout  RecordingChannelLayout @default(STEREO) @map("channel_layout")
   pauseIntervals Json                   @default("[]") @map("pause_intervals")
+  // RECORDING | PENDING | PAUSED: what FreeSWITCH accepted for the last request; pauseIntervals is what was asked for
+  captureState   String                 @default("RECORDING") @map("capture_state")
+  captureRequest Int                    @default(0) @map("capture_request")
   durationSec    Int?                   @map("duration_sec")
   startedAt      DateTime               @map("started_at")
   endedAt        DateTime?              @map("ended_at")
@@ -7367,6 +7378,18 @@ model VoiceManagedQueuePolicy {
   maxTotalPreanswerSec Int     @default(60) @map("max_total_preanswer_sec")
   terminalAction       String  @default("HANGUP") @map("terminal_action")
   skipTimedOutAgent    Boolean @default(true) @map("skip_timed_out_agent")
+  /// AM2.1 how long an Agent who missed a call is not offered this queue's calls; 0 = only that call
+  noAnswerRestSec      Int     @default(0) @map("no_answer_rest_sec")
+  /// AM2.1 where a call goes when its wait ends, with terminalAction = OVERFLOW_QUEUE
+  overflowQueueId      String? @map("overflow_queue_id") @db.Uuid
+  /// AM2.6 seconds of waiting after which skill_relax_by lower levels are enough; 0 = never
+  skillRelaxAfterSec   Int     @default(0) @map("skill_relax_after_sec")
+  skillRelaxBy         Int     @default(1) @map("skill_relax_by")
+  /// AM2.3 the schedule the queue takes calls in; NULL = at any time
+  businessHoursId      String? @map("business_hours_id") @db.Uuid
+  /// AM2.3 what a call meets outside the schedule: HANGUP | OVERFLOW_QUEUE
+  closedAction         String  @default("HANGUP") @map("closed_action")
+  closedQueueId        String? @map("closed_queue_id") @db.Uuid
   queue                Queue   @relation(fields: [tenantId, queueId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction)
 
   @@id([tenantId, queueId])
@@ -8596,6 +8619,9 @@ model QueueDispositionSettings {
   setId                String?  @map("set_id") @db.Uuid
   required             Boolean  @default(true)
   defaultDispositionId String?  @map("default_disposition_id") @db.Uuid
+  /// the time an Agent has to record a call before it is closed; null = no limit (AM2.2)
+  wrapupLimitSec       Int?     @map("wrapup_limit_sec")
+  noteTemplate         String?  @map("note_template")
   updatedAt            DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
 
   @@index([tenantId, setId], map: "queue_disposition_settings_set_idx")

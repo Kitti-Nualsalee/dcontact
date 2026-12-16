@@ -4,6 +4,8 @@ type Interaction = NonNullable<AgentWorkspaceSnapshot['interaction']>;
 
 export interface WrapupDraft {
   note: string;
+  /** AM2.2 the queue's note template this draft started from; unchanged, it is not a note yet */
+  template?: string;
   disposition?: string;
   /** AM3 the tenant disposition picked (voice VOICE_NOTE_V1 work with choices) */
   dispositionId?: string;
@@ -12,6 +14,8 @@ export interface WrapupDraft {
   reconciling: boolean;
   error?: 'wrapupFailed' | 'dispositionNotOffered';
   result?: WrapupResultV1;
+  /** AM2.2 what was typed when the server closed the work without it */
+  unsavedNote?: string;
   alreadyCompleted: boolean;
   intent?: WrapupIntentV1;
   inFlight: boolean;
@@ -82,7 +86,11 @@ export class WrapupRuntime {
       (draft) =>
         !draft.result &&
         Boolean(
-          draft.note || draft.disposition || draft.dispositionId || draft.pending || draft.unknown,
+          (draft.note && draft.note !== draft.template) ||
+          draft.disposition ||
+          draft.dispositionId ||
+          draft.pending ||
+          draft.unknown,
         ),
     );
   }

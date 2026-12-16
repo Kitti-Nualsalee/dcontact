@@ -1,5 +1,34 @@
+import { createBusinessHoursApi, type BusinessHoursApi } from '../business-hours/api.js';
+import { createDispositionsApi, type DispositionsApi } from '../dispositions/api.js';
 import { createConfigApi, type ConfigApi } from './config-api.js';
 export type CatalogKind = 'queues' | 'skills';
+/** AM2.1: how a managed queue offers its calls and how long its callers wait; times are in seconds. */
+export interface QueueDistribution {
+  offerTimeoutSec: number;
+  noAnswerRestSec: number;
+  maxWaitSec: number;
+  limitAction: 'HANGUP' | 'OVERFLOW_QUEUE';
+  overflowQueueId: string | null;
+  routingStrategy: 'LONGEST_AVAILABLE_IDLE' | 'LONGEST_SINCE_LAST_INTERACTION' | 'ROUND_ROBIN';
+  priority: number;
+  slaThresholdSec: number;
+  slaTargetPct: number;
+  /** AM2.6: waiting after which `skillRelaxBy` lower skill levels are enough, 0 = never; absent from an older API */
+  skillRelaxAfterSec?: number;
+  skillRelaxBy?: number;
+}
+/** AM2.3: when a managed queue takes calls, and what a call meets that arrives outside those hours. */
+export interface QueueHours {
+  /** `null` = at any time */
+  businessHoursId: string | null;
+  closedAction: 'HANGUP' | 'OVERFLOW_QUEUE';
+  closedQueueId: string | null;
+}
+/** AM2.4: whether the recorded calls of a managed queue are transcribed. */
+export interface QueueTranscription {
+  mode: 'OFF' | 'AUTOMATIC' | 'MANUAL';
+  language: string;
+}
 export interface CatalogItem {
   id: string;
   name: string;
@@ -11,13 +40,23 @@ export interface CatalogItem {
   code?: string | null;
   isActive?: boolean;
   recordingEnabled?: boolean;
+  /** AM2.4: the Agent may pause the recording of a call; absent from an older API */
+  recordingPauseEnabled?: boolean;
+  /** absent from an API before AM2.4 */
+  transcription?: QueueTranscription;
   policy?: { offerTimeoutSec: number; maxTotalPreanswerSec: number; terminalAction: string } | null;
+  /** absent from an API before AM2.1, null for a legacy queue */
+  distribution?: QueueDistribution | null;
+  /** absent from an API before AM2.3, null for a legacy queue */
+  hours?: QueueHours | null;
 }
 export interface Capabilities {
   version: number;
   canWrite: boolean;
   configuration: { ready: boolean; reasons: string[] };
   managedRouting: { ready: boolean; reasons: string[] };
+  /** AM2.4: whether calls can be transcribed here; absent from an older API */
+  transcription?: { ready: boolean; reasons: string[] };
   policyRevision: number | null;
   sourceKind: string | null;
   limits: Record<string, { used: number; limit: number }> | null;
@@ -32,6 +71,10 @@ export class CatalogApiError extends Error {
 }
 export interface CatalogApi {
   config?: ConfigApi;
+  /** AM2.2: what Agents record after the calls of a queue */
+  dispositions?: DispositionsApi;
+  /** AM2.3: the schedules a queue may follow */
+  businessHours?: BusinessHoursApi;
   capabilities(): Promise<Capabilities>;
   teams(): Promise<{ items: { id: string; name: string }[] }>;
   list(
@@ -77,6 +120,8 @@ export function createCatalogApi(options: {
   }
   return {
     config: createConfigApi(options),
+    dispositions: createDispositionsApi(options),
+    businessHours: createBusinessHoursApi(options),
     capabilities: () => request('capabilities'),
     teams: () => request('teams'),
     list: (kind, cursor) =>

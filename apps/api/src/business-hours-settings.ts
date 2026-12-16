@@ -52,6 +52,12 @@ export interface BusinessClosureSetView {
   usedBy: { id: string; name: string }[];
 }
 
+export interface ScheduleUser {
+  id: string;
+  name: string;
+  kind: 'FLOW' | 'QUEUE';
+}
+
 export interface BusinessHoursView {
   id: string;
   name: string;
@@ -60,8 +66,8 @@ export interface BusinessHoursView {
   status: 'DRAFT' | 'ACTIVE';
   closureSetId: string | null;
   updatedAt: string;
-  /** flows whose published version reads this schedule */
-  usedBy: { id: string; name: string }[];
+  /** flows whose published version reads this schedule, and queues that follow it */
+  usedBy: ScheduleUser[];
   /** what the schedule answers right now, whatever its status */
   open: boolean;
   /** when that answer changes next; `null` when it does not within 60 days */
@@ -92,36 +98,43 @@ const closureView = (row: ClosureRow): BusinessClosureView => ({
 
 const weeklyOf = (value: unknown) => (Array.isArray(value) ? value : []) as WeeklyWindow[];
 
-async function role(tx: Tx, actor: FlowActor): Promise<'ADMIN' | 'SUPERVISOR'> {
+async function reader(tx: Tx, actor: FlowActor) {
   const user = await tx.user.findFirst({
     where: { id: actor.userId, tenantId: actor.tenantId, isActive: true },
-    select: { role: true },
+    select: { role: true, teamId: true },
   });
   if (user?.role !== 'ADMIN' && user?.role !== 'SUPERVISOR') throw new FlowError('FORBIDDEN');
-  return user.role;
+  return { role: user.role, teamId: user.teamId };
 }
 
 async function admin(tx: Tx, actor: FlowActor): Promise<void> {
-  if ((await role(tx, actor)) !== 'ADMIN') throw new FlowError('FORBIDDEN');
+  if ((await reader(tx, actor)).role !== 'ADMIN') throw new FlowError('FORBIDDEN');
 }
 
+/** `teamId` leaves out the queues of other teams, which a Supervisor does not see in the voice catalog either. */
 async function usage(
   tx: Tx,
   tenantId: string,
-): Promise<Map<string, { id: string; name: string }[]>> {
-  const rows = await tx.$queryRaw<
-    { schedule_id: string; flow_id: string; name: string }[]
-  >(Prisma.sql`
-    SELECT ref.value AS schedule_id, f.id AS flow_id, f.name
+  teamId?: string | null,
+): Promise<Map<string, ScheduleUser[]>> {
+  const rows = await tx.$queryRaw<(ScheduleUser & { schedule_id: string })[]>(Prisma.sql`
+    SELECT ref.value AS schedule_id, f.id, f.name, 'FLOW' AS kind
     FROM flows f
     JOIN flow_versions v ON v.tenant_id = f.tenant_id AND v.id = f.published_version_id
     CROSS JOIN LATERAL jsonb_array_elements_text(v.compiled -> 'references' -> 'businessHoursIds') ref
-    WHERE f.tenant_id = ${tenantId}::uuid`);
-  const used = new Map<string, { id: string; name: string }[]>();
+    WHERE f.tenant_id = ${tenantId}::uuid
+    UNION ALL
+    SELECT p.business_hours_id::text, q.id, q.name, 'QUEUE'
+    FROM voice_managed_queue_policies p
+    JOIN queues q ON q.tenant_id = p.tenant_id AND q.id = p.queue_id
+    WHERE p.tenant_id = ${tenantId}::uuid AND p.business_hours_id IS NOT NULL
+      AND (${teamId === undefined} OR q.team_id = ${teamId ?? null}::uuid)
+    ORDER BY kind, name, id`);
+  const used = new Map<string, ScheduleUser[]>();
   for (const row of rows)
     used.set(row.schedule_id, [
       ...(used.get(row.schedule_id) ?? []),
-      { id: row.flow_id, name: row.name },
+      { id: row.id, name: row.name, kind: row.kind },
     ]);
   return used;
 }
@@ -305,8 +318,8 @@ export class BusinessHoursSettings {
     const { current, used, rows, sets, settings } = await this.tenant(
       actor.tenantId,
       async (tx) => {
-        const current = await role(tx, actor);
-        const used = await usage(tx, actor.tenantId);
+        const { role: current, teamId } = await reader(tx, actor);
+        const used = await usage(tx, actor.tenantId, current === 'SUPERVISOR' ? teamId : undefined);
         const [rows, sets, settings] = await Promise.all([
           tx.businessHours.findMany({
             where: { tenantId: actor.tenantId },
@@ -447,8 +460,9 @@ export class BusinessHoursSettings {
         });
         if (expected !== undefined && expected !== current.updatedAt.toISOString())
           throw new FlowError('REVISION_CONFLICT');
-        const flows = (await usage(tx, actor.tenantId)).get(id) ?? [];
-        if (status === 'DRAFT' && flows.length)
+        const users = (await usage(tx, actor.tenantId)).get(id) ?? [];
+        const flows = users.filter((user) => user.kind === 'FLOW');
+        if (status === 'DRAFT' && users.length)
           throw new FlowError('VALIDATION_FAILED', { field: 'status' });
         if (closureSetId) await this.closureSetExists(tx, actor.tenantId, closureSetId);
         const saved = await tx.businessHours.update({
@@ -515,6 +529,7 @@ export class BusinessHoursSettings {
       if (expected !== undefined && expected !== current.updatedAt.toISOString())
         throw new FlowError('REVISION_CONFLICT');
       if ((await usage(tx, actor.tenantId)).has(id)) throw new FlowError('IN_USE');
+      // a queue that starts to follow the schedule meanwhile waits for this lock, then finds it gone
       await tx.businessHours.delete({ where: { id } });
       await audit(tx, actor, 'SCHEDULE_DELETED', id, scheduleSnapshot(current), null);
       return { id };
@@ -606,7 +621,7 @@ export class BusinessHoursSettings {
           const used = await usage(tx, actor.tenantId);
           const flows = new Map<string, string[]>();
           for (const schedule of observers)
-            for (const flow of used.get(schedule.id) ?? [])
+            for (const flow of (used.get(schedule.id) ?? []).filter((user) => user.kind === 'FLOW'))
               flows.set(flow.id, [...(flows.get(flow.id) ?? []), schedule.id]);
           for (const [flowId, businessHoursIds] of flows)
             await tx.flowAuditEvent.create({
