@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, SearchField, Tab, TabList, TabPanel, Tabs, TextField } from '@d-contact/ui-react';
 import { AgentApiError } from './agent-api-error.js';
@@ -85,6 +85,10 @@ const MOVING_REREAD_MS = 1_000;
 
 const OPEN = ['REQUESTED', 'RINGING', 'TALKING', 'COMPLETING', 'RETURNING'];
 const SEARCH_DELAY_MS = 250;
+/** the most colleagues the server lists at once */
+const COLLEAGUES_MAX = 50;
+/** a press this soon after the step changed was meant for what was there before */
+const SETTLE_MS = 400;
 /** the server takes the customer back after five minutes; say so a minute before */
 const HOLD_WARNING_MS = 240_000;
 
@@ -432,7 +436,8 @@ export function TransferNotice({
       ) : null}
       {transferredFrom ? (
         <section
-          className="aw-transfer-notice"
+          tabIndex={-1}
+          className="aw-transfer-notice aw-transfer-from"
           data-tone="info"
           aria-label={t('transfer.fromTitle')}
         >
@@ -475,6 +480,10 @@ function ConsultSteps({
   const step = CONSULT_STEP[consult.status as keyof typeof CONSULT_STEP];
   const talking = step === 'talking';
   const canReturn = talking || step === 'ringing';
+  const since = useRef(0);
+  useLayoutEffect(() => {
+    since.current = Date.now();
+  }, [step]);
   return (
     <section
       ref={section}
@@ -487,7 +496,9 @@ function ConsultSteps({
         {t(`transfer.consult.${step}`, { agent })}
       </strong>
       {held === undefined ? null : (
-        <span role="timer">{t('transfer.consult.held', { duration: clock(held) })}</span>
+        <span role="timer" className="aw-consult-held">
+          {t('transfer.consult.held', { duration: clock(held) })}
+        </span>
       )}
       <span>
         {t(talking ? 'transfer.consult.talkingHint' : 'transfer.consult.waitHint')}
@@ -495,20 +506,8 @@ function ConsultSteps({
       </span>
       {canReturn ? (
         <div className="aw-consult-actions">
-          {talking ? (
-            <Button
-              key="complete"
-              size="sm"
-              variant="primary"
-              isPending={consult.pending === 'complete'}
-              isDisabled={consult.pending === 'return'}
-              onPress={() => void consult.act('complete')}
-            >
-              {t('transfer.consult.complete')}
-            </Button>
-          ) : null}
+          {/* first, so that it stays where it is when the colleague answers */}
           <Button
-            key="return"
             size="sm"
             variant="secondary"
             isPending={consult.pending === 'return'}
@@ -517,6 +516,19 @@ function ConsultSteps({
           >
             {t('transfer.consult.return')}
           </Button>
+          {talking ? (
+            <Button
+              size="sm"
+              variant="primary"
+              isPending={consult.pending === 'complete'}
+              isDisabled={consult.pending === 'return'}
+              onPress={() => {
+                if (Date.now() - since.current >= SETTLE_MS) void consult.act('complete');
+              }}
+            >
+              {t('transfer.consult.complete')}
+            </Button>
+          ) : null}
           <span className="aw-transfer-hint">
             {t(talking ? 'transfer.consult.hangupHint' : 'transfer.consult.ringHint', { agent })}
           </span>
@@ -554,6 +566,20 @@ export function ConsultNotice({
     const timer = setInterval(() => reading.current(), MOVING_REREAD_MS);
     return () => clearInterval(timer);
   }, [id]);
+  const notice = useRef<HTMLElement>(null);
+  const status = consult?.status;
+  const lastStatus = useRef(status);
+  useEffect(() => {
+    const before = lastStatus.current;
+    lastStatus.current = status;
+    if (before === status || !before || !focusIsLost()) return;
+    // the customer has joined, or the colleague has gone
+    const next = status
+      ? notice.current
+      : (document.querySelector<HTMLElement>('.aw-transfer-from') ??
+        document.querySelector<HTMLElement>('.aw-call-caller'));
+    next?.focus({ preventScroll: true });
+  }, [status]);
   if (!consult) return null;
   const agent = consult.agentName ?? t('transfer.unknownAgent');
   const step =
@@ -564,6 +590,8 @@ export function ConsultNotice({
         : 'asked';
   return (
     <section
+      ref={notice}
+      tabIndex={-1}
       className="aw-transfer-notice aw-consult"
       data-tone={step === 'receiving' ? 'wait' : 'info'}
       aria-labelledby={title}
@@ -590,6 +618,7 @@ export function ConsultNotice({
           >
             {t('transfer.consult.leave')}
           </Button>
+          <span className="aw-transfer-hint">{t('transfer.consult.leaveHint', { agent })}</span>
         </div>
       ) : null}
       <p role="alert" className="aw-transfer-error">
@@ -659,12 +688,15 @@ function Choices({ state, kind }: { state: CallTransferState; kind: TransferKind
   const words = queues ? 'transfer' : 'transfer.agents';
   const name = useId();
   const body = useRef<HTMLDivElement>(null);
-  const [targets, setTargets] = useState<Target[]>();
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [loaded, setLoaded] = useState<{ search: string; list: Target[] }>();
+  const [failedSearch, setFailedSearch] = useState<string>();
   const [query, setQuery] = useState('');
   const wanted = query.trim();
   // the server looks colleagues up, because there can be more than one list holds
   const search = queues ? '' : wanted;
+  // never the answer to other words than those in the field
+  const targets = loaded?.search === search ? loaded.list : undefined;
+  const loadFailed = failedSearch === search;
   const load = useRef(() => state.targets?.(kind, search));
   load.current = () => state.targets?.(kind, search);
   const round = useRef(0);
@@ -686,11 +718,11 @@ function Choices({ state, kind }: { state: CallTransferState; kind: TransferKind
           ),
         );
         for (const target of list) seen.current.set(target.id, target);
-        setTargets(list);
-        setLoadFailed(false);
+        setLoaded({ search, list });
+        setFailedSearch(undefined);
       },
       () => {
-        if (current === round.current) setLoadFailed(true);
+        if (current === round.current) setFailedSearch(search);
       },
     );
   };
@@ -716,14 +748,14 @@ function Choices({ state, kind }: { state: CallTransferState; kind: TransferKind
       (target) => !queues || target.name.toLocaleLowerCase().includes(wanted.toLocaleLowerCase()),
     )
     .sort((a, b) => order.current.indexOf(a.id) - order.current.indexOf(b.id));
-  const choice = targets && seen.current.get(state.targetIds[kind] ?? '');
+  const choice = loaded && seen.current.get(state.targetIds[kind] ?? '');
   const chosen = choice && takesCalls(kind, choice) ? choice : undefined;
   // chosen, and no longer free while the Agent was writing
   const gone = chosen ? undefined : choice;
-  const settled = !!targets && !gone;
+  const settled = !!loaded && !gone;
   useEffect(() => {
     // "Try again" or the send button just went away
-    if (targets && focusIsLost()) focusSearch();
+    if (loaded && focusIsLost()) focusSearch();
   }, [settled, !!targets]);
   const tooLong = [...state.note.trim()].length > NOTE_MAX;
   return (
@@ -738,13 +770,19 @@ function Choices({ state, kind }: { state: CallTransferState; kind: TransferKind
         {!targets && loadFailed ? (
           <div className="aw-transfer-load">
             <p role="alert">{t(`${words}.loadFailed`)}</p>
-            <Button size="sm" onPress={() => void read()}>
+            <Button
+              size="sm"
+              onPress={() => {
+                setFailedSearch(undefined);
+                void read();
+              }}
+            >
               {t('transfer.retry')}
             </Button>
           </div>
         ) : !targets ? (
           <p className="aw-transfer-load" role="status" aria-busy="true">
-            {t(`${words}.loading`)}
+            {t(wanted && !queues ? 'transfer.agents.searching' : `${words}.loading`)}
           </p>
         ) : shown.length === 0 ? (
           <p className="aw-transfer-load" role="status">
@@ -777,6 +815,12 @@ function Choices({ state, kind }: { state: CallTransferState; kind: TransferKind
             ))}
           </fieldset>
         )}
+        {chosen && targets && !shown.some((target) => target.id === chosen.id) ? (
+          <p className="aw-transfer-hint">{t('transfer.chosen', { name: chosen.name })}</p>
+        ) : null}
+        {!queues && shown.length >= COLLEAGUES_MAX ? (
+          <p className="aw-transfer-hint">{t('transfer.agents.more', { max: COLLEAGUES_MAX })}</p>
+        ) : null}
         <TextField
           multiline
           label={t('transfer.note')}
@@ -803,13 +847,19 @@ function Choices({ state, kind }: { state: CallTransferState; kind: TransferKind
           variant="primary"
           isPending={state.sending}
           isDisabled={!chosen || tooLong}
+          // a long name is cut off on the button
+          aria-label={
+            chosen && !state.sending ? t(`${words}.send`, { name: chosen.name }) : undefined
+          }
           onPress={() => chosen && void state.send(kind, chosen)}
         >
-          {state.sending
-            ? t('transfer.sending')
-            : chosen
-              ? t(`${words}.send`, { name: chosen.name })
-              : t(`${words}.sendNone`)}
+          <span className="aw-transfer-send">
+            {state.sending
+              ? t('transfer.sending')
+              : chosen
+                ? t(`${words}.send`, { name: chosen.name })
+                : t(`${words}.sendNone`)}
+          </span>
         </Button>
         {chosen ? <span className="aw-transfer-hint">{t(`${words}.sendHint`)}</span> : null}
       </footer>

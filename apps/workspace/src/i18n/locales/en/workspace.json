@@ -1283,7 +1283,9 @@
       "sendNone": "Choose an Agent first",
       "sendHint": "Talk first, then decide whether to transfer.",
       "refused": "Not called. This Agent is no longer free. Choose someone else. The customer is still with you.",
-      "gone": "{{name}} is no longer free. Choose someone else."
+      "gone": "{{name}} is no longer free. Choose someone else.",
+      "more": "Showing the first {{max}}. Search by name or team to find others.",
+      "searching": "Searching"
     },
     "consult": {
       "bar": "Customer on hold",
@@ -1321,8 +1323,9 @@
       "receivingHint": "Do not hang up. The customer is about to join.",
       "return": "Back to the customer",
       "leave": "End this conversation",
-      "popupQueue": "{{queue}} · before a transfer",
-      "title": "Before a transfer"
-    }
+      "title": "Talk before a transfer",
+      "leaveHint": "The customer goes back to {{agent}}. Hanging up does the same."
+    },
+    "chosen": "Chosen: {{name}}"
   }
 }

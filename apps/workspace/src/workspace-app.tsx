@@ -3047,7 +3047,11 @@ function AgentWorkspace({
           onSelectionChange={(key) => setListTab(key as ListTab)}
         >
           <TabList aria-label={t('layout.list.label')}>
-            <Tab id="open">{t('layout.list.open', { count: (current ? 1 : 0) + chatRooms })}</Tab>
+            <Tab id="open">
+              {t('layout.list.open', {
+                count: (current || snapshot?.consult ? 1 : 0) + chatRooms,
+              })}
+            </Tab>
             <Tab id="closed">
               {t('layout.list.closed', {
                 count: (savedWrapup ? 1 : 0) + (chatState?.closed.length ?? 0),
@@ -3141,6 +3145,28 @@ function AgentWorkspace({
                       <span className="aw-channel">
                         {current.callback ? t('layout.channelCallback') : t('layout.channelVoice')}
                       </span>
+                    </span>
+                  </button>
+                </li>
+              </ul>
+            ) : snapshot?.consult ? (
+              <ul className="aw-v3-items">
+                <li className="aw-v3-item">
+                  <button
+                    type="button"
+                    aria-current={!viewingRecent && !chatInView ? 'true' : undefined}
+                    onClick={() => {
+                      setSelection('current');
+                      webchat?.store.select(null);
+                    }}
+                  >
+                    <span className="aw-v3-item-icon">
+                      <PaneIcon name="phone" />
+                    </span>
+                    <span className="aw-v3-item-copy">
+                      <strong>{snapshot.consult.agentName ?? t('transfer.unknownAgent')}</strong>
+                      <span className="aw-work-meta">{t('transfer.consult.title')}</span>
+                      <span className="aw-channel">{t('layout.channelVoice')}</span>
                     </span>
                   </button>
                 </li>
@@ -3400,10 +3426,19 @@ function AgentWorkspace({
       </div>
     ) : null;
 
+  // #1267 in front of whatever the Agent looks at: the call is with a colleague, and a customer waits
+  const consultCall = current ? undefined : snapshot?.consult;
+  const consultNotice = (
+    <ConsultNotice
+      consult={consultCall}
+      api={callTransfers}
+      reread={() => void refreshSnapshot()}
+    />
+  );
   const currentView = (
     <div className="aw-v3-view" hidden={viewingRecent || chatInView}>
       <div className="aw-v3-context">
-        <strong className="aw-call-caller">
+        <strong className="aw-call-caller" tabIndex={-1}>
           {caller ?? t(snapshot?.consult ? 'transfer.consult.title' : 'layout.noCurrent')}
         </strong>
         {current ? <span className="aw-v3-context-meta">{current.id}</span> : null}
@@ -3438,11 +3473,7 @@ function AgentWorkspace({
       ) : null}
       {viewingRecent || chatInView ? null : recordingBar}
       <TransferNotice state={callTransfer} call={current} now={now} />
-      <ConsultNotice
-        consult={current ? undefined : snapshot?.consult}
-        api={callTransfers}
-        reread={() => void refreshSnapshot()}
-      />
+      {viewingRecent || chatInView ? null : consultNotice}
       <TransferPanel state={callTransfer} />
       <FlowData items={current?.flowData} />
       {current ? (
@@ -3547,6 +3578,7 @@ function AgentWorkspace({
       </h2>
       {viewingRecent || chatInView ? recordingBar : null}
       {chatView}
+      {viewingRecent || chatInView ? consultNotice : null}
       {currentView}
       {recentView}
     </section>
@@ -3902,14 +3934,8 @@ function AgentWorkspace({
     !snapshot?.interaction && snapshot?.consult?.status === 'RINGING'
       ? {
           id: snapshot.consult.id,
-          caller: t('transfer.consult.incoming', {
-            agent: snapshot.consult.agentName ?? t('transfer.unknownAgent'),
-          }),
-          queue: {
-            name: t('transfer.consult.popupQueue', {
-              queue: snapshot.consult.queueName ?? t('offer.unknownQueue'),
-            }),
-          },
+          caller: snapshot.consult.agentName ?? t('transfer.unknownAgent'),
+          queue: { name: snapshot.consult.queueName ?? t('offer.unknownQueue') },
         }
       : undefined;
   const offered = snapshot?.interaction?.state === 'ASSIGNED' ? snapshot.interaction : consulted;
@@ -3948,6 +3974,12 @@ function AgentWorkspace({
                 id: ringingId,
                 caller: offered?.caller ?? t('offer.noNumber'),
                 queue: offered?.queue?.name ?? t('offer.unknownQueue'),
+                ...(consulted
+                  ? {
+                      kind: t('transfer.consult.title'),
+                      announcement: t('transfer.consult.incoming', { agent: consulted.caller }),
+                    }
+                  : {}),
                 pending: popupDeviceAccept === 'pending',
                 device: gateDevicesMode ? attachedDevice?.label : undefined,
                 error:

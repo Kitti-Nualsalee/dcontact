@@ -129,6 +129,7 @@ async function open(
   await page.route('**/api/v1/workspace/agent/interactions/*/consult-targets*', (route) => {
     const search = new URL(route.request().url()).searchParams.get('search') ?? '';
     searched.push(search);
+    if (server.targets === 'fail') return route.fulfill({ status: 500, json: {} });
     const agents = AGENTS.filter((agent) =>
       `${agent.name} ${agent.teamName}`.toLowerCase().includes(search.toLowerCase()),
     );
@@ -444,10 +445,14 @@ test('the Agent asks a colleague first, talks and transfers', async ({ page }) =
   await expect(steps(page, 'ringing').getByRole('timer')).toContainText('0:0');
   await expect(page.getByRole('button', { name: text('consult.complete') })).toHaveCount(0);
   await check(page, 'consult-th-ringing');
+  // the way back does not turn into the transfer under the pointer
+  const back = page.getByRole('button', { name: text('consult.return') });
+  const before = await back.boundingBox();
 
   interaction.transfer = { ...nida, id, status: 'TALKING', customerHeldAt: ago(41) };
   const talking = steps(page, 'talking');
   await expect(talking).toContainText(text('consult.hangupHint', { agent }));
+  expect(await back.boundingBox()).toEqual(before);
   await check(page, 'consult-th-talking');
   await talking.getByRole('button', { name: text('consult.complete') }).click();
   expect(acted).toEqual([`${id} complete`]);
@@ -492,6 +497,24 @@ test('a colleague who does not answer gives the customer back, and the Agent is 
   await expect(back).toHaveCount(0);
 });
 
+test('a search that fails says so instead of showing other names', async ({ page }) => {
+  const { server } = await open(page);
+  await button(page).click();
+  await panel(page)
+    .getByRole('tab', { name: text('tab.CONSULT') })
+    .click();
+  await expect(panel(page).getByRole('radio')).toHaveCount(3);
+  server.targets = 'fail';
+  await panel(page).getByRole('searchbox').fill('claims');
+  await expect(panel(page).getByRole('alert').first()).toHaveText(text('agents.loadFailed'));
+  await expect(panel(page).getByRole('radio')).toHaveCount(0);
+  server.targets = undefined;
+  await panel(page)
+    .getByRole('button', { name: text('retry') })
+    .click();
+  await expect(panel(page).getByRole('radio')).toHaveCount(1);
+});
+
 test('an Agent whose own part ended is told where the customer went', async ({ page }) => {
   await open(page, {
     state: 'WRAPUP',
@@ -516,6 +539,9 @@ test('the colleague sees who calls, the note once they talk, and can end it', as
   await check(page, 'consult-th-asked');
   await asked.getByRole('button', { name: text('consult.leave') }).click();
   expect(acted).toEqual(['c1 leave']);
+  // the button went away: the focus stays with the call
+  server.consult = { ...call, status: 'COMPLETING', note: null };
+  await expect(steps(page, 'receiving')).toBeFocused();
   server.consult = undefined;
   await expect(asked).toHaveCount(0);
 });
