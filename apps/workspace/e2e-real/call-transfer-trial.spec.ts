@@ -69,7 +69,7 @@ interface Work {
   reason: string | null;
   agent: string | null;
   queue: string;
-  files: { status: string; sec: number | null }[];
+  files: { archived: boolean; sec: number | null }[];
 }
 
 test('an Agent sends a real call to another queue', async ({ browser, page: first }) => {
@@ -86,12 +86,12 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
       ssh(
         'TRIAL_CARRIER_SSH',
         `cd /tmp && sudo -n -u postgres psql -d dcontact -Atc "select coalesce(json_agg(w order by w.created,w.segment),'[]') from (
-          select i.id,c.segment,i.state,c.terminal_reason reason,u.display_name agent,q.name queue,i.created_at created,
-            (select coalesce(json_agg(json_build_object('status',r.status,'sec',r.duration_sec)),'[]') from recordings r
+          select i.id,c.segment,i.state,c.terminal_reason reason,u.display_name agent,q.name queue,i.queued_at created,
+            (select coalesce(json_agg(json_build_object('archived',r.archived_at is not null,'sec',r.duration_sec)),'[]') from recordings r
               where r.tenant_id=i.tenant_id and r.interaction_id=i.id) files
           from voice_managed_calls c join interactions i on i.id=c.interaction_id and i.tenant_id=c.tenant_id
           join queues q on q.id=i.queue_id left join users u on u.id=i.agent_id
-          where c.tenant_id='${tenantId}' and i.created_at at time zone 'UTC'>='${since}') w"`,
+          where c.tenant_id='${tenantId}' and i.queued_at>='${since}') w"`,
       ),
     ) as Work[];
   const until = async (
@@ -293,7 +293,7 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
         'chain',
         (all) =>
           all.length === 3 &&
-          all.every((work) => work.files.length === 1 && work.files[0]!.sec !== null) &&
+          all.every((work) => work.files.length === 1 && work.files[0]!.archived) &&
           all[2]!.state === 'WRAPUP',
         60_000,
       );

@@ -51,6 +51,9 @@ bash infra/solo/bin/solo-uat.sh voice
 - `voice` ตั้ง NFS export ซ้ำ (รันซ้ำได้) แล้วเริ่ม nginx, Kamailio และ FreeSWITCH
 - `app` ตั้ง NFS ทั้งสองฝั่งก่อน: ติดตั้ง `nfs-kernel-server` บน VM voice และ `nfs-common` บน VM app แล้วเพิ่มบรรทัดใน `/etc/fstab` ของ VM app
 
+เครื่อง app ต่อ npm registry และ Docker Hub (Cloudflare) หลุดเป็นช่วง ๆ (พบ 16 ธันวาคม 2569) build เก็บ package ไว้ใน cache ของ
+BuildKit (`dcontact-pnpm-store`, `dcontact-pnpm-meta`) แล้ว ถ้า build ล้มด้วย timeout ให้รัน `build` ซ้ำ
+
 ## ข้อมูลทดสอบ
 
 owner อนุมัติเมื่อ 19 พฤศจิกายน 2569 ให้ seed แบบ Demo ทีมขาย: tenant `demo`, ทีม Customer Care, identity binding, สิทธิ์ WORK/VIEW บน `system:all-customers` และ CONTACT_CREATE ของ Admin ลงฐานโดยตรง ไม่ผ่าน Platform provisioning จึงไม่ใช่หลักฐานของ flow สร้าง tenant หรือ identity
@@ -309,6 +312,12 @@ service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` �
 2. ตรวจ log ของ service `wfm`: ต้องมี `wfm.service.started` ที่ `rta` และ `forecast` เป็น `true` และไม่มี `_failed`
 3. หน้าปริมาณงานและกำลังคนวันนี้ (#1278) เปิดด้วย `WFM_INTRADAY=on` ต้องมีสามค่าข้างบนเปิดอยู่ และ service `wfm` ต้องเป็นรุ่นเดียวกัน ตรวจโดยเรียก `/api/v1/wfm/intraday/groups` แบบไม่มี token: ได้ 401 คือเปิดแล้ว ได้ 404 คือ flag ยังปิด
 - ปิดได้โดยตั้งค่าเหล่านี้ทั้งหมดเป็น `off` และเอา `wfm` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app` จากนั้นหยุด container `wfm` เอง เพราะ compose ไม่หยุด service ที่ profile ถูกปิด ข้อมูลที่สร้างไว้ยังอยู่
+
+## โอนสายเข้าคิว (#1267)
+
+- เปิดด้วย `CALL_TRANSFER=on` ใน `solo.env` แล้วรัน `app` (ไม่ต้องรัน `voice`) ปิดโดยเอาออกแล้วรัน `app` ซ้ำตอนไม่มีการโอนค้าง
+- ต้องมีคิว managed ปลายทางที่เปิดอยู่และมี Agent คนอื่นเข้างาน ชุดทดลองใช้คิว "Trial Billing" ซึ่งปิดไว้เมื่อไม่ได้ทดลอง
+- ชุดทดลอง: เปิด D-Phone ของ agent1000 และ agent1001 แล้วรัน `TRANSFER_TRIAL_DEVICES=<เครื่อง 1000>,<เครื่อง 1001> bash scripts/solo-transfer-trial.sh` ชุดนี้ restart Telephony และคืนทักษะกับปิดคิวให้เองตอนจบ
 
 ## LINE แชท (#1054)
 
