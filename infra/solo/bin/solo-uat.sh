@@ -400,16 +400,16 @@ cmd_app() {
   local compose="cd $REMOTE_ROOT/app && docker compose --env-file solo.env"
   remote "$APP_IP" "$compose up -d redis redpanda redpanda-init object-storage mailpit keycloak"
   wait_healthy keycloak 60
+  if [[ "$renewal" == on ]]; then
+    # before the new Workspace is served (its button needs this step) and before the migrations, so a refusal changes nothing else
+    log "Keycloak browser flow: signing in again renews the session (SOLO_SESSION_RENEWAL=on)"
+    ops 'node scripts/keycloak-account-service-setup.mjs --browser-flow-only --renew-session-on-reauth && node scripts/keycloak-account-service-setup.mjs --browser-flow-only --renew-session-on-reauth --verify'
+  fi
   log "Object storage buckets, migrate, rls, app database seed and Keycloak user linking"
   ops 'node scripts/object-storage-init.mjs && pnpm db:migrate && pnpm db:rls && pnpm db:seed && node scripts/link-keycloak-dev-identity.mjs && node scripts/keycloak-solo-hardening.mjs'
   if profile_enabled platform; then
     log "Platform Console clients and the password + OTP flow in Keycloak (no dev users)"
     ops "PLATFORM_CONSOLE_REDIRECT=https://$CONSOLE_HOST:8443 node scripts/keycloak-platform-setup.mjs --no-dev-users"
-  fi
-  if [[ "$renewal" == on ]]; then
-    # before the new Workspace is served: its button needs this step. Signing in again then starts the session over
-    log "Keycloak browser flow: signing in again renews the session (SOLO_SESSION_RENEWAL=on)"
-    ops 'node scripts/keycloak-account-service-setup.mjs --browser-flow-only --renew-session-on-reauth && node scripts/keycloak-account-service-setup.mjs --browser-flow-only --renew-session-on-reauth --verify'
   fi
   remote "$APP_IP" "$compose up -d"
   # The Caddyfile is extracted as a new file (new inode): recreate web so it loads it even when the image tag is unchanged

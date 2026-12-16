@@ -3,7 +3,7 @@
  *
  *   node scripts/keycloak-session-renewal.boundary.mjs          (needs Docker only)
  *
- * Builds the Keycloak image Solo runs (infra/keycloak/Dockerfile), starts it with the Solo realm (render-realm.mjs) on a
+ * Builds the Keycloak image Solo runs (infra/keycloak/Dockerfile), starts it in dev mode with Solo's realm template on a
  * throwaway PostgreSQL, and prepares the flow with the same command as `solo-uat.sh app`. Every
  * sign-in goes through the real forms. Nothing outside these containers is read or changed.
  *
@@ -217,7 +217,7 @@ class Browser {
     throw new Error('too many redirects');
   }
 
-  async open(prompt) {
+  async open(prompt, extra = {}) {
     this.verifier = randomBytes(32).toString('base64url');
     const url = new URL(`${base}/realms/dcontact/protocol/openid-connect/auth`);
     url.search = new URLSearchParams({
@@ -229,14 +229,15 @@ class Browser {
       code_challenge: createHash('sha256').update(this.verifier).digest('base64url'),
       code_challenge_method: 'S256',
       ...(prompt ? { prompt } : {}),
+      ...extra,
     }).toString();
     this.page = await this.#follow(url);
     return this.page;
   }
 
   /** a realm with organizations asks for the username on a page of its own */
-  async openForm(user, prompt) {
-    await this.open(prompt);
+  async openForm(user, prompt, extra) {
+    await this.open(prompt, extra);
     if (this.page.kind === 'username') await this.submit({ username: user.username });
     assert.equal(this.page.kind, 'password');
   }
@@ -574,6 +575,46 @@ test('a password change that is waiting does not renew until it is done', async 
   await browser.openForm(user, 'login');
   await browser.submitPassword(user, changed);
   assertWhole(await browser.tokens(), 'the next sign-in');
+});
+
+// Keycloak finds these only after the last step of the forms, so nothing is set on the user beforehand
+for (const { name, realm, extra, emailVerified = true } of [
+  { name: 'an expired password', realm: { passwordPolicy: 'forceExpiredPasswordChange(0)' } },
+  { name: 'an unverified email', realm: { verifyEmail: true }, emailVerified: false },
+  { name: 'an action the app asked for', extra: { kc_action: 'UPDATE_PASSWORD' } },
+]) {
+  test(`${name}, found after the password, does not renew and keeps the sign-in in use`, async () => {
+    const user = await createUser();
+    const { browser, tokens } = await agedSession(user);
+    const original = (await admin('GET', '')).body;
+    if (realm) await admin('PUT', '', realm);
+    if (!emailVerified)
+      await admin('PUT', `/users/${user.id}`, {
+        ...(await admin('GET', `/users/${user.id}`)).body,
+        emailVerified,
+      });
+    try {
+      await browser.openForm(user, 'login', extra);
+      assert.notEqual((await browser.submitPassword(user)).kind, 'done');
+      await assertNotRenewed(tokens, name);
+      // interaction_required is right: the session is known, the action comes first. login_required = the session is gone
+      const { params } = await browser.open('none');
+      assert.notEqual(params.get('error'), 'login_required', 'the cookie must stay valid');
+    } finally {
+      await admin('PUT', '', {
+        passwordPolicy: original.passwordPolicy ?? '',
+        verifyEmail: original.verifyEmail,
+      });
+    }
+  });
+}
+
+test('a renewal leaves the session of the same user in another browser alone', async () => {
+  const user = await createUser();
+  const here = await agedSession(user);
+  const there = await agedSession(user);
+  await assertRenewed(here.tokens, await here.browser.signIn(user, 'login'), 'this browser');
+  await assertNotRenewed(there.tokens, 'the other browser');
 });
 
 test('the deploy step does not take over a browser flow of another owner', async () => {
