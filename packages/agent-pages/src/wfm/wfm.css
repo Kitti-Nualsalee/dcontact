@@ -1214,3 +1214,10 @@ div.wfm-dialog-wide {
     background: none;
   }
 }
+
+/* muted text on the tinted ground falls below 4.5:1 */
+.wfm-card[data-tone='critical'] .wfm-muted,
+.wfm-problems .wfm-muted,
+.wfm-problems .wfm-more summary {
+  color: var(--dc-text-secondary);
+}

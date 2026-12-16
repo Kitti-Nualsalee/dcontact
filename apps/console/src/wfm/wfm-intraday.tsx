@@ -33,7 +33,6 @@ const BUILT_IN_ACTIVITIES = ['WORK', 'BREAK', 'LUNCH', 'TRAINING', 'MEETING', 'O
 interface PollState {
   groupId?: string;
   data?: IntradayView;
-  okAt?: number;
   error?: unknown;
 }
 
@@ -52,7 +51,7 @@ function useIntraday(api: WfmApi, groupId: string | undefined) {
         .intraday(groupId)
         .then(
           (data) => {
-            if (active) setState({ groupId, data, okAt: Date.now() });
+            if (active) setState({ groupId, data });
           },
           (error: unknown) => {
             if (active)
@@ -110,17 +109,15 @@ export function WfmIntradayPage({ api, onSignIn }: { api: WfmApi; onSignIn?: () 
     view?.channels.find((item) => item.channel === channel) ??
     view?.channels.find((item) => item.channel === leadingChannel(view.channels));
   return (
-    <main className="wfm-page">
+    <main className="wfm-root">
       <header className="wfm-head">
-        <div>
-          <h1>{t('intraday.title')}</h1>
-          <p className="wfm-muted">{t('intraday.scope')}</p>
-        </div>
+        <h1 tabIndex={-1}>{t('intraday.title')}</h1>
+        <p className="wfm-muted">{t('intraday.scope')}</p>
       </header>
       {forbidden ? (
-        <p className="wfm-empty" role="alert">
-          {t('intraday.forbidden')}
-        </p>
+        <section role="alert" className="wfm-alert">
+          <p>{t('intraday.forbidden')}</p>
+        </section>
       ) : groups.status === 'failed' && !groups.data ? (
         <LoadAlert error={groups.error} onRetry={reloadGroups} onSignIn={onSignIn} />
       ) : groups.data && !group ? (
@@ -164,7 +161,7 @@ export function WfmIntradayPage({ api, onSignIn }: { api: WfmApi; onSignIn?: () 
           </div>
           {poll.error && view ? (
             <section role="alert" className="wfm-alert">
-              <p>{t('intraday.stopped', { time: clock(poll.okAt!) })}</p>
+              <p>{t('intraday.stopped', { time: clock(view.serverTime) })}</p>
               <Button onPress={refresh}>{t('retry')}</Button>
             </section>
           ) : null}
