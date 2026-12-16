@@ -25,6 +25,7 @@ import {
   useChannelLabel,
   channelOf,
 } from './chat-history.js';
+import { TransferMarkLines, isTransferred } from './transfer-marks.js';
 import { closedByKey } from './transcript.js';
 import { useTranscript } from './use-transcript.js';
 import {
@@ -268,6 +269,7 @@ function HistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: P
   const detailChannel: HistoryChannel | undefined = selectedItem
     ? channelOf(selectedItem)
     : transcript?.channel;
+  const transfers = items.some(isTransferred);
   const filterCount = shownSummary
     ? dispositionCount(shownSummary.byDisposition, shownSummary.completed, disposition)
     : undefined;
@@ -428,6 +430,7 @@ function HistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: P
               <Column>{t('started')}</Column>
               <Column>{t('ended')}</Column>
               <Column>{t('disposition')}</Column>
+              {transfers ? <Column>{t('transfer.column')}</Column> : null}
               <Column>{t('recorded')}</Column>
               <Column>{t('source')}</Column>
               <Column>{t('open')}</Column>
@@ -444,6 +447,11 @@ function HistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: P
                   <Cell>{format(item.startedAt)}</Cell>
                   <Cell>{format(item.endedAt)}</Cell>
                   <Cell>{rowLabel(item)}</Cell>
+                  {transfers ? (
+                    <Cell>
+                      <TransferMarkLines item={item} />
+                    </Cell>
+                  ) : null}
                   <Cell>{format(item.recordedAt)}</Cell>
                   <Cell>{t(item.recordedAtSource)}</Cell>
                   <Cell>
@@ -520,6 +528,11 @@ function HistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: P
           <h2>{t('detail')}</h2>
           <p>{detail.interactionId}</p>
           <p>{rowLabel(detail)}</p>
+          {selectedItem && isTransferred(selectedItem) ? (
+            <p>
+              <TransferMarkLines item={selectedItem} />
+            </p>
+          ) : null}
           <time dateTime={detail.recordedAt}>{format(detail.recordedAt)}</time>
           <p>{t(detail.recordedAtSource)}</p>
           {detail.legacy ? <p>{t('legacy')}</p> : null}

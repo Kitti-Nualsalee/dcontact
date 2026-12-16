@@ -314,3 +314,53 @@ test('#684 a Supervisor updates state from another session without a reload or o
   await expect(row).toContainText(th('supervisor:agentState.BREAK'));
   expect(leaseRequests).toEqual([]);
 });
+
+test('#1267 a Supervisor sees who keeps a customer waiting in a transfer, the longest first', async ({
+  page,
+}) => {
+  const empty = { sequence: 1, agents: [], queues: [], interactions: [], audit: [] };
+  let snapshot: object = {
+    ...empty,
+    held: [
+      {
+        id: 'transfer-1',
+        stage: 'CONSULT',
+        agentName: 'Somchai',
+        colleagueName: 'Nida',
+        queueName: 'Support',
+        heldSeconds: 245,
+      },
+      {
+        id: 'transfer-2',
+        stage: 'QUEUE',
+        agentName: 'Suda',
+        colleagueName: null,
+        queueName: 'Billing',
+        heldSeconds: 9,
+      },
+    ],
+  };
+  await page.route('**/api/v1/workspace/supervisor/snapshot', (route) =>
+    route.fulfill({ json: snapshot }),
+  );
+  await page.goto('/?view=supervisor');
+  const rows = page.getByRole('list', { name: th('supervisor:held.title') }).getByRole('listitem');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText(
+    th('supervisor:held.CONSULT', { agent: 'Somchai', colleague: 'Nida' }),
+  );
+  await expect(rows.nth(0)).toContainText('4:05');
+  await expect(rows.nth(1)).toContainText(
+    th('supervisor:held.QUEUE', { agent: 'Suda', queue: 'Billing' }),
+  );
+  await expect(rows.nth(1)).toContainText('0:09');
+  const axe = await new AxeBuilder({ page }).include('.sv-grid').analyze();
+  expect(axe.violations.map((violation) => violation.id)).toEqual([]);
+  const evidence = process.env.DT7_EVIDENCE_DIR;
+  if (evidence) await page.screenshot({ path: `${evidence}/supervisor-th.png`, fullPage: true });
+  // an older server does not say
+  snapshot = empty;
+  await page.reload();
+  await expect(page.getByRole('heading', { name: th('supervisor:agents.title') })).toBeVisible();
+  await expect(page.getByRole('heading', { name: th('supervisor:held.title') })).toHaveCount(0);
+});

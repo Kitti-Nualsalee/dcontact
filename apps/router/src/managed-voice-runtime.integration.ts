@@ -1926,6 +1926,28 @@ async function consultFixture() {
   };
 }
 
+test('T7 an Agent who was asked cannot be reconfigured until their leg is gone', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { application, tenantId, targetAgentId } = context;
+  const pending = (agentId: string) =>
+    withTenantDatabaseTransaction(application, tenantId, async (transaction) => {
+      const [row] = await transaction.$queryRaw<{ pending: boolean }[]>`
+        SELECT dc_voice_managed_cleanup_pending(${tenantId}::uuid,${[]}::uuid[],${[agentId]}::uuid[]) AS pending`;
+      return row!.pending;
+    });
+  await context.talking();
+  context.unconfirmed.add('leg.hangup');
+  await context.act('RETURN');
+  await context.flush();
+  assert.equal((await context.transfer()).status, 'RETURNED');
+  assert.equal(await pending(targetAgentId), true);
+  assert.equal(await pending(randomUUID()), false);
+  context.unconfirmed.clear();
+  await context.flush();
+  assert.equal(await pending(targetAgentId), false);
+});
+
 test('T5 the second Agent is asked first, then takes the customer as work of their own', async (testContext) => {
   const context = await consultFixture();
   testContext.after(context.close);

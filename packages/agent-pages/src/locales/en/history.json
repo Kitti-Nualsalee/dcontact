@@ -123,5 +123,19 @@
   },
   "readOnlyChannels": "Your completed work (calls and chats) is shown. Read-only; your receiving point is not affected.",
   "listChannels": "Work items",
-  "emptyChannels": "No completed work yet"
+  "emptyChannels": "No completed work yet",
+  "transfer": {
+    "column": "Transfer",
+    "unknownAgent": "another Agent",
+    "unknownQueue": "another queue",
+    "from": {
+      "AGENT": "Transferred from {{agent}} (queue {{queue}})",
+      "REQUEUED": "Taken over after {{agent}} was cut off"
+    },
+    "to": {
+      "QUEUE": "Transferred to queue {{queue}}",
+      "CONSULT": "Transferred to {{agent}}",
+      "REQUEUED": "Cut off, the customer went back to queue {{queue}}"
+    }
+  }
 }

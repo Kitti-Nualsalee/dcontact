@@ -6,6 +6,7 @@ import {
   type HistoryFilter,
   type SummaryPeriod,
 } from '../history/model.js';
+import type { TransferMarks } from '../history/transfer-marks.js';
 import { isWorkTranscript, type WorkTranscript } from '../history/transcript.js';
 
 /** #986 team work history and summary — the API checks permission and team scope itself on every request */
@@ -22,7 +23,7 @@ export interface TeamOption {
   name: string;
   isActive: boolean;
 }
-export interface TeamHistoryItem {
+export interface TeamHistoryItem extends TransferMarks {
   interactionId: string;
   channel: HistoryChannel;
   agent: AgentRef;
@@ -37,7 +38,7 @@ export interface TeamHistoryItem {
   recordedAtSource: RecordedAtSource;
   legacy: boolean;
 }
-export interface TeamHistoryDetail {
+export interface TeamHistoryDetail extends TransferMarks {
   interactionId: string;
   channel: HistoryChannel;
   agent: AgentRef;
@@ -63,6 +64,8 @@ export interface TeamHistorySummary {
   teamId: string | null;
   period: { key: SummaryPeriod; from: string | null; to: string | null; timeZone: string };
   completed: number;
+  /** T7 the pieces of one transferred call count as one contact; absent on older servers */
+  contacts?: number;
   talk: TalkSummary;
   byDisposition: { disposition: string | null; count: number }[];
   byAgent: { agent: AgentRef; completed: number; talk: TalkSummary }[];
@@ -116,6 +119,7 @@ export function isTeamHistorySummary(value: unknown): value is TeamHistorySummar
     instant(summary.period.to) &&
     typeof summary.period.timeZone === 'string' &&
     count(summary.completed) &&
+    (summary.contacts === undefined || count(summary.contacts)) &&
     talk(summary.talk) &&
     Array.isArray(summary.byDisposition) &&
     summary.byDisposition.every(

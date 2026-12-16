@@ -40,6 +40,10 @@ const STATE_CHIP: Record<AgentState, AgentStatus> = {
   BREAK: 'break',
 };
 
+/** m:ss */
+const waited = (seconds: number) =>
+  `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
 export interface SupervisorWorkspaceProps {
   api: SupervisorWorkspaceApi;
   tenantLabel?: string;
@@ -246,6 +250,28 @@ function SupervisorLive({
             )}
           </ul>
         </article>
+
+        {snapshot?.held ? (
+          <article className="sv-panel">
+            <p className="sv-step">{t('held.step')}</p>
+            <h2>{t('held.title')}</h2>
+            <ul className="sv-list" aria-label={t('held.title')}>
+              {snapshot.held.map((customer) => (
+                <li key={customer.id} className="sv-row">
+                  <span className="sv-row-main">
+                    {t(`held.${customer.stage}`, {
+                      agent: customer.agentName ?? t('held.unknownAgent'),
+                      colleague: customer.colleagueName ?? t('held.unknownAgent'),
+                      queue: customer.queueName ?? t('held.unknownQueue'),
+                    })}
+                  </span>
+                  <strong>{t('held.time', { time: waited(customer.heldSeconds) })}</strong>
+                </li>
+              ))}
+              {snapshot.held.length === 0 ? <li className="sv-empty">{t('held.empty')}</li> : null}
+            </ul>
+          </article>
+        ) : null}
 
         <article className="sv-panel">
           <p className="sv-step">{t('agents.step')}</p>

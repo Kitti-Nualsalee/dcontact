@@ -137,6 +137,10 @@ button.ah-metric-value[aria-pressed='true'] {
   min-block-size: 5.5rem;
   background: var(--dc-surface-sunken);
 }
+/* #1267 one line for each way a call was transferred */
+.ah-transfer {
+  display: block;
+}
 .ah-metric-note {
   color: var(--dc-text-secondary);
   font-size: var(--dc-text-sm);

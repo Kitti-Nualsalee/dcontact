@@ -78,5 +78,15 @@
     "agentSubmit": "ยืนยันเปลี่ยนสถานะ",
     "openQueueSubmit": "ยืนยันเปิด Queue",
     "closeQueueSubmit": "ยืนยันปิด Queue"
+  },
+  "held": {
+    "step": "CUSTOMERS ON HOLD",
+    "title": "ลูกค้ารอระหว่างโอน",
+    "CONSULT": "{{agent}} พักสายลูกค้าเพื่อคุยกับ {{colleague}} ก่อนโอน",
+    "QUEUE": "{{agent}} โอนมา รอ Agent ในคิว {{queue}}",
+    "empty": "ไม่มีลูกค้ารอระหว่างโอน",
+    "time": "รอแล้ว {{time}}",
+    "unknownAgent": "Agent",
+    "unknownQueue": "อื่น"
   }
 }

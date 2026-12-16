@@ -78,5 +78,15 @@
     "agentSubmit": "Confirm state change",
     "openQueueSubmit": "Confirm open queue",
     "closeQueueSubmit": "Confirm close queue"
+  },
+  "held": {
+    "step": "CUSTOMERS ON HOLD",
+    "title": "Customers waiting in a transfer",
+    "CONSULT": "{{agent}} put the customer on hold to talk to {{colleague}}",
+    "QUEUE": "Transferred by {{agent}}, waiting for an Agent in queue {{queue}}",
+    "empty": "No customer is waiting in a transfer",
+    "time": "Waiting {{time}}",
+    "unknownAgent": "An Agent",
+    "unknownQueue": "unknown"
   }
 }

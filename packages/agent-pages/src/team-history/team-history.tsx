@@ -19,6 +19,7 @@ import {
   channelOf,
   useChannelLabel,
 } from '../history/chat-history.js';
+import { TransferMarkLines, isTransferred } from '../history/transfer-marks.js';
 import { closedByKey } from '../history/transcript.js';
 import { useTranscript } from '../history/use-transcript.js';
 import {
@@ -352,6 +353,7 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
         : (shownSummary.byDisposition.find((group) => group.disposition === disposition)?.count ??
           0)
     : undefined;
+  const transfers = items.some(isTransferred);
   const teamLabel = (team: TeamOption) =>
     team.isActive ? team.name : t('teamInactive', { name: team.name });
   return (
@@ -439,6 +441,12 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
                       >
                         {shownSummary.completed}
                       </button>
+                      {shownSummary.contacts !== undefined &&
+                      shownSummary.contacts < shownSummary.completed ? (
+                        <span className="ah-metric-note">
+                          {t('summary.contacts', { count: shownSummary.contacts })}
+                        </span>
+                      ) : null}
                     </dd>
                   </div>
                   <div className="ah-metric">
@@ -576,6 +584,7 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
               <Column>{t('started')}</Column>
               <Column>{t('talk')}</Column>
               <Column>{t('disposition')}</Column>
+              {transfers ? <Column>{chatText('transfer.column')}</Column> : null}
               <Column>{t('recorded')}</Column>
               <Column>{t('open')}</Column>
             </TableHeader>
@@ -596,6 +605,11 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
                     {item.talkSeconds === null ? t('unavailable') : formatTalk(item.talkSeconds)}
                   </Cell>
                   <Cell>{rowLabel(item)}</Cell>
+                  {transfers ? (
+                    <Cell>
+                      <TransferMarkLines item={item} />
+                    </Cell>
+                  ) : null}
                   <Cell>{format(item.recordedAt)}</Cell>
                   <Cell>
                     <Button
@@ -691,6 +705,11 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
             {detail.team.name ?? t('unavailable')}
           </p>
           <p>{rowLabel(detail)}</p>
+          {isTransferred(detail) ? (
+            <p>
+              <TransferMarkLines item={detail} />
+            </p>
+          ) : null}
           <p>
             {t('talk')}:{' '}
             {detail.talkSeconds === null ? t('unavailable') : formatTalk(detail.talkSeconds)}

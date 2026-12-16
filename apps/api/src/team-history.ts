@@ -27,6 +27,7 @@ import {
   type WorkChannel,
   dispositionSnapshot,
 } from './agent-work-metrics.js';
+import { contactCountSql, readTransferMarks } from './transfer-marks.js';
 import { readWorkTranscript } from './work-transcript.js';
 
 /**
@@ -211,7 +212,13 @@ export async function readTeamHistory(
       ${whereSql(conditions)}
       ORDER BY recorded_at DESC, interaction_id DESC LIMIT ${limit + 1}
     `);
-    const items = rows.slice(0, limit).map((row) => ({
+    const page = rows.slice(0, limit);
+    const marks = await readTransferMarks(
+      tx,
+      actor.tenantId,
+      page.map((row) => row.interaction_id),
+    );
+    const items = page.map((row) => ({
       interactionId: row.interaction_id,
       channel: row.channel,
       agent: { id: row.agent_id, displayName: row.agent_name },
@@ -224,6 +231,7 @@ export async function readTeamHistory(
       recordedAt: row.recorded_at.toISOString(),
       recordedAtSource: row.recorded_at_source,
       legacy: row.legacy,
+      ...marks(row.interaction_id),
     }));
     const last = items.at(-1);
     const nextCursor =
@@ -285,6 +293,13 @@ export async function readTeamHistorySummary(
       ${whereSql(workFilterSql(window))}
       GROUP BY work.agent_id, agent.display_name, work.disposition
     `);
+    // one transferred call is several pieces of work, of one Agent or of more
+    const [contact] = await tx.$queryRaw<{ contacts: number }[]>(Prisma.sql`
+      WITH work AS (${completedScopeWorkSql(actor.tenantId, { teamId })})
+      ${contactCountSql(
+        actor.tenantId,
+        Prisma.sql`SELECT interaction_id FROM work ${whereSql(workFilterSql(window))}`,
+      )}`);
     const total = (selected: typeof rows) => ({
       completed: selected.reduce((sum, row) => sum + row.completed, 0),
       measured: selected.reduce((sum, row) => sum + row.talk_measured, 0),
@@ -312,6 +327,7 @@ export async function readTeamHistorySummary(
         timeZone,
       },
       completed: all.completed,
+      contacts: contact!.contacts,
       talk: talk(all),
       byDisposition: [...dispositions]
         .map(([disposition, count]) => ({ disposition, count }))
@@ -382,6 +398,7 @@ export async function readTeamHistoryItem(
     `);
     const row = rows[0];
     if (!row) throw notFound();
+    const marks = await readTransferMarks(tx, actor.tenantId, [interactionId]);
     return {
       interactionId: row.interaction_id,
       channel: row.channel,
@@ -396,6 +413,7 @@ export async function readTeamHistoryItem(
       recordedAt: row.recorded_at.toISOString(),
       recordedAtSource: row.recorded_at_source,
       legacy: row.legacy,
+      ...marks(interactionId),
     };
   });
 }

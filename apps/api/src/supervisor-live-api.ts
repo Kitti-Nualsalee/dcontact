@@ -15,6 +15,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { Prisma, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import { resolveCallTransfer } from './call-transfers-config.js';
 import { openConsultOf } from './consulted-agent.js';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 
@@ -368,6 +369,7 @@ export class SupervisorLiveController {
     ]);
     const agentIds = agents.map((agent) => agent.id);
     const queueIds = queues.map((queue) => queue.id);
+    const held = await this.customersOnHold(transaction, tenantId, scope);
     const [interactions, agentAudits, queueAudits] = await Promise.all([
       transaction.interaction.findMany({
         where: {
@@ -403,6 +405,8 @@ export class SupervisorLiveController {
       })),
       queues,
       interactions,
+      // without transfer in the deployment the page has nothing to say about it
+      ...(held.length || resolveCallTransfer(process.env) ? { held } : {}),
       audit: [
         ...agentAudits.map((audit) => ({
           action: 'AGENT_STATE_FORCED',
@@ -421,6 +425,52 @@ export class SupervisorLiveController {
         })),
       ],
     };
+  }
+
+  /**
+   * T7 (#1267) the customers a transfer has put on hold, the longest wait first: an Agent talks to a colleague, or the
+   * customer waits for the Agent of the next queue. A team sees those of its Agents and those on their way to it.
+   */
+  private async customersOnHold(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    scope: SupervisorScope,
+  ) {
+    const team =
+      scope.kind === 'TEAM'
+        ? Prisma.sql`AND (sender.team_id = ${scope.teamId}::uuid OR receiver.team_id = ${scope.teamId}::uuid
+            OR waiting.team_id = ${scope.teamId}::uuid)`
+        : Prisma.empty;
+    const rows = await transaction.$queryRaw<
+      {
+        id: string;
+        stage: 'CONSULT' | 'QUEUE';
+        agentName: string | null;
+        colleagueName: string | null;
+        queueName: string | null;
+        heldSeconds: number;
+      }[]
+    >(Prisma.sql`
+      SELECT t.id, CASE WHEN t.ended_at IS NULL THEN 'CONSULT' ELSE 'QUEUE' END AS stage,
+        sender.display_name AS "agentName", receiver.display_name AS "colleagueName", waiting.name AS "queueName",
+        GREATEST(0, floor(EXTRACT(EPOCH FROM (clock_timestamp() - t.customer_held_at))))::int AS "heldSeconds"
+      FROM (
+        -- by the open requests and by the work that waits, never by the whole history
+        SELECT * FROM voice_transfers WHERE tenant_id = ${tenantId}::uuid AND ended_at IS NULL
+        UNION ALL
+        SELECT done.* FROM interactions i JOIN voice_transfers done
+          ON done.tenant_id = i.tenant_id AND done.new_interaction_id = i.id
+        WHERE i.tenant_id = ${tenantId}::uuid AND i.state IN ('QUEUED', 'ASSIGNED')
+          AND i.transferred_from_interaction_id IS NOT NULL
+      ) t
+      JOIN interactions work ON work.tenant_id = t.tenant_id
+        AND work.id = COALESCE(t.new_interaction_id, t.from_interaction_id)
+      LEFT JOIN queues waiting ON waiting.tenant_id = t.tenant_id AND waiting.id = work.queue_id
+      LEFT JOIN users sender ON sender.tenant_id = t.tenant_id AND sender.id = t.requested_by_agent_id
+      LEFT JOIN users receiver ON receiver.tenant_id = t.tenant_id AND receiver.id = t.target_agent_id
+      WHERE t.customer_held_at IS NOT NULL ${team}
+      ORDER BY t.customer_held_at, t.id LIMIT 50`);
+    return rows;
   }
 
   private async resolveScope(

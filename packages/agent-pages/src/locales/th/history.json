@@ -123,5 +123,19 @@
   },
   "readOnlyChannels": "แสดงงานที่ปิดแล้วของคุณ (สายและแชท) อ่านอย่างเดียวและไม่รบกวนจุดรับงาน",
   "listChannels": "รายการงาน",
-  "emptyChannels": "ยังไม่มีงานที่ปิดแล้ว"
+  "emptyChannels": "ยังไม่มีงานที่ปิดแล้ว",
+  "transfer": {
+    "column": "การโอน",
+    "unknownAgent": "Agent คนอื่น",
+    "unknownQueue": "คิวอื่น",
+    "from": {
+      "AGENT": "โอนมาจาก {{agent}} (คิว {{queue}})",
+      "REQUEUED": "รับต่อจาก {{agent}} ซึ่งหลุดจากสาย"
+    },
+    "to": {
+      "QUEUE": "โอนเข้าคิว {{queue}}",
+      "CONSULT": "โอนให้ {{agent}}",
+      "REQUEUED": "หลุดจากสาย ลูกค้ากลับไปรอคิว {{queue}}"
+    }
+  }
 }

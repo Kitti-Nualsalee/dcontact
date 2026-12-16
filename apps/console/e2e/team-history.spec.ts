@@ -47,10 +47,26 @@ const rows = [
   item(callB, { id: agentA, displayName: 'Somchai' }, B, 'CUSTOMER_ASSISTED'),
 ];
 
+/** #1267 one call in three pieces: to a queue, then to an Agent who was asked first */
+const mark = (kind: string, agentName: string | null, queueName: string) => ({
+  kind,
+  agentName,
+  queueName,
+});
+const transferredRows = [
+  { ...rows[0]!, transferredFrom: null, transferredTo: mark('QUEUE', null, 'Billing') },
+  {
+    ...rows[1]!,
+    transferredFrom: mark('QUEUE', 'Somchai', 'Support'),
+    transferredTo: mark('CONSULT', 'Somsak', 'Billing'),
+  },
+  { ...rows[2]!, transferredFrom: mark('REQUEUED', 'Somying', 'Billing'), transferredTo: null },
+];
+
 async function harness(
   page: Page,
   role: 'supervisor' | 'admin',
-  options: { webchat?: boolean; channels?: string[] } = {},
+  options: { webchat?: boolean; channels?: string[]; transferred?: boolean } = {},
 ) {
   const requests: string[] = [];
   await page.route('**/api/v1/me/navigation**', (route) => route.fulfill({ status: 404 }));
@@ -59,7 +75,9 @@ async function harness(
     const path = url.pathname.split('/team-history/')[1];
     requests.push(`${path}?${url.searchParams.toString()}`);
     const teamId = url.searchParams.get('teamId') ?? (role === 'supervisor' ? teamA : null);
-    const scoped = rows.filter((row) => !teamId || row.team.id === teamId);
+    const scoped = (options.transferred ? transferredRows : rows).filter(
+      (row) => !teamId || row.team.id === teamId,
+    );
     if (path === 'teams')
       return route.fulfill({
         json:
@@ -86,6 +104,7 @@ async function harness(
           teamId,
           period,
           completed: scoped.length,
+          ...(options.transferred ? { contacts: 1 } : {}),
           talk: { averageSeconds: 70, measuredCount: scoped.length },
           byDisposition: ['CUSTOMER_ASSISTED', 'FOLLOW_UP_REQUIRED']
             .map((disposition) => ({
@@ -116,7 +135,7 @@ async function harness(
     if (path === `items/${callA2}`)
       return route.fulfill({
         json: {
-          ...rows[1],
+          ...(options.transferred ? transferredRows : rows)[1],
           talkSeconds: 125,
           note: 'The customer asked for a call back tomorrow\nbefore 10 a.m.',
         },
@@ -427,4 +446,44 @@ test('#1054 a LINE chat in the team history: channel filter, customer name and s
     page.getByRole('heading', { name: th('history:chat.lineCustomer', { name: 'Khun Somchai' }) }),
   ).toBeVisible();
   await expect(page.getByText('Order located')).toBeVisible();
+});
+
+test('#1267 a transferred call says where the customer came from and went, and counts as one contact', async ({
+  page,
+}) => {
+  await harness(page, 'admin', { transferred: true });
+  await page.goto('/?view=team-history');
+  const transfer = (key: string, values: Record<string, string>) =>
+    th(`history:transfer.${key}` as 'history:transfer.column', values);
+  await expect(
+    page.getByRole('columnheader', { name: th('history:transfer.column') }),
+  ).toBeVisible();
+  const second = page.getByRole('row').nth(2);
+  await expect(second).toContainText(
+    transfer('from.AGENT', { agent: 'Somchai', queue: 'Support' }),
+  );
+  await expect(second).toContainText(transfer('to.CONSULT', { agent: 'Somsak' }));
+  await expect(page.getByRole('row').nth(3)).toContainText(
+    transfer('from.REQUEUED', { agent: 'Somying' }),
+  );
+  await expect(page.getByText(th('teamHistory:summary.contacts', { count: 1 }))).toBeVisible();
+  const evidence = process.env.DT7_EVIDENCE_DIR;
+  if (evidence) await page.screenshot({ path: `${evidence}/team-history-th.png`, fullPage: true });
+  await page
+    .getByRole('row')
+    .nth(2)
+    .getByRole('button', { name: new RegExp(escapeRegExp(callA2)) })
+    .click();
+  await expect(page.getByRole('article')).toContainText(
+    transfer('to.CONSULT', { agent: 'Somsak' }),
+  );
+});
+
+test('#1267 without a transferred call the page has no transfer column', async ({ page }) => {
+  await harness(page, 'admin');
+  await page.goto('/?view=team-history');
+  await expect(page.getByRole('row').nth(1)).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: th('history:transfer.column') })).toHaveCount(
+    0,
+  );
 });
