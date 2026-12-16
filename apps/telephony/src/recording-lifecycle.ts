@@ -120,13 +120,15 @@ export class TelephonyRecordingLifecycle {
         });
         if (!interaction?.queue?.recordingEnabled) return undefined;
         // #1267: the customer is being joined to the second Agent, whose work does not exist yet. Nothing that belongs
-        // to the first Agent starts now; `SegmentRecordings.start` follows with the work of the second
+        // to the first Agent starts now; `SegmentRecordings.start` follows with the work of the second. On the way back
+        // (RETURNING) it is the first Agent who gets the customer
         const consulting = await transaction.voiceTransfer.findFirst({
           where: {
             tenantId: event.tenantId,
             fromInteractionId: interactionId,
             kind: 'CONSULT',
             endedAt: null,
+            status: { not: 'RETURNING' },
           },
           select: { id: true },
         });

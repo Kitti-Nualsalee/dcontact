@@ -125,6 +125,8 @@ export class ManagedRecordingTrigger {
  * the storage (up to 5 seconds), the hold comes again
  */
 const recordingBudgetMs = 2_000;
+/** A file that did not go on after a consult is tried again behind the call, for about two minutes */
+const resumeRetriesMs = [1_000, 2_000, 5_000, 10_000, 20_000, 30_000, 60_000];
 
 export interface SegmentCall {
   tenantId: string;
@@ -144,6 +146,7 @@ export interface SegmentRecordingDependencies {
   now(): string;
   log(message: string, error: unknown): void;
   budgetMs?: number;
+  resumeRetriesMs?: readonly number[];
 }
 
 /**
@@ -206,16 +209,20 @@ export class SegmentRecordings {
 
   /**
    * The customer is with the first Agent again. The file goes on, unless that Agent had paused it. Never rejects: the
-   * two are talking, and a recording that cannot go on must not take them apart
+   * two are talking, and a recording that cannot go on must not take them apart. It is tried again meanwhile
    */
-  async resume(call: SegmentCall): Promise<void> {
+  async resume(call: SegmentCall, attempt = 0): Promise<void> {
     const { database, esl, log } = this.dependencies;
     try {
+      let missing = false;
       // most calls never had a consult: those do not wait for the start of their recording
       if (!(await this.consulted(call))) return;
       await this.inOrder(call.callUuid, async () => {
         const row = await this.open(call);
+        missing = !row;
         if (!row) return;
+        // the customer waits again: the end of that consult sees to the file
+        if (attempt && !(await this.pausedForConsult(call.tenantId, row.id))) return;
         if (!pausedByAgent(row.pauseIntervals)) {
           const command = `api uuid_record ${call.callUuid} resume ${row.telephonyPath}`;
           const reply = await esl.request(command);
@@ -232,8 +239,12 @@ export class SegmentRecordings {
           pausedByAgent(row.pauseIntervals) ? 'PAUSED' : 'RECORDING',
         );
       });
+      // the Agent asked before the recording had started: it starts now, unless there was one
+      if (missing) await this.start(call);
     } catch (error) {
       log(`recording of ${call.callUuid} did not go on after a consult`, error);
+      const delay = (this.dependencies.resumeRetriesMs ?? resumeRetriesMs)[attempt];
+      if (delay !== undefined) setTimeout(() => void this.resume(call, attempt + 1), delay).unref();
     }
   }
 
@@ -286,6 +297,37 @@ export class SegmentRecordings {
             select: { id: true },
           }))
         );
+      },
+    );
+  }
+
+  /** Whether the last thing done to the file was the pause for a consult, and that consult is over */
+  private pausedForConsult(tenantId: string, recordingId: string): Promise<boolean> {
+    return withTenantDatabaseTransaction(
+      this.dependencies.database,
+      tenantId,
+      async (transaction) => {
+        const { interactionId } = await transaction.recording.findFirstOrThrow({
+          where: { tenantId, id: recordingId },
+          select: { interactionId: true },
+        });
+        const waiting = await transaction.voiceTransfer.findFirst({
+          where: {
+            tenantId,
+            fromInteractionId: interactionId,
+            kind: 'CONSULT',
+            endedAt: null,
+            status: { not: 'RETURNING' },
+          },
+          select: { id: true },
+        });
+        if (waiting) return false;
+        const last = await transaction.recordingAuditEvent.findFirst({
+          where: { tenantId, recordingId, details: { equals: { by: 'CONSULT' } } },
+          orderBy: { createdAt: 'desc' },
+          select: { action: true },
+        });
+        return last?.action === 'PAUSE_CONFIRMED';
       },
     );
   }

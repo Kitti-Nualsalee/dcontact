@@ -2138,6 +2138,16 @@ test('T5 a join nobody can read back is given up after the limit', async (testCo
   await old();
   await context.flush();
   assert.deepEqual(await context.result(), ['RETURNING', 'BRIDGE_FAILED']);
+  // the customer may be on the Agent's leg by now: the button must not take that leg
+  assert.equal(
+    await context.runtime.requestAgentHangup({
+      tenantId,
+      interactionId: context.interactionId,
+      agentId: context.agentId,
+    }),
+    'NOT_ACTIVE',
+  );
+  assert.deepEqual(await context.result(), ['RETURNING', 'BRIDGE_FAILED']);
   await old();
   await context.flush();
   assert.deepEqual(await context.result(), ['AGENT_LEFT', 'BRIDGE_FAILED']);
@@ -2151,7 +2161,7 @@ test('T5 the customer hangs up at any step: no new work, and both Agents are let
     const { runtime, event, interactionId, agentId, targetAgentId } = context;
     if (step === 'requested') {
       context.line.customer = undefined;
-      await context.consult();
+      await context.consult({ note: 'refund' });
     } else if (step === 'ringing') await context.ringing();
     else await context.talking();
     context.bridge.customer = undefined;
@@ -2162,6 +2172,7 @@ test('T5 the customer hangs up at any step: no new work, and both Agents are let
     await handleAndFlush(runtime, { ...event, type: 'call.hangup', hangupInitiator });
     const transfer = await context.transfer();
     assert.deepEqual([transfer.status, transfer.newInteractionId], ['CUSTOMER_LEFT', null], step);
+    assert.equal(transfer.note, null, 'nobody gets the work, so nobody gets the note');
     assert.equal((await context.work(interactionId)).state, 'WRAPUP');
     assert.deepEqual(
       (await context.segments()).map((row) => row.terminalReason),

@@ -559,7 +559,12 @@ export class ManagedVoiceRuntime {
       )
         return 'NOT_ACTIVE';
       const transfer = await this.openTransfer(transaction, input.tenantId, call.interactionId);
-      if (transfer?.kind === 'CONSULT' && transfer.status !== 'REQUESTED') {
+      // RETURNING: the customer may be on this Agent's leg already, and would go with it
+      if (
+        transfer?.kind === 'CONSULT' &&
+        transfer.status !== 'REQUESTED' &&
+        transfer.status !== 'RETURNING'
+      ) {
         // the customer waits, so this only ends the part of this Agent
         await this.firstAgentLeft(
           transaction,
@@ -1193,15 +1198,12 @@ export class ManagedVoiceRuntime {
     if (!(await this.endWork(transaction, event.tenantId, call, current, reason, now))) return;
     await this.intent(transaction, event.tenantId, call, current, 'call.hangup', reason);
     if (!transfer) return;
-    await transaction.voiceTransfer.update({
-      where: { tenantId_id: { tenantId: event.tenantId, id: transfer.id } },
+    await this.setTransfer(transaction, event.tenantId, transfer.id, {
       // the customer's leg is gone, and with it the call
-      data: {
-        status:
-          event.hangupInitiator === 'agent' && !transfer.customerHeldAt
-            ? 'AGENT_LEFT'
-            : 'CUSTOMER_LEFT',
-      },
+      status:
+        event.hangupInitiator === 'agent' && !transfer.customerHeldAt
+          ? 'AGENT_LEFT'
+          : 'CUSTOMER_LEFT',
     });
     await this.dismissConsultant(transaction, event.tenantId, call, transfer);
   }
@@ -1409,19 +1411,15 @@ export class ManagedVoiceRuntime {
       const settled = await this.settled(transaction, command, known, 'REQUESTED');
       if (!settled) return;
       const { transfer, call, now } = settled;
-      const key = { tenantId_id: { tenantId, id: transfer.id } };
       if (customer === 'HELD' && transfer.kind === 'CONSULT')
         await this.ring(transaction, tenantId, call, transfer, now);
       else if (customer === 'HELD')
         await this.handOn(transaction, tenantId, call, transfer, transfer.targetQueueId!, now);
       else if (customer !== 'GONE') {
-        await transaction.voiceTransfer.update({
-          where: key,
-          data: { status: 'FAILED', reason: 'HOLD_FAILED' },
+        await this.setTransfer(transaction, tenantId, transfer.id, {
+          status: 'FAILED',
+          reason: 'HOLD_FAILED',
         });
-        // nobody will get it any more; the database takes the erasure only by itself
-        if (transfer.note !== null)
-          await transaction.voiceTransfer.update({ where: key, data: { note: null } });
         // the bridge with the Agent is made again if it is gone, and no transfer is accepted until it is confirmed
         if (!known)
           await transaction.$executeRaw`UPDATE voice_managed_commands SET status='PENDING',confirmed_at=NULL
@@ -1508,7 +1506,12 @@ export class ManagedVoiceRuntime {
     id: string,
     data: Prisma.VoiceTransferUncheckedUpdateInput,
   ) {
-    return transaction.voiceTransfer.update({ where: { tenantId_id: { tenantId, id } }, data });
+    const where = { tenantId_id: { tenantId, id } };
+    const transfer = await transaction.voiceTransfer.update({ where, data });
+    // the note is for whoever gets the work: without new work nobody does. The database takes the erasure only by itself
+    if (transfer.endedAt && !transfer.newInteractionId && transfer.note !== null)
+      return transaction.voiceTransfer.update({ where, data: { note: null } });
+    return transfer;
   }
 
   private async holdExpired(
@@ -2017,7 +2020,7 @@ export class ManagedVoiceRuntime {
       (transaction) => transaction.$queryRaw<{ payload: ManagedVoiceDirectCommand }[]>`
       SELECT cmd.payload FROM voice_transfers t
       JOIN voice_managed_commands cmd ON cmd.tenant_id=t.tenant_id AND cmd.transfer_id=t.id AND cmd.command_type='consult.create'
-      WHERE t.tenant_id=${tenantId}::uuid AND t.status='TALKING' AND cmd.telephony_node_id=${nodeId} AND cmd.call_uuid=${callUuid}`,
+      WHERE t.tenant_id=${tenantId}::uuid AND t.ended_at IS NULL AND t.status='TALKING' AND cmd.telephony_node_id=${nodeId} AND cmd.call_uuid=${callUuid}`,
     );
     return leg?.payload ?? null;
   }

@@ -6,6 +6,7 @@ import test, { after } from 'node:test';
 import { Module } from '@nestjs/common';
 import { APP_GUARD, NestFactory } from '@nestjs/core';
 import { PrismaClient } from '@d-contact/db';
+import { configuredAgentSipCredentialService } from './agent-sip-credentials.js';
 import {
   ManagedVoiceRuntime,
   type ManagedVoiceDirectCommand,
@@ -527,6 +528,7 @@ test('an Agent asked by a colleague has work in hand for everything that would t
   t.after(async () => {
     const where = { tenantId: f.tenantId };
     await owner.agentVoiceDeviceEvent.deleteMany({ where });
+    await owner.agentSipCredential.deleteMany({ where });
     await owner.agentWorkSessionLease.deleteMany({ where });
     await owner.agentVoiceDevice.deleteMany({ where });
   });
@@ -577,6 +579,32 @@ test('an Agent asked by a colleague has work in hand for everything that would t
   assert.deepEqual(await command('accept'), { deviceId });
   await f.colleague('call.answered');
   assert.deepEqual(await command('hangup'), { deviceId });
+  // the page was closed while they talk on the device: it can still register
+  const credentials = configuredAgentSipCredentialService(application, {
+    SIP_BROWSER_NODES_JSON: JSON.stringify([
+      {
+        telephonyNodeId: 'fs-local',
+        wssUrl: 'ws://localhost:5066',
+        directoryPassword: 'x'.repeat(16),
+      },
+    ]),
+  });
+  const credential = () => credentials.issue({ ...me, workSessionLeaseId: leaseId });
+  const directory = async () =>
+    credentials.directory({
+      telephonyNodeId: 'fs-local',
+      extension: (await credential()).authorizationUsername,
+      sipDomain: `${f.tenantId}.test`,
+    });
+  await owner.agentWorkSessionLease.update({
+    where: { id: leaseId },
+    data: { acquiredAt: new Date(Date.now() - 60_000), expiresAt: new Date(Date.now() - 1_000) },
+  });
+  assert.ok(await directory());
+  await owner.agentWorkSessionLease.update({
+    where: { id: leaseId },
+    data: { expiresAt: new Date(Date.now() + 3_600_000) },
+  });
   await assert.rejects(devices.revoke(me, deviceId, 'c'), code('VOICE_DEVICE_BUSY'));
   await assert.rejects(sessions.release(me, leaseId, 'c'), code('WORK_SESSION_BUSY'));
   const supervisor = new SupervisorLiveController(application, new SupervisorLiveEventStream());

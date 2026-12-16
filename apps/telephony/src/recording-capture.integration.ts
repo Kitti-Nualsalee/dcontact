@@ -158,10 +158,12 @@ test('#1267 during a consult nothing the Agent asks for reaches the file; it is 
     });
   });
   const sent: string[] = [];
+  let refuse = 0;
   const request = async (value: string) => {
     sent.push(value);
-    return '+OK Success';
+    return refuse-- > 0 ? '-ERR Cannot resume' : '+OK Success';
   };
+  const logged: string[] = [];
   const recordings = new SegmentRecordings({
     database: application,
     esl: { request },
@@ -169,7 +171,8 @@ test('#1267 during a consult nothing the Agent asks for reaches the file; it is 
     recordingTasks: new RecordingTaskQueue(),
     eventId: randomUUID,
     now: () => new Date().toISOString(),
-    log: (message, error) => assert.fail(`${message} ${String(error)}`),
+    log: (message) => void logged.push(message),
+    resumeRetriesMs: [20, 20, 20],
   });
   await recordings.resume(call);
   assert.equal(sent.length, 0, 'a call without a consult is left alone');
@@ -210,6 +213,23 @@ test('#1267 during a consult nothing the Agent asks for reaches the file; it is 
   assert.deepEqual(sent.splice(0), [`api uuid_record ${callUuid} resume /b.wav`]);
   const row = () => owner.recording.findUniqueOrThrow({ where: { id: recording.id } });
   assert.equal((await row()).captureState, 'RECORDING');
+  assert.deepEqual(logged, []);
+  // FreeSWITCH does not take it at first: the call goes on and the file is tried again
+  await recordings.pause(call);
+  const customerHeldAt = new Date();
+  await transfer({
+    status: 'RETURNED',
+    reason: 'NO_ANSWER',
+    customerHeldAt,
+    endedAt: customerHeldAt,
+  });
+  sent.length = 0;
+  refuse = 3;
+  await recordings.resume(call);
+  assert.equal(logged.length, 1);
+  await new Promise((done) => setTimeout(done, 400));
+  assert.deepEqual(sent.splice(0), Array(4).fill(`api uuid_record ${callUuid} resume /b.wav`));
+  assert.equal(logged.length, 1);
   // a pause the Agent asked for outlives the consult
   await ask([{ startedAt: 'c' }]);
   await recordings.resume(call);
@@ -225,6 +245,8 @@ test('#1267 during a consult nothing the Agent asks for reaches the file; it is 
       ['PAUSE_CONFIRMED', { by: 'CONSULT' }],
       ['RESUME_CONFIRMED', { by: 'CONSULT' }],
       ['RESUME_CONFIRMED', { captureRequest: 2 }],
+      ['PAUSE_CONFIRMED', { by: 'CONSULT' }],
+      ['RESUME_CONFIRMED', { by: 'CONSULT' }],
       ['PAUSE_CONFIRMED', { captureRequest: 3 }],
     ],
   );
