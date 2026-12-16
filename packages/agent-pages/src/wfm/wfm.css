@@ -888,6 +888,99 @@ div.wfm-dialog-wide {
   fill: var(--dc-accent-fg);
 }
 
+.wfm-chart-days {
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-template-columns: none;
+  text-align: center;
+}
+
+.wfm-chart-forecast {
+  stroke: var(--dc-text-primary);
+  stroke-width: 2;
+}
+
+/* the whole column of a day answers the pointer, also where no bar is drawn */
+.wfm-chart-hit {
+  fill: transparent;
+}
+
+.wfm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-4);
+  margin: 0 0 var(--dc-space-3);
+  padding: 0;
+  list-style: none;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
+
+.wfm-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--dc-space-2);
+}
+
+.wfm-legend li::before {
+  content: '';
+  inline-size: var(--dc-space-5);
+  block-size: var(--dc-space-5);
+  background: var(--dc-accent-solid);
+}
+
+.wfm-legend li[data-mark='forecast']::before {
+  inline-size: var(--dc-space-6);
+  block-size: 2px;
+  background: var(--dc-text-primary);
+}
+
+@media (forced-colors: active) {
+  .wfm-chart-bar {
+    fill: GrayText;
+  }
+
+  .wfm-chart-forecast {
+    stroke: CanvasText;
+  }
+
+  .wfm-legend li::before {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+
+  .wfm-legend li[data-mark='forecast']::before {
+    background: CanvasText;
+  }
+}
+
+.wfm-report > .wfm-card {
+  gap: var(--dc-space-3);
+}
+
+.wfm-report .wfm-cards > .wfm-card {
+  align-content: start;
+}
+
+/* a narrow screen scrolls the table rather than breaking every cell */
+.wfm-report .wfm-interval-table {
+  min-inline-size: 44rem;
+}
+
+.wfm-report-card-loading {
+  min-block-size: 5.5rem;
+}
+
+.wfm-report-chart-loading {
+  align-content: start;
+  min-block-size: 16rem;
+}
+
+.wfm-report-table-loading {
+  align-content: start;
+  min-block-size: 28rem;
+}
+
 .wfm-interval-scroll {
   overflow: auto;
   max-block-size: 28rem;

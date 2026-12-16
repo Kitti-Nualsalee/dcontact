@@ -23,6 +23,7 @@ import { outcome } from './wrapup-outcome';
  *   number = presses 1 and a member number, waits in the queue and hangs up
  *   agent  = presses 1 and a member number and agent1000 answers on the trial's D-Phone (VOICE_FLOW_TRIAL_STEPS without it needs no Agent)
  *   restart = Telephony restarts while the menu waits and again while the caller waits in the queue
+ *   away   = the caller hangs up while Telephony is down; the work must not stay in the queue
  *   many   = six calls at once, each must keep its own digits
  *   sensitive = the number is marked sensitive and must not come back from the API
  * Run with scripts/solo-voice-flow-trial.sh, not in CI. The number is bound back afterwards; the flow and the prompts
@@ -435,6 +436,39 @@ test('voice flow: prompts, menu, digits and queue on real calls', async ({
       phone('hangup');
       await admin.waitForTimeout(2_000);
       heard('restart');
+    }
+
+    if (steps.includes('away')) {
+      // the caller hangs up while Telephony is down: nobody tells it, so it has to find out by itself
+      const telephony = (verb: 'stop' | 'start') =>
+        execFileSync('ssh', [
+          '-o',
+          'BatchMode=yes',
+          need('TRIAL_APP_SSH'),
+          `docker ${verb} dcontact-solo-telephony-1`,
+        ]);
+      phone('dial', DID);
+      await run(at('menu'), 30_000);
+      await keys('1');
+      await run(at('number'), 15_000);
+      await keys('1357#');
+      const { id } = await run(ended, 30_000);
+      const state = () =>
+        ssh(
+          `cd /tmp && sudo -n -u postgres psql -d dcontact -Atc "select i.state from flow_runs r join interactions i on i.id=r.interaction_id where r.id='${id}'"`,
+        ).trim();
+      expect(state()).toBe('QUEUED');
+      telephony('stop');
+      try {
+        phone('hangup');
+        await admin.waitForTimeout(3_000);
+      } finally {
+        telephony('start');
+      }
+      const started = Date.now();
+      // well before the limit of the queue wait, which would end the call anyway
+      await expect.poll(state, { timeout: 30_000, intervals: [1_000] }).toBe('ABANDONED');
+      note('away.closedAfterMs', Date.now() - started);
     }
 
     if (steps.includes('many')) {

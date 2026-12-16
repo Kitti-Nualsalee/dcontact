@@ -518,6 +518,31 @@ export interface ForecastDetail {
   };
 }
 
+export interface AccuracyFigures {
+  actual: number;
+  forecast: number;
+  wapePct: number | null;
+  actualAhtSec: number | null;
+  forecastAhtSec: number | null;
+}
+
+/** one channel of a forecast against what was measured; unmeasured days are in no total, week or hour */
+export interface ChannelAccuracy {
+  channel: ForecastChannel;
+  days: (AccuracyFigures & { dateLocal: string; measured: boolean })[];
+  weeks: (AccuracyFigures & { startDate: string; measuredDays: number })[];
+  hours: { hour: number; actual: number; forecast: number; daysOver: number; daysUnder: number }[];
+  total: AccuracyFigures & { measuredDays: number; missingDays: number };
+}
+
+export interface ForecastAccuracyReport {
+  forecast: Forecast;
+  timezone: string;
+  /** the last day compared; null while the first day has not passed */
+  passedEnd: string | null;
+  channels: ChannelAccuracy[];
+}
+
 export interface ForecastInput extends Partial<StaffingTargets> {
   groupId: string;
   name: string;
@@ -709,6 +734,7 @@ export interface WfmApi {
   forecasts(groupId?: string): Promise<{ items: Forecast[] }>;
   createForecast(input: ForecastInput): Promise<ForecastDetail>;
   forecast(id: string): Promise<ForecastDetail>;
+  forecastAccuracy(id: string): Promise<ForecastAccuracyReport>;
   updateForecast(
     id: string,
     input: Partial<StaffingTargets> & { name?: string; expectedVersion: number },
@@ -874,6 +900,7 @@ export function createWfmApi(options: {
     forecasts: (groupId) => call('GET', `/forecasts${groupId ? `?groupId=${id(groupId)}` : ''}`),
     createForecast: (input) => call('POST', '/forecasts', input),
     forecast: (forecastId) => call('GET', `/forecasts/${id(forecastId)}`),
+    forecastAccuracy: (forecastId) => call('GET', `/forecasts/${id(forecastId)}/accuracy`),
     updateForecast: (forecastId, input) => call('PATCH', `/forecasts/${id(forecastId)}`, input),
     rerunForecast: (forecastId, expectedVersion) =>
       call('POST', `/forecasts/${id(forecastId)}/run`, { expectedVersion }),

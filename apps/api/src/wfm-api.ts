@@ -810,6 +810,17 @@ export class WfmForecastController {
     return this.run(request, (actor) => this.forecasting.scheduleStaffing(actor, scheduleId));
   }
 
+  /** the report "forecast against actual" over the days that have passed */
+  @Get('forecasts/:forecastId/accuracy')
+  @GatewayRoles('admin', WFM_PLANNER_ROLE)
+  @Header('Cache-Control', 'no-store')
+  async accuracy(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('forecastId') forecastId: string,
+  ) {
+    return this.run(request, (actor) => this.forecasting.accuracy(actor, forecastId));
+  }
+
   @Get('forecasts/:forecastId/requirements')
   @GatewayRoles('admin', WFM_PLANNER_ROLE)
   @Header('Cache-Control', 'no-store')
