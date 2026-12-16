@@ -103,7 +103,7 @@ export type ManagedVoiceTransferAnswer =
       reason?: string;
     }
   /**
-   * Nothing was stored. TARGET_UNKNOWN: no such queue, or the queue of the call. ID_IN_USE: the id belongs to another
+   * Nothing was stored. TARGET_UNKNOWN: no such managed queue, or the queue of the call. ID_IN_USE: the id belongs to another
    * request.
    */
   | { refused: ManagedVoiceTransferRefusal | 'TARGET_UNKNOWN' | 'ID_IN_USE' };

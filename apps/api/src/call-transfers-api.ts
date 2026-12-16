@@ -103,7 +103,8 @@ function actorOf(request: AuthenticatedGatewayRequest): { tenantId: string; agen
 
 /**
  * What the Workspace shows of transfers on the call the Agent holds. The caller has checked that it is their work.
- * - `transferable`: whether this kind of call can be sent on; absent for a call outside the managed runtime
+ * - `transferable`: whether this kind of call can be sent on, not whether it can be now (that takes an ACTIVE call and
+ *   a deployment with transfer on); absent for a call outside the managed runtime
  * - `transfer`: the Agent's latest request on this call
  * - `transferredFrom`: who sent the call here; the note only once the Agent has answered
  */
@@ -127,6 +128,8 @@ export async function readCallTransfers(
       where: { tenantId, newInteractionId: interaction.id },
     }),
   ];
+  const transferable = call.kind === 'INBOUND';
+  if (!own && !arrived) return { transferable };
   const names = async (agent: string | undefined, queues: (string | null | undefined)[]) => ({
     agent: agent
       ? await transaction.user.findFirst({
@@ -154,7 +157,7 @@ export async function readCallTransfers(
     source?.queueId,
   ]);
   return {
-    transferable: call.kind === 'INBOUND',
+    transferable,
     ...(own
       ? {
           transfer: {
