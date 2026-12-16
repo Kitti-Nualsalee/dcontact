@@ -18,6 +18,7 @@ import {
   type DeviceKind,
   type DeviceStatus,
 } from '@d-contact/device-protocol';
+import { openConsultOf } from './consulted-agent.js';
 import { tenantHasPhone } from './phone-line-credentials.js';
 import type {
   AgentSipCredentialLease,
@@ -599,6 +600,7 @@ export class VoiceDeviceStore {
         throw new VoiceDeviceError('PHONE_NOT_ENABLED');
       }
       let deviceId = lease?.voiceDeviceId ?? null;
+      let consult: { state: string } | null = null;
       if (input.phoneCall) {
         // a Phone call is not offered: only its device answered, so only mute, unmute and hang up apply
         if (input.action === 'accept' || input.action === 'reject')
@@ -617,11 +619,14 @@ export class VoiceDeviceStore {
           deviceId = device.deviceId;
         }
       } else {
-        const [interaction] = await tx.$queryRaw<{ state: string }[]>(
+        const [work] = await tx.$queryRaw<{ state: string }[]>(
           Prisma.sql`SELECT state FROM interactions WHERE tenant_id = ${actor.tenantId}::uuid
             AND id = ${input.interactionId}::uuid AND agent_id = ${actor.userId}::uuid AND channel = 'VOICE'
             FOR UPDATE`,
         );
+        // #1267 the call of a colleague before a transfer has no interaction: the request names it
+        consult = work ? null : await this.consult(tx, actor, input.interactionId);
+        const interaction = work ?? consult;
         if (!interaction) throw new VoiceDeviceError('INTERACTION_NOT_FOUND');
         if (input.action === 'accept' || input.action === 'reject') {
           const earlier = await tx.commandReceipt.findMany({
@@ -683,7 +688,7 @@ export class VoiceDeviceStore {
           leaseId: input.leaseId,
           action: 'COMMAND_SENT',
           command: input.action,
-          interactionId: input.phoneCall ? null : input.interactionId,
+          interactionId: input.phoneCall || consult ? null : input.interactionId,
           correlationId: input.correlationId.slice(0, 128),
         },
       });
@@ -742,7 +747,7 @@ export class VoiceDeviceStore {
         AND agent_id = ${actor.userId}::uuid AND channel = 'VOICE' AND state IN ('ASSIGNED', 'ACTIVE', 'WRAPUP')
         LIMIT 1`,
     );
-    if (work) {
+    if (work || (await openConsultOf(tx, actor.tenantId, actor.userId))) {
       const lease = await tx.agentWorkSessionLease.findFirst({
         where: { tenantId: actor.tenantId, userId: actor.userId, releasedAt: null },
         select: { voiceDeviceId: true },
@@ -833,7 +838,21 @@ export class VoiceDeviceStore {
         state: { in: [...VOICE_WORK] },
       },
     });
-    return work > 0;
+    return work > 0 || (await openConsultOf(tx, actor.tenantId, actor.userId)) !== null;
+  }
+
+  /** #1267 the call of a colleague in the states of an interaction; its row lock keeps the answer true */
+  private async consult(
+    tx: Tx,
+    actor: VoiceDeviceActor,
+    id: string,
+  ): Promise<{ state: string } | null> {
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM voice_transfers
+      WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${id}::uuid FOR UPDATE`);
+    const consult = await openConsultOf(tx, actor.tenantId, actor.userId, { id });
+    if (!consult) return null;
+    if (consult.status === 'REQUESTED') return { state: 'QUEUED' };
+    return { state: consult.status === 'RINGING' ? 'ASSIGNED' : 'ACTIVE' };
   }
 
   private async revokeLeaseCredential(
