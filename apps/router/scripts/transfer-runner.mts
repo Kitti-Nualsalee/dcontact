@@ -385,7 +385,12 @@ async function ended(callUuid: string, channels: string[]) {
     async () => (await Promise.all(channels.map(exists))).some(Boolean),
     (any) => !any,
   );
-  return segments(callUuid);
+  // the legs are gone before the Router has handled the event that says so
+  return until(
+    'the work ends',
+    () => segments(callUuid),
+    (rows) => rows.every(({ state }) => !['QUEUED', 'ASSIGNED', 'ACTIVE'].includes(state)),
+  );
 }
 
 /** Tones per quarter second of one side of an 8 kHz 16-bit WAV (Goertzel) */
