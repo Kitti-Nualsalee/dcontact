@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { resolveConfigHistory } from './config-history-config.js';
+import { resolveRolesPage } from './roles-page-config.js';
 import { resolveDispositions } from './dispositions-config.js';
 import test from 'node:test';
 import {
@@ -13,6 +14,7 @@ import {
   navigationApps,
   withConfigHistoryApp,
   withDispositionsApp,
+  withRolesApp,
   pinValidationError,
   tenantAvailableApps,
   visibleApps,
@@ -661,4 +663,19 @@ test('AM6: the configuration history is for admins and compliance, and only when
   assert.equal(resolveConfigHistory({}), false);
   assert.equal(resolveConfigHistory({ CONFIG_HISTORY: 'on' }), true);
   assert.throws(() => resolveConfigHistory({ CONFIG_HISTORY: 'yes' }), /CONFIG_HISTORY/);
+});
+
+test('AM5a: the roles page follows the accounts and is for admins and compliance', () => {
+  const base = navigationApps(false);
+  assert.equal(withRolesApp(base, false), base);
+  const apps = withRolesApp(base, true);
+  const order = apps.map((app) => app.id);
+  assert.equal(order[order.indexOf('tenant-people') + 1], 'roles');
+  const seen = (roles: string[]) =>
+    ids(visibleApps({ roles, entitlements: FULL }, apps)).includes('roles');
+  assert.ok(seen(['admin']) && seen(['compliance']));
+  assert.ok(!seen(['supervisor']) && !seen(['agent']));
+  assert.equal(resolveRolesPage({}), false);
+  assert.equal(resolveRolesPage({ ROLES_PAGE: 'on' }), true);
+  assert.throws(() => resolveRolesPage({ ROLES_PAGE: 'yes' }), /ROLES_PAGE/);
 });

@@ -52,6 +52,8 @@ import { createDispositionsApi } from './dispositions/api.js';
 import { DispositionsPage } from './dispositions/dispositions.js';
 import { createConfigHistoryApi } from './config-history/api.js';
 import { ConfigHistoryPage } from './config-history/config-history-page.js';
+import { createRolesApi } from './roles/api.js';
+import { RolesPage } from './roles/roles-page.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createChatSettingsApi } from './customer-channels/api.js';
@@ -417,6 +419,22 @@ function ConsoleE2eRoot() {
         <ConfigHistoryPage
           api={createConfigHistoryApi({ baseUrl, accessToken: () => 'e2e-access-token' })}
         />
+      </ConsoleShell>
+    );
+  }
+  if (view === 'roles') {
+    // AM5a: browser-test harness — the test answers `/api/v1/tenant/roles` itself
+    const baseUrl =
+      (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? window.location.origin;
+    return (
+      <ConsoleShell
+        {...e2eShellUser(url.searchParams.get('tenant') ?? undefined)}
+        apiBaseUrl={baseUrl}
+        accessToken={() => 'e2e-access-token'}
+        tenantAlias={url.searchParams.get('tenant') ?? 'demo'}
+        appId="roles"
+      >
+        <RolesPage api={createRolesApi({ baseUrl, accessToken: () => 'e2e-access-token' })} />
       </ConsoleShell>
     );
   }

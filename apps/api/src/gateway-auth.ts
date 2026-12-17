@@ -62,6 +62,24 @@ export const GatewayServiceRoles = (...roles: string[]) =>
 export const GatewayServiceScopes = (...scopes: string[]) =>
   SetMetadata(GATEWAY_SERVICE_SCOPES, scopes);
 
+export interface GatewayAccess {
+  public: boolean;
+  /** the workspace roles that pass; `undefined` = any signed-in user of the tenant */
+  roles: readonly string[] | undefined;
+  service: boolean;
+}
+
+/** what the guard below enforces on a route: the handler's own decorator, else the one of its class */
+export function gatewayAccessOf(handler: object, controller: object): GatewayAccess {
+  const read = <T>(key: symbol): T | undefined =>
+    (Reflect.getMetadata(key, handler) ?? Reflect.getMetadata(key, controller)) as T | undefined;
+  return {
+    public: read<boolean>(GATEWAY_PUBLIC) === true,
+    roles: read<readonly string[]>(GATEWAY_ROLES),
+    service: !!(read(GATEWAY_SERVICE_ROLES) ?? read(GATEWAY_SERVICE_SCOPES)),
+  };
+}
+
 function requestCorrelationId(request: IncomingMessage): string {
   const supplied = request.headers['x-correlation-id'];
   if (typeof supplied === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(supplied)) return supplied;

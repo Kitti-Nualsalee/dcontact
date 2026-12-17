@@ -27,6 +27,8 @@ import { createDispositionsApi } from './dispositions/api.js';
 import { DispositionsPage } from './dispositions/dispositions.js';
 import { createConfigHistoryApi } from './config-history/api.js';
 import { ConfigHistoryPage } from './config-history/config-history-page.js';
+import { createRolesApi } from './roles/api.js';
+import { RolesPage } from './roles/roles-page.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
 import {
   AgentHistory,
@@ -174,6 +176,7 @@ type SignInSurface =
   | 'flows'
   | 'dispositions'
   | 'configHistory'
+  | 'roles'
   | 'account';
 
 function SignInRequired({ surface, auth }: { surface: SignInSurface; auth: AuthContextProps }) {
@@ -304,6 +307,7 @@ export function ConsoleAuthRoot() {
   // AM3: dispositions (Admin edits, Supervisor reads)
   const dispositionsView = view === 'dispositions';
   const configHistoryView = view === 'config-history';
+  const rolesView = view === 'roles';
   const peopleView = view === 'tenant-people';
   const coreSettingsView = view === 'core-settings';
   // Cus360 C2 (#792): Customers + profile (read-only)
@@ -411,6 +415,8 @@ export function ConsoleAuthRoot() {
               <DispositionsSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : configHistoryView ? (
               <ConfigHistorySurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
+            ) : rolesView ? (
+              <RolesSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : embeddingView ? (
               <DphoneEmbeddingSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : channelsView ? (
@@ -1182,6 +1188,35 @@ function ConfigHistorySurface({
       appId="config-history"
     >
       <ConfigHistoryPage api={api} onSignIn={() => void signInFromCurrentPage(auth)} />
+    </ConsoleShell>
+  );
+}
+
+/**
+ * AM5a: People › Roles and permissions — read only, for Admins and compliance
+ */
+function RolesSurface({ apiBaseUrl, tenantAlias }: { apiBaseUrl: string; tenantAlias: string }) {
+  const auth = useAuth();
+  const accessToken = auth.user?.access_token;
+  // a renewed token must not rebuild the client: that would load the table again
+  const latestToken = useRef(accessToken);
+  latestToken.current = auth.isAuthenticated ? accessToken : undefined;
+  const api = useMemo(
+    () => createRolesApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
+    [apiBaseUrl],
+  );
+  if (auth.activeNavigator === 'signinRedirect' || auth.isLoading) return <SigningIn />;
+  if (auth.error || !auth.isAuthenticated || !accessToken)
+    return <SignInRequired surface="roles" auth={auth} />;
+  return (
+    <ConsoleShell
+      {...shellUserProps(auth, tenantAlias)}
+      apiBaseUrl={apiBaseUrl}
+      accessToken={() => accessToken}
+      tenantAlias={tenantAlias}
+      appId="roles"
+    >
+      <RolesPage api={api} onSignIn={() => void signInFromCurrentPage(auth)} />
     </ConsoleShell>
   );
 }

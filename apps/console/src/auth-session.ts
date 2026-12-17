@@ -73,6 +73,7 @@ export const CONSOLE_PAGE_VIEWS: ReadonlySet<string> = new Set([
   'dispositions',
   'config-history',
   'tenant-people',
+  'roles',
   'core-settings',
   'customers',
   'customer-tags',

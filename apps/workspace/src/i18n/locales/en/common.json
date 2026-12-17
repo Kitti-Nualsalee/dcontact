@@ -55,7 +55,8 @@
       "outboundPreview": "Preview campaigns",
       "phone": "Phone",
       "flows": "Flows",
-      "configHistory": "Configuration history"
+      "configHistory": "Configuration history",
+      "roles": "Roles and permissions"
     },
     "areas": {
       "internal-chat": "Chat",

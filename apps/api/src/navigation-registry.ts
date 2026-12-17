@@ -26,6 +26,7 @@ import {
 import { resolveFlows } from '@d-contact/shared';
 import { resolveDispositions } from './dispositions-config.js';
 import { resolveConfigHistory } from './config-history-config.js';
+import { resolveRolesPage } from './roles-page-config.js';
 import { resolveOutboundPreview } from './outbound-preview-config.js';
 
 export const MAX_PINS = 15;
@@ -715,23 +716,49 @@ export function withConfigHistoryApp(
   return enabled ? Object.freeze([...apps, CONFIG_HISTORY_APP]) : apps;
 }
 
-export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = withConfigHistoryApp(
-  withDispositionsApp(
-    navigationApps(
-      resolveRecordingSupervisorPlayback(process.env),
-      resolveQmHumanEvaluation(process.env),
-      resolveWebchat(process.env),
-      resolveLineChat(process.env),
-      resolveWfmScheduling(process.env),
-      resolveOutboundPreview(process.env),
-      resolveWfmRta(process.env),
-      resolveWfmForecast(process.env),
-      resolveFlows(process.env),
-      resolveWfmIntraday(process.env),
+/** AM5a what each role may do; next to the accounts, also for compliance who cannot open those */
+const ROLES_APP: NavigationAppDefinition = Object.freeze({
+  id: 'roles',
+  area: 'people',
+  section: 'accounts',
+  group: 'settings',
+  labelKey: 'navigation.apps.roles',
+  hostApp: 'console',
+  path: '/?view=roles',
+  roles: ['admin', 'compliance'],
+});
+
+export function withRolesApp(
+  apps: readonly NavigationAppDefinition[],
+  enabled: boolean,
+): readonly NavigationAppDefinition[] {
+  if (!enabled) return apps;
+  const list = [...apps];
+  const people = list.findIndex((app) => app.id === 'tenant-people');
+  list.splice(people < 0 ? list.length : people + 1, 0, ROLES_APP);
+  return Object.freeze(list);
+}
+
+export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = withRolesApp(
+  withConfigHistoryApp(
+    withDispositionsApp(
+      navigationApps(
+        resolveRecordingSupervisorPlayback(process.env),
+        resolveQmHumanEvaluation(process.env),
+        resolveWebchat(process.env),
+        resolveLineChat(process.env),
+        resolveWfmScheduling(process.env),
+        resolveOutboundPreview(process.env),
+        resolveWfmRta(process.env),
+        resolveWfmForecast(process.env),
+        resolveFlows(process.env),
+        resolveWfmIntraday(process.env),
+      ),
+      resolveDispositions(process.env),
     ),
-    resolveDispositions(process.env),
+    resolveConfigHistory(process.env),
   ),
-  resolveConfigHistory(process.env),
+  resolveRolesPage(process.env),
 );
 
 export interface NavigationAreaItemView {
