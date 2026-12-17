@@ -394,6 +394,10 @@ jobs:
       - name: FreeSWITCH config tests
         run: pnpm test:freeswitch-config
 
+      # solo-uat.sh runs against recorders: no password, token or URL with a password may be a process argument or printed
+      - name: Solo UAT secrets stay out of process arguments
+        run: pnpm test:solo-uat-secrets
+
       # E1.14 (#488): postMessage v1 contract test (JSON Schema ↔ TypeScript types ↔ parser)
       # + origin/source, rate limit, tiered screen-pop and the iframe-side activity queue
       - name: E1.14 dphone embed contract tests

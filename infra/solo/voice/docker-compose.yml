@@ -61,8 +61,8 @@ services:
       - SYS_NICE
     mem_limit: 1g
     healthcheck:
-      # docker exec gets the container's env (the entrypoint unsets it only in the FreeSWITCH process)
-      test: ['CMD-SHELL', 'fs_cli -p "$$FREESWITCH_ESL_PASSWORD" -x status']
+      # fs_cli takes the ESL password from $HOME/.fs_cli_conf (entrypoint.sh); -p would show it in ps on the VM
+      test: ['CMD-SHELL', 'HOME=/etc/freeswitch fs_cli -x status']
       interval: 10s
       timeout: 5s
       retries: 18
