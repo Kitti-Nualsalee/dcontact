@@ -27,10 +27,12 @@ import {
   ShellFrame,
   SubNav,
   ToastRegion,
+  TopBarLinks,
   toastQueue,
   useShellNavigation,
   type HostApp,
   type ShellAreaItem,
+  type ShellAreaSection,
   type ShellUser,
 } from '@d-contact/ui-react';
 import { useShellTokens } from './tokens.js';
@@ -241,7 +243,6 @@ export function WorkspaceShell({
     apiBaseUrl,
     accessToken,
     currentHost: 'workspace',
-    acceptsShellV3: true,
     hostOrigins: hostOrigins(),
     tenantAlias,
     translate,
@@ -476,6 +477,26 @@ export function WorkspaceShell({
   };
   const v3 = nav.version === 'v3';
   const chatBadge = areas?.find((area) => area.id === 'internal-chat')?.badge;
+  // #1187 U7.1: "More" lists the areas of the management center, by the names its own menu uses; a page of this app
+  // that has no other button stays in the list
+  const managementHome = v3 ? nav.management[0] : undefined;
+  const hasManagement = v3 && nav.management.some((area) => area.id !== 'home');
+  const moreSections = (sections: readonly ShellAreaSection[]): readonly ShellAreaSection[] => [
+    ...sections
+      .map((section) => ({ ...section, items: section.items.filter((item) => !item.external) }))
+      .filter((section) => section.items.length > 0),
+    {
+      id: 'management',
+      label: t('shell.managementCenter'),
+      items: nav.management.map((area) => ({
+        id: `area-${area.id}`,
+        label: area.label,
+        href: area.href,
+        external: area.external,
+        ...(area.hostApp ? { hostApp: area.hostApp } : {}),
+      })),
+    },
+  ];
   // #1158 U2 (v3): five rail buttons; "More" opens its menu in place instead of leaving the page
   const railAreas = v3
     ? nav.rail.map((area) =>
@@ -485,6 +506,7 @@ export function WorkspaceShell({
               href: `${window.location.pathname}${window.location.search}${MORE_ROUTE}`,
               external: false,
               hostApp: undefined,
+              ...(hasManagement ? { sections: moreSections(area.sections) } : {}),
             }
           : area.id === 'chat' && chatBadge
             ? { ...area, badge: chatBadge }
@@ -565,6 +587,7 @@ export function WorkspaceShell({
       title={menuArea.label}
       sections={menuArea.sections.map((section) => ({
         id: section.id,
+        ...(section.id === 'management' ? { label: section.label } : {}),
         items: section.items.map((item) => ({
           id: item.pageId ? `${item.id}:${item.pageId}` : item.id,
           label: item.label,
@@ -659,6 +682,23 @@ export function WorkspaceShell({
         areas={railAreas}
         currentAreaId={v3 ? currentRail : undefined}
         subNav={subNav}
+        topBarActions={
+          hasManagement && managementHome ? (
+            <TopBarLinks
+              label={t('shell.otherApp')}
+              apps={[
+                {
+                  id: 'management-center',
+                  groupId: 'settings',
+                  label: t('shell.managementCenter'),
+                  href: managementHome.href,
+                  external: managementHome.external,
+                  ...(managementHome.hostApp ? { hostApp: managementHome.hostApp } : {}),
+                },
+              ]}
+            />
+          ) : undefined
+        }
         liveStrip={
           sessionStrip ? (
             <>

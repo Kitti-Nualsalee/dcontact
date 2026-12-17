@@ -9,6 +9,8 @@ import styles from './TopBar.module.css';
 export interface TopBarProps {
   /** logo/app name */
   brand: ReactNode;
+  /** #1187 U7.1: which of the two apps this tab is, e.g. the management center */
+  badge?: string;
   /** current location, e.g. ["Automation", "Journeys"] — the last one is this page */
   breadcrumb: readonly string[];
   /** right part: language switch, ready-for-work status (Workspace), profile */
@@ -45,10 +47,11 @@ export function Breadcrumb({ items, placement = 'topbar' }: BreadcrumbProps) {
 }
 
 /** top bar height `--dc-bar-top` (44px) */
-export function TopBar({ brand, breadcrumb, children }: TopBarProps) {
+export function TopBar({ brand, badge, breadcrumb, children }: TopBarProps) {
   return (
     <header className={styles.bar}>
       <div className={styles.brand}>{brand}</div>
+      {badge ? <span className={styles.badge}>{badge}</span> : null}
       <Breadcrumb items={breadcrumb} />
       <div className={styles.spacer} />
       <div className={styles.actions}>{children}</div>

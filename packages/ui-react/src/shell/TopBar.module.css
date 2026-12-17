@@ -20,6 +20,18 @@
   white-space: nowrap;
 }
 
+.badge {
+  flex: none;
+  padding: var(--dc-space-1) var(--dc-space-4);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+  background: var(--dc-surface-brand-soft);
+  color: var(--dc-text-brand-strong);
+  font-size: var(--dc-text-xs);
+  font-weight: var(--dc-weight-semibold);
+  white-space: nowrap;
+}
+
 .bar > nav {
   min-width: 0;
   overflow: hidden;

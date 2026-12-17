@@ -2,6 +2,7 @@
   "title": "What would you like to do today?",
   "subtitle": "Access your tools and workspaces in one place.",
   "choose": "Choose a workspace",
+  "chooseManagement": "Choose a menu",
   "nav": "Workspaces",
   "live": "Live work",
   "manage": "Manage and configure",

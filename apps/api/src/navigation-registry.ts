@@ -747,6 +747,30 @@ export function visibleAreas(visible: readonly NavigationAppDefinition[]): Navig
   });
 }
 
+/**
+ * #1187 U7.1 (ADR-041): area order of the management center (Console under `ui.shell.v3`, and "More" in the Workspace);
+ * the shift's own areas come last — they appear only for a page the Workspace does not hold
+ */
+export const MANAGEMENT_AREAS: readonly NavigationAreaId[] = Object.freeze([
+  'home',
+  'customers',
+  'routing',
+  'journeys',
+  'people',
+  'wfm',
+  'qm',
+  'ai',
+  'integrations',
+  'governance',
+  'analytics',
+  'reports',
+  'settings',
+  'outbound',
+  'cases',
+  'history',
+  'supervisor',
+]);
+
 /** `null` = the tenant has no plan binding */
 export type EffectiveEntitlements = Readonly<Record<string, unknown>> | null;
 
@@ -856,4 +880,16 @@ export function workspaceRail(visible: readonly NavigationAppDefinition[]): Work
         : WORKSPACE_RAIL_ITEMS[id].filter((appId) => visibleIds.has(appId));
     return appIds.length > 0 ? [{ id, items: appIds.map((appId) => ({ appId })) }] : [];
   });
+}
+
+/**
+ * #1187 U7.1: the management center's menu — the pages under "More" plus Home, in their areas.
+ * Pages of the shift are left out: they open in the Workspace, so each page has one place in the menus
+ */
+export function managementAreas(visible: readonly NavigationAppDefinition[]): NavigationAreaView[] {
+  const more = workspaceRail(visible).find((button) => button.id === 'more')?.items ?? [];
+  const ids = new Set(['home', ...more.map((item) => item.appId)]);
+  return visibleAreas(visible.filter((app) => ids.has(app.id) && app.hostApp === 'console')).sort(
+    (a, b) => MANAGEMENT_AREAS.indexOf(a.id) - MANAGEMENT_AREAS.indexOf(b.id),
+  );
 }

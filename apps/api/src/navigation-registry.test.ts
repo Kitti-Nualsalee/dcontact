@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { resolveDispositions } from './dispositions-config.js';
 import test from 'node:test';
@@ -15,6 +17,8 @@ import {
   visibleAreas,
   WORKSPACE_RAIL,
   WORKSPACE_RAIL_ITEMS,
+  managementAreas,
+  MANAGEMENT_AREAS,
   workspaceRail,
 } from './navigation-registry.js';
 
@@ -530,6 +534,64 @@ test('#1158 workspace rail: an agent sees work only; buttons with nothing visibl
     },
   ]);
   assert.deepEqual(workspaceRail([]), []);
+});
+
+test("#1187 U7.1 the management center holds Home and the pages under More, in the center's order", () => {
+  const all = navigationApps(true, true, true, true, true, true, true, true, true, true);
+  const admin = visibleApps(
+    { roles: ['admin', 'supervisor', 'agent', 'phone.use'], entitlements: ALL_MODULES },
+    all,
+  );
+  const areas = managementAreas(admin);
+  assert.deepEqual(
+    areas.map((area) => area.id),
+    [
+      'home',
+      'customers',
+      'routing',
+      'journeys',
+      'people',
+      'wfm',
+      'qm',
+      'integrations',
+      'governance',
+      'settings',
+    ],
+  );
+  const placed = areas.flatMap((area) =>
+    area.sections.flatMap((section) => section.items.map((item) => item.appId)),
+  );
+  const more = workspaceRail(admin).find((button) => button.id === 'more')!;
+  assert.deepEqual(
+    [...placed].sort(),
+    ['home', ...more.items.map((item) => item.appId)].sort(),
+    'a page is either in the Workspace or in the center',
+  );
+  // an Agent has nothing to manage: Home only, so the Workspace offers no link to the center
+  assert.deepEqual(
+    managementAreas(visibleApps({ roles: ['agent'], entitlements: ALL_MODULES }, all)).map(
+      (area) => area.id,
+    ),
+    ['home'],
+  );
+  // an area added later needs a place in the center's order, unless it is always in the Workspace
+  const live = ['workspace', 'internal-chat', 'phone'];
+  assert.deepEqual(
+    NAVIGATION_AREAS.filter((id) => !live.includes(id) && !MANAGEMENT_AREAS.includes(id)),
+    [],
+  );
+});
+
+test('#1187 U7.1 Console and Workspace name every menu entry the same, in both languages', () => {
+  const navigationOf = (app: string, locale: string) =>
+    JSON.parse(
+      readFileSync(
+        join(__dirname, '../..', `${app}/src/i18n/locales/${locale}/common.json`),
+        'utf8',
+      ),
+    ).navigation as unknown;
+  for (const locale of ['th', 'en'])
+    assert.deepEqual(navigationOf('workspace', locale), navigationOf('console', locale), locale);
 });
 
 test('#1222 forecasts need all three WFM switches and are for admins and planners', () => {

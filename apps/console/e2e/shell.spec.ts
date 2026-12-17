@@ -474,3 +474,102 @@ for (const width of [390, 768, 1440]) {
     }
   });
 }
+
+test.describe('#1187 U7.1 the management center (ui.shell.v3)', () => {
+  const center = (roles = ['admin']) => homeNavigation(roles, true, null, true);
+
+  test('names itself, lists only the management areas, and links back to the Workspace', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockNavigation(page, { status: 200, body: center() });
+    await page.goto('/?view=journeys&tenant=demo');
+    await expect(page).toHaveTitle(th('common:shell.managementCenterTitle'));
+    await expect(
+      page.getByRole('banner').getByText(th('common:shell.managementCenter'), { exact: true }),
+    ).toBeVisible();
+    const labels = await rail(page).getByRole('link').allInnerTexts();
+    expect(labels.map((label) => label.trim())).toEqual(
+      center().managementAreas.map((area) => th(`common:${area.labelKey}`)),
+    );
+    for (const live of ['workspace', 'supervisor'])
+      await expect(
+        rail(page).getByRole('link', { name: th(`common:navigation.areas.${live}`), exact: true }),
+      ).toHaveCount(0);
+    const back = page.getByRole('link', {
+      name: new RegExp(`^${escapeRegExp(th('common:shell.backToWorkspace'))}`),
+    });
+    await expect(back).toHaveAttribute('target', /^dcontact-workspace\|/);
+  });
+
+  test('a page shows its area in the menu and in the breadcrumb; the menu folds and stays folded', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockNavigation(page, { status: 200, body: center() });
+    await page.goto('/?view=customer-tags&tenant=demo');
+    const area = th('common:navigation.areas.customers');
+    await expect(rail(page).getByRole('link', { name: area, exact: true })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await expect(
+      page.getByRole('navigation', { name: th('ui:shell.breadcrumb') }).getByRole('listitem'),
+    ).toHaveText([area, th('common:navigation.apps.customerTags')]);
+    const menu = page.getByRole('navigation', { name: area, exact: true });
+    await menu.getByRole('button', { name: th('ui:shell.collapseMenu') }).click();
+    await page.reload();
+    await expect(menu.getByRole('button', { name: th('ui:shell.expandMenu') })).toBeVisible();
+  });
+
+  test('a page of the shift opened by a link keeps its own menu though the rail does not list it', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockNavigation(page, { status: 200, body: center(['supervisor']) });
+    await page.goto('/?view=team-history&tenant=demo');
+    await expect(
+      page.getByRole('link', { name: th('common:navigation.apps.teamHistory'), exact: true }),
+    ).toHaveAttribute('aria-current', 'page');
+    await expect(rail(page).locator('[aria-current="page"]')).toHaveCount(0);
+  });
+
+  test('Home lists the same areas and names as the menu, without the pages of the shift', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockNavigation(page, { status: 200, body: center() });
+    await page.goto('/?view=home&tenant=demo');
+    await expect(page.getByRole('main').getByRole('heading', { level: 3 })).toHaveText(
+      center()
+        .managementAreas.filter((area) => area.id !== 'home')
+        .map((area) => th(`common:${area.labelKey}`)),
+    );
+    for (const app of ['agentWorkspace', 'supervisorWorkspace', 'teamHistory'])
+      await expect(
+        page.getByText(th(`common:navigation.apps.${app}`), { exact: true }),
+      ).toHaveCount(0);
+    await expect(page.getByRole('button', { name: th('ui:shell.collapseMenu') })).toBeVisible();
+  });
+
+  test('passes axe', async ({ page }) => {
+    await mockNavigation(page, { status: 200, body: center() });
+    await page.goto('/?view=journeys&tenant=demo');
+    await expect(rail(page)).toBeVisible();
+    const result = await new AxeBuilder({ page }).include('header').include('nav').analyze();
+    expect(result.violations).toEqual([]);
+  });
+
+  test('an API that does not send the management menu keeps the v2 rail', async ({ page }) => {
+    const { managementAreas: _omitted, ...body } = center();
+    await mockNavigation(page, { status: 200, body });
+    await page.goto('/?view=journeys&tenant=demo');
+    const first = body.areas.find((area) => !['workspace', 'supervisor'].includes(area.id))!;
+    await expect(
+      rail(page).getByRole('link', { name: th(`common:${first.labelKey}`), exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('banner').getByText(th('common:shell.managementCenter'), { exact: true }),
+    ).toHaveCount(0);
+  });
+});

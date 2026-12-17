@@ -162,7 +162,7 @@
   }
 }
 
-.home-sidebar nav > div:first-child {
+.home-sidebar:not([data-managed]) nav > div:first-child {
   display: none;
 }
 .home-sidebar nav > div:last-child {

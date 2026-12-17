@@ -7,7 +7,7 @@
  *   html/body — so the old page with the flag off does not change, not even the font
  * - page content (Journeys/Governance) is wrapped without touching its inner layout — moving pages for real is D1.14
  */
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
   ShellFrame,
@@ -161,6 +161,31 @@ export interface ConsoleShellProps {
   children: ReactNode | ((navigation: ShellNavigationState) => ReactNode);
 }
 
+const MENU_STORAGE = 'dcontact.console.menu';
+
+/** #1187 U7.1: the tier-2 menu folds to icons like the Workspace's, remembered per browser */
+function useMenuFold() {
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem(MENU_STORAGE) === 'collapsed';
+    } catch {
+      return false;
+    }
+  });
+  const onCollapsedChange = (next: boolean) => {
+    setCollapsed(next);
+    try {
+      window.localStorage.setItem(MENU_STORAGE, next ? 'collapsed' : 'open');
+    } catch {
+      // the choice lasts for this page load only
+    }
+  };
+  return { collapsed, onCollapsedChange };
+}
+
+/** #1187 U7.1: where "Back to the workspace" goes — the Agent's page, or the live page this role has */
+const WORKSPACE_ENTRIES = ['agent-workspace', 'supervisor-workspace', 'phone', 'internal-chat'];
+
 export function ConsoleShell({
   apiBaseUrl,
   accessToken,
@@ -190,6 +215,14 @@ export function ConsoleShell({
         { timeout: 6000 },
       ),
   });
+  const menuFold = useMenuFold();
+  /** #1187 U7.1 (`ui.shell.v3`): this tab is the management center */
+  const managed = nav.status === 'ready' && nav.version === 'v3' && nav.management.length > 0;
+  const foldable = managed ? menuFold : {};
+  const centerTitle = managed ? t('shell.managementCenterTitle') : undefined;
+  useEffect(() => {
+    if (centerTitle) document.title = centerTitle;
+  }, [centerTitle]);
   const tokensReady = useShellTokens(nav.status === 'ready' || appId === 'home');
   const content = typeof children === 'function' ? children(nav) : children;
   // #1158: Workspace took the link, but browsers do not bring that tab forward; one notice at a time
@@ -257,7 +290,21 @@ export function ConsoleShell({
           : undefined;
     return label ? [{ ...app, label }] : [];
   });
-  const liveLinks = <TopBarLinks apps={liveApps} label={t('shell.liveSystems')} />;
+  const workspaceEntry = WORKSPACE_ENTRIES.flatMap(
+    (id) => (nav.apps ?? []).find((app) => app.id === id && app.external) ?? [],
+  )[0];
+  const liveLinks = (
+    <TopBarLinks
+      apps={
+        managed
+          ? workspaceEntry
+            ? [{ ...workspaceEntry, label: t('shell.backToWorkspace') }]
+            : []
+          : liveApps
+      }
+      label={t('shell.liveSystems')}
+    />
+  );
   // Home can still open when the shell is off; the rail is not shown until the flag is on, per the original rollout
   if (nav.status === 'legacy')
     return (
@@ -276,7 +323,7 @@ export function ConsoleShell({
   const homeItem = (app: ShellApp) => ({
     ...app,
     label:
-      app.id === 'agent-workspace'
+      managed || app.id === 'agent-workspace'
         ? app.label
         : homeText(`names.${app.id}`, { defaultValue: app.label }),
     icon: app.id === 'dphone-embedding' ? 'area-integrations' : app.id,
@@ -284,10 +331,13 @@ export function ConsoleShell({
   // Home now has a permanent link; pins are used only for apps the server allows and keep the user's order
   const homePins = nav.pinnedIds.flatMap((id) => {
     const app = homeApps.find((candidate) => candidate.id === id);
+    // #1187 U7.1: a pinned page of the shift belongs to the Workspace's menu, not the center's
+    if (managed && !areaOf(nav.management, id)) return [];
     return app ? [homeItem(app)] : [];
   });
   const homeSubNav = (
     <SubNav
+      {...foldable}
       title={t('navigation.apps.home')}
       currentItemId="home"
       sections={[
@@ -320,7 +370,12 @@ export function ConsoleShell({
   const journeysVisible = nav.apps.some((app) => app.id === 'journeys');
   const isAdmin = account?.user.roles.includes('admin') ?? false;
   const accountPage = appId === 'account' || appId === 'account-policy';
-  const area = accountPage ? undefined : nav.areas.find((a) => a.id === areaOf(nav.areas, appId));
+  // a page of the shift opened here by a link is not in the center's menu: its own area still gives the submenu
+  const areaIn = (areas: readonly ShellArea[]) =>
+    areas.find((candidate) => candidate.id === areaOf(areas, appId));
+  const area = accountPage
+    ? undefined
+    : ((managed ? areaIn(nav.management) : undefined) ?? areaIn(nav.areas));
   // #658: the submenu has sub-pages for this app → the content does not need to draw its own tabs
   const hasPages =
     area?.sections.some((section) =>
@@ -336,6 +391,7 @@ export function ConsoleShell({
       homeSubNav
     ) : accountPage ? (
       <SubNav
+        {...foldable}
         eyebrow={t('shell.account.eyebrow')}
         title={t('shell.account.title')}
         currentItemId={appId}
@@ -368,6 +424,7 @@ export function ConsoleShell({
     ) : area ? (
       // #651: the submenu is computed from the areas the server sends — adding a new page does not require editing this file
       <SubNav
+        {...foldable}
         title={area.label}
         currentItemId={hasPages && pageId ? subNavItemId(appId, pageId) : appId}
         sections={areaSections(
@@ -390,8 +447,10 @@ export function ConsoleShell({
         onTogglePin={nav.togglePin}
         currentAppId={appId}
         onNavigate={onNavigate}
-        areas={nav.areas}
-        railExcludedAppIds={liveApps.map((app) => app.id)}
+        areas={managed ? nav.management : nav.areas}
+        currentAreaId={managed ? area?.id : undefined}
+        brandBadge={managed ? t('shell.managementCenter') : undefined}
+        railExcludedAppIds={managed ? [] : liveApps.map((app) => app.id)}
         brand={brand}
         topBarActions={liveLinks}
         breadcrumbPlacement="content"
@@ -403,65 +462,78 @@ export function ConsoleShell({
                   t('shell.account.title'),
                   t(appId === 'account' ? 'shell.account.mine' : 'shell.account.policy'),
                 ]
-              : appId === 'core-settings'
-                ? [t('navigation.apps.coreSettings'), ...(pageLabel ? [pageLabel] : [])]
-                : appId === 'voice-routing'
-                  ? [t('navigation.apps.voiceRouting'), ...(pageLabel ? [pageLabel] : [])]
-                  : appId === 'tenant-people'
-                    ? [t('navigation.apps.tenantPeople')]
-                    : appId === 'customers'
-                      ? [t('navigation.apps.customers')]
-                      : appId === 'customer-overview' || appId === 'customer-rules'
-                        ? [
-                            t('navigation.apps.customers'),
-                            t(
-                              appId === 'customer-rules'
-                                ? 'navigation.apps.customerRules'
-                                : 'navigation.apps.customerOverview',
-                            ),
-                          ]
-                        : appId === 'customer-activity'
-                          ? [t('navigation.apps.customers'), t('navigation.apps.customerActivity')]
-                          : appId === 'customer-tags'
-                            ? [t('navigation.apps.customers'), t('navigation.apps.customerTags')]
-                            : appId === 'customer-import'
-                              ? [
-                                  t('navigation.apps.customers'),
-                                  t('navigation.apps.customerImport'),
-                                ]
-                              : appId === 'customer-access'
+              : managed
+                ? // the same two names as the menu: area / page
+                  [
+                    ...new Set([
+                      area?.label ?? '',
+                      pageLabel ?? nav.apps.find((app) => app.id === appId)?.label ?? '',
+                    ]),
+                  ].filter(Boolean)
+                : appId === 'core-settings'
+                  ? [t('navigation.apps.coreSettings'), ...(pageLabel ? [pageLabel] : [])]
+                  : appId === 'voice-routing'
+                    ? [t('navigation.apps.voiceRouting'), ...(pageLabel ? [pageLabel] : [])]
+                    : appId === 'tenant-people'
+                      ? [t('navigation.apps.tenantPeople')]
+                      : appId === 'customers'
+                        ? [t('navigation.apps.customers')]
+                        : appId === 'customer-overview' || appId === 'customer-rules'
+                          ? [
+                              t('navigation.apps.customers'),
+                              t(
+                                appId === 'customer-rules'
+                                  ? 'navigation.apps.customerRules'
+                                  : 'navigation.apps.customerOverview',
+                              ),
+                            ]
+                          : appId === 'customer-activity'
+                            ? [
+                                t('navigation.apps.customers'),
+                                t('navigation.apps.customerActivity'),
+                              ]
+                            : appId === 'customer-tags'
+                              ? [t('navigation.apps.customers'), t('navigation.apps.customerTags')]
+                              : appId === 'customer-import'
                                 ? [
                                     t('navigation.apps.customers'),
-                                    t('navigation.apps.customerAccess'),
+                                    t('navigation.apps.customerImport'),
                                   ]
-                                : appId === 'journeys'
+                                : appId === 'customer-access'
                                   ? [
-                                      t('navigation.groups.automation'),
-                                      t('navigation.apps.journeys'),
+                                      t('navigation.apps.customers'),
+                                      t('navigation.apps.customerAccess'),
                                     ]
-                                  : appId === 'dphone-embedding'
+                                  : appId === 'journeys'
                                     ? [
-                                        t('navigation.groups.settings'),
-                                        t('navigation.apps.dphoneEmbedding'),
+                                        t('navigation.groups.automation'),
+                                        t('navigation.apps.journeys'),
                                       ]
-                                    : appId === 'contact-governance'
+                                    : appId === 'dphone-embedding'
                                       ? [
-                                          t('navigation.groups.quality'),
-                                          t('navigation.apps.contactGovernance'),
-                                          ...(pageLabel ? [pageLabel] : []),
+                                          t('navigation.groups.settings'),
+                                          t('navigation.apps.dphoneEmbedding'),
                                         ]
-                                      : // other pages follow the menu: area / app (e.g. Quality / Team call evaluation)
-                                        [
-                                          ...(area ? [area.label] : []),
-                                          nav.apps.find((app) => app.id === appId)?.label ?? '',
-                                          ...(pageLabel ? [pageLabel] : []),
-                                        ].filter(Boolean)
+                                      : appId === 'contact-governance'
+                                        ? [
+                                            t('navigation.groups.quality'),
+                                            t('navigation.apps.contactGovernance'),
+                                            ...(pageLabel ? [pageLabel] : []),
+                                          ]
+                                        : // other pages follow the menu: area / app (e.g. Quality / Team call evaluation)
+                                          [
+                                            ...(area ? [area.label] : []),
+                                            nav.apps.find((app) => app.id === appId)?.label ?? '',
+                                            ...(pageLabel ? [pageLabel] : []),
+                                          ].filter(Boolean)
         }
         language={locale}
         onLanguageChange={onLanguageChange}
         subNav={
           hideSubNav ? undefined : appId === 'home' ? (
-            <div className="home-sidebar">{subNav}</div>
+            <div className="home-sidebar" data-managed={managed || undefined}>
+              {subNav}
+            </div>
           ) : (
             subNav
           )
