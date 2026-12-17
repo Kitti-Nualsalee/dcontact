@@ -3,6 +3,7 @@ import {
   WAITING_TOKEN,
   type ManagedVoiceDirectCommand,
   type ManagedVoiceDirectPort,
+  type ManagedVoiceEvent,
   type ManagedVoiceHeldCustomer,
 } from '@d-contact/router';
 import {
@@ -90,11 +91,28 @@ const JOIN_PROBE_MS = 200;
  */
 export const ORIGINATE_OVER_MS = 10_000;
 
+/**
+ * Originate results that say the phone was never reached. A phone that rang and was declined, was busy or was not
+ * answered gives another cause (CALL_REJECTED, USER_BUSY, NO_USER_RESPONSE, NO_ANSWER)
+ */
+const UNREACHED = new Set([
+  'USER_NOT_REGISTERED',
+  'SUBSCRIBER_ABSENT',
+  'UNALLOCATED_NUMBER',
+  'NO_ROUTE_DESTINATION',
+  'DESTINATION_OUT_OF_ORDER',
+  'NETWORK_OUT_OF_ORDER',
+  'NORMAL_TEMPORARY_FAILURE',
+]);
+
 type ManagedVoiceAnswer = { confirmed: boolean; customer?: ManagedVoiceHeldCustomer };
 
 export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
   private readonly executing = new Map<string, Promise<ManagedVoiceAnswer>>();
-  private readonly completedJobs = new Set<string>();
+  private readonly completedJobs = new Map<string, string>();
+  /** what rings an Agent now, by the Agent's leg, until FreeSWITCH gives the result */
+  private readonly ringing = new Map<string, ManagedVoiceDirectCommand>();
+  private unreached: ManagedVoiceEvent[] = [];
   constructor(
     private readonly esl: ManagedVoiceEslTransport,
     private readonly nodeId: string,
@@ -124,17 +142,47 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     return /^UP\s+\d+\s+years?\b/im.test(await this.esl.request('api status'));
   }
 
-  async backgroundJob(jobUuid: string) {
+  /** The phones that could not be reached since the last call. FreeSWITCH makes no leg for them, so no event tells */
+  takeUnreached(): ManagedVoiceEvent[] {
+    return this.unreached.splice(0);
+  }
+
+  private ring(command: ManagedVoiceDirectCommand) {
+    // a result that never comes must not keep its command for ever
+    if (this.ringing.size >= 1000) this.ringing.delete(this.ringing.keys().next().value!);
+    this.ringing.set(command.blegUuid, command);
+  }
+
+  private rung(blegUuid: string, result: string) {
+    const command = this.ringing.get(blegUuid);
+    this.ringing.delete(blegUuid);
+    const cause = /^-ERR\s+([A-Z_]{1,64})/.exec(result)?.[1];
+    if (!command || !cause || !UNREACHED.has(cause)) return;
+    this.unreached.push({
+      tenantId: command.tenantId,
+      telephonyNodeId: command.telephonyNodeId,
+      callUuid: command.callUuid,
+      type: 'call.hangup',
+      offerId: command.offerId!,
+      agentId: command.agentId!,
+      blegUuid,
+      unreached: cause,
+    });
+  }
+
+  /** `result` is the body of the event: `+OK …` or `-ERR <cause>` */
+  async backgroundJob(jobUuid: string, result = '') {
     if (!uuid.test(jobUuid)) throw new Error('MANAGED_VOICE_INVALID_JOB');
     const blegUuid = await this.global(`dcontact_job_${jobUuid}`);
     if (!uuid.test(blegUuid)) {
       if (this.completedJobs.size >= 1000)
-        this.completedJobs.delete(this.completedJobs.values().next().value!);
-      this.completedJobs.add(jobUuid);
+        this.completedJobs.delete(this.completedJobs.keys().next().value!);
+      this.completedJobs.set(jobUuid, result);
       return;
     }
     this.completedJobs.delete(jobUuid);
     await this.accepted(`api global_setvar dcontact_offer_${blegUuid}=SETTLED`);
+    this.rung(blegUuid, result);
   }
 
   async bindCaller(tenantId: string, callUuid: string) {
@@ -367,6 +415,7 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
         park_after_bridge: 'true',
         hangup_after_bridge: 'true',
       };
+      this.ring(command);
       const response = await this.esl.request(
         `bgapi originate {${Object.entries(variables)
           .map(([name, value]) => `${name}=${value}`)
@@ -376,7 +425,8 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       const jobUuid = /Job-UUID:\s*([0-9a-f-]{36})/i.exec(response)?.[1];
       if (!jobUuid || !uuid.test(jobUuid)) throw new Error('MANAGED_VOICE_JOB_UNCONFIRMED');
       await this.accepted(`api global_setvar dcontact_job_${jobUuid}=${command.blegUuid}`);
-      if (this.completedJobs.has(jobUuid)) await this.backgroundJob(jobUuid);
+      if (this.completedJobs.has(jobUuid))
+        await this.backgroundJob(jobUuid, this.completedJobs.get(jobUuid));
       // the first Agent hears ringing until the second one answers; without it the line is only silent
       if (command.firstLegUuid && (await this.ofCall(command, command.firstLegUuid)))
         await this.esl.request(
@@ -699,6 +749,7 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       `${open}${Object.entries(values)
         .map(([name, value]) => `${name}=${value}`)
         .join(',')}${close}`;
+    this.ring(command);
     const response = await this.esl.request(
       `bgapi originate ${variables(agentLeg, '{', '}')}user/${command.agentExtension}@${sipDomain} ` +
         `&bridge(${variables(customerLeg, '[', ']')}${customerDialString})`,
@@ -707,7 +758,8 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     const jobUuid = /Job-UUID:\s*([0-9a-f-]{36})/i.exec(response)?.[1];
     if (!jobUuid || !uuid.test(jobUuid)) throw new Error('MANAGED_VOICE_JOB_UNCONFIRMED');
     await this.accepted(`api global_setvar dcontact_job_${jobUuid}=${command.blegUuid}`);
-    if (this.completedJobs.has(jobUuid)) await this.backgroundJob(jobUuid);
+    if (this.completedJobs.has(jobUuid))
+      await this.backgroundJob(jobUuid, this.completedJobs.get(jobUuid));
     if (!(await this.exists(command.blegUuid))) return { confirmed: false };
     if (!(await this.owned(command, command.blegUuid, true))) return { confirmed: false };
     return {

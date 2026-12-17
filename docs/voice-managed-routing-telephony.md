@@ -98,6 +98,14 @@ Solo UAT เปิด flag แล้วตาม owner สั่ง (22 พ.ย.
   - ลูกค้าวางไปแล้ว: จบเป็น `CALLER_CANCELLED` และคืน Agent
   - ระหว่างที่ยังอ่านไม่ได้ ตัวนับเวลาของ tenant นั้นพักไว้ไม่เกิน 30 วินาทีหลังเชื่อม FreeSWITCH ครั้งแรก
     แล้วเลิกอ่านและทำงานต่อตามปกติ log บอก tenant, callUuid และสาเหตุของสายที่อ่านไม่ได้
+- โทรไปไม่ถึงเครื่องของ Agent (#1316): FreeSWITCH ตอบ `bgapi originate` ทันทีด้วยสาเหตุ เช่น `USER_NOT_REGISTERED` หรือ `NORMAL_TEMPORARY_FAILURE`
+  โดยไม่สร้างขา telephony จึงส่ง `call.hangup` พร้อม `unreached` (สาเหตุ) ให้ runtime แทน event ที่ไม่มีวันมา
+  - offer จบเป็น `UNREACHED` และหา Agent คนถัดไปทันที ไม่รอหมดเวลา offer ส่วนนัดโทรกลับ/Preview และการคุยก่อนโอนจบทันทีด้วยเหตุผลเดิม
+  - Agent คนเดิมพัก 5 วินาทีแล้วถูกเสนอสายเดิมได้อีก แต่ไม่เกิน 3 ครั้งต่อนาที จึงไม่วนอยู่ที่คนเดียว
+  - ถ้า Agent รับงานผ่าน D-Phone และเครื่องรายงานว่า SIP ยังไม่ `REGISTERED` สายเข้าคิวจะไม่ถูกเสนอให้คนนั้นตั้งแต่แรก
+    Agent ที่ใช้ Softphone ในเบราว์เซอร์ไม่มีรายงานนี้ จึงอาศัยข้อแรกอย่างเดียว
+  - Agent กดปฏิเสธเองยังรอหมดเวลา offer เหมือนเดิม และถ้าผล originate หาย (เช่น telephony restart) ก็รอหมดเวลาเหมือนเดิม
+  - รัน migration `20270102090000_voice_offer_unreached` ก่อนขึ้น telephony รุ่นนี้ ถ้ายังไม่รัน offer จะรอหมดเวลาแบบเดิมและ log `managed unreached phone failed`
 - ผล originate หายไปกับ telephony ที่ตาย: `offer.cancel` รอจนเลยเวลา offer 10 วินาที (`ORIGINATE_OVER_MS`) ถ้ายังไม่มีขานั้นจึงถือว่าไม่มีทางเกิดแล้ว
   ตั้ง marker เป็น `SETTLED` และคืน Agent ก่อนถึงเวลานั้นยังเป็น `MANAGED_VOICE_ORIGINATE_OUTCOME_UNKNOWN` เพราะขาอาจมาช้า
   ใช้เวลาเดียวกันแม้ลูกค้าวางหรือยกเลิกก่อนหมดเวลา Agent จึงค้าง `RESERVED` ได้นานสุดเวลาเรียกของคิวบวก 10 วินาที (ไม่เกิน 70 วินาที)

@@ -352,7 +352,7 @@ export class ManagedVoiceTelephony {
   private readonly phoneInbound?: PhoneInbound;
   private readonly runtime: ManagedVoiceRuntime;
   private readonly tenants = new Set<string>();
-  private readonly backgroundJobs = new Set<string>();
+  private readonly backgroundJobs = new Map<string, string>();
   /** #1248: calls in a voice flow (or handed over by one), whose keys and sounds the runtime reads */
   private readonly flowCalls = new Map<string, ManagedVoiceFlowCall>();
   /** flow calls found after a restart that were not checked against FreeSWITCH yet */
@@ -589,8 +589,9 @@ export class ManagedVoiceTelephony {
     return this.phoneOutcomes?.originateError(job.tenantId, job.callId, cause);
   }
 
-  backgroundJob(jobUuid: string) {
-    if (uuidPattern.test(jobUuid)) this.backgroundJobs.add(jobUuid);
+  /** The result of a managed originate: `+OK …` or `-ERR <cause>` */
+  backgroundJob(jobUuid: string, result: string) {
+    if (uuidPattern.test(jobUuid)) this.backgroundJobs.set(jobUuid, result);
   }
 
   /**
@@ -744,9 +745,19 @@ export class ManagedVoiceTelephony {
       this.recoverable = await this.runtime.recoverFlowCalls(this.recoverable.splice(0));
     // before any command: a cancel would end the leg of an Agent who has answered
     await this.recoverRinging();
-    for (const jobUuid of [...this.backgroundJobs].slice(0, 4)) {
-      await this.adapter.backgroundJob(jobUuid);
+    for (const [jobUuid, result] of [...this.backgroundJobs].slice(0, 4)) {
+      await this.adapter.backgroundJob(jobUuid, result);
       this.backgroundJobs.delete(jobUuid);
+    }
+    for (const event of this.adapter.takeUnreached()) {
+      this.log(
+        `phone of agent ${event.agentId} not reached for call ${event.callUuid}`,
+        event.unreached,
+      );
+      // if this fails the offer ends at its time, as when the result is lost
+      await this.handle(event).catch((error: unknown) =>
+        this.log('managed unreached phone failed', error),
+      );
     }
     const tenantIds = [...this.tenants];
     for (let offset = 0; offset < tenantIds.length; offset += 4) {

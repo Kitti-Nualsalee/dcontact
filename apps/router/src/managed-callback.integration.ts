@@ -229,6 +229,28 @@ test('a callback never waits for the hangup event of a customer who may not have
   assert.equal(f.commands.length, 1);
 });
 
+test('#1316 a callback ends at once when the phone of its Agent was not reached', async () => {
+  const f = await fixture();
+  const call = await f.start();
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  const originate = f.commands[0]!;
+  await f.runtime.handle({
+    tenantId: f.tenantId,
+    telephonyNodeId: NODE,
+    callUuid: call.callUuid,
+    type: 'call.hangup',
+    offerId: originate.offerId!,
+    agentId: f.agentId,
+    blegUuid: originate.blegUuid,
+    unreached: 'USER_NOT_REGISTERED',
+  });
+  assert.equal((await f.interaction(call.interactionId)).state, 'ABANDONED');
+  const [row] = await owner.$queryRaw<
+    { terminal_reason: string }[]
+  >`SELECT terminal_reason FROM voice_managed_calls WHERE tenant_id=${f.tenantId}::uuid AND interaction_id=${call.interactionId}::uuid`;
+  assert.equal(row!.terminal_reason, 'CALLBACK_NOT_ANSWERED');
+});
+
 test('an Agent who does not answer D-Phone in time ends the attempt; it is never offered to someone else', async () => {
   const f = await fixture();
   const call = await f.start();

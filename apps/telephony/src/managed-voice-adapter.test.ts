@@ -258,15 +258,60 @@ test('a BACKGROUND_JOB that arrives before the Job-UUID mapping can still be use
     request: async (value) => {
       const response = await transport.request(value);
       if (value.startsWith('bgapi originate'))
-        await adapter.backgroundJob('a0000000-0000-4000-8000-000000000008');
+        await adapter.backgroundJob(
+          'a0000000-0000-4000-8000-000000000008',
+          '-ERR USER_NOT_REGISTERED\n',
+        );
       return response;
     },
   };
   const adapter = new FreeSwitchManagedVoiceAdapter(esl, 'fs-test', 'test.local');
   assert.deepEqual(await adapter.execute(command), { confirmed: false });
+  assert.deepEqual(
+    adapter.takeUnreached().map(({ offerId, unreached }) => ({ offerId, unreached })),
+    [{ offerId: command.offerId, unreached: 'USER_NOT_REGISTERED' }],
+  );
   assert.deepEqual(await adapter.execute({ ...command, type: 'offer.cancel' }), {
     confirmed: true,
   });
+});
+
+test('a phone FreeSWITCH could not reach is told once, with its offer; a phone that rang is not', async () => {
+  const job = 'a0000000-0000-4000-8000-000000000008';
+  for (const [type, result, unreached] of [
+    ['offer.create', '-ERR USER_NOT_REGISTERED\n', 'USER_NOT_REGISTERED'],
+    ['offer.create', '-ERR NORMAL_TEMPORARY_FAILURE\n', 'NORMAL_TEMPORARY_FAILURE'],
+    ['callback.originate', '-ERR SUBSCRIBER_ABSENT\n', 'SUBSCRIBER_ABSENT'],
+    ['offer.create', '-ERR CALL_REJECTED\n', undefined],
+    ['offer.create', '-ERR USER_BUSY\n', undefined],
+    ['offer.create', '-ERR NO_ANSWER\n', undefined],
+    ['offer.create', '+OK 10000000-0000-4000-8000-000000000001\n', undefined],
+  ] as const) {
+    const transport = new Switch();
+    transport.deferOriginate = true;
+    const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+    if (type === 'callback.originate') transport.channels.clear();
+    await adapter.execute({ ...command, type, destination: '1102' });
+    assert.deepEqual(adapter.takeUnreached(), []);
+    await adapter.backgroundJob(job, result);
+    const told = unreached
+      ? [
+          {
+            tenantId: command.tenantId,
+            telephonyNodeId: command.telephonyNodeId,
+            callUuid: command.callUuid,
+            type: 'call.hangup',
+            offerId: command.offerId,
+            agentId: command.agentId,
+            blegUuid: command.blegUuid,
+            unreached,
+          },
+        ]
+      : [];
+    assert.deepEqual(adapter.takeUnreached(), told, `${type} ${result}`);
+    await adapter.backgroundJob(job, result);
+    assert.deepEqual(adapter.takeUnreached(), []);
+  }
 });
 
 /** the offer command as its cancel, with the time of the offer this long ago */
