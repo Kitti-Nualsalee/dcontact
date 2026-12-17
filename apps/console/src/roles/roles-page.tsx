@@ -82,15 +82,16 @@ export function RolesPage({ api, onSignIn }: { api: RolesApi; onSignIn?: () => v
         </section>
       ) : null}
 
-      {!data && !failure ? (
-        <div className="rp-skeleton" role="status" aria-label={t('loading')}>
-          {Array.from({ length: 8 }, (_, index) => (
-            <span key={index} />
-          ))}
-        </div>
+      {/* always there, so a screen reader hears it change */}
+      <p role="status" className="rp-hidden">
+        {failure ? '' : t(data ? 'ready' : 'loading')}
+      </p>
+      {!data && !failure ? <div className="rp-skeleton" /> : null}
+      {data && !failure && data.capabilities.length === 0 ? (
+        <p className="rp-muted">{t('empty')}</p>
       ) : null}
 
-      {data && !failure ? (
+      {data && !failure && data.capabilities.length > 0 ? (
         <>
           {/* a plain table: rows grouped under headings, which the shared Table cannot express */}
           <div className="rp-scroll" role="region" aria-label={t('tableRegion')} tabIndex={0}>
@@ -100,7 +101,7 @@ export function RolesPage({ api, onSignIn }: { api: RolesApi; onSignIn?: () => v
                 <tr>
                   <th scope="col">{t('columns.capability')}</th>
                   {data.roles.map((role) => (
-                    <th key={role.id} scope="col">
+                    <th key={role.id} scope="col" abbr={label('roles', role.id)}>
                       <span className="rp-block">{label('roles', role.id)}</span>
                       <span className="rp-count">
                         {role.members === null ? t('addOn') : t('members', { count: role.members })}
@@ -118,9 +119,11 @@ export function RolesPage({ api, onSignIn }: { api: RolesApi; onSignIn?: () => v
                   </tr>
                   {group.rows.map((row) => (
                     <tr key={row.id}>
-                      <th scope="row">
+                      <th scope="row" abbr={label('capabilities', row.id)}>
                         <span className="rp-block">{label('capabilities', row.id)}</span>
-                        <span className="rp-muted">{label('details', row.id)}</span>
+                        <span className="rp-muted">
+                          {tx(`details.${row.id}`, { defaultValue: '' })}
+                        </span>
                       </th>
                       {data.roles.map(({ id }) => {
                         const cell = row.roles[id];
@@ -153,8 +156,11 @@ export function RolesPage({ api, onSignIn }: { api: RolesApi; onSignIn?: () => v
           <section className="rp-notes" aria-label={t('notes.title')}>
             <h2>{t('notes.title')}</h2>
             <ul>
+              <li>{t('notes.levels')}</li>
               <li>{t('notes.oneRole')}</li>
               <li>{t('notes.addOn')}</li>
+              <li>{t('notes.segments')}</li>
+              <li>{t('notes.queue')}</li>
               <li>{t('notes.perPerson')}</li>
               <li>{t('notes.features')}</li>
             </ul>

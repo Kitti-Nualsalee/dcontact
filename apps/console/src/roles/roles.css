@@ -75,7 +75,8 @@
 
 .rp-table {
   inline-size: 100%;
-  min-inline-size: 68rem;
+  min-inline-size: 66rem;
+  table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   font-size: var(--dc-text-sm);
@@ -102,8 +103,9 @@
 .rp-table tbody th[scope='row'] {
   position: sticky;
   inset-inline-start: 0;
-  inline-size: 18rem;
-  min-inline-size: 18rem;
+  inline-size: 17rem;
+  border-inline-end: 1px solid var(--dc-border-subtle);
+  overflow-wrap: anywhere;
 }
 
 .rp-table thead th:first-child {
@@ -152,14 +154,9 @@
 }
 
 .rp-skeleton {
-  display: grid;
-  gap: var(--dc-space-2);
-}
-
-.rp-skeleton > span {
-  display: block;
-  block-size: var(--dc-row-table);
-  border-radius: var(--dc-radius-sm);
+  /* as tall as the table that replaces it */
+  block-size: max(24rem, calc(100dvh - 14rem));
+  border-radius: var(--dc-radius-md);
   background: var(--dc-surface-sunken);
 }
 
@@ -171,6 +168,5 @@
   .rp-table thead th:first-child,
   .rp-table tbody th[scope='row'] {
     inline-size: 10rem;
-    min-inline-size: 10rem;
   }
 }

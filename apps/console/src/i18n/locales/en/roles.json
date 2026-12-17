@@ -13,7 +13,7 @@
   "errors": {
     "SIGNED_OUT": "Sign in again to see this page",
     "FORBIDDEN": "This account cannot see this page. Only administrators and Compliance can. Contact your administrator for access.",
-    "UNAVAILABLE": "Roles and permissions is not turned on in this system",
+    "UNAVAILABLE": "Roles and permissions is not turned on in this system. Contact your service provider.",
     "UNKNOWN": "The permissions could not be loaded"
   },
   "roles": {
@@ -50,7 +50,7 @@
   "members_other": "{{count}} active accounts",
   "capabilities": {
     "agentWork": "Calls and chats",
-    "agentOutbound": "Callbacks and preview dialing",
+    "agentOutbound": "Callbacks and preview calls",
     "agentCases": "Cases",
     "phone": "Phone",
     "live": "Team live",
@@ -58,14 +58,14 @@
     "teamRecordings": "Team recordings",
     "campaigns": "Preview campaigns",
     "ownQuality": "My quality scores",
-    "evaluation": "Call evaluation",
+    "evaluation": "Team quality reviews",
     "aiEvaluation": "Transcription and automatic reviews",
     "qualityForms": "Quality forms",
     "ownSchedule": "My shifts and time off",
     "timeOff": "Time-off requests and adherence",
-    "liveAdherence": "Live workforce board",
+    "liveAdherence": "Live adherence, volume and staffing",
     "scheduling": "Schedules and forecasts",
-    "workforceSetup": "Workforce setup",
+    "workforceSetup": "Shift setup",
     "planningGroups": "Planning groups and members",
     "customerProfiles": "Customer profiles",
     "customerData": "Customer overview and data access",
@@ -76,7 +76,7 @@
     "chatChannels": "Chat channels",
     "embedding": "dphone embedding",
     "people": "User accounts",
-    "organization": "Organization and teams",
+    "organization": "Organization settings and teams",
     "accountPolicy": "Account policy",
     "recordingRetention": "Recording retention",
     "settingsHistory": "Configuration history and roles",
@@ -87,7 +87,7 @@
   },
   "details": {
     "agentWork": "Take work, transfer, wrap up, see the customer of the current work",
-    "agentOutbound": "Call customers as scheduled or from a campaign",
+    "agentOutbound": "Call customers as scheduled or from a list",
     "agentCases": "Open cases, add notes, assign",
     "phone": "Make and take calls with their own number",
     "live": "Watch current work, change an Agent's status, open or close a queue",
@@ -98,13 +98,13 @@
     "evaluation": "Score calls and publish the result",
     "aiEvaluation": "Ask for a transcript and publish a drafted review",
     "qualityForms": "Create, change and publish forms",
-    "ownSchedule": "See own shifts and ask for time off",
-    "timeOff": "Approve time off",
-    "liveAdherence": "Acknowledge alerts and record exceptions",
+    "ownSchedule": "See own shifts, ask for time off and cancel it",
+    "timeOff": "Approve time off, see adherence",
+    "liveAdherence": "Acknowledge alerts, record exceptions, see the volume",
     "scheduling": "Build and publish schedules, make forecasts",
-    "workforceSetup": "Sites, labor rules, time-off types, planning groups",
+    "workforceSetup": "Sites, labor rules, time-off types, changing planning groups",
     "planningGroups": "See who is in which group",
-    "customerProfiles": "Search, change and import customers of the segments the team was granted",
+    "customerProfiles": "Search, change and import customers",
     "customerData": "Tags, change activity and team access",
     "queues": "Call distribution, recording, Agent skills",
     "flows": "Change, publish and connect entry points",
@@ -124,9 +124,14 @@
   },
   "notes": {
     "title": "How to read this table",
+    "levels": "View = look only · Use = do the daily work · Manage = everything named under the task",
     "oneRole": "An account has one main role, so an Admin or a Supervisor cannot take calls as an Agent with the same account",
     "addOn": "An add-on role comes on top of the main role. The service provider grants it, so this page does not know how many people have it",
     "perPerson": "Journey rights are granted per person and are not in the table. Everyone has internal chat and their own account",
-    "features": "Tasks of modules that are off in this system are not listed"
-  }
+    "features": "Tasks of modules that are off in this system are not listed",
+    "queue": "Agents may hear the recording or read the transcript and review of their own calls, depending on the settings of the queue",
+    "segments": "A Supervisor sees only the customers of segments granted to the team"
+  },
+  "empty": "There are no tasks to show in this system",
+  "ready": "The table is loaded"
 }
