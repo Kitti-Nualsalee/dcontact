@@ -598,6 +598,46 @@ test('#1158 U3 v3: during a call the softphone row opens the D-Phone panel besid
   await expect(page.getByText(th('dphone:deviceHub.switchAfterWork'))).toBeVisible();
 });
 
+test('#1187 a call that ends while D-Phone is away leaves the screen by itself', async ({
+  page,
+}) => {
+  const server = await mockDeviceHub(page);
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  await startPage(page)
+    .getByRole('button', { name: th('workspace:agentStatus.gate.enter') })
+    .click();
+  await expect(startPage(page)).toBeHidden();
+  server.state = 'BUSY';
+  const call = {
+    id: '55555555-5555-4555-8555-555555555555',
+    state: 'ACTIVE',
+    direction: 'INBOUND',
+    voiceWrapupPolicy: 'VOICE_NOTE_V1',
+    version: '3',
+    caller: '0810000004',
+    callback: false,
+    queue: { id: 'queue-1', name: 'Customer care' },
+    offerExpiresAt: null,
+    answeredAt: new Date().toISOString(),
+    endedAt: null as string | null,
+  };
+  server.interaction = call;
+  server.desktopOnline = false;
+  await page.reload();
+  const active = page.getByText(th('workspace:layout.state.ACTIVE'), { exact: true });
+  await expect(active.first()).toBeVisible();
+
+  // D-Phone stays away, so no device event tells the page that the call is over
+  server.interaction = {
+    ...call,
+    state: 'WRAPUP',
+    version: '4',
+    endedAt: new Date().toISOString(),
+  };
+  await expect(active).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByRole('heading', { name: th('workspace:wrapup.title') })).toBeVisible();
+});
+
 test('#1158 U3 v3: when nobody holds the work the start page has one start button, which takes the lease', async ({
   page,
 }) => {

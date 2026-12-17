@@ -218,6 +218,7 @@ class Browser {
   }
 
   async open(prompt, extra = {}) {
+    this.clientId = extra.client_id ?? 'agent-desktop';
     this.verifier = randomBytes(32).toString('base64url');
     const url = new URL(`${base}/realms/dcontact/protocol/openid-connect/auth`);
     url.search = new URLSearchParams({
@@ -265,7 +266,7 @@ class Browser {
       method: 'POST',
       body: new URLSearchParams({
         grant_type: 'authorization_code',
-        client_id: 'agent-desktop',
+        client_id: this.clientId,
         redirect_uri: REDIRECT,
         code,
         code_verifier: this.verifier,
@@ -287,12 +288,12 @@ class Browser {
   }
 }
 
-async function refresh(tokens) {
+async function refresh(tokens, clientId = 'agent-desktop') {
   const response = await fetch(`${base}/realms/dcontact/protocol/openid-connect/token`, {
     method: 'POST',
     body: new URLSearchParams({
       grant_type: 'refresh_token',
-      client_id: 'agent-desktop',
+      client_id: clientId,
       refresh_token: tokens.refresh_token,
     }),
   });
@@ -302,8 +303,8 @@ async function refresh(tokens) {
   return { status: response.status, body };
 }
 
-const sessionOf = (tokens) =>
-  JSON.parse(Buffer.from(tokens.access_token.split('.')[1], 'base64url').toString()).sid;
+const claimsOf = (token) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+const sessionOf = (tokens) => claimsOf(tokens.access_token).sid;
 
 const assertWhole = (tokens, label) =>
   assert.ok(
@@ -505,6 +506,38 @@ test('the password renews the session, twice in a row', async () => {
   // Console and D-Phone on the same computer: new tokens from the cookie, no form
   await browser.open('none');
   assertWhole(await browser.tokens(), 'another app after the renewal');
+});
+
+test('another app that refreshed in the second of the renewal keeps a sign-in that works', async () => {
+  // as D-Phone on the same computer: its own client on the same SSO session. Keycloak forgives one second, so a token
+  // issued just before the renewal outlives it
+  const clientId = 'other-app';
+  const { body: clients } = await admin('GET', '/clients?clientId=agent-desktop');
+  const { id: _id, ...template } = clients[0];
+  await admin('POST', '/clients', { ...template, clientId, name: clientId, protocolMappers: [] });
+  const user = await createUser();
+  const { browser } = await agedSession(user);
+  const issuer = claimsOf((await browser.signIn(user, 'login')).access_token).iss;
+  let outlived = false;
+  for (let attempt = 1; attempt <= 10 && !outlived; attempt += 1) {
+    await sleep(REFUSED_AFTER_MS);
+    await browser.open('none', { client_id: clientId });
+    const other = await browser.tokens();
+    await browser.openForm(user, 'login');
+    assert.equal((await refresh(other, clientId)).status, 200);
+    await browser.submitPassword(user);
+    await browser.tokens();
+    const first = await refresh(other, clientId);
+    // more than a second passed: refused as a whole, which the app handles by signing in again
+    if (first.status === 400) continue;
+    outlived = true;
+    for (const token of [first.body.access_token, first.body.refresh_token])
+      assert.equal(claimsOf(token).iss, issuer, 'the issuer after the renewal');
+    const second = await refresh(other, clientId);
+    assert.equal(second.status, 200, `the next refresh: ${JSON.stringify(second.body)}`);
+    assertWhole(second.body, 'the other app');
+  }
+  assert.ok(outlived, 'no refresh landed inside the second Keycloak forgives');
 });
 
 test('the cookie alone does not renew', async () => {
