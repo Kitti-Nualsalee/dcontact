@@ -592,7 +592,8 @@ export class ManagedVoiceRuntime {
     const pump = async () => {
       while (next < calls.length) {
         const call = calls[next++];
-        await this.reconcileActive(tenantId, telephonyNodeId, call.callUuid);
+        if ((await this.reconcileActive(tenantId, telephonyNodeId, call.callUuid)) === 'WAIT')
+          continue;
         await this.dispatch(tenantId, telephonyNodeId, call.callUuid);
       }
     };
@@ -666,7 +667,15 @@ export class ManagedVoiceRuntime {
     });
   }
 
-  private async reconcileActive(tenantId: string, nodeId: string, callUuid: string) {
+  /**
+   * Ends a talking call whose legs are gone although no event said so. 'WAIT' = the customer's leg is gone and its
+   * event may still come: a command sent now would find that out too, and end the call without knowing who hung up.
+   */
+  private async reconcileActive(
+    tenantId: string,
+    nodeId: string,
+    callUuid: string,
+  ): Promise<'WAIT' | undefined> {
     if (!this.directPort.readback) return;
     const [snapshot] = await withTenantDatabaseTransaction(
       this.database,
@@ -705,6 +714,9 @@ export class ManagedVoiceRuntime {
       actual.blegExists,
       secondExists,
     ].join();
+    // of a callback the customer's leg may not be there yet
+    const wait =
+      snapshot.payload.type !== 'callback.originate' && !actual.callerExists ? 'WAIT' : undefined;
     const seen = this.missing.get(callUuid);
     if (seen?.legs !== legs) {
       this.missing.set(callUuid, {
@@ -713,9 +725,9 @@ export class ManagedVoiceRuntime {
         legs,
         since: performance.now(),
       });
-      return;
+      return wait;
     }
-    if (performance.now() - seen.since < this.missingLegMs) return;
+    if (performance.now() - seen.since < this.missingLegMs) return wait;
     this.missing.delete(callUuid);
     await this.transaction(tenantId, async (transaction) => {
       const call = await this.findCall(transaction, tenantId, callUuid, nodeId);

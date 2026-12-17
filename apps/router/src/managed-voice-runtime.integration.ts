@@ -1911,12 +1911,33 @@ test('T2 a customer whose leg is gone without an event ends the request', async 
   testContext.after(context.close);
   await context.ask();
   context.port.readback = async () => ({ callerExists: false, blegExists: false });
-  context.port.execute = async () => ({ confirmed: false });
+  // what FreeSWITCH says to a hold of that customer; it must not be asked while the event may still come
+  context.line.customer = 'GONE';
   await context.flush();
   assert.equal((await context.work(context.interactionId)).state, 'ACTIVE');
   await context.flush();
   assert.equal((await context.transfer()).status, 'CUSTOMER_LEFT');
   assert.equal((await context.work(context.interactionId)).state, 'WRAPUP');
+  assert.equal(context.sent('transfer.hold').length, 0);
+});
+
+test('T2 a customer who hangs up before the hold is sent is recorded as the one who hung up', async (testContext) => {
+  const context = await transferFixture('GONE');
+  testContext.after(context.close);
+  await context.ask();
+  context.port.readback = async () => ({ callerExists: false, blegExists: true });
+  await context.flush();
+  assert.equal((await context.work(context.interactionId)).state, 'ACTIVE');
+  await context.runtime.handle({
+    ...context.event,
+    type: 'call.hangup',
+    hangupInitiator: 'caller',
+  });
+  assert.equal((await context.transfer()).status, 'CUSTOMER_LEFT');
+  assert.deepEqual(
+    (await context.segments()).map((row) => row.terminalReason),
+    ['CALLER_HANGUP'],
+  );
   assert.equal(context.sent('transfer.hold').length, 0);
 });
 
