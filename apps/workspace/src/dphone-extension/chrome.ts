@@ -1,5 +1,5 @@
 import type { ExtensionMessage } from '../dphone/extension-protocol.js';
-import type { MemoryArea } from './session.js';
+import type { StorageArea } from './session.js';
 
 type ChromeListener<Args extends unknown[]> = {
   addListener(listener: (...args: Args) => void): void;
@@ -25,7 +25,7 @@ export const browser = (
         getContexts(filter: {
           contextTypes: ['TAB'];
           documentUrls: string[];
-        }): Promise<{ tabId: number }[]>;
+        }): Promise<{ tabId: number; windowId: number }[]>;
         onConnectExternal: ChromeListener<[PhonePort]>;
       };
       /** this and storage only with their permissions, that is in a build for a Device Hub */
@@ -36,7 +36,7 @@ export const browser = (
           interactive: boolean;
         }): Promise<string | undefined>;
       };
-      storage: { session: MemoryArea };
+      storage: { session: StorageArea; local: StorageArea };
       action: { onClicked: ChromeListener<[]> };
       tabs: {
         create(properties: { url: string }): Promise<PhoneTab>;

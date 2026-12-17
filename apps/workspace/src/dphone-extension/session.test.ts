@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { FakeKeycloak } from './fake-keycloak.js';
-import { ExtensionSession, type MemoryArea, type SessionUser } from './session.js';
+import { ExtensionSession, type StorageArea, type SessionUser } from './session.js';
 
 const REDIRECT = 'https://extension.chromiumapp.org/';
 
-function memory(): MemoryArea & { items: Map<string, string> } {
+function memory(): StorageArea & { items: Map<string, string> } {
   const items = new Map<string, string>();
   return {
     items,
@@ -34,17 +34,28 @@ async function keycloak(t: TestContext) {
 
 async function phone(t: TestContext) {
   const server = await keycloak(t);
-  const seen = { users: [] as (string | undefined)[], tokens: [] as string[], busy: false };
+  const seen = {
+    users: [] as (string | undefined)[],
+    tokens: [] as string[],
+    busy: false,
+    window: Promise.resolve(),
+  };
   const storage = memory();
+  const preferences = memory();
   const open = () =>
     new ExtensionSession({
       issuer: server.issuer,
       clientId: 'dphone-extension',
       redirectUri: REDIRECT,
-      flow: server.flow,
+      flow: async (url, interactive) => {
+        await seen.window;
+        return server.flow(url, interactive);
+      },
       storage,
+      preferences,
       busy: () => seen.busy,
-      onUser: (user: SessionUser | undefined) => seen.users.push(user?.id),
+      onUser: (user: SessionUser | undefined, expired?: boolean) =>
+        seen.users.push(user?.id ?? (expired ? 'expired' : undefined)),
       onAccessToken: (token) => seen.tokens.push(token),
     });
   const sessions: ExtensionSession[] = [];
@@ -75,7 +86,7 @@ test('asks nobody when the browser is signed in, and waits for the user when it 
 
   // another page of the same browser run
   const reloaded = open();
-  assert.deepEqual(await reloaded.restore(), { id: 'somchai', name: 'Name somchai' });
+  assert.deepEqual(await reloaded.restore(), { id: 'somchai', name: 'Name somchai', agent: true });
   assert.equal(await reloaded.accessToken(), 'access-1');
   assert.equal(state.prompts.length, 2);
 });
@@ -122,7 +133,7 @@ test('an ended session signs out, but not during a call', async (t) => {
   assert.deepEqual(seen.users, ['somchai']);
   seen.busy = false;
   assert.equal(await session.accessToken({ force: true }), undefined);
-  assert.deepEqual(seen.users, ['somchai', undefined]);
+  assert.deepEqual(seen.users, ['somchai', 'expired']);
 });
 
 test('another user in the browser never takes over the running phone', async (t) => {
@@ -132,8 +143,45 @@ test('another user in the browser never takes over the running phone', async (t)
   endSession();
   state.sso = 'suda';
   assert.equal(await session.accessToken({ force: true }), undefined);
-  assert.deepEqual(seen.users, ['somchai', undefined]);
+  assert.deepEqual(seen.users, ['somchai', 'expired']);
   assert.equal(await session.accessToken(), undefined);
+  assert.deepEqual(state.revoked, ['refresh-2']);
+});
+
+for (const busy of [true, false])
+  test(`a caller during the question to the browser waits for its answer (call: ${busy})`, async (t) => {
+    const { open, endSession, seen } = await phone(t);
+    const session = open();
+    await session.signIn();
+    endSession();
+    seen.busy = busy;
+    seen.window = new Promise((resolve) => setTimeout(resolve, 100));
+    const first = session.accessToken({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(await Promise.all([first, session.accessToken()]), ['access-2', 'access-2']);
+    assert.deepEqual(seen.users, ['somchai']);
+  });
+
+test('a browser that cannot open the window does not end the session', async (t) => {
+  const { open, endSession, seen } = await phone(t);
+  const session = open();
+  await session.signIn();
+  endSession();
+  seen.window = Promise.reject(new Error('no network'));
+  seen.window.catch(() => undefined);
+  assert.equal(await session.accessToken({ force: true }), 'access-1');
+  assert.deepEqual(seen.users, ['somchai']);
+  seen.window = Promise.resolve();
+});
+
+test('a client Keycloak no longer knows ends the session instead of trying forever', async (t) => {
+  const { open, state, seen } = await phone(t);
+  const session = open();
+  await session.signIn();
+  state.sso = undefined;
+  state.refuse = { status: 401, error: 'invalid_client' };
+  assert.equal(await session.accessToken({ force: true }), undefined);
+  assert.deepEqual(seen.users, ['somchai', 'expired']);
 });
 
 test('signing out revokes the refresh token and a reload does not sign in again', async (t) => {

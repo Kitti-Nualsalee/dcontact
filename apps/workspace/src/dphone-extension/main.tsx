@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Button } from '@d-contact/ui-react';
 import '@d-contact/ui/tokens.css';
-import { catalog, type Language } from './catalog.js';
+import { catalog, readLanguage, type Language } from './catalog.js';
 import { browser } from './chrome.js';
 import { installBackgroundTimers } from './background-timers.js';
 import type { HubConfig } from './hub-config.js';
@@ -15,7 +15,7 @@ declare const __D_PHONE_WORKSPACE_ORIGIN__: string;
 declare const __D_PHONE_HUB__: HubConfig | null;
 
 function PhoneApp() {
-  const [language, setLanguage] = useState<Language>('th');
+  const [language, setLanguage] = useState<Language>(readLanguage);
   const text = catalog[language];
   const [status, setStatus] = useState<PhoneStatus>('waiting');
   const [microphone, setMicrophone] = useState<'needed' | 'pending' | 'ready' | 'failed'>('needed');
@@ -141,7 +141,7 @@ function PhoneApp() {
 }
 
 installBackgroundTimers(
-  new Worker(new URL('./timer-worker.ts', import.meta.url), { type: 'module' }),
+  () => new Worker(new URL('./timer-worker.ts', import.meta.url), { type: 'module' }),
 );
 // Chrome drops tabs it thinks nobody needs to save memory; this one waits for calls
 void browser.tabs

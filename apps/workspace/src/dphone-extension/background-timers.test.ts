@@ -15,10 +15,11 @@ function page() {
   const port = {
     postMessage: (request: TimerRequest) => void sent.push(request),
     onmessage: null as ((event: MessageEvent<number>) => void) | null,
+    onerror: null as ((event: ErrorEvent) => unknown) | null,
   };
-  installBackgroundTimers(port, timers);
+  installBackgroundTimers(() => port, timers);
   const fire = (id: unknown) => port.onmessage?.({ data: id } as MessageEvent<number>);
-  return { native, sent, timers, fire };
+  return { native, sent, timers, fire, fail: () => port.onerror?.({} as ErrorEvent) };
 }
 
 test('long timers run on the worker, once or until they are cleared', () => {
@@ -49,4 +50,22 @@ test('short timers and unknown handles stay with the browser', () => {
   timers.clearTimeout(undefined);
   assert.deepEqual(native, ['setTimeout', 'setTimeout', 'clearTimeout', 'clearTimeout']);
   assert.deepEqual(sent, []);
+});
+
+test('a worker that breaks or cannot start leaves the timers of the page running', () => {
+  const { native, sent, timers, fail } = page();
+  const beat = timers.setInterval(() => undefined, 15_000);
+  fail();
+  assert.deepEqual(native, ['setInterval']);
+  timers.setTimeout(() => undefined, 5_000);
+  timers.clearInterval(beat);
+  assert.deepEqual(native, ['setInterval', 'setTimeout', 'clearInterval']);
+  assert.equal(sent.length, 1);
+
+  const untouched = { setTimeout: () => 1 } as unknown as typeof globalThis;
+  const before = untouched.setTimeout;
+  installBackgroundTimers(() => {
+    throw new Error('no worker');
+  }, untouched);
+  assert.equal(untouched.setTimeout, before);
 });

@@ -118,6 +118,8 @@ async function welcome(hub: FakeHub, heartbeatIntervalMs = 1000) {
 
 export interface DeviceContractCase {
   name: string;
+  /** rings the device: a real one needs SIP for it */
+  needsCall?: boolean;
   run(hub: FakeHub, device: DeviceUnderTest): Promise<void>;
 }
 
@@ -150,6 +152,7 @@ export const DEVICE_CONTRACT_CASES: readonly DeviceContractCase[] = [
   },
   {
     name: 'acknowledges an accept of a ringing call exactly once and reports the call active',
+    needsCall: true,
     async run(hub, device) {
       await welcome(hub);
       await hub.waitFor(is('status'));

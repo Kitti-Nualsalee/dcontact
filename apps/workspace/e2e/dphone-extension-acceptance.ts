@@ -45,13 +45,13 @@ async function relay() {
   };
 }
 
-function build(apiPort: number, issuer: string, outDir: string) {
+function build(outDir: string, hub?: { apiPort: number; issuer: string }) {
   execFileSync('pnpm', ['exec', 'vite', 'build', '--config', 'vite.dphone-extension.config.ts'], {
     stdio: ['ignore', 'ignore', 'inherit'],
     env: {
       ...process.env,
-      D_PHONE_API_URL: `http://127.0.0.1:${apiPort}`,
-      D_PHONE_OIDC_ISSUER: issuer,
+      D_PHONE_API_URL: hub ? `http://127.0.0.1:${hub.apiPort}` : '',
+      D_PHONE_OIDC_ISSUER: hub?.issuer ?? '',
       D_PHONE_OUT_DIR: outDir,
     },
   });
@@ -85,7 +85,7 @@ let context: BrowserContext | undefined;
 try {
   const extension = join(work, 'extension');
   const profile = join(work, 'profile');
-  build(hubRelay.port, keycloak.issuer, extension);
+  build(extension, { apiPort: hubRelay.port, issuer: keycloak.issuer });
   context = await open(extension, profile);
   const shot = async (page: Page, name: string) => {
     if (shots) await page.screenshot({ path: join(shots, `${name}.png`), fullPage: true });
@@ -113,7 +113,7 @@ try {
   hubRelay.to(undefined);
 
   for (const contractCase of DEVICE_CONTRACT_CASES) {
-    if (contractCase.run.toString().includes('device.ring')) {
+    if (contractCase.needsCall) {
       console.log(`SKIP ${contractCase.name} (needs SIP)`);
       continue;
     }
@@ -141,6 +141,10 @@ try {
   const second = await context.newPage();
   await second.goto(PAGE);
   await second.locator('[data-status="duplicate"]').waitFor();
+  await shot(second, 'duplicate');
+  // the second tab takes over when the first one goes
+  await first.close();
+  await second.getByText('Name somchai').waitFor();
   await context.close();
   context = undefined;
   const leaked = files(profile).filter((file) =>
@@ -157,6 +161,16 @@ try {
   await page.locator('.dp-actions button', { hasText: 'ออกจากระบบ' }).click(); // allow-thai: the button under test
   await page.getByText('Name somchai').waitFor({ state: 'detached' });
   assert.equal(keycloak.state.revoked.length, 1);
+  await context.close();
+
+  // without a Hub: the extension Workspace controls, with the same page and no sign-in of its own
+  const controlled = join(work, 'controlled');
+  build(controlled);
+  context = await open(controlled, join(work, 'controlled-profile'));
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+  page = await context.newPage();
+  await page.goto(new URL('extension.html', worker.url()).href);
+  await page.locator('[data-status="waiting"]').waitFor();
   console.log('DPHONE_EXTENSION_ACCEPTANCE_PASS');
 } finally {
   await context?.close();
