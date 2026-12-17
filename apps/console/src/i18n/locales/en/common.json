@@ -54,7 +54,8 @@
       "wfmForecasts": "Forecasts",
       "outboundPreview": "Preview campaigns",
       "phone": "Phone",
-      "flows": "Flows"
+      "flows": "Flows",
+      "configHistory": "Configuration history"
     },
     "areas": {
       "internal-chat": "Chat",
@@ -218,6 +219,10 @@
       "flows": {
         "title": "Flows",
         "detail": "Sign in to manage flows"
+      },
+      "configHistory": {
+        "title": "Configuration history",
+        "detail": "Sign in before viewing the configuration history"
       }
     },
     "notFound": {

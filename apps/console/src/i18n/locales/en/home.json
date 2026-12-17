@@ -26,7 +26,8 @@
     "dphone-embedding": "Manage sites allowed to embed dphone",
     "voice-routing": "Create queues and skills for inbound calls",
     "business-hours": "Set open hours and closures",
-    "dispositions": "Set the results Agents pick when finishing work, and the set of each queue"
+    "dispositions": "Set the results Agents pick when finishing work, and the set of each queue",
+    "config-history": "See who changed which setting and when"
   },
   "descriptionFallback": "Open this workspace",
   "names": {
@@ -37,6 +38,7 @@
     "dphone-embedding": "dphone embedding",
     "voice-routing": "Voice configuration",
     "business-hours": "Business hours",
-    "dispositions": "Dispositions"
+    "dispositions": "Dispositions",
+    "config-history": "Configuration history"
   }
 }

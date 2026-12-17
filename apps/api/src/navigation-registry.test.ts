@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { resolveConfigHistory } from './config-history-config.js';
 import { resolveDispositions } from './dispositions-config.js';
 import test from 'node:test';
 import {
@@ -10,6 +11,7 @@ import {
   NAVIGATION_GROUPS,
   effectivePins,
   navigationApps,
+  withConfigHistoryApp,
   withDispositionsApp,
   pinValidationError,
   tenantAvailableApps,
@@ -646,4 +648,17 @@ test('AM3: DISPOSITIONS is on or off, never guessed', () => {
   assert.equal(resolveDispositions({ DISPOSITIONS: 'off' }), false);
   assert.equal(resolveDispositions({ DISPOSITIONS: 'on' }), true);
   assert.throws(() => resolveDispositions({ DISPOSITIONS: 'yes' }), /DISPOSITIONS/);
+});
+
+test('AM6: the configuration history is for admins and compliance, and only when the deployment has it on', () => {
+  const base = navigationApps(false);
+  assert.equal(withConfigHistoryApp(base, false), base);
+  const apps = withConfigHistoryApp(base, true);
+  const seen = (roles: string[]) =>
+    ids(visibleApps({ roles, entitlements: FULL }, apps)).includes('config-history');
+  assert.ok(seen(['admin']) && seen(['compliance']));
+  assert.ok(!seen(['supervisor']) && !seen(['agent']));
+  assert.equal(resolveConfigHistory({}), false);
+  assert.equal(resolveConfigHistory({ CONFIG_HISTORY: 'on' }), true);
+  assert.throws(() => resolveConfigHistory({ CONFIG_HISTORY: 'yes' }), /CONFIG_HISTORY/);
 });

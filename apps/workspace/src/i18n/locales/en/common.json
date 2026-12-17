@@ -31,10 +31,13 @@
       "home": "Home",
       "voiceRouting": "Voice configuration",
       "businessHours": "Business hours",
+      "dispositions": "Dispositions",
       "tenantPeople": "User accounts",
       "coreSettings": "Organization settings",
       "customers": "Customers",
       "customerTags": "Manage tags",
+      "customerImport": "Import CSV",
+      "customerAccess": "Team customer access",
       "customerOverview": "Customer overview",
       "customerRules": "Data rules",
       "customerActivity": "Customer activity",
@@ -49,12 +52,10 @@
       "wfmRta": "Live adherence",
       "wfmIntraday": "Volume and staffing",
       "wfmForecasts": "Forecasts",
-      "dispositions": "Dispositions",
       "outboundPreview": "Preview campaigns",
       "phone": "Phone",
       "flows": "Flows",
-      "customerImport": "Import CSV",
-      "customerAccess": "Team customer access"
+      "configHistory": "Configuration history"
     },
     "areas": {
       "internal-chat": "Chat",

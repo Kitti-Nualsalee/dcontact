@@ -46,6 +46,8 @@ export type ConsoleShellApp =
   | 'business-hours'
   // AM3: contact results, sets and queue bindings
   | 'dispositions'
+  // #1321: who changed which setting
+  | 'config-history'
   | 'tenant-people'
   | 'customers'
   | 'customer-tags'

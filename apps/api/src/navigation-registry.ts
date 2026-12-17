@@ -25,6 +25,7 @@ import {
 } from './wfm-config.js';
 import { resolveFlows } from '@d-contact/shared';
 import { resolveDispositions } from './dispositions-config.js';
+import { resolveConfigHistory } from './config-history-config.js';
 import { resolveOutboundPreview } from './outbound-preview-config.js';
 
 export const MAX_PINS = 15;
@@ -695,20 +696,42 @@ export function navigationApps(
   return Object.freeze(apps);
 }
 
-export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = withDispositionsApp(
-  navigationApps(
-    resolveRecordingSupervisorPlayback(process.env),
-    resolveQmHumanEvaluation(process.env),
-    resolveWebchat(process.env),
-    resolveLineChat(process.env),
-    resolveWfmScheduling(process.env),
-    resolveOutboundPreview(process.env),
-    resolveWfmRta(process.env),
-    resolveWfmForecast(process.env),
-    resolveFlows(process.env),
-    resolveWfmIntraday(process.env),
+/** #1321 (AM6) who changed which setting and when, last in the settings area */
+const CONFIG_HISTORY_APP: NavigationAppDefinition = Object.freeze({
+  id: 'config-history',
+  area: 'settings',
+  section: 'configuration',
+  group: 'settings',
+  labelKey: 'navigation.apps.configHistory',
+  hostApp: 'console',
+  path: '/?view=config-history',
+  roles: ['admin', 'compliance'],
+});
+
+export function withConfigHistoryApp(
+  apps: readonly NavigationAppDefinition[],
+  enabled: boolean,
+): readonly NavigationAppDefinition[] {
+  return enabled ? Object.freeze([...apps, CONFIG_HISTORY_APP]) : apps;
+}
+
+export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = withConfigHistoryApp(
+  withDispositionsApp(
+    navigationApps(
+      resolveRecordingSupervisorPlayback(process.env),
+      resolveQmHumanEvaluation(process.env),
+      resolveWebchat(process.env),
+      resolveLineChat(process.env),
+      resolveWfmScheduling(process.env),
+      resolveOutboundPreview(process.env),
+      resolveWfmRta(process.env),
+      resolveWfmForecast(process.env),
+      resolveFlows(process.env),
+      resolveWfmIntraday(process.env),
+    ),
+    resolveDispositions(process.env),
   ),
-  resolveDispositions(process.env),
+  resolveConfigHistory(process.env),
 );
 
 export interface NavigationAreaItemView {

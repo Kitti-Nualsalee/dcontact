@@ -361,6 +361,13 @@ service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` �
 - ทดลองทั้งเส้น: `apps/workspace/e2e-real/disposition-trial.spec.ts` (ต้องมี D-Phone ของ agent1000 ออนไลน์ ดู `dphone-sign-in.mjs`) ชุดนี้คืนค่าคิวเอง และเหลือผล `TRIAL_REFUND` ที่ปิดใช้ไว้
 - ปิดได้ด้วย `DISPOSITIONS=off` แล้วรัน `app` Agent กลับไปเห็นสองปุ่มเดิม ประวัติยังแสดงชื่อผลที่บันทึกไว้
 
+## ประวัติการตั้งค่า (AM6 #1321)
+
+เปิดด้วย `CONFIG_HISTORY=on` ใน `solo.env` แล้วรัน `app` มีเพียง API ที่อ่านค่านี้ ไม่มี migration หน้าอยู่ที่ Console **ตั้งค่าองค์กร → ประวัติการตั้งค่า** เห็นเฉพาะ Admin และ compliance
+
+- อ่านจากตาราง audit เดิมของแต่ละโมดูล จึงเห็นการเปลี่ยนที่เกิดก่อนเปิดด้วย
+- ปิดได้ด้วย `CONFIG_HISTORY=off` แล้วรัน `app` ไม่กระทบการบันทึก audit
+
 ## WFM (#1073, #1202, #1222)
 
 หน้า WFM ทั้งหมดให้บริการจาก API ส่วน service `wfm` ใน `infra/solo/app/docker-compose.yml` (หลัง compose profile `wfm`) คำนวณ adherence, กระดานสด และสถิติราย 15 นาทีที่ใช้พยากรณ์ worker อยู่ใน image `services` เดียวกับ API จึงไม่ต้อง build แยก

@@ -50,6 +50,8 @@ import { createBusinessHoursApi } from './business-hours/api.js';
 import { BusinessHoursPage } from './business-hours/business-hours.js';
 import { createDispositionsApi } from './dispositions/api.js';
 import { DispositionsPage } from './dispositions/dispositions.js';
+import { createConfigHistoryApi } from './config-history/api.js';
+import { ConfigHistoryPage } from './config-history/config-history-page.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
 import { DphoneEmbedding } from './dphone-embedding/dphone-embedding.js';
 import { createChatSettingsApi } from './customer-channels/api.js';
@@ -396,6 +398,24 @@ function ConsoleE2eRoot() {
       >
         <DispositionsPage
           api={createDispositionsApi({ baseUrl, accessToken: () => 'e2e-access-token' })}
+        />
+      </ConsoleShell>
+    );
+  }
+  if (view === 'config-history') {
+    // #1321: browser-test harness — the test answers `/api/v1/config-history` itself
+    const baseUrl =
+      (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? window.location.origin;
+    return (
+      <ConsoleShell
+        {...e2eShellUser(url.searchParams.get('tenant') ?? undefined)}
+        apiBaseUrl={baseUrl}
+        accessToken={() => 'e2e-access-token'}
+        tenantAlias={url.searchParams.get('tenant') ?? 'demo'}
+        appId="config-history"
+      >
+        <ConfigHistoryPage
+          api={createConfigHistoryApi({ baseUrl, accessToken: () => 'e2e-access-token' })}
         />
       </ConsoleShell>
     );

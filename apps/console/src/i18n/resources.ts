@@ -59,6 +59,8 @@ import businessHoursEn from './locales/en/business-hours.json' with { type: 'jso
 
 import dispositionsTh from './locales/th/dispositions.json' with { type: 'json' };
 import dispositionsEn from './locales/en/dispositions.json' with { type: 'json' };
+import configHistoryTh from './locales/th/config-history.json' with { type: 'json' };
+import configHistoryEn from './locales/en/config-history.json' with { type: 'json' };
 
 export const DEFAULT_NAMESPACE = 'common';
 
@@ -87,6 +89,7 @@ export const resources = {
     lineChannel: lineChannelTh,
     businessHours: businessHoursTh,
     dispositions: dispositionsTh,
+    configHistory: configHistoryTh,
     ...uiResources.th,
   },
   en: {
@@ -112,6 +115,7 @@ export const resources = {
     lineChannel: lineChannelEn,
     businessHours: businessHoursEn,
     dispositions: dispositionsEn,
+    configHistory: configHistoryEn,
     ...uiResources.en,
   },
 } as const;
