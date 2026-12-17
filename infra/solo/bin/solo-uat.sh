@@ -265,7 +265,7 @@ cmd_data() {
   # SQL goes over stdin because the postgres user cannot read files in the operator's mode-700 directory,
   # and so do the passwords: psql-set.sh prints a \set line that is piped in front of the SQL
   local psql="sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d dcontact_voice_edge"
-  remote "$DATA_IP" "cd $REMOTE_ROOT/data && export SOLO_ENV=solo.env && $psql <schema.sql \
+  remote "$DATA_IP" "cd $REMOTE_ROOT/data && export SOLO_ENV=solo.env && test -r grant-kamailio.sql && test -r grant-platform.sql && $psql <schema.sql \
     && set_line=\"\$(sh psql-set.sh kamailio_password SOLO_KAMAILIO_DB_PASSWORD)\" \
     && { printf '%s\n' \"\$set_line\"; cat grant-kamailio.sql; } | $psql \
     && set_line=\"\$(sh psql-set.sh platform_password SOLO_VOICE_EDGE_PLATFORM_PASSWORD)\" \

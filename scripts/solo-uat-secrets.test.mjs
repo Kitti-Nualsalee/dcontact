@@ -418,6 +418,27 @@ test('the FreeSWITCH entrypoint and healthcheck keep passwords out of arguments'
   assert.doesNotMatch(compose, /^\s*test:.*fs_cli.*\s-p\b/m);
 });
 
+test('no compose command or healthcheck takes a secret as an argument', () => {
+  for (const file of ['app', 'voice']) {
+    const compose = readFileSync(join(root, `infra/solo/${file}/docker-compose.yml`), 'utf8');
+    const lines = compose.split('\n');
+    let indent = -1;
+    for (const [index, line] of lines.entries()) {
+      if (!line.trim()) continue;
+      const depth = line.search(/\S/);
+      if (depth <= indent) indent = -1;
+      if (indent < 0 && /^\s*(command|entrypoint|test):/.test(line)) indent = depth;
+      if (indent >= 0 && !line.trim().startsWith('#')) {
+        assert.doesNotMatch(
+          line,
+          /\$\{?\w*(PASSWORD|SECRET|TOKEN|KEY|DATABASE_URL)/,
+          `${file}:${index + 1}`,
+        );
+      }
+    }
+  }
+});
+
 test('the Prisma wrapper gives the password to the schema engine through the environment only', () => {
   const engine = join(sandbox, 'engine.sh');
   const prisma = join(sandbox, 'prisma.sh');
