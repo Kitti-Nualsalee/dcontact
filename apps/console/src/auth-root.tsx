@@ -18,7 +18,7 @@ import { CustomerAccessPage } from './customer-access/customer-access-page.js';
 import { createCatalogApi } from './voice-routing/api.js';
 import { useMemo, useRef, useState, useEffect, type ReactNode } from 'react';
 import { AuthProvider, useAuth, type AuthContextProps } from 'react-oidc-context';
-import { Button, shellUserFromClaims } from '@d-contact/ui-react';
+import { Button, focusPage, shellUserFromClaims } from '@d-contact/ui-react';
 import { SessionLocaleProvider, useTranslation } from '@d-contact/i18n/react';
 import { appI18n } from './i18n/index.js';
 import { createBusinessHoursApi } from './business-hours/api.js';
@@ -268,6 +268,8 @@ export function ConsoleAuthRoot() {
     (next) => {
       setView(resolveConsoleView(next, defaultView));
       setRouteRevision((revision) => revision + 1);
+      // the whole surface is replaced, and the element that had the focus with it
+      focusPage();
     },
     () => window.confirm(appI18n.t('shell.discardChanges')),
   );

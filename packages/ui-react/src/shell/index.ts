@@ -35,6 +35,7 @@ export {
   originOf,
   type LiveWindowResult,
 } from './cross-app.js';
+export { focusPage } from './focus-page.js';
 export { HistoryButtons } from './HistoryButtons.js';
 export { MenuSearch, type MenuSearchProps } from './MenuSearch.js';
 export { menuSearchItems, type MenuSearchItem } from './menu-search.js';

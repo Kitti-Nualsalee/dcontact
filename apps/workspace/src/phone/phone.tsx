@@ -208,7 +208,9 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
       focusTo !== 'pad' &&
       focused &&
       focused !== document.body &&
-      !dialer.current?.contains(focused)
+      !dialer.current?.contains(focused) &&
+      // the page's heading holds the focus right after the page opens (#1187)
+      focused.id !== 'phone-title'
     )
       return;
     const target =
