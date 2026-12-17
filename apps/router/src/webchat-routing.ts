@@ -1,5 +1,6 @@
 import { Prisma } from '@d-contact/db';
 import { recordVoiceHandlingAttribution } from './handling-attribution.js';
+import { MISSED_OFFERS_STATE_REASON, missedOfferLimitReached } from './missed-offers.js';
 
 /**
  * #1044 Chat assignment (ADR-001: one router decides assignment for every channel). Web chat (#1044) and
@@ -259,7 +260,7 @@ export async function syncAgentWebchatState(
   tx: Tx,
   tenantId: string,
   agentId: string,
-  options: { workCompleted?: boolean; resume?: boolean } = {},
+  options: { workCompleted?: boolean; resume?: boolean; missedOffer?: boolean } = {},
 ): Promise<void> {
   const [open] = await tx.$queryRaw<{ assigned: number; active: number; wrapup: number }[]>(
     Prisma.sql`
@@ -312,6 +313,13 @@ export async function syncAgentWebchatState(
       });
       return;
     }
+  }
+  // #1325: an Agent who still has chats in hand keeps them and is not set Not Ready
+  if (options.missedOffer && (await missedOfferLimitReached(tx, tenantId, agentId))) {
+    await tx.agentStateLog.create({
+      data: { tenantId, userId: agentId, state: 'BREAK', reason: MISSED_OFFERS_STATE_REASON },
+    });
+    return;
   }
   await tx.agentStateLog.create({
     data: {
@@ -517,7 +525,7 @@ async function requeue(
     outcome === 'TIMED_OUT' ? 'interaction.offer_timed_out' : 'interaction.offer_cancelled',
     { agentId },
   );
-  await syncAgentWebchatState(tx, tenantId, agentId);
+  await syncAgentWebchatState(tx, tenantId, agentId, { missedOffer: outcome === 'TIMED_OUT' });
 }
 
 /**

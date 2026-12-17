@@ -16,6 +16,7 @@ import {
   type NotReadyReasons,
 } from './api.js';
 import type { CoreSettingsProps } from './core-settings-page.js';
+import { AgentPolicyPanel } from './agent-policy-panel.js';
 import { CorePageLinks } from './page-links.js';
 
 interface Row extends NotReadyReasonDraft {
@@ -71,6 +72,7 @@ export function CoreNotReadyReasonsPage({
   const [rows, setRows] = useState<Row[]>([]);
   const [status, setStatus] = useState<Status>('LOADING');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [policyDirty, setPolicyDirty] = useState(false);
   const [blocked, setBlocked] = useState<string[]>([]);
   const [failedOn, setFailedOn] = useState<'load' | 'save'>('load');
   // resend with the same commandId when the draft is unchanged (e.g. network dropped after pressing save) — the server answers with the original result without saving again
@@ -111,19 +113,20 @@ export function CoreNotReadyReasonsPage({
     // reload only when the sign-in changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn]);
+  const unsaved = dirty || policyDirty;
   useEffect(
-    () => registerLeaveGuard?.(() => !dirty || window.confirm(t('discard'))),
-    [registerLeaveGuard, dirty, t],
+    () => registerLeaveGuard?.(() => !unsaved || window.confirm(t('discard'))),
+    [registerLeaveGuard, unsaved, t],
   );
   useEffect(() => {
-    if (!dirty) return;
+    if (!unsaved) return;
     const before = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', before);
     return () => window.removeEventListener('beforeunload', before);
-  }, [dirty]);
+  }, [unsaved]);
   useEffect(() => {
     if (status !== 'LOADING' && status !== 'READY' && status !== 'SAVING')
       statusRef.current?.focus();
@@ -228,6 +231,21 @@ export function CoreNotReadyReasonsPage({
             <h1 tabIndex={-1}>{t('notReadyReasons.title')}</h1>
             <p>{t('notReadyReasons.intro')}</p>
           </header>
+          <div className="core-settings__layout">
+            <AgentPolicyPanel
+              key={String(signedIn)}
+              api={api.agentPolicy}
+              onDirtyChange={setPolicyDirty}
+            />
+            <aside className="core-settings__help" aria-labelledby="agent-policy-help">
+              <h2 id="agent-policy-help">{t('agentPolicy.helpTitle')}</h2>
+              <ul>
+                <li>{t('agentPolicy.help.counts')}</li>
+                <li>{t('agentPolicy.help.resets')}</li>
+                <li>{t('agentPolicy.help.back')}</li>
+              </ul>
+            </aside>
+          </div>
           <div className="core-settings__layout">
             <section className="core-settings__panel nrr" aria-labelledby="nrr-heading">
               <h2 id="nrr-heading">{t('notReadyReasons.listTitle')}</h2>
@@ -397,8 +415,8 @@ export function CoreNotReadyReasonsPage({
                 </p>
               ) : null}
             </section>
-            <aside className="core-settings__help">
-              <h2>{t('notReadyReasons.helpTitle')}</h2>
+            <aside className="core-settings__help" aria-labelledby="nrr-help">
+              <h2 id="nrr-help">{t('notReadyReasons.helpTitle')}</h2>
               <ul>
                 <li>{t('notReadyReasons.help.order')}</li>
                 <li>{t('notReadyReasons.help.disable')}</li>

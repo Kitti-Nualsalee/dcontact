@@ -43,6 +43,8 @@ export interface AgentWorkspaceSnapshot {
     /** #937 the tenant's Not Ready reason (only BREAK that the Agent chose) */
     reasonCode?: string | null;
     changedBy?: 'AGENT' | 'SUPERVISOR' | 'SYSTEM';
+    /** #1325 why the system set Not Ready; the Agent leaves it by choosing a state */
+    systemReason?: 'MISSED_OFFERS' | 'WORK_CLOSED';
     changedByName?: string | null;
     changeNote?: string | null;
     afterWork?: AfterWork;

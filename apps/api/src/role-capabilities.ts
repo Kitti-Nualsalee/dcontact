@@ -394,6 +394,12 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
     },
   },
   {
+    id: 'agentRules',
+    group: 'organization',
+    scope: 'tenant',
+    routes: both('AgentPolicyController'),
+  },
+  {
     id: 'accountPolicy',
     group: 'organization',
     scope: 'tenant',

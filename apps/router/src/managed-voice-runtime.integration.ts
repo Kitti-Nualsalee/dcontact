@@ -1246,6 +1246,106 @@ test('AM2.1 an Agent who missed a call rests as long as the queue says', async (
   }
 });
 
+test('#1325 an Agent who misses as many calls in a row as the tenant allows is Not Ready and gets no next call', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  const { owner, tenantId, runtime, event, commands } = context;
+  // no rest after a missed call: only the rule under test keeps calls away
+  await distribute(context, context.queueId, { rest: 0 });
+  const [agent] = await owner.user.findMany({ where: { tenantId, role: 'AGENT' } });
+  const state = async () => {
+    const latest = await owner.agentStateLog.findFirstOrThrow({
+      where: { tenantId, userId: agent!.id },
+      orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+    });
+    return latest.reason === 'missed_offers' ? `${latest.state}:missed_offers` : latest.state;
+  };
+  const offers = () => commands.filter((command) => command.type === 'offer.create');
+  /** a new call rings out at the Agent, and the customer leaves before it is offered again */
+  const miss = async () => {
+    const call = { ...event, callUuid: randomUUID() };
+    const before = offers().length;
+    await handleAndFlush(runtime, call);
+    assert.equal(offers().length, before + 1);
+    await age(context, call.callUuid, 21);
+    await tickAndFlush(runtime, tenantId, 'fs-test');
+    await handleAndFlush(runtime, { ...call, type: 'call.hangup', hangupInitiator: 'caller' });
+  };
+  /** the Agent chooses Ready ten minutes ago, after everything so far: calls made to ring out start 21 seconds ago */
+  const choose = async () => {
+    await owner.$transaction(async (transaction) => {
+      await transaction.$executeRaw`SET LOCAL session_replication_role=replica`;
+      await transaction.$executeRaw`UPDATE voice_managed_offers SET assigned_at=assigned_at-interval '1 hour',expires_at=expires_at-interval '1 hour' WHERE tenant_id=${tenantId}::uuid AND outcome<>'PENDING'`;
+      await transaction.$executeRaw`UPDATE agent_state_logs SET started_at=started_at-interval '1 hour' WHERE tenant_id=${tenantId}::uuid`;
+    });
+    await owner.agentStateLog.create({
+      data: {
+        tenantId,
+        userId: agent!.id,
+        state: 'AVAILABLE',
+        actorUserId: agent!.id,
+        startedAt: new Date(Date.now() - 600_000),
+      },
+    });
+  };
+
+  // nobody set a limit: nothing happens, however many are missed
+  await miss();
+  await miss();
+  await miss();
+  assert.equal(await state(), 'AVAILABLE');
+
+  // a limit set now looks only at offers from now on
+  await owner.tenantAgentPolicy.create({ data: { tenantId, missedOfferLimit: 2 } });
+  await owner.$executeRaw`UPDATE tenant_agent_policies SET updated_at=now()-interval '10 seconds' WHERE tenant_id=${tenantId}::uuid`;
+  await miss();
+  assert.equal(await state(), 'AVAILABLE');
+  await owner.$executeRaw`UPDATE tenant_agent_policies SET updated_at=now()-interval '1 hour' WHERE tenant_id=${tenantId}::uuid`;
+
+  await choose();
+  await miss();
+  assert.equal(await state(), 'AVAILABLE');
+  // a phone that never rang is not a missed call
+  const unreached = { ...event, callUuid: randomUUID() };
+  await handleAndFlush(runtime, unreached);
+  await handleAndFlush(runtime, phoneGone(unreached, offers().at(-1)!));
+  await handleAndFlush(runtime, { ...unreached, type: 'call.hangup', hangupInitiator: 'caller' });
+  assert.equal(await state(), 'AVAILABLE');
+  // nor is one the customer ended first
+  const left = { ...event, callUuid: randomUUID() };
+  await owner.$executeRaw`UPDATE voice_managed_offers SET assigned_at=assigned_at-interval '10 seconds' WHERE tenant_id=${tenantId}::uuid AND outcome='UNREACHED'`;
+  await handleAndFlush(runtime, left);
+  await handleAndFlush(runtime, { ...left, type: 'call.hangup', hangupInitiator: 'caller' });
+  assert.equal(await state(), 'AVAILABLE');
+
+  // nor one that rang for a few seconds only, because the wait of the call was over
+  const short = { ...event, callUuid: randomUUID() };
+  await handleAndFlush(runtime, short);
+  await owner.$transaction(async (transaction) => {
+    await transaction.$executeRaw`SET LOCAL session_replication_role=replica`;
+    await transaction.$executeRaw`UPDATE voice_managed_offers SET assigned_at=clock_timestamp()-interval '3 seconds',expires_at=clock_timestamp()-interval '1 second' WHERE tenant_id=${tenantId}::uuid AND outcome='PENDING'`;
+  });
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  await handleAndFlush(runtime, { ...short, type: 'call.hangup', hangupInitiator: 'caller' });
+  assert.equal(await state(), 'AVAILABLE');
+
+  await miss();
+  assert.equal(await state(), 'BREAK:missed_offers');
+  const next = { ...event, callUuid: randomUUID() };
+  const before = offers().length;
+  await handleAndFlush(runtime, next);
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  assert.equal(offers().length, before);
+
+  // the Agent is back: the waiting call comes, and the count starts again
+  await choose();
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  assert.equal(offers().length, before + 1);
+  await age(context, next.callUuid, 21);
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  assert.notEqual(await state(), 'BREAK:missed_offers');
+});
+
 test('AM2.1 a call whose wait ends moves once to the backup queue and waits for its limit', async (testContext) => {
   const context = await fixture(0, 1);
   testContext.after(context.close);

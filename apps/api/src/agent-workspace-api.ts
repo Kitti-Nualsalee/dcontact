@@ -50,6 +50,7 @@ import {
   parseAgentSelfState,
   recordPostWrapupState,
   stateChangedBy,
+  systemNotReadyReason,
 } from './agent-not-ready.js';
 
 export const AGENT_WORKSPACE_DATABASE = Symbol('AGENT_WORKSPACE_DATABASE');
@@ -310,6 +311,7 @@ export class AgentWorkspaceController {
         if (!agent) throw new NotFoundException();
         const latestState = agent.stateLogs[0];
         const changedBy = stateChangedBy(latestState, actor.userId);
+        const systemReason = systemNotReadyReason(latestState);
         const supervisor =
           changedBy === 'SUPERVISOR' && latestState?.actorUserId
             ? await transaction.user.findFirst({
@@ -393,6 +395,7 @@ export class AgentWorkspaceController {
             stateSince: latestState?.startedAt.toISOString() ?? null,
             reasonCode: latestState?.reasonCode ?? null,
             changedBy,
+            ...(systemReason ? { systemReason } : {}),
             ...(changedBy === 'SUPERVISOR'
               ? {
                   changedByName: supervisor?.displayName ?? null,

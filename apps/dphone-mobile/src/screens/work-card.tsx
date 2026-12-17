@@ -39,6 +39,7 @@ function useStateLabel() {
         reason: i18n.language === 'th' ? reason.labelTh : reason.labelEn,
       });
     }
+    if (snapshot.systemReason) return t(`shift.system.${snapshot.systemReason}.state`);
     return t(`shift.states.${snapshot.state}`);
   };
 }
@@ -219,6 +220,14 @@ export function WorkCard(props: { work: Work }) {
             <Icon name="chevron" color={c.accent} size={18} />
           </View>
         </Pressable>
+        {work.snapshot?.systemReason ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={{ fontSize: font.base, lineHeight: 21, color: c.warning }}
+          >
+            {t(`shift.system.${work.snapshot.systemReason}.notice`)}
+          </Text>
+        ) : null}
         {work.error && !sheet ? (
           <Text
             accessibilityLiveRegion="assertive"

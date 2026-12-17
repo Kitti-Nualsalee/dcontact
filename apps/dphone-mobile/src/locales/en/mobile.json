@@ -360,6 +360,16 @@
       "ACW": "After call"
     },
     "stateWithReason": "Not ready · {{reason}}",
+    "system": {
+      "MISSED_OFFERS": {
+        "state": "Not ready · missed work",
+        "notice": "The system stopped sending you work because you missed as many offers in a row as your organization allows. Change to ready when you are back."
+      },
+      "WORK_CLOSED": {
+        "state": "Not ready · wrap-up over",
+        "notice": "The system closed your after-call work because the time set for the queue was over. Change to ready when you are back."
+      }
+    },
     "changeState": "Change",
     "stateSheet": "My status",
     "done": "Close",

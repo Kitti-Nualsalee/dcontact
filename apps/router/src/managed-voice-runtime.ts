@@ -42,6 +42,7 @@ import type {
   ManagedVoiceTransferRequest,
   ManagedVoiceTransferTarget,
 } from './managed-voice-contracts.js';
+import { MISSED_OFFERS_STATE_REASON, missedOfferLimitReached } from './missed-offers.js';
 
 interface ManagedCall {
   interactionId: string;
@@ -2280,8 +2281,23 @@ export class ManagedVoiceRuntime {
       })
     )
       return;
+    // #1325: the call went unanswered, and was one too many in a row
+    const [last] = await transaction.$queryRaw<
+      { outcome: string }[]
+    >`SELECT outcome FROM voice_managed_offers
+      WHERE tenant_id=${tenantId}::uuid AND interaction_id=${interactionId}::uuid AND agent_id=${agentId}::uuid
+      ORDER BY assigned_at DESC LIMIT 1`;
+    const missed =
+      last?.outcome === 'TIMED_OUT' &&
+      (await missedOfferLimitReached(transaction, tenantId, agentId));
     await transaction.agentStateLog.create({
-      data: { tenantId, userId: agentId, state: 'AVAILABLE', reason: interactionId },
+      data: {
+        tenantId,
+        userId: agentId,
+        ...(missed
+          ? { state: 'BREAK', reason: MISSED_OFFERS_STATE_REASON }
+          : { state: 'AVAILABLE', reason: interactionId }),
+      },
     });
   }
 

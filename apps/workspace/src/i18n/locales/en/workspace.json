@@ -501,6 +501,17 @@
       }
     },
     "changeFailed": "Couldn't change your status. Try again.",
+    "system": {
+      "ready": "Go Ready",
+      "MISSED_OFFERS": {
+        "state": "Not Ready · missed work",
+        "notice": "The system set you to Not Ready at {{time}} because you missed as many offers in a row as your organization allows. No new work comes in until you go Ready."
+      },
+      "WORK_CLOSED": {
+        "state": "Not Ready · wrap-up over",
+        "notice": "The system closed your after-call work at {{time}} because the time set for the queue was over. No new work comes in until you go Ready."
+      }
+    },
     "supervisor": {
       "changed": "{{name}} set your status to {{state}} at {{time}}",
       "someone": "Your supervisor",

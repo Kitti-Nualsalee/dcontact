@@ -157,6 +157,8 @@ import {
   StatusGate,
   StatusSelector,
   SupervisorNotice,
+  SystemNotice,
+  focusStatusAfterNotice,
   fallbackReason,
   lastStatusChoice,
   rememberStatusChoice,
@@ -667,7 +669,9 @@ function AgentWorkspace({
     !snapshot?.interaction &&
     (state === 'RESERVED' || state === 'BUSY' || state === 'ACW')
       ? t(`chat.agentState.${state}`)
-      : t(`agentState.${state}`);
+      : state === 'BREAK' && snapshot?.agent.systemReason
+        ? t(`agentStatus.system.${snapshot.agent.systemReason}.state`)
+        : t(`agentState.${state}`);
   const [chatTab, setChatTab] = useState<WebchatRoomTab>('conversation');
   const [chatFocus, setChatFocus] = useState(0);
   const [chatWrapupFocus, setChatWrapupFocus] = useState(0);
@@ -2868,7 +2872,9 @@ function AgentWorkspace({
         </div>
         <div>
           <dt>{t('authority.presence')}</dt>
-          <dd>{t(`agentState.${snapshot?.agent.state ?? availability}`)}</dd>
+          <dd>
+            {snapshot ? agentStateLabel(snapshot.agent.state) : t(`agentState.${availability}`)}
+          </dd>
         </div>
       </dl>
       <p className="aw-note">{t('authority.note')}</p>
@@ -4125,6 +4131,7 @@ function AgentWorkspace({
                     reasons={reasons}
                     afterWork={snapshot.agent.afterWork ?? { state: 'AVAILABLE' }}
                     changedBy={snapshot.agent.changedBy}
+                    systemReason={snapshot.agent.systemReason}
                     pending={statusPending}
                     onChange={(choice) => void changeStatus(choice)}
                     onAfterWork={(afterWork) => void changeAfterWork(afterWork)}
@@ -4214,7 +4221,26 @@ function AgentWorkspace({
                   }
                   note={snapshot.agent.changeNote}
                   since={snapshot.agent.stateSince}
-                  onAcknowledge={() => setAcknowledgedChange(snapshot.agent.stateSince ?? null)}
+                  onAcknowledge={() => {
+                    setAcknowledgedChange(snapshot.agent.stateSince ?? null);
+                    focusStatusAfterNotice();
+                  }}
+                />
+              ) : null}
+              {snapshot?.agent.state === 'BREAK' && snapshot.agent.systemReason ? (
+                <SystemNotice
+                  reason={snapshot.agent.systemReason}
+                  since={snapshot.agent.stateSince}
+                  pending={statusPending}
+                  onReady={
+                    statusV1
+                      ? () => void changeStatus({ state: 'AVAILABLE' }).then(focusStatusAfterNotice)
+                      : undefined
+                  }
+                  onOpenReadiness={() => {
+                    setInspectorTab('readiness');
+                    setInspectorOpen(true);
+                  }}
                 />
               ) : null}
               {shellContent}

@@ -16,6 +16,8 @@ export type WrapupPolicy = 'LEGACY' | 'VOICE_NOTE_V1';
 export interface AgentSnapshot {
   state: AgentState;
   reasonCode: string | null;
+  /** why the system itself set Not Ready; null when a person did */
+  systemReason: 'MISSED_OFFERS' | 'WORK_CLOSED' | null;
   /** the voice call this Agent has in hand, if any */
   interaction: {
     id: string;
@@ -127,7 +129,7 @@ const CODE = /^[A-Z][A-Z0-9_]{1,31}$/;
 export function parseSnapshot(value: unknown): AgentSnapshot {
   const body = (value ?? {}) as {
     capabilities?: { agentCallbacksV1?: unknown; outboundPreviewV1?: unknown } | null;
-    agent?: { state?: unknown; reasonCode?: unknown };
+    agent?: { state?: unknown; reasonCode?: unknown; systemReason?: unknown };
     interaction?: {
       id?: unknown;
       state?: unknown;
@@ -166,6 +168,11 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
   return {
     state: state as AgentState,
     reasonCode: typeof body.agent?.reasonCode === 'string' ? body.agent.reasonCode : null,
+    systemReason:
+      state === 'BREAK' &&
+      (body.agent?.systemReason === 'MISSED_OFFERS' || body.agent?.systemReason === 'WORK_CLOSED')
+        ? body.agent.systemReason
+        : null,
     interaction,
     features: {
       callbacks: body.capabilities?.agentCallbacksV1 === 1,

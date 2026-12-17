@@ -257,6 +257,62 @@ test('an offer nobody accepts returns to the queue and skips that Agent for a wh
   assert.ok(await f.offer(id, afterCooldown));
 });
 
+test('#1325 missed chats in a row set the Agent Not Ready; taking or finishing one starts the count again', async () => {
+  const f = await fixture(1);
+  const agentId = f.agents[0]!;
+  await owner.tenantAgentPolicy.create({
+    data: { tenantId: f.tenantId, missedOfferLimit: 2 },
+  });
+  // the real clock throughout, as the state log keeps it
+  const offerNext = async () => {
+    const now = new Date();
+    const id = await f.chat(now);
+    return { id, now, offered: await f.offer(id, now) };
+  };
+  const miss = async () => {
+    const { id, offered } = await offerNext();
+    await f.run((tx) =>
+      releaseWebchatOffer(tx, {
+        tenantId: f.tenantId,
+        interactionId: id,
+        agentId,
+        now: offered!.expiresAt,
+      }),
+    );
+  };
+  await miss();
+  assert.equal(await f.state(agentId), 'AVAILABLE:webchat_released');
+
+  // takes one, and misses another while talking: the chat in hand goes on
+  const taken = await offerNext();
+  assert.equal(await f.accept(taken.id, agentId, taken.now), 'ACCEPTED');
+  await miss();
+  await miss();
+  assert.equal(await f.state(agentId), 'BUSY:webchat');
+  await f.run((tx) =>
+    endWebchat(tx, {
+      tenantId: f.tenantId,
+      interactionId: taken.id,
+      reason: 'AGENT_ENDED',
+      now: new Date(),
+    }),
+  );
+  // the result belongs to the API; only a test may close the work without one
+  await owner.$transaction(async (tx) => {
+    await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
+    await tx.interaction.update({ where: { id: taken.id }, data: { state: 'COMPLETED' } });
+  });
+  await f.run((tx) => syncAgentWebchatState(tx, f.tenantId, agentId, { workCompleted: true }));
+  // finishing work shows the Agent is there, and starts the count again
+  assert.equal(await f.state(agentId), 'AVAILABLE:wrapup_completed');
+
+  await miss();
+  assert.equal(await f.state(agentId), 'AVAILABLE:webchat_released');
+  await miss();
+  assert.equal(await f.state(agentId), 'BREAK:missed_offers');
+  assert.equal((await offerNext()).offered, null);
+});
+
 test('chat and voice are not mixed, and an Agent leaving after work gets no new chat', async () => {
   const f = await fixture(2);
   const [first, second] = f.agents;

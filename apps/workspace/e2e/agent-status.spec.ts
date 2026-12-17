@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
-import { th } from './catalog';
+import { en, th } from './catalog';
 import { bothLocales, thRegExp } from './locale-match';
 
 /**
@@ -42,6 +42,7 @@ type Agent = {
   stateSince: string | null;
   reasonCode: string | null;
   changedBy: string;
+  systemReason?: string;
   changedByName?: string;
   changeNote?: string;
   afterWork: { state: string; reasonCode?: string };
@@ -53,7 +54,13 @@ async function open(
     interaction = null,
     agent = {},
     mic = 'ok',
-  }: { interaction?: unknown; agent?: Partial<Agent>; mic?: 'ok' | 'denied' } = {},
+    nav = navigation,
+  }: {
+    interaction?: unknown;
+    agent?: Partial<Agent>;
+    mic?: 'ok' | 'denied';
+    nav?: object;
+  } = {},
 ) {
   const server = {
     agent: {
@@ -80,9 +87,7 @@ async function open(
         },
       });
     });
-  await page.route('**/api/v1/me/navigation', (route) =>
-    route.fulfill({ status: 200, json: navigation }),
-  );
+  await page.route('**/api/v1/me/navigation', (route) => route.fulfill({ status: 200, json: nav }));
   await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
     route.fulfill({
       status: 200,
@@ -341,6 +346,103 @@ test('a Supervisor changes the status during use → a bar notifies and the user
     .getByRole('button', { name: th('workspace:agentStatus.supervisor.acknowledge') })
     .click();
   await expect(notice).toHaveCount(0);
+});
+
+test('#1325 the system sets Not Ready after missed offers → it says why, and Ready takes the Agent back', async ({
+  page,
+}) => {
+  await page.clock.install();
+  const server = await open(page);
+  await gate(page)
+    .getByRole('radio', { name: /^Not Ready/ })
+    .check();
+  await gate(page).getByRole('radio', { name: 'Short break' }).check();
+  await enter(page).click();
+  await expect(gate(page)).toHaveCount(0);
+  server.agent = {
+    ...server.agent,
+    state: 'BREAK',
+    reasonCode: null,
+    changedBy: 'SYSTEM',
+    systemReason: 'MISSED_OFFERS',
+    stateSince: new Date().toISOString(),
+  };
+  await page.clock.fastForward(16_000);
+  const notice = page.locator('.aw-supervisor-notice');
+  await expect(notice).toContainText(
+    th('workspace:agentStatus.system.MISSED_OFFERS.notice').split('{{time}}')[1]!,
+  );
+  // the status stays a choice: unlike a cooldown, this state does not end by itself
+  await expect(selector(page)).toContainText(
+    th('workspace:agentStatus.system.MISSED_OFFERS.state'),
+  );
+  await evidence(page, 'agent-status-missed-offers');
+  const before = server.commands.length;
+  await notice.getByRole('button', { name: th('workspace:agentStatus.system.ready') }).click();
+  await expect.poll(() => server.commands.slice(before)).toEqual([{ state: 'AVAILABLE' }]);
+  // the button is gone; the keyboard goes on from the status
+  await expect(notice).toHaveCount(0);
+  await expect(selector(page)).toBeFocused();
+});
+
+test('#1325 v3: the reason of a Not Ready set by the system fits in the menu, in both languages', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => window.localStorage.setItem('dcontact.workspace.menu', 'open'));
+  await page.clock.install();
+  const server = await open(page, {
+    nav: {
+      ...navigation,
+      areas: [
+        {
+          id: 'workspace',
+          labelKey: 'navigation.areas.workspace',
+          sections: [
+            {
+              id: 'work',
+              labelKey: 'navigation.sections.work',
+              items: [{ appId: 'agent-workspace' }],
+            },
+          ],
+        },
+      ],
+      workspaceRail: [
+        { id: 'work', labelKey: 'navigation.rail.work', items: [{ appId: 'agent-workspace' }] },
+      ],
+      features: { shellV2: false, shellV3: true },
+    },
+  });
+  await gate(page)
+    .getByRole('radio', { name: /^Not Ready/ })
+    .check();
+  await gate(page).getByRole('radio', { name: 'Short break' }).check();
+  await enter(page).click();
+  await expect(gate(page)).toHaveCount(0);
+  const value = page.locator('.aw-status-current button span').first();
+  for (const reason of ['MISSED_OFFERS', 'WORK_CLOSED'] as const) {
+    server.agent = {
+      ...server.agent,
+      state: 'BREAK',
+      reasonCode: null,
+      changedBy: 'SYSTEM',
+      systemReason: reason,
+      stateSince: new Date().toISOString(),
+    };
+    await page.clock.fastForward(16_000);
+    for (const [language, text] of [
+      ['ไทย', th], // allow-thai: the name of the language switch
+      ['English', en],
+    ] as const) {
+      await page.getByRole('button', { name: language, exact: true }).click();
+      await expect(value).toHaveText(text(`workspace:agentStatus.system.${reason}.state`));
+      expect(
+        await value.evaluate((node) => node.scrollWidth - node.clientWidth),
+        `${reason} ${language}`,
+      ).toBeLessThanOrEqual(0);
+    }
+    await evidence(page, `agent-status-v3-${reason}`);
+  }
 });
 
 test('EN → the status picker page changes language without a reload', async ({ page }) => {

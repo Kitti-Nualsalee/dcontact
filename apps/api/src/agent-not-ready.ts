@@ -3,6 +3,9 @@
  * per docs/agent-readiness-setup.md section "state model" — reasons come from the tenant's list (#936)
  */
 import type { Prisma } from '@d-contact/db';
+import { MISSED_OFFERS_STATE_REASON } from '@d-contact/router';
+
+const WORK_CLOSED_STATE_REASON = 'wrapup_auto_closed';
 
 export type AgentSelfState = 'AVAILABLE' | 'BREAK' | 'OFFLINE';
 export type AgentStateChangedBy = 'AGENT' | 'SUPERVISOR' | 'SYSTEM';
@@ -95,7 +98,7 @@ export async function recordPostWrapupState(
   }
   if (absent) {
     await tx.agentStateLog.create({
-      data: { tenantId, userId, state: 'BREAK', reason: 'wrapup_auto_closed' },
+      data: { tenantId, userId, state: 'BREAK', reason: WORK_CLOSED_STATE_REASON },
     });
     return { state: 'BREAK' };
   }
@@ -103,6 +106,16 @@ export async function recordPostWrapupState(
     data: { tenantId, userId, state: 'AVAILABLE', reason: 'wrapup_completed' },
   });
   return { state: 'AVAILABLE' };
+}
+
+/** why the system itself set the Agent Not Ready, for the states an Agent leaves by choosing one again (#1325) */
+export type AgentSystemReason = 'MISSED_OFFERS' | 'WORK_CLOSED';
+export function systemNotReadyReason(
+  log: { state: string; actorUserId: string | null; reason: string | null } | undefined,
+): AgentSystemReason | undefined {
+  if (log?.state !== 'BREAK' || log.actorUserId) return undefined;
+  if (log.reason === MISSED_OFFERS_STATE_REASON) return 'MISSED_OFFERS';
+  return log.reason === WORK_CLOSED_STATE_REASON ? 'WORK_CLOSED' : undefined;
 }
 
 export function stateChangedBy(

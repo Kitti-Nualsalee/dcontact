@@ -3,7 +3,7 @@ import { useTranslation } from '@d-contact/i18n/react';
 import { Button, TextField, Select } from '@d-contact/ui-react';
 import { ConsoleShell, type ConsoleShellProps } from '../shell/console-shell.js';
 import { useShellTokens } from '../shell/tokens.js';
-import type { CoreApi, CoreNotReadyReasonsApi, CoreTeamsApi } from './api.js';
+import type { AgentPolicyApi, CoreApi, CoreNotReadyReasonsApi, CoreTeamsApi } from './api.js';
 import { CoreNotReadyReasonsPage } from './not-ready-reasons-page.js';
 import { CorePageLinks } from './page-links.js';
 import { CoreTeamsPage } from './teams-page.js';
@@ -63,7 +63,11 @@ export function CoreSettingsPage(props: CoreSettingsProps) {
   );
 }
 export interface CoreSettingsProps {
-  api: CoreApi & { teams: CoreTeamsApi; notReadyReasons: CoreNotReadyReasonsApi };
+  api: CoreApi & {
+    teams: CoreTeamsApi;
+    notReadyReasons: CoreNotReadyReasonsApi;
+    agentPolicy: AgentPolicyApi;
+  };
   identityKey: string;
   shell: ShellProps;
   onSignIn?: () => Promise<void>;
