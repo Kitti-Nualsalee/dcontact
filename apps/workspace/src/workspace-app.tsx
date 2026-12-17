@@ -1011,12 +1011,24 @@ function AgentWorkspace({
       snapshot?.interaction?.state === 'ASSIGNED' ||
       Boolean(snapshot?.consult));
   useEffect(() => {
-    if (!callWithoutDevice) return;
-    const timer = window.setInterval(() => void refreshSnapshot(), 3_000);
-    return () => window.clearInterval(timer);
-    // refreshSnapshot reads only the stable `api`
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [callWithoutDevice]);
+    if (!api || !callWithoutDevice) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      const before = snapshotRef.current;
+      void api
+        .snapshot()
+        .then((next) => {
+          // anything read meanwhile is newer than this answer may be
+          if (!cancelled && snapshotRef.current === before) setSnapshot(next);
+        })
+        // the next round tries again
+        .catch(() => undefined);
+    }, 3_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [api, callWithoutDevice]);
 
   // routing WS: with the flag on, connect only after getting the lease (with leaseId) and heartbeat over this socket
   const liveKey = enforced ? socketLeaseId : workingTab ? 'working-tab' : undefined;

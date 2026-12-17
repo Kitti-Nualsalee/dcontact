@@ -208,8 +208,9 @@ export class DeviceClient {
     this.leaseId = null;
     this.phoneLine = false;
     this.clearPendingCredentials();
-    await this.enqueueSip(() => this.releaseSip());
+    // before the wait: a token that arrives meanwhile must not start a device that is being stopped
     this.update({ connection: 'STOPPED', stopReason: reason, attached: false });
+    await this.enqueueSip(() => this.releaseSip());
   }
 
   /**
@@ -557,6 +558,11 @@ export class DeviceClient {
   }
 
   private registerAfterCall(): void {
+    // #1187: the Hub refused the sign-in during the call: settle that now, not at the next slow retry
+    if (this.running && this.authRetried && this.reconnectTimer !== undefined) {
+      this.clearReconnect();
+      this.open();
+    }
     if (!this.sipRetryAfterCall) return;
     this.sipRetryAfterCall = false;
     this.sipAttempt = 0;

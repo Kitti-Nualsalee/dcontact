@@ -649,6 +649,50 @@ test('#1187 the Hub refusing the sign-in again and again keeps the call; a new s
   }
 });
 
+test('#1187 a sign-in refused during the call is settled as soon as the call ends', async () => {
+  const hub = await FakeHub.start();
+  const device = new DeviceClient({
+    hubUrl: hub.url,
+    accessToken: async () => 'refused',
+    label: 'D-Phone test',
+    appVersion: '0.1.0',
+    sip: new FakeSip(),
+    microphone: async () => 'READY',
+    openSocket,
+    backoffMs: [20, 60_000],
+  });
+  const hellos = () => hub.frames.filter((frame) => frame.type === 'hello').length;
+  try {
+    device.start();
+    await welcomed(hub);
+    await until(() => device.snapshot().connection === 'ONLINE');
+    device.sipRinging();
+    await device.answer();
+    hub.close(4401);
+    await until(() => hellos() === 2);
+    hub.close(4401);
+    await until(() => device.snapshot().connection === 'RECONNECTING');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(hellos(), 2, 'the next retry is a minute away');
+    device.sipEnded();
+    await until(() => hellos() === 3);
+    hub.close(4401);
+    await until(() => device.snapshot().connection === 'STOPPED');
+    assert.equal(device.snapshot().stopReason, 'AUTH');
+
+    // signing out at that moment: a token on its way does not start the device again
+    const stopping = device.stop();
+    device.tokenRefreshed('late');
+    await stopping;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(hellos(), 3);
+    assert.equal(device.snapshot().stopReason, 'SIGNED_OUT');
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});
+
 test('a new token after signing out does not bring the device back', async () => {
   const hub = await FakeHub.start();
   const device = client(hub.url);
