@@ -7,7 +7,15 @@ import { useTranslation } from '@d-contact/i18n/react';
 import { Button, Select } from '@d-contact/ui-react';
 import { CoreApiError, type AgentPolicyApi, type AgentPolicyView } from './api.js';
 
-type Status = 'LOADING' | 'READY' | 'SAVING' | 'SAVED' | 'CONFLICT' | 'ACCESS_DENIED' | 'FAILED';
+type Status =
+  | 'LOADING'
+  | 'LOAD_FAILED'
+  | 'READY'
+  | 'SAVING'
+  | 'SAVED'
+  | 'CONFLICT'
+  | 'ACCESS_DENIED'
+  | 'FAILED';
 
 const OFF = 'OFF';
 const LIMITS = Array.from({ length: 10 }, (_, index) => index + 1);
@@ -30,11 +38,13 @@ export function AgentPolicyPanel({
   const generation = useRef(0);
   const dirty = saved !== undefined && draft !== keyOf(saved);
 
+  const focusStatus = () => window.requestAnimationFrame(() => statusRef.current?.focus());
   const show = (view: AgentPolicyView) => {
     setSaved(view);
     setDraft(keyOf(view));
   };
-  const load = async () => {
+  /** `asked` = a button brought us here and goes away: the result takes the focus */
+  const load = async (asked = false) => {
     const run = (generation.current += 1);
     setStatus('LOADING');
     try {
@@ -42,9 +52,13 @@ export function AgentPolicyPanel({
       if (run !== generation.current) return;
       show(view);
       setStatus('READY');
+      if (asked) focusStatus();
     } catch (error) {
       if (run !== generation.current) return;
-      setStatus(error instanceof CoreApiError && error.status === 403 ? 'ACCESS_DENIED' : 'FAILED');
+      setStatus(
+        error instanceof CoreApiError && error.status === 403 ? 'ACCESS_DENIED' : 'LOAD_FAILED',
+      );
+      if (asked) focusStatus();
     }
   };
   useEffect(() => {
@@ -56,12 +70,6 @@ export function AgentPolicyPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
-  useEffect(() => {
-    if (status === 'SAVED' || status === 'CONFLICT' || (status === 'FAILED' && saved))
-      statusRef.current?.focus();
-    // only a change of status moves the focus
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status]);
 
   const save = async () => {
     if (!saved) return;
@@ -84,6 +92,7 @@ export function AgentPolicyPanel({
             : 'FAILED',
       );
     }
+    focusStatus();
   };
 
   const options = [
@@ -102,66 +111,75 @@ export function AgentPolicyPanel({
         }).format(new Date(saved.lastSaved.at)),
       })
     : undefined;
-  const problem = status === 'CONFLICT' || status === 'FAILED' || status === 'ACCESS_DENIED';
+  const busy = status === 'LOADING' || status === 'SAVING';
+  const problem =
+    status === 'CONFLICT' ||
+    status === 'FAILED' ||
+    status === 'LOAD_FAILED' ||
+    status === 'ACCESS_DENIED';
+  // the first load already takes the room of the form, so the list below does not move
+  const form = saved ? saved.canEdit : status === 'LOADING';
 
   return (
     <section
       className="core-settings__panel agent-policy"
       aria-labelledby="agent-policy-heading"
-      aria-busy={status === 'LOADING' || status === 'SAVING'}
+      aria-busy={busy}
     >
       <h2 id="agent-policy-heading">{t('agentPolicy.title')}</h2>
       <p>{t('agentPolicy.intro')}</p>
-      {saved ? (
-        saved.canEdit ? (
-          <Select
-            label={t('agentPolicy.missedOffers.label')}
-            description={t('agentPolicy.missedOffers.hint')}
-            options={options}
-            selectedKey={draft}
-            isDisabled={status === 'SAVING'}
-            onSelectionChange={(key) => {
-              setDraft(String(key));
-              if (status !== 'CONFLICT') setStatus('READY');
-            }}
-          />
-        ) : (
-          <dl className="agent-policy__reading">
-            <dt>{t('agentPolicy.missedOffers.label')}</dt>
-            <dd>{options.find((option) => option.id === draft)?.label}</dd>
-          </dl>
-        )
+      {form ? (
+        <Select
+          label={t('agentPolicy.missedOffers.label')}
+          description={t('agentPolicy.missedOffers.hint')}
+          options={options}
+          selectedKey={saved ? draft : null}
+          placeholder={t('agentPolicy.status.LOADING')}
+          isDisabled={busy || status === 'ACCESS_DENIED'}
+          onSelectionChange={(key) => {
+            setDraft(String(key));
+            if (status !== 'CONFLICT') setStatus('READY');
+          }}
+        />
+      ) : saved ? (
+        <dl className="agent-policy__reading">
+          <dt>{t('agentPolicy.missedOffers.label')}</dt>
+          <dd>{options.find((option) => option.id === draft)?.label}</dd>
+        </dl>
       ) : null}
       <div
         ref={statusRef}
         tabIndex={-1}
         role={problem ? 'alert' : 'status'}
-        className="core-settings__status"
+        className={`core-settings__status${problem ? ' agent-policy__problem' : status === 'SAVED' ? ' agent-policy__saved' : ''}`}
       >
+        {problem ? <span aria-hidden="true">! </span> : null}
+        {status === 'SAVED' ? <span aria-hidden="true">✓ </span> : null}
         {status === 'READY' ? (savedAt ?? '') : t(`agentPolicy.status.${status}`)}
       </div>
       {saved && !saved.canEdit ? <p>{t('readOnly')}</p> : null}
-      {saved?.canEdit || status === 'FAILED' ? (
+      {form || status === 'LOAD_FAILED' ? (
         <div className="core-settings__actions">
-          {status === 'CONFLICT' || (status === 'FAILED' && !saved) ? (
-            <Button onPress={() => void load()}>
+          {status === 'CONFLICT' || status === 'LOAD_FAILED' ? (
+            <Button onPress={() => void load(true)}>
               {t(status === 'CONFLICT' ? 'loadLatest' : 'retry')}
             </Button>
           ) : (
             <>
               <Button
                 variant="primary"
-                isDisabled={!dirty || status === 'SAVING'}
+                isDisabled={!dirty || busy || status === 'ACCESS_DENIED'}
                 onPress={() => void save()}
               >
                 {t('agentPolicy.save')}
               </Button>
               <Button
                 variant="ghost"
-                isDisabled={!dirty || status === 'SAVING'}
+                isDisabled={!dirty || busy || status === 'ACCESS_DENIED'}
                 onPress={() => {
                   setDraft(keyOf(saved));
                   setStatus('READY');
+                  focusStatus();
                 }}
               >
                 {t('agentPolicy.cancel')}

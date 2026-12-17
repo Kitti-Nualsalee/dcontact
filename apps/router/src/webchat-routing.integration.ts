@@ -257,17 +257,15 @@ test('an offer nobody accepts returns to the queue and skips that Agent for a wh
   assert.ok(await f.offer(id, afterCooldown));
 });
 
-test('#1325 missed chats in a row set the Agent Not Ready; taking one starts the count again', async () => {
+test('#1325 missed chats in a row set the Agent Not Ready; taking or finishing one starts the count again', async () => {
   const f = await fixture(1);
   const agentId = f.agents[0]!;
   await owner.tenantAgentPolicy.create({
     data: { tenantId: f.tenantId, missedOfferLimit: 2 },
   });
-  // each chat later than the one before, so "since" is clear
-  const start = Date.now();
-  let step = 0;
+  // the real clock throughout, as the state log keeps it
   const offerNext = async () => {
-    const now = new Date(start + (step += 1) * 60_000);
+    const now = new Date();
     const id = await f.chat(now);
     return { id, now, offered: await f.offer(id, now) };
   };
@@ -296,7 +294,7 @@ test('#1325 missed chats in a row set the Agent Not Ready; taking one starts the
       tenantId: f.tenantId,
       interactionId: taken.id,
       reason: 'AGENT_ENDED',
-      now: new Date(start + (step += 1) * 60_000),
+      now: new Date(),
     }),
   );
   // the result belongs to the API; only a test may close the work without one
@@ -305,9 +303,11 @@ test('#1325 missed chats in a row set the Agent Not Ready; taking one starts the
     await tx.interaction.update({ where: { id: taken.id }, data: { state: 'COMPLETED' } });
   });
   await f.run((tx) => syncAgentWebchatState(tx, f.tenantId, agentId, { workCompleted: true }));
-  // finishing work shows the Agent is there
+  // finishing work shows the Agent is there, and starts the count again
   assert.equal(await f.state(agentId), 'AVAILABLE:wrapup_completed');
 
+  await miss();
+  assert.equal(await f.state(agentId), 'AVAILABLE:webchat_released');
   await miss();
   assert.equal(await f.state(agentId), 'BREAK:missed_offers');
   assert.equal((await offerNext()).offered, null);

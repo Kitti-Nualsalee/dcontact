@@ -368,6 +368,10 @@ service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` �
 - อ่านจากตาราง audit เดิมของแต่ละโมดูล จึงเห็นการเปลี่ยนที่เกิดก่อนเปิดด้วย
 - ปิดได้ด้วย `CONFIG_HISTORY=off` แล้วรัน `app` ไม่กระทบการบันทึก audit
 
+## บทบาทและสิทธิ์ (AM5a #1323)
+
+เปิดด้วย `ROLES_PAGE=on` ใน `solo.env` แล้วรัน `app` มีเพียง API ที่อ่านค่านี้ ไม่มี migration หน้าอยู่ที่ Console **บุคลากร → บทบาทและสิทธิ์** อ่านอย่างเดียว เห็นเฉพาะ Admin และ compliance ปิดได้ด้วย `ROLES_PAGE=off`
+
 ## WFM (#1073, #1202, #1222)
 
 หน้า WFM ทั้งหมดให้บริการจาก API ส่วน service `wfm` ใน `infra/solo/app/docker-compose.yml` (หลัง compose profile `wfm`) คำนวณ adherence, กระดานสด และสถิติราย 15 นาทีที่ใช้พยากรณ์ worker อยู่ใน image `services` เดียวกับ API จึงไม่ต้อง build แยก

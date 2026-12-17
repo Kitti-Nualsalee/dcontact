@@ -237,8 +237,8 @@ export function CoreNotReadyReasonsPage({
               api={api.agentPolicy}
               onDirtyChange={setPolicyDirty}
             />
-            <aside className="core-settings__help">
-              <h2>{t('agentPolicy.helpTitle')}</h2>
+            <aside className="core-settings__help" aria-labelledby="agent-policy-help">
+              <h2 id="agent-policy-help">{t('agentPolicy.helpTitle')}</h2>
               <ul>
                 <li>{t('agentPolicy.help.counts')}</li>
                 <li>{t('agentPolicy.help.resets')}</li>
@@ -415,8 +415,8 @@ export function CoreNotReadyReasonsPage({
                 </p>
               ) : null}
             </section>
-            <aside className="core-settings__help">
-              <h2>{t('notReadyReasons.helpTitle')}</h2>
+            <aside className="core-settings__help" aria-labelledby="nrr-help">
+              <h2 id="nrr-help">{t('notReadyReasons.helpTitle')}</h2>
               <ul>
                 <li>{t('notReadyReasons.help.order')}</li>
                 <li>{t('notReadyReasons.help.disable')}</li>

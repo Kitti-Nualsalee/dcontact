@@ -282,6 +282,8 @@ import { resolveDispositions } from './dispositions-config.js';
 import { AGENT_POLICY_DATABASE, AgentPolicyController } from './agent-policy-api.js';
 import { CONFIG_HISTORY_DATABASE, ConfigHistoryController } from './config-history-api.js';
 import { resolveConfigHistory } from './config-history-config.js';
+import { ROLE_CAPABILITIES_DATABASE, RoleCapabilitiesController } from './role-capabilities-api.js';
+import { resolveRolesPage } from './roles-page-config.js';
 import {
   AgentDispositionsController,
   DISPOSITIONS_DATABASE,
@@ -808,6 +810,8 @@ const wfmRtaEnabled = resolveWfmRta(process.env);
 const dispositionsEnabled = resolveDispositions(process.env);
 // #1321 (AM6) one page over the audits of every settings module
 const configHistoryEnabled = resolveConfigHistory(process.env);
+// #1323 the table of roles, read from the decorators of the mounted controllers
+const rolesPageEnabled = resolveRolesPage(process.env);
 console.log(
   JSON.stringify({ event: 'wfm_rta.readiness', status: wfmRtaEnabled ? 'ENABLED' : 'DISABLED' }),
 );
@@ -969,6 +973,7 @@ class WorkspaceSessionController {
     ...(wfmIntradayEnabled ? [WfmIntradayController] : []),
     ...(dispositionsEnabled ? [DispositionsController, AgentDispositionsController] : []),
     ...(configHistoryEnabled ? [ConfigHistoryController] : []),
+    ...(rolesPageEnabled ? [RoleCapabilitiesController] : []),
     ...(outboundPreviewEnabled ? [OutboundPreviewCampaignsController, AgentPreviewController] : []),
   ],
   providers: [
@@ -1072,6 +1077,7 @@ class WorkspaceSessionController {
     { provide: OUTBOUND_PREVIEW_GOVERNANCE, useValue: contactGovernance },
     { provide: AGENT_WORKSPACE_DISPOSITIONS, useValue: dispositionsEnabled },
     { provide: CONFIG_HISTORY_DATABASE, useValue: prisma },
+    { provide: ROLE_CAPABILITIES_DATABASE, useValue: prisma },
     {
       provide: AGENT_WORKSPACE_OUTCOME_EVENTS,
       useValue: resolveInteractionOutcomeEvents(process.env),

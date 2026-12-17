@@ -20,7 +20,7 @@
   "loadLatest": "Load latest values and start again",
   "signIn": "Sign in again",
   "retry": "Try loading again",
-  "readOnly": "You have read access",
+  "readOnly": "View only",
   "narrow": "This screen shows a read view. Use a wider screen to edit with permission.",
   "draftKept": "Your draft stays on this page. A wider screen will recheck current values and access before editing.",
   "discard": "You have a draft or an unverified save. Leave or discard this draft?",
@@ -114,7 +114,7 @@
     }
   },
   "notReadyReasons": {
-    "title": "Agent status and work rules",
+    "title": "Agent status and rules",
     "intro": "The rules for every Agent, and the reasons Agents choose from when they stop taking work",
     "listTitle": "Reasons",
     "labelTh": "Thai name",
@@ -128,7 +128,7 @@
     "removeShort": "Delete",
     "inUse": "Used, can't delete",
     "add": "Add reason",
-    "helpTitle": "Rules",
+    "helpTitle": "Editing reasons",
     "help": {
       "order": "Use the arrow buttons to reorder. Agents see reasons in this order.",
       "disable": "A reason you turn off disappears from agents' choices right away. Agents already in it stay until they change status.",
@@ -174,13 +174,14 @@
       "SAVING": "Saving",
       "SAVED": "Rules saved. They apply from the next offer.",
       "CONFLICT": "Someone changed these rules before you. Load the latest version and edit again.",
-      "ACCESS_DENIED": "You do not have access to these rules",
-      "FAILED": "The rules could not be loaded or saved. Try again."
+      "ACCESS_DENIED": "This account cannot see or change these rules. Contact your administrator.",
+      "FAILED": "The rules could not be saved. Your choice is still here. Try saving again.",
+      "LOAD_FAILED": "The rules could not be loaded"
     },
     "helpTitle": "What counts",
     "help": {
       "counts": "Queue calls and chats count together. A call that never reached the phone, or that the customer ended first, does not count.",
-      "resets": "Counting starts again when the Agent takes work, or when the Agent or a supervisor changes the status.",
+      "resets": "Counting starts again when the Agent takes or finishes work, and when someone changes the status or this rule.",
       "back": "The Agent sees why in their workspace and can go Ready again themselves."
     }
   }

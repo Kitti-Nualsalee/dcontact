@@ -541,18 +541,28 @@ export function SupervisorNotice({
   );
 }
 
+/** A notice goes away with the button that was pressed; the keyboard goes on from the status it was about. */
+export function focusStatusAfterNotice() {
+  window.requestAnimationFrame(() => {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    document.querySelector<HTMLElement>('.aw-status-select button')?.focus();
+  });
+}
+
 /** #1325 the system set the Agent Not Ready: say why, and let them take work again from here */
 export function SystemNotice({
   reason,
   since,
   pending,
   onReady,
+  onOpenReadiness,
 }: {
   reason: 'MISSED_OFFERS' | 'WORK_CLOSED';
   since: string | null | undefined;
   pending: boolean;
-  /** absent when the state is not chosen on this page */
+  /** absent when the state is not chosen on this page: the button then leads to where it is */
   onReady?: () => void;
+  onOpenReadiness: () => void;
 }) {
   const { t, i18n } = useTranslation('workspace');
   const time = since
@@ -563,11 +573,9 @@ export function SystemNotice({
   return (
     <div className="aw-supervisor-notice" role="status">
       <span>{t(`agentStatus.system.${reason}.notice`, { time })}</span>
-      {onReady ? (
-        <Button size="sm" isDisabled={pending} onPress={onReady}>
-          {t('agentStatus.system.ready')}
-        </Button>
-      ) : null}
+      <Button size="sm" isDisabled={pending} onPress={onReady ?? onOpenReadiness}>
+        {t(onReady ? 'agentStatus.system.ready' : 'agentStatus.openReadiness')}
+      </Button>
     </div>
   );
 }

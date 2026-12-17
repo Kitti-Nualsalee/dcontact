@@ -27,7 +27,8 @@
     "voice-routing": "Create queues and skills for inbound calls",
     "business-hours": "Set open hours and closures",
     "dispositions": "Set the results Agents pick when finishing work, and the set of each queue",
-    "config-history": "See who changed which setting and when"
+    "config-history": "See who changed which setting and when",
+    "roles": "See what each role can do"
   },
   "descriptionFallback": "Open this workspace",
   "names": {
@@ -39,6 +40,7 @@
     "voice-routing": "Voice configuration",
     "business-hours": "Business hours",
     "dispositions": "Dispositions",
-    "config-history": "Configuration history"
+    "config-history": "Configuration history",
+    "roles": "Roles and permissions"
   }
 }

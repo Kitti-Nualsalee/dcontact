@@ -151,3 +151,13 @@
 .agent-policy > * {
   margin: 0;
 }
+.core-settings .agent-policy__reading {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dc-space-2);
+}
+.agent-policy__problem {
+  color: var(--dc-critical-fg);
+}
+.agent-policy__saved {
+  color: var(--dc-success-fg);
+}

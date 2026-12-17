@@ -174,7 +174,7 @@ test('EN: the page text changes with the language without dropping the draft', a
     .fill('Short break 10 min');
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await expect(
-    page.getByRole('heading', { name: 'Agent status and work rules', level: 1 }),
+    page.getByRole('heading', { name: 'Agent status and rules', level: 1 }),
   ).toBeVisible();
   await expect(
     page.getByRole('list', { name: 'Reasons' }).getByRole('textbox', { name: 'Thai name' }).first(),

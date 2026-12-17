@@ -1268,20 +1268,26 @@ test('#1325 an Agent who misses as many calls in a row as the tenant allows is N
     await handleAndFlush(runtime, call);
     assert.equal(offers().length, before + 1);
     await age(context, call.callUuid, 21);
-    await runtime.tick(tenantId, 'fs-test');
-    // back to when it was really offered: the count looks at what came after the Agent's last choice
-    await owner.$transaction(async (transaction) => {
-      await transaction.$executeRaw`SET LOCAL session_replication_role=replica`;
-      await transaction.$executeRaw`UPDATE voice_managed_offers SET assigned_at=assigned_at+interval '21 seconds',expires_at=assigned_at+interval '21 seconds 1 millisecond'
-        WHERE tenant_id=${tenantId}::uuid AND id=${offers().at(-1)!.offerId}::uuid`;
-    });
-    await runtime.flushCommands(tenantId, 'fs-test');
+    await tickAndFlush(runtime, tenantId, 'fs-test');
     await handleAndFlush(runtime, { ...call, type: 'call.hangup', hangupInitiator: 'caller' });
   };
-  const choose = () =>
-    owner.agentStateLog.create({
-      data: { tenantId, userId: agent!.id, state: 'AVAILABLE', actorUserId: agent!.id },
+  /** the Agent chooses Ready ten minutes ago, after everything so far: calls made to ring out start 21 seconds ago */
+  const choose = async () => {
+    await owner.$transaction(async (transaction) => {
+      await transaction.$executeRaw`SET LOCAL session_replication_role=replica`;
+      await transaction.$executeRaw`UPDATE voice_managed_offers SET assigned_at=assigned_at-interval '1 hour',expires_at=expires_at-interval '1 hour' WHERE tenant_id=${tenantId}::uuid AND outcome<>'PENDING'`;
+      await transaction.$executeRaw`UPDATE agent_state_logs SET started_at=started_at-interval '1 hour' WHERE tenant_id=${tenantId}::uuid`;
     });
+    await owner.agentStateLog.create({
+      data: {
+        tenantId,
+        userId: agent!.id,
+        state: 'AVAILABLE',
+        actorUserId: agent!.id,
+        startedAt: new Date(Date.now() - 600_000),
+      },
+    });
+  };
 
   // nobody set a limit: nothing happens, however many are missed
   await miss();
@@ -1289,8 +1295,14 @@ test('#1325 an Agent who misses as many calls in a row as the tenant allows is N
   await miss();
   assert.equal(await state(), 'AVAILABLE');
 
-  await choose();
+  // a limit set now looks only at offers from now on
   await owner.tenantAgentPolicy.create({ data: { tenantId, missedOfferLimit: 2 } });
+  await owner.$executeRaw`UPDATE tenant_agent_policies SET updated_at=now()-interval '10 seconds' WHERE tenant_id=${tenantId}::uuid`;
+  await miss();
+  assert.equal(await state(), 'AVAILABLE');
+  await owner.$executeRaw`UPDATE tenant_agent_policies SET updated_at=now()-interval '1 hour' WHERE tenant_id=${tenantId}::uuid`;
+
+  await choose();
   await miss();
   assert.equal(await state(), 'AVAILABLE');
   // a phone that never rang is not a missed call
@@ -1304,6 +1316,17 @@ test('#1325 an Agent who misses as many calls in a row as the tenant allows is N
   await owner.$executeRaw`UPDATE voice_managed_offers SET assigned_at=assigned_at-interval '10 seconds' WHERE tenant_id=${tenantId}::uuid AND outcome='UNREACHED'`;
   await handleAndFlush(runtime, left);
   await handleAndFlush(runtime, { ...left, type: 'call.hangup', hangupInitiator: 'caller' });
+  assert.equal(await state(), 'AVAILABLE');
+
+  // nor one that rang for a few seconds only, because the wait of the call was over
+  const short = { ...event, callUuid: randomUUID() };
+  await handleAndFlush(runtime, short);
+  await owner.$transaction(async (transaction) => {
+    await transaction.$executeRaw`SET LOCAL session_replication_role=replica`;
+    await transaction.$executeRaw`UPDATE voice_managed_offers SET assigned_at=clock_timestamp()-interval '3 seconds',expires_at=clock_timestamp()-interval '1 second' WHERE tenant_id=${tenantId}::uuid AND outcome='PENDING'`;
+  });
+  await tickAndFlush(runtime, tenantId, 'fs-test');
+  await handleAndFlush(runtime, { ...short, type: 'call.hangup', hangupInitiator: 'caller' });
   assert.equal(await state(), 'AVAILABLE');
 
   await miss();
