@@ -23,6 +23,8 @@ export interface ShellFrameProps {
   /** moves some app entries to the top bar without changing the launcher data or saved pins */
   railExcludedAppIds?: readonly string[];
   brand: ReactNode;
+  /** #1187 U7.1: names the app of this tab next to the brand */
+  brandBadge?: string;
   breadcrumb: readonly string[];
   /** Console moves the position above the content; Workspace's default stays on the top bar */
   breadcrumbPlacement?: 'topbar' | 'content';
@@ -96,6 +98,7 @@ export function ShellFrame(props: ShellFrameProps) {
       topBar={
         <TopBar
           brand={props.brand}
+          badge={props.brandBadge}
           breadcrumb={props.breadcrumbPlacement === 'content' ? [] : props.breadcrumb}
         >
           {props.topBarActions}

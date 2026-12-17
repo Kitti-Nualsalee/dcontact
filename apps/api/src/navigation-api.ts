@@ -40,6 +40,8 @@ import {
   tenantAvailableApps,
   visibleApps,
   visibleAreas,
+  managementAreas,
+  type NavigationAreaView,
   workspaceRail,
   type EffectiveEntitlements,
   type NavigationAppDefinition,
@@ -70,6 +72,8 @@ export interface NavigationV1 {
       items: { appId: string; pages?: { id: string; labelKey: string; path: string }[] }[];
     }[];
   }[];
+  /** #1187 U7.1: the menu of the management center under `ui.shell.v3`, same shape as `areas` */
+  managementAreas: NavigationV1['areas'];
   pins: { appIds: string[]; source: PinSource; revision: number };
   /** only for callers who are ADMIN — used to set expectedRevision of the starter set */
   tenantDefaultPins?: { appIds: string[]; revision: number };
@@ -81,6 +85,18 @@ export interface NavigationV1 {
   workspaceRail: { id: WorkspaceRailId; labelKey: string; items: { appId: string }[] }[];
   /** D1.13 (#452) / #1158: tenant-level UI flags — the platform operator changes them; read only when the page loads */
   features: { shellV2: boolean; shellV3: boolean };
+}
+
+function areaReply(area: NavigationAreaView): NavigationV1['areas'][number] {
+  return {
+    id: area.id,
+    labelKey: `navigation.areas.${area.id}`,
+    sections: area.sections.map((section) => ({
+      id: section.id,
+      labelKey: `navigation.sections.${section.id}`,
+      items: section.items,
+    })),
+  };
 }
 
 export const SHELL_V2_FLAG = 'ui.shell.v2';
@@ -245,15 +261,8 @@ export class NavigationController {
           hostApp: app.hostApp,
           path: app.path,
         })),
-        areas: visibleAreas(visible).map((area) => ({
-          id: area.id,
-          labelKey: `navigation.areas.${area.id}`,
-          sections: area.sections.map((section) => ({
-            id: section.id,
-            labelKey: `navigation.sections.${section.id}`,
-            items: section.items,
-          })),
-        })),
+        areas: visibleAreas(visible).map(areaReply),
+        managementAreas: managementAreas(visible).map(areaReply),
         workspaceRail: workspaceRail(visible).map((button) => ({
           id: button.id,
           labelKey: `navigation.rail.${button.id}`,

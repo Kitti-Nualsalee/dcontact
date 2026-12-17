@@ -158,7 +158,10 @@
     "liveWorkspace": "Workspace",
     "liveSupervisor": "Supervisor",
     "liveWindowFocused": "Workspace is open in another tab. Switch to that tab to continue.",
-    "discardChanges": "You have unsaved changes or an unconfirmed save. Leave this page?"
+    "discardChanges": "You have unsaved changes or an unconfirmed save. Leave this page?",
+    "managementCenter": "Management center",
+    "managementCenterTitle": "D-Contact · Management center",
+    "backToWorkspace": "Back to workspace"
   },
   "auth": {
     "signedOut": {

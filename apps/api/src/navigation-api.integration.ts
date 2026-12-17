@@ -342,6 +342,11 @@ test('different roles and plans get different lists, and an invisible app is not
     ['work', 'team', 'more'],
     'the rail places only visible apps; home has no button',
   );
+  assert.equal(
+    legacyAdmin.json.managementAreas[0].id,
+    'home',
+    'the management center starts at Home',
+  );
 });
 
 test('ui.shell.v2 belongs to the tenant: enabling it for one tenant does not affect another and the app cannot write the flag itself', async (t) => {

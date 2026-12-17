@@ -194,6 +194,59 @@ test('#1158 U2 v3: the tier-2 menu follows the rail, folds and remembers it; Mor
   );
 });
 
+test('#1187 U7.1 v3: the top bar and More lead to the management center by its own area names; without a page to manage there is no link', async ({
+  page,
+}) => {
+  let manager = true;
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await page.route('**/api/v1/me/navigation', (route) => {
+    const body = navigation({ shellV2: false, shellV3: true });
+    const consoleApp = (id: string, labelKey: string) => {
+      body.apps.push({
+        id,
+        groupId: 'settings',
+        labelKey,
+        hostApp: 'console',
+        path: `/?view=${id}`,
+      });
+    };
+    consoleApp('home', 'navigation.apps.home');
+    const managementAreas: ReturnType<typeof area>[] = [];
+    if (manager) {
+      managementAreas.push(area('home', 'home'));
+      consoleApp('tenant-people', 'navigation.apps.tenantPeople');
+      managementAreas.push(area('people', 'tenant-people'));
+      body.workspaceRail.push({
+        id: 'more',
+        labelKey: 'navigation.rail.more',
+        items: [{ appId: 'tenant-people' }],
+      });
+    }
+    return route.fulfill({ status: 200, json: { ...body, managementAreas } });
+  });
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  const center = page
+    .getByRole('banner')
+    .getByRole('link', { name: thRegExp('common:shell.managementCenter') });
+  await expect(center).toHaveAttribute('target', /^dcontact-console\|/);
+  await expect(center).toHaveAttribute('href', /view=home/);
+
+  await rail(page)
+    .getByRole('link', { name: thRegExp('common:navigation.rail.more') })
+    .click();
+  const more = page.getByRole('navigation', { name: thRegExp('common:navigation.rail.more') });
+  const people = more.getByRole('link', { name: thRegExp('common:navigation.areas.people') });
+  await expect(people).toHaveAttribute('target', /^dcontact-console\|/);
+  await expect(people).toHaveAttribute('href', /view=tenant-people/);
+
+  manager = false;
+  await page.reload();
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(rail(page)).toBeVisible();
+  await expect(center).toHaveCount(0);
+});
+
 test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits at the bottom of the menu, and the menu folds at 1280 during a call', async ({
   page,
 }) => {
