@@ -27,8 +27,9 @@
     "infra:identity:platform": "node scripts/keycloak-platform-setup.mjs && node scripts/keycloak-provisioning-setup.mjs",
     "infra:identity:dphone-embedded": "node scripts/keycloak-dphone-embedded-setup.mjs",
     "infra:identity:dphone-desktop": "node scripts/keycloak-dphone-desktop-setup.mjs",
+    "infra:identity:dphone-extension": "node scripts/keycloak-dphone-extension-setup.mjs",
     "infra:identity:dphone-mobile": "node scripts/keycloak-dphone-mobile-setup.mjs",
-    "infra:bootstrap": "pnpm db:migrate && pnpm db:rls && pnpm db:seed && pnpm infra:identity:link && pnpm infra:identity:platform && pnpm infra:identity:account && pnpm infra:identity:branding && pnpm infra:identity:dphone-embedded && pnpm infra:identity:dphone-desktop && pnpm infra:identity:dphone-mobile && pnpm infra:identity:theme",
+    "infra:bootstrap": "pnpm db:migrate && pnpm db:rls && pnpm db:seed && pnpm infra:identity:link && pnpm infra:identity:platform && pnpm infra:identity:account && pnpm infra:identity:branding && pnpm infra:identity:dphone-embedded && pnpm infra:identity:dphone-desktop && pnpm infra:identity:dphone-extension && pnpm infra:identity:dphone-mobile && pnpm infra:identity:theme",
     "infra:check": "node scripts/dev-infra-readiness.mjs && pnpm infra:identity:check",
     "infra:ready": "node scripts/phase-zero-readiness.mjs",
     "test:e1-embed-contract": "pnpm --filter @d-contact/dphone-embed typecheck && pnpm --filter @d-contact/dphone-embed test && pnpm --filter @d-contact/workspace test:embed",
@@ -128,7 +129,8 @@
     "test:agent-usecase:browser": "pnpm --filter @d-contact/workspace exec playwright test --config playwright.work-customer.config.ts --grep \"pick a candidate manually\" && pnpm --filter @d-contact/workspace exec playwright test e2e/wrapup.spec.ts --grep \"V1 success\"",
     "agent:usecase:prepare": "pnpm --filter @d-contact/api^... --filter @d-contact/workspace^... --if-present build",
     "workspace:external-control": "VITE_SOFTPHONE_CONTROL=external-simulator pnpm --filter @d-contact/workspace dev --host 127.0.0.1",
-    "dphone:extension:build": "pnpm --filter @d-contact/workspace exec vite build --config vite.dphone-extension.config.ts"
+    "dphone:extension:build": "pnpm --filter @d-contact/workspace exec vite build --config vite.dphone-extension.config.ts",
+    "dphone:extension:acceptance": "pnpm --filter @d-contact/workspace exec tsx e2e/dphone-extension-acceptance.ts"
   },
   "devDependencies": {
     "prettier": "^3.3.3",

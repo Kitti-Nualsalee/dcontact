@@ -12,7 +12,7 @@ import type { AppSettings, BootInfo, SessionUser } from '../shared/bridge';
 import { AudioDevices } from './audio-devices';
 import { CallScreen } from './call-screen';
 import { Icon, type IconName } from './icons';
-import { parts, readiness, readinessTone, type Tone } from './readiness';
+import { parts, readiness, readinessTone, type Tone } from '@d-contact/dphone-web/readiness';
 import { useDevice, type Device } from './use-device';
 import { useFlowData } from './use-flow-data';
 

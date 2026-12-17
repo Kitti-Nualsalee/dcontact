@@ -6,7 +6,11 @@ on:
   pull_request:
     paths:
       - 'apps/dphone-desktop/**'
+      - 'apps/workspace/src/dphone-extension/**'
+      - 'apps/workspace/vite.dphone-extension.config.ts'
+      - 'apps/workspace/e2e/dphone-extension-acceptance.ts'
       - 'packages/device-protocol/**'
+      - 'packages/dphone-web/**'
       - 'packages/ui/**'
       - 'packages/ui-react/**'
       - 'packages/i18n/**'
@@ -17,7 +21,11 @@ on:
     branches: [main]
     paths:
       - 'apps/dphone-desktop/**'
+      - 'apps/workspace/src/dphone-extension/**'
+      - 'apps/workspace/vite.dphone-extension.config.ts'
+      - 'apps/workspace/e2e/dphone-extension-acceptance.ts'
       - 'packages/device-protocol/**'
+      - 'packages/dphone-web/**'
       - 'packages/ui/**'
       - 'packages/ui-react/**'
       - 'packages/i18n/**'
@@ -49,7 +57,23 @@ jobs:
           pnpm --filter @d-contact/dphone-desktop i18n:literals
           pnpm --filter @d-contact/dphone-desktop lint:css
           pnpm --filter @d-contact/dphone-desktop test
-          node --test scripts/keycloak-dphone-desktop-setup.test.mjs scripts/keycloak-dphone-embedded-setup.test.mjs
+          node --test scripts/keycloak-dphone-desktop-setup.test.mjs scripts/keycloak-dphone-extension-setup.test.mjs scripts/keycloak-dphone-embedded-setup.test.mjs
+
+  # #1186: the same device as a Chrome extension, in a real Chrome
+  chrome-extension:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter '@d-contact/workspace^...' build
+      - run: pnpm --filter @d-contact/workspace exec playwright install --with-deps chromium
+      - run: pnpm dphone:extension:acceptance
 
   windows-installer:
     runs-on: windows-latest

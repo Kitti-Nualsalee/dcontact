@@ -1,5 +1,5 @@
 /**
- * SIP over WebSocket with sip.js for D-Phone desktop (#1106). Follows the Workspace transport
+ * SIP over WebSocket with sip.js for the D-Phone devices in Chromium: desktop (#1106) and the extension (#1186). Follows the Workspace transport
  * (`apps/workspace/src/dphone/sip-js-transport.ts`): one registration per lease, one call at a time, the microphone
  * and speaker chosen in the app (the system default until then).
  */
@@ -16,7 +16,7 @@ import type { SipCredentialLease } from '@d-contact/device-protocol/protocol';
 import type { SipPort } from '@d-contact/device-protocol/client';
 import { sipCaller, type CallPeer } from '@d-contact/device-protocol/call-log';
 import { watchMedia } from '@d-contact/device-protocol/media-watch';
-import { openMicrophone, type AudioChoice } from './media';
+import { openMicrophone, type AudioChoice } from './media.js';
 
 export interface SipEvents {
   /** the caller as SIP shows it; not verified, for display only */

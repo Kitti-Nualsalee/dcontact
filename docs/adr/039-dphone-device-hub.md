@@ -30,7 +30,7 @@ owner ต้องการ softphone ที่ทำเอง ใช้ได�
 | --- | --- | --- |
 | `desktop` | Electron (TypeScript) ใช้ `sip.js` และ transport เดิมของ D-Phone | Windows ก่อน อยู่ใน tray เปิดเองตอนเปิดเครื่อง แจ้งเตือนของระบบ และ hotkey ทั้งระบบ |
 | `mobile` | React Native (TypeScript) กับ WebRTC และ `sip.js` พร้อม CallKit/ConnectionService | Android ก่อน แล้ว iOS |
-| `chrome-extension` | D-Phone เดิมตาม ADR-037 | ใช้เส้นทางเดิมจนกว่าจะย้ายมา protocol ในข้อ 7 |
+| `chrome-extension` | D-Phone เดิมตาม ADR-037 | ต่อ Hub ด้วย protocol ในข้อ 7 ตั้งแต่ [#1186](https://github.com/Kitti-Nualsalee/dcontact/issues/1186) ดู [dphone-extension.md](../dphone-extension.md) ระบบที่ไม่เปิด Hub ใช้เส้นทางเดิม |
 | `simulator` | โปรแกรมไม่มีหน้าจอ | ดูข้อ 8 |
 
 Workspace ยังเป็น web app และ deploy แยกจากแอป softphone แอป `desktop` ไม่ห่อ Workspace ในรอบนี้ ส่วน native ที่ต้องแจกจ่ายและอัปเดตจึงมีขนาดเล็ก และอายุของเสียงไม่ผูกกับหน้า Workspace ตามเจตนาของ ADR-037

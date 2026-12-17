@@ -153,6 +153,8 @@ Browser spec ใช้ query เลือกโหมดเฉพาะ E2E harn
 
 ## D-Phone สำหรับ Chrome
 
+หัวข้อนี้คือแบบเดิมสำหรับระบบที่ไม่เปิด Device Hub แบบที่เป็นเครื่องใน Device Hub ดู [dphone-extension.md](dphone-extension.md)
+
 1. รัน `pnpm dphone:extension:build` ค่าปริยายจับคู่กับ Workspace ที่ `http://localhost:5173` สำหรับ dev origin อื่นกำหนด `D_PHONE_WORKSPACE_ORIGIN` ตอน build
 2. เปิด `chrome://extensions` เปิด Developer mode แล้วเลือก **Load unpacked** ที่ `apps/workspace/dist-dphone-extension` คัดลอก extension ID ที่แสดง
 3. เริ่ม Workspace ด้วย `VITE_SOFTPHONE_CONTROL=chrome-extension` และ `VITE_D_PHONE_EXTENSION_ID` ที่คัดลอกมา พร้อม API/OIDC config ของ dev stack

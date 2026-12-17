@@ -50,5 +50,101 @@
       "label": "D-Phone is already open",
       "detail": "Return to the existing D-Phone tab."
     }
+  },
+  "hub": {
+    "subtitle": "D-Contact phone in Chrome",
+    "signInTitle": "Sign in to D-Phone",
+    "signInDetail": "Use the same account as Workspace. D-Phone then appears in your list of devices.",
+    "signIn": "Sign in",
+    "signingIn": "Signing in",
+    "signInFailed": "Could not sign in. Try again.",
+    "signedInAs": "Account: {name}",
+    "signOut": "Sign out",
+    "retry": "Connect again",
+    "firstStep": "Sign in and enable the microphone in this tab.",
+    "secondStep": "Select this device on the start page of Workspace.",
+    "thirdStep": "Answer and end calls here or in Workspace.",
+    "state": {
+      "RESTORING": {
+        "label": "Getting ready",
+        "detail": "Checking your sign-in."
+      },
+      "CONNECTING": {
+        "label": "Connecting",
+        "detail": "Connecting to D-Contact."
+      },
+      "MIC": {
+        "label": "Microphone unavailable",
+        "detail": "Allow the microphone in Chrome, then try again."
+      },
+      "CHECKING_MIC": {
+        "label": "Waiting for the microphone",
+        "detail": "Enable the microphone in this tab to receive calls."
+      },
+      "NOT_ATTACHED": {
+        "label": "This device is not selected",
+        "detail": "Select it on the start page of Workspace."
+      },
+      "PHONE_LINE": {
+        "label": "Ready for Phone calls",
+        "detail": "Calls to your number ring here. For customer work, select this device in Workspace."
+      },
+      "NO_PHONE_LINE": {
+        "label": "No line yet",
+        "detail": "This account has no Phone number. Contact your administrator."
+      },
+      "SIP_FAILED": {
+        "label": "Phone line unavailable",
+        "detail": "D-Phone tries again by itself. If it keeps failing, contact your administrator."
+      },
+      "SIP": {
+        "label": "Preparing the phone line",
+        "detail": "This takes a few seconds."
+      },
+      "READY": {
+        "label": "Phone ready",
+        "detail": "Go available in Workspace to receive calls."
+      },
+      "RINGING": {
+        "label": "Incoming call",
+        "detail": "Answer or decline here or in Workspace."
+      },
+      "ACTIVE": {
+        "label": "On a call",
+        "detail": "The call audio is in this tab. Closing it ends the call."
+      },
+      "SIGNED_OUT": {
+        "label": "Your sign-in has ended",
+        "detail": "Sign in again to receive calls."
+      },
+      "AUTH": {
+        "label": "Sign-in was not accepted",
+        "detail": "Sign out, then sign in again."
+      },
+      "FORBIDDEN": {
+        "label": "This account cannot use D-Phone",
+        "detail": "Ask your administrator for access."
+      },
+      "DEVICE_LIMIT": {
+        "label": "You have the maximum number of devices",
+        "detail": "Remove one you do not use in Workspace, then try again."
+      },
+      "REVOKED": {
+        "label": "This device was removed",
+        "detail": "Connect again to add it as a new device."
+      },
+      "REPLACED": {
+        "label": "D-Phone is open elsewhere",
+        "detail": "Connect again to use this tab."
+      },
+      "UNSUPPORTED": {
+        "label": "This D-Phone is too old",
+        "detail": "Ask your administrator to update it."
+      }
+    },
+    "accept": "Answer",
+    "decline": "Decline",
+    "hangup": "End call",
+    "callFailed": "That did not work. Try again."
   }
 }

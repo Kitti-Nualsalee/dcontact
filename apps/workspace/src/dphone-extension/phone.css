@@ -109,13 +109,13 @@ body {
   border-radius: var(--dc-radius-pill);
   background: var(--dc-neutral-solid);
 }
-.dp-call:is([data-status='ready'], [data-status='active']) .dp-dot {
+.dp-call:is([data-status='ready'], [data-status='active'], [data-status='ok']) .dp-dot {
   background: var(--dc-success-solid);
 }
-.dp-call:is([data-status='ringing'], [data-status='connecting']) .dp-dot {
+.dp-call:is([data-status='ringing'], [data-status='connecting'], [data-status='warn']) .dp-dot {
   background: var(--dc-attention-solid);
 }
-.dp-call[data-status='lost'] .dp-dot {
+.dp-call:is([data-status='lost'], [data-status='bad']) .dp-dot {
   background: var(--dc-critical-solid);
 }
 .dp-detail {
@@ -124,6 +124,11 @@ body {
 }
 .dp-audio button {
   margin-top: var(--dc-space-5);
+}
+.dp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-4);
 }
 .dp-steps {
   display: grid;

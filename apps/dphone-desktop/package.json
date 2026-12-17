@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json --noEmit && node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test src/main/agent.test.ts src/main/oidc.test.ts src/main/storage.test.ts src/renderer/readiness.test.ts",
+    "test": "tsx --test src/main/agent.test.ts src/main/oidc.test.ts src/main/storage.test.ts",
     "i18n:check": "dc-i18n-check src/locales",
     "i18n:literals": "dc-i18n-literals src/renderer",
     "lint:css": "stylelint --config ../../packages/ui-react/.stylelintrc.json \"src/renderer/*.css\"",
@@ -18,6 +18,7 @@
   },
   "devDependencies": {
     "@d-contact/device-protocol": "workspace:*",
+    "@d-contact/dphone-web": "workspace:*",
     "@d-contact/i18n": "workspace:*",
     "@d-contact/ui": "workspace:*",
     "@d-contact/ui-react": "workspace:*",
@@ -31,7 +32,6 @@
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-i18next": "17.0.15",
-    "sip.js": "0.21.2",
     "stylelint": "17.15.0",
     "tsx": "^4.23.1",
     "typescript": "^5.5.4",

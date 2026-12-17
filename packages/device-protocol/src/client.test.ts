@@ -67,7 +67,7 @@ const startDesktop: StartDevice = async ({ url, accessToken }) => {
 };
 
 for (const contractCase of DEVICE_CONTRACT_CASES) {
-  test(`desktop device contract: ${contractCase.name}`, () =>
+  test(`device client contract: ${contractCase.name}`, () =>
     runDeviceContractCase(contractCase, startDesktop));
 }
 

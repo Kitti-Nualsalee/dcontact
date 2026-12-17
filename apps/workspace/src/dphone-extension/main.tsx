@@ -4,26 +4,15 @@ import { Button } from '@d-contact/ui-react';
 import '@d-contact/ui/tokens.css';
 import { catalog, type Language } from './catalog.js';
 import { browser } from './chrome.js';
+import { installBackgroundTimers } from './background-timers.js';
+import type { HubConfig } from './hub-config.js';
+import { HubPhone } from './hub-phone.js';
+import { PhoneFrame, PhoneIcon } from './phone-frame.js';
 import { attachPhoneRuntime, type PhoneStatus } from './runtime.js';
 import './phone.css';
 
 declare const __D_PHONE_WORKSPACE_ORIGIN__: string;
-
-function PhoneIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M3 13v-1a9 9 0 0 1 18 0v1M3 13a2 2 0 0 1 2-2h1a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2v-3Zm18 0a2 2 0 0 0-2-2h-1a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1a2 2 0 0 0 2-2v-3Zm-2 5a4 4 0 0 1-4 4h-3" />
-    </svg>
-  );
-}
+declare const __D_PHONE_HUB__: HubConfig | null;
 
 function PhoneApp() {
   const [language, setLanguage] = useState<Language>('th');
@@ -34,10 +23,6 @@ function PhoneApp() {
   const [audioBlocked, setAudioBlocked] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
   const micReady = useRef(false);
-
-  useEffect(() => {
-    document.documentElement.lang = language;
-  }, [language]);
 
   useEffect(() => {
     const player = audio.current;
@@ -88,34 +73,7 @@ function PhoneApp() {
   }[microphone];
 
   return (
-    <main className="dp-shell">
-      <header className="dp-topbar">
-        <div className="dp-brand">
-          <img src="./d-contact-icon-64.png" width="40" height="40" alt="" />
-          <div>
-            <h1>{text.brand}</h1>
-            <p>{text.subtitle}</p>
-          </div>
-        </div>
-        <div className="dp-languages">
-          <Button
-            size="sm"
-            variant={language === 'th' ? 'secondary' : 'ghost'}
-            aria-pressed={language === 'th'}
-            onPress={() => setLanguage('th')}
-          >
-            {text.languages.th}
-          </Button>
-          <Button
-            size="sm"
-            variant={language === 'en' ? 'secondary' : 'ghost'}
-            aria-pressed={language === 'en'}
-            onPress={() => setLanguage('en')}
-          >
-            {text.languages.en}
-          </Button>
-        </div>
-      </header>
+    <PhoneFrame language={language} onLanguage={setLanguage} subtitle={text.subtitle}>
       <div className="dp-layout">
         <section
           className="dp-card dp-call"
@@ -177,10 +135,20 @@ function PhoneApp() {
           </section>
         </div>
       </div>
-      <footer className="dp-footer">{text.keepOpen}</footer>
       <audio ref={audio} autoPlay />
-    </main>
+    </PhoneFrame>
   );
 }
 
-createRoot(document.getElementById('root')!).render(<PhoneApp />);
+installBackgroundTimers(
+  new Worker(new URL('./timer-worker.ts', import.meta.url), { type: 'module' }),
+);
+// Chrome drops tabs it thinks nobody needs to save memory; this one waits for calls
+void browser.tabs
+  .getCurrent()
+  .then((tab) => (tab?.id ? browser.tabs.update(tab.id, { autoDiscardable: false }) : undefined))
+  .catch(() => undefined);
+
+createRoot(document.getElementById('root')!).render(
+  __D_PHONE_HUB__ ? <HubPhone config={__D_PHONE_HUB__} /> : <PhoneApp />,
+);

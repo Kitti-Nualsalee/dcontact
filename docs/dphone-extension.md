@@ -1,0 +1,55 @@
+# D-Phone แบบ Chrome extension ใน Device Hub
+
+ติดตามงานที่ [#1186](https://github.com/Kitti-Nualsalee/dcontact/issues/1186) ขั้น 6.1 ตาม [ADR-039](adr/039-dphone-device-hub.md) และ [ADR-041](adr/041-workspace-single-shell.md)
+โค้ดอยู่ใน `apps/workspace/src/dphone-extension` ส่วนที่ใช้ร่วมกับแอปบนคอม (SIP, เสียง, ความพร้อม) อยู่ใน `packages/dphone-web`
+
+extension เป็นเครื่องชนิด `chrome-extension` ในรายการเดียวกับแอปบนคอมและมือถือ มันเข้าสู่ระบบเอง ต่อ Hub เอง และขอ SIP credential ผ่าน Hub
+หน้า Workspace จึงรีโหลดได้โดยสายไม่หลุด แต่แท็บ D-Phone ต้องเปิดไว้ ถ้าปิดแท็บสายจะหลุด (Chrome ถามก่อนปิดระหว่างมีสาย)
+
+## สองแบบของ build
+
+| แบบ | เมื่อไร | ต่างกันอย่างไร |
+| --- | --- | --- |
+| Device Hub | ตั้ง `D_PHONE_API_URL` และ `D_PHONE_OIDC_ISSUER` ตอน build | เป็นเครื่องใน Hub ไม่มีหน้าเว็บใดต่อ extension ได้ |
+| เดิม ([ADR-037](adr/037-external-softphone-control.md)) | ไม่ตั้งทั้งสองค่า | Workspace ส่ง credential และคำสั่งผ่าน Chrome port สำหรับระบบที่ไม่เปิด Device Hub |
+
+```sh
+D_PHONE_API_URL=https://<host ของ API> \
+D_PHONE_OIDC_ISSUER=https://<host ของ Keycloak>/realms/dcontact \
+pnpm dphone:extension:build
+```
+
+เปิด `chrome://extensions` เปิด Developer mode แล้ว **Load unpacked** ที่ `apps/workspace/dist-dphone-extension`
+
+Keycloak ต้องมี client `dphone-extension` ก่อน: `pnpm infra:identity:dphone-extension` (รันซ้ำได้)
+
+## การเข้าสู่ระบบ
+
+- Authorization Code + PKCE S256 ผ่าน `chrome.identity` ไม่รับ token จาก Workspace
+- ID ของ extension คงที่ทุกเครื่อง (`cfcojcndihdelcinklfnpneennghhcjl`) เพราะ manifest มี public key ฝั่ง private ทิ้งไปแล้ว ที่อยู่ที่ Keycloak ส่งกลับจึงมีค่าเดียว ถ้าขึ้น Chrome Web Store แล้ว store ออก ID ใหม่ ต้องแก้ key กับ script ของ Keycloak พร้อมกัน
+- token อยู่ใน `chrome.storage.session` คือในหน่วยความจำของ Chrome ไม่ลงดิสก์ ปิด Chrome แล้วหาย
+- ถ้าเบราว์เซอร์มี SSO อยู่แล้ว extension เข้าเองโดยไม่แสดงหน้า login ถ้าผู้ใช้ใน SSO เป็นคนอื่น จะไม่สลับผู้ใช้ให้เอง
+- session หมดระหว่างสาย: สายไม่ถูกตัด และลองต่ออายุใหม่ทุก 30 วินาที
+- อายุ session เท่ากับเครื่องอื่น (idle 30 นาที สูงสุด 10 ชั่วโมง)
+- ออกจากระบบใน D-Phone เพิกถอน refresh token ของ extension แต่ไม่ออกจาก Workspace
+
+## แท็บที่อยู่เบื้องหลัง
+
+Chrome ลด timer ของแท็บที่ซ่อนเกิน 5 นาทีเหลือนาทีละครั้ง ขณะที่ Hub ตัดเครื่องที่เงียบเกิน 45 วินาที วัดจริงแล้ว heartbeat ห่าง 52 วินาที
+timer ตั้งแต่ 1 วินาทีขึ้นไปจึงเดินใน Web Worker (`background-timers.ts`) ซึ่ง Chrome ไม่ลด วัดซ้ำแล้วตรงเวลา และแท็บนี้ขอไม่ให้ Chrome ทิ้งเพื่อประหยัดหน่วยความจำ
+
+## ตรวจ
+
+```sh
+pnpm --filter @d-contact/workspace test        # session, manifest, timer
+pnpm --filter @d-contact/device-protocol test  # contract ของ client ที่ทุกเครื่องใช้
+pnpm dphone:extension:acceptance               # extension ที่ build แล้วใน Chrome จริง กับ Hub และ Keycloak จำลอง
+```
+
+acceptance รัน contract ชุดเดียวกับเครื่องอื่น ยกเว้นข้อที่ต้องมีสาย SIP และตรวจว่าไม่มี token บนดิสก์
+
+## ยังไม่ทำ
+
+- สายจริงผ่าน extension (ต้องมี client ใน Keycloak และ build ของ extension ที่ชี้ไปที่ระบบนั้น)
+- ช่องทางแจก extension ให้ผู้ใช้ (Chrome Web Store หรือ policy ขององค์กร)
+- เครื่องที่มีหลายเครือข่าย (VPN) แอปบนคอมจำกัดให้ WebRTC ใช้เครือข่ายหลักได้ แต่ extension ต้องขอสิทธิ์ `privacy` เพิ่ม จึงยังไม่จำกัด
