@@ -12,9 +12,16 @@
  * - `GET    /api/v1/phone/calls/:id/microphone`  `{ device: { deviceId, muted } | null }` the D-Phone in the call
  * - `POST   /api/v1/phone/calls/:id/microphone`  `{ commandId, muted }` mutes or unmutes that D-Phone
  *
+ * - `GET    /api/v1/phone/devices`                   the user's own D-Phones, for a user who may not be an Agent
+ * - `POST   /api/v1/phone/devices/:deviceId/revoke`
+ *
+ * Admin, any user of the tenant (ADR-039 item 4: a lost device); the audit names the Admin:
+ * - `GET    /api/v1/tenant-voice/people/users/:userId/devices`
+ * - `POST   /api/v1/tenant-voice/people/users/:userId/devices/:deviceId/revoke`
+ *
  * The workspace routes need `x-work-session-lease-id` except the list and revoke; the Phone routes need none.
- * Off unless DEVICE_HUB=on (404). Errors use `{ code }`: 400 VALIDATION_FAILED, 403 PHONE_NOT_ENABLED,
- * 404 AGENT_NOT_FOUND/DEVICE_UNKNOWN/INTERACTION_NOT_FOUND/PHONE_CALL_NOT_FOUND, 409 others.
+ * Off unless DEVICE_HUB=on (404; the Admin routes answer 503 CAPABILITY_NOT_READY, as the other people routes). Errors use `{ code }`: 400 VALIDATION_FAILED, 403 PHONE_NOT_ENABLED,
+ * 404 AGENT_NOT_FOUND/USER_NOT_FOUND/DEVICE_UNKNOWN/INTERACTION_NOT_FOUND/PHONE_CALL_NOT_FOUND, 409 others.
  */
 import {
   BadRequestException,
@@ -34,12 +41,21 @@ import {
   Post,
   Put,
   Req,
+  UseFilters,
 } from '@nestjs/common';
 import { DEVICE_COMMAND_ACTIONS, type DeviceCommandAction } from '@d-contact/device-protocol';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 import { PHONE_ROLE } from './phone-api.js';
+import { VoiceCatalogErrors } from './tenant-voice-catalog-errors.js';
+import { catalogActor, voiceFail } from './tenant-voice-catalog.js';
+import { voiceCatalogCaller } from './tenant-voice-identity.js';
 import { VOICE_DEVICE_HUB, type VoiceDeviceHub } from './voice-device-hub.js';
-import { VoiceDeviceError, type VoiceDeviceStore } from './voice-device-store.js';
+import {
+  VoiceDeviceError,
+  type VoiceDeviceAccess,
+  type VoiceDeviceActor,
+  type VoiceDeviceStore,
+} from './voice-device-store.js';
 
 export const VOICE_DEVICE_STORE = Symbol('VOICE_DEVICE_STORE');
 
@@ -73,6 +89,7 @@ async function mapped<T>(work: () => Promise<T>): Promise<T> {
     if (error.code === 'PHONE_NOT_ENABLED') throw new ForbiddenException();
     if (
       error.code === 'AGENT_NOT_FOUND' ||
+      error.code === 'USER_NOT_FOUND' ||
       error.code === 'DEVICE_UNKNOWN' ||
       error.code === 'INTERACTION_NOT_FOUND' ||
       error.code === 'PHONE_CALL_NOT_FOUND'
@@ -80,6 +97,48 @@ async function mapped<T>(work: () => Promise<T>): Promise<T> {
       throw new NotFoundException(body);
     throw new ConflictException(body);
   }
+}
+
+/** revokes the device, then tells it and the user's Workspace */
+async function revokeDevice(
+  { store, hub }: { store: VoiceDeviceStore; hub: VoiceDeviceHub },
+  actor: VoiceDeviceActor,
+  deviceId: string,
+  correlationId: string | undefined,
+  access: VoiceDeviceAccess,
+) {
+  const result = await mapped(() =>
+    store.revoke(actor, deviceId, correlationId ?? deviceId, access),
+  );
+  if (result.detachedLeaseId)
+    await hub.attachmentChanged(actor, {
+      attachedDeviceId: null,
+      previousDeviceId: deviceId,
+      leaseId: result.detachedLeaseId,
+      reason: 'revoked',
+    });
+  await hub.revoked(actor, deviceId);
+  return { revoked: true };
+}
+
+/** what a screen needs to tell devices apart and revoke one, without the state of calls */
+async function deviceSummaries(
+  store: VoiceDeviceStore,
+  actor: VoiceDeviceActor,
+  access: VoiceDeviceAccess,
+) {
+  const { devices, deviceLimit } = await mapped(() => store.list(actor, access));
+  return {
+    deviceLimit,
+    devices: devices.map(({ deviceId, kind, label, appVersion, online, lastSeenAt }) => ({
+      deviceId,
+      kind,
+      label,
+      appVersion,
+      online,
+      lastSeenAt,
+    })),
+  };
 }
 
 @Controller('api/v1/workspace/agent/voice-devices')
@@ -193,21 +252,13 @@ export class VoiceDeviceController {
   @HttpCode(200)
   @GatewayRoles('agent')
   async revoke(@Req() request: AuthenticatedGatewayRequest, @Param('deviceId') param: string) {
-    const { store, hub } = this.enabled();
-    const actor = this.actor(request);
-    const deviceId = uuid(param, 'deviceId');
-    const result = await mapped(() =>
-      store.revoke(actor, deviceId, request.correlationId ?? deviceId),
+    return revokeDevice(
+      this.enabled(),
+      this.actor(request),
+      uuid(param, 'deviceId'),
+      request.correlationId,
+      { as: 'agent' },
     );
-    if (result.detachedLeaseId)
-      await hub.attachmentChanged(actor, {
-        attachedDeviceId: null,
-        previousDeviceId: deviceId,
-        leaseId: result.detachedLeaseId,
-        reason: 'revoked',
-      });
-    await hub.revoked(actor, deviceId);
-    return { revoked: true };
   }
 }
 
@@ -263,5 +314,99 @@ export class PhoneCallDeviceController {
         phoneCall: true,
       }),
     );
+  }
+}
+
+/** #1112: the D-Phones of a user with `phone.use`, who may not be an Agent and then has no Softphone panel */
+@Controller('api/v1/phone/devices')
+@GatewayRoles(PHONE_ROLE)
+export class PhoneDevicesController {
+  constructor(
+    @Optional() @Inject(VOICE_DEVICE_STORE) private readonly store?: VoiceDeviceStore,
+    @Optional() @Inject(VOICE_DEVICE_HUB) private readonly hub?: VoiceDeviceHub,
+  ) {}
+
+  private enabled(): { store: VoiceDeviceStore; hub: VoiceDeviceHub } {
+    if (!this.store || !this.hub) throw new NotFoundException();
+    return { store: this.store, hub: this.hub };
+  }
+
+  private actor(request: AuthenticatedGatewayRequest): VoiceDeviceActor {
+    if (!request.gatewayIdentity) throw new ForbiddenException();
+    return { tenantId: request.gatewayIdentity.tenantId, userId: request.gatewayIdentity.userId };
+  }
+
+  @Get()
+  @Header('Cache-Control', 'no-store')
+  list(@Req() request: AuthenticatedGatewayRequest) {
+    return deviceSummaries(this.enabled().store, this.actor(request), { as: 'phone' });
+  }
+
+  @Post(':deviceId/revoke')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  revoke(@Req() request: AuthenticatedGatewayRequest, @Param('deviceId') param: string) {
+    return revokeDevice(
+      this.enabled(),
+      this.actor(request),
+      uuid(param, 'deviceId'),
+      request.correlationId,
+      { as: 'phone' },
+    );
+  }
+}
+
+/** ADR-039 item 4: an Admin sees and revokes the D-Phones of a user of the same tenant */
+@UseFilters(VoiceCatalogErrors)
+@Controller('api/v1/tenant-voice/people/users/:userId/devices')
+@GatewayRoles('admin')
+export class PeopleDevicesController {
+  constructor(
+    @Optional() @Inject(VOICE_DEVICE_STORE) private readonly store?: VoiceDeviceStore,
+    @Optional() @Inject(VOICE_DEVICE_HUB) private readonly hub?: VoiceDeviceHub,
+  ) {}
+
+  private enabled(): { store: VoiceDeviceStore; hub: VoiceDeviceHub } {
+    if (!this.store || !this.hub) voiceFail('CAPABILITY_NOT_READY', 503);
+    return { store: this.store, hub: this.hub };
+  }
+
+  /** the same proof as the other people routes: an active Admin whose verified identity is bound to the tenant */
+  private admin(
+    request: AuthenticatedGatewayRequest,
+    param: string,
+  ): { target: VoiceDeviceActor; access: VoiceDeviceAccess } {
+    const identity = request.gatewayIdentity;
+    const caller = voiceCatalogCaller(request);
+    if (!identity || !caller) voiceFail('FORBIDDEN', 403);
+    return {
+      target: { tenantId: identity.tenantId, userId: uuid(param, 'userId') },
+      access: {
+        as: 'admin',
+        adminUserId: identity.userId,
+        authorize: (tx) => catalogActor(tx, { ...identity, caller }, true),
+      },
+    };
+  }
+
+  @Get()
+  @Header('Cache-Control', 'no-store')
+  list(@Req() request: AuthenticatedGatewayRequest, @Param('userId') userId: string) {
+    const { store } = this.enabled();
+    const { target, access } = this.admin(request, userId);
+    return deviceSummaries(store, target, access);
+  }
+
+  @Post(':deviceId/revoke')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  revoke(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('userId') userId: string,
+    @Param('deviceId') deviceId: string,
+  ) {
+    const hub = this.enabled();
+    const { target, access } = this.admin(request, userId);
+    return revokeDevice(hub, target, uuid(deviceId, 'deviceId'), request.correlationId, access);
   }
 }

@@ -351,6 +351,48 @@
 .tp-card-optional:empty {
   display: none;
 }
+.tp-devices-title:focus {
+  outline: none;
+}
+.tp-devices-title:focus-visible {
+  box-shadow: var(--dc-focus-ring);
+}
+.tp-devices {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tp-device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dc-space-5);
+  padding-block: var(--dc-space-4);
+}
+.tp-device + .tp-device {
+  border-block-start: 1px solid var(--dc-border-subtle);
+}
+.tp-device-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--dc-space-2);
+  min-inline-size: 0;
+}
+.tp-device-name {
+  font-weight: var(--dc-weight-medium);
+  overflow-wrap: anywhere;
+}
+.tp-devices-done {
+  margin: 0;
+  color: var(--dc-success-fg);
+  font-size: var(--dc-text-sm);
+}
+.tp-devices-done:not(:empty) {
+  margin-block-start: var(--dc-space-3);
+}
 .tp-account-change {
   display: flex;
   flex-direction: column;

@@ -222,5 +222,17 @@
       "NONE": "Tap to choose",
       "NOT_STARTED": "Work not started"
     }
+  },
+  "phoneDevices": {
+    "description": "Devices registered with your account. Revoke one that is lost or no longer used.",
+    "empty": "No devices yet. Open D‑Phone on a computer or phone and sign in with this account.",
+    "revokeLabel": "Revoke {{label}}",
+    "revoke": "Revoke",
+    "afterCall": "Available after the call",
+    "revokeCall": "This device stops taking calls at once. A call in progress on it may drop.",
+    "error": {
+      "VOICE_DEVICE_BUSY": "This device has customer work in progress. Finish the work, then try again.",
+      "GENERIC": "The device could not be revoked. Try again."
+    }
   }
 }

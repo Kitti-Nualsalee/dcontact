@@ -31,6 +31,7 @@ import {
   type PhoneDevice,
   type PhoneCallState,
 } from './phone-api.js';
+import { PhoneDevices } from './phone-devices.js';
 import './phone.css';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '0'] as const;
@@ -332,7 +333,15 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
 
   return (
     <section className="phone" aria-labelledby="phone-title">
-      <h1 id="phone-title">{t('phone.title')}</h1>
+      <div className="phone-head">
+        <h1 id="phone-title">{t('phone.title')}</h1>
+        <PhoneDevices
+          api={api}
+          active={active}
+          live={live}
+          onInterrupted={() => setFocusTo('title')}
+        />
+      </div>
       <p className="phone-visually-hidden" role="status" aria-live="assertive">
         {announcement}
       </p>

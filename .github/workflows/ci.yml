@@ -246,6 +246,7 @@ jobs:
         run: |
           pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/voice-device-store.integration.ts
           pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/voice-device-api.integration.ts
+          pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/voice-device-access.integration.ts
 
       - name: Check outbound preview dialing (#1086) campaigns, Agent holds, Governance and managed calls under real RLS
         run: |

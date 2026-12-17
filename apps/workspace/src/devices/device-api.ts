@@ -118,7 +118,10 @@ export function deviceCallActions(
 }
 
 /** no new D-Phone can register until one is revoked */
-export function deviceListFull(list: Pick<VoiceDeviceList, 'devices' | 'deviceLimit'>): boolean {
+export function deviceListFull(list: {
+  devices: readonly unknown[];
+  deviceLimit?: number;
+}): boolean {
   return list.deviceLimit !== undefined && list.devices.length >= list.deviceLimit;
 }
 

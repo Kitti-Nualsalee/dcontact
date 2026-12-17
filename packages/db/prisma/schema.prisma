@@ -7043,6 +7043,8 @@ model AgentVoiceDeviceEvent {
   leaseId       String?  @map("lease_id") @db.Uuid
   /// REGISTERED | ATTACHED | SWITCHED | DETACHED | LOST | REVOKED | COMMAND_SENT
   action        String
+  /// the Admin who revoked the device; null = the user of the device, or the system
+  actorUserId   String?  @map("actor_user_id") @db.Uuid
   command       String?
   interactionId String?  @map("interaction_id") @db.Uuid
   correlationId String   @map("correlation_id")
