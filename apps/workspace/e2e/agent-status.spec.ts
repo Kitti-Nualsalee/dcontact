@@ -55,11 +55,13 @@ async function open(
     agent = {},
     mic = 'ok',
     nav = navigation,
+    reasonRequired = true,
   }: {
     interaction?: unknown;
     agent?: Partial<Agent>;
     mic?: 'ok' | 'denied';
     nav?: object;
+    reasonRequired?: boolean;
   } = {},
 ) {
   const server = {
@@ -99,7 +101,7 @@ async function open(
     }),
   );
   await page.route('**/api/v1/workspace/agent/not-ready-reasons', (route) =>
-    route.fulfill({ status: 200, json: { reasons } }),
+    route.fulfill({ status: 200, json: { reasons, reasonRequired } }),
   );
   await page.route('**/api/v1/workspace/agent/availability', async (route) => {
     const body = route.request().postDataJSON() as { state: string; reasonCode?: string };
@@ -194,6 +196,49 @@ test('after login, choosing Not Ready requires choosing a reason first — enter
     th('dphone:phase.OFFLINE'),
   );
   await evidence(page, 'agent-status-selector');
+});
+
+test('#1329 where the tenant does not require a reason, Not Ready can start without one and is not shown as a cooldown', async ({
+  page,
+}) => {
+  const server = await open(page, { reasonRequired: false });
+  await gate(page)
+    .getByRole('radio', { name: /^Not Ready/ })
+    .check();
+  await expect(
+    gate(page).getByRole('radio', { name: th('workspace:agentStatus.noReason') }),
+  ).toBeChecked();
+  await expect(gate(page)).not.toContainText(th('workspace:agentStatus.gate.pickReason'));
+  await expect(enter(page)).toBeEnabled();
+  await evidence(page, 'agent-status-gate-no-reason');
+
+  await enter(page).click();
+  await expect(gate(page)).toHaveCount(0);
+  expect(server.commands).toEqual([{ state: 'BREAK' }]);
+  await expect(selector(page)).toContainText(th('workspace:agentStatus.state.BREAK'));
+  await expect(page.getByText(th('workspace:agentStatus.cooldown'))).toHaveCount(0);
+
+  // a reason can still be chosen, and back to none
+  await selector(page).click();
+  await page
+    .getByRole('option', {
+      name: th('workspace:agentStatus.notReadyWith', { reason: 'Lunch break' }),
+      exact: true,
+    })
+    .click();
+  await expect(selector(page)).toContainText(
+    th('workspace:agentStatus.notReadyWith', { reason: 'Lunch break' }),
+  );
+  await selector(page).click();
+  await page
+    .getByRole('option', {
+      name: th('workspace:agentStatus.notReadyWith', {
+        reason: th('workspace:agentStatus.noReason'),
+      }),
+      exact: true,
+    })
+    .click();
+  await expect.poll(() => server.commands.at(-1)).toEqual({ state: 'BREAK' });
 });
 
 test('Ready → fully prepared to take calls then enter Workspace, switch to Offline from the release-phone option', async ({

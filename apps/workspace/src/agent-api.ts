@@ -78,7 +78,8 @@ export interface AgentWorkspaceSnapshot {
   consult?: ConsultCall;
 }
 
-export type AfterWork = { state: 'AVAILABLE' } | { state: 'BREAK'; reasonCode: string };
+/** #1329 a BREAK without `reasonCode` = Not Ready without a reason, where the tenant allows it */
+export type AfterWork = { state: 'AVAILABLE' } | { state: 'BREAK'; reasonCode?: string };
 
 /** #937 Not Ready reasons the Agent can choose, in the order the Admin set */
 export interface NotReadyReason {
@@ -217,9 +218,10 @@ export interface AgentWorkspaceApi {
   /** #937 the Agent sets Not Ready + reason, or Offline, themselves */
   setAgentState?(
     workSessionLeaseId: string,
-    state: { state: 'BREAK'; reasonCode: string } | { state: 'OFFLINE' },
+    state: { state: 'BREAK'; reasonCode?: string } | { state: 'OFFLINE' },
   ): Promise<void>;
-  notReadyReasons?(): Promise<NotReadyReason[]>;
+  /** #1329 `reasonRequired: false` = the Agent may also go Not Ready without a reason */
+  notReadyReasons?(): Promise<{ reasons: NotReadyReason[]; reasonRequired: boolean }>;
   setAfterWork?(afterWork: AfterWork): Promise<AfterWork>;
   sipCredentials(workSessionLeaseId: string): Promise<SipCredentialLease>;
   submitWrapup(input: {
@@ -554,8 +556,11 @@ export function createAgentWorkspaceApi(options: AgentWorkspaceApiOptions): Agen
       }
     },
     async notReadyReasons() {
-      return (await get<{ reasons: NotReadyReason[] }>('/api/v1/workspace/agent/not-ready-reasons'))
-        .reasons;
+      const body = await get<{ reasons: NotReadyReason[]; reasonRequired?: boolean }>(
+        '/api/v1/workspace/agent/not-ready-reasons',
+      );
+      // a server that predates #1329 always requires one
+      return { reasons: body.reasons, reasonRequired: body.reasonRequired !== false };
     },
     async setAfterWork(afterWork) {
       const response = await send('/api/v1/workspace/agent/after-work', {

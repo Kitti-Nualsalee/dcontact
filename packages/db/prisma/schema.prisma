@@ -457,7 +457,7 @@ model AgentAfterWorkState {
   tenantId   String         @map("tenant_id") @db.Uuid
   userId     String         @map("user_id") @db.Uuid
   state      AgentStateType
-  reasonCode String         @map("reason_code")
+  reasonCode String?        @map("reason_code")
   updatedAt  DateTime       @default(now()) @map("updated_at") @db.Timestamptz
 
   @@id([tenantId, userId])
@@ -5062,6 +5062,8 @@ model TenantAgentPolicy {
   tenantId         String   @id @map("tenant_id") @db.Uuid
   /// offers in a row an Agent may miss before the system sets them Not Ready; null = never
   missedOfferLimit Int?     @map("missed_offer_limit")
+  /// #1329 false = an Agent may go Not Ready without choosing a reason
+  notReadyReasonRequired Boolean @default(true) @map("not_ready_reason_required")
   revision         Int      @default(1)
   updatedByUserId  String?  @map("updated_by_user_id") @db.Uuid
   updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)

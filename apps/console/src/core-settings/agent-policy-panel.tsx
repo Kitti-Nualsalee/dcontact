@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
-import { Button, Select } from '@d-contact/ui-react';
+import { Button, Checkbox, Select } from '@d-contact/ui-react';
 import { CoreApiError, type AgentPolicyApi, type AgentPolicyView } from './api.js';
 
 type Status =
@@ -21,6 +21,7 @@ const OFF = 'OFF';
 const LIMITS = Array.from({ length: 10 }, (_, index) => index + 1);
 const keyOf = (view: AgentPolicyView | undefined) =>
   view?.policy.missedOfferLimit ? String(view.policy.missedOfferLimit) : OFF;
+const reasonOf = (view: AgentPolicyView | undefined) => view?.policy.notReadyReasonRequired ?? true;
 
 export function AgentPolicyPanel({
   api,
@@ -32,16 +33,19 @@ export function AgentPolicyPanel({
   const { t, i18n } = useTranslation('coreSettings');
   const [saved, setSaved] = useState<AgentPolicyView>();
   const [draft, setDraft] = useState(OFF);
+  const [reasonRequired, setReasonRequired] = useState(true);
   const [status, setStatus] = useState<Status>('LOADING');
   const statusRef = useRef<HTMLDivElement>(null);
   // a read that answers after a newer one, or after a save, must not replace what is shown
   const generation = useRef(0);
-  const dirty = saved !== undefined && draft !== keyOf(saved);
+  const dirty =
+    saved !== undefined && (draft !== keyOf(saved) || reasonRequired !== reasonOf(saved));
 
   const focusStatus = () => window.requestAnimationFrame(() => statusRef.current?.focus());
   const show = (view: AgentPolicyView) => {
     setSaved(view);
     setDraft(keyOf(view));
+    setReasonRequired(reasonOf(view));
   };
   /** `asked` = a button brought us here and goes away: the result takes the focus */
   const load = async (asked = false) => {
@@ -80,6 +84,7 @@ export function AgentPolicyPanel({
         await api.save({
           expectedRevision: saved.policy.revision,
           missedOfferLimit: draft === OFF ? null : Number(draft),
+          notReadyReasonRequired: reasonRequired,
         }),
       );
       setStatus('SAVED');
@@ -145,7 +150,24 @@ export function AgentPolicyPanel({
         <dl className="agent-policy__reading">
           <dt>{t('agentPolicy.missedOffers.label')}</dt>
           <dd>{options.find((option) => option.id === draft)?.label}</dd>
+          <dt>{t('agentPolicy.reason.label')}</dt>
+          <dd>
+            {t(reasonRequired ? 'agentPolicy.reason.required' : 'agentPolicy.reason.optional')}
+          </dd>
         </dl>
+      ) : null}
+      {form ? (
+        // shown while loading too (disabled), so nothing moves when the rules arrive
+        <Checkbox
+          isSelected={reasonRequired}
+          isDisabled={!saved || busy || status === 'ACCESS_DENIED'}
+          onChange={(value) => {
+            setReasonRequired(value);
+            if (status !== 'CONFLICT') setStatus('READY');
+          }}
+        >
+          {t('agentPolicy.reason.check')}
+        </Checkbox>
       ) : null}
       <div
         ref={statusRef}
@@ -178,6 +200,7 @@ export function AgentPolicyPanel({
                 isDisabled={!dirty || busy || status === 'ACCESS_DENIED'}
                 onPress={() => {
                   setDraft(keyOf(saved));
+                  setReasonRequired(reasonOf(saved));
                   setStatus('READY');
                   focusStatus();
                 }}

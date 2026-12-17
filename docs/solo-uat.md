@@ -372,6 +372,14 @@ service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` �
 
 เปิดด้วย `ROLES_PAGE=on` ใน `solo.env` แล้วรัน `app` มีเพียง API ที่อ่านค่านี้ ไม่มี migration หน้าอยู่ที่ Console **บุคลากร → บทบาทและสิทธิ์** อ่านอย่างเดียว เห็นเฉพาะ Admin และ compliance ปิดได้ด้วย `ROLES_PAGE=off`
 
+## กติกาการรับงานของ Agent (AM4 #1325, #1329)
+
+ไม่มี flag มี migration สองตัวที่ต้องรันก่อน `telephony` และ `app`:
+`20270103090000_tenant_agent_policy` (Router อ่านกติกาทุกครั้งที่ offer หมดเวลา) และ `20270105090000_agent_policy_reason_optional`
+ตั้งค่าที่ Console **ตั้งค่าองค์กร → สถานะและกติกา Agent** ค่าเริ่มต้นเหมือนเดิม (ไม่นับงานที่พลาด และบังคับเลือกเหตุผล)
+ทดลอง: ปิดการบังคับเหตุผล แล้วให้ Agent เลือก "ไม่พร้อม · ไม่ระบุเหตุผล" ใน Workspace ต้องไม่แสดงเป็นช่วงพักอัตโนมัติ
+ย้อนรุ่นได้ด้วยโค้ดเดิมโดยไม่ย้อน schema (โค้ดเดิมไม่อ่านคอลัมน์ใหม่ และ `reason_code` ที่เป็น null ใส่ `NOT NULL` กลับไม่ได้)
+
 ## บล็อกสายเข้า (AM8 #1327)
 
 มี migration `20270104090000_inbound_block_rules` รันก่อน `telephony` และ `app` เพราะ Router ใน telephony อ่านตารางนี้ทุกสายเข้า

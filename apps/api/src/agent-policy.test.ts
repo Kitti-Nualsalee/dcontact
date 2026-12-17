@@ -22,3 +22,17 @@ test('an unknown field or a missing revision is refused and named', () => {
       (error: unknown) => error instanceof AgentPolicyError && error.field === field,
     );
 });
+
+test('#1329 whether a Not Ready reason is required is a yes or no, and a client that predates it sends nothing', () => {
+  const parse = (body: Record<string, unknown>) =>
+    parseAgentPolicyInput({ expectedRevision: 0, missedOfferLimit: null, ...body }).policy
+      .notReadyReasonRequired;
+  assert.equal(parse({}), undefined);
+  assert.equal(parse({ notReadyReasonRequired: false }), false);
+  for (const bad of ['false', 0, null])
+    assert.throws(
+      () => parse({ notReadyReasonRequired: bad }),
+      (error: unknown) =>
+        error instanceof AgentPolicyError && error.field === 'notReadyReasonRequired',
+    );
+});

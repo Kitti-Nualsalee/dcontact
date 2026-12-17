@@ -212,7 +212,8 @@
     "kind": "ใช้กับ",
     "effect": "การทำงาน",
     "reason": "เหตุผล",
-    "expiresAt": "หมดอายุ"
+    "expiresAt": "หมดอายุ",
+    "notReadyReasonRequired": "บังคับเลือกเหตุผลเมื่อ Not Ready"
   },
   "moreFailed": "โหลดรายการเก่าไม่สำเร็จ กดอีกครั้งเพื่อลองใหม่",
   "valueLabels": {

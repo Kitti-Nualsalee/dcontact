@@ -18,13 +18,15 @@ test('availability body: Ready/Offline must have no reason, Not Ready must have 
   assert.deepEqual(parseAgentSelfState({ state: 'AVAILABLE', tenantId: 'x' }), {
     state: 'AVAILABLE',
   });
+  // #1329 read without one; whether the tenant allows it is checked with the database
+  assert.deepEqual(parseAgentSelfState({ state: 'BREAK' }), { state: 'BREAK' });
   for (const body of [
     undefined,
     null,
     [],
     { state: 'BUSY' },
-    { state: 'BREAK' },
     { state: 'BREAK', reasonCode: 'lunch' },
+    { state: 'BREAK', reasonCode: null },
     { state: 'BREAK', reasonCode: 7 },
     { state: 'OFFLINE', reasonCode: 'LUNCH' },
     { state: 'AVAILABLE', reasonCode: 'LUNCH' },
@@ -32,14 +34,14 @@ test('availability body: Ready/Offline must have no reason, Not Ready must have 
     assert.equal(parseAgentSelfState(body), undefined, JSON.stringify(body));
 });
 
-test('after-work body: only Ready or Not Ready + a reason', () => {
+test('after-work body: only Ready or Not Ready, with a reason or (#1329) without one', () => {
   assert.deepEqual(parseAfterWork({ state: 'AVAILABLE' }), { state: 'AVAILABLE' });
   assert.deepEqual(parseAfterWork({ state: 'BREAK', reasonCode: 'TRAINING' }), {
     state: 'BREAK',
     reasonCode: 'TRAINING',
   });
   assert.equal(parseAfterWork({ state: 'OFFLINE' }), undefined);
-  assert.equal(parseAfterWork({ state: 'BREAK' }), undefined);
+  assert.deepEqual(parseAfterWork({ state: 'BREAK' }), { state: 'BREAK' });
 });
 
 test('who changed the state: no actor = the system, themselves = Agent, someone else = Supervisor', () => {

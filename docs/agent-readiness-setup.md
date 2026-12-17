@@ -21,7 +21,7 @@
 | ที่ Agent เห็น | ใครตั้ง | agent state | รับสาย | หมายเหตุ |
 | -------------- | ------- | ----------- | ------ | -------- |
 | **Ready** · พร้อมรับสาย | Agent | `AVAILABLE` | ✓ | ต้องผ่านขั้นเตรียมรับสาย |
-| **Not Ready** · <เหตุผล> | Agent / Supervisor | `BREAK` + `reasonCode` | ✗ | ต้องเลือกเหตุผลทุกครั้ง · ถือโทรศัพท์ที่เชื่อมไว้แล้วต่อ |
+| **Not Ready** · <เหตุผล> | Agent / Supervisor | `BREAK` + `reasonCode` | ✗ | ต้องเลือกเหตุผล เว้นแต่ Admin ปิดการบังคับ (#1329) · ถือโทรศัพท์ที่เชื่อมไว้แล้วต่อ |
 | **Offline** · ออฟไลน์ | Agent / ระบบ | `OFFLINE` | ✗ | ไม่ขอไมค์ ไม่ register SIP |
 | กำลังเสนอสาย | ระบบ | `RESERVED` | — | เปลี่ยนเองไม่ได้ |
 | อยู่ในสาย | ระบบ | `BUSY` | — | เลือก "หลังจบงาน" ล่วงหน้าได้ |
@@ -137,9 +137,9 @@ Login (OIDC) ─▶ มีงานในมือไหม? ──ใช่─�
 | ใช้ทำอะไร | Endpoint | หมายเหตุ |
 | --------- | -------- | -------- |
 | Admin แก้รายการเหตุผล | `GET`/`PUT /api/v1/tenant/core-settings/not-ready-reasons` | Core Settings command `NOT_READY_REASONS_UPDATE` ส่งทั้งรายการ |
-| Agent ดึงเหตุผลที่เลือกได้ | `GET /api/v1/workspace/agent/not-ready-reasons` | เฉพาะที่เปิด เรียงตามที่ Admin ตั้ง `{ code, labelTh, labelEn }` |
-| Agent เปลี่ยนสถานะเอง | `POST /api/v1/workspace/agent/availability` | `{ state: 'AVAILABLE' }`, `{ state: 'BREAK', reasonCode }`, `{ state: 'OFFLINE' }` ต้องมี header lease; Not Ready/Offline ไม่ต้องมี SIP credential; ระหว่างมีงาน → 409 `WORK_SESSION_BUSY`; เหตุผลที่ปิด/ไม่มี → 422 `NOT_READY_REASON_INACTIVE` |
-| สถานะหลังจบงาน | `PUT /api/v1/workspace/agent/after-work` | `{ state: 'AVAILABLE' }` หรือ `{ state: 'BREAK', reasonCode }` ใช้ครั้งเดียวตอนบันทึกสรุปผล |
+| Agent ดึงเหตุผลที่เลือกได้ | `GET /api/v1/workspace/agent/not-ready-reasons` | เฉพาะที่เปิด เรียงตามที่ Admin ตั้ง `{ reasons: [{ code, labelTh, labelEn }], reasonRequired }` (#1329; ไม่มี `reasonRequired` = บังคับ) |
+| Agent เปลี่ยนสถานะเอง | `POST /api/v1/workspace/agent/availability` | `{ state: 'AVAILABLE' }`, `{ state: 'BREAK', reasonCode }`, `{ state: 'OFFLINE' }` ต้องมี header lease; Not Ready/Offline ไม่ต้องมี SIP credential; ระหว่างมีงาน → 409 `WORK_SESSION_BUSY`; เหตุผลที่ปิด/ไม่มี → 422 `NOT_READY_REASON_INACTIVE`; `BREAK` ไม่มีเหตุผลเมื่อ tenant บังคับ → 422 `NOT_READY_REASON_REQUIRED` (ก่อน #1329 เป็น 400) |
+| สถานะหลังจบงาน | `PUT /api/v1/workspace/agent/after-work` | `{ state: 'AVAILABLE' }` หรือ `{ state: 'BREAK', reasonCode? }` ใช้ครั้งเดียวตอนบันทึกสรุปผล; ไม่มี `reasonCode` ได้เมื่อ tenant ไม่บังคับ |
 | สถานะใน snapshot | `GET /api/v1/workspace/agent/snapshot` | `agent.stateSince`, `agent.reasonCode`, `agent.changedBy` (`AGENT`/`SUPERVISOR`/`SYSTEM`), เมื่อ Supervisor เปลี่ยน: `changedByName`, `changeNote`; `agent.afterWork` |
 
 Supervisor live view มี `reasonCode` และ `stateSince` ของ Agent แต่ละคนด้วย

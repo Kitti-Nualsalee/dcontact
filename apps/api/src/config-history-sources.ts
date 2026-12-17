@@ -249,7 +249,7 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
     before: 'a.before',
     after: 'a.after',
     keys: 'a.changed_keys',
-    fields: { missedOfferLimit: 'value' },
+    fields: { missedOfferLimit: 'value', notReadyReasonRequired: 'value' },
   },
   {
     id: 'accountPolicy',

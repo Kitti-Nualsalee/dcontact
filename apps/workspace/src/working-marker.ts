@@ -42,6 +42,9 @@ export function readWorkingMarker(storage: Store = session): WorkingMarker | und
     if (choice.state === 'AVAILABLE') return { choice: { state: 'AVAILABLE' }, ...extra };
     if (choice.state === 'BREAK' && typeof choice.reasonCode === 'string')
       return { choice: { state: 'BREAK', reasonCode: choice.reasonCode }, ...extra };
+    // #1329 Not Ready without a reason
+    if (choice.state === 'BREAK' && choice.reasonCode === undefined)
+      return { choice: { state: 'BREAK' }, ...extra };
   } catch {
     // unreadable = not working
   }

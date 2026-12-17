@@ -11,7 +11,7 @@ import { WorkspaceShellSlot } from './shell/workspace-shell-slots.js';
 
 export type StatusChoice =
   | { state: 'AVAILABLE' }
-  | { state: 'BREAK'; reasonCode: string }
+  | { state: 'BREAK'; reasonCode?: string }
   | {
       state: 'OFFLINE';
     };
@@ -32,6 +32,7 @@ export function lastStatusChoice(): StatusChoice {
         return { state: choice.state };
       if (choice.state === 'BREAK' && typeof choice.reasonCode === 'string')
         return { state: 'BREAK', reasonCode: choice.reasonCode };
+      if (choice.state === 'BREAK' && choice.reasonCode === undefined) return { state: 'BREAK' };
     }
   } catch {
     // unreadable = default
@@ -93,6 +94,7 @@ export interface GateDevices {
 export function StatusGate({
   agentName,
   reasons,
+  reasonOptional = false,
   initial,
   preparing,
   steps,
@@ -105,6 +107,8 @@ export function StatusGate({
 }: {
   agentName: string;
   reasons: NotReadyReason[];
+  /** #1329 the tenant lets an Agent go Not Ready without choosing a reason */
+  reasonOptional?: boolean;
   initial: StatusChoice;
   preparing: boolean;
   steps: Partial<Record<PrepStep, PrepStatus>>;
@@ -129,7 +133,13 @@ export function StatusGate({
       : undefined,
   );
   const choice: StatusChoice | undefined =
-    state === 'BREAK' ? (reasonCode ? { state, reasonCode } : undefined) : { state };
+    state === 'BREAK'
+      ? reasonCode
+        ? { state, reasonCode }
+        : reasonOptional
+          ? { state }
+          : undefined
+      : { state };
   const showSteps = preparing || failure !== undefined;
   const needsDevice = Boolean(devices) && state !== 'OFFLINE';
   // #1158 U3: with D-Phone devices the phone step is the device, so the fix is about the device
@@ -167,7 +177,13 @@ export function StatusGate({
                 />
                 <span className="aw-gate-option-copy">
                   <strong>{t(`agentStatus.state.${option}`)}</strong>
-                  <small>{t(`agentStatus.gate.hint.${option}`)}</small>
+                  <small>
+                    {t(
+                      option === 'BREAK' && reasonOptional
+                        ? 'agentStatus.gate.hint.BREAK_OPTIONAL'
+                        : `agentStatus.gate.hint.${option}`,
+                    )}
+                  </small>
                 </span>
               </label>
               {option === 'BREAK' && state === 'BREAK' ? (
@@ -191,7 +207,21 @@ export function StatusGate({
                       {reasonLabel(reasons, reason.code)}
                     </label>
                   ))}
-                  {reasons.length === 0 ? <p>{t('agentStatus.noReasons')}</p> : null}
+                  {reasonOptional ? (
+                    <label className={`aw-gate-pill${!reasonCode ? ' aw-gate-pill-on' : ''}`}>
+                      <input
+                        type="radio"
+                        name="aw-gate-reason"
+                        value=""
+                        checked={!reasonCode}
+                        onChange={() => setReasonCode(undefined)}
+                      />
+                      {t('agentStatus.noReason')}
+                    </label>
+                  ) : null}
+                  {reasons.length === 0 && !reasonOptional ? (
+                    <p>{t('agentStatus.noReasons')}</p>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -240,7 +270,7 @@ export function StatusGate({
             >
               {t(preparing ? 'agentStatus.gate.preparing' : 'agentStatus.gate.enter')}
             </Button>
-            {state === 'BREAK' && !reasonCode ? (
+            {state === 'BREAK' && !reasonCode && !reasonOptional ? (
               <span className="aw-gate-note">{t('agentStatus.gate.pickReason')}</span>
             ) : deviceMissing && !preparing ? (
               <span className="aw-gate-note">{t('agentStatus.gate.devices.pick')}</span>
@@ -331,10 +361,13 @@ export function fallbackReason(reasons: NotReadyReason[]): string | undefined {
 }
 
 const choiceKey = (choice: StatusChoice) =>
-  choice.state === 'BREAK' ? `BREAK:${choice.reasonCode}` : choice.state;
+  choice.state === 'BREAK' ? `BREAK:${choice.reasonCode ?? ''}` : choice.state;
+/** `BREAK:` with nothing after it = Not Ready without a reason (#1329) */
 const keyChoice = (key: string): StatusChoice =>
   key.startsWith('BREAK:')
-    ? { state: 'BREAK', reasonCode: key.slice('BREAK:'.length) }
+    ? key.length > 'BREAK:'.length
+      ? { state: 'BREAK', reasonCode: key.slice('BREAK:'.length) }
+      : { state: 'BREAK' }
     : { state: key === 'AVAILABLE' ? 'AVAILABLE' : 'OFFLINE' };
 
 export function StatusSelector({
@@ -342,6 +375,7 @@ export function StatusSelector({
   reasonCode,
   since,
   reasons,
+  reasonOptional = false,
   afterWork,
   changedBy,
   systemReason,
@@ -363,6 +397,8 @@ export function StatusSelector({
   systemReason?: 'MISSED_OFFERS' | 'WORK_CLOSED';
   since: string | null | undefined;
   reasons: NotReadyReason[];
+  /** #1329 the tenant lets an Agent go Not Ready without choosing a reason */
+  reasonOptional?: boolean;
   afterWork: AfterWork;
   pending: boolean;
   onChange: (choice: StatusChoice) => void;
@@ -373,8 +409,18 @@ export function StatusSelector({
   const elapsed = useElapsed(since);
   const system = state === 'RESERVED' || state === 'BUSY' || state === 'ACW';
   // a BREAK set by the system without a reason = router cooldown (did not take an offered call); it ends by itself,
-  // while one with a `systemReason` stays until the Agent chooses a state
-  const cooldown = state === 'BREAK' && !reasonCode && !systemReason && changedBy !== 'SUPERVISOR';
+  // while one with a `systemReason` stays until the Agent chooses a state. The Agent's own Not Ready without a
+  // reason (#1329) is not one
+  const cooldown =
+    state === 'BREAK' &&
+    !reasonCode &&
+    !systemReason &&
+    changedBy !== 'SUPERVISOR' &&
+    changedBy !== 'AGENT';
+  const noReason = {
+    id: 'BREAK:',
+    label: t('agentStatus.notReadyWith', { reason: t('agentStatus.noReason') }),
+  };
   const breakLabel = systemReason
     ? t(`agentStatus.system.${systemReason}.state`)
     : t('agentStatus.state.BREAK');
@@ -394,10 +440,12 @@ export function StatusSelector({
           },
         ]
       : []),
-    // a Supervisor set Not Ready without choosing a reason from the list
-    ...(state === 'BREAK' && !reasonCode
-      ? [{ id: 'BREAK:', label: breakLabel, isDisabled: true }]
-      : []),
+    // #1329 Not Ready without a reason, where allowed; otherwise only the state a Supervisor (or the system) set
+    ...(reasonOptional && !systemReason
+      ? [noReason]
+      : state === 'BREAK' && !reasonCode
+        ? [{ id: 'BREAK:', label: breakLabel, isDisabled: true }]
+        : []),
     { id: 'OFFLINE', label: t('agentStatus.state.OFFLINE') },
   ];
   const afterWorkOptions: SelectOption[] = [
@@ -406,6 +454,7 @@ export function StatusSelector({
       id: `BREAK:${reason.code}`,
       label: t('agentStatus.notReadyWith', { reason: reasonLabel(reasons, reason.code) }),
     })),
+    ...(reasonOptional || (afterWork.state === 'BREAK' && !afterWork.reasonCode) ? [noReason] : []),
   ];
   const dotTone = cooldown ? 'break' : state.toLowerCase();
   const currentLabel = cooldown
@@ -445,14 +494,16 @@ export function StatusSelector({
               label={t('agentStatus.afterWork')}
               options={afterWorkOptions}
               selectedKey={
-                afterWork.state === 'BREAK' ? `BREAK:${afterWork.reasonCode}` : 'AVAILABLE'
+                afterWork.state === 'BREAK' ? `BREAK:${afterWork.reasonCode ?? ''}` : 'AVAILABLE'
               }
               isDisabled={pending}
               onSelectionChange={(key) => {
                 const choice = keyChoice(String(key));
                 onAfterWork(
                   choice.state === 'BREAK'
-                    ? { state: 'BREAK', reasonCode: choice.reasonCode }
+                    ? choice.reasonCode
+                      ? { state: 'BREAK', reasonCode: choice.reasonCode }
+                      : { state: 'BREAK' }
                     : { state: 'AVAILABLE' },
                 );
               }}

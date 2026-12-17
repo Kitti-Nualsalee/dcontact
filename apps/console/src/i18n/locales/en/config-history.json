@@ -213,7 +213,8 @@
     "kind": "Applies to",
     "effect": "Action",
     "reason": "Reason",
-    "expiresAt": "Ends"
+    "expiresAt": "Ends",
+    "notReadyReasonRequired": "Agents must choose a Not Ready reason"
   },
   "moreFailed": "Older changes could not be loaded. Press again to retry.",
   "shownLatest_one": "Showing the latest change",

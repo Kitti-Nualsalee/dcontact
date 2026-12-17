@@ -446,6 +446,7 @@
       "hint": {
         "AVAILABLE": "Take calls. We'll set up your microphone and phone.",
         "BREAK": "Not taking calls. Pick a reason; your phone stays connected.",
+        "BREAK_OPTIONAL": "Not taking calls. A reason is optional; your phone stays connected.",
         "OFFLINE": "No calls and no microphone, for example to finish work or check history."
       },
       "leadV3": "Choose your status before entering the Workspace. You can change it anytime at the bottom left.",
@@ -529,7 +530,8 @@
     "openStart": "Go to start page",
     "endWork": "End work",
     "endingWork": "Ending work…",
-    "endWorkFailed": "Could not end work. You are still the work point. Try again"
+    "endWorkFailed": "Could not end work. You are still the work point. Try again",
+    "noReason": "No reason"
   },
   "case": {
     "open": "Open case",

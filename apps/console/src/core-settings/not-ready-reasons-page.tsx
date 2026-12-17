@@ -243,6 +243,7 @@ export function CoreNotReadyReasonsPage({
                 <li>{t('agentPolicy.help.counts')}</li>
                 <li>{t('agentPolicy.help.resets')}</li>
                 <li>{t('agentPolicy.help.back')}</li>
+                <li>{t('agentPolicy.help.reason')}</li>
               </ul>
             </aside>
           </div>
