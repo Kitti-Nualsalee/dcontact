@@ -31,6 +31,7 @@ export const CONSOLE_NAVIGATION_VIEWS: ReadonlySet<string> = new Set([
   'outbound-preview',
   'governance',
   'journeys',
+  'flows',
   'dphone-embedding',
   'customer-channels',
   'voice-routing',

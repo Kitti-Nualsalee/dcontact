@@ -13,6 +13,8 @@ export interface TopBarProps {
   badge?: string;
   /** current location, e.g. ["Automation", "Journeys"] — the last one is this page */
   breadcrumb: readonly string[];
+  /** #1187 U7.2: Back and Forward, before the current location */
+  history?: ReactNode;
   /** right part: language switch, ready-for-work status (Workspace), profile */
   children?: ReactNode;
 }
@@ -47,11 +49,12 @@ export function Breadcrumb({ items, placement = 'topbar' }: BreadcrumbProps) {
 }
 
 /** top bar height `--dc-bar-top` (44px) */
-export function TopBar({ brand, badge, breadcrumb, children }: TopBarProps) {
+export function TopBar({ brand, badge, breadcrumb, history, children }: TopBarProps) {
   return (
     <header className={styles.bar}>
       <div className={styles.brand}>{brand}</div>
       {badge ? <span className={styles.badge}>{badge}</span> : null}
+      {history}
       <Breadcrumb items={breadcrumb} />
       <div className={styles.spacer} />
       <div className={styles.actions}>{children}</div>

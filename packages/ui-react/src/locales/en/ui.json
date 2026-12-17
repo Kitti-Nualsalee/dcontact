@@ -31,7 +31,10 @@
       "en": "English"
     },
     "collapseMenu": "Collapse menu",
-    "expandMenu": "Expand menu"
+    "expandMenu": "Expand menu",
+    "history": "Page history",
+    "back": "Back",
+    "forward": "Forward"
   },
   "launcher": {
     "title": "D-Contact apps",
@@ -57,5 +60,14 @@
       "compliance": "Compliance",
       "agent": "Agent"
     }
+  },
+  "menuSearch": {
+    "open": "Search menus",
+    "title": "Search menus",
+    "placeholder": "Type a menu name, such as work history",
+    "results": "Matching menus",
+    "noMatch": "No menu matches",
+    "count": "Menus found: {{count}}",
+    "hint": "↑ ↓ to choose · Enter to open · Esc to close"
   }
 }
