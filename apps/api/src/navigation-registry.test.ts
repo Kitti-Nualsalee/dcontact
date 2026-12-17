@@ -567,12 +567,20 @@ test("#1187 U7.1 the management center holds Home and the pages under More, in t
     ['home', ...more.items.map((item) => item.appId)].sort(),
     'a page is either in the Workspace or in the center',
   );
-  // an Agent has nothing to manage: Home only, so the Workspace offers no link to the center
+  // an Agent has nothing to manage: no center, so the Workspace offers no link to it
   assert.deepEqual(
-    managementAreas(visibleApps({ roles: ['agent'], entitlements: ALL_MODULES }, all)).map(
-      (area) => area.id,
-    ),
-    ['home'],
+    managementAreas(visibleApps({ roles: ['agent'], entitlements: ALL_MODULES }, all)),
+    [],
+  );
+  // a module the plan does not include takes its area with it
+  assert.equal(
+    managementAreas(
+      visibleApps(
+        { roles: ['admin'], entitlements: { ...ALL_MODULES, module_journey: false } },
+        all.filter((app) => app.id !== 'flows'),
+      ),
+    ).some((area) => area.id === 'journeys'),
+    false,
   );
   // an area added later needs a place in the center's order, unless it is always in the Workspace
   const live = ['workspace', 'internal-chat', 'phone'];

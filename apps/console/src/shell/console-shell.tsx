@@ -7,7 +7,7 @@
  *   html/body — so the old page with the flag off does not change, not even the font
  * - page content (Journeys/Governance) is wrapped without touching its inner layout — moving pages for real is D1.14
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
   ShellFrame,
@@ -161,28 +161,6 @@ export interface ConsoleShellProps {
   children: ReactNode | ((navigation: ShellNavigationState) => ReactNode);
 }
 
-const MENU_STORAGE = 'dcontact.console.menu';
-
-/** #1187 U7.1: the tier-2 menu folds to icons like the Workspace's, remembered per browser */
-function useMenuFold() {
-  const [collapsed, setCollapsed] = useState(() => {
-    try {
-      return window.localStorage.getItem(MENU_STORAGE) === 'collapsed';
-    } catch {
-      return false;
-    }
-  });
-  const onCollapsedChange = (next: boolean) => {
-    setCollapsed(next);
-    try {
-      window.localStorage.setItem(MENU_STORAGE, next ? 'collapsed' : 'open');
-    } catch {
-      // the choice lasts for this page load only
-    }
-  };
-  return { collapsed, onCollapsedChange };
-}
-
 /** #1187 U7.1: where "Back to the workspace" goes — the Agent's page, or the live page this role has */
 const WORKSPACE_ENTRIES = ['agent-workspace', 'supervisor-workspace', 'phone', 'internal-chat'];
 
@@ -215,10 +193,8 @@ export function ConsoleShell({
         { timeout: 6000 },
       ),
   });
-  const menuFold = useMenuFold();
   /** #1187 U7.1 (`ui.shell.v3`): this tab is the management center */
   const managed = nav.status === 'ready' && nav.version === 'v3' && nav.management.length > 0;
-  const foldable = managed ? menuFold : {};
   const centerTitle = managed ? t('shell.managementCenterTitle') : undefined;
   useEffect(() => {
     if (centerTitle) document.title = centerTitle;
@@ -298,11 +274,12 @@ export function ConsoleShell({
       apps={
         managed
           ? workspaceEntry
-            ? [{ ...workspaceEntry, label: t('shell.backToWorkspace') }]
+            ? [{ ...workspaceEntry, label: t('shell.backToWorkspace'), resume: true }]
             : []
           : liveApps
       }
       label={t('shell.liveSystems')}
+      markExternal={managed}
     />
   );
   // Home can still open when the shell is off; the rail is not shown until the flag is on, per the original rollout
@@ -337,7 +314,6 @@ export function ConsoleShell({
   });
   const homeSubNav = (
     <SubNav
-      {...foldable}
       title={t('navigation.apps.home')}
       currentItemId="home"
       sections={[
@@ -391,7 +367,6 @@ export function ConsoleShell({
       homeSubNav
     ) : accountPage ? (
       <SubNav
-        {...foldable}
         eyebrow={t('shell.account.eyebrow')}
         title={t('shell.account.title')}
         currentItemId={appId}
@@ -424,7 +399,6 @@ export function ConsoleShell({
     ) : area ? (
       // #651: the submenu is computed from the areas the server sends — adding a new page does not require editing this file
       <SubNav
-        {...foldable}
         title={area.label}
         currentItemId={hasPages && pageId ? subNavItemId(appId, pageId) : appId}
         sections={areaSections(
@@ -531,9 +505,7 @@ export function ConsoleShell({
         onLanguageChange={onLanguageChange}
         subNav={
           hideSubNav ? undefined : appId === 'home' ? (
-            <div className="home-sidebar" data-managed={managed || undefined}>
-              {subNav}
-            </div>
+            <div className="home-sidebar">{subNav}</div>
           ) : (
             subNav
           )

@@ -11,6 +11,7 @@ import {
   LIVE_WINDOW_ACK,
   LIVE_WINDOW_FOCUSED_EVENT,
   LIVE_WINDOW_MESSAGE,
+  LIVE_WINDOW_RESUME,
   liveWindowLinkOf,
   originOf,
 } from './cross-app.js';
@@ -177,6 +178,7 @@ test('#1158 only a plain click on a link into a Workspace window is taken over',
   const original = globalThis.window;
   const opened: string[] = [];
   const dispatched: string[] = [];
+  const posted: unknown[] = [];
   let existing = false;
   Object.assign(globalThis, {
     window: {
@@ -185,7 +187,7 @@ test('#1158 only a plain click on a link into a Workspace window is taken over',
         return existing
           ? {
               focus: () => undefined,
-              postMessage: () => undefined,
+              postMessage: (data: unknown) => posted.push(data),
               get location(): never {
                 throw new Error('cross-origin');
               },
@@ -196,6 +198,7 @@ test('#1158 only a plain click on a link into a Workspace window is taken over',
     },
   });
   const workspace = crossAppWindowName('workspace', 'w.example', 'demo');
+  let resume = false;
   const click = (target: string, extra: Partial<MouseEvent> = {}) => {
     let prevented = false;
     handleLiveWindowClick({
@@ -206,7 +209,11 @@ test('#1158 only a plain click on a link into a Workspace window is taken over',
       shiftKey: false,
       altKey: false,
       target: {
-        closest: () => ({ href: 'https://w.example/?tenant=demo', getAttribute: () => target }),
+        closest: () => ({
+          href: 'https://w.example/?tenant=demo',
+          getAttribute: () => target,
+          hasAttribute: (name: string) => resume && name === LIVE_WINDOW_RESUME,
+        }),
       },
       preventDefault: () => (prevented = true),
       ...extra,
@@ -220,6 +227,10 @@ test('#1158 only a plain click on a link into a Workspace window is taken over',
     assert.deepEqual(opened, [workspace]);
     existing = true;
     assert.equal(click(workspace), true);
+    resume = true;
+    assert.equal(click(workspace), true);
+    const message = { type: LIVE_WINDOW_MESSAGE, href: 'https://w.example/?tenant=demo' };
+    assert.deepEqual(posted, [message, { ...message, resume: true }]);
     // the user is told only after Workspace answers, and only from the origin the link went to, once
     const ack = (origin: string, type = LIVE_WINDOW_ACK) =>
       handleLiveWindowAck({ origin, data: { type, handled: true } });

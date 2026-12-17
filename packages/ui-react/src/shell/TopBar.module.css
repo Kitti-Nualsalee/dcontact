@@ -150,6 +150,10 @@
   white-space: nowrap;
 }
 
+.systemIcon {
+  display: inline-flex;
+}
+
 .systemLink[data-hovered] {
   background: var(--dc-surface-hover);
 }

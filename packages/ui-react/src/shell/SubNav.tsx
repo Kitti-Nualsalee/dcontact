@@ -16,6 +16,8 @@ export interface SubNavItem {
   /** #1158 U2: `attention` for counts that ask for action now */
   countTone?: 'neutral' | 'attention';
   /** lives in the other host app → opens a new tab (ADR-026 item 3) */
+  /** #1187 U7.1: shows the "opens another window" mark after the label */
+  markExternal?: boolean;
   external?: boolean;
   /** #1158 the host app of an external item, for its named window */
   hostApp?: HostApp;
@@ -119,6 +121,9 @@ export function SubNav({
                 >
                   <ShellIcon name={item.icon ?? 'fallback'} />
                   <span className={styles.itemLabel}>{item.label}</span>
+                  {item.markExternal && !(foldable && collapsed) ? (
+                    <ShellIcon name="external" size={14} />
+                  ) : null}
                   {item.external ? (
                     <span className={styles.srOnly}>{t('shell.opensInNewTab')}</span>
                   ) : null}

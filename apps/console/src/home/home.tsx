@@ -66,7 +66,7 @@ export function ConsoleHome({ navigation }: { navigation: ShellNavigationState }
             .map((group) => (
               <section className="home__group" key={group.id} aria-labelledby={`home-${group.id}`}>
                 <h3 id={`home-${group.id}`}>{group.label}</h3>
-                <ul className="home__list">
+                <ul className="home__list" data-compact={management ? true : undefined}>
                   {group.apps.map((app) => (
                     <li key={app.id}>
                       <a
@@ -74,7 +74,7 @@ export function ConsoleHome({ navigation }: { navigation: ShellNavigationState }
                         href={app.href}
                         {...(app.external ? externalLinkProps(app) : {})}
                       >
-                        <span className="home__icon" data-app={app.id}>
+                        <span className="home__icon" data-app={management ? undefined : app.id}>
                           <ShellIcon
                             name={
                               management
@@ -83,7 +83,7 @@ export function ConsoleHome({ navigation }: { navigation: ShellNavigationState }
                                   ? 'area-integrations'
                                   : app.id
                             }
-                            size={28}
+                            size={management ? 22 : 28}
                           />
                         </span>
                         <span className="home__copy">

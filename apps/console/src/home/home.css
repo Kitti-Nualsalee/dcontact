@@ -59,6 +59,15 @@
   color: var(--dc-text-primary);
   text-decoration: none;
 }
+/* #1187 U7.1: the management center lists every page, so rows are compact */
+.home__list[data-compact] .home__entry {
+  min-block-size: 64px;
+  padding-block: var(--dc-space-4);
+}
+.home__list[data-compact] .home__icon {
+  inline-size: 40px;
+  block-size: 40px;
+}
 .home__entry:hover {
   background: var(--dc-surface-hover);
 }
@@ -162,7 +171,7 @@
   }
 }
 
-.home-sidebar:not([data-managed]) nav > div:first-child {
+.home-sidebar nav > div:first-child {
   display: none;
 }
 .home-sidebar nav > div:last-child {

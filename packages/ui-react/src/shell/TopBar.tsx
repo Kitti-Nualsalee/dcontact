@@ -1,4 +1,4 @@
-import { externalLinkProps } from './cross-app.js';
+import { LIVE_WINDOW_RESUME, externalLinkProps } from './cross-app.js';
 import type { ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { useUiText } from '../i18n.js';
@@ -60,7 +60,16 @@ export function TopBar({ brand, badge, breadcrumb, children }: TopBarProps) {
 }
 
 /** entry points to other systems on the top bar, using links/permissions the host app builds from the Navigation API */
-export function TopBarLinks({ apps, label }: { apps: readonly ShellApp[]; label: string }) {
+export function TopBarLinks({
+  apps,
+  label,
+  markExternal = false,
+}: {
+  apps: readonly ShellApp[];
+  label: string;
+  /** #1187 U7.1: shows that a link opens another window, and its name on hover when only the icon fits */
+  markExternal?: boolean;
+}) {
   const t = useUiText();
   if (!apps.length) return null;
   return (
@@ -72,9 +81,13 @@ export function TopBarLinks({ apps, label }: { apps: readonly ShellApp[]; label:
           aria-label={`${app.label}${app.external ? ` ${t('shell.opensInNewTab')}` : ''}`}
           className={styles.systemLink}
           {...(app.external ? externalLinkProps(app) : {})}
+          {...(app.resume ? { [LIVE_WINDOW_RESUME]: '' } : {})}
         >
-          <ShellIcon name={app.id} />
+          <span className={styles.systemIcon} title={markExternal ? app.label : undefined}>
+            <ShellIcon name={app.id} />
+          </span>
           <span className={styles.systemLabel}>{app.label}</span>
+          {markExternal && app.external ? <ShellIcon name="external" size={14} /> : null}
         </Link>
       ))}
     </nav>

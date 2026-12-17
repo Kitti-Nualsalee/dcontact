@@ -884,10 +884,13 @@ export function workspaceRail(visible: readonly NavigationAppDefinition[]): Work
 
 /**
  * #1187 U7.1: the management center's menu — the pages under "More" plus Home, in their areas.
- * Pages of the shift are left out: they open in the Workspace, so each page has one place in the menus
+ * Pages of the shift are left out: they open in the Workspace, so each page has one place in the menus.
+ * Empty for a user with nothing to manage (an Agent): Home alone is not a management center
  */
 export function managementAreas(visible: readonly NavigationAppDefinition[]): NavigationAreaView[] {
   const more = workspaceRail(visible).find((button) => button.id === 'more')?.items ?? [];
+  if (!more.some((item) => visible.find((app) => app.id === item.appId)?.hostApp === 'console'))
+    return [];
   const ids = new Set(['home', ...more.map((item) => item.appId)]);
   return visibleAreas(visible.filter((app) => ids.has(app.id) && app.hostApp === 'console')).sort(
     (a, b) => MANAGEMENT_AREAS.indexOf(a.id) - MANAGEMENT_AREAS.indexOf(b.id),

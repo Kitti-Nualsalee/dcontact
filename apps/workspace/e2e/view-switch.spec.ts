@@ -131,5 +131,10 @@ test('#1158 Console links switch view or open chat in place and are answered; ot
   await expect(page).toHaveURL(/\?authHarness=1&tenant=demo#chat$/);
   await expect(page.getByRole('heading', { name: 'Supervisor Workspace' })).toBeHidden();
   await expect.poll(async () => (await answers()).length).toBe(3);
+
+  // #1187 U7.1: "Back to workspace" leaves the page and panel as they are
+  await send({ ...link('/?authHarness=1&tenant=demo&view=supervisor'), resume: true });
+  await expect.poll(async () => (await answers()).length).toBe(4);
+  await expect(page).toHaveURL(/\?authHarness=1&tenant=demo#chat$/);
   expect(await page.evaluate(() => (window as { sameDocument?: boolean }).sameDocument)).toBe(true);
 });

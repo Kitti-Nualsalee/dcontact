@@ -30,6 +30,7 @@ export {
   LIVE_WINDOW_ACK,
   LIVE_WINDOW_FOCUSED_EVENT,
   LIVE_WINDOW_MESSAGE,
+  isLiveWindowResume,
   liveWindowLinkOf,
   originOf,
   type LiveWindowResult,

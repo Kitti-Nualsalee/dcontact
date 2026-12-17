@@ -500,11 +500,11 @@ test.describe('#1187 U7.1 the management center (ui.shell.v3)', () => {
       name: new RegExp(`^${escapeRegExp(th('common:shell.backToWorkspace'))}`),
     });
     await expect(back).toHaveAttribute('target', /^dcontact-workspace\|/);
+    // an open Workspace keeps the page it shows
+    await expect(back).toHaveAttribute('data-live-window-resume', '');
   });
 
-  test('a page shows its area in the menu and in the breadcrumb; the menu folds and stays folded', async ({
-    page,
-  }) => {
+  test('a page shows its area in the menu and in the breadcrumb', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await mockNavigation(page, { status: 200, body: center() });
     await page.goto('/?view=customer-tags&tenant=demo');
@@ -516,10 +516,28 @@ test.describe('#1187 U7.1 the management center (ui.shell.v3)', () => {
     await expect(
       page.getByRole('navigation', { name: th('ui:shell.breadcrumb') }).getByRole('listitem'),
     ).toHaveText([area, th('common:navigation.apps.customerTags')]);
-    const menu = page.getByRole('navigation', { name: area, exact: true });
-    await menu.getByRole('button', { name: th('ui:shell.collapseMenu') }).click();
-    await page.reload();
-    await expect(menu.getByRole('button', { name: th('ui:shell.expandMenu') })).toBeVisible();
+  });
+
+  test('v3 without v2 is enough for the management center', async ({ page }) => {
+    await mockNavigation(page, { status: 200, body: homeNavigation(['admin'], false, null, true) });
+    await page.goto('/?view=journeys&tenant=demo');
+    await expect(page).toHaveTitle(th('common:shell.managementCenterTitle'));
+  });
+
+  test('an Agent has no management center: Home still lists the pages they can open', async ({
+    page,
+  }) => {
+    await mockNavigation(page, { status: 200, body: center(['agent']) });
+    await page.goto('/?view=home&tenant=demo');
+    await expect(
+      page
+        .getByRole('main')
+        .getByRole('link', { name: new RegExp(escapeRegExp(th('home:names.agent-workspace'))) }),
+    ).toBeVisible();
+    await expect(page.getByText(th('home:empty'))).toHaveCount(0);
+    await expect(
+      page.getByRole('banner').getByText(th('common:shell.managementCenter'), { exact: true }),
+    ).toHaveCount(0);
   });
 
   test('a page of the shift opened by a link keeps its own menu though the rail does not list it', async ({
@@ -549,7 +567,6 @@ test.describe('#1187 U7.1 the management center (ui.shell.v3)', () => {
       await expect(
         page.getByText(th(`common:navigation.apps.${app}`), { exact: true }),
       ).toHaveCount(0);
-    await expect(page.getByRole('button', { name: th('ui:shell.collapseMenu') })).toBeVisible();
   });
 
   test('passes axe', async ({ page }) => {

@@ -70,14 +70,22 @@ export const LIVE_WINDOW_FOCUSED_EVENT = 'dcontact:live-window-focused';
 /** origins this window posted a link to and still waits an answer from */
 const awaitingAck = new Set<string>();
 
+/** #1187 U7.1: on an anchor, a link "back" to the live window rather than to one of its pages */
+export const LIVE_WINDOW_RESUME = 'data-live-window-resume';
+
 export type LiveWindowResult = 'opened' | 'existing' | 'blocked';
 
 /**
  * open the Workspace window at `href` when there is none. An existing one is never navigated: it gets the link's
  * URL as a message (for its own origin only) and decides itself whether it can switch view in place.
+ * `resume` asks an existing window to stay on the page it shows; the href is only for a window that is not open yet.
  * 'blocked' means the browser blocked the window, so the anchor's own navigation can run.
  */
-export function focusOrOpenLiveWindow(href: string, name: string): LiveWindowResult {
+export function focusOrOpenLiveWindow(
+  href: string,
+  name: string,
+  resume = false,
+): LiveWindowResult {
   const opened = window.open('', name);
   if (!opened) return 'blocked';
   let blank: boolean;
@@ -91,7 +99,7 @@ export function focusOrOpenLiveWindow(href: string, name: string): LiveWindowRes
   else {
     const origin = new URL(href).origin;
     awaitingAck.add(origin);
-    opened.postMessage({ type: LIVE_WINDOW_MESSAGE, href }, origin);
+    opened.postMessage({ type: LIVE_WINDOW_MESSAGE, href, ...(resume ? { resume } : {}) }, origin);
   }
   opened.focus();
   return blank ? 'opened' : 'existing';
@@ -112,7 +120,8 @@ export function handleLiveWindowClick(event: MouseEvent): void {
   const anchor = target && typeof target.closest === 'function' ? target.closest('a[href]') : null;
   const name = anchor?.getAttribute('target') ?? '';
   if (!anchor || !name.startsWith(`${WINDOW_PREFIX}${LIVE_APP}${SEPARATOR}`)) return;
-  if (focusOrOpenLiveWindow((anchor as HTMLAnchorElement).href, name) !== 'blocked')
+  const resume = anchor.hasAttribute(LIVE_WINDOW_RESUME);
+  if (focusOrOpenLiveWindow((anchor as HTMLAnchorElement).href, name, resume) !== 'blocked')
     event.preventDefault();
 }
 
@@ -152,6 +161,11 @@ export function liveWindowLinkOf(
     return undefined;
   }
   return url.origin === ownOrigin ? url : undefined;
+}
+
+/** whether an accepted link message only brings the window forward, leaving its page as it is */
+export function isLiveWindowResume(event: Pick<MessageEvent, 'data'>): boolean {
+  return (event.data as { resume?: unknown } | null)?.resume === true;
 }
 
 /**

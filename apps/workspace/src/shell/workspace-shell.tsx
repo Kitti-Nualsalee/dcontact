@@ -480,7 +480,7 @@ export function WorkspaceShell({
   // #1187 U7.1: "More" lists the areas of the management center, by the names its own menu uses; a page of this app
   // that has no other button stays in the list
   const managementHome = v3 ? nav.management[0] : undefined;
-  const hasManagement = v3 && nav.management.some((area) => area.id !== 'home');
+  const hasManagement = v3 && nav.management.length > 0;
   const moreSections = (sections: readonly ShellAreaSection[]): readonly ShellAreaSection[] => [
     ...sections
       .map((section) => ({ ...section, items: section.items.filter((item) => !item.external) }))
@@ -589,6 +589,7 @@ export function WorkspaceShell({
         id: section.id,
         ...(section.id === 'management' ? { label: section.label } : {}),
         items: section.items.map((item) => ({
+          ...(section.id === 'management' ? { markExternal: item.external } : {}),
           id: item.pageId ? `${item.id}:${item.pageId}` : item.id,
           label: item.label,
           href: item.href,
@@ -686,6 +687,7 @@ export function WorkspaceShell({
           hasManagement && managementHome ? (
             <TopBarLinks
               label={t('shell.otherApp')}
+              markExternal
               apps={[
                 {
                   id: 'management-center',

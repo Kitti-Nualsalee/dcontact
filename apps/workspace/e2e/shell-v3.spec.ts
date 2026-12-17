@@ -194,7 +194,7 @@ test('#1158 U2 v3: the tier-2 menu follows the rail, folds and remembers it; Mor
   );
 });
 
-test('#1187 U7.1 v3: the top bar and More lead to the management center by its own area names; an Agent has neither', async ({
+test('#1187 U7.1 v3: the top bar and More lead to the management center by its own area names; without a page to manage there is no link', async ({
   page,
 }) => {
   let manager = true;
@@ -211,8 +211,9 @@ test('#1187 U7.1 v3: the top bar and More lead to the management center by its o
       });
     };
     consoleApp('home', 'navigation.apps.home');
-    const managementAreas = [area('home', 'home')];
+    const managementAreas: ReturnType<typeof area>[] = [];
     if (manager) {
+      managementAreas.push(area('home', 'home'));
       consoleApp('tenant-people', 'navigation.apps.tenantPeople');
       managementAreas.push(area('people', 'tenant-people'));
       body.workspaceRail.push({
