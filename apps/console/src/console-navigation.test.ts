@@ -7,6 +7,7 @@ test('Console routing accepts only pages of the same tenant, not a callback or a
   for (const [href, expected] of [
     ['/?tenant=acme&view=home', true],
     ['/?tenant=acme&view=core-settings&page=organization', true],
+    ['/?tenant=acme&view=flows&flow=1', true],
     ['/?tenant=other&view=home', false],
     ['/?view=home', false],
     ['http://localhost:5173/?tenant=acme&view=home', false],

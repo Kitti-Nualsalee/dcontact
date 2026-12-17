@@ -28,6 +28,7 @@ import {
   SubNav,
   ToastRegion,
   TopBarLinks,
+  menuSearchItems,
   toastQueue,
   useShellNavigation,
   type HostApp,
@@ -561,6 +562,20 @@ export function WorkspaceShell({
         }
       : area,
   );
+  // #1187 U7.2: every page of this app's menus, then the management center's, as the menus name them
+  const menuSearch = v3
+    ? [
+        ...menuSearchItems(
+          (withWorkPages ?? []).map((area) =>
+            area.id === 'more' && hasManagement
+              ? { ...area, sections: area.sections.filter(({ id }) => id !== 'management') }
+              : area,
+          ),
+          { onSelect: (item) => () => void onNavigate(item.href) },
+        ),
+        ...menuSearchItems(nav.management, { prefix: t('shell.managementCenter') }),
+      ]
+    : undefined;
   // #1164: a Phone-only employee is always on Phone, whatever the route says
   const currentRail = moreOpen ? 'more' : appId === 'phone' ? 'phone' : railOf(route);
   const menuArea = v3
@@ -683,6 +698,7 @@ export function WorkspaceShell({
         areas={railAreas}
         currentAreaId={v3 ? currentRail : undefined}
         subNav={subNav}
+        menuSearch={menuSearch}
         topBarActions={
           hasManagement && managementHome ? (
             <TopBarLinks

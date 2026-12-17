@@ -589,4 +589,69 @@ test.describe('#1187 U7.1 the management center (ui.shell.v3)', () => {
       page.getByRole('banner').getByText(th('common:shell.managementCenter'), { exact: true }),
     ).toHaveCount(0);
   });
+
+  test('U7.2 the keyboard opens any menu; Back and Forward walk the pages opened in this document', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockNavigation(page, { status: 200, body: center() });
+    await page.goto('/?view=voice-routing&section=queues&tenant=demo');
+    const back = page.getByRole('button', { name: th('ui:shell.back'), exact: true });
+    const forward = page.getByRole('button', { name: th('ui:shell.forward'), exact: true });
+    await expect(back).toHaveAttribute('aria-disabled', 'true');
+    await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+
+    await page.keyboard.press('ControlOrMeta+k');
+    const search = page.getByRole('combobox', { name: th('ui:menuSearch.title') });
+    await expect(search).toBeFocused();
+    await search.fill('zzzz');
+    await expect(page.getByText(th('ui:menuSearch.noMatch'))).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveCount(0);
+
+    // a sub-page of the open app switches in place
+    await page.keyboard.press('ControlOrMeta+k');
+    await search.fill(
+      `${th('common:navigation.pages.voiceRouting.skills')} ${th('common:navigation.areas.routing')}`,
+    );
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/section=skills/);
+    await expect(search).toHaveCount(0);
+    await back.click();
+    await expect(page).toHaveURL(/section=queues/);
+    await expect(back).toHaveAttribute('aria-disabled', 'true');
+    await forward.click();
+    await expect(page).toHaveURL(/section=skills/);
+    await expect(forward).toHaveAttribute('aria-disabled', 'true');
+    expect(await page.evaluate(() => (window as { sameDocument?: boolean }).sameDocument)).toBe(
+      true,
+    );
+
+    // another page: this harness has no Console router, so it loads — Back would leave the document, so it is off
+    await page.keyboard.press('ControlOrMeta+k');
+    await search.fill(th('common:navigation.apps.customerTags'));
+    await expect(page.getByRole('option')).toHaveCount(1);
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/view=customer-tags/);
+    await expect(back).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  test('U7.2 the open search passes axe, and lists the Workspace pages in their window', async ({
+    page,
+  }) => {
+    await mockNavigation(page, { status: 200, body: center() });
+    await page.goto('/?view=journeys&tenant=demo');
+    await page.getByRole('button', { name: th('ui:menuSearch.open') }).click();
+    await page.getByRole('combobox').fill(th('common:navigation.apps.supervisorWorkspace'));
+    await expect(page.getByRole('option').first()).toHaveAttribute(
+      'target',
+      /^dcontact-workspace\|/,
+    );
+    // a shift page opens in the Workspace, so the center does not offer its own copy
+    await page.getByRole('combobox').fill(th('common:navigation.apps.agentHistory'));
+    await expect(page.getByRole('option')).toHaveCount(0);
+    await page.getByRole('combobox').fill('');
+    const result = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(result.violations).toEqual([]);
+  });
 });

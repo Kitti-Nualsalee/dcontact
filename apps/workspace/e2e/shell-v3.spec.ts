@@ -247,6 +247,51 @@ test('#1187 U7.1 v3: the top bar and More lead to the management center by its o
   await expect(center).toHaveCount(0);
 });
 
+test('#1187 U7.2 v3: the keyboard opens any page of the menus; Back and Forward never leave the document', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(rail(page)).toBeVisible();
+  await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+  const back = page.getByRole('button', { name: th('ui:shell.back'), exact: true });
+  await expect(back).toHaveAttribute('aria-disabled', 'true');
+
+  await page.keyboard.press('ControlOrMeta+k');
+  const search = page.getByRole('combobox', { name: th('ui:menuSearch.title') });
+  await expect(search).toBeFocused();
+  // arrows move through the list and wrap
+  const selected = page.locator('[role="option"][aria-selected="true"]');
+  const first = await selected.getAttribute('id');
+  await page.keyboard.press('ArrowUp');
+  expect(await selected.getAttribute('id')).not.toBe(first);
+  await page.keyboard.press('ArrowDown');
+  expect(await selected.getAttribute('id')).toBe(first);
+  await search.fill(th('common:navigation.apps.supervisorWorkspace'));
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/view=supervisor#\/team\/live$/);
+  // the keyboard continues on the new page, not at the top of the document
+  await expect(page.locator('#dc-main')).toBeFocused();
+
+  await page.keyboard.press('ControlOrMeta+k');
+  await search.fill(th('common:navigation.apps.internalChat'));
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#\/chat$/);
+
+  await back.click();
+  await expect(page).toHaveURL(/#\/team\/live$/);
+  await back.click();
+  await expect(page).toHaveURL(/\?authHarness=1&tenant=demo$/);
+  // the first page of this document: one more step back would drop a call
+  await expect(back).toHaveAttribute('aria-disabled', 'true');
+  await back.click({ force: true });
+  await page.getByRole('button', { name: th('ui:shell.forward'), exact: true }).click();
+  await expect(page).toHaveURL(/#\/team\/live$/);
+  expect(await page.evaluate(() => (window as { sameDocument?: boolean }).sameDocument)).toBe(true);
+});
+
 test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits at the bottom of the menu, and the menu folds at 1280 during a call', async ({
   page,
 }) => {

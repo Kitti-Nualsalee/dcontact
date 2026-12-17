@@ -10,6 +10,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { useLocale, useTranslation } from '@d-contact/i18n/react';
 import {
+  menuSearchItems,
   ShellFrame,
   Breadcrumb,
   LanguageSwitch,
@@ -411,6 +412,30 @@ export function ConsoleShell({
       legacySubNav(nav.apps.find((app) => app.id === appId))
     );
 
+  // #1187 U7.2: the center's pages, then the ones only the Workspace has (shift pages this app still hosts by link are
+  // left out, as in the menu: their place is the Workspace); a sub-page of the open app switches in place like its menu item
+  const menuSearch = managed
+    ? [
+        ...menuSearchItems(nav.management, {
+          onSelect: (item) =>
+            hasPages && onPageSelect && item.id === appId && item.pageId
+              ? () => onPageSelect(item.pageId!)
+              : undefined,
+        }),
+        ...menuSearchItems(
+          nav.rail.filter((railArea) => railArea.id !== 'more'),
+          { prefix: t('shell.workspace.title') },
+        ).filter((item) => item.external),
+      ].map((item) => {
+        if (item.external || item.onSelect) return item;
+        return {
+          ...item,
+          onSelect: () => {
+            if (!onNavigate?.(item.href)) window.location.assign(item.href);
+          },
+        };
+      })
+    : undefined;
   const frame = (
     <>
       <ShellFrame
@@ -426,6 +451,7 @@ export function ConsoleShell({
         brandBadge={managed ? t('shell.managementCenter') : undefined}
         railExcludedAppIds={managed ? [] : liveApps.map((app) => app.id)}
         brand={brand}
+        menuSearch={menuSearch}
         topBarActions={liveLinks}
         breadcrumbPlacement="content"
         breadcrumb={

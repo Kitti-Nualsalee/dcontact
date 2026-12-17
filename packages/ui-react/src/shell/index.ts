@@ -35,6 +35,9 @@ export {
   originOf,
   type LiveWindowResult,
 } from './cross-app.js';
+export { HistoryButtons } from './HistoryButtons.js';
+export { MenuSearch, type MenuSearchProps } from './MenuSearch.js';
+export { menuSearchItems, type MenuSearchItem } from './menu-search.js';
 export { areaOf } from './areas.js';
 export { ShellIcon } from './icons.js';
 export { UserMenu, type SignOutConfirm, type UserMenuProps } from './UserMenu.js';

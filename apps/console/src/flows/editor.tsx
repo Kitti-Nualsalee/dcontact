@@ -16,6 +16,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type MutableRefObject,
 } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import {
@@ -112,6 +113,12 @@ function pickVersion(versions: FlowVersionSummary[], wanted?: string) {
   );
 }
 
+/**
+ * #1187 U7.2: set while the editor holds unsaved changes. The page asks it before it closes the editor from outside
+ * (Back, the menu search); `run` happens only when the user agrees.
+ */
+export type LeaveGuard = MutableRefObject<((run: () => void) => void) | null>;
+
 export function FlowEditor({
   api,
   flowId,
@@ -120,6 +127,7 @@ export function FlowEditor({
   onOpenHours,
   onOpenPrompts,
   onOpenFlow,
+  leaveGuard,
 }: {
   api: FlowApi;
   flowId: string;
@@ -128,6 +136,7 @@ export function FlowEditor({
   onOpenHours: () => void;
   onOpenPrompts: () => void;
   onOpenFlow: (flowId: string) => void;
+  leaveGuard: LeaveGuard;
 }) {
   const { t } = useTranslation('flows');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
@@ -214,6 +223,7 @@ export function FlowEditor({
         onOpenHours={onOpenHours}
         onOpenPrompts={onOpenPrompts}
         onOpenFlow={onOpenFlow}
+        leaveGuard={leaveGuard}
       />
     </PromptLibraryProvider>
   );
@@ -234,6 +244,7 @@ function EditorBody({
   onOpenHours,
   onOpenPrompts,
   onOpenFlow,
+  leaveGuard,
 }: {
   api: FlowApi;
   loaded: Loaded;
@@ -247,6 +258,7 @@ function EditorBody({
   onOpenHours: () => void;
   onOpenPrompts: () => void;
   onOpenFlow: (flowId: string) => void;
+  leaveGuard: LeaveGuard;
 }) {
   const { t, i18n } = useTranslation('flows');
   const library = usePromptLibrary();
@@ -389,6 +401,13 @@ function EditorBody({
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
+  useEffect(() => {
+    if (!dirty) return;
+    leaveGuard.current = (run) => setPendingLeave({ run });
+    return () => {
+      leaveGuard.current = null;
+    };
+  }, [dirty, leaveGuard]);
 
   // problems: the local compile, plus the reference checks the server made at the last save
   const placed = useMemo(() => {

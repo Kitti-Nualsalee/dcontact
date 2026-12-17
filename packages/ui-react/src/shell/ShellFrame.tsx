@@ -2,6 +2,9 @@ import type { ReactNode } from 'react';
 import { AppLauncher } from './AppLauncher.js';
 import { AppShell } from './AppShell.js';
 import { areaOf } from './areas.js';
+import { HistoryButtons } from './HistoryButtons.js';
+import { MenuSearch } from './MenuSearch.js';
+import type { MenuSearchItem } from './menu-search.js';
 import { Rail } from './Rail.js';
 import { Breadcrumb, LanguageSwitch, TopBar } from './TopBar.js';
 import type { ShellApp, ShellArea, ShellCreateAction, ShellGroup } from './types.js';
@@ -40,6 +43,8 @@ export interface ShellFrameProps {
   user?: UserMenuProps;
   /** #1158 U2: on top of the content when a call is live on another page (`<LiveCallStrip>`) */
   liveStrip?: ReactNode;
+  /** #1187 U7.2: the entries of the ⌘K menu search; passing them also shows Back and Forward */
+  menuSearch?: readonly MenuSearchItem[];
   children: ReactNode;
 }
 
@@ -99,8 +104,10 @@ export function ShellFrame(props: ShellFrameProps) {
         <TopBar
           brand={props.brand}
           badge={props.brandBadge}
+          history={props.menuSearch ? <HistoryButtons /> : undefined}
           breadcrumb={props.breadcrumbPlacement === 'content' ? [] : props.breadcrumb}
         >
+          {props.menuSearch ? <MenuSearch items={props.menuSearch} /> : null}
           {props.topBarActions}
           <LanguageSwitch value={props.language} onChange={props.onLanguageChange} />
           {props.user ? <UserMenu {...props.user} /> : null}

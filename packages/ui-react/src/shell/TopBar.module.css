@@ -32,6 +32,46 @@
   white-space: nowrap;
 }
 
+.history {
+  display: flex;
+  flex: none;
+}
+
+.historyButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--dc-control-sm);
+  height: var(--dc-control-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--dc-radius-md);
+  background: transparent;
+  color: var(--dc-text-secondary);
+  cursor: pointer;
+}
+
+.historyButton:hover {
+  background: var(--dc-surface-hover);
+}
+
+.historyButton:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+}
+
+.historyButton[aria-disabled='true'] {
+  background: transparent;
+  color: var(--dc-text-disabled);
+  cursor: default;
+}
+
+@media (forced-colors: active) {
+  .historyButton[aria-disabled='true'] {
+    color: GrayText;
+  }
+}
+
 .bar > nav {
   min-width: 0;
   overflow: hidden;
