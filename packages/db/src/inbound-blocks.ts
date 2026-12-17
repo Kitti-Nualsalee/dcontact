@@ -32,12 +32,24 @@ export async function inboundBlock(
   const starts = Array.from({ length: number.length - 2 }, (_, index) =>
     number.slice(0, index + 3),
   );
-  const [rule] = await transaction.$queryRaw<{ id: string; effect: string }[]>`
-    SELECT id, effect FROM inbound_block_rules
-    WHERE tenant_id = ${tenantId}::uuid AND (expires_at IS NULL OR expires_at > clock_timestamp())
-      AND ((kind = 'NUMBER' AND value = ${number}) OR (kind = 'PREFIX' AND value = ANY(${starts})))
-    ORDER BY kind = 'NUMBER' DESC, char_length(value) DESC LIMIT 1`;
-  return rule?.effect === 'BLOCK' ? { ruleId: rule.id } : undefined;
+  // a list that cannot be read (a node newer than its database) must not cost the call: the caller is let through
+  await transaction.$executeRaw`SAVEPOINT inbound_block`;
+  try {
+    const [rule] = await transaction.$queryRaw<{ id: string; effect: string }[]>`
+      SELECT id, effect FROM inbound_block_rules
+      WHERE tenant_id = ${tenantId}::uuid AND (expires_at IS NULL OR expires_at > clock_timestamp())
+        AND ((kind = 'NUMBER' AND value = ${number}) OR (kind = 'PREFIX' AND value = ANY(${starts})))
+      ORDER BY kind = 'NUMBER' DESC, char_length(value) DESC LIMIT 1`;
+    await transaction.$executeRaw`RELEASE SAVEPOINT inbound_block`;
+    return rule?.effect === 'BLOCK' ? { ruleId: rule.id } : undefined;
+  } catch (error) {
+    await transaction.$executeRaw`ROLLBACK TO SAVEPOINT inbound_block`;
+    console.error(
+      '[inbound-blocks] the block list could not be read; the call is let through',
+      error,
+    );
+    return undefined;
+  }
 }
 
 /** the same, and counts the refused call on the rule */

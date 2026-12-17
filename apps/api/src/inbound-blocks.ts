@@ -44,7 +44,8 @@ export interface InboundBlockInput {
 
 /** the start of a number as people write it, in E.164: `090` and `+6690` are the same */
 function prefixE164(digits: string): string | undefined {
-  if (/^0[1-9][0-9]{0,8}$/.test(digits)) return `+66${digits.slice(1)}`;
+  if (/^0[0-9]{0,9}$/.test(digits)) return `+66${digits.slice(1)}`;
+  if (/^66[0-9]{0,10}$/.test(digits)) return `+${digits}`;
   return /^\+[1-9][0-9]{0,14}$/.test(digits) ? digits : undefined;
 }
 
@@ -64,10 +65,11 @@ export function parseInboundBlockInput(body: unknown, now = new Date()): Inbound
   const typed = typeof input.value === 'string' ? input.value.replace(/[\s().-]/g, '') : '';
   const value = kind === 'NUMBER' ? callerE164(typed) : prefixE164(typed);
   if (!value) throw new InboundBlocksError('VALIDATION_FAILED', 'value');
-  if (kind === 'PREFIX' && '+66'.startsWith(value))
+  // in Thailand a prefix needs two digits after the 0 (`090`): `08` alone is every mobile. Elsewhere a whole
+  // country may be blocked, but `+1` covers many countries, so at least two digits
+  const broad = value.startsWith('+66') ? value.length < 5 : value.length < 3;
+  if (kind === 'PREFIX' && (broad || /^\+0/.test(value)))
     throw new InboundBlocksError('TOO_BROAD', 'value');
-  // `+1` covers many countries; the rule needs at least two digits
-  if (value.length < 3) throw new InboundBlocksError('TOO_BROAD', 'value');
   const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
   if (!reason || [...reason].length > REASON_MAX)
     throw new InboundBlocksError('VALIDATION_FAILED', 'reason');
@@ -185,8 +187,11 @@ export function addInboundBlock(
     if (same && same.expiresAt && same.expiresAt <= new Date())
       await remove(tx, actor, same, correlationId);
     else if (same) throw new InboundBlocksError('DUPLICATE', 'value');
-    if ((await tx.inboundBlockRule.count({ where: { tenantId } })) >= INBOUND_BLOCK_LIMIT)
-      throw new InboundBlocksError('LIMIT_REACHED');
+    // an ended rule decides nothing and does not take a place
+    const live = await tx.inboundBlockRule.count({
+      where: { tenantId, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+    });
+    if (live >= INBOUND_BLOCK_LIMIT) throw new InboundBlocksError('LIMIT_REACHED');
     const rule = await tx.inboundBlockRule.create({
       data: { tenantId, ...input, createdByUserId: actor.userId },
     });

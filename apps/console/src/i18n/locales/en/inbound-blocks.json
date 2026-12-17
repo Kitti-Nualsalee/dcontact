@@ -42,7 +42,7 @@
     "days_other": "{{count}} days"
   },
   "errors": {
-    "TOO_BROAD": "This prefix is too broad and would block every number in the country. Add more digits.",
+    "TOO_BROAD": "This prefix is too broad. Enter at least 3 digits, for example 090.",
     "DUPLICATE": "There is already a rule for this number. Remove it first to change it.",
     "LIMIT_REACHED": "The list is full. Remove rules you no longer need first.",
     "NOT_FOUND": "This rule has already been removed",
@@ -88,7 +88,7 @@
     "refused": "A blocked caller hears a refusal. The call reaches no flow, queue or Phone number and does not count as abandoned.",
     "specific": "The most specific rule wins: a whole number before a prefix, a longer prefix before a shorter one. So you can block a range and allow a few numbers in it.",
     "numbers": "Type numbers with a leading 0 or with +66; both are kept the same way.",
-    "hidden": "Callers who hide their number match no rule.",
+    "hidden": "Only numbers the carrier sends as a Thai number or with a country code can be matched. Callers who hide their number match no rule.",
     "channels": "For phone calls only for now, not for chats."
   },
   "fieldErrors": {

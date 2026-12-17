@@ -20,7 +20,8 @@ test('#1327 a number is kept in E.164 however it is written', () => {
     assert.equal(parse({ value }).value, '+66812345678');
   for (const [value, kept] of [
     ['090', '+6690'],
-    ['02', '+662'],
+    ['021', '+6621'],
+    ['66812', '+66812'],
     ['+855', '+855'],
   ] as const)
     assert.equal(parse({ kind: 'PREFIX', value }).value, kept);
@@ -36,8 +37,8 @@ test('#1327 a number is kept in E.164 however it is written', () => {
 test('#1327 a rule that cannot work or would refuse everybody is not accepted', () => {
   for (const value of ['', '1201', 'abc', '+66', 5])
     refused({ value }, 'VALIDATION_FAILED', 'value');
-  for (const value of ['+66', '+6', '+1']) refused({ kind: 'PREFIX', value }, 'TOO_BROAD', 'value');
-  refused({ kind: 'PREFIX', value: '0' }, 'VALIDATION_FAILED', 'value');
+  for (const value of ['+66', '+6', '+1', '0', '08', '02', '+668'])
+    refused({ kind: 'PREFIX', value }, 'TOO_BROAD', 'value');
   refused({ kind: 'IP' }, 'VALIDATION_FAILED', 'kind');
   refused({ effect: 'DROP' }, 'VALIDATION_FAILED', 'effect');
   refused({ reason: '  ' }, 'VALIDATION_FAILED', 'reason');
