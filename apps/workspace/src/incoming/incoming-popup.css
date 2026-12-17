@@ -25,7 +25,7 @@ body:has([data-menu-search]) .aw-incoming {
 }
 
 body:has(.aw-incoming) [data-menu-search] {
-  padding-bottom: 240px;
+  padding-bottom: calc(6 * var(--dc-space-10));
 }
 
 .aw-incoming-card {
