@@ -272,8 +272,8 @@ test('#1187 U7.2 v3: the keyboard opens any page of the menus; Back and Forward 
   await search.fill(th('common:navigation.apps.supervisorWorkspace'));
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/view=supervisor#\/team\/live$/);
-  // the keyboard continues on the new page, not at the top of the document
-  await expect(page.locator('#dc-main')).toBeFocused();
+  // the keyboard continues at the new page's heading, not at the top of the document
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 
   await page.keyboard.press('ControlOrMeta+k');
   await search.fill(th('common:navigation.apps.internalChat'));
@@ -391,6 +391,10 @@ test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits
   await page.goto('/?tenant=demo');
 
   await callbacksItem.click();
+  // the list's heading names this page, so it takes the focus (the h1 stays the Workspace's)
+  await expect(
+    page.getByRole('heading', { name: th('workspace:layout.list.callbacksTab'), level: 2 }),
+  ).toBeFocused();
   await expect(page).toHaveURL(/\?tenant=demo#\/work\/callbacks$/);
   await expect(
     page.getByRole('heading', { name: th('workspace:layout.list.callbacksTab'), level: 2 }),
@@ -1052,6 +1056,36 @@ test('#1184 U4.2 v3: my history opens inside the Workspace, the live work stays 
   await expect(liveWork).toBeVisible();
   expect(await handle!.evaluate((element) => element.isConnected)).toBe(true);
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+});
+
+test('#1187 U7 v3: every page change moves the focus to the heading, also on a page that stayed mounted', async ({
+  page,
+}) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await mockHistory(page);
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toBeVisible();
+  // the first page of a load keeps the browser's own start
+  await page.waitForTimeout(300);
+  await expect(heading).not.toBeFocused();
+
+  const history = workMenu(page).getByRole('link', {
+    name: thRegExp('common:navigation.apps.agentHistory'),
+  });
+  const work = workMenu(page).getByRole('link', {
+    name: thRegExp('common:navigation.apps.agentWorkspace'),
+  });
+  const historyTitle = page.getByRole('heading', { name: th('history:title'), level: 1 });
+  for (const visit of ['first', 'again']) {
+    await history.press('Enter');
+    await expect(historyTitle, visit).toBeFocused();
+    await work.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Agent Workspace' }), visit).toBeFocused();
+  }
+  await page.goBack();
+  await expect(historyTitle).toBeFocused();
 });
 
 test('#1184 U4.2 v3: during a call my history shows the way back to the call', async ({ page }) => {
