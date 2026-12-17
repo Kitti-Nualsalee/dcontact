@@ -8,7 +8,7 @@ import { useLiveChat } from '../internal-chat/live-chat.js';
  * the softphone/WS of a call in progress (ADR-026) — so while waiting for the answer it shows a screen-preparing state instead of rendering early
  * the tokens load dynamically only when the shell is on (they carry global html/body rules) — flag off = exactly the old page
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { WorkspaceChatCallSlot } from './workspace-chat-call-slot.js';
 import { WorkspaceShellSlot, type WorkspaceWorkPage } from './workspace-shell-slots.js';
 import { LazySurface } from './lazy-surface.js';
@@ -27,6 +27,7 @@ import {
   ShellFrame,
   SubNav,
   ToastRegion,
+  focusPage,
   TopBarLinks,
   menuSearchItems,
   toastQueue,
@@ -200,8 +201,18 @@ export function WorkspaceShell({
   const [chatCallSlot, setChatCallSlot] = useState<HTMLDivElement | null>(null);
   // #1158 U2 (v3): the rail button whose tier-2 menu is open — "More" only lives here, every other one follows the route
   const route = parseWorkspaceRoute(new URL(useWorkspaceLocation()));
+  /** the v3 shell is on; the old screen keeps its focus where it was */
+  const routed = useRef(false);
   const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => setMoreOpen(false), [route.view, route.panel, route.page]);
+  // #1187 U7: a page change moves the focus to the new page's heading, also when that page was only hidden
+  const shownPage = useRef<string | undefined>(undefined);
+  const pageKey = [route.view, route.panel, route.page].join('/');
+  useEffect(() => {
+    const changed = shownPage.current !== undefined && shownPage.current !== pageKey;
+    shownPage.current = pageKey;
+    if (changed && routed.current) focusPage();
+  }, [pageKey]);
   const [menuPreference, setMenuPreference] = useState<MenuPreference>(storedMenuPreference);
   const narrow = useNarrowScreen();
   const menuCollapsed = menuPreference ? menuPreference === 'collapsed' : narrow && workInHand;
@@ -376,6 +387,7 @@ export function WorkspaceShell({
       )}
     </>
   );
+  routed.current = nav.status === 'ready' && nav.version === 'v3';
   const tokensReady = useShellTokens(nav.status === 'ready');
   const newBuild = useNewBuild(nav.status === 'ready' && nav.version === 'v3');
   // #1184 U4.1: fetch the code of every page this menu offers once the browser is idle — a page opened after the
