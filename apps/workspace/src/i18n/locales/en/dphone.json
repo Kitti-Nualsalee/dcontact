@@ -112,6 +112,8 @@
     "disabled": "This system has not turned on the separate D-Phone app yet.",
     "paused": "You can change devices or send commands when this Workspace takes work and the session is ready.",
     "empty": "No devices yet. Open the D-Phone app on a computer or phone and sign in with the same account as Workspace.",
+    "full": "You have reached the limit of {{limit}} devices. Revoke one you no longer use before adding a new one.",
+    "lastSeen": "Last used {{when}}",
     "listLabel": "D-Phone devices",
     "readiness": {
       "NONE": "No device chosen",

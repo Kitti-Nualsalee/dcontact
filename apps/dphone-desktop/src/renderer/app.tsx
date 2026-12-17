@@ -167,7 +167,7 @@ function Home(props: {
           {t('connection.signInAgain')}
         </Button>
       );
-    if (reason === 'REVOKED' || reason === 'REPLACED')
+    if (reason === 'REVOKED' || reason === 'REPLACED' || reason === 'DEVICE_LIMIT')
       action = (
         <Button variant="primary" onPress={device.retry}>
           {t(reason === 'REVOKED' ? 'connection.registerAgain' : 'connection.retry')}

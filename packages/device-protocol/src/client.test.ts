@@ -466,6 +466,28 @@ test('an unknown stored deviceId is forgotten and the device registers again wit
   }
 });
 
+test('a full device list stops with its own reason, and a retry registers once there is room', async () => {
+  const hub = await FakeHub.start();
+  const device = client(hub.url);
+  try {
+    device.start();
+    await hub.waitFor(is('hello'));
+    hub.send({ type: 'error', code: 'DEVICE_LIMIT' });
+    hub.close(4403);
+    await until(() => device.snapshot().connection === 'STOPPED');
+    assert.equal(device.snapshot().stopReason, 'DEVICE_LIMIT');
+    device.start();
+    await until(() => hub.frames.filter(is('hello')).length === 2);
+    // another refusal after that is not mistaken for a full list
+    hub.send({ type: 'error', code: 'AGENT_ROLE_REQUIRED' });
+    hub.close(4403);
+    await until(() => device.snapshot().stopReason === 'FORBIDDEN');
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});
+
 test('one credentials request per lease even when welcome and attached repeat it', async () => {
   const hub = await FakeHub.start();
   const device = client(hub.url);

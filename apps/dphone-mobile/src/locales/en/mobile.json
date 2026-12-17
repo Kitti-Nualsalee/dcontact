@@ -51,6 +51,7 @@
       "SIGNED_OUT": "Not signed in",
       "AUTH": "Your sign-in expired. Sign in again to keep taking calls.",
       "FORBIDDEN": "This account can't take calls with D-Phone yet. Contact your administrator.",
+      "DEVICE_LIMIT": "This account has reached its number of D-Phone devices. Revoke one you no longer use under Softphone or My D-Phone in Workspace, then select Connect again, or contact your administrator.",
       "REVOKED": "This device was revoked. Register it as a new device to keep using it.",
       "REPLACED": "This device connected from somewhere else. Select Connect again to use it here.",
       "UNSUPPORTED": "This D-Phone version is too old. Install the new version from your administrator."

@@ -207,7 +207,7 @@ export function HomeTab(props: {
               <Button label={t('connection.signInAgain')} onPress={actions.signInAgain} />
             ) : snapshot.stopReason === 'REVOKED' ? (
               <Button label={t('connection.registerAgain')} onPress={actions.retry} />
-            ) : snapshot.stopReason === 'REPLACED' ? (
+            ) : snapshot.stopReason === 'REPLACED' || snapshot.stopReason === 'DEVICE_LIMIT' ? (
               <Button label={t('connection.retry')} onPress={actions.retry} />
             ) : null
           ) : null}
