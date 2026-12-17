@@ -26,6 +26,12 @@ fi
 cp -R /solo-freeswitch/base/. /etc/freeswitch/
 cp -R /solo-freeswitch/overrides/. /etc/freeswitch/
 mkdir -p /etc/freeswitch/tls
+# sed and fs_cli read the passwords from files on the same tmpfs, not from arguments that ps on the VM would show
+secrets=/etc/freeswitch/.secrets.sed
+cat >"$secrets" <<EOF
+s/__FREESWITCH_ESL_PASSWORD__/${FREESWITCH_ESL_PASSWORD}/g
+s/__FREESWITCH_DIRECTORY_PASSWORD__/${FREESWITCH_DIRECTORY_PASSWORD}/g
+EOF
 for file in $(find /etc/freeswitch -name '*.xml'); do
   # no TURN relay configured: drop the ACL line that would name it
   if [ -z "${SOLO_TURN_RELAY_IP:-}" ]; then sed -i '/__SOLO_TURN_RELAY_IP__/d' "$file"; fi
@@ -34,10 +40,17 @@ for file in $(find /etc/freeswitch -name '*.xml'); do
     -e "s/__SOLO_VOICE_IP__/${SOLO_VOICE_IP}/g" \
     -e "s/__SOLO_APP_IP__/${SOLO_APP_IP}/g" \
     -e "s/__TELEPHONY_NODE_ID__/${TELEPHONY_NODE_ID}/g" \
-    -e "s/__FREESWITCH_ESL_PASSWORD__/${FREESWITCH_ESL_PASSWORD}/g" \
-    -e "s/__FREESWITCH_DIRECTORY_PASSWORD__/${FREESWITCH_DIRECTORY_PASSWORD}/g" \
+    -f "$secrets" \
     "$file"
 done
+rm -f "$secrets"
+# the compose healthcheck runs fs_cli with HOME=/etc/freeswitch
+cat >/etc/freeswitch/.fs_cli_conf <<EOF
+[default]
+host => 127.0.0.1
+port => 8021
+password => ${FREESWITCH_ESL_PASSWORD}
+EOF
 if grep -rqE '__(SOLO|TELEPHONY|FREESWITCH)_[A-Z_]*__' /etc/freeswitch; then
   echo "config still contains placeholders that were not substituted" >&2
   exit 64
