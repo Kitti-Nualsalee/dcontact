@@ -1,4 +1,5 @@
--- read-only role for Kamailio, used with psql -v kamailio_password=... (never put the password in the repo)
+-- read-only role for Kamailio, needs the psql variable kamailio_password (never put the password in the repo;
+-- \set it over stdin, because psql -v shows it in ps; see infra/solo/data/psql-set.sh)
 -- run as a superuser or the database owner, after schema.sql
 SELECT 'CREATE ROLE kamailio_ro LOGIN'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kamailio_ro') \gexec

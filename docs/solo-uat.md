@@ -54,6 +54,36 @@ bash infra/solo/bin/solo-uat.sh voice
 เครื่อง app ต่อ npm registry และ Docker Hub (Cloudflare) หลุดเป็นช่วง ๆ (พบ 16 ธันวาคม 2569) build เก็บ package ไว้ใน cache ของ
 BuildKit (`dcontact-pnpm-store`, `dcontact-pnpm-meta`) แล้ว ถ้า build ล้มด้วย timeout ให้รัน `build` ซ้ำ
 
+### ความลับต้องไม่อยู่ใน argument ของคำสั่ง
+
+ทุกบัญชีบนเครื่องเห็น argument ของทุก process ด้วย `ps` สคริปต์ของ Solo จึงส่งความลับทางอื่น:
+
+- `docker run`: `export NAME=...` แล้ว `-e NAME` (ไม่ใส่ค่า) หรือ `--env-file`
+- `psql`: บรรทัด `\set` จาก `infra/solo/data/psql-set.sh` ผ่าน stdin ไม่ใช้ `-v name=<รหัส>`
+- `sed`/`awk`: `sed -f` หรือ `ENVIRON`
+- Prisma CLI: รันผ่าน `infra/solo/app/prisma-without-argv-secret.mjs` เพราะ `prisma migrate deploy` ส่ง `DATABASE_URL` เป็น argument ของ schema engine
+  (wrapper อยู่ใน image `ops` ต้อง `build` ก่อน `app` ถ้า image เก่ากว่าการแก้นี้)
+- `fs_cli`: อ่านรหัส ESL จาก `/etc/freeswitch/.fs_cli_conf` ใน container เช่น `docker exec dcontact-solo-voice-freeswitch-1 sh -c 'HOME=/etc/freeswitch fs_cli -x status'`
+
+`pnpm test:solo-uat-secrets` รัน `solo-uat.sh` ทุกคำสั่งกับตัวบันทึก argument ด้วยค่าทดสอบ (ไม่ต่อเครื่องจริง) CI รันทุก PR
+คำสั่งใหม่ที่สคริปต์เรียกต้องเพิ่มในรายการของ test ก่อน ไม่อย่างนั้น test ล้มด้วย `not found`
+
+### หมุนรหัสของ Solo
+
+ทำตอนไม่มีสายและไม่มี session อื่น deploy ช่วงระหว่าง `data` กับ `app` บริการต่อฐานข้อมูลใหม่ไม่ได้ ห้ามใส่ `--reset` (ลบฐานข้อมูล)
+
+1. สำรอง `solo.env` ไว้ในโฟลเดอร์เดิม (mode 600) แล้วสร้างค่าใหม่ด้วย `openssl rand -hex 24` ต่อหนึ่งรหัส แก้ในไฟล์โดยตรง
+   - ฐานข้อมูล: รหัสอยู่สองที่ ต้องแก้ให้ตรงกัน
+     `SOLO_DB_OWNER_PASSWORD` กับ `DATABASE_URL`, `SOLO_DB_APP_PASSWORD` กับ `APPLICATION_DATABASE_URL`,
+     `SOLO_DB_PLATFORM_PASSWORD` กับ `PLATFORM_DATABASE_URL`, `SOLO_DB_PROVISIONER_PASSWORD` กับ `PROVISIONER_DATABASE_URL`
+   - ฐานข้อมูลที่อยู่ที่เดียว: `SOLO_KEYCLOAK_DB_PASSWORD`, `SOLO_VOICE_EDGE_OWNER_PASSWORD`, `SOLO_KAMAILIO_DB_PASSWORD`, `SOLO_VOICE_EDGE_PLATFORM_PASSWORD`
+   - ผู้ใช้ demo: `SOLO_ADMIN_PASSWORD`, `SOLO_AGENT_PASSWORD` (`app` ตั้งให้ใน Keycloak)
+   - FreeSWITCH: `FREESWITCH_ESL_PASSWORD` กับ `FS_ESL_PASSWORD` ต้องเท่ากัน และ `FREESWITCH_DIRECTORY_PASSWORD`
+   - Keycloak admin: เปลี่ยนรหัสของ `KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME` ใน Keycloak admin (realm `master`, SSH tunnel พอร์ต 8081) ก่อน
+     แล้วใส่ค่าเดียวกันใน `KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD` เพราะค่าใน env ใช้ตอนสร้างฐานครั้งแรกเท่านั้น
+2. รันต่อกัน: `solo-uat.sh data` → `solo-uat.sh app` → `solo-uat.sh voice`
+3. ตรวจ: login Console และ Workspace ได้, `solo-uat.sh status` ทุกตัว healthy และโทรเข้า `021000001` ได้ แล้วลบไฟล์สำรอง
+
 ## ต่ออายุการเข้าสู่ระบบใน Workspace (#1187)
 
 ปิดเป็นค่าเริ่มต้น และยังไม่เคยเปิดบน Solo รอ owner อนุมัติ ก่อนเปิดต้องติดตั้ง D-Phone รุ่นที่มี #1272 ทุกเครื่อง

@@ -1,5 +1,6 @@
--- role the Platform API uses to manage trunks, numbers and tenant ceilings (#1194), used with
--- psql -v platform_password=... (never put the password in the repo); run as a superuser or the database owner, after schema.sql
+-- role the Platform API uses to manage trunks, numbers and tenant ceilings (#1194), needs the psql
+-- variable platform_password (never put the password in the repo; \set it over stdin, because psql -v shows it in ps,
+-- see infra/solo/data/psql-set.sh); run as a superuser or the database owner, after schema.sql
 -- the role cannot write edge_change: the audit trigger writes it as the function owner
 SELECT 'CREATE ROLE voice_edge_platform LOGIN'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'voice_edge_platform') \gexec

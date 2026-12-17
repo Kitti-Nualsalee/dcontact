@@ -3,7 +3,8 @@
 #
 #   sudo SOLO_ENV=/path/solo.env sh init-db.sh [--reset]
 #
-# reads passwords from solo.env (created by infra/solo/bin/solo-uat.sh) and never prints secret values
+# reads passwords from solo.env (created by infra/solo/bin/solo-uat.sh) through psql-set.sh next to this file,
+# never prints them and never passes them as arguments (ps would show them)
 # --reset deletes all Solo databases and recreates them (the owner approved wiping UAT data)
 #
 # role:
@@ -21,17 +22,14 @@ set -eu
 : "${SOLO_ENV:?SOLO_ENV is required}"
 [ -r "$SOLO_ENV" ] || { echo "cannot read $SOLO_ENV" >&2; exit 64; }
 
-value() {
-  sed -n "s/^$1=//p" "$SOLO_ENV" | tail -1
-}
-
 psql_super() {
   sudo -u postgres psql -v ON_ERROR_STOP=1 -X -q "$@"
 }
 
-ensure_role() { # ensure_role <name> <password> <attributes>
-  [ -n "$2" ] || { echo "no password for role $1 in solo.env" >&2; exit 64; }
-  psql_super -d postgres -v name="$1" -v password="$2" <<SQL
+ensure_role() { # ensure_role <name> <password name in solo.env> <attributes>
+  password_line="$(sh "$(dirname "$0")/psql-set.sh" password "$2")"
+  psql_super -d postgres -v name="$1" <<SQL
+$password_line
 SELECT format('CREATE ROLE %I LOGIN', :'name')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'name') \gexec
 ALTER ROLE :"name" WITH LOGIN PASSWORD :'password' $3;
@@ -55,12 +53,12 @@ SQL
   echo "Solo databases deleted"
 fi
 
-ensure_role dcontact "$(value SOLO_DB_OWNER_PASSWORD)" 'SUPERUSER'
-ensure_role dcontact_app "$(value SOLO_DB_APP_PASSWORD)" 'NOSUPERUSER NOBYPASSRLS'
-ensure_role dcontact_platform "$(value SOLO_DB_PLATFORM_PASSWORD)" 'NOSUPERUSER NOBYPASSRLS'
-ensure_role dcontact_provisioner "$(value SOLO_DB_PROVISIONER_PASSWORD)" 'NOSUPERUSER NOBYPASSRLS'
-ensure_role keycloak "$(value SOLO_KEYCLOAK_DB_PASSWORD)" 'NOSUPERUSER NOBYPASSRLS'
-ensure_role voice_edge_owner "$(value SOLO_VOICE_EDGE_OWNER_PASSWORD)" 'NOSUPERUSER NOBYPASSRLS'
+ensure_role dcontact SOLO_DB_OWNER_PASSWORD 'SUPERUSER'
+ensure_role dcontact_app SOLO_DB_APP_PASSWORD 'NOSUPERUSER NOBYPASSRLS'
+ensure_role dcontact_platform SOLO_DB_PLATFORM_PASSWORD 'NOSUPERUSER NOBYPASSRLS'
+ensure_role dcontact_provisioner SOLO_DB_PROVISIONER_PASSWORD 'NOSUPERUSER NOBYPASSRLS'
+ensure_role keycloak SOLO_KEYCLOAK_DB_PASSWORD 'NOSUPERUSER NOBYPASSRLS'
+ensure_role voice_edge_owner SOLO_VOICE_EDGE_OWNER_PASSWORD 'NOSUPERUSER NOBYPASSRLS'
 
 # migration 20261020100000 creates this role itself if it does not exist, but the owner has no CREATEROLE — create it first, the same way as the 3-VM UAT
 psql_super -d postgres <<'SQL'
