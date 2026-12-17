@@ -24,6 +24,8 @@ import { outcome } from './wrapup-outcome';
  *             back, 1000 answers again and the customer hangs up: three works, three recordings
  *   leave   = the customer hangs up while waiting for the second Agent
  *   restart = Telephony restarts while the customer waits for the second Agent, who answers afterwards
+ *   ringing = Telephony is killed while agent1000 rings: an answer meanwhile still reaches the customer, and without
+ *             one (or without the customer) the Agent is released and takes the next call
  *   consult = 1000 calls 1001 first and goes back to the customer, then calls again and sends the customer on
  *   wait    = 1001 does not answer the transferred call; after the 60 seconds of that queue the customer is back in
  *             the first queue, where 1001 answers
@@ -40,7 +42,7 @@ const need = (name: string) => {
   return value;
 };
 const steps = (
-  process.env.TRANSFER_TRIAL_STEPS ?? 'chain,leave,restart,consult,wait,requeue,history'
+  process.env.TRANSFER_TRIAL_STEPS ?? 'chain,leave,restart,ringing,consult,wait,requeue,history'
 ).split(',');
 const devices = need('TRANSFER_TRIAL_DEVICES').split(',');
 const CUSTOMER = '0810000004';
@@ -359,6 +361,86 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
       await wrapUp(first, `Transfer trial ${step}`);
       await ready(first, 0);
       await page.close();
+    }
+    if (steps.includes('ringing')) {
+      const telephony = 'dcontact-solo-telephony-1';
+      /** what is left of the calls since `since`: the last state of agent1000 and the commands nobody confirmed */
+      const left = (since: string) =>
+        JSON.parse(
+          ssh(
+            'TRIAL_CARRIER_SSH',
+            `cd /tmp && sudo -n -u postgres psql -d dcontact -Atc "select json_build_object(
+              'agent',(select s.state from agent_state_logs s join users u on u.id=s.user_id and u.tenant_id=s.tenant_id
+                where s.tenant_id='${tenantId}' and u.display_name='Agent 1000' order by s.started_at desc,s.id desc limit 1),
+              'pending',(select count(*) from voice_managed_commands c join interactions i on i.id=c.interaction_id and i.tenant_id=c.tenant_id
+                where c.tenant_id='${tenantId}' and i.queued_at>='${since}' and c.status='PENDING'))"`,
+          ),
+        ) as { agent: string; pending: number };
+      /** calls the customer ends are written down as ended by the customer */
+      const customerHangsUp = async (when: string, count: number) => {
+        for (let round = 1; round <= count; round++) {
+          const since = new Date().toISOString();
+          phone('dial', DID);
+          await answer(first, `ringing-${when}-${round}`);
+          await first.waitForTimeout(3_000);
+          phone('hangup');
+          const [work] = await until(
+            since,
+            `customer hangs up ${when} ${round}`,
+            (all) => all[0]?.state === 'WRAPUP',
+          );
+          expect
+            .soft(work!.reason, `who ended call ${round} ${when} the kills`)
+            .toBe('CALLER_HANGUP');
+          await wrapUp(first, 'Transfer trial: the customer hung up');
+          await ready(first, 0);
+        }
+      };
+      await customerHangsUp('before', 3);
+      for (const kind of ['answered', 'unanswered', 'gone']) {
+        const since = new Date().toISOString();
+        phone('dial', DID);
+        const popup = first.getByRole('region', { name: th('workspace:incomingPopup.region') });
+        await expect(popup, `${kind} rings`).toBeVisible({ timeout: 45_000 });
+        // the popup ignores a click right after it appears
+        await first.waitForTimeout(1_500);
+        ssh('TRIAL_APP_SSH', `docker kill ${telephony}`);
+        try {
+          if (kind === 'answered')
+            await popup
+              .getByRole('button', { name: th('dphone:accept') })
+              .first()
+              .click();
+          if (kind === 'gone') phone('hangup');
+          await first.waitForTimeout(2_000);
+        } finally {
+          ssh('TRIAL_APP_SSH', `docker start ${telephony}`);
+        }
+        const restarted = Date.now();
+        if (kind === 'answered') {
+          await expect(transferButton(first), 'the answer is not lost').toBeEnabled({
+            timeout: 45_000,
+          });
+          note('ringing answered: talks after ms', Date.now() - restarted);
+          await first.waitForTimeout(6_000);
+          phone('hangup');
+          await until(since, 'ringing answered', (all) => all[0]?.state === 'WRAPUP');
+          heard('ringing');
+          await wrapUp(first, 'Transfer trial ringing');
+        } else {
+          // at most the time of the offer and ten seconds, which is 70 seconds
+          await expect
+            .poll(() => left(since), { timeout: 90_000, intervals: [1_000] })
+            .toEqual({ agent: expect.not.stringMatching('RESERVED'), pending: 0 });
+          note(`ringing ${kind}: released after ms`, Date.now() - restarted);
+          note(`ringing ${kind}`, { works: works(since), ...left(since) });
+          phone('hangup');
+          await until(since, `ringing ${kind} ended`, (all) => all[0]?.state === 'ABANDONED');
+        }
+        await ready(first, 0);
+      }
+      // the same Agent takes the next calls as ever
+      await customerHangsUp('after', 5);
     }
     // ── T5–T7 ──
     if (['consult', 'wait', 'requeue'].some((name) => steps.includes(name))) {
