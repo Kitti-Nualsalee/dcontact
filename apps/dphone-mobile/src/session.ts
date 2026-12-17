@@ -5,6 +5,12 @@
  * - no network or a down identity provider is not a sign-out: `accessToken()` rejects with UNAVAILABLE and the
  *   device client retries
  * - an answer that arrives after sign-out is thrown away
+ * - a refresh token Keycloak refuses during a call must not cut the call (ADR-039, ADR-026 item 4, #1187): the user
+ *   stays until the call is over, then the app signs out and shows the sign-in page
+ *
+ * Unlike the desktop, the phone does not try `prompt=none` after such a call: Android can only ask the browser by
+ * opening a Custom Tab over the app, which is no more silent than the sign-in page. That page needs no password when
+ * the browser still has its Keycloak session.
  *
  * The browser part (PKCE in a Custom Tab) lives in `auth.ts`; this file only exchanges and refreshes tokens, so it
  * has no React Native dependency and runs under the Node test runner.
@@ -43,6 +49,10 @@ export interface MobileSessionOptions {
   store: TokenStore;
   onSession?(user: SessionUser | undefined): void;
   onAccessToken?(accessToken: string): void;
+  /** the session was lost during a call: tell the user, who stays signed in until the call is over */
+  onLostDuringCall?(): void;
+  /** a call is up: a lost session waits for `callEnded()` */
+  busy?(): boolean;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => { cancel(): void };
   /** decodes base64url; injected because React Native has no Buffer */
@@ -77,11 +87,16 @@ export function displayClaims(
   }
 }
 
+/** Keycloak's `error_description` for a disabled account; that ends the session and its call at once (ADR-040) */
+const ACCOUNT_DISABLED = 'User disabled';
+
 export class MobileSession {
   private endpoints: Endpoints | undefined;
   private tokens: { accessToken: string; expiresAt: number } | undefined;
   private refreshing: Promise<string | undefined> | undefined;
   private refreshTimer: { cancel(): void } | undefined;
+  /** Keycloak refused the refresh token during a call that is still up */
+  private lost = false;
   private generation = 0;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => { cancel(): void };
@@ -138,6 +153,8 @@ export class MobileSession {
   async accessToken(options: { force?: boolean } = {}): Promise<string | undefined> {
     if (!options.force && this.tokens && this.tokens.expiresAt - this.now() > 30_000)
       return this.tokens.accessToken;
+    // signed in but without a usable token: callers retry, which keeps the line and the call on it
+    if (this.lost) throw new SessionError('UNAVAILABLE');
     if (!this.options.store.load()) return undefined;
     this.refreshing ??= this.refresh().finally(() => {
       this.refreshing = undefined;
@@ -186,11 +203,17 @@ export class MobileSession {
       .catch(() => undefined);
   }
 
+  /** a call ended: sign out if the session was lost during it */
+  callEnded(): void {
+    if (this.lost && !this.options.busy?.()) this.clearSession();
+  }
+
   private clearSession(): void {
     this.generation += 1;
     this.refreshTimer?.cancel();
     this.refreshTimer = undefined;
     this.tokens = undefined;
+    this.lost = false;
     this.options.store.save(undefined);
     this.options.onSession?.(undefined);
   }
@@ -225,8 +248,10 @@ export class MobileSession {
     if (generation !== this.generation) return undefined;
     if (!response) return unavailable();
     if (response.status === 400 || response.status === 401) {
-      this.clearSession();
-      return undefined;
+      const refusal = (await response.json().catch(() => undefined)) as
+        { error_description?: unknown } | null | undefined;
+      if (generation !== this.generation) return undefined;
+      return this.refused(refusal?.error_description === ACCOUNT_DISABLED);
     }
     if (!response.ok) return unavailable();
     const stored = await this.storeTokens(response, generation);
@@ -235,6 +260,22 @@ export class MobileSession {
     this.options.onAccessToken?.(this.tokens!.accessToken);
     if (!hadSession) this.options.onSession?.(this.user());
     return this.tokens!.accessToken;
+  }
+
+  /** invalid_grant: the session ended at Keycloak (expired, revoked or reused), or the account was disabled */
+  private refused(accountDisabled: boolean): string | undefined {
+    const tokens = this.tokens;
+    if (!tokens || accountDisabled || !this.options.busy?.()) {
+      this.clearSession();
+      return undefined;
+    }
+    this.refreshTimer?.cancel();
+    this.refreshTimer = undefined;
+    this.options.store.save(undefined);
+    this.lost = true;
+    this.options.onLostDuringCall?.();
+    if (tokens.expiresAt > this.now()) return tokens.accessToken;
+    throw new SessionError('UNAVAILABLE');
   }
 
   private async storeTokens(response: Response, generation: number): Promise<boolean> {
@@ -252,6 +293,7 @@ export class MobileSession {
     )
       return false;
     this.options.store.save(refreshToken);
+    this.lost = false;
     this.tokens = { accessToken, expiresAt: this.now() + expiresIn * 1000 };
     this.scheduleRefresh(Math.max(10_000, expiresIn * 1000 - 60_000));
     return true;

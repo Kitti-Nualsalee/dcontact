@@ -1,5 +1,5 @@
 import { clearPhoneCallNotifications, onPushTokenChange, pushToken } from './push';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -397,13 +397,17 @@ function Phone(props: {
   setup: MobileSetup;
   session: MobileSession;
   user: SessionUser;
+  /** #1187: read by the session, which must not end under a call */
+  callUp: RefObject<boolean>;
+  /** Keycloak ended the sign-in during the call in hand */
+  signInEnded: boolean;
   preferences: Preferences;
   onPreferences(next: Preferences): void;
   onChangeSetup(): void;
 }) {
   const { t } = useTranslation();
   const c = usePalette();
-  const { setup, session, user } = props;
+  const { setup, session, user, callUp } = props;
   const client = useRef<DeviceClient | undefined>(undefined);
   const sipRef = useRef<MobileSipTransport | undefined>(undefined);
   const peerRef = useRef<CallPeer | undefined>(undefined);
@@ -547,6 +551,10 @@ function Phone(props: {
             peerRef.current = undefined;
             record(finished);
           }
+          const wasUp = callUp.current;
+          callUp.current = next.call !== 'IDLE';
+          // last: a session lost during the call ends here, and its call history with it
+          if (wasUp && !callUp.current) session.callEnded();
           if (next.call === 'RINGING' && vibrateRef.current)
             Vibration.vibrate([0, 800, 1200], true);
           else Vibration.cancel();
@@ -658,6 +666,7 @@ function Phone(props: {
   const noticeKey = NOTICES.find((key) => key === notice);
   const noticeText = notice ? t(`call.failed.${noticeKey ?? 'SIP_FAILED'}`) : undefined;
   useAnnounce(noticeText);
+  useAnnounce(props.signInEnded ? t('call.signInEnded') : undefined);
 
   if (!snapshot)
     return (
@@ -681,6 +690,7 @@ function Phone(props: {
         }
         muted={snapshot.muted}
         notice={noticeText}
+        signInEnded={props.signInEnded}
         onAccept={() => void run('accept')}
         onDecline={() => void run('decline')}
         onHangUp={() => void run('hangup')}
@@ -861,6 +871,8 @@ function Root() {
   const [setup, setSetup] = useState<MobileSetup>();
   const [session, setSession] = useState<MobileSession>();
   const [user, setUser] = useState<SessionUser>();
+  const [signInEnded, setSignInEnded] = useState(false);
+  const callUp = useRef(false);
   const [preferences, setPreferences] = useState<Preferences>(() => storage.preferences());
   const palette = palettes[preferences.theme];
 
@@ -881,8 +893,11 @@ function Root() {
         // however the session ends (sign-out, refused refresh, account closed), its call history goes with it
         if (!signedIn && signedInAs) storage.saveCallLog(next.apiUrl, signedInAs, null);
         signedInAs = signedIn?.username;
+        setSignInEnded(false);
         setUser(signedIn);
       },
+      busy: () => callUp.current,
+      onLostDuringCall: () => setSignInEnded(true),
       onAccessToken: (token) => tokenListeners.forEach((listener) => listener(token)),
     });
     setSession(created);
@@ -944,6 +959,8 @@ function Root() {
             setup={setup}
             session={session}
             user={user}
+            callUp={callUp}
+            signInEnded={signInEnded}
             preferences={preferences}
             onPreferences={changePreferences}
             onChangeSetup={() => forgetSetup(session, setup)}

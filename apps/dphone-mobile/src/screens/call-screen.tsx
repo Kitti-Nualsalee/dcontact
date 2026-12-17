@@ -82,6 +82,8 @@ export function CallScreen(props: {
   context?: CallContext;
   muted: boolean;
   notice?: string;
+  /** #1187: Keycloak ended the sign-in during this call; the call goes on and the sign-in page follows it */
+  signInEnded?: boolean;
   onAccept(): void;
   onDecline(): void;
   onHangUp(): void;
@@ -177,6 +179,20 @@ export function CallScreen(props: {
     </View>
   );
 
+  // the app announces it: TalkBack does not read a live region that just appeared
+  const signInNote = props.signInEnded ? (
+    <Text
+      style={{
+        fontSize: font.md - 1,
+        fontWeight: '500',
+        color: c.warning,
+        textAlign: 'center',
+      }}
+    >
+      {t('call.signInEnded')}
+    </Text>
+  ) : null;
+
   const notice = props.notice ?? (dtmfFailed ? t('call.dtmfFailed') : undefined);
 
   if (props.call === 'RINGING') {
@@ -190,6 +206,7 @@ export function CallScreen(props: {
           {header}
         </ScrollView>
         <View style={{ gap: 24 }}>
+          {signInNote}
           <Text style={{ fontSize: font.base, color: c.muted, textAlign: 'center' }}>
             {props.phoneLine
               ? t('call.phoneLineHint')
@@ -308,6 +325,7 @@ export function CallScreen(props: {
         )}
       </ScrollView>
       <View style={{ alignItems: 'center', gap: 14, paddingTop: 12 }}>
+        {signInNote}
         {props.muted ? (
           <Text
             accessibilityLiveRegion="polite"

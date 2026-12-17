@@ -87,6 +87,7 @@
     "hangup": "Hang up",
     "mute": "Mute",
     "mutedNote": "Your microphone is muted; the customer can't hear you",
+    "signInEnded": "Your sign-in ended. The call goes on. Sign in again after the call.",
     "failed": {
       "NO_RINGING_CALL": "There is no incoming call to answer anymore",
       "NO_CALL": "There is no call anymore",
