@@ -3,7 +3,7 @@ import { PhoneWake } from './phone-wake.js';
 import { PhoneCallDispatcher } from './phone-call-dispatcher.js';
 import { PhoneCallOutcomes, type PhoneLegEvent } from './phone-call-outcomes.js';
 import { PhoneInbound, type PhoneInboundPark } from './phone-inbound.js';
-import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import { inboundBlock, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import {
   ManagedVoiceRuntime,
   type ManagedVoiceFlowCall,
@@ -523,18 +523,21 @@ export class ManagedVoiceTelephony {
   private async rejectUnroutedCall(event: ManagedVoiceEvent): Promise<boolean> {
     if (!event.destination || !uuidPattern.test(event.callUuid)) return false;
     const destination = event.destination;
-    const managed = await withTenantDatabaseTransaction(
+    const { managed, blocked } = await withTenantDatabaseTransaction(
       this.options.database,
       event.tenantId,
-      (transaction) =>
-        transaction.voiceDestination.findFirst({
+      async (transaction) => ({
+        managed: await transaction.voiceDestination.findFirst({
           where: { tenantId: event.tenantId, destination, queue: { voiceConfigVersion: 1 } },
           select: { id: true },
         }),
+        blocked: !!(await inboundBlock(transaction, event.tenantId, event.caller)),
+      }),
     );
     if (!managed) return false;
+    // #1327: a blocked caller hears a refusal and not a fault that asks to call again
     const reply = await this.options.esl.request(
-      `api uuid_kill ${event.callUuid} NORMAL_TEMPORARY_FAILURE`,
+      `api uuid_kill ${event.callUuid} ${blocked ? 'CALL_REJECTED' : 'NORMAL_TEMPORARY_FAILURE'}`,
     );
     if (!reply.trim().startsWith('+OK')) {
       // -ERR usually means the caller already hung up; if the channel is still there, keep the legacy fallback
@@ -545,7 +548,9 @@ export class ManagedVoiceTelephony {
       return true;
     }
     this.log(
-      `managed runtime did not take caller ${event.callUuid} to a managed number; hung up instead of legacy`,
+      blocked
+        ? `caller ${event.callUuid} is on the tenant's block list; refused`
+        : `managed runtime did not take caller ${event.callUuid} to a managed number; hung up instead of legacy`,
     );
     return true;
   }

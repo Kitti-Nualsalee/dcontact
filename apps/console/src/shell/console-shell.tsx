@@ -46,6 +46,8 @@ export type ConsoleShellApp =
   | 'business-hours'
   // AM3: contact results, sets and queue bindings
   | 'dispositions'
+  // #1327: numbers whose calls are refused
+  | 'inbound-blocks'
   // #1321: who changed which setting
   | 'config-history'
   // #1323: what each role may do

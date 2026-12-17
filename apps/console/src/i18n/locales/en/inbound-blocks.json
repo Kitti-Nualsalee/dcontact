@@ -1,0 +1,104 @@
+{
+  "title": "Blocked callers",
+  "intro": "Numbers your organization does not take calls from. Their calls are refused before any flow or queue: no work is created and nobody sees the call.",
+  "loading": "Loading the block list",
+  "count_one": "{{count}} rule",
+  "count_other": "{{count}} rules",
+  "signIn": "Sign in",
+  "retry": "Try again",
+  "readOnly": "View only. Ask an Admin to add or remove rules.",
+  "load": {
+    "SIGNED_OUT": "Please sign in again",
+    "FORBIDDEN": "This account cannot see the block list",
+    "UNAVAILABLE": "The block list is not turned on for this system",
+    "UNKNOWN": "The block list could not be loaded"
+  },
+  "add": {
+    "title": "Add a rule",
+    "valueHint": "For example 081 234 5678 or +66812345678",
+    "prefixHint": "Every number that starts with these digits, for example 090",
+    "submit": "Block this number",
+    "submitAllow": "Allow this number"
+  },
+  "fields": {
+    "effect": "Action",
+    "kind": "Applies to",
+    "value": "Number",
+    "prefix": "Numbers starting with",
+    "reason": "Reason",
+    "expiry": "Ends"
+  },
+  "effect": {
+    "BLOCK": "Block",
+    "ALLOW": "Allow"
+  },
+  "kind": {
+    "NUMBER": "This number only",
+    "PREFIX": "Numbers starting with"
+  },
+  "expiry": {
+    "never": "Never",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days"
+  },
+  "errors": {
+    "TOO_BROAD": "This prefix is too broad and would block every number in the country. Add more digits.",
+    "DUPLICATE": "There is already a rule for this number. Remove it first to change it.",
+    "LIMIT_REACHED": "The list is full. Remove rules you no longer need first.",
+    "NOT_FOUND": "This rule has already been removed",
+    "FORBIDDEN": "This account cannot change the block list",
+    "UNKNOWN": "Could not save. Try again.",
+    "VALIDATION_FAILED": "Something in the rule is not valid. Check it and try again."
+  },
+  "full": "The list has {{limit}} rules, the most it can hold. Remove one before adding another.",
+  "added": "Rule for {{value}} added",
+  "removed": "Rule for {{value}} removed",
+  "list": {
+    "title": "All rules",
+    "count": "{{count}} of {{limit}}",
+    "search": "Search numbers or reasons",
+    "empty": "No rules yet. Every call comes in as usual.",
+    "noMatch": "No rule matches your search",
+    "calls_one": "{{count}} call refused",
+    "calls_other": "{{count}} calls refused",
+    "last": "Last {{time}}",
+    "notCounted": "Not counted",
+    "ended": "Ended"
+  },
+  "columns": {
+    "number": "Number",
+    "effect": "Action",
+    "reason": "Reason",
+    "refused": "Calls refused",
+    "added": "Added",
+    "expires": "Ends",
+    "actions": "Actions"
+  },
+  "remove": {
+    "button": "Remove",
+    "label": "Remove the rule for {{value}}",
+    "title": "Remove the rule for {{value}}",
+    "detailBlock": "Calls from this number come in again at once, unless another rule blocks them.",
+    "detailAllow": "This number falls back to the rules that cover it. If a prefix rule blocks it, its calls will be refused.",
+    "cancel": "Cancel",
+    "confirm": "Remove rule"
+  },
+  "help": {
+    "title": "How it works",
+    "refused": "A blocked caller hears a refusal. The call reaches no flow, queue or Phone number and does not count as abandoned.",
+    "specific": "The most specific rule wins: a whole number before a prefix, a longer prefix before a shorter one. So you can block a range and allow a few numbers in it.",
+    "numbers": "Type numbers with a leading 0 or with +66; both are kept the same way.",
+    "hidden": "Callers who hide their number match no rule.",
+    "channels": "For phone calls only for now, not for chats."
+  },
+  "fieldErrors": {
+    "value": {
+      "REQUIRED": "Enter a number",
+      "VALIDATION_FAILED": "This is not a phone number. For example 081 234 5678"
+    },
+    "reason": {
+      "REQUIRED": "Enter a reason",
+      "VALIDATION_FAILED": "A reason can be up to 200 characters"
+    }
+  }
+}

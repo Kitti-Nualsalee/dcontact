@@ -32,6 +32,7 @@
       "voiceRouting": "Voice configuration",
       "businessHours": "Business hours",
       "dispositions": "Dispositions",
+      "inboundBlocks": "Blocked callers",
       "tenantPeople": "User accounts",
       "coreSettings": "Organization settings",
       "customers": "Customers",

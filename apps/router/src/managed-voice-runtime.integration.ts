@@ -175,6 +175,32 @@ test('an offer carries the number that called in, also one stored before this ve
   assert.equal('caller' in bridge, false);
 });
 
+test('#1327 a blocked caller gets no work: no interaction, no Agent, and the rule counts the call', async (testContext) => {
+  const context = await fixture();
+  testContext.after(context.close);
+  const { runtime, event, commands, owner, tenantId } = context;
+  const rule = (kind: string, value: string, effect: string) =>
+    owner.inboundBlockRule.create({
+      data: { tenantId, kind, value, effect, reason: 'test', createdByUserId: randomUUID() },
+    });
+  await rule('PREFIX', '+6690', 'BLOCK');
+  await rule('NUMBER', '+66900000001', 'ALLOW');
+  assert.equal(await runtime.handle({ ...event, caller: '0900000002' }), null);
+  assert.equal(await owner.interaction.count({ where: { tenantId } }), 0);
+  assert.equal(commands.length, 0);
+  const [blocked] = await owner.inboundBlockRule.findMany({ where: { tenantId, kind: 'PREFIX' } });
+  assert.equal(blocked!.hitCount, 1);
+
+  // the exception, and a caller no rule names, are served
+  const served = { ...event, callUuid: randomUUID(), caller: '0900000001' };
+  assert.notEqual(await handleAndFlush(runtime, served), null);
+  assert.ok(commands.some((command) => command.type === 'offer.create'));
+  assert.notEqual(
+    await runtime.handle({ ...event, callUuid: randomUUID(), caller: '0810000001' }),
+    null,
+  );
+});
+
 test('an offer of a call without a caller number carries none', async (testContext) => {
   const context = await fixture();
   testContext.after(context.close);

@@ -5,3 +5,4 @@ export { lockTeamReferences } from './team-reference-lock';
 export * from './contact-point-bridge';
 export * from './phone-voice-priority';
 export * from './call-interaction';
+export * from './inbound-blocks';

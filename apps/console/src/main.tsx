@@ -52,6 +52,8 @@ import { createDispositionsApi } from './dispositions/api.js';
 import { DispositionsPage } from './dispositions/dispositions.js';
 import { createConfigHistoryApi } from './config-history/api.js';
 import { ConfigHistoryPage } from './config-history/config-history-page.js';
+import { createInboundBlocksApi } from './inbound-blocks/api.js';
+import { InboundBlocksPage } from './inbound-blocks/inbound-blocks-page.js';
 import { createRolesApi } from './roles/api.js';
 import { RolesPage } from './roles/roles-page.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
@@ -418,6 +420,24 @@ function ConsoleE2eRoot() {
       >
         <ConfigHistoryPage
           api={createConfigHistoryApi({ baseUrl, accessToken: () => 'e2e-access-token' })}
+        />
+      </ConsoleShell>
+    );
+  }
+  if (view === 'inbound-blocks') {
+    // #1327: browser-test harness — the test answers `/api/v1/inbound-blocks` itself
+    const baseUrl =
+      (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? window.location.origin;
+    return (
+      <ConsoleShell
+        {...e2eShellUser(url.searchParams.get('tenant') ?? undefined)}
+        apiBaseUrl={baseUrl}
+        accessToken={() => 'e2e-access-token'}
+        tenantAlias={url.searchParams.get('tenant') ?? 'demo'}
+        appId="inbound-blocks"
+      >
+        <InboundBlocksPage
+          api={createInboundBlocksApi({ baseUrl, accessToken: () => 'e2e-access-token' })}
         />
       </ConsoleShell>
     );

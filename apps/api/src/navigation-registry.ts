@@ -26,6 +26,7 @@ import {
 import { resolveFlows } from '@d-contact/shared';
 import { resolveDispositions } from './dispositions-config.js';
 import { resolveConfigHistory } from './config-history-config.js';
+import { resolveInboundBlocks } from './inbound-blocks-config.js';
 import { resolveRolesPage } from './roles-page-config.js';
 import { resolveOutboundPreview } from './outbound-preview-config.js';
 
@@ -739,22 +740,50 @@ export function withRolesApp(
   return Object.freeze(list);
 }
 
+/** #1327 the block list of incoming calls; after the dispositions, or the routing settings when those are off */
+const INBOUND_BLOCKS_APP: NavigationAppDefinition = Object.freeze({
+  id: 'inbound-blocks',
+  area: 'routing',
+  section: 'configuration',
+  group: 'settings',
+  labelKey: 'navigation.apps.inboundBlocks',
+  hostApp: 'console',
+  path: '/?view=inbound-blocks',
+  roles: ['admin', 'supervisor'],
+});
+
+export function withInboundBlocksApp(
+  apps: readonly NavigationAppDefinition[],
+  enabled: boolean,
+): readonly NavigationAppDefinition[] {
+  if (!enabled) return apps;
+  const list = [...apps];
+  const before = Math.max(
+    ...['voice-routing', 'dispositions'].map((id) => list.findIndex((app) => app.id === id)),
+  );
+  list.splice(before < 0 ? list.length : before + 1, 0, INBOUND_BLOCKS_APP);
+  return Object.freeze(list);
+}
+
 export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = withRolesApp(
   withConfigHistoryApp(
-    withDispositionsApp(
-      navigationApps(
-        resolveRecordingSupervisorPlayback(process.env),
-        resolveQmHumanEvaluation(process.env),
-        resolveWebchat(process.env),
-        resolveLineChat(process.env),
-        resolveWfmScheduling(process.env),
-        resolveOutboundPreview(process.env),
-        resolveWfmRta(process.env),
-        resolveWfmForecast(process.env),
-        resolveFlows(process.env),
-        resolveWfmIntraday(process.env),
+    withInboundBlocksApp(
+      withDispositionsApp(
+        navigationApps(
+          resolveRecordingSupervisorPlayback(process.env),
+          resolveQmHumanEvaluation(process.env),
+          resolveWebchat(process.env),
+          resolveLineChat(process.env),
+          resolveWfmScheduling(process.env),
+          resolveOutboundPreview(process.env),
+          resolveWfmRta(process.env),
+          resolveWfmForecast(process.env),
+          resolveFlows(process.env),
+          resolveWfmIntraday(process.env),
+        ),
+        resolveDispositions(process.env),
       ),
-      resolveDispositions(process.env),
+      resolveInboundBlocks(process.env),
     ),
     resolveConfigHistory(process.env),
   ),

@@ -61,6 +61,8 @@ import dispositionsTh from './locales/th/dispositions.json' with { type: 'json' 
 import dispositionsEn from './locales/en/dispositions.json' with { type: 'json' };
 import rolesTh from './locales/th/roles.json' with { type: 'json' };
 import rolesEn from './locales/en/roles.json' with { type: 'json' };
+import inboundBlocksTh from './locales/th/inbound-blocks.json' with { type: 'json' };
+import inboundBlocksEn from './locales/en/inbound-blocks.json' with { type: 'json' };
 import configHistoryTh from './locales/th/config-history.json' with { type: 'json' };
 import configHistoryEn from './locales/en/config-history.json' with { type: 'json' };
 
@@ -92,6 +94,7 @@ export const resources = {
     businessHours: businessHoursTh,
     dispositions: dispositionsTh,
     configHistory: configHistoryTh,
+    inboundBlocks: inboundBlocksTh,
     roles: rolesTh,
     ...uiResources.th,
   },
@@ -119,6 +122,7 @@ export const resources = {
     businessHours: businessHoursEn,
     dispositions: dispositionsEn,
     configHistory: configHistoryEn,
+    inboundBlocks: inboundBlocksEn,
     roles: rolesEn,
     ...uiResources.en,
   },

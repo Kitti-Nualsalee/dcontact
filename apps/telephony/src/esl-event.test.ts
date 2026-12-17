@@ -8,7 +8,8 @@ import {
 } from './freeswitch-normalizer.js';
 import { normalizeManagedVoiceEvent } from './managed-voice-events.js';
 import { shownCallerNumber } from './managed-voice-adapter.js';
-import { callerE164, phoneInboundOriginateCommand, phoneInboundPark } from './phone-inbound.js';
+import { callerE164 } from '@d-contact/db';
+import { phoneInboundOriginateCommand, phoneInboundPark } from './phone-inbound.js';
 
 test('parses FreeSWITCH plain event payload after ESL framing headers', () => {
   assert.deepEqual(

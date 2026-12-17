@@ -32,6 +32,7 @@
       "voiceRouting": "Voice configuration",
       "businessHours": "Business hours",
       "dispositions": "Dispositions",
+      "inboundBlocks": "Blocked callers",
       "tenantPeople": "User accounts",
       "coreSettings": "Organization settings",
       "customers": "Customers",
@@ -220,6 +221,10 @@
       "flows": {
         "title": "Flows",
         "detail": "Sign in to manage flows"
+      },
+      "inboundBlocks": {
+        "title": "Blocked callers",
+        "detail": "Sign in before viewing blocked callers"
       },
       "configHistory": {
         "title": "Configuration history",

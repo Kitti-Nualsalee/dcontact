@@ -346,6 +346,12 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
     routes: both('DispositionsController'),
   },
   {
+    id: 'inboundBlocks',
+    group: 'routing',
+    scope: 'tenant',
+    routes: both('InboundBlocksController'),
+  },
+  {
     id: 'chatChannels',
     group: 'channels',
     scope: 'tenant',

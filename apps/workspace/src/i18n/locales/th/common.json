@@ -32,6 +32,7 @@
       "voiceRouting": "ตั้งค่า Voice",
       "businessHours": "เวลาทำการ",
       "dispositions": "ผลการติดต่อ",
+      "inboundBlocks": "บล็อกสายเข้า",
       "tenantPeople": "บัญชีผู้ใช้",
       "coreSettings": "ตั้งค่าองค์กร",
       "customers": "ลูกค้า",
