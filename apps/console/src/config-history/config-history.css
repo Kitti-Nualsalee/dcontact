@@ -1,73 +1,76 @@
-/* #1321 Configuration history in the Console — tokens only (`var(--dc-*)`), classes start with `ch-` */
-.ch-root {
+/* #1321 Configuration history in the Console — tokens only (`var(--dc-*)`), classes start with `cfh-` (`ch-` is the history page of agent-pages) */
+.cfh-root {
   padding: var(--dc-space-8);
   color: var(--dc-text-primary);
   font-size: var(--dc-text-base);
 }
 
-.ch-root h1,
-.ch-root p,
-.ch-root ul {
+.cfh-root h1,
+.cfh-root p,
+.cfh-root ul {
   margin: 0;
 }
 
-.ch-root ul {
+.cfh-root ul {
   padding: 0;
   list-style: none;
 }
 
-.ch-root h1 {
+.cfh-root h1 {
   font-size: var(--dc-text-xl);
   font-weight: var(--dc-weight-semibold);
 }
 
-.ch-root h1:focus-visible,
-.ch-scroll:focus-visible {
+.cfh-root h1:focus-visible,
+.cfh-end:focus-visible,
+.cfh-scroll:focus-visible {
   outline: none;
   box-shadow: var(--dc-focus-ring);
   border-radius: var(--dc-radius-sm);
 }
 
-.ch-head {
+.cfh-head {
   display: grid;
   gap: var(--dc-space-3);
   margin-block-end: var(--dc-space-6);
   max-inline-size: 60rem;
 }
 
-.ch-muted {
+.cfh-muted {
   color: var(--dc-text-muted);
   font-size: var(--dc-text-sm);
 }
 
-.ch-strong {
+.cfh-strong {
   font-weight: var(--dc-weight-semibold);
 }
 
-.ch-wrap {
+.cfh-wrap {
   overflow-wrap: anywhere;
 }
 
-.ch-block {
+.cfh-block {
   display: block;
 }
 
-.ch-filters {
+.cfh-filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: var(--dc-space-4);
 }
 
-.ch-filters > * {
+.cfh-filters > * {
   min-inline-size: 11rem;
 }
 
-.ch-filters > button {
+.cfh-filters > .cfh-export {
+  /* in line with the fields, whose labels are above them; an error below a field moves nothing */
+  margin-block-start: calc(var(--dc-text-sm) * 1.5 + var(--dc-space-2));
   min-inline-size: 0;
 }
 
-.ch-root .ch-object {
+.cfh-root .cfh-object {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -76,14 +79,14 @@
   overflow-wrap: anywhere;
 }
 
-.ch-notice {
+.cfh-notice {
   min-block-size: var(--dc-space-8);
   padding-block: var(--dc-space-2);
   color: var(--dc-text-secondary);
   font-size: var(--dc-text-sm);
 }
 
-.ch-alert {
+.cfh-alert {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -92,7 +95,7 @@
   color: var(--dc-critical-fg);
 }
 
-.ch-empty {
+.cfh-empty {
   display: grid;
   justify-items: center;
   gap: var(--dc-space-4);
@@ -102,51 +105,66 @@
   text-align: center;
 }
 
-.ch-scroll {
+.cfh-scroll {
   margin-block-end: var(--dc-space-5);
-  overflow-x: auto;
+  max-block-size: max(24rem, calc(100dvh - 20rem));
+  overflow: auto;
+}
+
+.cfh-table th {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+}
+
+.cfh-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* keep the existing list while reloading so the page does not jump */
-.ch-scroll[data-stale] {
+.cfh-scroll[data-stale] {
   opacity: 0.6;
 }
 
-.ch-table {
+.cfh-table {
   inline-size: 100%;
   min-inline-size: 46rem;
 }
 
-.ch-table td,
-.ch-table [role='rowheader'] {
+.cfh-table td,
+.cfh-table [role='rowheader'] {
   padding-block: var(--dc-space-3);
   vertical-align: top;
   white-space: normal;
 }
 
-.ch-only,
-.ch-more {
+.cfh-more {
   /* the label of a borderless button lines up with the text above it */
   margin-inline-start: calc(var(--dc-space-4) * -1);
 }
 
-.ch-time {
+.cfh-time {
   white-space: nowrap;
 }
 
-.ch-changes {
+.cfh-changes {
   display: grid;
   justify-items: start;
   gap: var(--dc-space-2);
   max-inline-size: 36rem;
 }
 
-.ch-skeleton {
+.cfh-skeleton {
   display: grid;
   gap: var(--dc-space-2);
 }
 
-.ch-skeleton > span {
+.cfh-skeleton > span {
   display: block;
   block-size: var(--dc-row-table);
   border-radius: var(--dc-radius-sm);
@@ -154,11 +172,15 @@
 }
 
 @media (max-width: 760px) {
-  .ch-root {
+  .cfh-root {
     padding: var(--dc-space-4);
   }
 
-  .ch-filters > * {
+  .cfh-filters > * {
     flex: 1 1 100%;
+  }
+
+  .cfh-filters > .cfh-export {
+    margin-block-start: 0;
   }
 }

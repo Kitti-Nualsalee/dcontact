@@ -31,15 +31,26 @@ import {
 import { EXPORT_MAX_ROWS, collectForExport, dayWindow, toCsv } from './model.js';
 import './config-history.css';
 
-type Failure = 'SIGNED_OUT' | 'FORBIDDEN' | 'UNAVAILABLE' | 'UNKNOWN';
+type FailureKey = 'SIGNED_OUT' | 'FORBIDDEN' | 'UNAVAILABLE' | 'UNKNOWN';
+/** what was being done decides where the message is shown and what trying again means */
+type Job = 'list' | 'more' | 'export';
+type Failure = { job: Job; key: FailureKey };
 /** what the API sends at run time cannot be checked against the catalog type */
 type LooseText = (key: string, options?: Record<string, unknown>) => string;
 
 const ALL = 'all';
+/** fields whose value is a code with a label; any other text is what a person typed */
+const CODED = new Set([
+  'emailChange',
+  'transcriptionMode',
+  'transcriptionLanguage',
+  'locale',
+  'language',
+]);
 /** more than this in one row pushes the next change off the screen */
 const SHOWN_CHANGES = 4;
 
-function failureOf(error: unknown): Failure {
+function failureOf(error: unknown): FailureKey {
   if (!(error instanceof ConfigHistoryApiError)) return 'UNKNOWN';
   if (error.status === 401) return 'SIGNED_OUT';
   if (error.status === 403) return 'FORBIDDEN';
@@ -52,19 +63,28 @@ function useHistoryText() {
   const tx = t as unknown as LooseText;
   /** a code this version does not know yet is shown as it is */
   const label = (group: string, code: string) => tx(`${group}.${code}`, { defaultValue: code });
-  const value = (input: ChangeValue | undefined) =>
-    input === null || input === undefined || input === ''
-      ? t('values.none')
-      : typeof input === 'boolean'
-        ? t(input ? 'values.on' : 'values.off')
-        : String(input);
+  const value = (field: string, input: ChangeValue | undefined) =>
+    // the channel pages set it in minutes
+    field === 'idleTimeoutSec' && typeof input === 'number'
+      ? String(input / 60)
+      : input === null || input === undefined || input === ''
+        ? t('values.none')
+        : typeof input === 'boolean'
+          ? t(input ? 'values.on' : 'values.off')
+          : CODED.has(field)
+            ? label(`valueLabels.${field}`, String(input))
+            : String(input);
   const change = (item: HistoryChange) => {
     const field = label('fields', item.field);
     if (item.field === 'other') return field;
     if (!('before' in item)) return t('change.named', { field });
     return item.before === null
-      ? t('change.set', { field, after: value(item.after) })
-      : t('change.values', { field, before: value(item.before), after: value(item.after) });
+      ? t('change.set', { field, after: value(item.field, item.after) })
+      : t('change.values', {
+          field,
+          before: value(item.field, item.before),
+          after: value(item.field, item.after),
+        });
   };
   const time = new Intl.DateTimeFormat(i18n.language === 'en' ? 'en-GB' : 'th-TH', {
     dateStyle: 'medium',
@@ -91,10 +111,13 @@ export function ConfigHistoryPage({
   const [actors, setActors] = useState<{ id: string; name: string }[]>([]);
   const [page, setPage] = useState<HistoryPage>();
   const [failure, setFailure] = useState<Failure>();
-  const [busy, setBusy] = useState<'list' | 'more' | 'export'>();
+  const [busy, setBusy] = useState<Job>();
   const [notice, setNotice] = useState('');
   const request = useRef<AbortController | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
+  const end = useRef<HTMLParagraphElement>(null);
+  const shown = (count: number, more: boolean) =>
+    count ? t(more ? 'shownLatest' : 'shownAll', { count }) : '';
 
   const window_ = dayWindow(from, to);
   const filter: HistoryFilter = {
@@ -105,7 +128,7 @@ export function ConfigHistoryPage({
   };
   const filterKey = window_ ? JSON.stringify(filter) : 'invalid';
 
-  const begin = (kind: 'list' | 'more' | 'export') => {
+  const begin = (kind: Job) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -127,13 +150,17 @@ export function ConfigHistoryPage({
         if (signal.aborted) return;
         setPage(next);
         if (next.actors) setActors(next.actors);
+        setNotice(
+          shown(next.items.length, !!next.nextCursor) ||
+            t(Object.keys(filter).length ? 'emptyFiltered' : 'empty'),
+        );
         setBusy(undefined);
       },
       (error: unknown) => {
         if (signal.aborted) return;
         // rows of another filter must not stay under the new one
         setPage(undefined);
-        setFailure(failureOf(error));
+        setFailure({ job: 'list', key: failureOf(error) });
         setBusy(undefined);
       },
     );
@@ -147,15 +174,15 @@ export function ConfigHistoryPage({
     try {
       const next = await api({ ...filter, cursor }, signal);
       if (signal.aborted) return;
-      setPage((current) => ({
-        items: [...(current?.items ?? []), ...next.items],
-        nextCursor: next.nextCursor,
-      }));
-      setNotice(t('moreLoaded', { count: next.items.length }));
+      const items = [...(page?.items ?? []), ...next.items];
+      setPage({ items, nextCursor: next.nextCursor });
+      setNotice(shown(items.length, !!next.nextCursor));
       setBusy(undefined);
+      // the button that was pressed is gone after the last page
+      if (!next.nextCursor) requestAnimationFrame(() => end.current?.focus());
     } catch (error) {
       if (signal.aborted) return;
-      setFailure(failureOf(error));
+      setFailure({ job: 'more', key: failureOf(error) });
       setBusy(undefined);
     }
   };
@@ -209,15 +236,15 @@ export function ConfigHistoryPage({
     } catch (error) {
       if (signal.aborted) return;
       setNotice('');
-      setFailure(failureOf(error));
+      setFailure({ job: 'export', key: failureOf(error) });
       setBusy(undefined);
     }
   };
 
   if (!ready)
     return (
-      <main className="ch-root" aria-busy="true">
-        <p className="ch-muted">{t('loading')}</p>
+      <main className="cfh-root" aria-busy="true">
+        <p className="cfh-muted">{t('loading')}</p>
       </main>
     );
 
@@ -228,19 +255,26 @@ export function ConfigHistoryPage({
     setFrom('');
     setTo('');
     setObject(null);
+    // the button that was pressed goes away with the filters
+    heading.current?.focus();
   };
-  const blocked = failure === 'FORBIDDEN' || failure === 'UNAVAILABLE' || failure === 'SIGNED_OUT';
+  const blocked = failure !== undefined && failure.key !== 'UNKNOWN';
+  const retry = () => {
+    heading.current?.focus();
+    if (failure?.job === 'export') void exportCsv();
+    else setRound((value) => value + 1);
+  };
   return (
-    <main className="ch-root">
-      <header className="ch-head">
+    <main className="cfh-root">
+      <header className="cfh-head">
         <h1 ref={heading} tabIndex={-1}>
           {t('title')}
         </h1>
-        <p className="ch-muted">{t('intro')}</p>
+        <p className="cfh-muted">{t('intro')}</p>
       </header>
 
       {blocked ? null : (
-        <div className="ch-filters" role="group" aria-label={t('filters.label')}>
+        <div className="cfh-filters" role="group" aria-label={t('filters.label')}>
           <Select
             label={t('filters.module')}
             selectedKey={module}
@@ -269,7 +303,9 @@ export function ConfigHistoryPage({
             errorMessage={t('filters.invalidDates')}
           />
           <Button
-            isDisabled={!page?.items.length || !!busy || !window_}
+            className="cfh-export"
+            isDisabled={!page?.items.length || !window_}
+            isPending={busy === 'export'}
             onPress={() => void exportCsv()}
           >
             {t('export.action')}
@@ -278,7 +314,7 @@ export function ConfigHistoryPage({
       )}
 
       {object ? (
-        <p className="ch-object">
+        <p className="cfh-object">
           <span>
             {t('filters.object', {
               type: label('objects', object.type),
@@ -298,24 +334,26 @@ export function ConfigHistoryPage({
         </p>
       ) : null}
 
-      <p className="ch-notice" role="status">
+      <p className="cfh-notice" role="status">
         {notice}
       </p>
 
-      {failure ? (
-        <section role="alert" className="ch-alert">
-          <p>{t(`errors.${failure}`)}</p>
-          {failure === 'SIGNED_OUT' && onSignIn ? (
+      {failure && failure.job !== 'more' ? (
+        <section role="alert" className="cfh-alert">
+          <p>
+            {failure.job === 'export' && failure.key === 'UNKNOWN'
+              ? t('export.failed')
+              : t(`errors.${failure.key}`)}
+          </p>
+          {failure.key === 'SIGNED_OUT' && onSignIn ? (
             <Button onPress={onSignIn}>{t('signIn')}</Button>
           ) : null}
-          {failure === 'UNKNOWN' ? (
-            <Button onPress={() => setRound((value) => value + 1)}>{t('retry')}</Button>
-          ) : null}
+          {failure.key === 'UNKNOWN' ? <Button onPress={retry}>{t('retry')}</Button> : null}
         </section>
       ) : null}
 
       {!page && busy === 'list' ? (
-        <div className="ch-skeleton" role="status" aria-label={t('loading')}>
+        <div className="cfh-skeleton" role="status" aria-label={t('loading')}>
           {Array.from({ length: 6 }, (_, index) => (
             <span key={index} />
           ))}
@@ -323,7 +361,7 @@ export function ConfigHistoryPage({
       ) : null}
 
       {page && !page.items.length ? (
-        <div className="ch-empty">
+        <div className="cfh-empty">
           <p>{t(filtered ? 'emptyFiltered' : 'empty')}</p>
           {filtered ? <Button onPress={clear}>{t('filters.clear')}</Button> : null}
         </div>
@@ -332,44 +370,54 @@ export function ConfigHistoryPage({
       {page?.items.length ? (
         <>
           <div
-            className="ch-scroll"
+            className="cfh-scroll"
             role="region"
             aria-label={t('tableRegion')}
             tabIndex={0}
             aria-busy={busy === 'list'}
             data-stale={busy === 'list' || undefined}
           >
-            <Table aria-label={t('title')} className="ch-table">
+            <Table aria-label={t('title')} className="cfh-table">
               <TableHeader>
                 <Column>{t('columns.at')}</Column>
                 <Column isRowHeader>{t('columns.what')}</Column>
                 <Column>{t('columns.changes')}</Column>
                 <Column>{t('columns.actor')}</Column>
+                <Column>
+                  <span className="cfh-hidden">{t('columns.rowActions')}</span>
+                </Column>
               </TableHeader>
               <TableBody>
                 {page.items.map((item) => (
                   <Row key={item.id} id={item.id}>
                     <Cell>
-                      <time dateTime={item.at} className="ch-time">
+                      <time dateTime={item.at} className="cfh-time">
                         {time(item.at)}
                       </time>
                     </Cell>
                     <Cell>
-                      <span className="ch-block ch-strong">
+                      <span className="cfh-block cfh-strong">
                         {t('what', {
                           action: label('actions', item.action),
                           type: label('objects', item.object.type),
                         })}
                       </span>
                       {item.object.name ? (
-                        <bdi className="ch-block ch-wrap">{item.object.name}</bdi>
+                        <bdi className="cfh-block cfh-wrap">{item.object.name}</bdi>
                       ) : null}
-                      <span className="ch-block ch-muted">{label('modules', item.module)}</span>
+                      <span className="cfh-block cfh-muted">{label('modules', item.module)}</span>
+                    </Cell>
+                    <Cell>
+                      <Changes item={item} />
+                    </Cell>
+                    <Cell>
+                      <bdi className="cfh-wrap">{item.actor.name ?? t('unknownActor')}</bdi>
+                    </Cell>
+                    <Cell>
                       {item.object.id && item.object.name && !object ? (
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="ch-only"
                           aria-label={t('filters.onlyThisOf', { name: item.object.name })}
                           onPress={() => {
                             setObject(item.object);
@@ -380,23 +428,29 @@ export function ConfigHistoryPage({
                         </Button>
                       ) : null}
                     </Cell>
-                    <Cell>
-                      <Changes item={item} />
-                    </Cell>
-                    <Cell>
-                      <bdi className="ch-wrap">{item.actor.name ?? t('unknownActor')}</bdi>
-                    </Cell>
                   </Row>
                 ))}
               </TableBody>
             </Table>
           </div>
+          {failure?.job === 'more' ? (
+            <p role="alert" className="cfh-alert">
+              {t(failure.key === 'UNKNOWN' ? 'moreFailed' : `errors.${failure.key}`)}
+            </p>
+          ) : null}
           {page.nextCursor ? (
-            <Button isDisabled={!!busy} onPress={() => void more(page.nextCursor!)}>
+            // stays enabled while it works, so the focus does not fall off the page
+            <Button
+              onPress={() => {
+                if (busy !== 'more') void more(page.nextCursor!);
+              }}
+            >
               {t(busy === 'more' ? 'loading' : 'more')}
             </Button>
           ) : (
-            <p className="ch-muted">{t('end')}</p>
+            <p ref={end} tabIndex={-1} className="cfh-muted cfh-end">
+              {t('end')}
+            </p>
           )}
         </>
       ) : null}
@@ -410,23 +464,23 @@ function Changes({ item }: { item: HistoryItem }) {
   const extra = item.changes.length - SHOWN_CHANGES;
   const shown = open || extra <= 1 ? item.changes : item.changes.slice(0, SHOWN_CHANGES);
   return (
-    <div className="ch-changes">
+    <div className="cfh-changes">
       {item.changes.length ? (
         <ul>
           {shown.map((row) => (
-            <li key={row.field} className="ch-wrap">
+            <li key={row.field} className="cfh-wrap">
               {change(row)}
             </li>
           ))}
         </ul>
       ) : item.reason ? null : (
-        <span className="ch-muted">{t('noDetail')}</span>
+        <span className="cfh-muted">{t('noDetail')}</span>
       )}
       {extra > 1 ? (
         <Button
           size="sm"
           variant="ghost"
-          className="ch-more"
+          className="cfh-more"
           aria-expanded={open}
           onPress={() => setOpen((value) => !value)}
         >
@@ -434,7 +488,7 @@ function Changes({ item }: { item: HistoryItem }) {
         </Button>
       ) : null}
       {item.reason ? (
-        <p className="ch-wrap ch-muted">{t('reason', { reason: item.reason })}</p>
+        <p className="cfh-wrap cfh-muted">{t('reason', { reason: item.reason })}</p>
       ) : null}
     </div>
   );

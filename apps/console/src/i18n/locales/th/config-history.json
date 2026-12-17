@@ -5,7 +5,6 @@
   "retry": "ลองอีกครั้ง",
   "signIn": "เข้าสู่ระบบ",
   "more": "ดูรายการเก่ากว่านี้",
-  "moreLoaded": "เพิ่มมาอีก {{count}} รายการ",
   "end": "แสดงครบทุกรายการแล้ว",
   "empty": "ยังไม่มีการเปลี่ยนการตั้งค่า",
   "emptyFiltered": "ไม่มีการเปลี่ยนที่ตรงกับตัวกรอง",
@@ -26,7 +25,8 @@
     "object": "ชื่อ",
     "reason": "เหตุผล",
     "objectId": "รหัสรายการ",
-    "actorId": "รหัสผู้เปลี่ยน"
+    "actorId": "รหัสผู้เปลี่ยน",
+    "rowActions": "ตัวเลือกของแถว"
   },
   "filters": {
     "label": "ตัวกรองประวัติ",
@@ -46,8 +46,9 @@
   "export": {
     "action": "ดาวน์โหลด CSV",
     "working": "กำลังเตรียมไฟล์",
-    "done": "ดาวน์โหลดแล้ว {{count}} รายการ",
-    "truncated": "ไฟล์มีเฉพาะ {{count}} รายการล่าสุด ใช้ตัวกรองเพื่อให้ได้ครบ"
+    "truncated": "ไฟล์มีเฉพาะ {{count}} รายการล่าสุด ใช้ตัวกรองเพื่อให้ได้ครบ",
+    "failed": "ดาวน์โหลดไฟล์ไม่สำเร็จ",
+    "done_other": "ดาวน์โหลดแล้ว {{count}} รายการ"
   },
   "change": {
     "named": "{{field}} (มีการเปลี่ยน)",
@@ -63,7 +64,7 @@
   },
   "errors": {
     "SIGNED_OUT": "เข้าสู่ระบบอีกครั้งเพื่อดูประวัติ",
-    "FORBIDDEN": "เฉพาะ Admin และผู้ดูแลการปฏิบัติตามข้อกำหนดเท่านั้นที่ดูหน้านี้ได้",
+    "FORBIDDEN": "บัญชีนี้ไม่มีสิทธิ์ดูหน้านี้ เปิดได้เฉพาะผู้ดูแลระบบและ Compliance ติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์",
     "UNAVAILABLE": "ระบบนี้ยังไม่ได้เปิดหน้าประวัติการตั้งค่า",
     "UNKNOWN": "โหลดประวัติไม่สำเร็จ"
   },
@@ -76,10 +77,10 @@
     "hours": "เวลาทำการ",
     "dispositions": "ผลการติดต่อ",
     "prompts": "ไฟล์เสียง",
-    "flows": "Flow",
+    "flows": "ผังการทำงาน",
     "embedding": "การฝัง dphone",
     "menu": "เมนู",
-    "quality": "แบบประเมินคุณภาพ",
+    "quality": "ฟอร์มประเมินคุณภาพ",
     "wfm": "ตารางกะ"
   },
   "actions": {
@@ -115,14 +116,14 @@
     "lineChannel": "LINE",
     "chatSettings": "การตั้งค่าแชตรวม",
     "businessHours": "ตารางเวลาทำการ",
-    "closureSet": "ชุดวันหยุด",
+    "closureSet": "ชุดวันปิด",
     "disposition": "ผลการติดต่อ",
     "dispositionSet": "ชุดผลการติดต่อ",
     "prompt": "ไฟล์เสียง",
-    "flow": "Flow",
+    "flow": "ผังการทำงาน",
     "embedOrigin": "เว็บไซต์ที่ฝัง dphone",
     "menuPins": "เมนูเริ่มต้นของทุกคน",
-    "qmForm": "แบบประเมิน",
+    "qmForm": "ฟอร์มประเมินคุณภาพ",
     "wfmSchedule": "ตารางกะ"
   },
   "fields": {
@@ -131,16 +132,16 @@
     "isActive": "เปิดใช้งาน",
     "enabled": "เปิดใช้งาน",
     "priority": "ลำดับความสำคัญ",
-    "slaThresholdSec": "เป้าหมายรับสาย (วินาที)",
-    "maxWaitSec": "รอนานสุด (วินาที)",
-    "offerTimeoutSec": "เวลาดังต่อคน (วินาที)",
-    "offerCooldownSec": "พักหลังไม่รับสาย (วินาที)",
+    "slaThresholdSec": "รับสายภายใน (วินาที)",
+    "maxWaitSec": "เวลารอสูงสุด (วินาที)",
+    "offerTimeoutSec": "เวลาให้ Agent แต่ละคนรับสาย (วินาที)",
+    "offerCooldownSec": "พักการเสนอให้คนที่ไม่รับ (วินาที)",
     "recordingEnabled": "บันทึกเสียง",
     "recordingPauseEnabled": "หยุดบันทึกชั่วคราวได้",
-    "transcription": "การถอดเสียง",
-    "transcriptionMode": "การถอดเสียง",
-    "transcriptionLanguage": "ภาษาที่ถอดเสียง",
-    "transcriptionMaxAttempts": "จำนวนครั้งที่ลองถอดเสียง",
+    "transcription": "การถอดความ",
+    "transcriptionMode": "การถอดความ",
+    "transcriptionLanguage": "ภาษาที่ใช้ในสาย",
+    "transcriptionMaxAttempts": "จำนวนครั้งที่ลองถอดความ",
     "autoQmEnabled": "ประเมินคุณภาพอัตโนมัติ",
     "teamId": "ทีม",
     "destination": "เบอร์รับสายตรง",
@@ -156,9 +157,9 @@
     "timeZone": "เขตเวลา",
     "timezone": "เขตเวลา",
     "reasons": "รายการเหตุผล",
-    "emailChange": "ผู้ใช้เปลี่ยนอีเมลเอง",
-    "mfaRequired": "บังคับยืนยันตัวตนสองขั้น",
-    "idleTimeoutSec": "ปิดแชตเมื่อเงียบ (วินาที)",
+    "emailChange": "การเปลี่ยนอีเมลของผู้ใช้",
+    "mfaRequired": "บังคับใช้ 2FA กับผู้ใช้ทุกคน",
+    "idleTimeoutSec": "ปิดแชตเมื่อเงียบ (นาที)",
     "allowedOrigins": "เว็บไซต์ที่อนุญาต",
     "greetingTh": "คำทักทายภาษาไทย",
     "greetingEn": "คำทักทายภาษาอังกฤษ",
@@ -170,18 +171,18 @@
     "maxChatsPerAgent": "จำนวนแชตสูงสุดต่อ Agent",
     "status": "สถานะ",
     "weekly": "เวลาเปิดรายสัปดาห์",
-    "closureSetId": "ชุดวันหยุด",
-    "closures": "วันหยุด",
+    "closureSetId": "ชุดวันปิด",
+    "closures": "วันปิด",
     "nameTh": "ชื่อภาษาไทย",
     "nameEn": "ชื่อภาษาอังกฤษ",
-    "category": "หมวดหมู่",
+    "category": "หมวด",
     "required": "บังคับเลือกผล",
-    "wrapupLimitSec": "เวลาหลังวางสายสูงสุด (วินาที)",
-    "outcomeKind": "ประเภทของผล",
+    "wrapupLimitSec": "เวลาสรุปงาน (วินาที)",
+    "outcomeKind": "ชนิดผล",
     "setId": "ชุดผล",
     "defaultDispositionId": "ผลเริ่มต้น",
     "defaultSetId": "ชุดเริ่มต้น",
-    "noteTemplate": "แบบร่างโน้ต",
+    "noteTemplate": "แม่แบบโน้ต",
     "language": "ภาษา",
     "version": "เวอร์ชัน",
     "description": "คำอธิบาย",
@@ -189,5 +190,34 @@
     "label": "ชื่อเรียก",
     "screenPopLevel": "ข้อมูลที่ส่งให้เว็บไซต์",
     "shiftCount": "จำนวนกะ"
-  }
+  },
+  "moreFailed": "โหลดรายการเก่าไม่สำเร็จ กดอีกครั้งเพื่อลองใหม่",
+  "valueLabels": {
+    "emailChange": {
+      "VERIFY": "ต้องยืนยันอีเมลใหม่ก่อน (แนะนำ)",
+      "IMMEDIATE": "เปลี่ยนได้ทันที",
+      "ADMIN_ONLY": "ผู้ดูแลระบบเปลี่ยนให้เท่านั้น"
+    },
+    "transcriptionMode": {
+      "OFF": "ปิด",
+      "AUTOMATIC": "ทุกสายอัตโนมัติ",
+      "MANUAL": "เมื่อสั่ง"
+    },
+    "locale": {
+      "th": "ไทย",
+      "en": "อังกฤษ"
+    },
+    "language": {
+      "th": "ไทย",
+      "en": "อังกฤษ"
+    },
+    "transcriptionLanguage": {
+      "th": "ไทย",
+      "en": "อังกฤษ",
+      "th-TH": "ไทย",
+      "en-US": "อังกฤษ"
+    }
+  },
+  "shownLatest_other": "แสดง {{count}} รายการล่าสุด",
+  "shownAll_other": "แสดงทั้งหมด {{count}} รายการ"
 }

@@ -5,7 +5,6 @@
   "retry": "Try again",
   "signIn": "Sign in",
   "more": "Show older changes",
-  "moreLoaded": "{{count}} more changes shown",
   "end": "All changes are shown",
   "empty": "No settings have been changed yet",
   "emptyFiltered": "No changes match the filters",
@@ -26,7 +25,8 @@
     "object": "Name",
     "reason": "Reason",
     "objectId": "Item ID",
-    "actorId": "User ID"
+    "actorId": "User ID",
+    "rowActions": "Row options"
   },
   "filters": {
     "label": "History filters",
@@ -46,8 +46,10 @@
   "export": {
     "action": "Download CSV",
     "working": "Preparing the file",
-    "done": "{{count}} changes downloaded",
-    "truncated": "The file holds only the latest {{count}} changes. Narrow the filters to get all of them."
+    "truncated": "The file holds only the latest {{count}} changes. Narrow the filters to get all of them.",
+    "failed": "The file could not be downloaded",
+    "done_one": "{{count}} change downloaded",
+    "done_other": "{{count}} changes downloaded"
   },
   "change": {
     "named": "{{field}} (changed)",
@@ -63,7 +65,7 @@
   },
   "errors": {
     "SIGNED_OUT": "Sign in again to see the history",
-    "FORBIDDEN": "Only Admins and compliance officers can see this page",
+    "FORBIDDEN": "This account cannot see this page. Only administrators and Compliance can. Contact your administrator for access.",
     "UNAVAILABLE": "Configuration history is not turned on in this system",
     "UNKNOWN": "The history could not be loaded"
   },
@@ -131,15 +133,15 @@
     "isActive": "Active",
     "enabled": "Active",
     "priority": "Priority",
-    "slaThresholdSec": "Service level target (seconds)",
+    "slaThresholdSec": "Answer within (seconds)",
     "maxWaitSec": "Longest wait (seconds)",
-    "offerTimeoutSec": "Ring time per Agent (seconds)",
+    "offerTimeoutSec": "Time for each Agent to answer (seconds)",
     "offerCooldownSec": "Pause after a missed call (seconds)",
     "recordingEnabled": "Call recording",
     "recordingPauseEnabled": "Recording can be paused",
     "transcription": "Transcription",
     "transcriptionMode": "Transcription",
-    "transcriptionLanguage": "Transcription language",
+    "transcriptionLanguage": "Language of the calls",
     "transcriptionMaxAttempts": "Transcription attempts",
     "autoQmEnabled": "Automatic quality review",
     "teamId": "Team",
@@ -156,9 +158,9 @@
     "timeZone": "Time zone",
     "timezone": "Time zone",
     "reasons": "Reasons",
-    "emailChange": "Users can change their email",
-    "mfaRequired": "Two-step sign-in required",
-    "idleTimeoutSec": "Close idle chats after (seconds)",
+    "emailChange": "Email changes by users",
+    "mfaRequired": "Require 2FA for everyone",
+    "idleTimeoutSec": "Close idle chats after (minutes)",
     "allowedOrigins": "Allowed websites",
     "greetingTh": "Thai greeting",
     "greetingEn": "English greeting",
@@ -177,7 +179,7 @@
     "category": "Category",
     "required": "Result required",
     "wrapupLimitSec": "After-call time limit (seconds)",
-    "outcomeKind": "Kind of result",
+    "outcomeKind": "Outcome kind",
     "setId": "Set",
     "defaultDispositionId": "Default result",
     "defaultSetId": "Default set",
@@ -189,5 +191,36 @@
     "label": "Label",
     "screenPopLevel": "Data shared with the website",
     "shiftCount": "Shifts"
+  },
+  "moreFailed": "Older changes could not be loaded. Press again to retry.",
+  "shownLatest_one": "Showing the latest change",
+  "shownLatest_other": "Showing the latest {{count}} changes",
+  "shownAll_one": "Showing {{count}} change",
+  "shownAll_other": "Showing all {{count}} changes",
+  "valueLabels": {
+    "emailChange": {
+      "VERIFY": "Require confirming the new email (recommended)",
+      "IMMEDIATE": "Change immediately",
+      "ADMIN_ONLY": "Administrators only"
+    },
+    "transcriptionMode": {
+      "OFF": "Off",
+      "AUTOMATIC": "Every call automatically",
+      "MANUAL": "On request"
+    },
+    "locale": {
+      "th": "Thai",
+      "en": "English"
+    },
+    "language": {
+      "th": "Thai",
+      "en": "English"
+    },
+    "transcriptionLanguage": {
+      "th": "Thai",
+      "en": "English",
+      "th-TH": "Thai",
+      "en-US": "English"
+    }
   }
 }

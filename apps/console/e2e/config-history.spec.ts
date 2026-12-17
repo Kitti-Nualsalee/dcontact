@@ -130,7 +130,11 @@ test.describe('English', () => {
 
     await page.getByRole('button', { name: t('more') }).click();
     await expect(page.getByRole('row')).toHaveCount(5);
-    await expect(page.getByText(t('end'))).toBeVisible();
+    // the pressed button is gone after the last page
+    await expect(page.getByText(t('end'))).toBeFocused();
+    await expect(
+      page.getByRole('status').getByText(t('shownAll_other', { count: 4 })),
+    ).toBeVisible();
 
     const results = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
@@ -186,7 +190,7 @@ test.describe('English', () => {
     expect(lines[1]).toContain('"Chat channels","Updated","LINE","Shop","Ada Admin"');
     expect(text).not.toContain('Busy season');
     expect(asked.at(-1)!.get('actorId')).toBe(ADMIN.id);
-    await expect(page.getByText(t('export.done', { count: 3 }))).toBeVisible();
+    await expect(page.getByText(t('export.done_other', { count: 3 }))).toBeVisible();
   });
 
   test('says what went wrong, and an empty filter can be cleared', async ({ page }) => {
@@ -195,9 +199,22 @@ test.describe('English', () => {
     await expect(page.getByRole('alert')).toContainText(t('errors.UNKNOWN'));
     status = 200;
     await page.getByRole('button', { name: t('retry') }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
     await expect(page.getByRole('row')).toHaveCount(4);
+    // older changes that fail keep the rows, say so next to the button and can be asked for again
+    status = 500;
+    await page.getByRole('button', { name: t('more') }).click();
+    await expect(page.getByRole('alert')).toContainText(t('moreFailed'));
+    await expect(page.getByRole('button', { name: t('more') })).toBeFocused();
+    await page.getByRole('button', { name: t('export.action') }).click();
+    await expect(page.getByRole('alert')).toContainText(t('export.failed'));
+    await expect(page.getByRole('row')).toHaveCount(4);
+    status = 200;
+    await page.getByRole('button', { name: t('more') }).click();
+    await expect(page.getByRole('row')).toHaveCount(5);
+
     await pick(page, t('filters.module'), t('modules.wfm'));
-    await expect(page.getByText(t('emptyFiltered'))).toBeVisible();
+    await expect(page.getByRole('status').getByText(t('emptyFiltered'))).toBeVisible();
     await page.getByRole('button', { name: t('filters.clear') }).click();
     await expect(page.getByRole('row')).toHaveCount(4);
     status = 403;
