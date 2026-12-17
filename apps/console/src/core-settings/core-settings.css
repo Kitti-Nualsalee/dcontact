@@ -155,6 +155,10 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--dc-space-2);
 }
+.agent-policy__reading dt {
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-sm);
+}
 .agent-policy__problem {
   color: var(--dc-critical-fg);
 }

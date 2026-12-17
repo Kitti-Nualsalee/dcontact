@@ -231,7 +231,12 @@ test('#1329 where the tenant does not require a reason, Not Ready can start with
   );
   await selector(page).click();
   await page
-    .getByRole('option', { name: th('workspace:agentStatus.state.BREAK'), exact: true })
+    .getByRole('option', {
+      name: th('workspace:agentStatus.notReadyWith', {
+        reason: th('workspace:agentStatus.noReason'),
+      }),
+      exact: true,
+    })
     .click();
   await expect.poll(() => server.commands.at(-1)).toEqual({ state: 'BREAK' });
 });

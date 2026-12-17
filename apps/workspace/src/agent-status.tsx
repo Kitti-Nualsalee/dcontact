@@ -177,7 +177,13 @@ export function StatusGate({
                 />
                 <span className="aw-gate-option-copy">
                   <strong>{t(`agentStatus.state.${option}`)}</strong>
-                  <small>{t(`agentStatus.gate.hint.${option}`)}</small>
+                  <small>
+                    {t(
+                      option === 'BREAK' && reasonOptional
+                        ? 'agentStatus.gate.hint.BREAK_OPTIONAL'
+                        : `agentStatus.gate.hint.${option}`,
+                    )}
+                  </small>
                 </span>
               </label>
               {option === 'BREAK' && state === 'BREAK' ? (
@@ -411,7 +417,10 @@ export function StatusSelector({
     !systemReason &&
     changedBy !== 'SUPERVISOR' &&
     changedBy !== 'AGENT';
-  const noReason = { id: 'BREAK:', label: t('agentStatus.state.BREAK') };
+  const noReason = {
+    id: 'BREAK:',
+    label: t('agentStatus.notReadyWith', { reason: t('agentStatus.noReason') }),
+  };
   const breakLabel = systemReason
     ? t(`agentStatus.system.${systemReason}.state`)
     : t('agentStatus.state.BREAK');

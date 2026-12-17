@@ -156,10 +156,11 @@ export function AgentPolicyPanel({
           </dd>
         </dl>
       ) : null}
-      {form && saved ? (
+      {form ? (
+        // shown while loading too (disabled), so nothing moves when the rules arrive
         <Checkbox
           isSelected={reasonRequired}
-          isDisabled={busy || status === 'ACCESS_DENIED'}
+          isDisabled={!saved || busy || status === 'ACCESS_DENIED'}
           onChange={(value) => {
             setReasonRequired(value);
             if (status !== 'CONFLICT') setStatus('READY');

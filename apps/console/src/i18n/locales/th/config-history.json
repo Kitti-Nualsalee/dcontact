@@ -213,7 +213,7 @@
     "effect": "การทำงาน",
     "reason": "เหตุผล",
     "expiresAt": "หมดอายุ",
-    "notReadyReasonRequired": "บังคับเลือกเหตุผลเมื่อไม่พร้อม"
+    "notReadyReasonRequired": "บังคับเลือกเหตุผลเมื่อ Not Ready"
   },
   "moreFailed": "โหลดรายการเก่าไม่สำเร็จ กดอีกครั้งเพื่อลองใหม่",
   "valueLabels": {

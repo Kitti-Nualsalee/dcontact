@@ -133,7 +133,7 @@
       "order": "Use the arrow buttons to reorder. Agents see reasons in this order.",
       "disable": "A reason you turn off disappears from agents' choices right away. Agents already in it stay until they change status.",
       "inUse": "Reasons that have been used can't be deleted, so history and reports can still show their names. Turn them off instead.",
-      "atLeastOne": "Keep at least one reason on, or agents can't choose Not Ready."
+      "atLeastOne": "Keep at least one reason on, or agents can choose Not Ready only when a reason is optional."
     },
     "status": {
       "LOADING": "Loading reasons",
@@ -178,7 +178,7 @@
     "status": {
       "LOADING": "Loading the rules",
       "SAVING": "Saving",
-      "SAVED": "Rules saved. They apply from the next offer.",
+      "SAVED": "Rules saved. Agents with Workspace open see the reason rule after they reload.",
       "CONFLICT": "Someone changed these rules before you. Load the latest version and edit again.",
       "ACCESS_DENIED": "This account cannot see or change these rules. Contact your administrator.",
       "FAILED": "The rules could not be saved. Your choice is still here. Try saving again.",
@@ -188,7 +188,8 @@
     "help": {
       "counts": "Queue calls and chats count together. A call that never reached the phone, or that the customer ended first, does not count.",
       "resets": "Counting starts again when the Agent takes or finishes work, and when someone changes the status or this rule.",
-      "back": "The Agent sees why in their workspace and can go Ready again themselves."
+      "back": "The Agent sees why in their workspace and can go Ready again themselves.",
+      "reason": "When a reason is optional, Agents can choose Not Ready · No reason in Workspace. D-Phone still asks for one."
     }
   }
 }
