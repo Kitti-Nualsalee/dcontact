@@ -3,6 +3,7 @@ import { useTranslation } from '@d-contact/i18n/react';
 import { Button } from '@d-contact/ui-react';
 import { askDeviceHub, type DeviceHubTrouble } from './external-phone-control.js';
 import { VOICE_DEVICES_PATH } from './devices/device-api.js';
+import { useShellTokens } from './shell/tokens.js';
 
 const TIMEOUT_MS = 10_000;
 const FIRST_RETRY_MS = 2_000;
@@ -27,6 +28,7 @@ export function PhoneControlQuestion({
   onAnswer: (deviceHub: boolean) => void;
 }) {
   const { t } = useTranslation('workspace');
+  const tokensReady = useShellTokens();
   const [trouble, setTrouble] = useState<DeviceHubTrouble>();
   const [round, setRound] = useState(0);
   const answer = useRef(onAnswer);
@@ -61,8 +63,10 @@ export function PhoneControlQuestion({
     };
   }, [signedIn, apiBaseUrl, accessToken, round]);
 
+  // the questions above do not wait for the styles
+  if (!tokensReady) return null;
   return (
-    <section className="aw-panel">
+    <section className="aw-root aw-in-shell aw-phone-question">
       <div role="status">
         <h2>{t(trouble ? 'phoneControl.failedTitle' : 'phoneControl.title')}</h2>
         <p>{t(trouble ? `phoneControl.${trouble}` : 'phoneControl.detail')}</p>
