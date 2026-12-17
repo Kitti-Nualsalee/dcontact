@@ -105,6 +105,7 @@ async function fixture(options: { ready?: boolean } = {}) {
     contact,
     commands,
     legs,
+    port,
     runtime,
     start,
     interaction,
@@ -196,6 +197,36 @@ test('dialing rings the Agent first; once the Agent answers the call is ACTIVE w
     f.commands.map((command) => command.type),
     ['callback.originate', 'call.hangup'],
   );
+});
+
+test('a callback never waits for the hangup event of a customer who may not have been dialed yet', async () => {
+  const f = await fixture();
+  // FreeSWITCH dialed the Agent, but its answer to the command was lost
+  f.port.execute = async (command) => {
+    f.commands.push(command);
+    return { confirmed: false };
+  };
+  const call = await f.start();
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  const originate = f.commands[0]!;
+  await f.runtime.handle({
+    tenantId: f.tenantId,
+    telephonyNodeId: NODE,
+    callUuid: call.callUuid,
+    type: 'call.answered',
+    offerId: originate.offerId!,
+    agentId: f.agentId,
+    blegUuid: originate.blegUuid,
+  });
+  Object.assign(f.legs, { callerExists: false, blegExists: false });
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  assert.equal((await f.interaction(call.interactionId)).state, 'ACTIVE');
+  // its commands are still worked on: the one that was answered meanwhile is void, and nobody is dialed twice
+  assert.deepEqual(
+    await owner.$queryRaw`SELECT command_type AS type,status FROM voice_managed_commands WHERE tenant_id=${f.tenantId}::uuid`,
+    [{ type: 'callback.originate', status: 'OBSOLETE' }],
+  );
+  assert.equal(f.commands.length, 1);
 });
 
 test('an Agent who does not answer D-Phone in time ends the attempt; it is never offered to someone else', async () => {

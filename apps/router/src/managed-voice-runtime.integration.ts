@@ -408,6 +408,53 @@ test('a leg that is gone waits for its hangup event, which says who hung up', as
   assert.deepEqual(await lost.ended(), ['WRAPUP', 'AGENT_HANGUP']);
 });
 
+test('calls that wait for their hangup event do not keep back the commands of another call', async (testContext) => {
+  // a round works on four calls at a time: as many wait, all of them ahead of the other call
+  const context = await fixture(0, 5, 60_000);
+  testContext.after(context.close);
+  const { runtime, event, commands, port, tenantId } = context;
+  const sent = (callUuid: string, type: ManagedVoiceDirectCommand['type']) =>
+    commands.filter((command) => command.callUuid === callUuid && command.type === type);
+  const answer = (callUuid: string): ManagedVoiceEvent => {
+    const [offer] = sent(callUuid, 'offer.create');
+    return {
+      ...event,
+      callUuid,
+      type: 'call.answered',
+      agentId: offer!.agentId,
+      offerId: offer!.offerId!,
+      blegUuid: offer!.blegUuid,
+    };
+  };
+  const waiting: string[] = Array.from({ length: 4 }, () => randomUUID());
+  for (const callUuid of waiting) {
+    await handleAndFlush(runtime, { ...event, callUuid });
+    // not flushed: `call.bridge` is still to be sent when the customer's leg is gone
+    assert.equal((await runtime.handle(answer(callUuid)))?.status, 'ACTIVE');
+    port.readback = async (command) => ({
+      callerExists: !waiting.includes(command.callUuid),
+      blegExists: true,
+    });
+  }
+  const other = randomUUID();
+  await handleAndFlush(runtime, { ...event, callUuid: other });
+  assert.equal(sent(other, 'offer.create').length, 1);
+  await handleAndFlush(runtime, answer(other));
+  assert.equal(sent(other, 'call.bridge').length, 1);
+  for (const callUuid of waiting) assert.equal(sent(callUuid, 'call.bridge').length, 0);
+
+  // only their own event ends the wait
+  await handleAndFlush(runtime, {
+    ...event,
+    callUuid: waiting[0]!,
+    type: 'call.hangup',
+    hangupInitiator: 'caller',
+  });
+  assert.equal(sent(waiting[0]!, 'call.hangup').length, 1);
+  assert.equal(sent(waiting[1]!, 'call.hangup').length, 0);
+  assert.equal(await context.owner.interaction.count({ where: { tenantId, state: 'ACTIVE' } }), 4);
+});
+
 test('T1b events of a transferred call reach its last segment; the one before stays as it ended', async (testContext) => {
   const context = await fixture();
   testContext.after(context.close);
@@ -1919,6 +1966,7 @@ test('T2 a customer whose leg is gone without an event ends the request', async 
   assert.equal((await context.transfer()).status, 'CUSTOMER_LEFT');
   assert.equal((await context.work(context.interactionId)).state, 'WRAPUP');
   assert.equal(context.sent('transfer.hold').length, 0);
+  assert.equal(context.sent('call.hangup').length, 1, 'the round that ends the call sends again');
 });
 
 test('T2 a customer who hangs up before the hold is sent is recorded as the one who hung up', async (testContext) => {
@@ -1938,7 +1986,18 @@ test('T2 a customer who hangs up before the hold is sent is recorded as the one 
     (await context.segments()).map((row) => row.terminalReason),
     ['CALLER_HANGUP'],
   );
+  // what was kept back is settled with the next round: the hold is void and the Agent's leg ends
+  await context.flush();
   assert.equal(context.sent('transfer.hold').length, 0);
+  assert.equal(context.sent('call.hangup').length, 1);
+  assert.deepEqual(
+    await context.owner.$queryRaw`SELECT command_type AS type,status FROM voice_managed_commands
+      WHERE tenant_id=${context.tenantId}::uuid AND command_type IN ('transfer.hold','call.hangup') ORDER BY command_type`,
+    [
+      { type: 'call.hangup', status: 'CONFIRMED' },
+      { type: 'transfer.hold', status: 'OBSOLETE' },
+    ],
+  );
 });
 
 test('T2 the waiting sound of a transferred call starts again when it ends and after a restart', async (testContext) => {
