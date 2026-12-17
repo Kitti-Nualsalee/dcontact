@@ -56,17 +56,23 @@ const commandGroupId =
   process.env.TELEPHONY_COMMAND_GROUP_ID ?? `dcontact-telephony-command-${nodeId}-v1`;
 const repositoryRoot = resolve(__dirname, '../../..');
 
+/** how long after the start of this process a part of it was ready (#1315) */
+const reached = (part: string) =>
+  console.error(`[telephony] ${part}`, { uptimeMs: Math.round(process.uptime() * 1000) });
+
 async function main() {
   const database = new PrismaClient();
   const producer = await createProducer(`dcontact-telephony-${nodeId}`);
   // #1123: connect to ESL only once everything that reads the socket is ready (below). FreeSWITCH closes an inbound ESL
-  // connection that does not answer auth/request within about 25 seconds, and joining the Kafka command group can take
-  // longer than that after a restart (the previous member's session must expire first); connecting early made every
-  // restart miss the auth window, exit, and restart again
+  // connection that does not answer auth/request within about 25 seconds
   const socket = new net.Socket();
-  socket.on('error', (error) => console.error('[telephony] ESL connection error', error));
   let buffer = '';
   let authenticated = false;
+  let waiting = false;
+  socket.on('error', (error) => {
+    // while FreeSWITCH is down this comes every second
+    if (authenticated || !waiting) console.error('[telephony] ESL connection error', error);
+  });
   const outboundBindingByCallUuid = new Map<
     string,
     { tenantId: string; deliveryId?: string; providerRequestKey?: string }
@@ -74,6 +80,8 @@ async function main() {
   const commandAdapter = new FreeSwitchCommandAdapter(
     {
       command: async (command) => {
+        // before auth FreeSWITCH drops it although the socket takes it; rejected, Kafka delivers it again
+        if (!authenticated) throw new Error('ESL_NOT_CONNECTED');
         await new Promise<void>((resolve, reject) =>
           socket.write(`${command}\n\n`, (error) => (error ? reject(error) : resolve())),
         );
@@ -207,7 +215,11 @@ async function main() {
     database,
     new E1EslCommandClient({ host, port, password }),
   );
-  const consumer = await createConsumer<TelephonyCommand>({
+  // #1315: not awaited before ESL connects. After a kill the group lets this member in only when the session of the old
+  // one has expired (about 30 seconds), and until ESL is back nobody joins a customer with an Agent who has answered.
+  // The commands that come this way still wait for the group: of legacy calls, the pause of a recording, and the end of
+  // a Phone line or a SIP registration
+  const joining = createConsumer<TelephonyCommand>({
     clientId: `dcontact-telephony-${nodeId}`,
     groupId: commandGroupId,
     topics: [KAFKA_TOPICS.TELEPHONY_COMMANDS],
@@ -241,8 +253,17 @@ async function main() {
       socket.write(`auth ${password}\n\n`);
       return;
     }
+    if (
+      !authenticated &&
+      (/rude-rejection/i.test(header) || /^Reply-Text:\s*-ERR/im.test(header))
+    ) {
+      // a wrong password or the ACL: waiting does not help, and a restarting container is seen
+      console.error('[telephony] FreeSWITCH refused the ESL connection; exiting');
+      process.exit(1);
+    }
     if (!authenticated && /\+OK accepted/i.test(frame)) {
       authenticated = true;
+      reached('FreeSWITCH connected');
       socket.write(
         `events plain CHANNEL_CREATE CHANNEL_PARK${managed ? ' CHANNEL_ANSWER' : ''} CHANNEL_BRIDGE CHANNEL_HANGUP_COMPLETE DTMF DETECTED_SPEECH BACKGROUND_JOB${voicePrompts ? ' PLAYBACK_STOP' : ''}\n\n`,
       );
@@ -425,6 +446,18 @@ async function main() {
     for (let next = nextFrame(); next; next = nextFrame())
       await handleFrame(next.header, next.frame);
   };
+  let stopping = false;
+  // FreeSWITCH is not up yet: ending here would restart this process over and over, each time as one more Kafka member
+  // whose session the next one waits for
+  socket.on('close', () => {
+    if (stopping || authenticated) return;
+    buffer = '';
+    if (!waiting) console.error('[telephony] waiting for FreeSWITCH, trying every second');
+    waiting = true;
+    setTimeout(() => {
+      if (!stopping) socket.connect({ host, port });
+    }, 1_000);
+  });
   if (managed) {
     // managed must receive the events of the same call in order (offer before answer before bridge), so they are ordered per call
     // Different calls can still run concurrently, so slow work of a legacy call (audio archive, Kafka) does not block other calls
@@ -440,18 +473,11 @@ async function main() {
         );
       }
     });
-    let stopping = false;
     socket.on('close', () => {
-      if (stopping) return;
+      if (stopping || !authenticated) return;
       stopping = true;
       console.error('[telephony] ESL connection closed; withdrawing managed readiness and exiting');
       void managed.stop().finally(() => process.exit(1));
-    });
-    process.once('SIGINT', () => {
-      stopping = true;
-    });
-    process.once('SIGTERM', () => {
-      stopping = true;
     });
     managed.start();
   } else {
@@ -465,6 +491,7 @@ async function main() {
   }, 5_000);
   archiveRetryTimer.unref();
   const shutdown = async () => {
+    stopping = true;
     clearInterval(archiveRetryTimer);
     socket.removeAllListeners('data');
     socket.end();
@@ -476,7 +503,11 @@ async function main() {
       });
     }
     await Promise.all([
-      consumer.disconnect(),
+      // still joining: leave once in, but do not hold the shutdown for the session of another member
+      Promise.race([
+        joining.then((consumer) => consumer.disconnect()).catch(() => undefined),
+        new Promise((done) => setTimeout(done, 3_000)),
+      ]),
       producer.disconnect(),
       database.$disconnect(),
       ...managedDatabases.map((client) => client.$disconnect()),
@@ -485,5 +516,15 @@ async function main() {
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
+  try {
+    await joining;
+    reached('Kafka commands joined');
+  } catch (error) {
+    if (stopping) return;
+    stopping = true;
+    console.error('[telephony] Kafka commands cannot be read; exiting', error);
+    await managed?.stop();
+    process.exit(1);
+  }
 }
 void main();
