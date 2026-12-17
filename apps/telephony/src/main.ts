@@ -56,13 +56,15 @@ const commandGroupId =
   process.env.TELEPHONY_COMMAND_GROUP_ID ?? `dcontact-telephony-command-${nodeId}-v1`;
 const repositoryRoot = resolve(__dirname, '../../..');
 
+/** how long after the start of this process a part of it was ready (#1315) */
+const reached = (part: string) =>
+  console.error(`[telephony] ${part}`, { uptimeMs: Math.round(process.uptime() * 1000) });
+
 async function main() {
   const database = new PrismaClient();
   const producer = await createProducer(`dcontact-telephony-${nodeId}`);
   // #1123: connect to ESL only once everything that reads the socket is ready (below). FreeSWITCH closes an inbound ESL
-  // connection that does not answer auth/request within about 25 seconds, and joining the Kafka command group can take
-  // longer than that after a restart (the previous member's session must expire first); connecting early made every
-  // restart miss the auth window, exit, and restart again
+  // connection that does not answer auth/request within about 25 seconds
   const socket = new net.Socket();
   socket.on('error', (error) => console.error('[telephony] ESL connection error', error));
   let buffer = '';
@@ -207,7 +209,10 @@ async function main() {
     database,
     new E1EslCommandClient({ host, port, password }),
   );
-  const consumer = await createConsumer<TelephonyCommand>({
+  // #1315: not awaited before ESL connects. After a kill the group lets this member in only when the session of the old
+  // one has expired (about 30 seconds), and until ESL is back nobody joins a customer with an Agent who has answered.
+  // Commands of legacy calls and the pause of a recording come this way, and those still wait for the group
+  const joining = createConsumer<TelephonyCommand>({
     clientId: `dcontact-telephony-${nodeId}`,
     groupId: commandGroupId,
     topics: [KAFKA_TOPICS.TELEPHONY_COMMANDS],
@@ -243,6 +248,7 @@ async function main() {
     }
     if (!authenticated && /\+OK accepted/i.test(frame)) {
       authenticated = true;
+      reached('FreeSWITCH connected');
       socket.write(
         `events plain CHANNEL_CREATE CHANNEL_PARK${managed ? ' CHANNEL_ANSWER' : ''} CHANNEL_BRIDGE CHANNEL_HANGUP_COMPLETE DTMF DETECTED_SPEECH BACKGROUND_JOB${voicePrompts ? ' PLAYBACK_STOP' : ''}\n\n`,
       );
@@ -425,6 +431,16 @@ async function main() {
     for (let next = nextFrame(); next; next = nextFrame())
       await handleFrame(next.header, next.frame);
   };
+  let stopping = false;
+  // FreeSWITCH is not up yet: ending here would restart this process over and over, each time as one more Kafka member
+  // whose session the next one waits for
+  socket.on('close', () => {
+    if (stopping || authenticated) return;
+    buffer = '';
+    setTimeout(() => {
+      if (!stopping) socket.connect({ host, port });
+    }, 1_000);
+  });
   if (managed) {
     // managed must receive the events of the same call in order (offer before answer before bridge), so they are ordered per call
     // Different calls can still run concurrently, so slow work of a legacy call (audio archive, Kafka) does not block other calls
@@ -440,18 +456,11 @@ async function main() {
         );
       }
     });
-    let stopping = false;
     socket.on('close', () => {
-      if (stopping) return;
+      if (stopping || !authenticated) return;
       stopping = true;
       console.error('[telephony] ESL connection closed; withdrawing managed readiness and exiting');
       void managed.stop().finally(() => process.exit(1));
-    });
-    process.once('SIGINT', () => {
-      stopping = true;
-    });
-    process.once('SIGTERM', () => {
-      stopping = true;
     });
     managed.start();
   } else {
@@ -464,7 +473,9 @@ async function main() {
     });
   }, 5_000);
   archiveRetryTimer.unref();
+  let consumer: Awaited<typeof joining> | undefined;
   const shutdown = async () => {
+    stopping = true;
     clearInterval(archiveRetryTimer);
     socket.removeAllListeners('data');
     socket.end();
@@ -476,7 +487,7 @@ async function main() {
       });
     }
     await Promise.all([
-      consumer.disconnect(),
+      consumer?.disconnect(),
       producer.disconnect(),
       database.$disconnect(),
       ...managedDatabases.map((client) => client.$disconnect()),
@@ -485,5 +496,15 @@ async function main() {
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
+  try {
+    consumer = await joining;
+    reached('Kafka commands joined');
+  } catch (error) {
+    if (stopping) return;
+    stopping = true;
+    console.error('[telephony] Kafka commands cannot be read; exiting', error);
+    await managed?.stop();
+    process.exit(1);
+  }
 }
 void main();
