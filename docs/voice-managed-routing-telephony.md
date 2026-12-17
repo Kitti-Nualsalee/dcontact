@@ -92,6 +92,12 @@ Solo UAT เปิด flag แล้วตาม owner สั่ง (22 พ.ย.
   `voice_managed_calls` ต่อ tenant ที่ ACTIVE (ผ่าน RLS) ทำให้ `DTMF`/`DETECTED_SPEECH` ของสายที่ค้างข้าม restart ไม่หลุดไป Kafka
   ยังมีช่วงสั้น ๆ ระหว่าง start กับโหลดเสร็จที่ event ของสายค้างอาจหลุดไป legacy ได้ และสายที่ channel หายไปตอน telephony ล่ม
   ค้างในรายชื่อจน runtime ปิดสายตามเพดานเวลา
+- เปิดกลับหลังถูก kill (#1315): telephony เชื่อม FreeSWITCH ทันที ไม่รอเข้ากลุ่ม Kafka ซึ่งใช้ราว 30 วินาทีเพราะต้องรอ session ของตัวเดิมหมดอายุ
+  - วัดด้วย `pnpm voice:telephony-start:acceptance` (FreeSWITCH, Kafka และ PostgreSQL จริงบนเครื่อง dev): เวลาเชื่อม FreeSWITCH จาก 28.9 วินาทีเหลือ 0.3 วินาที เวลาจนลูกค้ากับ Agent ได้ยินกันต้องวัดบน Solo
+  - คำสั่งที่มาทาง Kafka (สาย legacy การพักการบันทึกเสียง การตัดสาย Phone และการล้างการลงทะเบียน SIP) ยังรอเข้ากลุ่มเหมือนเดิม
+  - FreeSWITCH ยังไม่ขึ้น: telephony ลองเชื่อมใหม่ทุกวินาทีจนเชื่อมได้ครั้งแรก ไม่ออกแล้ว restart วน (#1123) ถ้ารหัส ESL ผิดหรือ ACL ปฏิเสธจะ log แล้วออก
+    เมื่อเปิด managed และหลุดหลังเชื่อมแล้ว ยังถอน readiness และ restart หนึ่งครั้งเหมือนเดิม
+  - log บอกเวลานับจาก process เริ่ม: `FreeSWITCH connected` และ `Kafka commands joined`
 - restart ขณะเครื่องของ Agent กำลังดัง: หลังเชื่อม FreeSWITCH แล้ว telephony อ่านสถานะของทุกขาที่ยังรอรับหนึ่งครั้งก่อนส่งคำสั่งใด ๆ
   (`recoverRinging`, ตัวแปร `answered_time` ของขา) ครอบสายเข้าคิว นัดโทรกลับ/Preview และการคุยก่อนโอน
   - Agent รับแล้ว: ต่อกับลูกค้าทันที แม้เลยเวลา offer แล้ว เพราะ FreeSWITCH ตัดขาที่ไม่รับตามเวลาเดียวกัน ขาที่รับแล้วจึงรับทันเวลาเสมอ

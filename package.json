@@ -49,6 +49,7 @@
     "voice:callback:acceptance": "node scripts/callback-acceptance.mjs",
     "voice:transfer:acceptance": "node scripts/transfer-acceptance.mjs",
     "voice:restart:acceptance": "node scripts/transfer-acceptance.mjs restart",
+    "voice:telephony-start:acceptance": "node scripts/telephony-start-acceptance.mjs",
     "voice:ivr:demo": "INBOUND_DEMO_DTMF=2 node scripts/inbound-voice-demo.mjs",
     "voice:acceptance": "node scripts/phase-one-readiness.mjs",
     "voice:v1b:readiness": "node scripts/voice-v1b-readiness.mjs",
