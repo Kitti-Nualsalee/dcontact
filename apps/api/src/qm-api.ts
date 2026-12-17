@@ -136,7 +136,13 @@ export class QmController {
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (transaction) => {
       const queue = await transaction.queue.findFirst({
         where: { id: uuid(queueId, 'queueId'), tenantId: actor.tenantId },
-        select: { id: true },
+        select: {
+          id: true,
+          transcriptionMode: true,
+          transcriptionLanguage: true,
+          transcriptionMaxAttempts: true,
+          autoQmEnabled: true,
+        },
       });
       if (!queue) throw new NotFoundException();
       const updated = await transaction.queue.update({
@@ -156,7 +162,7 @@ export class QmController {
           queueId: queue.id,
           actorUserId: actor.userId,
           action: 'QUEUE_UPDATED',
-          details: { changed: 'qmPolicy', after: updated },
+          details: { changed: 'qmPolicy', before: queue, after: updated },
         },
       });
       return {

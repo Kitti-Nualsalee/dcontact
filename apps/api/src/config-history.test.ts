@@ -34,6 +34,7 @@ test('a secret or an unknown field never shows its value', () => {
   assert.deepEqual(changes, [
     { field: 'accessToken' },
     { field: 'displayName', before: 'A', after: 'B' },
+    { field: 'other' },
   ]);
   assert.doesNotMatch(JSON.stringify(changes), /1111|2222|"x"|"y"/);
   assert.deepEqual(
@@ -51,6 +52,24 @@ test('without a list of keys only the fields that differ are shown', () => {
     }),
     [{ field: 'timezone', before: 'Asia/Bangkok', after: 'Asia/Tokyo' }, { field: 'weekly' }],
   );
+});
+
+test('a setting nobody listed still shows as a change, a technical field does not', () => {
+  const changes = (before: object | null, after: object) =>
+    configChanges(source('queue'), { before, after, keys: null });
+  assert.deepEqual(
+    changes({ id: 1, recordingRetentionDays: 365 }, { id: 2, recordingRetentionDays: 30 }),
+    [{ field: 'recordingRetentionDays', before: 365, after: 30 }],
+  );
+  assert.deepEqual(changes({ a: 1, priority: 1 }, { a: 2, priority: 2 }), [
+    { field: 'priority', before: 1, after: 2 },
+    { field: 'other' },
+  ]);
+  assert.deepEqual(changes(null, { requiredSkills: [] }), [{ field: 'requiredSkills' }]);
+  // a new queue: the listed fields say enough
+  assert.deepEqual(changes(null, { name: 'Q', channels: ['VOICE'] }), [
+    { field: 'name', before: null, after: 'Q' },
+  ]);
 });
 
 test('the query refuses what it cannot read', () => {

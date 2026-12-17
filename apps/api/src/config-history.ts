@@ -4,6 +4,7 @@ import {
   CONFIG_AUDIT_SOURCES,
   CONFIG_HISTORY_MODULES,
   CONFIG_OBJECTS,
+  TECHNICAL_FIELDS,
   configAuditSql,
   type AuditSource,
   type ConfigHistoryFilter,
@@ -136,8 +137,7 @@ export function configChanges(
     row.keys ??
     [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
       (key) =>
-        // technical fields that change with every save are not listed and not worth an `other`
-        Object.hasOwn(source.fields, key) &&
+        !TECHNICAL_FIELDS.has(key) &&
         JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null),
     );
   const changes: ConfigChange[] = [];
@@ -149,7 +149,9 @@ export function configChanges(
       changes.push({ field: key, before: shown(before[key]), after: shown(after[key]) });
     else changes.push({ field: key });
   }
-  if (other && changes.length === 0) changes.push({ field: 'other' });
+  // a first snapshot holds everything: what is not listed is worth a mention only when it is all there is
+  if (other && (changes.length === 0 || row.keys || Object.keys(before).length > 0))
+    changes.push({ field: 'other' });
   return changes;
 }
 
@@ -219,6 +221,9 @@ export async function readConfigHistory(
     const page = rows.slice(0, limit);
     const names = await currentNames(tx, actor.tenantId, page);
     const last = page.at(-1);
+    const shownActors = [
+      ...new Set([filter.actorUserId, ...page.map((row) => row.actor_id)]),
+    ].filter((id) => typeof id === 'string');
     return {
       items: page.map((row) => {
         const source = SOURCES.get(row.source)!;
@@ -244,7 +249,14 @@ export async function readConfigHistory(
         : {
             actors: (
               await tx.user.findMany({
-                where: { tenantId: actor.tenantId, role: { in: ['ADMIN', 'SUPERVISOR'] } },
+                where: {
+                  tenantId: actor.tenantId,
+                  OR: [
+                    { role: { in: ['ADMIN', 'SUPERVISOR'] } },
+                    // someone who is no Admin any more can still be picked from what is shown
+                    { id: { in: shownActors } },
+                  ],
+                },
                 orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
                 select: { id: true, displayName: true },
                 take: 500,

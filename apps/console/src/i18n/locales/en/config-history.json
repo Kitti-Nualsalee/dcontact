@@ -102,7 +102,10 @@
     "profileUpdated": "Name changed",
     "madeDefault": "Made default",
     "entryBound": "Entry point connected",
-    "entryUnbound": "Entry point disconnected"
+    "entryUnbound": "Entry point disconnected",
+    "profileUpdateFailed": "Name change failed",
+    "disableFailed": "Turning off failed",
+    "enableFailed": "Turning on failed"
   },
   "objects": {
     "queue": "Queue",
@@ -190,7 +193,19 @@
     "origin": "Website",
     "label": "Label",
     "screenPopLevel": "Data shared with the website",
-    "shiftCount": "Shifts"
+    "shiftCount": "Shifts",
+    "qmPolicy": "Transcription and automatic review",
+    "routingStrategy": "How an Agent is chosen",
+    "offerTimeoutAction": "When an Agent does not answer",
+    "maxWaitAction": "When the wait is too long",
+    "recordingRetentionDays": "Recordings kept for (days)",
+    "recordingDownloadAllowed": "Recordings can be downloaded",
+    "recordingAgentSelfAccess": "Agents can listen to their own calls",
+    "recordingPauseResumeEnabled": "Agents can pause the recording",
+    "recordingAnnouncement": "Recording announcement",
+    "recordingAnnouncementLanguage": "Language of the recording announcement",
+    "recordingChannelLayout": "Recording file layout",
+    "requiredSkills": "Required skills"
   },
   "moreFailed": "Older changes could not be loaded. Press again to retry.",
   "shownLatest_one": "Showing the latest change",
