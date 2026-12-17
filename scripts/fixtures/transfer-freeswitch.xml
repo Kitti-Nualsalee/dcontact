@@ -60,5 +60,8 @@
     <user id="1002"><params><param name="dial-string" value="sofia/managed/agent-second@$${local_ip_v4}:5060"/></params></user>
     <user id="1003"><params><param name="dial-string" value="sofia/managed/agent-silent@$${local_ip_v4}:5060"/></params></user>
     <user id="1004"><params><param name="dial-string" value="sofia/managed/agent-slow@$${local_ip_v4}:5060"/></params></user>
+    <!-- nobody is registered as this one: the dial string of the real directory finds no contact -->
+    <user id="1005"><params><param name="dial-string" value="${sofia_contact(*/1005@managed.test)}"/></params></user>
+    <user id="1006"><params><param name="dial-string" value="sofia/managed/agent-second@$${local_ip_v4}:5060"/></params></user>
   </users></group></groups></domain></section>
 </document>

@@ -88,8 +88,22 @@ const second = await queueWithAgent('Second', '1002');
 const silent = await queueWithAgent('Silent', '1003');
 // this phone rings for five seconds before it is answered
 const slow = await queueWithAgent('Slow', '1004');
+// #1316: nobody is registered on the phone of the first of these two
+const away = await queueWithAgent('Away', '1005');
+const standIn = await queueWithAgent('StandIn', '1006');
+await owner.$transaction(async (transaction) => {
+  await transaction.$executeRaw`SET LOCAL session_replication_role = replica`;
+  const { teamId } = await transaction.queue.findUniqueOrThrow({ where: { id: away.queueId } });
+  await transaction.user.update({ where: { id: standIn.agentId }, data: { teamId } });
+  const { skillId } = await transaction.queueSkill.findFirstOrThrow({
+    where: { tenantId, queueId: away.queueId },
+  });
+  await transaction.agentSkill.create({
+    data: { tenantId, userId: standIn.agentId, skillId, level: 3 },
+  });
+});
 const destinations = await Promise.all(
-  [first, silent, slow].map(({ queueId }, index) =>
+  [first, silent, slow, away].map(({ queueId }, index) =>
     owner.voiceDestination.create({
       data: { tenantId, queueId, destination: `200${index}`, voiceConfigVersion: 1 },
     }),
@@ -192,7 +206,7 @@ function startTelephony() {
   const events = new managed.KeyedSerialQueue((error: unknown) => audit({ event: String(error) }));
   async function onEvent(parsed: Source) {
     if (parsed['Event-Name'] === 'BACKGROUND_JOB')
-      return telephony.backgroundJob(parsed['Job-UUID']);
+      return telephony.backgroundJob(parsed['Job-UUID'], parsed._body);
     if (parsed['Event-Name'] === 'PLAYBACK_STOP' || parsed['Event-Name'] === 'DTMF') {
       await telephony.voiceFlowEvent(parsed);
       return;
@@ -218,7 +232,7 @@ function startTelephony() {
       );
     // the far ends of the phones are channels too; only a call to the number of the queue is a customer
     if (
-      !/^200[0-2]$/.test(source['Caller-Destination-Number']!) ||
+      !/^200[0-3]$/.test(source['Caller-Destination-Number']!) ||
       source.variable_domain_name === undefined
     )
       return;
@@ -289,7 +303,8 @@ const router = new ManagedVoiceRuntime(application, {
   execute: () => Promise.reject(new Error('Telephony sends the commands')),
 });
 async function available() {
-  for (const { agentId } of [first, second, silent, slow]) {
+  // in this order they have been free the longest
+  for (const { agentId } of [first, second, silent, slow, away, standIn]) {
     await owner.$transaction(async (transaction) => {
       // the wrap-up of the case before is not what is tried here
       await transaction.$executeRaw`SET LOCAL session_replication_role = replica`;
@@ -882,6 +897,50 @@ const archived = (interactionId: string) =>
     'second',
   ]);
   cases.push({ name: 'lost-answer-hands-over-once', detail: last });
+}
+
+// 15. #1316: the phone of the Agent is not registered: the next Agent rings long before the time of the offer
+{
+  const { callUuid, phone } = await dial('phone', '2003');
+  const since = Date.now();
+  const [talking] = await until(
+    'the other Agent talks',
+    () => segments(callUuid),
+    (rows) => rows[0]?.state === 'ACTIVE',
+    10000,
+  );
+  const tookMs = Date.now() - since;
+  assert.equal(talking!.agentId, standIn.agentId);
+  const offers = await owner.voiceManagedOffer.findMany({
+    where: { tenantId, interactionId: talking!.id },
+    orderBy: { assignedAt: 'asc' },
+    select: { agentId: true, outcome: true },
+  });
+  assert.deepEqual(offers, [
+    { agentId: away.agentId, outcome: 'UNREACHED' },
+    { agentId: standIn.agentId, outcome: 'ANSWERED' },
+  ]);
+  await bridgeConfirmed(talking!.id);
+  await api(`uuid_kill ${phone} NORMAL_CLEARING`);
+  const last = await ended(callUuid, [callUuid, talking!.agentLeg!]);
+  cases.push({ name: 'unregistered-phone-is-passed-over', detail: { tookMs, last } });
+}
+
+// 16. #1316: the same for the second Agent of a consult: the customer is back with the first at once
+{
+  const { callUuid, phone, interactionId, agentLeg } = await call();
+  const since = Date.now();
+  const asked = await consult(interactionId, away.agentId);
+  const { reason } = await asked.reach('RETURNED', 12000);
+  assert.equal(reason, 'NO_ANSWER');
+  const tookMs = Date.now() - since;
+  assert.equal(await api(`uuid_getvar ${agentLeg} signal_bond`), callUuid);
+  await api(`uuid_kill ${phone} NORMAL_CLEARING`);
+  const last = await ended(callUuid, [callUuid, agentLeg]);
+  cases.push({
+    name: 'unregistered-second-agent-gives-the-customer-back',
+    detail: { tookMs, last },
+  });
 }
 
 await finish();

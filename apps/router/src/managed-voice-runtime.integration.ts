@@ -408,6 +408,178 @@ test('a leg that is gone waits for its hangup event, which says who hung up', as
   assert.deepEqual(await lost.ended(), ['WRAPUP', 'AGENT_HANGUP']);
 });
 
+/** the hangup Telephony reports for the phone of an offer, by default one it could not reach */
+const phoneGone = (
+  event: ManagedVoiceEvent,
+  offer: ManagedVoiceDirectCommand,
+  unreached: string | undefined = 'USER_NOT_REGISTERED',
+): ManagedVoiceEvent => ({
+  ...event,
+  type: 'call.hangup',
+  agentId: offer.agentId,
+  offerId: offer.offerId!,
+  blegUuid: offer.blegUuid,
+  ...(unreached ? { unreached } : {}),
+});
+
+test('#1316 a phone that was not reached passes the call to the next Agent at once; a declined one waits as before', async (testContext) => {
+  const context = await fixture();
+  testContext.after(context.close);
+  const { runtime, event, commands, owner, tenantId } = context;
+  const offers = () => commands.filter((command) => command.type === 'offer.create');
+  const created = await handleAndFlush(runtime, event);
+  const first = offers()[0]!;
+  await handleAndFlush(runtime, phoneGone(event, first));
+  assert.equal(offers().length, 2);
+  const second = offers()[1]!;
+  assert.notEqual(second.agentId, first.agentId);
+  assert.equal(commands.filter((command) => command.type === 'offer.cancel').length, 1);
+  const latest = await owner.agentStateLog.findFirstOrThrow({
+    where: { tenantId, userId: first.agentId },
+    orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+  });
+  assert.equal(latest.state, 'AVAILABLE');
+  const told = await owner.interactionEvent.findFirstOrThrow({
+    where: { tenantId, type: 'interaction.offer_unreached' },
+  });
+  assert.deepEqual(told.payload, {
+    offerId: first.offerId,
+    agentId: first.agentId,
+    cause: 'USER_NOT_REGISTERED',
+  });
+  // the same report again changes nothing, and the second Agent declines: that still lasts until the time of the offer
+  await handleAndFlush(runtime, phoneGone(event, first));
+  await handleAndFlush(runtime, phoneGone(event, second, ''));
+  await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+  assert.equal(offers().length, 2);
+  const work = await owner.interaction.findUniqueOrThrow({ where: { id: created!.interactionId } });
+  assert.deepEqual([work.state, work.agentId], ['ASSIGNED', second.agentId]);
+});
+
+test('#1316 the only Agent is asked again for the same call after a rest, three times a minute at most', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  const { runtime, event, commands, owner, tenantId } = context;
+  const offers = () => commands.filter((command) => command.type === 'offer.create');
+  const later = (seconds: number) =>
+    owner.$executeRaw`UPDATE voice_managed_offers SET assigned_at=assigned_at-${seconds}::int*interval '1 second',
+      expires_at=expires_at-${seconds}::int*interval '1 second' WHERE tenant_id=${tenantId}::uuid`;
+  const tick = () => tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+  await handleAndFlush(runtime, event);
+  for (const asked of [1, 2]) {
+    await handleAndFlush(runtime, phoneGone(event, offers().at(-1)!));
+    await tick();
+    assert.equal(offers().length, asked, 'the phone rests');
+    await later(6);
+    await tick();
+    assert.equal(offers().length, asked + 1);
+  }
+  await handleAndFlush(runtime, phoneGone(event, offers().at(-1)!));
+  await later(6);
+  await tick();
+  assert.equal(offers().length, 3, 'three in a minute');
+  await later(50);
+  await tick();
+  assert.equal(offers().length, 4);
+});
+
+test('#1316 a report that comes again, or after the offer or the call is over, does not end or move the call', async (testContext) => {
+  const state = async (context: Awaited<ReturnType<typeof fixture>>) => {
+    const [row] = await context.owner.$queryRaw<{ state: string; outcome: string }[]>`
+      SELECT i.state::text AS state,o.outcome FROM interactions i JOIN voice_managed_offers o ON o.tenant_id=i.tenant_id AND o.interaction_id=i.id
+      WHERE i.tenant_id=${context.tenantId}::uuid`;
+    return [row!.state, row!.outcome];
+  };
+  for (const [before, expected] of [
+    // the only Agent: the call is in the queue without another offer
+    ['again', ['QUEUED', 'UNREACHED']],
+    ['expired', ['QUEUED', 'TIMED_OUT']],
+    ['caller left', ['ABANDONED', 'CANCELLED']],
+  ] as const) {
+    const context = await fixture(0, 1);
+    testContext.after(context.close);
+    const { runtime, event, commands, owner, tenantId } = context;
+    await handleAndFlush(runtime, event);
+    const offer = commands.find((command) => command.type === 'offer.create')!;
+    if (before === 'again') await handleAndFlush(runtime, phoneGone(event, offer));
+    if (before === 'expired') {
+      await owner.$executeRaw`UPDATE voice_managed_offers SET assigned_at=assigned_at-interval '30 seconds',expires_at=clock_timestamp() WHERE tenant_id=${tenantId}::uuid`;
+      await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+    }
+    if (before === 'caller left')
+      await handleAndFlush(runtime, { ...event, type: 'call.hangup', agentId: undefined });
+    assert.deepEqual(await state(context), expected, before);
+    await handleAndFlush(runtime, phoneGone(event, offer));
+    // and the real hangup of the leg, if there was one
+    await handleAndFlush(runtime, phoneGone(event, offer, ''));
+    assert.deepEqual(await state(context), expected, `${before}, reported late`);
+  }
+});
+
+test('#1316 an Agent whose D-Phone is not registered is offered no call until it is', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  const { runtime, event, commands, owner, tenantId } = context;
+  const { id: userId } = await owner.user.findFirstOrThrow({ where: { tenantId } });
+  const [deviceId, leaseId] = [randomUUID(), randomUUID()];
+  const now = new Date();
+  await owner.agentVoiceDevice.create({
+    data: {
+      tenantId,
+      id: deviceId,
+      userId,
+      kind: 'desktop',
+      label: 'D-Phone',
+      appVersion: '1.0.0',
+      lastSeenAt: now,
+    },
+  });
+  await owner.agentWorkSessionLease.create({
+    data: {
+      id: leaseId,
+      tenantId,
+      userId,
+      surface: 'workspace',
+      acquiredAt: now,
+      heartbeatAt: now,
+      expiresAt: new Date(now.getTime() + 60_000),
+      voiceDeviceId: deviceId,
+    },
+  });
+  const report = (sip: string) =>
+    owner.agentVoiceDevice.update({
+      where: { tenantId_id: { tenantId, id: deviceId } },
+      data: { status: { sip, microphone: 'READY', call: 'IDLE', muted: false } },
+    });
+  const offers = () => commands.filter((command) => command.type === 'offer.create').length;
+  // it has not told anything yet
+  assert.equal((await handleAndFlush(runtime, event))?.status, 'QUEUED');
+  for (const sip of ['REGISTERING', 'FAILED', 'UNREGISTERED']) {
+    await report(sip);
+    await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+    assert.equal(offers(), 0, sip);
+  }
+  await report('REGISTERED');
+  await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+  assert.equal(offers(), 1);
+  // a session that is over says nothing about the Agent any more
+  await report('UNREGISTERED');
+  await owner.agentWorkSessionLease.update({
+    where: { id: leaseId },
+    data: { releasedAt: now, releaseReason: 'released' },
+  });
+  await handleAndFlush(
+    runtime,
+    phoneGone(
+      event,
+      commands.find((command) => command.type === 'offer.create')!,
+    ),
+  );
+  await owner.$executeRaw`UPDATE voice_managed_offers SET assigned_at=assigned_at-interval '6 seconds',expires_at=expires_at-interval '6 seconds' WHERE tenant_id=${tenantId}::uuid`;
+  await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+  assert.equal(offers(), 2);
+});
+
 test('calls that wait for their hangup event do not keep back the commands of another call', async (testContext) => {
   // a round works on four calls at a time: as many wait, all of them ahead of the other call
   const context = await fixture(0, 5, 60_000);

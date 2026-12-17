@@ -46,6 +46,8 @@ const transferCases = [
   'customer-leaves-during-the-consult',
   'second-agent-is-gone-at-the-handover',
   'lost-answer-hands-over-once',
+  'unregistered-phone-is-passed-over',
+  'unregistered-second-agent-gives-the-customer-back',
 ];
 const requiredCases = suite === 'restart' ? restartCases : transferCases;
 const environment = { ...process.env, NODE_OPTIONS: '--max-old-space-size=768' };

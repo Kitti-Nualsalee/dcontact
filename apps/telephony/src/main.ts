@@ -280,7 +280,7 @@ async function main() {
         typeof source.Body === 'string' &&
         /^(?:\+OK|-ERR)/.test(source.Body)
       )
-        managed.backgroundJob(source['Job-UUID']);
+        managed.backgroundJob(source['Job-UUID'], source.Body);
       if (managed && typeof source['Job-UUID'] === 'string' && typeof source.Body === 'string')
         await managed
           .phoneBackgroundJob(source['Job-UUID'], source.Body)

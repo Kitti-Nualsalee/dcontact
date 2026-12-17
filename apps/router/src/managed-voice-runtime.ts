@@ -84,6 +84,20 @@ const CONSULTED_AGENT = Prisma.sql`(EXISTS(SELECT 1 FROM voice_transfers consult
     WHERE consult.tenant_id=u.tenant_id AND consult.status='PENDING' AND consult.command_type='leg.hangup'
       AND consult.offer_id IS NULL AND consult.payload->>'agentId'=u.id::text))`;
 
+/**
+ * #1316: an Agent who takes calls on a D-Phone, and whose D-Phone says it is not registered for SIP: it cannot ring.
+ * An Agent without one takes calls in the browser, which tells the server nothing about its registration.
+ */
+const PHONE_NOT_REGISTERED = Prisma.sql`EXISTS(SELECT 1 FROM agent_work_session_leases lease
+    JOIN agent_voice_devices device ON device.tenant_id=lease.tenant_id AND device.id=lease.voice_device_id
+  WHERE lease.tenant_id=u.tenant_id AND lease.user_id=u.id AND lease.released_at IS NULL
+    AND COALESCE(device.status->>'sip','')<>'REGISTERED')`;
+
+/** #1316: a phone that could not be reached is tried again after this, by any call */
+const UNREACHED_REST_SECONDS = 5;
+/** and no more often than this in a minute, so one that stays away does not keep a call from the others */
+const UNREACHED_PER_MINUTE = 3;
+
 /** #1267: how long a transfer waits for Telephony to say where the customer is */
 const HOLD_LIMIT_SECONDS = 20;
 /** how long the phone of the second Agent rings */
@@ -1018,6 +1032,10 @@ export class ManagedVoiceRuntime {
       AND NOT EXISTS(SELECT 1 FROM voice_managed_commands cmd JOIN voice_managed_offers old_offer ON old_offer.tenant_id=cmd.tenant_id AND old_offer.id=cmd.offer_id
         WHERE cmd.tenant_id=u.tenant_id AND old_offer.agent_id=u.id AND cmd.status='PENDING' AND cmd.command_type IN ('offer.cancel','call.hangup','leg.hangup'))
       AND NOT ${CONSULTED_AGENT}
+      AND NOT ${PHONE_NOT_REGISTERED}
+      AND NOT EXISTS(SELECT 1 FROM voice_managed_offers unreached WHERE unreached.tenant_id=u.tenant_id AND unreached.agent_id=u.id
+        AND unreached.outcome='UNREACHED' AND unreached.assigned_at>clock_timestamp()-interval '1 minute'
+        HAVING count(*)>=${UNREACHED_PER_MINUTE} OR max(unreached.assigned_at)>clock_timestamp()-${UNREACHED_REST_SECONDS}*interval '1 second')
       AND NOT EXISTS(SELECT 1 FROM voice_managed_offers o WHERE o.tenant_id=u.tenant_id AND o.interaction_id=${call.interactionId}::uuid AND o.agent_id=u.id AND o.outcome IN ('TIMED_OUT','CANCELLED')
         -- a backup queue may ask the Agents who missed the call in the first queue again
         AND (${!call.overflowed} OR o.assigned_at>=${call.firstQueueEnteredAt})
@@ -1065,25 +1083,41 @@ export class ManagedVoiceRuntime {
     await this.intent(transaction, tenantId, call, offer, 'offer.create');
   }
 
-  /** The Agent did not answer in time: the call waits again. */
+  /** The Agent did not answer in time, or (`unreached`, the cause) the phone never rang: the call waits again. */
   private async timeOut(
     transaction: Prisma.TransactionClient,
     tenantId: string,
     call: ManagedCall,
     current: ManagedOffer,
+    unreached?: string,
   ) {
-    await transaction.$executeRaw`UPDATE voice_managed_offers SET outcome='TIMED_OUT' WHERE tenant_id=${tenantId}::uuid AND id=${current.id}::uuid AND outcome='PENDING'`;
-    await this.intent(transaction, tenantId, call, current, 'offer.cancel', 'OFFER_TIMEOUT');
+    const outcome = unreached ? 'UNREACHED' : 'TIMED_OUT';
+    await transaction.$executeRaw`UPDATE voice_managed_offers SET outcome=${outcome} WHERE tenant_id=${tenantId}::uuid AND id=${current.id}::uuid AND outcome='PENDING'`;
+    await this.intent(
+      transaction,
+      tenantId,
+      call,
+      current,
+      'offer.cancel',
+      unreached ? 'PHONE_UNREACHED' : 'OFFER_TIMEOUT',
+    );
     await transaction.interaction.updateMany({
       where: { tenantId, id: call.interactionId, state: 'ASSIGNED', agentId: current.agentId },
       data: { state: 'QUEUED', agentId: null, assignedAt: null, offerExpiresAt: null },
     });
     call.state = 'QUEUED';
     call.agentId = null;
-    await this.log(transaction, tenantId, call.interactionId, 'interaction.offer_timed_out', {
-      offerId: current.id,
-      agentId: current.agentId,
-    });
+    await this.log(
+      transaction,
+      tenantId,
+      call.interactionId,
+      unreached ? 'interaction.offer_unreached' : 'interaction.offer_timed_out',
+      {
+        offerId: current.id,
+        agentId: current.agentId,
+        ...(unreached ? { cause: unreached } : {}),
+      },
+    );
   }
 
   private async distribution(
@@ -1273,12 +1307,15 @@ export class ManagedVoiceRuntime {
       if (
         previous.id !== call.currentOfferId ||
         previous.outcome === 'TIMED_OUT' ||
+        previous.outcome === 'UNREACHED' ||
         previous.outcome === 'CANCELLED'
       )
         return;
       if (call.state === 'ASSIGNED') {
         if (call.kind === 'CALLBACK')
           return this.terminal(transaction, event.tenantId, call, 'CALLBACK_NOT_ANSWERED', now);
+        if (event.unreached && previous.outcome === 'PENDING')
+          await this.timeOut(transaction, event.tenantId, call, previous, event.unreached);
         await this.advance(transaction, event.tenantId, call, now);
         return;
       }

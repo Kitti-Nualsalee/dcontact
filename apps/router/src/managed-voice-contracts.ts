@@ -95,6 +95,11 @@ export interface ManagedVoiceEvent {
    * answered in the time of the offer, so a leg that is answered was answered in time, however late it is read
    */
   recovered?: true;
+  /**
+   * call.hangup of the leg of an offer only: FreeSWITCH could not reach the phone (for example it is not registered),
+   * so it never rang and nobody declined it. Its value is the cause FreeSWITCH gave
+   */
+  unreached?: string;
 }
 
 export interface ManagedVoiceResult {
