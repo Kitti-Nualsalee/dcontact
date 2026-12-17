@@ -376,6 +376,27 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
                 where c.tenant_id='${tenantId}' and i.queued_at>='${since}' and c.status='PENDING'))"`,
           ),
         ) as { agent: string; pending: number };
+      /** calls the customer ends are written down as ended by the customer */
+      const customerHangsUp = async (when: string, count: number) => {
+        for (let round = 1; round <= count; round++) {
+          const since = new Date().toISOString();
+          phone('dial', DID);
+          await answer(first, `ringing-${when}-${round}`);
+          await first.waitForTimeout(3_000);
+          phone('hangup');
+          const [work] = await until(
+            since,
+            `customer hangs up ${when} ${round}`,
+            (all) => all[0]?.state === 'WRAPUP',
+          );
+          expect
+            .soft(work!.reason, `who ended call ${round} ${when} the kills`)
+            .toBe('CALLER_HANGUP');
+          await wrapUp(first, 'Transfer trial: the customer hung up');
+          await ready(first, 0);
+        }
+      };
+      await customerHangsUp('before', 3);
       for (const kind of ['answered', 'unanswered', 'gone']) {
         const since = new Date().toISOString();
         phone('dial', DID);
@@ -418,15 +439,8 @@ test('an Agent sends a real call to another queue', async ({ browser, page: firs
         }
         await ready(first, 0);
       }
-      // and the same Agent takes the next call as ever
-      const since = new Date().toISOString();
-      phone('dial', DID);
-      await answer(first, 'ringing-next');
-      await first.waitForTimeout(3_000);
-      phone('hangup');
-      await until(since, 'ringing next', (all) => all[0]?.state === 'WRAPUP');
-      await wrapUp(first, 'Transfer trial after ringing');
-      await ready(first, 0);
+      // the same Agent takes the next calls as ever
+      await customerHangsUp('after', 5);
     }
     // ── T5–T7 ──
     if (['consult', 'wait', 'requeue'].some((name) => steps.includes(name))) {
