@@ -114,8 +114,8 @@
     }
   },
   "notReadyReasons": {
-    "title": "Not Ready reasons",
-    "intro": "Reasons agents pick when they pause taking calls. Agents see them in this order.",
+    "title": "Agent status and work rules",
+    "intro": "The rules for every Agent, and the reasons Agents choose from when they stop taking work",
     "listTitle": "Reasons",
     "labelTh": "Thai name",
     "labelEn": "English name",
@@ -154,5 +154,34 @@
       "notReadyReasonUnknown": "This reason no longer exists. Load the latest list."
     },
     "retrySave": "Try saving again"
+  },
+  "agentPolicy": {
+    "title": "Rules for taking work",
+    "intro": "These apply to every Agent in your organization",
+    "save": "Save rules",
+    "cancel": "Cancel rule changes",
+    "savedBy": "Last saved by {{name}}, {{time}}",
+    "savedAt": "Last saved {{time}}",
+    "missedOffers": {
+      "label": "Set to Not Ready after missed offers in a row",
+      "hint": "Offers that run out of time before the Agent accepts",
+      "off": "Never",
+      "times_one": "{{count}} offer",
+      "times_other": "{{count}} offers"
+    },
+    "status": {
+      "LOADING": "Loading the rules",
+      "SAVING": "Saving",
+      "SAVED": "Rules saved. They apply from the next offer.",
+      "CONFLICT": "Someone changed these rules before you. Load the latest version and edit again.",
+      "ACCESS_DENIED": "You do not have access to these rules",
+      "FAILED": "The rules could not be loaded or saved. Try again."
+    },
+    "helpTitle": "What counts",
+    "help": {
+      "counts": "Queue calls and chats count together. A call that never reached the phone, or that the customer ended first, does not count.",
+      "resets": "Counting starts again when the Agent takes work, or when the Agent or a supervisor changes the status.",
+      "back": "The Agent sees why in their workspace and can go Ready again themselves."
+    }
   }
 }

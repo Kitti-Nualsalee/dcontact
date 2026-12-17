@@ -115,7 +115,7 @@
       "coreSettings": {
         "organization": "Organization profile",
         "teams": "Teams",
-        "notReadyReasons": "Not Ready reasons"
+        "notReadyReasons": "Agent status and rules"
       },
       "flows": {
         "flows": "Flows",

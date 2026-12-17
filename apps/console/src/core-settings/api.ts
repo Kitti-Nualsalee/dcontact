@@ -53,23 +53,26 @@ export class CoreApiError extends Error {
 export function createCoreApi(options: {
   baseUrl: string;
   accessToken: () => string | undefined;
-}): CoreApi & { teams: CoreTeamsApi; notReadyReasons: CoreNotReadyReasonsApi } {
-  async function request(path: string, method = 'GET', body?: unknown) {
+}): CoreApi & {
+  teams: CoreTeamsApi;
+  notReadyReasons: CoreNotReadyReasonsApi;
+  agentPolicy: AgentPolicyApi;
+} {
+  const request = (path: string, method?: string, body?: unknown) =>
+    send(`core-settings/${path}`, method, body);
+  async function send(path: string, method = 'GET', body?: unknown) {
     const token = options.accessToken();
     if (!token) throw new CoreApiError(401, 'CORE_ACCESS_DENIED');
-    const res = await fetch(
-      `${options.baseUrl.replace(/\/$/, '')}/api/v1/tenant/core-settings/${path}`,
-      {
-        method,
-        cache: 'no-store',
-        signal: AbortSignal.timeout(10_000),
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(body ? { 'content-type': 'application/json' } : {}),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
+    const res = await fetch(`${options.baseUrl.replace(/\/$/, '')}/api/v1/tenant/${path}`, {
+      method,
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(body ? { 'content-type': 'application/json' } : {}),
       },
-    );
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
     const data = await res.json();
     if (!res.ok)
       throw new CoreApiError(
@@ -81,6 +84,10 @@ export function createCoreApi(options: {
     return data;
   }
   return {
+    agentPolicy: {
+      read: () => send('agent-policy'),
+      save: (body) => send('agent-policy', 'PUT', body),
+    },
     notReadyReasons: {
       read: async () => (await request('not-ready-reasons')).notReadyReasons,
       save: (body) => request('not-ready-reasons', 'PUT', body),
@@ -151,4 +158,18 @@ export interface CoreNotReadyReasonsApi {
     expectedRevision: string;
     reasons: NotReadyReasonDraft[];
   }): Promise<CoreReceipt<NotReadyReasons>>;
+}
+
+/** #1325 the work rules of every Agent of the tenant */
+export interface AgentPolicyView {
+  canEdit: boolean;
+  policy: { revision: number; missedOfferLimit: number | null };
+  lastSaved: { at: string; byName: string | null } | null;
+}
+export interface AgentPolicyApi {
+  read(): Promise<AgentPolicyView>;
+  save(body: {
+    expectedRevision: number;
+    missedOfferLimit: number | null;
+  }): Promise<AgentPolicyView>;
 }

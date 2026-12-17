@@ -344,6 +344,7 @@ export function StatusSelector({
   reasons,
   afterWork,
   changedBy,
+  systemReason,
   pending,
   systemLabel,
   onChange,
@@ -359,6 +360,7 @@ export function StatusSelector({
   systemLabel?: string;
   reasonCode: string | null | undefined;
   changedBy?: 'AGENT' | 'SUPERVISOR' | 'SYSTEM';
+  systemReason?: 'MISSED_OFFERS' | 'WORK_CLOSED';
   since: string | null | undefined;
   reasons: NotReadyReason[];
   afterWork: AfterWork;
@@ -370,8 +372,12 @@ export function StatusSelector({
   const reasonLabel = useReasonLabel();
   const elapsed = useElapsed(since);
   const system = state === 'RESERVED' || state === 'BUSY' || state === 'ACW';
-  // a BREAK set by the system without a reason = router cooldown (did not take an offered call)
-  const cooldown = state === 'BREAK' && !reasonCode && changedBy !== 'SUPERVISOR';
+  // a BREAK set by the system without a reason = router cooldown (did not take an offered call); it ends by itself,
+  // while one with a `systemReason` stays until the Agent chooses a state
+  const cooldown = state === 'BREAK' && !reasonCode && !systemReason && changedBy !== 'SUPERVISOR';
+  const breakLabel = systemReason
+    ? t(`agentStatus.system.${systemReason}.state`)
+    : t('agentStatus.state.BREAK');
   const options: SelectOption[] = [
     { id: 'AVAILABLE', label: t('agentStatus.state.AVAILABLE') },
     ...reasons.map((reason) => ({
@@ -390,7 +396,7 @@ export function StatusSelector({
       : []),
     // a Supervisor set Not Ready without choosing a reason from the list
     ...(state === 'BREAK' && !reasonCode
-      ? [{ id: 'BREAK:', label: t('agentStatus.state.BREAK'), isDisabled: true }]
+      ? [{ id: 'BREAK:', label: breakLabel, isDisabled: true }]
       : []),
     { id: 'OFFLINE', label: t('agentStatus.state.OFFLINE') },
   ];
@@ -409,7 +415,7 @@ export function StatusSelector({
       : state === 'BREAK'
         ? reasonCode
           ? t('agentStatus.notReadyWith', { reason: reasonLabel(reasons, reasonCode) })
-          : t('agentStatus.state.BREAK')
+          : breakLabel
         : t(`agentStatus.state.${state === 'AVAILABLE' ? 'AVAILABLE' : 'OFFLINE'}`);
   const summary = elapsed ? `${currentLabel} · ${elapsed}` : currentLabel;
   return (
@@ -531,6 +537,37 @@ export function SupervisorNotice({
       <Button size="sm" onPress={onAcknowledge}>
         {t('agentStatus.supervisor.acknowledge')}
       </Button>
+    </div>
+  );
+}
+
+/** #1325 the system set the Agent Not Ready: say why, and let them take work again from here */
+export function SystemNotice({
+  reason,
+  since,
+  pending,
+  onReady,
+}: {
+  reason: 'MISSED_OFFERS' | 'WORK_CLOSED';
+  since: string | null | undefined;
+  pending: boolean;
+  /** absent when the state is not chosen on this page */
+  onReady?: () => void;
+}) {
+  const { t, i18n } = useTranslation('workspace');
+  const time = since
+    ? new Intl.DateTimeFormat(i18n.language, { hour: '2-digit', minute: '2-digit' }).format(
+        new Date(since),
+      )
+    : '';
+  return (
+    <div className="aw-supervisor-notice" role="status">
+      <span>{t(`agentStatus.system.${reason}.notice`, { time })}</span>
+      {onReady ? (
+        <Button size="sm" isDisabled={pending} onPress={onReady}>
+          {t('agentStatus.system.ready')}
+        </Button>
+      ) : null}
     </div>
   );
 }

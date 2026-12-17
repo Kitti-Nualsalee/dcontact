@@ -19,6 +19,7 @@ import {
   OidcGlobalGuard,
   TENANT_LIFECYCLE,
 } from './gateway-auth.js';
+import { AGENT_POLICY_DATABASE, AgentPolicyController } from './agent-policy-api.js';
 import { TenantCoreSettingsController, TENANT_CORE_DATABASE } from './tenant-core-api.js';
 import { CUSTOMER_360_DATABASE } from './customer-360-api.js';
 import {
@@ -170,6 +171,7 @@ export async function coreFixture(
         NavigationController,
         TenantLocaleDefaultsController,
         TenantCoreSettingsController,
+        AgentPolicyController,
         TenantVoiceCatalogController,
         ...extraControllers,
       ],
@@ -178,6 +180,7 @@ export async function coreFixture(
         { provide: NAVIGATION_REGISTRY, useValue: NAVIGATION_APPS },
         { provide: TENANT_LOCALE_DATABASE, useValue: db },
         { provide: TENANT_CORE_DATABASE, useValue: db },
+        { provide: AGENT_POLICY_DATABASE, useValue: db },
         { provide: CUSTOMER_360_DATABASE, useValue: db },
         { provide: CUSTOMER_360_TAG_RUNTIME, useValue: tagRuntime },
         { provide: CUSTOMER_360_WRITE_RUNTIME, useValue: writeRuntime ?? createC360WriteRuntime() },

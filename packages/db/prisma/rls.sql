@@ -101,6 +101,8 @@ BEGIN
     'line_channels', 'line_channel_audit_events', 'line_chat_users',
     -- #1095: the chat limit per Agent shared by every chat channel
     'tenant_chat_settings', 'tenant_chat_settings_audit_events',
+    -- #1325: the work rules of the Agents
+    'tenant_agent_policies', 'tenant_agent_policy_audit_events',
     -- #AM3: tenant dispositions, their sets and the queue binding
     'dispositions', 'disposition_sets', 'disposition_set_items', 'queue_disposition_settings',
     'disposition_audit_events',
@@ -173,6 +175,8 @@ REVOKE UPDATE, DELETE ON line_channel_audit_events FROM dcontact_app;
 REVOKE DELETE ON line_channels, line_chat_users FROM dcontact_app;
 REVOKE UPDATE, DELETE ON tenant_chat_settings_audit_events FROM dcontact_app;
 REVOKE DELETE ON tenant_chat_settings FROM dcontact_app;
+REVOKE UPDATE, DELETE ON tenant_agent_policy_audit_events FROM dcontact_app;
+REVOKE DELETE ON tenant_agent_policies FROM dcontact_app;
 -- #AM3: a disposition is disabled, never deleted; the audit is append-only; a set may be deleted when unused
 REVOKE DELETE ON dispositions, queue_disposition_settings FROM dcontact_app;
 REVOKE UPDATE, DELETE ON disposition_audit_events FROM dcontact_app;

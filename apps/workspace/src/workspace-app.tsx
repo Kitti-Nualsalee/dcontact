@@ -157,6 +157,7 @@ import {
   StatusGate,
   StatusSelector,
   SupervisorNotice,
+  SystemNotice,
   fallbackReason,
   lastStatusChoice,
   rememberStatusChoice,
@@ -4125,6 +4126,7 @@ function AgentWorkspace({
                     reasons={reasons}
                     afterWork={snapshot.agent.afterWork ?? { state: 'AVAILABLE' }}
                     changedBy={snapshot.agent.changedBy}
+                    systemReason={snapshot.agent.systemReason}
                     pending={statusPending}
                     onChange={(choice) => void changeStatus(choice)}
                     onAfterWork={(afterWork) => void changeAfterWork(afterWork)}
@@ -4215,6 +4217,14 @@ function AgentWorkspace({
                   note={snapshot.agent.changeNote}
                   since={snapshot.agent.stateSince}
                   onAcknowledge={() => setAcknowledgedChange(snapshot.agent.stateSince ?? null)}
+                />
+              ) : null}
+              {snapshot?.agent.state === 'BREAK' && snapshot.agent.systemReason ? (
+                <SystemNotice
+                  reason={snapshot.agent.systemReason}
+                  since={snapshot.agent.stateSince}
+                  pending={statusPending}
+                  onReady={statusV1 ? () => void changeStatus({ state: 'AVAILABLE' }) : undefined}
                 />
               ) : null}
               {shellContent}

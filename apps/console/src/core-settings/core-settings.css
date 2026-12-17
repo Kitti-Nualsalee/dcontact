@@ -142,3 +142,12 @@
 .nrr-controls > :first-child {
   min-inline-size: 6.5em;
 }
+/* #1325 the work rules of the Agents */
+.agent-policy {
+  display: grid;
+  gap: var(--dc-space-4);
+  justify-items: start;
+}
+.agent-policy > * {
+  margin: 0;
+}

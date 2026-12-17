@@ -9,6 +9,7 @@ export type {
 } from './inbound-voice-router.js';
 export * from './webchat-routing.js';
 export * from './managed-callback.js';
+export { MISSED_OFFERS_STATE_REASON } from './missed-offers.js';
 export * from './flow-environment.js';
 export {
   FAREWELL_TOKEN,

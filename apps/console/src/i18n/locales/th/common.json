@@ -115,7 +115,7 @@
       "coreSettings": {
         "organization": "ข้อมูลองค์กร",
         "teams": "ทีม",
-        "notReadyReasons": "เหตุผล Not Ready"
+        "notReadyReasons": "สถานะและกติกา Agent"
       },
       "flows": {
         "flows": "ผัง",

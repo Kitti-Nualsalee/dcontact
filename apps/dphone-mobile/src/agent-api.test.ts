@@ -23,6 +23,13 @@ function fakeApi(respond: (url: string, init: RequestInit) => { status: number; 
   return { api, calls };
 }
 
+test('a snapshot says why the system set Not Ready, and nothing it does not know', () => {
+  const reason = (agent: object) => parseSnapshot({ agent, interaction: null }).systemReason;
+  assert.equal(reason({ state: 'BREAK', systemReason: 'MISSED_OFFERS' }), 'MISSED_OFFERS');
+  assert.equal(reason({ state: 'BREAK', systemReason: 'SOMETHING_NEW' }), null);
+  assert.equal(reason({ state: 'AVAILABLE', systemReason: 'MISSED_OFFERS' }), null);
+});
+
 test('a snapshot keeps the state and the call in hand with its wrap-up policy', () => {
   assert.deepEqual(
     parseSnapshot({
@@ -42,6 +49,7 @@ test('a snapshot keeps the state and the call in hand with its wrap-up policy', 
     {
       state: 'BREAK',
       reasonCode: 'LUNCH',
+      systemReason: null,
       interaction: {
         id: 'i-1',
         state: 'WRAPUP',
@@ -68,6 +76,7 @@ test('a snapshot keeps the state and the call in hand with its wrap-up policy', 
   assert.deepEqual(parseSnapshot({ agent: { state: 'AVAILABLE' }, interaction: null }), {
     state: 'AVAILABLE',
     reasonCode: null,
+    systemReason: null,
     interaction: null,
     features: { callbacks: false, preview: false },
   });

@@ -39,6 +39,9 @@ async function toggle(page: Page, name: string) {
   await page.getByRole('switch', { name }).focus();
   await page.keyboard.press('Space');
 }
+/** the page also holds the work rules (#1325), with messages of their own */
+const reasons = (page: Page) =>
+  page.getByRole('region', { name: th('coreSettings:notReadyReasons.listTitle') });
 const list = (page: Page) =>
   page.getByRole('list', { name: th('coreSettings:notReadyReasons.listTitle') });
 const row = (page: Page, index: number) => list(page).getByRole('listitem').nth(index);
@@ -96,7 +99,7 @@ test('Admin: rename, reorder, disable, add and delete, then save once — reload
 
   await evidence(page, 'not-ready-reasons-draft');
   await save.click();
-  await expect(page.getByRole('status')).toContainText(
+  await expect(reasons(page).getByRole('status')).toContainText(
     th('coreSettings:notReadyReasons.status.SAVED'),
   );
   await expect(save).toBeDisabled();
@@ -136,9 +139,11 @@ test('disabling every reason → cannot save and it says at least one must be en
     )
       await toggle(page, th('coreSettings:notReadyReasons.activeFor', { reason: name }));
   await expect(
-    page.getByRole('alert').filter({
-      hasText: th('coreSettings:notReadyReasons.validation.notReadyReasonActiveRequired'),
-    }),
+    reasons(page)
+      .getByRole('alert')
+      .filter({
+        hasText: th('coreSettings:notReadyReasons.validation.notReadyReasonActiveRequired'),
+      }),
   ).toBeVisible();
   await expect(
     page.getByRole('button', { name: th('coreSettings:save'), exact: true }),
@@ -150,7 +155,7 @@ test('disabling every reason → cannot save and it says at least one must be en
     .getByRole('textbox', { name: th('coreSettings:notReadyReasons.labelTh') })
     .fill(first!);
   await page.getByRole('button', { name: th('coreSettings:save'), exact: true }).click();
-  await expect(page.getByRole('alert').first()).toContainText(
+  await expect(reasons(page).getByRole('alert').first()).toContainText(
     th('coreSettings:notReadyReasons.status.VALIDATION'),
   );
   await expect(row(page, 1)).toContainText(
@@ -168,7 +173,9 @@ test('EN: the page text changes with the language without dropping the draft', a
     .getByRole('textbox', { name: th('coreSettings:notReadyReasons.labelTh') })
     .fill('Short break 10 min');
   await page.getByRole('button', { name: 'English', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Not Ready reasons', level: 1 })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Agent status and work rules', level: 1 }),
+  ).toBeVisible();
   await expect(
     page.getByRole('list', { name: 'Reasons' }).getByRole('textbox', { name: 'Thai name' }).first(),
   ).toHaveValue('Short break 10 min');
@@ -210,4 +217,38 @@ test('a late reasons reply does not overwrite the draft typed after the list app
   await expect(
     page.getByRole('button', { name: th('coreSettings:save'), exact: true }),
   ).toBeEnabled();
+});
+
+test('#1325 Admin: sets how many missed offers make an Agent Not Ready; reloading shows it and who saved it', async ({
+  page,
+  request,
+}) => {
+  await coreLogin(page, request);
+  await openReasons(page);
+  const rules = page.getByRole('region', { name: th('coreSettings:agentPolicy.title') });
+  const save = rules.getByRole('button', { name: th('coreSettings:agentPolicy.save') });
+  await expect(save).toBeDisabled();
+  const limit = rules.getByRole('button', {
+    name: new RegExp(th('coreSettings:agentPolicy.missedOffers.label')),
+  });
+  await expect(limit).toContainText(th('coreSettings:agentPolicy.missedOffers.off'));
+  await limit.click();
+  await page
+    .getByRole('option', {
+      name: th('coreSettings:agentPolicy.missedOffers.times', { count: 2 }),
+      exact: true,
+    })
+    .click();
+  await save.click();
+  await expect(rules.getByRole('status')).toContainText(
+    th('coreSettings:agentPolicy.status.SAVED'),
+  );
+  await evidence(page, 'agent-policy-saved');
+
+  await page.reload();
+  await expect(limit).toContainText(
+    th('coreSettings:agentPolicy.missedOffers.times', { count: 2 }),
+  );
+  // the list below keeps working on its own
+  await expect(list(page).getByRole('listitem')).toHaveCount(7);
 });

@@ -279,6 +279,7 @@ import {
   resolveWfmScheduling,
 } from './wfm-config.js';
 import { resolveDispositions } from './dispositions-config.js';
+import { AGENT_POLICY_DATABASE, AgentPolicyController } from './agent-policy-api.js';
 import { CONFIG_HISTORY_DATABASE, ConfigHistoryController } from './config-history-api.js';
 import { resolveConfigHistory } from './config-history-config.js';
 import {
@@ -951,6 +952,7 @@ class WorkspaceSessionController {
     InternalChatController,
     PhoneController,
     MeCapabilitiesController,
+    AgentPolicyController,
     ...(webchatEnabled
       ? [WebchatPublicController, WebchatWidgetController, WebchatWidgetsController]
       : []),
@@ -972,6 +974,7 @@ class WorkspaceSessionController {
   providers: [
     { provide: CUSTOMER_360_WORK_AUTH, useValue: c360WorkAuth ?? null },
     { provide: TENANT_CORE_DATABASE, useValue: prisma },
+    { provide: AGENT_POLICY_DATABASE, useValue: prisma },
     { provide: CUSTOMER_360_DATABASE, useValue: prisma },
     { provide: CUSTOMER_360_TAG_RUNTIME, useValue: createC360TagCatalogRuntime() },
     { provide: CUSTOMER_360_WRITE_RUNTIME, useValue: c360WriteRuntime },

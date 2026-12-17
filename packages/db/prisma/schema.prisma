@@ -5057,6 +5057,33 @@ model TenantChatSettingsAuditEvent {
   @@map("tenant_chat_settings_audit_events")
 }
 
+/// #1325 (AM4) the work rules of every Agent of a tenant; no row = the defaults
+model TenantAgentPolicy {
+  tenantId         String   @id @map("tenant_id") @db.Uuid
+  /// offers in a row an Agent may miss before the system sets them Not Ready; null = never
+  missedOfferLimit Int?     @map("missed_offer_limit")
+  revision         Int      @default(1)
+  updatedByUserId  String?  @map("updated_by_user_id") @db.Uuid
+  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("tenant_agent_policies")
+}
+
+/// #1325 audit of work rule changes — append-only for the app role
+model TenantAgentPolicyAuditEvent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  actorUserId   String   @map("actor_user_id") @db.Uuid
+  changedKeys   String[] @default([]) @map("changed_keys")
+  before        Json
+  after         Json
+  correlationId String   @map("correlation_id")
+  occurredAt    DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  @@index([tenantId, occurredAt(sort: Desc)], map: "tenant_agent_policy_audit_events_tenant_idx")
+  @@map("tenant_agent_policy_audit_events")
+}
+
 /// #1054 audit of LINE channel configuration changes — append-only for the app role; never holds secrets
 model LineChannelAuditEvent {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid

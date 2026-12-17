@@ -343,6 +343,40 @@ test('a Supervisor changes the status during use → a bar notifies and the user
   await expect(notice).toHaveCount(0);
 });
 
+test('#1325 the system sets Not Ready after missed offers → it says why, and Ready takes the Agent back', async ({
+  page,
+}) => {
+  await page.clock.install();
+  const server = await open(page);
+  await gate(page)
+    .getByRole('radio', { name: /^Not Ready/ })
+    .check();
+  await gate(page).getByRole('radio', { name: 'Short break' }).check();
+  await enter(page).click();
+  await expect(gate(page)).toHaveCount(0);
+  server.agent = {
+    ...server.agent,
+    state: 'BREAK',
+    reasonCode: null,
+    changedBy: 'SYSTEM',
+    systemReason: 'MISSED_OFFERS',
+    stateSince: new Date().toISOString(),
+  };
+  await page.clock.fastForward(16_000);
+  const notice = page.locator('.aw-supervisor-notice');
+  await expect(notice).toContainText(
+    th('workspace:agentStatus.system.MISSED_OFFERS.notice').split('{{time}}')[1]!,
+  );
+  // the status stays a choice: unlike a cooldown, this state does not end by itself
+  await expect(selector(page)).toContainText(
+    th('workspace:agentStatus.system.MISSED_OFFERS.state'),
+  );
+  await evidence(page, 'agent-status-missed-offers');
+  const before = server.commands.length;
+  await notice.getByRole('button', { name: th('workspace:agentStatus.system.ready') }).click();
+  await expect.poll(() => server.commands.slice(before)).toEqual([{ state: 'AVAILABLE' }]);
+});
+
 test('EN → the status picker page changes language without a reload', async ({ page }) => {
   await open(page);
   await page.getByRole('button', { name: 'English' }).click();
