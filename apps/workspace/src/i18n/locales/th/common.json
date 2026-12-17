@@ -31,10 +31,13 @@
       "home": "หน้าแรก",
       "voiceRouting": "ตั้งค่า Voice",
       "businessHours": "เวลาทำการ",
+      "dispositions": "ผลการติดต่อ",
       "tenantPeople": "บัญชีผู้ใช้",
       "coreSettings": "ตั้งค่าองค์กร",
       "customers": "ลูกค้า",
       "customerTags": "จัดการแท็ก",
+      "customerImport": "นำเข้า CSV",
+      "customerAccess": "สิทธิ์ทีมเห็นลูกค้า",
       "customerOverview": "ภาพรวมข้อมูลลูกค้า",
       "customerRules": "กฎข้อมูล",
       "customerActivity": "กิจกรรมลูกค้า",
@@ -49,12 +52,10 @@
       "wfmRta": "การทำงานตามตาราง (สด)",
       "wfmIntraday": "ปริมาณงานและกำลังคน",
       "wfmForecasts": "พยากรณ์",
-      "dispositions": "ผลการติดต่อ",
       "outboundPreview": "โทรตามรายชื่อ",
       "phone": "โทรศัพท์",
       "flows": "ผังการทำงาน",
-      "customerImport": "นำเข้า CSV",
-      "customerAccess": "สิทธิ์ทีมเห็นลูกค้า"
+      "configHistory": "ประวัติการตั้งค่า"
     },
     "areas": {
       "internal-chat": "แชต",
