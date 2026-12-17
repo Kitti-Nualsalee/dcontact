@@ -1002,6 +1002,22 @@ function AgentWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [callWithoutWork]);
 
+  // #1187 a D-Phone that is away (signing in again, no network) reports no end of the call, and no device event
+  // follows: read the work again until it is back, or the ended call stays on screen as live
+  const callWithoutDevice =
+    deviceHubControl &&
+    deviceReadiness !== 'READY' &&
+    (snapshot?.interaction?.state === 'ACTIVE' ||
+      snapshot?.interaction?.state === 'ASSIGNED' ||
+      Boolean(snapshot?.consult));
+  useEffect(() => {
+    if (!callWithoutDevice) return;
+    const timer = window.setInterval(() => void refreshSnapshot(), 3_000);
+    return () => window.clearInterval(timer);
+    // refreshSnapshot reads only the stable `api`
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [callWithoutDevice]);
+
   // routing WS: with the flag on, connect only after getting the lease (with leaseId) and heartbeat over this socket
   const liveKey = enforced ? socketLeaseId : workingTab ? 'working-tab' : undefined;
   useEffect(() => {

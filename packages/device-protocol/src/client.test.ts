@@ -612,6 +612,58 @@ test('#1187 the Hub closing on an expired sign-in keeps the call while no new to
   }
 });
 
+test('#1187 the Hub refusing the sign-in again and again keeps the call; a new sign-in brings the device back', async () => {
+  const hub = await FakeHub.start();
+  const sip = new FakeSip();
+  const device = client(hub.url, sip);
+  const hellos = () => hub.frames.filter((frame) => frame.type === 'hello').length;
+  const refuse = async () => {
+    const before = hellos();
+    hub.close(4401);
+    await until(() => hellos() > before);
+  };
+  try {
+    device.start();
+    const leaseId = randomUUID();
+    await welcomed(hub, leaseId);
+    const request = await hub.waitFor(is('credentials.request'));
+    hub.send({ type: 'credentials', requestId: request.requestId, lease: lease(leaseId) });
+    await until(() => device.snapshot().sip === 'REGISTERED');
+    device.sipRinging();
+    await device.answer();
+    for (let round = 0; round < 3; round += 1) await refuse();
+    assert.equal(device.snapshot().call, 'ACTIVE');
+    assert.equal(sip.calls.filter((call) => call === 'unregister').length, 0);
+
+    device.sipEnded();
+    hub.close(4401);
+    await until(() => device.snapshot().connection === 'STOPPED');
+    assert.equal(device.snapshot().stopReason, 'AUTH');
+
+    const before = hellos();
+    device.tokenRefreshed('a-new-sign-in');
+    await until(() => hellos() > before);
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});
+
+test('a new token after signing out does not bring the device back', async () => {
+  const hub = await FakeHub.start();
+  const device = client(hub.url);
+  try {
+    device.start();
+    await welcomed(hub);
+    await device.stop();
+    device.tokenRefreshed('late');
+    assert.equal(device.snapshot().connection, 'STOPPED');
+  } finally {
+    await device.stop();
+    await hub.stop();
+  }
+});
+
 test('SIP lost while ringing stops the ringing', async () => {
   const hub = await FakeHub.start();
   const device = client(hub.url);

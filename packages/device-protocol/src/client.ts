@@ -226,6 +226,12 @@ export class DeviceClient {
   tokenRefreshed(accessToken: string): void {
     // the first frame on a socket must be hello: a refresh before welcome would close it
     if (this.state.connection === 'ONLINE') this.send({ type: 'auth.refresh', accessToken });
+    // the sign-in the Hub refused was replaced: come back now instead of waiting for the user or the next retry
+    else if (this.state.connection === 'STOPPED' && this.state.stopReason === 'AUTH') this.start();
+    else if (this.running && this.reconnectTimer !== undefined) {
+      this.clearReconnect();
+      this.open();
+    }
   }
 
   async refreshMicrophone(): Promise<void> {
@@ -359,6 +365,12 @@ export class DeviceClient {
         this.scheduleReconnect();
         return;
       }
+    }
+    // #1187: a refused sign-in never cuts a call (ADR-039, ADR-026 item 4); it is asked for once the call is over
+    if (reason === 'AUTH' && this.state.call !== 'IDLE') {
+      this.update({ connection: 'RECONNECTING' });
+      this.scheduleReconnect();
+      return;
     }
     // the stored deviceId belongs to another user or was removed: register as a new device
     if (reason === 'FORBIDDEN' && this.lastErrorCode === 'DEVICE_UNKNOWN' && this.state.deviceId) {

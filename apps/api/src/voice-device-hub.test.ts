@@ -12,8 +12,13 @@ import {
   parseHubMessage,
   type HubToDevice,
 } from '@d-contact/device-protocol';
-import { InMemoryDeviceHubBus, VoiceDeviceHub } from './voice-device-hub.js';
-import { VoiceDeviceError, type VoiceDeviceStore } from './voice-device-store.js';
+import {
+  DEVICE_ACCEPT_ACK_WAIT_MS,
+  DEVICE_ACK_WAIT_MS,
+  InMemoryDeviceHubBus,
+  VoiceDeviceHub,
+} from './voice-device-hub.js';
+import { PENDING_STALE_MS, VoiceDeviceError, type VoiceDeviceStore } from './voice-device-store.js';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const AGENT = '22222222-2222-4222-8222-222222222222';
@@ -239,6 +244,37 @@ test('a command sent on one instance reaches the device on another and the ack c
     ['REFUSED', 'APPLIED'],
   );
   await sim.close();
+});
+
+test('#1187 an answer that takes longer than other commands is still reported as applied', async (t) => {
+  const store = new FakeStore();
+  const { hub, url } = await hubServer(t, store, new InMemoryDeviceHubBus());
+  const socket = new WebSocket(url);
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+  const welcome = new Promise<string>((resolve) =>
+    socket.on('message', (data) => {
+      const message = parseHubMessage(data.toString());
+      if (message?.type === 'welcome') resolve(message.deviceId);
+      if (message?.type === 'command')
+        setTimeout(
+          () =>
+            socket.send(JSON.stringify({ type: 'ack', commandId: message.commandId, ok: true })),
+          DEVICE_ACK_WAIT_MS + 300,
+        );
+    }),
+  );
+  socket.send(JSON.stringify(hello(AGENT)));
+  store.attachedDeviceId = await welcome;
+  const input = { leaseId: LEASE, interactionId: INTERACTION, correlationId: 'corr' };
+  const actor = { tenantId: TENANT, userId: AGENT };
+  const [accepted, muted] = await Promise.all([
+    hub.command(actor, { ...input, commandId: randomUUID(), action: 'accept' }),
+    hub.command(actor, { ...input, commandId: randomUUID(), action: 'mute' }),
+  ]);
+  assert.equal(accepted.outcome, 'APPLIED');
+  assert.equal(muted.outcome, 'NO_ACK');
+  assert.ok(DEVICE_ACCEPT_ACK_WAIT_MS < PENDING_STALE_MS);
 });
 
 test('hangup of a managed call is ended by the server; other calls go to the device', async (t) => {
