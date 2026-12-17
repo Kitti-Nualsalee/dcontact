@@ -584,10 +584,16 @@ export class AgentWorkspaceController {
       const latest = await transaction.agentStateLog.findFirst({
         where: { tenantId: actor.tenantId, userId: actor.userId },
         orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
-        select: { state: true, reasonCode: true },
+        select: { state: true, reasonCode: true, actorUserId: true },
       });
       const reasonCode = requested.reasonCode ?? null;
-      if (latest?.state !== requested.state || (latest?.reasonCode ?? null) !== reasonCode)
+      // only the Agent's own same state is a repeat: a Not Ready without a reason that the system or a
+      // Supervisor set (a router cooldown ends by itself) becomes the Agent's own (#1329)
+      if (
+        latest?.state !== requested.state ||
+        (latest?.reasonCode ?? null) !== reasonCode ||
+        latest?.actorUserId !== actor.userId
+      )
         await transaction.agentStateLog.create({
           data: {
             tenantId: actor.tenantId,

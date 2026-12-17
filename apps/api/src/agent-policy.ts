@@ -32,9 +32,10 @@ export class AgentPolicyError extends Error {
   }
 }
 
+/** `notReadyReasonRequired` absent = a client that predates it: the saved value stays */
 export function parseAgentPolicyInput(body: unknown): {
   expectedRevision: number;
-  policy: AgentPolicy;
+  policy: Omit<AgentPolicy, 'notReadyReasonRequired'> & { notReadyReasonRequired?: boolean };
 } {
   if (!body || typeof body !== 'object' || Array.isArray(body))
     throw new AgentPolicyError('VALIDATION_FAILED');
@@ -56,14 +57,13 @@ export function parseAgentPolicyInput(body: unknown): {
         input.missedOfferLimit === null
           ? null
           : whole('missedOfferLimit', 1, MISSED_OFFER_LIMIT_MAX),
-      // a client that predates the switch keeps the default
-      notReadyReasonRequired: (() => {
-        const value = input.notReadyReasonRequired;
-        if (value === undefined) return DEFAULTS.notReadyReasonRequired;
-        if (typeof value !== 'boolean')
-          throw new AgentPolicyError('VALIDATION_FAILED', 'notReadyReasonRequired');
-        return value;
-      })(),
+      ...(input.notReadyReasonRequired === undefined
+        ? {}
+        : typeof input.notReadyReasonRequired === 'boolean'
+          ? { notReadyReasonRequired: input.notReadyReasonRequired }
+          : (() => {
+              throw new AgentPolicyError('VALIDATION_FAILED', 'notReadyReasonRequired');
+            })()),
     },
   };
 }
@@ -129,7 +129,7 @@ export function saveAgentPolicy(
   body: unknown,
   correlationId: string,
 ): Promise<AgentPolicyView> {
-  const { expectedRevision, policy } = parseAgentPolicyInput(body);
+  const { expectedRevision, policy: asked } = parseAgentPolicyInput(body);
   const { tenantId } = actor;
   return withTenantDatabaseTransaction(database, tenantId, async (tx) => {
     if ((await roleOf(tx, actor)) !== 'ADMIN') throw new AgentPolicyError('FORBIDDEN');
@@ -141,6 +141,10 @@ export function saveAgentPolicy(
     if ((current?.revision ?? 0) !== expectedRevision)
       throw new AgentPolicyError('REVISION_CONFLICT');
     const before = policyOf(current);
+    const policy: AgentPolicy = {
+      ...asked,
+      notReadyReasonRequired: asked.notReadyReasonRequired ?? before.notReadyReasonRequired,
+    };
     const changedKeys = KEYS.filter((key) => before[key] !== policy[key]);
     if (changedKeys.length) {
       const data = { ...policy, updatedByUserId: actor.userId, updatedAt: new Date() };

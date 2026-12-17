@@ -598,6 +598,22 @@ test('#1329 Not Ready without a reason only where the tenant allows it, the Agen
   // the Workspace tells it from a router cooldown by who set it
   assert.equal((agent as { changedBy?: string }).changedBy, 'AGENT');
 
+  // a router cooldown is a Not Ready without a reason too, and ends by itself: asking for one makes it the Agent's own
+  await state.owner.agentStateLog.create({
+    data: { tenantId, userId: state.actor.userId, state: 'BREAK', reason: 'cooldown:test' },
+  });
+  assert.equal(
+    (await state.available(state.lease.leaseId, 'actor', { state: 'BREAK' })).status,
+    200,
+  );
+  const latest = await state.owner.agentStateLog.findFirst({
+    where: { tenantId, userId: state.actor.userId },
+    orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+  });
+  assert.equal(latest?.reason, 'agent_self_not_ready');
+  assert.equal(latest?.actorUserId, state.actor.userId);
+  assert.equal((await state.snapshot()).agent.changedBy, 'AGENT');
+
   const set = await state.call('after-work', 'PUT', { state: 'BREAK' });
   assert.equal(set.status, 200);
   assert.deepEqual(await set.json(), { afterWork: { state: 'BREAK' } });
