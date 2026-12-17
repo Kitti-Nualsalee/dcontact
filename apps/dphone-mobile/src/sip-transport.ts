@@ -15,6 +15,7 @@ import {
 import type { SipPort } from '../../../packages/device-protocol/src/client';
 import { watchMedia } from '../../../packages/device-protocol/src/media-watch';
 import { candidatesReady } from './ice-candidates';
+import { RELAY_WAIT_MS, RelayProbe, type ProbeConnection } from './relay-probe';
 import { sipCaller, type CallPeer } from '../../../packages/device-protocol/src/call-log';
 import type { SipCredentialLease } from '../../../packages/device-protocol/src/protocol';
 
@@ -30,17 +31,18 @@ export interface SipEvents {
 
 const REGISTER_TIMEOUT_MS = 10_000;
 const RECONNECT_TIMEOUT_MS = 3_000;
-/** sip.js's own default, and how much longer an answer waits for its first address */
-const ICE_GATHERING_TIMEOUT_MS = 5_000;
+/** how much longer an answer waits for its first address */
 const ICE_FIRST_CANDIDATE_MS = 3_000;
 
-/** sip.js's handler, except that it does not answer before there is an address for audio (`ice-candidates.ts`) */
+/**
+ * sip.js's handler, except that it does not answer before there is an address for audio (`ice-candidates.ts`) and
+ * does not wait in full for a relay the network blocks (`relay-probe.ts`)
+ */
 class MobileSessionDescriptionHandler extends Web.SessionDescriptionHandler {
-  protected override async waitForIceGatheringComplete(
-    restart?: boolean,
-    timeout?: number,
-  ): Promise<void> {
-    await super.waitForIceGatheringComplete(restart, timeout);
+  iceWaitMs: () => number = () => RELAY_WAIT_MS;
+
+  protected override async waitForIceGatheringComplete(restart?: boolean): Promise<void> {
+    await super.waitForIceGatheringComplete(restart, this.iceWaitMs());
     await candidatesReady({
       sdp: () => this._peerConnection?.localDescription?.sdp,
       gathering: () => this._peerConnection?.iceGatheringState === 'gathering',
@@ -53,6 +55,8 @@ export class MobileSipTransport implements SipPort {
   private userAgent: UserAgent | undefined;
   private registerer: Registerer | undefined;
   private session: Invitation | undefined;
+  private iceServers: SipCredentialLease['iceServers'] = [];
+  private relayProbe: RelayProbe | undefined;
 
   constructor(private readonly events: SipEvents) {}
 
@@ -60,6 +64,7 @@ export class MobileSipTransport implements SipPort {
     await this.unregister();
     const uri = UserAgent.makeURI(`sip:${lease.extension}@${lease.sipDomain}`);
     if (!uri) throw new Error('SIP address is invalid');
+    this.iceServers = lease.iceServers;
     const userAgent = new UserAgent({
       uri,
       authorizationUsername: lease.authorizationUsername,
@@ -69,18 +74,21 @@ export class MobileSipTransport implements SipPort {
       transportOptions: { server: lease.wssUrl },
       logBuiltinEnabled: false,
       reconnectionAttempts: 0,
-      sessionDescriptionHandlerFactory: (session) =>
-        new MobileSessionDescriptionHandler(
+      sessionDescriptionHandlerFactory: (session) => {
+        const handler = new MobileSessionDescriptionHandler(
           session.userAgent.getLogger('sip.SessionDescriptionHandler'),
           Web.defaultMediaStreamFactory(),
           {
-            iceGatheringTimeout: ICE_GATHERING_TIMEOUT_MS,
+            iceGatheringTimeout: RELAY_WAIT_MS,
             peerConnectionConfiguration: {
               ...Web.defaultPeerConnectionConfiguration(),
               iceServers: lease.iceServers,
             },
           },
-        ),
+        );
+        handler.iceWaitMs = () => this.relayProbe?.waitMs() ?? RELAY_WAIT_MS;
+        return handler;
+      },
       delegate: { onInvite: (invitation) => this.receive(invitation) },
     });
     userAgent.transport.stateChange.addListener((state) => {
@@ -146,6 +154,7 @@ export class MobileSipTransport implements SipPort {
     this.userAgent = undefined;
     this.registerer = undefined;
     this.session = undefined;
+    this.relayProbe?.stop();
     if (registerer) await registerer.unregister().catch(() => undefined);
     if (userAgent) await userAgent.stop().catch(() => undefined);
   }
@@ -209,8 +218,17 @@ export class MobileSipTransport implements SipPort {
       return;
     }
     this.session = invitation;
+    this.relayProbe?.stop();
+    this.relayProbe = this.iceServers.length
+      ? new RelayProbe(
+          this.iceServers,
+          (config) => new RTCPeerConnection(config) as unknown as ProbeConnection,
+        )
+      : undefined;
     let stopWatch: (() => void) | undefined;
+    const probe = this.relayProbe;
     invitation.stateChange.addListener((state) => {
+      if (state === SessionState.Established || state === SessionState.Terminated) probe?.stop();
       if (state === SessionState.Established) {
         const { peerConnection } =
           (invitation.sessionDescriptionHandler as Web.SessionDescriptionHandler | undefined) ?? {};
