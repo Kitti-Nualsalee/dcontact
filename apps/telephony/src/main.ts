@@ -66,9 +66,13 @@ async function main() {
   // #1123: connect to ESL only once everything that reads the socket is ready (below). FreeSWITCH closes an inbound ESL
   // connection that does not answer auth/request within about 25 seconds
   const socket = new net.Socket();
-  socket.on('error', (error) => console.error('[telephony] ESL connection error', error));
   let buffer = '';
   let authenticated = false;
+  let waiting = false;
+  socket.on('error', (error) => {
+    // while FreeSWITCH is down this comes every second
+    if (authenticated || !waiting) console.error('[telephony] ESL connection error', error);
+  });
   const outboundBindingByCallUuid = new Map<
     string,
     { tenantId: string; deliveryId?: string; providerRequestKey?: string }
@@ -76,6 +80,8 @@ async function main() {
   const commandAdapter = new FreeSwitchCommandAdapter(
     {
       command: async (command) => {
+        // before auth FreeSWITCH drops it although the socket takes it; rejected, Kafka delivers it again
+        if (!authenticated) throw new Error('ESL_NOT_CONNECTED');
         await new Promise<void>((resolve, reject) =>
           socket.write(`${command}\n\n`, (error) => (error ? reject(error) : resolve())),
         );
@@ -211,7 +217,8 @@ async function main() {
   );
   // #1315: not awaited before ESL connects. After a kill the group lets this member in only when the session of the old
   // one has expired (about 30 seconds), and until ESL is back nobody joins a customer with an Agent who has answered.
-  // Commands of legacy calls and the pause of a recording come this way, and those still wait for the group
+  // The commands that come this way still wait for the group: of legacy calls, the pause of a recording, and the end of
+  // a Phone line or a SIP registration
   const joining = createConsumer<TelephonyCommand>({
     clientId: `dcontact-telephony-${nodeId}`,
     groupId: commandGroupId,
@@ -245,6 +252,14 @@ async function main() {
     if (!authenticated && /auth\/request/i.test(header)) {
       socket.write(`auth ${password}\n\n`);
       return;
+    }
+    if (
+      !authenticated &&
+      (/rude-rejection/i.test(header) || /^Reply-Text:\s*-ERR/im.test(header))
+    ) {
+      // a wrong password or the ACL: waiting does not help, and a restarting container is seen
+      console.error('[telephony] FreeSWITCH refused the ESL connection; exiting');
+      process.exit(1);
     }
     if (!authenticated && /\+OK accepted/i.test(frame)) {
       authenticated = true;
@@ -437,6 +452,8 @@ async function main() {
   socket.on('close', () => {
     if (stopping || authenticated) return;
     buffer = '';
+    if (!waiting) console.error('[telephony] waiting for FreeSWITCH, trying every second');
+    waiting = true;
     setTimeout(() => {
       if (!stopping) socket.connect({ host, port });
     }, 1_000);
@@ -473,7 +490,6 @@ async function main() {
     });
   }, 5_000);
   archiveRetryTimer.unref();
-  let consumer: Awaited<typeof joining> | undefined;
   const shutdown = async () => {
     stopping = true;
     clearInterval(archiveRetryTimer);
@@ -487,7 +503,11 @@ async function main() {
       });
     }
     await Promise.all([
-      consumer?.disconnect(),
+      // still joining: leave once in, but do not hold the shutdown for the session of another member
+      Promise.race([
+        joining.then((consumer) => consumer.disconnect()).catch(() => undefined),
+        new Promise((done) => setTimeout(done, 3_000)),
+      ]),
       producer.disconnect(),
       database.$disconnect(),
       ...managedDatabases.map((client) => client.$disconnect()),
@@ -497,7 +517,7 @@ async function main() {
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
   try {
-    consumer = await joining;
+    await joining;
     reached('Kafka commands joined');
   } catch (error) {
     if (stopping) return;

@@ -218,6 +218,13 @@ try {
   console.log(JSON.stringify(result, null, 2));
   writeFileSync(resolve(evidence, 'result.json'), JSON.stringify(result, null, 2));
   const { afterKill, afterFreeSwitchRestart } = result;
+  // a wrong password is not waited for: Telephony says so and ends
+  telephony.kill('SIGKILL');
+  clearTimeout(restarting);
+  environment.FREESWITCH_ESL_PASSWORD = 'wrong';
+  const before = starts;
+  await until('started with the wrong password', () => starts > before);
+  await until('ended for the wrong password', () => log.includes('refused the ESL connection'));
   // otherwise nothing was tried: the old member was gone already
   if (afterKill.kafkaMs < CONNECTED_WITHIN_MS) throw new Error('Kafka let Telephony in at once');
   if (afterKill.freeswitchMs > CONNECTED_WITHIN_MS)
