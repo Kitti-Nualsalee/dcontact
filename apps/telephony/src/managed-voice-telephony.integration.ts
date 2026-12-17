@@ -540,3 +540,62 @@ test('after a restart the phones are read before an offer is timed out: an answe
   assert.equal((await offer()).outcome, 'ANSWERED');
   assert.equal(fake.kills.length, 0);
 });
+
+test('a phone that cannot be read holds the offers of its tenant only for a while, and the log says which call', async (context) => {
+  const owner = new PrismaClient();
+  const database = new PrismaClient({ datasources: { db: { url: applicationUrl } } });
+  const dispatchDatabase = new PrismaClient({ datasources: { db: { url: applicationUrl } } });
+  const fake = fakeSwitch('fixture-979');
+  await new Promise<void>((resolve) => fake.server.listen(0, '127.0.0.1', resolve));
+  const address = fake.server.address() as net.AddressInfo;
+  const { tenantId, sipDomain } = await managedTenant(owner, 'unread');
+  const logged: string[] = [];
+  const telephony = new ManagedVoiceTelephony({
+    nodeId,
+    database,
+    dispatchDatabase,
+    esl: new E1EslCommandClient({ host: '127.0.0.1', port: address.port, password: 'fixture-979' }),
+    directory: new TenantSipDomainDirectory(database),
+    log: (message) => logged.push(message),
+    ringingHoldMs: 4000,
+  });
+  context.after(async () => {
+    await telephony.stop();
+    fake.server.close();
+    await Promise.all([
+      owner.$disconnect(),
+      database.$disconnect(),
+      dispatchDatabase.$disconnect(),
+    ]);
+  });
+  const callUuid = randomUUID();
+  await routeManagedCall(
+    {
+      'Event-Name': 'CHANNEL_CREATE',
+      'Unique-ID': callUuid,
+      'Caller-Destination-Number': '2000',
+      'Caller-Caller-ID-Number': '0811111111',
+    },
+    tenantId,
+    telephony.routing,
+  );
+  const offer = () => owner.voiceManagedOffer.findFirstOrThrow({ where: { tenantId } });
+  const { blegUuid } = await offer();
+  // the leg of somebody else
+  fake.channels.set(callUuid, { domain_name: sipDomain });
+  fake.channels.set(blegUuid, { dcontact_tenant_id: randomUUID() });
+  await owner.$transaction(async (transaction) => {
+    await transaction.$executeRaw`SET LOCAL session_replication_role=replica`;
+    await transaction.$executeRaw`UPDATE voice_managed_offers SET assigned_at=assigned_at-interval '30 seconds',
+      expires_at=expires_at-interval '30 seconds' WHERE tenant_id=${tenantId}::uuid`;
+  });
+  telephony.start();
+  telephony.setSubscribed(true);
+  const about = () =>
+    logged.filter((line) => line.startsWith(`managed ringing call ${callUuid} of tenant`));
+  await until(() => about().length > 0, 'the call is logged');
+  assert.equal((await offer()).outcome, 'PENDING');
+  await until(async () => (await offer()).outcome === 'TIMED_OUT', 'the offer ends');
+  assert.equal(about().length, 1);
+  assert.equal(fake.kills.length, 0);
+});

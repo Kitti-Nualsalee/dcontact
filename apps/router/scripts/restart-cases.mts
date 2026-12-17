@@ -149,7 +149,7 @@ export async function restartCases(harness: Harness) {
     done('customer-left-while-telephony-was-gone', rows);
   }
 
-  // the second Agent answers the consult while nobody listens
+  // the second Agent answers the consult while nobody listens, which lasts longer than the consult may ring
   {
     const { callUuid, phone, interactionId, agentLeg } = await call();
     const asked = await consult(interactionId, slow.agentId);
@@ -157,6 +157,7 @@ export async function restartCases(harness: Harness) {
     await until('it rings', () => exists(consultLegUuid!), Boolean);
     crash();
     await answered(consultLegUuid!);
+    await wait(20000);
     start();
     await asked.reach('TALKING');
     await bond(consultLegUuid!, agentLeg);

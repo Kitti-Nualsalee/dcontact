@@ -198,7 +198,7 @@ export interface ManagedVoiceRouting {
 }
 
 const rejectedCallsLimit = 1000;
-/** After a start, offers are not timed out before the phones were read, but no longer than this */
+/** Once FreeSWITCH is there after a start, the phones that rang are read before any offer is timed out, for this long */
 const RINGING_HOLD_MS = 30_000;
 
 /** A leg the managed runtime originates to an Agent (B-leg) always has `dcontact_offer_id`; it must not be sent to legacy */
@@ -338,6 +338,8 @@ export interface ManagedVoiceTelephonyOptions {
   /** #1267: the recording of each Agent of a transferred call. Absent = nothing is recorded on this node */
   segmentRecordings?: Pick<SegmentRecordings, 'close' | 'pause' | 'resume' | 'start'>;
   log?: (message: string, error?: unknown) => void;
+  /** for tests: how long offers wait for phones that cannot be read */
+  ringingHoldMs?: number;
 }
 
 /** Heartbeat/tick/dispatch of the managed runtime for every ACTIVE tenant on this node */
@@ -357,8 +359,8 @@ export class ManagedVoiceTelephony {
   private recoverable: ManagedVoiceFlowCall[] = [];
   /** tenants whose ringing phones were read since the start; until then their offers are not timed out */
   private readonly ringingRead = new Set<string>();
-  private startedAt = 0;
-  private ringingUnread = false;
+  private firstSubscribedAt?: number;
+  private readonly unreadRinging = new Set<string>();
   private readonly failedCommands = new Map<string, string>();
   private readonly log: (message: string, error?: unknown) => void;
   private subscribed = false;
@@ -555,6 +557,7 @@ export class ManagedVoiceTelephony {
   /** Readiness may be announced only after ESL confirms `events plain ...` */
   setSubscribed(subscribed: boolean) {
     this.subscribed = subscribed;
+    if (subscribed) this.firstSubscribedAt ??= Date.now();
     if (!subscribed) this.portReady = false;
   }
 
@@ -621,34 +624,45 @@ export class ManagedVoiceTelephony {
     return restored;
   }
 
+  /** Before the first subscription nothing can be read, and no command that a tick stores could be sent */
+  private get ringingHeld(): boolean {
+    return (
+      this.firstSubscribedAt === undefined ||
+      Date.now() - this.firstSubscribedAt < (this.options.ringingHoldMs ?? RINGING_HOLD_MS)
+    );
+  }
+
   /**
    * What happened to a phone while this node was away is read once: `portReady` follows the subscription, so FreeSWITCH
-   * tells everything after it.
+   * tells everything after it. A call that cannot be read is tried again until the hold ends, then its offer times out.
    */
   private async recoverRinging() {
+    if (!this.ringingHeld) return;
     for (const tenantId of await this.activeTenantIds()) {
       if (this.ringingRead.has(tenantId)) continue;
       try {
-        if (await this.runtime.recoverRinging(tenantId, this.options.nodeId))
-          this.ringingRead.add(tenantId);
-        else {
-          if (!this.ringingUnread)
-            this.log('managed ringing phones could not all be read; retrying');
-          this.ringingUnread = true;
+        const unread = await this.runtime.recoverRinging(tenantId, this.options.nodeId);
+        if (!unread.length) this.ringingRead.add(tenantId);
+        for (const { callUuid, error } of unread) {
+          if (this.unreadRinging.has(callUuid)) continue;
+          this.unreadRinging.add(callUuid);
+          this.log(
+            `managed ringing call ${callUuid} of tenant ${tenantId} could not be read`,
+            error,
+          );
         }
       } catch (error) {
-        this.log('managed ringing recovery failed', error);
+        this.log(`managed ringing recovery of tenant ${tenantId} failed`, error);
       }
     }
   }
 
   private async tick(tenantId: string) {
-    if (!this.ringingRead.has(tenantId) && Date.now() - this.startedAt < RINGING_HOLD_MS) return;
+    if (this.ringingHeld && !this.ringingRead.has(tenantId)) return;
     await this.runtime.tick(tenantId, this.options.nodeId);
   }
 
   start() {
-    this.startedAt = Date.now();
     const every = (index: number, work: () => Promise<void>) => {
       const timer = setInterval(() => {
         if (this.busy[index]) return;

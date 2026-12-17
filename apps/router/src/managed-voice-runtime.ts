@@ -290,10 +290,13 @@ export class ManagedVoiceRuntime {
   /**
    * After a restart of the telephony node: nobody was told what happened to the phones that rang meanwhile. Reads every
    * offer and consult that still waits for its answer, and takes the answer (or the end of the customer) as if it was
-   * told now. To run before `tick` ends offers whose time has passed. False = some could not be read; try again.
+   * told now. To run before `tick` ends offers whose time has passed. Returns the calls that could not be read.
    */
-  async recoverRinging(tenantId: string, telephonyNodeId: string): Promise<boolean> {
-    if (!this.directPort.readback) return true;
+  async recoverRinging(
+    tenantId: string,
+    telephonyNodeId: string,
+  ): Promise<{ callUuid: string; error: unknown }[]> {
+    if (!this.directPort.readback) return [];
     const ringing = await withTenantDatabaseTransaction(
       this.database,
       tenantId,
@@ -308,7 +311,7 @@ export class ManagedVoiceRuntime {
       JOIN voice_managed_commands cmd ON cmd.tenant_id=t.tenant_id AND cmd.transfer_id=t.id AND cmd.command_type='consult.create'
       WHERE t.tenant_id=${tenantId}::uuid AND cmd.telephony_node_id=${telephonyNodeId} AND t.ended_at IS NULL AND t.status='RINGING'`,
     );
-    let complete = true;
+    const unread: { callUuid: string; error: unknown }[] = [];
     for (const { payload } of ringing) {
       const { callUuid, type, agentId, blegUuid } = payload;
       const call = { tenantId, telephonyNodeId, callUuid };
@@ -326,11 +329,11 @@ export class ManagedVoiceRuntime {
             blegUuid,
             recovered: true,
           });
-      } catch {
-        complete = false;
+      } catch (error) {
+        unread.push({ callUuid, error });
       }
     }
-    return complete;
+    return unread;
   }
 
   private async resumeLine(line: ManagedVoiceFlowCall) {
