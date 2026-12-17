@@ -169,6 +169,12 @@
       "times_one": "{{count}} offer",
       "times_other": "{{count}} offers"
     },
+    "reason": {
+      "label": "Not Ready reason",
+      "check": "Agents must choose a reason when they go Not Ready",
+      "required": "Required",
+      "optional": "Optional"
+    },
     "status": {
       "LOADING": "Loading the rules",
       "SAVING": "Saving",

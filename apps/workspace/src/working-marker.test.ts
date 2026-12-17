@@ -55,6 +55,12 @@ test('only a reload of the same agent within the window resumes', () => {
   assert.equal(resumableMarker(readWorkingMarker(store), 'a1', 1_500), undefined);
 });
 
+test('#1329 Not Ready without a reason is a working choice', () => {
+  const storage = memory();
+  storage.setItem('dcontact.workspace.working', '{"agentId":"a1","choice":{"state":"BREAK"}}');
+  assert.deepEqual(readWorkingMarker(() => storage)?.choice, { state: 'BREAK' });
+});
+
 test('a broken or foreign value is not taken as working', () => {
   const storage = memory();
   for (const raw of [
@@ -62,7 +68,7 @@ test('a broken or foreign value is not taken as working', () => {
     '"x"',
     '{"choice":{"state":"AVAILABLE"}}',
     '{"agentId":"a1","choice":{"state":"OFFLINE"}}',
-    '{"agentId":"a1","choice":{"state":"BREAK"}}',
+    '{"agentId":"a1","choice":{"state":"BREAK","reasonCode":7}}',
   ]) {
     storage.setItem('dcontact.workspace.working', raw);
     assert.equal(

@@ -114,6 +114,8 @@ async function fixture(context: TestContext) {
     await owner.tenantEmbedOriginAuditEvent.deleteMany({ where: { tenantId: { in: tenantIds } } });
     await owner.tenantEmbedOrigin.deleteMany({ where: { tenantId: { in: tenantIds } } });
     await owner.tenantUiFlag.deleteMany({ where: { tenantId: { in: tenantIds } } });
+    await owner.agentAfterWorkState.deleteMany({ where: { tenantId: { in: tenantIds } } });
+    await owner.tenantAgentPolicy.deleteMany({ where: { tenantId: { in: tenantIds } } });
     await owner.tenantPlanBinding.deleteMany({ where: { tenantId: { in: tenantIds } } });
     await owner.user.deleteMany({ where: { tenantId: { in: tenantIds } } });
     await owner.tenant.deleteMany({ where: { id: { in: tenantIds } } });
@@ -188,10 +190,10 @@ test('no/wrong lease or another request state must not open for calls', async (c
     (await state.available(state.lease.leaseId, 'actor', { state: 'BUSY' })).status,
     400,
   );
-  // #937 Not Ready must have a reason, and AVAILABLE/OFFLINE must not have one
+  // #937 Not Ready must have a reason (#1329: unless the tenant allows none), and AVAILABLE/OFFLINE must not have one
   assert.equal(
     (await state.available(state.lease.leaseId, 'actor', { state: 'BREAK' })).status,
-    400,
+    422,
   );
   assert.equal(
     (
@@ -563,6 +565,48 @@ test('#937 Offline and Not Ready need no SIP credential but still need to hold t
     assert.equal(response.status, 409);
     assert.deepEqual(await response.json(), { code: 'WORK_SESSION_BUSY' });
   }
+});
+
+test('#1329 Not Ready without a reason only where the tenant allows it, the Agent own state is not a cooldown', async (context) => {
+  const state = await fixture(context);
+  const { tenantId } = state.actor;
+  const refused = async (response: Response) => {
+    assert.equal(response.status, 422);
+    assert.equal(((await response.json()) as { code: string }).code, 'NOT_READY_REASON_REQUIRED');
+  };
+  // the default: a reason is required, as before
+  await refused(await state.available(state.lease.leaseId, 'actor', { state: 'BREAK' }));
+  await refused(await state.call('after-work', 'PUT', { state: 'BREAK' }));
+  assert.equal(
+    ((await (await state.call('not-ready-reasons')).json()) as { reasonRequired: boolean })
+      .reasonRequired,
+    true,
+  );
+
+  await state.owner.tenantAgentPolicy.create({ data: { tenantId, notReadyReasonRequired: false } });
+  assert.equal(
+    ((await (await state.call('not-ready-reasons')).json()) as { reasonRequired: boolean })
+      .reasonRequired,
+    false,
+  );
+  const response = await state.available(state.lease.leaseId, 'actor', { state: 'BREAK' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { state: 'BREAK' });
+  const agent = (await state.snapshot()).agent;
+  assert.equal(agent.state, 'BREAK');
+  assert.equal(agent.reasonCode, null);
+  // the Workspace tells it from a router cooldown by who set it
+  assert.equal((agent as { changedBy?: string }).changedBy, 'AGENT');
+
+  const set = await state.call('after-work', 'PUT', { state: 'BREAK' });
+  assert.equal(set.status, 200);
+  assert.deepEqual(await set.json(), { afterWork: { state: 'BREAK' } });
+  assert.deepEqual((await state.snapshot()).agent.afterWork, { state: 'BREAK' });
+  // a reason that is closed is still refused for what it is
+  assert.equal(
+    (await state.call('after-work', 'PUT', { state: 'BREAK', reasonCode: 'GHOST' })).status,
+    422,
+  );
 });
 
 test('#937 after-work state: set during a call, kept on the server, used once when saving the wrap-up, then returns to the default', async (context) => {

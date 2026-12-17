@@ -13,8 +13,14 @@ export const MISSED_OFFER_LIMIT_MAX = 10;
 export interface AgentPolicy {
   /** offers in a row an Agent may miss before the system sets them Not Ready; null = never */
   missedOfferLimit: number | null;
+  /** #1329 false = an Agent may go Not Ready without choosing a reason */
+  notReadyReasonRequired: boolean;
 }
-const DEFAULTS: AgentPolicy = Object.freeze({ missedOfferLimit: null });
+const DEFAULTS: AgentPolicy = Object.freeze({
+  missedOfferLimit: null,
+  notReadyReasonRequired: true,
+});
+const KEYS = ['missedOfferLimit', 'notReadyReasonRequired'] as const;
 
 export type AgentPolicyErrorCode = 'VALIDATION_FAILED' | 'FORBIDDEN' | 'REVISION_CONFLICT';
 export class AgentPolicyError extends Error {
@@ -34,7 +40,7 @@ export function parseAgentPolicyInput(body: unknown): {
     throw new AgentPolicyError('VALIDATION_FAILED');
   const input = body as Record<string, unknown>;
   const unknownKey = Object.keys(input).find(
-    (key) => key !== 'expectedRevision' && key !== 'missedOfferLimit',
+    (key) => key !== 'expectedRevision' && !(KEYS as readonly string[]).includes(key),
   );
   if (unknownKey) throw new AgentPolicyError('VALIDATION_FAILED', unknownKey);
   const whole = (field: string, min: number, max: number) => {
@@ -50,6 +56,14 @@ export function parseAgentPolicyInput(body: unknown): {
         input.missedOfferLimit === null
           ? null
           : whole('missedOfferLimit', 1, MISSED_OFFER_LIMIT_MAX),
+      // a client that predates the switch keeps the default
+      notReadyReasonRequired: (() => {
+        const value = input.notReadyReasonRequired;
+        if (value === undefined) return DEFAULTS.notReadyReasonRequired;
+        if (typeof value !== 'boolean')
+          throw new AgentPolicyError('VALIDATION_FAILED', 'notReadyReasonRequired');
+        return value;
+      })(),
     },
   };
 }
@@ -64,6 +78,23 @@ async function roleOf(tx: Tx, actor: AgentPolicyActor): Promise<'ADMIN' | 'SUPER
   return user.role;
 }
 
+function policyOf(
+  row: { missedOfferLimit: number | null; notReadyReasonRequired: boolean } | null,
+): AgentPolicy {
+  return row
+    ? { missedOfferLimit: row.missedOfferLimit, notReadyReasonRequired: row.notReadyReasonRequired }
+    : { ...DEFAULTS };
+}
+
+/** #1329 whether an Agent of the tenant must choose a reason to go Not Ready */
+export async function notReadyReasonRequired(tx: Tx, tenantId: string): Promise<boolean> {
+  const row = await tx.tenantAgentPolicy.findUnique({
+    where: { tenantId },
+    select: { notReadyReasonRequired: true },
+  });
+  return row?.notReadyReasonRequired ?? DEFAULTS.notReadyReasonRequired;
+}
+
 async function view(tx: Tx, tenantId: string, canEdit: boolean) {
   const row = await tx.tenantAgentPolicy.findUnique({ where: { tenantId } });
   const by = row?.updatedByUserId
@@ -76,7 +107,7 @@ async function view(tx: Tx, tenantId: string, canEdit: boolean) {
     canEdit,
     policy: {
       revision: row?.revision ?? 0,
-      missedOfferLimit: row ? row.missedOfferLimit : DEFAULTS.missedOfferLimit,
+      ...policyOf(row),
     },
     lastSaved: row ? { at: row.updatedAt.toISOString(), byName: by?.displayName ?? null } : null,
   };
@@ -109,10 +140,9 @@ export function saveAgentPolicy(
     const current = await tx.tenantAgentPolicy.findUnique({ where: { tenantId } });
     if ((current?.revision ?? 0) !== expectedRevision)
       throw new AgentPolicyError('REVISION_CONFLICT');
-    const before: AgentPolicy = {
-      missedOfferLimit: current ? current.missedOfferLimit : DEFAULTS.missedOfferLimit,
-    };
-    if (before.missedOfferLimit !== policy.missedOfferLimit) {
+    const before = policyOf(current);
+    const changedKeys = KEYS.filter((key) => before[key] !== policy[key]);
+    if (changedKeys.length) {
       const data = { ...policy, updatedByUserId: actor.userId, updatedAt: new Date() };
       if (current)
         await tx.tenantAgentPolicy.update({
@@ -124,7 +154,7 @@ export function saveAgentPolicy(
         data: {
           tenantId,
           actorUserId: actor.userId,
-          changedKeys: ['missedOfferLimit'],
+          changedKeys: [...changedKeys],
           before: { ...before },
           after: { ...policy },
           correlationId,

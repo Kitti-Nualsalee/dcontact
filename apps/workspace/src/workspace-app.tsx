@@ -383,6 +383,8 @@ function AgentWorkspace({
   snapshotRef.current = snapshot;
   // #938 status picker page after login and the status selector (enabled when the server supports agentStatusV1 from #937)
   const [reasons, setReasons] = useState<NotReadyReason[]>([]);
+  // #1329 the tenant lets an Agent go Not Ready without a reason
+  const [reasonOptional, setReasonOptional] = useState(false);
   const [gate, setGate] = useState<'pending' | 'open' | 'done'>('pending');
   const [gateInitial] = useState<StatusChoice>(lastStatusChoice);
   // #1158 U3: a reload while taking work starts again with the same status instead of the start page
@@ -705,7 +707,9 @@ function AgentWorkspace({
     void api
       .notReadyReasons()
       .then((list) => {
-        if (!cancelled) setReasons(list);
+        if (cancelled) return;
+        setReasons(list.reasons);
+        setReasonOptional(!list.reasonRequired);
       })
       .catch(() => undefined);
     return () => {
@@ -4129,6 +4133,7 @@ function AgentWorkspace({
                     reasonCode={snapshot.agent.reasonCode}
                     since={snapshot.agent.stateSince}
                     reasons={reasons}
+                    reasonOptional={reasonOptional}
                     afterWork={snapshot.agent.afterWork ?? { state: 'AVAILABLE' }}
                     changedBy={snapshot.agent.changedBy}
                     systemReason={snapshot.agent.systemReason}
@@ -4180,6 +4185,7 @@ function AgentWorkspace({
             <StatusGate
               agentName={snapshot.agent.displayName}
               reasons={reasons}
+              reasonOptional={reasonOptional}
               initial={gateInitial}
               preparing={prep.preparing}
               steps={prep.steps}

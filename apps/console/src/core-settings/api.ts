@@ -163,7 +163,7 @@ export interface CoreNotReadyReasonsApi {
 /** #1325 the work rules of every Agent of the tenant */
 export interface AgentPolicyView {
   canEdit: boolean;
-  policy: { revision: number; missedOfferLimit: number | null };
+  policy: { revision: number; missedOfferLimit: number | null; notReadyReasonRequired: boolean };
   lastSaved: { at: string; byName: string | null } | null;
 }
 export interface AgentPolicyApi {
@@ -171,5 +171,6 @@ export interface AgentPolicyApi {
   save(body: {
     expectedRevision: number;
     missedOfferLimit: number | null;
+    notReadyReasonRequired: boolean;
   }): Promise<AgentPolicyView>;
 }

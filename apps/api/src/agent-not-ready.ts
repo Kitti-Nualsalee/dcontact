@@ -16,7 +16,10 @@ export interface AgentNotReadyReason {
   labelEn: string;
 }
 
-/** the body of POST availability: { state, reasonCode? } — reasonCode is allowed only for BREAK */
+/**
+ * the body of POST availability: { state, reasonCode? } — reasonCode is allowed only for BREAK. A BREAK without one
+ * is read here; whether the tenant allows it (#1329) is the caller's to check
+ */
 export function parseAgentSelfState(
   body: unknown,
 ): { state: AgentSelfState; reasonCode?: string } | undefined {
@@ -25,6 +28,7 @@ export function parseAgentSelfState(
   const { state, reasonCode } = body as Record<string, unknown>;
   if (state === 'AVAILABLE' || state === 'OFFLINE')
     return reasonCode === undefined ? { state } : undefined;
+  if (state === 'BREAK' && reasonCode === undefined) return { state };
   if (
     state === 'BREAK' &&
     typeof reasonCode === 'string' &&
@@ -34,14 +38,14 @@ export function parseAgentSelfState(
   return undefined;
 }
 
-/** the body of PUT after-work: { state: 'AVAILABLE' } or { state: 'BREAK', reasonCode } */
+/** the body of PUT after-work: { state: 'AVAILABLE' } or { state: 'BREAK', reasonCode? } */
 export function parseAfterWork(
   body: unknown,
-): { state: 'AVAILABLE' } | { state: 'BREAK'; reasonCode: string } | undefined {
+): { state: 'AVAILABLE' } | { state: 'BREAK'; reasonCode?: string } | undefined {
   const parsed = parseAgentSelfState(body);
   if (!parsed || parsed.state === 'OFFLINE') return undefined;
   return parsed.state === 'BREAK'
-    ? { state: 'BREAK', reasonCode: parsed.reasonCode! }
+    ? { state: 'BREAK', ...(parsed.reasonCode ? { reasonCode: parsed.reasonCode } : {}) }
     : { state: 'AVAILABLE' };
 }
 
@@ -77,7 +81,7 @@ export async function recordPostWrapupState(
   userId: string,
   /** AM2.2: the server closed the work because nobody did, so no new call goes to an empty seat */
   absent = false,
-): Promise<{ state: 'AVAILABLE' | 'BREAK'; reasonCode?: string }> {
+): Promise<{ state: 'AVAILABLE' | 'BREAK'; reasonCode?: string | null }> {
   const requested = await tx.agentAfterWorkState.findUnique({
     where: { tenantId_userId: { tenantId, userId } },
     select: { reasonCode: true },

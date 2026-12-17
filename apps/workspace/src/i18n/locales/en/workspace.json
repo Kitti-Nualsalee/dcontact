@@ -529,7 +529,8 @@
     "openStart": "Go to start page",
     "endWork": "End work",
     "endingWork": "Ending work…",
-    "endWorkFailed": "Could not end work. You are still the work point. Try again"
+    "endWorkFailed": "Could not end work. You are still the work point. Try again",
+    "noReason": "No reason"
   },
   "case": {
     "open": "Open case",

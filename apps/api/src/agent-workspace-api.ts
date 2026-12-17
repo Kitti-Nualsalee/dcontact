@@ -52,6 +52,7 @@ import {
   stateChangedBy,
   systemNotReadyReason,
 } from './agent-not-ready.js';
+import { notReadyReasonRequired } from './agent-policy.js';
 
 export const AGENT_WORKSPACE_DATABASE = Symbol('AGENT_WORKSPACE_DATABASE');
 export const AGENT_WORKSPACE_CUSTOMER_AVAILABLE = Symbol('AGENT_WORKSPACE_CUSTOMER_AVAILABLE');
@@ -403,7 +404,10 @@ export class AgentWorkspaceController {
                 }
               : {}),
             afterWork: afterWork
-              ? { state: 'BREAK' as const, reasonCode: afterWork.reasonCode }
+              ? {
+                  state: 'BREAK' as const,
+                  ...(afterWork.reasonCode ? { reasonCode: afterWork.reasonCode } : {}),
+                }
               : { state: 'AVAILABLE' as const },
           },
           interaction: interaction
@@ -571,6 +575,12 @@ export class AgentWorkspaceController {
         !(await isActiveNotReadyReason(transaction, actor.tenantId, requested.reasonCode))
       )
         throw new UnprocessableEntityException({ code: 'NOT_READY_REASON_INACTIVE' });
+      if (
+        requested.state === 'BREAK' &&
+        !requested.reasonCode &&
+        (await notReadyReasonRequired(transaction, actor.tenantId))
+      )
+        throw new UnprocessableEntityException({ code: 'NOT_READY_REASON_REQUIRED' });
       const latest = await transaction.agentStateLog.findFirst({
         where: { tenantId: actor.tenantId, userId: actor.userId },
         orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
@@ -604,6 +614,8 @@ export class AgentWorkspaceController {
     const actor = identity(request);
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (transaction) => ({
       reasons: await activeNotReadyReasons(transaction, actor.tenantId),
+      // #1329 false = the Agent may also go Not Ready without one
+      reasonRequired: await notReadyReasonRequired(transaction, actor.tenantId),
     }));
   }
 
@@ -631,19 +643,19 @@ export class AgentWorkspaceController {
         });
         return { afterWork: { state: 'AVAILABLE' as const } };
       }
-      if (!(await isActiveNotReadyReason(transaction, actor.tenantId, requested.reasonCode)))
+      const reasonCode = requested.reasonCode ?? null;
+      if (reasonCode && !(await isActiveNotReadyReason(transaction, actor.tenantId, reasonCode)))
         throw new UnprocessableEntityException({ code: 'NOT_READY_REASON_INACTIVE' });
+      if (!reasonCode && (await notReadyReasonRequired(transaction, actor.tenantId)))
+        throw new UnprocessableEntityException({ code: 'NOT_READY_REASON_REQUIRED' });
       await transaction.agentAfterWorkState.upsert({
         where: key,
-        create: {
-          tenantId: actor.tenantId,
-          userId: actor.userId,
-          state: 'BREAK',
-          reasonCode: requested.reasonCode,
-        },
-        update: { reasonCode: requested.reasonCode, updatedAt: new Date() },
+        create: { tenantId: actor.tenantId, userId: actor.userId, state: 'BREAK', reasonCode },
+        update: { reasonCode, updatedAt: new Date() },
       });
-      return { afterWork: { state: 'BREAK' as const, reasonCode: requested.reasonCode } };
+      return {
+        afterWork: { state: 'BREAK' as const, ...(reasonCode ? { reasonCode } : {}) },
+      };
     });
   }
 

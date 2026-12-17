@@ -239,6 +239,12 @@ test('#1325 Admin: sets how many missed offers make an Agent Not Ready; reloadin
       exact: true,
     })
     .click();
+  // #1329 the reason switch saves with the same button
+  const reason = rules.getByRole('checkbox', { name: th('coreSettings:agentPolicy.reason.check') });
+  await expect(reason).toBeChecked();
+  // the box covers the input, as for a person: the label is what gets clicked
+  await rules.getByText(th('coreSettings:agentPolicy.reason.check')).click();
+  await expect(reason).not.toBeChecked();
   await save.click();
   await expect(rules.getByRole('status')).toContainText(
     th('coreSettings:agentPolicy.status.SAVED'),
@@ -249,6 +255,7 @@ test('#1325 Admin: sets how many missed offers make an Agent Not Ready; reloadin
   await expect(limit).toContainText(
     th('coreSettings:agentPolicy.missedOffers.times', { count: 2 }),
   );
+  await expect(reason).not.toBeChecked();
   // the list below keeps working on its own
   await expect(list(page).getByRole('listitem')).toHaveCount(7);
 });

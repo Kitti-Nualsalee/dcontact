@@ -64,20 +64,40 @@ test('#1325 the Admin sets the limit, the Supervisor reads it, and every change 
 
   assert.deepEqual(await readAgentPolicy(application, a.admin), {
     canEdit: true,
-    policy: { revision: 0, missedOfferLimit: null },
+    policy: { revision: 0, missedOfferLimit: null, notReadyReasonRequired: true },
     lastSaved: null,
   });
   // saving what is already there writes nothing
   assert.equal((await save(a.admin, 0, null)).policy.revision, 0);
   const saved = await save(a.admin, 0, 2);
-  assert.deepEqual(saved.policy, { revision: 1, missedOfferLimit: 2 });
+  assert.deepEqual(saved.policy, {
+    revision: 1,
+    missedOfferLimit: 2,
+    notReadyReasonRequired: true,
+  });
   assert.equal(saved.lastSaved?.byName, 'ADMIN');
   await assert.rejects(save(a.admin, 0, 3), refused('REVISION_CONFLICT'));
-  assert.deepEqual((await save(a.admin, 1, null)).policy, { revision: 2, missedOfferLimit: null });
+  assert.deepEqual((await save(a.admin, 1, null)).policy, {
+    revision: 2,
+    missedOfferLimit: null,
+    notReadyReasonRequired: true,
+  });
+  // #1329 the reason switch has its own line in the history
+  const optional = await saveAgentPolicy(
+    application,
+    a.admin,
+    { expectedRevision: 2, missedOfferLimit: null, notReadyReasonRequired: false },
+    'c-2',
+  );
+  assert.deepEqual(optional.policy, {
+    revision: 3,
+    missedOfferLimit: null,
+    notReadyReasonRequired: false,
+  });
 
   const read = await readAgentPolicy(application, a.supervisor);
   assert.equal(read.canEdit, false);
-  await assert.rejects(save(a.supervisor, 2, 4), refused('FORBIDDEN'));
+  await assert.rejects(save(a.supervisor, 3, 4), refused('FORBIDDEN'));
   await assert.rejects(readAgentPolicy(application, a.agent), refused('FORBIDDEN'));
   await assert.rejects(readAgentPolicy(application, a.formerAdmin), refused('FORBIDDEN'));
 
@@ -92,12 +112,13 @@ test('#1325 the Admin sets the limit, the Supervisor reads it, and every change 
   assert.deepEqual(
     history.items.map((item) => [item.object.type, item.changes]),
     [
+      ['agentPolicy', [{ field: 'notReadyReasonRequired', before: true, after: false }]],
       ['agentPolicy', [{ field: 'missedOfferLimit', before: 2, after: null }]],
       ['agentPolicy', [{ field: 'missedOfferLimit', before: null, after: 2 }]],
     ],
   );
   await withTenantDatabaseTransaction(application, a.tenantId, async (tx) => {
-    assert.equal(await tx.tenantAgentPolicyAuditEvent.count(), 2);
+    assert.equal(await tx.tenantAgentPolicyAuditEvent.count(), 3);
   });
   await assert.rejects(
     withTenantDatabaseTransaction(application, a.tenantId, (tx) =>
