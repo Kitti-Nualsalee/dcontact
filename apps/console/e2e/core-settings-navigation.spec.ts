@@ -162,11 +162,11 @@ test('menu: a change of page stays in the document and moves the focus to the ne
   });
   await page.locator('a[data-area="home"]').click();
   await expect(page).toHaveURL(/view=home/);
-  await expect(page.locator('#dc-main')).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
   await page.goBack();
   await expect(
     page.getByRole('heading', { name: th('coreSettings:team.title'), exact: true }),
   ).toBeVisible();
-  await expect(page.locator('#dc-main')).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
   expect(loads).toBe(0);
 });

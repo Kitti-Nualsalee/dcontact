@@ -8,7 +8,6 @@ import {
 } from 'react-aria-components';
 import { useUiText } from '../i18n.js';
 import { externalLinkProps } from './cross-app.js';
-import { focusMain } from './focus-main.js';
 import { ShellIcon } from './icons.js';
 import { filterMenu, type MenuSearchItem } from './menu-search.js';
 import styles from './MenuSearch.module.css';
@@ -160,7 +159,6 @@ function SearchList({ items, onClose }: MenuSearchProps & { onClose: () => void 
                 item.onSelect();
               }
               onClose();
-              if (item.onSelect) focusMain();
             }}
             {...(item.external
               ? externalLinkProps({
