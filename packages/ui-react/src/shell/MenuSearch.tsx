@@ -19,12 +19,29 @@ export interface MenuSearchProps {
 /** ⌘K on Apple keyboards, where Ctrl+K deletes to the end of the line in a text field; Ctrl K elsewhere */
 const isApple = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '');
 
+/** the keyboard continues on the page the search opened */
+function focusNewPage() {
+  // after React Aria gives the focus back: the element that had it may be on the page that was just hidden
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const main = document.getElementById('dc-main');
+      const focused = document.activeElement;
+      if (!main || main.closest('[aria-hidden="true"], [inert]')) return;
+      // the new page placed it itself, or asks a question first
+      if (main.contains(focused) || focused?.closest('[role="dialog"], [role="alertdialog"]'))
+        return;
+      main.focus();
+    }),
+  );
+}
+
 /** #1187 U7.2: opens any menu entry from the keyboard; the list is what the server lets this user see */
 export function MenuSearch({ items }: MenuSearchProps) {
   const t = useUiText();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const apple = isApple();
+  const shortcut = apple ? '⌘K' : 'Ctrl K';
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (
@@ -47,20 +64,30 @@ export function MenuSearch({ items }: MenuSearchProps) {
   }, [apple]);
   return (
     <>
-      <AriaButton
-        ref={button}
-        className={styles.trigger}
-        aria-label={t('menuSearch.open')}
-        aria-haspopup="dialog"
-        onPress={() => setOpen(true)}
+      {/* React Aria's button takes no title; on a narrow bar only the icon is left */}
+      <span className={styles.tooltip} title={`${t('menuSearch.open')} (${shortcut})`}>
+        <AriaButton
+          ref={button}
+          className={styles.trigger}
+          aria-label={t('menuSearch.open')}
+          aria-haspopup="dialog"
+          aria-keyshortcuts={apple ? 'Meta+K' : 'Control+K'}
+          onPress={() => setOpen(true)}
+        >
+          <ShellIcon name="search" size={16} />
+          <span className={styles.triggerLabel}>{t('menuSearch.open')}</span>
+          <kbd className={styles.shortcut} aria-hidden="true">
+            {shortcut}
+          </kbd>
+        </AriaButton>
+      </span>
+      <ModalOverlay
+        data-menu-search
+        isOpen={open}
+        onOpenChange={setOpen}
+        isDismissable
+        className={styles.overlay}
       >
-        <ShellIcon name="search" size={16} />
-        <span className={styles.triggerLabel}>{t('menuSearch.open')}</span>
-        <kbd className={styles.shortcut} aria-hidden="true">
-          {apple ? '⌘K' : 'Ctrl K'}
-        </kbd>
-      </AriaButton>
-      <ModalOverlay isOpen={open} onOpenChange={setOpen} isDismissable className={styles.overlay}>
         <Modal className={styles.modal}>
           <AriaDialog className={styles.dialog}>
             <Heading slot="title" className={styles.srOnly}>
@@ -148,6 +175,7 @@ function SearchList({ items, onClose }: MenuSearchProps & { onClose: () => void 
                 item.onSelect();
               }
               onClose();
+              if (item.onSelect) focusNewPage();
             }}
             {...(item.external
               ? externalLinkProps({

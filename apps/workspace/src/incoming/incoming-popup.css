@@ -18,6 +18,16 @@ body:has([role='dialog'], [role='alertdialog']) .aw-incoming {
   transform: translateX(-50%);
 }
 
+/* #1187 U7.2: the menu search sits at the top with its field, so the call goes below it and the list gives it room */
+body:has([data-menu-search]) .aw-incoming {
+  top: auto;
+  bottom: var(--dc-space-6);
+}
+
+body:has(.aw-incoming) [data-menu-search] {
+  padding-bottom: 240px;
+}
+
 .aw-incoming-card {
   display: flex;
   flex-direction: column;

@@ -24,16 +24,16 @@ export function menuSearchItems(
   return areas.flatMap((area) =>
     area.sections.flatMap((section) =>
       section.items.map((item) => {
+        // an area named like the page or the prefix says nothing twice
+        const place = [
+          ...(options.prefix ? [options.prefix] : []),
+          ...(area.label === item.label || area.label === options.prefix ? [] : [area.label]),
+        ];
         const onSelect = item.external ? undefined : options.onSelect?.(item);
         return {
           id: [area.id, item.id, item.pageId].filter(Boolean).join(':'),
           label: item.label,
-          // "Customers" in "Customers" says nothing twice
-          ...(options.prefix
-            ? { context: `${options.prefix} / ${area.label}` }
-            : area.label === item.label
-              ? {}
-              : { context: area.label }),
+          ...(place.length > 0 ? { context: place.join(' / ') } : {}),
           href: item.href,
           icon: `area-${area.id}`,
           external: item.external,

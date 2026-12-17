@@ -40,9 +40,9 @@ const snapshot = {
   },
 };
 
-async function openRinging(page: Page) {
+async function openRinging(page: Page, menu: object = navigation) {
   await page.route('**/api/v1/me/navigation', (route) =>
-    route.fulfill({ status: 200, json: navigation }),
+    route.fulfill({ status: 200, json: menu }),
   );
   await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
     route.fulfill({ status: 200, json: snapshot }),
@@ -357,3 +357,29 @@ for (const way of ['button', 'shortcut'] as const) {
     await expect(popup).toHaveCount(0);
   });
 }
+
+test('#1187 U7.2 a call that rings during the menu search covers neither its field nor its list', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const pages = Array.from({ length: 20 }, (_, index) => ({
+    id: `page-${index}`,
+    labelKey: 'navigation.apps.agentWorkspace',
+    path: '/',
+  }));
+  const work = { id: 'work', labelKey: 'navigation.rail.work' };
+  await openRinging(page, {
+    ...navigation,
+    areas: [{ ...work, sections: [{ ...work, items: [{ appId: 'agent-workspace', pages }] }] }],
+    workspaceRail: [{ ...work, items: [{ appId: 'agent-workspace' }] }],
+    features: { shellV2: false, shellV3: true },
+  });
+  const popup = page.locator('.aw-incoming');
+  await expect(popup).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+k');
+  const search = page.getByRole('dialog', { name: th('ui:menuSearch.title') });
+  await expect(search).toBeVisible();
+  const [call, list] = [(await popup.boundingBox())!, (await search.boundingBox())!];
+  expect(list.y + list.height).toBeLessThanOrEqual(call.y);
+  expect(call.y + call.height).toBeLessThanOrEqual(720);
+});

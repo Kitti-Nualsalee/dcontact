@@ -1,3 +1,8 @@
+.tooltip {
+  display: inline-flex;
+  flex: none;
+}
+
 .trigger {
   display: inline-flex;
   align-items: center;
@@ -134,6 +139,7 @@
 
 .option[aria-selected='true'] {
   background: var(--dc-surface-selected);
+  box-shadow: var(--dc-focus-ring-inset);
   color: var(--dc-text-brand-strong);
 }
 
@@ -146,6 +152,7 @@
 .context {
   flex: 0 1 auto;
   min-width: 0;
+  max-width: 45%;
   color: var(--dc-text-secondary);
   font-size: var(--dc-text-sm);
   text-align: end;

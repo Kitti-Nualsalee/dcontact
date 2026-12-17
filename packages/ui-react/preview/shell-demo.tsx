@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next';
 import {
   AppLauncher,
   AppShell,
+  HistoryButtons,
+  MenuSearch,
   LanguageSwitch,
   LiveCallStrip,
   Rail,
@@ -205,7 +207,11 @@ export function ShellDemo() {
         <TopBar
           brand="D-Contact"
           breadcrumb={[t('shellDemo.groups.automation'), t('shellDemo.apps.journeys')]}
+          history={<HistoryButtons />}
         >
+          <MenuSearch
+            items={nav.apps.map((app) => ({ ...app, context: t('shellDemo.groups.live') }))}
+          />
           <TopBarLinks
             apps={nav.apps.filter((app) =>
               ['agent-workspace', 'supervisor-workspace'].includes(app.id),

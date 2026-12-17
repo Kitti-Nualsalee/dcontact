@@ -27,6 +27,24 @@ test('#1187 U7.2 every word must match the name or the place; a name that starts
   assert.deepEqual(ids('nothing'), []);
 });
 
+test('#1187 U7.2 the place leaves out an area named like the page or the prefix', () => {
+  const area = (label: string) => ({
+    id: label,
+    label,
+    href: '/',
+    external: false,
+    sections: [
+      { id: 's', label: 's', items: [{ id: 'p', label: 'Home', href: '/', external: false }] },
+    ],
+  });
+  const places = (prefix?: string) =>
+    menuSearchItems([area('Home'), area('Center'), area('Routing')], prefix ? { prefix } : {}).map(
+      (entry) => entry.context,
+    );
+  assert.deepEqual(places('Center'), ['Center', 'Center', 'Center / Routing']);
+  assert.deepEqual(places(), [undefined, 'Center', 'Routing']);
+});
+
 test('#1187 U7.2 pages of the areas become entries with unique ids; only links of this app open in place', () => {
   const entries = menuSearchItems(
     [

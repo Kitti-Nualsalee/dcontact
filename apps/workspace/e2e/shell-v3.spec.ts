@@ -272,6 +272,8 @@ test('#1187 U7.2 v3: the keyboard opens any page of the menus; Back and Forward 
   await search.fill(th('common:navigation.apps.supervisorWorkspace'));
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/view=supervisor#\/team\/live$/);
+  // the keyboard continues on the new page, not at the top of the document
+  await expect(page.locator('#dc-main')).toBeFocused();
 
   await page.keyboard.press('ControlOrMeta+k');
   await search.fill(th('common:navigation.apps.internalChat'));

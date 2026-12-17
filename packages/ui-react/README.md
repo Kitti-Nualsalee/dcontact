@@ -92,6 +92,12 @@ pnpm --filter @d-contact/ui-react test:e2e   # axe TH/EN + keyboard ของท
 
 ดูตัวอย่างในหน้า preview: `pnpm --filter @d-contact/ui-react dev` แล้วเปิด `/?view=shell&strip=live` หรือ `&strip=info`
 
+## ค้นหาเมนูและปุ่มประวัติหน้า (#1187)
+
+ส่ง `menuSearch` ให้ `ShellFrame` เพื่อแสดงปุ่มค้นหาเมนู (⌘K / Ctrl K) และปุ่มย้อนกลับ/ไปข้างหน้า สร้างรายการด้วย `menuSearchItems(areas)`
+`MenuSearch` ใช้ overlay ของตัวเองแทน `Dialog` เพราะหัวของหน้าต่างคือช่องพิมพ์ ไม่มีหัวเรื่องและปุ่มปิด
+`HistoryButtons` เดินเฉพาะหน้าใน document เดียวกัน และไม่แสดงเมื่อ browser ไม่มี Navigation API
+
 ## Shell บนจอแคบ (#861)
 
 ที่ viewport ไม่เกิน 768px `AppShell` เก็บ rail และ SubNav ไว้ในเมนูนำทางแบบ nonmodal
