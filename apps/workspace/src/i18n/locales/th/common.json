@@ -55,7 +55,8 @@
       "outboundPreview": "โทรตามรายชื่อ",
       "phone": "โทรศัพท์",
       "flows": "ผังการทำงาน",
-      "configHistory": "ประวัติการตั้งค่า"
+      "configHistory": "ประวัติการตั้งค่า",
+      "roles": "บทบาทและสิทธิ์"
     },
     "areas": {
       "internal-chat": "แชต",
