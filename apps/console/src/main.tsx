@@ -423,7 +423,7 @@ function ConsoleE2eRoot() {
     );
   }
   if (view === 'roles') {
-    // AM5a: browser-test harness — the test answers `/api/v1/tenant/roles` itself
+    // #1323: browser-test harness — the test answers `/api/v1/tenant/roles` itself
     const baseUrl =
       (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? window.location.origin;
     return (

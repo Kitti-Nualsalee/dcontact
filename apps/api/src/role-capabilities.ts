@@ -3,7 +3,7 @@ import { METHOD_METADATA } from '@nestjs/common/constants.js';
 import { gatewayAccessOf, type GatewayAccess } from './gateway-auth.js';
 
 /**
- * AM5a: what each role may do, read from the same decorators the gateway guard enforces.
+ * #1323: what each role may do, read from the same decorators the gateway guard enforces.
  *
  * This file only says which routes belong together and whose data they reach; which roles pass is never written here.
  * A test resolves every route of the API, so a new one has to be placed here or in `OUTSIDE_THE_TABLE`.

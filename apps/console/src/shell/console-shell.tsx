@@ -48,7 +48,7 @@ export type ConsoleShellApp =
   | 'dispositions'
   // #1321: who changed which setting
   | 'config-history'
-  // AM5a: what each role may do
+  // #1323: what each role may do
   | 'roles'
   | 'tenant-people'
   | 'customers'

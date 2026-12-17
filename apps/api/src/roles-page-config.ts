@@ -1,4 +1,4 @@
-/** AM5a: the switch for the roles and permissions page, per deployment; it only reads, so nothing else changes. */
+/** #1323: the switch for the roles and permissions page, per deployment; it only reads, so nothing else changes. */
 export function resolveRolesPage(env: NodeJS.ProcessEnv): boolean {
   const value = env.ROLES_PAGE;
   if (value === undefined || value === '' || value === 'off') return false;

@@ -245,6 +245,9 @@ jobs:
       - name: Check configuration history (#1321) over every module audit, its permissions and isolation under real RLS
         run: pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/config-history.integration.ts
 
+      - name: Check the roles and permissions page (#1323) from the mounted controllers under real RLS
+        run: pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/role-capabilities.integration.ts
+
       - name: Check the Device Hub (#1100) voice devices, attach rules, commands and isolation under real RLS
         run: |
           pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/voice-device-store.integration.ts

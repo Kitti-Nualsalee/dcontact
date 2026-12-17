@@ -9,7 +9,7 @@ import {
   type RoleCapability,
 } from './role-capabilities.js';
 
-/** AM5a */
+/** #1323 */
 export const ROLE_CAPABILITIES_DATABASE = Symbol('ROLE_CAPABILITIES_DATABASE');
 
 export interface RolesView {

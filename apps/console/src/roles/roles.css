@@ -1,4 +1,4 @@
-/* AM5a Roles and permissions in the Console — tokens only (`var(--dc-*)`), classes start with `rp-` */
+/* #1323 Roles and permissions in the Console — tokens only (`var(--dc-*)`), classes start with `rp-` */
 .rp-root {
   padding: var(--dc-space-8);
   color: var(--dc-text-primary);
@@ -63,7 +63,9 @@
   color: var(--dc-critical-fg);
 }
 
+/* positioned: the hidden texts of the cells must scroll with it, not widen the page */
 .rp-scroll {
+  position: relative;
   max-block-size: max(24rem, calc(100dvh - 14rem));
   overflow: auto;
   border: 1px solid var(--dc-border-subtle);

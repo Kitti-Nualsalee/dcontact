@@ -1,5 +1,5 @@
 /**
- * AM5a: People › Roles and permissions — read only. The API builds the table from the rules it enforces, so nothing
+ * #1323: People › Roles and permissions — read only. The API builds the table from the rules it enforces, so nothing
  * about who may do what is written here; this page only names it.
  */
 import { useEffect, useRef, useState } from 'react';

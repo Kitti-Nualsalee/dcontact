@@ -716,7 +716,7 @@ export function withConfigHistoryApp(
   return enabled ? Object.freeze([...apps, CONFIG_HISTORY_APP]) : apps;
 }
 
-/** AM5a what each role may do; next to the accounts, also for compliance who cannot open those */
+/** #1323 what each role may do; next to the accounts, also for compliance who cannot open those */
 const ROLES_APP: NavigationAppDefinition = Object.freeze({
   id: 'roles',
   area: 'people',

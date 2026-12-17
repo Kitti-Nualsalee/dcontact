@@ -809,7 +809,7 @@ const wfmRtaEnabled = resolveWfmRta(process.env);
 const dispositionsEnabled = resolveDispositions(process.env);
 // #1321 (AM6) one page over the audits of every settings module
 const configHistoryEnabled = resolveConfigHistory(process.env);
-// AM5a the table of roles, read from the decorators of the mounted controllers
+// #1323 the table of roles, read from the decorators of the mounted controllers
 const rolesPageEnabled = resolveRolesPage(process.env);
 console.log(
   JSON.stringify({ event: 'wfm_rta.readiness', status: wfmRtaEnabled ? 'ENABLED' : 'DISABLED' }),

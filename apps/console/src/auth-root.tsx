@@ -1193,7 +1193,7 @@ function ConfigHistorySurface({
 }
 
 /**
- * AM5a: People › Roles and permissions — read only, for Admins and compliance
+ * #1323: People › Roles and permissions — read only, for Admins and compliance
  */
 function RolesSurface({ apiBaseUrl, tenantAlias }: { apiBaseUrl: string; tenantAlias: string }) {
   const auth = useAuth();

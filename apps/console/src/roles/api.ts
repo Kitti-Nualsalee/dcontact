@@ -1,4 +1,4 @@
-/** AM5a: what each role may do, as the API enforces it */
+/** #1323: what each role may do, as the API enforces it */
 export type CapabilityLevel = 'view' | 'use' | 'manage';
 export type CapabilityScope = 'own' | 'team' | 'tenant';
 

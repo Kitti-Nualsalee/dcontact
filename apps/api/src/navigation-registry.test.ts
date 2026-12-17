@@ -665,7 +665,7 @@ test('AM6: the configuration history is for admins and compliance, and only when
   assert.throws(() => resolveConfigHistory({ CONFIG_HISTORY: 'yes' }), /CONFIG_HISTORY/);
 });
 
-test('AM5a: the roles page follows the accounts and is for admins and compliance', () => {
+test('#1323: the roles page follows the accounts and is for admins and compliance', () => {
   const base = navigationApps(false);
   assert.equal(withRolesApp(base, false), base);
   const apps = withRolesApp(base, true);

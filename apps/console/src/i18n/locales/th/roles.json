@@ -20,7 +20,7 @@
     "agent": "Agent",
     "supervisor": "Supervisor",
     "admin": "Admin",
-    "employee": "พนักงาน (Phone)",
+    "employee": "พนักงาน (โทรศัพท์)",
     "wfm_planner": "ผู้วางแผนกำลังคน",
     "compliance": "Compliance",
     "phone_use": "ใช้ Phone"
