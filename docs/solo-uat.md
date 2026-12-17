@@ -372,6 +372,12 @@ service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` �
 
 เปิดด้วย `ROLES_PAGE=on` ใน `solo.env` แล้วรัน `app` มีเพียง API ที่อ่านค่านี้ ไม่มี migration หน้าอยู่ที่ Console **บุคลากร → บทบาทและสิทธิ์** อ่านอย่างเดียว เห็นเฉพาะ Admin และ compliance ปิดได้ด้วย `ROLES_PAGE=off`
 
+## บล็อกสายเข้า (AM8 #1327)
+
+มี migration `20270104090000_inbound_block_rules` รันก่อน `telephony` และ `app` เพราะ Router ใน telephony อ่านตารางนี้ทุกสายเข้า
+หน้าเปิดด้วย `INBOUND_BLOCKS=on` ใน `solo.env` (มีเพียง API ที่อ่านค่านี้) อยู่ที่ Console **การกระจายสาย → บล็อกสายเข้า** Admin เพิ่มและลบ Supervisor อ่าน
+กฎที่มีอยู่ทำงานต่อแม้ปิดหน้า ทดลอง: บล็อกเบอร์ softphone 0810000001 ของ sim-carrier แล้วโทรเข้าเบอร์ของคิว ต้องได้ยินสัญญาณปฏิเสธ ไม่มีงานเกิดและจำนวนในหน้าเพิ่มหนึ่ง
+
 ## WFM (#1073, #1202, #1222)
 
 หน้า WFM ทั้งหมดให้บริการจาก API ส่วน service `wfm` ใน `infra/solo/app/docker-compose.yml` (หลัง compose profile `wfm`) คำนวณ adherence, กระดานสด และสถิติราย 15 นาทีที่ใช้พยากรณ์ worker อยู่ใน image `services` เดียวกับ API จึงไม่ต้อง build แยก

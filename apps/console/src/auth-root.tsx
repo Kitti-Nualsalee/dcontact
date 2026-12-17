@@ -27,6 +27,8 @@ import { createDispositionsApi } from './dispositions/api.js';
 import { DispositionsPage } from './dispositions/dispositions.js';
 import { createConfigHistoryApi } from './config-history/api.js';
 import { ConfigHistoryPage } from './config-history/config-history-page.js';
+import { createInboundBlocksApi } from './inbound-blocks/api.js';
+import { InboundBlocksPage } from './inbound-blocks/inbound-blocks-page.js';
 import { createRolesApi } from './roles/api.js';
 import { RolesPage } from './roles/roles-page.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
@@ -177,6 +179,7 @@ type SignInSurface =
   | 'dispositions'
   | 'configHistory'
   | 'roles'
+  | 'inboundBlocks'
   | 'account';
 
 function SignInRequired({ surface, auth }: { surface: SignInSurface; auth: AuthContextProps }) {
@@ -308,6 +311,7 @@ export function ConsoleAuthRoot() {
   const dispositionsView = view === 'dispositions';
   const configHistoryView = view === 'config-history';
   const rolesView = view === 'roles';
+  const inboundBlocksView = view === 'inbound-blocks';
   const peopleView = view === 'tenant-people';
   const coreSettingsView = view === 'core-settings';
   // Cus360 C2 (#792): Customers + profile (read-only)
@@ -415,6 +419,8 @@ export function ConsoleAuthRoot() {
               <DispositionsSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : configHistoryView ? (
               <ConfigHistorySurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
+            ) : inboundBlocksView ? (
+              <InboundBlocksSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : rolesView ? (
               <RolesSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : embeddingView ? (
@@ -1188,6 +1194,41 @@ function ConfigHistorySurface({
       appId="config-history"
     >
       <ConfigHistoryPage api={api} onSignIn={() => void signInFromCurrentPage(auth)} />
+    </ConsoleShell>
+  );
+}
+
+/**
+ * #1327: Routing › Blocked callers — Admins edit, Supervisors read
+ */
+function InboundBlocksSurface({
+  apiBaseUrl,
+  tenantAlias,
+}: {
+  apiBaseUrl: string;
+  tenantAlias: string;
+}) {
+  const auth = useAuth();
+  const accessToken = auth.user?.access_token;
+  // a renewed token must not rebuild the client: that would load the list again
+  const latestToken = useRef(accessToken);
+  latestToken.current = auth.isAuthenticated ? accessToken : undefined;
+  const api = useMemo(
+    () => createInboundBlocksApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
+    [apiBaseUrl],
+  );
+  if (auth.activeNavigator === 'signinRedirect' || auth.isLoading) return <SigningIn />;
+  if (auth.error || !auth.isAuthenticated || !accessToken)
+    return <SignInRequired surface="inboundBlocks" auth={auth} />;
+  return (
+    <ConsoleShell
+      {...shellUserProps(auth, tenantAlias)}
+      apiBaseUrl={apiBaseUrl}
+      accessToken={() => accessToken}
+      tenantAlias={tenantAlias}
+      appId="inbound-blocks"
+    >
+      <InboundBlocksPage api={api} onSignIn={() => void signInFromCurrentPage(auth)} />
     </ConsoleShell>
   );
 }

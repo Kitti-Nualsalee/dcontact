@@ -103,6 +103,8 @@ BEGIN
     'tenant_chat_settings', 'tenant_chat_settings_audit_events',
     -- #1325: the work rules of the Agents
     'tenant_agent_policies', 'tenant_agent_policy_audit_events',
+    -- #1327: numbers whose calls the tenant refuses
+    'inbound_block_rules', 'inbound_block_audit_events',
     -- #AM3: tenant dispositions, their sets and the queue binding
     'dispositions', 'disposition_sets', 'disposition_set_items', 'queue_disposition_settings',
     'disposition_audit_events',
@@ -177,6 +179,10 @@ REVOKE UPDATE, DELETE ON tenant_chat_settings_audit_events FROM dcontact_app;
 REVOKE DELETE ON tenant_chat_settings FROM dcontact_app;
 REVOKE UPDATE, DELETE ON tenant_agent_policy_audit_events FROM dcontact_app;
 REVOKE DELETE ON tenant_agent_policies FROM dcontact_app;
+-- #1327: a rule is added or removed, never edited; only its counter moves
+REVOKE UPDATE ON inbound_block_rules FROM dcontact_app;
+GRANT UPDATE (hit_count, last_hit_at) ON inbound_block_rules TO dcontact_app;
+REVOKE UPDATE, DELETE ON inbound_block_audit_events FROM dcontact_app;
 -- #AM3: a disposition is disabled, never deleted; the audit is append-only; a set may be deleted when unused
 REVOKE DELETE ON dispositions, queue_disposition_settings FROM dcontact_app;
 REVOKE UPDATE, DELETE ON disposition_audit_events FROM dcontact_app;

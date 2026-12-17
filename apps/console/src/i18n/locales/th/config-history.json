@@ -128,7 +128,8 @@
     "embedOrigin": "เว็บไซต์ที่ฝัง dphone",
     "menuPins": "เมนูเริ่มต้นของทุกคน",
     "qmForm": "ฟอร์มประเมินคุณภาพ",
-    "wfmSchedule": "ตารางกะ"
+    "wfmSchedule": "ตารางกะ",
+    "inboundBlock": "กฎบล็อกสายเข้า"
   },
   "fields": {
     "other": "มีการเปลี่ยนค่าอื่น",
@@ -206,7 +207,12 @@
     "recordingAnnouncement": "ข้อความแจ้งการบันทึกเสียง",
     "recordingAnnouncementLanguage": "ภาษาของข้อความแจ้งการบันทึกเสียง",
     "recordingChannelLayout": "รูปแบบไฟล์เสียง",
-    "requiredSkills": "ทักษะที่คิวต้องการ"
+    "requiredSkills": "ทักษะที่คิวต้องการ",
+    "value": "เบอร์",
+    "kind": "ใช้กับ",
+    "effect": "การทำงาน",
+    "reason": "เหตุผล",
+    "expiresAt": "หมดอายุ"
   },
   "moreFailed": "โหลดรายการเก่าไม่สำเร็จ กดอีกครั้งเพื่อลองใหม่",
   "valueLabels": {

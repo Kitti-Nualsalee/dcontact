@@ -27,6 +27,7 @@
     "voice-routing": "Create queues and skills for inbound calls",
     "business-hours": "Set open hours and closures",
     "dispositions": "Set the results Agents pick when finishing work, and the set of each queue",
+    "inbound-blocks": "Choose numbers whose calls are refused, and exceptions",
     "config-history": "See who changed which setting and when",
     "roles": "See what each role can do"
   },
@@ -40,6 +41,7 @@
     "voice-routing": "Voice configuration",
     "business-hours": "Business hours",
     "dispositions": "Dispositions",
+    "inbound-blocks": "Blocked callers",
     "config-history": "Configuration history",
     "roles": "Roles and permissions"
   }

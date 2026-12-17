@@ -32,6 +32,7 @@ async function fixture(
     await owner.$executeRaw`DELETE FROM agent_voice_devices WHERE tenant_id = ${tenantId}::uuid`;
     await owner.agentStateLog.deleteMany({ where: { tenantId } });
     await owner.tenantPlanBinding.deleteMany({ where: { tenantId } });
+    await owner.inboundBlockRule.deleteMany({ where: { tenantId } });
     await owner.user.deleteMany({ where: { tenantId } });
     await owner.tenant.deleteMany({ where: { id: tenantId } });
     await Promise.all([owner.$disconnect(), application.$disconnect()]);
@@ -285,6 +286,26 @@ test('customer work comes first: a ready Agent does not ring and sees a missed c
   assert.equal(call.failureReason, 'BUSY');
   assert.ok(f.commands.includes(`api uuid_kill ${park.callerUuid} USER_BUSY`));
   assert.equal(f.commands.filter((command) => command.startsWith('bgapi')).length, 0);
+});
+
+test('#1327 a blocked caller is refused: nobody rings and nobody sees a missed call', async (t) => {
+  const f = await fixture(t);
+  await f.owner.inboundBlockRule.create({
+    data: {
+      tenantId: f.tenantId,
+      kind: 'NUMBER',
+      value: '+66810000001',
+      effect: 'BLOCK',
+      reason: 'test',
+      createdByUserId: f.userId,
+    },
+  });
+  const park = f.park();
+  await f.inbound.park(park);
+  assert.equal((await f.rows()).length, 0);
+  assert.deepEqual(f.commands, [`api uuid_kill ${park.callerUuid} CALL_REJECTED`]);
+  const [rule] = await f.owner.inboundBlockRule.findMany({ where: { tenantId: f.tenantId } });
+  assert.equal(rule.hitCount, 1);
 });
 
 test('a user already on a Phone call is busy for a second one', async (t) => {

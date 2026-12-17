@@ -5084,6 +5084,45 @@ model TenantAgentPolicyAuditEvent {
   @@map("tenant_agent_policy_audit_events")
 }
 
+/// #1327 a number (or the start of one) whose calls the tenant refuses, or an exception to such a rule
+model InboundBlockRule {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  /// NUMBER | PREFIX
+  kind            String
+  /// E.164 with the plus; a prefix is its first digits
+  value           String
+  /// BLOCK | ALLOW
+  effect          String
+  reason          String
+  expiresAt       DateTime? @map("expires_at") @db.Timestamptz(3)
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// calls this rule refused
+  hitCount        Int       @default(0) @map("hit_count")
+  lastHitAt       DateTime? @map("last_hit_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, kind, value], map: "inbound_block_rules_value_key")
+  @@map("inbound_block_rules")
+}
+
+/// #1327 who added or removed a block rule — append-only for the app role
+model InboundBlockAuditEvent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  ruleId        String   @map("rule_id") @db.Uuid
+  actorUserId   String   @map("actor_user_id") @db.Uuid
+  /// CREATED | DELETED
+  action        String
+  before        Json?
+  after         Json?
+  correlationId String   @map("correlation_id")
+  occurredAt    DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  @@index([tenantId, occurredAt(sort: Desc)], map: "inbound_block_audit_events_tenant_idx")
+  @@map("inbound_block_audit_events")
+}
+
 /// #1054 audit of LINE channel configuration changes — append-only for the app role; never holds secrets
 model LineChannelAuditEvent {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { callerE164 } from '@d-contact/db';
 import { phoneVoiceBusy } from '@d-contact/db';
 import { inboundDeviceEnd } from './phone-call-outcomes.js';
 import {
-  callerE164,
   decidePhoneInbound,
   phoneInboundOriginateCommand,
   isPhoneInboundCall,

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   Prisma,
   PrismaClient,
+  refuseBlockedCaller,
   withTenantDatabaseTransaction,
   type QueueRoutingStrategy,
 } from '@d-contact/db';
@@ -815,6 +816,8 @@ export class ManagedVoiceRuntime {
       AND EXISTS(SELECT 1 FROM tenant_voice_provisioning_policies policy CROSS JOIN LATERAL jsonb_array_elements(policy.destination_pool) item
         WHERE policy.tenant_id=q.tenant_id AND item->>'destinationId'=d.id::text AND item->>'telephonyNodeId'=${event.telephonyNodeId})`;
     if (!route) return null;
+    // #1327: no work is created for a blocked caller; the telephony node refuses a call nobody took
+    if (await refuseBlockedCaller(transaction, event.tenantId, event.caller)) return null;
     let flowFailed = false;
     if (this.flowPort && route.flowId) {
       // whatever breaks while the flow starts, the caller still gets the queue of the number

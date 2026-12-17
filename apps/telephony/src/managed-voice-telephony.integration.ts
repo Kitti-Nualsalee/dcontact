@@ -341,6 +341,58 @@ test('a managed destination whose call.created fails twice is hung up instead of
   assert.equal(fake.kills.length, 3);
 });
 
+test('#1327 a blocked caller of a managed number is refused, others are not', async (context) => {
+  const owner = new PrismaClient();
+  const database = new PrismaClient({ datasources: { db: { url: applicationUrl } } });
+  const fake = fakeSwitch('fixture-979');
+  await new Promise<void>((resolve) => fake.server.listen(0, '127.0.0.1', resolve));
+  const address = fake.server.address() as net.AddressInfo;
+  const alpha = await managedTenant(owner, 'alpha');
+  const managed = new ManagedVoiceTelephony({
+    nodeId,
+    database,
+    dispatchDatabase: database,
+    esl: new E1EslCommandClient({ host: '127.0.0.1', port: address.port, password: 'fixture-979' }),
+    directory: new TenantSipDomainDirectory(database),
+    log: () => undefined,
+  });
+  context.after(async () => {
+    fake.server.close();
+    await Promise.all([owner.$disconnect(), database.$disconnect()]);
+  });
+  await owner.inboundBlockRule.create({
+    data: {
+      tenantId: alpha.tenantId,
+      kind: 'NUMBER',
+      value: '+66811111111',
+      effect: 'BLOCK',
+      reason: 'test',
+      createdByUserId: randomUUID(),
+    },
+  });
+  const call = async (number: string) => {
+    const caller = randomUUID();
+    fake.channels.set(caller, { domain_name: alpha.sipDomain });
+    const result = await routeManagedCall(
+      {
+        'Event-Name': 'CHANNEL_CREATE',
+        'Unique-ID': caller,
+        'Caller-Destination-Number': '2000',
+        'Caller-Caller-ID-Number': number,
+      },
+      alpha.tenantId,
+      managed.routing,
+    );
+    return { caller, result };
+  };
+  const blocked = await call('0811111111');
+  assert.equal(blocked.result, 'ignored');
+  assert.deepEqual(fake.kills, [`${blocked.caller} CALL_REJECTED`]);
+  assert.equal(await owner.interaction.count({ where: { tenantId: alpha.tenantId } }), 0);
+  assert.notEqual((await call('0811111112')).result, 'ignored');
+  assert.equal(fake.kills.length, 1);
+});
+
 test('a managed destination the runtime does not take (inactive) is hung up instead of parked on legacy', async (context) => {
   const owner = new PrismaClient();
   const database = new PrismaClient({ datasources: { db: { url: applicationUrl } } });

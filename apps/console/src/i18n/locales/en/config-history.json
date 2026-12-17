@@ -129,7 +129,8 @@
     "embedOrigin": "Embedding site",
     "menuPins": "Default menu for everyone",
     "qmForm": "Quality form",
-    "wfmSchedule": "Shift schedule"
+    "wfmSchedule": "Shift schedule",
+    "inboundBlock": "Blocked caller rule"
   },
   "fields": {
     "other": "Other settings changed",
@@ -207,7 +208,12 @@
     "recordingAnnouncement": "Recording announcement",
     "recordingAnnouncementLanguage": "Language of the recording announcement",
     "recordingChannelLayout": "Recording file layout",
-    "requiredSkills": "Required skills"
+    "requiredSkills": "Required skills",
+    "value": "Number",
+    "kind": "Applies to",
+    "effect": "Action",
+    "reason": "Reason",
+    "expiresAt": "Ends"
   },
   "moreFailed": "Older changes could not be loaded. Press again to retry.",
   "shownLatest_one": "Showing the latest change",

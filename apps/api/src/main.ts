@@ -279,6 +279,8 @@ import {
   resolveWfmScheduling,
 } from './wfm-config.js';
 import { resolveDispositions } from './dispositions-config.js';
+import { INBOUND_BLOCKS_DATABASE, InboundBlocksController } from './inbound-blocks-api.js';
+import { resolveInboundBlocks } from './inbound-blocks-config.js';
 import { AGENT_POLICY_DATABASE, AgentPolicyController } from './agent-policy-api.js';
 import { CONFIG_HISTORY_DATABASE, ConfigHistoryController } from './config-history-api.js';
 import { resolveConfigHistory } from './config-history-config.js';
@@ -808,6 +810,8 @@ const wfmAdherence = new WfmAdherence(prisma);
 const wfmRtaEnabled = resolveWfmRta(process.env);
 // #AM3 tenant dispositions (Console page and the Agent's choice list)
 const dispositionsEnabled = resolveDispositions(process.env);
+// #1327 (AM8) the block list of incoming calls
+const inboundBlocksEnabled = resolveInboundBlocks(process.env);
 // #1321 (AM6) one page over the audits of every settings module
 const configHistoryEnabled = resolveConfigHistory(process.env);
 // #1323 the table of roles, read from the decorators of the mounted controllers
@@ -973,6 +977,7 @@ class WorkspaceSessionController {
     ...(wfmIntradayEnabled ? [WfmIntradayController] : []),
     ...(dispositionsEnabled ? [DispositionsController, AgentDispositionsController] : []),
     ...(configHistoryEnabled ? [ConfigHistoryController] : []),
+    ...(inboundBlocksEnabled ? [InboundBlocksController] : []),
     ...(rolesPageEnabled ? [RoleCapabilitiesController] : []),
     ...(outboundPreviewEnabled ? [OutboundPreviewCampaignsController, AgentPreviewController] : []),
   ],
@@ -980,6 +985,7 @@ class WorkspaceSessionController {
     { provide: CUSTOMER_360_WORK_AUTH, useValue: c360WorkAuth ?? null },
     { provide: TENANT_CORE_DATABASE, useValue: prisma },
     { provide: AGENT_POLICY_DATABASE, useValue: prisma },
+    { provide: INBOUND_BLOCKS_DATABASE, useValue: prisma },
     { provide: CUSTOMER_360_DATABASE, useValue: prisma },
     { provide: CUSTOMER_360_TAG_RUNTIME, useValue: createC360TagCatalogRuntime() },
     { provide: CUSTOMER_360_WRITE_RUNTIME, useValue: c360WriteRuntime },

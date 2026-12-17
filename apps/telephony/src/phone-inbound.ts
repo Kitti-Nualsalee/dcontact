@@ -14,8 +14,10 @@ import { callerIdNumber } from './freeswitch-normalizer.js';
 import type { PhoneWake } from './phone-wake.js';
 import { randomUUID } from 'node:crypto';
 import {
+  callerE164,
   lockPhoneVoiceState,
   phoneVoiceBusy,
+  refuseBlockedCaller,
   withTenantDatabaseTransaction,
   type PrismaClient,
 } from '@d-contact/db';
@@ -66,26 +68,12 @@ export function phoneInboundPark(event: Record<string, unknown>): PhoneInboundPa
   };
 }
 
-/**
- * The caller's number in E.164, as the history keeps it; undefined when it is withheld or not a phone number.
- * A Thai national number (`0` + 8-9 digits) and `66...` without the plus are Thai numbers
- */
-export function callerE164(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  const digits = value.trim();
-  let number: string | undefined;
-  if (/^\+[1-9][0-9]{7,14}$/.test(digits)) number = digits;
-  else if (/^0[1-9][0-9]{7,8}$/.test(digits)) number = `+66${digits.slice(1)}`;
-  else if (/^66[1-9][0-9]{7,8}$/.test(digits)) number = `+${digits}`;
-  return number;
-}
-
 export type PhoneInboundDecision =
   | { ring: true; userId: string; extension: string }
   | {
       ring: false;
-      /** no assignment: the caller is refused and nobody sees the call */
-      reason: 'NO_ROUTE';
+      /** no assignment, or the caller is on the tenant's block list (#1327): refused, and nobody sees the call */
+      reason: 'NO_ROUTE' | 'BLOCKED';
     }
   | {
       ring: false;
@@ -118,6 +106,8 @@ export function refusalCause(reason: Exclude<PhoneInboundDecision, { ring: true 
   switch (reason) {
     case 'NO_ROUTE':
       return 'UNALLOCATED_NUMBER';
+    case 'BLOCKED':
+      return 'CALL_REJECTED';
     case 'BUSY':
       return 'USER_BUSY';
     default:
@@ -222,6 +212,8 @@ export class PhoneInbound {
           WHERE r.tenant_id = ${tenantId}::uuid AND r.route_code = ${park.routeCode}`;
         if (!route)
           return { decision: { ring: false, reason: 'NO_ROUTE' } as PhoneInboundDecision };
+        if (await refuseBlockedCaller(transaction, tenantId, park.callerNumber))
+          return { decision: { ring: false, reason: 'BLOCKED' } as PhoneInboundDecision };
         // one decision at a time per user, shared with the API's dialled calls
         const voice = await lockPhoneVoiceState(transaction, tenantId, route.userId);
         const [binding] = await transaction.$queryRaw<{ phoneEnabled: boolean }[]>`
@@ -232,7 +224,8 @@ export class PhoneInbound {
           phoneEnabled: binding?.phoneEnabled === true,
           voiceBusy: phoneVoiceBusy(voice),
         });
-        if (decision.ring === false && decision.reason === 'NO_ROUTE') return { decision };
+        // nobody to show a missed call to
+        if (!decision.ring && !('userId' in decision)) return { decision };
         const inserted = await transaction.$executeRaw`
           INSERT INTO phone_calls (tenant_id, id, user_id, direction, route_code, destination, extension,
             status, telephony_node_id, device_leg_uuid, remote_leg_uuid, failure_reason, expires_at,

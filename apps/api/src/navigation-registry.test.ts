@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { resolveConfigHistory } from './config-history-config.js';
+import { resolveInboundBlocks } from './inbound-blocks-config.js';
 import { resolveRolesPage } from './roles-page-config.js';
 import { resolveDispositions } from './dispositions-config.js';
 import test from 'node:test';
@@ -14,6 +15,7 @@ import {
   navigationApps,
   withConfigHistoryApp,
   withDispositionsApp,
+  withInboundBlocksApp,
   withRolesApp,
   pinValidationError,
   tenantAvailableApps,
@@ -678,4 +680,20 @@ test('#1323: the roles page follows the accounts and is for admins and complianc
   assert.equal(resolveRolesPage({}), false);
   assert.equal(resolveRolesPage({ ROLES_PAGE: 'on' }), true);
   assert.throws(() => resolveRolesPage({ ROLES_PAGE: 'yes' }), /ROLES_PAGE/);
+});
+
+test('#1327: the block list follows the routing pages, for admins and supervisors', () => {
+  const base = navigationApps(false);
+  assert.equal(withInboundBlocksApp(base, false), base);
+  const order = (apps: typeof base) => apps.map((app) => app.id);
+  const alone = order(withInboundBlocksApp(base, true));
+  assert.equal(alone[alone.indexOf('voice-routing') + 1], 'inbound-blocks');
+  const apps = withInboundBlocksApp(withDispositionsApp(base, true), true);
+  assert.equal(order(apps)[order(apps).indexOf('dispositions') + 1], 'inbound-blocks');
+  const seen = (roles: string[]) =>
+    ids(visibleApps({ roles, entitlements: FULL }, apps)).includes('inbound-blocks');
+  assert.ok(seen(['admin']) && seen(['supervisor']) && !seen(['agent']));
+  assert.equal(resolveInboundBlocks({}), false);
+  assert.equal(resolveInboundBlocks({ INBOUND_BLOCKS: 'on' }), true);
+  assert.throws(() => resolveInboundBlocks({ INBOUND_BLOCKS: 'yes' }), /INBOUND_BLOCKS/);
 });
