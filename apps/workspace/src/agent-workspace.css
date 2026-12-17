@@ -35,6 +35,16 @@
   padding: var(--dc-space-7) var(--dc-space-9) var(--dc-space-10);
 }
 
+.aw-phone-question {
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-5);
+}
+
+.aw-phone-question p {
+  margin-top: var(--dc-space-3);
+}
+
 .aw-content-header {
   display: flex;
   flex-wrap: wrap;

@@ -1332,5 +1332,13 @@
       "QUEUE": "This queue does not allow calling an Agent before a transfer",
       "CONSULT": "This queue does not allow transfers to other queues"
     }
+  },
+  "phoneControl": {
+    "title": "Preparing the phone",
+    "detail": "Asking the system which phone to use",
+    "failedTitle": "The phone is not ready yet",
+    "unreachable": "Can't reach the system. Check your connection. Workspace keeps trying.",
+    "refused": "The system can't answer right now. Workspace keeps trying. If this continues, contact your administrator.",
+    "retry": "Try again"
   }
 }

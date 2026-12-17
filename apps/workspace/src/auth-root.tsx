@@ -1,5 +1,10 @@
 import { connectDPhoneExtension, DPhoneExtensionTransport } from './dphone/extension-transport.js';
-import { resolvePhoneControlMode } from './external-phone-control.js';
+import {
+  phoneControlModeFor,
+  resolvePhoneControlMode,
+  type WorkspacePhoneControlMode,
+} from './external-phone-control.js';
+import { PhoneControlQuestion } from './phone-control-question.js';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import { AuthProvider, useAuth } from 'react-oidc-context';
@@ -45,7 +50,8 @@ import {
 
 const showAgentView = () => navigateWorkspaceView('agent');
 
-const phoneControlMode = resolvePhoneControlMode(import.meta.env.VITE_SOFTPHONE_CONTROL);
+/** for a system without Device Hub; with one, its controls are used (#1186) */
+const builtPhoneControlMode = resolvePhoneControlMode(import.meta.env.VITE_SOFTPHONE_CONTROL);
 
 interface BootRestore {
   /** this load may restore SSO with prompt=none */
@@ -73,7 +79,7 @@ function readBootRestore(): BootRestore {
 
 const createProductionDphone: DphoneFactory = (remoteAudio, callbacks) =>
   new BrowserDphone(
-    phoneControlMode === 'chrome-extension'
+    builtPhoneControlMode === 'chrome-extension'
       ? new DPhoneExtensionTransport(
           () => connectDPhoneExtension(import.meta.env.VITE_D_PHONE_EXTENSION_ID),
           callbacks,
@@ -137,6 +143,12 @@ export function AuthenticatedWorkspace({
       ? accessToken
       : undefined;
   const readToken = useMemo(() => () => latestToken.current, []);
+  // #1186: undefined until the server has answered, and then never changes while the page is open
+  const [phoneControlMode, setPhoneControlMode] = useState<WorkspacePhoneControlMode | undefined>(
+    builtPhoneControlMode === 'device-hub' || builtPhoneControlMode === 'external-simulator'
+      ? builtPhoneControlMode
+      : undefined,
+  );
   const retainedUser = useRef<typeof auth.user>(undefined);
   if (identity && !identityBlocked.current && auth.user) retainedUser.current = auth.user;
   const user = retainedUser.current;
@@ -448,7 +460,19 @@ export function AuthenticatedWorkspace({
           appId={supervisorShown ? 'supervisor-workspace' : 'agent-workspace'}
           workInHand={workInHand || runtime.hasUnsavedWork()}
         >
-          {agentVisited.current ? (
+          {agentVisited.current && !phoneControlMode ? (
+            <div style={{ display: supervisorShown ? 'none' : 'contents' }}>
+              <PhoneControlQuestion
+                apiBaseUrl={apiBaseUrl}
+                accessToken={readToken}
+                signedIn={latestToken.current !== undefined}
+                onAnswer={(deviceHub) =>
+                  setPhoneControlMode(phoneControlModeFor(builtPhoneControlMode, deviceHub))
+                }
+              />
+            </div>
+          ) : null}
+          {agentVisited.current && phoneControlMode ? (
             <div style={{ display: supervisorShown ? 'none' : 'contents' }}>
               <WorkspaceApp
                 phoneControlMode={phoneControlMode}

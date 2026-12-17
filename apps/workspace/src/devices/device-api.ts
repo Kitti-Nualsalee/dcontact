@@ -48,7 +48,7 @@ export interface VoiceDeviceApi {
   revoke(deviceId: string): Promise<void>;
 }
 
-const BASE = '/api/v1/workspace/agent/voice-devices';
+export const VOICE_DEVICES_PATH = '/api/v1/workspace/agent/voice-devices';
 
 async function failure(response: Response, fallback: string): Promise<AgentApiError> {
   const body = (await response.json().catch(() => ({}))) as { code?: unknown };
@@ -69,29 +69,32 @@ export function createVoiceDeviceApi(
   });
   return {
     async list() {
-      const response = await send(BASE, { cache: 'no-store' });
+      const response = await send(VOICE_DEVICES_PATH, { cache: 'no-store' });
       if (response.status === 404) return null;
       if (!response.ok) throw await failure(response, 'VOICE_DEVICES_FAILED');
       return (await response.json()) as VoiceDeviceList;
     },
     async attach(leaseId, deviceId, expectedDeviceId) {
       const response = await send(
-        `${BASE}/active`,
+        `${VOICE_DEVICES_PATH}/active`,
         json('PUT', { deviceId, expectedDeviceId }, leaseId),
       );
       if (!response.ok) throw await failure(response, 'VOICE_DEVICE_ATTACH_FAILED');
     },
     async detach(leaseId, expectedDeviceId) {
-      const response = await send(`${BASE}/active`, json('DELETE', { expectedDeviceId }, leaseId));
+      const response = await send(
+        `${VOICE_DEVICES_PATH}/active`,
+        json('DELETE', { expectedDeviceId }, leaseId),
+      );
       if (!response.ok) throw await failure(response, 'VOICE_DEVICE_ATTACH_FAILED');
     },
     async command(leaseId, input) {
-      const response = await send(`${BASE}/commands`, json('POST', input, leaseId));
+      const response = await send(`${VOICE_DEVICES_PATH}/commands`, json('POST', input, leaseId));
       if (!response.ok) throw await failure(response, 'VOICE_DEVICE_COMMAND_FAILED');
       return (await response.json()) as VoiceDeviceCommandResult;
     },
     async revoke(deviceId) {
-      const response = await send(`${BASE}/${encodeURIComponent(deviceId)}/revoke`, {
+      const response = await send(`${VOICE_DEVICES_PATH}/${encodeURIComponent(deviceId)}/revoke`, {
         method: 'POST',
         cache: 'no-store',
       });

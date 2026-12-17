@@ -96,6 +96,7 @@ const environment = {
           process.env.ACCOUNT_SECRET_KEY ?? Buffer.alloc(32, 7).toString('base64'),
       }
     : {}),
+  // only for a system without Device Hub (#1186)
   ...(extensionId
     ? { VITE_SOFTPHONE_CONTROL: 'chrome-extension', VITE_D_PHONE_EXTENSION_ID: extensionId }
     : {}),
