@@ -64,7 +64,7 @@
   "menuSearch": {
     "open": "Search menus",
     "title": "Search menus",
-    "placeholder": "Type a menu name, such as work history",
+    "placeholder": "Type a menu or area name",
     "results": "Matching menus",
     "noMatch": "No menu matches",
     "count": "Menus found: {{count}}",

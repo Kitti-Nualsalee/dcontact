@@ -647,6 +647,10 @@ test.describe('#1187 U7.1 the management center (ui.shell.v3)', () => {
       'target',
       /^dcontact-workspace\|/,
     );
+    // a shift page opens in the Workspace, so the center does not offer its own copy
+    await page.getByRole('combobox').fill(th('common:navigation.apps.agentHistory'));
+    await expect(page.getByRole('option')).toHaveCount(0);
+    await page.getByRole('combobox').fill('');
     const result = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
     expect(result.violations).toEqual([]);
   });

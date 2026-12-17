@@ -412,7 +412,8 @@ export function ConsoleShell({
       legacySubNav(nav.apps.find((app) => app.id === appId))
     );
 
-  // #1187 U7.2: the center's pages, then the Workspace's; a sub-page of the open app switches in place like its menu item
+  // #1187 U7.2: the center's pages, then the ones only the Workspace has (shift pages this app still hosts by link are
+  // left out, as in the menu: their place is the Workspace); a sub-page of the open app switches in place like its menu item
   const menuSearch = managed
     ? [
         ...menuSearchItems(nav.management, {
@@ -424,7 +425,7 @@ export function ConsoleShell({
         ...menuSearchItems(
           nav.rail.filter((railArea) => railArea.id !== 'more'),
           { prefix: t('shell.workspace.title') },
-        ),
+        ).filter((item) => item.external),
       ].map((item) => {
         if (item.external || item.onSelect) return item;
         return {

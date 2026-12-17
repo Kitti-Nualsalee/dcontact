@@ -36,9 +36,10 @@ export function MenuSearch({ items }: MenuSearchProps) {
         event.ctrlKey === apple
       )
         return;
+      // always ours: the browser would move the focus to its address bar
+      event.preventDefault();
       // another dialog is open and hides the page: its question comes first
       if (button.current?.closest('[aria-hidden="true"], [inert]')) return;
-      event.preventDefault();
       if (!event.repeat) setOpen(true);
     };
     window.addEventListener('keydown', onKey);
