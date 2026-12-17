@@ -8,6 +8,7 @@ import {
 } from 'react-aria-components';
 import { useUiText } from '../i18n.js';
 import { externalLinkProps } from './cross-app.js';
+import { focusMain } from './focus-main.js';
 import { ShellIcon } from './icons.js';
 import { filterMenu, type MenuSearchItem } from './menu-search.js';
 import styles from './MenuSearch.module.css';
@@ -18,22 +19,6 @@ export interface MenuSearchProps {
 
 /** ⌘K on Apple keyboards, where Ctrl+K deletes to the end of the line in a text field; Ctrl K elsewhere */
 const isApple = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '');
-
-/** the keyboard continues on the page the search opened */
-function focusNewPage() {
-  // after React Aria gives the focus back: the element that had it may be on the page that was just hidden
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      const main = document.getElementById('dc-main');
-      const focused = document.activeElement;
-      if (!main || main.closest('[aria-hidden="true"], [inert]')) return;
-      // the new page placed it itself, or asks a question first
-      if (main.contains(focused) || focused?.closest('[role="dialog"], [role="alertdialog"]'))
-        return;
-      main.focus();
-    }),
-  );
-}
 
 /** #1187 U7.2: opens any menu entry from the keyboard; the list is what the server lets this user see */
 export function MenuSearch({ items }: MenuSearchProps) {
@@ -175,7 +160,7 @@ function SearchList({ items, onClose }: MenuSearchProps & { onClose: () => void 
                 item.onSelect();
               }
               onClose();
-              if (item.onSelect) focusNewPage();
+              if (item.onSelect) focusMain();
             }}
             {...(item.external
               ? externalLinkProps({

@@ -148,3 +148,25 @@ test('menu: an older API metadata with no pages/areas uses the fallback to reach
     await request.post('/__core_test/restore');
   }
 });
+test('menu: a change of page stays in the document and moves the focus to the new page', async ({
+  page,
+  request,
+}) => {
+  await coreLogin(page, request);
+  await expect(
+    page.getByRole('heading', { name: th('coreSettings:team.title'), exact: true }),
+  ).toBeVisible();
+  let loads = 0;
+  page.on('request', (req) => {
+    if (req.isNavigationRequest() && req.frame() === page.mainFrame()) loads++;
+  });
+  await page.locator('a[data-area="home"]').click();
+  await expect(page).toHaveURL(/view=home/);
+  await expect(page.locator('#dc-main')).toBeFocused();
+  await page.goBack();
+  await expect(
+    page.getByRole('heading', { name: th('coreSettings:team.title'), exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('#dc-main')).toBeFocused();
+  expect(loads).toBe(0);
+});
