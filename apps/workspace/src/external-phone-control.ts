@@ -8,6 +8,28 @@ export function resolvePhoneControlMode(value: unknown): WorkspacePhoneControlMo
     : 'browser';
 }
 
+/**
+ * #1186 (ADR-041): a system with Device Hub always uses its controls, whatever the build says; the build only chooses
+ * for a system without it. The simulator is a local build to try the controls and stays what it is.
+ */
+export function phoneControlModeFor(
+  built: WorkspacePhoneControlMode,
+  deviceHub: boolean,
+): WorkspacePhoneControlMode {
+  return deviceHub && built !== 'external-simulator' ? 'device-hub' : built;
+}
+
+/** whether the server has Device Hub on; undefined = it could not say, ask again */
+export async function askDeviceHub(send: () => Promise<Response>): Promise<boolean | undefined> {
+  const response = await send().catch(() => undefined);
+  if (!response) return undefined;
+  // 404 = off; 403 = not an Agent, so no calls on any control
+  if (response.status === 404 || response.status === 403) return false;
+  if (!response.ok) return undefined;
+  const body = (await response.json().catch(() => undefined)) as { devices?: unknown } | undefined;
+  return Array.isArray(body?.devices);
+}
+
 /** Local control simulator only: never produces Interaction, SIP or routing events. */
 export type ExternalPhonePhase = 'DISCONNECTED' | 'IDLE' | 'RINGING' | 'ACTIVE' | 'ENDED';
 export type ExternalPhoneAction = 'connect' | 'incoming' | 'accept' | 'hangup' | 'disconnect';

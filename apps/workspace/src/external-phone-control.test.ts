@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  askDeviceHub,
+  phoneControlModeFor,
   reduceExternalPhone,
   resolvePhoneControlMode,
   type ExternalPhonePhase,
@@ -32,4 +34,28 @@ test('out-of-order controls have no effect and session loss clears local simulat
   assert.equal(reduceExternalPhone('IDLE', 'hangup'), 'IDLE');
   assert.equal(reduceExternalPhone('ACTIVE', 'incoming'), 'ACTIVE');
   assert.equal(reduceExternalPhone('ACTIVE', 'disconnect'), 'DISCONNECTED');
+});
+
+test('#1186: a system with Device Hub uses its controls whatever the build says', () => {
+  assert.equal(phoneControlModeFor('browser', true), 'device-hub');
+  assert.equal(phoneControlModeFor('chrome-extension', true), 'device-hub');
+  assert.equal(phoneControlModeFor('external-simulator', true), 'external-simulator');
+  assert.equal(phoneControlModeFor('browser', false), 'browser');
+  assert.equal(phoneControlModeFor('chrome-extension', false), 'chrome-extension');
+});
+
+test('#1186: only an answer of the server decides; trouble asks again', async () => {
+  const answer = (status: number, body: BodyInit = '{}') =>
+    askDeviceHub(async () => new Response(body, { status }));
+  assert.equal(await answer(200, '{"devices":[]}'), true);
+  assert.equal(await answer(404), false);
+  assert.equal(await answer(403), false);
+  assert.equal(await answer(200, '<!doctype html>'), false);
+  for (const status of [401, 429, 500, 503]) assert.equal(await answer(status), undefined);
+  assert.equal(
+    await askDeviceHub(async () => {
+      throw new TypeError('offline');
+    }),
+    undefined,
+  );
 });

@@ -4081,7 +4081,10 @@ function AgentWorkspace({
   }
 
   return (
-    <div className={inShell ? 'aw-root aw-in-shell aw-v3-root' : 'aw-root aw-legacy'}>
+    <div
+      className={inShell ? 'aw-root aw-in-shell aw-v3-root' : 'aw-root aw-legacy'}
+      data-phone-control={phoneControlMode}
+    >
       {chatCallBar}
       {incoming}
       {inShell ? (

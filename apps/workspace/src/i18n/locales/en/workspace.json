@@ -1332,5 +1332,9 @@
       "QUEUE": "This queue does not allow calling an Agent before a transfer",
       "CONSULT": "This queue does not allow transfers to other queues"
     }
+  },
+  "phoneControl": {
+    "title": "Preparing the phone",
+    "detail": "Asking the system which phone to use. If this takes long, check your connection."
   }
 }
