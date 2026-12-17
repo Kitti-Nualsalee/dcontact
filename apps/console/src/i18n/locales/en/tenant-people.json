@@ -304,5 +304,37 @@
     "reason": "Reason (1–500 characters)",
     "notReady": "Renaming is unavailable right now because the identity service is not ready.",
     "checking": "Checking whether the identity service is ready…"
+  },
+  "devices": {
+    "title": "D‑Phone devices",
+    "count": "{{count}} of {{limit}} devices registered",
+    "full": "The limit is reached. The user cannot add a device until one is revoked.",
+    "empty": "This user has no D‑Phone devices.",
+    "loading": "Loading devices…",
+    "loadFailed": "The devices could not be loaded.",
+    "retry": "Try again",
+    "listLabel": "D‑Phone devices of {{name}}",
+    "online": "Online",
+    "offline": "Offline",
+    "lastSeen": "Last used {{when}}",
+    "kind": {
+      "desktop": "Computer",
+      "mobile": "Phone",
+      "chrome-extension": "Chrome extension",
+      "simulator": "Simulator"
+    },
+    "revoke": "Revoke",
+    "revokeLabel": "Revoke {{label}}",
+    "confirmTitle": "Revoke {{label}} of {{name}}?",
+    "confirmBody": "This device stops taking calls at once. A call in progress on it may drop.",
+    "confirmLost": "If the device is lost, disable this account too: a device that is still signed in can register again.",
+    "confirm": "Revoke device",
+    "cancel": "Cancel",
+    "done": "{{label}} revoked",
+    "errors": {
+      "VOICE_DEVICE_BUSY": "The user has work on this device. Try again when it is finished.",
+      "DEVICE_UNKNOWN": "This device no longer exists.",
+      "GENERIC": "The device could not be revoked. Try again."
+    }
   }
 }

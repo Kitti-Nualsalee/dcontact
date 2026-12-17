@@ -63,6 +63,18 @@
 | 4410 | REVOKED | ไม่ได้ เครื่องถูกเพิกถอน |
 | 4426 | UNSUPPORTED | ไม่ได้ ต้องอัปเดตแอป |
 
+## ใครเพิกถอนเครื่องได้
+
+| ผู้ใช้ | หน้าจอ | API |
+| --- | --- | --- |
+| Agent | Workspace แผง Softphone | `POST /api/v1/workspace/agent/voice-devices/:deviceId/revoke` |
+| ผู้ใช้ที่มี `phone.use` (ไม่ต้องเป็น Agent) | Workspace หน้าโทรศัพท์ ปุ่ม "D-Phone ของฉัน" | `GET /api/v1/phone/devices`, `POST /api/v1/phone/devices/:deviceId/revoke` |
+| Admin ทำแทนผู้ใช้ใน tenant เดียวกัน รวมบัญชีที่ปิดแล้ว | Console บุคลากร หน้ารายละเอียดบัญชี | `GET /api/v1/tenant-voice/people/users/:userId/devices`, `POST .../devices/:deviceId/revoke` |
+
+- ทุกทางเขียน `agent_voice_device_events` action `REVOKED` ถ้า Admin เป็นผู้ทำ `actor_user_id` คือ Admin คนนั้น ถ้าว่างคือเจ้าของเครื่อง
+- ถ้าเครื่องแนบกับ lease และมีงานลูกค้าค้าง ระบบปฏิเสธด้วย `VOICE_DEVICE_BUSY` ทุกทาง สาย Phone ไม่ขวางการเพิกถอน
+- การเพิกถอนไม่ได้ออกจากระบบให้ เครื่องที่ยังมี token ใช้ได้กดลงทะเบียนเป็นเครื่องใหม่ได้ ถ้าเครื่องหายต้องปิดบัญชีด้วย
+
 ## กติกาของคำสั่ง
 
 - คำสั่งมาจาก Softphone control ผ่าน API ไม่มีช่องทางอื่น Hub ส่งคำสั่งถึงเฉพาะเครื่องที่แนบกับ lease ของ user เดียวกันใน tenant เดียวกัน

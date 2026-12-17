@@ -189,6 +189,9 @@ async function mockApis(
     }
     return route.fulfill({ status: 200, json: { calls, next: null } });
   });
+  await page.route('**/api/v1/phone/devices', (route) =>
+    route.fulfill({ status: 404, json: { message: 'Not Found' } }),
+  );
   // registered last so it wins over the calls route: the D-Phone in the call, by Phone call id (no work session)
   await page.route('**/api/v1/phone/calls/*/microphone', async (route: Route) => {
     if (!options.device) return route.fulfill({ status: 200, json: { device: null } });
@@ -512,4 +515,92 @@ test('#1112 step 3: away from Phone, an incoming call shows a notice that opens 
   await expect(title).toBeVisible({ timeout: 1_500 });
   await expect(title).toBeFocused();
   await expect(notice).toHaveCount(0);
+});
+
+const phoneDevice = (index: number, online = false) => ({
+  deviceId: `00000000-0000-4000-8000-0000000000${String(index).padStart(2, '0')}`,
+  kind: index % 2 ? 'mobile' : 'desktop',
+  label: `D-Phone ${index}`,
+  appVersion: '0.1.0',
+  online,
+  lastSeenAt: minutesAgo(index * 60),
+});
+
+test('My D-Phone: a Phone user with a full account revokes one device', async ({ page }) => {
+  await mockApis(page);
+  let devices = Array.from({ length: 10 }, (_, index) => phoneDevice(index, index === 0));
+  const revoked: string[] = [];
+  let busy = true;
+  await page.route('**/api/v1/phone/devices**', (route) => {
+    const id = /devices\/([^/]+)\/revoke$/.exec(new URL(route.request().url()).pathname)?.[1];
+    if (!id) return route.fulfill({ status: 200, json: { devices, deviceLimit: 10 } });
+    revoked.push(id);
+    if (busy) {
+      busy = false;
+      return route.fulfill({ status: 409, json: { code: 'VOICE_DEVICE_BUSY' } });
+    }
+    devices = devices.filter((device) => device.deviceId !== id);
+    return route.fulfill({ status: 200, json: { revoked: true } });
+  });
+  await page.goto('/?tenant=demo#phone');
+  const open = page.getByRole('button', { name: th('dphone:deviceHub.title'), exact: true });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: th('dphone:deviceHub.title') });
+  const full = dialog.getByText(th('dphone:deviceHub.full', { limit: 10 }));
+  await expect(full).toBeVisible();
+  await expect(dialog.getByRole('listitem')).toHaveCount(10);
+  const violations = (await new AxeBuilder({ page }).include('[role="dialog"]').analyze())
+    .violations;
+  expect(violations.filter((v) => ['serious', 'critical'].includes(v.impact ?? ''))).toEqual([]);
+  if (process.env.PHONE_EVIDENCE_DIR)
+    await page.screenshot({ path: `${process.env.PHONE_EVIDENCE_DIR}/phone-devices.png` });
+
+  const revoke = async () => {
+    await dialog
+      .getByRole('button', { name: th('dphone:phoneDevices.revokeLabel', { label: 'D-Phone 3' }) })
+      .click();
+    const confirm = page.getByRole('alertdialog', {
+      name: th('dphone:deviceHub.revokeTitle', { label: 'D-Phone 3' }),
+    });
+    await expect(confirm).toContainText(th('dphone:deviceHub.revokeBody'));
+    await confirm
+      .getByRole('button', { name: th('dphone:deviceHub.revokeConfirm'), exact: true })
+      .click();
+  };
+  // refused while work is on it: the device stays and the reason shows
+  await revoke();
+  await expect(dialog.getByRole('alert')).toHaveText(
+    th('dphone:deviceHub.error.VOICE_DEVICE_BUSY'),
+  );
+  await expect(dialog.getByRole('listitem')).toHaveCount(10);
+  await revoke();
+  await expect(dialog.getByRole('listitem')).toHaveCount(9);
+  await expect(full).toBeHidden();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  expect(revoked).toEqual([phoneDevice(3).deviceId, phoneDevice(3).deviceId]);
+});
+
+test('My D-Phone: not offered without a Device Hub; a failed load can be retried', async ({
+  page,
+}) => {
+  await mockApis(page);
+  await page.goto('/?tenant=demo#phone');
+  await expect(page.getByRole('heading', { name: th('workspace:phone.title') })).toBeVisible();
+  const open = page.getByRole('button', { name: th('dphone:deviceHub.title'), exact: true });
+  await expect(open).toHaveCount(0);
+
+  let fail = true;
+  await page.route('**/api/v1/phone/devices', (route) =>
+    fail
+      ? route.fulfill({ status: 500, json: { code: 'INTERNAL' } })
+      : route.fulfill({ status: 200, json: { devices: [], deviceLimit: 10 } }),
+  );
+  await page.reload();
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: th('dphone:deviceHub.title') });
+  await expect(dialog.getByRole('alert')).toContainText(th('dphone:deviceHub.loadFailed'));
+  fail = false;
+  await dialog.getByRole('button', { name: th('dphone:deviceHub.retry'), exact: true }).click();
+  await expect(dialog.getByText(th('dphone:phoneDevices.empty'))).toBeVisible();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
 });

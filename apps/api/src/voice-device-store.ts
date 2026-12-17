@@ -33,6 +33,8 @@ export const MAX_VOICE_DEVICES_PER_AGENT = 10;
 export type VoiceDeviceErrorCode =
   | 'VALIDATION_FAILED'
   | 'AGENT_NOT_FOUND'
+  /** the Admin named a user this tenant does not have */
+  | 'USER_NOT_FOUND'
   | 'DEVICE_UNKNOWN'
   | 'DEVICE_REVOKED'
   | 'DEVICE_KIND_CHANGED'
@@ -71,6 +73,18 @@ export interface VoiceDeviceActor {
   tenantId: string;
   userId: string;
 }
+
+/**
+ * who may see and revoke the devices of `actor.userId`:
+ * - `agent`: the Agent themself, in the Workspace
+ * - `phone`: a user with `phone.use` themself, Agent or not, while the tenant has Phone
+ * - `admin`: an Admin of the tenant for any of its users, also a disabled one. `authorize` proves the Admin in the
+ *   same transaction
+ */
+export type VoiceDeviceAccess =
+  | { as: 'agent' }
+  | { as: 'phone' }
+  | { as: 'admin'; adminUserId: string; authorize: (tx: Tx) => Promise<unknown> };
 
 export interface VoiceDeviceView {
   deviceId: string;
@@ -342,7 +356,10 @@ export class VoiceDeviceStore {
     return lost;
   }
 
-  async list(actor: VoiceDeviceActor): Promise<{
+  async list(
+    actor: VoiceDeviceActor,
+    access: VoiceDeviceAccess = { as: 'agent' },
+  ): Promise<{
     devices: VoiceDeviceView[];
     attachedDeviceId: string | null;
     leaseId: string | null;
@@ -350,7 +367,7 @@ export class VoiceDeviceStore {
     deviceLimit: number;
   }> {
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
-      await this.requireAgent(tx, actor);
+      await this.requireAccess(tx, actor, access);
       const now = this.now();
       const lease = await tx.agentWorkSessionLease.findFirst({
         where: { tenantId: actor.tenantId, userId: actor.userId, releasedAt: null },
@@ -453,18 +470,19 @@ export class VoiceDeviceStore {
     return result;
   }
 
-  /** the Agent revokes one of their devices (lost phone); refused while it holds a call */
+  /** revokes one of the user's devices (lost or replaced); refused while it holds customer work */
   async revoke(
     actor: VoiceDeviceActor,
     deviceId: string,
     correlationId: string,
+    access: VoiceDeviceAccess = { as: 'agent' },
   ): Promise<{ detachedLeaseId: string | null }> {
     const pending: Array<() => void> = [];
     const result = await withTenantDatabaseTransaction(
       this.database,
       actor.tenantId,
       async (tx) => {
-        await this.requireAgent(tx, actor);
+        await this.requireAccess(tx, actor, access);
         await this.lockAgent(tx, actor);
         const [device] = await tx.$queryRaw<{ revoked_at: Date | null }[]>(
           Prisma.sql`SELECT revoked_at FROM agent_voice_devices WHERE tenant_id = ${actor.tenantId}::uuid
@@ -495,7 +513,15 @@ export class VoiceDeviceStore {
           where: { tenantId: actor.tenantId, deviceId, revokedAt: null },
           data: { revokedAt: this.now() },
         });
-        await this.audit(tx, actor, deviceId, lease?.id ?? null, 'REVOKED', correlationId);
+        await this.audit(
+          tx,
+          actor,
+          deviceId,
+          lease?.id ?? null,
+          'REVOKED',
+          correlationId,
+          access.as === 'admin' ? access.adminUserId : null,
+        );
         return { detachedLeaseId: lease?.id ?? null };
       },
     );
@@ -816,6 +842,21 @@ export class VoiceDeviceStore {
     return lease?.id ?? null;
   }
 
+  private async requireAccess(tx: Tx, actor: VoiceDeviceActor, access: VoiceDeviceAccess) {
+    if (access.as === 'agent') return this.requireAgent(tx, actor);
+    if (access.as === 'phone') {
+      if (!(await tenantHasPhone(tx, actor.tenantId)))
+        throw new VoiceDeviceError('PHONE_NOT_ENABLED');
+      return this.requireActiveUser(tx, actor);
+    }
+    await access.authorize(tx);
+    const user = await tx.user.findFirst({
+      where: { id: actor.userId, tenantId: actor.tenantId },
+      select: { id: true },
+    });
+    if (!user) throw new VoiceDeviceError('USER_NOT_FOUND');
+  }
+
   private async requireActiveUser(tx: Tx, actor: VoiceDeviceActor) {
     const user = await tx.user.findFirst({
       where: { id: actor.userId, tenantId: actor.tenantId, isActive: true },
@@ -923,6 +964,8 @@ export class VoiceDeviceStore {
     leaseId: string | null,
     action: 'REGISTERED' | 'ATTACHED' | 'SWITCHED' | 'DETACHED' | 'LOST' | 'REVOKED',
     correlationId: string,
+    /** who did it when it was not the user of the device */
+    actorUserId: string | null = null,
   ) {
     await tx.agentVoiceDeviceEvent.create({
       data: {
@@ -932,6 +975,7 @@ export class VoiceDeviceStore {
         deviceId,
         leaseId,
         action,
+        actorUserId,
         correlationId: correlationId.slice(0, 128),
       },
     });

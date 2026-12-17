@@ -22,6 +22,7 @@ import {
   type PeopleDirectoryUser,
 } from './directory-api.js';
 import { PeopleInvitation } from './invitation.js';
+import { PeopleDevices } from './devices.js';
 import { PeopleDisable } from './disable.js';
 import { PeopleTeamChange } from './team-change.js';
 import { PeopleEnable, PeopleProfileEdit } from './account-change.js';
@@ -557,6 +558,7 @@ function PeopleDetail({
               onFailure={onFailure}
             />
           </div>
+          <PeopleDevices key={`devices:${user.id}`} api={api} user={user} onFailure={onFailure} />
         </div>
         <aside className="tp-detail-side">
           <PeopleEnableCard

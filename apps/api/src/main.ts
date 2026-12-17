@@ -125,7 +125,9 @@ import {
 import { ManagedVoiceRuntime } from '@d-contact/router';
 import { resolveDeviceHub } from './voice-device-config.js';
 import {
+  PeopleDevicesController,
   PhoneCallDeviceController,
+  PhoneDevicesController,
   VoiceDeviceController,
   VOICE_DEVICE_STORE,
 } from './voice-device-api.js';
@@ -915,6 +917,8 @@ class WorkspaceSessionController {
     WorkSessionController,
     VoiceDeviceController,
     PhoneCallDeviceController,
+    PhoneDevicesController,
+    PeopleDevicesController,
     EmbedOriginsController,
     AccountPolicyController,
     AccountController,

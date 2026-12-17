@@ -9,6 +9,23 @@
   min-block-size: 0;
 }
 
+.phone-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dc-space-3);
+}
+
+.phone-devices {
+  display: grid;
+  gap: var(--dc-space-3);
+}
+
+.phone-devices p {
+  margin: 0;
+}
+
 .phone h1 {
   font-size: var(--dc-text-lg);
   margin: 0;

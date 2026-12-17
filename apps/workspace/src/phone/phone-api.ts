@@ -59,7 +59,10 @@ export function acceptsNumberInput(value: string): boolean {
 }
 
 export class PhoneApiError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly code?: string,
+  ) {
     super(`PHONE_API_${status}`);
   }
 }
@@ -68,6 +71,20 @@ export class PhoneApiError extends Error {
 export interface PhoneDevice {
   deviceId: string;
   muted: boolean;
+}
+
+/** one of the user's own D-Phones, to tell them apart and revoke one */
+export interface PhoneDeviceSummary {
+  deviceId: string;
+  kind: 'desktop' | 'mobile' | 'chrome-extension' | 'simulator';
+  label: string;
+  online: boolean;
+  lastSeenAt: string;
+}
+
+export interface PhoneDeviceList {
+  devices: PhoneDeviceSummary[];
+  deviceLimit: number;
 }
 
 export type PhoneDeviceCommandOutcome = 'APPLIED' | 'REFUSED' | 'NO_ACK' | 'ENDED_BY_SERVER';
@@ -88,7 +105,13 @@ export function phoneApi(baseUrl: string, accessToken: () => string | undefined)
       },
       ...(init.body ? { body: JSON.stringify(init.body) } : {}),
     });
-    if (!response.ok) throw new PhoneApiError(response.status);
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as { code?: unknown } | null;
+      throw new PhoneApiError(
+        response.status,
+        typeof body?.code === 'string' ? body.code : undefined,
+      );
+    }
     return (await response.json()) as T;
   }
   const request = <T>(path: string, init: { method?: string; body?: object } = {}) =>
@@ -115,6 +138,19 @@ export function phoneApi(baseUrl: string, accessToken: () => string | undefined)
         `calls/${encodeURIComponent(callId)}/microphone`,
         { method: 'POST', body: { commandId: crypto.randomUUID(), muted } },
       ),
+    /** the user's own D-Phones; null when the Device Hub is off or the API is older */
+    async devices(): Promise<PhoneDeviceList | null> {
+      try {
+        return await request<PhoneDeviceList>('devices');
+      } catch (error) {
+        if (error instanceof PhoneApiError && [403, 404].includes(error.status)) return null;
+        throw error;
+      }
+    },
+    revokeDevice: (deviceId: string) =>
+      request<{ revoked: boolean }>(`devices/${encodeURIComponent(deviceId)}/revoke`, {
+        method: 'POST',
+      }),
     dial: (number: string, clientRequestId: string) =>
       request<PhoneDialResult>('calls', { method: 'POST', body: { number, clientRequestId } }),
     call: (callId: string) => request<PhoneCall>(`calls/${encodeURIComponent(callId)}`),

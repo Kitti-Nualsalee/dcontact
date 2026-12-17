@@ -222,5 +222,10 @@
       "NONE": "Tap to choose",
       "NOT_STARTED": "Work not started"
     }
+  },
+  "phoneDevices": {
+    "description": "Devices registered with your account. Revoke one that is lost or no longer used.",
+    "empty": "No devices yet. Open D‑Phone on a computer or phone and sign in with this account.",
+    "revokeLabel": "Revoke {{label}}"
   }
 }

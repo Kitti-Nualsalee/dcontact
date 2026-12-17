@@ -82,6 +82,9 @@ export interface PeopleDirectoryApi {
   disableOperation?(operationId: string, userId: string): Promise<string>;
   /** #998 1A: move team — answers the result immediately (no operation) and can be replayed with the same commandId */
   changeTeam?(userId: string, command: TeamChangeCommand): Promise<{ configRevision: number }>;
+  /** the user's D-Phones; null when the deployment has no Device Hub or the API is older */
+  devices?(userId: string): Promise<{ devices: PeopleDevice[]; deviceLimit: number } | null>;
+  revokeDevice?(userId: string, deviceId: string): Promise<void>;
   /** #998 1B/2: edit display name / re-enable account — accepts the command (202) then follows the result at operations/:id */
   accountChangeReady?(): Promise<boolean>;
   changeAccount?(
@@ -95,6 +98,15 @@ export interface PeopleDirectoryApi {
     kind: PeopleAccountChangeKind,
   ): Promise<PeopleAccountChangeState>;
 }
+/** one D-Phone of a user (Device Hub, ADR-039) */
+export interface PeopleDevice {
+  deviceId: string;
+  kind: (typeof PEOPLE_DEVICE_KINDS)[number];
+  label: string;
+  online: boolean;
+  lastSeenAt: string;
+}
+const PEOPLE_DEVICE_KINDS = ['desktop', 'mobile', 'chrome-extension', 'simulator'] as const;
 export interface AccountChangeCommand {
   commandId: string;
   expectedRevision: number;
@@ -302,6 +314,49 @@ export function createPeopleDirectoryApi(options: {
       )
         throw new CatalogApiError(502, 'FAILED');
       return { configRevision: result.configRevision };
+    },
+    async devices(userId) {
+      if (!peopleUuid(userId)) throw new CatalogApiError(400, 'FAILED');
+      let value: Record<string, unknown>;
+      try {
+        value = await request(`people/users/${userId}/devices`);
+      } catch (error) {
+        if (
+          error instanceof CatalogApiError &&
+          (error.status === 404 || error.code === 'CAPABILITY_NOT_READY')
+        )
+          return null;
+        throw error;
+      }
+      if (!Array.isArray(value.devices) || typeof value.deviceLimit !== 'number')
+        throw new CatalogApiError(502, 'FAILED');
+      return {
+        deviceLimit: value.deviceLimit,
+        devices: value.devices.map((raw) => {
+          const device = object(raw);
+          const kind = PEOPLE_DEVICE_KINDS.find((known) => known === device.kind);
+          if (
+            !peopleUuid(device.deviceId) ||
+            !kind ||
+            typeof device.label !== 'string' ||
+            typeof device.lastSeenAt !== 'string' ||
+            !Number.isFinite(Date.parse(device.lastSeenAt))
+          )
+            throw new CatalogApiError(502, 'FAILED');
+          return {
+            deviceId: device.deviceId,
+            kind,
+            label: device.label,
+            online: device.online === true,
+            lastSeenAt: device.lastSeenAt,
+          };
+        }),
+      };
+    },
+    async revokeDevice(userId, deviceId) {
+      if (!peopleUuid(userId) || !peopleUuid(deviceId)) throw new CatalogApiError(400, 'FAILED');
+      const result = await request(`people/users/${userId}/devices/${deviceId}/revoke`, {}, 200);
+      if (result.revoked !== true) throw new CatalogApiError(502, 'FAILED');
     },
     async accountChangeReady() {
       const capability = await request('capabilities');
