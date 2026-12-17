@@ -30,7 +30,8 @@ import {
 import { syncAgentWebchatState } from '@d-contact/router';
 import { AGENT_SIP_CREDENTIALS, type AgentSipCredentialService } from './agent-sip-credentials.js';
 import { customer360Access, type CaseCustomerAccess } from './agent-cases-api.js';
-import { readCallTransfers } from './call-transfers-api.js';
+import { readCallTransfers, readConsult } from './call-transfers-api.js';
+import { openConsultOf } from './consulted-agent.js';
 import { agentSeesCustomer } from './customer-visibility.js';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 import { EmbedOriginService } from './embed-origins.js';
@@ -363,6 +364,9 @@ export class AgentWorkspaceController {
         const transfers =
           interaction &&
           (await readCallTransfers(transaction, actor.tenantId, actor.userId, interaction));
+        const consult = interaction
+          ? null
+          : await readConsult(transaction, actor.tenantId, actor.userId);
         return {
           capabilities: {
             voiceWrapupV1: 1,
@@ -421,6 +425,8 @@ export class AgentWorkspaceController {
                 ...transfers,
               }
             : null,
+          // #1267 a colleague calls before sending a customer on: not work of this Agent yet
+          ...(consult ? { consult } : {}),
         };
       },
     );
@@ -548,7 +554,8 @@ export class AgentWorkspaceController {
           return { state: resumed.state };
       }
       // cannot change on their own during work — use the after-work state (PUT after-work) instead
-      if (busy.length) throw new ConflictException({ code: 'WORK_SESSION_BUSY' });
+      if (busy.length || (await openConsultOf(transaction, actor.tenantId, actor.userId)))
+        throw new ConflictException({ code: 'WORK_SESSION_BUSY' });
       // #1112 Phone: customer work and a Phone call never share the voice; end the Phone call first. The same
       // per-user lock Phone takes, so a Phone call cannot start in between
       if (

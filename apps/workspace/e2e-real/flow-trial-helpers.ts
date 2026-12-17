@@ -17,6 +17,7 @@ type Catalog = Record<string, unknown>;
 const load = (path: string) => JSON.parse(readFileSync(resolve(here, path), 'utf8')) as Catalog;
 const catalogs = {
   common: load('../../console/src/i18n/locales/th/common.json'),
+  history: load('../../../packages/agent-pages/src/locales/th/history.json'),
   flows: load('../../console/src/i18n/locales/th/flows.json'),
   widget: load('../../../packages/webchat-widget/src/locales/th/widget.json'),
 };
@@ -47,9 +48,18 @@ export async function signIn(
   await page.locator('#password').fill(password);
   await page.locator('#kc-login').click();
   await page.waitForURL((current) => current.origin === new URL(url).origin);
+  await inThai(page);
+}
+
+/** The language of an account can arrive after the page has started, so this is checked after every load. */
+export async function inThai(page: Page) {
   const thai = page.getByRole('button', { name: 'ไทย', exact: true }); // allow-thai: the language name the shell shows
   await thai.waitFor({ timeout: 30_000 });
-  if ((await thai.getAttribute('aria-pressed')) !== 'true') await thai.click();
+  await expect(async () => {
+    if ((await thai.getAttribute('aria-pressed')) !== 'true') await thai.click();
+    await page.waitForTimeout(1_500);
+    expect(await thai.getAttribute('aria-pressed')).toBe('true');
+  }).toPass({ timeout: 20_000 });
 }
 
 /** The Agent holds the work session and is Ready, whatever a previous run left behind. */

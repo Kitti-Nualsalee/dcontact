@@ -25,6 +25,7 @@ import {
   useChannelLabel,
   channelOf,
 } from './chat-history.js';
+import { TransferMarkLines, isTransferred } from './transfer-marks.js';
 import { closedByKey } from './transcript.js';
 import { useTranscript } from './use-transcript.js';
 import {
@@ -443,7 +444,10 @@ function HistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: P
                   ) : null}
                   <Cell>{format(item.startedAt)}</Cell>
                   <Cell>{format(item.endedAt)}</Cell>
-                  <Cell>{rowLabel(item)}</Cell>
+                  <Cell>
+                    {rowLabel(item)}
+                    <TransferMarkLines item={item} />
+                  </Cell>
                   <Cell>{format(item.recordedAt)}</Cell>
                   <Cell>{t(item.recordedAtSource)}</Cell>
                   <Cell>
@@ -520,6 +524,11 @@ function HistorySession({ api, onSignIn, syncUrl = true, initialInteraction }: P
           <h2>{t('detail')}</h2>
           <p>{detail.interactionId}</p>
           <p>{rowLabel(detail)}</p>
+          {isTransferred(detail) ? (
+            <p>
+              <TransferMarkLines item={detail} />
+            </p>
+          ) : null}
           <time dateTime={detail.recordedAt}>{format(detail.recordedAt)}</time>
           <p>{t(detail.recordedAtSource)}</p>
           {detail.legacy ? <p>{t('legacy')}</p> : null}

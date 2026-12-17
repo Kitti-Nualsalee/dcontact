@@ -8,7 +8,12 @@ import { useFocusAfterRender } from './use-focus-after-render.js';
 type Command = NonNullable<Parameters<ConfigApi['queue']>[1]>;
 type Values = Pick<
   Command,
-  'distribution' | 'hours' | 'recordingEnabled' | 'recordingPauseEnabled' | 'transcription'
+  | 'distribution'
+  | 'hours'
+  | 'transfers'
+  | 'recordingEnabled'
+  | 'recordingPauseEnabled'
+  | 'transcription'
 >;
 
 function storedCommand(key: string): string | undefined {

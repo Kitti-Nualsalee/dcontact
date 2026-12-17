@@ -28,6 +28,12 @@ const always = {
   closedAction: 'HANGUP',
   closedQueueId: null as string | null,
 };
+const anywhere = {
+  queues: 'ALL',
+  queueIds: [] as string[],
+  agents: 'ALL',
+  teamIds: [] as string[],
+};
 test.use({ locale: 'en-US' });
 async function harness(
   page: Page,
@@ -48,6 +54,9 @@ async function harness(
     taken?: boolean;
     takenHours?: typeof always;
     transcribes?: boolean;
+    /** a deployment where calls can be transferred */
+    transfers?: typeof anywhere;
+    moreQueues?: string[];
     /** the saved transcription of the queue, with its recording on */
     transcription?: { mode: string; language: string };
   } = {},
@@ -78,6 +87,7 @@ async function harness(
       ? { ...distribution, skillRelaxAfterSec: 0, skillRelaxBy: 1 }
       : distribution,
     hours: always as typeof always | undefined,
+    transfers: options.transfers,
   };
   const backup = {
     ...queue,
@@ -115,6 +125,10 @@ async function harness(
         if (body.distribution) {
           queue.distribution = body.distribution;
           if (options.lost) return route.abort('failed');
+          return route.fulfill({ json: queue });
+        }
+        if (body.transfers) {
+          queue.transfers = body.transfers;
           return route.fulfill({ json: queue });
         }
         if (body.hours) {
@@ -157,7 +171,19 @@ async function harness(
       });
     if (path === 'queues')
       return route.fulfill({
-        json: { items: options.noBackup ? [queue] : [queue, backup], nextCursor: null },
+        json: {
+          items: [
+            queue,
+            ...(options.noBackup ? [] : [backup]),
+            ...(options.moreQueues ?? []).map((name, index) => ({
+              ...queue,
+              id: `${queueId.slice(0, -2)}${index + 10}`,
+              name,
+              isActive: index > 0,
+            })),
+          ],
+          nextCursor: null,
+        },
       });
     if (path === `queues/${queueId}`) return route.fulfill({ json: queue });
     if (path === `queues/${queueId}/runtime`)
@@ -1069,6 +1095,188 @@ test('AM2.3 an Admin puts a queue on a schedule and sends closed calls to anothe
   await save.click();
   await expect.poll(() => data.writes.length).toBe(2);
   expect(data.writes[1]).toMatchObject({ expectedRevision: 5, hours: always });
+});
+
+async function openTransfers(page: Page) {
+  await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
+  await page.getByRole('tab', { name: 'Transfers', exact: true }).click();
+  return page.getByRole('region', { name: 'Transfers from the queue', exact: true });
+}
+const evidence = process.env.DT6_EVIDENCE_DIR;
+const shoot = async (page: Page, name: string) => {
+  if (evidence) await page.screenshot({ path: `${evidence}/${name}.png`, fullPage: true });
+};
+
+test('T6 an Admin chooses the queues and teams a queue may transfer to', async ({ page }) => {
+  const data = await harness(page, { ready: true, transfers: anywhere });
+  const panel = await openTransfers(page);
+  const save = panel.getByRole('button', { name: 'Save transfers', exact: true });
+  await expect(save).toBeDisabled();
+  await shoot(page, 'all-en');
+  await select(page, 'Queues to transfer to', 'Selected queues only');
+  await select(page, 'Teams whose Agents can be called', 'No transfer to Agents');
+  await save.click();
+  await expect(panel.getByText(/Select at least one queue/)).toBeVisible();
+  await expect(panel.getByRole('checkbox', { name: 'Backup queue' })).toBeFocused();
+  await shoot(page, 'empty-en');
+  await expectNoSeriousA11yViolations(page);
+  expect(data.writes).toEqual([]);
+  await panel.getByText('Backup queue', { exact: true }).click();
+  await expect(panel.getByText(/^1 queue selected/)).toBeVisible();
+  // the queue itself is no target
+  await expect(panel.getByRole('checkbox')).toHaveCount(1);
+  await panel.getByLabel('Reason (1–500 characters)').fill('Billing only');
+  await save.click();
+  await expect(page.getByText('Transfers saved.', { exact: false })).toBeFocused();
+  expect(data.writes).toHaveLength(1);
+  expect(data.writes[0]).toMatchObject({
+    expectedRevision: 3,
+    transfers: { queues: 'LISTED', queueIds: [backupId], agents: 'NONE', teamIds: [] },
+  });
+  expect(data.writes[0]).not.toHaveProperty('hours');
+  // a way that is closed leaves no list behind
+  await select(page, 'Queues to transfer to', 'No transfer to queues');
+  await expect(panel.getByText(/cannot transfer calls of this queue at all/)).toBeVisible();
+  await panel.getByLabel('Reason (1–500 characters)').fill('Closed');
+  await save.click();
+  await expect.poll(() => data.writes.length).toBe(2);
+  expect(data.writes[1]).toMatchObject({
+    transfers: { queues: 'NONE', queueIds: [], agents: 'NONE', teamIds: [] },
+  });
+});
+
+test('T6 a long list can be searched, and a saved queue that is not listed stays', async ({
+  page,
+}) => {
+  const hidden = '99999999-9999-4999-8999-999999999999';
+  const names = Array.from({ length: 12 }, (_, index) => `Support line ${index + 1}`);
+  const data = await harness(page, {
+    ready: true,
+    moreQueues: names,
+    transfers: { ...anywhere, queues: 'LISTED', queueIds: [hidden] },
+  });
+  const panel = await openTransfers(page);
+  const gone = panel.getByRole('checkbox', { name: /not in the list/ });
+  await expect(gone).toBeChecked();
+  // what is saved is at the top, and stays there until it is saved without it
+  await expect(panel.getByRole('checkbox').first()).toBeChecked();
+  await gone.focus();
+  await page.keyboard.press('Space');
+  await expect(gone).not.toBeChecked();
+  await expect(gone).toBeFocused();
+  await page.keyboard.press('Space');
+  await panel.getByRole('searchbox', { name: 'Search queues' }).fill('line 12');
+  await expect(panel.getByRole('checkbox')).toHaveCount(1);
+  await panel.getByText('Support line 12', { exact: true }).click();
+  await panel.getByRole('searchbox', { name: 'Search queues' }).fill('nothing');
+  await expect(panel.getByText('No name matches')).toBeVisible();
+  await panel.getByRole('searchbox', { name: 'Search queues' }).fill('');
+  await shoot(page, 'long-en');
+  await panel.getByLabel('Reason (1–500 characters)').fill('More');
+  await panel.getByRole('button', { name: 'Save transfers', exact: true }).click();
+  await expect.poll(() => data.writes.length).toBe(1);
+  expect((data.writes[0]!.transfers as typeof anywhere).queueIds).toHaveLength(2);
+  expect((data.writes[0]!.transfers as typeof anywhere).queueIds).toContain(hidden);
+});
+
+test('T6 long names keep their rows, and an empty box looks empty in forced colors', async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await harness(page, {
+    ready: true,
+    moreQueues: Array.from(
+      { length: 12 },
+      (_, index) => `${'Support for a long name '.repeat(5)}${index}`,
+    ),
+    transfers: { ...anywhere, queues: 'LISTED', queueIds: [backupId] },
+  });
+  await page.setViewportSize({ width: 640, height: 900 });
+  const panel = await openTransfers(page);
+  const rows = await panel
+    .locator('.vr-choice-list > *')
+    .evaluateAll((items) =>
+      items.map((item) => [
+        item.clientHeight,
+        item.lastElementChild!.getBoundingClientRect().height,
+      ]),
+    );
+  expect(rows.length).toBe(13);
+  for (const [row, name] of rows) expect(row).toBeGreaterThanOrEqual(Math.floor(name!));
+  const mark = (index: number) =>
+    panel
+      .locator('.vr-choice-list > *')
+      .nth(index)
+      .locator('svg')
+      .evaluate((svg) => getComputedStyle(svg).visibility);
+  expect(await mark(0)).toBe('visible');
+  expect(await mark(1)).toBe('hidden');
+  await shoot(page, 'forced-long-en');
+});
+
+test('T6 an error is announced and reaches the field that has focus', async ({ page }) => {
+  await harness(page, {
+    ready: true,
+    moreQueues: Array.from({ length: 12 }, (_, index) => `Support line ${index}`),
+    transfers: anywhere,
+  });
+  const panel = await openTransfers(page);
+  await select(page, 'Queues to transfer to', 'Selected queues only');
+  const search = panel.getByRole('searchbox', { name: 'Search queues' });
+  await search.fill('nothing');
+  await panel.getByRole('button', { name: 'Save transfers', exact: true }).click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveAccessibleDescription(/Select at least one queue/);
+  await expect(panel.getByRole('alert')).toHaveText(/Select at least one queue/);
+});
+
+test('T6 without another queue there is nothing to list', async ({ page }) => {
+  await harness(page, { ready: true, noBackup: true, transfers: anywhere });
+  const panel = await openTransfers(page);
+  await expect(panel.getByText('There is no other voice queue yet')).toBeVisible();
+  await panel.getByRole('button', { name: /Queues to transfer to/ }).click();
+  await expect(
+    page.getByRole('option', { name: 'Selected queues only', exact: true }),
+  ).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('T6 a Supervisor only reads, and a deployment without transfers has no tab', async ({
+  page,
+}) => {
+  await harness(page, {
+    ready: true,
+    readOnly: true,
+    transfers: { queues: 'LISTED', queueIds: [backupId], agents: 'LISTED', teamIds: [teamId] },
+  });
+  const panel = await openTransfers(page);
+  await expect(panel.getByText('Backup queue', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Team', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('button')).toHaveCount(0);
+  await expect(panel.getByRole('checkbox')).toHaveCount(0);
+  await shoot(page, 'read-en');
+  await page.unrouteAll();
+  await harness(page, { ready: true });
+  await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
+  await expect(page.getByRole('tab', { name: 'Recording', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Transfers', exact: true })).toHaveCount(0);
+});
+
+test.describe('T6 in Thai', () => {
+  test.use({ locale: 'th-TH' });
+  for (const width of [1440, 768])
+    test(`the Transfers tab fits at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await harness(page, {
+        ready: true,
+        moreQueues: Array.from({ length: 10 }, (_, index) => `Support line ${index + 1}`),
+        transfers: { queues: 'LISTED', queueIds: [backupId], agents: 'LISTED', teamIds: [teamId] },
+      });
+      await page.goto(`/?view=voice-routing&resource=${queueId}&tenant=demo`);
+      await page.getByRole('tab', { name: th('voiceRouting:tabs.transfers') }).click();
+      await expect(page.getByRole('checkbox', { name: 'Backup queue' })).toBeChecked();
+      await expectNoSeriousA11yViolations(page);
+      await shoot(page, `listed-th-${width}`);
+    });
 });
 
 test('AM2.3 a schedule that never opens is called out; a Supervisor only reads', async ({

@@ -39,9 +39,9 @@ import { readManagedVoiceExternalDialTemplate } from './managed-voice-adapter.js
 import { TelephonyRecordingLifecycle } from './recording-lifecycle.js';
 import { S3RecordingArchive } from './s3-recording-archive.js';
 import {
-  closeSegmentRecording,
   ManagedRecordingTrigger,
   routeManagedOfferLegWithRecording,
+  SegmentRecordings,
 } from './managed-voice-recording.js';
 import { s3PromptReader, VoicePromptFiles } from './voice-prompt-files.js';
 import { RecordingCapture } from './recording-capture.js';
@@ -150,15 +150,15 @@ async function main() {
   const managed = isManagedVoiceEnabled()
     ? new ManagedVoiceTelephony({
         ...(voicePrompts ? { voicePrompts } : {}),
-        closeRecording: (call) =>
-          closeSegmentRecording(call, {
-            esl: new E1EslCommandClient({ host, port, password }),
-            recordings: recordingLifecycle,
-            recordingTasks,
-            eventId: randomUUID,
-            now: () => new Date().toISOString(),
-            log: (message, error) => console.error(`[telephony] ${message}`, error),
-          }),
+        segmentRecordings: new SegmentRecordings({
+          database,
+          esl: new E1EslCommandClient({ host, port, password }),
+          recordings: recordingLifecycle,
+          recordingTasks,
+          eventId: randomUUID,
+          now: () => new Date().toISOString(),
+          log: (message, error) => console.error(`[telephony] ${message}`, error),
+        }),
         nodeId,
         database: managedDatabases[0],
         dispatchDatabase: managedDatabases[1],

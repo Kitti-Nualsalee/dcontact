@@ -63,7 +63,9 @@
     "listTitleNoCount": "Work · {{period}} · {{agent}} · {{disposition}}",
     "listTitleChannels": "Work · {{period}} · {{channel}} · {{agent}} · {{disposition}} · {{count}} items",
     "emptyPeriodChannels": "No work closed in this period",
-    "listTitleNoCountChannels": "Work · {{period}} · {{channel}} · {{agent}} · {{disposition}}"
+    "listTitleNoCountChannels": "Work · {{period}} · {{channel}} · {{agent}} · {{disposition}}",
+    "contacts_one": "From {{count}} contact. A transferred call counts once.",
+    "contacts_other": "From {{count}} contacts. A transferred call counts once."
   },
   "readOnlySupervisorChannels": "Closed work (calls and chats) handled by your team, counted by the Agent's team when the work was accepted. Read-only.",
   "readOnlyAdminChannels": "Closed work (calls and chats) of every team, counted by the Agent's team when the work was accepted. Read-only.",

@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
 import type { WorkspaceMutationAuthBinding } from '@d-contact/workspace-session';
+import { openConsultOf } from './consulted-agent.js';
 import { invalidateC360WorkAuthInTransaction } from './customer-360-work-auth.js';
 import { normalizeEmbedOrigin } from '@d-contact/shared';
 
@@ -519,7 +520,10 @@ export class WorkSessionLeases {
         state: { in: ['ACTIVE', 'WRAPUP'] },
       },
     });
-    return active > 0;
+    if (active > 0) return true;
+    // #1267 on the phone with a colleague who has a customer waiting
+    const { tenantId, userId } = actor;
+    return (await openConsultOf(tx, tenantId, userId, { answered: true })) !== null;
   }
 
   private lapsed(lease: LeaseRow, busy: boolean): boolean {

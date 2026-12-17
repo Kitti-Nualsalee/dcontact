@@ -33,15 +33,22 @@ export class RecordingCapture {
       async (transaction) => {
         const interactionId = await findCallInteractionId(transaction, tenantId, call);
         if (!interactionId) return null;
-        return transaction.recording.findFirst({
+        const row = await transaction.recording.findFirst({
           where: { id: recordingId, tenantId, endedAt: null, interactionId },
           select: { telephonyPath: true, pauseIntervals: true, captureRequest: true },
         });
+        if (!row) return null;
+        // #1267: the customer waits while two Agents talk. What the Agent asks for now is done when the customer is
+        // back (`SegmentRecordings.resume`), so the file never has that part
+        const consulting = await transaction.voiceTransfer.findFirst({
+          where: { tenantId, fromInteractionId: interactionId, kind: 'CONSULT', endedAt: null },
+          select: { id: true },
+        });
+        return consulting ? null : row;
       },
     );
     if (!recording) return;
-    const last = (recording.pauseIntervals as PauseInterval[]).at(-1);
-    const captureState = last && !last.endedAt ? 'PAUSED' : 'RECORDING';
+    const captureState = pausedByAgent(recording.pauseIntervals) ? 'PAUSED' : 'RECORDING';
     try {
       await this.esl.command(
         `api uuid_record ${callUuid} ${captureState === 'PAUSED' ? 'pause' : 'resume'} ${recording.telephonyPath}`,
@@ -56,26 +63,49 @@ export class RecordingCapture {
       });
       return;
     }
-    await withTenantDatabaseTransaction(this.database, tenantId, async (transaction) => {
-      // only for the request it was read with, and once: a command that arrives twice confirms nothing new
-      const { count } = await transaction.recording.updateMany({
-        where: {
-          id: recordingId,
-          tenantId,
-          captureRequest: recording.captureRequest,
-          captureState: 'PENDING',
-        },
-        data: { captureState },
-      });
-      if (count !== 1) return;
-      await transaction.recordingAuditEvent.create({
-        data: {
-          tenantId,
-          recordingId,
-          action: captureState === 'PAUSED' ? 'PAUSE_CONFIRMED' : 'RESUME_CONFIRMED',
-          details: { captureRequest: recording.captureRequest },
-        },
-      });
-    });
+    await confirmCapture(
+      this.database,
+      tenantId,
+      recordingId,
+      recording.captureRequest,
+      captureState,
+    );
   }
+}
+
+/** Whether the Agent asked for a pause that has not ended */
+export function pausedByAgent(pauseIntervals: unknown): boolean {
+  const last = (pauseIntervals as PauseInterval[]).at(-1);
+  return !!last && !last.endedAt;
+}
+
+/** Writes down that FreeSWITCH did what the Agent asked for with this request. */
+export async function confirmCapture(
+  database: PrismaClient,
+  tenantId: string,
+  recordingId: string,
+  captureRequest: number,
+  captureState: 'PAUSED' | 'RECORDING',
+): Promise<void> {
+  await withTenantDatabaseTransaction(database, tenantId, async (transaction) => {
+    // only for the request it was read with, and once: a command that arrives twice confirms nothing new
+    const { count } = await transaction.recording.updateMany({
+      where: {
+        id: recordingId,
+        tenantId,
+        captureRequest,
+        captureState: 'PENDING',
+      },
+      data: { captureState },
+    });
+    if (count !== 1) return;
+    await transaction.recordingAuditEvent.create({
+      data: {
+        tenantId,
+        recordingId,
+        action: captureState === 'PAUSED' ? 'PAUSE_CONFIRMED' : 'RESUME_CONFIRMED',
+        details: { captureRequest },
+      },
+    });
+  });
 }

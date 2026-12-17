@@ -1,3 +1,4 @@
+import { readTransferMarks } from './transfer-marks.js';
 import { recordPostWrapupState } from './agent-not-ready.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -471,14 +472,23 @@ export async function readAgentWrapup(database: PrismaClient, actor: Actor, reso
     const interaction = await authorize(transaction, actor, interactionId);
     if (interaction.state !== 'COMPLETED')
       throw new ConflictException({ code: 'RESULT_NOT_COMMITTED' });
+    const found = (await readTransferMarks(transaction, actor.tenantId, [interactionId]))(
+      interactionId,
+    );
+    // work that was never transferred reads the same as what saving it returned
+    const marks = found.transferredFrom || found.transferredTo ? found : {};
     if (interaction.voiceWrapupPolicy === 'VOICE_NOTE_V1')
-      return committedResult(transaction, actor, interactionId);
+      return {
+        ...(await committedResult(transaction, actor, interactionId)),
+        ...marks,
+      };
     const completion = await transaction.interactionEvent.findFirst({
       where: { tenantId: actor.tenantId, interactionId, type: 'interaction.wrapup_completed' },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: { createdAt: true },
     });
     return {
+      ...marks,
       interactionId,
       policyVersion: null,
       state: 'COMPLETED',

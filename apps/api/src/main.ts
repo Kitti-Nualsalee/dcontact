@@ -1,6 +1,7 @@
 import { INTERNAL_CHAT_MEDIA } from './internal-chat-files.js';
 import { configuredInternalChatMedia } from './internal-chat-media.js';
 import { startInternalChatRetention } from './internal-chat-retention.js';
+import { startTransferNoteRetention } from './transfer-notes.js';
 import { InternalChatWebSocket } from './internal-chat-websocket.js';
 import { startChatEventConsumer, startChatEventRelay } from './internal-chat-events.js';
 import { INTERNAL_CHAT_DATABASE, InternalChatController } from './internal-chat-api.js';
@@ -1153,6 +1154,7 @@ async function bootstrap(): Promise<void> {
   attachWorkspaceSessionWebSocket(app.getHttpServer(), socketAdapter, upgrades);
   startChatEventRelay(prisma);
   startInternalChatRetention(prisma, internalChatMedia);
+  startTransferNoteRetention(prisma);
   startChatEventConsumer(prisma, (tx, tenantId, audience) =>
     chatSocket.deliver(tx, tenantId, audience),
   );

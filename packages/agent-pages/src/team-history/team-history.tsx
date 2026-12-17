@@ -19,6 +19,7 @@ import {
   channelOf,
   useChannelLabel,
 } from '../history/chat-history.js';
+import { TransferMarkLines, isTransferred } from '../history/transfer-marks.js';
 import { closedByKey } from '../history/transcript.js';
 import { useTranscript } from '../history/use-transcript.js';
 import {
@@ -439,6 +440,12 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
                       >
                         {shownSummary.completed}
                       </button>
+                      {shownSummary.contacts !== undefined &&
+                      shownSummary.contacts < shownSummary.completed ? (
+                        <span className="ah-metric-note">
+                          {t('summary.contacts', { count: shownSummary.contacts })}
+                        </span>
+                      ) : null}
                     </dd>
                   </div>
                   <div className="ah-metric">
@@ -595,7 +602,10 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
                   <Cell>
                     {item.talkSeconds === null ? t('unavailable') : formatTalk(item.talkSeconds)}
                   </Cell>
-                  <Cell>{rowLabel(item)}</Cell>
+                  <Cell>
+                    {rowLabel(item)}
+                    <TransferMarkLines item={item} />
+                  </Cell>
                   <Cell>{format(item.recordedAt)}</Cell>
                   <Cell>
                     <Button
@@ -691,6 +701,11 @@ function TeamHistorySession({ api, onSignIn, syncUrl = true, initialInteraction 
             {detail.team.name ?? t('unavailable')}
           </p>
           <p>{rowLabel(detail)}</p>
+          {isTransferred(detail) ? (
+            <p>
+              <TransferMarkLines item={detail} />
+            </p>
+          ) : null}
           <p>
             {t('talk')}:{' '}
             {detail.talkSeconds === null ? t('unavailable') : formatTalk(detail.talkSeconds)}

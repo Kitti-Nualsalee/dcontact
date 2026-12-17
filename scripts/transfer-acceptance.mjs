@@ -1,4 +1,4 @@
-// #1267 queue transfer against real FreeSWITCH: Telephony as it runs in main.ts, over real SIP and RTP
+// #1267 call transfer against real FreeSWITCH: Telephony as it runs in main.ts, over real SIP and RTP
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,6 +27,14 @@ const requiredCases = [
   'unreadable-customer-goes-back-to-the-agent',
   'unclosed-recording-goes-back-to-the-agent',
   'customer-without-sound-is-kept',
+  'second-agent-is-asked-then-takes-the-customer',
+  'first-agent-goes-back-to-the-customer',
+  'nobody-answers-the-consult',
+  'first-agent-leaves-during-the-consult',
+  'first-agent-leaves-while-it-rings',
+  'customer-leaves-during-the-consult',
+  'second-agent-is-gone-at-the-handover',
+  'lost-answer-hands-over-once',
 ];
 const environment = { ...process.env, NODE_OPTIONS: '--max-old-space-size=768' };
 let runner;
@@ -154,7 +162,7 @@ try {
     try {
       process.kill(-runner.pid, 'SIGTERM');
     } catch {}
-  }, 240000);
+  }, 480000);
   const code = await new Promise((done, reject) => {
     runner.once('error', reject);
     runner.once('exit', done);

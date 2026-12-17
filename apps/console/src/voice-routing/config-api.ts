@@ -4,6 +4,7 @@ import {
   type CatalogItem,
   type QueueDistribution,
   type QueueHours,
+  type QueueTransfers,
   type QueueTranscription,
 } from './api.js';
 
@@ -106,6 +107,7 @@ export interface ConfigApi {
       transcription?: QueueTranscription;
       distribution?: QueueDistribution;
       hours?: QueueHours;
+      transfers?: QueueTransfers;
     },
   ): Promise<CatalogItem>;
   runtime(id: string): Promise<ManagedRuntime>;

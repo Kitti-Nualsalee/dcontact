@@ -19,6 +19,7 @@ import {
   type AgentStatus,
 } from '@d-contact/ui-react';
 import type { SupervisorSnapshot, SupervisorWorkspaceApi } from './supervisor-api.js';
+import { HeldCustomers, heldText, isLongWait } from './supervisor-held.js';
 import { useShellTokens } from './shell/tokens.js';
 import './supervisor-workspace.css';
 
@@ -121,6 +122,12 @@ function SupervisorLive({
   const risks = useMemo(() => {
     if (!snapshot) return [];
     return [
+      // the panel of the waiting customers is further down the page, so a long wait is also said here
+      ...(snapshot.held ?? []).filter(isLongWait).map((customer) => ({
+        key: `held:${customer.id}`,
+        title: 'risk.held' as const,
+        detail: heldText(t, customer),
+      })),
       ...snapshot.queues
         .filter((queue) => !queue.isActive)
         .map((queue) => ({
@@ -136,7 +143,7 @@ function SupervisorLive({
           detail: interaction.id,
         })),
     ];
-  }, [snapshot]);
+  }, [snapshot, t]);
 
   const submitMutation = async () => {
     if (!mutation || !mutation.reason.trim()) return;
@@ -329,6 +336,10 @@ function SupervisorLive({
             ) : null}
           </ul>
         </article>
+
+        {snapshot?.held ? (
+          <HeldCustomers customers={snapshot.held} total={snapshot.heldTotal ?? 0} />
+        ) : null}
       </section>
 
       <ConfirmMutation

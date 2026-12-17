@@ -10,6 +10,8 @@ import type { RecordingAnswer, RecordingState } from './recording-control.js';
 import type {
   CallTransfer,
   CallTransferApi,
+  ConsultCall,
+  ConsultTarget,
   TransferTarget,
   TransferredFrom,
 } from './call-transfer.js';
@@ -64,11 +66,14 @@ export interface AgentWorkspaceSnapshot {
     recording?: RecordingState;
     /** #1267 whether this kind of call can be transferred; absent on calls outside the managed runtime */
     transferable?: boolean;
+    transferKinds?: ('QUEUE' | 'CONSULT')[];
     /** #1267 the Agent's latest transfer of this call */
     transfer?: CallTransfer;
     /** #1267 who transferred the call to this Agent */
     transferredFrom?: TransferredFrom;
   } | null;
+  /** #1267 a colleague calls this Agent before a transfer; only while there is no call in hand */
+  consult?: ConsultCall;
 }
 
 export type AfterWork = { state: 'AVAILABLE' } | { state: 'BREAK'; reasonCode: string };
@@ -458,6 +463,24 @@ export function createAgentWorkspaceApi(options: AgentWorkspaceApiOptions): Agen
         );
         if (!response.ok) throw await apiError(response);
         return ((await response.json()) as { queues: TransferTarget[] }).queues;
+      },
+      async colleagues(interactionId, search) {
+        const response = await send(
+          `/api/v1/workspace/agent/interactions/${encodeURIComponent(interactionId)}/consult-targets${
+            search ? `?search=${encodeURIComponent(search)}` : ''
+          }`,
+          { cache: 'no-store' },
+        );
+        if (!response.ok) throw await apiError(response);
+        return ((await response.json()) as { agents: ConsultTarget[] }).agents;
+      },
+      async act(transferId, action) {
+        const response = await send(
+          `/api/v1/workspace/agent/transfers/${encodeURIComponent(transferId)}/${action}`,
+          { method: 'POST' },
+        );
+        if (!response.ok) throw await apiError(response);
+        return (await response.json()) as { status: string };
       },
       async request(interactionId, body) {
         const response = await send(

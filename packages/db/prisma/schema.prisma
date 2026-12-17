@@ -7429,6 +7429,11 @@ model VoiceManagedQueuePolicy {
   /// AM2.3 what a call meets outside the schedule: HANGUP | OVERFLOW_QUEUE
   closedAction         String  @default("HANGUP") @map("closed_action")
   closedQueueId        String? @map("closed_queue_id") @db.Uuid
+  /// T6 (#1267) where its Agents may transfer calls to: ALL | LISTED | NONE, queues and Agents by team
+  transferQueues       String   @default("ALL") @map("transfer_queues")
+  transferQueueIds     String[] @default([]) @map("transfer_queue_ids") @db.Uuid
+  transferAgents       String   @default("ALL") @map("transfer_agents")
+  transferTeamIds      String[] @default([]) @map("transfer_team_ids") @db.Uuid
   queue                Queue   @relation(fields: [tenantId, queueId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction)
 
   @@id([tenantId, queueId])

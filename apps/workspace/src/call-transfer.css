@@ -21,6 +21,20 @@
   background: var(--dc-surface-raised);
 }
 
+.aw-transfer-tabs,
+.aw-transfer-tab {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--dc-space-3);
+  min-block-size: 0;
+}
+
+/* the panel has its own spacing, and room is short on a laptop */
+.aw-transfer .aw-transfer-tab {
+  padding: 0;
+}
+
 .aw-transfer + .aw-chat-flow {
   flex: none;
 }
@@ -53,8 +67,13 @@
 
 .aw-transfer footer button {
   max-inline-size: 100%;
-  overflow-wrap: anywhere;
-  white-space: normal;
+}
+
+.aw-transfer-send {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .aw-transfer footer {
@@ -70,7 +89,17 @@
 }
 
 .aw-transfer header {
+  flex-wrap: nowrap;
   justify-content: space-between;
+}
+
+.aw-transfer header > * {
+  flex: none;
+}
+
+.aw-transfer header h3 {
+  flex: 0 1 auto;
+  min-inline-size: 0;
 }
 
 .aw-transfer h3,
@@ -130,6 +159,12 @@
   flex: 1 1 0;
   min-inline-size: 0;
   overflow-wrap: anywhere;
+}
+
+.aw-transfer-name small {
+  display: block;
+  color: var(--dc-text-secondary);
+  font-size: var(--dc-text-xs);
 }
 
 .aw-transfer-state {
@@ -207,4 +242,25 @@
   justify-content: space-between;
   background: var(--dc-critical-bg);
   color: var(--dc-critical-fg);
+}
+
+/* the customer waits while two Agents talk */
+.aw-consult {
+  align-items: center;
+}
+
+.aw-consult-held {
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-consult-actions {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-3) var(--dc-space-4);
+}
+
+.aw-transfer-notice .aw-transfer-error:empty {
+  display: none;
 }

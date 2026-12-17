@@ -422,6 +422,7 @@ test('recording start gives up when storage prepare hangs, and discards the row'
         },
       }),
     },
+    voiceTransfer: { findFirst: async () => null },
     recording: {
       findFirst: async () => null,
       create: async ({ data }: { data: { telephonyPath: string } }) => {
