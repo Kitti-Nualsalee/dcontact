@@ -24,6 +24,8 @@ export interface VoiceDeviceList {
   attachedDeviceId: string | null;
   leaseId: string | null;
   simulatorEnabled: boolean;
+  /** how many devices the Agent may have; missing from an older API */
+  deviceLimit?: number;
 }
 
 export type VoiceDeviceAction = 'accept' | 'reject' | 'hangup' | 'mute' | 'unmute';
@@ -113,6 +115,11 @@ export function deviceCallActions(
     hangup: Boolean(device) && active,
     mute: online && active && Boolean(device?.status),
   };
+}
+
+/** no new D-Phone can register until one is revoked */
+export function deviceListFull(list: Pick<VoiceDeviceList, 'devices' | 'deviceLimit'>): boolean {
+  return list.deviceLimit !== undefined && list.devices.length >= list.deviceLimit;
 }
 
 export type DeviceReadiness = 'NONE' | 'READY' | 'NOT_READY';

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import { type Prisma, PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import { WAITING_TOKEN } from './managed-voice-flow.js';
 import { ManagedVoiceRuntime } from './managed-voice-runtime.js';
 import type {
   ManagedVoiceDirectCommand,
@@ -21,7 +22,7 @@ async function tickAndFlush(runtime: ManagedVoiceRuntime, tenantId: string, node
   await runtime.flushCommands(tenantId, nodeId);
 }
 
-async function fixture(enteredAgo = 0, agents = 2) {
+async function fixture(enteredAgo = 0, agents = 2, missingLegMs = 0) {
   const owner = new PrismaClient();
   const application = new PrismaClient({
     datasources: {
@@ -123,7 +124,14 @@ async function fixture(enteredAgo = 0, agents = 2) {
       },
     },
   });
-  const runtime = new ManagedVoiceRuntime(application, port, dispatchApplication);
+  const runtime = new ManagedVoiceRuntime(
+    application,
+    port,
+    dispatchApplication,
+    undefined,
+    undefined,
+    missingLegMs,
+  );
   return {
     owner,
     application,
@@ -338,6 +346,137 @@ test('#1100 the Agent ends an active managed call from Softphone control; others
   // the telephony node dispatches the hangup on its next flush
   await runtime.flushCommands(tenantId, event.telephonyNodeId);
   assert.equal(commands.filter((command) => command.type === 'call.hangup').length, 1);
+});
+
+test('a leg that is gone waits for its hangup event, which says who hung up', async (testContext) => {
+  const talking = async (missingLegMs: number) => {
+    const context = await fixture(0, 1, missingLegMs);
+    testContext.after(context.close);
+    const { runtime, event, commands, port, owner, tenantId } = context;
+    const { interactionId } = (await handleAndFlush(runtime, event))!;
+    const offer = commands.find((command) => command.type === 'offer.create')!;
+    await handleAndFlush(runtime, {
+      ...event,
+      type: 'call.answered',
+      agentId: offer.agentId,
+      offerId: offer.offerId!,
+      blegUuid: offer.blegUuid,
+    });
+    const line = { callerExists: true, blegExists: true };
+    port.readback = async () => ({ ...line });
+    return {
+      runtime,
+      event,
+      line,
+      flush: () => runtime.flushCommands(tenantId, event.telephonyNodeId),
+      ended: async () => {
+        const [row] = await owner.$queryRaw<{ state: string; reason: string | null }[]>`
+          SELECT i.state::text AS state,c.terminal_reason AS reason FROM voice_managed_calls c
+          JOIN interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id
+          WHERE c.tenant_id=${tenantId}::uuid AND c.interaction_id=${interactionId}::uuid`;
+        return [row!.state, row!.reason];
+      },
+    };
+  };
+
+  // however often the legs are read before the event, the event decides
+  const customer = await talking(60_000);
+  Object.assign(customer.line, { callerExists: false });
+  await customer.flush();
+  Object.assign(customer.line, { blegExists: false });
+  for (let reads = 0; reads < 3; reads++) await customer.flush();
+  assert.deepEqual(await customer.ended(), ['ACTIVE', null]);
+  await customer.runtime.handle({
+    ...customer.event,
+    type: 'call.hangup',
+    hangupInitiator: 'caller',
+  });
+  assert.deepEqual(await customer.ended(), ['WRAPUP', 'CALLER_HANGUP']);
+
+  // a lost event: the call still ends, but only once the same legs stayed away for the whole time
+  const lost = await talking(400);
+  Object.assign(lost.line, { callerExists: false, blegExists: false });
+  await lost.flush();
+  await delay(450);
+  Object.assign(lost.line, { callerExists: true, blegExists: true });
+  await lost.flush();
+  Object.assign(lost.line, { callerExists: false, blegExists: false });
+  await lost.flush();
+  assert.deepEqual(await lost.ended(), ['ACTIVE', null]);
+  await delay(450);
+  await lost.flush();
+  assert.deepEqual(await lost.ended(), ['WRAPUP', 'AGENT_HANGUP']);
+});
+
+test('T1b events of a transferred call reach its last segment; the one before stays as it ended', async (testContext) => {
+  const context = await fixture();
+  testContext.after(context.close);
+  const { runtime, event, commands, owner, tenantId, queueId } = context;
+  const answer = (offer: ManagedVoiceDirectCommand): ManagedVoiceEvent => ({
+    ...event,
+    type: 'call.answered',
+    agentId: offer.agentId,
+    offerId: offer.offerId!,
+    blegUuid: offer.blegUuid,
+  });
+  const offers = () => commands.filter((command) => command.type === 'offer.create');
+  const first = (await handleAndFlush(runtime, event))!.interactionId;
+  assert.equal((await handleAndFlush(runtime, answer(offers()[0]!)))?.status, 'ACTIVE');
+  // what a transfer to a queue leaves behind (T2)
+  const firstAgent = offers()[0]!.agentId!;
+  await owner.$executeRaw`UPDATE voice_managed_offers SET outcome='ENDED' WHERE tenant_id=${tenantId}::uuid`;
+  await owner.$executeRaw`UPDATE voice_managed_calls SET terminal_reason='TRANSFERRED' WHERE tenant_id=${tenantId}::uuid`;
+  await owner.interaction.update({
+    where: { id: first },
+    data: { state: 'WRAPUP', endedAt: new Date() },
+  });
+  await owner.agentStateLog.create({ data: { tenantId, userId: firstAgent, state: 'ACW' } });
+  const { id: second } = await owner.interaction.create({
+    data: {
+      tenantId,
+      queueId,
+      channel: 'VOICE',
+      direction: 'INBOUND',
+      transferredFromInteractionId: first,
+    },
+  });
+  await owner.$executeRaw`INSERT INTO voice_managed_calls(tenant_id,interaction_id,telephony_node_id,call_uuid,
+      first_queue_entered_at,preanswer_deadline,segment,flow_phase)
+    SELECT ${tenantId}::uuid,${second}::uuid,${event.telephonyNodeId},${event.callUuid},stamp,
+      stamp+interval '60 seconds',2,'TRANSFERRED' FROM (SELECT clock_timestamp() AS stamp) entered`;
+
+  await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+  assert.equal(offers().length, 2);
+  assert.notEqual(offers()[1]!.agentId, firstAgent);
+  const answered = await handleAndFlush(runtime, answer(offers()[1]!));
+  assert.deepEqual([answered?.interactionId, answered?.status], [second, 'ACTIVE']);
+  // the hang-up button of the work that was handed on no longer reaches the customer
+  for (const agentId of [firstAgent, offers()[1]!.agentId!])
+    assert.equal(
+      await runtime.requestAgentHangup({ tenantId, interactionId: first, agentId }),
+      'NOT_ACTIVE',
+    );
+  const ended = await handleAndFlush(runtime, {
+    ...event,
+    type: 'call.hangup',
+    hangupInitiator: 'caller',
+  });
+  assert.deepEqual([ended?.interactionId, ended?.status], [second, 'WRAPUP']);
+  // an event that arrives once every segment has ended changes nothing
+  await handleAndFlush(runtime, { ...event, type: 'call.hangup', hangupInitiator: 'agent' });
+  const reasons = await owner.voiceManagedCall.findMany({
+    where: { tenantId },
+    orderBy: { segment: 'asc' },
+    select: { terminalReason: true },
+  });
+  assert.deepEqual(
+    reasons.map((row) => row.terminalReason),
+    ['TRANSFERRED', 'CALLER_HANGUP'],
+  );
+  assert.equal(
+    await owner.interactionEvent.count({ where: { tenantId, type: 'interaction.ended' } }),
+    1,
+  );
 });
 
 test('restart preserves capped deadline; terminal and all teardown intents survive response loss', async (testContext) => {
@@ -616,6 +755,84 @@ test('old writer waiting on an interaction cannot win managed answer CAS', async
       },
     ],
   );
+});
+
+test('after a restart an answer nobody was told of is taken, also when the time of the offer has passed', async (testContext) => {
+  for (const seconds of [0, 30, 90]) {
+    const context = await fixture();
+    testContext.after(context.close);
+    const { runtime, event, commands, port, owner, tenantId } = context;
+    const { interactionId } = (await handleAndFlush(runtime, event))!;
+    const offer = commands.find((command) => command.type === 'offer.create')!;
+    const recover = () => runtime.recoverRinging(tenantId, event.telephonyNodeId);
+    const work = () => owner.interaction.findUniqueOrThrow({ where: { id: interactionId } });
+    await withoutTriggers(owner, async (transaction) => {
+      await transaction.$executeRaw`UPDATE voice_managed_offers SET assigned_at=assigned_at-${seconds}::int*interval '1 second',
+        expires_at=expires_at-${seconds}::int*interval '1 second' WHERE tenant_id=${tenantId}::uuid`;
+      await transaction.$executeRaw`UPDATE voice_managed_calls SET first_queue_entered_at=first_queue_entered_at-${seconds}::int*interval '1 second',
+        preanswer_deadline=preanswer_deadline-${seconds}::int*interval '1 second' WHERE tenant_id=${tenantId}::uuid`;
+    });
+    // still ringing, or not to be read: nothing is decided
+    assert.deepEqual(await recover(), []);
+    port.readback = () => Promise.reject(new Error('lost'));
+    assert.deepEqual(
+      (await recover()).map(({ callUuid }) => callUuid),
+      [event.callUuid],
+    );
+    assert.equal((await work()).state, 'ASSIGNED');
+    port.readback = async () => ({ callerExists: true, blegExists: true, blegAnswered: true });
+    // another node does not answer for this one
+    assert.deepEqual(await runtime.recoverRinging(tenantId, 'fs-other'), []);
+    assert.equal((await work()).state, 'ASSIGNED');
+    // twice at once, and within the time of the offer together with the event itself
+    await Promise.all([
+      recover(),
+      recover(),
+      runtime.handle({
+        ...event,
+        type: 'call.answered',
+        agentId: offer.agentId,
+        offerId: offer.offerId!,
+        blegUuid: offer.blegUuid,
+        ...(seconds ? { recovered: true as const } : {}),
+      }),
+    ]);
+    await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+    assert.equal((await work()).state, 'ACTIVE');
+    assert.equal((await work()).agentId, offer.agentId);
+    assert.deepEqual(
+      commands.map(({ type, blegUuid }) => [type, blegUuid]),
+      [
+        ['offer.create', offer.blegUuid],
+        ['call.bridge', offer.blegUuid],
+      ],
+    );
+    assert.equal(
+      await owner.interactionEvent.count({ where: { tenantId, type: 'interaction.answered' } }),
+      1,
+    );
+  }
+});
+
+test('after a restart a customer who left while the phone rang ends the call and frees the Agent', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  const { runtime, event, commands, port, owner, tenantId } = context;
+  const { interactionId } = (await handleAndFlush(runtime, event))!;
+  // the Agent may have answered meanwhile: there is nobody to talk to
+  port.readback = async () => ({ callerExists: false, blegExists: true, blegAnswered: true });
+  assert.deepEqual(await runtime.recoverRinging(tenantId, event.telephonyNodeId), []);
+  await runtime.flushCommands(tenantId, event.telephonyNodeId);
+  const call = await owner.voiceManagedCall.findFirstOrThrow({
+    where: { tenantId, interactionId },
+  });
+  assert.equal(call.terminalReason, 'CALLER_CANCELLED');
+  assert.ok(!commands.some((command) => command.type === 'call.bridge'));
+  const state = await owner.agentStateLog.findFirstOrThrow({
+    where: { tenantId },
+    orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+  });
+  assert.equal(state.state, 'AVAILABLE');
 });
 
 test('unknown originate outcome remains durable action required without repeated reconciliation events', async (testContext) => {
@@ -1195,4 +1412,1165 @@ test('AM2.6 an Agent with every required level still comes before one who is onl
   });
   // the wait did not matter for this Agent
   assert.equal('skillsRelaxedBy' in (assigned.payload as object), false);
+});
+
+/** a state the application could reach only by waiting, or through another service */
+async function withoutTriggers(
+  owner: PrismaClient,
+  work: (transaction: Prisma.TransactionClient) => Promise<unknown>,
+) {
+  await owner.$transaction(async (transaction) => {
+    await transaction.$executeRaw`SET LOCAL session_replication_role = replica`;
+    await work(transaction);
+  });
+}
+
+/** #1267: an Agent holds a call, and a second queue of another team has one Agent at work. */
+async function transferFixture(customer?: 'HELD' | 'WITH_AGENT' | 'GONE') {
+  const context = await fixture(0, 1);
+  const { owner, tenantId, runtime, event, commands } = context;
+  /** a queue of its own team with one Agent */
+  const addQueue = async (name: string, extension: string) => {
+    const [teamId, queueId, skillId, agentId] = [0, 0, 0, 0].map(() => randomUUID()) as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    await owner.team.create({ data: { id: teamId, tenantId, name } });
+    await owner.queue.create({
+      data: {
+        id: queueId,
+        tenantId,
+        teamId,
+        name,
+        channels: ['VOICE'],
+        voiceConfigVersion: 1,
+        voiceWrapupPolicy: 'VOICE_NOTE_V1',
+      },
+    });
+    await owner.skill.create({
+      data: { id: skillId, tenantId, teamId, code: name, name, voiceConfigVersion: 1 },
+    });
+    await owner.queueSkill.create({ data: { tenantId, queueId, skillId, minLevel: 1 } });
+    await owner.$executeRaw`INSERT INTO voice_managed_queue_policies(tenant_id,queue_id) VALUES(${tenantId}::uuid,${queueId}::uuid)`;
+    await owner.user.create({
+      data: {
+        id: agentId,
+        tenantId,
+        teamId,
+        role: 'AGENT',
+        displayName: name,
+        email: `${agentId}@test.invalid`,
+        passwordHash: 'unused',
+        extension,
+      },
+    });
+    await owner.agentSkill.create({ data: { tenantId, userId: agentId, skillId, level: 1 } });
+    await owner.agentStateLog.create({ data: { tenantId, userId: agentId, state: 'AVAILABLE' } });
+    return { queueId, agentId };
+  };
+  const { queueId: targetQueueId, agentId: targetAgentId } = await addQueue('BILLING', '2000');
+  /** what FreeSWITCH answers to transfer.hold; undefined = it cannot be read */
+  const line = { customer };
+  context.port.execute = async (command) => {
+    commands.push(command);
+    if (command.type !== 'transfer.hold') return { confirmed: true };
+    return line.customer ? { confirmed: true, customer: line.customer } : { confirmed: false };
+  };
+  const answer = (offer: ManagedVoiceDirectCommand): ManagedVoiceEvent => ({
+    ...event,
+    type: 'call.answered',
+    agentId: offer.agentId,
+    offerId: offer.offerId!,
+    blegUuid: offer.blegUuid,
+  });
+  const interactionId = (await handleAndFlush(runtime, { ...event, caller: '0810000001' }))!
+    .interactionId;
+  const firstOffer = commands.find((command) => command.type === 'offer.create')!;
+  assert.equal((await handleAndFlush(runtime, answer(firstOffer)))?.status, 'ACTIVE');
+  const agentId = firstOffer.agentId!;
+  const transferId = randomUUID();
+  const ask = (values: Partial<Parameters<typeof runtime.requestQueueTransfer>[0]> = {}) =>
+    runtime.requestQueueTransfer({
+      tenantId,
+      transferId,
+      interactionId,
+      agentId,
+      targetQueueId,
+      ...values,
+    });
+  return {
+    ...context,
+    addQueue,
+    /** as if the waiting call had waited for longer than its queue allows */
+    waitOver: () =>
+      withoutTriggers(
+        owner,
+        (transaction) => transaction.$executeRaw`UPDATE voice_managed_calls
+          SET first_queue_entered_at=first_queue_entered_at-interval '61 seconds',preanswer_deadline=preanswer_deadline-interval '61 seconds'
+          WHERE tenant_id=${tenantId}::uuid AND terminal_reason IS NULL`,
+      ),
+    targetQueueId,
+    targetAgentId,
+    line,
+    answer,
+    interactionId,
+    firstOffer,
+    agentId,
+    transferId,
+    ask,
+    flush: () => runtime.flushCommands(tenantId, event.telephonyNodeId),
+    transfer: () =>
+      owner.voiceTransfer.findUniqueOrThrow({
+        where: { tenantId_id: { tenantId, id: transferId } },
+      }),
+    work: (id: string) => owner.interaction.findUniqueOrThrow({ where: { id } }),
+    segments: () =>
+      owner.voiceManagedCall.findMany({ where: { tenantId }, orderBy: { segment: 'asc' } }),
+    agentState: async (userId: string) =>
+      (
+        await owner.agentStateLog.findFirstOrThrow({
+          where: { tenantId, userId },
+          orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+        })
+      ).state,
+    sent: (type: ManagedVoiceDirectCommand['type']) =>
+      commands.filter((command) => command.type === type),
+  };
+}
+
+test('T2 a held customer is handed to the target queue, once, and the next Agent takes new work', async (testContext) => {
+  const context = await transferFixture('HELD');
+  testContext.after(context.close);
+  const { runtime, event, owner, tenantId, interactionId, agentId, targetAgentId } = context;
+  const contact = await owner.contact.create({ data: { tenantId, displayName: 'Customer' } });
+  await owner.interaction.update({
+    where: { id: interactionId },
+    data: { contactId: contact.id },
+  });
+  assert.deepEqual(await context.ask({ note: ' wants a refund ' }), { status: 'REQUESTED' });
+  assert.deepEqual(await context.ask(), { status: 'REQUESTED' }, 'the same request again');
+  assert.deepEqual(await context.ask({ transferId: randomUUID() }), { refused: 'TRANSFER_OPEN' });
+  assert.equal(
+    (await context.work(interactionId)).state,
+    'ACTIVE',
+    'nothing moves before the hold',
+  );
+  await context.flush();
+
+  const transfer = await context.transfer();
+  assert.deepEqual(
+    [transfer.status, transfer.note, !!transfer.customerHeldAt],
+    ['COMPLETED', 'wants a refund', true],
+  );
+  const events = await owner.interactionEvent.findMany({ where: { tenantId } });
+  assert.doesNotMatch(
+    JSON.stringify([context.commands, events.map((row) => row.payload)]),
+    /refund/,
+    'the note stays in its own table',
+  );
+  const next = transfer.newInteractionId!;
+  assert.equal((await context.work(interactionId)).state, 'WRAPUP');
+  assert.equal(await context.agentState(agentId), 'ACW');
+  const work = await context.work(next);
+  assert.deepEqual(
+    [work.state, work.agentId, work.queueId, work.contactId, work.externalId],
+    ['ASSIGNED', targetAgentId, context.targetQueueId, contact.id, null],
+  );
+  assert.deepEqual(
+    [work.transferredFromInteractionId, work.voiceWrapupPolicy],
+    [interactionId, 'VOICE_NOTE_V1'],
+  );
+  assert.deepEqual(work.metadata, {
+    vendor: 'freeswitch',
+    telephonyNodeId: event.telephonyNodeId,
+    caller: '0810000001',
+    destination: '2000',
+  });
+  assert.deepEqual(
+    (await context.segments()).map((row) => [row.segment, row.flowPhase, row.terminalReason]),
+    [
+      [1, null, 'TRANSFERRED'],
+      [2, 'TRANSFERRED', null],
+    ],
+  );
+  // only the first Agent's leg ends; the customer's call is never hung up
+  assert.deepEqual(
+    context.sent('leg.hangup').map((command) => command.blegUuid),
+    [context.firstOffer.blegUuid],
+  );
+  assert.equal(context.sent('call.hangup').length, 0);
+  assert.equal(context.sent('transfer.hold').length, 1);
+
+  // the hang-up of that leg arrives now: it belongs to work that is over
+  await handleAndFlush(runtime, {
+    ...context.answer(context.firstOffer),
+    type: 'call.hangup',
+    hangupInitiator: 'agent',
+  });
+  assert.equal((await context.work(next)).state, 'ASSIGNED');
+  const second = context.sent('offer.create')[1]!;
+  assert.deepEqual(await handleAndFlush(runtime, context.answer(second)), {
+    interactionId: next,
+    status: 'ACTIVE',
+    agentId: targetAgentId,
+    flow: true,
+  });
+  await handleAndFlush(runtime, { ...event, type: 'call.hangup', hangupInitiator: 'caller' });
+  assert.equal((await context.work(next)).state, 'WRAPUP');
+  assert.deepEqual(await context.ask(), { status: 'COMPLETED' }, 'a late repeat moves nothing');
+  assert.deepEqual(
+    (await context.segments()).map((row) => row.terminalReason),
+    ['TRANSFERRED', 'CALLER_HANGUP'],
+  );
+});
+
+test('T2 a customer who could not be held stays with the Agent, who may ask again', async (testContext) => {
+  const context = await transferFixture();
+  testContext.after(context.close);
+  const { interactionId, tenantId, owner } = context;
+  await context.ask();
+  await context.flush();
+  await context.flush();
+  assert.equal((await context.transfer()).status, 'REQUESTED', 'unread is not an answer');
+  assert.equal(context.sent('transfer.hold').length, 2);
+  context.line.customer = 'WITH_AGENT';
+  await context.flush();
+  const { status, reason, newInteractionId } = await context.transfer();
+  assert.deepEqual([status, reason, newInteractionId], ['FAILED', 'HOLD_FAILED', null]);
+  assert.equal((await context.work(interactionId)).state, 'ACTIVE');
+  context.line.customer = 'HELD';
+  const again = randomUUID();
+  assert.deepEqual(await context.ask({ transferId: again }), { status: 'REQUESTED' });
+  await context.flush();
+  assert.equal(
+    (
+      await owner.voiceTransfer.findUniqueOrThrow({
+        where: { tenantId_id: { tenantId, id: again } },
+      })
+    ).status,
+    'COMPLETED',
+  );
+});
+
+test('T3 a customer nobody can place is put back with the Agent after the limit', async (testContext) => {
+  for (const answer of ['unread', 'lost', 'not stored'] as const) {
+    const context = await transferFixture(answer === 'not stored' ? 'HELD' : undefined);
+    testContext.after(context.close);
+    const { interactionId, tenantId, owner, port } = context;
+    const { execute } = port;
+    let bridged = false;
+    port.execute = async (command) => {
+      const result = await execute(command);
+      if (command.type === 'call.bridge') return { confirmed: bridged };
+      if (command.type === 'transfer.hold' && answer === 'lost') throw new Error('response lost');
+      return result;
+    };
+    await context.ask();
+    if (answer === 'not stored') {
+      // the call cannot be handed to a queue without a policy
+      await withoutTriggers(
+        owner,
+        (transaction) =>
+          transaction.$executeRaw`DELETE FROM voice_managed_queue_policies WHERE tenant_id=${tenantId}::uuid AND queue_id=${context.targetQueueId}::uuid`,
+      );
+      await assert.rejects(context.flush(), /TARGET_WITHOUT_POLICY/);
+    } else await context.flush();
+    assert.equal((await context.transfer()).status, 'REQUESTED', 'within the limit it waits');
+    assert.equal(context.sent('call.bridge').length, 1);
+    await withoutTriggers(
+      owner,
+      (transaction) => transaction.$executeRaw`UPDATE voice_managed_commands
+        SET created_at=created_at-interval '21 seconds' WHERE tenant_id=${tenantId}::uuid AND command_type='transfer.hold'`,
+    );
+    const asked = context.sent('transfer.hold').length;
+    await context.flush();
+    assert.equal(context.sent('transfer.hold').length, asked, 'too late to hold the customer');
+    const { status, reason } = await context.transfer();
+    assert.deepEqual([status, reason], ['FAILED', 'HOLD_FAILED']);
+    const holds = () =>
+      owner.voiceManagedCommand.findMany({ where: { tenantId, commandType: 'transfer.hold' } });
+    assert.equal((await holds())[0]!.status, 'OBSOLETE');
+    assert.equal((await context.work(interactionId)).state, 'ACTIVE');
+    assert.equal((await context.segments()).length, 1);
+    assert.equal(context.sent('call.bridge').length, 2, 'sent again at once');
+    const again = { transferId: randomUUID() };
+    assert.deepEqual(await context.ask(again), { refused: 'NOT_ACTIVE' }, 'not bridged yet');
+    bridged = true;
+    await context.flush();
+    if (answer !== 'not stored')
+      assert.deepEqual(await context.ask(again), { status: 'REQUESTED' });
+  }
+});
+
+test('T2 while the hold is under way, the Agent leaving does not end the call by itself', async (testContext) => {
+  const cases = [
+    { customer: 'HELD', status: 'COMPLETED', leg: 2 },
+    { customer: 'GONE', status: 'CUSTOMER_LEFT', leg: 1 },
+  ] as const;
+  for (const item of cases) {
+    const context = await transferFixture();
+    testContext.after(context.close);
+    const { runtime, interactionId, agentId, tenantId } = context;
+    await context.ask();
+    // the Agent's leg is gone, the customer's is not: three ways to learn it
+    context.port.readback = async () => ({ callerExists: true, blegExists: false });
+    await handleAndFlush(runtime, {
+      ...context.answer(context.firstOffer),
+      type: 'call.hangup',
+      hangupInitiator: 'agent',
+    });
+    assert.equal(
+      await runtime.requestAgentHangup({ tenantId, interactionId, agentId }),
+      'NOT_ACTIVE',
+    );
+    assert.equal((await context.work(interactionId)).state, 'ACTIVE');
+    assert.equal((await context.transfer()).status, 'REQUESTED');
+    context.line.customer = item.customer;
+    await context.flush();
+    assert.equal((await context.transfer()).status, item.status);
+    assert.equal((await context.work(interactionId)).state, 'WRAPUP');
+    assert.equal((await context.segments()).length, item.leg);
+    assert.equal(context.sent('call.hangup').length, item.customer === 'GONE' ? 1 : 0);
+  }
+});
+
+test('T2 the end of the customer leg ends the call and the request, whoever hung up', async (testContext) => {
+  for (const [hangupInitiator, status, reason] of [
+    ['caller', 'CUSTOMER_LEFT', 'CALLER_HANGUP'],
+    ['agent', 'AGENT_LEFT', 'AGENT_HANGUP'],
+  ] as const) {
+    const context = await transferFixture();
+    testContext.after(context.close);
+    const { runtime, event, interactionId } = context;
+    await context.ask();
+    let late: (() => Promise<unknown>) | undefined = () =>
+      runtime.handle({ ...event, type: 'call.hangup', hangupInitiator });
+    const execute = context.port.execute;
+    // FreeSWITCH held the customer, who hangs up before the Router stores that
+    context.port.execute = async (command) => {
+      const result = await execute(command);
+      if (command.type !== 'transfer.hold') return result;
+      await late?.();
+      late = undefined;
+      return { confirmed: true, customer: 'HELD' };
+    };
+    await context.flush();
+    await context.flush();
+    assert.equal((await context.transfer()).status, status);
+    assert.equal((await context.work(interactionId)).state, 'WRAPUP');
+    assert.deepEqual(
+      (await context.segments()).map((row) => row.terminalReason),
+      [reason],
+    );
+    assert.equal(context.sent('offer.create').length, 1);
+    assert.equal(context.sent('call.hangup').length, 1);
+    assert.equal(context.sent('transfer.hold').length, 1);
+  }
+});
+
+test('T2 a target that cannot take the call, or a request by someone else, leaves the call alone', async (testContext) => {
+  const context = await transferFixture('HELD');
+  testContext.after(context.close);
+  const { owner, tenantId, queueId, targetQueueId, targetAgentId, interactionId } = context;
+  assert.deepEqual(await context.ask({ agentId: targetAgentId }), { refused: 'NOT_ACTIVE' });
+  assert.deepEqual(await context.ask({ tenantId: randomUUID() }), { refused: 'NOT_ACTIVE' });
+  assert.deepEqual(await context.ask({ targetQueueId: queueId }), { refused: 'TARGET_UNKNOWN' });
+  assert.deepEqual(await context.ask({ targetQueueId: randomUUID() }), {
+    refused: 'TARGET_UNKNOWN',
+  });
+  const notReady = { status: 'FAILED', reason: 'TARGET_NOT_READY' };
+  await owner.agentStateLog.create({
+    data: { tenantId, userId: targetAgentId, state: 'OFFLINE' },
+  });
+  assert.deepEqual(await context.ask(), notReady, 'nobody at work');
+  assert.deepEqual(await context.ask({ targetQueueId: queueId }), { refused: 'ID_IN_USE' });
+  await owner.agentStateLog.create({ data: { tenantId, userId: targetAgentId, state: 'BREAK' } });
+  await owner.queue.update({ where: { id: targetQueueId }, data: { isActive: false } });
+  assert.deepEqual(await context.ask({ transferId: randomUUID() }), notReady, 'queue switched off');
+  await context.flush();
+  assert.equal(context.sent('transfer.hold').length, 0);
+  assert.equal((await context.work(interactionId)).state, 'ACTIVE');
+  await owner.queue.update({ where: { id: targetQueueId }, data: { isActive: true } });
+  assert.deepEqual(await context.ask({ transferId: randomUUID() }), { status: 'REQUESTED' });
+});
+
+test('T2 nobody takes the transferred call: back to its first queue once, then the end of the wait', async (testContext) => {
+  const context = await transferFixture('HELD');
+  testContext.after(context.close);
+  const { owner, runtime, tenantId, event, queueId, targetQueueId, targetAgentId } = context;
+  await owner.agentStateLog.create({ data: { tenantId, userId: targetAgentId, state: 'BREAK' } });
+  await context.ask();
+  await context.flush();
+  const next = (await context.transfer()).newInteractionId!;
+  assert.deepEqual(
+    [(await context.work(next)).state, (await context.work(next)).queueId],
+    ['QUEUED', targetQueueId],
+  );
+  await context.waitOver();
+  await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+  assert.deepEqual(
+    [(await context.work(next)).state, (await context.work(next)).queueId],
+    ['QUEUED', queueId],
+  );
+  await context.waitOver();
+  await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+  assert.equal((await context.work(next)).state, 'ABANDONED');
+  assert.deepEqual(
+    (await context.segments()).map((row) => row.terminalReason),
+    ['TRANSFERRED', 'PREANSWER_DEADLINE_EXCEEDED'],
+  );
+  assert.equal(context.sent('call.hangup').length, 1);
+});
+
+test('T2 a transferred call uses the backup queue of its target, and does not go back to a closed queue', async (testContext) => {
+  for (const withBackup of [true, false]) {
+    const context = await transferFixture('HELD');
+    testContext.after(context.close);
+    const { owner, runtime, tenantId, event, queueId, targetQueueId, targetAgentId } = context;
+    const backup = await context.addQueue('BACKUP', '3000');
+    await owner.agentStateLog.createMany({
+      data: [targetAgentId, backup.agentId].map((userId) => ({ tenantId, userId, state: 'BREAK' })),
+    });
+    if (withBackup)
+      await owner.$executeRaw`UPDATE voice_managed_queue_policies SET terminal_action='OVERFLOW_QUEUE',overflow_queue_id=${backup.queueId}::uuid
+        WHERE tenant_id=${tenantId}::uuid AND queue_id=${targetQueueId}::uuid`;
+    await context.ask();
+    await context.flush();
+    await withoutTriggers(owner, (transaction) =>
+      transaction.queue.update({ where: { id: queueId }, data: { isActive: false } }),
+    );
+    await context.waitOver();
+    await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+    const work = await context.work((await context.transfer()).newInteractionId!);
+    assert.deepEqual(
+      [work.state, work.queueId],
+      withBackup ? ['QUEUED', backup.queueId] : ['ABANDONED', targetQueueId],
+    );
+  }
+});
+
+test('T2 a call that came through a flow is transferred, and transferred again', async (testContext) => {
+  const context = await transferFixture('HELD');
+  testContext.after(context.close);
+  const { owner, runtime, tenantId, queueId, targetAgentId } = context;
+  await withoutTriggers(
+    owner,
+    (transaction) =>
+      transaction.$executeRaw`UPDATE voice_managed_calls SET flow_phase='QUEUED' WHERE tenant_id=${tenantId}::uuid`,
+  );
+  await context.ask();
+  await context.flush();
+  const second = (await context.transfer()).newInteractionId!;
+  await handleAndFlush(runtime, context.answer(context.sent('offer.create')[1]!));
+  const back = randomUUID();
+  // only the Agent who holds the call now can pass it on
+  assert.deepEqual(await context.ask({ transferId: back, targetQueueId: queueId }), {
+    refused: 'NOT_ACTIVE',
+  });
+  const again = { transferId: back, interactionId: second, agentId: targetAgentId };
+  assert.deepEqual(await context.ask({ ...again, targetQueueId: queueId }), {
+    status: 'REQUESTED',
+  });
+  await context.flush();
+  assert.deepEqual(
+    (await context.segments()).map((row) => [row.segment, row.flowPhase, row.terminalReason]),
+    [
+      [1, 'QUEUED', 'TRANSFERRED'],
+      [2, 'TRANSFERRED', 'TRANSFERRED'],
+      [3, 'TRANSFERRED', null],
+    ],
+  );
+  assert.equal(context.sent('leg.hangup').length, 2);
+});
+
+test('T2 a call that is not bridged yet, or that the Agent dialed, is not transferred', async (testContext) => {
+  const context = await transferFixture('HELD');
+  testContext.after(context.close);
+  const { owner, tenantId } = context;
+  const bridge = (status: string) =>
+    owner.voiceManagedCommand.updateMany({
+      where: { tenantId, commandType: 'call.bridge' },
+      data: { status },
+    });
+  await bridge('PENDING');
+  assert.deepEqual(await context.ask(), { refused: 'NOT_ACTIVE' });
+  await bridge('CONFIRMED');
+  await withoutTriggers(
+    owner,
+    (transaction) =>
+      transaction.$executeRaw`UPDATE voice_managed_calls SET kind='CALLBACK',destination='1001' WHERE tenant_id=${tenantId}::uuid`,
+  );
+  assert.deepEqual(await context.ask(), { refused: 'NOT_SUPPORTED' });
+  assert.equal(await owner.voiceTransfer.count({ where: { tenantId } }), 0);
+});
+
+test('T2 a customer whose leg is gone without an event ends the request', async (testContext) => {
+  const context = await transferFixture();
+  testContext.after(context.close);
+  await context.ask();
+  context.port.readback = async () => ({ callerExists: false, blegExists: false });
+  // what FreeSWITCH says to a hold of that customer; it must not be asked while the event may still come
+  context.line.customer = 'GONE';
+  await context.flush();
+  assert.equal((await context.work(context.interactionId)).state, 'ACTIVE');
+  await context.flush();
+  assert.equal((await context.transfer()).status, 'CUSTOMER_LEFT');
+  assert.equal((await context.work(context.interactionId)).state, 'WRAPUP');
+  assert.equal(context.sent('transfer.hold').length, 0);
+});
+
+test('T2 a customer who hangs up before the hold is sent is recorded as the one who hung up', async (testContext) => {
+  const context = await transferFixture('GONE');
+  testContext.after(context.close);
+  await context.ask();
+  context.port.readback = async () => ({ callerExists: false, blegExists: true });
+  await context.flush();
+  assert.equal((await context.work(context.interactionId)).state, 'ACTIVE');
+  await context.runtime.handle({
+    ...context.event,
+    type: 'call.hangup',
+    hangupInitiator: 'caller',
+  });
+  assert.equal((await context.transfer()).status, 'CUSTOMER_LEFT');
+  assert.deepEqual(
+    (await context.segments()).map((row) => row.terminalReason),
+    ['CALLER_HANGUP'],
+  );
+  assert.equal(context.sent('transfer.hold').length, 0);
+});
+
+test('T2 the waiting sound of a transferred call starts again when it ends and after a restart', async (testContext) => {
+  const context = await transferFixture('HELD');
+  testContext.after(context.close);
+  const { owner, tenantId, targetAgentId, event } = context;
+  await owner.agentStateLog.create({ data: { tenantId, userId: targetAgentId, state: 'BREAK' } });
+  await context.ask();
+  await context.flush();
+  let waits = 0;
+  const runtime = new ManagedVoiceRuntime(
+    context.application,
+    context.port,
+    context.dispatchApplication,
+    {
+      answer: async () => 'DONE',
+      play: async () => 'PLAYING',
+      wait: async () => {
+        waits += 1;
+        return 'PLAYING';
+      },
+      stop: async () => undefined,
+      exists: async () => true,
+      prepare: () => undefined,
+    },
+  );
+  const line = { tenantId, telephonyNodeId: event.telephonyNodeId, callUuid: event.callUuid };
+  await runtime.handleFlowEvent({
+    ...line,
+    type: 'playback.ended',
+    token: WAITING_TOKEN,
+    completed: true,
+  });
+  assert.equal(waits, 1);
+  assert.deepEqual(await runtime.recoverFlowCalls([line]), []);
+  assert.equal(waits, 2);
+});
+
+test('T2 the target queue and both Agents cannot be reconfigured while a transfer is open or its leg remains', async (testContext) => {
+  const context = await transferFixture('HELD');
+  testContext.after(context.close);
+  const { application, tenantId, targetQueueId, agentId, owner } = context;
+  const pending = (queues: string[], agents: string[]) =>
+    withTenantDatabaseTransaction(application, tenantId, async (transaction) => {
+      const [row] = await transaction.$queryRaw<{ pending: boolean }[]>`
+        SELECT dc_voice_managed_cleanup_pending(${tenantId}::uuid,${queues}::uuid[],${agents}::uuid[]) AS pending`;
+      return row!.pending;
+    });
+  assert.equal(await pending([targetQueueId], [agentId]), false);
+  await context.ask();
+  assert.equal(await pending([targetQueueId], []), true);
+  assert.equal(await pending([], [agentId]), true);
+  const execute = context.port.execute;
+  context.port.execute = async (command) =>
+    command.type === 'leg.hangup' ? { confirmed: false } : execute(command);
+  await context.flush();
+  assert.equal((await context.transfer()).status, 'COMPLETED');
+  assert.equal(await pending([targetQueueId], []), false);
+  assert.equal(await pending([], [agentId]), true, 'the leg is still there');
+  // and the Agent is not rung while it is, even after the wrap-up
+  await withoutTriggers(owner, (transaction) =>
+    transaction.interaction.update({
+      where: { id: context.interactionId },
+      data: { state: 'COMPLETED' },
+    }),
+  );
+  await owner.agentStateLog.create({ data: { tenantId, userId: agentId, state: 'AVAILABLE' } });
+  const other = { ...context.event, callUuid: randomUUID() };
+  assert.equal((await context.runtime.handle(other))?.status, 'QUEUED');
+  context.port.execute = execute;
+  await context.flush();
+  assert.equal(await pending([], [agentId]), false);
+  await tickAndFlush(context.runtime, tenantId, other.telephonyNodeId);
+  assert.equal((await context.runtime.handle(other))?.status, 'ASSIGNED');
+});
+
+/** #1267 T5: the Agent asks a colleague before the transfer. `bridges` answers each transfer.bridge in turn. */
+async function consultFixture() {
+  const context = await transferFixture('HELD');
+  const { owner, runtime, tenantId, port, interactionId, agentId, targetAgentId, transferId } =
+    context;
+  const bridge: { customer: 'HELD' | 'WITH_AGENT' | 'GONE' | undefined; back?: 'HELD' } = {
+    customer: 'WITH_AGENT',
+  };
+  const unconfirmed = new Set<ManagedVoiceDirectCommand['type']>();
+  const { execute } = port;
+  port.execute = async (command) => {
+    const result = await execute(command);
+    if (unconfirmed.has(command.type)) return { confirmed: false };
+    if (command.type !== 'transfer.bridge') return result;
+    const customer = (command.back && bridge.back) || bridge.customer;
+    return customer ? { confirmed: true, customer } : { confirmed: false };
+  };
+  const consult = (values: Partial<Parameters<typeof runtime.requestConsult>[0]> = {}) =>
+    runtime.requestConsult({
+      tenantId,
+      transferId,
+      interactionId,
+      agentId,
+      targetAgentId,
+      ...values,
+    });
+  const act = (action: 'COMPLETE' | 'RETURN' | 'LEAVE') =>
+    runtime.consultAction({
+      tenantId,
+      transferId,
+      agentId: action === 'LEAVE' ? targetAgentId : agentId,
+      action,
+    });
+  const leg = (type: ManagedVoiceEvent['type']) =>
+    handleAndFlush(runtime, { ...context.answer(context.sent('consult.create')[0]!), type });
+  const firstLeg = (type: ManagedVoiceEvent['type']) =>
+    handleAndFlush(runtime, {
+      ...context.answer(context.firstOffer),
+      type,
+      hangupInitiator: 'agent',
+    });
+  return {
+    ...context,
+    bridge,
+    unconfirmed,
+    consult,
+    act,
+    leg,
+    firstLeg,
+    result: async () => {
+      const { status, reason } = await context.transfer();
+      return [status, reason];
+    },
+    ringing: async () => {
+      assert.deepEqual(await consult(), { status: 'REQUESTED' });
+      await context.flush();
+      assert.equal((await context.transfer()).status, 'RINGING');
+    },
+    talking: async () => {
+      assert.deepEqual(await consult({ note: 'asks about a refund' }), { status: 'REQUESTED' });
+      await context.flush();
+      await leg('call.answered');
+      assert.equal((await context.transfer()).status, 'TALKING');
+    },
+    /** later calls of the customer number arrive in another queue */
+    destinationTo: (queueId: string) =>
+      withoutTriggers(owner, (transaction) =>
+        transaction.voiceDestination.updateMany({ where: { tenantId }, data: { queueId } }),
+      ),
+    /** as if this much time had passed for the request */
+    later: (seconds: number) =>
+      withoutTriggers(
+        owner,
+        (transaction) => transaction.$executeRaw`UPDATE voice_transfers
+          SET customer_held_at=customer_held_at-${seconds}::int*interval '1 second',consult_expires_at=consult_expires_at-${seconds}::int*interval '1 second'
+          WHERE tenant_id=${tenantId}::uuid`,
+      ),
+  };
+}
+
+test('T7 an Agent who was asked cannot be reconfigured until their leg is gone', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { application, tenantId, targetAgentId } = context;
+  const pending = (agentId: string) =>
+    withTenantDatabaseTransaction(application, tenantId, async (transaction) => {
+      const [row] = await transaction.$queryRaw<{ pending: boolean }[]>`
+        SELECT dc_voice_managed_cleanup_pending(${tenantId}::uuid,${[]}::uuid[],${[agentId]}::uuid[]) AS pending`;
+      return row!.pending;
+    });
+  await context.talking();
+  context.unconfirmed.add('leg.hangup');
+  await context.act('RETURN');
+  await context.flush();
+  assert.equal((await context.transfer()).status, 'RETURNED');
+  assert.equal(await pending(targetAgentId), true);
+  assert.equal(await pending(randomUUID()), false);
+  context.unconfirmed.clear();
+  await context.flush();
+  assert.equal(await pending(targetAgentId), false);
+});
+
+test('T5 the second Agent is asked first, then takes the customer as work of their own', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { runtime, owner, tenantId, interactionId, agentId, targetAgentId } = context;
+  assert.deepEqual((await runtime.consultTargets({ tenantId, interactionId, agentId })) as object, {
+    agents: [{ agentId: targetAgentId, name: 'BILLING', teamName: 'BILLING', state: 'FREE' }],
+  });
+  assert.deepEqual(await context.consult({ note: ' refund ' }), { status: 'REQUESTED' });
+  assert.equal(await context.agentState(targetAgentId), 'RESERVED');
+  assert.deepEqual(await context.consult(), { status: 'REQUESTED' }, 'the same request again');
+  await context.flush();
+  const hold = context.sent('transfer.hold')[0]!;
+  assert.deepEqual([hold.consult, hold.blegUuid], [true, context.firstOffer.blegUuid]);
+  const ring = context.sent('consult.create')[0]!;
+  assert.deepEqual(
+    [ring.agentId, ring.agentExtension, ring.offerId, ring.firstLegUuid, ring.caller],
+    [targetAgentId, '2000', context.transferId, context.firstOffer.blegUuid, '1000'],
+  );
+  assert.equal('customerWithheld' in ring, false);
+  assert.equal((await context.transfer()).status, 'RINGING');
+  assert.deepEqual(await context.act('COMPLETE'), { status: 'RINGING' }, 'nobody to take it yet');
+  await context.leg('call.answered');
+  assert.equal(await context.agentState(targetAgentId), 'BUSY');
+  assert.equal(context.sent('consult.bridge')[0]!.firstLegUuid, context.firstOffer.blegUuid);
+  assert.equal((await context.work(interactionId)).state, 'ACTIVE', 'the work has not moved');
+
+  assert.deepEqual(await context.act('COMPLETE'), { status: 'COMPLETING' });
+  await context.flush();
+  const transfer = await context.transfer();
+  assert.equal(transfer.status, 'COMPLETED');
+  const work = await context.work(transfer.newInteractionId!);
+  assert.deepEqual(
+    [work.state, work.agentId, work.queueId, work.transferredFromInteractionId],
+    ['ACTIVE', targetAgentId, context.queueId, interactionId],
+  );
+  assert.ok(work.answeredAt);
+  assert.equal((await context.work(interactionId)).state, 'WRAPUP');
+  assert.deepEqual(
+    [await context.agentState(agentId), await context.agentState(targetAgentId)],
+    ['ACW', 'BUSY'],
+  );
+  assert.deepEqual(
+    (await context.segments()).map((row) => [row.segment, row.flowPhase, row.terminalReason]),
+    [
+      [1, null, 'TRANSFERRED'],
+      [2, 'TRANSFERRED', null],
+    ],
+  );
+  assert.deepEqual(
+    context.sent('leg.hangup').map((command) => command.blegUuid),
+    [context.firstOffer.blegUuid],
+  );
+  assert.equal(context.sent('call.bridge').at(-1)!.takenOver, true);
+  assert.equal(
+    (
+      await owner.voiceInteractionHandlingAttribution.findFirstOrThrow({
+        where: { tenantId, interactionId: work.id },
+      })
+    ).agentId,
+    targetAgentId,
+  );
+  assert.deepEqual(await context.act('RETURN'), { status: 'COMPLETED' }, 'too late to go back');
+
+  // the leg of the first Agent ends: work that is over. The leg of the second one ends the new work
+  await context.firstLeg('call.hangup');
+  assert.equal((await context.work(work.id)).state, 'ACTIVE');
+  await handleAndFlush(runtime, {
+    ...context.answer(ring),
+    type: 'call.hangup',
+    hangupInitiator: 'agent',
+  });
+  assert.equal((await context.work(work.id)).state, 'WRAPUP');
+  assert.equal(await context.agentState(targetAgentId), 'ACW');
+  assert.equal(context.sent('offer.create').length, 1, 'nobody else was rung');
+  assert.doesNotMatch(JSON.stringify(context.commands), /refund/);
+});
+
+test('after a restart the second Agent who answered a consult meanwhile talks to the first', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { runtime, tenantId, event, port } = context;
+  await context.ringing();
+  await context.later(21);
+  port.readback = async (command) => ({
+    callerExists: true,
+    blegExists: true,
+    ...(command.type === 'consult.create' ? { blegAnswered: true as const } : {}),
+  });
+  assert.deepEqual(await runtime.recoverRinging(tenantId, event.telephonyNodeId), []);
+  assert.equal((await context.transfer()).status, 'TALKING');
+  await context.flush();
+  assert.equal(context.sent('consult.bridge').length, 1);
+  assert.equal(await context.agentState(context.targetAgentId), 'BUSY');
+});
+
+test('T5 whoever ends the consult, the customer goes back to the first Agent and the second is free again', async (testContext) => {
+  for (const [from, end, reason] of [
+    ['ringing', 'RETURN', 'AGENT_CANCELLED'],
+    ['ringing', 'LEAVE', 'NO_ANSWER'],
+    ['ringing', 'rejected', 'NO_ANSWER'],
+    ['ringing', 'late', 'NO_ANSWER'],
+    ['talking', 'RETURN', 'AGENT_CANCELLED'],
+    ['talking', 'LEAVE', 'CONSULT_HANGUP'],
+    ['talking', 'hangup', 'CONSULT_HANGUP'],
+    ['talking', 'late', 'HOLD_LIMIT'],
+    ['talking', 'lost', 'CONSULT_HANGUP'],
+  ] as const) {
+    const context = await consultFixture();
+    testContext.after(context.close);
+    const { runtime, tenantId, event, interactionId, targetAgentId } = context;
+    await context[from]();
+    const tick = () => tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+    if (end === 'RETURN' || end === 'LEAVE') {
+      assert.deepEqual(await context.act(end), { status: 'RETURNING', reason });
+      await context.flush();
+    } else if (end === 'late') {
+      await tick();
+      assert.equal((await context.transfer()).endedAt, null, 'not yet');
+      await context.later(from === 'ringing' ? 21 : 301);
+      await tick();
+    } else if (end === 'lost') {
+      context.port.readback = async (command) => ({
+        callerExists: true,
+        blegExists: command.type !== 'consult.create',
+      });
+      await context.flush();
+      assert.equal((await context.transfer()).status, 'TALKING');
+      await context.flush();
+    } else await context.leg('call.hangup');
+    assert.deepEqual(await context.result(), ['RETURNED', reason], `${from} ${end}`);
+    const back = context.sent('transfer.bridge');
+    assert.deepEqual(
+      back.map((command) => [command.back, command.blegUuid]),
+      [[true, context.firstOffer.blegUuid]],
+    );
+    assert.deepEqual(
+      context.sent('leg.hangup').map((command) => command.agentId),
+      [targetAgentId],
+    );
+    assert.equal(await context.agentState(targetAgentId), 'AVAILABLE');
+    assert.equal((await context.work(interactionId)).state, 'ACTIVE');
+    assert.equal((await context.segments()).length, 1);
+    // the leg of the second Agent reports its end now
+    await context.leg('call.hangup');
+    assert.equal((await context.work(interactionId)).state, 'ACTIVE');
+    assert.deepEqual(await context.ask({ transferId: randomUUID() }), { status: 'REQUESTED' });
+  }
+});
+
+test('T5 the first Agent leaves: the second takes the customer, or the customer waits again', async (testContext) => {
+  for (const [from, how] of [
+    ['ringing', 'event'],
+    ['ringing', 'button'],
+    ['ringing', 'lost'],
+    ['talking', 'event'],
+    ['talking', 'button'],
+    ['talking', 'lost'],
+  ] as const) {
+    const context = await consultFixture();
+    testContext.after(context.close);
+    const { runtime, tenantId, interactionId, agentId, targetAgentId, queueId } = context;
+    await context[from]();
+    if (how === 'event') await context.firstLeg('call.hangup');
+    else if (how === 'button') {
+      assert.equal(await runtime.requestAgentHangup({ tenantId, interactionId, agentId }), 'ENDED');
+      await context.flush();
+    } else {
+      context.port.readback = async (command) => ({
+        callerExists: true,
+        blegExists: command.agentId === targetAgentId,
+      });
+      await context.flush();
+      await context.flush();
+    }
+    const transfer = await context.transfer();
+    const next = await context.work(transfer.newInteractionId!);
+    assert.equal((await context.work(interactionId)).state, 'WRAPUP');
+    assert.equal(next.queueId, queueId);
+    if (from === 'talking') {
+      assert.deepEqual([transfer.status, next.state], ['COMPLETED', 'ACTIVE']);
+      assert.equal(next.agentId, targetAgentId);
+    } else {
+      assert.deepEqual([transfer.status, next.state], ['AGENT_LEFT', 'QUEUED']);
+      assert.equal(await context.agentState(targetAgentId), 'AVAILABLE');
+    }
+    assert.equal(context.sent('call.hangup').length, 0);
+  }
+});
+
+test('T5 a join that does not come about: back to the first Agent, else the customer waits again', async (testContext) => {
+  for (const withFirst of [true, false]) {
+    const context = await consultFixture();
+    testContext.after(context.close);
+    const { interactionId, targetAgentId, owner } = context;
+    await context.talking();
+    context.bridge.customer = 'HELD';
+    if (withFirst)
+      // the second Agent is gone, the first is not
+      context.port.execute = ((execute) => async (command) =>
+        command.type === 'transfer.bridge' && command.back
+          ? (context.commands.push(command), { confirmed: true, customer: 'WITH_AGENT' })
+          : execute(command))(context.port.execute);
+    await context.act('COMPLETE');
+    await context.flush();
+    await context.flush();
+    const transfer = await context.transfer();
+    assert.equal(transfer.reason, 'BRIDGE_FAILED');
+    assert.equal(transfer.status, withFirst ? 'RETURNED' : 'AGENT_LEFT');
+    assert.equal((await context.work(interactionId)).state, withFirst ? 'ACTIVE' : 'WRAPUP');
+    if (!withFirst) assert.equal((await context.work(transfer.newInteractionId!)).state, 'QUEUED');
+    assert.equal(await context.agentState(targetAgentId), 'AVAILABLE');
+    assert.equal(await owner.voiceManagedOffer.count({ where: { id: transfer.id } }), 0);
+  }
+});
+
+test('T5 a join nobody can read back is given up after the limit', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { owner, tenantId } = context;
+  await context.talking();
+  context.bridge.customer = undefined;
+  await context.act('COMPLETE');
+  await context.flush();
+  assert.equal((await context.transfer()).status, 'COMPLETING');
+  const old = () =>
+    withoutTriggers(
+      owner,
+      (transaction) => transaction.$executeRaw`UPDATE voice_managed_commands
+        SET created_at=created_at-interval '21 seconds' WHERE tenant_id=${tenantId}::uuid AND command_type='transfer.bridge'`,
+    );
+  await old();
+  await context.flush();
+  assert.deepEqual(await context.result(), ['RETURNING', 'BRIDGE_FAILED']);
+  // the customer may be on the Agent's leg by now: the button must not take that leg
+  assert.equal(
+    await context.runtime.requestAgentHangup({
+      tenantId,
+      interactionId: context.interactionId,
+      agentId: context.agentId,
+    }),
+    'NOT_ACTIVE',
+  );
+  assert.deepEqual(await context.result(), ['RETURNING', 'BRIDGE_FAILED']);
+  await old();
+  await context.flush();
+  assert.deepEqual(await context.result(), ['AGENT_LEFT', 'BRIDGE_FAILED']);
+  assert.equal((await context.work((await context.transfer()).newInteractionId!)).state, 'QUEUED');
+});
+
+test('T5 the customer hangs up at any step: no new work, and both Agents are let go', async (testContext) => {
+  for (const step of ['requested', 'ringing', 'talking', 'completing', 'returning'] as const) {
+    const context = await consultFixture();
+    testContext.after(context.close);
+    const { runtime, event, interactionId, agentId, targetAgentId } = context;
+    if (step === 'requested') {
+      context.line.customer = undefined;
+      await context.consult({ note: 'refund' });
+    } else if (step === 'ringing') await context.ringing();
+    else await context.talking();
+    context.bridge.customer = undefined;
+    if (step === 'completing') await context.act('COMPLETE');
+    if (step === 'returning') await context.act('RETURN');
+    // FreeSWITCH names the side that ended a leg without a partner either way
+    const hangupInitiator = step === 'requested' ? 'caller' : 'agent';
+    await handleAndFlush(runtime, { ...event, type: 'call.hangup', hangupInitiator });
+    const transfer = await context.transfer();
+    assert.deepEqual([transfer.status, transfer.newInteractionId], ['CUSTOMER_LEFT', null], step);
+    assert.equal(transfer.note, null, 'nobody gets the work, so nobody gets the note');
+    assert.equal((await context.work(interactionId)).state, 'WRAPUP');
+    assert.deepEqual(
+      (await context.segments()).map((row) => row.terminalReason),
+      ['CALLER_HANGUP'],
+    );
+    assert.deepEqual(
+      [await context.agentState(agentId), await context.agentState(targetAgentId)],
+      ['ACW', 'AVAILABLE'],
+    );
+    assert.equal(context.sent('leg.hangup').length, step === 'requested' ? 0 : 1);
+  }
+});
+
+test('T5 the hold fails: the Agent keeps the customer and the second is free', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  context.line.customer = 'WITH_AGENT';
+  await context.consult();
+  await context.flush();
+  assert.deepEqual(await context.result(), ['FAILED', 'HOLD_FAILED']);
+  assert.equal(await context.agentState(context.targetAgentId), 'AVAILABLE');
+  assert.equal(context.sent('consult.create').length, 0);
+});
+
+test('T5 the phone of the second Agent is told when the customer withheld the number', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { owner, interactionId } = context;
+  const { metadata } = await owner.interaction.findUniqueOrThrow({ where: { id: interactionId } });
+  await owner.interaction.update({
+    where: { id: interactionId },
+    data: { metadata: { ...(metadata as object), caller: 'anonymous' } },
+  });
+  await context.consult();
+  await context.flush();
+  const ring = context.sent('consult.create')[0]!;
+  assert.deepEqual([ring.caller, ring.customerWithheld], ['1000', true]);
+});
+
+test('T5 an Agent who is asked takes no other call, whatever a Supervisor sets, until that leg is gone', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { owner, runtime, tenantId, event, targetAgentId, targetQueueId } = context;
+  await context.destinationTo(targetQueueId);
+  const available = () =>
+    owner.agentStateLog.create({ data: { tenantId, userId: targetAgentId, state: 'AVAILABLE' } });
+  await context.ringing();
+  await available();
+  const other = { ...event, callUuid: randomUUID() };
+  assert.equal((await handleAndFlush(runtime, other))?.status, 'QUEUED');
+  const tick = () => tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+  await tick();
+  context.unconfirmed.add('leg.hangup');
+  await context.act('RETURN');
+  await context.flush();
+  assert.equal((await context.transfer()).status, 'RETURNED');
+  await tick();
+  assert.equal((await runtime.handle(other))?.status, 'QUEUED', 'the leg is still there');
+  context.unconfirmed.clear();
+  await context.flush();
+  await tick();
+  assert.equal((await runtime.handle(other))?.status, 'ASSIGNED');
+});
+
+test('T5 only a free Agent can be asked, by the Agent who holds the call', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { owner, runtime, tenantId, interactionId, agentId, targetAgentId } = context;
+  const refuse = async (values: Parameters<typeof context.consult>[0], refused: string) =>
+    assert.deepEqual(await context.consult(values), { refused });
+  await refuse({ agentId: targetAgentId }, 'NOT_ACTIVE');
+  await refuse({ tenantId: randomUUID() }, 'NOT_ACTIVE');
+  await refuse({ targetAgentId: agentId }, 'TARGET_UNKNOWN');
+  await refuse({ targetAgentId: randomUUID() }, 'TARGET_UNKNOWN');
+  const list = async (search?: string) => {
+    const answer = await runtime.consultTargets({
+      tenantId,
+      interactionId,
+      agentId,
+      ...(search ? { search } : {}),
+    });
+    return 'agents' in answer ? answer.agents.map((agent) => agent.state) : answer;
+  };
+  assert.deepEqual(await list('bill'), ['FREE']);
+  assert.deepEqual(await list('%'), []);
+  for (const [state, shown] of [
+    ['BREAK', 'AWAY'],
+    ['OFFLINE', 'OFFLINE'],
+    ['BUSY', 'BUSY'],
+  ] as const) {
+    await owner.agentStateLog.create({ data: { tenantId, userId: targetAgentId, state } });
+    assert.deepEqual(await list(), [shown]);
+    assert.deepEqual(await context.consult({ transferId: randomUUID() }), {
+      status: 'FAILED',
+      reason: 'TARGET_NOT_READY',
+    });
+  }
+  await context.flush();
+  assert.equal(context.sent('transfer.hold').length, 0);
+  await owner.agentStateLog.create({
+    data: { tenantId, userId: targetAgentId, state: 'AVAILABLE' },
+  });
+  await context.talking();
+  assert.deepEqual(await context.ask({ transferId: randomUUID() }), { refused: 'TRANSFER_OPEN' });
+  // each Agent has their own part
+  const act = (who: string, action: 'COMPLETE' | 'RETURN' | 'LEAVE') =>
+    runtime.consultAction({ tenantId, transferId: context.transferId, agentId: who, action });
+  assert.deepEqual(await act(targetAgentId, 'COMPLETE'), { refused: 'TARGET_UNKNOWN' });
+  assert.deepEqual(await act(targetAgentId, 'RETURN'), { refused: 'TARGET_UNKNOWN' });
+  assert.deepEqual(await act(agentId, 'LEAVE'), { refused: 'TARGET_UNKNOWN' });
+  assert.equal((await context.transfer()).status, 'TALKING');
+});
+
+test('T5 two Agents ask the same colleague at once: one of them is told that the colleague is busy', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { owner, runtime, tenantId, event, targetAgentId } = context;
+  const other = await context.addQueue('OTHER', '5000');
+  await context.destinationTo(other.queueId);
+  const call = { ...event, callUuid: randomUUID() };
+  const second = (await handleAndFlush(runtime, call))!.interactionId;
+  const offer = context.sent('offer.create').find((command) => command.agentId === other.agentId)!;
+  await handleAndFlush(runtime, { ...context.answer(offer), callUuid: call.callUuid });
+  const answers = await Promise.all([
+    context.consult(),
+    context.consult({
+      transferId: randomUUID(),
+      interactionId: second,
+      agentId: other.agentId,
+      targetAgentId,
+    }),
+  ]);
+  assert.deepEqual(answers.map((answer) => ('status' in answer ? answer.status : answer)).sort(), [
+    'FAILED',
+    'REQUESTED',
+  ]);
+});
+
+test('T6 the queue of the call says where its Agents may send it', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { runtime, owner, tenantId, interactionId, agentId, targetAgentId, queueId } = context;
+  const asked = { tenantId, interactionId, agentId };
+  const { teamId } = await owner.user.findUniqueOrThrow({ where: { id: targetAgentId } });
+  const { id: billing } = await owner.queue.findFirstOrThrow({ where: { tenantId, teamId } });
+  const other = await owner.queue.findFirstOrThrow({ where: { tenantId, id: queueId } });
+  const set = (data: Prisma.VoiceManagedQueuePolicyUpdateInput) =>
+    withoutTriggers(owner, (transaction) =>
+      transaction.voiceManagedQueuePolicy.update({
+        where: { tenantId_queueId: { tenantId, queueId } },
+        data,
+      }),
+    );
+  const lists = async () => {
+    const queues = await runtime.transferTargets(asked);
+    const agents = await runtime.consultTargets(asked);
+    assert.ok('queues' in queues && 'agents' in agents);
+    return [
+      queues.queues.map((queue) => queue.queueId),
+      agents.agents.map((agent) => agent.agentId),
+    ];
+  };
+  assert.deepEqual(await lists(), [[billing], [targetAgentId]]);
+  await set({ transferQueues: 'LISTED', transferQueueIds: [billing] });
+  await set({ transferAgents: 'LISTED', transferTeamIds: [teamId!] });
+  assert.deepEqual(await lists(), [[billing], [targetAgentId]]);
+  // a list of others, and an Agent without a team is in none
+  await set({ transferQueueIds: [randomUUID()], transferTeamIds: [other.teamId ?? randomUUID()] });
+  assert.deepEqual(await lists(), [[], []]);
+  // asking for one that is not in the list is refused as well
+  const ask = () =>
+    runtime.requestQueueTransfer({ ...asked, transferId: randomUUID(), targetQueueId: billing });
+  assert.deepEqual(await context.consult(), { refused: 'TARGET_UNKNOWN' });
+  assert.deepEqual(await ask(), { refused: 'TARGET_UNKNOWN' });
+  await set({ transferTeamIds: [teamId!] });
+  await withoutTriggers(owner, (transaction) =>
+    transaction.user.update({ where: { id: targetAgentId }, data: { teamId: null } }),
+  );
+  assert.deepEqual(await lists(), [[], []]);
+  await set({ transferQueues: 'NONE', transferQueueIds: [] });
+  await set({ transferAgents: 'NONE', transferTeamIds: [] });
+  assert.deepEqual(await lists(), [[], []]);
+  // asking anyway is refused before anything happens to the customer
+  assert.deepEqual(await context.consult(), { refused: 'TARGET_UNKNOWN' });
+  assert.deepEqual(await ask(), { refused: 'TARGET_UNKNOWN' });
+  assert.equal(await owner.voiceTransfer.count({ where: { tenantId } }), 0);
+  await set({ transferQueues: 'LISTED', transferQueueIds: [billing] });
+  assert.ok('status' in (await ask()));
 });

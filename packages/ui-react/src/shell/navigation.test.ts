@@ -370,3 +370,21 @@ test('#1158 U2: an older API without workspaceRail gives an empty rail', () => {
   });
   assert.deepEqual(model.rail, []);
 });
+
+test("#1187 U7.1: the management center's areas keep the server's order and link to Console from Workspace", () => {
+  const response: NavigationResponseV1 = {
+    ...areaResponse,
+    managementAreas: [areaResponse.areas!.find((area) => area.id === 'journeys')!],
+  };
+  const options = { currentHost: 'workspace' as const, translate: (key: string) => key };
+  const { management } = toShellModel(response, { ...options, hostOrigins });
+  assert.deepEqual(
+    management.map((area) => [area.id, area.external, area.hostApp]),
+    [['journeys', true, 'console']],
+  );
+  assert.deepEqual(
+    toShellModel(areaResponse, { ...options, hostOrigins }).management,
+    [],
+    'an older API does not send it',
+  );
+});

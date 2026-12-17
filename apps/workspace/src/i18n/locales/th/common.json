@@ -52,7 +52,9 @@
       "dispositions": "ผลการติดต่อ",
       "outboundPreview": "โทรตามรายชื่อ",
       "phone": "โทรศัพท์",
-      "flows": "ผังการทำงาน"
+      "flows": "ผังการทำงาน",
+      "customerImport": "นำเข้า CSV",
+      "customerAccess": "สิทธิ์ทีมเห็นลูกค้า"
     },
     "areas": {
       "internal-chat": "แชต",
@@ -116,7 +118,8 @@
       },
       "flows": {
         "flows": "ผัง",
-        "entries": "จุดเข้า"
+        "entries": "จุดเข้า",
+        "prompts": "ไฟล์เสียง"
       }
     }
   },
@@ -144,6 +147,8 @@
       "confirm": "ออกจากระบบ"
     },
     "signOutFailed": "ออกจากระบบไม่สำเร็จ กรุณาลองอีกครั้ง",
-    "pinned": "ปักหมุด"
+    "pinned": "ปักหมุด",
+    "managementCenter": "ศูนย์จัดการ",
+    "otherApp": "ไปยังแอปอื่น"
   }
 }

@@ -158,7 +158,10 @@
     "liveWorkspace": "Workspace",
     "liveSupervisor": "Supervisor",
     "liveWindowFocused": "Workspace เปิดอยู่ในอีกแท็บ สลับไปที่แท็บนั้นเพื่อทำงานต่อ",
-    "discardChanges": "มีร่างหรือผลบันทึกที่ยังไม่ยืนยัน ต้องการออกจากหน้านี้หรือไม่?"
+    "discardChanges": "มีร่างหรือผลบันทึกที่ยังไม่ยืนยัน ต้องการออกจากหน้านี้หรือไม่?",
+    "managementCenter": "ศูนย์จัดการ",
+    "managementCenterTitle": "D-Contact · ศูนย์จัดการ",
+    "backToWorkspace": "กลับพื้นที่ทำงาน"
   },
   "auth": {
     "signedOut": {

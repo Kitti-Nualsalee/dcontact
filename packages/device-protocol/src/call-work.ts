@@ -38,12 +38,6 @@ export function parseFlowData(value: unknown): FlowDataItem[] {
   return items;
 }
 
-/**
- * The name the server gives SIP for both directions of a Phone call (#1112, `phone-inbound.ts` and
- * `phone-call-dispatcher.ts`). Such a call is the user's own: customer work that arrives meanwhile is not about it.
- */
-export const PHONE_LEG_NAME = 'Phone';
-
 export interface CallWork {
   interactionId: string;
   /** which offer of the work this is (its expiry); null once answered */

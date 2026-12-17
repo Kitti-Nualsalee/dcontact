@@ -51,6 +51,66 @@ bash infra/solo/bin/solo-uat.sh voice
 - `voice` ตั้ง NFS export ซ้ำ (รันซ้ำได้) แล้วเริ่ม nginx, Kamailio และ FreeSWITCH
 - `app` ตั้ง NFS ทั้งสองฝั่งก่อน: ติดตั้ง `nfs-kernel-server` บน VM voice และ `nfs-common` บน VM app แล้วเพิ่มบรรทัดใน `/etc/fstab` ของ VM app
 
+เครื่อง app ต่อ npm registry และ Docker Hub (Cloudflare) หลุดเป็นช่วง ๆ (พบ 16 ธันวาคม 2569) build เก็บ package ไว้ใน cache ของ
+BuildKit (`dcontact-pnpm-store`, `dcontact-pnpm-meta`) แล้ว ถ้า build ล้มด้วย timeout ให้รัน `build` ซ้ำ
+
+### ความลับต้องไม่อยู่ใน argument ของคำสั่ง
+
+ทุกบัญชีบนเครื่องเห็น argument ของทุก process ด้วย `ps` สคริปต์ของ Solo จึงส่งความลับทางอื่น:
+
+- `docker run`: `export NAME=...` แล้ว `-e NAME` (ไม่ใส่ค่า) หรือ `--env-file`
+- `psql`: บรรทัด `\set` จาก `infra/solo/data/psql-set.sh` ผ่าน stdin ไม่ใช้ `-v name=<รหัส>`
+- `sed`/`awk`: `sed -f` หรือ `ENVIRON`
+- Prisma CLI: รันผ่าน `infra/solo/app/prisma-without-argv-secret.mjs` เพราะ `prisma migrate deploy` ส่ง `DATABASE_URL` เป็น argument ของ schema engine
+  (wrapper อยู่ใน image `ops` ต้อง `build` ก่อน `app` ถ้า image เก่ากว่าการแก้นี้)
+- `fs_cli`: อ่านรหัส ESL จาก `/etc/freeswitch/.fs_cli_conf` ใน container เช่น `docker exec dcontact-solo-voice-freeswitch-1 sh -c 'HOME=/etc/freeswitch fs_cli -x status'`
+
+`pnpm test:solo-uat-secrets` รัน `solo-uat.sh` ทุกคำสั่งกับตัวบันทึก argument ด้วยค่าทดสอบ (ไม่ต่อเครื่องจริง) CI รันทุก PR
+test นี้ไม่รันคำสั่งภายใน container `ops` script ที่เพิ่มในขั้นนั้นต้องไม่ส่งรหัสเป็น argument เช่นกัน
+คำสั่งใหม่ที่สคริปต์เรียกต้องเพิ่มในรายการของ test ก่อน ไม่อย่างนั้น test ล้มด้วย `not found`
+
+### หมุนรหัสของ Solo
+
+ทำตอนไม่มีสายและไม่มี session อื่น deploy ช่วงระหว่าง `data` กับ `app` บริการต่อฐานข้อมูลใหม่ไม่ได้ ห้ามใส่ `--reset` (ลบฐานข้อมูล)
+
+1. สำรอง `solo.env` ไว้ในโฟลเดอร์เดิม (mode 600) แล้วสร้างค่าใหม่ด้วย `openssl rand -hex 24` ต่อหนึ่งรหัส แก้ในไฟล์โดยตรง
+   - ฐานข้อมูล: รหัสอยู่สองที่ ต้องแก้ให้ตรงกัน
+     `SOLO_DB_OWNER_PASSWORD` กับ `DATABASE_URL`, `SOLO_DB_APP_PASSWORD` กับ `APPLICATION_DATABASE_URL`,
+     `SOLO_DB_PLATFORM_PASSWORD` กับ `PLATFORM_DATABASE_URL`, `SOLO_DB_PROVISIONER_PASSWORD` กับ `PROVISIONER_DATABASE_URL`
+   - ฐานข้อมูลที่อยู่ที่เดียว: `SOLO_KEYCLOAK_DB_PASSWORD`, `SOLO_VOICE_EDGE_OWNER_PASSWORD`, `SOLO_KAMAILIO_DB_PASSWORD`, `SOLO_VOICE_EDGE_PLATFORM_PASSWORD`
+   - ผู้ใช้ demo: `SOLO_ADMIN_PASSWORD`, `SOLO_AGENT_PASSWORD` (`app` ตั้งให้ใน Keycloak)
+   - FreeSWITCH: `FREESWITCH_ESL_PASSWORD` กับ `FS_ESL_PASSWORD` ต้องเท่ากัน และ `FREESWITCH_DIRECTORY_PASSWORD`
+   - Keycloak admin: เปลี่ยนรหัสของ `KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME` ใน Keycloak admin (realm `master`, SSH tunnel พอร์ต 8081) ก่อน
+     แล้วใส่ค่าเดียวกันใน `KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD` เพราะค่าใน env ใช้ตอนสร้างฐานครั้งแรกเท่านั้น
+   - softphone จำลอง: `SOLO_SIM_CARRIER_PASSWORD` (8–64 ตัวอักษรหรือตัวเลข) แล้วรัน `sim-carrier` และ `sim-softphones` ซ้ำหลังข้อ 2
+2. รันต่อกัน: `solo-uat.sh build` → `data` → `app` → `voice` (`build` ก่อนเสมอ: ถ้า image `ops` ไม่มี wrapper ของ Prisma `app` จะหยุดหลัง `data` เปลี่ยนรหัสไปแล้ว)
+3. ตรวจ: login Console และ Workspace ได้, `solo-uat.sh status` ทุกตัว healthy และโทรเข้า `021000001` ได้ แล้วลบไฟล์สำรอง
+
+## ต่ออายุการเข้าสู่ระบบใน Workspace (#1187)
+
+ปิดเป็นค่าเริ่มต้น และยังไม่เคยเปิดบน Solo รอ owner อนุมัติ ก่อนเปิดต้องติดตั้ง D-Phone รุ่นที่มี #1272 ทุกเครื่อง
+เพราะรุ่นเดิมตัดสายเมื่อมีคนต่ออายุจาก Workspace บนเครื่องเดียวกัน
+
+1. ตั้ง `SOLO_SESSION_RENEWAL=on` ใน `solo.env` (ค่าว่างคือปิด ค่าอื่นสคริปต์จะไม่ทำงาน)
+2. รัน `build` แล้ว `app`
+   - `build` ใส่ปุ่มต่ออายุใน Workspace
+   - `app` ตั้ง browser flow ของ realm เป็น `dcontact-browser` ที่มีขั้น `dc-reauth-renews-session` แล้วตรวจผลก่อน migration และก่อนเปิดเว็บรุ่นใหม่
+     ทำเฉพาะ flow ไม่สร้าง service account และไม่แก้สิทธิ์ใน realm ถ้า realm ใช้ flow อื่นที่ไม่รู้จักจะหยุดและไม่เขียนทับ
+3. ตรวจอายุ session ของ realm: ระยะไม่ใช้งาน (SSO Session Idle) ต้องเกิน 20 นาที (สคริปต์ไม่ได้ตรวจให้) ไม่อย่างนั้นแถบเตือนจะขึ้นตลอด
+
+ค่าจริงของ realm บน Solo ที่อ่านเมื่อ 16 ธันวาคม 2569 ตรงตามเงื่อนไข: flow `browser` เดิม, session idle 30 นาที, อายุสูงสุด 10 ชั่วโมง,
+refresh token ใช้ได้ครั้งเดียว, ไม่มี password policy, ไม่บังคับยืนยันอีเมล และไม่มีองค์กรใดเปิด "บังคับ 2FA"
+
+ผลข้างเคียง:
+
+- `dcontact-browser` บังคับ 2FA กับผู้ใช้ขององค์กรที่เปิด "บังคับ 2FA" ไว้ ซึ่ง flow เดิมของ Keycloak ไม่บังคับ และสคริปต์เปิด required action
+  `CONFIGURE_TOTP` ให้ถ้าปิดอยู่
+- การใส่รหัสผ่านซ้ำบน session เดิมจากแอปใดก็ตาม ไม่ใช่เฉพาะปุ่มใน Workspace จะเริ่มนับอายุใหม่ และ refresh token เดิมของทุกแอปบน
+  session นั้นใช้ไม่ได้ แอปเหล่านั้นต้องขอ token ใหม่จาก cookie
+
+ปิดกลับ: ลบค่าแล้ว `build` และ `app` ใหม่ ปุ่มจะหายไป ส่วนขั้นใน Keycloak และผลข้างเคียงข้างบนยังอยู่ ถ้าต้องการถอดให้ตั้ง `dc-reauth-renews-session`
+เป็น DISABLED หรือผูก realm กลับไปที่ flow `browser` ใน Keycloak admin
+
 ## ข้อมูลทดสอบ
 
 owner อนุมัติเมื่อ 19 พฤศจิกายน 2569 ให้ seed แบบ Demo ทีมขาย: tenant `demo`, ทีม Customer Care, identity binding, สิทธิ์ WORK/VIEW บน `system:all-customers` และ CONTACT_CREATE ของ Admin ลงฐานโดยตรง ไม่ผ่าน Platform provisioning จึงไม่ใช่หลักฐานของ flow สร้าง tenant หรือ identity
@@ -132,7 +192,7 @@ Asterisk บน VM data (`192.168.31.208`) เป็น "ผู้ให้บ�
   Kamailio ตรวจว่าเบอร์โชว์เป็นของ tenant และเลือก trunk ที่เบอร์นั้นผูกไว้ (`sim-carrier` → Asterisk) เบอร์ที่ไม่ได้อยู่ในตาราง `number` ของ voice edge จึงโทรออกไม่ได้
 - `TELEPHONY_EXTERNAL_CALLER_IDS` (#1126) เลิกใช้แล้วตั้งแต่ #1129 ลบออกจาก `solo.env` ได้
 - ทดลองเส้นทางเสียงโดยไม่ผ่านแอป (บน VM voice):
-  `fs_cli -x "originate {sip_h_X-DContact-Domain=dcontact.local,origination_caller_id_number=021000011}sofia/pstn-sim/0810000001@192.168.31.206:5060 &echo"`
+  `HOME=/etc/freeswitch fs_cli -x "originate {sip_h_X-DContact-Domain=dcontact.local,origination_caller_id_number=021000011}sofia/pstn-sim/0810000001@192.168.31.206:5060 &echo"`
 
 #### softphone ลูกค้าที่รับสายเอง (baresip)
 
@@ -310,6 +370,12 @@ service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` �
 3. หน้าปริมาณงานและกำลังคนวันนี้ (#1278) เปิดด้วย `WFM_INTRADAY=on` ต้องมีสามค่าข้างบนเปิดอยู่ และ service `wfm` ต้องเป็นรุ่นเดียวกัน ตรวจโดยเรียก `/api/v1/wfm/intraday/groups` แบบไม่มี token: ได้ 401 คือเปิดแล้ว ได้ 404 คือ flag ยังปิด
 - ปิดได้โดยตั้งค่าเหล่านี้ทั้งหมดเป็น `off` และเอา `wfm` ออกจาก `COMPOSE_PROFILES` แล้วรัน `app` จากนั้นหยุด container `wfm` เอง เพราะ compose ไม่หยุด service ที่ profile ถูกปิด ข้อมูลที่สร้างไว้ยังอยู่
 
+## โอนสายเข้าคิว (#1267)
+
+- เปิดด้วย `CALL_TRANSFER=on` ใน `solo.env` แล้วรัน `app` (ไม่ต้องรัน `voice`) ปิดโดยเอาออกแล้วรัน `app` ซ้ำตอนไม่มีการโอนค้าง
+- ต้องมีคิว managed ปลายทางที่เปิดอยู่และมี Agent คนอื่นเข้างาน ชุดทดลองใช้คิว "Trial Billing" ซึ่งปิดไว้เมื่อไม่ได้ทดลอง
+- ชุดทดลอง: เปิด D-Phone ของ agent1000 และ agent1001 แล้วรัน `TRANSFER_TRIAL_DEVICES=<เครื่อง 1000>,<เครื่อง 1001> bash scripts/solo-transfer-trial.sh` ชุดนี้ restart Telephony และคืนทักษะกับปิดคิวให้เองตอนจบ
+
 ## LINE แชท (#1054)
 
 เปิดด้วย `LINE_CHAT=on` ใน `solo.env` แล้วรัน `build` และ `app` (migration `20261128090000_line_chat_round_one` ถูก apply ในขั้น `app`) API ต้องมี `ACCOUNT_SECRET_KEY` อยู่แล้ว (ตัวเดียวกับ TOTP) รายละเอียดการทำงานอยู่ใน [line-chat.md](line-chat.md)
@@ -408,7 +474,7 @@ QR ตั้งค่ามือถือสำหรับทางนี้�
 - ชุดทดลองขั้นที่ 2 (หน้า Phone): `bash scripts/solo-phone-trial.sh phone-ui-trial` โทรจากพื้นที่ Phone ใน Workspace ห้าแบบ (วางจาก Workspace, ลูกค้าวางผ่าน `ctrl_tcp`, วางที่ D-Phone, ปฏิเสธที่ D-Phone, วางตอน D-Phone ยังดัง) แล้วตรวจแถว `phone_calls`; ไม่ต้องใช้ DNC; รันชุดเดียวต่อครั้ง เพราะ Playwright ล้าง `test-results-real` ทุกรอบ
 - ชุดทดลองขั้นที่ 1 (`phone-call-trial`) ต้องเพิ่ม DNC ที่ 0810000005 ก่อนทุกครั้ง ถ้าไม่มี สายจะถูกโทรออกจริงและชุดทดลองล้ม
 - ขั้นที่ 3 สายเข้าเบอร์ Phone: `sim-carrier` เพิ่ม DID `021000013` → รหัส `3000` ใน voice edge แล้วผูกรหัสกับผู้ใช้ด้วย SQL ของ operator บนฐาน `dcontact` (ตาราง `phone_inbound_routes` แอปอ่านได้อย่างเดียว) ตามตัวอย่างใน [employee-phone.md](plans/employee-phone.md) บน Solo ผูก `3000` กับ agent1000 แล้ว
-- `voice` ไม่ restart FreeSWITCH จึงไม่โหลด dialplan ใหม่ หลังแก้ `pstn.xml` ให้คัดลอก `/solo-freeswitch/base/dialplan/pstn.xml` ไปที่ `/etc/freeswitch/dialplan/` ใน container แล้ว `fs_cli -x reloadxml` (ไฟล์นี้ไม่มี placeholder ของ entrypoint)
+- `voice` ไม่ restart FreeSWITCH (ยกเว้นเมื่อ service ใน compose เปลี่ยน) จึงไม่โหลด dialplan ใหม่ หลังแก้ `pstn.xml` ให้คัดลอก `/solo-freeswitch/base/dialplan/pstn.xml` ไปที่ `/etc/freeswitch/dialplan/` ใน container แล้ว `HOME=/etc/freeswitch fs_cli -x reloadxml` (ไฟล์นี้ไม่มี placeholder ของ entrypoint)
 - ชุดทดลองขั้นที่ 3: `bash scripts/solo-phone-trial.sh phone-inbound-trial` softphone 0810000004 โทรเข้า 021000013 หกแบบ (รับที่ D-Phone แล้ววางจาก Workspace พร้อมตรวจว่ากดเปิดรับสายระหว่างสายได้ 409 `PHONE_CALL_ACTIVE`, ปฏิเสธที่ D-Phone, ปฏิเสธจาก Workspace, ผู้โทรวางก่อน, ไม่มีคนรับ 30 วินาที, Agent ที่เปิดรับสายแล้วได้สายไม่ว่าง); Workspace ที่เปิดใหม่ยึด work session เดิมและปล่อย D-Phone ชุดทดลองจึงเลือกเครื่องซ้ำจนมี SIP credential ของ session ใหม่ก่อนโทร
 - push ปลุกมือถือ (#1112): Firebase project `d-contact-d-phone` (บัญชีของ owner แผน Spark) ตั้ง `DPHONE_FCM_SERVICE_ACCOUNT_B64` = base64 ของ service account key ใน `solo.env` (Telephony อ่าน ไม่มี = ไม่ส่ง push) build APK ด้วย `DPHONE_GOOGLE_SERVICES_FILE=<path ของ google-services.json>`; ทั้งสองไฟล์ไม่อยู่ใน repo; key ผิดรูปแค่ปิด push (log `push disabled`) ไม่ทำให้ Telephony ล่ม; `pstn.xml` ขยาย `park_timeout` เป็น 60 วินาทีให้ครอบเวลารอปลุก 15 วินาทีกับเวลาดัง 30 วินาที ต้องคัดลอกเข้า container แล้ว `reloadxml` ตามข้อด้านบน
 - ปิด: ลบ `PHONE_NUMBER_HASH_KEY` แล้วรัน `app` (API ตอบ `PHONE_NOT_CONFIGURED` และ Telephony ไม่ dispatch) หรือเอา `module_phone` ออกจาก tenant

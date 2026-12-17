@@ -19,6 +19,12 @@ import { configurationRead, configurationResource } from './tenant-voice-configu
 import { managedRuntimeReady } from './tenant-voice-runtime-readiness.js';
 import { parseDistribution, writePolicy } from './voice-queue-distribution.js';
 import { parseQueueTranscription, resolveQmTranscription } from './voice-queue-transcription.js';
+import { resolveCallTransfer } from './call-transfers-config.js';
+import {
+  parseQueueTransfers,
+  unknownTransferTarget,
+  writeQueueTransfers,
+} from './voice-queue-transfers.js';
 import { holdActiveSchedule, parseQueueHours, writeQueueHours } from './voice-queue-hours.js';
 
 type Tx = Prisma.TransactionClient;
@@ -44,6 +50,7 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
           'transcription',
           'distribution',
           'hours',
+          'transfers',
         ]
       : kind === 'binding'
         ? ['queueId', 'isActive']
@@ -84,7 +91,8 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     body.recordingPauseEnabled === undefined &&
     body.transcription === undefined &&
     body.distribution === undefined &&
-    body.hours === undefined
+    body.hours === undefined &&
+    body.transfers === undefined
   )
     voiceFail('VALIDATION_FAILED', 400);
   const distribution =
@@ -103,6 +111,12 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     body.hours === undefined
       ? undefined
       : parseQueueHours(body.hours, (field) => voiceFail('VALIDATION_FAILED', 400, { field }));
+  const transfers =
+    body.transfers === undefined
+      ? undefined
+      : parseQueueTransfers(body.transfers, (field) =>
+          voiceFail('VALIDATION_FAILED', 400, { field }),
+        );
   if (kind === 'binding' && typeof body.isActive !== 'boolean')
     voiceFail('VALIDATION_FAILED', 400, { field: 'isActive' });
   const items: SkillItem[] = [];
@@ -139,6 +153,7 @@ export function parseConfiguration(raw: unknown, kind: ConfigurationKind) {
     // absent, not undefined: the digest of commands sent before this field existed stays the same
     ...(distribution ? { distribution } : {}),
     ...(hours ? { hours } : {}),
+    ...(transfers ? { transfers } : {}),
     ...(body.recordingPauseEnabled !== undefined
       ? { recordingPauseEnabled: body.recordingPauseEnabled as boolean }
       : {}),
@@ -199,7 +214,8 @@ export async function lockConfigurationClosure(
   >`SELECT command.id FROM voice_managed_commands command JOIN interactions interaction ON interaction.tenant_id=command.tenant_id AND interaction.id=command.interaction_id LEFT JOIN voice_managed_offers offer ON offer.tenant_id=command.tenant_id AND offer.id=command.offer_id WHERE command.tenant_id=${tenantId}::uuid AND command.status='PENDING' AND command.command_type IN ('offer.cancel','call.hangup') AND (interaction.queue_id=ANY(${affectedQueues}::uuid[]) OR interaction.agent_id=ANY(${affectedUsers}::uuid[]) OR offer.agent_id=ANY(${affectedUsers}::uuid[])) LIMIT 1`;
   if (cleanup.length) voiceFail('CONFIG_BUSY', 409);
   const [disabling] = await tx.$queryRaw<{ pending: boolean }[]>`
-    SELECT dc_people_disable_pending(${tenantId}::uuid,${affectedQueues}::uuid[],${affectedUsers}::uuid[]) AS pending`;
+    SELECT dc_people_disable_pending(${tenantId}::uuid,${affectedQueues}::uuid[],${affectedUsers}::uuid[])
+      OR dc_voice_managed_cleanup_pending(${tenantId}::uuid,${affectedQueues}::uuid[],${affectedUsers}::uuid[]) AS pending`;
   if (disabling?.pending) voiceFail('CONFIG_BUSY', 409);
 }
 
@@ -339,6 +355,11 @@ export async function mutateConfiguration(
         // a schedule of another tenant, one that was deleted, or a draft
         if (!scheduleHeld) voiceFail('VALIDATION_FAILED', 400, { field: 'businessHoursId' });
       }
+      if (command.transfers) {
+        if (!resolveCallTransfer(process.env)) voiceFail('CAPABILITY_NOT_READY', 503);
+        const field = await unknownTransferTarget(tx, identity.tenantId, id, command.transfers);
+        if (field) voiceFail('VALIDATION_FAILED', 400, { field });
+      }
       if (kind === 'queue' && (command.recordingEnabled !== undefined || command.transcription)) {
         const before = await tx.queue.findFirstOrThrow({
           where: { tenantId: identity.tenantId, id },
@@ -433,6 +454,8 @@ export async function mutateConfiguration(
           voiceFail('VALIDATION_FAILED', 400, { field }),
         );
       if (command.hours) await writeQueueHours(tx, identity.tenantId, id, command.hours);
+      if (command.transfers)
+        await writeQueueTransfers(tx, identity.tenantId, id, command.transfers);
       if (kind === 'agent-skills')
         await tx.user.update({ where: { id }, data: { configRevision: { increment: 1 } } });
       if (kind === 'binding')
@@ -448,6 +471,7 @@ export async function mutateConfiguration(
               ...(command.transcription ? ['transcription'] : []),
               ...(command.distribution ? ['distribution'] : []),
               ...(command.hours ? ['hours'] : []),
+              ...(command.transfers ? ['transfers'] : []),
             ]
           : kind === 'binding'
             ? ['queueId', 'isActive']

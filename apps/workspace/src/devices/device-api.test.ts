@@ -4,6 +4,7 @@ import { AgentApiError } from '../agent-api-error.js';
 import {
   createVoiceDeviceApi,
   deviceCallActions,
+  deviceListFull,
   deviceReadiness,
   type VoiceDevice,
 } from './device-api.js';
@@ -124,4 +125,11 @@ test('readiness names the first thing to fix', () => {
     ),
     { state: 'NOT_READY', reason: 'MICROPHONE' },
   );
+});
+
+test('the list is full at the limit the server gives; an older API without a limit never says so', () => {
+  const devices = [device(), device({ deviceId: 'other' })];
+  assert.equal(deviceListFull({ devices, deviceLimit: 2 }), true);
+  assert.equal(deviceListFull({ devices, deviceLimit: 3 }), false);
+  assert.equal(deviceListFull({ devices }), false);
 });

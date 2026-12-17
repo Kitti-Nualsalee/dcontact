@@ -194,6 +194,104 @@ test('#1158 U2 v3: the tier-2 menu follows the rail, folds and remembers it; Mor
   );
 });
 
+test('#1187 U7.1 v3: the top bar and More lead to the management center by its own area names; without a page to manage there is no link', async ({
+  page,
+}) => {
+  let manager = true;
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await page.route('**/api/v1/me/navigation', (route) => {
+    const body = navigation({ shellV2: false, shellV3: true });
+    const consoleApp = (id: string, labelKey: string) => {
+      body.apps.push({
+        id,
+        groupId: 'settings',
+        labelKey,
+        hostApp: 'console',
+        path: `/?view=${id}`,
+      });
+    };
+    consoleApp('home', 'navigation.apps.home');
+    const managementAreas: ReturnType<typeof area>[] = [];
+    if (manager) {
+      managementAreas.push(area('home', 'home'));
+      consoleApp('tenant-people', 'navigation.apps.tenantPeople');
+      managementAreas.push(area('people', 'tenant-people'));
+      body.workspaceRail.push({
+        id: 'more',
+        labelKey: 'navigation.rail.more',
+        items: [{ appId: 'tenant-people' }],
+      });
+    }
+    return route.fulfill({ status: 200, json: { ...body, managementAreas } });
+  });
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  const center = page
+    .getByRole('banner')
+    .getByRole('link', { name: thRegExp('common:shell.managementCenter') });
+  await expect(center).toHaveAttribute('target', /^dcontact-console\|/);
+  await expect(center).toHaveAttribute('href', /view=home/);
+
+  await rail(page)
+    .getByRole('link', { name: thRegExp('common:navigation.rail.more') })
+    .click();
+  const more = page.getByRole('navigation', { name: thRegExp('common:navigation.rail.more') });
+  const people = more.getByRole('link', { name: thRegExp('common:navigation.areas.people') });
+  await expect(people).toHaveAttribute('target', /^dcontact-console\|/);
+  await expect(people).toHaveAttribute('href', /view=tenant-people/);
+
+  manager = false;
+  await page.reload();
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(rail(page)).toBeVisible();
+  await expect(center).toHaveCount(0);
+});
+
+test('#1187 U7.2 v3: the keyboard opens any page of the menus; Back and Forward never leave the document', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  await expect(rail(page)).toBeVisible();
+  await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+  const back = page.getByRole('button', { name: th('ui:shell.back'), exact: true });
+  await expect(back).toHaveAttribute('aria-disabled', 'true');
+
+  await page.keyboard.press('ControlOrMeta+k');
+  const search = page.getByRole('combobox', { name: th('ui:menuSearch.title') });
+  await expect(search).toBeFocused();
+  // arrows move through the list and wrap
+  const selected = page.locator('[role="option"][aria-selected="true"]');
+  const first = await selected.getAttribute('id');
+  await page.keyboard.press('ArrowUp');
+  expect(await selected.getAttribute('id')).not.toBe(first);
+  await page.keyboard.press('ArrowDown');
+  expect(await selected.getAttribute('id')).toBe(first);
+  await search.fill(th('common:navigation.apps.supervisorWorkspace'));
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/view=supervisor#\/team\/live$/);
+  // the keyboard continues at the new page's heading, not at the top of the document
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+
+  await page.keyboard.press('ControlOrMeta+k');
+  await search.fill(th('common:navigation.apps.internalChat'));
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#\/chat$/);
+
+  await back.click();
+  await expect(page).toHaveURL(/#\/team\/live$/);
+  await back.click();
+  await expect(page).toHaveURL(/\?authHarness=1&tenant=demo$/);
+  // the first page of this document: one more step back would drop a call
+  await expect(back).toHaveAttribute('aria-disabled', 'true');
+  await back.click({ force: true });
+  await page.getByRole('button', { name: th('ui:shell.forward'), exact: true }).click();
+  await expect(page).toHaveURL(/#\/team\/live$/);
+  expect(await page.evaluate(() => (window as { sameDocument?: boolean }).sameDocument)).toBe(true);
+});
+
 test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits at the bottom of the menu, and the menu folds at 1280 during a call', async ({
   page,
 }) => {
@@ -293,6 +391,10 @@ test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits
   await page.goto('/?tenant=demo');
 
   await callbacksItem.click();
+  // the list's heading names this page, so it takes the focus (the h1 stays the Workspace's)
+  await expect(
+    page.getByRole('heading', { name: th('workspace:layout.list.callbacksTab'), level: 2 }),
+  ).toBeFocused();
   await expect(page).toHaveURL(/\?tenant=demo#\/work\/callbacks$/);
   await expect(
     page.getByRole('heading', { name: th('workspace:layout.list.callbacksTab'), level: 2 }),
@@ -321,6 +423,8 @@ async function mockDeviceHub(page: Page) {
     attachedDeviceId: null as string | null,
     desktopOnline: true,
     phoneOnline: false,
+    phoneRevoked: false,
+    deviceLimit: 10,
     attaches: [] as unknown[],
     availability: [] as unknown[],
     interaction: null as unknown,
@@ -352,7 +456,8 @@ async function mockDeviceHub(page: Page) {
           : null,
     };
     return {
-      devices: [desk, phone],
+      devices: server.phoneRevoked ? [desk] : [desk, phone],
+      deviceLimit: server.deviceLimit,
       attachedDeviceId: server.attachedDeviceId,
       leaseId: null,
       simulatorEnabled: false,
@@ -361,6 +466,10 @@ async function mockDeviceHub(page: Page) {
   await page.route('**/api/v1/workspace/agent/voice-devices', (route) =>
     route.fulfill({ json: devices() }),
   );
+  await page.route('**/api/v1/workspace/agent/voice-devices/phone-1/revoke', async (route) => {
+    server.phoneRevoked = true;
+    await route.fulfill({ json: { revoked: true } });
+  });
   await page.route('**/api/v1/workspace/agent/voice-devices/active', async (route) => {
     const body = route.request().postDataJSON() as { deviceId: string };
     server.attaches.push(body);
@@ -530,6 +639,35 @@ test('#1158 U3 v3: the softphone row follows every page, opens the device panel 
   await expect(row).toContainText(th('dphone:deviceHub.rowState.NOT_READY'));
 });
 
+test('a full device list says so, shows when an offline device was last used, and clears after a revoke', async ({
+  page,
+}) => {
+  const server = await mockDeviceHub(page);
+  server.deviceLimit = 2;
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  await startPage(page)
+    .getByRole('button', { name: th('workspace:agentStatus.gate.enter') })
+    .click();
+  await page.getByRole('button', { name: new RegExp(th('dphone:deviceHub.softphone')) }).click();
+  const panel = page.getByRole('dialog', { name: th('dphone:deviceHub.panelTitle') });
+  const full = panel.getByText(th('dphone:deviceHub.full', { limit: 2 }));
+  await expect(full).toBeVisible();
+  const phone = panel.getByRole('listitem').filter({ hasText: 'Pixel' });
+  await expect(phone).toContainText(thRegExp('dphone:deviceHub.lastSeen', { when: '' }));
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Office PC' })).not.toContainText(
+    thRegExp('dphone:deviceHub.lastSeen', { when: '' }),
+  );
+  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/full.png` });
+
+  await phone.getByRole('button', { name: th('dphone:deviceHub.revoke') }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: th('dphone:deviceHub.revokeConfirm') })
+    .click();
+  await expect(phone).toHaveCount(0);
+  await expect(full).toHaveCount(0);
+});
+
 test('#1158 U3 v3: a reload on the start page takes its own lease back instead of saying work is elsewhere', async ({
   page,
 }) => {
@@ -596,6 +734,46 @@ test('#1158 U3 v3: during a call the softphone row opens the D-Phone panel besid
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('article', { name: th('dphone:deviceHub.title') })).toBeVisible();
   await expect(page.getByText(th('dphone:deviceHub.switchAfterWork'))).toBeVisible();
+});
+
+test('#1187 a call that ends while D-Phone is away leaves the screen by itself', async ({
+  page,
+}) => {
+  const server = await mockDeviceHub(page);
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  await startPage(page)
+    .getByRole('button', { name: th('workspace:agentStatus.gate.enter') })
+    .click();
+  await expect(startPage(page)).toBeHidden();
+  server.state = 'BUSY';
+  const call = {
+    id: '55555555-5555-4555-8555-555555555555',
+    state: 'ACTIVE',
+    direction: 'INBOUND',
+    voiceWrapupPolicy: 'VOICE_NOTE_V1',
+    version: '3',
+    caller: '0810000004',
+    callback: false,
+    queue: { id: 'queue-1', name: 'Customer care' },
+    offerExpiresAt: null,
+    answeredAt: new Date().toISOString(),
+    endedAt: null as string | null,
+  };
+  server.interaction = call;
+  server.desktopOnline = false;
+  await page.reload();
+  const active = page.getByText(th('workspace:layout.state.ACTIVE'), { exact: true });
+  await expect(active.first()).toBeVisible();
+
+  // D-Phone stays away, so no device event tells the page that the call is over
+  server.interaction = {
+    ...call,
+    state: 'WRAPUP',
+    version: '4',
+    endedAt: new Date().toISOString(),
+  };
+  await expect(active).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByRole('heading', { name: th('workspace:wrapup.title') })).toBeVisible();
 });
 
 test('#1158 U3 v3: when nobody holds the work the start page has one start button, which takes the lease', async ({
@@ -878,6 +1056,36 @@ test('#1184 U4.2 v3: my history opens inside the Workspace, the live work stays 
   await expect(liveWork).toBeVisible();
   expect(await handle!.evaluate((element) => element.isConnected)).toBe(true);
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+});
+
+test('#1187 U7 v3: every page change moves the focus to the heading, also on a page that stayed mounted', async ({
+  page,
+}) => {
+  await mockApis(page, { shellV2: false, shellV3: true });
+  await mockHistory(page);
+  await page.goto('/?authHarness=1&tenant=demo');
+  await page.getByRole('button', { name: 'Supervisor fixture', exact: true }).click();
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toBeVisible();
+  // the first page of a load keeps the browser's own start
+  await page.waitForTimeout(300);
+  await expect(heading).not.toBeFocused();
+
+  const history = workMenu(page).getByRole('link', {
+    name: thRegExp('common:navigation.apps.agentHistory'),
+  });
+  const work = workMenu(page).getByRole('link', {
+    name: thRegExp('common:navigation.apps.agentWorkspace'),
+  });
+  const historyTitle = page.getByRole('heading', { name: th('history:title'), level: 1 });
+  for (const visit of ['first', 'again']) {
+    await history.press('Enter');
+    await expect(historyTitle, visit).toBeFocused();
+    await work.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Agent Workspace' }), visit).toBeFocused();
+  }
+  await page.goBack();
+  await expect(historyTitle).toBeFocused();
 });
 
 test('#1184 U4.2 v3: during a call my history shows the way back to the call', async ({ page }) => {

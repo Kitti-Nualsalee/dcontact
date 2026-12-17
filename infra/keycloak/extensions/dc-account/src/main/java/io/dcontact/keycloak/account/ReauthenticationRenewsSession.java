@@ -1,6 +1,7 @@
 package io.dcontact.keycloak.account;
 
 import java.util.List;
+import java.util.Map;
 import org.keycloak.authentication.AuthenticationFlowContext;
 import org.keycloak.authentication.Authenticator;
 import org.keycloak.models.AuthenticatedClientSessionModel;
@@ -8,6 +9,7 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
+import org.keycloak.services.managers.AuthenticationManager;
 import org.keycloak.sessions.AuthenticationSessionModel;
 
 /**
@@ -46,9 +48,17 @@ public class ReauthenticationRenewsSession implements Authenticator {
             execution -> execution != null && PASSWORD_FORM.equals(execution.getAuthenticator()));
   }
 
+  /**
+   * Asks Keycloak for the page it would show after the forms: an action already set on the user, one it only finds now (an
+   * expired password, an unverified email), one the app asked for (kc_action) or a consent.
+   */
   private static boolean actionsWaiting(AuthenticationFlowContext context) {
-    return context.getUser().getRequiredActionsStream().findAny().isPresent()
-        || !context.getAuthenticationSession().getRequiredActions().isEmpty();
+    return AuthenticationManager.nextRequiredAction(
+            context.getSession(),
+            context.getAuthenticationSession(),
+            context.getHttpRequest(),
+            context.getEvent())
+        != null;
   }
 
   private static void renew(AuthenticationFlowContext context) {
@@ -75,7 +85,22 @@ public class ReauthenticationRenewsSession implements Authenticator {
         current.getBrokerSessionId(),
         current.getBrokerUserId());
     // a client session keeps its own start time, which also caps the refresh token
-    clients.forEach(AuthenticatedClientSessionModel::restartClientSession);
+    clients.forEach(ReauthenticationRenewsSession::restart);
+  }
+
+  /**
+   * Restarting a client session drops its notes, among them the issuer Keycloak puts in refreshed tokens. Keycloak
+   * forgives one second, so an app that refreshed just before the renewal keeps its token — and would get unusable
+   * ones from then on. Keep every note but those the restart sets itself (the new start times).
+   */
+  private static void restart(AuthenticatedClientSessionModel client) {
+    Map<String, String> before = Map.copyOf(client.getNotes());
+    client.restartClientSession();
+    Map<String, String> after = Map.copyOf(client.getNotes());
+    before.forEach(
+        (name, value) -> {
+          if (!after.containsKey(name)) client.setNote(name, value);
+        });
   }
 
   @Override

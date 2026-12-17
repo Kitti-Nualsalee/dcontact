@@ -8,6 +8,9 @@ export interface IncomingCall {
   id: string;
   caller: string;
   queue: string;
+  /** what kind of call it is and how it is read out, when it is not a customer's */
+  kind?: string;
+  announcement?: string;
   pending?: boolean;
   error?: string;
   /** #1158 U3: the D-Phone device the call rings on (device-hub mode) */
@@ -134,7 +137,8 @@ export function IncomingPopup({ call, chats, onAcceptCall, onAcceptChat }: Incom
       {/* always mounted so a new call is read out; the chat list already announces new chats */}
       <p className="aw-visually-hidden" aria-live="assertive">
         {shownCall
-          ? t('incomingPopup.announceCall', { caller: shownCall.caller, queue: shownCall.queue })
+          ? (shownCall.announcement ??
+            t('incomingPopup.announceCall', { caller: shownCall.caller, queue: shownCall.queue }))
           : ''}
       </p>
       {shownId ? (
@@ -153,7 +157,7 @@ export function IncomingPopup({ call, chats, onAcceptCall, onAcceptChat }: Incom
               <p className="aw-incoming-kind">
                 {chat
                   ? t('incomingPopup.chat', { channel: chat.channel })
-                  : t('incomingPopup.call')}
+                  : (shownCall?.kind ?? t('incomingPopup.call'))}
               </p>
               <strong className="aw-incoming-who">{shownCall?.caller ?? chat?.visitor}</strong>
             </div>

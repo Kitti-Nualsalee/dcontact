@@ -10,6 +10,8 @@ export interface ShellApp {
   external: boolean;
   /** #1158 the app it lives in, for the named window; set by `toShellModel` */
   hostApp?: HostApp;
+  /** #1187 U7.1: a link back to the live window: when it is open, it keeps the page it shows */
+  resume?: boolean;
 }
 
 export interface ShellGroup {

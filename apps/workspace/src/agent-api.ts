@@ -7,6 +7,14 @@ import { createWebchatApi, type WebchatApi } from './webchat/webchat-api.js';
 import { createVoiceDeviceApi, type VoiceDeviceApi } from './devices/device-api.js';
 import type { FlowDataItem } from './flow-data.js';
 import type { RecordingAnswer, RecordingState } from './recording-control.js';
+import type {
+  CallTransfer,
+  CallTransferApi,
+  ConsultCall,
+  ConsultTarget,
+  TransferTarget,
+  TransferredFrom,
+} from './call-transfer.js';
 import type { SipCredentialLease } from './dphone/dphone.js';
 
 export interface AgentWorkspaceSnapshot {
@@ -22,6 +30,8 @@ export interface AgentWorkspaceSnapshot {
     wfmMyShiftsV1?: number;
     /** #1086 the deployment has outbound preview dialing on */
     outboundPreviewV1?: number;
+    /** #1267 the deployment lets Agents transfer calls */
+    callTransferV1?: number;
   };
   agent: {
     id: string;
@@ -54,7 +64,16 @@ export interface AgentWorkspaceSnapshot {
     flowData?: FlowDataItem[];
     /** AM2.4 present while the Agent may pause the recording of this call */
     recording?: RecordingState;
+    /** #1267 whether this kind of call can be transferred; absent on calls outside the managed runtime */
+    transferable?: boolean;
+    transferKinds?: ('QUEUE' | 'CONSULT')[];
+    /** #1267 the Agent's latest transfer of this call */
+    transfer?: CallTransfer;
+    /** #1267 who transferred the call to this Agent */
+    transferredFrom?: TransferredFrom;
   } | null;
+  /** #1267 a colleague calls this Agent before a transfer; only while there is no call in hand */
+  consult?: ConsultCall;
 }
 
 export type AfterWork = { state: 'AVAILABLE' } | { state: 'BREAK'; reasonCode: string };
@@ -189,6 +208,8 @@ export interface AgentWorkspaceApi {
   preview?: PreviewApi;
   /** #1100 the Agent's D-Phone devices through the Device Hub */
   voiceDevices?: VoiceDeviceApi;
+  /** #1267 sending the call in hand to another queue */
+  transfers?: CallTransferApi;
   snapshot(): Promise<AgentWorkspaceSnapshot>;
   becomeAvailable(workSessionLeaseId: string): Promise<void>;
   /** #937 the Agent sets Not Ready + reason, or Offline, themselves */
@@ -281,16 +302,17 @@ export function createAgentWorkspaceApi(options: AgentWorkspaceApiOptions): Agen
     });
     if (!response.ok) throw new Error(`${path} failed with HTTP ${response.status}`);
   }
+  async function apiError(response: Response): Promise<AgentApiError> {
+    const body: unknown = await response.json().catch(() => undefined);
+    const code =
+      body && typeof body === 'object' && 'code' in body && typeof body.code === 'string'
+        ? body.code
+        : 'REQUEST_FAILED';
+    return new AgentApiError(response.status, code);
+  }
   async function resultRequest(path: string, init: RequestInit): Promise<WrapupResultV1> {
     const response = await send(path, { ...init, cache: 'no-store' });
-    if (!response.ok) {
-      const body: unknown = await response.json().catch(() => undefined);
-      const code =
-        body && typeof body === 'object' && 'code' in body && typeof body.code === 'string'
-          ? body.code
-          : 'REQUEST_FAILED';
-      throw new AgentApiError(response.status, code);
-    }
+    if (!response.ok) throw await apiError(response);
     const result: unknown = await response.json();
     if (
       !result ||
@@ -432,6 +454,46 @@ export function createAgentWorkspaceApi(options: AgentWorkspaceApiOptions): Agen
       );
       if (!response.ok) throw new AgentApiError(response.status, 'REQUEST_FAILED');
       return (await response.json()) as RecordingAnswer;
+    },
+    transfers: {
+      async targets(interactionId) {
+        const response = await send(
+          `/api/v1/workspace/agent/interactions/${encodeURIComponent(interactionId)}/transfer-targets`,
+          { cache: 'no-store' },
+        );
+        if (!response.ok) throw await apiError(response);
+        return ((await response.json()) as { queues: TransferTarget[] }).queues;
+      },
+      async colleagues(interactionId, search) {
+        const response = await send(
+          `/api/v1/workspace/agent/interactions/${encodeURIComponent(interactionId)}/consult-targets${
+            search ? `?search=${encodeURIComponent(search)}` : ''
+          }`,
+          { cache: 'no-store' },
+        );
+        if (!response.ok) throw await apiError(response);
+        return ((await response.json()) as { agents: ConsultTarget[] }).agents;
+      },
+      async act(transferId, action) {
+        const response = await send(
+          `/api/v1/workspace/agent/transfers/${encodeURIComponent(transferId)}/${action}`,
+          { method: 'POST' },
+        );
+        if (!response.ok) throw await apiError(response);
+        return (await response.json()) as { status: string };
+      },
+      async request(interactionId, body) {
+        const response = await send(
+          `/api/v1/workspace/agent/interactions/${encodeURIComponent(interactionId)}/transfers`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          },
+        );
+        if (!response.ok) throw await apiError(response);
+        return (await response.json()) as { status: string; reason?: string };
+      },
     },
     async dispositionChoices(interactionId) {
       const response = await send(

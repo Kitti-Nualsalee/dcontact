@@ -41,6 +41,7 @@ import { S3RecordingArchive } from './s3-recording-archive.js';
 import {
   ManagedRecordingTrigger,
   routeManagedOfferLegWithRecording,
+  SegmentRecordings,
 } from './managed-voice-recording.js';
 import { s3PromptReader, VoicePromptFiles } from './voice-prompt-files.js';
 import { RecordingCapture } from './recording-capture.js';
@@ -149,6 +150,15 @@ async function main() {
   const managed = isManagedVoiceEnabled()
     ? new ManagedVoiceTelephony({
         ...(voicePrompts ? { voicePrompts } : {}),
+        segmentRecordings: new SegmentRecordings({
+          database,
+          esl: new E1EslCommandClient({ host, port, password }),
+          recordings: recordingLifecycle,
+          recordingTasks,
+          eventId: randomUUID,
+          now: () => new Date().toISOString(),
+          log: (message, error) => console.error(`[telephony] ${message}`, error),
+        }),
         nodeId,
         database: managedDatabases[0],
         dispatchDatabase: managedDatabases[1],
@@ -209,7 +219,7 @@ async function main() {
         command.recordingId
       ) {
         if (command.vendor === 'freeswitch' && command.telephonyNodeId === nodeId)
-          await recordingCapture.apply(event.tenantId, command.recordingId, command.callUuid);
+          await recordingCapture.apply(event.tenantId, command.recordingId, command);
         return;
       }
       await commandAdapter.handle(command, event.tenantId);
@@ -391,6 +401,8 @@ async function main() {
         eventId: randomUUID,
         now: () => new Date().toISOString(),
       });
+      if (event.type === 'call.created' && event.payload.caller === 'anonymous')
+        await commandAdapter.hideCaller(event.payload.callUuid);
       await publishTelephonyCallEvent(event, {
         recordings: recordingLifecycle,
         recordingTasks,

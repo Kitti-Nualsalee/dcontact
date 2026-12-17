@@ -16,6 +16,7 @@ import {
   type ManagedVoiceEslTransport,
   type ManagedVoiceSipDomainPurpose,
 } from './managed-voice-adapter.js';
+import type { SegmentRecordings } from './managed-voice-recording.js';
 import { runManagedVoiceDue, runManagedVoiceReadiness } from './managed-voice-due.js';
 import { normalizeManagedVoiceEvent } from './managed-voice-events.js';
 import {
@@ -197,6 +198,8 @@ export interface ManagedVoiceRouting {
 }
 
 const rejectedCallsLimit = 1000;
+/** Once FreeSWITCH is there after a start, the phones that rang are read before any offer is timed out, for this long */
+const RINGING_HOLD_MS = 30_000;
 
 /** A leg the managed runtime originates to an Agent (B-leg) always has `dcontact_offer_id`; it must not be sent to legacy */
 export function isManagedOfferLeg(source: FreeSwitchEvent): boolean {
@@ -332,7 +335,11 @@ export interface ManagedVoiceTelephonyOptions {
   pushSender?: PushSender;
   /** #1248: prompt files of voice flows; absent = flows are off and bound numbers go straight to their queue */
   voicePrompts?: VoiceFlowPromptSource;
+  /** #1267: the recording of each Agent of a transferred call. Absent = nothing is recorded on this node */
+  segmentRecordings?: Pick<SegmentRecordings, 'close' | 'pause' | 'resume' | 'start'>;
   log?: (message: string, error?: unknown) => void;
+  /** for tests: how long offers wait for phones that cannot be read */
+  ringingHoldMs?: number;
 }
 
 /** Heartbeat/tick/dispatch of the managed runtime for every ACTIVE tenant on this node */
@@ -350,6 +357,10 @@ export class ManagedVoiceTelephony {
   private readonly flowCalls = new Map<string, ManagedVoiceFlowCall>();
   /** flow calls found after a restart that were not checked against FreeSWITCH yet */
   private recoverable: ManagedVoiceFlowCall[] = [];
+  /** tenants whose ringing phones were read since the start; until then their offers are not timed out */
+  private readonly ringingRead = new Set<string>();
+  private firstSubscribedAt?: number;
+  private readonly unreadRinging = new Set<string>();
   private readonly failedCommands = new Map<string, string>();
   private readonly log: (message: string, error?: unknown) => void;
   private subscribed = false;
@@ -424,7 +435,7 @@ export class ManagedVoiceTelephony {
           if (!this.portReady) throw new Error('MANAGED_VOICE_PORT_UNAVAILABLE');
           try {
             await this.adapter.bindCaller(command.tenantId, command.callUuid);
-            return await this.adapter.execute(command);
+            return await this.perform(command);
           } catch (error) {
             // the runtime keeps only DIRECT_PORT_UNCONFIRMED, so log the real cause once per command
             const reason = error instanceof Error ? error.message : String(error);
@@ -449,6 +460,33 @@ export class ManagedVoiceTelephony {
         : undefined,
       (message, error) => this.log(message, error),
     );
+  }
+
+  /** Sends the command, with what a transfer does to the recording of each Agent (#1267) */
+  private async perform(command: ManagedVoiceDirectCommand) {
+    const { tenantId, telephonyNodeId, callUuid, type } = command;
+    const call = { tenantId, telephonyNodeId, callUuid };
+    const recordings = this.options.segmentRecordings;
+    if (type === 'transfer.hold' && command.consult) await recordings?.pause(call);
+    const answer = await this.adapter.execute(command);
+    if (type === 'transfer.hold' && answer.customer === 'HELD') {
+      this.calls.add(callUuid);
+      this.flowCalls.set(callUuid, call);
+      // the next Agent must not be in the file of the first one, whose work the Router ends after this returns
+      if (!command.consult) await recordings?.close(call);
+    }
+    if (!answer.confirmed) return answer;
+    if (type === 'call.bridge' && command.takenOver) await recordings?.start(call);
+    // back with the first Agent. Also by `call.bridge`: what the Router sends again after a hold that failed
+    else if (
+      type === 'call.bridge' ||
+      (answer.customer === 'WITH_AGENT' && (type === 'transfer.hold' || command.back))
+    )
+      await recordings?.resume(call);
+    // the file that was paused for the consult; its Agent has left the call
+    else if (type === 'leg.hangup' && command.consult)
+      await recordings?.close(call, command.interactionId);
+    return answer;
   }
 
   get routing(): ManagedVoiceRouting {
@@ -519,6 +557,7 @@ export class ManagedVoiceTelephony {
   /** Readiness may be announced only after ESL confirms `events plain ...` */
   setSubscribed(subscribed: boolean) {
     this.subscribed = subscribed;
+    if (subscribed) this.firstSubscribedAt ??= Date.now();
     if (!subscribed) this.portReady = false;
   }
 
@@ -585,6 +624,44 @@ export class ManagedVoiceTelephony {
     return restored;
   }
 
+  /** Before the first subscription nothing can be read, and no command that a tick stores could be sent */
+  private get ringingHeld(): boolean {
+    return (
+      this.firstSubscribedAt === undefined ||
+      Date.now() - this.firstSubscribedAt < (this.options.ringingHoldMs ?? RINGING_HOLD_MS)
+    );
+  }
+
+  /**
+   * What happened to a phone while this node was away is read once: `portReady` follows the subscription, so FreeSWITCH
+   * tells everything after it. A call that cannot be read is tried again until the hold ends, then its offer times out.
+   */
+  private async recoverRinging() {
+    if (!this.ringingHeld) return;
+    for (const tenantId of await this.activeTenantIds()) {
+      if (this.ringingRead.has(tenantId)) continue;
+      try {
+        const unread = await this.runtime.recoverRinging(tenantId, this.options.nodeId);
+        if (!unread.length) this.ringingRead.add(tenantId);
+        for (const { callUuid, error } of unread) {
+          if (this.unreadRinging.has(callUuid)) continue;
+          this.unreadRinging.add(callUuid);
+          this.log(
+            `managed ringing call ${callUuid} of tenant ${tenantId} could not be read`,
+            error,
+          );
+        }
+      } catch (error) {
+        this.log(`managed ringing recovery of tenant ${tenantId} failed`, error);
+      }
+    }
+  }
+
+  private async tick(tenantId: string) {
+    if (this.ringingHeld && !this.ringingRead.has(tenantId)) return;
+    await this.runtime.tick(tenantId, this.options.nodeId);
+  }
+
   start() {
     const every = (index: number, work: () => Promise<void>) => {
       const timer = setInterval(() => {
@@ -615,7 +692,7 @@ export class ManagedVoiceTelephony {
           await this.activeTenantIds();
           return [...this.tenants];
         },
-        tick: (tenantId) => this.runtime.tick(tenantId, this.options.nodeId),
+        tick: (tenantId) => this.tick(tenantId),
         onError: (error) => this.log('managed due-work failed', error),
       }),
     );
@@ -665,6 +742,8 @@ export class ManagedVoiceTelephony {
     if (!this.portReady) return;
     if (this.recoverable.length)
       this.recoverable = await this.runtime.recoverFlowCalls(this.recoverable.splice(0));
+    // before any command: a cancel would end the leg of an Agent who has answered
+    await this.recoverRinging();
     for (const jobUuid of [...this.backgroundJobs].slice(0, 4)) {
       await this.adapter.backgroundJob(jobUuid);
       this.backgroundJobs.delete(jobUuid);

@@ -37,6 +37,11 @@ export const VOICE_DEVICE_HUB = Symbol('VOICE_DEVICE_HUB');
 
 /** how long a command waits for the device's ack before the API answers without it */
 export const DEVICE_ACK_WAIT_MS = 3_000;
+/**
+ * Answering takes longer: the device opens the microphone and may wait up to 5 s for ICE (sip.js) on a network that
+ * does not reach the TURN server. Stays below PENDING_STALE_MS, after which a second accept would be let through
+ */
+export const DEVICE_ACCEPT_ACK_WAIT_MS = 8_000;
 /** a heartbeat writes last_seen_at at most this often; a status change always writes */
 const SEEN_WRITE_MS = 10_000;
 const CREDENTIALS_MIN_INTERVAL_MS = 5_000;
@@ -274,7 +279,12 @@ export class VoiceDeviceHub {
         }
         if (ended === 'ENDED') return await finish({ outcome: 'ENDED_BY_SERVER' });
       }
-      const ack = this.waitForAck(actor.tenantId, plan.deviceId, input.commandId);
+      const ack = this.waitForAck(
+        actor.tenantId,
+        plan.deviceId,
+        input.commandId,
+        input.action === 'accept' ? DEVICE_ACCEPT_ACK_WAIT_MS : DEVICE_ACK_WAIT_MS,
+      );
       await this.deliver(actor, plan.deviceId, {
         type: 'command',
         commandId: input.commandId,
@@ -682,13 +692,14 @@ export class VoiceDeviceHub {
     tenantId: string,
     deviceId: string,
     commandId: string,
+    waitMs: number,
   ): Promise<DeviceAck | null> {
     const key = `${tenantId}:${deviceId}:${commandId}`;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.ackWaiters.delete(key);
         resolve(null);
-      }, DEVICE_ACK_WAIT_MS);
+      }, waitMs);
       this.ackWaiters.set(key, (ack) => {
         clearTimeout(timer);
         this.ackWaiters.delete(key);

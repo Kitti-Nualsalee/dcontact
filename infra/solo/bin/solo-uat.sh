@@ -17,6 +17,8 @@
 #
 # Tunable through env: SOLO_ENV, SOLO_SSH_USER, SOLO_SIM_TRUNK_IP (used by init-env and data)
 # Secrets are never printed: files go over scp and get chmod 600 on the target
+# Secrets are never arguments of a process either (ps shows those to every account): use stdin, a file with mode 600,
+# or the environment (`export X; docker run -e X`). scripts/solo-uat-secrets.test.mjs checks every command run here
 set -euo pipefail
 umask 077
 
@@ -174,7 +176,7 @@ EOF
 set_env_value() { # set_env_value <name> <value>
   local tmp
   tmp="$(mktemp)"
-  awk -v name="$1" -v value="$2" -F= 'BEGIN { done = 0 }
+  name="$1" value="$2" awk -F= 'BEGIN { done = 0; name = ENVIRON["name"]; value = ENVIRON["value"] }
     $1 == name { print name "=" value; done = 1; next }
     { print }
     END { if (!done) print name "=" value }' "$SOLO_ENV" >"$tmp"
@@ -192,6 +194,13 @@ profile_enabled() { # profile_enabled <name>: the compose profile is listed in C
   grep -E '^COMPOSE_PROFILES=' "$SOLO_ENV" | tail -n 1 | cut -d= -f2- | tr ',' '\n' | grep -qx "$1"
 }
 
+session_renewal() { # prints "on" or nothing; #1187 U7.3: one setting for the Workspace button and the Keycloak sign-in step
+  local value
+  value="$(env_value SOLO_SESSION_RENEWAL)"
+  [[ -z "$value" || "$value" == on ]] || fail "SOLO_SESSION_RENEWAL must be empty or on"
+  printf '%s' "$value"
+}
+
 ship_source() { # ship_source <ip>: ship the working tree (without git-ignored files) to /tmp/solo-build
   # Leave out macOS metadata (._* files): javac for the Keycloak extension tries to compile them
   ( cd "$ROOT" && git ls-files -co --exclude-standard -z |
@@ -201,10 +210,11 @@ ship_source() { # ship_source <ip>: ship the working tree (without git-ignored f
 
 cmd_build() {
   load_hosts
-  local tag softphone
+  local tag softphone renewal
   # empty = softphone in the browser; device-hub = every Agent takes calls on the D-Phone app (#1106)
   softphone="$(env_value SOLO_SOFTPHONE_CONTROL)"
   [[ -z "$softphone" || "$softphone" == device-hub ]] || fail "SOLO_SOFTPHONE_CONTROL must be empty or device-hub"
+  renewal="$(session_renewal)"
   tag="$(cd "$ROOT" && git rev-parse --short=12 HEAD)"
   if [[ -n "$(cd "$ROOT" && git status --porcelain)" ]]; then tag="$tag-dirty"; fi
   log "build image tag $tag"
@@ -219,6 +229,7 @@ cmd_build() {
       --build-arg VITE_KC_CLIENT_ID=agent-desktop \
       --build-arg VITE_WORKSPACE_KC_CLIENT_ID=agent-desktop \
       --build-arg VITE_SOFTPHONE_CONTROL=$softphone \
+      --build-arg VITE_SESSION_RENEWAL=$renewal \
       --build-arg VITE_CONSOLE_URL=https://$CONSOLE_HOST \
       --build-arg VITE_WORKSPACE_URL=https://$WORKSPACE_HOST \
       --build-arg VITE_UAT_ENVIRONMENT=solo-uat \
@@ -247,14 +258,18 @@ cmd_data() {
   # #1194: solo.env files from before the Platform Console lack the voice edge platform password
   [[ -n "$(env_value SOLO_VOICE_EDGE_PLATFORM_PASSWORD)" ]] || { set_env_value SOLO_VOICE_EDGE_PLATFORM_PASSWORD "$(secret)"; log "Set SOLO_VOICE_EDGE_PLATFORM_PASSWORD in solo.env"; }
   prepare_remote_dir "$DATA_IP" data
-  scp -q "${SSH_OPTS[@]}" "$ROOT/infra/solo/data/init-db.sh" "$ROOT/infra/voice-edge/schema.sql" \
+  scp -q "${SSH_OPTS[@]}" "$ROOT/infra/solo/data/init-db.sh" "$ROOT/infra/solo/data/psql-set.sh" "$ROOT/infra/voice-edge/schema.sql" \
     "$ROOT/infra/voice-edge/grant-kamailio.sql" "$ROOT/infra/voice-edge/grant-platform.sql" "$SOLO_ENV" "$SSH_USER@$DATA_IP:$REMOTE_ROOT/data/"
   remote "$DATA_IP" "cd $REMOTE_ROOT/data && chmod 600 solo.env && sudo SOLO_ENV=$REMOTE_ROOT/data/solo.env sh init-db.sh $reset"
   # Voice edge tables and the read-only Kamailio role.
-  # SQL goes over stdin because the postgres user cannot read files in the operator's mode-700 directory
-  remote "$DATA_IP" "cd $REMOTE_ROOT/data && sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d dcontact_voice_edge <schema.sql \
-    && sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d dcontact_voice_edge -v kamailio_password=\"\$(sed -n 's/^SOLO_KAMAILIO_DB_PASSWORD=//p' solo.env)\" <grant-kamailio.sql \
-    && sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d dcontact_voice_edge -v platform_password=\"\$(sed -n 's/^SOLO_VOICE_EDGE_PLATFORM_PASSWORD=//p' solo.env)\" <grant-platform.sql"
+  # SQL goes over stdin because the postgres user cannot read files in the operator's mode-700 directory,
+  # and so do the passwords: psql-set.sh prints a \set line that is piped in front of the SQL
+  local psql="sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d dcontact_voice_edge"
+  remote "$DATA_IP" "cd $REMOTE_ROOT/data && export SOLO_ENV=solo.env && test -r grant-kamailio.sql && test -r grant-platform.sql && $psql <schema.sql \
+    && set_line=\"\$(sh psql-set.sh kamailio_password SOLO_KAMAILIO_DB_PASSWORD)\" \
+    && { printf '%s\n' \"\$set_line\"; cat grant-kamailio.sql; } | $psql \
+    && set_line=\"\$(sh psql-set.sh platform_password SOLO_VOICE_EDGE_PLATFORM_PASSWORD)\" \
+    && { printf '%s\n' \"\$set_line\"; cat grant-platform.sql; } | $psql"
   local sim
   sim="$(env_value SOLO_SIM_TRUNK_IP)"
   if [[ -n "$sim" ]]; then
@@ -278,10 +293,13 @@ cmd_data() {
 }
 
 ops() { # ops <shell command>: run in the ops container on the stack network
-  remote "$APP_IP" "cd $REMOTE_ROOT/app && docker run --rm --network dcontact-solo_default --env-file solo.env \
-    -e DCONTACT_LINK_DATABASE_URL=\"\$(sed -n 's/^DATABASE_URL=//p' solo.env)\" \
-    -e DCONTACT_LINK_ADMIN_PASSWORD=\"\$(sed -n 's/^SOLO_ADMIN_PASSWORD=//p' solo.env)\" \
-    -e DCONTACT_LINK_AGENT_PASSWORD=\"\$(sed -n 's/^SOLO_AGENT_PASSWORD=//p' solo.env)\" \
+  # `-e NAME` without a value: docker takes it from the exported variable, so ps does not show it
+  remote "$APP_IP" "cd $REMOTE_ROOT/app \
+    && export DCONTACT_LINK_DATABASE_URL=\"\$(sed -n 's/^DATABASE_URL=//p' solo.env)\" \
+    && export DCONTACT_LINK_ADMIN_PASSWORD=\"\$(sed -n 's/^SOLO_ADMIN_PASSWORD=//p' solo.env)\" \
+    && export DCONTACT_LINK_AGENT_PASSWORD=\"\$(sed -n 's/^SOLO_AGENT_PASSWORD=//p' solo.env)\" \
+    && docker run --rm --network dcontact-solo_default --env-file solo.env \
+    -e DCONTACT_LINK_DATABASE_URL -e DCONTACT_LINK_ADMIN_PASSWORD -e DCONTACT_LINK_AGENT_PASSWORD \
     -e SOLO_API_ORIGIN=http://api:3000 \
     dcontact-solo/ops:$IMAGE_TAG sh -ec '$1'"
 }
@@ -356,6 +374,8 @@ line_tunnel_enabled() {
 
 cmd_app() {
   load_hosts
+  local renewal
+  renewal="$(session_renewal)"
   if line_tunnel_enabled; then
     grep -qE '^CLOUDFLARE_TUNNEL_TOKEN=.+' "$SOLO_ENV" || fail "COMPOSE_PROFILES has line-tunnel but CLOUDFLARE_TUNNEL_TOKEN is empty"
   fi
@@ -389,8 +409,15 @@ cmd_app() {
   local compose="cd $REMOTE_ROOT/app && docker compose --env-file solo.env"
   remote "$APP_IP" "$compose up -d redis redpanda redpanda-init object-storage mailpit keycloak"
   wait_healthy keycloak 60
+  if [[ "$renewal" == on ]]; then
+    # before the new Workspace is served (its button needs this step) and before the migrations, so a refusal changes nothing else
+    log "Keycloak browser flow: signing in again renews the session (SOLO_SESSION_RENEWAL=on)"
+    ops 'node scripts/keycloak-account-service-setup.mjs --browser-flow-only --renew-session-on-reauth && node scripts/keycloak-account-service-setup.mjs --browser-flow-only --renew-session-on-reauth --verify'
+  fi
   log "Object storage buckets, migrate, rls, app database seed and Keycloak user linking"
-  ops 'node scripts/object-storage-init.mjs && pnpm db:migrate && pnpm db:rls && pnpm db:seed && node scripts/link-keycloak-dev-identity.mjs && node scripts/keycloak-solo-hardening.mjs'
+  # the Prisma CLI passes DATABASE_URL to its engine as an argument; the wrapper keeps the password out of it
+  local prisma='node infra/solo/app/prisma-without-argv-secret.mjs'
+  ops "node scripts/object-storage-init.mjs && $prisma pnpm db:migrate && $prisma pnpm db:rls && pnpm db:seed && node scripts/link-keycloak-dev-identity.mjs && node scripts/keycloak-solo-hardening.mjs"
   if profile_enabled platform; then
     log "Platform Console clients and the password + OTP flow in Keycloak (no dev users)"
     ops "PLATFORM_CONSOLE_REDIRECT=https://$CONSOLE_HOST:8443 node scripts/keycloak-platform-setup.mjs --no-dev-users"
@@ -485,8 +512,8 @@ cmd_sim_carrier() {
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' RETURN
   for file in pjsip.conf extensions.conf queues.conf rtp.conf modules.conf; do
-    sed -e "s/@CARRIER_IP@/$DATA_IP/g" -e "s/@EDGE_IP@/$VOICE_IP/g" -e "s/@PASSWORD@/$password/g" \
-      "$ROOT/infra/solo/sim-carrier/$file" >"$work/$file"
+    sed -e "s/@CARRIER_IP@/$DATA_IP/g" -e "s/@EDGE_IP@/$VOICE_IP/g" \
+      -f <(printf 's/@PASSWORD@/%s/g\n' "$password") "$ROOT/infra/solo/sim-carrier/$file" >"$work/$file"
   done
   log "Installing Asterisk on the data VM ($DATA_IP)"
   remote "$DATA_IP" "dpkg -s asterisk >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -q asterisk asterisk-core-sounds-en-gsm >/dev/null"
@@ -564,16 +591,18 @@ cmd_platform_operator() {
   local passwords
   passwords="$(dirname "$SOLO_ENV")/platform-operators.env"
   ( umask 077; printf '%s=%s # pending\n' "$username" "$password" >>"$passwords" )
-  result="$(printf '%s' "$password" | remote "$APP_IP" "cd $REMOTE_ROOT/app && docker run --rm -i --network dcontact-solo_default \
+  result="$(printf '%s' "$password" | remote "$APP_IP" "cd $REMOTE_ROOT/app \
+    && export KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=\"\$(sed -n 's/^KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=//p' solo.env)\" \
+    && export KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD=\"\$(sed -n 's/^KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD=//p' solo.env)\" \
+    && docker run --rm -i --network dcontact-solo_default \
     -e KEYCLOAK_ADMIN_URL=http://keycloak:8080/auth \
-    -e KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=\"\$(sed -n 's/^KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=//p' solo.env)\" \
-    -e KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD=\"\$(sed -n 's/^KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD=//p' solo.env)\" \
+    -e KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME -e KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD \
     -e PLATFORM_UAT_OPERATOR_USERNAME=$username -e PLATFORM_UAT_OPERATOR_EMAIL=$email \
     dcontact-solo/ops:$IMAGE_TAG node scripts/platform-uat-create-operator.mjs")"
   subject="$(printf '%s' "$result" | sed -n 's/.*"subject":"\([0-9a-f-]\{36\}\)".*/\1/p')"
   [[ -n "$subject" ]] || fail "the operator was not created (its line in $passwords stays marked pending)"
-  ( umask 077; awk -v line="$username=$password # pending" -v done="$username=$password" \
-      '$0 == line { print done; next } { print }' "$passwords" >"$passwords.tmp" && mv "$passwords.tmp" "$passwords" )
+  ( umask 077; line="$username=$password" \
+      awk '$0 == ENVIRON["line"] " # pending" { print ENVIRON["line"]; next } { print }' "$passwords" >"$passwords.tmp" && mv "$passwords.tmp" "$passwords" )
   allowlist="$(env_value SOLO_PLATFORM_OPERATOR_ALLOWLIST)"
   set_env_value SOLO_PLATFORM_OPERATOR_ALLOWLIST "${allowlist:+$allowlist,}$subject"
   scp -q "${SSH_OPTS[@]}" "$SOLO_ENV" "$SSH_USER@$APP_IP:$REMOTE_ROOT/app/solo.env"
@@ -600,5 +629,5 @@ case "${1:-}" in
   sim-softphones) cmd_sim_softphones ;;
   platform-operator) cmd_platform_operator "${2:-}" "${3:-}" ;;
   status) cmd_status ;;
-  *) sed -n '2,19p' "$0"; exit 64 ;;
+  *) sed -n '2,21p' "$0"; exit 64 ;;
 esac

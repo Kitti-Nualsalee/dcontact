@@ -9,6 +9,17 @@ export interface SupervisorSnapshot {
   }[];
   queues: { id: string; name: string; teamId: string | null; isActive: boolean }[];
   interactions: { id: string; state: 'QUEUED' | 'ASSIGNED' | 'ACTIVE' | 'WRAPUP' }[];
+  /** T7 (#1267) customers a transfer keeps waiting, the longest first; absent on older servers */
+  held?: {
+    id: string;
+    stage: 'RINGING' | 'TALKING' | 'RETURNING' | 'QUEUE' | 'REQUEUED';
+    agentName: string | null;
+    colleagueName: string | null;
+    queueName: string | null;
+    heldSeconds: number;
+  }[];
+  /** how many there are; `held` has the first 50 */
+  heldTotal?: number;
   audit: unknown[];
 }
 

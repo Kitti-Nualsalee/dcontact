@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { ManagedVoiceDirectCommand, ManagedVoiceDirectPort } from '@d-contact/router';
+import {
+  WAITING_TOKEN,
+  type ManagedVoiceDirectCommand,
+  type ManagedVoiceDirectPort,
+  type ManagedVoiceHeldCustomer,
+} from '@d-contact/router';
 import {
   isOutboundCallerId,
   OUTBOUND_EXTERNAL_NUMBER,
@@ -70,8 +75,25 @@ export function shownCallerNumber(caller: string | undefined): string {
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/** What a customer hears while no Agent is on the call: US ringing until somebody answers */
+export const WAITING_SOUND = 'tone_stream://%(2000,4000,440,480);loops=-1';
+/** Variable on the customer's leg: FreeSWITCH keeps the customer when the leg of the Agent goes away */
+const KEEP_CUSTOMER = 'park_after_bridge';
+
+/** uuid_bridge answers before the legs are joined; this is how long the join is looked for before the command repeats */
+const JOIN_PROBES = 8;
+const JOIN_PROBE_MS = 200;
+
+/**
+ * How long after the time of an offer its originate is surely over. FreeSWITCH gives up at `originate_timeout`, which
+ * is that time (rounded up to a second); the rest is for a lookup of the Agent's phone that began before it (3 seconds)
+ */
+export const ORIGINATE_OVER_MS = 10_000;
+
+type ManagedVoiceAnswer = { confirmed: boolean; customer?: ManagedVoiceHeldCustomer };
+
 export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
-  private readonly executing = new Map<string, Promise<{ confirmed: boolean }>>();
+  private readonly executing = new Map<string, Promise<ManagedVoiceAnswer>>();
   private readonly completedJobs = new Set<string>();
   constructor(
     private readonly esl: ManagedVoiceEslTransport,
@@ -151,7 +173,13 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       ) ||
       (command.offerId !== null && !uuid.test(command.offerId)) ||
       !uuid.test(command.blegUuid) ||
-      command.blegUuid === command.callUuid
+      command.blegUuid === command.callUuid ||
+      (['transfer.hold', 'transfer.bridge', 'consult.create', 'consult.bridge'].includes(
+        command.type,
+      ) &&
+        (!command.offerId || !command.transferId)) ||
+      ((command.type === 'consult.create' || command.type === 'consult.bridge') &&
+        (!uuid.test(command.firstLegUuid ?? '') || command.firstLegUuid === command.blegUuid))
     )
       throw new Error('MANAGED_VOICE_INVALID_COMMAND');
   }
@@ -205,7 +233,25 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     let blegExists = command.blegUuid ? await this.exists(command.blegUuid) : false;
     if (callerExists) callerExists = await this.owned(command, command.callUuid, false);
     if (blegExists) blegExists = await this.owned(command, command.blegUuid!, true);
-    return { callerExists, blegExists };
+    const rings = ['offer.create', 'callback.originate', 'consult.create'].includes(command.type);
+    const answered = rings && blegExists && (await this.answered(command.blegUuid));
+    return { callerExists, blegExists, ...(answered ? { blegAnswered: true as const } : {}) };
+  }
+
+  private async answered(leg: string): Promise<boolean> {
+    const time = await this.variable(leg, 'answered_time');
+    if (/^\d+$/.test(time)) return Number(time) > 0;
+    // gone since it was read, or an answer that says nothing: that must not pass for a phone that still rings
+    if (!(await this.exists(leg))) return false;
+    throw new Error('MANAGED_VOICE_PROBE_UNCONFIRMED');
+  }
+
+  /**
+   * Whether the originate of the command can no longer make a leg. Its result settles that at once; this is for a result
+   * that was lost with the Telephony that asked for it. Only the time tells then: no leg yet can also be a late one
+   */
+  private originateOver(command: ManagedVoiceDirectCommand): boolean {
+    return Date.now() >= Date.parse(command.expiresAt ?? '') + ORIGINATE_OVER_MS;
   }
 
   private async accepted(value: string) {
@@ -213,7 +259,7 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       throw new Error('MANAGED_VOICE_COMMAND_UNCONFIRMED');
   }
 
-  execute(command: ManagedVoiceDirectCommand): Promise<{ confirmed: boolean }> {
+  execute(command: ManagedVoiceDirectCommand): Promise<ManagedVoiceAnswer> {
     const key = JSON.stringify(command);
     const existing = this.executing.get(key);
     if (existing) return existing;
@@ -256,9 +302,9 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       .digest('hex');
   }
 
-  private async dispatch(command: ManagedVoiceDirectCommand): Promise<{ confirmed: boolean }> {
+  private async dispatch(command: ManagedVoiceDirectCommand): Promise<ManagedVoiceAnswer> {
     this.validate(command);
-    if (command.type === 'offer.create') {
+    if (command.type === 'offer.create' || command.type === 'consult.create') {
       if (
         !command.blegUuid ||
         !command.offerId ||
@@ -305,7 +351,9 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
         // no name: D-Phone reads the names "Callback" and "Phone" as other kinds of calls
         origination_caller_id_number: callerNumber,
         // the bridge must not replace a withheld number with what the caller's leg carries
-        ...(callerNumber === 'anonymous' ? { ignore_display_updates: 'true' } : {}),
+        ...(callerNumber === 'anonymous' || command.customerWithheld
+          ? { ignore_display_updates: 'true' }
+          : {}),
         dcontact_command_id: command.commandId,
         dcontact_command_fingerprint: this.fingerprint(command),
         dcontact_tenant_id: command.tenantId,
@@ -329,6 +377,11 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       if (!jobUuid || !uuid.test(jobUuid)) throw new Error('MANAGED_VOICE_JOB_UNCONFIRMED');
       await this.accepted(`api global_setvar dcontact_job_${jobUuid}=${command.blegUuid}`);
       if (this.completedJobs.has(jobUuid)) await this.backgroundJob(jobUuid);
+      // the first Agent hears ringing until the second one answers; without it the line is only silent
+      if (command.firstLegUuid && (await this.ofCall(command, command.firstLegUuid)))
+        await this.esl.request(
+          `api uuid_broadcast ${command.firstLegUuid} playback::${WAITING_SOUND} aleg`,
+        );
       if (!(await this.exists(command.blegUuid))) return { confirmed: false };
       if (!(await this.owned(command, command.blegUuid, true))) return { confirmed: false };
       return {
@@ -341,25 +394,51 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     if (command.type === 'call.bridge') {
       if (!state.callerExists || !state.blegExists || !command.blegUuid)
         return { confirmed: false };
-      if ((await this.variable(command.callUuid, 'bridge_uuid')) === command.blegUuid)
-        return { confirmed: true };
-      if (!command.offerId || !command.agentId || !uuid.test(command.agentId))
-        throw new Error('MANAGED_VOICE_INVALID_OFFER');
-      for (const [name, value] of Object.entries({
-        dcontact_offer_id: command.offerId,
-        dcontact_agent_id: command.agentId,
-        dcontact_bleg_uuid: command.blegUuid,
-      }))
-        await this.accepted(`api uuid_setvar ${command.callUuid} ${name} ${value}`);
+      // the two were joined by `transfer.bridge` while the call was still the work of the first Agent
+      if (command.takenOver) await this.nameAgent(command);
+      // on a held customer `bridge_uuid` may be left from before: then only the Agent's leg tells
+      if (
+        (await this.variable(command.callUuid, 'bridge_uuid')) === command.blegUuid &&
+        ((await this.variable(command.callUuid, KEEP_CUSTOMER)) !== 'true' ||
+          (await this.talking(command)))
+      )
+        return { confirmed: await this.endHold(command.callUuid) };
+      await this.nameAgent(command);
       // #979: the customer waits pre-answer until the Agent answers; if the dialplan did not answer (e.g. the pstn context)
       // uuid_bridge with an unanswered leg makes FreeSWITCH drop the customer with DESTINATION_OUT_OF_ORDER
       await this.accepted(`api uuid_answer ${command.callUuid}`);
       await this.accepted(`api uuid_bridge ${command.callUuid} ${command.blegUuid}`);
       return {
-        confirmed: (await this.variable(command.callUuid, 'bridge_uuid')) === command.blegUuid,
+        confirmed:
+          (await this.variable(command.callUuid, 'bridge_uuid')) === command.blegUuid &&
+          (await this.endHold(command.callUuid)),
       };
     }
-    if (command.type !== 'call.hangup' && command.type !== 'offer.cancel')
+    if (command.type === 'transfer.hold') {
+      try {
+        return { confirmed: true, customer: await this.hold(command, state) };
+      } catch (error) {
+        // the customer may have hung up between two of the steps
+        if (!(await this.exists(command.callUuid))) return { confirmed: true, customer: 'GONE' };
+        throw error;
+      }
+    }
+    if (command.type === 'consult.bridge')
+      return { confirmed: state.blegExists && (await this.joinAgents(command)) };
+    if (command.type === 'transfer.bridge') {
+      try {
+        const customer = await this.joinCustomer(command, state);
+        return customer ? { confirmed: true, customer } : { confirmed: false };
+      } catch (error) {
+        if (!(await this.exists(command.callUuid))) return { confirmed: true, customer: 'GONE' };
+        throw error;
+      }
+    }
+    if (
+      command.type !== 'call.hangup' &&
+      command.type !== 'offer.cancel' &&
+      command.type !== 'leg.hangup'
+    )
       throw new Error('MANAGED_VOICE_UNSUPPORTED_COMMAND');
     const channels = [
       ...(state.blegExists && command.blegUuid ? [command.blegUuid] : []),
@@ -369,17 +448,144 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       const response = await this.esl.request(`api uuid_kill ${channel} NORMAL_CLEARING`);
       if (!response.startsWith('+OK') && (await this.exists(channel))) return { confirmed: false };
     }
+    let lost = false;
     if (!state.blegExists && command.blegUuid) {
+      const over = this.originateOver(command);
       const marker = await this.global(this.marker(command));
-      if (marker !== '_undef_' && marker !== '' && marker !== 'SETTLED')
-        throw new ManagedVoiceReconciliationRequiredError();
+      lost = marker !== '_undef_' && marker !== '' && marker !== 'SETTLED';
+      if (lost && !over) throw new ManagedVoiceReconciliationRequiredError();
     }
+    // also for a lost result: a leg that came up since the first look is killed by the next try
     const after = await this.readback(command);
-    if (state.blegExists && !after.blegExists)
+    if ((state.blegExists || lost) && !after.blegExists)
       await this.accepted(`api global_setvar ${this.marker(command)}=SETTLED`);
     return {
-      confirmed: !after.blegExists && (command.type === 'offer.cancel' || !after.callerExists),
+      confirmed: !after.blegExists && (command.type !== 'call.hangup' || !after.callerExists),
     };
+  }
+
+  /**
+   * Whether the Agent's leg is bridged with the customer now. It is read from the leg of the Agent: the customer's leg
+   * keeps `bridge_uuid` and `signal_bond` of the last bridge after the two were taken apart
+   */
+  private async talking(
+    command: ManagedVoiceDirectCommand,
+    to = command.callUuid,
+  ): Promise<boolean> {
+    return (await this.variable(command.blegUuid, 'signal_bond')) === to;
+  }
+
+  /** Writes on the customer's leg which Agent has the call, for the events of that leg */
+  private async nameAgent(command: ManagedVoiceDirectCommand) {
+    if (!command.offerId || !command.agentId || !uuid.test(command.agentId))
+      throw new Error('MANAGED_VOICE_INVALID_OFFER');
+    for (const [name, value] of Object.entries({
+      dcontact_offer_id: command.offerId,
+      dcontact_agent_id: command.agentId,
+      dcontact_bleg_uuid: command.blegUuid,
+    }))
+      await this.accepted(`api uuid_setvar ${command.callUuid} ${name} ${value}`);
+  }
+
+  /** Whether the leg is there and belongs to the call of the command */
+  private async ofCall(command: ManagedVoiceDirectCommand, leg: string): Promise<boolean> {
+    return (await this.exists(leg)) && (await this.owned(command, leg, false));
+  }
+
+  private async joined(command: ManagedVoiceDirectCommand, to?: string): Promise<boolean> {
+    for (let probe = 1; ; probe++) {
+      if (await this.talking(command, to)) return true;
+      if (probe === JOIN_PROBES) return false;
+      await new Promise((done) => setTimeout(done, JOIN_PROBE_MS));
+    }
+  }
+
+  /** #1267: the two Agents talk while the customer waits. Neither leg ends with the other: each still has a customer. */
+  private async joinAgents(command: ManagedVoiceDirectCommand): Promise<boolean> {
+    const first = command.firstLegUuid!;
+    if (!(await this.ofCall(command, first))) return false;
+    if (await this.talking(command, first)) return true;
+    for (const leg of [first, command.blegUuid]) await this.outliveBridge(leg, true);
+    await this.esl.request(`api uuid_break ${first} all`);
+    await this.accepted(`api uuid_bridge ${first} ${command.blegUuid}`);
+    return this.joined(command, first);
+  }
+
+  /** Every leg of an Agent is made with both variables; `hangup_after_bridge` would win when the other Agent leaves */
+  private async outliveBridge(leg: string, outlive: boolean) {
+    await this.accepted(`api uuid_setvar ${leg} hangup_after_bridge ${!outlive}`);
+  }
+
+  /**
+   * #1267: joins the waiting customer to the Agent of the command, who may still talk to the other Agent. The customer
+   * is kept through every step, so a join that fails leaves the customer waiting. Undefined = not to be told yet
+   */
+  private async joinCustomer(
+    command: ManagedVoiceDirectCommand,
+    legs: { callerExists: boolean; blegExists: boolean },
+  ): Promise<ManagedVoiceHeldCustomer | undefined> {
+    const customer = command.callUuid;
+    if (!legs.callerExists) return 'GONE';
+    if (!legs.blegExists) return 'HELD';
+    if (!(await this.talking(command))) {
+      await this.accepted(`api uuid_setvar ${customer} ${KEEP_CUSTOMER} true`);
+      await this.accepted(`api uuid_setvar ${customer} uuid_bridge_park_on_cancel true`);
+      // the ringing this Agent may still hear
+      await this.esl.request(`api uuid_break ${command.blegUuid} all`);
+      await this.accepted(`api uuid_bridge ${customer} ${command.blegUuid}`);
+      if (!(await this.joined(command))) {
+        if (!(await this.exists(customer))) return 'GONE';
+        return (await this.exists(command.blegUuid)) ? undefined : 'HELD';
+      }
+    }
+    await this.outliveBridge(command.blegUuid, false);
+    if (!(await this.endHold(customer))) return undefined;
+    return 'WITH_AGENT';
+  }
+
+  /**
+   * #1267 (ADR-043 item 3): the customer stays on the line and the Agent's leg is taken off it, still connected. Every
+   * step reads the real state first, so a command that arrives again ends where the first one did.
+   */
+  private async hold(
+    command: ManagedVoiceDirectCommand,
+    legs: { callerExists: boolean; blegExists: boolean },
+  ): Promise<ManagedVoiceHeldCustomer> {
+    const customer = command.callUuid;
+    if (!legs.callerExists) return 'GONE';
+    // before the legs are taken apart: without it the customer can go together with the Agent's leg
+    await this.accepted(`api uuid_setvar ${customer} ${KEEP_CUSTOMER} true`);
+    // uuid_bridge answers before FreeSWITCH has joined the legs: it waits for audio from the customer. A customer who
+    // sends none is still between the two states here, and this keeps that customer when the Agent's leg goes away
+    await this.accepted(`api uuid_setvar ${customer} uuid_bridge_park_on_cancel true`);
+    if ((await this.variable(customer, KEEP_CUSTOMER)) !== 'true')
+      throw new Error('MANAGED_VOICE_HOLD_UNCONFIRMED');
+    if (legs.blegExists) {
+      await this.esl.request(`api uuid_transfer ${command.blegUuid} park: inline`);
+      if (await this.talking(command)) {
+        if (!(await this.endHold(customer))) throw new Error('MANAGED_VOICE_HOLD_UNCONFIRMED');
+        return 'WITH_AGENT';
+      }
+    }
+    // the file of the first Agent has neither the waiting sound nor what the customer says meanwhile. It refuses when
+    // nothing is recorded; `SegmentRecordings.close` checks that nothing is. For a consult it is paused already
+    if (!command.consult) await this.esl.request(`api uuid_record ${customer} stop all`);
+    // FreeSWITCH leaves it on the leg, and the next bridge is confirmed by it
+    await this.accepted(`api uuid_setvar ${customer} bridge_uuid`);
+    await this.esl.request(`api uuid_break ${customer} all`);
+    // a customer who waits in silence is still held, so the answer to this does not change the result
+    await this.esl.request(
+      `api uuid_broadcast ${customer} playback::{dcontact_play=${WAITING_TOKEN}}${WAITING_SOUND} aleg`,
+    );
+    return (await this.exists(customer)) ? 'HELD' : 'GONE';
+  }
+
+  /** The customer talks to an Agent (again): from here the call ends with that Agent's leg, as any other call. */
+  private async endHold(customer: string): Promise<boolean> {
+    if ((await this.variable(customer, KEEP_CUSTOMER)) !== 'true') return true;
+    await this.accepted(`api uuid_setvar ${customer} uuid_bridge_park_on_cancel`);
+    await this.accepted(`api uuid_setvar ${customer} ${KEEP_CUSTOMER}`);
+    return (await this.variable(customer, KEEP_CUSTOMER)) !== 'true';
   }
 
   /**

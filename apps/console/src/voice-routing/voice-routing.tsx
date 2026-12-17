@@ -32,6 +32,7 @@ import { useFocusAfterRender } from './use-focus-after-render.js';
 import { DistributionPanel } from './distribution-panel.js';
 import { AfterWorkPanel } from './after-work-panel.js';
 import { HoursPanel } from './hours-panel.js';
+import { TransfersPanel } from './transfers-panel.js';
 import { RecordingPanel } from './recording-panel.js';
 import { businessHoursError } from '../business-hours/model.js';
 import { useLoad } from '../dispositions/common.js';
@@ -408,6 +409,7 @@ function CatalogSession({
                 {detail.distribution ? <Tab id="distribution">{t('tabs.distribution')}</Tab> : null}
                 {showHours ? <Tab id="hours">{t('tabs.hours')}</Tab> : null}
                 <Tab id="recording">{t('tabs.recording')}</Tab>
+                {detail.transfers ? <Tab id="transfers">{t('tabs.transfers')}</Tab> : null}
                 {showAfterWork ? <Tab id="after-work">{t('tabs.afterWork')}</Tab> : null}
               </TabList>
               {/* both panels stay mounted, so a draft in one tab survives a look at the other */}
@@ -484,6 +486,23 @@ function CatalogSession({
                   onRead={setDetail}
                 />
               </TabPanel>
+              {detail.transfers ? (
+                <TabPanel id="transfers" className="vr-panel" shouldForceMount>
+                  <TransfersPanel
+                    api={api.config}
+                    identityKey={identityKey}
+                    queue={detail}
+                    transfers={detail.transfers}
+                    teams={teams}
+                    onSaved={(queue, from) => {
+                      setDetail(queue);
+                      if (queue.configRevision)
+                        setRevisionMoved({ from, to: queue.configRevision });
+                    }}
+                    onRead={setDetail}
+                  />
+                </TabPanel>
+              ) : null}
               {showAfterWork ? (
                 <TabPanel id="after-work" className="vr-panel" shouldForceMount>
                   {api.dispositions && afterWork.data && binding ? (

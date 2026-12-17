@@ -30,6 +30,8 @@ import {
 import { syncAgentWebchatState } from '@d-contact/router';
 import { AGENT_SIP_CREDENTIALS, type AgentSipCredentialService } from './agent-sip-credentials.js';
 import { customer360Access, type CaseCustomerAccess } from './agent-cases-api.js';
+import { readCallTransfers, readConsult } from './call-transfers-api.js';
+import { openConsultOf } from './consulted-agent.js';
 import { agentSeesCustomer } from './customer-visibility.js';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 import { EmbedOriginService } from './embed-origins.js';
@@ -61,6 +63,8 @@ export const AGENT_WORKSPACE_CALLBACKS = Symbol('AGENT_WORKSPACE_CALLBACKS');
 export const AGENT_WORKSPACE_MY_SHIFTS = Symbol('AGENT_WORKSPACE_MY_SHIFTS');
 /** #1086: the deployment has outbound preview dialing on */
 export const AGENT_WORKSPACE_OUTBOUND_PREVIEW = Symbol('AGENT_WORKSPACE_OUTBOUND_PREVIEW');
+/** #1267: the deployment lets Agents transfer calls */
+export const AGENT_WORKSPACE_CALL_TRANSFER = Symbol('AGENT_WORKSPACE_CALL_TRANSFER');
 /** #1067: the deployment emits `interaction.outcome_recorded` when a disposition is recorded */
 export const AGENT_WORKSPACE_OUTCOME_EVENTS = Symbol('AGENT_WORKSPACE_OUTCOME_EVENTS');
 /** #AM3: the deployment has tenant dispositions on — the outcome event may then carry `dispositionCode` */
@@ -105,7 +109,8 @@ function callerFrom(metadata: unknown): string | null {
     record.source === 'AGENT_CALLBACK' || record.source === 'OUTBOUND_PREVIEW'
       ? record.destination
       : record.caller;
-  return typeof caller === 'string' ? caller : null;
+  // Telephony's word for a caller who withheld the number
+  return typeof caller === 'string' && caller !== 'anonymous' ? caller : null;
 }
 
 /** the customer whose number `callerFrom` shows on a call the system made; undefined = a number the caller showed us */
@@ -206,6 +211,9 @@ export class AgentWorkspaceController {
     @Optional()
     @Inject(AGENT_WORKSPACE_CUSTOMER_ACCESS)
     private readonly customerAccess: CaseCustomerAccess = customer360Access,
+    @Optional()
+    @Inject(AGENT_WORKSPACE_CALL_TRANSFER)
+    private readonly callTransferAvailable = false,
   ) {}
 
   @Get('history')
@@ -352,6 +360,13 @@ export class AgentWorkspaceController {
 
         if (interaction) dialed = dialedContact(interaction.metadata, interaction.contactId);
         const flowData = flowDataOf(interaction?.metadata);
+        // a transferred call can still be in hand after the deployment was switched off: say where it came from
+        const transfers =
+          interaction &&
+          (await readCallTransfers(transaction, actor.tenantId, actor.userId, interaction));
+        const consult = interaction
+          ? null
+          : await readConsult(transaction, actor.tenantId, actor.userId);
         return {
           capabilities: {
             voiceWrapupV1: 1,
@@ -366,6 +381,8 @@ export class AgentWorkspaceController {
             ...(this.myShiftsAvailable ? { wfmMyShiftsV1: 1 } : {}),
             // #1086 the deployment has preview dialing on — the Workspace takes and calls campaign records
             ...(this.outboundPreviewAvailable ? { outboundPreviewV1: 1 } : {}),
+            // #1267 the deployment has call transfer on — the Workspace shows the button
+            ...(this.callTransferAvailable ? { callTransferV1: 1 } : {}),
           },
           agent: {
             id: agent.id,
@@ -405,8 +422,11 @@ export class AgentWorkspaceController {
                 // #1248 what the voice flow gathered before the call reached the Agent
                 ...(flowData.length ? { flowData } : {}),
                 ...recordingControl(interaction),
+                ...transfers,
               }
             : null,
+          // #1267 a colleague calls before sending a customer on: not work of this Agent yet
+          ...(consult ? { consult } : {}),
         };
       },
     );
@@ -534,7 +554,8 @@ export class AgentWorkspaceController {
           return { state: resumed.state };
       }
       // cannot change on their own during work — use the after-work state (PUT after-work) instead
-      if (busy.length) throw new ConflictException({ code: 'WORK_SESSION_BUSY' });
+      if (busy.length || (await openConsultOf(transaction, actor.tenantId, actor.userId)))
+        throw new ConflictException({ code: 'WORK_SESSION_BUSY' });
       // #1112 Phone: customer work and a Phone call never share the voice; end the Phone call first. The same
       // per-user lock Phone takes, so a Phone call cannot start in between
       if (

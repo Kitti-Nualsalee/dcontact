@@ -26,6 +26,7 @@
     "openSettings": "Open app settings"
   },
   "signIn": {
+    "ended": "Your sign-in ended during the call. Sign in again to go on.",
     "title": "Sign in",
     "description": "Sign in as {{username}} at {{host}} with the same password as Workspace.",
     "button": "Sign in",
@@ -50,6 +51,7 @@
       "SIGNED_OUT": "Not signed in",
       "AUTH": "Your sign-in expired. Sign in again to keep taking calls.",
       "FORBIDDEN": "This account can't take calls with D-Phone yet. Contact your administrator.",
+      "DEVICE_LIMIT": "This account has reached its number of D-Phone devices. Revoke one you no longer use under Softphone or My D-Phone in Workspace, then select Connect again, or contact your administrator.",
       "REVOKED": "This device was revoked. Register it as a new device to keep using it.",
       "REPLACED": "This device connected from somewhere else. Select Connect again to use it here.",
       "UNSUPPORTED": "This D-Phone version is too old. Install the new version from your administrator."
@@ -87,6 +89,7 @@
     "hangup": "Hang up",
     "mute": "Mute",
     "mutedNote": "Your microphone is muted; the customer can't hear you",
+    "signInEnded": "Your sign-in ended. This call still works. Sign in again after the call.",
     "failed": {
       "NO_RINGING_CALL": "There is no incoming call to answer anymore",
       "NO_CALL": "There is no call anymore",
@@ -105,6 +108,7 @@
     "incomingFrom": "Incoming call from {{name}}",
     "muteSwitch": "Mute",
     "wrapupHere": "After the call, wrap up on this phone",
+    "wrapupHereAfterSignIn": "After the call, sign in again and wrap up on this phone",
     "outbound": "Calling a customer",
     "outboundHint": "Answer first, then the system calls the customer",
     "outboundTo": "Calling {{name}}. Answer to start the call",

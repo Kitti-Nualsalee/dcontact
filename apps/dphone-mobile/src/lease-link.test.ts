@@ -66,7 +66,10 @@ class FakeTimers implements WorkSessionTimers {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function setup(holder: object | null = null) {
+function setup(
+  holder: object | null = null,
+  accessToken: () => Promise<string | undefined> = async () => 'token-1',
+) {
   const sockets: FakeSocket[] = [];
   const states: WorkSessionState[] = [];
   const events: unknown[] = [];
@@ -90,7 +93,7 @@ function setup(holder: object | null = null) {
       if (method === 'DELETE') return new Response(null, { status: 204 });
       return new Response(JSON.stringify(lease), { status: 201 });
     },
-    accessToken: async () => 'token-1',
+    accessToken,
     openSocket: (url) => {
       const socket = new FakeSocket(url);
       sockets.push(socket);
@@ -179,6 +182,27 @@ test('a dropped socket reconnects while the lease is still held', async () => {
   assert.equal(sockets.length, 1);
   timers.runTimeouts();
   assert.equal(sockets.length, 2);
+  sockets[1]!.open();
+  await flush();
+  assert.equal(sockets[1]!.sent[0]!.type, 'auth:connect');
+});
+
+test('#1187 a socket that cannot get a token closes and is tried again', async () => {
+  let online = false;
+  const { link, sockets, timers } = setup(null, async () => {
+    if (!online) throw new Error('UNAVAILABLE');
+    return 'token-1';
+  });
+  link.start();
+  await flush();
+  await link.acquire();
+  sockets[0]!.open();
+  await flush();
+  assert.deepEqual(sockets[0]!.sent, []);
+  assert.equal(sockets[0]!.closed, 1000);
+  online = true;
+  sockets[0]!.drop(1000);
+  timers.runTimeouts();
   sockets[1]!.open();
   await flush();
   assert.equal(sockets[1]!.sent[0]!.type, 'auth:connect');

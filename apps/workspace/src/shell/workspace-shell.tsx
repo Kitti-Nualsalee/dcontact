@@ -8,7 +8,7 @@ import { useLiveChat } from '../internal-chat/live-chat.js';
  * the softphone/WS of a call in progress (ADR-026) — so while waiting for the answer it shows a screen-preparing state instead of rendering early
  * the tokens load dynamically only when the shell is on (they carry global html/body rules) — flag off = exactly the old page
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { WorkspaceChatCallSlot } from './workspace-chat-call-slot.js';
 import { WorkspaceShellSlot, type WorkspaceWorkPage } from './workspace-shell-slots.js';
 import { LazySurface } from './lazy-surface.js';
@@ -27,10 +27,14 @@ import {
   ShellFrame,
   SubNav,
   ToastRegion,
+  focusPage,
+  TopBarLinks,
+  menuSearchItems,
   toastQueue,
   useShellNavigation,
   type HostApp,
   type ShellAreaItem,
+  type ShellAreaSection,
   type ShellUser,
 } from '@d-contact/ui-react';
 import { useShellTokens } from './tokens.js';
@@ -197,8 +201,18 @@ export function WorkspaceShell({
   const [chatCallSlot, setChatCallSlot] = useState<HTMLDivElement | null>(null);
   // #1158 U2 (v3): the rail button whose tier-2 menu is open — "More" only lives here, every other one follows the route
   const route = parseWorkspaceRoute(new URL(useWorkspaceLocation()));
+  /** the v3 shell is on; the old screen keeps its focus where it was */
+  const routed = useRef(false);
   const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => setMoreOpen(false), [route.view, route.panel, route.page]);
+  // #1187 U7: a page change moves the focus to the new page's heading, also when that page was only hidden
+  const shownPage = useRef<string | undefined>(undefined);
+  const pageKey = [route.view, route.panel, route.page].join('/');
+  useEffect(() => {
+    const changed = shownPage.current !== undefined && shownPage.current !== pageKey;
+    shownPage.current = pageKey;
+    if (changed && routed.current) focusPage();
+  }, [pageKey]);
   const [menuPreference, setMenuPreference] = useState<MenuPreference>(storedMenuPreference);
   const narrow = useNarrowScreen();
   const menuCollapsed = menuPreference ? menuPreference === 'collapsed' : narrow && workInHand;
@@ -241,7 +255,6 @@ export function WorkspaceShell({
     apiBaseUrl,
     accessToken,
     currentHost: 'workspace',
-    acceptsShellV3: true,
     hostOrigins: hostOrigins(),
     tenantAlias,
     translate,
@@ -374,6 +387,7 @@ export function WorkspaceShell({
       )}
     </>
   );
+  routed.current = nav.status === 'ready' && nav.version === 'v3';
   const tokensReady = useShellTokens(nav.status === 'ready');
   const newBuild = useNewBuild(nav.status === 'ready' && nav.version === 'v3');
   // #1184 U4.1: fetch the code of every page this menu offers once the browser is idle — a page opened after the
@@ -476,6 +490,26 @@ export function WorkspaceShell({
   };
   const v3 = nav.version === 'v3';
   const chatBadge = areas?.find((area) => area.id === 'internal-chat')?.badge;
+  // #1187 U7.1: "More" lists the areas of the management center, by the names its own menu uses; a page of this app
+  // that has no other button stays in the list
+  const managementHome = v3 ? nav.management[0] : undefined;
+  const hasManagement = v3 && nav.management.length > 0;
+  const moreSections = (sections: readonly ShellAreaSection[]): readonly ShellAreaSection[] => [
+    ...sections
+      .map((section) => ({ ...section, items: section.items.filter((item) => !item.external) }))
+      .filter((section) => section.items.length > 0),
+    {
+      id: 'management',
+      label: t('shell.managementCenter'),
+      items: nav.management.map((area) => ({
+        id: `area-${area.id}`,
+        label: area.label,
+        href: area.href,
+        external: area.external,
+        ...(area.hostApp ? { hostApp: area.hostApp } : {}),
+      })),
+    },
+  ];
   // #1158 U2 (v3): five rail buttons; "More" opens its menu in place instead of leaving the page
   const railAreas = v3
     ? nav.rail.map((area) =>
@@ -485,6 +519,7 @@ export function WorkspaceShell({
               href: `${window.location.pathname}${window.location.search}${MORE_ROUTE}`,
               external: false,
               hostApp: undefined,
+              ...(hasManagement ? { sections: moreSections(area.sections) } : {}),
             }
           : area.id === 'chat' && chatBadge
             ? { ...area, badge: chatBadge }
@@ -539,6 +574,20 @@ export function WorkspaceShell({
         }
       : area,
   );
+  // #1187 U7.2: every page of this app's menus, then the management center's, as the menus name them
+  const menuSearch = v3
+    ? [
+        ...menuSearchItems(
+          (withWorkPages ?? []).map((area) =>
+            area.id === 'more' && hasManagement
+              ? { ...area, sections: area.sections.filter(({ id }) => id !== 'management') }
+              : area,
+          ),
+          { onSelect: (item) => () => void onNavigate(item.href) },
+        ),
+        ...menuSearchItems(nav.management, { prefix: t('shell.managementCenter') }),
+      ]
+    : undefined;
   // #1164: a Phone-only employee is always on Phone, whatever the route says
   const currentRail = moreOpen ? 'more' : appId === 'phone' ? 'phone' : railOf(route);
   const menuArea = v3
@@ -565,7 +614,9 @@ export function WorkspaceShell({
       title={menuArea.label}
       sections={menuArea.sections.map((section) => ({
         id: section.id,
+        ...(section.id === 'management' ? { label: section.label } : {}),
         items: section.items.map((item) => ({
+          ...(section.id === 'management' ? { markExternal: item.external } : {}),
           id: item.pageId ? `${item.id}:${item.pageId}` : item.id,
           label: item.label,
           href: item.href,
@@ -659,6 +710,25 @@ export function WorkspaceShell({
         areas={railAreas}
         currentAreaId={v3 ? currentRail : undefined}
         subNav={subNav}
+        menuSearch={menuSearch}
+        topBarActions={
+          hasManagement && managementHome ? (
+            <TopBarLinks
+              label={t('shell.otherApp')}
+              markExternal
+              apps={[
+                {
+                  id: 'management-center',
+                  groupId: 'settings',
+                  label: t('shell.managementCenter'),
+                  href: managementHome.href,
+                  external: managementHome.external,
+                  ...(managementHome.hostApp ? { hostApp: managementHome.hostApp } : {}),
+                },
+              ]}
+            />
+          ) : undefined
+        }
         liveStrip={
           sessionStrip ? (
             <>

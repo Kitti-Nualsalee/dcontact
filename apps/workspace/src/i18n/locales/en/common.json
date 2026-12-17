@@ -52,7 +52,9 @@
       "dispositions": "Dispositions",
       "outboundPreview": "Preview campaigns",
       "phone": "Phone",
-      "flows": "Flows"
+      "flows": "Flows",
+      "customerImport": "Import CSV",
+      "customerAccess": "Team customer access"
     },
     "areas": {
       "internal-chat": "Chat",
@@ -116,7 +118,8 @@
       },
       "flows": {
         "flows": "Flows",
-        "entries": "Entry points"
+        "entries": "Entry points",
+        "prompts": "Voice prompts"
       }
     }
   },
@@ -144,6 +147,8 @@
       "confirm": "Sign out"
     },
     "signOutFailed": "Could not sign out. Please try again.",
-    "pinned": "Pinned"
+    "pinned": "Pinned",
+    "managementCenter": "Management center",
+    "otherApp": "Other apps"
   }
 }

@@ -474,3 +474,184 @@ for (const width of [390, 768, 1440]) {
     }
   });
 }
+
+test.describe('#1187 U7.1 the management center (ui.shell.v3)', () => {
+  const center = (roles = ['admin']) => homeNavigation(roles, true, null, true);
+
+  test('names itself, lists only the management areas, and links back to the Workspace', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockNavigation(page, { status: 200, body: center() });
+    await page.goto('/?view=journeys&tenant=demo');
+    await expect(page).toHaveTitle(th('common:shell.managementCenterTitle'));
+    await expect(
+      page.getByRole('banner').getByText(th('common:shell.managementCenter'), { exact: true }),
+    ).toBeVisible();
+    const labels = await rail(page).getByRole('link').allInnerTexts();
+    expect(labels.map((label) => label.trim())).toEqual(
+      center().managementAreas.map((area) => th(`common:${area.labelKey}`)),
+    );
+    for (const live of ['workspace', 'supervisor'])
+      await expect(
+        rail(page).getByRole('link', { name: th(`common:navigation.areas.${live}`), exact: true }),
+      ).toHaveCount(0);
+    const back = page.getByRole('link', {
+      name: new RegExp(`^${escapeRegExp(th('common:shell.backToWorkspace'))}`),
+    });
+    await expect(back).toHaveAttribute('target', /^dcontact-workspace\|/);
+    // an open Workspace keeps the page it shows
+    await expect(back).toHaveAttribute('data-live-window-resume', '');
+  });
+
+  test('a page shows its area in the menu and in the breadcrumb', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockNavigation(page, { status: 200, body: center() });
+    await page.goto('/?view=customer-tags&tenant=demo');
+    const area = th('common:navigation.areas.customers');
+    await expect(rail(page).getByRole('link', { name: area, exact: true })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await expect(
+      page.getByRole('navigation', { name: th('ui:shell.breadcrumb') }).getByRole('listitem'),
+    ).toHaveText([area, th('common:navigation.apps.customerTags')]);
+  });
+
+  test('v3 without v2 is enough for the management center', async ({ page }) => {
+    await mockNavigation(page, { status: 200, body: homeNavigation(['admin'], false, null, true) });
+    await page.goto('/?view=journeys&tenant=demo');
+    await expect(page).toHaveTitle(th('common:shell.managementCenterTitle'));
+  });
+
+  test('an Agent has no management center: Home still lists the pages they can open', async ({
+    page,
+  }) => {
+    await mockNavigation(page, { status: 200, body: center(['agent']) });
+    await page.goto('/?view=home&tenant=demo');
+    await expect(
+      page
+        .getByRole('main')
+        .getByRole('link', { name: new RegExp(escapeRegExp(th('home:names.agent-workspace'))) }),
+    ).toBeVisible();
+    await expect(page.getByText(th('home:empty'))).toHaveCount(0);
+    await expect(
+      page.getByRole('banner').getByText(th('common:shell.managementCenter'), { exact: true }),
+    ).toHaveCount(0);
+  });
+
+  test('a page of the shift opened by a link keeps its own menu though the rail does not list it', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockNavigation(page, { status: 200, body: center(['supervisor']) });
+    await page.goto('/?view=team-history&tenant=demo');
+    await expect(
+      page.getByRole('link', { name: th('common:navigation.apps.teamHistory'), exact: true }),
+    ).toHaveAttribute('aria-current', 'page');
+    await expect(rail(page).locator('[aria-current="page"]')).toHaveCount(0);
+  });
+
+  test('Home lists the same areas and names as the menu, without the pages of the shift', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockNavigation(page, { status: 200, body: center() });
+    await page.goto('/?view=home&tenant=demo');
+    await expect(page.getByRole('main').getByRole('heading', { level: 3 })).toHaveText(
+      center()
+        .managementAreas.filter((area) => area.id !== 'home')
+        .map((area) => th(`common:${area.labelKey}`)),
+    );
+    for (const app of ['agentWorkspace', 'supervisorWorkspace', 'teamHistory'])
+      await expect(
+        page.getByText(th(`common:navigation.apps.${app}`), { exact: true }),
+      ).toHaveCount(0);
+  });
+
+  test('passes axe', async ({ page }) => {
+    await mockNavigation(page, { status: 200, body: center() });
+    await page.goto('/?view=journeys&tenant=demo');
+    await expect(rail(page)).toBeVisible();
+    const result = await new AxeBuilder({ page }).include('header').include('nav').analyze();
+    expect(result.violations).toEqual([]);
+  });
+
+  test('an API that does not send the management menu keeps the v2 rail', async ({ page }) => {
+    const { managementAreas: _omitted, ...body } = center();
+    await mockNavigation(page, { status: 200, body });
+    await page.goto('/?view=journeys&tenant=demo');
+    const first = body.areas.find((area) => !['workspace', 'supervisor'].includes(area.id))!;
+    await expect(
+      rail(page).getByRole('link', { name: th(`common:${first.labelKey}`), exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('banner').getByText(th('common:shell.managementCenter'), { exact: true }),
+    ).toHaveCount(0);
+  });
+
+  test('U7.2 the keyboard opens any menu; Back and Forward walk the pages opened in this document', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockNavigation(page, { status: 200, body: center() });
+    await page.goto('/?view=voice-routing&section=queues&tenant=demo');
+    const back = page.getByRole('button', { name: th('ui:shell.back'), exact: true });
+    const forward = page.getByRole('button', { name: th('ui:shell.forward'), exact: true });
+    await expect(back).toHaveAttribute('aria-disabled', 'true');
+    await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+
+    await page.keyboard.press('ControlOrMeta+k');
+    const search = page.getByRole('combobox', { name: th('ui:menuSearch.title') });
+    await expect(search).toBeFocused();
+    await search.fill('zzzz');
+    await expect(page.getByText(th('ui:menuSearch.noMatch'))).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveCount(0);
+
+    // a sub-page of the open app switches in place
+    await page.keyboard.press('ControlOrMeta+k');
+    await search.fill(
+      `${th('common:navigation.pages.voiceRouting.skills')} ${th('common:navigation.areas.routing')}`,
+    );
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/section=skills/);
+    await expect(search).toHaveCount(0);
+    await back.click();
+    await expect(page).toHaveURL(/section=queues/);
+    await expect(back).toHaveAttribute('aria-disabled', 'true');
+    await forward.click();
+    await expect(page).toHaveURL(/section=skills/);
+    await expect(forward).toHaveAttribute('aria-disabled', 'true');
+    expect(await page.evaluate(() => (window as { sameDocument?: boolean }).sameDocument)).toBe(
+      true,
+    );
+
+    // another page: this harness has no Console router, so it loads — Back would leave the document, so it is off
+    await page.keyboard.press('ControlOrMeta+k');
+    await search.fill(th('common:navigation.apps.customerTags'));
+    await expect(page.getByRole('option')).toHaveCount(1);
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/view=customer-tags/);
+    await expect(back).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  test('U7.2 the open search passes axe, and lists the Workspace pages in their window', async ({
+    page,
+  }) => {
+    await mockNavigation(page, { status: 200, body: center() });
+    await page.goto('/?view=journeys&tenant=demo');
+    await page.getByRole('button', { name: th('ui:menuSearch.open') }).click();
+    await page.getByRole('combobox').fill(th('common:navigation.apps.supervisorWorkspace'));
+    await expect(page.getByRole('option').first()).toHaveAttribute(
+      'target',
+      /^dcontact-workspace\|/,
+    );
+    // a shift page opens in the Workspace, so the center does not offer its own copy
+    await page.getByRole('combobox').fill(th('common:navigation.apps.agentHistory'));
+    await expect(page.getByRole('option')).toHaveCount(0);
+    await page.getByRole('combobox').fill('');
+    const result = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(result.violations).toEqual([]);
+  });
+});

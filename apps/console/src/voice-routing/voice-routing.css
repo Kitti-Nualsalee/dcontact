@@ -155,6 +155,40 @@
   display: none;
 }
 
+/* T6 the queues or teams a queue transfers to: one column, so the fields keep their width when a list opens */
+.vr-group.vr-targets {
+  grid-template-columns: minmax(0, 36rem);
+}
+
+.vr-choices {
+  grid-column: 1 / -1;
+  display: grid;
+  justify-items: start;
+  gap: var(--dc-space-3);
+}
+
+.vr-choice-list {
+  display: grid;
+  /* a long name keeps its lines when the list scrolls */
+  grid-auto-rows: max-content;
+  gap: var(--dc-space-3);
+  inline-size: 100%;
+  max-block-size: 18rem;
+  overflow-y: auto;
+  padding: var(--dc-space-3);
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+}
+
+.vr-choices[data-invalid] .vr-choice-list {
+  border-color: var(--dc-critical-fg);
+}
+
+.vr-choice-name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 /* AM2.6 copying a queue */
 .vr-copy {
   display: grid;

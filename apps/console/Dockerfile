@@ -16,9 +16,13 @@ ENV PNPM_HOME=/pnpm \
   PATH=/pnpm:$PATH \
   CI=true
 RUN corepack enable && corepack prepare pnpm@9.12.0 --activate
+# a registry that drops connections must not fail the build: short waits, more tries, and the cache mounts keep what came
+ENV npm_config_fetch_timeout=15000 npm_config_fetch_retries=8 npm_config_fetch_retry_mintimeout=1000 \
+  npm_config_fetch_retry_maxtimeout=5000 npm_config_network_concurrency=6 npm_config_prefer_offline=true
 WORKDIR /repo
 COPY . .
-RUN pnpm install --frozen-lockfile --filter "@d-contact/console..." --filter "@d-contact/workspace..."
+RUN --mount=type=cache,id=dcontact-pnpm-store,target=/pnpm/store --mount=type=cache,id=dcontact-pnpm-meta,target=/root/.cache/pnpm \
+  pnpm install --frozen-lockfile --filter "@d-contact/console..." --filter "@d-contact/workspace..."
 # without VITE_API_BASE_URL = call the API same-origin (`/api/v1`) through the same proxy
 ARG VITE_KC_ISSUER
 ARG VITE_KC_CLIENT_ID=dcontact-uat-console

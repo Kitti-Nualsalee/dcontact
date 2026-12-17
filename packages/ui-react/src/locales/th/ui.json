@@ -31,7 +31,10 @@
       "en": "English"
     },
     "collapseMenu": "พับเมนู",
-    "expandMenu": "ขยายเมนู"
+    "expandMenu": "ขยายเมนู",
+    "history": "ประวัติหน้า",
+    "back": "ย้อนกลับ",
+    "forward": "ไปข้างหน้า"
   },
   "launcher": {
     "title": "แอป D-Contact",
@@ -57,5 +60,14 @@
       "compliance": "กำกับดูแล",
       "agent": "เอเจนต์"
     }
+  },
+  "menuSearch": {
+    "open": "ค้นหาเมนู",
+    "title": "ค้นหาเมนู",
+    "placeholder": "พิมพ์ชื่อเมนูหรือหมวด",
+    "results": "เมนูที่พบ",
+    "noMatch": "ไม่พบเมนูที่ตรงกับคำค้น",
+    "count": "พบ {{count}} เมนู",
+    "hint": "↑ ↓ เลือก · Enter เปิด · Esc ปิด"
   }
 }

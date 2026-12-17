@@ -16,6 +16,7 @@ import {
 } from '../agent-api';
 import { choiceForSubmit, choiceName, effectiveChoice, groupChoices } from '../dispositions';
 import type { CallContext } from '../call-context';
+import { UnsavedNote } from '../unsaved-note';
 import { CallDetails } from './call-details';
 import { Button, Card, font, TOUCH, usePalette } from '../ui/kit';
 import { errorKey } from './work-card';
@@ -127,44 +128,35 @@ export function WrapupScreen(props: {
   }, [closesAt, timeUp]);
   // what the Agent wrote and nothing has saved yet
   const written = withNote && !unfilled ? note.trim() : '';
-  const unsaved = useRef('');
-  useEffect(() => {
-    unsaved.current = written;
-  }, [written]);
   const reportUnsaved = useRef(props.onUnsaved);
   reportUnsaved.current = props.onUnsaved;
+  const [unsaved] = useState(() => new UnsavedNote((text) => reportUnsaved.current?.(text)));
+  useEffect(() => unsaved.write(written), [unsaved, written]);
   const shownRef = useRef(true);
-  const saving = useRef(false);
-  // closed elsewhere, for example by the server while the phone was locked: the text is not lost
-  const leave = () => {
-    if (unsaved.current) reportUnsaved.current?.(unsaved.current);
-  };
-  const leaveNow = useRef(leave);
-  leaveNow.current = leave;
   const save = async (timedOut = false) => {
-    if (!outcome || props.pending || saving.current) return;
-    saving.current = true;
+    if (!outcome || props.pending || unsaved.saving) return;
+    unsaved.saveStarted();
     const saved = await props.onSave(
       outcome,
       // at the end of the time, as much as the server takes
       timedOut ? Array.from(written).slice(0, NOTE_MAX).join('').trim() : note,
       timedOut || undefined,
     );
-    saving.current = false;
-    // a saved wrap-up takes this screen away before the answer gets here
+    unsaved.saveEnded(saved);
     if (saved) AccessibilityInfo.announceForAccessibility(t('wrapup.saved'));
-    else if (!shownRef.current) leaveNow.current();
     if (shownRef.current) setFailed(!saved);
   };
   const saveNow = useRef(save);
   saveNow.current = save;
+  // closed elsewhere, for example by the server while the phone was locked: the text is not lost
   useEffect(() => {
     shownRef.current = true;
+    unsaved.screenShown();
     return () => {
       shownRef.current = false;
-      if (!saving.current) leaveNow.current();
+      unsaved.screenGone();
     };
-  }, []);
+  }, [unsaved]);
   useEffect(() => {
     if (!timeUp) return;
     // what is there is saved, and tried again while the server still waits for it

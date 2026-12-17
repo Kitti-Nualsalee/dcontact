@@ -202,6 +202,33 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* #1267 after the controls, so that a changing number of rows never moves a button */
+.sv-panel-wide {
+  grid-column: 1 / -1;
+}
+
+.sv-held-scroll {
+  max-block-size: 24rem;
+  overflow-y: auto;
+}
+
+.sv-held-scroll:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus-ring-inset);
+}
+
+.sv-held {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--dc-space-4);
+}
+
+.sv-held-time {
+  font-variant-numeric: tabular-nums;
 }
 
 .sv-row-actions {

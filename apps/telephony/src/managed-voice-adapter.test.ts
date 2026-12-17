@@ -5,6 +5,7 @@ import type { ManagedVoiceDirectCommand } from '@d-contact/router';
 import {
   FreeSwitchManagedVoiceAdapter,
   type ManagedVoiceEslTransport,
+  ORIGINATE_OVER_MS,
   readManagedVoiceExternalDialTemplate,
 } from './managed-voice-adapter.js';
 
@@ -55,6 +56,7 @@ class Switch implements ManagedVoiceEslTransport {
       const variables = Object.fromEntries(
         [...value.matchAll(/([a-z_]+)=([^,}]+)/g)].map((match) => [match[1], match[2]]),
       );
+      variables.answered_time = '0';
       if (!this.deferOriginate) this.channels.set(variables.origination_uuid, variables);
       if (this.loseReply) throw new Error('response lost');
       return '+OK Job-UUID: a0000000-0000-4000-8000-000000000008';
@@ -267,14 +269,79 @@ test('a BACKGROUND_JOB that arrives before the Job-UUID mapping can still be use
   });
 });
 
-test('restart after a completion was lost while the listener was down: once the deadline passes it stays UNKNOWN/ACTION_REQUIRED', async () => {
+/** the offer command as its cancel, with the time of the offer this long ago */
+const cancelled = (agoMs: number, type: ManagedVoiceDirectCommand['type'] = 'offer.cancel') => ({
+  ...command,
+  type,
+  expiresAt: new Date(Date.now() - agoMs).toISOString(),
+});
+
+test('a lost originate result keeps a cancel open only until FreeSWITCH must have given up', async () => {
+  for (const type of ['offer.cancel', 'call.hangup'] as const) {
+    const transport = new Switch();
+    await new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local').execute(command);
+    transport.channels.delete(command.blegUuid);
+    const restarted = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+    // the time of the offer alone proves nothing: the leg can still be on its way
+    await assert.rejects(
+      restarted.execute(cancelled(ORIGINATE_OVER_MS - 2000, type)),
+      ManagedVoiceReconciliationRequiredError,
+    );
+    assert.deepEqual(await restarted.execute(cancelled(ORIGINATE_OVER_MS, type)), {
+      confirmed: true,
+    });
+    assert.equal(transport.globals.get(`dcontact_offer_${command.blegUuid}`), 'SETTLED');
+    assert.equal(transport.channels.has(command.callUuid), type === 'offer.cancel');
+  }
+});
+
+test('a leg that comes up while its lost originate is given up is killed before the cancel is confirmed', async () => {
+  const transport = new Switch();
+  await new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local').execute(command);
+  const leg = transport.channels.get(command.blegUuid)!;
+  transport.channels.delete(command.blegUuid);
+  const restarted = new FreeSwitchManagedVoiceAdapter(
+    {
+      request: async (value) => {
+        if (value.startsWith('api global_getvar')) transport.channels.set(command.blegUuid, leg);
+        return transport.request(value);
+      },
+    },
+    'fs-test',
+    'test.local',
+  );
+  assert.deepEqual(await restarted.execute(cancelled(ORIGINATE_OVER_MS)), { confirmed: false });
+  assert.notEqual(transport.globals.get(`dcontact_offer_${command.blegUuid}`), 'SETTLED');
+  assert.deepEqual(await restarted.execute(cancelled(ORIGINATE_OVER_MS)), { confirmed: true });
+  assert.equal(transport.channels.has(command.blegUuid), false);
+});
+
+test('a readback tells that the phone of an offer was answered, and never takes an unreadable answer for ringing', async () => {
+  const transport = new Switch();
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  await adapter.execute(command);
+  const there = { callerExists: true, blegExists: true };
+  assert.deepEqual(await adapter.readback(command), there);
+  const leg = transport.channels.get(command.blegUuid)!;
+  leg.answered_time = '1797479111083914';
+  for (const type of ['offer.create', 'callback.originate'] as const)
+    assert.deepEqual(await adapter.readback({ ...command, type }), {
+      ...there,
+      blegAnswered: true,
+    });
+  assert.deepEqual(await adapter.readback({ ...command, type: 'call.bridge' }), there);
+  leg.answered_time = '-ERR no reply';
+  await assert.rejects(adapter.readback(command), /PROBE_UNCONFIRMED/);
+});
+
+test('restart after a completion was lost while the listener was down: before that it stays UNKNOWN/ACTION_REQUIRED', async () => {
   const transport = new Switch();
   const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
   await adapter.execute(command);
   transport.channels.delete(command.blegUuid);
   const restarted = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
   await assert.rejects(
-    restarted.execute({ ...command, type: 'offer.cancel', expiresAt: '2000-01-01T00:00:00.000Z' }),
+    restarted.execute(cancelled(0)),
     (error: unknown) =>
       error instanceof ManagedVoiceReconciliationRequiredError &&
       error.code === 'MANAGED_VOICE_ORIGINATE_OUTCOME_UNKNOWN' &&
@@ -829,4 +896,256 @@ test('a callback to a customer the team may not see puts no number on the Agent 
   assert.match(agentLeg!, /ignore_display_updates=true/);
   assert.doesNotMatch(agentLeg!, /=1201/);
   assert.match(bridge!, /user\/1201@test\.local/);
+});
+
+/**
+ * #1267: a customer bridged with an Agent as FreeSWITCH 1.11.3 does it: the customer's leg keeps `bridge_uuid` and
+ * `signal_bond` after the legs were taken apart, only the Agent's leg loses `signal_bond`
+ */
+class TalkingSwitch extends Switch {
+  /** answers instead of FreeSWITCH; undefined leaves the command to it */
+  override?: (action: string, value: string) => string | undefined;
+  constructor() {
+    super();
+    const scope = { ...this.channels.get(command.callUuid)! };
+    Object.assign(this.channels.get(command.callUuid)!, {
+      bridge_uuid: command.blegUuid,
+      signal_bond: command.blegUuid,
+    });
+    this.channels.set(command.blegUuid, {
+      ...scope,
+      dcontact_offer_id: command.offerId!,
+      dcontact_agent_id: command.agentId!,
+      dcontact_bleg_uuid: command.blegUuid,
+      signal_bond: command.callUuid,
+    });
+    this.globals.set(`dcontact_offer_${command.blegUuid}`, 'SETTLED');
+  }
+  async request(value: string) {
+    const [, action, channel, name] = value.split(' ');
+    const answer = this.override?.(action!, value);
+    if (answer !== undefined) {
+      this.commands.push(value);
+      return answer;
+    }
+    const known = ['uuid_transfer', 'uuid_break', 'uuid_broadcast', 'uuid_record'].includes(
+      action!,
+    );
+    const unset = action === 'uuid_setvar' && value.split(' ').length === 4;
+    if (known || unset) this.commands.push(value);
+    if (unset) delete this.channels.get(channel!)![name!];
+    if (action === 'uuid_transfer') delete this.channels.get(channel!)!.signal_bond;
+    if (known || unset) return '+OK';
+    const result = await super.request(value);
+    if (action === 'uuid_bridge') {
+      this.channels.get(channel!)!.signal_bond = name!;
+      this.channels.get(name!)!.signal_bond = channel!;
+    }
+    return result;
+  }
+}
+const holdCommand: ManagedVoiceDirectCommand = {
+  ...command,
+  type: 'transfer.hold',
+  transferId: 'a0000000-0000-4000-8000-00000000000a',
+};
+const customerOf = (transport: Switch) => transport.channels.get(command.callUuid);
+
+test('a hold keeps the customer, takes the Agent off the call and plays the waiting sound', async () => {
+  const transport = new TalkingSwitch();
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  assert.deepEqual(await adapter.execute(holdCommand), { confirmed: true, customer: 'HELD' });
+  const steps = transport.commands.filter((value) =>
+    /setvar|transfer|record|broadcast/.test(value),
+  );
+  assert.deepEqual(steps, [
+    `api uuid_setvar ${command.callUuid} park_after_bridge true`,
+    `api uuid_setvar ${command.callUuid} uuid_bridge_park_on_cancel true`,
+    `api uuid_transfer ${command.blegUuid} park: inline`,
+    `api uuid_record ${command.callUuid} stop all`,
+    `api uuid_setvar ${command.callUuid} bridge_uuid`,
+    `api uuid_broadcast ${command.callUuid} playback::{dcontact_play=waiting}tone_stream://%(2000,4000,440,480);loops=-1 aleg`,
+  ]);
+  assert.equal(transport.channels.has(command.blegUuid), true, 'the Agent is still connected');
+  assert.deepEqual(await adapter.execute(holdCommand), { confirmed: true, customer: 'HELD' });
+  // leg.hangup ends the leg of the Agent and nothing else
+  assert.deepEqual(await adapter.execute({ ...holdCommand, type: 'leg.hangup' }), {
+    confirmed: true,
+  });
+  assert.deepEqual([...transport.channels.keys()], [command.callUuid]);
+  assert.deepEqual(await adapter.execute(holdCommand), { confirmed: true, customer: 'HELD' });
+});
+
+test('a hold that FreeSWITCH refuses leaves the customer with the Agent as before', async () => {
+  const transport = new TalkingSwitch();
+  transport.override = (action) => (action === 'uuid_transfer' ? '-ERR' : undefined);
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  assert.deepEqual(await adapter.execute(holdCommand), { confirmed: true, customer: 'WITH_AGENT' });
+  assert.equal(customerOf(transport)?.park_after_bridge, undefined);
+  assert.equal(
+    transport.commands.some((value) => value.includes('uuid_broadcast')),
+    false,
+  );
+});
+
+test('a hold says the customer is gone only when FreeSWITCH says so, at any step', async () => {
+  const gone = new TalkingSwitch();
+  gone.channels.delete(command.callUuid);
+  const adapterOf = (transport: Switch) =>
+    new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  assert.deepEqual(await adapterOf(gone).execute(holdCommand), {
+    confirmed: true,
+    customer: 'GONE',
+  });
+  const leaving = new TalkingSwitch();
+  leaving.override = (action, value) => {
+    if (action !== 'uuid_setvar' || !value.includes('park_after_bridge')) return undefined;
+    leaving.channels.delete(command.callUuid);
+    return '-ERR No such channel!';
+  };
+  assert.deepEqual(await adapterOf(leaving).execute(holdCommand), {
+    confirmed: true,
+    customer: 'GONE',
+  });
+  const unread = new TalkingSwitch();
+  unread.override = (action, value) =>
+    action === 'uuid_setvar' && value.includes('park_after_bridge') ? '-ERR' : undefined;
+  await assert.rejects(adapterOf(unread).execute(holdCommand), /UNCONFIRMED/);
+  await assert.rejects(
+    adapterOf(new TalkingSwitch()).execute({ ...holdCommand, transferId: undefined }),
+    /INVALID_COMMAND/,
+  );
+});
+
+test('a bridge ends the hold, and what FreeSWITCH left on the customer does not count as bridged', async () => {
+  const transport = new TalkingSwitch();
+  // the hold could not remove it
+  transport.override = (action, value) =>
+    action === 'uuid_setvar' && value.endsWith(' bridge_uuid') ? '+OK' : undefined;
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  await adapter.execute(holdCommand);
+  assert.equal(customerOf(transport)?.bridge_uuid, command.blegUuid);
+  const back: ManagedVoiceDirectCommand = { ...command, type: 'call.bridge' };
+  assert.deepEqual(await adapter.execute(back), { confirmed: true });
+  assert.equal(transport.commands.filter((value) => value.includes('uuid_bridge ')).length, 1);
+  assert.equal(customerOf(transport)?.park_after_bridge, undefined);
+  assert.equal(customerOf(transport)?.uuid_bridge_park_on_cancel, undefined);
+  // the bridge was made but the rest was lost: the hold still ends with the next try
+  customerOf(transport)!.park_after_bridge = 'true';
+  assert.deepEqual(await adapter.execute(back), { confirmed: true });
+  assert.equal(transport.commands.filter((value) => value.includes('uuid_bridge ')).length, 1);
+  assert.equal(customerOf(transport)?.park_after_bridge, undefined);
+});
+
+const secondLeg = 'a0000000-0000-4000-8000-0000000000b1';
+/** #1267 T5: the second Agent has no offer yet, so the request names their leg */
+const consultCommand: ManagedVoiceDirectCommand = {
+  ...holdCommand,
+  type: 'consult.create',
+  offerId: holdCommand.transferId!,
+  blegUuid: secondLeg,
+  agentId: 'a0000000-0000-4000-8000-0000000000b2',
+  agentExtension: '1102',
+  firstLegUuid: command.blegUuid,
+  caller: '1101',
+};
+const consulting = async () => {
+  const transport = new TalkingSwitch();
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  await adapter.execute({ ...holdCommand, consult: true });
+  return { transport, adapter, sent: () => transport.commands.splice(0) };
+};
+const acting = (commands: string[]) =>
+  commands.filter((value) => !/uuid_(exists|getvar)|global_/.test(value));
+
+test('#1267 the second phone never takes a withheld number from the leg of the customer', async () => {
+  const { adapter, sent } = await consulting();
+  sent();
+  await adapter.execute({ ...consultCommand, customerWithheld: true });
+  const [ring] = acting(sent());
+  assert.match(ring!, /origination_caller_id_number=1101,ignore_display_updates=true,/);
+});
+
+test('#1267 a consult rings the second Agent, joins the two, then joins the customer to the second', async () => {
+  const { transport, adapter, sent } = await consulting();
+  assert.equal(
+    sent().some((value) => value.includes('uuid_record')),
+    false,
+    'the recording is paused by its owner, not closed',
+  );
+  assert.deepEqual(await adapter.execute(consultCommand), { confirmed: true });
+  const [ring, tone] = acting(sent());
+  assert.match(ring!, /^bgapi originate \{.*origination_caller_id_number=1101,.*\}user\/1102@/);
+  assert.doesNotMatch(ring!, /ignore_display_updates/);
+  assert.equal(
+    tone,
+    `api uuid_broadcast ${command.blegUuid} playback::tone_stream://%(2000,4000,440,480);loops=-1 aleg`,
+  );
+  assert.deepEqual(await adapter.execute(consultCommand), { confirmed: true });
+  assert.deepEqual(acting(sent()), [], 'the same command rings nobody again');
+
+  const join: ManagedVoiceDirectCommand = { ...consultCommand, type: 'consult.bridge' };
+  assert.deepEqual(await adapter.execute(join), { confirmed: true });
+  assert.deepEqual(acting(sent()), [
+    `api uuid_setvar ${command.blegUuid} hangup_after_bridge false`,
+    `api uuid_setvar ${secondLeg} hangup_after_bridge false`,
+    `api uuid_break ${command.blegUuid} all`,
+    `api uuid_bridge ${command.blegUuid} ${secondLeg}`,
+  ]);
+  assert.deepEqual(await adapter.execute(join), { confirmed: true });
+  assert.deepEqual(acting(sent()), []);
+
+  const handOver: ManagedVoiceDirectCommand = { ...consultCommand, type: 'transfer.bridge' };
+  assert.deepEqual(await adapter.execute(handOver), { confirmed: true, customer: 'WITH_AGENT' });
+  assert.equal(transport.channels.get(secondLeg)?.signal_bond, command.callUuid);
+  assert.equal(transport.channels.get(secondLeg)?.hangup_after_bridge, 'true');
+  assert.equal(customerOf(transport)?.park_after_bridge, undefined);
+  sent();
+  assert.deepEqual(await adapter.execute(handOver), { confirmed: true, customer: 'WITH_AGENT' });
+  // the work of the second Agent starts now: the customer's leg names them, and nothing is joined again
+  assert.deepEqual(
+    await adapter.execute({ ...consultCommand, type: 'call.bridge', takenOver: true }),
+    { confirmed: true },
+  );
+  assert.equal(customerOf(transport)?.dcontact_bleg_uuid, secondLeg);
+  assert.equal(
+    sent().some((value) => value.includes('uuid_bridge ')),
+    false,
+  );
+});
+
+test('#1267 the customer stays held when the Agent to join is gone, and goes only when FreeSWITCH says so', async () => {
+  const back: ManagedVoiceDirectCommand = { ...holdCommand, type: 'transfer.bridge', back: true };
+  const { transport, adapter } = await consulting();
+  transport.channels.delete(command.blegUuid);
+  assert.deepEqual(await adapter.execute(back), { confirmed: true, customer: 'HELD' });
+  assert.equal(customerOf(transport)?.park_after_bridge, 'true');
+  transport.channels.delete(command.callUuid);
+  assert.deepEqual(await adapter.execute(back), { confirmed: true, customer: 'GONE' });
+
+  // FreeSWITCH takes the command and nothing is joined: not an answer, and the customer is still kept
+  const unread = await consulting();
+  unread.transport.override = (action) => (action === 'uuid_bridge' ? '+OK' : undefined);
+  assert.deepEqual(await unread.adapter.execute(back), { confirmed: false });
+  assert.equal(customerOf(unread.transport)?.park_after_bridge, 'true');
+  const refused = await consulting();
+  refused.transport.override = (action) => (action === 'uuid_bridge' ? '-ERR' : undefined);
+  await assert.rejects(refused.adapter.execute(back), /UNCONFIRMED/);
+});
+
+test('#1267 a consult command without its request or with a leg of another call is refused', async () => {
+  const { transport, adapter } = await consulting();
+  for (const values of [
+    { transferId: undefined },
+    { firstLegUuid: undefined },
+    { firstLegUuid: 'x; hupall' },
+    { firstLegUuid: secondLeg },
+  ])
+    await assert.rejects(adapter.execute({ ...consultCommand, ...values }), /INVALID_COMMAND/);
+  await adapter.execute(consultCommand);
+  transport.channels.get(command.blegUuid)!.dcontact_call_uuid = 'another call';
+  await assert.rejects(
+    adapter.execute({ ...consultCommand, type: 'consult.bridge' }),
+    /SCOPE_MISMATCH/,
+  );
 });

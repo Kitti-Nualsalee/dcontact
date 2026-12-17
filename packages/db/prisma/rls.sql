@@ -491,9 +491,10 @@ REVOKE INSERT, UPDATE, DELETE ON tenant_voice_provisioning_policies FROM dcontac
 REVOKE UPDATE, DELETE ON voice_config_commands, voice_config_command_receipts, voice_config_audit FROM dcontact_app;
 REVOKE INSERT, UPDATE, DELETE ON voice_managed_queue_policies FROM dcontact_app;
 GRANT INSERT ON voice_managed_queue_policies TO dcontact_app;
--- AM2.1, AM2.3, AM2.6: only these columns, and only inside an Admin's QUEUE_UPDATE command (voice_queue_policy_guard)
+-- AM2.1, AM2.3, AM2.6, T6: only these columns, and only inside an Admin's QUEUE_UPDATE command (voice_queue_policy_guard)
 GRANT UPDATE (offer_timeout_sec, max_total_preanswer_sec, terminal_action, no_answer_rest_sec, overflow_queue_id,
-  skill_relax_after_sec, skill_relax_by, business_hours_id, closed_action, closed_queue_id)
+  skill_relax_after_sec, skill_relax_by, business_hours_id, closed_action, closed_queue_id,
+  transfer_queues, transfer_queue_ids, transfer_agents, transfer_team_ids)
   ON voice_managed_queue_policies TO dcontact_app;
 GRANT EXECUTE ON FUNCTION dc_voice_lock_policy_refs(uuid) TO dcontact_app;
 REVOKE ALL ON FUNCTION dc_voice_lock_config_refs(uuid,uuid[],uuid[]) FROM PUBLIC;
@@ -583,6 +584,14 @@ REVOKE ALL ON FUNCTION dc_voice_managed_runtime_ready(uuid,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION dc_voice_managed_runtime_ready(uuid,text) TO dcontact_app;
 REVOKE ALL ON FUNCTION dc_voice_managed_cleanup_pending(uuid,uuid[],uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION dc_voice_managed_cleanup_pending(uuid,uuid[],uuid[]) TO dcontact_app;
+
+-- #1267 call transfer (ADR-043): the managed runtime writes the requests; what was asked for never changes
+ALTER TABLE voice_transfers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE voice_transfers FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON voice_transfers FROM dcontact_app;
+GRANT SELECT, INSERT ON voice_transfers TO dcontact_app;
+GRANT UPDATE (status, reason, note, customer_held_at, consult_extension, consult_leg_uuid, consult_expires_at,
+  new_interaction_id) ON voice_transfers TO dcontact_app;
 
 -- #1112 Phone (ADR-040): the API inserts, Telephony claims and fails a row; nobody rewrites the request
 ALTER TABLE phone_calls ENABLE ROW LEVEL SECURITY;

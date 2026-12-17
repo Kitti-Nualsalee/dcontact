@@ -6,7 +6,7 @@
  * - the editor takes the full width: the shell leaves its submenu out and the editor links back
  * - what the user may do comes from the server (`canEdit`); the API checks the role on every request
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import {
   Badge,
@@ -28,7 +28,7 @@ import { ConsoleShell, type ConsoleShellProps } from '../shell/console-shell.js'
 import type { FlowFamily } from '@d-contact/flow-engine';
 import type { FlowApi, FlowSummary } from './api.js';
 import { EntriesPage } from './entries.js';
-import { FlowEditor } from './editor.js';
+import { FlowEditor, type LeaveGuard } from './editor.js';
 import { ENTRY_CHIP, errorText, formatTime } from './labels.js';
 import { PromptsPage } from './prompts-page.js';
 import { ImportFlowDialog } from './transfer-dialogs.js';
@@ -81,16 +81,26 @@ export function FlowsPage({ shell, api }: { shell: ShellProps; api: FlowApi }) {
   useEffect(() => {
     if (isOldHoursLink()) window.location.replace(businessHoursHref());
   }, []);
-  useEffect(() => {
-    const onPop = () => setLocation(readLocation());
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  const shown = useRef(location);
+  shown.current = location;
+  const leaveGuard: LeaveGuard = useRef(null);
   const go = useCallback((next: FlowsLocation) => {
     window.history.pushState(null, '', flowsHref(next));
     setLocation(next);
     requestAnimationFrame(() => document.getElementById('flows-page-title')?.focus());
   }, []);
+  useEffect(() => {
+    const onPop = () => {
+      const target = readLocation();
+      const guard = leaveGuard.current;
+      if (!guard) return setLocation(target);
+      // unsaved changes: the step already happened, so the editor takes its address back and asks first
+      window.history.pushState(null, '', flowsHref(shown.current));
+      guard(() => go(target));
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [go]);
 
   return (
     <ConsoleShell
@@ -100,7 +110,10 @@ export function FlowsPage({ shell, api }: { shell: ShellProps; api: FlowApi }) {
       hideSubNav={location.flowId !== null}
       onPageSelect={(pageId) => {
         const section = SECTIONS.find((known) => known === pageId);
-        if (section) go({ section, flowId: null });
+        if (!section) return;
+        const open = () => go({ section, flowId: null });
+        if (leaveGuard.current) leaveGuard.current(open);
+        else open();
       }}
     >
       {location.flowId ? (
@@ -113,6 +126,7 @@ export function FlowsPage({ shell, api }: { shell: ShellProps; api: FlowApi }) {
           onOpenHours={() => window.location.assign(businessHoursHref())}
           onOpenPrompts={() => go({ section: 'prompts', flowId: null })}
           onOpenFlow={(flowId) => go({ section: 'flows', flowId })}
+          leaveGuard={leaveGuard}
         />
       ) : (
         <FlowsSectionContent location={location} api={api} go={go} />

@@ -219,6 +219,11 @@ test('an Agent has at most ten active devices', async (t) => {
   const f = await setup(t);
   for (let index = 0; index < 10; index += 1) await f.register();
   await rejects(f.register(), 'DEVICE_LIMIT');
+  const { devices, deviceLimit } = await f.store.list(f.me);
+  assert.equal(devices.length, deviceLimit);
+  // revoking one makes room for a new device
+  await f.store.revoke(f.me, devices[0]!.deviceId, 'corr-limit');
+  await f.register();
 });
 
 test('RLS keeps another tenant from seeing the devices', async (t) => {

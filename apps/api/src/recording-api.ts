@@ -123,16 +123,13 @@ const CONFIRM_WAIT_MS = 5_000;
 const CONFIRM_POLL_MS = 200;
 
 function telephonyCommand(
-  interaction: { externalId: string | null; metadata: Prisma.JsonValue | null },
+  callUuid: string | null,
+  interaction: { metadata: Prisma.JsonValue | null },
   recordingPath: string,
   recordingId: string,
   type: 'recording.pause' | 'recording.resume',
 ): TelephonyCommand {
-  if (
-    !interaction.externalId ||
-    !interaction.metadata ||
-    typeof interaction.metadata !== 'object'
-  ) {
+  if (!callUuid || !interaction.metadata || typeof interaction.metadata !== 'object') {
     throw new ConflictException('recording has no active telephony call');
   }
   const metadata = interaction.metadata as Record<string, unknown>;
@@ -147,7 +144,7 @@ function telephonyCommand(
     throw new ConflictException('recording has no telephony control path');
   }
   return {
-    callUuid: interaction.externalId,
+    callUuid,
     vendor: vendor as TelephonyVendor,
     telephonyNodeId,
     type,
@@ -506,6 +503,7 @@ export class RecordingController {
             pauseIntervals: true,
             interaction: {
               select: {
+                id: true,
                 agentId: true,
                 externalId: true,
                 metadata: true,
@@ -525,6 +523,16 @@ export class RecordingController {
         ) {
           throw new ForbiddenException();
         }
+        // only the first segment of a transferred call keeps the UUID as its external id (ADR-043)
+        const segment = await transaction.voiceManagedCall.findUnique({
+          where: {
+            tenantId_interactionId: {
+              tenantId: actor.tenantId,
+              interactionId: recording.interaction.id,
+            },
+          },
+          select: { callUuid: true },
+        });
         // locked, so that two presses do not write over each other
         const [locked] = await transaction.$queryRaw<
           { intervals: Prisma.JsonValue; request: number }[]
@@ -541,6 +549,7 @@ export class RecordingController {
           status,
           request: locked!.request + 1,
           command: telephonyCommand(
+            segment?.callUuid ?? recording.interaction.externalId,
             recording.interaction,
             recording.telephonyPath,
             recording.id,

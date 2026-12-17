@@ -17,6 +17,11 @@ nsis:
   allowToChangeInstallationDirectory: false
   artifactName: D-Phone-Setup-${version}.${ext}
 mac:
+  # Ad-hoc signature until there is a Developer ID certificate. Without any signing step the bundle keeps Electron's
+  # own signature, which no longer matches, and macOS reports a downloaded copy as damaged. The hardened runtime
+  # needs a real identity (library validation rejects ad-hoc signed frameworks).
+  identity: '-'
+  hardenedRuntime: false
   category: public.app-category.business
   icon: dist/assets/icon.png
   extendInfo:

@@ -399,11 +399,13 @@
   background: var(--dc-brand-50);
 }
 
+.aw-v3-phonebar[data-state='moving'],
 .aw-v3-phonebar[data-state='wrapup'] {
   border-color: var(--dc-attention-border);
   background: var(--dc-attention-bg-subtle);
 }
 
+.aw-v3-phonebar[data-state='moving'] .aw-v3-phonebar-icon,
 .aw-v3-phonebar[data-state='wrapup'] .aw-v3-phonebar-icon {
   background: var(--dc-attention-bg);
   color: var(--dc-attention-fg);

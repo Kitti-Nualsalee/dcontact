@@ -1838,10 +1838,15 @@ export class WfmForecasting {
             AND i.queued_at >= s.interval_start AT TIME ZONE 'UTC'
             AND i.queued_at < (s.interval_start + interval '15 minutes') AT TIME ZONE 'UTC'
             AND NOT EXISTS (SELECT 1 FROM voice_managed_calls c WHERE c.tenant_id = i.tenant_id
-              AND c.interaction_id = i.id AND c.terminal_reason = 'QUEUE_CLOSED'))`;
+              AND c.interaction_id = i.id AND c.terminal_reason = 'QUEUE_CLOSED')
+            AND NOT EXISTS (SELECT 1 FROM voice_transfers t WHERE t.tenant_id = i.tenant_id
+              AND t.new_interaction_id = i.id AND t.kind = 'CONSULT' AND t.status = 'COMPLETED'))`;
   }
 
-  /** Calls refused because their queue was closed are not work of the queue: no Agent could have taken them. */
+  /**
+   * Calls refused because their queue was closed are not work of the queue: no Agent could have taken them. Nor is a
+   * call an Agent handed straight to another Agent (#1267, CONSULT): it never waited in a queue. One sent to a queue is.
+   */
   private rollupWindow(
     tx: Tx,
     tenantId: string,
@@ -1871,6 +1876,8 @@ export class WfmForecasting {
         AND i.queued_at >= ${new Date(fromMs)} AND i.queued_at < ${new Date(toMs)}
         AND NOT EXISTS (SELECT 1 FROM voice_managed_calls c WHERE c.tenant_id = i.tenant_id
           AND c.interaction_id = i.id AND c.terminal_reason = 'QUEUE_CLOSED')
+        AND NOT EXISTS (SELECT 1 FROM voice_transfers t WHERE t.tenant_id = i.tenant_id
+          AND t.new_interaction_id = i.id AND t.kind = 'CONSULT' AND t.status = 'COMPLETED')
       GROUP BY i.channel, 4
       ON CONFLICT (tenant_id, group_id, channel, interval_start) DO UPDATE SET
         offered = EXCLUDED.offered, handled = EXCLUDED.handled, abandoned = EXCLUDED.abandoned,

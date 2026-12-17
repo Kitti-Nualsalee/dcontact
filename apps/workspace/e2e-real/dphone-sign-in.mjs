@@ -8,6 +8,7 @@
  *   node_modules/.bin/electron . --remote-debugging-port=9333 --user-data-dir=<scratch dir> > <log> 2>&1
  * Then, from apps/workspace:
  *   WEBCHAT_TRIAL_AGENT_PASSWORD=... node e2e-real/dphone-sign-in.mjs <log> <scratch dir>
+ * TRIAL_CDP_PORT names the debugging port of a second app (default 9333), WEBCHAT_TRIAL_AGENT its Agent.
  * It prints the deviceId the Hub gave the app: pass it to the trial as WEBCHAT_TRIAL_DEVICE.
  */
 import { readFileSync } from 'node:fs';
@@ -22,7 +23,7 @@ if (!log || !dataDir || !password)
     'usage: WEBCHAT_TRIAL_AGENT_PASSWORD=... node dphone-sign-in.mjs <log> <user data dir>',
   );
 
-const app = await chromium.connectOverCDP('http://127.0.0.1:9333');
+const app = await chromium.connectOverCDP(`http://127.0.0.1:${process.env.TRIAL_CDP_PORT ?? 9333}`);
 const page = app.contexts()[0].pages()[0];
 // a sign-in still waiting from an earlier attempt is cancelled first
 const cancel = page.getByRole('button', { name: /ยกเลิก|cancel/i }); // allow-thai: the app's own button text

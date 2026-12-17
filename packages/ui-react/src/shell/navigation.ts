@@ -27,6 +27,8 @@ export interface NavigationResponseV1 {
   }[];
   /** #1158 U2: rail buttons of the Workspace shell `ui.shell.v3` — an older API does not send them */
   workspaceRail?: { id: string; labelKey: string; items: { appId: string }[] }[];
+  /** #1187 U7.1: the management center's menu under `ui.shell.v3` — an older API does not send it */
+  managementAreas?: NonNullable<NavigationResponseV1['areas']>;
   pins: { appIds: string[]; source: 'USER' | 'TENANT' | 'SYSTEM'; revision: number };
   limits: { maxPins: number };
   /** `shellV3` is missing from an older API = off */
@@ -79,7 +81,13 @@ export function toShellModel(
     tenantAlias?: string;
     translate: (key: string) => string;
   },
-): { apps: ShellApp[]; groups: ShellGroup[]; areas: ShellArea[]; rail: ShellArea[] } {
+): {
+  apps: ShellApp[];
+  groups: ShellGroup[];
+  areas: ShellArea[];
+  rail: ShellArea[];
+  management: ShellArea[];
+} {
   // an app with an unknown origin (deployment not configured) is dropped from the shell instead of guessing a URL
   const apps = response.apps.flatMap((app) => {
     const href = buildAppHref({
@@ -110,6 +118,7 @@ export function toShellModel(
     })),
     areas: toShellAreas(response.areas ?? [], response.apps, apps, options),
     rail: toShellAreas(railAreas(response), response.apps, apps, options),
+    management: toShellAreas(response.managementAreas ?? [], response.apps, apps, options),
   };
 }
 
@@ -229,11 +238,6 @@ export interface ShellNavigationOptions {
   hostOrigins: Partial<Record<HostApp, string>>;
   tenantAlias?: string;
   translate: (key: string) => string;
-  /**
-   * #1158 U2: `ui.shell.v3` is the Workspace shell — only Workspace passes true;
-   * elsewhere (Console) v3 alone leaves the old screen and v2 decides as before
-   */
-  acceptsShellV3?: boolean;
   /** called when saving pins fails (the screen has already reverted to the previous value) */
   onPinError?: (error: unknown) => void;
   fetch?: typeof fetch;
@@ -252,6 +256,8 @@ export type ShellNavigationState =
       version: ShellVersion;
       /** #1158 U2: rail buttons of the v3 Workspace shell (one section each = the tier-2 menu); empty on v2 */
       rail: ShellArea[];
+      /** #1187 U7.1: the management center's areas; empty on v2 and with an older API */
+      management: ShellArea[];
       pinnedIds: string[];
       maxPins: number;
       togglePin: (appId: string) => void;
@@ -300,15 +306,7 @@ export function useShellNavigation(options: ShellNavigationOptions): ShellNaviga
       .then(
         (body) =>
           active &&
-          setDecision((d) =>
-            d === 'pending'
-              ? (shellVersionOf(
-                  optionsRef.current.acceptsShellV3
-                    ? body.features
-                    : { shellV2: body.features?.shellV2 === true },
-                ) ?? 'legacy')
-              : d,
-          ),
+          setDecision((d) => (d === 'pending' ? (shellVersionOf(body.features) ?? 'legacy') : d)),
       )
       .catch(() => active && setDecision((d) => (d === 'pending' ? 'legacy' : d)));
     return () => {
@@ -394,7 +392,7 @@ export function useShellNavigation(options: ShellNavigationOptions): ShellNaviga
       ...(response ? { apps: toShellModel(response, options).apps } : {}),
     };
   }
-  const { apps, groups, areas, rail } = toShellModel(response, options);
+  const { apps, groups, areas, rail, management } = toShellModel(response, options);
   const visible = new Set(apps.map((app) => app.id));
   return {
     status: 'ready',
@@ -403,6 +401,7 @@ export function useShellNavigation(options: ShellNavigationOptions): ShellNaviga
     areas,
     version: decision,
     rail: decision === 'v3' ? rail : [],
+    management: decision === 'v3' ? management : [],
     pinnedIds: response.pins.appIds.filter((id) => visible.has(id)),
     maxPins: response.limits.maxPins,
     togglePin,

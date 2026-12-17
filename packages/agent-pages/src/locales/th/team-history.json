@@ -63,7 +63,8 @@
     "listTitleNoCount": "รายการงาน · {{period}} · {{agent}} · {{disposition}}",
     "listTitleChannels": "รายการงาน · {{period}} · {{channel}} · {{agent}} · {{disposition}} · {{count}} งาน",
     "emptyPeriodChannels": "ไม่มีงานที่จบในช่วงเวลานี้",
-    "listTitleNoCountChannels": "รายการงาน · {{period}} · {{channel}} · {{agent}} · {{disposition}}"
+    "listTitleNoCountChannels": "รายการงาน · {{period}} · {{channel}} · {{agent}} · {{disposition}}",
+    "contacts_other": "จากลูกค้าติดต่อ {{count}} ครั้ง สายที่โอนนับเป็นครั้งเดียว"
   },
   "readOnlySupervisorChannels": "แสดงงาน (สายและแชท) ที่ปิดแล้วซึ่งทีมของคุณรับ นับตามทีมของ Agent ตอนรับงาน อ่านอย่างเดียว",
   "readOnlyAdminChannels": "แสดงงาน (สายและแชท) ที่ปิดแล้วของทุกทีม นับตามทีมของ Agent ตอนรับงาน อ่านอย่างเดียว",

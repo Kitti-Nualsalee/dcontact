@@ -38,7 +38,6 @@ import {
   type CallPeer,
   type CallRecord,
 } from '../../../packages/device-protocol/src/call-log';
-import { PHONE_LEG_NAME } from '../../../packages/device-protocol/src/call-work';
 import { i18n } from './i18n';
 import { microphoneState } from './microphone';
 import { palettes, signal } from './palette';
@@ -244,14 +243,22 @@ function Setup(props: { onSetup(setup: MobileSetup): void }) {
   );
 }
 
-function SignIn(props: { setup: MobileSetup; session: MobileSession; onChange(): void }) {
+function SignIn(props: {
+  setup: MobileSetup;
+  session: MobileSession;
+  /** the sign-in ended during the last call */
+  ended: boolean;
+  onChange(): void;
+}) {
   const { t } = useTranslation();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   useAnnounce(failed ? t('signIn.failed') : undefined);
+  useAnnounce(props.ended ? t('signIn.ended') : undefined);
   return (
     <Card>
       <CardTitle>{t('signIn.title')}</CardTitle>
+      {props.ended ? <Paragraph strong>{t('signIn.ended')}</Paragraph> : null}
       <Paragraph>
         {t('signIn.description', {
           username: props.setup.username,
@@ -398,6 +405,8 @@ function Phone(props: {
   setup: MobileSetup;
   session: MobileSession;
   user: SessionUser;
+  /** #1187: Keycloak ended the sign-in during the call in hand */
+  signInEnded: boolean;
   preferences: Preferences;
   onPreferences(next: Preferences): void;
   onChangeSetup(): void;
@@ -414,6 +423,8 @@ function Phone(props: {
   const [notice, setNotice] = useState<string>();
   const [generation, setGeneration] = useState(0);
   const [peer, setPeer] = useState<CallPeer>();
+  /** the call is one of the user's own Phone number, not customer work */
+  const [phoneCall, setPhoneCall] = useState(false);
   const [log, setLog] = useState<CallRecord[]>([]);
   // the log lives in refs too: device callbacks and the stored-log load must not race a clear
   const logRef = useRef<CallRecord[]>([]);
@@ -509,9 +520,10 @@ function Phone(props: {
       if (logLoaded.current) storage.saveCallLog(setup.apiUrl, user.username, updated);
     };
     const sip = new MobileSipTransport({
-      ringing: (caller) => {
+      ringing: (caller, kind) => {
         peerRef.current = caller;
         setPeer(caller);
+        setPhoneCall(kind.phone);
         device?.sipRinging();
       },
       established: () => device?.sipEstablished(),
@@ -545,6 +557,8 @@ function Phone(props: {
             peerRef.current = undefined;
             record(finished);
           }
+          // after the record: a session lost during the call ends here, and its call history with it
+          session.callChanged(next.call !== 'IDLE');
           if (next.call === 'RINGING' && vibrateRef.current)
             Vibration.vibrate([0, 800, 1200], true);
           else Vibration.cancel();
@@ -656,6 +670,7 @@ function Phone(props: {
   const noticeKey = NOTICES.find((key) => key === notice);
   const noticeText = notice ? t(`call.failed.${noticeKey ?? 'SIP_FAILED'}`) : undefined;
   useAnnounce(noticeText);
+  useAnnounce(props.signInEnded ? t('call.signInEnded') : undefined);
 
   if (!snapshot)
     return (
@@ -673,12 +688,13 @@ function Phone(props: {
         peer={peer}
         context={
           // a call of the user's own Phone number is never about the customer work in hand
-          match.fresh && peer?.name !== PHONE_LEG_NAME
+          match.fresh && !phoneCall
             ? context
             : ringingContext(peer, match.unused, t('work.customerHidden'), Date.now())
         }
         muted={snapshot.muted}
         notice={noticeText}
+        signInEnded={props.signInEnded}
         onAccept={() => void run('accept')}
         onDecline={() => void run('decline')}
         onHangUp={() => void run('hangup')}
@@ -859,12 +875,14 @@ function Root() {
   const [setup, setSetup] = useState<MobileSetup>();
   const [session, setSession] = useState<MobileSession>();
   const [user, setUser] = useState<SessionUser>();
+  const [signInEnded, setSignInEnded] = useState(false);
   const [preferences, setPreferences] = useState<Preferences>(() => storage.preferences());
   const palette = palettes[preferences.theme];
 
   const open = useCallback(async (next: MobileSetup | undefined) => {
     setSetup(next);
     setUser(undefined);
+    setSignInEnded(false);
     if (!next) {
       setSession(undefined);
       return;
@@ -879,8 +897,11 @@ function Root() {
         // however the session ends (sign-out, refused refresh, account closed), its call history goes with it
         if (!signedIn && signedInAs) storage.saveCallLog(next.apiUrl, signedInAs, null);
         signedInAs = signedIn?.username;
+        // kept after the call: the sign-in page that follows says why it is there
+        if (signedIn) setSignInEnded(false);
         setUser(signedIn);
       },
+      onLostDuringCall: () => setSignInEnded(true),
       onAccessToken: (token) => tokenListeners.forEach((listener) => listener(token)),
     });
     setSession(created);
@@ -934,7 +955,12 @@ function Root() {
           </Shell>
         ) : !user ? (
           <Shell>
-            <SignIn setup={setup} session={session} onChange={() => forgetSetup(session, setup)} />
+            <SignIn
+              setup={setup}
+              session={session}
+              ended={signInEnded}
+              onChange={() => forgetSetup(session, setup)}
+            />
           </Shell>
         ) : (
           <Phone
@@ -942,6 +968,7 @@ function Root() {
             setup={setup}
             session={session}
             user={user}
+            signInEnded={signInEnded}
             preferences={preferences}
             onPreferences={changePreferences}
             onChangeSetup={() => forgetSetup(session, setup)}

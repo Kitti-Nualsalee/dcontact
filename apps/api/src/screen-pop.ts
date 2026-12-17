@@ -215,7 +215,8 @@ export class ScreenPopService {
         direction: row.direction === 'OUTBOUND' ? 'OUTBOUND' : 'INBOUND',
         queue: row.queue,
         callState: callStateOf(row.state),
-        ani: text(metadata.caller),
+        // a caller who withheld the number has none the host could look up
+        ani: metadata.caller === 'anonymous' ? null : text(metadata.caller),
         dnis: text(metadata.dnis),
         displayName: row.contact?.displayName ?? null,
       };

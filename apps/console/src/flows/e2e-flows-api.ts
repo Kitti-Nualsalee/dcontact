@@ -591,6 +591,17 @@ export function installFlowsHarnessNavigation() {
       path: '/?view=flows&section=prompts',
     },
   ];
+  // `shell=v3`: the management center, with its menu search
+  const shellV3 = new URL(window.location.href).searchParams.get('shell') === 'v3';
+  const areas = [
+    {
+      id: 'journeys',
+      labelKey: 'navigation.areas.journeys',
+      sections: [
+        { id: 'work', labelKey: 'navigation.sections.work', items: [{ appId: 'flows', pages }] },
+      ],
+    },
+  ];
   const navigation = {
     groups: [{ id: 'automation', labelKey: 'navigation.groups.automation' }],
     apps: [
@@ -602,18 +613,11 @@ export function installFlowsHarnessNavigation() {
         path: '/?view=flows',
       },
     ],
-    areas: [
-      {
-        id: 'journeys',
-        labelKey: 'navigation.areas.journeys',
-        sections: [
-          { id: 'work', labelKey: 'navigation.sections.work', items: [{ appId: 'flows', pages }] },
-        ],
-      },
-    ],
+    areas,
+    ...(shellV3 ? { managementAreas: areas } : {}),
     pins: { appIds: ['flows'], source: 'SYSTEM', revision: 0 },
     limits: { maxPins: 15 },
-    features: { shellV2: true },
+    features: { shellV2: true, ...(shellV3 ? { shellV3: true } : {}) },
   };
   window.fetch = (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

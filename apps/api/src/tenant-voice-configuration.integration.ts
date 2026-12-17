@@ -32,6 +32,7 @@ interface Payload {
   ready: boolean;
   distribution: Record<string, unknown>;
   hours: Record<string, unknown> | null;
+  transfers?: Record<string, unknown> | null;
   policy: {
     version: number;
     offerTimeoutSec: number;
@@ -484,6 +485,98 @@ test('B4 authenticated HTTP/PostgreSQL: atomic config, receipts, scoped projecti
       ),
       /VOICE_CONFIG_V1_REQUIRED/,
     );
+  });
+  await context.test('T6 an Admin sets where the calls of a queue may be transferred', async () => {
+    const own = await create('queues');
+    const night = await create('queues');
+    const all = { queues: 'ALL', queueIds: [], agents: 'ALL', teamIds: [] };
+    const listed = { queues: 'LISTED', queueIds: [night.id], agents: 'LISTED', teamIds: [teamId] };
+    const read = async () => (await request(`/queues/${own.id}`)).json();
+    const patch = (body: object, revision = 1, token = 'admin') =>
+      request(`/queues/${own.id}`, 'PATCH', { ...envelope(revision), transfers: body }, token);
+    const codeOf = async (response: TestResponse) => (await response.json()).code;
+    // without transfer in the deployment there is nothing to set
+    assert.equal('transfers' in (await read()), false);
+    assert.equal(await codeOf(await patch(listed)), 'CAPABILITY_NOT_READY');
+    const before = process.env.CALL_TRANSFER;
+    process.env.CALL_TRANSFER = 'on';
+    try {
+      assert.deepEqual((await read()).transfers, all);
+      const legacy = await owner.queue.create({
+        data: { tenantId, name: randomUUID(), teamId, channels: ['VOICE'] },
+      });
+      const elsewhere = randomUUID();
+      await owner.tenant.create({
+        data: { id: elsewhere, name: 'Other', slug: elsewhere, sipDomain: `${elsewhere}.test` },
+      });
+      const foreign = await owner.team.create({ data: { tenantId: elsewhere, name: 'Other' } });
+      for (const wrong of [
+        { queues: 'SOME' },
+        { agents: undefined },
+        { queueIds: [] },
+        { queueIds: ['billing'] },
+        { queueIds: [own.id] },
+        { queueIds: [randomUUID()] },
+        { queueIds: [legacy.id] },
+        { queues: 'ALL' },
+        { agents: 'NONE' },
+        { teamIds: [] },
+        { teamIds: [foreign.id] },
+        { extra: 1 },
+      ])
+        assert.equal(
+          await codeOf(await patch({ ...listed, ...wrong })),
+          'VALIDATION_FAILED',
+          JSON.stringify(wrong),
+        );
+      assert.equal((await patch(listed, 1, 'supervisor')).status, 403);
+      assert.deepEqual((await read()).transfers, all);
+      const saved = await patch(listed);
+      assert.equal(saved.status, 200, await saved.clone().text());
+      assert.deepEqual((await saved.json()).transfers, listed);
+      // saving the rest of the queue keeps it
+      const { hours } = await read();
+      const other = await request(`/queues/${own.id}`, 'PATCH', { ...envelope(2), hours });
+      assert.equal(other.status, 200);
+      assert.deepEqual((await read()).transfers, listed);
+      const none = { queues: 'NONE', queueIds: [], agents: 'NONE', teamIds: [] };
+      assert.deepEqual((await (await patch(none, 3)).json()).transfers, none);
+      // the database refuses what the API would have refused, also inside an Admin's command
+      const direct = (queueIds: (string | null)[], teamIds: string[]) =>
+        withTenantDatabaseTransaction(db, tenantId, async (tx) => {
+          const commandId = randomUUID();
+          await tx.voiceConfigCommand.create({
+            data: {
+              tenantId,
+              commandId,
+              actorUserId: admin,
+              action: 'QUEUE_UPDATE',
+              resourceId: own.id,
+              payloadDigest: 'a'.repeat(64),
+              expectedRevision: 4,
+              commandKind: 'CONFIG_UPDATE',
+            },
+          });
+          await tx.$executeRaw`SELECT set_config('app.voice_config_command',${commandId},true)`;
+          await tx.$executeRaw`UPDATE voice_managed_queue_policies SET transfer_queues='LISTED',
+            transfer_queue_ids=${queueIds}::uuid[],transfer_agents='LISTED',transfer_team_ids=${teamIds}::uuid[]
+            WHERE tenant_id=${tenantId}::uuid AND queue_id=${own.id}::uuid`;
+        });
+      for (const [queueIds, teamIds] of [
+        [[legacy.id], [teamId]],
+        [[randomUUID()], [teamId]],
+        [[night.id], [foreign.id]],
+      ])
+        await assert.rejects(direct(queueIds!, teamIds!), /REFERENCE_SCOPE_MISMATCH/);
+      await assert.rejects(
+        owner.$executeRaw`UPDATE voice_managed_queue_policies SET transfer_queues='LISTED',
+          transfer_queue_ids=ARRAY[${night.id}::uuid,NULL] WHERE tenant_id=${tenantId}::uuid AND queue_id=${own.id}::uuid`,
+        /transfer_queues_check/,
+      );
+    } finally {
+      if (before === undefined) delete process.env.CALL_TRANSFER;
+      else process.env.CALL_TRANSFER = before;
+    }
   });
   await context.test('AM2.3 an Admin sets when a queue takes calls', async () => {
     const own = await create('queues');

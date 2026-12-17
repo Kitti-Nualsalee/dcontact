@@ -30,6 +30,13 @@ import {
   type LinkedCustomer,
 } from './work-customer-panel.js';
 import { CasePanel, useCaseDrafts } from './case-panel.js';
+import {
+  ConsultNotice,
+  TransferButton,
+  TransferNotice,
+  TransferPanel,
+  useCallTransfer,
+} from './call-transfer.js';
 import { FlowData } from './flow-data.js';
 import { RecordingBar, useRecordingControl } from './recording-control.js';
 import type { AgentCallback } from './callbacks/callback-api.js';
@@ -677,6 +684,8 @@ function AgentWorkspace({
     wrapupUnknown ||
     snapshot?.interaction?.state === 'ACTIVE' ||
     snapshot?.interaction?.state === 'WRAPUP' ||
+    // #1267 talking to a colleague who has a customer waiting
+    (snapshot?.consult !== undefined && snapshot.consult.status !== 'RINGING') ||
     // #1044 a chat in hand (talking or waiting for its result) is work the server keeps the lease for
     chatRooms > 0;
   // #1158 U3: on the v3 shell the start page also picks the D-Phone device in device-hub mode
@@ -776,6 +785,7 @@ function AgentWorkspace({
     workInHand ||
     dphoneState.phase === 'RINGING' ||
     snapshot?.interaction?.state === 'ASSIGNED' ||
+    snapshot?.consult !== undefined ||
     chatOffers > 0;
   const onWorkInHandChangeRef = useRef(onWorkInHandChange);
   onWorkInHandChangeRef.current = onWorkInHandChange;
@@ -975,6 +985,51 @@ function AgentWorkspace({
     };
   }, [api, sessionReady, snapshot, dphoneState, extensionControl]);
 
+  // #1267 a colleague can call without an interaction of this Agent: ask who it is, and follow the call until it
+  // is work of this Agent or over
+  const callWithoutWork =
+    Boolean(api?.transfers) &&
+    snapshot?.capabilities?.callTransferV1 === 1 &&
+    !snapshot.interaction &&
+    !snapshot.consult &&
+    (dphoneState.phase === 'RINGING' || dphoneState.phase === 'ACTIVE');
+  useEffect(() => {
+    if (!callWithoutWork) return;
+    void refreshSnapshot();
+    const timer = window.setInterval(() => void refreshSnapshot(), 1_500);
+    return () => window.clearInterval(timer);
+    // refreshSnapshot reads only the stable `api`
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [callWithoutWork]);
+
+  // #1187 a D-Phone that is away (signing in again, no network) reports no end of the call, and no device event
+  // follows: read the work again until it is back, or the ended call stays on screen as live
+  const callWithoutDevice =
+    deviceHubControl &&
+    deviceReadiness !== 'READY' &&
+    (snapshot?.interaction?.state === 'ACTIVE' ||
+      snapshot?.interaction?.state === 'ASSIGNED' ||
+      Boolean(snapshot?.consult));
+  useEffect(() => {
+    if (!api || !callWithoutDevice) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      const before = snapshotRef.current;
+      void api
+        .snapshot()
+        .then((next) => {
+          // anything read meanwhile is newer than this answer may be
+          if (!cancelled && snapshotRef.current === before) setSnapshot(next);
+        })
+        // the next round tries again
+        .catch(() => undefined);
+    }, 3_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [api, callWithoutDevice]);
+
   // routing WS: with the flag on, connect only after getting the lease (with leaseId) and heartbeat over this socket
   const liveKey = enforced ? socketLeaseId : workingTab ? 'working-tab' : undefined;
   useEffect(() => {
@@ -1015,6 +1070,7 @@ function AgentWorkspace({
             // around its own SIP events
             if (deviceHubControl) {
               const before = snapshotRef.current?.interaction;
+              const beforeConsult = snapshotRef.current?.consult;
               // only the newest chain applies: an older answer must not overwrite a newer one
               const chain = ++deviceFollowChain.current;
               const follow = (attempt: number) => {
@@ -1037,7 +1093,8 @@ function AgentWorkspace({
                     }
                     const moved =
                       next.interaction?.id !== before?.id ||
-                      next.interaction?.state !== before?.state;
+                      next.interaction?.state !== before?.state ||
+                      next.consult?.status !== beforeConsult?.status;
                     if (!moved && attempt < 10) setTimeout(() => follow(attempt + 1), 500);
                   })
                   .catch(() => undefined);
@@ -2870,7 +2927,23 @@ function AgentWorkspace({
     onChange: api?.setRecordingPaused,
     reread: () => void refreshSnapshot(),
   });
-  const recordingBar = recordingControl ? <RecordingBar {...recordingControl} /> : null;
+  const callTransfers = snapshot?.capabilities?.callTransferV1 === 1 ? api?.transfers : undefined;
+  const callTransfer = useCallTransfer({
+    call: current,
+    api: callTransfers,
+    reread: () => void refreshSnapshot(),
+  });
+  // the customer no longer hears the Agent while the call is on its way
+  const callState =
+    current &&
+    (callTransfer.consult && callTransfer.consult.status !== 'COMPLETING'
+      ? t('transfer.consult.bar')
+      : callTransfer.moving
+        ? t('transfer.barMoving')
+        : t(`layout.state.${current.state}`));
+  // nothing to pause while the call is taken off this Agent
+  const recordingBar =
+    recordingControl && !callTransfer.moving ? <RecordingBar {...recordingControl} /> : null;
   const callSeconds =
     current?.answeredAt !== null && current?.answeredAt !== undefined
       ? Math.max(
@@ -2990,7 +3063,13 @@ function AgentWorkspace({
         } as CSSProperties
       }
     >
-      <h2 id="aw-work-title" className="aw-v3-pane-title" tabIndex={v3Page ? -1 : undefined}>
+      <h2
+        id="aw-work-title"
+        className="aw-v3-pane-title"
+        tabIndex={v3Page ? -1 : undefined}
+        // #1187 U7: names the page of the menu, so it takes the focus when the page opens
+        data-page-heading={v3Page ? '' : undefined}
+      >
         {v3Page ? menuPageLabel[v3Page] : t('layout.work')}
       </h2>
       {v3Page ? (
@@ -3002,7 +3081,11 @@ function AgentWorkspace({
           onSelectionChange={(key) => setListTab(key as ListTab)}
         >
           <TabList aria-label={t('layout.list.label')}>
-            <Tab id="open">{t('layout.list.open', { count: (current ? 1 : 0) + chatRooms })}</Tab>
+            <Tab id="open">
+              {t('layout.list.open', {
+                count: (current || snapshot?.consult ? 1 : 0) + chatRooms,
+              })}
+            </Tab>
             <Tab id="closed">
               {t('layout.list.closed', {
                 count: (savedWrapup ? 1 : 0) + (chatState?.closed.length ?? 0),
@@ -3090,14 +3173,34 @@ function AgentWorkspace({
                         {callDuration ? <span className="aw-work-time">{callDuration}</span> : null}
                       </span>
                       <span className="aw-work-meta">
-                        {current.callback
-                          ? t(`layout.callbackState.${current.state}`)
-                          : t(`layout.state.${current.state}`)}{' '}
+                        {current.callback ? t(`layout.callbackState.${current.state}`) : callState}{' '}
                         · {queueName}
                       </span>
                       <span className="aw-channel">
                         {current.callback ? t('layout.channelCallback') : t('layout.channelVoice')}
                       </span>
+                    </span>
+                  </button>
+                </li>
+              </ul>
+            ) : snapshot?.consult ? (
+              <ul className="aw-v3-items">
+                <li className="aw-v3-item">
+                  <button
+                    type="button"
+                    aria-current={!viewingRecent && !chatInView ? 'true' : undefined}
+                    onClick={() => {
+                      setSelection('current');
+                      webchat?.store.select(null);
+                    }}
+                  >
+                    <span className="aw-v3-item-icon">
+                      <PaneIcon name="phone" />
+                    </span>
+                    <span className="aw-v3-item-copy">
+                      <strong>{snapshot.consult.agentName ?? t('transfer.unknownAgent')}</strong>
+                      <span className="aw-work-meta">{t('transfer.consult.title')}</span>
+                      <span className="aw-channel">{t('layout.channelVoice')}</span>
                     </span>
                   </button>
                 </li>
@@ -3225,7 +3328,7 @@ function AgentWorkspace({
         </div>
         <div>
           <dt>{t('layout.main.state')}</dt>
-          <dd>{t(`layout.state.${current.state}`)}</dd>
+          <dd>{callState}</dd>
         </div>
         <div>
           <dt>{t('layout.main.channel')}</dt>
@@ -3357,10 +3460,21 @@ function AgentWorkspace({
       </div>
     ) : null;
 
+  // #1267 in front of whatever the Agent looks at: the call is with a colleague, and a customer waits
+  const consultCall = current ? undefined : snapshot?.consult;
+  const consultNotice = (
+    <ConsultNotice
+      consult={consultCall}
+      api={callTransfers}
+      reread={() => void refreshSnapshot()}
+    />
+  );
   const currentView = (
     <div className="aw-v3-view" hidden={viewingRecent || chatInView}>
       <div className="aw-v3-context">
-        <strong className="aw-call-caller">{caller ?? t('layout.noCurrent')}</strong>
+        <strong className="aw-call-caller" tabIndex={-1}>
+          {caller ?? t(snapshot?.consult ? 'transfer.consult.title' : 'layout.noCurrent')}
+        </strong>
         {current ? <span className="aw-v3-context-meta">{current.id}</span> : null}
         {caseWork && activeCaseWork ? (
           <Button size="sm" variant="secondary" onPress={openCaseTab}>
@@ -3369,12 +3483,15 @@ function AgentWorkspace({
         ) : null}
       </div>
       {current ? (
-        <div className="aw-v3-phonebar" data-state={current.state.toLowerCase()}>
+        <div
+          className="aw-v3-phonebar"
+          data-state={callTransfer.moving ? 'moving' : current.state.toLowerCase()}
+        >
           <span className="aw-v3-phonebar-icon">
             <PaneIcon name="phone" size={20} />
           </span>
           <span className="aw-call-row">
-            <strong>{t(`layout.state.${current.state}`)}</strong>
+            <strong>{callState}</strong>
             <span className="aw-channel">{t('layout.channelVoice')}</span>
           </span>
           <span className="aw-call-meta">
@@ -3385,9 +3502,13 @@ function AgentWorkspace({
               {t('layout.duration', { duration: callDuration })}
             </span>
           ) : null}
+          <TransferButton state={callTransfer} />
         </div>
       ) : null}
       {viewingRecent || chatInView ? null : recordingBar}
+      <TransferNotice state={callTransfer} call={current} now={now} />
+      {viewingRecent || chatInView ? null : consultNotice}
+      <TransferPanel state={callTransfer} />
       <FlowData items={current?.flowData} />
       {current ? (
         <Tabs
@@ -3423,7 +3544,7 @@ function AgentWorkspace({
             {callFacts}
           </TabPanel>
         </Tabs>
-      ) : (
+      ) : snapshot?.consult ? null : (
         <div className="aw-v3-idle">
           <span className="aw-v3-idle-icon">
             <PaneIcon name="readiness" size={28} />
@@ -3491,6 +3612,7 @@ function AgentWorkspace({
       </h2>
       {viewingRecent || chatInView ? recordingBar : null}
       {chatView}
+      {viewingRecent || chatInView ? consultNotice : null}
       {currentView}
       {recentView}
     </section>
@@ -3800,9 +3922,7 @@ function AgentWorkspace({
     chatCallSlot && showCallInChat
       ? createPortal(
           <section className="internal-chat-call-bar" aria-label={t('internalChat.call')}>
-            <strong>
-              {current ? t(`layout.state.${current.state}`) : td(`phase.${dphoneState.phase}`)}
-            </strong>
+            <strong>{callState ?? td(`phase.${dphoneState.phase}`)}</strong>
             {callDuration && (
               <span role="timer">{t('layout.duration', { duration: callDuration })}</span>
             )}
@@ -3843,7 +3963,16 @@ function AgentWorkspace({
       : null;
 
   // the ringing call for the popup; a call the Agent dialed is answered for them and is not shown
-  const offered = snapshot?.interaction?.state === 'ASSIGNED' ? snapshot.interaction : undefined;
+  // #1267 the call of a colleague before a transfer rings in the same way
+  const consulted =
+    !snapshot?.interaction && snapshot?.consult?.status === 'RINGING'
+      ? {
+          id: snapshot.consult.id,
+          caller: snapshot.consult.agentName ?? t('transfer.unknownAgent'),
+          queue: { name: snapshot.consult.queueName ?? t('offer.unknownQueue') },
+        }
+      : undefined;
+  const offered = snapshot?.interaction?.state === 'ASSIGNED' ? snapshot.interaction : consulted;
   const ringingId = deviceHubControl
     ? lease.phase === 'held' &&
       !(deviceAccept?.phase === 'applied' && deviceAccept.interactionId === offered?.id)
@@ -3879,6 +4008,12 @@ function AgentWorkspace({
                 id: ringingId,
                 caller: offered?.caller ?? t('offer.noNumber'),
                 queue: offered?.queue?.name ?? t('offer.unknownQueue'),
+                ...(consulted
+                  ? {
+                      kind: t('transfer.consult.title'),
+                      announcement: t('transfer.consult.incoming', { agent: consulted.caller }),
+                    }
+                  : {}),
                 pending: popupDeviceAccept === 'pending',
                 device: gateDevicesMode ? attachedDevice?.label : undefined,
                 error:

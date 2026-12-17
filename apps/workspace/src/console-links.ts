@@ -1,4 +1,9 @@
-import { LIVE_WINDOW_ACK, liveWindowLinkOf, originOf } from '@d-contact/ui-react';
+import {
+  LIVE_WINDOW_ACK,
+  isLiveWindowResume,
+  liveWindowLinkOf,
+  originOf,
+} from '@d-contact/ui-react';
 import { navigateWorkspace, workspaceLinkAction } from './workspace-location.js';
 
 /**
@@ -12,7 +17,10 @@ export function acceptLinksFromConsole(consoleUrl: string | undefined): () => vo
   const onMessage = (event: MessageEvent) => {
     const link = liveWindowLinkOf(event, consoleOrigin, window.location.origin);
     if (!link) return;
-    const action = workspaceLinkAction(new URL(window.location.href), link);
+    // #1187 U7.1: "Back to workspace" keeps the page and panel this window shows
+    const action = isLiveWindowResume(event)
+      ? {}
+      : workspaceLinkAction(new URL(window.location.href), link);
     if (action?.path) navigateWorkspace(action.path);
     if (action?.hash !== undefined) window.location.hash = action.hash;
     (event.source as Window | null)?.postMessage(

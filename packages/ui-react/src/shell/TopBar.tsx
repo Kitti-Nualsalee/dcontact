@@ -1,4 +1,4 @@
-import { externalLinkProps } from './cross-app.js';
+import { LIVE_WINDOW_RESUME, externalLinkProps } from './cross-app.js';
 import type { ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { useUiText } from '../i18n.js';
@@ -9,8 +9,12 @@ import styles from './TopBar.module.css';
 export interface TopBarProps {
   /** logo/app name */
   brand: ReactNode;
+  /** #1187 U7.1: which of the two apps this tab is, e.g. the management center */
+  badge?: string;
   /** current location, e.g. ["Automation", "Journeys"] — the last one is this page */
   breadcrumb: readonly string[];
+  /** #1187 U7.2: Back and Forward, before the current location */
+  history?: ReactNode;
   /** right part: language switch, ready-for-work status (Workspace), profile */
   children?: ReactNode;
 }
@@ -45,10 +49,12 @@ export function Breadcrumb({ items, placement = 'topbar' }: BreadcrumbProps) {
 }
 
 /** top bar height `--dc-bar-top` (44px) */
-export function TopBar({ brand, breadcrumb, children }: TopBarProps) {
+export function TopBar({ brand, badge, breadcrumb, history, children }: TopBarProps) {
   return (
     <header className={styles.bar}>
       <div className={styles.brand}>{brand}</div>
+      {badge ? <span className={styles.badge}>{badge}</span> : null}
+      {history}
       <Breadcrumb items={breadcrumb} />
       <div className={styles.spacer} />
       <div className={styles.actions}>{children}</div>
@@ -57,7 +63,16 @@ export function TopBar({ brand, breadcrumb, children }: TopBarProps) {
 }
 
 /** entry points to other systems on the top bar, using links/permissions the host app builds from the Navigation API */
-export function TopBarLinks({ apps, label }: { apps: readonly ShellApp[]; label: string }) {
+export function TopBarLinks({
+  apps,
+  label,
+  markExternal = false,
+}: {
+  apps: readonly ShellApp[];
+  label: string;
+  /** #1187 U7.1: shows that a link opens another window, and its name on hover when only the icon fits */
+  markExternal?: boolean;
+}) {
   const t = useUiText();
   if (!apps.length) return null;
   return (
@@ -69,9 +84,13 @@ export function TopBarLinks({ apps, label }: { apps: readonly ShellApp[]; label:
           aria-label={`${app.label}${app.external ? ` ${t('shell.opensInNewTab')}` : ''}`}
           className={styles.systemLink}
           {...(app.external ? externalLinkProps(app) : {})}
+          {...(app.resume ? { [LIVE_WINDOW_RESUME]: '' } : {})}
         >
-          <ShellIcon name={app.id} />
+          <span className={styles.systemIcon} title={markExternal ? app.label : undefined}>
+            <ShellIcon name={app.id} />
+          </span>
           <span className={styles.systemLabel}>{app.label}</span>
+          {markExternal && app.external ? <ShellIcon name="external" size={14} /> : null}
         </Link>
       ))}
     </nav>

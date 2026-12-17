@@ -124,7 +124,8 @@ test('the user’s devices ring with the call marked as Phone and park until bri
     sipDomain: 'demo.example.test',
     callerNumber: 'x,evil=1',
   });
-  assert.match(withheld, /origination_caller_id_number=anonymous,/);
+  assert.match(withheld, /origination_caller_id_number=anonymous,ignore_display_updates=true,/);
+  assert.doesNotMatch(command, /ignore_display_updates/);
   assert.doesNotMatch(withheld, /evil/);
 });
 

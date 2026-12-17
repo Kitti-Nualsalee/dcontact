@@ -38,7 +38,8 @@
     "listLabel": "ความเสี่ยงที่ต้องจัดการ",
     "queueInactive": "Queue ปิดใช้งาน",
     "wrapup": "Interaction อยู่ใน WRAPUP",
-    "empty": "ยังไม่พบความเสี่ยงจาก snapshot ล่าสุด"
+    "empty": "ยังไม่พบความเสี่ยงจาก snapshot ล่าสุด",
+    "held": "ลูกค้ารอนานระหว่างโอน"
   },
   "agents": {
     "step": "TEAM PRESENCE",
@@ -78,5 +79,24 @@
     "agentSubmit": "ยืนยันเปลี่ยนสถานะ",
     "openQueueSubmit": "ยืนยันเปิด Queue",
     "closeQueueSubmit": "ยืนยันปิด Queue"
+  },
+  "held": {
+    "step": "CUSTOMERS ON HOLD",
+    "title": "ลูกค้ารอระหว่างโอน",
+    "RINGING": "{{agent}} พักสายลูกค้าไว้ กำลังเรียก {{colleague}}",
+    "TALKING": "{{agent}} พักสายลูกค้าไว้ กำลังคุยกับ {{colleague}}",
+    "RETURNING": "กำลังต่อลูกค้ากลับไปหา {{agent}}",
+    "QUEUE": "{{agent}} โอนมา รอ Agent ในคิว {{queue}}",
+    "REQUEUED": "{{agent}} หลุดจากสาย ลูกค้ากลับไปรอในคิว {{queue}}",
+    "advice": {
+      "AGENT": "ติดต่อ {{agent}} ให้กลับไปหาลูกค้าหรือโอนให้เสร็จ",
+      "QUEUE": "ดูว่ามี Agent ของคิวนี้พร้อมรับงานหรือไม่"
+    },
+    "empty": "ไม่มีลูกค้ารอระหว่างโอน",
+    "time": "รอแล้ว {{time}}",
+    "long": "รอนาน",
+    "more_other": "แสดง {{shown}} รายที่รอนานที่สุด จากทั้งหมด {{count}} ราย",
+    "unknownAgent": "Agent ที่ไม่ทราบชื่อ",
+    "unknownQueue": "(ไม่ทราบชื่อ)"
   }
 }
