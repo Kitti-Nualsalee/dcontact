@@ -17,7 +17,12 @@ import {
   type AgentState,
   type StateSpan,
 } from './wfm-adherence-rules.js';
-import { agentStates, signedInUserIds } from './wfm-agent-states.js';
+import {
+  agentStates,
+  notReadyReasonLabels,
+  signedInUserIds,
+  type ReasonLabel,
+} from './wfm-agent-states.js';
 import { liveRow, type LiveShift } from './wfm-rta-rules.js';
 import { addDays, isLocalDate, localDateAt } from './wfm-time.js';
 import { spanInstants } from './wfm-time-off-rules.js';
@@ -54,6 +59,8 @@ export interface BoardRow {
   state: AgentState | null;
   stateSince: string | null;
   reasonCode: string | null;
+  /** null = no reason, or one the tenant no longer has */
+  reasonLabel: ReasonLabel | null;
   scheduledActivity: string | null;
   shift: { startUtc: string; endUtc: string; siteId: string; dateLocal: string } | null;
   inAdherence: boolean;
@@ -98,6 +105,7 @@ export interface TimelineView {
   states: {
     state: AgentState;
     reasonCode: string | null;
+    reasonLabel: ReasonLabel | null;
     startUtc: string;
     endUtc: string | null;
   }[];
@@ -411,6 +419,7 @@ export class WfmRta {
       const openAlerts = await tx.wfmRtaAlert.count({
         where: { userId: { in: userIds }, acknowledgedAt: null },
       });
+      const labels = await notReadyReasonLabels(tx, actor.tenantId);
       const view: BoardRow[] = rows.map((row) => {
         const person = byId.get(row.userId)!;
         return {
@@ -420,6 +429,7 @@ export class WfmRta {
           state: (row.state as AgentState | null) ?? null,
           stateSince: row.stateSince?.toISOString() ?? null,
           reasonCode: row.reasonCode,
+          reasonLabel: labels.get(row.reasonCode ?? '') ?? null,
           scheduledActivity: row.scheduledActivity,
           shift:
             row.shiftStartUtc && row.shiftEndUtc && row.siteId && row.dateLocal
@@ -534,6 +544,7 @@ export class WfmRta {
         new Date(windowStart),
         new Date(windowEnd),
       );
+      const labels = await notReadyReasonLabels(tx, actor.tenantId);
       const exceptions = await tx.wfmAdherenceException.findMany({
         where: { userId, dateLocal: toDate(dateLocal) },
         orderBy: { startUtc: 'asc' },
@@ -563,6 +574,7 @@ export class WfmRta {
         states: logs.map((log) => ({
           state: log.state,
           reasonCode: log.reasonCode,
+          reasonLabel: labels.get(log.reasonCode ?? '') ?? null,
           startUtc: log.startedAt.toISOString(),
           endUtc: log.endedAt?.toISOString() ?? null,
         })),

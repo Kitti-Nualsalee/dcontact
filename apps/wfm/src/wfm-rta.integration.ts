@@ -274,6 +274,52 @@ test('the board reads the latest state: rows nobody closes neither linger nor ke
   );
 });
 
+test("only a tenant reason reaches the board, by its name: the log's own notes stay out", async () => {
+  const people = await planned();
+  const callId = randomUUID();
+  const log = (time: string, state: 'AVAILABLE' | 'BUSY' | 'BREAK', patch: object) =>
+    owner.agentStateLog.create({
+      data: {
+        tenantId: people.tenantId,
+        userId: people.agent.userId,
+        state,
+        startedAt: new Date(`2027-01-04T${time}:00+07:00`),
+        ...patch,
+      },
+    });
+  const shown = async () => {
+    await rta.tickTenant(people.tenantId);
+    const row = (await rta.board(people.admin, {})).rows.find(
+      (item) => item.userId === people.agent.userId,
+    )!;
+    return [row.state, row.reasonCode, row.reasonLabel];
+  };
+  await log('09:00', 'AVAILABLE', { reason: 'agent_self_available' });
+  await log('10:00', 'BUSY', { reason: callId });
+  assert.deepEqual(await shown(), ['BUSY', null, null]);
+  await log('10:10', 'BREAK', { reason: 'voice_device_lost' });
+  assert.deepEqual(await shown(), ['BREAK', null, null]);
+  await log('10:20', 'BREAK', { reason: 'agent_self_not_ready', reasonCode: 'COACHING' });
+  // switched off since: a state that carries it keeps its name
+  await owner.$executeRaw`UPDATE tenant_not_ready_reasons SET is_active = false, label_en = 'Coaching talk'
+    WHERE tenant_id = ${people.tenantId}::uuid AND code = 'COACHING'`;
+  const [state, reasonCode, label] = await shown();
+  assert.deepEqual(
+    [state, reasonCode, (label as { en: string }).en],
+    ['BREAK', 'COACHING', 'Coaching talk'],
+  );
+  const timeline = await rta.timeline(people.admin, people.agent.userId);
+  assert.deepEqual(
+    timeline.states.map((item) => [item.state, item.reasonCode, item.reasonLabel?.en ?? null]),
+    [
+      ['AVAILABLE', null, null],
+      ['BUSY', null, null],
+      ['BREAK', null, null],
+      ['BREAK', 'COACHING', 'Coaching talk'],
+    ],
+  );
+});
+
 test('the board: late and on break where work is planned show as out; an excused stretch does not', async () => {
   const people = await planned();
   // the agent signed in at 09:00 and went for coffee at 10:30, still on it at 11:00

@@ -12,6 +12,7 @@ import {
   liveOutSec,
   outDurationText,
   pctBand,
+  reasonName,
   timelineWindow,
   zonedToUtcIso,
   assignmentGrid,
@@ -161,6 +162,7 @@ const boardRow = (patch: Partial<BoardRow>): BoardRow => ({
   state: 'AVAILABLE',
   stateSince: null,
   reasonCode: null,
+  reasonLabel: null,
   scheduledActivity: 'WORK',
   shift: {
     startUtc: '2027-01-04T02:00:00Z',
@@ -249,6 +251,7 @@ test('timeline bars sit inside the hours of the day', () => {
       {
         state: 'AVAILABLE' as const,
         reasonCode: null,
+        reasonLabel: null,
         startUtc: '2027-01-04T02:40:00Z',
         endUtc: null,
       },
@@ -336,4 +339,10 @@ test('the new refusals of planning groups and exceptions read in plain words', (
     key: 'exceptionOutsideShift',
     field: undefined,
   });
+});
+
+test('a Not Ready reason reads in the language of the page', () => {
+  const label = { th: 'Coaching (th)', en: 'Coaching' };
+  assert.equal(reasonName(label, 'th'), 'Coaching (th)');
+  assert.equal(reasonName(label, 'en'), 'Coaching');
 });
