@@ -391,6 +391,10 @@ test('#1158 U2 v3: callbacks are a menu page with its due count, the status sits
   await page.goto('/?tenant=demo');
 
   await callbacksItem.click();
+  // the list's heading names this page, so it takes the focus (the h1 stays the Workspace's)
+  await expect(
+    page.getByRole('heading', { name: th('workspace:layout.list.callbacksTab'), level: 2 }),
+  ).toBeFocused();
   await expect(page).toHaveURL(/\?tenant=demo#\/work\/callbacks$/);
   await expect(
     page.getByRole('heading', { name: th('workspace:layout.list.callbacksTab'), level: 2 }),

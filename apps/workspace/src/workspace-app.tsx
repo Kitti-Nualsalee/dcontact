@@ -3063,7 +3063,13 @@ function AgentWorkspace({
         } as CSSProperties
       }
     >
-      <h2 id="aw-work-title" className="aw-v3-pane-title" tabIndex={v3Page ? -1 : undefined}>
+      <h2
+        id="aw-work-title"
+        className="aw-v3-pane-title"
+        tabIndex={v3Page ? -1 : undefined}
+        // #1187 U7: names the page of the menu, so it takes the focus when the page opens
+        data-page-heading={v3Page ? '' : undefined}
+      >
         {v3Page ? menuPageLabel[v3Page] : t('layout.work')}
       </h2>
       {v3Page ? (
