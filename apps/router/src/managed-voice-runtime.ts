@@ -287,6 +287,52 @@ export class ManagedVoiceRuntime {
     return failed;
   }
 
+  /**
+   * After a restart of the telephony node: nobody was told what happened to the phones that rang meanwhile. Reads every
+   * offer and consult that still waits for its answer, and takes the answer (or the end of the customer) as if it was
+   * told now. To run before `tick` ends offers whose time has passed. False = some could not be read; try again.
+   */
+  async recoverRinging(tenantId: string, telephonyNodeId: string): Promise<boolean> {
+    if (!this.directPort.readback) return true;
+    const ringing = await withTenantDatabaseTransaction(
+      this.database,
+      tenantId,
+      (transaction) => transaction.$queryRaw<{ payload: ManagedVoiceDirectCommand }[]>`
+      SELECT cmd.payload FROM voice_managed_calls c
+      JOIN interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id AND i.state='ASSIGNED'
+      JOIN voice_managed_offers o ON o.tenant_id=c.tenant_id AND o.id=c.current_offer_id AND o.outcome='PENDING'
+      JOIN voice_managed_commands cmd ON cmd.tenant_id=c.tenant_id AND cmd.offer_id=o.id AND cmd.command_type IN ('offer.create','callback.originate')
+      WHERE c.tenant_id=${tenantId}::uuid AND c.telephony_node_id=${telephonyNodeId}
+      UNION ALL
+      SELECT cmd.payload FROM voice_transfers t
+      JOIN voice_managed_commands cmd ON cmd.tenant_id=t.tenant_id AND cmd.transfer_id=t.id AND cmd.command_type='consult.create'
+      WHERE t.tenant_id=${tenantId}::uuid AND cmd.telephony_node_id=${telephonyNodeId} AND t.ended_at IS NULL AND t.status='RINGING'`,
+    );
+    let complete = true;
+    for (const { payload } of ringing) {
+      const { callUuid, type, agentId, blegUuid } = payload;
+      const call = { tenantId, telephonyNodeId, callUuid };
+      try {
+        const actual = await this.directPort.readback(payload);
+        // the customer of a callback is dialed only after the Agent answered; of a consult, `reconcileActive` reads both
+        if (type === 'offer.create' && !actual.callerExists)
+          await this.handle({ ...call, type: 'call.hangup', hangupInitiator: 'caller' });
+        else if (actual.blegAnswered)
+          await this.handle({
+            ...call,
+            type: 'call.answered',
+            offerId: payload.offerId!,
+            agentId,
+            blegUuid,
+            recovered: true,
+          });
+      } catch {
+        complete = false;
+      }
+    }
+    return complete;
+  }
+
   private async resumeLine(line: ManagedVoiceFlowCall) {
     await this.perform(
       line,
@@ -1118,8 +1164,7 @@ export class ManagedVoiceRuntime {
     if (
       call.state !== 'ASSIGNED' ||
       offer.outcome !== 'PENDING' ||
-      now >= offer.expiresAt ||
-      now >= call.preanswerDeadline
+      (!event.recovered && (now >= offer.expiresAt || now >= call.preanswerDeadline))
     ) {
       await this.intent(transaction, event.tenantId, call, offer, 'offer.cancel', 'LATE_ANSWER');
       await this.advance(transaction, event.tenantId, call, now);
@@ -1128,7 +1173,7 @@ export class ManagedVoiceRuntime {
     const updated =
       await transaction.$executeRaw`UPDATE interactions SET state='ACTIVE',answered_at=clock_timestamp(),offer_expires_at=NULL
       WHERE tenant_id=${event.tenantId}::uuid AND id=${call.interactionId}::uuid AND state='ASSIGNED' AND agent_id=${offer.agentId}::uuid
-      AND clock_timestamp()<${offer.expiresAt} AND clock_timestamp()<${call.preanswerDeadline}`;
+      AND (${!!event.recovered} OR (clock_timestamp()<${offer.expiresAt} AND clock_timestamp()<${call.preanswerDeadline}))`;
     if (!updated)
       return this.advance(transaction, event.tenantId, call, await this.now(transaction));
     await transaction.$executeRaw`UPDATE voice_managed_offers SET outcome='ANSWERED' WHERE tenant_id=${event.tenantId}::uuid AND id=${offer.id}::uuid AND outcome='PENDING'`;
@@ -1836,7 +1881,11 @@ export class ManagedVoiceRuntime {
   ) {
     const { tenantId } = event;
     const ringing = transfer.status === 'RINGING';
-    if (event.type === 'call.answered' && ringing && now < transfer.consultExpiresAt!) {
+    if (
+      event.type === 'call.answered' &&
+      ringing &&
+      (event.recovered || now < transfer.consultExpiresAt!)
+    ) {
       const first = await this.offer(transaction, tenantId, call.currentOfferId);
       await this.setTransfer(transaction, tenantId, transfer.id, { status: 'TALKING' });
       await transaction.agentStateLog.create({

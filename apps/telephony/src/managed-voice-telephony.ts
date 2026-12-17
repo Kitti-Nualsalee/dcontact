@@ -198,6 +198,8 @@ export interface ManagedVoiceRouting {
 }
 
 const rejectedCallsLimit = 1000;
+/** After a start, offers are not timed out before the phones were read, but no longer than this */
+const RINGING_HOLD_MS = 30_000;
 
 /** A leg the managed runtime originates to an Agent (B-leg) always has `dcontact_offer_id`; it must not be sent to legacy */
 export function isManagedOfferLeg(source: FreeSwitchEvent): boolean {
@@ -353,6 +355,10 @@ export class ManagedVoiceTelephony {
   private readonly flowCalls = new Map<string, ManagedVoiceFlowCall>();
   /** flow calls found after a restart that were not checked against FreeSWITCH yet */
   private recoverable: ManagedVoiceFlowCall[] = [];
+  /** tenants whose ringing phones were read since the start; until then their offers are not timed out */
+  private readonly ringingRead = new Set<string>();
+  private startedAt = 0;
+  private ringingUnread = false;
   private readonly failedCommands = new Map<string, string>();
   private readonly log: (message: string, error?: unknown) => void;
   private subscribed = false;
@@ -615,7 +621,34 @@ export class ManagedVoiceTelephony {
     return restored;
   }
 
+  /**
+   * What happened to a phone while this node was away is read once: `portReady` follows the subscription, so FreeSWITCH
+   * tells everything after it.
+   */
+  private async recoverRinging() {
+    for (const tenantId of await this.activeTenantIds()) {
+      if (this.ringingRead.has(tenantId)) continue;
+      try {
+        if (await this.runtime.recoverRinging(tenantId, this.options.nodeId))
+          this.ringingRead.add(tenantId);
+        else {
+          if (!this.ringingUnread)
+            this.log('managed ringing phones could not all be read; retrying');
+          this.ringingUnread = true;
+        }
+      } catch (error) {
+        this.log('managed ringing recovery failed', error);
+      }
+    }
+  }
+
+  private async tick(tenantId: string) {
+    if (!this.ringingRead.has(tenantId) && Date.now() - this.startedAt < RINGING_HOLD_MS) return;
+    await this.runtime.tick(tenantId, this.options.nodeId);
+  }
+
   start() {
+    this.startedAt = Date.now();
     const every = (index: number, work: () => Promise<void>) => {
       const timer = setInterval(() => {
         if (this.busy[index]) return;
@@ -645,7 +678,7 @@ export class ManagedVoiceTelephony {
           await this.activeTenantIds();
           return [...this.tenants];
         },
-        tick: (tenantId) => this.runtime.tick(tenantId, this.options.nodeId),
+        tick: (tenantId) => this.tick(tenantId),
         onError: (error) => this.log('managed due-work failed', error),
       }),
     );
@@ -695,6 +728,8 @@ export class ManagedVoiceTelephony {
     if (!this.portReady) return;
     if (this.recoverable.length)
       this.recoverable = await this.runtime.recoverFlowCalls(this.recoverable.splice(0));
+    // before any command: a cancel would end the leg of an Agent who has answered
+    await this.recoverRinging();
     for (const jobUuid of [...this.backgroundJobs].slice(0, 4)) {
       await this.adapter.backgroundJob(jobUuid);
       this.backgroundJobs.delete(jobUuid);

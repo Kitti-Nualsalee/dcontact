@@ -5,6 +5,7 @@ import type { ManagedVoiceDirectCommand } from '@d-contact/router';
 import {
   FreeSwitchManagedVoiceAdapter,
   type ManagedVoiceEslTransport,
+  ORIGINATE_OVER_MS,
   readManagedVoiceExternalDialTemplate,
 } from './managed-voice-adapter.js';
 
@@ -55,6 +56,7 @@ class Switch implements ManagedVoiceEslTransport {
       const variables = Object.fromEntries(
         [...value.matchAll(/([a-z_]+)=([^,}]+)/g)].map((match) => [match[1], match[2]]),
       );
+      variables.answered_time = '0';
       if (!this.deferOriginate) this.channels.set(variables.origination_uuid, variables);
       if (this.loseReply) throw new Error('response lost');
       return '+OK Job-UUID: a0000000-0000-4000-8000-000000000008';
@@ -267,14 +269,79 @@ test('a BACKGROUND_JOB that arrives before the Job-UUID mapping can still be use
   });
 });
 
-test('restart after a completion was lost while the listener was down: once the deadline passes it stays UNKNOWN/ACTION_REQUIRED', async () => {
+/** the offer command as its cancel, with the time of the offer this long ago */
+const cancelled = (agoMs: number, type: ManagedVoiceDirectCommand['type'] = 'offer.cancel') => ({
+  ...command,
+  type,
+  expiresAt: new Date(Date.now() - agoMs).toISOString(),
+});
+
+test('a lost originate result keeps a cancel open only until FreeSWITCH must have given up', async () => {
+  for (const type of ['offer.cancel', 'call.hangup'] as const) {
+    const transport = new Switch();
+    await new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local').execute(command);
+    transport.channels.delete(command.blegUuid);
+    const restarted = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+    // the time of the offer alone proves nothing: the leg can still be on its way
+    await assert.rejects(
+      restarted.execute(cancelled(ORIGINATE_OVER_MS - 2000, type)),
+      ManagedVoiceReconciliationRequiredError,
+    );
+    assert.deepEqual(await restarted.execute(cancelled(ORIGINATE_OVER_MS, type)), {
+      confirmed: true,
+    });
+    assert.equal(transport.globals.get(`dcontact_offer_${command.blegUuid}`), 'SETTLED');
+    assert.equal(transport.channels.has(command.callUuid), type === 'offer.cancel');
+  }
+});
+
+test('a leg that comes up while its lost originate is given up is killed before the cancel is confirmed', async () => {
+  const transport = new Switch();
+  await new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local').execute(command);
+  const leg = transport.channels.get(command.blegUuid)!;
+  transport.channels.delete(command.blegUuid);
+  const restarted = new FreeSwitchManagedVoiceAdapter(
+    {
+      request: async (value) => {
+        if (value.startsWith('api global_getvar')) transport.channels.set(command.blegUuid, leg);
+        return transport.request(value);
+      },
+    },
+    'fs-test',
+    'test.local',
+  );
+  assert.deepEqual(await restarted.execute(cancelled(ORIGINATE_OVER_MS)), { confirmed: false });
+  assert.notEqual(transport.globals.get(`dcontact_offer_${command.blegUuid}`), 'SETTLED');
+  assert.deepEqual(await restarted.execute(cancelled(ORIGINATE_OVER_MS)), { confirmed: true });
+  assert.equal(transport.channels.has(command.blegUuid), false);
+});
+
+test('a readback tells that the phone of an offer was answered, and never takes an unreadable answer for ringing', async () => {
+  const transport = new Switch();
+  const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
+  await adapter.execute(command);
+  const there = { callerExists: true, blegExists: true };
+  assert.deepEqual(await adapter.readback(command), there);
+  const leg = transport.channels.get(command.blegUuid)!;
+  leg.answered_time = '1797479111083914';
+  for (const type of ['offer.create', 'callback.originate'] as const)
+    assert.deepEqual(await adapter.readback({ ...command, type }), {
+      ...there,
+      blegAnswered: true,
+    });
+  assert.deepEqual(await adapter.readback({ ...command, type: 'call.bridge' }), there);
+  leg.answered_time = '-ERR no reply';
+  await assert.rejects(adapter.readback(command), /PROBE_UNCONFIRMED/);
+});
+
+test('restart after a completion was lost while the listener was down: before that it stays UNKNOWN/ACTION_REQUIRED', async () => {
   const transport = new Switch();
   const adapter = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
   await adapter.execute(command);
   transport.channels.delete(command.blegUuid);
   const restarted = new FreeSwitchManagedVoiceAdapter(transport, 'fs-test', 'test.local');
   await assert.rejects(
-    restarted.execute({ ...command, type: 'offer.cancel', expiresAt: '2000-01-01T00:00:00.000Z' }),
+    restarted.execute(cancelled(0)),
     (error: unknown) =>
       error instanceof ManagedVoiceReconciliationRequiredError &&
       error.code === 'MANAGED_VOICE_ORIGINATE_OUTCOME_UNKNOWN' &&

@@ -286,12 +286,11 @@ D-Phone บน Mac สองเครื่อง ชุดทดลองเด
 - ลูกค้าส่ง `Privacy: id` แล้วคุยก่อนโอน: เบอร์จริงไม่แสดงบน D-Phone และ Workspace ของทั้งสองคน ก่อนและหลังโอน
 - restart Telephony แบบปกติระหว่างลูกค้ารอ: ผ่านเมื่อรับสายหลัง Telephony เชื่อมกลับแล้ว
 
-พบระหว่างทดลอง อยู่นอกงานโอนสายและกระทบสายเข้าคิวทั่วไป ยังไม่ได้แก้:
+พบระหว่างทดลอง อยู่นอกงานโอนสายและกระทบสายเข้าคิวทั่วไป:
 
-- รับสายก่อน Telephony ที่ restart เชื่อมกลับเสร็จ: ระบบไม่รู้ว่ารับแล้ว ยกเลิกเมื่อครบเวลาเรียก ลูกค้ารอต่อ เพราะตัวกู้สายดูเฉพาะสายที่ `ACTIVE`
-- Telephony ถูกหยุดแบบกะทันหันขณะเครื่องดัง: `offer.cancel` ค้างที่ `MANAGED_VOICE_ORIGINATE_OUTCOME_UNKNOWN` และ Agent ค้าง `RESERVED`
-  แก้เฉพาะหน้า: ยืนยันว่าไม่มีขานั้นใน FreeSWITCH แล้วตั้ง global `dcontact_offer_<blegUuid>=SETTLED`
-- หลัง restart ลูกค้าวางสายแต่เหตุที่บันทึกเป็น `AGENT_HANGUP`
+- แก้แล้วในโค้ด ยังไม่ขึ้น Solo: รับสายก่อน Telephony ที่ restart เชื่อมกลับเสร็จแล้วสายไม่ต่อ และ `offer.cancel` ค้างจน Agent ค้าง `RESERVED`
+  เมื่อ Telephony หยุดกะทันหันขณะเครื่องดัง กติกาอยู่ใน [Managed voice ใน telephony](../voice-managed-routing-telephony.md) ตรวจด้วย `pnpm voice:restart:acceptance`
+- ยังไม่ได้แก้: ลูกค้าวางสายแต่เหตุที่บันทึกเป็น `AGENT_HANGUP` สาเหตุที่จำลองได้คือตัวตรวจสายทำงานก่อน event วางสาย ไม่ขึ้นกับการ restart
 
 ลำดับขึ้นระบบ: migration และ `rls.sql` → Telephony → API → Workspace แล้วจึงเปิดตัวเปิดปิด
 T1b, T2, T3, T4 และ T5 ต้องผ่าน `code-reviewer` ส่วน T4, T5, T6 และ T7 ต้องผ่าน `ui-reviewer`

@@ -690,6 +690,70 @@ test('old writer waiting on an interaction cannot win managed answer CAS', async
   );
 });
 
+test('after a restart an answer nobody was told of is taken, also when the time of the offer has passed', async (testContext) => {
+  for (const seconds of [0, 30, 90]) {
+    const context = await fixture();
+    testContext.after(context.close);
+    const { runtime, event, commands, port, owner, tenantId } = context;
+    const { interactionId } = (await handleAndFlush(runtime, event))!;
+    const offer = commands.find((command) => command.type === 'offer.create')!;
+    const recover = () => runtime.recoverRinging(tenantId, event.telephonyNodeId);
+    const work = () => owner.interaction.findUniqueOrThrow({ where: { id: interactionId } });
+    await withoutTriggers(owner, async (transaction) => {
+      await transaction.$executeRaw`UPDATE voice_managed_offers SET assigned_at=assigned_at-${seconds}::int*interval '1 second',
+        expires_at=expires_at-${seconds}::int*interval '1 second' WHERE tenant_id=${tenantId}::uuid`;
+      await transaction.$executeRaw`UPDATE voice_managed_calls SET first_queue_entered_at=first_queue_entered_at-${seconds}::int*interval '1 second',
+        preanswer_deadline=preanswer_deadline-${seconds}::int*interval '1 second' WHERE tenant_id=${tenantId}::uuid`;
+    });
+    // still ringing, or not to be read: nothing is decided
+    assert.equal(await recover(), true);
+    port.readback = () => Promise.reject(new Error('lost'));
+    assert.equal(await recover(), false);
+    assert.equal((await work()).state, 'ASSIGNED');
+    port.readback = async () => ({ callerExists: true, blegExists: true, blegAnswered: true });
+    // another node does not answer for this one
+    assert.equal(await runtime.recoverRinging(tenantId, 'fs-other'), true);
+    assert.equal((await work()).state, 'ASSIGNED');
+    assert.equal(await recover(), true);
+    assert.equal(await recover(), true);
+    await tickAndFlush(runtime, tenantId, event.telephonyNodeId);
+    assert.equal((await work()).state, 'ACTIVE');
+    assert.equal((await work()).agentId, offer.agentId);
+    assert.deepEqual(
+      commands.map(({ type, blegUuid }) => [type, blegUuid]),
+      [
+        ['offer.create', offer.blegUuid],
+        ['call.bridge', offer.blegUuid],
+      ],
+    );
+    assert.equal(
+      await owner.interactionEvent.count({ where: { tenantId, type: 'interaction.answered' } }),
+      1,
+    );
+  }
+});
+
+test('after a restart a customer who left while the phone rang ends the call and frees the Agent', async (testContext) => {
+  const context = await fixture(0, 1);
+  testContext.after(context.close);
+  const { runtime, event, commands, port, owner, tenantId } = context;
+  const { interactionId } = (await handleAndFlush(runtime, event))!;
+  // the Agent may have answered meanwhile: there is nobody to talk to
+  port.readback = async () => ({ callerExists: false, blegExists: true, blegAnswered: true });
+  assert.equal(await runtime.recoverRinging(tenantId, event.telephonyNodeId), true);
+  await runtime.flushCommands(tenantId, event.telephonyNodeId);
+  const call = await owner.voiceManagedCall.findFirstOrThrow({
+    where: { tenantId, interactionId },
+  });
+  assert.equal(call.terminalReason, 'CALLER_CANCELLED');
+  assert.ok(!commands.some((command) => command.type === 'call.bridge'));
+  const state = await owner.agentStateLog.findFirstOrThrow({
+    where: { tenantId },
+    orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+  });
+  assert.equal(state.state, 'AVAILABLE');
+});
+
 test('unknown originate outcome remains durable action required without repeated reconciliation events', async (testContext) => {
   const context = await fixture(0, 1);
   testContext.after(context.close);
@@ -2023,6 +2087,24 @@ test('T5 the second Agent is asked first, then takes the customer as work of the
   assert.equal(await context.agentState(targetAgentId), 'ACW');
   assert.equal(context.sent('offer.create').length, 1, 'nobody else was rung');
   assert.doesNotMatch(JSON.stringify(context.commands), /refund/);
+});
+
+test('after a restart the second Agent who answered a consult meanwhile talks to the first', async (testContext) => {
+  const context = await consultFixture();
+  testContext.after(context.close);
+  const { runtime, tenantId, event, port } = context;
+  await context.ringing();
+  await context.later(21);
+  port.readback = async (command) => ({
+    callerExists: true,
+    blegExists: true,
+    ...(command.type === 'consult.create' ? { blegAnswered: true as const } : {}),
+  });
+  assert.equal(await runtime.recoverRinging(tenantId, event.telephonyNodeId), true);
+  assert.equal((await context.transfer()).status, 'TALKING');
+  await context.flush();
+  assert.equal(context.sent('consult.bridge').length, 1);
+  assert.equal(await context.agentState(context.targetAgentId), 'BUSY');
 });
 
 test('T5 whoever ends the consult, the customer goes back to the first Agent and the second is free again', async (testContext) => {

@@ -109,7 +109,7 @@ function fakeSwitch(password: string) {
           const variables = Object.fromEntries(
             [...request.matchAll(/([a-z_]+)=([^,}]+)/g)].map((match) => [match[1], match[2]]),
           );
-          channels.set(variables.origination_uuid, variables);
+          channels.set(variables.origination_uuid, { ...variables, answered_time: '0' });
           socket.write(
             `Content-Type: command/reply\nReply-Text: +OK Job-UUID: ${randomUUID()}\n\n`,
           );
@@ -472,4 +472,71 @@ test('after a restart the calls this node still holds are restored, so their DTM
     'managed',
   );
   assert.equal(after.isKnownCall(queued), false);
+});
+
+test('after a restart the phones are read before an offer is timed out: an answer nobody was told of counts', async (context) => {
+  const owner = new PrismaClient();
+  const database = new PrismaClient({ datasources: { db: { url: applicationUrl } } });
+  const dispatchDatabase = new PrismaClient({ datasources: { db: { url: applicationUrl } } });
+  const fake = fakeSwitch('fixture-979');
+  await new Promise<void>((resolve) => fake.server.listen(0, '127.0.0.1', resolve));
+  const address = fake.server.address() as net.AddressInfo;
+  const { tenantId, sipDomain } = await managedTenant(owner, 'ringing');
+  const telephony = () =>
+    new ManagedVoiceTelephony({
+      nodeId,
+      database,
+      dispatchDatabase,
+      esl: new E1EslCommandClient({
+        host: '127.0.0.1',
+        port: address.port,
+        password: 'fixture-979',
+      }),
+      directory: new TenantSipDomainDirectory(database),
+      log: () => undefined,
+    });
+  const before = telephony();
+  const after = telephony();
+  context.after(async () => {
+    await Promise.all([before.stop(), after.stop()]);
+    fake.server.close();
+    await Promise.all([
+      owner.$disconnect(),
+      database.$disconnect(),
+      dispatchDatabase.$disconnect(),
+    ]);
+  });
+  const callUuid = randomUUID();
+  fake.channels.set(callUuid, { domain_name: sipDomain });
+  before.start();
+  before.setSubscribed(true);
+  await routeManagedCall(
+    {
+      'Event-Name': 'CHANNEL_CREATE',
+      'Unique-ID': callUuid,
+      'Caller-Destination-Number': '2000',
+      'Caller-Caller-ID-Number': '0811111111',
+    },
+    tenantId,
+    before.routing,
+  );
+  const offer = () => owner.voiceManagedOffer.findFirstOrThrow({ where: { tenantId } });
+  const { blegUuid } = await offer();
+  await until(() => fake.channels.has(blegUuid), 'the phone rings');
+  await before.stop();
+  // answered, and the time of the offer passes, while no Telephony is there
+  fake.channels.get(blegUuid)!.answered_time = '1797479111083914';
+  await owner.$transaction(async (transaction) => {
+    await transaction.$executeRaw`SET LOCAL session_replication_role=replica`;
+    await transaction.$executeRaw`UPDATE voice_managed_offers SET assigned_at=assigned_at-interval '30 seconds',
+      expires_at=expires_at-interval '30 seconds' WHERE tenant_id=${tenantId}::uuid`;
+  });
+  after.start();
+  // connected to the database, but not to FreeSWITCH yet
+  await delay(2500);
+  assert.equal((await offer()).outcome, 'PENDING');
+  after.setSubscribed(true);
+  await until(async () => (await offer()).outcome !== 'PENDING', 'the answer is taken');
+  assert.equal((await offer()).outcome, 'ANSWERED');
+  assert.equal(fake.kills.length, 0);
 });

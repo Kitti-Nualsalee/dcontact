@@ -92,6 +92,16 @@ Solo UAT เปิด flag แล้วตาม owner สั่ง (22 พ.ย.
   `voice_managed_calls` ต่อ tenant ที่ ACTIVE (ผ่าน RLS) ทำให้ `DTMF`/`DETECTED_SPEECH` ของสายที่ค้างข้าม restart ไม่หลุดไป Kafka
   ยังมีช่วงสั้น ๆ ระหว่าง start กับโหลดเสร็จที่ event ของสายค้างอาจหลุดไป legacy ได้ และสายที่ channel หายไปตอน telephony ล่ม
   ค้างในรายชื่อจน runtime ปิดสายตามเพดานเวลา
+- restart ขณะเครื่องของ Agent กำลังดัง: หลังเชื่อม FreeSWITCH แล้ว telephony อ่านสถานะของทุกขาที่ยังรอรับหนึ่งครั้งก่อนส่งคำสั่งใด ๆ
+  (`recoverRinging`, ตัวแปร `answered_time` ของขา) ครอบสายเข้าคิว นัดโทรกลับ/Preview และการคุยก่อนโอน
+  - Agent รับแล้ว: ต่อกับลูกค้าทันที แม้เลยเวลา offer แล้ว เพราะ FreeSWITCH ตัดขาที่ไม่รับตามเวลาเดียวกัน ขาที่รับแล้วจึงรับทันเวลาเสมอ
+  - ลูกค้าวางไปแล้ว: จบเป็น `CALLER_CANCELLED` และคืน Agent
+  - ระหว่างที่ยังอ่านไม่ได้ ตัวนับเวลาของ tenant นั้นพักไว้ไม่เกิน 30 วินาทีหลัง start แล้วทำงานต่อตามปกติ
+- ผล originate หายไปกับ telephony ที่ตาย: `offer.cancel` รอจนเลยเวลา offer 10 วินาที (`ORIGINATE_OVER_MS`) ถ้ายังไม่มีขานั้นจึงถือว่าไม่มีทางเกิดแล้ว
+  ตั้ง marker เป็น `SETTLED` และคืน Agent ก่อนถึงเวลานั้นยังเป็น `MANAGED_VOICE_ORIGINATE_OUTCOME_UNKNOWN` เพราะขาอาจมาช้า
+  ลูกค้ายังอยู่ในคิวแต่ไม่ถูกเสนอ Agent คนถัดไปจนกว่าจะยืนยัน คำสั่งที่ค้างจากรุ่นก่อนจบเองด้วยกติกานี้
+- ยังไม่ได้แก้: ตัวตรวจสาย `ACTIVE` ทุกวินาทีอาจเห็นว่าขาหายก่อน event วางสายถูกประมวลผลไม่กี่สิบมิลลิวินาที
+  เหตุที่บันทึกจึงเป็น `AGENT_HANGUP` ทั้งที่ลูกค้าวาง เกิดได้โดยไม่ต้อง restart (จำลองบน FreeSWITCH จริงได้ 1 ใน 8 สาย)
 - เมื่อเปิด flag ทุก event ของสาย legacy ต้องผ่าน transaction ของ managed runtime (advisory lock ต่อ tenant) ก่อน และ container
   มี PrismaClient เพิ่ม 2 ตัว วัดบน Solo แล้ว (27 พ.ย. 2569, release `10151dec6f08`, 2 tenant ที่ ACTIVE, VM app 2 vCPU):
   telephony ใช้ memory ประมาณ 81 MiB จาก `mem_limit` 384 MiB ไม่มี restart/OOM, CPU ตอนว่าง 13–16% ของหนึ่ง core

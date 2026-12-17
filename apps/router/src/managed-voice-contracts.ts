@@ -72,9 +72,10 @@ export interface ManagedVoiceDirectPort {
   execute(
     command: ManagedVoiceDirectCommand,
   ): Promise<{ confirmed: boolean; customer?: ManagedVoiceHeldCustomer }>;
+  /** `blegAnswered` is told only for the commands that ring an Agent, and only when it is so */
   readback?(
     command: ManagedVoiceDirectCommand,
-  ): Promise<{ callerExists: boolean; blegExists: boolean }>;
+  ): Promise<{ callerExists: boolean; blegExists: boolean; blegAnswered?: true }>;
 }
 
 export interface ManagedVoiceEvent {
@@ -89,6 +90,11 @@ export interface ManagedVoiceEvent {
   blegUuid?: string;
   /** Which side ended a bridged call, from the SIP hangup disposition; absent when it cannot be told */
   hangupInitiator?: 'caller' | 'agent';
+  /**
+   * call.answered only: read from FreeSWITCH after a restart instead of told by it. FreeSWITCH ends a phone that is not
+   * answered in the time of the offer, so a leg that is answered was answered in time, however late it is read
+   */
+  recovered?: true;
 }
 
 export interface ManagedVoiceResult {

@@ -11,6 +11,7 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } fro
 import { dirname, resolve } from 'node:path';
 import { PrismaClient } from '@d-contact/db';
 import { ManagedVoiceRuntime } from '../src/managed-voice-runtime.js';
+import { restartCases } from './restart-cases.mjs';
 
 const evidence = process.env.TRANSFER_EVIDENCE!;
 const port = Number(process.env.TRANSFER_ESL_PORT);
@@ -85,9 +86,15 @@ async function queueWithAgent(name: string, extension: string) {
 const first = await queueWithAgent('First', '1001');
 const second = await queueWithAgent('Second', '1002');
 const silent = await queueWithAgent('Silent', '1003');
-const destination = await owner.voiceDestination.create({
-  data: { tenantId, queueId: first.queueId, destination: '2000', voiceConfigVersion: 1 },
-});
+// this phone rings for five seconds before it is answered
+const slow = await queueWithAgent('Slow', '1004');
+const destinations = await Promise.all(
+  [first, silent, slow].map(({ queueId }, index) =>
+    owner.voiceDestination.create({
+      data: { tenantId, queueId, destination: `200${index}`, voiceConfigVersion: 1 },
+    }),
+  ),
+);
 await owner.tenantVoiceProvisioningPolicy.create({
   data: {
     tenantId,
@@ -101,7 +108,7 @@ await owner.tenantVoiceProvisioningPolicy.create({
     approvedAt: new Date(),
     approvalRef: '#1267',
     reason: 'isolated SIP acceptance',
-    destinationPool: [{ destinationId: destination.id, telephonyNodeId: nodeId }],
+    destinationPool: destinations.map(({ id }) => ({ destinationId: id, telephonyNodeId: nodeId })),
   },
 });
 
@@ -126,11 +133,6 @@ const recordings = new TelephonyRecordingLifecycle(
   '/evidence/recordings',
 );
 const recordingTasks = new publisher.RecordingTaskQueue();
-const trigger = new recording.ManagedRecordingTrigger({
-  telephonyNodeId: nodeId,
-  eventId: randomUUID,
-  now: () => new Date().toISOString(),
-});
 const segmentRecordings = new recording.SegmentRecordings({
   database: application,
   esl: eslClient,
@@ -145,98 +147,125 @@ segmentRecordings.close = async (...call: unknown[]) => {
   await closeSegment(...call);
   if (closeFails) throw new Error('closed, but the answer is lost');
 };
-const telephony = new managed.ManagedVoiceTelephony({
-  nodeId,
-  database: application,
-  dispatchDatabase: dispatcher,
-  esl: {
-    request: async (command: string) => {
-      const lose = fault?.(command);
-      if (lose === 'before') throw new Error('lost before FreeSWITCH');
-      const answer = await eslClient.request(command);
-      if (/setvar|transfer|bridge|broadcast|kill|originate/.test(command))
-        audit({ esl: command, answer });
-      if (lose === 'after') throw new Error('lost after FreeSWITCH');
-      return answer;
-    },
-  },
-  directory: new managed.TenantSipDomainDirectory(owner),
-  // flows are on, as on Solo: the runtime then also hears the end of the waiting sound
-  voicePrompts: { paths: async () => [] },
-  segmentRecordings,
-  log: (message: string, error?: unknown) => audit({ message, error: String(error ?? '') }),
-});
 type Source = Record<string, string>;
-const record = async (source: Source) => {
-  const event = trigger.decide(source, tenantId);
-  if (!event) return;
-  audit({ recording: event.type });
-  await publisher.publishTelephonyCallEvent(event, {
-    recordings,
-    recordingTasks,
-    publish: async () => {},
-    hangupRecordingBudgetMs: 0,
+/** One life of Telephony: nothing it keeps in memory outlives `crash` */
+function startTelephony() {
+  let crashed = false;
+  const trigger = new recording.ManagedRecordingTrigger({
+    telephonyNodeId: nodeId,
+    eventId: randomUUID,
+    now: () => new Date().toISOString(),
   });
-};
-const events = new managed.KeyedSerialQueue((error: unknown) => audit({ event: String(error) }));
-async function onEvent(parsed: Source) {
-  if (parsed['Event-Name'] === 'BACKGROUND_JOB') return telephony.backgroundJob(parsed['Job-UUID']);
-  if (parsed['Event-Name'] === 'PLAYBACK_STOP' || parsed['Event-Name'] === 'DTMF') {
-    await telephony.voiceFlowEvent(parsed);
-    return;
-  }
-  audit({
-    name: parsed['Event-Name'],
-    leg: parsed['Unique-ID'],
-    to: parsed['Caller-Destination-Number'],
-    cause: parsed['Hangup-Cause'],
+  const telephony = new managed.ManagedVoiceTelephony({
+    nodeId,
+    database: application,
+    dispatchDatabase: dispatcher,
+    esl: {
+      request: async (command: string) => {
+        if (crashed) throw new Error('this Telephony is gone');
+        const lose = fault?.(command);
+        if (lose === 'before') throw new Error('lost before FreeSWITCH');
+        const answer = await eslClient.request(command);
+        if (/setvar|transfer|bridge|broadcast|kill|originate/.test(command))
+          audit({ esl: command, answer });
+        if (lose === 'after') throw new Error('lost after FreeSWITCH');
+        return answer;
+      },
+    },
+    directory: new managed.TenantSipDomainDirectory(owner),
+    // flows are on, as on Solo: the runtime then also hears the end of the waiting sound
+    voicePrompts: { paths: async () => [] },
+    segmentRecordings,
+    log: (message: string, error?: unknown) => audit({ message, error: String(error ?? '') }),
   });
-  const source: Source | undefined =
-    parsed['Event-Name'] === 'CHANNEL_PARK'
-      ? parkedCallAsCreated(parsed, (callUuid: string) => telephony.isKnownCall(callUuid))
-      : parsed;
-  if (!source) return;
-  if (managed.isManagedOfferLeg(source))
-    return recording.routeManagedOfferLegWithRecording(
-      source,
-      () => managed.routeManagedOfferLeg(source, telephony.routing),
-      record,
-    );
-  // the far ends of the phones are channels too; only a call to the number of the queue is a customer
-  if (source['Caller-Destination-Number'] !== '2000' || source.variable_domain_name === undefined)
-    return;
-  if ((await managed.routeManagedCall(source, tenantId, telephony.routing)) !== 'legacy')
-    await record(source);
-}
-const socket = net.createConnection({ host: '127.0.0.1', port });
-let buffer = Buffer.alloc(0);
-let stage = 0;
-socket.on('data', (chunk: Buffer) => {
-  buffer = Buffer.concat([buffer, chunk]);
-  while (true) {
-    const end = buffer.indexOf('\n\n');
-    if (end < 0) return;
-    const header = buffer.subarray(0, end).toString();
-    const length = Number(/Content-Length:\s*(\d+)/i.exec(header)?.[1] ?? 0);
-    if (buffer.length < end + 2 + length) return;
-    const body = buffer.subarray(end + 2, end + 2 + length).toString();
-    buffer = buffer.subarray(end + 2 + length);
-    if (stage === 0) socket.write(`auth ${password}\n\n`);
-    if (stage === 1)
-      socket.write(
-        'event json CHANNEL_CREATE CHANNEL_PARK CHANNEL_ANSWER CHANNEL_BRIDGE CHANNEL_HANGUP_COMPLETE DTMF PLAYBACK_STOP BACKGROUND_JOB\n\n',
-      );
-    if (stage === 2) telephony.setSubscribed(/\+OK/.test(header));
-    if (stage < 3) {
-      stage++;
-      continue;
+  const record = async (source: Source) => {
+    const event = trigger.decide(source, tenantId);
+    if (!event) return;
+    audit({ recording: event.type });
+    await publisher.publishTelephonyCallEvent(event, {
+      recordings,
+      recordingTasks,
+      publish: async () => {},
+      hangupRecordingBudgetMs: 0,
+    });
+  };
+  const events = new managed.KeyedSerialQueue((error: unknown) => audit({ event: String(error) }));
+  async function onEvent(parsed: Source) {
+    if (parsed['Event-Name'] === 'BACKGROUND_JOB')
+      return telephony.backgroundJob(parsed['Job-UUID']);
+    if (parsed['Event-Name'] === 'PLAYBACK_STOP' || parsed['Event-Name'] === 'DTMF') {
+      await telephony.voiceFlowEvent(parsed);
+      return;
     }
-    if (!body) continue;
-    const parsed = JSON.parse(body) as Source;
-    void events.run(managed.managedEventKey(parsed), () => onEvent(parsed));
+    if (crashed) return;
+    audit({
+      name: parsed['Event-Name'],
+      leg: parsed['Unique-ID'],
+      to: parsed['Caller-Destination-Number'],
+      cause: parsed['Hangup-Cause'],
+      disposition: parsed.variable_sip_hangup_disposition,
+    });
+    const source: Source | undefined =
+      parsed['Event-Name'] === 'CHANNEL_PARK'
+        ? parkedCallAsCreated(parsed, (callUuid: string) => telephony.isKnownCall(callUuid))
+        : parsed;
+    if (!source) return;
+    if (managed.isManagedOfferLeg(source))
+      return recording.routeManagedOfferLegWithRecording(
+        source,
+        () => managed.routeManagedOfferLeg(source, telephony.routing),
+        record,
+      );
+    // the far ends of the phones are channels too; only a call to the number of the queue is a customer
+    if (
+      !/^200[0-2]$/.test(source['Caller-Destination-Number']!) ||
+      source.variable_domain_name === undefined
+    )
+      return;
+    if ((await managed.routeManagedCall(source, tenantId, telephony.routing)) !== 'legacy')
+      await record(source);
   }
-});
-telephony.start();
+  const socket = net.createConnection({ host: '127.0.0.1', port });
+  let buffer = Buffer.alloc(0);
+  let stage = 0;
+  socket.on('data', (chunk: Buffer) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    while (true) {
+      const end = buffer.indexOf('\n\n');
+      if (end < 0) return;
+      const header = buffer.subarray(0, end).toString();
+      const length = Number(/Content-Length:\s*(\d+)/i.exec(header)?.[1] ?? 0);
+      if (buffer.length < end + 2 + length) return;
+      const body = buffer.subarray(end + 2, end + 2 + length).toString();
+      buffer = buffer.subarray(end + 2 + length);
+      if (stage === 0) socket.write(`auth ${password}\n\n`);
+      if (stage === 1)
+        socket.write(
+          'event json CHANNEL_CREATE CHANNEL_PARK CHANNEL_ANSWER CHANNEL_BRIDGE CHANNEL_HANGUP_COMPLETE DTMF PLAYBACK_STOP BACKGROUND_JOB\n\n',
+        );
+      if (stage === 2) telephony.setSubscribed(/\+OK/.test(header));
+      if (stage < 3) {
+        stage++;
+        continue;
+      }
+      if (!body) continue;
+      const parsed = JSON.parse(body) as Source;
+      void events.run(managed.managedEventKey(parsed), () => onEvent(parsed));
+    }
+  });
+  telephony.start();
+  return {
+    stop: () => telephony.stop(),
+    /** as a killed process: no event and no answer of FreeSWITCH reaches it any more, and it tells nobody */
+    crash: () => {
+      crashed = true;
+      socket.destroy();
+      telephony.stop = async () => undefined;
+      for (const timer of telephony.timers) clearInterval(timer);
+    },
+  };
+}
+let telephony = startTelephony();
 
 async function until<T>(
   label: string,
@@ -260,7 +289,7 @@ const router = new ManagedVoiceRuntime(application, {
   execute: () => Promise.reject(new Error('Telephony sends the commands')),
 });
 async function available() {
-  for (const { agentId } of [first, second, silent]) {
+  for (const { agentId } of [first, second, silent, slow]) {
     await owner.$transaction(async (transaction) => {
       // the wrap-up of the case before is not what is tried here
       await transaction.$executeRaw`SET LOCAL session_replication_role = replica`;
@@ -288,7 +317,7 @@ const segments = (callUuid: string) => owner.$queryRaw<Segment[]>`
   WHERE c.tenant_id=${tenantId}::uuid AND c.call_uuid=${callUuid} ORDER BY c.segment`;
 const exists = async (channel: string) => (await api(`uuid_exists ${channel}`)) === 'true';
 /** the customer calls the queue; `phone` is the channel of the customer's own phone */
-async function call(number = 'phone') {
+async function dial(number = 'phone', destination = '2000') {
   await available();
   const known = new Set(
     (await owner.voiceManagedCall.findMany({ select: { callUuid: true } })).map((c) => c.callUuid),
@@ -296,7 +325,7 @@ async function call(number = 'phone') {
   const phone = randomUUID();
   const heard = `/evidence/customer-heard-${phone}.wav`;
   const reply = await api(
-    `originate {origination_uuid=${phone},RECORD_READ_ONLY=true,execute_on_answer='record_session ${heard}'}sofia/managed/2000@${sipIp}:5060 ${number} XML managed`,
+    `originate {origination_uuid=${phone},RECORD_READ_ONLY=true,execute_on_answer='record_session ${heard}'}sofia/managed/${destination}@${sipIp}:5060 ${number} XML managed`,
   );
   assert.match(reply, /^\+OK/);
   const { callUuid } = (await until(
@@ -304,6 +333,11 @@ async function call(number = 'phone') {
     () => owner.voiceManagedCall.findMany({ select: { callUuid: true } }),
     (calls) => calls.some((item) => !known.has(item.callUuid)),
   ))!.find((item) => !known.has(item.callUuid))!;
+  return { callUuid, phone, heard };
+}
+/** and the Agent of the queue answers */
+async function call(number = 'phone') {
+  const { callUuid, phone, heard } = await dial(number);
   const talking = await until(
     'first Agent',
     async () => (await segments(callUuid))[0]!,
@@ -425,6 +459,37 @@ const local = (path: string) => path.replace('/evidence', evidence);
 const files = async (interactionId: string) =>
   owner.recording.findMany({ where: { tenantId, interactionId } });
 const cases: { name: string; detail: unknown }[] = [];
+async function finish() {
+  writeFileSync(resolve(evidence, 'result.json'), JSON.stringify(cases, null, 2));
+  await telephony.stop();
+  await Promise.all([owner, application, dispatcher].map((client) => client.$disconnect()));
+  process.exit(0);
+}
+
+if (process.env.TRANSFER_SUITE === 'restart') {
+  await restartCases({
+    tenantId,
+    owner,
+    slow,
+    silent,
+    api,
+    until,
+    wait,
+    exists,
+    available,
+    segments,
+    ended,
+    dial,
+    call,
+    consult,
+    crash: () => telephony.crash(),
+    start: () => {
+      telephony = startTelephony();
+    },
+    done: (name, detail) => cases.push({ name, detail }),
+  });
+  await finish();
+}
 
 // 1. the whole way: the customer keeps the call, each Agent has a recording, the call ends with the second Agent
 {
@@ -819,8 +884,4 @@ const archived = (interactionId: string) =>
   cases.push({ name: 'lost-answer-hands-over-once', detail: last });
 }
 
-writeFileSync(resolve(evidence, 'result.json'), JSON.stringify(cases, null, 2));
-socket.destroy();
-await telephony.stop();
-await Promise.all([owner, application, dispatcher].map((client) => client.$disconnect()));
-process.exit(0);
+await finish();
