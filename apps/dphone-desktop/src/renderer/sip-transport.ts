@@ -31,6 +31,11 @@ export interface SipEvents {
 
 const REGISTER_TIMEOUT_MS = 10_000;
 const RECONNECT_TIMEOUT_MS = 3_000;
+/**
+ * The caller waits this long at most for this computer's addresses. A TURN server in reach answers well within it; one
+ * the network blocks never does, and sip.js would hold every answer for its default 5 s.
+ */
+const ICE_GATHERING_TIMEOUT_MS = 1_500;
 
 export class SipJsTransport implements SipPort {
   private userAgent: UserAgent | undefined;
@@ -60,6 +65,7 @@ export class SipJsTransport implements SipPort {
         openMicrophone(this.audio.input),
       ),
       sessionDescriptionHandlerFactoryOptions: {
+        iceGatheringTimeout: ICE_GATHERING_TIMEOUT_MS,
         peerConnectionConfiguration: { iceServers: lease.iceServers },
       },
       delegate: { onInvite: (invitation) => this.receive(invitation) },
