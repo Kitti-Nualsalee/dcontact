@@ -1335,6 +1335,10 @@
   },
   "phoneControl": {
     "title": "Preparing the phone",
-    "detail": "Asking the system which phone to use. If this takes long, check your connection."
+    "detail": "Asking the system which phone to use",
+    "failedTitle": "The phone is not ready yet",
+    "unreachable": "Can't reach the system. Check your connection. Workspace keeps trying.",
+    "refused": "The system can't answer right now. Workspace keeps trying. If this continues, contact your administrator.",
+    "retry": "Try again"
   }
 }

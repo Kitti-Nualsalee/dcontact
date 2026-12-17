@@ -50,12 +50,15 @@ test('#1186: only an answer of the server decides; trouble asks again', async ()
   assert.equal(await answer(200, '{"devices":[]}'), true);
   assert.equal(await answer(404), false);
   assert.equal(await answer(403), false);
-  assert.equal(await answer(200, '<!doctype html>'), false);
-  for (const status of [401, 429, 500, 503]) assert.equal(await answer(status), undefined);
+  assert.equal(await answer(404, '{"message":"Cannot GET","statusCode":404}'), false);
+  assert.equal(await answer(404, '{"code":"AGENT_NOT_FOUND"}'), true);
+  for (const body of ['<!doctype html>', '{}', 'null'])
+    assert.equal(await answer(200, body), 'refused');
+  for (const status of [401, 429, 500, 503]) assert.equal(await answer(status), 'refused');
   assert.equal(
     await askDeviceHub(async () => {
       throw new TypeError('offline');
     }),
-    undefined,
+    'unreachable',
   );
 });
