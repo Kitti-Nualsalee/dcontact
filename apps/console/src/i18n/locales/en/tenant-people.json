@@ -319,7 +319,7 @@
     "lastSeen": "Last used {{when}}",
     "kind": {
       "desktop": "Computer",
-      "mobile": "Phone",
+      "mobile": "Mobile",
       "chrome-extension": "Chrome extension",
       "simulator": "Simulator"
     },

@@ -333,7 +333,12 @@ export function Phone({ baseUrl, accessToken, active }: PhoneProps) {
     <section className="phone" aria-labelledby="phone-title">
       <div className="phone-head">
         <h1 id="phone-title">{t('phone.title')}</h1>
-        <PhoneDevices api={api} active={active} />
+        <PhoneDevices
+          api={api}
+          active={active}
+          live={live}
+          onInterrupted={() => setFocusTo('title')}
+        />
       </div>
       <p className="phone-visually-hidden" role="status" aria-live="assertive">
         {announcement}

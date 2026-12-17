@@ -4,7 +4,7 @@ import { Badge, Button, Dialog } from '@d-contact/ui-react';
 import { CatalogApiError } from '../voice-routing/api.js';
 import type { PeopleDevice, PeopleDirectoryApi, PeopleDirectoryUser } from './directory-api.js';
 
-type Failure = 'VOICE_DEVICE_BUSY' | 'DEVICE_UNKNOWN' | 'GENERIC';
+type Failure = 'VOICE_DEVICE_BUSY' | 'GENERIC';
 
 /**
  * The D-Phones of a user, for an Admin to take one away when it is lost, or when the account is full and the user
@@ -28,6 +28,9 @@ export function PeopleDevices({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Failure>();
   const [done, setDone] = useState('');
+  /** the device went away before the Admin confirmed */
+  const [gone, setGone] = useState(false);
+  const inFlight = useRef(false);
   const mounted = useRef(true);
   const title = useRef<HTMLHeadingElement>(null);
   const failure = useRef(onFailure);
@@ -56,7 +59,9 @@ export function PeopleDevices({
   }, [load]);
 
   async function revoke(device: PeopleDevice) {
-    if (!api.revokeDevice) return;
+    // the button keeps the focus, so it is not disabled: a second press does nothing
+    if (!api.revokeDevice || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -75,9 +80,18 @@ export function PeopleDevices({
         return;
       }
       const code = value instanceof CatalogApiError ? value.code : '';
-      setError(code === 'VOICE_DEVICE_BUSY' || code === 'DEVICE_UNKNOWN' ? code : 'GENERIC');
+      if (code === 'DEVICE_UNKNOWN') {
+        // nothing left to confirm: the reason shows on the card
+        setTarget(undefined);
+        setGone(true);
+        await load();
+        if (mounted.current) title.current?.focus();
+        return;
+      }
+      setError(code === 'VOICE_DEVICE_BUSY' ? code : 'GENERIC');
       await load();
     } finally {
+      inFlight.current = false;
       if (mounted.current) setBusy(false);
     }
   }
@@ -85,20 +99,47 @@ export function PeopleDevices({
   if (list === null) return null;
   return (
     <section className="tp-card" aria-labelledby="tp-devices-title">
-      <h3 id="tp-devices-title" ref={title} tabIndex={-1} className="tp-devices-title">
-        {label('devices.title')}
-      </h3>
+      <div>
+        <h3 id="tp-devices-title" ref={title} tabIndex={-1} className="tp-devices-title">
+          {label('devices.title')}
+        </h3>
+        {/* always present, so the result is read aloud */}
+        <p role="status" className="tp-devices-done">
+          {done}
+        </p>
+      </div>
+      {gone ? (
+        <p role="alert" className="tp-alert">
+          {label('devices.errors.DEVICE_UNKNOWN')}
+        </p>
+      ) : null}
       {loadFailed ? (
         <div role="alert" className="tp-alert">
           <p>{label('devices.loadFailed')}</p>
-          <Button variant="secondary" onPress={() => void load()}>
+          <Button
+            variant="secondary"
+            onPress={() => {
+              void load().then(() => {
+                // this button goes away once the list is there
+                if (mounted.current) title.current?.focus();
+              });
+            }}
+          >
             {label('devices.retry')}
           </Button>
         </div>
       ) : null}
       {list === undefined ? (
         loadFailed ? null : (
-          <p className="tp-muted tp-help">{label('devices.loading')}</p>
+          <>
+            <p role="status" className="tp-muted tp-help">
+              {label('devices.loading')}
+            </p>
+            <div className="tp-skeleton" aria-hidden="true">
+              <span />
+              <span />
+            </div>
+          </>
         )
       ) : list.devices.length === 0 ? (
         <p className="tp-muted tp-help">{label('devices.empty')}</p>
@@ -131,10 +172,10 @@ export function PeopleDevices({
                 <Button
                   variant="secondary"
                   size="sm"
-                  isDisabled={busy}
                   aria-label={label('devices.revokeLabel', { label: device.label })}
                   onPress={() => {
                     setDone('');
+                    setGone(false);
                     setError(undefined);
                     setTarget(device);
                   }}
@@ -146,9 +187,6 @@ export function PeopleDevices({
           </ul>
         </>
       )}
-      <p role="status" className="tp-muted tp-help tp-devices-done">
-        {done}
-      </p>
       <Dialog
         role="alertdialog"
         title={label('devices.confirmTitle', {
@@ -163,12 +201,15 @@ export function PeopleDevices({
         }}
         footer={() => (
           <>
-            <Button isDisabled={busy} onPress={() => setTarget(undefined)}>
+            <Button
+              onPress={() => {
+                if (!busy) setTarget(undefined);
+              }}
+            >
               {label('devices.cancel')}
             </Button>
             <Button
               variant="danger"
-              isDisabled={busy}
               onPress={() => {
                 if (target) void revoke(target);
               }}
@@ -178,10 +219,16 @@ export function PeopleDevices({
           </>
         )}
       >
-        <div className="tp-dialog-body" id="tp-devices-confirm">
-          <p>{label('devices.confirmBody')}</p>
-          <p>{label('devices.confirmLost')}</p>
-          {error ? <p role="alert">{label(`devices.errors.${error}`)}</p> : null}
+        <div className="tp-dialog-body" aria-busy={busy}>
+          <div id="tp-devices-confirm">
+            <p>{label('devices.confirmBody')}</p>
+            <p>{label('devices.confirmLost')}</p>
+          </div>
+          {error ? (
+            <p role="alert" className="tp-alert">
+              {label(`devices.errors.${error}`)}
+            </p>
+          ) : null}
         </div>
       </Dialog>
     </section>

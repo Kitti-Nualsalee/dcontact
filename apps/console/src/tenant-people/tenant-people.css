@@ -385,8 +385,13 @@
   font-weight: var(--dc-weight-medium);
   overflow-wrap: anywhere;
 }
-.tp-devices-done:empty {
-  display: none;
+.tp-devices-done {
+  margin: 0;
+  color: var(--dc-success-fg);
+  font-size: var(--dc-text-sm);
+}
+.tp-devices-done:not(:empty) {
+  margin-block-start: var(--dc-space-3);
 }
 .tp-account-change {
   display: flex;

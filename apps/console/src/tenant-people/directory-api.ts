@@ -323,7 +323,9 @@ export function createPeopleDirectoryApi(options: {
       } catch (error) {
         if (
           error instanceof CatalogApiError &&
-          (error.status === 404 || error.code === 'CAPABILITY_NOT_READY')
+          // an older API has no such route; a user who is gone is an error like any other
+          ((error.status === 404 && error.code !== 'USER_NOT_FOUND') ||
+            error.code === 'CAPABILITY_NOT_READY')
         )
           return null;
         throw error;

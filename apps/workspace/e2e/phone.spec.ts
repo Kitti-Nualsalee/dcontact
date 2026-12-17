@@ -555,29 +555,111 @@ test('My D-Phone: a Phone user with a full account revokes one device', async ({
   if (process.env.PHONE_EVIDENCE_DIR)
     await page.screenshot({ path: `${process.env.PHONE_EVIDENCE_DIR}/phone-devices.png` });
 
-  const revoke = async () => {
-    await dialog
-      .getByRole('button', { name: th('dphone:phoneDevices.revokeLabel', { label: 'D-Phone 3' }) })
-      .click();
-    const confirm = page.getByRole('alertdialog', {
-      name: th('dphone:deviceHub.revokeTitle', { label: 'D-Phone 3' }),
-    });
-    await expect(confirm).toContainText(th('dphone:deviceHub.revokeBody'));
-    await confirm
-      .getByRole('button', { name: th('dphone:deviceHub.revokeConfirm'), exact: true })
-      .click();
-  };
-  // refused while work is on it: the device stays and the reason shows
-  await revoke();
-  await expect(dialog.getByRole('alert')).toHaveText(
-    th('dphone:deviceHub.error.VOICE_DEVICE_BUSY'),
-  );
-  await expect(dialog.getByRole('listitem')).toHaveCount(10);
-  await revoke();
+  // the first device is at the top of a list longer than the dialog
+  await dialog
+    .getByRole('button', { name: th('dphone:phoneDevices.revokeLabel', { label: 'D-Phone 0' }) })
+    .click();
+  const confirm = page.getByRole('alertdialog', {
+    name: th('dphone:deviceHub.revokeTitle', { label: 'D-Phone 0' }),
+  });
+  await expect(confirm).toContainText(th('dphone:phoneDevices.revokeCall'));
+  const submit = confirm.getByRole('button', {
+    name: th('dphone:deviceHub.revokeConfirm'),
+    exact: true,
+  });
+  await submit.focus();
+  await page.keyboard.press('Enter');
+  // refused while customer work is on it: the reason shows where the user is, and the keyboard stays there
+  const refused = confirm.getByRole('alert');
+  await expect(refused).toHaveText(th('dphone:phoneDevices.error.VOICE_DEVICE_BUSY'));
+  await expect(refused).toBeInViewport({ ratio: 1 });
+  await expect(submit).toBeFocused();
+  if (process.env.PHONE_EVIDENCE_DIR)
+    await page.screenshot({ path: `${process.env.PHONE_EVIDENCE_DIR}/phone-devices-busy.png` });
+  await page.keyboard.press('Enter');
+  await expect(confirm).toHaveCount(0);
   await expect(dialog.getByRole('listitem')).toHaveCount(9);
   await expect(full).toBeHidden();
   await expect(dialog.getByRole('alert')).toHaveCount(0);
-  expect(revoked).toEqual([phoneDevice(3).deviceId, phoneDevice(3).deviceId]);
+  expect(revoked).toEqual([phoneDevice(0).deviceId, phoneDevice(0).deviceId]);
+  // the row is gone: the keyboard is still in the dialog, so Escape closes it
+  await expect(dialog.getByText(th('dphone:phoneDevices.description'))).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toBeFocused();
+});
+
+test('My D-Phone: a device already gone closes the confirmation and says so', async ({ page }) => {
+  await mockApis(page);
+  let devices = [phoneDevice(1), phoneDevice(2)];
+  await page.route('**/api/v1/phone/devices**', (route) => {
+    if (!route.request().url().endsWith('/revoke'))
+      return route.fulfill({ status: 200, json: { devices, deviceLimit: 10 } });
+    devices = [phoneDevice(2)];
+    return route.fulfill({ status: 404, json: { code: 'DEVICE_UNKNOWN' } });
+  });
+  await page.goto('/?tenant=demo#phone');
+  await page.getByRole('button', { name: th('dphone:deviceHub.title'), exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: th('dphone:deviceHub.title') });
+  await dialog
+    .getByRole('button', { name: th('dphone:phoneDevices.revokeLabel', { label: 'D-Phone 1' }) })
+    .click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: th('dphone:deviceHub.revokeConfirm'), exact: true })
+    .click();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(dialog.getByRole('alert')).toHaveText(th('dphone:deviceHub.error.DEVICE_UNKNOWN'));
+  await expect(dialog.getByRole('listitem')).toHaveCount(1);
+});
+
+test('My D-Phone: an incoming call is never covered by the dialogs', async ({ page }) => {
+  const api = await mockApis(page);
+  await page.route('**/api/v1/phone/devices', (route) =>
+    route.fulfill({ status: 200, json: { devices: [phoneDevice(1)], deviceLimit: 10 } }),
+  );
+  await page.goto('/?tenant=demo#phone');
+  const open = page.getByRole('button', { name: th('dphone:deviceHub.title'), exact: true });
+  await open.click();
+  await page
+    .getByRole('button', { name: th('dphone:phoneDevices.revokeLabel', { label: 'D-Phone 1' }) })
+    .click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  api.ring({
+    callId: 'c-in-devices',
+    number: '+66810000001',
+    state: 'incoming',
+    startedAt: new Date().toISOString(),
+    answeredAt: null,
+    endedAt: null,
+    durationSeconds: null,
+  });
+  const title = page.getByRole('heading', {
+    level: 2,
+    name: th('workspace:phone.current.incomingTitle'),
+  });
+  await expect(title).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(title).toBeFocused();
+  await expect(open).toBeDisabled();
+  await expect(page.getByText(th('dphone:phoneDevices.afterCall'))).toBeVisible();
+  if (process.env.PHONE_EVIDENCE_DIR)
+    await page.screenshot({ path: `${process.env.PHONE_EVIDENCE_DIR}/phone-devices-call.png` });
+});
+
+test('My D-Phone: leaving the Phone page closes the dialog', async ({ page }) => {
+  await mockApis(page);
+  await page.route('**/api/v1/phone/devices', (route) =>
+    route.fulfill({ status: 200, json: { devices: [], deviceLimit: 10 } }),
+  );
+  await page.goto('/?tenant=demo#phone');
+  await page.getByRole('button', { name: th('dphone:deviceHub.title'), exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.evaluate(() => {
+    window.location.hash = '';
+  });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('My D-Phone: not offered without a Device Hub; a failed load can be retried', async ({

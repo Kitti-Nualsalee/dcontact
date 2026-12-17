@@ -104,14 +104,42 @@ test('an Admin revokes a device of a user whose account is full', async ({ page 
   await expect(confirm.getByRole('alert')).toHaveText(
     th('tenantPeople:devices.errors.VOICE_DEVICE_BUSY'),
   );
-  await submit.click();
+  // the keyboard stays on the button, so Enter tries again
+  await expect(submit).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(confirm).toHaveCount(0);
   await expect(card.getByRole('listitem')).toHaveCount(9);
   await expect(card.getByRole('status')).toHaveText(
     th('tenantPeople:devices.done', { label: 'D-Phone 3' }),
   );
   await expect(card.getByRole('heading')).toBeFocused();
+  await expect(card.getByRole('status')).toBeInViewport({ ratio: 1 });
+  if (process.env.PEOPLE_EVIDENCE_DIR)
+    await page.screenshot({ path: `${process.env.PEOPLE_EVIDENCE_DIR}/people-done.png` });
   expect(revoked).toEqual([device(3).deviceId, device(3).deviceId]);
+});
+
+test('a device already gone closes the confirmation and says so on the card', async ({ page }) => {
+  let devices = [device(1), device(2)];
+  await open(page, (path) => {
+    if (path === `people/users/${USER_ID}/devices`) return { json: { devices, deviceLimit: 10 } };
+    if (!path.endsWith('/revoke')) return undefined;
+    devices = [device(2)];
+    return { status: 404, json: { code: 'DEVICE_UNKNOWN' } };
+  });
+  const card = page.getByRole('region', { name: th('tenantPeople:devices.title') });
+  await card
+    .getByRole('button', { name: th('tenantPeople:devices.revokeLabel', { label: 'D-Phone 1' }) })
+    .click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: th('tenantPeople:devices.confirm'), exact: true })
+    .click();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(card.getByRole('alert')).toHaveText(
+    th('tenantPeople:devices.errors.DEVICE_UNKNOWN'),
+  );
+  await expect(card.getByRole('listitem')).toHaveCount(1);
 });
 
 test('the card: no devices, a failed load with retry, and hidden without a Device Hub', async ({
@@ -129,6 +157,7 @@ test('the card: no devices, a failed load with retry, and hidden without a Devic
   mode = 'empty';
   await card.getByRole('button', { name: th('tenantPeople:devices.retry'), exact: true }).click();
   await expect(card).toContainText(th('tenantPeople:devices.empty'));
+  await expect(card.getByRole('heading')).toBeFocused();
   mode = 'off';
   await page.getByRole('button', { name: th('tenantPeople:detail.back') }).click();
   await page

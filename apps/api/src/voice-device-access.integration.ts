@@ -327,6 +327,103 @@ test('an Admin does not take the device away while the Agent has customer work o
   assert.equal((await f.revocation(deviceId)).length, 0);
 });
 
+test('an Agent on the Phone page follows the same rules as in the Softphone panel', async (t) => {
+  const f = await setup(t);
+  const a = await tenant();
+  const agent = await a.user('AGENT');
+  const deviceId = await f.device(a.id, agent, true);
+  const now = new Date();
+  const leaseId = randomUUID();
+  await owner.agentWorkSessionLease.create({
+    data: {
+      id: leaseId,
+      tenantId: a.id,
+      userId: agent,
+      surface: 'workspace',
+      acquiredAt: now,
+      heartbeatAt: now,
+      expiresAt: new Date(now.getTime() + 60 * 60_000),
+      voiceDeviceId: deviceId,
+    },
+  });
+  await owner.agentStateLog.create({
+    data: { tenantId: a.id, userId: agent, state: 'AVAILABLE', startedAt: now },
+  });
+  const work = await owner.interaction.create({
+    data: {
+      tenantId: a.id,
+      agentId: agent,
+      channel: 'VOICE',
+      direction: 'INBOUND',
+      state: 'ACTIVE',
+    },
+  });
+  const token = `${a.id}|${agent}|agent,phone.use`;
+  const path = `phone/devices/${deviceId}/revoke`;
+  const refused = await f.call('POST', path, token);
+  assert.deepEqual([refused.status, refused.body.code], [409, 'VOICE_DEVICE_BUSY']);
+
+  await owner.interaction.update({
+    where: { id: work.id },
+    data: { state: 'COMPLETED', endedAt: new Date() },
+  });
+  assert.equal((await f.call('POST', path, token)).status, 200);
+  const lease = await owner.agentWorkSessionLease.findFirstOrThrow({ where: { id: leaseId } });
+  assert.equal(lease.voiceDeviceId, null);
+  const state = await owner.agentStateLog.findFirst({
+    where: { tenantId: a.id, userId: agent },
+    orderBy: { startedAt: 'desc' },
+  });
+  // no customer work is offered to an Agent whose device is gone
+  assert.notEqual(state?.state, 'AVAILABLE');
+});
+
+test('a live Phone call does not keep a device from being revoked', async (t) => {
+  const f = await setup(t);
+  const a = await tenant();
+  const me = await a.user('EMPLOYEE');
+  const deviceId = await f.device(a.id, me, true);
+  await owner.phoneCall.create({
+    data: {
+      tenantId: a.id,
+      id: randomUUID(),
+      userId: me,
+      direction: 'INBOUND',
+      routeCode: '3001',
+      destination: '+66810000001',
+      extension: '1001',
+      status: 'ANSWERED',
+      deviceLegUuid: randomUUID(),
+      remoteLegUuid: randomUUID(),
+      expiresAt: new Date(Date.now() + 60_000),
+      dispatchedAt: new Date(),
+      deviceAnsweredAt: new Date(),
+      answeredAt: new Date(),
+    },
+  });
+  const revoked = await f.call(
+    'POST',
+    `phone/devices/${deviceId}/revoke`,
+    `${a.id}|${me}|phone.use`,
+  );
+  assert.equal(revoked.status, 200);
+});
+
+test('an Admin who revokes their own device from People is the named actor', async (t) => {
+  const f = await setup(t);
+  const a = await tenant();
+  const admin = await a.user('ADMIN');
+  await a.bind(admin);
+  const deviceId = await f.device(a.id, admin, true);
+  const revoked = await f.call(
+    'POST',
+    `tenant-voice/people/users/${admin}/devices/${deviceId}/revoke`,
+    `${a.id}|${admin}|admin`,
+  );
+  assert.equal(revoked.status, 200);
+  assert.deepEqual(await f.revocation(deviceId), [{ userId: admin, actorUserId: admin }]);
+});
+
 test('only a proven Admin of the same tenant reaches the devices of other users', async (t) => {
   const f = await setup(t);
   const a = await tenant();
