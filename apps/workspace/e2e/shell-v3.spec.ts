@@ -374,6 +374,8 @@ async function mockDeviceHub(page: Page) {
     attachedDeviceId: null as string | null,
     desktopOnline: true,
     phoneOnline: false,
+    phoneRevoked: false,
+    deviceLimit: 10,
     attaches: [] as unknown[],
     availability: [] as unknown[],
     interaction: null as unknown,
@@ -405,7 +407,8 @@ async function mockDeviceHub(page: Page) {
           : null,
     };
     return {
-      devices: [desk, phone],
+      devices: server.phoneRevoked ? [desk] : [desk, phone],
+      deviceLimit: server.deviceLimit,
       attachedDeviceId: server.attachedDeviceId,
       leaseId: null,
       simulatorEnabled: false,
@@ -414,6 +417,10 @@ async function mockDeviceHub(page: Page) {
   await page.route('**/api/v1/workspace/agent/voice-devices', (route) =>
     route.fulfill({ json: devices() }),
   );
+  await page.route('**/api/v1/workspace/agent/voice-devices/phone-1/revoke', async (route) => {
+    server.phoneRevoked = true;
+    await route.fulfill({ json: { revoked: true } });
+  });
   await page.route('**/api/v1/workspace/agent/voice-devices/active', async (route) => {
     const body = route.request().postDataJSON() as { deviceId: string };
     server.attaches.push(body);
@@ -581,6 +588,35 @@ test('#1158 U3 v3: the softphone row follows every page, opens the device panel 
     page.getByRole('alert').filter({ hasText: th('dphone:deviceHub.offlineBanner') }),
   ).toBeVisible({ timeout: 15_000 });
   await expect(row).toContainText(th('dphone:deviceHub.rowState.NOT_READY'));
+});
+
+test('a full device list says so, shows when an offline device was last used, and clears after a revoke', async ({
+  page,
+}) => {
+  const server = await mockDeviceHub(page);
+  server.deviceLimit = 2;
+  await page.goto('/?tenant=demo&phoneControl=device-hub');
+  await startPage(page)
+    .getByRole('button', { name: th('workspace:agentStatus.gate.enter') })
+    .click();
+  await page.getByRole('button', { name: new RegExp(th('dphone:deviceHub.softphone')) }).click();
+  const panel = page.getByRole('dialog', { name: th('dphone:deviceHub.panelTitle') });
+  const full = panel.getByText(th('dphone:deviceHub.full', { limit: 2 }));
+  await expect(full).toBeVisible();
+  const phone = panel.getByRole('listitem').filter({ hasText: 'Pixel' });
+  await expect(phone).toContainText(thRegExp('dphone:deviceHub.lastSeen', { when: '' }));
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Office PC' })).not.toContainText(
+    thRegExp('dphone:deviceHub.lastSeen', { when: '' }),
+  );
+  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/full.png` });
+
+  await phone.getByRole('button', { name: th('dphone:deviceHub.revoke') }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: th('dphone:deviceHub.revokeConfirm') })
+    .click();
+  await expect(phone).toHaveCount(0);
+  await expect(full).toHaveCount(0);
 });
 
 test('#1158 U3 v3: a reload on the start page takes its own lease back instead of saying work is elsewhere', async ({

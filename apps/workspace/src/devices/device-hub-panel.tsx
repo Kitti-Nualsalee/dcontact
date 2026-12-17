@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useTranslation } from '@d-contact/i18n/react';
+import { useFormatters, useTranslation } from '@d-contact/i18n/react';
 import { Button, Dialog, toastQueue } from '@d-contact/ui-react';
 import { AgentApiError } from '../agent-api-error.js';
 import {
   deviceCallActions,
+  deviceListFull,
   deviceReadiness,
   type DeviceReadiness,
   type VoiceDevice,
@@ -80,6 +81,7 @@ export function DeviceHubPanel({
   bare = false,
 }: DeviceHubPanelProps) {
   const { t } = useTranslation('dphone');
+  const format = useFormatters();
   const [list, setList] = useState<VoiceDeviceList | null>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [pending, setPending] = useState(false);
@@ -214,6 +216,11 @@ export function DeviceHubPanel({
               {t(`deviceHub.reason.${readiness.reason}`)}
             </p>
           ) : null}
+          {deviceListFull(list) ? (
+            <p className="aw-note" role="status">
+              {t('deviceHub.full', { limit: list.deviceLimit })}
+            </p>
+          ) : null}
           {list.devices.length === 0 ? (
             <p className="aw-note">{t('deviceHub.empty')}</p>
           ) : (
@@ -246,6 +253,11 @@ export function DeviceHubPanel({
                       })}
                     </p>
                   ) : null}
+                  {device.online ? null : (
+                    <p className="aw-hub-device-meta">
+                      {t('deviceHub.lastSeen', { when: format.dateTime(device.lastSeenAt) })}
+                    </p>
+                  )}
                   <div className="aw-hub-device-actions">
                     {device.attached ? (
                       <Button isDisabled={!canChange} onPress={() => void release()}>

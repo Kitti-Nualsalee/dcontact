@@ -52,7 +52,14 @@ export type ConnectionState = 'CONNECTING' | 'ONLINE' | 'RECONNECTING' | 'STOPPE
 
 /** Why the client stopped and waits for the user; none of these reconnect on their own. */
 export type StopReason =
-  'SIGNED_OUT' | 'AUTH' | 'FORBIDDEN' | 'REVOKED' | 'REPLACED' | 'UNSUPPORTED';
+  | 'SIGNED_OUT'
+  | 'AUTH'
+  | 'FORBIDDEN'
+  /** the user already has as many devices as the Hub allows: one must be revoked first */
+  | 'DEVICE_LIMIT'
+  | 'REVOKED'
+  | 'REPLACED'
+  | 'UNSUPPORTED';
 
 export interface DeviceSnapshot {
   connection: ConnectionState;
@@ -353,7 +360,11 @@ export class DeviceClient {
 
   private async closed(code: number): Promise<void> {
     if (!this.running) return;
-    const reason = closeStopReason(code);
+    const closeReason = closeStopReason(code);
+    const reason =
+      closeReason === 'FORBIDDEN' && this.lastErrorCode === 'DEVICE_LIMIT'
+        ? 'DEVICE_LIMIT'
+        : closeReason;
     // an expired access token closes with 4401: one forced refresh is worth a retry before asking the user
     if (reason === 'AUTH' && !this.authRetried) {
       this.authRetried = true;

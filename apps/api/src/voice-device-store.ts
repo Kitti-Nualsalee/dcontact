@@ -346,6 +346,8 @@ export class VoiceDeviceStore {
     devices: VoiceDeviceView[];
     attachedDeviceId: string | null;
     leaseId: string | null;
+    /** how many devices the user may have; at this number a new one is refused with DEVICE_LIMIT */
+    deviceLimit: number;
   }> {
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
       await this.requireAgent(tx, actor);
@@ -361,6 +363,7 @@ export class VoiceDeviceStore {
       return {
         leaseId: lease?.id ?? null,
         attachedDeviceId: lease?.voiceDeviceId ?? null,
+        deviceLimit: MAX_VOICE_DEVICES_PER_AGENT,
         devices: devices.map((device) => {
           const isOnline = online(device, now);
           return {
