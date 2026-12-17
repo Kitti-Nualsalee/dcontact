@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { Button } from '@d-contact/ui-react';
-import { catalog, type Language } from './catalog.js';
+import { catalog, rememberLanguage, type Language } from './catalog.js';
 
 export function PhoneIcon() {
   return (
@@ -29,6 +29,7 @@ export function PhoneFrame(props: {
   const text = catalog[language];
   useEffect(() => {
     document.documentElement.lang = language;
+    rememberLanguage(language);
   }, [language]);
   return (
     <main className="dp-shell">
@@ -40,14 +41,14 @@ export function PhoneFrame(props: {
             <p>{subtitle}</p>
           </div>
         </div>
-        <div className="dp-languages">
+        <div className="dp-languages" role="group" aria-label={text.languages.label}>
           <Button
             size="sm"
             variant={language === 'th' ? 'secondary' : 'ghost'}
             aria-pressed={language === 'th'}
             onPress={() => onLanguage('th')}
           >
-            {text.languages.th}
+            <span lang="th">{text.languages.th}</span>
           </Button>
           <Button
             size="sm"
@@ -55,7 +56,7 @@ export function PhoneFrame(props: {
             aria-pressed={language === 'en'}
             onPress={() => onLanguage('en')}
           >
-            {text.languages.en}
+            <span lang="en">{text.languages.en}</span>
           </Button>
         </div>
       </header>

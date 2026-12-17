@@ -58,6 +58,7 @@ Workspace ยังเป็น web app และ deploy แยกจากแ�
 ### 4. เครื่อง login และขอ SIP credential เอง
 
 - แอปยืนยันตัวกับ Keycloak ด้วย Authorization Code + PKCE ผ่านเบราว์เซอร์ของระบบ เก็บ refresh token ในที่เก็บความลับของระบบปฏิบัติการ
+- (#1186) `chrome-extension` ไม่มีที่เก็บความลับของ OS ให้ใช้ จึงเก็บ token ในหน่วยความจำของ Chrome เท่านั้น และเข้าใหม่จาก SSO ของเบราว์เซอร์
 - เครื่องลงทะเบียนเป็นระเบียนต่อ tenant ต่อ user (รหัสเครื่อง ชนิด เวอร์ชันแอป และ push token ของมือถือ) ตารางอยู่ใต้ RLS ของ tenant Admin เพิกถอนเครื่องได้เมื่อเครื่องหาย
 - เครื่องขอ SIP credential จาก API เอง โดย credential ยังผูกกับ Work Session Lease เหมือนเดิม Workspace ไม่ถือและไม่ส่งต่อ credential ของเครื่องชนิดใหม่
 - การผูกเครื่องด้วย QR จาก Workspace เป็นงานภายหลัง
