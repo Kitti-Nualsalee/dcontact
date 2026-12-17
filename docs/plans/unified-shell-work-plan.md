@@ -1,8 +1,9 @@
 # แผนงาน: Shell เดียว session เดียว
 
 - **สถานะ:** owner ยืนยันทิศทาง 10 ธันวาคม 2569 (ตัวเลือก ก ทั้งห้าข้อ) และสั่งเริ่ม U0 และ U1 10 ธันวาคม 2569
-- **ความคืบหน้า (12 ธันวาคม 2569):** U0 คือ PR นี้ · U1 เข้า main แล้ว (#1161, #1165, #1167) ขึ้น Solo แล้ว ·
-  U2 เข้า main แล้วหลัง flag `ui.shell.v3` (#1174, #1177, #1181) ขึ้น Solo และเปิด flag ให้ tenant demo แล้ว · U3–U8 ยังไม่เริ่ม แยกเป็น issue ของแต่ละ Use case
+- **ความคืบหน้า (18 ธันวาคม 2569):** U0 คือ PR นี้ · U1 เข้า main แล้ว (#1161, #1165, #1167) ขึ้น Solo แล้ว ·
+  U2 เข้า main แล้วหลัง flag `ui.shell.v3` (#1174, #1177, #1181) ขึ้น Solo และเปิด flag ให้ tenant demo แล้ว · U3, U4, U5 และ U7 เสร็จแล้ว (#1183, #1184, #1185, #1187) ·
+  U6 เขียนเสร็จ (6.1 #1319, 6.2 #1186) รอขึ้น Solo และสายจริง · U8 (#1188) รอ owner กำหนดวันที่เลิกทางเดิม
 - **แบบ:** [unified-shell.md](unified-shell.md) · **Mockup:** [`mockups/proposals/unified-shell.html`](../../mockups/proposals/unified-shell.html)
 - **ฐานโค้ดที่ใช้วางแผน:** `origin/main` 8e74b0ec
 
@@ -177,7 +178,8 @@ U4–U7 เรียงตามความสำคัญต่อผู้ใ
 | 6.1 extension พูด Device protocol v1 | ต่อ Hub เป็นเครื่องชนิด `chrome-extension` ขอ SIP credential ผ่าน Hub เอง ผ่าน contract test ชุดเดียวกับเครื่องอื่น | `apps/workspace/src/dphone-extension/*`, `packages/device-protocol` |
 | 6.2 เลิกเลือกโหมดตอน build           | เมื่อระบบเปิด Device Hub เปลือกใช้ตัวควบคุมของ Hub เสมอ `VITE_SOFTPHONE_CONTROL` เหลือเป็นโหมดของระบบที่ไม่เปิด Hub | `auth-root.tsx`, `external-phone-control.ts`, `infra/solo`          |
 
-**ต้องออกแบบก่อนลงมือ:** วิธีที่ extension ยืนยันตัวกับ Hub ข้อเสนอคือ login เองด้วย PKCE แบบเครื่องอื่น (ADR-039 ข้อ 4) ไม่รับ token ต่อจากหน้า Workspace
+**การยืนยันตัว:** extension เข้าสู่ระบบเองด้วย PKCE แบบเครื่องอื่น (ADR-039 ข้อ 4) ไม่รับ token ต่อจากหน้า Workspace ตามข้อเสนอเดิม (สมมติฐานของ Lead รอ owner ยืนยัน)
+รายละเอียดอยู่ใน [dphone-extension.md](../dphone-extension.md)
 
 **ตรวจรับ**
 

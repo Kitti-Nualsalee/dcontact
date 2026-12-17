@@ -211,7 +211,7 @@ ship_source() { # ship_source <ip>: ship the working tree (without git-ignored f
 cmd_build() {
   load_hosts
   local tag softphone renewal
-  # empty = softphone in the browser; device-hub = every Agent takes calls on the D-Phone app (#1106)
+  # only for a server without Device Hub: with DEVICE_HUB=on every Agent takes calls on a D-Phone device (#1186)
   softphone="$(env_value SOLO_SOFTPHONE_CONTROL)"
   [[ -z "$softphone" || "$softphone" == device-hub ]] || fail "SOLO_SOFTPHONE_CONTROL must be empty or device-hub"
   renewal="$(session_renewal)"

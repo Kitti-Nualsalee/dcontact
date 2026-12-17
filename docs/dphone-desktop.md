@@ -102,4 +102,4 @@ workflow `D-Phone desktop` ใน CI build ตัวติดตั้ง Window
 - โทรออกจากแอปเอง (ยังไม่มีคำสั่งใน Hub โทรออกจาก Workspace)
 - ทดลองบนเครื่อง Windows จริง (CI build ตัวติดตั้งและรัน unit test บน `windows-latest`)
 - อายุ session ใช้ค่าเดียวกับ `dphone-embedded` (idle 30 นาที, สูงสุด 10 ชั่วโมง) แอปที่เปิดตอนเข้าเครื่องจึงต้อง login ใหม่ทุกวันและหลังเครื่อง sleep เกิน 30 นาที owner ตัดสิน 2 ธันวาคม 2569 ให้ใช้ค่านี้ไปก่อน
-- เปิดโหมด D-Phone บน Solo: ตั้ง `SOLO_SOFTPHONE_CONTROL=device-hub` ใน `solo.env` แล้ว build/app ใหม่ มีผลกับ Agent ทุกคน (Workspace เลิกรับเสียงในเบราว์เซอร์ ทุกคนต้องมี D-Phone) จึงรอ owner อนุมัติ
+- โหมด D-Phone บน Solo: ตั้งแต่ [#1186](https://github.com/Kitti-Nualsalee/dcontact/issues/1186) Workspace ใช้ D-Phone ทุกคนทันทีที่ API เปิด `DEVICE_HUB=on` ไม่ขึ้นกับ `SOLO_SOFTPHONE_CONTROL` ค่านี้มีผลเฉพาะระบบที่ปิด Device Hub
