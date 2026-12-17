@@ -4,6 +4,7 @@ import test, { after } from 'node:test';
 import { HttpException } from '@nestjs/common';
 import { PrismaClient } from '@d-contact/db';
 import { readConfigHistory } from './config-history.js';
+import { CONFIG_HISTORY_MODULES } from './config-history-sources.js';
 import { createDisposition, updateDisposition } from './dispositions.js';
 
 const owner = new PrismaClient();
@@ -196,4 +197,59 @@ test('only an active Admin or compliance of the same tenant reads it', async () 
   const { items } = await readConfigHistory(application, other.admin, {});
   assert.equal(items.length, 3);
   assert.ok(items.every((item) => item.actor.id === other.admin.userId));
+});
+
+test('the SQL of every source fits its table', async () => {
+  const { admin } = await fixture();
+  for (const module of CONFIG_HISTORY_MODULES)
+    await readConfigHistory(application, admin, {
+      module,
+      actorId: admin.userId,
+      from: at(0).toISOString(),
+    });
+});
+
+test('a change the worker refused says so; a save that changed nothing is not listed', async () => {
+  const { tenantId, admin, agent, queueId } = await fixture();
+  const people = (commandId: string | null, outcome: string, second: number) =>
+    owner.$executeRaw`INSERT INTO voice_config_audit(id,tenant_id,actor_user_id,resource_id,command_id,action,outcome,reason_code,correlation_id,created_at)
+      VALUES(${randomUUID()}::uuid,${tenantId}::uuid,${admin.userId}::uuid,${agent.userId}::uuid,${commandId}::uuid,'DISABLE_TENANT_USER',${outcome},'X','c',${at(second)})`;
+  await people(randomUUID(), 'ACCEPTED', 10);
+  await people(null, 'ACTION_REQUIRED', 11);
+  await people(null, 'REJECTED', 12);
+  const queue = (details: object, second: number) =>
+    owner.queueAuditEvent.create({
+      data: {
+        tenantId,
+        queueId,
+        actorUserId: admin.userId,
+        action: 'QUEUE_UPDATED',
+        createdAt: at(second),
+        details,
+      },
+    });
+  await queue({ before: { priority: 1 }, after: { priority: 1 } }, 13);
+  await queue({ requiredSkills: [{ skillId: 'x', minLevel: 3 }] }, 14);
+  await queue({ changed: 'qmPolicy', after: { id: queueId, autoQmEnabled: true } }, 15);
+
+  const { items } = await readConfigHistory(application, admin, { from: at(10).toISOString() });
+  assert.deepEqual(
+    items.map(({ action, changes }) => [action, changes]),
+    [
+      ['updated', [{ field: 'qmPolicy' }]],
+      ['updated', [{ field: 'requiredSkills' }]],
+      ['disableFailed', []],
+      ['disabled', []],
+    ],
+  );
+});
+
+test('someone who is no Admin any more can still be picked', async () => {
+  const { admin, user } = await fixture();
+  await owner.user.update({ where: { id: admin.userId }, data: { role: 'AGENT' } });
+  const { actors } = await readConfigHistory(application, await user('ADMIN', 'Zoe'), {});
+  assert.deepEqual(
+    actors?.map(({ name }) => name),
+    ['Ada Admin', 'Zoe'],
+  );
 });

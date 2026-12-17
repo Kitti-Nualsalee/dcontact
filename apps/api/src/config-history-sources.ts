@@ -7,7 +7,7 @@ import { Prisma } from '@d-contact/db';
  *
  * `fields` is the allow list of what a change may show: `value` shows before and after, `name` only says that it
  * changed (long text, ids of other things, secrets, personal data). A field that is not listed is reported as `other`,
- * so a key added to an audit later never leaks its value.
+ * so a key added to an audit later never leaks its value; only `TECHNICAL_FIELDS` are passed over in silence.
  */
 export interface AuditSource {
   id: string;
@@ -33,6 +33,18 @@ export interface AuditSource {
   reason?: string;
   fields: Readonly<Record<string, 'value' | 'name'>>;
 }
+
+/** snapshot fields that are no setting: they follow from the save itself */
+export const TECHNICAL_FIELDS: ReadonlySet<string> = new Set([
+  'id',
+  'revision',
+  'createdAt',
+  'updatedAt',
+  'updatedByUserId',
+  'inUse',
+  // merged into the fields around it
+  'defaults',
+]);
 
 export const CONFIG_HISTORY_MODULES = [
   'routing',
@@ -82,6 +94,8 @@ export const CONFIG_OBJECTS = {
 export type ConfigObjectType = keyof typeof CONFIG_OBJECTS;
 
 const utc = (column: string) => `a.${column} AT TIME ZONE 'UTC'`;
+/** a save that changed nothing is audited too, but is not a change */
+const hasKeys = `(a.action = 'CREATED' OR cardinality(a.changed_keys) > 0)`;
 const snapshotName = (key: string) => `coalesce(a.after->>'${key}', a.before->>'${key}')`;
 
 export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
@@ -100,8 +114,12 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
     },
     objectId: 'a.queue_id::text',
     name: `coalesce(a.details->'after'->>'name', a.details->'before'->>'name')`,
+    where: `NOT (a.details ? 'before' AND a.details->'before' IS NOT DISTINCT FROM a.details->'after')`,
     before: `a.details->'before'`,
-    after: `a.details->'after'`,
+    // the skills and the direct number are written without a before
+    after: `CASE WHEN a.details ? 'after' THEN a.details->'after' ELSE a.details - 'reason' - 'commandId' - 'changed' END`,
+    // rows of this policy before AM6 name all its fields and not which one changed
+    keys: `CASE WHEN a.details->>'changed' = 'qmPolicy' AND NOT a.details ? 'before' THEN ARRAY['qmPolicy'] END`,
     reason: `a.details->>'reason'`,
     fields: {
       name: 'value',
@@ -116,7 +134,18 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
       transcriptionLanguage: 'value',
       transcriptionMaxAttempts: 'value',
       autoQmEnabled: 'value',
-      teamId: 'name',
+      qmPolicy: 'name',
+      routingStrategy: 'name',
+      offerTimeoutAction: 'name',
+      maxWaitAction: 'name',
+      recordingRetentionDays: 'value',
+      recordingDownloadAllowed: 'value',
+      recordingAgentSelfAccess: 'value',
+      recordingPauseResumeEnabled: 'value',
+      recordingAnnouncement: 'name',
+      recordingAnnouncementLanguage: 'name',
+      recordingChannelLayout: 'name',
+      requiredSkills: 'name',
       destination: 'name',
     },
   },
@@ -154,13 +183,15 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
     },
   },
   {
-    // an account change is accepted by the Admin and finished by a worker: the accepted row is the change
+    // an account change is accepted by the Admin and finished by a worker. The accepted row is the change; when the
+    // worker refuses or takes it back, its own row (without a command) says so
     id: 'people',
     module: 'people',
     table: 'voice_config_audit',
     at: 'a.created_at',
     actor: 'a.actor_user_id',
-    where: `a.outcome IN ('ACCEPTED', 'SUCCEEDED') AND (a.command_id IS NOT NULL OR a.action = 'ACTIVATE_TENANT_USER')`,
+    where: `CASE WHEN a.command_id IS NULL AND a.action <> 'ACTIVATE_TENANT_USER' THEN a.outcome = 'REJECTED' ELSE a.outcome IN ('ACCEPTED', 'SUCCEEDED') END`,
+    action: `CASE WHEN a.command_id IS NULL AND a.outcome = 'REJECTED' THEN a.action || ':REJECTED' ELSE a.action END`,
     actions: {
       CREATE_TENANT_USER: ['invited', 'user'],
       RESEND_TENANT_INVITATION: ['inviteResent', 'user'],
@@ -170,6 +201,9 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
       UPDATE_PROFILE: ['profileUpdated', 'user'],
       DISABLE_TENANT_USER: ['disabled', 'user'],
       ENABLE_ACCOUNT: ['enabled', 'user'],
+      'UPDATE_PROFILE:REJECTED': ['profileUpdateFailed', 'user'],
+      'DISABLE_TENANT_USER:REJECTED': ['disableFailed', 'user'],
+      'ENABLE_ACCOUNT:REJECTED': ['enableFailed', 'user'],
     },
     objectId: 'a.resource_id::text',
     // the stored keys are steps of the account process; the action already says what happened
@@ -221,6 +255,7 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
     table: 'webchat_widget_audit_events',
     at: 'a.occurred_at',
     actor: 'a.actor_user_id',
+    where: hasKeys,
     actions: { CREATED: ['created', 'webchatWidget'], UPDATED: ['updated', 'webchatWidget'] },
     objectId: 'a.widget_id::text',
     name: snapshotName('displayName'),
@@ -244,6 +279,7 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
     table: 'line_channel_audit_events',
     at: 'a.occurred_at',
     actor: 'a.actor_user_id',
+    where: hasKeys,
     actions: { CREATED: ['created', 'lineChannel'], UPDATED: ['updated', 'lineChannel'] },
     objectId: 'a.channel_id::text',
     name: snapshotName('displayName'),
@@ -268,6 +304,7 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
     table: 'tenant_chat_settings_audit_events',
     at: 'a.occurred_at',
     actor: 'a.actor_user_id',
+    where: hasKeys,
     actions: { CREATED: ['updated', 'chatSettings'], UPDATED: ['updated', 'chatSettings'] },
     objectId: 'a.tenant_id::text',
     before: 'a.before',
@@ -370,7 +407,8 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
       ENTRY_UNBOUND: ['entryUnbound', 'flow'],
     },
     // business hours are audited twice: the copy on the flow would show the same change again
-    where: `NOT (a.detail ? 'businessHoursId' OR a.detail ? 'businessHoursIds')`,
+    where: `NOT (a.detail ? 'businessHoursId' OR a.detail ? 'businessHoursIds')
+      AND NOT (a.action = 'UPDATED' AND a.detail->'before' IS NOT DISTINCT FROM a.detail->'after')`,
     objectId: 'a.flow_id::text',
     name: `coalesce(a.detail->'after'->>'name', a.detail->>'name')`,
     before: `CASE WHEN a.action = 'UPDATED' THEN a.detail->'before' WHEN a.action = 'PUBLISHED' THEN jsonb_build_object('version', a.detail->'previousVersion') END`,
@@ -383,6 +421,7 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
     table: 'tenant_embed_origin_audit_events',
     at: utc('occurred_at'),
     actor: 'a.actor_user_id',
+    where: `NOT (a.action = 'UPDATED' AND (a.before - 'revision') IS NOT DISTINCT FROM (a.after - 'revision'))`,
     actions: {
       CREATED: ['created', 'embedOrigin'],
       UPDATED: ['updated', 'embedOrigin'],
@@ -414,6 +453,8 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
     table: 'qm_audit_events',
     at: 'a.created_at',
     actor: 'a.actor_user_id',
+    // the rows of every interaction are in this table: the index starts with the type of the resource
+    where: `a.resource_type = 'QM_FORM_VERSION'`,
     actions: { FORM_VERSION_PUBLISHED: ['published', 'qmForm'] },
     objectId: `a.details->>'formId'`,
     after: `jsonb_build_object('version', a.details->'version')`,

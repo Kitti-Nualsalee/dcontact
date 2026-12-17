@@ -101,7 +101,10 @@
     "profileUpdated": "แก้ไขชื่อ",
     "madeDefault": "ตั้งเป็นค่าเริ่มต้น",
     "entryBound": "ผูกช่องทางเข้า",
-    "entryUnbound": "เลิกผูกช่องทางเข้า"
+    "entryUnbound": "เลิกผูกช่องทางเข้า",
+    "profileUpdateFailed": "แก้ไขชื่อไม่สำเร็จ",
+    "disableFailed": "ปิดใช้ไม่สำเร็จ",
+    "enableFailed": "เปิดใช้ไม่สำเร็จ"
   },
   "objects": {
     "queue": "คิว",
@@ -189,7 +192,19 @@
     "origin": "ที่อยู่เว็บไซต์",
     "label": "ชื่อเรียก",
     "screenPopLevel": "ข้อมูลที่ส่งให้เว็บไซต์",
-    "shiftCount": "จำนวนกะ"
+    "shiftCount": "จำนวนกะ",
+    "qmPolicy": "การถอดความและประเมินอัตโนมัติ",
+    "routingStrategy": "วิธีเลือก Agent",
+    "offerTimeoutAction": "เมื่อ Agent ไม่รับสาย",
+    "maxWaitAction": "เมื่อรอเกินเวลา",
+    "recordingRetentionDays": "อายุการเก็บเสียง (วัน)",
+    "recordingDownloadAllowed": "ดาวน์โหลดเสียงได้",
+    "recordingAgentSelfAccess": "Agent ฟังสายของตัวเองได้",
+    "recordingPauseResumeEnabled": "ให้ Agent หยุดบันทึกชั่วคราวได้",
+    "recordingAnnouncement": "ข้อความแจ้งการบันทึกเสียง",
+    "recordingAnnouncementLanguage": "ภาษาของข้อความแจ้งการบันทึกเสียง",
+    "recordingChannelLayout": "รูปแบบไฟล์เสียง",
+    "requiredSkills": "ทักษะที่คิวต้องการ"
   },
   "moreFailed": "โหลดรายการเก่าไม่สำเร็จ กดอีกครั้งเพื่อลองใหม่",
   "valueLabels": {
