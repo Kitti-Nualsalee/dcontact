@@ -151,12 +151,24 @@
 }
 
 .ib-skeleton {
-  block-size: 30rem;
   border-radius: var(--dc-radius-md);
   background: var(--dc-surface-sunken);
 }
 
-@media (max-width: 1100px) {
+.ib-skeleton-form {
+  block-size: 14rem;
+}
+
+.ib-skeleton-list {
+  block-size: 20rem;
+}
+
+.ib-skeleton-help {
+  block-size: 16rem;
+}
+
+/* the table needs the width: below this the help goes under it */
+@media (max-width: 1400px) {
   .ib-layout {
     grid-template-columns: minmax(0, 1fr);
   }

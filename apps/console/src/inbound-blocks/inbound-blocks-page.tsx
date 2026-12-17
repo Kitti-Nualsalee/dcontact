@@ -59,6 +59,9 @@ interface Draft {
   reason: string;
   expiry: string;
 }
+/** a prefix reads as the start of a number */
+const shownValue = (rule: BlockRule) => `${rule.value}${rule.kind === 'PREFIX' ? '…' : ''}`;
+
 const EMPTY: Draft = { kind: 'NUMBER', value: '', effect: 'BLOCK', reason: '', expiry: NEVER };
 
 export function InboundBlocksPage({
@@ -187,6 +190,15 @@ export function InboundBlocksPage({
       (error: unknown) => {
         setSaving(false);
         close();
+        if (error instanceof InboundBlocksApiError && error.status === 404) {
+          // someone else removed it: the list catches up, and the toast says so
+          toastQueue.add({ title: t('errors.NOT_FOUND'), tone: 'info' }, { timeout: TOAST_MS });
+          setRound((value) => value + 1);
+          window.requestAnimationFrame(() =>
+            document.querySelector<HTMLInputElement>('.ib-search input')?.focus(),
+          );
+          return;
+        }
         fail(error);
       },
     );
@@ -238,7 +250,16 @@ export function InboundBlocksPage({
         {failure ? '' : data ? t('count', { count: data.rules.length }) : t('loading')}
       </p>
 
-      {!data && !failure ? <div className="ib-skeleton" /> : null}
+      {!data && !failure ? (
+        // the shape of the page that replaces it, so nothing jumps
+        <div className="ib-layout" aria-hidden="true">
+          <div className="ib-main">
+            <div className="ib-skeleton ib-skeleton-form" />
+            <div className="ib-skeleton ib-skeleton-list" />
+          </div>
+          <div className="ib-skeleton ib-skeleton-help" />
+        </div>
+      ) : null}
       {data && !failure ? (
         <div className="ib-layout">
           <div className="ib-main">
@@ -354,20 +375,25 @@ export function InboundBlocksPage({
                       <Column>{t('columns.refused')}</Column>
                       <Column>{t('columns.added')}</Column>
                       <Column>{t('columns.expires')}</Column>
-                      {data.canEdit ? <Column>{t('columns.actions')}</Column> : <Column />}
+                      {data.canEdit ? <Column>{t('columns.actions')}</Column> : null}
                     </TableHeader>
                     <TableBody items={shown}>
                       {(rule) => (
                         <Row id={rule.id}>
                           <Cell>
-                            <span className="ib-number">
-                              {rule.value}
-                              {rule.kind === 'PREFIX' ? '…' : ''}
-                            </span>
+                            <span className="ib-number">{shownValue(rule)}</span>
                             <span className="ib-muted ib-block">{t(`kind.${rule.kind}`)}</span>
                           </Cell>
                           <Cell>
-                            <Badge tone={rule.effect === 'BLOCK' ? 'critical' : 'success'}>
+                            <Badge
+                              tone={
+                                hasEnded(rule)
+                                  ? 'neutral'
+                                  : rule.effect === 'BLOCK'
+                                    ? 'critical'
+                                    : 'success'
+                              }
+                            >
                               {t(`effect.${rule.effect}`)}
                             </Badge>
                           </Cell>
@@ -405,19 +431,19 @@ export function InboundBlocksPage({
                               <span className="ib-muted">{t('expiry.never')}</span>
                             )}
                           </Cell>
-                          <Cell>
-                            {data.canEdit ? (
+                          {data.canEdit ? (
+                            <Cell>
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                aria-label={t('remove.label', { value: rule.value })}
+                                aria-label={t('remove.label', { value: shownValue(rule) })}
                                 // the table keeps rendered rows: their state must not depend on this page's
                                 onPress={() => setRemoving(rule)}
                               >
                                 {t('remove.button')}
                               </Button>
-                            ) : null}
-                          </Cell>
+                            </Cell>
+                          ) : null}
                         </Row>
                       )}
                     </TableBody>
@@ -444,7 +470,7 @@ export function InboundBlocksPage({
         <Dialog
           isOpen
           role="alertdialog"
-          title={t('remove.title', { value: removing.value })}
+          title={t('remove.title', { value: shownValue(removing) })}
           describedBy="ib-remove-detail"
           onOpenChange={(open) => {
             if (!open) setRemoving(undefined);

@@ -180,6 +180,8 @@ test.describe('th-TH Supervisor', () => {
     const table = page.getByRole('grid', { name: text.list.title });
     await expect(table.getByRole('button')).toHaveCount(0);
     await expect(table).toContainText(text.list.ended);
+    // nothing to act on, so no column for it
+    await expect(table.getByRole('columnheader')).toHaveCount(6);
     await page.getByRole('searchbox', { name: text.list.search }).fill('090');
     await expect(table.getByRole('row')).toHaveCount(2);
     await page.getByRole('searchbox', { name: text.list.search }).fill('ไม่มี'); // allow-thai: a search that finds nothing
