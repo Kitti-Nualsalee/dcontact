@@ -18,7 +18,18 @@ const images = {
   freeswitch:
     'safarov/freeswitch@sha256:f156e01a96d48944078ed7f0e24304be63ea15f6466cf607a0aeb6cb47761da7',
 };
-const requiredCases = [
+// `restart`: Telephony is killed while a phone rings. Without it: the transfers
+const suite = process.argv[2] === 'restart' ? 'restart' : 'transfer';
+const restartCases = [
+  'answered-while-telephony-was-gone',
+  'answered-and-expired-while-telephony-was-gone',
+  'killed-while-ringing-frees-the-agent',
+  'customer-left-while-telephony-was-gone',
+  'consult-answered-while-telephony-was-gone',
+  'customer-hangs-up-after-a-restart',
+  'hangup-lost-while-telephony-was-gone',
+];
+const transferCases = [
   'second-agent-takes-the-same-customer',
   'first-agent-leaves-before-the-hold',
   'first-agent-leaves-during-the-hold',
@@ -36,6 +47,7 @@ const requiredCases = [
   'second-agent-is-gone-at-the-handover',
   'lost-answer-hands-over-once',
 ];
+const requiredCases = suite === 'restart' ? restartCases : transferCases;
 const environment = { ...process.env, NODE_OPTIONS: '--max-old-space-size=768' };
 let runner;
 let cleaned = false;
@@ -149,6 +161,7 @@ try {
     '-c',
     'fs_cli -p managed-local-only -l debug </dev/null >/evidence/freeswitch.log 2>&1',
   );
+  environment.TRANSFER_SUITE = suite;
   environment.TRANSFER_EVIDENCE = evidence;
   environment.TRANSFER_ESL_PORT = String(mapped(freeswitch, 8021));
   environment.TRANSFER_SIP_IP = cli('global_getvar local_ip_v4');

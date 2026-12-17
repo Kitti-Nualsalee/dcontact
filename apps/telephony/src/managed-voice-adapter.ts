@@ -84,6 +84,12 @@ const KEEP_CUSTOMER = 'park_after_bridge';
 const JOIN_PROBES = 8;
 const JOIN_PROBE_MS = 200;
 
+/**
+ * How long after the time of an offer its originate is surely over. FreeSWITCH gives up at `originate_timeout`, which
+ * is that time (rounded up to a second); the rest is for a lookup of the Agent's phone that began before it (3 seconds)
+ */
+export const ORIGINATE_OVER_MS = 10_000;
+
 type ManagedVoiceAnswer = { confirmed: boolean; customer?: ManagedVoiceHeldCustomer };
 
 export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
@@ -227,7 +233,25 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
     let blegExists = command.blegUuid ? await this.exists(command.blegUuid) : false;
     if (callerExists) callerExists = await this.owned(command, command.callUuid, false);
     if (blegExists) blegExists = await this.owned(command, command.blegUuid!, true);
-    return { callerExists, blegExists };
+    const rings = ['offer.create', 'callback.originate', 'consult.create'].includes(command.type);
+    const answered = rings && blegExists && (await this.answered(command.blegUuid));
+    return { callerExists, blegExists, ...(answered ? { blegAnswered: true as const } : {}) };
+  }
+
+  private async answered(leg: string): Promise<boolean> {
+    const time = await this.variable(leg, 'answered_time');
+    if (/^\d+$/.test(time)) return Number(time) > 0;
+    // gone since it was read, or an answer that says nothing: that must not pass for a phone that still rings
+    if (!(await this.exists(leg))) return false;
+    throw new Error('MANAGED_VOICE_PROBE_UNCONFIRMED');
+  }
+
+  /**
+   * Whether the originate of the command can no longer make a leg. Its result settles that at once; this is for a result
+   * that was lost with the Telephony that asked for it. Only the time tells then: no leg yet can also be a late one
+   */
+  private originateOver(command: ManagedVoiceDirectCommand): boolean {
+    return Date.now() >= Date.parse(command.expiresAt ?? '') + ORIGINATE_OVER_MS;
   }
 
   private async accepted(value: string) {
@@ -424,13 +448,16 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       const response = await this.esl.request(`api uuid_kill ${channel} NORMAL_CLEARING`);
       if (!response.startsWith('+OK') && (await this.exists(channel))) return { confirmed: false };
     }
+    let lost = false;
     if (!state.blegExists && command.blegUuid) {
+      const over = this.originateOver(command);
       const marker = await this.global(this.marker(command));
-      if (marker !== '_undef_' && marker !== '' && marker !== 'SETTLED')
-        throw new ManagedVoiceReconciliationRequiredError();
+      lost = marker !== '_undef_' && marker !== '' && marker !== 'SETTLED';
+      if (lost && !over) throw new ManagedVoiceReconciliationRequiredError();
     }
+    // also for a lost result: a leg that came up since the first look is killed by the next try
     const after = await this.readback(command);
-    if (state.blegExists && !after.blegExists)
+    if ((state.blegExists || lost) && !after.blegExists)
       await this.accepted(`api global_setvar ${this.marker(command)}=SETTLED`);
     return {
       confirmed: !after.blegExists && (command.type !== 'call.hangup' || !after.callerExists),

@@ -50,10 +50,15 @@
     <extension name="agent-silent"><condition field="destination_number" expression="^agent-silent$">
       <action application="ring_ready"/><action application="sleep" data="120000"/>
     </condition></extension>
+    <extension name="agent-slow"><condition field="destination_number" expression="^agent-slow$">
+      <action application="ring_ready"/><action application="sleep" data="5000"/>
+      <action application="answer"/><action application="playback" data="tone_stream://%(1000,0,700);loops=-1"/>
+    </condition></extension>
   </context></section>
   <section name="directory"><domain name="managed.test"><groups><group name="default"><users>
     <user id="1001"><params><param name="dial-string" value="sofia/managed/agent-first@$${local_ip_v4}:5060"/></params></user>
     <user id="1002"><params><param name="dial-string" value="sofia/managed/agent-second@$${local_ip_v4}:5060"/></params></user>
     <user id="1003"><params><param name="dial-string" value="sofia/managed/agent-silent@$${local_ip_v4}:5060"/></params></user>
+    <user id="1004"><params><param name="dial-string" value="sofia/managed/agent-slow@$${local_ip_v4}:5060"/></params></user>
   </users></group></groups></domain></section>
 </document>

@@ -85,6 +85,8 @@ jobs:
         run: pnpm voice:callback:acceptance
       - name: Prove a queue transfer (#1267) against real FreeSWITCH with its recordings
         run: pnpm voice:transfer:acceptance
+      - name: Prove that a ringing offer survives a killed Telephony against real FreeSWITCH
+        run: pnpm voice:restart:acceptance
       - name: Collect SIP and runtime evidence
         if: always()
         uses: actions/upload-artifact@v4

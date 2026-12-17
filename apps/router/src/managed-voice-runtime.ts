@@ -154,6 +154,12 @@ function isOpen(schedule: BusinessHoursSchedule | undefined, now: Date): boolean
   }
 }
 
+/**
+ * How long a leg of a talking call must be gone before the runtime ends the call by itself. Its hangup event says who
+ * hung up and normally arrives within milliseconds; this is only for an event that was lost.
+ */
+const MISSING_LEG_MS = 2000;
+
 export class ManagedVoiceRuntime {
   constructor(
     private readonly database: PrismaClient,
@@ -163,6 +169,8 @@ export class ManagedVoiceRuntime {
     private readonly flowPort?: ManagedVoiceFlowPort,
     /** A flow broke and its caller was sent to the queue of the number; never given what the caller entered. */
     private readonly onFlowError: (message: string, error: unknown) => void = () => undefined,
+    /** for tests */
+    private readonly missingLegMs = MISSING_LEG_MS,
   ) {}
 
   private readonly flow = new ManagedVoiceFlow();
@@ -170,6 +178,11 @@ export class ManagedVoiceRuntime {
   private readonly lines = new Map<string, Promise<unknown>>();
   /** Calls in a queue whose waiting sound could not be started; `tick` starts it again. */
   private readonly silent = new Map<string, ManagedVoiceFlowCall>();
+  /** Talking calls with a leg that was gone when last read: which legs, and since when (`performance.now()`). */
+  private readonly missing = new Map<
+    string,
+    { tenantId: string; telephonyNodeId: string; legs: string; since: number }
+  >();
 
   async heartbeat(tenantId: string, telephonyNodeId: string, ttlMs = 15000): Promise<void> {
     if (!this.directPort.readback) throw new Error('MANAGED_VOICE_READBACK_NOT_WIRED');
@@ -285,6 +298,55 @@ export class ManagedVoiceRuntime {
       }
     }
     return failed;
+  }
+
+  /**
+   * After a restart of the telephony node: nobody was told what happened to the phones that rang meanwhile. Reads every
+   * offer and consult that still waits for its answer, and takes the answer (or the end of the customer) as if it was
+   * told now. To run before `tick` ends offers whose time has passed. Returns the calls that could not be read.
+   */
+  async recoverRinging(
+    tenantId: string,
+    telephonyNodeId: string,
+  ): Promise<{ callUuid: string; error: unknown }[]> {
+    if (!this.directPort.readback) return [];
+    const ringing = await withTenantDatabaseTransaction(
+      this.database,
+      tenantId,
+      (transaction) => transaction.$queryRaw<{ payload: ManagedVoiceDirectCommand }[]>`
+      SELECT cmd.payload FROM voice_managed_calls c
+      JOIN interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id AND i.state='ASSIGNED'
+      JOIN voice_managed_offers o ON o.tenant_id=c.tenant_id AND o.id=c.current_offer_id AND o.outcome='PENDING'
+      JOIN voice_managed_commands cmd ON cmd.tenant_id=c.tenant_id AND cmd.offer_id=o.id AND cmd.command_type IN ('offer.create','callback.originate')
+      WHERE c.tenant_id=${tenantId}::uuid AND c.telephony_node_id=${telephonyNodeId}
+      UNION ALL
+      SELECT cmd.payload FROM voice_transfers t
+      JOIN voice_managed_commands cmd ON cmd.tenant_id=t.tenant_id AND cmd.transfer_id=t.id AND cmd.command_type='consult.create'
+      WHERE t.tenant_id=${tenantId}::uuid AND cmd.telephony_node_id=${telephonyNodeId} AND t.ended_at IS NULL AND t.status='RINGING'`,
+    );
+    const unread: { callUuid: string; error: unknown }[] = [];
+    for (const { payload } of ringing) {
+      const { callUuid, type, agentId, blegUuid } = payload;
+      const call = { tenantId, telephonyNodeId, callUuid };
+      try {
+        const actual = await this.directPort.readback(payload);
+        // the customer of a callback is dialed only after the Agent answered; of a consult, `reconcileActive` reads both
+        if (type === 'offer.create' && !actual.callerExists)
+          await this.handle({ ...call, type: 'call.hangup', hangupInitiator: 'caller' });
+        else if (actual.blegAnswered)
+          await this.handle({
+            ...call,
+            type: 'call.answered',
+            offerId: payload.offerId!,
+            agentId,
+            blegUuid,
+            recovered: true,
+          });
+      } catch (error) {
+        unread.push({ callUuid, error });
+      }
+    }
+    return unread;
   }
 
   private async resumeLine(line: ManagedVoiceFlowCall) {
@@ -518,11 +580,20 @@ export class ManagedVoiceRuntime {
         SELECT 1 FROM voice_managed_commands cmd WHERE cmd.tenant_id=c.tenant_id AND cmd.interaction_id=c.interaction_id AND cmd.status='PENDING'))
       GROUP BY c.call_uuid ORDER BY min(c.first_queue_entered_at),c.call_uuid`,
     );
+    const listed = new Set(calls.map(({ callUuid }) => callUuid));
+    for (const [callUuid, seen] of this.missing)
+      if (
+        seen.tenantId === tenantId &&
+        seen.telephonyNodeId === telephonyNodeId &&
+        !listed.has(callUuid)
+      )
+        this.missing.delete(callUuid);
     let next = 0;
     const pump = async () => {
       while (next < calls.length) {
         const call = calls[next++];
-        await this.reconcileActive(tenantId, telephonyNodeId, call.callUuid);
+        if ((await this.reconcileActive(tenantId, telephonyNodeId, call.callUuid)) === 'WAIT')
+          continue;
         await this.dispatch(tenantId, telephonyNodeId, call.callUuid);
       }
     };
@@ -596,7 +667,15 @@ export class ManagedVoiceRuntime {
     });
   }
 
-  private async reconcileActive(tenantId: string, nodeId: string, callUuid: string) {
+  /**
+   * Ends a talking call whose legs are gone although no event said so. 'WAIT' = the customer's leg is gone and its
+   * event may still come: a command sent now would find that out too, and end the call without knowing who hung up.
+   */
+  private async reconcileActive(
+    tenantId: string,
+    nodeId: string,
+    callUuid: string,
+  ): Promise<'WAIT' | undefined> {
     if (!this.directPort.readback) return;
     const [snapshot] = await withTenantDatabaseTransaction(
       this.database,
@@ -606,7 +685,10 @@ export class ManagedVoiceRuntime {
       JOIN voice_managed_commands cmd ON cmd.tenant_id=c.tenant_id AND cmd.interaction_id=c.interaction_id AND cmd.offer_id=c.current_offer_id AND cmd.command_type IN ('call.bridge','callback.originate')
       WHERE c.tenant_id=${tenantId}::uuid AND c.telephony_node_id=${nodeId} AND c.call_uuid=${callUuid} AND i.state='ACTIVE' LIMIT 1`,
     );
-    if (!snapshot) return;
+    if (!snapshot) {
+      this.missing.delete(callUuid);
+      return;
+    }
     let actual: { callerExists: boolean; blegExists: boolean };
     let secondLeg: ManagedVoiceDirectCommand | null;
     let secondExists = true;
@@ -622,8 +704,31 @@ export class ManagedVoiceRuntime {
       snapshot.payload.type === 'callback.originate'
         ? actual.blegExists
         : actual.callerExists && actual.blegExists && secondExists
-    )
+    ) {
+      this.missing.delete(callUuid);
       return;
+    }
+    const legs = [
+      snapshot.payload.offerId,
+      actual.callerExists,
+      actual.blegExists,
+      secondExists,
+    ].join();
+    // of a callback the customer's leg may not be there yet
+    const wait =
+      snapshot.payload.type !== 'callback.originate' && !actual.callerExists ? 'WAIT' : undefined;
+    const seen = this.missing.get(callUuid);
+    if (seen?.legs !== legs) {
+      this.missing.set(callUuid, {
+        tenantId,
+        telephonyNodeId: nodeId,
+        legs,
+        since: performance.now(),
+      });
+      return wait;
+    }
+    if (performance.now() - seen.since < this.missingLegMs) return wait;
+    this.missing.delete(callUuid);
     await this.transaction(tenantId, async (transaction) => {
       const call = await this.findCall(transaction, tenantId, callUuid, nodeId);
       if (!call || call.state !== 'ACTIVE' || call.currentOfferId !== snapshot.payload.offerId)
@@ -1118,8 +1223,7 @@ export class ManagedVoiceRuntime {
     if (
       call.state !== 'ASSIGNED' ||
       offer.outcome !== 'PENDING' ||
-      now >= offer.expiresAt ||
-      now >= call.preanswerDeadline
+      (!event.recovered && (now >= offer.expiresAt || now >= call.preanswerDeadline))
     ) {
       await this.intent(transaction, event.tenantId, call, offer, 'offer.cancel', 'LATE_ANSWER');
       await this.advance(transaction, event.tenantId, call, now);
@@ -1128,7 +1232,7 @@ export class ManagedVoiceRuntime {
     const updated =
       await transaction.$executeRaw`UPDATE interactions SET state='ACTIVE',answered_at=clock_timestamp(),offer_expires_at=NULL
       WHERE tenant_id=${event.tenantId}::uuid AND id=${call.interactionId}::uuid AND state='ASSIGNED' AND agent_id=${offer.agentId}::uuid
-      AND clock_timestamp()<${offer.expiresAt} AND clock_timestamp()<${call.preanswerDeadline}`;
+      AND (${!!event.recovered} OR (clock_timestamp()<${offer.expiresAt} AND clock_timestamp()<${call.preanswerDeadline}))`;
     if (!updated)
       return this.advance(transaction, event.tenantId, call, await this.now(transaction));
     await transaction.$executeRaw`UPDATE voice_managed_offers SET outcome='ANSWERED' WHERE tenant_id=${event.tenantId}::uuid AND id=${offer.id}::uuid AND outcome='PENDING'`;
@@ -1836,7 +1940,11 @@ export class ManagedVoiceRuntime {
   ) {
     const { tenantId } = event;
     const ringing = transfer.status === 'RINGING';
-    if (event.type === 'call.answered' && ringing && now < transfer.consultExpiresAt!) {
+    if (
+      event.type === 'call.answered' &&
+      ringing &&
+      (event.recovered || now < transfer.consultExpiresAt!)
+    ) {
       const first = await this.offer(transaction, tenantId, call.currentOfferId);
       await this.setTransfer(transaction, tenantId, transfer.id, { status: 'TALKING' });
       await transaction.agentStateLog.create({

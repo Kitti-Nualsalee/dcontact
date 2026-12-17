@@ -65,7 +65,10 @@ async function fixture(options: { ready?: boolean } = {}) {
   await owner.agentStateLog.create({ data: { tenantId, userId: agentId, state: 'AVAILABLE' } });
   const contact = await owner.contact.create({ data: { tenantId, displayName: 'Khun Anan' } });
   const commands: ManagedVoiceDirectCommand[] = [];
-  const legs = { callerExists: false, blegExists: true };
+  const legs: { callerExists: boolean; blegExists: boolean; blegAnswered?: true } = {
+    callerExists: false,
+    blegExists: true,
+  };
   const port: ManagedVoiceDirectPort = {
     readback: async () => legs,
     execute: async (command) => {
@@ -108,6 +111,23 @@ async function fixture(options: { ready?: boolean } = {}) {
     state,
   };
 }
+
+test('after a restart a callback the Agent answered meanwhile goes on; its customer not being there yet ends nothing', async () => {
+  const f = await fixture();
+  const call = await f.start();
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  assert.deepEqual(await f.runtime.recoverRinging(f.tenantId, NODE), []);
+  assert.equal((await f.interaction(call.interactionId)).state, 'ASSIGNED');
+  f.legs.blegAnswered = true;
+  assert.deepEqual(await f.runtime.recoverRinging(f.tenantId, NODE), []);
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  assert.equal((await f.interaction(call.interactionId)).state, 'ACTIVE');
+  assert.equal(await f.state(), 'BUSY');
+  assert.deepEqual(
+    f.commands.map(({ type }) => type),
+    ['callback.originate'],
+  );
+});
 
 test('dialing rings the Agent first; once the Agent answers the call is ACTIVE without a separate bridge, and ends in wrap-up', async () => {
   const f = await fixture();
