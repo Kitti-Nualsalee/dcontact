@@ -137,7 +137,9 @@ export class LeaseLink {
     const socket = this.options.openSocket(sessionSocketUrl(this.options.apiUrl));
     this.socket = socket;
     socket.onopen = () => {
-      void this.options.accessToken().then((accessToken) => {
+      // no token right now (offline, or the sign-in ended during a call, #1187): close, and reconnect while held
+      const token = this.options.accessToken().catch(() => undefined);
+      void token.then((accessToken) => {
         if (this.socket !== socket) return;
         if (!accessToken) {
           socket.close(1000);

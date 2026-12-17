@@ -243,14 +243,22 @@ function Setup(props: { onSetup(setup: MobileSetup): void }) {
   );
 }
 
-function SignIn(props: { setup: MobileSetup; session: MobileSession; onChange(): void }) {
+function SignIn(props: {
+  setup: MobileSetup;
+  session: MobileSession;
+  /** the sign-in ended during the last call */
+  ended: boolean;
+  onChange(): void;
+}) {
   const { t } = useTranslation();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   useAnnounce(failed ? t('signIn.failed') : undefined);
+  useAnnounce(props.ended ? t('signIn.ended') : undefined);
   return (
     <Card>
       <CardTitle>{t('signIn.title')}</CardTitle>
+      {props.ended ? <Paragraph strong>{t('signIn.ended')}</Paragraph> : null}
       <Paragraph>
         {t('signIn.description', {
           username: props.setup.username,
@@ -397,6 +405,8 @@ function Phone(props: {
   setup: MobileSetup;
   session: MobileSession;
   user: SessionUser;
+  /** #1187: Keycloak ended the sign-in during the call in hand */
+  signInEnded: boolean;
   preferences: Preferences;
   onPreferences(next: Preferences): void;
   onChangeSetup(): void;
@@ -547,6 +557,8 @@ function Phone(props: {
             peerRef.current = undefined;
             record(finished);
           }
+          // after the record: a session lost during the call ends here, and its call history with it
+          session.callChanged(next.call !== 'IDLE');
           if (next.call === 'RINGING' && vibrateRef.current)
             Vibration.vibrate([0, 800, 1200], true);
           else Vibration.cancel();
@@ -658,6 +670,7 @@ function Phone(props: {
   const noticeKey = NOTICES.find((key) => key === notice);
   const noticeText = notice ? t(`call.failed.${noticeKey ?? 'SIP_FAILED'}`) : undefined;
   useAnnounce(noticeText);
+  useAnnounce(props.signInEnded ? t('call.signInEnded') : undefined);
 
   if (!snapshot)
     return (
@@ -681,6 +694,7 @@ function Phone(props: {
         }
         muted={snapshot.muted}
         notice={noticeText}
+        signInEnded={props.signInEnded}
         onAccept={() => void run('accept')}
         onDecline={() => void run('decline')}
         onHangUp={() => void run('hangup')}
@@ -861,12 +875,14 @@ function Root() {
   const [setup, setSetup] = useState<MobileSetup>();
   const [session, setSession] = useState<MobileSession>();
   const [user, setUser] = useState<SessionUser>();
+  const [signInEnded, setSignInEnded] = useState(false);
   const [preferences, setPreferences] = useState<Preferences>(() => storage.preferences());
   const palette = palettes[preferences.theme];
 
   const open = useCallback(async (next: MobileSetup | undefined) => {
     setSetup(next);
     setUser(undefined);
+    setSignInEnded(false);
     if (!next) {
       setSession(undefined);
       return;
@@ -881,8 +897,11 @@ function Root() {
         // however the session ends (sign-out, refused refresh, account closed), its call history goes with it
         if (!signedIn && signedInAs) storage.saveCallLog(next.apiUrl, signedInAs, null);
         signedInAs = signedIn?.username;
+        // kept after the call: the sign-in page that follows says why it is there
+        if (signedIn) setSignInEnded(false);
         setUser(signedIn);
       },
+      onLostDuringCall: () => setSignInEnded(true),
       onAccessToken: (token) => tokenListeners.forEach((listener) => listener(token)),
     });
     setSession(created);
@@ -936,7 +955,12 @@ function Root() {
           </Shell>
         ) : !user ? (
           <Shell>
-            <SignIn setup={setup} session={session} onChange={() => forgetSetup(session, setup)} />
+            <SignIn
+              setup={setup}
+              session={session}
+              ended={signInEnded}
+              onChange={() => forgetSetup(session, setup)}
+            />
           </Shell>
         ) : (
           <Phone
@@ -944,6 +968,7 @@ function Root() {
             setup={setup}
             session={session}
             user={user}
+            signInEnded={signInEnded}
             preferences={preferences}
             onPreferences={changePreferences}
             onChangeSetup={() => forgetSetup(session, setup)}
