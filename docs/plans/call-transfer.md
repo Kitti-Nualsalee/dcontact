@@ -290,7 +290,8 @@ D-Phone บน Mac สองเครื่อง ชุดทดลองเด
 
 - แก้แล้วในโค้ด ยังไม่ขึ้น Solo: รับสายก่อน Telephony ที่ restart เชื่อมกลับเสร็จแล้วสายไม่ต่อ และ `offer.cancel` ค้างจน Agent ค้าง `RESERVED`
   เมื่อ Telephony หยุดกะทันหันขณะเครื่องดัง กติกาอยู่ใน [Managed voice ใน telephony](../voice-managed-routing-telephony.md) ตรวจด้วย `pnpm voice:restart:acceptance`
-- ยังไม่ได้แก้: ลูกค้าวางสายแต่เหตุที่บันทึกเป็น `AGENT_HANGUP` สาเหตุที่จำลองได้คือตัวตรวจสายทำงานก่อน event วางสาย ไม่ขึ้นกับการ restart
+- แก้แล้วในโค้ด ยังไม่ขึ้น Solo: ลูกค้าวางสายแต่เหตุที่บันทึกเป็น `AGENT_HANGUP` สาเหตุที่จำลองได้คือตัวตรวจสายทำงานก่อน event วางสาย ไม่ขึ้นกับการ restart
+  ตอนนี้ตัวตรวจรอ event 2 วินาทีก่อนปิดสายเอง
 
 ลำดับขึ้นระบบ: migration และ `rls.sql` → Telephony → API → Workspace แล้วจึงเปิดตัวเปิดปิด
 T1b, T2, T3, T4 และ T5 ต้องผ่าน `code-reviewer` ส่วน T4, T5, T6 และ T7 ต้องผ่าน `ui-reviewer`

@@ -99,7 +99,10 @@ export async function restartCases(harness: Harness) {
     await wait(2500);
     await api(`uuid_kill ${phone} NORMAL_CLEARING`);
     const rows = await ended(callUuid, [callUuid, agentLeg]);
-    assert.deepEqual([rows.length, rows[0]!.state], [1, 'WRAPUP']);
+    assert.deepEqual(
+      [rows.length, rows[0]!.state, rows[0]!.reason],
+      [1, 'WRAPUP', 'CALLER_HANGUP'],
+    );
     done(name, rows);
   }
 
@@ -164,5 +167,41 @@ export async function restartCases(harness: Harness) {
     await api(`uuid_kill ${phone} NORMAL_CLEARING`);
     const rows = await ended(callUuid, [callUuid, agentLeg, consultLegUuid!]);
     done('consult-answered-while-telephony-was-gone', rows);
+  }
+
+  // the check of the legs, every second, must not come before the event that says who hung up: each call ends at
+  // another moment of that second
+  {
+    const { callUuid, agentLeg } = await ringing('2002');
+    crash();
+    await answered(agentLeg);
+    start();
+    await bond(agentLeg, callUuid);
+    await api(`uuid_kill ${agentLeg} NORMAL_CLEARING`);
+    await ended(callUuid, [callUuid, agentLeg]);
+    const reasons: (string | null)[] = [];
+    for (let round = 0; round < 12; round++) {
+      const talk = await call();
+      await wait(round * 85);
+      await api(`uuid_kill ${talk.phone} NORMAL_CLEARING`);
+      reasons.push((await ended(talk.callUuid, [talk.callUuid, talk.agentLeg]))[0]!.reason);
+    }
+    assert.deepEqual(
+      reasons,
+      reasons.map(() => 'CALLER_HANGUP'),
+    );
+    done('customer-hangs-up-after-a-restart', { calls: reasons.length });
+  }
+
+  // the customer hangs up during the talk while Telephony is gone: the event is lost, the call still ends
+  {
+    const { callUuid, phone, agentLeg } = await call();
+    crash();
+    await api(`uuid_kill ${phone} NORMAL_CLEARING`);
+    await wait(1000);
+    start();
+    const rows = await ended(callUuid, [callUuid, agentLeg]);
+    assert.deepEqual([rows.length, rows[0]!.state], [1, 'WRAPUP']);
+    done('hangup-lost-while-telephony-was-gone', rows);
   }
 }

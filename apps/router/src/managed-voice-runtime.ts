@@ -154,6 +154,12 @@ function isOpen(schedule: BusinessHoursSchedule | undefined, now: Date): boolean
   }
 }
 
+/**
+ * How long a leg of a talking call must be gone before the runtime ends the call by itself. Its hangup event says who
+ * hung up and normally arrives within milliseconds; this is only for an event that was lost.
+ */
+const MISSING_LEG_MS = 2000;
+
 export class ManagedVoiceRuntime {
   constructor(
     private readonly database: PrismaClient,
@@ -163,6 +169,8 @@ export class ManagedVoiceRuntime {
     private readonly flowPort?: ManagedVoiceFlowPort,
     /** A flow broke and its caller was sent to the queue of the number; never given what the caller entered. */
     private readonly onFlowError: (message: string, error: unknown) => void = () => undefined,
+    /** for tests */
+    private readonly missingLegMs = MISSING_LEG_MS,
   ) {}
 
   private readonly flow = new ManagedVoiceFlow();
@@ -170,6 +178,11 @@ export class ManagedVoiceRuntime {
   private readonly lines = new Map<string, Promise<unknown>>();
   /** Calls in a queue whose waiting sound could not be started; `tick` starts it again. */
   private readonly silent = new Map<string, ManagedVoiceFlowCall>();
+  /** Talking calls with a leg that was gone when last read: which legs, and since when (`performance.now()`). */
+  private readonly missing = new Map<
+    string,
+    { tenantId: string; telephonyNodeId: string; legs: string; since: number }
+  >();
 
   async heartbeat(tenantId: string, telephonyNodeId: string, ttlMs = 15000): Promise<void> {
     if (!this.directPort.readback) throw new Error('MANAGED_VOICE_READBACK_NOT_WIRED');
@@ -567,6 +580,14 @@ export class ManagedVoiceRuntime {
         SELECT 1 FROM voice_managed_commands cmd WHERE cmd.tenant_id=c.tenant_id AND cmd.interaction_id=c.interaction_id AND cmd.status='PENDING'))
       GROUP BY c.call_uuid ORDER BY min(c.first_queue_entered_at),c.call_uuid`,
     );
+    const listed = new Set(calls.map(({ callUuid }) => callUuid));
+    for (const [callUuid, seen] of this.missing)
+      if (
+        seen.tenantId === tenantId &&
+        seen.telephonyNodeId === telephonyNodeId &&
+        !listed.has(callUuid)
+      )
+        this.missing.delete(callUuid);
     let next = 0;
     const pump = async () => {
       while (next < calls.length) {
@@ -655,7 +676,10 @@ export class ManagedVoiceRuntime {
       JOIN voice_managed_commands cmd ON cmd.tenant_id=c.tenant_id AND cmd.interaction_id=c.interaction_id AND cmd.offer_id=c.current_offer_id AND cmd.command_type IN ('call.bridge','callback.originate')
       WHERE c.tenant_id=${tenantId}::uuid AND c.telephony_node_id=${nodeId} AND c.call_uuid=${callUuid} AND i.state='ACTIVE' LIMIT 1`,
     );
-    if (!snapshot) return;
+    if (!snapshot) {
+      this.missing.delete(callUuid);
+      return;
+    }
     let actual: { callerExists: boolean; blegExists: boolean };
     let secondLeg: ManagedVoiceDirectCommand | null;
     let secondExists = true;
@@ -671,8 +695,28 @@ export class ManagedVoiceRuntime {
       snapshot.payload.type === 'callback.originate'
         ? actual.blegExists
         : actual.callerExists && actual.blegExists && secondExists
-    )
+    ) {
+      this.missing.delete(callUuid);
       return;
+    }
+    const legs = [
+      snapshot.payload.offerId,
+      actual.callerExists,
+      actual.blegExists,
+      secondExists,
+    ].join();
+    const seen = this.missing.get(callUuid);
+    if (seen?.legs !== legs) {
+      this.missing.set(callUuid, {
+        tenantId,
+        telephonyNodeId: nodeId,
+        legs,
+        since: performance.now(),
+      });
+      return;
+    }
+    if (performance.now() - seen.since < this.missingLegMs) return;
+    this.missing.delete(callUuid);
     await this.transaction(tenantId, async (transaction) => {
       const call = await this.findCall(transaction, tenantId, callUuid, nodeId);
       if (!call || call.state !== 'ACTIVE' || call.currentOfferId !== snapshot.payload.offerId)

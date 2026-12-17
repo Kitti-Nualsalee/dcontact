@@ -26,6 +26,8 @@ const restartCases = [
   'killed-while-ringing-frees-the-agent',
   'customer-left-while-telephony-was-gone',
   'consult-answered-while-telephony-was-gone',
+  'customer-hangs-up-after-a-restart',
+  'hangup-lost-while-telephony-was-gone',
 ];
 const transferCases = [
   'second-agent-takes-the-same-customer',

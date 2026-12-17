@@ -22,7 +22,7 @@ async function tickAndFlush(runtime: ManagedVoiceRuntime, tenantId: string, node
   await runtime.flushCommands(tenantId, nodeId);
 }
 
-async function fixture(enteredAgo = 0, agents = 2) {
+async function fixture(enteredAgo = 0, agents = 2, missingLegMs = 0) {
   const owner = new PrismaClient();
   const application = new PrismaClient({
     datasources: {
@@ -124,7 +124,14 @@ async function fixture(enteredAgo = 0, agents = 2) {
       },
     },
   });
-  const runtime = new ManagedVoiceRuntime(application, port, dispatchApplication);
+  const runtime = new ManagedVoiceRuntime(
+    application,
+    port,
+    dispatchApplication,
+    undefined,
+    undefined,
+    missingLegMs,
+  );
   return {
     owner,
     application,
@@ -339,6 +346,66 @@ test('#1100 the Agent ends an active managed call from Softphone control; others
   // the telephony node dispatches the hangup on its next flush
   await runtime.flushCommands(tenantId, event.telephonyNodeId);
   assert.equal(commands.filter((command) => command.type === 'call.hangup').length, 1);
+});
+
+test('a leg that is gone waits for its hangup event, which says who hung up', async (testContext) => {
+  const talking = async (missingLegMs: number) => {
+    const context = await fixture(0, 1, missingLegMs);
+    testContext.after(context.close);
+    const { runtime, event, commands, port, owner, tenantId } = context;
+    const { interactionId } = (await handleAndFlush(runtime, event))!;
+    const offer = commands.find((command) => command.type === 'offer.create')!;
+    await handleAndFlush(runtime, {
+      ...event,
+      type: 'call.answered',
+      agentId: offer.agentId,
+      offerId: offer.offerId!,
+      blegUuid: offer.blegUuid,
+    });
+    const line = { callerExists: true, blegExists: true };
+    port.readback = async () => ({ ...line });
+    return {
+      runtime,
+      event,
+      line,
+      flush: () => runtime.flushCommands(tenantId, event.telephonyNodeId),
+      ended: async () => {
+        const [row] = await owner.$queryRaw<{ state: string; reason: string | null }[]>`
+          SELECT i.state::text AS state,c.terminal_reason AS reason FROM voice_managed_calls c
+          JOIN interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id
+          WHERE c.tenant_id=${tenantId}::uuid AND c.interaction_id=${interactionId}::uuid`;
+        return [row!.state, row!.reason];
+      },
+    };
+  };
+
+  // however often the legs are read before the event, the event decides
+  const customer = await talking(60_000);
+  Object.assign(customer.line, { callerExists: false });
+  await customer.flush();
+  Object.assign(customer.line, { blegExists: false });
+  for (let reads = 0; reads < 3; reads++) await customer.flush();
+  assert.deepEqual(await customer.ended(), ['ACTIVE', null]);
+  await customer.runtime.handle({
+    ...customer.event,
+    type: 'call.hangup',
+    hangupInitiator: 'caller',
+  });
+  assert.deepEqual(await customer.ended(), ['WRAPUP', 'CALLER_HANGUP']);
+
+  // a lost event: the call still ends, but only once the same legs stayed away for the whole time
+  const lost = await talking(400);
+  Object.assign(lost.line, { callerExists: false, blegExists: false });
+  await lost.flush();
+  await delay(450);
+  Object.assign(lost.line, { callerExists: true, blegExists: true });
+  await lost.flush();
+  Object.assign(lost.line, { callerExists: false, blegExists: false });
+  await lost.flush();
+  assert.deepEqual(await lost.ended(), ['ACTIVE', null]);
+  await delay(450);
+  await lost.flush();
+  assert.deepEqual(await lost.ended(), ['WRAPUP', 'AGENT_HANGUP']);
 });
 
 test('T1b events of a transferred call reach its last segment; the one before stays as it ended', async (testContext) => {
@@ -1844,6 +1911,9 @@ test('T2 a customer whose leg is gone without an event ends the request', async 
   testContext.after(context.close);
   await context.ask();
   context.port.readback = async () => ({ callerExists: false, blegExists: false });
+  context.port.execute = async () => ({ confirmed: false });
+  await context.flush();
+  assert.equal((await context.work(context.interactionId)).state, 'ACTIVE');
   await context.flush();
   assert.equal((await context.transfer()).status, 'CUSTOMER_LEFT');
   assert.equal((await context.work(context.interactionId)).state, 'WRAPUP');
@@ -2151,6 +2221,8 @@ test('T5 whoever ends the consult, the customer goes back to the first Agent and
         callerExists: true,
         blegExists: command.type !== 'consult.create',
       });
+      await context.flush();
+      assert.equal((await context.transfer()).status, 'TALKING');
       await context.flush();
     } else await context.leg('call.hangup');
     assert.deepEqual(await context.result(), ['RETURNED', reason], `${from} ${end}`);
