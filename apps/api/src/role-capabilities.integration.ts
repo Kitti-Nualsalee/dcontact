@@ -101,6 +101,8 @@ test('the mounted controllers make the table; members are active accounts of the
       error instanceof HttpException && error.getStatus() === 403;
     // the role in the token is not enough: the database decides
     await assert.rejects(controller.read(agent(['admin'])), forbidden);
+    await assert.rejects(controller.read((await user('SUPERVISOR'))(['admin'])), forbidden);
+    await assert.rejects(controller.read((await user('ADMIN', false))(['admin'])), forbidden);
     await controller.read(agent(['compliance']));
   } finally {
     await app.close();

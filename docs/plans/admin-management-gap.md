@@ -338,6 +338,7 @@ Zoom แยกสิทธิ์เป็นสี่ชั้นต่อบท
     ตรวจตอนเริ่มงานว่าวันนี้แต่ละบทบาทเสริมมอบด้วยวิธีใด · `phone.use` คงผ่านการอนุมัติของ ADR-040
   - **หน้าอ่านอย่างเดียวทำแล้ว (#1323):** flag `ROLES_PAGE` ต่อ deployment · ตารางอ่าน decorator ของ controller ที่เปิดอยู่ (`apps/api/src/role-capabilities.ts`)
     ไฟล์นี้ระบุเพียงว่า route ใดอยู่งานใดและขอบเขตข้อมูล · route ใหม่ที่ไม่ได้จัดที่ทำให้ test ล้ม · ไม่มี migration
+    · ครอบคลุม HTTP route ของ `apps/api` ไม่รวม WebSocket, `platform-api` และสิทธิ์ที่มอบรายคน (Journey, Governance CG4)
   - **ยังไม่ทำ:** มอบและถอนบทบาทเสริม ต้องเพิ่มขั้นตอนใน Keycloak provider, worker และ migration และ owner ต้องตัดสินว่าใครมอบ Compliance ได้
 - **5b บทบาทกำหนดเอง (รอบ 4 ต้อง ADR ใหม่):** registry ของ capability ต่อโมดูล (เช่น `queue.manage`, `recording.play`, `report.export`),
   บทบาทระบบเป็นชุดตั้งต้นที่แก้ไม่ได้, บทบาทของ tenant เป็นชุด capability ที่เลือก, token คงถือบทบาทหยาบ ส่วน capability อ่านจากฐานต่อคำขอ

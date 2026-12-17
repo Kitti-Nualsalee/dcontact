@@ -81,9 +81,11 @@
     "recordingRetention": "Recording retention",
     "settingsHistory": "Configuration history and roles",
     "contactPreferences": "Customer contact preferences",
-    "contactRules": "Contact rules and exceptions",
-    "contactRuleApproval": "Rule approval and kill switch",
-    "contactMetrics": "Contact metrics and alerts"
+    "contactMetrics": "Contact metrics and alerts",
+    "contactDecisions": "Contact decisions",
+    "journeyRecovery": "Journey recovery",
+    "recordings": "Recordings",
+    "queueList": "Queue list"
   },
   "details": {
     "agentWork": "Take work, transfer, wrap up, see the customer of the current work",
@@ -106,7 +108,7 @@
     "planningGroups": "See who is in which group",
     "customerProfiles": "Search, change and import customers",
     "customerData": "Tags, change activity and team access",
-    "queues": "Call distribution, recording, Agent skills",
+    "queues": "Call distribution, recording, skills and numbers of each queue",
     "flows": "Change, publish and connect entry points",
     "businessHours": "Schedules that queues and flows use",
     "dispositions": "Results Agents pick and the set of each queue",
@@ -118,17 +120,19 @@
     "recordingRetention": "Legal hold and deletion by age",
     "settingsHistory": "Who changed which setting, and this table",
     "contactPreferences": "Record consent and requests not to be contacted",
-    "contactRules": "Draft rules, ask for exceptions, export evidence",
-    "contactRuleApproval": "Approve, publish and stop in an emergency",
-    "contactMetrics": "Effect of the rules, with alerts"
+    "contactMetrics": "See the effect of the rules, acknowledge alerts",
+    "contactDecisions": "See why a contact was allowed or not",
+    "journeyRecovery": "Replay, cancel or check a step that is stuck",
+    "recordings": "Listen to calls. Downloads, and listening as an Agent, only where the queue allows it",
+    "queueList": "Name, waiting times and call distribution of every queue"
   },
   "notes": {
     "title": "How to read this table",
     "levels": "View = look only · Use = do the daily work · Manage = everything named under the task",
     "oneRole": "An account has one main role, so an Admin or a Supervisor cannot take calls as an Agent with the same account",
     "addOn": "An add-on role comes on top of the main role. The service provider grants it, so this page does not know how many people have it",
-    "perPerson": "Journey rights are granted per person and are not in the table. Everyone has internal chat and their own account",
-    "features": "Tasks of modules that are off in this system are not listed",
+    "perPerson": "Rights granted per person are not in the table: changing Journeys and the work on contact rules (drafts, approval, exceptions, emergency stop, export). Everyone in the organization has internal chat",
+    "features": "Tasks of modules that are off in this system are not listed. Some tasks also need to be in the plan of your organization",
     "queue": "Agents may hear the recording or read the transcript and review of their own calls, depending on the settings of the queue",
     "segments": "A Supervisor sees only the customers of segments granted to the team"
   },

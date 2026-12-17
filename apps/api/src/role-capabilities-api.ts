@@ -1,10 +1,13 @@
-import { Controller, ForbiddenException, Get, Header, Inject, Req } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Header, Inject, Optional, Req } from '@nestjs/common';
 import { ModulesContainer } from '@nestjs/core';
 import { withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
+import { QM_HUMAN_EVALUATION } from './qm-evaluation-api.js';
+import { RECORDING_SUPERVISOR_PLAYBACK } from './recording-api.js';
 import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.js';
 import {
   ADD_ON_ROLES,
   BASE_ROLES,
+  closedRoutes,
   roleCapabilities,
   type RoleCapability,
 } from './role-capabilities.js';
@@ -29,6 +32,10 @@ export class RoleCapabilitiesController {
   constructor(
     @Inject(ROLE_CAPABILITIES_DATABASE) private readonly database: PrismaClient,
     @Inject(ModulesContainer) private readonly modules: ModulesContainer,
+    @Optional() @Inject(QM_HUMAN_EVALUATION) readonly qmHumanEvaluation: boolean = false,
+    @Optional()
+    @Inject(RECORDING_SUPERVISOR_PLAYBACK)
+    readonly supervisorPlayback: boolean = false,
   ) {}
 
   @Get()
@@ -64,6 +71,7 @@ export class RoleCapabilitiesController {
             : [],
         ),
       ),
+      closedRoutes(this),
     );
     return {
       roles: [

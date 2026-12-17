@@ -107,6 +107,13 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
     routes: { view: ['RecordingPlaybackController'] },
   },
   {
+    // the older way to listen, closed while `teamRecordings` is on (`closedRoutes`)
+    id: 'recordings',
+    group: 'team',
+    scope: 'role',
+    routes: { view: ['RecordingController.playback'] },
+  },
+  {
     id: 'campaigns',
     group: 'team',
     scope: 'role',
@@ -154,7 +161,13 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
     scope: 'tenant',
     routes: {
       view: ['QmEvaluationController.listForms', 'QmEvaluationController.getFormVersion'],
-      manage: ['QmEvaluationController:write', 'QmEvaluationController.getForm'],
+      manage: [
+        'QmEvaluationController.getForm',
+        'QmEvaluationController.createForm',
+        'QmEvaluationController.updateDraft',
+        'QmEvaluationController.createDraft',
+        'QmEvaluationController.publishDraft',
+      ],
     },
   },
   {
@@ -224,7 +237,30 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
     id: 'workforceSetup',
     group: 'workforce',
     scope: 'tenant',
-    routes: { manage: ['WfmController', 'WfmRtaController:write'] },
+    routes: {
+      manage: [
+        'WfmController.adherenceSettings',
+        'WfmController.saveAdherenceSettings',
+        'WfmController.createTimeOffType',
+        'WfmController.setTimeOffTypeActive',
+        'WfmController.laborRuleSets',
+        'WfmController.createLaborRuleSet',
+        'WfmController.updateLaborRuleSet',
+        'WfmController.createSite',
+        'WfmController.updateSite',
+        'WfmController.activityTypes',
+        'WfmController.createActivityType',
+        'WfmController.updateActivityType',
+        'WfmController.createShiftTemplate',
+        'WfmController.updateShiftTemplate',
+        'WfmRtaController.createPlanningGroup',
+        'WfmRtaController.updatePlanningGroup',
+        'WfmRtaController.setPlanningGroupQueues',
+        'WfmRtaController.setPlanningGroupHours',
+        'WfmRtaController.addPlanningGroupMember',
+        'WfmRtaController.endPlanningGroupMember',
+      ],
+    },
   },
   {
     id: 'planningGroups',
@@ -262,6 +298,12 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
     },
   },
   {
+    id: 'queueList',
+    group: 'routing',
+    scope: 'tenant',
+    routes: { view: ['QueueController.list'] },
+  },
+  {
     id: 'queues',
     group: 'routing',
     scope: 'role',
@@ -270,7 +312,11 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
       manage: [
         'TenantVoiceCatalogController:write',
         'TenantVoiceCatalogController.command',
-        'QueueController',
+        'QueueController.create',
+        'QueueController.update',
+        'QueueController.updateRecordingPolicy',
+        'QueueController.setRequiredSkills',
+        'QueueController.listRequiredSkills',
         'TenantQueuePolicyController',
         'VoiceDestinationController',
         'QueueAuditController',
@@ -357,7 +403,13 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
     id: 'recordingRetention',
     group: 'organization',
     scope: 'tenant',
-    routes: { manage: ['RecordingController'] },
+    routes: {
+      manage: [
+        'RecordingController.runRetention',
+        'RecordingController.placeLegalHold',
+        'RecordingController.releaseLegalHold',
+      ],
+    },
   },
   {
     id: 'settingsHistory',
@@ -379,72 +431,60 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
     },
   },
   {
-    id: 'contactRules',
+    id: 'contactDecisions',
     group: 'governance',
     scope: 'tenant',
     by: 'token',
-    routes: {
-      view: [
-        'ContactGovernanceDecisionQueryController',
-        'ContactGovernanceCg4ContactQueryController',
-        'ContactGovernanceCg4ScopeQueryController',
-        'ContactGovernanceCg4KillSwitchController:read',
-        'ContactGovernanceCg4AcknowledgementController',
-      ],
-      manage: [
-        'ContactGovernanceCg4ExceptionController',
-        'ContactGovernanceCg4PolicyController',
-        'ContactGovernanceCg4PolicyVersionController',
-        'ContactGovernanceCg5ExportController',
-      ],
-    },
-  },
-  {
-    id: 'contactRuleApproval',
-    group: 'governance',
-    scope: 'tenant',
-    by: 'token',
-    routes: {
-      manage: [
-        'ContactGovernancePoliciesController',
-        'ContactGovernanceCg4PolicyController.rollback',
-        'ContactGovernanceCg4PolicyVersionController.decide',
-        'ContactGovernanceCg4PolicyVersionController.publish',
-        'ContactGovernanceCg4KillSwitchController:write',
-        'ContactGovernanceCg4ObservabilityController',
-      ],
-    },
+    routes: { view: ['ContactGovernanceDecisionQueryController'] },
   },
   {
     id: 'contactMetrics',
     group: 'governance',
     scope: 'role',
     by: 'token',
-    routes: { view: ['ContactGovernanceCg5QueryController'] },
+    routes: {
+      view: ['ContactGovernanceCg5QueryController:read'],
+      manage: ['ContactGovernanceCg5QueryController.acknowledge'],
+    },
+  },
+  {
+    id: 'journeyRecovery',
+    group: 'organization',
+    scope: 'tenant',
+    by: 'token',
+    routes: {
+      manage: ['JourneyOwnerRecoveryController', 'JourneySegmentRecoveryController'],
+    },
   },
 ];
 
 /** routes that answer no question about roles, with the reason */
 export const OUTSIDE_THE_TABLE: Readonly<Record<string, string>> = {
-  AccountController: 'everyone, their own account',
+  AccountController: 'their own account',
   MeCapabilitiesController: 'everyone, their own capabilities',
   WorkspaceSessionController: 'everyone, their own session',
   InternalChatController: 'everyone in the organization',
   TenantLocaleDefaultsController: 'everyone, the default language',
   NavigationController: 'everyone, their own menu',
-  // the list of names a form offers; what a queue is set to is in `queues`
-  'QueueController.list': 'names only',
   // one route for an Agent (own), a Supervisor (team) and an Admin; the queue decides about the Agent
   'QmController.getTranscript': 'depends on a queue setting',
   'QmController.getEvaluation': 'depends on a queue setting',
-  'RecordingController.playback': 'depends on a queue setting',
   'ContactGovernancePreferencesController.revoke': 'who may revoke depends on who recorded it',
   JourneyAuthoringController: 'rights are granted per person, not by role',
   JourneyTemplateController: 'rights are granted per person, not by role',
   UatRunController: 'rights are granted per person, not by role',
   UatEvidenceController: 'rights are granted per person, not by role',
-  JourneyOwnerRecoveryController: 'the operator of the system',
-  JourneySegmentRecoveryController: 'the operator of the system',
+  // CG4: the role only opens the door, a grant of the person decides (`cg4-authorization-port.ts`)
+  ContactGovernanceCg4ContactQueryController: 'rights are granted per person, not by role',
+  ContactGovernanceCg4ScopeQueryController: 'rights are granted per person, not by role',
+  ContactGovernanceCg4KillSwitchController: 'rights are granted per person, not by role',
+  ContactGovernanceCg4AcknowledgementController: 'rights are granted per person, not by role',
+  ContactGovernanceCg4ExceptionController: 'rights are granted per person, not by role',
+  ContactGovernanceCg4PolicyController: 'rights are granted per person, not by role',
+  ContactGovernanceCg4PolicyVersionController: 'rights are granted per person, not by role',
+  ContactGovernanceCg4ObservabilityController: 'rights are granted per person, not by role',
+  ContactGovernanceCg5ExportController: 'rights are granted per person, not by role',
+  ContactGovernancePoliciesController: 'rights are granted per person, not by role',
   Customer360OperatorController: 'the operator of the system',
   CoreCommandProbeController: 'only in tests',
 };
@@ -461,8 +501,13 @@ type ControllerClass = abstract new (...args: never[]) => object;
 /** the routes of a controller class, as Nest mounts them */
 export function controllerRoutes(controller: ControllerClass): ApiRoute[] {
   const prototype = controller.prototype as Record<string, unknown>;
-  return Object.getOwnPropertyNames(prototype).flatMap((method) => {
-    const handler = Object.getOwnPropertyDescriptor(prototype, method)?.value as unknown;
+  const methods = new Set<string>();
+  for (let from: object = prototype; from !== Object.prototype; from = Object.getPrototypeOf(from))
+    for (const name of Object.getOwnPropertyNames(from))
+      // a getter is never a route and must not run
+      if (Object.getOwnPropertyDescriptor(from, name)?.value) methods.add(name);
+  return [...methods].flatMap((method) => {
+    const handler = prototype[method];
     if (
       typeof handler !== 'function' ||
       Reflect.getMetadata(METHOD_METADATA, handler) === undefined
@@ -527,10 +572,25 @@ export interface RoleCapability {
 
 const RANK: Record<CapabilityLevel, number> = { view: 0, use: 1, manage: 2 };
 
+/** some routes are mounted always and refuse everyone by a switch of the deployment */
+export function closedRoutes(on: {
+  qmHumanEvaluation: boolean;
+  supervisorPlayback: boolean;
+}): ReadonlySet<string> {
+  return new Set([
+    ...(on.qmHumanEvaluation ? [] : ['QmEvaluationController']),
+    on.supervisorPlayback ? 'RecordingController.playback' : 'RecordingPlaybackController',
+  ]);
+}
+
 /** the table for the controllers this deployment mounts; an area whose feature is off is not there */
-export function roleCapabilities(controllers: readonly ControllerClass[]): RoleCapability[] {
+export function roleCapabilities(
+  controllers: readonly ControllerClass[],
+  closed: ReadonlySet<string> = new Set(),
+): RoleCapability[] {
   const table = new Map<string, RoleCapability>();
   for (const route of controllers.flatMap(controllerRoutes)) {
+    if (closed.has(route.controller) || closed.has(`${route.controller}.${route.method}`)) continue;
     const placement = placeRoute(route);
     if (!placement || placement === 'outside') continue;
     const { area, level } = placement;
