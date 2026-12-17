@@ -12,8 +12,8 @@ import {
   type CallRecord,
 } from '@d-contact/device-protocol/call-log';
 import type { AppSettings, CallAction } from '../shared/bridge';
-import { applySpeaker, probeMicrophone, Ringtone } from './media';
-import { SipJsTransport } from './sip-transport';
+import { applySpeaker, probeMicrophone, Ringtone } from '@d-contact/dphone-web/media';
+import { SipJsTransport } from '@d-contact/dphone-web/sip-transport';
 
 const bridge = window.dphone;
 

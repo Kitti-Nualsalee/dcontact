@@ -89,7 +89,7 @@ export interface DeviceClientOptions {
   label: string;
   appVersion: string;
   /** the device kind the Hub records; real devices only (the simulator has its own client) */
-  kind?: 'desktop' | 'mobile';
+  kind?: 'desktop' | 'mobile' | 'chrome-extension';
   /** what the device can do; defaults to `sip` and `mute` */
   capabilities?: DeviceCapability[];
   sip: SipPort;

@@ -97,6 +97,7 @@ body {
   font-size: var(--dc-text-sm);
 }
 .dp-state {
+  align-items: first baseline;
   gap: var(--dc-space-4);
   margin: 0;
   font-size: var(--dc-text-metric);
@@ -109,13 +110,13 @@ body {
   border-radius: var(--dc-radius-pill);
   background: var(--dc-neutral-solid);
 }
-.dp-call:is([data-status='ready'], [data-status='active']) .dp-dot {
+.dp-call:is([data-status='ready'], [data-status='active'], [data-status='ok']) .dp-dot {
   background: var(--dc-success-solid);
 }
-.dp-call:is([data-status='ringing'], [data-status='connecting']) .dp-dot {
+.dp-call:is([data-status='ringing'], [data-status='connecting'], [data-status='warn']) .dp-dot {
   background: var(--dc-attention-solid);
 }
-.dp-call[data-status='lost'] .dp-dot {
+.dp-call:is([data-status='lost'], [data-status='bad']) .dp-dot {
   background: var(--dc-critical-solid);
 }
 .dp-detail {
@@ -124,6 +125,11 @@ body {
 }
 .dp-audio button {
   margin-top: var(--dc-space-5);
+}
+.dp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-4);
 }
 .dp-steps {
   display: grid;
@@ -148,4 +154,30 @@ body {
   .dp-call {
     min-height: 220px;
   }
+}
+
+.dp-state:focus-visible {
+  border-radius: var(--dc-radius-sm);
+  outline: none;
+  box-shadow: var(--dc-focus-ring);
+}
+.dp-caller {
+  margin: var(--dc-space-4) 0 0;
+  font-size: var(--dc-text-xl);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.dp-error {
+  display: flex;
+  align-items: first baseline;
+  gap: var(--dc-space-3);
+  margin: 0;
+  color: var(--dc-critical-fg);
+  font-weight: 600;
+}
+.dp-error svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  align-self: center;
 }

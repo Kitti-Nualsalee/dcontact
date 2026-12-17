@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parts, readiness, readinessTone } from './readiness';
+import { parts, readiness, readinessTone } from './readiness.js';
 
 const ready = {
   connection: 'ONLINE',

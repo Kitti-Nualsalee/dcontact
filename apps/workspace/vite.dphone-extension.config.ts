@@ -1,4 +1,6 @@
 import { defineConfig, loadEnv } from 'vite';
+import { extensionManifest, readHubConfig } from './src/dphone-extension/hub-config.js';
+import { deviceProtocolSources } from './device-protocol-sources.js';
 
 function workspaceUrl(value: string): URL {
   const url = new URL(value);
@@ -19,9 +21,14 @@ function workspaceUrl(value: string): URL {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'D_PHONE_');
   const url = workspaceUrl(env.D_PHONE_WORKSPACE_ORIGIN ?? 'http://localhost:5173');
+  const hub = readHubConfig(env);
   return {
     base: './',
-    define: { __D_PHONE_WORKSPACE_ORIGIN__: JSON.stringify(url.origin) },
+    resolve: { alias: deviceProtocolSources },
+    define: {
+      __D_PHONE_WORKSPACE_ORIGIN__: JSON.stringify(url.origin),
+      __D_PHONE_HUB__: JSON.stringify(hub ?? null),
+    },
     plugins: [
       {
         name: 'd-phone-manifest',
@@ -29,35 +36,13 @@ export default defineConfig(({ mode }) => {
           this.emitFile({
             type: 'asset',
             fileName: 'manifest.json',
-            source: JSON.stringify(
-              {
-                manifest_version: 3,
-                minimum_chrome_version: '116',
-                name: 'D-Phone',
-                version: '0.1.0',
-                description: 'D-Contact Workspace softphone',
-                icons: { 32: 'favicon-32.png', 64: 'd-contact-icon-64.png' },
-                action: {
-                  default_title: 'D-Phone',
-                  default_icon: { 32: 'favicon-32.png' },
-                },
-                background: { service_worker: 'worker.js', type: 'module' },
-                // Match patterns do not fence ports. The receiving document checks the full origin.
-                externally_connectable: { matches: [`${url.protocol}//${url.hostname}/*`] },
-                content_security_policy: {
-                  extension_pages:
-                    "script-src 'self'; object-src 'self'; connect-src wss: ws://localhost:* ws://127.0.0.1:*; frame-ancestors 'none'",
-                },
-              },
-              null,
-              2,
-            ),
+            source: JSON.stringify(extensionManifest({ workspace: url, hub }), null, 2),
           });
         },
       },
     ],
     build: {
-      outDir: 'dist-dphone-extension',
+      outDir: env.D_PHONE_OUT_DIR || 'dist-dphone-extension',
       rollupOptions: {
         input: { phone: 'extension.html', worker: 'src/dphone-extension/worker.ts' },
         output: {

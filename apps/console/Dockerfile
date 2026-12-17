@@ -45,7 +45,7 @@ RUN VITE_KC_ISSUER="$VITE_KC_ISSUER" \
   VITE_WORKSPACE_URL="$VITE_WORKSPACE_URL" \
   VITE_UAT_ENVIRONMENT="$VITE_UAT_ENVIRONMENT" \
   VITE_UAT_PACK_VERSION="$VITE_UAT_PACK_VERSION" \
-  pnpm --filter "@d-contact/console..." build \
+  pnpm --filter "@d-contact/console..." --filter "@d-contact/workspace^..." build \
   && VITE_KC_ISSUER="$VITE_KC_ISSUER" \
   VITE_KC_CLIENT_ID="$VITE_WORKSPACE_KC_CLIENT_ID" \
   VITE_CONSOLE_URL="$VITE_CONSOLE_URL" \

@@ -30,7 +30,7 @@ owner ต้องการ softphone ที่ทำเอง ใช้ได�
 | --- | --- | --- |
 | `desktop` | Electron (TypeScript) ใช้ `sip.js` และ transport เดิมของ D-Phone | Windows ก่อน อยู่ใน tray เปิดเองตอนเปิดเครื่อง แจ้งเตือนของระบบ และ hotkey ทั้งระบบ |
 | `mobile` | React Native (TypeScript) กับ WebRTC และ `sip.js` พร้อม CallKit/ConnectionService | Android ก่อน แล้ว iOS |
-| `chrome-extension` | D-Phone เดิมตาม ADR-037 | ใช้เส้นทางเดิมจนกว่าจะย้ายมา protocol ในข้อ 7 |
+| `chrome-extension` | D-Phone เดิมตาม ADR-037 | ต่อ Hub ด้วย protocol ในข้อ 7 ตั้งแต่ [#1186](https://github.com/Kitti-Nualsalee/dcontact/issues/1186) ดู [dphone-extension.md](../dphone-extension.md) ระบบที่ไม่เปิด Hub ใช้เส้นทางเดิม |
 | `simulator` | โปรแกรมไม่มีหน้าจอ | ดูข้อ 8 |
 
 Workspace ยังเป็น web app และ deploy แยกจากแอป softphone แอป `desktop` ไม่ห่อ Workspace ในรอบนี้ ส่วน native ที่ต้องแจกจ่ายและอัปเดตจึงมีขนาดเล็ก และอายุของเสียงไม่ผูกกับหน้า Workspace ตามเจตนาของ ADR-037
@@ -58,6 +58,7 @@ Workspace ยังเป็น web app และ deploy แยกจากแ�
 ### 4. เครื่อง login และขอ SIP credential เอง
 
 - แอปยืนยันตัวกับ Keycloak ด้วย Authorization Code + PKCE ผ่านเบราว์เซอร์ของระบบ เก็บ refresh token ในที่เก็บความลับของระบบปฏิบัติการ
+- (#1186) `chrome-extension` ไม่มีที่เก็บความลับของ OS ให้ใช้ จึงเก็บ token ในหน่วยความจำของ Chrome เท่านั้น และเข้าใหม่จาก SSO ของเบราว์เซอร์
 - เครื่องลงทะเบียนเป็นระเบียนต่อ tenant ต่อ user (รหัสเครื่อง ชนิด เวอร์ชันแอป และ push token ของมือถือ) ตารางอยู่ใต้ RLS ของ tenant Admin เพิกถอนเครื่องได้เมื่อเครื่องหาย
 - เครื่องขอ SIP credential จาก API เอง โดย credential ยังผูกกับ Work Session Lease เหมือนเดิม Workspace ไม่ถือและไม่ส่งต่อ credential ของเครื่องชนิดใหม่
 - การผูกเครื่องด้วย QR จาก Workspace เป็นงานภายหลัง
