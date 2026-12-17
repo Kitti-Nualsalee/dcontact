@@ -325,7 +325,6 @@ export function CallScreen(props: {
         )}
       </ScrollView>
       <View style={{ alignItems: 'center', gap: 14, paddingTop: 12 }}>
-        {signInNote}
         {props.muted ? (
           <Text
             accessibilityLiveRegion="polite"
@@ -339,6 +338,7 @@ export function CallScreen(props: {
             {t('call.mutedNote')}
           </Text>
         ) : null}
+        {signInNote}
         {notice ? (
           <Text
             accessibilityLiveRegion="assertive"
@@ -379,7 +379,11 @@ export function CallScreen(props: {
         </View>
         {props.phoneLine ? null : (
           <Text style={{ fontSize: font.sm, color: c.muted, textAlign: 'center' }}>
-            {props.wrapupHere ? t('call.wrapupHere') : t('call.wrapupInWorkspace')}
+            {!props.wrapupHere
+              ? t('call.wrapupInWorkspace')
+              : props.signInEnded
+                ? t('call.wrapupHereAfterSignIn')
+                : t('call.wrapupHere')}
           </Text>
         )}
       </View>

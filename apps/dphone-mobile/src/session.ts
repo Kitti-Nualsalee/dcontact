@@ -9,8 +9,7 @@
  *   stays until the call is over, then the app signs out and shows the sign-in page
  *
  * Unlike the desktop, the phone does not try `prompt=none` after such a call: Android can only ask the browser by
- * opening a Custom Tab over the app, which is no more silent than the sign-in page. That page needs no password when
- * the browser still has its Keycloak session.
+ * opening a Custom Tab over the app, which is no more silent than the sign-in page.
  *
  * The browser part (PKCE in a Custom Tab) lives in `auth.ts`; this file only exchanges and refreshes tokens, so it
  * has no React Native dependency and runs under the Node test runner.
@@ -51,8 +50,6 @@ export interface MobileSessionOptions {
   onAccessToken?(accessToken: string): void;
   /** the session was lost during a call: tell the user, who stays signed in until the call is over */
   onLostDuringCall?(): void;
-  /** a call is up: a lost session waits for `callEnded()` */
-  busy?(): boolean;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => { cancel(): void };
   /** decodes base64url; injected because React Native has no Buffer */
@@ -87,7 +84,11 @@ export function displayClaims(
   }
 }
 
-/** Keycloak's `error_description` for a disabled account; that ends the session and its call at once (ADR-040) */
+/**
+ * Keycloak's `error_description` for an account disabled in Keycloak itself; that ends the session and its call at once.
+ * D-Contact's own "disable account" also removes the Keycloak sessions, so it reads like any ended session here; the
+ * server deals with the calls: it refuses to disable an Agent in a customer call and hangs up Phone calls (#1176).
+ */
 const ACCOUNT_DISABLED = 'User disabled';
 
 export class MobileSession {
@@ -97,6 +98,7 @@ export class MobileSession {
   private refreshTimer: { cancel(): void } | undefined;
   /** Keycloak refused the refresh token during a call that is still up */
   private lost = false;
+  private callUp = false;
   private generation = 0;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => { cancel(): void };
@@ -203,9 +205,10 @@ export class MobileSession {
       .catch(() => undefined);
   }
 
-  /** a call ended: sign out if the session was lost during it */
-  callEnded(): void {
-    if (this.lost && !this.options.busy?.()) this.clearSession();
+  /** the device reports its call here: a session lost during a call ends with it */
+  callChanged(up: boolean): void {
+    this.callUp = up;
+    if (this.lost && !up) this.clearSession();
   }
 
   private clearSession(): void {
@@ -265,7 +268,7 @@ export class MobileSession {
   /** invalid_grant: the session ended at Keycloak (expired, revoked or reused), or the account was disabled */
   private refused(accountDisabled: boolean): string | undefined {
     const tokens = this.tokens;
-    if (!tokens || accountDisabled || !this.options.busy?.()) {
+    if (!tokens || accountDisabled || !this.callUp) {
       this.clearSession();
       return undefined;
     }

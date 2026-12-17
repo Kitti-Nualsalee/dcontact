@@ -1,5 +1,5 @@
 import { clearPhoneCallNotifications, onPushTokenChange, pushToken } from './push';
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -243,14 +243,22 @@ function Setup(props: { onSetup(setup: MobileSetup): void }) {
   );
 }
 
-function SignIn(props: { setup: MobileSetup; session: MobileSession; onChange(): void }) {
+function SignIn(props: {
+  setup: MobileSetup;
+  session: MobileSession;
+  /** the sign-in ended during the last call */
+  ended: boolean;
+  onChange(): void;
+}) {
   const { t } = useTranslation();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   useAnnounce(failed ? t('signIn.failed') : undefined);
+  useAnnounce(props.ended ? t('signIn.ended') : undefined);
   return (
     <Card>
       <CardTitle>{t('signIn.title')}</CardTitle>
+      {props.ended ? <Paragraph strong>{t('signIn.ended')}</Paragraph> : null}
       <Paragraph>
         {t('signIn.description', {
           username: props.setup.username,
@@ -397,9 +405,7 @@ function Phone(props: {
   setup: MobileSetup;
   session: MobileSession;
   user: SessionUser;
-  /** #1187: read by the session, which must not end under a call */
-  callUp: RefObject<boolean>;
-  /** Keycloak ended the sign-in during the call in hand */
+  /** #1187: Keycloak ended the sign-in during the call in hand */
   signInEnded: boolean;
   preferences: Preferences;
   onPreferences(next: Preferences): void;
@@ -407,7 +413,7 @@ function Phone(props: {
 }) {
   const { t } = useTranslation();
   const c = usePalette();
-  const { setup, session, user, callUp } = props;
+  const { setup, session, user } = props;
   const client = useRef<DeviceClient | undefined>(undefined);
   const sipRef = useRef<MobileSipTransport | undefined>(undefined);
   const peerRef = useRef<CallPeer | undefined>(undefined);
@@ -551,10 +557,8 @@ function Phone(props: {
             peerRef.current = undefined;
             record(finished);
           }
-          const wasUp = callUp.current;
-          callUp.current = next.call !== 'IDLE';
-          // last: a session lost during the call ends here, and its call history with it
-          if (wasUp && !callUp.current) session.callEnded();
+          // after the record: a session lost during the call ends here, and its call history with it
+          session.callChanged(next.call !== 'IDLE');
           if (next.call === 'RINGING' && vibrateRef.current)
             Vibration.vibrate([0, 800, 1200], true);
           else Vibration.cancel();
@@ -872,13 +876,13 @@ function Root() {
   const [session, setSession] = useState<MobileSession>();
   const [user, setUser] = useState<SessionUser>();
   const [signInEnded, setSignInEnded] = useState(false);
-  const callUp = useRef(false);
   const [preferences, setPreferences] = useState<Preferences>(() => storage.preferences());
   const palette = palettes[preferences.theme];
 
   const open = useCallback(async (next: MobileSetup | undefined) => {
     setSetup(next);
     setUser(undefined);
+    setSignInEnded(false);
     if (!next) {
       setSession(undefined);
       return;
@@ -893,10 +897,10 @@ function Root() {
         // however the session ends (sign-out, refused refresh, account closed), its call history goes with it
         if (!signedIn && signedInAs) storage.saveCallLog(next.apiUrl, signedInAs, null);
         signedInAs = signedIn?.username;
-        setSignInEnded(false);
+        // kept after the call: the sign-in page that follows says why it is there
+        if (signedIn) setSignInEnded(false);
         setUser(signedIn);
       },
-      busy: () => callUp.current,
       onLostDuringCall: () => setSignInEnded(true),
       onAccessToken: (token) => tokenListeners.forEach((listener) => listener(token)),
     });
@@ -951,7 +955,12 @@ function Root() {
           </Shell>
         ) : !user ? (
           <Shell>
-            <SignIn setup={setup} session={session} onChange={() => forgetSetup(session, setup)} />
+            <SignIn
+              setup={setup}
+              session={session}
+              ended={signInEnded}
+              onChange={() => forgetSetup(session, setup)}
+            />
           </Shell>
         ) : (
           <Phone
@@ -959,7 +968,6 @@ function Root() {
             setup={setup}
             session={session}
             user={user}
-            callUp={callUp}
             signInEnded={signInEnded}
             preferences={preferences}
             onPreferences={changePreferences}

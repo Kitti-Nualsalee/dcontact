@@ -175,7 +175,7 @@ test('concurrent refreshes share one request; a reused token signs out', async (
 });
 
 /** a signed-in app whose refresh token Keycloak refuses from now on */
-async function refusedSession(call: { up: boolean }) {
+async function refusedSession(callUp: boolean) {
   const issuer = await fakeIssuer();
   issuer.state.valid.add('stored');
   const store = memory('stored');
@@ -189,19 +189,18 @@ async function refusedSession(call: { up: boolean }) {
     store,
     setTimer: noTimer,
     now: () => clock.now,
-    busy: () => call.up,
     onLostDuringCall: () => (told.lost += 1),
     onSession: (user) => sessions.push(user),
   });
   assert.equal(await session.restore(), true);
   sessions.length = 0;
+  session.callChanged(callUp);
   issuer.state.valid.clear();
   return { issuer, store, sessions, clock, told, session };
 }
 
 test('#1187 a refresh token refused during a call signs out only when the call ends', async () => {
-  const call = { up: true };
-  const { issuer, store, sessions, clock, told, session } = await refusedSession(call);
+  const { issuer, store, sessions, clock, told, session } = await refusedSession(true);
   try {
     assert.ok(await session.accessToken({ force: true }), 'the access token still works meanwhile');
     assert.deepEqual(sessions, []);
@@ -216,8 +215,7 @@ test('#1187 a refresh token refused during a call signs out only when the call e
         (error) => (error as SessionError).code === 'UNAVAILABLE',
       );
     assert.equal(issuer.state.forms.length, 2, 'the refused token is not sent again');
-    call.up = false;
-    session.callEnded();
+    session.callChanged(false);
     assert.deepEqual(sessions, [undefined]);
     assert.equal(await session.accessToken(), undefined);
   } finally {
@@ -226,8 +224,7 @@ test('#1187 a refresh token refused during a call signs out only when the call e
 });
 
 test('#1187 the device keeps the call while the Hub turns the ended sign-in away', async () => {
-  const call = { up: false };
-  const { issuer, sessions, clock, session } = await refusedSession(call);
+  const { issuer, sessions, clock, session } = await refusedSession(false);
   const sockets: SocketLike[] = [];
   const retries: (() => void)[] = [];
   let released = 0;
@@ -273,9 +270,7 @@ test('#1187 the device keeps the call while the Hub turns the ended sign-in away
     },
     onChange: (next) => {
       snapshot = next;
-      const wasUp = call.up;
-      call.up = next.call !== 'IDLE';
-      if (wasUp && !call.up) session.callEnded();
+      session.callChanged(next.call !== 'IDLE');
     },
   });
   try {
@@ -305,7 +300,7 @@ test('#1187 the device keeps the call while the Hub turns the ended sign-in away
 });
 
 test('#1187 a refused token past the access token life keeps the call too', async () => {
-  const { issuer, sessions, clock, session } = await refusedSession({ up: true });
+  const { issuer, sessions, clock, session } = await refusedSession(true);
   try {
     clock.now += 600_000;
     await assert.rejects(
@@ -319,7 +314,7 @@ test('#1187 a refused token past the access token life keeps the call too', asyn
 });
 
 test('#1187 without a call a refused refresh token signs out at once', async () => {
-  const { issuer, sessions, told, session } = await refusedSession({ up: false });
+  const { issuer, sessions, told, session } = await refusedSession(false);
   try {
     assert.equal(await session.accessToken({ force: true }), undefined);
     assert.deepEqual(sessions, [undefined]);
@@ -330,9 +325,9 @@ test('#1187 without a call a refused refresh token signs out at once', async () 
 });
 
 test('#1187 a call that ends with a working session changes nothing', async () => {
-  const { issuer, store, sessions, session } = await refusedSession({ up: false });
+  const { issuer, store, sessions, session } = await refusedSession(false);
   try {
-    session.callEnded();
+    session.callChanged(false);
     assert.deepEqual(sessions, []);
     assert.equal(store.value, 'refresh-1');
   } finally {
@@ -341,12 +336,12 @@ test('#1187 a call that ends with a working session changes nothing', async () =
 });
 
 test('#1187 signing out during a call with a lost session ends it at once', async () => {
-  const { issuer, sessions, session } = await refusedSession({ up: true });
+  const { issuer, sessions, session } = await refusedSession(true);
   try {
     await session.accessToken({ force: true });
     await session.logout();
     assert.deepEqual(sessions, [undefined]);
-    session.callEnded();
+    session.callChanged(false);
     assert.deepEqual(sessions, [undefined]);
   } finally {
     issuer.close();
@@ -354,7 +349,7 @@ test('#1187 signing out during a call with a lost session ends it at once', asyn
 });
 
 test('#1187 a disabled account ends at once, also during a call', async () => {
-  const { issuer, sessions, told, session } = await refusedSession({ up: true });
+  const { issuer, sessions, told, session } = await refusedSession(true);
   issuer.state.refusal = { error_description: 'User disabled' };
   try {
     assert.equal(await session.accessToken({ force: true }), undefined);
