@@ -200,7 +200,7 @@
     "embedCall": "สถานะสาย",
     "embedRinging": "สายเข้า",
     "embedActive": "กำลังสนทนา",
-    "noDeviceForCall": "ยังไม่ได้เลือกเครื่อง D-Phone จึงรับสายจากหน้านี้ไม่ได้ เลือกเครื่องด้านล่างก่อน",
+    "noDeviceForCall": "ยังไม่ได้แนบแอป D-Phone จึงรับสายนี้จากหน้านี้ไม่ได้ และสายจะส่งต่อให้ Agent คนถัดไป แนบแอป D-Phone ก่อนเปิดรับสาย",
     "foldedDevice": "เครื่องที่ใช้: {{label}}",
     "embedShowDevices": "แสดงเครื่อง",
     "embedHideDevices": "ซ่อนเครื่อง",

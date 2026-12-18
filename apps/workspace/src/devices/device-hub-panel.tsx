@@ -153,6 +153,9 @@ export function DeviceHubPanel({
   const done = (
     kind: 'attached' | 'released' | 'revoked' | 'endedByServer' | VoiceDeviceAction,
   ) => {
+    // in the embed the call status card already shows what the device did
+    const callAction = ['accept', 'reject', 'hangup', 'mute', 'unmute'].includes(kind);
+    if (compact && callAction) return undefined;
     toastQueue.add({ title: t(`deviceHub.toast.${kind}`), tone: 'success' }, { timeout: 4000 });
     return undefined;
   };
@@ -225,7 +228,7 @@ export function DeviceHubPanel({
         <>
           <p className="aw-copy">{t('deviceHub.description')}</p>
           {!enabled ? <p className="aw-note">{t('deviceHub.paused')}</p> : null}
-          {explainSwitch && enabled && interaction ? (
+          {explainSwitch && enabled && interaction && attached ? (
             <p className="aw-note">{t('deviceHub.switchAfterWork')}</p>
           ) : null}
           {attached && readiness.reason ? (
@@ -323,7 +326,7 @@ export function DeviceHubPanel({
               ))}
             </ul>
           )}
-          {interaction ? (
+          {interaction && interaction.state !== 'WRAPUP' ? (
             <div
               ref={controls}
               className="aw-actions"
