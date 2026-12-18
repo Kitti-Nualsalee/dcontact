@@ -73,6 +73,11 @@ export interface WorkSessionApiOptions {
   hostOrigin?: string;
   /** E1.14: fetch that attaches the token itself (see `AgentWorkspaceApiOptions.authorizedFetch`) */
   authorizedFetch?: (url: string, init: RequestInit) => Promise<Response>;
+  /**
+   * #1340 C1: the lease this embed held before the page reloaded — sent with a plain acquire so the server can hand
+   * the same lease back (same user, surface and host origin) instead of reporting it as held by another place
+   */
+  resumeLeaseId?: () => string | undefined;
 }
 
 const PATH = '/api/v1/me/work-session';
@@ -171,7 +176,11 @@ export function createWorkSessionApi(options: WorkSessionApiOptions): WorkSessio
       return { holder: parseHolder(body.holder) ?? null };
     },
     async acquire(surface) {
-      const result = await call('POST', '', requestBody(surface));
+      const resumeLeaseId = surface === 'embedded' ? options.resumeLeaseId?.() : undefined;
+      const result = await call('POST', '', {
+        ...requestBody(surface),
+        ...(resumeLeaseId ? { resumeLeaseId } : {}),
+      });
       if (result.status !== 201 && result.status !== 200) throw failure(result);
       return parseLease(result.body);
     },

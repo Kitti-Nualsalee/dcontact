@@ -107,7 +107,11 @@ export interface WorkSessionActor {
 export interface WorkSessionRequest {
   surface: WorkSessionSurface;
   hostOrigin: string | null;
+  /** #1340 C1: an embed that reloaded asks for the lease it held; only an `embedded` lease of the same origin matches */
+  resumeLeaseId?: string;
 }
+
+const LEASE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Tx = Prisma.TransactionClient;
 type LeaseRow = {
@@ -138,7 +142,12 @@ export function parseWorkSessionRequest(body: unknown): WorkSessionRequest {
   if (surface === 'embedded') {
     const hostOrigin = normalizeHostOrigin(input.hostOrigin);
     if (!hostOrigin) throw new WorkSessionError('VALIDATION_FAILED');
-    return { surface, hostOrigin };
+    const resume = input.resumeLeaseId;
+    if (resume === undefined || resume === null) return { surface, hostOrigin };
+    if (typeof resume !== 'string' || !LEASE_ID.test(resume)) {
+      throw new WorkSessionError('VALIDATION_FAILED');
+    }
+    return { surface, hostOrigin, resumeLeaseId: resume.toLowerCase() };
   }
   if (input.hostOrigin !== undefined && input.hostOrigin !== null) {
     throw new WorkSessionError('VALIDATION_FAILED');
@@ -221,6 +230,16 @@ export class WorkSessionLeases {
         const open = await this.lockOpen(tx, actor);
         if (open) {
           const busy = await this.busy(tx, actor);
+          // #1340 C1: the same embed after a page reload gets its own lease back, so the call and the attached
+          // device stay with it; the origin was checked against the allowlist above
+          if (
+            request.resumeLeaseId &&
+            open.id === request.resumeLeaseId &&
+            open.surface === 'embedded' &&
+            open.host_origin === request.hostOrigin
+          ) {
+            return this.resume(tx, open);
+          }
           if (!this.lapsed(open, busy))
             throw new WorkSessionError('WORK_SESSION_HELD', holder(open, busy));
           await this.close(tx, actor, open, 'expired', correlationId);
@@ -528,6 +547,25 @@ export class WorkSessionLeases {
 
   private lapsed(lease: LeaseRow, busy: boolean): boolean {
     return !busy && lease.expires_at.getTime() <= this.now().getTime();
+  }
+
+  /** the same lease again for the embed that held it: renews it, writes no new lease */
+  private async resume(tx: Tx, open: LeaseRow): Promise<WorkSessionLeaseView> {
+    const now = this.now();
+    const expiresAt = new Date(now.getTime() + WORK_SESSION_TTL_MS);
+    await tx.agentWorkSessionLease.update({
+      where: { id: open.id },
+      data: { heartbeatAt: now, expiresAt },
+    });
+    return {
+      leaseId: open.id,
+      surface: 'embedded',
+      hostOrigin: open.host_origin,
+      acquiredAt: open.acquired_at.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      ttlSeconds: WORK_SESSION_TTL_MS / 1000,
+      heartbeatSeconds: WORK_SESSION_HEARTBEAT_MS / 1000,
+    };
   }
 
   private async open(

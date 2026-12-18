@@ -412,3 +412,35 @@ test('D-Phone disconnect releases an idle work session and preserves busy work',
   assert.equal(client.leaseId(), 'lease-new');
   client.stop();
 });
+
+test('#1340 C1: an embed that reloaded sends its remembered lease with acquire; other surfaces never do', async () => {
+  const bodies: unknown[] = [];
+  const api = createWorkSessionApi({
+    baseUrl: 'https://api.example',
+    accessToken: () => 'token',
+    hostOrigin: 'https://crm.example.test',
+    resumeLeaseId: () => 'lease-before-reload',
+    fetch: async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(
+        JSON.stringify({
+          leaseId: 'lease-before-reload',
+          surface: 'embedded',
+          acquiredAt: '2026-12-18T09:00:00.000Z',
+          expiresAt: '2026-12-18T09:01:00.000Z',
+        }),
+        { status: 201, headers: { 'content-type': 'application/json' } },
+      );
+    },
+  });
+  await api.acquire('embedded');
+  await api.acquire('workspace');
+  assert.deepEqual(bodies, [
+    {
+      surface: 'embedded',
+      hostOrigin: 'https://crm.example.test',
+      resumeLeaseId: 'lease-before-reload',
+    },
+    { surface: 'workspace' },
+  ]);
+});

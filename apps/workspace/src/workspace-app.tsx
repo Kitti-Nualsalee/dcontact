@@ -342,12 +342,13 @@ function AgentWorkspace({
   const embedded = variant === 'embedded';
   const extensionControl = !embedded && phoneControlMode === 'chrome-extension';
   // #1100 the D-Phone app holds the audio: the Workspace never registers SIP, like the control simulator
-  const deviceHubControl = !embedded && phoneControlMode === 'device-hub';
+  // #1340 C1: the dphone embed in a CRM uses the attached D-Phone the same way when the tenant has Device Hub on
+  const deviceHubControl = phoneControlMode === 'device-hub';
   // #1158 U3: the v3 shell's start page lists the Agent's D-Phone devices (owner decision 5, ADR-041)
   const shellV3 = useContext(WorkspaceShellSlot).v3;
   const gateDevicesMode = deviceHubControl && shellV3;
   const externalControl =
-    !embedded && (phoneControlMode === 'external-simulator' || deviceHubControl);
+    (!embedded && phoneControlMode === 'external-simulator') || deviceHubControl;
   const { t, i18n } = useTranslation('workspace');
   const { t: td } = useTranslation('dphone');
   const visitorName = useVisitorName();
@@ -1296,7 +1297,7 @@ function AgentWorkspace({
   // #1158 U3: the Agent's D-Phone devices for the start page; the attached device sets the readiness too
   const voiceDevices = useVoiceDevices(
     api?.voiceDevices,
-    gateDevicesMode && sessionReady,
+    (gateDevicesMode || (embedded && deviceHubControl)) && sessionReady,
     deviceRevision,
     heldLeaseId,
   );
@@ -4062,6 +4063,31 @@ function AgentWorkspace({
     ) : null;
 
   // E1.14: embedded dphone — the same components and call-work logic as Workspace but no shell/detached window
+  if (embedded && deviceHubControl) {
+    // #1340 C1: the audio lives on the attached D-Phone: no in-page phone, only the device, readiness and wrap-up
+    const noOnlineDevice =
+      ownsWork && !voiceDevices.loadFailed && !(deviceItems ?? []).some((item) => item.online);
+    return (
+      <div className="aw-root aw-embedded" data-phone-control="device-hub">
+        {statusStrip}
+        {noOnlineDevice && deviceItems !== undefined ? (
+          <p className="aw-warning" role="status" data-testid="embed-open-dphone">
+            {td('deviceHub.embedOpenApp')}
+          </p>
+        ) : null}
+        {externalPhonePanel}
+        {wrapupPanel}
+        {snapshotError ? (
+          <p className="aw-warning" role="status">
+            {t(snapshotError)}
+          </p>
+        ) : null}
+        {availability !== 'AVAILABLE' ? availabilityPanel : null}
+        {leasePanel}
+      </div>
+    );
+  }
+
   if (embedded) {
     return (
       <div className="aw-root aw-embedded">

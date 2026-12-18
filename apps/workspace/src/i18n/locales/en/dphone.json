@@ -197,6 +197,7 @@
     "revokeConfirm": "Revoke device",
     "cancel": "Cancel",
     "availabilityHint": "Select a ready D-Phone before opening for calls",
+    "embedOpenApp": "No D-Phone device is online. Open the D-Phone desktop app on this computer and sign in with this account; calls from this page use that app for audio.",
     "availabilityReadyHint": "Your D-Phone is ready. Open for calls to start taking work.",
     "mobile": {
       "open": "Use a phone for calls",

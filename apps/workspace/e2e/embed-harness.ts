@@ -87,6 +87,13 @@ const interaction = (state: 'ASSIGNED' | 'ACTIVE' | 'WRAPUP') => ({
   endedAt: state === 'WRAPUP' ? '2026-09-28T10:02:00.000Z' : null,
 });
 
+export interface HubDevice {
+  deviceId: string;
+  kind: 'desktop' | 'mobile' | 'chrome-extension' | 'simulator';
+  label: string;
+  online: boolean;
+}
+
 export async function setup(
   page: Page,
   options: {
@@ -96,6 +103,8 @@ export async function setup(
     /** another host page (e.g. the E1.15 reference host) — must contain the dphone iframe */
     hostHtml?: (origin: string) => string;
     path?: string;
+    /** #1340 C1: the tenant has Device Hub on — the embed uses the Agent's D-Phone devices below */
+    deviceHub?: { devices: HubDevice[]; attachedDeviceId?: string };
   } = {},
 ) {
   const origin = options.hostOrigin ?? HOST;
@@ -107,6 +116,10 @@ export async function setup(
     screenPops: [] as { headers: Record<string, string>; body: unknown }[],
     clickToCalls: [] as { headers: Record<string, string>; body: unknown }[],
     wrapups: 0,
+    hubDevices: (options.deviceHub?.devices ?? []) as HubDevice[],
+    attachedDeviceId: (options.deviceHub?.attachedDeviceId ?? null) as string | null,
+    hubCommands: [] as { headers: Record<string, string>; body: { action: string } }[],
+    hubAttaches: [] as { deviceId: string }[],
     state: 'ASSIGNED' as 'ASSIGNED' | 'ACTIVE' | 'WRAPUP' | 'NONE',
     authorization: new Set<string>(),
     sendWorkspaceEvent: undefined as ((event: unknown) => void) | undefined,
@@ -160,7 +173,9 @@ export async function setup(
       }
       if (request.method() === 'POST') {
         server.leaseBodies.push(request.postDataJSON());
-        server.lease = randomUUID();
+        // #1340 C1: the same embed after a reload gets its lease back (the real server checks user, surface and origin)
+        const resume = (request.postDataJSON() as { resumeLeaseId?: string }).resumeLeaseId;
+        server.lease = resume && resume === server.lease ? resume : randomUUID();
         return route.fulfill({
           status: 201,
           json: {
@@ -175,6 +190,38 @@ export async function setup(
         });
       }
       return route.fulfill({ status: 204 });
+    }
+    if (path.startsWith('/api/v1/workspace/agent/voice-devices')) {
+      if (!options.deviceHub) return route.fulfill({ status: 404, json: {} });
+      if (path.endsWith('/active')) {
+        const body = request.postDataJSON() as { deviceId?: string };
+        server.attachedDeviceId = request.method() === 'PUT' ? (body.deviceId ?? null) : null;
+        if (request.method() === 'PUT') server.hubAttaches.push({ deviceId: body.deviceId! });
+        return route.fulfill({ status: 204 });
+      }
+      if (path.endsWith('/commands')) {
+        const body = request.postDataJSON() as { commandId: string; action: string };
+        server.hubCommands.push({ headers, body });
+        if (body.action === 'accept') server.state = 'ACTIVE';
+        if (body.action === 'hangup') server.state = 'WRAPUP';
+        return route.fulfill({ json: { commandId: body.commandId, outcome: 'APPLIED' } });
+      }
+      return route.fulfill({
+        json: {
+          devices: server.hubDevices.map((device) => ({
+            ...device,
+            appVersion: '1.0.0',
+            status: device.online
+              ? { sip: 'REGISTERED', microphone: 'READY', call: 'IDLE', muted: false }
+              : null,
+            attached: device.deviceId === server.attachedDeviceId,
+            lastSeenAt: new Date().toISOString(),
+          })),
+          attachedDeviceId: server.attachedDeviceId,
+          leaseId: server.lease ?? null,
+          simulatorEnabled: false,
+        },
+      });
     }
     if (path === '/api/v1/workspace/agent/availability') {
       const accepted =
