@@ -412,3 +412,77 @@ test('D-Phone disconnect releases an idle work session and preserves busy work',
   assert.equal(client.leaseId(), 'lease-new');
   client.stop();
 });
+
+test('#1340 C1: an embed that reloaded sends its remembered lease with acquire; other surfaces never do', async () => {
+  const bodies: unknown[] = [];
+  const api = createWorkSessionApi({
+    baseUrl: 'https://api.example',
+    accessToken: () => 'token',
+    hostOrigin: 'https://crm.example.test',
+    resumeLeaseId: () => 'lease-before-reload',
+    fetch: async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(
+        JSON.stringify({
+          leaseId: 'lease-before-reload',
+          surface: 'embedded',
+          acquiredAt: '2026-12-18T09:00:00.000Z',
+          expiresAt: '2026-12-18T09:01:00.000Z',
+        }),
+        { status: 201, headers: { 'content-type': 'application/json' } },
+      );
+    },
+  });
+  await api.acquire('embedded');
+  await api.acquire('workspace');
+  assert.deepEqual(bodies, [
+    {
+      surface: 'embedded',
+      hostOrigin: 'https://crm.example.test',
+      resumeLeaseId: 'lease-before-reload',
+    },
+    { surface: 'workspace' },
+  ]);
+});
+
+test('#1340 C1: a reloaded embed whose own busy lease is the holder acquires again; any other holder stays standby', async () => {
+  const own = { ...holderA, leaseId: 'lease-before', surface: 'embedded' as const, busy: true };
+  for (const [holder, expected] of [
+    [own, ['status', 'acquire:embedded']],
+    [{ ...own, leaseId: 'lease-other' }, ['status']],
+    [{ ...own, surface: 'workspace' as const }, ['status']],
+  ] as const) {
+    const clock = fakeClock();
+    const api = fakeApi(clock);
+    api.status = { holder };
+    api.impl.resumableLeaseId = () => 'lease-before';
+    const client = new WorkSessionClient({
+      surface: 'embedded',
+      api: api.impl,
+      now: clock.now,
+      timers: clock.timers,
+    });
+    await client.start({ autoAcquire: true });
+    assert.deepEqual(api.calls, expected);
+  }
+});
+
+test('#1340 C1: a tab that becomes the leader later also takes back its own lease', async () => {
+  const clock = fakeClock();
+  const api = fakeApi(clock);
+  api.status = {
+    holder: { ...holderA, leaseId: 'lease-before', surface: 'embedded', busy: false },
+  };
+  api.impl.resumableLeaseId = () => 'lease-before';
+  const client = new WorkSessionClient({
+    surface: 'embedded',
+    api: api.impl,
+    now: clock.now,
+    timers: clock.timers,
+  });
+  await client.start({ autoAcquire: false });
+  assert.deepEqual(api.calls, ['status']);
+  client.setAutoAcquire(true);
+  await Promise.resolve();
+  assert.deepEqual(api.calls, ['status', 'acquire:embedded']);
+});

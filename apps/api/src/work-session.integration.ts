@@ -534,3 +534,55 @@ test('E1.11: embedded needs an origin in the allowlist — not in it = 403 EMBED
   });
   assert.deepEqual([denied.status, denied.body.code], [403, 'EMBED_ORIGIN_NOT_ALLOWED']);
 });
+
+test('#1340 C1: a reloaded embed gets its own lease back on a call; other places and other origins do not', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const body = { surface: 'embedded', hostOrigin: 'https://crm.example.test' };
+  const first = await f.call('POST', PATH, token, body);
+  assert.equal(first.status, 201, JSON.stringify(first.body));
+  await f.interaction('ACTIVE');
+
+  // without the lease id the reloaded page is a stranger while the call lives
+  const stranger = await f.call('POST', PATH, token, body);
+  assert.deepEqual([stranger.status, stranger.body.code], [409, 'WORK_SESSION_HELD']);
+  // a lease id that is not the open one, or a bad one, never resumes
+  const wrong = await f.call('POST', PATH, token, { ...body, resumeLeaseId: randomUUID() });
+  assert.deepEqual([wrong.status, wrong.body.code], [409, 'WORK_SESSION_HELD']);
+  const malformed = await f.call('POST', PATH, token, { ...body, resumeLeaseId: 'x' });
+  assert.deepEqual([malformed.status, malformed.body.code], [400, 'VALIDATION_FAILED']);
+  // the same lease id from another surface does not resume either
+  const workspace = await f.call('POST', PATH, token, {
+    surface: 'workspace',
+    resumeLeaseId: first.body.leaseId,
+  });
+  assert.deepEqual([workspace.status, workspace.body.code], [409, 'WORK_SESSION_HELD']);
+  // what a reloaded page really sees first: the status names its own busy lease as the holder
+  const status = await f.call('GET', PATH, token);
+  assert.deepEqual(
+    [status.body.holder.leaseId, status.body.holder.surface, status.body.holder.busy],
+    [first.body.leaseId, 'embedded', true],
+  );
+
+  f.advance(30_000);
+  const resumed = await f.call('POST', PATH, token, { ...body, resumeLeaseId: first.body.leaseId });
+  assert.equal(resumed.status, 201, JSON.stringify(resumed.body));
+  assert.equal(resumed.body.leaseId, first.body.leaseId);
+  assert.equal(resumed.body.acquiredAt, first.body.acquiredAt);
+  assert.ok(Date.parse(resumed.body.expiresAt) > Date.parse(first.body.expiresAt));
+  const open = await owner.agentWorkSessionLease.count({
+    where: { tenantId: f.tenantA, userId: f.agentA, releasedAt: null },
+  });
+  assert.equal(open, 1);
+});
+
+test('#1340 C1: an idle embed lease that ran out is not revived by resume', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const body = { surface: 'embedded', hostOrigin: 'https://crm.example.test' };
+  const first = await f.call('POST', PATH, token, body);
+  f.advance(61_000);
+  const again = await f.call('POST', PATH, token, { ...body, resumeLeaseId: first.body.leaseId });
+  assert.equal(again.status, 201);
+  assert.notEqual(again.body.leaseId, first.body.leaseId);
+});

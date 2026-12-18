@@ -63,6 +63,8 @@ export interface DeviceHubPanelProps {
   explainSwitch?: boolean;
   /** #1158 U3: inside the softphone dialog — no card frame or heading of its own */
   bare?: boolean;
+  /** #1340 C1 (embed): while work is in hand the device list folds to the device in use, so the call buttons stay in view */
+  compact?: boolean;
 }
 
 /**
@@ -79,6 +81,7 @@ export function DeviceHubPanel({
   mobileSetup,
   explainSwitch = false,
   bare = false,
+  compact = false,
 }: DeviceHubPanelProps) {
   const { t } = useTranslation('dphone');
   const format = useFormatters();
@@ -89,6 +92,9 @@ export function DeviceHubPanel({
   const [revoking, setRevoking] = useState<VoiceDevice>();
   const [showMobile, setShowMobile] = useState(false);
   const generation = useRef(0);
+  const [showAll, setShowAll] = useState(false);
+  const controls = useRef<HTMLDivElement>(null);
+  const focusAfterAccept = useRef(false);
 
   const refresh = useCallback(async () => {
     if (!api) return;
@@ -123,6 +129,14 @@ export function DeviceHubPanel({
   const actions = deviceCallActions(interaction, attached);
   const canChange = Boolean(enabled && leaseId && !interaction && !pending);
   const muted = Boolean(attached?.status?.muted);
+  const foldList = compact && Boolean(interaction);
+
+  // after answering, the answer button turns off: keep the keyboard on the call, at hang up
+  useEffect(() => {
+    if (!focusAfterAccept.current || !actions.hangup) return;
+    focusAfterAccept.current = false;
+    controls.current?.querySelectorAll('button')[2]?.focus();
+  }, [actions.hangup]);
 
   const run = async (work: () => Promise<Problem | undefined>) => {
     setPending(true);
@@ -139,6 +153,9 @@ export function DeviceHubPanel({
   const done = (
     kind: 'attached' | 'released' | 'revoked' | 'endedByServer' | VoiceDeviceAction,
   ) => {
+    // in the embed the call status card already shows what the device did
+    const callAction = ['accept', 'reject', 'hangup', 'mute', 'unmute'].includes(kind);
+    if (compact && callAction) return undefined;
     toastQueue.add({ title: t(`deviceHub.toast.${kind}`), tone: 'success' }, { timeout: 4000 });
     return undefined;
   };
@@ -165,7 +182,10 @@ export function DeviceHubPanel({
         action,
         interactionId: interaction!.id,
       });
-      if (result.outcome === 'APPLIED') return done(action);
+      if (result.outcome === 'APPLIED') {
+        if (action === 'accept') focusAfterAccept.current = true;
+        return done(action);
+      }
       if (result.outcome === 'ENDED_BY_SERVER') return done('endedByServer');
       if (result.outcome === 'NO_ACK') return { kind: 'noAck' };
       return {
@@ -208,7 +228,7 @@ export function DeviceHubPanel({
         <>
           <p className="aw-copy">{t('deviceHub.description')}</p>
           {!enabled ? <p className="aw-note">{t('deviceHub.paused')}</p> : null}
-          {explainSwitch && enabled && interaction ? (
+          {explainSwitch && enabled && interaction && attached ? (
             <p className="aw-note">{t('deviceHub.switchAfterWork')}</p>
           ) : null}
           {attached && readiness.reason ? (
@@ -221,9 +241,29 @@ export function DeviceHubPanel({
               {t('deviceHub.full', { limit: list.deviceLimit })}
             </p>
           ) : null}
+          {interaction && !attached && interaction.state === 'ASSIGNED' ? (
+            <p className="aw-note" role="status">
+              {t('deviceHub.noDeviceForCall')}
+            </p>
+          ) : null}
+          {foldList && attached ? (
+            <div className="aw-hub-device-fold">
+              <p className="aw-hub-device-name">
+                {t('deviceHub.foldedDevice', { label: attached.label })}
+              </p>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-expanded={showAll}
+                onPress={() => setShowAll((value) => !value)}
+              >
+                {t(showAll ? 'deviceHub.embedHideDevices' : 'deviceHub.embedShowDevices')}
+              </Button>
+            </div>
+          ) : null}
           {list.devices.length === 0 ? (
             <p className="aw-note">{t('deviceHub.empty')}</p>
-          ) : (
+          ) : foldList && attached && !showAll ? null : (
             <ul className="aw-hub-device-list" aria-label={t('deviceHub.listLabel')}>
               {list.devices.map((device) => (
                 <li
@@ -286,8 +326,13 @@ export function DeviceHubPanel({
               ))}
             </ul>
           )}
-          {interaction ? (
-            <div className="aw-actions" role="group" aria-label={t('deviceHub.callControls')}>
+          {interaction && interaction.state !== 'WRAPUP' ? (
+            <div
+              ref={controls}
+              className="aw-actions"
+              role="group"
+              aria-label={t('deviceHub.callControls')}
+            >
               <Button
                 variant="primary"
                 isDisabled={!enabled || pending || !actions.accept}
