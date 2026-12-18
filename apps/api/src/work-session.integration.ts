@@ -737,3 +737,24 @@ test('#1340 a holder that is idle and fresh still moves after confirming (no wra
     0,
   );
 });
+
+test('#1340 taking over a lapsed lease also returns a pending offer to the queue and keeps the wrap-ups', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const first = await f.call('POST', PATH, token, { surface: 'workspace' });
+  const chat = await f.interaction('WRAPUP', 'WEBCHAT');
+  const offer = await f.interaction('ASSIGNED');
+  f.advance(60 * 60_000);
+  const moved = await f.call('POST', `${PATH}/takeover`, token, {
+    surface: 'dphone',
+    expectedLeaseId: first.body.leaseId,
+  });
+  assert.equal(moved.status, 201, JSON.stringify(moved.body));
+  const rows = await owner.interaction.findMany({
+    where: { id: { in: [chat, offer] } },
+    select: { id: true, state: true, agentId: true },
+  });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  assert.deepEqual([byId.get(chat)!.state, byId.get(chat)!.agentId], ['WRAPUP', f.agentA]);
+  assert.deepEqual([byId.get(offer)!.state, byId.get(offer)!.agentId], ['QUEUED', null]);
+});

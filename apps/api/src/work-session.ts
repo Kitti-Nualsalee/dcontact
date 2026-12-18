@@ -303,6 +303,12 @@ export class WorkSessionLeases {
       const open = await this.lockOpen(tx, actor);
       if (!open || open.id !== request.expectedLeaseId)
         throw new WorkSessionError('WORK_SESSION_CHANGED');
+      // hold the agent's open work still: accepting an offer waits for this transaction instead of landing on this lease
+      await tx.$queryRaw(Prisma.sql`
+        SELECT id FROM interactions
+        WHERE tenant_id = ${actor.tenantId}::uuid AND agent_id = ${actor.userId}::uuid
+          AND state IN ('ASSIGNED', 'ACTIVE', 'WRAPUP')
+        FOR UPDATE`);
       const work = await this.workOf(tx, actor);
       // #1340 a lease that lapsed with nothing but wrap-ups left can be moved: its place is gone and cannot finish them
       const lapsedWrapups = busyOf(work) && !work.active && this.expired(open);

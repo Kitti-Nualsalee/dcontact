@@ -26,6 +26,7 @@ import { useCrmPop } from './use-crm-pop';
 import { WorkTab } from './work-tab';
 import { WrapupScreen } from './wrapup-screen';
 import { useFlowData } from './use-flow-data';
+import { showCallScreen, wrapupNeedsHangup, type ScreenInput } from './screen-choice';
 
 const bridge = window.dphone;
 
@@ -389,7 +390,12 @@ function Phone(props: {
   });
   const { snapshot, peer } = device;
   // #1340: this app takes work itself (lease surface `dphone`); a Phone-line-only user has no customer work
-  const work = useWork({ enabled: user.agent, apiUrl: props.apiUrl, device: snapshot });
+  const work = useWork({
+    enabled: user.agent,
+    apiUrl: props.apiUrl,
+    device: snapshot,
+    phoneCall: device.phoneCall,
+  });
   closeWork.current = work.close;
   const [view, setView] = useState<View>('phone');
   const tabs = user.agent && !work.noAgent ? VIEWS : VIEWS.filter(([name]) => name !== 'work');
@@ -428,11 +434,14 @@ function Phone(props: {
         : `${t(`call.${call}`)} ${peer?.name || peer?.number || t('call.unknown')}`}
     </p>
   );
-  // the server moved the customer's call to wrap-up (the customer hung up) while this device has not yet been told
-  // by SIP that the call is over: the Agent has nothing left to do in the call, so the wrap-up comes at once
-  const customerLeft =
-    wrapupItem?.kind === 'voice' && wrapupItem.id === interaction?.id && !device.phoneCall;
-  if (snapshot && snapshot.call !== 'IDLE' && !customerLeft)
+  // the customer hung up and the server moved the call to wrap-up before SIP said so: the wrap-up comes at once
+  const screen: ScreenInput = {
+    callLive: !!snapshot && snapshot.call !== 'IDLE',
+    phoneCall: device.phoneCall,
+    wrapup: wrapupItem,
+    interactionId: interaction?.id,
+  };
+  if (snapshot && snapshot.call !== 'IDLE' && showCallScreen(screen))
     return (
       <>
         {announcement}
@@ -462,6 +471,7 @@ function Phone(props: {
           onSave={(outcome, note, timedOut) => work.wrapup(outcome, note, timedOut)}
           loadChoices={loadChoices}
           error={work.error}
+          onHangup={wrapupNeedsHangup(screen) ? () => void device.run('hangup') : undefined}
         />
       </>
     );

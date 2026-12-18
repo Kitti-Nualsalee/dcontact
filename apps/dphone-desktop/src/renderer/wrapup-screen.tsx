@@ -44,6 +44,8 @@ export function WrapupScreen(props: {
   loadChoices(): Promise<DispositionChoices | null>;
   /** the server code of the last failure */
   error?: string;
+  /** #1340 the line is still up (e.g. a consult leg): the Agent can end it from here */
+  onHangup?(): void;
 }) {
   const { t, i18n } = useTranslation();
   const [disposition, setDisposition] = useState<Disposition>();
@@ -293,6 +295,11 @@ export function WrapupScreen(props: {
         {props.pending ? t('wrapup.saving') : t('wrapup.save')}
       </Button>
       <p className="dpd-small">{t('wrapup.notice')}</p>
+      {props.onHangup ? (
+        <Button className="dpd-wide" onPress={props.onHangup}>
+          {t('wrapup.hangupOpen')}
+        </Button>
+      ) : null}
     </main>
   );
 }

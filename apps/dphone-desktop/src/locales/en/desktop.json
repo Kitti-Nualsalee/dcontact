@@ -264,6 +264,7 @@
   "wrapup": {
     "title": "Wrap-up",
     "ended": "Call ended",
+    "hangupOpen": "End the call that is still open",
     "endedChat": "Chat ended",
     "more": "Waiting after this one: {{count}}",
     "outcome": "Outcome",

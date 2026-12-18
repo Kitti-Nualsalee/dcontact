@@ -23,6 +23,7 @@ import {
   type WorkSessionState,
 } from '../../../../packages/agent-work/src/lease-link';
 import { bridgeFetch } from './api-fetch';
+import { WorkReader } from './work-reader';
 
 const POLL_MS = 5_000;
 /** a call is in hand: its end (and the wrap-up that follows) shows within about a second of the server knowing it */
@@ -90,8 +91,10 @@ export function useWork(props: {
   enabled: boolean;
   apiUrl: string;
   device: DeviceSnapshot | undefined;
+  /** the call in hand is one of the user's own Phone number: not customer work */
+  phoneCall?: boolean;
 }): Work {
-  const { enabled, apiUrl, device } = props;
+  const { enabled, apiUrl, device, phoneCall = false } = props;
   const bridge = window.dphone;
   const [ownLeaseId, setOwnLeaseId] = useState<string | null>(null);
   const [lease, setLease] = useState<WorkSessionState>({ phase: 'idle' });
@@ -109,8 +112,6 @@ export function useWork(props: {
   const busy = useRef(false);
   const attachedFor = useRef<string | undefined>(undefined);
   const [attachTry, setAttachTry] = useState(0);
-  /** answers to older reads are dropped, so a slow read cannot bring back a state that has moved on */
-  const readSeq = useRef(0);
   const wrapupCommand = useRef<{ interactionId: string; commandId: string } | undefined>(undefined);
 
   busy.current =
@@ -118,22 +119,13 @@ export function useWork(props: {
     (snapshot?.interaction !== null && snapshot?.interaction !== undefined) ||
     chatWrapups.length > 0;
 
-  const read = useCallback(async () => {
-    const current = api.current;
-    if (!current) return;
-    const seq = ++readSeq.current;
-    try {
-      const next = await current.snapshot();
-      // #1340 chats wait for their result without being the call in hand: read them where the deployment has chat
-      const chats = next.features.webchat ? await current.chatWrapups().catch(() => undefined) : [];
-      if (seq === readSeq.current) {
-        setSnapshot(next);
-        if (chats) setChatWrapups(chats);
-      }
-    } catch {
-      // the next round tries again; the screen keeps the last known state
-    }
-  }, []);
+  // one read at a time; answers of reads started before the watched work changed are dropped
+  const reader = useRef<WorkReader | undefined>(undefined);
+  reader.current ??= new WorkReader(() => api.current, {
+    snapshot: setSnapshot,
+    chats: setChatWrapups,
+  });
+  const read = useCallback((fast = false) => reader.current!.read(fast), []);
 
   useEffect(() => {
     if (!enabled) return;
@@ -173,7 +165,10 @@ export function useWork(props: {
     const offToken = bridge.onAccessToken((token) => created.tokenRefreshed(token));
     // coming back to the window: read who holds the work now, not at the next round
     const recheck = () => {
-      if (document.visibilityState !== 'hidden') void created.refresh();
+      // only while another place holds the work: a read during a takeover could undo the lease just won
+      const { phase } = created.client.current();
+      if (document.visibilityState !== 'hidden' && (phase === 'standby' || phase === 'error'))
+        void created.refresh();
     };
     window.addEventListener('focus', recheck);
     document.addEventListener('visibilitychange', recheck);
@@ -225,21 +220,21 @@ export function useWork(props: {
   // a call is in hand (or about to be): its end must show quickly, so the state is read more often then
   const inHand =
     snapshot?.interaction?.state === 'ASSIGNED' || snapshot?.interaction?.state === 'ACTIVE';
-  const fast = (device !== undefined && device.call !== 'IDLE') || inHand;
+  const fast = (device !== undefined && device.call !== 'IDLE' && !phoneCall) || inHand;
 
   // while working here (or finishing what was left): the state is read regularly
   useEffect(() => {
     if (!held) attachedFor.current = undefined;
     if (!watch) {
-      readSeq.current += 1;
+      reader.current?.reset();
       setSnapshot(undefined);
       setChatWrapups([]);
       return;
     }
-    readSeq.current += 1;
+    reader.current?.reset();
     void read();
     if (held) loadPolicy();
-    const timer = setInterval(() => void read(), fast ? CALL_POLL_MS : POLL_MS);
+    const timer = setInterval(() => void read(fast), fast ? CALL_POLL_MS : POLL_MS);
     return () => clearInterval(timer);
   }, [held, watch, fast, read, loadPolicy]);
 

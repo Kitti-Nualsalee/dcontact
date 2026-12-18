@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json --noEmit && node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test src/main/agent.test.ts src/main/crm-pop.test.ts src/main/oidc.test.ts src/renderer/use-crm-pop.test.ts src/main/storage.test.ts src/renderer/api-fetch.test.ts",
+    "test": "tsx --test src/main/agent.test.ts src/main/crm-pop.test.ts src/main/oidc.test.ts src/renderer/use-crm-pop.test.ts src/main/storage.test.ts src/renderer/api-fetch.test.ts src/renderer/work-reader.test.ts src/renderer/screen-choice.test.ts",
     "i18n:check": "dc-i18n-check src/locales",
     "i18n:literals": "dc-i18n-literals src/renderer",
     "lint:css": "stylelint --config ../../packages/ui-react/.stylelintrc.json \"src/renderer/*.css\"",
