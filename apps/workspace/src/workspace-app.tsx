@@ -145,6 +145,7 @@ import {
   type WorkSessionState,
   type WorkSessionSurface,
 } from './work-session.js';
+import { workerTimers } from './background-timers/worker-timers.js';
 import { WorkSessionPanel } from './work-session-panel.js';
 import { PaneIcon, PaneSplitter, usePaneWidth, type PaneIconName } from './workspace-pane.js';
 import { UtilityToolbar } from './utility-toolbar.js';
@@ -1252,6 +1253,8 @@ function AgentWorkspace({
       surface: workSessionSurface,
       api: workSession,
       busy: () => workInHandRef.current,
+      // #1333 a tab behind another window must still renew its lease every 20 seconds
+      timers: workerTimers(),
     });
     leaseClient.current = client;
     const unsubscribe = client.subscribe(setLease);
