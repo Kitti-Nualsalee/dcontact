@@ -92,7 +92,8 @@ Admin ตั้ง URL template ต่อ tenant ใน Console **การฝ�
 - template เป็น `https` เท่านั้น ตัวแปรที่รองรับ `{phone}` `{interactionId}` `{queue}` `{contactId}` ใส่ได้เฉพาะหลัง host ทุกค่าถูก encode ไม่มี user/password ยาวไม่เกิน 1024 ตัวอักษร ว่าง = ปิด ตรวจที่ `packages/shared/src/crm-url.ts` (ใช้ร่วมกันทั้ง API และ Console)
 - เวลาเปิด: เมื่อ Agent รับสาย (ค่าเริ่มต้น) หรือเมื่อสายดัง (ถ้าตั้งเมื่อสายดัง การรับสายก็เปิดให้ถ้ายังไม่เคยเปิด)
 - server เป็นผู้ประกอบ URL ของสายหนึ่งสาย `POST /api/v1/workspace/agent/crm-screen-pop` `{ interactionId, moment }` ตอบเฉพาะสายของ Agent เองใน tenant เดียวกัน ค่าที่ใส่ผ่านกฎเดียวกับ screen-pop ที่ฝัง: ทีมไม่มีสิทธิ์ `VIEW` ได้แค่ `{interactionId}` ลูกค้าที่คัดค้านหรือมีข้อจำกัดไม่ได้เบอร์ เบอร์ที่ผู้โทรซ่อนเป็นค่าว่าง ถ้า template ใช้เฉพาะ `{phone}`/`{contactId}` เป็นตัวระบุลูกค้าและทุกตัวว่าง จะไม่เปิดและแอปบอก Agent บนหน้าสาย
-- ไม่เปิดเมื่อ lease ของ Agent เป็น `embedded` (CRM เด้งเองแล้ว)
+- ใช้ได้ทั้งเมื่อแอปถือ lease เอง (รู้สายจาก snapshot) และเมื่อ Workspace ถือ lease แล้วแอปเป็นแค่เครื่องเสียง (รู้สายจาก work ของสายที่ดังบนเครื่อง `callWork`) ถ้าเปิด Workspace ด้วยก็เปิด CRM ได้ เพราะ Workspace ไม่มี CRM pop
+- ไม่เปิดเมื่อ lease ของ Agent เป็น `embedded` (CRM เด้งเองแล้ว server ตอบ `embedded`)
 - main process เรียก route นี้ผ่าน IPC `api` (อยู่ใน allowlist เฉพาะ POST) แล้วเปิดด้วย `shell.openExternal` เฉพาะ URL `https` ที่ origin ตรงกับที่ server บอก (`crm-pop.ts`) และเปิดสายละครั้ง (จำ id ไว้ในหน่วยความจำของแอป รอดการต่อ socket ใหม่ แต่ไม่รอดการปิดแอป)
 - ค่าลูกค้าอยู่ใน URL จึงไปถึงเบราว์เซอร์และประวัติของเครื่อง Agent ระบบไม่บันทึก URL ที่ประกอบแล้ว การแก้ template บันทึก audit และอยู่ในประวัติการตั้งค่า (AM6)
 

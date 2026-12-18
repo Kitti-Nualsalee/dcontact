@@ -388,7 +388,7 @@ service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` �
 
 ## หน้า CRM ของสาย (#1340 B1)
 
-migration `20270106090000_tenant_crm_url_settings` (ตารางตั้งค่าและ audit) หน้าเปิดด้วย `CRM_URL=on` ใน `solo.env` (มีเพียง API ที่อ่านค่านี้) อยู่ที่ Console **Integrations → หน้า CRM ของสาย** เฉพาะ Admin
+migration `20270107090000_tenant_crm_url_settings` (ตารางตั้งค่าและ audit) หน้าเปิดด้วย `CRM_URL=on` ใน `solo.env` (มีเพียง API ที่อ่านค่านี้) อยู่ที่ Console **Integrations → หน้า CRM ของสาย** เฉพาะ Admin
 ทดลอง: ตั้ง template `https://crm.example.com/c?p={phone}` เปิดแอป D-Phone บนคอมแล้วรับสายเข้า เบราว์เซอร์ต้องเปิดหน้านั้นสายละครั้ง สายที่ผู้โทรซ่อนเบอร์ต้องไม่เปิดและแอปบอก Agent
 
 ## WFM (#1073, #1202, #1222)

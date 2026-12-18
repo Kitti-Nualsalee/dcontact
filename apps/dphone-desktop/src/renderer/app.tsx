@@ -396,7 +396,6 @@ function Phone(props: {
   const interaction = work.snapshot?.interaction;
   const interactionId = interaction?.id;
   // #1340 (B1): the CRM page of the call, when the tenant set one
-  const crmPop = useCrmPop(interaction, user.agent);
   const loadChoices = useCallback(
     () => (interactionId ? work.dispositionChoices(interactionId) : Promise.resolve(null)),
     // `dispositionChoices` only reads the API ref
@@ -404,10 +403,15 @@ function Phone(props: {
     [interactionId],
   );
   const call = snapshot?.call ?? 'IDLE';
-  const flowData = useFlowData(
+  const customerCall = user.agent && snapshot?.attached === true && !device.phoneCall;
+  const flowData = useFlowData(call, customerCall);
+  // #1340 (B1): the CRM page of the call, when the tenant set one (also when Workspace holds the work session)
+  const crmNotice = useCrmPop({
+    interaction,
     call,
-    user.agent && snapshot?.attached === true && !device.phoneCall,
-  );
+    deviceEnabled: customerCall,
+    enabled: user.agent,
+  });
   const currentTab = useRef<HTMLButtonElement>(null);
   const previousCall = useRef(call);
   useEffect(() => {
@@ -434,7 +438,7 @@ function Phone(props: {
           peer={device.peer}
           signInEnded={user.signInEnded === true}
           flowData={flowData}
-          crmNotice={crmPop && crmPop.interactionId === interactionId ? crmPop.notice : undefined}
+          crmNotice={crmNotice}
           settings={settings}
         />
       </>
