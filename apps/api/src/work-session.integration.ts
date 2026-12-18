@@ -68,7 +68,10 @@ interface Fixture {
     body?: unknown,
     headers?: Record<string, string>,
   ): Promise<{ status: number; body: any }>;
-  interaction(state: 'ASSIGNED' | 'ACTIVE' | 'WRAPUP'): Promise<string>;
+  interaction(
+    state: 'ASSIGNED' | 'ACTIVE' | 'WRAPUP',
+    channel?: 'VOICE' | 'WEBCHAT',
+  ): Promise<string>;
 }
 
 async function setup(t: TestContext): Promise<Fixture> {
@@ -169,11 +172,11 @@ async function setup(t: TestContext): Promise<Fixture> {
       const text = await response.text();
       return { status: response.status, body: text ? JSON.parse(text) : undefined };
     },
-    interaction: async (state) => {
+    interaction: async (state, channel = 'VOICE') => {
       const id = randomUUID();
       await owner.$executeRaw(Prisma.sql`INSERT INTO interactions
         (id, tenant_id, channel, direction, state, queue_id, agent_id, external_id, offer_expires_at)
-        VALUES (${id}::uuid, ${tenantA}::uuid, 'VOICE', 'INBOUND', ${state}::"InteractionStateType",
+        VALUES (${id}::uuid, ${tenantA}::uuid, ${channel}::"ChannelType", 'INBOUND', ${state}::"InteractionStateType",
           ${queueA}::uuid, ${agentA}::uuid, ${`lease-${id}`},
           ${state === 'ASSIGNED' ? new Date(clock + 20_000) : null})`);
       return id;
@@ -585,4 +588,173 @@ test('#1340 C1: an idle embed lease that ran out is not revived by resume', asyn
   const again = await f.call('POST', PATH, token, { ...body, resumeLeaseId: first.body.leaseId });
   assert.equal(again.status, 201);
   assert.notEqual(again.body.leaseId, first.body.leaseId);
+});
+
+test('#1340 a lapsed lease with only wrap-ups left (chats) can be taken over by the same user; the wrap-ups stay with the agent', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const first = await f.call('POST', PATH, token, { surface: 'workspace' });
+  const chatA = await f.interaction('WRAPUP', 'WEBCHAT');
+  const chatB = await f.interaction('WRAPUP', 'WEBCHAT');
+
+  // heartbeat still fresh: work blocks the move as before
+  const fresh = await f.call('GET', PATH, token);
+  assert.deepEqual(fresh.body.holder, {
+    leaseId: first.body.leaseId,
+    surface: 'workspace',
+    hostOrigin: null,
+    acquiredAt: first.body.acquiredAt,
+    busy: true,
+    wrapupCount: 2,
+  });
+  const blocked = await f.call('POST', `${PATH}/takeover`, token, {
+    surface: 'dphone',
+    expectedLeaseId: first.body.leaseId,
+  });
+  assert.deepEqual([blocked.status, blocked.body.code], [409, 'WORK_SESSION_BUSY']);
+
+  // the heartbeat ran out hours ago: the holder is shown as lapsed and movable, and the sweeper leaves the lease alone
+  f.advance(3 * 60 * 60_000);
+  await f.leases.sweep();
+  const lapsed = await f.call('GET', PATH, token);
+  assert.deepEqual(
+    [
+      lapsed.body.holder.busy,
+      lapsed.body.holder.lapsed,
+      lapsed.body.holder.takeoverable,
+      lapsed.body.holder.wrapupCount,
+    ],
+    [true, true, true, 2],
+  );
+  const acquire = await f.call('POST', PATH, token, { surface: 'dphone' });
+  assert.deepEqual([acquire.status, acquire.body.code], [409, 'WORK_SESSION_HELD']);
+  assert.equal(acquire.body.holder.takeoverable, true);
+
+  const moved = await f.call('POST', `${PATH}/takeover`, token, {
+    surface: 'dphone',
+    expectedLeaseId: first.body.leaseId,
+  });
+  assert.equal(moved.status, 201, JSON.stringify(moved.body));
+  assert.equal(moved.body.surface, 'dphone');
+  assert.deepEqual(
+    f.signals.map((entry) => entry.signal),
+    [{ type: 'lease.revoked', leaseId: first.body.leaseId, reason: 'takeover' }],
+  );
+
+  // the wrap-ups are untouched and now belong to the new place (the new holder reports them)
+  const rows = await owner.interaction.findMany({
+    where: { id: { in: [chatA, chatB] } },
+    select: { state: true, agentId: true },
+  });
+  assert.deepEqual(
+    rows.map((row) => [row.state, row.agentId]),
+    [
+      ['WRAPUP', f.agentA],
+      ['WRAPUP', f.agentA],
+    ],
+  );
+  const now = await f.call('GET', PATH, token);
+  assert.deepEqual(
+    [now.body.holder.leaseId, now.body.holder.surface, now.body.holder.wrapupCount],
+    [moved.body.leaseId, 'dphone', 2],
+  );
+  assert.equal(now.body.holder.lapsed, undefined);
+
+  // audit: the takeover row and a trace on each wrap-up, without personal data
+  const audit = await owner.agentWorkSessionEvent.findMany({
+    where: { tenantId: f.tenantA, action: 'TAKEOVER' },
+    select: { surface: true, previousSurface: true, previousLeaseId: true },
+  });
+  assert.deepEqual(audit, [
+    { surface: 'dphone', previousSurface: 'workspace', previousLeaseId: first.body.leaseId },
+  ]);
+  const traces = await owner.interactionEvent.findMany({
+    where: { tenantId: f.tenantA, type: 'interaction.wrapup_moved' },
+    select: { interactionId: true, payload: true },
+  });
+  assert.deepEqual(traces.map((row) => row.interactionId).sort(), [chatA, chatB].sort());
+  assert.deepEqual(traces[0]!.payload, {
+    reason: 'lapsed_lease_takeover',
+    previousLeaseId: first.body.leaseId,
+    previousSurface: 'workspace',
+    surface: 'dphone',
+  });
+  // the old place's heartbeat late is told it was moved
+  assert.deepEqual(
+    await f.leases.heartbeat({ tenantId: f.tenantA, userId: f.agentA }, first.body.leaseId),
+    {
+      status: 'REVOKED',
+      reason: 'takeover',
+    },
+  );
+});
+
+test('#1340 a lapsed lease with a call or chat still active is not taken over, wrap-ups or not', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const first = await f.call('POST', PATH, token, { surface: 'workspace' });
+  await f.interaction('WRAPUP', 'WEBCHAT');
+  await f.interaction('ACTIVE');
+  f.advance(3 * 60 * 60_000);
+  const status = await f.call('GET', PATH, token);
+  assert.deepEqual(
+    [status.body.holder.busy, status.body.holder.lapsed, status.body.holder.takeoverable],
+    [true, true, undefined],
+  );
+  const refused = await f.call('POST', `${PATH}/takeover`, token, {
+    surface: 'dphone',
+    expectedLeaseId: first.body.leaseId,
+  });
+  assert.deepEqual([refused.status, refused.body.code], [409, 'WORK_SESSION_BUSY']);
+  assert.equal(
+    (await owner.agentWorkSessionLease.findUniqueOrThrow({ where: { id: first.body.leaseId } }))
+      .releasedAt,
+    null,
+  );
+  assert.deepEqual(
+    await owner.interactionEvent.count({
+      where: { tenantId: f.tenantA, type: 'interaction.wrapup_moved' },
+    }),
+    0,
+  );
+});
+
+test('#1340 a holder that is idle and fresh still moves after confirming (no wrap-up trace)', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const first = await f.call('POST', PATH, token, { surface: 'workspace' });
+  const status = await f.call('GET', PATH, token);
+  assert.equal(status.body.holder.takeoverable, undefined);
+  const moved = await f.call('POST', `${PATH}/takeover`, token, {
+    surface: 'dphone',
+    expectedLeaseId: first.body.leaseId,
+  });
+  assert.equal(moved.status, 201);
+  assert.equal(
+    await owner.interactionEvent.count({
+      where: { tenantId: f.tenantA, type: 'interaction.wrapup_moved' },
+    }),
+    0,
+  );
+});
+
+test('#1340 taking over a lapsed lease also returns a pending offer to the queue and keeps the wrap-ups', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const first = await f.call('POST', PATH, token, { surface: 'workspace' });
+  const chat = await f.interaction('WRAPUP', 'WEBCHAT');
+  const offer = await f.interaction('ASSIGNED');
+  f.advance(60 * 60_000);
+  const moved = await f.call('POST', `${PATH}/takeover`, token, {
+    surface: 'dphone',
+    expectedLeaseId: first.body.leaseId,
+  });
+  assert.equal(moved.status, 201, JSON.stringify(moved.body));
+  const rows = await owner.interaction.findMany({
+    where: { id: { in: [chat, offer] } },
+    select: { id: true, state: true, agentId: true },
+  });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  assert.deepEqual([byId.get(chat)!.state, byId.get(chat)!.agentId], ['WRAPUP', f.agentA]);
+  assert.deepEqual([byId.get(offer)!.state, byId.get(offer)!.agentId], ['QUEUED', null]);
 });

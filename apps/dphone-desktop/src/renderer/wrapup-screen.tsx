@@ -28,6 +28,10 @@ const clock = (left: number) => `${Math.floor(left / 60)}:${String(left % 60).pa
 
 export function WrapupScreen(props: {
   caller: string | null;
+  /** #1340 the work is a chat, not a call */
+  chat?: boolean;
+  /** #1340 how many other wrap-ups wait behind this one */
+  more?: number;
   policy: WrapupPolicy;
   pending: boolean;
   onSave(
@@ -40,6 +44,8 @@ export function WrapupScreen(props: {
   loadChoices(): Promise<DispositionChoices | null>;
   /** the server code of the last failure */
   error?: string;
+  /** #1340 the line is still up (e.g. a consult leg): the Agent can end it from here */
+  onHangup?(): void;
 }) {
   const { t, i18n } = useTranslation();
   const [disposition, setDisposition] = useState<Disposition>();
@@ -167,11 +173,16 @@ export function WrapupScreen(props: {
   return (
     <main className="dpd-page dpd-wrapup">
       <div className="dpd-wrapup-head">
-        <p className="dpd-hint">{t('wrapup.ended')}</p>
+        <p className="dpd-hint">{t(props.chat ? 'wrapup.endedChat' : 'wrapup.ended')}</p>
         <h1 ref={heading} tabIndex={-1}>
           {t('wrapup.title')}
         </h1>
         {props.caller ? <p className="dpd-number">{props.caller}</p> : null}
+        {props.more ? (
+          <p className="dpd-hint" role="status">
+            {t('wrapup.more', { count: props.more })}
+          </p>
+        ) : null}
         {left !== undefined ? (
           <p
             className="dpd-wrapup-time"
@@ -284,6 +295,11 @@ export function WrapupScreen(props: {
         {props.pending ? t('wrapup.saving') : t('wrapup.save')}
       </Button>
       <p className="dpd-small">{t('wrapup.notice')}</p>
+      {props.onHangup ? (
+        <Button className="dpd-wide" onPress={props.onHangup}>
+          {t('wrapup.hangupOpen')}
+        </Button>
+      ) : null}
     </main>
   );
 }

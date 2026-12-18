@@ -11,9 +11,11 @@ import {
   createAgentApi,
   type AgentApi,
   type AgentSnapshot,
+  type ChatWrapup,
   type Disposition,
   type DispositionChoices,
   type NotReadyReason,
+  type WrapupPolicy,
 } from '../../../../packages/agent-work/src/agent-api';
 import {
   agentNotFound,
@@ -21,12 +23,26 @@ import {
   type WorkSessionState,
 } from '../../../../packages/agent-work/src/lease-link';
 import { bridgeFetch } from './api-fetch';
+import { WorkReader } from './work-reader';
 
 const POLL_MS = 5_000;
+/** a call is in hand: its end (and the wrap-up that follows) shows within about a second of the server knowing it */
+const CALL_POLL_MS = 1_500;
+/** while another place has the work: how soon the Work tab learns that it let go */
+const STANDBY_MS = 5_000;
 const ATTACH_RETRY_MS = 5_000;
 
 export type StateChange =
   { state: 'AVAILABLE' } | { state: 'OFFLINE' } | { state: 'BREAK'; reasonCode?: string };
+
+/** one piece of work waiting for its result: the call in hand, or a chat the Agent has not closed yet */
+export interface WrapupItem {
+  id: string;
+  kind: 'voice' | 'chat';
+  /** the caller's number, or the chat's label */
+  who: string | null;
+  policy: WrapupPolicy;
+}
 
 export interface Work {
   lease: WorkSessionState;
@@ -44,6 +60,9 @@ export interface Work {
   pending: boolean;
   /** a call of this Agent waits for its wrap-up (here, or left by an earlier run of the app) */
   wrapupDue: boolean;
+  /** #1340 the wrap-up shown now, and how many wait in all (this one included) */
+  wrapupItem: WrapupItem | undefined;
+  wrapupCount: number;
   /** the holder is this app itself (work left from before it was closed): it can resume without moving */
   holderIsThisApp: boolean;
   /** the server has no Agent for this user (404 AGENT_NOT_FOUND) */
@@ -72,12 +91,15 @@ export function useWork(props: {
   enabled: boolean;
   apiUrl: string;
   device: DeviceSnapshot | undefined;
+  /** the call in hand is one of the user's own Phone number: not customer work */
+  phoneCall?: boolean;
 }): Work {
-  const { enabled, apiUrl, device } = props;
+  const { enabled, apiUrl, device, phoneCall = false } = props;
   const bridge = window.dphone;
   const [ownLeaseId, setOwnLeaseId] = useState<string | null>(null);
   const [lease, setLease] = useState<WorkSessionState>({ phase: 'idle' });
   const [snapshot, setSnapshot] = useState<AgentSnapshot>();
+  const [chatWrapups, setChatWrapups] = useState<ChatWrapup[]>([]);
   const [reasons, setReasons] = useState<NotReadyReason[]>([]);
   const [reasonRequired, setReasonRequired] = useState(true);
   const [policy, setPolicy] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -90,25 +112,20 @@ export function useWork(props: {
   const busy = useRef(false);
   const attachedFor = useRef<string | undefined>(undefined);
   const [attachTry, setAttachTry] = useState(0);
-  /** answers to older reads are dropped, so a slow read cannot bring back a state that has moved on */
-  const readSeq = useRef(0);
   const wrapupCommand = useRef<{ interactionId: string; commandId: string } | undefined>(undefined);
 
   busy.current =
     (device !== undefined && device.call !== 'IDLE') ||
-    (snapshot?.interaction !== null && snapshot?.interaction !== undefined);
+    (snapshot?.interaction !== null && snapshot?.interaction !== undefined) ||
+    chatWrapups.length > 0;
 
-  const read = useCallback(async () => {
-    const current = api.current;
-    if (!current) return;
-    const seq = ++readSeq.current;
-    try {
-      const next = await current.snapshot();
-      if (seq === readSeq.current) setSnapshot(next);
-    } catch {
-      // the next round tries again; the screen keeps the last known state
-    }
-  }, []);
+  // one read at a time; answers of reads started before the watched work changed are dropped
+  const reader = useRef<WorkReader | undefined>(undefined);
+  reader.current ??= new WorkReader(() => api.current, {
+    snapshot: setSnapshot,
+    chats: setChatWrapups,
+  });
+  const read = useCallback((fast = false) => reader.current!.read(fast), []);
 
   useEffect(() => {
     if (!enabled) return;
@@ -139,13 +156,25 @@ export function useWork(props: {
       busy: () => busy.current,
       onState: setLease,
       onEvent: () => void read(),
+      standbyMs: STANDBY_MS,
     });
     link.current = created;
     setNoAgent(false);
     setAgentKnown(false);
     created.start();
     const offToken = bridge.onAccessToken((token) => created.tokenRefreshed(token));
+    // coming back to the window: read who holds the work now, not at the next round
+    const recheck = () => {
+      // only while another place holds the work: a read during a takeover could undo the lease just won
+      const { phase } = created.client.current();
+      if (document.visibilityState !== 'hidden' && (phase === 'standby' || phase === 'error'))
+        void created.refresh();
+    };
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
     return () => {
+      window.removeEventListener('focus', recheck);
+      document.removeEventListener('visibilitychange', recheck);
       offToken();
       created.stop();
       if (link.current === created) link.current = undefined;
@@ -188,20 +217,26 @@ export function useWork(props: {
     lease.holder.busy;
   const watch = held ?? (leftBusy ? 'left-busy' : undefined);
 
+  // a call is in hand (or about to be): its end must show quickly, so the state is read more often then
+  const inHand =
+    snapshot?.interaction?.state === 'ASSIGNED' || snapshot?.interaction?.state === 'ACTIVE';
+  const fast = (device !== undefined && device.call !== 'IDLE' && !phoneCall) || inHand;
+
   // while working here (or finishing what was left): the state is read regularly
   useEffect(() => {
     if (!held) attachedFor.current = undefined;
     if (!watch) {
-      readSeq.current += 1;
+      reader.current?.reset();
       setSnapshot(undefined);
+      setChatWrapups([]);
       return;
     }
-    readSeq.current += 1;
+    reader.current?.reset();
     void read();
     if (held) loadPolicy();
-    const timer = setInterval(() => void read(), POLL_MS);
+    const timer = setInterval(() => void read(fast), fast ? CALL_POLL_MS : POLL_MS);
     return () => clearInterval(timer);
-  }, [held, watch, read, loadPolicy]);
+  }, [held, watch, fast, read, loadPolicy]);
 
   const deviceId = device?.deviceId;
   const online = device?.connection === 'ONLINE';
@@ -231,6 +266,24 @@ export function useWork(props: {
     if (held && call) void read();
   }, [held, call, read]);
 
+  // the call in hand comes first; chats wait behind it, oldest first, and only when no call is in hand
+  const voice = snapshot?.interaction;
+  const item: WrapupItem | undefined =
+    watch === undefined
+      ? undefined
+      : voice?.state === 'WRAPUP'
+        ? { id: voice.id, kind: 'voice', who: voice.caller, policy: voice.wrapupPolicy }
+        : !voice && chatWrapups[0]
+          ? {
+              id: chatWrapups[0].id,
+              kind: 'chat',
+              who: chatWrapups[0].label || null,
+              policy: 'VOICE_NOTE_V1',
+            }
+          : undefined;
+  const wrapupCount =
+    watch === undefined ? 0 : (voice?.state === 'WRAPUP' ? 1 : 0) + chatWrapups.length;
+
   const act = async (work: () => Promise<void>) => {
     setPending(true);
     setError(undefined);
@@ -258,7 +311,9 @@ export function useWork(props: {
     busy: busy.current,
     error,
     pending,
-    wrapupDue: watch !== undefined && snapshot?.interaction?.state === 'WRAPUP',
+    wrapupDue: item !== undefined,
+    wrapupItem: item,
+    wrapupCount,
     holderIsThisApp:
       lease.phase === 'standby' && !!ownLeaseId && lease.holder?.leaseId === ownLeaseId,
     noAgent,
@@ -284,16 +339,15 @@ export function useWork(props: {
       return api.current.dispositionChoices(interactionId);
     },
     wrapup: async (outcome, note, timedOut) => {
-      const interaction = snapshot?.interaction;
-      if (!interaction || !api.current) return false;
+      if (!item || !api.current) return false;
       // one command id per call: a retry after a timeout is the same wrap-up, not a second one
-      if (wrapupCommand.current?.interactionId !== interaction.id)
-        wrapupCommand.current = { interactionId: interaction.id, commandId: crypto.randomUUID() };
+      if (wrapupCommand.current?.interactionId !== item.id)
+        wrapupCommand.current = { interactionId: item.id, commandId: crypto.randomUUID() };
       const { commandId } = wrapupCommand.current;
       return act(() =>
         api.current!.wrapup({
-          interactionId: interaction.id,
-          policy: interaction.wrapupPolicy,
+          interactionId: item.id,
+          policy: item.policy,
           ...outcome,
           note,
           commandId,
