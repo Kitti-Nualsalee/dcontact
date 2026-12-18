@@ -24,6 +24,12 @@ export interface WorkSessionHolder {
   acquiredAt: string;
   /** has a call or wrap-up — cannot move until the work ends */
   busy: boolean;
+  /** #1340 how many wrap-ups wait there */
+  wrapupCount?: number;
+  /** #1340 the place stopped sending heartbeats while its work kept the lease */
+  lapsed?: boolean;
+  /** #1340 busy only with wrap-ups and lapsed: the same user may move here after confirming */
+  takeoverable?: boolean;
 }
 
 export interface WorkSessionLease {
@@ -101,6 +107,11 @@ function parseHolder(value: unknown): WorkSessionHolder | undefined {
     hostOrigin: typeof holder.hostOrigin === 'string' ? holder.hostOrigin : null,
     acquiredAt: holder.acquiredAt,
     busy: holder.busy,
+    ...(typeof holder.wrapupCount === 'number' && holder.wrapupCount > 0
+      ? { wrapupCount: holder.wrapupCount }
+      : {}),
+    ...(holder.lapsed === true ? { lapsed: true } : {}),
+    ...(holder.takeoverable === true ? { takeoverable: true } : {}),
   };
 }
 
@@ -370,7 +381,8 @@ export class WorkSessionClient {
       await this.acquire();
       return;
     }
-    if (holder.busy) {
+    // #1340 a lapsed place with only wrap-ups left can be moved from: the server decides and checks it again
+    if (holder.busy && !holder.takeoverable) {
       this.enterStandby({ holder, loss: standby.loss, rejection: 'busy' });
       return;
     }

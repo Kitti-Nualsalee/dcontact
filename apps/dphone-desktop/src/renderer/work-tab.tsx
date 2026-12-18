@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@d-contact/ui-react';
 import type { AgentSnapshot, AgentState } from '../../../../packages/agent-work/src/agent-api';
-import type { WorkSessionHolderSurface } from '../../../workspace/src/work-session';
+import type { WorkSessionHolder } from '../../../workspace/src/work-session';
 import type { StateChange, Work } from './use-work';
 
 const ERROR_CODES = [
@@ -197,18 +197,27 @@ function Confirm(props: { text: string; yes: string; onYes(): void; onNo(): void
   );
 }
 
-function Holder(props: { work: Work; surface: WorkSessionHolderSurface; busy: boolean }) {
+function Holder(props: { work: Work; holder: WorkSessionHolder }) {
   const { t } = useTranslation();
-  const { work } = props;
+  const { work, holder } = props;
   const [confirming, setConfirming] = useState(false);
-  const place = t(`work.places.${props.surface}`);
+  const place = t(`work.places.${holder.surface}`);
+  // #1340 a place that stopped answering with only wrap-ups left: they can be finished here after moving
+  const movable = !holder.busy || holder.takeoverable === true;
+  const count = holder.wrapupCount ?? 0;
   return (
     <>
       <h2>{t('work.heldElsewhere', { place })}</h2>
-      <p className="dpd-hint">{t('work.moveBody', { place })}</p>
-      {props.busy ? (
+      <p className="dpd-hint">
+        {holder.takeoverable
+          ? t('work.lapsedBody', { place, count })
+          : t('work.moveBody', { place })}
+      </p>
+      {!movable ? (
         <p className="dpd-muted-note" role="status">
-          {t('work.moveBusy')}
+          {count > 0
+            ? t('work.moveBusyWrapups', { place, count })
+            : t('work.moveBusyAt', { place })}
         </p>
       ) : (
         <>
@@ -222,7 +231,10 @@ function Holder(props: { work: Work; surface: WorkSessionHolderSurface; busy: bo
           </Button>
           {confirming ? (
             <Confirm
-              text={t('work.moveConfirm', { place })}
+              text={t(holder.takeoverable ? 'work.lapsedConfirm' : 'work.moveConfirm', {
+                place,
+                count,
+              })}
               yes={t('work.moveHere')}
               onNo={() => setConfirming(false)}
               onYes={() => {
@@ -335,7 +347,7 @@ export function WorkTab(props: { work: Work }) {
       <>
         <h2>{t('work.leftHere')}</h2>
         <p className="dpd-hint">{t('work.leftHereBody')}</p>
-        {lease.holder.busy ? (
+        {lease.holder.busy && !lease.holder.takeoverable ? (
           <p className="dpd-muted-note" role="status">
             {t('work.moveBusy')}
           </p>
@@ -347,7 +359,7 @@ export function WorkTab(props: { work: Work }) {
       </>
     );
   } else if (lease.holder) {
-    body = <Holder work={work} surface={lease.holder.surface} busy={lease.holder.busy} />;
+    body = <Holder work={work} holder={lease.holder} />;
   } else {
     body = (
       <>

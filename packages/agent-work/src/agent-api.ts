@@ -34,7 +34,16 @@ export interface AgentSnapshot {
     flowData: FlowDataItem[];
   } | null;
   /** what this deployment has switched on for the Work tab (`capabilities` of the snapshot) */
-  features: { callbacks: boolean; preview: boolean };
+  features: { callbacks: boolean; preview: boolean; webchat: boolean };
+}
+
+/** #1340 a chat (web chat or LINE) whose result the Agent still has to save; chats always use the note wrap-up */
+export interface ChatWrapup {
+  id: string;
+  channel: 'WEBCHAT' | 'LINE';
+  /** what the chat is called on screen (the visitor label or the LINE name), as the server gave it */
+  label: string;
+  queue: string | null;
 }
 
 export interface NotReadyReason {
@@ -128,7 +137,11 @@ const CODE = /^[A-Z][A-Z0-9_]{1,31}$/;
 
 export function parseSnapshot(value: unknown): AgentSnapshot {
   const body = (value ?? {}) as {
-    capabilities?: { agentCallbacksV1?: unknown; outboundPreviewV1?: unknown } | null;
+    capabilities?: {
+      agentCallbacksV1?: unknown;
+      outboundPreviewV1?: unknown;
+      webchatV1?: unknown;
+    } | null;
     agent?: { state?: unknown; reasonCode?: unknown; systemReason?: unknown };
     interaction?: {
       id?: unknown;
@@ -177,8 +190,33 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
     features: {
       callbacks: body.capabilities?.agentCallbacksV1 === 1,
       preview: body.capabilities?.outboundPreviewV1 === 1,
+      webchat: body.capabilities?.webchatV1 === 1,
     },
   };
+}
+
+/** the chats of the Agent that wait for their result (`GET workspace/agent/webchat`), oldest first as the server lists them */
+export function parseChatWrapups(value: unknown): ChatWrapup[] {
+  const chats = (value as { chats?: unknown } | undefined)?.chats;
+  if (!Array.isArray(chats)) throw new AgentApiError(502, 'MALFORMED_CHATS');
+  return chats.flatMap((item: unknown): ChatWrapup[] => {
+    const chat = item as Record<string, unknown> | null;
+    if (
+      !chat ||
+      chat.state !== 'WRAPUP' ||
+      typeof chat.interactionId !== 'string' ||
+      (chat.channel !== 'WEBCHAT' && chat.channel !== 'LINE')
+    )
+      return [];
+    return [
+      {
+        id: chat.interactionId,
+        channel: chat.channel,
+        label: typeof chat.visitorLabel === 'string' ? chat.visitorLabel.slice(0, 64) : '',
+        queue: typeof chat.queueName === 'string' ? chat.queueName.slice(0, 120) : null,
+      },
+    ];
+  });
 }
 
 export function parseReasons(value: unknown): NotReadyReason[] {
@@ -240,6 +278,15 @@ export function createAgentApi(options: AgentApiOptions) {
   return {
     async snapshot(): Promise<AgentSnapshot> {
       return parseSnapshot(await call('/api/v1/workspace/agent/snapshot'));
+    },
+    /** #1340 chats waiting for their result; an empty list when the deployment has no chat (404) */
+    async chatWrapups(): Promise<ChatWrapup[]> {
+      try {
+        return parseChatWrapups(await call('/api/v1/workspace/agent/webchat'));
+      } catch (error) {
+        if (error instanceof AgentApiError && error.status === 404) return [];
+        throw error;
+      }
     },
     async notReadyReasons(): Promise<NotReadyReason[]> {
       return parseReasons(await call('/api/v1/workspace/agent/not-ready-reasons'));

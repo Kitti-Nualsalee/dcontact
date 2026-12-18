@@ -164,6 +164,11 @@ services:
       # #1115: tokens issued under the phone host (KEYCLOAK_ADDITIONAL_ISSUERS) are introspected for Cus360 inside
       # the stack, under that host, because the phone host does not serve introspection
       C360_WORK_KEYCLOAK_BACKCHANNEL_URL: http://keycloak:8080/auth/realms/dcontact
+      # #1340 the /dphone/embed shell loads its script from the console host (the same /workspace files the console serves).
+      # Solo runs with NODE_ENV=development, where an unset URL falls back to the Vite dev server (localhost:5173) in the
+      # page and in its CSP; UAT sets the same two values (infra/uat/docker-compose.uat.e1.yml)
+      DPHONE_EMBED_SCRIPT_URL: https://${SOLO_CONSOLE_HOST:?SOLO_CONSOLE_HOST is required}/workspace/embed/dphone-embed.js?release=${SOLO_IMAGE_TAG}
+      DPHONE_EMBED_CONNECT_SRC: https://${SOLO_CONSOLE_HOST}
     # the API calls Keycloak by its public issuer (Customer 360 token check); the name has no DNS record
     extra_hosts:
       - '${SOLO_CONSOLE_HOST:?SOLO_CONSOLE_HOST is required}:${SOLO_VOICE_IP:?SOLO_VOICE_IP is required}'

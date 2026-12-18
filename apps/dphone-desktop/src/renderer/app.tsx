@@ -394,13 +394,14 @@ function Phone(props: {
   const [view, setView] = useState<View>('phone');
   const tabs = user.agent && !work.noAgent ? VIEWS : VIEWS.filter(([name]) => name !== 'work');
   const interaction = work.snapshot?.interaction;
-  const interactionId = interaction?.id;
+  const wrapupItem = work.wrapupItem;
+  const wrapupId = wrapupItem?.id;
   // #1340 (B1): the CRM page of the call, when the tenant set one
   const loadChoices = useCallback(
-    () => (interactionId ? work.dispositionChoices(interactionId) : Promise.resolve(null)),
+    () => (wrapupId ? work.dispositionChoices(wrapupId) : Promise.resolve(null)),
     // `dispositionChoices` only reads the API ref
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [interactionId],
+    [wrapupId],
   );
   const call = snapshot?.call ?? 'IDLE';
   const customerCall = user.agent && snapshot?.attached === true && !device.phoneCall;
@@ -427,7 +428,11 @@ function Phone(props: {
         : `${t(`call.${call}`)} ${peer?.name || peer?.number || t('call.unknown')}`}
     </p>
   );
-  if (snapshot && snapshot.call !== 'IDLE')
+  // the server moved the customer's call to wrap-up (the customer hung up) while this device has not yet been told
+  // by SIP that the call is over: the Agent has nothing left to do in the call, so the wrap-up comes at once
+  const customerLeft =
+    wrapupItem?.kind === 'voice' && wrapupItem.id === interaction?.id && !device.phoneCall;
+  if (snapshot && snapshot.call !== 'IDLE' && !customerLeft)
     return (
       <>
         {announcement}
@@ -443,14 +448,16 @@ function Phone(props: {
         />
       </>
     );
-  if (work.wrapupDue && interaction && interaction.state === 'WRAPUP')
+  if (work.wrapupDue && wrapupItem)
     return (
       <>
         {announcement}
         <WrapupScreen
-          key={interaction.id}
-          caller={interaction.caller}
-          policy={interaction.wrapupPolicy}
+          key={wrapupItem.id}
+          caller={wrapupItem.who}
+          chat={wrapupItem.kind === 'chat'}
+          more={work.wrapupCount - 1}
+          policy={wrapupItem.policy}
           pending={work.pending}
           onSave={(outcome, note, timedOut) => work.wrapup(outcome, note, timedOut)}
           loadChoices={loadChoices}

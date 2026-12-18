@@ -8,6 +8,8 @@
  * - TTL 60 seconds, renewed by a heartbeat every 20 seconds through `/api/v1/workspace-session`
  * - a lease does not expire while there is work (an `ACTIVE`/`WRAPUP` interaction of the agent): it can expire only when idle
  * - takeover must send `expectedLeaseId`, is forbidden during work, and a pending offer is returned to the queue + audit
+ * - #1340 exception: a lease whose heartbeat ran out and whose only work is wrap-up (nobody can finish it, the place is gone)
+ *   can be taken over by the same user from another surface; the wrap-ups follow the agent (they are bound to the agent)
  * - released or expired while idle = presence becomes OFFLINE (the router stops sending work)
  */
 import { randomUUID } from 'node:crypto';
@@ -39,6 +41,12 @@ export interface WorkSessionHolder {
   hostOrigin: string | null;
   acquiredAt: string;
   busy: boolean;
+  /** #1340 how many wrap-ups wait at this lease; only present when there are some */
+  wrapupCount?: number;
+  /** #1340 the heartbeat ran out while work kept the lease open; only present then */
+  lapsed?: true;
+  /** #1340 busy with wrap-ups only and lapsed: the same user may move here after confirming */
+  takeoverable?: true;
 }
 
 export class WorkSessionError extends Error {
@@ -98,6 +106,8 @@ export interface WorkSessionDiagnostic {
   surface?: WorkSessionSurface;
   reason?: string;
   requeued?: number;
+  /** #1340 wrap-ups that moved with a takeover of a lapsed lease */
+  wrapups?: number;
 }
 
 export interface WorkSessionActor {
@@ -213,8 +223,8 @@ export class WorkSessionLeases {
         acquired_at: open.acquiredAt,
         expires_at: open.expiresAt,
       };
-      const busy = await this.busy(tx, actor);
-      return this.lapsed(row, busy) ? null : holder(row, busy);
+      const work = await this.workOf(tx, actor);
+      return this.lapsed(row, busyOf(work)) ? null : this.holder(row, work);
     });
     return { enforced, holder: current };
   }
@@ -230,7 +240,8 @@ export class WorkSessionLeases {
         await this.requireAgent(tx, actor);
         const open = await this.lockOpen(tx, actor);
         if (open) {
-          const busy = await this.busy(tx, actor);
+          const work = await this.workOf(tx, actor);
+          const busy = busyOf(work);
           // #1340 C1: the same embed after a page reload gets its own lease back, so the call and the attached
           // device stay with it; the origin was checked against the allowlist above
           if (
@@ -250,7 +261,7 @@ export class WorkSessionLeases {
             return view;
           }
           if (!this.lapsed(open, busy))
-            throw new WorkSessionError('WORK_SESSION_HELD', holder(open, busy));
+            throw new WorkSessionError('WORK_SESSION_HELD', this.holder(open, work));
           await this.close(tx, actor, open, 'expired', correlationId);
         }
         return this.open(tx, actor, request, 'ACQUIRED', correlationId);
@@ -286,16 +297,22 @@ export class WorkSessionLeases {
     await this.requireEmbeddable(actor, request);
     let previous: LeaseRow | null = null;
     let requeued = 0;
+    let moved = 0;
     const view = await this.transaction(actor, async (tx) => {
       await this.requireAgent(tx, actor);
       const open = await this.lockOpen(tx, actor);
       if (!open || open.id !== request.expectedLeaseId)
         throw new WorkSessionError('WORK_SESSION_CHANGED');
-      const busy = await this.busy(tx, actor);
-      if (busy) throw new WorkSessionError('WORK_SESSION_BUSY', holder(open, busy));
+      const work = await this.workOf(tx, actor);
+      // #1340 a lease that lapsed with nothing but wrap-ups left can be moved: its place is gone and cannot finish them
+      const lapsedWrapups = busyOf(work) && !work.active && this.expired(open);
+      if (busyOf(work) && !lapsedWrapups)
+        throw new WorkSessionError('WORK_SESSION_BUSY', this.holder(open, work));
       previous = open;
+      moved = lapsedWrapups ? work.wrapups : 0;
       requeued = await this.requeueOffers(tx, actor);
       await this.close(tx, actor, open, 'takeover', correlationId, { silent: true });
+      if (moved > 0) await this.noteWrapupsMoved(tx, actor, open, request.surface);
       return this.open(tx, actor, request, 'TAKEOVER', correlationId, { previous: open, requeued });
     });
     const replaced = previous as LeaseRow | null;
@@ -311,6 +328,7 @@ export class WorkSessionLeases {
       tenantId: actor.tenantId,
       surface: request.surface,
       requeued,
+      ...(moved > 0 ? { reason: 'lapsed_wrapup', wrapups: moved } : {}),
     });
     return view;
   }
@@ -319,8 +337,8 @@ export class WorkSessionLeases {
     await this.transaction(actor, async (tx) => {
       const open = await this.lockOpen(tx, actor);
       if (!open || open.id !== leaseId) throw new WorkSessionError('WORK_SESSION_CHANGED');
-      if (await this.busy(tx, actor))
-        throw new WorkSessionError('WORK_SESSION_BUSY', holder(open, true));
+      const work = await this.workOf(tx, actor);
+      if (busyOf(work)) throw new WorkSessionError('WORK_SESSION_BUSY', this.holder(open, work));
       await this.close(tx, actor, open, 'released', correlationId);
     });
     this.diagnose({ event: 'work_session.released', tenantId: actor.tenantId });
@@ -539,23 +557,83 @@ export class WorkSessionLeases {
     return rows[0] ?? null;
   }
 
-  /** has a call or pending work (including wrap-up) — an offer not yet accepted does not count (it is returned to the queue at takeover) */
-  private async busy(tx: Tx, actor: WorkSessionActor): Promise<boolean> {
-    const active = await tx.interaction.count({
+  /**
+   * the work in hand, by kind: `active` = a call or chat being handled (or a consult with a colleague), `wrapups` = work
+   * waiting for its result. An offer not yet accepted counts as neither (it is returned to the queue at takeover).
+   */
+  private async workOf(tx: Tx, actor: WorkSessionActor): Promise<LeaseWork> {
+    const grouped = await tx.interaction.groupBy({
+      by: ['state'],
       where: {
         tenantId: actor.tenantId,
         agentId: actor.userId,
         state: { in: ['ACTIVE', 'WRAPUP'] },
       },
+      _count: { _all: true },
     });
-    if (active > 0) return true;
-    // #1267 on the phone with a colleague who has a customer waiting
-    const { tenantId, userId } = actor;
-    return (await openConsultOf(tx, tenantId, userId, { answered: true })) !== null;
+    const count = (state: string) => grouped.find((row) => row.state === state)?._count._all ?? 0;
+    let active = count('ACTIVE') > 0;
+    if (!active) {
+      // #1267 on the phone with a colleague who has a customer waiting
+      const { tenantId, userId } = actor;
+      active = (await openConsultOf(tx, tenantId, userId, { answered: true })) !== null;
+    }
+    return { active, wrapups: count('WRAPUP') };
+  }
+
+  /** has a call or pending work (including wrap-up) */
+  private async busy(tx: Tx, actor: WorkSessionActor): Promise<boolean> {
+    return busyOf(await this.workOf(tx, actor));
+  }
+
+  private expired(lease: LeaseRow): boolean {
+    return lease.expires_at.getTime() <= this.now().getTime();
   }
 
   private lapsed(lease: LeaseRow, busy: boolean): boolean {
-    return !busy && lease.expires_at.getTime() <= this.now().getTime();
+    return !busy && this.expired(lease);
+  }
+
+  private holder(lease: LeaseRow, work: LeaseWork): WorkSessionHolder {
+    const busy = busyOf(work);
+    const lapsed = busy && this.expired(lease);
+    return {
+      leaseId: lease.id,
+      surface: lease.surface as WorkSessionSurface,
+      hostOrigin: lease.host_origin,
+      acquiredAt: lease.acquired_at.toISOString(),
+      busy,
+      ...(work.wrapups > 0 ? { wrapupCount: work.wrapups } : {}),
+      ...(lapsed ? { lapsed: true as const } : {}),
+      ...(lapsed && !work.active ? { takeoverable: true as const } : {}),
+    };
+  }
+
+  /** the wrap-ups left at a lapsed lease are now in the hands of the new place: leave a trace on each (no personal data) */
+  private async noteWrapupsMoved(
+    tx: Tx,
+    actor: WorkSessionActor,
+    previous: LeaseRow,
+    surface: WorkSessionSurface,
+  ) {
+    const waiting = await tx.interaction.findMany({
+      where: { tenantId: actor.tenantId, agentId: actor.userId, state: 'WRAPUP' },
+      select: { id: true },
+    });
+    if (waiting.length === 0) return;
+    await tx.interactionEvent.createMany({
+      data: waiting.map((row) => ({
+        tenantId: actor.tenantId,
+        interactionId: row.id,
+        type: 'interaction.wrapup_moved',
+        payload: {
+          reason: 'lapsed_lease_takeover',
+          previousLeaseId: previous.id,
+          previousSurface: previous.surface,
+          surface,
+        },
+      })),
+    });
   }
 
   /** the same lease again for the embed that held it: renews it, writes no new lease */
@@ -767,7 +845,7 @@ export class WorkSessionLeases {
         where: { tenantId: actor.tenantId, userId: actor.userId, releasedAt: null },
       });
       if (!open) return null;
-      return holder(
+      return this.holder(
         {
           id: open.id,
           surface: open.surface,
@@ -775,7 +853,7 @@ export class WorkSessionLeases {
           acquired_at: open.acquiredAt,
           expires_at: open.expiresAt,
         },
-        await this.busy(tx, actor),
+        await this.workOf(tx, actor),
       );
     });
   }
@@ -785,15 +863,12 @@ export class WorkSessionLeases {
   }
 }
 
-function holder(lease: LeaseRow, busy: boolean): WorkSessionHolder {
-  return {
-    leaseId: lease.id,
-    surface: lease.surface as WorkSessionSurface,
-    hostOrigin: lease.host_origin,
-    acquiredAt: lease.acquired_at.toISOString(),
-    busy,
-  };
+interface LeaseWork {
+  active: boolean;
+  wrapups: number;
 }
+
+const busyOf = (work: LeaseWork) => work.active || work.wrapups > 0;
 
 function isUniqueViolation(error: unknown): boolean {
   return (

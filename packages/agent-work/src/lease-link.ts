@@ -29,6 +29,8 @@ export interface LeaseLinkOptions {
   onEvent?(event: unknown): void;
   timers?: WorkSessionTimers;
   reconnectMs?: number;
+  /** how often the holder is read again while another place has the work (the client's own default when unset) */
+  standbyMs?: number;
 }
 
 /** `ws(s)://<api>/api/v1/workspace-session` */
@@ -69,6 +71,7 @@ export class LeaseLink {
       }),
       busy: options.busy,
       timers: this.timers,
+      ...(options.standbyMs ? { retryMs: options.standbyMs } : {}),
     });
     this.client.subscribe((state) => {
       options.onState(state);

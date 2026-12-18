@@ -266,6 +266,22 @@ test('takeover: after confirming, move with expectedLeaseId → hold the new lea
   assert.equal(client.leaseId(), 'lease-moved');
 });
 
+test('#1340 takeover: a lapsed holder with only wrap-ups left is moved from after confirming; an active one is not', async () => {
+  const { api, client } = setup({ surface: 'dphone' });
+  const lapsed = { ...holderA, busy: true, lapsed: true, takeoverable: true, wrapupCount: 2 };
+  api.status = { holder: lapsed };
+  await client.start({ autoAcquire: false });
+  await client.takeover();
+  assert.deepEqual(api.calls.at(-1), 'takeover:dphone:lease-a');
+  assert.equal(client.leaseId(), 'lease-moved');
+
+  const active = setup({ surface: 'dphone' });
+  active.api.status = { holder: { ...holderA, busy: true, lapsed: true, wrapupCount: 1 } };
+  await active.client.start({ autoAcquire: false });
+  await active.client.takeover();
+  assert.deepEqual(active.api.calls, ['status'], 'active work: no takeover request');
+});
+
 test('takeover rejected (BUSY/CHANGED/network) → back to standby with the reason, not holding the lease, and retryable', async () => {
   const { api, client, clock } = setup();
   api.status = { holder: holderA };
