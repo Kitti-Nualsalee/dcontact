@@ -14,6 +14,8 @@ import type {
 } from '@d-contact/flow-engine';
 
 import { createVoicePromptApi, type VoicePromptApi } from './prompts-api.js';
+import { createAutomationApi, type AutomationApi } from './automation-api.js';
+import type { SimulatorScript } from '@d-contact/flow-engine';
 
 export type FlowEntryKind = 'WEBCHAT_WIDGET' | 'LINE_CHANNEL' | 'VOICE_DESTINATION';
 
@@ -64,6 +66,16 @@ export interface FlowOptions {
   queues: { id: string; name: string; voice: boolean }[];
   businessHours: { id: string; name: string; status: 'DRAFT' | 'ACTIVE'; timezone: string }[];
   entries: FlowEntry[];
+  /** #1331 bots a BOT step can hand the chat to (a practice bot carries its script for the trial) */
+  participants?: {
+    id: string;
+    name: string;
+    kind: 'SIMULATOR' | 'EXTERNAL_HTTP';
+    enabled: boolean;
+    script: SimulatorScript | null;
+  }[];
+  /** #1331 endpoints an API step can call */
+  connections?: { id: string; name: string; enabled: boolean }[];
 }
 
 export interface BusinessHoursSchedule {
@@ -180,6 +192,8 @@ export interface FlowApi {
   ): Promise<{ id: string; status: 'DRAFT' | 'ACTIVE'; updatedAt: string }>;
   /** #1248 */
   prompts: VoicePromptApi;
+  /** #1331 */
+  automation: AutomationApi;
 }
 
 export function createFlowApi(input: {
@@ -246,5 +260,6 @@ export function createFlowApi(input: {
     businessHours: () => call('GET', '/business-hours'),
     saveBusinessHours: (scheduleId, body) => call('PUT', `/business-hours/${id(scheduleId)}`, body),
     prompts: createVoicePromptApi(send),
+    automation: createAutomationApi(send),
   };
 }

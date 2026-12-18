@@ -444,3 +444,14 @@
   font-weight: var(--dc-weight-semibold);
   overflow-wrap: anywhere;
 }
+
+/* #1331 what a bot said when it handed the chat over: a line of its own above the fields */
+.aw-chat-flow-handoff {
+  flex-basis: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.aw-chat-flow-handoff span {
+  color: var(--dc-text-secondary);
+}

@@ -20,6 +20,7 @@ import {
   PROMPT_MENU_TH,
   createFakePromptApi,
 } from './e2e-prompts-api.js';
+import { createFakeAutomationApi } from './e2e-automation-api.js';
 import { sampleRuns, summarizeRuns } from './e2e-flows-runs.js';
 
 const QUEUE_GENERAL = '11111111-1111-4111-8111-111111111111';
@@ -213,6 +214,7 @@ interface StoredFlow {
 
 export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi {
   const canEdit = options.canEdit ?? true;
+  const automation = createFakeAutomationApi(canEdit);
   let clock = Date.parse('2026-12-13T09:00:00Z');
   const now = () => new Date((clock += 60_000)).toISOString();
   let ids = 100;
@@ -373,6 +375,20 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
           timezone,
         })),
         entries,
+        participants: automation.snapshot().participants.map((participant) => ({
+          id: participant.id,
+          name: participant.name,
+          kind: participant.kind,
+          enabled: participant.enabled,
+          script: participant.script,
+        })),
+        connections: automation
+          .snapshot()
+          .connections.map(({ id: connectionId, name, enabled }) => ({
+            id: connectionId,
+            name,
+            enabled,
+          })),
       })),
     create: (body) =>
       delay(() => {
@@ -541,6 +557,7 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
         };
       }),
     prompts: createFakePromptApi(canEdit),
+    automation,
     businessHours: () => delay(() => ({ canEdit, schedules })),
     saveBusinessHours: (scheduleId, body) =>
       delay(() => {
@@ -589,6 +606,11 @@ export function installFlowsHarnessNavigation() {
       id: 'prompts',
       labelKey: 'navigation.pages.flows.prompts',
       path: '/?view=flows&section=prompts',
+    },
+    {
+      id: 'automation',
+      labelKey: 'navigation.pages.flows.automation',
+      path: '/?view=flows&section=automation',
     },
   ];
   // `shell=v3`: the management center, with its menu search

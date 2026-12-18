@@ -31,6 +31,7 @@ import { EntriesPage } from './entries.js';
 import { FlowEditor, type LeaveGuard } from './editor.js';
 import { ENTRY_CHIP, errorText, formatTime } from './labels.js';
 import { PromptsPage } from './prompts-page.js';
+import { AutomationPage } from './automation-page.js';
 import { ImportFlowDialog } from './transfer-dialogs.js';
 import './flows.css';
 
@@ -38,7 +39,7 @@ type ShellProps = Omit<
   ConsoleShellProps,
   'appId' | 'pageId' | 'onPageSelect' | 'children' | 'hideSubNav'
 >;
-const SECTIONS = ['flows', 'entries', 'prompts'] as const;
+const SECTIONS = ['flows', 'entries', 'prompts', 'automation'] as const;
 export type FlowsSection = (typeof SECTIONS)[number];
 
 interface FlowsLocation {
@@ -167,6 +168,8 @@ function FlowsSectionContent({
       )}
       {location.section === 'entries' ? (
         <EntriesPage api={api} onOpenFlow={(flowId) => go({ section: 'flows', flowId })} />
+      ) : location.section === 'automation' ? (
+        <AutomationPage api={api.automation} />
       ) : location.section === 'prompts' ? (
         <PromptsPage
           api={api.prompts}

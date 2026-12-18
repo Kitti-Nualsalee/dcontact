@@ -867,5 +867,125 @@
     "movedTo": "Moved {{name}} to position {{position}}",
     "modeChanged": "Question type changed",
     "modeChangedHelp": "The connections of the previous exits were removed. Use Undo to bring them back."
+  },
+  "automation": {
+    "title": "Bots and endpoints",
+    "subtitle": "Bots that a flow hands a chat to, and outside systems a flow calls for data",
+    "readOnly": "You can view only. Adding or changing bots and endpoints needs a tenant Admin",
+    "forbidden": "Bots and endpoints are open to Admins and Supervisors. Ask your tenant Admin if you need this page",
+    "loadFailed": "Couldn't load bots and endpoints",
+    "loading": "Loading bots and endpoints",
+    "col": {
+      "name": "Name",
+      "kind": "Type",
+      "sessions": "Chats this month",
+      "status": "Status",
+      "actions": "Actions",
+      "address": "Address",
+      "secret": "Secret"
+    },
+    "kind": {
+      "SIMULATOR": "Practice bot",
+      "EXTERNAL_HTTP": "Outside bot"
+    },
+    "kindHelp": {
+      "SIMULATOR": "Answers from a script you write here. Use it to try flows before a real bot is ready",
+      "EXTERNAL_HTTP": "A bot or AI agent of your own or another company, reached through an endpoint"
+    },
+    "on": "On",
+    "off": "Off",
+    "edit": "Edit",
+    "editNamed": "Edit {{name}}",
+    "save": "Save",
+    "saved": "Saved {{name}}",
+    "turnOn": "Turn on",
+    "turnOnNamed": "Turn on {{name}}",
+    "turnOff": "Turn off",
+    "turnOffNamed": "Turn off {{name}}",
+    "turnedOn": "Turned on {{name}}",
+    "turnedOff": "Turned off {{name}}",
+    "turnOffTitle": "Turn off {{name}}?",
+    "turnOffBot": "Chats talking to this bot leave it at once and follow the flow's Failed exit. Flows that use it can't be published again until you turn it back on",
+    "turnOffEndpoint": "Bots and API steps that use this endpoint stop at once and follow their Failed exit. Flows that use it can't be published again until you turn it back on",
+    "nameRequired": "Enter a name",
+    "sessionsUnlimited_one": "{{count}} · no limit",
+    "sessionsUnlimited_other": "{{count}} · no limit",
+    "sessionsOf": "{{count}} of {{limit}}",
+    "waitsUpTo_one": "Waits up to {{count}} second",
+    "waitsUpTo_other": "Waits up to {{count}} seconds",
+    "secretEnds": "Ends in …{{hint}}",
+    "secretNone": "None",
+    "rotate": "New secret",
+    "rotateNamed": "New secret for {{name}}",
+    "rotateTitle": "Make a new secret for {{name}}?",
+    "rotateBody": "The current secret stops working right away. Requests are signed with the new one, so update the outside system at once, or its checks will fail",
+    "redactKind": {
+      "PHONE": "Phone numbers",
+      "EMAIL": "Email addresses",
+      "NATIONAL_ID": "National ID numbers",
+      "CARD": "Card numbers"
+    },
+    "bots": {
+      "title": "Bots",
+      "subtitle": "A Bot step in a chat flow hands the conversation to one of these",
+      "add": "Add bot",
+      "addTitle": "Add bot",
+      "editTitle": "Edit bot",
+      "create": "Add bot",
+      "via": "through {{name}}",
+      "noEndpoint": "No endpoint",
+      "endpoint": "Endpoint",
+      "endpointOff": "{{name}} (off)",
+      "pickEndpoint": "Choose the endpoint this bot is reached through",
+      "redact": "Hide before sending",
+      "redactHelp": "What the customer types is checked before it leaves D-Contact. Ticked items are replaced with a marker such as [PHONE]",
+      "script": "Script",
+      "scriptHelp": "JSON with a greeting, rules that match words, and a fallback answer. The sample shows the shape",
+      "limit": "Chats per month",
+      "limitHelp": "Leave empty for no limit. Past the limit, new chats skip the bot and follow the Failed exit",
+      "empty": {
+        "title": "No bots yet",
+        "body": "Add a practice bot to try a Bot step, or connect an outside bot",
+        "readOnly": "When an Admin adds a bot, it shows here"
+      }
+    },
+    "endpoints": {
+      "title": "Endpoints",
+      "subtitle": "Outside systems that bots and API steps reach. Every request is signed with the endpoint's secret",
+      "add": "Add endpoint",
+      "addTitle": "Add endpoint",
+      "editTitle": "Edit endpoint",
+      "create": "Add endpoint",
+      "addressHelp": "Starts with https://. API steps add their path after it",
+      "timeout": "Wait for an answer (seconds)",
+      "timeoutHelp": "1 to 20. A bot step's own turn time can be shorter",
+      "secretNote": "D-Contact makes a secret for this endpoint and shows it once after you add it",
+      "noSecrets": "This deployment has no key to keep secrets with, so endpoints can't be added. Ask the team that runs D-Contact",
+      "empty": {
+        "title": "No endpoints yet",
+        "body": "Add an endpoint to connect an outside bot or call your own system from a flow",
+        "readOnly": "When an Admin adds an endpoint, it shows here"
+      }
+    },
+    "secret": {
+      "title": "Secret for {{name}}",
+      "body": "Copy this secret into the outside system now. It's shown only this once; later you can only make a new one",
+      "replacedBody": "This is the new secret. Copy it into the outside system now; the old one no longer works. It's shown only this once",
+      "label": "Secret",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyFailed": "Couldn't copy. Select the secret and copy it yourself",
+      "how": "The outside system uses it to check the X-DContact-Signature header of each request",
+      "done": "I've copied it"
+    },
+    "error": {
+      "NAME_TAKEN": "That name is already used. Choose another",
+      "REVISION_CONFLICT": "Someone changed this after you opened it. Close and try again",
+      "STORAGE_UNAVAILABLE": "Secrets can't be kept on this deployment right now. Ask the team that runs D-Contact",
+      "baseUrl": "Enter an address that starts with https://",
+      "script": "The script isn't valid. Check it against the sample",
+      "scriptJson": "The script isn't valid JSON. Check brackets, quotes and commas",
+      "scriptAt": "The script isn't valid at {{path}}"
+    }
   }
 }

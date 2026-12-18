@@ -329,6 +329,13 @@ test('a simulator bot talks in the chat and hands the customer to a queue with i
   assert.equal(session.status, 'HANDOFF');
   assert.ok(session.endedAt);
   assert.equal(c.kicked.length, 0, 'a simulator writes nothing to the outbox');
+  // the Agent who takes the chat sees what the bot said when it handed over
+  await c.service.tick(t.tenantId);
+  const [offered] = (await c.service.agentChats(t.agent)).chats;
+  assert.deepEqual(offered?.flowHandoff, {
+    reason: 'simulator',
+    summary: 'Customer asked for a person.',
+  });
   assert.equal((await t.automation.list(t.supervisor)).participants[0]!.sessionsThisMonth, 1);
 });
 
