@@ -9,12 +9,15 @@ export const REDACT_KINDS = ['PHONE', 'EMAIL', 'NATIONAL_ID', 'CARD'] as const;
 export type RedactKind = (typeof REDACT_KINDS)[number];
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// digits may be grouped with spaces, dots or dashes, or spaced one by one
 /** 13 digits, written plain or as 1-2345-67890-12-3 */
-const NATIONAL_ID = /(?<!\d)\d[ -]?\d{4}[ -]?\d{5}[ -]?\d{2}[ -]?\d(?!\d)/g;
+const NATIONAL_ID = /(?<!\d)\d(?:[ .-]?\d){12}(?!\d)/g;
 /** 13-19 digits in groups, checked with Luhn so an order number is not taken for a card */
-const CARD = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
-/** Thai numbers (0X..., +66...) and other international numbers with a plus */
-const PHONE = /(?<![\d+])(?:\+\d{1,3}[ -]?)?(?:\(?\d{1,3}\)?[ -]?)?\d{3,4}[ -]?\d{3,4}(?!\d)/g;
+const CARD = /(?<!\d)\d(?:[ .-]?\d){12,18}(?!\d)/g;
+/** Thai numbers (0X..., +66...) and other international numbers with a plus; 9-15 digits */
+const PHONE = /(?<![\d+])\+?\(?\d(?:[ .()-]{0,2}\d){8,14}(?!\d)/g;
+/** Thai digits are read as the digits they are, so digits U+0E50..U+0E59 are caught like ASCII ones */
+const THAI_DIGITS = /[\u0e50-\u0e59]/g;
 
 function luhn(digits: string): boolean {
   let sum = 0;
@@ -30,7 +33,10 @@ function luhn(digits: string): boolean {
 }
 
 export function redactText(text: string, kinds: readonly string[]): string {
-  let result = text;
+  const digits = kinds.some((kind) => kind !== 'EMAIL');
+  let result = digits
+    ? text.replace(THAI_DIGITS, (digit) => String(digit.charCodeAt(0) - 0x0e50))
+    : text;
   if (kinds.includes('EMAIL')) result = result.replace(EMAIL, '[EMAIL]');
   if (kinds.includes('CARD'))
     result = result.replace(CARD, (match) => {

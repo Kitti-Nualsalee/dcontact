@@ -32,3 +32,14 @@ test('values: strings are redacted, other types pass', () => {
     d: true,
   });
 });
+
+test('catches Thai digits, dots and numbers spaced digit by digit', () => {
+  for (const text of [
+    '๐๘๑๒๓๔๕๖๗๘', // allow-thai: Thai digits on purpose
+    '081.234.5678',
+    '0 8 1 2 3 4 5 6 7 8',
+    '(02) 123 4567',
+  ])
+    assert.equal(redactText(`call ${text} now`, ['PHONE']), 'call [PHONE] now', text);
+  assert.equal(redactText('id 1.2345.67890.12.3', ['NATIONAL_ID']), 'id [NATIONAL_ID]');
+});

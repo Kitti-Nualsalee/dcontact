@@ -13,6 +13,8 @@ import { AccountSecretBox } from './account-identity.js';
 import { FlowAuthoring } from './flow-authoring.js';
 import { FlowAutomation } from './flow-automation.js';
 import { createChatFlowHost } from './flow-chat-wiring.js';
+import { releaseFlowRun } from './flow-chat-host.js';
+import { withTenantDatabaseTransaction } from '@d-contact/db';
 import { FlowError } from './flow-errors.js';
 import { FlowOutboundWorker } from './flow-outbound-worker.js';
 import { WebchatHub } from './webchat-hub.js';
@@ -228,15 +230,18 @@ async function visit(
   authoring: FlowAuthoring | null,
 ) {
   const kicked: string[] = [];
+  let now = new Date();
+  const clock = () => now;
   const service = new WebchatService(application, new WebchatHub(), {
-    flows: createChatFlowHost(undefined, (tenantId) => kicked.push(tenantId)),
+    now: clock,
+    flows: createChatFlowHost(clock, (tenantId) => kicked.push(tenantId)),
   });
   const worker = new FlowOutboundWorker(
     application,
     box,
     (tenantId, interactionId, event, claim) =>
       service.deliverFlowAnswer(tenantId, interactionId, event, claim),
-    { allowPrivate: true, retryDelayMs: 1 },
+    { allowPrivate: true, retryDelayMs: 1, now: clock },
   );
   const session = await service.startSession(t.tenantId, widgetId, {
     origin: 'https://shop.test',
@@ -252,6 +257,9 @@ async function visit(
   return {
     service,
     kicked,
+    advance: (ms: number) => {
+      now = new Date(now.getTime() + ms);
+    },
     authoring: authoring ?? new FlowAuthoring(application),
     send: async (text: string) => {
       await service.visitorSend(t.tenantId, session.sessionId, session.token, {
@@ -364,7 +372,7 @@ test('an outside bot is called by the worker, signed, with personal data masked'
   assert.deepEqual(start.inputs, { phone: '[PHONE]' });
   const [stamp, mac] = String(first.headers['x-dcontact-signature']).split(',');
   const expected = createHmac('sha256', secret)
-    .update(`${stamp!.slice(2)}.${first.body}`)
+    .update(`${stamp!.slice(2)}.POST.${first.path}.${first.body}`)
     .digest('hex');
   assert.equal(mac, `v1=${expected}`);
   assert.ok((await c.state()).messages.some((m) => m.bot && m.text === 'Hello from outside'));
@@ -568,4 +576,93 @@ test('the registry: only an Admin changes it, the secret is shown once, and tena
     return tx.flowConnection.count();
   });
   assert.equal(leaked, 0);
+});
+
+async function outsideBot(t: Awaited<ReturnType<typeof tenant>>) {
+  const { connection } = await t.automation.createConnection(t.admin, {
+    name: 'Slow endpoint',
+    baseUrl: await baseUrl(),
+  });
+  const { participant } = await t.automation.createParticipant(t.admin, {
+    name: 'Slow bot',
+    kind: 'EXTERNAL_HTTP',
+    connectionId: connection.id,
+  });
+  return participant;
+}
+
+test('a request whose turn timed out is not sent, and an answer nobody holds is not taken', async () => {
+  const t = await tenant();
+  const participant = await outsideBot(t);
+  received.length = 0;
+  answer = () => ({ status: 500, body: {} });
+  const c = await chat(t, botDocument(participant.id, t.queueId));
+  await c.send('hi');
+  // the bot's turn (20 s) runs out before any worker sent the request
+  c.advance(21_000);
+  await c.service.tick(t.tenantId);
+  assert.equal((await c.state()).status, 'WAITING');
+  await c.work();
+  assert.equal(
+    received.filter((r) => (JSON.parse(r.body) as { event: string }).event === 'start').length,
+    0,
+  );
+  const start = await owner.flowOutboundRequest.findFirstOrThrow({
+    where: { tenantId: t.tenantId, turn: 1 },
+  });
+  assert.equal(start.result, 'STALE');
+  assert.equal(start.payload, null);
+
+  // a delivery whose claim was lost (another worker answered) changes nothing
+  const before = (await c.state()).messages.length;
+  const interaction = await c.interaction();
+  await c.service.deliverFlowAnswer(
+    t.tenantId,
+    interaction.id,
+    { type: 'participant.error', token: 'whatever', error: 'UNAVAILABLE' },
+    async () => false,
+  );
+  assert.equal((await c.state()).messages.length, before);
+});
+
+test('a bot switched off mid-session stops at once and the flow takes failed', async () => {
+  const t = await tenant();
+  const { participant } = await t.automation.createParticipant(t.admin, {
+    name: 'Practice bot',
+    kind: 'SIMULATOR',
+    script: sampleSimulatorScript(),
+  });
+  const c = await chat(t, botDocument(participant.id, t.queueId));
+  await c.send('hi');
+  assert.equal((await c.state()).status, 'BOT');
+  await t.automation.updateParticipant(t.admin, participant.id, {
+    expectedRevision: participant.revision,
+    enabled: false,
+  });
+  await c.send('order please');
+  assert.equal((await c.state()).status, 'WAITING');
+  const session = await owner.automationSession.findFirstOrThrow({
+    where: { tenantId: t.tenantId },
+  });
+  assert.equal(session.status, 'FAILED');
+});
+
+test('a run released by the host ends its bot session', async () => {
+  const t = await tenant();
+  const { participant } = await t.automation.createParticipant(t.admin, {
+    name: 'Practice bot',
+    kind: 'SIMULATOR',
+    script: sampleSimulatorScript(),
+  });
+  const c = await chat(t, botDocument(participant.id, t.queueId));
+  await c.send('hi');
+  const interaction = await c.interaction();
+  await withTenantDatabaseTransaction(application, t.tenantId, (tx) =>
+    releaseFlowRun(tx, t.tenantId, interaction.id, 'TEST', new Date()),
+  );
+  const session = await owner.automationSession.findFirstOrThrow({
+    where: { tenantId: t.tenantId },
+  });
+  assert.equal(session.status, 'ENDED');
+  assert.ok(session.endedAt);
 });

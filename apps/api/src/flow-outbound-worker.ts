@@ -50,6 +50,12 @@ export interface FlowOutboundWorkerOptions {
 
 const LEASE_MS = 90_000;
 const BATCH = 20;
+/** after a kick: look at once, then again when the flow's transaction had not committed yet */
+const KICK_DELAYS_MS = [50, 300, 1_000];
+/** claims of one request before it is given up (each lost claim means a worker stopped mid-send) */
+const MAX_ATTEMPTS = 3;
+/** a request nobody could send in this long is given up and its text cleared */
+const STUCK_MS = 30 * 60_000;
 /** a participant that said it would answer later and has not, is given up after this long */
 const AWAITING_GIVE_UP_MS = 10 * 60_000;
 const KEEP_DONE_MS = 7 * 86_400_000;
@@ -65,13 +71,14 @@ interface ClaimedRow {
   participant_id: string | null;
   connection_id: string | null;
   payload: Record<string, unknown>;
+  attempts: number;
 }
 
 interface Endpoint {
   id: string;
   baseUrl: string;
   timeoutMs: number;
-  secret: string | null;
+  secret: string;
 }
 
 function errorFields(error: unknown) {
@@ -93,7 +100,6 @@ function parseJson(body: string): unknown {
 export class FlowOutboundWorker {
   private readonly worker = `${hostname()}:${process.pid}`;
   private readonly pending = new Set<string>();
-  private readonly rounds = new Map<string, Promise<boolean>>();
   private readonly running = new Set<Promise<unknown>>();
   private readonly now: () => Date;
   private readonly log: (event: Record<string, unknown>) => void;
@@ -114,17 +120,27 @@ export class FlowOutboundWorker {
     return withTenantDatabaseTransaction(this.database, tenantId, work);
   }
 
-  /** A flow wrote a request; look once its transaction has committed. */
+  /**
+   * A flow wrote a request inside its transaction, which may not have committed yet: look soon, and
+   * again a little later when nothing was there to take, so a slow commit does not wait for the loop.
+   */
   kick(tenantId: string): void {
     this.pending.add(tenantId);
-    const timer = setTimeout(() => {
-      const work = this.run(tenantId).catch((error: unknown) =>
-        this.log({ event: 'flow.outbound_failed', tenantId, ...errorFields(error) }),
-      );
-      this.running.add(work);
-      void work.finally(() => this.running.delete(work));
-    }, 50);
-    timer.unref?.();
+    const attempt = (index: number) => {
+      const timer = setTimeout(() => {
+        const work = this.round(tenantId)
+          .then(({ claimed }) => {
+            if (!claimed && index + 1 < KICK_DELAYS_MS.length) attempt(index + 1);
+          })
+          .catch((error: unknown) =>
+            this.log({ event: 'flow.outbound_failed', tenantId, ...errorFields(error) }),
+          );
+        this.running.add(work);
+        void work.finally(() => this.running.delete(work));
+      }, KICK_DELAYS_MS[index]);
+      timer.unref?.();
+    };
+    attempt(0);
   }
 
   /** Resolves when the work started by `kick` has finished (tests, shutdown). */
@@ -132,53 +148,55 @@ export class FlowOutboundWorker {
     while (this.running.size) await Promise.all([...this.running]);
   }
 
-  /** Finds the tenants with requests waiting, e.g. after a restart. */
+  /**
+   * Finds the tenants with requests waiting, e.g. after a restart, and tidies every tenant's rows (also
+   * of tenants that are no longer active), so no customer text stays in a row nobody will send.
+   */
   async discover(): Promise<void> {
     const tenants = await this.database.tenant.findMany({
-      where: { lifecycleStatus: 'ACTIVE' },
-      select: { id: true },
+      select: { id: true, lifecycleStatus: true },
     });
-    for (const { id } of tenants) {
-      const waiting = await this.tenant(id, (tx) =>
-        tx.flowOutboundRequest.count({
+    const now = this.now();
+    for (const { id, lifecycleStatus } of tenants) {
+      const waiting = await this.tenant(id, async (tx) => {
+        await this.tidy(tx, id, now, lifecycleStatus !== 'ACTIVE');
+        return tx.flowOutboundRequest.count({
           where: { tenantId: id, status: { in: ['PENDING', 'SENDING', 'AWAITING_CALLBACK'] } },
-        }),
-      );
-      if (waiting > 0) this.pending.add(id);
+        });
+      });
+      if (waiting > 0 && lifecycleStatus === 'ACTIVE') this.pending.add(id);
     }
   }
 
+  /** One round for every tenant with requests waiting; tenants do not wait for each other. */
   async runAll(): Promise<void> {
-    for (const tenantId of [...this.pending]) {
-      try {
-        if (!(await this.run(tenantId))) this.pending.delete(tenantId);
-      } catch (error) {
-        this.log({ event: 'flow.outbound_failed', tenantId, ...errorFields(error) });
-      }
-    }
+    await Promise.all(
+      [...this.pending].map(async (tenantId) => {
+        try {
+          if (!(await this.run(tenantId))) this.pending.delete(tenantId);
+        } catch (error) {
+          this.log({ event: 'flow.outbound_failed', tenantId, ...errorFields(error) });
+        }
+      }),
+    );
   }
 
-  /** One round per tenant at a time in this process. Returns whether requests are still waiting. */
-  run(tenantId: string): Promise<boolean> {
-    const previous = this.rounds.get(tenantId) ?? Promise.resolve(true);
-    const next = previous.catch(() => true).then(() => this.round(tenantId));
-    this.rounds.set(tenantId, next);
-    void next
-      .finally(() => {
-        if (this.rounds.get(tenantId) === next) this.rounds.delete(tenantId);
-      })
-      .catch(() => undefined);
-    return next;
+  /**
+   * One round for a tenant. Rounds may overlap (in this process or another): each claims its own rows
+   * with SKIP LOCKED. Returns whether requests are still waiting.
+   */
+  async run(tenantId: string): Promise<boolean> {
+    return (await this.round(tenantId)).waiting;
   }
 
-  private async round(tenantId: string): Promise<boolean> {
+  private async round(tenantId: string): Promise<{ claimed: number; waiting: boolean }> {
     const now = this.now();
     const claim = `${this.worker}:${randomUUID()}`;
     const claimed = await this.tenant(tenantId, async (tx) => {
       await this.tidy(tx, tenantId, now);
       const rows = await tx.$queryRaw<ClaimedRow[]>(Prisma.sql`
         SELECT id, run_id, interaction_id, kind, token, session_id, turn, participant_id, connection_id,
-          payload
+          payload, attempts
         FROM flow_outbound_requests
         WHERE tenant_id = ${tenantId}::uuid
           AND (status = 'PENDING'
@@ -186,6 +204,15 @@ export class FlowOutboundWorker {
               AND locked_at < ${new Date(now.getTime() - LEASE_MS).toISOString()}::timestamptz))
         ORDER BY created_at, id LIMIT ${BATCH}
         FOR UPDATE SKIP LOCKED`);
+      // a request that keeps losing its worker (a crash while sending) is given up, not sent forever
+      const tired = rows.filter((row) => row.attempts >= MAX_ATTEMPTS);
+      if (tired.length)
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE flow_outbound_requests
+          SET status = 'FAILED', result = 'TOO_MANY_ATTEMPTS', payload = NULL,
+            completed_at = ${now.toISOString()}::timestamptz
+          WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${tired.map((row) => row.id)}::uuid[])`);
+      rows.splice(0, rows.length, ...rows.filter((row) => row.attempts < MAX_ATTEMPTS));
       if (rows.length)
         await tx.$executeRaw(Prisma.sql`
           UPDATE flow_outbound_requests
@@ -194,7 +221,18 @@ export class FlowOutboundWorker {
           WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${rows.map((row) => row.id)}::uuid[])`);
       return rows;
     });
-    for (const row of claimed) {
+    // sent side by side: one slow bot must not make the next chat's request wait past its turn
+    await Promise.all(claimed.map((row) => this.handleSafely(tenantId, row, claim)));
+    const waiting = await this.tenant(tenantId, (tx) =>
+      tx.flowOutboundRequest.count({
+        where: { tenantId, status: { in: ['PENDING', 'SENDING', 'AWAITING_CALLBACK'] } },
+      }),
+    );
+    return { claimed: claimed.length, waiting: waiting > 0 };
+  }
+
+  private async handleSafely(tenantId: string, row: ClaimedRow, claim: string): Promise<void> {
+    {
       try {
         await this.handle(tenantId, row, claim);
       } catch (error) {
@@ -210,16 +248,17 @@ export class FlowOutboundWorker {
         );
       }
     }
-    const waiting = await this.tenant(tenantId, (tx) =>
-      tx.flowOutboundRequest.count({
-        where: { tenantId, status: { in: ['PENDING', 'SENDING', 'AWAITING_CALLBACK'] } },
-      }),
-    );
-    return waiting > 0;
   }
 
   /** Gives up answers that never came and deletes old rows. */
-  private async tidy(tx: Tx, tenantId: string, now: Date) {
+  private async tidy(tx: Tx, tenantId: string, now: Date, inactive = false) {
+    // a tenant that stopped, or a request nobody could send for long: nothing will send it any more
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE flow_outbound_requests
+      SET status = 'FAILED', result = 'GIVEN_UP', payload = NULL,
+        completed_at = ${now.toISOString()}::timestamptz
+      WHERE tenant_id = ${tenantId}::uuid AND status IN ('PENDING', 'SENDING')
+        AND (${inactive} OR created_at < ${new Date(now.getTime() - STUCK_MS).toISOString()}::timestamptz)`);
     await tx.$executeRaw(Prisma.sql`
       UPDATE flow_outbound_requests
       SET status = 'FAILED', result = 'NO_CALLBACK', payload = NULL,
@@ -267,11 +306,12 @@ export class FlowOutboundWorker {
 
   private async endpoint(tenantId: string, row: ClaimedRow): Promise<Endpoint | null> {
     return this.tenant(tenantId, async (tx) => {
+      // a participant switched off stops talking at once, also inside a session it had started
       const connectionId =
         row.connection_id ??
         (
           await tx.automationParticipant.findFirst({
-            where: { tenantId, id: row.participant_id ?? undefined },
+            where: { tenantId, id: row.participant_id ?? undefined, enabled: true },
             select: { connectionId: true },
           })
         )?.connectionId;
@@ -280,26 +320,35 @@ export class FlowOutboundWorker {
         where: { tenantId, id: connectionId, enabled: true },
         select: { id: true, baseUrl: true, timeoutMs: true, secretSealed: true },
       });
-      if (!connection) return null;
+      // nothing is sent unsigned: without the key or the secret the endpoint is unavailable
+      if (!connection?.secretSealed || !this.box) return null;
+      let secret: string;
+      try {
+        secret = this.box.open(
+          connection.secretSealed,
+          connectionSealContext(tenantId, connection.id),
+        );
+      } catch {
+        return null;
+      }
       return {
         id: connection.id,
         baseUrl: connection.baseUrl,
         timeoutMs: connection.timeoutMs,
-        secret:
-          connection.secretSealed && this.box
-            ? this.box.open(connection.secretSealed, connectionSealContext(tenantId, connection.id))
-            : null,
+        secret,
       };
     });
   }
 
-  private headers(endpoint: Endpoint, body: string, key: string): Record<string, string> {
+  private headers(
+    endpoint: Endpoint,
+    request: { method: string; url: string; body: string },
+    key: string,
+  ): Record<string, string> {
     const timestamp = Math.floor(this.now().getTime() / 1000);
     return {
       'idempotency-key': key,
-      ...(endpoint.secret
-        ? { 'x-dcontact-signature': signature(endpoint.secret, timestamp, body) }
-        : {}),
+      'x-dcontact-signature': signature(endpoint.secret, timestamp, request),
     };
   }
 
@@ -340,7 +389,11 @@ export class FlowOutboundWorker {
         url: endpoint.baseUrl,
         method: 'POST',
         body,
-        headers: this.headers(endpoint, body, `${request.sessionId}:${request.turn}`),
+        headers: this.headers(
+          endpoint,
+          { method: 'POST', url: endpoint.baseUrl, body },
+          `${request.sessionId}:${request.turn}`,
+        ),
         timeoutMs: Math.min(request.deadlineMs, endpoint.timeoutMs),
       },
       { allowPrivate: this.options.allowPrivate, maxBytes: PARTICIPANT_LIMITS.replyBytes },
@@ -399,7 +452,11 @@ export class FlowOutboundWorker {
           url: `${endpoint.baseUrl}${payload.path}`,
           method: payload.method,
           ...(body !== undefined ? { body } : {}),
-          headers: this.headers(endpoint, body ?? '', payload.idempotencyKey),
+          headers: this.headers(
+            endpoint,
+            { method: payload.method, url: `${endpoint.baseUrl}${payload.path}`, body: body ?? '' },
+            payload.idempotencyKey,
+          ),
           timeoutMs: Math.min(payload.timeoutMs, endpoint.timeoutMs),
         },
         { allowPrivate: this.options.allowPrivate, maxBytes: PARTICIPANT_LIMITS.replyBytes },

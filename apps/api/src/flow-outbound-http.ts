@@ -76,8 +76,18 @@ export function isInternalAddress(address: string): boolean {
   return true;
 }
 
-export function signature(secret: string, timestamp: number, body: string): string {
-  return `t=${timestamp},v1=${createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`;
+/**
+ * `t=<ts>,v1=<hex HMAC-SHA256(secret, "<ts>.<METHOD>.<path and query>.<body>")>`: the method and the
+ * path are signed too, so a signature cannot be replayed against another path of the same endpoint.
+ */
+export function signature(
+  secret: string,
+  timestamp: number,
+  request: { method: string; url: string; body: string },
+): string {
+  const url = new URL(request.url);
+  const signed = `${timestamp}.${request.method.toUpperCase()}.${url.pathname}${url.search}.${request.body}`;
+  return `t=${timestamp},v1=${createHmac('sha256', secret).update(signed).digest('hex')}`;
 }
 
 /** how old a signed callback may be, either way */
