@@ -21,6 +21,8 @@ export type ChatNotice = 'queueFull' | 'rate' | 'limit';
 
 export interface ViewMessage extends ChatMessage {
   pending?: 'sending' | 'failed';
+  /** #1201 the flow choice a pending message answers, so a retry sends it again */
+  quickReplyId?: string;
 }
 
 export interface ChatView {
@@ -89,6 +91,10 @@ export class ChatController {
    * reach the server in either order, and the second would then be stored (and open the chat) first.
    */
   private outbox: Promise<void> = Promise.resolve();
+  /** messages queued and not yet answered */
+  private queued = 0;
+  /** a queued message was refused: the ones queued behind it are not sent until the queue drains */
+  private held = false;
   private cursor: string | null = null;
   private version = '';
   private poll: AbortController | null = null;
@@ -246,6 +252,7 @@ export class ChatController {
       text: body,
       clientId,
       pending: 'sending',
+      ...(quickReplyId ? { quickReplyId } : {}),
     };
     this.set({ messages: [...this.view.messages, pending], notice: null });
     await this.enqueue(clientId, body, quickReplyId);
@@ -255,18 +262,37 @@ export class ChatController {
     const message = this.view.messages.find((entry) => entry.id === localId);
     if (!message?.clientId || message.pending !== 'failed' || !message.text) return;
     this.mark(message.clientId, 'sending');
-    await this.enqueue(message.clientId, message.text);
+    await this.enqueue(message.clientId, message.text, message.quickReplyId);
   }
 
-  /** Delivers after every message queued before it has been answered, whether it was stored or failed. */
+  /**
+   * Delivers after every message queued before it has been answered. When one is refused, the messages
+   * queued behind it are held back as failed (or dropped with it when no Agent is online) rather than sent
+   * ahead of it: the visitor retries them in the order they choose.
+   */
   private enqueue(clientId: string, text: string, quickReplyId?: string): Promise<void> {
-    const turn = this.outbox.then(() => {
-      // a reset while it waited (e.g. the session became invalid) took the message off the view
-      const waiting = this.view.messages.some(
-        (message) => message.pending === 'sending' && message.clientId === clientId,
-      );
-      return waiting ? this.deliver(clientId, text, quickReplyId) : undefined;
-    });
+    this.queued += 1;
+    const turn = this.outbox
+      .then(async () => {
+        // a reset while it waited (e.g. the session became invalid) took the message off the view
+        const waiting = this.view.messages.some(
+          (message) => message.pending === 'sending' && message.clientId === clientId,
+        );
+        if (!waiting) return;
+        if (this.held) {
+          if (this.view.phase === 'offline')
+            this.set({
+              messages: this.view.messages.filter((message) => message.clientId !== clientId),
+            });
+          else this.mark(clientId, 'failed');
+          return;
+        }
+        if (!(await this.deliver(clientId, text, quickReplyId))) this.held = true;
+      })
+      .finally(() => {
+        this.queued -= 1;
+        if (!this.queued) this.held = false;
+      });
     this.outbox = turn.catch(() => undefined);
     return turn;
   }
@@ -279,7 +305,8 @@ export class ChatController {
     });
   }
 
-  private async deliver(clientId: string, text: string, quickReplyId?: string) {
+  /** true when the server stored the message */
+  private async deliver(clientId: string, text: string, quickReplyId?: string): Promise<boolean> {
     try {
       if (!this.session) {
         // Two messages sent before the session exists must share it: otherwise each opens its own chat.
@@ -308,6 +335,7 @@ export class ChatController {
         ...(this.view.phase === 'ready' ? { phase: 'waiting' as const } : {}),
       });
       this.startPolling();
+      return true;
     } catch (error) {
       const code = error instanceof ChatApiError ? error.code : '';
       if (code === 'NO_AGENT_ONLINE') {
@@ -315,17 +343,18 @@ export class ChatController {
           phase: 'offline',
           messages: this.view.messages.filter((message) => message.clientId !== clientId),
         });
-        return;
+        return false;
       }
       if (code === 'CHAT_ENDED' || code === 'SESSION_INVALID') {
         // the chat closed while the visitor was typing: show what the server has
         this.mark(clientId, 'failed');
         if (this.session && code === 'CHAT_ENDED') this.startPolling();
         else this.reset('ready');
-        return;
+        return false;
       }
       this.mark(clientId, 'failed');
       if (NOTICE[code]) this.set({ notice: NOTICE[code] });
+      return false;
     }
   }
 

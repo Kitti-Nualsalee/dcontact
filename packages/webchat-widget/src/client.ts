@@ -61,19 +61,32 @@ export interface ChatApi {
   end(session: StoredSession): Promise<void>;
 }
 
+/**
+ * A write that has had no answer by then fails, so a stalled network turns a message into one the visitor can
+ * retry instead of holding every message queued behind it. Retrying is safe: a message is keyed by its client id.
+ */
+export const CHAT_WRITE_TIMEOUT_MS = 20_000;
+
 export function createChatApi(base: string, tenantId: string, widgetId: string): ChatApi {
-  async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const response = await fetch(new URL(path, base), {
-      ...init,
-      credentials: 'omit',
-      cache: 'no-store',
-      headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
-    });
-    if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as { code?: string } | null;
-      throw new ChatApiError(response.status, body?.code ?? 'REQUEST_FAILED');
+  async function call<T>(path: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
+    const timeout = timeoutMs ? new AbortController() : null;
+    const timer = timeout ? setTimeout(() => timeout.abort(), timeoutMs) : undefined;
+    try {
+      const response = await fetch(new URL(path, base), {
+        ...init,
+        ...(timeout ? { signal: timeout.signal } : {}),
+        credentials: 'omit',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { code?: string } | null;
+        throw new ChatApiError(response.status, body?.code ?? 'REQUEST_FAILED');
+      }
+      return (await response.json()) as T;
+    } finally {
+      clearTimeout(timer);
     }
-    return (await response.json()) as T;
   }
   const auth = (session: StoredSession) => ({ authorization: `Bearer ${session.token}` });
   const sessionPath = (session: StoredSession) =>
@@ -81,10 +94,14 @@ export function createChatApi(base: string, tenantId: string, widgetId: string):
   return {
     bootstrap: () => call(`public/${tenantId}/${widgetId}/bootstrap`),
     async startSession(input) {
-      const created = await call<StoredSession>(`public/${tenantId}/${widgetId}/sessions`, {
-        method: 'POST',
-        body: JSON.stringify(input),
-      });
+      const created = await call<StoredSession>(
+        `public/${tenantId}/${widgetId}/sessions`,
+        {
+          method: 'POST',
+          body: JSON.stringify(input),
+        },
+        CHAT_WRITE_TIMEOUT_MS,
+      );
       return { sessionId: created.sessionId, token: created.token };
     },
     state(session, query) {
@@ -98,11 +115,11 @@ export function createChatApi(base: string, tenantId: string, widgetId: string):
       });
     },
     async send(session, input) {
-      const sent = await call<{ message: ChatMessage }>(`${sessionPath(session)}/messages`, {
-        method: 'POST',
-        headers: auth(session),
-        body: JSON.stringify(input),
-      });
+      const sent = await call<{ message: ChatMessage }>(
+        `${sessionPath(session)}/messages`,
+        { method: 'POST', headers: auth(session), body: JSON.stringify(input) },
+        CHAT_WRITE_TIMEOUT_MS,
+      );
       return sent.message;
     },
     async end(session) {
