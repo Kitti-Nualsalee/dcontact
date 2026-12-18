@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   ForbiddenException,
@@ -8,7 +7,6 @@ import {
   HttpCode,
   HttpException,
   Inject,
-  NotFoundException,
   Post,
   Put,
   Req,
@@ -97,16 +95,22 @@ export class CrmScreenPopController {
     const interactionId = body?.interactionId;
     const moment = body?.moment;
     if (typeof interactionId !== 'string' || !UUID.test(interactionId)) {
-      throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'interactionId' });
+      throw new HttpException(
+        { error: { code: 'VALIDATION_FAILED', field: 'interactionId' } },
+        STATUS.VALIDATION_FAILED,
+      );
     }
     if (moment !== 'RINGING' && moment !== 'ANSWERED') {
-      throw new BadRequestException({ code: 'VALIDATION_FAILED', field: 'moment' });
+      throw new HttpException(
+        { error: { code: 'VALIDATION_FAILED', field: 'moment' } },
+        STATUS.VALIDATION_FAILED,
+      );
     }
     try {
       return await this.service.render(actor, { interactionId, moment });
     } catch (error) {
       if (error instanceof CrmUrlError && error.code === 'NOT_FOUND')
-        throw new NotFoundException({ code: 'NOT_FOUND' });
+        throw new HttpException({ error: { code: 'NOT_FOUND' } }, STATUS.NOT_FOUND);
       throw error;
     }
   }

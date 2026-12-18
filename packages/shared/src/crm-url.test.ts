@@ -42,6 +42,19 @@ test('every value is URL-encoded and can not leave the origin', () => {
   const evil = renderCrmUrl('https://crm.example.com/{queue}', { queue: '@evil.com\\..//' });
   assert.equal(new URL(evil).origin, 'https://crm.example.com');
   assert.equal(renderCrmUrl(template, {}), 'https://crm.example.com/c/?q=');
+  // a dot segment as a value would climb out of its place in the path
+  assert.equal(
+    renderCrmUrl('https://crm.example.com/x/{phone}/y', { phone: '..' }),
+    'https://crm.example.com/x//y',
+  );
+  assert.equal(
+    renderCrmUrl('https://crm.example.com/x/{queue}', { queue: '.' }),
+    'https://crm.example.com/x/',
+  );
+  assert.equal(
+    renderCrmUrl('https://crm.example.com/x/{queue}', { queue: '...' }),
+    'https://crm.example.com/x/...',
+  );
   assert.throws(() => renderCrmUrl('http://x/{phone}', {}));
 });
 

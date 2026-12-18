@@ -50,6 +50,8 @@ export function useCrmPop(input: {
 }): CrmNotice | undefined {
   const { interaction, call, deviceEnabled, enabled } = input;
   const tried = useRef(new Set<string>());
+  const callNow = useRef(call);
+  callNow.current = call;
   const [told, setTold] = useState<CrmNotice>();
   const id = interaction?.id;
   const state = interaction?.state;
@@ -72,12 +74,15 @@ export function useCrmPop(input: {
       }
       void window.dphone.crmOpen(interactionId, moment).then(
         (result) => {
-          if (stopped) return;
+          // a result still counts when the call moved on (ringing to answered); not after the call is over
+          if (callNow.current === 'IDLE') return;
           if (result === 'NO_IDENTIFIER' || result === 'FAILED')
             // a later failure does not replace what the Agent was told about the missing number
             setTold((current) => (current === 'NO_IDENTIFIER' ? current : result));
         },
-        () => setTold((current) => current ?? 'FAILED'),
+        () => {
+          if (callNow.current !== 'IDLE') setTold((current) => current ?? 'FAILED');
+        },
       );
       return true;
     };

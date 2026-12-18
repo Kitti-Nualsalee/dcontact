@@ -75,7 +75,6 @@ test('#1340: a bad answer, a foreign origin or a browser that refuses opens noth
   const request = { interactionId: CALL, moment: 'ANSWERED' };
   for (const answer of [
     () => json({}, 500),
-    () => json({}, 404),
     () => new Response('not json', { status: 200 }),
     () => json({ status: 'open', url: 'https://evil.example.com/c', origin: ORIGIN }),
     () =>
@@ -106,4 +105,32 @@ test('#1340: the list of opened calls forgets the oldest, not the newest', () =>
   for (let index = 0; index < 205; index += 1) opened.add(`call-${index}`);
   assert.equal(opened.has('call-0'), false);
   assert.equal(opened.has('call-204'), true);
+});
+
+test('#1340: a server without the route, a call that is not ours and an ended call say nothing to the Agent', async () => {
+  for (const answer of [
+    () => json({}, 404),
+    () => json({}, 403),
+    () => json({ status: 'ended' }),
+  ]) {
+    const { state, deps } = setup(answer);
+    assert.equal(await openCrmPage(deps, { interactionId: CALL, moment: 'ANSWERED' }), 'OFF');
+    assert.equal(state.opened.length, 0);
+    assert.equal(deps.opened.has(CALL), false);
+  }
+});
+
+test('#1340: two asks for one call at once open the page once', async () => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const { state, deps } = setup(async () => {
+    await gate;
+    return json({ status: 'open', url: `${ORIGIN}/c`, origin: ORIGIN });
+  });
+  const first = openCrmPage(deps, { interactionId: CALL, moment: 'RINGING' });
+  const second = await openCrmPage(deps, { interactionId: CALL, moment: 'ANSWERED' });
+  assert.equal(second, 'ALREADY_OPENED');
+  release();
+  assert.equal(await first, 'OPENED');
+  assert.equal(state.opened.length, 1);
 });

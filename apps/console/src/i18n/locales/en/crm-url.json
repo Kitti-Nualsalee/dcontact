@@ -23,7 +23,10 @@
     "ANSWERED": "When the Agent answers",
     "RINGING": "When the call rings"
   },
+  "eyebrow": "Settings · Integrations",
   "save": "Save",
+  "saving": "Saving…",
+  "conflictNote": "Loading the latest replaces what you typed here. Copy it first if you need it.",
   "cancel": "Cancel",
   "saved": "CRM page saved",
   "savedOff": "CRM page turned off",
@@ -52,7 +55,7 @@
     "invalid": "Fix the address to see the preview.",
     "intro": "For a call with made-up values, D-Phone opens:",
     "opensAt": "Opens on",
-    "needsNumber": "If a caller hides their number, this page is not opened and the Agent is told. Add {contactId} to open it for known customers anyway."
+    "needsNumber": "When a call has no number or customer id to send (for example the caller hides their number, or data rules leave nothing), this page is not opened and the Agent is told."
   },
   "help": {
     "title": "How it works",
@@ -60,7 +63,8 @@
     "encoded": "Every value is encoded, so a value can never change where the address points.",
     "privacy": "Values follow the same data rules as the embedded CRM: a team without access to the customer, or a customer who objects, gets no number or customer id. A withheld caller number is left empty.",
     "embedded": "If the CRM is embedded and holds the Agent's work, nothing is opened, because the CRM already shows the call.",
-    "history": "Every change is recorded in the configuration history.",
+    "history": "Every change is recorded in the configuration history. Only the site of the address and a short fingerprint are kept, not the address itself.",
+    "secrets": "Do not put secrets or API keys in the address: it is opened on Agents' computers and stays in their browser history.",
     "variables": "Variables"
   },
   "variables": {

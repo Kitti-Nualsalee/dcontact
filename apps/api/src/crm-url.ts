@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import {
   CRM_URL_OPEN_ON,
@@ -60,6 +61,21 @@ export function parseCrmUrlInput(body: unknown): { expectedRevision: number } & 
   if (!(CRM_URL_OPEN_ON as readonly unknown[]).includes(openOn))
     throw new CrmUrlError('VALIDATION_FAILED', 'openOn', 'INVALID');
   return { expectedRevision: revision, urlTemplate, openOn: openOn as CrmUrlOpenOn };
+}
+
+/**
+ * The audit is append-only, and a template may carry a key of the customer's CRM that could never be purged. So it
+ * keeps the origin and a short hash of the template: enough to tell that it changed, and to what site.
+ */
+function auditForm(settings: CrmUrlSettings): CrmUrlSettings {
+  const checked = settings.urlTemplate ? checkCrmUrlTemplate(settings.urlTemplate) : undefined;
+  const hash = createHash('sha256').update(settings.urlTemplate).digest('hex').slice(0, 16);
+  return {
+    openOn: settings.openOn,
+    urlTemplate: !settings.urlTemplate
+      ? ''
+      : `${checked?.ok ? checked.origin : 'unknown'} sha256:${hash}`,
+  };
 }
 
 async function requireAdmin(tx: Tx, actor: CrmUrlActor): Promise<void> {
@@ -136,8 +152,8 @@ export function saveCrmUrl(
           tenantId,
           actorUserId: actor.userId,
           changedKeys: [...changedKeys],
-          before: { ...before },
-          after: { ...asked },
+          before: { ...auditForm(before) },
+          after: { ...auditForm(asked) },
           correlationId,
         },
       });
@@ -156,6 +172,8 @@ export type CrmUrlOutcome =
   | { status: 'later' }
   /** embed holds the Agent's lease: the CRM pops by itself */
   | { status: 'embedded' }
+  /** the call is over: its customer values are not given out any more */
+  | { status: 'ended' }
   /** the template needs a customer identifier and the rules leave none */
   | { status: 'no_identifier' }
   | { status: 'open'; url: string; origin: string };
@@ -185,12 +203,17 @@ export class CrmUrlRenderService {
       });
       return lease?.surface === 'embedded'
         ? { status: 'embedded' as const }
-        : { status: 'ready' as const, template: settings.urlTemplate };
+        : { status: 'ready' as const, template: settings.urlTemplate, openOn: settings.openOn };
     });
     if (gate.status !== 'ready') return gate;
 
     const source = await this.deps.screenPop.loadSource(actor, input.interactionId);
+    // not the Agent's own call (also after a transfer to someone else), or not a call of the tenant
     if (!source) throw new CrmUrlError('NOT_FOUND');
+    // the state of the call decides, not the moment the app says: an ended call gives nothing, and a page set for the
+    // answer is not given while the call still rings
+    if (source.callState === 'ENDED') return { status: 'ended' };
+    if (source.callState === 'RINGING' && gate.openOn === 'ANSWERED') return { status: 'later' };
     const decision = await this.deps.disclosure.check({
       tenantId,
       agentUserId: actor.userId,

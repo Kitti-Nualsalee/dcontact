@@ -107,7 +107,14 @@ export function CrmUrlPage({ api, onSignIn }: { api: CrmUrlApi; onSignIn?: () =>
             ...(error instanceof CrmUrlApiError && error.reason ? { reason: error.reason } : {}),
             ...(error instanceof CrmUrlApiError && error.field ? { field: error.field } : {}),
           });
-          window.requestAnimationFrame(() => status.current?.focus());
+          // a problem of the address is told at the field, so the keyboard goes there
+          window.requestAnimationFrame(() =>
+            error instanceof CrmUrlApiError && error.field === 'urlTemplate'
+              ? document
+                  .querySelector<HTMLInputElement>('[data-crm-field="urlTemplate"] input')
+                  ?.focus()
+              : status.current?.focus(),
+          );
         },
       )
       .finally(() => setSaving(false));
@@ -130,6 +137,7 @@ export function CrmUrlPage({ api, onSignIn }: { api: CrmUrlApi; onSignIn?: () =>
   return (
     <main className="crm-root">
       <header className="crm-head">
+        <p className="crm-eyebrow">{t('eyebrow')}</p>
         <h1 ref={heading} tabIndex={-1}>
           {t('title')}
         </h1>
@@ -137,7 +145,7 @@ export function CrmUrlPage({ api, onSignIn }: { api: CrmUrlApi; onSignIn?: () =>
       </header>
 
       {failure ? (
-        <section role="alert" className="crm-alert">
+        <section role="alert" className="crm-callout crm-callout-critical">
           <p>{t(`load.${failure}`)}</p>
           {failure === 'SIGNED_OUT' && onSignIn ? (
             <Button onPress={onSignIn}>{t('signIn')}</Button>
@@ -195,7 +203,7 @@ export function CrmUrlPage({ api, onSignIn }: { api: CrmUrlApi; onSignIn?: () =>
                     variant="primary"
                     isDisabled={!dirty || saving || preview.kind === 'invalid'}
                   >
-                    {t('save')}
+                    {t(saving ? 'saving' : 'save')}
                   </Button>
                   <Button
                     variant="ghost"
@@ -225,7 +233,12 @@ export function CrmUrlPage({ api, onSignIn }: { api: CrmUrlApi; onSignIn?: () =>
                     : ''}
               </p>
               {problem?.code === 'REVISION_CONFLICT' ? (
-                <Button onPress={() => setRound((value) => value + 1)}>{t('loadLatest')}</Button>
+                <p className="crm-muted">{t('conflictNote')}</p>
+              ) : null}
+              {problem?.code === 'REVISION_CONFLICT' ? (
+                <Button className="crm-reload" onPress={() => setRound((value) => value + 1)}>
+                  {t('loadLatest')}
+                </Button>
               ) : null}
             </section>
 
@@ -259,6 +272,7 @@ export function CrmUrlPage({ api, onSignIn }: { api: CrmUrlApi; onSignIn?: () =>
               <li>{t('help.encoded')}</li>
               <li>{t('help.privacy')}</li>
               <li>{t('help.embedded')}</li>
+              <li>{t('help.secrets')}</li>
               <li>{t('help.history')}</li>
             </ul>
             <h3>{t('help.variables')}</h3>

@@ -79,9 +79,11 @@ export type CrmUrlValues = Partial<Record<CrmUrlVariable, string | null | undefi
 export function renderCrmUrl(template: string, values: CrmUrlValues): string {
   const checked = checkCrmUrlTemplate(template);
   if (!checked.ok) throw new Error(`invalid CRM URL template: ${checked.reason}`);
-  const url = template.replace(TOKEN, (_token, name: string) =>
-    encodeURIComponent(values[name as CrmUrlVariable] ?? ''),
-  );
+  const url = template.replace(TOKEN, (_token, name: string) => {
+    const value = values[name as CrmUrlVariable] ?? '';
+    // `.` and `..` (even as %2E) are dot segments: in a path they would move the URL to another path
+    return value === '.' || value === '..' ? '' : encodeURIComponent(value);
+  });
   // belt and braces: the encoded values can not have moved the URL to another origin
   if (new URL(url).origin !== checked.origin) throw new Error('rendered CRM URL changed origin');
   return url;

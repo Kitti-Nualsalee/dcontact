@@ -164,6 +164,7 @@ async function setup(t: TestContext) {
       caller?: string;
       contact?: string | null;
       queued?: boolean;
+      state?: string;
     },
   ) => {
     const id = randomUUID();
@@ -171,7 +172,7 @@ async function setup(t: TestContext) {
     const contact = input.contact === undefined ? contactId : input.contact;
     await owner.$executeRaw`
       INSERT INTO interactions (id, tenant_id, channel, direction, state, agent_id, contact_id, queue_id, metadata)
-      VALUES (${id}::uuid, ${who.tenantId}::uuid, 'VOICE', 'INBOUND', 'ACTIVE',
+      VALUES (${id}::uuid, ${who.tenantId}::uuid, 'VOICE', 'INBOUND', ${input.state ?? 'ACTIVE'}::"InteractionStateType",
               ${who.users[input.agent ?? 'agent']}::uuid, ${contact}::uuid,
               ${input.queued === false ? null : queue.id}::uuid, ${metadata}::jsonb)`;
     return id;
@@ -252,7 +253,15 @@ test('#1340 the Admin sets the template; others, bad templates and stale saves a
     ],
   );
   await withTenantDatabaseTransaction(application, a.tenantId, async (tx) => {
-    assert.equal(await tx.tenantCrmUrlAuditEvent.count(), 2);
+    const events = await tx.tenantCrmUrlAuditEvent.findMany();
+    assert.equal(events.length, 2);
+    // the template itself is never kept: only its site and a hash
+    for (const event of events)
+      assert.doesNotMatch(
+        JSON.stringify([event.before, event.after]),
+        /phone=|\{phone\}|customers/,
+      );
+    assert.match(JSON.stringify(events), /https:\/\/crm\.example\.test sha256:[0-9a-f]{16}/);
   });
   await assert.rejects(
     withTenantDatabaseTransaction(application, a.tenantId, (tx) =>
@@ -329,6 +338,19 @@ test('#1340 the render follows the privacy rules, the moment, the embedded lease
   await owner.agentWorkSessionLease.deleteMany({ where: { id: embedded.id } });
   await lease(a, 'dphone');
   assert.equal((await render(a, id)).body.status, 'open');
+
+  // the state of the call decides, not the moment the app sends
+  await save(a, 6, TEMPLATE, 'ANSWERED');
+  const ringing = await interaction(a, { state: 'ASSIGNED' });
+  assert.deepEqual((await render(a, ringing, 'ANSWERED')).body, { status: 'later' });
+  const over = await interaction(a, { state: 'COMPLETED' });
+  assert.deepEqual((await render(a, over, 'ANSWERED')).body, { status: 'ended' });
+  await save(a, 7, TEMPLATE, 'RINGING');
+  assert.equal((await render(a, ringing, 'RINGING')).body.status, 'open');
+  assert.deepEqual((await render(a, over, 'RINGING')).body, { status: 'ended' });
+  // a call transferred to someone else is no longer the Agent's
+  await owner.$executeRaw`UPDATE interactions SET agent_id = ${a.users.other}::uuid WHERE id = ${ringing}::uuid`;
+  assert.equal((await render(a, ringing, 'RINGING')).status, 404);
 
   // another Agent's call, an unknown call and another tenant's call are not found
   assert.equal((await render(a, id, 'ANSWERED', 'other')).status, 404);

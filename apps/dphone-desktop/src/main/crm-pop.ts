@@ -20,6 +20,17 @@ export class CrmOpenedCalls {
     return this.ids.has(interactionId);
   }
 
+  /** takes the call before the server is asked, so two asks for one call cannot both open the page */
+  claim(interactionId: string): boolean {
+    if (this.ids.has(interactionId)) return false;
+    this.add(interactionId);
+    return true;
+  }
+
+  release(interactionId: string): void {
+    this.ids.delete(interactionId);
+  }
+
   add(interactionId: string): void {
     this.ids.add(interactionId);
     if (this.ids.size > MAX_REMEMBERED) {
@@ -59,7 +70,23 @@ export async function openCrmPage(
   const { interactionId, moment } = request;
   if (typeof interactionId !== 'string' || !UUID.test(interactionId)) return 'FAILED';
   if (moment !== 'RINGING' && moment !== 'ANSWERED') return 'FAILED';
-  if (deps.opened.has(interactionId)) return 'ALREADY_OPENED';
+  if (!deps.opened.claim(interactionId)) return 'ALREADY_OPENED';
+  let opened = false;
+  try {
+    const result = await ask(deps, interactionId, moment);
+    opened = result === 'OPENED';
+    return result;
+  } finally {
+    // nothing was opened: the call stays free for the other moment
+    if (!opened) deps.opened.release(interactionId);
+  }
+}
+
+async function ask(
+  deps: Parameters<typeof openCrmPage>[0],
+  interactionId: string,
+  moment: CrmMoment,
+): Promise<CrmOpenResult> {
   const response = await forwardApi(
     deps.apiUrl,
     deps.accessToken,
@@ -67,10 +94,12 @@ export async function openCrmPage(
       method: 'POST',
       path: '/api/v1/workspace/agent/crm-screen-pop',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ interactionId, moment: moment satisfies CrmMoment }),
+      body: JSON.stringify({ interactionId, moment }),
     },
     deps.fetchFn,
   );
+  // no such route (an older server, or the page is not turned on) and a call that is not the Agent's: nothing to tell
+  if (response.status === 404 || response.status === 403) return 'OFF';
   if (response.status !== 200) return 'FAILED';
   let body: { status?: unknown; url?: unknown; origin?: unknown };
   try {
@@ -78,6 +107,8 @@ export async function openCrmPage(
   } catch {
     return 'FAILED';
   }
+  // the call is over: nothing to open
+  if (body.status === 'ended') return 'OFF';
   if (typeof body.status === 'string' && KNOWN.has(body.status)) {
     return body.status.toUpperCase() as CrmOpenResult;
   }
@@ -89,6 +120,5 @@ export async function openCrmPage(
   } catch {
     return 'FAILED';
   }
-  deps.opened.add(interactionId);
   return 'OPENED';
 }
