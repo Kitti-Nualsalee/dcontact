@@ -16,6 +16,7 @@ import {
   FLOW_LIMITS,
   FLOW_NODE_TYPES_BY_FAMILY,
   FLOW_SCHEMA_VERSION,
+  FLOW_STEP_NODE_TYPES,
   RESERVED_PORT_IDS,
   outputPorts,
   type FlowDocumentV1,
@@ -63,7 +64,9 @@ export type FlowDiagnosticCode =
   | 'VARIABLE_TYPE_MISMATCH'
   | 'TOO_MANY_VARIABLES'
   | 'SYSTEM_KEY_UNKNOWN'
-  | 'EXPRESSION_INVALID';
+  | 'EXPRESSION_INVALID'
+  /** a sensitive variable would leave the system without being allowed one by one */
+  | 'SENSITIVE_NOT_ALLOWED';
 
 export interface FlowDiagnostic {
   readonly code: FlowDiagnosticCode;
@@ -96,6 +99,10 @@ export interface CompiledFlowV1 {
     readonly businessHoursIds: readonly string[];
     /** VOICE only: prompt files the host must be able to play */
     readonly promptAssetIds?: readonly string[];
+    /** BOT nodes: participants the host must find active */
+    readonly participantIds?: readonly string[];
+    /** API nodes: registered endpoints the host must find active */
+    readonly connectionIds?: readonly string[];
   };
 }
 
@@ -111,6 +118,9 @@ export const FLOW_SYSTEM_KEYS: Readonly<Record<FlowFamily, readonly string[]>> =
 
 const ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const VARIABLE_KEY = /^[a-z][A-Za-z0-9_]{0,39}$/;
+const EXCHANGE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+/** a dot path into a JSON answer: names and array indexes */
+const RESULT_PATH = /^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+)*$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VARIABLE_TYPES: readonly FlowVariableType[] = ['string', 'number', 'boolean'];
 const STRUCTURAL_EXPRESSION_ERRORS = new Set([
@@ -158,6 +168,8 @@ interface Scope {
   readonly queueIds: Set<string>;
   readonly businessHoursIds: Set<string>;
   readonly promptAssetIds: Set<string>;
+  readonly participantIds: Set<string>;
+  readonly connectionIds: Set<string>;
   readonly out: Collector;
 }
 
@@ -462,6 +474,84 @@ function checkCustomPortId(
   seen.add(portId);
 }
 
+function checkInputs(scope: Scope, value: unknown, at: { nodeId: string; path: string }): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length > FLOW_LIMITS.exchangeFields) {
+    scope.out.error('CONFIG_INVALID', `at most ${FLOW_LIMITS.exchangeFields} values`, at);
+    return;
+  }
+  const names = new Set<string>();
+  value.forEach((item: unknown, i: number) => {
+    const itemAt = { nodeId: at.nodeId, path: `${at.path}[${i}]` };
+    if (!isRecord(item) || typeof item.name !== 'string' || !EXCHANGE_NAME.test(item.name)) {
+      scope.out.error('CONFIG_INVALID', 'name must be 1-40 letters, digits or _', itemAt);
+      return;
+    }
+    if (names.has(item.name))
+      scope.out.error('CONFIG_INVALID', `name ${item.name} is used twice`, itemAt);
+    names.add(item.name);
+    if (item.allowSensitive !== undefined && typeof item.allowSensitive !== 'boolean')
+      scope.out.error('CONFIG_INVALID', 'allowSensitive must be boolean', itemAt);
+    checkAssignTarget(scope, item.var, 'any', itemAt);
+    const declaration = typeof item.var === 'string' ? scope.variables.get(item.var) : undefined;
+    if (declaration?.sensitive && item.allowSensitive !== true)
+      scope.out.error(
+        'SENSITIVE_NOT_ALLOWED',
+        `variable ${declaration.key} is sensitive; allow it explicitly to send it out`,
+        itemAt,
+      );
+  });
+}
+
+function checkTargets(
+  scope: Scope,
+  value: unknown,
+  key: 'name' | 'path',
+  at: { nodeId: string; path: string },
+): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length > FLOW_LIMITS.exchangeFields) {
+    scope.out.error('CONFIG_INVALID', `at most ${FLOW_LIMITS.exchangeFields} values`, at);
+    return;
+  }
+  const targets = new Set<string>();
+  value.forEach((item: unknown, i: number) => {
+    const itemAt = { nodeId: at.nodeId, path: `${at.path}[${i}]` };
+    const source = isRecord(item) ? item[key] : undefined;
+    const valid =
+      typeof source === 'string' &&
+      (key === 'name'
+        ? EXCHANGE_NAME.test(source)
+        : source.length <= FLOW_LIMITS.apiResultPathLength && RESULT_PATH.test(source));
+    if (!valid) {
+      scope.out.error('CONFIG_INVALID', `${key} is invalid`, itemAt);
+      return;
+    }
+    const target = (item as Record<string, unknown>).var;
+    checkAssignTarget(scope, target, 'any', itemAt);
+    if (typeof target === 'string') {
+      if (targets.has(target))
+        scope.out.error('CONFIG_INVALID', `variable ${target} is set twice`, itemAt);
+      targets.add(target);
+    }
+  });
+}
+
+function checkRange(
+  scope: Scope,
+  config: Record<string, unknown>,
+  key: string,
+  min: number,
+  max: number,
+  at: { nodeId: string; path: string },
+): void {
+  if (!isPositiveInteger(config[key], min, max))
+    scope.out.error('CONFIG_INVALID', `${key} must be ${min}-${max}`, {
+      nodeId: at.nodeId,
+      path: `${at.path}.${key}`,
+    });
+}
+
 function checkStepNode(scope: Scope, node: Record<string, unknown>, index: number): void {
   const nodeId = node.nodeId as string;
   const path = `nodes[${index}].config`;
@@ -703,6 +793,99 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
         checkAudio(scope, config.waiting[key], { nodeId, path: `${waitingAt.path}.${key}` }, false);
       break;
     }
+    case 'BOT': {
+      if (typeof config.participantId !== 'string' || !UUID.test(config.participantId))
+        scope.out.error('CONFIG_INVALID', 'participantId must be a uuid', {
+          nodeId,
+          path: `${path}.participantId`,
+        });
+      else scope.participantIds.add(config.participantId.toLowerCase());
+      checkInputs(scope, config.inputs, { nodeId, path: `${path}.inputs` });
+      checkTargets(scope, config.outputs, 'name', { nodeId, path: `${path}.outputs` });
+      checkRange(
+        scope,
+        config,
+        'turnTimeoutSec',
+        FLOW_LIMITS.botTurnSecMin,
+        FLOW_LIMITS.botTurnSecMax,
+        at,
+      );
+      checkRange(
+        scope,
+        config,
+        'idleTimeoutSec',
+        FLOW_LIMITS.botIdleSecMin,
+        FLOW_LIMITS.botIdleSecMax,
+        at,
+      );
+      checkRange(
+        scope,
+        config,
+        'sessionTimeoutSec',
+        FLOW_LIMITS.botSessionSecMin,
+        FLOW_LIMITS.botSessionSecMax,
+        at,
+      );
+      checkRange(scope, config, 'maxTurns', 1, FLOW_LIMITS.botTurnsMax, at);
+      break;
+    }
+    case 'API': {
+      if (typeof config.connectionId !== 'string' || !UUID.test(config.connectionId))
+        scope.out.error('CONFIG_INVALID', 'connectionId must be a uuid', {
+          nodeId,
+          path: `${path}.connectionId`,
+        });
+      else scope.connectionIds.add(config.connectionId.toLowerCase());
+      if (config.method !== 'GET' && config.method !== 'POST')
+        scope.out.error('CONFIG_INVALID', 'method must be GET or POST', {
+          nodeId,
+          path: `${path}.method`,
+        });
+      if (config.path !== undefined) {
+        const pathAt = { nodeId, path: `${path}.path` };
+        if (
+          typeof config.path !== 'string' ||
+          config.path.length > FLOW_LIMITS.apiPathLength ||
+          !config.path.startsWith('/') ||
+          /[\s#\\]|\.\.|\/\//.test(config.path.replace(/\{\{[^}]*\}\}/g, 'x'))
+        )
+          scope.out.error(
+            'CONFIG_INVALID',
+            'path must start with / and have no spaces, fragment, .. or //',
+            pathAt,
+          );
+        else
+          for (const ref of placeholders(config.path)) {
+            if (ref.scope === 'vars' && !scope.variables.has(ref.key))
+              scope.out.error('VARIABLE_UNDECLARED', `variable ${ref.key} is not declared`, pathAt);
+            if (ref.scope === 'vars' && scope.variables.get(ref.key)?.sensitive)
+              scope.out.error(
+                'SENSITIVE_NOT_ALLOWED',
+                `variable ${ref.key} is sensitive and cannot be part of a URL`,
+                pathAt,
+              );
+            if (ref.scope === 'system' && !FLOW_SYSTEM_KEYS[scope.family].includes(ref.key))
+              scope.out.error('SYSTEM_KEY_UNKNOWN', `system.${ref.key} is not available`, pathAt);
+          }
+      }
+      if (config.method === 'GET' && config.body !== undefined)
+        scope.out.error('CONFIG_INVALID', 'a GET request has no body', {
+          nodeId,
+          path: `${path}.body`,
+        });
+      checkInputs(scope, config.body, { nodeId, path: `${path}.body` });
+      checkTargets(scope, config.results, 'path', { nodeId, path: `${path}.results` });
+      checkRange(
+        scope,
+        config,
+        'timeoutMs',
+        FLOW_LIMITS.apiTimeoutMsMin,
+        FLOW_LIMITS.apiTimeoutMsMax,
+        at,
+      );
+      checkRange(scope, config, 'retries', 0, FLOW_LIMITS.apiRetriesMax, at);
+      break;
+    }
     case 'END':
       if (scope.family === 'VOICE') {
         refuseKeys(scope, config, ['text'], at);
@@ -767,7 +950,8 @@ function findCycleWithoutWait(
     if (current === 'done') return undefined;
     state.set(id, 'visiting');
     const node = nodes.get(id);
-    if (node && node.type !== 'COLLECT') {
+    // a BOT node waits for the participant and the customer, like COLLECT
+    if (node && node.type !== 'COLLECT' && node.type !== 'BOT') {
       for (const target of Object.values(next.get(id) ?? {})) {
         const found = visit(target);
         if (found) return found;
@@ -814,6 +998,8 @@ export function compileFlow(input: unknown): CompileFlowResult {
     queueIds: new Set(),
     businessHoursIds: new Set(),
     promptAssetIds: new Set(),
+    participantIds: new Set(),
+    connectionIds: new Set(),
     out,
   };
 
@@ -853,7 +1039,7 @@ export function compileFlow(input: unknown): CompileFlowResult {
       out.error('NODE_ID_DUPLICATE', `node ${nodeId} is duplicated`, { nodeId, path });
       return;
     }
-    if (!['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'QUEUE', 'END'].includes(raw.type as string)) {
+    if (!(FLOW_STEP_NODE_TYPES as readonly string[]).includes(raw.type as string)) {
       out.error('NODE_TYPE_UNKNOWN', `node type ${String(raw.type)} is unknown`, { nodeId, path });
       return;
     }
@@ -1000,6 +1186,8 @@ export function compileFlow(input: unknown): CompileFlowResult {
         queueIds: [...scope.queueIds].sort(),
         businessHoursIds: [...scope.businessHoursIds].sort(),
         ...(family === 'VOICE' ? { promptAssetIds: [...scope.promptAssetIds].sort() } : {}),
+        ...(scope.participantIds.size ? { participantIds: [...scope.participantIds].sort() } : {}),
+        ...(scope.connectionIds.size ? { connectionIds: [...scope.connectionIds].sort() } : {}),
       },
     },
   };

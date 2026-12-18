@@ -52,3 +52,17 @@ const encoder = new TextEncoder();
 export function utf8Length(value: string): number {
   return encoder.encode(value).length;
 }
+
+/** Like `interpolate`, for a URL path: each value is URL-encoded, so it cannot add a segment or a query. */
+export function interpolatePath(
+  template: string,
+  scopes: {
+    vars: Readonly<Record<string, FlowScalar>>;
+    system: Readonly<Record<string, FlowScalar>>;
+  },
+): string {
+  return template.replace(PLACEHOLDER, (_match, scope: 'vars' | 'system', key: string) => {
+    const value = scopes[scope][key];
+    return value === null || value === undefined ? '' : encodeURIComponent(String(value));
+  });
+}
