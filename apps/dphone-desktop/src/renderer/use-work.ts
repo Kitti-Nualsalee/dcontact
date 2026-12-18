@@ -4,6 +4,7 @@
  * Agent can work with D-Phone alone, without Workspace open. The app never takes the lease by itself: the Agent
  * presses "start" (or "move here" after confirming), so Workspace in a browser is not pushed aside by surprise.
  */
+import { nextStopError } from './stop-error';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeviceSnapshot, SocketLike } from '@d-contact/device-protocol/client';
 import {
@@ -327,8 +328,9 @@ export function useWork(props: {
     moveHere: () => void link.current?.takeover(),
     stop: async () => {
       const released = (await link.current?.release()) ?? false;
-      if (!released && link.current?.leaseId())
-        setError(busy.current ? 'WORK_SESSION_BUSY' : 'STOP_FAILED');
+      setError((previous) =>
+        nextStopError(previous, released, !!link.current?.leaseId(), busy.current),
+      );
       return released;
     },
     setState: (next) =>

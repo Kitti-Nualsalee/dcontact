@@ -176,3 +176,37 @@ test('#1340: the CRM page route takes only a POST', () => {
     false,
   );
 });
+
+test('#1340: every route the shared Agent API client calls is on the allowlist', async () => {
+  const { createAgentApi } = await import('../../../../packages/agent-work/src/agent-api');
+  const calls: { method: string; path: string }[] = [];
+  const api = createAgentApi({
+    apiUrl: 'https://api.example.com',
+    authorizedFetch: async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ method: init?.method ?? 'GET', path: new URL(String(url)).pathname });
+      return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  } as Parameters<typeof createAgentApi>[0]);
+  const id = '5f0f3a1e-2b55-4c1e-9d2a-0b1c2d3e4f50';
+  const attempts: Promise<unknown>[] = [
+    api.snapshot(),
+    api.chatWrapups(),
+    api.notReadyReasons(),
+    api.notReadyPolicy(),
+    api.setState('lease', { state: 'AVAILABLE' }),
+    api.attachDevice('lease', 'device'),
+    api.dispositionChoices(id),
+    api.wrapup({
+      interactionId: id,
+      policy: 'LEGACY',
+      disposition: 'CUSTOMER_ASSISTED',
+      note: '',
+      commandId: 'c',
+    }),
+    api.wrapup({ interactionId: id, policy: 'VOICE_NOTE_V1', note: 'done', commandId: 'c' }),
+  ];
+  await Promise.allSettled(attempts);
+  assert.ok(calls.length >= 9, `only ${calls.length} calls were recorded`);
+  for (const { method, path } of calls)
+    assert.equal(apiRequestAllowed({ method, path }), true, `${method} ${path}`);
+});
