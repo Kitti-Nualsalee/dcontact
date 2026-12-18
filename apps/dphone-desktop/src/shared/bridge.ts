@@ -72,6 +72,16 @@ export interface ApiResponse {
 
 export type CallAction = 'accept' | 'decline' | 'hangup';
 
+/** #1340 (B1): the moment of a call at which the CRM page may open */
+export type CrmMoment = 'RINGING' | 'ANSWERED';
+
+/**
+ * What came of asking for the CRM page of a call. Only `NO_IDENTIFIER` and `FAILED` are told to the Agent; the rest
+ * are normal (nothing set up, another moment, the CRM is embedded, already opened).
+ */
+export type CrmOpenResult =
+  'OPENED' | 'ALREADY_OPENED' | 'OFF' | 'LATER' | 'EMBEDDED' | 'NO_IDENTIFIER' | 'FAILED';
+
 export interface DphoneBridge {
   boot(): Promise<BootInfo>;
   accessToken(force: boolean): Promise<string | null>;
@@ -85,6 +95,8 @@ export interface DphoneBridge {
   callWork(): Promise<CallWork | null>;
   /** the work session lease and Agent calls (#1340); null when signed out */
   api(request: ApiRequest): Promise<ApiResponse | null>;
+  /** #1340 (B1): asks the server for the CRM page of this call and opens it in the system browser */
+  crmOpen(interactionId: string, moment: CrmMoment): Promise<CrmOpenResult>;
   /** the work session lease this app held, so a restart does not call it "another D-Phone" */
   ownLease(): Promise<string | null>;
   setOwnLease(leaseId: string | null): Promise<void>;
@@ -109,6 +121,7 @@ export const IPC = {
   setDeviceId: 'dphone:set-device-id',
   callWork: 'dphone:call-work',
   api: 'dphone:api',
+  crmOpen: 'dphone:crm-open',
   ownLease: 'dphone:own-lease',
   setOwnLease: 'dphone:set-own-lease',
   reportState: 'dphone:report-state',

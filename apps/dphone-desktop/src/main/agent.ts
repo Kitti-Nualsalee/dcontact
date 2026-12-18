@@ -72,6 +72,8 @@ const API_ROUTES: { methods: readonly string[]; path: RegExp }[] = [
   { methods: ['POST'], path: /^\/api\/v1\/me\/work-session\/takeover$/ },
   { methods: ['GET'], path: /^\/api\/v1\/workspace\/agent\/(snapshot|not-ready-reasons)$/ },
   { methods: ['POST'], path: /^\/api\/v1\/workspace\/agent\/availability$/ },
+  // #1340 (B1): the CRM page of one call, rendered by the server under the privacy rules
+  { methods: ['POST'], path: /^\/api\/v1\/workspace\/agent\/crm-screen-pop$/ },
   { methods: ['PUT'], path: /^\/api\/v1\/workspace\/agent\/voice-devices\/active$/ },
   {
     methods: ['POST'],

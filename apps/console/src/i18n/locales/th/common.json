@@ -33,6 +33,7 @@
       "businessHours": "เวลาทำการ",
       "dispositions": "ผลการติดต่อ",
       "inboundBlocks": "บล็อกสายเข้า",
+      "crmUrl": "หน้า CRM ของสาย",
       "tenantPeople": "บัญชีผู้ใช้",
       "coreSettings": "ตั้งค่าองค์กร",
       "customers": "ลูกค้า",
@@ -225,6 +226,10 @@
       "inboundBlocks": {
         "title": "บล็อกสายเข้า",
         "detail": "เข้าสู่ระบบก่อนดูรายการบล็อกสายเข้า"
+      },
+      "crmUrl": {
+        "title": "หน้า CRM ของสาย",
+        "detail": "เข้าสู่ระบบก่อนเปิดการตั้งค่าหน้า CRM"
       },
       "configHistory": {
         "title": "ประวัติการตั้งค่า",

@@ -129,6 +129,7 @@ test('#1340: the work session routes and wrap-up are allowed', () => {
     ['DELETE', '/api/v1/me/work-session'],
     ['GET', '/api/v1/workspace/agent/snapshot'],
     ['PUT', '/api/v1/workspace/agent/voice-devices/active'],
+    ['POST', '/api/v1/workspace/agent/crm-screen-pop'],
     ['POST', '/api/v1/workspace/agent/interactions/5f0f3a1e-2b55-4c1e-9d2a-0b1c2d3e4f50/wrapup-v1'],
     [
       'GET',
@@ -163,4 +164,15 @@ test('#1340: a gateway path prefix of the API URL is kept, and redirects are ref
   );
   assert.equal(seen?.url, 'https://gw.example.com/dcontact/api/v1/me/work-session');
   assert.equal(seen?.init?.redirect, 'error');
+});
+
+test('#1340: the CRM page route takes only a POST', () => {
+  assert.equal(
+    apiRequestAllowed({ method: 'GET', path: '/api/v1/workspace/agent/crm-screen-pop' }),
+    false,
+  );
+  assert.equal(
+    apiRequestAllowed({ method: 'POST', path: '/api/v1/workspace/agent/crm-screen-pop/x' }),
+    false,
+  );
 });

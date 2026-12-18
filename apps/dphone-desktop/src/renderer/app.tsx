@@ -22,6 +22,7 @@ import { Icon, type IconName } from './icons';
 import { parts, readiness, readinessTone, type Tone } from '@d-contact/dphone-web/readiness';
 import { useDevice, type Device } from './use-device';
 import { useWork } from './use-work';
+import { useCrmPop } from './use-crm-pop';
 import { WorkTab } from './work-tab';
 import { WrapupScreen } from './wrapup-screen';
 import { useFlowData } from './use-flow-data';
@@ -394,6 +395,7 @@ function Phone(props: {
   const tabs = user.agent && !work.noAgent ? VIEWS : VIEWS.filter(([name]) => name !== 'work');
   const interaction = work.snapshot?.interaction;
   const interactionId = interaction?.id;
+  // #1340 (B1): the CRM page of the call, when the tenant set one
   const loadChoices = useCallback(
     () => (interactionId ? work.dispositionChoices(interactionId) : Promise.resolve(null)),
     // `dispositionChoices` only reads the API ref
@@ -401,10 +403,15 @@ function Phone(props: {
     [interactionId],
   );
   const call = snapshot?.call ?? 'IDLE';
-  const flowData = useFlowData(
+  const customerCall = user.agent && snapshot?.attached === true && !device.phoneCall;
+  const flowData = useFlowData(call, customerCall);
+  // #1340 (B1): the CRM page of the call, when the tenant set one (also when Workspace holds the work session)
+  const crmNotice = useCrmPop({
+    interaction,
     call,
-    user.agent && snapshot?.attached === true && !device.phoneCall,
-  );
+    deviceEnabled: customerCall,
+    enabled: user.agent,
+  });
   const currentTab = useRef<HTMLButtonElement>(null);
   const previousCall = useRef(call);
   useEffect(() => {
@@ -431,6 +438,7 @@ function Phone(props: {
           peer={device.peer}
           signInEnded={user.signInEnded === true}
           flowData={flowData}
+          crmNotice={crmNotice}
           settings={settings}
         />
       </>

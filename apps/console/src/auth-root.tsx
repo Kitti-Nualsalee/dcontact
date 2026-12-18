@@ -29,6 +29,8 @@ import { createConfigHistoryApi } from './config-history/api.js';
 import { ConfigHistoryPage } from './config-history/config-history-page.js';
 import { createInboundBlocksApi } from './inbound-blocks/api.js';
 import { InboundBlocksPage } from './inbound-blocks/inbound-blocks-page.js';
+import { createCrmUrlApi } from './crm-url/api.js';
+import { CrmUrlPage } from './crm-url/crm-url-page.js';
 import { createRolesApi } from './roles/api.js';
 import { RolesPage } from './roles/roles-page.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
@@ -180,6 +182,7 @@ type SignInSurface =
   | 'configHistory'
   | 'roles'
   | 'inboundBlocks'
+  | 'crmUrl'
   | 'account';
 
 function SignInRequired({ surface, auth }: { surface: SignInSurface; auth: AuthContextProps }) {
@@ -312,6 +315,7 @@ export function ConsoleAuthRoot() {
   const configHistoryView = view === 'config-history';
   const rolesView = view === 'roles';
   const inboundBlocksView = view === 'inbound-blocks';
+  const crmUrlView = view === 'crm-url';
   const peopleView = view === 'tenant-people';
   const coreSettingsView = view === 'core-settings';
   // Cus360 C2 (#792): Customers + profile (read-only)
@@ -421,6 +425,8 @@ export function ConsoleAuthRoot() {
               <ConfigHistorySurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : inboundBlocksView ? (
               <InboundBlocksSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
+            ) : crmUrlView ? (
+              <CrmUrlSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : rolesView ? (
               <RolesSurface apiBaseUrl={apiBaseUrl} tenantAlias={tenantAlias} />
             ) : embeddingView ? (
@@ -1229,6 +1235,35 @@ function InboundBlocksSurface({
       appId="inbound-blocks"
     >
       <InboundBlocksPage api={api} onSignIn={() => void signInFromCurrentPage(auth)} />
+    </ConsoleShell>
+  );
+}
+
+/**
+ * #1340: Integrations › CRM page for calls — Admin only
+ */
+function CrmUrlSurface({ apiBaseUrl, tenantAlias }: { apiBaseUrl: string; tenantAlias: string }) {
+  const auth = useAuth();
+  const accessToken = auth.user?.access_token;
+  // a renewed token must not rebuild the client: that would load the settings again
+  const latestToken = useRef(accessToken);
+  latestToken.current = auth.isAuthenticated ? accessToken : undefined;
+  const api = useMemo(
+    () => createCrmUrlApi({ baseUrl: apiBaseUrl, accessToken: () => latestToken.current }),
+    [apiBaseUrl],
+  );
+  if (auth.activeNavigator === 'signinRedirect' || auth.isLoading) return <SigningIn />;
+  if (auth.error || !auth.isAuthenticated || !accessToken)
+    return <SignInRequired surface="crmUrl" auth={auth} />;
+  return (
+    <ConsoleShell
+      {...shellUserProps(auth, tenantAlias)}
+      apiBaseUrl={apiBaseUrl}
+      accessToken={() => accessToken}
+      tenantAlias={tenantAlias}
+      appId="crm-url"
+    >
+      <CrmUrlPage api={api} onSignIn={() => void signInFromCurrentPage(auth)} />
     </ConsoleShell>
   );
 }

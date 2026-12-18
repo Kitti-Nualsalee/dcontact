@@ -59,6 +59,7 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
         'WebchatAgentController',
         'AgentDispositionsController',
         'ScreenPopController',
+        'CrmScreenPopController',
         'CallTransfersController',
         'ClickToCallController',
         'Customer360WorkController',
@@ -379,6 +380,12 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
     group: 'channels',
     scope: 'tenant',
     routes: both('EmbedOriginsController'),
+  },
+  {
+    id: 'crmUrl',
+    group: 'channels',
+    scope: 'tenant',
+    routes: { manage: ['CrmUrlController'] },
   },
   {
     id: 'people',

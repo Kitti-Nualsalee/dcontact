@@ -72,7 +72,11 @@
     "tones": "Digits sent",
     "dtmfFailed": "The digit was not sent. Press it again.",
     "signInEnded": "Your sign-in ended. The call goes on: use the buttons here. After the call D-Phone signs you in again",
-    "flowData": "From the automated flow"
+    "flowData": "From the automated flow",
+    "crm": {
+      "NO_IDENTIFIER": "The CRM page was not opened because this call has no number or customer id to send to the CRM",
+      "FAILED": "The CRM page could not be opened. Open your CRM yourself and look the customer up"
+    }
   },
   "hotkeys": {
     "label": "System-wide shortcuts",

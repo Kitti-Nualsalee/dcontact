@@ -72,6 +72,7 @@ export const CONSOLE_PAGE_VIEWS: ReadonlySet<string> = new Set([
   'business-hours',
   'dispositions',
   'inbound-blocks',
+  'crm-url',
   'config-history',
   'tenant-people',
   'roles',
