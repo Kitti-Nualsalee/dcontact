@@ -7,13 +7,13 @@
 // step at GET /orders/<id>. Every request must carry a valid `X-DContact-Signature` made with the
 // endpoint's secret; anything else gets 401. No dependencies, state in memory only.
 //
-// What the customer types decides the turn:
-//   "agent" / "เจ้าหน้าที่"   → handoff with a summary of the talk
-//   "slow" / "ช้า"           → 202, then the reply goes to replyUrl a few seconds later
-//   "silent" / "เงียบ"        → no answer at all (the flow's turn timeout decides)
-//   "bye" / "จบ"             → resolved
-//   a number                 → the order's status, outputs.orderId, continue
-//   anything else            → asks again with quick replies
+// What the customer types decides the turn (English words here, the Thai ones in WORDS below):
+//   "agent"          → handoff with a summary of the talk
+//   "slow"           → 202, then the reply goes to replyUrl a few seconds later
+//   "silent"         → no answer at all (the flow's turn timeout decides)
+//   "bye"            → resolved
+//   a number         → the order's status, outputs.orderId, continue (GET /orders/000 is 404)
+//   anything else    → asks again with quick replies
 //
 // Env: SAMPLE_BOT_SECRET (required), SAMPLE_BOT_HOST (default 0.0.0.0), SAMPLE_BOT_PORT (default 8895),
 // SAMPLE_BOT_LATE_MS (default 3000).
@@ -215,8 +215,8 @@ createServer((req, res) => {
     }
     const order = /^\/orders\/([A-Za-z0-9-]{1,40})$/.exec(url.pathname);
     if (method === 'GET' && order) {
-      log('order', { found: order[1] !== '0' });
-      if (order[1] === '0') return send(res, 404, { code: 'NOT_FOUND' });
+      log('order', { found: !/^0+$/.test(order[1]) });
+      if (/^0+$/.test(order[1])) return send(res, 404, { code: 'NOT_FOUND' });
       return send(res, 200, { order: { id: order[1], status: 'SHIPPED', etaDays: 2 } });
     }
     if (method === 'POST' && (url.pathname === '/' || url.pathname === '/bot')) {
