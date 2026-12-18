@@ -4,6 +4,7 @@
  * server and nothing is stored.
  */
 import {
+  FLOW_LIMITS,
   PARTICIPANT_PROTOCOL,
   compileFlow,
   simulateParticipant,
@@ -30,6 +31,8 @@ export interface SimParticipant {
   name: string;
   kind: 'SIMULATOR' | 'EXTERNAL_HTTP';
   enabled: boolean;
+  /** false when the server would refuse it, such as an outside bot behind an endpoint that is off */
+  usable?: boolean;
   script: SimulatorScript | null;
 }
 
@@ -50,6 +53,8 @@ export interface SimSettings {
   queueStatus: Record<string, QueueStatusSnapshot>;
   /** #1331 keyed by lowercase id: a practice bot answers by itself, the tester answers for another */
   participants?: Readonly<Record<string, SimParticipant>>;
+  /** #1331 keyed by lowercase id: a call to an endpoint that is off or gone fails at once */
+  connections?: Readonly<Record<string, { enabled: boolean }>>;
 }
 
 export type SimLine =
@@ -67,6 +72,7 @@ export type SimLine =
   | { kind: 'botNoAnswer'; id: string }
   | { kind: 'call'; id: string; method: 'GET' | 'POST'; path: string; fields: readonly string[] }
   | { kind: 'callResult'; id: string; ok: boolean }
+  | { kind: 'callRefused'; id: string }
   | { kind: 'customer'; id: string; text: string }
   /** files a caller hears, in order */
   | { kind: 'play'; id: string; clips: readonly string[] }
@@ -105,6 +111,8 @@ export interface SimSession {
   call: Extract<FlowEffect, { type: 'http.call' }> | null;
   /** a practice bot's turn, answered right after the effects are shown */
   practiceTurn: Extract<FlowEffect, { type: 'participant.send' }> | null;
+  /** a call the server would refuse at once, answered right after the effects are shown */
+  refusedCall: Extract<FlowEffect, { type: 'http.call' }> | null;
   nextId: number;
 }
 
@@ -163,6 +171,7 @@ function apply(
   let botRequest: SimSession['botRequest'] = null;
   let call: SimSession['call'] = null;
   let practiceTurn: SimSession['practiceTurn'] = null;
+  let refusedCall: SimSession['refusedCall'] = null;
   const id = () => `l${nextId++}`;
   const botName = (participantId: string) =>
     session.settings.participants?.[participantId.toLowerCase()]?.name ?? null;
@@ -193,13 +202,21 @@ function apply(
       // `end` needs no answer
       if (!effect.token) continue;
       const participant = session.settings.participants?.[effect.participantId.toLowerCase()];
-      if (participant?.kind === 'SIMULATOR' || participant?.enabled === false)
-        practiceTurn = effect;
+      // with the list loaded, a bot missing from it is refused, as the server does
+      const refused = participant
+        ? participant.enabled === false || participant.usable === false
+        : session.settings.participants !== undefined;
+      if (participant?.kind === 'SIMULATOR' || refused) practiceTurn = effect;
       else {
         botRequest = effect;
         lines.push({ kind: 'botTurn', id: id(), name: participant?.name ?? null });
       }
     } else if (effect.type === 'http.call') {
+      const endpoints = session.settings.connections;
+      if (endpoints && !endpoints[effect.connectionId.toLowerCase()]?.enabled) {
+        refusedCall = effect;
+        continue;
+      }
       call = effect;
       lines.push({
         kind: 'call',
@@ -225,7 +242,17 @@ function apply(
     lines.push({ kind: 'queued', id: id(), queueId: outcome.queueId });
   if (outcome?.kind === 'ABANDONED') lines.push({ kind: 'abandoned', id: id() });
   if (outcome?.kind === 'FAILED') lines.push({ kind: 'failed', id: id(), reason: outcome.reason });
-  return { ...session, run: result.run, lines, enqueue, botRequest, call, practiceTurn, nextId };
+  return {
+    ...session,
+    run: result.run,
+    lines,
+    enqueue,
+    botRequest,
+    call,
+    practiceTurn,
+    refusedCall,
+    nextId,
+  };
 }
 
 function reply(
@@ -246,12 +273,27 @@ function reply(
 /** A practice bot answers by itself, as the server does; one that is off is unavailable. */
 function practice(session: SimSession): SimSession {
   let current = session;
-  // every answer either waits for the customer or leaves the step, so this ends
-  for (let guard = 0; current.practiceTurn && guard < 100; guard += 1) {
+  // every answer takes at least one step, and the engine stops a run past its step limit
+  for (
+    let guard = 0;
+    (current.practiceTurn || current.refusedCall) && guard <= FLOW_LIMITS.stepsPerRun;
+    guard += 1
+  ) {
+    if (current.refusedCall) {
+      const call = current.refusedCall;
+      current = sendOnce(
+        { ...current, refusedCall: null, nextId: current.nextId + 1 },
+        { type: 'http.result', token: call.token, ok: false },
+        current.clock,
+        [{ kind: 'callRefused', id: `l${current.nextId}` }],
+      );
+      continue;
+    }
+    if (!current.practiceTurn) break;
     const effect: Extract<FlowEffect, { type: 'participant.send' }> = current.practiceTurn;
     const participant = current.settings.participants?.[effect.participantId.toLowerCase()];
     const answer =
-      participant?.enabled !== false && participant?.script
+      participant?.enabled !== false && participant?.usable !== false && participant?.script
         ? simulateParticipant(participant.script, {
             protocol: PARTICIPANT_PROTOCOL,
             sessionId: effect.sessionKey,
@@ -332,6 +374,7 @@ export function simStart(
     botRequest: null,
     call: null,
     practiceTurn: null,
+    refusedCall: null,
     nextId: 1,
   };
   return { ok: true, session: settle(practice(apply(session, result))) };

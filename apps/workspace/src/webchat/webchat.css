@@ -455,3 +455,8 @@
 .aw-chat-flow-handoff span {
   color: var(--dc-text-secondary);
 }
+
+.aw-chat-flow dd.aw-chat-flow-code {
+  color: var(--dc-text-secondary);
+  font-weight: var(--dc-weight-regular, 400);
+}

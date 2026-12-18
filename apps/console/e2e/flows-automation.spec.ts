@@ -44,3 +44,19 @@ test('a new endpoint shows its secret once; a bot added through it is listed wit
   await expect(row).toContainText(en('flows:automation.bots.via', { name: 'CRM' }));
   await expect(row).toContainText(en('flows:automation.sessionsOf', { count: 0, limit: 500 }));
 });
+
+test('the Bot and API steps in Add step name their own exits', async ({ page }) => {
+  await page.goto('/?view=flows&tenant=demo&shell=v3');
+  await page.getByRole('link', { name: 'Main web chat' }).click();
+  await page
+    .getByRole('button', { name: en('flows:palette.title'), exact: true })
+    .first()
+    .click();
+  const palette = page.getByRole('dialog', { name: en('flows:palette.title') });
+  const bot = palette.getByRole('button', { name: new RegExp(`^${en('flows:node.BOT')}`) });
+  await expect(bot).toContainText(en('flows:port.bot.handoff'));
+  await expect(bot).toContainText(en('flows:port.bot.timeout'));
+  const api = palette.getByRole('button', { name: new RegExp(en('flows:node.API')) });
+  await expect(api).toContainText(en('flows:port.api.failed'));
+  await expect(palette).not.toContainText('port.');
+});

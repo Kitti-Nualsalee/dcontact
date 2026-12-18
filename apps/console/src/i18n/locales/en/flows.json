@@ -563,7 +563,8 @@
       "call": "Calls {{request}}",
       "callWith": "Calls {{request}} with {{fields}}",
       "callOk": "The system answered",
-      "callFailed": "The call failed"
+      "callFailed": "The call failed",
+      "callRefused": "The endpoint is off or removed, so the call fails at once"
     },
     "reason": {
       "NODE_MISSING": "next step not found",
@@ -1005,7 +1006,7 @@
       "create": "Add endpoint",
       "addressHelp": "Starts with https://. API steps add their path after it",
       "timeout": "Wait for an answer (seconds)",
-      "timeoutHelp": "1 to 20. A bot step's own turn time can be shorter",
+      "timeoutHelp": "0.2 to 20. A bot step's own turn time can be shorter",
       "secretNote": "D-Contact makes a secret for this endpoint and shows it once after you add it",
       "noSecrets": "This deployment has no key to keep secrets with, so endpoints can't be added. Ask the team that runs D-Contact",
       "empty": {
@@ -1029,7 +1030,7 @@
       "NAME_TAKEN": "That name is already used. Choose another",
       "REVISION_CONFLICT": "Someone changed this after you opened it. Close and try again",
       "STORAGE_UNAVAILABLE": "Secrets can't be kept on this deployment right now. Ask the team that runs D-Contact",
-      "baseUrl": "Enter an address that starts with https://",
+      "baseUrl": "Enter a full address such as https://bot.example.com. Plain http:// works only where the deployment allows it",
       "script": "The script isn't valid. Check it against the sample",
       "scriptJson": "The script isn't valid JSON. Check brackets, quotes and commas",
       "scriptAt": "The script isn't valid at {{path}}"
@@ -1078,10 +1079,11 @@
       "resultPath": "Path in the answer",
       "addResult": "Add value",
       "removeResult": "Remove value {{index}}",
-      "apiTimeout": "Wait for an answer (ms)",
+      "apiTimeout": "Wait for an answer (seconds)",
       "retries": "Retries",
       "retriesHelp": "Only when the system is busy or doesn't answer",
       "apiNote": "The customer waits while the system answers, so keep it short. Any answer other than 2xx takes the Call failed exit"
-    }
+    },
+    "nearLimit": "Nearly at limit"
   }
 }

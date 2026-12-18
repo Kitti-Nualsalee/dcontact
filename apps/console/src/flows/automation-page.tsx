@@ -37,7 +37,7 @@ import {
 } from './automation-api.js';
 
 const AUTOMATION_ERRORS = ['NAME_TAKEN', 'REVISION_CONFLICT', 'STORAGE_UNAVAILABLE'];
-const TIMEOUT_SEC = { min: 1, max: 20, default: 5 };
+const TIMEOUT_SEC = { min: 0.2, max: 20, default: 5 };
 const LIMIT_MAX = 10_000_000;
 
 function automationError(t: FlowT, error: unknown): string {
@@ -194,7 +194,7 @@ export function AutomationPage({ api }: { api: AutomationApi }) {
                   <Column>{t('automation.col.kind')}</Column>
                   <Column>{t('automation.col.sessions')}</Column>
                   <Column>{t('automation.col.status')}</Column>
-                  <Column>{t('automation.col.actions')}</Column>
+                  {canEdit ? <Column>{t('automation.col.actions')}</Column> : null}
                 </TableHeader>
                 <TableBody>
                   {ready.participants.map((participant) => {
@@ -233,14 +233,17 @@ export function AutomationPage({ api }: { api: AutomationApi }) {
                                   limit,
                                 })}
                           </span>
+                          {nearLimit ? (
+                            <Badge tone="attention">{t('automation.nearLimit')}</Badge>
+                          ) : null}
                         </Cell>
                         <Cell>
                           <Badge tone={participant.enabled ? 'success' : 'neutral'}>
                             {t(participant.enabled ? 'automation.on' : 'automation.off')}
                           </Badge>
                         </Cell>
-                        <Cell>
-                          {canEdit ? (
+                        {canEdit ? (
+                          <Cell>
                             <span className="flows-row-actions">
                               <Button
                                 size="sm"
@@ -268,8 +271,8 @@ export function AutomationPage({ api }: { api: AutomationApi }) {
                                 )}
                               </Button>
                             </span>
-                          ) : null}
-                        </Cell>
+                          </Cell>
+                        ) : null}
                       </Row>
                     );
                   })}
@@ -286,6 +289,7 @@ export function AutomationPage({ api }: { api: AutomationApi }) {
               </div>
               {canEdit ? (
                 <Button
+                  id="automation-add-endpoint"
                   variant="primary"
                   isDisabled={!ready.secretsAvailable}
                   onPress={() => setDialog({ kind: 'connection', connection: null })}
@@ -320,7 +324,7 @@ export function AutomationPage({ api }: { api: AutomationApi }) {
                   <Column>{t('automation.col.address')}</Column>
                   <Column>{t('automation.col.secret')}</Column>
                   <Column>{t('automation.col.status')}</Column>
-                  <Column>{t('automation.col.actions')}</Column>
+                  {canEdit ? <Column>{t('automation.col.actions')}</Column> : null}
                 </TableHeader>
                 <TableBody>
                   {ready.connections.map((connection) => (
@@ -335,7 +339,7 @@ export function AutomationPage({ api }: { api: AutomationApi }) {
                         </span>
                       </Cell>
                       <Cell>
-                        <span className="flows-numeric">
+                        <span className="flows-numeric flows-automation-hint">
                           {connection.secretHint
                             ? t('automation.secretEnds', { hint: connection.secretHint })
                             : t('automation.secretNone')}
@@ -346,8 +350,8 @@ export function AutomationPage({ api }: { api: AutomationApi }) {
                           {t(connection.enabled ? 'automation.on' : 'automation.off')}
                         </Badge>
                       </Cell>
-                      <Cell>
-                        {canEdit ? (
+                      {canEdit ? (
+                        <Cell>
                           <span className="flows-row-actions">
                             <Button
                               size="sm"
@@ -358,6 +362,7 @@ export function AutomationPage({ api }: { api: AutomationApi }) {
                             </Button>
                             <Button
                               size="sm"
+                              id={`automation-rotate-${connection.id}`}
                               isDisabled={!ready.secretsAvailable}
                               aria-label={t('automation.rotateNamed', { name: connection.name })}
                               onPress={() => setDialog({ kind: 'rotate', connection })}
@@ -381,8 +386,8 @@ export function AutomationPage({ api }: { api: AutomationApi }) {
                               {t(connection.enabled ? 'automation.turnOff' : 'automation.turnOn')}
                             </Button>
                           </span>
-                        ) : null}
-                      </Cell>
+                        </Cell>
+                      ) : null}
                     </Row>
                   ))}
                 </TableBody>
@@ -430,7 +435,14 @@ export function AutomationPage({ api }: { api: AutomationApi }) {
           name={dialog.connection.name}
           secret={dialog.secret}
           replaced={dialog.replaced}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            // the dialog that opened this one is gone: go back to the button that started it
+            const back = dialog.replaced
+              ? `automation-rotate-${dialog.connection.id}`
+              : 'automation-add-endpoint';
+            setDialog(null);
+            requestAnimationFrame(() => window.document.getElementById(back)?.focus());
+          }}
         />
       ) : null}
       {dialog?.kind === 'turnOff' ? (
@@ -481,18 +493,31 @@ function ConnectionDialog({
   const submit = () => {
     if (busy) return;
     if (!name.trim()) return setError({ field: 'name', text: t('automation.nameRequired') });
-    if (!/^https:\/\/[^\s/]+/.test(baseUrl.trim()))
+    // the deployment decides whether plain http is allowed; the server says so on this field
+    if (!/^https?:\/\/[^\s/]+/.test(baseUrl.trim()))
       return setError({ field: 'baseUrl', text: t('automation.error.baseUrl') });
-    if (!Number.isInteger(seconds) || seconds < TIMEOUT_SEC.min || seconds > TIMEOUT_SEC.max)
+    if (!Number.isFinite(seconds) || seconds < TIMEOUT_SEC.min || seconds > TIMEOUT_SEC.max)
       return setError({
         field: 'timeout',
         text: t('settings.numberRange', { min: TIMEOUT_SEC.min, max: TIMEOUT_SEC.max }),
       });
     setBusy(true);
-    const body = { name: name.trim(), baseUrl: baseUrl.trim(), timeoutMs: seconds * 1000 };
+    const body = {
+      name: name.trim(),
+      baseUrl: baseUrl.trim(),
+      timeoutMs: Math.round(seconds * 1000),
+    };
+    // an edit sends only what changed, so a value set another way is kept as it is
+    const changes = connection
+      ? Object.fromEntries(
+          Object.entries(body).filter(
+            ([key, value]) => connection[key as keyof typeof body] !== value,
+          ),
+        )
+      : body;
     const work = connection
       ? api
-          .updateConnection(connection.id, { ...body, expectedRevision: connection.revision })
+          .updateConnection(connection.id, { ...changes, expectedRevision: connection.revision })
           .then((result) => onSaved(result.connection, null))
       : api.createConnection(body).then((result) => onSaved(result.connection, result.secret));
     work.catch((failure: { code?: string; field?: string }) => {
@@ -516,13 +541,14 @@ function ConnectionDialog({
           <Button onPress={onClose} isDisabled={busy}>
             {t('create.cancel')}
           </Button>
-          <Button variant="primary" onPress={submit} isPending={busy}>
+          <Button variant="primary" type="submit" form="automation-endpoint-form" isPending={busy}>
             {t(connection ? 'automation.save' : 'automation.endpoints.create')}
           </Button>
         </>
       )}
     >
       <form
+        id="automation-endpoint-form"
         ref={form}
         className="flows-form"
         onSubmit={(event) => {
@@ -596,15 +622,20 @@ function SecretDialog({
 }) {
   const { t } = useTranslation('flows');
   const [copied, setCopied] = useState<'yes' | 'failed' | null>(null);
-  const copy = () =>
+  const copy = () => {
+    // there is no clipboard outside a secure page
+    if (!navigator.clipboard?.writeText) return setCopied('failed');
     navigator.clipboard.writeText(secret).then(
       () => setCopied('yes'),
       () => setCopied('failed'),
     );
+  };
   return (
     <Dialog
       isOpen
       isDismissable={false}
+      // shown once: only a deliberate press closes it
+      isKeyboardDismissDisabled
       onOpenChange={(open) => (!open ? onClose() : undefined)}
       title={t('automation.secret.title', { name })}
       footer={() => (
@@ -664,6 +695,8 @@ function RotateDialog({
       isOpen
       onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}
       title={t('automation.rotateTitle', { name: connection.name })}
+      role="alertdialog"
+      describedBy="automation-rotate-body"
       footer={() => (
         <>
           <Button onPress={onClose} isDisabled={busy}>
@@ -675,7 +708,9 @@ function RotateDialog({
         </>
       )}
     >
-      <p className="flows-break">{t('automation.rotateBody')}</p>
+      <p id="automation-rotate-body" className="flows-break">
+        {t('automation.rotateBody')}
+      </p>
       {error ? (
         <p className="flows-error" role="alert">
           {error}
@@ -726,6 +761,8 @@ function TurnOffDialog({
       isOpen
       onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}
       title={t('automation.turnOffTitle', { name })}
+      role="alertdialog"
+      describedBy="automation-turn-off-body"
       footer={() => (
         <>
           <Button onPress={onClose} isDisabled={busy}>
@@ -737,7 +774,7 @@ function TurnOffDialog({
         </>
       )}
     >
-      <p className="flows-break">
+      <p id="automation-turn-off-body" className="flows-break">
         {t(endpoint ? 'automation.turnOffEndpoint' : 'automation.turnOffBot')}
       </p>
       {error ? (
@@ -857,13 +894,14 @@ function ParticipantDialog({
           <Button onPress={onClose} isDisabled={busy}>
             {t('create.cancel')}
           </Button>
-          <Button variant="primary" onPress={submit} isPending={busy}>
+          <Button variant="primary" type="submit" form="automation-bot-form" isPending={busy}>
             {t(participant ? 'automation.save' : 'automation.bots.create')}
           </Button>
         </>
       )}
     >
       <form
+        id="automation-bot-form"
         ref={form}
         className="flows-form"
         onSubmit={(event) => {

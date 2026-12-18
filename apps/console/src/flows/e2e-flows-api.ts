@@ -380,6 +380,14 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
           name: participant.name,
           kind: participant.kind,
           enabled: participant.enabled,
+          usable:
+            participant.enabled &&
+            (participant.kind === 'SIMULATOR' ||
+              automation
+                .snapshot()
+                .connections.some(
+                  (connection) => connection.id === participant.connectionId && connection.enabled,
+                )),
           script: participant.script,
         })),
         connections: automation

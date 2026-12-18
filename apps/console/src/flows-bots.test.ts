@@ -14,6 +14,7 @@ import {
   type SimSettings,
 } from './flows/simulator.js';
 import { nodeSummary, portLabel } from './flows/labels.js';
+import { withVariable } from './flows/exchange.js';
 
 const BOT = '88888888-8888-4888-8888-000000000011';
 const CONNECTION = '88888888-8888-4888-8888-000000000001';
@@ -203,4 +204,55 @@ test('#1331 4d: BOT and API steps have their own exit names and summaries', () =
   assert.equal(portLabel(t, api, 'success', 'en'), 'port.api.success');
   assert.equal(nodeSummary(t, bot, 'en'), 'nodeSummary.bot:10');
   assert.equal(nodeSummary(t, api, 'en'), 'GET /orders/{{vars.orderId}}');
+});
+
+test('#1331 4d: choosing another variable drops the permission to send a sensitive one', () => {
+  const allowed = { name: 'phone', var: 'phone', allowSensitive: true };
+  assert.deepEqual(withVariable(allowed, 'otherPhone'), { name: 'phone', var: 'otherPhone' });
+  assert.equal(withVariable(allowed, 'phone'), allowed);
+});
+
+test('#1331 4d: a bot step whose failed exit loops back stops at the step limit, not in the trial', () => {
+  const looping: FlowDocumentV1 = {
+    ...botFlow,
+    edges: botFlow.edges.map((edge) =>
+      edge.source.nodeId === 'bot' && edge.source.portId === 'failed'
+        ? { ...edge, target: { nodeId: 'bot' } }
+        : edge,
+    ),
+  };
+  const started = simStart(looping, settings({ ...practiceBot, enabled: false }), []);
+  assert.ok(started.ok);
+  assert.equal(started.session.practiceTurn, null);
+  assert.equal(started.session.run.outcome?.kind, 'FAILED');
+});
+
+test('#1331 4d: the trial refuses what the server refuses: an unknown bot, a bot or call behind an endpoint that is off', () => {
+  const unknown = simStart(botFlow, { ...settings(), participants: {} }, []);
+  assert.ok(unknown.ok);
+  assert.ok(simTrail(unknown.session).taken.has('bot:failed'));
+  const behindOff = simStart(
+    botFlow,
+    settings({
+      name: 'Outside',
+      kind: 'EXTERNAL_HTTP',
+      enabled: true,
+      usable: false,
+      script: null,
+    }),
+    [],
+  );
+  assert.ok(behindOff.ok);
+  assert.equal(behindOff.session.botRequest, null);
+  assert.ok(simTrail(behindOff.session).taken.has('bot:failed'));
+  const started = simStart(
+    apiFlow,
+    { ...settings(), connections: { [CONNECTION]: { enabled: false } } },
+    [],
+  );
+  assert.ok(started.ok);
+  const asked = simAnswer(started.session, 'A-17');
+  assert.equal(asked.call, null);
+  assert.ok(asked.lines.some((line) => line.kind === 'callRefused'));
+  assert.ok(simTrail(asked).taken.has('lookup:failed'));
 });

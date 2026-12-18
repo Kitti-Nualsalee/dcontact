@@ -597,6 +597,51 @@ test('the registry: only an Admin changes it, the secret is shown once, and tena
   assert.equal(leaked, 0);
 });
 
+test('the Designer options list bots and endpoints of the tenant only, without secrets', async () => {
+  const t = await tenant();
+  const other = await tenant();
+  const { connection, secret } = await t.automation.createConnection(t.admin, {
+    name: 'Orders',
+    baseUrl: 'https://orders.example/api',
+  });
+  const { participant: outside } = await t.automation.createParticipant(t.admin, {
+    name: 'Outside',
+    kind: 'EXTERNAL_HTTP',
+    connectionId: connection.id,
+  });
+  const { participant: practice } = await t.automation.createParticipant(t.admin, {
+    name: 'Practice',
+    kind: 'SIMULATOR',
+    script: sampleSimulatorScript(),
+  });
+  await other.automation.createParticipant(other.admin, {
+    name: 'Elsewhere',
+    kind: 'SIMULATOR',
+    script: sampleSimulatorScript(),
+  });
+  const authoring = new FlowAuthoring(application);
+  const options = await authoring.options(t.supervisor);
+  assert.deepEqual(options.connections, [{ id: connection.id, name: 'Orders', enabled: true }]);
+  assert.deepEqual(
+    options.participants.map(({ name, usable, script }) => ({ name, usable, script: !!script })),
+    [
+      { name: 'Outside', usable: true, script: false },
+      { name: 'Practice', usable: true, script: true },
+    ],
+  );
+  const text = JSON.stringify(options);
+  for (const hidden of [secret, connection.secretHint ?? 'none', 'orders.example'])
+    assert.equal(text.includes(hidden), false);
+  // an outside bot behind a switched-off endpoint cannot be reached
+  await t.automation.updateConnection(t.admin, connection.id, {
+    expectedRevision: connection.revision,
+    enabled: false,
+  });
+  const after = await authoring.options(t.admin);
+  assert.equal(after.participants.find((item) => item.id === outside.id)?.usable, false);
+  assert.equal(after.participants.find((item) => item.id === practice.id)?.usable, true);
+});
+
 async function outsideBot(t: Awaited<ReturnType<typeof tenant>>) {
   const { connection } = await t.automation.createConnection(t.admin, {
     name: 'Slow endpoint',

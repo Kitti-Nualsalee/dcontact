@@ -72,6 +72,8 @@ export interface FlowOptions {
     name: string;
     kind: 'SIMULATOR' | 'EXTERNAL_HTTP';
     enabled: boolean;
+    /** false when the server would refuse it, such as an outside bot behind an endpoint that is off */
+    usable?: boolean;
     script: SimulatorScript | null;
   }[];
   /** #1331 endpoints an API step can call */

@@ -1551,7 +1551,9 @@ function Palette({
                               t(
                                 (item.kind === 'COLLECT_DIGITS' && port === 'noMatch'
                                   ? 'port.digitsInvalid'
-                                  : `port.${port}`) as never,
+                                  : item.kind === 'BOT' || item.kind === 'API'
+                                    ? `port.${item.kind === 'BOT' ? 'bot' : 'api'}.${port}`
+                                    : `port.${port}`) as never,
                               ),
                             ),
                           ].join(', '),

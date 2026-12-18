@@ -487,7 +487,14 @@ export class FlowAuthoring {
         // comes along so the Designer's trial can answer like it
         tx.automationParticipant.findMany({
           where: { tenantId: actor.tenantId },
-          select: { id: true, name: true, kind: true, enabled: true, script: true },
+          select: {
+            id: true,
+            name: true,
+            kind: true,
+            enabled: true,
+            script: true,
+            connectionId: true,
+          },
           orderBy: [{ name: 'asc' }, { id: 'asc' }],
         }),
         tx.flowConnection.findMany({
@@ -505,6 +512,13 @@ export class FlowAuthoring {
           name: participant.name,
           kind: participant.kind,
           enabled: participant.enabled,
+          // an outside bot is reached only while its endpoint is on; the endpoint itself stays private
+          usable:
+            participant.enabled &&
+            (participant.kind === 'SIMULATOR' ||
+              connections.some(
+                (connection) => connection.id === participant.connectionId && connection.enabled,
+              )),
           script: participant.kind === 'SIMULATOR' ? participant.script : null,
         })),
         connections,

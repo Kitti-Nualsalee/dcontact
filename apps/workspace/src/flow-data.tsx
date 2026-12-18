@@ -14,7 +14,7 @@ export function FlowData({
   handoff?: FlowHandoff | null;
 }) {
   const { t } = useTranslation('workspace');
-  if (!items?.length && !handoff) return null;
+  if (!items?.length && !handoff?.summary && !handoff?.reason) return null;
   return (
     <section className="aw-chat-flow" aria-label={t('chat.flow.title')}>
       <strong>{t('chat.flow.title')}</strong>
@@ -23,20 +23,23 @@ export function FlowData({
           <span>{t('chat.flow.handoff')}</span> {handoff.summary}
         </p>
       ) : null}
-      <dl>
-        {handoff?.reason ? (
-          <div>
-            <dt>{t('chat.flow.handoffReason')}</dt>
-            <dd>{handoff.reason}</dd>
-          </div>
-        ) : null}
-        {(items ?? []).map((item) => (
-          <div key={item.key}>
-            <dt>{item.label}</dt>
-            <dd>{String(item.value)}</dd>
-          </div>
-        ))}
-      </dl>
+      {handoff?.reason || items?.length ? (
+        <dl>
+          {handoff?.reason ? (
+            <div>
+              <dt>{t('chat.flow.handoffReason')}</dt>
+              {/* the bot's own code for why it handed over, kept as written */}
+              <dd className="aw-chat-flow-code">{handoff.reason}</dd>
+            </div>
+          ) : null}
+          {(items ?? []).map((item) => (
+            <div key={item.key}>
+              <dt>{item.label}</dt>
+              <dd>{String(item.value)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
     </section>
   );
 }

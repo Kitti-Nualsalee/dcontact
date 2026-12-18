@@ -1483,3 +1483,8 @@ button.flow-sim-step:focus-visible {
   font-family: var(--dc-font-mono, monospace);
   font-size: var(--dc-text-sm);
 }
+
+/* the last characters of a secret are read as one piece */
+.flows-automation-hint {
+  white-space: nowrap;
+}

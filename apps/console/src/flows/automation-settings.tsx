@@ -14,10 +14,14 @@ import {
 import { Button, Checkbox, Select, TextField } from '@d-contact/ui-react';
 import type { FlowOptions } from './api.js';
 import { Group, NumberField } from './fields.js';
+import { withVariable } from './exchange.js';
 
 type BotNode = Extract<FlowStepNode, { type: 'BOT' }>;
 type ApiNode = Extract<FlowStepNode, { type: 'API' }>;
 type VariableOption = { id: string; label: string };
+
+/** seconds an API step may make the customer wait, offered as a list (plan §5.5: 0.2–3 s) */
+const API_TIMEOUTS_MS = [200, 500, 1_000, 1_500, 2_000, 2_500, 3_000];
 
 const EXCHANGE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const RESULT_PATH = /^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+)*$/;
@@ -81,7 +85,8 @@ function Exchange<T extends { var: string }>({
         <ol className="flow-options">
           {items.map((item, index) => {
             const source = sourceOf(item);
-            const invalid = !sourceValid(source);
+            // an empty row is still being filled in; the flow check reports it if it stays empty
+            const invalid = source !== '' && !sourceValid(source);
             const input = item as unknown as ExchangeInput;
             return (
               <li key={index} className="flow-option">
@@ -97,7 +102,7 @@ function Exchange<T extends { var: string }>({
                   <Select
                     label={t('settings.assignVar')}
                     selectedKey={item.var || null}
-                    onSelectionChange={(key) => replace(index, { ...item, var: String(key) })}
+                    onSelectionChange={(key) => replace(index, withVariable(item, String(key)))}
                     options={variableOptions}
                   />
                 </div>
@@ -363,13 +368,13 @@ export function ApiSettings({
         onChange={(results) => set({ results })}
       />
       <div className="flows-grid-2">
-        <NumberField
+        <Select
           label={t('automation.step.apiTimeout')}
-          value={config.timeoutMs}
-          min={FLOW_LIMITS.apiTimeoutMsMin}
-          max={FLOW_LIMITS.apiTimeoutMsMax}
-          isRequired
-          onChange={(value) => value !== undefined && set({ timeoutMs: value })}
+          selectedKey={String(config.timeoutMs)}
+          onSelectionChange={(key) => set({ timeoutMs: Number(key) })}
+          options={[...new Set([...API_TIMEOUTS_MS, config.timeoutMs])]
+            .sort((a, b) => a - b)
+            .map((ms) => ({ id: String(ms), label: String(ms / 1000) }))}
         />
         <NumberField
           label={t('automation.step.retries')}
