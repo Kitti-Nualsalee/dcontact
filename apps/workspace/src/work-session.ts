@@ -95,6 +95,11 @@ export interface WorkSessionApiOptions {
 
 const PATH = '/api/v1/me/work-session';
 
+/** #1340 the Agent can move work from a holder that has no call or wrap-up open, or whose lease lapsed with only wrap-ups left */
+export function canMoveFrom(holder: WorkSessionHolder): boolean {
+  return !holder.busy || holder.takeoverable === true;
+}
+
 function parseHolder(value: unknown): WorkSessionHolder | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const holder = value as Partial<WorkSessionHolder>;
@@ -392,7 +397,7 @@ export class WorkSessionClient {
       return;
     }
     // #1340 a lapsed place with only wrap-ups left can be moved from: the server decides and checks it again
-    if (holder.busy && !holder.takeoverable) {
+    if (!canMoveFrom(holder)) {
       this.enterStandby({ holder, loss: standby.loss, rejection: 'busy' });
       return;
     }

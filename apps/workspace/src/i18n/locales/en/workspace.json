@@ -175,6 +175,7 @@
       "embedded": "dphone embedded in {{origin}}"
     },
     "busy": "A call or wrap-up is in progress there; you can move once it ends",
+    "lapsedWrapups": "{{count}} wrap-ups are waiting at the old place, but it stopped taking work. You can move work here now; the wrap-ups stay there to finish",
     "loss": {
       "takeover": "Work moved to another place; this place stopped taking new work",
       "expired": "The connection was lost for too long; this place stopped taking new work",

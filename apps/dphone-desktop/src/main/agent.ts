@@ -70,7 +70,10 @@ export async function readCallWork(
 const API_ROUTES: { methods: readonly string[]; path: RegExp }[] = [
   { methods: ['GET', 'POST', 'DELETE'], path: /^\/api\/v1\/me\/work-session$/ },
   { methods: ['POST'], path: /^\/api\/v1\/me\/work-session\/takeover$/ },
-  { methods: ['GET'], path: /^\/api\/v1\/workspace\/agent\/(snapshot|not-ready-reasons)$/ },
+  {
+    methods: ['GET'],
+    path: /^\/api\/v1\/workspace\/agent\/(snapshot|not-ready-reasons|webchat)$/,
+  },
   { methods: ['POST'], path: /^\/api\/v1\/workspace\/agent\/availability$/ },
   // #1340 (B1): the CRM page of one call, rendered by the server under the privacy rules
   { methods: ['POST'], path: /^\/api\/v1\/workspace\/agent\/crm-screen-pop$/ },

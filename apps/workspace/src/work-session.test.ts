@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  canMoveFrom,
   createWorkSessionApi,
   LEASE_REQUIRED_CLOSE_CODE,
   WorkSessionClient,
@@ -530,4 +531,11 @@ test('#1340 C1: a tab that becomes the leader later also takes back its own leas
   client.setAutoAcquire(true);
   await Promise.resolve();
   assert.deepEqual(api.calls, ['status', 'acquire:embedded']);
+});
+
+test('#1340 canMoveFrom: free of work, or lapsed with only wrap-ups left', () => {
+  assert.equal(canMoveFrom(holderA), true);
+  assert.equal(canMoveFrom({ ...holderA, busy: true }), false);
+  assert.equal(canMoveFrom({ ...holderA, busy: true, lapsed: true }), false);
+  assert.equal(canMoveFrom({ ...holderA, busy: true, lapsed: true, takeoverable: true }), true);
 });

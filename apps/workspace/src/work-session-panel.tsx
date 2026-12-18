@@ -8,7 +8,7 @@
 import { useState } from 'react';
 import { useFormatters, useTranslation } from '@d-contact/i18n/react';
 import { Button, Dialog } from '@d-contact/ui-react';
-import type { WorkSessionHolder, WorkSessionState } from './work-session.js';
+import { canMoveFrom, type WorkSessionHolder, type WorkSessionState } from './work-session.js';
 
 export interface WorkSessionPanelProps {
   state: WorkSessionState;
@@ -81,6 +81,9 @@ export function WorkSessionPanel({
   const holder = state.holder;
   const pending = state.phase === 'takingOver';
   const busy = Boolean(holder?.busy);
+  // #1340 a lapsed holder with only wrap-ups left can be moved from, after the confirmation
+  const blocked = holder ? !canMoveFrom(holder) : false;
+  const lapsedWrapups = busy && !blocked;
   const rejection = state.phase === 'standby' ? state.rejection : undefined;
 
   return (
@@ -97,7 +100,9 @@ export function WorkSessionPanel({
         {holder ? <HolderFacts holder={holder} /> : null}
         {busy ? (
           <p className="aw-note" role="status">
-            {t('lease.busy')}
+            {lapsedWrapups
+              ? t('lease.lapsedWrapups', { count: holder?.wrapupCount ?? 1 })
+              : t('lease.busy')}
           </p>
         ) : null}
         {rejection ? (
@@ -109,7 +114,7 @@ export function WorkSessionPanel({
           {holder ? (
             <Button
               variant="primary"
-              isDisabled={busy || pending}
+              isDisabled={blocked || pending}
               onPress={() => setConfirming(true)}
             >
               {pending ? t('lease.moving') : t('lease.move')}
@@ -137,7 +142,7 @@ export function WorkSessionPanel({
             </Button>
             <Button
               variant="primary"
-              isDisabled={busy || pending}
+              isDisabled={blocked || pending}
               onPress={() => {
                 close();
                 onTakeover();

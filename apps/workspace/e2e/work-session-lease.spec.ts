@@ -29,11 +29,20 @@ class LeaseServer {
   current?: Lease;
   /** the agent has a call/wrap-up on the server (interaction ACTIVE/WRAPUP) */
   busy = false;
+  /** #1340 the holder lapsed and only wrap-ups are left: the server lets work be moved from it */
+  lapsedWrapups = false;
   authRevoked = false;
   readonly connections: Connection[] = [];
 
   holder() {
-    return this.current ? { ...this.current, hostOrigin: null, busy: this.busy } : null;
+    return this.current
+      ? {
+          ...this.current,
+          hostOrigin: null,
+          busy: this.busy,
+          ...(this.lapsedWrapups ? { lapsed: true, takeoverable: true, wrapupCount: 1 } : {}),
+        }
+      : null;
   }
 
   open(label: string) {
@@ -91,7 +100,7 @@ class LeaseServer {
       if (!this.current || this.current.leaseId !== body.expectedLeaseId) {
         return route.fulfill({ status: 409, json: { code: 'WORK_SESSION_CHANGED' } });
       }
-      if (this.busy) {
+      if (this.busy && !this.lapsedWrapups) {
         return route.fulfill({
           status: 409,
           json: { code: 'WORK_SESSION_BUSY', holder: this.holder() },
@@ -305,4 +314,28 @@ test('lease revoked during a call: stops taking new work but the call and WS sta
   await expect(a.getByRole('heading', { name: th('workspace:lease.errorTitle') })).toBeVisible();
 
   await a.context().close();
+});
+
+test('#1340: a holder that lapsed with only wrap-ups left can be moved from, after confirming', async ({
+  browser,
+}) => {
+  const server = new LeaseServer();
+  server.current = {
+    leaseId: randomUUID(),
+    surface: 'dphone',
+    acquiredAt: new Date().toISOString(),
+  };
+  server.busy = true;
+  server.lapsedWrapups = true;
+  const b = await openAgent(browser, server, 'B');
+  await expect(b.getByRole('heading', { name: th('workspace:lease.heldTitle') })).toBeVisible();
+  await expect(b.getByText(th('workspace:lease.lapsedWrapups', { count: 1 }))).toBeVisible();
+  const move = b.getByRole('button', { name: th('workspace:lease.move') });
+  await expect(move).toBeEnabled();
+  await move.click();
+  await b
+    .getByRole('alertdialog', { name: th('workspace:lease.confirmTitle') })
+    .getByRole('button', { name: th('workspace:lease.confirm') })
+    .click();
+  await expect(owner(b)).toHaveText(th('workspace:lease.chip.held'));
 });
