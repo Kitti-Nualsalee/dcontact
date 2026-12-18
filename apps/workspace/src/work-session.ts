@@ -86,6 +86,11 @@ export interface WorkSessionApiOptions {
    * the same lease back (same user, surface and host origin) instead of reporting it as held by another place
    */
   resumeLeaseId?: () => string | undefined;
+  /**
+   * #1340 the Hub device of this surface, sent with a takeover so the new lease starts with it attached (a device can
+   * otherwise be attached only when no work is pending). Never sent by Workspace in a browser
+   */
+  voiceDeviceId?: () => string | undefined;
 }
 
 const PATH = '/api/v1/me/work-session';
@@ -199,7 +204,12 @@ export function createWorkSessionApi(options: WorkSessionApiOptions): WorkSessio
       return parseLease(result.body);
     },
     async takeover(surface, expectedLeaseId) {
-      const result = await call('POST', '/takeover', { ...requestBody(surface), expectedLeaseId });
+      const voiceDeviceId = surface === 'workspace' ? undefined : options.voiceDeviceId?.();
+      const result = await call('POST', '/takeover', {
+        ...requestBody(surface),
+        expectedLeaseId,
+        ...(voiceDeviceId ? { voiceDeviceId } : {}),
+      });
       if (result.status !== 201 && result.status !== 200) throw failure(result);
       return parseLease(result.body);
     },

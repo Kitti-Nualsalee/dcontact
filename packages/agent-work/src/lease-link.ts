@@ -29,6 +29,8 @@ export interface LeaseLinkOptions {
   onEvent?(event: unknown): void;
   timers?: WorkSessionTimers;
   reconnectMs?: number;
+  /** the Hub device of this app when it is connected: sent with a takeover so the new lease starts with it */
+  voiceDeviceId?(): string | undefined;
   /** how often the holder is read again while another place has the work (the client's own default when unset) */
   standbyMs?: number;
 }
@@ -68,6 +70,7 @@ export class LeaseLink {
         baseUrl: options.apiUrl,
         accessToken: () => undefined,
         authorizedFetch: options.authorizedFetch,
+        ...(options.voiceDeviceId ? { voiceDeviceId: options.voiceDeviceId } : {}),
       }),
       busy: options.busy,
       timers: this.timers,

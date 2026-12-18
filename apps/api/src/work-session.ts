@@ -18,6 +18,7 @@ import type { WorkspaceMutationAuthBinding } from '@d-contact/workspace-session'
 import { openConsultOf } from './consulted-agent.js';
 import { invalidateC360WorkAuthInTransaction } from './customer-360-work-auth.js';
 import { normalizeEmbedOrigin } from '@d-contact/shared';
+import { DEVICE_HEARTBEAT_TIMEOUT_MS } from '@d-contact/device-protocol';
 
 export const WORK_SESSION_TTL_MS = 60_000;
 export const WORK_SESSION_HEARTBEAT_MS = 20_000;
@@ -108,6 +109,8 @@ export interface WorkSessionDiagnostic {
   requeued?: number;
   /** #1340 wrap-ups that moved with a takeover of a lapsed lease */
   wrapups?: number;
+  /** #1340 the new lease started with the voice device of the taking surface */
+  deviceAttached?: boolean;
 }
 
 export interface WorkSessionActor {
@@ -118,6 +121,11 @@ export interface WorkSessionActor {
 export interface WorkSessionRequest {
   surface: WorkSessionSurface;
   hostOrigin: string | null;
+  /**
+   * #1340 takeover only: the voice device (Device Hub) of the surface that takes the work, so the new lease starts with it
+   * attached. Without it the device could be attached only after the wrap-up (no device change during work, ADR-039 §5)
+   */
+  voiceDeviceId?: string;
   /** #1340 C1: an embed that reloaded asks for the lease it held; only an `embedded` lease of the same origin matches */
   resumeLeaseId?: string;
 }
@@ -298,6 +306,7 @@ export class WorkSessionLeases {
     let previous: LeaseRow | null = null;
     let requeued = 0;
     let moved = 0;
+    let deviceAttached = false;
     const view = await this.transaction(actor, async (tx) => {
       await this.requireAgent(tx, actor);
       const open = await this.lockOpen(tx, actor);
@@ -319,7 +328,15 @@ export class WorkSessionLeases {
       requeued = await this.requeueOffers(tx, actor);
       await this.close(tx, actor, open, 'takeover', correlationId, { silent: true });
       if (moved > 0) await this.noteWrapupsMoved(tx, actor, open, request.surface);
-      return this.open(tx, actor, request, 'TAKEOVER', correlationId, { previous: open, requeued });
+      // #1340 the taking surface's own device starts attached; one that cannot serve (unknown, revoked, offline) is left
+      // out, and the surface attaches it later as before, so a stale id never blocks the move
+      const device = await this.usableDevice(tx, actor, request.voiceDeviceId);
+      deviceAttached = device !== null;
+      return this.open(tx, actor, request, 'TAKEOVER', correlationId, {
+        previous: open,
+        requeued,
+        device,
+      });
     });
     const replaced = previous as LeaseRow | null;
     if (replaced) {
@@ -335,6 +352,7 @@ export class WorkSessionLeases {
       surface: request.surface,
       requeued,
       ...(moved > 0 ? { reason: 'lapsed_wrapup', wrapups: moved } : {}),
+      ...(deviceAttached ? { deviceAttached: true } : {}),
     });
     return view;
   }
@@ -587,6 +605,24 @@ export class WorkSessionLeases {
     return { active, wrapups: count('WRAPUP') };
   }
 
+  /** the device of this user that is connected and not revoked, or null */
+  private async usableDevice(
+    tx: Tx,
+    actor: WorkSessionActor,
+    deviceId: string | undefined,
+  ): Promise<string | null> {
+    if (!deviceId) return null;
+    const device = await tx.agentVoiceDevice.findFirst({
+      where: { tenantId: actor.tenantId, id: deviceId, userId: actor.userId, revokedAt: null },
+      select: { connectionId: true, lastSeenAt: true },
+    });
+    const fresh =
+      device !== null &&
+      device.connectionId !== null &&
+      this.now().getTime() - device.lastSeenAt.getTime() <= DEVICE_HEARTBEAT_TIMEOUT_MS;
+    return fresh ? deviceId : null;
+  }
+
   /** has a call or pending work (including wrap-up) */
   private async busy(tx: Tx, actor: WorkSessionActor): Promise<boolean> {
     return busyOf(await this.workOf(tx, actor));
@@ -667,7 +703,7 @@ export class WorkSessionLeases {
     request: WorkSessionRequest,
     action: 'ACQUIRED' | 'TAKEOVER',
     correlationId: string,
-    takeover?: { previous: LeaseRow; requeued: number },
+    takeover?: { previous: LeaseRow; requeued: number; device?: string | null },
   ): Promise<WorkSessionLeaseView> {
     const now = this.now();
     const lease = await tx.agentWorkSessionLease.create({
@@ -680,8 +716,21 @@ export class WorkSessionLeases {
         acquiredAt: now,
         heartbeatAt: now,
         expiresAt: new Date(now.getTime() + WORK_SESSION_TTL_MS),
+        ...(takeover?.device ? { voiceDeviceId: takeover.device } : {}),
       },
     });
+    if (takeover?.device)
+      await tx.agentVoiceDeviceEvent.create({
+        data: {
+          id: this.id(),
+          tenantId: actor.tenantId,
+          userId: actor.userId,
+          deviceId: takeover.device,
+          leaseId: lease.id,
+          action: 'ATTACHED',
+          correlationId: correlationId.slice(0, 128),
+        },
+      });
     await tx.agentWorkSessionEvent.create({
       data: {
         id: this.id(),
