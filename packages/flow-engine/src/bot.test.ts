@@ -366,6 +366,23 @@ test('an error from the participant leaves by failed', () => {
   );
 });
 
+test('a participant that never answered before its endpoint timed out leaves by timeout', () => {
+  const compiled = compile(botFlow());
+  const first = begin(compiled);
+  const late = step(
+    compiled,
+    first.run,
+    { type: 'participant.error', token: token(first.run), error: 'TIMEOUT' },
+    env(5),
+  );
+  const [end] = send(late.effects);
+  assert.equal(end?.event, 'end');
+  assert.equal(end?.reason, 'TIMEOUT');
+  assert.ok(late.run.trace.some((entry) => entry.note === 'participant-timeout'));
+  assert.ok(late.run.trace.some((entry) => entry.port === 'timeout'));
+  assert.ok(!late.run.trace.some((entry) => entry.port === 'failed'));
+});
+
 test('a customer who leaves ends the session with the participant', () => {
   const compiled = compile(botFlow());
   const first = begin(compiled);
