@@ -64,6 +64,10 @@ test('replies that do not follow the contract are refused with a reason', () => 
     [{ ...base, outputs: { 'bad name': 1 } }, 'OUTPUTS_INVALID'],
     [{ ...base, outputs: { nested: { a: 1 } } }, 'OUTPUTS_INVALID'],
     [{ ...base, handoff: { summary: 5 } }, 'HANDOFF_INVALID'],
+    [{ ...base, messages: [{ type: 'quickReplies', options: ['Yes'] }] }, 'MESSAGES_INVALID'],
+    [{ ...base, messages: [{ type: 'text', text: 'a\u0000b' }] }, 'MESSAGES_INVALID'],
+    [{ ...base, outputs: { intent: 'x\u0000y' } }, 'OUTPUTS_INVALID'],
+    [{ ...base, handoff: { summary: 'a\u0000b' } }, 'HANDOFF_INVALID'],
   ];
   for (const [raw, error] of cases) {
     const parsed = parseParticipantReply(raw, expected);

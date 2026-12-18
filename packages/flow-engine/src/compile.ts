@@ -66,7 +66,9 @@ export type FlowDiagnosticCode =
   | 'SYSTEM_KEY_UNKNOWN'
   | 'EXPRESSION_INVALID'
   /** a sensitive variable would leave the system without being allowed one by one */
-  | 'SENSITIVE_NOT_ALLOWED';
+  | 'SENSITIVE_NOT_ALLOWED'
+  /** a sensitive value copied into a variable that is not: it loses its protection */
+  | 'SENSITIVE_COPIED';
 
 export interface FlowDiagnostic {
   readonly code: FlowDiagnosticCode;
@@ -733,6 +735,18 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
         const target =
           typeof assignment.var === 'string' ? scope.variables.get(assignment.var) : undefined;
         if (target) checkValueSource(scope, assignment.value, target.type, assignmentAt);
+        const source = isRecord(assignment.value) ? assignment.value.var : undefined;
+        if (
+          target &&
+          !target.sensitive &&
+          typeof source === 'string' &&
+          scope.variables.get(source)?.sensitive
+        )
+          scope.out.warning(
+            'SENSITIVE_COPIED',
+            `sensitive variable ${source} is copied into ${target.key}, which is not sensitive`,
+            assignmentAt,
+          );
       });
       break;
     case 'QUEUE': {
@@ -847,11 +861,11 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
           typeof config.path !== 'string' ||
           config.path.length > FLOW_LIMITS.apiPathLength ||
           !config.path.startsWith('/') ||
-          /[\s#\\]|\.\.|\/\//.test(config.path.replace(/\{\{[^}]*\}\}/g, 'x'))
+          /[\s#\\]|\.\.|\/\/|%2e|%2f|%5c/i.test(config.path.replace(/\{\{[^}]*\}\}/g, 'x'))
         )
           scope.out.error(
             'CONFIG_INVALID',
-            'path must start with / and have no spaces, fragment, .. or //',
+            'path must start with / and have no spaces, fragment, .., //, or encoded dot or slash',
             pathAt,
           );
         else
@@ -866,6 +880,13 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
               );
             if (ref.scope === 'system' && !FLOW_SYSTEM_KEYS[scope.family].includes(ref.key))
               scope.out.error('SYSTEM_KEY_UNKNOWN', `system.${ref.key} is not available`, pathAt);
+            // a URL ends up in access logs along the way
+            if (ref.scope === 'system' && ref.key === 'customerName')
+              scope.out.error(
+                'SENSITIVE_NOT_ALLOWED',
+                'the customer name cannot be part of a URL; send it in the body',
+                pathAt,
+              );
           }
       }
       if (config.method === 'GET' && config.body !== undefined)

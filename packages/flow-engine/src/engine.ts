@@ -26,7 +26,11 @@ import {
   type VoiceCollectConfig,
   type VoiceQueueWaiting,
 } from './document.js';
-import type { ParticipantEndReason, ParticipantReplyV1 } from './participant.js';
+import {
+  isStorableText,
+  type ParticipantEndReason,
+  type ParticipantReplyV1,
+} from './participant.js';
 import {
   interpolate,
   interpolatePath,
@@ -571,6 +575,14 @@ class Execution {
     else this.retryOr(node, config, wait.attempt, 'timeout');
   }
 
+  /** Runs `work` for a waiting node; a failure there goes to the fallback like one inside the node. */
+  guarded(nodeId: string, work: () => void): void {
+    this.continueFrom(nodeId, () => {
+      work();
+      return undefined;
+    });
+  }
+
   // ---- BOT (ADR-042 §10) ----
 
   private botNode(nodeId: string): { node: CompiledFlowNode; config: BotConfig } {
@@ -631,6 +643,8 @@ class Execution {
   private startSession(node: CompiledFlowNode): void {
     const config = node.config as BotConfig;
     this.trace({ nodeId: node.nodeId, type: node.type, note: 'session-start' });
+    // a summary belongs to the session that wrote it
+    this.run.handoff = null;
     const wait = {
       sessionKey: `${node.nodeId}.${this.run.seq}.${this.run.steps}`,
       sessionExpiresAt: this.in(config.sessionTimeoutSec),
@@ -732,7 +746,7 @@ class Execution {
         }
         this.assign(output.var, value);
       }
-      if (reply.handoff && (reply.handoff.reason || reply.handoff.summary))
+      if (reply.status === 'handoff' && (reply.handoff?.reason || reply.handoff?.summary))
         this.run.handoff = { ...reply.handoff };
       return this.take(node, reply.status);
     });
@@ -759,12 +773,17 @@ class Execution {
 
   // ---- API (plan §5.5) ----
 
-  private call(node: CompiledFlowNode): undefined {
+  private call(node: CompiledFlowNode): string | undefined {
     const config = node.config as ApiConfig;
     const token = this.token();
     const path = config.path
       ? interpolatePath(config.path, { vars: this.run.vars, system: this.run.system })
       : '';
+    if (path === null) {
+      // a value would move the call out of the endpoint's path: it is not sent
+      this.trace({ nodeId: node.nodeId, type: node.type, note: 'path-invalid' });
+      return this.take(node, 'failed');
+    }
     this.effects.push({
       type: 'http.call',
       token,
@@ -823,7 +842,7 @@ class Execution {
     if (type === 'string' && (typeof current === 'number' || typeof current === 'boolean'))
       return String(current);
     if (type === 'string' && typeof current === 'string')
-      return current.length <= RESULT_STRING_MAX ? current : null;
+      return current.length <= RESULT_STRING_MAX && isStorableText(current) ? current : null;
     if (type === 'number' && typeof current === 'number' && Number.isFinite(current))
       return current;
     if (type === 'boolean' && typeof current === 'boolean') return current;
@@ -1169,7 +1188,7 @@ export function step(
     const execution = new Execution(compiled, run, env);
     execution.run.seq += 1;
     if (wait.kind === 'PARTICIPANT') {
-      execution.botTimeout();
+      execution.guarded(wait.nodeId, () => execution.botTimeout());
       return { run: execution.run, effects: execution.effects, ignored: false };
     }
     if (wait.kind === 'CALL') {
@@ -1232,8 +1251,11 @@ export function step(
     if (event.type === 'participant.reply' && event.reply.turn !== wait.turn) return ignored(run);
     const execution = new Execution(compiled, run, env);
     execution.run.seq += 1;
-    if (event.type === 'participant.reply') execution.botReply(event.reply);
-    else execution.botError(event.error);
+    execution.guarded(wait.nodeId, () =>
+      event.type === 'participant.reply'
+        ? execution.botReply(event.reply)
+        : execution.botError(event.error),
+    );
     return { run: execution.run, effects: execution.effects, ignored: false };
   }
 
@@ -1252,7 +1274,9 @@ export function step(
     const execution = new Execution(compiled, run, env);
     execution.run.seq += 1;
     execution.run.lastInputId = event.inputId;
-    execution.botInput([...text].slice(0, FLOW_LIMITS.textLength).join(''));
+    execution.guarded(wait.nodeId, () =>
+      execution.botInput([...text].slice(0, FLOW_LIMITS.textLength).join('')),
+    );
     return { run: execution.run, effects: execution.effects, ignored: false };
   }
   if (wait?.kind !== 'INPUT' || event.inputId === run.lastInputId) return ignored(run);
