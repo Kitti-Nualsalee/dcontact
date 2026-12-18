@@ -157,8 +157,9 @@ async function closeChats(agent: Page) {
     const before = await rooms.count();
     await outcome(agent, 'assisted').first().click({ timeout: 20_000 });
     await agent.getByLabel(th('workspace:wrapup.note')).first().fill('Trial bot handoff closed');
+    // exact: "go to wrap-up" also contains the words of the submit button
     await agent
-      .getByRole('button', { name: th('workspace:wrapup.submit') })
+      .getByRole('button', { name: th('workspace:wrapup.submit'), exact: true })
       .first()
       .click();
     await expect(rooms).toHaveCount(before - 1, { timeout: 20_000 });
@@ -201,9 +202,13 @@ test('bot steps: outside bot answers now and late, the API step looks up, silenc
     agentPassword,
     th('dphone:embedAuth.signIn'),
   );
-  const staffed = await agentReady(agent).catch(() => false);
+  let staffed = await agentReady(agent).catch(() => false);
   // a run that failed halfway may have left a chat with the Agent
-  if (staffed) await closeChats(agent);
+  if (staffed) {
+    await closeChats(agent);
+    // closing a chat may leave the work session paused: be Ready again before the widget changes
+    staffed = await agentReady(agent).catch(() => false);
+  }
 
   const says = {
     done: 'Trial bot: order {{vars.orderId}} is {{vars.orderStatus}}',
