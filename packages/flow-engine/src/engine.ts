@@ -26,7 +26,19 @@ import {
   type VoiceCollectConfig,
   type VoiceQueueWaiting,
 } from './document.js';
-import { interpolate, localize, localizeAudio, normalizeAnswer, utf8Length } from './text.js';
+import {
+  isStorableText,
+  type ParticipantEndReason,
+  type ParticipantReplyV1,
+} from './participant.js';
+import {
+  interpolate,
+  interpolatePath,
+  localize,
+  localizeAudio,
+  normalizeAnswer,
+  utf8Length,
+} from './text.js';
 
 export const FLOW_RUN_SCHEMA = 1 as const;
 export const MASKED = '[MASKED]';
@@ -53,7 +65,31 @@ export type FlowWait =
       readonly token: string;
       readonly expiresAt: string;
     }
-  | { readonly kind: 'ENQUEUE'; readonly nodeId: string; readonly token: string };
+  | { readonly kind: 'ENQUEUE'; readonly nodeId: string; readonly token: string }
+  | {
+      /** BOT: a participant holds the conversation (ADR-042 §10) */
+      readonly kind: 'PARTICIPANT';
+      readonly nodeId: string;
+      readonly token: string;
+      /** with the run, names the session for the host */
+      readonly sessionKey: string;
+      /** number of the last request sent */
+      readonly turn: number;
+      /** whose answer the flow waits for */
+      readonly phase: 'PARTICIPANT' | 'CUSTOMER';
+      /** the sooner of this turn's limit and the session's */
+      readonly expiresAt: string;
+      readonly sessionExpiresAt: string;
+      /** what the customer typed while the participant was still answering */
+      readonly pending?: readonly string[];
+    }
+  | {
+      /** API: an outside call is in flight; `expiresAt` only guards a lost result */
+      readonly kind: 'CALL';
+      readonly nodeId: string;
+      readonly token: string;
+      readonly expiresAt: string;
+    };
 
 export type FlowOutcome =
   | { readonly kind: 'QUEUED'; readonly nodeId: string; readonly queueId: string }
@@ -74,6 +110,12 @@ export type FlowFailureReason =
   | 'TEXT_EMPTY'
   | 'AUDIO_EMPTY'
   | 'PLAYBACK_FAILED';
+
+/** what a participant handing the work over said about it; shown to the agent who takes it */
+export interface FlowHandoff {
+  readonly reason?: string;
+  readonly summary?: string;
+}
 
 export interface FlowTraceEntry {
   readonly at: string;
@@ -102,6 +144,8 @@ export interface FlowRunState {
   readonly outcome: FlowOutcome | null;
   readonly trace: readonly FlowTraceEntry[];
   readonly traceDropped: number;
+  /** BOT: the last hand-over summary; absent in runs stored before round 4 */
+  readonly handoff?: FlowHandoff | null;
 }
 
 export interface QueueStatusSnapshot {
@@ -142,7 +186,27 @@ export type FlowEvent =
       /** queue that accepted the work (may be the fallback queue) */
       readonly queueId?: string;
     }
-  | { readonly type: 'abandon' };
+  | { readonly type: 'abandon' }
+  /** BOT: the participant's checked answer to the request of `token` */
+  | {
+      readonly type: 'participant.reply';
+      readonly token: string;
+      readonly reply: ParticipantReplyV1;
+    }
+  /** BOT: the request of `token` failed: no answer, a refused answer, or an error status */
+  | {
+      readonly type: 'participant.error';
+      readonly token: string;
+      readonly error: 'UNAVAILABLE' | 'INVALID_REPLY' | 'REFUSED';
+    }
+  /** API: the call of `token` ended; `body` is the parsed JSON answer when there was one */
+  | {
+      readonly type: 'http.result';
+      readonly token: string;
+      readonly ok: boolean;
+      readonly status?: number;
+      readonly body?: unknown;
+    };
 
 export interface QuickReply {
   readonly optionId: string;
@@ -154,6 +218,8 @@ export interface FlowAttachedData {
   readonly variables: readonly { key: string; label: string; value: FlowScalar }[];
   /** reporting dimensions */
   readonly reportable: Readonly<Record<string, FlowScalar>>;
+  /** BOT: what the participant said when it handed the work over */
+  readonly handoff?: FlowHandoff;
 }
 
 export type FlowEffect =
@@ -161,6 +227,37 @@ export type FlowEffect =
       readonly type: 'message';
       readonly text: string;
       readonly quickReplies?: readonly QuickReply[];
+      /** set when an automation participant wrote it (`SenderType.BOT`); else the flow did */
+      readonly sender?: 'BOT';
+    }
+  /**
+   * BOT: send one request of `dc.participant.v1` and report `participant.reply` or
+   * `participant.error` with `token`. `end` needs no answer and has no token.
+   */
+  | {
+      readonly type: 'participant.send';
+      readonly token: string | null;
+      readonly nodeId: string;
+      readonly participantId: string;
+      readonly sessionKey: string;
+      readonly turn: number;
+      readonly event: 'start' | 'message' | 'end';
+      readonly inputs?: Readonly<Record<string, FlowScalar>>;
+      readonly text?: string;
+      readonly reason?: ParticipantEndReason;
+      readonly deadlineMs: number;
+    }
+  /** API: call the registered endpoint and report `http.result` with `token` */
+  | {
+      readonly type: 'http.call';
+      readonly token: string;
+      readonly nodeId: string;
+      readonly connectionId: string;
+      readonly method: 'GET' | 'POST';
+      readonly path: string;
+      readonly body?: Readonly<Record<string, FlowScalar>>;
+      readonly timeoutMs: number;
+      readonly retries: number;
     }
   /** VOICE: play the files in order and report `playback.result` with this token */
   | { readonly type: 'play'; readonly token: string; readonly clips: readonly string[] }
@@ -195,6 +292,13 @@ export interface StartRunInput {
 }
 
 type CollectConfig = Extract<FlowStepNode, { type: 'COLLECT' }>['config'];
+type BotConfig = Extract<FlowStepNode, { type: 'BOT' }>['config'];
+type ApiConfig = Extract<FlowStepNode, { type: 'API' }>['config'];
+
+/** API: the longest a call may take with its retries, plus room for the host to report it */
+const CALL_MARGIN_SEC = 15;
+/** API: a string read from an answer longer than this is not taken */
+const RESULT_STRING_MAX = 1_000;
 
 function isVoiceCollect(config: CollectConfig): config is VoiceCollectConfig {
   return config.mode === 'MENU' || config.mode === 'DIGITS';
@@ -471,6 +575,280 @@ class Execution {
     else this.retryOr(node, config, wait.attempt, 'timeout');
   }
 
+  /** Runs `work` for a waiting node; a failure there goes to the fallback like one inside the node. */
+  guarded(nodeId: string, work: () => void): void {
+    this.continueFrom(nodeId, () => {
+      work();
+      return undefined;
+    });
+  }
+
+  // ---- BOT (ADR-042 §10) ----
+
+  private botNode(nodeId: string): { node: CompiledFlowNode; config: BotConfig } {
+    const node = this.compiled.nodes[nodeId];
+    if (node?.type !== 'BOT') throw new NodeFailure('NODE_MISSING');
+    return { node, config: node.config as BotConfig };
+  }
+
+  /** Values sent out by a BOT or API node; the compiler refused sensitive ones not allowed. */
+  private exchangeValues(
+    inputs: readonly { name: string; var: string }[] | undefined,
+  ): Record<string, FlowScalar> {
+    const values: Record<string, FlowScalar> = {};
+    for (const input of inputs ?? []) values[input.name] = this.run.vars[input.var] ?? null;
+    return values;
+  }
+
+  private sendTurn(
+    node: CompiledFlowNode,
+    config: BotConfig,
+    wait: { sessionKey: string; sessionExpiresAt: string },
+    turn: number,
+    event: 'start' | 'message',
+    text?: string,
+  ): void {
+    const token = `${this.token()}.b${turn}`;
+    this.effects.push({
+      type: 'participant.send',
+      token,
+      nodeId: node.nodeId,
+      participantId: config.participantId,
+      sessionKey: wait.sessionKey,
+      turn,
+      event,
+      ...(event === 'start' ? { inputs: this.exchangeValues(config.inputs) } : {}),
+      ...(text !== undefined ? { text } : {}),
+      deadlineMs: config.turnTimeoutSec * 1000,
+    });
+    this.run.status = 'WAITING';
+    this.run.nodeId = node.nodeId;
+    this.run.wait = {
+      kind: 'PARTICIPANT',
+      nodeId: node.nodeId,
+      token,
+      sessionKey: wait.sessionKey,
+      turn,
+      phase: 'PARTICIPANT',
+      expiresAt: this.sooner(config.turnTimeoutSec, wait.sessionExpiresAt),
+      sessionExpiresAt: wait.sessionExpiresAt,
+    };
+  }
+
+  private sooner(seconds: number, limit: string): string {
+    const at = this.in(seconds);
+    return at < limit ? at : limit;
+  }
+
+  private startSession(node: CompiledFlowNode): void {
+    const config = node.config as BotConfig;
+    this.trace({ nodeId: node.nodeId, type: node.type, note: 'session-start' });
+    // a summary belongs to the session that wrote it
+    this.run.handoff = null;
+    const wait = {
+      sessionKey: `${node.nodeId}.${this.run.seq}.${this.run.steps}`,
+      sessionExpiresAt: this.in(config.sessionTimeoutSec),
+    };
+    this.sendTurn(node, config, wait, 1, 'start');
+  }
+
+  /** Tells the participant the flow stopped the session; no answer is awaited. */
+  endSession(reason: ParticipantEndReason): void {
+    const wait = this.run.wait;
+    if (wait?.kind !== 'PARTICIPANT') return;
+    const node = this.compiled.nodes[wait.nodeId];
+    if (node?.type !== 'BOT') return;
+    this.effects.push({
+      type: 'participant.send',
+      token: null,
+      nodeId: wait.nodeId,
+      participantId: (node.config as BotConfig).participantId,
+      sessionKey: wait.sessionKey,
+      turn: wait.turn + 1,
+      event: 'end',
+      reason,
+      deadlineMs: (node.config as BotConfig).turnTimeoutSec * 1000,
+    });
+  }
+
+  /** The flow takes the conversation back through `port` after ending the session itself. */
+  private leaveSession(
+    reason: ParticipantEndReason,
+    port: 'timeout' | 'failed',
+    note: string,
+  ): void {
+    const wait = this.run.wait as Extract<FlowWait, { kind: 'PARTICIPANT' }>;
+    this.endSession(reason);
+    const { node } = this.botNode(wait.nodeId);
+    this.trace({ nodeId: node.nodeId, type: node.type, note });
+    this.continueFrom(node.nodeId, () => this.take(node, port));
+  }
+
+  /** A customer message while a participant holds the conversation. */
+  botInput(text: string): void {
+    const wait = this.run.wait as Extract<FlowWait, { kind: 'PARTICIPANT' }>;
+    if (wait.phase === 'PARTICIPANT') {
+      const pending = [...(wait.pending ?? [])];
+      if (pending.length < FLOW_LIMITS.botPendingInputs) pending.push(text);
+      else this.trace({ nodeId: wait.nodeId, type: 'BOT', note: 'input-dropped' });
+      this.run.wait = { ...wait, pending };
+      return;
+    }
+    this.nextTurn(wait, text);
+  }
+
+  private nextTurn(wait: Extract<FlowWait, { kind: 'PARTICIPANT' }>, text: string): void {
+    const { node, config } = this.botNode(wait.nodeId);
+    if (wait.turn >= config.maxTurns) return this.leaveSession('MAX_TURNS', 'timeout', 'max-turns');
+    this.sendTurn(node, config, wait, wait.turn + 1, 'message', text);
+  }
+
+  botReply(reply: ParticipantReplyV1): void {
+    const wait = this.run.wait as Extract<FlowWait, { kind: 'PARTICIPANT' }>;
+    const { node, config } = this.botNode(wait.nodeId);
+    for (const message of reply.messages) {
+      if (message.type === 'text') {
+        this.effects.push({ type: 'message', text: message.text, sender: 'BOT' });
+        continue;
+      }
+      this.effects.push({
+        type: 'message',
+        text: message.text ?? '',
+        sender: 'BOT',
+        quickReplies: message.options.map((label, index) => ({
+          optionId: `bot${index + 1}`,
+          label,
+        })),
+      });
+    }
+    if (reply.status === 'continue') {
+      if (wait.pending?.length) {
+        this.nextTurn({ ...wait, pending: [] }, wait.pending.join('\n'));
+        return;
+      }
+      this.run.wait = {
+        ...wait,
+        token: `${this.token()}.c${wait.turn}`,
+        phase: 'CUSTOMER',
+        expiresAt: this.sooner(config.idleTimeoutSec, wait.sessionExpiresAt),
+        pending: [],
+      };
+      return;
+    }
+    this.continueFrom(node.nodeId, () => {
+      for (const output of config.outputs ?? []) {
+        const value = reply.outputs?.[output.name];
+        if (value === undefined) continue;
+        const declaration = this.compiled.variables[output.var];
+        if (value !== null && typeof value !== declaration?.type) {
+          this.trace({ nodeId: node.nodeId, type: node.type, note: `output-type:${output.name}` });
+          continue;
+        }
+        this.assign(output.var, value);
+      }
+      if (reply.status === 'handoff' && (reply.handoff?.reason || reply.handoff?.summary))
+        this.run.handoff = { ...reply.handoff };
+      return this.take(node, reply.status);
+    });
+  }
+
+  botError(error: string): void {
+    const wait = this.run.wait as Extract<FlowWait, { kind: 'PARTICIPANT' }>;
+    const { node } = this.botNode(wait.nodeId);
+    this.trace({ nodeId: node.nodeId, type: node.type, note: `participant-error:${error}` });
+    this.endSession('FLOW_STOPPED');
+    this.continueFrom(node.nodeId, () => this.take(node, 'failed'));
+  }
+
+  botTimeout(): void {
+    const wait = this.run.wait as Extract<FlowWait, { kind: 'PARTICIPANT' }>;
+    const over = wait.expiresAt >= wait.sessionExpiresAt;
+    const note = over
+      ? 'session-timeout'
+      : wait.phase === 'PARTICIPANT'
+        ? 'participant-timeout'
+        : 'customer-timeout';
+    this.leaveSession('TIMEOUT', 'timeout', note);
+  }
+
+  // ---- API (plan §5.5) ----
+
+  private call(node: CompiledFlowNode): string | undefined {
+    const config = node.config as ApiConfig;
+    const token = this.token();
+    const path = config.path
+      ? interpolatePath(config.path, { vars: this.run.vars, system: this.run.system })
+      : '';
+    if (path === null) {
+      // a value would move the call out of the endpoint's path: it is not sent
+      this.trace({ nodeId: node.nodeId, type: node.type, note: 'path-invalid' });
+      return this.take(node, 'failed');
+    }
+    this.effects.push({
+      type: 'http.call',
+      token,
+      nodeId: node.nodeId,
+      connectionId: config.connectionId,
+      method: config.method,
+      path,
+      ...(config.method === 'POST' ? { body: this.exchangeValues(config.body) } : {}),
+      timeoutMs: config.timeoutMs,
+      retries: config.retries,
+    });
+    this.run.status = 'WAITING';
+    this.run.wait = {
+      kind: 'CALL',
+      nodeId: node.nodeId,
+      token,
+      expiresAt: this.in(
+        Math.ceil((config.timeoutMs * (config.retries + 1)) / 1000) + CALL_MARGIN_SEC,
+      ),
+    };
+    return undefined;
+  }
+
+  callResult(event: Extract<FlowEvent, { type: 'http.result' }> | null): void {
+    const wait = this.run.wait as Extract<FlowWait, { kind: 'CALL' }>;
+    const node = this.compiled.nodes[wait.nodeId];
+    this.continueFrom(wait.nodeId, () => {
+      if (node?.type !== 'API') throw new NodeFailure('NODE_MISSING');
+      const status = event?.status;
+      const success =
+        event?.ok === true && typeof status === 'number' && status >= 200 && status < 300;
+      this.trace({
+        nodeId: node.nodeId,
+        type: node.type,
+        note: event ? `status:${status ?? 'none'}` : 'call-lost',
+      });
+      if (!success) return this.take(node, 'failed');
+      for (const mapping of (node.config as ApiConfig).results ?? [])
+        this.assign(mapping.var, this.resultValue(event!.body, mapping.path, mapping.var));
+      return this.take(node, 'success');
+    });
+  }
+
+  /** A value read from an answer, kept only when it fits the variable; otherwise null. */
+  private resultValue(body: unknown, path: string, key: string): FlowScalar {
+    let current: unknown = body;
+    for (const part of path.split('.')) {
+      if (Array.isArray(current) && /^\d+$/.test(part)) current = current[Number(part)];
+      else if (current && typeof current === 'object' && !Array.isArray(current))
+        current = Object.prototype.hasOwnProperty.call(current, part)
+          ? (current as Record<string, unknown>)[part]
+          : undefined;
+      else current = undefined;
+    }
+    const type = this.compiled.variables[key]?.type;
+    if (type === 'string' && (typeof current === 'number' || typeof current === 'boolean'))
+      return String(current);
+    if (type === 'string' && typeof current === 'string')
+      return current.length <= RESULT_STRING_MAX && isStorableText(current) ? current : null;
+    if (type === 'number' && typeof current === 'number' && Number.isFinite(current))
+      return current;
+    if (type === 'boolean' && typeof current === 'boolean') return current;
+    return null;
+  }
+
   end(nodeId: string): void {
     this.effects.push({ type: 'close', reason: 'FLOW_ENDED' });
     this.trace({ nodeId, type: 'END' });
@@ -570,6 +948,11 @@ class Execution {
           this.assign(assignment.var, this.resolve(assignment.value));
         return this.take(node, 'next');
       }
+      case 'BOT':
+        this.startSession(node);
+        return undefined;
+      case 'API':
+        return this.call(node);
       case 'QUEUE':
         return this.enqueue(node);
       case 'END': {
@@ -689,7 +1072,7 @@ function compare(left: number, operator: QueueComparison, right: number): boolea
 /** Data copied to the work item when the flow hands it over (ADR-042 §9). */
 export function attachedData(
   compiled: CompiledFlowV1,
-  run: Pick<FlowRunState, 'vars'>,
+  run: Pick<FlowRunState, 'vars' | 'handoff'>,
 ): FlowAttachedData {
   const variables: { key: string; label: string; value: FlowScalar }[] = [];
   const reportable: Record<string, FlowScalar> = {};
@@ -700,7 +1083,7 @@ export function attachedData(
       variables.push({ key: declaration.key, label: declaration.label ?? declaration.key, value });
     if (declaration.reportable) reportable[declaration.key] = value;
   }
-  return { variables, reportable };
+  return { variables, reportable, ...(run.handoff ? { handoff: run.handoff } : {}) };
 }
 
 /** The variables to keep once a run has ended: what the customer gave in confidence is no longer needed. */
@@ -716,9 +1099,7 @@ export function maskSensitive(
 
 /** When the host must deliver a `timer` event for this run, if any. */
 export function nextWakeAt(run: FlowRunState): Date | null {
-  return run.wait?.kind === 'INPUT' || run.wait?.kind === 'PLAYBACK'
-    ? new Date(run.wait.expiresAt)
-    : null;
+  return run.wait && 'expiresAt' in run.wait ? new Date(run.wait.expiresAt) : null;
 }
 
 export function isTerminal(run: FlowRunState): boolean {
@@ -748,6 +1129,7 @@ export function startRun(
     outcome: null,
     trace: [],
     traceDropped: 0,
+    handoff: null,
   };
   const execution = new Execution(compiled, initial, env);
   execution.advance(compiled.entryNodeId);
@@ -794,16 +1176,25 @@ export function step(
       type: 'EVENT',
       note: 'abandoned',
     });
+    // the participant is told the customer left; nothing else goes out
+    execution.endSession('CUSTOMER_LEFT');
     execution.finish('ENDED', { kind: 'ABANDONED', nodeId: run.nodeId });
-    return { run: execution.run, effects: [], ignored: false };
+    return { run: execution.run, effects: execution.effects, ignored: false };
   }
 
   if (event.type === 'timer') {
-    if ((wait?.kind !== 'INPUT' && wait?.kind !== 'PLAYBACK') || wait.token !== event.token)
-      return ignored(run);
+    if (!wait || !('expiresAt' in wait) || wait.token !== event.token) return ignored(run);
     if (env.now.getTime() < new Date(wait.expiresAt).getTime()) return ignored(run);
     const execution = new Execution(compiled, run, env);
     execution.run.seq += 1;
+    if (wait.kind === 'PARTICIPANT') {
+      execution.guarded(wait.nodeId, () => execution.botTimeout());
+      return { run: execution.run, effects: execution.effects, ignored: false };
+    }
+    if (wait.kind === 'CALL') {
+      execution.callResult(null);
+      return { run: execution.run, effects: execution.effects, ignored: false };
+    }
     if (compiled.family === 'VOICE') {
       execution.voiceTimeout();
       return { run: execution.run, effects: execution.effects, ignored: false };
@@ -854,7 +1245,40 @@ export function step(
     return { run: execution.run, effects: execution.effects, ignored: false };
   }
 
+  if (event.type === 'participant.reply' || event.type === 'participant.error') {
+    if (wait?.kind !== 'PARTICIPANT' || wait.phase !== 'PARTICIPANT' || wait.token !== event.token)
+      return ignored(run);
+    if (event.type === 'participant.reply' && event.reply.turn !== wait.turn) return ignored(run);
+    const execution = new Execution(compiled, run, env);
+    execution.run.seq += 1;
+    execution.guarded(wait.nodeId, () =>
+      event.type === 'participant.reply'
+        ? execution.botReply(event.reply)
+        : execution.botError(event.error),
+    );
+    return { run: execution.run, effects: execution.effects, ignored: false };
+  }
+
+  if (event.type === 'http.result') {
+    if (wait?.kind !== 'CALL' || wait.token !== event.token) return ignored(run);
+    const execution = new Execution(compiled, run, env);
+    execution.run.seq += 1;
+    execution.callResult(event);
+    return { run: execution.run, effects: execution.effects, ignored: false };
+  }
+
   // customer input
+  if (wait?.kind === 'PARTICIPANT' && event.inputId !== run.lastInputId) {
+    const text = event.text.normalize('NFC').trim();
+    if (!text) return ignored(run);
+    const execution = new Execution(compiled, run, env);
+    execution.run.seq += 1;
+    execution.run.lastInputId = event.inputId;
+    execution.guarded(wait.nodeId, () =>
+      execution.botInput([...text].slice(0, FLOW_LIMITS.textLength).join('')),
+    );
+    return { run: execution.run, effects: execution.effects, ignored: false };
+  }
   if (wait?.kind !== 'INPUT' || event.inputId === run.lastInputId) return ignored(run);
   const node = compiled.nodes[wait.nodeId];
   const execution = new Execution(compiled, run, env);

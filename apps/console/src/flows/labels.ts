@@ -111,6 +111,10 @@ export function nodeSummary(
       return '';
     case 'SETVAR':
       return t('nodeSummary.assignments', { count: node.config.assignments.length });
+    // round 4d gives these their own summaries in the Designer
+    case 'BOT':
+    case 'API':
+      return '';
     case 'QUEUE':
       return 'value' in node.config.queue && !node.config.queue.value
         ? t('nodeSummary.noQueue')
