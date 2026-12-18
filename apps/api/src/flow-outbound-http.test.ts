@@ -63,7 +63,13 @@ test('posts the body with its signature and reads the answer', async () => {
       url: `${base}/bot`,
       method: 'POST',
       body,
-      headers: { 'x-dcontact-signature': signature('s3cret', 1700000000, body) },
+      headers: {
+        'x-dcontact-signature': signature('s3cret', 1700000000, {
+          method: 'post',
+          url: `${base}/bot?x=1`,
+          body,
+        }),
+      },
       timeoutMs: 2000,
     },
     open,
@@ -72,7 +78,9 @@ test('posts the body with its signature and reads the answer', async () => {
   const last = seen.at(-1)!;
   assert.equal(last.method, 'POST');
   assert.equal(last.body, body);
-  const expected = createHmac('sha256', 's3cret').update(`1700000000.${body}`).digest('hex');
+  const expected = createHmac('sha256', 's3cret')
+    .update(`1700000000.POST./bot?x=1.${body}`)
+    .digest('hex');
   assert.equal(last.signature, `t=1700000000,v1=${expected}`);
 });
 

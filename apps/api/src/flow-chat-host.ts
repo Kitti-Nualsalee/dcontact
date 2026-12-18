@@ -532,6 +532,11 @@ export class FlowChatHost {
     }
     // a session that never started (refused) has nothing to end
     if (!participant || !sessionId) return effect.event === 'end' ? null : refused();
+    // switched off by an Admin: a session it had started stops at once and the flow takes `failed`
+    if (!participant.enabled && effect.event !== 'end')
+      return effect.token
+        ? { type: 'participant.error', token: effect.token, error: 'UNAVAILABLE' }
+        : null;
     if (effect.event !== 'end')
       await tx.automationSession.updateMany({
         where: { tenantId, id: sessionId, turns: { lt: effect.turn } },
@@ -706,6 +711,10 @@ export async function releaseFlowRun(
         '{outcome}',
         jsonb_build_object('kind', 'FAILED', 'nodeId', state->'nodeId', 'reason', ${reason}::text))
     WHERE tenant_id = ${tenantId}::uuid AND id = ${run.id}::uuid`);
+  // #1331 a bot session of the run ends with it; a request still waiting is not sent (its token is gone)
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE automation_sessions SET status = 'ENDED', ended_at = ${now.toISOString()}::timestamptz
+    WHERE tenant_id = ${tenantId}::uuid AND run_id = ${run.id}::uuid AND status = 'OPEN'`);
   return routed;
 }
 
