@@ -342,6 +342,24 @@ API ของ Admin (`/api/v1/webchat/widget`), ของ Agent, path อื่�
 - เว็บจริงของลูกค้าฝังด้วย `<script src="https://chat.secodev.app/api/v1/webchat/widget.js" ...>` และเพิ่ม origin ของเว็บนั้นในโดเมนที่อนุญาต
 - ปิดเฉพาะ Web Chat ภายนอก: ลบสอง route ใน Cloudflare (LINE ยังทำงาน) ปิดทั้งหมด: เอา `line-tunnel` ออกจาก `COMPOSE_PROFILES`
 
+## บอตและปลายทางของ Flow (#1331)
+
+ขั้นบอตและขั้นเรียกระบบภายนอกในผังแชตต้องเปิด `FLOWS=on` และตั้งค่าใน `solo.env`:
+
+- `FLOW_CONNECTIONS_ALLOW_PRIVATE=on` ให้ปลายทางเป็น `http` หรือที่อยู่ภายในได้ (เฉพาะ dev และ Solo)
+- `FLOW_CALLBACK_BASE_URL=http://api:3000` ให้บอตที่ตอบ `202` ส่งคำตอบภายหลังได้
+  ค่านี้ใช้ได้กับบอตใน network ของ app VM เท่านั้น บอตจากอินเทอร์เน็ตต้องมี path `/api/v1/flow-callbacks/*` บน gateway สาธารณะ ซึ่งยังไม่เปิด
+
+บอตตัวอย่าง (`scripts/sample-participant-bot.mjs`, profile `sample-bot`) เป็นทั้งบอตภายนอกและระบบคำสั่งซื้อ:
+
+1. Console → ผังอัตโนมัติ → บอตและปลายทาง → เพิ่มปลายทาง ที่อยู่ `http://sample-bot:8895` แล้วคัดลอกรหัสลับที่แสดงครั้งเดียว
+2. ใส่รหัสลับใน `SAMPLE_BOT_SECRET` ของ `solo.env` เพิ่ม `sample-bot` ใน `COMPOSE_PROFILES` แล้วรัน `app`
+3. เพิ่มบอตชนิดภายนอกที่ใช้ปลายทางนี้ แล้วใช้ในขั้นบอตของผัง ขั้นเรียกระบบภายนอกใช้ path `/orders/{{vars.orderId}}`
+4. ลูกค้าพิมพ์เลขคำสั่งซื้อ (บอตตอบสถานะ), `ช้า` (ตอบ `202` แล้วส่งคำตอบภายหลัง), `เงียบ` (ไม่ตอบ),
+   `เจ้าหน้าที่` (ส่งต่อพร้อมสรุป) หรือ `จบ` (จบที่บอต) ส่วน `/orders/0` ตอบ `404`
+
+หมุนรหัสลับในหน้า Console แล้วต้องใส่รหัสใหม่ใน `solo.env` และรัน `app` อีกครั้ง
+
 ## Journey (#1067)
 
 service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` อยู่หลัง compose profile `journey` (image `services` เดียวกับ API) รายละเอียดการทำงานอยู่ใน [journey-round-one.md](journey-round-one.md)
