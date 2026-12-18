@@ -16,5 +16,5 @@ test('#1340: the chat wording exists in both languages and avoids the call words
     assert.ok(catalog.wrapup.noticeChat);
     assert.notEqual(catalog.wrapup.titleChat, catalog.wrapup.title);
   }
-  assert.doesNotMatch(th.wrapup.noticeChat, /สาย/);
+  assert.doesNotMatch(th.wrapup.noticeChat, /สาย/); // allow-thai: the Thai word for call must not appear in the chat notice
 });
