@@ -84,6 +84,11 @@ export class ChatController {
   private session: StoredSession | null = null;
   /** the session being created; every message sent meanwhile waits for this one instead of making another */
   private creating: Promise<StoredSession> | null = null;
+  /**
+   * Messages go out one at a time, in the order the visitor sent them: two requests in flight together can
+   * reach the server in either order, and the second would then be stored (and open the chat) first.
+   */
+  private outbox: Promise<void> = Promise.resolve();
   private cursor: string | null = null;
   private version = '';
   private poll: AbortController | null = null;
@@ -243,14 +248,27 @@ export class ChatController {
       pending: 'sending',
     };
     this.set({ messages: [...this.view.messages, pending], notice: null });
-    await this.deliver(clientId, body, quickReplyId);
+    await this.enqueue(clientId, body, quickReplyId);
   }
 
   async retry(localId: string): Promise<void> {
     const message = this.view.messages.find((entry) => entry.id === localId);
     if (!message?.clientId || message.pending !== 'failed' || !message.text) return;
     this.mark(message.clientId, 'sending');
-    await this.deliver(message.clientId, message.text);
+    await this.enqueue(message.clientId, message.text);
+  }
+
+  /** Delivers after every message queued before it has been answered, whether it was stored or failed. */
+  private enqueue(clientId: string, text: string, quickReplyId?: string): Promise<void> {
+    const turn = this.outbox.then(() => {
+      // a reset while it waited (e.g. the session became invalid) took the message off the view
+      const waiting = this.view.messages.some(
+        (message) => message.pending === 'sending' && message.clientId === clientId,
+      );
+      return waiting ? this.deliver(clientId, text, quickReplyId) : undefined;
+    });
+    this.outbox = turn.catch(() => undefined);
+    return turn;
   }
 
   private mark(clientId: string, pending: 'sending' | 'failed') {
