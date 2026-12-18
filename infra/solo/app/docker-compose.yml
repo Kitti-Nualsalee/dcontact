@@ -319,6 +319,22 @@ services:
       LINE_SIMULATOR_WEBHOOK_ORIGIN: http://api:3000
     mem_limit: 128m
 
+  sample-bot:
+    <<: *service
+    # #1331 a sample outside bot and order service (scripts/sample-participant-bot.mjs) for the BOT and API steps.
+    # In Console the endpoint's address is http://sample-bot:8895 (needs FLOW_CONNECTIONS_ALLOW_PRIVATE=on), and its
+    # secret goes into SAMPLE_BOT_SECRET in solo.env. Late replies go to FLOW_CALLBACK_BASE_URL=http://api:3000. No host port
+    # Behind the `sample-bot` profile. How to: docs/solo-uat.md, section Flow bots
+    profiles: ['sample-bot']
+    image: dcontact-solo/ops:${SOLO_IMAGE_TAG}
+    env_file: []
+    working_dir: /repo
+    command: ['node', 'scripts/sample-participant-bot.mjs']
+    environment:
+      SAMPLE_BOT_SECRET: ${SAMPLE_BOT_SECRET:-}
+      SAMPLE_BOT_PORT: '8895'
+    mem_limit: 128m
+
   line-tunnel:
     <<: *service
     # Cloudflare Tunnel that lets the real LINE platform reach the webhook while Solo stays on 192.168.31.x
