@@ -62,6 +62,9 @@ export function portLabel(t: FlowT, node: FlowNode, portId: string, language: st
     const branch = node.config.branches.find((candidate) => candidate.portId === portId);
     if (branch) return t('port.branch', { label: branch.label?.trim() || portId });
   }
+  // #1331 the exits of a bot or an outside call
+  if (node.type === 'BOT' || node.type === 'API')
+    return t(`port.${node.type === 'BOT' ? 'bot' : 'api'}.${portId}` as never);
   return (RESERVED_PORT_IDS as readonly string[]).includes(portId)
     ? t(`port.${portId}` as never)
     : portId;
@@ -111,10 +114,14 @@ export function nodeSummary(
       return '';
     case 'SETVAR':
       return t('nodeSummary.assignments', { count: node.config.assignments.length });
-    // round 4d gives these their own summaries in the Designer
     case 'BOT':
+      return node.config.participantId
+        ? t('nodeSummary.bot', { count: node.config.maxTurns })
+        : t('nodeSummary.noBot');
     case 'API':
-      return '';
+      return node.config.connectionId
+        ? `${node.config.method} ${node.config.path ?? '/'}`
+        : t('nodeSummary.noEndpoint');
     case 'QUEUE':
       return 'value' in node.config.queue && !node.config.queue.value
         ? t('nodeSummary.noQueue')

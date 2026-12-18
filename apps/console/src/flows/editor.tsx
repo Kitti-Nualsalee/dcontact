@@ -1443,7 +1443,8 @@ const PALETTE_KINDS: Record<
       { type: 'QUEUE', kind: 'QUEUE' },
       { type: 'END', kind: 'END' },
     ],
-    advanced: CONDITIONS,
+    // #1331 a bot or an outside system takes part in the chat
+    advanced: [...CONDITIONS, { type: 'BOT', kind: 'BOT' }, { type: 'API', kind: 'API' }],
   },
   VOICE: {
     basic: [
@@ -1472,6 +1473,8 @@ const PALETTE_PORTS: Record<string, string[]> = {
   CONDITION_EXPRESSION: ['else'],
   CONDITION_QUEUE_STATUS: ['yes', 'no'],
   SETVAR: ['next'],
+  BOT: ['resolved', 'handoff', 'failed', 'timeout'],
+  API: ['success', 'failed'],
   QUEUE: ['failed'],
   END: [],
 };

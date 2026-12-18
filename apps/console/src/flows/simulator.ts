@@ -4,7 +4,9 @@
  * server and nothing is stored.
  */
 import {
+  PARTICIPANT_PROTOCOL,
   compileFlow,
+  simulateParticipant,
   startRun,
   step,
   type BusinessHoursSchedule as EngineSchedule,
@@ -18,8 +20,18 @@ import {
   type FlowLanguage,
   type FlowRunState,
   type QueueStatusSnapshot,
+  type ParticipantReplyV1,
   type QuickReply,
+  type SimulatorScript,
 } from '@d-contact/flow-engine';
+
+/** #1331 a bot a BOT step may hand the chat to, as the trial knows it */
+export interface SimParticipant {
+  name: string;
+  kind: 'SIMULATOR' | 'EXTERNAL_HTTP';
+  enabled: boolean;
+  script: SimulatorScript | null;
+}
 
 export interface SimSettings {
   language: FlowLanguage;
@@ -36,10 +48,25 @@ export interface SimSettings {
   at: Date;
   /** keyed by queue id (as written in the flow) */
   queueStatus: Record<string, QueueStatusSnapshot>;
+  /** #1331 keyed by lowercase id: a practice bot answers by itself, the tester answers for another */
+  participants?: Readonly<Record<string, SimParticipant>>;
 }
 
 export type SimLine =
-  | { kind: 'bot'; id: string; text: string; quickReplies: readonly QuickReply[] }
+  /** `participant`: written by the bot a BOT step handed the chat to, else by the flow */
+  | {
+      kind: 'bot';
+      id: string;
+      text: string;
+      quickReplies: readonly QuickReply[];
+      participant?: string;
+    }
+  /** #1331 a request the tester answers for an outside bot */
+  | { kind: 'botTurn'; id: string; name: string | null }
+  | { kind: 'botUnavailable'; id: string }
+  | { kind: 'botNoAnswer'; id: string }
+  | { kind: 'call'; id: string; method: 'GET' | 'POST'; path: string; fields: readonly string[] }
+  | { kind: 'callResult'; id: string; ok: boolean }
   | { kind: 'customer'; id: string; text: string }
   /** files a caller hears, in order */
   | { kind: 'play'; id: string; clips: readonly string[] }
@@ -72,6 +99,12 @@ export interface SimSession {
   lines: SimLine[];
   /** the queue request that waits for the tester's answer */
   enqueue: Extract<FlowEffect, { type: 'enqueue' }> | null;
+  /** #1331 an outside bot's turn that waits for the tester's answer */
+  botRequest: Extract<FlowEffect, { type: 'participant.send' }> | null;
+  /** #1331 an outside call that waits for the tester's answer */
+  call: Extract<FlowEffect, { type: 'http.call' }> | null;
+  /** a practice bot's turn, answered right after the effects are shown */
+  practiceTurn: Extract<FlowEffect, { type: 'participant.send' }> | null;
   nextId: number;
 }
 
@@ -127,7 +160,26 @@ function apply(
   const lines = [...session.lines];
   let nextId = session.nextId;
   let enqueue: SimSession['enqueue'] = null;
+  let botRequest: SimSession['botRequest'] = null;
+  let call: SimSession['call'] = null;
+  let practiceTurn: SimSession['practiceTurn'] = null;
   const id = () => `l${nextId++}`;
+  const botName = (participantId: string) =>
+    session.settings.participants?.[participantId.toLowerCase()]?.name ?? null;
+  // the bot the run talks to, for the author of its messages
+  const speaking =
+    result.run.wait?.kind === 'PARTICIPANT' || session.run.wait?.kind === 'PARTICIPANT'
+      ? (() => {
+          const nodeId =
+            session.run.wait?.kind === 'PARTICIPANT'
+              ? session.run.wait.nodeId
+              : result.run.wait?.nodeId;
+          const node = nodeId ? session.compiled.nodes[nodeId] : undefined;
+          return node?.type === 'BOT'
+            ? botName((node.config as { participantId: string }).participantId)
+            : null;
+        })()
+      : null;
   for (const effect of result.effects) {
     if (effect.type === 'message')
       lines.push({
@@ -135,8 +187,28 @@ function apply(
         id: id(),
         text: effect.text,
         quickReplies: effect.quickReplies ?? [],
+        ...(effect.sender === 'BOT' ? { participant: speaking ?? '' } : {}),
       });
-    else if (effect.type === 'enqueue') {
+    else if (effect.type === 'participant.send') {
+      // `end` needs no answer
+      if (!effect.token) continue;
+      const participant = session.settings.participants?.[effect.participantId.toLowerCase()];
+      if (participant?.kind === 'SIMULATOR' || participant?.enabled === false)
+        practiceTurn = effect;
+      else {
+        botRequest = effect;
+        lines.push({ kind: 'botTurn', id: id(), name: participant?.name ?? null });
+      }
+    } else if (effect.type === 'http.call') {
+      call = effect;
+      lines.push({
+        kind: 'call',
+        id: id(),
+        method: effect.method,
+        path: effect.path || '/',
+        fields: Object.keys(effect.body ?? {}),
+      });
+    } else if (effect.type === 'enqueue') {
       enqueue = effect;
       lines.push({
         kind: 'enqueue',
@@ -153,7 +225,67 @@ function apply(
     lines.push({ kind: 'queued', id: id(), queueId: outcome.queueId });
   if (outcome?.kind === 'ABANDONED') lines.push({ kind: 'abandoned', id: id() });
   if (outcome?.kind === 'FAILED') lines.push({ kind: 'failed', id: id(), reason: outcome.reason });
-  return { ...session, run: result.run, lines, enqueue, nextId };
+  return { ...session, run: result.run, lines, enqueue, botRequest, call, practiceTurn, nextId };
+}
+
+function reply(
+  effect: Extract<FlowEffect, { type: 'participant.send' }>,
+  status: ParticipantReplyV1['status'],
+  text: string,
+  summary?: string,
+): ParticipantReplyV1 {
+  return {
+    sessionId: effect.sessionKey,
+    turn: effect.turn,
+    status,
+    messages: text ? [{ type: 'text', text }] : [],
+    ...(status === 'handoff' && summary ? { handoff: { reason: 'trial', summary } } : {}),
+  };
+}
+
+/** A practice bot answers by itself, as the server does; one that is off is unavailable. */
+function practice(session: SimSession): SimSession {
+  let current = session;
+  // every answer either waits for the customer or leaves the step, so this ends
+  for (let guard = 0; current.practiceTurn && guard < 100; guard += 1) {
+    const effect: Extract<FlowEffect, { type: 'participant.send' }> = current.practiceTurn;
+    const participant = current.settings.participants?.[effect.participantId.toLowerCase()];
+    const answer =
+      participant?.enabled !== false && participant?.script
+        ? simulateParticipant(participant.script, {
+            protocol: PARTICIPANT_PROTOCOL,
+            sessionId: effect.sessionKey,
+            interactionId: 'trial',
+            channel: current.settings.channel,
+            turn: effect.turn,
+            event: effect.event,
+            language: current.settings.language,
+            ...(effect.inputs ? { inputs: effect.inputs } : {}),
+            ...(effect.text !== undefined
+              ? { message: { type: 'text' as const, text: effect.text } }
+              : {}),
+            deadlineMs: effect.deadlineMs,
+          })
+        : null;
+    const token = effect.token!;
+    current = answer
+      ? sendOnce(
+          { ...current, practiceTurn: null },
+          {
+            type: 'participant.reply',
+            token,
+            reply: answer,
+          },
+          current.clock,
+        )
+      : sendOnce(
+          { ...current, practiceTurn: null, nextId: current.nextId + 1 },
+          { type: 'participant.error', token, error: 'UNAVAILABLE' },
+          current.clock,
+          [{ kind: 'botUnavailable', id: `l${current.nextId}` }],
+        );
+  }
+  return current;
 }
 
 export function simStart(
@@ -197,19 +329,85 @@ export function simStart(
     run: result.run,
     lines: text ? [{ kind: 'customer', id: 'l0', text }] : [],
     enqueue: null,
+    botRequest: null,
+    call: null,
+    practiceTurn: null,
     nextId: 1,
   };
-  return { ok: true, session: settle(apply(session, result)) };
+  return { ok: true, session: settle(practice(apply(session, result))) };
 }
 
-function send(session: SimSession, event: FlowEvent, now: Date, extra: SimLine[] = []): SimSession {
+function sendOnce(
+  session: SimSession,
+  event: FlowEvent,
+  now: Date,
+  extra: SimLine[] = [],
+): SimSession {
   const result = step(session.compiled, session.run, event, environment(session, now));
   if (result.ignored) return session;
   return apply({ ...session, clock: now, lines: [...session.lines, ...extra] }, result);
 }
 
+function send(session: SimSession, event: FlowEvent, now: Date, extra: SimLine[] = []): SimSession {
+  return practice(sendOnce(session, event, now, extra));
+}
+
 export function canAnswer(session: SimSession): boolean {
-  return session.run.wait?.kind === 'INPUT' && session.compiled.family === 'CHAT';
+  const wait = session.run.wait;
+  if (session.compiled.family !== 'CHAT') return false;
+  // #1331 while a bot holds the chat, the customer answers the bot
+  return wait?.kind === 'INPUT' || (wait?.kind === 'PARTICIPANT' && wait.phase === 'CUSTOMER');
+}
+
+export type SimBotAnswer =
+  | { status: 'continue' | 'resolved' | 'handoff' | 'failed'; text: string; summary?: string }
+  | { status: 'unavailable' }
+  | { status: 'noAnswer' };
+
+/** #1331 the tester answers for an outside bot */
+export function simBotAnswer(session: SimSession, answer: SimBotAnswer): SimSession {
+  const request = session.botRequest;
+  const wait = session.run.wait;
+  if (!request?.token || wait?.kind !== 'PARTICIPANT') return session;
+  const next = { ...session, botRequest: null, nextId: session.nextId + 1 };
+  if (answer.status === 'noAnswer')
+    return send(next, { type: 'timer', token: wait.token }, new Date(wait.expiresAt), [
+      { kind: 'botNoAnswer', id: `l${session.nextId}` },
+    ]);
+  if (answer.status === 'unavailable')
+    return send(
+      next,
+      { type: 'participant.error', token: request.token, error: 'UNAVAILABLE' },
+      session.clock,
+      [{ kind: 'botUnavailable', id: `l${session.nextId}` }],
+    );
+  return send(
+    session,
+    {
+      type: 'participant.reply',
+      token: request.token,
+      reply: reply(request, answer.status, answer.text.trim(), answer.summary?.trim()),
+    },
+    session.clock,
+  );
+}
+
+/** #1331 the tester answers for the outside system an API step called */
+export function simCallAnswer(
+  session: SimSession,
+  answer: { ok: true; body: unknown } | { ok: false },
+): SimSession {
+  const request = session.call;
+  if (!request) return session;
+  const line: SimLine = { kind: 'callResult', id: `l${session.nextId}`, ok: answer.ok };
+  return send(
+    { ...session, call: null, nextId: session.nextId + 1 },
+    answer.ok
+      ? { type: 'http.result', token: request.token, ok: true, status: 200, body: answer.body }
+      : { type: 'http.result', token: request.token, ok: false, status: 500 },
+    session.clock,
+    [line],
+  );
 }
 
 // ───────────────────────────── calls ─────────────────────────────
@@ -297,6 +495,13 @@ export function simAnswer(session: SimSession, text: string, optionId?: string):
 /** the customer stays silent until the prompt times out */
 export function simTimeout(session: SimSession): SimSession {
   const wait = session.run.wait;
+  if (wait?.kind === 'PARTICIPANT' && wait.phase === 'CUSTOMER')
+    return send(
+      { ...session, nextId: session.nextId + 1 },
+      { type: 'timer', token: wait.token },
+      new Date(wait.expiresAt),
+      [{ kind: 'timeout', id: `l${session.nextId}` }],
+    );
   if (wait?.kind !== 'INPUT') return session;
   const at = new Date(wait.expiresAt);
   // a pause after the last key of a number completes it; that is not silence

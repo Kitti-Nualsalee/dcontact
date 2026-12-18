@@ -198,7 +198,17 @@
     "branch": "Branch: {{label}}",
     "key": "{{key}} · {{label}}",
     "keyOnly": "Key {{key}}",
-    "digitsInvalid": "Wrong number of digits"
+    "digitsInvalid": "Wrong number of digits",
+    "bot": {
+      "resolved": "Resolved by the bot",
+      "handoff": "Bot hands over",
+      "failed": "Bot unavailable",
+      "timeout": "Customer stopped answering"
+    },
+    "api": {
+      "success": "Answered",
+      "failed": "Call failed"
+    }
   },
   "node": {
     "TRIGGER": "Start",
@@ -215,7 +225,9 @@
     "END": "End",
     "PLAY_AUDIO": "Play audio",
     "COLLECT_MENU": "Key menu",
-    "COLLECT_DIGITS": "Collect digits"
+    "COLLECT_DIGITS": "Collect digits",
+    "BOT": "Bot",
+    "API": "Call an outside system"
   },
   "nodeHelp": {
     "PLAY": "Send a message, then continue",
@@ -231,7 +243,9 @@
     "COLLECT_MENU": "Play a menu and branch on the key pressed",
     "COLLECT_DIGITS": "Ask the caller to key in a number, such as a member number, and store it",
     "QUEUE_VOICE": "Send the call to a queue, with waiting audio and a time limit",
-    "END_VOICE": "Hang up without an agent"
+    "END_VOICE": "Hang up without an agent",
+    "BOT": "Hand the chat to a bot or AI agent until it is resolved or handed back",
+    "API": "Ask an outside system for data and branch on the result"
   },
   "nodeSummary": {
     "text": "Saves to {{key}}",
@@ -246,7 +260,11 @@
     "branches_other": "{{count}} branches",
     "noAudio": "No voice prompt yet",
     "noVariable": "No variable yet",
-    "menu": "Keys {{keys}} · waits {{seconds}} s"
+    "menu": "Keys {{keys}} · waits {{seconds}} s",
+    "bot_one": "Up to {{count}} turn",
+    "bot_other": "Up to {{count}} turns",
+    "noBot": "No bot chosen",
+    "noEndpoint": "No endpoint chosen"
   },
   "palette": {
     "title": "Add step",
@@ -537,7 +555,15 @@
       "waiting": "While waiting: {{files}}",
       "waitingRing": "While waiting: ringing",
       "waitLimit": "Hangs up after {{count}} s",
-      "waitLimitAudio": "After {{count}} s, plays {{files}} and hangs up"
+      "waitLimitAudio": "After {{count}} s, plays {{files}} and hangs up",
+      "botTurn": "Waiting for {{name}} to answer",
+      "botTurnUnknown": "Waiting for the bot to answer",
+      "botUnavailable": "The bot is unavailable",
+      "botNoAnswer": "The bot didn't answer in time",
+      "call": "Calls {{request}}",
+      "callWith": "Calls {{request}} with {{fields}}",
+      "callOk": "The system answered",
+      "callFailed": "The call failed"
     },
     "reason": {
       "NODE_MISSING": "next step not found",
@@ -585,6 +611,27 @@
       "language": "Caller's language",
       "typed_one": "{{count}} digit entered. Press more keys or let the time run out.",
       "typed_other": "{{count}} digits entered. Press more keys or let the time run out."
+    },
+    "participant": "Bot",
+    "botAsk": {
+      "start": "The chat was handed to an outside bot. Answer for the bot:",
+      "message": "The customer said \"{{text}}\". Answer for the bot:",
+      "text": "Bot's message",
+      "summary": "Summary for the Agent (when handing over)",
+      "summaryHelp": "Shown to the Agent who takes the chat",
+      "continue": "Send and keep talking",
+      "resolved": "Resolved",
+      "handoff": "Hand over",
+      "unavailable": "Bot unavailable",
+      "noAnswer": "Doesn't answer in time"
+    },
+    "callAsk": {
+      "title": "The flow calls {{request}}. How does the system answer?",
+      "body": "JSON answer",
+      "bodyHelp": "The values the step reads come from here",
+      "bodyInvalid": "This isn't valid JSON",
+      "success": "Answers (200)",
+      "failed": "Fails"
     }
   },
   "transfer": {
@@ -986,6 +1033,55 @@
       "script": "The script isn't valid. Check it against the sample",
       "scriptJson": "The script isn't valid JSON. Check brackets, quotes and commas",
       "scriptAt": "The script isn't valid at {{path}}"
+    },
+    "step": {
+      "missing": "Removed — choose another",
+      "nameRule": "Start with a letter; use letters, digits and _ only (up to 40)",
+      "resultPathRule": "A dot path such as data.status or items.0.name",
+      "allowSensitive": "Send this sensitive value anyway",
+      "bot": "Bot",
+      "pickBot": "Choose the bot this step hands the chat to",
+      "noBots": "No bots yet. An Admin adds them under Bots and endpoints",
+      "inputs": "Values sent to the bot",
+      "inputsHelp": "Only the variables listed here leave D-Contact, under the name you give",
+      "sendAs": "Name sent",
+      "addInput": "Add value",
+      "removeInput": "Remove value {{index}}",
+      "outputs": "Values taken back",
+      "outputsHelp": "When the bot finishes, an output with this name is saved to the variable if its type matches",
+      "outputName": "Output name",
+      "addOutput": "Add output",
+      "removeOutput": "Remove output {{index}}",
+      "limits": "Time and turn limits",
+      "turnTimeout": "Bot answer time (seconds)",
+      "turnTimeoutHelp": "Past it, the chat takes the Bot unavailable exit",
+      "idleTimeout": "Customer answer time (seconds)",
+      "idleTimeoutHelp": "Past it, the chat takes the Customer stopped answering exit",
+      "sessionTimeout": "Whole conversation (seconds)",
+      "sessionTimeoutHelp": "Counted from the bot's first turn",
+      "maxTurns": "Most bot turns",
+      "maxTurnsHelp": "Past it, the bot hands over",
+      "botNote": "The bot's messages show in the chat as from the automated assistant. When it hands over, its summary shows to the Agent",
+      "endpoint": "Endpoint",
+      "pickEndpoint": "Choose the endpoint to call",
+      "noEndpoints": "No endpoints yet. An Admin adds them under Bots and endpoints",
+      "method": "Method",
+      "methodGet": "GET — read",
+      "methodPost": "POST — send values",
+      "path": "Path",
+      "pathHelp": "Added after the endpoint address, such as /orders/{{example}}",
+      "pathRule": "Start with /; no spaces, #, .. or //",
+      "body": "Values sent",
+      "bodyHelp": "Sent as a JSON object. Only the variables listed here leave D-Contact",
+      "results": "Values read from the answer",
+      "resultsHelp": "Read from the JSON answer by a dot path. A value whose type doesn't match is skipped",
+      "resultPath": "Path in the answer",
+      "addResult": "Add value",
+      "removeResult": "Remove value {{index}}",
+      "apiTimeout": "Wait for an answer (ms)",
+      "retries": "Retries",
+      "retriesHelp": "Only when the system is busy or doesn't answer",
+      "apiNote": "The customer waits while the system answers, so keep it short. Any answer other than 2xx takes the Call failed exit"
     }
   }
 }

@@ -40,6 +40,7 @@ import {
 import { NodeIcon } from './canvas.js';
 import { Group, LocalizedFields, NONE, NumberField, ReadOnly, nextPortId } from './fields.js';
 import { AudioFields, VoiceCollectSettings, VoiceWaitingSettings } from './voice-settings.js';
+import { ApiSettings, BotSettings } from './automation-settings.js';
 
 const NEW = '__new__';
 const END = '__end__';
@@ -423,6 +424,26 @@ function NodeSettings({
       );
     case 'SETVAR':
       return <SetvarSettings node={node} variableOptions={variableOptions} update={update} />;
+    case 'BOT':
+      return (
+        <BotSettings
+          document={document}
+          node={node}
+          options={options}
+          variableOptions={variableOptions}
+          update={update}
+        />
+      );
+    case 'API':
+      return (
+        <ApiSettings
+          document={document}
+          node={node}
+          options={options}
+          variableOptions={variableOptions}
+          update={update}
+        />
+      );
     case 'QUEUE': {
       const config = node.config;
       const fromVar = 'var' in config.queue;
