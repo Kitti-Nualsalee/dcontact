@@ -12,7 +12,8 @@
 //   "slow"           → 202, then the reply goes to replyUrl a few seconds later
 //   "silent"         → no answer at all (the flow's turn timeout decides)
 //   "bye"            → resolved
-//   a number         → the order's status, outputs.orderId, continue (GET /orders/000 is 404)
+//   a number         → the order's status, continue; orderId goes out with the reply that ends the session
+//                      (GET /orders/000 is 404)
 //   anything else    → asks again with quick replies
 //
 // Env: SAMPLE_BOT_SECRET (required), SAMPLE_BOT_HOST (default 0.0.0.0), SAMPLE_BOT_PORT (default 8895),
@@ -50,6 +51,8 @@ const WORDS = {
 
 /** sessionId → what was said, for the handoff summary; replies by `${sessionId}:${turn}` for retries */
 const sessions = new Map();
+/** sessionId → outputs gathered so far: the flow reads outputs only from the reply that ends the session */
+const gathered = new Map();
 const replies = new Map();
 
 function sign(timestamp, method, path, body) {
@@ -98,13 +101,18 @@ function answer(request) {
   said(request.sessionId, 'customer', text);
   if (WORDS.silent.test(text)) return undefined;
   if (WORDS.slow.test(text)) return 'late';
+  const outputs = (more) => {
+    const all = { ...gathered.get(request.sessionId), ...more };
+    gathered.set(request.sessionId, all);
+    return all;
+  };
   if (WORDS.agent.test(text)) {
     const summary = (sessions.get(request.sessionId) ?? []).join('\n').slice(-1900);
     return {
       ...base,
       status: 'handoff',
       messages: [{ type: 'text', text: TEXT.handoff }],
-      outputs: { intent: 'agent' },
+      outputs: outputs({ intent: 'agent' }),
       handoff: { reason: 'customer_request', summary },
     };
   }
@@ -113,7 +121,7 @@ function answer(request) {
       ...base,
       status: 'resolved',
       messages: [{ type: 'text', text: TEXT.bye }],
-      outputs: { intent: 'bye' },
+      outputs: outputs({ intent: 'bye' }),
     };
   }
   const order = /\d{3,12}/.exec(text);
@@ -122,7 +130,7 @@ function answer(request) {
       ...base,
       status: 'continue',
       messages: [{ type: 'text', text: TEXT.order(order[0]) }],
-      outputs: { orderId: order[0], intent: 'order' },
+      outputs: outputs({ orderId: order[0], intent: 'order' }),
     };
   }
   return {
@@ -170,6 +178,7 @@ function onBot(request, res) {
   log('turn', { kind: request.event, turn: request.turn, channel: request.channel });
   if (request.event === 'end') {
     sessions.delete(request.sessionId);
+    gathered.delete(request.sessionId);
     return send(res, 200, {
       sessionId: request.sessionId,
       turn: request.turn,

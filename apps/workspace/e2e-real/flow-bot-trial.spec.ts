@@ -34,8 +34,8 @@ const shots = resolve(here, '../test-results-real/flow-bot-trial');
 const endpointName = process.env.BOT_TRIAL_ENDPOINT ?? 'Sample services';
 
 interface Automation {
-  connections: { id: string; name: string; enabled: boolean }[];
-  participants: { id: string; name: string; kind: string; enabled: boolean }[];
+  connections: { id: string; name: string; enabled: boolean; revision: number }[];
+  participants: { id: string; name: string; kind: string; enabled: boolean; revision: number }[];
 }
 
 const practiceScript = {
@@ -61,19 +61,23 @@ async function trialBots(call: Call) {
   const endpoint = list.connections.find((c) => c.name === endpointName);
   if (!endpoint) return undefined;
   if (!endpoint.enabled)
-    await call('PATCH', `/api/v1/flow-automation/connections/${endpoint.id}`, { enabled: true });
+    await call('PATCH', `/api/v1/flow-automation/connections/${endpoint.id}`, {
+      enabled: true,
+      expectedRevision: endpoint.revision,
+    });
   const ensure = async (name: string, body: Record<string, unknown>) => {
     const found = list.participants.find((p) => p.name === name);
     if (!found)
       return (
         (await call('POST', '/api/v1/flow-automation/participants', { name, ...body })) as {
-          id: string;
+          participant: { id: string };
         }
-      ).id;
+      ).participant.id;
     await call('PATCH', `/api/v1/flow-automation/participants/${found.id}`, {
       ...body,
       kind: undefined,
       enabled: true,
+      expectedRevision: found.revision,
     });
     return found.id;
   };
@@ -286,6 +290,7 @@ test('bot steps: outside bot answers now and late, the API step looks up, silenc
     // ── B: an order the service does not know: the API step's failed exit ──
     const b = await openWidget(browser, tenantId, widget!.id);
     await b.say(`Hello again ${stamp}`);
+    await expect(b.frame.getByText(/บอตตัวอย่างพร้อมช่วย/)).toBeVisible({ timeout: 30_000 }); // allow-thai: the sample bot's greeting
     await b.say('000');
     await expect(b.frame.getByText(/คำสั่งซื้อ 000/)).toBeVisible({ timeout: 30_000 }); // allow-thai: the sample bot's answer
     await b.say('จบ'); // allow-thai: the sample bot's keyword
@@ -332,7 +337,8 @@ test('bot steps: outside bot answers now and late, the API step looks up, silenc
     await expect(flowData).toContainText(th('workspace:chat.flow.handoff'));
     await expect(flowData).toContainText('customer: คุยกับเจ้าหน้าที่'); // allow-thai: the customer's words in the summary
     await expect(flowData).toContainText('customer_request');
-    await shot(agent, '08-workspace-handoff-summary');
+    await flowData.scrollIntoViewIfNeeded();
+    await flowData.screenshot({ path: resolve(shots, '08-workspace-handoff-summary.png') });
     await agent
       .getByRole('button', { name: th('workspace:agentStatus.endWork') })
       .click({ timeout: 10_000 })
