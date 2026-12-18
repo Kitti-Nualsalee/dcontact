@@ -2887,7 +2887,7 @@ function AgentWorkspace({
   const alerts = (
     <>
       {leaseHeld && movedWrapups > 0 ? (
-        <p className="aw-note" role="status">
+        <p className="aw-note aw-moved-wrapups" role="status">
           {t('lease.movedWrapups', { count: movedWrapups })}
         </p>
       ) : null}
