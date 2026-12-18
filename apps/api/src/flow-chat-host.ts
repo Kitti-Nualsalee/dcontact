@@ -94,6 +94,8 @@ export interface FlowChatHostDeps {
   closed: (tx: Tx, tenantId: string, interactionId: string, now: Date) => Promise<void>;
   /** #1331 a request was written to the outbox; the worker should look soon (after the commit) */
   outbound?: (tenantId: string) => void;
+  /** #1331 4c the URL an outside participant behind this endpoint sends a late reply to */
+  replyUrl?: (tenantId: string, connectionId: string) => string | null;
 }
 
 interface RunRow {
@@ -495,6 +497,7 @@ export class FlowChatHost {
         redact: true,
         enabled: true,
         monthlySessionLimit: true,
+        connectionId: true,
         connection: { select: { enabled: true } },
       },
     });
@@ -558,6 +561,13 @@ export class FlowChatHost {
       ...(effect.text !== undefined ? { message: { type: 'text', text: clean(effect.text) } } : {}),
       ...(effect.reason ? { reason: effect.reason } : {}),
       deadlineMs: effect.deadlineMs,
+      ...(() => {
+        const url =
+          outside && participant.connectionId
+            ? this.deps.replyUrl?.(tenantId, participant.connectionId)
+            : null;
+        return url ? { replyUrl: url } : {};
+      })(),
     };
 
     if (!outside) {

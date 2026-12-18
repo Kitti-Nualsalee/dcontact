@@ -6,10 +6,19 @@ export function createChatFlowHost(
   now: () => Date = () => new Date(),
   /** #1331 a request to an outside participant or endpoint was written; wake the worker */
   outbound?: (tenantId: string) => void,
+  /** #1331 4c the public base of this API (FLOW_CALLBACK_BASE_URL); without it bots must answer at once */
+  callbackBaseUrl?: string,
 ): FlowChatHost {
+  const base = callbackBaseUrl?.replace(/\/+$/, '');
   return new FlowChatHost({
     now,
     ...(outbound ? { outbound } : {}),
+    ...(base
+      ? {
+          replyUrl: (tenantId: string, connectionId: string) =>
+            `${base}/api/v1/flow-callbacks/${tenantId}/${connectionId}`,
+        }
+      : {}),
     say: async (tx, message) => {
       await appendChatMessage(tx, {
         tenantId: message.tenantId,

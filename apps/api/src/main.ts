@@ -166,6 +166,8 @@ import { createChatFlowHost } from './flow-chat-wiring.js';
 import { FlowAutomation } from './flow-automation.js';
 import { FLOW_AUTOMATION, FlowAutomationController } from './flow-automation-api.js';
 import { FlowOutboundWorker } from './flow-outbound-worker.js';
+import { FlowCallbacks } from './flow-callbacks.js';
+import { FLOW_CALLBACKS, FlowCallbacksController } from './flow-callbacks-api.js';
 import { BusinessHoursSettings } from './business-hours-settings.js';
 import { configuredPromptStorage } from './prompt-storage.js';
 import { VoicePrompts } from './voice-prompts.js';
@@ -719,7 +721,14 @@ let flowOutbound: FlowOutboundWorker | null = null;
 const webchat = new WebchatService(prisma, webchatHub, {
   channels: chatChannels,
   ...(flowsEnabled
-    ? { flows: createChatFlowHost(undefined, (tenantId) => flowOutbound?.kick(tenantId)) }
+    ? {
+        flows: createChatFlowHost(
+          undefined,
+          (tenantId) => flowOutbound?.kick(tenantId),
+          // #1331 4c: without a public base, outside bots must answer each request at once
+          process.env.FLOW_CALLBACK_BASE_URL,
+        ),
+      }
     : {}),
 });
 if (flowsEnabled) {
@@ -998,7 +1007,13 @@ class WorkspaceSessionController {
     ...(agentCallbacksEnabled ? [AgentCallbacksController] : []),
     ...(callTransferEnabled ? [CallTransfersController] : []),
     ...(flowsEnabled
-      ? [FlowsController, BusinessHoursController, VoicePromptsController, FlowAutomationController]
+      ? [
+          FlowsController,
+          BusinessHoursController,
+          VoicePromptsController,
+          FlowAutomationController,
+          FlowCallbacksController,
+        ]
       : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
     ...(wfmRtaEnabled ? [WfmRtaController] : []),
@@ -1135,6 +1150,12 @@ class WorkspaceSessionController {
             useValue: new FlowAutomation(prisma, flowAutomationBox, {
               allowPrivate: flowConnectionsAllowPrivate,
             }),
+          },
+          {
+            provide: FLOW_CALLBACKS,
+            useValue: new FlowCallbacks(prisma, flowAutomationBox, (tenantId, id, answer, claim) =>
+              webchat.deliverFlowAnswer(tenantId, id, answer, claim),
+            ),
           },
         ]
       : []),

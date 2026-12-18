@@ -9,7 +9,7 @@
  * - The body is signed with the connection's secret: `X-DContact-Signature: t=<unix seconds>,v1=<hex>`
  *   where v1 = HMAC-SHA256(secret, "<t>.<body>").
  */
-import { createHmac } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
@@ -78,6 +78,24 @@ export function isInternalAddress(address: string): boolean {
 
 export function signature(secret: string, timestamp: number, body: string): string {
   return `t=${timestamp},v1=${createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`;
+}
+
+/** how old a signed callback may be, either way */
+export const SIGNATURE_TOLERANCE_SEC = 300;
+
+/** Checks `t=<ts>,v1=<hex>` over `<ts>.<body>` in constant time and within the tolerance. */
+export function verifySignature(
+  secret: string,
+  header: string | undefined,
+  body: string,
+  nowSec: number,
+): boolean {
+  const match = /^t=(\d{1,12}),v1=([0-9a-f]{64})$/.exec(header ?? '');
+  if (!match) return false;
+  const timestamp = Number(match[1]);
+  if (Math.abs(nowSec - timestamp) > SIGNATURE_TOLERANCE_SEC) return false;
+  const expected = Buffer.from(signature(secret, timestamp, body).slice(-64), 'hex');
+  return timingSafeEqual(expected, Buffer.from(match[2]!, 'hex'));
 }
 
 class BlockedAddress extends Error {
