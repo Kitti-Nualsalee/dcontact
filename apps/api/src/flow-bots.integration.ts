@@ -17,6 +17,10 @@ import { releaseFlowRun } from './flow-chat-host.js';
 import { withTenantDatabaseTransaction } from '@d-contact/db';
 import { FlowError } from './flow-errors.js';
 import { FlowOutboundWorker } from './flow-outbound-worker.js';
+import { FlowCallbacks, flowReplyUrl } from './flow-callbacks.js';
+import { signature } from './flow-outbound-http.js';
+
+const CALLBACK_BASE = 'https://api.test/';
 import { WebchatHub } from './webchat-hub.js';
 import { WebchatService } from './webchat-service.js';
 import { saveWebchatWidget } from './webchat-widget.js';
@@ -234,8 +238,15 @@ async function visit(
   const clock = () => now;
   const service = new WebchatService(application, new WebchatHub(), {
     now: clock,
-    flows: createChatFlowHost(clock, (tenantId) => kicked.push(tenantId)),
+    flows: createChatFlowHost(clock, (tenantId) => kicked.push(tenantId), CALLBACK_BASE),
   });
+  const callbacks = new FlowCallbacks(
+    application,
+    box,
+    (tenantId, interactionId, event, claim) =>
+      service.deliverFlowAnswer(tenantId, interactionId, event, claim),
+    { callbackBaseUrl: CALLBACK_BASE, now: clock },
+  );
   const worker = new FlowOutboundWorker(
     application,
     box,
@@ -257,6 +268,7 @@ async function visit(
   return {
     service,
     kicked,
+    callbacks,
     advance: (ms: number) => {
       now = new Date(now.getTime() + ms);
     },
@@ -665,4 +677,234 @@ test('a run released by the host ends its bot session', async () => {
   });
   assert.equal(session.status, 'ENDED');
   assert.ok(session.endedAt);
+});
+
+test('a bot that answers 202 replies later to its signed callback, once', async () => {
+  const t = await tenant();
+  const { connection, secret } = await t.automation.createConnection(t.admin, {
+    name: 'Late endpoint',
+    baseUrl: await baseUrl(),
+  });
+  const { participant } = await t.automation.createParticipant(t.admin, {
+    name: 'Late bot',
+    kind: 'EXTERNAL_HTTP',
+    connectionId: connection.id,
+  });
+  const other = await t.automation.createConnection(t.admin, {
+    name: 'Other endpoint',
+    baseUrl: await baseUrl(),
+  });
+  received.length = 0;
+  answer = () => ({ status: 202, body: {} });
+  const c = await chat(t, botDocument(participant.id, t.queueId));
+  await c.send('hi');
+  await c.work();
+  const sent = JSON.parse(received.at(-1)!.body) as { sessionId: string; replyUrl: string };
+  const url = flowReplyUrl(CALLBACK_BASE, t.tenantId, connection.id);
+  assert.equal(sent.replyUrl, url);
+  const waiting = await owner.flowOutboundRequest.findFirstOrThrow({
+    where: { tenantId: t.tenantId, turn: 1 },
+  });
+  assert.equal(waiting.status, 'AWAITING_CALLBACK');
+
+  const reply = (text: string, turn = 1) =>
+    JSON.stringify({
+      protocol: 'dc.participant.v1',
+      sessionId: sent.sessionId,
+      turn,
+      status: 'continue',
+      messages: [{ type: 'text', text }],
+    });
+  const post = (
+    body: string,
+    options: { secret?: string; tenantId?: string; connectionId?: string } = {},
+  ) => {
+    const target = flowReplyUrl(
+      CALLBACK_BASE,
+      options.tenantId ?? t.tenantId,
+      options.connectionId ?? connection.id,
+    );
+    return c.callbacks.receive({
+      tenantId: options.tenantId ?? t.tenantId,
+      connectionId: options.connectionId ?? connection.id,
+      rawBody: Buffer.from(body),
+      signature: signature(options.secret ?? secret, Math.floor(Date.now() / 1000), {
+        method: 'POST',
+        url: target,
+        body,
+      }),
+    });
+  };
+
+  // wrong secret, another tenant in the path, or another endpoint of the tenant: not taken
+  assert.equal((await post(reply('x'), { secret: 'wrong' })).status, 401);
+  assert.equal((await post(reply('x'), { tenantId: randomUUID() })).status, 401);
+  assert.equal(
+    (await post(reply('x'), { connectionId: other.connection.id, secret: other.secret })).code,
+    'NOT_WAITING',
+  );
+  assert.equal((await post(reply('x', 7))).code, 'NOT_WAITING');
+  // a signature for the body is not one for another body
+  const body = reply('Hello later');
+  const replay = await c.callbacks.receive({
+    tenantId: t.tenantId,
+    connectionId: connection.id,
+    rawBody: Buffer.from(reply('Something else')),
+    signature: signature(secret, Math.floor(Date.now() / 1000), { method: 'POST', url, body }),
+  });
+  assert.equal(replay.status, 401);
+
+  assert.deepEqual(await post(body), { status: 200, code: 'ACCEPTED' });
+  assert.deepEqual(await post(body), { status: 200, code: 'ALREADY_ANSWERED' });
+  const said = (await c.state()).messages.filter((m) => m.bot && m.text === 'Hello later');
+  assert.equal(said.length, 1);
+  const done = await owner.flowOutboundRequest.findFirstOrThrow({ where: { id: waiting.id } });
+  assert.equal(done.status, 'DONE');
+  assert.equal(done.result, 'CALLBACK');
+  assert.equal(done.payload, null);
+});
+
+test('a late reply that breaks the contract sends the flow down failed', async () => {
+  const t = await tenant();
+  const { connection, secret } = await t.automation.createConnection(t.admin, {
+    name: 'Late endpoint',
+    baseUrl: await baseUrl(),
+  });
+  const { participant } = await t.automation.createParticipant(t.admin, {
+    name: 'Late bot',
+    kind: 'EXTERNAL_HTTP',
+    connectionId: connection.id,
+  });
+  answer = () => ({ status: 202, body: {} });
+  const c = await chat(t, botDocument(participant.id, t.queueId));
+  await c.send('hi');
+  await c.work();
+  const sent = JSON.parse(received.at(-1)!.body) as { sessionId: string };
+  const body = JSON.stringify({
+    sessionId: sent.sessionId,
+    turn: 1,
+    status: 'continue',
+    messages: [],
+  });
+  const result = await c.callbacks.receive({
+    tenantId: t.tenantId,
+    connectionId: connection.id,
+    rawBody: Buffer.from(body),
+    signature: signature(secret, Math.floor(Date.now() / 1000), {
+      method: 'POST',
+      url: flowReplyUrl(CALLBACK_BASE, t.tenantId, connection.id),
+      body,
+    }),
+  });
+  assert.deepEqual(result, { status: 422, code: 'INVALID_REPLY' });
+  assert.equal((await c.state()).status, 'WAITING');
+});
+
+/** a chat with an outside bot that answers every request with 202, and a signed poster of replies */
+async function lateBot() {
+  const t = await tenant();
+  const { connection, secret } = await t.automation.createConnection(t.admin, {
+    name: 'Late endpoint',
+    baseUrl: await baseUrl(),
+  });
+  const { participant } = await t.automation.createParticipant(t.admin, {
+    name: 'Late bot',
+    kind: 'EXTERNAL_HTTP',
+    connectionId: connection.id,
+  });
+  answer = () => ({ status: 202, body: {} });
+  const c = await chat(t, botDocument(participant.id, t.queueId));
+  const url = flowReplyUrl(CALLBACK_BASE, t.tenantId, connection.id);
+  const sessionId = async () =>
+    (await owner.automationSession.findFirstOrThrow({ where: { tenantId: t.tenantId } })).id;
+  const reply = async (text: string) =>
+    JSON.stringify({
+      protocol: 'dc.participant.v1',
+      sessionId: await sessionId(),
+      turn: 1,
+      status: 'continue',
+      messages: [{ type: 'text', text }],
+    });
+  const post = (body: string, at = Math.floor(Date.now() / 1000)) =>
+    c.callbacks.receive({
+      tenantId: t.tenantId,
+      connectionId: connection.id,
+      rawBody: Buffer.from(body),
+      signature: signature(secret, at, { method: 'POST', url, body }),
+    });
+  return { t, c, connection, participant, reply, post };
+}
+
+test('a reply that arrives before the 202 reached the worker is taken', async () => {
+  const { t, c, reply, post } = await lateBot();
+  await c.send('hi');
+  // the worker has sent the request and waits for its answer: the row is SENDING
+  await owner.flowOutboundRequest.updateMany({
+    where: { tenantId: t.tenantId, turn: 1 },
+    data: { status: 'SENDING', lockedAt: new Date(), lockedBy: 'another-worker' },
+  });
+  assert.deepEqual(await post(await reply('Quick answer')), { status: 200, code: 'ACCEPTED' });
+  assert.ok((await c.state()).messages.some((m) => m.bot && m.text === 'Quick answer'));
+});
+
+test('a reply after the turn timed out is refused and nobody sees it', async () => {
+  const { t, c, reply, post } = await lateBot();
+  await c.send('hi');
+  await c.work();
+  c.advance(21_000);
+  await c.service.tick(t.tenantId);
+  assert.equal((await c.state()).status, 'WAITING');
+  assert.deepEqual(await post(await reply('Too late')), { status: 409, code: 'NOT_WAITING' });
+  assert.equal(
+    (await c.state()).messages.some((m) => m.text === 'Too late'),
+    false,
+  );
+  const row = await owner.flowOutboundRequest.findFirstOrThrow({
+    where: { tenantId: t.tenantId, turn: 1 },
+  });
+  assert.equal(row.result, 'STALE');
+});
+
+test('two deliveries of one reply at once: one is taken', async () => {
+  const { c, reply, post } = await lateBot();
+  await c.send('hi');
+  await c.work();
+  const body = await reply('Once');
+  const results = await Promise.all([post(body), post(body)]);
+  assert.deepEqual(results.map((r) => r.code).sort(), ['ACCEPTED', 'ALREADY_ANSWERED']);
+  assert.equal((await c.state()).messages.filter((m) => m.text === 'Once').length, 1);
+});
+
+test('old, oversized, non-JSON replies and switched-off bots or endpoints are refused', async () => {
+  const { t, c, connection, participant, reply, post } = await lateBot();
+  await c.send('hi');
+  await c.work();
+  const body = await reply('x');
+  assert.equal((await post(body, Math.floor(Date.now() / 1000) - 400)).status, 401);
+  assert.equal((await post('x'.repeat(70_000))).status, 413);
+  assert.equal(
+    (
+      await c.callbacks.receive({
+        tenantId: t.tenantId,
+        connectionId: connection.id,
+        rawBody: undefined,
+        signature: signature('s', Math.floor(Date.now() / 1000), {
+          method: 'POST',
+          url: CALLBACK_BASE,
+          body: '',
+        }),
+      })
+    ).status,
+    415,
+  );
+  await t.automation.updateParticipant(t.admin, participant.id, {
+    expectedRevision: participant.revision,
+    enabled: false,
+  });
+  assert.equal((await post(body)).code, 'NOT_WAITING');
+  await t.automation.updateConnection(t.admin, connection.id, {
+    expectedRevision: connection.revision,
+    enabled: false,
+  });
+  assert.equal((await post(body)).status, 401);
 });

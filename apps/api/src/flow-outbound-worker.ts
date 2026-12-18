@@ -402,7 +402,8 @@ export class FlowOutboundWorker {
     // the end of a session needs no answer
     if (!row.token)
       return void (await settle(result.kind === 'response' ? 'DONE' : 'FAILED', code));
-    if (result.kind === 'response' && result.status === 202)
+    // a later reply is taken only where this request said where to send it
+    if (result.kind === 'response' && result.status === 202 && request.replyUrl)
       return void (await settle('AWAITING_CALLBACK', code));
     if (result.kind !== 'response' || result.status !== 200)
       return answer(

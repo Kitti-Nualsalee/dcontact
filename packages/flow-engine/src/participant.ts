@@ -36,6 +36,11 @@ export interface ParticipantRequestV1 {
   readonly reason?: ParticipantEndReason;
   /** how long the flow waits for this turn's answer */
   readonly deadlineMs: number;
+  /**
+   * where an outside participant may send its reply later, after answering this request with HTTP 202
+   * (signed like the request); absent when the host takes no late replies
+   */
+  readonly replyUrl?: string;
 }
 
 export type ParticipantEndReason = 'TIMEOUT' | 'MAX_TURNS' | 'CUSTOMER_LEFT' | 'FLOW_STOPPED';

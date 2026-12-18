@@ -6,10 +6,10 @@
  * - The address is checked after DNS resolution and the connection is made to the checked address, so a
  *   name that resolves to an internal address later (DNS rebinding) is refused as well.
  * - Redirects are not followed; the answer is read up to a size limit; one deadline covers it all.
- * - The body is signed with the connection's secret: `X-DContact-Signature: t=<unix seconds>,v1=<hex>`
- *   where v1 = HMAC-SHA256(secret, "<t>.<body>").
+ * - The request is signed with the connection's secret: `X-DContact-Signature: t=<unix seconds>,v1=<hex>`
+ *   where v1 = HMAC-SHA256(secret, "<t>.<METHOD>.<path and query>.<body>").
  */
-import { createHmac } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
@@ -88,6 +88,32 @@ export function signature(
   const url = new URL(request.url);
   const signed = `${timestamp}.${request.method.toUpperCase()}.${url.pathname}${url.search}.${request.body}`;
   return `t=${timestamp},v1=${createHmac('sha256', secret).update(signed).digest('hex')}`;
+}
+
+/** how old a signed callback may be, either way */
+export const SIGNATURE_TOLERANCE_SEC = 300;
+
+const SIGNATURE_HEADER = /^t=(\d{1,12}),v1=([0-9a-f]{64})$/;
+
+/** Whether a signature header is well formed and recent: checked before any secret is looked up. */
+export function signatureFresh(header: string | undefined, nowSec: number): boolean {
+  const match = SIGNATURE_HEADER.exec(header ?? '');
+  return !!match && Math.abs(nowSec - Number(match[1])) <= SIGNATURE_TOLERANCE_SEC;
+}
+
+/** Checks `t=<ts>,v1=<hex>` over `<ts>.<body>` in constant time and within the tolerance. */
+export function verifySignature(
+  secret: string,
+  header: string | undefined,
+  request: { method: string; url: string; body: string },
+  nowSec: number,
+): boolean {
+  const match = SIGNATURE_HEADER.exec(header ?? '');
+  if (!match) return false;
+  const timestamp = Number(match[1]);
+  if (Math.abs(nowSec - timestamp) > SIGNATURE_TOLERANCE_SEC) return false;
+  const expected = Buffer.from(signature(secret, timestamp, request).slice(-64), 'hex');
+  return timingSafeEqual(expected, Buffer.from(match[2]!, 'hex'));
 }
 
 class BlockedAddress extends Error {

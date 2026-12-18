@@ -3,7 +3,12 @@ import { createHmac } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import test, { after, before } from 'node:test';
-import { isInternalAddress, sendOutbound, signature } from './flow-outbound-http.js';
+import {
+  isInternalAddress,
+  sendOutbound,
+  signature,
+  verifySignature,
+} from './flow-outbound-http.js';
 
 let server: Server;
 let base = '';
@@ -129,4 +134,20 @@ test('a slow answer times out, a large one is cut and a redirect is not followed
     open,
   );
   assert.equal(redirect.kind === 'response' && redirect.status, 302);
+});
+
+test('a signature is checked over method, path and body, within five minutes', () => {
+  const request = { method: 'POST', url: 'https://api.test/api/v1/flow-callbacks/a/b', body: '{}' };
+  const header = signature('k', 1_700_000_000, request);
+  assert.equal(verifySignature('k', header, request, 1_700_000_100), true);
+  assert.equal(verifySignature('k', header, request, 1_700_000_400), false, 'too old');
+  assert.equal(verifySignature('x', header, request, 1_700_000_000), false, 'other secret');
+  assert.equal(
+    verifySignature('k', header, { ...request, url: 'https://api.test/other' }, 1_700_000_000),
+    false,
+    'other path',
+  );
+  assert.equal(verifySignature('k', header, { ...request, body: '{ }' }, 1_700_000_000), false);
+  assert.equal(verifySignature('k', undefined, request, 1_700_000_000), false);
+  assert.equal(verifySignature('k', 't=1,v1=zz', request, 1), false);
 });
