@@ -197,6 +197,13 @@
     "revokeConfirm": "เพิกถอนเครื่อง",
     "cancel": "ยกเลิก",
     "availabilityHint": "เลือกเครื่อง D-Phone ที่พร้อมรับสายก่อนเปิดรับสาย",
+    "embedCall": "สถานะสาย",
+    "embedRinging": "สายเข้า",
+    "embedActive": "กำลังสนทนา",
+    "noDeviceForCall": "ยังไม่ได้เลือกเครื่อง D-Phone จึงรับสายจากหน้านี้ไม่ได้ เลือกเครื่องด้านล่างก่อน",
+    "foldedDevice": "เครื่องที่ใช้: {{label}}",
+    "embedShowDevices": "แสดงเครื่อง",
+    "embedHideDevices": "ซ่อนเครื่อง",
     "embedOpenApp": "ไม่มีเครื่อง D-Phone ที่ออนไลน์ เปิดแอป D-Phone บนคอมเครื่องนี้และเข้าสู่ระบบด้วยบัญชีนี้ สายจากหน้านี้จะใช้เสียงที่แอปนั้น",
     "availabilityReadyHint": "เครื่องพร้อมแล้ว กดเปิดรับสายเพื่อเริ่มรับงาน",
     "mobile": {

@@ -116,6 +116,7 @@ export async function setup(
     screenPops: [] as { headers: Record<string, string>; body: unknown }[],
     clickToCalls: [] as { headers: Record<string, string>; body: unknown }[],
     wrapups: 0,
+    agentState: 'RESERVED' as string,
     hubDevices: (options.deviceHub?.devices ?? []) as HubDevice[],
     attachedDeviceId: (options.deviceHub?.attachedDeviceId ?? null) as string | null,
     hubCommands: [] as { headers: Record<string, string>; body: { action: string } }[],
@@ -169,12 +170,26 @@ export async function setup(
     if (headers.authorization) server.authorization.add(headers.authorization);
     if (path === '/api/v1/me/work-session') {
       if (request.method() === 'GET') {
-        return route.fulfill({ json: { enforced: true, holder: null } });
+        // with Device Hub on the mock tells the truth about its open lease, as the real server does (a reload sees it)
+        const holder =
+          options.deviceHub && server.lease
+            ? {
+                leaseId: server.lease,
+                surface: 'embedded',
+                hostOrigin: HOST,
+                acquiredAt: new Date().toISOString(),
+                busy: server.state === 'ACTIVE' || server.state === 'WRAPUP',
+              }
+            : null;
+        return route.fulfill({ json: { enforced: true, holder } });
       }
       if (request.method() === 'POST') {
         server.leaseBodies.push(request.postDataJSON());
         // #1340 C1: the same embed after a reload gets its lease back (the real server checks user, surface and origin)
         const resume = (request.postDataJSON() as { resumeLeaseId?: string }).resumeLeaseId;
+        if (options.deviceHub && server.lease && resume !== server.lease) {
+          return route.fulfill({ status: 409, json: { code: 'WORK_SESSION_HELD' } });
+        }
         server.lease = resume && resume === server.lease ? resume : randomUUID();
         return route.fulfill({
           status: 201,
@@ -239,7 +254,7 @@ export async function setup(
             id: 'agent-1000',
             displayName: 'Somchai Jaidee',
             extension: '1000',
-            state: 'RESERVED',
+            state: server.agentState,
           },
           interaction: server.state === 'NONE' ? null : interaction(server.state),
         },

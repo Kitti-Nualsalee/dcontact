@@ -444,3 +444,45 @@ test('#1340 C1: an embed that reloaded sends its remembered lease with acquire; 
     { surface: 'workspace' },
   ]);
 });
+
+test('#1340 C1: a reloaded embed whose own busy lease is the holder acquires again; any other holder stays standby', async () => {
+  const own = { ...holderA, leaseId: 'lease-before', surface: 'embedded' as const, busy: true };
+  for (const [holder, expected] of [
+    [own, ['status', 'acquire:embedded']],
+    [{ ...own, leaseId: 'lease-other' }, ['status']],
+    [{ ...own, surface: 'workspace' as const }, ['status']],
+  ] as const) {
+    const clock = fakeClock();
+    const api = fakeApi(clock);
+    api.status = { holder };
+    api.impl.resumableLeaseId = () => 'lease-before';
+    const client = new WorkSessionClient({
+      surface: 'embedded',
+      api: api.impl,
+      now: clock.now,
+      timers: clock.timers,
+    });
+    await client.start({ autoAcquire: true });
+    assert.deepEqual(api.calls, expected);
+  }
+});
+
+test('#1340 C1: a tab that becomes the leader later also takes back its own lease', async () => {
+  const clock = fakeClock();
+  const api = fakeApi(clock);
+  api.status = {
+    holder: { ...holderA, leaseId: 'lease-before', surface: 'embedded', busy: false },
+  };
+  api.impl.resumableLeaseId = () => 'lease-before';
+  const client = new WorkSessionClient({
+    surface: 'embedded',
+    api: api.impl,
+    now: clock.now,
+    timers: clock.timers,
+  });
+  await client.start({ autoAcquire: false });
+  assert.deepEqual(api.calls, ['status']);
+  client.setAutoAcquire(true);
+  await Promise.resolve();
+  assert.deepEqual(api.calls, ['status', 'acquire:embedded']);
+});

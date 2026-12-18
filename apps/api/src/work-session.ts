@@ -90,6 +90,7 @@ export interface WorkSessionDiagnostic {
     | 'work_session.acquired'
     | 'work_session.denied'
     | 'work_session.takeover'
+    | 'work_session.resumed'
     | 'work_session.released'
     | 'work_session.expired'
     | 'work_session.auth_revoked';
@@ -236,9 +237,17 @@ export class WorkSessionLeases {
             request.resumeLeaseId &&
             open.id === request.resumeLeaseId &&
             open.surface === 'embedded' &&
-            open.host_origin === request.hostOrigin
+            open.host_origin === request.hostOrigin &&
+            // an idle lease that ran out is not revived, as a late heartbeat is not
+            !this.lapsed(open, busy)
           ) {
-            return this.resume(tx, open);
+            const view = await this.resume(tx, open);
+            this.diagnose({
+              event: 'work_session.resumed',
+              tenantId: actor.tenantId,
+              surface: 'embedded',
+            });
+            return view;
           }
           if (!this.lapsed(open, busy))
             throw new WorkSessionError('WORK_SESSION_HELD', holder(open, busy));

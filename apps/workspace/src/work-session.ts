@@ -63,6 +63,8 @@ export interface WorkSessionApi {
   acquire(surface: WorkSessionSurface): Promise<WorkSessionLease>;
   takeover(surface: WorkSessionSurface, expectedLeaseId: string): Promise<WorkSessionLease>;
   release(leaseId: string, options?: { keepalive?: boolean }): Promise<void>;
+  /** #1340 C1: the lease this page held before it reloaded, if any (embed only) */
+  resumableLeaseId?(): string | undefined;
 }
 
 export interface WorkSessionApiOptions {
@@ -168,6 +170,7 @@ export function createWorkSessionApi(options: WorkSessionApiOptions): WorkSessio
   }
 
   return {
+    resumableLeaseId: () => (options.hostOrigin ? options.resumeLeaseId?.() : undefined),
     async status() {
       const result = await call('GET', '');
       // #583: the lease is enforced for every tenant — 403/404/5xx is not "not enforced" but a failure that must be retried
@@ -330,7 +333,7 @@ export class WorkSessionClient {
       changed &&
       autoAcquire &&
       this.state.phase === 'standby' &&
-      !this.state.holder &&
+      (!this.state.holder || this.isOwnLease(this.state.holder)) &&
       !this.state.loss
     ) {
       void this.acquire();
@@ -491,7 +494,8 @@ export class WorkSessionClient {
     try {
       const status = await this.options.api.status();
       if (generation !== this.generation) return;
-      if (this.autoAcquire && !status.holder) {
+      // #1340 C1: the holder is this embed's own lease from before a reload: take it back (the server checks it again)
+      if (this.autoAcquire && (!status.holder || this.isOwnLease(status.holder))) {
         await this.acquire();
         return;
       }
@@ -500,6 +504,13 @@ export class WorkSessionClient {
       if (generation !== this.generation) return;
       this.fail();
     }
+  }
+
+  /** #1340 C1: the holder is the lease this embed held before its page reloaded */
+  private isOwnLease(holder: WorkSessionHolder): boolean {
+    return (
+      holder.surface === 'embedded' && holder.leaseId === this.options.api.resumableLeaseId?.()
+    );
   }
 
   private hold(lease: WorkSessionLease): void {

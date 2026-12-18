@@ -102,7 +102,7 @@
     "title": "D-Phone",
     "description": "Open D-Phone from the Chrome extensions toolbar, allow microphone access in its tab, then connect from Workspace.",
     "connect": "Connect D-Phone",
-    "availabilityHint": "Connect D-Phone before opening for calls."
+    "availabilityHint": "Connect D‑Phone before opening for calls."
   },
   "deviceHub": {
     "title": "My D-Phone",
@@ -196,9 +196,16 @@
     "revokeBody": "This device can no longer connect. To use it again, select Register as a new device in the D-Phone app; it then shows up as a new device.",
     "revokeConfirm": "Revoke device",
     "cancel": "Cancel",
-    "availabilityHint": "Select a ready D-Phone before opening for calls",
-    "embedOpenApp": "No D-Phone device is online. Open the D-Phone desktop app on this computer and sign in with this account; calls from this page use that app for audio.",
-    "availabilityReadyHint": "Your D-Phone is ready. Open for calls to start taking work.",
+    "availabilityHint": "Select a ready D‑Phone before opening for calls",
+    "embedCall": "Call status",
+    "embedRinging": "Incoming call",
+    "embedActive": "In a call",
+    "noDeviceForCall": "No D‑Phone is attached, so this call cannot be answered here. Use a device below first.",
+    "foldedDevice": "In use: {{label}}",
+    "embedShowDevices": "Show devices",
+    "embedHideDevices": "Hide devices",
+    "embedOpenApp": "No D‑Phone device is online. Open the D‑Phone desktop app on this computer and sign in with this account; calls from this page use that app for audio.",
+    "availabilityReadyHint": "Your D‑Phone is ready. Open for calls to start taking work.",
     "mobile": {
       "open": "Use a phone for calls",
       "title": "Set up D-Phone on a phone",

@@ -100,3 +100,51 @@ test('hub off: the embed keeps the in-page phone', async ({ page }) => {
   await expect(frame.getByRole('button', { name: th('workspace:media.check') })).toBeVisible();
   await expect(frame.locator('[data-phone-control="device-hub"]')).toHaveCount(0);
 });
+
+test('hub on: an idle reload keeps the lease, the device and the open-for-calls state', async ({
+  page,
+}) => {
+  const { server, frame } = await setup(page, {
+    deviceHub: { devices: [DESKTOP], attachedDeviceId: DESKTOP.deviceId },
+  });
+  server.state = 'NONE';
+  server.agentState = 'AVAILABLE';
+  await signIn(page, frame);
+  await expect.poll(() => server.lease).toBeTruthy();
+  const lease = server.lease;
+  await expect(frame.getByRole('button', { name: th('dphone:deviceHub.release') })).toBeEnabled();
+  await page.reload();
+  await expect.poll(() => server.leaseBodies.length, { timeout: 20_000 }).toBe(2);
+  expect(server.leaseBodies[1]).toMatchObject({ resumeLeaseId: lease });
+  const again = page.frameLocator('iframe[title="dphone"]');
+  await expect(again.getByText(th('dphone:deviceHub.attached'), { exact: true })).toBeVisible();
+  await expect(again.getByRole('button', { name: th('workspace:availability.open') })).toHaveCount(
+    0,
+  );
+  expect(server.hubAttaches).toEqual([]);
+});
+
+test('hub on: a ringing call shows the caller and queue, folds the device list and moves focus to hang up after answering', async ({
+  page,
+}) => {
+  const { server, frame } = await setup(page, {
+    deviceHub: {
+      devices: [
+        DESKTOP,
+        { ...DESKTOP, deviceId: '22222222-2222-4222-8222-222222222222', label: 'Laptop' },
+        { ...DESKTOP, deviceId: '33333333-3333-4333-8333-333333333333', label: 'Phone' },
+      ],
+      attachedDeviceId: DESKTOP.deviceId,
+    },
+  });
+  await signIn(page, frame);
+  await expect(frame.getByRole('status', { name: th('dphone:deviceHub.embedCall') })).toContainText(
+    '081-234-5678',
+  );
+  await expect(frame.getByRole('list', { name: th('dphone:deviceHub.listLabel') })).toHaveCount(0);
+  const accept = frame.getByRole('button', { name: th('dphone:deviceHub.accept'), exact: true });
+  await expect(accept).toBeInViewport();
+  await accept.click();
+  server.sendWorkspaceEvent?.({ type: 'voice_device.changed' });
+  await expect(frame.getByRole('button', { name: th('dphone:deviceHub.hangup') })).toBeFocused();
+});

@@ -5,7 +5,7 @@
 import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { SessionLocaleProvider, useTranslation } from '@d-contact/i18n/react';
-import { Button } from '@d-contact/ui-react';
+import { Button, ToastRegion } from '@d-contact/ui-react';
 import { createAgentWorkspaceApi, type AgentWorkspaceApi } from '../agent-api.js';
 import { BrowserDphone } from '../dphone/dphone.js';
 import { SipJsBrowserTransport } from '../dphone/sip-js-transport.js';
@@ -186,6 +186,7 @@ function EmbeddedApp({ auth, runtime, lock, apiBaseUrl, createDphone }: Embedded
   return (
     <>
       <ClickToCallPrompt runtime={runtime} />
+      <ToastRegion />
       <WorkspaceApp
         api={api}
         workSession={workSession}

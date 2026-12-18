@@ -557,6 +557,13 @@ test('#1340 C1: a reloaded embed gets its own lease back on a call; other places
     resumeLeaseId: first.body.leaseId,
   });
   assert.deepEqual([workspace.status, workspace.body.code], [409, 'WORK_SESSION_HELD']);
+  // what a reloaded page really sees first: the status names its own busy lease as the holder
+  const status = await f.call('GET', PATH, token);
+  assert.deepEqual(
+    [status.body.holder.leaseId, status.body.holder.surface, status.body.holder.busy],
+    [first.body.leaseId, 'embedded', true],
+  );
+
   f.advance(30_000);
   const resumed = await f.call('POST', PATH, token, { ...body, resumeLeaseId: first.body.leaseId });
   assert.equal(resumed.status, 201, JSON.stringify(resumed.body));
@@ -567,4 +574,15 @@ test('#1340 C1: a reloaded embed gets its own lease back on a call; other places
     where: { tenantId: f.tenantA, userId: f.agentA, releasedAt: null },
   });
   assert.equal(open, 1);
+});
+
+test('#1340 C1: an idle embed lease that ran out is not revived by resume', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const body = { surface: 'embedded', hostOrigin: 'https://crm.example.test' };
+  const first = await f.call('POST', PATH, token, body);
+  f.advance(61_000);
+  const again = await f.call('POST', PATH, token, { ...body, resumeLeaseId: first.body.leaseId });
+  assert.equal(again.status, 201);
+  assert.notEqual(again.body.leaseId, first.body.leaseId);
 });
