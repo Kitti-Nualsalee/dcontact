@@ -107,6 +107,8 @@ export function useWork(props: {
   const [pending, setPending] = useState(false);
   const [noAgent, setNoAgent] = useState(false);
   const [agentKnown, setAgentKnown] = useState(false);
+  const deviceRef = useRef(device);
+  deviceRef.current = device;
   const link = useRef<LeaseLink | undefined>(undefined);
   const api = useRef<AgentApi | undefined>(undefined);
   const busy = useRef(false);
@@ -154,6 +156,9 @@ export function useWork(props: {
       openSocket: (url) => new WebSocket(url) as unknown as SocketLike,
       randomId: () => crypto.randomUUID(),
       busy: () => busy.current,
+      // #1340 only a device that is connected can be attached by the server; otherwise it attaches later as before
+      voiceDeviceId: () =>
+        deviceRef.current?.connection === 'ONLINE' ? deviceRef.current.deviceId : undefined,
       onState: setLease,
       onEvent: () => void read(),
       standbyMs: STANDBY_MS,

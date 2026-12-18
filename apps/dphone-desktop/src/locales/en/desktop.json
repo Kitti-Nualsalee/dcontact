@@ -198,6 +198,8 @@
     "moveBusy": "You can move work when the call or wrap-up there ends",
     "moveBusyAt": "The work is at {{place}}. You can move it when the call or wrap-up there ends",
     "moveBusyWrapups": "{{count}} wrap-ups are waiting at {{place}}. You can move work when they are finished there",
+    "lapsedBanner": "{{count}} wrap-ups are waiting at another place. You can finish them here.",
+    "lapsedBannerAction": "Open Work",
     "lapsedBody": "{{place}} stopped responding, and {{count}} wrap-ups are still waiting there. Move them here to finish them in this D-Phone.",
     "lapsedConfirm": "The {{count}} waiting wrap-ups move from {{place}} to this D-Phone, and {{place}} stops taking work at once.",
     "cancel": "Cancel",

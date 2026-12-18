@@ -26,6 +26,7 @@ import {
 } from './gateway-auth.js';
 import { WORK_SESSION_LEASES, WorkSessionController } from './work-session-api.js';
 import { WorkSessionLeases, type LeaseSignal } from './work-session.js';
+import { VoiceDeviceStore } from './voice-device-store.js';
 
 const owner = new PrismaClient();
 const application = new PrismaClient({
@@ -61,6 +62,9 @@ interface Fixture {
   leases: WorkSessionLeases;
   signals: Array<{ tenantId: string; userId: string; signal: LeaseSignal }>;
   advance(ms: number): void;
+  now(): Date;
+  /** a Device Hub device of agent A: connected (online) unless told otherwise */
+  device(options?: { online?: boolean; revoked?: boolean; userId?: string }): Promise<string>;
   call(
     method: string,
     path: string,
@@ -137,7 +141,9 @@ async function setup(t: TestContext): Promise<Fixture> {
     await app.close();
     const tenants = [tenantA, tenantB];
     await owner.agentWorkSessionEvent.deleteMany({ where: { tenantId: { in: tenants } } });
+    await owner.agentVoiceDeviceEvent.deleteMany({ where: { tenantId: { in: tenants } } });
     await owner.agentWorkSessionLease.deleteMany({ where: { tenantId: { in: tenants } } });
+    await owner.agentVoiceDevice.deleteMany({ where: { tenantId: { in: tenants } } });
     await owner.tenantUiFlag.deleteMany({ where: { tenantId: { in: tenants } } });
     await owner.interactionEvent.deleteMany({ where: { tenantId: { in: tenants } } });
     await owner.interaction.deleteMany({ where: { tenantId: { in: tenants } } });
@@ -157,6 +163,25 @@ async function setup(t: TestContext): Promise<Fixture> {
     signals,
     advance: (ms) => {
       clock += ms;
+    },
+    now: () => new Date(clock),
+    device: async (options = {}) => {
+      const id = randomUUID();
+      await owner.agentVoiceDevice.create({
+        data: {
+          tenantId: tenantA,
+          id,
+          userId: options.userId ?? agentA,
+          kind: 'desktop',
+          label: 'Test desktop',
+          appVersion: '1.0.0',
+          connectionId: options.online === false || options.revoked ? null : randomUUID(),
+          connectedAt: options.online === false || options.revoked ? null : new Date(clock),
+          lastSeenAt: new Date(clock),
+          ...(options.revoked ? { revokedAt: new Date(clock) } : {}),
+        },
+      });
+      return id;
     },
     call: async (method, path, token, body, headers = {}) => {
       const response = await fetch(`${base}${path}`, {
@@ -757,4 +782,196 @@ test('#1340 taking over a lapsed lease also returns a pending offer to the queue
   const byId = new Map(rows.map((row) => [row.id, row]));
   assert.deepEqual([byId.get(chat)!.state, byId.get(chat)!.agentId], ['WRAPUP', f.agentA]);
   assert.deepEqual([byId.get(offer)!.state, byId.get(offer)!.agentId], ['QUEUED', null]);
+});
+
+test('#1340 takeover of a lapsed lease carries the taking surface device: attached at once, the later attach of that device keeps the agent Ready', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const first = await f.call('POST', PATH, token, { surface: 'workspace' });
+  await owner.agentStateLog.create({
+    data: { tenantId: f.tenantA, userId: f.agentA, state: 'AVAILABLE', reason: 'test' },
+  });
+  await f.interaction('WRAPUP', 'WEBCHAT');
+  f.advance(60 * 60_000);
+  const device = await f.device();
+  const moved = await f.call('POST', `${PATH}/takeover`, token, {
+    surface: 'dphone',
+    expectedLeaseId: first.body.leaseId,
+    voiceDeviceId: device,
+  });
+  assert.equal(moved.status, 201, JSON.stringify(moved.body));
+  const lease = await owner.agentWorkSessionLease.findUniqueOrThrow({
+    where: { id: moved.body.leaseId },
+  });
+  assert.equal(lease.voiceDeviceId, device);
+  const attached = await owner.agentVoiceDeviceEvent.findMany({
+    where: { tenantId: f.tenantA, deviceId: device },
+    select: { action: true, leaseId: true },
+  });
+  assert.deepEqual(attached, [{ action: 'ATTACHED', leaseId: moved.body.leaseId }]);
+
+  // the surface then asks to attach the same device: nothing changes, so the agent is not made Not Ready
+  const store = new VoiceDeviceStore(application, {
+    sipCredentials: {} as never,
+    now: () => f.now(),
+  });
+  const actor = { tenantId: f.tenantA, userId: f.agentA };
+  const same = await store.attach(actor, {
+    leaseId: moved.body.leaseId,
+    deviceId: device,
+    expectedDeviceId: null,
+    correlationId: 'c',
+  });
+  assert.equal(same.attachedDeviceId, device);
+  const latest = await owner.agentStateLog.findFirstOrThrow({
+    where: { tenantId: f.tenantA, userId: f.agentA },
+    orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+  });
+  assert.deepEqual([latest.state, latest.reason], ['AVAILABLE', 'test']);
+
+  // a lease that already has a device still cannot switch it during work
+  const another = await f.device();
+  await f.interaction('WRAPUP');
+  await assert.rejects(
+    store.attach(actor, {
+      leaseId: moved.body.leaseId,
+      deviceId: another,
+      expectedDeviceId: device,
+      correlationId: 'c2',
+    }),
+    (error: { code?: string }) => error.code === 'VOICE_DEVICE_BUSY',
+  );
+});
+
+test('#1340 a device that cannot serve, the workspace surface or a malformed id never attach and never break the move', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const other = randomUUID();
+  await owner.user.create({
+    data: {
+      id: other,
+      tenantId: f.tenantA,
+      email: `other-${other}@lease.test`,
+      passwordHash: 'test',
+      displayName: 'Other',
+      role: 'AGENT',
+    },
+  });
+  // a device of another tenant with the same shape
+  const foreign = randomUUID();
+  await owner.agentVoiceDevice.create({
+    data: {
+      tenantId: f.tenantB,
+      id: foreign,
+      userId: f.agentB,
+      kind: 'desktop',
+      label: 'Foreign',
+      appVersion: '1.0.0',
+      connectionId: randomUUID(),
+      connectedAt: f.now(),
+      lastSeenAt: f.now(),
+    },
+  });
+  t.after(async () => {
+    await owner.agentVoiceDevice.deleteMany({ where: { id: foreign } });
+  });
+  const unusable = [
+    await f.device({ online: false }),
+    await f.device({ revoked: true }),
+    await f.device({ userId: other }),
+    foreign,
+  ];
+  let lease = (await f.call('POST', PATH, token, { surface: 'workspace' })).body.leaseId as string;
+  await f.interaction('WRAPUP', 'WEBCHAT');
+  for (const device of unusable) {
+    f.advance(60 * 60_000);
+    const moved = await f.call('POST', `${PATH}/takeover`, token, {
+      surface: 'dphone',
+      expectedLeaseId: lease,
+      voiceDeviceId: device,
+    });
+    assert.equal(moved.status, 201, JSON.stringify(moved.body));
+    lease = moved.body.leaseId;
+    const row = await owner.agentWorkSessionLease.findUniqueOrThrow({ where: { id: lease } });
+    assert.equal(row.voiceDeviceId, null, device);
+  }
+  for (const bad of [null, 'not-a-uuid', 7]) {
+    const refused = await f.call('POST', `${PATH}/takeover`, token, {
+      surface: 'dphone',
+      expectedLeaseId: lease,
+      voiceDeviceId: bad,
+    });
+    assert.deepEqual([refused.status, refused.body.code], [400, 'VALIDATION_FAILED']);
+  }
+  const refused = await f.call('POST', `${PATH}/takeover`, token, {
+    surface: 'workspace',
+    expectedLeaseId: lease,
+    voiceDeviceId: await f.device(),
+  });
+  assert.deepEqual([refused.status, refused.body.code], [400, 'VALIDATION_FAILED']);
+});
+
+test('#1340 an embedded surface carries its device the same way; an idle takeover (no wrap-ups) leaves the attach to the normal flow', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const embed = { surface: 'embedded', hostOrigin: 'https://crm.example.test' };
+  const idle = await f.call('POST', PATH, token, { surface: 'workspace' });
+  const idleMove = await f.call('POST', `${PATH}/takeover`, token, {
+    ...embed,
+    expectedLeaseId: idle.body.leaseId,
+    voiceDeviceId: await f.device(),
+  });
+  assert.equal(idleMove.status, 201, JSON.stringify(idleMove.body));
+  assert.equal(
+    (await owner.agentWorkSessionLease.findUniqueOrThrow({ where: { id: idleMove.body.leaseId } }))
+      .voiceDeviceId,
+    null,
+    'no wrap-ups moved: the device attaches afterwards and the agent waits for its SIP registration',
+  );
+
+  await f.interaction('WRAPUP', 'WEBCHAT');
+  f.advance(60 * 60_000);
+  const device = await f.device();
+  const moved = await f.call('POST', `${PATH}/takeover`, token, {
+    ...embed,
+    expectedLeaseId: idleMove.body.leaseId,
+    voiceDeviceId: device,
+  });
+  assert.equal(moved.status, 201, JSON.stringify(moved.body));
+  assert.equal(
+    (await owner.agentWorkSessionLease.findUniqueOrThrow({ where: { id: moved.body.leaseId } }))
+      .voiceDeviceId,
+    device,
+  );
+});
+
+test('#1340 a device that disconnects while the takeover waits for the agent lock is not attached', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const first = await f.call('POST', PATH, token, { surface: 'workspace' });
+  await f.interaction('WRAPUP', 'WEBCHAT');
+  f.advance(60 * 60_000);
+  const device = await f.device();
+  // the Hub's disconnect takes the Agent lock first; the takeover must read the device only after it
+  let takeover: ReturnType<typeof f.call> | undefined;
+  await owner.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${f.agentA}::uuid FOR NO KEY UPDATE`;
+    takeover = f.call('POST', `${PATH}/takeover`, token, {
+      surface: 'dphone',
+      expectedLeaseId: first.body.leaseId,
+      voiceDeviceId: device,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await tx.agentVoiceDevice.update({
+      where: { tenantId_id: { tenantId: f.tenantA, id: device } },
+      data: { connectionId: null, connectedAt: null },
+    });
+  });
+  const moved = await takeover!;
+  assert.equal(moved.status, 201, JSON.stringify(moved.body));
+  assert.equal(
+    (await owner.agentWorkSessionLease.findUniqueOrThrow({ where: { id: moved.body.leaseId } }))
+      .voiceDeviceId,
+    null,
+  );
 });

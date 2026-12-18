@@ -485,6 +485,17 @@ function Phone(props: {
           <p title={user.name}>{user.name}</p>
         </header>
         <main className="dpd-main">
+          {view === 'phone' &&
+          tabs.some(([name]) => name === 'work') &&
+          work.lease.phase === 'standby' &&
+          work.lease.holder?.takeoverable ? (
+            <div className="dpd-confirm" role="status">
+              <p>{t('work.lapsedBanner', { count: work.lease.holder.wrapupCount ?? 0 })}</p>
+              <Button variant="primary" onPress={() => setView('work')}>
+                {t('work.lapsedBannerAction')}
+              </Button>
+            </div>
+          ) : null}
           {view === 'phone' ? (
             snapshot ? (
               <Home

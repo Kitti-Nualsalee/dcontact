@@ -335,17 +335,19 @@ test('a takeover that commits while a request waits for the lock causes the old 
     await gate;
   });
   await ready;
+  // the takeover now takes the Agent lock before the lease (#1340, as availability does), so both wait for the lock; the
+  // takeover asks first and the lock queue is first come first served, so the request with the old lease runs after it
+  const takeover = state.leases.takeover(
+    state.actor,
+    { surface: 'dphone', hostOrigin: null, expectedLeaseId: state.lease.leaseId },
+    'test-race-takeover',
+  );
+  await new Promise((resolve) => setTimeout(resolve, 300));
   const pending = state.available();
-  try {
-    await state.leases.takeover(
-      state.actor,
-      { surface: 'dphone', hostOrigin: null, expectedLeaseId: state.lease.leaseId },
-      'test-race-takeover',
-    );
-  } finally {
-    unlock();
-    await blocker;
-  }
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  unlock();
+  await blocker;
+  await takeover;
   assert.equal((await pending).status, 403);
   assert.equal((await state.snapshot()).agent.state, 'OFFLINE');
 });

@@ -461,6 +461,35 @@ test('#1340 C1: an embed that reloaded sends its remembered lease with acquire; 
   ]);
 });
 
+test('#1340 a takeover carries the Hub device of D-Phone and an embed, never of Workspace', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const api = createWorkSessionApi({
+    baseUrl: 'https://api.example',
+    accessToken: () => 'token',
+    hostOrigin: 'https://crm.example.test',
+    voiceDeviceId: () => 'device-1',
+    fetch: async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(
+        JSON.stringify({
+          leaseId: 'l',
+          surface: 'dphone',
+          acquiredAt: '2026-12-18T09:00:00.000Z',
+          expiresAt: '2026-12-18T09:01:00.000Z',
+        }),
+        { status: 201, headers: { 'content-type': 'application/json' } },
+      );
+    },
+  });
+  await api.takeover('dphone', 'old');
+  await api.takeover('embedded', 'old');
+  await api.takeover('workspace', 'old');
+  assert.deepEqual(
+    bodies.map((body) => body.voiceDeviceId),
+    ['device-1', 'device-1', undefined],
+  );
+});
+
 test('#1340 C1: a reloaded embed whose own busy lease is the holder acquires again; any other holder stays standby', async () => {
   const own = { ...holderA, leaseId: 'lease-before', surface: 'embedded' as const, busy: true };
   for (const [holder, expected] of [

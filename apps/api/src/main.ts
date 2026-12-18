@@ -680,6 +680,17 @@ console.log(
     bus: voiceDeviceHub ? (process.env.REDIS_URL ? 'redis' : 'memory') : null,
   }),
 );
+// #1340 a takeover that starts a lease with the taking device attached tells that device, as an attach would
+voiceDeviceHub &&
+  workSessionLeases.setDeviceNotifier({
+    attached: (actor, deviceId, leaseId) =>
+      voiceDeviceHub.attachmentChanged(actor, {
+        attachedDeviceId: deviceId,
+        previousDeviceId: null,
+        leaseId,
+        reason: 'switched',
+      }),
+  });
 if (voiceDeviceHub) {
   startBackgroundLoop({
     name: 'voice_device.sweep',
