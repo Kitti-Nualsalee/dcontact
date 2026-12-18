@@ -43,7 +43,7 @@ interface Received {
   body: string;
   headers: IncomingMessage['headers'];
 }
-let answer: (request: Received) => { status: number; body: unknown } = () => ({
+let answer: (request: Received) => { status: number; body: unknown; delayMs?: number } = () => ({
   status: 500,
   body: {},
 });
@@ -59,8 +59,13 @@ const server: Server = createServer((request, response) => {
     };
     received.push(entry);
     const reply = answer(entry);
-    response.writeHead(reply.status, { 'content-type': 'application/json' });
-    response.end(JSON.stringify(reply.body));
+    const write = () => {
+      if (response.destroyed) return;
+      response.writeHead(reply.status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(reply.body));
+    };
+    if (reply.delayMs) setTimeout(write, reply.delayMs).unref();
+    else write();
   });
 });
 const listening = new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -448,6 +453,34 @@ test('an outside bot that answers nonsense or is down sends the chat down failed
   assert.equal(request.status, 'FAILED');
   assert.equal(request.result, 'STATUS_INVALID');
   assert.equal(request.payload, null);
+});
+
+test('an outside bot that does not answer before its endpoint times out sends the chat down timeout', async () => {
+  const t = await tenant();
+  const { connection } = await t.automation.createConnection(t.admin, {
+    name: 'Silent',
+    baseUrl: await baseUrl(),
+    timeoutMs: 300,
+  });
+  const { participant } = await t.automation.createParticipant(t.admin, {
+    name: 'Silent bot',
+    kind: 'EXTERNAL_HTTP',
+    connectionId: connection.id,
+  });
+  answer = () => ({ status: 200, body: {}, delayMs: 2_000 });
+  const c = await chat(t, botDocument(participant.id, t.queueId));
+  await c.send('hi');
+  await c.work();
+  assert.equal((await c.state()).status, 'WAITING');
+  const trace = ((await c.run()).state as { trace: { port?: string; note?: string }[] }).trace;
+  assert.ok(trace.some((e) => e.note === 'participant-timeout'));
+  assert.ok(trace.some((e) => e.port === 'timeout'));
+  assert.ok(!trace.some((e) => e.port === 'failed'));
+  const request = await owner.flowOutboundRequest.findFirstOrThrow({
+    where: { tenantId: t.tenantId, kind: 'PARTICIPANT', turn: 1 },
+  });
+  assert.equal(request.status, 'FAILED');
+  assert.equal(request.result, 'TIMEOUT');
 });
 
 test('a participant over its monthly quota is refused and the flow takes failed', async () => {

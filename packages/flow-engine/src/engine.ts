@@ -193,11 +193,14 @@ export type FlowEvent =
       readonly token: string;
       readonly reply: ParticipantReplyV1;
     }
-  /** BOT: the request of `token` failed: no answer, a refused answer, or an error status */
+  /**
+   * BOT: the request of `token` failed: a refused answer, an error status, or (`TIMEOUT`) no
+   * answer before the endpoint's time ran out, which leaves by `timeout` like a late turn
+   */
   | {
       readonly type: 'participant.error';
       readonly token: string;
-      readonly error: 'UNAVAILABLE' | 'INVALID_REPLY' | 'REFUSED';
+      readonly error: 'UNAVAILABLE' | 'INVALID_REPLY' | 'REFUSED' | 'TIMEOUT';
     }
   /** API: the call of `token` ended; `body` is the parsed JSON answer when there was one */
   | {
@@ -753,6 +756,8 @@ class Execution {
   }
 
   botError(error: string): void {
+    // a participant that never answered is late, not broken: the same exit as a turn timeout
+    if (error === 'TIMEOUT') return this.leaveSession('TIMEOUT', 'timeout', 'participant-timeout');
     const wait = this.run.wait as Extract<FlowWait, { kind: 'PARTICIPANT' }>;
     const { node } = this.botNode(wait.nodeId);
     this.trace({ nodeId: node.nodeId, type: node.type, note: `participant-error:${error}` });

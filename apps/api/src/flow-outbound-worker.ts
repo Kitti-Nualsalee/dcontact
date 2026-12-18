@@ -407,7 +407,12 @@ export class FlowOutboundWorker {
       return void (await settle('AWAITING_CALLBACK', code));
     if (result.kind !== 'response' || result.status !== 200)
       return answer(
-        { type: 'participant.error', token: row.token, error: 'UNAVAILABLE' },
+        {
+          type: 'participant.error',
+          token: row.token,
+          // no answer in time is a timeout for the flow; anything else is a failure
+          error: result.kind === 'error' && result.code === 'TIMEOUT' ? 'TIMEOUT' : 'UNAVAILABLE',
+        },
         'FAILED',
         code,
       );

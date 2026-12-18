@@ -62,7 +62,7 @@ export function flowReplyUrl(baseUrl: string, tenantId: string, connectionId: st
   return `${baseUrl.replace(/\/+$/, '')}/api/v1/flow-callbacks/${tenantId}/${connectionId}`;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 interface WaitingRow {
   id: string;

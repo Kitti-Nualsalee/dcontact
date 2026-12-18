@@ -104,7 +104,8 @@
     "entryUnbound": "เลิกผูกช่องทางเข้า",
     "profileUpdateFailed": "แก้ไขชื่อไม่สำเร็จ",
     "disableFailed": "ปิดใช้ไม่สำเร็จ",
-    "enableFailed": "เปิดใช้ไม่สำเร็จ"
+    "enableFailed": "เปิดใช้ไม่สำเร็จ",
+    "secretRotated": "เปลี่ยนรหัสลับ"
   },
   "objects": {
     "queue": "คิว",
@@ -129,7 +130,9 @@
     "menuPins": "เมนูเริ่มต้นของทุกคน",
     "qmForm": "ฟอร์มประเมินคุณภาพ",
     "wfmSchedule": "ตารางกะ",
-    "inboundBlock": "กฎบล็อกสายเข้า"
+    "inboundBlock": "กฎบล็อกสายเข้า",
+    "automationEndpoint": "ปลายทางของบอตและ API",
+    "automationBot": "บอต"
   },
   "fields": {
     "other": "มีการเปลี่ยนค่าอื่น",
@@ -213,7 +216,14 @@
     "effect": "การทำงาน",
     "reason": "เหตุผล",
     "expiresAt": "หมดอายุ",
-    "notReadyReasonRequired": "บังคับเลือกเหตุผลเมื่อ Not Ready"
+    "notReadyReasonRequired": "บังคับเลือกเหตุผลเมื่อ Not Ready",
+    "baseUrl": "ที่อยู่",
+    "timeoutMs": "เวลารอคำตอบ (มิลลิวินาที)",
+    "secretHint": "รหัสลับ",
+    "connectionId": "ปลายทาง",
+    "script": "บทของบอตฝึก",
+    "redact": "ข้อมูลที่ปิดบังก่อนส่ง",
+    "monthlySessionLimit": "จำนวนการสนทนาต่อเดือน"
   },
   "moreFailed": "โหลดรายการเก่าไม่สำเร็จ กดอีกครั้งเพื่อลองใหม่",
   "valueLabels": {

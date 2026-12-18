@@ -742,7 +742,17 @@ if (flowsEnabled) {
     { allowPrivate: flowConnectionsAllowPrivate },
   );
   const worker = flowOutbound;
-  void worker.discover().catch(() => undefined);
+  // a private endpoint is for a test stack only: say so where an operator reads the start of the log
+  if (flowConnectionsAllowPrivate)
+    console.warn(JSON.stringify({ event: 'flow.connections.allow_private', enabled: true }));
+  void worker.discover().catch((error: unknown) =>
+    console.error(
+      JSON.stringify({
+        event: 'flow.outbound.discover_failed',
+        error: error instanceof Error ? error.name : 'unknown',
+      }),
+    ),
+  );
   startBackgroundLoop({
     name: 'flow.outbound.discover',
     intervalMs: 60_000,

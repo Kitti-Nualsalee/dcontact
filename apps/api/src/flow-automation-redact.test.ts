@@ -43,3 +43,20 @@ test('catches Thai digits, dots and numbers spaced digit by digit', () => {
     assert.equal(redactText(`call ${text} now`, ['PHONE']), 'call [PHONE] now', text);
   assert.equal(redactText('id 1.2345.67890.12.3', ['NATIONAL_ID']), 'id [NATIONAL_ID]');
 });
+
+test('two numbers written one after the other are both masked, not one across both', () => {
+  assert.equal(
+    redactText('call 081 234 5678 081 234 5679 today', ALL),
+    'call [PHONE] [PHONE] today',
+  );
+  assert.equal(redactText('081-234-5678 02-123-4567', ['PHONE']), '[PHONE] [PHONE]');
+  assert.equal(redactText('id 1101700230719 tel 0812345678', ALL), 'id [NATIONAL_ID] tel [PHONE]');
+  assert.equal(redactText('ref 1234 0812345678', ['PHONE']), 'ref [PHONE]');
+});
+
+test('Thai digits outside a masked number stay as the customer wrote them', () => {
+  assert.equal(
+    redactText('ราคา ๑๒๕๐ บาท โทร ๐๘๑๒๓๔๕๖๗๘', ALL), // allow-thai: Thai digits on purpose
+    'ราคา ๑๒๕๐ บาท โทร [PHONE]', // allow-thai: Thai digits on purpose
+  );
+});

@@ -203,7 +203,7 @@
       "resolved": "Resolved by the bot",
       "handoff": "Bot hands over",
       "failed": "Bot unavailable",
-      "timeout": "Customer stopped answering"
+      "timeout": "Timed out"
     },
     "api": {
       "success": "Answered",
@@ -1055,13 +1055,13 @@
       "removeOutput": "Remove output {{index}}",
       "limits": "Time and turn limits",
       "turnTimeout": "Bot answer time (seconds)",
-      "turnTimeoutHelp": "Past it, the chat takes the Bot unavailable exit",
+      "turnTimeoutHelp": "Past it, the chat takes the Timed out exit",
       "idleTimeout": "Customer answer time (seconds)",
-      "idleTimeoutHelp": "Past it, the chat takes the Customer stopped answering exit",
+      "idleTimeoutHelp": "Past it, the chat takes the Timed out exit",
       "sessionTimeout": "Whole conversation (seconds)",
-      "sessionTimeoutHelp": "Counted from the bot's first turn",
+      "sessionTimeoutHelp": "Counted from the bot's first turn. Past it, the chat takes the Timed out exit",
       "maxTurns": "Most bot turns",
-      "maxTurnsHelp": "Past it, the bot hands over",
+      "maxTurnsHelp": "At the limit, the chat takes the Timed out exit",
       "botNote": "The bot's messages show in the chat as from the automated assistant. When it hands over, its summary shows to the Agent",
       "endpoint": "Endpoint",
       "pickEndpoint": "Choose the endpoint to call",
