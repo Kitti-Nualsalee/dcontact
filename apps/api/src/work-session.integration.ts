@@ -843,7 +843,7 @@ test('#1340 takeover of a lapsed lease carries the taking surface device: attach
   );
 });
 
-test("#1340 a takeover device that is offline, revoked, another user's, or sent by Workspace never blocks the move", async (t) => {
+test('#1340 a device that cannot serve, the workspace surface or a malformed id never attach and never break the move', async (t) => {
   const f = await setup(t);
   const token = `${f.tenantA}|${f.agentA}`;
   const other = randomUUID();
@@ -857,32 +857,121 @@ test("#1340 a takeover device that is offline, revoked, another user's, or sent 
       role: 'AGENT',
     },
   });
+  // a device of another tenant with the same shape
+  const foreign = randomUUID();
+  await owner.agentVoiceDevice.create({
+    data: {
+      tenantId: f.tenantB,
+      id: foreign,
+      userId: f.agentB,
+      kind: 'desktop',
+      label: 'Foreign',
+      appVersion: '1.0.0',
+      connectionId: randomUUID(),
+      connectedAt: f.now(),
+      lastSeenAt: f.now(),
+    },
+  });
+  t.after(async () => {
+    await owner.agentVoiceDevice.deleteMany({ where: { id: foreign } });
+  });
   const unusable = [
     await f.device({ online: false }),
     await f.device({ revoked: true }),
     await f.device({ userId: other }),
+    foreign,
   ];
+  let lease = (await f.call('POST', PATH, token, { surface: 'workspace' })).body.leaseId as string;
+  await f.interaction('WRAPUP', 'WEBCHAT');
   for (const device of unusable) {
-    const first = await f.call('POST', PATH, token, { surface: 'workspace' });
+    f.advance(60 * 60_000);
     const moved = await f.call('POST', `${PATH}/takeover`, token, {
+      surface: 'dphone',
+      expectedLeaseId: lease,
+      voiceDeviceId: device,
+    });
+    assert.equal(moved.status, 201, JSON.stringify(moved.body));
+    lease = moved.body.leaseId;
+    const row = await owner.agentWorkSessionLease.findUniqueOrThrow({ where: { id: lease } });
+    assert.equal(row.voiceDeviceId, null, device);
+  }
+  for (const bad of [null, 'not-a-uuid', 7]) {
+    const refused = await f.call('POST', `${PATH}/takeover`, token, {
+      surface: 'dphone',
+      expectedLeaseId: lease,
+      voiceDeviceId: bad,
+    });
+    assert.deepEqual([refused.status, refused.body.code], [400, 'VALIDATION_FAILED']);
+  }
+  const refused = await f.call('POST', `${PATH}/takeover`, token, {
+    surface: 'workspace',
+    expectedLeaseId: lease,
+    voiceDeviceId: await f.device(),
+  });
+  assert.deepEqual([refused.status, refused.body.code], [400, 'VALIDATION_FAILED']);
+});
+
+test('#1340 an embedded surface carries its device the same way; an idle takeover (no wrap-ups) leaves the attach to the normal flow', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const embed = { surface: 'embedded', hostOrigin: 'https://crm.example.test' };
+  const idle = await f.call('POST', PATH, token, { surface: 'workspace' });
+  const idleMove = await f.call('POST', `${PATH}/takeover`, token, {
+    ...embed,
+    expectedLeaseId: idle.body.leaseId,
+    voiceDeviceId: await f.device(),
+  });
+  assert.equal(idleMove.status, 201, JSON.stringify(idleMove.body));
+  assert.equal(
+    (await owner.agentWorkSessionLease.findUniqueOrThrow({ where: { id: idleMove.body.leaseId } }))
+      .voiceDeviceId,
+    null,
+    'no wrap-ups moved: the device attaches afterwards and the agent waits for its SIP registration',
+  );
+
+  await f.interaction('WRAPUP', 'WEBCHAT');
+  f.advance(60 * 60_000);
+  const device = await f.device();
+  const moved = await f.call('POST', `${PATH}/takeover`, token, {
+    ...embed,
+    expectedLeaseId: idleMove.body.leaseId,
+    voiceDeviceId: device,
+  });
+  assert.equal(moved.status, 201, JSON.stringify(moved.body));
+  assert.equal(
+    (await owner.agentWorkSessionLease.findUniqueOrThrow({ where: { id: moved.body.leaseId } }))
+      .voiceDeviceId,
+    device,
+  );
+});
+
+test('#1340 a device that disconnects while the takeover waits for the agent lock is not attached', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const first = await f.call('POST', PATH, token, { surface: 'workspace' });
+  await f.interaction('WRAPUP', 'WEBCHAT');
+  f.advance(60 * 60_000);
+  const device = await f.device();
+  // the Hub's disconnect takes the Agent lock first; the takeover must read the device only after it
+  let takeover: ReturnType<typeof f.call> | undefined;
+  await owner.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${f.agentA}::uuid FOR NO KEY UPDATE`;
+    takeover = f.call('POST', `${PATH}/takeover`, token, {
       surface: 'dphone',
       expectedLeaseId: first.body.leaseId,
       voiceDeviceId: device,
     });
-    assert.equal(moved.status, 201, JSON.stringify(moved.body));
-    const lease = await owner.agentWorkSessionLease.findUniqueOrThrow({
-      where: { id: moved.body.leaseId },
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await tx.agentVoiceDevice.update({
+      where: { tenantId_id: { tenantId: f.tenantA, id: device } },
+      data: { connectionId: null, connectedAt: null },
     });
-    assert.equal(lease.voiceDeviceId, null);
-    await f.call('DELETE', PATH, token, undefined, {
-      'x-work-session-lease-id': moved.body.leaseId,
-    });
-  }
-  const first = await f.call('POST', PATH, token, { surface: 'dphone' });
-  const refused = await f.call('POST', `${PATH}/takeover`, token, {
-    surface: 'workspace',
-    expectedLeaseId: first.body.leaseId,
-    voiceDeviceId: await f.device(),
   });
-  assert.deepEqual([refused.status, refused.body.code], [400, 'VALIDATION_FAILED']);
+  const moved = await takeover!;
+  assert.equal(moved.status, 201, JSON.stringify(moved.body));
+  assert.equal(
+    (await owner.agentWorkSessionLease.findUniqueOrThrow({ where: { id: moved.body.leaseId } }))
+      .voiceDeviceId,
+    null,
+  );
 });

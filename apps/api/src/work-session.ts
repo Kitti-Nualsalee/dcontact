@@ -113,6 +113,10 @@ export interface WorkSessionDiagnostic {
   deviceAttached?: boolean;
 }
 
+export interface DeviceAttachNotifier {
+  attached(actor: WorkSessionActor, deviceId: string, leaseId: string): Promise<void>;
+}
+
 export interface WorkSessionActor {
   tenantId: string;
   userId: string;
@@ -191,6 +195,7 @@ export class WorkSessionLeases {
       embedOrigins?: { isEmbeddable(tenantId: string, origin: string): Promise<boolean> };
       /** E1.10: revoke the credential in the same transaction, then flush the registration after commit */
       sipRegistrations?: SipRegistrationRevocationSink;
+      devices?: DeviceAttachNotifier;
     } = {},
   ) {
     this.now = options.now ?? (() => new Date());
@@ -204,6 +209,11 @@ export class WorkSessionLeases {
   /** #1100: the Device Hub revokes a lease's credential on device switch and flushes the registration the same way */
   sipRegistrationSink(): SipRegistrationRevocationSink | undefined {
     return this.options.sipRegistrations;
+  }
+
+  /** #1340 Device Hub: told after a takeover that started a lease with a device attached (set once the Hub exists) */
+  setDeviceNotifier(devices: DeviceAttachNotifier): void {
+    this.options.devices = devices;
   }
 
   async enforced(_tenantId: string): Promise<boolean> {
@@ -306,9 +316,12 @@ export class WorkSessionLeases {
     let previous: LeaseRow | null = null;
     let requeued = 0;
     let moved = 0;
-    let deviceAttached = false;
+    let deviceAttached: string | null = null;
     const view = await this.transaction(actor, async (tx) => {
       await this.requireAgent(tx, actor);
+      // the Agent row first, then the lease, as Device Hub attach / disconnect / revoke do: the device read below cannot
+      // go stale before this transaction commits
+      await tx.$queryRaw`SELECT id FROM users WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${actor.userId}::uuid FOR NO KEY UPDATE`;
       const open = await this.lockOpen(tx, actor);
       if (!open || open.id !== request.expectedLeaseId)
         throw new WorkSessionError('WORK_SESSION_CHANGED');
@@ -328,16 +341,22 @@ export class WorkSessionLeases {
       requeued = await this.requeueOffers(tx, actor);
       await this.close(tx, actor, open, 'takeover', correlationId, { silent: true });
       if (moved > 0) await this.noteWrapupsMoved(tx, actor, open, request.surface);
-      // #1340 the taking surface's own device starts attached; one that cannot serve (unknown, revoked, offline) is left
-      // out, and the surface attaches it later as before, so a stale id never blocks the move
-      const device = await this.usableDevice(tx, actor, request.voiceDeviceId);
-      deviceAttached = device !== null;
+      // #1340 wrap-ups moved: the taking surface's own device starts attached, because it cannot be attached during
+      // work. Without wrap-ups the normal attach after the move still runs, and its Not Ready step holds the Agent back
+      // until the device has registered SIP with the new lease. A device that cannot serve (unknown, revoked, offline)
+      // is left out so a stale id never blocks the move
+      const device = moved > 0 ? await this.usableDevice(tx, actor, request.voiceDeviceId) : null;
+      deviceAttached = device;
       return this.open(tx, actor, request, 'TAKEOVER', correlationId, {
         previous: open,
         requeued,
         device,
       });
     });
+    if (deviceAttached)
+      await this.options.devices
+        ?.attached(actor, deviceAttached, view.leaseId)
+        .catch(() => undefined);
     const replaced = previous as LeaseRow | null;
     if (replaced) {
       this.options.signals?.signal(actor.tenantId, actor.userId, {
