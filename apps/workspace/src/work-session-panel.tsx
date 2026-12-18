@@ -84,6 +84,7 @@ export function WorkSessionPanel({
   // #1340 a lapsed holder with only wrap-ups left can be moved from, after the confirmation
   const blocked = holder ? !canMoveFrom(holder) : false;
   const lapsedWrapups = busy && !blocked;
+  const wrapupCount = holder?.wrapupCount ?? 1;
   const rejection = state.phase === 'standby' ? state.rejection : undefined;
 
   return (
@@ -100,9 +101,7 @@ export function WorkSessionPanel({
         {holder ? <HolderFacts holder={holder} /> : null}
         {busy ? (
           <p className="aw-note" role="status">
-            {lapsedWrapups
-              ? t('lease.lapsedWrapups', { count: holder?.wrapupCount ?? 1 })
-              : t('lease.busy')}
+            {lapsedWrapups ? t('lease.lapsedWrapups', { count: wrapupCount }) : t('lease.busy')}
           </p>
         ) : null}
         {rejection ? (
@@ -154,6 +153,7 @@ export function WorkSessionPanel({
         )}
       >
         <p>{t('lease.confirmBody')}</p>
+        {lapsedWrapups ? <p>{t('lease.confirmLapsedWrapups', { count: wrapupCount })}</p> : null}
         {holder ? <HolderFacts holder={holder} /> : null}
       </Dialog>
     </div>
