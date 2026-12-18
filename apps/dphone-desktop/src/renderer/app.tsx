@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Switch } from '@d-contact/ui-react';
 import type { DeviceSnapshot } from '@d-contact/device-protocol/client';
@@ -14,6 +21,9 @@ import { CallScreen } from './call-screen';
 import { Icon, type IconName } from './icons';
 import { parts, readiness, readinessTone, type Tone } from '@d-contact/dphone-web/readiness';
 import { useDevice, type Device } from './use-device';
+import { useWork } from './use-work';
+import { WorkTab } from './work-tab';
+import { WrapupScreen } from './wrapup-screen';
 import { useFlowData } from './use-flow-data';
 
 const bridge = window.dphone;
@@ -351,28 +361,45 @@ function Settings(props: {
   );
 }
 
-const VIEWS = [
+type View = 'phone' | 'work' | 'recents' | 'settings';
+const VIEWS: readonly (readonly [View, IconName])[] = [
   ['phone', 'phone'],
+  ['work', 'work'],
   ['recents', 'recents'],
   ['settings', 'settings'],
-] as const;
+];
 
 function Phone(props: {
   boot: BootInfo;
   hubUrl: string;
+  apiUrl: string;
   user: SessionUser;
   settings: AppSettings;
 }) {
   const { t } = useTranslation();
   const { boot, user, settings } = props;
+  const closeWork = useRef<() => Promise<void>>(undefined);
   const device = useDevice({
     hubUrl: props.hubUrl,
     deviceLabel: boot.deviceLabel,
     appVersion: boot.appVersion,
     settings,
+    beforeStop: () => closeWork.current?.() ?? Promise.resolve(),
   });
-  const [view, setView] = useState<'phone' | 'recents' | 'settings'>('phone');
   const { snapshot, peer } = device;
+  // #1340: this app takes work itself (lease surface `dphone`); a Phone-line-only user has no customer work
+  const work = useWork({ enabled: user.agent, apiUrl: props.apiUrl, device: snapshot });
+  closeWork.current = work.close;
+  const [view, setView] = useState<View>('phone');
+  const tabs = user.agent && !work.noAgent ? VIEWS : VIEWS.filter(([name]) => name !== 'work');
+  const interaction = work.snapshot?.interaction;
+  const interactionId = interaction?.id;
+  const loadChoices = useCallback(
+    () => (interactionId ? work.dispositionChoices(interactionId) : Promise.resolve(null)),
+    // `dispositionChoices` only reads the API ref
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [interactionId],
+  );
   const call = snapshot?.call ?? 'IDLE';
   const flowData = useFlowData(
     call,
@@ -408,6 +435,21 @@ function Phone(props: {
         />
       </>
     );
+  if (work.wrapupDue && interaction && interaction.state === 'WRAPUP')
+    return (
+      <>
+        {announcement}
+        <WrapupScreen
+          key={interaction.id}
+          caller={interaction.caller}
+          policy={interaction.wrapupPolicy}
+          pending={work.pending}
+          onSave={(outcome, note, timedOut) => work.wrapup(outcome, note, timedOut)}
+          loadChoices={loadChoices}
+          error={work.error}
+        />
+      </>
+    );
   return (
     <>
       {announcement}
@@ -429,6 +471,8 @@ function Phone(props: {
             ) : (
               <Connecting />
             )
+          ) : view === 'work' ? (
+            <WorkTab work={work} />
           ) : view === 'recents' ? (
             <Recents log={device.log} />
           ) : (
@@ -441,7 +485,7 @@ function Phone(props: {
           )}
         </main>
         <nav className="dpd-nav" aria-label={t('nav.label')}>
-          {VIEWS.map(([name, icon]) => (
+          {tabs.map(([name, icon]) => (
             <button
               type="button"
               key={name}
@@ -493,6 +537,7 @@ export function App(props: { boot: BootInfo; onSettings(settings: AppSettings): 
       key={user.username}
       boot={boot}
       hubUrl={boot.config.hubUrl}
+      apiUrl={boot.config.apiUrl}
       user={user}
       settings={settings}
     />

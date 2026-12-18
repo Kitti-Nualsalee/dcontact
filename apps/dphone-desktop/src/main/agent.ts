@@ -1,4 +1,5 @@
 import { incomingCallWork, type CallWork } from '@d-contact/device-protocol/call-work';
+import type { ApiRequest, ApiResponse } from '../shared/bridge';
 
 /**
  * #1112: whether the server has an Agent for the signed-in user. A user with a Phone number and no Agent has a Phone
@@ -57,5 +58,53 @@ export async function readCallWork(
     return response.ok ? incomingCallWork(await response.json()) : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * #1340: what the renderer may ask the API for on the Agent's behalf (the work session lease, the Agent's state,
+ * wrap-up): only these routes, only these methods, and only the headers the Agent API reads. The token is added here
+ * in the main process and never crosses to the page.
+ */
+const API_ROUTES = [
+  /^\/api\/v1\/me\/work-session(\/takeover)?$/,
+  /^\/api\/v1\/workspace\/agent\/(snapshot|not-ready-reasons|availability|voice-devices\/active)$/,
+  /^\/api\/v1\/workspace\/agent\/interactions\/[A-Za-z0-9-]+\/(wrapup|wrapup-v1|dispositions)$/,
+];
+const API_METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE']);
+const API_HEADERS = new Set(['accept', 'content-type', 'x-work-session-lease-id']);
+const API_BODY_MAX = 64 * 1024;
+
+export function apiRequestAllowed(request: ApiRequest): boolean {
+  if (typeof request.method !== 'string' || !API_METHODS.has(request.method)) return false;
+  if (typeof request.path !== 'string' || request.path.length > 512) return false;
+  const pathname = request.path.split('?')[0] ?? '';
+  if (!API_ROUTES.some((route) => route.test(pathname))) return false;
+  if (
+    request.body !== undefined &&
+    (typeof request.body !== 'string' || request.body.length > API_BODY_MAX)
+  )
+    return false;
+  return Object.keys(request.headers ?? {}).every((name) => API_HEADERS.has(name.toLowerCase()));
+}
+
+export async function forwardApi(
+  apiUrl: string,
+  accessToken: string,
+  request: ApiRequest,
+  fetchFn: typeof fetch = fetch,
+): Promise<ApiResponse> {
+  if (!apiRequestAllowed(request)) return { status: 400, body: '' };
+  try {
+    const response = await fetchFn(new URL(request.path, apiUrl), {
+      method: request.method,
+      headers: { ...request.headers, authorization: `Bearer ${accessToken}` },
+      ...(request.body === undefined ? {} : { body: request.body }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return { status: response.status, body: response.status === 204 ? '' : await response.text() };
+  } catch {
+    // the renderer sees an unreachable server as a failed fetch, like any browser would
+    return { status: 0, body: '' };
   }
 }

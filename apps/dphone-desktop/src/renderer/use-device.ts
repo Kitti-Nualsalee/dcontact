@@ -29,9 +29,13 @@ export function useDevice(options: {
   deviceLabel: string;
   appVersion: string;
   settings: AppSettings;
+  /** #1340: runs before the device stops on quit or sign-out (gives the work session lease back when idle) */
+  beforeStop?: () => Promise<void>;
 }) {
   const { hubUrl, deviceLabel, appVersion } = options;
   const { audioInput: input, audioOutput: output } = options.settings;
+  const beforeStop = useRef(options.beforeStop);
+  beforeStop.current = options.beforeStop;
   const audio = useRef({ input, output });
   const parts = useRef<Parts | undefined>(undefined);
   const [snapshot, setSnapshot] = useState<DeviceSnapshot>();
@@ -156,9 +160,10 @@ export function useDevice(options: {
     () =>
       // the main process is quitting: release SIP and close the Hub socket before the window goes
       bridge.onShutdown(() => {
-        void (parts.current?.client.stop() ?? Promise.resolve()).finally(() =>
-          bridge.shutdownDone(),
-        );
+        void (beforeStop.current?.() ?? Promise.resolve())
+          .catch(() => undefined)
+          .then(() => parts.current?.client.stop())
+          .finally(() => bridge.shutdownDone());
       }),
     [],
   );
@@ -194,6 +199,7 @@ export function useDevice(options: {
   };
 
   const signOut = async () => {
+    await beforeStop.current?.().catch(() => undefined);
     await parts.current?.client.stop();
     bridge.reportState({
       signedIn: false,
