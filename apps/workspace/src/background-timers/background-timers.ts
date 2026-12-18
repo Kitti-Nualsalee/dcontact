@@ -1,7 +1,9 @@
 /**
- * The phone tab is nearly always in the background, and after five minutes there Chrome runs its timers once a minute.
- * The Hub drops a device that is silent for 45 seconds and SIP registers again every 48, so the phone would come and
- * go. Chrome does not slow the timers of a worker down: the long timers of this page run on one.
+ * After five minutes in the background Chrome runs the timers of a page once a minute, and a page behind another
+ * window counts as background. That breaks what must keep time while nobody looks:
+ * - the D-Phone extension tab: the Hub drops a device that is silent for 45 seconds and SIP registers again every 48
+ * - the Workspace work session (#1333): a heartbeat every 20 seconds for a lease of 60
+ * Chrome does not slow the timers of a worker down, so long timers run on one.
  */
 import type { TimerRequest } from './timer-worker.js';
 
@@ -27,11 +29,23 @@ const LONG_MS = 1_000;
 
 /** Without a worker the page keeps its own timers: slow in the background, but running */
 export function installBackgroundTimers(createPort: () => Port, page: Timers = globalThis): void {
+  const timers = createBackgroundTimers(createPort, page);
+  if (timers) Object.assign(page, timers);
+}
+
+/**
+ * The same timers without touching the page's own: for code that takes its timers as an argument.
+ * `undefined` when no worker starts.
+ */
+export function createBackgroundTimers(
+  createPort: () => Port,
+  page: Timers = globalThis,
+): Timers | undefined {
   let port: Port;
   try {
     port = createPort();
   } catch {
-    return;
+    return undefined;
   }
   const { setTimeout, clearTimeout, setInterval, clearInterval } = page;
   const waiting = new Map<number, Waiting>();
@@ -75,10 +89,10 @@ export function installBackgroundTimers(createPort: () => Port, page: Timers = g
     if (working) port.postMessage({ id: id as number });
     else native.call(page, timer.native as never);
   };
-  Object.assign(page, {
+  return {
     setTimeout: start(setTimeout, false),
     setInterval: start(setInterval, true),
     clearTimeout: stop(clearTimeout),
     clearInterval: stop(clearInterval),
-  });
+  } as Timers;
 }

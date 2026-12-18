@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { installBackgroundTimers } from './background-timers.js';
+import { createBackgroundTimers, installBackgroundTimers } from './background-timers.js';
 import type { TimerRequest } from './timer-worker.js';
 
 function page() {
@@ -68,4 +68,36 @@ test('a worker that breaks or cannot start leaves the timers of the page running
     throw new Error('no worker');
   }, untouched);
   assert.equal(untouched.setTimeout, before);
+});
+
+test('#1333 timers made for one client leave the timers of the page alone', () => {
+  const native: string[] = [];
+  const page = {
+    setTimeout: () => native.push('setTimeout'),
+    setInterval: () => native.push('setInterval'),
+    clearTimeout: () => void native.push('clearTimeout'),
+    clearInterval: () => void native.push('clearInterval'),
+  } as unknown as typeof globalThis;
+  const before = { ...page };
+  const sent: TimerRequest[] = [];
+  const port = {
+    postMessage: (request: TimerRequest) => void sent.push(request),
+    onmessage: null as ((event: MessageEvent<number>) => void) | null,
+    onerror: null as ((event: ErrorEvent) => unknown) | null,
+  };
+  const timers = createBackgroundTimers(() => port, page)!;
+  const ran: string[] = [];
+  const beat = timers.setInterval(() => ran.push('beat'), 20_000);
+  port.onmessage?.({ data: beat } as unknown as MessageEvent<number>);
+  assert.deepEqual(ran, ['beat']);
+  assert.deepEqual(sent, [{ id: beat, delay: 20_000, repeat: true }]);
+  assert.deepEqual(native, []);
+  assert.equal(page.setInterval, before.setInterval);
+  assert.equal(page.setTimeout, before.setTimeout);
+  assert.equal(
+    createBackgroundTimers(() => {
+      throw new Error('no worker');
+    }, page),
+    undefined,
+  );
 });

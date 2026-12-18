@@ -4,7 +4,7 @@ import { Button } from '@d-contact/ui-react';
 import '@d-contact/ui/tokens.css';
 import { catalog, readLanguage, type Language } from './catalog.js';
 import { browser } from './chrome.js';
-import { installBackgroundTimers } from './background-timers.js';
+import { installBackgroundTimers } from '../background-timers/background-timers.js';
 import type { HubConfig } from './hub-config.js';
 import { HubPhone } from './hub-phone.js';
 import { PhoneFrame, PhoneIcon } from './phone-frame.js';
@@ -141,7 +141,10 @@ function PhoneApp() {
 }
 
 installBackgroundTimers(
-  () => new Worker(new URL('./timer-worker.ts', import.meta.url), { type: 'module' }),
+  () =>
+    new Worker(new URL('../background-timers/timer-worker.ts', import.meta.url), {
+      type: 'module',
+    }),
 );
 // Chrome drops tabs it thinks nobody needs to save memory; this one waits for calls
 void browser.tabs
