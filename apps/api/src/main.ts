@@ -166,7 +166,7 @@ import { createChatFlowHost } from './flow-chat-wiring.js';
 import { FlowAutomation } from './flow-automation.js';
 import { FLOW_AUTOMATION, FlowAutomationController } from './flow-automation-api.js';
 import { FlowOutboundWorker } from './flow-outbound-worker.js';
-import { FlowCallbacks } from './flow-callbacks.js';
+import { FlowCallbacks, parseCallbackBaseUrl } from './flow-callbacks.js';
 import { FLOW_CALLBACKS, FlowCallbacksController } from './flow-callbacks-api.js';
 import { BusinessHoursSettings } from './business-hours-settings.js';
 import { configuredPromptStorage } from './prompt-storage.js';
@@ -717,6 +717,8 @@ const chatChannels = [
 // FLOW_CONNECTIONS_ALLOW_PRIVATE=on lets them be plain http or internal (dev and Solo only).
 const flowAutomationBox = accountSecretKey ? new AccountSecretBox(accountSecretKey) : null;
 const flowConnectionsAllowPrivate = process.env.FLOW_CONNECTIONS_ALLOW_PRIVATE === 'on';
+// #1331 4c: where outside bots send late replies; without it they must answer each request at once
+const flowCallbackBaseUrl = parseCallbackBaseUrl(process.env.FLOW_CALLBACK_BASE_URL);
 let flowOutbound: FlowOutboundWorker | null = null;
 const webchat = new WebchatService(prisma, webchatHub, {
   channels: chatChannels,
@@ -726,7 +728,7 @@ const webchat = new WebchatService(prisma, webchatHub, {
           undefined,
           (tenantId) => flowOutbound?.kick(tenantId),
           // #1331 4c: without a public base, outside bots must answer each request at once
-          process.env.FLOW_CALLBACK_BASE_URL,
+          flowCallbackBaseUrl,
         ),
       }
     : {}),
@@ -1158,7 +1160,7 @@ class WorkspaceSessionController {
               flowAutomationBox,
               (tenantId, id, answer, claim) =>
                 webchat.deliverFlowAnswer(tenantId, id, answer, claim),
-              { callbackBaseUrl: process.env.FLOW_CALLBACK_BASE_URL },
+              { callbackBaseUrl: flowCallbackBaseUrl },
             ),
           },
         ]
