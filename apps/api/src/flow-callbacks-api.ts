@@ -4,7 +4,7 @@
  */
 import { Controller, Inject, Param, Post, Req, Res } from '@nestjs/common';
 import { GatewayPublic, type AuthenticatedGatewayRequest } from './gateway-auth.js';
-import type { FlowCallbacks } from './flow-callbacks.js';
+import { UUID, type FlowCallbacks } from './flow-callbacks.js';
 import { WebchatRateLimiter } from './webchat-rate-limit.js';
 import { clientAddress } from './webchat-public-api.js';
 
@@ -34,6 +34,11 @@ export class FlowCallbacksController {
     @Param('tenantId') tenantId: string,
     @Param('connectionId') connectionId: string,
   ): Promise<void> {
+    // a made-up id is refused before it becomes a key of the limiter, so it cannot fill its memory
+    if (!UUID.test(tenantId) || !UUID.test(connectionId)) {
+      response.status(401).json({ code: 'UNAUTHORIZED' });
+      return;
+    }
     const limited =
       this.limiter.consume(`ip:${clientAddress(request)}`, 600, 60_000) ??
       this.limiter.consume(`endpoint:${tenantId}:${connectionId}`, 1200, 60_000);

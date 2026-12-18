@@ -55,6 +55,10 @@ test('internal addresses are recognised, mapped IPv4 included', () => {
     'fe80::1',
     '::ffff:10.0.0.1',
     '0.0.0.0',
+    '::7f00:1',
+    '2002:7f00:1::1',
+    '2001:0:4136:e378::1',
+    'fec0::1',
   ])
     assert.equal(isInternalAddress(address), true, address);
   for (const address of ['8.8.8.8', '1.1.1.1', '2606:4700:4700::1111'])

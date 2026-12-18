@@ -55,13 +55,16 @@ for (const [network, prefix] of [
 ] as const)
   blocked.addSubnet(network, prefix, 'ipv4');
 for (const [network, prefix] of [
-  ['::', 128],
-  ['::1', 128],
+  // unspecified, loopback and IPv4-compatible addresses
+  ['::', 96],
   ['64:ff9b::', 96],
   ['100::', 64],
+  ['2001::', 32], // Teredo
   ['2001:db8::', 32],
+  ['2002::', 16], // 6to4
   ['fc00::', 7],
   ['fe80::', 10],
+  ['fec0::', 10], // site-local
   ['ff00::', 8],
 ] as const)
   blocked.addSubnet(network, prefix, 'ipv6');

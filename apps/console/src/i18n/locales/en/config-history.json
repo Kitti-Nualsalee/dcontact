@@ -105,7 +105,8 @@
     "entryUnbound": "Entry point disconnected",
     "profileUpdateFailed": "Name change failed",
     "disableFailed": "Turning off failed",
-    "enableFailed": "Turning on failed"
+    "enableFailed": "Turning on failed",
+    "secretRotated": "Secret replaced"
   },
   "objects": {
     "queue": "Queue",
@@ -130,7 +131,9 @@
     "menuPins": "Default menu for everyone",
     "qmForm": "Quality form",
     "wfmSchedule": "Shift schedule",
-    "inboundBlock": "Blocked caller rule"
+    "inboundBlock": "Blocked caller rule",
+    "automationEndpoint": "Bot and API endpoint",
+    "automationBot": "Bot"
   },
   "fields": {
     "other": "Other settings changed",
@@ -214,7 +217,14 @@
     "effect": "Action",
     "reason": "Reason",
     "expiresAt": "Ends",
-    "notReadyReasonRequired": "Agents must choose a Not Ready reason"
+    "notReadyReasonRequired": "Agents must choose a Not Ready reason",
+    "baseUrl": "Address",
+    "timeoutMs": "Answer time (milliseconds)",
+    "secretHint": "Secret",
+    "connectionId": "Endpoint",
+    "script": "Practice script",
+    "redact": "Data masked before sending",
+    "monthlySessionLimit": "Conversations per month"
   },
   "moreFailed": "Older changes could not be loaded. Press again to retry.",
   "shownLatest_one": "Showing the latest change",
