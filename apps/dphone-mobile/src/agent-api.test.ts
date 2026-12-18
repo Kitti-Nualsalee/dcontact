@@ -299,3 +299,27 @@ test('AM2.2: when the time is up a wrap-up without a note is sent, marked as suc
     timedOut: true,
   });
 });
+
+test('#1340: the policy says whether a Not Ready reason is required, and Not Ready may go without one', async () => {
+  const { api, calls } = fakeApi((url) =>
+    url.endsWith('/not-ready-reasons')
+      ? {
+          status: 200,
+          body: {
+            reasons: [{ code: 'LUNCH', labelTh: 'Lunch TH', labelEn: 'Lunch' }],
+            reasonRequired: false,
+          },
+        }
+      : { status: 200, body: {} },
+  );
+  const policy = await api.notReadyPolicy();
+  assert.equal(policy.reasonRequired, false);
+  assert.equal(policy.reasons.length, 1);
+  await api.setState(LEASE, { state: 'BREAK' });
+  assert.deepEqual(JSON.parse(String(calls.at(-1)?.init.body)), { state: 'BREAK' });
+});
+
+test('#1340: an older server without `reasonRequired` still requires a reason', async () => {
+  const { api } = fakeApi(() => ({ status: 200, body: { reasons: [] } }));
+  assert.equal((await api.notReadyPolicy()).reasonRequired, true);
+});

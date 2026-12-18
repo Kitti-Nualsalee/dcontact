@@ -97,3 +97,19 @@ test('theme and audio devices are kept; values that are not valid are ignored', 
     },
   );
 });
+
+test('#1340: the work session lease this app held is kept per user and forgotten on request', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'dphone-storage-'));
+  const lease = '5f0f3a1e-2b55-4c1e-9d2a-0b1c2d3e4f50';
+  const first = new LocalStorage(folder, fakeEncryption(), defaults);
+  first.setOwnLease('https://api.example|ann', lease);
+  first.setOwnLease('https://api.example|bob', 'not-a-uuid');
+  const second = new LocalStorage(folder, fakeEncryption(), defaults);
+  assert.equal(second.ownLease('https://api.example|ann'), lease);
+  assert.equal(second.ownLease('https://api.example|bob'), undefined);
+  second.setOwnLease('https://api.example|ann', null);
+  assert.equal(
+    new LocalStorage(folder, fakeEncryption(), defaults).ownLease('https://api.example|ann'),
+    undefined,
+  );
+});

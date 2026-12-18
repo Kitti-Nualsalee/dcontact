@@ -145,10 +145,10 @@
   },
   "hint": {
     "CONNECTING": "D‑Phone connects by itself",
-    "NOT_ATTACHED": "Select \"{{label}}\" under My D‑Phone in Workspace",
+    "NOT_ATTACHED": "Start work on the Work tab, or select \"{{label}}\" under My D‑Phone in Workspace",
     "SIP_FAILED": "D‑Phone will retry",
     "READY": "Calls ring on this computer",
-    "PHONE_LINE": "Calls to your Phone number ring here. For customer work, select \"{{label}}\" under My D‑Phone in Workspace",
+    "PHONE_LINE": "Calls to your Phone number ring here. For customer work, start work on the Work tab, or select \"{{label}}\" under My D‑Phone in Workspace",
     "PHONE_LINE_ONLY": "Calls to your Phone number ring on this computer",
     "NO_PHONE_LINE": "Your organization has not turned on a Phone number for this account. Contact your administrator."
   },
@@ -156,7 +156,8 @@
     "label": "Main menu",
     "phone": "Phone",
     "recents": "Recent",
-    "settings": "Settings"
+    "settings": "Settings",
+    "work": "Work"
   },
   "parts": {
     "hub": "D-Contact",
@@ -175,5 +176,106 @@
     "answered": "Talked {{duration}}",
     "missed": "Missed",
     "declined": "Declined"
+  },
+  "work": {
+    "notStarted": "Not taking work in D-Phone",
+    "notStartedBody": "Start to take calls with D-Phone alone, without opening Workspace",
+    "start": "Start work in D-Phone",
+    "starting": "Starting work",
+    "heldElsewhere": "Working on {{place}}",
+    "places": {
+      "workspace": "Workspace in a browser",
+      "dphone": "another D-Phone",
+      "embedded": "a system that embeds Workspace"
+    },
+    "moveHere": "Move work here",
+    "moveBody": "You can take calls in this D-Phone instead. Calls stop going to {{place}}.",
+    "moveConfirm": "Work moves from {{place}} to this D-Phone, and {{place}} stops taking new calls at once.",
+    "moveBusy": "You can move work when the call or wrap-up there ends",
+    "cancel": "Cancel",
+    "checking": "Checking",
+    "error": "Cannot reach the server. Trying again by itself.",
+    "loss": {
+      "takeover": "Work moved to another place",
+      "expired": "Work stopped because the connection dropped. You can start again.",
+      "auth_revoked": "Your sign-in expired",
+      "released": "Stopped work in D-Phone"
+    },
+    "rejection": {
+      "busy": "Cannot move: a call or wrap-up is still open there",
+      "changed": "Work moved meanwhile. Check again before moving.",
+      "failed": "Could not move work. Try again."
+    },
+    "working": "Working in D-Phone",
+    "states": {
+      "AVAILABLE": "Ready for calls",
+      "BREAK": "Not ready",
+      "OFFLINE": "Offline",
+      "RESERVED": "Call coming in",
+      "BUSY": "On a call",
+      "ACW": "After call"
+    },
+    "stateWithReason": "Not ready · {{reason}}",
+    "system": {
+      "MISSED_OFFERS": {
+        "state": "Not ready · missed work",
+        "notice": "The system stopped sending you work because you missed as many offers in a row as your organization allows. Change to ready when you are back."
+      },
+      "WORK_CLOSED": {
+        "state": "Not ready · wrap-up over",
+        "notice": "The system closed your after-call work because the time set for the queue was over. Change to ready when you are back."
+      }
+    },
+    "changeState": "Change status",
+    "stateList": "My status",
+    "done": "Close",
+    "stop": "Stop work in D-Phone",
+    "stopConfirm": "D-Phone stops taking new calls. You can start again later.",
+    "errors": {
+      "VOICE_DEVICE_NOT_READY": "This computer is not ready yet. Wait until the phone line is registered and the microphone is ready.",
+      "AGENT_SIP_NOT_READY": "The phone line of this computer is not registered yet. Wait a moment and try again.",
+      "WORK_SESSION_BUSY": "You can change your status or stop after the call and wrap-up",
+      "WORK_SESSION_CHANGED": "Work moved to another place",
+      "NOT_READY_REASON_INACTIVE": "This reason was turned off. Choose another one.",
+      "NOT_READY_REASON_REQUIRED": "Choose a reason for not being ready",
+      "PHONE_CALL_ACTIVE": "Finish your Phone call first",
+      "VOICE_DEVICE_BUSY": "This computer cannot be changed during a call",
+      "DEVICE_OFFLINE": "This computer is not connected to D-Contact yet",
+      "VOICE_DEVICE_CHANGED": "The voice device changed meanwhile. Try again.",
+      "STOP_FAILED": "Could not stop work. Try again.",
+      "default": "That did not work. Try again."
+    },
+    "leftHere": "Work from D-Phone is still open",
+    "leftHereBody": "D-Phone closed while working. Carry on here.",
+    "resume": "Resume work",
+    "reasonsLoading": "Loading the reasons for not being ready",
+    "reasonsFailed": "Could not load the reasons for not being ready",
+    "noReasons": "Your organization has not set any reasons for not being ready. Ask your administrator.",
+    "retry": "Try again"
+  },
+  "wrapup": {
+    "title": "Wrap-up",
+    "ended": "Call ended",
+    "outcome": "Outcome",
+    "CUSTOMER_ASSISTED": "Customer helped",
+    "FOLLOW_UP_REQUIRED": "Follow-up needed",
+    "note": "Summary note",
+    "notePlaceholder": "A short summary of the call",
+    "noteCount": "{{count}} / 2,000 characters",
+    "noteRule": "Required, 1–2,000 characters",
+    "save": "Save",
+    "saving": "Saving",
+    "failed": "Could not save. Try again.",
+    "notice": "No new call comes until you save",
+    "pickOutcome": "Choose an outcome before saving",
+    "loadingChoices": "Loading outcomes",
+    "defaultApplies": "If you do not choose, \"{{name}}\" is saved",
+    "notOffered": "That outcome is no longer offered. The list was refreshed; choose again.",
+    "loadChoicesFailed": "Could not load the outcomes. Your note is kept.",
+    "retry": "Retry",
+    "timeLeft": "{{time}} left. When the time is up, what you entered is saved and this work is closed",
+    "timeUp": "Time is up. Saving what you entered",
+    "timeUpFailed": "Time is up. Not saved yet, trying again",
+    "templateUnfilled": "Complete the note from the template before saving"
   }
 }

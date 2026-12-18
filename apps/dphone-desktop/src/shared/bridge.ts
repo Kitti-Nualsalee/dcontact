@@ -31,7 +31,8 @@ export interface AppSettings {
 }
 
 export type BootConfig =
-  { ok: true; hubUrl: string; apiHost: string } | { ok: false; reason: 'MISSING' | 'INVALID' };
+  | { ok: true; hubUrl: string; apiUrl: string; apiHost: string }
+  | { ok: false; reason: 'MISSING' | 'INVALID' };
 
 export interface BootInfo {
   config: BootConfig;
@@ -55,6 +56,20 @@ export interface TrayState {
   call: DeviceCallState;
 }
 
+/** a request to the D-Contact API that the main process sends with the Agent's token (#1340) */
+export interface ApiRequest {
+  method: string;
+  path: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+/** status 0 = the server could not be reached */
+export interface ApiResponse {
+  status: number;
+  body: string;
+}
+
 export type CallAction = 'accept' | 'decline' | 'hangup';
 
 export interface DphoneBridge {
@@ -68,6 +83,11 @@ export interface DphoneBridge {
   setDeviceId(deviceId: string | null): Promise<void>;
   /** the customer work of the incoming call; null when the server has none (yet) */
   callWork(): Promise<CallWork | null>;
+  /** the work session lease and Agent calls (#1340); null when signed out */
+  api(request: ApiRequest): Promise<ApiResponse | null>;
+  /** the work session lease this app held, so a restart does not call it "another D-Phone" */
+  ownLease(): Promise<string | null>;
+  setOwnLease(leaseId: string | null): Promise<void>;
   reportState(state: TrayState): void;
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
   openMicrophoneSettings(): Promise<void>;
@@ -88,6 +108,9 @@ export const IPC = {
   deviceId: 'dphone:device-id',
   setDeviceId: 'dphone:set-device-id',
   callWork: 'dphone:call-work',
+  api: 'dphone:api',
+  ownLease: 'dphone:own-lease',
+  setOwnLease: 'dphone:set-own-lease',
   reportState: 'dphone:report-state',
   updateSettings: 'dphone:update-settings',
   openMicrophoneSettings: 'dphone:open-microphone-settings',

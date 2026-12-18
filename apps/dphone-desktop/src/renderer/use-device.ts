@@ -24,14 +24,29 @@ interface Parts {
   element: HTMLAudioElement;
 }
 
+/** the main process quits two seconds after asking: giving the lease back may not use more than this */
+const RELEASE_BUDGET_MS = 1_500;
+
+function releaseWork(release: (() => Promise<void>) | undefined): Promise<void> {
+  if (!release) return Promise.resolve();
+  return Promise.race([
+    release().catch(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, RELEASE_BUDGET_MS)),
+  ]);
+}
+
 export function useDevice(options: {
   hubUrl: string;
   deviceLabel: string;
   appVersion: string;
   settings: AppSettings;
+  /** #1340: runs before the device stops on quit or sign-out (gives the work session lease back when idle) */
+  beforeStop?: () => Promise<void>;
 }) {
   const { hubUrl, deviceLabel, appVersion } = options;
   const { audioInput: input, audioOutput: output } = options.settings;
+  const beforeStop = useRef(options.beforeStop);
+  beforeStop.current = options.beforeStop;
   const audio = useRef({ input, output });
   const parts = useRef<Parts | undefined>(undefined);
   const [snapshot, setSnapshot] = useState<DeviceSnapshot>();
@@ -156,9 +171,11 @@ export function useDevice(options: {
     () =>
       // the main process is quitting: release SIP and close the Hub socket before the window goes
       bridge.onShutdown(() => {
-        void (parts.current?.client.stop() ?? Promise.resolve()).finally(() =>
-          bridge.shutdownDone(),
-        );
+        // the line is released first and at once; giving the work lease back runs beside it within the quit budget
+        void Promise.all([
+          parts.current?.client.stop() ?? Promise.resolve(),
+          releaseWork(beforeStop.current),
+        ]).finally(() => bridge.shutdownDone());
       }),
     [],
   );
@@ -194,7 +211,7 @@ export function useDevice(options: {
   };
 
   const signOut = async () => {
-    await parts.current?.client.stop();
+    await Promise.all([parts.current?.client.stop(), releaseWork(beforeStop.current)]);
     bridge.reportState({
       signedIn: false,
       online: false,
