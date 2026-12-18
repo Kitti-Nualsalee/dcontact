@@ -479,3 +479,118 @@ test('a missing or mistyped result becomes null', () => {
   assert.equal(done.run.vars.orderStatus, null);
   assert.equal(done.run.vars.score, null);
 });
+
+test('API refuses encoded dots or slashes and the customer name in the path', () => {
+  for (const path of ['/a/%2e%2e/admin', '/a/%2F/b', '/x/{{system.customerName}}']) {
+    const doc = mutable(apiFlow());
+    Object.assign(doc.nodes[0]!.config, { path });
+    assert.equal(compileFlow(doc).ok, false, path);
+  }
+});
+
+test('a path value that would leave the endpoint path is not sent', () => {
+  const cases: [string, FlowDocumentV1['variables'][number]['defaultValue']][] = [
+    ['..', '..'],
+    ['.', '.'],
+    ['empty', null],
+  ];
+  for (const [label, value] of cases) {
+    const doc = mutable(apiFlow());
+    doc.variables[0] = { key: 'intent', type: 'string', defaultValue: value };
+    const compiled = compile(doc);
+    const first = begin(compiled);
+    assert.equal(
+      first.effects.some((e) => e.type === 'http.call'),
+      false,
+      label,
+    );
+    assert.ok(
+      first.run.trace.some((entry) => entry.note === 'path-invalid'),
+      label,
+    );
+  }
+  const twoValues = mutable(apiFlow());
+  Object.assign(twoValues.nodes[0]!.config, { path: '/{{vars.score}}/{{vars.intent}}' });
+  twoValues.variables[0] = { key: 'intent', type: 'string', defaultValue: 'evil.example' };
+  const first = begin(compile(twoValues));
+  assert.equal(
+    first.effects.some((e) => e.type === 'http.call'),
+    false,
+  );
+});
+
+test('a result string with a control character is not taken', () => {
+  const compiled = compile(apiFlow());
+  const first = begin(compiled);
+  const done = step(
+    compiled,
+    first.run,
+    {
+      type: 'http.result',
+      token: token(first.run),
+      ok: true,
+      status: 200,
+      body: { data: { status: 'a\u0000b' } },
+    },
+    env(1),
+  );
+  assert.equal(done.run.vars.orderStatus, null);
+});
+
+test('only a handoff keeps a summary, and a new session clears the last one', () => {
+  const doc = mutable(botFlow());
+  doc.edges = doc.edges.map((edge) =>
+    edge.edgeId === 'e3' ? { ...edge, target: { nodeId: 'bot' } } : edge,
+  );
+  const compiled = compile(doc);
+  const first = begin(compiled);
+  const handed = step(
+    compiled,
+    first.run,
+    {
+      type: 'participant.reply',
+      token: token(first.run),
+      reply: reply(first.run, { status: 'handoff', handoff: { summary: 'first bot' } }),
+    },
+    env(1),
+  );
+  assert.equal(handed.run.wait?.kind, 'PARTICIPANT', 'the handoff port loops to the bot again');
+  assert.equal(handed.run.handoff, null);
+  const failed = step(
+    compiled,
+    handed.run,
+    {
+      type: 'participant.reply',
+      token: token(handed.run),
+      reply: reply(handed.run, { status: 'failed', handoff: { summary: 'not a handoff' } }),
+    },
+    env(2),
+  );
+  assert.equal(failed.run.handoff, null);
+});
+
+test('messages beyond the pending limit are dropped and noted', () => {
+  const compiled = compile(botFlow());
+  let run = begin(compiled).run;
+  for (let i = 0; i < 7; i += 1)
+    run = step(compiled, run, { type: 'input', inputId: `m${i}`, text: `t${i}` }, env(1)).run;
+  assert.equal((run.wait as { pending?: readonly string[] }).pending?.length, 5);
+  assert.equal(run.trace.filter((entry) => entry.note === 'input-dropped').length, 2);
+});
+
+test('a customer message while an API call is in flight is ignored', () => {
+  const compiled = compile(apiFlow());
+  const first = begin(compiled);
+  const said = step(compiled, first.run, { type: 'input', inputId: 'm1', text: 'hi' }, env(1));
+  assert.equal(said.ignored, true);
+});
+
+test('copying a sensitive variable into a plain one is warned about', () => {
+  const doc = mutable(botFlow());
+  doc.nodes.push({
+    nodeId: 'copy',
+    type: 'SETVAR',
+    config: { assignments: [{ var: 'intent', value: { var: 'idCard' } }] },
+  } as never);
+  assert.ok(compileFlow(doc).diagnostics.some((d) => d.code === 'SENSITIVE_COPIED'));
+});

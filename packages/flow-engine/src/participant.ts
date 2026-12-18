@@ -42,7 +42,7 @@ export type ParticipantEndReason = 'TIMEOUT' | 'MAX_TURNS' | 'CUSTOMER_LEFT' | '
 
 export type ParticipantMessage =
   | { readonly type: 'text'; readonly text: string }
-  | { readonly type: 'quickReplies'; readonly text?: string; readonly options: readonly string[] };
+  | { readonly type: 'quickReplies'; readonly text: string; readonly options: readonly string[] };
 
 export interface ParticipantReplyV1 {
   readonly sessionId: string;
@@ -97,8 +97,17 @@ function fail(error: ParticipantReplyError, detail: string): ParseReplyResult {
   return { ok: false, error, detail };
 }
 
+/** control characters other than tab and line breaks; Postgres refuses U+0000 in text and jsonb */
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+
+/** Whether a string from outside may be stored as it is. */
+export function isStorableText(value: string): boolean {
+  return !CONTROL.test(value);
+}
+
 function cleanText(value: unknown, max: number): string | undefined {
-  if (typeof value !== 'string') return undefined;
+  if (typeof value !== 'string' || !isStorableText(value)) return undefined;
   const text = value.normalize('NFC').trim();
   return text && [...text].length <= max ? text : undefined;
 }
@@ -121,10 +130,9 @@ function parseMessage(raw: unknown): ParticipantMessage | undefined {
       cleanText(option, PARTICIPANT_LIMITS.quickReplyLabelLength),
     );
     if (labels.some((label) => label === undefined)) return undefined;
-    if (raw.text !== undefined && cleanText(raw.text, PARTICIPANT_LIMITS.textLength) === undefined)
-      return undefined;
+    // the choices go with a question: LINE and the widget do not send buttons without text
     const text = cleanText(raw.text, PARTICIPANT_LIMITS.textLength);
-    return { type: 'quickReplies', ...(text ? { text } : {}), options: labels as string[] };
+    return text ? { type: 'quickReplies', text, options: labels as string[] } : undefined;
   }
   return undefined;
 }
@@ -174,7 +182,9 @@ export function parseParticipantReply(
         value === null ||
         typeof value === 'boolean' ||
         (typeof value === 'number' && Number.isFinite(value)) ||
-        (typeof value === 'string' && value.length <= PARTICIPANT_LIMITS.outputStringLength);
+        (typeof value === 'string' &&
+          value.length <= PARTICIPANT_LIMITS.outputStringLength &&
+          isStorableText(value));
       if (!valid) return fail('OUTPUTS_INVALID', `output ${name} must be a short scalar`);
       outputs[name] = value as FlowScalar;
     }
@@ -205,10 +215,13 @@ export function parseParticipantReply(
         .slice(0, PARTICIPANT_LIMITS.sources)
         .filter(isRecord)
         .map((source) => ({
-          ...(typeof source.articleId === 'string'
+          // reports only: unusable text is dropped, not refused
+          ...(typeof source.articleId === 'string' && isStorableText(source.articleId)
             ? { articleId: source.articleId.slice(0, 100) }
             : {}),
-          ...(typeof source.title === 'string' ? { title: source.title.slice(0, 200) } : {}),
+          ...(typeof source.title === 'string' && isStorableText(source.title)
+            ? { title: source.title.slice(0, 200) }
+            : {}),
         }))
     : undefined;
   const confidence =
