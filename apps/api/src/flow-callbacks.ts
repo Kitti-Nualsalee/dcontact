@@ -31,6 +31,11 @@ export interface FlowCallbackResult {
   code: FlowCallbackCode;
 }
 
+/** The URL a participant behind an endpoint sends late replies to; the same string is signed. */
+export function flowReplyUrl(baseUrl: string, tenantId: string, connectionId: string): string {
+  return `${baseUrl.replace(/\/+$/, '')}/api/v1/flow-callbacks/${tenantId}/${connectionId}`;
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 interface WaitingRow {
@@ -47,7 +52,11 @@ export class FlowCallbacks {
     private readonly database: PrismaClient,
     private readonly box: AccountSecretBox | null,
     private readonly deliver: DeliverFlowAnswer,
-    options: { now?: () => Date } = {},
+    private readonly options: {
+      /** FLOW_CALLBACK_BASE_URL; without it no late reply is taken */
+      callbackBaseUrl?: string;
+      now?: () => Date;
+    } = {},
   ) {
     this.now = options.now ?? (() => new Date());
   }
@@ -65,7 +74,8 @@ export class FlowCallbacks {
     const unauthorized: FlowCallbackResult = { status: 401, code: 'UNAUTHORIZED' };
     const tenantId = input.tenantId.toLowerCase();
     const connectionId = input.connectionId.toLowerCase();
-    if (!UUID.test(tenantId) || !UUID.test(connectionId) || !this.box) return unauthorized;
+    const base = this.options.callbackBaseUrl;
+    if (!UUID.test(tenantId) || !UUID.test(connectionId) || !this.box || !base) return unauthorized;
     if (input.rawBody.length > PARTICIPANT_LIMITS.replyBytes)
       return { status: 413, code: 'TOO_LARGE' };
     const body = input.rawBody.toString('utf8');
@@ -84,7 +94,8 @@ export class FlowCallbacks {
       }
     });
     const nowSec = Math.floor(this.now().getTime() / 1000);
-    if (!secret || !verifySignature(secret, input.signature, body, nowSec)) return unauthorized;
+    const signed = { method: 'POST', url: flowReplyUrl(base, tenantId, connectionId), body };
+    if (!secret || !verifySignature(secret, input.signature, signed, nowSec)) return unauthorized;
 
     let parsedBody: unknown;
     try {

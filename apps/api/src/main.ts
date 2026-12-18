@@ -1153,8 +1153,12 @@ class WorkspaceSessionController {
           },
           {
             provide: FLOW_CALLBACKS,
-            useValue: new FlowCallbacks(prisma, flowAutomationBox, (tenantId, id, answer, claim) =>
-              webchat.deliverFlowAnswer(tenantId, id, answer, claim),
+            useValue: new FlowCallbacks(
+              prisma,
+              flowAutomationBox,
+              (tenantId, id, answer, claim) =>
+                webchat.deliverFlowAnswer(tenantId, id, answer, claim),
+              { callbackBaseUrl: process.env.FLOW_CALLBACK_BASE_URL },
             ),
           },
         ]

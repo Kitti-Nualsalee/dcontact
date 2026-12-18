@@ -97,14 +97,14 @@ export const SIGNATURE_TOLERANCE_SEC = 300;
 export function verifySignature(
   secret: string,
   header: string | undefined,
-  body: string,
+  request: { method: string; url: string; body: string },
   nowSec: number,
 ): boolean {
   const match = /^t=(\d{1,12}),v1=([0-9a-f]{64})$/.exec(header ?? '');
   if (!match) return false;
   const timestamp = Number(match[1]);
   if (Math.abs(nowSec - timestamp) > SIGNATURE_TOLERANCE_SEC) return false;
-  const expected = Buffer.from(signature(secret, timestamp, body).slice(-64), 'hex');
+  const expected = Buffer.from(signature(secret, timestamp, request).slice(-64), 'hex');
   return timingSafeEqual(expected, Buffer.from(match[2]!, 'hex'));
 }
 

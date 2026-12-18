@@ -1,4 +1,5 @@
 import { FlowChatHost } from './flow-chat-host.js';
+import { flowReplyUrl } from './flow-callbacks.js';
 import { appendChatMessage, recordChatEnd } from './webchat-service.js';
 
 /** #1201 the flow host of the chat channels: flow messages are SYSTEM messages of the conversation. */
@@ -9,14 +10,13 @@ export function createChatFlowHost(
   /** #1331 4c the public base of this API (FLOW_CALLBACK_BASE_URL); without it bots must answer at once */
   callbackBaseUrl?: string,
 ): FlowChatHost {
-  const base = callbackBaseUrl?.replace(/\/+$/, '');
   return new FlowChatHost({
     now,
     ...(outbound ? { outbound } : {}),
-    ...(base
+    ...(callbackBaseUrl
       ? {
           replyUrl: (tenantId: string, connectionId: string) =>
-            `${base}/api/v1/flow-callbacks/${tenantId}/${connectionId}`,
+            flowReplyUrl(callbackBaseUrl, tenantId, connectionId),
         }
       : {}),
     say: async (tx, message) => {
