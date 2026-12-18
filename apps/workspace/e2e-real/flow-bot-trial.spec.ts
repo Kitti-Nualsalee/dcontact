@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { th } from '../e2e/catalog';
+import { outcome } from './wrapup-outcome';
 import {
   adminSession,
   agentPassword,
@@ -136,6 +137,36 @@ const end = (nodeId: string, words: string) => ({
   config: { text: label(words) },
 });
 
+/**
+ * Ends every chat the Agent still holds and saves its result, so a run (or one that failed halfway)
+ * leaves no work behind on the shared Agent.
+ */
+async function closeChats(agent: Page) {
+  const rooms = agent.getByRole('list', { name: th('workspace:chat.rooms') }).getByRole('button');
+  const end = agent.getByRole('button', { name: th('workspace:chat.end') });
+  const goWrapup = agent.getByRole('button', { name: th('workspace:chat.closed.goWrapup') });
+  for (let i = 0; i < 6 && (await rooms.count()) > 0; i += 1) {
+    await rooms.first().click();
+    if (!(await goWrapup.count())) {
+      // the first press asks, the second ends
+      await end.click();
+      await end.click();
+    }
+    await goWrapup.click({ timeout: 20_000 });
+    // the wrap-up form sits in the side panel of the V3 shell, not in an article of its own
+    const before = await rooms.count();
+    await outcome(agent, 'assisted').first().click({ timeout: 20_000 });
+    await agent.getByLabel(th('workspace:wrapup.note')).first().fill('Trial bot handoff closed');
+    // exact: "go to wrap-up" also contains the words of the submit button
+    await agent
+      .getByRole('button', { name: th('workspace:wrapup.submit'), exact: true })
+      .first()
+      .click();
+    await expect(rooms).toHaveCount(before - 1, { timeout: 20_000 });
+  }
+  await expect(rooms).toHaveCount(0, { timeout: 20_000 });
+}
+
 test('bot steps: outside bot answers now and late, the API step looks up, silence times out', async ({
   browser,
   page: agent,
@@ -171,7 +202,13 @@ test('bot steps: outside bot answers now and late, the API step looks up, silenc
     agentPassword,
     th('dphone:embedAuth.signIn'),
   );
-  const staffed = await agentReady(agent).catch(() => false);
+  let staffed = await agentReady(agent).catch(() => false);
+  // a run that failed halfway may have left a chat with the Agent
+  if (staffed) {
+    await closeChats(agent);
+    // closing a chat may leave the work session paused: be Ready again before the widget changes
+    staffed = await agentReady(agent).catch(() => false);
+  }
 
   const says = {
     done: 'Trial bot: order {{vars.orderId}} is {{vars.orderStatus}}',
@@ -303,12 +340,9 @@ test('bot steps: outside bot answers now and late, the API step looks up, silenc
     await c.say(`Quiet ${stamp}`);
     await expect(c.frame.getByText(/บอตตัวอย่างพร้อมช่วย/)).toBeVisible({ timeout: 30_000 }); // allow-thai: the sample bot's greeting
     await c.say('เงียบ'); // allow-thai: the sample bot's keyword
-    const silent = c.frame.getByText(says.botTimeout).or(c.frame.getByText(says.botFailed));
-    await expect(silent).toBeVisible({ timeout: 60_000 });
-    test.info().annotations.push({
-      type: 'silent bot',
-      description: (await silent.textContent()) ?? '',
-    });
+    // #1347: no answer before the endpoint's time runs out is a timeout, not a failure
+    await expect(c.frame.getByText(says.botTimeout)).toBeVisible({ timeout: 60_000 });
+    await expect(c.frame.getByText(says.botFailed)).toHaveCount(0);
     await shot(c.visitor, '06-widget-silent-bot');
     await c.close();
 
@@ -339,6 +373,7 @@ test('bot steps: outside bot answers now and late, the API step looks up, silenc
     await expect(flowData).toContainText('customer_request');
     await flowData.scrollIntoViewIfNeeded();
     await flowData.screenshot({ path: resolve(shots, '08-workspace-handoff-summary.png') });
+    await closeChats(agent);
     await agent
       .getByRole('button', { name: th('workspace:agentStatus.endWork') })
       .click({ timeout: 10_000 })
