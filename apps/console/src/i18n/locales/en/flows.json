@@ -198,7 +198,17 @@
     "branch": "Branch: {{label}}",
     "key": "{{key}} · {{label}}",
     "keyOnly": "Key {{key}}",
-    "digitsInvalid": "Wrong number of digits"
+    "digitsInvalid": "Wrong number of digits",
+    "bot": {
+      "resolved": "Resolved by the bot",
+      "handoff": "Bot hands over",
+      "failed": "Bot unavailable",
+      "timeout": "Customer stopped answering"
+    },
+    "api": {
+      "success": "Answered",
+      "failed": "Call failed"
+    }
   },
   "node": {
     "TRIGGER": "Start",
@@ -215,7 +225,9 @@
     "END": "End",
     "PLAY_AUDIO": "Play audio",
     "COLLECT_MENU": "Key menu",
-    "COLLECT_DIGITS": "Collect digits"
+    "COLLECT_DIGITS": "Collect digits",
+    "BOT": "Bot",
+    "API": "Call an outside system"
   },
   "nodeHelp": {
     "PLAY": "Send a message, then continue",
@@ -231,7 +243,9 @@
     "COLLECT_MENU": "Play a menu and branch on the key pressed",
     "COLLECT_DIGITS": "Ask the caller to key in a number, such as a member number, and store it",
     "QUEUE_VOICE": "Send the call to a queue, with waiting audio and a time limit",
-    "END_VOICE": "Hang up without an agent"
+    "END_VOICE": "Hang up without an agent",
+    "BOT": "Hand the chat to a bot or AI agent until it is resolved or handed back",
+    "API": "Ask an outside system for data and branch on the result"
   },
   "nodeSummary": {
     "text": "Saves to {{key}}",
@@ -246,7 +260,11 @@
     "branches_other": "{{count}} branches",
     "noAudio": "No voice prompt yet",
     "noVariable": "No variable yet",
-    "menu": "Keys {{keys}} · waits {{seconds}} s"
+    "menu": "Keys {{keys}} · waits {{seconds}} s",
+    "bot_one": "Up to {{count}} turn",
+    "bot_other": "Up to {{count}} turns",
+    "noBot": "No bot chosen",
+    "noEndpoint": "No endpoint chosen"
   },
   "palette": {
     "title": "Add step",
@@ -537,7 +555,16 @@
       "waiting": "While waiting: {{files}}",
       "waitingRing": "While waiting: ringing",
       "waitLimit": "Hangs up after {{count}} s",
-      "waitLimitAudio": "After {{count}} s, plays {{files}} and hangs up"
+      "waitLimitAudio": "After {{count}} s, plays {{files}} and hangs up",
+      "botTurn": "Waiting for {{name}} to answer",
+      "botTurnUnknown": "Waiting for the bot to answer",
+      "botUnavailable": "The bot is unavailable",
+      "botNoAnswer": "The bot didn't answer in time",
+      "call": "Calls {{request}}",
+      "callWith": "Calls {{request}} with {{fields}}",
+      "callOk": "The system answered",
+      "callFailed": "The call failed",
+      "callRefused": "The endpoint is off or removed, so the call fails at once"
     },
     "reason": {
       "NODE_MISSING": "next step not found",
@@ -585,6 +612,27 @@
       "language": "Caller's language",
       "typed_one": "{{count}} digit entered. Press more keys or let the time run out.",
       "typed_other": "{{count}} digits entered. Press more keys or let the time run out."
+    },
+    "participant": "Bot",
+    "botAsk": {
+      "start": "The chat was handed to an outside bot. Answer for the bot:",
+      "message": "The customer said \"{{text}}\". Answer for the bot:",
+      "text": "Bot's message",
+      "summary": "Summary for the Agent (when handing over)",
+      "summaryHelp": "Shown to the Agent who takes the chat",
+      "continue": "Send and keep talking",
+      "resolved": "Resolved",
+      "handoff": "Hand over",
+      "unavailable": "Bot unavailable",
+      "noAnswer": "Doesn't answer in time"
+    },
+    "callAsk": {
+      "title": "The flow calls {{request}}. How does the system answer?",
+      "body": "JSON answer",
+      "bodyHelp": "The values the step reads come from here",
+      "bodyInvalid": "This isn't valid JSON",
+      "success": "Answers (200)",
+      "failed": "Fails"
     }
   },
   "transfer": {
@@ -867,5 +915,175 @@
     "movedTo": "Moved {{name}} to position {{position}}",
     "modeChanged": "Question type changed",
     "modeChangedHelp": "The connections of the previous exits were removed. Use Undo to bring them back."
+  },
+  "automation": {
+    "title": "Bots and endpoints",
+    "subtitle": "Bots that a flow hands a chat to, and outside systems a flow calls for data",
+    "readOnly": "You can view only. Adding or changing bots and endpoints needs a tenant Admin",
+    "forbidden": "Bots and endpoints are open to Admins and Supervisors. Ask your tenant Admin if you need this page",
+    "loadFailed": "Couldn't load bots and endpoints",
+    "loading": "Loading bots and endpoints",
+    "col": {
+      "name": "Name",
+      "kind": "Type",
+      "sessions": "Chats this month",
+      "status": "Status",
+      "actions": "Actions",
+      "address": "Address",
+      "secret": "Secret"
+    },
+    "kind": {
+      "SIMULATOR": "Practice bot",
+      "EXTERNAL_HTTP": "Outside bot"
+    },
+    "kindHelp": {
+      "SIMULATOR": "Answers from a script you write here. Use it to try flows before a real bot is ready",
+      "EXTERNAL_HTTP": "A bot or AI agent of your own or another company, reached through an endpoint"
+    },
+    "on": "On",
+    "off": "Off",
+    "edit": "Edit",
+    "editNamed": "Edit {{name}}",
+    "save": "Save",
+    "saved": "Saved {{name}}",
+    "turnOn": "Turn on",
+    "turnOnNamed": "Turn on {{name}}",
+    "turnOff": "Turn off",
+    "turnOffNamed": "Turn off {{name}}",
+    "turnedOn": "Turned on {{name}}",
+    "turnedOff": "Turned off {{name}}",
+    "turnOffTitle": "Turn off {{name}}?",
+    "turnOffBot": "Chats talking to this bot leave it at once and follow the flow's Failed exit. Flows that use it can't be published again until you turn it back on",
+    "turnOffEndpoint": "Bots and API steps that use this endpoint stop at once and follow their Failed exit. Flows that use it can't be published again until you turn it back on",
+    "nameRequired": "Enter a name",
+    "sessionsUnlimited_one": "{{count}} · no limit",
+    "sessionsUnlimited_other": "{{count}} · no limit",
+    "sessionsOf": "{{count}} of {{limit}}",
+    "waitsUpTo_one": "Waits up to {{count}} second",
+    "waitsUpTo_other": "Waits up to {{count}} seconds",
+    "secretEnds": "Ends in …{{hint}}",
+    "secretNone": "None",
+    "rotate": "New secret",
+    "rotateNamed": "New secret for {{name}}",
+    "rotateTitle": "Make a new secret for {{name}}?",
+    "rotateBody": "The current secret stops working right away. Requests are signed with the new one, so update the outside system at once, or its checks will fail",
+    "redactKind": {
+      "PHONE": "Phone numbers",
+      "EMAIL": "Email addresses",
+      "NATIONAL_ID": "National ID numbers",
+      "CARD": "Card numbers"
+    },
+    "bots": {
+      "title": "Bots",
+      "subtitle": "A Bot step in a chat flow hands the conversation to one of these",
+      "add": "Add bot",
+      "addTitle": "Add bot",
+      "editTitle": "Edit bot",
+      "create": "Add bot",
+      "via": "through {{name}}",
+      "noEndpoint": "No endpoint",
+      "endpoint": "Endpoint",
+      "endpointOff": "{{name}} (off)",
+      "pickEndpoint": "Choose the endpoint this bot is reached through",
+      "redact": "Hide before sending",
+      "redactHelp": "What the customer types is checked before it leaves D-Contact. Ticked items are replaced with a marker such as [PHONE]",
+      "script": "Script",
+      "scriptHelp": "JSON with a greeting, rules that match words, and a fallback answer. The sample shows the shape",
+      "limit": "Chats per month",
+      "limitHelp": "Leave empty for no limit. Past the limit, new chats skip the bot and follow the Failed exit",
+      "empty": {
+        "title": "No bots yet",
+        "body": "Add a practice bot to try a Bot step, or connect an outside bot",
+        "readOnly": "When an Admin adds a bot, it shows here"
+      }
+    },
+    "endpoints": {
+      "title": "Endpoints",
+      "subtitle": "Outside systems that bots and API steps reach. Every request is signed with the endpoint's secret",
+      "add": "Add endpoint",
+      "addTitle": "Add endpoint",
+      "editTitle": "Edit endpoint",
+      "create": "Add endpoint",
+      "addressHelp": "Starts with https://. API steps add their path after it",
+      "timeout": "Wait for an answer (seconds)",
+      "timeoutHelp": "0.2 to 20. A bot step's own turn time can be shorter",
+      "secretNote": "D-Contact makes a secret for this endpoint and shows it once after you add it",
+      "noSecrets": "This deployment has no key to keep secrets with, so endpoints can't be added. Ask the team that runs D-Contact",
+      "empty": {
+        "title": "No endpoints yet",
+        "body": "Add an endpoint to connect an outside bot or call your own system from a flow",
+        "readOnly": "When an Admin adds an endpoint, it shows here"
+      }
+    },
+    "secret": {
+      "title": "Secret for {{name}}",
+      "body": "Copy this secret into the outside system now. It's shown only this once; later you can only make a new one",
+      "replacedBody": "This is the new secret. Copy it into the outside system now; the old one no longer works. It's shown only this once",
+      "label": "Secret",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyFailed": "Couldn't copy. Select the secret and copy it yourself",
+      "how": "The outside system uses it to check the X-DContact-Signature header of each request",
+      "done": "I've copied it"
+    },
+    "error": {
+      "NAME_TAKEN": "That name is already used. Choose another",
+      "REVISION_CONFLICT": "Someone changed this after you opened it. Close and try again",
+      "STORAGE_UNAVAILABLE": "Secrets can't be kept on this deployment right now. Ask the team that runs D-Contact",
+      "baseUrl": "Enter a full address such as https://bot.example.com. Plain http:// works only where the deployment allows it",
+      "script": "The script isn't valid. Check it against the sample",
+      "scriptJson": "The script isn't valid JSON. Check brackets, quotes and commas",
+      "scriptAt": "The script isn't valid at {{path}}"
+    },
+    "step": {
+      "missing": "Removed — choose another",
+      "nameRule": "Start with a letter; use letters, digits and _ only (up to 40)",
+      "resultPathRule": "A dot path such as data.status or items.0.name",
+      "allowSensitive": "Send this sensitive value anyway",
+      "bot": "Bot",
+      "pickBot": "Choose the bot this step hands the chat to",
+      "noBots": "No bots yet. An Admin adds them under Bots and endpoints",
+      "inputs": "Values sent to the bot",
+      "inputsHelp": "Only the variables listed here leave D-Contact, under the name you give",
+      "sendAs": "Name sent",
+      "addInput": "Add value",
+      "removeInput": "Remove value {{index}}",
+      "outputs": "Values taken back",
+      "outputsHelp": "When the bot finishes, an output with this name is saved to the variable if its type matches",
+      "outputName": "Output name",
+      "addOutput": "Add output",
+      "removeOutput": "Remove output {{index}}",
+      "limits": "Time and turn limits",
+      "turnTimeout": "Bot answer time (seconds)",
+      "turnTimeoutHelp": "Past it, the chat takes the Bot unavailable exit",
+      "idleTimeout": "Customer answer time (seconds)",
+      "idleTimeoutHelp": "Past it, the chat takes the Customer stopped answering exit",
+      "sessionTimeout": "Whole conversation (seconds)",
+      "sessionTimeoutHelp": "Counted from the bot's first turn",
+      "maxTurns": "Most bot turns",
+      "maxTurnsHelp": "Past it, the bot hands over",
+      "botNote": "The bot's messages show in the chat as from the automated assistant. When it hands over, its summary shows to the Agent",
+      "endpoint": "Endpoint",
+      "pickEndpoint": "Choose the endpoint to call",
+      "noEndpoints": "No endpoints yet. An Admin adds them under Bots and endpoints",
+      "method": "Method",
+      "methodGet": "GET — read",
+      "methodPost": "POST — send values",
+      "path": "Path",
+      "pathHelp": "Added after the endpoint address, such as /orders/{{example}}",
+      "pathRule": "Start with /; no spaces, #, .. or //",
+      "body": "Values sent",
+      "bodyHelp": "Sent as a JSON object. Only the variables listed here leave D-Contact",
+      "results": "Values read from the answer",
+      "resultsHelp": "Read from the JSON answer by a dot path. A value whose type doesn't match is skipped",
+      "resultPath": "Path in the answer",
+      "addResult": "Add value",
+      "removeResult": "Remove value {{index}}",
+      "apiTimeout": "Wait for an answer (seconds)",
+      "retries": "Retries",
+      "retriesHelp": "Only when the system is busy or doesn't answer",
+      "apiNote": "The customer waits while the system answers, so keep it short. Any answer other than 2xx takes the Call failed exit"
+    },
+    "nearLimit": "Nearly at limit"
   }
 }

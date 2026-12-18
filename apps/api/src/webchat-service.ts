@@ -119,6 +119,18 @@ export interface WebchatAgentChat {
   visitorMessageCount: number;
   /** #1201 what the flow gathered before it handed the chat over, the fields it shows to the Agent */
   flowData: { key: string; label: string; value: string | number | boolean }[];
+  /** #1331 what a bot said when it handed the chat over (`metadata.flow.attached.handoff`) */
+  flowHandoff: { reason: string | null; summary: string | null } | null;
+}
+
+/** #1331 a bot's handoff kept on the work; only text the contract allowed reaches here */
+export function flowHandoffOf(metadata: unknown): WebchatAgentChat['flowHandoff'] {
+  const flow = (metadata as { flow?: { attached?: { handoff?: unknown } } } | null)?.flow;
+  const handoff = flow?.attached?.handoff as { reason?: unknown; summary?: unknown } | undefined;
+  const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value : null);
+  const reason = text(handoff?.reason);
+  const summary = text(handoff?.summary);
+  return reason || summary ? { reason, summary } : null;
 }
 
 /** #1201 the flow's attached variables kept on the work (`metadata.flow.attached.variables`) */
@@ -1055,6 +1067,7 @@ export class WebchatService {
           lastMessage: last ? messageView(last) : null,
           visitorMessageCount,
           flowData: flowDataOf(interaction.metadata),
+          flowHandoff: flowHandoffOf(interaction.metadata),
         });
       }
       return { maxChatsPerAgent, chats };

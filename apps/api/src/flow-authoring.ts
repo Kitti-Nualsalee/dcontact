@@ -470,7 +470,7 @@ export class FlowAuthoring {
   async options(actor: FlowActor) {
     return this.tenant(actor.tenantId, async (tx) => {
       await roleOf(tx, actor);
-      const [queues, voiceQueues, schedules, bound] = await Promise.all([
+      const [queues, voiceQueues, schedules, bound, participants, connections] = await Promise.all([
         tx.queue.findMany({
           where: { tenantId: actor.tenantId, isActive: true },
           select: { id: true, name: true },
@@ -483,11 +483,45 @@ export class FlowAuthoring {
           orderBy: [{ name: 'asc' }, { id: 'asc' }],
         }),
         entries(tx, actor.tenantId),
+        // #1331 who a BOT step hands the chat to, and where an API step calls; a practice bot's script
+        // comes along so the Designer's trial can answer like it
+        tx.automationParticipant.findMany({
+          where: { tenantId: actor.tenantId },
+          select: {
+            id: true,
+            name: true,
+            kind: true,
+            enabled: true,
+            script: true,
+            connectionId: true,
+          },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        }),
+        tx.flowConnection.findMany({
+          where: { tenantId: actor.tenantId },
+          select: { id: true, name: true, enabled: true },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        }),
       ]);
       return {
         queues: queues.map((queue) => ({ ...queue, voice: voiceQueues.includes(queue.id) })),
         businessHours: schedules,
         entries: bound,
+        participants: participants.map((participant) => ({
+          id: participant.id,
+          name: participant.name,
+          kind: participant.kind,
+          enabled: participant.enabled,
+          // an outside bot is reached only while its endpoint is on; the endpoint itself stays private
+          usable:
+            participant.enabled &&
+            (participant.kind === 'SIMULATOR' ||
+              connections.some(
+                (connection) => connection.id === participant.connectionId && connection.enabled,
+              )),
+          script: participant.kind === 'SIMULATOR' ? participant.script : null,
+        })),
+        connections,
       };
     });
   }
