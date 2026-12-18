@@ -24,6 +24,17 @@ interface Parts {
   element: HTMLAudioElement;
 }
 
+/** the main process quits two seconds after asking: giving the lease back may not use more than this */
+const RELEASE_BUDGET_MS = 1_500;
+
+function releaseWork(release: (() => Promise<void>) | undefined): Promise<void> {
+  if (!release) return Promise.resolve();
+  return Promise.race([
+    release().catch(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, RELEASE_BUDGET_MS)),
+  ]);
+}
+
 export function useDevice(options: {
   hubUrl: string;
   deviceLabel: string;
@@ -160,10 +171,11 @@ export function useDevice(options: {
     () =>
       // the main process is quitting: release SIP and close the Hub socket before the window goes
       bridge.onShutdown(() => {
-        void (beforeStop.current?.() ?? Promise.resolve())
-          .catch(() => undefined)
-          .then(() => parts.current?.client.stop())
-          .finally(() => bridge.shutdownDone());
+        // the line is released first and at once; giving the work lease back runs beside it within the quit budget
+        void Promise.all([
+          parts.current?.client.stop() ?? Promise.resolve(),
+          releaseWork(beforeStop.current),
+        ]).finally(() => bridge.shutdownDone());
       }),
     [],
   );
@@ -199,8 +211,7 @@ export function useDevice(options: {
   };
 
   const signOut = async () => {
-    await beforeStop.current?.().catch(() => undefined);
-    await parts.current?.client.stop();
+    await Promise.all([parts.current?.client.stop(), releaseWork(beforeStop.current)]);
     bridge.reportState({
       signedIn: false,
       online: false,

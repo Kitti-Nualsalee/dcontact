@@ -3,7 +3,7 @@
  * or outcome only (`LEGACY`), like Workspace and the phone app. Until it is saved the server routes no new call to this
  * Agent, so it takes the whole window.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, TextField } from '@d-contact/ui-react';
 import {
@@ -144,16 +144,17 @@ export function WrapupScreen(props: {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
 
+  const outcomeTitle = useId();
   const options = (
     items: { id: string; label: string; selected: boolean; pick(): void }[],
+    labelledBy: string,
   ): ReactNode => (
-    <div className="dpd-options" role="radiogroup" aria-label={t('wrapup.outcome')}>
+    <div className="dpd-options" role="group" aria-labelledby={labelledBy}>
       {items.map((item) => (
         <button
           type="button"
-          role="radio"
           key={item.id}
-          aria-checked={item.selected}
+          aria-pressed={item.selected}
           disabled={props.pending}
           onClick={item.pick}
         >
@@ -184,8 +185,8 @@ export function WrapupScreen(props: {
         ) : null}
       </div>
 
-      <section className="dpd-group" aria-label={t('wrapup.outcome')}>
-        <h2>{t('wrapup.outcome')}</h2>
+      <section className="dpd-group" aria-labelledby={outcomeTitle}>
+        <h2 id={outcomeTitle}>{t('wrapup.outcome')}</h2>
         {choices === 'loading' ? (
           <p className="dpd-hint" role="status">
             {t('wrapup.loadingChoices')}
@@ -206,9 +207,11 @@ export function WrapupScreen(props: {
           </>
         ) : choiceSet ? (
           <>
-            {groupChoices(choiceSet).map((group) => (
+            {groupChoices(choiceSet).map((group, index) => (
               <div key={group.category ?? '-'} className="dpd-field">
-                {group.category ? <span>{group.category}</span> : null}
+                {group.category ? (
+                  <span id={`${outcomeTitle}-${index}`}>{group.category}</span>
+                ) : null}
                 {options(
                   group.items.map((item) => ({
                     id: item.id,
@@ -219,6 +222,7 @@ export function WrapupScreen(props: {
                       setNotOffered(false);
                     },
                   })),
+                  group.category ? `${outcomeTitle}-${index}` : outcomeTitle,
                 )}
               </div>
             ))}
@@ -236,6 +240,7 @@ export function WrapupScreen(props: {
               selected: item === disposition,
               pick: () => setDisposition(item),
             })),
+            outcomeTitle,
           )
         )}
         {notOffered ? (

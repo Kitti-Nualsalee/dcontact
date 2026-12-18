@@ -109,6 +109,11 @@ test('#1340: only the Agent API routes of the work session are forwarded, with t
     { method: 'PATCH', path: '/api/v1/me/work-session' },
     { method: 'GET', path: '/api/v1/me/work-session', headers: { authorization: 'Bearer x' } },
     { method: 'POST', path: '/api/v1/workspace/agent/interactions/abc/hangup' },
+    // a method a route does not use
+    { method: 'POST', path: '/api/v1/workspace/agent/snapshot' },
+    { method: 'GET', path: '/api/v1/workspace/agent/availability' },
+    { method: 'DELETE', path: '/api/v1/me/work-session/takeover' },
+    { method: 'PUT', path: '/api/v1/me/work-session' },
   ];
   for (const request of refused) {
     assert.deepEqual(await forwardApi(api, 'tok', request, fetchFn), { status: 400, body: '' });
@@ -143,4 +148,19 @@ test('#1340: an unreachable server is status 0, not an exception', async () => {
     }) as typeof fetch,
   );
   assert.deepEqual(result, { status: 0, body: '' });
+});
+
+test('#1340: a gateway path prefix of the API URL is kept, and redirects are refused', async () => {
+  let seen: { url: string; init?: RequestInit } | undefined;
+  await forwardApi(
+    'https://gw.example.com/dcontact/',
+    'tok',
+    { method: 'GET', path: '/api/v1/me/work-session' },
+    (async (url: string | URL | Request, init?: RequestInit) => {
+      seen = { url: String(url), init };
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch,
+  );
+  assert.equal(seen?.url, 'https://gw.example.com/dcontact/api/v1/me/work-session');
+  assert.equal(seen?.init?.redirect, 'error');
 });

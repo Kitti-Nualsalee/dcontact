@@ -247,7 +247,11 @@
     },
     "leftHere": "Work from D-Phone is still open",
     "leftHereBody": "D-Phone closed while working. Carry on here.",
-    "resume": "Resume work"
+    "resume": "Resume work",
+    "reasonsLoading": "Loading the reasons for not being ready",
+    "reasonsFailed": "Could not load the reasons for not being ready",
+    "noReasons": "Your organization has not set any reasons for not being ready. Ask your administrator.",
+    "retry": "Try again"
   },
   "wrapup": {
     "title": "Wrap-up",

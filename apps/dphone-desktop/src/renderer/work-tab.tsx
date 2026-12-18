@@ -2,7 +2,7 @@
  * The Work tab (#1340): whether this app takes work, who else holds it, and the Agent's state. Moving work here and
  * stopping are confirmed first; Workspace keeps working as before when the Agent does not use this tab.
  */
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@d-contact/ui-react';
 import type { AgentSnapshot, AgentState } from '../../../../packages/agent-work/src/agent-api';
@@ -29,11 +29,24 @@ export function errorKey(code: string) {
   return `work.errors.${known ?? 'default'}` as const;
 }
 
-export function stateTone(state: AgentState | undefined): 'ok' | 'warn' | 'bad' | 'idle' {
+export function stateTone(state: AgentState | undefined): 'ok' | 'warn' | 'busy' | 'idle' {
   if (state === 'AVAILABLE') return 'ok';
   if (state === 'BREAK') return 'warn';
-  if (state === 'RESERVED' || state === 'BUSY' || state === 'ACW') return 'bad';
+  // in a call or after it: not a fault, so not the danger colour
+  if (state === 'RESERVED' || state === 'BUSY' || state === 'ACW') return 'busy';
   return 'idle';
+}
+
+/** when something opens below the control that was pressed, the focus returns there as it closes */
+function useReturnFocus() {
+  const opener = useRef<Element | null>(document.activeElement);
+  useEffect(
+    () => () => {
+      const element = opener.current;
+      if (element instanceof HTMLElement && element.isConnected) element.focus();
+    },
+    [],
+  );
 }
 
 function useStateLabel() {
@@ -58,6 +71,11 @@ function StatusChoices(props: { work: Work; onDone(): void }) {
   const { t, i18n } = useTranslation();
   const { work } = props;
   const current = work.snapshot;
+  const list = useRef<HTMLDivElement>(null);
+  useReturnFocus();
+  useEffect(() => {
+    list.current?.querySelector<HTMLElement>('button')?.focus();
+  }, [work.policy]);
   // the list closes once the server took the change; on an error it stays open with the reason
   const change = (next: StateChange) =>
     void work.setState(next).then((ok) => {
@@ -78,9 +96,8 @@ function StatusChoices(props: { work: Work; onDone(): void }) {
       pick: () => change({ state: 'AVAILABLE' }),
     },
     // the tenant's agent policy decides whether Not Ready without a reason is allowed
-    ...(work.reasonRequired
-      ? []
-      : [
+    ...(work.policy === 'ready' && !work.reasonRequired
+      ? [
           {
             key: 'BREAK',
             label: t('work.states.BREAK'),
@@ -88,7 +105,8 @@ function StatusChoices(props: { work: Work; onDone(): void }) {
             selected: current?.state === 'BREAK' && !current.reasonCode,
             pick: () => change({ state: 'BREAK' }),
           },
-        ]),
+        ]
+      : []),
     ...work.reasons.map((reason) => ({
       key: reason.code,
       label: t('work.stateWithReason', {
@@ -107,30 +125,68 @@ function StatusChoices(props: { work: Work; onDone(): void }) {
     },
   ];
   return (
-    <div className="dpd-options" role="radiogroup" aria-label={t('work.stateList')}>
-      {options.map((option) => (
-        <button
-          type="button"
-          role="radio"
-          key={option.key}
-          aria-checked={option.selected}
-          data-tone={option.tone}
-          disabled={work.pending}
-          onClick={option.pick}
-        >
-          <span className="dpd-dot-tone" aria-hidden="true" />
-          {option.label}
-        </button>
-      ))}
+    <div
+      ref={list}
+      className="dpd-options-block"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') props.onDone();
+      }}
+    >
+      <div className="dpd-options" role="group" aria-label={t('work.stateList')}>
+        {options.map((option) => (
+          <button
+            type="button"
+            key={option.key}
+            aria-pressed={option.selected}
+            data-tone={option.tone}
+            disabled={work.pending}
+            onClick={option.pick}
+          >
+            <span className="dpd-dot-tone" aria-hidden="true" />
+            {option.label}
+          </button>
+        ))}
+      </div>
+      {work.policy === 'loading' ? (
+        <p className="dpd-small" role="status">
+          {t('work.reasonsLoading')}
+        </p>
+      ) : work.policy === 'error' ? (
+        <>
+          <p className="dpd-error" role="alert">
+            {t('work.reasonsFailed')}
+          </p>
+          <Button size="sm" onPress={work.loadPolicy}>
+            {t('work.retry')}
+          </Button>
+        </>
+      ) : work.reasonRequired && work.reasons.length === 0 ? (
+        <p className="dpd-small" role="status">
+          {t('work.noReasons')}
+        </p>
+      ) : null}
     </div>
   );
 }
 
 function Confirm(props: { text: string; yes: string; onYes(): void; onNo(): void }) {
   const { t } = useTranslation();
+  const group = useRef<HTMLDivElement>(null);
+  const text = useId();
+  useReturnFocus();
+  // the safe answer has the focus, and Esc is "cancel"
+  useEffect(() => group.current?.querySelector('button')?.focus(), []);
   return (
-    <div className="dpd-confirm" role="alertdialog" aria-label={props.text}>
-      <p>{props.text}</p>
+    <div
+      ref={group}
+      className="dpd-confirm"
+      role="group"
+      aria-labelledby={text}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') props.onNo();
+      }}
+    >
+      <p id={text}>{props.text}</p>
       <div className="dpd-row">
         <Button onPress={props.onNo}>{t('work.cancel')}</Button>
         <Button variant="primary" onPress={props.onYes}>
@@ -154,20 +210,28 @@ function Holder(props: { work: Work; surface: WorkSessionHolderSurface; busy: bo
         <p className="dpd-muted-note" role="status">
           {t('work.moveBusy')}
         </p>
-      ) : confirming ? (
-        <Confirm
-          text={t('work.moveConfirm', { place })}
-          yes={t('work.moveHere')}
-          onNo={() => setConfirming(false)}
-          onYes={() => {
-            setConfirming(false);
-            work.moveHere();
-          }}
-        />
       ) : (
-        <Button className="dpd-wide" variant="primary" onPress={() => setConfirming(true)}>
-          {t('work.moveHere')}
-        </Button>
+        <>
+          <Button
+            className="dpd-wide"
+            variant="primary"
+            aria-expanded={confirming}
+            onPress={() => setConfirming(true)}
+          >
+            {t('work.moveHere')}
+          </Button>
+          {confirming ? (
+            <Confirm
+              text={t('work.moveConfirm', { place })}
+              yes={t('work.moveHere')}
+              onNo={() => setConfirming(false)}
+              onYes={() => {
+                setConfirming(false);
+                work.moveHere();
+              }}
+            />
+          ) : null}
+        </>
       )}
     </>
   );
@@ -185,7 +249,11 @@ export function WorkTab(props: { work: Work }) {
 
   let body;
   if (!work.agentKnown || lease.phase === 'idle' || lease.phase === 'checking') {
-    body = <h2 role="status">{t('work.checking')}</h2>;
+    body = (
+      <div role="status">
+        <h2>{t('work.checking')}</h2>
+      </div>
+    );
   } else if (lease.phase === 'error') {
     body = (
       <>
@@ -196,9 +264,15 @@ export function WorkTab(props: { work: Work }) {
       </>
     );
   } else if (lease.phase === 'acquiring' || lease.phase === 'takingOver') {
-    body = <h2 role="status">{t('work.starting')}</h2>;
+    body = (
+      <div role="status">
+        <h2>{t('work.starting')}</h2>
+      </div>
+    );
   } else if (lease.phase === 'held') {
     const snapshot = work.snapshot;
+    // the state cannot change, and work is not given up, while a call or wrap-up is open
+    const blocked = work.busy;
     body = (
       <>
         <h2>{t('work.working')}</h2>
@@ -209,22 +283,30 @@ export function WorkTab(props: { work: Work }) {
         {snapshot?.systemReason ? (
           <p className="dpd-muted-note">{t(`work.system.${snapshot.systemReason}.notice`)}</p>
         ) : null}
+        <Button
+          className="dpd-wide"
+          variant="primary"
+          aria-expanded={choosing}
+          isDisabled={!snapshot || blocked || work.pending}
+          onPress={() => setChoosing(true)}
+        >
+          {t('work.changeState')}
+        </Button>
         {choosing ? (
           <>
             <StatusChoices work={work} onDone={() => setChoosing(false)} />
             <Button onPress={() => setChoosing(false)}>{t('work.done')}</Button>
           </>
-        ) : (
-          <Button
-            className="dpd-wide"
-            variant="primary"
-            isDisabled={!snapshot || work.pending}
-            onPress={() => setChoosing(true)}
-          >
-            {t('work.changeState')}
-          </Button>
-        )}
-        {stopping ? (
+        ) : null}
+        <Button
+          className="dpd-wide"
+          aria-expanded={stopping}
+          isDisabled={blocked}
+          onPress={() => setStopping(true)}
+        >
+          {t('work.stop')}
+        </Button>
+        {stopping && !blocked ? (
           <Confirm
             text={t('work.stopConfirm')}
             yes={t('work.stop')}
@@ -234,22 +316,34 @@ export function WorkTab(props: { work: Work }) {
               void work.stop();
             }}
           />
-        ) : (
-          <Button className="dpd-wide" onPress={() => setStopping(true)}>
-            {t('work.stop')}
-          </Button>
-        )}
+        ) : null}
+        {blocked ? (
+          <p className="dpd-small" role="status">
+            {t('work.errors.WORK_SESSION_BUSY')}
+          </p>
+        ) : !snapshot ? (
+          <p className="dpd-small" role="status">
+            {t('work.checking')}
+          </p>
+        ) : null}
       </>
     );
-  } else if (work.holderIsThisApp || (lease.holder?.surface === 'dphone' && lease.holder.busy)) {
-    // work left open by an earlier run of this app (a call or wrap-up was open when it closed)
+  } else if (work.holderIsThisApp && lease.holder) {
+    // the lease this app held before it closed or crashed: take it back (it is our own, so no confirm), unless
+    // a call or wrap-up is still open on it, which has to end first
     body = (
       <>
         <h2>{t('work.leftHere')}</h2>
         <p className="dpd-hint">{t('work.leftHereBody')}</p>
-        <Button className="dpd-wide" variant="primary" onPress={work.start}>
-          {t('work.resume')}
-        </Button>
+        {lease.holder.busy ? (
+          <p className="dpd-muted-note" role="status">
+            {t('work.moveBusy')}
+          </p>
+        ) : (
+          <Button className="dpd-wide" variant="primary" onPress={work.moveHere}>
+            {t('work.resume')}
+          </Button>
+        )}
       </>
     );
   } else if (lease.holder) {

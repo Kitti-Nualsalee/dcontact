@@ -707,13 +707,15 @@ button {
 }
 
 /* ---------- work tab and wrap-up (#1340) ---------- */
-.dpd-work-body {
+.dpd-work-body,
+.dpd-options-block {
   display: grid;
   gap: var(--dc-space-5);
 }
 
-.dpd-hint {
-  color: var(--dc-text-secondary);
+/* the hint is a full-width line here, not the narrow caption under the status ring */
+.dpd-work .dpd-hint {
+  max-width: none;
 }
 
 .dpd-state {
@@ -726,8 +728,8 @@ button {
 
 .dpd-dot-tone {
   flex: none;
-  width: 12px;
-  height: 12px;
+  width: var(--dc-space-5);
+  height: var(--dc-space-5);
   border-radius: var(--dc-radius-pill);
   background: var(--dc-border-default);
 }
@@ -740,8 +742,8 @@ button {
   background: var(--dpd-warn);
 }
 
-[data-tone='bad'] > .dpd-dot-tone {
-  background: var(--dpd-danger-text);
+[data-tone='busy'] > .dpd-dot-tone {
+  background: var(--dc-brand-700);
 }
 
 .dpd-options {
@@ -753,7 +755,7 @@ button {
   display: flex;
   align-items: center;
   gap: var(--dc-space-4);
-  min-height: 44px;
+  min-height: calc(var(--dc-control-md) * 1.5);
   padding-inline: var(--dc-space-5);
   border: 1px solid var(--dc-border-subtle);
   border-radius: var(--dc-radius-lg);
@@ -767,7 +769,7 @@ button {
   opacity: 0.6;
 }
 
-.dpd-options [aria-checked='true'] {
+.dpd-options [aria-pressed='true'] {
   border-color: var(--dc-brand-700);
   background: var(--dc-brand-700);
   color: var(--dc-text-on-brand);
@@ -816,6 +818,10 @@ button {
 .dpd-wrapup textarea,
 .dpd-wrapup input {
   user-select: text;
+}
+
+.dpd-wrapup .dpd-small {
+  text-align: start;
 }
 
 .dpd-small[data-over] {

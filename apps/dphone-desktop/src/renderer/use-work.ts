@@ -34,6 +34,11 @@ export interface Work {
   reasons: NotReadyReason[];
   /** the tenant's agent policy makes the Agent choose a reason when going Not Ready */
   reasonRequired: boolean;
+  /** whether the reasons and the policy are read: Not Ready is offered only from `ready` */
+  policy: 'loading' | 'ready' | 'error';
+  loadPolicy(): void;
+  /** a call or wrap-up is open: the state cannot change and the lease is not given up */
+  busy: boolean;
   /** the last failed action, as a server code */
   error: string | undefined;
   pending: boolean;
@@ -75,6 +80,7 @@ export function useWork(props: {
   const [snapshot, setSnapshot] = useState<AgentSnapshot>();
   const [reasons, setReasons] = useState<NotReadyReason[]>([]);
   const [reasonRequired, setReasonRequired] = useState(true);
+  const [policy, setPolicy] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
   const [noAgent, setNoAgent] = useState(false);
@@ -106,7 +112,7 @@ export function useWork(props: {
 
   useEffect(() => {
     if (!enabled) return;
-    const authorizedFetch = bridgeFetch(bridge.api);
+    const authorizedFetch = bridgeFetch(bridge.api, apiUrl);
     api.current = createAgentApi({ apiUrl, authorizedFetch });
     const created: LeaseLink = new LeaseLink({
       apiUrl,
@@ -148,6 +154,17 @@ export function useWork(props: {
   }, [enabled, apiUrl, bridge, read]);
 
   const held = lease.phase === 'held' ? lease.lease.leaseId : undefined;
+  const loadPolicy = useCallback(() => {
+    setPolicy('loading');
+    void api.current?.notReadyPolicy().then(
+      (next) => {
+        setReasons(next.reasons);
+        setReasonRequired(next.reasonRequired);
+        setPolicy('ready');
+      },
+      () => setPolicy('error'),
+    );
+  }, []);
 
   useEffect(() => {
     void bridge.ownLease().then(setOwnLeaseId, () => undefined);
@@ -162,9 +179,13 @@ export function useWork(props: {
       void bridge.setOwnLease(null);
     }
   }, [bridge, held, lease, ownLeaseId]);
-  // a D-Phone lease kept by a call or wrap-up that an earlier run of this app left behind
+  // a call or wrap-up that an earlier run of this app left behind: only the lease this app itself held counts, since
+  // the phone app holds `dphone` leases too and its calls are not ours to finish
   const leftBusy =
-    lease.phase === 'standby' && lease.holder?.surface === 'dphone' && lease.holder.busy;
+    lease.phase === 'standby' &&
+    !!ownLeaseId &&
+    lease.holder?.leaseId === ownLeaseId &&
+    lease.holder.busy;
   const watch = held ?? (leftBusy ? 'left-busy' : undefined);
 
   // while working here (or finishing what was left): the state is read regularly
@@ -177,17 +198,10 @@ export function useWork(props: {
     }
     readSeq.current += 1;
     void read();
-    if (held)
-      void api.current?.notReadyPolicy().then(
-        (policy) => {
-          setReasons(policy.reasons);
-          setReasonRequired(policy.reasonRequired);
-        },
-        () => undefined,
-      );
+    if (held) loadPolicy();
     const timer = setInterval(() => void read(), POLL_MS);
     return () => clearInterval(timer);
-  }, [held, watch, read]);
+  }, [held, watch, read, loadPolicy]);
 
   const deviceId = device?.deviceId;
   const online = device?.connection === 'ONLINE';
@@ -239,6 +253,9 @@ export function useWork(props: {
     snapshot,
     reasons,
     reasonRequired,
+    policy,
+    loadPolicy,
+    busy: busy.current,
     error,
     pending,
     wrapupDue: watch !== undefined && snapshot?.interaction?.state === 'WRAPUP',

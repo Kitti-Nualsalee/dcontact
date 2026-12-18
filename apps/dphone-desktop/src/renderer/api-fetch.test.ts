@@ -31,3 +31,13 @@ test('#1340: 204 has no body, and signed-out or unreachable is a network error',
   for (const answer of [null, { status: 0, body: '' }])
     await assert.rejects(bridgeFetch(async () => answer)('https://a.test/x', {}), TypeError);
 });
+
+test('#1340: the path prefix of the API URL is not sent', async () => {
+  const sent: string[] = [];
+  const fetchFn = bridgeFetch(async (request) => {
+    sent.push(request.path);
+    return { status: 200, body: '{}' };
+  }, 'https://gw.example.com/dcontact');
+  await fetchFn('https://gw.example.com/dcontact/api/v1/me/work-session', {});
+  assert.deepEqual(sent, ['/api/v1/me/work-session']);
+});
