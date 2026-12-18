@@ -265,6 +265,8 @@
   },
   "wrapup": {
     "title": "Wrap-up",
+    "titleChat": "Chat wrap-up",
+    "noticeChat": "No new chat comes until you save",
     "ended": "Call ended",
     "hangupOpen": "End the call that is still open",
     "endedChat": "Chat ended",

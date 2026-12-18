@@ -568,6 +568,10 @@ function AgentWorkspace({
   const customerLease = useRef<string | undefined>(undefined);
   const enforced = lease.phase !== 'disabled';
   const leaseHeld = lease.phase === 'held';
+  // #1340 a lapsed holder with only wrap-ups left is movable: show the move panel even though the wrap-ups count as work in hand
+  const lapsedWrapupsHolder =
+    (lease.phase === 'standby' || lease.phase === 'takingOver') &&
+    lease.holder?.takeoverable === true;
   // #1044 web chat: the Agent's rooms live in their own store; this page only decides what is in view
   const webchatEnabled = !embedded && snapshot?.capabilities?.webchatV1 === 1;
   const webchat = useWebchat({
@@ -2844,7 +2848,7 @@ function AgentWorkspace({
 
   const alerts = (
     <>
-      {enforced && !leaseHeld && workInHand ? (
+      {enforced && !leaseHeld && workInHand && !lapsedWrapupsHolder ? (
         <p className="aw-warning" role="alert">
           {t('lease.inHand')}
         </p>
@@ -3903,7 +3907,8 @@ function AgentWorkspace({
     </>
   );
 
-  const leasePanelShown = sessionReady && enforced && !leaseHeld && !workInHand;
+  const leasePanelShown =
+    sessionReady && enforced && !leaseHeld && (!workInHand || lapsedWrapupsHolder);
   // #1158 U3: started work on a D-Phone that is gone now: no calls come until it is back or another is chosen
   const deviceDropped =
     gateDevicesMode &&

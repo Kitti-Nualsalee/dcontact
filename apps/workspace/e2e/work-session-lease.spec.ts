@@ -339,3 +339,45 @@ test('#1340: a holder that lapsed with only wrap-ups left can be moved from, aft
     .click();
   await expect(owner(b)).toHaveText(th('workspace:lease.chip.held'));
 });
+
+test('#1340: a lapsed holder whose wrap-ups are the work in hand still shows the move panel; after moving this tab holds the lease', async ({
+  browser,
+}) => {
+  const server = new LeaseServer();
+  server.current = {
+    leaseId: randomUUID(),
+    surface: 'dphone',
+    acquiredAt: new Date().toISOString(),
+  };
+  server.busy = true;
+  server.lapsedWrapups = true;
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await server.attach(page, 'B');
+  // a wrap-up is pending: it counts as work in hand in this tab
+  await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        ...snapshot,
+        agent: { ...snapshot.agent, state: 'WRAPUP' },
+        interaction: {
+          ...snapshot.interaction,
+          state: 'WRAPUP',
+          answeredAt: '2026-09-28T10:00:05.000Z',
+        },
+      },
+    }),
+  );
+  await page.goto('/?tenant=demo&live=1');
+  await expect(page.getByRole('heading', { name: th('workspace:lease.heldTitle') })).toBeVisible();
+  await expect(page.getByText(th('workspace:lease.lapsedWrapups', { count: 1 }))).toBeVisible();
+  await expect(page.getByText(th('workspace:lease.inHand'))).toHaveCount(0);
+  await page.getByRole('button', { name: th('workspace:lease.move') }).click();
+  await page
+    .getByRole('alertdialog', { name: th('workspace:lease.confirmTitle') })
+    .getByRole('button', { name: th('workspace:lease.confirm') })
+    .click();
+  await expect(owner(page)).toHaveText(th('workspace:lease.chip.held'));
+  expect(await heldLease(page)).toBe(server.current?.leaseId);
+  await context.close();
+});
