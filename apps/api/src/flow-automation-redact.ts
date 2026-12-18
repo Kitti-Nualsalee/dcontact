@@ -16,7 +16,7 @@ const NATIONAL_ID = /(?<!\d)\d(?:[ .-]?\d){12}(?!\d)/g;
 const CARD = /(?<!\d)\d(?:[ .-]?\d){12,18}(?!\d)/g;
 /** Thai numbers (0X..., +66...) and other international numbers with a plus; 9-15 digits */
 const PHONE = /(?<![\d+])\+?\(?\d(?:[ .()-]{0,2}\d){8,14}(?!\d)/g;
-/** Thai digits are read as the digits they are, so "๐๘๑..." is caught like "081..." */
+/** Thai digits are read as the digits they are, so digits U+0E50..U+0E59 are caught like ASCII ones */
 const THAI_DIGITS = /[\u0e50-\u0e59]/g;
 
 function luhn(digits: string): boolean {
