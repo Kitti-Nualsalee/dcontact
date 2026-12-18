@@ -4798,6 +4798,7 @@ enum SenderType {
   CONTACT
   AGENT
   SYSTEM
+  BOT
 }
 
 /// delivery status — separate from the message content (ADR-024)
@@ -8755,4 +8756,110 @@ model DispositionAuditEvent {
 
   @@index([tenantId, occurredAt(sort: Desc)], map: "disposition_audit_events_tenant_idx")
   @@map("disposition_audit_events")
+}
+
+/// #1331 a registered outside endpoint for BOT participants and the API node; the secret is sealed
+model FlowConnection {
+  tenantId     String   @map("tenant_id") @db.Uuid
+  id           String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name         String
+  baseUrl      String   @map("base_url")
+  secretSealed String?  @map("secret_sealed")
+  secretHint   String?  @map("secret_hint")
+  timeoutMs    Int      @map("timeout_ms")
+  enabled      Boolean  @default(true)
+  revision     Int      @default(1)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  participants AutomationParticipant[]
+
+  @@id([tenantId, id])
+  @@map("flow_connections")
+}
+
+/// #1331 SIMULATOR (scripted, in the API) or EXTERNAL_HTTP (through a connection)
+model AutomationParticipant {
+  tenantId            String   @map("tenant_id") @db.Uuid
+  id                  String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                String
+  kind                String
+  connectionId        String?  @map("connection_id") @db.Uuid
+  script              Json?
+  redact              String[] @default(["PHONE", "EMAIL", "NATIONAL_ID", "CARD"])
+  monthlySessionLimit Int?     @map("monthly_session_limit")
+  enabled             Boolean  @default(true)
+  revision            Int      @default(1)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  connection FlowConnection?     @relation(fields: [tenantId, connectionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction, map: "automation_participants_connection_fkey")
+  sessions   AutomationSession[]
+
+  @@id([tenantId, id])
+  @@map("automation_participants")
+}
+
+/// #1331 one hand-over of a conversation to a participant; `id` is the sessionId sent out
+model AutomationSession {
+  tenantId      String    @map("tenant_id") @db.Uuid
+  id            String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  participantId String    @map("participant_id") @db.Uuid
+  runId         String    @map("run_id") @db.Uuid
+  interactionId String    @map("interaction_id") @db.Uuid
+  sessionKey    String    @map("session_key")
+  status        String    @default("OPEN")
+  turns         Int       @default(0)
+  handoffReason String?   @map("handoff_reason")
+  startedAt     DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
+  endedAt       DateTime? @map("ended_at") @db.Timestamptz(3)
+
+  participant AutomationParticipant @relation(fields: [tenantId, participantId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction, map: "automation_sessions_participant_fkey")
+
+  @@id([tenantId, id])
+  @@unique([tenantId, runId, sessionKey], map: "automation_sessions_run_key")
+  @@index([tenantId, participantId, startedAt], map: "automation_sessions_participant_idx")
+  @@map("automation_sessions")
+}
+
+/// #1331 outbox of requests a flow sends out; a worker sends them outside any transaction
+model FlowOutboundRequest {
+  tenantId      String    @map("tenant_id") @db.Uuid
+  id            String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  runId         String    @map("run_id") @db.Uuid
+  interactionId String    @map("interaction_id") @db.Uuid
+  kind          String
+  token         String?
+  sessionId     String?   @map("session_id") @db.Uuid
+  turn          Int?
+  participantId String?   @map("participant_id") @db.Uuid
+  connectionId  String?   @map("connection_id") @db.Uuid
+  payload       Json?
+  status        String    @default("PENDING")
+  attempts      Int       @default(0)
+  lockedAt      DateTime? @map("locked_at") @db.Timestamptz(3)
+  lockedBy      String?   @map("locked_by")
+  result        String?
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt   DateTime? @map("completed_at") @db.Timestamptz(3)
+
+  @@id([tenantId, id])
+  @@map("flow_outbound_requests")
+}
+
+/// #1331 audit of connection and participant settings — append-only for the app role, no secrets
+model AutomationAuditEvent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  targetKind    String   @map("target_kind")
+  targetId      String   @map("target_id") @db.Uuid
+  actorUserId   String   @map("actor_user_id") @db.Uuid
+  action        String
+  before        Json?
+  after         Json?
+  correlationId String   @map("correlation_id")
+  occurredAt    DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  @@index([tenantId, occurredAt(sort: Desc)], map: "automation_audit_events_tenant_idx")
+  @@map("automation_audit_events")
 }

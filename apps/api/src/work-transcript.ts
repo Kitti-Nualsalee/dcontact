@@ -107,7 +107,9 @@ export async function readWorkTranscript(
               at: row.createdAt.toISOString(),
               from: row.senderType === 'CONTACT' ? 'visitor' : 'agent',
               text: row.body,
-              ...(row.senderType === 'SYSTEM' ? { bot: true as const } : {}),
+              ...(row.senderType === 'SYSTEM' || row.senderType === 'BOT'
+                ? { bot: true as const }
+                : {}),
             },
     ),
   };

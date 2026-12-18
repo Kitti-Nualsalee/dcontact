@@ -163,6 +163,9 @@ import {
 } from './flow-api.js';
 import { FlowAuthoring } from './flow-authoring.js';
 import { createChatFlowHost } from './flow-chat-wiring.js';
+import { FlowAutomation } from './flow-automation.js';
+import { FLOW_AUTOMATION, FlowAutomationController } from './flow-automation-api.js';
+import { FlowOutboundWorker } from './flow-outbound-worker.js';
 import { BusinessHoursSettings } from './business-hours-settings.js';
 import { configuredPromptStorage } from './prompt-storage.js';
 import { VoicePrompts } from './voice-prompts.js';
@@ -708,10 +711,34 @@ const chatChannels = [
   ...(webchatEnabled ? (['WEBCHAT'] as const) : []),
   ...(lineChatEnabled ? (['LINE'] as const) : []),
 ];
+// #1331: bots and outside endpoints of flows. Their secrets are sealed with the account secret key;
+// FLOW_CONNECTIONS_ALLOW_PRIVATE=on lets them be plain http or internal (dev and Solo only).
+const flowAutomationBox = accountSecretKey ? new AccountSecretBox(accountSecretKey) : null;
+const flowConnectionsAllowPrivate = process.env.FLOW_CONNECTIONS_ALLOW_PRIVATE === 'on';
+let flowOutbound: FlowOutboundWorker | null = null;
 const webchat = new WebchatService(prisma, webchatHub, {
   channels: chatChannels,
-  ...(flowsEnabled ? { flows: createChatFlowHost() } : {}),
+  ...(flowsEnabled
+    ? { flows: createChatFlowHost(undefined, (tenantId) => flowOutbound?.kick(tenantId)) }
+    : {}),
 });
+if (flowsEnabled) {
+  flowOutbound = new FlowOutboundWorker(
+    prisma,
+    flowAutomationBox,
+    (tenantId, interactionId, answer, claim) =>
+      webchat.deliverFlowAnswer(tenantId, interactionId, answer, claim),
+    { allowPrivate: flowConnectionsAllowPrivate },
+  );
+  const worker = flowOutbound;
+  void worker.discover().catch(() => undefined);
+  startBackgroundLoop({
+    name: 'flow.outbound.discover',
+    intervalMs: 60_000,
+    work: () => worker.discover(),
+  });
+  startBackgroundLoop({ name: 'flow.outbound', intervalMs: 5_000, work: () => worker.runAll() });
+}
 if (webchatEnabled) {
   // the socket carries only "your chats changed"; the Workspace reads them again over HTTP
   webchatHub.onAgents((tenantId, agentIds) => {
@@ -970,7 +997,9 @@ class WorkspaceSessionController {
       : []),
     ...(agentCallbacksEnabled ? [AgentCallbacksController] : []),
     ...(callTransferEnabled ? [CallTransfersController] : []),
-    ...(flowsEnabled ? [FlowsController, BusinessHoursController, VoicePromptsController] : []),
+    ...(flowsEnabled
+      ? [FlowsController, BusinessHoursController, VoicePromptsController, FlowAutomationController]
+      : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
     ...(wfmRtaEnabled ? [WfmRtaController] : []),
     ...(wfmForecastEnabled ? [WfmForecastController] : []),
@@ -1099,7 +1128,15 @@ class WorkspaceSessionController {
     { provide: FLOW_AUTHORING, useValue: new FlowAuthoring(prisma) },
     { provide: BUSINESS_HOURS_SETTINGS, useValue: new BusinessHoursSettings(prisma) },
     ...(flowsEnabled
-      ? [{ provide: VOICE_PROMPTS, useValue: new VoicePrompts(prisma, configuredPromptStorage()) }]
+      ? [
+          { provide: VOICE_PROMPTS, useValue: new VoicePrompts(prisma, configuredPromptStorage()) },
+          {
+            provide: FLOW_AUTOMATION,
+            useValue: new FlowAutomation(prisma, flowAutomationBox, {
+              allowPrivate: flowConnectionsAllowPrivate,
+            }),
+          },
+        ]
       : []),
     { provide: DISPOSITIONS_DATABASE, useValue: prisma },
     { provide: WEBCHAT_WIDGET_DIR, useFactory: defaultWebchatWidgetDir },
