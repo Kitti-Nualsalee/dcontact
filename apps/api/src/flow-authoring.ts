@@ -339,6 +339,43 @@ export async function diagnose(
           : `queue ${id} does not exist or is not active`,
         path: `references.queues.${id}`,
       });
+  // #1331 the participants and endpoints a flow reaches must exist and be switched on
+  const participantIds = result.compiled.references.participantIds ?? [];
+  if (participantIds.length) {
+    const found = await tx.automationParticipant.findMany({
+      where: { tenantId, id: { in: [...participantIds] } },
+      select: { id: true, enabled: true },
+    });
+    for (const id of participantIds) {
+      const participant = found.find((row) => row.id === id);
+      if (!participant?.enabled)
+        diagnostics.push({
+          code: 'CONFIG_INVALID',
+          severity: 'error',
+          message: participant
+            ? `participant ${id} is switched off`
+            : `participant ${id} does not exist`,
+          path: `references.participants.${id}`,
+        });
+    }
+  }
+  const connectionIds = result.compiled.references.connectionIds ?? [];
+  if (connectionIds.length) {
+    const found = await tx.flowConnection.findMany({
+      where: { tenantId, id: { in: [...connectionIds] } },
+      select: { id: true, enabled: true },
+    });
+    for (const id of connectionIds) {
+      const connection = found.find((row) => row.id === id);
+      if (!connection?.enabled)
+        diagnostics.push({
+          code: 'CONFIG_INVALID',
+          severity: 'error',
+          message: connection ? `endpoint ${id} is switched off` : `endpoint ${id} does not exist`,
+          path: `references.connections.${id}`,
+        });
+    }
+  }
   const promptAssetIds = result.compiled.references.promptAssetIds ?? [];
   if (promptAssetIds.length) {
     // publishing holds the files, so none is deleted before this commits (see VoicePrompts.remove)

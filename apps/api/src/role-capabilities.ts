@@ -329,8 +329,16 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
     group: 'routing',
     scope: 'tenant',
     routes: {
-      view: ['FlowsController:read', 'VoicePromptsController:read'],
-      manage: ['FlowsController:write', 'VoicePromptsController:write'],
+      view: [
+        'FlowsController:read',
+        'VoicePromptsController:read',
+        'FlowAutomationController:read',
+      ],
+      manage: [
+        'FlowsController:write',
+        'VoicePromptsController:write',
+        'FlowAutomationController:write',
+      ],
     },
   },
   {
