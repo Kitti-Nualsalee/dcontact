@@ -1,0 +1,72 @@
+{
+  "title": "CRM page for calls",
+  "intro": "Open your CRM in the browser when an Agent takes a call in D-Phone on a computer. Your CRM needs nothing installed: you only give the address of the page.",
+  "loading": "Loading the CRM settings",
+  "signIn": "Sign in",
+  "retry": "Try again",
+  "load": {
+    "SIGNED_OUT": "Please sign in again",
+    "FORBIDDEN": "This account cannot open these settings. Ask your administrator for access.",
+    "UNAVAILABLE": "This setting is not turned on for this system",
+    "UNKNOWN": "The CRM settings could not be loaded"
+  },
+  "form": {
+    "title": "Address of the CRM page"
+  },
+  "fields": {
+    "template": "URL template",
+    "templateHint": "Leave empty to turn this off. Put {phone}, {interactionId}, {queue} or {contactId} where the CRM expects them.",
+    "templatePlaceholder": "https://crm.example.com/customers?phone={phone}",
+    "openOn": "Open the page"
+  },
+  "openOn": {
+    "ANSWERED": "When the Agent answers",
+    "RINGING": "When the call rings"
+  },
+  "save": "Save",
+  "cancel": "Cancel",
+  "saved": "CRM page saved",
+  "savedOff": "CRM page turned off",
+  "lastSaved": "Last saved {{time}}",
+  "lastSavedBy": "Last saved by {{name}}, {{time}}",
+  "loadLatest": "Load the latest",
+  "errors": {
+    "VALIDATION_FAILED": "The settings are not valid. Check the address and try again.",
+    "FORBIDDEN": "This account cannot change these settings. Ask your administrator for access.",
+    "REVISION_CONFLICT": "Someone else changed this just now. Load the latest, then make your change again.",
+    "UNKNOWN": "Could not save. Try again."
+  },
+  "invalid": {
+    "TOO_LONG": "The address is too long. Use at most 1024 characters.",
+    "NOT_HTTPS": "The address must start with https://",
+    "NOT_URL": "This is not a web address. Start with https:// and the name of your CRM.",
+    "HAS_CREDENTIALS": "Do not put a user name or password in the address.",
+    "UNKNOWN_VARIABLE": "Only {phone}, {interactionId}, {queue} and {contactId} can be used.",
+    "UNBALANCED_BRACES": "A { or } has no match. Write each variable as {phone}.",
+    "VARIABLE_IN_HOST": "A variable cannot be part of the site name. Use it after the first / of the path.",
+    "CONTROL_CHARACTERS": "The address cannot contain spaces or line breaks."
+  },
+  "preview": {
+    "title": "Preview",
+    "off": "Nothing is opened for calls while the template is empty.",
+    "invalid": "Fix the address to see the preview.",
+    "intro": "For a call with made-up values, D-Phone opens:",
+    "opensAt": "Opens on",
+    "needsNumber": "If a caller hides their number, this page is not opened and the Agent is told. Add {contactId} to open it for known customers anyway."
+  },
+  "help": {
+    "title": "How it works",
+    "https": "Only https addresses are allowed. D-Phone opens the page in the Agent's own browser.",
+    "encoded": "Every value is encoded, so a value can never change where the address points.",
+    "privacy": "Values follow the same data rules as the embedded CRM: a team without access to the customer, or a customer who objects, gets no number or customer id. A withheld caller number is left empty.",
+    "embedded": "If the CRM is embedded and holds the Agent's work, nothing is opened, because the CRM already shows the call.",
+    "history": "Every change is recorded in the configuration history.",
+    "variables": "Variables"
+  },
+  "variables": {
+    "phone": "The caller's number",
+    "interactionId": "The id of this call",
+    "queue": "The name of the queue",
+    "contactId": "The id of the customer in D-Contact, when known"
+  }
+}

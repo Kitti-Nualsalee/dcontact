@@ -161,7 +161,7 @@ export class ScreenPopService {
     const setting = await this.deps.screenPopLevel(actor.tenantId, hostOrigin);
     if (setting === 'off') return { status: 'off' };
 
-    const source = await this.source(actor, input.interactionId);
+    const source = await this.loadSource(actor, input.interactionId);
     if (!source) return { status: 'not_found' };
     const decision = await this.deps.disclosure.check({
       tenantId: actor.tenantId,
@@ -183,8 +183,8 @@ export class ScreenPopService {
     };
   }
 
-  /** only this agent's work (voice) */
-  private source(actor: ScreenPopActor, interactionId: string): Promise<ScreenPopSource | null> {
+  /** only this agent's work (voice); null when it is not theirs. Also used by the CRM URL (#1340) */
+  loadSource(actor: ScreenPopActor, interactionId: string): Promise<ScreenPopSource | null> {
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (tx) => {
       const row = await tx.interaction.findFirst({
         where: {

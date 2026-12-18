@@ -22,6 +22,7 @@ import { Icon, type IconName } from './icons';
 import { parts, readiness, readinessTone, type Tone } from '@d-contact/dphone-web/readiness';
 import { useDevice, type Device } from './use-device';
 import { useWork } from './use-work';
+import { useCrmPop } from './use-crm-pop';
 import { WorkTab } from './work-tab';
 import { WrapupScreen } from './wrapup-screen';
 import { useFlowData } from './use-flow-data';
@@ -394,6 +395,8 @@ function Phone(props: {
   const tabs = user.agent && !work.noAgent ? VIEWS : VIEWS.filter(([name]) => name !== 'work');
   const interaction = work.snapshot?.interaction;
   const interactionId = interaction?.id;
+  // #1340 (B1): the CRM page of the call, when the tenant set one
+  const crmPop = useCrmPop(interaction, user.agent);
   const loadChoices = useCallback(
     () => (interactionId ? work.dispositionChoices(interactionId) : Promise.resolve(null)),
     // `dispositionChoices` only reads the API ref
@@ -431,6 +434,7 @@ function Phone(props: {
           peer={device.peer}
           signInEnded={user.signInEnded === true}
           flowData={flowData}
+          crmNotice={crmPop && crmPop.interactionId === interactionId ? crmPop.notice : undefined}
           settings={settings}
         />
       </>

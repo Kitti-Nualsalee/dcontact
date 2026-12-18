@@ -131,6 +131,8 @@ export function CallScreen(props: {
   peer: CallPeer | undefined;
   signInEnded: boolean;
   flowData: readonly FlowDataItem[];
+  /** #1340 (B1): why the CRM page of this call was not opened, when the Agent should know */
+  crmNotice?: 'NO_IDENTIFIER' | 'FAILED' | undefined;
   settings: AppSettings;
 }) {
   const { t } = useTranslation();
@@ -189,6 +191,11 @@ export function CallScreen(props: {
         {props.signInEnded ? (
           <p className="dpd-muted-note" role="status">
             {t('call.signInEnded')}
+          </p>
+        ) : null}
+        {props.crmNotice ? (
+          <p className="dpd-muted-note" role="status">
+            {t(`call.crm.${props.crmNotice}`)}
           </p>
         ) : null}
         {call === 'ACTIVE' && props.muted ? (

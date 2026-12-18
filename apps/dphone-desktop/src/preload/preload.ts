@@ -20,6 +20,7 @@ const bridge: DphoneBridge = {
   setDeviceId: (deviceId) => ipcRenderer.invoke(IPC.setDeviceId, deviceId),
   callWork: () => ipcRenderer.invoke(IPC.callWork),
   api: (request) => ipcRenderer.invoke(IPC.api, request),
+  crmOpen: (interactionId, moment) => ipcRenderer.invoke(IPC.crmOpen, interactionId, moment),
   ownLease: () => ipcRenderer.invoke(IPC.ownLease),
   setOwnLease: (leaseId) => ipcRenderer.invoke(IPC.setOwnLease, leaseId),
   reportState: (state) => ipcRenderer.send(IPC.reportState, state),

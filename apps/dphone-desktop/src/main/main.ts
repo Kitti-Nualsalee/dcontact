@@ -31,12 +31,14 @@ import {
   type ApiRequest,
   type ApiResponse,
   type CallAction,
+  type CrmOpenResult,
   type LoginResult,
   type TrayState,
 } from '../shared/bridge';
 import { DEFAULT_LOCALE, NAMESPACE, resources } from '../shared/i18n';
 import { hubUrl, resolveConfig, type DesktopConfig } from './config';
 import { forwardApi, readCallWork, serverHasAgent } from './agent';
+import { CrmOpenedCalls, openCrmPage } from './crm-pop';
 import { OidcError, OidcSession, type SessionUser } from './oidc';
 import { LocalStorage } from './storage';
 import { callbackPage } from './callback-page';
@@ -461,6 +463,21 @@ async function start(): Promise<void> {
     if (!config || !oidc || !sessionUser()?.agent) return null;
     const accessToken = await oidc.accessToken().catch(() => undefined);
     return accessToken ? forwardApi(config.apiUrl, accessToken, request as ApiRequest) : null;
+  });
+  const crmOpened = new CrmOpenedCalls();
+  handle(IPC.crmOpen, async (interactionId, moment): Promise<CrmOpenResult> => {
+    if (!config || !oidc || !sessionUser()?.agent) return 'OFF';
+    const accessToken = await oidc.accessToken().catch(() => undefined);
+    if (!accessToken) return 'FAILED';
+    return openCrmPage(
+      {
+        apiUrl: config.apiUrl,
+        accessToken,
+        opened: crmOpened,
+        openExternal: (url) => shell.openExternal(url),
+      },
+      { interactionId, moment },
+    );
   });
   handle(IPC.ownLease, () => {
     const key = deviceKey();

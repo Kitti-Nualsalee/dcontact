@@ -14,3 +14,4 @@ export {
 export { coreNameFixtures, coreTimeZoneFixtures } from './core-settings-fixtures.js';
 export * from './outbound-voice';
 export * from './flows-switch';
+export * from './crm-url';

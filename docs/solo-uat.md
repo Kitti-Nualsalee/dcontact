@@ -386,6 +386,11 @@ service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` �
 หน้าเปิดด้วย `INBOUND_BLOCKS=on` ใน `solo.env` (มีเพียง API ที่อ่านค่านี้) อยู่ที่ Console **การกระจายสาย → บล็อกสายเข้า** Admin เพิ่มและลบ Supervisor อ่าน
 กฎที่มีอยู่ทำงานต่อแม้ปิดหน้า ทดลอง: บล็อกเบอร์ softphone 0810000001 ของ sim-carrier แล้วโทรเข้าเบอร์ของคิว ต้องได้ยินสัญญาณปฏิเสธ ไม่มีงานเกิดและจำนวนในหน้าเพิ่มหนึ่ง
 
+## หน้า CRM ของสาย (#1340 B1)
+
+migration `20270106090000_tenant_crm_url_settings` (ตารางตั้งค่าและ audit) หน้าเปิดด้วย `CRM_URL=on` ใน `solo.env` (มีเพียง API ที่อ่านค่านี้) อยู่ที่ Console **Integrations → หน้า CRM ของสาย** เฉพาะ Admin
+ทดลอง: ตั้ง template `https://crm.example.com/c?p={phone}` เปิดแอป D-Phone บนคอมแล้วรับสายเข้า เบราว์เซอร์ต้องเปิดหน้านั้นสายละครั้ง สายที่ผู้โทรซ่อนเบอร์ต้องไม่เปิดและแอปบอก Agent
+
 ## WFM (#1073, #1202, #1222)
 
 หน้า WFM ทั้งหมดให้บริการจาก API ส่วน service `wfm` ใน `infra/solo/app/docker-compose.yml` (หลัง compose profile `wfm`) คำนวณ adherence, กระดานสด และสถิติราย 15 นาทีที่ใช้พยากรณ์ worker อยู่ใน image `services` เดียวกับ API จึงไม่ต้อง build แยก

@@ -85,6 +85,17 @@ workflow `D-Phone desktop` ใน CI build ตัวติดตั้ง Window
 - CSP ของหน้า: script จากแอปเท่านั้น ต่อออกได้เฉพาะ WebSocket (Hub, SIP และ work session) ส่วน REST ของ Agent ผ่าน IPC `api` ที่ main process กรองเส้นทาง/วิธี/header ก่อนส่งพร้อม token (`apiRequestAllowed`)
 - WebRTC ใช้เฉพาะ interface ของ default route (`default_public_and_private_interfaces`) เพราะเครื่องที่มีหลายเครือข่าย (VPN, IPv6) ทำให้ FreeSWITCH สลับปลายทางเสียงระหว่าง DTLS handshake จนเสียงไม่มา พบตอนทดลองบน dev
 
+## เปิดหน้า CRM เมื่อรับสาย (#1340 B1)
+
+Admin ตั้ง URL template ต่อ tenant ใน Console **การฝัง (Integrations) → หน้า CRM ของสาย** (เปิดหน้าด้วย `CRM_URL=on` ใน env ของ API; ปิดอยู่ endpoint ไม่ถูก mount และแอปได้ 404 ซึ่งนับเป็นไม่ทำอะไร)
+
+- template เป็น `https` เท่านั้น ตัวแปรที่รองรับ `{phone}` `{interactionId}` `{queue}` `{contactId}` ใส่ได้เฉพาะหลัง host ทุกค่าถูก encode ไม่มี user/password ยาวไม่เกิน 1024 ตัวอักษร ว่าง = ปิด ตรวจที่ `packages/shared/src/crm-url.ts` (ใช้ร่วมกันทั้ง API และ Console)
+- เวลาเปิด: เมื่อ Agent รับสาย (ค่าเริ่มต้น) หรือเมื่อสายดัง (ถ้าตั้งเมื่อสายดัง การรับสายก็เปิดให้ถ้ายังไม่เคยเปิด)
+- server เป็นผู้ประกอบ URL ของสายหนึ่งสาย `POST /api/v1/workspace/agent/crm-screen-pop` `{ interactionId, moment }` ตอบเฉพาะสายของ Agent เองใน tenant เดียวกัน ค่าที่ใส่ผ่านกฎเดียวกับ screen-pop ที่ฝัง: ทีมไม่มีสิทธิ์ `VIEW` ได้แค่ `{interactionId}` ลูกค้าที่คัดค้านหรือมีข้อจำกัดไม่ได้เบอร์ เบอร์ที่ผู้โทรซ่อนเป็นค่าว่าง ถ้า template ใช้เฉพาะ `{phone}`/`{contactId}` เป็นตัวระบุลูกค้าและทุกตัวว่าง จะไม่เปิดและแอปบอก Agent บนหน้าสาย
+- ไม่เปิดเมื่อ lease ของ Agent เป็น `embedded` (CRM เด้งเองแล้ว)
+- main process เรียก route นี้ผ่าน IPC `api` (อยู่ใน allowlist เฉพาะ POST) แล้วเปิดด้วย `shell.openExternal` เฉพาะ URL `https` ที่ origin ตรงกับที่ server บอก (`crm-pop.ts`) และเปิดสายละครั้ง (จำ id ไว้ในหน่วยความจำของแอป รอดการต่อ socket ใหม่ แต่ไม่รอดการปิดแอป)
+- ค่าลูกค้าอยู่ใน URL จึงไปถึงเบราว์เซอร์และประวัติของเครื่อง Agent ระบบไม่บันทึก URL ที่ประกอบแล้ว การแก้ template บันทึก audit และอยู่ในประวัติการตั้งค่า (AM6)
+
 ## ทดลองบน dev stack (2 ธันวาคม 2569)
 
 บน Mac ใช้ `scripts/sales-demo-stack.mjs` (API ที่พอร์ต 3100 ด้วย `SALES_DEMO_API_PORT`, `DEVICE_HUB=on`, Workspace `VITE_SOFTPHONE_CONTROL=device-hub`) และสายจำลองจาก `scripts/sales-demo-call.mjs --echo`

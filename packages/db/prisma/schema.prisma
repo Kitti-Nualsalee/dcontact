@@ -8756,3 +8756,32 @@ model DispositionAuditEvent {
   @@index([tenantId, occurredAt(sort: Desc)], map: "disposition_audit_events_tenant_idx")
   @@map("disposition_audit_events")
 }
+
+/// #1340 (B1) the CRM page D-Phone desktop opens for a call; no row or an empty template = off
+model TenantCrmUrlSetting {
+  tenantId        String   @id @map("tenant_id") @db.Uuid
+  /// https URL with {phone}, {interactionId}, {queue}, {contactId}
+  urlTemplate     String   @default("") @map("url_template")
+  /// ANSWERED | RINGING
+  openOn          String   @default("ANSWERED") @map("open_on")
+  revision        Int      @default(1)
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("tenant_crm_url_settings")
+}
+
+/// #1340 audit of CRM URL changes — append-only for the app role
+model TenantCrmUrlAuditEvent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  actorUserId   String   @map("actor_user_id") @db.Uuid
+  changedKeys   String[] @default([]) @map("changed_keys")
+  before        Json
+  after         Json
+  correlationId String   @map("correlation_id")
+  occurredAt    DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  @@index([tenantId, occurredAt(sort: Desc)], map: "tenant_crm_url_audit_events_tenant_idx")
+  @@map("tenant_crm_url_audit_events")
+}
