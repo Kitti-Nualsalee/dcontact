@@ -21,6 +21,7 @@ import {
   groupChoices,
 } from '../../../../packages/agent-work/src/dispositions';
 import { errorKey } from './work-tab';
+import { wrapupKeys } from './wrapup-wording';
 
 /** how often a save at the end of the time limit is tried again */
 const RETRY_MS = 15_000;
@@ -175,7 +176,7 @@ export function WrapupScreen(props: {
       <div className="dpd-wrapup-head">
         <p className="dpd-hint">{t(props.chat ? 'wrapup.endedChat' : 'wrapup.ended')}</p>
         <h1 ref={heading} tabIndex={-1}>
-          {t('wrapup.title')}
+          {t(wrapupKeys(props.chat).title)}
         </h1>
         {props.caller ? <p className="dpd-number">{props.caller}</p> : null}
         {props.more ? (
@@ -294,7 +295,7 @@ export function WrapupScreen(props: {
       >
         {props.pending ? t('wrapup.saving') : t('wrapup.save')}
       </Button>
-      <p className="dpd-small">{t('wrapup.notice')}</p>
+      <p className="dpd-small">{t(wrapupKeys(props.chat).notice)}</p>
       {props.onHangup ? (
         <Button className="dpd-wide" onPress={props.onHangup}>
           {t('wrapup.hangupOpen')}
