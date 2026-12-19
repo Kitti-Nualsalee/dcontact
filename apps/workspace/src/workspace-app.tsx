@@ -3977,6 +3977,33 @@ function AgentWorkspace({
     leasePanelShown && leaseOnGate && (leaseElsewhere || lease.phase === 'error') ? (
       <WorkSessionPanel {...leaseProps} inline />
     ) : undefined;
+  // #1340 the embedded page returns early (no `alerts`): work in hand while this place has no lease still needs to say
+  // where the lease went and, when the server allows it (wrap-ups only), offer the move
+  const embeddedWorkHeld =
+    embedded && sessionReady && enforced && !leaseHeld && workInHand ? (
+      lease.phase === 'error' ||
+      ((lease.phase === 'standby' || lease.phase === 'takingOver') && lease.holder) ? (
+        <WorkSessionPanel {...leaseProps} inline />
+      ) : lease.phase === 'standby' ? (
+        <p className="aw-warning" role="alert">
+          {t('lease.inHand')}
+        </p>
+      ) : null
+    ) : null;
+  // the embedded page has no status selector: this is how an Agent ends work cleanly (Offline + releasing the lease)
+  const embeddedEndWork =
+    embedded && leaseHeld && !signOutLosesWork && api?.setAgentState ? (
+      <div className="aw-actions">
+        <Button variant="ghost" isDisabled={endingWork} onPress={() => void endWork()}>
+          {t('agentStatus.endWork')}
+        </Button>
+        {statusError === 'endWork' ? (
+          <p className="aw-warning" role="alert">
+            {t('agentStatus.endWorkFailed')}
+          </p>
+        ) : null}
+      </div>
+    ) : null;
   const leasePanel =
     leasePanelShown && !leaseOnGate ? (
       <WorkSessionPanel
@@ -3984,6 +4011,7 @@ function AgentWorkspace({
         onAcquire={() => {
           leaderElection.claim();
           setWorkingTab(true);
+          setWorkEnded(false);
           void leaseClient.current?.acquire();
         }}
         onTakeover={leaseProps.onTakeover}
@@ -4145,6 +4173,7 @@ function AgentWorkspace({
     return (
       <div className="aw-root aw-embedded" data-phone-control="device-hub">
         {statusStrip}
+        {embeddedWorkHeld}
         {noOnlineDevice && deviceItems !== undefined ? (
           <p className="aw-warning" role="status" data-testid="embed-open-dphone">
             {td('deviceHub.embedOpenApp')}
@@ -4171,6 +4200,7 @@ function AgentWorkspace({
           </p>
         ) : null}
         {availability !== 'AVAILABLE' ? availabilityPanel : null}
+        {embeddedEndWork}
         {leasePanel}
       </div>
     );
@@ -4180,6 +4210,7 @@ function AgentWorkspace({
     return (
       <div className="aw-root aw-embedded">
         {statusStrip}
+        {embeddedWorkHeld}
         {mediaOwner ? (
           <DphoneWidget
             view={view}
@@ -4202,6 +4233,7 @@ function AgentWorkspace({
         {mediaReadiness !== 'READY' ? mediaPanel : null}
         {availability !== 'AVAILABLE' ? availabilityPanel : null}
         <audio ref={remoteAudio} autoPlay className="aw-remote-audio" />
+        {embeddedEndWork}
         {leasePanel}
       </div>
     );

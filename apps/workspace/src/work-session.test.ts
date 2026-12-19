@@ -533,6 +533,47 @@ test('#1340 C1: a tab that becomes the leader later also takes back its own leas
   assert.deepEqual(api.calls, ['status', 'acquire:embedded']);
 });
 
+test('#1340 an embed that lost its lease while its call kept it takes the same lease back at once, and a manual check does too', async () => {
+  const own = {
+    ...holderA,
+    leaseId: 'lease-before',
+    surface: 'embedded' as const,
+    busy: true,
+    lapsed: true,
+  };
+  const clock = fakeClock();
+  const api = fakeApi(clock);
+  api.impl.resumableLeaseId = () => 'lease-before';
+  const client = new WorkSessionClient({
+    surface: 'embedded',
+    api: api.impl,
+    busy: () => true,
+    now: clock.now,
+    timers: clock.timers,
+  });
+  await client.start({ autoAcquire: true });
+  assert.equal(client.current().phase, 'held');
+  api.status = { holder: own };
+  client.handleSocketEvent({ type: 'lease.expired', leaseId: 'lease-new' });
+  await flush();
+  assert.deepEqual(api.calls.slice(-3), ['acquire:embedded', 'status', 'acquire:embedded']);
+  assert.equal(client.current().phase, 'held');
+  // someone else's lease is only shown, never taken
+  const other = fakeApi(clock);
+  other.status = { holder: { ...own, leaseId: 'lease-other' } };
+  other.impl.resumableLeaseId = () => 'lease-before';
+  const bystander = new WorkSessionClient({
+    surface: 'embedded',
+    api: other.impl,
+    now: clock.now,
+    timers: clock.timers,
+  });
+  await bystander.start({ autoAcquire: false });
+  await bystander.refresh();
+  assert.equal(other.calls.includes('acquire:embedded'), false);
+  assert.equal(bystander.current().phase, 'standby');
+});
+
 test('#1340 canMoveFrom: free of work, or lapsed with only wrap-ups left', () => {
   assert.equal(canMoveFrom(holderA), true);
   assert.equal(canMoveFrom({ ...holderA, busy: true }), false);

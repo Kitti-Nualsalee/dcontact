@@ -447,6 +447,12 @@ export class WorkSessionClient {
     try {
       const status = await this.options.api.status();
       if (generation !== this.generation || this.stopped) return;
+      // #1340 the holder is this embed's own lease that lapsed while its call or wrap-up kept it: the server hands it
+      // back to the same embed, so take it back instead of waiting for a move that is not allowed
+      if (!extra.rejection && status.holder?.busy && this.isOwnLease(status.holder)) {
+        await this.acquire();
+        return;
+      }
       this.enterStandby({ holder: status.holder, loss, rejection: extra.rejection });
     } catch {
       if (generation !== this.generation) return;

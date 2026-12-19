@@ -101,7 +101,11 @@ export function WorkSessionPanel({
         {holder ? <HolderFacts holder={holder} /> : null}
         {busy ? (
           <p className="aw-note" role="status">
-            {lapsedWrapups ? t('lease.lapsedWrapups', { count: wrapupCount }) : t('lease.busy')}
+            {lapsedWrapups
+              ? t('lease.lapsedWrapups', { count: wrapupCount })
+              : holder?.lapsed
+                ? t('lease.lapsedActive')
+                : t('lease.busy')}
           </p>
         ) : null}
         {rejection ? (

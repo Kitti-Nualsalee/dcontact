@@ -273,3 +273,86 @@ test('the owner does not use the iframe original refresh token, and after closin
   await owner.close();
   await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.disconnected'));
 });
+
+test('#1340: an owner window reloaded after the CRM page reloaded has no opener, still starts, resumes its lease, and the launcher reattaches to it', async ({
+  page,
+}) => {
+  const { server, frame, owner, phone } = await activeOwner(page);
+  const lease = server.lease;
+  expect(lease).toBeTruthy();
+  const popups: unknown[] = [];
+  page.on('popup', (popup) => popups.push(popup));
+  server.state = 'NONE';
+  // 1. the CRM page reloads: the iframe that opened the owner is gone
+  await page.reload();
+  await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.connected'));
+  // 2. the owner reloads while no opener exists
+  await owner.reload();
+  expect(await owner.evaluate(() => window.opener === null)).toBe(true);
+  await expect(owner.getByRole('status').first()).toHaveText(
+    th('dphone:embedAuth.status.signed-in'),
+  );
+  // the leader election of the origin hands the reloaded page its turn after the old page's claim runs out
+  await expect
+    .poll(() => server.leaseBodies.filter((body) => body.resumeLeaseId === lease).length, {
+      timeout: 20_000,
+    })
+    .toBeGreaterThan(0);
+  expect(server.lease).toBe(lease);
+  expect(await owner.evaluate(() => document.body.innerText.trim().length)).toBeGreaterThan(0);
+  // 3. the launcher finds that window by itself instead of opening another one
+  const checks = server.ownerPolicyChecks;
+  await frame.getByRole('button', { name: th('dphone:embedOwner.open') }).click();
+  await expect.poll(() => server.ownerPolicyChecks).toBeGreaterThan(checks);
+  await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.connected'));
+  expect(popups).toHaveLength(0);
+  // no token ever reaches the CRM page
+  const hostSurface = await page.evaluate(() =>
+    JSON.stringify({
+      html: document.documentElement.outerHTML,
+      messages: (window as unknown as { __messages: unknown[] }).__messages,
+      storage: { ...sessionStorage },
+    }),
+  );
+  expect(hostSurface).not.toContain(ACCESS_TOKEN);
+  expect(hostSurface).not.toContain(REFRESH_TOKEN);
+  expect(phone).toBeDefined();
+  await owner.close();
+});
+
+test('#1340: an owner that lost its stored identity renders nothing, and the button reopens it after the handshake times out', async ({
+  page,
+}) => {
+  const { frame, owner } = await activeOwner(page);
+  await page.reload();
+  await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.connected'));
+  await owner.evaluate(() => sessionStorage.removeItem('dphone-embed:owner'));
+  await owner.reload();
+  await expect(owner.getByRole('status')).toHaveCount(0);
+  await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.disconnected'));
+  const [fresh] = await Promise.all([
+    page.waitForEvent('popup', { timeout: 15_000 }),
+    frame.getByRole('button', { name: th('dphone:embedOwner.open') }).click(),
+  ]);
+  await expect(fresh.getByRole('button', { name: th('dphone:embedAuth.signIn') })).toBeVisible();
+  await expect.poll(() => owner.isClosed()).toBe(true);
+  await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.connected'));
+  await fresh.close();
+});
+
+test('#1340: an owner for an origin the allowlist no longer holds does not start on its stored identity', async ({
+  page,
+}) => {
+  const { frame, owner } = await activeOwner(page);
+  await page.reload();
+  await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.connected'));
+  await owner.evaluate(() =>
+    sessionStorage.setItem(
+      'dphone-embed:owner',
+      JSON.stringify({ tenant: 'demo', hostOrigin: 'https://evil.example.test' }),
+    ),
+  );
+  await owner.reload();
+  await expect(owner.getByRole('status')).toHaveCount(0);
+  await owner.close();
+});
