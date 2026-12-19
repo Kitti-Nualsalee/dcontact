@@ -24,6 +24,12 @@ export interface WorkSessionHolder {
   acquiredAt: string;
   /** has a call or wrap-up — cannot move until the work ends */
   busy: boolean;
+  /** #1340 how many wrap-ups wait there */
+  wrapupCount?: number;
+  /** #1340 the place stopped sending heartbeats while its work kept the lease */
+  lapsed?: boolean;
+  /** #1340 busy only with wrap-ups and lapsed: the same user may move here after confirming */
+  takeoverable?: boolean;
 }
 
 export interface WorkSessionLease {
@@ -63,6 +69,8 @@ export interface WorkSessionApi {
   acquire(surface: WorkSessionSurface): Promise<WorkSessionLease>;
   takeover(surface: WorkSessionSurface, expectedLeaseId: string): Promise<WorkSessionLease>;
   release(leaseId: string, options?: { keepalive?: boolean }): Promise<void>;
+  /** #1340 C1: the lease this page held before it reloaded, if any (embed only) */
+  resumableLeaseId?(): string | undefined;
 }
 
 export interface WorkSessionApiOptions {
@@ -73,9 +81,24 @@ export interface WorkSessionApiOptions {
   hostOrigin?: string;
   /** E1.14: fetch that attaches the token itself (see `AgentWorkspaceApiOptions.authorizedFetch`) */
   authorizedFetch?: (url: string, init: RequestInit) => Promise<Response>;
+  /**
+   * #1340 C1: the lease this embed held before the page reloaded — sent with a plain acquire so the server can hand
+   * the same lease back (same user, surface and host origin) instead of reporting it as held by another place
+   */
+  resumeLeaseId?: () => string | undefined;
+  /**
+   * #1340 the Hub device of this surface, sent with a takeover so the new lease starts with it attached (a device can
+   * otherwise be attached only when no work is pending). Never sent by Workspace in a browser
+   */
+  voiceDeviceId?: () => string | undefined;
 }
 
 const PATH = '/api/v1/me/work-session';
+
+/** #1340 the Agent can move work from a holder that has no call or wrap-up open, or whose lease lapsed with only wrap-ups left */
+export function canMoveFrom(holder: WorkSessionHolder): boolean {
+  return !holder.busy || holder.takeoverable === true;
+}
 
 function parseHolder(value: unknown): WorkSessionHolder | undefined {
   if (!value || typeof value !== 'object') return undefined;
@@ -94,6 +117,11 @@ function parseHolder(value: unknown): WorkSessionHolder | undefined {
     hostOrigin: typeof holder.hostOrigin === 'string' ? holder.hostOrigin : null,
     acquiredAt: holder.acquiredAt,
     busy: holder.busy,
+    ...(typeof holder.wrapupCount === 'number' && holder.wrapupCount > 0
+      ? { wrapupCount: holder.wrapupCount }
+      : {}),
+    ...(holder.lapsed === true ? { lapsed: true } : {}),
+    ...(holder.takeoverable === true ? { takeoverable: true } : {}),
   };
 }
 
@@ -163,6 +191,7 @@ export function createWorkSessionApi(options: WorkSessionApiOptions): WorkSessio
   }
 
   return {
+    resumableLeaseId: () => (options.hostOrigin ? options.resumeLeaseId?.() : undefined),
     async status() {
       const result = await call('GET', '');
       // #583: the lease is enforced for every tenant — 403/404/5xx is not "not enforced" but a failure that must be retried
@@ -171,12 +200,21 @@ export function createWorkSessionApi(options: WorkSessionApiOptions): WorkSessio
       return { holder: parseHolder(body.holder) ?? null };
     },
     async acquire(surface) {
-      const result = await call('POST', '', requestBody(surface));
+      const resumeLeaseId = surface === 'embedded' ? options.resumeLeaseId?.() : undefined;
+      const result = await call('POST', '', {
+        ...requestBody(surface),
+        ...(resumeLeaseId ? { resumeLeaseId } : {}),
+      });
       if (result.status !== 201 && result.status !== 200) throw failure(result);
       return parseLease(result.body);
     },
     async takeover(surface, expectedLeaseId) {
-      const result = await call('POST', '/takeover', { ...requestBody(surface), expectedLeaseId });
+      const voiceDeviceId = surface === 'workspace' ? undefined : options.voiceDeviceId?.();
+      const result = await call('POST', '/takeover', {
+        ...requestBody(surface),
+        expectedLeaseId,
+        ...(voiceDeviceId ? { voiceDeviceId } : {}),
+      });
       if (result.status !== 201 && result.status !== 200) throw failure(result);
       return parseLease(result.body);
     },
@@ -321,7 +359,7 @@ export class WorkSessionClient {
       changed &&
       autoAcquire &&
       this.state.phase === 'standby' &&
-      !this.state.holder &&
+      (!this.state.holder || this.isOwnLease(this.state.holder)) &&
       !this.state.loss
     ) {
       void this.acquire();
@@ -358,7 +396,8 @@ export class WorkSessionClient {
       await this.acquire();
       return;
     }
-    if (holder.busy) {
+    // #1340 a lapsed place with only wrap-ups left can be moved from: the server decides and checks it again
+    if (!canMoveFrom(holder)) {
       this.enterStandby({ holder, loss: standby.loss, rejection: 'busy' });
       return;
     }
@@ -482,7 +521,8 @@ export class WorkSessionClient {
     try {
       const status = await this.options.api.status();
       if (generation !== this.generation) return;
-      if (this.autoAcquire && !status.holder) {
+      // #1340 C1: the holder is this embed's own lease from before a reload: take it back (the server checks it again)
+      if (this.autoAcquire && (!status.holder || this.isOwnLease(status.holder))) {
         await this.acquire();
         return;
       }
@@ -491,6 +531,13 @@ export class WorkSessionClient {
       if (generation !== this.generation) return;
       this.fail();
     }
+  }
+
+  /** #1340 C1: the holder is the lease this embed held before its page reloaded */
+  private isOwnLease(holder: WorkSessionHolder): boolean {
+    return (
+      holder.surface === 'embedded' && holder.leaseId === this.options.api.resumableLeaseId?.()
+    );
   }
 
   private hold(lease: WorkSessionLease): void {

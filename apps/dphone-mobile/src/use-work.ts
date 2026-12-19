@@ -189,8 +189,12 @@ export function useWork(props: {
     }
   }, [held, lease, ownLeaseId]);
   // a D-Phone lease kept by a call or wrap-up that this app may have left behind when it was closed
+  // only the lease this phone itself held: another D-Phone (the desktop app) holds `dphone` leases too
   const leftBusy =
-    lease.phase === 'standby' && lease.holder?.surface === 'dphone' && lease.holder.busy;
+    lease.phase === 'standby' &&
+    !!ownLeaseId &&
+    lease.holder?.leaseId === ownLeaseId &&
+    lease.holder.busy;
   const watch = held ?? (leftBusy ? 'left-busy' : undefined);
 
   // while working here (or finishing what was left): the state is read regularly

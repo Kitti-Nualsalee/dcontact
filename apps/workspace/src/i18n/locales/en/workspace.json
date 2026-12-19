@@ -175,6 +175,8 @@
       "embedded": "dphone embedded in {{origin}}"
     },
     "busy": "A call or wrap-up is in progress there; you can move once it ends",
+    "lapsedWrapups_one": "1 wrap-up is waiting at your previous place, which stopped responding. Move work here to finish it here and keep taking work",
+    "lapsedWrapups_other": "{{count}} wrap-ups are waiting at your previous place, which stopped responding. Move work here to finish them here and keep taking work",
     "loss": {
       "takeover": "Work moved to another place; this place stopped taking new work",
       "expired": "The connection was lost for too long; this place stopped taking new work",
@@ -192,9 +194,13 @@
     "refresh": "Check again",
     "confirmTitle": "Move work here?",
     "confirmBody": "The current place stops taking work immediately, and offers waiting to be accepted return to the queue",
+    "confirmLapsedWrapups_one": "The 1 pending wrap-up moves here with the work and must be finished in this tab",
+    "confirmLapsedWrapups_other": "The {{count}} pending wrap-ups move here with the work and must be finished in this tab",
     "confirm": "Confirm move",
     "cancel": "Cancel",
-    "inHand": "This place stopped taking new work — your current call or work can continue until it ends"
+    "inHand": "This place stopped taking new work — your current call or work can continue until it ends",
+    "movedWrapups_one": "1 wrap-up to finish here",
+    "movedWrapups_other": "{{count}} wrap-ups to finish here"
   },
   "layout": {
     "work": "My work",

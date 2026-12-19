@@ -116,6 +116,7 @@
     "team": "ทีม",
     "notReadyReasons": "เหตุผล Not Ready",
     "agentPolicy": "กติกาการทำงานของ Agent",
+    "crmUrl": "หน้า CRM ของสาย",
     "accountPolicy": "นโยบายบัญชี",
     "webchatWidget": "Web Chat",
     "lineChannel": "LINE",
@@ -223,7 +224,9 @@
     "connectionId": "ปลายทาง",
     "script": "บทของบอตฝึก",
     "redact": "ข้อมูลที่ปิดบังก่อนส่ง",
-    "monthlySessionLimit": "จำนวนการสนทนาต่อเดือน"
+    "monthlySessionLimit": "จำนวนการสนทนาต่อเดือน",
+    "urlTemplate": "URL template ของ CRM",
+    "openOn": "เวลาที่ D-Phone เปิด CRM"
   },
   "moreFailed": "โหลดรายการเก่าไม่สำเร็จ กดอีกครั้งเพื่อลองใหม่",
   "valueLabels": {
@@ -236,6 +239,10 @@
       "OFF": "ปิด",
       "AUTOMATIC": "ทุกสายอัตโนมัติ",
       "MANUAL": "เมื่อสั่ง"
+    },
+    "openOn": {
+      "ANSWERED": "เมื่อ Agent รับสาย",
+      "RINGING": "เมื่อสายดัง"
     },
     "locale": {
       "th": "ไทย",

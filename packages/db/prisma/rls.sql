@@ -103,6 +103,8 @@ BEGIN
     'tenant_chat_settings', 'tenant_chat_settings_audit_events',
     -- #1325: the work rules of the Agents
     'tenant_agent_policies', 'tenant_agent_policy_audit_events',
+    -- #1340: the CRM page D-Phone desktop opens for a call
+    'tenant_crm_url_settings', 'tenant_crm_url_audit_events',
     -- #1327: numbers whose calls the tenant refuses
     'inbound_block_rules', 'inbound_block_audit_events',
     -- #AM3: tenant dispositions, their sets and the queue binding
@@ -182,6 +184,8 @@ REVOKE UPDATE, DELETE ON tenant_chat_settings_audit_events FROM dcontact_app;
 REVOKE DELETE ON tenant_chat_settings FROM dcontact_app;
 REVOKE UPDATE, DELETE ON tenant_agent_policy_audit_events FROM dcontact_app;
 REVOKE DELETE ON tenant_agent_policies FROM dcontact_app;
+REVOKE UPDATE, DELETE ON tenant_crm_url_audit_events FROM dcontact_app;
+REVOKE DELETE ON tenant_crm_url_settings FROM dcontact_app;
 -- #1327: a rule is added or removed, never edited; only its counter moves
 REVOKE UPDATE ON inbound_block_rules FROM dcontact_app;
 GRANT UPDATE (hit_count, last_hit_at) ON inbound_block_rules TO dcontact_app;

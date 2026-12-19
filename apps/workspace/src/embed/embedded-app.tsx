@@ -5,15 +5,18 @@
 import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { SessionLocaleProvider, useTranslation } from '@d-contact/i18n/react';
-import { Button } from '@d-contact/ui-react';
+import { Button, ToastRegion } from '@d-contact/ui-react';
 import { createAgentWorkspaceApi, type AgentWorkspaceApi } from '../agent-api.js';
 import { BrowserDphone } from '../dphone/dphone.js';
 import { SipJsBrowserTransport } from '../dphone/sip-js-transport.js';
 import { appI18n } from '../i18n/index.js';
+import { VOICE_DEVICES_PATH } from '../devices/device-api.js';
+import { askDeviceHub, type DeviceHubTrouble } from '../external-phone-control.js';
 import { WorkspaceApp, type DphoneFactory } from '../workspace-app.js';
 import { createWorkSessionApi } from '../work-session.js';
 import type { EmbedRuntime, PrefillState } from './embed-runtime.js';
 import type { EmbeddedAuth } from './embedded-auth.js';
+import { createLeaseMemory } from './lease-memory.js';
 import type { HostOriginLock } from './origin-lock.js';
 import '../workspace-app.css';
 
@@ -58,6 +61,70 @@ function ClickToCallPrompt({ runtime }: { runtime: EmbedRuntime }) {
   );
 }
 
+const ASK_TIMEOUT_MS = 10_000;
+const FIRST_RETRY_MS = 2_000;
+const LAST_RETRY_MS = 30_000;
+
+/**
+ * #1340 C1: whether the tenant has Device Hub on, asked once per page after sign-in. Not guessed while the API is away:
+ * a wrong guess would put the call audio in the CRM page instead of on the Agent's D-Phone. The answer is kept so the
+ * phone never changes under a live call.
+ */
+function useDeviceHub(auth: EmbeddedAuth, apiBaseUrl: string, signedIn: boolean) {
+  const [answer, setAnswer] = useState<boolean>();
+  const [trouble, setTrouble] = useState<DeviceHubTrouble>();
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    if (!signedIn || answer !== undefined) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const ask = async (failures: number) => {
+      const result = await askDeviceHub(() =>
+        auth.fetch(`${apiBaseUrl.replace(/\/$/, '')}${VOICE_DEVICES_PATH}`, {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
+        }),
+      );
+      if (cancelled) return;
+      if (typeof result === 'boolean') {
+        setTrouble(undefined);
+        setAnswer(result);
+        return;
+      }
+      if (failures >= 2) setTrouble(result);
+      const delay = Math.min(FIRST_RETRY_MS * 2 ** failures, LAST_RETRY_MS);
+      timer = window.setTimeout(() => void ask(failures + 1), delay * (0.75 + Math.random() / 2));
+    };
+    void ask(0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [auth, apiBaseUrl, signedIn, answer, round]);
+  return { answer, trouble, retry: () => setRound((value) => value + 1) };
+}
+
+function DeviceHubQuestion({
+  hub,
+}: {
+  hub: { trouble: DeviceHubTrouble | undefined; retry: () => void };
+}) {
+  const { t } = useTranslation('workspace');
+  return (
+    <section className="aw-root aw-embedded aw-phone-question">
+      <div role="status">
+        <h2>{t(hub.trouble ? 'phoneControl.failedTitle' : 'phoneControl.title')}</h2>
+        <p>{t(hub.trouble ? `phoneControl.${hub.trouble}` : 'phoneControl.detail')}</p>
+      </div>
+      {hub.trouble ? (
+        <Button variant="secondary" onPress={hub.retry}>
+          {t('phoneControl.retry')}
+        </Button>
+      ) : null}
+    </section>
+  );
+}
+
 function EmbeddedApp({ auth, runtime, lock, apiBaseUrl, createDphone }: EmbeddedAppProps) {
   const [status, setStatus] = useState(auth.status);
   useEffect(() => auth.subscribe(setStatus), [auth]);
@@ -93,6 +160,10 @@ function EmbeddedApp({ auth, runtime, lock, apiBaseUrl, createDphone }: Embedded
         ),
     };
   }, [apiBaseUrl, auth, fetchWithToken, lock]);
+  const leaseMemory = useMemo(
+    () => createLeaseMemory(() => window.sessionStorage, lock.origin),
+    [lock],
+  );
   const workSession = useMemo(
     () =>
       createWorkSessionApi({
@@ -100,26 +171,34 @@ function EmbeddedApp({ auth, runtime, lock, apiBaseUrl, createDphone }: Embedded
         accessToken: () => auth.accessToken(),
         authorizedFetch: fetchWithToken,
         hostOrigin: lock.origin,
+        resumeLeaseId: () => leaseMemory.resume(),
       }),
-    [apiBaseUrl, auth, fetchWithToken, lock],
+    [apiBaseUrl, auth, fetchWithToken, lock, leaseMemory],
   );
   // never logged in = the login bar (DOM) is already running; once logged in keep dphone even if a new login is needed (the call is not dropped)
   const [started, setStarted] = useState(status === 'signed-in');
   useEffect(() => {
     if (status === 'signed-in') setStarted(true);
   }, [status]);
+  const deviceHub = useDeviceHub(auth, apiBaseUrl, started);
   if (!started) return null;
+  if (deviceHub.answer === undefined) return <DeviceHubQuestion hub={deviceHub} />;
   return (
     <>
       <ClickToCallPrompt runtime={runtime} />
+      <ToastRegion />
       <WorkspaceApp
         api={api}
         workSession={workSession}
         workSessionSurface="embedded"
         variant="embedded"
+        phoneControlMode={deviceHub.answer ? 'device-hub' : 'browser'}
         createDphone={createDphone ?? createProductionDphone}
         onCallEvent={(event) => runtime.onCallEvent(event)}
-        onLeaseChange={(leaseId) => runtime.setLease(leaseId)}
+        onLeaseChange={(leaseId) => {
+          leaseMemory.changed(leaseId);
+          runtime.setLease(leaseId);
+        }}
       />
     </>
   );

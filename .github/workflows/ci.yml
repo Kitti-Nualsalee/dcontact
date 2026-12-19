@@ -251,6 +251,9 @@ jobs:
       - name: Check the block list of incoming calls (#1327), its permissions, history and isolation under real RLS
         run: pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/inbound-blocks.integration.ts
 
+      - name: Check the CRM URL of D-Phone desktop (#1340), its permissions, privacy rules, history and isolation under real RLS
+        run: pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/crm-url.integration.ts
+
       - name: Check the roles and permissions page (#1323) from the mounted controllers under real RLS
         run: pnpm --filter @d-contact/api exec tsx --test --test-concurrency=1 src/role-capabilities.integration.ts
 

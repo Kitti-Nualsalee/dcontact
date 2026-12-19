@@ -54,6 +54,8 @@ import { createConfigHistoryApi } from './config-history/api.js';
 import { ConfigHistoryPage } from './config-history/config-history-page.js';
 import { createInboundBlocksApi } from './inbound-blocks/api.js';
 import { InboundBlocksPage } from './inbound-blocks/inbound-blocks-page.js';
+import { createCrmUrlApi } from './crm-url/api.js';
+import { CrmUrlPage } from './crm-url/crm-url-page.js';
 import { createRolesApi } from './roles/api.js';
 import { RolesPage } from './roles/roles-page.js';
 import { createEmbedOriginApi } from './dphone-embedding/api.js';
@@ -439,6 +441,22 @@ function ConsoleE2eRoot() {
         <InboundBlocksPage
           api={createInboundBlocksApi({ baseUrl, accessToken: () => 'e2e-access-token' })}
         />
+      </ConsoleShell>
+    );
+  }
+  if (view === 'crm-url') {
+    // #1340: browser-test harness — the test answers `/api/v1/tenant/crm-url` itself
+    const baseUrl =
+      (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? window.location.origin;
+    return (
+      <ConsoleShell
+        {...e2eShellUser(url.searchParams.get('tenant') ?? undefined)}
+        apiBaseUrl={baseUrl}
+        accessToken={() => 'e2e-access-token'}
+        tenantAlias={url.searchParams.get('tenant') ?? 'demo'}
+        appId="crm-url"
+      >
+        <CrmUrlPage api={createCrmUrlApi({ baseUrl, accessToken: () => 'e2e-access-token' })} />
       </ConsoleShell>
     );
   }
