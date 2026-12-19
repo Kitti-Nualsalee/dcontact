@@ -9,6 +9,8 @@ const root = path.resolve(__dirname, '../..');
 const shared = [
   path.join(root, 'packages/device-protocol/src'),
   path.join(root, 'packages/ui/src'),
+  // the lease link, Agent API client and disposition helpers, shared with D-Phone desktop (#1340)
+  path.join(root, 'packages/agent-work/src'),
   // the work session lease client of Workspace (#1115); it imports nothing
   path.join(root, 'apps/workspace/src'),
 ];

@@ -4,6 +4,7 @@ import {
   AgentApiError,
   createAgentApi,
   parseReasons,
+  parseChatWrapups,
   parseSnapshot,
   wrapupNote,
 } from './agent-api';
@@ -61,7 +62,7 @@ test('a snapshot keeps the state and the call in hand with its wrap-up policy', 
         queue: 'Sales',
         flowData: [{ key: 'member', label: 'Member number', value: '1234567' }],
       },
-      features: { callbacks: false, preview: false },
+      features: { callbacks: false, preview: false, webchat: false },
     },
   );
   // the capability flag says nothing about this call: its queue default is LEGACY
@@ -78,7 +79,7 @@ test('a snapshot keeps the state and the call in hand with its wrap-up policy', 
     reasonCode: null,
     systemReason: null,
     interaction: null,
-    features: { callbacks: false, preview: false },
+    features: { callbacks: false, preview: false, webchat: false },
   });
   assert.equal(
     parseSnapshot({ agent: { state: 'AVAILABLE' }, interaction: { id: 1 } }).interaction,
@@ -90,11 +91,11 @@ test('a snapshot keeps the state and the call in hand with its wrap-up policy', 
 test('the Work tab features follow the capabilities of the deployment', () => {
   assert.deepEqual(
     parseSnapshot({
-      capabilities: { agentCallbacksV1: 1, outboundPreviewV1: 1 },
+      capabilities: { agentCallbacksV1: 1, outboundPreviewV1: 1, webchatV1: 1 },
       agent: { state: 'AVAILABLE' },
       interaction: null,
     }).features,
-    { callbacks: true, preview: true },
+    { callbacks: true, preview: true, webchat: true },
   );
   // only version 1 is understood; anything else stays off
   assert.deepEqual(
@@ -102,8 +103,46 @@ test('the Work tab features follow the capabilities of the deployment', () => {
       capabilities: { agentCallbacksV1: 2, outboundPreviewV1: true },
       agent: { state: 'AVAILABLE' },
     }).features,
-    { callbacks: false, preview: false },
+    { callbacks: false, preview: false, webchat: false },
   );
+});
+
+test('#1340 the chats waiting for their result are read from the chat list, and only those', () => {
+  assert.deepEqual(
+    parseChatWrapups({
+      maxChatsPerAgent: 3,
+      chats: [
+        {
+          interactionId: 'a1',
+          channel: 'WEBCHAT',
+          state: 'WRAPUP',
+          visitorLabel: 'AB12',
+          queueName: 'Sales',
+        },
+        {
+          interactionId: 'a2',
+          channel: 'LINE',
+          state: 'ACTIVE',
+          visitorLabel: 'X',
+          queueName: null,
+        },
+        {
+          interactionId: 'a3',
+          channel: 'LINE',
+          state: 'WRAPUP',
+          visitorLabel: 'Somchai',
+          queueName: null,
+        },
+        { interactionId: 'a4', channel: 'EMAIL', state: 'WRAPUP' },
+        { channel: 'WEBCHAT', state: 'WRAPUP' },
+      ],
+    }),
+    [
+      { id: 'a1', channel: 'WEBCHAT', label: 'AB12', queue: 'Sales' },
+      { id: 'a3', channel: 'LINE', label: 'Somchai', queue: null },
+    ],
+  );
+  assert.throws(() => parseChatWrapups({}), AgentApiError);
 });
 
 test('Not Ready reasons keep only well-formed entries', () => {
@@ -298,4 +337,28 @@ test('AM2.2: when the time is up a wrap-up without a note is sent, marked as suc
     commandId: 'c-1',
     timedOut: true,
   });
+});
+
+test('#1340: the policy says whether a Not Ready reason is required, and Not Ready may go without one', async () => {
+  const { api, calls } = fakeApi((url) =>
+    url.endsWith('/not-ready-reasons')
+      ? {
+          status: 200,
+          body: {
+            reasons: [{ code: 'LUNCH', labelTh: 'Lunch TH', labelEn: 'Lunch' }],
+            reasonRequired: false,
+          },
+        }
+      : { status: 200, body: {} },
+  );
+  const policy = await api.notReadyPolicy();
+  assert.equal(policy.reasonRequired, false);
+  assert.equal(policy.reasons.length, 1);
+  await api.setState(LEASE, { state: 'BREAK' });
+  assert.deepEqual(JSON.parse(String(calls.at(-1)?.init.body)), { state: 'BREAK' });
+});
+
+test('#1340: an older server without `reasonRequired` still requires a reason', async () => {
+  const { api } = fakeApi(() => ({ status: 200, body: { reasons: [] } }));
+  assert.equal((await api.notReadyPolicy()).reasonRequired, true);
 });

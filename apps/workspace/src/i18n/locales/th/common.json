@@ -33,6 +33,7 @@
       "businessHours": "เวลาทำการ",
       "dispositions": "ผลการติดต่อ",
       "inboundBlocks": "บล็อกสายเข้า",
+      "crmUrl": "หน้า CRM ของสาย",
       "tenantPeople": "บัญชีผู้ใช้",
       "coreSettings": "ตั้งค่าองค์กร",
       "customers": "ลูกค้า",

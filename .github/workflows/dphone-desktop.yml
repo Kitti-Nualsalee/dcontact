@@ -7,6 +7,7 @@ on:
     paths:
       - 'apps/dphone-desktop/**'
       - 'apps/workspace/src/dphone-extension/**'
+      - 'apps/workspace/src/work-session.ts'
       - 'apps/workspace/vite.dphone-extension.config.ts'
       - 'apps/workspace/device-protocol-sources.ts'
       - 'apps/workspace/extension.html'
@@ -14,6 +15,7 @@ on:
       - 'apps/workspace/e2e/dphone-extension-acceptance.ts'
       - 'packages/device-protocol/**'
       - 'packages/dphone-web/**'
+      - 'packages/agent-work/**'
       - 'packages/ui/**'
       - 'packages/ui-react/**'
       - 'packages/i18n/**'
@@ -25,6 +27,7 @@ on:
     paths:
       - 'apps/dphone-desktop/**'
       - 'apps/workspace/src/dphone-extension/**'
+      - 'apps/workspace/src/work-session.ts'
       - 'apps/workspace/vite.dphone-extension.config.ts'
       - 'apps/workspace/device-protocol-sources.ts'
       - 'apps/workspace/extension.html'
@@ -32,6 +35,7 @@ on:
       - 'apps/workspace/e2e/dphone-extension-acceptance.ts'
       - 'packages/device-protocol/**'
       - 'packages/dphone-web/**'
+      - 'packages/agent-work/**'
       - 'packages/ui/**'
       - 'packages/ui-react/**'
       - 'packages/i18n/**'

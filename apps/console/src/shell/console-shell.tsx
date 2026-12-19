@@ -48,6 +48,8 @@ export type ConsoleShellApp =
   | 'dispositions'
   // #1327: numbers whose calls are refused
   | 'inbound-blocks'
+  // #1340: the CRM page D-Phone desktop opens for a call
+  | 'crm-url'
   // #1321: who changed which setting
   | 'config-history'
   // #1323: what each role may do

@@ -57,8 +57,22 @@ acceptance รัน contract ชุดเดียวกับเครื่�
 
 ทดลองกับ Keycloak 26.7.5 จริงจาก realm dev (18 ธันวาคม 2569): login, เข้าเองจาก SSO โดยไม่มีหน้าต่าง, หมุน refresh token และเพิกถอนตอนออก ผ่านทั้งหมด
 
+ทดลองสายจริงบน Solo (18 ธันวาคม 2569) ด้วย build ที่ชี้ไปที่ Solo:
+
+- extension เข้าเองจาก SSO ของ Chrome ลงทะเบียน SIP และ Workspace เลือกเครื่อง `chrome-extension` เป็นเครื่องรับสายเอง
+- รับและวางสายจาก Workspace ได้ ลูกค้าวางเองก็ได้ ทั้งสองแบบเข้าสรุปผลแล้วงานจบตามปกติ
+- ระหว่างแท็บ D-Phone อยู่เบื้องหลัง 7.5 นาที เครื่องส่ง heartbeat ถึง Hub ทุก 15 วินาที ไม่หลุดจาก Hub และ SIP ลงทะเบียนอยู่ตลอด สายหลังจากนั้นยังดังที่ Chrome
+- เสียงชัดทั้งสองทาง ผู้ทดลองฟังที่แท็บ D-Phone และเสียงจากไมค์ไปถึงฝั่งลูกค้า
+
+build ที่ใช้ทดลองบน Solo:
+
+```sh
+D_PHONE_API_URL=https://dcontact-solo-uat.osd.co.th \
+D_PHONE_OIDC_ISSUER=https://dcontact-solo-uat.osd.co.th/auth/realms/dcontact \
+pnpm dphone:extension:build
+```
+
 ## ยังไม่ทำ
 
-- สายจริงผ่าน extension (ต้องมี client ใน Keycloak และ build ของ extension ที่ชี้ไปที่ระบบนั้น)
 - ช่องทางแจก extension ให้ผู้ใช้ (Chrome Web Store หรือ policy ขององค์กร)
 - เครื่องที่มีหลายเครือข่าย (VPN) แอปบนคอมจำกัดให้ WebRTC ใช้เครือข่ายหลักได้ แต่ extension ต้องขอสิทธิ์ `privacy` เพิ่ม จึงยังไม่จำกัด

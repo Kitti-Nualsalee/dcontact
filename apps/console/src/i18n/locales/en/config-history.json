@@ -117,6 +117,7 @@
     "team": "Team",
     "notReadyReasons": "Not Ready reasons",
     "agentPolicy": "Agent work rules",
+    "crmUrl": "CRM page for calls",
     "accountPolicy": "Account policy",
     "webchatWidget": "Web chat",
     "lineChannel": "LINE",
@@ -224,7 +225,9 @@
     "connectionId": "Endpoint",
     "script": "Practice script",
     "redact": "Data masked before sending",
-    "monthlySessionLimit": "Conversations per month"
+    "monthlySessionLimit": "Conversations per month",
+    "urlTemplate": "CRM URL template",
+    "openOn": "When D-Phone opens the CRM"
   },
   "moreFailed": "Older changes could not be loaded. Press again to retry.",
   "shownLatest_one": "Showing the latest change",
@@ -241,6 +244,10 @@
       "OFF": "Off",
       "AUTOMATIC": "Every call automatically",
       "MANUAL": "On request"
+    },
+    "openOn": {
+      "ANSWERED": "When the Agent answers",
+      "RINGING": "When the call rings"
     },
     "locale": {
       "th": "Thai",

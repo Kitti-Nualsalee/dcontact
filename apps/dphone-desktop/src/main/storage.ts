@@ -23,6 +23,8 @@ export interface Encryption {
 
 interface StoredSettings extends AppSettings {
   devices: Record<string, string>;
+  /** the work session lease this app held, per API origin and user (#1340) */
+  leases: Record<string, string>;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -59,6 +61,12 @@ export class LocalStorage {
         if (typeof id === 'string' && UUID.test(id)) devices[origin] = id;
       }
     }
+    const leases: Record<string, string> = {};
+    if (typeof value.leases === 'object' && value.leases !== null) {
+      for (const [key, id] of Object.entries(value.leases as Record<string, unknown>)) {
+        if (typeof id === 'string' && UUID.test(id)) leases[key] = id;
+      }
+    }
     this.settings = {
       locale: isLocale(value.locale) ? value.locale : (defaults.locale ?? DEFAULT_LOCALE),
       openAtLogin:
@@ -67,6 +75,7 @@ export class LocalStorage {
       audioInput: isAudioId(value.audioInput) ? value.audioInput : defaults.audioInput,
       audioOutput: isAudioId(value.audioOutput) ? value.audioOutput : defaults.audioOutput,
       devices,
+      leases,
     };
   }
 
@@ -102,6 +111,17 @@ export class LocalStorage {
 
   forgetDevice(apiOrigin: string): void {
     delete this.settings.devices[apiOrigin];
+    this.flush();
+  }
+
+  ownLease(key: string): string | undefined {
+    return this.settings.leases[key];
+  }
+
+  setOwnLease(key: string, leaseId: string | null): void {
+    if (leaseId === null) delete this.settings.leases[key];
+    else if (UUID.test(leaseId)) this.settings.leases[key] = leaseId.toLowerCase();
+    else return;
     this.flush();
   }
 

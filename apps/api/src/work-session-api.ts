@@ -88,9 +88,14 @@ export class WorkSessionController {
     return mapped(() => {
       const input = parseWorkSessionRequest(body);
       const expectedLeaseId = leaseIdFrom((body as { expectedLeaseId?: unknown })?.expectedLeaseId);
+      // #1340 optional: the device of the taking surface (not for Workspace in a browser, which attaches later)
+      const device = (body as { voiceDeviceId?: unknown })?.voiceDeviceId;
+      if (device !== undefined && (input.surface === 'workspace' || typeof device !== 'string'))
+        throw new WorkSessionError('VALIDATION_FAILED');
+      const voiceDeviceId = device === undefined ? undefined : leaseIdFrom(device);
       return this.leases.takeover(
         actorOf(request),
-        { ...input, expectedLeaseId },
+        { ...input, expectedLeaseId, ...(voiceDeviceId ? { voiceDeviceId } : {}) },
         request.correlationId ?? 'unavailable',
       );
     });

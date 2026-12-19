@@ -63,6 +63,8 @@ import rolesTh from './locales/th/roles.json' with { type: 'json' };
 import rolesEn from './locales/en/roles.json' with { type: 'json' };
 import inboundBlocksTh from './locales/th/inbound-blocks.json' with { type: 'json' };
 import inboundBlocksEn from './locales/en/inbound-blocks.json' with { type: 'json' };
+import crmUrlTh from './locales/th/crm-url.json' with { type: 'json' };
+import crmUrlEn from './locales/en/crm-url.json' with { type: 'json' };
 import configHistoryTh from './locales/th/config-history.json' with { type: 'json' };
 import configHistoryEn from './locales/en/config-history.json' with { type: 'json' };
 
@@ -95,6 +97,7 @@ export const resources = {
     dispositions: dispositionsTh,
     configHistory: configHistoryTh,
     inboundBlocks: inboundBlocksTh,
+    crmUrl: crmUrlTh,
     roles: rolesTh,
     ...uiResources.th,
   },
@@ -123,6 +126,7 @@ export const resources = {
     dispositions: dispositionsEn,
     configHistory: configHistoryEn,
     inboundBlocks: inboundBlocksEn,
+    crmUrl: crmUrlEn,
     roles: rolesEn,
     ...uiResources.en,
   },

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { resolveConfigHistory } from './config-history-config.js';
 import { resolveInboundBlocks } from './inbound-blocks-config.js';
+import { resolveCrmUrl } from './crm-url-config.js';
 import { resolveRolesPage } from './roles-page-config.js';
 import { resolveDispositions } from './dispositions-config.js';
 import test from 'node:test';
@@ -14,6 +15,7 @@ import {
   effectivePins,
   navigationApps,
   withConfigHistoryApp,
+  withCrmUrlApp,
   withDispositionsApp,
   withInboundBlocksApp,
   withRolesApp,
@@ -696,4 +698,18 @@ test('#1327: the block list follows the routing pages, for admins and supervisor
   assert.equal(resolveInboundBlocks({}), false);
   assert.equal(resolveInboundBlocks({ INBOUND_BLOCKS: 'on' }), true);
   assert.throws(() => resolveInboundBlocks({ INBOUND_BLOCKS: 'yes' }), /INBOUND_BLOCKS/);
+});
+
+test('#1340: the CRM URL page follows the embedding settings, for admins only', () => {
+  const base = navigationApps(false);
+  assert.equal(withCrmUrlApp(base, false), base);
+  const apps = withCrmUrlApp(base, true);
+  const order = apps.map((app) => app.id);
+  assert.equal(order[order.indexOf('dphone-embedding') + 1], 'crm-url');
+  const seen = (roles: string[]) =>
+    ids(visibleApps({ roles, entitlements: FULL }, apps)).includes('crm-url');
+  assert.ok(seen(['admin']) && !seen(['supervisor']) && !seen(['agent']));
+  assert.equal(resolveCrmUrl({}), false);
+  assert.equal(resolveCrmUrl({ CRM_URL: 'on' }), true);
+  assert.throws(() => resolveCrmUrl({ CRM_URL: 'yes' }), /CRM_URL/);
 });
