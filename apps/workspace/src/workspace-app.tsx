@@ -572,6 +572,27 @@ function AgentWorkspace({
   const lapsedWrapupsHolder =
     (lease.phase === 'standby' || lease.phase === 'takingOver') &&
     lease.holder?.takeoverable === true;
+  const lapsedWrapupCount = lapsedWrapupsHolder ? (lease.holder?.wrapupCount ?? 1) : 0;
+  // wrap-ups moved here with the work: told after the move, until the form is gone
+  const [movedWrapups, setMovedWrapups] = useState(0);
+  useEffect(() => {
+    // after moving work here the wrap-ups are in this tab: land on them (or the page title) instead of <body>
+    if (movedWrapups === 0 || lease.phase !== 'held') return;
+    const frame = requestAnimationFrame(() => {
+      const target =
+        document.getElementById('wrapup-title') ?? document.querySelector<HTMLElement>('h1');
+      if (target) {
+        target.tabIndex = -1;
+        target.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [movedWrapups, lease.phase]);
+  useEffect(() => {
+    if (movedWrapups > 0 && lease.phase === 'held' && wrapupTarget?.state !== 'WRAPUP') {
+      setMovedWrapups(0);
+    }
+  }, [movedWrapups, lease.phase, wrapupTarget?.state]);
   // #1044 web chat: the Agent's rooms live in their own store; this page only decides what is in view
   const webchatEnabled = !embedded && snapshot?.capabilities?.webchatV1 === 1;
   const webchat = useWebchat({
@@ -2589,7 +2610,9 @@ function AgentWorkspace({
       <article ref={wrapupFormRef} className="aw-panel" aria-labelledby="wrapup-title">
         <div>
           <p className="aw-step">{t('wrapup.step')}</p>
-          <h2 id="wrapup-title">{t('wrapup.title')}</h2>
+          <h2 id="wrapup-title" tabIndex={-1}>
+            {t('wrapup.title')}
+          </h2>
           <p className="aw-copy">{t('wrapup.copy')}</p>
           {wrapupUnknown || wrapupPending ? (
             <p>{t('wrapup.recoveringInteraction', { interactionId: wrapupTarget.id })}</p>
@@ -2846,8 +2869,32 @@ function AgentWorkspace({
     </article>
   );
 
+  const leaseProps = {
+    state: lease.phase === 'disabled' ? ({ phase: 'idle' } as const) : lease,
+    onAcquire: () => {
+      leaderElection.claim();
+      setWorkingTab(true);
+      void leaseClient.current?.acquire();
+    },
+    onTakeover: () => {
+      if (lapsedWrapupCount > 0) setMovedWrapups(lapsedWrapupCount);
+      leaderElection.claim();
+      setWorkingTab(true);
+      void leaseClient.current?.takeover();
+    },
+    onRefresh: () => void leaseClient.current?.refresh(),
+  };
   const alerts = (
     <>
+      {leaseHeld && movedWrapups > 0 ? (
+        <p className="aw-note aw-moved-wrapups" role="status">
+          {t('lease.movedWrapups', { count: movedWrapups })}
+        </p>
+      ) : null}
+      {sessionReady && enforced && !leaseHeld && workInHand && lapsedWrapupsHolder ? (
+        // work is in hand here: the move panel sits above the wrap-up instead of covering it
+        <WorkSessionPanel {...leaseProps} inline />
+      ) : null}
       {enforced && !leaseHeld && workInHand && !lapsedWrapupsHolder ? (
         <p className="aw-warning" role="alert">
           {t('lease.inHand')}
@@ -3907,8 +3954,7 @@ function AgentWorkspace({
     </>
   );
 
-  const leasePanelShown =
-    sessionReady && enforced && !leaseHeld && (!workInHand || lapsedWrapupsHolder);
+  const leasePanelShown = sessionReady && enforced && !leaseHeld && !workInHand;
   // #1158 U3: started work on a D-Phone that is gone now: no calls come until it is back or another is chosen
   const deviceDropped =
     gateDevicesMode &&
@@ -3922,20 +3968,6 @@ function AgentWorkspace({
     (!attachedDevice || !attachedDevice.online);
   // #1158 U3: on the v3 start page "work is elsewhere" is part of the page, not an overlay over the shell
   const leaseOnGate = v3 && statusV1 && gate === 'open';
-  const leaseProps = {
-    state: lease.phase === 'disabled' ? ({ phase: 'idle' } as const) : lease,
-    onAcquire: () => {
-      leaderElection.claim();
-      setWorkingTab(true);
-      void leaseClient.current?.acquire();
-    },
-    onTakeover: () => {
-      leaderElection.claim();
-      setWorkingTab(true);
-      void leaseClient.current?.takeover();
-    },
-    onRefresh: () => void leaseClient.current?.refresh(),
-  };
   // #1158 U3: after "End work" the lease is free — starting takes it back, nothing to explain
   const leaseElsewhere =
     (lease.phase === 'standby' || lease.phase === 'takingOver') && Boolean(lease.holder);
@@ -3954,11 +3986,7 @@ function AgentWorkspace({
           setWorkingTab(true);
           void leaseClient.current?.acquire();
         }}
-        onTakeover={() => {
-          leaderElection.claim();
-          setWorkingTab(true);
-          void leaseClient.current?.takeover();
-        }}
+        onTakeover={leaseProps.onTakeover}
         onRefresh={() => void leaseClient.current?.refresh()}
       />
     ) : null;

@@ -31,6 +31,7 @@ class LeaseServer {
   busy = false;
   /** #1340 the holder lapsed and only wrap-ups are left: the server lets work be moved from it */
   lapsedWrapups = false;
+  wrapupCount = 1;
   authRevoked = false;
   readonly connections: Connection[] = [];
 
@@ -40,7 +41,9 @@ class LeaseServer {
           ...this.current,
           hostOrigin: null,
           busy: this.busy,
-          ...(this.lapsedWrapups ? { lapsed: true, takeoverable: true, wrapupCount: 1 } : {}),
+          ...(this.lapsedWrapups
+            ? { lapsed: true, takeoverable: true, wrapupCount: this.wrapupCount }
+            : {}),
         }
       : null;
   }
@@ -340,7 +343,7 @@ test('#1340: a holder that lapsed with only wrap-ups left can be moved from, aft
   await expect(owner(b)).toHaveText(th('workspace:lease.chip.held'));
 });
 
-test('#1340: a lapsed holder whose wrap-ups are the work in hand still shows the move panel; after moving this tab holds the lease', async ({
+test('#1340: a lapsed holder whose wrap-ups are the work in hand shows the move panel inline above the wrap-up; moving brings the wrap-ups here', async ({
   browser,
 }) => {
   const server = new LeaseServer();
@@ -372,12 +375,41 @@ test('#1340: a lapsed holder whose wrap-ups are the work in hand still shows the
   await expect(page.getByRole('heading', { name: th('workspace:lease.heldTitle') })).toBeVisible();
   await expect(page.getByText(th('workspace:lease.lapsedWrapups', { count: 1 }))).toBeVisible();
   await expect(page.getByText(th('workspace:lease.inHand'))).toHaveCount(0);
+  // inline, not a modal overlay: the wrap-up form stays visible and clickable
+  await expect(page.locator('.aw-passive-overlay')).toHaveCount(0);
+  const wrapupTitle = page.getByRole('heading', { name: th('workspace:wrapup.title') });
+  await expect(wrapupTitle).toBeVisible();
+  const box = await wrapupTitle.boundingBox();
+  const hit = await page.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.closest('#wrapup-title') !== null,
+    { x: (box?.x ?? 0) + 2, y: (box?.y ?? 0) + 2 },
+  );
+  expect(hit).toBe(true);
   await page.getByRole('button', { name: th('workspace:lease.move') }).click();
-  await page
-    .getByRole('alertdialog', { name: th('workspace:lease.confirmTitle') })
-    .getByRole('button', { name: th('workspace:lease.confirm') })
-    .click();
+  const dialog = page.getByRole('alertdialog', { name: th('workspace:lease.confirmTitle') });
+  await expect(
+    dialog.getByText(th('workspace:lease.confirmLapsedWrapups', { count: 1 })),
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: th('workspace:lease.confirm') }).click();
   await expect(owner(page)).toHaveText(th('workspace:lease.chip.held'));
   expect(await heldLease(page)).toBe(server.current?.leaseId);
+  await expect(page.getByText(th('workspace:lease.movedWrapups', { count: 1 }))).toBeVisible();
+  await expect(wrapupTitle).toBeFocused();
   await context.close();
+});
+
+test('#1340: the lapsed wrap-ups note uses the plural form for several wrap-ups', async ({
+  browser,
+}) => {
+  const server = new LeaseServer();
+  server.current = {
+    leaseId: randomUUID(),
+    surface: 'dphone',
+    acquiredAt: new Date().toISOString(),
+  };
+  server.busy = true;
+  server.lapsedWrapups = true;
+  server.wrapupCount = 3;
+  const b = await openAgent(browser, server, 'B');
+  await expect(b.getByText(th('workspace:lease.lapsedWrapups', { count: 3 }))).toBeVisible();
 });

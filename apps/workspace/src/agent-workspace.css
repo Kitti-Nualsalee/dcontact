@@ -1732,6 +1732,17 @@ nav[data-collapsed='true'] .aw-shell-softphone-slot .aw-devtest-button {
   width: min(560px, 100%);
 }
 
+/* #1340: the move panel and the moved wrap-ups note keep space above the wrap-up card in the classic layout */
+.aw-lease-inline,
+.aw-moved-wrapups {
+  margin-bottom: var(--dc-space-3);
+}
+
+.aw-v3-alerts .aw-lease-inline,
+.aw-v3-alerts .aw-moved-wrapups {
+  margin-bottom: 0;
+}
+
 .aw-lease-inline .aw-passive-card {
   width: 100%;
   border: 1px solid var(--dc-attention-border);
