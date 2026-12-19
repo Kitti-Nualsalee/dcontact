@@ -7,23 +7,41 @@ import { appI18n } from '../i18n/index.js';
 import { mountRuntime } from './embedded-runtime-window.js';
 import { HostChannel } from './host-channel.js';
 import { OwnerConnection, type OwnerIdentity } from './owner-connection.js';
+import { readOwnerIdentity, rememberOwnerIdentity } from './owner-identity.js';
 import { lockHostOrigin, type EmbedConfig, type HostOriginLock } from './origin-lock.js';
 
 declare global {
   interface Window {
     __dphoneController?: Readonly<OwnerIdentity & { connectionId: string }>;
-    __dphoneOwner?: Readonly<OwnerIdentity & { host: Window }>;
+    __dphoneOwner?: Readonly<OwnerIdentity & { host: Window | null }>;
   }
 }
 
 const CHANNEL = 'dphone.owner.v1';
+// a named window lets a new controller find the owner window again after the CRM page (and the iframe that opened
+// the owner) was reloaded; every message is still verified. The name carries a random part kept in this iframe's own
+// sessionStorage (per tab and per CRM site): another tenant or origin never shares it and the CRM page cannot guess it
+const OWNER_WINDOW_KEY = 'dphone-embed:owner-window';
+function ownerWindowName(identity: OwnerIdentity): string {
+  const key = `${OWNER_WINDOW_KEY}:${identity.tenant}:${identity.hostOrigin}`;
+  try {
+    const stored = window.sessionStorage.getItem(key);
+    if (stored) return stored;
+    const name = `dphone-owner-${crypto.randomUUID()}`;
+    window.sessionStorage.setItem(key, name);
+    return name;
+  } catch {
+    return `dphone-owner-${crypto.randomUUID()}`;
+  }
+}
+const HANDSHAKE_MS = 3_000;
 
 function envelope(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const message = value as Record<string, unknown>;
   if (message.channel !== CHANNEL || typeof message.kind !== 'string') return null;
   const fields =
-    message.kind === 'probe'
+    message.kind === 'probe' || message.kind === 'reattach'
       ? ['channel', 'kind']
       : ['attached', 'pulse', 'revoked', 'detach'].includes(message.kind)
         ? ['channel', 'kind', 'connectionId']
@@ -38,6 +56,7 @@ function envelope(value: unknown): Record<string, unknown> | null {
     return null;
   if (
     message.kind !== 'probe' &&
+    message.kind !== 'reattach' &&
     (typeof message.connectionId !== 'string' ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(message.connectionId))
   )
@@ -132,6 +151,8 @@ export function mountOwnerController(config: EmbedConfig, lock: HostOriginLock):
     if (lock.revoked) return;
     if (message.kind === 'attached' || message.kind === 'pulse') {
       connected = true;
+      stale = null;
+      open.textContent = text('embedOwner.open');
       lastPulse = Date.now();
       status.textContent = text('embedOwner.connected');
     }
@@ -140,16 +161,80 @@ export function mountOwnerController(config: EmbedConfig, lock: HostOriginLock):
       if (outgoing) host.send(outgoing);
     }
   });
+  const ownerUrl = () => {
+    const url = new URL(location.href);
+    url.searchParams.set('owner', '1');
+    return url.href;
+  };
+  const windowName = ownerWindowName(identity);
+  let handshake: number | undefined;
+  // an owner window that never mounted: the next click (a fresh user gesture) closes it and opens a new one
+  let stale: Window | null = null;
+  /**
+   * `''` finds the owner window that survived a reload of this page, or opens an empty one that is pointed at the owner
+   * URL (it then has this page's iframe as its opener and probes us by itself)
+   */
+  const openOwner = (): 'created' | 'found' | 'failed' => {
+    const candidate = window.open('', windowName, 'popup,width=460,height=780');
+    owner = candidate;
+    if (!candidate) {
+      status.textContent = text('embedOwner.blocked');
+      return 'failed';
+    }
+    try {
+      if (candidate.location.href === 'about:blank') {
+        candidate.location.replace(ownerUrl());
+        status.textContent = text('embedOwner.connecting');
+        return 'created';
+      }
+      return 'found';
+    } catch {
+      // the name belongs to a window of another origin: never navigate or talk to it
+      owner = null;
+      status.textContent = text('embedOwner.blocked');
+      return 'failed';
+    }
+  };
   open.addEventListener('click', () => {
     if (lock.revoked) return;
-    if (owner && !owner.closed) {
+    window.clearTimeout(handshake);
+    if (owner && !owner.closed && connected && Date.now() - lastPulse < 3_000) {
       owner.focus();
       return;
     }
-    const url = new URL(location.href);
-    url.searchParams.set('owner', '1');
-    owner = window.open(url.href, '_blank', 'popup,width=460,height=780');
-    status.textContent = text(owner ? 'embedOwner.connecting' : 'embedOwner.blocked');
+    if (stale && owner === stale && !stale.closed) {
+      stale.close();
+      owner = null;
+    }
+    stale = null;
+    open.textContent = text('embedOwner.open');
+    if (!owner || owner.closed) {
+      const opened = openOwner();
+      if (opened !== 'found') return;
+    }
+    const target = owner!;
+    target.focus();
+    status.textContent = text('embedOwner.connecting');
+    target.postMessage({ channel: CHANNEL, kind: 'reattach' }, location.origin);
+    // an owner page that answers connects within a moment. A window that never mounted one (blank after a reload that
+    // lost its stored sign-in) is closed and opened again; a mounted one that did not connect (policy refused,
+    // slow server) is left alone because it may hold a call
+    handshake = window.setTimeout(() => {
+      if (connected || owner !== target || target.closed || lock.revoked) return;
+      let mounted = true;
+      try {
+        mounted = target.__dphoneOwner !== undefined;
+      } catch {
+        mounted = true;
+      }
+      if (mounted) {
+        status.textContent = text('embedOwner.disconnected');
+        return;
+      }
+      stale = target;
+      status.textContent = text('embedOwner.reopening');
+      open.textContent = text('embedOwner.reopen');
+    }, HANDSHAKE_MS);
   });
   const timer = window.setInterval(() => {
     if (connected && (!owner || owner.closed || Date.now() - lastPulse > 4_000)) {
@@ -169,28 +254,47 @@ export function mountOwnerController(config: EmbedConfig, lock: HostOriginLock):
 export function mountOwner(config: EmbedConfig): void {
   if (new URL(location.href).searchParams.get('owner') !== '1' || !config.tenant || !config.auth)
     return;
-  let initial: Window;
-  let host: Window;
+  let host: Window | null = null;
   let identity: OwnerIdentity;
   try {
-    initial = window.opener;
-    if (!initial || initial.location.origin !== location.origin || !initial.__dphoneController)
-      return;
-    identity = {
-      tenant: initial.__dphoneController.tenant,
-      hostOrigin: initial.__dphoneController.hostOrigin,
-    };
-    if (
-      identity.tenant !== config.tenant ||
-      !config.allowedHostOrigins.includes(identity.hostOrigin)
-    )
-      return;
-    host = initial.top!;
-    if (host === initial) return;
+    const initial = window.opener as Window | null;
+    if (initial && !initial.closed) {
+      // opened by the iframe of the CRM page: that iframe says which host this window serves
+      if (initial.location.origin !== location.origin || !initial.__dphoneController) return;
+      identity = {
+        tenant: initial.__dphoneController.tenant,
+        hostOrigin: initial.__dphoneController.hostOrigin,
+      };
+      if (
+        identity.tenant !== config.tenant ||
+        !config.allowedHostOrigins.includes(identity.hostOrigin)
+      )
+        return;
+      host = initial.top!;
+      if (host === initial) return;
+      rememberOwnerIdentity(() => window.sessionStorage, identity);
+    } else {
+      // reloaded after the CRM page reloaded: no opener left; the identity stored by this tab is checked against the
+      // allowlist again and the CRM page's new iframe reattaches when the Agent selects "open dphone window"
+      const stored = readOwnerIdentity(() => window.sessionStorage, {
+        tenant: config.tenant,
+        allowedHostOrigins: config.allowedHostOrigins,
+      });
+      if (!stored) return;
+      identity = stored;
+    }
   } catch {
     return;
   }
-  Object.defineProperty(window, '__dphoneOwner', { value: Object.freeze({ ...identity, host }) });
+  let ownerState: Readonly<OwnerIdentity & { host: Window | null }> = Object.freeze({
+    ...identity,
+    host,
+  });
+  Object.defineProperty(window, '__dphoneOwner', { get: () => ownerState });
+  const adopt = (top: Window) => {
+    host = top;
+    ownerState = Object.freeze({ ...identity, host });
+  };
   let controller: Window | null = null;
   let connectionId = '';
   let runtime: ReturnType<typeof mountRuntime> = null;
@@ -198,6 +302,7 @@ export function mountOwner(config: EmbedConfig): void {
     try {
       return (
         !source.closed &&
+        host !== null &&
         source !== host &&
         source.top === host &&
         source.location.origin === location.origin &&
@@ -208,28 +313,27 @@ export function mountOwner(config: EmbedConfig): void {
       return false;
     }
   };
+  const policyAllowed = async (): Promise<boolean> => {
+    const url = new URL('/dphone/embed/owner-policy', location.origin);
+    url.searchParams.set('tenant', identity.tenant);
+    url.searchParams.set('hostOrigin', identity.hostOrigin);
+    const response = await fetch(url, {
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) return false;
+    const policy: unknown = await response.json();
+    return Boolean(
+      policy && typeof policy === 'object' && 'allowed' in policy && policy.allowed === true,
+    );
+  };
   const connection = new OwnerConnection({
     identity,
     dphoneOrigin: location.origin,
     authorize: async (source, _identity, expectedId) => {
       if (!validController(source as Window, expectedId)) return false;
-      const url = new URL('/dphone/embed/owner-policy', location.origin);
-      url.searchParams.set('tenant', identity.tenant);
-      url.searchParams.set('hostOrigin', identity.hostOrigin);
-      const response = await fetch(url, {
-        cache: 'no-store',
-        credentials: 'omit',
-        signal: AbortSignal.timeout(5_000),
-      });
-      if (!response.ok) return false;
-      const policy: unknown = await response.json();
-      return Boolean(
-        policy &&
-        typeof policy === 'object' &&
-        'allowed' in policy &&
-        policy.allowed === true &&
-        validController(source as Window, expectedId),
-      );
+      return (await policyAllowed()) && validController(source as Window, expectedId);
     },
   });
   const send = (kind: string, message?: DphoneToHostMessage) => {
@@ -259,6 +363,17 @@ export function mountOwner(config: EmbedConfig): void {
     }
     return revoke(origin);
   };
+  // no CRM page to talk to yet (this window was reloaded): keep the sign-in and the lease alive on their own
+  // (the stored identity is only a hint: the server must still allow the origin before anything starts)
+  if (!host) {
+    void policyAllowed()
+      .catch(() => false)
+      .then((allowed) => {
+        if (!allowed || lock.revoked) return;
+        runtime ??= mountRuntime(config, lock, virtualHost);
+        document.documentElement.dataset.embedState = 'owner';
+      });
+  }
   window.addEventListener('message', async (event) => {
     if (event.origin !== location.origin || !event.source || lock.revoked) return;
     const source = event.source as Window;
@@ -266,6 +381,23 @@ export function mountOwner(config: EmbedConfig): void {
     if (incoming?.kind === 'detach' && typeof incoming.connectionId === 'string') {
       connection.detach(source, incoming.connectionId);
       if (controller === source && connectionId === incoming.connectionId) controller = null;
+      return;
+    }
+    if (incoming?.kind === 'reattach') {
+      // a new controller of the CRM page found this window by name: it becomes the host this window talks to
+      try {
+        if (
+          !source.closed &&
+          source.top !== source &&
+          source.location.origin === location.origin &&
+          matches(source.__dphoneController, identity) &&
+          (!host || !controller)
+        ) {
+          const top = source.top;
+          if (top && top !== host) adopt(top);
+          probe();
+        }
+      } catch {}
       return;
     }
     if (!validController(source)) return;
@@ -303,6 +435,7 @@ export function mountOwner(config: EmbedConfig): void {
     }
     if (controller) connection.detach(controller);
     controller = null;
+    if (!host) return;
     try {
       const pending = [host];
       let inspected = 0;

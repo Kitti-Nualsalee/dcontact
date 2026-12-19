@@ -315,6 +315,8 @@ export class WorkSessionClient {
   private stopped = false;
   /** counts request generations — an answer arriving after the state has changed is dropped */
   private generation = 0;
+  /** the own lease the server refused to hand back: not asked for again until the holder changes */
+  private resumeRefused?: string;
 
   constructor(private readonly options: WorkSessionClientOptions) {
     this.timers = options.timers ?? browserTimers;
@@ -367,7 +369,7 @@ export class WorkSessionClient {
   }
 
   /** start taking work here when there is no holder (user button or leader) — with a holder → standby with the holder's info */
-  async acquire(): Promise<void> {
+  async acquire(loss?: WorkSessionLoss): Promise<void> {
     if (this.stopped || this.state.phase === 'held') return;
     const generation = this.transition({ phase: 'acquiring' });
     try {
@@ -377,7 +379,9 @@ export class WorkSessionClient {
     } catch (error) {
       if (generation !== this.generation) return;
       if (error instanceof WorkSessionRequestError && error.code === 'WORK_SESSION_HELD') {
-        this.enterStandby({ holder: error.holder ?? null });
+        // the server refused to hand the own lease back: ask again only when the holder changes
+        this.resumeRefused = error.holder?.leaseId;
+        this.enterStandby({ holder: error.holder ?? null, loss });
         return;
       }
       this.fail();
@@ -447,6 +451,17 @@ export class WorkSessionClient {
     try {
       const status = await this.options.api.status();
       if (generation !== this.generation || this.stopped) return;
+      // #1340 the holder is this embed's own lease that lapsed while its call or wrap-up kept it: the server hands it
+      // back to the same embed, so take it back instead of waiting for a move that is not allowed
+      if (
+        !extra.rejection &&
+        status.holder?.busy &&
+        this.isOwnLease(status.holder) &&
+        this.resumeRefused !== status.holder.leaseId
+      ) {
+        await this.acquire(loss);
+        return;
+      }
       this.enterStandby({ holder: status.holder, loss, rejection: extra.rejection });
     } catch {
       if (generation !== this.generation) return;

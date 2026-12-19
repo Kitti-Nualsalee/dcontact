@@ -398,6 +398,17 @@ function AgentWorkspace({
   const [endingWork, setEndingWork] = useState(false);
   // #1158 U3: after "End work" this page does not take the lease back by itself (only "Start" does)
   const [workEnded, setWorkEnded] = useState(false);
+  // #1340 an embed that reloaded and holds a remembered lease takes it back by itself: until then (briefly) say so
+  // instead of offering a "start here" that would only be replaced a moment later
+  const [resumeGrace, setResumeGrace] = useState(() =>
+    Boolean(embedded && workSession?.resumableLeaseId?.()),
+  );
+  useEffect(() => {
+    if (!resumeGrace) return;
+    const timer = window.setTimeout(() => setResumeGrace(false), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [resumeGrace]);
+  const [focusStart, setFocusStart] = useState(0);
   const [prep, setPrep] = useState<{
     preparing: boolean;
     steps: Partial<Record<PrepStep, PrepStatus>>;
@@ -1779,6 +1790,8 @@ function AgentWorkspace({
       return;
     }
     rememberOwnLease(undefined);
+    setResumeGrace(false);
+    if (embedded) setFocusStart((value) => value + 1);
     setPrep({ preparing: false, steps: {} });
     setGate('open');
   }
@@ -3977,13 +3990,69 @@ function AgentWorkspace({
     leasePanelShown && leaseOnGate && (leaseElsewhere || lease.phase === 'error') ? (
       <WorkSessionPanel {...leaseProps} inline />
     ) : undefined;
+  // #1340 the embedded page returns early (no `alerts`): work in hand while this place has no lease still needs to say
+  // where the lease went and, when the server allows it (wrap-ups only), offer the move
+  const embeddedWorkHeld =
+    embedded && sessionReady && enforced && !leaseHeld && workInHand ? (
+      lease.phase === 'error' ||
+      ((lease.phase === 'standby' || lease.phase === 'takingOver') && lease.holder) ? (
+        <WorkSessionPanel {...leaseProps} inline />
+      ) : lease.phase === 'standby' ? (
+        <p className="aw-warning" role="alert">
+          {t('lease.inHand')}
+        </p>
+      ) : null
+    ) : null;
+  // the embedded page has no status selector: this is how an Agent ends work cleanly (Offline + releasing the lease)
+  const embeddedEndWork =
+    embedded && leaseHeld && !signOutLosesWork && api?.setAgentState ? (
+      <div className="aw-actions">
+        <Button variant="ghost" isDisabled={endingWork} onPress={() => void endWork()}>
+          {t('agentStatus.endWork')}
+        </Button>
+        {statusError === 'endWork' ? (
+          <p className="aw-warning" role="alert">
+            {t('agentStatus.endWorkFailed')}
+          </p>
+        ) : null}
+      </div>
+    ) : null;
+  const resumingOwn =
+    embedded &&
+    resumeGrace &&
+    !leaseHeld &&
+    !workEnded &&
+    (lease.phase === 'idle' ||
+      lease.phase === 'checking' ||
+      lease.phase === 'acquiring' ||
+      (lease.phase === 'standby' &&
+        !lease.loss &&
+        !lease.rejection &&
+        (!lease.holder || lease.holder.leaseId === workSession?.resumableLeaseId?.())));
+  const resumingNote = (
+    <div role="status" className="aw-resuming">
+      {resumingOwn ? <p className="aw-note">{t('lease.resuming')}</p> : null}
+    </div>
+  );
+  useEffect(() => {
+    if (focusStart === 0 || lease.phase !== 'standby') return;
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById('lease-start');
+      if (target) {
+        target.focus();
+        setFocusStart(0);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusStart, lease.phase]);
   const leasePanel =
-    leasePanelShown && !leaseOnGate ? (
+    leasePanelShown && !leaseOnGate && !resumingOwn ? (
       <WorkSessionPanel
         state={lease}
         onAcquire={() => {
           leaderElection.claim();
           setWorkingTab(true);
+          setWorkEnded(false);
           void leaseClient.current?.acquire();
         }}
         onTakeover={leaseProps.onTakeover}
@@ -4145,6 +4214,8 @@ function AgentWorkspace({
     return (
       <div className="aw-root aw-embedded" data-phone-control="device-hub">
         {statusStrip}
+        {resumingNote}
+        {embeddedWorkHeld}
         {noOnlineDevice && deviceItems !== undefined ? (
           <p className="aw-warning" role="status" data-testid="embed-open-dphone">
             {td('deviceHub.embedOpenApp')}
@@ -4171,6 +4242,7 @@ function AgentWorkspace({
           </p>
         ) : null}
         {availability !== 'AVAILABLE' ? availabilityPanel : null}
+        {embeddedEndWork}
         {leasePanel}
       </div>
     );
@@ -4180,6 +4252,8 @@ function AgentWorkspace({
     return (
       <div className="aw-root aw-embedded">
         {statusStrip}
+        {resumingNote}
+        {embeddedWorkHeld}
         {mediaOwner ? (
           <DphoneWidget
             view={view}
@@ -4202,6 +4276,7 @@ function AgentWorkspace({
         {mediaReadiness !== 'READY' ? mediaPanel : null}
         {availability !== 'AVAILABLE' ? availabilityPanel : null}
         <audio ref={remoteAudio} autoPlay className="aw-remote-audio" />
+        {embeddedEndWork}
         {leasePanel}
       </div>
     );

@@ -100,8 +100,12 @@ export function WorkSessionPanel({
         <p>{holder ? t('lease.heldBody') : t('lease.freeBody')}</p>
         {holder ? <HolderFacts holder={holder} /> : null}
         {busy ? (
-          <p className="aw-note" role="status">
-            {lapsedWrapups ? t('lease.lapsedWrapups', { count: wrapupCount }) : t('lease.busy')}
+          <p className="aw-note" role="status" id="lease-note">
+            {lapsedWrapups
+              ? t('lease.lapsedWrapups', { count: wrapupCount })
+              : holder?.lapsed
+                ? t('lease.lapsedActive')
+                : t('lease.busy')}
           </p>
         ) : null}
         {rejection ? (
@@ -114,12 +118,13 @@ export function WorkSessionPanel({
             <Button
               variant="primary"
               isDisabled={blocked || pending}
+              aria-describedby={busy ? 'lease-note' : undefined}
               onPress={() => setConfirming(true)}
             >
               {pending ? t('lease.moving') : t('lease.move')}
             </Button>
           ) : (
-            <Button variant="primary" onPress={onAcquire}>
+            <Button variant="primary" id="lease-start" onPress={onAcquire}>
               {t('lease.start')}
             </Button>
           )}

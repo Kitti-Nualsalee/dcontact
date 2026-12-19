@@ -124,6 +124,10 @@ export async function setup(
     state: 'ASSIGNED' as 'ASSIGNED' | 'ACTIVE' | 'WRAPUP' | 'NONE',
     authorization: new Set<string>(),
     sendWorkspaceEvent: undefined as ((event: unknown) => void) | undefined,
+    /** #1340 a lease of this Agent that lapsed while its work kept it (a place that stopped heartbeating) */
+    lapsedHolder: undefined as Record<string, unknown> | undefined,
+    takeovers: [] as Record<string, unknown>[],
+    releases: [] as string[],
   };
 
   await page
@@ -168,8 +172,32 @@ export async function setup(
     const path = new URL(request.url()).pathname;
     const headers = request.headers();
     if (headers.authorization) server.authorization.add(headers.authorization);
+    if (path === '/api/v1/me/work-session/takeover' && request.method() === 'POST') {
+      server.takeovers.push(request.postDataJSON());
+      server.lapsedHolder = undefined;
+      server.lease = randomUUID();
+      return route.fulfill({
+        status: 201,
+        json: {
+          leaseId: server.lease,
+          surface: 'embedded',
+          hostOrigin: HOST,
+          acquiredAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          ttlSeconds: 60,
+          heartbeatSeconds: 20,
+        },
+      });
+    }
     if (path === '/api/v1/me/work-session') {
+      if (request.method() === 'DELETE') {
+        server.releases.push(headers['x-work-session-lease-id'] ?? '');
+        server.lease = undefined;
+        return route.fulfill({ status: 204 });
+      }
       if (request.method() === 'GET') {
+        if (server.lapsedHolder)
+          return route.fulfill({ json: { enforced: true, holder: server.lapsedHolder } });
         // with Device Hub on the mock tells the truth about its open lease, as the real server does (a reload sees it)
         const holder =
           options.deviceHub && server.lease
@@ -185,6 +213,11 @@ export async function setup(
       }
       if (request.method() === 'POST') {
         server.leaseBodies.push(request.postDataJSON());
+        if (server.lapsedHolder)
+          return route.fulfill({
+            status: 409,
+            json: { code: 'WORK_SESSION_HELD', holder: server.lapsedHolder },
+          });
         // #1340 C1: the same embed after a reload gets its lease back (the real server checks user, surface and origin)
         const resume = (request.postDataJSON() as { resumeLeaseId?: string }).resumeLeaseId;
         if (options.deviceHub && server.lease && resume !== server.lease) {
@@ -239,12 +272,14 @@ export async function setup(
       });
     }
     if (path === '/api/v1/workspace/agent/availability') {
+      const requested = request.postDataJSON()?.state as string | undefined;
       const accepted =
         headers['x-work-session-lease-id'] === server.lease &&
-        request.postDataJSON()?.state === 'AVAILABLE';
+        (requested === 'AVAILABLE' || requested === 'OFFLINE');
+      if (accepted && requested === 'OFFLINE') server.agentState = 'OFFLINE';
       return route.fulfill({
         status: accepted ? 200 : 403,
-        json: accepted ? { state: 'AVAILABLE' } : { code: 'WORK_SESSION_CHANGED' },
+        json: accepted ? { state: requested } : { code: 'WORK_SESSION_CHANGED' },
       });
     }
     if (path === '/api/v1/workspace/agent/snapshot') {
