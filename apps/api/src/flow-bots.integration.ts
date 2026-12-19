@@ -542,26 +542,57 @@ test('a customer Contact Governance restricts skips the bot and the flow takes f
     });
     return { c, trace, sessions };
   };
+  type Kind = 'OBJECTION' | 'DNC' | 'INBOUND_SAFETY' | 'REGULATORY' | 'CONSENT_REVOKED';
   const restriction =
-    (type: 'OBJECTION' | 'DNC' | 'INBOUND_SAFETY', channel: 'WEBCHAT' | null) =>
-    (contactId: string) =>
-      owner.cgRestriction.create({
+    (
+      type: Kind,
+      scope: {
+        channel?: 'WEBCHAT' | 'LINE';
+        purpose?: string;
+        expired?: boolean;
+        tenantWide?: boolean;
+        identity?: boolean;
+      } = {},
+    ) =>
+    async (contactId: string) => {
+      const identity = scope.identity
+        ? await owner.contactIdentity.create({
+            data: { tenantId: t.tenantId, contactId, type: 'PHONE', value: `+66${Date.now()}` },
+          })
+        : null;
+      return owner.cgRestriction.create({
         data: {
           tenantId: t.tenantId,
-          contactId,
+          contactId: scope.tenantWide ? null : contactId,
+          identityId: identity?.id ?? null,
           type,
-          channel,
-          scope: 'CONTACT',
+          channel: scope.channel ?? null,
+          purpose: scope.purpose ?? null,
+          scope: scope.tenantWide ? 'TENANT' : 'CONTACT',
           reasonCode: 'TEST',
           source: 'TEST',
           createdBy: 'test',
           // the visitor's clock stopped when it arrived: a restriction made after that has not started for it
           startsAt: new Date(Date.now() - 60_000),
+          ...(scope.expired ? { expiresAt: new Date(Date.now() - 30_000) } : {}),
         },
       });
+    };
+  const skipped = (v: Awaited<ReturnType<typeof visitor>>, label: string) => {
+    assert.ok(
+      v.trace.some((e) => e.note === 'participant-error:RESTRICTED'),
+      label,
+    );
+    assert.equal(v.sessions, 0, label);
+  };
+  const talked = async (v: Awaited<ReturnType<typeof visitor>>, label: string) => {
+    assert.ok(!v.trace.some((e) => e.note === 'participant-error:RESTRICTED'), label);
+    assert.equal(v.sessions, 1, label);
+    assert.equal((await v.c.state()).status, 'BOT', label);
+  };
 
   // an objection on any channel: nothing reaches the bot
-  const objected = await visitor(restriction('OBJECTION', null));
+  const objected = await visitor(restriction('OBJECTION'));
   assert.ok(objected.trace.some((e) => e.note === 'participant-error:RESTRICTED'));
   assert.ok(objected.trace.some((e) => e.port === 'failed'));
   assert.equal(objected.sessions, 0);
@@ -594,13 +625,33 @@ test('a customer Contact Governance restricts skips the bot and the flow takes f
   assert.ok(withdrawn.trace.some((e) => e.note === 'participant-error:RESTRICTED'));
   assert.equal(withdrawn.sessions, 0);
 
-  // outbound do-not-call and inbound safety rules do not hold back a conversation the customer started
-  for (const type of ['DNC', 'INBOUND_SAFETY'] as const) {
-    const allowed = await visitor(restriction(type, 'WEBCHAT'));
-    assert.ok(!allowed.trace.some((e) => e.note === 'participant-error:RESTRICTED'), type);
-    assert.equal(allowed.sessions, 1, type);
-    assert.equal((await allowed.c.state()).status, 'BOT', type);
-  }
+  for (const type of ['REGULATORY', 'CONSENT_REVOKED'] as const)
+    skipped(await visitor(restriction(type, { channel: 'WEBCHAT', purpose: 'SERVICE' })), type);
+  // a customer flagged for inbound safety goes to a person, not a bot
+  skipped(await visitor(restriction('INBOUND_SAFETY')), 'INBOUND_SAFETY');
+
+  // outbound do-not-call does not hold back a conversation the customer started (ADR-027 §8)
+  await talked(await visitor(restriction('DNC')), 'DNC');
+  // nor does a restriction that is over, for another channel or purpose, or on one identity only
+  await talked(await visitor(restriction('OBJECTION', { expired: true })), 'expired');
+  await talked(await visitor(restriction('OBJECTION', { channel: 'LINE' })), 'LINE only');
+  await talked(await visitor(restriction('OBJECTION', { purpose: 'MARKETING' })), 'marketing');
+  await talked(await visitor(restriction('OBJECTION', { identity: true })), 'one identity');
+
+  // restricted while the bot talks: the next message is not sent and the flow takes failed
+  const during = await visitor(async () => undefined);
+  await talked(during, 'before');
+  const contactId = (await during.c.interaction()).contactId!;
+  await restriction('OBJECTION')(contactId);
+  await during.c.send('my number is 0812345678');
+  const run = await during.c.run();
+  const trace = (run.state as { trace: { port?: string; note?: string }[] }).trace;
+  assert.ok(trace.some((e) => e.note === 'participant-error:RESTRICTED'));
+  assert.ok(trace.some((e) => e.port === 'failed'));
+  assert.equal((await during.c.state()).status, 'WAITING');
+
+  // a restriction on the whole tenant counts for every customer (last: it holds back the rest)
+  skipped(await visitor(restriction('REGULATORY', { tenantWide: true })), 'tenant');
 });
 
 test('a participant over its monthly quota is refused and the flow takes failed', async () => {

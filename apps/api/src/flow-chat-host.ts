@@ -483,11 +483,14 @@ export class FlowChatHost {
    * #1331 whether Contact Governance restricts the customer of this chat from automated handling
    * (ADR-042 §10). A read, not `authorizeAndReserve`: the customer started the conversation, so
    * there is no contact to reserve, no consent to require and nothing to log as an outbound decision.
-   * It looks at the contact linked to the work (Customer 360), so an anonymous visitor has nothing to
-   * check. Counted: a restriction (any channel or this one, any purpose or SERVICE) of a kind that
-   * concerns processing, and a SERVICE consent for this channel that was withdrawn. DNC and
-   * INBOUND_SAFETY are left out: ADR-027 §8 keeps outbound do-not-call and inbound safety rules off
-   * inbound conversations.
+   * It looks at the contact linked to the work, which a chat has only once Customer 360 linked it
+   * (in practice a LINE conversation linked before), so an anonymous visitor has nothing to check.
+   * The match follows the governance service for a contact without a known identity: a restriction
+   * on this contact or the whole tenant, not scoped to one identity, on any channel or this one,
+   * any purpose or SERVICE. Kinds counted: those about processing (CONSENT_REVOKED, OBJECTION,
+   * REGULATORY) and INBOUND_SAFETY, which sends the customer to a person rather than a bot. DNC is
+   * left out: ADR-027 §8 keeps outbound do-not-call off conversations the customer starts. A SERVICE
+   * consent for this channel that was withdrawn also counts.
    */
   private async restricted(
     tx: Tx,
@@ -502,15 +505,15 @@ export class FlowChatHost {
     const contactId = interaction?.contactId;
     if (!contactId || !isChatChannel(channel)) return false;
     const now = this.deps.now();
-    const chatChannel = channel;
     const restriction = await tx.cgRestriction.findFirst({
       where: {
         tenantId,
-        contactId,
-        type: { in: ['CONSENT_REVOKED', 'OBJECTION', 'REGULATORY'] },
+        type: { in: ['CONSENT_REVOKED', 'OBJECTION', 'REGULATORY', 'INBOUND_SAFETY'] },
+        identityId: null,
         startsAt: { lte: now },
         AND: [
-          { OR: [{ channel: null }, { channel: chatChannel }] },
+          { OR: [{ contactId: null }, { contactId }] },
+          { OR: [{ channel: null }, { channel }] },
           { OR: [{ purpose: null }, { purpose: BOT_PURPOSE }] },
           { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
         ],
@@ -519,7 +522,7 @@ export class FlowChatHost {
     });
     if (restriction) return true;
     const consent = await tx.cgConsent.findFirst({
-      where: { tenantId, contactId, purpose: BOT_PURPOSE, channel: chatChannel },
+      where: { tenantId, contactId, identityId: null, purpose: BOT_PURPOSE, channel },
       orderBy: { createdAt: 'desc' },
       select: { status: true },
     });
@@ -597,6 +600,15 @@ export class FlowChatHost {
     if (!participant.enabled && effect.event !== 'end')
       return effect.token
         ? { type: 'participant.error', token: effect.token, error: 'UNAVAILABLE' }
+        : null;
+    // restricted while the session ran: the next turn is not sent and the flow takes `failed`
+    if (
+      effect.event !== 'end' &&
+      effect.event !== 'start' &&
+      (await this.restricted(tx, tenantId, run.interaction_id, channel))
+    )
+      return effect.token
+        ? { type: 'participant.error', token: effect.token, error: 'RESTRICTED' }
         : null;
     if (effect.event !== 'end')
       await tx.automationSession.updateMany({
