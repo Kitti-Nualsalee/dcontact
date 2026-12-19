@@ -194,13 +194,14 @@ export type FlowEvent =
       readonly reply: ParticipantReplyV1;
     }
   /**
-   * BOT: the request of `token` failed: a refused answer, an error status, or (`TIMEOUT`) no
-   * answer before the endpoint's time ran out, which leaves by `timeout` like a late turn
+   * BOT: the request of `token` failed: a refused answer, an error status, a customer Contact
+   * Governance restricts (`RESTRICTED`, before a session starts), or (`TIMEOUT`) no answer before
+   * the endpoint's time ran out, which leaves by `timeout` like a late turn
    */
   | {
       readonly type: 'participant.error';
       readonly token: string;
-      readonly error: 'UNAVAILABLE' | 'INVALID_REPLY' | 'REFUSED' | 'TIMEOUT';
+      readonly error: 'UNAVAILABLE' | 'INVALID_REPLY' | 'REFUSED' | 'RESTRICTED' | 'TIMEOUT';
     }
   /** API: the call of `token` ended; `body` is the parsed JSON answer when there was one */
   | {
