@@ -339,6 +339,43 @@ export async function diagnose(
           : `queue ${id} does not exist or is not active`,
         path: `references.queues.${id}`,
       });
+  // #1331 the participants and endpoints a flow reaches must exist and be switched on
+  const participantIds = result.compiled.references.participantIds ?? [];
+  if (participantIds.length) {
+    const found = await tx.automationParticipant.findMany({
+      where: { tenantId, id: { in: [...participantIds] } },
+      select: { id: true, enabled: true },
+    });
+    for (const id of participantIds) {
+      const participant = found.find((row) => row.id === id);
+      if (!participant?.enabled)
+        diagnostics.push({
+          code: 'CONFIG_INVALID',
+          severity: 'error',
+          message: participant
+            ? `participant ${id} is switched off`
+            : `participant ${id} does not exist`,
+          path: `references.participants.${id}`,
+        });
+    }
+  }
+  const connectionIds = result.compiled.references.connectionIds ?? [];
+  if (connectionIds.length) {
+    const found = await tx.flowConnection.findMany({
+      where: { tenantId, id: { in: [...connectionIds] } },
+      select: { id: true, enabled: true },
+    });
+    for (const id of connectionIds) {
+      const connection = found.find((row) => row.id === id);
+      if (!connection?.enabled)
+        diagnostics.push({
+          code: 'CONFIG_INVALID',
+          severity: 'error',
+          message: connection ? `endpoint ${id} is switched off` : `endpoint ${id} does not exist`,
+          path: `references.connections.${id}`,
+        });
+    }
+  }
   const promptAssetIds = result.compiled.references.promptAssetIds ?? [];
   if (promptAssetIds.length) {
     // publishing holds the files, so none is deleted before this commits (see VoicePrompts.remove)
@@ -433,7 +470,7 @@ export class FlowAuthoring {
   async options(actor: FlowActor) {
     return this.tenant(actor.tenantId, async (tx) => {
       await roleOf(tx, actor);
-      const [queues, voiceQueues, schedules, bound] = await Promise.all([
+      const [queues, voiceQueues, schedules, bound, participants, connections] = await Promise.all([
         tx.queue.findMany({
           where: { tenantId: actor.tenantId, isActive: true },
           select: { id: true, name: true },
@@ -446,11 +483,45 @@ export class FlowAuthoring {
           orderBy: [{ name: 'asc' }, { id: 'asc' }],
         }),
         entries(tx, actor.tenantId),
+        // #1331 who a BOT step hands the chat to, and where an API step calls; a practice bot's script
+        // comes along so the Designer's trial can answer like it
+        tx.automationParticipant.findMany({
+          where: { tenantId: actor.tenantId },
+          select: {
+            id: true,
+            name: true,
+            kind: true,
+            enabled: true,
+            script: true,
+            connectionId: true,
+          },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        }),
+        tx.flowConnection.findMany({
+          where: { tenantId: actor.tenantId },
+          select: { id: true, name: true, enabled: true },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        }),
       ]);
       return {
         queues: queues.map((queue) => ({ ...queue, voice: voiceQueues.includes(queue.id) })),
         businessHours: schedules,
         entries: bound,
+        participants: participants.map((participant) => ({
+          id: participant.id,
+          name: participant.name,
+          kind: participant.kind,
+          enabled: participant.enabled,
+          // an outside bot is reached only while its endpoint is on; the endpoint itself stays private
+          usable:
+            participant.enabled &&
+            (participant.kind === 'SIMULATOR' ||
+              connections.some(
+                (connection) => connection.id === participant.connectionId && connection.enabled,
+              )),
+          script: participant.kind === 'SIMULATOR' ? participant.script : null,
+        })),
+        connections,
       };
     });
   }

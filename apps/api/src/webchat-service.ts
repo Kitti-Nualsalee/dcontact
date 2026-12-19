@@ -119,6 +119,18 @@ export interface WebchatAgentChat {
   visitorMessageCount: number;
   /** #1201 what the flow gathered before it handed the chat over, the fields it shows to the Agent */
   flowData: { key: string; label: string; value: string | number | boolean }[];
+  /** #1331 what a bot said when it handed the chat over (`metadata.flow.attached.handoff`) */
+  flowHandoff: { reason: string | null; summary: string | null } | null;
+}
+
+/** #1331 a bot's handoff kept on the work; only text the contract allowed reaches here */
+export function flowHandoffOf(metadata: unknown): WebchatAgentChat['flowHandoff'] {
+  const flow = (metadata as { flow?: { attached?: { handoff?: unknown } } } | null)?.flow;
+  const handoff = flow?.attached?.handoff as { reason?: unknown; summary?: unknown } | undefined;
+  const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value : null);
+  const reason = text(handoff?.reason);
+  const summary = text(handoff?.summary);
+  return reason || summary ? { reason, summary } : null;
 }
 
 /** #1201 the flow's attached variables kept on the work (`metadata.flow.attached.variables`) */
@@ -156,7 +168,8 @@ export function messageView(row: {
   const base = { id: row.id, at: row.createdAt.toISOString() };
   if (row.contentType === WEBCHAT_EVENT_CONTENT_TYPE)
     return { ...base, from: 'system', event: row.body as WebchatSystemEvent };
-  if (row.senderType === 'SYSTEM') {
+  // #1331 a bot writes like the flow does: the visitor sees an automated answer
+  if (row.senderType === 'SYSTEM' || row.senderType === 'BOT') {
     const delivery =
       row.status === 'FAILED'
         ? 'FAILED'
@@ -231,7 +244,7 @@ export interface ChatAppendInput {
   conversationId: string;
   channelAccountId: string;
   interactionId: string | null;
-  sender: 'CONTACT' | 'AGENT' | 'SYSTEM';
+  sender: 'CONTACT' | 'AGENT' | 'SYSTEM' | 'BOT';
   body: string;
   event?: boolean;
   /** #1054 a stored content type other than text, e.g. a LINE sticker */
@@ -320,7 +333,8 @@ export async function appendChatMessage(tx: Tx, input: ChatAppendInput) {
   });
   // A flow's message (SYSTEM) is not the Agent's: counting it would start the silence timeout of a chat
   // an Agent takes later from the time the flow last spoke.
-  if (!input.event && input.sender !== 'SYSTEM')
+  // #1331 nor is a bot's (BOT)
+  if (!input.event && input.sender !== 'SYSTEM' && input.sender !== 'BOT')
     await tx.conversation.update({
       where: { id: conversationId },
       data:
@@ -853,6 +867,35 @@ export class WebchatService {
     void kick.finally(() => this.kicks.delete(kick));
   }
 
+  /**
+   * #1331 an answer from outside for a chat in a flow (a bot's reply, an outside call's result). Taken
+   * under the work's entry lock like a customer message; `claim` marks the request done in the same
+   * transaction and nothing is given to the flow when another worker already answered it.
+   */
+  async deliverFlowAnswer(
+    tenantId: string,
+    interactionId: string,
+    answer: Parameters<FlowChatHost['external']>[3],
+    claim: (tx: Tx) => Promise<boolean>,
+  ): Promise<void> {
+    const flows = this.flows;
+    const result = await this.tenant(tenantId, async (tx) => {
+      await lockFlowEntry(tx, tenantId, interactionId);
+      if (!(await claim(tx)) || !flows) return null;
+      const outcome = await flows.external(tx, tenantId, interactionId, answer);
+      const session = await tx.webchatSession.findFirst({
+        where: { tenantId, interactionId },
+        select: { id: true },
+      });
+      return { outcome, sessionId: session?.id ?? null };
+    });
+    if (!result?.outcome) return;
+    if (result.sessionId) this.hub.publish({ tenantId, sessionIds: [result.sessionId] });
+    // a bot's answer on LINE is a message for the LINE worker to send
+    for (const listener of this.outboxListeners) listener(tenantId);
+    if (result.outcome.queued) this.kick(tenantId);
+  }
+
   /** #1054 called after an Agent's LINE message is stored, so a worker sends it at once */
   onOutbox(listener: (tenantId: string) => void): void {
     this.outboxListeners.add(listener);
@@ -1024,6 +1067,7 @@ export class WebchatService {
           lastMessage: last ? messageView(last) : null,
           visitorMessageCount,
           flowData: flowDataOf(interaction.metadata),
+          flowHandoff: flowHandoffOf(interaction.metadata),
         });
       }
       return { maxChatsPerAgent, chats };

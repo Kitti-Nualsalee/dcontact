@@ -757,7 +757,9 @@
       "unknown": "Customer sent a message that cannot be shown here"
     },
     "flow": {
-      "title": "From the automated flow"
+      "title": "From the automated flow",
+      "handoff": "Bot note:",
+      "handoffReason": "Handoff reason"
     }
   },
   "callback": {

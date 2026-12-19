@@ -499,7 +499,7 @@ export class LineChatService {
         JOIN conversations c ON c.tenant_id = m.tenant_id AND c.id = m.conversation_id
         -- an Agent's message, or a flow's (#1201); system lines are never in the outbox
         WHERE m.tenant_id = ${tenantId}::uuid AND c.channel = 'LINE'
-          AND m.sender_type::text IN ('AGENT', 'SYSTEM')
+          AND m.sender_type::text IN ('AGENT', 'SYSTEM', 'BOT')
           AND ((m.status = 'QUEUED'
               AND (m.next_attempt_at IS NULL OR m.next_attempt_at <= ${now.toISOString()}::timestamp))
             OR (m.status = 'SENDING'
@@ -547,7 +547,7 @@ export class LineChatService {
       tx.message.count({
         where: {
           tenantId,
-          senderType: { in: ['AGENT', 'SYSTEM'] },
+          senderType: { in: ['AGENT', 'SYSTEM', 'BOT'] },
           status: { in: ['QUEUED', 'SENDING'] },
           conversation: { channel: 'LINE' },
         },

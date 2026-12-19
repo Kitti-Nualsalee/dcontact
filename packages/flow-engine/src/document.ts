@@ -45,6 +45,26 @@ export const FLOW_LIMITS = Object.freeze({
   playbackMarginSec: 10,
   queueWaitSecMin: 30,
   queueWaitSecMax: 3_600,
+  /** BOT: seconds a participant has to answer one turn */
+  botTurnSecMin: 3,
+  botTurnSecMax: 60,
+  /** BOT: seconds the customer has to answer the participant */
+  botIdleSecMin: 10,
+  botIdleSecMax: 1_800,
+  /** BOT: the whole session, counted from its start */
+  botSessionSecMin: 30,
+  botSessionSecMax: 7_200,
+  botTurnsMax: 50,
+  /** BOT: customer messages kept while the participant is still answering */
+  botPendingInputs: 5,
+  /** BOT and API: values sent out and taken back per node */
+  exchangeFields: 20,
+  /** API: plan §5.5 */
+  apiTimeoutMsMin: 200,
+  apiTimeoutMsMax: 3_000,
+  apiRetriesMax: 2,
+  apiPathLength: 500,
+  apiResultPathLength: 200,
 } as const);
 
 export type LocalizedText = Partial<Record<FlowLanguage, string>>;
@@ -151,6 +171,27 @@ interface NodeBase {
   readonly label?: string;
 }
 
+/** BOT/API: a variable sent out under `name`; a sensitive one needs `allowSensitive` (ADR-042 §9). */
+export interface ExchangeInput {
+  readonly name: string;
+  readonly var: string;
+  readonly allowSensitive?: boolean;
+}
+
+/** BOT: an output of the participant taken into a variable when its type matches. */
+export interface ExchangeOutput {
+  readonly name: string;
+  readonly var: string;
+}
+
+/** API: a value read from the JSON answer by a dot path (`data.items.0.status`). */
+export interface ApiResultMapping {
+  readonly path: string;
+  readonly var: string;
+}
+
+export type ApiMethod = 'GET' | 'POST';
+
 export type FlowStepNode = NodeBase &
   (
     | {
@@ -223,6 +264,34 @@ export type FlowStepNode = NodeBase &
         };
       }
     | {
+        /** hands the conversation to an automation participant (ADR-042 §10) */
+        readonly type: 'BOT';
+        readonly config: {
+          readonly participantId: string;
+          readonly inputs?: readonly ExchangeInput[];
+          readonly outputs?: readonly ExchangeOutput[];
+          readonly turnTimeoutSec: number;
+          readonly idleTimeoutSec: number;
+          readonly sessionTimeoutSec: number;
+          readonly maxTurns: number;
+        };
+      }
+    | {
+        /** calls a registered outside endpoint and reads values from its answer (plan §5.5) */
+        readonly type: 'API';
+        readonly config: {
+          readonly connectionId: string;
+          readonly method: ApiMethod;
+          /** appended to the endpoint's base URL; `{{vars.x}}` values are URL-encoded */
+          readonly path?: string;
+          /** POST: sent as a JSON object */
+          readonly body?: readonly ExchangeInput[];
+          readonly timeoutMs: number;
+          readonly retries: number;
+          readonly results?: readonly ApiResultMapping[];
+        };
+      }
+    | {
         readonly type: 'END';
         readonly config: {
           readonly text?: LocalizedText;
@@ -257,7 +326,7 @@ export interface FlowDocumentV1 {
 /** Node types available per family in this compiler version (ADR-042 §6). */
 export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly FlowStepNodeType[]>> =
   Object.freeze({
-    CHAT: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'QUEUE', 'END'],
+    CHAT: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'BOT', 'API', 'QUEUE', 'END'],
     VOICE: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'QUEUE', 'END'],
   });
 
@@ -282,6 +351,10 @@ export function outputPorts(node: FlowNode): readonly string[] {
           return ['yes', 'no'];
       }
       return [];
+    case 'BOT':
+      return ['resolved', 'handoff', 'failed', 'timeout'];
+    case 'API':
+      return ['success', 'failed'];
     case 'QUEUE':
       // round 6 adds overflow / routingFailed / completed (ADR-042 §7)
       return ['failed'];
@@ -302,4 +375,16 @@ export const RESERVED_PORT_IDS = Object.freeze([
   'yes',
   'no',
   'failed',
+]);
+
+/** Every step node type the compiler knows, in the order the Designer lists them. */
+export const FLOW_STEP_NODE_TYPES: readonly FlowStepNodeType[] = Object.freeze([
+  'PLAY',
+  'COLLECT',
+  'CONDITION',
+  'SETVAR',
+  'BOT',
+  'API',
+  'QUEUE',
+  'END',
 ]);

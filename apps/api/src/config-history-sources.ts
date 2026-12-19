@@ -89,6 +89,8 @@ export const CONFIG_OBJECTS = {
   inboundBlock: ['inbound_block_rules', 'value'],
   prompt: ['prompt_assets', 'name'],
   flow: ['flows', 'name'],
+  automationEndpoint: ['flow_connections', 'name'],
+  automationBot: ['automation_participants', 'name'],
   embedOrigin: ['tenant_embed_origins', 'origin'],
   menuPins: null,
   qmForm: ['qm_forms', 'name'],
@@ -459,6 +461,58 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
     before: `CASE WHEN a.action = 'UPDATED' THEN a.detail->'before' WHEN a.action = 'PUBLISHED' THEN jsonb_build_object('version', a.detail->'previousVersion') END`,
     after: `CASE WHEN a.action = 'UPDATED' THEN a.detail->'after' WHEN a.action = 'PUBLISHED' THEN jsonb_build_object('version', a.detail->'version') END`,
     fields: { name: 'value', version: 'value', description: 'name' },
+  },
+  {
+    // #1331: endpoints of bots and API steps; the address and the secret are only named
+    id: 'automationEndpoints',
+    module: 'flows',
+    table: 'automation_audit_events',
+    at: 'a.occurred_at',
+    actor: 'a.actor_user_id',
+    where: `a.target_kind = 'CONNECTION'
+      AND NOT (a.action = 'UPDATED' AND (a.before - 'revision') IS NOT DISTINCT FROM (a.after - 'revision'))`,
+    actions: {
+      CREATED: ['created', 'automationEndpoint'],
+      UPDATED: ['updated', 'automationEndpoint'],
+      SECRET_ROTATED: ['secretRotated', 'automationEndpoint'],
+    },
+    objectId: 'a.target_id::text',
+    name: snapshotName('name'),
+    before: `a.before - 'revision'`,
+    after: `a.after - 'revision'`,
+    fields: {
+      name: 'value',
+      baseUrl: 'name',
+      timeoutMs: 'value',
+      enabled: 'value',
+      secretHint: 'name',
+    },
+  },
+  {
+    // #1331: bots; the script, the endpoint and what is masked are only named
+    id: 'automationBots',
+    module: 'flows',
+    table: 'automation_audit_events',
+    at: 'a.occurred_at',
+    actor: 'a.actor_user_id',
+    where: `a.target_kind = 'PARTICIPANT'
+      AND NOT (a.action = 'UPDATED' AND (a.before - 'revision') IS NOT DISTINCT FROM (a.after - 'revision'))`,
+    actions: {
+      CREATED: ['created', 'automationBot'],
+      UPDATED: ['updated', 'automationBot'],
+    },
+    objectId: 'a.target_id::text',
+    name: snapshotName('name'),
+    before: `a.before - 'revision' - 'kind'`,
+    after: `a.after - 'revision' - 'kind'`,
+    fields: {
+      name: 'value',
+      connectionId: 'name',
+      script: 'name',
+      redact: 'name',
+      monthlySessionLimit: 'value',
+      enabled: 'value',
+    },
   },
   {
     id: 'embedOrigins',

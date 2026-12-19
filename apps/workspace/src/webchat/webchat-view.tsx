@@ -580,7 +580,7 @@ export function WebchatRoomView({
 
   const conversation = (
     <div className="aw-chat-conversation">
-      <FlowData items={chat.flowData} />
+      <FlowData items={chat.flowData} handoff={chat.flowHandoff} />
       {room.historyFailed ? (
         <div className="aw-chat-banner" data-tone="critical" role="alert">
           <span>{t('chat.historyFailed')}</span>

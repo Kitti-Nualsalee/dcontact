@@ -52,3 +52,28 @@ const encoder = new TextEncoder();
 export function utf8Length(value: string): number {
   return encoder.encode(value).length;
 }
+
+/** a path segment that would move up or stay: `.`, `..`, or an empty one (`//`) */
+const DOT_SEGMENT = /(^|\/)(\.|%2e){1,2}(\/|$)|\/\//i;
+
+/**
+ * Like `interpolate`, for a URL path: each value is URL-encoded, so it cannot add a segment or a query.
+ * Returns null when the result would not stay under the endpoint's base path: a value that is empty, `.`
+ * or `..`, or a path that ends with a dot segment or an empty one.
+ */
+export function interpolatePath(
+  template: string,
+  scopes: {
+    vars: Readonly<Record<string, FlowScalar>>;
+    system: Readonly<Record<string, FlowScalar>>;
+  },
+): string | null {
+  let unsafe = false;
+  const path = template.replace(PLACEHOLDER, (_match, scope: 'vars' | 'system', key: string) => {
+    const value = scopes[scope][key];
+    const text = value === null || value === undefined ? '' : String(value);
+    if (text === '' || text === '.' || text === '..') unsafe = true;
+    return encodeURIComponent(text);
+  });
+  return unsafe || DOT_SEGMENT.test(path.split('?')[0]!) ? null : path;
+}

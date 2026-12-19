@@ -123,7 +123,8 @@
       "flows": {
         "flows": "Flows",
         "entries": "Entry points",
-        "prompts": "Voice prompts"
+        "prompts": "Voice prompts",
+        "automation": "Bots and endpoints"
       }
     }
   },

@@ -654,6 +654,12 @@ export const FLOWS_APP: NavigationAppDefinition = Object.freeze({
       labelKey: 'navigation.pages.flows.prompts',
       path: '/?view=flows&section=prompts',
     },
+    // #1331 bots and endpoints flows reach outside through
+    {
+      id: 'automation',
+      labelKey: 'navigation.pages.flows.automation',
+      path: '/?view=flows&section=automation',
+    },
   ],
 });
 

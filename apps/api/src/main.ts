@@ -163,6 +163,11 @@ import {
 } from './flow-api.js';
 import { FlowAuthoring } from './flow-authoring.js';
 import { createChatFlowHost } from './flow-chat-wiring.js';
+import { FlowAutomation } from './flow-automation.js';
+import { FLOW_AUTOMATION, FlowAutomationController } from './flow-automation-api.js';
+import { FlowOutboundWorker } from './flow-outbound-worker.js';
+import { FlowCallbacks, parseCallbackBaseUrl } from './flow-callbacks.js';
+import { FLOW_CALLBACKS, FlowCallbacksController } from './flow-callbacks-api.js';
 import { BusinessHoursSettings } from './business-hours-settings.js';
 import { configuredPromptStorage } from './prompt-storage.js';
 import { VoicePrompts } from './voice-prompts.js';
@@ -732,10 +737,53 @@ const chatChannels = [
   ...(webchatEnabled ? (['WEBCHAT'] as const) : []),
   ...(lineChatEnabled ? (['LINE'] as const) : []),
 ];
+// #1331: bots and outside endpoints of flows. Their secrets are sealed with the account secret key;
+// FLOW_CONNECTIONS_ALLOW_PRIVATE=on lets them be plain http or internal (dev and Solo only).
+const flowAutomationBox = accountSecretKey ? new AccountSecretBox(accountSecretKey) : null;
+const flowConnectionsAllowPrivate = process.env.FLOW_CONNECTIONS_ALLOW_PRIVATE === 'on';
+// #1331 4c: where outside bots send late replies; without it they must answer each request at once
+const flowCallbackBaseUrl = parseCallbackBaseUrl(process.env.FLOW_CALLBACK_BASE_URL);
+let flowOutbound: FlowOutboundWorker | null = null;
 const webchat = new WebchatService(prisma, webchatHub, {
   channels: chatChannels,
-  ...(flowsEnabled ? { flows: createChatFlowHost() } : {}),
+  ...(flowsEnabled
+    ? {
+        flows: createChatFlowHost(
+          undefined,
+          (tenantId) => flowOutbound?.kick(tenantId),
+          // #1331 4c: without a public base, outside bots must answer each request at once
+          flowCallbackBaseUrl,
+        ),
+      }
+    : {}),
 });
+if (flowsEnabled) {
+  flowOutbound = new FlowOutboundWorker(
+    prisma,
+    flowAutomationBox,
+    (tenantId, interactionId, answer, claim) =>
+      webchat.deliverFlowAnswer(tenantId, interactionId, answer, claim),
+    { allowPrivate: flowConnectionsAllowPrivate },
+  );
+  const worker = flowOutbound;
+  // a private endpoint is for a test stack only: say so where an operator reads the start of the log
+  if (flowConnectionsAllowPrivate)
+    console.warn(JSON.stringify({ event: 'flow.connections.allow_private', enabled: true }));
+  void worker.discover().catch((error: unknown) =>
+    console.error(
+      JSON.stringify({
+        event: 'flow.outbound.discover_failed',
+        error: error instanceof Error ? error.name : 'unknown',
+      }),
+    ),
+  );
+  startBackgroundLoop({
+    name: 'flow.outbound.discover',
+    intervalMs: 60_000,
+    work: () => worker.discover(),
+  });
+  startBackgroundLoop({ name: 'flow.outbound', intervalMs: 5_000, work: () => worker.runAll() });
+}
 if (webchatEnabled) {
   // the socket carries only "your chats changed"; the Workspace reads them again over HTTP
   webchatHub.onAgents((tenantId, agentIds) => {
@@ -996,7 +1044,15 @@ class WorkspaceSessionController {
       : []),
     ...(agentCallbacksEnabled ? [AgentCallbacksController] : []),
     ...(callTransferEnabled ? [CallTransfersController] : []),
-    ...(flowsEnabled ? [FlowsController, BusinessHoursController, VoicePromptsController] : []),
+    ...(flowsEnabled
+      ? [
+          FlowsController,
+          BusinessHoursController,
+          VoicePromptsController,
+          FlowAutomationController,
+          FlowCallbacksController,
+        ]
+      : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
     ...(wfmRtaEnabled ? [WfmRtaController] : []),
     ...(wfmForecastEnabled ? [WfmForecastController] : []),
@@ -1128,7 +1184,25 @@ class WorkspaceSessionController {
     { provide: FLOW_AUTHORING, useValue: new FlowAuthoring(prisma) },
     { provide: BUSINESS_HOURS_SETTINGS, useValue: new BusinessHoursSettings(prisma) },
     ...(flowsEnabled
-      ? [{ provide: VOICE_PROMPTS, useValue: new VoicePrompts(prisma, configuredPromptStorage()) }]
+      ? [
+          { provide: VOICE_PROMPTS, useValue: new VoicePrompts(prisma, configuredPromptStorage()) },
+          {
+            provide: FLOW_AUTOMATION,
+            useValue: new FlowAutomation(prisma, flowAutomationBox, {
+              allowPrivate: flowConnectionsAllowPrivate,
+            }),
+          },
+          {
+            provide: FLOW_CALLBACKS,
+            useValue: new FlowCallbacks(
+              prisma,
+              flowAutomationBox,
+              (tenantId, id, answer, claim) =>
+                webchat.deliverFlowAnswer(tenantId, id, answer, claim),
+              { callbackBaseUrl: flowCallbackBaseUrl },
+            ),
+          },
+        ]
       : []),
     { provide: DISPOSITIONS_DATABASE, useValue: prisma },
     { provide: WEBCHAT_WIDGET_DIR, useFactory: defaultWebchatWidgetDir },
