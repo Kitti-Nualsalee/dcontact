@@ -59,7 +59,7 @@ test('embed: a lapsed lease with a call still open says so and offers no move', 
   await expect(move).toBeDisabled();
   await expect(move).toHaveAccessibleDescription(th('workspace:lease.lapsedActive'));
   // there is no dphone window to open outside the owner window: the text must not send the Agent looking for one
-  await expect(frame.getByText(/dphone window|หน้าต่าง dphone/)).toHaveCount(0);
+  await expect(frame.getByText(th('dphone:embedOwner.open'))).toHaveCount(0);
   await expect(frame.getByRole('button', { name: th('workspace:lease.refresh') })).toBeEnabled();
 });
 
