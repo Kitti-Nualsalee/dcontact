@@ -10,12 +10,23 @@ import {
 import { ChatController, type ChatView } from './controller.js';
 
 function harness(
-  options: { staffed?: boolean; stored?: StoredSession | null; iconUpdatedAt?: unknown } = {},
+  options: {
+    staffed?: boolean;
+    stored?: StoredSession | null;
+    iconUpdatedAt?: unknown;
+    /** how long a send takes on the network before the server stores it, by message text */
+    sendDelay?: (text: string) => number;
+  } = {},
 ) {
   let stored = options.stored ?? null;
   let ids = 0;
   const calls: string[] = [];
-  const server: { state: ServerState; sendError?: ChatApiError; bootstrapError?: boolean } = {
+  const server: {
+    state: ServerState;
+    sendError?: ChatApiError;
+    failText?: Map<string, ChatApiError>;
+    bootstrapError?: boolean;
+  } = {
     state: {
       status: 'NEW',
       endReason: null,
@@ -62,7 +73,11 @@ function harness(
     },
     async send(_session, input) {
       calls.push(`send:${input.text}${input.quickReplyId ? `#${input.quickReplyId}` : ''}`);
+      const delay = options.sendDelay?.(input.text) ?? 0;
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       if (server.sendError) throw server.sendError;
+      const refused = server.failText?.get(input.text);
+      if (refused) throw refused;
       const message: ChatMessage = {
         id: `m${server.state.messages.length + 1}`,
         at: new Date(Date.UTC(2026, 10, 27, 3, 0, server.state.messages.length)).toISOString(),
@@ -211,6 +226,156 @@ test('two messages sent before the session exists open a single chat', async () 
       ['second', undefined],
     ],
   );
+  h.controller.dispose();
+});
+
+test('messages sent back to back are stored in the order typed, even when the first is slower', async () => {
+  // the first request takes longer on the network: sent together, the second would be stored first
+  const h = harness({ sendDelay: (text) => (text === 'first' ? 8 : 0) });
+  await h.controller.init();
+  const first = h.controller.send('first');
+  const second = h.controller.send('second');
+  assert.deepEqual(
+    h.controller.current().messages.map((message) => [message.text, message.pending]),
+    [
+      ['first', 'sending'],
+      ['second', 'sending'],
+    ],
+    'both show at once while they wait their turn',
+  );
+  await Promise.all([first, second]);
+  await h.settle();
+  assert.deepEqual(
+    h.server.state.messages.map((message) => message.text),
+    ['first', 'second'],
+  );
+  assert.deepEqual(
+    h.controller.current().messages.map((message) => [message.text, message.pending]),
+    [
+      ['first', undefined],
+      ['second', undefined],
+    ],
+  );
+
+  // once the chat is open the next pair keeps its order too
+  const third = h.controller.send('first');
+  const fourth = h.controller.send('fourth');
+  await Promise.all([third, fourth]);
+  assert.deepEqual(
+    h.server.state.messages.map((message) => message.text),
+    ['first', 'second', 'first', 'fourth'],
+  );
+  h.controller.dispose();
+});
+
+test('a message queued behind one that is refused is held back, not stored ahead of it', async () => {
+  const h = harness({ sendDelay: (text) => (text === 'first' ? 5 : 0) });
+  await h.controller.init();
+  h.server.failText = new Map([['first', new ChatApiError(429, 'RATE_LIMITED')]]);
+  await Promise.all([h.controller.send('first'), h.controller.send('second')]);
+  assert.deepEqual(
+    h.calls.filter((call) => call.startsWith('send:')),
+    ['send:first'],
+    'the second never overtakes the first',
+  );
+  assert.deepEqual(
+    h.controller.current().messages.map((message) => [message.text, message.pending]),
+    [
+      ['first', 'failed'],
+      ['second', 'failed'],
+    ],
+  );
+
+  // the queue drained: retries go out in the order pressed, and a new message is sent as usual
+  h.server.failText = undefined;
+  const [first, second] = h.controller.current().messages;
+  await h.controller.retry(first!.id);
+  await h.controller.retry(second!.id);
+  await h.controller.send('third');
+  assert.deepEqual(
+    h.server.state.messages.map((message) => message.text),
+    ['first', 'second', 'third'],
+  );
+  h.controller.dispose();
+});
+
+test('no Agent online for the first message drops the messages queued behind it unsent', async () => {
+  const h = harness({ sendDelay: (text) => (text === 'first' ? 5 : 0) });
+  await h.controller.init();
+  h.server.sendError = new ChatApiError(409, 'NO_AGENT_ONLINE');
+  await Promise.all([h.controller.send('first'), h.controller.send('second')]);
+  assert.deepEqual(
+    h.calls.filter((call) => call.startsWith('send:')),
+    ['send:first'],
+  );
+  assert.equal(h.controller.current().phase, 'offline');
+  assert.deepEqual(h.controller.current().messages, []);
+  h.controller.dispose();
+});
+
+test('a retry waits behind messages already queued', async () => {
+  const h = harness({ sendDelay: (text) => (text === 'slow' ? 5 : 0) });
+  await h.controller.init();
+  h.server.failText = new Map([['first', new ChatApiError(503, 'REQUEST_FAILED')]]);
+  await h.controller.send('first');
+  h.server.failText = undefined;
+  const [failed] = h.controller.current().messages;
+  const slow = h.controller.send('slow');
+  const retried = h.controller.retry(failed!.id);
+  await Promise.all([slow, retried]);
+  assert.deepEqual(
+    h.server.state.messages.map((message) => message.text),
+    ['slow', 'first'],
+  );
+  h.controller.dispose();
+});
+
+test('a retried flow choice sends its choice id again', async () => {
+  const h = harness();
+  await h.controller.init();
+  h.server.sendError = new ChatApiError(503, 'REQUEST_FAILED');
+  await h.controller.send('Billing', 'q1');
+  h.server.sendError = undefined;
+  const [failed] = h.controller.current().messages;
+  await h.controller.retry(failed!.id);
+  assert.deepEqual(
+    h.calls.filter((call) => call.startsWith('send:')),
+    ['send:Billing#q1', 'send:Billing#q1'],
+  );
+  h.controller.dispose();
+});
+
+test('a restart while messages are queued does not send them into the new chat', async () => {
+  const h = harness({ sendDelay: (text) => (text === 'first' ? 5 : 0) });
+  await h.controller.init();
+  const first = h.controller.send('first');
+  const second = h.controller.send('second');
+  // the first is on the network (past creating the session) when the visitor starts over
+  await new Promise((resolve) => setTimeout(resolve, 3));
+  assert.deepEqual(
+    h.calls.filter((call) => call.startsWith('send:')),
+    ['send:first'],
+  );
+  await h.controller.restart();
+  await Promise.all([first, second]);
+  assert.deepEqual(
+    h.calls.filter((call) => call.startsWith('send:')),
+    ['send:first'],
+  );
+  h.controller.dispose();
+});
+
+test('a message queued behind one that found the session invalid is not sent into the reset chat', async () => {
+  const h = harness({ sendDelay: (text) => (text === 'first' ? 5 : 0) });
+  await h.controller.init();
+  h.server.failText = new Map([['first', new ChatApiError(401, 'SESSION_INVALID')]]);
+  await Promise.all([h.controller.send('first'), h.controller.send('second')]);
+  assert.deepEqual(
+    h.calls.filter((call) => call.startsWith('send:')),
+    ['send:first'],
+  );
+  assert.equal(h.controller.current().phase, 'ready');
+  assert.deepEqual(h.controller.current().messages, []);
   h.controller.dispose();
 });
 
