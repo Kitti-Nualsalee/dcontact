@@ -47,6 +47,12 @@ import {
 } from '@d-contact/router';
 import type { FlowEntryKind } from './flow-authoring.js';
 
+/** #1331 the purpose a bot step serves, as Contact Governance names it (ADR-027) */
+const BOT_PURPOSE = 'SERVICE';
+const CHAT_CHANNELS = ['WEBCHAT', 'LINE', 'FACEBOOK', 'WHATSAPP'] as const;
+const isChatChannel = (channel: string): channel is (typeof CHAT_CHANNELS)[number] =>
+  (CHAT_CHANNELS as readonly string[]).includes(channel);
+
 type Tx = Prisma.TransactionClient;
 
 export interface BoundFlow {
@@ -474,6 +480,53 @@ export class FlowChatHost {
   }
 
   /**
+   * #1331 whether Contact Governance restricts the customer of this chat from automated handling
+   * (ADR-042 §10). A read, not `authorizeAndReserve`: the customer started the conversation, so
+   * there is no contact to reserve, no consent to require and nothing to log as an outbound decision.
+   * It looks at the contact linked to the work (Customer 360), so an anonymous visitor has nothing to
+   * check. Counted: a restriction (any channel or this one, any purpose or SERVICE) of a kind that
+   * concerns processing, and a SERVICE consent for this channel that was withdrawn. DNC and
+   * INBOUND_SAFETY are left out: ADR-027 §8 keeps outbound do-not-call and inbound safety rules off
+   * inbound conversations.
+   */
+  private async restricted(
+    tx: Tx,
+    tenantId: string,
+    interactionId: string,
+    channel: string,
+  ): Promise<boolean> {
+    const interaction = await tx.interaction.findFirst({
+      where: { tenantId, id: interactionId },
+      select: { contactId: true },
+    });
+    const contactId = interaction?.contactId;
+    if (!contactId || !isChatChannel(channel)) return false;
+    const now = this.deps.now();
+    const chatChannel = channel;
+    const restriction = await tx.cgRestriction.findFirst({
+      where: {
+        tenantId,
+        contactId,
+        type: { in: ['CONSENT_REVOKED', 'OBJECTION', 'REGULATORY'] },
+        startsAt: { lte: now },
+        AND: [
+          { OR: [{ channel: null }, { channel: chatChannel }] },
+          { OR: [{ purpose: null }, { purpose: BOT_PURPOSE }] },
+          { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        ],
+      },
+      select: { id: true },
+    });
+    if (restriction) return true;
+    const consent = await tx.cgConsent.findFirst({
+      where: { tenantId, contactId, purpose: BOT_PURPOSE, channel: chatChannel },
+      orderBy: { createdAt: 'desc' },
+      select: { status: true },
+    });
+    return consent?.status === 'REVOKED';
+  }
+
+  /**
    * #1331 one request of `dc.participant.v1`. A SIMULATOR answers here, in the same transaction; an
    * outside participant's request goes to the outbox for the worker. Returns the event to give the flow
    * now, or null when the answer comes later (or none is needed).
@@ -507,6 +560,11 @@ export class FlowChatHost {
         participant?.enabled &&
         (participant.kind === 'SIMULATOR' || participant.connection?.enabled === true);
       if (!usable) return refused();
+      // ADR-042 §10: a customer Contact Governance restricts is not handed to a participant at all
+      if (await this.restricted(tx, tenantId, run.interaction_id, channel))
+        return effect.token
+          ? { type: 'participant.error', token: effect.token, error: 'RESTRICTED' }
+          : null;
       if (participant.monthlySessionLimit !== null) {
         // the count and the new row are not serialised across chats: a busy month may go a few over
         const now = this.deps.now();

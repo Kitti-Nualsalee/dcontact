@@ -483,6 +483,126 @@ test('an outside bot that does not answer before its endpoint times out sends th
   assert.equal(request.result, 'TIMEOUT');
 });
 
+/** asks first and then hands over to the bot, so a test can link the customer before the bot starts */
+function askThenBot(participantId: string, queueId: string): FlowDocumentV1 {
+  const document = botDocument(participantId, queueId);
+  return {
+    ...document,
+    variables: [...document.variables, { key: 'topic', type: 'string' }],
+    nodes: [
+      ...document.nodes,
+      {
+        nodeId: 'ask',
+        type: 'COLLECT',
+        config: {
+          mode: 'QUICK_REPLY',
+          prompt: { en: 'Ready?', th: 'Ready?' },
+          options: [{ portId: 'go', label: { en: 'Go', th: 'Go' } }],
+          assign: 'topic',
+          timeoutSec: 60,
+          maxAttempts: 1,
+        },
+      },
+    ],
+    edges: [
+      { edgeId: 'a1', source: { nodeId: 'start', portId: 'next' }, target: { nodeId: 'ask' } },
+      { edgeId: 'a2', source: { nodeId: 'ask', portId: 'go' }, target: { nodeId: 'bot' } },
+      { edgeId: 'a3', source: { nodeId: 'ask', portId: 'noMatch' }, target: { nodeId: 'bot' } },
+      { edgeId: 'a4', source: { nodeId: 'ask', portId: 'timeout' }, target: { nodeId: 'q' } },
+      ...document.edges.filter((edge) => edge.edgeId !== 'e1'),
+    ],
+  };
+}
+
+test('a customer Contact Governance restricts skips the bot and the flow takes failed', async () => {
+  const t = await tenant();
+  const { participant } = await t.automation.createParticipant(t.admin, {
+    name: 'Practice bot',
+    kind: 'SIMULATOR',
+    script: sampleSimulatorScript(),
+  });
+  const document = askThenBot(participant.id, t.queueId);
+  let first = true;
+  /** a visitor linked to a contact (as Customer 360 would) before the bot starts */
+  const visitor = async (govern: (contactId: string) => Promise<unknown>) => {
+    const c = first ? await chat(t, document) : await visit(t, widgets.get(t.tenantId)!, null);
+    first = false;
+    await c.send('hi');
+    const contact = await owner.contact.create({ data: { tenantId: t.tenantId } });
+    await owner.interaction.update({
+      where: { id: (await c.interaction()).id },
+      data: { contactId: contact.id },
+    });
+    await govern(contact.id);
+    await c.send('Go');
+    const run = await c.run();
+    const trace = (run.state as { trace: { port?: string; note?: string }[] }).trace;
+    const sessions = await owner.automationSession.count({
+      where: { tenantId: t.tenantId, runId: run.id },
+    });
+    return { c, trace, sessions };
+  };
+  const restriction =
+    (type: 'OBJECTION' | 'DNC' | 'INBOUND_SAFETY', channel: 'WEBCHAT' | null) =>
+    (contactId: string) =>
+      owner.cgRestriction.create({
+        data: {
+          tenantId: t.tenantId,
+          contactId,
+          type,
+          channel,
+          scope: 'CONTACT',
+          reasonCode: 'TEST',
+          source: 'TEST',
+          createdBy: 'test',
+          // the visitor's clock stopped when it arrived: a restriction made after that has not started for it
+          startsAt: new Date(Date.now() - 60_000),
+        },
+      });
+
+  // an objection on any channel: nothing reaches the bot
+  const objected = await visitor(restriction('OBJECTION', null));
+  assert.ok(objected.trace.some((e) => e.note === 'participant-error:RESTRICTED'));
+  assert.ok(objected.trace.some((e) => e.port === 'failed'));
+  assert.equal(objected.sessions, 0);
+  assert.equal((await objected.c.state()).status, 'WAITING');
+  assert.equal(
+    await owner.message.count({
+      where: {
+        tenantId: t.tenantId,
+        interactionId: (await objected.c.interaction()).id,
+        senderType: 'BOT',
+      },
+    }),
+    0,
+  );
+
+  // service consent withdrawn on this channel
+  const withdrawn = await visitor((contactId) =>
+    owner.cgConsent.create({
+      data: {
+        tenantId: t.tenantId,
+        contactId,
+        purpose: 'SERVICE',
+        channel: 'WEBCHAT',
+        status: 'REVOKED',
+        lawfulBasis: 'CONSENT',
+        revokedAt: new Date(),
+      },
+    }),
+  );
+  assert.ok(withdrawn.trace.some((e) => e.note === 'participant-error:RESTRICTED'));
+  assert.equal(withdrawn.sessions, 0);
+
+  // outbound do-not-call and inbound safety rules do not hold back a conversation the customer started
+  for (const type of ['DNC', 'INBOUND_SAFETY'] as const) {
+    const allowed = await visitor(restriction(type, 'WEBCHAT'));
+    assert.ok(!allowed.trace.some((e) => e.note === 'participant-error:RESTRICTED'), type);
+    assert.equal(allowed.sessions, 1, type);
+    assert.equal((await allowed.c.state()).status, 'BOT', type);
+  }
+});
+
 test('a participant over its monthly quota is refused and the flow takes failed', async () => {
   const t = await tenant();
   const { participant } = await t.automation.createParticipant(t.admin, {

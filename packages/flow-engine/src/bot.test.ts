@@ -383,6 +383,20 @@ test('a participant that never answered before its endpoint timed out leaves by 
   assert.ok(!late.run.trace.some((entry) => entry.port === 'failed'));
 });
 
+test('a customer Contact Governance restricts leaves by failed before any session', () => {
+  const compiled = compile(botFlow());
+  const first = begin(compiled);
+  const restricted = step(
+    compiled,
+    first.run,
+    { type: 'participant.error', token: token(first.run), error: 'RESTRICTED' },
+    env(1),
+  );
+  assert.ok(restricted.run.trace.some((entry) => entry.note === 'participant-error:RESTRICTED'));
+  assert.ok(restricted.run.trace.some((entry) => entry.port === 'failed'));
+  assert.ok(!restricted.run.trace.some((entry) => entry.port === 'timeout'));
+});
+
 test('a customer who leaves ends the session with the participant', () => {
   const compiled = compile(botFlow());
   const first = begin(compiled);
