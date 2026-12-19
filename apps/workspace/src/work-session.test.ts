@@ -574,6 +574,32 @@ test('#1340 an embed that lost its lease while its call kept it takes the same l
   assert.equal(bystander.current().phase, 'standby');
 });
 
+test('#1340 an own lease the server refused to hand back is not asked for again until the holder changes, and the loss is kept', async () => {
+  const own = { ...holderA, leaseId: 'lease-before', surface: 'embedded' as const, busy: true };
+  const clock = fakeClock();
+  const api = fakeApi(clock);
+  api.impl.resumableLeaseId = () => 'lease-before';
+  const client = new WorkSessionClient({
+    surface: 'embedded',
+    api: api.impl,
+    busy: () => true,
+    now: clock.now,
+    timers: clock.timers,
+  });
+  await client.start({ autoAcquire: true });
+  api.status = { holder: own };
+  api.acquireResult = new WorkSessionRequestError(409, 'WORK_SESSION_HELD', own);
+  client.handleSocketEvent({ type: 'lease.expired', leaseId: 'lease-new' });
+  await flush();
+  const state = client.current();
+  assert.equal(state.phase, 'standby');
+  assert.equal(state.phase === 'standby' ? state.loss : undefined, 'expired');
+  const asked = api.calls.filter((call) => call === 'acquire:embedded').length;
+  await client.refresh();
+  await client.refresh();
+  assert.equal(api.calls.filter((call) => call === 'acquire:embedded').length, asked);
+});
+
 test('#1340 canMoveFrom: free of work, or lapsed with only wrap-ups left', () => {
   assert.equal(canMoveFrom(holderA), true);
   assert.equal(canMoveFrom({ ...holderA, busy: true }), false);

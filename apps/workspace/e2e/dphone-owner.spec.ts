@@ -292,6 +292,8 @@ test('#1340: an owner window reloaded after the CRM page reloaded has no opener,
   await expect(owner.getByRole('status').first()).toHaveText(
     th('dphone:embedAuth.status.signed-in'),
   );
+  // while the lease comes back, no "start here" offer is made (it would be replaced a moment later)
+  await expect(owner.getByRole('button', { name: th('workspace:lease.start') })).toHaveCount(0);
   // the leader election of the origin hands the reloaded page its turn after the old page's claim runs out
   await expect
     .poll(() => server.leaseBodies.filter((body) => body.resumeLeaseId === lease).length, {
@@ -306,6 +308,15 @@ test('#1340: an owner window reloaded after the CRM page reloaded has no opener,
   await expect.poll(() => server.ownerPolicyChecks).toBeGreaterThan(checks);
   await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.connected'));
   expect(popups).toHaveLength(0);
+  // the window name is private to this tab and site, not a fixed word the CRM page could guess
+  expect(
+    await dphoneFrame(page).evaluate(
+      () =>
+        Object.entries(sessionStorage).find(([key]) =>
+          key.startsWith('dphone-embed:owner-window'),
+        )?.[1],
+    ),
+  ).toMatch(/^dphone-owner-[0-9a-f-]{36}$/);
   // no token ever reaches the CRM page
   const hostSurface = await page.evaluate(() =>
     JSON.stringify({
@@ -330,9 +341,12 @@ test('#1340: an owner that lost its stored identity renders nothing, and the but
   await owner.reload();
   await expect(owner.getByRole('status')).toHaveCount(0);
   await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.disconnected'));
+  // the first click only finds the blank window and, when it does not answer, asks for a new gesture to reopen it
+  await frame.getByRole('button', { name: th('dphone:embedOwner.open') }).click();
+  await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.reopening'));
   const [fresh] = await Promise.all([
-    page.waitForEvent('popup', { timeout: 15_000 }),
-    frame.getByRole('button', { name: th('dphone:embedOwner.open') }).click(),
+    page.waitForEvent('popup'),
+    frame.getByRole('button', { name: th('dphone:embedOwner.reopen') }).click(),
   ]);
   await expect(fresh.getByRole('button', { name: th('dphone:embedAuth.signIn') })).toBeVisible();
   await expect.poll(() => owner.isClosed()).toBe(true);

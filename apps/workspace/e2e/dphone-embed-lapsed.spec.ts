@@ -55,7 +55,11 @@ test('embed: a lapsed lease with a call still open says so and offers no move', 
   server.lapsedHolder = lapsed({});
   await signIn(page, frame);
   await expect(frame.getByText(th('workspace:lease.lapsedActive'))).toBeVisible();
-  await expect(frame.getByRole('button', { name: th('workspace:lease.move') })).toBeDisabled();
+  const move = frame.getByRole('button', { name: th('workspace:lease.move') });
+  await expect(move).toBeDisabled();
+  await expect(move).toHaveAccessibleDescription(th('workspace:lease.lapsedActive'));
+  // there is no dphone window to open outside the owner window: the text must not send the Agent looking for one
+  await expect(frame.getByText(/dphone window|หน้าต่าง dphone/)).toHaveCount(0);
   await expect(frame.getByRole('button', { name: th('workspace:lease.refresh') })).toBeEnabled();
 });
 
@@ -79,7 +83,7 @@ test('embed: End work gives the lease back and offers to start again; it is not 
   await end.click();
   await expect.poll(() => server.releases).toEqual([lease]);
   expect(server.agentState).toBe('OFFLINE');
-  await expect(frame.getByRole('button', { name: th('workspace:lease.start') })).toBeVisible();
+  await expect(frame.getByRole('button', { name: th('workspace:lease.start') })).toBeFocused();
   // starting again takes a new lease
   await frame.getByRole('button', { name: th('workspace:lease.start') }).click();
   await expect.poll(() => server.lease).toBeTruthy();

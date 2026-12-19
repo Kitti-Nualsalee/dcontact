@@ -175,7 +175,8 @@
       "embedded": "dphone embedded in {{origin}}"
     },
     "busy": "A call or wrap-up is in progress there; you can move once it ends",
-    "lapsedActive": "Your previous place stopped responding while its call is still open. Open the dphone window again to resume it, or check again. You can move work here once the call ends",
+    "resuming": "Returning to your work…",
+    "lapsedActive": "Your previous place stopped responding while its call is still open. Check again, or move work here once the call ends",
     "lapsedWrapups_one": "1 wrap-up is waiting at your previous place, which stopped responding. Move work here to finish it here and keep taking work",
     "lapsedWrapups_other": "{{count}} wrap-ups are waiting at your previous place, which stopped responding. Move work here to finish them here and keep taking work",
     "loss": {
