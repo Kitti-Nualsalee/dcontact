@@ -33,6 +33,7 @@
       "businessHours": "Business hours",
       "dispositions": "Dispositions",
       "inboundBlocks": "Blocked callers",
+      "crmUrl": "CRM page for calls",
       "tenantPeople": "User accounts",
       "coreSettings": "Organization settings",
       "customers": "Customers",

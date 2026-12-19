@@ -281,6 +281,14 @@ import {
 import { resolveDispositions } from './dispositions-config.js';
 import { INBOUND_BLOCKS_DATABASE, InboundBlocksController } from './inbound-blocks-api.js';
 import { resolveInboundBlocks } from './inbound-blocks-config.js';
+import {
+  CRM_URL_DATABASE,
+  CRM_URL_RENDER_SERVICE,
+  CrmScreenPopController,
+  CrmUrlController,
+} from './crm-url-api.js';
+import { CrmUrlRenderService } from './crm-url.js';
+import { resolveCrmUrl } from './crm-url-config.js';
 import { AGENT_POLICY_DATABASE, AgentPolicyController } from './agent-policy-api.js';
 import { CONFIG_HISTORY_DATABASE, ConfigHistoryController } from './config-history-api.js';
 import { resolveConfigHistory } from './config-history-config.js';
@@ -557,6 +565,11 @@ const screenPop = new ScreenPopService(prisma, {
   disclosure: new ContactGovernanceDisclosureCheck(prisma, new IamTeamSegmentViewScope(prisma)),
 });
 const contactGovernance = new ContactGovernanceService(prisma);
+// #1340 (B1) the CRM page D-Phone desktop opens for a call, with the same disclosure rules as the embedded screen-pop
+const crmUrlRender = new CrmUrlRenderService(prisma, {
+  screenPop,
+  disclosure: new ContactGovernanceDisclosureCheck(prisma, new IamTeamSegmentViewScope(prisma)),
+});
 // #1112 Phone (ADR-040): off until the deployment sets the key for the number HMAC
 const phoneNumberHashKey = process.env.PHONE_NUMBER_HASH_KEY;
 const phoneAuthorizer: PhoneAuthorizer = phoneNumberHashKey
@@ -667,6 +680,17 @@ console.log(
     bus: voiceDeviceHub ? (process.env.REDIS_URL ? 'redis' : 'memory') : null,
   }),
 );
+// #1340 a takeover that starts a lease with the taking device attached tells that device, as an attach would
+voiceDeviceHub &&
+  workSessionLeases.setDeviceNotifier({
+    attached: (actor, deviceId, leaseId) =>
+      voiceDeviceHub.attachmentChanged(actor, {
+        attachedDeviceId: deviceId,
+        previousDeviceId: null,
+        leaseId,
+        reason: 'switched',
+      }),
+  });
 if (voiceDeviceHub) {
   startBackgroundLoop({
     name: 'voice_device.sweep',
@@ -812,6 +836,8 @@ const wfmRtaEnabled = resolveWfmRta(process.env);
 const dispositionsEnabled = resolveDispositions(process.env);
 // #1327 (AM8) the block list of incoming calls
 const inboundBlocksEnabled = resolveInboundBlocks(process.env);
+// #1340 (B1) the CRM URL of D-Phone desktop
+const crmUrlEnabled = resolveCrmUrl(process.env);
 // #1321 (AM6) one page over the audits of every settings module
 const configHistoryEnabled = resolveConfigHistory(process.env);
 // #1323 the table of roles, read from the decorators of the mounted controllers
@@ -978,6 +1004,7 @@ class WorkspaceSessionController {
     ...(dispositionsEnabled ? [DispositionsController, AgentDispositionsController] : []),
     ...(configHistoryEnabled ? [ConfigHistoryController] : []),
     ...(inboundBlocksEnabled ? [InboundBlocksController] : []),
+    ...(crmUrlEnabled ? [CrmUrlController, CrmScreenPopController] : []),
     ...(rolesPageEnabled ? [RoleCapabilitiesController] : []),
     ...(outboundPreviewEnabled ? [OutboundPreviewCampaignsController, AgentPreviewController] : []),
   ],
@@ -986,6 +1013,8 @@ class WorkspaceSessionController {
     { provide: TENANT_CORE_DATABASE, useValue: prisma },
     { provide: AGENT_POLICY_DATABASE, useValue: prisma },
     { provide: INBOUND_BLOCKS_DATABASE, useValue: prisma },
+    { provide: CRM_URL_DATABASE, useValue: prisma },
+    { provide: CRM_URL_RENDER_SERVICE, useValue: crmUrlRender },
     { provide: CUSTOMER_360_DATABASE, useValue: prisma },
     { provide: CUSTOMER_360_TAG_RUNTIME, useValue: createC360TagCatalogRuntime() },
     { provide: CUSTOMER_360_WRITE_RUNTIME, useValue: c360WriteRuntime },

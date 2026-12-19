@@ -340,14 +340,17 @@ function AgentWorkspace({
   onRingingWhileHidden,
 }: WorkspaceAppProps) {
   const embedded = variant === 'embedded';
+  const keepLeaseOnExit = useRef(false);
   const extensionControl = !embedded && phoneControlMode === 'chrome-extension';
   // #1100 the D-Phone app holds the audio: the Workspace never registers SIP, like the control simulator
-  const deviceHubControl = !embedded && phoneControlMode === 'device-hub';
+  // #1340 C1: the dphone embed in a CRM uses the attached D-Phone the same way when the tenant has Device Hub on
+  const deviceHubControl = phoneControlMode === 'device-hub';
   // #1158 U3: the v3 shell's start page lists the Agent's D-Phone devices (owner decision 5, ADR-041)
   const shellV3 = useContext(WorkspaceShellSlot).v3;
+  keepLeaseOnExit.current = embedded && deviceHubControl;
   const gateDevicesMode = deviceHubControl && shellV3;
   const externalControl =
-    !embedded && (phoneControlMode === 'external-simulator' || deviceHubControl);
+    (!embedded && phoneControlMode === 'external-simulator') || deviceHubControl;
   const { t, i18n } = useTranslation('workspace');
   const { t: td } = useTranslation('dphone');
   const visitorName = useVisitorName();
@@ -565,6 +568,31 @@ function AgentWorkspace({
   const customerLease = useRef<string | undefined>(undefined);
   const enforced = lease.phase !== 'disabled';
   const leaseHeld = lease.phase === 'held';
+  // #1340 a lapsed holder with only wrap-ups left is movable: show the move panel even though the wrap-ups count as work in hand
+  const lapsedWrapupsHolder =
+    (lease.phase === 'standby' || lease.phase === 'takingOver') &&
+    lease.holder?.takeoverable === true;
+  const lapsedWrapupCount = lapsedWrapupsHolder ? (lease.holder?.wrapupCount ?? 1) : 0;
+  // wrap-ups moved here with the work: told after the move, until the form is gone
+  const [movedWrapups, setMovedWrapups] = useState(0);
+  useEffect(() => {
+    // after moving work here the wrap-ups are in this tab: land on them (or the page title) instead of <body>
+    if (movedWrapups === 0 || lease.phase !== 'held') return;
+    const frame = requestAnimationFrame(() => {
+      const target =
+        document.getElementById('wrapup-title') ?? document.querySelector<HTMLElement>('h1');
+      if (target) {
+        target.tabIndex = -1;
+        target.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [movedWrapups, lease.phase]);
+  useEffect(() => {
+    if (movedWrapups > 0 && lease.phase === 'held' && wrapupTarget?.state !== 'WRAPUP') {
+      setMovedWrapups(0);
+    }
+  }, [movedWrapups, lease.phase, wrapupTarget?.state]);
   // #1044 web chat: the Agent's rooms live in their own store; this page only decides what is in view
   const webchatEnabled = !embedded && snapshot?.capabilities?.webchatV1 === 1;
   const webchat = useWebchat({
@@ -1261,7 +1289,9 @@ function AgentWorkspace({
     void client.start({ autoAcquire: sessionReady && leaderElection.isWorkingTab() });
     // real page close (not entering bfcache) → release the lease so somewhere else can take over immediately
     const exit = (event: PageTransitionEvent) => {
-      if (!event.persisted) client.releaseOnExit();
+      // #1340 C1: an embed that uses the Agent's D-Phone keeps its lease over a reload of the CRM page (the lease
+      // expires by itself in 60 seconds if the page never comes back), so the device stays attached
+      if (!event.persisted && !keepLeaseOnExit.current) client.releaseOnExit();
     };
     window.addEventListener('pagehide', exit);
     return () => {
@@ -1296,7 +1326,7 @@ function AgentWorkspace({
   // #1158 U3: the Agent's D-Phone devices for the start page; the attached device sets the readiness too
   const voiceDevices = useVoiceDevices(
     api?.voiceDevices,
-    gateDevicesMode && sessionReady,
+    (gateDevicesMode || (embedded && deviceHubControl)) && sessionReady,
     deviceRevision,
     heldLeaseId,
   );
@@ -1504,6 +1534,33 @@ function AgentWorkspace({
     availabilityGeneration.current += 1;
     setAvailability('OFFLINE');
   }, [deviceHubControl, deviceReadiness, availability]);
+
+  // #1340 C1: an embed that got its lease back after a CRM reload is still open for calls on the server: follow it
+  // once per lease, so the Agent is not asked to press "open for calls" again
+  const alignedLease = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!embedded || !deviceHubControl || !heldLeaseId || !snapshot) return;
+    if (alignedLease.current === heldLeaseId) return;
+    if (!['AVAILABLE', 'RESERVED', 'BUSY', 'ACW'].includes(snapshot.agent.state)) {
+      alignedLease.current = heldLeaseId;
+      return;
+    }
+    // wait for the attached device to say it is ready
+    if (deviceReadiness !== 'READY' || availabilityPending) return;
+    alignedLease.current = heldLeaseId;
+    if (availability === 'OFFLINE') {
+      availabilityGeneration.current += 1;
+      setAvailability('AVAILABLE');
+    }
+  }, [
+    embedded,
+    deviceHubControl,
+    heldLeaseId,
+    snapshot,
+    availability,
+    availabilityPending,
+    deviceReadiness,
+  ]);
 
   /** #1106 the phone that has to be ready before taking work: the attached D-Phone in device-hub mode */
   const phoneReadyForWork = deviceHubControl
@@ -2553,7 +2610,9 @@ function AgentWorkspace({
       <article ref={wrapupFormRef} className="aw-panel" aria-labelledby="wrapup-title">
         <div>
           <p className="aw-step">{t('wrapup.step')}</p>
-          <h2 id="wrapup-title">{t('wrapup.title')}</h2>
+          <h2 id="wrapup-title" tabIndex={-1}>
+            {t('wrapup.title')}
+          </h2>
           <p className="aw-copy">{t('wrapup.copy')}</p>
           {wrapupUnknown || wrapupPending ? (
             <p>{t('wrapup.recoveringInteraction', { interactionId: wrapupTarget.id })}</p>
@@ -2705,7 +2764,8 @@ function AgentWorkspace({
       revision={deviceRevision}
       onReadiness={setDeviceReadiness}
       mobileSetup={mobileSetup}
-      explainSwitch={v3}
+      explainSwitch={v3 || embedded}
+      compact={embedded}
     />
   ) : (
     <ExternalPhoneControlPanel enabled={Boolean(sessionReady && ownsWork && !signOutLosesWork)} />
@@ -2767,7 +2827,9 @@ function AgentWorkspace({
     <article className="aw-panel">
       <div className="aw-panel-heading">
         <div>
-          <p className="aw-step">{t('availability.step')}</p>
+          {embedded && deviceHubControl ? null : (
+            <p className="aw-step">{t('availability.step')}</p>
+          )}
           <h2>{t('availability.title')}</h2>
         </div>
         <span className={'aw-dot aw-dot-' + availability.toLowerCase()} aria-hidden="true" />
@@ -2807,9 +2869,33 @@ function AgentWorkspace({
     </article>
   );
 
+  const leaseProps = {
+    state: lease.phase === 'disabled' ? ({ phase: 'idle' } as const) : lease,
+    onAcquire: () => {
+      leaderElection.claim();
+      setWorkingTab(true);
+      void leaseClient.current?.acquire();
+    },
+    onTakeover: () => {
+      if (lapsedWrapupCount > 0) setMovedWrapups(lapsedWrapupCount);
+      leaderElection.claim();
+      setWorkingTab(true);
+      void leaseClient.current?.takeover();
+    },
+    onRefresh: () => void leaseClient.current?.refresh(),
+  };
   const alerts = (
     <>
-      {enforced && !leaseHeld && workInHand ? (
+      {leaseHeld && movedWrapups > 0 ? (
+        <p className="aw-note aw-moved-wrapups" role="status">
+          {t('lease.movedWrapups', { count: movedWrapups })}
+        </p>
+      ) : null}
+      {sessionReady && enforced && !leaseHeld && workInHand && lapsedWrapupsHolder ? (
+        // work is in hand here: the move panel sits above the wrap-up instead of covering it
+        <WorkSessionPanel {...leaseProps} inline />
+      ) : null}
+      {enforced && !leaseHeld && workInHand && !lapsedWrapupsHolder ? (
         <p className="aw-warning" role="alert">
           {t('lease.inHand')}
         </p>
@@ -3882,20 +3968,6 @@ function AgentWorkspace({
     (!attachedDevice || !attachedDevice.online);
   // #1158 U3: on the v3 start page "work is elsewhere" is part of the page, not an overlay over the shell
   const leaseOnGate = v3 && statusV1 && gate === 'open';
-  const leaseProps = {
-    state: lease.phase === 'disabled' ? ({ phase: 'idle' } as const) : lease,
-    onAcquire: () => {
-      leaderElection.claim();
-      setWorkingTab(true);
-      void leaseClient.current?.acquire();
-    },
-    onTakeover: () => {
-      leaderElection.claim();
-      setWorkingTab(true);
-      void leaseClient.current?.takeover();
-    },
-    onRefresh: () => void leaseClient.current?.refresh(),
-  };
   // #1158 U3: after "End work" the lease is free — starting takes it back, nothing to explain
   const leaseElsewhere =
     (lease.phase === 'standby' || lease.phase === 'takingOver') && Boolean(lease.holder);
@@ -3914,11 +3986,7 @@ function AgentWorkspace({
           setWorkingTab(true);
           void leaseClient.current?.acquire();
         }}
-        onTakeover={() => {
-          leaderElection.claim();
-          setWorkingTab(true);
-          void leaseClient.current?.takeover();
-        }}
+        onTakeover={leaseProps.onTakeover}
         onRefresh={() => void leaseClient.current?.refresh()}
       />
     ) : null;
@@ -4062,6 +4130,52 @@ function AgentWorkspace({
     ) : null;
 
   // E1.14: embedded dphone — the same components and call-work logic as Workspace but no shell/detached window
+  if (embedded && deviceHubControl) {
+    // #1340 C1: the audio lives on the attached D-Phone: no in-page phone, only the device, readiness and wrap-up
+    // an empty list already says so in the device panel
+    const noOnlineDevice =
+      ownsWork &&
+      !voiceDevices.loadFailed &&
+      (deviceItems ?? []).length > 0 &&
+      !(deviceItems ?? []).some((item) => item.online);
+    const live =
+      snapshot?.interaction?.state === 'ASSIGNED' || snapshot?.interaction?.state === 'ACTIVE'
+        ? snapshot.interaction
+        : undefined;
+    return (
+      <div className="aw-root aw-embedded" data-phone-control="device-hub">
+        {statusStrip}
+        {noOnlineDevice && deviceItems !== undefined ? (
+          <p className="aw-warning" role="status" data-testid="embed-open-dphone">
+            {td('deviceHub.embedOpenApp')}
+          </p>
+        ) : null}
+        {live ? (
+          <section
+            className="aw-panel aw-embed-call"
+            role="status"
+            aria-label={td('deviceHub.embedCall')}
+          >
+            <p className="aw-step">
+              {td(live.state === 'ASSIGNED' ? 'deviceHub.embedRinging' : 'deviceHub.embedActive')}
+            </p>
+            <strong className="aw-caller">{live.caller ?? t('offer.noNumber')}</strong>
+            <span>{live.queue?.name ?? t('offer.unknownQueue')}</span>
+          </section>
+        ) : null}
+        {externalPhonePanel}
+        {wrapupPanel}
+        {snapshotError ? (
+          <p className="aw-warning" role="status">
+            {t(snapshotError)}
+          </p>
+        ) : null}
+        {availability !== 'AVAILABLE' ? availabilityPanel : null}
+        {leasePanel}
+      </div>
+    );
+  }
+
   if (embedded) {
     return (
       <div className="aw-root aw-embedded">

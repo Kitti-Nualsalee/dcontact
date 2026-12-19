@@ -27,6 +27,7 @@ import { resolveFlows } from '@d-contact/shared';
 import { resolveDispositions } from './dispositions-config.js';
 import { resolveConfigHistory } from './config-history-config.js';
 import { resolveInboundBlocks } from './inbound-blocks-config.js';
+import { resolveCrmUrl } from './crm-url-config.js';
 import { resolveRolesPage } from './roles-page-config.js';
 import { resolveOutboundPreview } from './outbound-preview-config.js';
 
@@ -765,29 +766,55 @@ export function withInboundBlocksApp(
   return Object.freeze(list);
 }
 
-export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = withRolesApp(
-  withConfigHistoryApp(
-    withInboundBlocksApp(
-      withDispositionsApp(
-        navigationApps(
-          resolveRecordingSupervisorPlayback(process.env),
-          resolveQmHumanEvaluation(process.env),
-          resolveWebchat(process.env),
-          resolveLineChat(process.env),
-          resolveWfmScheduling(process.env),
-          resolveOutboundPreview(process.env),
-          resolveWfmRta(process.env),
-          resolveWfmForecast(process.env),
-          resolveFlows(process.env),
-          resolveWfmIntraday(process.env),
+/** #1340 (B1) the CRM page D-Phone desktop opens for a call; Admin only, next to the embedding settings */
+const CRM_URL_APP: NavigationAppDefinition = Object.freeze({
+  id: 'crm-url',
+  area: 'integrations',
+  section: 'embedding',
+  group: 'settings',
+  labelKey: 'navigation.apps.crmUrl',
+  hostApp: 'console',
+  path: '/?view=crm-url',
+  roles: ['admin'],
+});
+
+export function withCrmUrlApp(
+  apps: readonly NavigationAppDefinition[],
+  enabled: boolean,
+): readonly NavigationAppDefinition[] {
+  if (!enabled) return apps;
+  const list = [...apps];
+  const embedding = list.findIndex((app) => app.id === 'dphone-embedding');
+  list.splice(embedding < 0 ? list.length : embedding + 1, 0, CRM_URL_APP);
+  return Object.freeze(list);
+}
+
+export const NAVIGATION_APPS: readonly NavigationAppDefinition[] = withCrmUrlApp(
+  withRolesApp(
+    withConfigHistoryApp(
+      withInboundBlocksApp(
+        withDispositionsApp(
+          navigationApps(
+            resolveRecordingSupervisorPlayback(process.env),
+            resolveQmHumanEvaluation(process.env),
+            resolveWebchat(process.env),
+            resolveLineChat(process.env),
+            resolveWfmScheduling(process.env),
+            resolveOutboundPreview(process.env),
+            resolveWfmRta(process.env),
+            resolveWfmForecast(process.env),
+            resolveFlows(process.env),
+            resolveWfmIntraday(process.env),
+          ),
+          resolveDispositions(process.env),
         ),
-        resolveDispositions(process.env),
+        resolveInboundBlocks(process.env),
       ),
-      resolveInboundBlocks(process.env),
+      resolveConfigHistory(process.env),
     ),
-    resolveConfigHistory(process.env),
+    resolveRolesPage(process.env),
   ),
-  resolveRolesPage(process.env),
+  resolveCrmUrl(process.env),
 );
 
 export interface NavigationAreaItemView {

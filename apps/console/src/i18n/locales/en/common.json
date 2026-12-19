@@ -33,6 +33,7 @@
       "businessHours": "Business hours",
       "dispositions": "Dispositions",
       "inboundBlocks": "Blocked callers",
+      "crmUrl": "CRM page for calls",
       "tenantPeople": "User accounts",
       "coreSettings": "Organization settings",
       "customers": "Customers",
@@ -225,6 +226,10 @@
       "inboundBlocks": {
         "title": "Blocked callers",
         "detail": "Sign in before viewing blocked callers"
+      },
+      "crmUrl": {
+        "title": "CRM page for calls",
+        "detail": "Sign in before opening the CRM page settings"
       },
       "configHistory": {
         "title": "Configuration history",

@@ -28,13 +28,17 @@ import {
   IPC,
   type AppSettings,
   type BootInfo,
+  type ApiRequest,
+  type ApiResponse,
   type CallAction,
+  type CrmOpenResult,
   type LoginResult,
   type TrayState,
 } from '../shared/bridge';
 import { DEFAULT_LOCALE, NAMESPACE, resources } from '../shared/i18n';
 import { hubUrl, resolveConfig, type DesktopConfig } from './config';
-import { readCallWork, serverHasAgent } from './agent';
+import { forwardApi, readCallWork, serverHasAgent } from './agent';
+import { CrmOpenedCalls, openCrmPage } from './crm-pop';
 import { OidcError, OidcSession, type SessionUser } from './oidc';
 import { LocalStorage } from './storage';
 import { callbackPage } from './callback-page';
@@ -397,7 +401,12 @@ async function start(): Promise<void> {
       platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : 'Linux';
     return {
       config: config
-        ? { ok: true, hubUrl: hubUrl(config.apiUrl), apiHost: new URL(config.apiUrl).host }
+        ? {
+            ok: true,
+            hubUrl: hubUrl(config.apiUrl),
+            apiUrl: config.apiUrl,
+            apiHost: new URL(config.apiUrl).host,
+          }
         : { ok: false, reason: configResult.ok ? 'MISSING' : configResult.reason },
       user: sessionUser(),
       // the host name may carry a person's name; the label names the platform only
@@ -449,6 +458,34 @@ async function start(): Promise<void> {
     if (!config || !oidc || !sessionUser()?.agent) return null;
     const accessToken = await oidc.accessToken().catch(() => undefined);
     return accessToken ? readCallWork(config.apiUrl, accessToken) : null;
+  });
+  handle(IPC.api, async (request): Promise<ApiResponse | null> => {
+    if (!config || !oidc || !sessionUser()?.agent) return null;
+    const accessToken = await oidc.accessToken().catch(() => undefined);
+    return accessToken ? forwardApi(config.apiUrl, accessToken, request as ApiRequest) : null;
+  });
+  const crmOpened = new CrmOpenedCalls();
+  handle(IPC.crmOpen, async (interactionId, moment): Promise<CrmOpenResult> => {
+    if (!config || !oidc || !sessionUser()?.agent) return 'OFF';
+    const accessToken = await oidc.accessToken().catch(() => undefined);
+    if (!accessToken) return 'FAILED';
+    return openCrmPage(
+      {
+        apiUrl: config.apiUrl,
+        accessToken,
+        opened: crmOpened,
+        openExternal: (url) => shell.openExternal(url),
+      },
+      { interactionId, moment },
+    );
+  });
+  handle(IPC.ownLease, () => {
+    const key = deviceKey();
+    return key ? (storage.ownLease(key) ?? null) : null;
+  });
+  handle(IPC.setOwnLease, (leaseId) => {
+    const key = deviceKey();
+    if (key && (leaseId === null || typeof leaseId === 'string')) storage.setOwnLease(key, leaseId);
   });
   handle(IPC.updateSettings, async (patch) => {
     const next = storage.updateSettings((patch ?? {}) as Partial<AppSettings>);

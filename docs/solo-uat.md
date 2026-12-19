@@ -386,6 +386,30 @@ service `journey` และ `cases` ใน `infra/solo/app/docker-compose.yml` �
 หน้าเปิดด้วย `INBOUND_BLOCKS=on` ใน `solo.env` (มีเพียง API ที่อ่านค่านี้) อยู่ที่ Console **การกระจายสาย → บล็อกสายเข้า** Admin เพิ่มและลบ Supervisor อ่าน
 กฎที่มีอยู่ทำงานต่อแม้ปิดหน้า ทดลอง: บล็อกเบอร์ softphone 0810000001 ของ sim-carrier แล้วโทรเข้าเบอร์ของคิว ต้องได้ยินสัญญาณปฏิเสธ ไม่มีงานเกิดและจำนวนในหน้าเพิ่มหนึ่ง
 
+## หน้า CRM ของสาย (#1340 B1)
+
+migration `20270107090000_tenant_crm_url_settings` (ตารางตั้งค่าและ audit) หน้าเปิดด้วย `CRM_URL=on` ใน `solo.env` (มีเพียง API ที่อ่านค่านี้) อยู่ที่ Console **Integrations → หน้า CRM ของสาย** เฉพาะ Admin
+ทดลอง: ตั้ง template `https://crm.example.com/c?p={phone}` เปิดแอป D-Phone บนคอมแล้วรับสายเข้า เบราว์เซอร์ต้องเปิดหน้านั้นสายละครั้ง สายที่ผู้โทรซ่อนเบอร์ต้องไม่เปิดและแอปบอก Agent
+
+## Embed D-Phone ในระบบ CRM ของลูกค้า (#1340)
+
+หน้า `/dphone/embed` ของ API โหลด script จาก `https://<SOLO_CONSOLE_HOST>/workspace/embed/dphone-embed.js` (ไฟล์ใน image `web` ที่ Caddy ให้บริการใต้ `/workspace/*`) ค่า `DPHONE_EMBED_SCRIPT_URL` และ `DPHONE_EMBED_CONNECT_SRC` ตั้งใน `infra/solo/app/docker-compose.yml` ของ service `api` แล้ว ไม่ต้องเพิ่มใน `solo.env` เพราะ Solo รันด้วย `NODE_ENV=development` ถ้าไม่ตั้ง API จะชี้ script และ CSP ไปที่ `http://localhost:5173` หน้ากรอบจึงว่าง รันไฟล์ใหม่ด้วย `solo-uat.sh app`
+
+tenant ที่จะใช้ embed ต้องเปิดอีกสามอย่าง ขาดข้อใดก็ได้ `frame-ancestors 'none'` (ไม่ได้ seed ไว้ให้ tenant demo)
+
+1. flag `dphone.embed.enabled` ของ tenant (ค่าเริ่มต้นปิด) ตั้งใน `tenant_ui_flags` ด้วยบัญชีเจ้าของฐาน:
+
+   ```sql
+   INSERT INTO tenant_ui_flags (tenant_id, flag_key, enabled, reason, updated_by_actor, updated_at)
+   VALUES ('<tenant-id>', 'dphone.embed.enabled', true, 'Solo UAT embed', 'solo-operator', now())
+   ON CONFLICT (tenant_id, flag_key) DO UPDATE SET enabled = true, reason = EXCLUDED.reason, updated_at = now();
+   ```
+
+2. entitlement `module_api_cti: true` ใน `tenant_plan_bindings.entitlements` ของ tenant ถ้า tenant ไม่มี binding เลย กติกาเดียวกับเมนู คือไม่ตัดด้วย entitlement แต่ถ้ามี binding อยู่แล้ว (เช่นที่เปิดแชตภายใน) ต้องเพิ่มคีย์นี้ใน binding เดิม
+3. origin ของระบบ CRM ใน allowlist ของ tenant: Admin เพิ่มที่ Console **Integrations → dphone embedding** (`scheme://host[:port]` ไม่มี path) หน้า HTTPS เท่านั้น ยกเว้น `localhost` ที่ใช้ได้เฉพาะ environment ที่ไม่ใช่ production
+
+ทดลอง: เปิดหน้า host ของ CRM ที่ฝัง `<dphone-launcher>` (ตัวอย่าง `examples/dphone-host/index.html`) ต้องเห็นหน้ากรอบ D-Phone ไม่ว่าง และ Console ของ Agent ที่ไม่มี Workspace เปิดอยู่ถือ lease ด้วย surface `embedded`
+
 ## WFM (#1073, #1202, #1222)
 
 หน้า WFM ทั้งหมดให้บริการจาก API ส่วน service `wfm` ใน `infra/solo/app/docker-compose.yml` (หลัง compose profile `wfm`) คำนวณ adherence, กระดานสด และสถิติราย 15 นาทีที่ใช้พยากรณ์ worker อยู่ใน image `services` เดียวกับ API จึงไม่ต้อง build แยก
