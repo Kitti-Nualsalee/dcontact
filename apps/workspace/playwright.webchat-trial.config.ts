@@ -11,6 +11,7 @@ export default defineConfig({
     'webchat-trial.spec.ts',
     'line-trial.spec.ts',
     'flow-trial.spec.ts',
+    'flow-bot-trial.spec.ts',
     'voice-flow-trial.spec.ts',
     'disposition-trial.spec.ts',
     'call-transfer-trial.spec.ts',

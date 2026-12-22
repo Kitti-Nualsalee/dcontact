@@ -4,7 +4,12 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
-import { DTMF_KEYS, type DtmfKey, type FlowDocumentV1 } from '@d-contact/flow-engine';
+import {
+  DTMF_KEYS,
+  PARTICIPANT_LIMITS,
+  type DtmfKey,
+  type FlowDocumentV1,
+} from '@d-contact/flow-engine';
 import {
   Button,
   ChatTranscript,
@@ -26,6 +31,8 @@ import {
   queueStatusQueues,
   simAbandon,
   simAnswer,
+  simBotAnswer,
+  simCallAnswer,
   simCallState,
   simHearPrompt,
   simKey,
@@ -100,6 +107,23 @@ function lineText(t: FlowT, line: SimLine, names: Names): string {
       return t(names.voice ? 'sim.voice.abandoned' : 'sim.line.abandoned');
     case 'failed':
       return t('sim.line.failed', { reason: t(`sim.reason.${line.reason}`, line.reason) });
+    case 'botTurn':
+      return line.name ? t('sim.line.botTurn', { name: line.name }) : t('sim.line.botTurnUnknown');
+    case 'botUnavailable':
+      return t('sim.line.botUnavailable');
+    case 'botNoAnswer':
+      return t('sim.line.botNoAnswer');
+    case 'call':
+      return line.fields.length
+        ? t('sim.line.callWith', {
+            request: `${line.method} ${line.path}`,
+            fields: line.fields.join(', '),
+          })
+        : t('sim.line.call', { request: `${line.method} ${line.path}` });
+    case 'callResult':
+      return t(line.ok ? 'sim.line.callOk' : 'sim.line.callFailed');
+    case 'callRefused':
+      return t('sim.line.callRefused');
   }
 }
 
@@ -213,6 +237,17 @@ export function SimulatorPanel({
       : [];
     if (session.run.outcome) parts.push(outcomeText(session));
     else if (simCallState(session)) parts.push(callText(session));
+    // #1331 the tester's turn to answer for the bot or the outside system
+    else if (session.botRequest)
+      parts.push(
+        session.botRequest.event === 'start' || session.botRequest.text === undefined
+          ? t('sim.botAsk.start')
+          : t('sim.botAsk.message', { text: session.botRequest.text }),
+      );
+    else if (session.call)
+      parts.push(
+        t('sim.callAsk.title', { request: `${session.call.method} ${session.call.path || '/'}` }),
+      );
     if (parts.length) setAnnouncement(parts.join('\n'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
@@ -229,6 +264,8 @@ export function SimulatorPanel({
       focusTarget === 'start'
         ? panel.querySelector<HTMLElement>('[data-sim-focus="start"] button')
         : (panel.querySelector<HTMLElement>('[data-sim-focus="queue"] button') ??
+          panel.querySelector<HTMLElement>('[data-sim-focus="bot"] input') ??
+          panel.querySelector<HTMLElement>('[data-sim-focus="call"] textarea') ??
           panel.querySelector<HTMLElement>('[data-sim-focus="keys"] button') ??
           panel.querySelector<HTMLElement>('[data-sim-focus="quick"] button') ??
           panel.querySelector<HTMLElement>('[data-sim-focus="reply"] input') ??
@@ -264,6 +301,29 @@ export function SimulatorPanel({
       channel: voice ? 'VOICE' : channel,
       entryPointId: entry?.id ?? '',
       customerName,
+      // without the lists the tester answers for every bot and call
+      ...(ready
+        ? {
+            participants: Object.fromEntries(
+              (ready.participants ?? []).map((participant) => [
+                participant.id.toLowerCase(),
+                {
+                  name: participant.name,
+                  kind: participant.kind,
+                  enabled: participant.enabled,
+                  usable: participant.usable ?? participant.enabled,
+                  script: participant.script,
+                },
+              ]),
+            ),
+            connections: Object.fromEntries(
+              (ready.connections ?? []).map((connection) => [
+                connection.id.toLowerCase(),
+                { enabled: connection.enabled },
+              ]),
+            ),
+          }
+        : {}),
       ...(voice
         ? {
             callerNumber,
@@ -475,11 +535,13 @@ export function SimulatorPanel({
         : line.kind === 'customer' || line.kind === 'key'
           ? 'self'
           : 'system',
-    ...(line.kind === 'bot' || line.kind === 'play'
-      ? { author: t('sim.bot') }
-      : line.kind === 'customer' || line.kind === 'key'
-        ? { author: t(voice ? 'sim.voice.customer' : 'sim.customer') }
-        : {}),
+    ...(line.kind === 'bot' && line.participant !== undefined
+      ? { author: line.participant || t('sim.participant') }
+      : line.kind === 'bot' || line.kind === 'play'
+        ? { author: t('sim.bot') }
+        : line.kind === 'customer' || line.kind === 'key'
+          ? { author: t(voice ? 'sim.voice.customer' : 'sim.customer') }
+          : {}),
     text: lineText(t, line, names),
   }));
   const send = (text: string, optionId?: string) => {
@@ -559,6 +621,16 @@ export function SimulatorPanel({
                 </Button>
               </div>
             </div>
+          ) : null}
+          {session.botRequest ? (
+            <BotAsk
+              key={session.botRequest.token ?? ''}
+              session={session}
+              onAnswer={(next) => update(next)}
+            />
+          ) : null}
+          {session.call ? (
+            <CallAsk key={session.call.token} session={session} onAnswer={(next) => update(next)} />
           ) : null}
           {call ? (
             <div className="flow-sim-reply" role="group" aria-label={t('sim.voice.keypad')}>
@@ -715,5 +787,126 @@ export function SimulatorPanel({
         ) : null}
       </div>
     </aside>
+  );
+}
+
+/** #1331 the tester answers for an outside bot: what it says and how the turn ends */
+function BotAsk({
+  session,
+  onAnswer,
+}: {
+  session: SimSession;
+  onAnswer: (session: SimSession) => void;
+}) {
+  const { t } = useTranslation('flows');
+  const [text, setText] = useState('');
+  const [summary, setSummary] = useState('');
+  const request = session.botRequest!;
+  const said = request.event === 'start' ? null : request.text;
+  const answer = (status: 'continue' | 'resolved' | 'handoff' | 'failed') =>
+    onAnswer(simBotAnswer(session, { status, text, ...(summary.trim() ? { summary } : {}) }));
+  return (
+    <div className="flow-sim-ask" role="group" aria-labelledby="flow-sim-bot" data-sim-focus="bot">
+      <p id="flow-sim-bot">
+        {said === null || said === undefined
+          ? t('sim.botAsk.start')
+          : t('sim.botAsk.message', { text: said })}
+      </p>
+      <TextField
+        label={t('sim.botAsk.text')}
+        value={text}
+        maxLength={PARTICIPANT_LIMITS.textLength}
+        onChange={setText}
+      />
+      <TextField
+        label={t('sim.botAsk.summary')}
+        description={t('sim.botAsk.summaryHelp')}
+        value={summary}
+        maxLength={PARTICIPANT_LIMITS.handoffSummaryLength}
+        onChange={setSummary}
+      />
+      <div className="flow-sim-buttons">
+        <Button size="sm" isDisabled={!text.trim()} onPress={() => answer('continue')}>
+          {t('sim.botAsk.continue')}
+        </Button>
+        <Button size="sm" variant="secondary" onPress={() => answer('resolved')}>
+          {t('sim.botAsk.resolved')}
+        </Button>
+        <Button size="sm" variant="secondary" onPress={() => answer('handoff')}>
+          {t('sim.botAsk.handoff')}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onPress={() => onAnswer(simBotAnswer(session, { status: 'unavailable' }))}
+        >
+          {t('sim.botAsk.unavailable')}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onPress={() => onAnswer(simBotAnswer(session, { status: 'noAnswer' }))}
+        >
+          {t('sim.botAsk.noAnswer')}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** #1331 the tester answers for the system an API step called, optionally with a JSON answer */
+function CallAsk({
+  session,
+  onAnswer,
+}: {
+  session: SimSession;
+  onAnswer: (session: SimSession) => void;
+}) {
+  const { t } = useTranslation('flows');
+  const [body, setBody] = useState('{}');
+  const [invalid, setInvalid] = useState(false);
+  const request = session.call!;
+  const succeed = () => {
+    try {
+      onAnswer(simCallAnswer(session, { ok: true, body: body.trim() ? JSON.parse(body) : null }));
+    } catch {
+      setInvalid(true);
+    }
+  };
+  return (
+    <div
+      className="flow-sim-ask"
+      role="group"
+      aria-labelledby="flow-sim-call"
+      data-sim-focus="call"
+    >
+      <p id="flow-sim-call">
+        {t('sim.callAsk.title', { request: `${request.method} ${request.path || '/'}` })}
+      </p>
+      <TextField
+        label={t('sim.callAsk.body')}
+        description={t('sim.callAsk.bodyHelp')}
+        value={body}
+        multiline
+        isInvalid={invalid}
+        errorMessage={invalid ? t('sim.callAsk.bodyInvalid') : undefined}
+        onChange={(value) => {
+          setBody(value);
+          setInvalid(false);
+        }}
+      />
+      <div className="flow-sim-buttons">
+        <Button size="sm" onPress={succeed}>
+          {t('sim.callAsk.success')}
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          onPress={() => onAnswer(simCallAnswer(session, { ok: false }))}
+        >
+          {t('sim.callAsk.failed')}
+        </Button>
+      </div>
+    </div>
   );
 }

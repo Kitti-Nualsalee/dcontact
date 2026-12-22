@@ -52,7 +52,7 @@ const MARGIN = 40;
 /** the node types the palette offers for a family, grouped as the Designer shows them */
 export const PALETTE: Readonly<Record<'basic' | 'advanced', readonly FlowStepNodeType[]>> = {
   basic: ['PLAY', 'COLLECT', 'CONDITION', 'QUEUE', 'END'],
-  advanced: ['SETVAR'],
+  advanced: ['SETVAR', 'BOT', 'API'],
 };
 
 export function paletteFor(family: FlowDocumentV1['family']) {
@@ -143,6 +143,24 @@ export function defaultNode(
       return { nodeId, type, config: { kind: 'BUSINESS_HOURS', scheduleId: '' } };
     case 'SETVAR':
       return { nodeId, type, config: { assignments: [] } };
+    case 'BOT':
+      return {
+        nodeId,
+        type,
+        config: {
+          participantId: '',
+          turnTimeoutSec: 20,
+          idleTimeoutSec: 300,
+          sessionTimeoutSec: 1_800,
+          maxTurns: 20,
+        },
+      };
+    case 'API':
+      return {
+        nodeId,
+        type,
+        config: { connectionId: '', method: 'GET', timeoutMs: 2_000, retries: 1 },
+      };
     case 'QUEUE':
       return { nodeId, type, config: { queue: { value: '' } } };
     case 'END':

@@ -2,8 +2,8 @@
 
 > ตัดสินใจเชิงสถาปัตยกรรมอยู่ที่ [ADR-013](adr/013-virtual-agent-knowledge.md)
 >
-> **อัปเดต (2026-12-13):** สัญญาของกล่อง `bot` ใน §4 ถูกแทนด้วย `dc.participant.v1` ตาม
-> [ADR-042](adr/042-flow-runtime-and-automation-participants.md) ข้อ 10 — §4 ยังเป็นเนื้อหาเดิมและจะแก้ตอนเริ่มรอบบอตบนแชต
+> **อัปเดต (2026-12-18):** §4 เขียนใหม่ตามสัญญา `dc.participant.v1` ของ
+> [ADR-042](adr/042-flow-runtime-and-automation-participants.md) ข้อ 10 (Flow รอบ 4, #1331)
 
 ## 1. โมดูลนี้แก้ปัญหาอะไร
 
@@ -46,38 +46,108 @@ flowchart LR
 
 **ลำดับการทำ: L1 → L2 → L3** — L1 ให้ผลลัพธ์ 60% ของมูลค่าด้วย 10% ของความเสี่ยง
 
-## 4. สัญญาของ node `Bot` (ต่อจาก [flow-engine §2](flow-engine.md))
+## 4. สัญญาของกล่อง `BOT` (`dc.participant.v1`)
+
+บอตของเราเอง บอตของลูกค้า และ AI agent ของเจ้าอื่น เสียบเข้าผังผ่านกล่องเดียวกันและสัญญาเดียวกัน
+โค้ดอยู่ที่ `packages/flow-engine/src/participant*.ts`
+
+ค่าตั้งของกล่อง:
 
 ```jsonc
 {
-  "type": "bot",
-  "props": {
-    "botId": "bot_support_th",
-    "maxTurns": 6,                   // ครบแล้ว handoff เสมอ — กันบอตวนไม่จบ
-    "minConfidence": 0.62,           // ต่ำกว่านี้ = ไม่ตอบ
-    "handoffQueueId": "q_general",
-    "collectBeforeHandoff": ["orderNo"],
-    "allowFreeText": true
+  "type": "BOT",
+  "config": {
+    "participantId": "…", // ผู้ร่วมสนทนาที่ลงทะเบียน
+    "inputs": [{ "name": "topic", "var": "topic" }], // ส่งเฉพาะที่ระบุ ตัวแปร sensitive ต้องมี "allowSensitive": true
+    "outputs": [{ "name": "intent", "var": "intent" }], // รับกลับเฉพาะที่ประกาศและชนิดตรง
+    "turnTimeoutSec": 20, // เวลาที่บอตมีต่อหนึ่งรอบ
+    "idleTimeoutSec": 300, // เวลาที่ลูกค้ามีในการตอบบอต
+    "sessionTimeoutSec": 1800, // เวลารวมนับจากเริ่ม
+    "maxTurns": 20,
   },
-  "outputs": ["answered", "handoff", "failed"]   // flow ต่อเส้นทางเองทั้งสามทาง
 }
 ```
 
-ผลลัพธ์ที่บอตส่งกลับ:
+ทางออก: `resolved`, `handoff`, `failed`, `timeout` ผังเป็นเจ้าของเส้นทางเสมอ บอตเลือกคิวเองไม่ได้
+
+ตัวรันผังส่งหนึ่งคำขอต่อรอบ:
 
 ```jsonc
 {
-  "outcome": "ANSWERED",
-  "text": "ออเดอร์ #A2291 อยู่ระหว่างจัดส่ง คาดว่าถึงวันพรุ่งนี้ครับ",
-  "confidence": 0.81,
-  "sources": [ { "articleId": "kb_812", "title": "การติดตามพัสดุ", "chunk": 3 } ],
-  "collected": { "orderNo": "A2291" },
-  "cost": { "inputTokens": 1840, "outputTokens": 96 }
+  "protocol": "dc.participant.v1",
+  "sessionId": "…",
+  "interactionId": "…",
+  "channel": "WEBCHAT",
+  "turn": 2, // start = 1 แล้วเพิ่มทีละหนึ่ง; (sessionId, turn) คือคีย์ทำซ้ำ
+  "event": "message", // start | message | end
+  "language": "th",
+  "inputs": { "topic": "billing" }, // start เท่านั้น
+  "message": { "type": "text", "text": "…" }, // message เท่านั้น
+  "reason": "TIMEOUT", // end เท่านั้น: TIMEOUT | MAX_TURNS | CUSTOMER_LEFT | FLOW_STOPPED
+  "deadlineMs": 20000,
 }
 ```
 
-`sources` ว่าง = ห้ามส่งข้อความออก ([ADR-013](adr/013-virtual-agent-knowledge.md) ข้อ 4)
-`cost` ถูกส่งเข้า `dc.bot.events` ทุกครั้งเพื่อคิดต้นทุนต่อ tenant ได้จริง
+บอตตอบ:
+
+```jsonc
+{
+  "sessionId": "…",
+  "turn": 2,
+  "status": "continue", // continue | resolved | handoff | failed
+  "messages": [
+    { "type": "text", "text": "…" },
+    { "type": "quickReplies", "text": "…", "options": ["…"] },
+  ],
+  "outputs": { "intent": "billing" },
+  "handoff": { "reason": "customer_request", "summary": "…" }, // summary แสดงให้ Agent ตอนรับงาน
+  "sources": [{ "articleId": "kb_812", "title": "…" }],
+  "confidence": 0.82,
+}
+```
+
+กติกา:
+
+- `continue` ต้องมีข้อความถึงลูกค้าอย่างน้อยหนึ่งข้อความ ไม่เกิน 5 ข้อความต่อรอบ ข้อความละไม่เกิน 2,000 ตัวอักษร
+  ข้อความที่ยาวกว่านั้นทำให้คำตอบทั้งรอบถูกปฏิเสธ ไม่ตัดให้ เพราะข้อความที่ถูกตัดกลางประโยคอาจสื่อความผิด
+- `quickReplies` ต้องมี `text` เพราะ LINE และ widget ไม่ส่งปุ่มที่ไม่มีคำถาม
+- ข้อความและค่าใน `outputs` ห้ามมีอักขระควบคุม (ยกเว้น tab และขึ้นบรรทัด)
+- ผังอ่าน `outputs` จากคำตอบที่จบ session เท่านั้น (`resolved` หรือ `handoff`) ส่วน `outputs` ในคำตอบ `continue`
+  ไม่ถูกเก็บ บอตที่ได้ค่าระหว่างคุยต้องจำไว้เองแล้วส่งทั้งหมดในคำตอบสุดท้าย ตัวแปรที่ไม่มีในคำตอบนั้นคงค่าเดิม
+- คำตอบที่ผิดรูป หรือ `sessionId`/`turn` ไม่ตรง ถือว่าบอตล้ม และผังออกทาง `failed`
+- บอตไม่ตอบใน `turnTimeoutSec` ลูกค้าไม่ตอบใน `idleTimeoutSec` หรือครบเวลารวม ผังส่ง `end` แล้วออกทาง `timeout`
+  บอตภายนอกที่ไม่ตอบจนหมดเวลาของปลายทาง (`timeoutMs` ซึ่งสั้นกว่า `turnTimeoutSec` ได้) ก็ออกทาง `timeout` เช่นกัน
+  ส่วนบอตที่ตอบสถานะผิดพลาด เชื่อมต่อไม่ได้ หรือตอบผิดสัญญา ออกทาง `failed`
+- ลูกค้าที่ Contact Governance จำกัด (ถอนความยินยอม คัดค้าน ข้อจำกัดตามกฎหมาย หรือต้องดูแลเป็นพิเศษ) ไม่ถูกส่งให้บอตเลย
+  ผังออกทาง `failed` ทันทีโดยไม่เริ่ม session ถ้าถูกจำกัดระหว่างคุย บอตจะไม่ได้ข้อความถัดไป
+  ตรวจได้เฉพาะลูกค้าที่ผูก contact แล้ว (ส่วนใหญ่คือ LINE ที่เคยผูกไว้) รายละเอียดใน ADR-042 ข้อ 10
+  ครบ `maxTurns` ก็ออกทาง `timeout` เช่นกัน
+- ข้อความที่ลูกค้าพิมพ์ระหว่างรอบอตตอบ ถูกรวมส่งในรอบถัดไป คั่นด้วยขึ้นบรรทัด
+  (เก็บไว้ไม่เกิน 5 ข้อความ ข้อความละไม่เกิน 2,000 ตัวอักษร)
+- ข้อความของบอตบันทึกลงงานเดียวกันด้วยผู้ส่งชนิด `BOT`
+- ทุกคำขอที่ออกนอกระบบมี header `X-DContact-Signature: t=<วินาที unix>,v1=<hex>` โดย `v1` คือ
+  HMAC-SHA256 ด้วย secret ของปลายทาง บนข้อความ `<t>.<METHOD>.<path และ query>.<body>`
+  ผู้รับควรตรวจทั้งลายเซ็นและเวลาไม่ห่างเกิน 5 นาที และใช้ header `Idempotency-Key` ทิ้งคำขอซ้ำ
+- ถ้าไม่มี secret หรือเปิด secret ไม่ได้ ระบบไม่ส่งคำขอ และผังออกทาง `failed`
+- บอตที่ต้องใช้เวลานาน ตอบคำขอด้วย HTTP `202` แล้วส่งคำตอบภายหลังด้วย `POST` ไปที่ `replyUrl` ในคำขอ
+  (`/api/v1/flow-callbacks/{tenantId}/{connectionId}`) แบบ `Content-Type: application/json`
+  ลงลายเซ็นแบบเดียวกันด้วย secret ของปลายทาง: `<t>.POST.<path ของ replyUrl>.<body>`
+  (path เท่านั้น ไม่รวม `https://host`) และ body เป็นคำตอบตามสัญญาด้านบน
+  - ส่งคำตอบได้ทันทีหลังรับคำขอ ไม่ต้องรอให้ `202` ถึงระบบก่อน
+  - `200 ACCEPTED`: รับแล้ว; `200 ALREADY_ANSWERED`: เคยรับคำตอบนี้แล้ว ไม่ต้องส่งซ้ำ
+  - `401 UNAUTHORIZED`: ลายเซ็นผิด เวลาห่างเกิน 5 นาที หรือปลายทางไม่มีหรือปิดอยู่ (ไม่บอกว่าข้อใด)
+  - `409 NOT_WAITING`: ผังไม่รอคำตอบนี้แล้ว (หมด `turnTimeoutSec`, ลูกค้าออก หรือบอตถูกปิด) ไม่ต้องส่งซ้ำ
+  - `422 INVALID_REPLY`: คำตอบผิดสัญญา ผังออกทาง `failed`
+  - `413`, `415`: body เกิน 64 KB หรือไม่ใช่ JSON; `429 RATE_LIMITED`: ส่งถี่เกิน รอตาม `retryAfterSeconds`
+- คำขอไม่มี `replyUrl` เมื่อระบบไม่ได้ตั้ง `FLOW_CALLBACK_BASE_URL`; ตอนนั้น `202` ถือว่าบอตไม่พร้อม
+- ก่อนส่งออก ระบบปิดบังเบอร์โทร อีเมล เลขบัตรประชาชน และเลขบัตรเครดิต ตามที่ตั้งไว้ต่อผู้ร่วมสนทนา
+  (รวมเลขไทยและเลขที่คั่นด้วยจุด ขีด หรือเว้นวรรค) ส่วน body ของกล่อง API ไม่ถูกปิดบัง
+  เพราะ Admin เลือกตัวแปรที่ส่งเองทีละตัว และตัวแปร sensitive ต้องเปิด `allowSensitive`
+- ผู้ร่วมสนทนาทุกชนิดต้องผ่าน contract test กลาง `checkParticipantContract`
+  (รับคำขอ start/message/end และตอบรอบเดิมซ้ำด้วยคำตอบเดิม) ตัวจำลอง `SIMULATOR` ผ่านชุดนี้ใน unit test
+
+ข้อกำหนดเดิมของ ADR-013 ยังใช้กับบอตของเราเอง (`BUILT_IN`): ไม่มี `sources` ห้ามส่งข้อความออก
+และต้นทุนต่อรอบถูกส่งเข้า `dc.bot.events`
 
 ## 5. Data model
 

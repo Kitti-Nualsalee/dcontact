@@ -28,8 +28,15 @@ import {
   type FlowLanguage,
   type FlowRunState,
   type FlowStepResult,
+  type FlowEffect,
+  type FlowScalar,
+  type ParticipantRequestV1,
   type QueueStatusSnapshot,
+  type SimulatorScript,
+  PARTICIPANT_PROTOCOL,
+  simulateParticipant,
 } from '@d-contact/flow-engine';
+import { redactText, redactValues } from './flow-automation-redact.js';
 import {
   completeChatInFlow,
   isWebchatQueueStaffed,
@@ -39,6 +46,12 @@ import {
   webchatQueueStatus,
 } from '@d-contact/router';
 import type { FlowEntryKind } from './flow-authoring.js';
+
+/** #1331 the purpose a bot step serves, as Contact Governance names it (ADR-027) */
+const BOT_PURPOSE = 'SERVICE';
+const CHAT_CHANNELS = ['WEBCHAT', 'LINE', 'FACEBOOK', 'WHATSAPP'] as const;
+const isChatChannel = (channel: string): channel is (typeof CHAT_CHANNELS)[number] =>
+  (CHAT_CHANNELS as readonly string[]).includes(channel);
 
 type Tx = Prisma.TransactionClient;
 
@@ -72,6 +85,8 @@ export interface FlowChatMessage {
   interactionId: string;
   text: string;
   quickReplies: { id: string; label: string }[] | null;
+  /** #1331 BOT when an automation participant wrote it; otherwise the flow did (SYSTEM) */
+  sender: 'SYSTEM' | 'BOT';
   /** LINE: the row is the outbox a worker sends from */
   outbox: boolean;
   now: Date;
@@ -83,6 +98,10 @@ export interface FlowChatHostDeps {
   say: (tx: Tx, message: FlowChatMessage) => Promise<void>;
   /** writes what goes with a chat that ended (session, system line, conversation) */
   closed: (tx: Tx, tenantId: string, interactionId: string, now: Date) => Promise<void>;
+  /** #1331 a request was written to the outbox; the worker should look soon (after the commit) */
+  outbound?: (tenantId: string) => void;
+  /** #1331 4c the URL an outside participant behind this endpoint sends a late reply to */
+  replyUrl?: (tenantId: string, connectionId: string) => string | null;
 }
 
 interface RunRow {
@@ -228,11 +247,28 @@ export class FlowChatHost {
     await lockFlowEntry(tx, tenantId, interactionId);
   }
 
-  /** Delivers a timer to a run whose prompt timed out; the caller holds the entry lock. */
+  /** Delivers a timer to a run whose wait timed out; the caller holds the entry lock. */
   async timer(tx: Tx, tenantId: string, interactionId: string): Promise<FlowHostOutcome | null> {
     const run = await this.lockOpenRun(tx, tenantId, interactionId);
-    if (!run || run.state.wait?.kind !== 'INPUT') return null;
-    return this.deliver(tx, tenantId, run, { type: 'timer', token: run.state.wait.token });
+    const wait = run?.state.wait;
+    // INPUT (a prompt), PARTICIPANT (#1331 a bot) and CALL (#1331 an outside call) have a deadline
+    if (!run || !wait || !('expiresAt' in wait)) return null;
+    return this.deliver(tx, tenantId, run, { type: 'timer', token: wait.token });
+  }
+
+  /**
+   * #1331 the answer to a request the worker sent (a participant's reply, an error, an outside call's
+   * result). The caller holds the entry lock. Null when the work has no open run any more.
+   */
+  async external(
+    tx: Tx,
+    tenantId: string,
+    interactionId: string,
+    event: Extract<FlowEvent, { type: 'participant.reply' | 'participant.error' | 'http.result' }>,
+  ): Promise<FlowHostOutcome | null> {
+    const run = await this.lockOpenRun(tx, tenantId, interactionId);
+    if (!run) return null;
+    return this.deliver(tx, tenantId, run, event);
   }
 
   private async deliver(
@@ -345,6 +381,7 @@ export class FlowChatHost {
           quickReplies: effect.quickReplies?.length
             ? effect.quickReplies.map((reply) => ({ id: reply.optionId, label: reply.label }))
             : null,
+          sender: effect.sender ?? 'SYSTEM',
           outbox: interaction.channel === 'LINE',
           now: env.now,
         });
@@ -375,6 +412,16 @@ export class FlowChatHost {
         );
         state = next.run;
         pending.push(...next.effects);
+      } else if (effect.type === 'participant.send' || effect.type === 'http.call') {
+        const answer =
+          effect.type === 'participant.send'
+            ? await this.participantSend(tx, tenantId, run, state, interaction.channel, effect)
+            : await this.httpCall(tx, tenantId, run, effect);
+        if (answer) {
+          const next = step(compiled, state, answer, env);
+          state = next.run;
+          pending.push(...next.effects);
+        }
       } else if (effect.type === 'close') {
         const done = await completeChatInFlow(tx, {
           tenantId,
@@ -408,6 +455,7 @@ export class FlowChatHost {
       )
         outcome.queued = true;
     }
+    await this.closeSessions(tx, tenantId, run.id, state, env.now);
     const terminal = isTerminal(state);
     const wakeAt = terminal ? null : nextWakeAt(state);
     // what the customer typed into a sensitive variable is not kept once the flow no longer needs it
@@ -429,6 +477,259 @@ export class FlowChatHost {
    */
   async release(tx: Tx, tenantId: string, interactionId: string, reason: string): Promise<boolean> {
     return releaseFlowRun(tx, tenantId, interactionId, reason, this.deps.now());
+  }
+
+  /**
+   * #1331 whether Contact Governance restricts the customer of this chat from automated handling
+   * (ADR-042 §10). A read, not `authorizeAndReserve`: the customer started the conversation, so
+   * there is no contact to reserve, no consent to require and nothing to log as an outbound decision.
+   * It looks at the contact linked to the work, which a chat has only once Customer 360 linked it
+   * (in practice a LINE conversation linked before), so an anonymous visitor has nothing to check.
+   * The match follows the governance service for a contact without a known identity: a restriction
+   * on this contact or the whole tenant, not scoped to one identity, on any channel or this one,
+   * any purpose or SERVICE. Kinds counted: those about processing (CONSENT_REVOKED, OBJECTION,
+   * REGULATORY) and INBOUND_SAFETY, which sends the customer to a person rather than a bot. DNC is
+   * left out: ADR-027 §8 keeps outbound do-not-call off conversations the customer starts. A SERVICE
+   * consent for this channel that was withdrawn also counts.
+   */
+  private async restricted(
+    tx: Tx,
+    tenantId: string,
+    interactionId: string,
+    channel: string,
+  ): Promise<boolean> {
+    const interaction = await tx.interaction.findFirst({
+      where: { tenantId, id: interactionId },
+      select: { contactId: true },
+    });
+    const contactId = interaction?.contactId;
+    if (!contactId || !isChatChannel(channel)) return false;
+    const now = this.deps.now();
+    const restriction = await tx.cgRestriction.findFirst({
+      where: {
+        tenantId,
+        type: { in: ['CONSENT_REVOKED', 'OBJECTION', 'REGULATORY', 'INBOUND_SAFETY'] },
+        identityId: null,
+        startsAt: { lte: now },
+        AND: [
+          { OR: [{ contactId: null }, { contactId }] },
+          { OR: [{ channel: null }, { channel }] },
+          { OR: [{ purpose: null }, { purpose: BOT_PURPOSE }] },
+          { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        ],
+      },
+      select: { id: true },
+    });
+    if (restriction) return true;
+    const consent = await tx.cgConsent.findFirst({
+      where: { tenantId, contactId, identityId: null, purpose: BOT_PURPOSE, channel },
+      orderBy: { createdAt: 'desc' },
+      select: { status: true },
+    });
+    return consent?.status === 'REVOKED';
+  }
+
+  /**
+   * #1331 one request of `dc.participant.v1`. A SIMULATOR answers here, in the same transaction; an
+   * outside participant's request goes to the outbox for the worker. Returns the event to give the flow
+   * now, or null when the answer comes later (or none is needed).
+   */
+  private async participantSend(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    state: FlowRunState,
+    channel: string,
+    effect: Extract<FlowEffect, { type: 'participant.send' }>,
+  ): Promise<FlowEvent | null> {
+    const refused = (): FlowEvent | null =>
+      effect.token ? { type: 'participant.error', token: effect.token, error: 'REFUSED' } : null;
+    const participant = await tx.automationParticipant.findFirst({
+      where: { tenantId, id: effect.participantId },
+      select: {
+        id: true,
+        kind: true,
+        script: true,
+        redact: true,
+        enabled: true,
+        monthlySessionLimit: true,
+        connectionId: true,
+        connection: { select: { enabled: true } },
+      },
+    });
+    let sessionId: string | null = null;
+    if (effect.event === 'start') {
+      const usable =
+        participant?.enabled &&
+        (participant.kind === 'SIMULATOR' || participant.connection?.enabled === true);
+      if (!usable) return refused();
+      // ADR-042 §10: a customer Contact Governance restricts is not handed to a participant at all
+      if (await this.restricted(tx, tenantId, run.interaction_id, channel))
+        return effect.token
+          ? { type: 'participant.error', token: effect.token, error: 'RESTRICTED' }
+          : null;
+      if (participant.monthlySessionLimit !== null) {
+        // the count and the new row are not serialised across chats: a busy month may go a few over
+        const now = this.deps.now();
+        const used = await tx.automationSession.count({
+          where: {
+            tenantId,
+            participantId: participant.id,
+            startedAt: { gte: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)) },
+          },
+        });
+        if (used >= participant.monthlySessionLimit) return refused();
+      }
+      const [row] = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+        INSERT INTO automation_sessions (tenant_id, participant_id, run_id, interaction_id, session_key)
+        VALUES (${tenantId}::uuid, ${participant.id}::uuid, ${run.id}::uuid,
+          ${run.interaction_id}::uuid, ${effect.sessionKey})
+        ON CONFLICT (tenant_id, run_id, session_key) DO UPDATE SET session_key = EXCLUDED.session_key
+        RETURNING id`);
+      sessionId = row!.id;
+    } else {
+      const session = await tx.automationSession.findFirst({
+        where: { tenantId, runId: run.id, sessionKey: effect.sessionKey },
+        select: { id: true },
+      });
+      sessionId = session?.id ?? null;
+    }
+    // a session that never started (refused) has nothing to end
+    if (!participant || !sessionId) return effect.event === 'end' ? null : refused();
+    // switched off by an Admin: a session it had started stops at once and the flow takes `failed`
+    if (!participant.enabled && effect.event !== 'end')
+      return effect.token
+        ? { type: 'participant.error', token: effect.token, error: 'UNAVAILABLE' }
+        : null;
+    // restricted while the session ran: the next turn is not sent and the flow takes `failed`
+    if (
+      effect.event !== 'end' &&
+      effect.event !== 'start' &&
+      (await this.restricted(tx, tenantId, run.interaction_id, channel))
+    )
+      return effect.token
+        ? { type: 'participant.error', token: effect.token, error: 'RESTRICTED' }
+        : null;
+    if (effect.event !== 'end')
+      await tx.automationSession.updateMany({
+        where: { tenantId, id: sessionId, turns: { lt: effect.turn } },
+        data: { turns: effect.turn },
+      });
+
+    const outside = participant.kind === 'EXTERNAL_HTTP';
+    const clean = (text: string) => (outside ? redactText(text, participant.redact) : text);
+    const request: ParticipantRequestV1 = {
+      protocol: PARTICIPANT_PROTOCOL,
+      sessionId,
+      interactionId: run.interaction_id,
+      channel,
+      turn: effect.turn,
+      event: effect.event,
+      language: state.language,
+      ...(effect.inputs
+        ? {
+            inputs: outside
+              ? redactValues(effect.inputs as Record<string, FlowScalar>, participant.redact)
+              : effect.inputs,
+          }
+        : {}),
+      ...(effect.text !== undefined ? { message: { type: 'text', text: clean(effect.text) } } : {}),
+      ...(effect.reason ? { reason: effect.reason } : {}),
+      deadlineMs: effect.deadlineMs,
+      ...(() => {
+        const url =
+          outside && participant.connectionId
+            ? this.deps.replyUrl?.(tenantId, participant.connectionId)
+            : null;
+        return url ? { replyUrl: url } : {};
+      })(),
+    };
+
+    if (!outside) {
+      const reply = simulateParticipant(participant.script as unknown as SimulatorScript, request);
+      return reply && effect.token
+        ? { type: 'participant.reply', token: effect.token, reply }
+        : null;
+    }
+    await tx.$executeRaw(Prisma.sql`
+      INSERT INTO flow_outbound_requests (tenant_id, run_id, interaction_id, kind, token, session_id,
+        turn, participant_id, payload)
+      VALUES (${tenantId}::uuid, ${run.id}::uuid, ${run.interaction_id}::uuid, 'PARTICIPANT',
+        ${effect.token}, ${sessionId}::uuid, ${effect.turn}, ${participant.id}::uuid,
+        ${JSON.stringify(request)}::jsonb)
+      ON CONFLICT (tenant_id, session_id, turn) WHERE session_id IS NOT NULL DO NOTHING`);
+    this.deps.outbound?.(tenantId);
+    return null;
+  }
+
+  /** #1331 an API node's call goes to the outbox; an unknown or switched-off endpoint fails at once. */
+  private async httpCall(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    effect: Extract<FlowEffect, { type: 'http.call' }>,
+  ): Promise<FlowEvent | null> {
+    const connection = await tx.flowConnection.findFirst({
+      where: { tenantId, id: effect.connectionId, enabled: true },
+      select: { id: true },
+    });
+    if (!connection) return { type: 'http.result', token: effect.token, ok: false };
+    const payload = {
+      method: effect.method,
+      path: effect.path,
+      ...(effect.body ? { body: effect.body } : {}),
+      timeoutMs: effect.timeoutMs,
+      retries: effect.retries,
+      // with the run, a stable key the endpoint can use to drop a repeated call
+      idempotencyKey: `${run.id}:${effect.token}`,
+    };
+    await tx.$executeRaw(Prisma.sql`
+      INSERT INTO flow_outbound_requests (tenant_id, run_id, interaction_id, kind, token, connection_id,
+        payload)
+      VALUES (${tenantId}::uuid, ${run.id}::uuid, ${run.interaction_id}::uuid, 'HTTP', ${effect.token},
+        ${connection.id}::uuid, ${JSON.stringify(payload)}::jsonb)`);
+    this.deps.outbound?.(tenantId);
+    return null;
+  }
+
+  /**
+   * #1331 a session is over once the run no longer waits on it: its status is the exit the BOT node took
+   * (or ENDED when the customer left or the run stopped there).
+   */
+  private async closeSessions(
+    tx: Tx,
+    tenantId: string,
+    runId: string,
+    state: FlowRunState,
+    now: Date,
+  ): Promise<void> {
+    const open = await tx.automationSession.findMany({
+      where: { tenantId, runId, status: 'OPEN' },
+      select: { id: true, sessionKey: true },
+    });
+    for (const session of open) {
+      if (state.wait?.kind === 'PARTICIPANT' && state.wait.sessionKey === session.sessionKey)
+        continue;
+      const nodeId = session.sessionKey.split('.')[0];
+      const exit = [...state.trace]
+        .reverse()
+        .find(
+          (entry) =>
+            entry.nodeId === nodeId &&
+            ['resolved', 'handoff', 'failed', 'timeout'].includes(entry.port ?? ''),
+        );
+      const status = exit ? exit.port!.toUpperCase() : 'ENDED';
+      await tx.automationSession.updateMany({
+        where: { tenantId, id: session.id, status: 'OPEN' },
+        data: {
+          status,
+          endedAt: now,
+          ...(status === 'HANDOFF' && state.handoff?.reason
+            ? { handoffReason: state.handoff.reason.slice(0, 100) }
+            : {}),
+        },
+      });
+    }
   }
 
   private async entryQueue(tx: Tx, tenantId: string, kind: FlowEntryKind, entryId: string) {
@@ -490,6 +791,10 @@ export async function releaseFlowRun(
         '{outcome}',
         jsonb_build_object('kind', 'FAILED', 'nodeId', state->'nodeId', 'reason', ${reason}::text))
     WHERE tenant_id = ${tenantId}::uuid AND id = ${run.id}::uuid`);
+  // #1331 a bot session of the run ends with it; a request still waiting is not sent (its token is gone)
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE automation_sessions SET status = 'ENDED', ended_at = ${now.toISOString()}::timestamptz
+    WHERE tenant_id = ${tenantId}::uuid AND run_id = ${run.id}::uuid AND status = 'OPEN'`);
   return routed;
 }
 

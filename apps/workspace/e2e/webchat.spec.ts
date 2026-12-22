@@ -85,6 +85,8 @@ async function open(
     notOfferedThen?: Record<string, unknown>;
     /** the first N reads of the choices fail with HTTP 500 */
     choiceFailures?: number;
+    /** #1331 the chat came from a bot that handed it over */
+    room?: Record<string, unknown>;
   } = {},
 ) {
   const messages = new Map<string, Message[]>([
@@ -128,7 +130,7 @@ async function open(
           }),
         ]
       : [
-          chat(ROOM, 'A1B2'),
+          chat(ROOM, 'A1B2', options.room),
           chat(OFFER, 'G7H8', {
             state: 'ASSIGNED',
             answeredAt: null,
@@ -644,4 +646,26 @@ test('AM3 a failed read of the results shows an error with Retry, keeps the note
   ).toBeVisible();
   expect(server.choiceReads).toBe(2);
   expect(server.wrapups).toHaveLength(1);
+});
+
+test('#1331 a chat a bot handed over shows the bot summary and reason above the flow values', async ({
+  page,
+}) => {
+  await open(page, {
+    room: {
+      flowData: [{ key: 'intent', label: 'Intent', value: 'refund' }],
+      flowHandoff: {
+        reason: 'refund_over_limit',
+        summary:
+          'Customer wants a refund of 4,500 baht for order SO-2569-118842; above the bot limit.',
+      },
+    },
+  });
+  const flow = page.getByRole('region', { name: th('workspace:chat.flow.title') });
+  await expect(flow).toContainText(th('workspace:chat.flow.handoff'));
+  await expect(flow).toContainText('above the bot limit');
+  await expect(flow).toContainText(th('workspace:chat.flow.handoffReason'));
+  await expect(flow).toContainText('refund_over_limit');
+  await expect(flow).toContainText('refund');
+  await evidence(page, 'workspace-chat-bot-handoff');
 });
