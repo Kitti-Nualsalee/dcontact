@@ -13,8 +13,15 @@ export interface FreeSwitchVoiceTargetResolver {
   }): Promise<{ extension: string } | null>;
 }
 
+/** an originate older than this is not run: the Agent has stopped waiting for it */
+export const ORIGINATE_TTL_MS = 90_000;
+const DROPPED_LIMIT = 1_000;
+
 /** Translates the central command into an ESL command so the Router is not tied to FreeSWITCH syntax */
 export class FreeSwitchCommandAdapter {
+  /** origination UUIDs cancelled or refused by this process: no leg of them may be made */
+  private readonly dropped = new Set<string>();
+
   constructor(
     private readonly esl: FreeSwitchEslCommandClient,
     private readonly sipDomain = process.env.FREESWITCH_SIP_DOMAIN ?? 'dcontact.local',
@@ -39,7 +46,18 @@ export class FreeSwitchCommandAdapter {
     );
   }
 
-  async handle(command: TelephonyCommand, tenantId?: string): Promise<void> {
+  isDropped(originationUuid: string): boolean {
+    return this.dropped.has(originationUuid);
+  }
+
+  private drop(originationUuid: string): void {
+    if (this.dropped.size >= DROPPED_LIMIT)
+      this.dropped.delete(this.dropped.values().next().value!);
+    this.dropped.add(originationUuid);
+  }
+
+  /** `issuedAt` = when the command was made; unset = not checked for age */
+  async handle(command: TelephonyCommand, tenantId?: string, issuedAt?: string): Promise<void> {
     if (command.vendor !== 'freeswitch' || command.telephonyNodeId !== this.telephonyNodeId) return;
     if (command.type === 'sip.registration.flush') {
       if (!/^[A-Za-z0-9_.-]{1,64}$/.test(command.extension)) {
@@ -103,6 +121,14 @@ export class FreeSwitchCommandAdapter {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(command.providerRequestKey)) {
         throw new Error('invalid provider request key');
       }
+      const stale = issuedAt && Date.now() - Date.parse(issuedAt) > ORIGINATE_TTL_MS;
+      if (stale || this.dropped.has(command.originationUuid)) {
+        console.error('[telephony] voice originate dropped', {
+          code: stale ? 'ORIGINATE_STALE' : 'ORIGINATE_CANCELLED',
+        });
+        this.drop(command.originationUuid);
+        return;
+      }
       // #1359: on Solo the customer leg must stay on the FreeSWITCH directory (loopback sandbox customers), never a gateway
       // An empty value counts as unset. This must not throw: the command consumer has no DLQ, so a throw would be
       // retried forever and block the later commands of the partition. The command is dropped with a stable code
@@ -112,6 +138,7 @@ export class FreeSwitchCommandAdapter {
         console.error('[telephony] voice originate dropped', {
           code: 'SOLO_CUSTOMER_LEG_TEMPLATE_REFUSED',
         });
+        this.drop(command.originationUuid);
         return;
       }
       const target = await this.voiceOriginate.resolver.resolve({
@@ -159,6 +186,7 @@ export class FreeSwitchCommandAdapter {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(command.providerRequestKey)) {
         throw new Error('invalid provider request key');
       }
+      this.drop(command.callUuid);
       await this.esl.command(`api uuid_kill ${command.callUuid} ORIGINATOR_CANCEL`);
       return;
     }

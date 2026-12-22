@@ -120,10 +120,12 @@ function callerFrom(metadata: unknown): string | null {
 async function clickToCallNumber(
   transaction: Prisma.TransactionClient,
   tenantId: string,
-  interactionId: string,
+  /** `externalId` of the interaction: the indexed key of its originate, read on every snapshot */
+  originationUuid: string | null,
 ): Promise<string | null> {
+  if (!originationUuid) return null;
   const originate = await transaction.dlVoiceOriginate.findFirst({
-    where: { tenantId, interactionId },
+    where: { tenantId, originationUuid },
     select: { targetIdentityId: true },
   });
   if (!originate) return null;
@@ -359,6 +361,7 @@ export class AgentWorkspaceController {
             voiceWrapupPolicy: true,
             contactId: true,
             metadata: true,
+            externalId: true,
             offerExpiresAt: true,
             answeredAt: true,
             endedAt: true,
@@ -386,7 +389,7 @@ export class AgentWorkspaceController {
         const clickToCall = isClickToCall(interaction?.metadata);
         const dialledNumber =
           interaction && clickToCall
-            ? await clickToCallNumber(transaction, actor.tenantId, interaction.id)
+            ? await clickToCallNumber(transaction, actor.tenantId, interaction.externalId)
             : null;
         // a transferred call can still be in hand after the deployment was switched off: say where it came from
         const transfers =

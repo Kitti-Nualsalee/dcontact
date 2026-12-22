@@ -16,6 +16,8 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, withTenantDatabaseTransaction, type PrismaClient } from '@d-contact/db';
 import type { WorkspaceMutationAuthBinding } from '@d-contact/workspace-session';
 import { openConsultOf } from './consulted-agent.js';
+import { CLICK_TO_CALL_SOURCE } from './click-to-call.js';
+import { isClickToCall } from './click-to-call-lifecycle.js';
 import { invalidateC360WorkAuthInTransaction } from './customer-360-work-auth.js';
 import { normalizeEmbedOrigin } from '@d-contact/shared';
 import { DEVICE_HEARTBEAT_TIMEOUT_MS } from '@d-contact/device-protocol';
@@ -625,6 +627,17 @@ export class WorkSessionLeases {
     });
     const count = (state: string) => grouped.find((row) => row.state === state)?._count._all ?? 0;
     let active = count('ACTIVE') > 0;
+    // #1359 a call the Agent dialled is work from the moment they dial, not an offer that can go back to a queue
+    if (!active)
+      active =
+        (await tx.interaction.count({
+          where: {
+            tenantId: actor.tenantId,
+            agentId: actor.userId,
+            state: 'ASSIGNED',
+            metadata: { path: ['source'], equals: CLICK_TO_CALL_SOURCE },
+          },
+        })) > 0;
     if (!active) {
       // #1267 on the phone with a colleague who has a customer waiting
       const { tenantId, userId } = actor;
@@ -883,11 +896,13 @@ export class WorkSessionLeases {
   private async requeueOffers(tx: Tx, actor: WorkSessionActor): Promise<number> {
     const offers = await tx.interaction.findMany({
       where: { tenantId: actor.tenantId, agentId: actor.userId, state: 'ASSIGNED' },
-      select: { id: true },
+      select: { id: true, metadata: true },
     });
     const now = this.now();
     let requeued = 0;
     for (const offer of offers) {
+      // never into a queue (#1359): nobody else can take a call this Agent dialled
+      if (isClickToCall(offer.metadata)) continue;
       const updated = await tx.interaction.updateMany({
         where: { id: offer.id, tenantId: actor.tenantId, agentId: actor.userId, state: 'ASSIGNED' },
         data: { state: 'QUEUED', agentId: null, offerExpiresAt: null, requeueAt: now },

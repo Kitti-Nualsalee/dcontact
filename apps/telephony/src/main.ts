@@ -25,6 +25,7 @@ import {
   parkedCallAsCreated,
 } from './freeswitch-normalizer.js';
 import { E1EslCommandClient } from './e1-esl-command-client.js';
+import { ClickToCallReconciler } from './click-to-call-reconciler.js';
 import {
   isManagedOfferLeg,
   isManagedVoiceEnabled,
@@ -234,9 +235,31 @@ async function main() {
           await recordingCapture.apply(event.tenantId, command.recordingId, command);
         return;
       }
-      await commandAdapter.handle(command, event.tenantId);
+      await commandAdapter.handle(command, event.tenantId, event.occurredAt);
     },
   });
+  // #1359: says again what the records of click-to-call missed, from what the line shows
+  const clickToCall = new ClickToCallReconciler({
+    database,
+    nodeId,
+    esl: new E1EslCommandClient({ host, port, password }),
+    publish: (callEvent) => producer.send(KAFKA_TOPICS.TELEPHONY_EVENTS, callEvent),
+    isDropped: (uuid) => commandAdapter.isDropped(uuid),
+    log: (message, error) =>
+      console.error(`[telephony] ${message}`, {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+  });
+  let reconciling = false;
+  const clickToCallTimer = setInterval(() => {
+    if (reconciling || !authenticated) return;
+    reconciling = true;
+    void clickToCall
+      .tick()
+      .catch((error: unknown) => console.error('[telephony] click-to-call reconcile failed', error))
+      .finally(() => (reconciling = false));
+  }, 15_000);
+  clickToCallTimer.unref();
   const nextFrame = (): { header: string; frame: string } | undefined => {
     const separator = buffer.search(/\r?\n\r?\n/);
     if (separator < 0) return undefined;

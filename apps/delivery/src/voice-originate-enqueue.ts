@@ -257,6 +257,12 @@ export class VoiceOriginateEnqueuer {
       select: { id: true },
     });
     if (busy) throw new VoiceAgentBusyError();
+    // #1267 a colleague is asking to consult this Agent, or talking to them
+    const consulted = await transaction.voiceTransfer.findFirst({
+      where: { tenantId: input.tenantId, targetAgentId: input.userId, endedAt: null },
+      select: { id: true },
+    });
+    if (consulted) throw new VoiceAgentBusyError();
     if ((await lockPhoneVoiceState(transaction, input.tenantId, input.userId)).phoneCallLive)
       throw new VoiceAgentBusyError();
   }

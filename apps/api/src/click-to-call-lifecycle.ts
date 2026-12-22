@@ -5,18 +5,14 @@
  * of an agent-dialled callback: ASSIGNED while dialling, ACTIVE once the customer answered (the bridge), WRAPUP when
  * an answered call ends, ABANDONED (no wrap-up) when the call ends before that.
  *
- * Telephony events arrive at least once and can be lost (FreeSWITCH does not replay them), so every step is guarded
- * by the state it starts from, and `sweep()` closes whatever no event will ever close.
+ * Only Telephony knows whether a leg is still up, so nothing here ends a call because time passed. Telephony events
+ * arrive at least once and can be lost, and Telephony repeats what the line shows until the records agree
+ * (`ClickToCallReconciler`, marked `recovered`), so every step is guarded by the state it starts from.
  */
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import { recordVoiceHandlingAttribution } from '@d-contact/router';
 import type { TelephonyCallEvent } from '@d-contact/shared';
 import { CLICK_TO_CALL_SOURCE } from './click-to-call.js';
-
-/** longer than the two legs can ring (the Agent's own D-Phone, then the customer), so a live dial is never cut */
-export const CLICK_TO_CALL_DIAL_TIMEOUT_MS = 3 * 60_000;
-/** a call this old has lost its hangup event */
-export const CLICK_TO_CALL_MAX_CALL_MS = 8 * 60 * 60_000;
 
 export interface ClickToCallCancelCommandPublisher {
   publish(input: {
@@ -34,9 +30,8 @@ export interface ClickToCallCancelCommandPublisher {
 
 type Step =
   | { type: 'answered'; at: Date }
-  | { type: 'ended'; reason: string }
-  /** the customer answered but the bridge event was lost: wrap-up, not ABANDONED */
-  | { type: 'ended_answered'; answeredAt: Date; reason: string };
+  /** `recovered`: the line was found gone later, so `at` is not when the call ended */
+  | { type: 'ended'; at: Date; reason: string; recovered?: boolean };
 
 /** whether the metadata of an interaction says click-to-call dialled it */
 export function isClickToCall(metadata: unknown): boolean {
@@ -54,7 +49,7 @@ export class ClickToCallLifecycle {
   constructor(
     private readonly database: PrismaClient,
     private readonly options: {
-      /** ends a leg that may still be up; unset = only the records are closed */
+      /** asks Telephony to end a leg; without it the Agent cannot hang up from here */
       publisher?: ClickToCallCancelCommandPublisher;
       now?: () => Date;
     } = {},
@@ -66,7 +61,8 @@ export class ClickToCallLifecycle {
   async handle(event: {
     type: string;
     tenantId: string;
-    payload: Pick<TelephonyCallEvent, 'callUuid' | 'deliveryId'>;
+    occurredAt: string;
+    payload: Pick<TelephonyCallEvent, 'callUuid' | 'deliveryId' | 'recovered'>;
   }): Promise<void> {
     if (event.type !== 'call.answered' && event.type !== 'call.hangup') return;
     const { deliveryId, callUuid } = event.payload;
@@ -78,16 +74,26 @@ export class ClickToCallLifecycle {
       }),
     );
     if (!originate) return;
+    const occurred = new Date(event.occurredAt);
+    const at = Number.isNaN(occurred.getTime()) ? this.now() : occurred;
     await this.apply(
       event.tenantId,
       originate.interactionId,
       event.type === 'call.answered'
-        ? { type: 'answered', at: this.now() }
-        : { type: 'ended', reason: 'CALL_ENDED' },
+        ? { type: 'answered', at }
+        : {
+            type: 'ended',
+            at,
+            reason: event.payload.recovered ? 'CALL_EVENT_LOST' : 'CALL_ENDED',
+            recovered: event.payload.recovered === true,
+          },
     );
   }
 
-  /** the Agent hangs up from Softphone control: works while dialling, and when the hangup event was lost */
+  /**
+   * The Agent hangs up from Softphone control. This only asks: the records follow the hangup of the leg, so a call that
+   * is still up is never shown as ended. A request that cannot be sent fails, and asking again is harmless
+   */
   async hangUp(input: {
     tenantId: string;
     interactionId: string;
@@ -96,20 +102,35 @@ export class ClickToCallLifecycle {
     const found = await withTenantDatabaseTransaction(this.database, input.tenantId, async (tx) => {
       const interaction = await tx.interaction.findFirst({
         where: { tenantId: input.tenantId, id: input.interactionId, agentId: input.agentId },
-        select: { metadata: true },
+        select: { state: true, metadata: true, externalId: true },
       });
-      if (!interaction || !isClickToCall(interaction.metadata)) return null;
-      return tx.dlVoiceOriginate.findFirst({
-        where: { tenantId: input.tenantId, interactionId: input.interactionId },
+      if (!interaction || !isClickToCall(interaction.metadata) || !interaction.externalId)
+        return null;
+      const originate = await tx.dlVoiceOriginate.findFirst({
+        where: { tenantId: input.tenantId, originationUuid: interaction.externalId },
       });
+      if (!originate) return null;
+      const outbox = await tx.dlOutboxEntry.findFirst({
+        where: { tenantId: input.tenantId, deliveryId: originate.deliveryId },
+        select: { providerRequestKey: true },
+      });
+      return { state: interaction.state, originate, outbox };
     });
     if (!found) return 'NOT_CLICK_TO_CALL';
-    const ended = await this.apply(input.tenantId, input.interactionId, {
-      type: 'ended',
-      reason: 'AGENT_HANGUP',
+    if (found.state !== 'ASSIGNED' && found.state !== 'ACTIVE') return 'NOT_ACTIVE';
+    if (!this.options.publisher || !found.outbox)
+      throw new Error('CLICK_TO_CALL_CANCEL_UNAVAILABLE');
+    await this.options.publisher.publish({
+      tenantId: input.tenantId,
+      command: {
+        type: 'call.cancel',
+        vendor: 'freeswitch',
+        telephonyNodeId: found.originate.telephonyNodeId,
+        callUuid: found.originate.originationUuid,
+        deliveryId: found.originate.deliveryId,
+        providerRequestKey: found.outbox.providerRequestKey,
+      },
     });
-    if (!ended) return 'NOT_ACTIVE';
-    await this.cancelLeg(found);
     return 'ENDED';
   }
 
@@ -130,58 +151,30 @@ export class ClickToCallLifecycle {
     return closed;
   }
 
+  /** closes dials that the records alone show never connected: cancelled or refused before sending, or failed */
   async sweepTenant(tenantId: string): Promise<number> {
-    const open = await withTenantDatabaseTransaction(this.database, tenantId, async (tx) => {
-      const interactions = await tx.interaction.findMany({
+    const over = await withTenantDatabaseTransaction(this.database, tenantId, async (tx) => {
+      // the constants match the partial index interactions_open_dialled_idx
+      const open = await tx.$queryRaw<{ external_id: string }[]>`
+        SELECT external_id FROM interactions
+        WHERE tenant_id = ${tenantId}::uuid AND channel = 'VOICE' AND direction = 'OUTBOUND'
+          AND state = 'ASSIGNED' AND external_id IS NOT NULL
+          AND metadata->>'source' = 'DPHONE_CLICK_TO_CALL'`;
+      if (!open.length) return [];
+      return tx.dlVoiceOriginate.findMany({
         where: {
           tenantId,
-          channel: 'VOICE',
-          direction: 'OUTBOUND',
-          state: { in: ['ASSIGNED', 'ACTIVE'] },
-          metadata: { path: ['source'], equals: CLICK_TO_CALL_SOURCE },
+          originationUuid: { in: open.map((row) => row.external_id) },
+          state: 'SETTLED',
+          OR: [{ outcome: null }, { outcome: { not: 'DELIVERED' } }],
         },
-        select: { id: true, state: true, assignedAt: true, answeredAt: true },
+        select: { interactionId: true },
       });
-      if (!interactions.length) return [];
-      const originates = await tx.dlVoiceOriginate.findMany({
-        where: { tenantId, interactionId: { in: interactions.map((row) => row.id) } },
-      });
-      return interactions.map((interaction) => ({
-        interaction,
-        originate: originates.find((row) => row.interactionId === interaction.id),
-      }));
     });
-    const now = this.now().getTime();
     let closed = 0;
-    for (const { interaction, originate } of open) {
-      // set by the insert; a row without it is as old as can be
-      const dialled = interaction.assignedAt?.getTime() ?? 0;
-      const answered = originate?.state === 'SETTLED' && originate.outcome === 'DELIVERED';
-      let step: Step | undefined;
-      let cancel = false;
-      if (interaction.state === 'ACTIVE') {
-        if (now - (interaction.answeredAt?.getTime() ?? dialled) >= CLICK_TO_CALL_MAX_CALL_MS) {
-          step = { type: 'ended', reason: 'CALL_EVENT_LOST' };
-          cancel = true;
-        }
-      } else if (originate?.state === 'SETTLED' && !answered) {
-        // cancelled or refused before it was sent, or it failed: no leg is left to wait for
-        step = { type: 'ended', reason: 'NOT_CONNECTED' };
-      } else if (now - dialled >= CLICK_TO_CALL_DIAL_TIMEOUT_MS) {
-        if (answered) {
-          step = {
-            type: 'ended_answered',
-            answeredAt: originate.updatedAt,
-            reason: 'CALL_EVENT_LOST',
-          };
-        } else {
-          step = { type: 'ended', reason: 'DIAL_TIMEOUT' };
-          cancel = true;
-        }
-      }
-      if (!step || !(await this.apply(tenantId, interaction.id, step))) continue;
-      closed += 1;
-      if (cancel && originate) await this.cancelLeg(originate);
+    for (const { interactionId } of over) {
+      const step: Step = { type: 'ended', at: this.now(), reason: 'NOT_CONNECTED' };
+      if (await this.apply(tenantId, interactionId, step)) closed += 1;
     }
     return closed;
   }
@@ -201,15 +194,33 @@ export class ClickToCallLifecycle {
       await tx.$queryRaw`SELECT id FROM interactions WHERE tenant_id=${tenantId}::uuid AND id=${interactionId}::uuid FOR UPDATE`;
       const interaction = await tx.interaction.findFirst({
         where: { tenantId, id: interactionId, agentId },
-        select: { state: true, metadata: true, assignedAt: true },
+        select: {
+          state: true,
+          metadata: true,
+          assignedAt: true,
+          answeredAt: true,
+          externalId: true,
+        },
       });
       if (!interaction || !isClickToCall(interaction.metadata)) return false;
-      const now = this.now();
       const event = (type: string, payload: Prisma.InputJsonObject) =>
         tx.interactionEvent.create({ data: { tenantId, interactionId, type, payload } });
+      const latestState = () =>
+        tx.agentStateLog.findFirst({
+          where: { tenantId, userId: agentId },
+          orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+          select: { state: true, reason: true, reasonCode: true },
+        });
       const agentState = (state: 'BUSY' | 'ACW' | 'AVAILABLE') =>
         tx.agentStateLog.create({
           data: { tenantId, userId: agentId, state, reason: interactionId },
+        });
+      const attribute = () =>
+        recordVoiceHandlingAttribution(tx, {
+          tenantId,
+          interactionId,
+          agentId,
+          sourceEventId: `originate:${interactionId}`,
         });
 
       if (step.type === 'answered') {
@@ -218,44 +229,53 @@ export class ClickToCallLifecycle {
           where: { id: interactionId },
           data: { state: 'ACTIVE', answeredAt: step.at },
         });
-        await recordVoiceHandlingAttribution(tx, {
-          tenantId,
-          interactionId,
-          agentId,
-          sourceEventId: `originate:${interactionId}`,
-        });
+        await attribute();
         await agentState('BUSY');
         await event('interaction.answered', { agentId });
         return true;
       }
 
-      const answered = step.type === 'ended_answered' || interaction.state === 'ACTIVE';
       if (interaction.state !== 'ASSIGNED' && interaction.state !== 'ACTIVE') return false;
-      if (answered) {
+      // the customer answered but the bridge event was lost: the delivery still knows
+      let answeredAt = interaction.answeredAt;
+      let bridgeLost = false;
+      if (interaction.state === 'ASSIGNED' && interaction.externalId) {
+        const delivered = await tx.dlVoiceOriginate.findFirst({
+          where: {
+            tenantId,
+            originationUuid: interaction.externalId,
+            state: 'SETTLED',
+            outcome: 'DELIVERED',
+          },
+          select: { updatedAt: true },
+        });
+        if (delivered) {
+          answeredAt = delivered.updatedAt;
+          bridgeLost = true;
+        }
+      }
+      if (interaction.state === 'ACTIVE' || bridgeLost) {
+        answeredAt ??= step.at;
+        // an end nobody saw has no talk time to claim
+        const endedAt = step.recovered || step.at < answeredAt ? answeredAt : step.at;
         await tx.interaction.update({
           where: { id: interactionId },
-          data: {
-            state: 'WRAPUP',
-            endedAt: now,
-            ...(step.type === 'ended_answered' ? { answeredAt: step.answeredAt } : {}),
-          },
+          data: { state: 'WRAPUP', answeredAt, endedAt },
         });
-        await keepNotReady(tx, tenantId, agentId, interaction.assignedAt ?? now);
-        await agentState('ACW');
+        if (bridgeLost) await attribute();
+        const offline = (await latestState())?.state === 'OFFLINE';
+        await keepNotReady(tx, tenantId, agentId, interaction.assignedAt ?? step.at, offline);
+        if (!offline) await agentState('ACW');
         await event('interaction.ended', { agentId, reason: step.reason });
         return true;
       }
       await tx.interaction.update({
         where: { id: interactionId },
-        data: { state: 'ABANDONED', endedAt: now },
+        data: { state: 'ABANDONED', endedAt: step.at },
       });
       await event('interaction.abandoned', { reason: step.reason });
       // only the reservation this call made is given back: a state chosen or set meanwhile stays
-      const latest = await tx.agentStateLog.findFirst({
-        where: { tenantId, userId: agentId },
-        orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
-        select: { state: true, reason: true },
-      });
+      const latest = await latestState();
       if (latest?.state !== 'RESERVED' || latest.reason !== interactionId) return true;
       const busy = await tx.interaction.findFirst({
         where: { tenantId, agentId, state: { in: ['ASSIGNED', 'ACTIVE', 'WRAPUP'] } },
@@ -265,59 +285,30 @@ export class ClickToCallLifecycle {
       return true;
     });
   }
-
-  /** best effort: the records are already closed, and a leg that is gone ignores the command */
-  private async cancelLeg(originate: {
-    tenantId: string;
-    telephonyNodeId: string;
-    originationUuid: string;
-    deliveryId: string;
-  }): Promise<void> {
-    if (!this.options.publisher) return;
-    const outbox = await withTenantDatabaseTransaction(this.database, originate.tenantId, (tx) =>
-      tx.dlOutboxEntry.findFirst({
-        where: { tenantId: originate.tenantId, deliveryId: originate.deliveryId },
-        select: { providerRequestKey: true },
-      }),
-    );
-    if (!outbox) return;
-    try {
-      await this.options.publisher.publish({
-        tenantId: originate.tenantId,
-        command: {
-          type: 'call.cancel',
-          vendor: 'freeswitch',
-          telephonyNodeId: originate.telephonyNodeId,
-          callUuid: originate.originationUuid,
-          deliveryId: originate.deliveryId,
-          providerRequestKey: outbox.providerRequestKey,
-        },
-      });
-    } catch {
-      console.error('[api] click-to-call leg cancel publish failed');
-    }
-  }
 }
 
 /**
- * Click-to-call does not require Ready. An Agent who was Not Ready or Offline when dialling stays Not Ready after the
- * wrap-up, unless they chose an after-work state themselves.
+ * Click-to-call does not require Ready. An Agent who was Not Ready or Offline when dialling, or is Offline when the
+ * call is closed, stays Not Ready after the wrap-up, unless they chose an after-work state themselves.
  */
 async function keepNotReady(
   tx: Prisma.TransactionClient,
   tenantId: string,
   userId: string,
   dialledAt: Date,
+  offline: boolean,
 ): Promise<void> {
   const before = await tx.agentStateLog.findFirst({
     where: { tenantId, userId, startedAt: { lt: dialledAt } },
     orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
     select: { state: true, reasonCode: true },
   });
-  if (before?.state !== 'BREAK' && before?.state !== 'OFFLINE') return;
+  const wasAway = before?.state === 'BREAK' || before?.state === 'OFFLINE';
+  if (!wasAway && !offline) return;
+  const reasonCode = wasAway ? before.reasonCode : null;
   await tx.agentAfterWorkState.upsert({
     where: { tenantId_userId: { tenantId, userId } },
-    create: { tenantId, userId, state: 'BREAK', reasonCode: before.reasonCode },
+    create: { tenantId, userId, state: 'BREAK', reasonCode },
     update: {},
   });
 }

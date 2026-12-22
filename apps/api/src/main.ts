@@ -720,7 +720,7 @@ if (voiceDeviceHub) {
     },
   });
 }
-// #1359 closes click-to-call work whose telephony event never comes
+// #1359 closes click-to-call dials that the delivery records show never connected; live legs are Telephony's to judge
 startBackgroundLoop({
   name: 'click_to_call.sweep',
   intervalMs: 15_000,

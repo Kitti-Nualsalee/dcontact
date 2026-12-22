@@ -16,6 +16,8 @@ export interface TelephonyCallEvent extends Record<string, unknown> {
   hangupCause?: string;
   inputMode?: 'VOICE' | 'DTMF' | 'TIMEOUT';
   inputValue?: string;
+  /** #1359 said again from what the line shows, because the records missed it: `occurredAt` of a hangup is not its time */
+  recovered?: boolean;
 }
 
 interface TelephonyCallCommandBase extends Record<string, unknown> {

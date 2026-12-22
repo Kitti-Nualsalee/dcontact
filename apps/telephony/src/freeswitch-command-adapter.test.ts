@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FreeSwitchCommandAdapter } from './freeswitch-command-adapter.js';
+import { FreeSwitchCommandAdapter, ORIGINATE_TTL_MS } from './freeswitch-command-adapter.js';
 
 test('call.bridge bridges the parked UUID to the assigned softphone extension', async () => {
   const commands: string[] = [];
@@ -390,4 +390,48 @@ test('PER_LEG queue records mono explicitly so the WAV matches the layout API ex
     'api uuid_setvar call-101 RECORD_STEREO false',
     'api uuid_record call-101 start /var/recordings/tenant-a/call-101.wav',
   ]);
+});
+
+test('#1359 an originate that is stale or already cancelled is not run', async () => {
+  const commands: string[] = [];
+  const adapter = new FreeSwitchCommandAdapter(
+    { command: async (value) => void commands.push(value) },
+    'dcontact.local',
+    'fs-local',
+    undefined,
+    { enabled: true, resolver: { resolve: async () => ({ extension: '1001' }) } },
+  );
+  const tenantId = '4a9f93f5-d25c-4c58-9ec7-b8ee811c7160';
+  const common = {
+    vendor: 'freeswitch' as const,
+    telephonyNodeId: 'fs-local',
+    deliveryId: 'dlv_opaque',
+    providerRequestKey: 'prv_opaque',
+  };
+  const originate = (originationUuid: string, issuedAt: string) =>
+    adapter.handle(
+      {
+        ...common,
+        type: 'call.originate',
+        originationUuid,
+        agentExtension: '1000',
+        targetIdentityId: 'opaque-target',
+      },
+      tenantId,
+      issuedAt,
+    );
+  const stale = '11111111-1111-4111-8111-111111111111';
+  await originate(stale, new Date(Date.now() - ORIGINATE_TTL_MS - 1_000).toISOString());
+  assert.deepEqual(commands, []);
+  assert.equal(adapter.isDropped(stale), true);
+
+  const cancelled = '22222222-2222-4222-8222-222222222222';
+  await adapter.handle({ ...common, type: 'call.cancel', callUuid: cancelled }, tenantId);
+  await originate(cancelled, new Date().toISOString());
+  assert.deepEqual(commands, [`api uuid_kill ${cancelled} ORIGINATOR_CANCEL`]);
+
+  const fresh = '33333333-3333-4333-8333-333333333333';
+  await originate(fresh, new Date().toISOString());
+  assert.equal(commands.length, 2);
+  assert.equal(adapter.isDropped(fresh), false);
 });

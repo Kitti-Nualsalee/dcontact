@@ -7,13 +7,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { PrismaClient } from '@d-contact/db';
+import { InboundVoiceRouter } from '@d-contact/router';
 import { VoiceOriginateEnqueuer } from '@d-contact/delivery';
 import { AgentWorkspaceController } from './agent-workspace-api.js';
-import {
-  CLICK_TO_CALL_DIAL_TIMEOUT_MS,
-  CLICK_TO_CALL_MAX_CALL_MS,
-  ClickToCallLifecycle,
-} from './click-to-call-lifecycle.js';
+import { ClickToCallLifecycle } from './click-to-call-lifecycle.js';
+import { WorkSessionError, WorkSessionLeases } from './work-session.js';
 
 const owner = new PrismaClient();
 const application = new PrismaClient({
@@ -140,25 +138,49 @@ async function setup(initialState: 'AVAILABLE' | 'BREAK' = 'AVAILABLE') {
   const call = async () => {
     const { originate } = await dial();
     assert.ok(originate);
-    const event = (type: string, callUuid = originate.originationUuid) => ({
+    const event = (
+      type: string,
+      {
+        callUuid = originate.originationUuid,
+        at = new Date(),
+        recovered = false,
+      }: { callUuid?: string; at?: Date; recovered?: boolean } = {},
+    ) => ({
       type,
       tenantId,
-      payload: { deliveryId: originate.deliveryId, callUuid },
+      occurredAt: at.toISOString(),
+      payload: {
+        deliveryId: originate.deliveryId,
+        callUuid,
+        ...(recovered ? { recovered } : {}),
+      },
     });
+    const delivered = () =>
+      owner.dlVoiceOriginate.updateMany({
+        where: { tenantId, deliveryId: originate.deliveryId },
+        data: { state: 'SETTLED', outcome: 'DELIVERED' },
+      });
     return {
       originate,
       interactionId: originate.interactionId,
       event,
+      delivered,
       interaction: () =>
         owner.interaction.findUniqueOrThrow({ where: { id: originate.interactionId } }),
     };
   };
 
   const cancelled: string[] = [];
+  const broker = { up: true };
   const lifecycle = (now?: () => Date) =>
     new ClickToCallLifecycle(application, {
       ...(now ? { now } : {}),
-      publisher: { publish: async ({ command }) => void cancelled.push(command.callUuid) },
+      publisher: {
+        publish: async ({ command }) => {
+          if (!broker.up) throw new Error('broker unavailable');
+          cancelled.push(command.callUuid);
+        },
+      },
     });
   const agentState = async () =>
     (
@@ -181,7 +203,10 @@ async function setup(initialState: 'AVAILABLE' | 'BREAK' = 'AVAILABLE') {
     dial,
     call,
     lifecycle,
+    broker,
     cancelled,
+    leaseId,
+    contactId,
     agentState,
     wrapUp,
     snapshot,
@@ -235,7 +260,7 @@ test('duplicate and out-of-order events change nothing, and another leg is not t
   const context = await setup();
   const c = await context.call();
   const lifecycle = context.lifecycle();
-  await lifecycle.handle(c.event('call.answered', randomUUID()));
+  await lifecycle.handle(c.event('call.answered', { callUuid: randomUUID() }));
   await lifecycle.handle({ ...c.event('call.answered'), tenantId: randomUUID() });
   assert.equal((await c.interaction()).state, 'ASSIGNED');
 
@@ -252,18 +277,16 @@ test('duplicate and out-of-order events change nothing, and another leg is not t
   assert.equal(types.filter((type) => type === 'interaction.ended').length, 1);
 });
 
-test('no event at all (refused or lost originate): the sweep abandons it after the dial timeout', async () => {
+test('time alone ends nothing: only Telephony can say that a leg is gone', async () => {
   const context = await setup();
-  const c = await context.call();
-  assert.equal(await context.lifecycle().sweepTenant(context.tenantId), 0);
-  assert.equal((await c.interaction()).state, 'ASSIGNED');
-
-  const overdue = context.lifecycle(later(CLICK_TO_CALL_DIAL_TIMEOUT_MS));
-  assert.equal(await overdue.sweepTenant(context.tenantId), 1);
-  assert.equal(await overdue.sweepTenant(context.tenantId), 0);
-  assert.equal((await c.interaction()).state, 'ABANDONED');
-  assert.equal(await context.agentState(), 'AVAILABLE');
-  assert.deepEqual(context.cancelled, [c.originate.originationUuid]);
+  const dialling = await context.call();
+  const years = context.lifecycle(later(1_000 * 24 * 60 * 60_000));
+  assert.equal(await years.sweepTenant(context.tenantId), 0);
+  assert.equal((await dialling.interaction()).state, 'ASSIGNED');
+  await years.handle(dialling.event('call.answered'));
+  assert.equal(await years.sweepTenant(context.tenantId), 0);
+  assert.equal((await dialling.interaction()).state, 'ACTIVE');
+  assert.deepEqual(context.cancelled, []);
 });
 
 test('an originate settled without an answer is closed by the next sweep', async () => {
@@ -276,72 +299,249 @@ test('an originate settled without an answer is closed by the next sweep', async
   // the loop's own entry: every tenant, listed and read with the app role
   assert.ok((await context.lifecycle().sweep()) >= 1);
   assert.equal((await c.interaction()).state, 'ABANDONED');
-  // other tenants in the database may have overdue legs of their own; this one is already over
-  assert.equal(context.cancelled.includes(c.originate.originationUuid), false);
+  assert.equal(await context.agentState(), 'AVAILABLE');
 });
 
-test('work stuck in ASSIGNED after an answered call goes to wrap-up', async () => {
+test('a lost answered event of a live call makes it ACTIVE at the time the line answered', async () => {
   const context = await setup();
   const c = await context.call();
-  await owner.dlVoiceOriginate.updateMany({
-    where: { tenantId: context.tenantId },
-    data: { state: 'SETTLED', outcome: 'DELIVERED' },
-  });
-  const lifecycle = context.lifecycle(later(CLICK_TO_CALL_DIAL_TIMEOUT_MS));
-  assert.equal(await lifecycle.sweepTenant(context.tenantId), 1);
+  const at = new Date(Date.now() - 600_000);
+  await context.lifecycle().handle(c.event('call.answered', { at, recovered: true }));
+  const row = await c.interaction();
+  assert.equal(row.state, 'ACTIVE');
+  assert.equal(row.answeredAt?.toISOString(), at.toISOString());
+});
+
+test('a lost hangup ends an ACTIVE call without claiming talk time', async () => {
+  const context = await setup();
+  const c = await context.call();
+  const at = new Date(Date.now() - 600_000);
+  await context.lifecycle().handle(c.event('call.answered', { at }));
+  await context.lifecycle().handle(c.event('call.hangup', { recovered: true }));
   const row = await c.interaction();
   assert.equal(row.state, 'WRAPUP');
-  assert.ok(row.answeredAt);
+  assert.equal(row.endedAt?.toISOString(), at.toISOString());
   assert.equal(await context.agentState(), 'ACW');
-  assert.deepEqual(context.cancelled, []);
+});
+
+test('a hangup that did arrive keeps its own time', async () => {
+  const context = await setup();
+  const c = await context.call();
+  const answered = new Date(Date.now() - 600_000);
+  const hungUp = new Date(answered.getTime() + 90_000);
+  await context.lifecycle().handle(c.event('call.answered', { at: answered }));
+  await context.lifecycle().handle(c.event('call.hangup', { at: hungUp }));
+  const row = await c.interaction();
+  assert.equal(row.answeredAt?.toISOString(), answered.toISOString());
+  assert.equal(row.endedAt?.toISOString(), hungUp.toISOString());
+});
+
+test('work stuck in ASSIGNED after an answered call goes to one wrap-up, attributed', async () => {
+  const context = await setup();
+  const c = await context.call();
+  await c.delivered();
+  assert.equal(await context.lifecycle().sweepTenant(context.tenantId), 0);
+  await context.lifecycle().handle(c.event('call.hangup', { recovered: true }));
+  const row = await c.interaction();
+  assert.equal(row.state, 'WRAPUP');
+  assert.equal(row.endedAt?.toISOString(), row.answeredAt?.toISOString());
+  assert.equal(await context.agentState(), 'ACW');
+  const [attribution] = await owner.$queryRaw<{ count: bigint }[]>`
+    SELECT count(*) AS count FROM voice_interaction_handling_attributions
+    WHERE interaction_id = ${c.interactionId}::uuid`;
+  assert.equal(attribution?.count, 1n);
   await context.wrapUp(c.interactionId);
   assert.equal(await context.agentState(), 'AVAILABLE');
 });
 
-test('an ACTIVE call whose hangup never came ends after the longest call allowed', async () => {
+test('closing the work of an Agent who is Offline does not bring them back', async () => {
   const context = await setup();
   const c = await context.call();
   await context.lifecycle().handle(c.event('call.answered'));
-  assert.equal(
-    await context.lifecycle(later(CLICK_TO_CALL_DIAL_TIMEOUT_MS)).sweepTenant(context.tenantId),
-    0,
-  );
-  assert.equal(
-    await context.lifecycle(later(CLICK_TO_CALL_MAX_CALL_MS)).sweepTenant(context.tenantId),
-    1,
-  );
+  await owner.agentStateLog.create({
+    data: {
+      tenantId: context.tenantId,
+      userId: context.userId,
+      state: 'OFFLINE',
+      reason: 'test',
+      startedAt: new Date(),
+    },
+  });
+  await context.lifecycle().handle(c.event('call.hangup', { recovered: true }));
   assert.equal((await c.interaction()).state, 'WRAPUP');
-  assert.deepEqual(context.cancelled, [c.originate.originationUuid]);
+  assert.equal(await context.agentState(), 'OFFLINE');
+  await context.wrapUp(c.interactionId);
+  assert.equal(await context.agentState(), 'BREAK');
 });
 
-test('the Agent hangs up while dialling or talking; only their own click-to-call', async () => {
+test('hang up only asks: the records follow the leg, and a request that cannot be sent fails', async () => {
   const context = await setup();
   const lifecycle = context.lifecycle();
-  const dialling = await context.call();
-  const mine = { tenantId: context.tenantId, agentId: context.userId };
-  assert.equal(
-    await lifecycle.hangUp({
-      ...mine,
-      agentId: randomUUID(),
-      interactionId: dialling.interactionId,
-    }),
-    'NOT_CLICK_TO_CALL',
-  );
-  assert.equal(await lifecycle.hangUp({ ...mine, interactionId: dialling.interactionId }), 'ENDED');
-  assert.equal((await dialling.interaction()).state, 'ABANDONED');
-  assert.equal(
-    await lifecycle.hangUp({ ...mine, interactionId: dialling.interactionId }),
-    'NOT_ACTIVE',
-  );
+  const c = await context.call();
+  const mine = {
+    tenantId: context.tenantId,
+    agentId: context.userId,
+    interactionId: c.interactionId,
+  };
+  assert.equal(await lifecycle.hangUp({ ...mine, agentId: randomUUID() }), 'NOT_CLICK_TO_CALL');
+  context.broker.up = false;
+  await assert.rejects(lifecycle.hangUp(mine), /broker unavailable/);
+  assert.equal((await c.interaction()).state, 'ASSIGNED');
+  context.broker.up = true;
+  assert.equal(await lifecycle.hangUp(mine), 'ENDED');
+  assert.equal(await lifecycle.hangUp(mine), 'ENDED');
+  assert.equal((await c.interaction()).state, 'ASSIGNED');
+  await lifecycle.handle(c.event('call.hangup'));
+  assert.equal((await c.interaction()).state, 'ABANDONED');
+  assert.equal(await lifecycle.hangUp(mine), 'NOT_ACTIVE');
+  assert.deepEqual(context.cancelled, [c.originate.originationUuid, c.originate.originationUuid]);
+});
 
-  const talking = await context.call();
-  await lifecycle.handle(talking.event('call.answered'));
-  assert.equal(await lifecycle.hangUp({ ...mine, interactionId: talking.interactionId }), 'ENDED');
-  assert.equal((await talking.interaction()).state, 'WRAPUP');
-  assert.deepEqual(context.cancelled, [
-    dialling.originate.originationUuid,
-    talking.originate.originationUuid,
+test('a dial in progress is not moved, released or requeued with the work session', async () => {
+  const context = await setup();
+  const c = await context.call();
+  const actor = { tenantId: context.tenantId, userId: context.userId };
+  const busy = (error: unknown) =>
+    error instanceof WorkSessionError && error.code === 'WORK_SESSION_BUSY';
+  const leases = new WorkSessionLeases(application, {});
+  await assert.rejects(
+    leases.takeover(
+      actor,
+      { surface: 'workspace', hostOrigin: null, expectedLeaseId: context.leaseId },
+      'c2cl',
+    ),
+    busy,
+  );
+  await assert.rejects(leases.release(actor, context.leaseId, 'c2cl'), busy);
+  // the lease runs out: a heartbeat still finds the work, and the sweep leaves the lease
+  const expired = new WorkSessionLeases(application, { now: later(24 * 60 * 60_000) });
+  await expired.sweep();
+  assert.equal((await expired.heartbeat(actor, context.leaseId)).status, 'ACTIVE');
+  // a forced sign-out (account switched off) waits for the work too
+  await owner.user.update({ where: { id: context.userId }, data: { isActive: false } });
+  assert.equal((await leases.heartbeat(actor, context.leaseId)).status, 'REVOKED');
+  const lease = await owner.agentWorkSessionLease.findUniqueOrThrow({
+    where: { id: context.leaseId },
+  });
+  assert.equal(lease.releasedAt, null);
+  const row = await c.interaction();
+  assert.equal(row.state, 'ASSIGNED');
+  assert.equal(row.agentId, context.userId);
+  await context.lifecycle().handle(c.event('call.hangup'));
+  assert.equal((await c.interaction()).state, 'ABANDONED');
+});
+
+test('the hangup event and the sweep arriving together close the dial once', async () => {
+  const context = await setup();
+  const c = await context.call();
+  await owner.dlVoiceOriginate.updateMany({
+    where: { tenantId: context.tenantId },
+    data: { state: 'SETTLED', outcome: 'DELIVERY_FAILED' },
+  });
+  await Promise.all([
+    context.lifecycle().sweepTenant(context.tenantId),
+    context.lifecycle().handle(c.event('call.hangup')),
+    context.lifecycle().sweepTenant(context.tenantId),
   ]);
+  assert.equal(
+    await owner.interactionEvent.count({
+      where: { interactionId: c.interactionId, type: 'interaction.abandoned' },
+    }),
+    1,
+  );
+  assert.equal(await context.agentState(), 'AVAILABLE');
+});
+
+test('a dial and an inbound offer at the same moment never give one Agent two calls', async () => {
+  for (let round = 0; round < 5; round += 1) {
+    const context = await setup();
+    const queueId = randomUUID();
+    await owner.queue.create({
+      data: { id: queueId, tenantId: context.tenantId, name: 'Voice', channels: ['VOICE'] },
+    });
+    await owner.voiceDestination.create({
+      data: { tenantId: context.tenantId, destination: '2000', queueId },
+    });
+    const router = new InboundVoiceRouter(application, {
+      publish: async () => undefined,
+      eventId: () => randomUUID(),
+      now: () => new Date().toISOString(),
+    });
+    const callUuid = randomUUID();
+    await Promise.all([
+      context.dial(),
+      router.handle({
+        eventId: randomUUID(),
+        type: 'call.created',
+        tenantId: context.tenantId,
+        occurredAt: new Date().toISOString(),
+        correlationId: callUuid,
+        orderingKey: callUuid,
+        payload: {
+          callUuid,
+          vendor: 'freeswitch',
+          telephonyNodeId: 'fs-local',
+          caller: '1002',
+          destination: '2000',
+        },
+      }),
+    ]);
+    assert.equal(
+      await owner.interaction.count({
+        where: {
+          tenantId: context.tenantId,
+          agentId: context.userId,
+          state: { in: ['ASSIGNED', 'ACTIVE', 'WRAPUP'] },
+        },
+      }),
+      1,
+    );
+  }
+});
+
+test('an Agent a colleague is consulting cannot dial', async () => {
+  const context = await setup();
+  const colleague = randomUUID();
+  await owner.user.create({
+    data: {
+      id: colleague,
+      tenantId: context.tenantId,
+      role: 'AGENT',
+      email: `${colleague}@c2cl.test`,
+      passwordHash: 'test',
+      displayName: 'Colleague',
+    },
+  });
+  const queueId = randomUUID();
+  await owner.queue.create({
+    data: { id: queueId, tenantId: context.tenantId, name: 'Voice', channels: ['VOICE'] },
+  });
+  const theirs = await owner.interaction.create({
+    data: {
+      tenantId: context.tenantId,
+      channel: 'VOICE',
+      direction: 'INBOUND',
+      state: 'ACTIVE',
+      agentId: colleague,
+      queueId,
+    },
+  });
+  await owner.$executeRaw`
+    INSERT INTO voice_managed_calls (tenant_id, interaction_id, telephony_node_id, call_uuid, preanswer_deadline)
+    VALUES (${context.tenantId}::uuid, ${theirs.id}::uuid, 'fs-local', ${randomUUID()},
+      clock_timestamp() + interval '1 minute')`;
+  await owner.voiceTransfer.create({
+    data: {
+      tenantId: context.tenantId,
+      id: randomUUID(),
+      fromInteractionId: theirs.id,
+      kind: 'CONSULT',
+      status: 'REQUESTED',
+      requestedByAgentId: colleague,
+      targetAgentId: context.userId,
+    },
+  });
+  assert.equal((await context.dial()).result.status, 'UNAVAILABLE');
 });
 
 test('an Agent with a call or wrap-up in hand cannot dial another', async () => {
