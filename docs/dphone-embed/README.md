@@ -127,11 +127,12 @@ server ลดระดับให้เองทุกครั้งตาม 
 | `blocked`      | Contact Governance ไม่อนุญาต (`BLOCK`, `DEFER` ซึ่งมี `retryAt` หรือ `REVIEW` ที่ต้องได้รับการอนุมัติ) — **ไม่โทรออก** |
 | `cancelled`    | agent ยกเลิก หรือมีคำขอใหม่มาแทน (`REPLACED`)                                                                          |
 | `rate_limited` | ส่งคำขอถี่เกินไป (ฝั่ง iframe 5 ครั้งต่อ 10 วินาที และฝั่ง server 10 ครั้งต่อนาทีต่อ agent)                            |
-| `unavailable`  | dphone ยังไม่พร้อม (`NOT_SIGNED_IN`, `BUSY`) หรือยังไม่เปิดการโทรออก (`OUTBOUND_VOICE_NOT_ENABLED`)                    |
+| `unavailable`  | dphone ยังไม่พร้อม (`NOT_SIGNED_IN`, `BUSY`) หรือยังไม่เปิดการโทรออก (`OUTBOUND_VOICE_DISABLED`, `VOICE_SCOPE_*`)      |
 
 ผลทุกแบบไม่มีข้อมูลส่วนบุคคล หน้า host สั่งโทรออกเองไม่ได้ agent ต้องกดโทรใน dphone ทุกครั้ง
 
-> ตอนนี้ click-to-call ตรวจสิทธิ์ได้ครบ แต่การโทรออกจริงยังไม่เปิด (รอ Voice Delivery Gate) คำขอที่ผ่านการตรวจจึงได้ `unavailable` + `OUTBOUND_VOICE_NOT_ENABLED`
+> click-to-call ตรวจสิทธิ์ได้ครบ แต่ Voice Delivery Gate ปิดเป็นค่าเริ่มต้น คำขอที่ผ่านการตรวจจึงได้ `unavailable` + `OUTBOUND_VOICE_DISABLED` (สวิตช์ deployment ปิด) หรือ `VOICE_SCOPE_*` (tenant ยังไม่เปิด rollout)
+> เปิดเฉพาะ UAT Solo ตามที่ owner ตัดสินเมื่อ 19 ธันวาคม 2569 ([#1359](https://github.com/Kitti-Nualsalee/dcontact/issues/1359)) และโทรได้เฉพาะเบอร์ทดสอบ sandbox `1990`–`1992` ขั้นตอนอยู่ใน [solo-uat.md](../solo-uat.md) ที่อื่นยังปิด
 
 ## พฤติกรรมที่ควรรู้
 

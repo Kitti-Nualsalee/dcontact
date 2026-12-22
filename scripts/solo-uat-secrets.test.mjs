@@ -257,6 +257,8 @@ before(() => {
     ['sim-carrier'],
     ['sim-softphones'],
     ['platform-operator', 'test-operator', 'operator@example.test'],
+    ['click-to-call', 'on', '48'],
+    ['click-to-call', 'status'],
     ['status'],
   ]) {
     const result = solo(...args);
@@ -284,7 +286,7 @@ test('no secret is printed', () => {
 test('the ops container still gets the values it uses', () => {
   const expected = envFile(soloEnv);
   const ops = containers().filter(({ args }) => args.includes('--env-file'));
-  assert.equal(ops.length, 4);
+  assert.equal(ops.length, 6);
   for (const { env } of ops) {
     assert.ok(env.DCONTACT_LINK_DATABASE_URL === expected.DATABASE_URL);
     assert.ok(env.DCONTACT_LINK_ADMIN_PASSWORD === expected.SOLO_ADMIN_PASSWORD);
