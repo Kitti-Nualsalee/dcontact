@@ -9,7 +9,7 @@ export interface VoiceTelephonyEvent {
   tenantId: string;
   occurredAt: string;
   correlationId: string;
-  payload: { deliveryId?: string; providerRequestKey?: string };
+  payload: { deliveryId?: string; providerRequestKey?: string; originateNotRun?: boolean };
 }
 
 export interface VoiceOutcomeRecorder {
@@ -33,6 +33,7 @@ export class VoiceTelephonyOutcomeHandler {
       outcomeRef: `voice:${event.eventId}`,
       occurredAt: event.occurredAt,
       outcome,
+      ...(event.payload.originateNotRun ? { originateNotRun: true } : {}),
     });
   }
 }

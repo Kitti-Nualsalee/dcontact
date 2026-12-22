@@ -18,6 +18,8 @@ export interface TelephonyCallEvent extends Record<string, unknown> {
   inputValue?: string;
   /** #1359 said again from what the line shows, because the records missed it: `occurredAt` of a hangup is not its time */
   recovered?: boolean;
+  /** #1359: Telephony dropped the originate of this delivery without running it: the provider never had the call */
+  originateNotRun?: boolean;
 }
 
 interface TelephonyCallCommandBase extends Record<string, unknown> {

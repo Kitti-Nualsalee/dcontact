@@ -24,8 +24,10 @@ export interface ClickToCallReconcilerOptions {
   nodeId: string;
   esl: { request(command: string): Promise<string> };
   publish(event: KafkaEventEnvelope<TelephonyCallEvent>): Promise<unknown>;
-  /** an originate this process cancelled or refused to run: no leg will ever come */
+  /** an originate this process cancelled, refused to run or saw fail: no leg will ever come */
   isDropped?(originationUuid: string): boolean;
+  /** an originate this process knows it never handed to FreeSWITCH */
+  isNeverRun?(originationUuid: string): boolean;
   now?: () => Date;
   log?(message: string, error: unknown): void;
 }
@@ -38,6 +40,12 @@ interface OpenCall {
   providerRequestKey: string;
   /** the provider took the originate, so the leg did exist */
   accepted: boolean;
+}
+
+/** the leg of a click-to-call originate, from the argument FreeSWITCH echoes in the result of the job */
+export function failedOriginationUuid(argument: unknown): string | undefined {
+  if (typeof argument !== 'string') return undefined;
+  return /^\{origination_uuid=([0-9a-f-]{36}),dcontact_tenant_id=/i.exec(argument)?.[1];
 }
 
 export class ClickToCallReconciler {
@@ -119,16 +127,18 @@ export class ClickToCallReconciler {
       if (answeredAt) await this.report(tenantId, call, 'call.answered', answeredAt);
       return;
     }
+    const dropped = this.options.isDropped?.(leg) === true;
     const over =
+      dropped ||
       call.state === 'ACTIVE' ||
       call.accepted ||
-      this.options.isDropped?.(leg) === true ||
       this.now().getTime() - call.dialledAt >= CLICK_TO_CALL_LEG_WAIT_MS;
     if (!over) return;
     const misses = (this.misses.get(leg) ?? 0) + 1;
     this.misses.set(leg, misses);
-    // said again every round until the records move
-    if (misses >= MISSES_TO_END) await this.report(tenantId, call, 'call.hangup', this.now());
+    // said again every round until the records move; a leg known never to come needs no second look
+    if (dropped || misses >= MISSES_TO_END)
+      await this.report(tenantId, call, 'call.hangup', this.now());
   }
 
   private async exists(leg: string): Promise<boolean> {
@@ -170,6 +180,9 @@ export class ClickToCallReconciler {
         deliveryId: call.deliveryId,
         providerRequestKey: call.providerRequestKey,
         recovered: true,
+        ...(type === 'call.hangup' && this.options.isNeverRun?.(call.originationUuid)
+          ? { originateNotRun: true }
+          : {}),
       },
     });
   }

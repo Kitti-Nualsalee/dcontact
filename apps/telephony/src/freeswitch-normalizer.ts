@@ -6,6 +6,8 @@ export interface FreeSwitchEvent {
   variable_dcontact_phone_call_id?: unknown;
   'Event-Name'?: unknown;
   'Job-UUID'?: unknown;
+  'Job-Command'?: string;
+  'Job-Command-Arg'?: string;
   Body?: unknown;
   'Unique-ID'?: unknown;
   'Caller-Caller-ID-Number'?: unknown;

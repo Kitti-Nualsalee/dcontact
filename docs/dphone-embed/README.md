@@ -129,6 +129,10 @@ server ลดระดับให้เองทุกครั้งตาม 
 | `rate_limited` | ส่งคำขอถี่เกินไป (ฝั่ง iframe 5 ครั้งต่อ 10 วินาที และฝั่ง server 10 ครั้งต่อนาทีต่อ agent)                            |
 | `unavailable`  | dphone ยังไม่พร้อม (`NOT_SIGNED_IN`, `BUSY`) หรือยังไม่เปิดการโทรออก (`OUTBOUND_VOICE_DISABLED`, `VOICE_SCOPE_*`)      |
 
+เมื่อสายที่โทรออกไม่ได้เชื่อมต่อ dphone แจ้ง agent และมีปุ่มโทรอีกครั้ง คำขอรอบใหม่ใช้ `requestId` ที่ **dphone ออกเอง**
+ไม่ใช่ของ host หน้า host จึงอาจได้ `dphone.call.result` ของ `requestId` ที่ไม่เคยส่ง ให้รับไว้และไม่ถือเป็น error
+(SDK ส่งเข้า event `callresult` แต่ไม่ผูกกับ Promise ของ `call()` ใด)
+
 ผลทุกแบบไม่มีข้อมูลส่วนบุคคล หน้า host สั่งโทรออกเองไม่ได้ agent ต้องกดโทรใน dphone ทุกครั้ง
 
 > click-to-call ตรวจสิทธิ์ได้ครบ แต่ Voice Delivery Gate ปิดเป็นค่าเริ่มต้น คำขอที่ผ่านการตรวจจึงได้ `unavailable` + `OUTBOUND_VOICE_DISABLED` (สวิตช์ deployment ปิด) หรือ `VOICE_SCOPE_*` (tenant ยังไม่เปิด rollout)

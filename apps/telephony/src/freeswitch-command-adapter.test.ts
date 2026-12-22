@@ -434,4 +434,16 @@ test('#1359 an originate that is stale or already cancelled is not run', async (
   await originate(fresh, new Date().toISOString());
   assert.equal(commands.length, 2);
   assert.equal(adapter.isDropped(fresh), false);
+
+  // only a command that was never handed to FreeSWITCH is known never to have called the customer
+  assert.equal(adapter.isNeverRun(stale), true);
+  assert.equal(adapter.isNeverRun(cancelled), true);
+  assert.equal(adapter.originateFailed(fresh), true);
+  assert.equal(adapter.isDropped(fresh), true);
+  assert.equal(adapter.isNeverRun(fresh), false);
+  // the same command delivered again, too late: the first run still happened
+  await originate(fresh, new Date(Date.now() - ORIGINATE_TTL_MS - 1_000).toISOString());
+  assert.equal(adapter.isNeverRun(fresh), false);
+  // the job of an originate this process did not run
+  assert.equal(adapter.originateFailed('44444444-4444-4444-8444-444444444444'), false);
 });

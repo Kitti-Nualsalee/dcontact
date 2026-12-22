@@ -117,6 +117,7 @@ import { SCREEN_POP_SERVICE, ScreenPopController } from './screen-pop-api.js';
 import { ClickToCallService } from './click-to-call.js';
 import { CLICK_TO_CALL_SERVICE, ClickToCallController } from './click-to-call-api.js';
 import { ClickToCallLifecycle } from './click-to-call-lifecycle.js';
+import { voiceDeliveryEventHandler } from './voice-delivery-events.js';
 import { WORK_SESSION_LEASES, WorkSessionController } from './work-session-api.js';
 import { MeCapabilitiesController } from './me-capabilities-api.js';
 import {
@@ -592,6 +593,10 @@ const voiceOutcomeHandler = new VoiceTelephonyOutcomeHandler(
 // #1359 moves the click-to-call interaction with its call; the Router leaves those calls alone
 const clickToCallLifecycle = new ClickToCallLifecycle(prisma, {
   publisher: recordingCommandPublisher,
+});
+const handleVoiceDeliveryEvent = voiceDeliveryEventHandler({
+  lifecycle: clickToCallLifecycle,
+  outcomes: voiceOutcomeHandler,
 });
 // E1.18 (#520): answer dialing only after the claim + durable transaction and only through the rollout authority
 const clickToCall = new ClickToCallService(prisma, {
@@ -1316,10 +1321,7 @@ async function bootstrap(): Promise<void> {
     groupId: 'dcontact-api-voice-delivery-v1',
     topics: [KAFKA_TOPICS.TELEPHONY_EVENTS],
     idempotency: createInMemoryIdempotencyStore(),
-    handler: async ({ event }) => {
-      await clickToCallLifecycle.handle(event);
-      await voiceOutcomeHandler.handle(event);
-    },
+    handler: ({ event }) => handleVoiceDeliveryEvent(event),
   });
   // #911: system segments → IAM projection; starts without blocking the API and can fail on its own while the API keeps working
   startC360SegmentWorker({ database: prisma });

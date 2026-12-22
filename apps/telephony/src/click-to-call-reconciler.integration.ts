@@ -9,7 +9,11 @@ import { PrismaClient } from '@d-contact/db';
 import { VoiceOriginateEnqueuer } from '@d-contact/delivery';
 import type { KafkaEventEnvelope } from '@d-contact/kafka';
 import type { TelephonyCallEvent } from '@d-contact/shared';
-import { CLICK_TO_CALL_LEG_WAIT_MS, ClickToCallReconciler } from './click-to-call-reconciler.js';
+import {
+  CLICK_TO_CALL_LEG_WAIT_MS,
+  ClickToCallReconciler,
+  failedOriginationUuid,
+} from './click-to-call-reconciler.js';
 
 const owner = new PrismaClient();
 const application = new PrismaClient({
@@ -120,6 +124,7 @@ async function dial() {
   const said: KafkaEventEnvelope<TelephonyCallEvent>[] = [];
   const clock = { ahead: 0 };
   const dropped = new Set<string>();
+  const neverRun = new Set<string>();
   const partnerId = randomUUID();
   const reconciler = (nodeId = 'fs-local') =>
     new ClickToCallReconciler({
@@ -136,9 +141,10 @@ async function dial() {
       },
       publish: async (event) => void said.push(event),
       isDropped: (uuid) => dropped.has(uuid),
+      isNeverRun: (uuid) => neverRun.has(uuid),
       now: () => new Date(Date.now() + clock.ahead),
     });
-  return { tenantId, originate, leg, line, said, clock, dropped, partnerId, reconciler };
+  return { tenantId, originate, leg, line, said, clock, dropped, neverRun, partnerId, reconciler };
 }
 
 test('a live call is reported answered once the customer answered, and never ended', async () => {
@@ -192,7 +198,7 @@ test('a leg that does not exist yet is waited for, then reported gone until the 
   );
 });
 
-test('a leg that existed or was dropped needs no waiting, and one miss alone is not the end', async () => {
+test('a leg that existed or was dropped needs no waiting; one miss alone does not end a leg that existed', async () => {
   const f = await dial();
   const reconciler = f.reconciler();
   await owner.interaction.update({
@@ -214,7 +220,6 @@ test('a leg that existed or was dropped needs no waiting, and one miss alone is 
   cancelled.dropped.add(cancelled.leg);
   const other = cancelled.reconciler();
   await other.tickTenant(cancelled.tenantId);
-  await other.tickTenant(cancelled.tenantId);
   assert.equal(cancelled.said.length, 1);
 });
 
@@ -226,4 +231,28 @@ test('the calls of another node are not this one to judge', async () => {
   await elsewhere.tickTenant(f.tenantId);
   await elsewhere.tickTenant(f.tenantId);
   assert.equal(f.said.length, 0);
+});
+
+test('a dropped originate is reported at once, and as never run only when that is known', async () => {
+  for (const known of [true, false]) {
+    const f = await dial();
+    f.line.exists = 'false';
+    f.dropped.add(f.leg);
+    if (known) f.neverRun.add(f.leg);
+    await f.reconciler().tickTenant(f.tenantId);
+    assert.deepEqual(
+      f.said.map((event) => [event.type, event.payload.originateNotRun]),
+      [['call.hangup', known ? true : undefined]],
+    );
+  }
+});
+
+test('the leg of a failed originate is read from the argument of its job', () => {
+  const leg = randomUUID();
+  assert.equal(
+    failedOriginationUuid(`{origination_uuid=${leg},dcontact_tenant_id=x}user/1000@d &park()`),
+    leg,
+  );
+  assert.equal(failedOriginationUuid('user/1000@d &park()'), undefined);
+  assert.equal(failedOriginationUuid(undefined), undefined);
 });

@@ -588,7 +588,7 @@ owner อนุมัติ 19 ธันวาคม 2569 ให้เปิด 
 - ถ้า `on` ล้มกลางทาง technical switch ยังปิด (เปิดเป็นขั้นสุดท้าย) แก้สาเหตุแล้วรันซ้ำ
 - `bash infra/solo/bin/solo-uat.sh click-to-call off` (ไม่ต้อง deploy) หยุด**คำขอใหม่**: click-to-call ถัดไปได้ `VOICE_SCOPE_DISABLED`
   แต่คำสั่ง `call.originate` ที่อยู่ใน Kafka แล้วอาจยังโทรออกได้จนหมดคิว และสายที่คุยอยู่ไม่ถูกตัด (วางสายที่ D-Phone)
-  ถ้า template ของขาลูกค้าบน `fs-solo` ถูกเปลี่ยนหลัง `on` Telephony ทิ้งคำสั่ง originate พร้อม log `SOLO_CUSTOMER_LEG_TEMPLATE_REFUSED` (ไม่ throw เพราะ consumer ไม่มี DLQ) งานโทรออกนั้นไม่มีสายเกิดขึ้น Agent เห็น `dialing` แล้วไม่มีสาย Telephony เห็นว่าไม่มีสายและแจ้ง API ให้ปิด interaction เป็น `ABANDONED` เอง (ราว 30 วินาที) และ Agent กลับมาพร้อมรับงาน ส่วนงานเสียงใน delivery ยังอาจค้างเป็น `SUBMITTING` ให้ลบ template ออกจาก `solo.env` ก่อนเปิดใช้
+  ถ้า template ของขาลูกค้าบน `fs-solo` ถูกเปลี่ยนหลัง `on` Telephony ทิ้งคำสั่ง originate พร้อม log `SOLO_CUSTOMER_LEG_TEMPLATE_REFUSED` (ไม่ throw เพราะ consumer ไม่มี DLQ) งานโทรออกนั้นไม่มีสายเกิดขึ้น Agent เห็น `dialing` แล้วไม่มีสาย Telephony แจ้ง API ในรอบตรวจถัดไป (ไม่เกินราว 15 วินาที) ว่าไม่ได้สั่งโทร API ปิด interaction เป็น `ABANDONED` Agent กลับมาพร้อมรับงาน และงานเสียงใน delivery ปิดเป็น `PROVIDER_REJECTED` (ไม่นับเป็น attempt) ถ้า Telephony restart ก่อนแจ้ง interaction จะปิดเมื่อครบ 3 นาที และงานใน delivery ค้างเป็น `SUBMITTING` รอ reconcile ให้ลบ template ออกจาก `solo.env` ก่อนเปิดใช้
   Telephony ยังไม่ตรวจ gate ซ้ำตอนรับคำสั่ง (ทำได้ภายหลังถ้าต้องการให้ `off` กันคำสั่งค้างด้วย)
 - ปิดทั้ง deployment: เอา `OUTBOUND_VOICE_DELIVERY_ENABLED` ออกจาก `solo.env` (หรือตั้ง `false`) แล้วรัน `app` ได้ `OUTBOUND_VOICE_DISABLED` และ Telephony ไม่ส่ง originate อีก
 

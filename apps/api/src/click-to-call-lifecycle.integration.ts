@@ -8,9 +8,16 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { PrismaClient } from '@d-contact/db';
 import { InboundVoiceRouter } from '@d-contact/router';
-import { VoiceOriginateEnqueuer } from '@d-contact/delivery';
+import { ContactGovernanceService } from '@d-contact/contact-governance';
+import {
+  VoiceOriginateDispatcher,
+  VoiceOriginateEnqueuer,
+  VoiceOriginateOutcomeProcessor,
+  VoiceTelephonyOutcomeHandler,
+} from '@d-contact/delivery';
 import { AgentWorkspaceController } from './agent-workspace-api.js';
 import { ClickToCallLifecycle } from './click-to-call-lifecycle.js';
+import { voiceDeliveryEventHandler } from './voice-delivery-events.js';
 import { WorkSessionError, WorkSessionLeases } from './work-session.js';
 
 const owner = new PrismaClient();
@@ -27,7 +34,11 @@ test.after(() => Promise.all([owner.$disconnect(), application.$disconnect()]));
 
 const NUMBER = '1990';
 
-async function setup(initialState: 'AVAILABLE' | 'BREAK' = 'AVAILABLE') {
+async function setup(
+  initialState: 'AVAILABLE' | 'BREAK' = 'AVAILABLE',
+  /** the real service where the state of the reservation matters */
+  governance?: ContactGovernanceService,
+) {
   const tenantId = randomUUID();
   const userId = randomUUID();
   const contactId = randomUUID();
@@ -87,10 +98,11 @@ async function setup(initialState: 'AVAILABLE' | 'BREAK' = 'AVAILABLE') {
   });
   const enqueuer = new VoiceOriginateEnqueuer(
     application,
-    {
-      claimReservationForDelivery: async () => ({ leaseVersion: 1 }),
-      releaseBeforeSubmit: async () => undefined,
-    } as never,
+    governance ??
+      ({
+        claimReservationForDelivery: async () => ({ leaseVersion: 1 }),
+        releaseBeforeSubmit: async () => undefined,
+      } as never),
     {
       enabled: true,
       rollout: {
@@ -565,4 +577,120 @@ test('an Agent who dialled while Not Ready stays Not Ready, answered or not', as
   await context.lifecycle().handle(c.event('call.hangup'));
   await context.wrapUp(c.interactionId);
   assert.equal(await context.agentState(), 'BREAK');
+});
+
+/** a dial with the real Contact Governance, submitted to Telephony, and the consumer of main.ts for its events */
+async function submitted() {
+  const governance = new ContactGovernanceService(application);
+  const context = await setup('AVAILABLE', governance);
+  const c = await context.call();
+  const { tenantId } = context;
+  const { deliveryId } = c.originate;
+  const allowed = async () => ({ status: 'ALLOWED', state: 'SANDBOX', replay: false }) as const;
+  const dispatched = await new VoiceOriginateDispatcher(
+    application,
+    governance,
+    { publish: async () => undefined },
+    { enabled: true, rollout: { evaluate: allowed, authorize: allowed } },
+  ).dispatch({ tenantId, deliveryId, correlationId: 'c2cl-dispatch' });
+  assert.equal(dispatched.status, 'PUBLISHED');
+  const outbox = () => owner.dlOutboxEntry.findFirstOrThrow({ where: { tenantId, deliveryId } });
+  const { providerRequestKey, reservationId } = await outbox();
+  const logged: unknown[] = [];
+  const handle = voiceDeliveryEventHandler({
+    lifecycle: context.lifecycle(),
+    outcomes: new VoiceTelephonyOutcomeHandler(
+      new VoiceOriginateOutcomeProcessor(application, governance),
+    ),
+    log: (message, detail) => void logged.push({ message, ...detail }),
+  });
+  const event = (type: string, extra: { recovered?: boolean; originateNotRun?: boolean } = {}) => {
+    const base = c.event(type, extra);
+    return {
+      ...base,
+      eventId: randomUUID(),
+      correlationId: c.originate.originationUuid,
+      payload: { ...base.payload, ...extra, providerRequestKey },
+    };
+  };
+  const reservation = () => owner.cgReservation.findUniqueOrThrow({ where: { id: reservationId } });
+  return { context, c, handle, event, outbox, reservation, logged };
+}
+
+test('a hangup of a delivery never accepted does not stop the events behind it', async () => {
+  const unknown = await submitted();
+  await unknown.handle(unknown.event('call.hangup', { recovered: true }));
+  assert.equal((await unknown.c.interaction()).state, 'ABANDONED');
+  // whether the customer was called is unknown: nothing is settled or released
+  assert.equal((await unknown.outbox()).state, 'SUBMITTING');
+  assert.equal((await unknown.reservation()).settlementStatus !== 'SETTLED', true);
+
+  const next = await submitted();
+  await next.handle(next.event('call.created'));
+  await next.handle(next.event('call.answered'));
+  assert.equal((await next.c.interaction()).state, 'ACTIVE');
+  assert.equal((await next.outbox()).outcome, 'DELIVERED');
+});
+
+test('an originate known never run is a rejection, not a failed delivery', async () => {
+  const f = await submitted();
+  await f.handle(f.event('call.hangup', { recovered: true, originateNotRun: true }));
+  assert.equal((await f.c.interaction()).state, 'ABANDONED');
+  const settled = await f.outbox();
+  assert.deepEqual([settled.state, settled.outcome], ['SETTLED', 'PROVIDER_REJECTED']);
+  assert.equal((await f.reservation()).state, 'RELEASED');
+  assert.equal(f.logged.length, 0);
+});
+
+test('an outcome the reservation refuses is logged by identifiers and passed over', async () => {
+  const f = await submitted();
+  // a cancel was asked for before the provider was heard from
+  await owner.dlOutboxEntry.updateMany({
+    where: { tenantId: f.context.tenantId, deliveryId: f.c.originate.deliveryId },
+    data: { state: 'RECONCILING' },
+  });
+  await f.handle(f.event('call.hangup'));
+  assert.equal((await f.outbox()).state, 'RECONCILING');
+  assert.equal(f.logged.length, 1);
+  assert.equal((f.logged[0] as { code: string }).code, 'DELIVERY_RECONCILIATION_REQUIRED');
+  assert.ok(!JSON.stringify(f.logged).includes(`"${NUMBER}"`));
+});
+
+test('a delivered call whose interaction stayed ASSIGNED goes to wrap-up', async () => {
+  const f = await submitted();
+  await f.handle(f.event('call.created'));
+  // the API of before #1359 settled the delivery and left the interaction alone
+  const before = new VoiceTelephonyOutcomeHandler(
+    new VoiceOriginateOutcomeProcessor(application, new ContactGovernanceService(application)),
+  );
+  await before.handle(f.event('call.answered'));
+  assert.equal((await f.outbox()).state, 'SETTLED');
+  assert.equal((await f.c.interaction()).state, 'ASSIGNED');
+
+  await f.handle(f.event('call.hangup', { recovered: true }));
+  assert.equal((await f.c.interaction()).state, 'WRAPUP');
+  assert.equal((await f.outbox()).outcome, 'DELIVERED');
+  assert.equal(f.logged.length, 0);
+});
+
+test('a failure that may pass is thrown so that the event is read again', async () => {
+  const handle = voiceDeliveryEventHandler({
+    lifecycle: { handle: async () => undefined },
+    outcomes: {
+      handle: async () => {
+        throw new Error('database unavailable');
+      },
+    },
+  });
+  await assert.rejects(
+    handle({
+      eventId: 'e',
+      type: 'call.hangup',
+      tenantId: 't',
+      occurredAt: new Date().toISOString(),
+      correlationId: 'c',
+      payload: { callUuid: 'u', deliveryId: 'd' },
+    }),
+    /database unavailable/,
+  );
 });

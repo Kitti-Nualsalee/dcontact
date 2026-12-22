@@ -21,6 +21,9 @@ const DROPPED_LIMIT = 1_000;
 export class FreeSwitchCommandAdapter {
   /** origination UUIDs cancelled or refused by this process: no leg of them may be made */
   private readonly dropped = new Set<string>();
+  /** #1359: originates this process handed to FreeSWITCH, and the ones it dropped without doing so */
+  private readonly ran = new Set<string>();
+  private readonly notRun = new Set<string>();
 
   constructor(
     private readonly esl: FreeSwitchEslCommandClient,
@@ -50,10 +53,31 @@ export class FreeSwitchCommandAdapter {
     return this.dropped.has(originationUuid);
   }
 
+  /** true = the originate was never handed to FreeSWITCH, so the customer was certainly not called */
+  isNeverRun(originationUuid: string): boolean {
+    return this.notRun.has(originationUuid);
+  }
+
+  /** FreeSWITCH answered the originate with -ERR: no leg of it will ever come. Another node's job is ignored */
+  originateFailed(originationUuid: string): boolean {
+    if (!this.ran.has(originationUuid)) return false;
+    this.drop(originationUuid);
+    return true;
+  }
+
   private drop(originationUuid: string): void {
-    if (this.dropped.size >= DROPPED_LIMIT)
-      this.dropped.delete(this.dropped.values().next().value!);
-    this.dropped.add(originationUuid);
+    this.remember(this.dropped, originationUuid);
+  }
+
+  private refuse(originationUuid: string): void {
+    this.drop(originationUuid);
+    // a command delivered again after it ran says nothing about what the first run did
+    if (!this.ran.has(originationUuid)) this.remember(this.notRun, originationUuid);
+  }
+
+  private remember(set: Set<string>, originationUuid: string): void {
+    if (set.size >= DROPPED_LIMIT) set.delete(set.values().next().value!);
+    set.add(originationUuid);
   }
 
   /** `issuedAt` = when the command was made; unset = not checked for age */
@@ -126,7 +150,7 @@ export class FreeSwitchCommandAdapter {
         console.error('[telephony] voice originate dropped', {
           code: stale ? 'ORIGINATE_STALE' : 'ORIGINATE_CANCELLED',
         });
-        this.drop(command.originationUuid);
+        this.refuse(command.originationUuid);
         return;
       }
       // #1359: on Solo the customer leg must stay on the FreeSWITCH directory (loopback sandbox customers), never a gateway
@@ -138,7 +162,7 @@ export class FreeSwitchCommandAdapter {
         console.error('[telephony] voice originate dropped', {
           code: 'SOLO_CUSTOMER_LEG_TEMPLATE_REFUSED',
         });
-        this.drop(command.originationUuid);
+        this.refuse(command.originationUuid);
         return;
       }
       const target = await this.voiceOriginate.resolver.resolve({
@@ -166,6 +190,8 @@ export class FreeSwitchCommandAdapter {
       // #1359: D-Phone rings showing the dialled number, named "Outbound" so it reads as an outgoing call. The
       // customer leg keeps the number it had before (`effective_caller_id_*` is what the bridge sends on)
       const callerVariables = `,origination_caller_id_number=${target.extension},origination_caller_id_name=Outbound,sip_h_DContact-Outbound=true,ignore_display_updates=true,effective_caller_id_number=0000000000,effective_caller_id_name=0000000000`;
+      // before the command goes out: its result may come back before the call below returns
+      this.remember(this.ran, command.originationUuid);
       await this.esl.command(
         `bgapi originate {origination_uuid=${command.originationUuid},dcontact_tenant_id=${tenantId},dcontact_delivery_id=${command.deliveryId},dcontact_provider_request_key=${command.providerRequestKey}${callerVariables}${codecVariable}}${agentDialString} &bridge(${targetDialString})`,
       );
