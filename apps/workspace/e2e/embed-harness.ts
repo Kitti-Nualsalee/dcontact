@@ -276,7 +276,11 @@ export async function setup(
       if (path.endsWith('/commands')) {
         const body = request.postDataJSON() as { commandId: string; action: string };
         server.hubCommands.push({ headers, body });
-        if (body.action === 'accept') server.state = 'ACTIVE';
+        // an own dial stays ringing at the customer once the Agent's device answered
+        if (body.action === 'accept') {
+          if (server.dialled) server.deviceCall = 'ACTIVE';
+          else server.state = 'ACTIVE';
+        }
         if (body.action === 'hangup')
           server.state = server.dialled && server.state === 'ASSIGNED' ? 'NONE' : 'WRAPUP';
         return route.fulfill({ json: { commandId: body.commandId, outcome: 'APPLIED' } });

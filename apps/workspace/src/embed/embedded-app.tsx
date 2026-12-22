@@ -53,6 +53,9 @@ function ClickToCallPrompt({ runtime }: { runtime: EmbedRuntime }) {
   useEffect(() => {
     // #1359: the end of a call that did not connect takes the keyboard, and "call again" goes on to "call"
     if (state.phase === 'unanswered') panel.current?.focus();
+    // the button that was pressed is gone with the answer: keep the keyboard on the result
+    if (state.phase === 'result' && document.activeElement === document.body)
+      panel.current?.focus();
     if (state.phase === 'prefilled' && redialled.current) {
       redialled.current = false;
       call.current?.querySelector('button')?.focus();
@@ -93,7 +96,16 @@ function ClickToCallPrompt({ runtime }: { runtime: EmbedRuntime }) {
           </Button>
         ) : null}
         {state.phase !== 'dialing' ? (
-          <Button variant="ghost" onPress={() => runtime.cancel()}>
+          <Button
+            variant="ghost"
+            onPress={() => {
+              runtime.cancel();
+              // the prompt goes away with the button: on to the phone under it
+              requestAnimationFrame(() =>
+                document.querySelector<HTMLElement>('.aw-embedded')?.focus(),
+              );
+            }}
+          >
             {state.phase === 'prefilled' ? t('embedCall.cancel') : t('embedCall.close')}
           </Button>
         ) : null}

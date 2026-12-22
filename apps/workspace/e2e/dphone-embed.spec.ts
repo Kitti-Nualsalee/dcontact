@@ -232,6 +232,7 @@ test('click-to-call: the host can only fill in the number; the agent presses cal
     );
   expect(server.clickToCalls[0]!.headers['x-work-session-lease-id']).toBe(server.lease);
   await expect(prompt.getByText(th('dphone:embedCall.result.blocked'))).toBeVisible();
+  await expect(prompt).toBeFocused();
 
   // an unsupported v → unsupported_version
   await page.evaluate(() =>
@@ -345,4 +346,47 @@ test('#1359 a number outside the allowed list says so, not that dialling is off'
   await expect(
     frame.getByText(th('dphone:embedCall.reason.VOICE_SCOPE_NOT_ALLOWLISTED')),
   ).toBeVisible();
+});
+
+test('#1359 in-page phone: the keyboard goes from the prompt to the call once it rings, and stays after Close', async ({
+  page,
+}) => {
+  const { server, frame } = await setup(page);
+  server.state = 'NONE';
+  server.dialAccepted = true;
+  await signIn(page, frame);
+  await expect.poll(() => server.lease).toBeTruthy();
+  const dial = async (requestId: string) => {
+    await page.evaluate(
+      (id) =>
+        (window as unknown as { __send(m: unknown): void }).__send({
+          v: 1,
+          type: 'dphone.call',
+          requestId: id,
+          number: '1990',
+        }),
+      requestId,
+    );
+  };
+  const prompt = frame.getByRole('region', { name: th('dphone:embedCall.label') });
+
+  await dial('host-req-close');
+  await prompt.getByRole('button', { name: th('dphone:embedCall.cancel') }).press('Enter');
+  await expect(prompt).toHaveCount(0);
+  await expect(frame.locator('.aw-embedded')).toBeFocused();
+
+  await dial('host-req-ring');
+  await prompt
+    .getByRole('button', { name: th('dphone:embedCall.dial'), exact: true })
+    .press('Enter');
+  // the phone rings only now; the check is run without a key or pointer, which would mean the Agent moved on
+  await expect(prompt).toHaveCount(0);
+  await frame
+    .getByRole('button', { name: th('workspace:media.check') })
+    .evaluate((button: HTMLElement) => button.click());
+  const dphone = frame.getByRole('region', { name: 'dphone' });
+  await expect(dphone.getByRole('status', { name: 'dphone' })).toHaveText(
+    th('dphone:phase.OUTGOING_RINGING'),
+  );
+  await expect(dphone.getByRole('button', { name: th('dphone:accept') })).toBeFocused();
 });

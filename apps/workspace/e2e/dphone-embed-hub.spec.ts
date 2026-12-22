@@ -255,3 +255,22 @@ test('#1359 hub on: the prompt gives way to the call, and an unanswered call is 
   ).toBeFocused();
   expect(server.clickToCalls).toHaveLength(1);
 });
+
+test('#1359 hub on: answering an own dial by keyboard leaves the keyboard on Hang up', async ({
+  page,
+}) => {
+  const { server, frame } = await setup(page, {
+    deviceHub: { devices: [DESKTOP], attachedDeviceId: DESKTOP.deviceId },
+  });
+  server.state = 'ASSIGNED';
+  server.dialled = '1990';
+  server.deviceCall = 'RINGING';
+  await signIn(page, frame);
+  const answer = frame.getByRole('button', { name: th('dphone:deviceHub.accept'), exact: true });
+  await expect(answer).toBeEnabled();
+  await answer.press('Enter');
+  await expect(answer).toHaveCount(0);
+  await expect(
+    frame.getByRole('button', { name: th('dphone:deviceHub.hangup'), exact: true }),
+  ).toBeFocused();
+});

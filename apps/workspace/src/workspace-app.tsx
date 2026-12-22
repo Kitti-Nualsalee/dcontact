@@ -922,22 +922,40 @@ function AgentWorkspace({
   useEffect(() => {
     if (dialEndedConnected) document.getElementById('wrapup-title')?.focus();
   }, [dialEndedConnected]);
-  // in the embed the prompt the keyboard was in goes away with the dial: continue on the call
-  const liveDialId =
-    embedded && snapshot?.interaction?.clickToCall && snapshot.interaction.state === 'ASSIGNED'
-      ? snapshot.interaction.id
-      : undefined;
-  useEffect(() => {
-    if (!liveDialId) return;
-    const active = document.activeElement;
-    if (active !== document.body && !active?.closest('.dphone-embed-call')) return;
-    document.querySelector<HTMLElement>('[data-dial-focus], .dp-actions button')?.focus();
-  }, [liveDialId]);
   useEffect(() => {
     if (rereadSignal) void refreshSnapshot();
     // refreshSnapshot reads only the stable `api`
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rereadSignal]);
+  // in the embed the prompt the keyboard was in goes away with the dial: continue on the call. The in-page phone may
+  // not ring yet, so this waits for its button, and gives up once the Agent does something else
+  const liveDialId =
+    embedded && snapshot?.interaction?.clickToCall && snapshot.interaction.state === 'ASSIGNED'
+      ? snapshot.interaction.id
+      : undefined;
+  const dialFocusWanted = useRef(false);
+  useEffect(() => {
+    dialFocusWanted.current = Boolean(liveDialId);
+    if (!liveDialId) return;
+    const movedOn = () => {
+      dialFocusWanted.current = false;
+    };
+    document.addEventListener('pointerdown', movedOn, true);
+    document.addEventListener('keydown', movedOn, true);
+    return () => {
+      document.removeEventListener('pointerdown', movedOn, true);
+      document.removeEventListener('keydown', movedOn, true);
+    };
+  }, [liveDialId]);
+  useEffect(() => {
+    if (!dialFocusWanted.current) return;
+    const active = document.activeElement;
+    if (active !== document.body && !active?.closest('.dphone-embed-call')) return;
+    const target = document.querySelector<HTMLElement>('[data-dial-focus], .dp-actions button');
+    if (!target) return;
+    dialFocusWanted.current = false;
+    target.focus();
+  }, [liveDialId, dphoneState.phase]);
   const callRunning = Boolean(snapshot?.interaction?.answeredAt && !snapshot.interaction.endedAt);
   // #1044 offers count down and rooms show waiting time, so the clock also runs while chats are in hand
   const clockRunning = callRunning || chatRooms > 0 || chatOffers > 0;
@@ -4433,7 +4451,7 @@ function AgentWorkspace({
         ? snapshot.interaction
         : undefined;
     return (
-      <div className="aw-root aw-embedded" data-phone-control="device-hub">
+      <div className="aw-root aw-embedded" data-phone-control="device-hub" tabIndex={-1}>
         {statusStrip}
         {resumingNote}
         {embeddedWorkHeld}
@@ -4479,7 +4497,7 @@ function AgentWorkspace({
 
   if (embedded) {
     return (
-      <div className="aw-root aw-embedded">
+      <div className="aw-root aw-embedded" tabIndex={-1}>
         {statusStrip}
         {resumingNote}
         {embeddedWorkHeld}

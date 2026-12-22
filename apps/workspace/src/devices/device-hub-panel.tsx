@@ -142,10 +142,11 @@ export function DeviceHubPanel({
 
   // after answering, the answer button turns off: keep the keyboard on the call, at hang up
   useEffect(() => {
-    if (!focusAfterAccept.current || !actions.hangup) return;
+    // an own dial can be hung up while its own leg rings, so the end of "answer" is what says it was answered
+    if (!focusAfterAccept.current || pending || actions.accept || !actions.hangup) return;
     focusAfterAccept.current = false;
     controls.current?.querySelector<HTMLButtonElement>('[data-action="hangup"]')?.focus();
-  }, [actions.hangup]);
+  }, [actions.accept, actions.hangup, pending]);
 
   const run = async (work: () => Promise<Problem | undefined>) => {
     setPending(true);
