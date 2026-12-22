@@ -354,6 +354,31 @@ test('#1340: an owner that lost its stored identity renders nothing, and the but
   await fresh.close();
 });
 
+test('#1340: an owner window that went to another site can be opened again', async ({ page }) => {
+  const { frame, owner } = await activeOwner(page);
+  await page
+    .context()
+    .route('https://elsewhere.example.test/**', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title>' }),
+    );
+  owner.on('dialog', (dialog) => void dialog.accept());
+  // a navigation by the page itself (a followed link): the launcher keeps its handle on the window
+  await Promise.all([
+    owner.waitForURL('https://elsewhere.example.test/'),
+    owner.evaluate(() => location.assign('https://elsewhere.example.test/')),
+  ]);
+  await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.disconnected'));
+  await frame.getByRole('button', { name: th('dphone:embedOwner.open') }).click();
+  await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.reopening'));
+  const [popup] = await Promise.all([
+    page.waitForEvent('popup'),
+    frame.getByRole('button', { name: th('dphone:embedOwner.reopen') }).click(),
+  ]);
+  await expect(frame.getByRole('status')).toContainText(th('dphone:embedOwner.connected'));
+  await expect.poll(() => owner.isClosed()).toBe(true);
+  await popup.close();
+});
+
 test('#1340: an owner for an origin the allowlist no longer holds does not start on its stored identity', async ({
   page,
 }) => {

@@ -281,6 +281,26 @@ test('two browsers: work can be taken in only one place, a rejected takeover doe
   await b.context().close();
 });
 
+test('#1340: a dropped session socket is opened again with the same lease and heartbeats at once', async ({
+  browser,
+}) => {
+  const server = new LeaseServer();
+  const a = await openAgent(browser, server, 'A');
+  await expect(owner(a)).toHaveText(th('workspace:lease.chip.held'));
+  await expect.poll(() => server.open('A')[0]?.messages[0]?.type).toBe('auth:connect');
+  const lease = server.current!.leaseId;
+  const first = server.open('A')[0]!;
+  first.closedBy = 'server';
+  await first.ws.close({ code: 1012, reason: 'service restart' });
+
+  await expect
+    .poll(() => server.open('A')[0]?.messages.map((message) => message.type), { timeout: 10_000 })
+    .toEqual(['auth:connect', 'lease:heartbeat']);
+  expect(server.open('A')[0]?.leaseId).toBe(lease);
+  expect(await heldLease(a)).toBe(lease);
+  await a.context().close();
+});
+
 test('lease revoked during a call: stops taking new work but the call and WS stay until hang up, then SIP is withdrawn', async ({
   browser,
 }) => {

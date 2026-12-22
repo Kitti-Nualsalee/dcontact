@@ -218,14 +218,15 @@ export function mountOwnerController(config: EmbedConfig, lock: HostOriginLock):
     target.postMessage({ channel: CHANNEL, kind: 'reattach' }, location.origin);
     // an owner page that answers connects within a moment. A window that never mounted one (blank after a reload that
     // lost its stored sign-in) is closed and opened again; a mounted one that did not connect (policy refused,
-    // slow server) is left alone because it may hold a call
+    // slow server) is left alone because it may hold a call. One that shows another origin holds none
     handshake = window.setTimeout(() => {
       if (connected || owner !== target || target.closed || lock.revoked) return;
       let mounted = true;
       try {
         mounted = target.__dphoneOwner !== undefined;
       } catch {
-        mounted = true;
+        // another origin: the dphone page is gone from this window, so it holds no call
+        mounted = false;
       }
       if (mounted) {
         status.textContent = text('embedOwner.disconnected');

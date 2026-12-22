@@ -945,6 +945,57 @@ test('#1340 an embedded surface carries its device the same way; an idle takeove
   );
 });
 
+test('#1340 a move that leaves the voice device behind makes a Ready agent Not Ready', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const embed = { surface: 'embedded', hostOrigin: 'https://crm.example.test' };
+  const latest = () =>
+    owner.agentStateLog.findFirstOrThrow({
+      where: { tenantId: f.tenantA, userId: f.agentA },
+      orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+      select: { state: true, reason: true },
+    });
+  const ready = () =>
+    owner.agentStateLog.create({
+      data: { tenantId: f.tenantA, userId: f.agentA, state: 'AVAILABLE', reason: 'test' },
+    });
+  const first = await f.call('POST', PATH, token, embed);
+  await ready();
+
+  // nothing to leave behind: a move from a lease without a device keeps the state
+  const plain = await f.call('POST', `${PATH}/takeover`, token, {
+    ...embed,
+    expectedLeaseId: first.body.leaseId,
+  });
+  assert.equal(plain.status, 201, JSON.stringify(plain.body));
+  assert.deepEqual(await latest(), { state: 'AVAILABLE', reason: 'test' });
+
+  await owner.agentWorkSessionLease.update({
+    where: { id: plain.body.leaseId },
+    data: { voiceDeviceId: await f.device() },
+  });
+  const moved = await f.call('POST', `${PATH}/takeover`, token, {
+    ...embed,
+    expectedLeaseId: plain.body.leaseId,
+  });
+  assert.equal(moved.status, 201, JSON.stringify(moved.body));
+  assert.deepEqual(await latest(), { state: 'BREAK', reason: 'voice_device_changed' });
+
+  // an offer returned to the queue does not make the agent available on a lease that cannot ring
+  await owner.agentWorkSessionLease.update({
+    where: { id: moved.body.leaseId },
+    data: { voiceDeviceId: await f.device() },
+  });
+  await ready();
+  await f.interaction('ASSIGNED');
+  const offered = await f.call('POST', `${PATH}/takeover`, token, {
+    ...embed,
+    expectedLeaseId: moved.body.leaseId,
+  });
+  assert.equal(offered.status, 201, JSON.stringify(offered.body));
+  assert.deepEqual(await latest(), { state: 'BREAK', reason: 'voice_device_changed' });
+});
+
 test('#1340 a device that disconnects while the takeover waits for the agent lock is not attached', async (t) => {
   const f = await setup(t);
   const token = `${f.tenantA}|${f.agentA}`;

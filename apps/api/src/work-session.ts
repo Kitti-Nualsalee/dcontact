@@ -339,6 +339,10 @@ export class WorkSessionLeases {
       previous = open;
       moved = lapsedWrapups ? work.wrapups : 0;
       requeued = await this.requeueOffers(tx, actor);
+      const held = await tx.agentWorkSessionLease.findFirst({
+        where: { tenantId: actor.tenantId, id: open.id },
+        select: { voiceDeviceId: true },
+      });
       await this.close(tx, actor, open, 'takeover', correlationId, { silent: true });
       if (moved > 0) await this.noteWrapupsMoved(tx, actor, open, request.surface);
       // #1340 wrap-ups moved: the taking surface's own device starts attached, because it cannot be attached during
@@ -347,6 +351,10 @@ export class WorkSessionLeases {
       // is left out so a stale id never blocks the move
       const device = moved > 0 ? await this.usableDevice(tx, actor, request.voiceDeviceId) : null;
       deviceAttached = device;
+      await this.stateAfterMove(tx, actor, {
+        leftDevice: Boolean(held?.voiceDeviceId) && !device,
+        requeued,
+      });
       return this.open(tx, actor, request, 'TAKEOVER', correlationId, {
         previous: open,
         requeued,
@@ -900,17 +908,37 @@ export class WorkSessionLeases {
         ],
       });
     }
-    if (requeued > 0) {
-      await tx.agentStateLog.create({
-        data: {
-          tenantId: actor.tenantId,
-          userId: actor.userId,
-          state: 'AVAILABLE',
-          reason: 'work_session_takeover',
-        },
-      });
-    }
     return requeued;
+  }
+
+  /**
+   * #1340 the Agent's state after a takeover. A lease that had a voice device and moves to one without cannot ring, so
+   * the Agent is not ready until a device is attached again (ADR-039 §5: ready for voice only with a registered device).
+   * Otherwise an Agent whose offer went back to the queue is available for the next one.
+   */
+  private async stateAfterMove(
+    tx: Tx,
+    actor: WorkSessionActor,
+    move: { leftDevice: boolean; requeued: number },
+  ) {
+    let state: 'AVAILABLE' | 'BREAK' | null = move.requeued > 0 ? 'AVAILABLE' : null;
+    if (move.leftDevice) {
+      const latest = await tx.agentStateLog.findFirst({
+        where: { tenantId: actor.tenantId, userId: actor.userId },
+        orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+        select: { state: true },
+      });
+      state = move.requeued > 0 || latest?.state === 'AVAILABLE' ? 'BREAK' : null;
+    }
+    if (!state) return;
+    await tx.agentStateLog.create({
+      data: {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        state,
+        reason: state === 'BREAK' ? 'voice_device_changed' : 'work_session_takeover',
+      },
+    });
   }
 
   private async holderOf(actor: WorkSessionActor): Promise<WorkSessionHolder | null> {
