@@ -524,7 +524,9 @@ test('a customer Contact Governance restricts skips the bot and the flow takes f
   const document = askThenBot(participant.id, t.queueId);
   let first = true;
   /** a visitor linked to a contact (as Customer 360 would) before the bot starts */
-  const visitor = async (govern: (contactId: string) => Promise<unknown>) => {
+  const visitor = async (
+    govern: (contactId: string, interactionId: string) => Promise<unknown>,
+  ) => {
     const c = first ? await chat(t, document) : await visit(t, widgets.get(t.tenantId)!, null);
     first = false;
     await c.send('hi');
@@ -533,7 +535,7 @@ test('a customer Contact Governance restricts skips the bot and the flow takes f
       where: { id: (await c.interaction()).id },
       data: { contactId: contact.id },
     });
-    await govern(contact.id);
+    await govern(contact.id, (await c.interaction()).id);
     await c.send('Go');
     const run = await c.run();
     const trace = (run.state as { trace: { port?: string; note?: string }[] }).trace;
@@ -650,8 +652,105 @@ test('a customer Contact Governance restricts skips the bot and the flow takes f
   assert.ok(trace.some((e) => e.port === 'failed'));
   assert.equal((await during.c.state()).status, 'WAITING');
 
+  // a LINE-like chat: the work kept no contact, its conversation did, and that contact was merged into
+  // another one Contact Governance restricts
+  const merged = await visitor(async (contactId, interactionId) => {
+    const conversation = await owner.conversation.create({
+      data: {
+        tenantId: t.tenantId,
+        channel: 'WEBCHAT',
+        contactId,
+        channelAccountId: randomUUID(),
+        externalThreadId: randomUUID(),
+      },
+    });
+    await owner.interaction.update({
+      where: { id: interactionId },
+      data: { contactId: null, conversationId: conversation.id },
+    });
+    const canonical = await owner.contact.create({ data: { tenantId: t.tenantId } });
+    await owner.c360IdentityHead.create({
+      data: {
+        tenantId: t.tenantId,
+        contactId,
+        state: 'MERGED',
+        canonicalContactId: canonical.id,
+        stateDigest: '0'.repeat(64),
+      },
+    });
+    await restriction('OBJECTION')(canonical.id);
+  });
+  skipped(merged, 'merged contact');
+
   // a restriction on the whole tenant counts for every customer (last: it holds back the rest)
   skipped(await visitor(restriction('REGULATORY', { tenantWide: true })), 'tenant');
+});
+
+test('an API step does not send the variables of a customer Contact Governance restricts', async () => {
+  const t = await tenant();
+  const { connection } = await t.automation.createConnection(t.admin, {
+    name: 'Orders',
+    baseUrl: await baseUrl(),
+  });
+  received.length = 0;
+  answer = () => ({ status: 200, body: { data: { status: 'shipped' } } });
+  const document = apiDocument(connection.id, t.queueId);
+  // ask first, so the customer is linked to a contact before the API step runs
+  const c = await chat(t, {
+    ...document,
+    variables: [...document.variables, { key: 'topic', type: 'string' }],
+    nodes: [
+      ...document.nodes,
+      {
+        nodeId: 'ask',
+        type: 'COLLECT',
+        config: {
+          mode: 'QUICK_REPLY',
+          prompt: { en: 'Ready?', th: 'Ready?' },
+          options: [{ portId: 'go', label: { en: 'Go', th: 'Go' } }],
+          assign: 'topic',
+          timeoutSec: 60,
+          maxAttempts: 1,
+        },
+      },
+    ],
+    edges: [
+      { edgeId: 'a1', source: { nodeId: 'start', portId: 'next' }, target: { nodeId: 'ask' } },
+      { edgeId: 'a2', source: { nodeId: 'ask', portId: 'go' }, target: { nodeId: 'call' } },
+      { edgeId: 'a3', source: { nodeId: 'ask', portId: 'noMatch' }, target: { nodeId: 'call' } },
+      { edgeId: 'a4', source: { nodeId: 'ask', portId: 'timeout' }, target: { nodeId: 'closed' } },
+      ...document.edges.filter((edge) => edge.edgeId !== 'e1'),
+    ],
+  });
+  await c.send('hi');
+  const contact = await owner.contact.create({ data: { tenantId: t.tenantId } });
+  await owner.interaction.update({
+    where: { id: (await c.interaction()).id },
+    data: { contactId: contact.id },
+  });
+  await owner.cgRestriction.create({
+    data: {
+      tenantId: t.tenantId,
+      contactId: contact.id,
+      type: 'OBJECTION',
+      scope: 'CONTACT',
+      reasonCode: 'TEST',
+      source: 'TEST',
+      createdBy: 'test',
+      startsAt: new Date(Date.now() - 60_000),
+    },
+  });
+  await c.send('Go');
+  await c.work();
+  const run = await c.run();
+  const trace = (run.state as { trace: { port?: string; note?: string; nodeId?: string }[] }).trace;
+  assert.ok(trace.some((e) => e.nodeId === 'call' && e.note === 'restricted'));
+  assert.ok(trace.some((e) => e.nodeId === 'call' && e.port === 'failed'));
+  assert.equal(received.length, 0, 'nothing reached the endpoint');
+  assert.equal(
+    await owner.flowOutboundRequest.count({ where: { tenantId: t.tenantId, runId: run.id } }),
+    0,
+  );
 });
 
 test('a participant over its monthly quota is refused and the flow takes failed', async () => {

@@ -119,9 +119,11 @@ ADR-007 เขียนเมื่อ 26 กรกฎาคม 2569 ก่อ�
 - ตรวจ Contact Governance ก่อนเริ่ม session และนับโควตา session ตาม ADR-013
   - owner ยืนยัน 19 ธันวาคม 2569: ลูกค้าที่ถูกจำกัด ข้ามบอตไปทาง `failed` โดยไม่เริ่ม session และไม่ส่งอะไรให้ผู้ร่วมสนทนา
   - ถูกจำกัดระหว่าง session: ไม่ส่งข้อความรอบถัดไป ปิด session และออกทาง `failed`
+  - owner ยืนยัน 22 ธันวาคม 2569: กล่อง API ตรวจแบบเดียวกัน ลูกค้าที่ถูกจำกัดไม่ส่งตัวแปรออกไป ออกทาง `failed` และ trace เขียน `restricted`
   - เป็นการอ่าน ไม่ใช่ `authorizeAndReserve` เพราะลูกค้าเป็นฝ่ายเริ่มคุย ไม่มีการติดต่อขาออกให้จองหรือบันทึกเป็น decision
   - ดูจาก contact ที่ผูกกับงาน ซึ่งแชตมีเมื่อ Customer 360 ผูกไว้แล้วเท่านั้น
-    - ในทางปฏิบัติคือ LINE ที่ Agent เคยผูก conversation ไว้และ identity head ยัง `ACTIVE`
+    - ในทางปฏิบัติคือ LINE ที่ Agent เคยผูก conversation ไว้ ถ้างานไม่มี contact จะดูที่ conversation
+    - owner ยืนยัน 22 ธันวาคม 2569: contact ที่ถูกรวมเข้ากับอีกรายการ (identity head ไม่ใช่ `ACTIVE`) ตรวจทั้ง contact เดิมและ contact ที่ถูกรวมเข้าไป (`canonicalContactId`)
     - แชตเว็บยังไม่มี contact ตอนผังเริ่ม ผู้เยี่ยมชมที่ยังไม่รู้ตัวตนจึงคุยกับบอตได้
   - เงื่อนไขตรงกับ governance service สำหรับ contact ที่ไม่รู้ identity
     - restriction ของ contact นี้หรือทั้ง tenant ที่ไม่ผูก identity เดียว

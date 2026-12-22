@@ -416,7 +416,7 @@ export class FlowChatHost {
         const answer =
           effect.type === 'participant.send'
             ? await this.participantSend(tx, tenantId, run, state, interaction.channel, effect)
-            : await this.httpCall(tx, tenantId, run, effect);
+            : await this.httpCall(tx, tenantId, run, interaction.channel, effect);
         if (answer) {
           const next = step(compiled, state, answer, env);
           state = next.run;
@@ -483,8 +483,10 @@ export class FlowChatHost {
    * #1331 whether Contact Governance restricts the customer of this chat from automated handling
    * (ADR-042 §10). A read, not `authorizeAndReserve`: the customer started the conversation, so
    * there is no contact to reserve, no consent to require and nothing to log as an outbound decision.
-   * It looks at the contact linked to the work, which a chat has only once Customer 360 linked it
-   * (in practice a LINE conversation linked before), so an anonymous visitor has nothing to check.
+   * It looks at the contact linked to the work, or else to its conversation, which a chat has only once
+   * Customer 360 linked it (in practice a LINE conversation linked before), so an anonymous visitor has
+   * nothing to check. A contact merged into another is checked with the one it was merged into too.
+   * Used before a bot session or turn and before an API step sends the customer's variables out.
    * The match follows the governance service for a contact without a known identity: a restriction
    * on this contact or the whole tenant, not scoped to one identity, on any channel or this one,
    * any purpose or SERVICE. Kinds counted: those about processing (CONSENT_REVOKED, OBJECTION,
@@ -498,12 +500,9 @@ export class FlowChatHost {
     interactionId: string,
     channel: string,
   ): Promise<boolean> {
-    const interaction = await tx.interaction.findFirst({
-      where: { tenantId, id: interactionId },
-      select: { contactId: true },
-    });
-    const contactId = interaction?.contactId;
-    if (!contactId || !isChatChannel(channel)) return false;
+    if (!isChatChannel(channel)) return false;
+    const contactIds = await this.customerContacts(tx, tenantId, interactionId);
+    if (contactIds.length === 0) return false;
     const now = this.deps.now();
     const restriction = await tx.cgRestriction.findFirst({
       where: {
@@ -512,7 +511,7 @@ export class FlowChatHost {
         identityId: null,
         startsAt: { lte: now },
         AND: [
-          { OR: [{ contactId: null }, { contactId }] },
+          { OR: [{ contactId: null }, { contactId: { in: contactIds } }] },
           { OR: [{ channel: null }, { channel }] },
           { OR: [{ purpose: null }, { purpose: BOT_PURPOSE }] },
           { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
@@ -521,12 +520,40 @@ export class FlowChatHost {
       select: { id: true },
     });
     if (restriction) return true;
-    const consent = await tx.cgConsent.findFirst({
-      where: { tenantId, contactId, identityId: null, purpose: BOT_PURPOSE, channel },
-      orderBy: { createdAt: 'desc' },
-      select: { status: true },
+    for (const contactId of contactIds) {
+      const consent = await tx.cgConsent.findFirst({
+        where: { tenantId, contactId, identityId: null, purpose: BOT_PURPOSE, channel },
+        orderBy: { createdAt: 'desc' },
+        select: { status: true },
+      });
+      if (consent?.status === 'REVOKED') return true;
+    }
+    return false;
+  }
+
+  /**
+   * #1331 the contacts the customer of a chat is known as: the one linked to the work or its
+   * conversation (a LINE conversation keeps it when the work did not take it over), and, when that
+   * contact was merged into another (Customer 360 identity head), the one it was merged into.
+   */
+  private async customerContacts(
+    tx: Tx,
+    tenantId: string,
+    interactionId: string,
+  ): Promise<string[]> {
+    const interaction = await tx.interaction.findFirst({
+      where: { tenantId, id: interactionId },
+      select: { contactId: true, conversation: { select: { contactId: true } } },
     });
-    return consent?.status === 'REVOKED';
+    const contactId = interaction?.contactId ?? interaction?.conversation?.contactId;
+    if (!contactId) return [];
+    const head = await tx.c360IdentityHead.findUnique({
+      where: { tenantId_contactId: { tenantId, contactId } },
+      select: { canonicalContactId: true },
+    });
+    return head && head.canonicalContactId !== contactId
+      ? [contactId, head.canonicalContactId]
+      : [contactId];
   }
 
   /**
@@ -667,8 +694,12 @@ export class FlowChatHost {
     tx: Tx,
     tenantId: string,
     run: RunRow,
+    channel: string,
     effect: Extract<FlowEffect, { type: 'http.call' }>,
   ): Promise<FlowEvent | null> {
+    // ADR-042 §10: the step's variables are the customer's, so a restricted customer's are not sent out
+    if (await this.restricted(tx, tenantId, run.interaction_id, channel))
+      return { type: 'http.result', token: effect.token, ok: false, error: 'RESTRICTED' };
     const connection = await tx.flowConnection.findFirst({
       where: { tenantId, id: effect.connectionId, enabled: true },
       select: { id: true },
