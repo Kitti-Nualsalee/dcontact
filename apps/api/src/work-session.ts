@@ -344,15 +344,16 @@ export class WorkSessionLeases {
         select: { voiceDeviceId: true },
       });
       await this.close(tx, actor, open, 'takeover', correlationId, { silent: true });
-      if (moved > 0) await this.noteWrapupsMoved(tx, actor, open, request.surface);
       // #1340 wrap-ups moved: the taking surface's own device starts attached, because it cannot be attached during
       // work. Without wrap-ups the normal attach after the move still runs, and its Not Ready step holds the Agent back
       // until the device has registered SIP with the new lease. A device that cannot serve (unknown, revoked, offline)
       // is left out so a stale id never blocks the move
       const device = moved > 0 ? await this.usableDevice(tx, actor, request.voiceDeviceId) : null;
       deviceAttached = device;
+      const leftDevice = Boolean(held?.voiceDeviceId) && !device;
+      if (moved > 0) await this.noteWrapupsMoved(tx, actor, open, request.surface, leftDevice);
       await this.stateAfterMove(tx, actor, {
-        leftDevice: Boolean(held?.voiceDeviceId) && !device,
+        leftDevice,
         requeued,
       });
       return this.open(tx, actor, request, 'TAKEOVER', correlationId, {
@@ -684,6 +685,7 @@ export class WorkSessionLeases {
     actor: WorkSessionActor,
     previous: LeaseRow,
     surface: WorkSessionSurface,
+    leftVoiceDevice: boolean,
   ) {
     const waiting = await tx.interaction.findMany({
       where: { tenantId: actor.tenantId, agentId: actor.userId, state: 'WRAPUP' },
@@ -700,6 +702,7 @@ export class WorkSessionLeases {
           previousLeaseId: previous.id,
           previousSurface: previous.surface,
           surface,
+          ...(leftVoiceDevice ? { leftVoiceDevice } : {}),
         },
       })),
     });

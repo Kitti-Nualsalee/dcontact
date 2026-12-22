@@ -22,10 +22,10 @@ const CHANNEL = 'dphone.owner.v1';
 // the owner) was reloaded; every message is still verified. The name carries a random part kept in this iframe's own
 // sessionStorage (per tab and per CRM site): another tenant or origin never shares it and the CRM page cannot guess it
 const OWNER_WINDOW_KEY = 'dphone-embed:owner-window';
-function ownerWindowName(identity: OwnerIdentity): string {
+function ownerWindowName(identity: OwnerIdentity, fresh = false): string {
   const key = `${OWNER_WINDOW_KEY}:${identity.tenant}:${identity.hostOrigin}`;
   try {
-    const stored = window.sessionStorage.getItem(key);
+    const stored = fresh ? null : window.sessionStorage.getItem(key);
     if (stored) return stored;
     const name = `dphone-owner-${crypto.randomUUID()}`;
     window.sessionStorage.setItem(key, name);
@@ -166,7 +166,7 @@ export function mountOwnerController(config: EmbedConfig, lock: HostOriginLock):
     url.searchParams.set('owner', '1');
     return url.href;
   };
-  const windowName = ownerWindowName(identity);
+  let windowName = ownerWindowName(identity);
   let handshake: number | undefined;
   // an owner window that never mounted: the next click (a fresh user gesture) closes it and opens a new one
   let stale: Window | null = null;
@@ -190,8 +190,11 @@ export function mountOwnerController(config: EmbedConfig, lock: HostOriginLock):
       return 'found';
     } catch {
       // the name belongs to a window of another origin: never navigate or talk to it
+      // leave it alone and let the next click open a window under a new name
       owner = null;
-      status.textContent = text('embedOwner.blocked');
+      windowName = ownerWindowName(identity, true);
+      status.textContent = text('embedOwner.reopening');
+      open.textContent = text('embedOwner.reopen');
       return 'failed';
     }
   };

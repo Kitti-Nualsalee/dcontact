@@ -252,6 +252,33 @@ export async function webchatQueueStatus(
 }
 
 /**
+ * #1340 the wrap-up of this work moved off a lease that had a voice device, and the open lease has none: nothing can
+ * ring there, so saving it must not make the Agent Ready.
+ */
+export async function wrapupLeftVoiceDevice(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+  interactionId: string,
+): Promise<boolean> {
+  const moved = await tx.interactionEvent.findFirst({
+    where: {
+      tenantId,
+      interactionId,
+      type: 'interaction.wrapup_moved',
+      payload: { path: ['leftVoiceDevice'], equals: true },
+    },
+    select: { id: true },
+  });
+  if (!moved) return false;
+  const lease = await tx.agentWorkSessionLease.findFirst({
+    where: { tenantId, userId, releasedAt: null },
+    select: { voiceDeviceId: true },
+  });
+  return !lease?.voiceDeviceId;
+}
+
+/**
  * Brings the Agent's state log in line with the chats they hold. The caller holds the Agent's row lock.
  * A state web chat does not own (OFFLINE, BREAK, a voice state) is left alone, so a forced or self-set
  * state is never overwritten; `workCompleted` applies the after-work state when the last chat is done.
@@ -260,7 +287,13 @@ export async function syncAgentWebchatState(
   tx: Tx,
   tenantId: string,
   agentId: string,
-  options: { workCompleted?: boolean; resume?: boolean; missedOffer?: boolean } = {},
+  options: {
+    workCompleted?: boolean;
+    /** the work just closed, with `workCompleted` */
+    interactionId?: string;
+    resume?: boolean;
+    missedOffer?: boolean;
+  } = {},
 ): Promise<void> {
   const [open] = await tx.$queryRaw<{ assigned: number; active: number; wrapup: number }[]>(
     Prisma.sql`
@@ -310,6 +343,13 @@ export async function syncAgentWebchatState(
           actorUserId: agentId,
           reason: 'after_work_not_ready',
         },
+      });
+      return;
+    }
+    const { interactionId } = options;
+    if (interactionId && (await wrapupLeftVoiceDevice(tx, tenantId, agentId, interactionId))) {
+      await tx.agentStateLog.create({
+        data: { tenantId, userId: agentId, state: 'BREAK', reason: 'voice_device_changed' },
       });
       return;
     }
