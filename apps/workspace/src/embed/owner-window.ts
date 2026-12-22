@@ -22,10 +22,10 @@ const CHANNEL = 'dphone.owner.v1';
 // the owner) was reloaded; every message is still verified. The name carries a random part kept in this iframe's own
 // sessionStorage (per tab and per CRM site): another tenant or origin never shares it and the CRM page cannot guess it
 const OWNER_WINDOW_KEY = 'dphone-embed:owner-window';
-function ownerWindowName(identity: OwnerIdentity): string {
+function ownerWindowName(identity: OwnerIdentity, fresh = false): string {
   const key = `${OWNER_WINDOW_KEY}:${identity.tenant}:${identity.hostOrigin}`;
   try {
-    const stored = window.sessionStorage.getItem(key);
+    const stored = fresh ? null : window.sessionStorage.getItem(key);
     if (stored) return stored;
     const name = `dphone-owner-${crypto.randomUUID()}`;
     window.sessionStorage.setItem(key, name);
@@ -166,7 +166,7 @@ export function mountOwnerController(config: EmbedConfig, lock: HostOriginLock):
     url.searchParams.set('owner', '1');
     return url.href;
   };
-  const windowName = ownerWindowName(identity);
+  let windowName = ownerWindowName(identity);
   let handshake: number | undefined;
   // an owner window that never mounted: the next click (a fresh user gesture) closes it and opens a new one
   let stale: Window | null = null;
@@ -190,8 +190,11 @@ export function mountOwnerController(config: EmbedConfig, lock: HostOriginLock):
       return 'found';
     } catch {
       // the name belongs to a window of another origin: never navigate or talk to it
+      // leave it alone and let the next click open a window under a new name
       owner = null;
-      status.textContent = text('embedOwner.blocked');
+      windowName = ownerWindowName(identity, true);
+      status.textContent = text('embedOwner.reopening');
+      open.textContent = text('embedOwner.reopen');
       return 'failed';
     }
   };
@@ -218,14 +221,15 @@ export function mountOwnerController(config: EmbedConfig, lock: HostOriginLock):
     target.postMessage({ channel: CHANNEL, kind: 'reattach' }, location.origin);
     // an owner page that answers connects within a moment. A window that never mounted one (blank after a reload that
     // lost its stored sign-in) is closed and opened again; a mounted one that did not connect (policy refused,
-    // slow server) is left alone because it may hold a call
+    // slow server) is left alone because it may hold a call. One that shows another origin holds none
     handshake = window.setTimeout(() => {
       if (connected || owner !== target || target.closed || lock.revoked) return;
       let mounted = true;
       try {
         mounted = target.__dphoneOwner !== undefined;
       } catch {
-        mounted = true;
+        // another origin: the dphone page is gone from this window, so it holds no call
+        mounted = false;
       }
       if (mounted) {
         status.textContent = text('embedOwner.disconnected');

@@ -313,8 +313,16 @@ async function commitWrapup(
   if (interaction.channel === 'WEBCHAT' || interaction.channel === 'LINE')
     await syncAgentWebchatState(transaction, actor.tenantId, actor.userId, {
       workCompleted: true,
+      interactionId,
     });
-  else await recordPostWrapupState(transaction, actor.tenantId, actor.userId, work.absent);
+  else
+    await recordPostWrapupState(
+      transaction,
+      actor.tenantId,
+      actor.userId,
+      work.absent,
+      interactionId,
+    );
   const result = await committedResult(transaction, actor, interactionId);
   // Journeys act on an outcome, so one that nobody chose is not announced
   if (options.emitOutcome && !work.absent)

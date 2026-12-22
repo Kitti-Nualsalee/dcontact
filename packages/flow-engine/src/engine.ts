@@ -203,13 +203,17 @@ export type FlowEvent =
       readonly token: string;
       readonly error: 'UNAVAILABLE' | 'INVALID_REPLY' | 'REFUSED' | 'RESTRICTED' | 'TIMEOUT';
     }
-  /** API: the call of `token` ended; `body` is the parsed JSON answer when there was one */
+  /**
+   * API: the call of `token` ended; `body` is the parsed JSON answer when there was one. `RESTRICTED`:
+   * not sent, because Contact Governance restricts the customer
+   */
   | {
       readonly type: 'http.result';
       readonly token: string;
       readonly ok: boolean;
       readonly status?: number;
       readonly body?: unknown;
+      readonly error?: 'RESTRICTED';
     };
 
 export interface QuickReply {
@@ -820,11 +824,15 @@ class Execution {
       if (node?.type !== 'API') throw new NodeFailure('NODE_MISSING');
       const status = event?.status;
       const success =
-        event?.ok === true && typeof status === 'number' && status >= 200 && status < 300;
+        event?.ok === true &&
+        !event.error &&
+        typeof status === 'number' &&
+        status >= 200 &&
+        status < 300;
       this.trace({
         nodeId: node.nodeId,
         type: node.type,
-        note: event ? `status:${status ?? 'none'}` : 'call-lost',
+        note: !event ? 'call-lost' : event.error ? 'restricted' : `status:${status ?? 'none'}`,
       });
       if (!success) return this.take(node, 'failed');
       for (const mapping of (node.config as ApiConfig).results ?? [])

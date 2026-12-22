@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 import { th } from './catalog';
-import { messages, setup, signIn, type HubDevice } from './embed-harness';
+import { messages, dphoneFrame, setup, signIn, type HubDevice } from './embed-harness';
 
 /** #1340 C1: with Device Hub on, the embed in a CRM holds the lease but the Agent's D-Phone carries the audio */
 
@@ -92,6 +92,30 @@ test('hub on: reloading the CRM page keeps the lease and the device, and shows t
   await expect(again.getByRole('button', { name: th('dphone:deviceHub.hangup') })).toBeEnabled();
   // nothing took the device away or asked for another one
   expect(server.hubAttaches).toEqual([]);
+});
+
+test('hub on: while the embed takes its lease back mid-call it does not say work is elsewhere', async ({
+  page,
+}) => {
+  const { server, frame } = await setup(page, {
+    deviceHub: { devices: [DESKTOP], attachedDeviceId: DESKTOP.deviceId },
+  });
+  server.state = 'ACTIVE';
+  await signIn(page, frame);
+  await expect(frame.getByRole('button', { name: th('dphone:deviceHub.hangup') })).toBeEnabled();
+  // the reloaded page is not yet the leader of its origin, so it reads the holder (itself) before asking for it
+  await dphoneFrame(page).evaluate(() =>
+    localStorage.setItem(
+      'dcontact.workspace.leader',
+      JSON.stringify({ tabId: 'previous-page', heartbeatAt: Date.now() + 3_000 }),
+    ),
+  );
+  await page.reload();
+  const again = page.frameLocator('iframe[title="dphone"]');
+  await expect(again.getByRole('button', { name: th('dphone:deviceHub.hangup') })).toBeVisible();
+  await expect(again.getByText(th('workspace:lease.resuming'))).toBeVisible();
+  await expect(again.getByText(th('workspace:lease.heldTitle'))).toHaveCount(0);
+  await expect.poll(() => server.leaseBodies.length, { timeout: 30_000 }).toBe(2);
 });
 
 test('hub off: the embed keeps the in-page phone', async ({ page }) => {
