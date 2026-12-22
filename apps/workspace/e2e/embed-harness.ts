@@ -122,6 +122,12 @@ export async function setup(
     hubCommands: [] as { headers: Record<string, string>; body: { action: string } }[],
     hubAttaches: [] as { deviceId: string }[],
     state: 'ASSIGNED' as 'ASSIGNED' | 'ACTIVE' | 'WRAPUP' | 'NONE',
+    /** #1359 the work is a call the Agent dialled from the CRM, to this number */
+    dialled: undefined as string | undefined,
+    /** what the attached D-Phone says about its own call */
+    deviceCall: 'IDLE' as 'IDLE' | 'RINGING' | 'ACTIVE',
+    /** the reason click-to-call answers `unavailable` with; unset = blocked by Governance */
+    dialUnavailable: undefined as string | undefined,
     authorization: new Set<string>(),
     sendWorkspaceEvent: undefined as ((event: unknown) => void) | undefined,
     /** #1340 a lease of this Agent that lapsed while its work kept it (a place that stopped heartbeating) */
@@ -251,7 +257,8 @@ export async function setup(
         const body = request.postDataJSON() as { commandId: string; action: string };
         server.hubCommands.push({ headers, body });
         if (body.action === 'accept') server.state = 'ACTIVE';
-        if (body.action === 'hangup') server.state = 'WRAPUP';
+        if (body.action === 'hangup')
+          server.state = server.dialled && server.state === 'ASSIGNED' ? 'NONE' : 'WRAPUP';
         return route.fulfill({ json: { commandId: body.commandId, outcome: 'APPLIED' } });
       }
       return route.fulfill({
@@ -260,7 +267,7 @@ export async function setup(
             ...device,
             appVersion: '1.0.0',
             status: device.online
-              ? { sip: 'REGISTERED', microphone: 'READY', call: 'IDLE', muted: false }
+              ? { sip: 'REGISTERED', microphone: 'READY', call: server.deviceCall, muted: false }
               : null,
             attached: device.deviceId === server.attachedDeviceId,
             lastSeenAt: new Date().toISOString(),
@@ -291,7 +298,21 @@ export async function setup(
             extension: '1000',
             state: server.agentState,
           },
-          interaction: server.state === 'NONE' ? null : interaction(server.state),
+          interaction:
+            server.state === 'NONE'
+              ? null
+              : {
+                  ...interaction(server.state),
+                  ...(server.dialled
+                    ? {
+                        direction: 'OUTBOUND',
+                        caller: server.dialled,
+                        clickToCall: true,
+                        queue: null,
+                        offerExpiresAt: null,
+                      }
+                    : {}),
+                },
         },
       });
     }
@@ -342,9 +363,9 @@ export async function setup(
             v: 1,
             type: 'dphone.call.result',
             requestId: body.requestId,
-            status: 'blocked',
-            blocked: true,
-            reasonCode: 'QUIET_HOURS',
+            ...(server.dialUnavailable
+              ? { status: 'unavailable', blocked: false, reasonCode: server.dialUnavailable }
+              : { status: 'blocked', blocked: true, reasonCode: 'QUIET_HOURS' }),
             decisionId: 'dec-call',
           },
         },

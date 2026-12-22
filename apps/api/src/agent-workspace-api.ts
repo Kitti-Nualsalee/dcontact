@@ -37,6 +37,7 @@ import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.j
 import { EmbedOriginService } from './embed-origins.js';
 import { voiceDeviceReady } from './voice-device-store.js';
 import { flowDataOf } from './webchat-service.js';
+import { isClickToCall } from './click-to-call-lifecycle.js';
 import { saveAgentWrapup, readAgentWrapup, readAgentWrapupCommand } from './agent-wrapup-v1.js';
 import {
   readAgentHistory,
@@ -113,6 +114,24 @@ function callerFrom(metadata: unknown): string | null {
       : record.caller;
   // Telephony's word for a caller who withheld the number
   return typeof caller === 'string' && caller !== 'anonymous' ? caller : null;
+}
+
+/** the number the Agent dialled themselves, so showing it discloses nothing */
+async function clickToCallNumber(
+  transaction: Prisma.TransactionClient,
+  tenantId: string,
+  interactionId: string,
+): Promise<string | null> {
+  const originate = await transaction.dlVoiceOriginate.findFirst({
+    where: { tenantId, interactionId },
+    select: { targetIdentityId: true },
+  });
+  if (!originate) return null;
+  const identity = await transaction.contactIdentity.findFirst({
+    where: { tenantId, id: originate.targetIdentityId, type: 'PHONE' },
+    select: { value: true },
+  });
+  return identity?.value ?? null;
 }
 
 /** the customer whose number `callerFrom` shows on a call the system made; undefined = a number the caller showed us */
@@ -363,6 +382,12 @@ export class AgentWorkspaceController {
 
         if (interaction) dialed = dialedContact(interaction.metadata, interaction.contactId);
         const flowData = flowDataOf(interaction?.metadata);
+        // #1359 click-to-call keeps no number on the interaction: it is read from the identity that was dialled
+        const clickToCall = isClickToCall(interaction?.metadata);
+        const dialledNumber =
+          interaction && clickToCall
+            ? await clickToCallNumber(transaction, actor.tenantId, interaction.id)
+            : null;
         // a transferred call can still be in hand after the deployment was switched off: say where it came from
         const transfers =
           interaction &&
@@ -417,7 +442,8 @@ export class AgentWorkspaceController {
                 direction: interaction.direction,
                 voiceWrapupPolicy: interaction.voiceWrapupPolicy,
                 version: (interaction.events[0]?.id ?? 0n).toString(),
-                caller: callerFrom(interaction.metadata),
+                caller: clickToCall ? dialledNumber : callerFrom(interaction.metadata),
+                ...(clickToCall ? { clickToCall: true } : {}),
                 callback: isCallback(interaction.metadata),
                 queue: interaction.queue && {
                   id: interaction.queue.id,

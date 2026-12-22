@@ -52,6 +52,8 @@
   "call": {
     "RINGING": "สายเรียกเข้า",
     "ACTIVE": "กำลังคุย",
+    "OUTGOING_RINGING": "โทรออก: กดรับเพื่อเชื่อมสาย",
+    "OUTGOING_ACTIVE": "สายโทรออก",
     "accept": "รับสาย",
     "decline": "ปฏิเสธ",
     "hangup": "วางสาย",
@@ -118,6 +120,7 @@
     "quit": "ออกจาก D-Phone"
   },
   "notification": {
+    "outgoingTitle": "โทรออก: กดรับเพื่อเชื่อมสาย",
     "ringingTitle": "สายเรียกเข้า",
     "ringingBody": "รับสายจาก D-Phone หรือ Workspace",
     "accept": "รับสาย",

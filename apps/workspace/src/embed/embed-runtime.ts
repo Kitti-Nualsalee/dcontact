@@ -111,6 +111,7 @@ export class EmbedRuntime {
     ) {
       const { request } = this.prefill;
       let cancelled = false;
+      let over = false;
       try {
         const response = await this.deps.authorizedFetch(
           `${this.deps.apiBaseUrl.replace(/\/$/, '')}/api/v1/workspace/agent/click-to-call/cancel`,
@@ -129,9 +130,15 @@ export class EmbedRuntime {
           response.ok &&
           body?.hostOrigin === this.deps.hostOrigin &&
           body.result?.status === 'cancelled';
+        over =
+          response.ok &&
+          body?.hostOrigin === this.deps.hostOrigin &&
+          body.result?.status === 'final';
       } catch {
         // the real result must still come from the server/ESL; the host gets a reconciling state with no PII.
       }
+      // the call already ran its course: closing the prompt says nothing new to the host
+      if (over) return this.setPrefill({ phase: 'idle' });
       this.deps.send(
         this.result(
           request,

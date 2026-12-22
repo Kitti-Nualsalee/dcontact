@@ -324,3 +324,25 @@ test('deleting the origin during a call → the host channel stops immediately, 
   expect(await messages(page)).toHaveLength(messageCountBefore);
   expect(server.clickToCalls).toHaveLength(0);
 });
+
+test('#1359 a number outside the allowed list says so, not that dialling is off', async ({
+  page,
+}) => {
+  const { server, frame } = await setup(page);
+  server.state = 'NONE';
+  server.dialUnavailable = 'VOICE_SCOPE_NOT_ALLOWLISTED';
+  await signIn(page, frame);
+  await expect.poll(() => server.lease).toBeTruthy();
+  await page.evaluate(() =>
+    (window as unknown as { __send(m: unknown): void }).__send({
+      v: 1,
+      type: 'dphone.call',
+      requestId: 'host-req-scope',
+      number: '1993',
+    }),
+  );
+  await frame.getByRole('button', { name: th('dphone:embedCall.dial'), exact: true }).click();
+  await expect(
+    frame.getByText(th('dphone:embedCall.reason.VOICE_SCOPE_NOT_ALLOWLISTED')),
+  ).toBeVisible();
+});

@@ -106,6 +106,24 @@ test('call buttons follow the work state and the device', () => {
   assert.deepEqual(deviceCallActions({ state: 'ASSIGNED' }, undefined).accept, false);
 });
 
+test('#1359 a click-to-call that is dialling can be hung up, and muted once the D-Phone answered', () => {
+  const dialling = { state: 'ASSIGNED' as const, clickToCall: true };
+  const on = (call: 'IDLE' | 'RINGING' | 'ACTIVE') =>
+    device({ status: { sip: 'REGISTERED', microphone: 'READY', call, muted: false } });
+  assert.deepEqual(deviceCallActions(dialling, on('RINGING')), {
+    accept: true,
+    reject: true,
+    hangup: true,
+    mute: false,
+  });
+  assert.deepEqual(deviceCallActions(dialling, on('ACTIVE')), {
+    accept: false,
+    reject: false,
+    hangup: true,
+    mute: true,
+  });
+});
+
 test('readiness names the first thing to fix', () => {
   assert.deepEqual(deviceReadiness(undefined), { state: 'NONE' });
   assert.deepEqual(deviceReadiness(device()), { state: 'READY' });

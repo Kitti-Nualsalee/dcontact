@@ -46,6 +46,11 @@ test('voice rollout: progression + allowlist + race-safe cap + kill are a durabl
       identityId: context.rawPhoneIdentityId,
       correlationId: `corr-${label}`,
     });
+    // one Agent holds one call at a time (#1359): the cap test needs both originates, not both calls
+    await context.owner.interaction.updateMany({
+      where: { tenantId: context.rawTenantId },
+      data: { state: 'ABANDONED' },
+    });
     deliveries.push(
       (
         await context.owner.dlOutboxEntry.findFirstOrThrow({

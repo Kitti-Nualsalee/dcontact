@@ -52,6 +52,8 @@
   "call": {
     "RINGING": "Incoming call",
     "ACTIVE": "On a call",
+    "OUTGOING_RINGING": "Outgoing call: answer to connect",
+    "OUTGOING_ACTIVE": "Outgoing call",
     "accept": "Answer",
     "decline": "Decline",
     "hangup": "Hang up",
@@ -118,6 +120,7 @@
     "quit": "Quit D-Phone"
   },
   "notification": {
+    "outgoingTitle": "Outgoing call: answer to connect",
     "ringingTitle": "Incoming call",
     "ringingBody": "Answer from D-Phone or Workspace",
     "accept": "Answer",

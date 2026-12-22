@@ -431,7 +431,7 @@ function Phone(props: {
     <p className="dpd-visually-hidden" role="status">
       {call === 'IDLE'
         ? ''
-        : `${t(`call.${call}`)} ${peer?.name || peer?.number || t('call.unknown')}`}
+        : `${t(peer?.outgoing ? `call.OUTGOING_${call}` : `call.${call}`)} ${peer?.name || peer?.number || t('call.unknown')}`}
     </p>
   );
   // the customer hung up and the server moved the call to wrap-up before SIP said so: the wrap-up comes at once

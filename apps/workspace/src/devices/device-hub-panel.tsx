@@ -52,7 +52,10 @@ export interface DeviceHubPanelProps {
   leaseId: string | undefined;
   /** the session is ready and this Workspace owns the work */
   enabled: boolean;
-  interaction: { id: string; state: 'ASSIGNED' | 'ACTIVE' | 'WRAPUP' } | null | undefined;
+  interaction:
+    | { id: string; state: 'ASSIGNED' | 'ACTIVE' | 'WRAPUP'; clickToCall?: boolean }
+    | null
+    | undefined;
   /** bumps when the Hub says the devices changed */
   revision: number;
   /** the readiness of the attached device, for the status strip */
@@ -241,7 +244,10 @@ export function DeviceHubPanel({
               {t('deviceHub.full', { limit: list.deviceLimit })}
             </p>
           ) : null}
-          {interaction && !attached && interaction.state === 'ASSIGNED' ? (
+          {interaction &&
+          !attached &&
+          interaction.state === 'ASSIGNED' &&
+          !interaction.clickToCall ? (
             <p className="aw-note" role="status">
               {t('deviceHub.noDeviceForCall')}
             </p>

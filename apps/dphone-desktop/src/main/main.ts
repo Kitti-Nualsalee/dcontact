@@ -308,7 +308,13 @@ async function start(): Promise<void> {
     ringing?.close();
     const phoneOnly = sessionUser()?.agent === false;
     ringing = new Notification({
-      title: t(phoneOnly ? 'notification.ringingTitlePhone' : 'notification.ringingTitle'),
+      title: t(
+        state.outgoing
+          ? 'notification.outgoingTitle'
+          : phoneOnly
+            ? 'notification.ringingTitlePhone'
+            : 'notification.ringingTitle',
+      ),
       body: t(phoneOnly ? 'notification.ringingBodyPhone' : 'notification.ringingBody'),
       urgency: 'critical',
       timeoutType: 'never',

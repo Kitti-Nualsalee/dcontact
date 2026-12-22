@@ -10,6 +10,7 @@ export type {
 export * from './webchat-routing.js';
 export * from './managed-callback.js';
 export { MISSED_OFFERS_STATE_REASON } from './missed-offers.js';
+export { recordVoiceHandlingAttribution } from './handling-attribution.js';
 export * from './flow-environment.js';
 export {
   FAREWELL_TOKEN,

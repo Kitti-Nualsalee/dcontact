@@ -148,3 +148,48 @@ test('hub on: a ringing call shows the caller and queue, folds the device list a
   server.sendWorkspaceEvent?.({ type: 'voice_device.changed' });
   await expect(frame.getByRole('button', { name: th('dphone:deviceHub.hangup') })).toBeFocused();
 });
+
+test('#1359 hub on: a click-to-call is an outgoing call that follows the customer to wrap-up', async ({
+  page,
+}) => {
+  const { server, frame } = await setup(page, {
+    deviceHub: { devices: [DESKTOP], attachedDeviceId: DESKTOP.deviceId },
+  });
+  server.state = 'ASSIGNED';
+  server.dialled = '1990';
+  server.deviceCall = 'ACTIVE';
+  await signIn(page, frame);
+  const call = frame.getByRole('status', { name: th('dphone:deviceHub.embedCall') });
+  await expect(call).toContainText(th('dphone:deviceHub.embedDialing'));
+  await expect(call).toContainText('1990');
+  await expect(call).not.toContainText(th('dphone:deviceHub.embedRinging'));
+  const button = (key: 'accept' | 'hangup' | 'mute') =>
+    frame.getByRole('button', { name: th(`dphone:deviceHub.${key}`), exact: true });
+  await expect(button('hangup')).toBeEnabled();
+  await expect(button('mute')).toBeEnabled();
+  await expect(button('accept')).toBeDisabled();
+
+  // no event reaches the page when the customer answers or hangs up: it reads the work itself
+  server.state = 'ACTIVE';
+  await expect(call).toContainText(th('dphone:deviceHub.embedActive'));
+  server.state = 'WRAPUP';
+  await frame.getByRole('button', { name: th('workspace:wrapup.assisted') }).click();
+  await frame.getByRole('button', { name: th('workspace:wrapup.submit') }).click();
+  await expect
+    .poll(async () => (await messages(page)).filter((m) => m.type === 'dphone.activity'))
+    .toEqual([expect.objectContaining({ direction: 'OUTBOUND' })]);
+});
+
+test('#1359 hub on: the Agent hangs up while the customer is still ringing', async ({ page }) => {
+  const { server, frame } = await setup(page, {
+    deviceHub: { devices: [DESKTOP], attachedDeviceId: DESKTOP.deviceId },
+  });
+  server.state = 'ASSIGNED';
+  server.dialled = '1991';
+  await signIn(page, frame);
+  await frame.getByRole('button', { name: th('dphone:deviceHub.hangup'), exact: true }).click();
+  await expect.poll(() => server.hubCommands.map((c) => c.body.action)).toEqual(['hangup']);
+  await expect(frame.getByRole('status', { name: th('dphone:deviceHub.embedCall') })).toHaveCount(
+    0,
+  );
+});

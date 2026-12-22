@@ -155,6 +155,13 @@ test('a Phone call shows the number, never the marker the server puts in the nam
   assert.deepEqual(sipCaller('anonymous', 'Phone'), { peer: { number: '' }, phone: true });
 });
 
+test('#1359 a call the user dialled is marked outgoing and shows the number only', () => {
+  assert.deepEqual(sipCaller('1990', 'Outbound'), {
+    peer: { number: '1990', outgoing: true },
+    phone: false,
+  });
+});
+
 test('a customer call keeps a real name and drops a repeated number or a withheld caller', () => {
   assert.deepEqual(sipCaller('0810000004', 'Somchai'), {
     peer: { number: '0810000004', name: 'Somchai' },

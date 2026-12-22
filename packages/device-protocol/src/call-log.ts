@@ -10,6 +10,8 @@ export type CallPhase = 'IDLE' | 'RINGING' | 'ACTIVE';
 export interface CallPeer {
   number: string;
   name?: string;
+  /** #1359: the user dialled this call; the phone rings only to connect their own leg */
+  outgoing?: boolean;
 }
 
 export interface CallRecord {
@@ -49,6 +51,8 @@ export function cleanPeerText(value: string | undefined, max = 40): string | und
  * It marks the kind of call and says nothing about who is on it, so it is never shown as a name.
  */
 const PHONE_LEG_NAME = 'Phone';
+/** #1359: the Agent leg of a call the Agent dialled (`freeswitch-command-adapter.ts`). Never shown as a name */
+const OUTBOUND_LEG_NAME = 'Outbound';
 
 /** who SIP says is on the call, and whether it is one of the user's own Phone number */
 export function sipCaller(
@@ -60,8 +64,12 @@ export function sipCaller(
   const name = cleanPeerText(displayName);
   const phone = name === PHONE_LEG_NAME;
   // many trunks repeat the number as the display name: show it once
-  const named = name && !phone && name !== number && !/^anonymous$/i.test(name);
-  return { peer: { number, ...(named ? { name } : {}) }, phone };
+  const outgoing = name === OUTBOUND_LEG_NAME;
+  const named = name && !phone && !outgoing && name !== number && !/^anonymous$/i.test(name);
+  return {
+    peer: { number, ...(named ? { name } : {}), ...(outgoing ? { outgoing } : {}) },
+    phone,
+  };
 }
 
 export class CallTracker {

@@ -3,6 +3,7 @@
  * + the click-to-call prompt where the host fills in the number (the agent must press call themselves)
  */
 import { StrictMode, useEffect, useMemo, useState } from 'react';
+import type { CallResultMessage } from '@d-contact/dphone-embed';
 import { createRoot } from 'react-dom/client';
 import { SessionLocaleProvider, useTranslation } from '@d-contact/i18n/react';
 import { Button, ToastRegion } from '@d-contact/ui-react';
@@ -32,6 +33,16 @@ export interface EmbeddedAppProps {
   createDphone?: DphoneFactory;
 }
 
+/** reasons the general "unavailable" text would get wrong */
+const REASONS = ['VOICE_SCOPE_NOT_ALLOWLISTED', 'VOICE_AGENT_BUSY'] as const;
+
+function resultMessageKey(result: CallResultMessage) {
+  const reason = REASONS.find((code) => code === result.reasonCode);
+  return result.status === 'unavailable' && reason
+    ? (`embedCall.reason.${reason}` as const)
+    : (`embedCall.result.${result.status}` as const);
+}
+
 function ClickToCallPrompt({ runtime }: { runtime: EmbedRuntime }) {
   const { t } = useTranslation('dphone');
   const [state, setState] = useState<PrefillState>(runtime.state);
@@ -41,9 +52,7 @@ function ClickToCallPrompt({ runtime }: { runtime: EmbedRuntime }) {
     <section className="aw-panel dphone-embed-call" aria-label={t('embedCall.label')}>
       <p className="aw-step">{t('embedCall.fromHost')}</p>
       <p className="dphone-embed-call__number">{state.request.number}</p>
-      {state.phase === 'result' ? (
-        <p role="status">{t(`embedCall.result.${state.result.status}`)}</p>
-      ) : null}
+      {state.phase === 'result' ? <p role="status">{t(resultMessageKey(state.result))}</p> : null}
       {state.phase === 'dialing' ? <p role="status">{t('embedCall.checking')}</p> : null}
       <div className="dphone-embed-call__actions">
         {state.phase === 'prefilled' ? (

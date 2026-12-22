@@ -167,7 +167,7 @@ export function CallScreen(props: {
         <div className="dpd-caller">
           <p className="dpd-call-state">
             {/* announced by the live region in app.tsx; the timer stays out of it */}
-            <span>{t(`call.${call}`)}</span>
+            <span>{t(peer?.outgoing ? `call.OUTGOING_${call}` : `call.${call}`)}</span>
             {call === 'ACTIVE' ? (
               <span className="dpd-timer" role="timer">
                 {formatDuration(elapsed)}

@@ -19,6 +19,8 @@ export interface DphoneView {
   caller: string | null;
   queueName: string | null;
   muted: boolean;
+  /** #1359: the Agent dialled this call; their own phone rings only to connect it */
+  outgoing?: boolean;
   locale: 'th' | 'en';
 }
 

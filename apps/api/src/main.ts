@@ -116,6 +116,7 @@ import {
 import { SCREEN_POP_SERVICE, ScreenPopController } from './screen-pop-api.js';
 import { ClickToCallService } from './click-to-call.js';
 import { CLICK_TO_CALL_SERVICE, ClickToCallController } from './click-to-call-api.js';
+import { ClickToCallLifecycle } from './click-to-call-lifecycle.js';
 import { WORK_SESSION_LEASES, WorkSessionController } from './work-session-api.js';
 import { MeCapabilitiesController } from './me-capabilities-api.js';
 import {
@@ -588,10 +589,15 @@ const voiceRollout = new VoiceRolloutControlPlane(prisma);
 const voiceOutcomeHandler = new VoiceTelephonyOutcomeHandler(
   new VoiceOriginateOutcomeProcessor(prisma, contactGovernance),
 );
+// #1359 moves the click-to-call interaction with its call; the Router leaves those calls alone
+const clickToCallLifecycle = new ClickToCallLifecycle(prisma, {
+  publisher: recordingCommandPublisher,
+});
 // E1.18 (#520): answer dialing only after the claim + durable transaction and only through the rollout authority
 const clickToCall = new ClickToCallService(prisma, {
   hostOriginOfLease: (actor, leaseId) => workSessionLeases.embeddedHostOrigin(actor, leaseId),
   governance: contactGovernance,
+  settleUnsent: (tenantId) => clickToCallLifecycle.sweepTenant(tenantId),
   voiceDelivery: new VoiceOriginateDeliveryService(
     prisma,
     contactGovernance,
@@ -665,14 +671,17 @@ const voiceDeviceHub = voiceDeviceStore
               actor.userId,
             ])
             .catch(() => undefined),
-        managedHangup: (input) =>
-          new ManagedVoiceRuntime(
+        managedHangup: async (input) => {
+          const dialled = await clickToCallLifecycle.hangUp(input);
+          if (dialled !== 'NOT_CLICK_TO_CALL') return dialled;
+          return new ManagedVoiceRuntime(
             prisma,
             {
               execute: () => Promise.reject(new Error('the API does not dispatch voice commands')),
             },
             prisma,
-          ).requestAgentHangup(input),
+          ).requestAgentHangup(input);
+        },
         diagnostics: { write: (event) => console.log(JSON.stringify(event)) },
       },
     )
@@ -711,6 +720,12 @@ if (voiceDeviceHub) {
     },
   });
 }
+// #1359 closes click-to-call work whose telephony event never comes
+startBackgroundLoop({
+  name: 'click_to_call.sweep',
+  intervalMs: 15_000,
+  work: () => clickToCallLifecycle.sweep(),
+});
 // release leases dropped while idle beyond the TTL (presence → OFFLINE); every instance can run it because the row is locked before closing
 // a failed round (e.g. P2028 when the DB is slow) is logged and waits for the next round — it does not kill the process
 startBackgroundLoop({
@@ -1302,6 +1317,7 @@ async function bootstrap(): Promise<void> {
     topics: [KAFKA_TOPICS.TELEPHONY_EVENTS],
     idempotency: createInMemoryIdempotencyStore(),
     handler: async ({ event }) => {
+      await clickToCallLifecycle.handle(event);
       await voiceOutcomeHandler.handle(event);
     },
   });

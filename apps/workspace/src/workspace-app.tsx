@@ -1058,25 +1058,34 @@ function AgentWorkspace({
     (snapshot?.interaction?.state === 'ACTIVE' ||
       snapshot?.interaction?.state === 'ASSIGNED' ||
       Boolean(snapshot?.consult));
+  // #1359 the customer answering or hanging up a call the Agent dialled reaches the server only: no device or live
+  // event tells this page, so it reads the work again while such a call is live
+  const followingDial =
+    Boolean(snapshot?.interaction?.clickToCall) &&
+    (snapshot?.interaction?.state === 'ASSIGNED' || snapshot?.interaction?.state === 'ACTIVE');
+  const rereadCall = callWithoutDevice || followingDial;
   useEffect(() => {
-    if (!api || !callWithoutDevice) return;
+    if (!api || !rereadCall) return;
     let cancelled = false;
-    const timer = window.setInterval(() => {
-      const before = snapshotRef.current;
-      void api
-        .snapshot()
-        .then((next) => {
-          // anything read meanwhile is newer than this answer may be
-          if (!cancelled && snapshotRef.current === before) setSnapshot(next);
-        })
-        // the next round tries again
-        .catch(() => undefined);
-    }, 3_000);
+    const timer = window.setInterval(
+      () => {
+        const before = snapshotRef.current;
+        void api
+          .snapshot()
+          .then((next) => {
+            // anything read meanwhile is newer than this answer may be
+            if (!cancelled && snapshotRef.current === before) setSnapshot(next);
+          })
+          // the next round tries again
+          .catch(() => undefined);
+      },
+      followingDial ? 2_000 : 3_000,
+    );
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [api, callWithoutDevice]);
+  }, [api, rereadCall, followingDial]);
 
   // routing WS: with the flag on, connect only after getting the lease (with leaseId) and heartbeat over this socket
   const liveKey = enforced ? socketLeaseId : workingTab ? 'working-tab' : undefined;
@@ -2320,6 +2329,7 @@ function AgentWorkspace({
     caller: snapshot?.interaction?.caller ?? null,
     queueName: snapshot?.interaction?.queue?.name ?? null,
     muted,
+    ...(snapshot?.interaction?.clickToCall ? { outgoing: true } : {}),
     locale,
   };
 
@@ -2446,7 +2456,11 @@ function AgentWorkspace({
           role="status"
           aria-label={t('status.dphone')}
         >
-          {td(`phase.${dphoneState.phase}`)}
+          {td(
+            snapshot?.interaction?.clickToCall && dphoneState.phase === 'RINGING'
+              ? 'phase.OUTGOING_RINGING'
+              : `phase.${dphoneState.phase}`,
+          )}
         </span>
       ) : null}
       {/* #588: in the new shell, sign-out is only in the user menu on the top bar */}
@@ -4228,7 +4242,13 @@ function AgentWorkspace({
             aria-label={td('deviceHub.embedCall')}
           >
             <p className="aw-step">
-              {td(live.state === 'ASSIGNED' ? 'deviceHub.embedRinging' : 'deviceHub.embedActive')}
+              {td(
+                live.state !== 'ASSIGNED'
+                  ? 'deviceHub.embedActive'
+                  : live.clickToCall
+                    ? 'deviceHub.embedDialing'
+                    : 'deviceHub.embedRinging',
+              )}
             </p>
             <strong className="aw-caller">{live.caller ?? t('offer.noNumber')}</strong>
             <span>{live.queue?.name ?? t('offer.unknownQueue')}</span>

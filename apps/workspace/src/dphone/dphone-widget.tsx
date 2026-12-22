@@ -99,7 +99,7 @@ export function DphoneWidget({
       >
         <span className="dp-name">{t(basicControls ? 'chrome.title' : 'name')}</span>
         <span className="dp-status" role="status" aria-label={t('name')}>
-          {t(`phase.${view.phase}`)}
+          {t(view.outgoing && ringing ? 'phase.OUTGOING_RINGING' : `phase.${view.phase}`)}
         </span>
         <div className="dp-sizes" role="group" aria-label={t('size.label')}>
           {DPHONE_SIZES.filter((option) => !basicControls || option !== 'expanded').map(

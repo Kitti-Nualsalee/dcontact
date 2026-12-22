@@ -855,3 +855,31 @@ test('#1112 Phone call microphone without a work session: the D-Phone in a call 
   });
   assert.deepEqual(events, [{ leaseId: null, interactionId: null }]);
 });
+
+test('#1359 a click-to-call can be hung up and muted while the customer is still ringing', async (t) => {
+  const f = await setup(t);
+  const desk = await f.register();
+  const leaseId = await f.lease();
+  await f.store.attach(f.me, {
+    leaseId,
+    deviceId: desk.deviceId,
+    expectedDeviceId: null,
+    correlationId: 'c',
+  });
+  const interactionId = await f.interaction('ASSIGNED');
+  await f.owner.interaction.update({
+    where: { id: interactionId },
+    data: { direction: 'OUTBOUND', metadata: { source: 'DPHONE_CLICK_TO_CALL' } },
+  });
+  for (const action of ['mute', 'hangup'] as const)
+    assert.deepEqual(
+      await f.store.planCommand(f.me, {
+        leaseId,
+        interactionId,
+        commandId: randomUUID(),
+        correlationId: 'c',
+        action,
+      }),
+      { deviceId: desk.deviceId },
+    );
+});
