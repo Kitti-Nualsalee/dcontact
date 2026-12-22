@@ -222,6 +222,48 @@ test('call.originate resolves only internal extensions and sends an opaque corre
   ]);
 });
 
+test('call.originate on fs-solo refuses a customer leg template other than the directory form, other nodes are unchanged', async () => {
+  const originate = (node: string, targetDialTemplate?: string, agentTemplate?: string) => {
+    const commands: string[] = [];
+    const adapter = new FreeSwitchCommandAdapter(
+      { command: async (value) => void commands.push(value) },
+      'dcontact.local',
+      node,
+      agentTemplate,
+      {
+        enabled: true,
+        resolver: { resolve: async () => ({ extension: '1990' }) },
+        targetDialTemplate,
+      },
+    );
+    const run = adapter.handle(
+      {
+        type: 'call.originate',
+        vendor: 'freeswitch',
+        telephonyNodeId: node,
+        deliveryId: 'dlv_opaque',
+        providerRequestKey: 'prv_opaque',
+        originationUuid: '6e9a4adf-1120-4a63-9e5b-89aecbf88b16',
+        agentExtension: '1000',
+        targetIdentityId: 'opaque-target',
+      },
+      '4a9f93f5-d25c-4c58-9ec7-b8ee811c7160',
+    );
+    return { run, commands };
+  };
+  const ok = originate('fs-solo');
+  await ok.run;
+  assert.equal(ok.commands.length, 1);
+  await assert.rejects(originate('fs-solo', 'sofia/gw/{extension}').run, /not allowed on fs-solo/);
+  await assert.rejects(
+    originate('fs-solo', undefined, 'sofia/gw/{extension}').run,
+    /not allowed on fs-solo/,
+  );
+  const other = originate('fs-bkk-02', 'sofia/gw/{extension}');
+  await other.run;
+  assert.equal(other.commands.length, 1);
+});
+
 test('call.cancel kills only the deterministic origination UUID when the voice gate is open', async () => {
   const commands: string[] = [];
   const adapter = new FreeSwitchCommandAdapter(

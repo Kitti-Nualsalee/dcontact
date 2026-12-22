@@ -101,6 +101,14 @@ export class FreeSwitchCommandAdapter {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(command.providerRequestKey)) {
         throw new Error('invalid provider request key');
       }
+      // #1359: on Solo the customer leg must stay on the FreeSWITCH directory (loopback sandbox customers), never a gateway
+      if (
+        this.telephonyNodeId === 'fs-solo' &&
+        (this.voiceOriginate.targetDialTemplate ?? this.agentDialTemplate) !==
+          'user/{extension}@{domain}'
+      ) {
+        throw new Error('voice customer leg template is not allowed on fs-solo');
+      }
       const target = await this.voiceOriginate.resolver.resolve({
         tenantId,
         targetIdentityId: command.targetIdentityId,

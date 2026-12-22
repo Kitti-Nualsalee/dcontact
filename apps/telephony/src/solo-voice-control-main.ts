@@ -13,6 +13,8 @@ async function main() {
           nodeId: process.env.TELEPHONY_NODE_ID ?? '',
           nodeEnv: process.env.NODE_ENV,
           voiceTargetDialTemplate: process.env.FREESWITCH_VOICE_TARGET_DIAL_TEMPLATE,
+          agentDialTemplate: process.env.FREESWITCH_AGENT_DIAL_TEMPLATE,
+          sipDomain: process.env.FREESWITCH_SIP_DOMAIN,
           testCustomers: process.env.SIP_TEST_CUSTOMERS,
           runtimeEnabled: process.env.OUTBOUND_VOICE_DELIVERY_ENABLED === 'true',
         }),
