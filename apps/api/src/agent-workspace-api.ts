@@ -715,7 +715,7 @@ export class AgentWorkspaceController {
           payload: { disposition: input.disposition, commandId: input.commandId },
         },
       });
-      await recordPostWrapupState(transaction, actor.tenantId, actor.userId);
+      await recordPostWrapupState(transaction, actor.tenantId, actor.userId, false, interaction.id);
       const result = {
         interactionId: interaction.id,
         state: 'COMPLETED',

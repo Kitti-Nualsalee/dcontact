@@ -128,6 +128,15 @@ export async function setup(
     lapsedHolder: undefined as Record<string, unknown> | undefined,
     takeovers: [] as Record<string, unknown>[],
     releases: [] as string[],
+    /** the workspace session socket: every `auth:connect`, every heartbeat (with the connection it came on) */
+    socketAuths: [] as string[],
+    heartbeats: [] as { connection: number; leaseId: string }[],
+    /** drops the open socket, as an API restart or a lost network does */
+    closeSocket: undefined as (() => Promise<void>) | undefined,
+    heartbeatSeconds: 20,
+    /** lifetime of the next access token, and whether the refresh token is refused */
+    tokenSeconds: 300,
+    refreshRefused: false,
   };
 
   await page
@@ -161,12 +170,21 @@ export async function setup(
       body: `<!doctype html><script>location.replace(${JSON.stringify(redirect.toString())})</script>`,
     });
   });
-  await page.context().route(`${ISSUER}/protocol/openid-connect/token`, (route) =>
-    route.fulfill({
-      json: { access_token: ACCESS_TOKEN, refresh_token: REFRESH_TOKEN, expires_in: 300 },
+  await page.context().route(`${ISSUER}/protocol/openid-connect/token`, (route) => {
+    const refused =
+      server.refreshRefused && route.request().postData()?.includes('grant_type=refresh_token');
+    return route.fulfill({
+      status: refused ? 400 : 200,
+      json: refused
+        ? { error: 'invalid_grant' }
+        : {
+            access_token: ACCESS_TOKEN,
+            refresh_token: REFRESH_TOKEN,
+            expires_in: server.tokenSeconds,
+          },
       headers: { 'access-control-allow-origin': DPHONE },
-    }),
-  );
+    });
+  });
   await page.context().route(`${DPHONE}/api/v1/**`, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -185,7 +203,7 @@ export async function setup(
           acquiredAt: new Date().toISOString(),
           expiresAt: new Date(Date.now() + 60_000).toISOString(),
           ttlSeconds: 60,
-          heartbeatSeconds: 20,
+          heartbeatSeconds: server.heartbeatSeconds,
         },
       });
     }
@@ -233,7 +251,7 @@ export async function setup(
             acquiredAt: new Date().toISOString(),
             expiresAt: new Date(Date.now() + 60_000).toISOString(),
             ttlSeconds: 60,
-            heartbeatSeconds: 20,
+            heartbeatSeconds: server.heartbeatSeconds,
           },
         });
       }
@@ -357,11 +375,25 @@ export async function setup(
     }
     return route.fulfill({ status: 404, json: {} });
   });
+  let connections = 0;
   await page.context().routeWebSocket('**/api/v1/workspace-session', (ws) => {
+    const connection = ++connections;
+    server.closeSocket = () => ws.close({ code: 1012, reason: 'service restart' });
     server.sendWorkspaceEvent = (event) => ws.send(JSON.stringify(event));
     ws.onMessage((raw) => {
       const message = JSON.parse(String(raw)) as { type: string; leaseId?: string };
+      if (message.type === 'lease:heartbeat') {
+        server.heartbeats.push({ connection, leaseId: message.leaseId! });
+        ws.send(
+          JSON.stringify({
+            type: 'lease.active',
+            leaseId: message.leaseId,
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          }),
+        );
+      }
       if (message.type === 'auth:connect') {
+        server.socketAuths.push(message.leaseId ?? '');
         ws.send(
           JSON.stringify({
             type: 'workspace.session',

@@ -33,6 +33,16 @@ class LeaseServer {
   lapsedWrapups = false;
   wrapupCount = 1;
   authRevoked = false;
+  /** what the server does with the session socket: answer, stay silent (half-open), or refuse every connection */
+  socket: 'ok' | 'silent' | 'down' = 'ok';
+  /** how long a lease lasts, and how often the client is asked to renew it */
+  ttlMs = 60_000;
+  heartbeatSeconds = 20;
+  agentState = 'RESERVED';
+  /** a call is offered to the Agent */
+  offered = true;
+  /** the server takes the connection but never binds it to the lease */
+  mute = false;
   readonly connections: Connection[] = [];
 
   holder() {
@@ -57,9 +67,9 @@ class LeaseServer {
     return {
       ...this.current,
       hostOrigin: null,
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      ttlSeconds: 60,
-      heartbeatSeconds: 20,
+      expiresAt: new Date(Date.now() + this.ttlMs).toISOString(),
+      ttlSeconds: this.ttlMs / 1000,
+      heartbeatSeconds: this.heartbeatSeconds,
     };
   }
 
@@ -124,6 +134,20 @@ class LeaseServer {
       ws.onMessage((raw) => {
         const message = JSON.parse(String(raw)) as { type: string; leaseId?: string };
         connection.messages.push(message);
+        if (this.socket === 'down') {
+          connection.closedBy = 'server';
+          void ws.close({ code: 1012, reason: 'service restart' });
+          return;
+        }
+        if (message.type === 'lease:heartbeat' && this.socket === 'ok') {
+          ws.send(
+            JSON.stringify({
+              type: 'lease.active',
+              leaseId: message.leaseId,
+              expiresAt: new Date(Date.now() + this.ttlMs).toISOString(),
+            }),
+          );
+        }
         if (message.type === 'auth:connect') {
           // a tenant that enforces the lease: must attach an active lease, otherwise close 4409 (E1.9)
           if (!message.leaseId || message.leaseId !== this.current?.leaseId) {
@@ -131,6 +155,7 @@ class LeaseServer {
             void ws.close({ code: 4409, reason: 'work session lease required' });
             return;
           }
+          if (this.mute) return;
           connection.leaseId = message.leaseId;
           ws.send(
             JSON.stringify({
@@ -175,7 +200,12 @@ async function openAgent(browser: Browser, server: LeaseServer, label: string) {
   const page = await context.newPage();
   await server.attach(page, label);
   await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
-    route.fulfill({ json: snapshot }),
+    route.fulfill({
+      json: {
+        agent: { ...snapshot.agent, state: server.agentState },
+        interaction: server.offered ? snapshot.interaction : null,
+      },
+    }),
   );
   await page.goto('/?tenant=demo&live=1');
   return page;
@@ -279,6 +309,111 @@ test('two browsers: work can be taken in only one place, a rejected takeover doe
 
   await a.context().close();
   await b.context().close();
+});
+
+test('#1340: a dropped session socket is opened again with the same lease and heartbeats at once', async ({
+  browser,
+}) => {
+  const server = new LeaseServer();
+  const a = await openAgent(browser, server, 'A');
+  await expect(owner(a)).toHaveText(th('workspace:lease.chip.held'));
+  await expect.poll(() => server.open('A')[0]?.messages[0]?.type).toBe('auth:connect');
+  const lease = server.current!.leaseId;
+  const first = server.open('A')[0]!;
+  first.closedBy = 'server';
+  await first.ws.close({ code: 1012, reason: 'service restart' });
+
+  await expect
+    .poll(() => server.open('A')[0]?.messages.map((message) => message.type), { timeout: 10_000 })
+    .toEqual(['auth:connect', 'lease:heartbeat']);
+  expect(server.open('A')[0]?.leaseId).toBe(lease);
+  expect(await heldLease(a)).toBe(lease);
+  await a.context().close();
+});
+
+const drop = async (server: LeaseServer) => {
+  const connection = server.open('A')[0]!;
+  connection.closedBy = 'server';
+  await connection.ws.close({ code: 1012, reason: 'service restart' });
+};
+
+test('#1340: work moved while the socket waits to reconnect: 4409, the place stops and stays stopped', async ({
+  browser,
+}) => {
+  const server = new LeaseServer();
+  const a = await openAgent(browser, server, 'A');
+  await expect.poll(() => server.open('A')[0]?.messages[0]?.type).toBe('auth:connect');
+  await drop(server);
+  server.current = { ...server.current!, leaseId: randomUUID(), surface: 'dphone' };
+  await expect(owner(a)).toHaveText(th('workspace:lease.chip.standby'), { timeout: 10_000 });
+  const connections = server.connections.length;
+  await a.waitForTimeout(3_000);
+  expect(server.connections).toHaveLength(connections);
+  await a.context().close();
+});
+
+test('#1340: an idle lease that runs out while the socket cannot come back is no longer claimed', async ({
+  browser,
+}) => {
+  const server = new LeaseServer();
+  server.ttlMs = 4_000;
+  server.heartbeatSeconds = 1;
+  const a = await openAgent(browser, server, 'A');
+  await expect(owner(a)).toHaveText(th('workspace:lease.chip.held'));
+  await expect.poll(() => server.open('A').length).toBe(1);
+  server.socket = 'down';
+  await drop(server);
+  await expect(a.getByText(th('workspace:lease.loss.expired'))).toBeVisible({ timeout: 10_000 });
+  await expect(owner(a)).toHaveText(th('workspace:lease.chip.standby'));
+  await a.context().close();
+});
+
+test('#1340: a socket that stops answering heartbeats is replaced', async ({ browser }) => {
+  const server = new LeaseServer();
+  server.heartbeatSeconds = 1;
+  const a = await openAgent(browser, server, 'A');
+  await expect.poll(() => server.open('A').length).toBe(1);
+  const first = server.open('A')[0]!;
+  server.socket = 'silent';
+  await expect.poll(() => server.connections.length, { timeout: 15_000 }).toBe(2);
+  server.socket = 'ok';
+  await expect.poll(() => first.closedBy).toBe('client');
+  await expect(owner(a)).toHaveText(th('workspace:lease.chip.held'));
+  await a.context().close();
+});
+
+test('#1340: a socket the server never binds is replaced, work in hand or not', async ({
+  browser,
+}) => {
+  const server = new LeaseServer();
+  server.mute = true;
+  const a = await openAgent(browser, server, 'A');
+  await expect.poll(() => server.connections.length).toBe(1);
+  server.busy = true;
+  await expect.poll(() => server.connections.length, { timeout: 15_000 }).toBe(2);
+  server.mute = false;
+  await expect.poll(() => server.connections[0]!.closedBy).toBe('client');
+  await a.context().close();
+});
+
+test('#1340: a server state read after reconnecting closes calls in this tab', async ({
+  browser,
+}) => {
+  const server = new LeaseServer();
+  server.offered = false;
+  const a = await openAgent(browser, server, 'A');
+  await a.route('**/api/v1/workspace/agent/availability', (route) =>
+    route.fulfill({ json: { state: 'AVAILABLE' } }),
+  );
+  await expect.poll(() => server.open('A').length).toBe(1);
+  await a.getByRole('button', { name: th('workspace:media.check') }).click();
+  const open = a.getByRole('button', { name: th('workspace:availability.open') });
+  await open.click();
+  await expect(open).toBeDisabled();
+  server.agentState = 'BREAK';
+  await drop(server);
+  await expect(open).toBeEnabled({ timeout: 10_000 });
+  await a.context().close();
 });
 
 test('lease revoked during a call: stops taking new work but the call and WS stay until hang up, then SIP is withdrawn', async ({

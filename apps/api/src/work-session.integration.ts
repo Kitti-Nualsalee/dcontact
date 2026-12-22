@@ -27,6 +27,8 @@ import {
 import { WORK_SESSION_LEASES, WorkSessionController } from './work-session-api.js';
 import { WorkSessionLeases, type LeaseSignal } from './work-session.js';
 import { VoiceDeviceStore } from './voice-device-store.js';
+import { recordPostWrapupState } from './agent-not-ready.js';
+import { syncAgentWebchatState, WEBCHAT_STATE_REASON } from '@d-contact/router';
 
 const owner = new PrismaClient();
 const application = new PrismaClient({
@@ -943,6 +945,140 @@ test('#1340 an embedded surface carries its device the same way; an idle takeove
       .voiceDeviceId,
     device,
   );
+});
+
+test('#1340 a move that leaves the voice device behind makes a Ready agent Not Ready', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const embed = { surface: 'embedded', hostOrigin: 'https://crm.example.test' };
+  const latest = () =>
+    owner.agentStateLog.findFirstOrThrow({
+      where: { tenantId: f.tenantA, userId: f.agentA },
+      orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+      select: { state: true, reason: true },
+    });
+  const ready = () =>
+    owner.agentStateLog.create({
+      data: { tenantId: f.tenantA, userId: f.agentA, state: 'AVAILABLE', reason: 'test' },
+    });
+  const first = await f.call('POST', PATH, token, embed);
+  await ready();
+
+  // nothing to leave behind: a move from a lease without a device keeps the state
+  const plain = await f.call('POST', `${PATH}/takeover`, token, {
+    ...embed,
+    expectedLeaseId: first.body.leaseId,
+  });
+  assert.equal(plain.status, 201, JSON.stringify(plain.body));
+  assert.deepEqual(await latest(), { state: 'AVAILABLE', reason: 'test' });
+
+  await owner.agentWorkSessionLease.update({
+    where: { id: plain.body.leaseId },
+    data: { voiceDeviceId: await f.device() },
+  });
+  const moved = await f.call('POST', `${PATH}/takeover`, token, {
+    ...embed,
+    expectedLeaseId: plain.body.leaseId,
+  });
+  assert.equal(moved.status, 201, JSON.stringify(moved.body));
+  assert.deepEqual(await latest(), { state: 'BREAK', reason: 'voice_device_changed' });
+
+  // an offer returned to the queue does not make the agent available on a lease that cannot ring
+  await owner.agentWorkSessionLease.update({
+    where: { id: moved.body.leaseId },
+    data: { voiceDeviceId: await f.device() },
+  });
+  await ready();
+  await f.interaction('ASSIGNED');
+  const offered = await f.call('POST', `${PATH}/takeover`, token, {
+    ...embed,
+    expectedLeaseId: moved.body.leaseId,
+  });
+  assert.equal(offered.status, 201, JSON.stringify(offered.body));
+  assert.deepEqual(await latest(), { state: 'BREAK', reason: 'voice_device_changed' });
+});
+
+test('#1340 wrap-ups moved without the voice device leave the agent Not Ready after they are saved', async (t) => {
+  const f = await setup(t);
+  const token = `${f.tenantA}|${f.agentA}`;
+  const actor = { tenantId: f.tenantA, userId: f.agentA };
+  const save = (id: string, absent = false) =>
+    withTenantDatabaseTransaction(application, f.tenantA, async (tx) => {
+      await tx.interaction.update({ where: { id }, data: { state: 'COMPLETED' } });
+      return recordPostWrapupState(tx, f.tenantA, f.agentA, absent, id);
+    });
+  const move = async (from: string, carry = false) => {
+    f.advance(60 * 60_000);
+    // the device reports now, after the clock moved
+    const voiceDeviceId = carry ? await f.device() : undefined;
+    const moved = await f.call('POST', `${PATH}/takeover`, token, {
+      surface: voiceDeviceId ? 'dphone' : 'workspace',
+      expectedLeaseId: from,
+      ...(voiceDeviceId ? { voiceDeviceId } : {}),
+    });
+    assert.equal(moved.status, 201, JSON.stringify(moved.body));
+    return moved.body.leaseId as string;
+  };
+  const holdDevice = async (leaseId: string) =>
+    owner.agentWorkSessionLease.update({
+      where: { id: leaseId },
+      data: { voiceDeviceId: await f.device() },
+    });
+  const latest = () =>
+    owner.agentStateLog.findFirstOrThrow({
+      where: actor,
+      orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+      select: { state: true, reason: true },
+    });
+
+  // a lapsed lease with a device and two wrap-ups moves twice to places without one
+  const first = (await f.call('POST', PATH, token, { surface: 'dphone' })).body.leaseId as string;
+  await holdDevice(first);
+  const calls = [await f.interaction('WRAPUP'), await f.interaction('WRAPUP')];
+  let lease = await move(await move(first));
+  for (const id of calls) {
+    assert.deepEqual(await save(id), { state: 'BREAK' });
+    assert.deepEqual(await latest(), { state: 'BREAK', reason: 'voice_device_changed' });
+  }
+
+  // the device is carried (#1350): Ready as before
+  await holdDevice(lease);
+  const carried = await f.interaction('WRAPUP');
+  lease = await move(lease, true);
+  assert.deepEqual(await save(carried), { state: 'AVAILABLE' });
+
+  // work the server closed by itself keeps its own reason
+  await holdDevice(lease);
+  const closed = await f.interaction('WRAPUP');
+  lease = await move(lease);
+  assert.deepEqual(await save(closed, true), { state: 'BREAK' });
+  assert.deepEqual(await latest(), { state: 'BREAK', reason: 'wrapup_auto_closed' });
+
+  // a moved chat: the state web chat owns ends Not Ready too
+  await holdDevice(lease);
+  const chat = await f.interaction('WRAPUP', 'WEBCHAT');
+  lease = await move(lease);
+  await owner.agentStateLog.create({
+    data: { ...actor, state: 'ACW', reason: WEBCHAT_STATE_REASON },
+  });
+  await withTenantDatabaseTransaction(application, f.tenantA, async (tx) => {
+    // closed without the result form, which this test is not about
+    await tx.interaction.update({ where: { id: chat }, data: { agentId: null } });
+    await syncAgentWebchatState(tx, f.tenantA, f.agentA, {
+      workCompleted: true,
+      interactionId: chat,
+    });
+  });
+  assert.deepEqual(await latest(), { state: 'BREAK', reason: 'voice_device_changed' });
+
+  // wrap-ups moved from a lease that never had a device are not affected
+  await owner.agentWorkSessionLease.update({
+    where: { id: lease },
+    data: { voiceDeviceId: null },
+  });
+  const plain = await f.interaction('WRAPUP');
+  await move(lease);
+  assert.deepEqual(await save(plain), { state: 'AVAILABLE' });
 });
 
 test('#1340 a device that disconnects while the takeover waits for the agent lock is not attached', async (t) => {

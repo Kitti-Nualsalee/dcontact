@@ -3,7 +3,7 @@
  * per docs/agent-readiness-setup.md section "state model" — reasons come from the tenant's list (#936)
  */
 import type { Prisma } from '@d-contact/db';
-import { MISSED_OFFERS_STATE_REASON } from '@d-contact/router';
+import { MISSED_OFFERS_STATE_REASON, wrapupLeftVoiceDevice } from '@d-contact/router';
 
 const WORK_CLOSED_STATE_REASON = 'wrapup_auto_closed';
 
@@ -81,6 +81,8 @@ export async function recordPostWrapupState(
   userId: string,
   /** AM2.2: the server closed the work because nobody did, so no new call goes to an empty seat */
   absent = false,
+  /** the work just closed */
+  interactionId?: string,
 ): Promise<{ state: 'AVAILABLE' | 'BREAK'; reasonCode?: string | null }> {
   const requested = await tx.agentAfterWorkState.findUnique({
     where: { tenantId_userId: { tenantId, userId } },
@@ -103,6 +105,12 @@ export async function recordPostWrapupState(
   if (absent) {
     await tx.agentStateLog.create({
       data: { tenantId, userId, state: 'BREAK', reason: WORK_CLOSED_STATE_REASON },
+    });
+    return { state: 'BREAK' };
+  }
+  if (interactionId && (await wrapupLeftVoiceDevice(tx, tenantId, userId, interactionId))) {
+    await tx.agentStateLog.create({
+      data: { tenantId, userId, state: 'BREAK', reason: 'voice_device_changed' },
     });
     return { state: 'BREAK' };
   }

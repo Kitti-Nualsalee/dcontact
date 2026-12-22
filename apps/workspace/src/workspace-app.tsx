@@ -292,6 +292,12 @@ const SIZE_KEY = 'dcontact.dphone.size';
 /** #1158 U3: how long the start page waits for an attached D-Phone to register (20 × 1 s) */
 const DEVICE_READY_ATTEMPTS = 20;
 const DEVICE_READY_POLL_MS = 1_000;
+/** how long the second unanswered heartbeat may take before the socket counts as dead */
+const LIVE_SILENCE_MS = 5_000;
+/** how long the server may take to bind a new socket to the lease */
+const LIVE_HANDSHAKE_MS = 10_000;
+/** waits between tries to open a lost session socket again: the last one repeats, well within the lease's 60 seconds */
+const LIVE_RECONNECT_MS = [1_000, 2_000, 5_000, 10_000];
 const DTMF_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 
 function formatDuration(totalSeconds: number): string {
@@ -1078,14 +1084,98 @@ function AgentWorkspace({
     };
   }, [api, callWithoutDevice]);
 
+  /** #1340 how many times in a row the socket was lost, and whether the next one replaces a lost one */
+  const liveLost = useRef(0);
+  const liveReconnecting = useRef(false);
+  /**
+   * the server moved the Agent out of AVAILABLE (device lost or changed): follow it, but not with an answer read before
+   * this tab opened for calls or while that request is running. It never opens calls by itself
+   */
+  const followServerState = (next: { agent: { state: string } }, askedAt: number) => {
+    if (
+      (next.agent.state === 'BREAK' || next.agent.state === 'OFFLINE') &&
+      availabilityRef.current === 'AVAILABLE' &&
+      !availabilityPendingRef.current &&
+      askedAt > availableSinceRef.current
+    ) {
+      availabilityGeneration.current += 1;
+      setAvailability('OFFLINE');
+    }
+  };
+
   // routing WS: with the flag on, connect only after getting the lease (with leaseId) and heartbeat over this socket
   const liveKey = enforced ? socketLeaseId : workingTab ? 'working-tab' : undefined;
   useEffect(() => {
     if (!api?.subscribeLive || !liveKey) return;
     let disposed = false;
+    let detach: (() => void) | undefined;
+    let reconnect: unknown;
+    let silence: unknown;
+    let handshake: unknown;
+    /** the socket was given up: its late close says nothing anymore */
+    let abandoned = false;
+    let unanswered = 0;
+    const timers = workerTimers() ?? window;
+    const answered = () => {
+      unanswered = 0;
+      if (silence !== undefined) timers.clearTimeout(silence as number);
+      silence = undefined;
+    };
+    const openAgain = () => {
+      liveReconnecting.current = true;
+      setLiveRetry((value) => value + 1);
+    };
+    const bound = () => {
+      if (handshake !== undefined) timers.clearTimeout(handshake as number);
+      handshake = undefined;
+    };
+    const scheduleReopen = () => {
+      const delay = LIVE_RECONNECT_MS[Math.min(liveLost.current, LIVE_RECONNECT_MS.length - 1)]!;
+      liveLost.current += 1;
+      // jitter: every Agent loses the socket at once when the API restarts. Never under a second: only those timers
+      // keep running in a background tab
+      reconnect = timers.setTimeout(openAgain, Math.max(1_000, delay * (0.75 + Math.random() / 2)));
+    };
+    // every heartbeat is answered: two without one mean a dead socket the browser has not noticed
+    const beat = (message: { type: 'lease:heartbeat'; leaseId: string }) => {
+      unanswered += 1;
+      connection.send?.(message);
+      if (unanswered >= 2 && silence === undefined)
+        silence = timers.setTimeout(openAgain, LIVE_SILENCE_MS);
+    };
     const connection = api.subscribeLive(
       {
         onEvent: (event) => {
+          // the server has bound this socket to the lease: heartbeats go over it from now on (an earlier one closes it)
+          if (
+            event &&
+            typeof event === 'object' &&
+            'type' in event &&
+            event.type === 'workspace.session'
+          ) {
+            bound();
+            if (enforced && connection.send)
+              detach ??= leaseClient.current?.attachSocket({ send: beat });
+            liveLost.current = 0;
+            // events sent while the socket was down are gone: read what they would have changed
+            if (liveReconnecting.current) {
+              liveReconnecting.current = false;
+              // the server renewed the lease when it bound it: learn the new expiry before the next check of it
+              if (enforced && liveKey) beat({ type: 'lease:heartbeat', leaseId: liveKey });
+              setDeviceRevision((value) => value + 1);
+              void webchatRef.current?.store.refresh();
+              const before = snapshotRef.current;
+              const askedAt = Date.now();
+              void api
+                .snapshot()
+                .then((next) => {
+                  if (disposed || snapshotRef.current !== before) return;
+                  setSnapshot(next);
+                  followServerState(next, askedAt);
+                })
+                .catch(() => undefined);
+            }
+          }
           if (
             event &&
             typeof event === 'object' &&
@@ -1128,17 +1218,7 @@ function AgentWorkspace({
                   .then((next) => {
                     if (disposed || chain !== deviceFollowChain.current) return;
                     setSnapshot(next);
-                    // the server moved the Agent out of AVAILABLE (device lost or changed): follow it, but not
-                    // with an answer read before this tab opened for calls or while that request is running
-                    if (
-                      (next.agent.state === 'BREAK' || next.agent.state === 'OFFLINE') &&
-                      availabilityRef.current === 'AVAILABLE' &&
-                      !availabilityPendingRef.current &&
-                      askedAt > availableSinceRef.current
-                    ) {
-                      availabilityGeneration.current += 1;
-                      setAvailability('OFFLINE');
-                    }
+                    followServerState(next, askedAt);
                     const moved =
                       next.interaction?.id !== before?.id ||
                       next.interaction?.state !== before?.state ||
@@ -1151,27 +1231,46 @@ function AgentWorkspace({
             }
             return;
           }
+          if (
+            event &&
+            typeof event === 'object' &&
+            'type' in event &&
+            String(event.type).startsWith('lease.')
+          )
+            answered();
           if (leaseClient.current?.handleSocketEvent(event)) return;
           const alert = governanceGate.apply(event);
           if (alert) setGovernanceAlert(alert);
         },
         onDisconnect: (code) => {
-          if (disposed) return;
+          if (disposed || abandoned) return;
+          bound();
           setCustomerInvalidation((value) => value + 1);
           leaseClient.current?.handleSocketClosed(code);
           setGovernanceAlert(governanceGate.markDisconnected());
+          // #1340 the lease heartbeats over this socket: still holding it (API restart, sleep, network, a sign-in
+          // that was over) means opening it again, well within the lease's 60 seconds
+          if (!enforced || leaseClient.current?.leaseId() !== liveKey) return;
+          answered();
+          scheduleReopen();
         },
       },
       enforced ? { leaseId: liveKey } : undefined,
     );
-    const send = connection.send?.bind(connection);
-    const detach =
-      enforced && send
-        ? leaseClient.current?.attachSocket({ send: (message) => send(message) })
-        : undefined;
     liveConnectionId.current = connection.id;
+    // a socket the server never binds sends no close either: give it up, work in hand or not
+    if (enforced)
+      handshake = timers.setTimeout(() => {
+        if (leaseClient.current?.leaseId() !== liveKey) return;
+        abandoned = true;
+        connection.close();
+        scheduleReopen();
+      }, LIVE_HANDSHAKE_MS);
     return () => {
       disposed = true;
+      if (reconnect !== undefined) timers.clearTimeout(reconnect as number);
+      answered();
+      bound();
       detach?.();
       liveConnectionId.current = undefined;
       connection.close();
@@ -3990,10 +4089,22 @@ function AgentWorkspace({
     leasePanelShown && leaseOnGate && (leaseElsewhere || lease.phase === 'error') ? (
       <WorkSessionPanel {...leaseProps} inline />
     ) : undefined;
+  const resumingOwn =
+    embedded &&
+    resumeGrace &&
+    !leaseHeld &&
+    !workEnded &&
+    (lease.phase === 'idle' ||
+      lease.phase === 'checking' ||
+      lease.phase === 'acquiring' ||
+      (lease.phase === 'standby' &&
+        !lease.loss &&
+        !lease.rejection &&
+        (!lease.holder || lease.holder.leaseId === workSession?.resumableLeaseId?.())));
   // #1340 the embedded page returns early (no `alerts`): work in hand while this place has no lease still needs to say
   // where the lease went and, when the server allows it (wrap-ups only), offer the move
   const embeddedWorkHeld =
-    embedded && sessionReady && enforced && !leaseHeld && workInHand ? (
+    embedded && sessionReady && enforced && !leaseHeld && workInHand && !resumingOwn ? (
       lease.phase === 'error' ||
       ((lease.phase === 'standby' || lease.phase === 'takingOver') && lease.holder) ? (
         <WorkSessionPanel {...leaseProps} inline />
@@ -4017,18 +4128,6 @@ function AgentWorkspace({
         ) : null}
       </div>
     ) : null;
-  const resumingOwn =
-    embedded &&
-    resumeGrace &&
-    !leaseHeld &&
-    !workEnded &&
-    (lease.phase === 'idle' ||
-      lease.phase === 'checking' ||
-      lease.phase === 'acquiring' ||
-      (lease.phase === 'standby' &&
-        !lease.loss &&
-        !lease.rejection &&
-        (!lease.holder || lease.holder.leaseId === workSession?.resumableLeaseId?.())));
   const resumingNote = (
     <div role="status" className="aw-resuming">
       {resumingOwn ? <p className="aw-note">{t('lease.resuming')}</p> : null}
