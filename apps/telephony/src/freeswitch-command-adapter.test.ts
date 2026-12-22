@@ -222,6 +222,70 @@ test('call.originate resolves only internal extensions and sends an opaque corre
   ]);
 });
 
+test('call.originate on fs-solo drops a customer leg template other than the directory form without throwing, other nodes are unchanged', async () => {
+  const originate = (node: string, targetDialTemplate?: string, agentTemplate?: string) => {
+    const commands: string[] = [];
+    const adapter = new FreeSwitchCommandAdapter(
+      { command: async (value) => void commands.push(value) },
+      'dcontact.local',
+      node,
+      agentTemplate,
+      {
+        enabled: true,
+        resolver: { resolve: async () => ({ extension: '1990' }) },
+        targetDialTemplate,
+      },
+    );
+    const run = adapter.handle(
+      {
+        type: 'call.originate',
+        vendor: 'freeswitch',
+        telephonyNodeId: node,
+        deliveryId: 'dlv_opaque',
+        providerRequestKey: 'prv_opaque',
+        originationUuid: '6e9a4adf-1120-4a63-9e5b-89aecbf88b16',
+        agentExtension: '1000',
+        targetIdentityId: 'opaque-target',
+      },
+      '4a9f93f5-d25c-4c58-9ec7-b8ee811c7160',
+    );
+    return { run, commands };
+  };
+  const logged: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => void logged.push(args);
+  try {
+    const ok = originate('fs-solo');
+    await ok.run;
+    assert.equal(ok.commands.length, 1);
+    for (const [target, agent] of [
+      ['sofia/gw/{extension}', undefined],
+      [undefined, 'sofia/gw/{extension}'],
+    ] as const) {
+      const refused = originate('fs-solo', target, agent);
+      await refused.run; // resolves: a throw would be retried forever by the command consumer
+      assert.deepEqual(refused.commands, []);
+    }
+    assert.equal(logged.length, 2);
+    assert.match(JSON.stringify(logged[0]), /SOLO_CUSTOMER_LEG_TEMPLATE_REFUSED/);
+    // an empty or blank template is unset
+    for (const empty of ['', '  ']) {
+      const blank = originate('fs-solo', empty, empty);
+      await blank.run;
+      assert.equal(blank.commands.length, 1);
+      assert.match(
+        blank.commands[0]!,
+        /user\/1000@dcontact.local &bridge\(user\/1990@dcontact.local\)/,
+      );
+    }
+    const other = originate('fs-bkk-02', 'sofia/gw/{extension}');
+    await other.run;
+    assert.equal(other.commands.length, 1);
+  } finally {
+    console.error = original;
+  }
+});
+
 test('call.cancel kills only the deterministic origination UUID when the voice gate is open', async () => {
   const commands: string[] = [];
   const adapter = new FreeSwitchCommandAdapter(

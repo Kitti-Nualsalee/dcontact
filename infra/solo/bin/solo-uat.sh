@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # #923: brings up the D-Contact Solo UAT on three VMs. Run from the operator machine at the repository root
 #
-#   bash infra/solo/bin/solo-uat.sh <init-env|build|data|app|voice|sim-carrier|sim-softphones|platform-operator|status> [--reset]
+#   bash infra/solo/bin/solo-uat.sh <init-env|build|data|app|voice|sim-carrier|sim-softphones|platform-operator|click-to-call|status> [--reset]
 #
 # First-time order: init-env → build → data → app → voice
 #   init-env   create solo.env (all secrets) outside the repository once; never overwrites an existing file
@@ -13,6 +13,8 @@
 #   sim-softphones  #1126 auto-answer customer softphones 0810000004-0810000005 (baresip on the data VM)
 #   platform-operator <username> <email>  #1194 a platform operator for the Platform Console (profile platform);
 #              temporary password in platform-operators.env next to solo.env, password change and TOTP at the first login
+#   click-to-call <status|on|off> [hours]  #1359 Voice Delivery Gate for D-Phone click-to-call to the sandbox numbers
+#              (SIP_TEST_CUSTOMERS) of the tenant SOLO_VOICE_TENANT_ID; docs/solo-uat.md, section click-to-call
 #   status     container status on both VMs
 #
 # Tunable through env: SOLO_ENV, SOLO_SSH_USER, SOLO_SIM_TRUNK_IP (used by init-env and data)
@@ -576,6 +578,19 @@ cmd_sim_softphones() {
   log "Auto-answer softphones ${SIM_SOFTPHONES[*]}: control on 127.0.0.1:4504/4505 of $DATA_IP, audio in /var/lib/baresip-sim/<number>/last-call.wav"
 }
 
+# #1359: runs the gate control inside the ops container (the app role; refuses any node other than fs-solo)
+cmd_click_to_call() {
+  load_hosts
+  local action="${1:-}" hours="${2:-}" actor
+  [[ "$action" =~ ^(status|on|off)$ ]] || fail "usage: click-to-call <status|on|off> [hours 1-168]"
+  [[ -z "$hours" || ( "$action" == on && "$hours" =~ ^[0-9]{1,3}$ ) ]] || fail "usage: click-to-call on [hours 1-168]"
+  actor="operator:$(id -un | tr -c 'A-Za-z0-9_-' '_' | cut -c1-48)"
+  case "$action" in
+    status) ops "cd apps/telephony && node dist/solo-voice-control-main.js status" ;;
+    *) ops "cd apps/telephony && node dist/solo-voice-control-main.js $action $actor $hours" ;;
+  esac
+}
+
 # #1194: a platform operator for the Platform Console. The temporary password goes to platform-operators.env next to
 # solo.env (never printed); a line stays marked "pending" until Keycloak confirms the user was created.
 # Keycloak asks for a new password and a TOTP app at the first login. The subject joins the write allowlist
@@ -628,6 +643,7 @@ case "${1:-}" in
   sim-carrier) cmd_sim_carrier ;;
   sim-softphones) cmd_sim_softphones ;;
   platform-operator) cmd_platform_operator "${2:-}" "${3:-}" ;;
+  click-to-call) cmd_click_to_call "${2:-}" "${3:-}" ;;
   status) cmd_status ;;
-  *) sed -n '2,21p' "$0"; exit 64 ;;
+  *) sed -n '2,23p' "$0"; exit 64 ;;
 esac

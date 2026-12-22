@@ -546,6 +546,52 @@ QR ตั้งค่ามือถือสำหรับทางนี้�
 - push ปลุกมือถือ (#1112): Firebase project `d-contact-d-phone` (บัญชีของ owner แผน Spark) ตั้ง `DPHONE_FCM_SERVICE_ACCOUNT_B64` = base64 ของ service account key ใน `solo.env` (Telephony อ่าน ไม่มี = ไม่ส่ง push) build APK ด้วย `DPHONE_GOOGLE_SERVICES_FILE=<path ของ google-services.json>`; ทั้งสองไฟล์ไม่อยู่ใน repo; key ผิดรูปแค่ปิด push (log `push disabled`) ไม่ทำให้ Telephony ล่ม; `pstn.xml` ขยาย `park_timeout` เป็น 60 วินาทีให้ครอบเวลารอปลุก 15 วินาทีกับเวลาดัง 30 วินาที ต้องคัดลอกเข้า container แล้ว `reloadxml` ตามข้อด้านบน
 - ปิด: ลบ `PHONE_NUMBER_HASH_KEY` แล้วรัน `app` (API ตอบ `PHONE_NOT_CONFIGURED` และ Telephony ไม่ dispatch) หรือเอา `module_phone` ออกจาก tenant
 
+## click-to-call ของ D-Phone embed โทรออกเบอร์ sandbox (#1359)
+
+owner อนุมัติ 19 ธันวาคม 2569 ให้เปิด Voice Delivery Gate **เฉพาะ Solo** ที่อื่นยังปิดตามเดิม (dev, UAT E1 และ production ไม่แตะ)
+ก่อนเปิด embed ตอบ `unavailable` + `OUTBOUND_VOICE_DISABLED` เมื่อสวิตช์ของ deployment ยังปิด และ `VOICE_SCOPE_DISABLED` เมื่อ tenant ยังไม่มี rollout
+
+สิ่งที่ต้องเป็นจริงพร้อมกัน:
+
+| ชั้น | ค่า | ที่มา |
+| --- | --- | --- |
+| สวิตช์ deployment | `OUTBOUND_VOICE_DELIVERY_ENABLED=true` อ่านโดย API และ Telephony | `solo.env` (compose ส่ง `solo.env` ให้ทั้งสองอยู่แล้ว ไม่ต้องแก้ compose) |
+| tenant | `SOLO_VOICE_TENANT_ID=<UUID ของ tenant>` (demo = `2da57d31-e7fd-44c2-81bb-c364fab9abcb`) | `solo.env` |
+| rollout ต่อ tenant | `dl_voice_scope_gates` node `fs-solo` สถานะ `SANDBOX`, technical switch เปิด, เพดาน 6/นาที 200/วันต่อ tenant และ 3/นาที 100/วันต่อ Agent | คำสั่ง `click-to-call on` |
+| allowlist | Agent ที่ active และมี extension `1xxx` ทุกคน x เบอร์ใน `SIP_TEST_CUSTOMERS` (ค่าเริ่มต้น 24 ชั่วโมง ปรับได้ 1-168) | คำสั่ง `click-to-call on` |
+| ลูกค้าทดสอบ | contact + identity PHONE `1990`, `1991`, `1992` ใน tenant (สร้างให้ถ้ายังไม่มี) | คำสั่ง `click-to-call on` |
+| Contact Governance | purpose `SERVICE` ช่อง `VOICE` ต้อง ALLOW (ตรวจจริงตอนทดลอง) | Governance ปกติ |
+
+เส้นทางที่ปลอดภัยโดยโครงสร้าง:
+
+- API ยอมให้ click-to-call เฉพาะเบอร์ `^1[0-9]{3}$` ที่ตรงกับ identity ของ tenant และ Telephony ตรวจ `^1[0-9]{3}$` ซ้ำก่อนสั่ง `originate`
+- ขาลูกค้าใช้ template เริ่มต้น `user/{extension}@dcontact.local` ซึ่ง FreeSWITCH ส่งต่อให้ directory แล้วตอบเป็น `loopback` เข้า `dcontact-test-customer` ตาม `SIP_TEST_CUSTOMERS` ไม่มีทางออก trunk `lan-sim`/`sim-carrier`
+  `FREESWITCH_VOICE_TARGET_DIAL_TEMPLATE` และ `FREESWITCH_AGENT_DIAL_TEMPLATE` ต้องไม่ตั้งบน Solo (ขาลูกค้าใช้ค่าหลังเป็นตัวสำรอง) คำสั่ง `click-to-call on` ปฏิเสธด้วย `SOLO_DIAL_TEMPLATE_FORBIDDEN` และ Telephony บน node `fs-solo` ปฏิเสธ originate เองถ้า template ของขาลูกค้าไม่ใช่ `user/{extension}@{domain}`
+- Telephony โทรทุก tenant ด้วย `FREESWITCH_SIP_DOMAIN` เดียว (ค่าเริ่มต้น `dcontact.local`) คำสั่ง `on` จึงปฏิเสธ (`SOLO_SIP_DOMAIN_MISMATCH`) ถ้า `sipDomain` ของ tenant ไม่ตรงกับค่านั้น
+- `FREESWITCH_VOICE_CODEC_STRING` ไม่ต้องตั้ง (ตั้งเมื่อไม่มีเสียงเท่านั้น เช่น `PCMU,PCMA`)
+- คำสั่งปฏิเสธถ้า `TELEPHONY_NODE_ID` ไม่ใช่ `fs-solo`, `NODE_ENV=production`, `SIP_TEST_CUSTOMERS` ว่างหรือมีเบอร์นอก `1xxx`, หรือ gate ของ tenant เป็น `CAPPED_PILOT`/killed
+- `on` ปิด technical switch ก่อนตรวจอย่างอื่นเสมอ (ถ้ามี scope อยู่แล้ว) จึงไม่มีกรณีที่ปฏิเสธแล้ว gate ยังเปิดค้าง `off` ทำงานได้ไม่ว่าค่าอื่นใน `solo.env` จะเป็นอย่างไร
+- ตั้งแต่ขั้นปิด switch แรกของ `on` จนถึงขั้นเปิดสุดท้าย ทุกขั้นตรวจเวอร์ชันของ gate ต่อเนื่อง ถ้า `off` ถูกรันพร้อมกัน `off` ชนะและ `on` จบด้วย `SOLO_SWITCH_CHANGED_DURING_ON` ถ้ายังไม่มี scope (รัน `on` ครั้งแรก) `off` ที่มาก่อน scope ถูกสร้างไม่มีอะไรให้ปิด จึงไม่ขัด `on`
+- `on` เพิกถอน allowlist ของเบอร์ที่ถูกเอาออกจาก `SIP_TEST_CUSTOMERS` และของ Agent ที่ไม่เข้าเกณฑ์แล้ว `status` แสดงจำนวนรายการและเวลาหมดอายุล่าสุดของ allowlist
+
+ลำดับ (owner สั่ง deploy เอง):
+
+1. เพิ่มใน `solo.env`: `OUTBOUND_VOICE_DELIVERY_ENABLED=true` และ `SOLO_VOICE_TENANT_ID=<UUID>`
+2. `bash infra/solo/bin/solo-uat.sh app` (API และ Telephony ถูกสร้างใหม่ให้อ่านค่า)
+3. `bash infra/solo/bin/solo-uat.sh click-to-call on` (หรือ `click-to-call on 72` ให้ allowlist 72 ชั่วโมง) รันซ้ำได้และต่ออายุ allowlist
+4. `bash infra/solo/bin/solo-uat.sh click-to-call status` ต้องเห็น `businessState: SANDBOX`, `technicalSwitchOn: true`, `runtimeEnabled: true`
+5. ทดลองจากหน้า host ตัวอย่างของ embed ([dphone-embed](dphone-embed/README.md)): ให้ D-Phone ของ agent1000 online กดโทร `1990` แล้วต้องได้ `dialing`
+   D-Phone ดังก่อน รับแล้วต่อถึง `1990` (บี๊บสองครั้งและ echo) `1991` ไม่รับ `1992` สายไม่ว่าง เบอร์อื่นต้องได้ `blocked`/`unavailable` ไม่มีสายออก
+
+ปิด:
+
+- ถ้า `on` ล้มกลางทาง technical switch ยังปิด (เปิดเป็นขั้นสุดท้าย) แก้สาเหตุแล้วรันซ้ำ
+- `bash infra/solo/bin/solo-uat.sh click-to-call off` (ไม่ต้อง deploy) หยุด**คำขอใหม่**: click-to-call ถัดไปได้ `VOICE_SCOPE_DISABLED`
+  แต่คำสั่ง `call.originate` ที่อยู่ใน Kafka แล้วอาจยังโทรออกได้จนหมดคิว และสายที่คุยอยู่ไม่ถูกตัด (วางสายที่ D-Phone)
+  ถ้า template ของขาลูกค้าบน `fs-solo` ถูกเปลี่ยนหลัง `on` Telephony ทิ้งคำสั่ง originate พร้อม log `SOLO_CUSTOMER_LEG_TEMPLATE_REFUSED` (ไม่ throw เพราะ consumer ไม่มี DLQ) งานโทรออกนั้นไม่มีสายเกิดขึ้น Agent เห็น `dialing` แล้วไม่มีสาย และยังไม่มีโค้ดที่ปิดงานนี้ให้ งานเสียง (`SUBMITTING`) กับ interaction (`ASSIGNED`) อาจค้างจนกว่าจะแก้ด้วยมือ ให้ลบ template ออกจาก `solo.env` ก่อนเปิดใช้
+  Telephony ยังไม่ตรวจ gate ซ้ำตอนรับคำสั่ง (ทำได้ภายหลังถ้าต้องการให้ `off` กันคำสั่งค้างด้วย)
+- ปิดทั้ง deployment: เอา `OUTBOUND_VOICE_DELIVERY_ENABLED` ออกจาก `solo.env` (หรือตั้ง `false`) แล้วรัน `app` ได้ `OUTBOUND_VOICE_DISABLED` และ Telephony ไม่ส่ง originate อีก
+
 ## Platform Console: trunk และเบอร์ (#1194)
 
 Platform API และ Platform Console อยู่หลัง compose profile `platform` เปิดที่ `https://<SOLO_CONSOLE_HOST>:8443`

@@ -1,5 +1,7 @@
 import type { TelephonyCommand } from '@d-contact/shared';
 
+const DEFAULT_DIAL_TEMPLATE = 'user/{extension}@{domain}';
+
 export interface FreeSwitchEslCommandClient {
   command(value: string): Promise<void>;
 }
@@ -101,6 +103,17 @@ export class FreeSwitchCommandAdapter {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(command.providerRequestKey)) {
         throw new Error('invalid provider request key');
       }
+      // #1359: on Solo the customer leg must stay on the FreeSWITCH directory (loopback sandbox customers), never a gateway
+      // An empty value counts as unset. This must not throw: the command consumer has no DLQ, so a throw would be
+      // retried forever and block the later commands of the partition. The command is dropped with a stable code
+      const agentTemplate = this.agentDialTemplate.trim() || DEFAULT_DIAL_TEMPLATE;
+      const targetTemplate = this.voiceOriginate.targetDialTemplate?.trim() || agentTemplate;
+      if (this.telephonyNodeId === 'fs-solo' && targetTemplate !== DEFAULT_DIAL_TEMPLATE) {
+        console.error('[telephony] voice originate dropped', {
+          code: 'SOLO_CUSTOMER_LEG_TEMPLATE_REFUSED',
+        });
+        return;
+      }
       const target = await this.voiceOriginate.resolver.resolve({
         tenantId,
         targetIdentityId: command.targetIdentityId,
@@ -108,10 +121,10 @@ export class FreeSwitchCommandAdapter {
       if (!target || !/^1[0-9]{3}$/.test(target.extension)) {
         throw new Error('voice target is not an allowed internal extension');
       }
-      const agentDialString = this.agentDialTemplate
+      const agentDialString = agentTemplate
         .replaceAll('{extension}', command.agentExtension)
         .replaceAll('{domain}', this.sipDomain);
-      const targetDialString = (this.voiceOriginate.targetDialTemplate ?? this.agentDialTemplate)
+      const targetDialString = targetTemplate
         .replaceAll('{extension}', target.extension)
         .replaceAll('{domain}', this.sipDomain);
       const codecVariable = this.voiceOriginate.codecString
