@@ -533,8 +533,8 @@ export class FlowChatHost {
 
   /**
    * #1331 the contacts the customer of a chat is known as: the one linked to the work or its
-   * conversation (a LINE conversation keeps it when the work did not take it over), and, when that
-   * contact was merged into another (Customer 360 identity head), the one it was merged into.
+   * conversation (a LINE conversation keeps it when the work did not take it over), the one it was
+   * merged into (Customer 360 identity head) and the ones merged into it.
    */
   private async customerContacts(
     tx: Tx,
@@ -551,9 +551,19 @@ export class FlowChatHost {
       where: { tenantId_contactId: { tenantId, contactId } },
       select: { canonicalContactId: true },
     });
-    return head && head.canonicalContactId !== contactId
-      ? [contactId, head.canonicalContactId]
-      : [contactId];
+    // the contacts merged into this one keep their own restrictions and consents (one hop: a merge
+    // re-points the chain, so a canonical contact is always active)
+    const merged = await tx.c360IdentityHead.findMany({
+      where: { tenantId, canonicalContactId: contactId, state: { not: 'ACTIVE' } },
+      select: { contactId: true },
+    });
+    return [
+      ...new Set([
+        contactId,
+        ...(head ? [head.canonicalContactId] : []),
+        ...merged.map((row) => row.contactId),
+      ]),
+    ];
   }
 
   /**

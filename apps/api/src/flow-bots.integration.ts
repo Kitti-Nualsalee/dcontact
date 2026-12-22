@@ -682,6 +682,37 @@ test('a customer Contact Governance restricts skips the bot and the flow takes f
   });
   skipped(merged, 'merged contact');
 
+  // the same link to a canonical contact nobody restricted: the bot still talks
+  const mergedFree = await visitor(async (contactId) => {
+    const canonical = await owner.contact.create({ data: { tenantId: t.tenantId } });
+    await owner.c360IdentityHead.create({
+      data: {
+        tenantId: t.tenantId,
+        contactId,
+        state: 'MERGED',
+        canonicalContactId: canonical.id,
+        stateDigest: '0'.repeat(64),
+      },
+    });
+  });
+  await talked(mergedFree, 'merged, unrestricted');
+
+  // a contact merged into this customer's one keeps its objection
+  const absorbed = await visitor(async (contactId) => {
+    const old = await owner.contact.create({ data: { tenantId: t.tenantId } });
+    await owner.c360IdentityHead.create({
+      data: {
+        tenantId: t.tenantId,
+        contactId: old.id,
+        state: 'MERGED',
+        canonicalContactId: contactId,
+        stateDigest: '0'.repeat(64),
+      },
+    });
+    await restriction('OBJECTION')(old.id);
+  });
+  skipped(absorbed, 'merged into this contact');
+
   // a restriction on the whole tenant counts for every customer (last: it holds back the rest)
   skipped(await visitor(restriction('REGULATORY', { tenantWide: true })), 'tenant');
 });

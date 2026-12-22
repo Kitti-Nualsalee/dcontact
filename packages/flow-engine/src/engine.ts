@@ -824,7 +824,11 @@ class Execution {
       if (node?.type !== 'API') throw new NodeFailure('NODE_MISSING');
       const status = event?.status;
       const success =
-        event?.ok === true && typeof status === 'number' && status >= 200 && status < 300;
+        event?.ok === true &&
+        !event.error &&
+        typeof status === 'number' &&
+        status >= 200 &&
+        status < 300;
       this.trace({
         nodeId: node.nodeId,
         type: node.type,
