@@ -553,7 +553,7 @@ owner อนุมัติ 19 ธันวาคม 2569 ให้เปิด 
 - `FREESWITCH_VOICE_CODEC_STRING` ไม่ต้องตั้ง (ตั้งเมื่อไม่มีเสียงเท่านั้น เช่น `PCMU,PCMA`)
 - คำสั่งปฏิเสธถ้า `TELEPHONY_NODE_ID` ไม่ใช่ `fs-solo`, `NODE_ENV=production`, `SIP_TEST_CUSTOMERS` ว่างหรือมีเบอร์นอก `1xxx`, หรือ gate ของ tenant เป็น `CAPPED_PILOT`/killed
 - `on` ปิด technical switch ก่อนตรวจอย่างอื่นเสมอ (ถ้ามี scope อยู่แล้ว) จึงไม่มีกรณีที่ปฏิเสธแล้ว gate ยังเปิดค้าง `off` ทำงานได้ไม่ว่าค่าอื่นใน `solo.env` จะเป็นอย่างไร
-- เปิดสวิตช์เป็นขั้นสุดท้ายแบบมีเงื่อนไขตามเวอร์ชันของ gate ถ้า `off` ถูกรันพร้อมกัน `off` ชนะและ `on` จบด้วย `SOLO_SWITCH_CHANGED_DURING_ON`
+- ตั้งแต่ขั้นปิด switch แรกของ `on` จนถึงขั้นเปิดสุดท้าย ทุกขั้นตรวจเวอร์ชันของ gate ต่อเนื่อง ถ้า `off` ถูกรันพร้อมกัน `off` ชนะและ `on` จบด้วย `SOLO_SWITCH_CHANGED_DURING_ON` ถ้ายังไม่มี scope (รัน `on` ครั้งแรก) `off` ที่มาก่อน scope ถูกสร้างไม่มีอะไรให้ปิด จึงไม่ขัด `on`
 - `on` เพิกถอน allowlist ของเบอร์ที่ถูกเอาออกจาก `SIP_TEST_CUSTOMERS` และของ Agent ที่ไม่เข้าเกณฑ์แล้ว `status` แสดงจำนวนรายการและเวลาหมดอายุล่าสุดของ allowlist
 
 ลำดับ (owner สั่ง deploy เอง):
@@ -570,6 +570,7 @@ owner อนุมัติ 19 ธันวาคม 2569 ให้เปิด 
 - ถ้า `on` ล้มกลางทาง technical switch ยังปิด (เปิดเป็นขั้นสุดท้าย) แก้สาเหตุแล้วรันซ้ำ
 - `bash infra/solo/bin/solo-uat.sh click-to-call off` (ไม่ต้อง deploy) หยุด**คำขอใหม่**: click-to-call ถัดไปได้ `VOICE_SCOPE_DISABLED`
   แต่คำสั่ง `call.originate` ที่อยู่ใน Kafka แล้วอาจยังโทรออกได้จนหมดคิว และสายที่คุยอยู่ไม่ถูกตัด (วางสายที่ D-Phone)
+  ถ้า template ของขาลูกค้าบน `fs-solo` ถูกเปลี่ยนหลัง `on` Telephony ทิ้งคำสั่ง originate พร้อม log `SOLO_CUSTOMER_LEG_TEMPLATE_REFUSED` (ไม่ throw เพราะ consumer ไม่มี DLQ) งานโทรออกนั้นไม่มีสายเกิดขึ้น Agent เห็น `dialing` แล้วไม่มีสาย จนคิวหมดอายุเอง
   Telephony ยังไม่ตรวจ gate ซ้ำตอนรับคำสั่ง (ทำได้ภายหลังถ้าต้องการให้ `off` กันคำสั่งค้างด้วย)
 - ปิดทั้ง deployment: เอา `OUTBOUND_VOICE_DELIVERY_ENABLED` ออกจาก `solo.env` (หรือตั้ง `false`) แล้วรัน `app` ได้ `OUTBOUND_VOICE_DISABLED` และ Telephony ไม่ส่ง originate อีก
 

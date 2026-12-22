@@ -93,7 +93,9 @@ export async function runSoloVoiceControl(
   }
   // `off` and the start of `on` close the gate first, before any other check, so an unsafe environment
   // can never leave an already open scope open
-  if (current) await control.setTechnicalSwitch(scope, false, actorRef!, now);
+  const firstClose = current
+    ? await control.setTechnicalSwitch(scope, false, actorRef!, now)
+    : undefined;
   if (command === 'off') return { tenantId, nodeId, status: 'DISABLED' };
   // `on`: the sandbox only; a killed or pilot scope is never touched from here
   const tenant = await database.tenant.findUnique({
@@ -146,20 +148,30 @@ export async function runSoloVoiceControl(
     },
   );
   if (agents.length === 0) throw new Error('SOLO_AGENT_REQUIRED');
+  // the version chain starts at the first close; every own change must advance it by exactly one, so a concurrent
+  // `off` (which bumps it too) is noticed at the next step and wins. A scope that did not exist has nothing to close:
+  // the chain starts at its creation
   let gate = await control.ensureScope(scope);
+  let expected = firstClose?.version ?? gate.version;
+  if (gate.version !== expected) throw new Error('SOLO_SWITCH_CHANGED_DURING_ON');
+  const advance = <T extends { version: number }>(next: T): T => {
+    if (next.version !== expected + 1) throw new Error('SOLO_SWITCH_CHANGED_DURING_ON');
+    expected = next.version;
+    return next;
+  };
   if (gate.businessState === 'DISABLED')
-    gate = await control.advanceState(scope, 'DRY_RUN', actorRef!, now);
+    gate = advance(await control.advanceState(scope, 'DRY_RUN', actorRef!, now));
   if (gate.businessState === 'DRY_RUN')
-    gate = await control.advanceState(scope, 'SANDBOX', actorRef!, now);
+    gate = advance(await control.advanceState(scope, 'SANDBOX', actorRef!, now));
   if (gate.businessState !== 'SANDBOX') throw new Error('SOLO_SANDBOX_SCOPE_REQUIRED');
-  await control.configureCaps(
-    scope,
-    { tenantPerMinute: 6, tenantPerDay: 200, agentPerMinute: 3, agentPerDay: 100 },
-    actorRef!,
-    now,
+  advance(
+    await control.configureCaps(
+      scope,
+      { tenantPerMinute: 6, tenantPerDay: 200, agentPerMinute: 3, agentPerDay: 100 },
+      actorRef!,
+      now,
+    ),
   );
-  // the version after our last own change; a concurrent `off` bumps it and then wins over the final switch-on
-  const closed = await control.setTechnicalSwitch(scope, false, actorRef!, now);
   const validUntil = new Date(now.getTime() + hours * 3_600_000);
   for (const agent of agents)
     for (const target of targets)
@@ -177,23 +189,36 @@ export async function runSoloVoiceControl(
   );
   const revoked = await withTenantDatabaseTransaction(database, tenantId, async (transaction) => {
     const entries = await transaction.dlVoiceAllowlistEntry.findMany({
-      where: { tenantId, gateId: closed.id, revokedAt: null },
+      where: { tenantId, gateId: gate.id, revokedAt: null },
       select: { id: true, agentUserId: true, targetIdentityId: true },
     });
     const stale = entries
       .filter((entry) => !keep.has(`${entry.agentUserId}:${entry.targetIdentityId}`))
       .map((entry) => entry.id);
-    if (stale.length > 0)
+    if (stale.length > 0) {
       await transaction.dlVoiceAllowlistEntry.updateMany({
         where: { tenantId, id: { in: stale } },
         data: { revokedAt: now },
       });
+      await transaction.dlVoiceAuditEvent.createMany({
+        data: stale.map((id) => ({
+          id: randomUUID(),
+          tenantId,
+          eventId: `revoke:${id}:${now.toISOString()}`,
+          code: 'VOICE_ALLOWLIST_REVOKED',
+          actorRef: actorRef!,
+          subjectId: id,
+          occurredAt: now,
+        })),
+        skipDuplicates: true,
+      });
+    }
     return stale.length;
   });
   // conditional on the version: if `off` ran meanwhile, nothing is enabled
   const enabled = await withTenantDatabaseTransaction(database, tenantId, async (transaction) => {
     const result = await transaction.dlVoiceScopeGate.updateMany({
-      where: { tenantId, id: closed.id, version: closed.version, killed: false },
+      where: { tenantId, id: gate.id, version: expected, killed: false },
       data: { technicalSwitchOn: true, version: { increment: 1 } },
     });
     if (result.count === 1)
@@ -202,10 +227,10 @@ export async function runSoloVoiceControl(
           {
             id: randomUUID(),
             tenantId,
-            eventId: `switch:${closed.id}:${closed.version + 1}`,
+            eventId: `switch:${gate.id}:${expected + 1}`,
             code: 'VOICE_SWITCH_ENABLED',
             actorRef: actorRef!,
-            subjectId: closed.id,
+            subjectId: gate.id,
             occurredAt: now,
           },
         ],

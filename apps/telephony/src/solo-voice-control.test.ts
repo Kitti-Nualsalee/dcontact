@@ -35,6 +35,8 @@ function fixture(
     entries?: Entry[];
     /** runs while `on` is writing the allowlist: a concurrent operator action */
     duringAllow?: () => Promise<void>;
+    /** runs right after the first close of `on`, before it reads the scope again */
+    afterFirstClose?: () => Promise<void>;
   } = {},
 ) {
   const calls: unknown[][] = [];
@@ -49,6 +51,7 @@ function fixture(
       }
     : null;
   const entries: Entry[] = initial.entries ?? [];
+  let closedOnce = false;
   const identities = new Map<string, string>([['1990', 'identity-1990']]);
   const snapshot = () => ({ ...gate! });
   const transaction = {
@@ -63,7 +66,15 @@ function fixture(
         return { count: 1 };
       },
     },
-    dlVoiceAuditEvent: { createMany: async () => undefined },
+    dlVoiceAuditEvent: {
+      createMany: async ({
+        data,
+      }: {
+        data: Array<{ code: string; actorRef: string; subjectId: string }>;
+      }) => {
+        for (const row of data) calls.push(['audit', row.code, row.actorRef, row.subjectId]);
+      },
+    },
     dlVoiceAllowlistEntry: {
       findMany: async ({ where }: { where: { revokedAt?: null; validUntil?: unknown } }) =>
         entries.filter((entry) => (where.revokedAt === null ? entry.revokedAt === null : true)),
@@ -118,7 +129,12 @@ function fixture(
     setTechnicalSwitch: async (_scope: unknown, enabled: boolean) => {
       calls.push(['switch', enabled]);
       gate!.technicalSwitchOn = enabled;
-      return bump();
+      const result = bump();
+      if (!enabled && !closedOnce) {
+        closedOnce = true;
+        await initial.afterFirstClose?.();
+      }
+      return result;
     },
     advanceState: async (_scope: unknown, next: string) => {
       calls.push(['advance', next]);
@@ -127,7 +143,7 @@ function fixture(
     },
     configureCaps: async () => {
       calls.push(['caps']);
-      bump();
+      return bump();
     },
     allow: async (input: {
       agentUserId: string;
@@ -172,7 +188,7 @@ test('on prepares the sandbox, creates missing test customers, allowlists agents
   // two valid agents (1990 clashes with a customer number, x100 is not a sandbox extension) x three numbers
   assert.equal(allowed.length, 6);
   assert.ok(allowed.every((call) => call[3] === 24 * 3_600_000));
-  assert.deepEqual(calls[calls.length - 1], ['switch', true]);
+  assert.deepEqual(calls.filter((call) => call[0] !== 'audit').at(-1), ['switch', true]);
   assert.equal(calls.filter((call) => call[0] === 'switch' && call[1] === true).length, 1);
 });
 
@@ -299,6 +315,20 @@ test('a concurrent off during on wins: the final switch-on does not happen', asy
   assert.equal(f.gate()?.technicalSwitchOn, false);
 });
 
+test('an off that lands right after on first closed the gate still wins', async () => {
+  let f: ReturnType<typeof fixture>;
+  f = fixture({
+    state: 'SANDBOX',
+    on: true,
+    afterFirstClose: async () => {
+      await f.control.setTechnicalSwitch({}, false);
+    },
+  });
+  await assert.rejects(f.run(['on', 'operator:solo']), /SOLO_SWITCH_CHANGED_DURING_ON/);
+  assert.equal(f.gate()?.technicalSwitchOn, false);
+  assert.equal(f.calls.filter((call) => call[0] === 'allow').length, 0);
+});
+
 test('on revokes allowlist entries of numbers and agents that are no longer eligible', async () => {
   const until = new Date('2026-12-30T00:00:00.000Z');
   const entry = (id: string, agentUserId: string, targetIdentityId: string): Entry => ({
@@ -323,6 +353,13 @@ test('on revokes allowlist entries of numbers and agents that are no longer elig
     ['old-number', 'old-agent'],
   );
   assert.equal(entries.find((e) => e.id === 'keep')?.revokedAt, null);
+  assert.deepEqual(
+    calls.filter((call) => call[0] === 'audit' && call[1] === 'VOICE_ALLOWLIST_REVOKED'),
+    [
+      ['audit', 'VOICE_ALLOWLIST_REVOKED', 'operator:solo', 'old-number'],
+      ['audit', 'VOICE_ALLOWLIST_REVOKED', 'operator:solo', 'old-agent'],
+    ],
+  );
 });
 
 test('only sandbox numbers are accepted from SIP_TEST_CUSTOMERS', () => {

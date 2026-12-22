@@ -75,6 +75,20 @@ test('first-ever on for a fresh tenant under RLS: status, on, status, off, statu
 
   assert.equal((await run(['off', 'operator:it'])).status, 'DISABLED');
   assert.equal((await run(['status'])).technicalSwitchOn, false);
+  // a number removed from the configuration is revoked with an audit row of the operator
+  const narrowed = await runSoloVoiceControl(application, ['on', 'operator:it2'], {
+    tenantId,
+    nodeId: 'fs-solo',
+    sipDomain,
+    testCustomers: '1990:answer,1991:noanswer',
+    runtimeEnabled: true,
+  });
+  assert.equal((narrowed as { revoked: number }).revoked, 1);
+  const revoked = await owner.dlVoiceAuditEvent.findMany({
+    where: { tenantId, code: 'VOICE_ALLOWLIST_REVOKED' },
+  });
+  assert.equal(revoked.length, 1);
+  assert.equal(revoked[0]!.actorRef, 'operator:it2');
   // a second on reuses the contacts and the gate
   assert.equal((await run(['on', 'operator:it'])).status, 'SANDBOX_ENABLED');
   assert.equal(await owner.contactIdentity.count({ where: { tenantId } }), 3);
