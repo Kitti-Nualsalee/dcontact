@@ -165,7 +165,7 @@ export class FreeSwitchCommandAdapter {
       }
       // #1359: D-Phone rings showing the dialled number, named "Outbound" so it reads as an outgoing call. The
       // customer leg keeps the number it had before (`effective_caller_id_*` is what the bridge sends on)
-      const callerVariables = `,origination_caller_id_number=${target.extension},origination_caller_id_name=Outbound,ignore_display_updates=true,effective_caller_id_number=0000000000,effective_caller_id_name=0000000000`;
+      const callerVariables = `,origination_caller_id_number=${target.extension},origination_caller_id_name=Outbound,sip_h_DContact-Outbound=true,ignore_display_updates=true,effective_caller_id_number=0000000000,effective_caller_id_name=0000000000`;
       await this.esl.command(
         `bgapi originate {origination_uuid=${command.originationUuid},dcontact_tenant_id=${tenantId},dcontact_delivery_id=${command.deliveryId},dcontact_provider_request_key=${command.providerRequestKey}${callerVariables}${codecVariable}}${agentDialString} &bridge(${targetDialString})`,
       );

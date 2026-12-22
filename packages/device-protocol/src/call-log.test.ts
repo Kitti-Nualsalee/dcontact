@@ -156,10 +156,37 @@ test('a Phone call shows the number, never the marker the server puts in the nam
 });
 
 test('#1359 a call the user dialled is marked outgoing and shows the number only', () => {
-  assert.deepEqual(sipCaller('1990', 'Outbound'), {
+  assert.deepEqual(sipCaller('1990', 'Outbound', 'true'), {
     peer: { number: '1990', outgoing: true },
     phone: false,
   });
+});
+
+test('#1359 a trunk caller cannot make a call look outgoing by its display name', () => {
+  assert.deepEqual(sipCaller('0810000004', 'Outbound'), {
+    peer: { number: '0810000004', name: 'Outbound' },
+    phone: false,
+  });
+});
+
+test('#1359 an own dial is never missed or answered in the history, also when cancelled or stored', () => {
+  const tracker = new CallTracker();
+  const peer = { number: '1990', outgoing: true };
+  tracker.observe('RINGING', 1_000, peer);
+  const cancelled = tracker.observe('IDLE', 4_000)!;
+  tracker.observe('RINGING', 5_000, peer);
+  tracker.observe('ACTIVE', 6_000);
+  const dialled = tracker.observe('IDLE', 66_000)!;
+  const log = parseCallLog(JSON.stringify([dialled, cancelled]));
+  assert.deepEqual(
+    log.map((record) => [record.outgoing, isMissed(record)]),
+    [
+      [true, false],
+      [true, false],
+    ],
+  );
+  assert.deepEqual(todayStats(log, 66_000), { answered: 0, missed: 0, averageSeconds: 0 });
+  assert.equal(unseenMissed(log, 0), 0);
 });
 
 test('a customer call keeps a real name and drops a repeated number or a withheld caller', () => {

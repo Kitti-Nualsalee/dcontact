@@ -218,7 +218,7 @@ test('call.originate resolves only internal extensions and sends an opaque corre
     '4a9f93f5-d25c-4c58-9ec7-b8ee811c7160',
   );
   assert.deepEqual(commands, [
-    'bgapi originate {origination_uuid=6e9a4adf-1120-4a63-9e5b-89aecbf88b16,dcontact_tenant_id=4a9f93f5-d25c-4c58-9ec7-b8ee811c7160,dcontact_delivery_id=dlv_opaque,dcontact_provider_request_key=prv_opaque,origination_caller_id_number=1001,origination_caller_id_name=Outbound,ignore_display_updates=true,effective_caller_id_number=0000000000,effective_caller_id_name=0000000000}user/1000@dcontact.local &bridge(user/1001@dcontact.local)',
+    'bgapi originate {origination_uuid=6e9a4adf-1120-4a63-9e5b-89aecbf88b16,dcontact_tenant_id=4a9f93f5-d25c-4c58-9ec7-b8ee811c7160,dcontact_delivery_id=dlv_opaque,dcontact_provider_request_key=prv_opaque,origination_caller_id_number=1001,origination_caller_id_name=Outbound,sip_h_DContact-Outbound=true,ignore_display_updates=true,effective_caller_id_number=0000000000,effective_caller_id_name=0000000000}user/1000@dcontact.local &bridge(user/1001@dcontact.local)',
   ]);
 });
 

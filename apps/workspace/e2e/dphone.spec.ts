@@ -383,3 +383,60 @@ test('#1187 U7.2 a call that rings during the menu search covers neither its fie
   expect(list.y + list.height).toBeLessThanOrEqual(call.y);
   expect(call.y + call.height).toBeLessThanOrEqual(720);
 });
+
+test('#1359 a call the Agent dialled is never shown as incoming and its end is said', async ({
+  page,
+}) => {
+  const dialled = {
+    ...snapshot.interaction,
+    direction: 'OUTBOUND',
+    clickToCall: true,
+    caller: '1990',
+    queue: null,
+    offerExpiresAt: null,
+  };
+  let interaction: object | null = dialled;
+  await page.route('**/api/v1/me/navigation', (route) => route.fulfill({ json: navigation }));
+  await page.route('**/api/v1/workspace/agent/snapshot', (route) =>
+    route.fulfill({ json: { ...snapshot, interaction } }),
+  );
+  await page.route('**/api/v1/workspace/agent/sip-credentials', (route) =>
+    route.fulfill({
+      json: {
+        leaseId: 'e2e-lease',
+        extension: '1000',
+        authorizationUsername: '1000',
+        authorizationPassword: 'e2e-only',
+        sipDomain: 'e2e.invalid',
+        wssUrl: 'wss://e2e.invalid',
+        telephonyNodeId: 'fs-e2e',
+        iceServers: [],
+        expiresAt: '2099-01-01T00:00:00.000Z',
+      },
+    }),
+  );
+  await page.goto('/?tenant=demo');
+  await page.getByRole('button', { name: th('workspace:media.check') }).click();
+  const dphone = page.getByRole('region', { name: 'dphone' });
+  const status = dphone.getByRole('status', { name: 'dphone' });
+  await expect(status).toHaveText(th('dphone:phase.OUTGOING_RINGING'));
+  const incoming = async () => {
+    await expect(
+      page.getByRole('region', { name: th('workspace:incomingPopup.region') }),
+    ).toHaveCount(0);
+    await expect(page.getByText(th('dphone:phase.RINGING'))).toHaveCount(0);
+    await expect(
+      page.getByText(th('workspace:layout.state.ASSIGNED'), { exact: true }),
+    ).toHaveCount(0);
+    await expect(page.getByText(th('workspace:offer.unknownQueue'))).toHaveCount(0);
+  };
+  await incoming();
+  await dphone.getByRole('button', { name: th('dphone:accept') }).click();
+  await expect(status).toHaveText(th('dphone:phase.OUTGOING_CALLING'));
+  await incoming();
+
+  interaction = null;
+  await expect(page.getByTestId('dial-unanswered')).toContainText(
+    th('dphone:dial.notConnected').replace('{{number}}', '1990'),
+  );
+});

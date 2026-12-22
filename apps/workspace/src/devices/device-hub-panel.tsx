@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useId } from 'react';
 import { useFormatters, useTranslation } from '@d-contact/i18n/react';
 import { Button, Dialog, toastQueue } from '@d-contact/ui-react';
 import { AgentApiError } from '../agent-api-error.js';
@@ -132,13 +132,19 @@ export function DeviceHubPanel({
   const actions = deviceCallActions(interaction, attached);
   const canChange = Boolean(enabled && leaseId && !interaction && !pending);
   const muted = Boolean(attached?.status?.muted);
+  // #1359: once the Agent's own leg of an own dial is up there is nothing to answer or decline
+  const answerable = !interaction?.clickToCall || actions.accept || actions.reject;
+  const muteAfterAnswer = Boolean(
+    interaction?.clickToCall && !actions.mute && attached?.status?.call !== 'ACTIVE',
+  );
+  const muteReason = useId();
   const foldList = compact && Boolean(interaction);
 
   // after answering, the answer button turns off: keep the keyboard on the call, at hang up
   useEffect(() => {
     if (!focusAfterAccept.current || !actions.hangup) return;
     focusAfterAccept.current = false;
-    controls.current?.querySelectorAll('button')[2]?.focus();
+    controls.current?.querySelector<HTMLButtonElement>('[data-action="hangup"]')?.focus();
   }, [actions.hangup]);
 
   const run = async (work: () => Promise<Problem | undefined>) => {
@@ -339,21 +345,26 @@ export function DeviceHubPanel({
               role="group"
               aria-label={t('deviceHub.callControls')}
             >
-              <Button
-                variant="primary"
-                isDisabled={!enabled || pending || !actions.accept}
-                onPress={() => void command('accept')}
-              >
-                {t('deviceHub.accept')}
-              </Button>
-              <Button
-                isDisabled={!enabled || pending || !actions.reject}
-                onPress={() => void command('reject')}
-              >
-                {t('deviceHub.reject')}
-              </Button>
+              {answerable ? (
+                <>
+                  <Button
+                    variant="primary"
+                    isDisabled={!enabled || pending || !actions.accept}
+                    onPress={() => void command('accept')}
+                  >
+                    {t('deviceHub.accept')}
+                  </Button>
+                  <Button
+                    isDisabled={!enabled || pending || !actions.reject}
+                    onPress={() => void command('reject')}
+                  >
+                    {t('deviceHub.reject')}
+                  </Button>
+                </>
+              ) : null}
               <Button
                 variant="danger"
+                data-action="hangup"
                 isDisabled={!enabled || pending || !actions.hangup}
                 onPress={() => void command('hangup')}
               >
@@ -362,11 +373,17 @@ export function DeviceHubPanel({
               <Button
                 aria-pressed={muted}
                 isDisabled={!enabled || pending || !actions.mute}
+                aria-describedby={muteAfterAnswer ? muteReason : undefined}
                 onPress={() => void command(muted ? 'unmute' : 'mute')}
               >
                 {t('deviceHub.mute')}
               </Button>
             </div>
+          ) : null}
+          {muteAfterAnswer ? (
+            <p id={muteReason} className="aw-note">
+              {t('deviceHub.muteAfterAnswer')}
+            </p>
           ) : null}
         </>
       )}

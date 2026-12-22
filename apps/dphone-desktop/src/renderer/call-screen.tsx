@@ -5,6 +5,7 @@ import { Button } from '@d-contact/ui-react';
 import { formatDuration, type CallPeer } from '@d-contact/device-protocol/call-log';
 import type { FlowDataItem } from '@d-contact/device-protocol/call-work';
 import type { AppSettings } from '../shared/bridge';
+import { callLabelKey } from './call-label';
 import { AudioDevices } from './audio-devices';
 import { Icon, type IconName } from './icons';
 import type { Device } from './use-device';
@@ -129,6 +130,8 @@ export function CallScreen(props: {
   call: 'RINGING' | 'ACTIVE';
   muted: boolean;
   peer: CallPeer | undefined;
+  /** #1359: of an own dial, whether the customer answered; undefined when this app cannot know */
+  connected?: boolean | undefined;
   signInEnded: boolean;
   flowData: readonly FlowDataItem[];
   /** #1340 (B1): why the CRM page of this call was not opened, when the Agent should know */
@@ -138,7 +141,10 @@ export function CallScreen(props: {
   const { t } = useTranslation();
   const { device, call, peer } = props;
   const [panel, setPanel] = useState<'keypad' | 'audio'>();
-  const elapsed = useElapsed(call === 'ACTIVE');
+  // an own dial is talking only once the customer answered: no talk timer before that, or when it cannot be known
+  const talking = call === 'ACTIVE' && (!peer?.outgoing || props.connected === true);
+  const elapsed = useElapsed(talking);
+  const callLabel = callLabelKey(call, peer?.outgoing === true, props.connected);
   const name = peer?.name || peer?.number || t('call.unknown');
   const number = peer?.name ? peer.number : undefined;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -167,8 +173,8 @@ export function CallScreen(props: {
         <div className="dpd-caller">
           <p className="dpd-call-state">
             {/* announced by the live region in app.tsx; the timer stays out of it */}
-            <span>{t(peer?.outgoing ? `call.OUTGOING_${call}` : `call.${call}`)}</span>
-            {call === 'ACTIVE' ? (
+            <span>{t(callLabel)}</span>
+            {talking ? (
               <span className="dpd-timer" role="timer">
                 {formatDuration(elapsed)}
               </span>

@@ -2,7 +2,7 @@
  * E1.14 (#488): UI of the embedded dphone — `WorkspaceApp variant="embedded"` (the same components/logic as D1.15)
  * + the click-to-call prompt where the host fills in the number (the agent must press call themselves)
  */
-import { StrictMode, useEffect, useMemo, useState } from 'react';
+import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
 import type { CallResultMessage } from '@d-contact/dphone-embed';
 import { createRoot } from 'react-dom/client';
 import { SessionLocaleProvider, useTranslation } from '@d-contact/i18n/react';
@@ -47,22 +47,54 @@ function ClickToCallPrompt({ runtime }: { runtime: EmbedRuntime }) {
   const { t } = useTranslation('dphone');
   const [state, setState] = useState<PrefillState>(runtime.state);
   useEffect(() => runtime.subscribe(setState), [runtime]);
+  const panel = useRef<HTMLElement>(null);
+  const call = useRef<HTMLDivElement>(null);
+  const redialled = useRef(false);
+  useEffect(() => {
+    // #1359: the end of a call that did not connect takes the keyboard, and "call again" goes on to "call"
+    if (state.phase === 'unanswered') panel.current?.focus();
+    if (state.phase === 'prefilled' && redialled.current) {
+      redialled.current = false;
+      call.current?.querySelector('button')?.focus();
+    }
+  }, [state.phase]);
   if (state.phase === 'idle') return null;
   return (
-    <section className="aw-panel dphone-embed-call" aria-label={t('embedCall.label')}>
-      <p className="aw-step">{t('embedCall.fromHost')}</p>
+    <section
+      ref={panel}
+      tabIndex={-1}
+      className="aw-panel dphone-embed-call"
+      aria-label={t('embedCall.label')}
+    >
+      <p className="aw-step">
+        {t(state.phase === 'prefilled' ? 'embedCall.fromHost' : 'embedCall.number')}
+      </p>
       <p className="dphone-embed-call__number">{state.request.number}</p>
       {state.phase === 'result' ? <p role="status">{t(resultMessageKey(state.result))}</p> : null}
       {state.phase === 'dialing' ? <p role="status">{t('embedCall.checking')}</p> : null}
-      <div className="dphone-embed-call__actions">
+      {state.phase === 'unanswered' ? (
+        <p role="status">{t('dial.notConnected', { number: state.request.number })}</p>
+      ) : null}
+      <div ref={call} className="dphone-embed-call__actions">
         {state.phase === 'prefilled' ? (
           <Button variant="primary" onPress={() => void runtime.dial()}>
             {t('embedCall.dial')}
           </Button>
         ) : null}
+        {state.phase === 'unanswered' ? (
+          <Button
+            variant="primary"
+            onPress={() => {
+              redialled.current = true;
+              runtime.redial();
+            }}
+          >
+            {t('dial.again')}
+          </Button>
+        ) : null}
         {state.phase !== 'dialing' ? (
-          <Button variant="ghost" onPress={() => void runtime.cancel()}>
-            {state.phase === 'result' ? t('embedCall.close') : t('embedCall.cancel')}
+          <Button variant="ghost" onPress={() => runtime.cancel()}>
+            {state.phase === 'prefilled' ? t('embedCall.cancel') : t('embedCall.close')}
           </Button>
         ) : null}
       </div>
@@ -190,6 +222,16 @@ function EmbeddedApp({ auth, runtime, lock, apiBaseUrl, createDphone }: Embedded
     if (status === 'signed-in') setStarted(true);
   }, [status]);
   const deviceHub = useDeviceHub(auth, apiBaseUrl, started);
+  // #1359: a dial that was just accepted: read the work now rather than at the next event
+  const [dials, setDials] = useState(0);
+  useEffect(
+    () =>
+      runtime.subscribe((state) => {
+        if (state.phase === 'result' && state.result.status === 'dialing')
+          setDials((count) => count + 1);
+      }),
+    [runtime],
+  );
   if (!started) return null;
   if (deviceHub.answer === undefined) return <DeviceHubQuestion hub={deviceHub} />;
   return (
@@ -198,6 +240,7 @@ function EmbeddedApp({ auth, runtime, lock, apiBaseUrl, createDphone }: Embedded
       <ToastRegion />
       <WorkspaceApp
         api={api}
+        rereadSignal={dials}
         workSession={workSession}
         workSessionSurface="embedded"
         variant="embedded"

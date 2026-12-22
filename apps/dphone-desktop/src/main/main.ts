@@ -256,8 +256,8 @@ async function start(): Promise<void> {
 
   const trayStateKey = () => {
     if (!state.signedIn) return 'signedOut';
-    if (state.call === 'RINGING') return 'ringing';
-    if (state.call === 'ACTIVE') return 'active';
+    if (state.call === 'RINGING') return state.outgoing ? 'outgoingRinging' : 'ringing';
+    if (state.call === 'ACTIVE') return state.outgoing ? 'outgoing' : 'active';
     if (!state.online) return 'offline';
     // #1112: on the Phone line (not selected for customer work) Phone calls still ring here
     return state.sip === 'REGISTERED' && state.microphone === 'READY'

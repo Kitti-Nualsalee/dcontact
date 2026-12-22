@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import { callLabelKey } from './call-label';
 import { useTranslation } from 'react-i18next';
 import { Button, Switch } from '@d-contact/ui-react';
 import type { DeviceSnapshot } from '@d-contact/device-protocol/client';
@@ -277,14 +278,29 @@ function Recents(props: { log: readonly CallRecord[] }) {
             return (
               <li key={record.at} data-missed={missed || undefined}>
                 <span className="dpd-recent-icon">
-                  <Icon name={missed ? 'missed' : record.declined ? 'hangup' : 'incoming'} />
+                  <Icon
+                    name={
+                      missed
+                        ? 'missed'
+                        : record.declined
+                          ? 'hangup'
+                          : record.outgoing
+                            ? 'outgoing'
+                            : 'incoming'
+                    }
+                  />
                 </span>
                 <span className="dpd-recent-who">
                   <strong>{record.name || record.number || t('call.unknown')}</strong>
                   <span>
-                    {record.answered
-                      ? t('recents.answered', { duration: formatDuration(record.seconds) })
-                      : t(record.declined ? 'recents.declined' : 'recents.missed')}
+                    {record.declined
+                      ? t('recents.declined')
+                      : record.outgoing
+                        ? // no talk time: this phone cannot tell how long the customer was on the line
+                          t('recents.outgoing')
+                        : record.answered
+                          ? t('recents.answered', { duration: formatDuration(record.seconds) })
+                          : t('recents.missed')}
                   </span>
                 </span>
                 <time dateTime={new Date(record.at).toISOString()}>
@@ -410,6 +426,9 @@ function Phone(props: {
     [wrapupId],
   );
   const call = snapshot?.call ?? 'IDLE';
+  // #1359: of an own dial, whether the customer answered; unknown when another place holds the work
+  const connected = interaction?.clickToCall ? interaction.state === 'ACTIVE' : undefined;
+  const callLabel = callLabelKey(call, peer?.outgoing === true, connected);
   const customerCall = user.agent && snapshot?.attached === true && !device.phoneCall;
   const flowData = useFlowData(call, customerCall);
   // #1340 (B1): the CRM page of the call, when the tenant set one (also when Workspace holds the work session)
@@ -429,9 +448,9 @@ function Phone(props: {
   // stays mounted while the screens change, so a screen reader hears the call begin
   const announcement = (
     <p className="dpd-visually-hidden" role="status">
-      {call === 'IDLE'
+      {call === 'IDLE' || !callLabel
         ? ''
-        : `${t(peer?.outgoing ? `call.OUTGOING_${call}` : `call.${call}`)} ${peer?.name || peer?.number || t('call.unknown')}`}
+        : `${t(callLabel)} ${peer?.name || peer?.number || t('call.unknown')}`}
     </p>
   );
   // the customer hung up and the server moved the call to wrap-up before SIP said so: the wrap-up comes at once
@@ -450,6 +469,7 @@ function Phone(props: {
           call={snapshot.call}
           muted={snapshot.muted}
           peer={device.peer}
+          connected={connected}
           signInEnded={user.signInEnded === true}
           flowData={flowData}
           crmNotice={crmNotice}

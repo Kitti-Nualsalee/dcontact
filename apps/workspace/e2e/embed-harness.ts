@@ -128,6 +128,8 @@ export async function setup(
     deviceCall: 'IDLE' as 'IDLE' | 'RINGING' | 'ACTIVE',
     /** the reason click-to-call answers `unavailable` with; unset = blocked by Governance */
     dialUnavailable: undefined as string | undefined,
+    /** #1359 click-to-call is accepted: the work becomes an outgoing call to the number */
+    dialAccepted: false,
     authorization: new Set<string>(),
     sendWorkspaceEvent: undefined as ((event: unknown) => void) | undefined,
     /** #1340 a lease of this Agent that lapsed while its work kept it (a place that stopped heartbeating) */
@@ -371,8 +373,12 @@ export async function setup(
       });
     }
     if (path === '/api/v1/workspace/agent/click-to-call') {
-      const body = request.postDataJSON() as { requestId: string };
+      const body = request.postDataJSON() as { requestId: string; number: string };
       server.clickToCalls.push({ headers, body });
+      if (server.dialAccepted) {
+        server.state = 'ASSIGNED';
+        server.dialled = body.number;
+      }
       return route.fulfill({
         json: {
           status: 'result',
@@ -381,9 +387,11 @@ export async function setup(
             v: 1,
             type: 'dphone.call.result',
             requestId: body.requestId,
-            ...(server.dialUnavailable
-              ? { status: 'unavailable', blocked: false, reasonCode: server.dialUnavailable }
-              : { status: 'blocked', blocked: true, reasonCode: 'QUIET_HOURS' }),
+            ...(server.dialAccepted
+              ? { status: 'dialing', blocked: false }
+              : server.dialUnavailable
+                ? { status: 'unavailable', blocked: false, reasonCode: server.dialUnavailable }
+                : { status: 'blocked', blocked: true, reasonCode: 'QUIET_HOURS' }),
             decisionId: 'dec-call',
           },
         },

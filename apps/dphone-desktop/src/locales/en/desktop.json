@@ -78,7 +78,9 @@
     "crm": {
       "NO_IDENTIFIER": "The CRM page was not opened because this call has no number or customer id to send to the CRM",
       "FAILED": "The CRM page could not be opened. Open your CRM yourself and look the customer up"
-    }
+    },
+    "OUTGOING_CONNECTED": "On a call",
+    "OUTGOING_CALLING": "Calling the customer"
   },
   "hotkeys": {
     "label": "System-wide shortcuts",
@@ -112,7 +114,9 @@
       "ready": "Ready for calls",
       "ringing": "Incoming call",
       "active": "On a call",
-      "phoneLine": "Ready for Phone calls"
+      "phoneLine": "Ready for Phone calls",
+      "outgoingRinging": "Outgoing call: answer to connect",
+      "outgoing": "Outgoing call"
     },
     "show": "Open D-Phone",
     "accept": "Answer",
@@ -182,7 +186,8 @@
     "note": "Kept until you quit the app or sign out",
     "answered": "Talked {{duration}}",
     "missed": "Missed",
-    "declined": "Declined"
+    "declined": "Declined",
+    "outgoing": "Outgoing call"
   },
   "work": {
     "notStarted": "Not taking work in D-Phone",

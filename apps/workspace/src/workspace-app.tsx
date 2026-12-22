@@ -130,7 +130,12 @@ import { EndedCallSnapshotReconciler } from './ended-call-snapshot.js';
 import { createBrowserWorkspaceLeaderElection } from './leader-election.js';
 import { BrowserDphone, type BrowserSipTransport, type DphoneState } from './dphone/dphone.js';
 import type { SipJsTransportCallbacks } from './dphone/sip-js-transport.js';
-import { createDphoneHost, type DphoneCommand, type DphoneView } from './dphone/dphone-bridge.js';
+import {
+  createDphoneHost,
+  phaseLabelKey,
+  type DphoneCommand,
+  type DphoneView,
+} from './dphone/dphone-bridge.js';
 import {
   DPHONE_SIZES,
   DphoneDetachedBar,
@@ -230,6 +235,8 @@ export interface WorkspaceAppProps {
   onLeaseChange?: (leaseId: string | undefined) => void;
   /** #588: there is an incoming call, a call in hand or an unsaved wrap-up — the shell uses it to confirm before sign-out */
   onWorkInHandChange?: (active: boolean) => void;
+  /** #1359: a new value asks for the work to be read now, e.g. right after the host's number was dialled */
+  rereadSignal?: number;
   /** #1158 the view is hidden under the supervisor view; a ringing call calls `onRingingWhileHidden` */
   hidden?: boolean;
   onRingingWhileHidden?: () => void;
@@ -238,6 +245,8 @@ export interface WorkspaceAppProps {
 export type WorkspaceCallInteraction = NonNullable<AgentWorkspaceSnapshot['interaction']>;
 export type WorkspaceCallEvent =
   | { type: 'offered' | 'answered'; interaction: WorkspaceCallInteraction }
+  // #1359: a call the Agent dialled ended and the customer was never connected
+  | { type: 'dial.unanswered'; interaction: WorkspaceCallInteraction }
   | { type: 'wrapup.completed'; interaction: WorkspaceCallInteraction; disposition: string };
 
 export type DphoneFactory = (
@@ -341,6 +350,7 @@ function AgentWorkspace({
   onCallEvent,
   onLeaseChange,
   onWorkInHandChange,
+  rereadSignal,
   mobileSetup,
   hidden = false,
   onRingingWhileHidden,
@@ -887,6 +897,47 @@ function AgentWorkspace({
     if (tab === 'wrapup' || tab === 'readiness') setInspectorOpen(true);
     if (tab === 'details') setMainTab('customer');
   }, [detailFocus]);
+  // #1359: how a call the Agent dialled ended: a customer who was never connected is said out loud, and a finished
+  // call moves the keyboard to its wrap-up
+  const dialled = useRef<WorkspaceCallInteraction | undefined>(undefined);
+  const [unanswered, setUnanswered] = useState<WorkspaceCallInteraction>();
+  const [dialEndedConnected, setDialEndedConnected] = useState<string>();
+  useEffect(() => {
+    if (!snapshot) return;
+    const interaction = snapshot.interaction;
+    if (interaction?.state === 'ASSIGNED' || interaction?.state === 'ACTIVE') {
+      dialled.current = interaction.clickToCall ? interaction : undefined;
+      setUnanswered(undefined);
+      return;
+    }
+    const ended = dialled.current;
+    if (!ended) return;
+    dialled.current = undefined;
+    const after = interaction?.id === ended.id ? interaction : undefined;
+    if (ended.state === 'ASSIGNED' && !after?.answeredAt) {
+      setUnanswered(ended);
+      onCallEventRef.current?.({ type: 'dial.unanswered', interaction: ended });
+    } else setDialEndedConnected(ended.id);
+  }, [snapshot]);
+  useEffect(() => {
+    if (dialEndedConnected) document.getElementById('wrapup-title')?.focus();
+  }, [dialEndedConnected]);
+  // in the embed the prompt the keyboard was in goes away with the dial: continue on the call
+  const liveDialId =
+    embedded && snapshot?.interaction?.clickToCall && snapshot.interaction.state === 'ASSIGNED'
+      ? snapshot.interaction.id
+      : undefined;
+  useEffect(() => {
+    if (!liveDialId) return;
+    const active = document.activeElement;
+    if (active !== document.body && !active?.closest('.dphone-embed-call')) return;
+    document.querySelector<HTMLElement>('[data-dial-focus], .dp-actions button')?.focus();
+  }, [liveDialId]);
+  useEffect(() => {
+    if (rereadSignal) void refreshSnapshot();
+    // refreshSnapshot reads only the stable `api`
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rereadSignal]);
   const callRunning = Boolean(snapshot?.interaction?.answeredAt && !snapshot.interaction.endedAt);
   // #1044 offers count down and rooms show waiting time, so the clock also runs while chats are in hand
   const clockRunning = callRunning || chatRooms > 0 || chatOffers > 0;
@@ -2415,20 +2466,45 @@ function AgentWorkspace({
   const commandRef = useRef<(command: DphoneCommand) => void>(() => undefined);
   commandRef.current = (command) => {
     if (command.type === 'accept') void acceptCall();
-    else if (command.type === 'hangup') void hangup();
-    else if (extensionControl) return;
+    else if (command.type === 'hangup') {
+      // #1359: turning down the own leg of an own dial: the customer is never called
+      if (
+        snapshotRef.current?.interaction?.clickToCall &&
+        dphone.current?.current().phase === 'RINGING'
+      )
+        void dphone.current.rejectInvitation();
+      else void hangup();
+    } else if (extensionControl) return;
     else if (command.type === 'toggleMute') toggleMute();
     else if (command.type === 'toggleHold') void toggleHold();
     else void sendDtmf(command.value);
   };
   const dispatch = (command: DphoneCommand) => commandRef.current(command);
 
+  // #1359: a call the Agent dialled, and how far it got: it has no queue and is nobody's incoming call
+  const ownDial = snapshot?.interaction?.clickToCall ? snapshot.interaction : undefined;
+  const dialOutgoing = ownDial ? { outgoing: true, connected: Boolean(ownDial.answeredAt) } : {};
+
+  // #1359: before the customer answers: the own leg rings, or it is up and the customer is being called
+  const ownLeg = deviceHubControl
+    ? attachedDevice?.status?.call
+    : dphoneState.phase === 'RINGING'
+      ? 'RINGING'
+      : dphoneState.phase === 'ACTIVE' || dphoneState.phase === 'HELD'
+        ? 'ACTIVE'
+        : undefined;
+  const dialStageKey =
+    ownLeg === 'RINGING'
+      ? ('phase.OUTGOING_RINGING' as const)
+      : ownLeg === 'ACTIVE'
+        ? ('phase.OUTGOING_CALLING' as const)
+        : ('phase.OUTGOING_ACTIVE' as const);
   const view: DphoneView = {
     phase: dphoneState.phase,
     caller: snapshot?.interaction?.caller ?? null,
-    queueName: snapshot?.interaction?.queue?.name ?? null,
+    queueName: ownDial ? null : (snapshot?.interaction?.queue?.name ?? null),
     muted,
-    ...(snapshot?.interaction?.clickToCall ? { outgoing: true } : {}),
+    ...dialOutgoing,
     locale,
   };
 
@@ -2555,11 +2631,7 @@ function AgentWorkspace({
           role="status"
           aria-label={t('status.dphone')}
         >
-          {td(
-            snapshot?.interaction?.clickToCall && dphoneState.phase === 'RINGING'
-              ? 'phase.OUTGOING_RINGING'
-              : `phase.${dphoneState.phase}`,
-          )}
+          {td(phaseLabelKey({ phase: dphoneState.phase, ...dialOutgoing }))}
         </span>
       ) : null}
       {/* #588: in the new shell, sign-out is only in the user menu on the top bar */}
@@ -2585,30 +2657,36 @@ function AgentWorkspace({
     snapshot?.interaction?.state === 'ASSIGNED' ? (
       <article className="aw-panel aw-offer" aria-labelledby="incoming-offer-title">
         <div>
-          <p className="aw-step">{t('offer.step')}</p>
-          <h2 id="incoming-offer-title">{t('offer.title')}</h2>
+          {ownDial ? null : <p className="aw-step">{t('offer.step')}</p>}
+          <h2 id="incoming-offer-title">
+            {ownDial ? td('phase.OUTGOING_ACTIVE') : t('offer.title')}
+          </h2>
           <strong className="aw-caller">
             {snapshot.interaction.caller ?? t('offer.noNumber')}
           </strong>
         </div>
-        <dl className="aw-facts">
-          <div>
-            <dt>{t('offer.queue')}</dt>
-            <dd>{snapshot.interaction.queue?.name ?? t('offer.unknownQueue')}</dd>
-          </div>
-          <div>
-            <dt>{t('offer.authority')}</dt>
-            <dd>{t('offer.version', { version: snapshot.interaction.version })}</dd>
-          </div>
-        </dl>
+        {ownDial ? null : (
+          <dl className="aw-facts">
+            <div>
+              <dt>{t('offer.queue')}</dt>
+              <dd>{snapshot.interaction.queue?.name ?? t('offer.unknownQueue')}</dd>
+            </div>
+            <div>
+              <dt>{t('offer.authority')}</dt>
+              <dd>{t('offer.version', { version: snapshot.interaction.version })}</dd>
+            </div>
+          </dl>
+        )}
         <div className="aw-actions">
-          <Button
-            variant="primary"
-            isDisabled={dphoneState.phase !== 'RINGING'}
-            onPress={() => void acceptCall()}
-          >
-            {td('accept')}
-          </Button>
+          {ownDial && dphoneState.phase !== 'RINGING' ? null : (
+            <Button
+              variant="primary"
+              isDisabled={dphoneState.phase !== 'RINGING'}
+              onPress={() => void acceptCall()}
+            >
+              {td('accept')}
+            </Button>
+          )}
         </div>
       </article>
     ) : null;
@@ -3079,7 +3157,9 @@ function AgentWorkspace({
           <dt>{t('authority.interaction')}</dt>
           <dd>
             {snapshot?.interaction?.state
-              ? t(`layout.state.${snapshot.interaction.state}`)
+              ? ownDial?.state === 'ASSIGNED'
+                ? td(dialStageKey)
+                : t(`layout.state.${snapshot.interaction.state}`)
               : t('authority.noWork')}
           </dd>
         </div>
@@ -3165,7 +3245,9 @@ function AgentWorkspace({
       ? t('transfer.consult.bar')
       : callTransfer.moving
         ? t('transfer.barMoving')
-        : t(`layout.state.${current.state}`));
+        : current.clickToCall && current.state === 'ASSIGNED'
+          ? td(dialStageKey)
+          : t(`layout.state.${current.state}`));
   // nothing to pause while the call is taken off this Agent
   const recordingBar =
     recordingControl && !callTransfer.moving ? <RecordingBar {...recordingControl} /> : null;
@@ -3189,7 +3271,7 @@ function AgentWorkspace({
     });
   const timeline = current
     ? [
-        current.state === 'ASSIGNED' && current.offerExpiresAt
+        current.state === 'ASSIGNED' && current.offerExpiresAt && !current.clickToCall
           ? {
               key: 'offered',
               at: current.offerExpiresAt,
@@ -3205,7 +3287,9 @@ function AgentWorkspace({
       ].filter((event) => event !== undefined)
     : [];
   const caller = current ? (current.caller ?? t('offer.noNumber')) : undefined;
-  const queueName = current?.queue?.name ?? t('offer.unknownQueue');
+  const queueName = current?.clickToCall
+    ? undefined
+    : (current?.queue?.name ?? t('offer.unknownQueue'));
   const customerAvailable = Boolean(api?.customer && snapshot?.capabilities?.workCustomerV1 === 1);
   const activeMainTab: MainTab = customerAvailable ? mainTab : 'voice';
   const viewingRecent = selection === 'recent' && Boolean(savedWrapup);
@@ -3398,8 +3482,8 @@ function AgentWorkspace({
                         {callDuration ? <span className="aw-work-time">{callDuration}</span> : null}
                       </span>
                       <span className="aw-work-meta">
-                        {current.callback ? t(`layout.callbackState.${current.state}`) : callState}{' '}
-                        · {queueName}
+                        {current.callback ? t(`layout.callbackState.${current.state}`) : callState}
+                        {queueName ? ` · ${queueName}` : null}
                       </span>
                       <span className="aw-channel">
                         {current.callback ? t('layout.channelCallback') : t('layout.channelVoice')}
@@ -3547,10 +3631,12 @@ function AgentWorkspace({
           <dt>{t('layout.main.direction')}</dt>
           <dd>{t(`layout.direction.${current.direction}`)}</dd>
         </div>
-        <div>
-          <dt>{t('layout.main.queue')}</dt>
-          <dd>{queueName}</dd>
-        </div>
+        {queueName ? (
+          <div>
+            <dt>{t('layout.main.queue')}</dt>
+            <dd>{queueName}</dd>
+          </div>
+        ) : null}
         <div>
           <dt>{t('layout.main.state')}</dt>
           <dd>{callState}</dd>
@@ -3720,7 +3806,9 @@ function AgentWorkspace({
             <span className="aw-channel">{t('layout.channelVoice')}</span>
           </span>
           <span className="aw-call-meta">
-            {t(`layout.direction.${current.direction}`)} · {queueName} · {controlHint}
+            {[t(`layout.direction.${current.direction}`), queueName, controlHint]
+              .filter(Boolean)
+              .join(' · ')}
           </span>
           {callDuration ? (
             <span className="aw-call-duration" role="timer">
@@ -4185,7 +4273,7 @@ function AgentWorkspace({
     chatCallSlot && showCallInChat
       ? createPortal(
           <section className="internal-chat-call-bar" aria-label={t('internalChat.call')}>
-            <strong>{callState ?? td(`phase.${dphoneState.phase}`)}</strong>
+            <strong>{callState ?? td(phaseLabelKey({ phase: dphoneState.phase }))}</strong>
             {callDuration && (
               <span role="timer">{t('layout.duration', { duration: callDuration })}</span>
             )}
@@ -4235,18 +4323,22 @@ function AgentWorkspace({
           queue: { name: snapshot.consult.queueName ?? t('offer.unknownQueue') },
         }
       : undefined;
-  const offered = snapshot?.interaction?.state === 'ASSIGNED' ? snapshot.interaction : consulted;
-  const ringingId = deviceHubControl
-    ? lease.phase === 'held' &&
-      !(deviceAccept?.phase === 'applied' && deviceAccept.interactionId === offered?.id)
-      ? offered?.id
-      : undefined
-    : !externalControl &&
-        dphoneState.phase === 'RINGING' &&
-        !autoAnswering &&
-        Date.now() > callbackAutoAnswerUntil.current
-      ? dphoneState.interactionId
-      : undefined;
+  // #1359: an own dial is not an offer: nothing may cover the work area while only the customer rings
+  const offered =
+    snapshot?.interaction?.state === 'ASSIGNED' && !ownDial ? snapshot.interaction : consulted;
+  const ringingId = ownDial
+    ? undefined
+    : deviceHubControl
+      ? lease.phase === 'held' &&
+        !(deviceAccept?.phase === 'applied' && deviceAccept.interactionId === offered?.id)
+        ? offered?.id
+        : undefined
+      : !externalControl &&
+          dphoneState.phase === 'RINGING' &&
+          !autoAnswering &&
+          Date.now() > callbackAutoAnswerUntil.current
+        ? dphoneState.interactionId
+        : undefined;
   // #1158 an agent who is Ready under the supervisor view must see an offered call
   // once per offer, whatever the phone mode: the user may go back to the supervisor view while it rings
   const offerShown = useRef<string | undefined>(undefined);
@@ -4311,6 +4403,22 @@ function AgentWorkspace({
       />
     ) : null;
 
+  // #1359: always in the page, so a screen reader hears the text that appears in it
+  const unansweredNotice = (
+    <div role="status" data-testid="dial-unanswered">
+      {unanswered ? (
+        <div className="aw-panel">
+          <p className="aw-note">
+            {td('dial.notConnected', { number: unanswered.caller ?? t('offer.noNumber') })}
+          </p>
+          <Button size="sm" variant="ghost" onPress={() => setUnanswered(undefined)}>
+            {td('dial.dismiss')}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+
   // E1.14: embedded dphone — the same components and call-work logic as Workspace but no shell/detached window
   if (embedded && deviceHubControl) {
     // #1340 C1: the audio lives on the attached D-Phone: no in-page phone, only the device, readiness and wrap-up
@@ -4339,18 +4447,20 @@ function AgentWorkspace({
             className="aw-panel aw-embed-call"
             role="status"
             aria-label={td('deviceHub.embedCall')}
+            tabIndex={-1}
+            data-dial-focus={live.clickToCall ? '' : undefined}
           >
             <p className="aw-step">
               {td(
                 live.state !== 'ASSIGNED'
                   ? 'deviceHub.embedActive'
                   : live.clickToCall
-                    ? 'deviceHub.embedDialing'
+                    ? dialStageKey
                     : 'deviceHub.embedRinging',
               )}
             </p>
             <strong className="aw-caller">{live.caller ?? t('offer.noNumber')}</strong>
-            <span>{live.queue?.name ?? t('offer.unknownQueue')}</span>
+            {live.clickToCall ? null : <span>{live.queue?.name ?? t('offer.unknownQueue')}</span>}
           </section>
         ) : null}
         {externalPhonePanel}
@@ -4408,6 +4518,7 @@ function AgentWorkspace({
     >
       {chatCallBar}
       {incoming}
+      {unansweredNotice}
       {inShell ? (
         <>
           <header className="aw-content-header">

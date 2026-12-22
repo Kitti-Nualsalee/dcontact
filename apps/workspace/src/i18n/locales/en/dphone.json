@@ -11,7 +11,9 @@
     "ACTIVE": "On a call",
     "HELD": "On hold",
     "RECONNECTING": "Recovering phone",
-    "RECOVERY_REQUIRED": "Phone needs manual recovery"
+    "RECOVERY_REQUIRED": "Phone needs manual recovery",
+    "OUTGOING_CALLING": "Calling the customer",
+    "OUTGOING_ACTIVE": "Outgoing call"
   },
   "size": {
     "label": "dphone size",
@@ -82,7 +84,8 @@
       "cancelled": "Cancelled",
       "rate_limited": "Too many call requests. Try again later.",
       "unavailable": "The call passed the permission check, but outbound calling from embedded dphone is not enabled yet"
-    }
+    },
+    "number": "Number from the embedding system"
   },
   "external": {
     "title": "External softphone — simulator",
@@ -112,7 +115,6 @@
     "availabilityHint": "Connect D‑Phone before opening for calls."
   },
   "deviceHub": {
-    "embedDialing": "Outgoing call",
     "title": "My D‑Phone",
     "description": "Choose the device that carries the audio, then answer or hang up from here. Work state still comes from the system.",
     "loading": "Loading devices…",
@@ -237,7 +239,8 @@
       "NOT_READY": "Not ready",
       "NONE": "Tap to choose",
       "NOT_STARTED": "Work not started"
-    }
+    },
+    "muteAfterAnswer": "You can mute after you answer on your D‑Phone"
   },
   "phoneDevices": {
     "description": "Devices registered with your account. Revoke one that is lost or no longer used.",
@@ -250,5 +253,10 @@
       "VOICE_DEVICE_BUSY": "This device has customer work in progress. Finish the work, then try again.",
       "GENERIC": "The device could not be revoked. Try again."
     }
+  },
+  "dial": {
+    "notConnected": "The call to {{number}} was not connected",
+    "again": "Call again",
+    "dismiss": "Close"
   }
 }

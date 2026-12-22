@@ -16,7 +16,11 @@ import type { SipPort } from '../../../packages/device-protocol/src/client';
 import { watchMedia } from '../../../packages/device-protocol/src/media-watch';
 import { candidatesReady } from './ice-candidates';
 import { RELAY_WAIT_MS, RelayProbe, type ProbeConnection } from './relay-probe';
-import { sipCaller, type CallPeer } from '../../../packages/device-protocol/src/call-log';
+import {
+  sipCaller,
+  OUTBOUND_CALL_HEADER,
+  type CallPeer,
+} from '../../../packages/device-protocol/src/call-log';
 import type { SipCredentialLease } from '../../../packages/device-protocol/src/protocol';
 
 export interface SipEvents {
@@ -246,7 +250,11 @@ export class MobileSipTransport implements SipPort {
       }
     });
     const identity = invitation.remoteIdentity;
-    const { peer, phone } = sipCaller(identity.uri.user, identity.displayName);
+    const { peer, phone } = sipCaller(
+      identity.uri.user,
+      identity.displayName,
+      invitation.request.getHeader(OUTBOUND_CALL_HEADER),
+    );
     this.events.ringing(peer, { phone });
   }
 

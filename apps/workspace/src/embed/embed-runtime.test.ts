@@ -5,7 +5,7 @@ import type {
   CallRequestMessage,
   DphoneToHostMessage,
 } from '@d-contact/dphone-embed';
-import { EmbedRuntime } from './embed-runtime.js';
+import { EmbedRuntime, type PrefillState } from './embed-runtime.js';
 
 const HOST = 'https://crm.example.test';
 const interaction = {
@@ -109,46 +109,67 @@ test('agent presses call → calls click-to-call with the lease header, then sen
   assert.equal(r.rt.state.phase, 'result');
 });
 
-test('after the server answers dialing, the cancel button calls durable cancel with requestId + lease', async () => {
-  let requestCount = 0;
-  const r = runtime({
-    respond: () => {
-      requestCount += 1;
-      return requestCount === 1
-        ? Response.json({
-            status: 'result',
-            hostOrigin: HOST,
-            message: {
-              v: 1,
-              type: 'dphone.call.result',
-              requestId: 'h1',
-              status: 'dialing',
-              blocked: false,
-            },
-          })
-        : Response.json({
-            status: 'result',
-            hostOrigin: HOST,
-            result: { requestId: 'h1', status: 'reconciling' },
-          });
-    },
+const dialling = () =>
+  runtime({
+    respond: () =>
+      Response.json({
+        status: 'result',
+        hostOrigin: HOST,
+        message: {
+          v: 1,
+          type: 'dphone.call.result',
+          requestId: 'h1',
+          status: 'dialing',
+          blocked: false,
+        },
+      }),
   });
+const live = {
+  ...interaction,
+  state: 'ASSIGNED' as const,
+  direction: 'OUTBOUND' as const,
+  clickToCall: true,
+  answeredAt: null,
+  endedAt: null,
+};
+
+test('#1359 closing the prompt of a submitted call never cancels it', async () => {
+  const r = dialling();
   r.rt.setLease('lease-1');
   r.rt.prefillFromHost(call('h1'));
   await r.rt.dial();
-  await r.rt.cancel();
-  assert.equal(
-    r.requests[1]!.url,
-    'https://api.dcontact.test/api/v1/workspace/agent/click-to-call/cancel',
-  );
-  assert.equal(new Headers(r.requests[1]!.init.headers).get('x-work-session-lease-id'), 'lease-1');
-  assert.deepEqual(JSON.parse(String(r.requests[1]!.init.body)), { requestId: 'h1' });
+  const sent = r.sent.length;
+  r.rt.cancel();
   assert.equal(r.rt.state.phase, 'idle');
-  const result = r.sent.at(-1);
-  assert.equal(
-    result?.type === 'dphone.call.result' && result.reasonCode,
-    'VOICE_CANCEL_RECONCILING',
-  );
+  assert.equal(r.requests.length, 1);
+  assert.equal(r.sent.length, sent);
+});
+
+test('#1359 the prompt gives way to the call card, also when the card came first', async () => {
+  const r = dialling();
+  r.rt.setLease('lease-1');
+  r.rt.prefillFromHost(call('h1'));
+  await r.rt.dial();
+  r.rt.onCallEvent({ type: 'offered', interaction: live });
+  assert.equal(r.rt.state.phase, 'idle');
+
+  r.rt.prefillFromHost(call('h2'));
+  const dial = r.rt.dial();
+  r.rt.onCallEvent({ type: 'offered', interaction: live });
+  await dial;
+  assert.equal(r.rt.state.phase, 'idle');
+});
+
+test('#1359 a call that did not connect offers the same number again, and the Agent still presses call', () => {
+  const r = runtime();
+  r.rt.setLease('lease-1');
+  r.rt.onCallEvent({ type: 'dial.unanswered', interaction: live });
+  assert.equal(r.rt.state.phase, 'unanswered');
+  r.rt.redial();
+  // the assertion above narrowed the getter's type
+  const state = r.rt.state as PrefillState;
+  assert.equal(state.phase === 'prefilled' && state.request.number, live.caller);
+  assert.equal(r.requests.length, 0);
 });
 
 test('server answers a hostOrigin that does not match the locked origin → the server result is not sent to the host', async () => {

@@ -14,7 +14,11 @@ import {
 } from 'sip.js';
 import type { SipCredentialLease } from '@d-contact/device-protocol/protocol';
 import type { SipPort } from '@d-contact/device-protocol/client';
-import { sipCaller, type CallPeer } from '@d-contact/device-protocol/call-log';
+import {
+  sipCaller,
+  OUTBOUND_CALL_HEADER,
+  type CallPeer,
+} from '@d-contact/device-protocol/call-log';
 import { watchMedia } from '@d-contact/device-protocol/media-watch';
 import { openMicrophone, type AudioChoice } from './media.js';
 
@@ -238,7 +242,11 @@ export class SipJsTransport implements SipPort {
       }
     });
     const identity = invitation.remoteIdentity;
-    const { peer, phone } = sipCaller(identity.uri.user, identity.displayName);
+    const { peer, phone } = sipCaller(
+      identity.uri.user,
+      identity.displayName,
+      invitation.request.getHeader(OUTBOUND_CALL_HEADER),
+    );
     // without a number the name is the server's own label ("Callback"): the app says the number is withheld
     this.events.ringing(peer.number ? peer : { number: '' }, { phone });
   }

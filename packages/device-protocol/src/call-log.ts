@@ -22,7 +22,9 @@ export interface CallRecord {
   answered: boolean;
   /** turned down by the Agent while ringing; only set when true */
   declined?: true;
-  /** talk time; 0 when not answered */
+  /** #1359: the Agent dialled it, so it is never incoming or missed */
+  outgoing?: true;
+  /** talk time; 0 when not answered. For an outgoing call: how long this phone's line was up */
   seconds: number;
 }
 
@@ -51,21 +53,28 @@ export function cleanPeerText(value: string | undefined, max = 40): string | und
  * It marks the kind of call and says nothing about who is on it, so it is never shown as a name.
  */
 const PHONE_LEG_NAME = 'Phone';
-/** #1359: the Agent leg of a call the Agent dialled (`freeswitch-command-adapter.ts`). Never shown as a name */
+/**
+ * #1359: the Agent leg of a call the Agent dialled carries this SIP header, and the display name `Outbound` that is
+ * never shown (`freeswitch-command-adapter.ts`). The header tells the direction: a name can come from a trunk caller,
+ * while FreeSWITCH passes on only `X-` and `P-` headers of a caller, so this one can only be set by the server.
+ */
+export const OUTBOUND_CALL_HEADER = 'DContact-Outbound';
 const OUTBOUND_LEG_NAME = 'Outbound';
 
 /** who SIP says is on the call, and whether it is one of the user's own Phone number */
 export function sipCaller(
   user: string | undefined,
   displayName: string | undefined,
+  outboundHeader?: string,
 ): { peer: CallPeer; phone: boolean } {
   // withheld: no number to show or keep in the call history
   const number = /^anonymous$/i.test(user ?? '') ? '' : (cleanPeerText(user, 32) ?? '');
   const name = cleanPeerText(displayName);
   const phone = name === PHONE_LEG_NAME;
   // many trunks repeat the number as the display name: show it once
-  const outgoing = name === OUTBOUND_LEG_NAME;
-  const named = name && !phone && !outgoing && name !== number && !/^anonymous$/i.test(name);
+  const outgoing = outboundHeader === 'true';
+  const marker = outgoing && name === OUTBOUND_LEG_NAME;
+  const named = name && !phone && !marker && name !== number && !/^anonymous$/i.test(name);
   return {
     peer: { number, ...(named ? { name } : {}), ...(outgoing ? { outgoing } : {}) },
     phone,
@@ -101,6 +110,7 @@ export class CallTracker {
       ...(finished.peer.name ? { name: finished.peer.name } : {}),
       answered,
       ...(finished.declined && !answered ? { declined: true as const } : {}),
+      ...(finished.peer.outgoing ? { outgoing: true as const } : {}),
       seconds: answered ? Math.max(0, Math.round((now - finished.answeredAt!) / 1000)) : 0,
     };
   }
@@ -108,7 +118,7 @@ export class CallTracker {
 
 /** rang and nobody picked it up: not answered and not turned down */
 export function isMissed(record: CallRecord): boolean {
-  return !record.answered && record.declined !== true;
+  return !record.answered && record.declined !== true && record.outgoing !== true;
 }
 
 /** newest first, at most CALL_LOG_LIMIT */
@@ -132,7 +142,8 @@ export function parseCallLog(raw: string | null | undefined): CallRecord[] {
           typeof item.answered === 'boolean' &&
           typeof item.seconds === 'number' &&
           (item.name === undefined || typeof item.name === 'string') &&
-          (item.declined === undefined || item.declined === true),
+          (item.declined === undefined || item.declined === true) &&
+          (item.outgoing === undefined || item.outgoing === true),
       )
       .slice(0, CALL_LOG_LIMIT)
       .map((item) => {
@@ -158,7 +169,8 @@ function sameDay(a: number, b: number): boolean {
 
 export function todayStats(log: readonly CallRecord[], now: number) {
   const today = log.filter((record) => sameDay(record.at, now));
-  const answered = today.filter((record) => record.answered);
+  // an own dial is not a call that was answered, and its line time includes the customer ringing
+  const answered = today.filter((record) => record.answered && !record.outgoing);
   const talk = answered.reduce((sum, record) => sum + record.seconds, 0);
   return {
     answered: answered.length,
