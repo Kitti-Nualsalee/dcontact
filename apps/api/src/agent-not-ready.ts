@@ -102,15 +102,15 @@ export async function recordPostWrapupState(
     });
     return { state: 'BREAK', reasonCode: requested.reasonCode };
   }
-  if (interactionId && (await wrapupLeftVoiceDevice(tx, tenantId, userId, interactionId))) {
-    await tx.agentStateLog.create({
-      data: { tenantId, userId, state: 'BREAK', reason: 'voice_device_changed' },
-    });
-    return { state: 'BREAK' };
-  }
   if (absent) {
     await tx.agentStateLog.create({
       data: { tenantId, userId, state: 'BREAK', reason: WORK_CLOSED_STATE_REASON },
+    });
+    return { state: 'BREAK' };
+  }
+  if (interactionId && (await wrapupLeftVoiceDevice(tx, tenantId, userId, interactionId))) {
+    await tx.agentStateLog.create({
+      data: { tenantId, userId, state: 'BREAK', reason: 'voice_device_changed' },
     });
     return { state: 'BREAK' };
   }

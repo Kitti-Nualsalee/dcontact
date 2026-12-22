@@ -41,6 +41,8 @@ class LeaseServer {
   agentState = 'RESERVED';
   /** a call is offered to the Agent */
   offered = true;
+  /** the server takes the connection but never binds it to the lease */
+  mute = false;
   readonly connections: Connection[] = [];
 
   holder() {
@@ -153,6 +155,7 @@ class LeaseServer {
             void ws.close({ code: 4409, reason: 'work session lease required' });
             return;
           }
+          if (this.mute) return;
           connection.leaseId = message.leaseId;
           ws.send(
             JSON.stringify({
@@ -376,6 +379,20 @@ test('#1340: a socket that stops answering heartbeats is replaced', async ({ bro
   server.socket = 'ok';
   await expect.poll(() => first.closedBy).toBe('client');
   await expect(owner(a)).toHaveText(th('workspace:lease.chip.held'));
+  await a.context().close();
+});
+
+test('#1340: a socket the server never binds is replaced, work in hand or not', async ({
+  browser,
+}) => {
+  const server = new LeaseServer();
+  server.mute = true;
+  const a = await openAgent(browser, server, 'A');
+  await expect.poll(() => server.connections.length).toBe(1);
+  server.busy = true;
+  await expect.poll(() => server.connections.length, { timeout: 15_000 }).toBe(2);
+  server.mute = false;
+  await expect.poll(() => server.connections[0]!.closedBy).toBe('client');
   await a.context().close();
 });
 

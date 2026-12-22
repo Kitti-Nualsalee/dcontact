@@ -294,6 +294,8 @@ const DEVICE_READY_ATTEMPTS = 20;
 const DEVICE_READY_POLL_MS = 1_000;
 /** how long the second unanswered heartbeat may take before the socket counts as dead */
 const LIVE_SILENCE_MS = 5_000;
+/** how long the server may take to bind a new socket to the lease */
+const LIVE_HANDSHAKE_MS = 10_000;
 /** waits between tries to open a lost session socket again: the last one repeats, well within the lease's 60 seconds */
 const LIVE_RECONNECT_MS = [1_000, 2_000, 5_000, 10_000];
 const DTMF_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
@@ -1109,6 +1111,9 @@ function AgentWorkspace({
     let detach: (() => void) | undefined;
     let reconnect: unknown;
     let silence: unknown;
+    let handshake: unknown;
+    /** the socket was given up: its late close says nothing anymore */
+    let abandoned = false;
     let unanswered = 0;
     const timers = workerTimers() ?? window;
     const answered = () => {
@@ -1119,6 +1124,17 @@ function AgentWorkspace({
     const openAgain = () => {
       liveReconnecting.current = true;
       setLiveRetry((value) => value + 1);
+    };
+    const bound = () => {
+      if (handshake !== undefined) timers.clearTimeout(handshake as number);
+      handshake = undefined;
+    };
+    const scheduleReopen = () => {
+      const delay = LIVE_RECONNECT_MS[Math.min(liveLost.current, LIVE_RECONNECT_MS.length - 1)]!;
+      liveLost.current += 1;
+      // jitter: every Agent loses the socket at once when the API restarts. Never under a second: only those timers
+      // keep running in a background tab
+      reconnect = timers.setTimeout(openAgain, Math.max(1_000, delay * (0.75 + Math.random() / 2)));
     };
     // every heartbeat is answered: two without one mean a dead socket the browser has not noticed
     const beat = (message: { type: 'lease:heartbeat'; leaseId: string }) => {
@@ -1137,6 +1153,7 @@ function AgentWorkspace({
             'type' in event &&
             event.type === 'workspace.session'
           ) {
+            bound();
             if (enforced && connection.send)
               detach ??= leaseClient.current?.attachSocket({ send: beat });
             liveLost.current = 0;
@@ -1226,7 +1243,8 @@ function AgentWorkspace({
           if (alert) setGovernanceAlert(alert);
         },
         onDisconnect: (code) => {
-          if (disposed) return;
+          if (disposed || abandoned) return;
+          bound();
           setCustomerInvalidation((value) => value + 1);
           leaseClient.current?.handleSocketClosed(code);
           setGovernanceAlert(governanceGate.markDisconnected());
@@ -1234,19 +1252,25 @@ function AgentWorkspace({
           // that was over) means opening it again, well within the lease's 60 seconds
           if (!enforced || leaseClient.current?.leaseId() !== liveKey) return;
           answered();
-          const delay = LIVE_RECONNECT_MS[Math.min(liveLost.current, LIVE_RECONNECT_MS.length - 1)];
-          liveLost.current += 1;
-          // jitter: every Agent loses the socket at once when the API restarts
-          reconnect = timers.setTimeout(openAgain, delay! * (0.75 + Math.random() / 2));
+          scheduleReopen();
         },
       },
       enforced ? { leaseId: liveKey } : undefined,
     );
     liveConnectionId.current = connection.id;
+    // a socket the server never binds sends no close either: give it up, work in hand or not
+    if (enforced)
+      handshake = timers.setTimeout(() => {
+        if (leaseClient.current?.leaseId() !== liveKey) return;
+        abandoned = true;
+        connection.close();
+        scheduleReopen();
+      }, LIVE_HANDSHAKE_MS);
     return () => {
       disposed = true;
       if (reconnect !== undefined) timers.clearTimeout(reconnect as number);
       answered();
+      bound();
       detach?.();
       liveConnectionId.current = undefined;
       connection.close();

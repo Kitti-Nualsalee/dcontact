@@ -28,6 +28,7 @@ import { WORK_SESSION_LEASES, WorkSessionController } from './work-session-api.j
 import { WorkSessionLeases, type LeaseSignal } from './work-session.js';
 import { VoiceDeviceStore } from './voice-device-store.js';
 import { recordPostWrapupState } from './agent-not-ready.js';
+import { syncAgentWebchatState, WEBCHAT_STATE_REASON } from '@d-contact/router';
 
 const owner = new PrismaClient();
 const application = new PrismaClient({
@@ -1001,10 +1002,10 @@ test('#1340 wrap-ups moved without the voice device leave the agent Not Ready af
   const f = await setup(t);
   const token = `${f.tenantA}|${f.agentA}`;
   const actor = { tenantId: f.tenantA, userId: f.agentA };
-  const save = (id: string) =>
+  const save = (id: string, absent = false) =>
     withTenantDatabaseTransaction(application, f.tenantA, async (tx) => {
       await tx.interaction.update({ where: { id }, data: { state: 'COMPLETED' } });
-      return recordPostWrapupState(tx, f.tenantA, f.agentA, false, id);
+      return recordPostWrapupState(tx, f.tenantA, f.agentA, absent, id);
     });
   const move = async (from: string, carry = false) => {
     f.advance(60 * 60_000);
@@ -1045,6 +1046,30 @@ test('#1340 wrap-ups moved without the voice device leave the agent Not Ready af
   const carried = await f.interaction('WRAPUP');
   lease = await move(lease, true);
   assert.deepEqual(await save(carried), { state: 'AVAILABLE' });
+
+  // work the server closed by itself keeps its own reason
+  await holdDevice(lease);
+  const closed = await f.interaction('WRAPUP');
+  lease = await move(lease);
+  assert.deepEqual(await save(closed, true), { state: 'BREAK' });
+  assert.deepEqual(await latest(), { state: 'BREAK', reason: 'wrapup_auto_closed' });
+
+  // a moved chat: the state web chat owns ends Not Ready too
+  await holdDevice(lease);
+  const chat = await f.interaction('WRAPUP', 'WEBCHAT');
+  lease = await move(lease);
+  await owner.agentStateLog.create({
+    data: { ...actor, state: 'ACW', reason: WEBCHAT_STATE_REASON },
+  });
+  await withTenantDatabaseTransaction(application, f.tenantA, async (tx) => {
+    // closed without the result form, which this test is not about
+    await tx.interaction.update({ where: { id: chat }, data: { agentId: null } });
+    await syncAgentWebchatState(tx, f.tenantA, f.agentA, {
+      workCompleted: true,
+      interactionId: chat,
+    });
+  });
+  assert.deepEqual(await latest(), { state: 'BREAK', reason: 'voice_device_changed' });
 
   // wrap-ups moved from a lease that never had a device are not affected
   await owner.agentWorkSessionLease.update({
