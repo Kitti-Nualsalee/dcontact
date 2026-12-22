@@ -498,6 +498,27 @@ test('API leaves by failed on an error status, and when the result is lost', () 
   assert.ok(lost.run.trace.some((entry) => entry.note === 'call-lost'));
 });
 
+test('API restricted by Contact Governance leaves by failed and says why', () => {
+  const compiled = compile(apiFlow());
+  const first = begin(compiled);
+  const restricted = step(
+    compiled,
+    first.run,
+    { type: 'http.result', token: token(first.run), ok: false, error: 'RESTRICTED' },
+    env(1),
+  );
+  assert.ok(restricted.run.trace.some((entry) => entry.note === 'restricted'));
+  assert.ok(restricted.run.trace.some((entry) => entry.port === 'failed'));
+  // even an answer that looks fine is not taken when it says it was restricted
+  const odd = step(
+    compiled,
+    first.run,
+    { type: 'http.result', token: token(first.run), ok: true, status: 200, error: 'RESTRICTED' },
+    env(1),
+  );
+  assert.ok(odd.run.trace.some((entry) => entry.port === 'failed'));
+});
+
 test('a missing or mistyped result becomes null', () => {
   const compiled = compile(apiFlow());
   const first = begin(compiled);
