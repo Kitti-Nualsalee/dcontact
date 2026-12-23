@@ -16,8 +16,13 @@
 //                      (GET /orders/000 is 404)
 //   anything else    → asks again with quick replies
 //
+// A voice session (#1365, channel VOICE) gets 202 at `start`: the bot talks on the SIP call D-Contact places to it, then
+// sends one final reply to replyUrl after SAMPLE_BOT_VOICE_MS. The BOT node's input `scenario` picks the reply:
+//   "resolved" (default) → resolved with outputs; "handoff" → handoff with a summary; "none" → nothing at all
+// The names of the inputs it got (never their values) are logged, so a trial can check what left D-Contact.
+//
 // Env: SAMPLE_BOT_SECRET (required), SAMPLE_BOT_HOST (default 0.0.0.0), SAMPLE_BOT_PORT (default 8895),
-// SAMPLE_BOT_LATE_MS (default 3000).
+// SAMPLE_BOT_LATE_MS (default 3000), SAMPLE_BOT_VOICE_MS (default 8000).
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 
@@ -25,6 +30,7 @@ const secret = process.env.SAMPLE_BOT_SECRET ?? '';
 const host = process.env.SAMPLE_BOT_HOST ?? '0.0.0.0';
 const port = Number(process.env.SAMPLE_BOT_PORT ?? 8895);
 const lateMs = Number(process.env.SAMPLE_BOT_LATE_MS ?? 3000);
+const voiceMs = Number(process.env.SAMPLE_BOT_VOICE_MS ?? 8000);
 const toleranceSec = 300;
 const maxBody = 64 * 1024;
 
@@ -140,14 +146,17 @@ function answer(request) {
   };
 }
 
-async function replyLate(request) {
-  await new Promise((done) => setTimeout(done, lateMs));
-  const reply = {
+async function replyLate(
+  request,
+  reply = {
     sessionId: request.sessionId,
     turn: request.turn,
     status: 'continue',
     messages: [{ type: 'text', text: TEXT.late }],
-  };
+  },
+  delayMs = lateMs,
+) {
+  await new Promise((done) => setTimeout(done, delayMs));
   replies.set(`${request.sessionId}:${request.turn}`, reply);
   const url = new URL(request.replyUrl);
   const body = JSON.stringify(reply);
@@ -176,6 +185,7 @@ function onBot(request, res) {
     return send(res, 400, { code: 'BAD_REQUEST' });
   }
   log('turn', { kind: request.event, turn: request.turn, channel: request.channel });
+  if (request.channel === 'VOICE' && request.event === 'start') return onVoice(request, res);
   if (request.event === 'end') {
     sessions.delete(request.sessionId);
     gathered.delete(request.sessionId);
@@ -201,6 +211,35 @@ function onBot(request, res) {
   if (replies.size > 5000) replies.delete(replies.keys().next().value);
   said(request.sessionId, 'bot', reply.messages.map((m) => m.text).join(' '));
   send(res, 200, reply);
+}
+
+/** a voice session: 202 now, the one final reply after the talk on the SIP call */
+function onVoice(request, res) {
+  const scenario = String(request.inputs?.scenario ?? 'resolved');
+  log('voice_start', {
+    sessionId: request.sessionId,
+    scenario,
+    inputs: Object.keys(request.inputs ?? {}).sort(),
+    fields: Object.keys(request).sort(),
+    replyUrl: Boolean(request.replyUrl),
+  });
+  if (!request.replyUrl) return send(res, 400, { code: 'NO_REPLY_URL' });
+  send(res, 202);
+  if (scenario === 'none') return;
+  const base = { sessionId: request.sessionId, turn: request.turn, messages: [] };
+  const reply =
+    scenario === 'handoff'
+      ? {
+          ...base,
+          status: 'handoff',
+          outputs: { intent: 'agent' },
+          handoff: {
+            reason: 'customer_request',
+            summary: 'Voice bot: the caller asked for an agent',
+          },
+        }
+      : { ...base, status: 'resolved', outputs: { intent: 'done' } };
+  void replyLate(request, reply, voiceMs);
 }
 
 createServer((req, res) => {
