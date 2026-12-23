@@ -168,7 +168,8 @@ import { createChatFlowHost } from './flow-chat-wiring.js';
 import { FlowAutomation } from './flow-automation.js';
 import { FLOW_AUTOMATION, FlowAutomationController } from './flow-automation-api.js';
 import { FlowOutboundWorker } from './flow-outbound-worker.js';
-import { FlowCallbacks, parseCallbackBaseUrl } from './flow-callbacks.js';
+import { FlowCallbacks, flowReplyUrl, parseCallbackBaseUrl } from './flow-callbacks.js';
+import { deliverFlowAnswerTo } from './flow-voice-answers.js';
 import { FLOW_CALLBACKS, FlowCallbacksController } from './flow-callbacks-api.js';
 import { BusinessHoursSettings } from './business-hours-settings.js';
 import { configuredPromptStorage } from './prompt-storage.js';
@@ -781,9 +782,16 @@ if (flowsEnabled) {
   flowOutbound = new FlowOutboundWorker(
     prisma,
     flowAutomationBox,
-    (tenantId, interactionId, answer, claim) =>
+    // #1365 a voice bot's answer is kept for the voice flow host in the telephony node
+    deliverFlowAnswerTo(prisma, (tenantId, interactionId, answer, claim) =>
       webchat.deliverFlowAnswer(tenantId, interactionId, answer, claim),
-    { allowPrivate: flowConnectionsAllowPrivate },
+    ),
+    {
+      allowPrivate: flowConnectionsAllowPrivate,
+      replyUrl: flowCallbackBaseUrl
+        ? (tenantId, connectionId) => flowReplyUrl(flowCallbackBaseUrl, tenantId, connectionId)
+        : undefined,
+    },
   );
   const worker = flowOutbound;
   // a private endpoint is for a test stack only: say so where an operator reads the start of the log
@@ -803,6 +811,12 @@ if (flowsEnabled) {
     work: () => worker.discover(),
   });
   startBackgroundLoop({ name: 'flow.outbound', intervalMs: 5_000, work: () => worker.runAll() });
+  // #1365 a voice flow writes its bot's request in the telephony node, which cannot wake this worker
+  startBackgroundLoop({
+    name: 'flow.outbound.voice',
+    intervalMs: 1_000,
+    work: () => worker.runVoice(),
+  });
 }
 if (webchatEnabled) {
   // the socket carries only "your chats changed"; the Workspace reads them again over HTTP
@@ -1217,8 +1231,9 @@ class WorkspaceSessionController {
             useValue: new FlowCallbacks(
               prisma,
               flowAutomationBox,
-              (tenantId, id, answer, claim) =>
+              deliverFlowAnswerTo(prisma, (tenantId, id, answer, claim) =>
                 webchat.deliverFlowAnswer(tenantId, id, answer, claim),
+              ),
               { callbackBaseUrl: flowCallbackBaseUrl },
             ),
           },
