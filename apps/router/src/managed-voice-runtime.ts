@@ -267,6 +267,12 @@ export class ManagedVoiceRuntime {
       this.perform(
         event,
         await this.flowTurn(event, async (transaction, call, now) => {
+          if (event.type === 'bot.leg')
+            return this.deliver(transaction, event.tenantId, call, now, {
+              type: 'bot.leg',
+              legUuid: event.legUuid,
+              state: event.state,
+            });
           if (event.type === 'digit') {
             if (!/^[0-9*#]$/.test(event.digit)) return;
             return this.deliver(transaction, event.tenantId, call, now, {
@@ -502,8 +508,10 @@ export class ManagedVoiceRuntime {
     try {
       while (actions.length) {
         let unplayable: string | undefined;
+        let unreached: string | undefined;
         for (const [index, action] of actions.entries()) {
-          let result: 'DONE' | 'PLAYING' | 'UNPLAYABLE' | 'GONE' = 'DONE';
+          let result: 'DONE' | 'PLAYING' | 'UNPLAYABLE' | 'DIALING' | 'UNAVAILABLE' | 'GONE' =
+            'DONE';
           if (action.type === 'answer')
             // a line that cannot be answered is ended instead of ringing until the flow's limit
             result = await port.answer(call).catch(() => 'GONE' as const);
@@ -517,6 +525,14 @@ export class ManagedVoiceRuntime {
           } else if (action.type === 'play') {
             result = await port.play(call, action).catch(() => 'UNPLAYABLE' as const);
             if (result === 'UNPLAYABLE') unplayable = action.token;
+          } else if (action.type === 'bot.dial') {
+            // #1365 a bot that cannot be called is a failure of the bot, not of the call
+            result = port.dialBot
+              ? await port.dialBot(call, action).catch(() => 'UNAVAILABLE' as const)
+              : 'UNAVAILABLE';
+            if (result === 'UNAVAILABLE') unreached = action.token;
+          } else if (action.type === 'bot.hangup') {
+            await port.hangupBot?.(call, action.legUuid).catch(() => undefined);
           }
           // playing something else already replaces the current sound
           else if (!actions.slice(index + 1).some(({ type }) => type === 'play' || type === 'wait'))
@@ -525,6 +541,17 @@ export class ManagedVoiceRuntime {
             await this.record({ ...call, type: 'call.hangup' });
             return;
           }
+        }
+        if (unreached !== undefined) {
+          const token = unreached;
+          actions = await this.flowTurn(call, (transaction, current, now) =>
+            this.deliver(transaction, call.tenantId, current, now, {
+              type: 'participant.error',
+              token,
+              error: 'UNAVAILABLE',
+            }),
+          );
+          continue;
         }
         if (unplayable === FAREWELL_TOKEN)
           // the line stays open for the length of the message: let it ring instead of going silent

@@ -25,6 +25,14 @@ import {
   type QueueStatusSnapshot,
 } from '@d-contact/flow-engine';
 import { loadFlowBusinessHours } from './flow-environment.js';
+import {
+  VOICE_BOT_POLL_MS,
+  closeVoiceBotSessions,
+  voiceBotDue,
+  voiceBotLeg,
+  voiceBotSend,
+  type VoiceBotAction,
+} from './voice-flow-bot.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -61,6 +69,16 @@ export interface ManagedVoiceFlowPort {
   exists(call: ManagedVoiceFlowCall): Promise<boolean>;
   /** Fetches files a call may need soon; never fails. */
   prepare(tenantId: string, clips: readonly string[]): void;
+  /**
+   * #1365 joins the caller to a voice bot at an outside number over the tenant's outside route. The answer and the
+   * end of the bot's leg are reported as `bot.leg`; `UNAVAILABLE` = the call could not be placed at all.
+   */
+  dialBot?(
+    call: ManagedVoiceFlowCall,
+    bot: { legUuid: string; sessionId: string; number: string; ringSec: number },
+  ): Promise<'DIALING' | 'UNAVAILABLE' | 'GONE'>;
+  /** #1365 ends the bot's leg; the caller stays on the line for the flow. */
+  hangupBot?(call: ManagedVoiceFlowCall, legUuid: string): Promise<void>;
 }
 
 /** Playback token of the waiting sound; the engine's own tokens never look like this. */
@@ -72,6 +90,8 @@ export type ManagedVoiceFlowEvent = ManagedVoiceFlowCall &
   (
     | { type: 'digit'; inputId: string; digit: string }
     | { type: 'playback.ended'; token: string; completed: boolean }
+    /** #1365 the leg of a voice bot the flow handed the call to */
+    | { type: 'bot.leg'; legUuid: string; state: 'answered' | 'ended' }
   );
 
 export type VoiceFlowAction =
@@ -79,7 +99,8 @@ export type VoiceFlowAction =
   | { type: 'prepare'; clips: readonly string[] }
   | { type: 'play'; token: string; clips: readonly string[] }
   | { type: 'wait'; clips: readonly string[] }
-  | { type: 'stop' };
+  | { type: 'stop' }
+  | VoiceBotAction;
 
 export interface VoiceFlowOutcome {
   /**
@@ -204,22 +225,62 @@ export class ManagedVoiceFlow {
     tenantId: string,
     interactionId: string,
     now: Date,
-    event: FlowEvent | { type: 'due' },
+    event:
+      | FlowEvent
+      | { type: 'due' }
+      /** #1365 the leg of the voice bot answered or ended */
+      | { type: 'bot.leg'; legUuid: string; state: 'answered' | 'ended' },
   ): Promise<VoiceFlowOutcome | null> {
     const run = await this.openRun(tx, tenantId, interactionId);
     if (!run) return null;
+    if (event.type === 'bot.leg') {
+      // an end without the bot's report sends the flow on; a kept report is taken when the run is due
+      const ended = await voiceBotLeg(tx, tenantId, run, event.legUuid, event.state, now);
+      if (!ended) return null;
+      return this.deliver(tx, tenantId, interactionId, now, ended);
+    }
     const { compiled } = (await tx.flowVersion.findFirstOrThrow({
       where: { tenantId, id: run.versionId },
       select: { compiled: true },
     })) as unknown as { compiled: CompiledFlowV1 };
     const wait = run.state.wait;
-    const engineEvent: FlowEvent | null =
+    let engineEvent: FlowEvent | null =
       event.type !== 'due' ? event : wait ? { type: 'timer', token: wait.token } : null;
+    const actions: VoiceFlowAction[] = [];
+    if (event.type === 'due' && wait?.kind === 'PARTICIPANT') {
+      // #1365 a voice bot: its kept answer, the call to dial, or the session's own time limit
+      const node = compiled.nodes[wait.nodeId];
+      const ringSec =
+        (node?.config as { turnTimeoutSec?: number } | undefined)?.turnTimeoutSec ?? 10;
+      const bot = await voiceBotDue(tx, tenantId, run, now, ringSec);
+      actions.push(...bot.actions);
+      if (bot.event) engineEvent = bot.event;
+      else if (new Date(wait.expiresAt) > now) {
+        await this.rewake(
+          tx,
+          tenantId,
+          run,
+          bot.poll ? new Date(now.getTime() + VOICE_BOT_POLL_MS) : null,
+        );
+        return actions.length ? { kind: 'OPEN', actions } : null;
+      }
+    }
     if (!engineEvent) return null;
     const env = await this.environment(tx, tenantId, compiled, now);
     const result = step(compiled, run.state, engineEvent, env);
-    if (result.ignored) return null;
-    return this.apply(tx, tenantId, run, compiled, result, env);
+    if (result.ignored) {
+      if (event.type === 'due') await this.rewake(tx, tenantId, run, null);
+      return actions.length ? { kind: 'OPEN', actions } : null;
+    }
+    const outcome = await this.apply(tx, tenantId, run, compiled, result, env);
+    return { kind: outcome.kind, actions: [...actions, ...outcome.actions] };
+  }
+
+  /** A due run with nothing to do yet: wake it at `at`, or at the time its wait ends. */
+  private async rewake(tx: Tx, tenantId: string, run: RunRow, at: Date | null): Promise<void> {
+    const wakeAt = at ?? nextWakeAt(run.state);
+    await tx.$executeRaw`UPDATE flow_runs SET wake_at=${wakeAt}
+      WHERE tenant_id=${tenantId}::uuid AND id=${run.id}::uuid`;
   }
 
   /** The caller hung up, or the runtime ended the call, while the flow held it; the runtime ends the work. */
@@ -267,6 +328,9 @@ export class ManagedVoiceFlow {
           '{wait}','null'::jsonb),'{outcome}',
           jsonb_build_object('kind','FAILED','nodeId',state->'nodeId','reason',${reason}::text))
       WHERE tenant_id=${tenantId}::uuid AND id=${runId}::uuid`;
+    // #1365 a bot session of the run ends with it; nothing drives it again
+    await tx.$executeRaw`UPDATE automation_sessions SET status='ENDED',ended_at=${now},voice_answer=NULL
+      WHERE tenant_id=${tenantId}::uuid AND run_id=${runId}::uuid AND status='OPEN'`;
   }
 
   /** Calls of this node whose flow waits for a key or a playback past its time. */
@@ -315,13 +379,27 @@ export class ManagedVoiceFlow {
     const actions: VoiceFlowAction[] = [];
     let kind: VoiceFlowOutcome['kind'] = 'OPEN';
     let state = first.run;
+    let polling = false;
     const pending = [...first.effects];
     while (pending.length) {
       const effect = pending.shift()!;
       if (effect.type === 'play')
         actions.push({ type: 'play', token: effect.token, clips: lower(effect.clips) });
       else if (effect.type === 'playback.stop') actions.push({ type: 'stop' });
-      else if (effect.type === 'enqueue') {
+      else if (effect.type === 'participant.send') {
+        const bot = await voiceBotSend(tx, tenantId, { ...run, state }, effect, env.now);
+        actions.push(...bot.actions);
+        // the caller hears ringing while the bot is reached
+        if (bot.waiting) {
+          actions.push({ type: 'wait', clips: [] });
+          polling = true;
+        }
+        if (bot.event) {
+          const next = step(compiled, state, bot.event, env);
+          state = next.run;
+          pending.push(...next.effects);
+        }
+      } else if (effect.type === 'enqueue') {
         const queueId =
           (await this.usableQueue(tx, tenantId, effect.queueId)) ??
           (await this.usableQueue(tx, tenantId, effect.fallbackQueueId));
@@ -364,9 +442,15 @@ export class ManagedVoiceFlow {
       kind = routed ? 'QUEUED' : 'FAILED';
       if (routed) actions.push({ type: 'wait', clips: [] });
     }
+    await closeVoiceBotSessions(tx, tenantId, run.id, state, env.now);
     const terminal = isTerminal(state);
     if (terminal) state = { ...state, vars: maskSensitive(compiled, state) };
-    const wakeAt = terminal ? null : nextWakeAt(state);
+    const waitsForBot = polling && state.wait?.kind === 'PARTICIPANT';
+    const wakeAt = terminal
+      ? null
+      : waitsForBot
+        ? new Date(env.now.getTime() + VOICE_BOT_POLL_MS)
+        : nextWakeAt(state);
     await tx.$executeRaw`
       UPDATE flow_runs SET state=${JSON.stringify(state)}::jsonb,status=${state.status},
         outcome=${state.outcome?.kind ?? null},wake_at=${wakeAt},ended_at=${terminal ? env.now : null},

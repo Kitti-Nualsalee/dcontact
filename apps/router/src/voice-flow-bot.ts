@@ -1,0 +1,324 @@
+/**
+ * #1365 the BOT node of a voice flow: the call goes to an outside voice bot (`VOICE_SIP`, ADR-042 §10).
+ *
+ * - The session starts like an outside chat bot's: a `start` request of `dc.participant.v1` is written for the API's
+ *   outbound worker, which signs and sends it to the participant's endpoint (with the inputs the node lists, redacted
+ *   as the participant says). The SIP call carries only the session id.
+ * - Once the bot took the request (HTTP 202, or a `continue` answer) the host dials it at its outside number over the
+ *   tenant's outside route and joins the caller to it. Nothing of the call with the bot is recorded.
+ * - The bot reports to the `replyUrl` of the request. The API keeps that answer on the session and wakes the run; the
+ *   host gives it to the flow on its next tick and hangs up the bot's leg if it is still there.
+ * - A bot that hangs up without reporting is a failure; one that never took the request is late (timeout).
+ * - The voice host runs in the telephony node, so the outbound worker and this host only meet in the database.
+ */
+import { Prisma } from '@d-contact/db';
+import {
+  PARTICIPANT_PROTOCOL,
+  redactValues,
+  type FlowEffect,
+  type FlowEvent,
+  type FlowRunState,
+  type FlowScalar,
+  type ParticipantRequestV1,
+} from '@d-contact/flow-engine';
+import { automationRestricted } from './flow-governance.js';
+
+type Tx = Prisma.TransactionClient;
+type SendEffect = Extract<FlowEffect, { type: 'participant.send' }>;
+type BotEvent = Extract<FlowEvent, { type: 'participant.reply' | 'participant.error' }>;
+
+/** How often a run whose bot has not taken the call yet is looked at again. */
+export const VOICE_BOT_POLL_MS = 1_000;
+
+export type VoiceBotAction =
+  | {
+      type: 'bot.dial';
+      token: string;
+      legUuid: string;
+      sessionId: string;
+      number: string;
+      ringSec: number;
+    }
+  | { type: 'bot.hangup'; legUuid: string };
+
+interface BotRun {
+  id: string;
+  interactionId: string;
+  state: FlowRunState;
+}
+
+interface SessionRow {
+  id: string;
+  status: string;
+  startedAt: Date;
+  voiceLegUuid: string | null;
+  voiceDialedAt: Date | null;
+  voiceAnswer: Prisma.JsonValue | null;
+}
+
+/** What the host does for a `participant.send` of a voice flow; the event goes to the flow at once when set. */
+export async function voiceBotSend(
+  tx: Tx,
+  tenantId: string,
+  run: BotRun,
+  effect: SendEffect,
+  now: Date,
+): Promise<{ event: BotEvent | null; actions: VoiceBotAction[]; waiting: boolean }> {
+  const none = { event: null, actions: [], waiting: false };
+  if (effect.event === 'end') {
+    const session = await openSession(tx, tenantId, run.id, effect.sessionKey);
+    if (!session) return none;
+    await writeRequest(tx, tenantId, run, effect, session.id, null);
+    return {
+      ...none,
+      actions: session.voiceLegUuid ? [{ type: 'bot.hangup', legUuid: session.voiceLegUuid }] : [],
+    };
+  }
+  const error = (code: 'UNAVAILABLE' | 'REFUSED' | 'RESTRICTED') => ({
+    ...none,
+    event: effect.token
+      ? { type: 'participant.error' as const, token: effect.token, error: code }
+      : null,
+  });
+  // a voice bot has no turns after its start: anything else is a flow it does not belong to
+  if (effect.event !== 'start' || !effect.token) return error('UNAVAILABLE');
+  const participant = await tx.automationParticipant.findFirst({
+    where: { tenantId, id: effect.participantId },
+    select: {
+      id: true,
+      kind: true,
+      enabled: true,
+      dialNumber: true,
+      redact: true,
+      monthlySessionLimit: true,
+      connection: { select: { enabled: true } },
+    },
+  });
+  if (
+    !participant?.enabled ||
+    participant.kind !== 'VOICE_SIP' ||
+    !participant.dialNumber ||
+    participant.connection?.enabled !== true
+  )
+    return error('REFUSED');
+  // ADR-042 §10: a customer Contact Governance restricts is not handed to a bot at all
+  if (await automationRestricted(tx, tenantId, run.interactionId, 'VOICE', now))
+    return error('RESTRICTED');
+  if (participant.monthlySessionLimit !== null) {
+    // as for chat bots, the count and the new row are not serialised: a busy month may go a few over
+    const used = await tx.automationSession.count({
+      where: {
+        tenantId,
+        participantId: participant.id,
+        startedAt: { gte: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)) },
+      },
+    });
+    if (used >= participant.monthlySessionLimit) return error('REFUSED');
+  }
+  const [row] = await tx.$queryRaw<{ id: string }[]>`
+    INSERT INTO automation_sessions (tenant_id, participant_id, run_id, interaction_id, session_key, turns,
+      started_at)
+    VALUES (${tenantId}::uuid, ${participant.id}::uuid, ${run.id}::uuid, ${run.interactionId}::uuid,
+      ${effect.sessionKey}, 1, ${now})
+    ON CONFLICT (tenant_id, run_id, session_key) DO UPDATE SET session_key = EXCLUDED.session_key
+    RETURNING id`;
+  const inputs = effect.inputs
+    ? redactValues(effect.inputs as Record<string, FlowScalar>, participant.redact)
+    : undefined;
+  await writeRequest(tx, tenantId, run, effect, row!.id, inputs);
+  return { ...none, waiting: true };
+}
+
+/**
+ * A due run waiting for its voice bot: the bot's answer kept by the API, the call to dial once the bot took the
+ * request, or nothing yet. `poll` = look again soon (the bot has not taken the call).
+ */
+export async function voiceBotDue(
+  tx: Tx,
+  tenantId: string,
+  run: BotRun,
+  now: Date,
+  ringSec: number,
+): Promise<{ event: BotEvent | null; actions: VoiceBotAction[]; poll: boolean }> {
+  const wait = run.state.wait;
+  const nothing = { event: null, actions: [], poll: false };
+  if (wait?.kind !== 'PARTICIPANT') return nothing;
+  const session = await openSession(tx, tenantId, run.id, wait.sessionKey);
+  if (!session) return nothing;
+  const hangup: VoiceBotAction[] = session.voiceLegUuid
+    ? [{ type: 'bot.hangup', legUuid: session.voiceLegUuid }]
+    : [];
+  const answer = readAnswer(session.voiceAnswer, wait.token);
+  if (answer && !(answer.type === 'participant.reply' && answer.reply.status === 'continue')) {
+    await tx.$executeRaw`UPDATE automation_sessions SET voice_answer = NULL
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${session.id}::uuid`;
+    return { event: answer, actions: hangup, poll: false };
+  }
+  if (session.voiceDialedAt) return nothing;
+  const [start] = await tx.$queryRaw<{ status: string }[]>`
+    SELECT status FROM flow_outbound_requests
+    WHERE tenant_id = ${tenantId}::uuid AND session_id = ${session.id}::uuid AND turn = 1`;
+  const took = start?.status === 'AWAITING_CALLBACK' || answer !== null;
+  if (!took) {
+    // a bot that never took the request is late, as a chat bot that never answers (#1347)
+    if (now.getTime() - session.startedAt.getTime() >= ringSec * 1_000)
+      return {
+        event: { type: 'participant.error', token: wait.token, error: 'TIMEOUT' },
+        actions: [],
+        poll: false,
+      };
+    return { ...nothing, poll: true };
+  }
+  const participant = await tx.automationSession.findFirstOrThrow({
+    where: { tenantId, id: session.id },
+    select: { participant: { select: { dialNumber: true } } },
+  });
+  const number = participant.participant.dialNumber;
+  if (!number)
+    return {
+      event: { type: 'participant.error', token: wait.token, error: 'UNAVAILABLE' },
+      actions: [],
+      poll: false,
+    };
+  const [dialed] = await tx.$queryRaw<{ legUuid: string }[]>`
+    UPDATE automation_sessions SET voice_leg_uuid = gen_random_uuid(), voice_dialed_at = ${now},
+      voice_answer = NULL
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${session.id}::uuid AND voice_dialed_at IS NULL
+    RETURNING voice_leg_uuid AS "legUuid"`;
+  if (!dialed) return nothing;
+  return {
+    event: null,
+    actions: [
+      {
+        type: 'bot.dial',
+        token: wait.token,
+        legUuid: dialed.legUuid,
+        sessionId: session.id,
+        number,
+        ringSec,
+      },
+    ],
+    poll: false,
+  };
+}
+
+/**
+ * The bot's leg answered or ended. An end without a report is the bot failing: returns the event for the flow.
+ * A report that is already kept is taken by `voiceBotDue` instead.
+ */
+export async function voiceBotLeg(
+  tx: Tx,
+  tenantId: string,
+  run: BotRun,
+  legUuid: string,
+  state: 'answered' | 'ended',
+  now: Date,
+): Promise<BotEvent | null> {
+  const wait = run.state.wait;
+  if (wait?.kind !== 'PARTICIPANT') return null;
+  const session = await openSession(tx, tenantId, run.id, wait.sessionKey);
+  if (session?.voiceLegUuid !== legUuid) return null;
+  if (state === 'answered') {
+    await tx.$executeRaw`UPDATE automation_sessions SET voice_answered_at = coalesce(voice_answered_at, ${now})
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${session.id}::uuid`;
+    return null;
+  }
+  const answer = readAnswer(session.voiceAnswer, wait.token);
+  if (answer && !(answer.type === 'participant.reply' && answer.reply.status === 'continue'))
+    return null;
+  return { type: 'participant.error', token: wait.token, error: 'UNAVAILABLE' };
+}
+
+/** Bot sessions of a run the flow has left: their status from the port the flow took, as for chat bots. */
+export async function closeVoiceBotSessions(
+  tx: Tx,
+  tenantId: string,
+  runId: string,
+  state: FlowRunState,
+  now: Date,
+): Promise<void> {
+  const open = await tx.automationSession.findMany({
+    where: { tenantId, runId, status: 'OPEN' },
+    select: { id: true, sessionKey: true },
+  });
+  for (const session of open) {
+    if (state.wait?.kind === 'PARTICIPANT' && state.wait.sessionKey === session.sessionKey)
+      continue;
+    const nodeId = session.sessionKey.split('.')[0];
+    const exit = [...state.trace]
+      .reverse()
+      .find(
+        (entry) =>
+          entry.nodeId === nodeId &&
+          ['resolved', 'handoff', 'failed', 'timeout'].includes(entry.port ?? ''),
+      );
+    const status = exit ? exit.port!.toUpperCase() : 'ENDED';
+    await tx.automationSession.updateMany({
+      where: { tenantId, id: session.id, status: 'OPEN' },
+      data: {
+        status,
+        endedAt: now,
+        voiceAnswer: Prisma.DbNull,
+        ...(status === 'HANDOFF' && state.handoff?.reason
+          ? { handoffReason: state.handoff.reason.slice(0, 100) }
+          : {}),
+      },
+    });
+  }
+}
+
+async function openSession(
+  tx: Tx,
+  tenantId: string,
+  runId: string,
+  sessionKey: string,
+): Promise<SessionRow | null> {
+  return tx.automationSession.findFirst({
+    where: { tenantId, runId, sessionKey },
+    select: {
+      id: true,
+      status: true,
+      startedAt: true,
+      voiceLegUuid: true,
+      voiceDialedAt: true,
+      voiceAnswer: true,
+    },
+  });
+}
+
+/** The kept answer, if it is for the request the flow waits on. */
+function readAnswer(value: Prisma.JsonValue | null, token: string): BotEvent | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const answer = value as unknown as BotEvent;
+  if (answer.token !== token) return null;
+  return answer.type === 'participant.reply' || answer.type === 'participant.error' ? answer : null;
+}
+
+async function writeRequest(
+  tx: Tx,
+  tenantId: string,
+  run: BotRun,
+  effect: SendEffect,
+  sessionId: string,
+  inputs: Record<string, FlowScalar> | undefined | null,
+): Promise<void> {
+  const request: ParticipantRequestV1 = {
+    protocol: PARTICIPANT_PROTOCOL,
+    sessionId,
+    interactionId: run.interactionId,
+    channel: 'VOICE',
+    turn: effect.turn,
+    event: effect.event,
+    language: run.state.language,
+    ...(inputs ? { inputs } : {}),
+    ...(effect.reason ? { reason: effect.reason } : {}),
+    deadlineMs: effect.deadlineMs,
+    // the API's outbound worker adds the replyUrl: the callback base is its setting
+  };
+  await tx.$executeRaw`
+    INSERT INTO flow_outbound_requests (tenant_id, run_id, interaction_id, kind, token, session_id, turn,
+      participant_id, payload)
+    VALUES (${tenantId}::uuid, ${run.id}::uuid, ${run.interactionId}::uuid, 'PARTICIPANT', ${effect.token},
+      ${sessionId}::uuid, ${effect.turn}, ${effect.participantId}::uuid, ${JSON.stringify(request)}::jsonb)
+    ON CONFLICT (tenant_id, session_id, turn) WHERE session_id IS NOT NULL DO NOTHING`;
+}
