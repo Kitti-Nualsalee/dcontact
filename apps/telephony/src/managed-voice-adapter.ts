@@ -127,6 +127,34 @@ export class FreeSwitchManagedVoiceAdapter implements ManagedVoiceDirectPort {
       throw new Error('MANAGED_VOICE_INVALID_CONFIGURATION');
   }
 
+  /**
+   * #1365 how a voice bot at an outside number is called: the tenant's outside route, as for an Agent's outside
+   * call (#1129). The bot sees the tenant's number; undefined when the tenant has no usable route to the number.
+   */
+  async botRoute(
+    tenantId: string,
+    number: string,
+  ): Promise<{ dialString: string; variables: Record<string, string> } | undefined> {
+    if (!this.externalRoute || !OUTBOUND_EXTERNAL_NUMBER.test(number)) return undefined;
+    const outbound = await this.externalRoute.settings(tenantId);
+    if (!outbound || !isOutboundCallerId(outbound.callerId)) return undefined;
+    if (outboundNumberDecision(number, outbound.allowedCountryCodes) !== 'ALLOWED')
+      return undefined;
+    const sipDomain = await this.tenantSipDomain(tenantId, 'originate');
+    return {
+      dialString: this.externalRoute.dialTemplate.replace('{number}', number),
+      variables: {
+        origination_caller_id_number: outbound.callerId,
+        origination_caller_id_name: outbound.callerId,
+        // a G.711 trunk; `^^:` makes `:` the list separator, so no comma needs escaping
+        absolute_codec_string: '^^:PCMU:PCMA',
+        // Kamailio takes the tenant from this header and removes it before the trunk (kamailio.cfg FROM_MEDIA)
+        'sip_h_X-DContact-Domain': sipDomain.toLowerCase(),
+        domain_name: sipDomain,
+      },
+    };
+  }
+
   private async tenantSipDomain(
     tenantId: string,
     purpose: ManagedVoiceSipDomainPurpose,

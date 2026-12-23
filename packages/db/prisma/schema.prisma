@@ -8815,6 +8815,12 @@ model AutomationSession {
   handoffReason String?   @map("handoff_reason")
   startedAt     DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
   endedAt       DateTime? @map("ended_at") @db.Timestamptz(3)
+  /// #1365 the call of a voice bot: its leg, when it was dialled, answered and ended, and its answer kept for the voice host
+  voiceLegUuid    String?   @map("voice_leg_uuid") @db.Uuid
+  voiceDialedAt   DateTime? @map("voice_dialed_at") @db.Timestamptz(3)
+  voiceAnsweredAt DateTime? @map("voice_answered_at") @db.Timestamptz(3)
+  voiceEndedAt    DateTime? @map("voice_ended_at") @db.Timestamptz(3)
+  voiceAnswer     Json?     @map("voice_answer")
 
   participant AutomationParticipant @relation(fields: [tenantId, participantId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction, map: "automation_sessions_participant_fkey")
 

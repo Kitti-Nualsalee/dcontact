@@ -19,6 +19,7 @@ import { FlowError } from './flow-errors.js';
 import { FlowOutboundWorker } from './flow-outbound-worker.js';
 import { FlowCallbacks, flowReplyUrl } from './flow-callbacks.js';
 import { signature } from './flow-outbound-http.js';
+import { deliverFlowAnswerTo } from './flow-voice-answers.js';
 
 const CALLBACK_BASE = 'https://api.test/';
 import { WebchatHub } from './webchat-hub.js';
@@ -715,6 +716,11 @@ test('a customer Contact Governance restricts skips the bot and the flow takes f
 
   // a restriction on the whole tenant counts for every customer (last: it holds back the rest)
   skipped(await visitor(restriction('REGULATORY', { tenantWide: true })), 'tenant');
+  // also for a visitor nobody knows yet (#1365): no contact, the tenant's restriction still applies
+  const anonymous = await visitor(async (_contactId, interactionId) => {
+    await owner.interaction.update({ where: { id: interactionId }, data: { contactId: null } });
+  });
+  skipped(anonymous, 'tenant, no contact');
 });
 
 test('an API step does not send the variables of a customer Contact Governance restricts', async () => {
@@ -1399,4 +1405,136 @@ test('a voice bot has an outside number, and only a voice flow can hand a call t
     document: botDocument(voiceBot.id, t.queueId),
   });
   await assert.rejects(authoring.publish(t.admin, chatWithVoiceBot.id, {}), notPublishable);
+});
+
+test('a voice bot gets its request with a replyUrl, and its signed report is kept for the voice host', async () => {
+  const t = await tenant();
+  const { connection, secret } = await t.automation.createConnection(t.admin, {
+    name: 'Voice bot endpoint',
+    baseUrl: await baseUrl(),
+  });
+  const { participant } = await t.automation.createParticipant(t.admin, {
+    name: 'Voice bot',
+    kind: 'VOICE_SIP',
+    connectionId: connection.id,
+    dialNumber: '0820000001',
+  });
+  const authoring = new FlowAuthoring(application);
+  const flow = await authoring.create(t.admin, {
+    name: 'Voice bot flow',
+    family: 'VOICE',
+    document: voiceBotDocument(participant.id),
+  });
+  await authoring.publish(t.admin, flow.id, {});
+  const { publishedVersionId } = await owner.flow.findFirstOrThrow({
+    where: { tenantId: t.tenantId, id: flow.id },
+  });
+  // what the voice flow host in the telephony node writes when the BOT node starts (router voice-flow-bot.ts)
+  const interaction = await owner.interaction.create({
+    data: {
+      tenantId: t.tenantId,
+      channel: 'VOICE',
+      direction: 'INBOUND',
+      state: 'QUEUED',
+      externalId: randomUUID(),
+    },
+  });
+  const token = 'r1.b1';
+  const wait = {
+    kind: 'PARTICIPANT',
+    nodeId: 'bot',
+    token,
+    sessionKey: 'bot.1.1',
+    turn: 1,
+    phase: 'PARTICIPANT',
+  };
+  const run = await owner.flowRun.create({
+    data: {
+      tenantId: t.tenantId,
+      interactionId: interaction.id,
+      flowId: flow.id,
+      flowVersionId: publishedVersionId!,
+      entryKind: 'VOICE_DESTINATION',
+      entryId: randomUUID(),
+      status: 'WAITING',
+      state: { status: 'WAITING', wait, vars: {}, trace: [] },
+    },
+  });
+  const session = await owner.automationSession.create({
+    data: {
+      tenantId: t.tenantId,
+      participantId: participant.id,
+      runId: run.id,
+      interactionId: interaction.id,
+      sessionKey: 'bot.1.1',
+      turns: 1,
+    },
+  });
+  await owner.flowOutboundRequest.create({
+    data: {
+      tenantId: t.tenantId,
+      runId: run.id,
+      interactionId: interaction.id,
+      kind: 'PARTICIPANT',
+      token,
+      sessionId: session.id,
+      turn: 1,
+      participantId: participant.id,
+      payload: {
+        protocol: 'dc.participant.v1',
+        sessionId: session.id,
+        interactionId: interaction.id,
+        channel: 'VOICE',
+        turn: 1,
+        event: 'start',
+        language: 'th',
+        inputs: {},
+        deadlineMs: 10_000,
+      },
+    },
+  });
+  const chatAnswers: string[] = [];
+  const deliver = deliverFlowAnswerTo(application, async (_tenantId, interactionId) => {
+    chatAnswers.push(interactionId);
+  });
+  const worker = new FlowOutboundWorker(application, box, deliver, {
+    allowPrivate: true,
+    replyUrl: (tenantId, connectionId) => flowReplyUrl(CALLBACK_BASE, tenantId, connectionId),
+  });
+  received.length = 0;
+  answer = () => ({ status: 202, body: {} });
+  await worker.runVoice();
+  const sent = JSON.parse(received.at(-1)!.body) as { replyUrl: string; channel: string };
+  assert.equal(sent.channel, 'VOICE');
+  assert.equal(sent.replyUrl, flowReplyUrl(CALLBACK_BASE, t.tenantId, connection.id));
+  const start = await owner.flowOutboundRequest.findFirstOrThrow({
+    where: { tenantId: t.tenantId, turn: 1 },
+  });
+  assert.equal(start.status, 'AWAITING_CALLBACK');
+
+  const callbacks = new FlowCallbacks(application, box, deliver, {
+    callbackBaseUrl: CALLBACK_BASE,
+  });
+  const body = JSON.stringify({
+    protocol: 'dc.participant.v1',
+    sessionId: session.id,
+    turn: 1,
+    status: 'resolved',
+    messages: [],
+    outputs: { intent: 'balance' },
+  });
+  const url = flowReplyUrl(CALLBACK_BASE, t.tenantId, connection.id);
+  const result = await callbacks.receive({
+    tenantId: t.tenantId,
+    connectionId: connection.id,
+    rawBody: Buffer.from(body),
+    signature: signature(secret, Math.floor(Date.now() / 1000), { method: 'POST', url, body }),
+  });
+  assert.deepEqual(result, { status: 200, code: 'ACCEPTED' });
+  assert.deepEqual(chatAnswers, [], 'a voice flow is not a chat');
+  const kept = await owner.automationSession.findFirstOrThrow({ where: { id: session.id } });
+  assert.equal((kept.voiceAnswer as { token: string }).token, token);
+  assert.equal((kept.voiceAnswer as { reply: { status: string } }).reply.status, 'resolved');
+  const woken = await owner.flowRun.findFirstOrThrow({ where: { id: run.id } });
+  assert.ok(woken.wakeAt && woken.wakeAt.getTime() <= Date.now() + 1000, 'the run is due');
 });

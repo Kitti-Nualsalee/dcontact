@@ -4,6 +4,8 @@ import type { TelephonyCallEvent, TelephonyCallEventType } from '@d-contact/shar
 export interface FreeSwitchEvent {
   /** #1112: set on both legs of a Phone call (phone-call-dispatcher.ts) */
   variable_dcontact_phone_call_id?: unknown;
+  /** #1365 the caller a voice bot leg was dialled for */
+  variable_dcontact_bot_call?: unknown;
   'Event-Name'?: unknown;
   'Job-UUID'?: unknown;
   'Job-Command'?: string;

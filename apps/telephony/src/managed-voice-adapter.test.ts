@@ -1194,3 +1194,35 @@ test('#1267 a consult command without its request or with a leg of another call 
     /SCOPE_MISMATCH/,
   );
 });
+
+test('#1365 a voice bot is reached over the tenant outside route with its caller ID; no route, no bot', async () => {
+  const { esl } = callbackSwitch(command.blegUuid);
+  const adapter = new FreeSwitchManagedVoiceAdapter(esl, 'fs-test', 'test.local', externalRoute);
+  assert.deepEqual(await adapter.botRoute(command.tenantId, '0820000001'), {
+    dialString: 'sofia/pstn-sim/0820000001@192.168.31.206:5060',
+    variables: {
+      origination_caller_id_number: '021000004',
+      origination_caller_id_name: '021000004',
+      absolute_codec_string: '^^:PCMU:PCMA',
+      'sip_h_X-DContact-Domain': 'test.local',
+      domain_name: 'test.local',
+    },
+  });
+  assert.equal(
+    await adapter.botRoute('00000000-0000-4000-8000-00000000ffff', '0820000001'),
+    undefined,
+  );
+  assert.equal(
+    await adapter.botRoute(command.tenantId, '+15551234567'),
+    undefined,
+    'country not allowed',
+  );
+  assert.equal(await adapter.botRoute(command.tenantId, '1201'), undefined);
+  assert.equal(
+    await new FreeSwitchManagedVoiceAdapter(esl, 'fs-test', 'test.local').botRoute(
+      command.tenantId,
+      '0820000001',
+    ),
+    undefined,
+  );
+});

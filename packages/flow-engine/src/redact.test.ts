@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { REDACT_KINDS, redactText, redactValues } from './flow-automation-redact.js';
+import { REDACT_KINDS, redactText, redactValues } from './redact.js';
 
 const ALL = [...REDACT_KINDS];
 
