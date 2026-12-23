@@ -59,7 +59,7 @@ function heard(name: string) {
 }
 /** what the sim carrier logged about the bots' calls */
 const botCalls = () =>
-  carrier(`sudo -n grep -a 'voice-bot ' /var/log/asterisk/messages.log | tail -n 40 || true`)
+  carrier(`sudo -n grep -a 'voice-bot ' /var/log/asterisk/messages.log | tail -n 400 || true`)
     .split('\n')
     .filter(Boolean);
 /** calls still up in the bots' dialplan (other calls on the carrier do not count) */
@@ -308,21 +308,36 @@ test('voice bots over SIP on real calls', async ({ browser }) => {
   const ended = (candidate: Run) => candidate.outcome !== null;
   const took = (full: Run, nodeId: string, port: string) =>
     full.trace!.some((entry) => entry.nodeId === nodeId && entry.port === port);
-  /** the carrier's log lines of one bot call, by the session the call carried */
+  /** the carrier's log lines of one bot; a call is found by the lines after `mark` and followed by its session */
   const callsOf = (bot: string) => botCalls().filter((line) => line.includes(`voice-bot ${bot} `));
-  const callLine = async (bot: string, before: number) => {
-    let lines: string[] = [];
+  const mark = (bot: string) => callsOf(bot).at(-1) ?? '';
+  const callLine = async (bot: string, before: string) => {
+    let line = '';
     await expect
       .poll(
         () => {
-          lines = callsOf(bot);
-          return lines.length > before;
+          const lines = callsOf(bot);
+          const fresh = lines.slice(lines.lastIndexOf(before) + 1);
+          line = fresh.find((candidate) => !candidate.includes(' ended ')) ?? '';
+          return line !== '';
         },
         { timeout: 30_000, intervals: [1_000] },
       )
       .toBe(true);
-    return lines.at(-1)!;
+    return line;
   };
+  const sessionOf = (line: string) => /session=([0-9a-f-]{36})/.exec(line)?.[1] ?? 'none';
+  /** the bot's call of this session has ended on the carrier */
+  const botHungUp = (bot: string, line: string) =>
+    expect
+      .poll(
+        () =>
+          callsOf(bot).some(
+            (entry) => entry.includes(sessionOf(line)) && entry.includes(' ended '),
+          ),
+        { timeout: 15_000 },
+      )
+      .toBe(true);
   const pick = async (key: string) => {
     phone('dial', DID);
     await run(at('menu'), 30_000);
@@ -338,7 +353,7 @@ test('voice bots over SIP on real calls', async ({ browser }) => {
     await admin.screenshot({ path: resolve(shots, '01-designer.png') });
 
     if (steps.includes('resolved')) {
-      const before = callsOf('021000099').length;
+      const before = mark('021000099');
       await pick('1');
       const line = await callLine('021000099', before);
       note('resolved.carrier', line);
@@ -352,15 +367,14 @@ test('voice bots over SIP on real calls', async ({ browser }) => {
       note('resolved.botStart', start);
       expect(start?.inputs).toEqual(['scenario']);
       expect(start?.replyUrl).toBe(true);
-      await admin.waitForTimeout(3_000);
       // D-Contact hung the bot up once the result came
-      expect(callsOf('021000099').some((entry) => entry.includes('ended'))).toBe(true);
+      await botHungUp('021000099', line);
       heard('resolved');
       report.resolved = 'ok';
     }
 
     if (steps.includes('handoff')) {
-      const before = callsOf('021000099').length;
+      const before = mark('021000099');
       await pick('2');
       await callLine('021000099', before);
       const { id } = await run(ended, 60_000);
@@ -375,7 +389,7 @@ test('voice bots over SIP on real calls', async ({ browser }) => {
     }
 
     if (steps.includes('hangup')) {
-      const before = callsOf('021000098').length;
+      const before = mark('021000098');
       await pick('3');
       await callLine('021000098', before);
       const { id } = await run(ended, 60_000);
@@ -388,9 +402,9 @@ test('voice bots over SIP on real calls', async ({ browser }) => {
     }
 
     if (steps.includes('noanswer')) {
-      const before = callsOf('021000097').length;
+      const before = mark('021000097');
       await pick('4');
-      await callLine('021000097', before);
+      const line = await callLine('021000097', before);
       const started = Date.now();
       const { id } = await run(ended, 90_000);
       note('noanswer.afterMs', Date.now() - started);
@@ -398,24 +412,21 @@ test('voice bots over SIP on real calls', async ({ browser }) => {
       expect(took(full, 'botNoAnswer', 'failed') || took(full, 'botNoAnswer', 'timeout')).toBe(
         true,
       );
-      await admin.waitForTimeout(3_000);
       // the ringing call to the bot was cancelled
-      expect(callsOf('021000097').at(-1)).toContain('ended');
+      await botHungUp('021000097', line);
       report.noanswer = 'ok';
     }
 
     if (steps.includes('left')) {
-      const before = callsOf('021000099').length;
+      const before = mark('021000099');
       await pick('5');
-      await callLine('021000099', before);
+      const line = await callLine('021000099', before);
       await admin.waitForTimeout(4_000);
       phone('hangup');
-      await expect
-        .poll(() => callsOf('021000099').at(-1) ?? '', { timeout: 15_000 })
-        .toContain('ended');
+      await botHungUp('021000099', line);
       const { id } = await run(ended, 30_000);
       const full = await detail('left', id);
-      note('left.outcome', full.outcome);
+      expect(full.outcome).toBe('ABANDONED');
       await expect.poll(botChannels, { timeout: 15_000 }).toBe(0);
       report.left = 'ok';
     }

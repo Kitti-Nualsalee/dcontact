@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- #1365 simulated trunk receiving a call to a voice bot: only X-DContact-Session with the test's id passes, no other internal header -->
+<scenario name="uas-trunk-session">
+  <recv request="INVITE">
+    <action>
+      <ereg regexp="X-DContact-Session: 0f0e0d0c-0b0a-4909-8807-060504030201" search_in="msg" check_it="true" assign_to="session"/>
+      <ereg regexp="X-DContact-(Domain|Other)" search_in="msg" check_it_inverse="true" assign_to="leak"/>
+      <ereg regexp="SIP/2.0/UDP 172\.30\.50\.20" search_in="hdr" header="Via:" check_it="true" assign_to="via"/>
+    </action>
+  </recv>
+  <Reference variables="session,leak,via"/>
+  <send>
+    <![CDATA[
+SIP/2.0 200 OK
+[last_Via:]
+[last_Record-Route:]
+[last_From:]
+[last_To:];tag=[pid]trunk[call_number]
+[last_Call-ID:]
+[last_CSeq:]
+Contact: <sip:trunk@[local_ip]:[local_port]>
+Content-Type: application/sdp
+Content-Length: [len]
+
+v=0
+o=- 1 1 IN IP[local_ip_type] [local_ip]
+s=-
+c=IN IP[media_ip_type] [media_ip]
+t=0 0
+m=audio [media_port] RTP/AVP 0
+a=rtpmap:0 PCMU/8000
+    ]]>
+  </send>
+  <recv request="ACK"/>
+  <recv request="BYE"/>
+  <send>
+    <![CDATA[
+SIP/2.0 200 OK
+[last_Via:]
+[last_From:]
+[last_To:]
+[last_Call-ID:]
+[last_CSeq:]
+Content-Length: 0
+    ]]>
+  </send>
+</scenario>
