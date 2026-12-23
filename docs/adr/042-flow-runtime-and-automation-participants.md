@@ -135,6 +135,12 @@ ADR-007 เขียนเมื่อ 26 กรกฎาคม 2569 ก่อ�
 - ชนิดและลำดับที่ทำ
   1. `SIMULATOR` และ `EXTERNAL_HTTP` (บอตหรือ AI agent ของลูกค้าหรือเจ้าอื่น) ทำก่อน
   2. `VOICE_SIP` voice bot ภายนอกผ่าน trunk ที่มี ผลกลับทาง callback ของ session แล้วสายกลับเข้าผัง
+     - owner ยืนยัน 23 ธันวาคม 2569 (#1365)
+       - โทรหาบอตด้วยเบอร์ผ่าน external route ของ tenant และใช้ caller ID ของ tenant
+       - ข้อมูลไปทางคำขอ `start` แบบ HTTP ของ endpoint เหมือนบอตแชต สาย SIP มีแค่ `X-DContact-Session`
+       - เบอร์ลูกค้าไปถึงบอตเฉพาะเมื่อกล่องส่งเป็นตัวแปร
+       - ผลกลับทาง `replyUrl` เดิม; บอตวางสายโดยไม่ส่งผลออก `failed`
+       - ไม่บันทึกเสียงช่วงคุยกับบอต และ session ของบอตเสียงยาวได้ไม่เกิน 15 นาที
   3. `BUILT_IN` บอตของเราเองตาม ADR-013 เป็นสายงานแยก เสียบด้วยสัญญาเดียวกัน
   4. `VOICE_STREAM` รอ ASR และ TTS ไทยแบบสดที่ผ่านเกณฑ์ของ voice bot ใน [virtual-agent-knowledge.md §7](../virtual-agent-knowledge.md)
 - ชนิดผู้ร่วมสนทนาทุกชนิดต้องผ่าน contract test กลางชุดเดียว แนวเดียวกับ ASR provider ของ QM
