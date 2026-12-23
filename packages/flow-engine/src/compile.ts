@@ -824,23 +824,28 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
         FLOW_LIMITS.botTurnSecMax,
         at,
       );
-      checkRange(
-        scope,
-        config,
-        'idleTimeoutSec',
-        FLOW_LIMITS.botIdleSecMin,
-        FLOW_LIMITS.botIdleSecMax,
-        at,
-      );
+      // a voice bot holds the line for the whole session: no turns, no wait for the caller to type
+      const voice = scope.family === 'VOICE';
+      if (voice) refuseKeys(scope, config, ['idleTimeoutSec', 'maxTurns'], at);
+      else {
+        checkRange(
+          scope,
+          config,
+          'idleTimeoutSec',
+          FLOW_LIMITS.botIdleSecMin,
+          FLOW_LIMITS.botIdleSecMax,
+          at,
+        );
+        checkRange(scope, config, 'maxTurns', 1, FLOW_LIMITS.botTurnsMax, at);
+      }
       checkRange(
         scope,
         config,
         'sessionTimeoutSec',
         FLOW_LIMITS.botSessionSecMin,
-        FLOW_LIMITS.botSessionSecMax,
+        voice ? FLOW_LIMITS.botVoiceSessionSecMax : FLOW_LIMITS.botSessionSecMax,
         at,
       );
-      checkRange(scope, config, 'maxTurns', 1, FLOW_LIMITS.botTurnsMax, at);
       break;
     }
     case 'API': {

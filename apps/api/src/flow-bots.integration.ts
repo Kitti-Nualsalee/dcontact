@@ -1294,3 +1294,109 @@ test('old, oversized, non-JSON replies and switched-off bots or endpoints are re
   });
   assert.equal((await post(body)).status, 401);
 });
+
+/** #1365: a voice flow that hands the call to a bot and hangs up on every exit */
+function voiceBotDocument(participantId: string): FlowDocumentV1 {
+  return {
+    schemaVersion: 'FLOW_AUTHORING_V1',
+    family: 'VOICE',
+    variables: [],
+    trigger: { nodeId: 'start', type: 'TRIGGER' },
+    nodes: [
+      {
+        nodeId: 'bot',
+        type: 'BOT',
+        config: { participantId, turnTimeoutSec: 10, sessionTimeoutSec: 300 },
+      },
+      { nodeId: 'bye', type: 'END', config: {} },
+    ],
+    edges: [
+      { edgeId: 'e0', source: { nodeId: 'start', portId: 'next' }, target: { nodeId: 'bot' } },
+      ...['resolved', 'handoff', 'failed', 'timeout'].map((portId) => ({
+        edgeId: `e-${portId}`,
+        source: { nodeId: 'bot', portId },
+        target: { nodeId: 'bye' },
+      })),
+    ],
+    settings: { fallbackNodeId: 'bye' },
+  };
+}
+
+test('a voice bot has an outside number, and only a voice flow can hand a call to it', async () => {
+  const t = await tenant();
+  const { connection } = await t.automation.createConnection(t.admin, {
+    name: 'Voice bot endpoint',
+    baseUrl: await baseUrl(),
+  });
+  const refused = (field: string) => (error: unknown) =>
+    error instanceof FlowError &&
+    error.code === 'VALIDATION_FAILED' &&
+    error.detail.field === field;
+  for (const dialNumber of [undefined, '1234', '0812345678; drop', 'sip:bot@example.com'])
+    await assert.rejects(
+      t.automation.createParticipant(t.admin, {
+        name: 'Voice bot',
+        kind: 'VOICE_SIP',
+        connectionId: connection.id,
+        dialNumber,
+      }),
+      refused('dialNumber'),
+    );
+  await assert.rejects(
+    t.automation.createParticipant(t.admin, {
+      name: 'Chat bot',
+      kind: 'EXTERNAL_HTTP',
+      connectionId: connection.id,
+      dialNumber: '0820000001',
+    }),
+    refused('dialNumber'),
+  );
+  const { participant: voiceBot } = await t.automation.createParticipant(t.admin, {
+    name: 'Voice bot',
+    kind: 'VOICE_SIP',
+    connectionId: connection.id,
+    dialNumber: ' 0820000001 ',
+  });
+  assert.equal(voiceBot.kind, 'VOICE_SIP');
+  assert.equal(voiceBot.dialNumber, '0820000001');
+  const { participant: changed } = await t.automation.updateParticipant(t.admin, voiceBot.id, {
+    expectedRevision: voiceBot.revision,
+    dialNumber: '+6620000001',
+  });
+  assert.equal(changed.dialNumber, '+6620000001');
+  await assert.rejects(
+    t.automation.updateParticipant(t.admin, voiceBot.id, {
+      expectedRevision: changed.revision,
+      dialNumber: 'x',
+    }),
+    refused('dialNumber'),
+  );
+  const { participant: chatBot } = await t.automation.createParticipant(t.admin, {
+    name: 'Chat bot',
+    kind: 'EXTERNAL_HTTP',
+    connectionId: connection.id,
+  });
+  assert.equal(chatBot.dialNumber, null);
+
+  const authoring = new FlowAuthoring(application);
+  const notPublishable = (error: unknown) =>
+    error instanceof FlowError && error.code === 'NOT_PUBLISHABLE';
+  const voice = await authoring.create(t.admin, {
+    name: 'Voice bot flow',
+    family: 'VOICE',
+    document: voiceBotDocument(voiceBot.id),
+  });
+  await authoring.publish(t.admin, voice.id, {});
+  const voiceWithChatBot = await authoring.create(t.admin, {
+    name: 'Voice flow, chat bot',
+    family: 'VOICE',
+    document: voiceBotDocument(chatBot.id),
+  });
+  await assert.rejects(authoring.publish(t.admin, voiceWithChatBot.id, {}), notPublishable);
+  const chatWithVoiceBot = await authoring.create(t.admin, {
+    name: 'Chat flow, voice bot',
+    family: 'CHAT',
+    document: botDocument(voiceBot.id, t.queueId),
+  });
+  await assert.rejects(authoring.publish(t.admin, chatWithVoiceBot.id, {}), notPublishable);
+});

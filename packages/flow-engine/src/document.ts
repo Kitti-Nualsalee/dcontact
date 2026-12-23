@@ -54,6 +54,8 @@ export const FLOW_LIMITS = Object.freeze({
   /** BOT: the whole session, counted from its start */
   botSessionSecMin: 30,
   botSessionSecMax: 7_200,
+  /** BOT in a voice flow: a call on the outside line costs per minute (#1365) */
+  botVoiceSessionSecMax: 900,
   botTurnsMax: 50,
   /** BOT: customer messages kept while the participant is still answering */
   botPendingInputs: 5,
@@ -271,9 +273,11 @@ export type FlowStepNode = NodeBase &
           readonly inputs?: readonly ExchangeInput[];
           readonly outputs?: readonly ExchangeOutput[];
           readonly turnTimeoutSec: number;
-          readonly idleTimeoutSec: number;
+          /** CHAT only, required there: a voice bot talks on the line, not in turns */
+          readonly idleTimeoutSec?: number;
           readonly sessionTimeoutSec: number;
-          readonly maxTurns: number;
+          /** CHAT only, required there */
+          readonly maxTurns?: number;
         };
       }
     | {
@@ -327,7 +331,8 @@ export interface FlowDocumentV1 {
 export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly FlowStepNodeType[]>> =
   Object.freeze({
     CHAT: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'BOT', 'API', 'QUEUE', 'END'],
-    VOICE: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'QUEUE', 'END'],
+    // a voice BOT hands the call to a voice bot over SIP (`VOICE_SIP`, #1365)
+    VOICE: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'BOT', 'QUEUE', 'END'],
   });
 
 /** Output ports of a node, derived from its type and config. */

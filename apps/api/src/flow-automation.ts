@@ -4,7 +4,8 @@
  * - connections: an outside endpoint (base URL, timeout) and the secret its requests are signed with.
  *   The secret is made here, shown once when it is made, and kept sealed; no answer carries it again.
  * - participants: who a BOT node hands a conversation to. `SIMULATOR` answers from a script inside the
- *   API; `EXTERNAL_HTTP` is a bot or AI agent behind a connection.
+ *   API; `EXTERNAL_HTTP` is a bot or AI agent behind a connection; `VOICE_SIP` (#1365) is a voice bot that
+ *   gets its start request through a connection and takes the call at an outside number.
  *
  * An Admin changes them, a Supervisor reads them (the same split as flows). Nothing is deleted: a flow
  * version may still name a connection or a participant, so it is switched off instead. Every change is
@@ -13,6 +14,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import { parseSimulatorScript, type SimulatorScript } from '@d-contact/flow-engine';
+import { OUTBOUND_EXTERNAL_NUMBER } from '@d-contact/shared';
 import type { AccountSecretBox } from './account-identity.js';
 import { FlowError, flowUuid } from './flow-errors.js';
 import { REDACT_KINDS } from './flow-automation-redact.js';
@@ -46,12 +48,17 @@ export interface ConnectionView {
   updatedAt: string;
 }
 
+export const PARTICIPANT_KINDS = ['SIMULATOR', 'EXTERNAL_HTTP', 'VOICE_SIP'] as const;
+export type ParticipantKind = (typeof PARTICIPANT_KINDS)[number];
+
 export interface ParticipantView {
   id: string;
   name: string;
-  kind: 'SIMULATOR' | 'EXTERNAL_HTTP';
+  kind: ParticipantKind;
   connectionId: string | null;
   script: SimulatorScript | null;
+  /** VOICE_SIP: the outside number the call goes to */
+  dialNumber: string | null;
   redact: string[];
   monthlySessionLimit: number | null;
   /** sessions started since the first of this month (UTC) */
@@ -256,6 +263,7 @@ export class FlowAutomation {
       kind: row.kind as ParticipantView['kind'],
       connectionId: row.connectionId,
       script: (row.script as unknown as SimulatorScript | null) ?? null,
+      dialNumber: row.dialNumber,
       redact: row.redact,
       monthlySessionLimit: row.monthlySessionLimit,
       sessionsThisMonth: counts.find((count) => count.participantId === row.id)?._count._all ?? 0,
@@ -408,6 +416,7 @@ export class FlowAutomation {
       kind?: string;
       connectionId?: string | null;
       script?: Prisma.InputJsonValue | typeof Prisma.DbNull;
+      dialNumber?: string;
       redact?: string[];
       monthlySessionLimit?: number | null;
       enabled?: boolean;
@@ -415,9 +424,11 @@ export class FlowAutomation {
     if (input.name !== undefined || !current) data.name = parseName(input.name);
     const kind = current?.kind ?? input.kind;
     if (!current) {
-      if (kind !== 'SIMULATOR' && kind !== 'EXTERNAL_HTTP') throw invalid('kind');
-      data.kind = kind;
+      if (!(PARTICIPANT_KINDS as readonly unknown[]).includes(kind)) throw invalid('kind');
+      data.kind = kind as ParticipantKind;
     } else if (input.kind !== undefined && input.kind !== current.kind) throw invalid('kind');
+    if (kind !== 'VOICE_SIP' && input.dialNumber !== undefined && input.dialNumber !== null)
+      throw invalid('dialNumber');
     if (kind === 'SIMULATOR') {
       if (input.connectionId !== undefined && input.connectionId !== null)
         throw invalid('connectionId');
@@ -428,6 +439,13 @@ export class FlowAutomation {
       }
     } else {
       if (input.script !== undefined && input.script !== null) throw invalid('script');
+      if (kind === 'VOICE_SIP') {
+        if (input.dialNumber !== undefined || !current) {
+          const number = typeof input.dialNumber === 'string' ? input.dialNumber.trim() : '';
+          if (!OUTBOUND_EXTERNAL_NUMBER.test(number)) throw invalid('dialNumber');
+          data.dialNumber = number;
+        }
+      }
       if (input.connectionId !== undefined || !current) {
         const connectionId = flowUuidOrInvalid(input.connectionId, 'connectionId');
         const exists = await tx.flowConnection.count({ where: { tenantId, id: connectionId } });
@@ -460,6 +478,7 @@ export class FlowAutomation {
             kind: data.kind!,
             ...(data.connectionId ? { connectionId: data.connectionId } : {}),
             ...(data.script !== undefined ? { script: data.script } : {}),
+            ...(data.dialNumber ? { dialNumber: data.dialNumber } : {}),
             ...(data.redact ? { redact: data.redact } : {}),
             ...(data.monthlySessionLimit !== undefined
               ? { monthlySessionLimit: data.monthlySessionLimit }
