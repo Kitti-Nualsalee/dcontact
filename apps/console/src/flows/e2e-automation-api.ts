@@ -8,6 +8,7 @@ const idOf = (n: number) => `88888888-8888-4888-8888-${String(n).padStart(12, '0
 export const CONNECTION_ORDERS = idOf(1);
 export const PARTICIPANT_PRACTICE = idOf(11);
 export const PARTICIPANT_OUTSIDE = idOf(12);
+export const PARTICIPANT_VOICE = idOf(13);
 
 export function createFakeAutomationApi(canEdit: boolean): AutomationApi & {
   /** the lists as the options of the Designer see them */
@@ -45,6 +46,7 @@ export function createFakeAutomationApi(canEdit: boolean): AutomationApi & {
       name: 'Practice bot',
       kind: 'SIMULATOR',
       connectionId: null,
+      dialNumber: null,
       script: sampleSimulatorScript(),
       redact: [],
       monthlySessionLimit: null,
@@ -58,12 +60,27 @@ export function createFakeAutomationApi(canEdit: boolean): AutomationApi & {
       name: 'Billing assistant',
       kind: 'EXTERNAL_HTTP',
       connectionId: CONNECTION_ORDERS,
+      dialNumber: null,
       script: null,
       redact: ['PHONE', 'EMAIL', 'NATIONAL_ID', 'CARD'],
       monthlySessionLimit: 5000,
       sessionsThisMonth: 4870,
       enabled: true,
       revision: 2,
+      updatedAt: at,
+    },
+    {
+      id: PARTICIPANT_VOICE,
+      name: 'Phone assistant',
+      kind: 'VOICE_SIP',
+      connectionId: CONNECTION_ORDERS,
+      dialNumber: '021000099',
+      script: null,
+      redact: ['PHONE', 'EMAIL', 'NATIONAL_ID', 'CARD'],
+      monthlySessionLimit: null,
+      sessionsThisMonth: 31,
+      enabled: true,
+      revision: 1,
       updatedAt: at,
     },
   ];
@@ -166,6 +183,7 @@ export function createFakeAutomationApi(canEdit: boolean): AutomationApi & {
           name: body.name?.trim() ?? fail(400, 'VALIDATION_FAILED', 'name'),
           kind: body.kind ?? fail(400, 'VALIDATION_FAILED', 'kind'),
           connectionId: body.connectionId ?? null,
+          dialNumber: body.dialNumber ?? null,
           script: body.script ?? null,
           redact: body.redact ?? [],
           monthlySessionLimit: body.monthlySessionLimit ?? null,

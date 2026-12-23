@@ -240,9 +240,11 @@ export function SimulatorPanel({
     // #1331 the tester's turn to answer for the bot or the outside system
     else if (session.botRequest)
       parts.push(
-        session.botRequest.event === 'start' || session.botRequest.text === undefined
-          ? t('sim.botAsk.start')
-          : t('sim.botAsk.message', { text: session.botRequest.text }),
+        session.compiled.family === 'VOICE'
+          ? t('sim.botAsk.voiceStart')
+          : session.botRequest.event === 'start' || session.botRequest.text === undefined
+            ? t('sim.botAsk.start')
+            : t('sim.botAsk.message', { text: session.botRequest.text }),
       );
     else if (session.call)
       parts.push(
@@ -802,22 +804,28 @@ function BotAsk({
   const [text, setText] = useState('');
   const [summary, setSummary] = useState('');
   const request = session.botRequest!;
+  // #1365 a voice bot talks on the line and reports once, when it hangs up: no message, no further turn
+  const voice = session.compiled.family === 'VOICE';
   const said = request.event === 'start' ? null : request.text;
   const answer = (status: 'continue' | 'resolved' | 'handoff' | 'failed') =>
     onAnswer(simBotAnswer(session, { status, text, ...(summary.trim() ? { summary } : {}) }));
   return (
     <div className="flow-sim-ask" role="group" aria-labelledby="flow-sim-bot" data-sim-focus="bot">
       <p id="flow-sim-bot">
-        {said === null || said === undefined
-          ? t('sim.botAsk.start')
-          : t('sim.botAsk.message', { text: said })}
+        {voice
+          ? t('sim.botAsk.voiceStart')
+          : said === null || said === undefined
+            ? t('sim.botAsk.start')
+            : t('sim.botAsk.message', { text: said })}
       </p>
-      <TextField
-        label={t('sim.botAsk.text')}
-        value={text}
-        maxLength={PARTICIPANT_LIMITS.textLength}
-        onChange={setText}
-      />
+      {voice ? null : (
+        <TextField
+          label={t('sim.botAsk.text')}
+          value={text}
+          maxLength={PARTICIPANT_LIMITS.textLength}
+          onChange={setText}
+        />
+      )}
       <TextField
         label={t('sim.botAsk.summary')}
         description={t('sim.botAsk.summaryHelp')}
@@ -826,9 +834,11 @@ function BotAsk({
         onChange={setSummary}
       />
       <div className="flow-sim-buttons">
-        <Button size="sm" isDisabled={!text.trim()} onPress={() => answer('continue')}>
-          {t('sim.botAsk.continue')}
-        </Button>
+        {voice ? null : (
+          <Button size="sm" isDisabled={!text.trim()} onPress={() => answer('continue')}>
+            {t('sim.botAsk.continue')}
+          </Button>
+        )}
         <Button size="sm" variant="secondary" onPress={() => answer('resolved')}>
           {t('sim.botAsk.resolved')}
         </Button>
@@ -840,7 +850,7 @@ function BotAsk({
           variant="ghost"
           onPress={() => onAnswer(simBotAnswer(session, { status: 'unavailable' }))}
         >
-          {t('sim.botAsk.unavailable')}
+          {t(voice ? 'sim.botAsk.voiceUnavailable' : 'sim.botAsk.unavailable')}
         </Button>
         <Button
           size="sm"

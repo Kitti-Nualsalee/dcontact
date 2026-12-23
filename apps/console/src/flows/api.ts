@@ -70,7 +70,7 @@ export interface FlowOptions {
   participants?: {
     id: string;
     name: string;
-    kind: 'SIMULATOR' | 'EXTERNAL_HTTP';
+    kind: 'SIMULATOR' | 'EXTERNAL_HTTP' | 'VOICE_SIP';
     enabled: boolean;
     /** false when the server would refuse it, such as an outside bot behind an endpoint that is off */
     usable?: boolean;

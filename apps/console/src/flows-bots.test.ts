@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sampleSimulatorScript, type FlowDocumentV1 } from '@d-contact/flow-engine';
+import { compileFlow, sampleSimulatorScript, type FlowDocumentV1 } from '@d-contact/flow-engine';
 import {
   canAnswer,
   simAnswer,
@@ -15,6 +15,7 @@ import {
 } from './flows/simulator.js';
 import { nodeSummary, portLabel } from './flows/labels.js';
 import { withVariable } from './flows/exchange.js';
+import { defaultNode, paletteFor } from './flows/model.js';
 
 const BOT = '88888888-8888-4888-8888-000000000011';
 const CONNECTION = '88888888-8888-4888-8888-000000000001';
@@ -255,4 +256,60 @@ test('#1331 4d: the trial refuses what the server refuses: an unknown bot, a bot
   assert.equal(asked.call, null);
   assert.ok(asked.lines.some((line) => line.kind === 'callRefused'));
   assert.ok(simTrail(asked).taken.has('lookup:failed'));
+});
+
+/** #1365 a voice flow that hands the call to a voice bot */
+const voiceBotFlow: FlowDocumentV1 = {
+  ...botFlow,
+  family: 'VOICE',
+  nodes: botFlow.nodes.map((node) =>
+    node.type === 'BOT'
+      ? {
+          ...node,
+          config: {
+            participantId: BOT,
+            outputs: node.config.outputs,
+            turnTimeoutSec: 20,
+            sessionTimeoutSec: 600,
+          },
+        }
+      : node.type === 'END' && node.nodeId === 'sorry'
+        ? { ...node, config: {} }
+        : node.type === 'QUEUE'
+          ? { ...node, config: { ...node.config, waiting: { maxWaitSec: 600 } } }
+          : node,
+  ),
+};
+
+const voiceSettings = (participant: SimParticipant): SimSettings => ({
+  ...settings(participant),
+  channel: 'VOICE',
+  customerName: '',
+  callerNumber: '0812345678',
+});
+
+test('a voice flow offers the Bot step, which starts as a voice bot with no turns', () => {
+  assert.ok(paletteFor('VOICE').advanced.includes('BOT'));
+  const node = defaultNode('BOT', 'b1', undefined, 'VOICE');
+  assert.deepEqual(node.config, { participantId: '', turnTimeoutSec: 20, sessionTimeoutSec: 600 });
+  assert.ok('maxTurns' in defaultNode('BOT', 'b2').config, 'a chat bot keeps its turns');
+});
+
+test('the trial of a voice flow asks for the voice bot report only, and follows it', () => {
+  const voiceBot: SimParticipant = {
+    name: 'Phone assistant',
+    kind: 'VOICE_SIP',
+    enabled: true,
+    usable: true,
+    script: null,
+  };
+  const started = simStart(voiceBotFlow, voiceSettings(voiceBot), []);
+  assert.ok(started.ok, JSON.stringify(compileFlow(voiceBotFlow).diagnostics));
+  const { session } = started as Extract<typeof started, { ok: true }>;
+  assert.ok(session.botRequest, 'the tester answers for the bot');
+  assert.equal(canAnswer(session), false, 'nobody types in a call');
+  const resolved = simBotAnswer(session, { status: 'resolved', text: '' });
+  assert.equal(resolved.run.outcome?.kind, 'ENDED');
+  const unavailable = simBotAnswer(session, { status: 'unavailable' });
+  assert.ok(simTrail(unavailable).taken.has('bot:failed'));
 });

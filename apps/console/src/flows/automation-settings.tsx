@@ -172,7 +172,11 @@ export function BotSettings({
     update({ ...node, config: lists({ ...config, ...next }) });
   const sensitive = (key: string) =>
     document.variables.some((variable) => variable.key === key && variable.sensitive);
-  const participants = options?.participants ?? [];
+  // #1365 a voice flow hands the call to a voice bot only; a chat flow never does
+  const voice = document.family === 'VOICE';
+  const participants = (options?.participants ?? []).filter(
+    (participant) => (participant.kind === 'VOICE_SIP') === voice,
+  );
   const picked = participants.find((participant) => participant.id === config.participantId);
   return (
     <>
@@ -182,10 +186,14 @@ export function BotSettings({
         selectedKey={config.participantId || null}
         isDisabled={!options}
         isInvalid={!config.participantId}
-        errorMessage={!config.participantId ? t('automation.step.pickBot') : undefined}
+        errorMessage={
+          !config.participantId
+            ? t(voice ? 'automation.step.pickBotVoice' : 'automation.step.pickBot')
+            : undefined
+        }
         description={
           participants.length === 0
-            ? t('automation.step.noBots')
+            ? t(voice ? 'automation.step.noBotsVoice' : 'automation.step.noBots')
             : picked
               ? t(`automation.kindHelp.${picked.kind}`)
               : undefined
@@ -224,47 +232,59 @@ export function BotSettings({
         blank={() => ({ name: '', var: variableOptions[0]?.id ?? '' })}
         onChange={(outputs) => set({ outputs })}
       />
-      <Group title={t('automation.step.limits')}>
+      <Group title={t(voice ? 'automation.step.limitsVoice' : 'automation.step.limits')}>
         <div className="flows-grid-2">
           <NumberField
-            label={t('automation.step.turnTimeout')}
-            description={t('automation.step.turnTimeoutHelp')}
+            label={t(voice ? 'automation.step.turnTimeoutVoice' : 'automation.step.turnTimeout')}
+            description={t(
+              voice ? 'automation.step.turnTimeoutVoiceHelp' : 'automation.step.turnTimeoutHelp',
+            )}
             value={config.turnTimeoutSec}
             min={FLOW_LIMITS.botTurnSecMin}
             max={FLOW_LIMITS.botTurnSecMax}
             isRequired
             onChange={(value) => value !== undefined && set({ turnTimeoutSec: value })}
           />
-          <NumberField
-            label={t('automation.step.idleTimeout')}
-            description={t('automation.step.idleTimeoutHelp')}
-            value={config.idleTimeoutSec}
-            min={FLOW_LIMITS.botIdleSecMin}
-            max={FLOW_LIMITS.botIdleSecMax}
-            isRequired
-            onChange={(value) => value !== undefined && set({ idleTimeoutSec: value })}
-          />
+          {voice ? null : (
+            <NumberField
+              label={t('automation.step.idleTimeout')}
+              description={t('automation.step.idleTimeoutHelp')}
+              value={config.idleTimeoutSec}
+              min={FLOW_LIMITS.botIdleSecMin}
+              max={FLOW_LIMITS.botIdleSecMax}
+              isRequired
+              onChange={(value) => value !== undefined && set({ idleTimeoutSec: value })}
+            />
+          )}
           <NumberField
             label={t('automation.step.sessionTimeout')}
-            description={t('automation.step.sessionTimeoutHelp')}
+            description={t(
+              voice
+                ? 'automation.step.sessionTimeoutVoiceHelp'
+                : 'automation.step.sessionTimeoutHelp',
+            )}
             value={config.sessionTimeoutSec}
             min={FLOW_LIMITS.botSessionSecMin}
-            max={FLOW_LIMITS.botSessionSecMax}
+            max={voice ? FLOW_LIMITS.botVoiceSessionSecMax : FLOW_LIMITS.botSessionSecMax}
             isRequired
             onChange={(value) => value !== undefined && set({ sessionTimeoutSec: value })}
           />
-          <NumberField
-            label={t('automation.step.maxTurns')}
-            description={t('automation.step.maxTurnsHelp')}
-            value={config.maxTurns}
-            min={1}
-            max={FLOW_LIMITS.botTurnsMax}
-            isRequired
-            onChange={(value) => value !== undefined && set({ maxTurns: value })}
-          />
+          {voice ? null : (
+            <NumberField
+              label={t('automation.step.maxTurns')}
+              description={t('automation.step.maxTurnsHelp')}
+              value={config.maxTurns}
+              min={1}
+              max={FLOW_LIMITS.botTurnsMax}
+              isRequired
+              onChange={(value) => value !== undefined && set({ maxTurns: value })}
+            />
+          )}
         </div>
       </Group>
-      <p className="flows-muted">{t('automation.step.botNote')}</p>
+      <p className="flows-muted">
+        {t(voice ? 'automation.step.botNoteVoice' : 'automation.step.botNote')}
+      </p>
     </>
   );
 }

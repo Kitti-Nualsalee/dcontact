@@ -57,8 +57,6 @@ export const PALETTE: Readonly<Record<'basic' | 'advanced', readonly FlowStepNod
 
 export function paletteFor(family: FlowDocumentV1['family']) {
   const allowed = new Set(FLOW_NODE_TYPES_BY_FAMILY[family]);
-  // #1365 the engine takes a voice BOT; its form (a voice bot, no turns) comes with step 5c
-  if (family === 'VOICE') allowed.delete('BOT');
   return {
     basic: PALETTE.basic.filter((type) => allowed.has(type)),
     advanced: PALETTE.advanced.filter((type) => allowed.has(type)),
@@ -209,6 +207,13 @@ function defaultVoiceNode(
           };
     case 'QUEUE':
       return { nodeId, type, config: { queue: { value: '' }, waiting: { maxWaitSec: 600 } } };
+    case 'BOT':
+      // #1365 a voice bot answers once, when it hangs up: no turns and no idle time
+      return {
+        nodeId,
+        type,
+        config: { participantId: '', turnTimeoutSec: 20, sessionTimeoutSec: 600 },
+      };
     default:
       return null;
   }

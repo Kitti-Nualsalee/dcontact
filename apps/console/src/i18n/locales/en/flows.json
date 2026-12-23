@@ -245,7 +245,8 @@
     "QUEUE_VOICE": "Send the call to a queue, with waiting audio and a time limit",
     "END_VOICE": "Hang up without an agent",
     "BOT": "Hand the chat to a bot or AI agent until it is resolved or handed back",
-    "API": "Ask an outside system for data and branch on the result"
+    "API": "Ask an outside system for data and branch on the result",
+    "BOT_VOICE": "Hand the call to a voice bot, and come back to the flow when the bot hangs up"
   },
   "nodeSummary": {
     "text": "Saves to {{key}}",
@@ -624,7 +625,9 @@
       "resolved": "Resolved",
       "handoff": "Hand over",
       "unavailable": "Bot unavailable",
-      "noAnswer": "Doesn't answer in time"
+      "noAnswer": "Doesn't answer in time",
+      "voiceStart": "The call was handed to a voice bot. Choose what the bot reports when it hangs up:",
+      "voiceUnavailable": "Bot hangs up without a report"
     },
     "callAsk": {
       "title": "The flow calls {{request}}. How does the system answer?",
@@ -926,7 +929,7 @@
     "col": {
       "name": "Name",
       "kind": "Type",
-      "sessions": "Chats this month",
+      "sessions": "Conversations this month",
       "status": "Status",
       "actions": "Actions",
       "address": "Address",
@@ -934,11 +937,13 @@
     },
     "kind": {
       "SIMULATOR": "Practice bot",
-      "EXTERNAL_HTTP": "Outside bot"
+      "EXTERNAL_HTTP": "Outside bot",
+      "VOICE_SIP": "Voice bot"
     },
     "kindHelp": {
       "SIMULATOR": "Answers from a script you write here. Use it to try flows before a real bot is ready",
-      "EXTERNAL_HTTP": "A bot or AI agent of your own or another company, reached through an endpoint"
+      "EXTERNAL_HTTP": "A bot or AI agent of your own or another company, reached through an endpoint",
+      "VOICE_SIP": "A phone bot of your own or another company. D-Contact calls its number over your outside line and sends it data through an endpoint"
     },
     "on": "On",
     "off": "Off",
@@ -975,7 +980,7 @@
     },
     "bots": {
       "title": "Bots",
-      "subtitle": "A Bot step in a chat flow hands the conversation to one of these",
+      "subtitle": "A Bot step in a flow hands the chat or call to one of these",
       "add": "Add bot",
       "addTitle": "Add bot",
       "editTitle": "Edit bot",
@@ -989,13 +994,17 @@
       "redactHelp": "What the customer types is checked before it leaves D-Contact. Ticked items are replaced with a marker such as [PHONE]",
       "script": "Script",
       "scriptHelp": "JSON with a greeting, rules that match words, and a fallback answer. The sample shows the shape",
-      "limit": "Chats per month",
-      "limitHelp": "Leave empty for no limit. Past the limit, new chats skip the bot and follow the Failed exit",
+      "limit": "Conversations per month",
+      "limitHelp": "Leave empty for no limit. Past the limit, new conversations skip the bot and follow the Failed exit",
       "empty": {
         "title": "No bots yet",
         "body": "Add a practice bot to try a Bot step, or connect an outside bot",
         "readOnly": "When an Admin adds a bot, it shows here"
-      }
+      },
+      "dialNumber": "Bot's number",
+      "dialNumberHelp": "The bot sees your organization's number, not the customer's. For example 021234567 or +6621234567",
+      "calls": "calls {{number}} through {{name}}",
+      "redactHelpVoice": "The variables a Bot step sends are checked before they leave D-Contact. Ticked items are replaced with a marker such as [PHONE]"
     },
     "endpoints": {
       "title": "Endpoints",
@@ -1033,7 +1042,8 @@
       "baseUrl": "Enter a full address such as https://bot.example.com. Plain http:// works only where the deployment allows it",
       "script": "The script isn't valid. Check it against the sample",
       "scriptJson": "The script isn't valid JSON. Check brackets, quotes and commas",
-      "scriptAt": "The script isn't valid at {{path}}"
+      "scriptAt": "The script isn't valid at {{path}}",
+      "dialNumber": "Enter an outside number such as 021234567 or +6621234567"
     },
     "step": {
       "missing": "Removed — choose another",
@@ -1082,7 +1092,14 @@
       "apiTimeout": "Wait for an answer (seconds)",
       "retries": "Retries",
       "retriesHelp": "Only when the system is busy or doesn't answer",
-      "apiNote": "The customer waits while the system answers, so keep it short. Any answer other than 2xx takes the Call failed exit"
+      "apiNote": "The customer waits while the system answers, so keep it short. Any answer other than 2xx takes the Call failed exit",
+      "pickBotVoice": "Choose the voice bot this step hands the call to",
+      "noBotsVoice": "No voice bots yet. An Admin adds them under Bots and endpoints",
+      "limitsVoice": "Time limits",
+      "turnTimeoutVoice": "Time for the bot to take it (seconds)",
+      "turnTimeoutVoiceHelp": "The bot must accept the request within this time to be called, and answer the call within it. Past it, the call takes the Timed out or Failed exit",
+      "sessionTimeoutVoiceHelp": "Counted from when the bot takes it, at most 900 seconds. Past it, the call takes the Timed out exit",
+      "botNoteVoice": "The caller hears ringing while the bot is reached. The talk with the bot is not recorded. The bot sees your organization's number and only the customer data sent above"
     },
     "nearLimit": "Nearly at limit"
   }
