@@ -19,6 +19,10 @@ export interface DphoneView {
   caller: string | null;
   queueName: string | null;
   muted: boolean;
+  /** #1359: the Agent dialled this call; their own phone rings only to connect it */
+  outgoing?: boolean;
+  /** of an outgoing call: the customer has answered; unset when this page cannot know */
+  connected?: boolean;
   locale: 'th' | 'en';
 }
 
@@ -136,4 +140,14 @@ export function createDphoneRemote(handlers: {
       channel.close();
     },
   };
+}
+
+/** #1359: what the phone state is called, the same words on every surface */
+export function phaseLabelKey(view: Pick<DphoneView, 'phase' | 'outgoing' | 'connected'>) {
+  if (view.outgoing && view.phase === 'RINGING') return 'phase.OUTGOING_RINGING' as const;
+  if (view.outgoing && view.phase === 'ACTIVE' && view.connected !== true)
+    return view.connected === false
+      ? ('phase.OUTGOING_CALLING' as const)
+      : ('phase.OUTGOING_ACTIVE' as const);
+  return `phase.${view.phase}` as const;
 }

@@ -184,6 +184,14 @@
       "UNSUPPORTED": {
         "label": "This D-Phone is too old",
         "detail": "Install the new version from your administrator"
+      },
+      "RINGING_OUTGOING": {
+        "label": "Outgoing call: answer to connect",
+        "detail": "The customer is called after you answer"
+      },
+      "ACTIVE_OUTGOING": {
+        "label": "Outgoing call",
+        "detail": "Closing this tab drops the call"
       }
     }
   }

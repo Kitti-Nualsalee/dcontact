@@ -5,7 +5,12 @@
  * generic outbox and voice extension in full before answering QUEUED only.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { type Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
+import {
+  lockPhoneVoiceState,
+  type Prisma,
+  type PrismaClient,
+  withTenantDatabaseTransaction,
+} from '@d-contact/db';
 import {
   actionKey as toActionKey,
   contactId as toContactId,
@@ -172,6 +177,7 @@ export class VoiceOriginateEnqueuer {
           ) {
             throw new VoiceAgentUnavailableError();
           }
+          await this.requireFreeAgent(transaction, input);
           await transaction.interaction.create({
             data: {
               id: interactionId,
@@ -206,6 +212,7 @@ export class VoiceOriginateEnqueuer {
               },
             ],
           });
+          await this.reserveAgent(transaction, input, interactionId);
         },
       );
     } catch (error) {
@@ -219,17 +226,67 @@ export class VoiceOriginateEnqueuer {
             concurrent.deliveryId,
           );
       }
+      const reasonCode =
+        error instanceof VoiceAgentBusyError ? 'VOICE_AGENT_BUSY' : 'VOICE_DELIVERY_UNAVAILABLE';
       const released = await this.release(input, deliveryId);
       return released
-        ? {
-            status: 'UNAVAILABLE',
-            reasonCode: 'VOICE_DELIVERY_UNAVAILABLE',
-            reservationReleased: true,
-          }
-        : unavailable('VOICE_DELIVERY_UNAVAILABLE');
+        ? { status: 'UNAVAILABLE', reasonCode, reservationReleased: true }
+        : unavailable(reasonCode);
     }
 
     return { status: 'QUEUED', deliveryId };
+  }
+
+  /**
+   * One customer call at a time (#1359). Takes the locks of the managed runtime, so no offer to this Agent slips in
+   * between the check and the new interaction.
+   */
+  private async requireFreeAgent(
+    transaction: Prisma.TransactionClient,
+    input: VoiceOriginateEnqueueInput,
+  ): Promise<void> {
+    await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('dc:v1:managed-runtime:'||${input.tenantId},0))`;
+    await transaction.$queryRaw`SELECT id FROM users WHERE tenant_id=${input.tenantId}::uuid AND id=${input.userId}::uuid FOR NO KEY UPDATE`;
+    const busy = await transaction.interaction.findFirst({
+      where: {
+        tenantId: input.tenantId,
+        agentId: input.userId,
+        channel: 'VOICE',
+        state: { in: ['ASSIGNED', 'ACTIVE', 'WRAPUP'] },
+      },
+      select: { id: true },
+    });
+    if (busy) throw new VoiceAgentBusyError();
+    // #1267 a colleague is asking to consult this Agent, or talking to them
+    const consulted = await transaction.voiceTransfer.findFirst({
+      where: { tenantId: input.tenantId, targetAgentId: input.userId, endedAt: null },
+      select: { id: true },
+    });
+    if (consulted) throw new VoiceAgentBusyError();
+    if ((await lockPhoneVoiceState(transaction, input.tenantId, input.userId)).phoneCallLive)
+      throw new VoiceAgentBusyError();
+  }
+
+  /** a Ready Agent is held for this call, as for any other call dialled for them */
+  private async reserveAgent(
+    transaction: Prisma.TransactionClient,
+    input: VoiceOriginateEnqueueInput,
+    interactionId: string,
+  ): Promise<void> {
+    const latest = await transaction.agentStateLog.findFirst({
+      where: { tenantId: input.tenantId, userId: input.userId },
+      orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+      select: { state: true },
+    });
+    if (latest?.state !== 'AVAILABLE') return;
+    await transaction.agentStateLog.create({
+      data: {
+        tenantId: input.tenantId,
+        userId: input.userId,
+        state: 'RESERVED',
+        reason: interactionId,
+      },
+    });
   }
 
   private replay(
@@ -320,6 +377,7 @@ export class VoiceOriginateEnqueuer {
 }
 
 class VoiceAgentUnavailableError extends Error {}
+class VoiceAgentBusyError extends Error {}
 
 function unavailable(reasonCode: string): VoiceOriginateEnqueueResult {
   return { status: 'UNAVAILABLE', reasonCode };

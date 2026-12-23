@@ -21,6 +21,8 @@ export interface VoiceOriginateOutcomeInput {
   outcomeRef: string;
   occurredAt: string;
   outcome: 'PROVIDER_ACCEPTED' | 'DELIVERED' | 'DELIVERY_FAILED';
+  /** #1359: Telephony knows it never ran the originate */
+  originateNotRun?: boolean;
 }
 
 export type VoiceOriginateOutcomeResult = 'APPLIED' | 'REPLAY' | 'NOT_FOUND' | 'INVALID_STATE';
@@ -43,15 +45,24 @@ export class VoiceOriginateOutcomeProcessor {
     if (delivery.outbox.state === 'QUEUED') return 'INVALID_STATE';
 
     if (input.outcome === 'PROVIDER_ACCEPTED') return this.accept(delivery, input);
+    let outcome: 'DELIVERED' | 'DELIVERY_FAILED' | 'PROVIDER_REJECTED' = input.outcome;
+    // a delivery the provider never accepted cannot have failed in delivery (#1359)
+    if (outcome === 'DELIVERY_FAILED' && delivery.outbox.state !== 'SUBMITTED') {
+      if (input.originateNotRun) outcome = 'PROVIDER_REJECTED';
+      // whether the call was made is unknown: the reservation is not released on a guess
+      else if (delivery.outbox.state === 'SUBMITTING') return 'INVALID_STATE';
+    }
     await this.governance.settleDelivery({
       ...this.binding(delivery, input.correlationId),
       providerRequestKey: toProviderRequestKey(delivery.outbox.providerRequestKey),
       outcomeRef: toOutcomeRef(input.outcomeRef),
-      outcome: input.outcome,
+      outcome,
+      // the deployment refused or was too late: not an attempt to reach the customer
+      ...(outcome === 'PROVIDER_REJECTED' ? { rejectionScope: 'OPERATIONAL' as const } : {}),
       occurredAt: input.occurredAt,
     });
     await this.repository.settle(delivery, {
-      outcome: input.outcome,
+      outcome,
       outcomeRef: input.outcomeRef,
       settledAt: this.now(),
     });

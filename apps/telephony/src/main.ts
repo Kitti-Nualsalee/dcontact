@@ -25,6 +25,7 @@ import {
   parkedCallAsCreated,
 } from './freeswitch-normalizer.js';
 import { E1EslCommandClient } from './e1-esl-command-client.js';
+import { ClickToCallReconciler, failedOriginationUuid } from './click-to-call-reconciler.js';
 import {
   isManagedOfferLeg,
   isManagedVoiceEnabled,
@@ -234,9 +235,33 @@ async function main() {
           await recordingCapture.apply(event.tenantId, command.recordingId, command);
         return;
       }
-      await commandAdapter.handle(command, event.tenantId);
+      await commandAdapter.handle(command, event.tenantId, event.occurredAt);
     },
   });
+  // #1359: says again what the records of click-to-call missed, from what the line shows
+  const clickToCall = new ClickToCallReconciler({
+    database,
+    nodeId,
+    esl: new E1EslCommandClient({ host, port, password }),
+    publish: (callEvent) => producer.send(KAFKA_TOPICS.TELEPHONY_EVENTS, callEvent),
+    isDropped: (uuid) => commandAdapter.isDropped(uuid),
+    isNeverRun: (uuid) => commandAdapter.isNeverRun(uuid),
+    log: (message, error) =>
+      console.error(`[telephony] ${message}`, {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+  });
+  let reconciling = false;
+  const reconcileClickToCall = () => {
+    if (reconciling || !authenticated) return;
+    reconciling = true;
+    void clickToCall
+      .tick()
+      .catch((error: unknown) => console.error('[telephony] click-to-call reconcile failed', error))
+      .finally(() => (reconciling = false));
+  };
+  const clickToCallTimer = setInterval(reconcileClickToCall, 15_000);
+  clickToCallTimer.unref();
   const nextFrame = (): { header: string; frame: string } | undefined => {
     const separator = buffer.search(/\r?\n\r?\n/);
     if (separator < 0) return undefined;
@@ -295,6 +320,14 @@ async function main() {
     if (!source) return;
     if (source['Event-Name'] === 'BACKGROUND_JOB') {
       const succeeded = typeof source.Body === 'string' && source.Body.startsWith('+OK');
+      // #1359: an originate that failed (an unregistered phone) frees the Agent now. The argument holds numbers
+      const failed =
+        source['Job-Command'] === 'originate' &&
+        typeof source.Body === 'string' &&
+        source.Body.startsWith('-ERR')
+          ? failedOriginationUuid(source['Job-Command-Arg'])
+          : undefined;
+      if (failed && commandAdapter.originateFailed(failed)) reconcileClickToCall();
       if (
         managed &&
         typeof source['Job-UUID'] === 'string' &&

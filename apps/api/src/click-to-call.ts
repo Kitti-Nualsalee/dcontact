@@ -117,6 +117,8 @@ export class ClickToCallService {
       /** per agent — the default is 10 attempts / 60 seconds */
       rate?: { limit: number; windowMs: number };
       voiceDelivery?: ClickToCallVoiceDelivery;
+      /** closes the interaction of a call that was never sent, at once instead of at the next sweep */
+      settleUnsent?(tenantId: string): Promise<unknown>;
     },
   ) {
     this.now = deps.now ?? (() => new Date());
@@ -191,6 +193,7 @@ export class ClickToCallService {
           );
         }
         message = result(input.requestId, 'unavailable', false, delivery.reasonCode);
+        await this.settleUnsent(actor.tenantId);
       }
     } else {
       message = result(input.requestId, 'blocked', true, outcome.reasonCode);
@@ -218,6 +221,7 @@ export class ClickToCallService {
       correlationId,
     });
     if (cancelled.status === 'NOT_FOUND') return { status: 'not_found' };
+    if (cancelled.status === 'CANCELLED') await this.settleUnsent(actor.tenantId);
     return {
       status: 'result',
       hostOrigin,
@@ -231,6 +235,14 @@ export class ClickToCallService {
               : 'reconciling',
       },
     };
+  }
+
+  private async settleUnsent(tenantId: string): Promise<void> {
+    try {
+      await this.deps.settleUnsent?.(tenantId);
+    } catch {
+      // the sweep closes it later; the answer to the host must not depend on this
+    }
   }
 
   private allow(actor: ClickToCallActor): boolean {

@@ -105,18 +105,26 @@ export function createVoiceDeviceApi(
 
 /** which call buttons the mask offers for the current work and the attached device */
 export function deviceCallActions(
-  interaction: { state: 'ASSIGNED' | 'ACTIVE' | 'WRAPUP' } | null | undefined,
+  interaction:
+    { state: 'ASSIGNED' | 'ACTIVE' | 'WRAPUP'; clickToCall?: boolean } | null | undefined,
   device: VoiceDevice | undefined,
 ): { accept: boolean; reject: boolean; hangup: boolean; mute: boolean } {
   const online = Boolean(device?.online);
   const ringing = interaction?.state === 'ASSIGNED';
   const active = interaction?.state === 'ACTIVE';
+  // #1359 a call the Agent dialled is ASSIGNED while their D-Phone rings and then while the customer rings
+  const dialling = ringing && Boolean(interaction?.clickToCall);
+  // accept and reject are for a D-Phone that rings, not one already connected and waiting for the customer
+  const answerable = ringing && !(dialling && device?.status?.call !== 'RINGING');
   return {
-    accept: online && ringing,
-    reject: online && ringing,
+    accept: online && answerable,
+    reject: online && answerable,
     // the server ends a managed call even when the device is gone
-    hangup: Boolean(device) && active,
-    mute: online && active && Boolean(device?.status),
+    hangup: Boolean(device) && (active || dialling),
+    mute:
+      online &&
+      Boolean(device?.status) &&
+      (active || (dialling && device?.status?.call === 'ACTIVE')),
   };
 }
 

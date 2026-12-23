@@ -54,6 +54,8 @@ export interface TrayState {
   sip: DeviceSipState;
   microphone: DeviceMicrophoneState;
   call: DeviceCallState;
+  /** #1359: the call is one the Agent dialled */
+  outgoing?: boolean;
 }
 
 /** a request to the D-Contact API that the main process sends with the Agent's token (#1340) */

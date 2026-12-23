@@ -648,8 +648,9 @@ export class VoiceDeviceStore {
           deviceId = device.deviceId;
         }
       } else {
-        const [work] = await tx.$queryRaw<{ state: string }[]>(
-          Prisma.sql`SELECT state FROM interactions WHERE tenant_id = ${actor.tenantId}::uuid
+        const [work] = await tx.$queryRaw<{ state: string; clickToCall: boolean }[]>(
+          Prisma.sql`SELECT state, COALESCE(metadata->>'source' = 'DPHONE_CLICK_TO_CALL', false) AS "clickToCall"
+            FROM interactions WHERE tenant_id = ${actor.tenantId}::uuid
             AND id = ${input.interactionId}::uuid AND agent_id = ${actor.userId}::uuid AND channel = 'VOICE'
             FOR UPDATE`,
         );
@@ -684,7 +685,11 @@ export class VoiceDeviceStore {
           }
           if (interaction.state !== 'ASSIGNED')
             throw new VoiceDeviceError('INTERACTION_NOT_RINGING');
-        } else if (interaction.state !== 'ACTIVE') {
+        } else if (
+          // #1359 a call the Agent dialled is theirs to end or mute while the customer is still ringing
+          interaction.state !== 'ACTIVE' &&
+          !(work?.clickToCall && interaction.state === 'ASSIGNED')
+        ) {
           throw new VoiceDeviceError('INTERACTION_NOT_ACTIVE');
         }
       }

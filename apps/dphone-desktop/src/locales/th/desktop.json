@@ -52,6 +52,8 @@
   "call": {
     "RINGING": "สายเรียกเข้า",
     "ACTIVE": "กำลังคุย",
+    "OUTGOING_RINGING": "โทรออก: กดรับเพื่อเชื่อมสาย",
+    "OUTGOING_ACTIVE": "สายโทรออก",
     "accept": "รับสาย",
     "decline": "ปฏิเสธ",
     "hangup": "วางสาย",
@@ -76,7 +78,9 @@
     "crm": {
       "NO_IDENTIFIER": "ไม่ได้เปิดหน้า CRM เพราะสายนี้ไม่มีเบอร์หรือรหัสลูกค้าที่ส่งให้ CRM ได้",
       "FAILED": "เปิดหน้า CRM ไม่สำเร็จ เปิด CRM เองแล้วค้นหาลูกค้า"
-    }
+    },
+    "OUTGOING_CONNECTED": "กำลังสนทนา",
+    "OUTGOING_CALLING": "กำลังโทรหาลูกค้า"
   },
   "hotkeys": {
     "label": "ปุ่มลัดทั้งระบบ",
@@ -110,7 +114,9 @@
       "ready": "พร้อมรับสาย",
       "ringing": "สายเรียกเข้า",
       "active": "กำลังคุย",
-      "phoneLine": "พร้อมรับสายโทรศัพท์"
+      "phoneLine": "พร้อมรับสายโทรศัพท์",
+      "outgoingRinging": "โทรออก: กดรับเพื่อเชื่อมสาย",
+      "outgoing": "สายโทรออก"
     },
     "show": "เปิด D-Phone",
     "accept": "รับสาย",
@@ -118,6 +124,7 @@
     "quit": "ออกจาก D-Phone"
   },
   "notification": {
+    "outgoingTitle": "โทรออก: กดรับเพื่อเชื่อมสาย",
     "ringingTitle": "สายเรียกเข้า",
     "ringingBody": "รับสายจาก D-Phone หรือ Workspace",
     "accept": "รับสาย",
@@ -179,7 +186,8 @@
     "note": "เก็บไว้จนกว่าจะปิดแอปหรือออกจากระบบ",
     "answered": "คุย {{duration}}",
     "missed": "ไม่ได้รับ",
-    "declined": "ปฏิเสธ"
+    "declined": "ปฏิเสธ",
+    "outgoing": "สายโทรออก"
   },
   "work": {
     "notStarted": "ยังไม่ได้รับงานใน D-Phone",

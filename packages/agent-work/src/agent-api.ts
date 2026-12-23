@@ -29,6 +29,8 @@ export interface AgentSnapshot {
     /** the system calls the customer: a callback or a campaign record */
     outbound: boolean;
     callback: boolean;
+    /** #1359: the Agent dialled it; it stays ASSIGNED until the customer answers */
+    clickToCall?: boolean;
     queue: string | null;
     /** #1248 what the voice flow gathered before the call reached the Agent */
     flowData: FlowDataItem[];
@@ -151,6 +153,7 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
       voiceWrapupPolicy?: unknown;
       direction?: unknown;
       callback?: unknown;
+      clickToCall?: unknown;
       queue?: { name?: unknown } | null;
       flowData?: unknown;
     } | null;
@@ -174,6 +177,7 @@ export function parseSnapshot(value: unknown): AgentSnapshot {
             : 'LEGACY') as WrapupPolicy,
           outbound: raw.direction === 'OUTBOUND',
           callback: raw.callback === true,
+          ...(raw.clickToCall === true ? { clickToCall: true } : {}),
           queue: typeof raw.queue?.name === 'string' ? raw.queue.name.slice(0, 120) : null,
           flowData: parseFlowData(raw.flowData),
         }

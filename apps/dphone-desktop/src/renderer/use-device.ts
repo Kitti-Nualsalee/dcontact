@@ -112,6 +112,7 @@ export function useDevice(options: {
             sip: next.sip,
             microphone: next.microphone,
             call: next.call,
+            ...(caller?.outgoing ? { outgoing: true } : {}),
           });
         },
       });

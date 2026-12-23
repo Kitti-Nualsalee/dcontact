@@ -66,6 +66,7 @@ const ICONS = {
   idle: <path d="M6 12h12" />,
   wait: <path d="M12 6v6l4 2" />,
   incoming: <path d="M17 7 7 17M15 17H7V9" />,
+  outgoing: <path d="M7 17 17 7M9 7h8v8" />,
   missed: <path d="M3 6l6 6 4-4 6 6M19 9v5h-5" />,
   person: (
     <>

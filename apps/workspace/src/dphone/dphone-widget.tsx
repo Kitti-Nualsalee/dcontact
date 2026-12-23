@@ -7,7 +7,7 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import { Button } from '@d-contact/ui-react';
-import type { DphoneCommand, DphoneView } from './dphone-bridge.js';
+import { phaseLabelKey, type DphoneCommand, type DphoneView } from './dphone-bridge.js';
 
 export type DphoneSize = 'bar' | 'compact' | 'expanded';
 export const DPHONE_SIZES: readonly DphoneSize[] = ['bar', 'compact', 'expanded'];
@@ -99,7 +99,7 @@ export function DphoneWidget({
       >
         <span className="dp-name">{t(basicControls ? 'chrome.title' : 'name')}</span>
         <span className="dp-status" role="status" aria-label={t('name')}>
-          {t(`phase.${view.phase}`)}
+          {t(phaseLabelKey(view))}
         </span>
         <div className="dp-sizes" role="group" aria-label={t('size.label')}>
           {DPHONE_SIZES.filter((option) => !basicControls || option !== 'expanded').map(
@@ -172,7 +172,7 @@ export function DphoneWidget({
               </Button>
             </>
           ) : null}
-          {inCall ? (
+          {inCall || (ringing && view.outgoing) ? (
             <Button variant="danger" size="sm" onPress={() => onCommand({ type: 'hangup' })}>
               {t('hangup')}
             </Button>
@@ -232,7 +232,7 @@ export function DphoneDetachedBar({ view, onAttach }: { view: DphoneView; onAtta
       <div className="dp-header">
         <span className="dp-name">{t('name')}</span>
         <span className="dp-status" role="status" aria-label={t('name')}>
-          {t(`phase.${view.phase}`)}
+          {t(phaseLabelKey(view))}
         </span>
       </div>
       <div className="dp-body">

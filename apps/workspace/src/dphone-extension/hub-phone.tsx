@@ -318,13 +318,15 @@ export function HubPhone({ config }: { config: HubConfig }) {
               ? 'RESTORING'
               : call === 'RINGING' && caller?.phone
                 ? 'RINGING_PHONE'
-                : call !== 'IDLE'
-                  ? call
-                  : ready === 'STOPPED'
-                    ? stopReason!
-                    : ready === 'PHONE_LINE' && user?.agent === false
-                      ? 'PHONE_LINE_ONLY'
-                      : ready;
+                : call !== 'IDLE' && caller?.peer.outgoing
+                  ? `${call}_OUTGOING`
+                  : call !== 'IDLE'
+                    ? call
+                    : ready === 'STOPPED'
+                      ? stopReason!
+                      : ready === 'PHONE_LINE' && user?.agent === false
+                        ? 'PHONE_LINE_ONLY'
+                        : ready;
   const card = duplicate ? text.status.duplicate : hub.state[state];
   const tone = duplicate
     ? 'warn'

@@ -32,6 +32,8 @@ export type PrefillState =
   | { phase: 'idle' }
   | { phase: 'prefilled'; request: CallRequestMessage }
   | { phase: 'dialing'; request: CallRequestMessage }
+  // #1359: the call that was dialled ended without reaching the customer
+  | { phase: 'unanswered'; request: CallRequestMessage }
   | { phase: 'result'; request: CallRequestMessage; result: CallResultMessage };
 
 export class EmbedRuntime {
@@ -39,6 +41,8 @@ export class EmbedRuntime {
   /** a call that arrived before the lease was obtained — request screen-pop once the lease is obtained */
   private pendingScreenPop: string | undefined;
   private prefill: PrefillState = { phase: 'idle' };
+  /** #1359: the call of the dial in progress is already on screen */
+  private dialShown = false;
   private readonly listeners = new Set<(state: PrefillState) => void>();
 
   constructor(private readonly deps: EmbedRuntimeDeps) {}
@@ -99,54 +103,30 @@ export class EmbedRuntime {
     this.deps.send(this.result(request, 'prefilled'));
   }
 
-  async cancel(): Promise<void> {
-    if (this.prefill.phase !== 'prefilled' && this.prefill.phase !== 'result') return;
+  /**
+   * drops a number that was not dialled, or closes the answer. Once the call is submitted this never cancels it
+   * (#1359): a live call ends with Hang up only, so a prompt closed late cannot drop it
+   */
+  cancel(): void {
+    if (this.prefill.phase === 'idle' || this.prefill.phase === 'dialing') return;
     if (this.prefill.phase === 'prefilled') {
       this.deps.send(this.result(this.prefill.request, 'cancelled', 'AGENT_CANCELLED'));
     }
-    if (
-      this.prefill.phase === 'result' &&
-      this.prefill.result.status === 'dialing' &&
-      this.leaseId
-    ) {
-      const { request } = this.prefill;
-      let cancelled = false;
-      try {
-        const response = await this.deps.authorizedFetch(
-          `${this.deps.apiBaseUrl.replace(/\/$/, '')}/api/v1/workspace/agent/click-to-call/cancel`,
-          {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              'x-work-session-lease-id': this.leaseId,
-            },
-            body: JSON.stringify({ requestId: request.requestId }),
-          },
-        );
-        const body = (await response.json().catch(() => undefined)) as
-          { hostOrigin?: string; result?: { status?: string } } | undefined;
-        cancelled =
-          response.ok &&
-          body?.hostOrigin === this.deps.hostOrigin &&
-          body.result?.status === 'cancelled';
-      } catch {
-        // the real result must still come from the server/ESL; the host gets a reconciling state with no PII.
-      }
-      this.deps.send(
-        this.result(
-          request,
-          cancelled ? 'cancelled' : 'unavailable',
-          cancelled ? 'AGENT_CANCELLED' : 'VOICE_CANCEL_RECONCILING',
-        ),
-      );
-    }
     this.setPrefill({ phase: 'idle' });
+  }
+
+  /** #1359: fills the same number in again after a call that did not connect; the Agent still presses call */
+  redial(): void {
+    if (this.prefill.phase !== 'unanswered') return;
+    const request = { ...this.prefill.request, requestId: this.deps.requestId() };
+    this.setPrefill({ phase: 'prefilled', request });
   }
 
   /** the agent presses call — the server decides with Contact Governance */
   async dial(): Promise<void> {
     if (this.prefill.phase !== 'prefilled' || !this.leaseId) return;
     const { request } = this.prefill;
+    this.dialShown = false;
     this.setPrefill({ phase: 'dialing', request });
     let result: CallResultMessage;
     try {
@@ -171,7 +151,12 @@ export class EmbedRuntime {
       result = this.result(request, 'unavailable', 'SERVER_UNAVAILABLE');
     }
     this.deps.send(result);
-    this.setPrefill({ phase: 'result', request, result });
+    // the call's own card may already be on screen: then there is nothing left for the prompt to say
+    this.setPrefill(
+      result.status === 'dialing' && this.dialShown
+        ? { phase: 'idle' }
+        : { phase: 'result', request, result },
+    );
   }
 
   onCallEvent(event: WorkspaceCallEvent) {
@@ -179,7 +164,35 @@ export class EmbedRuntime {
       this.deps.enqueueActivity(this.activity(event));
       return;
     }
+    if (event.type === 'dial.unanswered') {
+      this.unanswered(event.interaction.caller);
+      return;
+    }
+    if (event.interaction.clickToCall) this.takenOver();
     void this.screenPop(event.interaction.id);
+  }
+
+  /** the live call card takes over from the prompt */
+  private takenOver() {
+    this.dialShown = true;
+    const { prefill } = this;
+    if (
+      prefill.phase === 'unanswered' ||
+      (prefill.phase === 'result' && prefill.result.status === 'dialing')
+    )
+      this.setPrefill({ phase: 'idle' });
+  }
+
+  private unanswered(number: string | null) {
+    // a number the host sent meanwhile is what the Agent looks at now
+    if (!number || this.prefill.phase === 'prefilled' || this.prefill.phase === 'dialing') return;
+    const request: CallRequestMessage = {
+      v: 1,
+      type: 'dphone.call',
+      requestId: this.deps.requestId(),
+      number,
+    };
+    this.setPrefill({ phase: 'unanswered', request });
   }
 
   private async screenPop(interactionId: string) {

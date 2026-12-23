@@ -53,6 +53,12 @@
   white-space: nowrap;
 }
 
+/* #1359: an instruction such as "answer to connect" must be readable, so it wraps outside the bar */
+.dp-compact .dp-status,
+.dp-expanded .dp-status {
+  white-space: normal;
+}
+
 .dp-sizes {
   display: flex;
   gap: var(--dc-space-1);

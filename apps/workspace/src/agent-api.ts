@@ -58,6 +58,8 @@ export interface AgentWorkspaceSnapshot {
     caller: string | null;
     /** #1061 an agent-scheduled callback (`caller` is the number being called back) */
     callback?: boolean;
+    /** #1359 the Agent dialled this call from the CRM (`caller` is the number dialled) */
+    clickToCall?: boolean;
     queue: { id: string; name: string } | null;
     offerExpiresAt: string | null;
     answeredAt: string | null;
