@@ -77,6 +77,8 @@ export interface ManagedVoiceFlowPort {
     call: ManagedVoiceFlowCall,
     bot: { legUuid: string; sessionId: string; number: string; ringSec: number },
   ): Promise<'DIALING' | 'UNAVAILABLE' | 'GONE'>;
+  /** #1365 joins the caller to the bot's leg that answered; false when either is gone. */
+  bridgeBot?(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean>;
   /** #1365 ends the bot's leg; the caller stays on the line for the flow. */
   hangupBot?(call: ManagedVoiceFlowCall, legUuid: string): Promise<void>;
 }
@@ -235,9 +237,9 @@ export class ManagedVoiceFlow {
     if (!run) return null;
     if (event.type === 'bot.leg') {
       // an end without the bot's report sends the flow on; a kept report is taken when the run is due
-      const ended = await voiceBotLeg(tx, tenantId, run, event.legUuid, event.state, now);
-      if (!ended) return null;
-      return this.deliver(tx, tenantId, interactionId, now, ended);
+      const leg = await voiceBotLeg(tx, tenantId, run, event.legUuid, event.state, now);
+      if (!leg.event) return leg.actions.length ? { kind: 'OPEN', actions: leg.actions } : null;
+      return this.deliver(tx, tenantId, interactionId, now, leg.event);
     }
     const { compiled } = (await tx.flowVersion.findFirstOrThrow({
       where: { tenantId, id: run.versionId },
@@ -442,7 +444,8 @@ export class ManagedVoiceFlow {
       kind = routed ? 'QUEUED' : 'FAILED';
       if (routed) actions.push({ type: 'wait', clips: [] });
     }
-    await closeVoiceBotSessions(tx, tenantId, run.id, state, env.now);
+    // the bot's leg goes first, so the caller is off it before the flow plays or queues
+    actions.unshift(...(await closeVoiceBotSessions(tx, tenantId, run.id, state, env.now)));
     const terminal = isTerminal(state);
     if (terminal) state = { ...state, vars: maskSensitive(compiled, state) };
     const waitsForBot = polling && state.wait?.kind === 'PARTICIPANT';

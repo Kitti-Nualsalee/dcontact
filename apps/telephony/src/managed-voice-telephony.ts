@@ -355,6 +355,8 @@ export class ManagedVoiceTelephony {
   private readonly backgroundJobs = new Map<string, string>();
   /** #1248: calls in a voice flow (or handed over by one), whose keys and sounds the runtime reads */
   private readonly flowCalls = new Map<string, ManagedVoiceFlowCall>();
+  /** the line of voice flows; undefined without voice prompts */
+  private readonly flowLine?: VoiceFlowLine;
   /** flow calls found after a restart that were not checked against FreeSWITCH yet */
   private recoverable: ManagedVoiceFlowCall[] = [];
   /** tenants whose ringing phones were read since the start; until then their offers are not timed out */
@@ -450,14 +452,15 @@ export class ManagedVoiceTelephony {
         },
       },
       options.dispatchDatabase,
-      options.voicePrompts
+      (this.flowLine = options.voicePrompts
         ? new VoiceFlowLine({
             esl: options.esl,
             prompts: options.voicePrompts,
             bindCaller: (tenantId, callUuid) => this.adapter.bindCaller(tenantId, callUuid),
+            botRoute: (tenantId, number) => this.adapter.botRoute(tenantId, number),
             log: (message, error) => this.log(message, error),
           })
-        : undefined,
+        : undefined),
       (message, error) => this.log(message, error),
     );
   }
@@ -503,18 +506,23 @@ export class ManagedVoiceTelephony {
   private async handle(event: ManagedVoiceEvent) {
     const { tenantId, telephonyNodeId, callUuid } = event;
     const result = await this.runtime.handle(event);
-    if (event.type === 'call.hangup' && !event.offerId) this.flowCalls.delete(callUuid);
-    else if (result?.flow) this.flowCalls.set(callUuid, { tenantId, telephonyNodeId, callUuid });
+    if (event.type === 'call.hangup' && !event.offerId) {
+      if (this.flowCalls.delete(callUuid)) await this.flowLine?.callerGone(callUuid);
+    } else if (result?.flow) this.flowCalls.set(callUuid, { tenantId, telephonyNodeId, callUuid });
     return result;
   }
 
   /** #1248: a key or the end of a sound of a call in a voice flow; false = not such an event */
   async voiceFlowEvent(source: FreeSwitchEvent): Promise<boolean> {
-    const callUuid = source['Unique-ID'];
+    // #1365 an event of a bot's leg belongs to the call the bot was dialled for
+    const bot = source.variable_dcontact_bot_call;
+    const callUuid = typeof bot === 'string' ? bot : source['Unique-ID'];
     const call = typeof callUuid === 'string' ? this.flowCalls.get(callUuid) : undefined;
     if (!call) return false;
     const event = normalizeVoiceFlowEvent(source, call);
     if (!event) return false;
+    if (event.type === 'bot.leg' && event.state === 'ended')
+      await this.flowLine?.botEnded(call, event.legUuid);
     await this.runtime.handleFlowEvent(event);
     return true;
   }

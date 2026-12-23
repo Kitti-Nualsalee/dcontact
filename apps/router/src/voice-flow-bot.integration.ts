@@ -19,6 +19,7 @@ type Line =
   | { do: 'play'; token: string }
   | { do: 'wait'; clips: readonly string[] }
   | { do: 'dial'; legUuid: string; sessionId: string; number: string; ringSec: number }
+  | { do: 'bridge'; legUuid: string }
   | { do: 'hangup'; legUuid: string };
 
 /** greet nothing: the bot takes the call at once; it resolves (end), hands over (queue) or fails (end) */
@@ -201,6 +202,10 @@ async function fixture(
       line.push({ do: 'dial', ...bot });
       return options.dial ?? 'DIALING';
     },
+    bridgeBot: async (_call, legUuid) => {
+      line.push({ do: 'bridge', legUuid });
+      return true;
+    },
     hangupBot: async (_call, legUuid) => void line.push({ do: 'hangup', legUuid }),
   };
   const directPort: ManagedVoiceDirectPort = {
@@ -307,6 +312,13 @@ test('a bot that took the request is dialled once at its number, then resolves a
   assert.equal(f.line.filter((item) => item.do === 'dial').length, 1, 'dialled once');
   await f.leg(dialed.legUuid, 'answered');
   assert.ok((await f.session())?.voiceAnsweredAt);
+  assert.deepEqual(
+    f.line.at(-1),
+    { do: 'bridge', legUuid: dialed.legUuid },
+    'the caller talks to the bot',
+  );
+  await f.leg(dialed.legUuid, 'answered');
+  assert.equal(f.line.filter((item) => item.do === 'bridge').length, 1, 'joined once');
   await f.reply('resolved', { outputs: { intent: 'balance' } });
   assert.deepEqual(
     f.line.find((item) => item.do === 'hangup'),
@@ -390,4 +402,25 @@ test('a bot that cannot be called, or is not a voice bot, takes failed without a
   assert.equal(await chatBot.session(), null);
   assert.equal((await chatBot.requests()).length, 0);
   assert.equal((await chatBot.interaction()).state, 'COMPLETED');
+});
+
+test('a dialled bot that never answers is unreachable after its ring time; its leg is hung up', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  const dialed = await f.took();
+  await f.due();
+  assert.equal((await f.session())?.status, 'OPEN', 'still ringing');
+  await f.owner
+    .$executeRaw`UPDATE automation_sessions SET voice_dialed_at=now()-interval '16 seconds' WHERE tenant_id=${f.tenantId}::uuid`;
+  await f.due();
+  assert.equal((await f.session())?.status, 'FAILED');
+  assert.ok(f.line.some((item) => item.do === 'hangup' && item.legUuid === dialed.legUuid));
+  // the leg answers late: it is hung up, not joined
+  const before = f.line.filter((item) => item.do === 'hangup').length;
+  await f.leg(dialed.legUuid, 'answered');
+  assert.equal(
+    f.line.some((item) => item.do === 'bridge'),
+    false,
+  );
+  assert.equal(f.line.filter((item) => item.do === 'hangup').length, before + 1);
 });

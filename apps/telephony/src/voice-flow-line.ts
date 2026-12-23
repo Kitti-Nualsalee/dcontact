@@ -24,9 +24,17 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
       prompts: VoiceFlowPromptSource;
       /** checks that the channel belongs to the tenant and marks it as this call */
       bindCaller(tenantId: string, callUuid: string): Promise<void>;
+      /** #1365 the tenant's outside route to a voice bot; undefined = the bot cannot be called */
+      botRoute?(
+        tenantId: string,
+        number: string,
+      ): Promise<{ dialString: string; variables: Record<string, string> } | undefined>;
       log(message: string, error?: unknown): void;
     },
   ) {}
+
+  /** #1365 the bots' legs this process placed, by leg, with the call each one belongs to */
+  private readonly bots = new Map<string, ManagedVoiceFlowCall>();
 
   async exists(call: ManagedVoiceFlowCall): Promise<boolean> {
     const value = (await this.options.esl.request(`api uuid_exists ${this.channel(call)}`)).trim();
@@ -67,10 +75,96 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
     await this.options.esl.request(`api uuid_break ${this.channel(call)} all`);
   }
 
+  /**
+   * #1365 calls the bot over the tenant's outside route. The leg parks when it answers; the flow then joins the
+   * caller to it (`bridgeBot`). The SIP call carries only the session id; the data went to the bot over HTTP.
+   */
+  async dialBot(
+    call: ManagedVoiceFlowCall,
+    bot: { legUuid: string; sessionId: string; number: string; ringSec: number },
+  ): Promise<'DIALING' | 'UNAVAILABLE' | 'GONE'> {
+    const channel = this.channel(call);
+    if (
+      !uuid.test(bot.legUuid) ||
+      !uuid.test(bot.sessionId) ||
+      !Number.isInteger(bot.ringSec) ||
+      bot.ringSec < 1 ||
+      bot.ringSec > 300
+    )
+      throw new Error('VOICE_FLOW_INVALID_BOT');
+    return this.logged('dial bot', call, async () => {
+      if (!(await this.exists(call))) return 'GONE';
+      if (await this.legExists(bot.legUuid)) return 'DIALING';
+      const route = await this.options.botRoute?.(call.tenantId, bot.number);
+      if (!route) return 'UNAVAILABLE';
+      const variables = {
+        ...route.variables,
+        origination_uuid: bot.legUuid,
+        originate_timeout: String(bot.ringSec),
+        'sip_h_X-DContact-Session': bot.sessionId,
+        // marks the leg as the bot of this caller: its events go to the flow only (main.ts)
+        dcontact_bot_call: channel,
+      };
+      this.bots.set(bot.legUuid, call);
+      const reply = (
+        await this.options.esl.request(
+          `bgapi originate {${Object.entries(variables)
+            .map(([name, value]) => `${name}=${value}`)
+            .join(',')}}${route.dialString} &park()`,
+        )
+      ).trim();
+      if (reply.startsWith('+OK')) return 'DIALING';
+      this.bots.delete(bot.legUuid);
+      return 'UNAVAILABLE';
+    });
+  }
+
+  /** #1365 the bot answered: the caller hears it. The caller parks again when the bot's leg ends. */
+  async bridgeBot(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean> {
+    const channel = this.channel(call);
+    if (!uuid.test(legUuid)) throw new Error('VOICE_FLOW_INVALID_BOT');
+    return this.logged('bridge bot', call, async () => {
+      await this.options.esl.request(`api uuid_setvar ${channel} park_after_bridge true`);
+      await this.stop(call);
+      const reply = (
+        await this.options.esl.request(`api uuid_bridge ${channel} ${legUuid}`)
+      ).trim();
+      return reply.startsWith('+OK');
+    });
+  }
+
+  /** #1365 ends the bot's leg; an end that already happened is no error */
+  async hangupBot(call: ManagedVoiceFlowCall, legUuid: string): Promise<void> {
+    if (!uuid.test(legUuid)) throw new Error('VOICE_FLOW_INVALID_BOT');
+    await this.logged('hang up bot', call, async () => {
+      await this.options.esl.request(`api uuid_kill ${legUuid}`);
+    });
+  }
+
+  /** #1365 the bot's leg ended: the caller keeps its own end again (park_after_bridge was only for the bot) */
+  async botEnded(call: ManagedVoiceFlowCall, legUuid: string): Promise<void> {
+    this.bots.delete(legUuid);
+    if (await this.exists(call))
+      await this.options.esl.request(`api uuid_setvar ${this.channel(call)} park_after_bridge`);
+  }
+
+  /** #1365 the caller is gone: its bot's leg goes with it */
+  async callerGone(callUuid: string): Promise<void> {
+    for (const [legUuid, call] of [...this.bots])
+      if (call.callUuid === callUuid) {
+        this.bots.delete(legUuid);
+        await this.options.esl.request(`api uuid_kill ${legUuid}`).catch(() => undefined);
+      }
+  }
+
   prepare(tenantId: string, clips: readonly string[]): void {
     void this.options.prompts
       .paths(tenantId, clips)
       .catch((error: unknown) => this.options.log('voice prompts not prepared', error));
+  }
+
+  private async legExists(legUuid: string) {
+    return (await this.options.esl.request(`api uuid_exists ${legUuid}`)).trim() === 'true';
   }
 
   private channel(call: ManagedVoiceFlowCall) {
@@ -130,6 +224,16 @@ export function normalizeVoiceFlowEvent(
     const value = (source as Record<string, unknown>)[name];
     return typeof value === 'string' ? value : undefined;
   };
+  // #1365 the bot's own leg: only its answer and its end; a key the bot sends is not the caller's
+  if (text('variable_dcontact_bot_call') !== undefined) {
+    const legUuid = text('Unique-ID');
+    if (!legUuid || !uuid.test(legUuid)) return undefined;
+    if (source['Event-Name'] === 'CHANNEL_ANSWER')
+      return { ...call, type: 'bot.leg', legUuid, state: 'answered' };
+    if (source['Event-Name'] === 'CHANNEL_HANGUP_COMPLETE')
+      return { ...call, type: 'bot.leg', legUuid, state: 'ended' };
+    return undefined;
+  }
   if (source['Event-Name'] === 'DTMF') {
     const digit = text('DTMF-Digit');
     if (digit === undefined) return undefined;

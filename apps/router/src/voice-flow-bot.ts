@@ -29,6 +29,8 @@ type BotEvent = Extract<FlowEvent, { type: 'participant.reply' | 'participant.er
 
 /** How often a run whose bot has not taken the call yet is looked at again. */
 export const VOICE_BOT_POLL_MS = 1_000;
+/** a dialled bot whose leg never answered nor ended (an originate that was lost) is unreachable after its ring time and this */
+const RING_GRACE_MS = 5_000;
 
 export type VoiceBotAction =
   | {
@@ -39,6 +41,8 @@ export type VoiceBotAction =
       number: string;
       ringSec: number;
     }
+  /** the bot's leg answered: the caller is joined to it */
+  | { type: 'bot.bridge'; legUuid: string }
   | { type: 'bot.hangup'; legUuid: string };
 
 interface BotRun {
@@ -53,6 +57,7 @@ interface SessionRow {
   startedAt: Date;
   voiceLegUuid: string | null;
   voiceDialedAt: Date | null;
+  voiceAnsweredAt: Date | null;
   voiceAnswer: Prisma.JsonValue | null;
 }
 
@@ -145,16 +150,24 @@ export async function voiceBotDue(
   if (wait?.kind !== 'PARTICIPANT') return nothing;
   const session = await openSession(tx, tenantId, run.id, wait.sessionKey);
   if (!session) return nothing;
-  const hangup: VoiceBotAction[] = session.voiceLegUuid
-    ? [{ type: 'bot.hangup', legUuid: session.voiceLegUuid }]
-    : [];
+  // the leg is hung up by closeVoiceBotSessions once the flow has left the node
   const answer = readAnswer(session.voiceAnswer, wait.token);
   if (answer && !(answer.type === 'participant.reply' && answer.reply.status === 'continue')) {
     await tx.$executeRaw`UPDATE automation_sessions SET voice_answer = NULL
       WHERE tenant_id = ${tenantId}::uuid AND id = ${session.id}::uuid`;
-    return { event: answer, actions: hangup, poll: false };
+    return { event: answer, actions: [], poll: false };
   }
-  if (session.voiceDialedAt) return nothing;
+  if (session.voiceDialedAt) {
+    if (session.voiceAnsweredAt) return nothing;
+    // dialled and still ringing: an answer or an end comes as `bot.leg`; a leg that never reports is unreachable
+    if (now.getTime() - session.voiceDialedAt.getTime() < ringSec * 1_000 + RING_GRACE_MS)
+      return { ...nothing, poll: true };
+    return {
+      event: { type: 'participant.error', token: wait.token, error: 'UNAVAILABLE' },
+      actions: [],
+      poll: false,
+    };
+  }
   const [start] = await tx.$queryRaw<{ status: string }[]>`
     SELECT status FROM flow_outbound_requests
     WHERE tenant_id = ${tenantId}::uuid AND session_id = ${session.id}::uuid AND turn = 1`;
@@ -213,33 +226,44 @@ export async function voiceBotLeg(
   legUuid: string,
   state: 'answered' | 'ended',
   now: Date,
-): Promise<BotEvent | null> {
+): Promise<{ event: BotEvent | null; actions: VoiceBotAction[] }> {
+  const nothing = { event: null, actions: [] };
   const wait = run.state.wait;
-  if (wait?.kind !== 'PARTICIPANT') return null;
+  // a leg of a bot the flow has left: it is hung up when it answers
+  const stray = { event: null, actions: [{ type: 'bot.hangup' as const, legUuid }] };
+  if (wait?.kind !== 'PARTICIPANT') return state === 'answered' ? stray : nothing;
   const session = await openSession(tx, tenantId, run.id, wait.sessionKey);
-  if (session?.voiceLegUuid !== legUuid) return null;
+  if (session?.voiceLegUuid !== legUuid || session.status !== 'OPEN')
+    return state === 'answered' ? stray : nothing;
   if (state === 'answered') {
-    await tx.$executeRaw`UPDATE automation_sessions SET voice_answered_at = coalesce(voice_answered_at, ${now})
-      WHERE tenant_id = ${tenantId}::uuid AND id = ${session.id}::uuid`;
-    return null;
+    const marked = await tx.$executeRaw`UPDATE automation_sessions SET voice_answered_at = ${now}
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${session.id}::uuid AND voice_answered_at IS NULL`;
+    return marked ? { event: null, actions: [{ type: 'bot.bridge', legUuid }] } : nothing;
   }
   const answer = readAnswer(session.voiceAnswer, wait.token);
   if (answer && !(answer.type === 'participant.reply' && answer.reply.status === 'continue'))
-    return null;
-  return { type: 'participant.error', token: wait.token, error: 'UNAVAILABLE' };
+    return nothing;
+  return {
+    event: { type: 'participant.error', token: wait.token, error: 'UNAVAILABLE' },
+    actions: [],
+  };
 }
 
-/** Bot sessions of a run the flow has left: their status from the port the flow took, as for chat bots. */
+/**
+ * Bot sessions of a run the flow has left: their status from the port the flow took, as for chat bots. Returns the
+ * hang-up of each one's leg, which may still be up (the flow left on its own timer, or the leg rings still).
+ */
 export async function closeVoiceBotSessions(
   tx: Tx,
   tenantId: string,
   runId: string,
   state: FlowRunState,
   now: Date,
-): Promise<void> {
+): Promise<VoiceBotAction[]> {
+  const hangups: VoiceBotAction[] = [];
   const open = await tx.automationSession.findMany({
     where: { tenantId, runId, status: 'OPEN' },
-    select: { id: true, sessionKey: true },
+    select: { id: true, sessionKey: true, voiceLegUuid: true },
   });
   for (const session of open) {
     if (state.wait?.kind === 'PARTICIPANT' && state.wait.sessionKey === session.sessionKey)
@@ -264,7 +288,9 @@ export async function closeVoiceBotSessions(
           : {}),
       },
     });
+    if (session.voiceLegUuid) hangups.push({ type: 'bot.hangup', legUuid: session.voiceLegUuid });
   }
+  return hangups;
 }
 
 async function openSession(
@@ -281,6 +307,7 @@ async function openSession(
       startedAt: true,
       voiceLegUuid: true,
       voiceDialedAt: true,
+      voiceAnsweredAt: true,
       voiceAnswer: true,
     },
   });

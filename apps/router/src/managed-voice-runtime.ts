@@ -263,39 +263,44 @@ export class ManagedVoiceRuntime {
 
   /** #1248: a key the caller pressed, or the end of a sound, on a call in a flow. Other calls are left alone. */
   async handleFlowEvent(event: ManagedVoiceFlowEvent): Promise<void> {
-    await this.inOrder(event, async () =>
-      this.perform(
-        event,
-        await this.flowTurn(event, async (transaction, call, now) => {
-          if (event.type === 'bot.leg')
-            return this.deliver(transaction, event.tenantId, call, now, {
-              type: 'bot.leg',
-              legUuid: event.legUuid,
-              state: event.state,
-            });
-          if (event.type === 'digit') {
-            if (!/^[0-9*#]$/.test(event.digit)) return;
-            return this.deliver(transaction, event.tenantId, call, now, {
-              type: 'digit',
-              inputId: event.inputId,
-              digit: event.digit as DtmfKey,
-            });
-          }
-          if (event.token === FAREWELL_TOKEN) return;
-          if (event.token === WAITING_TOKEN) {
-            // the sound ends by itself only at the end of its files; a call an Agent took is no longer waiting
-            if (event.completed && call.flowPhase !== 'FLOW')
-              this.act(call, { type: 'wait', clips: readQueueAudio(call.queueAudio).waiting });
-            return;
-          }
+    await this.inOrder(event, async () => {
+      const actions = await this.flowTurn(event, async (transaction, call, now) => {
+        if (event.type === 'bot.leg')
           return this.deliver(transaction, event.tenantId, call, now, {
-            type: 'playback.result',
-            token: event.token,
-            ok: true,
+            type: 'bot.leg',
+            legUuid: event.legUuid,
+            state: event.state,
           });
-        }),
-      ),
-    );
+        if (event.type === 'digit') {
+          if (!/^[0-9*#]$/.test(event.digit)) return;
+          return this.deliver(transaction, event.tenantId, call, now, {
+            type: 'digit',
+            inputId: event.inputId,
+            digit: event.digit as DtmfKey,
+          });
+        }
+        if (event.token === FAREWELL_TOKEN) return;
+        if (event.token === WAITING_TOKEN) {
+          // the sound ends by itself only at the end of its files; a call an Agent took is no longer waiting
+          if (event.completed && call.flowPhase !== 'FLOW')
+            this.act(call, { type: 'wait', clips: readQueueAudio(call.queueAudio).waiting });
+          return;
+        }
+        return this.deliver(transaction, event.tenantId, call, now, {
+          type: 'playback.result',
+          token: event.token,
+          ok: true,
+        });
+      });
+      // #1365 a bot's leg that answered for no flow waiting on it (the flow or the call moved on) is hung up
+      if (
+        event.type === 'bot.leg' &&
+        event.state === 'answered' &&
+        !actions.some((action) => action.type === 'bot.bridge' && action.legUuid === event.legUuid)
+      )
+        actions.push({ type: 'bot.hangup', legUuid: event.legUuid });
+      await this.perform(event, actions);
+    });
   }
 
   /**
@@ -531,6 +536,10 @@ export class ManagedVoiceRuntime {
               ? await port.dialBot(call, action).catch(() => 'UNAVAILABLE' as const)
               : 'UNAVAILABLE';
             if (result === 'UNAVAILABLE') unreached = action.token;
+          } else if (action.type === 'bot.bridge') {
+            // a leg that cannot be joined ends; its end is reported and the bot takes failed
+            if (!(await port.bridgeBot?.(call, action.legUuid).catch(() => false)))
+              await port.hangupBot?.(call, action.legUuid).catch(() => undefined);
           } else if (action.type === 'bot.hangup') {
             await port.hangupBot?.(call, action.legUuid).catch(() => undefined);
           }
