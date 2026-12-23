@@ -716,6 +716,11 @@ test('a customer Contact Governance restricts skips the bot and the flow takes f
 
   // a restriction on the whole tenant counts for every customer (last: it holds back the rest)
   skipped(await visitor(restriction('REGULATORY', { tenantWide: true })), 'tenant');
+  // also for a visitor nobody knows yet (#1365): no contact, the tenant's restriction still applies
+  const anonymous = await visitor(async (_contactId, interactionId) => {
+    await owner.interaction.update({ where: { id: interactionId }, data: { contactId: null } });
+  });
+  skipped(anonymous, 'tenant, no contact');
 });
 
 test('an API step does not send the variables of a customer Contact Governance restricts', async () => {

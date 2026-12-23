@@ -483,3 +483,35 @@ test('a dialled bot that never answers is unreachable after its ring time; its l
   );
   assert.equal(f.line.filter((item) => item.do === 'hangup').length, before + 1);
 });
+
+test('a restriction on the whole tenant keeps the call from the bot, though the caller is not known', async (t) => {
+  const f = await fixture(t);
+  const restriction = (type: string, extra: Record<string, unknown> = {}) =>
+    f.owner.cgRestriction.create({
+      data: {
+        tenantId: f.tenantId,
+        contactId: null,
+        type,
+        scope: 'TENANT',
+        reasonCode: 'TEST',
+        source: 'TEST',
+        createdBy: 'test',
+        startsAt: new Date(Date.now() - 60_000),
+        ...extra,
+      } as never,
+    });
+  // set beside it: outbound do-not-call and a LINE-only restriction, which alone would not count (flow-bots API test)
+  await restriction('DNC');
+  await restriction('REGULATORY', { channel: 'LINE' });
+  await restriction('INBOUND_SAFETY');
+  await f.created();
+  assert.equal(await f.session(), null, 'no session talks');
+  assert.equal((await f.requests()).length, 0, 'nothing is sent to the bot');
+  assert.equal(
+    f.line.some((item) => item.do === 'dial'),
+    false,
+  );
+  const run = await f.owner.flowRun.findFirstOrThrow({ where: { tenantId: f.tenantId } });
+  const trace = (run.state as { trace: { note?: string }[] }).trace;
+  assert.ok(trace.some((entry) => entry.note === 'participant-error:RESTRICTED'));
+});

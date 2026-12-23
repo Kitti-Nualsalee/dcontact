@@ -5,7 +5,8 @@
  * - A read, not `authorizeAndReserve`: the customer started the conversation, so there is no contact to reserve,
  *   no consent to require and nothing to log as an outbound decision.
  * - It looks at the contact linked to the work, or else to its conversation. A chat has one only once Customer 360
- *   linked it (in practice a LINE conversation linked before), so an anonymous visitor has nothing to check.
+ *   linked it (in practice a LINE conversation linked before); a voice call in a flow has none yet. Without a
+ *   contact only the restrictions on the whole tenant apply (owner, 23 Dec 2026, #1365).
  *   A contact merged into another is checked with the one it was merged into, and with the ones merged into it.
  * - Used before a bot session or turn and before an API step sends the customer's variables out.
  * - The match follows the governance service for a contact without a known identity: a restriction on this contact
@@ -31,7 +32,6 @@ export async function automationRestricted(
   now: Date,
 ): Promise<boolean> {
   const contactIds = await customerContacts(tx, tenantId, interactionId);
-  if (contactIds.length === 0) return false;
   const restriction = await tx.cgRestriction.findFirst({
     where: {
       tenantId,
@@ -39,7 +39,9 @@ export async function automationRestricted(
       identityId: null,
       startsAt: { lte: now },
       AND: [
-        { OR: [{ contactId: null }, { contactId: { in: contactIds } }] },
+        contactIds.length
+          ? { OR: [{ contactId: null }, { contactId: { in: contactIds } }] }
+          : { contactId: null },
         { OR: [{ channel: null }, { channel }] },
         { OR: [{ purpose: null }, { purpose: AUTOMATION_PURPOSE }] },
         { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
