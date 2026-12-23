@@ -265,7 +265,8 @@
     "bot_one": "Up to {{count}} turn",
     "bot_other": "Up to {{count}} turns",
     "noBot": "No bot chosen",
-    "noEndpoint": "No endpoint chosen"
+    "noEndpoint": "No endpoint chosen",
+    "botVoice": "Talks up to {{minutes}} min"
   },
   "palette": {
     "title": "Add step",
@@ -620,7 +621,7 @@
       "message": "The customer said \"{{text}}\". Answer for the bot:",
       "text": "Bot's message",
       "summary": "Summary for the Agent (when handing over)",
-      "summaryHelp": "Shown to the Agent who takes the chat",
+      "summaryHelp": "Shown to the Agent who takes over",
       "continue": "Send and keep talking",
       "resolved": "Resolved",
       "handoff": "Hand over",
@@ -921,7 +922,7 @@
   },
   "automation": {
     "title": "Bots and endpoints",
-    "subtitle": "Bots that a flow hands a chat to, and outside systems a flow calls for data",
+    "subtitle": "Bots that a flow hands a chat or call to, and outside systems a flow calls for data",
     "readOnly": "You can view only. Adding or changing bots and endpoints needs a tenant Admin",
     "forbidden": "Bots and endpoints are open to Admins and Supervisors. Ask your tenant Admin if you need this page",
     "loadFailed": "Couldn't load bots and endpoints",
@@ -958,7 +959,7 @@
     "turnedOn": "Turned on {{name}}",
     "turnedOff": "Turned off {{name}}",
     "turnOffTitle": "Turn off {{name}}?",
-    "turnOffBot": "Chats talking to this bot leave it at once and follow the flow's Failed exit. Flows that use it can't be published again until you turn it back on",
+    "turnOffBot": "Conversations with this bot leave it at once and follow the flow's Bot unavailable exit. Flows that use it can't be published again until you turn it back on",
     "turnOffEndpoint": "Bots and API steps that use this endpoint stop at once and follow their Failed exit. Flows that use it can't be published again until you turn it back on",
     "nameRequired": "Enter a name",
     "sessionsUnlimited_one": "{{count}} · no limit",
@@ -995,14 +996,14 @@
       "script": "Script",
       "scriptHelp": "JSON with a greeting, rules that match words, and a fallback answer. The sample shows the shape",
       "limit": "Conversations per month",
-      "limitHelp": "Leave empty for no limit. Past the limit, new conversations skip the bot and follow the Failed exit",
+      "limitHelp": "Leave empty for no limit. Past the limit, new conversations skip the bot and follow the Bot unavailable exit",
       "empty": {
         "title": "No bots yet",
         "body": "Add a practice bot to try a Bot step, or connect an outside bot",
         "readOnly": "When an Admin adds a bot, it shows here"
       },
       "dialNumber": "Bot's number",
-      "dialNumberHelp": "The bot sees your organization's number, not the customer's. For example 021234567 or +6621234567",
+      "dialNumberHelp": "The outside number D-Contact calls the bot on, for example 021234567 or +6621234567. The bot sees your organization's number, not the customer's",
       "calls": "calls {{number}} through {{name}}",
       "redactHelpVoice": "The variables a Bot step sends are checked before they leave D-Contact. Ticked items are replaced with a marker such as [PHONE]"
     },
@@ -1096,8 +1097,8 @@
       "pickBotVoice": "Choose the voice bot this step hands the call to",
       "noBotsVoice": "No voice bots yet. An Admin adds them under Bots and endpoints",
       "limitsVoice": "Time limits",
-      "turnTimeoutVoice": "Time for the bot to take it (seconds)",
-      "turnTimeoutVoiceHelp": "The bot must accept the request within this time to be called, and answer the call within it. Past it, the call takes the Timed out or Failed exit",
+      "turnTimeoutVoice": "Time for the bot to pick up (seconds)",
+      "turnTimeoutVoiceHelp": "The bot must accept the request and pick up within this time. Past it, the call takes the Timed out or Bot unavailable exit",
       "sessionTimeoutVoiceHelp": "Counted from when the bot takes it, at most 900 seconds. Past it, the call takes the Timed out exit",
       "botNoteVoice": "The caller hears ringing while the bot is reached. The talk with the bot is not recorded. The bot sees your organization's number and only the customer data sent above"
     },

@@ -207,6 +207,13 @@ test('#1331 4d: BOT and API steps have their own exit names and summaries', () =
   assert.equal(nodeSummary(t, api, 'en'), 'GET /orders/{{vars.orderId}}');
 });
 
+test('#1365 5c: a voice Bot step sums up its call length, not turns', () => {
+  const t = ((key: string, options?: { minutes?: number }) =>
+    `${key}:${options?.minutes}`) as never;
+  const bot = voiceBotFlow.nodes.find((node) => node.type === 'BOT')!;
+  assert.equal(nodeSummary(t, bot, 'en'), 'nodeSummary.botVoice:10');
+});
+
 test('#1331 4d: choosing another variable drops the permission to send a sensitive one', () => {
   const allowed = { name: 'phone', var: 'phone', allowSensitive: true };
   assert.deepEqual(withVariable(allowed, 'otherPhone'), { name: 'phone', var: 'otherPhone' });

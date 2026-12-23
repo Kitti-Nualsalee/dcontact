@@ -213,12 +213,14 @@ export function AutomationPage({ api }: { api: AutomationApi }) {
                         <Cell>
                           <span className="flows-automation-kind">
                             <span>{t(`automation.kind.${participant.kind}`)}</span>
-                            {participant.kind === 'VOICE_SIP' && endpoint ? (
+                            {participant.kind === 'VOICE_SIP' && participant.dialNumber ? (
                               <span className="flows-muted">
-                                {t('automation.bots.calls', {
-                                  number: participant.dialNumber ?? '',
-                                  name: endpoint,
-                                })}
+                                {endpoint
+                                  ? t('automation.bots.calls', {
+                                      number: participant.dialNumber,
+                                      name: endpoint,
+                                    })
+                                  : `${participant.dialNumber} · ${t('automation.bots.noEndpoint')}`}
                               </span>
                             ) : participant.kind !== 'SIMULATOR' ? (
                               <span className="flows-muted">
