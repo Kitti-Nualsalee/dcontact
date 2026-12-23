@@ -8786,6 +8786,8 @@ model AutomationParticipant {
   kind                String
   connectionId        String?  @map("connection_id") @db.Uuid
   script              Json?
+  /// VOICE_SIP: the outside number the call goes to (#1365)
+  dialNumber          String?  @map("dial_number")
   redact              String[] @default(["PHONE", "EMAIL", "NATIONAL_ID", "CARD"])
   monthlySessionLimit Int?     @map("monthly_session_limit")
   enabled             Boolean  @default(true)

@@ -122,10 +122,156 @@ test('BOT checks its limits and its ports', () => {
   assert.ok(codes(unwired).includes('PORT_UNCONNECTED'));
 });
 
-test('BOT and API are not available in a voice flow', () => {
-  const doc = mutable(botFlow()) as unknown as { family: string };
-  doc.family = 'VOICE';
-  assert.ok(codes(doc).includes('NODE_TYPE_NOT_IN_FAMILY'));
+test('API is not available in a voice flow', () => {
+  const doc = mutable(voiceBotFlow());
+  (doc.nodes as unknown[]).push({
+    nodeId: 'call',
+    type: 'API',
+    config: { connectionId: CONNECTION, method: 'GET', timeoutMs: 2000, retries: 0 },
+  });
+  const found = compileFlow(doc).diagnostics.filter((d) => d.code === 'NODE_TYPE_NOT_IN_FAMILY');
+  assert.deepEqual(
+    found.map((d) => d.nodeId),
+    ['call'],
+  );
+});
+
+/** #1365: a voice flow hands the call to a voice bot, then hangs up on every exit */
+function voiceBotFlow(): FlowDocumentV1 {
+  return {
+    schemaVersion: 'FLOW_AUTHORING_V1',
+    family: 'VOICE',
+    variables: [{ key: 'intent', type: 'string' }],
+    trigger: { nodeId: 'start', type: 'TRIGGER' },
+    nodes: [
+      {
+        nodeId: 'bot',
+        type: 'BOT',
+        config: {
+          participantId: PARTICIPANT,
+          inputs: [{ name: 'customerIntent', var: 'intent' }],
+          outputs: [{ name: 'intent', var: 'intent' }],
+          turnTimeoutSec: 10,
+          sessionTimeoutSec: 600,
+        },
+      },
+      { nodeId: 'bye', type: 'END', config: {} },
+    ],
+    edges: [
+      { edgeId: 'e-start', source: { nodeId: 'start', portId: 'next' }, target: { nodeId: 'bot' } },
+      ...['resolved', 'handoff', 'failed', 'timeout'].map((portId) => ({
+        edgeId: `e-${portId}`,
+        source: { nodeId: 'bot', portId },
+        target: { nodeId: 'bye' },
+      })),
+    ],
+    settings: { fallbackNodeId: 'bye' },
+  };
+}
+
+function beginVoice(compiled = compile(voiceBotFlow())) {
+  return startRun(
+    compiled,
+    {
+      language: 'th',
+      system: {
+        channel: 'VOICE',
+        entryPointId: 'd1',
+        callerNumber: '0811111111',
+        dialedNumber: '021000011',
+      },
+    },
+    env(),
+  );
+}
+
+test('a voice BOT has no turns: idle time and turn count are refused, the session is at most 15 minutes', () => {
+  assert.deepEqual(compile(voiceBotFlow()).references.participantIds, [PARTICIPANT]);
+  const turns = mutable(voiceBotFlow());
+  Object.assign(turns.nodes[0]!.config, { idleTimeoutSec: 60, maxTurns: 3 });
+  const refused = compileFlow(turns).diagnostics.filter((d) => d.code === 'CONFIG_INVALID');
+  assert.deepEqual(
+    refused.map((d) => d.path),
+    ['nodes[0].config.idleTimeoutSec', 'nodes[0].config.maxTurns'],
+  );
+  const long = mutable(voiceBotFlow());
+  Object.assign(long.nodes[0]!.config, { sessionTimeoutSec: 901 });
+  assert.ok(codes(long).includes('CONFIG_INVALID'));
+  // a chat BOT still needs both
+  const chat = mutable(botFlow());
+  delete (chat.nodes[0]!.config as { maxTurns?: number }).maxTurns;
+  assert.ok(codes(chat).includes('CONFIG_INVALID'));
+});
+
+test('a voice BOT sends start and waits for the bot until the session limit', () => {
+  const { run, effects } = beginVoice();
+  const [start] = send(effects);
+  assert.equal(start?.event, 'start');
+  assert.deepEqual(start?.inputs, { customerIntent: null });
+  assert.equal(start?.deadlineMs, 10_000);
+  assert.equal(run.wait?.kind, 'PARTICIPANT');
+  assert.deepEqual(nextWakeAt(run), new Date(NOW.getTime() + 600_000));
+});
+
+test('a voice bot that took the call keeps it until its report; messages are not written', () => {
+  const compiled = compile(voiceBotFlow());
+  const first = beginVoice(compiled);
+  const took = step(
+    compiled,
+    first.run,
+    {
+      type: 'participant.reply',
+      token: token(first.run),
+      reply: reply(first.run, { messages: [{ type: 'text', text: 'Hello' }] }),
+    },
+    env(3),
+  );
+  assert.equal(took.ignored, false);
+  assert.deepEqual(took.effects, []);
+  assert.equal((took.run.wait as { phase: string }).phase, 'PARTICIPANT');
+  assert.equal(token(took.run), token(first.run));
+  assert.deepEqual(nextWakeAt(took.run), new Date(NOW.getTime() + 600_000));
+
+  const done = step(
+    compiled,
+    took.run,
+    {
+      type: 'participant.reply',
+      token: token(took.run),
+      reply: reply(took.run, {
+        status: 'resolved',
+        messages: [{ type: 'text', text: 'Bye' }],
+        outputs: { intent: 'order' },
+      }),
+    },
+    env(90),
+  );
+  assert.equal(
+    done.effects.some((e) => e.type === 'message'),
+    false,
+  );
+  assert.equal(done.run.vars.intent, 'order');
+  assert.equal(done.run.outcome?.kind, 'ENDED');
+  assert.ok(done.run.trace.some((t) => t.note === 'messages-ignored'));
+});
+
+test('a voice bot past the session limit is told to end and the flow leaves by timeout', () => {
+  const compiled = compile(voiceBotFlow());
+  const first = beginVoice(compiled);
+  const late = step(compiled, first.run, { type: 'timer', token: token(first.run) }, env(600));
+  const [end] = send(late.effects);
+  assert.equal(end?.event, 'end');
+  assert.equal(end?.reason, 'TIMEOUT');
+  assert.ok(late.run.trace.some((t) => t.note === 'session-timeout'));
+});
+
+test('a caller who hangs up on a voice bot ends the session', () => {
+  const compiled = compile(voiceBotFlow());
+  const first = beginVoice(compiled);
+  const left = step(compiled, first.run, { type: 'abandon' }, env(30));
+  const [end] = send(left.effects);
+  assert.equal(end?.reason, 'CUSTOMER_LEFT');
+  assert.equal(left.run.outcome?.kind, 'ABANDONED');
 });
 
 test('a loop through BOT is allowed: the participant and the customer are waited for', () => {

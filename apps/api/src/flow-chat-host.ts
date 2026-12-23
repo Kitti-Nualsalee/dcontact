@@ -598,6 +598,8 @@ export class FlowChatHost {
     if (effect.event === 'start') {
       const usable =
         participant?.enabled &&
+        // a voice bot takes calls only (#1365); publishing refuses it in a chat flow already
+        participant.kind !== 'VOICE_SIP' &&
         (participant.kind === 'SIMULATOR' || participant.connection?.enabled === true);
       if (!usable) return refused();
       // ADR-042 §10: a customer Contact Governance restricts is not handed to a participant at all

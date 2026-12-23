@@ -57,6 +57,8 @@ export const PALETTE: Readonly<Record<'basic' | 'advanced', readonly FlowStepNod
 
 export function paletteFor(family: FlowDocumentV1['family']) {
   const allowed = new Set(FLOW_NODE_TYPES_BY_FAMILY[family]);
+  // #1365 the engine takes a voice BOT; its form (a voice bot, no turns) comes with step 5c
+  if (family === 'VOICE') allowed.delete('BOT');
   return {
     basic: PALETTE.basic.filter((type) => allowed.has(type)),
     advanced: PALETTE.advanced.filter((type) => allowed.has(type)),
