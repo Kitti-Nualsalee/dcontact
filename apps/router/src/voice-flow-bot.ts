@@ -31,6 +31,11 @@ type BotEvent = Extract<FlowEvent, { type: 'participant.reply' | 'participant.er
 export const VOICE_BOT_POLL_MS = 1_000;
 /** a dialled bot whose leg never answered nor ended (an originate that was lost) is unreachable after its ring time and this */
 const RING_GRACE_MS = 5_000;
+/**
+ * a bot reports over HTTPS and hangs up over SIP; the hang-up may come first. A leg that ended waits this long for
+ * the report before the bot counts as failed.
+ */
+const REPORT_GRACE_MS = 4_000;
 
 export type VoiceBotAction =
   | {
@@ -58,6 +63,7 @@ interface SessionRow {
   voiceLegUuid: string | null;
   voiceDialedAt: Date | null;
   voiceAnsweredAt: Date | null;
+  voiceEndedAt: Date | null;
   voiceAnswer: Prisma.JsonValue | null;
 }
 
@@ -152,10 +158,28 @@ export async function voiceBotDue(
   if (!session) return nothing;
   // the leg is hung up by closeVoiceBotSessions once the flow has left the node
   const answer = readAnswer(session.voiceAnswer, wait.token);
-  if (answer && !(answer.type === 'participant.reply' && answer.reply.status === 'continue')) {
+  if (answer) {
     await tx.$executeRaw`UPDATE automation_sessions SET voice_answer = NULL
       WHERE tenant_id = ${tenantId}::uuid AND id = ${session.id}::uuid`;
+    // a voice bot answers once, at the end of its call (202, then the callback): a `continue` has no turn to go on
+    // to, and the request it answered is already settled, so a later report could not reach the flow
+    if (answer.type === 'participant.reply' && answer.reply.status === 'continue')
+      return {
+        event: { type: 'participant.error', token: wait.token, error: 'INVALID_REPLY' },
+        actions: [],
+        poll: false,
+      };
     return { event: answer, actions: [], poll: false };
+  }
+  if (session.voiceEndedAt) {
+    // the leg ended without a report: give the report a moment, it may still be on its way
+    if (now.getTime() - session.voiceEndedAt.getTime() < REPORT_GRACE_MS)
+      return { ...nothing, poll: true };
+    return {
+      event: { type: 'participant.error', token: wait.token, error: 'UNAVAILABLE' },
+      actions: [],
+      poll: false,
+    };
   }
   if (session.voiceDialedAt) {
     if (session.voiceAnsweredAt) return nothing;
@@ -171,7 +195,7 @@ export async function voiceBotDue(
   const [start] = await tx.$queryRaw<{ status: string }[]>`
     SELECT status FROM flow_outbound_requests
     WHERE tenant_id = ${tenantId}::uuid AND session_id = ${session.id}::uuid AND turn = 1`;
-  const took = start?.status === 'AWAITING_CALLBACK' || answer !== null;
+  const took = start?.status === 'AWAITING_CALLBACK';
   if (!took) {
     // a bot that never took the request is late, as a chat bot that never answers (#1347)
     if (now.getTime() - session.startedAt.getTime() >= ringSec * 1_000)
@@ -184,10 +208,15 @@ export async function voiceBotDue(
   }
   const participant = await tx.automationSession.findFirstOrThrow({
     where: { tenantId, id: session.id },
-    select: { participant: { select: { dialNumber: true } } },
+    select: {
+      participant: {
+        select: { dialNumber: true, enabled: true, connection: { select: { enabled: true } } },
+      },
+    },
   });
-  const number = participant.participant.dialNumber;
-  if (!number)
+  // switched off after it took the request: not called
+  const { dialNumber: number, enabled, connection } = participant.participant;
+  if (!number || !enabled || !connection?.enabled)
     return {
       event: { type: 'participant.error', token: wait.token, error: 'UNAVAILABLE' },
       actions: [],
@@ -211,13 +240,14 @@ export async function voiceBotDue(
         ringSec,
       },
     ],
-    poll: false,
+    // looked at every second while it rings, so a leg that never reports is caught after its ring time
+    poll: true,
   };
 }
 
 /**
- * The bot's leg answered or ended. An end without a report is the bot failing: returns the event for the flow.
- * A report that is already kept is taken by `voiceBotDue` instead.
+ * The bot's leg answered or ended. An answer joins the caller to the bot. An end is noted and the run woken soon:
+ * `voiceBotDue` takes the report that came (or comes within REPORT_GRACE_MS), or else the bot failed.
  */
 export async function voiceBotLeg(
   tx: Tx,
@@ -226,11 +256,11 @@ export async function voiceBotLeg(
   legUuid: string,
   state: 'answered' | 'ended',
   now: Date,
-): Promise<{ event: BotEvent | null; actions: VoiceBotAction[] }> {
-  const nothing = { event: null, actions: [] };
+): Promise<{ actions: VoiceBotAction[]; wake: boolean }> {
+  const nothing = { actions: [], wake: false };
   const wait = run.state.wait;
   // a leg of a bot the flow has left: it is hung up when it answers
-  const stray = { event: null, actions: [{ type: 'bot.hangup' as const, legUuid }] };
+  const stray = { actions: [{ type: 'bot.hangup' as const, legUuid }], wake: false };
   if (wait?.kind !== 'PARTICIPANT') return state === 'answered' ? stray : nothing;
   const session = await openSession(tx, tenantId, run.id, wait.sessionKey);
   if (session?.voiceLegUuid !== legUuid || session.status !== 'OPEN')
@@ -238,15 +268,11 @@ export async function voiceBotLeg(
   if (state === 'answered') {
     const marked = await tx.$executeRaw`UPDATE automation_sessions SET voice_answered_at = ${now}
       WHERE tenant_id = ${tenantId}::uuid AND id = ${session.id}::uuid AND voice_answered_at IS NULL`;
-    return marked ? { event: null, actions: [{ type: 'bot.bridge', legUuid }] } : nothing;
+    return marked ? { actions: [{ type: 'bot.bridge', legUuid }], wake: false } : nothing;
   }
-  const answer = readAnswer(session.voiceAnswer, wait.token);
-  if (answer && !(answer.type === 'participant.reply' && answer.reply.status === 'continue'))
-    return nothing;
-  return {
-    event: { type: 'participant.error', token: wait.token, error: 'UNAVAILABLE' },
-    actions: [],
-  };
+  const ended = await tx.$executeRaw`UPDATE automation_sessions SET voice_ended_at = ${now}
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${session.id}::uuid AND voice_ended_at IS NULL`;
+  return { actions: [], wake: ended > 0 };
 }
 
 /**
@@ -308,6 +334,7 @@ async function openSession(
       voiceLegUuid: true,
       voiceDialedAt: true,
       voiceAnsweredAt: true,
+      voiceEndedAt: true,
       voiceAnswer: true,
     },
   });

@@ -238,8 +238,8 @@ export class ManagedVoiceFlow {
     if (event.type === 'bot.leg') {
       // an end without the bot's report sends the flow on; a kept report is taken when the run is due
       const leg = await voiceBotLeg(tx, tenantId, run, event.legUuid, event.state, now);
-      if (!leg.event) return leg.actions.length ? { kind: 'OPEN', actions: leg.actions } : null;
-      return this.deliver(tx, tenantId, interactionId, now, leg.event);
+      if (leg.wake) await this.rewake(tx, tenantId, run, now);
+      return leg.actions.length ? { kind: 'OPEN', actions: leg.actions } : null;
     }
     const { compiled } = (await tx.flowVersion.findFirstOrThrow({
       where: { tenantId, id: run.versionId },

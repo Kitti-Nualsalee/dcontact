@@ -66,7 +66,7 @@ const AWAITING_GIVE_UP_MS = 10 * 60_000;
 /** #1365 a voice bot reports at the end of its call, which may last a voice BOT session (15 minutes) */
 const VOICE_AWAITING_GIVE_UP_MS = 20 * 60_000;
 /** #1365 how often the tenants with voice bots are looked at again for their list */
-const VOICE_TENANTS_MS = 60_000;
+const VOICE_TENANTS_MS = 15_000;
 const KEEP_DONE_MS = 7 * 86_400_000;
 
 interface ClaimedRow {
@@ -202,11 +202,20 @@ export class FlowOutboundWorker {
       this.voiceTenants = { ids, at: now };
     }
     await Promise.all(
-      this.voiceTenants.ids.map((tenantId) =>
-        this.round(tenantId).catch((error: unknown) =>
-          this.log({ event: 'flow.outbound_failed', tenantId, ...errorFields(error) }),
-        ),
-      ),
+      this.voiceTenants.ids.map(async (tenantId) => {
+        try {
+          // one light read a second; the round (and its tidying) only when a request waits
+          const waiting = await this.tenant(tenantId, (tx) =>
+            tx.flowOutboundRequest.findFirst({
+              where: { tenantId, status: 'PENDING' },
+              select: { id: true },
+            }),
+          );
+          if (waiting) await this.round(tenantId);
+        } catch (error) {
+          this.log({ event: 'flow.outbound_failed', tenantId, ...errorFields(error) });
+        }
+      }),
     );
   }
 

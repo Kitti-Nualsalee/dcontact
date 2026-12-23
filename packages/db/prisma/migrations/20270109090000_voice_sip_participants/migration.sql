@@ -10,10 +10,11 @@ ALTER TABLE automation_participants ADD CONSTRAINT automation_participants_kind_
     -- the outside numbers of OUTBOUND_EXTERNAL_NUMBER (packages/shared/src/outbound-voice.ts)
     AND dial_number ~ '^(0[1-9][0-9]{7,8}|\+[1-9][0-9]{7,14})$'));
 
--- the call of a voice bot session: its leg on the line, when it was dialled, and the bot's answer kept for the
+-- the call of a voice bot session: its leg on the line, when it was dialled, answered and ended, and the bot's answer kept for the
 -- voice flow host, which runs in the telephony node and takes it on its next tick
 ALTER TABLE automation_sessions
   ADD COLUMN voice_leg_uuid uuid,
   ADD COLUMN voice_dialed_at timestamptz(3),
   ADD COLUMN voice_answered_at timestamptz(3),
+  ADD COLUMN voice_ended_at timestamptz(3),
   ADD COLUMN voice_answer jsonb;

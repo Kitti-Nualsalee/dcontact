@@ -12,6 +12,8 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const token = /^[a-z0-9.]{1,64}$/;
 /** The files of a waiting call are repeated inside one playback, so a short clip does not cause constant events. */
 const WAITING_FILES = 20;
+/** #1365 a bot's leg nobody joins or ends (a lost event, a restart) ends by itself after a voice BOT session (900 s) */
+const BOT_PARK_TIMEOUT_SEC = 960;
 
 export interface VoiceFlowPromptSource {
   paths(tenantId: string, clips: readonly string[]): Promise<string[]>;
@@ -35,6 +37,8 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
 
   /** #1365 the bots' legs this process placed, by leg, with the call each one belongs to */
   private readonly bots = new Map<string, ManagedVoiceFlowCall>();
+  /** #1365 the bot's leg each caller is joined to, by caller */
+  private readonly bridged = new Map<string, string>();
 
   async exists(call: ManagedVoiceFlowCall): Promise<boolean> {
     const value = (await this.options.esl.request(`api uuid_exists ${this.channel(call)}`)).trim();
@@ -93,19 +97,29 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
     )
       throw new Error('VOICE_FLOW_INVALID_BOT');
     return this.logged('dial bot', call, async () => {
-      if (!(await this.exists(call))) return 'GONE';
+      // noted before the caller is checked, so a caller who leaves meanwhile takes the leg along (callerGone)
+      this.bots.set(bot.legUuid, call);
+      if (!(await this.exists(call))) {
+        this.bots.delete(bot.legUuid);
+        return 'GONE';
+      }
       if (await this.legExists(bot.legUuid)) return 'DIALING';
       const route = await this.options.botRoute?.(call.tenantId, bot.number);
-      if (!route) return 'UNAVAILABLE';
+      if (!route) {
+        this.bots.delete(bot.legUuid);
+        return 'UNAVAILABLE';
+      }
       const variables = {
         ...route.variables,
         origination_uuid: bot.legUuid,
         originate_timeout: String(bot.ringSec),
         'sip_h_X-DContact-Session': bot.sessionId,
+        // the bridge would otherwise send the caller's number to the bot in a display update (#1298)
+        ignore_display_updates: 'true',
+        park_timeout: String(BOT_PARK_TIMEOUT_SEC),
         // marks the leg as the bot of this caller: its events go to the flow only (main.ts)
         dcontact_bot_call: channel,
       };
-      this.bots.set(bot.legUuid, call);
       const reply = (
         await this.options.esl.request(
           `bgapi originate {${Object.entries(variables)
@@ -124,7 +138,10 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
     const channel = this.channel(call);
     if (!uuid.test(legUuid)) throw new Error('VOICE_FLOW_INVALID_BOT');
     return this.logged('bridge bot', call, async () => {
+      // the caller parks when the bot leaves, also when the bot's leg goes while being joined
       await this.options.esl.request(`api uuid_setvar ${channel} park_after_bridge true`);
+      await this.options.esl.request(`api uuid_setvar ${channel} uuid_bridge_park_on_cancel true`);
+      this.bridged.set(channel, legUuid);
       await this.stop(call);
       const reply = (
         await this.options.esl.request(`api uuid_bridge ${channel} ${legUuid}`)
@@ -144,12 +161,25 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
   /** #1365 the bot's leg ended: the caller keeps its own end again (park_after_bridge was only for the bot) */
   async botEnded(call: ManagedVoiceFlowCall, legUuid: string): Promise<void> {
     this.bots.delete(legUuid);
-    if (await this.exists(call))
-      await this.options.esl.request(`api uuid_setvar ${this.channel(call)} park_after_bridge`);
+    // only the leg the caller was joined to: the adapter reads park_after_bridge as the hold of an Agent's call
+    const channel = this.channel(call);
+    if (this.bridged.get(channel) !== legUuid) return;
+    this.bridged.delete(channel);
+    if (!(await this.exists(call))) return;
+    await this.options.esl.request(`api uuid_setvar ${channel} park_after_bridge`);
+    await this.options.esl.request(`api uuid_setvar ${channel} uuid_bridge_park_on_cancel`);
+  }
+
+  /** #1365 a bot's leg that answered for a caller this process does not hold (gone, or before a restart) */
+  async strayBot(legUuid: string): Promise<void> {
+    if (!uuid.test(legUuid)) return;
+    this.bots.delete(legUuid);
+    await this.options.esl.request(`api uuid_kill ${legUuid}`);
   }
 
   /** #1365 the caller is gone: its bot's leg goes with it */
   async callerGone(callUuid: string): Promise<void> {
+    this.bridged.delete(callUuid);
     for (const [legUuid, call] of [...this.bots])
       if (call.callUuid === callUuid) {
         this.bots.delete(legUuid);

@@ -123,7 +123,7 @@ test('a voice bot is dialled over the tenant route with only its session id; the
   assert.equal(
     sent.at(-1),
     `bgapi originate {origination_caller_id_number=021000011,origination_uuid=${leg},originate_timeout=10,` +
-      `sip_h_X-DContact-Session=${session},dcontact_bot_call=${call.callUuid}}sofia/gateway/carrier/0820000001 &park()`,
+      `sip_h_X-DContact-Session=${session},ignore_display_updates=true,park_timeout=960,dcontact_bot_call=${call.callUuid}}sofia/gateway/carrier/0820000001 &park()`,
   );
   assert.ok(!sent.join('\n').includes('0812345678'), 'the caller number is not sent');
   // a number without a route, or a refused originate, is a bot that cannot be called
@@ -149,12 +149,19 @@ test('the bot is joined to the caller, who parks again when the bot leaves; a ca
   assert.equal(await flowLine.bridgeBot(call, leg), true);
   assert.deepEqual(sent, [
     `api uuid_setvar ${call.callUuid} park_after_bridge true`,
+    `api uuid_setvar ${call.callUuid} uuid_bridge_park_on_cancel true`,
     `api uuid_break ${call.callUuid} all`,
     `api uuid_bridge ${call.callUuid} ${leg}`,
   ]);
   sent.length = 0;
+  // the end of another leg (one that answered late and was hung up) leaves the caller's settings alone
+  await flowLine.botEnded(call, '55555555-5555-4555-8555-555555555555');
+  assert.deepEqual(sent, []);
   await flowLine.botEnded(call, leg);
-  assert.equal(sent.at(-1), `api uuid_setvar ${call.callUuid} park_after_bridge`);
+  assert.deepEqual(sent.slice(-2), [
+    `api uuid_setvar ${call.callUuid} park_after_bridge`,
+    `api uuid_setvar ${call.callUuid} uuid_bridge_park_on_cancel`,
+  ]);
   sent.length = 0;
   await flowLine.callerGone(call.callUuid);
   assert.deepEqual(sent, [], 'an ended leg is not killed again');
@@ -194,4 +201,12 @@ test("a bot leg tells only its answer and its end; its keys are not the caller's
   });
   assert.equal(event('DTMF'), undefined);
   assert.equal(event('CHANNEL_PARK'), undefined);
+});
+
+test('a bot leg that answers for a caller this process does not hold is hung up', async () => {
+  const { flowLine, sent } = line();
+  await flowLine.strayBot(leg);
+  assert.deepEqual(sent, [`api uuid_kill ${leg}`]);
+  await flowLine.strayBot('not-a-uuid');
+  assert.equal(sent.length, 1);
 });

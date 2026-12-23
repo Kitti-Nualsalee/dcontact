@@ -353,11 +353,70 @@ test('a bot that hangs up without a report takes failed', async (t) => {
   const f = await fixture(t);
   await f.created();
   const dialed = await f.took();
+  await f.leg(dialed.legUuid, 'answered');
   await f.leg(dialed.legUuid, 'ended');
+  const woken = await f.owner.flowRun.findFirstOrThrow({ where: { tenantId: f.tenantId } });
+  assert.ok(
+    woken.wakeAt && woken.wakeAt.getTime() <= Date.now() + 1_000,
+    'woken to look for the report',
+  );
+  await f.due();
+  assert.equal((await f.session())?.status, 'OPEN', 'the report may still be on its way');
+  await f.owner
+    .$executeRaw`UPDATE automation_sessions SET voice_ended_at=now()-interval '5 seconds' WHERE tenant_id=${f.tenantId}::uuid`;
+  await f.due();
   assert.equal((await f.session())?.status, 'FAILED');
   assert.equal((await f.interaction()).state, 'COMPLETED');
   // a leg the session does not know changes nothing
   await f.leg(randomUUID(), 'ended');
+});
+
+test('a bot that reports and hangs up at once: the hang-up may come first, the report still counts', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  const dialed = await f.took();
+  await f.leg(dialed.legUuid, 'answered');
+  await f.leg(dialed.legUuid, 'ended');
+  await f.reply('resolved', { outputs: { intent: 'late' } });
+  assert.equal((await f.session())?.status, 'RESOLVED');
+});
+
+test('a voice bot that answers continue has no turn to go on to: failed', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  const dialed = await f.took();
+  await f.leg(dialed.legUuid, 'answered');
+  await f.reply('continue');
+  assert.equal((await f.session())?.status, 'FAILED');
+  assert.ok(f.line.some((item) => item.do === 'hangup' && item.legUuid === dialed.legUuid));
+});
+
+test('a ringing bot is looked at every second without anyone forcing the run', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.took();
+  const run = await f.owner.flowRun.findFirstOrThrow({ where: { tenantId: f.tenantId } });
+  assert.ok(
+    run.wakeAt && run.wakeAt.getTime() <= Date.now() + 2_000,
+    'not at the end of the session',
+  );
+});
+
+test('a bot switched off after it took the request is not called', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  await f.owner.automationParticipant.update({
+    where: { tenantId_id: { tenantId: f.tenantId, id: f.participantId } },
+    data: { enabled: false },
+  });
+  await f.owner
+    .$executeRaw`UPDATE flow_outbound_requests SET status='AWAITING_CALLBACK' WHERE tenant_id=${f.tenantId}::uuid AND turn=1`;
+  await f.due();
+  assert.equal(
+    f.line.some((item) => item.do === 'dial'),
+    false,
+  );
+  assert.equal((await f.session())?.status, 'FAILED');
 });
 
 test('a bot that never takes the request is late: timeout, and it is told the session ended', async (t) => {

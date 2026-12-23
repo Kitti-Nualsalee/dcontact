@@ -518,7 +518,14 @@ export class ManagedVoiceTelephony {
     const bot = source.variable_dcontact_bot_call;
     const callUuid = typeof bot === 'string' ? bot : source['Unique-ID'];
     const call = typeof callUuid === 'string' ? this.flowCalls.get(callUuid) : undefined;
-    if (!call) return false;
+    if (!call) {
+      // a bot that answers a caller who is gone is hung up: it would wait in park and cost a trunk line
+      if (typeof bot === 'string' && source['Event-Name'] === 'CHANNEL_ANSWER') {
+        const legUuid = source['Unique-ID'];
+        if (typeof legUuid === 'string') await this.flowLine?.strayBot(legUuid);
+      }
+      return false;
+    }
     const event = normalizeVoiceFlowEvent(source, call);
     if (!event) return false;
     if (event.type === 'bot.leg' && event.state === 'ended')
