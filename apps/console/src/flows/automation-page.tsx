@@ -3,6 +3,7 @@
  * them, a Supervisor reads. Nothing is deleted: a published flow may still name one, so it is turned
  * off instead. An endpoint's secret is shown once, when it is made or replaced.
  */
+import { OUTBOUND_EXTERNAL_NUMBER } from '@d-contact/shared/src/outbound-voice.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@d-contact/i18n/react';
 import {
@@ -44,6 +45,8 @@ function automationError(t: FlowT, error: unknown): string {
   const code = (error as { code?: string } | undefined)?.code;
   const field = (error as { field?: string } | undefined)?.field;
   if (code === 'VALIDATION_FAILED' && field === 'baseUrl') return t('automation.error.baseUrl');
+  if (code === 'VALIDATION_FAILED' && field === 'dialNumber')
+    return t('automation.error.dialNumber');
   if (code === 'VALIDATION_FAILED' && field?.startsWith('script'))
     return t('automation.error.script');
   return code && AUTOMATION_ERRORS.includes(code)
@@ -210,7 +213,16 @@ export function AutomationPage({ api }: { api: AutomationApi }) {
                         <Cell>
                           <span className="flows-automation-kind">
                             <span>{t(`automation.kind.${participant.kind}`)}</span>
-                            {participant.kind === 'EXTERNAL_HTTP' ? (
+                            {participant.kind === 'VOICE_SIP' && participant.dialNumber ? (
+                              <span className="flows-muted">
+                                {endpoint
+                                  ? t('automation.bots.calls', {
+                                      number: participant.dialNumber,
+                                      name: endpoint,
+                                    })
+                                  : `${participant.dialNumber} · ${t('automation.bots.noEndpoint')}`}
+                              </span>
+                            ) : participant.kind !== 'SIMULATOR' ? (
                               <span className="flows-muted">
                                 {endpoint
                                   ? t('automation.bots.via', { name: endpoint })
@@ -809,6 +821,7 @@ function ParticipantDialog({
   const [connectionId, setConnectionId] = useState<string | null>(
     participant?.connectionId ?? connections.find((item) => item.enabled)?.id ?? null,
   );
+  const [dialNumber, setDialNumber] = useState(participant?.dialNumber ?? '');
   const [script, setScript] = useState(scriptText(participant?.script ?? null));
   const [redact, setRedact] = useState<RedactKind[]>(participant?.redact ?? [...REDACT_KINDS]);
   const [limit, setLimit] = useState(
@@ -818,7 +831,7 @@ function ParticipantDialog({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{
-    field: 'name' | 'connection' | 'script' | 'limit' | null;
+    field: 'name' | 'connection' | 'dialNumber' | 'script' | 'limit' | null;
     text: string;
   } | null>(null);
   const form = useFocusInvalid(error);
@@ -842,6 +855,8 @@ function ParticipantDialog({
       parsedScript = checked.script;
     } else if (!connectionId)
       return setError({ field: 'connection', text: t('automation.bots.pickEndpoint') });
+    else if (kind === 'VOICE_SIP' && !OUTBOUND_EXTERNAL_NUMBER.test(dialNumber.trim()))
+      return setError({ field: 'dialNumber', text: t('automation.error.dialNumber') });
     const limitValue = limit.trim() === '' ? null : Number(limit);
     if (
       limitValue !== null &&
@@ -855,7 +870,13 @@ function ParticipantDialog({
     const body = {
       name: name.trim(),
       monthlySessionLimit: limitValue,
-      ...(kind === 'SIMULATOR' ? { script: parsedScript } : { connectionId, redact }),
+      ...(kind === 'SIMULATOR'
+        ? { script: parsedScript }
+        : {
+            connectionId,
+            redact,
+            ...(kind === 'VOICE_SIP' ? { dialNumber: dialNumber.trim() } : {}),
+          }),
     };
     const work = participant
       ? api.updateParticipant(participant.id, { ...body, expectedRevision: participant.revision })
@@ -868,15 +889,17 @@ function ParticipantDialog({
           field:
             failure.code === 'NAME_TAKEN'
               ? 'name'
-              : failure.field?.startsWith('script')
-                ? 'script'
-                : null,
+              : failure.field === 'dialNumber'
+                ? 'dialNumber'
+                : failure.field?.startsWith('script')
+                  ? 'script'
+                  : null,
           text: automationError(t, failure),
         });
       },
     );
   };
-  const fieldError = (field: 'name' | 'connection' | 'script' | 'limit') =>
+  const fieldError = (field: 'name' | 'connection' | 'dialNumber' | 'script' | 'limit') =>
     error?.field === field ? error.text : undefined;
   const endpointOptions = connections.map((connection) => ({
     id: connection.id,
@@ -932,14 +955,31 @@ function ParticipantDialog({
             setKind(key as ParticipantKind);
             setError(null);
           }}
-          options={(['SIMULATOR', 'EXTERNAL_HTTP'] as const).map((id) => ({
+          options={(['SIMULATOR', 'EXTERNAL_HTTP', 'VOICE_SIP'] as const).map((id) => ({
             id,
             label: t(`automation.kind.${id}`),
-            isDisabled: id === 'EXTERNAL_HTTP' && connections.length === 0,
+            isDisabled: id !== 'SIMULATOR' && connections.length === 0,
           }))}
         />
-        {kind === 'EXTERNAL_HTTP' ? (
+        {kind !== 'SIMULATOR' ? (
           <>
+            {kind === 'VOICE_SIP' ? (
+              <TextField
+                label={t('automation.bots.dialNumber')}
+                description={t('automation.bots.dialNumberHelp')}
+                value={dialNumber}
+                inputMode="tel"
+                maxLength={16}
+                isRequired
+                validationBehavior="aria"
+                isInvalid={!!fieldError('dialNumber')}
+                errorMessage={fieldError('dialNumber')}
+                onChange={(value) => {
+                  setDialNumber(value);
+                  setError(null);
+                }}
+              />
+            ) : null}
             <Select
               label={t('automation.bots.endpoint')}
               placeholder={t('settings.pick')}
@@ -954,7 +994,13 @@ function ParticipantDialog({
             />
             <fieldset className="flows-automation-redact">
               <legend>{t('automation.bots.redact')}</legend>
-              <p className="flows-muted">{t('automation.bots.redactHelp')}</p>
+              <p className="flows-muted">
+                {t(
+                  kind === 'VOICE_SIP'
+                    ? 'automation.bots.redactHelpVoice'
+                    : 'automation.bots.redactHelp',
+                )}
+              </p>
               {REDACT_KINDS.map((item) => (
                 <Checkbox
                   key={item}

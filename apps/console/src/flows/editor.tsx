@@ -1455,12 +1455,17 @@ const PALETTE_KINDS: Record<
       { type: 'QUEUE', kind: 'QUEUE' },
       { type: 'END', kind: 'END' },
     ],
-    advanced: CONDITIONS,
+    // #1365 a voice bot takes the call; an API step is chat only for now
+    advanced: [...CONDITIONS, { type: 'BOT', kind: 'BOT' }],
   },
 };
 
 /** what a step does on a call, where the words for a chat would be wrong */
-const VOICE_HELP: Readonly<Record<string, string>> = { QUEUE: 'QUEUE_VOICE', END: 'END_VOICE' };
+const VOICE_HELP: Readonly<Record<string, string>> = {
+  QUEUE: 'QUEUE_VOICE',
+  END: 'END_VOICE',
+  BOT: 'BOT_VOICE',
+};
 
 const PALETTE_PORTS: Record<string, string[]> = {
   PLAY: ['next'],
