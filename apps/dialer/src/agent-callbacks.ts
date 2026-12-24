@@ -381,7 +381,7 @@ export class AgentCallbacks {
           where: {
             tenantId: teamActor.tenantId,
             contactId: work.contactId,
-            origin: 'AGENT',
+            origin: { in: [...OPEN_ORIGINS] },
             state: { in: ['SCHEDULED', 'ORIGINATING'] },
           },
           select: { id: true },

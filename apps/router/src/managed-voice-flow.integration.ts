@@ -1205,3 +1205,39 @@ test('#1372 6c a caller the flow cannot call back takes failed and nothing is bo
     );
   }
 });
+
+test('#1372 6c a merged customer is called back on the record they are now, never a record merged away', async (t) => {
+  const f = await fixture(t, { callback: true });
+  const [merged, canonical] = [randomUUID(), randomUUID()];
+  await f.owner.contact.createMany({
+    data: [
+      { id: merged, tenantId: f.tenantId, displayName: 'Old record' },
+      { id: canonical, tenantId: f.tenantId, displayName: 'Customer' },
+    ],
+  });
+  await head(f, merged, 'MERGED', canonical);
+  await head(f, canonical, 'ACTIVE');
+  // the number is still kept only on the record that was merged away
+  const kept = await f.owner.contactIdentity.create({
+    data: { tenantId: f.tenantId, contactId: merged, type: 'PHONE', value: '1993' },
+  });
+  await f.created('1993');
+  assert.match(String((await bookPorts(f))[0]), /NO_CUSTOMER_NUMBER/);
+  assert.equal(await f.owner.obCallback.count({ where: { tenantId: f.tenantId } }), 0);
+
+  // once the number is kept on the customer's own record, the callback is booked there
+  const identity = await f.owner.contactIdentity.update({
+    where: { id: kept.id },
+    data: { contactId: canonical },
+  });
+  await f.runtime.handle({
+    ...f.call,
+    callUuid: randomUUID(),
+    type: 'call.created',
+    destination: '2000',
+    caller: '1993',
+  });
+  const [callback] = await f.owner.obCallback.findMany({ where: { tenantId: f.tenantId } });
+  assert.equal(callback?.contactId, canonical);
+  assert.equal(callback?.identityId, identity.id);
+});

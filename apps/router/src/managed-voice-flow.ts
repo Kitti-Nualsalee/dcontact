@@ -754,7 +754,7 @@ export class ManagedVoiceFlow {
   ): Promise<{ ok: boolean; reason?: string }> {
     const caller = await callerPhoneIdentity(tx, tenantId, run.interactionId);
     if (!caller) return { ok: false, reason: 'NO_CUSTOMER_NUMBER' };
-    if (await callbackRestricted(tx, tenantId, caller.contactIds, now))
+    if (await callbackRestricted(tx, tenantId, caller.contactIds, caller.identityId, now))
       return { ok: false, reason: 'RESTRICTED' };
     await tx.$executeRaw`SAVEPOINT voice_flow_callback`;
     try {
@@ -767,19 +767,23 @@ export class ManagedVoiceFlow {
         now,
         externalDialing: this.externalDialing,
       });
+      if (result.ok)
+        await tx.interactionEvent.create({
+          data: {
+            tenantId,
+            interactionId: run.interactionId,
+            type: 'interaction.callback_requested',
+            payload: { callbackId: result.callbackId, queueId, existing: result.existing },
+          },
+        });
       await tx.$executeRaw`RELEASE SAVEPOINT voice_flow_callback`;
-      if (!result.ok) return { ok: false, reason: result.reason };
-      await tx.interactionEvent.create({
-        data: {
-          tenantId,
-          interactionId: run.interactionId,
-          type: 'interaction.callback_requested',
-          payload: { callbackId: result.callbackId, queueId, existing: result.existing },
-        },
-      });
-      return { ok: true };
-    } catch {
+      return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+    } catch (error) {
       await tx.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_callback`;
+      // the kind of failure only: the caller's number is never logged
+      const code =
+        error instanceof Error ? ((error as { code?: string }).code ?? error.name) : 'UNKNOWN';
+      console.warn(`voice flow callback not booked: ${code}`);
       return { ok: false, reason: 'BOOKING_FAILED' };
     }
   }

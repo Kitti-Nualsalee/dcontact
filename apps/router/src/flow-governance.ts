@@ -71,15 +71,19 @@ export async function callbackRestricted(
   tx: Tx,
   tenantId: string,
   contactIds: readonly string[],
+  identityId: string,
   now: Date,
 ): Promise<boolean> {
   const restriction = await tx.cgRestriction.findFirst({
     where: {
       tenantId,
-      type: { in: [...COUNTED, 'DNC'] },
+      // INBOUND_SAFETY sends a caller to a person rather than a bot; it does not forbid calling back
+      type: { in: ['CONSENT_REVOKED', 'OBJECTION', 'REGULATORY', 'DNC'] },
       startsAt: { lte: now },
       AND: [
         { OR: [{ contactId: null }, { contactId: { in: [...contactIds] } }] },
+        // a restriction on another number of the customer does not stop calling this one
+        { OR: [{ identityId: null }, { identityId }] },
         { OR: [{ channel: null }, { channel: 'VOICE' }] },
         { OR: [{ purpose: null }, { purpose: AUTOMATION_PURPOSE }] },
         { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
@@ -93,7 +97,7 @@ export async function callbackRestricted(
       where: {
         tenantId,
         contactId,
-        identityId: null,
+        OR: [{ identityId: null }, { identityId }],
         purpose: AUTOMATION_PURPOSE,
         channel: 'VOICE',
       },

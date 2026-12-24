@@ -42,14 +42,14 @@ export type FlowCallbackRefusal =
   | 'EXTERNAL_DIALING_DISABLED'
   | 'NUMBER_NOT_ALLOWED';
 
-export type FlowCallbackResult =
+export type FlowCallbackBookingResult =
   { ok: true; callbackId: string; existing: boolean } | { ok: false; reason: FlowCallbackRefusal };
 
 export async function bookFlowCallback(
   tx: Tx,
   input: FlowCallbackBooking,
   id: () => string = randomUUID,
-): Promise<FlowCallbackResult> {
+): Promise<FlowCallbackBookingResult> {
   const { tenantId } = input;
   // the team of an active managed voice queue dials it
   const [queue] = await tx.$queryRaw<{ team_id: string }[]>(Prisma.sql`

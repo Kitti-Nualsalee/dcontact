@@ -694,6 +694,9 @@ test('#1372 6c a callback a caller booked in a voice flow lists for the whole te
     assert.equal(item?.createdByName, null);
   }
   assert.equal((await f.callbacks.list(f.stranger)).items.length, 0);
+  // the Agent's booking dialog already shows the open one
+  const options = await f.callbacks.options(f.me, await f.work());
+  assert.equal(options.existingCallbackId, (booked as { callbackId: string }).callbackId);
   // an Agent cannot book a second one for the same customer while it is open
   await assert.rejects(
     f.callbacks.schedule(f.me, {
