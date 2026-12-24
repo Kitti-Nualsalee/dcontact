@@ -42,6 +42,7 @@ import {
   completeChatInFlow,
   isWebchatQueueStaffed,
   loadFlowBusinessHours,
+  loadFlowCustomer,
   routeChatFromFlow,
   WEBCHAT_MAX_WAITING,
   webchatQueueStatus,
@@ -160,7 +161,7 @@ export class FlowChatHost {
 
   /** Starts the flow for a new piece of work; the caller has just stored the customer's first message. */
   async start(tx: Tx, input: FlowChatStart, bound: BoundFlow): Promise<FlowHostOutcome> {
-    const env = await this.environment(tx, input.tenantId, bound.compiled);
+    const env = await this.environment(tx, input.tenantId, input.interactionId, bound.compiled);
     const result = startRun(
       bound.compiled,
       {
@@ -282,7 +283,7 @@ export class FlowChatHost {
       select: { compiled: true },
     });
     const compiled = version.compiled as unknown as CompiledFlowV1;
-    const env = await this.environment(tx, tenantId, compiled);
+    const env = await this.environment(tx, tenantId, run.interaction_id, compiled);
     const result = step(compiled, run.state, event, env);
     if (result.ignored) return { queued: false, closed: false };
     return this.apply(tx, tenantId, run, compiled, result, env);
@@ -292,6 +293,7 @@ export class FlowChatHost {
   private async environment(
     tx: Tx,
     tenantId: string,
+    interactionId: string,
     compiled: CompiledFlowV1,
   ): Promise<FlowEnvironment> {
     const now = this.deps.now();
@@ -308,7 +310,11 @@ export class FlowChatHost {
       if (!queueStatus[queueId])
         queueStatus[queueId] = await webchatQueueStatus(tx, tenantId, queueId, now);
     }
-    return { now, businessHours, queueStatus };
+    // #1372 only a flow with an IDENTIFY step looks the customer up
+    const customer = compiled.references.identifiesCustomer
+      ? { customer: await loadFlowCustomer(tx, tenantId, interactionId) }
+      : {};
+    return { now, businessHours, queueStatus, ...customer };
   }
 
   /**

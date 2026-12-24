@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test, { after } from 'node:test';
 import { PrismaClient } from '@d-contact/db';
 import type { FlowDocumentV1 } from '@d-contact/flow-engine';
+import { loadFlowCustomer } from '@d-contact/router';
 import { FlowAuthoring } from './flow-authoring.js';
 import { createChatFlowHost } from './flow-chat-wiring.js';
 import { withTenantDatabaseTransaction } from '@d-contact/db';
@@ -127,7 +128,30 @@ function supportFlow(ids: { support: string; billing: string; schedule: string }
   };
 }
 
-async function fixture(options: { open: boolean; agentOnline?: boolean; closedToday?: boolean }) {
+/** #1372 the same flow with the customer looked up first; found or not, it goes on to the hours */
+function identifyFirst(document: FlowDocumentV1): FlowDocumentV1 {
+  return {
+    ...document,
+    variables: [...document.variables, { key: 'customer', type: 'string' }],
+    nodes: [
+      { nodeId: 'who', type: 'IDENTIFY', config: { assign: [{ field: 'name', var: 'customer' }] } },
+      ...document.nodes,
+    ],
+    edges: [
+      { edgeId: 'w0', source: { nodeId: 'start', portId: 'next' }, target: { nodeId: 'who' } },
+      { edgeId: 'w1', source: { nodeId: 'who', portId: 'found' }, target: { nodeId: 'hours' } },
+      { edgeId: 'w2', source: { nodeId: 'who', portId: 'notFound' }, target: { nodeId: 'hours' } },
+      ...document.edges.filter((edge) => edge.source.nodeId !== 'start'),
+    ],
+  };
+}
+
+async function fixture(options: {
+  open: boolean;
+  agentOnline?: boolean;
+  closedToday?: boolean;
+  identify?: boolean;
+}) {
   const tenantId = randomUUID();
   const teamId = randomUUID();
   const defaultQueue = randomUUID();
@@ -193,7 +217,9 @@ async function fixture(options: { open: boolean; agentOnline?: boolean; closedTo
   const flow = await authoring.create(admin, {
     name: 'Support',
     family: 'CHAT',
-    document: supportFlow({ support, billing, schedule }),
+    document: options.identify
+      ? identifyFirst(supportFlow({ support, billing, schedule }))
+      : supportFlow({ support, billing, schedule }),
   });
   await authoring.publish(admin, flow.id, {});
   await authoring.bindEntry(admin, 'WEBCHAT_WIDGET', widgetId, {
@@ -531,4 +557,59 @@ test('run results: the summary counts outcomes and exits per step; only an Admin
   await assert.rejects(f.authoring.runs(b.admin, f.flowId, {}), { code: 'NOT_FOUND' });
   await assert.rejects(f.authoring.run(b.admin, f.flowId, handed.id), { code: 'NOT_FOUND' });
   await assert.rejects(f.authoring.runSummary(b.admin, f.flowId, {}), { code: 'NOT_FOUND' });
+});
+
+test('#1372 a web chat nobody linked yet is not found; a LINE user kept in Customer 360 is', async () => {
+  const f = await fixture({ open: true, identify: true });
+  await f.visitor.send('hi');
+  const state = (await f.run()).state as {
+    vars: Record<string, unknown>;
+    trace: { nodeId: string; port?: string }[];
+  };
+  assert.deepEqual(
+    state.trace.filter((entry) => entry.nodeId === 'who').map((entry) => entry.port),
+    ['notFound'],
+  );
+  assert.equal(state.vars.customer, null);
+
+  // the same lookup on a LINE conversation finds the customer by the LINE user
+  const interaction = await f.interaction();
+  const contactId = randomUUID();
+  const lineUser = `U${randomUUID().replace(/-/g, '')}`;
+  await owner.contact.create({ data: { id: contactId, tenantId: f.tenantId, company: 'ACME' } });
+  await owner.contactIdentity.create({
+    data: { tenantId: f.tenantId, contactId, type: 'LINE', value: lineUser },
+  });
+  const conversation = await owner.conversation.create({
+    data: {
+      tenantId: f.tenantId,
+      channel: 'LINE',
+      channelAccountId: 'oa-test',
+      externalThreadId: lineUser,
+    },
+  });
+  await owner.interaction.update({
+    where: { id: interaction.id },
+    data: { conversationId: conversation.id },
+  });
+  const lookup = () =>
+    withTenantDatabaseTransaction(application, f.tenantId, (tx) =>
+      loadFlowCustomer(tx, f.tenantId, interaction.id),
+    );
+  assert.deepEqual(await lookup(), { name: null, company: 'ACME', vip: false });
+  // a customer someone linked comes first
+  const linked = randomUUID();
+  await owner.contact.create({
+    data: { id: linked, tenantId: f.tenantId, displayName: 'Linked', vip: true },
+  });
+  await owner.conversation.update({ where: { id: conversation.id }, data: { contactId: linked } });
+  assert.deepEqual(await lookup(), { name: 'Linked', company: null, vip: true });
+  // another tenant's lookup sees nothing
+  const other = await fixture({ open: true });
+  assert.equal(
+    await withTenantDatabaseTransaction(application, other.tenantId, (tx) =>
+      loadFlowCustomer(tx, other.tenantId, interaction.id),
+    ),
+    null,
+  );
 });

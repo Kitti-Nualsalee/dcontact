@@ -12,6 +12,8 @@ import {
   type FlowNode,
   type FlowScalar,
   type FlowStepNode,
+  CUSTOMER_FIELDS,
+  CUSTOMER_FIELD_TYPES,
   type QueueComparison,
   type QueueMetric,
   type QuickReplyOption,
@@ -431,6 +433,16 @@ function NodeSettings({
           node={node}
           options={options}
           variableOptions={variableOptions}
+          update={update}
+        />
+      );
+    case 'IDENTIFY':
+      return (
+        <IdentifySettings
+          node={node}
+          variables={variables}
+          voice={voice}
+          readOnly={readOnly}
           update={update}
         />
       );
@@ -1087,6 +1099,67 @@ function ConditionSettings({
         </Group>
       )}
     </>
+  );
+}
+
+/** #1372 6a: which customer details go into which variables; the type of each variable must match */
+function IdentifySettings({
+  node,
+  variables,
+  voice,
+  readOnly,
+  update,
+}: {
+  node: Extract<FlowStepNode, { type: 'IDENTIFY' }>;
+  variables: FlowDocumentV1['variables'];
+  voice: boolean;
+  readOnly: boolean;
+  update: (node: FlowStepNode) => void;
+}) {
+  const { t } = useTranslation('flows');
+  const assign = node.config.assign ?? [];
+  return (
+    <Group title={t('settings.identify.title')}>
+      <p className="flows-muted">
+        {t(voice ? 'settings.identify.helpVoice' : 'settings.identify.help')}
+      </p>
+      {CUSTOMER_FIELDS.map((field) => {
+        const current = assign.find((item) => item.field === field)?.var;
+        const fitting = variables.filter(
+          (variable) => variable.type === CUSTOMER_FIELD_TYPES[field],
+        );
+        return (
+          <Select
+            key={field}
+            label={t(`settings.identify.${field}` as never)}
+            selectedKey={current ?? NONE}
+            isDisabled={readOnly}
+            description={
+              fitting.length
+                ? undefined
+                : t(`settings.identify.noVariable.${CUSTOMER_FIELD_TYPES[field]}` as never)
+            }
+            onSelectionChange={(key) => {
+              const rest = assign.filter((item) => item.field !== field);
+              const next =
+                key === NONE || key === null ? rest : [...rest, { field, var: String(key) }];
+              // kept in the order of the fields, so a document does not change by the order of picking
+              next.sort(
+                (a, b) => CUSTOMER_FIELDS.indexOf(a.field) - CUSTOMER_FIELDS.indexOf(b.field),
+              );
+              update({ ...node, config: { assign: next } });
+            }}
+            options={[
+              { id: NONE, label: t('settings.identify.keep') },
+              ...fitting.map((variable) => ({
+                id: variable.key,
+                label: variable.label ? `${variable.label} (${variable.key})` : variable.key,
+              })),
+            ]}
+          />
+        );
+      })}
+    </Group>
   );
 }
 

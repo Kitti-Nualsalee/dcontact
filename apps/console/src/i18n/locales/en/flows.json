@@ -208,7 +208,9 @@
     "api": {
       "success": "Answered",
       "failed": "Call failed"
-    }
+    },
+    "found": "Found",
+    "notFound": "Not found"
   },
   "node": {
     "TRIGGER": "Start",
@@ -227,7 +229,8 @@
     "COLLECT_MENU": "Key menu",
     "COLLECT_DIGITS": "Collect digits",
     "BOT": "Bot",
-    "API": "Call an outside system"
+    "API": "Call an outside system",
+    "IDENTIFY": "Identify customer"
   },
   "nodeHelp": {
     "PLAY": "Send a message, then continue",
@@ -246,7 +249,9 @@
     "END_VOICE": "Hang up without an agent",
     "BOT": "Hand the chat to a bot or AI agent until it is resolved or handed back",
     "API": "Ask an outside system for data and branch on the result",
-    "BOT_VOICE": "Hand the call to a voice bot, and come back to the flow when the bot hangs up"
+    "BOT_VOICE": "Hand the call to a voice bot, and come back to the flow when the bot hangs up",
+    "IDENTIFY": "Looks the customer up in Customer 360 by LINE or the customer already linked to the chat, then branches on whether one was found",
+    "IDENTIFY_VOICE": "Looks the customer up in Customer 360 by the caller's number, then branches on whether one was found"
   },
   "nodeSummary": {
     "text": "Saves to {{key}}",
@@ -266,7 +271,10 @@
     "bot_other": "Up to {{count}} turns",
     "noBot": "No bot chosen",
     "noEndpoint": "No endpoint chosen",
-    "botVoice": "Talks up to {{minutes}} min"
+    "botVoice": "Talks up to {{minutes}} min",
+    "identify_one": "Keeps {{count}} customer detail",
+    "identify_other": "Keeps {{count}} customer details",
+    "identifyOnly": "Branches only"
   },
   "palette": {
     "title": "Add step",
@@ -354,7 +362,20 @@
     "optionsFailed": "Couldn't load queues and schedules",
     "pick": "Choose…",
     "numberRange": "Enter a whole number from {{min}} to {{max}}",
-    "queueNoVoice": "{{name}} (can't take calls)"
+    "queueNoVoice": "{{name}} (can't take calls)",
+    "identify": {
+      "title": "Customer details kept in variables",
+      "help": "A customer already linked to the work or chat comes first; otherwise a LINE chat is looked up by its LINE user. A web chat with no linked customer takes Not found. This step does not link the work to the customer: Agents still do that in Customer 360",
+      "helpVoice": "Looks the caller's number up in both forms, 0… and +66…. A withheld number, or one kept on more than one customer, takes Not found. This step does not link the call to the customer: Agents still do that in Customer 360",
+      "name": "Customer name",
+      "company": "Company",
+      "vip": "Is VIP",
+      "keep": "Do not keep",
+      "noVariable": {
+        "string": "No text variable yet. Add one in the Variables tab",
+        "boolean": "No yes/no variable yet. Add one in the Variables tab"
+      }
+    }
   },
   "variables": {
     "add": "Add variable",
@@ -637,7 +658,12 @@
       "bodyInvalid": "This isn't valid JSON",
       "success": "Answers (200)",
       "failed": "Fails"
-    }
+    },
+    "knownCustomer": "Customer in the test",
+    "knownCustomerHelp": "What an Identify customer step finds",
+    "customerUnknown": "Not found",
+    "customerKnown": "A customer",
+    "customerVip": "A VIP customer"
   },
   "transfer": {
     "import": "Import",

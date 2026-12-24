@@ -194,6 +194,17 @@ export interface ApiResultMapping {
 
 export type ApiMethod = 'GET' | 'POST';
 
+/** #1372 6a: what an IDENTIFY step may copy from the customer it found */
+export type CustomerField = 'name' | 'company' | 'vip';
+export const CUSTOMER_FIELDS: readonly CustomerField[] = Object.freeze(['name', 'company', 'vip']);
+/** the variable type each customer field fills */
+export const CUSTOMER_FIELD_TYPES: Readonly<Record<CustomerField, FlowVariableType>> =
+  Object.freeze({
+    name: 'string',
+    company: 'string',
+    vip: 'boolean',
+  });
+
 export type FlowStepNode = NodeBase &
   (
     | {
@@ -296,6 +307,16 @@ export type FlowStepNode = NodeBase &
         };
       }
     | {
+        /**
+         * #1372 6a: looks the customer up by the identity the work came with (the caller's number, the LINE user,
+         * or the customer a chat is already linked to). It reads only: the work is not linked to the customer
+         */
+        readonly type: 'IDENTIFY';
+        readonly config: {
+          readonly assign?: readonly { readonly field: CustomerField; readonly var: string }[];
+        };
+      }
+    | {
         readonly type: 'END';
         readonly config: {
           readonly text?: LocalizedText;
@@ -330,9 +351,9 @@ export interface FlowDocumentV1 {
 /** Node types available per family in this compiler version (ADR-042 §6). */
 export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly FlowStepNodeType[]>> =
   Object.freeze({
-    CHAT: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'BOT', 'API', 'QUEUE', 'END'],
+    CHAT: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'IDENTIFY', 'BOT', 'API', 'QUEUE', 'END'],
     // a voice BOT hands the call to a voice bot over SIP (`VOICE_SIP`, #1365)
-    VOICE: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'BOT', 'QUEUE', 'END'],
+    VOICE: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'IDENTIFY', 'BOT', 'QUEUE', 'END'],
   });
 
 /** Output ports of a node, derived from its type and config. */
@@ -360,6 +381,8 @@ export function outputPorts(node: FlowNode): readonly string[] {
       return ['resolved', 'handoff', 'failed', 'timeout'];
     case 'API':
       return ['success', 'failed'];
+    case 'IDENTIFY':
+      return ['found', 'notFound'];
     case 'QUEUE':
       // round 6 adds overflow / routingFailed / completed (ADR-042 §7)
       return ['failed'];
@@ -380,6 +403,8 @@ export const RESERVED_PORT_IDS = Object.freeze([
   'yes',
   'no',
   'failed',
+  'found',
+  'notFound',
 ]);
 
 /** Every step node type the compiler knows, in the order the Designer lists them. */
@@ -388,6 +413,7 @@ export const FLOW_STEP_NODE_TYPES: readonly FlowStepNodeType[] = Object.freeze([
   'COLLECT',
   'CONDITION',
   'SETVAR',
+  'IDENTIFY',
   'BOT',
   'API',
   'QUEUE',

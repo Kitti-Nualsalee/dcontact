@@ -126,6 +126,10 @@ export function nodeSummary(
       return node.config.connectionId
         ? `${node.config.method} ${node.config.path ?? '/'}`
         : t('nodeSummary.noEndpoint');
+    case 'IDENTIFY': {
+      const count = node.config.assign?.length ?? 0;
+      return count ? t('nodeSummary.identify', { count }) : t('nodeSummary.identifyOnly');
+    }
     case 'QUEUE':
       return 'value' in node.config.queue && !node.config.queue.value
         ? t('nodeSummary.noQueue')

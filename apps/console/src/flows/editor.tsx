@@ -1444,7 +1444,12 @@ const PALETTE_KINDS: Record<
       { type: 'END', kind: 'END' },
     ],
     // #1331 a bot or an outside system takes part in the chat
-    advanced: [...CONDITIONS, { type: 'BOT', kind: 'BOT' }, { type: 'API', kind: 'API' }],
+    advanced: [
+      ...CONDITIONS,
+      { type: 'IDENTIFY', kind: 'IDENTIFY' },
+      { type: 'BOT', kind: 'BOT' },
+      { type: 'API', kind: 'API' },
+    ],
   },
   VOICE: {
     basic: [
@@ -1456,7 +1461,7 @@ const PALETTE_KINDS: Record<
       { type: 'END', kind: 'END' },
     ],
     // #1365 a voice bot takes the call; an API step is chat only for now
-    advanced: [...CONDITIONS, { type: 'BOT', kind: 'BOT' }],
+    advanced: [...CONDITIONS, { type: 'IDENTIFY', kind: 'IDENTIFY' }, { type: 'BOT', kind: 'BOT' }],
   },
 };
 
@@ -1465,6 +1470,7 @@ const VOICE_HELP: Readonly<Record<string, string>> = {
   QUEUE: 'QUEUE_VOICE',
   END: 'END_VOICE',
   BOT: 'BOT_VOICE',
+  IDENTIFY: 'IDENTIFY_VOICE',
 };
 
 const PALETTE_PORTS: Record<string, string[]> = {
@@ -1480,6 +1486,7 @@ const PALETTE_PORTS: Record<string, string[]> = {
   SETVAR: ['next'],
   BOT: ['resolved', 'handoff', 'failed', 'timeout'],
   API: ['success', 'failed'],
+  IDENTIFY: ['found', 'notFound'],
   QUEUE: ['failed'],
   END: [],
 };

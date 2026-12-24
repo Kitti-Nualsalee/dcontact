@@ -588,6 +588,7 @@ export function NodeIcon({ kind }: { kind: string }) {
     END: 'M3 3h10v10H3z',
     BOT: 'M3 5h10v8H3zM8 2v3M6 8.5v1M10 8.5v1',
     API: 'M5 4L1 8l4 4M11 4l4 4-4 4M9 3L7 13',
+    IDENTIFY: 'M8 2a3 3 0 1 1 0 6a3 3 0 0 1 0-6zM2.5 14c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5',
   };
   return (
     <svg className="flow-node-icon" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
