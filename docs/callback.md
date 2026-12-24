@@ -96,6 +96,6 @@ Field `origin` (`AGENT` หรือ `FLOW`) อยู่ในรายกา�
 | นัดเดิม | ลูกค้ามีนัดเปิดอยู่แล้ว ข้อความไปกับนัดเดิม (อาจเป็นของ Agent คนเดียวหรือทีมอื่น) ตามกติกา "ไม่สร้างนัดซ้ำ" ของส่วนก่อนหน้า |
 | ใครฟัง | Agent ที่เห็นนัดนั้น (ของตัวเองหรือของทีม) และทีมยังเห็นลูกค้าใน Customer 360 บันทึก `interaction.voicemail_played` หลังอ่านไฟล์สำเร็จเท่านั้น |
 | อ่านข้ามโมดูล | Dialer อ่าน `voice_voicemails` ของ router ตรงเพื่อแสดงในรายการนัด (อ่านอย่างเดียว เหมือน `ob_callbacks` ตาม ADR-011) |
-| อายุเก็บ | ยังไม่มี ต้องให้ owner ตัดสินก่อน lane `integration/flow-addons` เข้า main (#1372) |
+| อายุเก็บ | ตามอายุเก็บการบันทึกเสียงของคิวที่ฝากไว้ (`recording_retention_days`, ไม่ตั้ง = 90 วัน นับจากข้อความจบ) owner ตัดสิน 25 ธ.ค. 2569 `POST /api/v1/recordings/retention/run` ลบไฟล์ใน storage ตั้ง `deleted_at` บันทึก `interaction.voicemail_deleted` และตอบ `deletedVoicemailIds` |
 | API | `GET /api/v1/workspace/agent/callbacks/:id/voicemails/:voicemailId` ส่ง WAV ผ่าน session ของ Agent ไม่มีลิงก์ตรงไป storage รายการนัดมี `voicemails` (`id`, `durationSec`, `ready`) |
 | ความยินยอม | ระบบไม่ถาม Admin ต้องบอกผู้โทรในเสียงก่อนฝากข้อความว่ามีการอัดเสียง |
