@@ -1468,7 +1468,13 @@ const PALETTE_KINDS: Record<
       { type: 'END', kind: 'END' },
     ],
     // #1365 a voice bot takes the call; an API step is chat only for now
-    advanced: [...CONDITIONS, { type: 'IDENTIFY', kind: 'IDENTIFY' }, { type: 'BOT', kind: 'BOT' }],
+    // #1372 6c the caller asks to be called back
+    advanced: [
+      ...CONDITIONS,
+      { type: 'IDENTIFY', kind: 'IDENTIFY' },
+      { type: 'CALLBACK', kind: 'CALLBACK' },
+      { type: 'BOT', kind: 'BOT' },
+    ],
   },
 };
 
@@ -1494,6 +1500,7 @@ const PALETTE_PORTS: Record<string, string[]> = {
   BOT: ['resolved', 'handoff', 'failed', 'timeout'],
   API: ['success', 'failed'],
   IDENTIFY: ['found', 'notFound'],
+  CALLBACK: ['scheduled', 'failed'],
   QUEUE: ['failed'],
   END: [],
 };
@@ -1572,7 +1579,9 @@ function Palette({
                                   ? 'port.digitsInvalid'
                                   : item.kind === 'BOT' || item.kind === 'API'
                                     ? `port.${item.kind === 'BOT' ? 'bot' : 'api'}.${port}`
-                                    : `port.${port}`) as never,
+                                    : item.kind === 'CALLBACK'
+                                      ? `port.callback.${port}`
+                                      : `port.${port}`) as never,
                               ),
                             ),
                           ].join(', '),

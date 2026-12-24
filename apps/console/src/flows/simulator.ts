@@ -94,6 +94,8 @@ export type SimLine =
   | { kind: 'queueFailed'; id: string }
   /** #1372 6b nobody answered in time: the flow went on by overflow */
   | { kind: 'queueOverflow'; id: string }
+  /** #1372 6c the tester said whether the callback the caller asked for was booked */
+  | { kind: 'callback'; id: string; booked: boolean; queueId: string }
   /** #1372 6b the tester said an Agent answered while the flow waited with the call */
   | { kind: 'queueTaken'; id: string; queueId: string }
   | { kind: 'timeout'; id: string }
@@ -622,6 +624,35 @@ export function simQueueWaitEnd(session: SimSession, end: 'taken' | 'overflow'):
     send(
       { ...session, nextId: session.nextId + 1 },
       { type: 'queue.overflow', token: wait.token },
+      session.clock,
+      [line],
+    ),
+  );
+}
+
+/** #1372 6c the team a callback step would book for, while the run waits for the booking */
+export function simCallbackWait(session: SimSession): { queueId: string } | null {
+  const wait = session.run.wait;
+  if (wait?.kind !== 'CALLBACK') return null;
+  const config = session.compiled.nodes[wait.nodeId]?.config as { queueId?: string } | undefined;
+  return { queueId: config?.queueId ?? '' };
+}
+
+/** #1372 6c the tester says whether the callback could be booked (a known number the team may call) */
+export function simCallbackEnd(session: SimSession, booked: boolean): SimSession {
+  const wait = session.run.wait;
+  if (wait?.kind !== 'CALLBACK') return session;
+  const queueId = simCallbackWait(session)!.queueId;
+  const line: SimLine = { kind: 'callback', id: `l${session.nextId}`, booked, queueId };
+  return settle(
+    send(
+      { ...session, nextId: session.nextId + 1 },
+      {
+        type: 'callback.result',
+        token: wait.token,
+        ok: booked,
+        ...(booked ? {} : { reason: 'SIMULATED' }),
+      },
       session.clock,
       [line],
     ),

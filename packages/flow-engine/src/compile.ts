@@ -921,6 +921,15 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
       checkRange(scope, config, 'retries', 0, FLOW_LIMITS.apiRetriesMax, at);
       break;
     }
+    case 'CALLBACK': {
+      if (typeof config.queueId !== 'string' || !UUID.test(config.queueId))
+        scope.out.error('CONFIG_INVALID', 'queueId must be a uuid', {
+          nodeId,
+          path: `${path}.queueId`,
+        });
+      else scope.queueIds.add(config.queueId.toLowerCase());
+      break;
+    }
     case 'IDENTIFY': {
       scope.identifies = true;
       if (config.assign === undefined) break;

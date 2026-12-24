@@ -3149,7 +3149,7 @@ model ObCallback {
   supersedingOutcomeVersion Int?            @map("superseding_outcome_version")
   /// J2.9 follow-up: same meaning as ObCampaignTarget.originateLeaseExpiresAt
   originateLeaseExpiresAt   DateTime?       @map("originate_lease_expires_at")
-  /// #1061: JOURNEY (J2) or AGENT (scheduled by an Agent from their work)
+  /// #1061: JOURNEY (J2), AGENT (scheduled by an Agent from their work) or FLOW (#1372 6c, asked for in a voice flow)
   origin                    String          @default("JOURNEY")
   sourceInteractionId       String?         @map("source_interaction_id") @db.Uuid
   /// #1061: the PHONE identity to dial (an internal number in round one)

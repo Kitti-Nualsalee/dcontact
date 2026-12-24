@@ -66,6 +66,7 @@ export function portLabel(t: FlowT, node: FlowNode, portId: string, language: st
   // #1331 the exits of a bot or an outside call
   if (node.type === 'BOT' || node.type === 'API')
     return t(`port.${node.type === 'BOT' ? 'bot' : 'api'}.${portId}` as never);
+  if (node.type === 'CALLBACK') return t(`port.callback.${portId}` as never);
   return (RESERVED_PORT_IDS as readonly string[]).includes(portId)
     ? t(`port.${portId}` as never)
     : portId;
@@ -131,6 +132,8 @@ export function nodeSummary(
       const count = node.config.assign?.length ?? 0;
       return count ? t('nodeSummary.identify', { count }) : t('nodeSummary.identifyOnly');
     }
+    case 'CALLBACK':
+      return node.config.queueId ? '' : t('nodeSummary.noQueue');
     case 'QUEUE':
       return 'value' in node.config.queue && !node.config.queue.value
         ? t('nodeSummary.noQueue')

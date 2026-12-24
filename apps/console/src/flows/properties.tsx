@@ -442,6 +442,25 @@ function NodeSettings({
           update={update}
         />
       );
+    case 'CALLBACK':
+      return (
+        <Group title={t('settings.callback.title')}>
+          <p className="flows-muted">{t('settings.callback.help')}</p>
+          <Select
+            label={t('settings.callback.queue')}
+            description={t('settings.callback.queueHelp')}
+            placeholder={t('settings.pick')}
+            selectedKey={node.config.queueId || null}
+            isDisabled={readOnly || !options}
+            isRequired
+            onSelectionChange={(key) =>
+              update({ ...node, config: { ...node.config, queueId: String(key) } })
+            }
+            options={queueOptions(node.config.queueId)}
+          />
+          <p className="flows-muted">{t('settings.callback.note')}</p>
+        </Group>
+      );
     case 'IDENTIFY':
       return (
         <IdentifySettings

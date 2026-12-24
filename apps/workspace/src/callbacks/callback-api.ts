@@ -33,6 +33,8 @@ export interface AgentCallback {
   team: boolean;
   mine: boolean;
   createdByName: string | null;
+  /** #1372 6c FLOW: the caller asked for it in a voice flow; absent from an older API = AGENT */
+  origin?: 'AGENT' | 'FLOW';
   lastReasonCode: string | null;
   attemptCount: number;
 }

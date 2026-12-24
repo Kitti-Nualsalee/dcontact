@@ -59,6 +59,54 @@ export async function loadFlowCustomer(
   };
 }
 
+/**
+ * #1372 6c the PHONE identity a callback dials: the caller's own number, kept on the one customer the call came
+ * from (the same reading as IDENTIFY), and every record of that customer. Null when the caller is not one known
+ * customer, withheld the number, or the number is only a contact point without an identity row to dial.
+ * The identity must sit on the record the customer is now (the canonical one): a callback, and Contact Governance
+ * when it is dialled, then read the customer everyone else reads, not a record merged away.
+ */
+export async function callerPhoneIdentity(
+  tx: Tx,
+  tenantId: string,
+  interactionId: string,
+): Promise<{ identityId: string; contactIds: string[] } | null> {
+  const interaction = await tx.interaction.findFirst({
+    where: { tenantId, id: interactionId },
+    select: { metadata: true, conversationId: true },
+  });
+  if (!interaction || interaction.conversationId) return null;
+  const caller = callerOf(interaction.metadata);
+  const customer = await oneCustomer(tx, tenantId, await phoneContacts(tx, tenantId, caller));
+  if (!customer || !caller) return null;
+  const merged = await tx.c360IdentityHead.findMany({
+    where: { tenantId, canonicalContactId: customer },
+    select: { contactId: true },
+  });
+  const contactIds = [...new Set([customer, ...merged.map((head) => head.contactId)])];
+  const phones = await tx.contactIdentity.findMany({
+    where: { tenantId, type: 'PHONE', contactId: customer },
+    select: { id: true, value: true },
+    orderBy: { id: 'asc' },
+  });
+  const wanted = phoneKey(caller);
+  const identity = wanted ? phones.find((phone) => phoneKey(phone.value) === wanted) : undefined;
+  return identity ? { identityId: identity.id, contactIds } : null;
+}
+
+/** one number written two ways reads the same: an internal number as its digits, any other normalized */
+function phoneKey(value: string): string | null {
+  const digits = value.replace(/[\s()-]/g, '');
+  if (SANDBOX_EXTENSION.test(digits)) return digits;
+  try {
+    const phone = normalizeC360Phone(/^66\d{8,9}$/.test(digits) ? `+${digits}` : digits, 'TH');
+    return `${phone.normalizationVersion}:${phone.normalizedValue}`;
+  } catch (error) {
+    if (error instanceof C360ContactPointError) return null;
+    throw error;
+  }
+}
+
 /** LINE users are kept only as identities: Customer 360 has no contact point of that kind */
 async function lineContacts(tx: Tx, tenantId: string, lineUser: string | null): Promise<string[]> {
   if (!lineUser) return [];

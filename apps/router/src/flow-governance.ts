@@ -62,6 +62,54 @@ export async function automationRestricted(
 }
 
 /**
+ * #1372 6c whether a callback the caller asks for would be stopped anyway: a restriction on contacting this customer
+ * (or the whole tenant) by voice for service, do-not-call included, or a withdrawn SERVICE consent for voice. The
+ * full decision (consent, calling hours) is Contact Governance's at dial time; this keeps the flow from telling a
+ * caller a callback is booked that no one may dial.
+ */
+export async function callbackRestricted(
+  tx: Tx,
+  tenantId: string,
+  contactIds: readonly string[],
+  identityId: string,
+  now: Date,
+): Promise<boolean> {
+  const restriction = await tx.cgRestriction.findFirst({
+    where: {
+      tenantId,
+      // INBOUND_SAFETY sends a caller to a person rather than a bot; it does not forbid calling back
+      type: { in: ['CONSENT_REVOKED', 'OBJECTION', 'REGULATORY', 'DNC'] },
+      startsAt: { lte: now },
+      AND: [
+        { OR: [{ contactId: null }, { contactId: { in: [...contactIds] } }] },
+        // a restriction on another number of the customer does not stop calling this one
+        { OR: [{ identityId: null }, { identityId }] },
+        { OR: [{ channel: null }, { channel: 'VOICE' }] },
+        { OR: [{ purpose: null }, { purpose: AUTOMATION_PURPOSE }] },
+        { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+      ],
+    },
+    select: { id: true },
+  });
+  if (restriction) return true;
+  for (const contactId of contactIds) {
+    const consent = await tx.cgConsent.findFirst({
+      where: {
+        tenantId,
+        contactId,
+        OR: [{ identityId: null }, { identityId }],
+        purpose: AUTOMATION_PURPOSE,
+        channel: 'VOICE',
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { status: true },
+    });
+    if (consent?.status === 'REVOKED') return true;
+  }
+  return false;
+}
+
+/**
  * The contacts the customer is known as: the one linked to the work or its conversation (a LINE conversation keeps
  * it when the work did not take it over), the one it was merged into (Customer 360 identity head) and the ones
  * merged into it.

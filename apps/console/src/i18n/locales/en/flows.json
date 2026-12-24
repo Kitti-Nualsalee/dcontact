@@ -214,7 +214,12 @@
     },
     "found": "Found",
     "notFound": "Not found",
-    "overflow": "Waited too long"
+    "overflow": "Waited too long",
+    "scheduled": "Booked",
+    "callback": {
+      "scheduled": "Booked",
+      "failed": "Not booked"
+    }
   },
   "node": {
     "TRIGGER": "Start",
@@ -234,7 +239,8 @@
     "COLLECT_DIGITS": "Collect digits",
     "BOT": "Bot",
     "API": "Call an outside system",
-    "IDENTIFY": "Identify customer"
+    "IDENTIFY": "Identify customer",
+    "CALLBACK": "Callback request"
   },
   "nodeHelp": {
     "PLAY": "Send a message, then continue",
@@ -255,7 +261,8 @@
     "API": "Ask an outside system for data and branch on the result",
     "BOT_VOICE": "Hand the call to a voice bot, and come back to the flow when the bot hangs up",
     "IDENTIFY": "Look up the customer in Customer 360 and branch on the result.",
-    "IDENTIFY_VOICE": "Look up the customer in Customer 360 and branch on the result."
+    "IDENTIFY_VOICE": "Look up the customer in Customer 360 and branch on the result.",
+    "CALLBACK": "Books a callback on the caller's number for a queue's team"
   },
   "nodeSummary": {
     "text": "Saves to {{key}}",
@@ -381,6 +388,13 @@
       "taken": "{{name}} already keeps another detail in this box.",
       "note": "A web chat with no linked customer counts as not found. This box does not link the chat to the customer; the Agent still does that in Customer 360.",
       "noteVoice": "A withheld number, or a number kept on more than one customer, counts as not found. This box does not link the call to the customer; the Agent still does that in Customer 360."
+    },
+    "callback": {
+      "title": "Callback request",
+      "help": "The caller doesn't wait on the line. A callback is booked on the number they called from, and an Agent of the chosen queue's team calls back from the callback list in Workspace.",
+      "queue": "Queue of the team that calls back",
+      "queueHelp": "A voice queue that takes calls. The callback goes to this queue's team at once.",
+      "note": "Takes “Booked” when booked, or when the customer already has one open. Takes “Not booked” when the caller is not a known customer, withheld the number, the number cannot be dialed, or the customer asked not to be contacted."
     }
   },
   "variables": {
@@ -648,7 +662,12 @@
       "queueTaken": "An Agent answers",
       "queueNobody": "Nobody answers in time",
       "queueOverflow": "Nobody answered in time. The flow goes on.",
-      "queueTakenLine": "An Agent answered in {{queue}}"
+      "queueTakenLine": "An Agent answered in {{queue}}",
+      "callbackAsk": "The caller asks for a callback. Can it be booked for the {{queue}} team?",
+      "callbackBook": "Booked",
+      "callbackRefuse": "Cannot be booked",
+      "callbackBooked": "Callback booked for the {{queue}} team",
+      "callbackFailed": "The callback could not be booked"
     },
     "participant": "Bot",
     "botAsk": {

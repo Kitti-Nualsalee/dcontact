@@ -853,7 +853,8 @@
     "rescheduleTitleFor": "Move the callback to {{name}}",
     "stale": "The list could not be updated; it may be out of date",
     "numberExternalDisabled": "Your organisation hasn't turned on calls to outside numbers yet. Only internal numbers can be dialed",
-    "numberNotAllowed": "Some numbers are in a country your organisation can't call"
+    "numberNotAllowed": "Some numbers are in a country your organisation can't call",
+    "fromCaller": "Caller asked"
   },
   "shifts": {
     "loading": "Loading your shifts",

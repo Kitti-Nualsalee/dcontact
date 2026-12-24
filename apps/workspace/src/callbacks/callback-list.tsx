@@ -148,6 +148,9 @@ export function CallbackList({
                     {item.team ? (
                       <StatusChip status="accent">{t('callback.teamBadge')}</StatusChip>
                     ) : null}
+                    {item.origin === 'FLOW' ? (
+                      <StatusChip status="neutral">{t('callback.fromCaller')}</StatusChip>
+                    ) : null}
                   </span>
                   {item.team && item.createdByName ? (
                     <span className="aw-work-meta">

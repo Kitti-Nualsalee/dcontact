@@ -693,6 +693,9 @@ importers:
       '@d-contact/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@d-contact/dialer':
+        specifier: workspace:*
+        version: link:../dialer
       '@d-contact/flow-engine':
         specifier: workspace:*
         version: link:../../packages/flow-engine
