@@ -77,7 +77,7 @@ export function createFakeAutomationApi(canEdit: boolean): AutomationApi & {
       dialNumber: '021000099',
       script: null,
       redact: ['PHONE', 'EMAIL', 'NATIONAL_ID', 'CARD'],
-      monthlySessionLimit: null,
+      monthlySessionLimit: 1000,
       sessionsThisMonth: 31,
       enabled: true,
       revision: 1,

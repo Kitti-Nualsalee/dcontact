@@ -40,6 +40,8 @@ import {
 const AUTOMATION_ERRORS = ['NAME_TAKEN', 'REVISION_CONFLICT', 'STORAGE_UNAVAILABLE'];
 const TIMEOUT_SEC = { min: 0.2, max: 20, default: 5 };
 const LIMIT_MAX = 10_000_000;
+/** #1365 a voice bot must have a monthly limit (every call to it costs an outside call): what the form offers */
+const VOICE_LIMIT_DEFAULT = '1000';
 
 function automationError(t: FlowT, error: unknown): string {
   const code = (error as { code?: string } | undefined)?.code;
@@ -47,6 +49,8 @@ function automationError(t: FlowT, error: unknown): string {
   if (code === 'VALIDATION_FAILED' && field === 'baseUrl') return t('automation.error.baseUrl');
   if (code === 'VALIDATION_FAILED' && field === 'dialNumber')
     return t('automation.error.dialNumber');
+  if (code === 'VALIDATION_FAILED' && field === 'monthlySessionLimit')
+    return t('automation.error.limitVoice');
   if (code === 'VALIDATION_FAILED' && field?.startsWith('script'))
     return t('automation.error.script');
   return code && AUTOMATION_ERRORS.includes(code)
@@ -858,6 +862,8 @@ function ParticipantDialog({
     else if (kind === 'VOICE_SIP' && !OUTBOUND_EXTERNAL_NUMBER.test(dialNumber.trim()))
       return setError({ field: 'dialNumber', text: t('automation.error.dialNumber') });
     const limitValue = limit.trim() === '' ? null : Number(limit);
+    if (kind === 'VOICE_SIP' && limitValue === null)
+      return setError({ field: 'limit', text: t('automation.error.limitVoice') });
     if (
       limitValue !== null &&
       (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > LIMIT_MAX)
@@ -891,9 +897,11 @@ function ParticipantDialog({
               ? 'name'
               : failure.field === 'dialNumber'
                 ? 'dialNumber'
-                : failure.field?.startsWith('script')
-                  ? 'script'
-                  : null,
+                : failure.field === 'monthlySessionLimit'
+                  ? 'limit'
+                  : failure.field?.startsWith('script')
+                    ? 'script'
+                    : null,
           text: automationError(t, failure),
         });
       },
@@ -953,6 +961,7 @@ function ParticipantDialog({
           description={t(`automation.kindHelp.${kind}`)}
           onSelectionChange={(key) => {
             setKind(key as ParticipantKind);
+            if (key === 'VOICE_SIP' && !limit.trim()) setLimit(VOICE_LIMIT_DEFAULT);
             setError(null);
           }}
           options={(['SIMULATOR', 'EXTERNAL_HTTP', 'VOICE_SIP'] as const).map((id) => ({
@@ -1034,7 +1043,10 @@ function ParticipantDialog({
         )}
         <TextField
           label={t('automation.bots.limit')}
-          description={t('automation.bots.limitHelp')}
+          description={t(
+            kind === 'VOICE_SIP' ? 'automation.bots.limitHelpVoice' : 'automation.bots.limitHelp',
+          )}
+          isRequired={kind === 'VOICE_SIP'}
           value={limit}
           inputMode="numeric"
           validationBehavior="aria"

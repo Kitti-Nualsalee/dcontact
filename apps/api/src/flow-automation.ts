@@ -411,7 +411,7 @@ export class FlowAutomation {
     tx: Tx,
     tenantId: string,
     input: Record<string, unknown>,
-    current: { kind: string } | null,
+    current: { kind: string; monthlySessionLimit: number | null } | null,
   ) {
     const data: {
       name?: string;
@@ -462,6 +462,15 @@ export class FlowAutomation {
           ? null
           : parseInteger(input.monthlySessionLimit, 'monthlySessionLimit', 1, SESSION_LIMIT_MAX);
     if (input.enabled !== undefined) data.enabled = parseBoolean(input.enabled, 'enabled');
+    // #1365 every call through a voice bot is an outside call the tenant pays for, and callers decide how many: owner
+    // decided 24 Dec 2026 that a voice bot always has a monthly limit
+    if (
+      kind === 'VOICE_SIP' &&
+      (data.monthlySessionLimit !== undefined
+        ? data.monthlySessionLimit
+        : (current?.monthlySessionLimit ?? null)) === null
+    )
+      throw invalid('monthlySessionLimit');
     return data;
   }
 
