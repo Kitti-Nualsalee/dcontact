@@ -430,24 +430,23 @@ test('D-Phone disconnect releases an idle work session and preserves busy work',
   client.stop();
 });
 
-test('#1340 a release that fails keeps the lease beating; only a lost phone lets it run out, and never with work in hand', async () => {
-  for (const [code, lapse, beats] of [
-    [undefined, false, true],
-    ['WORK_SESSION_BUSY', false, true],
-    ['WORK_SESSION_BUSY', true, true],
-    [undefined, true, false],
-  ] as const) {
+test('#1340 a release that fails keeps the lease beating, and a later one gives it back', async () => {
+  for (const code of [undefined, 'WORK_SESSION_BUSY']) {
     const { api, client, clock } = setup();
+    const release = api.impl.release;
     api.impl.release = async () => {
       throw new WorkSessionRequestError(code ? 409 : 503, code);
     };
     await client.start({ autoAcquire: true });
     const sent: string[] = [];
     client.attachSocket({ send: (message) => void sent.push(message.leaseId) });
-    assert.equal(await client.releaseIdle({ lapse }), false);
+    assert.equal(await client.releaseIdle(), false);
     assert.equal(client.leaseId(), 'lease-new');
     await clock.advance(20_000);
-    assert.equal(sent.length, beats ? 1 : 0, `${code} lapse=${lapse}`);
+    assert.deepEqual(sent, ['lease-new']);
+    api.impl.release = release;
+    assert.equal(await client.releaseIdle(), true);
+    assert.equal(client.leaseId(), undefined);
     client.stop();
   }
 });
