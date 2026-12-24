@@ -87,11 +87,15 @@ export type SimLine =
       fallbackQueueId?: string;
       /** calls only: what the caller hears and how long they can wait */
       waiting?: { maxWaitSec: number; clips: readonly string[]; timeoutClips: readonly string[] };
+      /** #1372 6b the step's "waited too long" exit is connected: the limit leads there, not to a hang-up */
+      overflow?: boolean;
     }
   | { kind: 'queued'; id: string; queueId: string }
   | { kind: 'queueFailed'; id: string }
   /** #1372 6b nobody answered in time: the flow went on by overflow */
   | { kind: 'queueOverflow'; id: string }
+  /** #1372 6b the tester said an Agent answered while the flow waited with the call */
+  | { kind: 'queueTaken'; id: string; queueId: string }
   | { kind: 'timeout'; id: string }
   | { kind: 'closed'; id: string }
   | { kind: 'abandoned'; id: string }
@@ -239,6 +243,10 @@ function apply(
         queueId: effect.queueId,
         ...(effect.fallbackQueueId ? { fallbackQueueId: effect.fallbackQueueId } : {}),
         ...(effect.waiting ? { waiting: effect.waiting } : {}),
+        ...(result.run.wait?.kind === 'ENQUEUE' &&
+        session.compiled.nodes[result.run.wait.nodeId]?.next.overflow
+          ? { overflow: true }
+          : {}),
       });
     } else if (effect.type === 'play') lines.push({ kind: 'play', id: id(), clips: effect.clips });
     else if (effect.type === 'close') lines.push({ kind: 'closed', id: id() });
@@ -603,7 +611,12 @@ export function simQueueWaitEnd(session: SimSession, end: 'taken' | 'overflow'):
   const wait = session.run.wait;
   if (wait?.kind !== 'QUEUED') return session;
   if (end === 'taken')
-    return send(session, { type: 'queue.taken', token: wait.token }, session.clock);
+    return send(
+      { ...session, nextId: session.nextId + 1 },
+      { type: 'queue.taken', token: wait.token },
+      session.clock,
+      [{ kind: 'queueTaken', id: `l${session.nextId}`, queueId: wait.queueId }],
+    );
   const line: SimLine = { kind: 'queueOverflow', id: `l${session.nextId}` };
   return settle(
     send(

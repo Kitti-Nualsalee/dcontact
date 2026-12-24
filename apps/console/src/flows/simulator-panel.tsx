@@ -90,9 +90,12 @@ function lineText(t: FlowT, line: SimLine, names: Names): string {
         clips.length
           ? t('sim.line.waiting', { files: names.clips(clips) })
           : t('sim.line.waitingRing'),
-        timeoutClips.length
-          ? t('sim.line.waitLimitAudio', { count: maxWaitSec, files: names.clips(timeoutClips) })
-          : t('sim.line.waitLimit', { count: maxWaitSec }),
+        // #1372 6b with the exit connected the limit leads to it and the closing audio is not played
+        line.overflow
+          ? t('sim.line.waitLimitOverflow', { count: maxWaitSec })
+          : timeoutClips.length
+            ? t('sim.line.waitLimitAudio', { count: maxWaitSec, files: names.clips(timeoutClips) })
+            : t('sim.line.waitLimit', { count: maxWaitSec }),
       ].join(' · ');
     }
     case 'queued':
@@ -101,6 +104,8 @@ function lineText(t: FlowT, line: SimLine, names: Names): string {
       });
     case 'queueFailed':
       return t('sim.line.queueFailed');
+    case 'queueTaken':
+      return t('sim.voice.queueTakenLine', { queue: names.queue(line.queueId) });
     case 'queueOverflow':
       return t('sim.voice.queueOverflow');
     case 'timeout':
@@ -286,7 +291,11 @@ export function SimulatorPanel({
     const outcome = current.run.outcome!;
     const detail = [...current.lines]
       .reverse()
-      .find((line) => ['queued', 'failed', 'abandoned', 'closed'].includes(line.kind));
+      .find((line) =>
+        ['queued', 'failed', 'abandoned', 'closed', 'queueTaken'].includes(line.kind),
+      );
+    if (detail?.kind === 'queueTaken')
+      return t('sim.voice.outcome.TAKEN', { queue: queueName(detail.queueId) });
     if (outcome.kind === 'QUEUED')
       return t(voice ? 'sim.voice.outcome.QUEUED' : 'sim.outcome.QUEUED', {
         queue: queueName(outcome.queueId),

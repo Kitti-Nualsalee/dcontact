@@ -170,7 +170,8 @@
     "empty": "Add the first step with Add step",
     "layout": "Auto arrange",
     "nodeProblems_one": "{{count}} problem",
-    "nodeProblems_other": "{{count}} problems"
+    "nodeProblems_other": "{{count}} problems",
+    "optionalShort": "{{label}} (open)"
   },
   "exits": {
     "goTo": "Go to",
@@ -182,7 +183,8 @@
     "existing": "Existing steps",
     "jump": "Go to this step",
     "none": "This step has no exits. The flow ends here.",
-    "optionalOpen": "Not connected: hangs up at the limit"
+    "optionalOpen": "Not connected: hangs up at the limit",
+    "optionalLabel": "{{label}} (optional)"
   },
   "port": {
     "next": "Next",
@@ -592,7 +594,8 @@
       "callWith": "Calls {{request}} with {{fields}}",
       "callOk": "The system answered",
       "callFailed": "The call failed",
-      "callRefused": "The endpoint is off or removed, so the call fails at once"
+      "callRefused": "The endpoint is off or removed, so the call fails at once",
+      "waitLimitOverflow": "After {{count}} s takes “Waited too long”"
     },
     "reason": {
       "NODE_MISSING": "next step not found",
@@ -631,7 +634,8 @@
         "QUEUED": "Test ended: the call is in {{queue}}",
         "ENDED": "Test ended: the system hung up",
         "ABANDONED": "Test ended: the caller hung up",
-        "FAILED": "Test ended: the flow failed; a real call goes to the queue of this number"
+        "FAILED": "Test ended: the flow failed; a real call goes to the queue of this number",
+        "TAKEN": "Trial ended: an Agent answered in {{queue}}"
       },
       "enqueue": "Sending the call to {{queue}}",
       "queued": "The call is in {{queue}}",
@@ -640,10 +644,11 @@
       "language": "Caller's language",
       "typed_one": "{{count}} digit entered. Press more keys or let the time run out.",
       "typed_other": "{{count}} digits entered. Press more keys or let the time run out.",
-      "queueWaitAsk": "The call waits in {{queue}} and the flow waits for Waited too long. What happens?",
+      "queueWaitAsk": "The call waits in {{queue}}. What happens?",
       "queueTaken": "An Agent answers",
       "queueNobody": "Nobody answers in time",
-      "queueOverflow": "Nobody answered in time. The flow goes on."
+      "queueOverflow": "Nobody answered in time. The flow goes on.",
+      "queueTakenLine": "An Agent answered in {{queue}}"
     },
     "participant": "Bot",
     "botAsk": {
@@ -928,12 +933,12 @@
     "timeoutHelp": "1–60 seconds, after the audio ends",
     "attempts": "Times to ask",
     "maxWait": "Maximum wait in queue (seconds)",
-    "maxWaitHelp": "30–3,600 seconds. Then the call ends, or the flow goes on by Waited too long if that exit is connected.",
+    "maxWaitHelp": "30–3,600 seconds. Then the call ends, or takes the “Waited too long” exit if it is connected.",
     "waitingAudio": "Audio while waiting (optional)",
     "waitingAudioHelp": "Repeats until an agent answers. If empty, the caller hears ringing.",
     "timeoutAudio": "Audio when the wait is over (optional)",
-    "timeoutAudioHelp": "Plays once before the call ends. Not played when Waited too long is connected.",
-    "queueNote": "The flow ends here once the call is in the queue. If it can't be queued, it takes the Queueing failed exit.",
+    "timeoutAudioHelp": "Plays once before the call ends. Not played when the “Waited too long” exit is connected.",
+    "queueNote": "The flow ends here once the call is in the queue, unless the “Waited too long” exit is connected. If it can't be queued, it takes the “Queueing failed” exit.",
     "otherLanguage": {
       "th": "No file. Callers in Thai hear the English files.",
       "en": "No file. Callers in English hear the Thai files."

@@ -368,6 +368,10 @@ export const FlowCanvas = forwardRef<
           room,
           // #1372 6b an exit that may stay open is not shown as a problem
           open: `${label} · ${isOptionalPort(node, portId) ? unconnectedLabel(t, node, portId) : t('canvas.notConnected')}`,
+          // the canvas has room for a word only; the outline and the Exits tab say what happens
+          short: isOptionalPort(node, portId)
+            ? t('canvas.optionalShort', { label })
+            : `${label} · ${t('canvas.notConnected')}`,
           optional: isOptionalPort(node, portId),
         };
       const tp = point(target.nodeId);
@@ -380,6 +384,7 @@ export const FlowCanvas = forwardRef<
         node,
         room,
         open: label,
+        short: label,
         optional: false,
       };
     });
@@ -471,7 +476,9 @@ export const FlowCanvas = forwardRef<
                 <g key={edge.key}>
                   <path
                     d={`M${edge.from.x},${edge.from.y} v${STUB}`}
-                    className="flow-edge flow-edge-open"
+                    className={
+                      edge.optional ? 'flow-edge flow-edge-optional' : 'flow-edge flow-edge-open'
+                    }
                   />
                 </g>
               ),
@@ -487,7 +494,7 @@ export const FlowCanvas = forwardRef<
               style={{ left: edge.from.x, top: edge.from.y + 4, maxWidth: Math.max(48, edge.room) }}
               title={edge.open}
             >
-              {edge.open}
+              {edge.short}
             </span>
           ))}
           <div role="group" aria-label={t('canvas.label')}>

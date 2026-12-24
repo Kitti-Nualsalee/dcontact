@@ -232,7 +232,7 @@ function ExitsTable({
               </>
             ) : (
               <Select
-                label={label}
+                label={isOptionalPort(node, portId) ? t('exits.optionalLabel', { label }) : label}
                 selectedKey={target ?? NONE}
                 isInvalid={!target && !isOptionalPort(node, portId)}
                 errorMessage={
