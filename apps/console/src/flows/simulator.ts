@@ -94,6 +94,8 @@ export type SimLine =
   | { kind: 'queueFailed'; id: string }
   /** #1372 6b nobody answered in time: the flow went on by overflow */
   | { kind: 'queueOverflow'; id: string }
+  /** #1372 6c the tester said whether the caller's message was kept for the team */
+  | { kind: 'voicemail'; id: string; kept: boolean; queueId: string }
   /** #1372 6c the tester said whether the callback the caller asked for was booked */
   | { kind: 'callback'; id: string; booked: boolean; queueId: string }
   /** #1372 6b the tester said an Agent answered while the flow waited with the call */
@@ -251,6 +253,9 @@ function apply(
           : {}),
       });
     } else if (effect.type === 'play') lines.push({ kind: 'play', id: id(), clips: effect.clips });
+    // #1372 6c the prompt of a message plays like any other; the tone after it is not shown
+    else if (effect.type === 'voicemail' && effect.clips.length)
+      lines.push({ kind: 'play', id: id(), clips: effect.clips });
     else if (effect.type === 'close') lines.push({ kind: 'closed', id: id() });
   }
   const outcome = result.run.outcome;
@@ -652,6 +657,36 @@ export function simCallbackEnd(session: SimSession, booked: boolean): SimSession
         token: wait.token,
         ok: booked,
         ...(booked ? {} : { reason: 'SIMULATED' }),
+      },
+      session.clock,
+      [line],
+    ),
+  );
+}
+
+/** #1372 6c the team a message would go to, while the caller is leaving it */
+export function simVoicemailWait(session: SimSession): { queueId: string; maxSec: number } | null {
+  const wait = session.run.wait;
+  if (wait?.kind !== 'VOICEMAIL') return null;
+  const config = session.compiled.nodes[wait.nodeId]?.config as
+    { queueId?: string; maxSec?: number } | undefined;
+  return { queueId: config?.queueId ?? '', maxSec: config?.maxSec ?? 0 };
+}
+
+/** #1372 6c the tester says whether the message was kept (a known number the team may call, who spoke) */
+export function simVoicemailEnd(session: SimSession, kept: boolean): SimSession {
+  const wait = session.run.wait;
+  if (wait?.kind !== 'VOICEMAIL') return session;
+  const queueId = simVoicemailWait(session)!.queueId;
+  const line: SimLine = { kind: 'voicemail', id: `l${session.nextId}`, kept, queueId };
+  return settle(
+    send(
+      { ...session, nextId: session.nextId + 1 },
+      {
+        type: 'voicemail.result',
+        token: wait.token,
+        ok: kept,
+        ...(kept ? {} : { reason: 'SIMULATED' }),
       },
       session.clock,
       [line],
