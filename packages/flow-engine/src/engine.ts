@@ -638,9 +638,18 @@ class Execution {
       sessionKey: wait.sessionKey,
       turn,
       phase: 'PARTICIPANT',
-      expiresAt: this.sooner(config.turnTimeoutSec, wait.sessionExpiresAt),
+      // a voice bot talks to the caller on the line until it reports: only the session limit applies; the
+      // host gives up on a bot that does not take the call (#1365)
+      expiresAt: this.voice
+        ? wait.sessionExpiresAt
+        : this.sooner(config.turnTimeoutSec, wait.sessionExpiresAt),
       sessionExpiresAt: wait.sessionExpiresAt,
     };
+  }
+
+  /** A voice flow: its BOT hands the call to a voice bot (`VOICE_SIP`) instead of exchanging messages. */
+  private get voice(): boolean {
+    return this.compiled.family === 'VOICE';
   }
 
   private sooner(seconds: number, limit: string): string {
@@ -707,14 +716,21 @@ class Execution {
 
   private nextTurn(wait: Extract<FlowWait, { kind: 'PARTICIPANT' }>, text: string): void {
     const { node, config } = this.botNode(wait.nodeId);
-    if (wait.turn >= config.maxTurns) return this.leaveSession('MAX_TURNS', 'timeout', 'max-turns');
+    if (wait.turn >= (config.maxTurns ?? 1))
+      return this.leaveSession('MAX_TURNS', 'timeout', 'max-turns');
     this.sendTurn(node, config, wait, wait.turn + 1, 'message', text);
   }
 
   botReply(reply: ParticipantReplyV1): void {
     const wait = this.run.wait as Extract<FlowWait, { kind: 'PARTICIPANT' }>;
     const { node, config } = this.botNode(wait.nodeId);
-    for (const message of reply.messages) {
+    // a voice bot speaks on the line; `continue` only says it took the call, and its final report follows
+    if (this.voice) {
+      if (reply.messages.length)
+        this.trace({ nodeId: node.nodeId, type: node.type, note: 'messages-ignored' });
+      if (reply.status === 'continue') return;
+    }
+    for (const message of this.voice ? [] : reply.messages) {
       if (message.type === 'text') {
         this.effects.push({ type: 'message', text: message.text, sender: 'BOT' });
         continue;
@@ -738,7 +754,7 @@ class Execution {
         ...wait,
         token: `${this.token()}.c${wait.turn}`,
         phase: 'CUSTOMER',
-        expiresAt: this.sooner(config.idleTimeoutSec, wait.sessionExpiresAt),
+        expiresAt: this.sooner(config.idleTimeoutSec ?? 0, wait.sessionExpiresAt),
         pending: [],
       };
       return;

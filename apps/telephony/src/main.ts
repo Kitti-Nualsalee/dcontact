@@ -308,6 +308,13 @@ async function main() {
     }
     const parsed = parseEslEvent(frame);
     if (!parsed) return;
+    // #1365 the leg of a voice bot belongs to its caller's flow: never a call of its own, nor a recording
+    if (typeof parsed.variable_dcontact_bot_call === 'string') {
+      await managed?.voiceFlowEvent(parsed).catch((error: unknown) => {
+        console.error('[telephony] voice bot leg event failed', error);
+      });
+      return;
+    }
     // #562: a trunk call gets its tenant at park, not at create — any other PARK is not a call event
     const source =
       parsed['Event-Name'] === 'CHANNEL_PARK'

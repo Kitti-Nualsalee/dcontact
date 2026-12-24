@@ -344,7 +344,7 @@ export async function diagnose(
   if (participantIds.length) {
     const found = await tx.automationParticipant.findMany({
       where: { tenantId, id: { in: [...participantIds] } },
-      select: { id: true, enabled: true },
+      select: { id: true, enabled: true, kind: true },
     });
     for (const id of participantIds) {
       const participant = found.find((row) => row.id === id);
@@ -355,6 +355,16 @@ export async function diagnose(
           message: participant
             ? `participant ${id} is switched off`
             : `participant ${id} does not exist`,
+          path: `references.participants.${id}`,
+        });
+      // #1365 a voice flow hands its call to a voice bot; a chat flow never dials one
+      else if ((participant.kind === 'VOICE_SIP') !== voice)
+        diagnostics.push({
+          code: 'CONFIG_INVALID',
+          severity: 'error',
+          message: voice
+            ? `participant ${id} is not a voice bot`
+            : `participant ${id} is a voice bot and cannot take a chat`,
           path: `references.participants.${id}`,
         });
     }

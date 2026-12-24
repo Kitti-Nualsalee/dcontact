@@ -4,7 +4,8 @@
  * - connections: an outside endpoint (base URL, timeout) and the secret its requests are signed with.
  *   The secret is made here, shown once when it is made, and kept sealed; no answer carries it again.
  * - participants: who a BOT node hands a conversation to. `SIMULATOR` answers from a script inside the
- *   API; `EXTERNAL_HTTP` is a bot or AI agent behind a connection.
+ *   API; `EXTERNAL_HTTP` is a bot or AI agent behind a connection; `VOICE_SIP` (#1365) is a voice bot that
+ *   gets its start request through a connection and takes the call at an outside number.
  *
  * An Admin changes them, a Supervisor reads them (the same split as flows). Nothing is deleted: a flow
  * version may still name a connection or a participant, so it is switched off instead. Every change is
@@ -13,6 +14,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import { parseSimulatorScript, type SimulatorScript } from '@d-contact/flow-engine';
+import { OUTBOUND_EXTERNAL_NUMBER } from '@d-contact/shared';
 import type { AccountSecretBox } from './account-identity.js';
 import { FlowError, flowUuid } from './flow-errors.js';
 import { REDACT_KINDS } from './flow-automation-redact.js';
@@ -46,12 +48,17 @@ export interface ConnectionView {
   updatedAt: string;
 }
 
+export const PARTICIPANT_KINDS = ['SIMULATOR', 'EXTERNAL_HTTP', 'VOICE_SIP'] as const;
+export type ParticipantKind = (typeof PARTICIPANT_KINDS)[number];
+
 export interface ParticipantView {
   id: string;
   name: string;
-  kind: 'SIMULATOR' | 'EXTERNAL_HTTP';
+  kind: ParticipantKind;
   connectionId: string | null;
   script: SimulatorScript | null;
+  /** VOICE_SIP: the outside number the call goes to */
+  dialNumber: string | null;
   redact: string[];
   monthlySessionLimit: number | null;
   /** sessions started since the first of this month (UTC) */
@@ -170,6 +177,8 @@ export interface FlowAutomationOptions {
   /** `FLOW_CONNECTIONS_ALLOW_PRIVATE=on`: plain http and internal endpoints (dev and Solo only) */
   allowPrivate: boolean;
   now?: () => Date;
+  /** #1365 a voice bot was added or changed: the worker that sends voice bots' requests looks at the tenant at once */
+  onVoiceBot?: (tenantId: string) => void;
 }
 
 export class FlowAutomation {
@@ -256,6 +265,7 @@ export class FlowAutomation {
       kind: row.kind as ParticipantView['kind'],
       connectionId: row.connectionId,
       script: (row.script as unknown as SimulatorScript | null) ?? null,
+      dialNumber: row.dialNumber,
       redact: row.redact,
       monthlySessionLimit: row.monthlySessionLimit,
       sessionsThisMonth: counts.find((count) => count.participantId === row.id)?._count._all ?? 0,
@@ -401,13 +411,14 @@ export class FlowAutomation {
     tx: Tx,
     tenantId: string,
     input: Record<string, unknown>,
-    current: { kind: string } | null,
+    current: { kind: string; monthlySessionLimit: number | null } | null,
   ) {
     const data: {
       name?: string;
       kind?: string;
       connectionId?: string | null;
       script?: Prisma.InputJsonValue | typeof Prisma.DbNull;
+      dialNumber?: string;
       redact?: string[];
       monthlySessionLimit?: number | null;
       enabled?: boolean;
@@ -415,9 +426,11 @@ export class FlowAutomation {
     if (input.name !== undefined || !current) data.name = parseName(input.name);
     const kind = current?.kind ?? input.kind;
     if (!current) {
-      if (kind !== 'SIMULATOR' && kind !== 'EXTERNAL_HTTP') throw invalid('kind');
-      data.kind = kind;
+      if (!(PARTICIPANT_KINDS as readonly unknown[]).includes(kind)) throw invalid('kind');
+      data.kind = kind as ParticipantKind;
     } else if (input.kind !== undefined && input.kind !== current.kind) throw invalid('kind');
+    if (kind !== 'VOICE_SIP' && input.dialNumber !== undefined && input.dialNumber !== null)
+      throw invalid('dialNumber');
     if (kind === 'SIMULATOR') {
       if (input.connectionId !== undefined && input.connectionId !== null)
         throw invalid('connectionId');
@@ -428,6 +441,13 @@ export class FlowAutomation {
       }
     } else {
       if (input.script !== undefined && input.script !== null) throw invalid('script');
+      if (kind === 'VOICE_SIP') {
+        if (input.dialNumber !== undefined || !current) {
+          const number = typeof input.dialNumber === 'string' ? input.dialNumber.trim() : '';
+          if (!OUTBOUND_EXTERNAL_NUMBER.test(number)) throw invalid('dialNumber');
+          data.dialNumber = number;
+        }
+      }
       if (input.connectionId !== undefined || !current) {
         const connectionId = flowUuidOrInvalid(input.connectionId, 'connectionId');
         const exists = await tx.flowConnection.count({ where: { tenantId, id: connectionId } });
@@ -442,35 +462,65 @@ export class FlowAutomation {
           ? null
           : parseInteger(input.monthlySessionLimit, 'monthlySessionLimit', 1, SESSION_LIMIT_MAX);
     if (input.enabled !== undefined) data.enabled = parseBoolean(input.enabled, 'enabled');
+    // #1365 every call through a voice bot is an outside call the tenant pays for, and callers decide how many: owner
+    // decided 24 Dec 2026 that a voice bot always has a monthly limit
+    if (
+      kind === 'VOICE_SIP' &&
+      (data.monthlySessionLimit !== undefined
+        ? data.monthlySessionLimit
+        : (current?.monthlySessionLimit ?? null)) === null
+    )
+      throw invalid('monthlySessionLimit');
     return data;
+  }
+
+  /** after the commit: a voice bot that is on can take calls without waiting for the worker's next look */
+  private voiceBotNoted<T extends { participant: { kind: string; enabled: boolean } }>(
+    tenantId: string,
+    result: T,
+  ): T {
+    if (result.participant.kind === 'VOICE_SIP' && result.participant.enabled)
+      this.options.onVoiceBot?.(tenantId);
+    return result;
   }
 
   async createParticipant(actor: AutomationActor, body: unknown) {
     const input = record(body);
     const id = randomUUID();
     try {
-      return await this.tenant(actor.tenantId, async (tx) => {
-        await requireAdmin(tx, actor);
-        const data = await this.parseParticipant(tx, actor.tenantId, input, null);
-        await tx.automationParticipant.create({
-          data: {
-            tenantId: actor.tenantId,
-            id,
-            name: data.name!,
-            kind: data.kind!,
-            ...(data.connectionId ? { connectionId: data.connectionId } : {}),
-            ...(data.script !== undefined ? { script: data.script } : {}),
-            ...(data.redact ? { redact: data.redact } : {}),
-            ...(data.monthlySessionLimit !== undefined
-              ? { monthlySessionLimit: data.monthlySessionLimit }
-              : {}),
-            ...(data.enabled !== undefined ? { enabled: data.enabled } : {}),
-          } as never,
-        });
-        const [view] = await this.participantViews(tx, actor.tenantId, id);
-        await this.audit(tx, actor, { kind: 'PARTICIPANT', id }, 'CREATED', null, auditable(view));
-        return { participant: view! };
-      });
+      return this.voiceBotNoted(
+        actor.tenantId,
+        await this.tenant(actor.tenantId, async (tx) => {
+          await requireAdmin(tx, actor);
+          const data = await this.parseParticipant(tx, actor.tenantId, input, null);
+          await tx.automationParticipant.create({
+            data: {
+              tenantId: actor.tenantId,
+              id,
+              name: data.name!,
+              kind: data.kind!,
+              ...(data.connectionId ? { connectionId: data.connectionId } : {}),
+              ...(data.script !== undefined ? { script: data.script } : {}),
+              ...(data.dialNumber ? { dialNumber: data.dialNumber } : {}),
+              ...(data.redact ? { redact: data.redact } : {}),
+              ...(data.monthlySessionLimit !== undefined
+                ? { monthlySessionLimit: data.monthlySessionLimit }
+                : {}),
+              ...(data.enabled !== undefined ? { enabled: data.enabled } : {}),
+            } as never,
+          });
+          const [view] = await this.participantViews(tx, actor.tenantId, id);
+          await this.audit(
+            tx,
+            actor,
+            { kind: 'PARTICIPANT', id },
+            'CREATED',
+            null,
+            auditable(view),
+          );
+          return { participant: view! };
+        }),
+      );
     } catch (error) {
       if (nameTaken(error)) throw new FlowError('NAME_TAKEN', { field: 'name' });
       throw error;
@@ -482,28 +532,31 @@ export class FlowAutomation {
     const input = record(body);
     const expected = parseRevision(input.expectedRevision);
     try {
-      return await this.tenant(actor.tenantId, async (tx) => {
-        await requireAdmin(tx, actor);
-        const [current] = await this.participantViews(tx, actor.tenantId, id);
-        if (!current) throw new FlowError('NOT_FOUND');
-        if (current.revision !== expected) throw new FlowError('REVISION_CONFLICT');
-        const data = await this.parseParticipant(tx, actor.tenantId, input, current);
-        const updated = await tx.automationParticipant.updateMany({
-          where: { tenantId: actor.tenantId, id, revision: expected },
-          data: { ...data, revision: { increment: 1 }, updatedAt: this.now() } as never,
-        });
-        if (updated.count !== 1) throw new FlowError('REVISION_CONFLICT');
-        const [view] = await this.participantViews(tx, actor.tenantId, id);
-        await this.audit(
-          tx,
-          actor,
-          { kind: 'PARTICIPANT', id },
-          'UPDATED',
-          auditable(current),
-          auditable(view),
-        );
-        return { participant: view! };
-      });
+      return this.voiceBotNoted(
+        actor.tenantId,
+        await this.tenant(actor.tenantId, async (tx) => {
+          await requireAdmin(tx, actor);
+          const [current] = await this.participantViews(tx, actor.tenantId, id);
+          if (!current) throw new FlowError('NOT_FOUND');
+          if (current.revision !== expected) throw new FlowError('REVISION_CONFLICT');
+          const data = await this.parseParticipant(tx, actor.tenantId, input, current);
+          const updated = await tx.automationParticipant.updateMany({
+            where: { tenantId: actor.tenantId, id, revision: expected },
+            data: { ...data, revision: { increment: 1 }, updatedAt: this.now() } as never,
+          });
+          if (updated.count !== 1) throw new FlowError('REVISION_CONFLICT');
+          const [view] = await this.participantViews(tx, actor.tenantId, id);
+          await this.audit(
+            tx,
+            actor,
+            { kind: 'PARTICIPANT', id },
+            'UPDATED',
+            auditable(current),
+            auditable(view),
+          );
+          return { participant: view! };
+        }),
+      );
     } catch (error) {
       if (nameTaken(error)) throw new FlowError('NAME_TAKEN', { field: 'name' });
       throw error;

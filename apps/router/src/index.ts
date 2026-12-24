@@ -20,3 +20,5 @@ export {
   type ManagedVoiceFlowPort,
 } from './managed-voice-flow.js';
 export { MANAGED_QUEUE_READY } from './managed-voice-flow.js';
+export * from './flow-governance.js';
+export * from './voice-flow-bot.js';

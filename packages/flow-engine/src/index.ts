@@ -6,3 +6,4 @@ export { interpolate, localize, localizeAudio } from './text.js';
 export * from './participant.js';
 export * from './participant-simulator.js';
 export * from './participant-contract.js';
+export * from './redact.js';

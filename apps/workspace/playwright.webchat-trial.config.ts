@@ -13,6 +13,7 @@ export default defineConfig({
     'flow-trial.spec.ts',
     'flow-bot-trial.spec.ts',
     'voice-flow-trial.spec.ts',
+    'voice-bot-trial.spec.ts',
     'disposition-trial.spec.ts',
     'call-transfer-trial.spec.ts',
   ],

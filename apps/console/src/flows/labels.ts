@@ -115,9 +115,13 @@ export function nodeSummary(
     case 'SETVAR':
       return t('nodeSummary.assignments', { count: node.config.assignments.length });
     case 'BOT':
-      return node.config.participantId
-        ? t('nodeSummary.bot', { count: node.config.maxTurns })
-        : t('nodeSummary.noBot');
+      if (!node.config.participantId) return t('nodeSummary.noBot');
+      // a voice bot has no turns: its call lasts up to the session limit
+      return node.config.maxTurns === undefined
+        ? t('nodeSummary.botVoice', {
+            minutes: Math.max(1, Math.round(node.config.sessionTimeoutSec / 60)),
+          })
+        : t('nodeSummary.bot', { count: node.config.maxTurns });
     case 'API':
       return node.config.connectionId
         ? `${node.config.method} ${node.config.path ?? '/'}`

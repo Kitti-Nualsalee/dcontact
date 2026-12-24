@@ -46,6 +46,11 @@ export interface FlowOutboundWorkerOptions {
   send?: typeof sendOutbound;
   /** pause before an API call is tried again */
   retryDelayMs?: number;
+  /**
+   * #1365 where an endpoint's late replies go (FLOW_CALLBACK_BASE_URL). A voice flow writes its bot's request in
+   * the telephony node, which does not have that setting, so the worker adds it before sending.
+   */
+  replyUrl?: (tenantId: string, connectionId: string) => string | undefined;
 }
 
 const LEASE_MS = 90_000;
@@ -58,6 +63,10 @@ const MAX_ATTEMPTS = 3;
 const STUCK_MS = 30 * 60_000;
 /** a participant that said it would answer later and has not, is given up after this long */
 const AWAITING_GIVE_UP_MS = 10 * 60_000;
+/** #1365 a voice bot reports at the end of its call, which may last a voice BOT session (15 minutes) */
+const VOICE_AWAITING_GIVE_UP_MS = 20 * 60_000;
+/** #1365 how often the tenants with voice bots are looked at again for their list */
+const VOICE_TENANTS_MS = 15_000;
 const KEEP_DONE_MS = 7 * 86_400_000;
 
 interface ClaimedRow {
@@ -168,6 +177,54 @@ export class FlowOutboundWorker {
     }
   }
 
+  private voiceTenants: { ids: string[]; at: number } = { ids: [], at: -Infinity };
+
+  /**
+   * #1365 a round for every tenant with a voice bot switched on. Their requests are written in the telephony node,
+   * which cannot wake this worker, so they are looked for every second; a round with nothing to send is one query.
+   */
+  /** #1365 a voice bot of this tenant was added or switched on: its requests are sent from the next second */
+  noteVoiceBot(tenantId: string): void {
+    if (!this.voiceTenants.ids.includes(tenantId))
+      this.voiceTenants = { ...this.voiceTenants, ids: [...this.voiceTenants.ids, tenantId] };
+  }
+
+  async runVoice(): Promise<void> {
+    const now = this.now().getTime();
+    if (now - this.voiceTenants.at >= VOICE_TENANTS_MS) {
+      const tenants = await this.database.tenant.findMany({
+        where: { lifecycleStatus: 'ACTIVE' },
+        select: { id: true },
+      });
+      const ids: string[] = [];
+      for (const { id } of tenants) {
+        const voice = await this.tenant(id, (tx) =>
+          tx.automationParticipant.count({
+            where: { tenantId: id, kind: 'VOICE_SIP', enabled: true },
+          }),
+        );
+        if (voice > 0) ids.push(id);
+      }
+      this.voiceTenants = { ids, at: now };
+    }
+    await Promise.all(
+      this.voiceTenants.ids.map(async (tenantId) => {
+        try {
+          // one light read a second; the round (and its tidying) only when a request waits
+          const waiting = await this.tenant(tenantId, (tx) =>
+            tx.flowOutboundRequest.findFirst({
+              where: { tenantId, status: 'PENDING' },
+              select: { id: true },
+            }),
+          );
+          if (waiting) await this.round(tenantId);
+        } catch (error) {
+          this.log({ event: 'flow.outbound_failed', tenantId, ...errorFields(error) });
+        }
+      }),
+    );
+  }
+
   /** One round for every tenant with requests waiting; tenants do not wait for each other. */
   async runAll(): Promise<void> {
     await Promise.all(
@@ -264,7 +321,9 @@ export class FlowOutboundWorker {
       SET status = 'FAILED', result = 'NO_CALLBACK', payload = NULL,
         completed_at = ${now.toISOString()}::timestamptz
       WHERE tenant_id = ${tenantId}::uuid AND status = 'AWAITING_CALLBACK'
-        AND locked_at < ${new Date(now.getTime() - AWAITING_GIVE_UP_MS).toISOString()}::timestamptz`);
+        AND locked_at < CASE WHEN payload->>'channel' = 'VOICE'
+          THEN ${new Date(now.getTime() - VOICE_AWAITING_GIVE_UP_MS).toISOString()}::timestamptz
+          ELSE ${new Date(now.getTime() - AWAITING_GIVE_UP_MS).toISOString()}::timestamptz END`);
     await tx.$executeRaw(Prisma.sql`
       DELETE FROM flow_outbound_requests WHERE tenant_id = ${tenantId}::uuid AND id IN (
         SELECT id FROM flow_outbound_requests WHERE tenant_id = ${tenantId}::uuid
@@ -372,17 +431,23 @@ export class FlowOutboundWorker {
         'NO_ENDPOINT',
       );
     }
-    if (row.kind === 'PARTICIPANT') return this.participant(row, endpoint, settle, answer);
+    if (row.kind === 'PARTICIPANT')
+      return this.participant(tenantId, row, endpoint, settle, answer);
     return this.http(row, endpoint, answer);
   }
 
   private async participant(
+    tenantId: string,
     row: ClaimedRow,
     endpoint: Endpoint,
     settle: (status: 'DONE' | 'FAILED' | 'AWAITING_CALLBACK', result: string) => Promise<boolean>,
     answer: (event: FlowAnswer, status: 'DONE' | 'FAILED', result: string) => Promise<void>,
   ) {
-    const request = row.payload as unknown as ParticipantRequestV1;
+    let request = row.payload as unknown as ParticipantRequestV1;
+    if (request.channel === 'VOICE' && !request.replyUrl) {
+      const replyUrl = this.options.replyUrl?.(tenantId, endpoint.id);
+      if (replyUrl) request = { ...request, replyUrl };
+    }
     const body = JSON.stringify(request);
     const result = await this.send(
       {

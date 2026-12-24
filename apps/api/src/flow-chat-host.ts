@@ -38,6 +38,7 @@ import {
 } from '@d-contact/flow-engine';
 import { redactText, redactValues } from './flow-automation-redact.js';
 import {
+  automationRestricted,
   completeChatInFlow,
   isWebchatQueueStaffed,
   loadFlowBusinessHours,
@@ -48,7 +49,6 @@ import {
 import type { FlowEntryKind } from './flow-authoring.js';
 
 /** #1331 the purpose a bot step serves, as Contact Governance names it (ADR-027) */
-const BOT_PURPOSE = 'SERVICE';
 const CHAT_CHANNELS = ['WEBCHAT', 'LINE', 'FACEBOOK', 'WHATSAPP'] as const;
 const isChatChannel = (channel: string): channel is (typeof CHAT_CHANNELS)[number] =>
   (CHAT_CHANNELS as readonly string[]).includes(channel);
@@ -479,21 +479,7 @@ export class FlowChatHost {
     return releaseFlowRun(tx, tenantId, interactionId, reason, this.deps.now());
   }
 
-  /**
-   * #1331 whether Contact Governance restricts the customer of this chat from automated handling
-   * (ADR-042 §10). A read, not `authorizeAndReserve`: the customer started the conversation, so
-   * there is no contact to reserve, no consent to require and nothing to log as an outbound decision.
-   * It looks at the contact linked to the work, or else to its conversation, which a chat has only once
-   * Customer 360 linked it (in practice a LINE conversation linked before), so an anonymous visitor has
-   * nothing to check. A contact merged into another is checked with the one it was merged into too.
-   * Used before a bot session or turn and before an API step sends the customer's variables out.
-   * The match follows the governance service for a contact without a known identity: a restriction
-   * on this contact or the whole tenant, not scoped to one identity, on any channel or this one,
-   * any purpose or SERVICE. Kinds counted: those about processing (CONSENT_REVOKED, OBJECTION,
-   * REGULATORY) and INBOUND_SAFETY, which sends the customer to a person rather than a bot. DNC is
-   * left out: ADR-027 §8 keeps outbound do-not-call off conversations the customer starts. A SERVICE
-   * consent for this channel that was withdrawn also counts.
-   */
+  /** #1331 Contact Governance before a bot turn or an API step: see `automationRestricted`. */
   private async restricted(
     tx: Tx,
     tenantId: string,
@@ -501,69 +487,7 @@ export class FlowChatHost {
     channel: string,
   ): Promise<boolean> {
     if (!isChatChannel(channel)) return false;
-    const contactIds = await this.customerContacts(tx, tenantId, interactionId);
-    if (contactIds.length === 0) return false;
-    const now = this.deps.now();
-    const restriction = await tx.cgRestriction.findFirst({
-      where: {
-        tenantId,
-        type: { in: ['CONSENT_REVOKED', 'OBJECTION', 'REGULATORY', 'INBOUND_SAFETY'] },
-        identityId: null,
-        startsAt: { lte: now },
-        AND: [
-          { OR: [{ contactId: null }, { contactId: { in: contactIds } }] },
-          { OR: [{ channel: null }, { channel }] },
-          { OR: [{ purpose: null }, { purpose: BOT_PURPOSE }] },
-          { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
-        ],
-      },
-      select: { id: true },
-    });
-    if (restriction) return true;
-    for (const contactId of contactIds) {
-      const consent = await tx.cgConsent.findFirst({
-        where: { tenantId, contactId, identityId: null, purpose: BOT_PURPOSE, channel },
-        orderBy: { createdAt: 'desc' },
-        select: { status: true },
-      });
-      if (consent?.status === 'REVOKED') return true;
-    }
-    return false;
-  }
-
-  /**
-   * #1331 the contacts the customer of a chat is known as: the one linked to the work or its
-   * conversation (a LINE conversation keeps it when the work did not take it over), the one it was
-   * merged into (Customer 360 identity head) and the ones merged into it.
-   */
-  private async customerContacts(
-    tx: Tx,
-    tenantId: string,
-    interactionId: string,
-  ): Promise<string[]> {
-    const interaction = await tx.interaction.findFirst({
-      where: { tenantId, id: interactionId },
-      select: { contactId: true, conversation: { select: { contactId: true } } },
-    });
-    const contactId = interaction?.contactId ?? interaction?.conversation?.contactId;
-    if (!contactId) return [];
-    const head = await tx.c360IdentityHead.findUnique({
-      where: { tenantId_contactId: { tenantId, contactId } },
-      select: { canonicalContactId: true },
-    });
-    // the contacts merged into this one keep their own restrictions and consents (one hop: a merge
-    // re-points the chain, so a canonical contact is always active)
-    const merged = await tx.c360IdentityHead.findMany({
-      where: { tenantId, canonicalContactId: contactId, state: { not: 'ACTIVE' } },
-      select: { contactId: true },
-    });
-    return [
-      ...new Set([
-        contactId,
-        ...(head ? [head.canonicalContactId] : []),
-        ...merged.map((row) => row.contactId),
-      ]),
-    ];
+    return automationRestricted(tx, tenantId, interactionId, channel, this.deps.now());
   }
 
   /**
@@ -598,6 +522,8 @@ export class FlowChatHost {
     if (effect.event === 'start') {
       const usable =
         participant?.enabled &&
+        // a voice bot takes calls only (#1365); publishing refuses it in a chat flow already
+        participant.kind !== 'VOICE_SIP' &&
         (participant.kind === 'SIMULATOR' || participant.connection?.enabled === true);
       if (!usable) return refused();
       // ADR-042 §10: a customer Contact Governance restricts is not handed to a participant at all

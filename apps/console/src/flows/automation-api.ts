@@ -19,13 +19,15 @@ export interface FlowConnection {
   updatedAt: string;
 }
 
-export type ParticipantKind = 'SIMULATOR' | 'EXTERNAL_HTTP';
+export type ParticipantKind = 'SIMULATOR' | 'EXTERNAL_HTTP' | 'VOICE_SIP';
 
 export interface AutomationParticipant {
   id: string;
   name: string;
   kind: ParticipantKind;
   connectionId: string | null;
+  /** #1365 the outside number a voice bot is called at */
+  dialNumber: string | null;
   script: SimulatorScript | null;
   redact: RedactKind[];
   monthlySessionLimit: number | null;
@@ -54,6 +56,7 @@ export interface ParticipantInput {
   name?: string;
   kind?: ParticipantKind;
   connectionId?: string | null;
+  dialNumber?: string | null;
   script?: SimulatorScript | null;
   redact?: RedactKind[];
   monthlySessionLimit?: number | null;

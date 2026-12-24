@@ -207,6 +207,13 @@ function defaultVoiceNode(
           };
     case 'QUEUE':
       return { nodeId, type, config: { queue: { value: '' }, waiting: { maxWaitSec: 600 } } };
+    case 'BOT':
+      // #1365 a voice bot answers once, when it hangs up: no turns and no idle time
+      return {
+        nodeId,
+        type,
+        config: { participantId: '', turnTimeoutSec: 20, sessionTimeoutSec: 600 },
+      };
     default:
       return null;
   }
