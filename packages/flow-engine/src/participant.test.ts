@@ -5,7 +5,7 @@ import {
   parseParticipantReply,
   type ParticipantRequestV1,
 } from './participant.js';
-import { checkParticipantContract } from './participant-contract.js';
+import { checkParticipantContract, checkVoiceParticipantContract } from './participant-contract.js';
 import {
   parseSimulatorScript,
   sampleSimulatorScript,
@@ -136,4 +136,19 @@ test('a simulator script is checked against what a reply may hold', () => {
     rules: [{ match: [], status: 'resolved', text: 'x' }],
   };
   assert.equal(parseSimulatorScript(noMatch).ok, false);
+});
+
+test('#1365 a voice bot passes its contract with 202; one that answers continue or a final reply at once does not', async () => {
+  const good = await checkVoiceParticipantContract(async (request) =>
+    request.event === 'start' ? { status: 202, body: null } : { status: 200, body: {} },
+  );
+  assert.deepEqual(good, []);
+  const chatty = await checkVoiceParticipantContract(async (request) => ({
+    status: 200,
+    body: { sessionId: request.sessionId, turn: request.turn, status: 'continue', messages: [] },
+  }));
+  assert.deepEqual(
+    chatty.map((finding) => finding.problem),
+    ['answered 200 with continue, not 202', 'answered 200 with continue, not 202'],
+  );
 });

@@ -14,6 +14,11 @@ const token = /^[a-z0-9.]{1,64}$/;
 const WAITING_FILES = 20;
 /** #1365 a bot's leg nobody joins or ends (a lost event, a restart) ends by itself after a voice BOT session (900 s) */
 const BOT_PARK_TIMEOUT_SEC = 960;
+/**
+ * a bot's leg that answered ends after this long whatever happens: park_timeout holds only while it is parked, and a
+ * leg joined to the caller would stay up (and cost the trunk) if the flow lost track of it. Above the 900 s session limit
+ */
+export const BOT_MAX_TALK_SEC = 960;
 
 export interface VoiceFlowPromptSource {
   paths(tenantId: string, clips: readonly string[]): Promise<string[]>;
@@ -117,6 +122,7 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
         // the bridge would otherwise send the caller's number to the bot in a display update (#1298)
         ignore_display_updates: 'true',
         park_timeout: String(BOT_PARK_TIMEOUT_SEC),
+        execute_on_answer: `'sched_hangup +${BOT_MAX_TALK_SEC} ALLOTTED_TIMEOUT'`,
         // marks the leg as the bot of this caller: its events go to the flow only (main.ts)
         dcontact_bot_call: channel,
       };
@@ -156,6 +162,12 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
     await this.logged('hang up bot', call, async () => {
       await this.options.esl.request(`api uuid_kill ${legUuid}`);
     });
+  }
+
+  /** #1365 whether the bot's leg is still up */
+  async botAlive(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean> {
+    if (!uuid.test(legUuid)) throw new Error('VOICE_FLOW_INVALID_BOT');
+    return this.logged('check bot', call, () => this.legExists(legUuid));
   }
 
   /** #1365 the bot's leg ended: the caller keeps its own end again (park_after_bridge was only for the bot) */
