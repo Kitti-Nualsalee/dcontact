@@ -53,6 +53,8 @@ export type AgentCallbackErrorCode =
   | 'NO_WORK_SESSION'
   | 'AGENT_NOT_AVAILABLE'
   | 'VOICE_NOT_READY'
+  | 'VOICEMAIL_NOT_FOUND'
+  | 'VOICEMAIL_NOT_READY'
   | 'VERSION_CONFLICT'
   | 'COMMAND_ID_REUSED'
   | 'COMMAND_PAYLOAD_MISMATCH';
@@ -79,6 +81,8 @@ const ERROR_KIND: Record<AgentCallbackErrorCode, AgentCallbackErrorKind> = {
   NO_WORK_SESSION: 'CONFLICT',
   AGENT_NOT_AVAILABLE: 'CONFLICT',
   VOICE_NOT_READY: 'CONFLICT',
+  VOICEMAIL_NOT_FOUND: 'NOT_FOUND',
+  VOICEMAIL_NOT_READY: 'CONFLICT',
   VERSION_CONFLICT: 'CONFLICT',
   COMMAND_ID_REUSED: 'CONFLICT',
   COMMAND_PAYLOAD_MISMATCH: 'CONFLICT',
@@ -173,6 +177,8 @@ export interface AgentCallbackView {
   origin: 'AGENT' | 'FLOW';
   lastReasonCode: string | null;
   attemptCount: number;
+  /** #1372 6c messages the caller left with it, oldest first; `ready` once the file is in storage */
+  voicemails: { id: string; durationSec: number; ready: boolean }[];
 }
 
 export interface AgentCallbackMaintenance {
@@ -747,11 +753,18 @@ export class AgentCallbacks {
           origin: string;
           last_reason_code: string | null;
           attempt_count: number;
+          voicemails: { id: string; durationSec: number; ready: boolean }[] | null;
         }[]
       >(Prisma.sql`
         SELECT cb.id, cb.version, cb.state::text AS state, cb.contact_id, c.display_name AS contact_name,
                ci.value AS number, cb.note, cb.requested_for, cb.expires_at, cb.agent_id,
-               author.display_name AS created_by_name, cb.origin, cb.last_reason_code, cb.attempt_count
+               author.display_name AS created_by_name, cb.origin, cb.last_reason_code, cb.attempt_count,
+               (SELECT json_agg(json_build_object('id', vm.id, 'durationSec', vm.duration_sec,
+                                                  'ready', vm.archived_at IS NOT NULL)
+                                ORDER BY vm.ended_at, vm.id)
+                  FROM voice_voicemails vm
+                 WHERE vm.tenant_id = cb.tenant_id AND vm.callback_id = cb.id AND vm.state = 'KEPT'
+                   AND vm.deleted_at IS NULL) AS voicemails
           FROM ob_callbacks cb
           JOIN contacts c ON c.tenant_id = cb.tenant_id AND c.id = cb.contact_id
           JOIN contact_identities ci ON ci.tenant_id = cb.tenant_id AND ci.id = cb.identity_id
@@ -782,7 +795,58 @@ export class AgentCallbacks {
           origin: row.origin === 'FLOW' ? 'FLOW' : 'AGENT',
           lastReasonCode: row.last_reason_code,
           attemptCount: row.attempt_count,
+          voicemails: row.voicemails ?? [],
         })),
+      };
+    });
+  }
+
+  /**
+   * #1372 6c a message left with a callback the Agent may work (theirs, or their team's), for playing. Each play
+   * is noted on the interaction the message was left in
+   */
+  async voicemail(
+    actor: AgentCallbackActor,
+    callbackId: unknown,
+    voicemailId: unknown,
+  ): Promise<{ storageKey: string; contactId: string; durationSec: number }> {
+    const callback = uuidInput(callbackId, 'callbackId');
+    const message = uuidInput(voicemailId, 'voicemailId');
+    return withTenantDatabaseTransaction(this.database, actor.tenantId, async (transaction) => {
+      const teamActor = await this.teamActor(transaction, actor);
+      const [row] = await transaction.$queryRaw<
+        {
+          storage_key: string;
+          contact_id: string;
+          duration_sec: number;
+          archived: boolean;
+          interaction_id: string;
+        }[]
+      >(Prisma.sql`
+        SELECT vm.storage_key, cb.contact_id, vm.duration_sec, vm.archived_at IS NOT NULL AS archived,
+               vm.interaction_id
+          FROM voice_voicemails vm
+          JOIN ob_callbacks cb ON cb.tenant_id = vm.tenant_id AND cb.id = vm.callback_id
+         WHERE vm.tenant_id = ${teamActor.tenantId}::uuid AND vm.id = ${message}::uuid
+           AND cb.id = ${callback}::uuid AND vm.state = 'KEPT' AND vm.deleted_at IS NULL
+           AND cb.origin IN ('AGENT', 'FLOW') AND cb.state IN ('SCHEDULED', 'ORIGINATING')
+           AND (cb.agent_id = ${teamActor.userId}::uuid
+                OR (cb.agent_id IS NULL AND cb.target_owner_team_id = ${teamActor.teamId}::uuid))`);
+      // another team's message is answered as not found, so its existence is not revealed
+      if (!row) throw new AgentCallbackError('VOICEMAIL_NOT_FOUND');
+      if (!row.archived) throw new AgentCallbackError('VOICEMAIL_NOT_READY');
+      await transaction.interactionEvent.create({
+        data: {
+          tenantId: teamActor.tenantId,
+          interactionId: row.interaction_id,
+          type: 'interaction.voicemail_played',
+          payload: { voicemailId: message, callbackId: callback, userId: teamActor.userId },
+        },
+      });
+      return {
+        storageKey: row.storage_key,
+        contactId: row.contact_id,
+        durationSec: row.duration_sec,
       };
     });
   }

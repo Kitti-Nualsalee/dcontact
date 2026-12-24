@@ -81,6 +81,18 @@ export class S3RecordingStorage implements RecordingStorage, RecordingPlaybackSt
     return { bytes, objectBytes: Number(range[3]) };
   }
 
+  /** #1372 6c a message a caller left in a voice flow; at most a few MB (180 s of one channel) */
+  async readVoicemail(input: { tenantId: string; storageKey: string }): Promise<Buffer> {
+    if (!input.storageKey.startsWith(`voicemails/${input.tenantId}/`)) {
+      throw new Error('voicemail storage key is outside the tenant prefix');
+    }
+    const response = await this.client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: input.storageKey }),
+    );
+    if (!response.Body) throw new Error('voicemail object has no body');
+    return Buffer.from(await response.Body.transformToByteArray());
+  }
+
   async deleteObject(storageKey: string): Promise<void> {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: storageKey }));
   }

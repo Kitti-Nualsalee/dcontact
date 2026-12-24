@@ -37,6 +37,8 @@ export interface AgentCallback {
   origin?: 'AGENT' | 'FLOW';
   lastReasonCode: string | null;
   attemptCount: number;
+  /** #1372 6c messages the caller left with it; absent from an older API = none */
+  voicemails?: { id: string; durationSec: number; ready: boolean }[];
 }
 
 export interface CallbackList {
@@ -93,6 +95,8 @@ export interface CallbackApi {
     callbackId: string,
     input: { commandId: string; expectedVersion: number },
   ): Promise<CallbackDialResult>;
+  /** #1372 6c the audio of a message left with the callback */
+  voicemail(callbackId: string, voicemailId: string): Promise<Blob>;
 }
 
 type Send = (path: string, init: RequestInit) => Promise<Response>;
@@ -134,5 +138,20 @@ export function createCallbackApi(send: Send): CallbackApi {
     reschedule: (callbackId, input) => post<CallbackRef>(`${id(callbackId)}/reschedule`, input),
     cancel: (callbackId, input) => post<CallbackRef>(`${id(callbackId)}/cancel`, input),
     dial: (callbackId, input) => post<CallbackDialResult>(`${id(callbackId)}/dial`, input),
+    voicemail: async (callbackId, voicemailId) => {
+      const response = await send(
+        `/api/v1/workspace/agent/callbacks${id(callbackId)}/voicemails${id(voicemailId)}`,
+        { cache: 'no-store' },
+      );
+      if (!response.ok) {
+        const body: unknown = await response.json().catch(() => undefined);
+        const code =
+          body && typeof body === 'object' && 'code' in body && typeof body.code === 'string'
+            ? body.code
+            : 'REQUEST_FAILED';
+        throw new CallbackApiError(response.status, code);
+      }
+      return response.blob();
+    },
   };
 }

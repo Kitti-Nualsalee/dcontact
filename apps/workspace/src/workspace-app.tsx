@@ -3342,6 +3342,7 @@ function AgentWorkspace({
         onDial={(item) => void dialCallback(item)}
         onReschedule={rescheduleCallback}
         onCancel={cancelCallback}
+        loadVoicemail={(item, voicemailId) => callbacksApi.voicemail(item.id, voicemailId)}
       />
     ) : null,
     preview: previewApi ? (

@@ -25,6 +25,7 @@ import {
   Post,
   Query,
   Req,
+  StreamableFile,
 } from '@nestjs/common';
 import { type Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import {
@@ -50,6 +51,12 @@ export const AGENT_CALLBACKS = Symbol('AGENT_CALLBACKS');
 export const AGENT_CALLBACKS_DATABASE = Symbol('AGENT_CALLBACKS_DATABASE');
 export const AGENT_CALLBACKS_CUSTOMER_ACCESS = Symbol('AGENT_CALLBACKS_CUSTOMER_ACCESS');
 export const AGENT_CALLBACKS_GOVERNANCE = Symbol('AGENT_CALLBACKS_GOVERNANCE');
+export const AGENT_CALLBACKS_VOICEMAILS = Symbol('AGENT_CALLBACKS_VOICEMAILS');
+
+/** #1372 6c where the messages of voice flows are kept (the recordings bucket, under voicemails/) */
+export interface VoicemailStorage {
+  readVoicemail(input: { tenantId: string; storageKey: string }): Promise<Buffer>;
+}
 export const AGENT_CALLBACK_SOURCE = 'AGENT_CALLBACK';
 export const AGENT_CALLBACK_PURPOSE = 'SERVICE';
 
@@ -194,6 +201,7 @@ export class AgentCallbacksController {
     @Inject(AGENT_CALLBACKS_DATABASE) private readonly database: PrismaClient,
     @Inject(AGENT_CALLBACKS_GOVERNANCE) private readonly governance: CallbackGovernance,
     @Optional() @Inject(AGENT_CALLBACKS_CUSTOMER_ACCESS) customerAccess?: CaseCustomerAccess,
+    @Optional() @Inject(AGENT_CALLBACKS_VOICEMAILS) private readonly voicemails?: VoicemailStorage,
   ) {
     this.customerAccess = customerAccess ?? customer360Access;
   }
@@ -219,6 +227,41 @@ export class AgentCallbacksController {
         };
       });
       return { items, serverTime: page.serverTime };
+    });
+  }
+
+  /**
+   * #1372 6c plays a message the caller left with the callback. Like the name and number, only while the team may
+   * still see the customer: the message is the customer's own voice
+   */
+  @Get(':id/voicemails/:voicemailId')
+  @GatewayRoles('agent')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async voicemail(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('id') id: string,
+    @Param('voicemailId') voicemailId: string,
+  ): Promise<StreamableFile> {
+    return this.run(request, async (actor) => {
+      const storage = this.voicemails;
+      if (!storage) throw new AgentCallbackError('VOICEMAIL_NOT_READY');
+      const message = await this.callbacks.voicemail(actor, id, voicemailId);
+      const visible = await this.visibleCustomers(
+        actor,
+        [message.contactId],
+        request.correlationId,
+      );
+      if (!visible.has(message.contactId)) throw new AgentCallbackError('VOICEMAIL_NOT_FOUND');
+      const bytes = await storage.readVoicemail({
+        tenantId: actor.tenantId,
+        storageKey: message.storageKey,
+      });
+      return new StreamableFile(bytes, {
+        type: 'audio/wav',
+        disposition: 'inline',
+        length: bytes.byteLength,
+      });
     });
   }
 

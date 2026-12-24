@@ -4,6 +4,7 @@ import { AgentApiError } from '../agent-api.js';
 import type { AgentCallback } from './callback-api.js';
 import {
   callbackErrorKey,
+  formatVoicemailLength,
   dueCount,
   localParts,
   newlyDue,
@@ -88,4 +89,11 @@ test('#1129 the Agent sees why outside numbers cannot be dialled', async () => {
     key: 'numberNotAllowed',
     retry: false,
   });
+});
+
+test('#1372 6c a message length reads as minutes and seconds', () => {
+  assert.equal(formatVoicemailLength(0), '0:00');
+  assert.equal(formatVoicemailLength(14), '0:14');
+  assert.equal(formatVoicemailLength(179.6), '3:00');
+  assert.equal(formatVoicemailLength(-3), '0:00');
 });
