@@ -115,7 +115,11 @@ export class VoicemailFiles {
   }
 
   /** A discarded message is never heard: its file goes, and the row is marked so it is not looked at again. */
-  private async remove(tenantId: string, voicemailId: string, telephonyPath: string): Promise<void> {
+  private async remove(
+    tenantId: string,
+    voicemailId: string,
+    telephonyPath: string,
+  ): Promise<void> {
     try {
       await unlink(this.hostPath(tenantId, telephonyPath)).catch((error: unknown) => {
         if ((error as { code?: string } | null)?.code !== 'ENOENT') throw error;
@@ -172,7 +176,11 @@ export async function wavSeconds(path: string): Promise<number | null> {
   try {
     const header = Buffer.alloc(44);
     const { bytesRead } = await file.read(header, 0, 44, 0);
-    if (bytesRead < 44 || header.toString('ascii', 0, 4) !== 'RIFF' || header.toString('ascii', 8, 12) !== 'WAVE')
+    if (
+      bytesRead < 44 ||
+      header.toString('ascii', 0, 4) !== 'RIFF' ||
+      header.toString('ascii', 8, 12) !== 'WAVE'
+    )
       return null;
     const byteRate = header.readUInt32LE(28);
     if (byteRate === 0) return null;

@@ -623,7 +623,10 @@ export class ManagedVoiceFlow {
       : waitsForBot
         ? new Date(env.now.getTime() + VOICE_BOT_POLL_MS)
         : state.wait?.kind === 'VOICEMAIL'
-          ? voicemailPromptDeadline(state.wait.expiresAt, voicemailMaxSec(compiled, state.wait.nodeId))
+          ? voicemailPromptDeadline(
+              state.wait.expiresAt,
+              voicemailMaxSec(compiled, state.wait.nodeId),
+            )
           : nextWakeAt(state);
     await tx.$executeRaw`
       UPDATE flow_runs SET state=${JSON.stringify(state)}::jsonb,status=${state.status},
