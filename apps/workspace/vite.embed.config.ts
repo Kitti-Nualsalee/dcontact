@@ -6,7 +6,9 @@
  * - this entry is not an HTML page so Vite does not inject CSS — all CSS (including the D1.15/ui-react components)
  *   is bundled into the single file `embed/dphone-embed.css`, and the API's `/dphone/embed` shell puts a <link> next to the script
  * - `base: './'`: the files are served under a prefix (`/workspace/embed/…` on Solo), so a worker or an asset must be found
- *   from the script itself; an absolute `/assets/…` is another page there and the timer worker never starts (#1340)
+ *   from the script itself; an absolute `/assets/…` is another page there and the timer worker never starts (#1340).
+ *   A browser starts a worker only from the page's own origin: with the script on another host than `/dphone/embed` the
+ *   embed keeps the page's timers, which Chrome slows down in a background tab
  * - built after the Workspace build into the same `dist` (does not clear the existing output)
  */
 import { defineConfig } from 'vite';

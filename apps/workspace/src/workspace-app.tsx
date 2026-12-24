@@ -1502,7 +1502,7 @@ function AgentWorkspace({
       setDisconnectedPhoneLease(undefined);
       return;
     }
-    void leaseClient.current?.releaseIdle().then((released) => {
+    void leaseClient.current?.releaseIdle({ lapse: true }).then((released) => {
       if (released)
         setDisconnectedPhoneLease((current) =>
           current === disconnectedPhoneLease ? undefined : current,

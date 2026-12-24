@@ -430,6 +430,28 @@ test('D-Phone disconnect releases an idle work session and preserves busy work',
   client.stop();
 });
 
+test('#1340 a release that fails keeps the lease beating; only a lost phone lets it run out, and never with work in hand', async () => {
+  for (const [code, lapse, beats] of [
+    [undefined, false, true],
+    ['WORK_SESSION_BUSY', false, true],
+    ['WORK_SESSION_BUSY', true, true],
+    [undefined, true, false],
+  ] as const) {
+    const { api, client, clock } = setup();
+    api.impl.release = async () => {
+      throw new WorkSessionRequestError(code ? 409 : 503, code);
+    };
+    await client.start({ autoAcquire: true });
+    const sent: string[] = [];
+    client.attachSocket({ send: (message) => void sent.push(message.leaseId) });
+    assert.equal(await client.releaseIdle({ lapse }), false);
+    assert.equal(client.leaseId(), 'lease-new');
+    await clock.advance(20_000);
+    assert.equal(sent.length, beats ? 1 : 0, `${code} lapse=${lapse}`);
+    client.stop();
+  }
+});
+
 test('#1340 C1: an embed that reloaded sends its remembered lease with acquire; other surfaces never do', async () => {
   const bodies: unknown[] = [];
   const api = createWorkSessionApi({
