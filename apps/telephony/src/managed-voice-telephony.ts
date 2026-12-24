@@ -335,6 +335,8 @@ export interface ManagedVoiceTelephonyOptions {
   pushSender?: PushSender;
   /** #1248: prompt files of voice flows; absent = flows are off and bound numbers go straight to their queue */
   voicePrompts?: VoiceFlowPromptSource;
+  /** #1372 6c where a caller's message is written; absent = VOICEMAIL steps fail on this node */
+  voicemailFile?: (tenantId: string, voicemailId: string) => Promise<string>;
   /** #1267: the recording of each Agent of a transferred call. Absent = nothing is recorded on this node */
   segmentRecordings?: Pick<SegmentRecordings, 'close' | 'pause' | 'resume' | 'start'>;
   log?: (message: string, error?: unknown) => void;
@@ -458,6 +460,7 @@ export class ManagedVoiceTelephony {
             prompts: options.voicePrompts,
             bindCaller: (tenantId, callUuid) => this.adapter.bindCaller(tenantId, callUuid),
             botRoute: (tenantId, number) => this.adapter.botRoute(tenantId, number),
+            ...(options.voicemailFile ? { voicemailFile: options.voicemailFile } : {}),
             log: (message, error) => this.log(message, error),
           })
         : undefined),

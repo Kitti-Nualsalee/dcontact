@@ -12,6 +12,7 @@
 import { Prisma } from '@d-contact/db';
 import {
   attachedData,
+  FLOW_LIMITS,
   isTerminal,
   maskSensitive,
   nextWakeAt,
@@ -27,6 +28,19 @@ import {
 import { bookFlowCallback } from '@d-contact/dialer';
 import { callerPhoneIdentity, loadFlowCustomer } from './flow-customer.js';
 import { callbackRestricted } from './flow-governance.js';
+import {
+  VOICEMAIL_MIN_SEC,
+  VOICEMAIL_PROMPT_SUFFIX,
+  VOICEMAIL_RECORD_SUFFIX,
+  discardOpenVoicemails,
+  discardVoicemail,
+  keepVoicemail,
+  openVoicemail,
+  openVoicemailOf,
+  startVoicemailRecording,
+  voicemailDuration,
+  type VoicemailRow,
+} from './flow-voicemail.js';
 import { loadFlowBusinessHours } from './flow-environment.js';
 import {
   VOICE_BOT_POLL_MS,
@@ -67,8 +81,17 @@ export interface ManagedVoiceFlowPort {
    */
   play(
     call: ManagedVoiceFlowCall,
-    prompt: { token: string; clips: readonly string[] },
+    prompt: { token: string; clips: readonly string[]; tone?: boolean },
   ): Promise<'PLAYING' | 'UNPLAYABLE' | 'GONE'>;
+  /**
+   * #1372 6c records the caller into the file of the message for at most `maxSec` seconds. Recording goes on in
+   * FreeSWITCH until `stopVoicemail`, the limit or the caller hanging up.
+   */
+  recordVoicemail?(
+    call: ManagedVoiceFlowCall,
+    voicemail: { voicemailId: string; maxSec: number },
+  ): Promise<'RECORDING' | 'GONE'>;
+  stopVoicemail?(call: ManagedVoiceFlowCall, voicemailId: string): Promise<void>;
   /** Sound of a waiting call, repeated; a ringing tone when there is no clip. Ends with `WAITING_TOKEN`. */
   wait(call: ManagedVoiceFlowCall, clips: readonly string[]): Promise<'PLAYING' | 'GONE'>;
   stop(call: ManagedVoiceFlowCall): Promise<void>;
@@ -107,9 +130,13 @@ export type ManagedVoiceFlowEvent = ManagedVoiceFlowCall &
 export type VoiceFlowAction =
   | { type: 'answer' }
   | { type: 'prepare'; clips: readonly string[] }
-  | { type: 'play'; token: string; clips: readonly string[] }
+  /** `tone`: a short tone follows the clips (the start of a message, #1372 6c) */
+  | { type: 'play'; token: string; clips: readonly string[]; tone?: boolean }
   | { type: 'wait'; clips: readonly string[] }
   | { type: 'stop' }
+  /** #1372 6c a failure to start is answered as `playback.result` of `token`, not ok */
+  | { type: 'voicemail.record'; token: string; voicemailId: string; maxSec: number }
+  | { type: 'voicemail.stop'; voicemailId: string }
   | VoiceBotAction;
 
 export interface VoiceFlowOutcome {
@@ -286,6 +313,18 @@ export class ManagedVoiceFlow {
         return actions.length ? { kind: 'OPEN', actions } : null;
       }
     }
+    if (wait?.kind === 'VOICEMAIL') {
+      const turn = await this.voicemailTurn(tx, tenantId, run, compiled, now, event);
+      if (turn === null) return null;
+      if (turn) {
+        actions.push(...turn.actions);
+        if (!turn.event) {
+          await this.rewake(tx, tenantId, run, turn.wakeAt ?? null);
+          return actions.length ? { kind: 'OPEN', actions } : null;
+        }
+        engineEvent = turn.event;
+      }
+    }
     if (!engineEvent) return null;
     const env = await this.environment(tx, tenantId, run.interactionId, compiled, now);
     const result = step(compiled, run.state, engineEvent, env);
@@ -384,6 +423,7 @@ export class ManagedVoiceFlow {
   async abandon(tx: Tx, tenantId: string, interactionId: string, now: Date): Promise<void> {
     await tx.$executeRaw`SAVEPOINT voice_flow_abandon`;
     try {
+      await this.leaveVoicemail(tx, tenantId, interactionId, now);
       await this.deliver(tx, tenantId, interactionId, now, { type: 'abandon' });
     } catch {
       // a run that cannot be stepped any more must not keep the call open
@@ -422,6 +462,7 @@ export class ManagedVoiceFlow {
     reason: string,
   ): Promise<VoiceBotAction[]> {
     const runId = run.id;
+    await discardOpenVoicemails(tx, tenantId, run.interactionId, now);
     await tx.$executeRaw`
       UPDATE flow_runs SET status='FAILED',outcome='FAILED',wake_at=NULL,ended_at=${now},updated_at=${now},
         state=jsonb_set(jsonb_set(jsonb_set(jsonb_set(state,'{status}','"FAILED"'),'{vars}','{}'::jsonb),
@@ -532,11 +573,32 @@ export class ManagedVoiceFlow {
         const next = step(
           compiled,
           state,
-          { type: 'callback.result', token: effect.token, ...booked },
+          booked.ok
+            ? { type: 'callback.result', token: effect.token, ok: true }
+            : { type: 'callback.result', token: effect.token, ok: false, reason: booked.reason },
           env,
         );
         state = next.run;
         pending.push(...next.effects);
+      } else if (effect.type === 'voicemail') {
+        const opened = await this.openVoicemail(tx, tenantId, run, effect, env.now);
+        if (opened.ok)
+          actions.push({
+            type: 'play',
+            token: `${effect.token}${VOICEMAIL_PROMPT_SUFFIX}`,
+            clips: lower(effect.clips),
+            tone: true,
+          });
+        else {
+          const next = step(
+            compiled,
+            state,
+            { type: 'voicemail.result', token: effect.token, ok: false, reason: opened.reason },
+            env,
+          );
+          state = next.run;
+          pending.push(...next.effects);
+        }
       } else if (effect.type === 'close') {
         await this.complete(tx, tenantId, run, env.now, {
           attached: attachedData(compiled, state) as unknown as Prisma.InputJsonObject,
@@ -560,7 +622,12 @@ export class ManagedVoiceFlow {
       ? null
       : waitsForBot
         ? new Date(env.now.getTime() + VOICE_BOT_POLL_MS)
-        : nextWakeAt(state);
+        : state.wait?.kind === 'VOICEMAIL'
+          ? voicemailPromptDeadline(
+              state.wait.expiresAt,
+              voicemailMaxSec(compiled, state.wait.nodeId),
+            )
+          : nextWakeAt(state);
     await tx.$executeRaw`
       UPDATE flow_runs SET state=${JSON.stringify(state)}::jsonb,status=${state.status},
         outcome=${state.outcome?.kind ?? null},wake_at=${wakeAt},ended_at=${terminal ? env.now : null},
@@ -741,6 +808,174 @@ export class ManagedVoiceFlow {
   }
 
   /**
+   * #1372 6c a message can be left only by a caller who can be called back: the flow says so (`failed`) before
+   * the caller speaks in vain
+   */
+  private async openVoicemail(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    effect: { token: string; queueId: string },
+    now: Date,
+  ): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const caller = await callerPhoneIdentity(tx, tenantId, run.interactionId);
+    if (!caller) return { ok: false, reason: 'NO_CUSTOMER_NUMBER' };
+    if (await callbackRestricted(tx, tenantId, caller.contactIds, caller.identityId, now))
+      return { ok: false, reason: 'RESTRICTED' };
+    if (!(await this.usableQueue(tx, tenantId, effect.queueId)))
+      return { ok: false, reason: 'QUEUE_UNAVAILABLE' };
+    const id = await openVoicemail(tx, tenantId, {
+      interactionId: run.interactionId,
+      token: effect.token,
+      queueId: effect.queueId,
+    });
+    return id ? { ok: true } : { ok: false, reason: 'NO_LINE' };
+  }
+
+  /**
+   * #1372 6c what happens on the line while a VOICEMAIL step waits: the end of the prompt starts the recording, `#`
+   * or the time limit ends it. Returns the engine event the step ends with, if it does; undefined = the event is
+   * the engine's own; null = nothing to do
+   */
+  private async voicemailTurn(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    compiled: CompiledFlowV1,
+    now: Date,
+    event: FlowEvent | { type: 'due' },
+  ): Promise<
+    { actions: VoiceFlowAction[]; event?: FlowEvent; wakeAt?: Date | null } | null | undefined
+  > {
+    const wait = run.state.wait;
+    if (wait?.kind !== 'VOICEMAIL') return undefined;
+    const maxSec = voicemailMaxSec(compiled, wait.nodeId);
+    const row = await openVoicemailOf(tx, tenantId, run.interactionId, wait.token);
+    const failed = async (reason: string) => {
+      if (row) await discardVoicemail(tx, tenantId, row.id, now);
+      return {
+        actions: [],
+        event: { type: 'voicemail.result', token: wait.token, ok: false, reason } as FlowEvent,
+      };
+    };
+    // a late event of the line after the message ended is dropped; anything else is the engine's
+    if (!row) return event.type === 'playback.result' || event.type === 'digit' ? null : undefined;
+    if (event.type === 'playback.result') {
+      if (event.token === `${wait.token}${VOICEMAIL_RECORD_SUFFIX}`) return failed('RECORD_FAILED');
+      if (event.token !== `${wait.token}${VOICEMAIL_PROMPT_SUFFIX}` || row.state !== 'PROMPTING')
+        return null;
+      if (!event.ok) return failed('PROMPT_FAILED');
+      await startVoicemailRecording(tx, tenantId, row.id, now);
+      return {
+        actions: [
+          {
+            type: 'voicemail.record',
+            token: `${wait.token}${VOICEMAIL_RECORD_SUFFIX}`,
+            voicemailId: row.id,
+            maxSec,
+          },
+        ],
+        // a second past the limit FreeSWITCH stops at
+        wakeAt: new Date(now.getTime() + (maxSec + 1) * 1_000),
+      };
+    }
+    if (event.type === 'digit') {
+      if (event.digit !== '#' || row.state !== 'RECORDING') return null;
+      return this.endVoicemail(tx, tenantId, run, row, maxSec, now, true);
+    }
+    if (event.type === 'due') {
+      if (row.state === 'RECORDING') {
+        const limit = row.startedAt!.getTime() + maxSec * 1_000;
+        if (now.getTime() >= limit)
+          return this.endVoicemail(tx, tenantId, run, row, maxSec, now, true);
+        return { actions: [], wakeAt: new Date(limit + 1_000) };
+      }
+      // the end of the prompt never came: the caller is not left waiting in silence past its length
+      const deadline = voicemailPromptDeadline(wait.expiresAt, maxSec);
+      if (now.getTime() >= deadline.getTime()) return failed('PROMPT_LOST');
+      return { actions: [], wakeAt: deadline };
+    }
+    return undefined;
+  }
+
+  /** Ends the recording and keeps the message with a callback, or drops it. */
+  private async endVoicemail(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    row: VoicemailRow,
+    maxSec: number,
+    now: Date,
+    onLine: boolean,
+  ): Promise<{ actions: VoiceFlowAction[]; event: FlowEvent }> {
+    const actions: VoiceFlowAction[] = onLine
+      ? [{ type: 'voicemail.stop', voicemailId: row.id }]
+      : [];
+    const result = (ok: boolean, reason?: string): FlowEvent =>
+      ok
+        ? { type: 'voicemail.result', token: row.token, ok: true }
+        : { type: 'voicemail.result', token: row.token, ok: false, reason };
+    const durationSec = voicemailDuration(row, now, maxSec);
+    if (durationSec < VOICEMAIL_MIN_SEC) {
+      await discardVoicemail(tx, tenantId, row.id, now);
+      return { actions, event: result(false, 'EMPTY') };
+    }
+    const booked = await this.bookCallback(tx, tenantId, run, row.queueId, now);
+    if (!booked.ok) {
+      await discardVoicemail(tx, tenantId, row.id, now);
+      return { actions, event: result(false, booked.reason) };
+    }
+    await keepVoicemail(tx, tenantId, {
+      voicemailId: row.id,
+      callbackId: booked.callbackId,
+      durationSec,
+      now,
+    });
+    await tx.interactionEvent.create({
+      data: {
+        tenantId,
+        interactionId: run.interactionId,
+        type: 'interaction.voicemail_left',
+        payload: {
+          voicemailId: row.id,
+          callbackId: booked.callbackId,
+          queueId: row.queueId,
+          durationSec,
+        },
+      },
+    });
+    return { actions, event: result(true) };
+  }
+
+  /**
+   * #1372 6c a caller who hangs up while speaking has left the message: that is how most messages end. One still
+   * at its prompt is dropped; the engine then ends the run as abandoned
+   */
+  private async leaveVoicemail(
+    tx: Tx,
+    tenantId: string,
+    interactionId: string,
+    now: Date,
+  ): Promise<void> {
+    const run = await this.openRun(tx, tenantId, interactionId);
+    const wait = run?.state.wait;
+    if (!run || wait?.kind !== 'VOICEMAIL') return;
+    const row = await openVoicemailOf(tx, tenantId, interactionId, wait.token);
+    if (!row) return;
+    if (row.state !== 'RECORDING') {
+      await discardVoicemail(tx, tenantId, row.id, now);
+      return;
+    }
+    const { compiled } = (await tx.flowVersion.findFirstOrThrow({
+      where: { tenantId, id: run.versionId },
+      select: { compiled: true },
+    })) as unknown as { compiled: CompiledFlowV1 };
+    const maxSec =
+      (compiled.nodes[wait.nodeId]?.config as { maxSec?: number } | undefined)?.maxSec ?? 60;
+    await this.endVoicemail(tx, tenantId, run, row, maxSec, now, false);
+  }
+
+  /**
    * #1372 6c books the callback the caller asked for on their own number, for the team of the queue (Dialer writes
    * it). A failure of the write is the step failing by `failed`, not the flow breaking: the caller can still be
    * queued or told so.
@@ -751,7 +986,7 @@ export class ManagedVoiceFlow {
     run: RunRow,
     queueId: string,
     now: Date,
-  ): Promise<{ ok: boolean; reason?: string }> {
+  ): Promise<{ ok: true; callbackId: string } | { ok: false; reason: string }> {
     const caller = await callerPhoneIdentity(tx, tenantId, run.interactionId);
     if (!caller) return { ok: false, reason: 'NO_CUSTOMER_NUMBER' };
     if (await callbackRestricted(tx, tenantId, caller.contactIds, caller.identityId, now))
@@ -777,7 +1012,9 @@ export class ManagedVoiceFlow {
           },
         });
       await tx.$executeRaw`RELEASE SAVEPOINT voice_flow_callback`;
-      return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+      return result.ok
+        ? { ok: true, callbackId: result.callbackId }
+        : { ok: false, reason: result.reason };
     } catch (error) {
       await tx.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_callback`;
       // the kind of failure only: the caller's number is never logged
@@ -819,4 +1056,18 @@ export class ManagedVoiceFlow {
       data: { tenantId, interactionId: run.interactionId, type, payload: change.event },
     });
   }
+}
+
+function voicemailMaxSec(compiled: CompiledFlowV1, nodeId: string): number {
+  return (compiled.nodes[nodeId]?.config as { maxSec?: number } | undefined)?.maxSec ?? 60;
+}
+
+/**
+ * #1372 6c when the prompt of a VOICEMAIL step should have ended: the engine's limit also holds the time to speak,
+ * which is taken off here so a lost end of the prompt is noticed a margin after the prompt's own length.
+ */
+function voicemailPromptDeadline(expiresAt: string, maxSec: number): Date {
+  return new Date(
+    new Date(expiresAt).getTime() - (maxSec + FLOW_LIMITS.playbackMarginSec * 2) * 1_000,
+  );
 }

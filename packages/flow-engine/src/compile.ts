@@ -921,6 +921,24 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
       checkRange(scope, config, 'retries', 0, FLOW_LIMITS.apiRetriesMax, at);
       break;
     }
+    case 'VOICEMAIL': {
+      checkAudio(scope, config.audio, { nodeId, path: `${path}.audio` }, false);
+      if (
+        !isPositiveInteger(config.maxSec, FLOW_LIMITS.voicemailSecMin, FLOW_LIMITS.voicemailSecMax)
+      )
+        scope.out.error(
+          'CONFIG_INVALID',
+          `maxSec must be ${FLOW_LIMITS.voicemailSecMin}-${FLOW_LIMITS.voicemailSecMax}`,
+          { nodeId, path: `${path}.maxSec` },
+        );
+      if (typeof config.queueId !== 'string' || !UUID.test(config.queueId))
+        scope.out.error('CONFIG_INVALID', 'queueId must be a uuid', {
+          nodeId,
+          path: `${path}.queueId`,
+        });
+      else scope.queueIds.add(config.queueId.toLowerCase());
+      break;
+    }
     case 'CALLBACK': {
       if (typeof config.queueId !== 'string' || !UUID.test(config.queueId))
         scope.out.error('CONFIG_INVALID', 'queueId must be a uuid', {

@@ -119,3 +119,19 @@
   border-radius: var(--dc-radius-md);
   background: var(--dc-surface-sunken);
 }
+
+/* #1372 6c a message the caller left */
+.aw-callback-voicemail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-2);
+  margin-block-start: var(--dc-space-2);
+}
+
+.aw-callback-voicemail-audio {
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 22rem;
+  margin-block-start: var(--dc-space-2);
+}

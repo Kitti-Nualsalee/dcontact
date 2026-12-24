@@ -553,6 +553,16 @@ export class ManagedVoiceRuntime {
             // a leg whose end was missed (a restart, a lost ESL connection) ends the bot's turn as a hang-up
             if (port.botAlive && !(await port.botAlive(call, action.legUuid).catch(() => true)))
               gone = action.legUuid;
+          } else if (action.type === 'voicemail.record') {
+            // #1372 6c a recording that cannot start ends the step by failed instead of a silent line
+            const recorded = port.recordVoicemail
+              ? await port.recordVoicemail(call, action).catch(() => undefined)
+              : undefined;
+            if (recorded === 'GONE') result = 'GONE';
+            else if (!recorded) unplayable = action.token;
+          } else if (action.type === 'voicemail.stop') {
+            // the caller left: the recording ends with the call
+            await port.stopVoicemail?.(call, action.voicemailId).catch(() => undefined);
           }
           // playing something else already replaces the current sound
           else if (!actions.slice(index + 1).some(({ type }) => type === 'play' || type === 'wait'))

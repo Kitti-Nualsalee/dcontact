@@ -67,6 +67,7 @@ export function portLabel(t: FlowT, node: FlowNode, portId: string, language: st
   if (node.type === 'BOT' || node.type === 'API')
     return t(`port.${node.type === 'BOT' ? 'bot' : 'api'}.${portId}` as never);
   if (node.type === 'CALLBACK') return t(`port.callback.${portId}` as never);
+  if (node.type === 'VOICEMAIL') return t(`port.voicemail.${portId}` as never);
   return (RESERVED_PORT_IDS as readonly string[]).includes(portId)
     ? t(`port.${portId}` as never)
     : portId;
@@ -134,6 +135,10 @@ export function nodeSummary(
     }
     case 'CALLBACK':
       return node.config.queueId ? '' : t('nodeSummary.noQueue');
+    case 'VOICEMAIL':
+      return node.config.queueId
+        ? t('nodeSummary.voicemail', { seconds: node.config.maxSec })
+        : t('nodeSummary.noQueue');
     case 'QUEUE':
       return 'value' in node.config.queue && !node.config.queue.value
         ? t('nodeSummary.noQueue')

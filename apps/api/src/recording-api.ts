@@ -221,7 +221,62 @@ export class RecordingController {
       );
       if (deleted) deletedRecordingIds.push(recording.id);
     }
-    return { deletedRecordingIds };
+    const deletedVoicemailIds = await this.runVoicemailRetention(actor, now);
+    return { deletedRecordingIds, deletedVoicemailIds };
+  }
+
+  /**
+   * #1372 6c messages callers left in a voice flow follow the recording retention of the queue they were left for
+   * (owner, 25 Dec 2026): the uploaded file goes, the row stays marked gone.
+   */
+  private async runVoicemailRetention(
+    actor: { tenantId: string; userId: string },
+    now: Date,
+  ): Promise<string[]> {
+    const due = await withTenantDatabaseTransaction(this.database, actor.tenantId, (transaction) =>
+      transaction.$queryRaw<
+        { id: string; storage_key: string; interaction_id: string }[]
+      >(Prisma.sql`
+        SELECT vm.id, vm.storage_key, vm.interaction_id
+          FROM voice_voicemails vm
+          LEFT JOIN queues q ON q.tenant_id = vm.tenant_id AND q.id = vm.queue_id
+         WHERE vm.tenant_id = ${actor.tenantId}::uuid AND vm.archived_at IS NOT NULL
+           AND vm.deleted_at IS NULL AND vm.ended_at IS NOT NULL
+           AND vm.ended_at <= ${now}::timestamptz
+                 - make_interval(days => COALESCE(q.recording_retention_days, 90))`),
+    );
+    const deleted: string[] = [];
+    for (const voicemail of due) {
+      if (!voicemail.storage_key.startsWith(`voicemails/${actor.tenantId}/`)) continue;
+      await this.storage.deleteObject(voicemail.storage_key);
+      const marked = await withTenantDatabaseTransaction(
+        this.database,
+        actor.tenantId,
+        async (transaction) => {
+          const result = await transaction.voiceVoicemail.updateMany({
+            where: { tenantId: actor.tenantId, id: voicemail.id, deletedAt: null },
+            data: { deletedAt: now },
+          });
+          if (result.count !== 1) return false;
+          await transaction.interactionEvent.create({
+            data: {
+              tenantId: actor.tenantId,
+              interactionId: voicemail.interaction_id,
+              type: 'interaction.voicemail_deleted',
+              payload: {
+                voicemailId: voicemail.id,
+                reason: 'RETENTION',
+                userId: actor.userId,
+                retentionRunAt: now.toISOString(),
+              },
+            },
+          });
+          return true;
+        },
+      );
+      if (marked) deleted.push(voicemail.id);
+    }
+    return deleted;
   }
 
   @Post(':recordingId/legal-holds')

@@ -7,6 +7,7 @@ import { Button, Dialog, StatusChip, TextField } from '@d-contact/ui-react';
 import { useTranslation } from '@d-contact/i18n/react';
 import type { AgentCallback } from './callback-api.js';
 import { localParts, slotInstant, slotProblemKey, type SlotProblem } from './callback-model.js';
+import { VoicemailPlayer } from './voicemail-player.js';
 import './callbacks.css';
 
 /** "Today 14:30" or "29 Nov 14:30" in the Agent's language */
@@ -38,6 +39,8 @@ interface Props {
   onDial(item: AgentCallback): void;
   onReschedule(item: AgentCallback, requestedFor: string): Promise<boolean>;
   onCancel(item: AgentCallback): Promise<boolean>;
+  /** #1372 6c fetches a message the caller left; absent = messages are not shown */
+  loadVoicemail?(item: AgentCallback, voicemailId: string): Promise<Blob>;
 }
 
 export function CallbackList({
@@ -52,6 +55,7 @@ export function CallbackList({
   onDial,
   onReschedule,
   onCancel,
+  loadVoicemail,
 }: Props) {
   const { t } = useTranslation('workspace');
   const [moving, setMoving] = useState<AgentCallback | null>(null);
@@ -158,6 +162,17 @@ export function CallbackList({
                     </span>
                   ) : null}
                   {item.note ? <span className="aw-callback-note">{item.note}</span> : null}
+                  {loadVoicemail && item.customerVisible
+                    ? (item.voicemails ?? []).map((voicemail) => (
+                        <VoicemailPlayer
+                          key={voicemail.id}
+                          durationSec={voicemail.durationSec}
+                          ready={voicemail.ready}
+                          name={name(item)}
+                          load={() => loadVoicemail(item, voicemail.id)}
+                        />
+                      ))
+                    : null}
                   {item.lastReasonCode === 'AGENT_NOT_ANSWERED' ? (
                     <span className="aw-work-meta">{t('callback.lastNotAnswered')}</span>
                   ) : null}

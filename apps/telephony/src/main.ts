@@ -39,6 +39,7 @@ import {
 import { readManagedVoiceExternalDialTemplate } from './managed-voice-adapter.js';
 import { TelephonyRecordingLifecycle } from './recording-lifecycle.js';
 import { S3RecordingArchive } from './s3-recording-archive.js';
+import { VoicemailFiles } from './voicemail-archive.js';
 import {
   ManagedRecordingTrigger,
   routeManagedOfferLegWithRecording,
@@ -148,6 +149,22 @@ async function main() {
           log: (message, error) => console.error(`[telephony] ${message}`, error),
         })
       : undefined;
+  // #1372 6c messages of voice flows: written next to the recordings, uploaded under voicemails/ of the same bucket
+  const voicemails = voicePrompts
+    ? new VoicemailFiles({
+        database,
+        archive: new S3RecordingArchive({
+          bucket: readS3Bucket('RECORDINGS'),
+          s3: readS3Configuration(),
+          telephonyDirectory: recordingsDirectory,
+          hostDirectory: recordingsHostDirectory,
+          keyPrefix: 'voicemails',
+        }),
+        telephonyDirectory: recordingsDirectory,
+        hostDirectory: recordingsHostDirectory,
+        log: (message, error) => console.error(`[telephony] ${message}`, error ?? ''),
+      })
+    : undefined;
   if (voicePrompts) {
     const prune = () =>
       void voicePrompts
@@ -159,6 +176,9 @@ async function main() {
   const managed = isManagedVoiceEnabled()
     ? new ManagedVoiceTelephony({
         ...(voicePrompts ? { voicePrompts } : {}),
+        ...(voicemails
+          ? { voicemailFile: (tenantId: string, id: string) => voicemails.file(tenantId, id) }
+          : {}),
         segmentRecordings: new SegmentRecordings({
           database,
           esl: new E1EslCommandClient({ host, port, password }),
@@ -530,9 +550,18 @@ async function main() {
     });
   }, 5_000);
   archiveRetryTimer.unref();
+  const voicemailTimer = voicemails
+    ? setInterval(() => {
+        void voicemails.upload(nodeId).catch((error: unknown) => {
+          console.error('[telephony] voicemail upload failed', error);
+        });
+      }, 5_000)
+    : undefined;
+  voicemailTimer?.unref();
   const shutdown = async () => {
     stopping = true;
     clearInterval(archiveRetryTimer);
+    if (voicemailTimer) clearInterval(voicemailTimer);
     socket.removeAllListeners('data');
     socket.end();
     await managed?.stop();

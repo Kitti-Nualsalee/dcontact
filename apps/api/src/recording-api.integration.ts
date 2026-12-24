@@ -228,6 +228,8 @@ test('an agent pauses and resumes only its permitted active recording with a rea
     await owner.recordingAuditEvent.deleteMany({ where: { tenantId } });
     await owner.recordingLegalHold.deleteMany({ where: { tenantId } });
     await owner.recording.deleteMany({ where: { tenantId } });
+    await owner.voiceVoicemail.deleteMany({ where: { tenantId } });
+    await owner.interactionEvent.deleteMany({ where: { tenantId } });
     await owner.interaction.deleteMany({ where: { tenantId } });
     await owner.queue.deleteMany({ where: { tenantId } });
     await owner.user.deleteMany({ where: { tenantId } });
@@ -414,6 +416,24 @@ test('an agent pauses and resumes only its permitted active recording with a rea
   });
   assert.equal(legalHold.status, 201);
   const legalHoldPayload = (await legalHold.json()) as { id: string };
+  // #1372 6c voicemails of the queue (30 days): one past it, one within it, one never uploaded
+  const [oldVoicemail, freshVoicemail, unarchivedVoicemail] = [
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+  ];
+  for (const [id, endedAt, archived] of [
+    [oldVoicemail, '2026-07-01T00:00:00.000Z', true],
+    [freshVoicemail, '2026-08-20T00:00:00.000Z', true],
+    [unarchivedVoicemail, '2026-07-01T00:00:00.000Z', false],
+  ] as const) {
+    await owner.$executeRaw`
+      INSERT INTO voice_voicemails (id,tenant_id,interaction_id,queue_id,telephony_node_id,telephony_path,
+        storage_key,state,token,started_at,ended_at,archived_at)
+      VALUES (${id}::uuid,${tenantId}::uuid,${interactionId}::uuid,${queueId}::uuid,'fs-1',
+        ${`${tenantId}/voicemails/${id}.wav`},${`voicemails/${tenantId}/${id}.wav`},'DISCARDED','w1.1',
+        ${endedAt}::timestamptz,${endedAt}::timestamptz,${archived ? endedAt : null}::timestamptz)`;
+  }
   const retentionEndpoint = `http://127.0.0.1:${address.port}/api/v1/recordings/retention/run`;
   const runRetention = () =>
     fetch(retentionEndpoint, {
@@ -421,7 +441,18 @@ test('an agent pauses and resumes only its permitted active recording with a rea
       headers: { authorization: 'Bearer admin-token', 'content-type': 'application/json' },
       body: JSON.stringify({ now: '2026-09-05T00:00:00.000Z' }),
     });
-  assert.deepEqual(await (await runRetention()).json(), { deletedRecordingIds: [] });
+  assert.deepEqual(await (await runRetention()).json(), {
+    deletedRecordingIds: [],
+    deletedVoicemailIds: [oldVoicemail],
+  });
+  assert.deepEqual(deletedStorageKeys, [`voicemails/${tenantId}/${oldVoicemail}.wav`]);
+  deletedStorageKeys.length = 0;
+  assert.equal(
+    await owner.interactionEvent.count({
+      where: { interactionId, type: 'interaction.voicemail_deleted' },
+    }),
+    1,
+  );
   assert.equal(
     (
       await fetch(`${endpoint}/legal-holds/${legalHoldPayload.id}`, {
@@ -431,7 +462,10 @@ test('an agent pauses and resumes only its permitted active recording with a rea
     ).status,
     204,
   );
-  assert.deepEqual(await (await runRetention()).json(), { deletedRecordingIds: [recordingId] });
+  assert.deepEqual(await (await runRetention()).json(), {
+    deletedRecordingIds: [recordingId],
+    deletedVoicemailIds: [],
+  });
   assert.deepEqual(deletedStorageKeys, [`recordings/${tenantId}/${recordingId}.wav`]);
   assert.ok((await owner.recording.findUniqueOrThrow({ where: { id: recordingId } })).deletedAt);
   assert.deepEqual(

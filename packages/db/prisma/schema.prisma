@@ -8900,3 +8900,32 @@ model TenantCrmUrlAuditEvent {
   @@index([tenantId, occurredAt(sort: Desc)], map: "tenant_crm_url_audit_events_tenant_idx")
   @@map("tenant_crm_url_audit_events")
 }
+
+/// #1372 6c a message a caller left in a voice flow; it travels with a callback (origin FLOW) for the queue's team.
+/// Apart from `recordings`, which is the one recording of the conversation with an Agent
+model VoiceVoicemail {
+  id              String    @id @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  interactionId   String    @map("interaction_id") @db.Uuid
+  queueId         String    @map("queue_id") @db.Uuid
+  callbackId      String?   @map("callback_id") @db.Uuid
+  telephonyNodeId String    @map("telephony_node_id")
+  /// path on the telephony node; never shown to a browser
+  telephonyPath   String    @map("telephony_path")
+  storageKey      String    @map("storage_key")
+  /// PROMPTING | RECORDING | KEPT | DISCARDED
+  state           String    @default("PROMPTING")
+  /// the engine's token of the step
+  token           String
+  durationSec     Int?      @map("duration_sec")
+  /// when FreeSWITCH started writing the file
+  startedAt       DateTime? @map("started_at") @db.Timestamptz
+  endedAt         DateTime? @map("ended_at") @db.Timestamptz
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([tenantId, id], map: "voice_voicemails_tenant_id_key")
+  @@index([tenantId, interactionId], map: "voice_voicemails_interaction_idx")
+  @@map("voice_voicemails")
+}

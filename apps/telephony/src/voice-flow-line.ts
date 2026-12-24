@@ -19,6 +19,8 @@ const BOT_PARK_TIMEOUT_SEC = 960;
  * leg joined to the caller would stay up (and cost the trunk) if the flow lost track of it. Above the 900 s session limit
  */
 export const BOT_MAX_TALK_SEC = 960;
+/** #1372 6c the tone after the prompt of a message: speak now */
+export const VOICEMAIL_TONE = 'tone_stream://%(500,0,800)';
 
 export interface VoiceFlowPromptSource {
   paths(tenantId: string, clips: readonly string[]): Promise<string[]>;
@@ -36,6 +38,11 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
         tenantId: string,
         number: string,
       ): Promise<{ dialString: string; variables: Record<string, string> } | undefined>;
+      /**
+       * #1372 6c the path FreeSWITCH writes the message to, its directory made; undefined = messages cannot be
+       * recorded on this node
+       */
+      voicemailFile?(tenantId: string, voicemailId: string): Promise<string>;
       log(message: string, error?: unknown): void;
     },
   ) {}
@@ -63,11 +70,62 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
 
   async play(
     call: ManagedVoiceFlowCall,
-    prompt: { token: string; clips: readonly string[] },
+    prompt: { token: string; clips: readonly string[]; tone?: boolean },
   ): Promise<'PLAYING' | 'UNPLAYABLE' | 'GONE'> {
-    const files = await this.options.prompts.paths(call.tenantId, prompt.clips);
+    const files = prompt.clips.length
+      ? await this.options.prompts.paths(call.tenantId, prompt.clips)
+      : [];
+    if (prompt.tone) files.push(VOICEMAIL_TONE);
     if (!files.length) return 'UNPLAYABLE';
     return this.broadcast(call, prompt.token, fileList(files));
+  }
+
+  /**
+   * #1372 6c records the caller into the file of the message, at most `maxSec` seconds. A media bug (uuid_record),
+   * so the line stays with the flow: keys still reach it and the recording ends with the call
+   */
+  async recordVoicemail(
+    call: ManagedVoiceFlowCall,
+    voicemail: { voicemailId: string; maxSec: number },
+  ): Promise<'RECORDING' | 'GONE'> {
+    if (
+      !uuid.test(voicemail.voicemailId) ||
+      !Number.isInteger(voicemail.maxSec) ||
+      voicemail.maxSec < 1 ||
+      voicemail.maxSec > 600
+    )
+      throw new Error('VOICE_FLOW_INVALID_VOICEMAIL');
+    const fileOf = this.options.voicemailFile;
+    if (!fileOf) throw new Error('VOICE_FLOW_VOICEMAIL_UNAVAILABLE');
+    const channel = this.channel(call);
+    return this.logged('record voicemail', call, async () => {
+      const file = await fileOf(call.tenantId, voicemail.voicemailId);
+      // one channel of what the caller says only; uuid_record reads these when it starts, and READ_ONLY is
+      // cleared after so the recording of a later Agent conversation on this channel still has both sides
+      await this.options.esl.request(`api uuid_setvar ${channel} RECORD_STEREO false`);
+      await this.options.esl.request(`api uuid_setvar ${channel} RECORD_READ_ONLY true`);
+      try {
+        return await this.accepted(
+          call,
+          `api uuid_record ${channel} start ${file} ${voicemail.maxSec}`,
+          'RECORDING',
+        );
+      } finally {
+        await this.options.esl.request(`api uuid_setvar ${channel} RECORD_READ_ONLY`);
+      }
+    });
+  }
+
+  async stopVoicemail(call: ManagedVoiceFlowCall, voicemailId: string): Promise<void> {
+    if (!uuid.test(voicemailId)) throw new Error('VOICE_FLOW_INVALID_VOICEMAIL');
+    const fileOf = this.options.voicemailFile;
+    if (!fileOf) return;
+    const channel = this.channel(call);
+    await this.logged('stop voicemail', call, async () => {
+      await this.options.esl.request(
+        `api uuid_record ${channel} stop ${await fileOf(call.tenantId, voicemailId)}`,
+      );
+    });
   }
 
   async wait(call: ManagedVoiceFlowCall, clips: readonly string[]): Promise<'PLAYING' | 'GONE'> {

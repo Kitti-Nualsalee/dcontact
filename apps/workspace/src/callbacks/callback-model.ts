@@ -171,3 +171,9 @@ export function blockedNumberHint(
   if (reasons.includes('NUMBER_NOT_ALLOWED')) return 'numberNotAllowed';
   return 'numberNotDialable';
 }
+
+/** #1372 6c the length of a message as minutes and seconds (0:14) */
+export function formatVoicemailLength(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}

@@ -44,6 +44,9 @@ export const FLOW_LIMITS = Object.freeze({
   /** VOICE: added to a known length before a playback counts as lost */
   playbackMarginSec: 10,
   queueWaitSecMin: 30,
+  /** #1372 6c VOICEMAIL: seconds a caller may speak */
+  voicemailSecMin: 5,
+  voicemailSecMax: 180,
   queueWaitSecMax: 3_600,
   /** BOT: seconds a participant has to answer one turn */
   botTurnSecMin: 3,
@@ -326,6 +329,20 @@ export type FlowStepNode = NodeBase &
         readonly config: { readonly queueId: string };
       }
     | {
+        /**
+         * #1372 6c VOICE: the caller leaves a message. The prompt plays, then a tone, then up to `maxSec` seconds are
+         * recorded (# or hanging up ends it). The message goes to the team of `queueId` with a callback on the
+         * caller's number (as CALLBACK books one). `recorded` once it is kept, `failed` when the caller cannot be
+         * called back, said nothing or the recording failed
+         */
+        readonly type: 'VOICEMAIL';
+        readonly config: {
+          readonly audio?: LocalizedAudio;
+          readonly maxSec: number;
+          readonly queueId: string;
+        };
+      }
+    | {
         readonly type: 'END';
         readonly config: {
           readonly text?: LocalizedText;
@@ -371,6 +388,7 @@ export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly Flo
       'BOT',
       'QUEUE',
       'CALLBACK',
+      'VOICEMAIL',
       'END',
     ],
   });
@@ -407,6 +425,8 @@ export function outputPorts(node: FlowNode): readonly string[] {
       return node.config.waiting ? ['failed', 'overflow'] : ['failed'];
     case 'CALLBACK':
       return ['scheduled', 'failed'];
+    case 'VOICEMAIL':
+      return ['recorded', 'failed'];
     case 'END':
       return [];
   }
@@ -436,6 +456,7 @@ export const RESERVED_PORT_IDS = Object.freeze([
   'notFound',
   'overflow',
   'scheduled',
+  'recorded',
 ]);
 
 /** Every step node type the compiler knows, in the order the Designer lists them. */
@@ -449,5 +470,6 @@ export const FLOW_STEP_NODE_TYPES: readonly FlowStepNodeType[] = Object.freeze([
   'API',
   'QUEUE',
   'CALLBACK',
+  'VOICEMAIL',
   'END',
 ]);

@@ -41,6 +41,8 @@ import {
   simQueueWaitEnd,
   simCallbackWait,
   simCallbackEnd,
+  simVoicemailWait,
+  simVoicemailEnd,
   simStart,
   simTimeout,
   simVariables,
@@ -108,6 +110,10 @@ function lineText(t: FlowT, line: SimLine, names: Names): string {
       return t('sim.line.queueFailed');
     case 'callback':
       return t(line.booked ? 'sim.voice.callbackBooked' : 'sim.voice.callbackFailed', {
+        queue: names.queue(line.queueId),
+      });
+    case 'voicemail':
+      return t(line.kept ? 'sim.voice.voicemailKept' : 'sim.voice.voicemailFailed', {
         queue: names.queue(line.queueId),
       });
     case 'queueTaken':
@@ -564,6 +570,7 @@ export function SimulatorPanel({
   const call = simCallState(session);
   const queueWait = simQueueWait(session);
   const callbackWait = simCallbackWait(session);
+  const voicemailWait = simVoicemailWait(session);
   const lastPlay = [...session.lines].reverse().find((line) => line.kind === 'play');
   const listening = library.player.active?.id === SIM_PLAYER;
   const press = (next: SimSession) => {
@@ -715,6 +722,33 @@ export function SimulatorPanel({
                   onPress={() => update(simCallbackEnd(session, false))}
                 >
                   {t('sim.voice.callbackRefuse')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {voicemailWait ? (
+            <div
+              className="flow-sim-ask"
+              role="group"
+              aria-labelledby="flow-sim-voicemail"
+              data-sim-focus="queue"
+            >
+              <p id="flow-sim-voicemail">
+                {t('sim.voice.voicemailAsk', {
+                  queue: queueName(voicemailWait.queueId),
+                  seconds: voicemailWait.maxSec,
+                })}
+              </p>
+              <div className="flow-sim-buttons">
+                <Button size="sm" onPress={() => update(simVoicemailEnd(session, true))}>
+                  {t('sim.voice.voicemailKeep')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => update(simVoicemailEnd(session, false))}
+                >
+                  {t('sim.voice.voicemailLose')}
                 </Button>
               </div>
             </div>

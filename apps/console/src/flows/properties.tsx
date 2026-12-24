@@ -461,6 +461,57 @@ function NodeSettings({
           <p className="flows-muted">{t('settings.callback.note')}</p>
         </Group>
       );
+    case 'VOICEMAIL': {
+      const config = node.config;
+      return (
+        <Group title={t('settings.voicemail.title')}>
+          <p className="flows-muted">{t('settings.voicemail.help')}</p>
+          <AudioFields
+            title={t('settings.voicemail.prompt')}
+            description={t('settings.voicemail.promptHelp')}
+            value={config.audio}
+            optional
+            onChange={(audio) =>
+              update({
+                ...node,
+                config: {
+                  maxSec: config.maxSec,
+                  queueId: config.queueId,
+                  ...(audio ? { audio } : {}),
+                },
+              })
+            }
+          />
+          <NumberField
+            isRequired
+            label={t('settings.voicemail.maxSec')}
+            description={t('settings.voicemail.maxSecHelp', {
+              min: FLOW_LIMITS.voicemailSecMin,
+              max: FLOW_LIMITS.voicemailSecMax,
+            })}
+            value={config.maxSec}
+            min={FLOW_LIMITS.voicemailSecMin}
+            max={FLOW_LIMITS.voicemailSecMax}
+            onChange={(maxSec) =>
+              maxSec !== undefined && update({ ...node, config: { ...config, maxSec } })
+            }
+          />
+          <Select
+            label={t('settings.voicemail.queue')}
+            description={t('settings.voicemail.queueHelp')}
+            placeholder={t('settings.pick')}
+            selectedKey={config.queueId || null}
+            isDisabled={readOnly || !options}
+            isRequired
+            onSelectionChange={(key) =>
+              update({ ...node, config: { ...config, queueId: String(key) } })
+            }
+            options={queueOptions(config.queueId)}
+          />
+          <p className="flows-muted">{t('settings.voicemail.note')}</p>
+        </Group>
+      );
+    }
     case 'IDENTIFY':
       return (
         <IdentifySettings

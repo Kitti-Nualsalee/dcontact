@@ -625,6 +625,9 @@ export function NodeIcon({ kind }: { kind: string }) {
     BOT: 'M3 5h10v8H3zM8 2v3M6 8.5v1M10 8.5v1',
     API: 'M5 4L1 8l4 4M11 4l4 4-4 4M9 3L7 13',
     IDENTIFY: 'M8 2a3 3 0 1 1 0 6a3 3 0 0 1 0-6zM2.5 14c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5',
+    // a cassette: two reels on a tape
+    VOICEMAIL:
+      'M4.5 6a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5zM11.5 6a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5zM4.5 11h7',
     CALLBACK:
       'M3 2h3l1 3-1.5 1a7 7 0 0 0 3.5 3.5l1-1.5 3 1v3a1 1 0 0 1-1 1A11 11 0 0 1 2 3a1 1 0 0 1 1-1zM10 2h4v4M14 2l-4 4',
   };

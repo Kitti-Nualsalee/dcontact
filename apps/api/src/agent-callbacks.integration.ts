@@ -761,3 +761,76 @@ test('#1372 6c a flow cannot book on a queue that is not a managed voice queue o
   assert.deepEqual(await book(f.external.id), { ok: false, reason: 'NUMBER_NOT_DIALABLE' });
   assert.equal(await owner.obCallback.count({ where: { tenantId: f.tenantId } }), 0);
 });
+
+test('#1372 6c a message left with a flow callback lists with it and plays for the team while the customer is visible', async () => {
+  const f = await fixture();
+  const call = await owner.interaction.create({
+    data: {
+      tenantId: f.tenantId,
+      queueId: f.voiceQueueId,
+      channel: 'VOICE',
+      direction: 'INBOUND',
+      state: 'ABANDONED',
+    },
+  });
+  const booked = (await owner.$transaction((tx) =>
+    bookFlowCallback(tx, {
+      tenantId: f.tenantId,
+      interactionId: call.id,
+      queueId: f.voiceQueueId,
+      identityId: f.internal.id,
+      customerContactIds: [f.contactId],
+      now: f.now(),
+      externalDialing: false,
+    }),
+  )) as { callbackId: string };
+  const voicemailId = randomUUID();
+  const storageKey = `voicemails/${f.tenantId}/${voicemailId}.wav`;
+  await owner.$executeRaw`
+    INSERT INTO voice_voicemails (id,tenant_id,interaction_id,queue_id,callback_id,telephony_node_id,telephony_path,
+      storage_key,state,token,duration_sec,started_at,ended_at)
+    VALUES (${voicemailId}::uuid,${f.tenantId}::uuid,${call.id}::uuid,${f.voiceQueueId}::uuid,
+      ${booked.callbackId}::uuid,'fs-1',${`${f.tenantId}/voicemails/${voicemailId}.wav`},${storageKey},'KEPT','w1.1',
+      14,now()-interval '20 seconds',now()-interval '6 seconds')`;
+  const [item] = (await f.callbacks.list(f.mate)).items;
+  assert.deepEqual(item?.voicemails, [{ id: voicemailId, durationSec: 14, ready: false }]);
+
+  const read: unknown[] = [];
+  const writer = new AgentCallbacks(application, { now: f.now });
+  const controller = (visible: boolean) =>
+    new AgentCallbacksController(writer, application, f.governance, async () => visible, {
+      readVoicemail: async (input) => {
+        read.push(input);
+        return Buffer.from('RIFF');
+      },
+    });
+  const play = (who: typeof f.me, visible = true, id = voicemailId) =>
+    controller(visible).voicemail(
+      { gatewayIdentity: who } as unknown as Parameters<AgentCallbacksController['voicemail']>[0],
+      booked.callbackId,
+      id,
+    );
+  // not uploaded yet
+  await assert.rejects(play(f.mate), (error: { getStatus(): number }) => error.getStatus() === 409);
+  await owner.$executeRaw`UPDATE voice_voicemails SET archived_at=now() WHERE id=${voicemailId}::uuid`;
+  assert.equal((await f.callbacks.list(f.me)).items[0]?.voicemails[0]?.ready, true);
+  const file = await play(f.mate);
+  assert.equal(file.getHeaders().type, 'audio/wav');
+  assert.deepEqual(read, [{ tenantId: f.tenantId, storageKey }]);
+  const played = await owner.interactionEvent.findMany({
+    where: { interactionId: call.id, type: 'interaction.voicemail_played' },
+  });
+  assert.equal(played.length, 1);
+  assert.equal((played[0]?.payload as { userId: string }).userId, f.mate.userId);
+
+  // another team, a customer the team may not see, a message that is not this callback's: not found
+  const notFound = (error: { getStatus(): number }) => error.getStatus() === 404;
+  await assert.rejects(play(f.stranger), notFound);
+  await assert.rejects(play(f.mate, false), notFound);
+  await assert.rejects(play(f.mate, true, randomUUID()), notFound);
+  assert.equal(read.length, 1, 'nothing else was read from storage');
+  const playedAfter = await owner.interactionEvent.count({
+    where: { interactionId: call.id, type: 'interaction.voicemail_played' },
+  });
+  assert.equal(playedAfter, 1, 'a message that was not played is not recorded as played');
+});
