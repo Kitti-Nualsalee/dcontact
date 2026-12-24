@@ -39,6 +39,8 @@ import {
   simQueueAnswer,
   simQueueWait,
   simQueueWaitEnd,
+  simCallbackWait,
+  simCallbackEnd,
   simStart,
   simTimeout,
   simVariables,
@@ -104,6 +106,10 @@ function lineText(t: FlowT, line: SimLine, names: Names): string {
       });
     case 'queueFailed':
       return t('sim.line.queueFailed');
+    case 'callback':
+      return t(line.booked ? 'sim.voice.callbackBooked' : 'sim.voice.callbackFailed', {
+        queue: names.queue(line.queueId),
+      });
     case 'queueTaken':
       return t('sim.voice.queueTakenLine', { queue: names.queue(line.queueId) });
     case 'queueOverflow':
@@ -557,6 +563,7 @@ export function SimulatorPanel({
   const waitingInput = canAnswer(session);
   const call = simCallState(session);
   const queueWait = simQueueWait(session);
+  const callbackWait = simCallbackWait(session);
   const lastPlay = [...session.lines].reverse().find((line) => line.kind === 'play');
   const listening = library.player.active?.id === SIM_PLAYER;
   const press = (next: SimSession) => {
@@ -684,6 +691,30 @@ export function SimulatorPanel({
                   onPress={() => update(simQueueWaitEnd(session, 'overflow'))}
                 >
                   {t('sim.voice.queueNobody')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {callbackWait ? (
+            <div
+              className="flow-sim-ask"
+              role="group"
+              aria-labelledby="flow-sim-callback"
+              data-sim-focus="queue"
+            >
+              <p id="flow-sim-callback">
+                {t('sim.voice.callbackAsk', { queue: queueName(callbackWait.queueId) })}
+              </p>
+              <div className="flow-sim-buttons">
+                <Button size="sm" onPress={() => update(simCallbackEnd(session, true))}>
+                  {t('sim.voice.callbackBook')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => update(simCallbackEnd(session, false))}
+                >
+                  {t('sim.voice.callbackRefuse')}
                 </Button>
               </div>
             </div>
