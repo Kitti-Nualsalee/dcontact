@@ -272,6 +272,22 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
     });
   }
 
+  /** #1372 6d whether the outside leg is joined to the caller; a leg that is gone is not */
+  async transferJoined(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean> {
+    const channel = this.channel(call);
+    if (!uuid.test(legUuid)) throw new Error('VOICE_FLOW_INVALID_TRANSFER');
+    return this.logged('check transfer', call, async () => {
+      const reply = (
+        await this.options.esl.request(`api uuid_getvar ${legUuid} bridge_uuid`)
+      ).trim();
+      if (reply === channel) return true;
+      // no such channel, or not joined; anything else (a lost connection) throws from the request
+      if (reply.startsWith('-ERR') || reply === '_undef_' || uuid.test(reply) || reply === '')
+        return false;
+      throw new Error('VOICE_FLOW_TRANSFER_UNKNOWN');
+    });
+  }
+
   /** #1365 the bot answered: the caller hears it. The caller parks again when the bot's leg ends. */
   async bridgeBot(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean> {
     const channel = this.channel(call);

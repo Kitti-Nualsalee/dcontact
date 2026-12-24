@@ -27,6 +27,7 @@ import {
 } from '@d-contact/flow-engine';
 import { bookFlowCallback } from '@d-contact/dialer';
 import {
+  TRANSFER_JOIN_GIVE_UP_MS,
   TRANSFER_JOIN_GRACE_MS,
   TRANSFER_PROMPT_SUFFIX,
   TRANSFER_RING_GRACE_MS,
@@ -134,6 +135,8 @@ export interface ManagedVoiceFlowPort {
   ): Promise<'DIALING' | 'UNAVAILABLE' | 'GONE'>;
   /** #1372 6d joins the caller to the outside leg for good: the caller's line ends with it. False when not joined */
   joinTransfer?(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean>;
+  /** #1372 6d whether the outside leg is joined to the caller (throws when the line cannot tell) */
+  transferJoined?(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean>;
 }
 
 /** Playback token of the waiting sound; the engine's own tokens never look like this. */
@@ -161,8 +164,10 @@ export type VoiceFlowAction =
   | { type: 'voicemail.stop'; voicemailId: string }
   /** #1372 6d dial the outside number; a call that cannot be placed is answered as `bot.leg` ended */
   | { type: 'transfer.dial'; token: string; legUuid: string; number: string; ringSec: number }
-  /** #1372 6d the number answered: join the caller to it; a join that holds is answered as `transfer.joined` */
+  /** #1372 6d the number answered: join the caller to it; the line's answer comes back as `transfer.leg` */
   | { type: 'transfer.join'; legUuid: string }
+  /** #1372 6d a join that was never confirmed: is the caller with the number? Answered as `transfer.leg` */
+  | { type: 'transfer.check'; legUuid: string }
   | VoiceBotAction;
 
 export interface VoiceFlowOutcome {
@@ -305,13 +310,16 @@ export class ManagedVoiceFlow {
       | { type: 'due' }
       /** #1365 the leg of the voice bot (or #1372 6d of the outside number) answered or ended */
       | { type: 'bot.leg'; legUuid: string; state: 'answered' | 'ended' }
-      /** #1372 6d the caller was joined to the outside number */
-      | { type: 'transfer.joined'; legUuid: string },
+      /**
+       * #1372 6d what the line said of the outside leg: joined to the caller, answered but not joined, or never
+       * placed (no outside route, a number the tenant may not call)
+       */
+      | { type: 'transfer.leg'; legUuid: string; state: 'joined' | 'unjoined' | 'unplaced' },
   ): Promise<VoiceFlowOutcome | null> {
     const run = await this.openRun(tx, tenantId, interactionId);
     if (!run) return null;
     const transferring = run.state.wait?.kind === 'TRANSFER';
-    if (event.type === 'transfer.joined' && !transferring) return null;
+    if (event.type === 'transfer.leg' && !transferring) return null;
     if (event.type === 'bot.leg' && !transferring) {
       // an end without the bot's report sends the flow on; a kept report is taken when the run is due
       const leg = await voiceBotLeg(tx, tenantId, run, event.legUuid, event.state, now);
@@ -324,7 +332,7 @@ export class ManagedVoiceFlow {
     })) as unknown as { compiled: CompiledFlowV1 };
     const wait = run.state.wait;
     let engineEvent: FlowEvent | null =
-      event.type === 'bot.leg' || event.type === 'transfer.joined'
+      event.type === 'bot.leg' || event.type === 'transfer.leg'
         ? null
         : event.type !== 'due'
           ? event
@@ -351,11 +359,7 @@ export class ManagedVoiceFlow {
       }
     }
     // a leg's event reaches here only while a transfer waits (above)
-    if (
-      wait?.kind === 'VOICEMAIL' &&
-      event.type !== 'bot.leg' &&
-      event.type !== 'transfer.joined'
-    ) {
+    if (wait?.kind === 'VOICEMAIL' && event.type !== 'bot.leg' && event.type !== 'transfer.leg') {
       const turn = await this.voicemailTurn(tx, tenantId, run, compiled, now, event);
       if (turn === null) return null;
       if (turn) {
@@ -478,7 +482,7 @@ export class ManagedVoiceFlow {
     await tx.$executeRaw`SAVEPOINT voice_flow_abandon`;
     try {
       await this.leaveVoicemail(tx, tenantId, interactionId, now);
-      await failOpenTransfers(tx, tenantId, interactionId, 'CALLER_LEFT', now);
+      await failOpenTransfers(tx, tenantId, interactionId, 'CALL_ENDED', now);
       await this.deliver(tx, tenantId, interactionId, now, { type: 'abandon' });
     } catch {
       // a run that cannot be stepped any more must not keep the call open
@@ -518,7 +522,8 @@ export class ManagedVoiceFlow {
   ): Promise<VoiceBotAction[]> {
     const runId = run.id;
     await discardOpenVoicemails(tx, tenantId, run.interactionId, now);
-    await failOpenTransfers(tx, tenantId, run.interactionId, 'RUN_DROPPED', now);
+    // #1372 6d an outside leg still ringing or answered is hung up: the caller goes on without it
+    const legs = await failOpenTransfers(tx, tenantId, run.interactionId, 'RUN_DROPPED', now);
     await tx.$executeRaw`
       UPDATE flow_runs SET status='FAILED',outcome='FAILED',wake_at=NULL,ended_at=${now},updated_at=${now},
         state=jsonb_set(jsonb_set(jsonb_set(jsonb_set(state,'{status}','"FAILED"'),'{vars}','{}'::jsonb),
@@ -526,7 +531,10 @@ export class ManagedVoiceFlow {
           jsonb_build_object('kind','FAILED','nodeId',state->'nodeId','reason',${reason}::text))
       WHERE tenant_id=${tenantId}::uuid AND id=${runId}::uuid`;
     // #1365 a bot session of the run ends with it: the bot is told and its leg hung up
-    return stopVoiceBotSessions(tx, tenantId, run, now);
+    return [
+      ...legs.map((legUuid) => ({ type: 'bot.hangup' as const, legUuid })),
+      ...(await stopVoiceBotSessions(tx, tenantId, run, now)),
+    ];
   }
 
   /** Calls of this node whose flow waits for a key or a playback past its time. */
@@ -972,7 +980,7 @@ export class ManagedVoiceFlow {
       | FlowEvent
       | { type: 'due' }
       | { type: 'bot.leg'; legUuid: string; state: 'answered' | 'ended' }
-      | { type: 'transfer.joined'; legUuid: string },
+      | { type: 'transfer.leg'; legUuid: string; state: 'joined' | 'unjoined' | 'unplaced' },
   ): Promise<
     { actions: VoiceFlowAction[]; event?: FlowEvent; wakeAt?: Date | null } | null | undefined
   > {
@@ -991,7 +999,7 @@ export class ManagedVoiceFlow {
       return event.type === 'playback.result' ||
         event.type === 'digit' ||
         event.type === 'bot.leg' ||
-        event.type === 'transfer.joined'
+        event.type === 'transfer.leg'
         ? null
         : undefined;
     const dial = async () => {
@@ -1028,8 +1036,12 @@ export class ManagedVoiceFlow {
         wakeAt: new Date(now.getTime() + TRANSFER_JOIN_GRACE_MS),
       };
     }
-    if (event.type === 'transfer.joined') {
-      if (!ours(event.legUuid) || row.state !== 'ANSWERED') return null;
+    if (event.type === 'transfer.leg') {
+      if (!ours(event.legUuid)) return null;
+      if (event.state === 'unplaced') return row.state === 'DIALING' ? failed('NOT_PLACED') : null;
+      if (row.state !== 'ANSWERED') return null;
+      if (event.state === 'unjoined')
+        return failed('JOIN_LOST', [{ type: 'bot.hangup', legUuid: event.legUuid }]);
       await joinTransfer(tx, tenantId, row.id, now);
       return { actions: [], event: { type: 'transfer.result', token: wait.token, ok: true } };
     }
@@ -1045,9 +1057,17 @@ export class ManagedVoiceFlow {
           ? row.ringSec * 1_000 + TRANSFER_RING_GRACE_MS
           : TRANSFER_JOIN_GRACE_MS);
       if (now.getTime() < limit) return { actions: [], wakeAt: new Date(limit) };
-      return failed(row.state === 'DIALING' ? 'NOT_ANSWERED' : 'JOIN_LOST', [
-        { type: 'bot.hangup', legUuid: row.legUuid! },
-      ]);
+      if (row.state === 'DIALING')
+        return failed('NOT_ANSWERED', [{ type: 'bot.hangup', legUuid: row.legUuid! }]);
+      // the join was never confirmed: the line is asked whether the caller is with the number before anything is
+      // hung up. A line that cannot tell for long gives up without cutting a call that may be joined (an unjoined
+      // leg ends by itself at its park timeout)
+      if (now.getTime() < row.answeredAt!.getTime() + TRANSFER_JOIN_GIVE_UP_MS)
+        return {
+          actions: [{ type: 'transfer.check', legUuid: row.legUuid! }],
+          wakeAt: new Date(now.getTime() + TRANSFER_JOIN_GRACE_MS),
+        };
+      return failed('JOIN_LOST');
     }
     return undefined;
   }

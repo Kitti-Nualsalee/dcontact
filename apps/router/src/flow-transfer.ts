@@ -17,6 +17,8 @@ export const TRANSFER_PROMPT_SUFFIX = '.xfer';
 export const TRANSFER_RING_GRACE_MS = 5_000;
 /** a leg that answered but whose join was never confirmed is given up after this */
 export const TRANSFER_JOIN_GRACE_MS = 10_000;
+/** how long an unconfirmed join is asked about before the step gives up on it (without hanging up); inside the 30 s the wait has past the ring */
+export const TRANSFER_JOIN_GIVE_UP_MS = 25_000;
 
 export type TransferState = 'PROMPTING' | 'DIALING' | 'ANSWERED' | 'JOINED' | 'FAILED';
 
@@ -99,16 +101,21 @@ export async function failTransfer(
     WHERE tenant_id=${tenantId}::uuid AND id=${id}::uuid AND state IN ('PROMPTING','DIALING','ANSWERED')`;
 }
 
-/** The caller left or the run was dropped: what was still under way fails. Telephony ends the leg with the call. */
+/**
+ * The call ended or the run was dropped: what was still under way fails. Returns the outside legs that were
+ * ringing or answered, for a caller who stays on the line (a call that ended takes its legs with it).
+ */
 export async function failOpenTransfers(
   tx: Tx,
   tenantId: string,
   interactionId: string,
   reason: string,
   now: Date,
-): Promise<void> {
-  await tx.$executeRaw`
+): Promise<string[]> {
+  const rows = await tx.$queryRaw<{ legUuid: string | null }[]>`
     UPDATE voice_flow_transfers SET state='FAILED',reason=${reason},ended_at=${now}
     WHERE tenant_id=${tenantId}::uuid AND interaction_id=${interactionId}::uuid
-      AND state IN ('PROMPTING','DIALING','ANSWERED')`;
+      AND state IN ('PROMPTING','DIALING','ANSWERED')
+    RETURNING leg_uuid::text AS "legUuid"`;
+  return rows.flatMap((row) => (row.legUuid ? [row.legUuid] : []));
 }

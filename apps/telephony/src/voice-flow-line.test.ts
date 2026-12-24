@@ -309,3 +309,17 @@ test('#1372 6d an outside number is dialled over the tenant route, joined for go
   await flowLine.botEnded(call, leg);
   assert.deepEqual(sent, []);
 });
+
+test('#1372 6d the line tells whether the outside leg is joined to the caller', async () => {
+  let reply = call.callUuid;
+  const { flowLine, sent } = line(() => reply);
+  assert.equal(await flowLine.transferJoined(call, leg), true);
+  assert.deepEqual(sent, [`api uuid_getvar ${leg} bridge_uuid`]);
+  reply = '_undef_';
+  assert.equal(await flowLine.transferJoined(call, leg), false);
+  reply = '-ERR No such channel!';
+  assert.equal(await flowLine.transferJoined(call, leg), false);
+  reply = 'something odd';
+  await assert.rejects(flowLine.transferJoined(call, leg), /TRANSFER_UNKNOWN/);
+  await assert.rejects(flowLine.transferJoined(call, 'x y'), /INVALID_TRANSFER/);
+});

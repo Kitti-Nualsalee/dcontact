@@ -496,10 +496,17 @@ export class ManagedVoiceRuntime {
         reason,
       });
     } else if (outcome.kind === 'TRANSFERRED') {
-      // #1372 6d the caller is with an outside number: nothing is hung up, the line ends with that call
-      await transaction.$executeRaw`UPDATE voice_managed_calls SET terminal_reason='TRANSFERRED_OUT' WHERE tenant_id=${tenantId}::uuid AND interaction_id=${call.interactionId}::uuid`;
+      // #1372 6d the caller is with an outside number: nothing is hung up, the line ends with that call.
+      // A call its queue lost before (6b) ends as that loss, like the work does.
+      const lost = await transaction.interaction.findFirst({
+        where: { tenantId, id: call.interactionId, state: 'ABANDONED' },
+        select: { id: true },
+      });
+      const reason = lost ? 'QUEUE_WAIT_EXCEEDED' : 'TRANSFERRED_OUT';
+      await transaction.$executeRaw`UPDATE voice_managed_calls SET terminal_reason=${reason} WHERE tenant_id=${tenantId}::uuid AND interaction_id=${call.interactionId}::uuid`;
       await this.log(transaction, tenantId, call.interactionId, 'interaction.managed_terminal', {
-        reason: 'TRANSFERRED_OUT',
+        reason,
+        transferred: true,
       });
     } else if (outcome.kind === 'FAILED')
       await this.terminal(transaction, tenantId, call, 'FLOW_FAILED', now);
@@ -531,7 +538,7 @@ export class ManagedVoiceRuntime {
         let unplayable: string | undefined;
         let unreached: string | undefined;
         let gone: string | undefined;
-        let joined: string | undefined;
+        let transferLeg: { legUuid: string; state: 'joined' | 'unjoined' | 'unplaced' } | undefined;
         for (const [index, action] of actions.entries()) {
           let result: 'DONE' | 'PLAYING' | 'UNPLAYABLE' | 'DIALING' | 'UNAVAILABLE' | 'GONE' =
             'DONE';
@@ -570,12 +577,24 @@ export class ManagedVoiceRuntime {
               ? await port.dialTransfer(call, action).catch(() => 'UNAVAILABLE' as const)
               : 'UNAVAILABLE';
             if (dialed === 'GONE') result = 'GONE';
-            else if (dialed === 'UNAVAILABLE') gone = action.legUuid;
+            else if (dialed === 'UNAVAILABLE')
+              transferLeg = { legUuid: action.legUuid, state: 'unplaced' };
           } else if (action.type === 'transfer.join') {
-            // a leg that cannot be joined ends; its end is reported and the step takes failed
-            if (await port.joinTransfer?.(call, action.legUuid).catch(() => false))
-              joined = action.legUuid;
-            else await port.hangupBot?.(call, action.legUuid).catch(() => undefined);
+            // a leg that cannot be joined ends; its end is reported and the step takes failed. A join whose answer
+            // was lost is not hung up: the step asks again when it is due (transfer.check)
+            const joinedNow = port.joinTransfer
+              ? await port.joinTransfer(call, action.legUuid).catch(() => undefined)
+              : false;
+            if (joinedNow) transferLeg = { legUuid: action.legUuid, state: 'joined' };
+            else if (joinedNow === false)
+              await port.hangupBot?.(call, action.legUuid).catch(() => undefined);
+          } else if (action.type === 'transfer.check') {
+            // a leg answered but its join was never confirmed: a caller already with it is not cut off
+            const joinedNow = port.transferJoined
+              ? await port.transferJoined(call, action.legUuid).catch(() => undefined)
+              : false;
+            if (joinedNow !== undefined)
+              transferLeg = { legUuid: action.legUuid, state: joinedNow ? 'joined' : 'unjoined' };
           } else if (action.type === 'voicemail.record') {
             // #1372 6c a recording that cannot start ends the step by failed instead of a silent line
             const recorded = port.recordVoicemail
@@ -606,12 +625,12 @@ export class ManagedVoiceRuntime {
           );
           continue;
         }
-        if (joined !== undefined) {
-          const legUuid = joined;
+        if (transferLeg !== undefined) {
+          const leg = transferLeg;
           actions = await this.flowTurn(call, (transaction, current, now) =>
             this.deliver(transaction, call.tenantId, current, now, {
-              type: 'transfer.joined',
-              legUuid,
+              type: 'transfer.leg',
+              ...leg,
             }),
           );
           continue;
@@ -1107,7 +1126,8 @@ export class ManagedVoiceRuntime {
       if (this.flowPort) return;
       // flows were switched off while this call was in one
       // #1365 with flows off this node has no flow port to hang up a bot's leg: the bot is told (`end`) and the leg
-      // ends on its own limit on answer (BOT_MAX_TALK_SEC in telephony)
+      // ends on its own limit on answer (BOT_MAX_TALK_SEC in telephony); #1372 6d an outside leg stops ringing at
+      // its ring time, or ends parked at TRANSFER_PARK_TIMEOUT_SEC once answered
       const { routed } = await this.flow.release(
         transaction,
         tenantId,
