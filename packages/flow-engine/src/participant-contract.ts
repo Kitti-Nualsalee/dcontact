@@ -88,3 +88,49 @@ export async function checkParticipantContract(
 
   return findings;
 }
+
+/** One request to a voice bot: the HTTP status and the parsed JSON body (null for an empty answer). */
+export type VoiceParticipantSend = (
+  request: ParticipantRequestV1,
+) => Promise<{ readonly status: number; readonly body: unknown }>;
+
+/**
+ * #1365 the contract of a voice bot (`VOICE_SIP`): it takes `start` with HTTP 202 and nothing else, talks on the SIP
+ * call the host places to it, then sends one final reply (`resolved` or `handoff`) to `replyUrl`. A `continue` has
+ * no turn to go on to, and a 200 with a final reply ends the step before the bot is ever called.
+ */
+export async function checkVoiceParticipantContract(
+  send: VoiceParticipantSend,
+  options: { sessionPrefix?: string; replyUrl?: string } = {},
+): Promise<ContractFinding[]> {
+  const findings: ContractFinding[] = [];
+  const sessionId = `${options.sessionPrefix ?? 'contract-voice'}-${Math.random().toString(36).slice(2, 10)}`;
+  const start = request(sessionId, 1, 'start', {
+    channel: 'VOICE',
+    inputs: { customerName: 'Test' },
+    replyUrl: options.replyUrl ?? 'https://dcontact.example/api/v1/flow-callbacks/contract',
+  });
+  const attempt = async (scenario: string, run: () => Promise<void>) => {
+    try {
+      await run();
+    } catch (error) {
+      findings.push({ scenario, problem: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  const taken = async () => {
+    const { status, body } = await send(start);
+    if (status !== 202)
+      throw new Error(
+        `answered ${status}${body && typeof body === 'object' && 'status' in body ? ` with ${String((body as { status: unknown }).status)}` : ''}, not 202`,
+      );
+  };
+  await attempt('start is taken with HTTP 202, to be called and to report later', taken);
+  await attempt('the same start sent again is taken again', taken);
+  await attempt('end is accepted', async () => {
+    const { status } = await send(
+      request(sessionId, 2, 'end', { channel: 'VOICE', reason: 'FLOW_STOPPED' }),
+    );
+    if (status < 200 || status >= 300) throw new Error(`answered ${status}`);
+  });
+  return findings;
+}

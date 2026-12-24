@@ -28,6 +28,7 @@ import { loadFlowBusinessHours } from './flow-environment.js';
 import {
   VOICE_BOT_POLL_MS,
   closeVoiceBotSessions,
+  stopVoiceBotSessions,
   voiceBotDue,
   voiceBotLeg,
   voiceBotSend,
@@ -81,6 +82,8 @@ export interface ManagedVoiceFlowPort {
   bridgeBot?(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean>;
   /** #1365 ends the bot's leg; the caller stays on the line for the flow. */
   hangupBot?(call: ManagedVoiceFlowCall, legUuid: string): Promise<void>;
+  /** #1365 whether the bot's leg is still up (true when it cannot be told) */
+  botAlive?(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean>;
 }
 
 /** Playback token of the waiting sound; the engine's own tokens never look like this. */
@@ -262,7 +265,7 @@ export class ManagedVoiceFlow {
           tx,
           tenantId,
           run,
-          bot.poll ? new Date(now.getTime() + VOICE_BOT_POLL_MS) : null,
+          bot.poll ? new Date(now.getTime() + (bot.pollMs ?? VOICE_BOT_POLL_MS)) : null,
         );
         return actions.length ? { kind: 'OPEN', actions } : null;
       }
@@ -294,13 +297,15 @@ export class ManagedVoiceFlow {
       // a run that cannot be stepped any more must not keep the call open
       await tx.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_abandon`;
       const run = await this.openRun(tx, tenantId, interactionId);
-      if (run) await this.discard(tx, tenantId, run.id, now, 'STEP_FAILED');
+      // the caller left: telephony hangs up the bot's leg with the call (callerGone)
+      if (run) await this.discard(tx, tenantId, run, now, 'STEP_FAILED');
     }
   }
 
   /**
    * Gives the call to the number's own queue without running the flow: flows were switched off while the call
-   * was in one, or its step breaks every time. Returns false when that queue cannot take it.
+   * was in one, or its step breaks every time. `routed` is false when that queue cannot take it; `actions` hang up
+   * the leg of a bot the caller was on (they go before the queue's waiting sound).
    */
   async release(
     tx: Tx,
@@ -308,31 +313,31 @@ export class ManagedVoiceFlow {
     interactionId: string,
     now: Date,
     reason: 'FLOWS_OFF' | 'STEP_FAILED',
-  ): Promise<boolean> {
+  ): Promise<{ routed: boolean; actions: VoiceBotAction[] }> {
     const run = await this.openRun(tx, tenantId, interactionId);
-    if (!run) return false;
+    if (!run) return { routed: false, actions: [] };
     const routed = await this.fallback(tx, tenantId, run, now, reason, null);
-    await this.discard(tx, tenantId, run.id, now, reason);
-    return routed;
+    const actions = await this.discard(tx, tenantId, run, now, reason);
+    return { routed, actions };
   }
 
   /** Ends a run without the engine; what the caller entered is dropped, as it cannot be masked by the flow. */
   private async discard(
     tx: Tx,
     tenantId: string,
-    runId: string,
+    run: RunRow,
     now: Date,
     reason: string,
-  ): Promise<void> {
+  ): Promise<VoiceBotAction[]> {
+    const runId = run.id;
     await tx.$executeRaw`
       UPDATE flow_runs SET status='FAILED',outcome='FAILED',wake_at=NULL,ended_at=${now},updated_at=${now},
         state=jsonb_set(jsonb_set(jsonb_set(jsonb_set(state,'{status}','"FAILED"'),'{vars}','{}'::jsonb),
           '{wait}','null'::jsonb),'{outcome}',
           jsonb_build_object('kind','FAILED','nodeId',state->'nodeId','reason',${reason}::text))
       WHERE tenant_id=${tenantId}::uuid AND id=${runId}::uuid`;
-    // #1365 a bot session of the run ends with it; nothing drives it again
-    await tx.$executeRaw`UPDATE automation_sessions SET status='ENDED',ended_at=${now},voice_answer=NULL
-      WHERE tenant_id=${tenantId}::uuid AND run_id=${runId}::uuid AND status='OPEN'`;
+    // #1365 a bot session of the run ends with it: the bot is told and its leg hung up
+    return stopVoiceBotSessions(tx, tenantId, run, now);
   }
 
   /** Calls of this node whose flow waits for a key or a playback past its time. */

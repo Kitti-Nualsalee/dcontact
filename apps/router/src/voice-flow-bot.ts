@@ -4,8 +4,10 @@
  * - The session starts like an outside chat bot's: a `start` request of `dc.participant.v1` is written for the API's
  *   outbound worker, which signs and sends it to the participant's endpoint (with the inputs the node lists, redacted
  *   as the participant says). The SIP call carries only the session id.
- * - Once the bot took the request (HTTP 202, or a `continue` answer) the host dials it at its outside number over the
- *   tenant's outside route and joins the caller to it. Nothing of the call with the bot is recorded.
+ * - Once the bot took the request (HTTP 202 and nothing else: a voice bot reports once, at the end of its call, so a
+ *   `continue` is an invalid reply and a 200 with `resolved`/`handoff` ends the step without a call) the host dials it
+ *   at its outside number over the tenant's outside route and joins the caller to it. Nothing of the call with the
+ *   bot is recorded.
  * - The bot reports to the `replyUrl` of the request. The API keeps that answer on the session and wakes the run; the
  *   host gives it to the flow on its next tick and hangs up the bot's leg if it is still there.
  * - A bot that hangs up without reporting is a failure; one that never took the request is late (timeout).
@@ -36,6 +38,11 @@ const RING_GRACE_MS = 5_000;
  * the report before the bot counts as failed.
  */
 const REPORT_GRACE_MS = 4_000;
+/**
+ * how often the leg of a bot the caller talks to is checked: its end is an ESL event, which a restart or a lost
+ * connection of the telephony node can miss, and the caller would hear silence until the session's limit
+ */
+export const VOICE_BOT_CHECK_MS = 5_000;
 
 export type VoiceBotAction =
   | {
@@ -48,7 +55,9 @@ export type VoiceBotAction =
     }
   /** the bot's leg answered: the caller is joined to it */
   | { type: 'bot.bridge'; legUuid: string }
-  | { type: 'bot.hangup'; legUuid: string };
+  | { type: 'bot.hangup'; legUuid: string }
+  /** is the bot's leg still up? One that is gone is reported as `bot.leg` ended */
+  | { type: 'bot.check'; legUuid: string };
 
 interface BotRun {
   id: string;
@@ -142,7 +151,7 @@ export async function voiceBotSend(
 
 /**
  * A due run waiting for its voice bot: the bot's answer kept by the API, the call to dial once the bot took the
- * request, or nothing yet. `poll` = look again soon (the bot has not taken the call).
+ * request, or nothing yet. `poll` = look again soon (the bot has not taken the call), after `pollMs` when set.
  */
 export async function voiceBotDue(
   tx: Tx,
@@ -150,7 +159,7 @@ export async function voiceBotDue(
   run: BotRun,
   now: Date,
   ringSec: number,
-): Promise<{ event: BotEvent | null; actions: VoiceBotAction[]; poll: boolean }> {
+): Promise<{ event: BotEvent | null; actions: VoiceBotAction[]; poll: boolean; pollMs?: number }> {
   const wait = run.state.wait;
   const nothing = { event: null, actions: [], poll: false };
   if (wait?.kind !== 'PARTICIPANT') return nothing;
@@ -182,7 +191,14 @@ export async function voiceBotDue(
     };
   }
   if (session.voiceDialedAt) {
-    if (session.voiceAnsweredAt) return nothing;
+    // the caller talks to the bot: its leg is checked now and then, in case its end was missed
+    if (session.voiceAnsweredAt)
+      return {
+        event: null,
+        actions: session.voiceLegUuid ? [{ type: 'bot.check', legUuid: session.voiceLegUuid }] : [],
+        poll: true,
+        pollMs: VOICE_BOT_CHECK_MS,
+      };
     // dialled and still ringing: an answer or an end comes as `bot.leg`; a leg that never reports is unreachable
     if (now.getTime() - session.voiceDialedAt.getTime() < ringSec * 1_000 + RING_GRACE_MS)
       return { ...nothing, poll: true };
@@ -314,6 +330,51 @@ export async function closeVoiceBotSessions(
           : {}),
       },
     });
+    if (session.voiceLegUuid) hangups.push({ type: 'bot.hangup', legUuid: session.voiceLegUuid });
+  }
+  return hangups;
+}
+
+/**
+ * A run that ends without the engine (its step breaks, or flows were switched off): its bot sessions end with it,
+ * each bot is told (`end`, FLOW_STOPPED) and its leg is hung up, so the caller does not stay on a bot while queued.
+ */
+export async function stopVoiceBotSessions(
+  tx: Tx,
+  tenantId: string,
+  run: BotRun,
+  now: Date,
+): Promise<VoiceBotAction[]> {
+  const open = await tx.$queryRaw<
+    { id: string; participantId: string; voiceLegUuid: string | null; turn: number | null }[]
+  >`
+    UPDATE automation_sessions s SET status = 'ENDED', ended_at = ${now}, voice_answer = NULL
+    WHERE s.tenant_id = ${tenantId}::uuid AND s.run_id = ${run.id}::uuid AND s.status = 'OPEN'
+    RETURNING s.id, s.participant_id AS "participantId", s.voice_leg_uuid AS "voiceLegUuid",
+      (SELECT max(r.turn) FROM flow_outbound_requests r
+        WHERE r.tenant_id = s.tenant_id AND r.session_id = s.id) AS turn`;
+  const hangups: VoiceBotAction[] = [];
+  for (const session of open) {
+    // a bot that never got its start has nothing to end
+    if (session.turn !== null)
+      await writeRequest(
+        tx,
+        tenantId,
+        run,
+        {
+          type: 'participant.send',
+          token: null,
+          nodeId: run.state.nodeId ?? '',
+          participantId: session.participantId,
+          sessionKey: '',
+          turn: session.turn + 1,
+          event: 'end',
+          reason: 'FLOW_STOPPED',
+          deadlineMs: 5_000,
+        },
+        session.id,
+        null,
+      );
     if (session.voiceLegUuid) hangups.push({ type: 'bot.hangup', legUuid: session.voiceLegUuid });
   }
   return hangups;

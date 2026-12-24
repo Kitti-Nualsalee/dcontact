@@ -183,6 +183,12 @@ export class FlowOutboundWorker {
    * #1365 a round for every tenant with a voice bot switched on. Their requests are written in the telephony node,
    * which cannot wake this worker, so they are looked for every second; a round with nothing to send is one query.
    */
+  /** #1365 a voice bot of this tenant was added or switched on: its requests are sent from the next second */
+  noteVoiceBot(tenantId: string): void {
+    if (!this.voiceTenants.ids.includes(tenantId))
+      this.voiceTenants = { ...this.voiceTenants, ids: [...this.voiceTenants.ids, tenantId] };
+  }
+
   async runVoice(): Promise<void> {
     const now = this.now().getTime();
     if (now - this.voiceTenants.at >= VOICE_TENANTS_MS) {

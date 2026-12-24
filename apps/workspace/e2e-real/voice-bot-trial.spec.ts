@@ -108,7 +108,12 @@ async function voiceBots(call: Call) {
       expectedRevision: endpoint!.revision,
     });
   const ensure = async (name: string, dialNumber: string) => {
-    const body = { kind: 'VOICE_SIP', connectionId: endpoint!.id, dialNumber };
+    const body = {
+      kind: 'VOICE_SIP',
+      connectionId: endpoint!.id,
+      dialNumber,
+      monthlySessionLimit: 1000,
+    };
     const found = list.participants.find((p) => p.name === name);
     if (!found)
       return (

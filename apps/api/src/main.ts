@@ -797,6 +797,11 @@ if (flowsEnabled) {
   // a private endpoint is for a test stack only: say so where an operator reads the start of the log
   if (flowConnectionsAllowPrivate)
     console.warn(JSON.stringify({ event: 'flow.connections.allow_private', enabled: true }));
+  // #1365 a voice bot reports only through replyUrl: without a callback base every call to one fails
+  if (!flowCallbackBaseUrl)
+    console.warn(
+      JSON.stringify({ event: 'flow.callback_base_missing', effect: 'voice bots cannot report' }),
+    );
   void worker.discover().catch((error: unknown) =>
     console.error(
       JSON.stringify({
@@ -1224,6 +1229,7 @@ class WorkspaceSessionController {
             provide: FLOW_AUTOMATION,
             useValue: new FlowAutomation(prisma, flowAutomationBox, {
               allowPrivate: flowConnectionsAllowPrivate,
+              onVoiceBot: (tenantId) => flowOutbound?.noteVoiceBot(tenantId),
             }),
           },
           {

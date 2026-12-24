@@ -123,7 +123,7 @@ test('a voice bot is dialled over the tenant route with only its session id; the
   assert.equal(
     sent.at(-1),
     `bgapi originate {origination_caller_id_number=021000011,origination_uuid=${leg},originate_timeout=10,` +
-      `sip_h_X-DContact-Session=${session},ignore_display_updates=true,park_timeout=960,dcontact_bot_call=${call.callUuid}}sofia/gateway/carrier/0820000001 &park()`,
+      `sip_h_X-DContact-Session=${session},ignore_display_updates=true,park_timeout=960,execute_on_answer='sched_hangup +960 ALLOTTED_TIMEOUT',dcontact_bot_call=${call.callUuid}}sofia/gateway/carrier/0820000001 &park()`,
   );
   assert.ok(!sent.join('\n').includes('0812345678'), 'the caller number is not sent');
   // a number without a route, or a refused originate, is a bot that cannot be called
@@ -209,4 +209,13 @@ test('a bot leg that answers for a caller this process does not hold is hung up'
   assert.deepEqual(sent, [`api uuid_kill ${leg}`]);
   await flowLine.strayBot('not-a-uuid');
   assert.equal(sent.length, 1);
+});
+
+test('#1365 the leg of a bot the caller talks to can be checked', async () => {
+  const { flowLine } = line((command) =>
+    command.includes('uuid_exists') ? (command.includes(leg) ? 'false' : 'true') : '+OK',
+  );
+  assert.equal(await flowLine.botAlive(call, leg), false);
+  assert.equal(await flowLine.botAlive(call, session), true);
+  await assert.rejects(flowLine.botAlive(call, 'x y'), /INVALID_BOT/);
 });

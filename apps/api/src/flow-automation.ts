@@ -177,6 +177,8 @@ export interface FlowAutomationOptions {
   /** `FLOW_CONNECTIONS_ALLOW_PRIVATE=on`: plain http and internal endpoints (dev and Solo only) */
   allowPrivate: boolean;
   now?: () => Date;
+  /** #1365 a voice bot was added or changed: the worker that sends voice bots' requests looks at the tenant at once */
+  onVoiceBot?: (tenantId: string) => void;
 }
 
 export class FlowAutomation {
@@ -409,7 +411,7 @@ export class FlowAutomation {
     tx: Tx,
     tenantId: string,
     input: Record<string, unknown>,
-    current: { kind: string } | null,
+    current: { kind: string; monthlySessionLimit: number | null } | null,
   ) {
     const data: {
       name?: string;
@@ -460,36 +462,65 @@ export class FlowAutomation {
           ? null
           : parseInteger(input.monthlySessionLimit, 'monthlySessionLimit', 1, SESSION_LIMIT_MAX);
     if (input.enabled !== undefined) data.enabled = parseBoolean(input.enabled, 'enabled');
+    // #1365 every call through a voice bot is an outside call the tenant pays for, and callers decide how many: owner
+    // decided 24 Dec 2026 that a voice bot always has a monthly limit
+    if (
+      kind === 'VOICE_SIP' &&
+      (data.monthlySessionLimit !== undefined
+        ? data.monthlySessionLimit
+        : (current?.monthlySessionLimit ?? null)) === null
+    )
+      throw invalid('monthlySessionLimit');
     return data;
+  }
+
+  /** after the commit: a voice bot that is on can take calls without waiting for the worker's next look */
+  private voiceBotNoted<T extends { participant: { kind: string; enabled: boolean } }>(
+    tenantId: string,
+    result: T,
+  ): T {
+    if (result.participant.kind === 'VOICE_SIP' && result.participant.enabled)
+      this.options.onVoiceBot?.(tenantId);
+    return result;
   }
 
   async createParticipant(actor: AutomationActor, body: unknown) {
     const input = record(body);
     const id = randomUUID();
     try {
-      return await this.tenant(actor.tenantId, async (tx) => {
-        await requireAdmin(tx, actor);
-        const data = await this.parseParticipant(tx, actor.tenantId, input, null);
-        await tx.automationParticipant.create({
-          data: {
-            tenantId: actor.tenantId,
-            id,
-            name: data.name!,
-            kind: data.kind!,
-            ...(data.connectionId ? { connectionId: data.connectionId } : {}),
-            ...(data.script !== undefined ? { script: data.script } : {}),
-            ...(data.dialNumber ? { dialNumber: data.dialNumber } : {}),
-            ...(data.redact ? { redact: data.redact } : {}),
-            ...(data.monthlySessionLimit !== undefined
-              ? { monthlySessionLimit: data.monthlySessionLimit }
-              : {}),
-            ...(data.enabled !== undefined ? { enabled: data.enabled } : {}),
-          } as never,
-        });
-        const [view] = await this.participantViews(tx, actor.tenantId, id);
-        await this.audit(tx, actor, { kind: 'PARTICIPANT', id }, 'CREATED', null, auditable(view));
-        return { participant: view! };
-      });
+      return this.voiceBotNoted(
+        actor.tenantId,
+        await this.tenant(actor.tenantId, async (tx) => {
+          await requireAdmin(tx, actor);
+          const data = await this.parseParticipant(tx, actor.tenantId, input, null);
+          await tx.automationParticipant.create({
+            data: {
+              tenantId: actor.tenantId,
+              id,
+              name: data.name!,
+              kind: data.kind!,
+              ...(data.connectionId ? { connectionId: data.connectionId } : {}),
+              ...(data.script !== undefined ? { script: data.script } : {}),
+              ...(data.dialNumber ? { dialNumber: data.dialNumber } : {}),
+              ...(data.redact ? { redact: data.redact } : {}),
+              ...(data.monthlySessionLimit !== undefined
+                ? { monthlySessionLimit: data.monthlySessionLimit }
+                : {}),
+              ...(data.enabled !== undefined ? { enabled: data.enabled } : {}),
+            } as never,
+          });
+          const [view] = await this.participantViews(tx, actor.tenantId, id);
+          await this.audit(
+            tx,
+            actor,
+            { kind: 'PARTICIPANT', id },
+            'CREATED',
+            null,
+            auditable(view),
+          );
+          return { participant: view! };
+        }),
+      );
     } catch (error) {
       if (nameTaken(error)) throw new FlowError('NAME_TAKEN', { field: 'name' });
       throw error;
@@ -501,28 +532,31 @@ export class FlowAutomation {
     const input = record(body);
     const expected = parseRevision(input.expectedRevision);
     try {
-      return await this.tenant(actor.tenantId, async (tx) => {
-        await requireAdmin(tx, actor);
-        const [current] = await this.participantViews(tx, actor.tenantId, id);
-        if (!current) throw new FlowError('NOT_FOUND');
-        if (current.revision !== expected) throw new FlowError('REVISION_CONFLICT');
-        const data = await this.parseParticipant(tx, actor.tenantId, input, current);
-        const updated = await tx.automationParticipant.updateMany({
-          where: { tenantId: actor.tenantId, id, revision: expected },
-          data: { ...data, revision: { increment: 1 }, updatedAt: this.now() } as never,
-        });
-        if (updated.count !== 1) throw new FlowError('REVISION_CONFLICT');
-        const [view] = await this.participantViews(tx, actor.tenantId, id);
-        await this.audit(
-          tx,
-          actor,
-          { kind: 'PARTICIPANT', id },
-          'UPDATED',
-          auditable(current),
-          auditable(view),
-        );
-        return { participant: view! };
-      });
+      return this.voiceBotNoted(
+        actor.tenantId,
+        await this.tenant(actor.tenantId, async (tx) => {
+          await requireAdmin(tx, actor);
+          const [current] = await this.participantViews(tx, actor.tenantId, id);
+          if (!current) throw new FlowError('NOT_FOUND');
+          if (current.revision !== expected) throw new FlowError('REVISION_CONFLICT');
+          const data = await this.parseParticipant(tx, actor.tenantId, input, current);
+          const updated = await tx.automationParticipant.updateMany({
+            where: { tenantId: actor.tenantId, id, revision: expected },
+            data: { ...data, revision: { increment: 1 }, updatedAt: this.now() } as never,
+          });
+          if (updated.count !== 1) throw new FlowError('REVISION_CONFLICT');
+          const [view] = await this.participantViews(tx, actor.tenantId, id);
+          await this.audit(
+            tx,
+            actor,
+            { kind: 'PARTICIPANT', id },
+            'UPDATED',
+            auditable(current),
+            auditable(view),
+          );
+          return { participant: view! };
+        }),
+      );
     } catch (error) {
       if (nameTaken(error)) throw new FlowError('NAME_TAKEN', { field: 'name' });
       throw error;

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { Prisma, PrismaClient } from '@d-contact/db';
 import { compileFlow, type FlowDocumentV1 } from '@d-contact/flow-engine';
-import type { ManagedVoiceFlowPort } from './managed-voice-flow.js';
+import type { ManagedVoiceFlow, ManagedVoiceFlowPort } from './managed-voice-flow.js';
 import { ManagedVoiceRuntime } from './managed-voice-runtime.js';
 import type { ManagedVoiceDirectPort } from './managed-voice-contracts.js';
 
@@ -20,7 +20,8 @@ type Line =
   | { do: 'wait'; clips: readonly string[] }
   | { do: 'dial'; legUuid: string; sessionId: string; number: string; ringSec: number }
   | { do: 'bridge'; legUuid: string }
-  | { do: 'hangup'; legUuid: string };
+  | { do: 'hangup'; legUuid: string }
+  | { do: 'check'; legUuid: string };
 
 /** greet nothing: the bot takes the call at once; it resolves (end), hands over (queue) or fails (end) */
 function botDocument(participantId: string, queueId: string): FlowDocumentV1 {
@@ -182,6 +183,7 @@ async function fixture(
     VALUES(${tenantId}::uuid,1,'UAT_EXPLICIT',10,10,10,10,'test',clock_timestamp(),'test','test',${JSON.stringify([{ destinationId, telephonyNodeId: NODE }])}::jsonb)`;
 
   const line: Line[] = [];
+  const alive = { value: true };
   const flowPort: ManagedVoiceFlowPort = {
     answer: async () => {
       line.push({ do: 'answer' });
@@ -207,6 +209,10 @@ async function fixture(
       return true;
     },
     hangupBot: async (_call, legUuid) => void line.push({ do: 'hangup', legUuid }),
+    botAlive: async (_call, legUuid) => {
+      line.push({ do: 'check', legUuid });
+      return alive.value;
+    },
   };
   const directPort: ManagedVoiceDirectPort = {
     readback: async () => ({ callerExists: true, blegExists: true }),
@@ -253,6 +259,7 @@ async function fixture(
     owner,
     tenantId,
     flowQueueId,
+    alive,
     participantId,
     line,
     errors,
@@ -514,4 +521,46 @@ test('a restriction on the whole tenant keeps the call from the bot, though the 
   const run = await f.owner.flowRun.findFirstOrThrow({ where: { tenantId: f.tenantId } });
   const trace = (run.state as { trace: { note?: string }[] }).trace;
   assert.ok(trace.some((entry) => entry.note === 'participant-error:RESTRICTED'));
+});
+
+test('while the caller talks to the bot its leg is checked; a leg whose end was missed counts as a hang-up', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  const dialed = await f.took();
+  await f.leg(dialed.legUuid, 'answered');
+  await f.due();
+  assert.deepEqual(f.line.at(-1), { do: 'check', legUuid: dialed.legUuid });
+  const run = await f.owner.flowRun.findFirstOrThrow({ where: { tenantId: f.tenantId } });
+  const wait = run.wakeAt!.getTime() - Date.now();
+  assert.ok(wait > 3_000 && wait <= 5_500, `looked at again in about five seconds (${wait} ms)`);
+  // the leg went while the telephony node did not hear it end
+  f.alive.value = false;
+  await f.due();
+  assert.ok((await f.session())?.voiceEndedAt, 'the missed end is noted');
+  await f.owner
+    .$executeRaw`UPDATE automation_sessions SET voice_ended_at=voice_ended_at-interval '10 seconds'
+    WHERE tenant_id=${f.tenantId}::uuid`;
+  await f.due();
+  assert.equal((await f.session())?.status, 'FAILED');
+});
+
+test('a run released to the queue while the caller is on the bot hangs the bot up and tells it', async (t) => {
+  const f = await fixture(t);
+  await f.created();
+  const dialed = await f.took();
+  await f.leg(dialed.legUuid, 'answered');
+  const interactionId = (await f.interaction()).id;
+  const flow = (f.runtime as unknown as { flow: ManagedVoiceFlow }).flow;
+  const released = await f.owner.$transaction((tx) =>
+    flow.release(tx, f.tenantId, interactionId, new Date(), 'STEP_FAILED'),
+  );
+  assert.equal(released.routed, true);
+  assert.deepEqual(released.actions, [{ type: 'bot.hangup', legUuid: dialed.legUuid }]);
+  assert.equal((await f.session())?.status, 'ENDED');
+  const end = (await f.requests()).at(-1)!;
+  assert.equal(end.turn, 2);
+  assert.deepEqual(
+    [(end.payload as { event: string }).event, (end.payload as { reason: string }).reason],
+    ['end', 'FLOW_STOPPED'],
+  );
 });

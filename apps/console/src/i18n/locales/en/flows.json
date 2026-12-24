@@ -1005,7 +1005,8 @@
       "dialNumber": "Bot's number",
       "dialNumberHelp": "The outside number D-Contact calls the bot on, for example 021234567 or +6621234567. The bot sees your organization's number, not the customer's",
       "calls": "calls {{number}} through {{name}}",
-      "redactHelpVoice": "The variables a Bot step sends are checked before they leave D-Contact. Ticked items are replaced with a marker such as [PHONE]"
+      "redactHelpVoice": "The variables a Bot step sends are checked before they leave D-Contact. Ticked items are replaced with a marker such as [PHONE]",
+      "limitHelpVoice": "Required for a voice bot: every call handed to it is an outside call you pay for. Past the limit, new calls skip the bot and follow the Bot unavailable exit"
     },
     "endpoints": {
       "title": "Endpoints",
@@ -1044,7 +1045,8 @@
       "script": "The script isn't valid. Check it against the sample",
       "scriptJson": "The script isn't valid JSON. Check brackets, quotes and commas",
       "scriptAt": "The script isn't valid at {{path}}",
-      "dialNumber": "Enter an outside number such as 021234567 or +6621234567"
+      "dialNumber": "Enter an outside number such as 021234567 or +6621234567",
+      "limitVoice": "A voice bot needs a monthly limit"
     },
     "step": {
       "missing": "Removed — choose another",

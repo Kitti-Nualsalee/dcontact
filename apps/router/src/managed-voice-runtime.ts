@@ -447,7 +447,7 @@ export class ManagedVoiceRuntime {
       // the same step would break again every second while the caller hears nothing
       await transaction.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_step`;
       this.onFlowError(`voice flow step failed (interaction ${call.interactionId})`, error);
-      const routed = await this.flow.release(
+      const { routed, actions: hangups } = await this.flow.release(
         transaction,
         tenantId,
         call.interactionId,
@@ -458,7 +458,8 @@ export class ManagedVoiceRuntime {
         call,
         await this.findCall(transaction, tenantId, call.callUuid, call.telephonyNodeId),
       );
-      call.actions = routed ? [{ type: 'wait', clips: [] }] : [];
+      // #1365 off the bot first, so the caller waits in the queue and not on the bot's line
+      call.actions = [...hangups, ...(routed ? [{ type: 'wait' as const, clips: [] }] : [])];
       await this.settle(
         transaction,
         tenantId,
@@ -514,6 +515,7 @@ export class ManagedVoiceRuntime {
       while (actions.length) {
         let unplayable: string | undefined;
         let unreached: string | undefined;
+        let gone: string | undefined;
         for (const [index, action] of actions.entries()) {
           let result: 'DONE' | 'PLAYING' | 'UNPLAYABLE' | 'DIALING' | 'UNAVAILABLE' | 'GONE' =
             'DONE';
@@ -542,6 +544,10 @@ export class ManagedVoiceRuntime {
               await port.hangupBot?.(call, action.legUuid).catch(() => undefined);
           } else if (action.type === 'bot.hangup') {
             await port.hangupBot?.(call, action.legUuid).catch(() => undefined);
+          } else if (action.type === 'bot.check') {
+            // a leg whose end was missed (a restart, a lost ESL connection) ends the bot's turn as a hang-up
+            if (port.botAlive && !(await port.botAlive(call, action.legUuid).catch(() => true)))
+              gone = action.legUuid;
           }
           // playing something else already replaces the current sound
           else if (!actions.slice(index + 1).some(({ type }) => type === 'play' || type === 'wait'))
@@ -558,6 +564,17 @@ export class ManagedVoiceRuntime {
               type: 'participant.error',
               token,
               error: 'UNAVAILABLE',
+            }),
+          );
+          continue;
+        }
+        if (gone !== undefined) {
+          const legUuid = gone;
+          actions = await this.flowTurn(call, (transaction, current, now) =>
+            this.deliver(transaction, call.tenantId, current, now, {
+              type: 'bot.leg',
+              legUuid,
+              state: 'ended',
             }),
           );
           continue;
@@ -1041,8 +1058,16 @@ export class ManagedVoiceRuntime {
     if (call.flowPhase === 'FLOW') {
       if (this.flowPort) return;
       // flows were switched off while this call was in one
-      if (!(await this.flow.release(transaction, tenantId, call.interactionId, now, 'FLOWS_OFF')))
-        return this.terminal(transaction, tenantId, call, 'FLOW_FAILED', now);
+      // #1365 with flows off this node has no flow port to hang up a bot's leg: the bot is told (`end`) and the leg
+      // ends on its own limit on answer (BOT_MAX_TALK_SEC in telephony)
+      const { routed } = await this.flow.release(
+        transaction,
+        tenantId,
+        call.interactionId,
+        now,
+        'FLOWS_OFF',
+      );
+      if (!routed) return this.terminal(transaction, tenantId, call, 'FLOW_FAILED', now);
       Object.assign(
         call,
         await this.findCall(transaction, tenantId, call.callUuid, call.telephonyNodeId),

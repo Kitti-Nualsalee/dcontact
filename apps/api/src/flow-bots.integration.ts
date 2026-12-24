@@ -1345,6 +1345,7 @@ test('a voice bot has an outside number, and only a voice flow can hand a call t
         kind: 'VOICE_SIP',
         connectionId: connection.id,
         dialNumber,
+        monthlySessionLimit: 100,
       }),
       refused('dialNumber'),
     );
@@ -1362,6 +1363,7 @@ test('a voice bot has an outside number, and only a voice flow can hand a call t
     kind: 'VOICE_SIP',
     connectionId: connection.id,
     dialNumber: ' 0820000001 ',
+    monthlySessionLimit: 100,
   });
   assert.equal(voiceBot.kind, 'VOICE_SIP');
   assert.equal(voiceBot.dialNumber, '0820000001');
@@ -1376,6 +1378,23 @@ test('a voice bot has an outside number, and only a voice flow can hand a call t
       dialNumber: 'x',
     }),
     refused('dialNumber'),
+  );
+  // every call to a voice bot is an outside call: it always has a monthly limit (owner, 24 Dec 2026)
+  await assert.rejects(
+    t.automation.createParticipant(t.admin, {
+      name: 'Voice bot without limit',
+      kind: 'VOICE_SIP',
+      connectionId: connection.id,
+      dialNumber: '0820000002',
+    }),
+    refused('monthlySessionLimit'),
+  );
+  await assert.rejects(
+    t.automation.updateParticipant(t.admin, voiceBot.id, {
+      expectedRevision: changed.revision,
+      monthlySessionLimit: null,
+    }),
+    refused('monthlySessionLimit'),
   );
   const { participant: chatBot } = await t.automation.createParticipant(t.admin, {
     name: 'Chat bot',
@@ -1418,6 +1437,7 @@ test('a voice bot gets its request with a replyUrl, and its signed report is kep
     kind: 'VOICE_SIP',
     connectionId: connection.id,
     dialNumber: '0820000001',
+    monthlySessionLimit: 100,
   });
   const authoring = new FlowAuthoring(application);
   const flow = await authoring.create(t.admin, {
