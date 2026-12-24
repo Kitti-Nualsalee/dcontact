@@ -20,6 +20,7 @@ import {
   FLOW_SCHEMA_VERSION,
   FLOW_STEP_NODE_TYPES,
   RESERVED_PORT_IDS,
+  isOptionalPort,
   outputPorts,
   type CustomerField,
   type FlowDocumentV1,
@@ -1187,7 +1188,7 @@ export function compileFlow(input: unknown): CompileFlowResult {
   });
   for (const [id, ports] of portsOf)
     for (const portId of ports)
-      if (next.get(id)![portId] === undefined)
+      if (next.get(id)![portId] === undefined && !isOptionalPort(nodes.get(id)!, portId))
         out.error('PORT_UNCONNECTED', `port ${portId} of ${id} must lead to a node`, {
           nodeId: id,
           portId,

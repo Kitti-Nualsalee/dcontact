@@ -1218,7 +1218,35 @@ export class ManagedVoiceRuntime {
   ): Promise<void> {
     if (await this.overflow(transaction, tenantId, call, now))
       return this.advance(transaction, tenantId, call, now);
+    if (await this.backToFlow(transaction, tenantId, call, now)) return;
     await this.terminal(transaction, tenantId, call, this.limitReason(call), now);
+  }
+
+  /**
+   * #1372 6b a flow that waits with its call (its queue step's `overflow` exit is connected) takes it back when the
+   * wait runs out: the offer in progress is withdrawn and the flow goes on by `overflow`
+   */
+  private async backToFlow(
+    transaction: Prisma.TransactionClient,
+    tenantId: string,
+    call: ManagedCall,
+    now: Date,
+  ): Promise<boolean> {
+    if (call.flowPhase !== 'QUEUED' || !this.flowPort) return false;
+    const token = await this.flow.queueWait(transaction, tenantId, call.interactionId);
+    if (!token) return false;
+    // as at an overflow: the Agent who was rung is let go and the offer counts as not answered
+    const current = await this.offer(transaction, tenantId, call.currentOfferId);
+    if (current?.outcome === 'PENDING') await this.timeOut(transaction, tenantId, call, current);
+    await this.flow.backToFlow(transaction, tenantId, call.interactionId);
+    Object.assign(
+      call,
+      await this.findCall(transaction, tenantId, call.callUuid, call.telephonyNodeId),
+    );
+    // the waiting sound stops; a sound the flow plays next replaces it anyway
+    this.act(call, { type: 'stop' });
+    await this.deliver(transaction, tenantId, call, now, { type: 'queue.overflow', token });
+    return true;
   }
 
   private async overflow(
@@ -1335,6 +1363,15 @@ export class ManagedVoiceRuntime {
     if (!updated)
       return this.advance(transaction, event.tenantId, call, await this.now(transaction));
     await transaction.$executeRaw`UPDATE voice_managed_offers SET outcome='ANSWERED' WHERE tenant_id=${event.tenantId}::uuid AND id=${offer.id}::uuid AND outcome='PENDING'`;
+    // #1372 6b a flow that waited with the call is over once an Agent has it
+    if (call.flowPhase === 'QUEUED' && this.flowPort) {
+      const token = await this.flow.queueWait(transaction, event.tenantId, call.interactionId);
+      if (token)
+        await this.flow.deliver(transaction, event.tenantId, call.interactionId, now, {
+          type: 'queue.taken',
+          token,
+        });
+    }
     await recordVoiceHandlingAttribution(transaction, {
       tenantId: event.tenantId,
       interactionId: call.interactionId,
@@ -2276,7 +2313,8 @@ export class ManagedVoiceRuntime {
       data: { state: 'ABANDONED', endedAt: now, offerExpiresAt: null, requeueAt: null },
     });
     if (!changed.count) return;
-    if (call.flowPhase === 'FLOW')
+    // #1372 6b a flow may also wait with its call in a queue
+    if (call.flowPhase === 'FLOW' || call.flowPhase === 'QUEUED')
       await this.flow.abandon(transaction, tenantId, call.interactionId, now);
     await transaction.$executeRaw`UPDATE voice_managed_calls SET terminal_reason=${reason} WHERE tenant_id=${tenantId}::uuid AND interaction_id=${call.interactionId}::uuid`;
     const current = await this.offer(transaction, tenantId, call.currentOfferId);
