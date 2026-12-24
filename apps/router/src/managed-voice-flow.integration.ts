@@ -38,6 +38,7 @@ function flowDocument(
   maxWaitSec: number,
   identify = false,
   overflow: 'bye' | 'menu' | false = false,
+  callback = false,
 ) {
   const edge = (nodeId: string, portId: string, target: string) => ({
     edgeId: `${nodeId}_${portId}`,
@@ -121,6 +122,18 @@ function flowDocument(
     ],
     settings: { fallbackNodeId: 'queue' },
   };
+  if (callback)
+    // #1372 6c the caller is offered a callback first: booked = goodbye, not booked = the menu as before
+    return {
+      ...document,
+      nodes: [{ nodeId: 'book', type: 'CALLBACK', config: { queueId } }, ...document.nodes],
+      edges: [
+        edge('start', 'next', 'book'),
+        edge('book', 'scheduled', 'bye'),
+        edge('book', 'failed', 'greet'),
+        ...document.edges.filter((item) => item.source.nodeId !== 'start'),
+      ],
+    };
   if (!identify) return document;
   // #1372 the caller is looked up first; found or not, the greeting follows
   return {
@@ -160,6 +173,7 @@ async function fixture(
     flowQueueReady?: boolean;
     identify?: boolean;
     overflow?: 'bye' | 'menu';
+    callback?: boolean;
   } = {},
 ) {
   const owner = new PrismaClient();
@@ -242,7 +256,14 @@ async function fixture(
       },
     });
   }
-  const document = flowDocument(clips, flowQueueId, 120, options.identify, options.overflow);
+  const document = flowDocument(
+    clips,
+    flowQueueId,
+    120,
+    options.identify,
+    options.overflow,
+    options.callback,
+  );
   const compiled = compileFlow(document);
   assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
   const by = { createdByUserId: actor, updatedByUserId: actor };
@@ -1087,4 +1108,100 @@ test('#1372 6b a call waiting with its flow on a node that never came back is cl
   assert.equal(now.interaction.state, 'ABANDONED');
   assert.ok(now.run?.endedAt);
   assert.ok(!storedText([now.run?.state]).includes('471'));
+});
+
+/** #1372 6c a customer whose number is kept as an identity row the callback can dial */
+async function customerWithNumber(f: Awaited<ReturnType<typeof fixture>>, number: string) {
+  const contactId = randomUUID();
+  await f.owner.contact.create({
+    data: { id: contactId, tenantId: f.tenantId, displayName: 'Caller' },
+  });
+  const identity = await f.owner.contactIdentity.create({
+    data: { tenantId: f.tenantId, contactId, type: 'PHONE', value: number },
+  });
+  return { contactId, identityId: identity.id };
+}
+
+const bookPorts = async (f: Awaited<ReturnType<typeof fixture>>) =>
+  (
+    (await f.state()).run?.state as { trace: { nodeId: string; port?: string; note?: string }[] }
+  ).trace
+    .filter((entry) => entry.nodeId === 'book')
+    .map((entry) => entry.port ?? entry.note);
+
+test('#1372 6c a known caller who asks to be called back is booked for the team of the queue', async (t) => {
+  const f = await fixture(t, { callback: true });
+  const customer = await customerWithNumber(f, '1990');
+  await f.created('1990');
+  assert.deepEqual(await bookPorts(f), ['callback-booked', 'scheduled']);
+  const [callback] = await f.owner.obCallback.findMany({ where: { tenantId: f.tenantId } });
+  assert.equal(callback?.origin, 'FLOW');
+  assert.equal(callback?.state, 'SCHEDULED');
+  assert.equal(callback?.agentId, null, 'the team dials it');
+  assert.equal(callback?.queueId, f.flowQueueId);
+  assert.equal(callback?.contactId, customer.contactId);
+  assert.equal(callback?.identityId, customer.identityId);
+  assert.equal(callback?.createdByUserId, null);
+  const interaction = (await f.state()).interaction;
+  assert.equal(callback?.sourceInteractionId, interaction.id);
+  const events = await f.owner.obCallbackEvent.findMany({ where: { callbackId: callback!.id } });
+  assert.deepEqual(
+    events.map((event) => [event.kind, event.reasonCode]),
+    [['SCHEDULED', 'CALLER_REQUESTED']],
+  );
+  const requested = await f.owner.interactionEvent.findFirst({
+    where: { interactionId: interaction.id, type: 'interaction.callback_requested' },
+  });
+  assert.equal((requested?.payload as { existing: boolean }).existing, false);
+  // the caller is told it is booked, then the flow ends the call
+  assert.ok(f.line.some((item) => clipsOf(item)?.includes(f.clips.bye!)));
+
+  // calling again while it is open books nothing new
+  await f.runtime.handle({
+    ...f.call,
+    callUuid: randomUUID(),
+    type: 'call.created',
+    destination: '2000',
+    caller: '1990',
+  });
+  const repeated = await f.owner.interactionEvent.findMany({
+    where: { tenantId: f.tenantId, type: 'interaction.callback_requested' },
+    orderBy: { createdAt: 'asc' },
+  });
+  assert.deepEqual(
+    repeated.map((event) => (event.payload as { existing: boolean }).existing),
+    [false, true],
+  );
+  assert.equal(await f.owner.obCallback.count({ where: { tenantId: f.tenantId } }), 1);
+});
+
+test('#1372 6c a caller the flow cannot call back takes failed and nothing is booked', async (t) => {
+  // unknown number, withheld number, and a customer who asked not to be called
+  for (const caller of ['0899999999', 'anonymous', 'dnc']) {
+    const f = await fixture(t, { callback: true });
+    if (caller === 'dnc') {
+      const customer = await customerWithNumber(f, '1991');
+      await f.owner.cgRestriction.create({
+        data: {
+          tenantId: f.tenantId,
+          contactId: customer.contactId,
+          type: 'DNC',
+          scope: 'CONTACT',
+          reasonCode: 'CUSTOMER_REQUEST',
+          source: 'test',
+          createdBy: 'test',
+        },
+      });
+    }
+    await f.created(caller === 'dnc' ? '1991' : caller);
+    const ports = await bookPorts(f);
+    assert.equal(ports.at(-1), 'failed', caller);
+    assert.match(String(ports[0]), caller === 'dnc' ? /RESTRICTED/ : /NO_CUSTOMER_NUMBER/, caller);
+    assert.equal(await f.owner.obCallback.count({ where: { tenantId: f.tenantId } }), 0);
+    // the caller goes on in the flow: the greeting plays
+    assert.ok(
+      f.line.some((item) => clipsOf(item)?.includes(f.clips.greeting!)),
+      caller,
+    );
+  }
 });

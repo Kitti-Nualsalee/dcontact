@@ -28,6 +28,8 @@ export const AGENT_CALLBACK_MIN_LEAD_MS = 60_000;
 export const AGENT_CALLBACK_MAX_AHEAD_MS = 30 * 24 * 60 * 60_000;
 export const AGENT_CALLBACK_EXPIRY_MS = 24 * 60 * 60_000;
 export const AGENT_CALLBACK_ESCALATE_MS = 15 * 60_000;
+/** #1372 6c callbacks an Agent dials from the callback list: booked by an Agent or asked for in a voice flow */
+const OPEN_ORIGINS = ['AGENT', 'FLOW'] as const;
 
 export type AgentCallbackErrorCode =
   | 'AGENT_REQUIRED'
@@ -167,6 +169,8 @@ export interface AgentCallbackView {
   team: boolean;
   mine: boolean;
   createdByName: string | null;
+  /** #1372 6c AGENT, or FLOW when the caller asked for it in a voice flow */
+  origin: 'AGENT' | 'FLOW';
   lastReasonCode: string | null;
   attemptCount: number;
 }
@@ -456,7 +460,7 @@ export class AgentCallbacks {
           where: {
             tenantId: teamActor.tenantId,
             contactId: work.contactId,
-            origin: 'AGENT',
+            origin: { in: [...OPEN_ORIGINS] },
             state: { in: ['SCHEDULED', 'ORIGINATING'] },
           },
           select: { id: true },
@@ -740,19 +744,20 @@ export class AgentCallbacks {
           expires_at: Date;
           agent_id: string | null;
           created_by_name: string | null;
+          origin: string;
           last_reason_code: string | null;
           attempt_count: number;
         }[]
       >(Prisma.sql`
         SELECT cb.id, cb.version, cb.state::text AS state, cb.contact_id, c.display_name AS contact_name,
                ci.value AS number, cb.note, cb.requested_for, cb.expires_at, cb.agent_id,
-               author.display_name AS created_by_name, cb.last_reason_code, cb.attempt_count
+               author.display_name AS created_by_name, cb.origin, cb.last_reason_code, cb.attempt_count
           FROM ob_callbacks cb
           JOIN contacts c ON c.tenant_id = cb.tenant_id AND c.id = cb.contact_id
           JOIN contact_identities ci ON ci.tenant_id = cb.tenant_id AND ci.id = cb.identity_id
           LEFT JOIN users author ON author.tenant_id = cb.tenant_id AND author.id = cb.created_by_user_id
          WHERE cb.tenant_id = ${teamActor.tenantId}::uuid
-           AND cb.origin = 'AGENT'
+           AND cb.origin IN ('AGENT', 'FLOW')
            AND cb.state IN ('SCHEDULED', 'ORIGINATING')
            AND (cb.agent_id = ${teamActor.userId}::uuid
                 OR (cb.agent_id IS NULL AND cb.target_owner_team_id = ${teamActor.teamId}::uuid))
@@ -774,6 +779,7 @@ export class AgentCallbacks {
           team: row.agent_id === null,
           mine: row.agent_id === teamActor.userId,
           createdByName: row.created_by_name,
+          origin: row.origin === 'FLOW' ? 'FLOW' : 'AGENT',
           lastReasonCode: row.last_reason_code,
           attemptCount: row.attempt_count,
         })),
@@ -792,7 +798,7 @@ export class AgentCallbacks {
       const expired = await transaction.$queryRaw<{ id: string }[]>(Prisma.sql`
         UPDATE ob_callbacks SET state = 'CANCELLED', cancelled_at = ${now}, cancel_reason_code = 'EXPIRED',
                last_reason_code = 'EXPIRED', version = version + 1, updated_at = ${now}
-         WHERE tenant_id = ${tenantId}::uuid AND origin = 'AGENT' AND state = 'SCHEDULED'
+         WHERE tenant_id = ${tenantId}::uuid AND origin IN ('AGENT', 'FLOW') AND state = 'SCHEDULED'
            AND expires_at <= ${now}
         RETURNING id`);
       for (const row of expired)
@@ -831,7 +837,7 @@ export class AgentCallbacks {
                cb.attempt_reservation_id::text AS reservation_id
           FROM ob_callbacks cb
           JOIN interactions i ON i.tenant_id = cb.tenant_id AND i.id = cb.attempt_interaction_id
-         WHERE cb.tenant_id = ${tenantId}::uuid AND cb.origin = 'AGENT' AND cb.state = 'ORIGINATING'
+         WHERE cb.tenant_id = ${tenantId}::uuid AND cb.origin IN ('AGENT', 'FLOW') AND cb.state = 'ORIGINATING'
            AND (i.state NOT IN ('QUEUED', 'ASSIGNED')
              OR cb.updated_at <= ${new Date(now.getTime() - AGENT_CALLBACK_STALE_ATTEMPT_MS)})
          FOR UPDATE OF cb`);
@@ -1001,7 +1007,7 @@ export class AgentCallbacks {
       SELECT id, version, state::text AS state, agent_id, target_owner_team_id, contact_id, identity_id,
              queue_id, requested_for
         FROM ob_callbacks
-       WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${callbackId}::uuid AND origin = 'AGENT'
+       WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${callbackId}::uuid AND origin IN ('AGENT', 'FLOW')
          AND (agent_id = ${actor.userId}::uuid
               OR (agent_id IS NULL AND target_owner_team_id = ${actor.teamId}::uuid))
        ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}`);

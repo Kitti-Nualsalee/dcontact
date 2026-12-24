@@ -24,7 +24,9 @@ import {
   type FlowStepResult,
   type QueueStatusSnapshot,
 } from '@d-contact/flow-engine';
-import { loadFlowCustomer } from './flow-customer.js';
+import { bookFlowCallback } from '@d-contact/dialer';
+import { callerPhoneIdentity, loadFlowCustomer } from './flow-customer.js';
+import { callbackRestricted } from './flow-governance.js';
 import { loadFlowBusinessHours } from './flow-environment.js';
 import {
   VOICE_BOT_POLL_MS,
@@ -156,6 +158,11 @@ interface RunRow {
 const lower = (ids: readonly string[]) => ids.map((id) => id.toLowerCase());
 
 export class ManagedVoiceFlow {
+  constructor(
+    /** #1126 the deployment may dial outside numbers (VOICE_EXTERNAL_DIALING), as the Dialer reads it */
+    private readonly externalDialing = process.env.VOICE_EXTERNAL_DIALING === 'on',
+  ) {}
+
   /** The published voice flow of a number; null = calls go straight to its queue. */
   async bound(tx: Tx, tenantId: string, flowId: string): Promise<BoundVoiceFlow | null> {
     const [row] = await tx.$queryRaw<{ versionId: string; compiled: CompiledFlowV1 }[]>`
@@ -520,6 +527,16 @@ export class ManagedVoiceFlow {
         );
         state = next.run;
         pending.push(...next.effects);
+      } else if (effect.type === 'callback') {
+        const booked = await this.bookCallback(tx, tenantId, run, effect.queueId, env.now);
+        const next = step(
+          compiled,
+          state,
+          { type: 'callback.result', token: effect.token, ...booked },
+          env,
+        );
+        state = next.run;
+        pending.push(...next.effects);
       } else if (effect.type === 'close') {
         await this.complete(tx, tenantId, run, env.now, {
           attached: attachedData(compiled, state) as unknown as Prisma.InputJsonObject,
@@ -721,6 +738,50 @@ export class ManagedVoiceFlow {
     });
     const flow = (work?.metadata as { flow?: { leftQueueId?: unknown } } | null)?.flow;
     return !work?.queueId && typeof flow?.leftQueueId === 'string' ? flow.leftQueueId : null;
+  }
+
+  /**
+   * #1372 6c books the callback the caller asked for on their own number, for the team of the queue (Dialer writes
+   * it). A failure of the write is the step failing by `failed`, not the flow breaking: the caller can still be
+   * queued or told so.
+   */
+  private async bookCallback(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    queueId: string,
+    now: Date,
+  ): Promise<{ ok: boolean; reason?: string }> {
+    const caller = await callerPhoneIdentity(tx, tenantId, run.interactionId);
+    if (!caller) return { ok: false, reason: 'NO_CUSTOMER_NUMBER' };
+    if (await callbackRestricted(tx, tenantId, caller.contactIds, now))
+      return { ok: false, reason: 'RESTRICTED' };
+    await tx.$executeRaw`SAVEPOINT voice_flow_callback`;
+    try {
+      const result = await bookFlowCallback(tx, {
+        tenantId,
+        interactionId: run.interactionId,
+        queueId,
+        identityId: caller.identityId,
+        customerContactIds: caller.contactIds,
+        now,
+        externalDialing: this.externalDialing,
+      });
+      await tx.$executeRaw`RELEASE SAVEPOINT voice_flow_callback`;
+      if (!result.ok) return { ok: false, reason: result.reason };
+      await tx.interactionEvent.create({
+        data: {
+          tenantId,
+          interactionId: run.interactionId,
+          type: 'interaction.callback_requested',
+          payload: { callbackId: result.callbackId, queueId, existing: result.existing },
+        },
+      });
+      return { ok: true };
+    } catch {
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_callback`;
+      return { ok: false, reason: 'BOOKING_FAILED' };
+    }
   }
 
   /** Changes the interaction, keeps what the flow gathered on it, and writes the event. */

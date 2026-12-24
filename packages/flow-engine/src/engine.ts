@@ -66,6 +66,8 @@ export type FlowWait =
       readonly expiresAt: string;
     }
   | { readonly kind: 'ENQUEUE'; readonly nodeId: string; readonly token: string }
+  /** #1372 6c VOICE: the host books the callback asked for and answers `callback.result` */
+  | { readonly kind: 'CALLBACK'; readonly nodeId: string; readonly token: string }
   | {
       /**
        * #1372 6b the work waits in a queue and the flow stays SUSPENDED: the queue step's `overflow` exit takes it
@@ -208,6 +210,13 @@ export type FlowEvent =
       readonly queueId?: string;
     }
   | { readonly type: 'abandon' }
+  /** #1372 6c the callback of `token` was booked (`ok`), or could not be; `reason` is kept in the trace */
+  | {
+      readonly type: 'callback.result';
+      readonly token: string;
+      readonly ok: boolean;
+      readonly reason?: string;
+    }
   /** #1372 6b the wait of the queue step of `token` ran out: the flow goes on by its `overflow` exit */
   | { readonly type: 'queue.overflow'; readonly token: string }
   /** #1372 6b an Agent took the work the flow left waiting: the run is over */
@@ -292,6 +301,8 @@ export type FlowEffect =
       readonly timeoutMs: number;
       readonly retries: number;
     }
+  /** #1372 6c VOICE: book a callback on the caller's number for the team of the queue; answer `callback.result` */
+  | { readonly type: 'callback'; readonly token: string; readonly queueId: string }
   /** VOICE: play the files in order and report `playback.result` with this token */
   | { readonly type: 'play'; readonly token: string; readonly clips: readonly string[] }
   /** VOICE: stop the prompt of `token`; its result is not needed */
@@ -1022,6 +1033,17 @@ class Execution {
       }
       case 'QUEUE':
         return this.enqueue(node);
+      case 'CALLBACK': {
+        const config = node.config as Extract<FlowStepNode, { type: 'CALLBACK' }>['config'];
+        this.run.status = 'WAITING';
+        this.run.wait = { kind: 'CALLBACK', nodeId: node.nodeId, token: this.token() };
+        this.effects.push({
+          type: 'callback',
+          token: this.run.wait.token,
+          queueId: config.queueId,
+        });
+        return undefined;
+      }
       case 'END': {
         const config = node.config as Extract<FlowStepNode, { type: 'END' }>['config'];
         const goodbye = localizeAudio(config.audio, this.run.language);
@@ -1310,6 +1332,23 @@ export function step(
     execution.run.status = 'RUNNING';
     execution.run.wait = null;
     execution.continueFrom(node.nodeId, () => execution.take(node, 'overflow'));
+    return { run: execution.run, effects: execution.effects, ignored: false };
+  }
+
+  if (event.type === 'callback.result') {
+    if (wait?.kind !== 'CALLBACK' || wait.token !== event.token) return ignored(run);
+    const execution = new Execution(compiled, run, env);
+    execution.run.seq += 1;
+    const node = compiled.nodes[wait.nodeId]!;
+    const reason = event.ok ? '' : `:${String(event.reason ?? 'FAILED').slice(0, 40)}`;
+    execution.trace({
+      nodeId: node.nodeId,
+      type: node.type,
+      note: event.ok ? 'callback-booked' : `callback-failed${reason}`,
+    });
+    execution.continueFrom(node.nodeId, () =>
+      execution.take(node, event.ok ? 'scheduled' : 'failed'),
+    );
     return { run: execution.run, effects: execution.effects, ignored: false };
   }
 

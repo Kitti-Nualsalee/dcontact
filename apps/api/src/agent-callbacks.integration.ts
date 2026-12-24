@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test, { after } from 'node:test';
 import { PrismaClient } from '@d-contact/db';
 import type { AuthorizationOutcome, AuthorizeAndReserveInput } from '@d-contact/cxa-contracts';
-import { AgentCallbackError, AgentCallbacks } from '@d-contact/dialer';
+import { AgentCallbackError, AgentCallbacks, bookFlowCallback } from '@d-contact/dialer';
 import {
   AgentCallbacksController,
   createManagedCallbackCalls,
@@ -660,4 +660,101 @@ test('a customer the team may not see: the dialog and the phone of the Agent get
     assert.equal(await originate(false, kind), true);
     assert.equal(await originate(true, kind), undefined);
   }
+});
+
+test('#1372 6c a callback a caller booked in a voice flow lists for the whole team and any Agent of it dials it', async () => {
+  const f = await fixture();
+  // the caller's own call, ended by the flow
+  const call = await owner.interaction.create({
+    data: {
+      tenantId: f.tenantId,
+      queueId: f.voiceQueueId,
+      channel: 'VOICE',
+      direction: 'INBOUND',
+      state: 'COMPLETED',
+    },
+  });
+  const booked = await owner.$transaction((tx) =>
+    bookFlowCallback(tx, {
+      tenantId: f.tenantId,
+      interactionId: call.id,
+      queueId: f.voiceQueueId,
+      identityId: f.internal.id,
+      customerContactIds: [f.contactId],
+      now: f.now(),
+      externalDialing: false,
+    }),
+  );
+  assert.equal(booked.ok, true);
+  for (const who of [f.me, f.mate]) {
+    const [item] = (await f.callbacks.list(who)).items;
+    assert.equal(item?.origin, 'FLOW');
+    assert.equal(item?.team, true);
+    assert.equal(item?.due, true);
+    assert.equal(item?.createdByName, null);
+  }
+  assert.equal((await f.callbacks.list(f.stranger)).items.length, 0);
+  // an Agent cannot book a second one for the same customer while it is open
+  await assert.rejects(
+    f.callbacks.schedule(f.me, {
+      commandId: randomUUID(),
+      interactionId: await f.work(),
+      identityId: f.internal.id,
+      requestedFor: f.at(5 * 60_000),
+    }),
+    code('CALLBACK_EXISTS'),
+  );
+  // a second request in a flow is the open one, nothing new
+  const again = await owner.$transaction((tx) =>
+    bookFlowCallback(tx, {
+      tenantId: f.tenantId,
+      interactionId: call.id,
+      queueId: f.voiceQueueId,
+      identityId: f.internal.id,
+      customerContactIds: [f.contactId],
+      now: f.now(),
+      externalDialing: false,
+    }),
+  );
+  assert.deepEqual(again, {
+    ok: true,
+    callbackId: (booked as { callbackId: string }).callbackId,
+    existing: true,
+  });
+  await f.session(f.mate);
+  const id = (booked as { callbackId: string }).callbackId;
+  const dialing = await f.callbacks.dial(f.mate, id, {
+    commandId: randomUUID(),
+    expectedVersion: 1,
+  });
+  assert.equal(dialing.status, 'DIALING');
+});
+
+test('#1372 6c a flow cannot book on a queue that is not a managed voice queue or a number no one can dial', async () => {
+  const f = await fixture({ voiceQueue: false });
+  const call = await owner.interaction.create({
+    data: {
+      tenantId: f.tenantId,
+      queueId: f.voiceQueueId,
+      channel: 'VOICE',
+      direction: 'INBOUND',
+      state: 'COMPLETED',
+    },
+  });
+  const book = (identityId: string) =>
+    owner.$transaction((tx) =>
+      bookFlowCallback(tx, {
+        tenantId: f.tenantId,
+        interactionId: call.id,
+        queueId: f.voiceQueueId,
+        identityId,
+        customerContactIds: [f.contactId],
+        now: f.now(),
+        externalDialing: false,
+      }),
+    );
+  assert.deepEqual(await book(f.internal.id), { ok: false, reason: 'QUEUE_NOT_USABLE' });
+  await owner.$executeRaw`INSERT INTO voice_managed_queue_policies(tenant_id,queue_id) VALUES(${f.tenantId}::uuid,${f.voiceQueueId}::uuid)`;
+  assert.deepEqual(await book(f.external.id), { ok: false, reason: 'NUMBER_NOT_DIALABLE' });
+  assert.equal(await owner.obCallback.count({ where: { tenantId: f.tenantId } }), 0);
 });

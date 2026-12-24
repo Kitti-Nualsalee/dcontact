@@ -317,6 +317,15 @@ export type FlowStepNode = NodeBase &
         };
       }
     | {
+        /**
+         * #1372 6c VOICE: the caller asks to be called back instead of waiting. The host books a callback on the
+         * caller's number for the team of `queueId`, which dials it from its callback list (#1061). It goes on by
+         * `scheduled` once booked (or when one is already open for the customer), otherwise by `failed`
+         */
+        readonly type: 'CALLBACK';
+        readonly config: { readonly queueId: string };
+      }
+    | {
         readonly type: 'END';
         readonly config: {
           readonly text?: LocalizedText;
@@ -353,7 +362,17 @@ export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly Flo
   Object.freeze({
     CHAT: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'IDENTIFY', 'BOT', 'API', 'QUEUE', 'END'],
     // a voice BOT hands the call to a voice bot over SIP (`VOICE_SIP`, #1365)
-    VOICE: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'IDENTIFY', 'BOT', 'QUEUE', 'END'],
+    VOICE: [
+      'PLAY',
+      'COLLECT',
+      'CONDITION',
+      'SETVAR',
+      'IDENTIFY',
+      'BOT',
+      'QUEUE',
+      'CALLBACK',
+      'END',
+    ],
   });
 
 /** Output ports of a node, derived from its type and config. */
@@ -386,6 +405,8 @@ export function outputPorts(node: FlowNode): readonly string[] {
     case 'QUEUE':
       // #1372 6b a voice queue with a wait limit may go on in the flow when nobody answered in time (ADR-042 §7)
       return node.config.waiting ? ['failed', 'overflow'] : ['failed'];
+    case 'CALLBACK':
+      return ['scheduled', 'failed'];
     case 'END':
       return [];
   }
@@ -414,6 +435,7 @@ export const RESERVED_PORT_IDS = Object.freeze([
   'found',
   'notFound',
   'overflow',
+  'scheduled',
 ]);
 
 /** Every step node type the compiler knows, in the order the Designer lists them. */
@@ -426,5 +448,6 @@ export const FLOW_STEP_NODE_TYPES: readonly FlowStepNodeType[] = Object.freeze([
   'BOT',
   'API',
   'QUEUE',
+  'CALLBACK',
   'END',
 ]);
