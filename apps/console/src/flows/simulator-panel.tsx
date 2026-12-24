@@ -37,6 +37,8 @@ import {
   simHearPrompt,
   simKey,
   simQueueAnswer,
+  simQueueWait,
+  simQueueWaitEnd,
   simStart,
   simTimeout,
   simVariables,
@@ -99,6 +101,8 @@ function lineText(t: FlowT, line: SimLine, names: Names): string {
       });
     case 'queueFailed':
       return t('sim.line.queueFailed');
+    case 'queueOverflow':
+      return t('sim.voice.queueOverflow');
     case 'timeout':
       return t(names.voice ? 'sim.voice.timeout' : 'sim.line.timeout');
     case 'closed':
@@ -543,6 +547,7 @@ export function SimulatorPanel({
   const ended = session.run.outcome !== null;
   const waitingInput = canAnswer(session);
   const call = simCallState(session);
+  const queueWait = simQueueWait(session);
   const lastPlay = [...session.lines].reverse().find((line) => line.kind === 'play');
   const listening = library.player.active?.id === SIM_PLAYER;
   const press = (next: SimSession) => {
@@ -646,6 +651,30 @@ export function SimulatorPanel({
                   onPress={() => update(simQueueAnswer(session, 'failed'))}
                 >
                   {t('sim.queueRefuse')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {queueWait ? (
+            <div
+              className="flow-sim-ask"
+              role="group"
+              aria-labelledby="flow-sim-wait"
+              data-sim-focus="queue"
+            >
+              <p id="flow-sim-wait">
+                {t('sim.voice.queueWaitAsk', { queue: queueName(queueWait.queueId) })}
+              </p>
+              <div className="flow-sim-buttons">
+                <Button size="sm" onPress={() => update(simQueueWaitEnd(session, 'taken'))}>
+                  {t('sim.voice.queueTaken')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => update(simQueueWaitEnd(session, 'overflow'))}
+                >
+                  {t('sim.voice.queueNobody')}
                 </Button>
               </div>
             </div>

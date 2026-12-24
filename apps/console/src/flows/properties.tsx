@@ -7,6 +7,7 @@ import { useTranslation } from '@d-contact/i18n/react';
 import {
   FLOW_LIMITS,
   outputPorts,
+  isOptionalPort,
   type ExpressionBranch,
   type FlowDocumentV1,
   type FlowNode,
@@ -37,6 +38,7 @@ import {
   nodeTypeLabel,
   openPorts,
   portLabel,
+  unconnectedLabel,
   type FlowT,
 } from './labels.js';
 import { NodeIcon } from './canvas.js';
@@ -223,20 +225,24 @@ function ExitsTable({
               <>
                 <span className="flow-exit-name">{label}</span>
                 <span>
-                  {target ? nodeName(t, findNode(document, target)!) : t('exits.notConnected')}
+                  {target
+                    ? nodeName(t, findNode(document, target)!)
+                    : unconnectedLabel(t, node, portId)}
                 </span>
               </>
             ) : (
               <Select
                 label={label}
                 selectedKey={target ?? NONE}
-                isInvalid={!target}
-                errorMessage={!target ? t('exits.required') : undefined}
+                isInvalid={!target && !isOptionalPort(node, portId)}
+                errorMessage={
+                  !target && !isOptionalPort(node, portId) ? t('exits.required') : undefined
+                }
                 onSelectionChange={(key) => choose(portId, String(key))}
                 options={[
                   { id: NEW, label: t('exits.newNode') },
                   { id: END, label: t('exits.endHere') },
-                  { id: NONE, label: t('exits.notConnected') },
+                  { id: NONE, label: unconnectedLabel(t, node, portId) },
                   ...targets.map((candidate) => ({
                     id: candidate.nodeId,
                     label: `${nodeName(t, candidate)} · ${nodeTypeLabel(t, candidate)}`,

@@ -90,6 +90,8 @@ export type SimLine =
     }
   | { kind: 'queued'; id: string; queueId: string }
   | { kind: 'queueFailed'; id: string }
+  /** #1372 6b nobody answered in time: the flow went on by overflow */
+  | { kind: 'queueOverflow'; id: string }
   | { kind: 'timeout'; id: string }
   | { kind: 'closed'; id: string }
   | { kind: 'abandoned'; id: string }
@@ -587,6 +589,29 @@ export function simQueueAnswer(
     session,
     { type: 'enqueue.result', token: request.token, ok: true, queueId },
     session.clock,
+  );
+}
+
+/** #1372 6b the queue a flow waits at, when the flow waits with the call (its overflow exit is connected) */
+export function simQueueWait(session: SimSession): { queueId: string } | null {
+  const wait = session.run.wait;
+  return wait?.kind === 'QUEUED' ? { queueId: wait.queueId } : null;
+}
+
+/** #1372 6b the tester says how the wait in the queue ended: an Agent answered, or nobody did in time */
+export function simQueueWaitEnd(session: SimSession, end: 'taken' | 'overflow'): SimSession {
+  const wait = session.run.wait;
+  if (wait?.kind !== 'QUEUED') return session;
+  if (end === 'taken')
+    return send(session, { type: 'queue.taken', token: wait.token }, session.clock);
+  const line: SimLine = { kind: 'queueOverflow', id: `l${session.nextId}` };
+  return settle(
+    send(
+      { ...session, nextId: session.nextId + 1 },
+      { type: 'queue.overflow', token: wait.token },
+      session.clock,
+      [line],
+    ),
   );
 }
 

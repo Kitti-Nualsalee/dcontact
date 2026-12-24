@@ -31,7 +31,15 @@ import {
   outlineOrder,
   type FlowCommand,
 } from './model.js';
-import { nodeKind, nodeName, nodeSummary, nodeTypeLabel, portLabel } from './labels.js';
+import {
+  nodeKind,
+  nodeName,
+  nodeSummary,
+  nodeTypeLabel,
+  portLabel,
+  unconnectedLabel,
+} from './labels.js';
+import { isOptionalPort } from '@d-contact/flow-engine';
 import { usePromptLibrary } from './prompt-library.js';
 
 const MIN_ZOOM = 0.25;
@@ -351,10 +359,29 @@ export const FlowCanvas = forwardRef<
       // each exit's label gets its share of the step's width so neighbouring labels never overlap
       const room = Math.floor(nodeWidth(node) / (ports.length + 1)) - 4;
       if (!edge || !target)
-        return { key: `${node.nodeId}:${portId}`, from, to: null, label, node, room };
+        return {
+          key: `${node.nodeId}:${portId}`,
+          from,
+          to: null,
+          label,
+          node,
+          room,
+          // #1372 6b an exit that may stay open is not shown as a problem
+          open: `${label} · ${isOptionalPort(node, portId) ? unconnectedLabel(t, node, portId) : t('canvas.notConnected')}`,
+          optional: isOptionalPort(node, portId),
+        };
       const tp = point(target.nodeId);
       const to = { x: tp.x + nodeWidth(target) / 2, y: tp.y };
-      return { key: `${node.nodeId}:${portId}`, from, to, label, node, room };
+      return {
+        key: `${node.nodeId}:${portId}`,
+        from,
+        to,
+        label,
+        node,
+        room,
+        open: label,
+        optional: false,
+      };
     });
   });
 
@@ -454,11 +481,13 @@ export const FlowCanvas = forwardRef<
             <span
               key={`label:${edge.key}`}
               aria-hidden="true"
-              className={edge.to ? 'flow-port-label' : 'flow-port-label flow-port-open'}
+              className={
+                edge.to || edge.optional ? 'flow-port-label' : 'flow-port-label flow-port-open'
+              }
               style={{ left: edge.from.x, top: edge.from.y + 4, maxWidth: Math.max(48, edge.room) }}
-              title={edge.to ? edge.label : `${edge.label} · ${t('canvas.notConnected')}`}
+              title={edge.open}
             >
-              {edge.to ? edge.label : `${edge.label} · ${t('canvas.notConnected')}`}
+              {edge.open}
             </span>
           ))}
           <div role="group" aria-label={t('canvas.label')}>
