@@ -258,7 +258,9 @@ test('#1372 6c a message: the prompt ends with a tone, then the caller alone is 
   const file = `/rec/${call.tenantId}/voicemails/${voicemailId}.wav`;
   assert.deepEqual(sent, [
     `api uuid_setvar ${call.callUuid} RECORD_STEREO false`,
+    `api uuid_setvar ${call.callUuid} RECORD_READ_ONLY true`,
     `api uuid_record ${call.callUuid} start ${file} 30`,
+    `api uuid_setvar ${call.callUuid} RECORD_READ_ONLY`,
     `api uuid_record ${call.callUuid} stop ${file}`,
   ]);
   await assert.rejects(

@@ -12,6 +12,7 @@
 import { Prisma } from '@d-contact/db';
 import {
   attachedData,
+  FLOW_LIMITS,
   isTerminal,
   maskSensitive,
   nextWakeAt,
@@ -621,7 +622,9 @@ export class ManagedVoiceFlow {
       ? null
       : waitsForBot
         ? new Date(env.now.getTime() + VOICE_BOT_POLL_MS)
-        : nextWakeAt(state);
+        : state.wait?.kind === 'VOICEMAIL'
+          ? voicemailPromptDeadline(state.wait.expiresAt, voicemailMaxSec(compiled, state.wait.nodeId))
+          : nextWakeAt(state);
     await tx.$executeRaw`
       UPDATE flow_runs SET state=${JSON.stringify(state)}::jsonb,status=${state.status},
         outcome=${state.outcome?.kind ?? null},wake_at=${wakeAt},ended_at=${terminal ? env.now : null},
@@ -843,8 +846,7 @@ export class ManagedVoiceFlow {
   > {
     const wait = run.state.wait;
     if (wait?.kind !== 'VOICEMAIL') return undefined;
-    const node = compiled.nodes[wait.nodeId];
-    const maxSec = (node?.config as { maxSec?: number } | undefined)?.maxSec ?? 60;
+    const maxSec = voicemailMaxSec(compiled, wait.nodeId);
     const row = await openVoicemailOf(tx, tenantId, run.interactionId, wait.token);
     const failed = async (reason: string) => {
       if (row) await discardVoicemail(tx, tenantId, row.id, now);
@@ -885,9 +887,10 @@ export class ManagedVoiceFlow {
           return this.endVoicemail(tx, tenantId, run, row, maxSec, now, true);
         return { actions: [], wakeAt: new Date(limit + 1_000) };
       }
-      // the end of the prompt never came: the engine's own limit ends the step
-      if (now.getTime() >= new Date(wait.expiresAt).getTime()) return failed('PROMPT_LOST');
-      return { actions: [] };
+      // the end of the prompt never came: the caller is not left waiting in silence past its length
+      const deadline = voicemailPromptDeadline(wait.expiresAt, maxSec);
+      if (now.getTime() >= deadline.getTime()) return failed('PROMPT_LOST');
+      return { actions: [], wakeAt: deadline };
     }
     return undefined;
   }
@@ -1050,4 +1053,18 @@ export class ManagedVoiceFlow {
       data: { tenantId, interactionId: run.interactionId, type, payload: change.event },
     });
   }
+}
+
+function voicemailMaxSec(compiled: CompiledFlowV1, nodeId: string): number {
+  return (compiled.nodes[nodeId]?.config as { maxSec?: number } | undefined)?.maxSec ?? 60;
+}
+
+/**
+ * #1372 6c when the prompt of a VOICEMAIL step should have ended: the engine's limit also holds the time to speak,
+ * which is taken off here so a lost end of the prompt is noticed a margin after the prompt's own length.
+ */
+function voicemailPromptDeadline(expiresAt: string, maxSec: number): Date {
+  return new Date(
+    new Date(expiresAt).getTime() - (maxSec + FLOW_LIMITS.playbackMarginSec * 2) * 1_000,
+  );
 }

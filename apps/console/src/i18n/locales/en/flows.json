@@ -221,10 +221,10 @@
       "failed": "Not booked"
     },
     "voicemail": {
-      "recorded": "Left",
-      "failed": "Not left"
+      "recorded": "Message left",
+      "failed": "No message"
     },
-    "recorded": "Left"
+    "recorded": "Message left"
   },
   "node": {
     "TRIGGER": "Start",
@@ -399,7 +399,7 @@
     },
     "callback": {
       "title": "Callback request",
-      "help": "The caller doesn't wait on the line. A callback is booked on the number they called from, and an Agent of the chosen queue's team calls back from the callback list in Workspace.",
+      "help": "The caller does not wait on the line. A callback is booked on the number they called from, and an Agent of the chosen queue's team calls back from the callback list in Workspace.",
       "queue": "Queue of the team that calls back",
       "queueHelp": "A voice queue that takes calls. The callback goes to this queue's team at once.",
       "note": "Takes “Booked” when booked, or when the customer already has one open. Takes “Not booked” when the caller is not a known customer, withheld the number, the number cannot be dialed, or the customer asked not to be contacted."
@@ -413,7 +413,7 @@
       "maxSecHelp": "{{min}}–{{max}} seconds; recording stops by itself at the limit",
       "queue": "Queue of the team that listens and calls back",
       "queueHelp": "A voice queue that takes calls. The message goes to this queue's team.",
-      "note": "Goes to “Left” once the message is kept, also when the caller hangs up after speaking. Goes to “Not left” when the caller is unknown, hides their number, asked not to be contacted, said nothing, or the recording failed. Nothing asks the caller first: say in the prompt that the message is recorded."
+      "note": "Takes “Message left” once the message is kept, also when the caller hangs up after speaking. Takes “No message” when the caller is unknown, hides their number, asked not to be contacted, said nothing, or the recording failed. Nothing asks the caller first: say in the prompt that the message is recorded."
     }
   },
   "variables": {
@@ -683,14 +683,14 @@
       "queueOverflow": "Nobody answered in time. The flow goes on.",
       "queueTakenLine": "An Agent answered in {{queue}}",
       "callbackAsk": "The caller asks for a callback. Can it be booked for the {{queue}} team?",
-      "callbackBook": "Booked",
-      "callbackRefuse": "Cannot be booked",
+      "callbackBook": "Can book",
+      "callbackRefuse": "Cannot book",
       "callbackBooked": "Callback booked for the {{queue}} team",
       "callbackFailed": "The callback could not be booked",
-      "voicemailAsk": "The caller leaves a message (up to {{seconds}} seconds) for the team of {{queue}}. Can it be kept?",
+      "voicemailAsk": "The caller leaves a message (up to {{seconds}} seconds) for the {{queue}} team. Can it be kept?",
       "voicemailKeep": "Kept",
       "voicemailLose": "Not kept",
-      "voicemailKept": "Message kept and a callback booked for the team of {{queue}}",
+      "voicemailKept": "Message kept and a callback booked for the {{queue}} team",
       "voicemailFailed": "The message could not be kept"
     },
     "participant": "Bot",

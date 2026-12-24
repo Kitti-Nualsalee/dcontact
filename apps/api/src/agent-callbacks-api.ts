@@ -257,6 +257,8 @@ export class AgentCallbacksController {
         tenantId: actor.tenantId,
         storageKey: message.storageKey,
       });
+      // recorded only once the team could see the customer and the file was read
+      await this.callbacks.voicemailPlayed(actor, id, voicemailId);
       return new StreamableFile(bytes, {
         type: 'audio/wav',
         disposition: 'inline',

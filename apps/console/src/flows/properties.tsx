@@ -468,6 +468,7 @@ function NodeSettings({
           <p className="flows-muted">{t('settings.voicemail.help')}</p>
           <AudioFields
             title={t('settings.voicemail.prompt')}
+            description={t('settings.voicemail.promptHelp')}
             value={config.audio}
             optional
             onChange={(audio) =>
@@ -481,7 +482,6 @@ function NodeSettings({
               })
             }
           />
-          <p className="flows-muted">{t('settings.voicemail.promptHelp')}</p>
           <NumberField
             isRequired
             label={t('settings.voicemail.maxSec')}

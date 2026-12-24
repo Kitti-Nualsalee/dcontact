@@ -41,9 +41,10 @@ ALTER TABLE voice_voicemails ADD CONSTRAINT voice_voicemails_callback_fk
 CREATE INDEX voice_voicemails_interaction_idx ON voice_voicemails (tenant_id, interaction_id);
 CREATE INDEX voice_voicemails_callback_idx ON voice_voicemails (tenant_id, callback_id)
   WHERE callback_id IS NOT NULL;
--- what a telephony node still has to upload
-CREATE INDEX voice_voicemails_upload_idx ON voice_voicemails (telephony_node_id, created_at)
-  WHERE state = 'KEPT' AND archived_at IS NULL;
+-- what a telephony node still has to upload (kept) or remove from its volume (discarded after recording)
+CREATE INDEX voice_voicemails_upload_idx ON voice_voicemails (telephony_node_id, ended_at)
+  WHERE state IN ('KEPT', 'DISCARDED') AND started_at IS NOT NULL
+    AND archived_at IS NULL AND deleted_at IS NULL;
 
 ALTER TABLE voice_voicemails ENABLE ROW LEVEL SECURITY;
 ALTER TABLE voice_voicemails FORCE ROW LEVEL SECURITY;

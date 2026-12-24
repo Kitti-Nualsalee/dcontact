@@ -805,6 +805,7 @@ export class AgentCallbacks {
    * #1372 6c a message left with a callback the Agent may work (theirs, or their team's), for playing. Each play
    * is noted on the interaction the message was left in
    */
+  /** #1372 6c finds a message the Agent may play; nothing is written until it was actually read */
   async voicemail(
     actor: AgentCallbackActor,
     callbackId: unknown,
@@ -813,42 +814,65 @@ export class AgentCallbacks {
     const callback = uuidInput(callbackId, 'callbackId');
     const message = uuidInput(voicemailId, 'voicemailId');
     return withTenantDatabaseTransaction(this.database, actor.tenantId, async (transaction) => {
-      const teamActor = await this.teamActor(transaction, actor);
-      const [row] = await transaction.$queryRaw<
-        {
-          storage_key: string;
-          contact_id: string;
-          duration_sec: number;
-          archived: boolean;
-          interaction_id: string;
-        }[]
-      >(Prisma.sql`
-        SELECT vm.storage_key, cb.contact_id, vm.duration_sec, vm.archived_at IS NOT NULL AS archived,
-               vm.interaction_id
-          FROM voice_voicemails vm
-          JOIN ob_callbacks cb ON cb.tenant_id = vm.tenant_id AND cb.id = vm.callback_id
-         WHERE vm.tenant_id = ${teamActor.tenantId}::uuid AND vm.id = ${message}::uuid
-           AND cb.id = ${callback}::uuid AND vm.state = 'KEPT' AND vm.deleted_at IS NULL
-           AND cb.origin IN ('AGENT', 'FLOW') AND cb.state IN ('SCHEDULED', 'ORIGINATING')
-           AND (cb.agent_id = ${teamActor.userId}::uuid
-                OR (cb.agent_id IS NULL AND cb.target_owner_team_id = ${teamActor.teamId}::uuid))`);
-      // another team's message is answered as not found, so its existence is not revealed
-      if (!row) throw new AgentCallbackError('VOICEMAIL_NOT_FOUND');
-      if (!row.archived) throw new AgentCallbackError('VOICEMAIL_NOT_READY');
-      await transaction.interactionEvent.create({
-        data: {
-          tenantId: teamActor.tenantId,
-          interactionId: row.interaction_id,
-          type: 'interaction.voicemail_played',
-          payload: { voicemailId: message, callbackId: callback, userId: teamActor.userId },
-        },
-      });
+      const row = await this.playableVoicemail(transaction, actor, callback, message);
       return {
         storageKey: row.storage_key,
         contactId: row.contact_id,
         durationSec: row.duration_sec,
       };
     });
+  }
+
+  /** #1372 6c records that the Agent played a message, after its file was read for them */
+  async voicemailPlayed(
+    actor: AgentCallbackActor,
+    callbackId: unknown,
+    voicemailId: unknown,
+  ): Promise<void> {
+    const callback = uuidInput(callbackId, 'callbackId');
+    const message = uuidInput(voicemailId, 'voicemailId');
+    await withTenantDatabaseTransaction(this.database, actor.tenantId, async (transaction) => {
+      const row = await this.playableVoicemail(transaction, actor, callback, message);
+      await transaction.interactionEvent.create({
+        data: {
+          tenantId: actor.tenantId,
+          interactionId: row.interaction_id,
+          type: 'interaction.voicemail_played',
+          payload: { voicemailId: message, callbackId: callback, userId: row.user_id },
+        },
+      });
+    });
+  }
+
+  private async playableVoicemail(
+    transaction: Prisma.TransactionClient,
+    actor: AgentCallbackActor,
+    callback: string,
+    message: string,
+  ) {
+    const teamActor = await this.teamActor(transaction, actor);
+    const [row] = await transaction.$queryRaw<
+      {
+        storage_key: string;
+        contact_id: string;
+        duration_sec: number;
+        archived: boolean;
+        interaction_id: string;
+      }[]
+    >(Prisma.sql`
+      SELECT vm.storage_key, cb.contact_id, vm.duration_sec, vm.archived_at IS NOT NULL AS archived,
+             vm.interaction_id
+        FROM voice_voicemails vm
+        JOIN ob_callbacks cb ON cb.tenant_id = vm.tenant_id AND cb.id = vm.callback_id
+       WHERE vm.tenant_id = ${teamActor.tenantId}::uuid AND vm.id = ${message}::uuid
+         AND cb.id = ${callback}::uuid AND vm.state = 'KEPT' AND vm.deleted_at IS NULL
+         AND cb.origin IN ('AGENT', 'FLOW') AND cb.state IN ('SCHEDULED', 'ORIGINATING')
+         AND (cb.agent_id = ${teamActor.userId}::uuid
+              OR (cb.agent_id IS NULL AND cb.target_owner_team_id = ${teamActor.teamId}::uuid))`);
+    // another team's message is answered as not found, so its existence is not revealed
+    if (!row) throw new AgentCallbackError('VOICEMAIL_NOT_FOUND');
+    if (!row.archived) throw new AgentCallbackError('VOICEMAIL_NOT_READY');
+    return { ...row, user_id: teamActor.userId };
   }
 
   /**

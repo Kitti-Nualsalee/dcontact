@@ -100,13 +100,19 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
     const channel = this.channel(call);
     return this.logged('record voicemail', call, async () => {
       const file = await fileOf(call.tenantId, voicemail.voicemailId);
-      // one channel: the caller alone is heard
+      // one channel of what the caller says only; uuid_record reads these when it starts, and READ_ONLY is
+      // cleared after so the recording of a later Agent conversation on this channel still has both sides
       await this.options.esl.request(`api uuid_setvar ${channel} RECORD_STEREO false`);
-      return this.accepted(
-        call,
-        `api uuid_record ${channel} start ${file} ${voicemail.maxSec}`,
-        'RECORDING',
-      );
+      await this.options.esl.request(`api uuid_setvar ${channel} RECORD_READ_ONLY true`);
+      try {
+        return await this.accepted(
+          call,
+          `api uuid_record ${channel} start ${file} ${voicemail.maxSec}`,
+          'RECORDING',
+        );
+      } finally {
+        await this.options.esl.request(`api uuid_setvar ${channel} RECORD_READ_ONLY`);
+      }
     });
   }
 

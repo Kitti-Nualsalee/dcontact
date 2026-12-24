@@ -829,4 +829,8 @@ test('#1372 6c a message left with a flow callback lists with it and plays for t
   await assert.rejects(play(f.mate, false), notFound);
   await assert.rejects(play(f.mate, true, randomUUID()), notFound);
   assert.equal(read.length, 1, 'nothing else was read from storage');
+  const playedAfter = await owner.interactionEvent.count({
+    where: { interactionId: call.id, type: 'interaction.voicemail_played' },
+  });
+  assert.equal(playedAfter, 1, 'a message that was not played is not recorded as played');
 });

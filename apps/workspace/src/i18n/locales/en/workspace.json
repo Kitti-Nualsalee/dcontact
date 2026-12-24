@@ -854,11 +854,11 @@
     "stale": "The list could not be updated; it may be out of date",
     "numberExternalDisabled": "Your organisation hasn't turned on calls to outside numbers yet. Only internal numbers can be dialed",
     "numberNotAllowed": "Some numbers are in a country your organisation can't call",
-    "fromCaller": "Caller asked",
+    "fromCaller": "Caller requested",
     "voicemail": {
       "listen": "Play message ({{length}})",
-      "listenLabel": "Play the message {{name}} left, {{length}} long",
-      "playerLabel": "Message {{name}} left, {{length}} long",
+      "listenLabel": "Play message ({{length}}) from {{name}}",
+      "playerLabel": "Message ({{length}}) from {{name}}",
       "loading": "Loading message…",
       "preparing": "Message left ({{length}}), getting it ready",
       "failed": "Could not load the message. Try again."
