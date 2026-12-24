@@ -162,3 +162,17 @@ test('#1372 IDENTIFY refuses an unknown field, a wrong variable type, or a field
   who.config.assign = [];
   assert.deepEqual(codes(doc), []);
 });
+
+test('#1372 a customer name kept in a reported variable is warned about; a VIP flag is not', () => {
+  const doc = mutable(identifyFlow());
+  doc.variables = [
+    { key: 'customer', type: 'string', reportable: true },
+    { key: 'isVip', type: 'boolean', reportable: true },
+  ] as typeof doc.variables;
+  const result = compileFlow(doc);
+  assert.equal(result.ok, true, 'a warning only');
+  assert.deepEqual(
+    result.diagnostics.filter((d) => d.code === 'CUSTOMER_DATA_REPORTED').map((d) => d.path),
+    ['nodes[0].config.assign[0]'],
+  );
+});

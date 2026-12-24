@@ -71,7 +71,9 @@ export type FlowDiagnosticCode =
   /** a sensitive variable would leave the system without being allowed one by one */
   | 'SENSITIVE_NOT_ALLOWED'
   /** a sensitive value copied into a variable that is not: it loses its protection */
-  | 'SENSITIVE_COPIED';
+  | 'SENSITIVE_COPIED'
+  /** #1372 6a a customer's name or company kept in a variable reports count by */
+  | 'CUSTOMER_DATA_REPORTED';
 
 export interface FlowDiagnostic {
   readonly code: FlowDiagnosticCode;
@@ -941,6 +943,16 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
         fields.add(field);
         const target = (item as Record<string, unknown>).var;
         checkAssignTarget(scope, target, CUSTOMER_FIELD_TYPES[field as CustomerField], itemAt);
+        if (
+          typeof target === 'string' &&
+          field !== 'vip' &&
+          scope.variables.get(target)?.reportable
+        )
+          scope.out.warning(
+            'CUSTOMER_DATA_REPORTED',
+            `the customer's ${field} is kept in ${target}, which reports count by`,
+            itemAt,
+          );
         if (typeof target === 'string') {
           if (targets.has(target))
             scope.out.error('CONFIG_INVALID', `variable ${target} is set twice`, itemAt);

@@ -4,16 +4,23 @@
  *
  * - The customer linked to the work, or else to its conversation, comes first: someone already decided who it is.
  * - Otherwise the identity the work came with: the LINE user of a LINE conversation, or the caller's number of a
- *   call (as typed by people: 0812345678 and +66812345678 are the same number). A web chat has no identity of its
- *   own, and a caller who withheld the number has none either: both are not found.
- * - A contact merged into another is read as the one it was merged into.
+ *   call. A number is read the way Customer 360 keeps it (ADR-020): normalized, and only from ACTIVE contact points
+ *   of a profile; a retired number or one under review finds no one, and the raw identity rows are not a fallback
+ *   (#793 C3 bridge). A sandbox internal number (1xxx) is matched as typed, as click-to-call does.
+ *   A web chat has no identity of its own, and a caller who withheld the number has none either: both are not found.
+ * - A contact merged into another is read as the one it was merged into. Records that are one customer after
+ *   merging count once; a number still kept on two customers, or a customer Customer 360 flags for review
+ *   (AMBIGUOUS), finds no one.
  * - It reads only. The work is not linked to the customer: one number may be used by several people, and linking
  *   stays with the Agent in Customer 360 (#1372, assumption 1).
  */
-import type { Prisma } from '@d-contact/db';
+import { C360ContactPointError, normalizeC360Phone } from '@d-contact/contact-points';
+import { Prisma } from '@d-contact/db';
 import type { FlowCustomer } from '@d-contact/flow-engine';
 
 type Tx = Prisma.TransactionClient;
+
+const SANDBOX_EXTENSION = /^1\d{3}$/;
 
 export async function loadFlowCustomer(
   tx: Tx,
@@ -29,34 +36,19 @@ export async function loadFlowCustomer(
     },
   });
   if (!interaction) return null;
-  let contactId = interaction.contactId ?? interaction.conversation?.contactId ?? null;
-  if (!contactId) {
-    const conversation = interaction.conversation;
-    const identities =
-      conversation?.channel === 'LINE'
-        ? [{ type: 'LINE' as const, value: conversation.externalThreadId }]
-        : !conversation
-          ? phoneForms(callerOf(interaction.metadata)).map((value) => ({
-              type: 'PHONE' as const,
-              value,
-            }))
-          : [];
-    if (!identities.length) return null;
-    const found = await tx.contactIdentity.findMany({
-      where: { tenantId, OR: identities },
-      select: { contactId: true },
-    });
-    const contacts = [...new Set(found.map((row) => row.contactId))];
-    // the same number kept on two customers says nothing about which one is calling
-    if (contacts.length !== 1) return null;
-    contactId = contacts[0]!;
-  }
-  const head = await tx.c360IdentityHead.findUnique({
-    where: { tenantId_contactId: { tenantId, contactId } },
-    select: { canonicalContactId: true },
-  });
+  const linked = interaction.contactId ?? interaction.conversation?.contactId ?? null;
+  const conversation = interaction.conversation;
+  const candidates = linked
+    ? [linked]
+    : conversation?.channel === 'LINE'
+      ? await lineContacts(tx, tenantId, conversation.externalThreadId)
+      : !conversation
+        ? await phoneContacts(tx, tenantId, callerOf(interaction.metadata))
+        : [];
+  const contactId = await oneCustomer(tx, tenantId, candidates);
+  if (!contactId) return null;
   const contact = await tx.contact.findFirst({
-    where: { tenantId, id: head?.canonicalContactId ?? contactId },
+    where: { tenantId, id: contactId },
     select: { displayName: true, company: true, vip: true },
   });
   if (!contact) return null;
@@ -67,23 +59,61 @@ export async function loadFlowCustomer(
   };
 }
 
+/** LINE users are kept only as identities: Customer 360 has no contact point of that kind */
+async function lineContacts(tx: Tx, tenantId: string, lineUser: string | null): Promise<string[]> {
+  if (!lineUser) return [];
+  const rows = await tx.contactIdentity.findMany({
+    where: { tenantId, type: 'LINE', value: lineUser },
+    select: { contactId: true },
+  });
+  return rows.map((row) => row.contactId);
+}
+
+async function phoneContacts(tx: Tx, tenantId: string, caller: string | null): Promise<string[]> {
+  if (!caller) return [];
+  if (SANDBOX_EXTENSION.test(caller.trim())) {
+    const rows = await tx.$queryRaw<{ contact_id: string }[]>`
+      SELECT contact_id::text AS contact_id FROM contact_identities
+      WHERE tenant_id=${tenantId}::uuid AND type='PHONE' AND regexp_replace(value,'[^0-9]','','g')=${caller.trim()}`;
+    return rows.map((row) => row.contact_id);
+  }
+  let phone;
+  try {
+    // a caller's number comes as dialled in Thailand (0…) or in full (+66…, 66…)
+    phone = normalizeC360Phone(/^66\d{8,9}$/.test(caller) ? `+${caller}` : caller, 'TH');
+  } catch (error) {
+    if (error instanceof C360ContactPointError) return [];
+    throw error;
+  }
+  const rows = await tx.$queryRaw<{ contact_id: string }[]>`
+    SELECT DISTINCT contact_id::text AS contact_id FROM c360_contact_points
+    WHERE tenant_id=${tenantId}::uuid AND state='ACTIVE' AND kind='PHONE'
+      AND normalization_version=${phone.normalizationVersion} AND normalized_value=${phone.normalizedValue}`;
+  return rows.map((row) => row.contact_id);
+}
+
+/** the one customer the records stand for once merges are followed, or null */
+async function oneCustomer(tx: Tx, tenantId: string, contactIds: string[]): Promise<string | null> {
+  if (!contactIds.length) return null;
+  const heads = await tx.c360IdentityHead.findMany({
+    where: { tenantId, contactId: { in: [...new Set(contactIds)] } },
+    select: { contactId: true, canonicalContactId: true },
+  });
+  const canonicalOf = new Map(heads.map((head) => [head.contactId, head.canonicalContactId]));
+  const customers = [...new Set(contactIds.map((id) => canonicalOf.get(id) ?? id))];
+  // the same number kept on two customers says nothing about which one is calling
+  if (customers.length !== 1) return null;
+  const head = await tx.c360IdentityHead.findUnique({
+    where: { tenantId_contactId: { tenantId, contactId: customers[0]! } },
+    select: { state: true },
+  });
+  // a record Customer 360 flags for review is not yet anyone the flow may greet or route by
+  return head?.state === 'AMBIGUOUS' ? null : customers[0]!;
+}
+
 function callerOf(metadata: Prisma.JsonValue): string | null {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
   const caller = (metadata as Record<string, unknown>).caller;
   // Telephony's word for a caller who withheld the number
   return typeof caller === 'string' && caller !== 'anonymous' ? caller : null;
-}
-
-/** the forms a Thai number is kept in: local (0…) and international (+66…); others as they came */
-export function phoneForms(caller: string | null): string[] {
-  if (!caller) return [];
-  const digits = caller.replace(/[^0-9]/g, '');
-  if (digits.length < 3 || digits.length > 16) return [];
-  const forms = new Set([caller.startsWith('+') ? `+${digits}` : digits]);
-  if (/^0[1-9][0-9]{7,8}$/.test(digits)) forms.add(`+66${digits.slice(1)}`);
-  if (/^66[1-9][0-9]{7,8}$/.test(digits)) {
-    forms.add(`+${digits}`);
-    forms.add(`0${digits.slice(2)}`);
-  }
-  return [...forms];
 }
