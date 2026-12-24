@@ -26,6 +26,18 @@ import {
   type QueueStatusSnapshot,
 } from '@d-contact/flow-engine';
 import { bookFlowCallback } from '@d-contact/dialer';
+import {
+  TRANSFER_JOIN_GRACE_MS,
+  TRANSFER_PROMPT_SUFFIX,
+  TRANSFER_RING_GRACE_MS,
+  answerTransfer,
+  dialTransfer,
+  failOpenTransfers,
+  failTransfer,
+  joinTransfer,
+  openTransfer,
+  openTransferOf,
+} from './flow-transfer.js';
 import { callerPhoneIdentity, loadFlowCustomer } from './flow-customer.js';
 import { callbackRestricted } from './flow-governance.js';
 import {
@@ -112,6 +124,16 @@ export interface ManagedVoiceFlowPort {
   hangupBot?(call: ManagedVoiceFlowCall, legUuid: string): Promise<void>;
   /** #1365 whether the bot's leg is still up (true when it cannot be told) */
   botAlive?(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean>;
+  /**
+   * #1372 6d calls an outside number over the tenant's outside route; its answer and end come as `bot.leg` like a
+   * bot's. `UNAVAILABLE` = the call could not be placed (no route, a number the tenant may not call)
+   */
+  dialTransfer?(
+    call: ManagedVoiceFlowCall,
+    transfer: { legUuid: string; number: string; ringSec: number },
+  ): Promise<'DIALING' | 'UNAVAILABLE' | 'GONE'>;
+  /** #1372 6d joins the caller to the outside leg for good: the caller's line ends with it. False when not joined */
+  joinTransfer?(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean>;
 }
 
 /** Playback token of the waiting sound; the engine's own tokens never look like this. */
@@ -137,14 +159,19 @@ export type VoiceFlowAction =
   /** #1372 6c a failure to start is answered as `playback.result` of `token`, not ok */
   | { type: 'voicemail.record'; token: string; voicemailId: string; maxSec: number }
   | { type: 'voicemail.stop'; voicemailId: string }
+  /** #1372 6d dial the outside number; a call that cannot be placed is answered as `bot.leg` ended */
+  | { type: 'transfer.dial'; token: string; legUuid: string; number: string; ringSec: number }
+  /** #1372 6d the number answered: join the caller to it; a join that holds is answered as `transfer.joined` */
+  | { type: 'transfer.join'; legUuid: string }
   | VoiceBotAction;
 
 export interface VoiceFlowOutcome {
   /**
    * OPEN = the flow waits for the caller; QUEUED = the call now waits in a queue; ENDED = the flow finished the
-   * call; FAILED = the flow failed and no queue could take the call, so the caller of this host ends it
+   * call; FAILED = the flow failed and no queue could take the call, so the caller of this host ends it;
+   * TRANSFERRED = the caller is with an outside number (#1372 6d) and the line must be left as it is
    */
-  kind: 'OPEN' | 'QUEUED' | 'ENDED' | 'FAILED';
+  kind: 'OPEN' | 'QUEUED' | 'ENDED' | 'FAILED' | 'TRANSFERRED';
   actions: VoiceFlowAction[];
 }
 
@@ -276,12 +303,16 @@ export class ManagedVoiceFlow {
     event:
       | FlowEvent
       | { type: 'due' }
-      /** #1365 the leg of the voice bot answered or ended */
-      | { type: 'bot.leg'; legUuid: string; state: 'answered' | 'ended' },
+      /** #1365 the leg of the voice bot (or #1372 6d of the outside number) answered or ended */
+      | { type: 'bot.leg'; legUuid: string; state: 'answered' | 'ended' }
+      /** #1372 6d the caller was joined to the outside number */
+      | { type: 'transfer.joined'; legUuid: string },
   ): Promise<VoiceFlowOutcome | null> {
     const run = await this.openRun(tx, tenantId, interactionId);
     if (!run) return null;
-    if (event.type === 'bot.leg') {
+    const transferring = run.state.wait?.kind === 'TRANSFER';
+    if (event.type === 'transfer.joined' && !transferring) return null;
+    if (event.type === 'bot.leg' && !transferring) {
       // an end without the bot's report sends the flow on; a kept report is taken when the run is due
       const leg = await voiceBotLeg(tx, tenantId, run, event.legUuid, event.state, now);
       if (leg.wake) await this.rewake(tx, tenantId, run, now);
@@ -293,7 +324,13 @@ export class ManagedVoiceFlow {
     })) as unknown as { compiled: CompiledFlowV1 };
     const wait = run.state.wait;
     let engineEvent: FlowEvent | null =
-      event.type !== 'due' ? event : wait ? { type: 'timer', token: wait.token } : null;
+      event.type === 'bot.leg' || event.type === 'transfer.joined'
+        ? null
+        : event.type !== 'due'
+          ? event
+          : wait
+            ? { type: 'timer', token: wait.token }
+            : null;
     const actions: VoiceFlowAction[] = [];
     if (event.type === 'due' && wait?.kind === 'PARTICIPANT') {
       // #1365 a voice bot: its kept answer, the call to dial, or the session's own time limit
@@ -313,8 +350,25 @@ export class ManagedVoiceFlow {
         return actions.length ? { kind: 'OPEN', actions } : null;
       }
     }
-    if (wait?.kind === 'VOICEMAIL') {
+    // a leg's event reaches here only while a transfer waits (above)
+    if (
+      wait?.kind === 'VOICEMAIL' &&
+      event.type !== 'bot.leg' &&
+      event.type !== 'transfer.joined'
+    ) {
       const turn = await this.voicemailTurn(tx, tenantId, run, compiled, now, event);
+      if (turn === null) return null;
+      if (turn) {
+        actions.push(...turn.actions);
+        if (!turn.event) {
+          await this.rewake(tx, tenantId, run, turn.wakeAt ?? null);
+          return actions.length ? { kind: 'OPEN', actions } : null;
+        }
+        engineEvent = turn.event;
+      }
+    }
+    if (wait?.kind === 'TRANSFER') {
+      const turn = await this.transferTurn(tx, tenantId, run, now, event);
       if (turn === null) return null;
       if (turn) {
         actions.push(...turn.actions);
@@ -424,6 +478,7 @@ export class ManagedVoiceFlow {
     await tx.$executeRaw`SAVEPOINT voice_flow_abandon`;
     try {
       await this.leaveVoicemail(tx, tenantId, interactionId, now);
+      await failOpenTransfers(tx, tenantId, interactionId, 'CALLER_LEFT', now);
       await this.deliver(tx, tenantId, interactionId, now, { type: 'abandon' });
     } catch {
       // a run that cannot be stepped any more must not keep the call open
@@ -463,6 +518,7 @@ export class ManagedVoiceFlow {
   ): Promise<VoiceBotAction[]> {
     const runId = run.id;
     await discardOpenVoicemails(tx, tenantId, run.interactionId, now);
+    await failOpenTransfers(tx, tenantId, run.interactionId, 'RUN_DROPPED', now);
     await tx.$executeRaw`
       UPDATE flow_runs SET status='FAILED',outcome='FAILED',wake_at=NULL,ended_at=${now},updated_at=${now},
         state=jsonb_set(jsonb_set(jsonb_set(jsonb_set(state,'{status}','"FAILED"'),'{vars}','{}'::jsonb),
@@ -599,12 +655,45 @@ export class ManagedVoiceFlow {
           state = next.run;
           pending.push(...next.effects);
         }
+      } else if (effect.type === 'transfer') {
+        // #1372 6d the prompt first; with none the number is dialled at once
+        const id = await openTransfer(tx, tenantId, {
+          interactionId: run.interactionId,
+          token: effect.token,
+          number: effect.number,
+          ringSec: effect.ringSec,
+        });
+        if (effect.clips.length)
+          actions.push({
+            type: 'play',
+            token: `${effect.token}${TRANSFER_PROMPT_SUFFIX}`,
+            clips: lower(effect.clips),
+          });
+        else {
+          const legUuid = await dialTransfer(tx, tenantId, id, env.now);
+          actions.push(
+            {
+              type: 'transfer.dial',
+              token: effect.token,
+              legUuid,
+              number: effect.number,
+              ringSec: effect.ringSec,
+            },
+            { type: 'wait', clips: [] },
+          );
+        }
       } else if (effect.type === 'close') {
         await this.complete(tx, tenantId, run, env.now, {
           attached: attachedData(compiled, state) as unknown as Prisma.InputJsonObject,
         });
         kind = 'ENDED';
       }
+    }
+    if (state.outcome?.kind === 'TRANSFERRED') {
+      await this.transferred(tx, tenantId, run, env.now, state.outcome.number, {
+        attached: attachedData(compiled, state) as unknown as Prisma.InputJsonObject,
+      });
+      kind = 'TRANSFERRED';
     }
     if (state.status === 'FAILED') {
       const reason = state.outcome?.kind === 'FAILED' ? state.outcome.reason : 'FAILED';
@@ -797,6 +886,39 @@ export class ManagedVoiceFlow {
     });
   }
 
+  /**
+   * #1372 6d the caller is with an outside number: the work is over for the contact center. It is not resolved by
+   * automation, and a call a queue lost before is still that queue's loss (owner's answer 3 of 6b)
+   */
+  private async transferred(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    now: Date,
+    number: string,
+    flow: Prisma.InputJsonObject,
+  ): Promise<void> {
+    const left = await this.leftQueue(tx, tenantId, run.interactionId);
+    if (left) {
+      await this.note(tx, tenantId, run, 'interaction.abandoned', {
+        data: { state: 'ABANDONED', endedAt: now, queueId: left },
+        flow: { ...flow, leftQueueId: left, transferredTo: number },
+        event: {
+          reason: 'QUEUE_WAIT_EXCEEDED',
+          queueId: left,
+          endedBy: 'FLOW',
+          transferredTo: number,
+        },
+      });
+      return;
+    }
+    await this.note(tx, tenantId, run, 'interaction.completed', {
+      data: { state: 'COMPLETED', endedAt: now },
+      flow: { ...flow, resolvedBy: 'TRANSFER_OUT', transferredTo: number },
+      event: { reason: 'FLOW_TRANSFERRED', resolvedBy: 'TRANSFER_OUT', transferredTo: number },
+    });
+  }
+
   /** #1372 6b the queue a call in its flow last left because nobody answered in time, or null */
   async leftQueue(tx: Tx, tenantId: string, interactionId: string): Promise<string | null> {
     const work = await tx.interaction.findFirst({
@@ -837,6 +959,99 @@ export class ManagedVoiceFlow {
    * or the time limit ends it. Returns the engine event the step ends with, if it does; undefined = the event is
    * the engine's own; null = nothing to do
    */
+  /**
+   * #1372 6d the step of a TRANSFER on the line: the prompt's end dials the number, its answer joins the caller,
+   * the confirmed join ends the step (and the flow), and a leg that ends or rings too long fails it.
+   */
+  private async transferTurn(
+    tx: Tx,
+    tenantId: string,
+    run: RunRow,
+    now: Date,
+    event:
+      | FlowEvent
+      | { type: 'due' }
+      | { type: 'bot.leg'; legUuid: string; state: 'answered' | 'ended' }
+      | { type: 'transfer.joined'; legUuid: string },
+  ): Promise<
+    { actions: VoiceFlowAction[]; event?: FlowEvent; wakeAt?: Date | null } | null | undefined
+  > {
+    const wait = run.state.wait;
+    if (wait?.kind !== 'TRANSFER') return undefined;
+    const row = await openTransferOf(tx, tenantId, run.interactionId, wait.token);
+    const failed = async (reason: string, actions: VoiceFlowAction[] = []) => {
+      if (row) await failTransfer(tx, tenantId, row.id, reason, now);
+      return {
+        actions,
+        event: { type: 'transfer.result', token: wait.token, ok: false, reason } as FlowEvent,
+      };
+    };
+    // a late event of a leg after the step ended is dropped; anything else (abandon, the timer) is the engine's
+    if (!row)
+      return event.type === 'playback.result' ||
+        event.type === 'digit' ||
+        event.type === 'bot.leg' ||
+        event.type === 'transfer.joined'
+        ? null
+        : undefined;
+    const dial = async () => {
+      const legUuid = await dialTransfer(tx, tenantId, row.id, now);
+      return {
+        actions: [
+          {
+            type: 'transfer.dial',
+            token: wait.token,
+            legUuid,
+            number: row.number,
+            ringSec: row.ringSec,
+          },
+          { type: 'wait', clips: [] },
+        ] as VoiceFlowAction[],
+        wakeAt: new Date(now.getTime() + row.ringSec * 1_000 + TRANSFER_RING_GRACE_MS),
+      };
+    };
+    const ours = (legUuid: string) => row.legUuid !== null && legUuid === row.legUuid;
+    if (event.type === 'playback.result') {
+      if (event.token !== `${wait.token}${TRANSFER_PROMPT_SUFFIX}` || row.state !== 'PROMPTING')
+        return null;
+      // a prompt that could not play does not keep the caller from the number
+      return dial();
+    }
+    if (event.type === 'digit') return null;
+    if (event.type === 'bot.leg') {
+      if (!ours(event.legUuid)) return null;
+      if (event.state === 'ended') return failed('NOT_CONNECTED');
+      if (row.state !== 'DIALING') return null;
+      await answerTransfer(tx, tenantId, row.id, now);
+      return {
+        actions: [{ type: 'transfer.join', legUuid: event.legUuid }],
+        wakeAt: new Date(now.getTime() + TRANSFER_JOIN_GRACE_MS),
+      };
+    }
+    if (event.type === 'transfer.joined') {
+      if (!ours(event.legUuid) || row.state !== 'ANSWERED') return null;
+      await joinTransfer(tx, tenantId, row.id, now);
+      return { actions: [], event: { type: 'transfer.result', token: wait.token, ok: true } };
+    }
+    if (event.type === 'due') {
+      if (row.state === 'PROMPTING') {
+        // the end of the prompt never came: the caller is not left waiting for it
+        return dial();
+      }
+      const since = row.state === 'DIALING' ? row.dialedAt! : row.answeredAt!;
+      const limit =
+        since.getTime() +
+        (row.state === 'DIALING'
+          ? row.ringSec * 1_000 + TRANSFER_RING_GRACE_MS
+          : TRANSFER_JOIN_GRACE_MS);
+      if (now.getTime() < limit) return { actions: [], wakeAt: new Date(limit) };
+      return failed(row.state === 'DIALING' ? 'NOT_ANSWERED' : 'JOIN_LOST', [
+        { type: 'bot.hangup', legUuid: row.legUuid! },
+      ]);
+    }
+    return undefined;
+  }
+
   private async voicemailTurn(
     tx: Tx,
     tenantId: string,

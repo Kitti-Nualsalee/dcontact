@@ -269,3 +269,43 @@ test('#1372 6c a message: the prompt ends with a tone, then the caller alone is 
   );
   await assert.rejects(recording.recordVoicemail(call, { voicemailId, maxSec: 0 }), /INVALID/);
 });
+
+test('#1372 6d an outside number is dialled over the tenant route, joined for good, and goes with the caller', async () => {
+  const { flowLine, sent } = line((command) =>
+    command.includes('uuid_exists')
+      ? command.includes(leg)
+        ? 'false'
+        : 'true'
+      : '+OK Job-UUID: x',
+  );
+  const transfer = { legUuid: leg, number: '0820000001', ringSec: 30 };
+  assert.equal(await flowLine.dialTransfer(call, transfer), 'DIALING');
+  assert.equal(
+    sent.at(-1),
+    `bgapi originate {origination_caller_id_number=021000011,origination_uuid=${leg},originate_timeout=30,` +
+      `ignore_display_updates=true,park_timeout=30,execute_on_answer='sched_hangup +14400 ALLOTTED_TIMEOUT',dcontact_bot_call=${call.callUuid}}sofia/gateway/carrier/0820000001 &park()`,
+  );
+  assert.equal(
+    await flowLine.dialTransfer(call, { ...transfer, number: '0899999999' }),
+    'UNAVAILABLE',
+    'a number the tenant may not call',
+  );
+  await assert.rejects(
+    flowLine.dialTransfer(call, { ...transfer, legUuid: 'x,evil=1' }),
+    /INVALID_TRANSFER/,
+  );
+  await flowLine.dialTransfer(call, transfer);
+  sent.length = 0;
+  assert.equal(await flowLine.joinTransfer(call, leg), true);
+  assert.deepEqual(sent, [
+    `api uuid_setvar ${call.callUuid} park_after_bridge`,
+    `api uuid_setvar ${call.callUuid} uuid_bridge_park_on_cancel`,
+    `api uuid_setvar ${call.callUuid} hangup_after_bridge true`,
+    `api uuid_break ${call.callUuid} all`,
+    `api uuid_bridge ${call.callUuid} ${leg}`,
+  ]);
+  sent.length = 0;
+  // its end leaves the caller as it is: the caller's line ends with it (hangup_after_bridge)
+  await flowLine.botEnded(call, leg);
+  assert.deepEqual(sent, []);
+});

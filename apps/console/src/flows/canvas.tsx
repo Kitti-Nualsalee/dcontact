@@ -628,6 +628,9 @@ export function NodeIcon({ kind }: { kind: string }) {
     // a cassette: two reels on a tape
     VOICEMAIL:
       'M4.5 6a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5zM11.5 6a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5zM4.5 11h7',
+    // a handset with an arrow going out
+    TRANSFER:
+      'M3 4h3l1 3-1.5 1a7 7 0 0 0 3.5 3.5l1-1.5 3 1v3a1 1 0 0 1-1 1A11 11 0 0 1 2 5a1 1 0 0 1 1-1zM10 6l4-4M11 2h3v3',
     CALLBACK:
       'M3 2h3l1 3-1.5 1a7 7 0 0 0 3.5 3.5l1-1.5 3 1v3a1 1 0 0 1-1 1A11 11 0 0 1 2 3a1 1 0 0 1 1-1zM10 2h4v4M14 2l-4 4',
   };

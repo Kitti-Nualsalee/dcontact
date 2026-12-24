@@ -17,8 +17,15 @@ export const RUN_DAYS_DEFAULT = 7;
 export const RUN_DAYS_MAX = 30;
 export const RUN_PAGE_SIZE = 25;
 
-export type FlowRunOutcomeKind = 'QUEUED' | 'ENDED' | 'ABANDONED' | 'FAILED';
-const OUTCOMES: readonly FlowRunOutcomeKind[] = ['QUEUED', 'ENDED', 'ABANDONED', 'FAILED'];
+/** #1372 6d TRANSFERRED: the caller was joined to an outside number */
+export type FlowRunOutcomeKind = 'QUEUED' | 'ENDED' | 'TRANSFERRED' | 'ABANDONED' | 'FAILED';
+const OUTCOMES: readonly FlowRunOutcomeKind[] = [
+  'QUEUED',
+  'ENDED',
+  'TRANSFERRED',
+  'ABANDONED',
+  'FAILED',
+];
 
 export interface FlowRunSummaryView {
   days: number;
@@ -138,6 +145,7 @@ export async function runSummary(
       in_progress: number;
       queued: number;
       ended: number;
+      transferred: number;
       abandoned: number;
       failed: number;
     }[]
@@ -146,6 +154,7 @@ export async function runSummary(
       count(*) FILTER (WHERE outcome IS NULL)::int AS in_progress,
       count(*) FILTER (WHERE outcome = 'QUEUED')::int AS queued,
       count(*) FILTER (WHERE outcome = 'ENDED')::int AS ended,
+      count(*) FILTER (WHERE outcome = 'TRANSFERRED')::int AS transferred,
       count(*) FILTER (WHERE outcome = 'ABANDONED')::int AS abandoned,
       count(*) FILTER (WHERE outcome = 'FAILED')::int AS failed
     FROM flow_runs WHERE ${scope}`);
@@ -193,14 +202,28 @@ export async function runSummary(
   }
   // a run the host released (flows switched off) failed where it stood, with no trace entry for it
   for (const row of stopped) if (row.outcome === 'FAILED') stepOf(row.node_id);
-  const c = counts ?? { total: 0, in_progress: 0, queued: 0, ended: 0, abandoned: 0, failed: 0 };
+  const c = counts ?? {
+    total: 0,
+    in_progress: 0,
+    queued: 0,
+    ended: 0,
+    transferred: 0,
+    abandoned: 0,
+    failed: 0,
+  };
   return {
     days,
     since,
     versionId,
     total: c.total,
     inProgress: c.in_progress,
-    outcomes: { QUEUED: c.queued, ENDED: c.ended, ABANDONED: c.abandoned, FAILED: c.failed },
+    outcomes: {
+      QUEUED: c.queued,
+      ENDED: c.ended,
+      TRANSFERRED: c.transferred,
+      ABANDONED: c.abandoned,
+      FAILED: c.failed,
+    },
     steps: [...steps.values()].sort((a, b) => a.nodeId.localeCompare(b.nodeId)),
     stoppedAt: stopped.map((row) => ({
       nodeId: row.node_id,

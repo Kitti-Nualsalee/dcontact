@@ -224,7 +224,10 @@
       "recorded": "Message left",
       "failed": "No message"
     },
-    "recorded": "Message left"
+    "recorded": "Message left",
+    "transfer": {
+      "failed": "Not connected"
+    }
   },
   "node": {
     "TRIGGER": "Start",
@@ -246,7 +249,8 @@
     "API": "Call an outside system",
     "IDENTIFY": "Identify customer",
     "CALLBACK": "Callback request",
-    "VOICEMAIL": "Voicemail"
+    "VOICEMAIL": "Voicemail",
+    "TRANSFER": "Transfer out"
   },
   "nodeHelp": {
     "PLAY": "Send a message, then continue",
@@ -269,7 +273,8 @@
     "IDENTIFY": "Look up the customer in Customer 360 and branch on the result.",
     "IDENTIFY_VOICE": "Look up the customer in Customer 360 and branch on the result.",
     "CALLBACK": "Books a callback on the caller's number for a queue's team",
-    "VOICEMAIL": "The caller leaves a voice message; the queue's team listens and calls back"
+    "VOICEMAIL": "The caller leaves a voice message; the queue's team listens and calls back",
+    "TRANSFER": "Sends the call to an outside number, such as a branch or a partner"
   },
   "nodeSummary": {
     "text": "Saves to {{key}}",
@@ -293,7 +298,9 @@
     "identify_one": "Keeps {{count}} customer detail",
     "identify_other": "Keeps {{count}} customer details",
     "identifyOnly": "Branches only",
-    "voicemail": "Up to {{seconds}} seconds"
+    "voicemail": "Up to {{seconds}} seconds",
+    "transfer": "To {{number}}",
+    "noNumber": "No number yet"
   },
   "palette": {
     "title": "Add step",
@@ -414,6 +421,18 @@
       "queue": "Queue of the team that listens and calls back",
       "queueHelp": "A voice queue that takes calls. The message goes to this queue's team.",
       "note": "Takes “Message left” once the message is kept, also when the caller hangs up after speaking. Takes “No message” when the caller is unknown, hides their number, asked not to be contacted, said nothing, or the recording failed. Nothing asks the caller first: say in the prompt that the message is recorded."
+    },
+    "transfer": {
+      "title": "Transfer out",
+      "help": "The call leaves the contact center for an outside number, such as a branch or a partner. Once that number answers, the caller is with it and the flow is over; nothing is recorded and no Agent is involved.",
+      "number": "Number to call",
+      "numberHelp": "A Thai number starting with 0, or an international one starting with +. The tenant’s outside route and caller ID are used, as for an Agent’s outside call.",
+      "numberInvalid": "Enter a Thai number starting with 0 (9–10 digits) or an international number starting with +",
+      "prompt": "Before the call (optional)",
+      "promptHelp": "For example “Please hold while we connect you to our branch.” The caller hears ringing after it.",
+      "ringSec": "Ring for (seconds)",
+      "ringSecHelp": "{{min}}–{{max}} seconds before the step gives up",
+      "note": "Takes “Not connected” when the number does not answer in time, is busy, or the organisation may not call it (outside calls off, or a country not allowed). The caller is then still in the flow."
     }
   },
   "variables": {
@@ -668,7 +687,8 @@
         "ENDED": "Test ended: the system hung up",
         "ABANDONED": "Test ended: the caller hung up",
         "FAILED": "Test ended: the flow failed; a real call goes to the queue of this number",
-        "TAKEN": "Trial ended: an Agent answered in {{queue}}"
+        "TAKEN": "Trial ended: an Agent answered in {{queue}}",
+        "TRANSFERRED": "Test ended: the caller went to {{number}}"
       },
       "enqueue": "Sending the call to {{queue}}",
       "queued": "The call is in {{queue}}",
@@ -691,7 +711,12 @@
       "voicemailKeep": "Kept",
       "voicemailLose": "Not kept",
       "voicemailKept": "Message kept and a callback booked for the {{queue}} team",
-      "voicemailFailed": "The message could not be kept"
+      "voicemailFailed": "The message could not be kept",
+      "transferAsk": "The flow calls {{number}} (rings up to {{seconds}} seconds). Does it answer?",
+      "transferAnswer": "Answers",
+      "transferNoAnswer": "No answer",
+      "transferConnected": "{{number}} answered; the caller is with it",
+      "transferFailed": "{{number}} did not answer"
     },
     "participant": "Bot",
     "botAsk": {
@@ -791,6 +816,7 @@
     "outcome": {
       "QUEUED": "Reached a queue",
       "ENDED": "Finished in the flow",
+      "TRANSFERRED": "Sent to an outside number",
       "ABANDONED": "Customer left",
       "FAILED": "Flow error",
       "IN_PROGRESS": "Still in the flow"

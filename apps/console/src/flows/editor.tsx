@@ -1468,12 +1468,13 @@ const PALETTE_KINDS: Record<
       { type: 'END', kind: 'END' },
     ],
     // #1365 a voice bot takes the call; an API step is chat only for now
-    // #1372 6c the caller asks to be called back, or leaves a message for it
+    // #1372 6c the caller asks to be called back, or leaves a message for it; 6d goes to an outside number
     advanced: [
       ...CONDITIONS,
       { type: 'IDENTIFY', kind: 'IDENTIFY' },
       { type: 'CALLBACK', kind: 'CALLBACK' },
       { type: 'VOICEMAIL', kind: 'VOICEMAIL' },
+      { type: 'TRANSFER', kind: 'TRANSFER' },
       { type: 'BOT', kind: 'BOT' },
     ],
   },
@@ -1503,6 +1504,7 @@ const PALETTE_PORTS: Record<string, string[]> = {
   IDENTIFY: ['found', 'notFound'],
   CALLBACK: ['scheduled', 'failed'],
   VOICEMAIL: ['recorded', 'failed'],
+  TRANSFER: ['failed'],
   QUEUE: ['failed'],
   END: [],
 };
@@ -1581,8 +1583,10 @@ function Palette({
                                   ? 'port.digitsInvalid'
                                   : item.kind === 'BOT' || item.kind === 'API'
                                     ? `port.${item.kind === 'BOT' ? 'bot' : 'api'}.${port}`
-                                    : item.kind === 'CALLBACK' || item.kind === 'VOICEMAIL'
-                                      ? `port.${item.kind === 'CALLBACK' ? 'callback' : 'voicemail'}.${port}`
+                                    : item.kind === 'CALLBACK' ||
+                                        item.kind === 'VOICEMAIL' ||
+                                        item.kind === 'TRANSFER'
+                                      ? `port.${item.kind.toLowerCase()}.${port}`
                                       : `port.${port}`) as never,
                               ),
                             ),

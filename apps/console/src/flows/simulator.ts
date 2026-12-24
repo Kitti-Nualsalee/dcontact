@@ -96,6 +96,8 @@ export type SimLine =
   | { kind: 'queueOverflow'; id: string }
   /** #1372 6c the tester said whether the caller's message was kept for the team */
   | { kind: 'voicemail'; id: string; kept: boolean; queueId: string }
+  /** #1372 6d the tester said whether the outside number answered */
+  | { kind: 'transfer'; id: string; connected: boolean; number: string }
   /** #1372 6c the tester said whether the callback the caller asked for was booked */
   | { kind: 'callback'; id: string; booked: boolean; queueId: string }
   /** #1372 6b the tester said an Agent answered while the flow waited with the call */
@@ -255,6 +257,9 @@ function apply(
     } else if (effect.type === 'play') lines.push({ kind: 'play', id: id(), clips: effect.clips });
     // #1372 6c the prompt of a message plays like any other; the tone after it is not shown
     else if (effect.type === 'voicemail' && effect.clips.length)
+      lines.push({ kind: 'play', id: id(), clips: effect.clips });
+    // #1372 6d the prompt before the number is dialled
+    else if (effect.type === 'transfer' && effect.clips.length)
       lines.push({ kind: 'play', id: id(), clips: effect.clips });
     else if (effect.type === 'close') lines.push({ kind: 'closed', id: id() });
   }
@@ -687,6 +692,36 @@ export function simVoicemailEnd(session: SimSession, kept: boolean): SimSession 
         token: wait.token,
         ok: kept,
         ...(kept ? {} : { reason: 'SIMULATED' }),
+      },
+      session.clock,
+      [line],
+    ),
+  );
+}
+
+/** #1372 6d the number the caller is being sent to, while it rings */
+export function simTransferWait(session: SimSession): { number: string; ringSec: number } | null {
+  const wait = session.run.wait;
+  if (wait?.kind !== 'TRANSFER') return null;
+  const config = session.compiled.nodes[wait.nodeId]?.config as
+    { number?: string; ringSec?: number } | undefined;
+  return { number: config?.number ?? '', ringSec: config?.ringSec ?? 0 };
+}
+
+/** #1372 6d the tester says whether the number answered (then the caller is with it and the test is over) */
+export function simTransferEnd(session: SimSession, connected: boolean): SimSession {
+  const wait = session.run.wait;
+  if (wait?.kind !== 'TRANSFER') return session;
+  const number = simTransferWait(session)!.number;
+  const line: SimLine = { kind: 'transfer', id: `l${session.nextId}`, connected, number };
+  return settle(
+    send(
+      { ...session, nextId: session.nextId + 1 },
+      {
+        type: 'transfer.result',
+        token: wait.token,
+        ok: connected,
+        ...(connected ? {} : { reason: 'SIMULATED' }),
       },
       session.clock,
       [line],

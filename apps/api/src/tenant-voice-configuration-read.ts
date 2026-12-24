@@ -48,6 +48,8 @@ export function configurationRuntime(db: PrismaClient, identity: VoiceActor, raw
       'FLOW_ENDED',
       'FLOW_FAILED',
       'FLOW_TIME_LIMIT',
+      // #1372 6d the flow joined the caller to an outside number
+      'TRANSFERRED_OUT',
     ];
     return {
       queueId: id,

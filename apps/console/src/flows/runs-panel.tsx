@@ -25,7 +25,15 @@ const PERIODS = [1, 7, 30] as const;
 const ALL = 'all';
 const ERROR_PORTS = ['failed', 'timeout', 'noMatch'] as const;
 type OutcomeFilter = FlowRunOutcome | 'IN_PROGRESS' | typeof ALL;
-const FILTERS: OutcomeFilter[] = [ALL, 'QUEUED', 'ENDED', 'ABANDONED', 'FAILED', 'IN_PROGRESS'];
+const FILTERS: OutcomeFilter[] = [
+  ALL,
+  'QUEUED',
+  'ENDED',
+  'TRANSFERRED',
+  'ABANDONED',
+  'FAILED',
+  'IN_PROGRESS',
+];
 
 const TONE: Record<
   FlowRunOutcome | 'IN_PROGRESS',
@@ -33,6 +41,7 @@ const TONE: Record<
 > = {
   QUEUED: 'success',
   ENDED: 'info',
+  TRANSFERRED: 'info',
   ABANDONED: 'attention',
   FAILED: 'critical',
   IN_PROGRESS: 'neutral',
@@ -271,6 +280,8 @@ export function RunsPanel({
     const rows: { key: FlowRunOutcome | 'IN_PROGRESS'; count: number }[] = [
       { key: 'QUEUED', count: s.outcomes.QUEUED },
       { key: 'ENDED', count: s.outcomes.ENDED },
+      // #1372 6d an older API leaves it out
+      { key: 'TRANSFERRED', count: s.outcomes.TRANSFERRED ?? 0 },
       { key: 'ABANDONED', count: s.outcomes.ABANDONED },
       { key: 'FAILED', count: s.outcomes.FAILED },
       ...(s.inProgress > 0 ? [{ key: 'IN_PROGRESS' as const, count: s.inProgress }] : []),

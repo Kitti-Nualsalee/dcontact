@@ -100,6 +100,7 @@ const PATHS: {
 const STATUS: Record<FlowRunOutcome, string> = {
   QUEUED: 'HANDED_OFF',
   ENDED: 'ENDED',
+  TRANSFERRED: 'HANDED_OFF',
   ABANDONED: 'ENDED',
   FAILED: 'FAILED',
 };
@@ -150,7 +151,13 @@ export function summarizeRuns(
   runs: readonly FlowRunDetail[],
   query: { days: number; since: string; versionId: string | null },
 ): FlowRunSummary {
-  const outcomes: Record<FlowRunOutcome, number> = { QUEUED: 0, ENDED: 0, ABANDONED: 0, FAILED: 0 };
+  const outcomes: Record<FlowRunOutcome, number> = {
+    QUEUED: 0,
+    ENDED: 0,
+    TRANSFERRED: 0,
+    ABANDONED: 0,
+    FAILED: 0,
+  };
   const steps = new Map<
     string,
     { nodeId: string; runs: number; ports: Record<string, number>; failures: number }

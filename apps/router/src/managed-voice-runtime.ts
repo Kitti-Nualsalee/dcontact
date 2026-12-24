@@ -296,7 +296,11 @@ export class ManagedVoiceRuntime {
       if (
         event.type === 'bot.leg' &&
         event.state === 'answered' &&
-        !actions.some((action) => action.type === 'bot.bridge' && action.legUuid === event.legUuid)
+        !actions.some(
+          (action) =>
+            (action.type === 'bot.bridge' || action.type === 'transfer.join') &&
+            action.legUuid === event.legUuid,
+        )
       )
         actions.push({ type: 'bot.hangup', legUuid: event.legUuid });
       await this.perform(event, actions);
@@ -491,6 +495,12 @@ export class ManagedVoiceRuntime {
       await this.log(transaction, tenantId, call.interactionId, 'interaction.managed_terminal', {
         reason,
       });
+    } else if (outcome.kind === 'TRANSFERRED') {
+      // #1372 6d the caller is with an outside number: nothing is hung up, the line ends with that call
+      await transaction.$executeRaw`UPDATE voice_managed_calls SET terminal_reason='TRANSFERRED_OUT' WHERE tenant_id=${tenantId}::uuid AND interaction_id=${call.interactionId}::uuid`;
+      await this.log(transaction, tenantId, call.interactionId, 'interaction.managed_terminal', {
+        reason: 'TRANSFERRED_OUT',
+      });
     } else if (outcome.kind === 'FAILED')
       await this.terminal(transaction, tenantId, call, 'FLOW_FAILED', now);
     else if (outcome.kind === 'QUEUED') {
@@ -521,6 +531,7 @@ export class ManagedVoiceRuntime {
         let unplayable: string | undefined;
         let unreached: string | undefined;
         let gone: string | undefined;
+        let joined: string | undefined;
         for (const [index, action] of actions.entries()) {
           let result: 'DONE' | 'PLAYING' | 'UNPLAYABLE' | 'DIALING' | 'UNAVAILABLE' | 'GONE' =
             'DONE';
@@ -553,6 +564,18 @@ export class ManagedVoiceRuntime {
             // a leg whose end was missed (a restart, a lost ESL connection) ends the bot's turn as a hang-up
             if (port.botAlive && !(await port.botAlive(call, action.legUuid).catch(() => true)))
               gone = action.legUuid;
+          } else if (action.type === 'transfer.dial') {
+            // #1372 6d a number that cannot be called fails the step as a leg that ended at once
+            const dialed = port.dialTransfer
+              ? await port.dialTransfer(call, action).catch(() => 'UNAVAILABLE' as const)
+              : 'UNAVAILABLE';
+            if (dialed === 'GONE') result = 'GONE';
+            else if (dialed === 'UNAVAILABLE') gone = action.legUuid;
+          } else if (action.type === 'transfer.join') {
+            // a leg that cannot be joined ends; its end is reported and the step takes failed
+            if (await port.joinTransfer?.(call, action.legUuid).catch(() => false))
+              joined = action.legUuid;
+            else await port.hangupBot?.(call, action.legUuid).catch(() => undefined);
           } else if (action.type === 'voicemail.record') {
             // #1372 6c a recording that cannot start ends the step by failed instead of a silent line
             const recorded = port.recordVoicemail
@@ -579,6 +602,16 @@ export class ManagedVoiceRuntime {
               type: 'participant.error',
               token,
               error: 'UNAVAILABLE',
+            }),
+          );
+          continue;
+        }
+        if (joined !== undefined) {
+          const legUuid = joined;
+          actions = await this.flowTurn(call, (transaction, current, now) =>
+            this.deliver(transaction, call.tenantId, current, now, {
+              type: 'transfer.joined',
+              legUuid,
             }),
           );
           continue;

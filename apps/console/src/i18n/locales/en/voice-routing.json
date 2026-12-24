@@ -23,6 +23,7 @@
       "FLOW_ENDED": "The flow ended the call",
       "FLOW_FAILED": "The flow could not continue",
       "FLOW_TIME_LIMIT": "The call stayed in the flow too long",
+      "TRANSFERRED_OUT": "The flow sent the call to an outside number",
       "UNKNOWN": "Terminal reason is unavailable"
     },
     "teardown": {
