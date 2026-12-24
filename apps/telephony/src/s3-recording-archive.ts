@@ -9,6 +9,8 @@ export interface S3RecordingArchiveConfiguration {
   s3: S3Configuration;
   telephonyDirectory: string;
   hostDirectory: string;
+  /** first part of every key; `voicemails` for the messages of voice flows (#1372 6c) */
+  keyPrefix?: string;
 }
 
 export interface RecordingObjectWriter {
@@ -48,7 +50,8 @@ export class S3RecordingArchive implements RecordingArchive {
     storageKey: string;
     telephonyPath: string;
   }): Promise<void> {
-    if (!input.storageKey.startsWith(`recordings/${input.tenantId}/`)) {
+    const prefix = this.configuration.keyPrefix ?? 'recordings';
+    if (!input.storageKey.startsWith(`${prefix}/${input.tenantId}/`)) {
       throw new Error('recording storage key is outside the tenant prefix');
     }
     const body = await readFile(this.hostPath(input));

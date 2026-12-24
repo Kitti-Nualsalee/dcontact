@@ -21,8 +21,10 @@ const NODE = 'fs-test';
 
 type Line =
   | { do: 'answer' | 'stop' }
-  | { do: 'play'; token: string; clips: readonly string[] }
-  | { do: 'wait'; clips: readonly string[] };
+  | { do: 'play'; token: string; clips: readonly string[]; tone?: boolean }
+  | { do: 'wait'; clips: readonly string[] }
+  | { do: 'record'; voicemailId: string; maxSec: number }
+  | { do: 'stopRecord'; voicemailId: string };
 
 const clipsOf = (item: Line | undefined) => (item && 'clips' in item ? item.clips : undefined);
 
@@ -39,6 +41,7 @@ function flowDocument(
   identify = false,
   overflow: 'bye' | 'menu' | false = false,
   callback = false,
+  voicemail = false,
 ) {
   const edge = (nodeId: string, portId: string, target: string) => ({
     edgeId: `${nodeId}_${portId}`,
@@ -122,6 +125,25 @@ function flowDocument(
     ],
     settings: { fallbackNodeId: 'queue' },
   };
+  if (voicemail)
+    // #1372 6c the caller leaves a message first: kept = goodbye, not kept = the menu as before
+    return {
+      ...document,
+      nodes: [
+        {
+          nodeId: 'vm',
+          type: 'VOICEMAIL',
+          config: { audio: { th: [clips.ask] }, maxSec: 30, queueId },
+        },
+        ...document.nodes,
+      ],
+      edges: [
+        edge('start', 'next', 'vm'),
+        edge('vm', 'recorded', 'bye'),
+        edge('vm', 'failed', 'greet'),
+        ...document.edges.filter((item) => item.source.nodeId !== 'start'),
+      ],
+    };
   if (callback)
     // #1372 6c the caller is offered a callback first: booked = goodbye, not booked = the menu as before
     return {
@@ -174,6 +196,7 @@ async function fixture(
     identify?: boolean;
     overflow?: 'bye' | 'menu';
     callback?: boolean;
+    voicemail?: boolean;
   } = {},
 ) {
   const owner = new PrismaClient();
@@ -263,6 +286,7 @@ async function fixture(
     options.identify,
     options.overflow,
     options.callback,
+    options.voicemail,
   );
   const compiled = compileFlow(document);
   assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
@@ -304,8 +328,9 @@ async function fixture(
       line.push({ do: 'answer' });
       return present ? 'DONE' : 'GONE';
     },
-    play: async (_call, { token, clips: wanted }) => {
-      line.push({ do: 'play', token, clips: wanted });
+    play: async (_call, { token, clips: wanted, tone }) => {
+      line.push({ do: 'play', token, clips: wanted, ...(tone ? { tone } : {}) });
+      if (tone) return present ? 'PLAYING' : 'GONE';
       if (!present) return 'GONE';
       return wanted.every((id) => missing.has(id)) ? 'UNPLAYABLE' : 'PLAYING';
     },
@@ -317,6 +342,11 @@ async function fixture(
     stop: async () => void line.push({ do: 'stop' }),
     exists: async () => present,
     prepare: () => undefined,
+    recordVoicemail: async (_call, { voicemailId, maxSec }) => {
+      line.push({ do: 'record', voicemailId, maxSec });
+      return present ? 'RECORDING' : 'GONE';
+    },
+    stopVoicemail: async (_call, voicemailId) => void line.push({ do: 'stopRecord', voicemailId }),
   };
   const commands: ManagedVoiceDirectCommand[] = [];
   const directPort: ManagedVoiceDirectPort = {
@@ -1240,4 +1270,131 @@ test('#1372 6c a merged customer is called back on the record they are now, neve
   const [callback] = await f.owner.obCallback.findMany({ where: { tenantId: f.tenantId } });
   assert.equal(callback?.contactId, canonical);
   assert.equal(callback?.identityId, identity.id);
+});
+
+const vmPorts = async (f: Awaited<ReturnType<typeof fixture>>) =>
+  (
+    (await f.state()).run?.state as { trace: { nodeId: string; port?: string; note?: string }[] }
+  ).trace
+    .filter((entry) => entry.nodeId === 'vm')
+    .map((entry) => entry.port ?? entry.note);
+
+/** the caller has been speaking for `seconds` */
+const spoken = (f: Awaited<ReturnType<typeof fixture>>, seconds: number) =>
+  f.owner
+    .$executeRaw`UPDATE voice_voicemails SET started_at=started_at-${seconds}*interval '1 second'
+    WHERE tenant_id=${f.tenantId}::uuid`;
+
+const voicemailOf = async (f: Awaited<ReturnType<typeof fixture>>) => {
+  const [row] = await f.owner.voiceVoicemail.findMany({ where: { tenantId: f.tenantId } });
+  return row;
+};
+
+test('#1372 6c a known caller leaves a message: prompt and tone, recording, # ends it, a callback carries it', async (t) => {
+  const f = await fixture(t, { voicemail: true });
+  const customer = await customerWithNumber(f, '1990');
+  await f.created('1990');
+  const prompt = f.line.find((item) => item.do === 'play');
+  assert.deepEqual(clipsOf(prompt), [f.clips.ask!.toLowerCase()]);
+  assert.equal((prompt as { tone?: boolean }).tone, true);
+  assert.match((prompt as { token: string }).token, /\.vm$/);
+  assert.equal((await voicemailOf(f))?.state, 'PROMPTING');
+  // a key during the prompt does nothing
+  await f.press('#');
+  assert.equal((await voicemailOf(f))?.state, 'PROMPTING');
+
+  await f.ended();
+  const started = await voicemailOf(f);
+  assert.equal(started?.state, 'RECORDING');
+  assert.deepEqual(f.line.at(-1), { do: 'record', voicemailId: started!.id, maxSec: 30 });
+  assert.equal(started?.storageKey, `voicemails/${f.tenantId}/${started!.id}.wav`);
+  assert.equal(started?.telephonyPath, `${f.tenantId}/voicemails/${started!.id}.wav`);
+  assert.equal(started?.telephonyNodeId, NODE);
+
+  await spoken(f, 12);
+  await f.press('#');
+  assert.ok(f.line.some((item) => item.do === 'stopRecord' && item.voicemailId === started!.id));
+  assert.deepEqual(await vmPorts(f), ['voicemail-kept', 'recorded']);
+  const kept = await voicemailOf(f);
+  assert.equal(kept?.state, 'KEPT');
+  assert.ok(Math.abs(kept!.durationSec! - 12) <= 1, String(kept?.durationSec));
+  const [callback] = await f.owner.obCallback.findMany({ where: { tenantId: f.tenantId } });
+  assert.equal(kept?.callbackId, callback?.id);
+  assert.equal(callback?.origin, 'FLOW');
+  assert.equal(callback?.contactId, customer.contactId);
+  assert.equal(callback?.queueId, f.flowQueueId);
+  const interaction = (await f.state()).interaction;
+  const left = await f.owner.interactionEvent.findFirst({
+    where: { interactionId: interaction.id, type: 'interaction.voicemail_left' },
+  });
+  assert.equal((left?.payload as { voicemailId: string }).voicemailId, kept!.id);
+  assert.ok(f.line.some((item) => clipsOf(item)?.includes(f.clips.bye!)));
+});
+
+test('#1372 6c hanging up while speaking leaves the message; at its prompt it leaves nothing', async (t) => {
+  const f = await fixture(t, { voicemail: true });
+  await customerWithNumber(f, '1990');
+  await f.created('1990');
+  await f.ended();
+  await spoken(f, 8);
+  await f.runtime.handle({ ...f.call, type: 'call.hangup' });
+  const kept = await voicemailOf(f);
+  assert.equal(kept?.state, 'KEPT');
+  assert.ok(kept?.callbackId);
+  const now = await f.state();
+  assert.equal(now.interaction.state, 'ABANDONED');
+  assert.ok(now.run?.endedAt);
+
+  const g = await fixture(t, { voicemail: true });
+  await customerWithNumber(g, '1990');
+  await g.created('1990');
+  await g.runtime.handle({ ...g.call, type: 'call.hangup' });
+  assert.equal((await voicemailOf(g))?.state, 'DISCARDED');
+  assert.equal(await g.owner.obCallback.count({ where: { tenantId: g.tenantId } }), 0);
+});
+
+test('#1372 6c a message too short, a caller who cannot be called back, a recording that fails: failed', async (t) => {
+  const short = await fixture(t, { voicemail: true });
+  await customerWithNumber(short, '1990');
+  await short.created('1990');
+  await short.ended();
+  await short.press('#');
+  assert.deepEqual(await vmPorts(short), ['voicemail-failed:EMPTY', 'failed']);
+  assert.equal((await voicemailOf(short))?.state, 'DISCARDED');
+  assert.equal(await short.owner.obCallback.count({ where: { tenantId: short.tenantId } }), 0);
+  assert.ok(short.line.some((item) => clipsOf(item)?.includes(short.clips.greeting!)));
+
+  // an unknown number is told before the caller speaks in vain
+  const unknown = await fixture(t, { voicemail: true });
+  await unknown.created('0899999999');
+  assert.deepEqual(await vmPorts(unknown), ['voicemail-failed:NO_CUSTOMER_NUMBER', 'failed']);
+  assert.equal(await voicemailOf(unknown), undefined);
+  assert.ok(!unknown.line.some((item) => item.do === 'play' && item.tone));
+
+  const broken = await fixture(t, { voicemail: true });
+  await customerWithNumber(broken, '1990');
+  await broken.created('1990');
+  const { flowPort } = broken.runtime as unknown as { flowPort: ManagedVoiceFlowPort };
+  flowPort.recordVoicemail = async () => {
+    throw new Error('ESL timeout');
+  };
+  await broken.ended();
+  assert.deepEqual(await vmPorts(broken), ['voicemail-failed:RECORD_FAILED', 'failed']);
+  assert.equal((await voicemailOf(broken))?.state, 'DISCARDED');
+});
+
+test('#1372 6c the message ends at its time limit and is kept', async (t) => {
+  const f = await fixture(t, { voicemail: true });
+  await customerWithNumber(f, '1990');
+  await f.created('1990');
+  await f.ended();
+  await spoken(f, 31);
+  await f.owner.$executeRaw`UPDATE flow_runs SET wake_at=now()-interval '1 second'
+    WHERE tenant_id=${f.tenantId}::uuid AND wake_at IS NOT NULL`;
+  await f.runtime.tick(f.tenantId, NODE);
+  const kept = await voicemailOf(f);
+  assert.equal(kept?.state, 'KEPT');
+  assert.equal(kept?.durationSec, 30);
+  assert.ok(f.line.some((item) => item.do === 'stopRecord'));
+  assert.deepEqual(await vmPorts(f), ['voicemail-kept', 'recorded']);
 });

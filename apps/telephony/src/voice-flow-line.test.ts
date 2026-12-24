@@ -219,3 +219,51 @@ test('#1365 the leg of a bot the caller talks to can be checked', async () => {
   assert.equal(await flowLine.botAlive(call, session), true);
   await assert.rejects(flowLine.botAlive(call, 'x y'), /INVALID_BOT/);
 });
+
+test('#1372 6c a message: the prompt ends with a tone, then the caller alone is recorded up to its limit', async () => {
+  const { flowLine, sent } = line();
+  assert.equal(
+    await flowLine.play(call, { token: 'w1.2.vm', clips: [], tone: true }),
+    'PLAYING',
+    'the tone alone asks for the message',
+  );
+  assert.equal(
+    sent.at(-1),
+    `api uuid_broadcast ${call.callUuid} playback::{dcontact_play=w1.2.vm}tone_stream://%(500,0,800) aleg`,
+  );
+  // no place to write messages on this node: the step fails instead of a silent line
+  await assert.rejects(
+    flowLine.recordVoicemail(call, {
+      voicemailId: '33333333-3333-4333-8333-333333333333',
+      maxSec: 30,
+    }),
+    /VOICEMAIL_UNAVAILABLE/,
+  );
+
+  const files: string[] = [];
+  const recording = new VoiceFlowLine({
+    esl: { request: async (command: string) => (sent.push(command), '+OK') } as never,
+    prompts: { paths: async () => [] },
+    bindCaller: async () => undefined,
+    voicemailFile: async (tenantId, id) => {
+      files.push(id);
+      return `/rec/${tenantId}/voicemails/${id}.wav`;
+    },
+    log: () => undefined,
+  });
+  const voicemailId = '33333333-3333-4333-8333-333333333333';
+  sent.length = 0;
+  assert.equal(await recording.recordVoicemail(call, { voicemailId, maxSec: 30 }), 'RECORDING');
+  await recording.stopVoicemail(call, voicemailId);
+  const file = `/rec/${call.tenantId}/voicemails/${voicemailId}.wav`;
+  assert.deepEqual(sent, [
+    `api uuid_setvar ${call.callUuid} RECORD_STEREO false`,
+    `api uuid_record ${call.callUuid} start ${file} 30`,
+    `api uuid_record ${call.callUuid} stop ${file}`,
+  ]);
+  await assert.rejects(
+    recording.recordVoicemail(call, { voicemailId: '../x', maxSec: 30 }),
+    /INVALID_VOICEMAIL/,
+  );
+  await assert.rejects(recording.recordVoicemail(call, { voicemailId, maxSec: 0 }), /INVALID/);
+});

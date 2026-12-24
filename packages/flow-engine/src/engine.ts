@@ -66,6 +66,16 @@ export type FlowWait =
       readonly expiresAt: string;
     }
   | { readonly kind: 'ENQUEUE'; readonly nodeId: string; readonly token: string }
+  /**
+   * #1372 6c VOICE: the caller is leaving a message; the host answers `voicemail.result` once it is kept or lost.
+   * `expiresAt` only guards a lost result (prompt, recording and a margin)
+   */
+  | {
+      readonly kind: 'VOICEMAIL';
+      readonly nodeId: string;
+      readonly token: string;
+      readonly expiresAt: string;
+    }
   /** #1372 6c VOICE: the host books the callback asked for and answers `callback.result` */
   | { readonly kind: 'CALLBACK'; readonly nodeId: string; readonly token: string }
   | {
@@ -210,6 +220,13 @@ export type FlowEvent =
       readonly queueId?: string;
     }
   | { readonly type: 'abandon' }
+  /** #1372 6c the message of `token` was kept for the team (`ok`), or not; `reason` is kept in the trace */
+  | {
+      readonly type: 'voicemail.result';
+      readonly token: string;
+      readonly ok: boolean;
+      readonly reason?: string;
+    }
   /** #1372 6c the callback of `token` was booked (`ok`), or could not be; `reason` is kept in the trace */
   | {
       readonly type: 'callback.result';
@@ -300,6 +317,17 @@ export type FlowEffect =
       readonly body?: Readonly<Record<string, FlowScalar>>;
       readonly timeoutMs: number;
       readonly retries: number;
+    }
+  /**
+   * #1372 6c VOICE: play `clips` (may be empty), a tone, then record the caller for up to `maxSec` seconds and give the
+   * message to the team of the queue; answer `voicemail.result`
+   */
+  | {
+      readonly type: 'voicemail';
+      readonly token: string;
+      readonly clips: readonly string[];
+      readonly maxSec: number;
+      readonly queueId: string;
     }
   /** #1372 6c VOICE: book a callback on the caller's number for the team of the queue; answer `callback.result` */
   | { readonly type: 'callback'; readonly token: string; readonly queueId: string }
@@ -1033,6 +1061,34 @@ class Execution {
       }
       case 'QUEUE':
         return this.enqueue(node);
+      case 'VOICEMAIL': {
+        const config = node.config as Extract<FlowStepNode, { type: 'VOICEMAIL' }>['config'];
+        const clips = localizeAudio(config.audio, this.run.language);
+        const promptSec = clips.length
+          ? clips.reduce(
+              (sum, id) =>
+                sum +
+                (this.env.promptDurationSec?.[id.toLowerCase()] ?? FLOW_LIMITS.playbackGuardSec),
+              0,
+            )
+          : 0;
+        this.run.status = 'WAITING';
+        this.run.nodeId = nodeId;
+        this.run.wait = {
+          kind: 'VOICEMAIL',
+          nodeId,
+          token: this.token(),
+          expiresAt: this.in(promptSec + config.maxSec + FLOW_LIMITS.playbackMarginSec * 3),
+        };
+        this.effects.push({
+          type: 'voicemail',
+          token: this.run.wait.token,
+          clips,
+          maxSec: config.maxSec,
+          queueId: config.queueId,
+        });
+        return undefined;
+      }
       case 'CALLBACK': {
         const config = node.config as Extract<FlowStepNode, { type: 'CALLBACK' }>['config'];
         this.run.status = 'WAITING';
@@ -1285,6 +1341,13 @@ export function step(
       execution.callResult(null);
       return { run: execution.run, effects: execution.effects, ignored: false };
     }
+    if (wait.kind === 'VOICEMAIL') {
+      // the host never said what became of the message
+      const node = compiled.nodes[wait.nodeId]!;
+      execution.trace({ nodeId: node.nodeId, type: node.type, note: 'voicemail-lost' });
+      execution.continueFrom(node.nodeId, () => execution.take(node, 'failed'));
+      return { run: execution.run, effects: execution.effects, ignored: false };
+    }
     if (compiled.family === 'VOICE') {
       execution.voiceTimeout();
       return { run: execution.run, effects: execution.effects, ignored: false };
@@ -1332,6 +1395,23 @@ export function step(
     execution.run.status = 'RUNNING';
     execution.run.wait = null;
     execution.continueFrom(node.nodeId, () => execution.take(node, 'overflow'));
+    return { run: execution.run, effects: execution.effects, ignored: false };
+  }
+
+  if (event.type === 'voicemail.result') {
+    if (wait?.kind !== 'VOICEMAIL' || wait.token !== event.token) return ignored(run);
+    const execution = new Execution(compiled, run, env);
+    execution.run.seq += 1;
+    const node = compiled.nodes[wait.nodeId]!;
+    const reason = event.ok ? '' : `:${String(event.reason ?? 'FAILED').slice(0, 40)}`;
+    execution.trace({
+      nodeId: node.nodeId,
+      type: node.type,
+      note: event.ok ? 'voicemail-kept' : `voicemail-failed${reason}`,
+    });
+    execution.continueFrom(node.nodeId, () =>
+      execution.take(node, event.ok ? 'recorded' : 'failed'),
+    );
     return { run: execution.run, effects: execution.effects, ignored: false };
   }
 
