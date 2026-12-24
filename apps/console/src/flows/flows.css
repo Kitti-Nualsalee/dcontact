@@ -883,6 +883,12 @@
   stroke-dasharray: 4 3;
 }
 
+/* #1372 6b an exit that may stay open: dashed but not a problem */
+.flow-edge-optional {
+  stroke: var(--dc-border-strong);
+  stroke-dasharray: 4 3;
+}
+
 .flow-port-label {
   position: absolute;
   transform: translateX(-50%);

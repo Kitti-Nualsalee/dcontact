@@ -67,6 +67,16 @@ export type FlowWait =
     }
   | { readonly kind: 'ENQUEUE'; readonly nodeId: string; readonly token: string }
   | {
+      /**
+       * #1372 6b the work waits in a queue and the flow stays SUSPENDED: the queue step's `overflow` exit takes it
+       * back when nobody answered in time. The host sends `queue.overflow` or, once an Agent took it, `queue.taken`
+       */
+      readonly kind: 'QUEUED';
+      readonly nodeId: string;
+      readonly token: string;
+      readonly queueId: string;
+    }
+  | {
       /** BOT: a participant holds the conversation (ADR-042 §10) */
       readonly kind: 'PARTICIPANT';
       readonly nodeId: string;
@@ -198,6 +208,10 @@ export type FlowEvent =
       readonly queueId?: string;
     }
   | { readonly type: 'abandon' }
+  /** #1372 6b the wait of the queue step of `token` ran out: the flow goes on by its `overflow` exit */
+  | { readonly type: 'queue.overflow'; readonly token: string }
+  /** #1372 6b an Agent took the work the flow left waiting: the run is over */
+  | { readonly type: 'queue.taken'; readonly token: string }
   /** BOT: the participant's checked answer to the request of `token` */
   | {
       readonly type: 'participant.reply';
@@ -1089,6 +1103,7 @@ class Execution {
       ...(typeof priority === 'number' && Number.isFinite(priority)
         ? { priority: Math.max(0, Math.min(100, Math.round(priority))) }
         : {}),
+      // #1372 6b with overflow connected the closing message plays only if the call cannot go back to its flow
       ...(config.waiting ? { waiting: this.queueWaiting(config.waiting) } : {}),
       attached: attachedData(this.compiled, this.run),
     });
@@ -1278,6 +1293,26 @@ export function step(
     return { run: execution.run, effects: execution.effects, ignored: false };
   }
 
+  if (event.type === 'queue.overflow' || event.type === 'queue.taken') {
+    if (wait?.kind !== 'QUEUED' || wait.token !== event.token) return ignored(run);
+    const execution = new Execution(compiled, run, env);
+    execution.run.seq += 1;
+    const node = compiled.nodes[wait.nodeId]!;
+    if (event.type === 'queue.taken') {
+      execution.trace({ nodeId: node.nodeId, type: node.type, note: 'taken' });
+      execution.finish('HANDED_OFF', {
+        kind: 'QUEUED',
+        nodeId: node.nodeId,
+        queueId: wait.queueId,
+      });
+      return { run: execution.run, effects: [], ignored: false };
+    }
+    execution.run.status = 'RUNNING';
+    execution.run.wait = null;
+    execution.continueFrom(node.nodeId, () => execution.take(node, 'overflow'));
+    return { run: execution.run, effects: execution.effects, ignored: false };
+  }
+
   if (event.type === 'enqueue.result') {
     if (wait?.kind !== 'ENQUEUE' || wait.token !== event.token) return ignored(run);
     const execution = new Execution(compiled, run, env);
@@ -1290,6 +1325,12 @@ export function step(
         event.queueId ??
         (typeof requested === 'string' ? requested : (config.fallbackQueueId ?? ''));
       execution.trace({ nodeId: node.nodeId, type: node.type, note: 'queued' });
+      if (node.next.overflow) {
+        // #1372 6b the flow waits with the work until an Agent takes it or the wait runs out
+        execution.run.status = 'SUSPENDED';
+        execution.run.wait = { kind: 'QUEUED', nodeId: node.nodeId, token: event.token, queueId };
+        return { run: execution.run, effects: [], ignored: false };
+      }
       execution.finish('HANDED_OFF', { kind: 'QUEUED', nodeId: node.nodeId, queueId });
       return { run: execution.run, effects: [], ignored: false };
     }

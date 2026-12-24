@@ -22,6 +22,7 @@ import { useTranslation } from '@d-contact/i18n/react';
 import {
   compileFlow,
   outputPorts,
+  isOptionalPort,
   type FlowDiagnostic,
   type FlowDocumentV1,
   type FlowStepNodeType,
@@ -65,6 +66,7 @@ import {
   openPorts,
   placeDiagnostics,
   portLabel,
+  unconnectedLabel,
   problemSummary,
   type PlacedDiagnostic,
 } from './labels.js';
@@ -1194,9 +1196,14 @@ function Outline({
             {outputPorts(node).map((portId) => {
               const target = edgeFrom(document, nodeId, portId)?.target.nodeId;
               return (
-                <li key={portId} data-open={!target || undefined}>
+                <li
+                  key={portId}
+                  data-open={(!target && !isOptionalPort(node, portId)) || undefined}
+                >
                   {portLabel(t, node, portId, i18n.language)} →{' '}
-                  {target ? nodeName(t, findNode(document, target)!) : t('exits.notConnected')}
+                  {target
+                    ? nodeName(t, findNode(document, target)!)
+                    : unconnectedLabel(t, node, portId)}
                 </li>
               );
             })}

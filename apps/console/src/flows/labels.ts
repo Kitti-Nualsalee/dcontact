@@ -5,6 +5,7 @@
 import type { TFunction } from 'i18next';
 import {
   outputPorts,
+  isOptionalPort,
   localizeAudio,
   RESERVED_PORT_IDS,
   type FlowDiagnostic,
@@ -267,6 +268,8 @@ export function placeDiagnostics(
 export function openPorts(document: FlowDocumentV1, node: FlowNode): string[] {
   return outputPorts(node).filter(
     (portId) =>
+      // #1372 6b an exit that may stay open is not missing anything
+      !isOptionalPort(node, portId) &&
       !document.edges.some(
         (edge) => edge.source.nodeId === node.nodeId && edge.source.portId === portId,
       ),
@@ -303,4 +306,9 @@ export function errorText(t: FlowT, error: unknown): string {
     'CONFIG_BUSY',
   ];
   return code && known.includes(code) ? t(`error.${code}` as never) : t('error.generic');
+}
+
+/** #1372 6b what an exit that is not connected means: missing, or (for an optional exit) what happens instead */
+export function unconnectedLabel(t: TFunction<'flows'>, node: FlowNode, portId: string): string {
+  return isOptionalPort(node, portId) ? t('exits.optionalOpen') : t('exits.notConnected');
 }

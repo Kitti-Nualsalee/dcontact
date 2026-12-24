@@ -87,9 +87,15 @@ export type SimLine =
       fallbackQueueId?: string;
       /** calls only: what the caller hears and how long they can wait */
       waiting?: { maxWaitSec: number; clips: readonly string[]; timeoutClips: readonly string[] };
+      /** #1372 6b the step's "waited too long" exit is connected: the limit leads there, not to a hang-up */
+      overflow?: boolean;
     }
   | { kind: 'queued'; id: string; queueId: string }
   | { kind: 'queueFailed'; id: string }
+  /** #1372 6b nobody answered in time: the flow went on by overflow */
+  | { kind: 'queueOverflow'; id: string }
+  /** #1372 6b the tester said an Agent answered while the flow waited with the call */
+  | { kind: 'queueTaken'; id: string; queueId: string }
   | { kind: 'timeout'; id: string }
   | { kind: 'closed'; id: string }
   | { kind: 'abandoned'; id: string }
@@ -237,6 +243,10 @@ function apply(
         queueId: effect.queueId,
         ...(effect.fallbackQueueId ? { fallbackQueueId: effect.fallbackQueueId } : {}),
         ...(effect.waiting ? { waiting: effect.waiting } : {}),
+        ...(result.run.wait?.kind === 'ENQUEUE' &&
+        session.compiled.nodes[result.run.wait.nodeId]?.next.overflow
+          ? { overflow: true }
+          : {}),
       });
     } else if (effect.type === 'play') lines.push({ kind: 'play', id: id(), clips: effect.clips });
     else if (effect.type === 'close') lines.push({ kind: 'closed', id: id() });
@@ -587,6 +597,34 @@ export function simQueueAnswer(
     session,
     { type: 'enqueue.result', token: request.token, ok: true, queueId },
     session.clock,
+  );
+}
+
+/** #1372 6b the queue a flow waits at, when the flow waits with the call (its overflow exit is connected) */
+export function simQueueWait(session: SimSession): { queueId: string } | null {
+  const wait = session.run.wait;
+  return wait?.kind === 'QUEUED' ? { queueId: wait.queueId } : null;
+}
+
+/** #1372 6b the tester says how the wait in the queue ended: an Agent answered, or nobody did in time */
+export function simQueueWaitEnd(session: SimSession, end: 'taken' | 'overflow'): SimSession {
+  const wait = session.run.wait;
+  if (wait?.kind !== 'QUEUED') return session;
+  if (end === 'taken')
+    return send(
+      { ...session, nextId: session.nextId + 1 },
+      { type: 'queue.taken', token: wait.token },
+      session.clock,
+      [{ kind: 'queueTaken', id: `l${session.nextId}`, queueId: wait.queueId }],
+    );
+  const line: SimLine = { kind: 'queueOverflow', id: `l${session.nextId}` };
+  return settle(
+    send(
+      { ...session, nextId: session.nextId + 1 },
+      { type: 'queue.overflow', token: wait.token },
+      session.clock,
+      [line],
+    ),
   );
 }
 
