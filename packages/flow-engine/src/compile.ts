@@ -9,6 +9,8 @@
 import type { ExpressionDocument, ExpressionNode } from '@d-contact/cxa-contracts';
 import { DcExprEvaluator } from '@d-contact/expression';
 import {
+  CUSTOMER_FIELDS,
+  CUSTOMER_FIELD_TYPES,
   DTMF_KEYS,
   FLOW_COMPILER_VERSION,
   FLOW_FAMILIES,
@@ -19,6 +21,7 @@ import {
   FLOW_STEP_NODE_TYPES,
   RESERVED_PORT_IDS,
   outputPorts,
+  type CustomerField,
   type FlowDocumentV1,
   type FlowFamily,
   type FlowNode,
@@ -68,7 +71,9 @@ export type FlowDiagnosticCode =
   /** a sensitive variable would leave the system without being allowed one by one */
   | 'SENSITIVE_NOT_ALLOWED'
   /** a sensitive value copied into a variable that is not: it loses its protection */
-  | 'SENSITIVE_COPIED';
+  | 'SENSITIVE_COPIED'
+  /** #1372 6a a customer's name or company kept in a variable reports count by */
+  | 'CUSTOMER_DATA_REPORTED';
 
 export interface FlowDiagnostic {
   readonly code: FlowDiagnosticCode;
@@ -105,6 +110,8 @@ export interface CompiledFlowV1 {
     readonly participantIds?: readonly string[];
     /** API nodes: registered endpoints the host must find active */
     readonly connectionIds?: readonly string[];
+    /** #1372 IDENTIFY nodes: the host loads the customer (`FlowEnvironment.customer`) */
+    readonly identifiesCustomer?: true;
   };
 }
 
@@ -172,6 +179,7 @@ interface Scope {
   readonly promptAssetIds: Set<string>;
   readonly participantIds: Set<string>;
   readonly connectionIds: Set<string>;
+  identifies: boolean;
   readonly out: Collector;
 }
 
@@ -912,6 +920,47 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
       checkRange(scope, config, 'retries', 0, FLOW_LIMITS.apiRetriesMax, at);
       break;
     }
+    case 'IDENTIFY': {
+      scope.identifies = true;
+      if (config.assign === undefined) break;
+      if (!Array.isArray(config.assign) || config.assign.length > CUSTOMER_FIELDS.length) {
+        scope.out.error('CONFIG_INVALID', 'assign must be a list of customer fields', {
+          nodeId,
+          path: `${path}.assign`,
+        });
+        break;
+      }
+      const fields = new Set<string>();
+      const targets = new Set<string>();
+      config.assign.forEach((item: unknown, i: number) => {
+        const itemAt = { nodeId, path: `${path}.assign[${i}]` };
+        const field = isRecord(item) ? item.field : undefined;
+        if (typeof field !== 'string' || !(CUSTOMER_FIELDS as readonly string[]).includes(field)) {
+          scope.out.error('CONFIG_INVALID', 'field must be name, company or vip', itemAt);
+          return;
+        }
+        if (fields.has(field)) scope.out.error('CONFIG_INVALID', `${field} is set twice`, itemAt);
+        fields.add(field);
+        const target = (item as Record<string, unknown>).var;
+        checkAssignTarget(scope, target, CUSTOMER_FIELD_TYPES[field as CustomerField], itemAt);
+        if (
+          typeof target === 'string' &&
+          field !== 'vip' &&
+          scope.variables.get(target)?.reportable
+        )
+          scope.out.warning(
+            'CUSTOMER_DATA_REPORTED',
+            `the customer's ${field} is kept in ${target}, which reports count by`,
+            itemAt,
+          );
+        if (typeof target === 'string') {
+          if (targets.has(target))
+            scope.out.error('CONFIG_INVALID', `variable ${target} is set twice`, itemAt);
+          targets.add(target);
+        }
+      });
+      break;
+    }
     case 'END':
       if (scope.family === 'VOICE') {
         refuseKeys(scope, config, ['text'], at);
@@ -1026,6 +1075,7 @@ export function compileFlow(input: unknown): CompileFlowResult {
     promptAssetIds: new Set(),
     participantIds: new Set(),
     connectionIds: new Set(),
+    identifies: false,
     out,
   };
 
@@ -1214,6 +1264,7 @@ export function compileFlow(input: unknown): CompileFlowResult {
         ...(family === 'VOICE' ? { promptAssetIds: [...scope.promptAssetIds].sort() } : {}),
         ...(scope.participantIds.size ? { participantIds: [...scope.participantIds].sort() } : {}),
         ...(scope.connectionIds.size ? { connectionIds: [...scope.connectionIds].sort() } : {}),
+        ...(scope.identifies ? { identifiesCustomer: true as const } : {}),
       },
     },
   };

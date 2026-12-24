@@ -15,6 +15,7 @@ import {
   type DtmfKey,
   type FlowDocumentV1,
   type FlowEffect,
+  type FlowCustomer,
   type FlowEnvironment,
   type FlowTraceEntry,
   type FlowEvent,
@@ -51,6 +52,8 @@ export interface SimSettings {
   at: Date;
   /** keyed by queue id (as written in the flow) */
   queueStatus: Record<string, QueueStatusSnapshot>;
+  /** #1372 what an IDENTIFY step finds; absent or null = no customer */
+  customer?: FlowCustomer | null;
   /** #1331 keyed by lowercase id: a practice bot answers by itself, the tester answers for another */
   participants?: Readonly<Record<string, SimParticipant>>;
   /** #1331 keyed by lowercase id: a call to an endpoint that is off or gone fails at once */
@@ -148,6 +151,7 @@ function environment(
     businessHours: session.schedules,
     queueStatus,
     ...(promptDurationSec ? { promptDurationSec } : {}),
+    customer: session.settings.customer ?? null,
   };
 }
 

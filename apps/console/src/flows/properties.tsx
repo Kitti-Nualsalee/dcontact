@@ -12,6 +12,8 @@ import {
   type FlowNode,
   type FlowScalar,
   type FlowStepNode,
+  CUSTOMER_FIELDS,
+  CUSTOMER_FIELD_TYPES,
   type QueueComparison,
   type QueueMetric,
   type QuickReplyOption,
@@ -431,6 +433,16 @@ function NodeSettings({
           node={node}
           options={options}
           variableOptions={variableOptions}
+          update={update}
+        />
+      );
+    case 'IDENTIFY':
+      return (
+        <IdentifySettings
+          node={node}
+          variables={variables}
+          voice={voice}
+          readOnly={readOnly}
           update={update}
         />
       );
@@ -1087,6 +1099,93 @@ function ConditionSettings({
         </Group>
       )}
     </>
+  );
+}
+
+/** #1372 6a: which customer details go into which variables; the type of each variable must match */
+function IdentifySettings({
+  node,
+  variables,
+  voice,
+  readOnly,
+  update,
+}: {
+  node: Extract<FlowStepNode, { type: 'IDENTIFY' }>;
+  variables: FlowDocumentV1['variables'];
+  voice: boolean;
+  readOnly: boolean;
+  update: (node: FlowStepNode) => void;
+}) {
+  const { t } = useTranslation('flows');
+  const assign = node.config.assign ?? [];
+  const typeName = (type: string) => t(`variables.type_${type}` as never);
+  return (
+    <Group title={t('settings.identify.title')}>
+      <p className="flows-muted">
+        {t(voice ? 'settings.identify.helpVoice' : 'settings.identify.help')}
+      </p>
+      {CUSTOMER_FIELDS.map((field) => {
+        const type = CUSTOMER_FIELD_TYPES[field];
+        const current = assign.find((item) => item.field === field)?.var;
+        // a variable another field already keeps into is not offered again
+        const takenElsewhere = new Set(
+          assign.filter((item) => item.field !== field).map((item) => item.var),
+        );
+        const fitting = variables.filter(
+          (variable) => variable.type === type && !takenElsewhere.has(variable.key),
+        );
+        const chosen = current ? variables.find((variable) => variable.key === current) : undefined;
+        // what the step keeps into stays shown, with what is wrong with it, until it is changed
+        const error = !current
+          ? undefined
+          : !chosen
+            ? t('settings.identify.missing', { name: current })
+            : chosen.type !== type
+              ? t('settings.identify.wrongType', { name: current, type: typeName(type) })
+              : takenElsewhere.has(current)
+                ? t('settings.identify.taken', { name: current })
+                : undefined;
+        const label = (key: string) => {
+          const variable = variables.find((item) => item.key === key);
+          return variable?.label ? `${variable.label} (${key})` : key;
+        };
+        return (
+          <Select
+            key={field}
+            label={t(`settings.identify.${field}` as never)}
+            selectedKey={current ?? NONE}
+            isDisabled={readOnly}
+            isInvalid={error !== undefined}
+            errorMessage={error}
+            description={
+              fitting.length || current
+                ? undefined
+                : t('settings.identify.noVariable', { type: typeName(type) })
+            }
+            onSelectionChange={(key) => {
+              const rest = assign.filter((item) => item.field !== field);
+              const next =
+                key === NONE || key === null ? rest : [...rest, { field, var: String(key) }];
+              // kept in the order of the fields, so a document does not change by the order of picking
+              next.sort(
+                (a, b) => CUSTOMER_FIELDS.indexOf(a.field) - CUSTOMER_FIELDS.indexOf(b.field),
+              );
+              update({ ...node, config: { assign: next } });
+            }}
+            options={[
+              { id: NONE, label: t('settings.identify.keep') },
+              ...fitting.map((variable) => ({ id: variable.key, label: label(variable.key) })),
+              ...(current && !fitting.some((variable) => variable.key === current)
+                ? [{ id: current, label: label(current) }]
+                : []),
+            ]}
+          />
+        );
+      })}
+      <p className="flows-muted">
+        {t(voice ? 'settings.identify.noteVoice' : 'settings.identify.note')}
+      </p>
+    </Group>
   );
 }
 

@@ -186,6 +186,9 @@ export function SimulatorPanel({
   const entry = entries.find((item) => item.id === entryId) ?? entries[0];
   const [customerName, setCustomerName] = useState(String(t('sim.defaultCustomer')));
   const [callerNumber, setCallerNumber] = useState('0812345678');
+  // #1372 only a flow that identifies the customer asks who the tester is
+  const identifies = document.nodes.some((node) => node.type === 'IDENTIFY');
+  const [knownCustomer, setKnownCustomer] = useState<'none' | 'known' | 'vip'>('none');
   const [at, setAt] = useState(() => localInput(new Date()));
   const statusQueues = useMemo(() => queueStatusQueues(document), [document]);
   const [queueStatus, setQueueStatus] = useState<
@@ -336,6 +339,14 @@ export function SimulatorPanel({
           }
         : {}),
       at: Number.isNaN(when.getTime()) ? new Date() : when,
+      customer:
+        knownCustomer === 'none'
+          ? null
+          : {
+              name: (voice ? String(t('sim.defaultCustomer')) : customerName).trim() || null,
+              company: null,
+              vip: knownCustomer === 'vip',
+            },
       queueStatus: Object.fromEntries(
         statusQueues.map((id) => {
           const value = queueStatus[id] ?? { agents: '1', waiting: '0' };
@@ -454,6 +465,21 @@ export function SimulatorPanel({
               onChange={setCustomerName}
             />
           )}
+          {identifies ? (
+            <Select
+              label={t('sim.knownCustomer')}
+              description={t('sim.knownCustomerHelp')}
+              selectedKey={knownCustomer}
+              onSelectionChange={(key) =>
+                setKnownCustomer(key === 'known' || key === 'vip' ? key : 'none')
+              }
+              options={[
+                { id: 'none', label: t('sim.customerUnknown') },
+                { id: 'known', label: t('sim.customerKnown') },
+                { id: 'vip', label: t('sim.customerVip') },
+              ]}
+            />
+          ) : null}
           <TextField
             label={t('sim.at')}
             type="datetime-local"

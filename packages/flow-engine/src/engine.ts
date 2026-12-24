@@ -107,6 +107,8 @@ export type FlowFailureReason =
   | 'BUSINESS_HOURS_UNAVAILABLE'
   | 'QUEUE_STATUS_UNAVAILABLE'
   | 'QUEUE_UNRESOLVED'
+  /** #1372 IDENTIFY ran without the host loading the customer */
+  | 'CUSTOMER_UNAVAILABLE'
   | 'TEXT_EMPTY'
   | 'AUDIO_EMPTY'
   | 'PLAYBACK_FAILED';
@@ -154,6 +156,13 @@ export interface QueueStatusSnapshot {
   readonly oldestWaitSec: number;
 }
 
+/** #1372 the customer an IDENTIFY step found; only what a flow may copy into variables */
+export interface FlowCustomer {
+  readonly name: string | null;
+  readonly company: string | null;
+  readonly vip: boolean;
+}
+
 /** Values the host loads before calling the engine; the engine never fetches anything. */
 export interface FlowEnvironment {
   readonly now: Date;
@@ -163,6 +172,8 @@ export interface FlowEnvironment {
   readonly queueStatus?: Readonly<Record<string, QueueStatusSnapshot>>;
   /** VOICE: length in seconds of the prompt files, keyed by lowercase id; bounds a lost playback result */
   readonly promptDurationSec?: Readonly<Record<string, number>>;
+  /** #1372 when `compiled.references.identifiesCustomer`: the customer of the work, null when none is known */
+  readonly customer?: FlowCustomer | null;
 }
 
 export type FlowEvent =
@@ -983,6 +994,18 @@ class Execution {
         return undefined;
       case 'API':
         return this.call(node);
+      case 'IDENTIFY': {
+        const customer = this.env.customer;
+        if (customer === undefined) throw new NodeFailure('CUSTOMER_UNAVAILABLE');
+        if (!customer) return this.take(node, 'notFound');
+        const config = node.config as Extract<FlowStepNode, { type: 'IDENTIFY' }>['config'];
+        // a field the customer has no value for leaves its variable as it was
+        for (const { field, var: key } of config.assign ?? []) {
+          const value = customer[field];
+          if (value !== null) this.assign(key, value);
+        }
+        return this.take(node, 'found');
+      }
       case 'QUEUE':
         return this.enqueue(node);
       case 'END': {

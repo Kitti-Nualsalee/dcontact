@@ -687,6 +687,9 @@ importers:
 
   apps/router:
     dependencies:
+      '@d-contact/contact-points':
+        specifier: workspace:*
+        version: link:../../packages/contact-points
       '@d-contact/db':
         specifier: workspace:*
         version: link:../../packages/db

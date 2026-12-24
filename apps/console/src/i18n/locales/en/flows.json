@@ -208,7 +208,9 @@
     "api": {
       "success": "Answered",
       "failed": "Call failed"
-    }
+    },
+    "found": "Found",
+    "notFound": "Not found"
   },
   "node": {
     "TRIGGER": "Start",
@@ -227,7 +229,8 @@
     "COLLECT_MENU": "Key menu",
     "COLLECT_DIGITS": "Collect digits",
     "BOT": "Bot",
-    "API": "Call an outside system"
+    "API": "Call an outside system",
+    "IDENTIFY": "Identify customer"
   },
   "nodeHelp": {
     "PLAY": "Send a message, then continue",
@@ -246,7 +249,9 @@
     "END_VOICE": "Hang up without an agent",
     "BOT": "Hand the chat to a bot or AI agent until it is resolved or handed back",
     "API": "Ask an outside system for data and branch on the result",
-    "BOT_VOICE": "Hand the call to a voice bot, and come back to the flow when the bot hangs up"
+    "BOT_VOICE": "Hand the call to a voice bot, and come back to the flow when the bot hangs up",
+    "IDENTIFY": "Look up the customer in Customer 360 and branch on the result.",
+    "IDENTIFY_VOICE": "Look up the customer in Customer 360 and branch on the result."
   },
   "nodeSummary": {
     "text": "Saves to {{key}}",
@@ -266,7 +271,10 @@
     "bot_other": "Up to {{count}} turns",
     "noBot": "No bot chosen",
     "noEndpoint": "No endpoint chosen",
-    "botVoice": "Talks up to {{minutes}} min"
+    "botVoice": "Talks up to {{minutes}} min",
+    "identify_one": "Keeps {{count}} customer detail",
+    "identify_other": "Keeps {{count}} customer details",
+    "identifyOnly": "Branches only"
   },
   "palette": {
     "title": "Add step",
@@ -354,7 +362,22 @@
     "optionsFailed": "Couldn't load queues and schedules",
     "pick": "Choose…",
     "numberRange": "Enter a whole number from {{min}} to {{max}}",
-    "queueNoVoice": "{{name}} (can't take calls)"
+    "queueNoVoice": "{{name}} (can't take calls)",
+    "identify": {
+      "title": "Customer details kept in variables",
+      "help": "Finds the customer linked to the chat. If none is linked yet, a LINE chat is matched by the customer's LINE account.",
+      "helpVoice": "Finds the customer by the caller's number.",
+      "name": "Customer name",
+      "company": "Company",
+      "vip": "VIP status",
+      "keep": "Do not keep",
+      "noVariable": "No {{type}} variable yet. Add one in the Variables tab.",
+      "missing": "Variable {{name}} no longer exists. Choose another.",
+      "wrongType": "{{name}} is not a {{type}} variable. Choose another.",
+      "taken": "{{name}} already keeps another detail in this box.",
+      "note": "A web chat with no linked customer counts as not found. This box does not link the chat to the customer; the Agent still does that in Customer 360.",
+      "noteVoice": "A withheld number, or a number kept on more than one customer, counts as not found. This box does not link the call to the customer; the Agent still does that in Customer 360."
+    }
   },
   "variables": {
     "add": "Add variable",
@@ -409,7 +432,8 @@
     "PROMPT_LANGUAGE": "A voice prompt is in a different language from where it is used",
     "VARIABLE_TYPE_MISMATCH": "The variable's type can't be used here",
     "VARIABLE_SENSITIVE_SHOWN": "“{{name}}” is sensitive, so it can’t be shown to the agent. Turn one of them off in the Variables tab.",
-    "VARIABLE_INVALID": "The settings of variable “{{name}}” are invalid. Fix them in the Variables tab."
+    "VARIABLE_INVALID": "The settings of variable “{{name}}” are invalid. Fix them in the Variables tab.",
+    "CUSTOMER_DATA_REPORTED": "A customer's name or company is kept in a reported variable. It stays in reports even after the customer changes or removes it in Customer 360."
   },
   "publish": {
     "title": "Publish {{name}} v{{version}}",
@@ -637,7 +661,12 @@
       "bodyInvalid": "This isn't valid JSON",
       "success": "Answers (200)",
       "failed": "Fails"
-    }
+    },
+    "knownCustomer": "Identify customer result",
+    "knownCustomerHelp": "Stands in for the Customer 360 lookup while testing.",
+    "customerUnknown": "Not found",
+    "customerKnown": "Regular customer",
+    "customerVip": "VIP customer"
   },
   "transfer": {
     "import": "Import",

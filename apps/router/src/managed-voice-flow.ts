@@ -24,6 +24,7 @@ import {
   type FlowStepResult,
   type QueueStatusSnapshot,
 } from '@d-contact/flow-engine';
+import { loadFlowCustomer } from './flow-customer.js';
 import { loadFlowBusinessHours } from './flow-environment.js';
 import {
   VOICE_BOT_POLL_MS,
@@ -182,7 +183,13 @@ export class ManagedVoiceFlow {
     },
     bound: BoundVoiceFlow,
   ): Promise<VoiceFlowOutcome> {
-    const env = await this.environment(tx, input.tenantId, bound.compiled, input.now);
+    const env = await this.environment(
+      tx,
+      input.tenantId,
+      input.interactionId,
+      bound.compiled,
+      input.now,
+    );
     const result = startRun(
       bound.compiled,
       {
@@ -271,7 +278,7 @@ export class ManagedVoiceFlow {
       }
     }
     if (!engineEvent) return null;
-    const env = await this.environment(tx, tenantId, compiled, now);
+    const env = await this.environment(tx, tenantId, run.interactionId, compiled, now);
     const result = step(compiled, run.state, engineEvent, env);
     if (result.ignored) {
       if (event.type === 'due') await this.rewake(tx, tenantId, run, null);
@@ -470,6 +477,7 @@ export class ManagedVoiceFlow {
   private async environment(
     tx: Tx,
     tenantId: string,
+    interactionId: string,
     compiled: CompiledFlowV1,
     now: Date,
   ): Promise<FlowEnvironment> {
@@ -495,6 +503,10 @@ export class ManagedVoiceFlow {
       ),
       queueStatus,
       promptDurationSec,
+      // #1372 only a flow with an IDENTIFY step looks the caller up
+      ...(compiled.references.identifiesCustomer
+        ? { customer: await loadFlowCustomer(tx, tenantId, interactionId) }
+        : {}),
     };
   }
 
