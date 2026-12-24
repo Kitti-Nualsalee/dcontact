@@ -30,7 +30,7 @@ FreeSWITCH ตั้ง `domain_name` จาก header เพื่อให้ 
 
 - สายที่มาจาก IP ใน dispatcher set 1 ถือเป็นสายออก
 - ต้องมี `X-DContact-Domain` เบอร์ต้นทางต้องเป็นของ tenant นั้น และออกได้เฉพาะ trunk ที่เบอร์ผูกอยู่ ไม่ผ่านตอบ 403
-- ลบ `X-DContact-*` ก่อนส่งให้ trunk และนับเพดานเดียวกับสายเข้า
+- ลบ `X-DContact-*` ก่อนส่งให้ trunk ยกเว้น `X-DContact-Session` ที่เป็น UUID ถูกรูปแบบ (สายถึง voice bot ตาม ADR-042 ข้อ 10) และนับเพดานเดียวกับสายเข้า
 
 FreeSWITCH สั่งสายออกด้วย dial string แบบนี้:
 

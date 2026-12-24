@@ -84,6 +84,22 @@ wait "$outbound_pid" || true
 rc=$(compose exec -T trunk-a cat /tmp/outbound.rc 2>/dev/null | tr -d '\r\n' || echo 1)
 if [ "$rc" = '0' ]; then ok 'trunk got the call from Kamailio with no X-DContact- leaked and hung up completely'; else bad "outbound-side trunk (sipp rc=$rc)"; compose exec -T trunk-a cat /tmp/outbound.log | tail -20; fi
 
+# #1365 a call to a voice bot keeps a well-formed X-DContact-Session and nothing else internal; a malformed one is removed
+outbound_with() { # outbound_with <scenario> <channel vars> <what>
+  compose exec -T trunk-a sh -c "sipp -sf /scenarios/$1 -i 172.30.50.40 -p 5060 -m 1 -timeout 30s -timeout_error -nostdin -nr >/tmp/outbound.log 2>&1; echo \$? >/tmp/outbound.rc" &
+  local pid=$! result rc
+  sleep 1
+  result=$(fs "originate {sip_h_X-DContact-Domain=t1.sip.test,$2,origination_caller_id_number=021000001,originate_timeout=10}sofia/pstn-sim/0899000001@$KAM &park" | tr -d '\r')
+  [[ "$result" == +OK* ]] && fs "uuid_kill ${result#+OK }" >/dev/null
+  wait "$pid" || true
+  rc=$(compose exec -T trunk-a cat /tmp/outbound.rc 2>/dev/null | tr -d '\r\n' || echo 1)
+  if [[ "$result" == +OK* && "$rc" = '0' ]]; then ok "$3"; else bad "$3 (originate $result, sipp rc=$rc)"; compose exec -T trunk-a cat /tmp/outbound.log | tail -20; fi
+}
+outbound_with uas-trunk-session.xml 'sip_h_X-DContact-Session=0f0e0d0c-0b0a-4909-8807-060504030201,sip_h_X-DContact-Other=x' \
+  'a voice bot call keeps its X-DContact-Session and drops the other internal headers'
+outbound_with uas-trunk.xml 'sip_h_X-DContact-Session=0f0e0d0c-0b0a-4909-8807-060504030201x' \
+  'a malformed X-DContact-Session does not leave Kamailio'
+
 denied=$(fs "originate {sip_h_X-DContact-Domain=t1.sip.test,origination_caller_id_number=021000002,originate_timeout=5}sofia/pstn-sim/0899000001@$KAM &park" | tr -d '\r')
 [[ "$denied" == -ERR* ]] && ok "t1 cannot call out with a t2 number ($denied)" || bad "t1 can call out with a t2 number: $denied"
 nohdr=$(fs "originate {origination_caller_id_number=021000001,originate_timeout=5}sofia/pstn-sim/0899000001@$KAM &park" | tr -d '\r')
