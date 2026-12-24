@@ -298,21 +298,56 @@ export class ManagedVoiceFlow {
   }
 
   /** The caller hung up, or the runtime ended the call, while the flow held it; the runtime ends the work. */
-  /** #1372 6b the token of the queue step a flow waits at with its call (SUSPENDED), or null when it does not */
-  async queueWait(tx: Tx, tenantId: string, interactionId: string): Promise<string | null> {
+  /**
+   * #1372 6b the token of the queue step a flow waits at with its call (SUSPENDED), or null when it does not or
+   * when the call may not go back to it: a call stays in its flow (queues it went to included) at most
+   * VOICE_FLOW_MAX_SEC from the start of the run, and the flow needs VOICE_FLOW_RESUME_MIN_SEC to say anything,
+   * so a flow cannot keep a caller in a loop of queues
+   */
+  async queueWait(
+    tx: Tx,
+    tenantId: string,
+    interactionId: string,
+    { resuming = false }: { resuming?: boolean } = {},
+  ): Promise<string | null> {
     const run = await this.openRun(tx, tenantId, interactionId);
-    return run?.state.wait?.kind === 'QUEUED' ? run.state.wait.token : null;
+    if (run?.state.wait?.kind !== 'QUEUED') return null;
+    if (resuming) {
+      const [row] = await tx.$queryRaw<{ late: boolean }[]>`
+        SELECT created_at+${VOICE_FLOW_MAX_SEC - VOICE_FLOW_RESUME_MIN_SEC}*interval '1 second'<=clock_timestamp() AS late
+        FROM flow_runs WHERE tenant_id=${tenantId}::uuid AND id=${run.id}::uuid`;
+      if (row?.late) return null;
+    }
+    return run.state.wait.token;
+  }
+
+  /** #1372 6b an Agent took the call the flow waited with: the run is over. It never fails the answer */
+  async taken(tx: Tx, tenantId: string, interactionId: string, now: Date): Promise<void> {
+    const token = await this.queueWait(tx, tenantId, interactionId);
+    if (!token) return;
+    await tx.$executeRaw`SAVEPOINT voice_flow_taken`;
+    try {
+      await this.deliver(tx, tenantId, interactionId, now, { type: 'queue.taken', token });
+    } catch {
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT voice_flow_taken`;
+      const run = await this.openRun(tx, tenantId, interactionId);
+      if (run) await this.discard(tx, tenantId, run, now, 'STEP_FAILED');
+    }
   }
 
   /**
-   * #1372 6b the call leaves the queue for its flow again: no queue, waiting in the flow, within the limit a call
-   * has in its flow from the start but never less than VOICE_FLOW_RESUME_MIN_SEC. The caller hangs on; the flow's
-   * next step plays to them
+   * #1372 6b the call leaves the queue for its flow again: no queue, waiting in the flow, until the limit the
+   * call has in its flow from the start (queueWait checked there is time left). The caller hangs on; the flow's
+   * next step plays to them. Reports find the queue it left in the event and in `metadata.flow.leftQueueId`
    */
   async backToFlow(tx: Tx, tenantId: string, interactionId: string): Promise<void> {
     const run = await this.openRun(tx, tenantId, interactionId);
-    if (!run) return;
-    // what was attached for the Agent of that queue is attached again at the next queue
+    if (!run) throw new Error('voice flow run is gone');
+    const current = await tx.interaction.findFirstOrThrow({
+      where: { tenantId, id: interactionId },
+      select: { queueId: true, metadata: true },
+    });
+    const before = (current.metadata as { flow?: Record<string, unknown> } | null)?.flow ?? {};
     await this.note(tx, tenantId, run, 'interaction.flow_resumed', {
       data: {
         state: 'QUEUED',
@@ -321,17 +356,22 @@ export class ManagedVoiceFlow {
         assignedAt: null,
         offerExpiresAt: null,
       },
-      flow: {},
-      event: { reason: 'QUEUE_WAIT_EXCEEDED' },
+      // what was attached for the Agent stays, for the next queue
+      flow: {
+        ...(before.attached ? { attached: before.attached as Prisma.InputJsonObject } : {}),
+        ...(current.queueId ? { leftQueueId: current.queueId } : {}),
+      },
+      event: { reason: 'QUEUE_WAIT_EXCEEDED', fromQueueId: current.queueId },
     });
-    await tx.$executeRaw`
+    const moved = await tx.$executeRaw`
       UPDATE voice_managed_calls c SET flow_phase='FLOW',current_offer_id=NULL,queue_audio=NULL,
         first_queue_entered_at=stamp.entered,
-        preanswer_deadline=least(stamp.entered+interval '1 hour',greatest(
-          r.created_at+${VOICE_FLOW_MAX_SEC}*interval '1 second',stamp.entered+${VOICE_FLOW_RESUME_MIN_SEC}*interval '1 second'))
+        preanswer_deadline=least(stamp.entered+interval '1 hour',r.created_at+${VOICE_FLOW_MAX_SEC}*interval '1 second')
       FROM flow_runs r,(SELECT clock_timestamp() AS entered) stamp
       WHERE c.tenant_id=${tenantId}::uuid AND c.interaction_id=${interactionId}::uuid
         AND r.tenant_id=c.tenant_id AND r.id=${run.id}::uuid AND c.flow_phase='QUEUED'`;
+    // a call that did not move would wait in no queue with its flow stuck: undo all of it instead
+    if (moved !== 1) throw new Error('voice call did not go back to its flow');
   }
 
   async abandon(tx: Tx, tenantId: string, interactionId: string, now: Date): Promise<void> {

@@ -95,9 +95,10 @@ test('#1372 6b a voice queue offers overflow, which may stay open; a chat queue 
   assert.ok(chat.diagnostics.some((d) => d.code === 'PORT_UNKNOWN'));
 });
 
-test('#1372 6b with overflow connected the flow waits with the call, without the closing message', () => {
+test('#1372 6b with overflow connected the flow waits with the call', () => {
   const { run, effect } = waiting();
-  assert.deepEqual(effect.waiting?.timeoutClips, [], 'the flow says what follows the wait');
+  // played only when the call cannot go back to its flow any more
+  assert.deepEqual(effect.waiting?.timeoutClips, [NOBODY]);
   assert.equal(run.status, 'SUSPENDED');
   assert.equal(run.wait?.kind, 'QUEUED');
   assert.equal(run.outcome, null);

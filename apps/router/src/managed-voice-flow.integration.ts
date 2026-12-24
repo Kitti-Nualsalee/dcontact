@@ -37,7 +37,7 @@ function flowDocument(
   queueId: string,
   maxWaitSec: number,
   identify = false,
-  overflow = false,
+  overflow: 'bye' | 'menu' | false = false,
 ) {
   const edge = (nodeId: string, portId: string, target: string) => ({
     edgeId: `${nodeId}_${portId}`,
@@ -117,7 +117,7 @@ function flowDocument(
       edge('ask', 'timeout', 'bye'),
       edge('queue', 'failed', 'bye'),
       // #1372 6b nobody answered in time: the flow says goodbye itself
-      ...(overflow ? [edge('queue', 'overflow', 'bye')] : []),
+      ...(overflow ? [edge('queue', 'overflow', overflow)] : []),
     ],
     settings: { fallbackNodeId: 'queue' },
   };
@@ -159,7 +159,7 @@ async function fixture(
     flows?: boolean;
     flowQueueReady?: boolean;
     identify?: boolean;
-    overflow?: boolean;
+    overflow?: 'bye' | 'menu';
   } = {},
 ) {
   const owner = new PrismaClient();
@@ -892,8 +892,17 @@ test('#1372 a withheld or unknown number is not found', async (t) => {
   }
 });
 
+/** #1372 6b the wait in the queue has just run out (a node that is alive sees it within a second) */
+const waitRunsOut = (f: Awaited<ReturnType<typeof fixture>>) =>
+  f.owner.$transaction(async (tx) => {
+    await tx.$executeRaw`SET LOCAL session_replication_role=replica`;
+    await tx.$executeRaw`UPDATE voice_managed_calls SET
+      first_queue_entered_at=first_queue_entered_at-(preanswer_deadline-clock_timestamp())-interval '1 second',
+      preanswer_deadline=clock_timestamp()-interval '1 second' WHERE tenant_id=${f.tenantId}::uuid`;
+  });
+
 test('#1372 6b nobody answered in time: the flow takes the call back by overflow, without the closing message', async (t) => {
-  const f = await fixture(t, { agent: true, overflow: true });
+  const f = await fixture(t, { agent: true, overflow: 'bye' });
   await f.created();
   await f.ended();
   await f.press('1');
@@ -903,7 +912,7 @@ test('#1372 6b nobody answered in time: the flow takes the call back by overflow
   await f.runtime.flushCommands(f.tenantId, NODE);
   const offer = f.commands.find((command) => command.type === 'offer.create')!;
   f.commands.length = 0;
-  await f.expire();
+  await waitRunsOut(f);
   await f.runtime.tick(f.tenantId, NODE);
   now = await f.state();
   assert.equal(now.managed.phase, 'FLOW', 'back in its flow');
@@ -921,6 +930,17 @@ test('#1372 6b nobody answered in time: the flow takes the call back by overflow
     f.commands.map((command) => command.type),
     ['offer.cancel'],
   );
+  const [cancelled] = await f.owner.$queryRaw<{ outcome: string }[]>`
+    SELECT outcome FROM voice_managed_offers WHERE tenant_id=${f.tenantId}::uuid`;
+  assert.equal(
+    cancelled?.outcome,
+    'CANCELLED',
+    'the queue gave up, not the Agent: no missed offer',
+  );
+  const resumed = await f.owner.interactionEvent.findFirst({
+    where: { tenantId: f.tenantId, type: 'interaction.flow_resumed' },
+  });
+  assert.deepEqual(resumed?.payload, { reason: 'QUEUE_WAIT_EXCEEDED', fromQueueId: f.flowQueueId });
   const latest = await f.owner.agentStateLog.findFirst({
     where: { tenantId: f.tenantId, userId: f.actor },
     orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
@@ -942,7 +962,7 @@ test('#1372 6b nobody answered in time: the flow takes the call back by overflow
 });
 
 test('#1372 6b an Agent who answers in time ends the flow that waited with the call', async (t) => {
-  const f = await fixture(t, { agent: true, overflow: true });
+  const f = await fixture(t, { agent: true, overflow: 'bye' });
   await f.created();
   await f.ended();
   await f.press('1');
@@ -960,13 +980,13 @@ test('#1372 6b an Agent who answers in time ends the flow that waited with the c
   assert.equal(now.run?.status, 'HANDED_OFF');
   assert.notEqual(now.run?.endedAt, null);
   // the wait limit passing later changes nothing
-  await f.expire();
+  await waitRunsOut(f);
   await f.runtime.tick(f.tenantId, NODE);
   assert.equal((await f.state()).interaction.state, 'ACTIVE');
 });
 
 test('#1372 6b a caller who hangs up while the flow waits with the call ends the run', async (t) => {
-  const f = await fixture(t, { overflow: true });
+  const f = await fixture(t, { overflow: 'bye' });
   await f.created();
   await f.ended();
   await f.press('1');
@@ -975,4 +995,75 @@ test('#1372 6b a caller who hangs up while the flow waits with the call ends the
   const now = await f.state();
   assert.equal(now.interaction.state, 'ABANDONED');
   assert.equal(now.run?.outcome, 'ABANDONED');
+});
+
+test('#1372 6b back from the queue the flow may send the caller to a queue again', async (t) => {
+  const f = await fixture(t, { overflow: 'menu' });
+  await f.created();
+  await f.ended();
+  await f.press('1');
+  await waitRunsOut(f);
+  await f.runtime.tick(f.tenantId, NODE);
+  let now = await f.state();
+  assert.equal(now.managed.phase, 'FLOW');
+  assert.deepEqual(clipsOf(f.line.at(-1)), [f.clips.menu], 'the menu again');
+  const left = (now.interaction.metadata as { flow: { leftQueueId?: string } }).flow;
+  assert.equal(left.leftQueueId, f.flowQueueId, 'reports find the queue the call left');
+  await f.ended();
+  await f.press('1');
+  now = await f.state();
+  assert.equal(now.managed.phase, 'QUEUED');
+  assert.equal(now.interaction.queueId, f.flowQueueId);
+  assert.equal(now.run?.status, 'SUSPENDED');
+});
+
+test('#1372 6b a run near its time limit does not take the call back: the queue ends it with its message', async (t) => {
+  const f = await fixture(t, { overflow: 'bye' });
+  await f.created();
+  await f.ended();
+  await f.press('1');
+  await f.owner.$executeRaw`UPDATE flow_runs SET created_at=created_at-interval '59 minutes'
+    WHERE tenant_id=${f.tenantId}::uuid`;
+  await waitRunsOut(f);
+  await f.runtime.tick(f.tenantId, NODE);
+  const now = await f.state();
+  assert.equal(now.interaction.state, 'ABANDONED');
+  assert.equal(now.managed.reason, 'QUEUE_WAIT_EXCEEDED');
+  assert.equal(now.run?.outcome, 'ABANDONED');
+  assert.deepEqual(f.line.at(-1), { do: 'play', token: FAREWELL_TOKEN, clips: [f.clips.nobody] });
+});
+
+test('#1372 6b a node without flows still ends the run of a call an Agent takes', async (t) => {
+  const f = await fixture(t, { agent: true, overflow: 'bye' });
+  await f.created();
+  await f.ended();
+  await f.press('1');
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  const offer = f.commands.find((command) => command.type === 'offer.create')!;
+  await f.runtimeWith(false).handle({
+    ...f.call,
+    type: 'call.answered',
+    offerId: offer.offerId!,
+    agentId: offer.agentId!,
+    blegUuid: offer.blegUuid,
+  });
+  const now = await f.state();
+  assert.equal(now.interaction.state, 'ACTIVE');
+  assert.equal(now.run?.status, 'HANDED_OFF');
+});
+
+test('#1372 6b a call waiting with its flow on a node that never came back is closed, its numbers masked', async (t) => {
+  const f = await fixture(t, { overflow: 'bye' });
+  await f.created();
+  await f.press('3');
+  for (const key of ['4', '7', '1', '#']) await f.press(key);
+  let now = await f.state();
+  assert.equal(now.run?.status, 'SUSPENDED');
+  assert.equal(now.managed.phase, 'QUEUED');
+  await f.expire();
+  await f.runtime.tick(f.tenantId, 'fs-other');
+  now = await f.state();
+  assert.equal(now.interaction.state, 'ABANDONED');
+  assert.ok(now.run?.endedAt);
+  assert.ok(!storedText([now.run?.state]).includes('471'));
 });

@@ -1103,15 +1103,8 @@ class Execution {
       ...(typeof priority === 'number' && Number.isFinite(priority)
         ? { priority: Math.max(0, Math.min(100, Math.round(priority))) }
         : {}),
-      ...(config.waiting
-        ? {
-            waiting: {
-              ...this.queueWaiting(config.waiting),
-              // #1372 6b the flow says what follows the wait: no closing message from the queue
-              ...(node.next.overflow ? { timeoutClips: [] } : {}),
-            },
-          }
-        : {}),
+      // #1372 6b with overflow connected the closing message plays only if the call cannot go back to its flow
+      ...(config.waiting ? { waiting: this.queueWaiting(config.waiting) } : {}),
       attached: attachedData(this.compiled, this.run),
     });
     return undefined;

@@ -605,7 +605,7 @@ export class ManagedVoiceRuntime {
         WHERE c.tenant_id=${tenantId}::uuid AND i.state IN ('QUEUED','ASSIGNED')
           AND (c.telephony_node_id=${telephonyNodeId}
             -- the node of the call never came back: what its caller entered must not stay readable
-            OR (c.flow_phase='FLOW' AND c.preanswer_deadline<clock_timestamp()-${VOICE_FLOW_ORPHAN_SEC}*interval '1 second'))
+            OR (c.flow_phase IN ('FLOW','QUEUED') AND c.preanswer_deadline<clock_timestamp()-${VOICE_FLOW_ORPHAN_SEC}*interval '1 second'))
         ORDER BY coalesce(q.priority,0) DESC,c.first_queue_entered_at,i.id FOR UPDATE OF i,c SKIP LOCKED`;
       for (const call of calls)
         await this.advance(transaction, tenantId, call, await this.now(transaction));
@@ -1232,12 +1232,30 @@ export class ManagedVoiceRuntime {
     call: ManagedCall,
     now: Date,
   ): Promise<boolean> {
-    if (call.flowPhase !== 'QUEUED' || !this.flowPort) return false;
-    const token = await this.flow.queueWait(transaction, tenantId, call.interactionId);
+    // a call whose node is gone is ended: nobody would play the flow to it
+    if (
+      call.flowPhase !== 'QUEUED' ||
+      !this.flowPort ||
+      now.getTime() - call.preanswerDeadline.getTime() > VOICE_FLOW_ORPHAN_SEC * 1_000
+    )
+      return false;
+    const token = await this.flow.queueWait(transaction, tenantId, call.interactionId, {
+      resuming: true,
+    });
     if (!token) return false;
-    // as at an overflow: the Agent who was rung is let go and the offer counts as not answered
+    // the queue gave up, not the Agent who was rung: no missed offer (AM4); the Agent is let go on its confirm
     const current = await this.offer(transaction, tenantId, call.currentOfferId);
-    if (current?.outcome === 'PENDING') await this.timeOut(transaction, tenantId, call, current);
+    if (current?.outcome === 'PENDING') {
+      await transaction.$executeRaw`UPDATE voice_managed_offers SET outcome='CANCELLED' WHERE tenant_id=${tenantId}::uuid AND id=${current.id}::uuid AND outcome='PENDING'`;
+      await this.intent(
+        transaction,
+        tenantId,
+        call,
+        current,
+        'offer.cancel',
+        'QUEUE_WAIT_EXCEEDED',
+      );
+    }
     await this.flow.backToFlow(transaction, tenantId, call.interactionId);
     Object.assign(
       call,
@@ -1364,14 +1382,8 @@ export class ManagedVoiceRuntime {
       return this.advance(transaction, event.tenantId, call, await this.now(transaction));
     await transaction.$executeRaw`UPDATE voice_managed_offers SET outcome='ANSWERED' WHERE tenant_id=${event.tenantId}::uuid AND id=${offer.id}::uuid AND outcome='PENDING'`;
     // #1372 6b a flow that waited with the call is over once an Agent has it
-    if (call.flowPhase === 'QUEUED' && this.flowPort) {
-      const token = await this.flow.queueWait(transaction, event.tenantId, call.interactionId);
-      if (token)
-        await this.flow.deliver(transaction, event.tenantId, call.interactionId, now, {
-          type: 'queue.taken',
-          token,
-        });
-    }
+    if (call.flowPhase === 'QUEUED')
+      await this.flow.taken(transaction, event.tenantId, call.interactionId, now);
     await recordVoiceHandlingAttribution(transaction, {
       tenantId: event.tenantId,
       interactionId: call.interactionId,
