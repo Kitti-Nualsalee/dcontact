@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { Prisma, PrismaClient } from '@d-contact/db';
+import { normalizeC360Phone } from '@d-contact/contact-points';
 import { compileFlow } from '@d-contact/flow-engine';
 import type { ManagedVoiceFlowPort } from './managed-voice-flow.js';
 import { FAREWELL_TOKEN, WAITING_TOKEN } from './managed-voice-flow.js';
@@ -780,13 +781,61 @@ test('AM2.3 the hours of the queue count only when no flow takes the call', asyn
   assert.equal(ended.managed.reason, 'QUEUE_CLOSED');
 });
 
+/** #1372 a number kept on a Customer 360 profile, normalized as the profile keeps it */
+async function keepNumber(
+  f: Awaited<ReturnType<typeof fixture>>,
+  contactId: string,
+  raw: string,
+  state: 'ACTIVE' | 'RETIRED' = 'ACTIVE',
+) {
+  const commandId = randomUUID();
+  await f.owner.c360ProfileCommand.create({
+    data: {
+      tenantId: f.tenantId,
+      actorIdentityKey: 'fixture',
+      commandId,
+      action: 'FIXTURE',
+      resourceType: 'CONTACT',
+      payloadDigest: 'a'.repeat(64),
+      normalizationContractVersion: 'test',
+    },
+  });
+  const phone = normalizeC360Phone(raw, 'TH');
+  const retired = state === 'RETIRED';
+  await f.owner
+    .$executeRaw`INSERT INTO c360_contact_points (id,tenant_id,contact_id,kind,raw_value,normalized_value,
+      normalization_version,state,source_kind,created_actor_identity_key,created_command_id,retired_at,
+      retired_actor_identity_key,retired_command_id)
+    VALUES (${randomUUID()}::uuid,${f.tenantId}::uuid,${contactId}::uuid,'PHONE',${raw},${phone.normalizedValue},
+      ${phone.normalizationVersion},${state},'PROFILE_COMMAND','fixture',${commandId}::uuid,
+      ${retired ? new Date() : null},${retired ? 'fixture' : null},${retired ? commandId : null}::uuid)`;
+}
+
+async function head(
+  f: Awaited<ReturnType<typeof fixture>>,
+  contactId: string,
+  state: 'ACTIVE' | 'MERGED' | 'AMBIGUOUS',
+  canonicalContactId = contactId,
+) {
+  await f.owner.c360IdentityHead.create({
+    data: {
+      tenantId: f.tenantId,
+      contactId,
+      state,
+      canonicalContactId,
+      stateDigest: '0'.repeat(64),
+    },
+  });
+}
+
+const whoPorts = async (f: Awaited<ReturnType<typeof fixture>>) =>
+  ((await f.state()).run?.state as { trace: { nodeId: string; port?: string }[] }).trace
+    .filter((entry) => entry.nodeId === 'who')
+    .map((entry) => entry.port);
+
 test('#1372 the flow knows a caller kept in Customer 360 by either form of the number, merged or not', async (t) => {
   const f = await fixture(t, { identify: true });
   const vars = async () => ((await f.state()).run?.state as { vars: Record<string, unknown> }).vars;
-  const trace = async () =>
-    ((await f.state()).run?.state as { trace: { nodeId: string; port?: string }[] }).trace
-      .filter((entry) => entry.nodeId === 'who')
-      .map((entry) => entry.port);
   const [oldContact, contact] = [randomUUID(), randomUUID()];
   await f.owner.contact.createMany({
     data: [
@@ -794,25 +843,37 @@ test('#1372 the flow knows a caller kept in Customer 360 by either form of the n
       { id: contact, tenantId: f.tenantId, displayName: ' Somchai ', vip: true },
     ],
   });
-  // the number is kept in its international form on a record merged into another
-  await f.owner.contactIdentity.create({
-    data: { tenantId: f.tenantId, contactId: oldContact, type: 'PHONE', value: '+66812345678' },
-  });
-  await f.owner.c360IdentityHead.create({
-    data: {
-      tenantId: f.tenantId,
-      contactId: oldContact,
-      state: 'MERGED',
-      canonicalContactId: contact,
-      stateDigest: '0'.repeat(64),
-    },
-  });
+  // the duplicate that made someone merge: one record by the local form, the other by the international one
+  await keepNumber(f, oldContact, '+66812345678');
+  await keepNumber(f, contact, '081-234-5678');
+  await head(f, oldContact, 'MERGED', contact);
   await f.created('0812345678');
-  assert.deepEqual(await trace(), ['found']);
+  assert.deepEqual(await whoPorts(f), ['found'], 'two records, one customer');
   assert.equal((await vars()).customer, 'Somchai');
   assert.equal((await vars()).vip, true);
   const interaction = (await f.state()).interaction;
   assert.equal(interaction.contactId, null, 'the call is not linked to the customer');
+});
+
+test('#1372 a number Customer 360 no longer uses, or a customer under review, is not found', async (t) => {
+  for (const [state, headState] of [
+    ['RETIRED', 'ACTIVE'],
+    ['ACTIVE', 'AMBIGUOUS'],
+  ] as const) {
+    const f = await fixture(t, { identify: true });
+    const contact = randomUUID();
+    await f.owner.contact.create({
+      data: { id: contact, tenantId: f.tenantId, displayName: 'Someone' },
+    });
+    await keepNumber(f, contact, '0812345678', state);
+    await head(f, contact, headState);
+    // the raw identity row is no fallback
+    await f.owner.contactIdentity.create({
+      data: { tenantId: f.tenantId, contactId: contact, type: 'PHONE', value: '0812345678' },
+    });
+    await f.created('0812345678');
+    assert.deepEqual(await whoPorts(f), ['notFound'], `${state} / ${headState}`);
+  }
 });
 
 test('#1372 a withheld or unknown number is not found', async (t) => {

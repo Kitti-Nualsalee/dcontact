@@ -19,6 +19,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@d-contact/contact-points": "workspace:*",
     "@d-contact/db": "workspace:*",
     "@d-contact/flow-engine": "workspace:*",
     "@d-contact/kafka": "workspace:*",

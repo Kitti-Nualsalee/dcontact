@@ -247,6 +247,7 @@ export function placeDiagnostics(
       'KEY_DUPLICATE',
       'PROMPT_LANGUAGE',
       'VARIABLE_TYPE_MISMATCH',
+      'CUSTOMER_DATA_REPORTED',
     ];
     const text =
       diagnostic.code === 'PORT_UNCONNECTED' && node && diagnostic.portId
