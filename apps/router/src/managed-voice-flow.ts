@@ -695,11 +695,32 @@ export class ManagedVoiceFlow {
     now: Date,
     flow: Prisma.InputJsonObject,
   ): Promise<void> {
+    const left = await this.leftQueue(tx, tenantId, run.interactionId);
+    if (left) {
+      // #1372 6b (owner's answer 3) nobody in that queue answered: the queue lost the call, whatever the flow
+      // said after; reports and SLA count it there and never as resolved by automation
+      await this.note(tx, tenantId, run, 'interaction.abandoned', {
+        data: { state: 'ABANDONED', endedAt: now, queueId: left },
+        flow: { ...flow, leftQueueId: left },
+        event: { reason: 'QUEUE_WAIT_EXCEEDED', queueId: left, endedBy: 'FLOW' },
+      });
+      return;
+    }
     await this.note(tx, tenantId, run, 'interaction.completed', {
       data: { state: 'COMPLETED', endedAt: now },
       flow: { ...flow, resolvedBy: 'AUTOMATION' },
       event: { reason: 'FLOW_ENDED', resolvedBy: 'AUTOMATION' },
     });
+  }
+
+  /** #1372 6b the queue a call in its flow last left because nobody answered in time, or null */
+  async leftQueue(tx: Tx, tenantId: string, interactionId: string): Promise<string | null> {
+    const work = await tx.interaction.findFirst({
+      where: { tenantId, id: interactionId },
+      select: { queueId: true, metadata: true },
+    });
+    const flow = (work?.metadata as { flow?: { leftQueueId?: unknown } } | null)?.flow;
+    return !work?.queueId && typeof flow?.leftQueueId === 'string' ? flow.leftQueueId : null;
   }
 
   /** Changes the interaction, keeps what the flow gathered on it, and writes the event. */

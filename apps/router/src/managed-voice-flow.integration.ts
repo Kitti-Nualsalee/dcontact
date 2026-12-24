@@ -957,7 +957,14 @@ test('#1372 6b nobody answered in time: the flow takes the call back by overflow
   assert.notEqual((await f.state()).interaction.state, 'ACTIVE');
   await f.ended();
   now = await f.state();
-  assert.equal(now.interaction.state, 'COMPLETED');
+  // owner (#1372 answer 3): the queue lost the call; the goodbye of the flow does not make it automation
+  assert.equal(now.interaction.state, 'ABANDONED');
+  assert.equal(now.interaction.queueId, f.flowQueueId);
+  assert.equal(now.managed.reason, 'QUEUE_WAIT_EXCEEDED');
+  assert.equal(
+    (now.interaction.metadata as { flow: { resolvedBy?: string } }).flow.resolvedBy,
+    undefined,
+  );
   assert.equal(now.run?.outcome, 'ENDED');
 });
 
@@ -1015,6 +1022,20 @@ test('#1372 6b back from the queue the flow may send the caller to a queue again
   assert.equal(now.managed.phase, 'QUEUED');
   assert.equal(now.interaction.queueId, f.flowQueueId);
   assert.equal(now.run?.status, 'SUSPENDED');
+});
+
+test('#1372 6b a caller who hangs up in the flow after the queue lost the call counts for that queue', async (t) => {
+  const f = await fixture(t, { overflow: 'menu' });
+  await f.created();
+  await f.ended();
+  await f.press('1');
+  await waitRunsOut(f);
+  await f.runtime.tick(f.tenantId, NODE);
+  await f.runtime.handle({ ...f.call, type: 'call.hangup' });
+  const now = await f.state();
+  assert.equal(now.interaction.state, 'ABANDONED');
+  assert.equal(now.interaction.queueId, f.flowQueueId);
+  assert.equal(now.run?.outcome, 'ABANDONED');
 });
 
 test('#1372 6b a run near its time limit does not take the call back: the queue ends it with its message', async (t) => {

@@ -480,7 +480,12 @@ export class ManagedVoiceRuntime {
   ) {
     this.act(call, ...outcome.actions);
     if (outcome.kind === 'ENDED') {
-      const reason = 'FLOW_ENDED';
+      // #1372 6b a flow that ends a call its queue lost ends it as that loss
+      const lost = await transaction.interaction.findFirst({
+        where: { tenantId, id: call.interactionId, state: 'ABANDONED' },
+        select: { id: true },
+      });
+      const reason = lost ? 'QUEUE_WAIT_EXCEEDED' : 'FLOW_ENDED';
       await transaction.$executeRaw`UPDATE voice_managed_calls SET terminal_reason=${reason} WHERE tenant_id=${tenantId}::uuid AND interaction_id=${call.interactionId}::uuid`;
       await this.intent(transaction, tenantId, call, null, 'call.hangup', reason);
       await this.log(transaction, tenantId, call.interactionId, 'interaction.managed_terminal', {
@@ -2320,9 +2325,20 @@ export class ManagedVoiceRuntime {
     reason: string,
     now: Date,
   ) {
+    // #1372 6b a caller who leaves the flow after a queue lost the call is that queue's loss
+    const left =
+      call.flowPhase === 'FLOW'
+        ? await this.flow.leftQueue(transaction, tenantId, call.interactionId)
+        : null;
     const changed = await transaction.interaction.updateMany({
       where: { tenantId, id: call.interactionId, state: { in: ['QUEUED', 'ASSIGNED'] } },
-      data: { state: 'ABANDONED', endedAt: now, offerExpiresAt: null, requeueAt: null },
+      data: {
+        state: 'ABANDONED',
+        endedAt: now,
+        offerExpiresAt: null,
+        requeueAt: null,
+        ...(left ? { queueId: left } : {}),
+      },
     });
     if (!changed.count) return;
     // #1372 6b a flow may also wait with its call in a queue
