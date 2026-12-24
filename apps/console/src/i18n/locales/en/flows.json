@@ -430,7 +430,7 @@
       "numberInvalid": "Enter a Thai number starting with 0 (9–10 digits) or an international number starting with +",
       "prompt": "Before the call (optional)",
       "promptHelp": "For example “Please hold while we connect you to our branch.” The caller hears ringing after it.",
-      "ringSec": "Ring for (seconds)",
+      "ringSec": "Ring for at most (seconds)",
       "ringSecHelp": "{{min}}–{{max}} seconds before the step gives up",
       "note": "Takes “Not connected” when the number does not answer in time, is busy, or the organisation may not call it (outside calls off, or a country not allowed). The caller is then still in the flow."
     }
@@ -712,11 +712,11 @@
       "voicemailLose": "Not kept",
       "voicemailKept": "Message kept and a callback booked for the {{queue}} team",
       "voicemailFailed": "The message could not be kept",
-      "transferAsk": "The flow calls {{number}} (rings up to {{seconds}} seconds). Does it answer?",
+      "transferAsk": "The flow calls {{number}} (rings for at most {{seconds}} seconds). Does it answer?",
       "transferAnswer": "Answers",
-      "transferNoAnswer": "No answer",
+      "transferNoAnswer": "No answer or busy",
       "transferConnected": "{{number}} answered; the caller is with it",
-      "transferFailed": "{{number}} did not answer"
+      "transferFailed": "Could not transfer to {{number}}"
     },
     "participant": "Bot",
     "botAsk": {

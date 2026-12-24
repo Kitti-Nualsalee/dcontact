@@ -515,7 +515,7 @@ function NodeSettings({
     }
     case 'TRANSFER': {
       const config = node.config;
-      // spaces and dashes the Admin types are left out; the rest must be a number an outside call may dial
+      // spaces, dashes, dots and brackets the Admin types are left out; the rest must be a number an outside call may dial
       const numberError =
         config.number && !TRANSFER_NUMBER.test(config.number)
           ? t('settings.transfer.numberInvalid')
@@ -530,11 +530,11 @@ function NodeSettings({
             isRequired
             isReadOnly={readOnly}
             inputMode="tel"
-            maxLength={16}
+            maxLength={24}
             isInvalid={numberError !== undefined}
             errorMessage={numberError}
             onChange={(value) =>
-              update({ ...node, config: { ...config, number: value.replace(/[\s-]/g, '') } })
+              update({ ...node, config: { ...config, number: value.replace(/[\s().-]/g, '') } })
             }
           />
           <AudioFields
