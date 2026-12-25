@@ -81,7 +81,15 @@ export const FLOW_LIMITS = Object.freeze({
   dataTableValueLength: 200,
   /** #1372 6f the rows of a table as JSON, in UTF-8 bytes: under what the API takes in one request */
   dataTableBytes: 4_000_000,
+  /** #1372 6g SURVEY: days the same customer is not asked again (ADR-012 §5) */
+  surveySuppressDaysMax: 365,
+  surveySuppressDaysDefault: 30,
 } as const);
+
+/** #1372 6g the scale of a survey question: CSAT, 1 (very unhappy) to 5 (very happy) */
+export const SURVEY_SCALE_MAX = 5;
+/** #1372 6g the ports a SURVEY leaves by; the options of the question are `score1`..`score5` inside it */
+export const SURVEY_SCORE_PORT = /^score([1-5])$/;
 
 /** #1372 6f the type of a value in a data table column, as variables have */
 export type DataTableColumnType = 'string' | 'number' | 'boolean';
@@ -178,6 +186,24 @@ export interface VoiceDigitsConfig extends VoiceCollectBase {
 }
 
 export type VoiceCollectConfig = VoiceMenuConfig | VoiceDigitsConfig;
+
+/** #1372 6g the question of a SURVEY: CHAT has `prompt`, VOICE has `audio` (the keys are 1-5) */
+export interface SurveyConfig {
+  readonly kind: 'CSAT';
+  readonly prompt?: LocalizedText;
+  readonly retryPrompt?: LocalizedText;
+  readonly audio?: LocalizedAudio;
+  readonly retryAudio?: LocalizedAudio;
+  /** CHAT: seconds to answer (as COLLECT); VOICE: counted from the end of the prompt */
+  readonly timeoutSec: number;
+  readonly maxAttempts: number;
+  /** a number variable that keeps the score */
+  readonly assign?: string;
+  /** 1-100: the share of runs that are asked; the rest leave by `skipped` */
+  readonly samplePercent: number;
+  /** 0 = asked every time */
+  readonly suppressDays: number;
+}
 
 /** VOICE: what an answered caller hears in the queue and for how long */
 export interface VoiceQueueWaiting {
@@ -418,6 +444,16 @@ export type FlowStepNode = NodeBase &
         };
       }
     | {
+        /**
+         * #1372 6g asks the customer how satisfied they are, 1-5 (CSAT, ADR-012), as buttons in a chat or keys on
+         * a call, and keeps the answer for the team. `answered` with the score (also into `assign`), `noAnswer`
+         * when the customer does not answer, and `skipped` without asking when this customer was asked in the last
+         * `suppressDays` days or the run is not in the `samplePercent` asked
+         */
+        readonly type: 'SURVEY';
+        readonly config: SurveyConfig;
+      }
+    | {
         readonly type: 'END';
         readonly config: {
           readonly text?: LocalizedText;
@@ -473,6 +509,7 @@ export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly Flo
       'API',
       'QUEUE',
       'SUBFLOW',
+      'SURVEY',
       'END',
     ],
     // a voice BOT hands the call to a voice bot over SIP (`VOICE_SIP`, #1365)
@@ -489,6 +526,7 @@ export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly Flo
       'VOICEMAIL',
       'TRANSFER',
       'SUBFLOW',
+      'SURVEY',
       'END',
     ],
   });
@@ -533,6 +571,8 @@ export function outputPorts(node: FlowNode): readonly string[] {
       return ['failed'];
     case 'SUBFLOW':
       return ['done'];
+    case 'SURVEY':
+      return ['answered', 'noAnswer', 'skipped'];
     case 'END':
       return [];
   }
@@ -563,6 +603,9 @@ export const RESERVED_PORT_IDS = Object.freeze([
   'overflow',
   'scheduled',
   'recorded',
+  'answered',
+  'noAnswer',
+  'skipped',
 ]);
 
 /** Every step node type the compiler knows, in the order the Designer lists them. */
@@ -580,6 +623,7 @@ export const FLOW_STEP_NODE_TYPES: readonly FlowStepNodeType[] = Object.freeze([
   'VOICEMAIL',
   'TRANSFER',
   'SUBFLOW',
+  'SURVEY',
   'END',
 ]);
 

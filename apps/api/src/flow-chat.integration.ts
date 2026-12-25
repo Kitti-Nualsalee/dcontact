@@ -3,13 +3,16 @@ import { randomUUID } from 'node:crypto';
 import test, { after } from 'node:test';
 import { PrismaClient } from '@d-contact/db';
 import type { FlowDocumentV1 } from '@d-contact/flow-engine';
-import { loadFlowCustomer } from '@d-contact/router';
+import { loadFlowCustomer, loadSurveyEnvironment, surveyKeyOf } from '@d-contact/router';
 import { FlowAuthoring } from './flow-authoring.js';
 import { createChatFlowHost } from './flow-chat-wiring.js';
 import { withTenantDatabaseTransaction } from '@d-contact/db';
 import { WebchatHub } from './webchat-hub.js';
 import { WebchatService } from './webchat-service.js';
 import { saveWebchatWidget } from './webchat-widget.js';
+
+// #1372 6g a flow survey keys its customers with this secret; without it no survey is asked
+process.env.FLOW_SURVEY_KEY_SECRET ??= 'flow-survey-integration-test-secret-0123456789';
 
 const owner = new PrismaClient();
 // The application role does not bypass RLS, as in production.
@@ -151,6 +154,8 @@ async function fixture(options: {
   agentOnline?: boolean;
   closedToday?: boolean;
   identify?: boolean;
+  /** #1372 6g a flow of the test's own instead of the support flow */
+  document?: FlowDocumentV1;
 }) {
   const tenantId = randomUUID();
   const teamId = randomUUID();
@@ -217,9 +222,11 @@ async function fixture(options: {
   const flow = await authoring.create(admin, {
     name: 'Support',
     family: 'CHAT',
-    document: options.identify
-      ? identifyFirst(supportFlow({ support, billing, schedule }))
-      : supportFlow({ support, billing, schedule }),
+    document:
+      options.document ??
+      (options.identify
+        ? identifyFirst(supportFlow({ support, billing, schedule }))
+        : supportFlow({ support, billing, schedule })),
   });
   await authoring.publish(admin, flow.id, {});
   await authoring.bindEntry(admin, 'WEBCHAT_WIDGET', widgetId, {
@@ -618,4 +625,123 @@ test('#1372 a web chat nobody linked yet is not found; a LINE user kept in Custo
     ),
     null,
   );
+});
+
+/** #1372 6g a survey, then a closing message for each of its exits */
+function surveyFlow(): FlowDocumentV1 {
+  const end = (nodeId: string, text: string) => ({
+    nodeId,
+    type: 'END' as const,
+    config: { text: { th: text, en: text } },
+  });
+  return {
+    schemaVersion: 'FLOW_AUTHORING_V1',
+    family: 'CHAT',
+    variables: [{ key: 'score', type: 'number' }],
+    trigger: { nodeId: 'start', type: 'TRIGGER' },
+    nodes: [
+      {
+        nodeId: 'ask',
+        type: 'SURVEY',
+        config: {
+          kind: 'CSAT',
+          prompt: { th: 'How did we do?', en: 'How did we do?' },
+          timeoutSec: 60,
+          maxAttempts: 1,
+          assign: 'score',
+          samplePercent: 100,
+          suppressDays: 30,
+        },
+      },
+      end('thanks', 'Thanks'),
+      end('none', 'No answer'),
+      end('skip', 'Skipped'),
+    ],
+    edges: [
+      { edgeId: 's0', source: { nodeId: 'start', portId: 'next' }, target: { nodeId: 'ask' } },
+      { edgeId: 's1', source: { nodeId: 'ask', portId: 'answered' }, target: { nodeId: 'thanks' } },
+      { edgeId: 's2', source: { nodeId: 'ask', portId: 'noAnswer' }, target: { nodeId: 'none' } },
+      { edgeId: 's3', source: { nodeId: 'ask', portId: 'skipped' }, target: { nodeId: 'skip' } },
+    ],
+    settings: { fallbackNodeId: 'none' },
+  } as FlowDocumentV1;
+}
+
+test('#1372 6g a chat survey asks with buttons 1-5 and keeps the score, not who gave it', async () => {
+  const f = await fixture({ open: true, document: surveyFlow() });
+  await f.visitor.send('hi');
+  let state = await f.visitor.state();
+  const asked = state.messages.filter((m) => m.bot).at(-1)!;
+  assert.equal(asked.text, 'How did we do?');
+  assert.deepEqual(
+    asked.quickReplies?.map((reply) => reply.label),
+    ['1', '2', '3', '4', '5'],
+  );
+  await f.visitor.send('4', 'score4');
+  state = await f.visitor.state();
+  assert.equal(state.status, 'ENDED');
+  assert.equal(state.messages.filter((m) => m.bot).at(-1)!.text, 'Thanks');
+
+  const interaction = await f.interaction();
+  const [row] = await owner.flowSurveyResponse.findMany({ where: { tenantId: f.tenantId } });
+  assert.ok(row);
+  assert.equal(row.interactionId, interaction.id);
+  assert.equal(row.flowId, f.flowId);
+  assert.equal(row.channel, 'WEBCHAT');
+  assert.equal(row.kind, 'CSAT');
+  assert.equal(row.score, 4);
+  assert.equal(row.scoreNormalized, 75);
+  assert.match(row.contactKey ?? '', /^[0-9a-f]{64}$/);
+  assert.equal(row.nodeFlowId, null);
+  assert.equal(row.nodeFlowVersionId, null);
+
+  // the next flow that asks this customer reads when they were asked
+  const env = await withTenantDatabaseTransaction(application, f.tenantId, async (tx) =>
+    loadSurveyEnvironment(tx, f.tenantId, true, await surveyKeyOf(tx, f.tenantId, interaction.id)),
+  );
+  assert.equal((env as { surveyAskedAt: string }).surveyAskedAt, row.askedAt.toISOString());
+
+  // another tenant does not see it, and an answer cannot be changed or removed
+  const other = await fixture({ open: true });
+  assert.equal(
+    await withTenantDatabaseTransaction(application, other.tenantId, (tx) =>
+      tx.flowSurveyResponse.count({ where: { tenantId: f.tenantId } }),
+    ),
+    0,
+  );
+  await assert.rejects(
+    withTenantDatabaseTransaction(application, f.tenantId, (tx) =>
+      tx.flowSurveyResponse.updateMany({ where: { tenantId: f.tenantId }, data: { score: 5 } }),
+    ),
+  );
+  await assert.rejects(
+    withTenantDatabaseTransaction(application, f.tenantId, (tx) =>
+      tx.flowSurveyResponse.deleteMany({ where: { tenantId: f.tenantId } }),
+    ),
+  );
+});
+
+test('#1372 6g a chat survey nobody answers is kept as asked, without a score', async () => {
+  const f = await fixture({ open: true, document: surveyFlow() });
+  await f.visitor.send('hi');
+  await f.visitor.send('great service');
+  const state = await f.visitor.state();
+  assert.equal(state.messages.filter((m) => m.bot).at(-1)!.text, 'No answer');
+  const [row] = await owner.flowSurveyResponse.findMany({ where: { tenantId: f.tenantId } });
+  assert.equal(row?.score, null);
+  assert.equal(row?.scoreNormalized, null);
+});
+
+test('#1372 6g without the key secret a chat survey asks nobody and keeps nothing', async () => {
+  const f = await fixture({ open: true, document: surveyFlow() });
+  const secret = process.env.FLOW_SURVEY_KEY_SECRET;
+  delete process.env.FLOW_SURVEY_KEY_SECRET;
+  try {
+    await f.visitor.send('hi');
+  } finally {
+    process.env.FLOW_SURVEY_KEY_SECRET = secret;
+  }
+  const state = await f.visitor.state();
+  assert.equal(state.messages.filter((m) => m.bot).at(-1)!.text, 'Skipped');
+  assert.equal(await owner.flowSurveyResponse.count({ where: { tenantId: f.tenantId } }), 0);
 });

@@ -214,6 +214,7 @@ function mergedReferences(root: CompiledFlowV1): CompiledFlowV1['references'] {
     return ids.length || root.references[key] ? { [key]: ids } : {};
   };
   const identifies = [...linkedFlows(root)].some((flow) => flow.references.identifiesCustomer);
+  const surveys = [...linkedFlows(root)].some((flow) => flow.references.asksSurvey);
   return {
     queueIds: union((flow) => flow.references.queueIds),
     businessHoursIds: union((flow) => flow.references.businessHoursIds),
@@ -224,5 +225,6 @@ function mergedReferences(root: CompiledFlowV1): CompiledFlowV1['references'] {
     // #1372 6f a subflow's lookups read tables too
     ...optional('dataTableIds'),
     ...(identifies ? { identifiesCustomer: true as const } : {}),
+    ...(surveys ? { asksSurvey: true as const } : {}),
   };
 }

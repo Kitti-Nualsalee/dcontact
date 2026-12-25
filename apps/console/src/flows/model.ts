@@ -107,6 +107,7 @@ export const PALETTE: Readonly<Record<'basic' | 'advanced', readonly FlowStepNod
     'BOT',
     'API',
     'SUBFLOW',
+    'SURVEY',
   ],
 };
 
@@ -230,6 +231,19 @@ export function defaultNode(
       return { nodeId, type, config: { number: '', ringSec: 30 } };
     case 'SUBFLOW':
       return { nodeId, type, config: { flowId: '', inputs: [], outputs: [] } };
+    case 'SURVEY':
+      return {
+        nodeId,
+        type,
+        config: {
+          kind: 'CSAT',
+          prompt: {},
+          timeoutSec: 300,
+          maxAttempts: 2,
+          samplePercent: 100,
+          suppressDays: FLOW_LIMITS.surveySuppressDaysDefault,
+        },
+      };
     case 'END':
       return { nodeId, type, config: {} };
   }
@@ -274,6 +288,19 @@ function defaultVoiceNode(
           };
     case 'QUEUE':
       return { nodeId, type, config: { queue: { value: '' }, waiting: { maxWaitSec: 600 } } };
+    case 'SURVEY':
+      return {
+        nodeId,
+        type,
+        config: {
+          kind: 'CSAT',
+          audio: {},
+          timeoutSec: 5,
+          maxAttempts: 2,
+          samplePercent: 100,
+          suppressDays: FLOW_LIMITS.surveySuppressDaysDefault,
+        },
+      };
     case 'BOT':
       // #1365 a voice bot answers once, when it hangs up: no turns and no idle time
       return {

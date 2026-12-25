@@ -656,6 +656,8 @@ export function NodeIcon({ kind }: { kind: string }) {
     TRANSFER: 'M9 3H3v10h6M7 8h8M12 5l3 3-3 3',
     // a box inside a box: a flow inside this one
     SUBFLOW: 'M2 3h12v10H2zM5 6h6v4H5z',
+    // a star: how the customer rates the service
+    SURVEY: 'M8 1.5l1.9 4 4.4.5-3.3 3 .9 4.4L8 11.2l-3.9 2.2.9-4.4-3.3-3 4.4-.5z',
     CALLBACK:
       'M3 2h3l1 3-1.5 1a7 7 0 0 0 3.5 3.5l1-1.5 3 1v3a1 1 0 0 1-1 1A11 11 0 0 1 2 3a1 1 0 0 1 1-1zM10 2h4v4M14 2l-4 4',
   };

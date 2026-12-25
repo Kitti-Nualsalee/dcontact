@@ -44,6 +44,9 @@ import {
   completeChatInFlow,
   isWebchatQueueStaffed,
   loadDataTables,
+  loadSurveyEnvironment,
+  recordSurveyResponse,
+  surveyKeyOf,
   loadFlowBusinessHours,
   loadFlowCustomer,
   routeChatFromFlow,
@@ -332,7 +335,21 @@ export class FlowChatHost {
       : {};
     // #1372 6f the tables the flow and its subflows look up
     const dataTables = await loadDataTables(tx, tenantId, compiled.references.dataTableIds);
-    return { now, businessHours, queueStatus, ...customer, ...(dataTables ? { dataTables } : {}) };
+    // #1372 6g when the customer was last asked a survey
+    const survey = await loadSurveyEnvironment(
+      tx,
+      tenantId,
+      compiled.references.asksSurvey,
+      compiled.references.asksSurvey ? await surveyKeyOf(tx, tenantId, interactionId) : null,
+    );
+    return {
+      now,
+      businessHours,
+      queueStatus,
+      ...customer,
+      ...(dataTables ? { dataTables } : {}),
+      ...survey,
+    };
   }
 
   /**
@@ -382,6 +399,8 @@ export class FlowChatHost {
       select: {
         channel: true,
         conversationId: true,
+        queueId: true,
+        agentId: true,
         conversation: { select: { channelAccountId: true } },
       },
     });
@@ -446,6 +465,20 @@ export class FlowChatHost {
           state = next.run;
           pending.push(...next.effects);
         }
+      } else if (effect.type === 'survey') {
+        await recordSurveyResponse(tx, {
+          tenantId,
+          interactionId: run.interaction_id,
+          flowId: run.flow_id,
+          flowVersionId: run.flow_version_id,
+          runId: run.id,
+          channel: interaction.channel,
+          queueId: interaction.queueId,
+          agentId: interaction.agentId,
+          contactKey: await surveyKeyOf(tx, tenantId, run.interaction_id),
+          effect,
+          now: env.now,
+        });
       } else if (effect.type === 'close') {
         const done = await completeChatInFlow(tx, {
           tenantId,

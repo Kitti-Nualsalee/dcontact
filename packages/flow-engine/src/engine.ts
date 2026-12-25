@@ -15,6 +15,8 @@ import { isWithinBusinessHours, type BusinessHoursSchedule } from './business-ho
 import type { CompiledFlowNode, CompiledFlowV1, LinkedSubflow } from './compile.js';
 import {
   FLOW_LIMITS,
+  SURVEY_SCALE_MAX,
+  SURVEY_SCORE_PORT,
   dataTableKey,
   type DataTableColumn,
   type DtmfKey,
@@ -24,6 +26,7 @@ import {
   type LocalizedText,
   type QueueComparison,
   type QueueMetric,
+  type SurveyConfig,
   type ValueSource,
   type VoiceCollectConfig,
   type VoiceQueueWaiting,
@@ -248,6 +251,15 @@ export interface FlowEnvironment {
   readonly customer?: FlowCustomer | null;
   /** #1372 6f keyed by lowercase id: the tables of `compiled.references.dataTableIds`; a table that is gone is left out */
   readonly dataTables?: Readonly<Record<string, FlowDataTable>>;
+  /**
+   * #1372 6g when `compiled.references.asksSurvey`: when this customer was last asked a survey (ISO), null when
+   * never or when the customer cannot be told apart (a hidden number); left out, nobody is held back
+   */
+  readonly surveyAskedAt?: string | null;
+  /** #1372 6g 0-99, drawn by the host: a SURVEY asks when it is below the step's `samplePercent` (0 when left out) */
+  readonly surveyRoll?: number;
+  /** #1372 6g the host cannot tell customers apart safely (no key secret): a SURVEY asks nobody */
+  readonly surveyUnavailable?: boolean;
 }
 
 export type FlowEvent =
@@ -341,6 +353,16 @@ export interface FlowAttachedData {
 }
 
 export type FlowEffect =
+  /** #1372 6g keep a survey question asked of the customer: the score, or null when not answered */
+  | {
+      readonly type: 'survey';
+      readonly nodeId: string;
+      readonly kind: 'CSAT';
+      readonly score: number | null;
+      readonly scale: typeof SURVEY_SCALE_MAX;
+      /** the subflow the step is in, when it is not in the run's own flow */
+      readonly subflow?: { readonly flowId: string; readonly versionId: string };
+    }
   | {
       readonly type: 'message';
       readonly text: string;
@@ -447,6 +469,42 @@ function isVoiceCollect(config: CollectConfig): config is VoiceCollectConfig {
   return config.mode === 'MENU' || config.mode === 'DIGITS';
 }
 
+const surveyQuestions = new WeakMap<SurveyConfig, CollectConfig>();
+/** #1372 6g a SURVEY asks as a menu of its own: buttons 1-5 in a chat, keys 1-5 on a call */
+function surveyQuestion(config: SurveyConfig): CollectConfig {
+  const known = surveyQuestions.get(config);
+  if (known) return known;
+  const scores = Array.from({ length: SURVEY_SCALE_MAX }, (_, at) => String(at + 1));
+  const base = { timeoutSec: config.timeoutSec, maxAttempts: config.maxAttempts };
+  const question: CollectConfig = config.audio
+    ? {
+        ...base,
+        mode: 'MENU',
+        audio: config.audio,
+        ...(config.retryAudio ? { retryAudio: config.retryAudio } : {}),
+        options: scores.map((score) => ({ portId: `score${score}`, key: score as DtmfKey })),
+      }
+    : {
+        ...base,
+        mode: 'QUICK_REPLY',
+        prompt: config.prompt ?? {},
+        ...(config.retryPrompt ? { retryPrompt: config.retryPrompt } : {}),
+        options: scores.map((score) => ({
+          portId: `score${score}`,
+          label: { th: score, en: score },
+        })),
+      };
+  surveyQuestions.set(config, question);
+  return question;
+}
+
+/** The question a node asks: a COLLECT's own, or the one a SURVEY asks */
+function questionOf(node: CompiledFlowNode | undefined): CollectConfig | undefined {
+  if (node?.type === 'COLLECT') return node.config as CollectConfig;
+  if (node?.type === 'SURVEY') return surveyQuestion(node.config as SurveyConfig);
+  return undefined;
+}
+
 const TERMINAL: ReadonlySet<FlowRunStatus> = new Set(['HANDED_OFF', 'ENDED', 'FAILED']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const evaluator = new DcExprEvaluator();
@@ -473,7 +531,7 @@ class Execution {
   constructor(
     readonly root: CompiledFlowV1,
     run: FlowRunState,
-    readonly env: FlowEnvironment,
+    public env: FlowEnvironment,
   ) {
     this.run = {
       ...run,
@@ -525,8 +583,8 @@ class Execution {
   }
 
   quickReplies(node: CompiledFlowNode): QuickReply[] | undefined {
-    const config = node.config as Extract<FlowStepNode, { type: 'COLLECT' }>['config'];
-    if (config.mode !== 'QUICK_REPLY') return undefined;
+    const config = questionOf(node);
+    if (config?.mode !== 'QUICK_REPLY') return undefined;
     return config.options.map((option) => ({
       optionId: option.portId,
       label: localize(option.label, this.run.language),
@@ -535,7 +593,8 @@ class Execution {
 
   /** Sends the prompt of a COLLECT node and waits for the answer. */
   prompt(node: CompiledFlowNode, attempt: number): void {
-    const config = node.config as CollectConfig;
+    const config = questionOf(node);
+    if (!config) throw new NodeFailure('NODE_MISSING');
     if (isVoiceCollect(config)) return this.voicePrompt(node, config, attempt);
     const text = this.render(
       attempt > 1 && config.retryPrompt ? config.retryPrompt : config.prompt,
@@ -611,9 +670,8 @@ class Execution {
 
   private voiceNode(nodeId: string): { node: CompiledFlowNode; config: VoiceCollectConfig } {
     const node = this.compiled.nodes[nodeId];
-    const config = node?.config as CollectConfig | undefined;
-    if (node?.type !== 'COLLECT' || !config || !isVoiceCollect(config))
-      throw new NodeFailure('NODE_MISSING');
+    const config = questionOf(node);
+    if (!node || !config || !isVoiceCollect(config)) throw new NodeFailure('NODE_MISSING');
     return { node, config };
   }
 
@@ -643,7 +701,12 @@ class Execution {
       this.continueFrom(wait.nodeId, () => this.take(node, 'next'));
       // the caller already knows the menu: the key answers it, and its prompt is not played
       const next = this.run.wait;
-      if (next?.kind === 'INPUT' && this.digit(key)) {
+      // a survey's question is always heard: a key that skipped the message before it is not a score
+      if (
+        next?.kind === 'INPUT' &&
+        this.compiled.nodes[next.nodeId]?.type !== 'SURVEY' &&
+        this.digit(key)
+      ) {
         const skipped = (effect: FlowEffect) =>
           (effect.type === 'play' || effect.type === 'playback.stop') &&
           effect.token === next.token;
@@ -1153,6 +1216,30 @@ class Execution {
         this.trace({ nodeId, type: node.type, note: 'prompt' });
         this.prompt(node, 1);
         return undefined;
+      case 'SURVEY': {
+        const config = node.config as SurveyConfig;
+        // ADR-012 §5: a customer asked lately, or a run outside the sample, is not asked
+        const askedAt = this.env.surveyAskedAt ? Date.parse(this.env.surveyAskedAt) : NaN;
+        if (
+          config.suppressDays > 0 &&
+          Number.isFinite(askedAt) &&
+          this.env.now.getTime() - askedAt < config.suppressDays * 86_400_000
+        ) {
+          this.trace({ nodeId, type: node.type, note: 'survey-suppressed' });
+          return this.take(node, 'skipped');
+        }
+        if (this.env.surveyUnavailable) {
+          this.trace({ nodeId, type: node.type, note: 'survey-unavailable' });
+          return this.take(node, 'skipped');
+        }
+        if ((this.env.surveyRoll ?? 0) >= config.samplePercent) {
+          this.trace({ nodeId, type: node.type, note: 'survey-not-sampled' });
+          return this.take(node, 'skipped');
+        }
+        this.trace({ nodeId, type: node.type, note: 'prompt' });
+        this.prompt(node, 1);
+        return undefined;
+      }
       case 'CONDITION':
         return this.take(node, this.condition(node));
       case 'SETVAR': {
@@ -1279,6 +1366,11 @@ class Execution {
   }
 
   take(node: CompiledFlowNode, port: string, value?: FlowScalar): string {
+    if (node.type === 'SURVEY' && port !== 'skipped') return this.surveyAnswer(node, port);
+    return this.leave(node, port, value);
+  }
+
+  private leave(node: CompiledFlowNode, port: string, value?: FlowScalar): string {
     const target = node.next[port];
     this.trace({
       nodeId: node.nodeId,
@@ -1288,6 +1380,31 @@ class Execution {
     });
     if (!target) throw new NodeFailure('NODE_MISSING');
     return target;
+  }
+
+  /** #1372 6g the answer to a SURVEY's question (a score port), or none (`noMatch`/`timeout`) */
+  private surveyAnswer(node: CompiledFlowNode, port: string): string {
+    const config = node.config as SurveyConfig;
+    const matched = SURVEY_SCORE_PORT.exec(port);
+    const score = matched ? Number(matched[1]) : null;
+    this.recordSurvey(node, score);
+    if (score === null) return this.leave(node, 'noAnswer');
+    if (config.assign) this.assign(config.assign, score);
+    return this.leave(node, 'answered', score);
+  }
+
+  /** every question asked is kept, answered or not; a later SURVEY of this run counts it too */
+  recordSurvey(node: CompiledFlowNode, score: number | null): void {
+    const link = activeLink(this.root, this.run);
+    this.effects.push({
+      type: 'survey',
+      nodeId: node.nodeId,
+      kind: (node.config as SurveyConfig).kind,
+      score,
+      scale: SURVEY_SCALE_MAX,
+      ...(link ? { subflow: { flowId: link.flowId, versionId: link.versionId } } : {}),
+    });
+    this.env = { ...this.env, surveyAskedAt: this.at };
   }
 
   private condition(node: CompiledFlowNode): string {
@@ -1429,6 +1546,18 @@ function scopes(
  * #1372 6e the flow whose nodes run now: `root` itself, or the subflow the run is inside of. Null when the run is
  * inside a subflow `root` was not linked with.
  */
+/** #1372 6g the subflow link the run is in now; undefined in the run's own flow */
+function activeLink(root: CompiledFlowV1, run: Pick<FlowRunState, 'frames'>) {
+  let flow = root;
+  let link: NonNullable<CompiledFlowV1['subflows']>[string] | undefined;
+  for (const frame of run.frames ?? []) {
+    link = flow.subflows?.[frame.nodeId];
+    if (!link || link.flowId !== frame.flowId) return undefined;
+    flow = link.compiled;
+  }
+  return link;
+}
+
 export function activeFlow(
   root: CompiledFlowV1,
   run: Pick<FlowRunState, 'frames'>,
@@ -1585,6 +1714,10 @@ export function step(
       type: 'EVENT',
       note: 'abandoned',
     });
+    // #1372 6g a customer who leaves while asked has not answered: the question still counts
+    const asking =
+      run.wait?.kind === 'INPUT' ? execution.compiled.nodes[run.wait.nodeId] : undefined;
+    if (asking?.type === 'SURVEY') execution.recordSurvey(asking, null);
     // the participant is told the customer left; nothing else goes out
     execution.endSession('CUSTOMER_LEFT');
     execution.finish('ENDED', { kind: 'ABANDONED', nodeId: run.nodeId });
@@ -1789,13 +1922,13 @@ export function step(
   const execution = new Execution(root, run, env);
   execution.run.seq += 1;
   execution.run.lastInputId = event.inputId;
-  if (!node || node.type !== 'COLLECT') {
+  const config = questionOf(node);
+  if (!node || !config) {
     execution.continueFrom(wait.nodeId, () => {
       throw new NodeFailure('NODE_MISSING');
     });
     return { run: execution.run, effects: execution.effects, ignored: false };
   }
-  const config = node.config as CollectConfig;
   if (isVoiceCollect(config)) return ignored(run);
   const masked =
     config.mode === 'TEXT' && (config.mask === true || execution.isSensitive(config.assign));

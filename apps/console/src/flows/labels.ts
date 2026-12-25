@@ -71,6 +71,7 @@ export function portLabel(t: FlowT, node: FlowNode, portId: string, language: st
   if (node.type === 'TRANSFER') return t(`port.transfer.${portId}` as never);
   if (node.type === 'SUBFLOW') return t(`port.subflow.${portId}` as never);
   if (node.type === 'LOOKUP') return t(`port.lookup.${portId}` as never);
+  if (node.type === 'SURVEY') return t(`port.survey.${portId}` as never);
   return (RESERVED_PORT_IDS as readonly string[]).includes(portId)
     ? t(`port.${portId}` as never)
     : portId;
@@ -154,6 +155,14 @@ export function nodeSummary(
       return node.config.number
         ? t('nodeSummary.transfer', { number: node.config.number })
         : t('nodeSummary.noNumber');
+    case 'SURVEY':
+      // #1372 6g how many are asked, and how long a customer is left alone after
+      return node.config.samplePercent < 100
+        ? t('nodeSummary.surveySample', {
+            percent: node.config.samplePercent,
+            days: node.config.suppressDays,
+          })
+        : t('nodeSummary.survey', { days: node.config.suppressDays });
     case 'SUBFLOW':
       if (!node.config.flowId) return t('nodeSummary.noSubflow');
       return subflowName(node.config.flowId) || t('nodeSummary.subflowMissing');
