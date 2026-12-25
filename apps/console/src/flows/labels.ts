@@ -70,6 +70,7 @@ export function portLabel(t: FlowT, node: FlowNode, portId: string, language: st
   if (node.type === 'VOICEMAIL') return t(`port.voicemail.${portId}` as never);
   if (node.type === 'TRANSFER') return t(`port.transfer.${portId}` as never);
   if (node.type === 'SUBFLOW') return t(`port.subflow.${portId}` as never);
+  if (node.type === 'LOOKUP') return t(`port.lookup.${portId}` as never);
   return (RESERVED_PORT_IDS as readonly string[]).includes(portId)
     ? t(`port.${portId}` as never)
     : portId;

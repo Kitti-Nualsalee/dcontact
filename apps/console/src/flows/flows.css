@@ -1561,6 +1561,11 @@ button.flow-sim-step:focus-visible {
   min-width: 9rem;
 }
 
+.flow-data-grid td.flows-numeric,
+.flow-data-grid td.flows-numeric input {
+  text-align: end;
+}
+
 .flow-data-grid tbody th {
   color: var(--dc-text-muted);
   font-weight: var(--dc-weight-regular);

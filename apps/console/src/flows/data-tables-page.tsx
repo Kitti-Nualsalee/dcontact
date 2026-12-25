@@ -21,6 +21,7 @@ import {
   TextField,
   toastQueue,
 } from '@d-contact/ui-react';
+import type { LeaveGuard } from './editor.js';
 import { errorText, formatTime, type FlowT } from './labels.js';
 import type { DataTableApi, DataTableDetail, DataTableSummary } from './data-tables-api.js';
 import {
@@ -59,13 +60,26 @@ type ListState =
 
 interface UsedLinks {
   flowHref: (flowId: string) => string;
+  tableHref: (tableId: string) => string;
   onOpenFlow: (flowId: string) => void;
 }
 
-export function DataTablesPage({ api, ...links }: { api: DataTableApi } & UsedLinks) {
+export function DataTablesPage({
+  api,
+  tableId,
+  leaveGuard,
+  onOpenTable,
+  ...links
+}: {
+  api: DataTableApi;
+  /** from the address: null = the list, `new` = a table not saved yet */
+  tableId: string | null;
+  leaveGuard: LeaveGuard;
+  /** goes to a table (or back to the list), asking first when changes are not saved */
+  onOpenTable: (tableId: string | null) => void;
+} & UsedLinks) {
   const { t } = useTranslation('flows');
   const [state, setState] = useState<ListState>({ status: 'loading' });
-  const [open, setOpen] = useState<{ id: string | null } | null>(null);
 
   const load = useCallback(() => {
     api.list().then(
@@ -74,7 +88,12 @@ export function DataTablesPage({ api, ...links }: { api: DataTableApi } & UsedLi
         setState({ status: 'error', forbidden: (error as { status?: number }).status === 403 }),
     );
   }, [api]);
-  useEffect(load, [load]);
+  // read on arrival, and again on the way back from a table
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current || tableId === null) load();
+    first.current = false;
+  }, [load, tableId]);
 
   if (state.status === 'error' && state.forbidden)
     return (
@@ -85,21 +104,31 @@ export function DataTablesPage({ api, ...links }: { api: DataTableApi } & UsedLi
         <p>{t('dataTables.forbidden')}</p>
       </section>
     );
-  if (open)
+  if (tableId !== null) {
+    // what the user may do comes with the list
+    if (state.status === 'loading')
+      return (
+        <section className="flows-list" aria-busy>
+          <div className="flows-skeleton" aria-label={t('dataTables.loading')}>
+            {Array.from({ length: 6 }, (_, index) => (
+              <span key={index} />
+            ))}
+          </div>
+        </section>
+      );
     return (
       <TableEditor
+        key={tableId}
         api={api}
-        tableId={open.id}
+        tableId={tableId === 'new' ? null : tableId}
         canEdit={state.status === 'ready' && state.canEdit}
         links={links}
-        onClose={() => {
-          setOpen(null);
-          load();
-          requestAnimationFrame(() => document.getElementById('flows-page-title')?.focus());
-        }}
-        onSaved={(id) => setOpen({ id })}
+        leaveGuard={leaveGuard}
+        onClose={() => onOpenTable(null)}
+        onSaved={(id) => onOpenTable(id)}
       />
     );
+  }
   return (
     <TableList
       state={state}
@@ -108,7 +137,7 @@ export function DataTablesPage({ api, ...links }: { api: DataTableApi } & UsedLi
         setState({ status: 'loading' });
         load();
       }}
-      onOpen={(id) => setOpen({ id })}
+      onOpen={(id) => onOpenTable(id ?? 'new')}
     />
   );
 }
@@ -243,12 +272,20 @@ function TableList({
             {visible.map((table) => (
               <Row key={table.id} id={table.id} textValue={table.name}>
                 <Cell>
-                  <span className="flows-name">
-                    <strong>{table.name}</strong>
-                    {table.description ? (
-                      <span className="flows-muted">{table.description}</span>
-                    ) : null}
-                  </span>
+                  <a
+                    className="flows-name"
+                    href={links.tableHref(table.id)}
+                    onClick={(event) => {
+                      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+                      event.preventDefault();
+                      onOpen(table.id);
+                    }}
+                  >
+                    {table.name}
+                  </a>
+                  {table.description ? (
+                    <span className="flows-description">{table.description}</span>
+                  ) : null}
                 </Cell>
                 <Cell>
                   <span className="flows-numeric">{table.columns.length}</span>
@@ -280,10 +317,14 @@ type EditorState =
 
 function problemText(t: FlowT, problem: DraftProblem, draft: TableDraft): string {
   const column = (at: number) =>
-    at < 0 ? t('dataTables.keyColumn') : draft.columns[at]?.key || `#${at + 1}`;
+    at < 0
+      ? t('dataTables.keyColumn')
+      : draft.columns[at]?.key || t('dataTables.columnFallback', { index: at + 1 });
   switch (problem.kind) {
     case 'name':
       return t('dataTables.problem.name');
+    case 'description':
+      return t('dataTables.problem.description');
     case 'columnKey':
       return t('dataTables.problem.columnKey', { index: problem.column + 1 });
     case 'columnDuplicate':
@@ -320,6 +361,25 @@ function problemText(t: FlowT, problem: DraftProblem, draft: TableDraft): string
   }
 }
 
+/** the short message beside the field a problem sits in */
+function cellText(t: FlowT, problem: DraftProblem): string | null {
+  switch (problem.kind) {
+    case 'keyEmpty':
+    case 'keyDuplicate':
+    case 'number':
+    case 'boolean':
+      return t(`dataTables.cell.${problem.kind}`);
+    case 'tooLong':
+      return t('dataTables.cell.tooLong', { count: FLOW_LIMITS.dataTableValueLength });
+    case 'columnKey':
+      return t('dataTables.problem.columnKeyShort');
+    case 'columnDuplicate':
+      return t('dataTables.problem.columnDuplicate', { name: '' }).trim();
+    default:
+      return null;
+  }
+}
+
 /** where a problem sits: `row` -1 = not a row, `column` -1 = the key */
 function spotOf(problem: DraftProblem): { row: number; column: number } | null {
   if ('row' in problem)
@@ -333,6 +393,7 @@ function TableEditor({
   tableId,
   canEdit,
   links,
+  leaveGuard,
   onClose,
   onSaved,
 }: {
@@ -340,6 +401,7 @@ function TableEditor({
   tableId: string | null;
   canEdit: boolean;
   links: UsedLinks;
+  leaveGuard: LeaveGuard;
   onClose: () => void;
   onSaved: (id: string) => void;
 }) {
@@ -354,7 +416,8 @@ function TableEditor({
   const [failure, setFailure] = useState<{ text: string; field?: string } | null>(null);
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
-  const [dialog, setDialog] = useState<'leave' | 'delete' | 'conflict' | null>(null);
+  const [dialog, setDialog] = useState<'delete' | 'conflict' | null>(null);
+  const [pendingLeave, setPendingLeave] = useState<{ run: () => void } | null>(null);
   const [csvProblem, setCsvProblem] = useState<string | null>(null);
   const body = useRef<HTMLElement>(null);
 
@@ -388,6 +451,14 @@ function TableEditor({
       columns: draft.columns.map(strip),
       rows: draft.rows.map(stripRow),
     }) !== baseline;
+  // the shell menu, the browser's back and the links of this page ask before the changes are lost
+  useEffect(() => {
+    if (!dirty || !canEdit) return;
+    leaveGuard.current = (run) => setPendingLeave({ run });
+    return () => {
+      leaveGuard.current = null;
+    };
+  }, [dirty, canEdit, leaveGuard]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -397,16 +468,19 @@ function TableEditor({
 
   const problems = useMemo(() => problemsOf(draft), [draft]);
   const server = failure ? placeOf(failure.field, draft) : null;
+  // each field that is wrong, with what to fix beside it (not by colour alone)
   const invalid = useMemo(() => {
-    const spots = new Set<string>();
+    const spots = new Map<string, string>();
     if (attempted)
       for (const problem of problems) {
         const spot = spotOf(problem);
-        if (spot) spots.add(`${spot.row}:${spot.column}`);
+        const key = spot ? `${spot.row}:${spot.column}` : null;
+        if (key && !spots.has(key))
+          spots.set(key, cellText(t, problem) ?? problemText(t, problem, draft));
       }
-    if (server) spots.add(`${server.row ?? -1}:${server.column ?? -1}`);
+    if (server && failure) spots.set(`${server.row ?? -1}:${server.column ?? -1}`, failure.text);
     return spots;
-  }, [attempted, problems, server]);
+  }, [attempted, problems, server, failure, t, draft]);
 
   const readOnly = !canEdit;
   const table = state.status === 'ready' ? state.table : null;
@@ -454,7 +528,11 @@ function TableEditor({
           { timeout: 4000 },
         );
         adopt(saved);
-        if (!table) onSaved(saved.id);
+        if (!table) {
+          // saved: nothing to ask about on the way to its own address
+          leaveGuard.current = null;
+          onSaved(saved.id);
+        }
       },
       (error) => {
         setSaving(false);
@@ -480,7 +558,31 @@ function TableEditor({
       ...before,
       columns: before.columns.map((column, i) => (i === index ? { ...column, ...next } : column)),
     }));
+  // focus moves to the next remove button (or the add button), not to the page, once the removal is drawn
+  const refocus = useRef<{ selector: string; at: number; fallback: string } | null>(null);
+  useEffect(() => {
+    const target = refocus.current;
+    if (!target) return;
+    refocus.current = null;
+    const buttons = Array.from(body.current?.querySelectorAll<HTMLElement>(target.selector) ?? []);
+    (
+      buttons[Math.min(target.at, buttons.length - 1)] ??
+      body.current?.querySelector<HTMLElement>(`${target.fallback} button`)
+    )?.focus();
+  }, [draft]);
+  const focusAfter = (selector: string, at: number, fallback: string) => {
+    refocus.current = { selector, at, fallback };
+  };
+  const removeRowAt = (index: number, position: number) => {
+    setDraft((before) => ({ ...before, rows: before.rows.filter((_, i) => i !== index) }));
+    focusAfter('[data-row-remove] button', position, '[data-add-row]');
+  };
+  const removeColumnAt = (index: number) => {
+    setDraft((before) => removeColumn(before, index));
+    focusAfter('.flow-table-column > button:last-child', index, '[data-add-column]');
+  };
   const addRow = () => {
+    setAttempted(false);
     setDraft((before) => ({
       ...before,
       rows: [...before.rows, { uid: uid(), cells: Array(before.columns.length + 1).fill('') }],
@@ -520,7 +622,7 @@ function TableEditor({
     link.click();
     URL.revokeObjectURL(link.href);
   };
-  const leave = () => (dirty && !readOnly ? setDialog('leave') : onClose());
+  const leave = () => (dirty && !readOnly ? setPendingLeave({ run: onClose }) : onClose());
 
   if (state.status === 'loading')
     return (
@@ -553,7 +655,9 @@ function TableEditor({
   const atColumnLimit = draft.columns.length >= FLOW_LIMITS.dataTableColumns;
   const atRowLimit = draft.rows.length >= FLOW_LIMITS.dataTableRows;
   const columnLabel = (at: number) =>
-    draft.columns[at]?.label || draft.columns[at]?.key || `#${at + 1}`;
+    draft.columns[at]?.label ||
+    draft.columns[at]?.key ||
+    t('dataTables.columnFallback', { index: at + 1 });
 
   return (
     <section className="flows-list flow-table-editor" ref={body}>
@@ -611,7 +715,6 @@ function TableEditor({
             value={draft.name}
             isReadOnly={readOnly}
             isRequired
-            maxLength={80}
             isInvalid={
               (attempted && problems.some((p) => p.kind === 'name')) || failure?.field === 'name'
             }
@@ -622,13 +725,22 @@ function TableEditor({
             label={t('dataTables.description')}
             value={draft.description}
             isReadOnly={readOnly}
-            maxLength={500}
+            isInvalid={
+              (attempted && problems.some((p) => p.kind === 'description')) ||
+              failure?.field === 'description'
+            }
+            errorMessage={
+              failure?.field === 'description' ? failure.text : t('dataTables.problem.description')
+            }
             onChange={(description) => setDraft((before) => ({ ...before, description }))}
           />
         </div>
       </Part>
 
-      <Part title={t('dataTables.columns')} help={t('dataTables.columnsHelp')}>
+      <Part
+        title={t('dataTables.columns')}
+        help={readOnly ? undefined : t('dataTables.columnsHelp')}
+      >
         {draft.columns.length === 0 ? (
           <p className="flows-muted">{t('dataTables.noColumns')}</p>
         ) : null}
@@ -639,17 +751,13 @@ function TableEditor({
               <li key={column.uid} className="flow-option flow-table-column">
                 <TextField
                   label={t('dataTables.columnKey')}
-                  description={index === 0 ? t('dataTables.columnKeyHelp') : undefined}
+                  description={index === 0 && !readOnly ? t('dataTables.columnKeyHelp') : undefined}
                   value={column.key}
                   isReadOnly={readOnly}
                   isRequired
                   maxLength={40}
                   isInvalid={invalid.has(`-1:${index}`)}
-                  errorMessage={
-                    server?.column === index && server.row === undefined && failure
-                      ? failure.text
-                      : t('dataTables.problem.columnKeyShort')
-                  }
+                  errorMessage={invalid.get(`-1:${index}`)}
                   onChange={(key) => setColumn(index, { key })}
                 />
                 <TextField
@@ -674,7 +782,7 @@ function TableEditor({
                     size="sm"
                     variant="ghost"
                     aria-label={t('dataTables.removeColumn', { name: column.key || index + 1 })}
-                    onPress={() => setDraft((before) => removeColumn(before, index))}
+                    onPress={() => removeColumnAt(index)}
                   >
                     ×
                   </Button>
@@ -684,11 +792,14 @@ function TableEditor({
           })}
         </ol>
         {readOnly ? null : (
-          <div className="flows-inline-actions">
+          <div className="flows-inline-actions" data-add-column>
             <Button
               size="sm"
               isDisabled={atColumnLimit}
-              onPress={() => setDraft((before) => addColumn(before))}
+              onPress={() => {
+                setAttempted(false);
+                setDraft((before) => addColumn(before));
+              }}
             >
               {t('dataTables.addColumn')}
             </Button>
@@ -702,7 +813,7 @@ function TableEditor({
         )}
       </Part>
 
-      <Part title={t('dataTables.rows')} help={t('dataTables.rowsHelp')}>
+      <Part title={t('dataTables.rows')} help={readOnly ? undefined : t('dataTables.rowsHelp')}>
         <div className="flows-filters">
           <SearchField
             aria-label={t('dataTables.searchRows')}
@@ -717,9 +828,11 @@ function TableEditor({
             {t('dataTables.rowCount', { count: draft.rows.length, max: FLOW_LIMITS.dataTableRows })}
           </span>
           {readOnly ? null : (
-            <Button size="sm" isDisabled={atRowLimit} onPress={addRow}>
-              {t('dataTables.addRow')}
-            </Button>
+            <span data-add-row>
+              <Button size="sm" isDisabled={atRowLimit} onPress={addRow}>
+                {t('dataTables.addRow')}
+              </Button>
+            </span>
           )}
         </div>
         {draft.rows.length === 0 ? (
@@ -734,7 +847,7 @@ function TableEditor({
               <caption className="flows-visually-hidden">{t('dataTables.rows')}</caption>
               <thead>
                 <tr>
-                  <th scope="col">#</th>
+                  <th scope="col">{t('dataTables.rowNumber')}</th>
                   <th scope="col">{t('dataTables.keyColumn')}</th>
                   {draft.columns.map((column, at) => (
                     <th scope="col" key={column.uid}>
@@ -765,20 +878,22 @@ function TableEditor({
                         column: at < 0 ? t('dataTables.keyColumn') : columnLabel(at),
                         row: index + 1,
                       });
-                      const bad = invalid.has(`${index}:${at}`);
+                      const bad = invalid.get(`${index}:${at}`);
+                      const numeric = type === 'number' ? 'flows-numeric' : undefined;
                       if (readOnly)
                         return (
-                          <td key={at}>
+                          <td key={at} className={numeric}>
                             {type === 'boolean' && text ? typeLabelOf(t, text) : text}
                           </td>
                         );
                       return (
-                        <td key={at}>
+                        <td key={at} className={numeric}>
                           {type === 'boolean' ? (
                             <Select
                               aria-label={name}
                               selectedKey={booleanKey(text)}
-                              isInvalid={bad}
+                              isInvalid={!!bad}
+                              errorMessage={bad}
                               onSelectionChange={(key) =>
                                 setCell(index, at + 1, key === 'none' ? '' : String(key))
                               }
@@ -797,7 +912,8 @@ function TableEditor({
                               value={text}
                               inputMode={type === 'number' ? 'decimal' : undefined}
                               isRequired={at < 0}
-                              isInvalid={bad}
+                              isInvalid={!!bad}
+                              errorMessage={bad}
                               onChange={(value) => setCell(index, at + 1, value)}
                             />
                           )}
@@ -805,17 +921,12 @@ function TableEditor({
                       );
                     })}
                     {readOnly ? null : (
-                      <td>
+                      <td data-row-remove>
                         <Button
                           size="sm"
                           variant="ghost"
                           aria-label={t('dataTables.removeRow', { row: index + 1 })}
-                          onPress={() =>
-                            setDraft((before) => ({
-                              ...before,
-                              rows: before.rows.filter((_, i) => i !== index),
-                            }))
-                          }
+                          onPress={() => removeRowAt(index, position)}
                         >
                           ×
                         </Button>
@@ -848,7 +959,7 @@ function TableEditor({
 
       {readOnly ? null : (
         <footer className="flow-table-footer">
-          <div role="alert" className="flow-table-problems">
+          <div aria-live="polite" className="flow-table-problems">
             {failure ? (
               <span className="flows-error-text">{failure.text}</span>
             ) : attempted && problems.length ? (
@@ -877,15 +988,23 @@ function TableEditor({
         </footer>
       )}
 
-      {dialog === 'leave' ? (
+      {pendingLeave ? (
         <Dialog
           isOpen
-          onOpenChange={(isOpen) => (!isOpen ? setDialog(null) : undefined)}
+          onOpenChange={(isOpen) => (!isOpen ? setPendingLeave(null) : undefined)}
           title={t('dataTables.leave.title')}
           footer={() => (
             <>
-              <Button onPress={() => setDialog(null)}>{t('dataTables.leave.stay')}</Button>
-              <Button variant="danger" onPress={onClose}>
+              <Button onPress={() => setPendingLeave(null)}>{t('dataTables.leave.stay')}</Button>
+              <Button
+                variant="danger"
+                onPress={() => {
+                  // the changes are let go: what was asked for goes ahead without asking again
+                  leaveGuard.current = null;
+                  setPendingLeave(null);
+                  pendingLeave.run();
+                }}
+              >
                 {t('dataTables.leave.discard')}
               </Button>
             </>

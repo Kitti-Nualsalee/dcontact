@@ -114,8 +114,8 @@ test('#1372 6f the step names its table and its exits', () => {
   );
   assert.equal(nodeSummary(t, find, 'en'), 'nodeSummary.tableMissing');
   assert.equal(nodeSummary(t, defaultNode('LOOKUP', 'x'), 'en'), 'nodeSummary.noTable');
-  assert.equal(portLabel(t, find, 'found', 'en'), 'port.found');
-  assert.equal(portLabel(t, find, 'notFound', 'en'), 'port.notFound');
+  assert.equal(portLabel(t, find, 'found', 'en'), 'port.lookup.found');
+  assert.equal(portLabel(t, find, 'notFound', 'en'), 'port.lookup.notFound');
 });
 
 test('#1372 6f the trial reads the table as saved; a table not loaded fails to the fallback', () => {

@@ -37,6 +37,7 @@ export interface TableDraft {
 
 export type DraftProblem =
   | { kind: 'name' }
+  | { kind: 'description' }
   | { kind: 'columnKey'; column: number }
   | { kind: 'columnDuplicate'; column: number }
   | { kind: 'columnLimit' }
@@ -95,6 +96,7 @@ const length = (text: string) => [...text].length;
 export function problemsOf(draft: TableDraft): DraftProblem[] {
   const problems: DraftProblem[] = [];
   if (!draft.name.trim() || length(draft.name.trim()) > 80) problems.push({ kind: 'name' });
+  if (length(draft.description.trim()) > 500) problems.push({ kind: 'description' });
   if (draft.columns.length > FLOW_LIMITS.dataTableColumns) problems.push({ kind: 'columnLimit' });
   const keys = new Set<string>();
   draft.columns.forEach((column, index) => {

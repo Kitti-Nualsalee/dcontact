@@ -241,6 +241,10 @@
     },
     "subflow": {
       "done": "Done"
+    },
+    "lookup": {
+      "found": "Row found",
+      "notFound": "No row"
     }
   },
   "node": {
@@ -1402,7 +1406,8 @@
       "tooLong": "Row {{row}}, {{column}}: up to {{count}} characters",
       "number": "Row {{row}}, {{column}}: enter a number",
       "boolean": "Row {{row}}, {{column}}: choose Yes, No or empty",
-      "tooLarge": "The table is too large to save. Shorten values or remove rows."
+      "tooLarge": "The table is too large to save. Shorten values or remove rows.",
+      "description": "Enter a description of up to 500 characters"
     },
     "csv": {
       "import": "Import CSV",
@@ -1431,6 +1436,15 @@
       "NAME_TAKEN": "Another table already has this name.",
       "IN_USE": "A published flow reads this: it can't be deleted, and the columns it reads must keep their code and type.",
       "REVISION_CONFLICT": "Someone changed this table after you opened it."
+    },
+    "rowNumber": "#",
+    "columnFallback": "Column {{index}}",
+    "cell": {
+      "keyEmpty": "Enter a key",
+      "keyDuplicate": "This key is used in another row",
+      "tooLong": "Up to {{count}} characters",
+      "number": "Enter a number",
+      "boolean": "Choose Yes, No or empty"
     }
   }
 }
