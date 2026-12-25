@@ -1321,7 +1321,8 @@ button.flow-sim-step:focus-visible {
   white-space: nowrap;
 }
 
-.flow-runs-heading {
+.flow-runs-heading,
+.flow-settings-heading {
   margin: var(--dc-space-2) 0 var(--dc-space-1);
   font-size: var(--dc-text-sm);
   font-weight: var(--dc-weight-semibold);

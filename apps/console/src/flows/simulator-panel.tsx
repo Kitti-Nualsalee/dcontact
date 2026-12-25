@@ -45,7 +45,9 @@ import {
   simVoicemailEnd,
   simTransferWait,
   simTransferEnd,
+  simLink,
   simStart,
+  simSubflowId,
   simTimeout,
   simVariables,
   type SimLine,
@@ -332,7 +334,7 @@ export function SimulatorPanel({
     return t(simCallState(current) === 'PROMPT' ? 'sim.voice.prompt' : 'sim.voice.waiting');
   };
 
-  const start = () => {
+  const start = async () => {
     if (schedules.status !== 'ready') return;
     const when = new Date(at);
     const settings: SimSettings = {
@@ -395,7 +397,13 @@ export function SimulatorPanel({
         }),
       ),
     };
-    const result = simStart(document, settings, schedules.list, voice ? '' : firstMessage);
+    // #1372 6e the subflows called run at their published version, as for a new piece of work
+    const linked = await simLink(document, async (flowId) => {
+      const detail = await api.detail(flowId);
+      const published = detail.versions.find((version) => version.status === 'PUBLISHED');
+      return published ? (await api.version(flowId, published.id)).document : null;
+    });
+    const result = simStart(document, settings, schedules.list, voice ? '' : firstMessage, linked);
     if (!result.ok) {
       setStartProblem(t(`sim.cannotStart.${result.reason}`));
       return;
@@ -575,6 +583,11 @@ export function SimulatorPanel({
   }
 
   const ended = session.run.outcome !== null;
+  // #1372 6e the subflow the run is in, by the name the Admin gave it
+  const inSubflow = simSubflowId(session);
+  const subflowName = (flowId: string) =>
+    ready?.subflows?.find((subflow) => subflow.id.toLowerCase() === flowId)?.name ??
+    t('sim.subflowUnnamed');
   const waitingInput = canAnswer(session);
   const call = simCallState(session);
   const queueWait = simQueueWait(session);
@@ -646,6 +659,11 @@ export function SimulatorPanel({
           <Tab id="variables">{t('sim.tab.variables')}</Tab>
         </TabList>
         <TabPanel id="chat" className="flow-panel-body flow-sim-chat">
+          {inSubflow ? (
+            <p className="flows-muted flow-sim-subflow">
+              {t('sim.inSubflow', { name: subflowName(inSubflow) })}
+            </p>
+          ) : null}
           <ChatTranscript
             label={t('sim.transcript')}
             messages={messages}
@@ -890,6 +908,18 @@ export function SimulatorPanel({
         <TabPanel id="path" className="flow-panel-body">
           <ol className="flow-sim-path">
             {trace.map((entry, index) => {
+              // #1372 6e a step of a subflow is not on this canvas
+              if (entry.flowId)
+                return (
+                  <li key={index}>
+                    <span className="flow-sim-step">
+                      <span>{entry.nodeId}</span>
+                      <span className="flows-muted">
+                        {t('sim.subflowStep', { name: subflowName(entry.flowId) })}
+                      </span>
+                    </span>
+                  </li>
+                );
               const node = findNode(document, entry.nodeId);
               const name = node ? nodeName(t, node) : entry.nodeId;
               const port =
@@ -917,6 +947,11 @@ export function SimulatorPanel({
           </ol>
         </TabPanel>
         <TabPanel id="variables" className="flow-panel-body">
+          {inSubflow ? (
+            <p className="flows-muted">
+              {t('sim.subflowVariables', { name: subflowName(inSubflow) })}
+            </p>
+          ) : null}
           {simVariables(session).length === 0 ? (
             <p className="flows-muted">{t('sim.noVariables')}</p>
           ) : (

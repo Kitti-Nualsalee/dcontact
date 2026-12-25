@@ -69,6 +69,7 @@ export function portLabel(t: FlowT, node: FlowNode, portId: string, language: st
   if (node.type === 'CALLBACK') return t(`port.callback.${portId}` as never);
   if (node.type === 'VOICEMAIL') return t(`port.voicemail.${portId}` as never);
   if (node.type === 'TRANSFER') return t(`port.transfer.${portId}` as never);
+  if (node.type === 'SUBFLOW') return t(`port.subflow.${portId}` as never);
   return (RESERVED_PORT_IDS as readonly string[]).includes(portId)
     ? t(`port.${portId}` as never)
     : portId;
@@ -89,6 +90,8 @@ export function nodeSummary(
   node: FlowNode,
   language: string,
   promptName: (id: string) => string = () => '',
+  /** #1372 6e the name of a published subflow by id; '' when it is not one */
+  subflowName: (id: string) => string = () => '',
 ): string {
   switch (node.type) {
     case 'TRIGGER':
@@ -145,6 +148,9 @@ export function nodeSummary(
       return node.config.number
         ? t('nodeSummary.transfer', { number: node.config.number })
         : t('nodeSummary.noNumber');
+    case 'SUBFLOW':
+      if (!node.config.flowId) return t('nodeSummary.noSubflow');
+      return subflowName(node.config.flowId) || t('nodeSummary.subflowMissing');
     case 'QUEUE':
       return 'value' in node.config.queue && !node.config.queue.value
         ? t('nodeSummary.noQueue')

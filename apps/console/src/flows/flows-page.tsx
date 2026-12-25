@@ -26,7 +26,7 @@ import {
 } from '@d-contact/ui-react';
 import { ConsoleShell, type ConsoleShellProps } from '../shell/console-shell.js';
 import type { FlowFamily } from '@d-contact/flow-engine';
-import type { FlowApi, FlowSummary } from './api.js';
+import type { FlowApi, FlowKind, FlowSummary } from './api.js';
 import { EntriesPage } from './entries.js';
 import { FlowEditor, type LeaveGuard } from './editor.js';
 import { ENTRY_CHIP, errorText, formatTime } from './labels.js';
@@ -344,7 +344,12 @@ function FlowList({ api, onOpen }: { api: FlowApi; onOpen: (flowId: string) => v
                   ) : null}
                 </Cell>
                 <Cell>
-                  <Badge>{t(`family.${flow.family}`)}</Badge>
+                  <span className="flows-status">
+                    <Badge>{t(`family.${flow.family}`)}</Badge>
+                    {flow.kind === 'SUBFLOW' ? (
+                      <Badge tone="info">{t('kind.SUBFLOW')}</Badge>
+                    ) : null}
+                  </span>
                 </Cell>
                 <Cell>
                   <span className="flows-status">
@@ -376,7 +381,21 @@ function FlowList({ api, onOpen }: { api: FlowApi; onOpen: (flowId: string) => v
                   </span>
                 </Cell>
                 <Cell>
-                  <EntryChips entries={flow.entries} />
+                  {flow.kind === 'SUBFLOW' ? (
+                    // #1372 6e a subflow has no entry point: it is used by the flows that call it
+                    <span
+                      className="flows-muted"
+                      title={
+                        (flow.callers ?? []).map((caller) => caller.name).join(', ') || undefined
+                      }
+                    >
+                      {flow.callers?.length
+                        ? t('list.usedBy', { count: flow.callers.length })
+                        : t('list.unused')}
+                    </span>
+                  ) : (
+                    <EntryChips entries={flow.entries} />
+                  )}
                 </Cell>
                 <Cell>
                   <time dateTime={flow.updatedAt}>{formatTime(flow.updatedAt, i18n.language)}</time>
@@ -448,6 +467,7 @@ function CreateFlowDialog({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [family, setFamily] = useState<FlowFamily>('CHAT');
+  const [kind, setKind] = useState<FlowKind>('FLOW');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ field?: string; text: string } | null>(null);
   const submit = () => {
@@ -456,7 +476,7 @@ function CreateFlowDialog({
       return;
     }
     setBusy(true);
-    api.create({ name: name.trim(), description: description.trim(), family }).then(
+    api.create({ name: name.trim(), description: description.trim(), family, kind }).then(
       (flow) => {
         toastQueue.add(
           { title: t('create.done', { name: flow.name }), tone: 'success' },
@@ -525,6 +545,16 @@ function CreateFlowDialog({
           options={[
             { id: 'CHAT', label: t('family.CHAT') },
             { id: 'VOICE', label: t('family.VOICE') },
+          ]}
+        />
+        <Select
+          label={t('create.kind')}
+          selectedKey={kind}
+          onSelectionChange={(key) => setKind(key === 'SUBFLOW' ? 'SUBFLOW' : 'FLOW')}
+          description={t(`create.kindHelp.${kind}`)}
+          options={[
+            { id: 'FLOW', label: t('kind.FLOW') },
+            { id: 'SUBFLOW', label: t('kind.SUBFLOW') },
           ]}
         />
         {error && error.field !== 'name' ? (

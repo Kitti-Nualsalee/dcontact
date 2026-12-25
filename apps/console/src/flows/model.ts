@@ -37,8 +37,53 @@ export type FlowCommand =
   | { type: 'MOVE'; nodeId: string; x: number; y: number }
   | { type: 'LAYOUT'; positions: Readonly<Record<string, { x: number; y: number }>> }
   | { type: 'SET_FALLBACK'; nodeId: string }
-  | { type: 'UPSERT_VARIABLE'; previousKey?: string; variable: FlowVariableDeclaration }
+  | {
+      type: 'UPSERT_VARIABLE';
+      previousKey?: string;
+      variable: FlowVariableDeclaration;
+      /** #1372 6e a subflow: whether callers give this value, and whether it goes back to them */
+      contract?: ContractRole;
+    }
   | { type: 'REMOVE_VARIABLE'; key: string };
+
+/** #1372 6e the part a variable of a subflow plays in its contract */
+export interface ContractRole {
+  input: 'none' | 'optional' | 'required';
+  output: boolean;
+}
+
+/** #1372 6e the role a variable has in the contract of a subflow document */
+export function contractRole(document: FlowDocumentV1, key: string): ContractRole {
+  const input = document.contract?.inputs.find((item) => item.key === key);
+  return {
+    input: input ? (input.required ? 'required' : 'optional') : 'none',
+    output: document.contract?.outputs.some((item) => item.key === key) ?? false,
+  };
+}
+
+/** the contract with `key` renamed to `next` (or left out when `next` is null), in the order it had */
+function withContractKey(
+  document: FlowDocumentV1,
+  key: string,
+  next: string | null,
+  role?: ContractRole,
+): FlowDocumentV1['contract'] {
+  const contract = document.contract;
+  if (!contract) return contract;
+  const current = role ?? contractRole(document, key);
+  const inputs = contract.inputs.filter((item) => item.key !== key);
+  const outputs = contract.outputs.filter((item) => item.key !== key);
+  const inputAt = contract.inputs.findIndex((item) => item.key === key);
+  const outputAt = contract.outputs.findIndex((item) => item.key === key);
+  if (next && current.input !== 'none')
+    inputs.splice(inputAt < 0 ? inputs.length : inputAt, 0, {
+      key: next,
+      ...(current.input === 'required' ? { required: true } : {}),
+    });
+  if (next && current.output)
+    outputs.splice(outputAt < 0 ? outputs.length : outputAt, 0, { key: next });
+  return { inputs, outputs };
+}
 
 export const NODE_WIDTH = 224;
 export const NODE_HEIGHT = 80;
@@ -52,7 +97,7 @@ const MARGIN = 40;
 /** the node types the palette offers for a family, grouped as the Designer shows them */
 export const PALETTE: Readonly<Record<'basic' | 'advanced', readonly FlowStepNodeType[]>> = {
   basic: ['PLAY', 'COLLECT', 'CONDITION', 'QUEUE', 'END'],
-  advanced: ['SETVAR', 'IDENTIFY', 'CALLBACK', 'VOICEMAIL', 'TRANSFER', 'BOT', 'API'],
+  advanced: ['SETVAR', 'IDENTIFY', 'CALLBACK', 'VOICEMAIL', 'TRANSFER', 'BOT', 'API', 'SUBFLOW'],
 };
 
 export function paletteFor(family: FlowDocumentV1['family']) {
@@ -171,6 +216,8 @@ export function defaultNode(
       return { nodeId, type, config: { maxSec: 60, queueId: '' } };
     case 'TRANSFER':
       return { nodeId, type, config: { number: '', ringSec: 30 } };
+    case 'SUBFLOW':
+      return { nodeId, type, config: { flowId: '', inputs: [], outputs: [] } };
     case 'END':
       return { nodeId, type, config: {} };
   }
@@ -430,6 +477,9 @@ export function applyCommand(document: FlowDocumentV1, command: FlowCommand): Fl
       const exists = document.variables.some((variable) => variable.key === key);
       return {
         ...document,
+        ...(document.contract
+          ? { contract: withContractKey(document, key, command.variable.key, command.contract) }
+          : {}),
         variables: exists
           ? document.variables.map((variable) =>
               variable.key === key ? command.variable : variable,
@@ -440,6 +490,7 @@ export function applyCommand(document: FlowDocumentV1, command: FlowCommand): Fl
     case 'REMOVE_VARIABLE':
       return {
         ...document,
+        ...(document.contract ? { contract: withContractKey(document, command.key, null) } : {}),
         variables: document.variables.filter((variable) => variable.key !== command.key),
       };
   }

@@ -83,9 +83,21 @@ export const FlowCanvas = forwardRef<
       taken: ReadonlySet<string>;
       current: string | null;
     } | null;
+    /** #1372 6e the name of a published subflow, for the summary of a SUBFLOW step */
+    subflowName?: (id: string) => string;
   }
 >(function FlowCanvas(
-  { document, selectedNodeId, readOnly, problems, onSelect, onCommand, onAddAfter, trail },
+  {
+    document,
+    selectedNodeId,
+    readOnly,
+    problems,
+    onSelect,
+    onCommand,
+    onAddAfter,
+    trail,
+    subflowName,
+  },
   ref,
 ) {
   const { t, i18n } = useTranslation('flows');
@@ -504,7 +516,7 @@ export const FlowCanvas = forwardRef<
               const count = problems.get(nodeId) ?? 0;
               const name = nodeName(t, node);
               const type = nodeTypeLabel(t, node);
-              const summary = nodeSummary(t, node, i18n.language, promptName);
+              const summary = nodeSummary(t, node, i18n.language, promptName, subflowName);
               return (
                 <button
                   key={nodeId}
@@ -630,6 +642,8 @@ export function NodeIcon({ kind }: { kind: string }) {
       'M4.5 6a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5zM11.5 6a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5zM4.5 11h7',
     // an arrow leaving a box: the call goes out of the contact center
     TRANSFER: 'M9 3H3v10h6M7 8h8M12 5l3 3-3 3',
+    // a box inside a box: a flow inside this one
+    SUBFLOW: 'M2 3h12v10H2zM5 6h6v4H5z',
     CALLBACK:
       'M3 2h3l1 3-1.5 1a7 7 0 0 0 3.5 3.5l1-1.5 3 1v3a1 1 0 0 1-1 1A11 11 0 0 1 2 3a1 1 0 0 1 1-1zM10 2h4v4M14 2l-4 4',
   };

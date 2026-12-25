@@ -82,6 +82,8 @@ function useCreate(api: FlowApi, onCreated: (flow: FlowSummary) => void) {
         name: input.name.trim(),
         description: input.description,
         family: input.document.family,
+        // #1372 6e a subflow file comes back as a subflow
+        ...(input.document.kind === 'SUBFLOW' ? { kind: 'SUBFLOW' as const } : {}),
         document: input.document,
       })
       .then(
