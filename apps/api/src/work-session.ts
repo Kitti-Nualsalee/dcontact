@@ -10,6 +10,8 @@
  * - takeover must send `expectedLeaseId`, is forbidden during work, and a pending offer is returned to the queue + audit
  * - #1340 exception: a lease whose heartbeat ran out and whose only work is wrap-up (nobody can finish it, the place is gone)
  *   can be taken over by the same user from another surface; the wrap-ups follow the agent (they are bound to the agent)
+ * - right after an API start a lease that just ran out is not expired yet (`WORK_SESSION_RECOVERY_MS`); taking the place
+ *   from another surface does not wait for that
  * - released or expired while idle = presence becomes OFFLINE (the router stops sending work)
  */
 import { randomUUID } from 'node:crypto';
@@ -24,6 +26,13 @@ import { DEVICE_HEARTBEAT_TIMEOUT_MS } from '@d-contact/device-protocol';
 
 export const WORK_SESSION_TTL_MS = 60_000;
 export const WORK_SESSION_HEARTBEAT_MS = 20_000;
+/**
+ * After this process starts, a lease that ran out while no API answered is kept this long for its page to come back:
+ * the page could not renew it. Covers the start itself and the longest reconnect wait of the clients
+ */
+export const WORK_SESSION_RECOVERY_MS = 90_000;
+/** but not a lease that ran out longer ago than this: its page has given up too (`LEASE_OFFLINE_GRACE_MS`) */
+export const WORK_SESSION_RECOVERY_LAPSE_MS = 2 * WORK_SESSION_TTL_MS;
 export const WORK_SESSION_SURFACES = ['workspace', 'dphone', 'embedded'] as const;
 export type WorkSessionSurface = (typeof WORK_SESSION_SURFACES)[number];
 export type LeaseReleaseReason =
@@ -183,6 +192,7 @@ export function parseWorkSessionRequest(body: unknown): WorkSessionRequest {
 export class WorkSessionLeases {
   private readonly now: () => Date;
   private readonly id: () => string;
+  private readonly recoveryUntil: number;
   /** signals waiting to be sent after the commit of each transaction — rollback = not sent */
   private readonly afterCommit = new WeakMap<Tx, Array<() => void>>();
 
@@ -191,6 +201,8 @@ export class WorkSessionLeases {
     private readonly options: {
       now?: () => Date;
       id?: () => string;
+      /** when the process started serving, for `WORK_SESSION_RECOVERY_MS`; absent = no recovery time */
+      startedAt?: Date;
       signals?: LeaseSignalSink;
       diagnostics?: { write(event: WorkSessionDiagnostic): void };
       /** E1.11: check the host origin of an embedded surface against the allowlist (unset = embedded not allowed) */
@@ -202,6 +214,9 @@ export class WorkSessionLeases {
   ) {
     this.now = options.now ?? (() => new Date());
     this.id = options.id ?? randomUUID;
+    this.recoveryUntil = options.startedAt
+      ? options.startedAt.getTime() + WORK_SESSION_RECOVERY_MS
+      : 0;
   }
 
   /**
@@ -429,7 +444,7 @@ export class WorkSessionLeases {
           await this.close(tx, actor, open, 'origin_revoked', correlationId);
           return { status: 'REVOKED' as const, reason: 'origin_revoked' as const };
         }
-        if (this.lapsed(open, busy)) {
+        if (this.lapsed(open, busy) && !this.recovering(open)) {
           await this.close(tx, actor, open, 'expired', correlationId);
           return { status: 'EXPIRED' as const };
         }
@@ -541,6 +556,7 @@ export class WorkSessionLeases {
         const closed = await this.transaction(actor, async (tx) => {
           const open = await this.lockOpen(tx, actor);
           if (!open || open.id !== lease.id) return false;
+          if (this.recovering(open)) return false;
           if (!this.lapsed(open, await this.busy(tx, actor))) return false;
           await this.close(tx, actor, open, 'expired', `sweep:${lease.id}`);
           return true;
@@ -675,6 +691,14 @@ export class WorkSessionLeases {
 
   private lapsed(lease: LeaseRow, busy: boolean): boolean {
     return !busy && this.expired(lease);
+  }
+
+  /** ran out while the API was away, and the page may still be on its way back */
+  private recovering(lease: LeaseRow): boolean {
+    const now = this.now().getTime();
+    return (
+      now < this.recoveryUntil && now - lease.expires_at.getTime() <= WORK_SESSION_RECOVERY_LAPSE_MS
+    );
   }
 
   private holder(lease: LeaseRow, work: LeaseWork): WorkSessionHolder {

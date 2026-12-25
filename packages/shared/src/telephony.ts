@@ -14,6 +14,11 @@ export interface TelephonyCallEvent extends Record<string, unknown> {
   deliveryId?: string;
   providerRequestKey?: string;
   hangupCause?: string;
+  /**
+   * Hangup of the first leg of an originate: why the second leg it dialled was not bridged. `hangupCause` cannot say:
+   * FreeSWITCH ends the first leg with NORMAL_CLEARING when the second one was not answered
+   */
+  bridgeCause?: string;
   inputMode?: 'VOICE' | 'DTMF' | 'TIMEOUT';
   inputValue?: string;
   /** #1359 said again from what the line shows, because the records missed it: `occurredAt` of a hangup is not its time */

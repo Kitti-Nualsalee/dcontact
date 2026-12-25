@@ -297,6 +297,12 @@ function isLeaseEvent(event: unknown): event is LeaseSocketEvent {
   );
 }
 
+/**
+ * How long past its expiry an idle lease is kept here while the server cannot be reached. The server may still have it
+ * (it waits for its pages after a restart) and says so, or that it is gone, as soon as the socket is back
+ */
+export const LEASE_OFFLINE_GRACE_MS = 60_000;
+
 /** server WS close code when there is no active lease (E1.9) */
 export const LEASE_REQUIRED_CLOSE_CODE = 4409;
 
@@ -564,11 +570,11 @@ export class WorkSessionClient {
     );
   }
 
-  /** one heartbeat round + self-check whether the lease passed its age while idle (WS dropped longer than the TTL) */
+  /** one heartbeat round + self-check whether the lease passed its age and the grace while idle (WS dropped that long) */
   private beat(): void {
     if (this.state.phase !== 'held') return;
     const leaseId = this.state.lease.leaseId;
-    if (this.now() >= this.expiresAt && !this.options.busy?.()) {
+    if (this.now() >= this.expiresAt + LEASE_OFFLINE_GRACE_MS && !this.options.busy?.()) {
       this.lose('expired');
       return;
     }

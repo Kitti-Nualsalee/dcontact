@@ -5,9 +5,12 @@
     },
     "1.0.1": {
       "integrity": "sha384-8ZwG/hoFOJ3ATnma+OAijHYIrxCID8xAk6hXB0x+E+8XiMRz2TS9263EsxR/zl1H"
+    },
+    "1.1.0": {
+      "integrity": "sha384-AJfH+/N0FmrFFCov6Wv6KITWjCPriJFD4D8FUo5bYVTi3s+pZn+gCzDmYR9xKzty"
     }
   },
   "aliases": {
-    "v1": "1.0.1"
+    "v1": "1.1.0"
   }
 }

@@ -240,6 +240,8 @@ export interface AgentWorkspaceApi {
   openCase?(input: OpenCaseIntent): Promise<OpenedCase>;
   caseTeamAgents?(): Promise<CaseTeamAgent[]>;
   wrapupResult?(interactionId: string): Promise<WrapupResultV1>;
+  /** #1359 why a call the Agent dialled never connected; null when the line did not say */
+  dialOutcome?(interactionId: string): Promise<string | null>;
   wrapupCommand?(
     interactionId: string,
     commandId: string,
@@ -509,6 +511,12 @@ export function createAgentWorkspaceApi(options: AgentWorkspaceApiOptions): Agen
       if (response.status === 404) return null;
       if (!response.ok) throw new Error(`dispositions failed with HTTP ${response.status}`);
       return parseDispositionChoices(await response.json());
+    },
+    async dialOutcome(interactionId) {
+      const { outcome } = await get<{ outcome?: unknown }>(
+        `/api/v1/workspace/agent/interactions/${encodeURIComponent(interactionId)}/dial-outcome`,
+      );
+      return typeof outcome === 'string' ? outcome : null;
     },
     wrapupResult(interactionId) {
       return resultRequest(

@@ -10,6 +10,7 @@ import { Button, ToastRegion } from '@d-contact/ui-react';
 import { createAgentWorkspaceApi, type AgentWorkspaceApi } from '../agent-api.js';
 import { BrowserDphone } from '../dphone/dphone.js';
 import { SipJsBrowserTransport } from '../dphone/sip-js-transport.js';
+import { dialOutcomeKey } from '../dial-outcome.js';
 import { appI18n } from '../i18n/index.js';
 import { VOICE_DEVICES_PATH } from '../devices/device-api.js';
 import { askDeviceHub, type DeviceHubTrouble } from '../external-phone-control.js';
@@ -76,7 +77,7 @@ function ClickToCallPrompt({ runtime }: { runtime: EmbedRuntime }) {
       {state.phase === 'result' ? <p role="status">{t(resultMessageKey(state.result))}</p> : null}
       {state.phase === 'dialing' ? <p role="status">{t('embedCall.checking')}</p> : null}
       {state.phase === 'unanswered' ? (
-        <p role="status">{t('dial.notConnected', { number: state.request.number })}</p>
+        <p role="status">{t(dialOutcomeKey(state.outcome), { number: state.request.number })}</p>
       ) : null}
       <div ref={call} className="dphone-embed-call__actions">
         {state.phase === 'prefilled' ? (

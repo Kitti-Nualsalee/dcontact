@@ -203,3 +203,32 @@ test('#562: a trunk call whose tenant is unknown at create uses CHANNEL_PARK as 
     undefined,
   );
 });
+
+test('the end of an outbound call says why the customer leg was not bridged', () => {
+  const hangup = (variables: Record<string, string>) =>
+    normalizeFreeSwitchEvent(
+      {
+        'Event-Name': 'CHANNEL_HANGUP_COMPLETE',
+        'Unique-ID': 'call-voice-1',
+        'Caller-Caller-ID-Number': '1001',
+        'Caller-Destination-Number': 'external',
+        variable_domain_name: 'dcontact.local',
+        // what FreeSWITCH reports on the Agent leg when the customer did not answer
+        'Hangup-Cause': 'NORMAL_CLEARING',
+        ...variables,
+      },
+      {
+        resolveTenantId: () => 'tenant-demo',
+        telephonyNodeId: 'fs-bkk-02',
+        eventId: () => 'event-hangup',
+        now: () => '2026-12-25T05:00:02.000Z',
+      },
+    ).payload;
+  const outbound = { variable_dcontact_delivery_id: 'delivery_opaque_1' };
+  const missed = hangup({ ...outbound, variable_originate_disposition: 'NO_ANSWER' });
+  assert.equal(missed.bridgeCause, 'NO_ANSWER');
+  assert.equal(missed.hangupCause, 'NORMAL_CLEARING');
+  assert.ok(!('bridgeCause' in hangup({ ...outbound, variable_originate_disposition: 'SUCCESS' })));
+  assert.ok(!('bridgeCause' in hangup(outbound)));
+  assert.ok(!('bridgeCause' in hangup({ variable_originate_disposition: 'NO_ANSWER' })));
+});

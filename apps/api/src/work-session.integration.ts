@@ -409,6 +409,59 @@ test('dropped while idle: released after 60 seconds; dropped during work: the le
   assert.equal(await f.leases.isCurrent(actor, busyLease.leaseId), false);
 });
 
+test('a lease that ran out while no API answered waits for its page after the start, but only then', async (t) => {
+  const f = await setup(t);
+  const actor = { tenantId: f.tenantA, userId: f.agentA };
+  let clock = Date.parse('2026-12-25T10:00:00.000Z');
+  const api = () => {
+    const startedAt = new Date(clock);
+    return new WorkSessionLeases(application, { now: () => new Date(clock), startedAt });
+  };
+  const take = (leases: WorkSessionLeases) =>
+    leases.acquire(actor, { surface: 'workspace', hostOrigin: null }, 'recovery');
+  const released = async (leaseId: string) =>
+    (await owner.agentWorkSessionLease.findUniqueOrThrow({ where: { id: leaseId } })).releasedAt;
+
+  const before = api();
+  const lease = await take(before);
+  clock += 100_000;
+  const restarted = api();
+  await restarted.sweep();
+  assert.equal(await released(lease.leaseId), null);
+  // new work is not sent to a page that is not back yet
+  assert.equal(await restarted.isCurrent(actor, lease.leaseId), false);
+  clock += 20_000;
+  assert.equal((await restarted.heartbeat(actor, lease.leaseId)).status, 'ACTIVE');
+  assert.equal(await restarted.isCurrent(actor, lease.leaseId), true);
+
+  // the page comes back no more: closed once the recovery time is over
+  clock += 60_000;
+  await restarted.sweep();
+  assert.equal(await released(lease.leaseId), null);
+  clock += 11_000;
+  await restarted.sweep();
+  assert.ok(await released(lease.leaseId));
+
+  // a normal run is as strict as before
+  const usual = await take(restarted);
+  clock += 61_000;
+  assert.equal((await restarted.heartbeat(actor, usual.leaseId)).status, 'EXPIRED');
+
+  // another place of the same Agent does not wait for the recovery time
+  const old = await take(restarted);
+  clock += 70_000;
+  const again = api();
+  const moved = await take(again);
+  assert.notEqual(moved.leaseId, old.leaseId);
+  assert.ok(await released(old.leaseId));
+
+  // the API was away for long: the page gave up, so the lease goes at once
+  clock += 10 * 60_000;
+  const late = api();
+  await late.sweep();
+  assert.ok(await released(moved.leaseId));
+});
+
 test('tenant separation: A cannot see the lease of B and the lease id of B cannot be used with the identity of A', async (t) => {
   const f = await setup(t);
   const leaseB = await f.leases.acquire(

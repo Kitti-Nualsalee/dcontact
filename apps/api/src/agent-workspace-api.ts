@@ -37,7 +37,7 @@ import { GatewayRoles, type AuthenticatedGatewayRequest } from './gateway-auth.j
 import { EmbedOriginService } from './embed-origins.js';
 import { voiceDeviceReady } from './voice-device-store.js';
 import { flowDataOf } from './webchat-service.js';
-import { isClickToCall } from './click-to-call-lifecycle.js';
+import { isClickToCall, readDialOutcome } from './click-to-call-lifecycle.js';
 import { saveAgentWrapup, readAgentWrapup, readAgentWrapupCommand } from './agent-wrapup-v1.js';
 import {
   readAgentHistory,
@@ -791,6 +791,23 @@ export class AgentWorkspaceController {
     return wrapupOperation(request, () =>
       readAgentWrapup(this.database, identity(request), interactionId),
     );
+  }
+
+  /** #1359 why the customer of a call the Agent dialled was never connected */
+  @Get('interactions/:interactionId/dial-outcome')
+  @Header('Cache-Control', 'no-store')
+  @GatewayRoles('agent')
+  async dialOutcome(
+    @Req() request: AuthenticatedGatewayRequest,
+    @Param('interactionId') interactionId: string,
+  ) {
+    const found = await readDialOutcome(
+      this.database,
+      identity(request),
+      requiredUuid(interactionId, 'interactionId'),
+    );
+    if (!found) throw new NotFoundException({ code: 'NOT_FOUND' });
+    return found;
   }
 
   @Get('interactions/:interactionId/wrapup-commands/:commandId')

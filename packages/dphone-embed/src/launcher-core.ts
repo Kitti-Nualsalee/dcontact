@@ -12,6 +12,7 @@
 import {
   DPHONE_EMBED_PROTOCOL_VERSION,
   type ActivityMessage,
+  type CallEndedMessage,
   type CallResultMessage,
   type DphoneErrorMessage,
   type DphoneReadyMessage,
@@ -24,6 +25,7 @@ const KNOWN = new Set([
   'dphone.ready',
   'dphone.screenpop',
   'dphone.call.result',
+  'dphone.call.ended',
   'dphone.activity',
   'dphone.error',
 ]);
@@ -42,6 +44,10 @@ export function parseDphoneMessage(data: unknown): DphoneToHostMessage | null {
     const result = data as Partial<CallResultMessage>;
     if (typeof result.requestId !== 'string' || typeof result.status !== 'string') return null;
   }
+  if (message.type === 'dphone.call.ended') {
+    const ended = data as Partial<CallEndedMessage>;
+    if (typeof ended.interactionId !== 'string' || typeof ended.outcome !== 'string') return null;
+  }
   return data as DphoneToHostMessage;
 }
 
@@ -51,6 +57,7 @@ export interface LauncherEvents {
   /** a handler may return a Promise — ack when every handler resolves */
   activity(message: ActivityMessage): unknown;
   callresult(message: CallResultMessage): void;
+  callended(message: CallEndedMessage): void;
   error(message: DphoneErrorMessage): void;
 }
 
@@ -120,6 +127,10 @@ export class LauncherCore {
         }
         break;
       }
+      case 'dphone.call.ended':
+        this.activeCall = false;
+        this.options.emit('callended', message);
+        break;
       case 'dphone.error': {
         this.options.emit('error', message);
         const pending = message.requestId ? this.calls.get(message.requestId) : undefined;

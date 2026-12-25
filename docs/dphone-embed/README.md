@@ -82,6 +82,7 @@ dphone ถูกโหลดจาก `https://<dphone-origin>/dphone/embed?tena
 | `screenpop`   | `dphone.screenpop`   | เมื่อมีสายเข้าและเมื่อรับสาย                                          |
 | `activity`    | `dphone.activity`    | เมื่อจบ wrap-up ใช้ `event.waitUntil(promise)` เพื่อเลื่อน ack        |
 | `callresult`  | `dphone.call.result` | ทุกสถานะของ `call()` รวม `prefilled`                                  |
+| `callended`   | `dphone.call.ended`  | เมื่อสายที่โทรออกจบ ทั้งที่ลูกค้ารับและไม่รับ (ตั้งแต่ 1.1.0)         |
 | `dphoneerror` | `dphone.error`       | เช่น `unsupported_version`                                            |
 
 ### ข้อความ postMessage v1
@@ -93,6 +94,7 @@ dphone ถูกโหลดจาก `https://<dphone-origin>/dphone/embed?tena
 | dphone → host | `dphone.ready`        | `capabilities`, `screenPopLevel`                                                                                                            |
 | dphone → host | `dphone.screenpop`    | `requestId`, `level`, `interactionId`, `policyVersion`, `decisionId`, `reasonCode?` และ field ตามระดับ (ดูตารางถัดไป)                       |
 | dphone → host | `dphone.call.result`  | `requestId`, `status`, `blocked`, `reasonCode?`, `retryAt?`, `decisionId?`                                                                  |
+| dphone → host | `dphone.call.ended`   | `interactionId`, `outcome`, `requestId?`                                                                                                    |
 | dphone → host | `dphone.activity`     | `requestId`, `interactionId`, `direction`, `startedAt`, `endedAt`, `durationSeconds`, `disposition?`, `wrapUpCode?`, `queue?`, `contactId?` |
 | dphone → host | `dphone.error`        | `code` (`unsupported_version` \| `invalid_message`), `supportedVersions`, `requestId?`                                                      |
 | host → dphone | `dphone.call`         | `requestId`, `number`, `contactId?`                                                                                                         |
@@ -132,6 +134,23 @@ server ลดระดับให้เองทุกครั้งตาม 
 เมื่อสายที่โทรออกไม่ได้เชื่อมต่อ dphone แจ้ง agent และมีปุ่มโทรอีกครั้ง คำขอรอบใหม่ใช้ `requestId` ที่ **dphone ออกเอง**
 ไม่ใช่ของ host หน้า host จึงอาจได้ `dphone.call.result` ของ `requestId` ที่ไม่เคยส่ง ให้รับไว้และไม่ถือเป็น error
 (SDK ส่งเข้า event `callresult` แต่ไม่ผูกกับ Promise ของ `call()` ใด)
+
+### ผลเมื่อสายจบ (`dphone.call.ended`)
+
+สายที่ได้ `dialing` แล้วจะตามด้วย `dphone.call.ended` เมื่อสายจบ ใช้ปิดสถานะ "กำลังโทร" ในหน้า host
+
+| `outcome`       | ความหมาย                                                      |
+| --------------- | ------------------------------------------------------------- |
+| `connected`     | ลูกค้ารับสายและสายจบแล้ว `dphone.activity` ตามมาหลังสรุปผลสาย |
+| `no_answer`     | ลูกค้าไม่รับสาย                                               |
+| `busy`          | สายไม่ว่าง                                                    |
+| `unreachable`   | ไม่มีเบอร์นี้หรือติดต่อไม่ได้                                 |
+| `cancelled`     | agent วางสายก่อนลูกค้ารับ                                     |
+| `not_connected` | ไม่ได้เชื่อมต่อ และเครือข่ายไม่บอกเหตุผลที่แน่ชัด             |
+
+- `requestId` คือคำขอที่ได้ `dialing` ไม่มีเมื่อ dphone ถูกโหลดใหม่ระหว่างสาย
+- `interactionId` เป็นค่าเดียวกับใน `dphone.activity`
+- ส่งครั้งเดียวและไม่ต้อง ack ถ้าหน้าต่าง dphone ถูกปิดก่อนสายจบจะไม่ได้ข้อความนี้ อย่าใช้เป็นบันทึกถาวร
 
 ผลทุกแบบไม่มีข้อมูลส่วนบุคคล หน้า host สั่งโทรออกเองไม่ได้ agent ต้องกดโทรใน dphone ทุกครั้ง
 
@@ -206,3 +225,5 @@ server ลดระดับให้เองทุกครั้งตาม 
 | เวอร์ชัน | วันที่     | รายการ                                                                                             |
 | -------- | ---------- | -------------------------------------------------------------------------------------------------- |
 | 1.0.0    | 2026-09-29 | `<dphone-launcher>` แรก: `call()`, event `ready`/`screenpop`/`activity`/`callresult`/`dphoneerror` |
+| 1.0.1    | 2026-10-05 | เตือนก่อนออกจากหรือโหลดหน้า host ใหม่ระหว่างมีสาย                                                  |
+| 1.1.0    | 2026-12-25 | เพิ่ม event `callended` (`dphone.call.ended`): บอกว่าสายที่โทรออกจบอย่างไร                         |

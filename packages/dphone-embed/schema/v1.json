@@ -165,6 +165,27 @@
         }
       }
     },
+    "dphone.call.ended": {
+      "type": "object",
+      "required": ["v", "type", "interactionId", "outcome"],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "type": {
+          "const": "dphone.call.ended"
+        },
+        "requestId": {
+          "$ref": "#/$defs/requestId"
+        },
+        "interactionId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "outcome": {
+          "enum": ["connected", "no_answer", "busy", "unreachable", "cancelled", "not_connected"]
+        }
+      }
+    },
     "dphone.activity": {
       "type": "object",
       "required": [
@@ -291,6 +312,9 @@
         },
         {
           "$ref": "#/$defs/dphone.call.result"
+        },
+        {
+          "$ref": "#/$defs/dphone.call.ended"
         },
         {
           "$ref": "#/$defs/dphone.activity"

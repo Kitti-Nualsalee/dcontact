@@ -7,6 +7,7 @@ import { WorkspaceShellSlot } from './shell/workspace-shell-slots.js';
 import { createPortal } from 'react-dom';
 import { WorkspaceChatCallSlot } from './shell/workspace-chat-call-slot.js';
 import { ExternalPhoneControlPanel } from './external-phone-control-panel.js';
+import { dialOutcomeKey, readDialOutcome, type DialOutcome } from './dial-outcome.js';
 import { DeviceHubPanel } from './devices/device-hub-panel.js';
 import type { MobileSetup } from './devices/mobile-setup.js';
 import { deviceReadiness as readinessOf, type DeviceReadiness } from './devices/device-api.js';
@@ -245,8 +246,8 @@ export interface WorkspaceAppProps {
 export type WorkspaceCallInteraction = NonNullable<AgentWorkspaceSnapshot['interaction']>;
 export type WorkspaceCallEvent =
   | { type: 'offered' | 'answered'; interaction: WorkspaceCallInteraction }
-  // #1359: a call the Agent dialled ended and the customer was never connected
-  | { type: 'dial.unanswered'; interaction: WorkspaceCallInteraction }
+  // #1359: a call the Agent dialled ended
+  | { type: 'dial.ended'; interaction: WorkspaceCallInteraction; outcome: DialOutcome }
   | { type: 'wrapup.completed'; interaction: WorkspaceCallInteraction; disposition: string };
 
 export type DphoneFactory = (
@@ -902,13 +903,19 @@ function AgentWorkspace({
   // #1359: how a call the Agent dialled ended: a customer who was never connected is said out loud, and a finished
   // call moves the keyboard to its wrap-up
   const dialled = useRef<WorkspaceCallInteraction | undefined>(undefined);
-  const [unanswered, setUnanswered] = useState<WorkspaceCallInteraction>();
+  const [unanswered, setUnanswered] = useState<{
+    interaction: WorkspaceCallInteraction;
+    outcome: DialOutcome;
+  }>();
+  /** the newest call the Agent dialled: a late answer about an older one is not shown over it */
+  const lastDialled = useRef<string | undefined>(undefined);
   const [dialEndedConnected, setDialEndedConnected] = useState<string>();
   useEffect(() => {
     if (!snapshot) return;
     const interaction = snapshot.interaction;
     if (interaction?.state === 'ASSIGNED' || interaction?.state === 'ACTIVE') {
       dialled.current = interaction.clickToCall ? interaction : undefined;
+      lastDialled.current = interaction.id;
       setUnanswered(undefined);
       return;
     }
@@ -917,10 +924,19 @@ function AgentWorkspace({
     dialled.current = undefined;
     const after = interaction?.id === ended.id ? interaction : undefined;
     if (ended.state === 'ASSIGNED' && !after?.answeredAt) {
-      setUnanswered(ended);
-      onCallEventRef.current?.({ type: 'dial.unanswered', interaction: ended });
-    } else setDialEndedConnected(ended.id);
-  }, [snapshot]);
+      void readDialOutcome(api, ended.id).then((outcome) => {
+        if (lastDialled.current === ended.id) setUnanswered({ interaction: ended, outcome });
+        onCallEventRef.current?.({ type: 'dial.ended', interaction: ended, outcome });
+      });
+    } else {
+      setDialEndedConnected(ended.id);
+      onCallEventRef.current?.({
+        type: 'dial.ended',
+        interaction: after ?? ended,
+        outcome: 'connected',
+      });
+    }
+  }, [snapshot, api]);
   useEffect(() => {
     if (dialEndedConnected) document.getElementById('wrapup-title')?.focus();
   }, [dialEndedConnected]);
@@ -4442,7 +4458,9 @@ function AgentWorkspace({
       {unanswered ? (
         <div className="aw-panel">
           <p className="aw-note">
-            {td('dial.notConnected', { number: unanswered.caller ?? t('offer.noNumber') })}
+            {td(dialOutcomeKey(unanswered.outcome), {
+              number: unanswered.interaction.caller ?? t('offer.noNumber'),
+            })}
           </p>
           <Button size="sm" variant="ghost" onPress={() => setUnanswered(undefined)}>
             {td('dial.dismiss')}

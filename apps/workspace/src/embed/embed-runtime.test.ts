@@ -163,13 +163,76 @@ test('#1359 the prompt gives way to the call card, also when the card came first
 test('#1359 a call that did not connect offers the same number again, and the Agent still presses call', () => {
   const r = runtime();
   r.rt.setLease('lease-1');
-  r.rt.onCallEvent({ type: 'dial.unanswered', interaction: live });
-  assert.equal(r.rt.state.phase, 'unanswered');
+  r.rt.onCallEvent({ type: 'dial.ended', interaction: live, outcome: 'busy' });
+  const ended = r.rt.state;
+  assert.equal(ended.phase === 'unanswered' && ended.outcome, 'busy');
   r.rt.redial();
   // the assertion above narrowed the getter's type
   const state = r.rt.state as PrefillState;
   assert.equal(state.phase === 'prefilled' && state.request.number, live.caller);
   assert.equal(r.requests.length, 0);
+});
+
+const endings = (sent: DphoneToHostMessage[]) =>
+  sent.flatMap((m) =>
+    m.type === 'dphone.call.ended' ? [[m.requestId, m.interactionId, m.outcome]] : [],
+  );
+
+test('the host that was told dialing hears how the call ended, once and with its own request', async () => {
+  const r = dialling();
+  r.rt.setLease('lease-1');
+  r.rt.prefillFromHost(call('h1'));
+  await r.rt.dial();
+  r.rt.onCallEvent({ type: 'offered', interaction: live });
+  r.rt.onCallEvent({ type: 'dial.ended', interaction: live, outcome: 'no_answer' });
+  assert.deepEqual(endings(r.sent), [['h1', 'int-1', 'no_answer']]);
+
+  // an answered call has no "call again"; its details follow with the activity
+  r.rt.prefillFromHost(call('h2'));
+  await r.rt.dial();
+  const next = { ...live, id: 'int-2' };
+  r.rt.onCallEvent({ type: 'offered', interaction: next });
+  r.rt.onCallEvent({ type: 'dial.ended', interaction: next, outcome: 'connected' });
+  assert.deepEqual(endings(r.sent).at(-1), ['h2', 'int-2', 'connected']);
+  assert.equal(r.rt.state.phase, 'idle');
+});
+
+test('a call that ends before the dial is answered is told after `dialing`; an older call keeps its own request', async () => {
+  const r = dialling();
+  r.rt.setLease('lease-1');
+  r.rt.prefillFromHost(call('h1'));
+  const dial = r.rt.dial();
+  r.rt.onCallEvent({ type: 'offered', interaction: live });
+  r.rt.onCallEvent({ type: 'dial.ended', interaction: live, outcome: 'busy' });
+  assert.deepEqual(endings(r.sent), []);
+  await dial;
+  assert.deepEqual(
+    r.sent.slice(-2).map((m) => m.type),
+    ['dphone.call.result', 'dphone.call.ended'],
+  );
+  assert.equal(r.rt.state.phase, 'unanswered');
+
+  // the outcome of the call before arrives while the next one is being dialled
+  r.rt.prefillFromHost(call('h2'));
+  await r.rt.dial();
+  r.rt.onCallEvent({ type: 'offered', interaction: { ...live, id: 'int-2' } });
+  r.rt.prefillFromHost(call('h3'));
+  const third = r.rt.dial();
+  r.rt.onCallEvent({
+    type: 'dial.ended',
+    interaction: { ...live, id: 'int-2' },
+    outcome: 'no_answer',
+  });
+  assert.deepEqual(endings(r.sent).at(-1), ['h2', 'int-2', 'no_answer']);
+  await third;
+
+  // reloaded during the call: the request is not known anymore
+  const reloaded = runtime();
+  reloaded.rt.setLease('lease-1');
+  reloaded.rt.onCallEvent({ type: 'dial.ended', interaction: live, outcome: 'busy' });
+  assert.deepEqual(reloaded.sent, [
+    { v: 1, type: 'dphone.call.ended', interactionId: 'int-1', outcome: 'busy' },
+  ]);
 });
 
 test('server answers a hostOrigin that does not match the locked origin → the server result is not sent to the host', async () => {

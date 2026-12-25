@@ -156,7 +156,8 @@ async function setup(
         callUuid = originate.originationUuid,
         at = new Date(),
         recovered = false,
-      }: { callUuid?: string; at?: Date; recovered?: boolean } = {},
+        bridgeCause,
+      }: { callUuid?: string; at?: Date; recovered?: boolean; bridgeCause?: string } = {},
     ) => ({
       type,
       tenantId,
@@ -165,6 +166,7 @@ async function setup(
         deliveryId: originate.deliveryId,
         callUuid,
         ...(recovered ? { recovered } : {}),
+        ...(bridgeCause ? { bridgeCause } : {}),
       },
     });
     const delivered = () =>
@@ -209,6 +211,11 @@ async function setup(
       commandId: randomUUID(),
     });
   const snapshot = () => controller.snapshot(request);
+  const dialOutcome = (interactionId: string, agentId = userId) =>
+    controller.dialOutcome(
+      { gatewayIdentity: { tenantId, userId: agentId }, correlationId: 'c2cl' } as never,
+      interactionId,
+    );
   return {
     tenantId,
     userId,
@@ -222,6 +229,7 @@ async function setup(
     agentState,
     wrapUp,
     snapshot,
+    dialOutcome,
   };
 }
 
@@ -266,6 +274,34 @@ test('a call that ends unanswered (no answer, busy, rejected) is ABANDONED and f
   assert.equal(await context.agentState(), 'AVAILABLE');
   assert.equal((await context.snapshot()).interaction, null);
   assert.ok((await context.dial()).originate, 'the Agent can dial again');
+});
+
+test('the Agent can read why the customer was not connected, and only their own ended dial', async () => {
+  const context = await setup();
+  for (const [bridgeCause, outcome] of [
+    ['NO_ANSWER', 'NO_ANSWER'],
+    ['ALLOTTED_TIMEOUT', 'NO_ANSWER'],
+    ['USER_BUSY', 'BUSY'],
+    ['UNALLOCATED_NUMBER', 'UNREACHABLE'],
+    ['ORIGINATOR_CANCEL', 'CANCELLED'],
+    // may be the route or the carrier: nothing is claimed about the customer
+    ['CALL_REJECTED', null],
+    ['constructor', null],
+    [undefined, null],
+  ] as const) {
+    const c = await context.call();
+    await assert.rejects(context.dialOutcome(c.interactionId), { status: 404 }, 'still dialling');
+    await context.lifecycle().handle(c.event('call.hangup', { bridgeCause }));
+    assert.deepEqual(await context.dialOutcome(c.interactionId), { outcome }, bridgeCause);
+    await assert.rejects(context.dialOutcome(c.interactionId, randomUUID()), { status: 404 });
+  }
+  const answered = await context.call();
+  await context.lifecycle().handle(answered.event('call.answered'));
+  await context
+    .lifecycle()
+    .handle(answered.event('call.hangup', { bridgeCause: 'ORIGINATOR_CANCEL' }));
+  assert.equal((await answered.interaction()).state, 'WRAPUP');
+  await assert.rejects(context.dialOutcome(answered.interactionId), { status: 404 });
 });
 
 test('duplicate and out-of-order events change nothing, and another leg is not this call', async () => {

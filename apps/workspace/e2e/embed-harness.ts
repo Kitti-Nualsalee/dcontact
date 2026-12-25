@@ -130,6 +130,8 @@ export async function setup(
     dialUnavailable: undefined as string | undefined,
     /** #1359 click-to-call is accepted: the work becomes an outgoing call to the number */
     dialAccepted: false,
+    /** #1359 why the dialled call never connected; undefined = the server does not know the call */
+    dialOutcome: undefined as string | undefined,
     authorization: new Set<string>(),
     sendWorkspaceEvent: undefined as ((event: unknown) => void) | undefined,
     /** #1340 a lease of this Agent that lapsed while its work kept it (a place that stopped heartbeating) */
@@ -376,6 +378,10 @@ export async function setup(
         },
       });
     }
+    if (path.endsWith('/dial-outcome'))
+      return server.dialOutcome
+        ? route.fulfill({ json: { outcome: server.dialOutcome } })
+        : route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } });
     if (path === '/api/v1/workspace/agent/click-to-call') {
       const body = request.postDataJSON() as { requestId: string; number: string };
       server.clickToCalls.push({ headers, body });

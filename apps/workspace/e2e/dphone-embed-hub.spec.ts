@@ -245,9 +245,13 @@ test('#1359 hub on: the prompt gives way to the call, and an unanswered call is 
   await expect(prompt).toHaveCount(0);
   await expect(call).toBeFocused();
 
+  server.dialOutcome = 'NO_ANSWER';
   server.state = 'NONE';
   await expect(prompt).toContainText('1991');
-  await expect(prompt).toContainText(th('dphone:dial.notConnected').replace('{{number}}', '1991'));
+  await expect(prompt).toContainText(th('dphone:dial.noAnswer').replace('{{number}}', '1991'));
+  await expect
+    .poll(async () => (await messages(page)).filter((m) => m.type === 'dphone.call.ended'))
+    .toEqual([expect.objectContaining({ requestId: 'host-req-dial', outcome: 'no_answer' })]);
   await expect(prompt).toBeFocused();
   await prompt.getByRole('button', { name: th('dphone:dial.again') }).click();
   await expect(
