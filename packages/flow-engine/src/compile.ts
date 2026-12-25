@@ -154,6 +154,8 @@ export interface CompiledFlowV1 {
     readonly subflowIds?: readonly string[];
     /** #1372 6f LOOKUP nodes: data tables (lowercase ids) the host loads (`FlowEnvironment.dataTables`) */
     readonly dataTableIds?: readonly string[];
+    /** #1372 6g SURVEY nodes: the host loads when the customer was last asked (`FlowEnvironment.surveyAskedAt`) */
+    readonly asksSurvey?: true;
   };
 }
 
@@ -224,6 +226,7 @@ interface Scope {
   readonly subflowIds: Set<string>;
   readonly dataTableIds: Set<string>;
   identifies: boolean;
+  surveys: boolean;
   readonly out: Collector;
 }
 
@@ -1085,6 +1088,42 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
     case 'SUBFLOW':
       checkSubflowCall(scope, config, at);
       break;
+    case 'SURVEY': {
+      scope.surveys = true;
+      if (config.kind !== 'CSAT')
+        scope.out.error('CONFIG_INVALID', 'kind must be CSAT', { nodeId, path: `${path}.kind` });
+      if (scope.family === 'VOICE') {
+        refuseKeys(scope, config, ['prompt', 'retryPrompt'], at);
+        checkAudio(scope, config.audio, { nodeId, path: `${path}.audio` }, true);
+        checkAudio(scope, config.retryAudio, { nodeId, path: `${path}.retryAudio` }, false);
+        checkRange(
+          scope,
+          config,
+          'timeoutSec',
+          FLOW_LIMITS.voiceTimeoutSecMin,
+          FLOW_LIMITS.voiceTimeoutSecMax,
+          at,
+        );
+      } else {
+        refuseKeys(scope, config, ['audio', 'retryAudio'], at);
+        checkText(scope, config.prompt, { nodeId, path: `${path}.prompt` }, true);
+        checkText(scope, config.retryPrompt, { nodeId, path: `${path}.retryPrompt` }, false);
+        checkRange(
+          scope,
+          config,
+          'timeoutSec',
+          FLOW_LIMITS.collectTimeoutSecMin,
+          FLOW_LIMITS.collectTimeoutSecMax,
+          at,
+        );
+      }
+      checkRange(scope, config, 'maxAttempts', 1, FLOW_LIMITS.collectAttemptsMax, at);
+      checkRange(scope, config, 'samplePercent', 1, 100, at);
+      checkRange(scope, config, 'suppressDays', 0, FLOW_LIMITS.surveySuppressDaysMax, at);
+      if (config.assign !== undefined)
+        checkAssignTarget(scope, config.assign, 'number', { nodeId, path: `${path}.assign` });
+      break;
+    }
     case 'LOOKUP': {
       // whether the table has the columns and their types fit is checked by the host, which knows the table
       if (typeof config.tableId !== 'string' || !UUID.test(config.tableId))
@@ -1332,6 +1371,7 @@ export function compileFlow(input: unknown): CompileFlowResult {
     subflowIds: new Set(),
     dataTableIds: new Set(),
     identifies: false,
+    surveys: false,
     out,
   };
   const kind = checkKind(input.kind, out);
@@ -1526,6 +1566,7 @@ export function compileFlow(input: unknown): CompileFlowResult {
         ...(scope.participantIds.size ? { participantIds: [...scope.participantIds].sort() } : {}),
         ...(scope.connectionIds.size ? { connectionIds: [...scope.connectionIds].sort() } : {}),
         ...(scope.identifies ? { identifiesCustomer: true as const } : {}),
+        ...(scope.surveys ? { asksSurvey: true as const } : {}),
         ...(scope.subflowIds.size ? { subflowIds: [...scope.subflowIds].sort() } : {}),
         ...(scope.dataTableIds.size ? { dataTableIds: [...scope.dataTableIds].sort() } : {}),
       },

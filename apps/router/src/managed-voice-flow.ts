@@ -41,7 +41,7 @@ import {
   openTransfer,
   openTransferOf,
 } from './flow-transfer.js';
-import { callerPhoneIdentity, loadFlowCustomer } from './flow-customer.js';
+import { callerPhoneIdentity, loadFlowCustomer, surveyKeyOf } from './flow-customer.js';
 import { linkedVoiceFlow } from './flow-subflows.js';
 import { callbackRestricted } from './flow-governance.js';
 import {
@@ -57,7 +57,12 @@ import {
   voicemailDuration,
   type VoicemailRow,
 } from './flow-voicemail.js';
-import { loadDataTables, loadFlowBusinessHours } from './flow-environment.js';
+import {
+  loadDataTables,
+  loadFlowBusinessHours,
+  loadSurveyEnvironment,
+  recordSurveyResponse,
+} from './flow-environment.js';
 import {
   VOICE_BOT_POLL_MS,
   closeVoiceBotSessions,
@@ -702,6 +707,25 @@ export class ManagedVoiceFlow {
             { type: 'wait', clips: [] },
           );
         }
+      } else if (effect.type === 'survey') {
+        // #1372 6g the call is in the flow: the queue and the Agent, if any, are those it last had
+        const work = await tx.interaction.findFirst({
+          where: { tenantId, id: run.interactionId },
+          select: { queueId: true, agentId: true },
+        });
+        await recordSurveyResponse(tx, {
+          tenantId,
+          interactionId: run.interactionId,
+          flowId: run.flowId,
+          flowVersionId: run.versionId,
+          runId: run.id,
+          channel: 'VOICE',
+          queueId: work?.queueId ?? null,
+          agentId: work?.agentId ?? null,
+          contactKey: await surveyKeyOf(tx, tenantId, run.interactionId),
+          effect,
+          now: env.now,
+        });
       } else if (effect.type === 'close') {
         await this.complete(tx, tenantId, run, env.now, {
           attached: attachedData(compiled, state) as unknown as Prisma.InputJsonObject,
@@ -781,6 +805,13 @@ export class ManagedVoiceFlow {
       ...(compiled.references.identifiesCustomer
         ? { customer: await loadFlowCustomer(tx, tenantId, interactionId) }
         : {}),
+      // #1372 6g when the caller was last asked a survey
+      ...(await loadSurveyEnvironment(
+        tx,
+        tenantId,
+        compiled.references.asksSurvey,
+        compiled.references.asksSurvey ? await surveyKeyOf(tx, tenantId, interactionId) : null,
+      )),
     };
   }
 

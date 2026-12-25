@@ -15,6 +15,8 @@ import { isWithinBusinessHours, type BusinessHoursSchedule } from './business-ho
 import type { CompiledFlowNode, CompiledFlowV1, LinkedSubflow } from './compile.js';
 import {
   FLOW_LIMITS,
+  SURVEY_SCALE_MAX,
+  SURVEY_SCORE_PORT,
   dataTableKey,
   type DataTableColumn,
   type DtmfKey,
@@ -24,6 +26,7 @@ import {
   type LocalizedText,
   type QueueComparison,
   type QueueMetric,
+  type SurveyConfig,
   type ValueSource,
   type VoiceCollectConfig,
   type VoiceQueueWaiting,
@@ -248,6 +251,13 @@ export interface FlowEnvironment {
   readonly customer?: FlowCustomer | null;
   /** #1372 6f keyed by lowercase id: the tables of `compiled.references.dataTableIds`; a table that is gone is left out */
   readonly dataTables?: Readonly<Record<string, FlowDataTable>>;
+  /**
+   * #1372 6g when `compiled.references.asksSurvey`: when this customer was last asked a survey (ISO), null when
+   * never or when the customer cannot be told apart (a hidden number); left out, nobody is held back
+   */
+  readonly surveyAskedAt?: string | null;
+  /** #1372 6g 0-99, drawn by the host: a SURVEY asks when it is below the step's `samplePercent` (0 when left out) */
+  readonly surveyRoll?: number;
 }
 
 export type FlowEvent =
@@ -341,6 +351,14 @@ export interface FlowAttachedData {
 }
 
 export type FlowEffect =
+  /** #1372 6g keep a survey question asked of the customer: the score, or null when not answered */
+  | {
+      readonly type: 'survey';
+      readonly nodeId: string;
+      readonly kind: 'CSAT';
+      readonly score: number | null;
+      readonly scale: typeof SURVEY_SCALE_MAX;
+    }
   | {
       readonly type: 'message';
       readonly text: string;
@@ -447,6 +465,42 @@ function isVoiceCollect(config: CollectConfig): config is VoiceCollectConfig {
   return config.mode === 'MENU' || config.mode === 'DIGITS';
 }
 
+const surveyQuestions = new WeakMap<SurveyConfig, CollectConfig>();
+/** #1372 6g a SURVEY asks as a menu of its own: buttons 1-5 in a chat, keys 1-5 on a call */
+function surveyQuestion(config: SurveyConfig): CollectConfig {
+  const known = surveyQuestions.get(config);
+  if (known) return known;
+  const scores = Array.from({ length: SURVEY_SCALE_MAX }, (_, at) => String(at + 1));
+  const base = { timeoutSec: config.timeoutSec, maxAttempts: config.maxAttempts };
+  const question: CollectConfig = config.audio
+    ? {
+        ...base,
+        mode: 'MENU',
+        audio: config.audio,
+        ...(config.retryAudio ? { retryAudio: config.retryAudio } : {}),
+        options: scores.map((score) => ({ portId: `score${score}`, key: score as DtmfKey })),
+      }
+    : {
+        ...base,
+        mode: 'QUICK_REPLY',
+        prompt: config.prompt ?? {},
+        ...(config.retryPrompt ? { retryPrompt: config.retryPrompt } : {}),
+        options: scores.map((score) => ({
+          portId: `score${score}`,
+          label: { th: score, en: score },
+        })),
+      };
+  surveyQuestions.set(config, question);
+  return question;
+}
+
+/** The question a node asks: a COLLECT's own, or the one a SURVEY asks */
+function questionOf(node: CompiledFlowNode | undefined): CollectConfig | undefined {
+  if (node?.type === 'COLLECT') return node.config as CollectConfig;
+  if (node?.type === 'SURVEY') return surveyQuestion(node.config as SurveyConfig);
+  return undefined;
+}
+
 const TERMINAL: ReadonlySet<FlowRunStatus> = new Set(['HANDED_OFF', 'ENDED', 'FAILED']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const evaluator = new DcExprEvaluator();
@@ -525,8 +579,8 @@ class Execution {
   }
 
   quickReplies(node: CompiledFlowNode): QuickReply[] | undefined {
-    const config = node.config as Extract<FlowStepNode, { type: 'COLLECT' }>['config'];
-    if (config.mode !== 'QUICK_REPLY') return undefined;
+    const config = questionOf(node);
+    if (config?.mode !== 'QUICK_REPLY') return undefined;
     return config.options.map((option) => ({
       optionId: option.portId,
       label: localize(option.label, this.run.language),
@@ -535,7 +589,8 @@ class Execution {
 
   /** Sends the prompt of a COLLECT node and waits for the answer. */
   prompt(node: CompiledFlowNode, attempt: number): void {
-    const config = node.config as CollectConfig;
+    const config = questionOf(node);
+    if (!config) throw new NodeFailure('NODE_MISSING');
     if (isVoiceCollect(config)) return this.voicePrompt(node, config, attempt);
     const text = this.render(
       attempt > 1 && config.retryPrompt ? config.retryPrompt : config.prompt,
@@ -611,9 +666,8 @@ class Execution {
 
   private voiceNode(nodeId: string): { node: CompiledFlowNode; config: VoiceCollectConfig } {
     const node = this.compiled.nodes[nodeId];
-    const config = node?.config as CollectConfig | undefined;
-    if (node?.type !== 'COLLECT' || !config || !isVoiceCollect(config))
-      throw new NodeFailure('NODE_MISSING');
+    const config = questionOf(node);
+    if (!node || !config || !isVoiceCollect(config)) throw new NodeFailure('NODE_MISSING');
     return { node, config };
   }
 
@@ -1153,6 +1207,26 @@ class Execution {
         this.trace({ nodeId, type: node.type, note: 'prompt' });
         this.prompt(node, 1);
         return undefined;
+      case 'SURVEY': {
+        const config = node.config as SurveyConfig;
+        // ADR-012 §5: a customer asked lately, or a run outside the sample, is not asked
+        const askedAt = this.env.surveyAskedAt ? Date.parse(this.env.surveyAskedAt) : NaN;
+        if (
+          config.suppressDays > 0 &&
+          Number.isFinite(askedAt) &&
+          this.env.now.getTime() - askedAt < config.suppressDays * 86_400_000
+        ) {
+          this.trace({ nodeId, type: node.type, note: 'survey-suppressed' });
+          return this.take(node, 'skipped');
+        }
+        if ((this.env.surveyRoll ?? 0) >= config.samplePercent) {
+          this.trace({ nodeId, type: node.type, note: 'survey-not-sampled' });
+          return this.take(node, 'skipped');
+        }
+        this.trace({ nodeId, type: node.type, note: 'prompt' });
+        this.prompt(node, 1);
+        return undefined;
+      }
       case 'CONDITION':
         return this.take(node, this.condition(node));
       case 'SETVAR': {
@@ -1279,6 +1353,11 @@ class Execution {
   }
 
   take(node: CompiledFlowNode, port: string, value?: FlowScalar): string {
+    if (node.type === 'SURVEY' && port !== 'skipped') return this.surveyAnswer(node, port);
+    return this.leave(node, port, value);
+  }
+
+  private leave(node: CompiledFlowNode, port: string, value?: FlowScalar): string {
     const target = node.next[port];
     this.trace({
       nodeId: node.nodeId,
@@ -1288,6 +1367,23 @@ class Execution {
     });
     if (!target) throw new NodeFailure('NODE_MISSING');
     return target;
+  }
+
+  /** #1372 6g the answer to a SURVEY's question (a score port), or none (`noMatch`/`timeout`) */
+  private surveyAnswer(node: CompiledFlowNode, port: string): string {
+    const config = node.config as SurveyConfig;
+    const matched = SURVEY_SCORE_PORT.exec(port);
+    const score = matched ? Number(matched[1]) : null;
+    this.effects.push({
+      type: 'survey',
+      nodeId: node.nodeId,
+      kind: config.kind,
+      score,
+      scale: SURVEY_SCALE_MAX,
+    });
+    if (score === null) return this.leave(node, 'noAnswer');
+    if (config.assign) this.assign(config.assign, score);
+    return this.leave(node, 'answered', score);
   }
 
   private condition(node: CompiledFlowNode): string {
@@ -1789,13 +1885,13 @@ export function step(
   const execution = new Execution(root, run, env);
   execution.run.seq += 1;
   execution.run.lastInputId = event.inputId;
-  if (!node || node.type !== 'COLLECT') {
+  const config = questionOf(node);
+  if (!node || !config) {
     execution.continueFrom(wait.nodeId, () => {
       throw new NodeFailure('NODE_MISSING');
     });
     return { run: execution.run, effects: execution.effects, ignored: false };
   }
-  const config = node.config as CollectConfig;
   if (isVoiceCollect(config)) return ignored(run);
   const masked =
     config.mode === 'TEXT' && (config.mask === true || execution.isSensitive(config.assign));

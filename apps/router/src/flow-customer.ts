@@ -17,6 +17,7 @@
 import { C360ContactPointError, normalizeC360Phone } from '@d-contact/contact-points';
 import { Prisma } from '@d-contact/db';
 import type { FlowCustomer } from '@d-contact/flow-engine';
+import { surveyContactKey } from './flow-environment.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -164,4 +165,34 @@ function callerOf(metadata: Prisma.JsonValue): string | null {
   const caller = (metadata as Record<string, unknown>).caller;
   // Telephony's word for a caller who withheld the number
   return typeof caller === 'string' && caller !== 'anonymous' ? caller : null;
+}
+
+/**
+ * #1372 6g who a SURVEY step asks, as the hash `flow_survey_responses.contact_key` keeps: the customer linked to the
+ * work or its conversation, else the caller's number or the chat thread. Null for a caller who withheld the number
+ */
+export async function surveyKeyOf(
+  tx: Tx,
+  tenantId: string,
+  interactionId: string,
+): Promise<string | null> {
+  const work = await tx.interaction.findFirst({
+    where: { tenantId, id: interactionId },
+    select: {
+      contactId: true,
+      metadata: true,
+      conversation: {
+        select: { contactId: true, channel: true, channelAccountId: true, externalThreadId: true },
+      },
+    },
+  });
+  if (!work) return null;
+  const conversation = work.conversation;
+  const address = conversation
+    ? `${conversation.channel}:${conversation.channelAccountId}:${conversation.externalThreadId}`
+    : callerOf(work.metadata);
+  return surveyContactKey(tenantId, {
+    contactId: work.contactId ?? conversation?.contactId ?? null,
+    address: address ? (conversation ? address : `VOICE:${address}`) : null,
+  });
 }

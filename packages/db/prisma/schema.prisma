@@ -8909,6 +8909,32 @@ model FlowDataTableAuditEvent {
   @@map("flow_data_table_audit_events")
 }
 
+/// #1372 6g an answer to a SURVEY step (CSAT 1-5), or a question not answered (score null)
+model FlowSurveyResponse {
+  tenantId        String   @map("tenant_id") @db.Uuid
+  id              String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  interactionId   String   @map("interaction_id") @db.Uuid
+  flowId          String   @map("flow_id") @db.Uuid
+  flowVersionId   String   @map("flow_version_id") @db.Uuid
+  runId           String   @map("run_id") @db.Uuid
+  nodeId          String   @map("node_id")
+  channel         String
+  kind            String
+  score           Int?     @db.SmallInt
+  scale           Int      @db.SmallInt
+  scoreNormalized Int?     @map("score_normalized") @db.SmallInt
+  queueId         String?  @map("queue_id") @db.Uuid
+  agentId         String?  @map("agent_id") @db.Uuid
+  /// sha256 of the customer asked; never a number or a name
+  contactKey      String?  @map("contact_key")
+  askedAt         DateTime @default(now()) @map("asked_at") @db.Timestamptz(3)
+
+  @@id([tenantId, id])
+  @@index([tenantId, askedAt(sort: Desc)], map: "flow_survey_responses_asked_idx")
+  @@index([tenantId, flowId, askedAt(sort: Desc)], map: "flow_survey_responses_flow_idx")
+  @@map("flow_survey_responses")
+}
+
 /// #1340 (B1) the CRM page D-Phone desktop opens for a call; no row or an empty template = off
 model TenantCrmUrlSetting {
   tenantId        String   @id @map("tenant_id") @db.Uuid

@@ -1825,3 +1825,57 @@ test('#1372 6f a call looks a data table up by the digits the caller entered', a
   const run = (await f.state()).run!.state as { vars: Record<string, unknown> };
   assert.equal(run.vars.vip, true);
 });
+
+test('#1372 6g a call answers a survey with a key and the score is kept for the team', async (t) => {
+  const f = await fixture(t, { agent: true });
+  const edge = (nodeId: string, portId: string, target: string) => ({
+    edgeId: `${nodeId}_${portId}`,
+    source: { nodeId, portId },
+    target: { nodeId: target },
+  });
+  const main = {
+    schemaVersion: 'FLOW_AUTHORING_V1',
+    family: 'VOICE',
+    variables: [{ key: 'score', type: 'number' }],
+    trigger: { nodeId: 'start', type: 'TRIGGER' },
+    nodes: [
+      {
+        nodeId: 'ask',
+        type: 'SURVEY',
+        config: {
+          kind: 'CSAT',
+          audio: { th: [f.clips.ask] },
+          timeoutSec: 8,
+          maxAttempts: 2,
+          assign: 'score',
+          samplePercent: 100,
+          suppressDays: 30,
+        },
+      },
+      { nodeId: 'thanks', type: 'END', config: { audio: { th: [f.clips.bye] } } },
+      { nodeId: 'sorry', type: 'END', config: { audio: { th: [f.clips.nobody] } } },
+    ],
+    edges: [
+      edge('start', 'next', 'ask'),
+      edge('ask', 'answered', 'thanks'),
+      edge('ask', 'noAnswer', 'sorry'),
+      edge('ask', 'skipped', 'sorry'),
+    ],
+    settings: { fallbackNodeId: 'sorry' },
+  };
+  const compiled = compileFlow(main);
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
+  await f.owner.$executeRaw`UPDATE flow_versions SET document=${JSON.stringify(main)}::jsonb,
+    compiled=${JSON.stringify((compiled as { compiled: object }).compiled)}::jsonb
+    WHERE tenant_id=${f.tenantId}::uuid`;
+  await f.created();
+  await f.press('5');
+  assert.deepEqual(clipsOf(f.line.at(-1)), [f.clips.bye]);
+  const run = (await f.state()).run!.state as { vars: Record<string, unknown> };
+  assert.equal(run.vars.score, 5);
+  const rows = await f.owner.flowSurveyResponse.findMany({ where: { tenantId: f.tenantId } });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.channel, 'VOICE');
+  assert.equal(rows[0]!.score, 5);
+  assert.equal(rows[0]!.scoreNormalized, 100);
+});

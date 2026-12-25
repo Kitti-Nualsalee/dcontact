@@ -1,4 +1,5 @@
 /** #1201, #1214: what every flow host loads for the engine, whatever the channel (ADR-042). */
+import { createHash, randomInt } from 'node:crypto';
 import { Prisma } from '@d-contact/db';
 import {
   dataTableOf,
@@ -6,6 +7,7 @@ import {
   type BusinessHoursSchedule,
   type DataTableColumn,
   type FlowDataTable,
+  type FlowEffect,
   type FlowScalar,
   type WeeklyWindow,
 } from '@d-contact/flow-engine';
@@ -77,4 +79,73 @@ export async function loadDataTables(
     SELECT id, columns, rows FROM flow_data_tables
     WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${[...ids]}::uuid[])`);
   return Object.fromEntries(rows.map((row) => [row.id.toLowerCase(), dataTableOf(row)]));
+}
+
+/**
+ * #1372 6g who a survey asks, as a hash: the contact the work is linked to, else the caller's number or the chat
+ * thread. Null when the customer cannot be told apart (a hidden number): then nobody is held back
+ */
+export function surveyContactKey(
+  tenantId: string,
+  who: { contactId?: string | null; address?: string | null },
+): string | null {
+  const name = who.contactId
+    ? `contact:${who.contactId.toLowerCase()}`
+    : who.address
+      ? `address:${who.address}`
+      : null;
+  return name
+    ? createHash('sha256').update(`${tenantId.toLowerCase()}:${name}`).digest('hex')
+    : null;
+}
+
+/**
+ * #1372 6g what a flow with a SURVEY step needs: when this customer was last asked, and a roll for the sample
+ * (FlowEnvironment.surveyAskedAt / surveyRoll)
+ */
+export async function loadSurveyEnvironment(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  asks: boolean | undefined,
+  contactKey: string | null,
+): Promise<{ surveyAskedAt: string | null; surveyRoll: number } | Record<string, never>> {
+  if (!asks) return {};
+  let surveyAskedAt: string | null = null;
+  if (contactKey) {
+    const [last] = await tx.$queryRaw<{ asked_at: Date }[]>(Prisma.sql`
+      SELECT asked_at FROM flow_survey_responses
+      WHERE tenant_id = ${tenantId}::uuid AND contact_key = ${contactKey}
+      ORDER BY asked_at DESC LIMIT 1`);
+    surveyAskedAt = last ? last.asked_at.toISOString() : null;
+  }
+  return { surveyAskedAt, surveyRoll: randomInt(100) };
+}
+
+/** #1372 6g keeps a survey question a flow asked: the answer, or that it was not answered */
+export async function recordSurveyResponse(
+  tx: Prisma.TransactionClient,
+  input: {
+    tenantId: string;
+    interactionId: string;
+    flowId: string;
+    flowVersionId: string;
+    runId: string;
+    channel: string;
+    queueId: string | null;
+    agentId: string | null;
+    contactKey: string | null;
+    effect: Extract<FlowEffect, { type: 'survey' }>;
+    now: Date;
+  },
+): Promise<void> {
+  const { effect } = input;
+  const normalized =
+    effect.score === null ? null : Math.round(((effect.score - 1) / (effect.scale - 1)) * 100);
+  await tx.$executeRaw(Prisma.sql`
+    INSERT INTO flow_survey_responses (tenant_id, interaction_id, flow_id, flow_version_id, run_id, node_id,
+      channel, kind, score, scale, score_normalized, queue_id, agent_id, contact_key, asked_at)
+    VALUES (${input.tenantId}::uuid, ${input.interactionId}::uuid, ${input.flowId}::uuid,
+      ${input.flowVersionId}::uuid, ${input.runId}::uuid, ${effect.nodeId}, ${input.channel}, ${effect.kind},
+      ${effect.score}, ${effect.scale}, ${normalized}, ${input.queueId}::uuid, ${input.agentId}::uuid,
+      ${input.contactKey}, ${input.now.toISOString()}::timestamptz)`);
 }
